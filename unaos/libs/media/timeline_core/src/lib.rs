@@ -483,6 +483,8 @@ pub enum EditError {
     NoLink, // STRIALINKSELECT (SR9355): select-linked added no clip to the set
     /// STRIASOURCEPURGE (SR9350): `purge-unused` with every source played by some clip (nothing to remove).
     NothingUnused,
+    /// STRIAGAPCLOSETRACKS (SR9351): closing every track's gaps would move an audio fade apart from the video transition it pairs with (or pair a new one).
+    Pairing,
 }
 
 impl core::fmt::Display for EditError {
@@ -546,6 +548,7 @@ impl core::fmt::Display for EditError {
             EditError::EmptyProgramme => "the programme is empty", // STRIAMARKSALL (SR9352)
             EditError::NoLink => "nothing linked to the selection to add",
             EditError::NothingUnused => "every reel is used",
+            EditError::Pairing => "a paired audio fade would come apart: the tracks close by different amounts",
         })
     }
 }
@@ -7666,5 +7669,45 @@ impl Timeline {
         tl.sources.retain(|s| !gone.contains(&s.id));
         tl.validate()?;
         Ok(tl)
+
+// ---- STRIAGAPCLOSETRACKS (LEDGER SR9351): every gap on every track closed (named tail block) ----
+// `close_gaps_tracks` folds STRIAGAPCLOSEALL's `close_gaps` over the tracks on one working value (a track with no gap is
+// skipped; the first refusal refuses the whole op; no gap on any track is `Gap`). Tracks closing by different amounts can
+// move an audio cut away from the video transition it pairs with (NLE3b's `crossfade_of`, NLEXFADEPOWER's `black_pair`),
+// so `pairs_kept` reads every audio clip's fades through `crossfade_at` / `fade_to_silence` before and after: any fade that
+// vanishes, appears or changes refuses the op by name (`EditError::Pairing`), never a silently broken pairing.
+impl Timeline {
+    /// STRIAGAPCLOSETRACKS: every gap of every track closed (the leading ones included). Refused: no gap on any track
+    /// (`Gap`), whatever one [`Timeline::close_gaps`] refuses, and a paired audio fade that would come apart (`Pairing`).
+    pub fn close_gaps_tracks(&self) -> Result<Timeline, EditError> {
+        let mut tl = self.clone();
+        let mut closed = false;
+        for t in 0..self.tracks.len() {
+            if tl.track_gaps(t).is_empty() {
+                continue;
+            }
+            tl = tl.close_gaps(t)?;
+            closed = true;
+        }
+        if !closed {
+            return Err(EditError::Gap);
+        }
+        self.pairs_kept(&tl)?;
+        Ok(tl)
+    }
+
+    /// STRIAGAPCLOSETRACKS: every audio clip's head fade and fade to silence read the same (`dur`, `curve`, `partner`) on
+    /// `after` as on `self`, else `Pairing`. Clip indices are stable: a close only moves clips, their order kept.
+    fn pairs_kept(&self, after: &Timeline) -> Result<(), EditError> {
+        let key = |x: Crossfade| (x.dur, x.curve, x.partner);
+        for (ti, t) in self.tracks.iter().enumerate().filter(|(_, t)| t.kind == Kind::Audio) {
+            for ci in 0..t.clips.len() {
+                let fades = |tl: &Timeline| (tl.crossfade_at(ti, ci).map(key), tl.fade_to_silence(ti, ci).map(key));
+                if fades(self) != fades(after) {
+                    return Err(EditError::Pairing);
+                }
+            }
+        }
+        Ok(())
     }
 }

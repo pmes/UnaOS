@@ -7784,4 +7784,57 @@ fn striasourcepurge_purge_unused() {
     assert_eq!(st.undo_depth(), 1);
     assert!(st.undo());
     assert_eq!(st.timeline, tl);
+
+// ---- STRIAGAPCLOSETRACKS (LEDGER SR9351): every gap on every track closed, pairings kept or refused (named tail block) ----
+
+/// `close_gaps_tracks` closes V1's and A1's equal gaps, the dissolve on B|C rides and A1's paired crossfade stays on the
+/// new cut, an empty track is skipped, the original is untouched; no gap left is `Gap`; A1 closing by 7 while V1 closes by
+/// 5 would move A1's cut off the dissolve: `Pairing`; a black edge on a gap refuses the whole op (`Transition`).
+#[test]
+fn striagapclosetracks_close_all_tracks() {
+    use timeline_core::{Crossfade, Curve, Partner};
+    let (tl, a, b, c) = striagapwords_tl();
+    let d = timeline_core::TransitionKind::Dissolve;
+    let mut tl = tl;
+    tl.tracks[1].clips = tl.tracks[0].clips.clone();
+    tl.add_track(Kind::Audio);
+    let paired = tl.add_transition(0, 25, d, 5).unwrap();
+    assert!(paired.crossfade_at(1, 2).is_some(), "A1's B|C cut pairs with the dissolve");
+    let closed = paired.close_gaps_tracks().unwrap();
+    for t in 0..2 {
+        assert_eq!(closed.tracks[t].clips, vec![Clip::new(a, 0, 10, 0), Clip::new(b, 20, 30, 10), Clip::new(c, 0, 10, 20)], "track {t}");
+    }
+    assert_eq!(closed.tracks[0].transitions[0].at, 20, "the dissolve rides");
+    assert_eq!(closed.crossfade_at(1, 2), Some(Crossfade { at: 20, dur: 5, curve: Curve::Linear, partner: Partner::Clip }));
+    assert_eq!((closed.tracks[2].clips.len(), paired.tracks[1].clips[1].at), (0, 15), "the empty track skipped; pure");
+    assert_eq!(closed.close_gaps_tracks(), Err(EditError::Gap));
+    let mut apart = paired.clone();
+    apart.tracks[1].clips[0] = Clip::new(a, 0, 8, 0);
+    apart.validate().unwrap();
+    assert_eq!(apart.close_gaps_tracks(), Err(EditError::Pairing));
+    assert_eq!(format!("{}", EditError::Pairing), "a paired audio fade would come apart: the tracks close by different amounts");
+    let black = tl.add_transition_to_black(0, 10, d, 5).unwrap();
+    assert_eq!(black.close_gaps_tracks(), Err(EditError::Transition));
+    println!("striagapclosetracks: close_gaps_tracks V1 + A1 -> A@0 B@10 C@20, crossfade kept; apart -> Pairing");
+}
+
+/// `gap-close-tracks` through `EditorState::verb`: ONE undo step closes V1's inner gap and A1's leading gap, `undo`
+/// restores; again: `Gap`, no commit; `gap_tally` reads (gaps, tracks) before and after.
+#[test]
+fn striagapclosetracks_verb_one_undo_step() {
+    use timeline_core::editor::EditorState;
+    let (tl, a, _, _) = striagapwords_tl();
+    let mut tl = tl;
+    tl.tracks[1].clips = vec![Clip::new(a, 0, 10, 3)];
+    tl.validate().unwrap();
+    let mut st = EditorState::new(tl.clone());
+    assert_eq!(st.gap_tally(), (2, 2));
+    assert_eq!(st.verb("gap-close-tracks"), Some(Ok(())));
+    assert_eq!((st.undo_depth(), st.gap_tally()), (1, (0, 0)));
+    assert_eq!(st.timeline, tl.close_gaps_tracks().unwrap());
+    assert_eq!(st.verb("gap-close-tracks"), Some(Err(EditError::Gap)));
+    assert_eq!(st.undo_depth(), 1, "a refusal commits nothing");
+    assert!(st.undo());
+    assert_eq!((st.timeline.clone(), st.undo_depth()), (tl, 0));
+    println!("striagapclosetracks: gap-close-tracks one undo step, undo restores");
 }

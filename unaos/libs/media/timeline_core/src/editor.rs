@@ -9547,6 +9547,7 @@ impl EditorState {
             "gap-select" => self.gap_select_marks(),
             "gap-close" => self.gap_close(),
             "gap-close-all" => self.gap_close_all(),
+            "gap-close-tracks" => self.gap_close_tracks(),
             "gap-next" => self.gap_seek(true),
             "gap-prev" => self.gap_seek(false),
             _ => return None,
@@ -11017,5 +11018,20 @@ mod striacopyheretrack_tests {
         assert_eq!((st.timeline == tl0, st.undo_depth()), (true, 0));
         assert_eq!(st.verb("copy-here tracks"), None);
         assert_eq!(st.verb("copy-here track V2 insert now"), None);
+
+// ---- STRIAGAPCLOSETRACKS (LEDGER SR9351): gap-close-tracks, every gap on every track in one undo step (named tail block) ----
+// `gap-close-tracks` (an arm of SR9289's `gap_word_verb`) closes every gap of every track through
+// [`crate::Timeline::close_gaps_tracks`] and ONE commit; a refusal (`Gap`, `Transition`, `Pairing`, ...) commits nothing.
+// `gap_tally` reads the gaps and the tracks holding one (the face's note), no commit.
+impl EditorState {
+    /// STRIAGAPCLOSETRACKS: every gap of every track closed (one commit).
+    pub fn gap_close_tracks(&mut self) -> Result<(), EditError> {
+        let tl = self.timeline.close_gaps_tracks()?;
+        self.commit(tl);
+        Ok(())
+    }
+    /// STRIAGAPCLOSETRACKS: `(gaps, tracks)`: the number of gaps on all tracks and of tracks with at least one gap.
+    pub fn gap_tally(&self) -> (usize, usize) {
+        (0..self.timeline.tracks.len()).map(|t| self.timeline.track_gaps(t).len()).filter(|&n| n > 0).fold((0, 0), |(g, m), n| (g + n, m + 1))
     }
 }
