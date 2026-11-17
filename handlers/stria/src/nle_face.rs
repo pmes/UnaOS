@@ -154,7 +154,7 @@ pub fn synth_fixture() -> (Timeline, Sources) {
 /// The transport verbs a button (or the headless witness) fires as `SMessage::Input { target: SURFACE, text }`.
 /// NLESIZEPOLICYUI (SR402): `size` cycles the selected clip's reel's size policy (timeline_core's `EditorState::verb`).
 /// NLEHOSTSAVE (SR677): `save` writes the timeline to the document's path through timeline_core's ONE writer.
-pub const VERBS: [&str; 35] = ["play", "prev", "next", "split", "delete", "undo", "redo", "zoom-", "zoom+", "[", "]", "{", "}", "lift", "size", "save", "export", "in", "out", "kind", "ease", "slip-", "slip+", "slide-", "slide+", "opacity-", "opacity+", "opacity-key", "opacity-unkey", "undo-all", "redo-all", "undo-saved", "redo-saved", "undo-info", "help"]; // STRIAUNDOINFO (SR9434): `undo-info` names both depths and where the save sits (file tail); STRIAUNDOSAVEDREDO (SR9392): `redo-saved` walks the redo stack forward to the saved timeline (file tail); STRIAUNDOSAVED (SR9347): `undo-saved` walks the undo stack back to the saved timeline (file tail); STRIAUNDOALL (SR9330): `undo-all` / `redo-all` walk the whole stack (timeline_core editor.rs tail); STRIAOPACITYKEYSFACE (SR9085): `opacity-key` / `opacity-unkey` are transport buttons (the point at the playhead); STRIAOPACITYFACE (SR898): `opacity-` / `opacity+` step the selection's opacity 10 % (file tail); NLEFACEEXPORT (SR694): `export [<dir>] [h264|png|i420|y4m|raw]` off the face's thread (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` cycle the selected transition (file tail); NLE5DEXPORTRANGE (SR717): `in` / `out` mark the export range (file tail); NLE3ESLIPFACE (SR737): one-frame slip / slide (file tail); NLE5DKEYSHELPBUTTON (SR765): help (file tail)
+pub const VERBS: [&str; 36] = ["play", "prev", "next", "split", "delete", "undo", "redo", "zoom-", "zoom+", "[", "]", "{", "}", "lift", "size", "save", "export", "in", "out", "kind", "ease", "slip-", "slip+", "slide-", "slide+", "opacity-", "opacity+", "opacity-key", "opacity-unkey", "undo-all", "redo-all", "undo-saved", "redo-saved", "undo-info", "undo-list", "help"]; // STRIAUNDOLIST (SR9524): `undo-list` words each of the last six undo steps (file tail); STRIAUNDOINFO (SR9434): `undo-info` names both depths and where the save sits (file tail); STRIAUNDOSAVEDREDO (SR9392): `redo-saved` walks the redo stack forward to the saved timeline (file tail); STRIAUNDOSAVED (SR9347): `undo-saved` walks the undo stack back to the saved timeline (file tail); STRIAUNDOALL (SR9330): `undo-all` / `redo-all` walk the whole stack (timeline_core editor.rs tail); STRIAOPACITYKEYSFACE (SR9085): `opacity-key` / `opacity-unkey` are transport buttons (the point at the playhead); STRIAOPACITYFACE (SR898): `opacity-` / `opacity+` step the selection's opacity 10 % (file tail); NLEFACEEXPORT (SR694): `export [<dir>] [h264|png|i420|y4m|raw]` off the face's thread (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` cycle the selected transition (file tail); NLE5DEXPORTRANGE (SR717): `in` / `out` mark the export range (file tail); NLE3ESLIPFACE (SR737): one-frame slip / slide (file tail); NLE5DKEYSHELPBUTTON (SR765): help (file tail)
 
 /// One editor window's model: the state, the media, the canvas size and pixel order, the transport.
 pub struct Face {
@@ -237,7 +237,7 @@ impl Face {
     }
     /// A transport verb ([`VERBS`]); false for any other word.
     pub fn verb(&mut self, v: &str) -> bool {
-        if let Some(r) = self.undo_info_word(v) { return r; } if let Some(r) = self.redo_saved_word(v) { return r; } if let Some(r) = self.undo_saved_word(v) { return r; } if let Some(r) = self.undo_count_word(v) { return r; } if let Some(r) = self.opacity_key_word(v) { return r; } if let Some(r) = self.opacity_word(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } // STRIAUNDOINFO (SR9434): `undo-info` leaves the history note (file tail); STRIAUNDOSAVEDREDO (SR9392): `redo-saved` refuses or walks forward to the save (file tail); STRIAUNDOSAVED (SR9347): `undo-saved` refuses or walks back to the save (file tail); STRIAUNDOCOUNT (SR9311): undo / redo name the two depths or refuse by name (file tail); STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` and their note (file tail); STRIAOPACITYFACE (SR898): the opacity step words name the percent (file tail); NLEHOSTSAVE (SR677): the save verb (file tail)
+        if let Some(r) = self.undo_list_word(v) { return r; } if let Some(r) = self.undo_info_word(v) { return r; } if let Some(r) = self.redo_saved_word(v) { return r; } if let Some(r) = self.undo_saved_word(v) { return r; } if let Some(r) = self.undo_count_word(v) { return r; } if let Some(r) = self.opacity_key_word(v) { return r; } if let Some(r) = self.opacity_word(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } // STRIAUNDOLIST (SR9524): `undo-list` leaves the step list note (file tail); STRIAUNDOINFO (SR9434): `undo-info` leaves the history note (file tail); STRIAUNDOSAVEDREDO (SR9392): `redo-saved` refuses or walks forward to the save (file tail); STRIAUNDOSAVED (SR9347): `undo-saved` refuses or walks back to the save (file tail); STRIAUNDOCOUNT (SR9311): undo / redo name the two depths or refuse by name (file tail); STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` and their note (file tail); STRIAOPACITYFACE (SR898): the opacity step words name the percent (file tail); NLEHOSTSAVE (SR677): the save verb (file tail)
         let r = match v {
             "play" => {
                 self.playing = !self.playing;
@@ -3287,5 +3287,69 @@ impl Face {
         self.last_error = None;
         self.note = Some(format!("undo-info: {n} {} back, {m} forward{save}", s(n)));
         Some(true)
+    }
+}
+
+// ---- STRIAUNDOLIST (LEDGER SR9524): undo-list words each of the last six undo steps (named tail block) ----
+// NLE-UNDO-LIST. A view word: for each of the last six undo steps, newest first, what that step changed, worded only from
+// its two neighbouring timelines (the undo entry and the one after it, the current timeline for the newest): the clip
+// count change (`+1 clip`), the track count change (`-2 tracks`), the end time change (`end <before> to <after>`), joined
+// ` and `; a step where none differs reads `edit`. More than six steps end `, and <k> older`; an empty stack notes
+// `undo-list: nothing to undo`. Nothing walks, nothing commits: no undo step, not dirty. The fold sees SR876's `history`
+// (exec-rmbp-striaundohistory, the steps named by their words from its own parallel stack) beside it: no shared code.
+
+/// STRIAUNDOLIST: the undo steps `undo-list` words before it ends `, and <k> older`.
+const UNDO_LIST_N: usize = 6;
+
+impl Face {
+    /// STRIAUNDOLIST: the `undo-list` word; `None` for any other word.
+    fn undo_list_word(&mut self, v: &str) -> Option<bool> {
+        if v != "undo-list" {
+            return None;
+        }
+        let u = self.state.undo_entries();
+        let n = u.len();
+        let note = if n == 0 {
+            "undo-list: nothing to undo".to_string()
+        } else {
+            let steps: Vec<String> = (1..=n.min(UNDO_LIST_N))
+                .map(|k| undo_list_step(&u[n - k], if k == 1 { &self.state.timeline } else { &u[n - k + 1] }))
+                .collect();
+            let older = if n > UNDO_LIST_N { format!(", and {} older", n - UNDO_LIST_N) } else { String::new() };
+            format!("undo-list: {n} {}: {}{older}", if n == 1 { "step" } else { "steps" }, steps.join(", "))
+        };
+        self.last_error = None;
+        self.note = Some(note);
+        Some(true)
+    }
+}
+
+/// STRIAUNDOLIST: what one undo step changed from `before` to `after`: clip count, track count, end time; `edit` when
+/// none of those differ.
+fn undo_list_step(before: &Timeline, after: &Timeline) -> String {
+    let clips = |tl: &Timeline| tl.tracks.iter().map(|t| t.clips.len() as i64).sum::<i64>();
+    let count = |d: i64, noun: &str| format!("{}{d} {noun}{}", if d > 0 { "+" } else { "" }, if d.abs() == 1 { "" } else { "s" });
+    let mut parts: Vec<String> = Vec::new();
+    let dc = clips(after) - clips(before);
+    if dc != 0 {
+        parts.push(count(dc, "clip"));
+    }
+    let dt = after.tracks.len() as i64 - before.tracks.len() as i64;
+    if dt != 0 {
+        parts.push(count(dt, "track"));
+    }
+    let (e0, e1) = (before.end(), after.end());
+    if e0 != e1 {
+        parts.push(format!("end {} to {}", undo_list_time(before, e0), undo_list_time(after, e1)));
+    }
+    if parts.is_empty() { "edit".to_string() } else { parts.join(" and ") }
+}
+
+/// STRIAUNDOLIST: tick `t` as the face's notes word it: `HH:MM:SS:FF` at an integer frame rate, else `tick <t>`.
+/// The fold swaps this for `timeline_core::editor::jump_tc` when that lands.
+fn undo_list_time(tl: &Timeline, t: i64) -> String {
+    match tl.fps() {
+        Some(fps) => timeline_core::edl::timecode(t, fps),
+        None => format!("tick {t}"),
     }
 }

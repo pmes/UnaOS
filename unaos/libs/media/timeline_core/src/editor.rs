@@ -873,3 +873,14 @@ impl EditorState {
         Self::stack_holds(&self.redo, tl)
     }
 }
+
+// ---- STRIAUNDOLIST (LEDGER SR9524): the undo stack read (named tail block) ----
+// NLE-UNDO-LIST. The host face's `undo-list` words each of the last steps from its two neighbouring timelines; the undo
+// stack is private, so this is its one entry read (whole timelines, oldest first, the top last).
+
+impl EditorState {
+    /// STRIAUNDOLIST: the undo stack, oldest first (the next `undo` restores the last entry).
+    pub fn undo_entries(&self) -> &[Timeline] {
+        &self.undo
+    }
+}

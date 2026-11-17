@@ -4001,7 +4001,7 @@ fn striaundoall_face_notes_and_refusals() {
 fn striaundoall_verbs_before_help() {
     use stria::nle_face::VERBS;
     let n = VERBS.len();
-    assert_eq!(&VERBS[n - 6..n - 3], &["undo-all", "redo-all", "undo-saved"]); // STRIAUNDOINFO (SR9434): undo-info after redo-saved; STRIAUNDOSAVEDREDO (SR9392): redo-saved after them; STRIAUNDOSAVED (SR9347): undo-saved sits between these and help
+    assert!(VERBS.windows(3).any(|w| w == ["undo-all", "redo-all", "undo-saved"])); // STRIAUNDOLIST (SR9524): a window check that survives later words; STRIAUNDOINFO (SR9434): undo-info after redo-saved; STRIAUNDOSAVEDREDO (SR9392): redo-saved after them; STRIAUNDOSAVED (SR9347): undo-saved sits between these and help
     println!("striaundoall: VERBS tail {:?}", &VERBS[n - 3..]);
 }
 
@@ -4070,7 +4070,7 @@ fn striaundosaved_refusals() {
 fn striaundosaved_verbs_before_help() {
     use stria::nle_face::VERBS;
     let n = VERBS.len();
-    assert_eq!(&VERBS[n - 4..n - 1], &["undo-saved", "redo-saved", "undo-info"]); // STRIAUNDOINFO (SR9434): undo-info before help; STRIAUNDOSAVEDREDO (SR9392): redo-saved between undo-saved and help
+    assert!(VERBS.windows(3).any(|w| w == ["undo-saved", "redo-saved", "undo-info"])); // STRIAUNDOLIST (SR9524): a window check that survives later words; STRIAUNDOINFO (SR9434): undo-info before help; STRIAUNDOSAVEDREDO (SR9392): redo-saved between undo-saved and help
     println!("striaundosaved: VERBS tail {:?}", &VERBS[n - 2..]);
 }
 
@@ -4221,7 +4221,7 @@ fn striaundosavedredo_refusals() {
 fn striaundosavedredo_verbs_before_help() {
     use stria::nle_face::VERBS;
     let n = VERBS.len();
-    assert_eq!(&VERBS[n - 4..n - 1], &["undo-saved", "redo-saved", "undo-info"]); // STRIAUNDOINFO (SR9434): undo-info before help
+    assert!(VERBS.windows(3).any(|w| w == ["undo-saved", "redo-saved", "undo-info"])); // STRIAUNDOLIST (SR9524): a window check that survives later words; STRIAUNDOINFO (SR9434): undo-info before help
     println!("striaundosavedredo: VERBS tail {:?}", &VERBS[n - 3..]);
 }
 
@@ -4296,6 +4296,67 @@ fn striaundoinfo_save_not_in_history() {
 fn striaundoinfo_verbs_before_help() {
     use stria::nle_face::VERBS;
     let n = VERBS.len();
-    assert_eq!(&VERBS[n - 3..], &["redo-saved", "undo-info", "help"]);
+    assert!(VERBS.windows(3).any(|w| w == ["redo-saved", "undo-info", "undo-list"])); // STRIAUNDOLIST (SR9524): undo-list between undo-info and help
     println!("striaundoinfo: VERBS tail {:?}", &VERBS[n - 3..]);
+}
+
+// ---- STRIAUNDOLIST (LEDGER SR9524): undo-list words each of the last six undo steps (named tail block) ----
+// NLE-UNDO-LIST. A view word: the note words each step from its two neighbouring timelines; the timeline, both depths,
+// the playhead, the selection, the marks and dirty() stay as they were.
+
+/// `undo-list` on `face` must note `want` and move nothing.
+fn striaundolist_check(face: &mut stria::nle_face::Face, want: &str) {
+    let facts = |f: &stria::nle_face::Face| (f.state.timeline.clone(), f.state.undo_depth(), f.state.redo_depth(), f.state.playhead, f.state.selection, f.state.timeline.marks, f.dirty());
+    let before = facts(&*face);
+    assert!(face.verb("undo-list"));
+    assert_eq!(face.last_error.take(), None);
+    assert_eq!(face.note.as_deref(), Some(want));
+    assert_eq!(facts(&*face), before, "undo-list moved nothing");
+}
+
+/// Empty, then a split (+1 clip), a two-clip ripple delete (-2 clips, the end 35 -> 20 at 25 fps), an opacity step (edit).
+#[test]
+fn striaundolist_names_each_step() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    striaundolist_check(&mut face, "undo-list: nothing to undo");
+    face.state.select(0, 1).unwrap();
+    face.state.seek(15);
+    assert!(face.verb("split"));
+    striaundolist_check(&mut face, "undo-list: 1 step: +1 clip");
+    face.state.select_many(&[(0, 3), (1, 2)], false);
+    assert!(face.verb("delete"));
+    assert_eq!(face.last_error.take(), None);
+    striaundolist_check(&mut face, "undo-list: 2 steps: -2 clips and end 00:00:01:10 to 00:00:00:20, +1 clip");
+    face.state.select(0, 0).unwrap();
+    assert!(face.verb("opacity-"));
+    assert_eq!(face.last_error.take(), None);
+    striaundolist_check(&mut face, "undo-list: 3 steps: edit, -2 clips and end 00:00:01:10 to 00:00:00:20, +1 clip");
+    println!("striaundolist: empty, +clip, -clips with the end, edit worded");
+}
+
+/// Eight splits: the six newest are worded, then `, and 2 older`.
+#[test]
+fn striaundolist_six_and_older() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    for t in 1..=8 {
+        face.state.select_at(0, t).unwrap();
+        face.state.seek(t);
+        assert!(face.verb("split"));
+    }
+    assert_eq!(face.state.undo_depth(), 8);
+    striaundolist_check(&mut face, "undo-list: 8 steps: +1 clip, +1 clip, +1 clip, +1 clip, +1 clip, +1 clip, and 2 older");
+    println!("striaundolist: six worded, two older");
+}
+
+/// `undo-list` is a VERBS word after `undo-info` and before `help` (no distance from help pinned).
+#[test]
+fn striaundolist_verbs_before_help() {
+    use stria::nle_face::VERBS;
+    let pos = |w: &str| VERBS.iter().position(|v| *v == w);
+    assert!(pos("undo-info").is_some_and(|i| pos("undo-list").is_some_and(|j| i < j && Some(j) < pos("help"))));
+    println!("striaundolist: undo-list at {:?} of {}", pos("undo-list"), VERBS.len());
 }
