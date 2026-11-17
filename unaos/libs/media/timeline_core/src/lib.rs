@@ -6460,5 +6460,33 @@ impl Timeline {
         tr.push(Transition { at, ..x });
         tr.sort_by_key(|y| y.at);
         tl.validate_transitions(&tl.tracks[track]).map_err(|_| EditError::Swap)
+
+// ---- STRIASTATSMORE (LEDGER SR9252): the facts as one JSON object (named tail block) ----
+// NLE-TIMELINE-INFO-JSON. [`Timeline::info_json`] is THE writer of [`Timeline::info`] as JSON: `nle stats <edl>` prints it
+// as its one line and stria-view's witness carries it as `"stats"`. Reads only.
+
+impl Timeline {
+    /// STRIASTATSMORE: [`Timeline::info`] as one JSON object:
+    /// `{"tracks":2,"video":1,"audio":1,"clips":6,"end":35,"timecode":"00:00:01:10","transitions":0,"xfades":0,
+    /// "reels":[{"reel":"A","clips":4},...],"unused":[]}`; the timecode at the timeline's frame rate, `fps` when its
+    /// time base is no `1/n`; `\` and `"` in a reel escaped.
+    pub fn info_json(&self, fps: u32) -> String {
+        let i = self.info();
+        let q = |s: &str| s.replace('\\', "\\\\").replace('"', "\\\"");
+        let reels: Vec<String> = self.sources.iter().zip(&i.uses).map(|(s, n)| alloc::format!("{{\"reel\":\"{}\",\"clips\":{n}}}", q(&s.reel))).collect();
+        let unused: Vec<String> = self.sources.iter().zip(&i.uses).filter(|(_, n)| **n == 0).map(|(s, _)| alloc::format!("\"{}\"", q(&s.reel))).collect();
+        alloc::format!(
+            "{{\"tracks\":{},\"video\":{},\"audio\":{},\"clips\":{},\"end\":{},\"timecode\":\"{}\",\"transitions\":{},\"xfades\":{},\"reels\":[{}],\"unused\":[{}]}}",
+            i.video + i.audio,
+            i.video,
+            i.audio,
+            i.clips,
+            i.end,
+            crate::edl::timecode(i.end, self.fps().unwrap_or(fps)),
+            i.transitions,
+            i.xfades,
+            reels.join(","),
+            unused.join(",")
+        )
     }
 }

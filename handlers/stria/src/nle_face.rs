@@ -502,6 +502,7 @@ pub const KEYS: &[(&str, &str)] = &[
     ("F", "track-lock"), // STRIATRACKLOCKKERNEL (SR9241): F (text) toggles the selected clip's track lock, the kernel Player's EDIT_KEYS byte
     ("#", "split-all"), ("Ctrl+Shift+M", "split-marks"), ("Meta+Shift+M", "split-marks"), ("`", "split-marks"), // STRIARAZORKERNEL (SR9244): `#` / `` ` `` (text) mirror the kernel Player's EDIT_KEYS bytes; Ctrl / Cmd+Shift+M cuts at the export marks
     ("Ctrl+Alt+Left", "swap-prev"), ("Ctrl+Alt+Right", "swap-next"), // STRIACLIPSWAPKEYS (SR9246): GTK's Ctrl+Alt arrow chords fire the swap words through the VERBS road (AppKit drops Option on arrows: owed NLE-CLIP-SWAP-KEYS-MAC)
+    ("Ctrl+Alt+i", "stats"), // STRIASTATSMORE (SR9252): Ctrl+Alt+i (GTK's BrowserKey spelling) words the document's facts on the note through the `stats` verb
     ("?", "help"), // NLE5DKEYSHELP (SR744): `?` (Shift+/, text) shows the keys help over the timeline band (file tail)
     ("E", "export-skip"), // STRIAEXPORTQUEUELIST (SR932): Shift+e (text, both faces) skips the running export through the `export-skip` word; STRIAUNDOJUMP (SR934): `h` lists the undo history
     ("Shift+Escape", "export-skip"), // STRIAEXPORTQUEUETHREE (SR9042): GTK's Shift+Esc skips the running export (AppKit drops Escape; `E` is its key)
@@ -2617,6 +2618,7 @@ fn slipslide_word(v: &str) -> Option<String> { timeline_core::editor::slipslide_
 // Owed: NLE5D-KEYS-HELP-KERNEL (the kernel Player paints the same table from EDIT_KEYS), NLE5D-KEYS-HELP-BUTTON (a `?` button).
 
     ("swap-prev", "swap the selection with the clip before it"), ("swap-next", "swap the selection with the clip after it"), // STRIACLIPSWAPKEYS (SR9246)
+    ("stats", "the document's facts on the note"), // STRIASTATSMORE (SR9252)
 pub use timeline_core::editor::{HELP, help_phrase}; // STRIAKHELP (SR9128): the phrases and their lookup live in timeline_core, the one table the kernel Player reads too (file tail)
 /// NLE5DKEYSHELP (SR744): the help's inset from the band's top and left (px).
 const HELP_PAD: f32 = 4.0;

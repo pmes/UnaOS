@@ -661,21 +661,5 @@ fn stats_verb(args: &[String]) {
     };
     let text = std::fs::read_to_string(path).unwrap_or_else(|e| die(format!("{path}: {e}")));
     let tl = edl::parse(&text, fps).unwrap_or_else(|e| die(format!("{path}: {e}")));
-    let i = tl.info();
-    let q = |s: &str| s.replace('\\', "\\\\").replace('"', "\\\"");
-    let reels: Vec<String> = tl.sources.iter().zip(&i.uses).map(|(s, n)| format!("{{\"reel\":\"{}\",\"clips\":{n}}}", q(&s.reel))).collect();
-    let unused: Vec<String> = tl.sources.iter().zip(&i.uses).filter(|(_, n)| **n == 0).map(|(s, _)| format!("\"{}\"", q(&s.reel))).collect();
-    println!(
-        "{{\"tracks\":{},\"video\":{},\"audio\":{},\"clips\":{},\"end\":{},\"timecode\":\"{}\",\"transitions\":{},\"xfades\":{},\"reels\":[{}],\"unused\":[{}]}}",
-        i.video + i.audio,
-        i.video,
-        i.audio,
-        i.clips,
-        i.end,
-        edl::timecode(i.end, tl.fps().unwrap_or(fps)),
-        i.transitions,
-        i.xfades,
-        reels.join(","),
-        unused.join(",")
-    );
+    println!("{}", tl.info_json(fps)); // STRIASTATSMORE (SR9252): THE writer, shared with the stria-view witness
 }

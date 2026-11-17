@@ -5677,4 +5677,27 @@ fn striaclipswapkeys_refusals() {
     let f = q.add_transition_from_black(0, 11, timeline_core::TransitionKind::Dissolve, 5).unwrap();
     assert_eq!(f.swap_clips(0, 0), Err(EditError::Swap), "a from-black on a gapped neighbour head");
     println!("striaclipswapkeys: handle, to-black tail, gapped from-black refused");
+
+// ---- STRIASTATSMORE (LEDGER SR9252): THE JSON writer of the facts (named tail block) ----
+
+/// `Timeline::info_json` over the SR9228 fixture (base() + an unused C + A on A1) is the exact object `nle stats` prints;
+/// an empty timeline writes empty lists; a reel's `"` is escaped.
+#[test]
+fn striastatsmore_info_json() {
+    let (mut tl, a, _b) = base();
+    tl.add_source("C", 40);
+    tl.tracks[1].clips = vec![Clip::new(a, 0, 20, 0)];
+    tl.validate().unwrap();
+    assert_eq!(
+        tl.info_json(25),
+        r#"{"tracks":2,"video":1,"audio":1,"clips":3,"end":20,"timecode":"00:00:00:20","transitions":0,"xfades":0,"reels":[{"reel":"A","clips":2},{"reel":"B","clips":1},{"reel":"C","clips":0}],"unused":["C"]}"#
+    );
+    assert_eq!(
+        Timeline::new(30).info_json(25),
+        r#"{"tracks":0,"video":0,"audio":0,"clips":0,"end":0,"timecode":"00:00:00:00","transitions":0,"xfades":0,"reels":[],"unused":[]}"#
+    );
+    let mut q = Timeline::new(25);
+    q.add_source("A\"B", 10);
+    assert!(q.info_json(25).contains(r#""unused":["A\"B"]"#), "{}", q.info_json(25));
+    println!("striastatsmore: {}", tl.info_json(25));
 }

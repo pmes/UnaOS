@@ -20898,4 +20898,27 @@ fn striaclipswapkeys_ctrl_alt_chords_swap_and_help_names_them() {
         assert_ne!(help_phrase(w), w, "{w} has a phrase");
     }
     println!("striaclipswapkeys: Ctrl+Alt+Right -> @25, Ctrl+Alt+Left back, help rows named");
+// ---- STRIASTATSMORE (LEDGER SR9252): Ctrl+Alt+i fires `stats`, its help row (named tail block) ----
+
+/// `Ctrl+Alt+i` (GTK's BrowserKey spelling) words the whole document on the note exactly as the `stats` word does: no
+/// error, no undo step, not dirty; `Ctrl+i` / `Alt+i` alone and the text `i` do not fire it; the keys help names the chord
+/// with its phrase.
+#[test]
+fn striastatsmore_key_fires_stats() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, help_phrase, help_rows, info_line, synth_fixture};
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    let d0 = face.state.undo_depth();
+    assert!(face.on(&bandy::SMessage::BrowserKey("Ctrl+Alt+i".into())));
+    assert_eq!(face.last_error.take(), None);
+    assert_eq!(face.message_text(), Some(info_line(&face.state.timeline)));
+    assert_eq!(face.message_text().as_deref(), Some("stats: 2 tracks (1 V, 1 A), 6 clips, 00:00:01:10, 0 transitions, reels 2 used 0 unused"));
+    assert_eq!((face.state.undo_depth(), face.dirty()), (d0, false));
+    assert!(KEYS.contains(&("Ctrl+Alt+i", "stats")));
+    assert!(!face.on(&bandy::SMessage::BrowserText("Ctrl+Alt+i".into())), "a named chord is BrowserKey only");
+    assert!(!KEYS.iter().any(|&(k, a)| a == "stats" && k != "Ctrl+Alt+i"), "one chord (Mac owed)");
+    let row = help_rows().into_iter().find(|r| r.0.split(" / ").any(|k| k == "Ctrl+Alt+i")).expect("a help row");
+    assert_eq!(row.1, help_phrase("stats"));
+    assert_ne!(help_phrase("stats"), "stats", "a phrase, not the word");
+    println!("striastatsmore: Ctrl+Alt+i -> {:?}", face.message_text());
 }
