@@ -27427,4 +27427,42 @@ fn striadocinfopath_empty() {
     let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
     striadocinfo_note(&mut face, "doc-info: untitled, never saved, empty");
     println!("striadocinfopath: an empty timeline named");
+// ---- STRIAMARKERKEEPMARKS (LEDGER SR9479): marker-keep-marks removes every marker outside the export marks (named tail block) ----
+
+/// `marker-keep-marks` is a transport word before `help`; through `Face::verb` it removes every marker outside the export
+/// marks (before in, or at or after out) as ONE undo step, keeps the ones inside, notes the count, and words a refusal true.
+#[test]
+fn striamarkerkeepmarks_face_keeps_markers_inside_marks() {
+    let help = VERBS.iter().position(|v| *v == "help").unwrap();
+    let i = VERBS.iter().position(|x| *x == "marker-keep-marks").expect("marker-keep-marks is a VERBS word");
+    assert!(i < help, "marker-keep-marks before help");
+    let (mut tl, src) = synth_fixture();
+    for (at, name) in [(0, "A"), (10, "B"), (20, "C"), (30, "D")] {
+        tl = tl.mark(at, name).unwrap();
+    }
+    let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+    assert!(f.verb("marker-keep-marks"));
+    assert_eq!(f.last_error.take().as_deref(), Some("marker-keep-marks: no in or out mark is set"));
+    assert_eq!(f.state.undo_depth(), 0, "a refusal is no undo step");
+    f.state.set_marks((Some(10), Some(30))).unwrap();
+    let tl0 = f.state.timeline.clone();
+    let depth = f.state.undo_depth();
+    assert!(f.verb("marker-keep-marks"));
+    assert_eq!(f.last_error.take(), None);
+    assert_eq!(f.note.take().as_deref(), Some("marker-keep-marks: 2 markers removed"));
+    let got: Vec<i64> = f.state.timeline.markers.iter().map(|m| m.at).collect();
+    assert_eq!(got, vec![10, 20], "in inclusive, out exclusive: 0 and 30 are outside");
+    assert_eq!(f.state.undo_depth(), depth + 1);
+    assert!(f.dirty(), "marker-keep-marks edits the document");
+    assert!(f.verb("marker-keep-marks"));
+    assert_eq!(f.last_error.take().as_deref(), Some("marker-keep-marks: no marker outside the marks"));
+    assert_eq!(f.note.take(), None);
+    assert_eq!(f.state.undo_depth(), depth + 1);
+    assert!(f.verb("undo"));
+    assert_eq!(f.state.timeline, tl0);
+    f.state.set_marks((Some(0), Some(30))).unwrap();
+    assert!(f.verb("marker-keep-marks"));
+    assert_eq!(f.note.take().as_deref(), Some("marker-keep-marks: 1 marker removed"));
+    assert!(f.state.timeline.marker_at(30).is_none() && f.state.timeline.marker_at(0).is_some());
+    println!("striamarkerkeepmarks: no marks refused, marks 10..30 -> 2 markers removed (A D), again refused, 0..30 -> 1");
 }
