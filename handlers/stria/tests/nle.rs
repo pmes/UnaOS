@@ -24059,7 +24059,7 @@ fn striaclipcenterkey_chord_centers_and_helps() {
     let chord = ("Ctrl+Alt+slash", "clip-center");
     assert!(VERBS.contains(&chord.1));
     let i = KEYS.iter().position(|k| *k == chord).expect("the chord row");
-    assert_eq!(KEYS[i + 1], ("?", "help"));
+    assert!(KEYS[i + 1..].contains(&("?", "help"))); // STRIACENTERMARKSKEY (SR9410): the help row comes after the chord row, at no pinned distance
     assert_ne!(help_phrase(chord.1), chord.1, "a phrase, not the word");
     let rows = help_rows();
     assert!(rows.iter().any(|(keys, p)| *p == help_phrase(chord.1) && keys.split(" / ").any(|k| k == chord.0)), "{rows:?}");
@@ -25525,4 +25525,43 @@ fn striachangeddetail_face_names_tracks() {
     assert!(face.verb("changed"));
     assert_eq!((face.last_error.take(), face.message_text().as_deref()), (None, Some("changed: V2, V3, V4, V5, .. differ, first at 00:00:00:00 (tick 0)")));
     println!("striachangeddetail: changed -> {:?}", face.note);
+
+// ---- STRIACENTERMARKSKEY (LEDGER SR9410): the Ctrl+Alt+Shift+question chord sends `clip-center-marks` (named tail block) ----
+
+/// GTK's `Ctrl+Alt+Shift+question` (Shift+/ under Ctrl+Alt: a `BrowserKey`, no text) sends the VERBS word
+/// `clip-center-marks`: synth_fixture's V1 A[23,33)@25 selected with no marks refuses by name and moves nothing; marks
+/// (40, 60): plain `Shift+question` is not taken, `?` (text) shows the help, the chord only dismisses it, the chord again
+/// puts A at 45 as one undo step with the note `clip-center-marks: 00:00:01:20`. The row comes after the clip-center chord
+/// and before `?` (no pinned distance), and its help row names the chord with a phrase.
+#[test]
+fn striacentermarkskey_chord_centers_on_the_marks_and_helps() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, KEYS, VERBS, help_phrase, help_rows, synth_fixture};
+    let chord = ("Ctrl+Alt+Shift+question", "clip-center-marks");
+    assert!(VERBS.contains(&chord.1));
+    let i = KEYS.iter().position(|k| *k == chord).expect("the chord row");
+    assert!(KEYS[i + 1..].contains(&("?", "help")));
+    assert!(KEYS[..i].contains(&("Ctrl+Alt+slash", "clip-center")));
+    assert_ne!(help_phrase(chord.1), chord.1, "a phrase, not the word");
+    let rows = help_rows();
+    assert!(rows.iter().any(|(keys, p)| *p == help_phrase(chord.1) && keys.split(" / ").any(|k| k == chord.0)), "{rows:?}");
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.select(0, 2).unwrap();
+    face.state.seek(28);
+    assert!(face.on(&bandy::SMessage::BrowserKey(chord.0.into())));
+    assert_eq!(face.last_error.take().as_deref(), Some("clip-center-marks: clip-center-marks needs the in and out marks"));
+    assert_eq!(face.state.timeline, tl0);
+    face.state.set_marks((Some(40), Some(60))).unwrap();
+    let d0 = face.state.undo_depth();
+    assert!(!face.on(&bandy::SMessage::BrowserKey("Shift+question".into())), "plain Shift+/ is not the chord");
+    assert!(face.on(&bandy::SMessage::BrowserText("?".into())));
+    assert!(face.help_shown());
+    assert!(face.on(&bandy::SMessage::BrowserKey(chord.0.into())));
+    assert!(!face.help_shown());
+    assert_eq!((face.state.timeline.tracks[0].clips[2].at, face.state.undo_depth()), (25, d0), "the dismissing chord is not applied");
+    assert!(face.on(&bandy::SMessage::BrowserKey(chord.0.into())));
+    assert_eq!(face.last_error, None);
+    assert_eq!((face.state.timeline.tracks[0].clips[2].at, face.state.undo_depth()), (45, d0 + 1));
+    assert_eq!(face.message_text().as_deref(), Some("clip-center-marks: 00:00:01:20"));
+    println!("striacentermarkskey: Ctrl+Alt+Shift+question -> clip-center-marks: A@25 -> 45 on marks (40, 60); help row {:?}", help_phrase(chord.1));
 }
