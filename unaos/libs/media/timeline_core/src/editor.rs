@@ -305,7 +305,7 @@ impl EditorState {
 /// NLE6KEYSLABELS (rmbp-ledger B968): `zoom0` puts the zoom back to [`ZOOM_DEFAULT`] (the kernel's `0` key).
 impl EditorState {
     pub fn verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
-        let ph = self.playhead; if let Some(r) = self.opacity_key_verb(v) { return Some(r); } if let Some(r) = self.opacity_verb(v) { return Some(r); } if let Some(r) = self.size_verb(v) { return Some(r); } if let Some(r) = self.look_verb(v) { return Some(r); } // STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` (file tail); STRIAOPACITY (SR868): `opacity <pct>` (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` (file tail); NLESIZEPOLICYUI (SR402): the `size` words (file tail)
+        let ph = self.playhead; if let Some(r) = self.center_verb(v) { return Some(r); } if let Some(r) = self.opacity_key_verb(v) { return Some(r); } if let Some(r) = self.opacity_verb(v) { return Some(r); } if let Some(r) = self.size_verb(v) { return Some(r); } if let Some(r) = self.look_verb(v) { return Some(r); } // STRIACLIPCENTER (SR9323): `clip-center` (file tail); STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` (file tail); STRIAOPACITY (SR868): `opacity <pct>` (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` (file tail); NLESIZEPOLICYUI (SR402): the `size` words (file tail)
         Some(match v {
             "prev" => {
                 self.nudge(-1);
@@ -802,4 +802,28 @@ fn key_step(tl: &crate::Timeline, pick: (usize, usize), ph: i64, d: i16) -> Opti
     }
     let pct = (c.opacity_at(ph) as i16 + d).clamp(0, crate::OPAQUE as i16) as u8;
     Some(tl.set_opacity_key(&[pick], ph, Some(pct)))
+}
+
+// ---- STRIACLIPCENTER (LEDGER SR9323): the selected clip's middle to the playhead (named tail block) ----
+// `clip-center` moves the PRIMARY selected clip on its own track so its middle (`at + len / 2`, floor) sits at the
+// playhead, through `EditorState::move_selected` (`Timeline::move_clip`, ONE commit; a transition retargets or refuses
+// `EditError::Transition`, an overlap `EditError::Overlap`, a negative `at` `EditError::Negative`, as that op does).
+// Already centered: nothing commits. Refused by name: nothing selected `EditError::Center`. A set centers its primary
+// only (owed NLE-CLIP-CENTER-SET).
+impl EditorState {
+    /// STRIACLIPCENTER: the primary selected clip moved so its middle sits at the playhead, one commit (none when it
+    /// already does).
+    pub fn center_selected(&mut self) -> Result<(), EditError> {
+        let (track, _) = self.selection.ok_or(EditError::Center)?;
+        let c = self.selected().ok_or(EditError::Center)?;
+        let to = self.playhead - c.len() / 2;
+        if to == c.at {
+            return Ok(());
+        }
+        self.move_selected(track, to)
+    }
+    /// STRIACLIPCENTER: the `clip-center` word of [`EditorState::verb`]; `None` for any other word.
+    fn center_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
+        (v == "clip-center").then(|| self.center_selected())
+    }
 }
