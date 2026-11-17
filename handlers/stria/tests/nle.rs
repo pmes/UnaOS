@@ -3922,3 +3922,31 @@ fn striakopacityrunline_adopt_keeps_its_size_on_the_kept_ticks() {
     assert!(sink.frames[1].2 == native[1].2 && sink.frames[2].2 == native[2].2, "kept ticks: B alone, as decoded");
     println!("striakopacityrunline: adopt kept ticks 1-2 at their own size");
 }
+
+// ---- STRIASOURCEUSED (LEDGER SR9316): `used [all]` selects the clips that play the selection's source range (named tail block) ----
+
+/// On the synthetic cut (V and A: A 13..23 at 0, B 0..10 at 10, A 23..33 at 25) `used` on V's first clip selects it and
+/// its A twin and names them; `used all` selects all four A clips; neither pushes an undo step or dirties the document;
+/// nothing selected is refused by name; `used` is a VERBS word before `help`.
+#[test]
+fn striasourceused_face_note() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, VERBS, synth_fixture};
+    let pos = |w: &str| VERBS.iter().position(|v| *v == w);
+    assert!(pos("used").is_some_and(|i| Some(i + 1) == pos("help")));
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.select(0, 0).unwrap();
+    assert!(face.verb("used"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("used: 2 clips of A overlap 13..23")));
+    assert_eq!((face.state.selection, face.state.set.clone()), (Some((0, 0)), vec![(0, 0), (1, 0)]));
+    assert!(face.verb("used all"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("used all: 4 clips of A")));
+    assert_eq!((face.state.selection, face.state.set.len()), (Some((0, 0)), 4));
+    assert_eq!((face.state.undo_depth(), face.dirty()), (0, false));
+    assert!(face.verb("used twice"));
+    assert_eq!(face.last_error.take().as_deref(), Some("used: usage: used [all]"));
+    face.state.deselect();
+    assert!(face.verb("used"));
+    assert_eq!(face.last_error.take().as_deref(), Some("used: no clip selected"));
+    println!("striasourceused: used -> 2, used all -> 4 clips of A");
+}
