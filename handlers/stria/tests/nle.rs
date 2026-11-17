@@ -20983,4 +20983,128 @@ fn striafadesline_set_line_and_the_chord() {
     assert!(row.0.split(" / ").any(|k| k == "Meta+Shift+B"), "{:?}", row.0);
     assert_eq!(row.1, stria::nle_face::help_phrase("fade-both"));
     assert_eq!(row.1, "clear both fades of the selection");
+
+// ---- STRIAPLAYLOOP (LEDGER SR9253): `loop` — a forward play wraps at the out mark to the in mark (named tail block) ----
+
+/// The face over the synth fixture (V1 / A1 each A[13,23)@0, B[0,10)@10, A[23,33)@25: end 35), no labels.
+fn striaplayloop_face() -> stria::nle_face::Face {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (tl, src) = synth_fixture();
+    Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false)
+}
+
+/// `loop` is a VERBS word right before `help`; it toggles the loop with the note `loop: on` / `loop: off`, no error, no
+/// undo step, the document not dirty.
+#[test]
+fn striaplayloop_word_toggles_no_undo_not_dirty() {
+    use stria::nle_face::VERBS;
+    assert_eq!(&VERBS[VERBS.len() - 2..], &["loop", "help"]);
+    let mut face = striaplayloop_face();
+    assert!(!face.looping());
+    assert!(face.verb("loop"));
+    assert_eq!((face.looping(), face.last_error.take(), face.message_text().as_deref()), (true, None, Some("loop: on")));
+    assert_eq!((face.state.undo_depth(), face.dirty()), (0, false));
+    assert!(face.verb("loop"));
+    assert_eq!((face.looping(), face.last_error.take(), face.message_text().as_deref()), (false, None, Some("loop: off")));
+    assert_eq!((face.state.undo_depth(), face.dirty()), (0, false));
+    println!("striaplayloop: loop -> loop: on; loop -> loop: off; undo 0, clean");
+}
+
+/// Marks 5..15, loop on, play from 5: thirty ticks are thirty renders, play never stops, every shown playhead is inside
+/// 5..15, and the tick after 14 shows 5 again (5 is shown three times). With the loop off the same play ignores the out
+/// mark and stops at the end, as before.
+#[test]
+fn striaplayloop_wraps_at_the_out_mark() {
+    let mut face = striaplayloop_face();
+    face.state.set_marks((Some(5), Some(15))).unwrap();
+    face.state.seek(5);
+    assert!(face.verb("loop"));
+    assert!(face.verb("play"));
+    let mut shown = Vec::new();
+    for _ in 0..30 {
+        assert!(face.tick());
+        assert!(face.playing);
+        shown.push(face.state.playhead);
+    }
+    assert!(shown.iter().all(|t| (5..15).contains(t)), "{shown:?}");
+    assert_eq!(&shown[..11], &[5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 5]);
+    assert_eq!(shown.iter().filter(|&&t| t == 5).count(), 3);
+    assert_eq!(face.played().renders, 30, "the wrap tick is ONE render");
+    assert!(face.last_error.is_none(), "{:?}", face.last_error);
+    let mut off = striaplayloop_face();
+    off.state.set_marks((Some(5), Some(15))).unwrap();
+    off.state.seek(5);
+    assert!(off.verb("play"));
+    for _ in 0..60 {
+        off.tick();
+    }
+    assert_eq!((off.playing, off.state.playhead), (false, off.state.timeline.end()));
+    println!("striaplayloop: marks 5..15 loop -> {:?}", &shown[..11]);
+}
+
+/// No marks: a looping play from 30 shows 30..34 and then 0 (the end wraps to 0), still playing; a play pressed AT the
+/// end with the loop on starts at 0; with the loop off the same play stops at the end.
+#[test]
+fn striaplayloop_no_marks_wraps_end_to_zero() {
+    let mut face = striaplayloop_face();
+    let end = face.state.timeline.end();
+    assert_eq!(end, 35);
+    face.state.seek(30);
+    face.verb("loop");
+    face.verb("play");
+    let shown: Vec<i64> = (0..6).map(|_| { face.tick(); face.state.playhead }).collect();
+    assert_eq!(shown, vec![30, 31, 32, 33, 34, 0]);
+    assert!(face.playing);
+    let mut at_end = striaplayloop_face();
+    at_end.state.seek(end);
+    at_end.verb("loop");
+    at_end.verb("play");
+    assert!(at_end.tick());
+    assert_eq!((at_end.playing, at_end.state.playhead), (true, 0));
+    let mut off = striaplayloop_face();
+    off.state.seek(30);
+    off.verb("play");
+    for _ in 0..6 {
+        off.tick();
+    }
+    assert!(!off.playing);
+    println!("striaplayloop: no marks 30.. -> {shown:?}");
+}
+
+/// The wrap takes the seek-while-playing road: through a counting device, the first played tick flushes once (as
+/// before), ticks 2-10 flush nothing, the wrap tick (11) flushes exactly once more and still renders once, the device
+/// stays released and the wrapped render's audio is pushed to the SAME device.
+#[test]
+fn striaplayloop_wrap_takes_the_seek_road() {
+    use std::sync::{Arc, Mutex};
+    struct CountOut(Arc<Mutex<(u64, u32)>>);
+    impl stria::media::AudioOut for CountOut {
+        fn push(&mut self, stereo: &[f32]) -> usize {
+            self.0.lock().unwrap().0 += (stereo.len() / 2) as u64;
+            stereo.len()
+        }
+        fn consumed(&self) -> u64 {
+            self.0.lock().unwrap().0
+        }
+        fn flush(&mut self) {
+            self.0.lock().unwrap().1 += 1;
+        }
+    }
+    let seen = Arc::new(Mutex::new((0u64, 0u32)));
+    let mut face = striaplayloop_face().with_audio(Box::new(CountOut(seen.clone())), SYNTH_RATE);
+    face.state.set_marks((Some(5), Some(15))).unwrap();
+    face.state.seek(5);
+    face.verb("loop");
+    face.verb("play");
+    for _ in 0..10 {
+        face.tick();
+    }
+    let (pushed10, flushes10) = *seen.lock().unwrap();
+    assert_eq!((flushes10, face.state.playhead, face.played().renders), (1, 14, 10));
+    assert!(face.tick());
+    let (pushed11, flushes11) = *seen.lock().unwrap();
+    assert_eq!((flushes11, face.state.playhead, face.played().renders), (2, 5, 11));
+    assert!(face.played().live && face.playing);
+    assert!(pushed11 > pushed10, "the wrapped render feeds the same device");
+    println!("striaplayloop: wrap flushes {flushes10} -> {flushes11}, pushed {pushed10} -> {pushed11}");
 }
