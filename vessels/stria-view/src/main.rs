@@ -181,7 +181,7 @@ fn token(face: &mut Face, tok: &str) -> Option<Vec<SMessage>> {
             SMessage::BrowserClick(x, y, 0)
         }
         ["transition", t, i] => {
-            let (t, i) = (t.parse::<usize>().ok()?, i.parse::<usize>().ok()?);
+            let (t, i) = (t.parse::<usize>().ok()?, i.parse::<usize>().ok()?); let _ = face.state.timeline.tracks.get(t)?.transitions.get(i)?; face.show_row(t); let l = face.layout(); // STRIASCROLLFOLLOWATTRANS (SR9431): a hidden row is shown first (a no-op when it shows or the rows fit)
             let (x0, y0, x1, y1) = l.transition_rect(t, face.state.timeline.tracks.get(t)?.transitions.get(i)?);
             SMessage::BrowserClick((x0 + x1) as f64 / 2.0, (y0 + y1) as f64 / 2.0, 0)
         }
@@ -7306,5 +7306,55 @@ mod striafillgapsall_tests {
         let SMessage::Input { target, text } = action else { panic!("not an Input") };
         assert_eq!((target.as_str(), text.as_str()), (SURFACE, "fill-gaps"));
         println!("striafillgapsall: --do fill-gaps -> end 25; button {id:?} {label:?}");
+    }
+}
+
+// ---- STRIASCROLLFOLLOWATTRANS (LEDGER SR9431): `--do transition:<t>:<i>` reaches a row scrolled out of view (named tail block) ----
+#[cfg(test)]
+mod striascrollfollowattrans_tests {
+    use super::*;
+
+    /// 320x100 at 64 px shows one row. A face with a dissolve on track 0 at tick 10, scrolled to row 1.
+    fn scrolled() -> Face {
+        let (tl, src) = nle_face::synth_fixture();
+        let tl = tl.add_transition(0, 10, timeline_core::TransitionKind::Dissolve, 4).unwrap();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 100), PixelOrder::Rgba, false);
+        let errors = drive(&mut face, "rows+,rows-down");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.row0(), 1);
+        face
+    }
+
+    /// Scrolled to row 1, `transition:0:0` shows row 0 through `Face::show_row` and its click selects the dissolve
+    /// (before this arc the click landed above the band and selected nothing).
+    #[test]
+    fn striascrollfollowattrans_transition_reaches_scrolled_row() {
+        let mut face = scrolled();
+        let errors = drive(&mut face, "transition:0:0");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!((face.state.transition, face.row0()), (Some((0, 0)), 0));
+        assert_eq!((face.state.undo_depth(), face.dirty()), (0, false));
+        println!("striascrollfollowattrans: rows+,rows-down,transition:0:0 -> transition {:?}, row0 {}", face.state.transition, face.row0());
+    }
+
+    /// A token naming no transition is refused before the band moves.
+    #[test]
+    fn striascrollfollowattrans_bad_transition_moves_nothing() {
+        let mut face = scrolled();
+        assert_eq!(drive(&mut face, "transition:0:5"), vec!["bad token transition:0:5".to_string()]);
+        assert_eq!(face.row0(), 1);
+    }
+
+    /// On a face whose rows fit, `transition:0:0` is the same click it was (the centre read before the token).
+    #[test]
+    fn striascrollfollowattrans_transition_on_fitting_rows_is_unchanged() {
+        let (tl, src) = nle_face::synth_fixture();
+        let tl = tl.add_transition(0, 10, timeline_core::TransitionKind::Dissolve, 4).unwrap();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let (x0, y0, x1, y1) = face.layout().transition_rect(0, &face.state.timeline.tracks[0].transitions[0]);
+        let (x, y) = ((x0 + x1) as f64 / 2.0, (y0 + y1) as f64 / 2.0);
+        let out = token(&mut face, "transition:0:0");
+        assert!(matches!(out.as_deref(), Some([SMessage::BrowserClick(cx, cy, 0)]) if *cx == x && *cy == y), "{out:?}");
+        assert_eq!(face.row0(), 0);
     }
 }
