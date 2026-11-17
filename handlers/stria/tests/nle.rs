@@ -17210,4 +17210,85 @@ fn strianormalizegate_other_tracks_do_not_reach_the_measure() {
     assert_eq!(busy.last_error, None, "a success is not an error");
     assert_eq!(busy.state.selected().unwrap().gain_cdb, face.state.selected().unwrap().gain_cdb, "the same gain");
     assert_eq!(busy.state.timeline.tracks[k].clips[0].gain_cdb, 0, "the other track's clip untouched");
+
+// ---- STRIAENTRYARGS (LEDGER SR9141): Tab completes an argument through one verb table (named tail block) ----
+
+/// `size ` + Tab completes the reels A, B and wraps; a prefix no reel starts is not completed; Return on the completed line
+/// sets the reel's policy (one undo step); a word mid-line (caret after the reel) completes in place, the caret after it.
+#[test]
+fn striaentryargs_tab_completes_a_reel() {
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl, src);
+    assert!(striagotomore_key(&mut face, "Ctrl+Return"));
+    assert!(striagotomore_text(&mut face, "size "));
+    for w in ["size A", "size B", "size A"] {
+        assert!(striagotomore_key(&mut face, "Tab"));
+        assert_eq!(face.entry(), Some(w));
+    }
+    assert!(striagotomore_key(&mut face, "Escape"));
+    assert!(striagotomore_key(&mut face, "Ctrl+Return"));
+    assert!(striagotomore_text(&mut face, "size b"));
+    assert!(!striagotomore_key(&mut face, "Tab"), "no reel starts with `b`");
+    assert_eq!(face.entry(), Some("size b"));
+    assert!(striagotomore_key(&mut face, "Escape"));
+    assert!(striagotomore_key(&mut face, "Ctrl+Return"));
+    assert!(striagotomore_text(&mut face, "size B fill"));
+    for _ in 0..5 {
+        assert!(striagotomore_key(&mut face, "Left"));
+    }
+    assert_eq!(face.entry_caret(), 6, "after `B`");
+    assert!(striagotomore_key(&mut face, "BackSpace"));
+    assert_eq!((face.entry(), face.entry_caret()), (Some("size  fill"), 5));
+    assert!(striagotomore_key(&mut face, "Tab"));
+    assert_eq!((face.entry(), face.entry_caret()), (Some("size A fill"), 6));
+    assert!(striagotomore_key(&mut face, "Tab"));
+    assert_eq!((face.entry(), face.entry_caret()), (Some("size B fill"), 6));
+    assert!(striagotomore_key(&mut face, "Return"));
+    assert_eq!((face.entry(), face.last_error.take()), (None, None));
+    assert_eq!(face.state.timeline.source_by_reel("B").map(|s| s.size_policy), Some(timeline_core::SizePolicy::Fill));
+    assert_eq!(face.state.undo_depth(), 1);
+    println!("striaentryargs: `size ` Tab -> A, B, A; mid-line reel completed in place; Return sets B to fill");
+}
+
+/// `size A ` + Tab cycles the policies and wraps; `size A f` completes `fill`; `ease i` cycles the ease words starting `i`;
+/// a verb with no table row (`goto`, `play`) is not completed; the first word still completes over VERBS.
+#[test]
+fn striaentryargs_tab_completes_policy_and_ease() {
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl, src);
+    assert!(striagotomore_key(&mut face, "Ctrl+Return"));
+    assert!(striagotomore_text(&mut face, "size A "));
+    let pol: Vec<String> = timeline_core::SizePolicy::ALL.iter().map(|p| format!("size A {}", p.name())).collect();
+    for w in pol.iter().chain(pol.first()) {
+        assert!(striagotomore_key(&mut face, "Tab"));
+        assert_eq!(face.entry(), Some(w.as_str()));
+    }
+    assert!(striagotomore_key(&mut face, "Escape"));
+    assert!(striagotomore_key(&mut face, "Ctrl+Return"));
+    assert!(striagotomore_text(&mut face, "size A f"));
+    assert!(striagotomore_key(&mut face, "Tab"));
+    assert_eq!(face.entry(), Some("size A fill"));
+    assert!(striagotomore_key(&mut face, "Escape"));
+    assert!(striagotomore_key(&mut face, "Ctrl+Return"));
+    assert!(striagotomore_text(&mut face, "ease i"));
+    let ease: Vec<String> = timeline_core::Ease::ALL.iter().map(|e| e.name()).filter(|n| n.starts_with('i')).map(|n| format!("ease {n}")).collect();
+    assert!(ease.len() > 1);
+    for w in ease.iter().chain(ease.first()) {
+        assert!(striagotomore_key(&mut face, "Tab"));
+        assert_eq!(face.entry(), Some(w.as_str()));
+    }
+    assert!(striagotomore_key(&mut face, "Escape"));
+    for line in ["goto 1", "play x"] {
+        assert!(striagotomore_key(&mut face, "Ctrl+Return"));
+        assert!(striagotomore_text(&mut face, line));
+        assert!(!striagotomore_key(&mut face, "Tab"), "{line}: no table row");
+        assert_eq!(face.entry(), Some(line));
+        assert!(striagotomore_key(&mut face, "Escape"));
+    }
+    assert!(striagotomore_key(&mut face, "Ctrl+Return"));
+    assert!(striagotomore_text(&mut face, "got"));
+    assert!(striagotomore_key(&mut face, "Tab"));
+    assert_eq!(face.entry(), Some("goto"));
+    assert_eq!(face.state.undo_depth(), 0, "completion commits nothing");
+    println!("striaentryargs: {} policies cycle, {} `i` eases cycle, first word still over VERBS", pol.len(), ease.len());
 }

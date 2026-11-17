@@ -12417,7 +12417,7 @@ impl Face {
     /// Tab: the line (no whitespace in it) completes to the first VERBS word it starts; a repeated Tab cycles the matches.
     /// False with a space in the line or no match.
     fn entry_complete(&mut self) -> bool {
-        let Some(cur) = self.entry.as_mut() else { return false };
+        if let Some(r) = self.entry_arg_complete() { return r; } let Some(cur) = self.entry.as_mut() else { return false }; // STRIAENTRYARGS (SR9141): a Tab past the first word completes an argument (file tail)
         let ed = &mut self.entry_ed;
         let (prefix, i) = match ed.tab.take() {
             Some((p, i)) => (p, i + 1),
@@ -13225,5 +13225,101 @@ impl LufsRun {
         let done: Vec<u64> = self.watches.iter().map(|w| w.done.load(Relaxed)).collect();
         let spans: Vec<u64> = self.clips.iter().map(|(_, c)| (c.end() - c.at).max(0) as u64).collect();
         normalize_second_pass(&done, &spans).map_or_else(|| normalize_progress_line(self.done(), self.total), |(d, s)| normalize_progress_line_second(d, s))
+
+// ---- STRIAENTRYARGS (LEDGER SR9141): Tab completes an argument through one verb table (named tail block) ----
+// The parent's Tab (STRIAENTRYMORE, `Face::entry_complete`) completes the first word over VERBS. ONE fold on its first line
+// hands a Tab whose caret is past the first word to `entry_arg_complete`: the word under the caret completes through
+// `ENTRY_ARGS`, the ONE table of which verb takes what, with values from the model's own lists (the timeline's reels,
+// `SizePolicy::ALL`, `Ease::ALL`); the cycle and wrap are the parent's (`EntryEd.tab`, reset by every other key in
+// `entry_edit`). Nothing here runs while the entry is closed.
+// Owed: NLE-ENTRY-ARG-MARKER (no named marker on this cut), NLE-ENTRY-ARG-TRACK (`Track` has no name), NLE-ENTRY-ARG-WORDS.
+
+/// STRIAENTRYARGS (SR9141): what an argument of a face word names.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ArgKind {
+    /// A source's reel name (`Timeline.sources`, in order).
+    Reel,
+    /// A size policy word (`SizePolicy::ALL`).
+    Policy,
+    /// An ease word (`Ease::ALL`).
+    Ease,
+}
+
+/// STRIAENTRYARGS (SR9141): THE table of which verb takes what, one kind per argument position.
+const ENTRY_ARGS: [(&str, &[ArgKind]); 2] = [("size", &[ArgKind::Reel, ArgKind::Policy]), ("ease", &[ArgKind::Ease])];
+
+/// The values argument `k` (0: the first after the verb) of `verb` takes, in the model's order; empty when the table names none.
+fn arg_values(tl: &Timeline, verb: &str, k: usize) -> Vec<String> {
+    let Some(kind) = ENTRY_ARGS.iter().find(|(v, _)| *v == verb).and_then(|(_, a)| a.get(k).copied()) else { return Vec::new() };
+    match kind {
+        ArgKind::Reel => tl.sources.iter().map(|s| s.reel.clone()).collect(),
+        ArgKind::Policy => timeline_core::SizePolicy::ALL.iter().map(|p| p.name().to_string()).collect(),
+        ArgKind::Ease => timeline_core::Ease::ALL.iter().map(|e| e.name().to_string()).collect(),
+    }
+}
+
+/// The word under char index `caret` of `e`: its start and end char indices (from after the last whitespace before the
+/// caret to the next whitespace or the end) and the words before it.
+fn word_at(e: &str, caret: usize) -> (usize, usize, Vec<&str>) {
+    let cs: Vec<char> = e.chars().collect();
+    let at = caret.min(cs.len());
+    let s = cs[..at].iter().rposition(|c| c.is_whitespace()).map_or(0, |i| i + 1);
+    let end = cs[at..].iter().position(|c| c.is_whitespace()).map_or(cs.len(), |i| at + i);
+    (s, end, e[..byte_at(e, s)].split_whitespace().collect())
+}
+
+impl Face {
+    /// A Tab with the caret past the first word: the word under it completes through `ENTRY_ARGS` (the prefix is the word up
+    /// to the caret, the whole word is replaced; a repeated Tab cycles the matches and wraps). `None` while the text before
+    /// the caret has no whitespace, so the parent's VERBS completion runs.
+    fn entry_arg_complete(&mut self) -> Option<bool> {
+        let e = self.entry.as_deref()?;
+        let n = e.chars().count();
+        let at = self.entry_ed.caret.unwrap_or(n).min(n);
+        if !e[..byte_at(e, at)].contains(char::is_whitespace) {
+            return None;
+        }
+        let (s, end, before) = word_at(e, at);
+        let (prefix, i) = match self.entry_ed.tab.take() {
+            Some((p, i)) => (p, i + 1),
+            None => (e.chars().skip(s).take(at - s).collect::<String>(), 0),
+        };
+        let Some(&verb) = before.first() else { return Some(false) };
+        let m: Vec<String> = arg_values(&self.state.timeline, verb, before.len() - 1).into_iter().filter(|v| v.starts_with(prefix.as_str())).collect();
+        if m.is_empty() {
+            return Some(false);
+        }
+        let i = i % m.len();
+        let line = format!("{}{}{}", &e[..byte_at(e, s)], m[i], &e[byte_at(e, end)..]);
+        let caret = s + m[i].chars().count();
+        let len = line.chars().count();
+        self.entry = Some(line);
+        let ed = &mut self.entry_ed;
+        ed.caret = (caret < len).then_some(caret);
+        ed.tab = Some((prefix, i));
+        ed.back = None;
+        Some(true)
+    }
+}
+
+#[cfg(test)]
+mod striaentryargs_tests {
+    use super::*;
+
+    /// `arg_values` reads the one table and the model's own lists; `word_at` finds the word under the caret mid-line and
+    /// at a trailing space.
+    #[test]
+    fn striaentryargs_table_and_word() {
+        let (tl, _) = synth_fixture();
+        assert_eq!(arg_values(&tl, "size", 0), vec!["A".to_string(), "B".to_string()]);
+        let pol: Vec<String> = timeline_core::SizePolicy::ALL.iter().map(|p| p.name().to_string()).collect();
+        assert_eq!(arg_values(&tl, "size", 1), pol);
+        let ease: Vec<String> = timeline_core::Ease::ALL.iter().map(|e| e.name().to_string()).collect();
+        assert_eq!(arg_values(&tl, "ease", 0), ease);
+        assert!(arg_values(&tl, "size", 2).is_empty());
+        assert!(arg_values(&tl, "goto", 0).is_empty());
+        assert_eq!(word_at("size B fill", 6), (5, 6, vec!["size"]));
+        assert_eq!(word_at("size  fill", 5), (5, 5, vec!["size"]));
+        assert_eq!(word_at("size A f", 8), (7, 8, vec!["size", "A"]));
     }
 }
