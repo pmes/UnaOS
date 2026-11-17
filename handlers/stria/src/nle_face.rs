@@ -3363,22 +3363,27 @@ impl Face {
     /// The `marker-renumber` word through the one dispatch, with its note or refusal; `None` for any other word.
     fn marker_renumber_verb(&mut self, v: &str) -> Option<bool> {
         let w = "marker-renumber";
-        let from = match timeline_core::editor::marker_renumber_word(v)? {
-            Ok(from) => from,
-            Err(arg) => {
-                self.last_error = Some(format!("{w}: '{arg}' is not a number")); // STRIAMARKERRENUMBERFROM (SR9517)
+        let (from, step) = match timeline_core::editor::marker_renumber_word(v)? {
+            Ok(p) => p,
+            Err(e) => {
+                self.last_error = Some(match e {
+                    timeline_core::editor::MarkerRenumberArg::Start(arg) => format!("{w}: '{arg}' is not a number"), // STRIAMARKERRENUMBERFROM (SR9517)
+                    timeline_core::editor::MarkerRenumberArg::Step(arg) => format!("{w}: '{arg}' is not a step (1 and up)"), // STRIAMARKERRENUMBERSTEP (SR9539)
+                    timeline_core::editor::MarkerRenumberArg::TooMany => format!("{w}: too many numbers"),
+                });
                 return Some(true);
             }
         };
         let auto = self.state.timeline.markers.iter().filter(|m| timeline_core::editor::marker_auto(&m.name)).count();
-        let n = self.state.marker_renumber_plan(from).len();
-        let last = u64::from(from) + (auto as u64).saturating_sub(1);
+        let n = self.state.marker_renumber_plan(from, step).len();
+        let last = u64::from(from).saturating_add(u64::from(step).saturating_mul((auto as u64).saturating_sub(1)));
+        let by = if step == 1 { String::new() } else { format!(" by {step}") };
         let refusal = if self.state.timeline.markers.is_empty() {
             Some(format!("{w}: no marker"))
         } else if auto == 0 {
             Some(format!("{w}: no marker has an M<n> name"))
         } else if n == 0 {
-            Some(if auto == 1 { format!("{w}: the one auto-named marker already reads M{from}") } else { format!("{w}: the {auto} auto-named markers already run M{from} to M{last} in time order") })
+            Some(if auto == 1 { format!("{w}: the one auto-named marker already reads M{from}") } else { format!("{w}: the {auto} auto-named markers already run M{from} to M{last}{by} in time order") })
         } else {
             None
         };
@@ -3399,3 +3404,9 @@ impl Face {
 // `marker-renumber: '<arg>' is not a number` before any state call, and the already-in-order refusals name the start
 // (`the one auto-named marker already reads M<n>` / `the <k> auto-named markers already run M<n> to M<n+k-1> in time
 // order`). The notes keep the parent's wording. No new fn.
+
+// ---- STRIAMARKERRENUMBERSTEP (LEDGER SR9539): marker-renumber <n> <step> numbers M<n> by <step> (named tail block) ----
+// `marker-renumber <n> <step>` rides the parent's fn above: the word fn hands back (start, step) or a reason, worded
+// `'<arg>' is not a number` (start), `'<arg>' is not a step (1 and up)` (step) or `too many numbers` (a third number)
+// before any state call; the many-marker already-in-order refusal names the run by its step (`already run M10 to M30
+// by 10 in time order`, `by <step>` only when the step is not 1). The notes keep the parent's wording. No new fn.

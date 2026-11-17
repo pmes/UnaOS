@@ -186,6 +186,7 @@ fn token(face: &Face, tok: &str) -> Option<Vec<SMessage>> {
         ["wheel", n] => SMessage::BrowserScroll(0.0, -nle_face::WHEEL_STEP * px(n)?, 0),
         [v] if nle_face::VERBS.contains(v) => SMessage::Input { target: SURFACE.into(), text: v.to_string() },
         [w @ ("kind" | "ease" | "marker-every" | "marker-renumber"), arg] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {arg}") }, // STRIAMARKERRENUMBERFROM (SR9517): `marker-renumber:<n>`; STRIAMARKEREVERY (SR9459): `marker-every:<n>`; NLETRANSITIONFACE (SR691): `kind:W007`, `ease:in`
+        [w @ "marker-renumber", n, rest @ ..] if !rest.is_empty() => SMessage::Input { target: SURFACE.into(), text: format!("{w} {n} {}", rest.join(" ")) }, // STRIAMARKERRENUMBERSTEP (SR9539): `marker-renumber:<n>:<step>`; a further part reaches the face's `too many numbers`
         ["help"] => SMessage::Input { target: SURFACE.into(), text: "help".into() }, // NLE5DKEYSHELP (SR744) / NLE5DKEYSHELPBUTTON (SR765): the keys help word and button
         _ => return None,
     };
@@ -1060,5 +1061,28 @@ mod striamarkerrenumberfrom_tests {
         assert_eq!(drive(&mut face, "marker-renumber:3"), vec!["marker-renumber: the 2 auto-named markers already run M3 to M4 in time order".to_string()]);
         assert_eq!(drive(&mut face, "marker-renumber:x"), vec!["marker-renumber: 'x' is not a number".to_string()]);
         println!("striamarkerrenumberfrom witness: {}", markers_json(&face));
+    }
+}
+
+// ---- STRIAMARKERRENUMBERSTEP (LEDGER SR9539): the marker-renumber:<n>:<step> token (named tail block) ----
+
+#[cfg(test)]
+mod striamarkerrenumberstep_tests {
+    use super::*;
+
+    /// STRIAMARKERRENUMBERSTEP M3: `marker-renumber:10:10` numbers the auto-named markers M10, M20 with no error; again
+    /// is refused naming the run by its step; `marker-renumber:1:0` is refused as not a step; `marker-renumber:1:2:3`
+    /// is refused as too many numbers.
+    #[test]
+    fn striamarkerrenumberstep_token() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        face.state.timeline = face.state.timeline.mark(0, "M4").unwrap().mark(12, "M2").unwrap();
+        assert_eq!(drive(&mut face, "marker-renumber:10:10"), Vec::<String>::new());
+        assert_eq!(markers_json(&face), r#","markers":[{"t":0,"name":"M10"},{"t":12,"name":"M20"}]"#);
+        assert_eq!(drive(&mut face, "marker-renumber:10:10"), vec!["marker-renumber: the 2 auto-named markers already run M10 to M20 by 10 in time order".to_string()]);
+        assert_eq!(drive(&mut face, "marker-renumber:1:0"), vec!["marker-renumber: '0' is not a step (1 and up)".to_string()]);
+        assert_eq!(drive(&mut face, "marker-renumber:1:2:3"), vec!["marker-renumber: too many numbers".to_string()]);
+        println!("striamarkerrenumberstep witness: {}", markers_json(&face));
     }
 }

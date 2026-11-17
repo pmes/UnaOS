@@ -4455,3 +4455,48 @@ fn striamarkerrenumberfrom_face_start_and_refusals() {
     assert_eq!(g.state.undo_depth(), 1);
     println!("striamarkerrenumberfrom: abc refused, M1 M2 M3 -> M5 M6 M7 (3 renamed), again refused naming M5 to M7, from 2 -> 3 renamed, lone M3 refused");
 }
+
+// ---- STRIAMARKERRENUMBERSTEP (LEDGER SR9539): marker-renumber <n> <step> numbers M<n> by <step> (named tail block) ----
+
+/// `marker-renumber <n> <step>` through `Face::verb` numbers the auto-named markers M<n>, M<n+step>, .. in tick order as
+/// ONE undo step with the parent's note; the already-in-order refusal names the run by its step (`by` only when the step
+/// is not 1); a bad step and a third number are refused by name; no refusal is an undo step.
+#[test]
+fn striamarkerrenumberstep_face_step_and_refusals() {
+    let (tl, src) = synth_fixture();
+    let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+    for (t, name) in [(5, "M1"), (10, "M2"), (20, "M3")] {
+        f.state.seek(t);
+        assert!(f.verb(&format!("mark {name}")));
+    }
+    f.last_error = None;
+    f.note = None;
+    let depth = f.state.undo_depth();
+    for (w, e) in [
+        ("marker-renumber 5 0", "marker-renumber: '0' is not a step (1 and up)"),
+        ("marker-renumber 5 x", "marker-renumber: 'x' is not a step (1 and up)"),
+        ("marker-renumber 1 2 3", "marker-renumber: too many numbers"),
+        ("marker-renumber y 2", "marker-renumber: 'y' is not a number"),
+    ] {
+        assert!(f.verb(w));
+        assert_eq!(f.last_error.take().as_deref(), Some(e), "{w}");
+        assert_eq!(f.state.undo_depth(), depth, "{w}: a refusal is no undo step");
+    }
+    assert!(f.verb("marker-renumber 10 10"));
+    assert_eq!(f.last_error.take(), None);
+    assert_eq!(f.note.take().as_deref(), Some("marker-renumber: 3 markers renamed"));
+    let got: Vec<(i64, String)> = f.state.timeline.markers.iter().map(|m| (m.at, m.name.clone())).collect();
+    assert_eq!(got, vec![(5, "M10".to_string()), (10, "M20".to_string()), (20, "M30".to_string())]);
+    assert_eq!(f.state.undo_depth(), depth + 1);
+    assert!(f.verb("marker-renumber 10 10"));
+    assert_eq!(f.last_error.take().as_deref(), Some("marker-renumber: the 3 auto-named markers already run M10 to M30 by 10 in time order"));
+    assert_eq!(f.note.take(), None);
+    assert_eq!(f.state.undo_depth(), depth + 1, "a refusal is no undo step");
+    assert!(f.verb("marker-renumber 10"));
+    assert_eq!(f.note.take().as_deref(), Some("marker-renumber: 2 markers renamed"));
+    assert!(f.verb("marker-renumber 10 1"));
+    assert_eq!(f.last_error.take().as_deref(), Some("marker-renumber: the 3 auto-named markers already run M10 to M12 in time order"));
+    assert_eq!(f.state.undo_depth(), depth + 2);
+    println!("striamarkerrenumberstep: bad steps / too many / bad start refused, M1 M2 M3 -> M10 M20 M30 (3 renamed), again refused by 10, step 1 -> 2 renamed, refusal without by");
+}
+
