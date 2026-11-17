@@ -523,6 +523,7 @@ fn transport() -> TetraNode {
         button("gap-longest", "Longest Gap"), // STRIAGAPLONGEST (SR9476): the playhead to the longest gap's start (THE `gap-longest` verb)
         button("gap-shortest", "Shortest Gap"), // STRIAGAPSHORTEST (SR9499): the playhead to the shortest gap's start (THE `gap-shortest` verb)
         button("gap-list", "Gaps List"), // STRIAGAPLIST (SR9515): notes the gap words' track's gaps in time order (THE `gap-list` verb)
+        button("gap-info", "Gap ?"), // STRIAGAPINFO (SR9601): notes the gap under the playhead and the reels either side (THE `gap-info` verb)
         button("help", "?"), // NLE5DKEYSHELPBUTTON (SR765): the keys help overlay on / off (THE `help` verb, like `?`)
     ])
 }
@@ -1220,5 +1221,27 @@ mod striagaplistall_tests {
         assert_eq!(face.message_text().as_deref(), Some("gap-list all: 2 gaps: V1 00:00:00:20 for 00:00:00:05, A1 00:00:00:20 for 00:00:00:05"));
         assert_eq!((face.state.undo_depth(), face.state.timeline == tl), (0, true));
         println!("striagaplistall: {:?}", face.message_text());
+    }
+}
+// ---- STRIAGAPINFO (LEDGER SR9601): the Gap ? button (named tail block) ----
+#[cfg(test)]
+mod striagapinfo_tests {
+    use super::*;
+
+    /// The transport carries a `Gap ?` button firing `gap-info`; on the synth fixture with the playhead at 22 (V1 empty
+    /// 20..25 between B and A) the message words that gap, with the playhead, the undo depth and the timeline unchanged.
+    #[test]
+    fn striagapinfo_button() {
+        let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
+        let hit = row.iter().find_map(|b| match b { TetraNode::Button { id, label, action: SMessage::Input { target, text } } if id == "gap-info" => Some((label.as_str(), target.as_str(), text.as_str())), _ => None });
+        assert_eq!(hit, Some(("Gap ?", SURFACE, "gap-info")));
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
+        face.state.seek(22);
+        let errors = drive(&mut face, "gap-info");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.message_text().as_deref(), Some("gap-info: V1 gap 00:00:00:20 .. 00:00:01:00, 00:00:00:05, between B and A"));
+        assert_eq!((face.state.playhead, face.state.undo_depth(), face.state.timeline == tl), (22, 0, true));
+        println!("striagapinfo: {:?}", face.message_text());
     }
 }

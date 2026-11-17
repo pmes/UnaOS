@@ -154,7 +154,7 @@ pub fn synth_fixture() -> (Timeline, Sources) {
 /// The transport verbs a button (or the headless witness) fires as `SMessage::Input { target: SURFACE, text }`.
 /// NLESIZEPOLICYUI (SR402): `size` cycles the selected clip's reel's size policy (timeline_core's `EditorState::verb`).
 /// NLEHOSTSAVE (SR677): `save` writes the timeline to the document's path through timeline_core's ONE writer.
-pub const VERBS: [&str; 41] = ["play", "prev", "next", "split", "delete", "undo", "redo", "zoom-", "zoom+", "[", "]", "{", "}", "lift", "size", "save", "export", "in", "out", "kind", "ease", "slip-", "slip+", "slide-", "slide+", "opacity-", "opacity+", "opacity-key", "opacity-unkey", "gap-prev", "gap-next", "gap-select", "gap-close", "gap-close-all", "gap-close-tracks", "gap-close-sync", "gaps", "gap-longest", "gap-shortest", "gap-list", "help"]; // STRIAGAPLIST (SR9515): `gap-list` notes the gap words' track's gaps in time order, read-only (file tail); STRIAGAPSHORTEST (SR9499): `gap-shortest` moves the playhead to the start of the shortest gap of the gap words' track (file tail); STRIAGAPLONGEST (SR9476): `gap-longest` moves the playhead to the start of the longest gap of the gap words' track (file tail); STRIAGAPSNOTE (SR9416): `gaps` notes the gap words' track's gaps and the common spans, read-only (file tail); STRIAGAPCLOSESYNC (SR9375): `gap-close-sync` closes the spans empty on every track (file tail); STRIAGAPCLOSETRACKS (SR9351): `gap-close-tracks` closes every gap on every track (file tail); STRIAGAPCLOSEALL (SR9329): `gap-close-all` closes every gap of the gap words' track (file tail); STRIAGAPWORDSKEYS (SR9307): the four gap words are transport buttons (file tail); STRIAOPACITYKEYSFACE (SR9085): `opacity-key` / `opacity-unkey` are transport buttons (the point at the playhead); STRIAOPACITYFACE (SR898): `opacity-` / `opacity+` step the selection's opacity 10 % (file tail); NLEFACEEXPORT (SR694): `export [<dir>] [h264|png|i420|y4m|raw]` off the face's thread (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` cycle the selected transition (file tail); NLE5DEXPORTRANGE (SR717): `in` / `out` mark the export range (file tail); NLE3ESLIPFACE (SR737): one-frame slip / slide (file tail); NLE5DKEYSHELPBUTTON (SR765): help (file tail)
+pub const VERBS: [&str; 42] = ["play", "prev", "next", "split", "delete", "undo", "redo", "zoom-", "zoom+", "[", "]", "{", "}", "lift", "size", "save", "export", "in", "out", "kind", "ease", "slip-", "slip+", "slide-", "slide+", "opacity-", "opacity+", "opacity-key", "opacity-unkey", "gap-prev", "gap-next", "gap-select", "gap-close", "gap-close-all", "gap-close-tracks", "gap-close-sync", "gaps", "gap-longest", "gap-shortest", "gap-list", "gap-info", "help"]; // STRIAGAPINFO (SR9601): `gap-info` notes the gap under the playhead and the reels either side, read-only (file tail); STRIAGAPLIST (SR9515): `gap-list` notes the gap words' track's gaps in time order, read-only (file tail); STRIAGAPSHORTEST (SR9499): `gap-shortest` moves the playhead to the start of the shortest gap of the gap words' track (file tail); STRIAGAPLONGEST (SR9476): `gap-longest` moves the playhead to the start of the longest gap of the gap words' track (file tail); STRIAGAPSNOTE (SR9416): `gaps` notes the gap words' track's gaps and the common spans, read-only (file tail); STRIAGAPCLOSESYNC (SR9375): `gap-close-sync` closes the spans empty on every track (file tail); STRIAGAPCLOSETRACKS (SR9351): `gap-close-tracks` closes every gap on every track (file tail); STRIAGAPCLOSEALL (SR9329): `gap-close-all` closes every gap of the gap words' track (file tail); STRIAGAPWORDSKEYS (SR9307): the four gap words are transport buttons (file tail); STRIAOPACITYKEYSFACE (SR9085): `opacity-key` / `opacity-unkey` are transport buttons (the point at the playhead); STRIAOPACITYFACE (SR898): `opacity-` / `opacity+` step the selection's opacity 10 % (file tail); NLEFACEEXPORT (SR694): `export [<dir>] [h264|png|i420|y4m|raw]` off the face's thread (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` cycle the selected transition (file tail); NLE5DEXPORTRANGE (SR717): `in` / `out` mark the export range (file tail); NLE3ESLIPFACE (SR737): one-frame slip / slide (file tail); NLE5DKEYSHELPBUTTON (SR765): help (file tail)
 
 /// One editor window's model: the state, the media, the canvas size and pixel order, the transport.
 pub struct Face {
@@ -3188,7 +3188,7 @@ impl Face {
 impl Face {
     /// STRIAGAPWORDSKEYS: a gap word through the one dispatch, its span on the note; `None` for any other word.
     fn gap_word(&mut self, v: &str) -> Option<bool> {
-        if let Some(a) = v.strip_prefix("gap-list ") { return Some(self.gap_list_arg_word(a.trim())); } if v == "gap-list" { return Some(self.gap_list_word(v)); } if matches!(v, "gap-longest" | "gap-shortest") { return Some(self.gap_longest_word(v)); } if !matches!(v, "gap-prev" | "gap-next" | "gap-select" | "gap-close" | "gap-close-all" | "gap-close-tracks" | "gap-close-sync") { // STRIAGAPLISTALL (SR9536): `gap-list all` and a refused argument (file tail); STRIAGAPLIST (SR9515): `gap-list` through the gap words' one dispatch (file tail); STRIAGAPSHORTEST (SR9499): `gap-shortest` too, the word as the parameter; STRIAGAPLONGEST (SR9476): `gap-longest` through the gap words' one dispatch (file tail)
+        if v == "gap-info" { return Some(self.gap_info_word(v)); } if let Some(a) = v.strip_prefix("gap-list ") { return Some(self.gap_list_arg_word(a.trim())); } if v == "gap-list" { return Some(self.gap_list_word(v)); } if matches!(v, "gap-longest" | "gap-shortest") { return Some(self.gap_longest_word(v)); } if !matches!(v, "gap-prev" | "gap-next" | "gap-select" | "gap-close" | "gap-close-all" | "gap-close-tracks" | "gap-close-sync") { // STRIAGAPINFO (SR9601): `gap-info` through the gap words' one dispatch (file tail); STRIAGAPLISTALL (SR9536): `gap-list all` and a refused argument (file tail); STRIAGAPLIST (SR9515): `gap-list` through the gap words' one dispatch (file tail); STRIAGAPSHORTEST (SR9499): `gap-shortest` too, the word as the parameter; STRIAGAPLONGEST (SR9476): `gap-longest` through the gap words' one dispatch (file tail)
             return None;
         }
         if matches!(v, "gap-next" | "gap-prev") { let ph = self.state.playhead; match self.state.verb(v).unwrap_or(Err(EditError::Gap)) { Ok(()) => { self.last_error = None; self.note = self.gap_step_note(v); } Err(e) => self.last_error = Some(self.gap_step_refusal(v, ph, &e)), } return Some(true); } let before = self.state.gap_here(); let n = self.state.gap_count(); let (gn, gm) = self.state.gap_tally(); let sync = self.state.timeline.common_gaps(); let (sn, st) = (sync.len(), sync.iter().map(|(a, b)| b - a).sum::<i64>()); // STRIAGAPSTEP (SR9558): the gap step words' note and refusal (file tail); STRIAGAPCLOSESYNC (SR9375): the spans and ticks `gap-close-sync` will close (file tail); STRIAGAPCLOSETRACKS (SR9351): the gaps and tracks `gap-close-tracks` will close (file tail); STRIAGAPCLOSEALL (SR9329): the gaps `gap-close-all` will close (file tail)
@@ -3512,5 +3512,60 @@ impl Face {
             (EditError::Gap, Ok(t)) => format!("{v}: no gap {} {} on {}", if v == "gap-next" { "after" } else { "before" }, gaps_at(tl.fps(), ph), gaps_note_label(tl, t)),
             _ => format!("{v}: {e}"),
         }
+    }
+}
+
+// ---- STRIAGAPINFO (LEDGER SR9601): gap-info, the gap under the playhead (named tail block) ----
+// `gap-info` (VERBS, the transport's `Gap ?` button; taken by the gap dispatch `gap_word` on its first line) notes the gap
+// the playhead is in on the gap words' track (`EditorState::gap_words_track`), found through the core's ONE here fn
+// `EditorState::gap_here` (`Timeline::gap_at` over the one walk `Timeline::track_gaps`): `gap-info: V1 gap 00:00:00:20 ..
+// 00:00:01:00, 00:00:00:05, between B and A` (start / end `gaps_at`, length `gaps_len`, label `gaps_note_label`, the reels
+// through `gap_info_reel`: the clip covering the tick before the gap and the clip at its end); a gap from tick 0 reads
+// `before <reel>`. On a clip: `gap-info: V1 no gap at <tc>, in <reel>`; past the last clip (no trailing gap exists):
+// `, past the last clip`; a track with no clip: `, no clip on the track`. No track refuses `gap-info: <EditError>` as the
+// gap words do. A view word: no commit, no undo step, not dirty, the playhead and selection untouched.
+// Owed: NLE-GAP-INFO-KEY, NLE-GAP-INFO-KERNEL.
+
+/// STRIAGAPINFO: the reel of the clip on `track` showing tick `t` (`Timeline::clip_at`, then `Timeline::source`'s reel);
+/// `None` when no clip covers `t`.
+fn gap_info_reel(tl: &Timeline, track: usize, t: i64) -> Option<String> {
+    let c = tl.tracks.get(track)?.clips.get(tl.clip_at(track, t)?)?;
+    tl.source(c.src).map(|s| s.reel.clone())
+}
+
+impl Face {
+    /// STRIAGAPINFO: `gap-info`: the gap under the playhead and the reels either side, or what the playhead is on;
+    /// read-only. No track refuses as the gap words do.
+    fn gap_info_word(&mut self, v: &str) -> bool {
+        match self.state.gap_words_track() {
+            Ok(t) => {
+                let tl = &self.state.timeline;
+                let (fps, ph) = (tl.fps(), self.state.playhead);
+                let label = gaps_note_label(tl, t);
+                let note = match self.state.gap_here() {
+                    Some((a, b)) => {
+                        let after = gap_info_reel(tl, t, b).unwrap_or_default();
+                        let before = if a > 0 { gap_info_reel(tl, t, a - 1) } else { None };
+                        let side = match before {
+                            Some(r) => format!("between {r} and {after}"),
+                            None => format!("before {after}"),
+                        };
+                        format!("{v}: {label} gap {} .. {}, {}, {side}", gaps_at(fps, a), gaps_at(fps, b), gaps_len(tl, b - a))
+                    }
+                    None => {
+                        let why = match gap_info_reel(tl, t, ph) {
+                            Some(r) => format!("in {r}"),
+                            None if tl.tracks[t].clips.is_empty() => String::from("no clip on the track"),
+                            None => String::from("past the last clip"),
+                        };
+                        format!("{v}: {label} no gap at {}, {why}", gaps_at(fps, ph))
+                    }
+                };
+                self.last_error = None;
+                self.note = Some(note);
+            }
+            Err(e) => self.last_error = Some(format!("{v}: {e}")),
+        }
+        true
     }
 }
