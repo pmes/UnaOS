@@ -27009,3 +27009,55 @@ fn striaselecthere_face_word() {
     assert_eq!((face.state.playhead, face.state.undo_depth(), face.dirty()), (12, 0, false), "a view word: no step, not dirty");
     println!("striaselecthere: VERBS[{}] select-here; set {:?}", VERBS.len() - 2, face.state.set);
 }
+
+// ---- STRIAMARKERLIST (LEDGER SR9468): marker-list on the face, the note (named tail block) ----
+
+/// `marker-list` sits before `help`; it notes at most five markers around the marker under the playhead, else the nearest
+/// (a tie: the earlier), that one bracketed, `..` where markers are left out, the count when more than five exist;
+/// nothing moves, nothing is committed, nothing is dirtied.
+#[test]
+fn striamarkerlist_face_word_lists_around_the_nearest_marker() {
+    let help = VERBS.iter().position(|v| *v == "help").unwrap();
+    assert!(VERBS.iter().position(|v| *v == "marker-list").is_some_and(|i| i < help), "marker-list before help");
+    let mut f = striamarkerjumpkeys_face();
+    let mut tl = f.state.timeline.clone();
+    for j in 1..=7i64 {
+        tl = tl.mark(2 * j, &format!("M{j}")).unwrap();
+    }
+    f.state.timeline = tl;
+    assert!(f.verb("in"));
+    let (tl, depth, marks, sel, dirty) = (f.state.timeline.clone(), f.state.undo_depth(), f.marks(), f.state.selection, f.dirty());
+    for (ph, want) in [
+        (2, "marker-list: [M1 00:00:00:02], M2 00:00:00:04, M3 00:00:00:06, M4 00:00:00:08, M5 00:00:00:10 ..; 7 markers"),
+        (9, "marker-list: .. M2 00:00:00:04, M3 00:00:00:06, [M4 00:00:00:08], M5 00:00:00:10, M6 00:00:00:12 ..; 7 markers"),
+        (30, "marker-list: .. M3 00:00:00:06, M4 00:00:00:08, M5 00:00:00:10, M6 00:00:00:12, [M7 00:00:00:14]; 7 markers"),
+    ] {
+        f.state.seek(ph);
+        let _ = f.last_error.take();
+        assert!(f.verb("marker-list"), "{ph}");
+        assert_eq!(f.note.take().as_deref(), Some(want), "{ph}");
+        assert_eq!(f.last_error, None, "{ph}");
+        assert_eq!((f.state.playhead, f.state.undo_depth(), f.marks(), f.state.selection, f.dirty()), (ph, depth, marks, sel, dirty), "{ph}");
+        assert_eq!(f.state.timeline, tl, "{ph}");
+    }
+    println!("striamarkerlist: start / middle tie / end windows noted, nothing committed");
+}
+
+/// No marker notes so; five or fewer markers list them all with no dots and no count; with a non-integral time base the
+/// times are ticks.
+#[test]
+fn striamarkerlist_no_marker_few_and_tick_form() {
+    let mut f = striamarkerjumpkeys_face();
+    assert!(f.verb("marker-list"));
+    assert_eq!(f.note.take().as_deref(), Some("marker-list: no marker"));
+    f.state.timeline = f.state.timeline.mark(12, "M1").unwrap().mark(20, "M2").unwrap().mark(24, "M3").unwrap();
+    f.state.seek(19);
+    assert!(f.verb("marker-list"));
+    assert_eq!(f.note.take().as_deref(), Some("marker-list: M1 00:00:00:12, [M2 00:00:00:20], M3 00:00:00:24"));
+    f.state.timeline.tb = timeline_core::Timebase { num: 1001, den: 30000 };
+    f.state.seek(13);
+    assert!(f.verb("marker-list"));
+    assert_eq!(f.note.take().as_deref(), Some("marker-list: [M1 12], M2 20, M3 24"));
+    assert_eq!(f.state.undo_depth(), 0);
+    println!("striamarkerlist: no marker / few / tick form noted");
+}

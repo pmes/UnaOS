@@ -670,6 +670,7 @@ fn transport() -> TetraNode {
         button("marker-clear-marks", "Clear Markers In Marks"), // STRIAMARKERCLEARMARKS (SR9457): every marker inside the export marks removed (THE `marker-clear-marks` verb)
         button("select-at-markers", "Select At Markers"), // STRIASELECTMARKERCLIPS (SR9463): every clip starting on a marker selected (a view word)
         button("select-here", "Sel Here"), // STRIASELECTHERE (SR9461): every clip under the playhead selected (a view word)
+        button("marker-list", "Markers ?"), // STRIAMARKERLIST (SR9468): a note listing up to five markers around the playhead (a view word)
         TetraNode::TextField { id: nle_face::HELP_FIELD.into(), placeholder: "find a key".into(), action: quartzite::tetra::TextAction::ConsoleInput, secret: false }, button("headers", "Hdr"), button("label", "Label"), button("loop", "Loop"), button("heal", "Heal"), button("through", "Through"), button("goto-sel", "Go Sel"), button("through-marks", "Thru Marks"), button("goto-edit", "Go Edit"), button("goto-redo", "Go Redo"), button("track-clear", "Clear Track"), button("goto-saved", "Go Saved"), button("changed", "Changed ?"), button("track-clear-after", "Clear After"), button("track-clear-before", "Clear Before"), button("track-clear-marks", "Clear Marks Span"), button("track-cut-marks", "Cut Marks Span"), button("help", "?"), // STRIAUNDOHISTORY (SR876): the undo history on the message line; NLE5DKEYSHELPBUTTON (SR765): the keys help overlay on / off (THE `help` verb, like `?`); STRIAAUDIOCROSSFADE (SR860): Xfade puts / takes the selected audio clip's head crossfade; STRIAXFADECURVEBUTTON (SR925): Curve swaps its curve linear / equal; STRIAHELPMORE (SR977): the help query field before it; STRIATRACKSTHREE (SR9038): the track header column on / off; STRIACLIPLABEL (SR9203): the selection's colour label stepped (THE `label` verb); STRIAPLAYLOOP (SR9253): the play loop on / off (THE `loop` verb); STRIACLIPHEAL (SR9261): the selected through edits healed (THE `heal` verb); STRIACLIPHEALMORE (SR9281): every clip on a through edit selected (THE `through` verb); STRIAGOTOSELECTION (SR9288): the playhead to the selection (THE `goto-sel` verb); STRIATHROUGHMARK (SR9299): the through edits' dashed ticks shown / hidden (THE `through-marks` verb); STRIAGOTOEDIT (SR9305): the playhead to where the last edit changed the timeline (THE `goto-edit` verb); STRIAGOTOREDO (SR9326): the playhead to where the next redo changes the timeline (THE `goto-redo` verb); STRIATRACKCLEAR (SR9321): the selected clip's track emptied (THE `track-clear` verb); STRIAGOTOSAVED (SR9344): the playhead to where the timeline differs from the saved one (THE `goto-saved` verb); STRIACHANGEDNOTE (SR9360): a note of how the timeline differs from the saved one (THE `changed` verb); STRIATRACKCLEARSIDE (SR9359): the selected clip's track cleared after / before the playhead (THE `track-clear-after` / `track-clear-before` verbs); STRIATRACKCLEARMARKS (SR9380): the selected clip's track cleared between the export marks (THE `track-clear-marks` verb); STRIATRACKCUTMARKS (SR9407): the selected clip's track cut between the export marks, the span closed (THE `track-cut-marks` verb)
     ])
 }
@@ -7843,5 +7844,35 @@ mod striaselecthere_tests {
         let TetraNode::HStack(row) = &top[1] else { panic!("no transport row") };
         let pairs: Vec<(&str, &str)> = row.iter().map(|b| match b { TetraNode::Button { id, label, .. } => (id.as_str(), label.as_str()), _ => ("", "") }).collect();
         assert!(pairs.contains(&("select-here", "Sel Here")) && pairs.last() == Some(&("help", "?")), "{pairs:?}");
+    }
+}
+
+// ---- STRIAMARKERLIST (LEDGER SR9468): the Markers ? button and the `marker-list` token (named tail block) ----
+
+#[cfg(test)]
+mod striamarkerlist_tests {
+    use super::*;
+
+    /// STRIAMARKERLIST M3: the row carries `marker-list` labelled `Markers ?` before the help button; the token is the
+    /// face's word; driven, the message row is the note and nothing is committed.
+    #[test]
+    fn striamarkerlist_button_and_token() {
+        let TetraNode::VStack(top) = editor_tree() else { panic!("not a VStack") };
+        let TetraNode::HStack(row) = &top[1] else { panic!("no transport row") };
+        let pos = |want: &str| row.iter().position(|b| matches!(b, TetraNode::Button { action: SMessage::Input { text, .. }, .. } if text == want));
+        let (list, help) = (pos("marker-list").expect("a marker-list button"), pos("help").expect("a help button"));
+        assert!(list < help);
+        assert!(matches!(&row[list], TetraNode::Button { label, .. } if label == "Markers ?"));
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        assert!(matches!(token(&face, "marker-list").as_deref(), Some([SMessage::Input { text, .. }]) if text == "marker-list"));
+        assert!(face.verb("mark"));
+        let _ = face.last_error.take();
+        let depth = face.state.undo_depth();
+        let errors = drive(&mut face, "marker-list");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.message_text().as_deref(), Some("marker-list: [M1 00:00:00:00]"));
+        assert_eq!(face.state.undo_depth(), depth);
+        println!("striamarkerlist witness: {}", face.message_text().unwrap_or_default());
     }
 }
