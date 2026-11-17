@@ -185,6 +185,7 @@ fn token(face: &Face, tok: &str) -> Option<Vec<SMessage>> {
         }
         ["wheel", n] => SMessage::BrowserScroll(0.0, -nle_face::WHEEL_STEP * px(n)?, 0),
         [v] if nle_face::VERBS.contains(v) => SMessage::Input { target: SURFACE.into(), text: v.to_string() },
+        [v @ ("top" | "tail" | "top-ripple" | "tail-ripple")] => SMessage::Input { target: SURFACE.into(), text: v.to_string() }, // STRIATOPTAIL (SR9213): the trim-to-playhead words (timeline_core editor.rs file tail), typed words with no button
         [w @ ("kind" | "ease" | "opacity" | "opacity-key"), arg] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {arg}") }, // STRIAOPACITYKEYSFACE (SR9085): `opacity-key:40`; STRIAOPACITYFACE (SR898): `opacity:50`; NLETRANSITIONFACE (SR691): `kind:W007`, `ease:in`
         ["help"] => SMessage::Input { target: SURFACE.into(), text: "help".into() }, // NLE5DKEYSHELP (SR744) / NLE5DKEYSHELPBUTTON (SR765): the keys help word and button
         _ => return None,
@@ -955,5 +956,31 @@ mod striaopacitykeysface_tests {
         assert_eq!(face.message_text().as_deref(), Some("opacity key cleared at 12"));
         assert_eq!(face.state.selected().map(|c| c.opacity_keys.is_empty()), Some(true));
         println!("striaopacitykeysface: buttons {:?}", &ids[n - 3..]);
+    }
+}
+
+// ---- STRIATOPTAIL (LEDGER SR9213): `--do top` and its siblings reach the editor's trim to the playhead (named tail block) ----
+#[cfg(test)]
+mod striatoptail_tests {
+    use super::*;
+
+    /// `at:13:0` selects B[0,10)@10 at 13; `top` trims its head to the playhead (src_in 3, at 13) in one undo step; the
+    /// ripple word is a token too (refused by name at B's new head: not strictly inside); a word that is no token is refused.
+    #[test]
+    fn striatoptail_do_top_and_ripple() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let errors = drive(&mut face, "at:13:0");
+        assert!(errors.is_empty(), "{errors:?}");
+        let d0 = face.state.undo_depth();
+        let errors = drive(&mut face, "top");
+        assert!(errors.is_empty(), "{errors:?}");
+        let c = face.state.timeline.tracks[0].clips[1];
+        assert_eq!((c.src_in, c.at, face.state.undo_depth()), (3, 13, d0 + 1));
+        let tl1 = face.state.timeline.clone();
+        assert_eq!(drive(&mut face, "tail-ripple"), vec![format!("tail-ripple: {}", timeline_core::EditError::NoClip)], "13 is B's head now: not strictly inside");
+        assert_eq!(face.state.timeline, tl1);
+        assert_eq!(drive(&mut face, "toptail"), vec!["bad token toptail".to_string()]);
+        println!("striatoptail: --do top -> B src_in {} at {}", c.src_in, c.at);
     }
 }

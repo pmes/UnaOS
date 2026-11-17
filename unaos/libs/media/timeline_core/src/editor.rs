@@ -305,7 +305,7 @@ impl EditorState {
 /// NLE6KEYSLABELS (rmbp-ledger B968): `zoom0` puts the zoom back to [`ZOOM_DEFAULT`] (the kernel's `0` key).
 impl EditorState {
     pub fn verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
-        let ph = self.playhead; if let Some(r) = self.opacity_key_verb(v) { return Some(r); } if let Some(r) = self.opacity_verb(v) { return Some(r); } if let Some(r) = self.size_verb(v) { return Some(r); } if let Some(r) = self.look_verb(v) { return Some(r); } // STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` (file tail); STRIAOPACITY (SR868): `opacity <pct>` (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` (file tail); NLESIZEPOLICYUI (SR402): the `size` words (file tail)
+        if let Some(r) = self.top_tail_verb(v) { return Some(r); } let ph = self.playhead; if let Some(r) = self.opacity_key_verb(v) { return Some(r); } if let Some(r) = self.opacity_verb(v) { return Some(r); } if let Some(r) = self.size_verb(v) { return Some(r); } if let Some(r) = self.look_verb(v) { return Some(r); } // STRIATOPTAIL (SR9213): `top` / `tail` / `top-ripple` / `tail-ripple` (file tail); STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` (file tail); STRIAOPACITY (SR868): `opacity <pct>` (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` (file tail); NLESIZEPOLICYUI (SR402): the `size` words (file tail)
         Some(match v {
             "prev" => {
                 self.nudge(-1);
@@ -802,4 +802,59 @@ fn key_step(tl: &crate::Timeline, pick: (usize, usize), ph: i64, d: i16) -> Opti
     }
     let pct = (c.opacity_at(ph) as i16 + d).clamp(0, crate::OPAQUE as i16) as u8;
     Some(tl.set_opacity_key(&[pick], ph, Some(pct)))
+}
+
+// ---- STRIATOPTAIL (LEDGER SR9213): top / tail to the playhead through the trim ops (named tail block) ----
+// `top` removes the part of each picked clip BEFORE the playhead, `tail` the part AFTER it; `top-ripple` / `tail-ripple`
+// close the gap. The picks: the selected set's clips the playhead falls strictly inside (a selected clip not under it is
+// skipped), or, with nothing selected, every such clip of every track. Each pick goes through ONE of the model's four trim
+// ops (`Timeline::trim_in` / `trim_out` / `ripple_trim_in` / `ripple_trim_out`) at the source tick the playhead shows
+// (`Clip::key_tick`, THE clock), on one working value in DESCENDING (track, idx) order (a ripple shifts only clips after
+// its pick; no op reorders clips), then ONE `commit`. No pick: `EditError::NoClip`; any op's refusal is returned whole and
+// nothing is committed. The selection and the playhead stay.
+impl EditorState {
+    /// Trim every picked clip's `edge` to the playhead (`ripple`: through the ripple trims), ONE commit.
+    pub fn top_tail(&mut self, edge: Edge, ripple: bool) -> Result<(), EditError> {
+        let ph = self.playhead;
+        let under = |tl: &Timeline, (t, i): (usize, usize)| tl.tracks.get(t).and_then(|tr| tr.clips.get(i)).is_some_and(|c| c.at < ph && ph < c.end());
+        let mut picks: Vec<(usize, usize)> = if self.set.is_empty() {
+            let mut all = Vec::new();
+            for (t, tr) in self.timeline.tracks.iter().enumerate() {
+                for i in 0..tr.clips.len() {
+                    all.push((t, i));
+                }
+            }
+            all
+        } else {
+            self.set.clone()
+        };
+        picks.retain(|&p| under(&self.timeline, p));
+        if picks.is_empty() {
+            return Err(EditError::NoClip);
+        }
+        picks.sort_unstable();
+        let mut tl = self.timeline.clone();
+        for &(t, i) in picks.iter().rev() {
+            let k = tl.tracks[t].clips[i].key_tick(ph);
+            tl = match (edge, ripple) {
+                (Edge::In, false) => tl.trim_in(t, i, k)?,
+                (Edge::Out, false) => tl.trim_out(t, i, k)?,
+                (Edge::In, true) => tl.ripple_trim_in(t, i, k)?,
+                (Edge::Out, true) => tl.ripple_trim_out(t, i, k)?,
+            };
+        }
+        self.commit(tl);
+        Ok(())
+    }
+    /// The top / tail words of [`EditorState::verb`]; `None` for any other word.
+    fn top_tail_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
+        let (edge, ripple) = match v {
+            "top" => (Edge::In, false),
+            "tail" => (Edge::Out, false),
+            "top-ripple" => (Edge::In, true),
+            "tail-ripple" => (Edge::Out, true),
+            _ => return None,
+        };
+        Some(self.top_tail(edge, ripple))
+    }
 }
