@@ -27215,7 +27215,7 @@ fn striawords_lists_the_matching_words() {
     assert_eq!(f.note.take(), Some(format!("words: {} words, {} key actions, try words <text>", VERBS.len(), stria::nle_face::KEYS.iter().map(|k| k.1).enumerate().filter(|&(i, a)| !VERBS.contains(&a) && !stria::nle_face::KEYS[..i].iter().any(|k| k.1 == a)).count())));
     for (w, want) in [
         ("words ZOOM", "words ZOOM: zoom- (-), zoom+ (+)"),
-        ("words key", "words key: key-for"),
+        ("words key", "words key: key-for, key-of"),
         ("words marker   colour", "words marker colour: marker colour"),
     ] {
         assert!(f.verb(w), "{w}");
@@ -28308,4 +28308,48 @@ fn striatransitionpick_face_picks() {
     assert!(face.verb("transition-pick 3"));
     assert_eq!(face.note.as_deref(), Some("transition-info: D to black on V1 at 00:00:01:10, 00:00:00:04, linear"), "the same track: the picked transition's");
     println!("striatransitionpick: {:?}", face.note);
+}
+
+// ---- STRIAKEYOF (LEDGER SR9502): the key-of word names the action a key fires (named tail block) ----
+
+/// `key-of` is a transport word before `help`; through `Face::verb` (and `Face::on`'s Input road) it notes the action
+/// a key name fires from the one key table (whole, case-sensitive, or the help's shown name: `Space`), with its help
+/// phrase when the phrase is not the action itself; a name that fires nothing notes `no action`; a bare word is
+/// refused true; a view word: the timeline, the undo stack and dirty unmoved.
+#[test]
+fn striakeyof_names_the_action_of_a_key() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, VERBS, action_of, synth_fixture};
+    let help = VERBS.iter().position(|v| *v == "help").unwrap();
+    let i = VERBS.iter().position(|x| *x == "key-of").expect("key-of is a VERBS word");
+    assert!(i < help, "key-of before help");
+    assert_eq!(action_of(" "), Some("play"));
+    assert_eq!(action_of("Space"), Some("play"));
+    assert_eq!(action_of("space"), None);
+    let (tl, src) = synth_fixture();
+    let tl0 = tl.clone();
+    let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+    assert!(f.verb("key-of"));
+    assert_eq!(f.last_error.take().as_deref(), Some("key-of: name a key (key-of <key name>)"));
+    assert_eq!(f.note, None);
+    for (w, want) in [
+        ("key-of Ctrl+Alt+Shift+I", "key-of Ctrl+Alt+Shift+I: marker-clips (drop a marker at every clip start)"),
+        ("key-of Space", "key-of Space: play (play / pause)"),
+        ("key-of ?", "key-of ?: help (show / hide this help)"),
+        ("key-of j", "key-of j: shuttle- (play backward (again: faster))"),
+        ("key-of k", "key-of k: stop"),
+        ("key-of Z", "key-of Z: redo"),
+        ("key-of F5", "key-of F5: no action"),
+        ("key-of ctrl+z", "key-of ctrl+z: no action"),
+    ] {
+        assert!(f.verb(w), "{w}");
+        assert_eq!(f.last_error.take(), None, "{w}");
+        assert_eq!(f.note.take().as_deref(), Some(want), "{w}");
+    }
+    assert!(f.on(&bandy::SMessage::Input { target: stria::nle_face::SURFACE.into(), text: "key-of Ctrl+z".into() }));
+    assert_eq!(f.note.take().as_deref(), Some("key-of Ctrl+z: undo"));
+    assert_eq!(f.state.timeline, tl0);
+    assert!(!f.dirty(), "a view word is not dirty");
+    assert!(f.verb("undo"));
+    assert_eq!(f.state.timeline, tl0, "key-of pushed no undo step");
+    println!("striakeyof: key-of Ctrl+Alt+Shift+I -> marker-clips; Space -> play; F5 -> no action");
 }
