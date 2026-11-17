@@ -564,7 +564,7 @@ fn transport() -> TetraNode {
         button("info", "Info"), // STRIASOURCEINFO (SR875): the selected clip's reel line, standing five seconds on the message row
         button("track-up", "Track Up"), button("track-down", "Track Down"), // STRIATRACKREORDER (SR877): the selected clip's track swaps with its same-kind neighbour
         button("meters-reset", "Reset Meters"), button("opacity-", "Opacity -"), button("opacity+", "Opacity +"), button("opacity-key", "Key"), button("opacity-unkey", "Unkey"), button("clip-off", "Off"), button("swap-prev", "Swap <"), button("swap-next", "Swap >"), button("opacity-ease", "Key ease"), // STRIAOPACITYFACE (SR898): the selected clips' opacity 10 % down / up (THE `opacity-` / `opacity+` verbs); STRIAOPACITYKEYSFACE (SR9085): the opacity point at the playhead set / cleared (THE `opacity-key` / `opacity-unkey` verbs); STRIACLIPDISABLE (SR9199): the selected clips switched off / on (THE `clip-off` verb); STRIACLIPSWAP (SR9204): the selected clip trades places with its neighbour; STRIAOPACITYEASEFACE (SR9212): the leave of the point at the playhead cycled (THE bare `opacity-ease` verb)
-        button("paste-insert", "Paste Insert"), button("paste-over", "Paste Over"), // STRIAPASTEINSERT (SR896): the clipboard laid at the playhead rippling the track / carving what is there
+        button("paste-insert", "Paste Insert"), button("paste-over", "Paste Over"), button("dup", "Dup"), button("dup-ripple", "Dup Ripple"), // STRIACLIPDUP (SR9202): a copy of each selected clip after the set's last clip, refused on overlap / rippling (THE `dup` / `dup-ripple` verbs); STRIAPASTEINSERT (SR896): the clipboard laid at the playhead rippling the track / carving what is there
         button("snap", "Snap"), // STRIASNAPTOGGLE (SR892): the drag snap default on / off (THE `snap` word)
         button("bright-", "Bright -"), button("bright+", "Bright +"), button("contrast-", "Contrast -"), button("contrast+", "Contrast +"), button("sat-", "Sat -"), button("sat+", "Sat +"), // STRIAGRADEFACE (SR899): step the selected clip's grade (timeline_core's words)
         button("normalize", "Normalize"), // STRIANORMALIZE (SR878): the selected audio clip's gain to its exact peak at -1 dBFS
@@ -1687,7 +1687,7 @@ mod striapasteinsert_tests {
         let TetraNode::VStack(top) = editor_tree() else { panic!("not a VStack") };
         let TetraNode::HStack(row) = &top[1] else { panic!("no transport row") };
         let words: Vec<String> = row.iter().filter_map(|b| match b { TetraNode::Button { action: SMessage::Input { text, .. }, .. } => Some(text.clone()), _ => None }).collect();
-        assert_eq!(words[words.len() - 3..], ["paste-insert", "paste-over", "help"]);
+        let p = words.iter().position(|w| w == "paste-insert").expect("paste-insert"); assert!(words[p..p + 2] == ["paste-insert", "paste-over"] && words.last().map(String::as_str) == Some("help")); // STRIACLIPDUP (SR9202): the dup buttons now sit between these and help
         println!("striapasteinsert witness: V1 {v1:?}");
     }
 }
@@ -4105,5 +4105,31 @@ mod striaopacityeaseface_tests {
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(face.message_text().as_deref(), Some("opacity key: 40 % at 12 hold"));
         println!("striaopacityeaseface: buttons {:?}", &ids[n - 2..]);
+// ---- STRIACLIPDUP (LEDGER SR9202): the dup / dup-ripple buttons and `--do` words (named tail block) ----
+
+#[cfg(test)]
+mod striaclipdup_tests {
+    use super::*;
+
+    /// `--do at:12:0,dup`: B (V1, 0..10 at 10) gets a copy at 20, no error, ONE undo step; `dup-ripple` then ripples
+    /// V1; the two buttons sit before the help button.
+    #[test]
+    fn striaclipdup_witness_dup_tokens() {
+        let (tl, src) = nle_face::synth_fixture();
+        let tl0 = tl.clone();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let errors = drive(&mut face, "at:12:0,dup");
+        assert_eq!(errors, vec!["dup: clips overlap".to_string()], "A 23..33 sits at 25");
+        let errors = drive(&mut face, "dup-ripple");
+        assert!(errors.is_empty(), "{errors:?}");
+        let v1: Vec<(i64, i64, i64)> = face.state.timeline.tracks[0].clips.iter().map(|c| (c.src_in, c.src_out, c.at)).collect();
+        assert_eq!(v1, vec![(13, 23, 0), (0, 10, 10), (0, 10, 20), (23, 33, 35)]);
+        assert_eq!(face.state.timeline.tracks[1], tl0.tracks[1]);
+        assert_eq!((face.state.undo_depth(), face.state.selection), (1, Some((0, 2))));
+        let TetraNode::VStack(top) = editor_tree() else { panic!("not a VStack") };
+        let TetraNode::HStack(row) = &top[1] else { panic!("no transport row") };
+        let words: Vec<String> = row.iter().filter_map(|b| match b { TetraNode::Button { action: SMessage::Input { text, .. }, .. } => Some(text.clone()), _ => None }).collect();
+        assert_eq!(words[words.len() - 3..], ["dup", "dup-ripple", "help"]);
+        println!("striaclipdup witness: V1 {v1:?}");
     }
 }
