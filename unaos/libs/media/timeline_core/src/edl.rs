@@ -642,3 +642,15 @@ fn group_comment(l: &str, line: usize, clip: Option<&mut Clip>) -> Result<(), Ed
 fn group_line(c: &Clip) -> String {
     if c.group == 0 { String::new() } else { format!("* UNA GROUP {}\n", c.group) }
 }
+
+// ---- STRIATRANSITIONINFO (LEDGER SR9439): a transition kind's word (named tail block) ----
+// The inverse of `transition_kind` over the ONE `WipeDir::code` table: the word the `kind <code>` parser takes and the EDL's
+// transition field spells (owed NLE-TRANSITION-KIND-WORD-SWAP: `code_field` and stria-view's `transition_json` onto it).
+
+/// STRIATRANSITIONINFO: a kind's CMX word: `D`, or `W<nnn>` (the SMPTE code, three digits).
+pub fn kind_code(k: TransitionKind) -> String {
+    match k {
+        TransitionKind::Dissolve => String::from("D"),
+        TransitionKind::Wipe(d) => format!("W{:03}", d.code()),
+    }
+}

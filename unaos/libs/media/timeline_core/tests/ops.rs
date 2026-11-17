@@ -672,3 +672,19 @@ fn strialinknote_linked_count() {
     st.select(0, 0).unwrap();
     assert_eq!((st.set.len(), st.linked_count()), (1, 0), "an unlinked clip");
 }
+
+// ---- STRIATRANSITIONINFO (LEDGER SR9439): a transition kind's word (named tail block) ----
+#[test]
+fn striatransitioninfo_kind_code() {
+    use timeline_core::{TransitionKind, WipeDir, edl::kind_code};
+    assert_eq!(kind_code(TransitionKind::Dissolve), "D");
+    let mut n = 0;
+    for code in 0..=999u16 {
+        if let Some(d) = WipeDir::from_code(code) {
+            assert_eq!(kind_code(TransitionKind::Wipe(d)), format!("W{code:03}"));
+            n += 1;
+        }
+    }
+    assert!(n > 0, "the built wipes");
+    println!("striatransitioninfo: {n} wipe words");
+}

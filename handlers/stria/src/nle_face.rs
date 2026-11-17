@@ -154,7 +154,7 @@ pub fn synth_fixture() -> (Timeline, Sources) {
 /// The transport verbs a button (or the headless witness) fires as `SMessage::Input { target: SURFACE, text }`.
 /// NLESIZEPOLICYUI (SR402): `size` cycles the selected clip's reel's size policy (timeline_core's `EditorState::verb`).
 /// NLEHOSTSAVE (SR677): `save` writes the timeline to the document's path through timeline_core's ONE writer.
-pub const VERBS: [&str; 30] = ["play", "prev", "next", "split", "delete", "undo", "redo", "zoom-", "zoom+", "[", "]", "{", "}", "lift", "size", "save", "export", "in", "out", "kind", "ease", "slip-", "slip+", "slide-", "slide+", "link", "unlink", "alone", "select-linked", "help"]; // NLEFACEEXPORT (SR694): `export [<dir>] [h264|png|i420|y4m|raw]` off the face's thread (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` cycle the selected transition (file tail); NLE5DEXPORTRANGE (SR717): `in` / `out` mark the export range (file tail); NLE3ESLIPFACE (SR737): one-frame slip / slide (file tail); NLE5DKEYSHELPBUTTON (SR765): help (file tail); STRIACLIPLINK (SR863): `link` / `unlink` the selection's clip group (timeline_core editor.rs tail); STRIALINKSELECT (SR9355): `select-linked` (timeline_core editor.rs tail)
+pub const VERBS: [&str; 31] = ["play", "prev", "next", "split", "delete", "undo", "redo", "zoom-", "zoom+", "[", "]", "{", "}", "lift", "size", "save", "export", "in", "out", "kind", "ease", "slip-", "slip+", "slide-", "slide+", "link", "unlink", "alone", "select-linked", "transition-info", "help"]; // NLEFACEEXPORT (SR694): `export [<dir>] [h264|png|i420|y4m|raw]` off the face's thread (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` cycle the selected transition (file tail); NLE5DEXPORTRANGE (SR717): `in` / `out` mark the export range (file tail); NLE3ESLIPFACE (SR737): one-frame slip / slide (file tail); NLE5DKEYSHELPBUTTON (SR765): help (file tail); STRIACLIPLINK (SR863): `link` / `unlink` the selection's clip group (timeline_core editor.rs tail); STRIALINKSELECT (SR9355): `select-linked` (timeline_core editor.rs tail); STRIATRANSITIONINFO (SR9439): `transition-info` notes the selected transition (file tail)
 
 /// One editor window's model: the state, the media, the canvas size and pixel order, the transport.
 pub struct Face {
@@ -236,7 +236,7 @@ impl Face {
     }
     /// A transport verb ([`VERBS`]); false for any other word.
     pub fn verb(&mut self, v: &str) -> bool {
-        if let Some(r) = self.link_note_word(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } // STRIALINKNOTE (SR9394): the link words' selection note (file tail); NLEHOSTSAVE (SR677): the save verb (file tail)
+        if let Some(r) = self.transition_info_word(v) { return r; } if let Some(r) = self.link_note_word(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } // STRIATRANSITIONINFO (SR9439): the selected transition's note (file tail); STRIALINKNOTE (SR9394): the link words' selection note (file tail); NLEHOSTSAVE (SR677): the save verb (file tail)
         let r = match v {
             "play" => {
                 self.playing = !self.playing;
@@ -3123,4 +3123,50 @@ impl Face {
         }
         Some(true)
     }
+}
+
+// ---- STRIATRANSITIONINFO (LEDGER SR9439): the selected transition's note (named tail block) ----
+// `transition-info` is a VIEW word: it writes the face note (SR955's slot) and nothing else, no undo step, not dirty, the
+// playhead, the selection and the marks untouched. Selected: `transition-info: <kind> on <label> at <time>, <length>,
+// <ease>` (kind `edl::kind_code`, ease `Ease::name`, the words the `kind` / `ease` parsers and the EDL spell); none
+// selected: `transition-info: none selected, <n> transition(s)` (video tracks' transitions), or `transition-info: no
+// transition`. Owed NLE-TRANSITION-INFO-KERNEL (the Player has no note line), NLE-TRANSITION-INFO-KEY (no key or chord).
+
+impl Face {
+    /// STRIATRANSITIONINFO: the `transition-info` word's note; `None` for any other word.
+    fn transition_info_word(&mut self, v: &str) -> Option<bool> {
+        if v != "transition-info" {
+            return None;
+        }
+        self.last_error = None;
+        self.note = Some(transition_info_line(&self.state));
+        Some(true)
+    }
+}
+
+/// STRIATRANSITIONINFO: the note for the selected transition, or the count of transitions when none is selected.
+fn transition_info_line(st: &EditorState) -> String {
+    let tl = &st.timeline;
+    if let (Some((t, _)), Some(x)) = (st.transition, st.selected_transition()) {
+        let kind = timeline_core::edl::kind_code(x.kind);
+        let (label, at, len) = (transition_info_label(tl, t), transition_info_tc(tl, x.at), transition_info_tc(tl, x.dur));
+        return format!("transition-info: {kind} on {label} at {at}, {len}, {}", x.ease.name());
+    }
+    match tl.tracks.iter().map(|tr| tr.transitions.len()).sum::<usize>() {
+        0 => "transition-info: no transition".to_string(),
+        n => format!("transition-info: none selected, {n} transition{}", if n == 1 { "" } else { "s" }),
+    }
+}
+
+/// STRIATRANSITIONINFO: tick `t` as the message row words it: `HH:MM:SS:FF`, or the tick when the time base is not an
+/// integer fps. The fold swaps this for `timeline_core::editor::jump_tc` (SR9303), the same rule.
+fn transition_info_tc(tl: &Timeline, t: i64) -> String {
+    tl.fps().map_or_else(|| t.to_string(), |f| timeline_core::edl::timecode(t, f))
+}
+
+/// STRIATRANSITIONINFO: track `t`'s label `V<n>` / `A<n>` (its number within its kind). The fold swaps this for
+/// `Timeline::track_label`, the same label.
+fn transition_info_label(tl: &Timeline, t: usize) -> String {
+    let k = if tl.tracks.get(t).is_some_and(|tr| tr.kind == Kind::Video) { "V" } else { "A" };
+    format!("{k}{}", tl.track_number(t).unwrap_or(0))
 }

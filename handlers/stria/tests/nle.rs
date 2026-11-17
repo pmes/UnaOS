@@ -3719,7 +3719,7 @@ fn strialinkslide_face_slide_word() {
 fn strialinkmore_face_alone_word() {
     let (tl, src) = synth_fixture();
     let mut face = nlefaceexport_face(tl, src);
-    assert_eq!(&VERBS[VERBS.len() - 3..], ["alone", "select-linked", "help"], "alone, select-linked, help");
+    assert!(VERBS.contains(&"alone") && VERBS.contains(&"select-linked") && VERBS.last() == Some(&"help"), "alone, select-linked, help last");
     assert!(face.verb("alone"));
     assert_eq!(face.last_error.take().as_deref(), Some("alone: no such clip"), "nothing selected, on the message row");
     face.state.select(0, 2).unwrap();
@@ -3740,7 +3740,7 @@ fn strialinkmore_face_alone_word() {
 fn strialinkselect_face_word() {
     let (tl, src) = synth_fixture();
     let mut face = nlefaceexport_face(tl, src);
-    assert_eq!(&VERBS[VERBS.len() - 2..], ["select-linked", "help"], "select-linked before help");
+    assert!(VERBS.contains(&"select-linked") && VERBS.last() == Some(&"help"), "select-linked, help last");
     face.state.select(0, 2).unwrap();
     assert!(face.verb("select-linked"));
     assert_eq!(face.last_error.take().as_deref(), Some("select-linked: nothing linked to the selection to add"), "unlinked, on the message row");
@@ -3816,4 +3816,33 @@ fn strialinknote_face_notes() {
     assert_eq!((face.last_error.take().as_deref(), face.note.as_deref()), (Some("select-linked: nothing linked to the selection to add"), None), "a taken input clears the stale note");
     assert_eq!(face.state.undo_depth(), 2, "link, unlink: the selection words add no step");
     println!("strialinknote: link / alone / select-linked / unlink notes; set {:?}", face.state.set);
+}
+
+// ---- STRIATRANSITIONINFO (LEDGER SR9439): the selected transition on the face note (named tail block) ----
+#[test]
+fn striatransitioninfo_face_notes() {
+    use timeline_core::{Ease, TransitionKind, WipeDir};
+    let (tl, src) = synth_fixture();
+    assert!(VERBS.contains(&"transition-info") && VERBS.last() == Some(&"help"), "the word, help last");
+    assert_eq!(&VERBS[VERBS.len() - 2..], ["transition-info", "help"], "transition-info before help");
+    let mut bare = nlefaceexport_face(tl.clone(), src);
+    assert!(bare.verb("transition-info"));
+    assert_eq!((bare.last_error.take(), bare.note.as_deref()), (None, Some("transition-info: no transition")));
+    let (_, src) = synth_fixture();
+    let tl = tl.add_transition(0, 10, TransitionKind::Dissolve, 4).unwrap().add_transition_to_black(0, 35, TransitionKind::Dissolve, 4).unwrap();
+    let mut face = nlefaceexport_face(tl.clone(), src);
+    assert!(face.verb("transition-info"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("transition-info: none selected, 2 transitions")));
+    face.state.select_transition(0, 0).unwrap();
+    let before = (face.state.timeline.clone(), face.state.undo_depth(), face.dirty(), face.state.playhead, face.state.set.clone(), face.state.selection, face.state.transition);
+    assert!(face.verb("transition-info"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("transition-info: D on V1 at 00:00:00:10, 00:00:00:04, linear")));
+    assert_eq!(face.message_text().as_deref(), Some("transition-info: D on V1 at 00:00:00:10, 00:00:00:04, linear"), "the note on the message row");
+    let after = (face.state.timeline.clone(), face.state.undo_depth(), face.dirty(), face.state.playhead, face.state.set.clone(), face.state.selection, face.state.transition);
+    assert_eq!(after, before, "a view word: no edit, no undo step, not dirty, playhead / selection / marks untouched");
+    face.state.set_transition_kind(TransitionKind::Wipe(WipeDir::LeftToRight)).unwrap();
+    face.state.set_transition_ease(Ease::InOut).unwrap();
+    assert!(face.verb("transition-info"));
+    assert_eq!(face.note.as_deref(), Some("transition-info: W001 on V1 at 00:00:00:10, 00:00:00:04, inout"));
+    println!("striatransitioninfo: {:?}", face.note);
 }
