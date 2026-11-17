@@ -626,7 +626,7 @@ fn transport() -> TetraNode {
         button("transitions", "Trans ?"), // STRIATRANSITIONSTEPMORE (SR9310): the note counts the transitions and their kinds (THE `transitions` verb)
         button("in-", "In -"), button("in+", "In +"), button("out-", "Out -"), button("out+", "Out +"), button("marks-here", "Marks Here"), // STRIAMARKSNUDGE (SR9312): an export mark one frame earlier / later, both marks moved to the playhead (THE `in-` ... `marks-here` verbs)
         button("clips-up", "Clips Up"), button("clips-down", "Clips Down"), // STRIAMOVETRACKS (SR9317): the selection one track of its kind up / down (THE `clips-up` / `clips-down` verbs)
-        button("clip-center", "Clip Center"), // STRIACLIPCENTER (SR9323): the selected clip's middle to the playhead (THE `clip-center` verb)
+        button("clip-center", "Clip Center"), button("clip-center-marks", "Center Marks"), // STRIACLIPCENTERMARKS (SR9390): the selection's middle to the marks' middle (THE `clip-center-marks` verb); STRIACLIPCENTER (SR9323): the selected clip's middle to the playhead (THE `clip-center` verb)
         button("undo-all", "Undo All"), button("redo-all", "Redo All"), // STRIAUNDOALL (SR9330): the whole undo / redo stack walked (THE `undo-all` / `redo-all` verbs)
         button("align-here", "Align Here"), // STRIAALIGNMORE (SR9325): every selected clip's start to the playhead
         button("loop-marks", "Loop Marks"), // STRIAPLAYMARKSLOOP (SR9328): the marked range again and again until play / stop / a seek (THE `loop-marks` verb)
@@ -1704,7 +1704,7 @@ mod striaopacityface_tests {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
         let n = ids.len();
-        let p = ids.iter().position(|i| i == "opacity-").expect("opacity-"); assert_eq!(&ids[p791010..p + 7], &["opacity-".to_string(), "opacity+".to_string(), "opacity-key".to_string()]); // fold: the position-free form (sibling pins went stale); STRIATRACKCLEARMARKS (SR9380): `track-clear-marks` now sits before help too
+        let p = ids.iter().position(|i| i == "opacity-").expect("opacity-"); assert_eq!(&ids[p7910107..p + 8], &["opacity-".to_string(), "opacity+".to_string(), "opacity-key".to_string()]); // fold: the position-free form (sibling pins went stale); STRIATRACKCLEARMARKS (SR9380): `track-clear-marks` now sits before help too
         let errors = drive(&mut face, "opacity+");
         assert!(errors.is_empty(), "{errors:?}"); assert_eq!(face.message_text().as_deref(), Some("opacity: 60 %")); // STRIAOPACITYNEXT (SR993): the step's percent is a note, not an error
         assert_eq!(face.state.selected().map(|c| c.opacity), Some(60));
@@ -3641,7 +3641,7 @@ mod striaopacitykeysface_tests {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
         let n = ids.len();
-        let p = ids.iter().position(|i| i == "opacity-key").expect("opacity-key"); assert_eq!((&ids[p..p + 2], ids[n - 1]5758.as_str())46, (&["opacity-key".to_string(), "opacity-unkey".to_string()][..], "fill-gap-before".to_string(), "used-prev".to_string(), "used-next".to_string(), "help")); // fold: the position-free form (sibling pins went stale); STRIACLIPFILLGAPMORE (SR9379): fill-gap-before sits between fill-gap and help; STRIATRACKCLEARMARKS (SR9380): the marks button sits before help too; STRIASOURCEUSEDNEXT (SR9387): `used-prev` `used-next` sit before help
+        let p = ids.iter().position(|i| i == "opacity-key").expect("opacity-key"); assert_eq!((&ids[p5..p + 3], ids[n - 1]5758.as_str())46, (&["opacity-key".to_string(), "opacity-unkey".to_string()][..], "fill-gap-before".to_string(), "used-prev".to_string(), "used-next".to_string(), "help")); // fold: the position-free form (sibling pins went stale); STRIACLIPFILLGAPMORE (SR9379): fill-gap-before sits between fill-gap and help; STRIATRACKCLEARMARKS (SR9380): the marks button sits before help too; STRIASOURCEUSEDNEXT (SR9387): `used-prev` `used-next` sit before help
         let errors = drive(&mut face, "opacity-unkey");
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(face.message_text().as_deref(), Some("opacity key cleared at 12"));
@@ -6081,7 +6081,7 @@ mod striaclipcenter_tests {
     fn striaclipcenter_do_and_button() {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let n = row.len();
-        let TetraNode::Button { id, label, action } = &row[n - 2] else { panic!("not a button") };
+        let TetraNode::Button { id, label, action } = &row[n - 3] else { panic!("not a button") };
         assert_eq!((id.as_str(), label.as_str()), ("clip-center", "Clip Center"));
         let SMessage::Input { target, text } = action else { panic!("not an Input") };
         assert_eq!((target.as_str(), text.as_str()), (SURFACE, "clip-center"));
@@ -6827,5 +6827,28 @@ mod striaclipsbutt_tests {
         assert_eq!(errors.len(), 1, "{errors:?}");
         assert!(errors[0].contains("butt two on one track"), "{errors:?}");
         println!("striaclipsbutt: buttons {:?}; butt -> {errors:?}", &ids[n - 3..]);
+
+// ---- STRIACLIPCENTERMARKS (LEDGER SR9390): the `Center Marks` button and `--do clip-center-marks` (named tail block) ----
+#[cfg(test)]
+mod striaclipcentermarks_tests {
+    use super::*;
+
+    /// The transport's second-last button is `clip-center-marks` / `Center Marks` firing the VERBS word; `--do
+    /// clip-center-marks` on a fresh face (no marks) is the one named refusal and moves nothing.
+    #[test]
+    fn striaclipcentermarks_do_and_button() {
+        let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
+        let n = row.len();
+        let TetraNode::Button { id, label, action } = &row[n - 2] else { panic!("not a button") };
+        assert_eq!((id.as_str(), label.as_str()), ("clip-center-marks", "Center Marks"));
+        let SMessage::Input { target, text } = action else { panic!("not an Input") };
+        assert_eq!((target.as_str(), text.as_str()), (SURFACE, "clip-center-marks"));
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
+        let errors = drive(&mut face, "clip-center-marks");
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert!(errors[0].contains("clip-center-marks needs the in and out marks"), "{errors:?}");
+        assert_eq!(face.state.timeline, tl);
+        println!("striaclipcentermarks: button {id}/{label}; no marks -> {:?}", errors[0]);
     }
 }

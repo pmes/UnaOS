@@ -22736,7 +22736,7 @@ fn striaresetattrsnote_face_note() {
 #[test]
 fn striaclipcenter_face_word_and_refusal() {
     use stria::nle_face::{EditorState, Face, PixelOrder, VERBS, synth_fixture};
-    assert_eq!(&VERBS[VERBS.len() - 2..], &["clip-center", "help"]);
+    assert_eq!(&VERBS[VERBS.len() - 3..], &["clip-center", "clip-center-marks", "help"]);
     let (tl0, src) = synth_fixture();
     let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
     face.state.select(0, 2).unwrap();
@@ -24794,4 +24794,27 @@ fn striamarkmarkerskey_chord_marks_span_and_is_helped() {
     assert_eq!(row.1, help_phrase("mark-markers"));
     assert!(!row.1.is_empty() && row.1 != "mark-markers", "a phrase, not the word");
     println!("striamarkmarkerskey: Ctrl+Alt+Shift+M at 12 -> {:?}; help {:?}", f.note, row);
+// ---- STRIACLIPCENTERMARKS (LEDGER SR9390): `clip-center-marks` on the face, its note and its refusal (named tail block) ----
+
+/// `clip-center-marks` is the VERBS word between `clip-center` and `help`; synth_fixture's V1 A[23,33)@25 selected at
+/// playhead 28 with no marks: the message line names the refusal and nothing moves; marks (40, 60) put A's middle at 50
+/// (A to 45) as one undo step and the note names the word pressed, `clip-center-marks: 00:00:01:20`.
+#[test]
+fn striaclipcentermarks_face_word_note_and_refusal() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, VERBS, synth_fixture};
+    assert_eq!(&VERBS[VERBS.len() - 2..], &["clip-center-marks", "help"]);
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.select(0, 2).unwrap();
+    face.state.seek(28);
+    assert!(face.verb("clip-center-marks"));
+    assert_eq!(face.last_error.take().as_deref(), Some("clip-center-marks: clip-center-marks needs the in and out marks"));
+    assert_eq!(face.state.timeline, tl0);
+    face.state.set_marks((Some(40), Some(60))).unwrap();
+    let d0 = face.state.undo_depth();
+    assert!(face.verb("clip-center-marks"));
+    assert_eq!(face.last_error, None);
+    assert_eq!((face.state.timeline.tracks[0].clips[2].at, face.state.undo_depth()), (45, d0 + 1));
+    assert_eq!(face.message_text().as_deref(), Some("clip-center-marks: 00:00:01:20"));
+    println!("striaclipcentermarks: A@25 -> 45 on marks (40, 60); note clip-center-marks: 00:00:01:20");
 }

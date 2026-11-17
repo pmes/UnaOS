@@ -8310,4 +8310,37 @@ fn striaclipsbutt_refusals() {
     assert_eq!((st2.timeline.clone(), st2.undo_depth()), (gap, 0), "a refused butt changes nothing");
     assert_eq!((st.timeline.clone(), st.undo_depth()), (tl, 0));
     println!("striaclipsbutt: AlignNone x3, Overlap (an unselected clip between) refused whole");
+
+// ---- STRIACLIPCENTERMARKS (LEDGER SR9390): `clip-center-marks` centers on the marked range's middle (named tail block) ----
+
+/// base()'s V1 B[20,30)@10 selected with the playhead at 0: no marks refuses `EditError::CenterMarks` and commits
+/// nothing; marks (20, 40) put B's middle at 30 (B to 25) as ONE undo step with the playhead untouched; a second word
+/// commits nothing; one mark unset refuses by name; marks set with nothing selected is the parent's `EditError::Center`;
+/// undoing every step restores the timeline.
+#[test]
+fn striaclipcentermarks_word_centers_on_the_marks_middle() {
+    use timeline_core::editor::EditorState;
+    let (tl, _, _) = base();
+    let mut st = EditorState::new(tl.clone());
+    st.select(0, 1).unwrap();
+    assert_eq!(st.verb("clip-center-marks"), Some(Err(EditError::CenterMarks)));
+    assert_eq!((st.undo_depth(), &st.timeline), (0, &tl));
+    st.set_marks((Some(20), Some(40))).unwrap();
+    assert_eq!(st.undo_depth(), 1);
+    assert_eq!(st.verb("clip-center-marks"), Some(Ok(())));
+    assert_eq!((st.timeline.tracks[0].clips[1].at, st.undo_depth(), st.playhead), (25, 2, 0));
+    assert_eq!(st.verb("clip-center-marks"), Some(Ok(())));
+    assert_eq!(st.undo_depth(), 2, "already centered: no commit");
+    st.set_marks((Some(20), None)).unwrap();
+    let before = st.timeline.clone();
+    assert_eq!(st.verb("clip-center-marks"), Some(Err(EditError::CenterMarks)));
+    assert_eq!(st.timeline, before);
+    st.set_marks((Some(20), Some(40))).unwrap();
+    st.deselect();
+    assert_eq!(st.verb("clip-center-marks"), Some(Err(EditError::Center)));
+    assert_eq!(EditError::CenterMarks.to_string(), "clip-center-marks needs the in and out marks");
+    assert_eq!(st.verb("clip-center-marks now"), None, "an extra word is not the word");
+    while st.undo() {}
+    assert_eq!(st.timeline, tl);
+    println!("striaclipcentermarks: B@10 -> 25 on marks (20, 40) at playhead 0; unset mark -> {}", EditError::CenterMarks);
 }

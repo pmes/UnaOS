@@ -10445,12 +10445,12 @@ impl EditorState {
 // Already centered: nothing commits. Refused by name: nothing selected `EditError::Center`. A set centers its primary
 // and its set by the same delta through move_set (STRIACLIPCENTERMORE SR9346).
 impl EditorState {
-    /// STRIACLIPCENTER: the primary selected clip moved so its middle sits at the playhead, one commit (none when it
+    /// STRIACLIPCENTER: the primary selected clip moved so its middle sits at `at` (the playhead, or the marks' middle), one commit (none when it
     /// already does).
-    pub fn center_selected(&mut self) -> Result<(), EditError> {
+    pub fn center_selected(&mut self, at: i64) -> Result<(), EditError> {
         let (track, _) = self.selection.ok_or(EditError::Center)?;
         let c = self.selected().ok_or(EditError::Center)?;
-        let to = self.playhead - c.len() / 2;
+        let to = at - c.len() / 2;
         if to == c.at {
             return Ok(());
         }
@@ -10458,7 +10458,22 @@ impl EditorState {
     }
     /// STRIACLIPCENTER: the `clip-center` word of [`EditorState::verb`]; `None` for any other word.
     fn center_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
-        (v == "clip-center").then(|| self.center_selected())
+        (v == "clip-center").then(|| self.center_selected(self.playhead)).or_else(|| self.center_marks_verb(v)) // STRIACLIPCENTERMARKS (SR9390): `clip-center-marks` centers on the marks' middle (file tail)
+    }
+}
+
+// ---- STRIACLIPCENTERMARKS (LEDGER SR9390): the selection centered on the marked range's middle (named tail block) ----
+// `clip-center-marks` centers the selection exactly as `clip-center` does, through the ONE `center_selected` (the set
+// rule, the one commit, every refusal its own), anchored on `(in + out) / 2` of `Timeline::marks` (set_marks keeps
+// in < out, both non-negative) instead of the playhead. A mark unset refuses `EditError::CenterMarks` first; marks set
+// with nothing selected refuses the parent's `EditError::Center`.
+impl EditorState {
+    /// STRIACLIPCENTERMARKS: the `clip-center-marks` word of [`EditorState::verb`]; `None` for any other word.
+    fn center_marks_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
+        (v == "clip-center-marks").then(|| match self.timeline.marks {
+            (Some(a), Some(b)) => self.center_selected((a + b) / 2),
+            _ => Err(EditError::CenterMarks),
+        })
     }
 }
 // ---- STRIAUNDOALL (LEDGER SR9330): undo-all / redo-all walk the stack through the one dispatch (named tail block) ----
