@@ -4055,3 +4055,38 @@ fn striatransitionhere_face_selects() {
     }
     println!("striatransitionhere: {:?}", face.note);
 }
+
+// ---- STRIATRANSITIONLISTALL (LEDGER SR9583): every track's transitions on the face note (named tail block) ----
+#[test]
+fn striatransitionlistall_face_lists() {
+    use timeline_core::TransitionKind;
+    let (mut tl, src) = synth_fixture();
+    let v2 = tl.add_track(Kind::Video);
+    tl.tracks[v2].clips = tl.tracks[0].clips.clone();
+    let mut bare = nlefaceexport_face(tl.clone(), src);
+    assert!(bare.verb("transition-list all"));
+    assert_eq!((bare.last_error.take(), bare.note.as_deref()), (None, Some("transition-list all: no transition")));
+    let (_, src) = synth_fixture();
+    let four = tl.add_transition_from_black(0, 0, TransitionKind::Dissolve, 4).unwrap().add_transition(0, 10, TransitionKind::Dissolve, 4).unwrap().add_transition_to_black(0, 35, TransitionKind::Dissolve, 4).unwrap().add_transition(v2, 10, TransitionKind::Dissolve, 4).unwrap();
+    let mut face = nlefaceexport_face(four.clone(), src);
+    face.state.select_transition(0, 1).unwrap();
+    let before = (face.state.timeline.clone(), face.state.undo_depth(), face.dirty(), face.state.playhead, face.state.set.clone(), face.state.selection, face.state.transition);
+    assert!(face.verb("transition-list all"));
+    assert_eq!(face.last_error.take(), None);
+    assert_eq!(face.note.as_deref(), Some("transition-list all: 4 transitions: V1: D from black 00:00:00:00, [D 00:00:00:10], D to black 00:00:01:10; V2: D 00:00:00:10"));
+    let after = (face.state.timeline.clone(), face.state.undo_depth(), face.dirty(), face.state.playhead, face.state.set.clone(), face.state.selection, face.state.transition);
+    assert_eq!(after, before, "a view word: no edit, no undo step, not dirty, playhead / selections untouched");
+    assert!(face.verb("transition-list"));
+    assert_eq!(face.note.as_deref(), Some("transition-list: V1: D from black 00:00:00:00, [D 00:00:00:10], D to black 00:00:01:10"), "the bare word's note is byte-identical");
+    let kept = face.note.clone();
+    assert!(face.verb("transition-list most"));
+    assert_eq!(face.last_error.take().as_deref(), Some("transition-list: 'most' is not all"));
+    assert_eq!(face.note, kept, "a refusal leaves the note");
+    let (_, src) = synth_fixture();
+    let six = four.add_transition_from_black(v2, 0, TransitionKind::Dissolve, 4).unwrap().add_transition_to_black(v2, 35, TransitionKind::Dissolve, 4).unwrap();
+    let mut capped = nlefaceexport_face(six, src);
+    assert!(capped.verb("transition-list all"));
+    assert_eq!(capped.last_error.take(), None);
+    assert_eq!(capped.note.as_deref(), Some("transition-list all: 6 transitions: V1: D from black 00:00:00:00, D 00:00:00:10, D to black 00:00:01:10; V2: D from black 00:00:00:00, D 00:00:00:10 .."), "one cap of five across all tracks");
+    println!("striatransitionlistall: {:?}", capped.note);
+}

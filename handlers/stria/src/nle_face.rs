@@ -3208,7 +3208,7 @@ impl Face {
     /// STRIATRANSITIONLIST: the `transition-list` word's note (or its refusal); `None` for any other word.
     fn transition_list_word(&mut self, v: &str) -> Option<bool> {
         if v != "transition-list" {
-            return None;
+            return self.transition_list_all_word(v);
         }
         match transition_list_line(&self.state) {
             Ok(s) => {
@@ -3232,18 +3232,30 @@ fn transition_list_line(st: &EditorState) -> Result<String, EditError> {
         return Ok(format!("transition-list: no transition on {label}"));
     }
     let sel = st.transition.filter(|&(st_t, i)| st_t == t && i < n).map(|(_, i)| i);
-    let start = sel.map_or(0, |s| s.saturating_sub(2).min(n.saturating_sub(5)));
-    let end = (start + 5).min(n);
-    let items: Vec<String> = (start..end)
-        .map(|i| {
-            let x = &tr.transitions[i];
+    let start = sel.map_or(0, |s| s.saturating_sub(2).min(n.saturating_sub(TRANSITION_LIST_CAP)));
+    let end = (start + TRANSITION_LIST_CAP).min(n);
+    let items = transition_list_items(st, t, start..end);
+    let (pre, post) = (if start > 0 { ".. " } else { "" }, if end < n { " .." } else { "" });
+    let count = if n > TRANSITION_LIST_CAP { format!("; {n} transition{}", if n == 1 { "" } else { "s" }) } else { String::new() };
+    Ok(format!("transition-list: {label}: {pre}{}{post}{count}", items.join(", ")))
+}
+
+/// STRIATRANSITIONLIST: THE cap on listed items, for one track and (SR9583 `transition-list all`) across every track.
+const TRANSITION_LIST_CAP: usize = 5;
+
+/// STRIATRANSITIONLIST: track `t`'s transitions in `range` as the list words them (`<kind><black> <time>`), the selected
+/// one in square brackets. THE one item wording: the single-track note and SR9583's all note both call it.
+fn transition_list_items(st: &EditorState, t: usize, range: std::ops::Range<usize>) -> Vec<String> {
+    let tl = &st.timeline;
+    let Some(tr) = tl.tracks.get(t) else { return Vec::new() };
+    let sel = st.transition.filter(|&(st_t, _)| st_t == t).map(|(_, i)| i);
+    range
+        .filter_map(|i| tr.transitions.get(i).map(|x| (i, x)))
+        .map(|(i, x)| {
             let item = format!("{}{} {}", timeline_core::edl::kind_code(x.kind), transition_info_more(tl, t, x).0, transition_info_tc(tl, x.at));
             if sel == Some(i) { format!("[{item}]") } else { item }
         })
-        .collect();
-    let (pre, post) = (if start > 0 { ".. " } else { "" }, if end < n { " .." } else { "" });
-    let count = if n > 5 { format!("; {n} transition{}", if n == 1 { "" } else { "s" }) } else { String::new() };
-    Ok(format!("transition-list: {label}: {pre}{}{post}{count}", items.join(", ")))
+        .collect()
 }
 
 /// STRIATRANSITIONLIST: the track `transition-list` lists (and `transition-pick` picks on): the selected transition's,
@@ -3381,4 +3393,57 @@ impl Face {
 /// The fold swaps this for a model `Track` hit-by-tick fn when one lands, and schedule.rs `black_over`'s inline span onto it.
 fn transition_under(tr: &timeline_core::Track, t: i64) -> Option<usize> {
     tr.transitions.iter().position(|x| x.at <= t && t < x.at.saturating_add(x.dur))
+}
+
+// ---- STRIATRANSITIONLISTALL (LEDGER SR9583): every track's transitions on the note (named tail block) ----
+// `transition-list all` lists the transitions of EVERY track (video and audio) in track order through THE one item
+// wording `transition_list_items`, under THE one cap `TRANSITION_LIST_CAP` across all tracks:
+// `transition-list all: <n> transitions: V1: <items>; V2: <items>`, a track with none left out, ` ..` when the cap cut
+// the list (the count is in the head), the selected transition in square brackets wherever it falls. No transition on
+// any track: `transition-list all: no transition`. Any other argument: `transition-list: '<arg>' is not all` in
+// `last_error`. An empty argument is the bare word. A VIEW word: no undo step, not dirty, playhead / selections / marks
+// untouched. Owed NLE-TRANSITION-LIST-ALL-KERNEL (the Player has no face words or note line), NLE-TRANSITION-LIST-ALL-KEY
+// (no key or chord).
+
+impl Face {
+    /// STRIATRANSITIONLISTALL: `transition-list <arg>` (the bare word's fall-through); `None` for any other word.
+    fn transition_list_all_word(&mut self, v: &str) -> Option<bool> {
+        let rest = v.strip_prefix("transition-list")?;
+        if !rest.starts_with(char::is_whitespace) {
+            return None;
+        }
+        match rest.trim() {
+            "" => return self.transition_list_word("transition-list"),
+            "all" => {
+                self.last_error = None;
+                self.note = Some(transition_list_all_line(&self.state));
+            }
+            a => self.last_error = Some(format!("transition-list: '{a}' is not all")),
+        }
+        Some(true)
+    }
+}
+
+/// STRIATRANSITIONLISTALL: every track's transitions in track order, at most `TRANSITION_LIST_CAP` items in all.
+fn transition_list_all_line(st: &EditorState) -> String {
+    let tl = &st.timeline;
+    let total: usize = tl.tracks.iter().map(|tr| tr.transitions.len()).sum();
+    if total == 0 {
+        return "transition-list all: no transition".to_string();
+    }
+    let mut left = TRANSITION_LIST_CAP;
+    let mut parts: Vec<String> = Vec::new();
+    for (t, tr) in tl.tracks.iter().enumerate() {
+        if left == 0 {
+            break;
+        }
+        let take = tr.transitions.len().min(left);
+        if take == 0 {
+            continue;
+        }
+        left -= take;
+        parts.push(format!("{}: {}", transition_info_label(tl, t), transition_list_items(st, t, 0..take).join(", ")));
+    }
+    let more = if TRANSITION_LIST_CAP - left < total { " .." } else { "" };
+    format!("transition-list all: {total} transition{}: {}{more}", if total == 1 { "" } else { "s" }, parts.join("; "))
 }

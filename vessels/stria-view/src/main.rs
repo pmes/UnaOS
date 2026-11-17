@@ -185,7 +185,7 @@ fn token(face: &Face, tok: &str) -> Option<Vec<SMessage>> {
         }
         ["wheel", n] => SMessage::BrowserScroll(0.0, -nle_face::WHEEL_STEP * px(n)?, 0),
         [v] if nle_face::VERBS.contains(v) => SMessage::Input { target: SURFACE.into(), text: v.to_string() },
-        [w @ ("kind" | "ease" | "transition-pick" | "transition-seek"), arg] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {arg}") }, // NLETRANSITIONFACE (SR691): `kind:W007`, `ease:in`; STRIATRANSITIONSEEKEND (SR9538): `transition-seek:end`
+        [w @ ("kind" | "ease" | "transition-pick" | "transition-seek" | "transition-list"), arg] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {arg}") }, // NLETRANSITIONFACE (SR691): `kind:W007`, `ease:in`; STRIATRANSITIONSEEKEND (SR9538): `transition-seek:end`; STRIATRANSITIONLISTALL (SR9583): `transition-list:all`
         ["help"] => SMessage::Input { target: SURFACE.into(), text: "help".into() }, // NLE5DKEYSHELP (SR744) / NLE5DKEYSHELPBUTTON (SR765): the keys help word and button
         _ => return None,
     };
@@ -1109,5 +1109,28 @@ mod striatransitionhere_tests {
         let at = row.iter().position(|b| matches!(b, TetraNode::Button { id, label, action: SMessage::Input { text, .. } } if id == "transition-here" && label == "Transition Here" && text == "transition-here")).expect("the Transition Here button");
         let help = row.iter().position(|b| matches!(b, TetraNode::Button { id, .. } if id == "help")).expect("the help button");
         assert!(at < help, "before help");
+    }
+}
+
+// ---- STRIATRANSITIONLISTALL (LEDGER SR9583): `transition-list:all` through `--do` (named tail block) ----
+#[cfg(test)]
+mod striatransitionlistall_tests {
+    use super::*;
+    use timeline_core::TransitionKind;
+
+    /// `--do transition-list:all` notes every track's transitions under the all head, no undo step; `--do
+    /// transition-list:x` is one refusal by name.
+    #[test]
+    fn striatransitionlistall_arg() {
+        let (tl, src) = nle_face::synth_fixture();
+        let three = tl.add_transition_from_black(0, 0, TransitionKind::Dissolve, 4).unwrap().add_transition(0, 10, TransitionKind::Dissolve, 4).unwrap().add_transition_to_black(0, 35, TransitionKind::Dissolve, 4).unwrap();
+        let mut f = Face::new(EditorState::new(three), src, (320, 160), PixelOrder::Rgba, false);
+        let errors = drive(&mut f, "transition-list:all");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert!(f.note.as_deref().is_some_and(|n| n.starts_with("transition-list all: 3 transitions: V1: ")), "{:?}", f.note);
+        assert_eq!(f.state.undo_depth(), 0);
+        let errors = drive(&mut f, "transition-list:x");
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert!(errors[0].contains("'x' is not all"), "{errors:?}");
     }
 }
