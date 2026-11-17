@@ -28419,3 +28419,29 @@ fn striaclipboardnote_face_note() {
     assert_eq!(face.note.as_deref(), Some("clipboard-info: 2 clips from V1 and ?, 00:00:01:10"));
     println!("striaclipboardnote: empty, 1 clip from V1, 2 clips from V1 and A1, then V1 and ?");
 }
+
+// ---- STRIASELECTSAMEFAMILY (LEDGER SR9503): select-same-attrs on one family on the face (named tail block) ----
+
+/// `select-same-attrs gain` on the face selects the primary and every clip with its gain (the -6 dB audio clip not), the
+/// note naming the family, no error, no undo step, a clean document; from the -6 dB clip the refusal names the gain and
+/// `select-same-attrs fades` selects all six.
+#[test]
+fn striaselectsamefamily_face_word() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (tl0, src) = synth_fixture();
+    let tl0 = tl0.set_gain(1, 2, -600).unwrap();
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.select(0, 0).unwrap();
+    assert!(face.verb("select-same-attrs gain"));
+    assert_eq!((face.last_error.take(), face.note.take().as_deref()), (None, Some("select-same-attrs gain: 5 clips selected")));
+    assert_eq!((face.state.selection, face.state.undo_depth(), face.dirty()), (Some((0, 0)), 0, false));
+    assert!(!face.state.set.contains(&(1, 2)));
+    face.state.select(1, 2).unwrap();
+    assert!(face.verb("select-same-attrs gain"));
+    assert_eq!(face.last_error.take().as_deref(), Some("select-same-attrs gain: no other clip matches the primary clip's gain"));
+    assert_eq!((face.state.selection, face.state.set.len()), (Some((1, 2)), 1));
+    assert!(face.verb("select-same-attrs fades"));
+    assert_eq!((face.last_error.take(), face.note.take().as_deref()), (None, Some("select-same-attrs fades: 6 clips selected")));
+    assert_eq!((face.state.undo_depth(), face.dirty()), (0, false));
+    println!("striaselectsamefamily: gain 5 clips, the -6 dB gain refused, fades 6 clips");
+}

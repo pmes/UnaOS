@@ -11327,7 +11327,7 @@ impl EditorState {
         match w.next() {
             Some("attrs-copy") => Some(if w.next().is_none() { self.attrs_copy() } else { Err(EditError::Attrs) }),
             Some("attrs") => Some(if w.next().is_none() { self.attrs_show() } else { Err(EditError::Attrs) }), // STRIAATTRSSHOW (SR9403): the values note, no edit (file tail)
-            Some("select-same-attrs") => Some(if w.next().is_none() { self.select_same_attrs() } else { Err(EditError::Attrs) }), // STRIASELECTSAMEATTRS (SR9480): the primary and every clip with its values, no edit (file tail)
+            Some("select-same-attrs") => Some(match crate::MatchAttrs::word(w.next(), w.next()) { Some(f) => self.select_same_attrs(f), None => Err(EditError::Attrs) }), // STRIASELECTSAMEFAMILY (SR9503): the family through the one word table (file tail); STRIASELECTSAMEATTRS (SR9480): the primary and every clip with its values, no edit (file tail)
             Some("attrs-paste") => Some(match crate::MatchAttrs::word(w.next(), w.next()) {
                 Some(f) => self.attrs_paste(f),
                 None => Err(EditError::Attrs),
@@ -12871,7 +12871,7 @@ mod striamarkersnap_tests {
 // other clip matching `EditError::SameAttrs`, the selection left as it is.
 impl EditorState {
     /// STRIASELECTSAMEATTRS: select the primary and every clip whose values equal its values (see the block comment).
-    pub fn select_same_attrs(&mut self) -> Result<(), EditError> {
+    pub fn select_same_attrs(&mut self, f: crate::MatchAttrs) -> Result<(), EditError> { // STRIASELECTSAMEFAMILY (SR9503): the family (bare = `MatchAttrs::ALL`)
         let (pt, pi) = self.selection.ok_or(EditError::Attrs)?;
         let p = self.selected().ok_or(EditError::Attrs)?.attrs();
         let video = self.timeline.tracks.get(pt).is_some_and(|tr| tr.kind == crate::Kind::Video);
@@ -12879,13 +12879,13 @@ impl EditorState {
         for (t, tr) in self.timeline.tracks.iter().enumerate() {
             let both = video && tr.kind == crate::Kind::Video;
             for (i, c) in tr.clips.iter().enumerate() {
-                if (t, i) != (pt, pi) && !attrs_differ(p, c.attrs(), both).iter().any(|&x| x) {
+                if (t, i) != (pt, pi) && same_in(f, attrs_differ(p, c.attrs(), both), both) { // STRIASELECTSAMEFAMILY (SR9503): the family's flags (file tail)
                     picks.push((t, i));
                 }
             }
         }
         if picks.is_empty() {
-            return Err(EditError::SameAttrs);
+            return Err(same_refusal(f)); // STRIASELECTSAMEFAMILY (SR9503): the refusal names the family (file tail)
         }
         self.select(pt, pi)?;
         self.select_many(&picks, true);
@@ -13229,5 +13229,30 @@ mod striaplayheadsnap_tests {
         assert_eq!(e.verb("playhead-snap"), Some(Ok(())));
         assert_eq!(e.playhead, 0);
         assert!(!playhead_snap_word("playhead snap") && playhead_snap_word(" playhead-snap "));
+// ---- STRIASELECTSAMEFAMILY (LEDGER SR9503): select-same-attrs on one family (named tail block) ----
+// NLE-SELECT-SAME-ATTRS-FAMILY. `select-same-attrs gain|fades|opacity` (the family through `MatchAttrs::word`, the one
+// word table; the bare word is `MatchAttrs::ALL`, the parent's) reads only that family's flags of the ONE comparison
+// [`attrs_differ`]. A clip with no compared family (an audio clip under `opacity`) is not picked, so `opacity` picks only
+// video clips against a video primary. No match is refused naming the family: `SameGain`, `SameFades`, `SameOpacity`
+// (the bare word keeps `SameAttrs`).
+
+/// STRIASELECTSAMEFAMILY: whether a clip whose [`attrs_differ`] flags are `d` matches the primary on families `f`: at
+/// least one family is compared (opacity only when `both` sit on video tracks) and no compared family differs.
+fn same_in(f: crate::MatchAttrs, d: [bool; 4], both: bool) -> bool {
+    let compared = f.gain || f.fades || (f.opacity && both);
+    let differs = (f.gain && d[0]) || (f.fades && d[1]) || (f.opacity && (d[2] || d[3]));
+    compared && !differs
+}
+
+/// STRIASELECTSAMEFAMILY: the no-match refusal of `select-same-attrs` on families `f`.
+fn same_refusal(f: crate::MatchAttrs) -> EditError {
+    if f == crate::MatchAttrs::ALL {
+        EditError::SameAttrs
+    } else if f.gain {
+        EditError::SameGain
+    } else if f.fades {
+        EditError::SameFades
+    } else {
+        EditError::SameOpacity
     }
 }

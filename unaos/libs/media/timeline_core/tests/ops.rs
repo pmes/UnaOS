@@ -9020,7 +9020,7 @@ fn striaselectsameattrs_selects_matches() {
         st.attrs_clip_note("attrs").as_deref(),
         Some("attrs: 2 clips, 1 differs from the primary in opacity (B on V1 at 00:00:00:10): gain 0.0 dB, fades 0/0, opacity 100%")
     );
-    assert_eq!(st.verb("select-same-attrs gain"), Some(Err(EditError::Attrs)));
+    assert_eq!(st.verb("select-same-attrs keys"), Some(Err(EditError::Attrs))); // STRIASELECTSAMEFAMILY (SR9503): `gain` is a family now
     assert_eq!(st.verb("select-same-attrs"), Some(Ok(())));
     assert_eq!((st.selection, st.set.clone()), (Some((0, 0)), vec![(0, 0), (1, 0)]));
     assert_eq!((st.undo_depth(), &st.timeline), (0, &tl));
@@ -9115,4 +9115,36 @@ fn striafillgappartial_in_edge_and_no_room() {
     assert_eq!(st.verb("fill-gap-before partial"), Some(Err(refusal)));
     assert_eq!((st.timeline.clone(), st.undo_depth()), (tl, 0));
     println!("striafillgappartial: fill-gap-before partial -> at 27; no room {refusal}");
+// ---- STRIASELECTSAMEFAMILY (LEDGER SR9503): select-same-attrs on one family (named tail block) ----
+
+/// `select-same-attrs gain|fades|opacity` reads one family of the parent's comparison: from the opaque video primary
+/// `gain` picks the 50 % video clip and the unity audio clip (not the -6 dB one), `fades` picks all three, `opacity` is
+/// refused `SameOpacity` (the one other video clip differs; audio clips are never compared on opacity), as it is from an
+/// audio primary; from the -6 dB clip `gain` is refused `SameGain` with the set untouched and `fades` picks all three; an
+/// unknown family or a second family word is refused `Attrs`; no undo step and the timeline unchanged throughout.
+#[test]
+fn striaselectsamefamily_matches_one_family() {
+    use timeline_core::editor::EditorState;
+    let (mut tl, a, b) = base();
+    tl.tracks[1].clips = vec![Clip::new(a, 0, 10, 0), Clip::new(b, 20, 30, 10)];
+    let tl = tl.set_opacity(&[(0, 1)], 50).unwrap().set_gain(1, 1, -600).unwrap();
+    let mut st = EditorState::new(tl.clone());
+    st.select(0, 0).unwrap();
+    assert_eq!(st.verb("select-same-attrs gain"), Some(Ok(())));
+    assert_eq!((st.selection, st.set.clone()), (Some((0, 0)), vec![(0, 0), (0, 1), (1, 0)]));
+    assert_eq!(st.verb("select-same-attrs fades"), Some(Ok(())));
+    assert_eq!((st.selection, st.set.clone()), (Some((0, 0)), vec![(0, 0), (0, 1), (1, 0), (1, 1)]));
+    assert_eq!(st.verb("select-same-attrs opacity"), Some(Err(EditError::SameOpacity)));
+    assert_eq!((st.selection, st.set.len()), (Some((0, 0)), 4));
+    st.select(1, 0).unwrap();
+    assert_eq!(st.verb("select-same-attrs opacity"), Some(Err(EditError::SameOpacity)), "an audio primary");
+    st.select(1, 1).unwrap();
+    assert_eq!(st.verb("select-same-attrs gain"), Some(Err(EditError::SameGain)));
+    assert_eq!((st.selection, st.set.clone()), (Some((1, 1)), vec![(1, 1)]));
+    assert_eq!(st.verb("select-same-attrs fades"), Some(Ok(())));
+    assert_eq!((st.selection, st.set.len()), (Some((1, 1)), 4));
+    assert_eq!(st.verb("select-same-attrs keys"), Some(Err(EditError::Attrs)));
+    assert_eq!(st.verb("select-same-attrs gain fades"), Some(Err(EditError::Attrs)));
+    assert_eq!((st.undo_depth(), &st.timeline), (0, &tl));
+    println!("striaselectsamefamily: gain 3, fades 4, opacity refused, the -6 dB gain refused");
 }

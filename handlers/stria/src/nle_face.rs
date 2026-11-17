@@ -19171,7 +19171,7 @@ impl Face {
             return None;
         }
         // A success holds the primary and at least one match (no match is refused), so the count is never 1: plural only.
-        Some(format!("select-same-attrs: {} clips selected", self.state.set.len()))
+        Some(format!("{}: {} clips selected", v.split_ascii_whitespace().collect::<Vec<_>>().join(" "), self.state.set.len())) // STRIASELECTSAMEFAMILY (SR9503): the family word in the note
     }
 // ---- STRIATRACKLIST (LEDGER SR9487): the track-list view word's note (named tail block) ----
 // `track-list` lists every track on the face note: the video tracks from the top (the largest video index) down, then the
