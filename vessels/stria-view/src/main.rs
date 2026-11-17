@@ -185,7 +185,7 @@ fn token(face: &Face, tok: &str) -> Option<Vec<SMessage>> {
         }
         ["wheel", n] => SMessage::BrowserScroll(0.0, -nle_face::WHEEL_STEP * px(n)?, 0),
         [v] if nle_face::VERBS.contains(v) => SMessage::Input { target: SURFACE.into(), text: v.to_string() },
-        [w @ ("kind" | "ease"), arg] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {arg}") }, // NLETRANSITIONFACE (SR691): `kind:W007`, `ease:in`
+        [w @ ("kind" | "ease" | "deselect-marks"), arg] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {arg}") }, // NLETRANSITIONFACE (SR691): `kind:W007`, `ease:in`; STRIADESELECTMARKSCROSS (SR9543): `deselect-marks:touching`
         ["help"] => SMessage::Input { target: SURFACE.into(), text: "help".into() }, // NLE5DKEYSHELP (SR744) / NLE5DKEYSHELPBUTTON (SR765): the keys help word and button
         _ => return None,
     };
@@ -1072,6 +1072,26 @@ mod striadeselectmarks_tests {
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(f.note.as_deref(), Some("deselect-marks: 2 clips dropped, 4 kept"));
         assert_eq!(f.state.set, vec![(0, 0), (0, 2), (1, 0), (1, 2)]);
+        assert_eq!(f.state.undo_depth(), 0, "a view word");
+    }
+}
+
+// ---- STRIADESELECTMARKSCROSS (LEDGER SR9543): `deselect-marks:touching` through `--do` (named tail block) ----
+#[cfg(test)]
+mod striadeselectmarkscross_tests {
+    use super::*;
+
+    /// `--do deselect-marks:touching` with marks 5..20 after select-all drops the 0..10 and 10..20 clips on both tracks.
+    #[test]
+    fn striadeselectmarkscross_do_token() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        f.state.timeline.marks = (Some(5), Some(20));
+        f.state.select_all();
+        let errors = drive(&mut f, "deselect-marks:touching");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(f.note.as_deref(), Some("deselect-marks touching: 4 clips dropped, 2 kept"));
+        assert_eq!(f.state.set, vec![(0, 2), (1, 2)]);
         assert_eq!(f.state.undo_depth(), 0, "a view word");
     }
 }

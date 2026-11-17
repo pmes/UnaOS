@@ -3295,20 +3295,34 @@ impl Face {
 // reads `deselect-marks: <n> clip(s) dropped, <m> kept`. Refusals in `last_error`, the selection kept: `deselect-marks:
 // no in or out mark is set` (this cut has no no-marks `EditError`; swap to it when one folds), `deselect-marks: nothing
 // selected`, `deselect-marks: no selected clip is inside the marks`. A view word: no undo step, not dirty. Owed
-// NLE-DESELECT-MARKS-KEY, NLE-DESELECT-MARKS-KERNEL.
+// NLE-DESELECT-MARKS-KEY, NLE-DESELECT-MARKS-KERNEL. STRIADESELECTMARKSCROSS (SR9543): `deselect-marks inside` names the
+// bare rule, `touching` drops every selected clip overlapping the span, `outside` every one not overlapping it; the head
+// carries the argument; any other argument refuses `deselect-marks: '<arg>' is not inside, touching or outside`.
 
 impl Face {
     /// STRIADESELECTMARKS: the `deselect-marks` word, its count or refusal on the message row; `None` for any other word.
     fn deselect_marks_word(&mut self, v: &str) -> Option<bool> {
-        if v != "deselect-marks" {
+        use timeline_core::editor::MarksRule;
+        let Some(arg) = v.strip_prefix("deselect-marks").filter(|r| r.is_empty() || r.starts_with(' ')) else {
             return None;
-        }
+        };
+        let arg = arg.trim();
+        let (rule, what) = match arg {
+            "" | "inside" => (MarksRule::Inside, "is inside"),
+            "touching" => (MarksRule::Touching, "touches"),
+            "outside" => (MarksRule::Outside, "is outside"),
+            x => {
+                self.last_error = Some(format!("deselect-marks: '{x}' is not inside, touching or outside"));
+                return Some(true);
+            }
+        };
+        let v = if arg.is_empty() { "deselect-marks".to_string() } else { format!("deselect-marks {arg}") };
         let (Some(a), Some(b)) = self.state.timeline.marks else {
             self.last_error = Some(format!("{v}: no in or out mark is set"));
             return Some(true);
         };
-        match self.state.deselect_inside(a, b) {
-            Ok((0, _)) => self.last_error = Some(format!("{v}: no selected clip is inside the marks")),
+        match self.state.deselect_inside(a, b, rule) {
+            Ok((0, _)) => self.last_error = Some(format!("{v}: no selected clip {what} the marks")),
             Ok((n, m)) => {
                 self.last_error = None;
                 self.note = Some(format!("{v}: {} dropped, {m} kept", track_info_count(n, "clip")));

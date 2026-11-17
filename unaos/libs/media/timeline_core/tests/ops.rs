@@ -710,17 +710,17 @@ fn striadeselecttrack_linked_mate_stays_dropped() {
 fn striadeselectmarks_editor() {
     let tl = striacliplink_base();
     let mut st = EditorState::new(tl.clone());
-    assert_eq!(st.deselect_inside(5, 20), Err(EditError::NoClip), "nothing selected");
+    assert_eq!(st.deselect_inside(5, 20, timeline_core::editor::MarksRule::Inside), Err(EditError::NoClip), "nothing selected");
     st.select_all();
     let ph = st.playhead;
-    assert_eq!(st.deselect_inside(5, 20), Ok((2, 2)), "the 10..20 clips inside; the 0..10 clips cross the in mark");
+    assert_eq!(st.deselect_inside(5, 20, timeline_core::editor::MarksRule::Inside), Ok((2, 2)), "the 10..20 clips inside; the 0..10 clips cross the in mark");
     assert_eq!((st.selection, st.set.clone()), (Some((0, 0)), vec![(0, 0), (1, 0)]));
-    assert_eq!(st.deselect_inside(5, 20), Ok((0, 2)), "none inside");
+    assert_eq!(st.deselect_inside(5, 20, timeline_core::editor::MarksRule::Inside), Ok((0, 2)), "none inside");
     assert_eq!((st.selection, st.set.clone()), (Some((0, 0)), vec![(0, 0), (1, 0)]), "the set untouched");
-    assert_eq!(st.deselect_inside(0, 10), Ok((2, 0)), "every pick inside");
+    assert_eq!(st.deselect_inside(0, 10, timeline_core::editor::MarksRule::Inside), Ok((2, 0)), "every pick inside");
     assert_eq!((st.selection, st.set.clone()), (None, Vec::new()), "the one deselect");
     st.select_all();
-    assert_eq!(st.deselect_inside(0, 10), Ok((2, 2)));
+    assert_eq!(st.deselect_inside(0, 10, timeline_core::editor::MarksRule::Inside), Ok((2, 2)));
     assert_eq!((st.selection, st.set.clone()), (Some((0, 1)), vec![(0, 1), (1, 1)]), "the set's first the primary");
     assert_eq!((&st.timeline, st.undo_depth(), st.playhead), (&tl, 0, ph), "a selection word: no edit, no undo step");
 }
@@ -730,7 +730,31 @@ fn striadeselectmarks_linked_mate_stays_dropped() {
     let tl = striacliplink_linked();
     let mut st = EditorState::new(tl.clone());
     st.select_all();
-    assert_eq!(st.deselect_inside(0, 10), Ok((2, 2)), "the linked pair inside");
+    assert_eq!(st.deselect_inside(0, 10, timeline_core::editor::MarksRule::Inside), Ok((2, 2)), "the linked pair inside");
     assert_eq!((st.selection, st.set.clone()), (Some((0, 1)), vec![(0, 1), (1, 1)]), "no mate handed back");
     assert_eq!((&st.timeline, st.undo_depth()), (&tl, 0));
+}
+
+// ---- STRIADESELECTMARKSCROSS (LEDGER SR9543): `deselect_inside` by the touching / outside rules (named tail block) ----
+
+#[test]
+fn striadeselectmarkscross_editor() {
+    use timeline_core::editor::MarksRule;
+    let tl = striacliplink_base();
+    let mut st = EditorState::new(tl.clone());
+    assert_eq!(st.deselect_inside(5, 20, MarksRule::Touching), Err(EditError::NoClip), "nothing selected");
+    st.select_all();
+    let ph = st.playhead;
+    assert_eq!(st.deselect_inside(10, 20, MarksRule::Touching), Ok((2, 2)), "the 10..20 clips touch; the 0..10 clips only abut");
+    assert_eq!((st.selection, st.set.clone()), (Some((0, 0)), vec![(0, 0), (1, 0)]), "the set's first the primary");
+    st.select_all();
+    assert_eq!(st.deselect_inside(5, 20, MarksRule::Outside), Ok((0, 4)), "none outside");
+    assert_eq!(st.set, vec![(0, 0), (0, 1), (1, 0), (1, 1)], "the set untouched");
+    assert_eq!(st.deselect_inside(0, 10, MarksRule::Outside), Ok((2, 2)), "the 10..20 pair is outside 0..10");
+    assert_eq!((st.selection, st.set.clone()), (Some((0, 0)), vec![(0, 0), (1, 0)]));
+    st.select_all();
+    assert_eq!(st.deselect_inside(5, 20, MarksRule::Touching), Ok((4, 0)), "every pick touches");
+    assert_eq!((st.selection, st.set.clone()), (None, Vec::new()), "the one deselect");
+    assert_eq!((&st.timeline, st.undo_depth(), st.playhead), (&tl, 0, ph), "a selection word: no edit, no undo step");
+    assert!(MarksRule::Inside.drops(10, 20, 10, 20) && !MarksRule::Touching.drops(20, 30, 10, 20) && MarksRule::Outside.drops(20, 30, 10, 20));
 }

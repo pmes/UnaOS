@@ -4014,3 +4014,39 @@ fn striadeselectmarks_face_word() {
     assert_eq!((face.state.selection, face.state.set.clone()), (None, Vec::<(usize, usize)>::new()), "the one deselect");
     println!("striadeselectmarks: unset marks, nothing selected, 2 dropped / 4 kept, none inside, singular, all inside");
 }
+
+// ---- STRIADESELECTMARKSCROSS (LEDGER SR9543): `deselect-marks inside|touching|outside` (named tail block) ----
+/// Fire `text`; it leaves the timeline, playhead and undo depth alone; returns the message row.
+fn striadeselectmarkscross_fire(face: &mut Face, text: &str) -> Option<String> {
+    let (tl, ph, depth) = (face.state.timeline.clone(), face.state.playhead, face.state.undo_depth());
+    assert!(face.verb(text));
+    assert_eq!((&face.state.timeline, face.state.playhead, face.state.undo_depth()), (&tl, ph, depth), "a view word");
+    face.message_text()
+}
+
+#[test]
+fn striadeselectmarkscross_face_word() {
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl, src);
+    face.state.timeline.marks = (Some(5), Some(20));
+    face.state.select_all();
+    assert_eq!(striadeselectmarkscross_fire(&mut face, "deselect-marks touching").as_deref(), Some("deselect-marks touching: 4 clips dropped, 2 kept"));
+    assert_eq!(face.last_error, None);
+    assert_eq!((face.state.selection, face.state.set.clone()), (Some((0, 2)), vec![(0, 2), (1, 2)]));
+    face.state.select_all();
+    assert_eq!(striadeselectmarkscross_fire(&mut face, "deselect-marks outside").as_deref(), Some("deselect-marks outside: 2 clips dropped, 4 kept"));
+    assert_eq!(face.state.set, vec![(0, 0), (0, 1), (1, 0), (1, 1)]);
+    face.state.select_all();
+    assert_eq!(striadeselectmarkscross_fire(&mut face, "deselect-marks inside").as_deref(), Some("deselect-marks inside: 2 clips dropped, 4 kept"), "the bare rule by name");
+    face.state.select_all();
+    face.state.timeline.marks = (Some(20), Some(25));
+    assert_eq!(striadeselectmarkscross_fire(&mut face, "deselect-marks touching").as_deref(), Some("deselect-marks touching: no selected clip touches the marks"), "abutting clips do not touch");
+    face.state.timeline.marks = (Some(0), Some(35));
+    assert_eq!(striadeselectmarkscross_fire(&mut face, "deselect-marks outside").as_deref(), Some("deselect-marks outside: no selected clip is outside the marks"));
+    assert_eq!(face.state.set.len(), 6, "the selection kept");
+    assert_eq!(striadeselectmarkscross_fire(&mut face, "deselect-marks bogus").as_deref(), Some("deselect-marks: 'bogus' is not inside, touching or outside"));
+    face.state.timeline.marks = (None, None);
+    assert_eq!(striadeselectmarkscross_fire(&mut face, "deselect-marks touching").as_deref(), Some("deselect-marks touching: no in or out mark is set"));
+    assert!(!face.verb("deselect-marksx"), "not the word");
+    println!("striadeselectmarkscross: touching 4 / 2, outside 2 / 4, inside by name, both refusals, bad argument, unset marks");
+}

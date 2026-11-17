@@ -795,15 +795,43 @@ impl EditorState {
 // (`narrow_set`), never the select road (it re-adds link mates); the primary is the set's first. Every pick inside: the
 // set empties through THE one `deselect`. None inside: `Ok((0, n))`, the set untouched (the face refuses). The face reads
 // the marks and refuses an unset one (this cut has no no-marks `EditError`; swap to it when one folds). A selection
-// word: no commit, no undo step, the document untouched. Refused `NoClip` with nothing selected.
+// word: no commit, no undo step, the document untouched. Refused `NoClip` with nothing selected. STRIADESELECTMARKSCROSS
+// (SR9543): the `rule` picks which clips drop against the marks: wholly inside, touching (any overlap), or outside.
 impl EditorState {
-    /// STRIADESELECTMARKS: drop the picks wholly inside `a..b`; `(dropped, kept)`; refused `NoClip`.
-    pub fn deselect_inside(&mut self, a: i64, b: i64) -> Result<(usize, usize), EditError> {
+    /// STRIADESELECTMARKS: drop the picks `rule` names against `a..b`; `(dropped, kept)`; refused `NoClip`.
+    pub fn deselect_inside(&mut self, a: i64, b: i64, rule: MarksRule) -> Result<(usize, usize), EditError> {
         self.selection.ok_or(EditError::NoClip)?;
-        let (dropped, kept) = self.narrow_set(|tl, (t, i)| !tl.tracks.get(t).and_then(|tr| tr.clips.get(i)).is_some_and(|c| a <= c.at && c.end() <= b));
+        let (dropped, kept) = self.narrow_set(|tl, (t, i)| !tl.tracks.get(t).and_then(|tr| tr.clips.get(i)).is_some_and(|c| rule.drops(c.at, c.end(), a, b)));
         if kept == 0 {
             self.deselect();
         }
         Ok((dropped, kept))
+    }
+}
+
+// ---- STRIADESELECTMARKSCROSS (LEDGER SR9543): the marks rule (named tail block) ----
+// The three ways `deselect_inside` measures a selected clip `at..end` against the in .. out marks `a..b` (the export
+// range, out exclusive): `Inside` the parent's wholly-inside rule, `Touching` any overlap (a clip that crosses a mark,
+// or lies inside), `Outside` no overlap at all. A clip that only abuts a mark does not touch it.
+/// STRIADESELECTMARKSCROSS: which selected clips `deselect_inside` drops against the marks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MarksRule {
+    /// Wholly inside: `a <= at && end <= b`.
+    Inside,
+    /// Any overlap: `at < b && end > a`.
+    Touching,
+    /// No overlap at all.
+    Outside,
+}
+
+impl MarksRule {
+    /// STRIADESELECTMARKSCROSS: true when the clip `at..end` drops under this rule against the marks `a..b`.
+    pub fn drops(self, at: i64, end: i64, a: i64, b: i64) -> bool {
+        let overlaps = at < b && end > a;
+        match self {
+            MarksRule::Inside => a <= at && end <= b,
+            MarksRule::Touching => overlaps,
+            MarksRule::Outside => !overlaps,
+        }
     }
 }
