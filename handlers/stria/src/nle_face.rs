@@ -88,7 +88,6 @@ impl view::Text for Labels<'_> { fn width(&self, s: &str) -> Option<f32> { Some(
         let (w, h, order) = (c.w, c.h, po(c.order));
         shaped(self.0, self.1, s).paint(&mut c.px, w, h, w as usize * 4, order, x, baseline, LABEL, clip); // STRIAPERFLABELSHAPE (SR935): a cached line by text (file tail)
     }
-    fn width(&mut self, s: &str) -> Option<f32> { Some(self.0.width(s)) } // STRIATRACKHEIGHTFIT (SR9332): the label shaper's advance, the one measure the view's label fit reads (timeline_core view tail)
 }
 
 /// Paint the editor on a `w` x `h` canvas in `order` (see the module docs). `labels` names the clips (and the
@@ -2631,10 +2630,6 @@ fn slipslide_word(v: &str) -> Option<String> { timeline_core::editor::slipslide_
 // its release (or click) dismisses; a key the face does not bind (a bare modifier, GTK's `Shift+question`) leaves it shown.
 // Owed: NLE5D-KEYS-HELP-KERNEL (the kernel Player paints the same table from EDIT_KEYS), NLE5D-KEYS-HELP-BUTTON (a `?` button).
 
-    ("gap-next", "playhead to the next gap"), ("gap-prev", "playhead to the previous gap"), ("gap-close", "close the gap under the playhead"), // STRIAGAPWORDSKEYS (SR9307)
-    ("rows-", "shorter track rows"), ("rows+", "taller track rows"), ("rows0", "track rows at the default height"), // STRIATRACKHEIGHTMORE (SR9308)
-    ("transition-next", "select the next transition"), ("transition-prev", "select the previous transition"), // STRIATRANSITIONSTEPMORE (SR9310)
-    ("transition-first", "select the first transition"), ("transition-last", "select the last transition"), // STRIATRANSITIONEDGEKEYS (SR9335)
 pub use timeline_core::editor::{HELP, help_phrase}; // STRIAKHELP (SR9128): the phrases and their lookup live in timeline_core, the one table the kernel Player reads too (file tail)
 /// NLE5DKEYSHELP (SR744): the help's inset from the band's top and left (px).
 const HELP_PAD: f32 = 4.0;
@@ -15978,6 +15973,13 @@ impl Face {
 // slot (timeline_core view `DragShown`, which also carries the crop and placement drags); this branch's second slot
 // (its DragShown, drag_shown, shown_builds) is not folded in, and paint_role keeps SR936's read.
 
+impl Face {
+    /// STRIADRAGSHOWNCOST: how many times the paint built the live drag's shown state (fold: SR936's slot's `replays`).
+    pub fn shown_builds(&self) -> u64 {
+        self.drag_shown.replays
+    }
+}
+
 // ---- STRIAPLAYAROUNDMORE (LEDGER SR9294): play-around's optional length and its key (named tail block) ----
 // `play-around <seconds>` (a whole number 1 to AROUND_MAX_SECS) plays that many seconds each side of the playhead instead
 // of AROUND_SECS, through the one word fn (`Face::around_word`); the bare word is unchanged. Any other length (0, past the
@@ -16214,6 +16216,9 @@ impl Face {
             }
             Err(e) => self.last_error = Some(format!("{word}: {e}")),
         }
+        Some(true)
+    }
+}
 
 // ---- STRIAPLAYMARKS (LEDGER SR9313): play the marked range once on the one play-around bound (named tail block) ----
 // `play-marks` (VERBS, the transport's Play Marks button) plays from the in mark (or 0) to the out mark (or the programme
@@ -16251,6 +16256,10 @@ impl Face {
         self.around_start(from, to, to); self.marks_loop_arm(v, from); // STRIAPLAYMARKSLOOP (SR9328): `loop-marks` arms the repeat on the same bound (file tail)
         let whole = if (a, b) == (None, None) { " (no marks: the whole programme)" } else { "" };
         self.note = Some(format!("{v}: {} .. {}{whole}", tc(from), tc(to)));
+        Some(true)
+    }
+}
+
 // ---- STRIAGAPWORDSKEYS (LEDGER SR9307): the gap words' buttons, chords and note (named tail block) ----
 // `gap-prev` / `gap-next` / `gap-select` / `gap-close` (VERBS, the transport's four buttons; `Alt+Shift+G` / `Alt+g` /
 // `Ctrl+Alt+g` on GTK, KEYS) go through timeline_core's ONE verb dispatch (SR9289's words). A success is the face note
@@ -16275,6 +16284,9 @@ impl Face {
             }
             Err(e) => self.last_error = Some(format!("{v}: {e}")),
         }
+        Some(true)
+    }
+}
 // ---- STRIAUNDOCOUNT (LEDGER SR9311): undo / redo say where the history stands (named tail block) ----
 // NLE-UNDO-STATUS. A bare `undo` / `redo` (button, typed word or key) whose stack is empty is refused by name on the
 // message row (`undo: nothing to undo` / `redo: nothing to redo`, SR934's text) and nothing moves; otherwise it runs
@@ -16300,6 +16312,9 @@ impl Face {
         }
         self.last_error = None;
         self.note = Some(format!("{word}: {} back, {} forward", self.state.undo_depth(), self.state.redo_depth()));
+        Some(true)
+    }
+}
 // ---- STRIAMATCHATTRSNOTE (LEDGER SR9314): the match-attrs note on the face's note road (named tail block) ----
 // `match-attrs [gain|fades|opacity]` goes through timeline_core's ONE verb dispatch (one commit, none when unchanged); a
 // success puts the text timeline_core writes (`EditorState::match_attrs_note`: `match-attrs: gain, fades, opacity onto 3
@@ -16319,7 +16334,8 @@ impl Face {
             Err(e) => self.last_error = Some(format!("{v}: {e}")),
         }
         Some(true)
-
+    }
+}
 // ---- STRIATRACKHEIGHTMORE (LEDGER SR9308): the row height chords (named tail block) ----
 // `Ctrl+Alt+minus` / `Ctrl+Alt+equal` / `Ctrl+Alt+0` (KEYS, GTK's chord names) send SR9290's `rows-` / `rows+` / `rows0`: VERBS
 // words, so `Face::key` hands them to `Face::verb` (view state only: no undo step, not dirty). The help names them (HELP).
@@ -16356,6 +16372,8 @@ mod striatrackheightmore_tests {
             assert_ne!(row.1, w, "{w}: a phrase, not the word");
         }
         println!("striatrackheightmore: chords + + - - - 0 -> {} px, help rows named", f.row_h());
+    }
+}
 // ---- STRIASOURCEUSED (LEDGER SR9316): `used [all]`, the clips that play the selection's source range (named tail block) ----
 // A view word (no undo step, not dirty): timeline_core's `EditorState::used` selects every clip on every track whose
 // source range overlaps the primary's (`used all`: every clip of its source) through the one selection road and keeps the
@@ -16393,7 +16411,8 @@ impl Face {
             }
         }
         Some(true)
-
+    }
+}
 // ---- STRIATRANSITIONSTEPMORE (LEDGER SR9310): the `transitions` note and the one transition kind label (named tail block) ----
 // `transitions` (VERBS, a transport button) is a view word: it reads timeline_core's ONE order
 // (`EditorState::transitions_in_order`) and writes the face note `transitions: <n> (<k> D, <k> Wnnn, ...)` (D first, then
@@ -16441,6 +16460,7 @@ impl Face {
         let parts: Vec<String> = kinds.iter().map(|(_, l, n)| format!("{n} {l}")).collect();
         format!("transitions: {} ({})", all.len(), parts.join(", "))
     }
+}
 // ---- STRIAMARKSNUDGE (LEDGER SR9312): the marks step words and their timecode note (named tail block) ----
 // `in-` / `in+` / `out-` / `out+` / `marks-here` (VERBS, five transport buttons) go through timeline_core's ONE verb
 // dispatch (`EditorState::step_mark` / `marks_here`, one commit each); a success is the face note `marks: <in> .. <out>`,
@@ -16472,6 +16492,7 @@ fn marks_note(marks: (Option<i64>, Option<i64>), fps: Option<u32>) -> String {
         (None, _) => String::from("unset"),
     };
     format!("marks: {} .. {}", one(marks.0), one(marks.1))
+}
 // ---- STRIAGOTOREDO (LEDGER SR9326): the playhead to where the next redo changes the timeline (named tail block) ----
 // `goto-redo` (a VERBS word, the transport's `Go Redo` button) goes through timeline_core's `EditorState::goto_redo`
 // (THE one seek: no undo step, not dirty) and writes the goto note through the parent's `goto_note`.
@@ -16484,6 +16505,8 @@ impl Face {
         }
         let r = self.state.goto_redo();
         self.goto_note("goto-redo", r)
+    }
+}
 // ---- STRIAPLAYMARKSLOOP (LEDGER SR9328): loop the marked range on the one play-around bound (named tail block) ----
 // `loop-marks` (VERBS, the transport's Loop Marks button) is the parent's `marks_play_word` (the same range: the in mark or 0
 // to the out mark or the end; the same refusal and note, worded `loop-marks: <tc> .. <tc>`) with ONE field armed on the
@@ -16588,6 +16611,7 @@ impl Face {
 /// this body with `timeline_core::editor::jump_tc(tl, t)` once that lands.
 fn span_tc(tl: &Timeline, t: i64) -> String {
     tl.fps().map_or_else(|| t.to_string(), |f| timeline_core::edl::timecode(t, f))
+}
 // ---- STRIAGOTOSAVED (LEDGER SR9344): the playhead to where the timeline differs from the saved one (named tail block) ----
 // `goto-saved` (a VERBS word, the transport's `Go Saved` button) reads the face's saved timeline (the one `dirty` compares
 // against: as last opened or saved) through ONE accessor, seeks to the parent's `Timeline::first_difference` against it
@@ -16612,7 +16636,8 @@ impl Face {
             None => Err(EditError::UnchangedSinceSave),
         };
         self.goto_note("goto-saved", r)
-
+    }
+}
 // ---- STRIAMARKERSNOTE (LEDGER SR9342): the `markers` word's note (named tail block) ----
 // `markers` (the Markers ? button) is a view word: the face places timeline_core's `EditorState::markers_note` (`markers: 2,
 // previous <tc>, next <tc>`, `markers: none`) on the note slot; no dispatch, no commit (no undo step, not dirty).
@@ -16625,6 +16650,8 @@ impl Face {
         }
         self.note = Some(self.state.markers_note());
         Some(true)
+    }
+}
 // ---- STRIALOOPMARKSPAINT (LEDGER SR9349): the loop on the message row (named tail block) ----
 // While `loop-marks` repeats (the parent's `Around.loop_from` set), the message row's idle text reads `loop: <in tc> .. <out tc>`:
 // one link of `message_text`'s ONE chain, after the error, the note and the export line, before the reel line. The start

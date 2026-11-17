@@ -7268,7 +7268,7 @@ fn first_at_difference<T: PartialEq>(x: &[T], y: &[T], at: impl Fn(&T) -> i64) -
         }
     }
     None
-
+}
 // ---- STRIAMATCHATTRSNOTE (LEDGER SR9314): the match note, the one family-word parse and reset-attrs (named tail block) ----
 // [`MatchAttrs::word`] is THE parse of the family word both `match-attrs` and `reset-attrs` take. [`Timeline::match_attrs_note`]
 // is THE ONE writer of the face's success note after `match-attrs` (`match-attrs: gain, fades, opacity onto 3 clips`; the
@@ -7334,7 +7334,8 @@ impl Timeline {
             return Err(EditError::Reset);
         }
         Ok(tl)
-
+    }
+}
 // ---- STRIASOURCEUSED (LEDGER SR9316): the clips that play a clip's source range, or every clip of its source (named tail block) ----
 // A pure query for the face's `used` word: every `(track, index)` (sorted, the given clip included) whose clip plays the
 // SAME source as clip `idx` of `track` and, unless `all`, a source range that overlaps its `src_in..src_out` (half-open:
@@ -7352,7 +7353,8 @@ impl Timeline {
             }
         }
         out
-
+    }
+}
 // ---- STRIAMOVETRACKS (LEDGER SR9317): the selection one track of its kind up / down (named tail block) ----
 // `move_many`'s transaction shape with a TRACK MAP in place of a tick delta: every picked clip leaves for the next track of
 // its own kind (`up`: the next higher index, V1 -> V2, A1 -> A2, the schedule's upper layer; else the next lower), keeping
@@ -7447,7 +7449,8 @@ impl Timeline {
     /// STRIARESETATTRSNOTE: the success note of `reset-attrs` putting families `f` of `to` back to the defaults.
     pub fn reset_attrs_note(&self, to: &[(usize, usize)], f: MatchAttrs) -> String {
         self.attrs_note("reset-attrs", "on", to, f)
-
+    }
+}
 // ---- STRIAALIGNMORE (LEDGER SR9325): align the selection to the playhead (named tail block) ----
 // `align-here` (editor.rs tail): every pick, the primary's track included, moves so its start sits at tick `at`
 // through the parent's ONE per-pick align (`align_each`), so the whole word is refused by the op's named error
@@ -7465,7 +7468,8 @@ impl Timeline {
     /// STRIASOURCEUNUSED: the sources no clip on any track plays, in source order.
     pub fn unused_sources(&self) -> Vec<SourceId> {
         self.sources.iter().map(|s| s.id).filter(|id| !self.tracks.iter().any(|tr| tr.clips.iter().any(|c| c.src == *id))).collect()
-
+    }
+}
 // ---- STRIAGAPCLOSEALL (LEDGER SR9329): every gap of a track closed (named tail block) ----
 // `close_gaps` folds STRIAGAPWORDS' `close_gap` over `track_gaps`, LAST gap first, on one working value: a close moves only
 // the clips at or after its gap's end, so every earlier gap stays where the one scan put it, and each close goes through
@@ -7473,7 +7477,7 @@ impl Timeline {
 impl Timeline {
     /// STRIAGAPCLOSEALL: every gap of `track` closed (the leading one included). Refused: a bad track (`NoTrack`), no gap
     /// on the track (`Gap`), and whatever one [`Timeline::close_gap`] refuses.
-    pub fn close_gaps(&self, track: usize) -> Result<Timeline, EditError> {
+    pub fn close_all_gaps(&self, track: usize) -> Result<Timeline, EditError> { // fold: STRIAGAPCLOSEALL's close_gaps renamed (STRIAGAPCLOSE SR857's close_gaps holds the name: no gap is an equal value there)
         self.tracks.get(track).ok_or(EditError::NoTrack)?;
         let gaps = self.track_gaps(track);
         if gaps.is_empty() {
@@ -7483,7 +7487,9 @@ impl Timeline {
         for &(a, _) in gaps.iter().rev() {
             tl = tl.close_gap(track, a)?;
         }
-
+        Ok(tl)
+    }
+}
 // ---- STRIATRACKDUP (LEDGER SR9320): the track copy (named tail block) ----
 // `Timeline::dup_track(i)` is ONE pure op like every edit: a clone of track `i` (its kind, clips and transitions: the
 // whole `Track` the model holds; no link exists on this cut, so none is carried) inserted at `i + 1`. The explicit audio
@@ -7509,7 +7515,10 @@ impl Timeline {
         }
         tl.audio_xfades.extend(copies);
         tl.audio_xfades.sort_by_key(|x| (x.track, x.at));
-
+        tl.validate()?;
+        Ok(tl)
+    }
+}
 // ---- STRIATRACKCLEAR (LEDGER SR9321): one track emptied, the rest untouched (named tail block) ----
 // `clear_track` removes every clip and transition of one track and every explicit audio crossfade record on it, as ONE
 // value (no ripple: every other track's clips, transitions and records stay byte-identical; the track and its kind stay).
@@ -7526,6 +7535,9 @@ impl Timeline {
         tr.transitions.clear();
         tl.audio_xfades.retain(|x| x.track != track);
         tl.validate()?;
+        Ok(tl)
+    }
+}
 // ---- STRIAMOVETRACKSDRAG (LEDGER SR9339): a set drag across tracks (named tail block) ----
 // The parent's `move_tracks` once per row step on ONE working value (the picks re-found by `clip_at` on their landing
 // track at their own `at` between steps), then the tick delta through `move_riding` (SR9301): what

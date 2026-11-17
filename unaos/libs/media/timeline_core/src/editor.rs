@@ -6368,6 +6368,10 @@ pub const HELP: &[(&str, &str)] = &[
     ("heal", "heal the selected through edits (none selected: all)"), // STRIACLIPHEALMORE (SR9281)
     ("play-around", "play two seconds around the playhead, then back"), // STRIAPLAYAROUNDMORE (SR9294)
     ("swap-prev sync", "swap the selection and its mirrored tracks with the clip before it"), ("swap-next sync", "swap the selection and its mirrored tracks with the clip after it"), // STRIASWAPSYNCKEYS (SR9297)
+    ("gap-next", "playhead to the next gap"), ("gap-prev", "playhead to the previous gap"), ("gap-close", "close the gap under the playhead"), // STRIAGAPWORDSKEYS (SR9307)
+    ("rows-", "shorter track rows"), ("rows+", "taller track rows"), ("rows0", "track rows at the default height"), // STRIATRACKHEIGHTMORE (SR9308)
+    ("transition-next", "select the next transition"), ("transition-prev", "select the previous transition"), // STRIATRANSITIONSTEPMORE (SR9310)
+    ("transition-first", "select the first transition"), ("transition-last", "select the last transition"), // STRIATRANSITIONEDGEKEYS (SR9335)
     ("help", "show / hide this help"),
     ("seek-", "seek back a step"), ("seek+", "seek forward a step"), // STRIAKHELPTRANSPORT (SR9147): the Player's Left / Right, its transport route's seek (file tail)
 ];
@@ -10012,6 +10016,8 @@ impl EditorState {
             return None;
         }
         Some(self.goto_edit().map(drop))
+    }
+}
 // ---- STRIAGAPWORDSKEYS (LEDGER SR9307): the gap under the playhead (named tail block) ----
 // The face names the gap a gap word worked on (its note): `gap_here` reads the gap of the gap words' track (SR9289's
 // `gap_track`) holding the playhead through [`crate::Timeline::gap_at`]; no commit, nothing changes.
@@ -10019,6 +10025,8 @@ impl EditorState {
     /// STRIAGAPWORDSKEYS: the gap `(start, end)` under the playhead on the gap words' track; `None` when there is none.
     pub fn gap_here(&self) -> Option<(i64, i64)> {
         self.timeline.gap_at(self.gap_track().ok()?, self.playhead)
+    }
+}
 // ---- STRIAMATCHATTRSNOTE (LEDGER SR9314): reset-attrs through the one commit, and the match note (named tail block) ----
 // `reset-attrs` puts every selected clip back to the defaults (unity gain, no fades, opaque, no points) through
 // `Timeline::reset_attrs` as ONE commit (nothing commits when nothing changes); `reset-attrs gain` / `fades` / `opacity`
@@ -10057,7 +10065,8 @@ impl EditorState {
         let f = crate::MatchAttrs::word(w.next(), w.next())?;
         let from = self.selection.filter(|_| self.set.len() >= 2)?;
         Some(self.timeline.match_attrs_note(from, &self.set, f))
-
+    }
+}
 // ---- STRIAJUMPTCONE (LEDGER SR9319): a forward marker jump with markers only past the end (named tail block) ----
 // After a still forward marker jump (`EditorState::jump` false), any marker after the playhead lies past `timeline.end()`
 // (the jump takes the first one at most `end`); `jump_refusal` then words `marker+: marker past the end at <tc>` (tc the
@@ -10129,7 +10138,8 @@ mod striajumptcone_tests {
         st.timeline.tb = crate::Timebase { num: 1001, den: 30000 };
         assert_eq!(st.jump_refusal("marker+").as_deref(), Some("marker+: marker past the end at 50"));
         assert!(!st.undo(), "a refusal is not an undo step");
-
+    }
+}
 // ---- STRIASOURCEUSED (LEDGER SR9316): select the clips that use the primary's source range (named tail block) ----
 // View-only (no `commit`: no undo step, the document is not dirtied). [`Timeline::uses_of`] lists the clips of the
 // primary's source that overlap its source range (every clip of the source when `all`); more than one is selected
@@ -10145,7 +10155,8 @@ impl EditorState {
             self.select_add(t, i)?;
         }
         Ok(hits.len())
-
+    }
+}
 // ---- STRIATRANSITIONSTEPMORE (LEDGER SR9310): transition-first / transition-last select the edge of the order (named tail block) ----
 // NLE-TRANSITION-STEP-KEYS. A sibling of [`EditorState::step_transition`]: the same order ([`EditorState::transitions_in_order`])
 // and the same roads ([`EditorState::select_transition`], then `seek` to the cut), but the pick is the first / last key, not
@@ -10167,7 +10178,8 @@ impl EditorState {
             "transition-last" => Some(self.edge_transition(true)),
             _ => None,
         }
-
+    }
+}
 // ---- STRIAMARKSNUDGE (LEDGER SR9312): the export marks stepped a frame and moved to the playhead (named tail block) ----
 // `in-` / `in+` / `out-` / `out+` move that export mark one tick (one frame: the time base is 1/fps), the other kept;
 // `marks-here` moves BOTH so the in mark sits at the playhead with the marked length kept. Each goes through
@@ -10206,7 +10218,8 @@ impl EditorState {
             "marks-here" => self.marks_here(),
             _ => return None,
         })
-
+    }
+}
 // ---- STRIAMOVETRACKS (LEDGER SR9317): the selection one track of its kind up / down (named tail block) ----
 // `clips-up` / `clips-down` move every selected clip to the next track of its own kind (up: the higher number, V1 -> V2,
 // the schedule's upper layer) keeping its ticks, through `Timeline::move_tracks` and the ONE `commit` (one undo step); the
@@ -10247,7 +10260,8 @@ impl EditorState {
             "clips-down" => Some(self.move_tracks(false)),
             _ => None,
         }
-
+    }
+}
 // ---- STRIAPASTEHERE (LEDGER SR9318): copy-here lays a copy of the selection at the playhead (named tail block) ----
 // `copy-here` / `copy-here insert` ride THE verb dispatch both faces call. They are SR9202's dup walk with one anchor:
 // `dup_to(mode, Some(playhead))` moves the set's clips by ONE delta, the playhead minus the set's earliest start, each on
@@ -10402,7 +10416,8 @@ impl EditorState {
             return None;
         }
         Some(self.timeline.reset_attrs_note(&self.set, f))
-
+    }
+}
 // ---- STRIACLIPCENTER (LEDGER SR9323): the selected clip's middle to the playhead (named tail block) ----
 // `clip-center` moves the PRIMARY selected clip on its own track so its middle (`at + len / 2`, floor) sits at the
 // playhead, through `EditorState::move_selected` (`Timeline::move_clip`, ONE commit; a transition retargets or refuses
@@ -10424,7 +10439,8 @@ impl EditorState {
     /// STRIACLIPCENTER: the `clip-center` word of [`EditorState::verb`]; `None` for any other word.
     fn center_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
         (v == "clip-center").then(|| self.center_selected())
-
+    }
+}
 // ---- STRIAUNDOALL (LEDGER SR9330): undo-all / redo-all walk the stack through the one dispatch (named tail block) ----
 // NLE-UNDO-ALL. `undo-all` / `redo-all` walk the undo / redo stack to its far end, one step per entry, each step through
 // THE dispatch's own `"undo"` / `"redo"` arm (`verb`), so `undo` / `redo` and their `settle`, and whatever folds on that
@@ -10462,7 +10478,8 @@ impl EditorState {
             _ => return None,
         };
         Some(Ok(()))
-
+    }
+}
 // ---- STRIAALIGNMORE (LEDGER SR9325): `align-here` through the one commit (named tail block) ----
 // `align-here` rides THE verb dispatch both faces call (the parent's `align_verb`): every selected clip, the primary
 // included, moves so its start sits at the playhead (`Timeline::align_here`, the parent's per-pick fold), landed by the
@@ -10486,14 +10503,15 @@ impl EditorState {
 impl EditorState {
     /// STRIAGAPCLOSEALL: every gap of the gap words' track closed (one commit).
     pub fn gap_close_all(&mut self) -> Result<(), EditError> {
-        let tl = self.timeline.close_gaps(self.gap_track()?)?;
+        let tl = self.timeline.close_all_gaps(self.gap_track()?)?;
         self.commit(tl);
         Ok(())
     }
     /// STRIAGAPCLOSEALL: the number of gaps on the gap words' track; 0 when there is no such track.
     pub fn gap_count(&self) -> usize {
         self.gap_track().map_or(0, |t| self.timeline.track_gaps(t).len())
-
+    }
+}
 // ---- STRIATRACKDUP (LEDGER SR9320): track-dup through the one commit (named tail block) ----
 // `track-dup` copies the PRIMARY selected clip's track to a new track right after it (`Timeline::dup_track`) as ONE
 // commit (one undo step; a refusal commits nothing). The picks (`selection`, `set`, `transition`) hold track indices
@@ -10520,7 +10538,9 @@ impl EditorState {
         Some(match w.next() {
             None => self.dup_track(),
             Some(_) => Err(EditError::TrackDup),
-
+        })
+    }
+}
 // ---- STRIATRACKCLEAR (LEDGER SR9321): one track emptied through the one commit (named tail block) ----
 // `track-clear` empties the primary selected clip's track, `track-clear <n>` the track at row `n` (0-based), through
 // `Timeline::clear_track` as ONE commit (one undo step; nothing commits when the track is already empty). The selection is

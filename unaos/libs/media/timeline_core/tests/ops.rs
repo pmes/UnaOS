@@ -7175,6 +7175,7 @@ fn striagotoedit_goto_edit_seeks_and_refuses() {
     assert_eq!(same.goto_edit(), Err(EditError::Unchanged));
     assert_eq!(same.playhead, 3);
     println!("striagotoedit: goto-edit -> 5; empty stack {:?}; equal top {:?}", EditError::NoUndo, EditError::Unchanged);
+}
 // ---- STRIAMATCHATTRSNOTE (LEDGER SR9314): the match note and reset-attrs (named tail block) ----
 
 /// The match note names the families copied and the target count; the opacity family is left out when every target
@@ -7238,6 +7239,7 @@ fn striamatchattrsnote_reset_refusals() {
     assert_eq!(st.verb("reset-attrs"), Some(Ok(())));
     assert_eq!(st.timeline.tracks[1].clips[0].gain_cdb, 0, "the opacity family skipped on audio, the rest reset");
     assert_eq!(st.undo_depth(), 1);
+}
 // ---- STRIASOURCEUSED (LEDGER SR9316): the clips that play a clip's source range (named tail block) ----
 
 /// V1: A[0,10)@0, A[5,15)@10, A[10,20)@25, B[0,10)@40; A1: A[8,9)@0. Clip A[0,10) overlaps A[5,15) and A1's A[8,9), not
@@ -7343,6 +7345,7 @@ fn striaresetattrsnote_note_names_families_and_count() {
     assert_eq!(tl.reset_attrs_note(&[(0, 0), (1, 0), (1, 1)], MatchAttrs::ALL), "reset-attrs: gain, fades, opacity on 3 clips");
     assert_eq!(EditorState::new(tl).reset_attrs_note("reset-attrs"), None, "nothing selected");
     println!("striaresetattrsnote: the reset note names the families and the count");
+}
 // ---- STRIACLIPCENTER (LEDGER SR9323): the selected clip's middle to the playhead (named tail block) ----
 
 /// `clip-center` on V1's B[20,30)@10 with the playhead at 18 moves B to 13 (its middle 13 + 5 at 18) as ONE undo step; a
@@ -7372,6 +7375,7 @@ fn striaclipcenter_word_centers_the_selected_clip() {
     assert!(st.undo());
     assert_eq!(st.timeline, tl);
     println!("striaclipcenter: B@10 -> 13 at playhead 18; overlap and no selection refused");
+}
 // ---- STRIAUNDOALL (LEDGER SR9330): undo-all / redo-all walk the stack through the one dispatch (named tail block) ----
 
 /// Three splits, then `walk_all("undo")` takes three steps back to the first timeline (depths 0 / 3, the selection
@@ -7458,7 +7462,7 @@ fn striasourceunused_unused_sources() {
     let b = tl.source_by_reel("B").unwrap().id;
     tl.tracks[0].clips.pop();
     assert_eq!(tl.unused_sources(), vec![b, c, d]);
-
+}
 // ---- STRIAGAPCLOSEALL (LEDGER SR9329): every gap of a track closed, last first, in one undo step (named tail block) ----
 
 /// `close_gaps` closes the leading and the inner gap (last first), the butted dissolve on B|C rides, the other track
@@ -7509,6 +7513,7 @@ fn striagapcloseall_verb_one_undo_step() {
     assert!(st.undo());
     assert_eq!((st.timeline.clone(), st.undo_depth()), (tl, 0));
     println!("striagapcloseall: gap-close-all one undo step, undo restores");
+}
 // ---- STRIATRACKDUP (LEDGER SR9320): the track copy (named tail block) ----
 
 /// `Timeline::dup_track` places a clone of the track right after it (clips and the dissolve), moves the explicit audio
@@ -7539,6 +7544,7 @@ fn striatrackdup_copy_after_and_xfades() {
     assert_eq!(back.tracks.iter().map(|t| (t.kind, t.clips.clone())).collect::<Vec<_>>(), d.tracks.iter().map(|t| (t.kind, t.clips.clone())).collect::<Vec<_>>());
     assert_eq!(back.audio_xfades.iter().map(|x| (x.track, x.at)).collect::<Vec<_>>(), vec![(2, 10)]);
     println!("striatrackdup: V1 copied to V2, A1's crossfade at track 2; tenth refused");
+}
 // ---- STRIATRACKCLEAR (LEDGER SR9321): one track emptied, the rest untouched (named tail block) ----
 
 /// base() with A1 holding V1's two clips, a Dissolve on V1's cut at 10 and an explicit audio crossfade on A1's cut there.

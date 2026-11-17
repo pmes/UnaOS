@@ -286,7 +286,6 @@ impl Canvas {
 /// with no font passes none and the paint is the rects alone).
 pub trait Text {
     fn text(&mut self, c: &mut Canvas, s: &str, x: f32, baseline: f32, clip: (i32, i32)); fn width(&self, _s: &str) -> Option<f32> { None } // STRIACLIPNAMESET (SR9251): the advance of `s` in px; none (the default): labels are not fitted (file tail)
-    fn width(&mut self, _s: &str) -> Option<f32> { None } // STRIATRACKHEIGHTFIT (SR9332): the face's advance of `s`, none with no measure (file tail)
 }
 
 /// Paint the editor on a `w` x `h` canvas in `order`. `labels` names the clips (and the seconds on the ruler); `preview`
@@ -336,8 +335,7 @@ pub fn paint_in(st: &EditorState, l: Layout, order: Order, mut labels: Option<&m
             if let Some(p) = peaks.filter(|_| track.kind == Kind::Video) { paint_strip(&mut c, &l, (x0 + 1, y0 + 2, x1 - 1, y1 - 2), clip, p); } // STRIATHUMBNAILS (SR839): the clip's src_in frame at its body's left (file tail) // STRIAOPACITYFACE (SR898): the body at its opacity (file tail) pan_tick(&mut c, track.kind, clip, x0, x1, y0); // STRIAPANFACE (SR897): the audio clip's pan tick, nothing at centre (file tail) paint_crop_badge(&mut c, clip.crop, x0, x1, y0); // STRIACROPFACE (SR900): a cropped clip's badge (file tail); STRIATHUMBNAILS (SR839): the clip's src_in frame at its body's left; STRIATHUMBNAILSMORE (SR949): a wide body's filmstrip and tail (file tail)
             if let (Some((lx, by, lclip)), Some(text), Some(src)) = (l.label_baseline(tl, row, x0, x1, labels.as_mut().and_then(|t| t.width(LABEL_FIT_PROBE))), labels.as_mut(), tl.source(clip.src)) { // STRIATRACKHEIGHTFIT (SR9332): a label a widget rises into takes the columns it leaves; STRIATRACKHEIGHTMORE (SR9308): the label's place reads the row, dropped where a widget rises into it (file tail)
                 let label = if src.size_policy == crate::SizePolicy::Letterbox { alloc::string::String::from(clip.shown(&src.reel)) } else { alloc::format!("{} {}", clip.shown(&src.reel), src.size_policy.name()) }; // NLESIZEPOLICYUI (SR402): the reel's policy as a token; STRIACLIPNAME (SR9221): a named clip shows its name in place of the reel (timeline_core lib.rs tail)
-                let shown = fit_name(&**text, clip.shown(&src.reel), leave_label(off_label(opacity_label(label, clip.opacity_at(st.playhead)), clip.off), clip.opacity_keys.leave_at(clip.key_tick(st.playhead))), (x1 - 1 - (x0 + 4)) as f32); text.text(&mut c, &shown, x0 as f32 + 4.0, by, ((x0 + 1) as i32, (x1 - 1) as i32)); // STRIAOPACITYEASEFACE (SR9212): a leave that is not linear under the playhead joins the label; STRIAOPACITYKEYSFACE (SR9085): a keyed clip's label reads its curve at the playhead; STRIAOPACITYMORE (SR958): the label names a non-opaque clip's percent (file tail); STRIACLIPOFFMORE (SR9219): an off clip's label says `off` (file tail); STRIACLIPNAMESET (SR9251): a named clip's label that does not fit ends in an ellipsis (file tail); STRIALABELELIDE (SR9271): every label fitted, tokens kept whole (file tail)
-                text.text(&mut c, &opacity_label(label, clip.opacity_at(st.playhead)), lx, by, lclip); // STRIAOPACITYKEYSFACE (SR9085): a keyed clip's label reads its curve at the playhead; STRIAOPACITYMORE (SR958): the label names a non-opaque clip's percent (file tail)
+                let shown = fit_name(&**text, clip.shown(&src.reel), leave_label(off_label(opacity_label(label, clip.opacity_at(st.playhead)), clip.off), clip.opacity_keys.leave_at(clip.key_tick(st.playhead))), (x1 - 1 - (x0 + 4)) as f32); text.text(&mut c, &shown, lx, by, lclip); // STRIAOPACITYEASEFACE (SR9212): a leave that is not linear under the playhead joins the label; STRIAOPACITYKEYSFACE (SR9085): a keyed clip's label reads its curve at the playhead; STRIAOPACITYMORE (SR958): the label names a non-opaque clip's percent (file tail); STRIACLIPOFFMORE (SR9219): an off clip's label says `off` (file tail); STRIACLIPNAMESET (SR9251): a named clip's label that does not fit ends in an ellipsis (file tail); STRIALABELELIDE (SR9271): every label fitted, tokens kept whole (file tail)
             }
             paint_gain_fades(&mut c, &l, (x0 + 1, y0 + 2, x1 - 1, y1 - 2), clip); // STRIACLIPGAINFACE (SR838): the gain line and fade ramps over the body (file tail)
         }
@@ -696,7 +694,6 @@ impl Drag {
             self.snap_delta(st, x); self.pct_guide = self.opacity_pct_guide(st); // STRIAOPACITYDRAGFRESH (SR9160): the opacity point's percent snap row (file tail)
         }
         if self.kind != DragKind::Move { // STRIAMULTISELECTMORE (SR950): a set follows the row too (`move_set_track`)
-        if self.kind != DragKind::Move {
             return;
         }
         if let Hit::Clip(row, ..) | Hit::Track(row, _) = self.layout.hit(&st.timeline, x, y) {
@@ -736,7 +733,7 @@ impl Drag {
             DragKind::TrimOut => st.trim_by_ticks(Edge::Out, self.delta), // STRIACLIPSPEEDMORE (SR951): the timeline delta through src_at (1x: the same source delta)
             DragKind::Slip => st.slip_selected(self.delta),
             DragKind::Slide => st.slide_selected(self.delta), DragKind::Pan => self.finish_pan(st), DragKind::PanPoint => self.finish_pan_point(st), // STRIAPANDRAGPT (SR9112): the one point move (file tail); STRIAPANNEXT (SR994): the one pan road (file tail)
-            DragKind::Move if st.set.len() > 1 => st.move_set_trackmove_set_rows(self.to_track as isize - self.track as isize, self.track, self.to_track, self.delta), // STRIAMULTISELECTMORE (SR950); STRIAMOVETRACKSDRAG (SR9339): a set released N rows of its kind away steps N tracks, then the tick delta (editor.rs tail)
+            DragKind::Move if st.set.len() > 1 => st.move_set_rows(self.track, self.to_track, self.delta), // STRIAMULTISELECTMORE (SR950); STRIAMOVETRACKSDRAG (SR9339): a set released N rows of its kind away steps N tracks, then the tick delta (editor.rs tail)
             _ => {
                 let at = st.selected().ok_or(EditError::NoClip)?.at;
                 st.move_selected(self.to_track, at + self.delta)
@@ -10313,7 +10310,7 @@ mod striatrackheight_tests {
         }
         let l = Layout::of(320, 160, &st);
         let m = l.with_rows(Role::Whole, ROW_H);
-        assert_eq!(paint_in(&st, l, Order::Rgba, None, None), paint_in(&st, m, Order::Rgba, None, None));
+        assert_eq!(paint_in(&st, l, Order::Rgba, None, None, None), paint_in(&st, m, Order::Rgba, None, None, None));
         std::println!("striatrackheight: default row_h={} identity on all roles", ROW_H);
     }
 
@@ -10410,9 +10407,9 @@ mod striathroughmark_tests {
         let l = Layout::of(320, 160, &st);
         assert!(!l.through_marks);
         assert_eq!(l.with_through_marks(false), l);
-        let off = paint_in(&st, l.with_through_marks(false), Order::Rgba, None, None);
-        assert_eq!(off, paint_in(&st, l, Order::Rgba, None, None), "off: today's bytes");
-        let on = paint_in(&st, l.with_through_marks(true), Order::Rgba, None, None);
+        let off = paint_in(&st, l.with_through_marks(false), Order::Rgba, None, None, None);
+        assert_eq!(off, paint_in(&st, l, Order::Rgba, None, None, None), "off: today's bytes");
+        let on = paint_in(&st, l.with_through_marks(true), Order::Rgba, None, None, None);
         assert_ne!(on, off);
         let (x, y0, ya) = (l.x_of(20), l.row_y(0), l.row_y(1));
         assert_eq!(px(&on, l, x, y0 + 2), HANDLE);
@@ -10433,9 +10430,10 @@ mod striathroughmark_tests {
         }
         let healed = EditorState::new(tl.heal(0, 0).expect("heal V1"));
         let hl = Layout::of(320, 160, &healed);
-        assert_eq!(paint_in(&healed, hl.with_through_marks(true), Order::Rgba, None, None), paint_in(&healed, hl, Order::Rgba, None, None));
+        assert_eq!(paint_in(&healed, hl.with_through_marks(true), Order::Rgba, None, None, None), paint_in(&healed, hl, Order::Rgba, None, None, None));
         std::println!("striathroughmark: dashes at x {} rows {:?} on V1; A1 unmarked", x - 1, THROUGH_DASHES);
-
+    }
+}
 // ---- STRIATRACKHEIGHTMORE (LEDGER SR9308): the clip label's place reads the row (named tail block) ----
 // The clip label's baseline was the one TOP-anchored fixed offset inside a row (`y0 + 15`); the body, the trim handles, the
 // opacity curve and the face's meters inset from both edges, and the transition widget sits at the row's foot through
@@ -10512,7 +10510,7 @@ mod striatrackheightmore_tests {
 
     fn labels(st: &EditorState, l: Layout) -> Vec<(alloc::string::String, f32)> {
         let mut rec = Rec(Vec::new());
-        paint_in(st, l, Order::Rgba, Some(&mut rec), None);
+        paint_in(st, l, Order::Rgba, Some(&mut rec), None, None);
         rec.0.into_iter().filter(|(s, _)| s == "A" || s == "B").collect()
     }
 
@@ -10595,7 +10593,7 @@ mod striatrackheightfit_tests {
         fn text(&mut self, _: &mut Canvas, s: &str, x: f32, baseline: f32, clip: (i32, i32)) {
             self.0.push((alloc::string::String::from(s), x, baseline, clip));
         }
-        fn width(&mut self, s: &str) -> Option<f32> {
+        fn width(&self, s: &str) -> Option<f32> {
             self.1.map(|per| per * s.chars().count() as f32)
         }
     }
@@ -10615,7 +10613,7 @@ mod striatrackheightfit_tests {
 
     fn labels(st: &EditorState, l: Layout, per: Option<f32>) -> Vec<(alloc::string::String, f32, f32, (i32, i32))> {
         let mut rec = Rec(Vec::new(), per);
-        paint_in(st, l, Order::Rgba, Some(&mut rec), None);
+        paint_in(st, l, Order::Rgba, Some(&mut rec), None, None);
         rec.0.into_iter().filter(|(s, ..)| s == "A" || s == "B").collect()
     }
 

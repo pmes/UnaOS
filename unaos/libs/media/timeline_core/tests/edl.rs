@@ -1144,7 +1144,7 @@ fn striatracklockkernel_locked_line() {
     let v2 = three.set_track_lock(1, true).unwrap();
     assert_eq!(v2.locked_line(), "track-lock: V2 locked");
     println!("striatracklockkernel: the locked-tracks line names V1 A1 / V2 / none");
-
+}
 // ---- STRIAMARKSNUDGE (LEDGER SR9312): the export marks stepped a frame and moved to the playhead (named tail block) ----
 
 /// `in-` / `in+` / `out-` / `out+` step a mark one tick through `set_marks` (one undo step each); a crossing is
