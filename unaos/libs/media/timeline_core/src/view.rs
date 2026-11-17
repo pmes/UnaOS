@@ -686,7 +686,7 @@ impl Drag {
         if self.snap {
             self.snap_delta(st, x);
         }
-        if self.kind != DragKind::Move || st.set.len() > 1 {
+        if self.kind != DragKind::Move {
             return;
         }
         if let Hit::Clip(row, ..) | Hit::Track(row, _) = self.layout.hit(&st.timeline, x, y) {
@@ -724,7 +724,7 @@ impl Drag {
             DragKind::TrimOut => st.trim(Edge::Out, self.delta),
             DragKind::Slip => st.slip_selected(self.delta),
             DragKind::Slide => st.slide_selected(self.delta),
-            DragKind::Move if st.set.len() > 1 => st.move_set(self.delta),
+            DragKind::Move if st.set.len() > 1 => st.move_set_rows(self.track, self.to_track, self.delta), // STRIAMOVETRACKSDRAG (SR9339): a set released N rows of its kind away steps N tracks, then the tick delta (editor.rs tail)
             _ => {
                 let at = st.selected().ok_or(EditError::NoClip)?.at;
                 st.move_selected(self.to_track, at + self.delta)
