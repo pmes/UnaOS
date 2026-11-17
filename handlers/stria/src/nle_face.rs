@@ -267,7 +267,7 @@ impl Face {
             Hit::Ruler(t) => self.state.seek(t),
             Hit::Clip(row, idx, t) => {
                 self.state.seek(t);
-                let _ = self.state.select(row, idx);
+                let _ = self.state.select(row, idx); self.click_note(None); // STRIACLICKNOTE (SR9575): a click that selects more than one clip says so (file tail)
             }
             Hit::Track(_, t) => {
                 self.state.seek(t);
@@ -444,7 +444,7 @@ impl Face {
         let Some(mut d) = self.drag.take() else { return self.click(x, y) };
         d.update(&self.state, x, y); self.note = None; // STRIADRAGLIVE (SR9491): the live line goes; a commit's note replaces it (file tail)
         if !d.moved() {
-            return if d.additive { true } else { self.click(x, y) };
+            return if d.additive { self.click_note(Some(&d)) } else { self.click(x, y) }; // STRIACLICKNOTE (SR9575): a Shift click says what it added (file tail)
         }
         if d.kind == DragKind::Scrub {
             self.state.seek(d.origin_tick + d.delta);
@@ -3402,5 +3402,35 @@ impl Face {
             0 => format!("select: nothing added, {m} selected"),
             a => format!("select: {a} clip{} added, {m} selected", if a == 1 { "" } else { "s" }),
         }
+    }
+}
+
+// ---- STRIACLICKNOTE (LEDGER SR9575): a click that selects a clip says what it selected (named tail block) ----
+// NLE-CLICK-NOTE. A click's selection is made on two roads: the click-only `BrowserClick` -> `click` (its `Hit::Clip`
+// arm) and the button road's unmoved release, whose Shift form never reaches `click` (the press's `select_add` stands).
+// Both call `click_note`. A Shift click on a clip says what it added in the parent's words (`marquee_add_note`, off the
+// press's `marquee_had`): `select: 1 clip added, <m> selected` / `select: nothing added, <m> selected`. A plain click
+// that leaves more than one clip selected says `select: <n> clips`; one that leaves exactly one writes NO note, so the
+// selected clip's reel line still shows. A Shift press on empty track (a marquee) or the ruler (a scrub) left unmoved,
+// a deselecting click and a transition click write nothing. On the button road the note sets the parent's `drag_noted`,
+// so the `BrowserClick` that trails the release keeps it; on the click-only road the click is the message itself.
+// `last_error` is untouched.
+
+impl Face {
+    /// STRIACLICKNOTE: the note for a click that selected; `add`: the unmoved Shift press's drag (`None`: a plain
+    /// click through [`Face::click`]). Always true (the release's repaint); see the block comment.
+    fn click_note(&mut self, add: Option<&Drag>) -> bool {
+        if add.is_some_and(|d| !matches!(d.kind, DragKind::Move | DragKind::Slip)) {
+            return true;
+        }
+        let n = self.state.set.len();
+        let note = match add {
+            Some(_) if n > 0 => self.marquee_add_note(&self.state),
+            None if n > 1 => format!("select: {n} clips"),
+            _ => return true,
+        };
+        self.note = Some(note);
+        self.drag_noted = self.buttons;
+        true
     }
 }

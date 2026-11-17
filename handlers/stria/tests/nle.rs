@@ -4431,3 +4431,39 @@ fn striamarqueeadd_shift_marquee_says_added_and_selected() {
     println!("striamarqueeadd: +1 -> select: 1 clip added, 2 selected; again -> nothing added, 2 selected; sweep -> 5 clips added, 6 selected; empty -> none");
 }
 
+// ---- STRIACLICKNOTE (LEDGER SR9575): a click that selects a clip says what it selected (named tail block) ----
+
+/// On the synth pair (B selected; A under tick 5, B under 15, empty V1 at 22): a Shift click on A reads
+/// `select: 1 clip added, 2 selected` (the trailing click keeps it), again `select: nothing added, 2 selected`; a plain
+/// click on A leaves one clip selected and NO note, so A's reel line shows; a Shift click and a plain click on empty
+/// track leave nothing; on the click-only road a click on A leaves no note and A's reel line.
+#[test]
+fn striaclicknote_click_on_a_clip_says_what_it_selected() {
+    let shift = bandy::MOD_SHIFT;
+    let (mut face, l) = striainforeelhover_face(false);
+    let a = format!("A: {}", striainforeelhover_summary(&face, 0));
+    let (ax, ay) = l.point(0, 5);
+    let (ex, ey) = l.point(0, 22);
+    let click = |face: &mut stria::nle_face::Face, x: f64, y: f64, mods: u8| {
+        face.on(&bandy::SMessage::BrowserButton { down: true, x, y, mods, surface: 0 });
+        face.on(&bandy::SMessage::BrowserButton { down: false, x, y, mods: 0, surface: 0 });
+    };
+    click(&mut face, ax, ay, shift);
+    assert_eq!((face.last_error.clone(), face.note.as_deref(), face.state.set.clone()), (None, Some("select: 1 clip added, 2 selected"), vec![(0, 0), (0, 1)]));
+    face.on(&bandy::SMessage::BrowserClick(ax, ay, 0));
+    assert_eq!(face.note.as_deref(), Some("select: 1 clip added, 2 selected"), "the trailing click keeps it");
+    click(&mut face, ax, ay, shift);
+    assert_eq!((face.note.as_deref(), face.state.set.len()), (Some("select: nothing added, 2 selected"), 2));
+    click(&mut face, ax, ay, 0);
+    assert_eq!((face.note.clone(), face.state.set.clone()), (None, vec![(0, 0)]), "a plain click that leaves one clip: no note");
+    assert_eq!(face.message_text().as_deref(), Some(a.as_str()), "the reel line shows what was selected");
+    click(&mut face, ex, ey, shift);
+    assert_eq!((face.note.clone(), face.state.set.clone()), (None, vec![(0, 0)]), "a Shift click on empty track: nothing");
+    click(&mut face, ex, ey, 0);
+    assert_eq!((face.note.clone(), face.state.set.len()), (None, 0), "a deselecting click: nothing");
+    let (mut face, _) = striainforeelhover_face(false);
+    assert!(face.on(&bandy::SMessage::BrowserClick(ax, ay, 0)));
+    assert_eq!((face.note.clone(), face.state.set.clone()), (None, vec![(0, 0)]));
+    assert_eq!(face.message_text().as_deref(), Some(a.as_str()));
+    println!("striaclicknote: shift A -> select: 1 clip added, 2 selected; again -> nothing added, 2 selected; plain A -> no note, reel {a}");
+}
