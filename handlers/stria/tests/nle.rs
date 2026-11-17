@@ -18728,4 +18728,39 @@ fn striastackindex_note_names_the_refusal() {
     assert_eq!(face.stack_note(), None, "two layers in shape say nothing");
     assert_eq!((face.state.undo_depth(), &face.state.timeline), (0, &tl), "view-only");
     println!("striastackindex: stack: refused (clip past the end of source 2)");
+
+// ---- STRIAKPANKEYS (LEDGER SR9189): `^` / `$` / `%` / `&` fire the pan words, the same characters as the kernel Player's (named tail block) ----
+
+/// The text keys `^` (pan-key), `%` (pan+), `$` (pan-), `&` (pan-unkey) on the selected audio clip go through the face's
+/// pan words: each leaves timeline_core's pan note, a changing key is one undo step; the named-key form is not taken; the
+/// help rows name the four keys with their phrases.
+#[test]
+fn striakpankeys_text_keys_fire_the_pan_words() {
+    let (tl, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+    let text = |f: &mut Face, k: &str| f.on(&bandy::SMessage::BrowserText(k.into()));
+    face.state.select(1, 1).unwrap();
+    let c = face.state.selected().unwrap();
+    face.state.seek(c.at);
+    let d0 = face.state.undo_depth();
+    assert!(text(&mut face, "^"));
+    assert_eq!((face.note.take().as_deref(), face.last_error.take()), (Some("pan: centre keys 1"), None));
+    assert_eq!((face.state.selected().unwrap().pan_keys.points().to_vec(), face.state.undo_depth()), (vec![(c.src_in, 0i8)], d0 + 1));
+    assert!(text(&mut face, "%"));
+    assert_eq!((face.note.take().as_deref(), face.state.undo_depth()), (Some("pan: R 13 keys 1"), d0 + 2));
+    assert!(text(&mut face, "$"));
+    assert_eq!((face.note.take().as_deref(), face.state.undo_depth()), (Some("pan: centre keys 1"), d0 + 3));
+    assert!(text(&mut face, "&"));
+    let k = face.state.selected().unwrap();
+    assert_eq!((k.pan_keys.n, face.state.undo_depth()), (0, d0 + 4));
+    assert_eq!(face.note.take(), Some(stria::nle_face::pan_line(k.pan_at(face.state.playhead))));
+    assert!(!face.on(&bandy::SMessage::BrowserKey("^".into())), "a one-character key is read from BrowserText only");
+    let rows = help_rows();
+    for (key, w) in [("$", "pan-"), ("%", "pan+"), ("^", "pan-key"), ("&", "pan-unkey")] {
+        assert!(KEYS.contains(&(key, w)), "{key}");
+        let row = rows.iter().find(|r| r.0.split(" / ").any(|x| x == key)).expect("a help row");
+        assert_eq!(row.1, help_phrase(w));
+        assert!(row.1 != w, "{w}: a phrase, not the word");
+    }
+    println!("striakpankeys face: ^ % $ & -> keys 1, R 13, centre, unkeyed; four undo steps");
 }

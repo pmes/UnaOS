@@ -1086,3 +1086,21 @@ fn striapankeynote_pan_note_reads_and_types_back() {
     }
     println!("striapankeynote: pan-key L 50 -> {:?}; -127..=127 type back", st.pan_note());
 }
+
+// ---- STRIAKPANKEYS (LEDGER SR9189): the winner rule the kernel Player aims its pan keys through (named tail block) ----
+
+/// `schedule::top` (public for the kernel Player's pan keys) with `Kind::Audio` is the clip on the highest-numbered audio
+/// track at the tick (what the mix hears on top), never the video track's; `None` in a gap.
+#[test]
+fn striakpankeys_top_audio_is_the_heard_clip() {
+    use timeline_core::schedule::top;
+    let mut tl = two_tracks();
+    let v = tl.add_track(Kind::Video);
+    let s = tl.tracks[0].clips[0].src;
+    tl.tracks[v].clips = vec![Clip::new(s, 0, 40, 0)];
+    assert_eq!(top(&tl, Kind::Audio, 7), Some((1, 0)), "A2 over A1");
+    assert_eq!(top(&tl, Kind::Audio, 2), Some((0, 0)), "only A1");
+    assert_eq!(top(&tl, Kind::Audio, 30), None, "a gap on the audio tracks");
+    assert_eq!(top(&tl, Kind::Video, 30), Some((v, 0)));
+    println!("striakpankeys: top audio at 7 = (1, 0), at 30 = None");
+}
