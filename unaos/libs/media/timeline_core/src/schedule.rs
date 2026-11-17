@@ -568,7 +568,7 @@ fn opacity_mix(
 }
 
 /// STRIAOPACITY: the highest video track below track `ti` with a clip at tick `t`: (track index, clip index).
-fn below(tl: &Timeline, ti: usize, t: i64) -> Option<(usize, usize)> {
+pub(crate) fn below(tl: &Timeline, ti: usize, t: i64) -> Option<(usize, usize)> {
     tl.tracks[..ti].iter().enumerate().rev().filter(|(_, tr)| tr.kind == Kind::Video).find_map(|(i, _)| tl.clip_at(i, t).map(|c| (i, c)))
 }
 
@@ -949,21 +949,31 @@ impl Step {
 }
 
 /// STRIASTACKTOOL: `layers=<n> stack=<e>,..` bottom to top, each `<e>` = `<reel>:<src_t>@<num>/<den>` (`BL:0` for black,
-/// the EDL's own word); `None` for a step with [`NO_STACK`].
-pub fn stack_line(tl: &Timeline, s: &Step) -> Option<String> {
+/// the EDL's own word); `None` for a step with [`NO_STACK`] and no `vmix` (STRIASTACKPAINT SR9119: `layers=2 vmix=<e>` with one).
+pub fn stack_line(tl: &Timeline, s: &Step) -> Option<alloc::string::String> {
     if s.stack == NO_STACK {
-        return None;
+        return s.vmix.map(|m| alloc::format!("layers={} vmix={}", s.layers(), mix_entry(tl, &m))); // STRIASTACKPAINT (SR9119): a two-layer step's vmix layer (file tail)
     }
-    let es: Vec<String> = s
+    let es: Vec<alloc::string::String> = s
         .stack
         .iter()
         .flatten()
-        .map(|m| match m.src {
-            Some(id) => format!("{}:{}@{}/{}", tl.source(id).map_or_else(|| id.0.to_string(), |x| x.reel.clone()), m.src_t, m.t.num, m.t.den),
-            None => format!("BL:0@{}/{}", m.t.num, m.t.den),
-        })
+        .map(|m| mix_entry(tl, m)) // STRIASTACKPAINT (SR9119): the ONE entry text (file tail)
         .collect();
-    Some(format!("layers={} stack={}", s.layers(), es.join(",")))
+    Some(alloc::format!("layers={} stack={}", s.layers(), es.join(",")))
+}
+
+// ---- STRIASTACKPAINT (LEDGER SR9119): the one entry text of a mixed layer (named tail block) ----
+// NLE-STACK-VMIX-PRINT. [`stack_line`] writes every layer it names through [`mix_entry`]: each [`Step::stack`] entry of a
+// stack step, and `vmix`'s layer of a two-layer step (a transition or a non-opaque winner): `layers=2 vmix=<e>`. A stack
+// step's line is unchanged; a step with neither prints nothing.
+
+/// STRIASTACKPAINT: `<reel>:<src_t>@<num>/<den>`, or `BL:0@<num>/<den>` for black (the EDL's own word).
+pub fn mix_entry(tl: &Timeline, m: &VideoMix) -> alloc::string::String {
+    match m.src {
+        Some(id) => alloc::format!("{}:{}@{}/{}", tl.source(id).map_or_else(|| alloc::format!("{}", id.0), |x| x.reel.clone()), m.src_t, m.t.num, m.t.den),
+        None => alloc::format!("BL:0@{}/{}", m.t.num, m.t.den),
+    }
 }
 
 // ---- STRIASTACKKERNEL (LEDGER SR9092): a layer that changes slot as a stack forms or shrinks continues its run (named tail block) ----

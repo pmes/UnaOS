@@ -16408,4 +16408,43 @@ fn striaexportnames_words_sit_before_help() {
     assert_eq!(f.last_error.take().as_deref(), Some("export-down: nothing waiting"));
     assert_eq!(f.export_move(1, true), Err("no entry 1 (0 waiting)".to_string()));
     println!("striaexportnames: VERBS[{up}] export-up, [{down}] export-down, help {help}");
+
+// ---- STRIASTACKPAINT (LEDGER SR9119): the lower layers of the playhead's stack carry their layer number (named tail block) ----
+
+/// The STRIASTACK three-layer timeline on the face: at playhead 12 the band paints a badge at the top of B's body (row 1)
+/// and A's (row 0) beside the playhead, none on the winner C (row 2); at 5 (two layers) none; nothing is committed.
+#[test]
+fn striastackpaint_badges_paint_the_lower_layers() {
+    use stria::nle_face::Role;
+    use timeline_core::view::BADGE;
+    let mut tl = Timeline::new(25);
+    let (a, b, c) = (tl.add_source("A", 50), tl.add_source("B", 50), tl.add_source("C", 50));
+    for _ in 0..3 {
+        tl.add_track(Kind::Video);
+    }
+    tl.tracks[0].clips = vec![Clip::new(a, 0, 30, 0)];
+    tl.tracks[1].clips = vec![Clip::new(b, 0, 30, 0)];
+    tl.tracks[2].clips = vec![Clip::new(c, 0, 10, 10)];
+    let mut src = Sources::new(&tl);
+    src.add(a, synth_source(0, 50, 25)).unwrap();
+    src.add(b, synth_source(1000, 50, 25)).unwrap();
+    src.add(c, synth_source(2000, 50, 25)).unwrap();
+    let tl = tl.set_opacity(&[(1, 0)], 40).unwrap().set_opacity(&[(2, 0)], 50).unwrap();
+    let mut face = Face::new(EditorState::new(tl.clone()), src, (320, 400), PixelOrder::Rgba, true);
+    let px_at = |px: &[u8], w: u32, x: i64, y: i64| {
+        let i = (y as usize * w as usize + x as usize) * 4;
+        [px[i], px[i + 1], px[i + 2], px[i + 3]]
+    };
+    for (ph, badged) in [(12i64, true), (5, false)] {
+        face.state.playhead = ph;
+        let l = face.layout_for(Role::Whole).with_message(true);
+        let px = face.paint_role(Role::Whole);
+        let x = l.x_of(ph) + 2;
+        for row in 0..2 {
+            assert_eq!(px_at(&px, l.w, x, l.row_y(row) + 3) == BADGE, badged, "playhead {ph} row {row}");
+        }
+        assert_ne!(px_at(&px, l.w, x, l.row_y(2) + 3), BADGE, "the winner carries none (playhead {ph})");
+    }
+    assert_eq!((face.state.undo_depth(), &face.state.timeline), (0, &tl), "view-only");
+    println!("striastackpaint: badges on rows 0 and 1 at tick 12, none at tick 5");
 }

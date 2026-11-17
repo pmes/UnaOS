@@ -494,6 +494,6 @@ fn striastacktool_schedule_prints_the_stack() {
     assert!(l12.ends_with(" layers=3 stack=A:12@40/100"), "{l12}");
     let l5 = at(5);
     assert!(l5.starts_with("out=5 kind=V track=V2 src=B src_t=5 len=1 seek_ns="), "{l5}");
-    assert!(!l5.contains("layers="), "two layers print what they always did: {l5}");
+    assert!(l5.ends_with(" layers=2 vmix=A:5@40/100"), "a two-layer step names its vmix layer: {l5}"); // STRIASTACKPAINT (SR9119): the vmix layer (NLE-STACK-VMIX-PRINT)
 }
 

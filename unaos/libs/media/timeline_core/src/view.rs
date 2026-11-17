@@ -8331,4 +8331,68 @@ mod striaxformaligned_tests {
         let free = XformDrag::begin_nosnap(&st, l, 160, 90, 160.0, 78.0, true).unwrap();
         assert_eq!(free.guides(), (None, None), "Alt: no guide");
     }
+
+// ---- STRIASTACKPAINT (LEDGER SR9119): a layer-number badge on each visible lower layer of the playhead's stack (named tail block) ----
+// NLE-STACK-FACE-PAINT. When the playhead's video step shows more than two layers ([`crate::schedule::Step::layers`]),
+// each clip under the winner that the step mixes carries a small box with its layer number (bottom = 1) on its body's
+// top, beside the playhead. The clips are found by the schedule's own walk ([`crate::schedule::below`] from the winner's
+// track, once per lower layer; a black bottom has no clip and no badge). [`paint_in`] cannot schedule (it holds no
+// source index), so this is a post-pass shaped like [`paint_drag`]: the face schedules the one tick and passes the step;
+// `None`, or a step of two layers or fewer, returns the bytes untouched, so every golden stays byte-identical.
+
+/// STRIASTACKPAINT: the badge's fill and its digit's ink.
+pub const BADGE: [u8; 4] = [0x30, 0xe0, 0x90, 255];
+pub const BADGE_INK: [u8; 4] = [0x10, 0x10, 0x10, 255];
+/// STRIASTACKPAINT: the badge box (px).
+pub const BADGE_W: i64 = 7;
+pub const BADGE_H: i64 = 9;
+/// STRIASTACKPAINT: the digits 1..=4, 3x5 (bit 2 the leftmost column).
+const DIGITS: [[u8; 5]; 4] = [[2, 6, 2, 2, 7], [7, 1, 7, 4, 7], [7, 1, 3, 1, 7], [5, 5, 7, 1, 1]];
+
+/// STRIASTACKPAINT: `(row, clip index, layer)` for each visible LOWER layer of `s`, top down, the layer numbered from the
+/// bottom (1) up (the winner is `s.layers()`); empty unless `s` is a video step of more than two layers.
+pub fn stack_badges(tl: &Timeline, s: &crate::schedule::Step) -> Vec<(usize, usize, usize)> {
+    let n = s.layers();
+    let mut out = Vec::new();
+    if s.kind != Kind::Video || n <= 2 {
+        return out;
+    }
+    let mut at = s.track.and_then(|ti| crate::schedule::below(tl, ti, s.out_t));
+    for layer in (1..n).rev() {
+        let Some((row, ci)) = at else { break };
+        out.push((row, ci, layer));
+        at = crate::schedule::below(tl, row, s.out_t);
+    }
+    out
+}
+
+/// STRIASTACKPAINT: the badges of `step` over the painted canvas (see the block comment); `px` itself with no step or no badge.
+pub fn paint_stack(px: Vec<u8>, l: Layout, order: Order, tl: &Timeline, step: Option<&crate::schedule::Step>) -> Vec<u8> {
+    let Some(s) = step else { return px };
+    let badges = stack_badges(tl, s);
+    if badges.is_empty() {
+        return px;
+    }
+    let mut c = Canvas { w: l.w, h: l.h, order, px };
+    let ph = l.x_of(s.out_t);
+    for (row, ci, layer) in badges {
+        let Some(clip) = tl.tracks.get(row).and_then(|tr| tr.clips.get(ci)) else { continue };
+        let (x0, x1) = (l.x_of(clip.at), l.x_of(clip.end()));
+        let bx = if ph + 2 + BADGE_W <= x1 - 1 { ph + 2 } else { ph - 2 - BADGE_W };
+        if bx < x0 + 1 {
+            continue;
+        }
+        let by = l.row_y(row) + 3;
+        c.rect(bx, by, bx + BADGE_W, by + BADGE_H, BADGE);
+        let g = &DIGITS[layer.clamp(1, 4) - 1];
+        for (dy, bits) in g.iter().enumerate() {
+            for dx in 0..3i64 {
+                if bits & (4u8 >> dx) != 0 {
+                    let (x, y) = (bx + 2 + dx, by + 2 + dy as i64);
+                    c.rect(x, y, x + 1, y + 1, BADGE_INK);
+                }
+            }
+        }
+    }
+    c.px
 }

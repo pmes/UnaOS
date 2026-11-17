@@ -565,7 +565,7 @@ fn striastacktool_stack_line_names_the_layers() {
     assert_eq!(steps[10].layers(), 3);
     assert_eq!(stack_line(&tl, &steps[10]).as_deref(), Some("layers=3 stack=A:10@40/100"));
     assert_eq!(steps[5].layers(), 2);
-    assert_eq!(stack_line(&tl, &steps[5]), None);
+    assert_eq!(stack_line(&tl, &steps[5]).as_deref(), Some("layers=2 vmix=A:5@40/100")); // STRIASTACKPAINT (SR9119): a two-layer step names its vmix layer
     let mut bl = striastack_three();
     bl.tracks[0].clips.clear();
     let steps = schedule(&bl, 0..30, &g).unwrap();
@@ -650,4 +650,33 @@ fn striastackkernel_composite_one_order() {
     timeline_core::vmix::mix_step(Dissolve, Frac { num: 40, den: 100 }, &mut model, &f1, 2, 1);
     timeline_core::vmix::mix_step(Dissolve, Frac { num: 50, den: 100 }, &mut model, &top, 2, 1);
     assert_eq!(out, model);
+
+// ---- STRIASTACKPAINT (LEDGER SR9119): the lower layers' badges and a two-layer step's vmix text (named tail block) ----
+
+/// On `striastack_three`: tick 12's lower layers are B (row 1, layer 2) and A (row 0, layer 1); tick 5 (two layers) has
+/// none, and its line names B's vmix layer A at 40/100; with V1 emptied the black bottom carries no badge; no step paints
+/// nothing.
+#[test]
+fn striastackpaint_badges_and_vmix_line() {
+    use timeline_core::editor::EditorState;
+    use timeline_core::schedule::stack_line;
+    use timeline_core::view::{Layout, Order, paint_in, paint_stack, stack_badges};
+    let g = Gop { dur: 50 };
+    let tl = striastack_three();
+    let steps = schedule(&tl, 0..30, &g).unwrap();
+    assert_eq!(stack_badges(&tl, &steps[12]), vec![(1, 0, 2), (0, 0, 1)]);
+    assert_eq!(stack_badges(&tl, &steps[5]), vec![]);
+    assert_eq!(stack_line(&tl, &steps[5]).as_deref(), Some("layers=2 vmix=A:5@40/100"));
+    assert_eq!(stack_line(&tl, &steps[12]).as_deref(), Some("layers=3 stack=A:12@40/100"), "a stack step's line is unchanged");
+    let mut bl = striastack_three();
+    bl.tracks[0].clips.clear();
+    let bsteps = schedule(&bl, 0..30, &g).unwrap();
+    assert_eq!(stack_badges(&bl, &bsteps[12]), vec![(1, 0, 2)]);
+    let st = EditorState::new(tl.clone());
+    let l = Layout::of(320, 240, &st);
+    let px = paint_in(&st, l, Order::Rgba, None, None);
+    assert_eq!(paint_stack(px.clone(), l, Order::Rgba, &tl, None), px, "no step: unchanged");
+    assert_eq!(paint_stack(px.clone(), l, Order::Rgba, &tl, Some(&steps[5])), px, "two layers: unchanged");
+    assert_ne!(paint_stack(px.clone(), l, Order::Rgba, &tl, Some(&steps[12])), px, "three layers: badged");
+    println!("striastackpaint: badges {:?}; {}", stack_badges(&tl, &steps[12]), stack_line(&tl, &steps[5]).unwrap_or_default());
 }
