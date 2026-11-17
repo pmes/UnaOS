@@ -8873,4 +8873,26 @@ fn striaattrsshowwho_members_named() {
     assert_eq!(st.attrs_clip_note("attrs").as_deref(), Some("attrs: 2 clips, 1 differs from the primary: gain -6.0 dB, fades 0/0, opacity 100%"));
     assert_eq!(st.undo_depth(), 0);
     println!("striaattrsshowwho: three members then .., a no-clip pick counted not listed, no families no members");
+
+// ---- STRIASELECTHERE (LEDGER SR9461): `select-here` selects every clip under the playhead, no edit (named tail block) ----
+
+#[test]
+fn striaselecthere_selects_every_clip_under_the_playhead() {
+    let (mut tl, a, b) = base();
+    let v2 = tl.add_track(Kind::Video);
+    tl.tracks[1].clips = vec![Clip::new(b, 0, 5, 0), Clip::new(b, 0, 5, 30)];
+    tl.tracks[v2].clips = vec![Clip::new(a, 0, 5, 0)];
+    tl.validate().unwrap();
+    let mut st = EditorState::new(tl);
+    let doc = st.timeline.clone();
+    st.seek(2);
+    assert_eq!(st.verb("select-here"), Some(Ok(())));
+    assert_eq!((st.selection, st.set.clone()), (Some((v2, 0)), vec![(0, 0), (1, 0), (v2, 0)]), "every track, the top video primary");
+    st.seek(32);
+    assert_eq!(st.select_here(), Ok(()));
+    assert_eq!((st.selection, st.set.clone()), (Some((1, 1)), vec![(1, 1)]), "audio only: the first found is primary");
+    st.seek(25);
+    assert_eq!(st.verb("select-here"), Some(Err(EditError::NoClip)), "no clip under the playhead");
+    assert_eq!((st.selection, st.set.clone()), (Some((1, 1)), vec![(1, 1)]), "the selection kept");
+    assert_eq!((&st.timeline, st.undo_depth()), (&doc, 0), "a selection word: no edit, no step");
 }
