@@ -806,7 +806,7 @@ impl Drag {
         let one = [(self.track, self.idx)];
         let slide_ex: Vec<(usize, usize)>;
         let (edges, exclude, playhead): (Vec<i64>, &[(usize, usize)], bool) = match self.kind {
-            DragKind::Marquee | DragKind::Slip | DragKind::OpacityKey | DragKind::Pan | DragKind::PanPoint => return, DragKind::GainEnv => return self.snap_gain_env(st, x), DragKind::TransitionIn | DragKind::TransitionOut => return self.snap_transition(st, x), DragKind::TrimIn | DragKind::TrimOut if self.ripple => return self.snap_ripple(st, x), DragKind::XfadeIn | DragKind::XfadeOut => return self.snap_xfade(st, x), // STRIARIPPLEMORE (SR953): a ripple snaps the edge that moves (file tail); STRIAGAINENVDEL (SR9110): an envelope point snaps to the playhead (file tail); STRIAPANDRAGPT (SR9112): pan and pan-point drags never snap (`update` returns before this; the match is exhaustive)
+            DragKind::Marquee | DragKind::Slip => return, DragKind::OpacityKey | DragKind::Pan | DragKind::PanPoint => return, DragKind::GainEnv => return self.snap_gain_env(st, x) self.snap_opacity_key(st, x), DragKind::TransitionIn | DragKind::TransitionOut => return self.snap_transition(st, x), DragKind::TrimIn | DragKind::TrimOut if self.ripple => return self.snap_ripple(st, x), DragKind::XfadeIn | DragKind::XfadeOut => return self.snap_xfade(st, x), // STRIARIPPLEMORE (SR953): a ripple snaps the edge that moves (file tail); STRIAGAINENVDEL (SR9110): an envelope point snaps to the playhead (file tail); STRIAPANDRAGPT (SR9112): pan and pan-point drags never snap (`update` returns before this; the match is exhaustive); STRIAOPACITYDRAGDEL (SR9138): an opacity point snaps to the playhead (file tail)
             DragKind::Scrub | DragKind::Source => { // STRIASOURCEDRAG (SR9081): the drop tick snaps as the scrub's pointer does
                 if let Some(t) = snap_to(&l, &snap_targets(st, &[], false), x) {
                     self.delta = t - self.origin_tick;
@@ -8125,7 +8125,7 @@ impl Drag {
         let lo = base.iter().map(|p| p.0).filter(|&t| t < s0).max().map_or(c.src_in, |t| (t + 1).max(c.src_in));
         let hi = base.iter().map(|p| p.0).filter(|&t| t > s0).min().map_or(c.src_out - 1, |t| (t - 1).min(c.src_out - 1));
         let s1 = (s0 + self.delta).max(lo).min(hi);
-        Ok((base.with(s1, pct).ok_or(EditError::OpacityKey)?, s1, pct))
+        let pct = if dy == 0 { pct } else { self.snap_opacity_pct(y0, y1, &base, s0, pct) }; Ok((base.with(s1, pct).ok_or(EditError::OpacityKey)?, s1, pct)) // STRIAOPACITYDRAGDEL (SR9138): the percent snap (file tail)
     }
     /// STRIAOPACITYDRAGPT (SR9113): the opacity point drag's ONE commit: the clip `(track, idx)` selected, then
     /// `set_selected_opacity_keys` of [`Drag::opacity_key_landing`] (the same points commit nothing).
@@ -8466,5 +8466,169 @@ mod striakopacitydrag_tests {
         let (mut u, l2) = st(c, false);
         let d = player(&mut u, l2, cx, cy).unwrap();
         assert_eq!((d.kind, u.selection), (DragKind::Move, Some((0, 0))));
+
+// ---- STRIAOPACITYDRAGDEL (LEDGER SR9138): delete an opacity point by a Shift-click, snap a dragged one (named tail block) ----
+// SR9113 owed NLE-OPACITY-KEYS-DRAG-DEL and NLE-OPACITY-KEYS-DRAG-SNAP. DELETE: the host face's opacity press refuses
+// Shift, so a Shift press on the selected clip falls to `begin_with` (an additive Move; `select_add` of the selected clip
+// changes nothing, the unmoved additive release returns): a Shift-CLICK (an unmoved additive Move on the selected Video
+// clip, the set that one clip) whose press `key_grab`s an existing point is that point's removal
+// ([`Drag::opacity_key_removal`]), committed by the face through `set_selected_opacity_keys` (ONE undo step). A Shift-DRAG
+// still moves the set. SNAP (only when `snap`: the face sets it from the one press rule, Alt off; `begin_opacity_key` keeps
+// false): in ticks the grabbed point's timeline tick, moved by the pointer's dx, snaps to the playhead within [`SNAP_PX`]
+// through `snap_to` (the guide shows it); in percent, when the pointer's y moved, `opacity_key_landing` (the one landing
+// rule) snaps the percent to 0, 100 or a neighbour's percent whose curve row lies within [`KEY_GRAB`] px of the moved row
+// (nearest; a tie: 0, 100, the left, then the right neighbour).
+
+impl Drag {
+    /// STRIAOPACITYDRAGDEL (SR9138): the opacity point drag's tick snap: the grabbed point to the playhead.
+    fn snap_opacity_key(&mut self, st: &EditorState, x: f64) {
+        let l = self.layout;
+        let Some(c) = st.timeline.tracks.get(self.track).and_then(|t| t.clips.get(self.idx)) else { return };
+        let Some((s0, _)) = key_grab(&l, self.track, c, self.origin.0, self.origin.1) else { return };
+        let e = c.at + (s0 - c.src_in);
+        let ex = l.x_of(e) as f64 + (x - self.origin.0);
+        if let Some(t) = snap_to(&l, &[st.playhead], ex) {
+            self.delta = t - e;
+            self.guide = Some(t);
+        }
+    }
+    /// STRIAOPACITYDRAGDEL (SR9138): the percent snap of `pct` for the point grabbed at source tick `s0` on clip rows
+    /// `y0..y1`: 0, 100 or a neighbour's percent in `base` (the points without the grabbed one) within [`KEY_GRAB`] px.
+    fn snap_opacity_pct(&self, y0: i64, y1: i64, base: &crate::OpacityKeys, s0: i64, pct: u8) -> u8 {
+        if !self.snap {
+            return pct;
+        }
+        let y = key_y(y0, y1, pct);
+        let left = base.iter().filter(|p| p.0 < s0).max_by_key(|p| p.0).map(|p| p.1);
+        let right = base.iter().filter(|p| p.0 > s0).min_by_key(|p| p.0).map(|p| p.1);
+        let mut best: Option<(i64, u8)> = None;
+        for o in [Some(0), Some(crate::OPAQUE), left, right].into_iter().flatten() {
+            let d = (key_y(y0, y1, o) - y).abs();
+            if d as f64 <= KEY_GRAB && best.is_none_or(|(bd, _)| d < bd) {
+                best = Some((d, o));
+            }
+        }
+        best.map_or(pct, |(_, o)| o)
+    }
+    /// STRIAOPACITYDRAGDEL (SR9138): a Shift-click on a point of the selected Video clip's opacity curve: `(the points
+    /// without it, its source tick)`; `None` for any other gesture (moved, not additive, not a Move, another clip, a set of
+    /// more than one, an audio track, the curve between points).
+    pub fn opacity_key_removal(&self, st: &EditorState) -> Option<(crate::OpacityKeys, i64)> {
+        if self.kind != DragKind::Move || !self.additive || self.moved() || st.selection != Some((self.track, self.idx)) || st.set.len() != 1 {
+            return None;
+        }
+        if st.timeline.tracks.get(self.track)?.kind != Kind::Video {
+            return None;
+        }
+        let c = st.selected()?;
+        let (s, existing) = key_grab(&self.layout, self.track, &c, self.origin.0, self.origin.1)?;
+        if !existing {
+            return None;
+        }
+        Some((c.opacity_keys.without(s)?, s))
+    }
+}
+
+#[cfg(test)]
+mod striaopacitydragdel_tests {
+    extern crate std;
+    use super::*;
+    use crate::{Clip, OpacityKeys};
+
+    /// One track of `kind` holding A 0..20 at 0 with points (4, 20 %) and (16, 80 %), selected; the tracks band of a
+    /// 320x56 canvas (8 px a tick; row 0 is 16..56: 100 % on row 19, 80 % on 26, 20 % on 47, 0 % on 53).
+    fn st(kind: Kind) -> (EditorState, Layout, Clip) {
+        let k = OpacityKeys::NONE.with(4, 20).unwrap().with(16, 80).unwrap();
+        let c = Clip::new(crate::SourceId(0), 0, 20, 0).with_opacity_keys(k);
+        let mut tl = Timeline::new(25);
+        tl.add_source("A", 50);
+        tl.add_track(kind);
+        tl.tracks[0].clips = alloc::vec![c];
+        let mut s = EditorState::new(tl);
+        s.select(0, 0).unwrap();
+        let l = Layout::of_role(Role::Tracks, 320, 56, &s);
+        (s, l, c)
+    }
+
+    /// The press point over timeline tick `t` of the clip's curve (row 0).
+    fn on_curve(l: &Layout, c: &Clip, t: i64) -> (f64, f64) {
+        let (y0, y1) = (l.row_y(0), l.row_y(0) + ROW_H as i64);
+        (l.x_of(t) as f64 + 0.5, key_y(y0, y1, c.opacity_at(t)) as f64 + 0.5)
+    }
+
+    fn pts(s: &EditorState) -> alloc::vec::Vec<(i64, u8)> {
+        s.timeline.tracks[0].clips[0].opacity_keys.iter().collect()
+    }
+
+    /// M3: playhead 8; point 4 dragged to the pointer at x_of(7) + 3: snapped it lands at 8 with the guide at 8 (its edge
+    /// 5.5 px from the playhead), unsnapped at 7.
+    #[test]
+    fn striaopacitydragdel_tick_snap() {
+        let (mut s, l, c) = st(Kind::Video);
+        s.seek(8);
+        let (x, y) = on_curve(&l, &c, 4);
+        let px = l.x_of(7) as f64 + 3.0;
+        for (snap, at, guide) in [(true, 8, Some(8)), (false, 7, None)] {
+            let mut d = Drag::begin_opacity_key(&s, l, x, y).unwrap();
+            assert!(!d.snap, "begin keeps snap off; the face sets it");
+            d.snap = snap;
+            d.update(&s, px, y);
+            assert_eq!((d.delta, d.guide), (at - 4, guide), "snap {snap}");
+            let mut s2 = s.clone();
+            d.finish(&mut s2).unwrap();
+            assert_eq!(pts(&s2), alloc::vec![(at, 20), (16, 80)], "snap {snap}");
+        }
+    }
+
+    /// M3: point 4 (row 47) moved up to row 21 snaps to 100 (row 19), unsnapped 95; moved down to row 51 snaps to 0
+    /// (row 53), unsnapped 6; point 16 (row 26) moved down to row 46 snaps to its left neighbour's 20 (row 47), unsnapped
+    /// 21; a horizontal move (dy 0) keeps its percent.
+    #[test]
+    fn striaopacitydragdel_pct_snap() {
+        let (s, l, c) = st(Kind::Video);
+        let (y0, y1) = (l.row_y(0), l.row_y(0) + ROW_H as i64);
+        assert_eq!((key_y(y0, y1, 100), key_y(y0, y1, 80), key_y(y0, y1, 20), key_y(y0, y1, 0)), (19, 26, 47, 53));
+        let land = |t: i64, dx: f64, row: i64, snap: bool| {
+            let (x, y) = on_curve(&l, &c, t);
+            let mut d = Drag::begin_opacity_key(&s, l, x, y).unwrap();
+            d.snap = snap;
+            d.update(&s, x + dx, row as f64 + 0.5);
+            d.opacity_key_landing(&s).unwrap()
+        };
+        assert_eq!((land(4, 0.0, 21, true).2, land(4, 0.0, 21, false).2), (100, 95));
+        assert_eq!((land(4, 0.0, 51, true).2, land(4, 0.0, 51, false).2), (0, 6));
+        assert_eq!((land(16, 0.0, 46, true).2, land(16, 0.0, 46, false).2), (20, 21));
+        let (_, s1, p) = land(4, 2.0 * l.zoom as f64, 47, true);
+        assert_eq!((s1, p), (6, 20), "dy 0: no percent snap");
+        std::println!("striaopacitydragdel: row 21 -> 100, row 51 -> 0, row 46 -> 20, dy 0 keeps 20");
+    }
+
+    /// M3: a Shift press on point 4 released unmoved is its removal; not when moved, not on the curve between points, not
+    /// a plain press, not on an audio track.
+    #[test]
+    fn striaopacitydragdel_removal() {
+        let (mut s, l, c) = st(Kind::Video);
+        let (x, y) = on_curve(&l, &c, 4);
+        let mut d = Drag::begin_with(&mut s, l, x, y, true, false, false).unwrap();
+        d.update(&s, x, y);
+        assert_eq!((d.kind, d.additive, d.moved()), (DragKind::Move, true, false));
+        let (k, t) = d.opacity_key_removal(&s).unwrap();
+        assert_eq!((k.iter().collect::<alloc::vec::Vec<_>>(), t), (alloc::vec![(16, 80)], 4));
+        let mut m = d;
+        m.update(&s, x + 2.0 * l.zoom as f64, y);
+        assert!(m.opacity_key_removal(&s).is_none(), "moved");
+        let (cx, cy) = on_curve(&l, &c, 10);
+        let mut d = Drag::begin_with(&mut s, l, cx, cy, true, false, false).unwrap();
+        d.update(&s, cx, cy);
+        assert!(d.opacity_key_removal(&s).is_none(), "the curve between points");
+        let mut d = Drag::begin_with(&mut s, l, x, y, false, false, false).unwrap();
+        d.update(&s, x, y);
+        assert!(d.opacity_key_removal(&s).is_none(), "no Shift");
+        assert_eq!(pts(&s), alloc::vec![(4, 20), (16, 80)], "nothing committed");
+        let (mut a, l, c) = st(Kind::Audio);
+        let (x, y) = on_curve(&l, &c, 4);
+        let mut d = Drag::begin_with(&mut a, l, x, y, true, false, false).unwrap();
+        d.update(&a, x, y);
+        assert!(d.opacity_key_removal(&a).is_none(), "audio");
     }
 }

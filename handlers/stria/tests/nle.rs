@@ -16891,4 +16891,46 @@ fn striaseqholes_animated_hold_shows_last_canvas() {
         assert!(&sink.0[t].3 == want, "tick {t}: {:?}", sink.0[t].3);
     }
     println!("striaseqholes: GIFs 1, 3 under hold -> ticks W B W (the hole holds file 1's last canvas)");
+
+// ---- STRIAOPACITYDRAGDEL (LEDGER SR9138): a Shift-click removes an opacity point, a dragged point snaps (named tail block) ----
+
+/// M3: on V1's B[0,10)@10 with points (src 2, 40 %) and (src 8, 80 %): a Shift-click on the first point is ONE commit
+/// removing it with the note `opacity key cleared at 12`; with the playhead at 15 the point dragged to x_of(14) + 3 snaps to
+/// 15 (src 5), and with Alt at the press it lands at 14 (src 4); undo restores.
+#[test]
+fn striaopacitydragdel_face_delete_and_snap() {
+    let (tl, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.select(0, 1).unwrap();
+    face.state.seek(12);
+    assert!(face.verb("opacity-key 40"));
+    face.state.seek(18);
+    assert!(face.verb("opacity-key 80"));
+    let pts = |f: &Face| f.state.selected().unwrap().opacity_keys.iter().collect::<Vec<_>>();
+    assert_eq!((pts(&face), face.state.undo_depth()), (vec![(2, 40), (8, 80)], 2));
+    let (x, y) = striaopacitydragpt_point(&face, 0, 12);
+    face.on(&nle3eslipdrag_btn(true, x, y, bandy::MOD_SHIFT));
+    assert_eq!(face.dragging().map(|d| (d.kind, d.additive)), Some((DragKind::Move, true)));
+    face.on(&nle3eslipdrag_btn(false, x, y, bandy::MOD_SHIFT));
+    assert_eq!(pts(&face), vec![(8, 80)]);
+    assert_eq!((face.state.undo_depth(), face.last_error.as_deref(), face.note.as_deref()), (3, None, Some("opacity key cleared at 12")));
+    assert!(face.verb("undo"));
+    assert_eq!(pts(&face), vec![(2, 40), (8, 80)]);
+    face.state.seek(15);
+    let px = face.layout().x_of(14) as f64 + 3.0;
+    for (mods, src_at, note) in [(0u8, 5, "opacity key: 40 % at 15"), (bandy::MOD_ALT, 4, "opacity key: 40 % at 14")] {
+        let (x, y) = striaopacitydragpt_point(&face, 0, 12);
+        face.on(&nle3eslipdrag_btn(true, x, y, mods));
+        assert_eq!(face.dragging().map(|d| (d.kind, d.snap)), Some((DragKind::OpacityKey, mods == 0)), "mods {mods}");
+        face.on(&bandy::SMessage::BrowserMouseMove(px, y, mods));
+        face.on(&nle3eslipdrag_btn(false, px, y, mods));
+        assert_eq!(pts(&face), vec![(src_at, 40), (8, 80)], "mods {mods}");
+        assert_eq!((face.state.undo_depth(), face.last_error.as_deref(), face.note.as_deref()), (3, None, Some(note)), "mods {mods}");
+        assert!(face.verb("undo"));
+    }
+    for _ in 0..2 {
+        assert!(face.verb("undo"));
+    }
+    assert_eq!(face.state.timeline, tl);
+    println!("striaopacitydragdel face: Shift-click removes src 2; drag snaps to the playhead 15 (src 5), Alt lands 14 (src 4)");
 }
