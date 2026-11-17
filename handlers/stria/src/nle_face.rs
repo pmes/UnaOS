@@ -346,7 +346,7 @@ pub async fn serve(bus: Synapse, mut rx: tokio::sync::broadcast::Receiver<SMessa
     use tokio::sync::broadcast::error::RecvError; face.decode_off_thread(); // STRIATHUMBNAILSNEXT (SR997): the served face decodes heads and peak tables off its thread (file tail)
     face.scan.thread = true; for m in face.frames() { bus.fire(m); }
     let fps = face.state.timeline.fps().unwrap_or(25).max(1);
-    let mut clock = tokio::time::interval(Duration::from_nanos(clock_ns(face.state.timeline.tb, fps))); clock.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip); // STRIAINFOREELHOVERDELAY (SR789): a clock idle under its guard skips the missed ticks (no catch-up burst); STRIATCTHREE (SR9030): `clock_ns` plays an NTSC base at its real rate (file tail)
+    let mut clock = tokio::time::interval(Duration::from_nanos(clock_ns(face.state.timeline.tb, fps))); clock.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip); let mut watch_clock = tokio::time::interval(Duration::from_secs(1)); watch_clock.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip); // STRIAINFOREELHOVERDELAY (SR789): a clock idle under its guard skips the missed ticks (no catch-up burst); STRIATCTHREE (SR9030): `clock_ns` plays an NTSC base at its real rate (file tail); STRIAPROXYIDLEWAKE (SR9153): the idle watch's own 1 s clock
     loop {
         tokio::select! {
             m = rx.recv() => match m {
@@ -361,11 +361,12 @@ pub async fn serve(bus: Synapse, mut rx: tokio::sync::broadcast::Receiver<SMessa
                 Err(RecvError::Lagged(_)) => continue,
                 Err(RecvError::Closed) => break,
             },
-            _ = clock.tick(), if face.playing || face.exporting() || face.hover_pending() || face.autosave_pending() || face.info_pending() || face.meter_hold_pending() || face.loudness_pending() || face.slip_due() || face.thumbs_pending() || face.proxying() || face.scrub_pending() || face.normalizing() || face.watching() => { // STRIATHUMBNAILS (SR839): and heads left undecoded; STRIAPROXYMEDIA (SR882): and a running proxy job; STRIAINFOREELHOVERDELAY (SR789): and a counting hover dwell; NLEFACEEXPORT (SR694): the clock also paints a running export's band; STRIAAUDIOSCRUBNEXT (SR988): and a refused scrub step owed its sound; STRIAPROXYWORKERSCAN (SR9132): and watched reel paths (the idle watch)
-                if face.tick() | face.export_tick() | face.thumbs_pending() | face.slip_tick() | face.loudness_tick() | face.autosave_tick() | face.proxy_tick() | face.normalize_tick() | face.normalize_progress() | face.watch_idle() { // STRIATHUMBNAILS (SR839): an idle face paints its remaining heads on the clock // STRIAPROXYMEDIA (SR882): a finished proxy attaches and repaints; STRIANORMALIZELUFSMORE (SR9086): a running clip measure's progress line (file tail); STRIAPROXYWORKERSCAN (SR9132): an idle reload repaints, a quiet scan does not
+            _ = clock.tick(), if face.playing || face.exporting() || face.hover_pending() || face.autosave_pending() || face.info_pending() || face.meter_hold_pending() || face.loudness_pending() || face.slip_due() || face.thumbs_pending() proxying() || face.scrub_pending() || face.normalizing() || face.=> { // STRIATHUMBNAILS (SR839): and heads left undecoded; STRIAPROXYMEDIA (SR882): and a running proxy job; STRIAINFOREELHOVERDELAY (SR789): and a counting hover dwell; NLEFACEEXPORT (SR694): the clock also paints a running export's band; STRIAAUDIOSCRUBNEXT (SR988): and a refused scrub step owed its sound; STRIAPROXYWORKERSCAN (SR9132): and watched reel paths (the idle watch); STRIAPROXYIDLEWAKE (SR9153): watched reels wake on their own 1 s arm, not this clock; STRIATHUMBNAILS (SR839): and heads left undecoded; STRIAPROXYMEDIA (SR882): and a running proxy job; STRIAINFOREELHOVERDELAY (SR789): and a counting hover dwell; NLEFACEEXPORT (SR694): the clock also paints a running export's band
+                if face.tick() | face.export_tick() | face.thumbs_pending() | face.slip_tick() | face.loudness_tick() | face.autosave_tick() | face.proxy_tick() | face.normalize_tick() | face.normalize_progress() { // STRIATHUMBNAILS (SR839): an idle face paints its remaining heads on the clock // STRIAPROXYMEDIA (SR882): a finished proxy attaches and repaints; STRIANORMALIZELUFSMORE (SR9086): a running clip measure's progress line (file tail); STRIAPROXYWORKERSCAN (SR9132): an idle reload repaints, a quiet scan does not; STRIAPROXYIDLEWAKE (SR9153): the idle watch moved to its own arm; STRIAPROXYMEDIA (SR882): a finished proxy attaches and repaints; STRIATHUMBNAILS (SR839): an idle face paints its remaining heads on the clock
                     for m in face.frames() { bus.fire(m); }
                 }
             }
+            _ = watch_clock.tick(), if face.watching() => { if face.watch_wake() { for m in face.frames() { bus.fire(m); } } } // STRIAPROXYIDLEWAKE (SR9153): watched reels scan once a second on this arm; a quiet scan paints nothing
         }
     }
 }
@@ -13124,5 +13125,24 @@ mod striasourcemarks_tests {
         let m = &f.play.source_mem;
         assert!(m.src.is_none() && m.shown.is_none() && m.next.is_none() && m.pending.is_none());
         assert_eq!(f.state.source.as_ref().map(|m| m.at), Some(0));
+
+// ---- STRIAPROXYIDLEWAKE (LEDGER SR9153): the idle watch on its own 1 s arm (named tail block) ----
+// SR9132 ran the idle watch from `serve`'s fps clock, whose guard ORed `watching()`: with reels watched an idle served face
+// woke at the timeline rate for a scan that runs once a second. RULES:
+// * `serve` keeps a second interval (`watch_clock`, 1 s, Skip) with its own select arm guarded by `watching()`; the fps
+//   clock's guard and body no longer name the watch, so an idle face with watched reels wakes once a second.
+// * The arm calls `watch_wake`: `watch_at` cleared, then SR9132's `watch_idle` unchanged (the same reload, note,
+//   `cache_sweep`, `proxy_queue`; a quiet scan returns false and paints nothing). The arm's interval is the throttle on the
+//   served road, so a tick a few ms early against a late `watch_at` never skips a second. `watch_idle` keeps its own
+//   throttle for direct callers.
+// No lock: face-thread field; the interval lives on `serve`'s stack. Owed: NLE-PROXY-WATCH-WORKER-SCAN (the normalize and
+// loudness scans are not on this lineage), NLE-PROXY-WATCH-EXPORT-WITNESS.
+
+impl Face {
+    /// STRIAPROXYIDLEWAKE (LEDGER SR9153): one idle scan now, as `serve`'s 1 s arm asks (that arm is the throttle); true
+    /// when it reloaded a reel or moved the note or the message line.
+    pub fn watch_wake(&mut self) -> bool {
+        self.watch_at = None;
+        self.watch_idle()
     }
 }
