@@ -24962,10 +24962,10 @@ fn striaplayaroundlen_plays_the_given_seconds() {
 /// A length that is not a plain integer from 1 to 30 is refused by name on the message row and starts nothing.
 #[test]
 fn striaplayaroundlen_refuses_a_bad_length() {
-    for arg in ["0", "31", "-1", "+5", "2.5", "abc", "3 4"] {
+    for arg in ["0", "31", "-1", "+5", "2.5", "abc", "3 4 5"] { // STRIAPLAYAROUNDASYM (SR9414): `3 4` now plays (pre 3, post 4)
         let mut f = striaplayaround_face(20);
         assert!(f.verb(&format!("play-around {arg}")));
-        assert_eq!(f.last_error.as_deref(), Some(format!("play-around: {arg} is not 1 to 30 seconds").as_str()));
+        assert_eq!(f.last_error.as_deref(), Some(format!("play-around: {arg} is not 1 to 30 seconds, or a pre-roll and post-roll of 0 to 30 (not both 0)").as_str())); // STRIAPLAYAROUNDASYM (SR9414): the widened refusal
         assert_eq!((f.playing, f.state.playhead, f.around()), (false, 20, None));
         f.last_error = None;
         assert_eq!(f.message_text().filter(|t| t.starts_with("play-around")), None, "no note");
@@ -25377,4 +25377,49 @@ fn striaredosavedkey_chord_refused_when_the_save_is_behind() {
     assert_eq!(face.last_error.take().as_deref(), Some("redo-saved: the saved state is not in the redo history"));
     assert_eq!((&face.state.timeline, face.state.undo_depth(), face.state.redo_depth()), (&tl2, 2, 0));
     println!("striaredosavedkey: the chord refused with the save behind");
+
+// ---- STRIAPLAYAROUNDASYM (LEDGER SR9414): play-around <pre> <post> (named tail block) ----
+
+/// At 30 (25 fps, end 35): `play-around 1 0` plays 5 .. 30 and comes back to 30 with no undo step and the document clean;
+/// `play-around 0 1` plays 30 .. 35; `play-around 2 1` plays 0 .. 35 (the pre-roll clamped at 0); `play-around 1 1` is
+/// `play-around 1`.
+#[test]
+fn striaplayaroundasym_plays_pre_and_post() {
+    let mut f = striaplayaround_face(30);
+    let (tl, depth) = (f.state.timeline.clone(), f.state.undo_depth());
+    assert!(f.verb("play-around 1 0"));
+    assert_eq!(f.last_error, None);
+    assert_eq!(f.message_text().as_deref(), Some("play-around: 00:00:00:05 .. 00:00:01:05"));
+    assert_eq!((f.playing, f.rate, f.state.playhead, f.around()), (true, 1, 5, Some((30, 30))));
+    let n = striaplayaround_run(&mut f);
+    assert_eq!((f.state.playhead, f.around()), (30, None), "back where it was");
+    assert!(!f.dirty());
+    assert_eq!((f.state.undo_depth(), &f.state.timeline), (depth, &tl));
+    let mut f = striaplayaround_face(30);
+    assert!(f.verb("play-around 0 1"));
+    assert_eq!(f.message_text().as_deref(), Some("play-around: 00:00:01:05 .. 00:00:01:10"));
+    assert_eq!((f.state.playhead, f.around()), (30, Some((35, 30))));
+    striaplayaround_run(&mut f);
+    assert_eq!(f.state.playhead, 30);
+    let mut f = striaplayaround_face(30);
+    assert!(f.verb("play-around 2 1"));
+    assert_eq!((f.state.playhead, f.around()), (0, Some((35, 30))));
+    let (mut a, mut b) = (striaplayaround_face(30), striaplayaround_face(30));
+    assert!(a.verb("play-around 1 1") && b.verb("play-around 1"));
+    assert_eq!((a.state.playhead, a.around(), a.message_text()), (b.state.playhead, b.around(), b.message_text()));
+    println!("striaplayaroundasym: 1 0 at 30 played 5..30 in {n} ticks; 0 1 played 30..35; 2 1 played 0..35");
+}
+
+/// A pair that is not two plain integers from 0 to 30 (not both 0), or three numbers, is refused by name and starts nothing.
+#[test]
+fn striaplayaroundasym_refuses_bad_pairs() {
+    for arg in ["0 0", "31 1", "1 31", "-1 2", "1 +2", "1.5 2", "a b", "1 2 3"] {
+        let mut f = striaplayaround_face(20);
+        assert!(f.verb(&format!("play-around {arg}")));
+        assert_eq!(f.last_error.as_deref(), Some(format!("play-around: {arg} is not 1 to 30 seconds, or a pre-roll and post-roll of 0 to 30 (not both 0)").as_str()));
+        assert_eq!((f.playing, f.state.playhead, f.around()), (false, 20, None));
+        f.last_error = None;
+        assert_eq!(f.message_text().filter(|t| t.starts_with("play-around")), None, "no note");
+    }
+    println!("striaplayaroundasym: 0 0, 31 1, 1 31, -1 2, 1 +2, 1.5 2, a b and 1 2 3 refused");
 }

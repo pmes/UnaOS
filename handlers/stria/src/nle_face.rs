@@ -15838,7 +15838,7 @@ impl Face {
         let fps = self.state.timeline.fps().unwrap_or(25).max(1);
         let span = secs * fps as i64; // STRIAPLAYAROUNDMORE (SR9294): the word's length, AROUND_SECS when bare
         let at = self.around.map_or(self.state.playhead, |a| a.return_to);
-        let (from, to) = ((at - span).max(0), (at + span).min(self.state.timeline.end()));
+        let (from, to) = ((at - pre).max(0), (at + post).min(self.state.timeline.end())); // STRIAPLAYAROUNDASYM (SR9414): each side its own length (file tail)
         if from >= to {
             self.last_error = Some(format!("play-around: nothing to play around tick {at}"));
             return Some(true);
@@ -17105,26 +17105,28 @@ impl Face {
 // `play-around <seconds>` plays that many seconds either side of the playhead (1 to AROUND_MAX_SECS, a plain integer) on the
 // parent's ONE bound and ONE start: the parent `around_word` reads the length here; the bare word keeps `AROUND_SECS`. Any
 // other argument refuses by name on the message row (`play-around: <arg> is not 1 to 30 seconds`) and starts (and stops)
-// nothing. The witness token `play-around:<n>` carries the form. Owed: NLE-PLAY-AROUND-LEN-KEY, NLE-PLAY-AROUND-LEN-FRAC,
+// nothing. The witness token `play-around:<n>` carries the form. STRIAPLAYAROUNDASYM (SR9414): `play-around <pre> <post>`. Owed: NLE-PLAY-AROUND-LEN-KEY, NLE-PLAY-AROUND-LEN-FRAC,
 // NLE-PLAY-AROUND-LEN-ASYM.
 
 /// STRIAPLAYAROUNDLEN (SR9395): the longest pre-roll / post-roll `play-around <seconds>` takes.
 pub const AROUND_MAX_SECS: i64 = 30;
 
 /// STRIAPLAYAROUNDLEN: `None` when `v` is not the `play-around` word; the seconds either side (the bare word: `AROUND_SECS`);
-/// or the refusal line for a bad length.
-fn around_len(v: &str) -> Option<Result<i64, String>> {
+/// or the refusal line for a bad length. STRIAPLAYAROUNDASYM (SR9414): the pair (pre, post); `<pre> <post>` each 0 to 30, not both 0.
+fn around_len(v: &str) -> Option<Result<(i64, i64), String>> {
     let mut words = v.split_whitespace();
     if words.next() != Some("play-around") {
         return None;
     }
     let rest: Vec<&str> = words.collect();
+    let secs = |n: &str, lo: i64| -> Option<i64> { if n.is_empty() || !n.bytes().all(|b| b.is_ascii_digit()) { return None; } n.parse::<i64>().ok().filter(|s| (lo..=AROUND_MAX_SECS).contains(s)) }; // STRIAPLAYAROUNDASYM (SR9414): the one digit test, both forms
     let ok = match rest.as_slice() {
-        [] => return Some(Ok(AROUND_SECS)),
-        [n] if !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) => n.parse::<i64>().ok().filter(|s| (1..=AROUND_MAX_SECS).contains(s)),
+        [] => return Some(Ok((AROUND_SECS, AROUND_SECS))),
+        [n] => secs(*n, 1).map(|s| (s, s)),
+        [a, b] => secs(*a, 0).zip(secs(*b, 0)).filter(|&(p, q)| p + q > 0), // STRIAPLAYAROUNDASYM (SR9414): `<pre> <post>`
         _ => None,
     };
-    Some(ok.ok_or_else(|| format!("play-around: {} is not 1 to {AROUND_MAX_SECS} seconds", rest.join(" "))))
+    Some(ok.ok_or_else(|| format!("play-around: {} is not 1 to {AROUND_MAX_SECS} seconds, or a pre-roll and post-roll of 0 to {AROUND_MAX_SECS} (not both 0)", rest.join(" "))))
 }
 // ---- STRIAROWSKEYS (LEDGER SR9399): the first-shown-row chords (named tail block) ----
 // GTK's `Alt+Shift+Page_Up` / `Alt+Shift+Page_Down` (KEYS; GDK names the Page keys the same under Shift) send SR9356's
@@ -17302,3 +17304,10 @@ mod striascrollfollowmore_tests {
         assert_eq!(f.paint(), hand.paint());
     }
 }
+
+// ---- STRIAPLAYAROUNDASYM (LEDGER SR9414): play-around <pre> <post> (named tail block) ----
+// `play-around <pre> <post>` plays <pre> seconds before the playhead and <post> after it (each 0 to AROUND_MAX_SECS, plain
+// integers, not both 0) on the parent's ONE bound and ONE start: the parent `around_len` returns the pair and `around_word`
+// reads both; the one-number form and the bare word are unchanged; the note is the parent note. Anything else refuses as
+// `play-around: <arg> is not 1 to 30 seconds, or a pre-roll and post-roll of 0 to 30 (not both 0)` and starts nothing. The
+// witness spells it `play-around:<pre> <post>` (a space inside the arg). Owed: NLE-PLAY-AROUND-ASYM-TOKEN.

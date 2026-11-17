@@ -6935,7 +6935,7 @@ mod striaplayaroundlen_tests {
         assert!(drive(&mut face, "tick:100").is_empty());
         assert_eq!((face.playing, face.state.playhead, face.around()), (false, 30, None));
         let errors = drive(&mut face, "play-around:31");
-        assert_eq!(errors, vec!["play-around: 31 is not 1 to 30 seconds".to_string()]);
+        assert_eq!(errors, vec!["play-around: 31 is not 1 to 30 seconds, or a pre-roll and post-roll of 0 to 30 (not both 0)".to_string()]); // STRIAPLAYAROUNDASYM (SR9414): the widened refusal
         assert_eq!((face.playing, face.state.playhead, face.around()), (false, 30, None));
         println!("striaplayaroundlen: play-around:1 played 5..35 and came back to 30; play-around:31 refused");
     }
@@ -7026,5 +7026,23 @@ mod striawitnessgtkkeys_tests {
         assert!(v1.contains(&(0, 10, 12)) && v1.contains(&(2, 10, 22)), "{v1:?}");
         assert_eq!(face.state.undo_depth(), 1);
         println!("striawitnessgtkkeys witness: key:Ctrl+Shift+V -> paste; key:Ctrl+Alt+3 -> paste-insert");
+// ---- STRIAPLAYAROUNDASYM (LEDGER SR9414): `--do play-around:<pre> <post>` (named tail block) ----
+#[cfg(test)]
+mod striaplayaroundasym_tests {
+    use super::*;
+
+    /// `--do ruler:30,play-around:1 0` (a space inside the argument; the token splits on `:` only) plays one second before
+    /// the playhead and none after (5 .. 30) and comes back to 30.
+    #[test]
+    fn striaplayaroundasym_do_token_carries_the_pair() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let errors = drive(&mut face, "ruler:30,play-around:1 0");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.message_text().as_deref(), Some("play-around: 00:00:00:05 .. 00:00:01:05"));
+        assert_eq!((face.playing, face.around()), (true, Some((30, 30))));
+        assert!(drive(&mut face, "tick:100").is_empty());
+        assert_eq!((face.playing, face.state.playhead, face.around()), (false, 30, None));
+        println!("striaplayaroundasym: play-around:1 0 played 5..30 and came back to 30");
     }
 }
