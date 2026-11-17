@@ -388,6 +388,8 @@ pub enum EditError {
     NoUndo,
     /// STRIAGOTOEDIT (SR9305): `goto-edit` when the last edit left the timeline equal to the undo top.
     Unchanged,
+    /// STRIAGOTOREDO (SR9326): `goto-redo` with an empty redo stack.
+    NoRedo,
 }
 
 impl core::fmt::Display for EditError {
@@ -412,6 +414,7 @@ impl core::fmt::Display for EditError {
             EditError::OpacityKey => "no opacity key here: a selected video clip under the playhead, at most 8 keys",
             EditError::NoUndo => "no edit to go to: the undo stack is empty",
             EditError::Unchanged => "the last edit changed nothing on the timeline",
+            EditError::NoRedo => "no edit to go to: the redo stack is empty",
         })
     }
 }
