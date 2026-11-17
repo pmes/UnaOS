@@ -305,7 +305,7 @@ impl EditorState {
 /// NLE6KEYSLABELS (rmbp-ledger B968): `zoom0` puts the zoom back to [`ZOOM_DEFAULT`] (the kernel's `0` key).
 impl EditorState {
     pub fn verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
-        let ph = self.playhead; if let Some(r) = self.transition_seek_verb(v) { return Some(r); } if let Some(r) = self.opacity_key_verb(v) { return Some(r); } if let Some(r) = self.opacity_verb(v) { return Some(r); } if let Some(r) = self.size_verb(v) { return Some(r); } if let Some(r) = self.look_verb(v) { return Some(r); } // STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` (file tail); STRIAOPACITY (SR868): `opacity <pct>` (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` (file tail); NLESIZEPOLICYUI (SR402): the `size` words (file tail)
+        let ph = self.playhead; if let Some(r) = self.transition_edge_verb(v) { return Some(r); } if let Some(r) = self.transition_seek_verb(v) { return Some(r); } if let Some(r) = self.opacity_key_verb(v) { return Some(r); } if let Some(r) = self.opacity_verb(v) { return Some(r); } if let Some(r) = self.size_verb(v) { return Some(r); } if let Some(r) = self.look_verb(v) { return Some(r); } // STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` (file tail); STRIAOPACITY (SR868): `opacity <pct>` (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` (file tail); NLESIZEPOLICYUI (SR402): the `size` words (file tail)
         Some(match v {
             "prev" => {
                 self.nudge(-1);
@@ -851,6 +851,30 @@ impl EditorState {
         match v {
             "transition-next" => Some(self.step_transition(true)),
             "transition-prev" => Some(self.step_transition(false)),
+            _ => None,
+        }
+    }
+}
+
+// ---- STRIATRANSITIONSTEPMORE (LEDGER SR9310): transition-first / transition-last select the edge of the order (named tail block) ----
+// NLE-TRANSITION-STEP-KEYS. A sibling of [`EditorState::step_transition`]: the same order ([`EditorState::transitions_in_order`])
+// and the same roads ([`EditorState::select_transition`], then `seek` to the cut), but the pick is the first / last key, not
+// a step from an anchor. No undo step, the timeline unchanged. None on the timeline: `EditError::NoTransition`.
+impl EditorState {
+    /// Select the first (`last == false`) or the last transition in `(at, track)` order and seek the playhead to its cut.
+    pub fn edge_transition(&mut self, last: bool) -> Result<(), EditError> {
+        let all = self.transitions_in_order();
+        let pick = if last { all.last().copied() } else { all.first().copied() };
+        let Some((at, t, i)) = pick else { return Err(EditError::NoTransition) };
+        self.select_transition(t, i)?;
+        self.seek(at);
+        Ok(())
+    }
+    /// The `transition-first` / `transition-last` words of [`EditorState::verb`]; `None` for any other word.
+    fn transition_edge_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
+        match v {
+            "transition-first" => Some(self.edge_transition(false)),
+            "transition-last" => Some(self.edge_transition(true)),
             _ => None,
         }
     }

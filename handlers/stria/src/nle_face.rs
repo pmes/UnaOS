@@ -154,7 +154,7 @@ pub fn synth_fixture() -> (Timeline, Sources) {
 /// The transport verbs a button (or the headless witness) fires as `SMessage::Input { target: SURFACE, text }`.
 /// NLESIZEPOLICYUI (SR402): `size` cycles the selected clip's reel's size policy (timeline_core's `EditorState::verb`).
 /// NLEHOSTSAVE (SR677): `save` writes the timeline to the document's path through timeline_core's ONE writer.
-pub const VERBS: [&str; 32] = ["play", "prev", "next", "split", "delete", "undo", "redo", "zoom-", "zoom+", "[", "]", "{", "}", "lift", "size", "save", "export", "in", "out", "kind", "ease", "slip-", "slip+", "slide-", "slide+", "opacity-", "opacity+", "opacity-key", "opacity-unkey", "transition-prev", "transition-next", "help"]; // STRIASELECTTRANSITIONS (SR9291): `transition-prev` / `transition-next` step the transition selection, the note names it (file tail); STRIAOPACITYKEYSFACE (SR9085): `opacity-key` / `opacity-unkey` are transport buttons (the point at the playhead); STRIAOPACITYFACE (SR898): `opacity-` / `opacity+` step the selection's opacity 10 % (file tail); NLEFACEEXPORT (SR694): `export [<dir>] [h264|png|i420|y4m|raw]` off the face's thread (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` cycle the selected transition (file tail); NLE5DEXPORTRANGE (SR717): `in` / `out` mark the export range (file tail); NLE3ESLIPFACE (SR737): one-frame slip / slide (file tail); NLE5DKEYSHELPBUTTON (SR765): help (file tail)
+pub const VERBS: [&str; 33] = ["play", "prev", "next", "split", "delete", "undo", "redo", "zoom-", "zoom+", "[", "]", "{", "}", "lift", "size", "save", "export", "in", "out", "kind", "ease", "slip-", "slip+", "slide-", "slide+", "opacity-", "opacity+", "opacity-key", "opacity-unkey", "transition-prev", "transition-next", "transitions", "help"]; // STRIATRANSITIONSTEPMORE (SR9310): `transitions` notes the count and the kinds (file tail); STRIASELECTTRANSITIONS (SR9291): `transition-prev` / `transition-next` step the transition selection, the note names it (file tail); STRIAOPACITYKEYSFACE (SR9085): `opacity-key` / `opacity-unkey` are transport buttons (the point at the playhead); STRIAOPACITYFACE (SR898): `opacity-` / `opacity+` step the selection's opacity 10 % (file tail); NLEFACEEXPORT (SR694): `export [<dir>] [h264|png|i420|y4m|raw]` off the face's thread (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` cycle the selected transition (file tail); NLE5DEXPORTRANGE (SR717): `in` / `out` mark the export range (file tail); NLE3ESLIPFACE (SR737): one-frame slip / slide (file tail); NLE5DKEYSHELPBUTTON (SR765): help (file tail)
 
 /// One editor window's model: the state, the media, the canvas size and pixel order, the transport.
 pub struct Face {
@@ -237,7 +237,7 @@ impl Face {
     }
     /// A transport verb ([`VERBS`]); false for any other word.
     pub fn verb(&mut self, v: &str) -> bool {
-        if let Some(r) = self.transition_seek_word(v) { return r; } if let Some(r) = self.opacity_key_word(v) { return r; } if let Some(r) = self.opacity_word(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } // STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` and their note (file tail); STRIAOPACITYFACE (SR898): the opacity step words name the percent (file tail); NLEHOSTSAVE (SR677): the save verb (file tail)
+        if let Some(r) = self.transitions_word(v) { return r; } if let Some(r) = self.transition_seek_word(v) { return r; } if let Some(r) = self.opacity_key_word(v) { return r; } if let Some(r) = self.opacity_word(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } // STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` and their note (file tail); STRIAOPACITYFACE (SR898): the opacity step words name the percent (file tail); NLEHOSTSAVE (SR677): the save verb (file tail)
         let r = match v {
             "play" => {
                 self.playing = !self.playing;
@@ -389,6 +389,7 @@ pub const KEYS: &[(&str, &str)] = &[
     ("Ctrl+Shift+greater", "slide+10"),
     ("Meta+Shift+greater", "slide+10"),
     ("8", "opacity-"), ("9", "opacity+"), // STRIAOPACITYMORE (SR958): 8 / 9 (text keys) step the selection's opacity through the VERBS words
+    ("Alt+Page_Down", "transition-next"), ("Alt+Page_Up", "transition-prev"), // STRIATRANSITIONSTEPMORE (SR9310): GTK's Alt+Page chords step the transition selection through the VERBS words
     ("?", "help"), // NLE5DKEYSHELP (SR744): `?` (Shift+/, text) shows the keys help over the timeline band (file tail)
 ];
 /// The wheel delta one zoom step takes (the AppKit surface sends 3 per notch).
@@ -2606,6 +2607,7 @@ pub const HELP: &[(&str, &str)] = &[
     ("slide-10", "slide the clip 10 frames earlier"),
     ("slide+10", "slide the clip 10 frames later"),
     ("opacity-", "selection 10 % more transparent"), ("opacity+", "selection 10 % more opaque"), // STRIAOPACITYMORE (SR958)
+    ("transition-next", "select the next transition"), ("transition-prev", "select the previous transition"), // STRIATRANSITIONSTEPMORE (SR9310)
     ("help", "show / hide this help"),
 ];
 /// NLE5DKEYSHELP (SR744): the help's inset from the band's top and left (px).
@@ -3183,7 +3185,7 @@ impl Face {
 impl Face {
     /// STRIASELECTTRANSITIONS: a transition step word through the one dispatch, the pick on the note; `None` for any other word.
     fn transition_seek_word(&mut self, v: &str) -> Option<bool> {
-        if !matches!(v, "transition-next" | "transition-prev") {
+        if !matches!(v, "transition-next" | "transition-prev" | "transition-first" | "transition-last") { // STRIATRANSITIONSTEPMORE (SR9310): the edge words write the same note
             return None;
         }
         match self.state.verb(v).unwrap_or(Err(EditError::NoTransition)) {
@@ -3200,10 +3202,7 @@ impl Face {
         let (t, _) = self.state.transition?;
         let x = self.state.selected_transition()?;
         let tl = &self.state.timeline;
-        let kind = match x.kind {
-            timeline_core::TransitionKind::Dissolve => String::from("D"),
-            timeline_core::TransitionKind::Wipe(d) => format!("W{:03}", d.code()),
-        };
+        let kind = transition_kind_label(x.kind); // STRIATRANSITIONSTEPMORE (SR9310): the one label fn (file tail)
         let black = if x.from_black { " from black" } else if x.to_black { " to black" } else { "" };
         let len = match tl.fps() {
             Some(f) => format!("{} ({} ticks)", timeline_core::edl::timecode(x.dur, f), x.dur),
@@ -3211,5 +3210,54 @@ impl Face {
         };
         let ch = if tl.tracks.get(t)?.kind == timeline_core::Kind::Video { "V" } else { "A" };
         Some(format!("transition: {kind}{black} {len} on {ch}{}", tl.track_number(t)?))
+    }
+}
+
+// ---- STRIATRANSITIONSTEPMORE (LEDGER SR9310): the `transitions` note and the one transition kind label (named tail block) ----
+// `transitions` (VERBS, a transport button) is a view word: it reads timeline_core's ONE order
+// (`EditorState::transitions_in_order`) and writes the face note `transitions: <n> (<k> D, <k> Wnnn, ...)` (D first, then
+// the wipes by code ascending), none: `transitions: none`. No undo step, not dirty. `transition_kind_label` is the one
+// `D` / `Wnnn` label (the step note's too).
+
+/// STRIATRANSITIONSTEPMORE: a transition kind as the notes name it: `D`, or `W` and the CMX wipe code in three digits.
+fn transition_kind_label(k: timeline_core::TransitionKind) -> String {
+    match k {
+        timeline_core::TransitionKind::Dissolve => String::from("D"),
+        timeline_core::TransitionKind::Wipe(d) => format!("W{:03}", d.code()),
+    }
+}
+
+impl Face {
+    /// STRIATRANSITIONSTEPMORE: the `transitions` word writes the count-and-kinds note; `None` for any other word.
+    fn transitions_word(&mut self, v: &str) -> Option<bool> {
+        if v != "transitions" {
+            return None;
+        }
+        self.last_error = None;
+        self.note = Some(self.transitions_line());
+        Some(true)
+    }
+    /// The note's text: the total and each kind's count, D first, then the wipes by code ascending.
+    pub fn transitions_line(&self) -> String {
+        let tl = &self.state.timeline;
+        let all = self.state.transitions_in_order();
+        if all.is_empty() {
+            return String::from("transitions: none");
+        }
+        let mut kinds: Vec<(u32, String, usize)> = Vec::new();
+        for &(_, t, i) in &all {
+            let Some(x) = tl.tracks.get(t).and_then(|tr| tr.transitions.get(i)) else { continue };
+            let key = match x.kind {
+                timeline_core::TransitionKind::Dissolve => 0u32,
+                timeline_core::TransitionKind::Wipe(d) => 1 + d.code() as u32,
+            };
+            match kinds.iter_mut().find(|k| k.0 == key) {
+                Some(k) => k.2 += 1,
+                None => kinds.push((key, transition_kind_label(x.kind), 1)),
+            }
+        }
+        kinds.sort_by_key(|k| k.0);
+        let parts: Vec<String> = kinds.iter().map(|(_, l, n)| format!("{n} {l}")).collect();
+        format!("transitions: {} ({})", all.len(), parts.join(", "))
     }
 }
