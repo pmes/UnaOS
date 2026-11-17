@@ -1991,7 +1991,7 @@ static EDIT: crate::sync::Mutex<Option<Edit>> = crate::sync::Mutex::new(None);
 /// to the playhead (the host face's meanings; Space and the arrows stay the Player's transport); NLE6KEYSLABELS (B968):
 /// `+` / `=` zoom in, `-` zoom out, `0` the default zoom (the host's `KEYS` + / = / -); KERNELSIZEKEY (rmbp-ledger B994):
 /// `f` the selected clip's reel's size policy (its fit), cycled (`size`: letterbox -> fill -> stretch -> adopt).
-const EDIT_KEYS: [(u8, &str); 63] = [ // STRIAXFADETHREE (SR9023): 18 -> 20, `c` / `C` the crossfade words (the host's own keys); STRIAKSHUTTLE (SR9061): + j / k / l, the host KEYS words; STRIAKXFORMKEYS (LEDGER SR9073): 18 -> 20, `p` / `P`; STRIAKSEQRATEFACE (LEDGER SR9151): `@` the sequence rate word (file tail)
+const EDIT_KEYS: [(u8, &str); 64] = [ // STRIAXFADETHREE (SR9023): 18 -> 20, `c` / `C` the crossfade words (the host's own keys); STRIAKSHUTTLE (SR9061): + j / k / l, the host KEYS words; STRIAKXFORMKEYS (LEDGER SR9073): 18 -> 20, `p` / `P`; STRIAKSEQRATEFACE (LEDGER SR9151): `@` the sequence rate word (file tail)
     (b's', "split"),
     (b'x', "delete"),
     (0x7F, "delete"),
@@ -2037,6 +2037,7 @@ const EDIT_KEYS: [(u8, &str); 63] = [ // STRIAXFADETHREE (SR9023): 18 -> 20, `c`
     (b'L', "point next"),
     (b'A', "target"), // STRIAKTARGET (LEDGER SR9182): the host KEYS' `A`, the bare `target` step (file tail)
     (b'$', "pan-"), (b'%', "pan+"), (b'^', "pan-key"), (b'&', "pan-unkey"), // STRIAKPANKEYS (LEDGER SR9189): the host KEYS' characters for the pan words, on the heard audio clip (file tail)
+    (b'F', "track-lock"), // STRIATRACKLOCKKERNEL (SR9241): Shift+f toggles the shown clip's track lock (file tail)
 ];
 
 /// The EDL job's open: a fresh EDL (or another path) seeds the Player's editor state; the same path keeps it (a restart
@@ -2092,7 +2093,7 @@ pub fn edit_key(path: &str, b: u8, ms: u64) -> Option<u64> {
         }
         if verb.starts_with("point ") { return edit_seekpt(st, verb, at); } let before = st.timeline.clone(); let gone = edit_track_gone(st, verb); // STRIAKTRACKADD (SR9007): the removal's note, read before the verb (file tail); STRIAKPOINTNAV (LEDGER SR9165): a point word seeks the job, saves nothing (file tail)
         match edit_verb_or_jump(st, verb) {
-            Some(Ok(())) if edit_word(st, timeline != before => { { edit_dur_note{ (st, verb, at); { edit_size_note; edit_pan_note(st, pathst, , at); edit_track_note(st; edit_audio_note(st } verb; edit_opacity_note(st, at, gone) } verb, at) } verb, at) } verb) } // KERNELSIZEKEY (rmbp-ledger B994): the reel and its new size policy (file tail); STRIAKTRACKADD (SR9007): the track count and the removal's note (file tail); STRIAKTRACKGAIN (LEDGER SR9016): the clip / track gain line (file tail); STRIAKOPACITY (SR9013): the opacity key's new percent (file tail); STRIAKSEQRATEFACE (LEDGER SR9151): `seqrate` on the reel's recorded file count, every other word timeline_core's verb (file tail); STRIAKPANKEYS (SR9189): the pan reading (file tail)
+            Some(Ok(())) if edit_word(st, timeline != before => { { edit_dur_note{ { (st, verb, at); { edit_size_note; edit_pan_note(st; edit_lock_note(st, pathst, , at); edit_track_note(st; edit_audio_note(st } verb; edit_opacity_note(st, at, gone) } verb, at) } verb, at) } verb) } verb, at); } // KERNELSIZEKEY (rmbp-ledger B994): the reel and its new size policy (file tail); STRIAKTRACKADD (SR9007): the track count and the removal's note (file tail); STRIAKTRACKGAIN (LEDGER SR9016): the clip / track gain line (file tail); STRIAKOPACITY (SR9013): the opacity key's new percent (file tail); STRIAKSEQRATEFACE (LEDGER SR9151): `seqrate` on the reel's recorded file count, every other word timeline_core's verb (file tail); STRIAKPANKEYS (SR9189): the pan reading (file tail); STRIATRACKLOCKKERNEL (SR9241): the locked tracks (file tail)
             Some(Ok(())) => { edit_pan_note(st, verb); // STRIAKPANKEYS (SR9189): an unchanged pan word still says the reading (file tail)
                 edit_unchanged(alloc::format!("edit {} at={} unchanged", verb, at)); // STRIAKBANDNOTES (SR9127): the line on the band's note too; STRIAKBANDDRAGREFUSAL (SR9171): serial only, the band clear as the host row is (file tail)
                 return None;
@@ -5297,4 +5298,20 @@ fn edl_hand_on(s: &timeline_core::schedule::Step, run: &mut Option<EdlRun>, mix:
     timeline_core::vmix::hand_on(s, run, mix, &mut none, |x| x.src);
     let now = mix.as_ref().map(|x| x.src);
     now.is_some() && now != was
+
+// ── STRIATRACKLOCKKERNEL (LEDGER SR9241): the lock key and its line (named tail block) ─────────────────────────────────
+// handlers.md NLE-TRACK-LOCK-KEY-KERNEL / -NOTE-KERNEL. `F` (Shift+f) in [`EDIT_KEYS`] names timeline_core's bare
+// `track-lock` (`EditorState::verb`'s ONE dispatch): [`edit_key`] selects the shown clip ([`shown_clip`], the top video
+// track's clip at the playhead), so the key toggles THAT track's lock; no clip there is the existing refusal line. A lock
+// changes no picture or sound and rides the EDL's `* UNA LOCK` line through the ONE writer ([`edit_save`]). After the
+// change the Player prints timeline_core's ONE locked-tracks wording (`Timeline::locked_line`, the host face's note):
+// `[nle] edit track-lock: V1 locked at=<tick>` / `[nle] edit track-lock: no track locked at=<tick>` (before the save line).
+
+/// STRIATRACKLOCKKERNEL: after `track-lock` changed the timeline, the locked tracks (`Timeline::locked_line`). Any other
+/// verb: nothing.
+fn edit_lock_note(st: &timeline_core::editor::EditorState, verb: &str, at: i64) {
+    if verb != "track-lock" {
+        return;
+    }
+    serial_println!("[nle] edit {} at={}", st.timeline.locked_line(), at);
 }

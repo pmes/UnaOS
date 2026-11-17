@@ -1123,3 +1123,25 @@ fn striaclipname_edl_refusals() {
     assert_eq!(one.tracks[0].clips[0].name.as_str(), "Intro");
     println!("striaclipname: UNA NAME refusals named");
 }
+
+// ---- STRIATRACKLOCKKERNEL (LEDGER SR9241): the ONE locked-tracks wording both faces print (named tail block) ----
+
+/// `Timeline::locked_line`: no track locked, V1 and A1 locked (track order, kind and number), and V2 alone of V1 V2 A1.
+#[test]
+fn striatracklockkernel_locked_line() {
+    let mut tl = Timeline::new(25);
+    tl.add_source("A", 50);
+    tl.add_track(Kind::Video);
+    tl.add_track(Kind::Audio);
+    assert_eq!(tl.locked_line(), "track-lock: no track locked");
+    let both = tl.set_track_lock(0, true).unwrap().set_track_lock(1, true).unwrap();
+    assert_eq!(both.locked_line(), "track-lock: V1 A1 locked");
+    let mut three = Timeline::new(25);
+    three.add_source("A", 50);
+    three.add_track(Kind::Video);
+    three.add_track(Kind::Video);
+    three.add_track(Kind::Audio);
+    let v2 = three.set_track_lock(1, true).unwrap();
+    assert_eq!(v2.locked_line(), "track-lock: V2 locked");
+    println!("striatracklockkernel: the locked-tracks line names V1 A1 / V2 / none");
+}

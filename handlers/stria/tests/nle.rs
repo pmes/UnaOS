@@ -20671,3 +20671,32 @@ fn striasnapshot_face_note() {
     assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("snapshots: v1, v2")));
     println!("striasnapshot: kept -> clean, restored -> one undo step, unknown -> refusal, snapshots -> v1, v2");
 }
+
+// ---- STRIATRACKLOCKKERNEL (LEDGER SR9241): F (text) is the lock key on both faces, one wording for the note (named tail block) ----
+
+/// `F` is a KEYS text row of the bare `track-lock` (the kernel Player's EDIT_KEYS byte) and joins the lock's ONE help row;
+/// `BrowserText("F")` on a selected A1 clip locks A1 and the note is timeline_core's `Timeline::locked_line`; a second `F`
+/// unlocks it; `BrowserKey("F")` (a one-char named key) is not the lock (one-char keys are read from the text only).
+#[test]
+fn striatracklockkernel_text_key_one_wording() {
+    use stria::nle_face::{EditorState, Face, KEYS, PixelOrder, help_phrase, help_rows, synth_fixture};
+    assert!(KEYS.contains(&("F", "track-lock")));
+    let rows = help_rows();
+    let row = rows.iter().find(|r| r.1 == help_phrase("track-lock")).expect("the lock's help row");
+    assert!(row.0.split(" / ").any(|k| k == "F"), "{:?}", row.0);
+    assert!(row.0.split(" / ").any(|k| k == "Ctrl+Shift+L"), "{:?}", row.0);
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.select(1, 1).unwrap();
+    face.on(&bandy::SMessage::BrowserKey("F".into()));
+    assert!(face.state.timeline.tracks.iter().all(|t| !t.locked), "BrowserKey(\"F\") is not the lock");
+    assert!(face.on(&bandy::SMessage::BrowserText("F".into())));
+    assert_eq!(face.last_error.take(), None);
+    assert!(face.state.timeline.tracks[1].locked && !face.state.timeline.tracks[0].locked);
+    assert_eq!(face.note.as_deref(), Some(face.state.timeline.locked_line().as_str()));
+    assert_eq!(face.note.as_deref(), Some("track-lock: A1 locked"));
+    assert!(face.on(&bandy::SMessage::BrowserText("F".into())));
+    assert!(face.state.timeline.tracks.iter().all(|t| !t.locked));
+    assert_eq!(face.note.as_deref(), Some("track-lock: no track locked"));
+    println!("striatracklockkernel: F locks / unlocks, the note is Timeline::locked_line");
+}

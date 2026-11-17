@@ -6395,5 +6395,17 @@ impl Timeline {
             (Some(t), Some(n)) => alloc::format!("{}{n}", if t.kind == Kind::Video { "V" } else { "A" }),
             _ => String::from("?"),
         }
+// ---- STRIATRACKLOCKKERNEL (LEDGER SR9241): the locked-tracks line both faces print (named tail block) ----
+// The ONE wording of the locked tracks (moved from stria's nle_face, SR9226): the host face's note after a `track-lock`
+// word and the kernel Player's `[nle] edit` line after its lock key. Each locked track by its kind (`V` / `A`) and number
+// ([`Timeline::track_number`]), in track order: `track-lock: V1 A1 locked`; none locked: `track-lock: no track locked`.
+impl Timeline {
+    /// STRIATRACKLOCKKERNEL: the locked tracks as one line (`track-lock: V1 A1 locked`, `track-lock: no track locked`).
+    pub fn locked_line(&self) -> String {
+        let names: Vec<String> = (0..self.tracks.len())
+            .filter(|&t| self.tracks[t].locked)
+            .map(|t| alloc::format!("{}{}", if self.tracks[t].kind == Kind::Video { "V" } else { "A" }, self.track_number(t).unwrap_or(1)))
+            .collect();
+        if names.is_empty() { String::from("track-lock: no track locked") } else { alloc::format!("track-lock: {} locked", names.join(" ")) }
     }
 }

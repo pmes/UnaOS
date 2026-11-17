@@ -501,6 +501,7 @@ pub const KEYS: &[(&str, &str)] = &[
     ("Alt+q", "top"), ("Alt+w", "tail"), ("Alt+Shift+Q", "top-ripple"), ("Alt+Shift+W", "tail-ripple"), ("Alt+y", "extend-in"), ("Alt+Shift+Y", "extend-out"), // STRIATOPTAILKEYS (SR9232): Alt chords (named keys) fire the trim-to-playhead words and the extend words through Face::verb (file tail)
     ("Ctrl+d", "dup"), ("Meta+d", "dup"), ("Ctrl+Shift+D", "dup-ripple"), ("Meta+Shift+D", "dup-ripple"), // STRIACLIPDUPMORE (SR9230): the dup words as chords (VERBS words: Face::key's one road to Face::verb)
     ("F3", "find-next"), ("Shift+F3", "find-prev"), ("Ctrl+f", "find-next"), ("Meta+f", "find-next"), ("Ctrl+Shift+F", "find-prev"), ("Meta+Shift+F", "find-prev"), // STRIAFINDKEYS (SR9242): F3 / Ctrl+F / Cmd+F step to the next clip of the last find-clip, with Shift the previous (THE `find-next` / `find-prev` VERBS words)
+    ("F", "track-lock"), // STRIATRACKLOCKKERNEL (SR9241): F (text) toggles the selected clip's track lock, the kernel Player's EDIT_KEYS byte
     ("?", "help"), // NLE5DKEYSHELP (SR744): `?` (Shift+/, text) shows the keys help over the timeline band (file tail)
     ("E", "export-skip"), // STRIAEXPORTQUEUELIST (SR932): Shift+e (text, both faces) skips the running export through the `export-skip` word; STRIAUNDOJUMP (SR934): `h` lists the undo history
     ("Shift+Escape", "export-skip"), // STRIAEXPORTQUEUETHREE (SR9042): GTK's Shift+Esc skips the running export (AppKit drops Escape; `E` is its key)
@@ -15141,21 +15142,13 @@ impl Face {
         match self.state.verb(v).unwrap_or(Err(EditError::NoTrack)) {
             Ok(()) => {
                 self.last_error = None;
-                self.note = Some(locked_line(&self.state.timeline));
+                self.note = Some(self.state.timeline.locked_line()); // STRIATRACKLOCKKERNEL (SR9241): the ONE wording is timeline_core's
             }
             Err(e) => self.last_error = Some(format!("track-lock: {e}")),
         }
         Some(true)
     }
 }
-
-/// STRIATRACKLOCKALL: the message row's list of locked tracks (`track-lock: V1 A1 locked`, `track-lock: no track locked`).
-pub fn locked_line(tl: &Timeline) -> String {
-    let names: Vec<String> = (0..tl.tracks.len())
-        .filter(|&t| tl.tracks[t].locked)
-        .map(|t| format!("{}{}", if tl.tracks[t].kind == timeline_core::Kind::Video { "V" } else { "A" }, tl.track_number(t).unwrap_or(1)))
-        .collect();
-    if names.is_empty() { "track-lock: no track locked".into() } else { format!("track-lock: {} locked", names.join(" ")) }
 // ---- STRIAFINDNEXT (LEDGER SR9225): `find-next` / `find-prev` step the last find-clip text (named tail block) ----
 // NLE-CLIP-FIND-KEY. A `find-clip <text>` that matched keeps its text in `Face.find_text`; the two VERBS words (the
 // transport's `Find <` / `Find >` buttons) walk the same matches through the ONE walk, timeline_core's
@@ -15210,7 +15203,6 @@ impl Face {
         }
         Some(true)
     }
-}
 
 /// STRIACLIPLABELMORE: the reel line's tag for `c`'s label: ` [<name>]`, empty for an unlabelled clip.
 fn label_tag(c: &timeline_core::Clip) -> String {
