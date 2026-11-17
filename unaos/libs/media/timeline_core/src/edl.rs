@@ -2558,3 +2558,14 @@ fn name_line(c: &Clip) -> String {
     if c.name.is_empty() { String::new() } else { format!("* UNA NAME {}\n", quote(c.name.as_str())) }
 }
 
+// ---- STRIATRANSITIONINFO (LEDGER SR9439): a transition kind's word (named tail block) ----
+// The inverse of `transition_kind` over the ONE `WipeDir::code` table: the word the `kind <code>` parser takes and the EDL's
+// transition field spells (owed NLE-TRANSITION-KIND-WORD-SWAP: `code_field` and stria-view's `transition_json` onto it).
+
+/// STRIATRANSITIONINFO: a kind's CMX word: `D`, or `W<nnn>` (the SMPTE code, three digits).
+pub fn kind_code(k: TransitionKind) -> String {
+    match k {
+        TransitionKind::Dissolve => String::from("D"),
+        TransitionKind::Wipe(d) => format!("W{:03}", d.code()),
+    }
+}
