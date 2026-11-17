@@ -7015,7 +7015,7 @@ impl EditorState {
     }
     /// STRIAOPACITYEASE: the `opacity-ease` word of [`EditorState::verb`]; `None` for any other word.
     fn opacity_ease_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
-        let mut w = v.split_ascii_whitespace();
+        if v.split_ascii_whitespace().eq(["opacity-ease"]) { return Some(self.cycle_opacity_ease()); } let mut w = v.split_ascii_whitespace(); // STRIAOPACITYEASEFACE (SR9212): the bare word cycles the leave (file tail)
         if w.next() != Some("opacity-ease") {
             return None;
         }
@@ -7454,5 +7454,36 @@ impl EditorState {
             ("select-label", Some(Some(n)), None) => self.select_label(n),
             _ => Err(EditError::Label),
         })
+    }
+}
+
+// ---- STRIAOPACITYEASEFACE (LEDGER SR9212): the bare `opacity-ease` cycle and the opacity key note (named tail block) ----
+// A bare `opacity-ease` sets the point at the playhead to the leave after its own ([`crate::next_leave`]) through
+// `set_opacity_ease` (the parent's one commit and refusals). `opacity_key_note` is the face's note after `opacity-key` /
+// `opacity-ease`: `opacity key: <pct> % at <tick>`, plus ` <leave>` when the point there does not leave linear.
+impl EditorState {
+    /// STRIAOPACITYEASEFACE: the first selected clip covering the playhead, one with a point at the playhead first.
+    fn opacity_key_clip(&self) -> Option<Clip> {
+        let ph = self.playhead;
+        let tl = &self.timeline;
+        self.set.iter().filter_map(|&(t, i)| tl.tracks.get(t)?.clips.get(i).copied()).filter(|c| c.covers(ph)).min_by_key(|c| !c.opacity_keys.iter().any(|(k, _)| k == c.key_tick(ph)))
+    }
+    /// STRIAOPACITYEASEFACE: the point at the playhead leaving by the leave after its own, as ONE commit.
+    pub fn cycle_opacity_ease(&mut self) -> Result<(), EditError> {
+        let ph = self.playhead;
+        let cur = self.opacity_key_clip().map_or(Some(crate::Ease::Linear), |c| c.opacity_keys.leave_of(c.key_tick(ph)));
+        self.set_opacity_ease(crate::next_leave(cur))
+    }
+    /// STRIAOPACITYEASEFACE: the note naming the opacity point at the playhead with its leave (see the block comment).
+    pub fn opacity_key_note(&self) -> alloc::string::String {
+        let ph = self.playhead;
+        let c = self.opacity_key_clip();
+        let pct = c.map_or(crate::OPAQUE, |c| c.opacity_at(ph));
+        let leave = c.map_or(Some(crate::Ease::Linear), |c| c.opacity_keys.leave_of(c.key_tick(ph)));
+        if leave == Some(crate::Ease::Linear) {
+            alloc::format!("opacity key: {pct} % at {ph}")
+        } else {
+            alloc::format!("opacity key: {pct} % at {ph} {}", crate::leave_name(leave))
+        }
     }
 }

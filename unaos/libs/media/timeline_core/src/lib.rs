@@ -6158,3 +6158,27 @@ impl Timeline {
         Ok(tl)
     }
 }
+
+// ---- STRIAOPACITYEASEFACE (LEDGER SR9212): the leave cycle and the leave under the playhead (named tail block) ----
+// The face's bare `opacity-ease` walks a point's leave through [`next_leave`] (linear, hold, in, out, inout, linear);
+// the clip label reads [`OpacityKeys::leave_at`], the leave of the segment the playhead is in.
+
+/// STRIAOPACITYEASEFACE: the leave after `leave` in the cycle linear, hold, in, out, inout (then linear again).
+pub fn next_leave(leave: Option<Ease>) -> Option<Ease> {
+    match leave {
+        Some(Ease::Linear) => None,
+        None => Some(Ease::In),
+        Some(Ease::In) => Some(Ease::Out),
+        Some(Ease::Out) => Some(Ease::InOut),
+        Some(Ease::InOut) => Some(Ease::Linear),
+    }
+}
+
+impl OpacityKeys {
+    /// STRIAOPACITYEASEFACE: the leave of the point starting the segment that holds source tick `s` (`tick[i] <= s <
+    /// tick[i + 1]`); `Some(Ease::Linear)` outside every segment, where the curve is flat.
+    pub fn leave_at(&self, s: i64) -> Option<Ease> {
+        let n = self.len();
+        (1..n).find(|&j| self.tick[j - 1] <= s && s < self.tick[j]).map_or(Some(Ease::Linear), |j| self.leave[j - 1])
+    }
+}

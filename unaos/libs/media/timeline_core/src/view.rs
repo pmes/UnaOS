@@ -333,7 +333,7 @@ pub fn paint_in(st: &EditorState, l: Layout, order: Order, mut labels: Option<&m
             if let Some(p) = peaks.filter(|_| track.kind == Kind::Video) { paint_strip(&mut c, &l, (x0 + 1, y0 + 2, x1 - 1, y1 - 2), clip, p); } // STRIATHUMBNAILS (SR839): the clip's src_in frame at its body's left (file tail) // STRIAOPACITYFACE (SR898): the body at its opacity (file tail) pan_tick(&mut c, track.kind, clip, x0, x1, y0); // STRIAPANFACE (SR897): the audio clip's pan tick, nothing at centre (file tail) paint_crop_badge(&mut c, clip.crop, x0, x1, y0); // STRIACROPFACE (SR900): a cropped clip's badge (file tail); STRIATHUMBNAILS (SR839): the clip's src_in frame at its body's left; STRIATHUMBNAILSMORE (SR949): a wide body's filmstrip and tail (file tail)
             if let (Some(text), Some(src)) = (labels.as_mut(), tl.source(clip.src)) {
                 let label = if src.size_policy == crate::SizePolicy::Letterbox { src.reel.clone() } else { alloc::format!("{} {}", src.reel, src.size_policy.name()) }; // NLESIZEPOLICYUI (SR402): the reel's policy as a token
-                text.text(&mut c, &opacity_label(label, clip.opacity_at(st.playhead)), x0 as f32 + 4.0, y0 as f32 + 15.0, ((x0 + 1) as i32, (x1 - 1) as i32)); // STRIAOPACITYKEYSFACE (SR9085): a keyed clip's label reads its curve at the playhead; STRIAOPACITYMORE (SR958): the label names a non-opaque clip's percent (file tail)
+                text.text(&mut c, &leave_label(opacity_label(label, clip.opacity_at(st.playhead)), clip.opacity_keys.leave_at(clip.key_tick(st.playhead))), x0 as f32 + 4.0, y0 as f32 + 15.0, ((x0 + 1) as i32, (x1 - 1) as i32)); // STRIAOPACITYEASEFACE (SR9212): a leave that is not linear under the playhead joins the label; STRIAOPACITYKEYSFACE (SR9085): a keyed clip's label reads its curve at the playhead; STRIAOPACITYMORE (SR958): the label names a non-opaque clip's percent (file tail)
             }
             paint_gain_fades(&mut c, &l, (x0 + 1, y0 + 2, x1 - 1, y1 - 2), clip); // STRIACLIPGAINFACE (SR838): the gain line and fade ramps over the body (file tail)
         }
@@ -9645,4 +9645,15 @@ pub const LABEL_STRIPE_H: i64 = 3;
 fn paint_label(c: &mut Canvas, clip: &crate::Clip, x0: i64, x1: i64, y0: i64) {
     let Some(&ink) = usize::from(clip.label).checked_sub(1).and_then(|i| CLIP_LABEL_RGBA.get(i)) else { return };
     c.rect(x0 + 1, y0 + 2, x1 - 1, y0 + 2 + LABEL_STRIPE_H, ink);
+// ---- STRIAOPACITYEASEFACE (LEDGER SR9212): the clip label names a leave that is not linear (named tail block) ----
+// After [`opacity_label`], a clip whose opacity segment under the playhead leaves hold / in / out / inout
+// ([`crate::OpacityKeys::leave_at`]) is labelled `<label> <leave>` (`A 40% hold`); a linear one (every clip's default)
+// keeps its label, so every labelled golden records the same strings. Both faces label through `paint_in`.
+
+/// STRIAOPACITYEASEFACE: `label` with ` <leave>` appended when `leave` is not linear ([`crate::leave_name`]).
+pub fn leave_label(label: alloc::string::String, leave: Option<crate::Ease>) -> alloc::string::String {
+    if leave == Some(crate::Ease::Linear) {
+        return label;
+    }
+    alloc::format!("{label} {}", crate::leave_name(leave))
 }

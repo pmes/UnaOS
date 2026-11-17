@@ -563,7 +563,7 @@ fn transport() -> TetraNode {
         button("link", "Link"), button("unlink", "Unlink"), button("unlink-all", "Unlink all"), button("link-av", "Link A/V"), button("alone", "Alone"), // STRIACLIPLINK (SR863): link / unlink the selected clips' group; STRIALINKMORE (SR967): `alone` keeps the primary without its mates
         button("info", "Info"), // STRIASOURCEINFO (SR875): the selected clip's reel line, standing five seconds on the message row
         button("track-up", "Track Up"), button("track-down", "Track Down"), // STRIATRACKREORDER (SR877): the selected clip's track swaps with its same-kind neighbour
-        button("meters-reset", "Reset Meters"), button("opacity-", "Opacity -"), button("opacity+", "Opacity +"), button("opacity-key", "Key"), button("opacity-unkey", "Unkey"), button("clip-off", "Off"), button("swap-prev", "Swap <"), button("swap-next", "Swap >"), // STRIAOPACITYFACE (SR898): the selected clips' opacity 10 % down / up (THE `opacity-` / `opacity+` verbs); STRIAOPACITYKEYSFACE (SR9085): the opacity point at the playhead set / cleared (THE `opacity-key` / `opacity-unkey` verbs); STRIACLIPDISABLE (SR9199): the selected clips switched off / on (THE `clip-off` verb); STRIACLIPSWAP (SR9204): the selected clip trades places with its neighbour
+        button("meters-reset", "Reset Meters"), button("opacity-", "Opacity -"), button("opacity+", "Opacity +"), button("opacity-key", "Key"), button("opacity-unkey", "Unkey"), button("clip-off", "Off"), button("swap-prev", "Swap <"), button("swap-next", "Swap >"), button("opacity-ease", "Key ease"), // STRIAOPACITYFACE (SR898): the selected clips' opacity 10 % down / up (THE `opacity-` / `opacity+` verbs); STRIAOPACITYKEYSFACE (SR9085): the opacity point at the playhead set / cleared (THE `opacity-key` / `opacity-unkey` verbs); STRIACLIPDISABLE (SR9199): the selected clips switched off / on (THE `clip-off` verb); STRIACLIPSWAP (SR9204): the selected clip trades places with its neighbour; STRIAOPACITYEASEFACE (SR9212): the leave of the point at the playhead cycled (THE bare `opacity-ease` verb)
         button("paste-insert", "Paste Insert"), button("paste-over", "Paste Over"), // STRIAPASTEINSERT (SR896): the clipboard laid at the playhead rippling the track / carving what is there
         button("snap", "Snap"), // STRIASNAPTOGGLE (SR892): the drag snap default on / off (THE `snap` word)
         button("bright-", "Bright -"), button("bright+", "Bright +"), button("contrast-", "Contrast -"), button("contrast+", "Contrast +"), button("sat-", "Sat -"), button("sat+", "Sat +"), // STRIAGRADEFACE (SR899): step the selected clip's grade (timeline_core's words)
@@ -1657,7 +1657,7 @@ mod striaopacityface_tests {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
         let n = ids.len();
-        assert_eq!(&ids[n - 8..n - 5], &["opacity-".to_string(), "opacity+".to_string(), "opacity-key".to_string()]); // STRIAOPACITYKEYSFACE (SR9085): the two key buttons now sit between these and help; STRIARAZORALL (SR9205): the two razor buttons sit before help too
+        assert_eq!(&ids[n - 9..n - 6], &["opacity-".to_string(), "opacity+".to_string(), "opacity-key".to_string()]); // STRIAOPACITYKEYSFACE (SR9085): the two key buttons now sit between these and help; STRIARAZORALL (SR9205): the two razor buttons sit before help too; STRIAOPACITYEASEFACE (SR9212): `opacity-ease` sits before help too
         let errors = drive(&mut face, "opacity+");
         assert!(errors.is_empty(), "{errors:?}"); assert_eq!(face.message_text().as_deref(), Some("opacity: 60 %")); // STRIAOPACITYNEXT (SR993): the step's percent is a note, not an error
         assert_eq!(face.state.selected().map(|c| c.opacity), Some(60));
@@ -3563,7 +3563,7 @@ mod striaopacitykeysface_tests {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
         let n = ids.len();
-        assert_eq!((&ids[n - 6..n - 2n - 3], ids[n - 1].as_str()), (&["opacity-key".to_string(), "opacity-unkey".to_string()][..]); // STRIACLIPDISABLE (SR9199): the clip-off button now sits between these and help; STRIARAZORALL (SR9205): the two razor buttons sit between these and help
+        assert_eq!((&ids[n - 7..n - 2n - 3n - 1], ids[n - 1].as_str()), (&["opacity-key".to_string(), "opacity-unkey".to_string()][opacity-ease..]); // STRIACLIPDISABLE (SR9199): the clip-off button now sits between these and help; STRIARAZORALL (SR9205): the two razor buttons sit between these and help; STRIAOPACITYEASEFACE (SR9212): the ease button between unkey and help
         let errors = drive(&mut face, "opacity-unkey");
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(face.message_text().as_deref(), Some("opacity key cleared at 12"));
@@ -4083,5 +4083,27 @@ mod striaclipfind_tests {
         assert_eq!(face.message_text().as_deref(), Some("find-clip: 2 clips of B"));
         assert_eq!((face.state.selection, face.state.playhead), (Some((0, 1)), 10));
         println!("striaclipfind: --do find-clip:B -> {:?}", face.message_text());
+    }
+}
+
+// ---- STRIAOPACITYEASEFACE (LEDGER SR9212): the `opacity-ease` button and `--do opacity-ease` (named tail block) ----
+#[cfg(test)]
+mod striaopacityeaseface_tests {
+    use super::*;
+
+    /// The transport's button before help is `opacity-ease`; `--do at:12:0,opacity-key:40,opacity-ease` holds the point
+    /// at the playhead with no error and the message reads the key with its leave.
+    #[test]
+    fn striaopacityeaseface_button() {
+        let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
+        let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
+        let n = ids.len();
+        assert_eq!(&ids[n - 2..], &["opacity-ease".to_string(), "help".to_string()]);
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let errors = drive(&mut face, "at:12:0,opacity-key:40,opacity-ease");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.message_text().as_deref(), Some("opacity key: 40 % at 12 hold"));
+        println!("striaopacityeaseface: buttons {:?}", &ids[n - 2..]);
     }
 }

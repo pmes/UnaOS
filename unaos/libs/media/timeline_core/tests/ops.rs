@@ -4416,7 +4416,7 @@ fn striaopacityease_word_one_commit() {
     let d0 = st.undo_depth();
     assert_eq!(st.verb("opacity-ease hold"), Some(Err(EditError::OpacityKey)), "no point at the playhead");
     st.seek(0);
-    for bad in ["opacity-ease", "opacity-ease fast", "opacity-ease hold now"] {
+    for bad in ["opacity-ease fast", "opacity-ease hold now"] { // STRIAOPACITYEASEFACE (SR9212): a bare word now cycles
         assert_eq!(st.verb(bad), Some(Err(EditError::OpacityKey)), "{bad:?}");
     }
     assert_eq!(st.undo_depth(), d0);
@@ -4767,4 +4767,57 @@ fn striacliplabel_stripe_paints_only_when_labelled() {
     let below = ((y + 3) as usize * w as usize + x as usize) * 4;
     assert_eq!(px[below..below + 4], paint(&plain)[below..below + 4], "under the stripe the body is unchanged");
     println!("striacliplabel: red stripe at ({x}, {y})");
+}
+
+// ---- STRIAOPACITYEASEFACE (LEDGER SR9212): the bare ease word cycles; the key note and the label carry the leave (named tail block) ----
+
+/// A bare `opacity-ease` on the point at the playhead walks hold, in, out, inout, linear, ONE undo step each; off a point
+/// it is refused `OpacityKey`, with nothing selected `NoClip`, and neither commits; undo restores the timeline.
+#[test]
+fn striaopacityeaseface_bare_cycles() {
+    use timeline_core::Ease;
+    use timeline_core::editor::EditorState;
+    let tl = striaopacitykeysface_keyed(&[(0, 0), (8, 80)]);
+    let mut st = EditorState::new(tl.clone());
+    assert_eq!(st.verb("opacity-ease"), Some(Err(EditError::NoClip)), "nothing selected");
+    st.select(0, 0).unwrap();
+    st.seek(4);
+    let d0 = st.undo_depth();
+    assert_eq!(st.verb("opacity-ease"), Some(Err(EditError::OpacityKey)), "no point at the playhead");
+    assert_eq!(st.undo_depth(), d0);
+    st.seek(0);
+    for (n, want) in [None, Some(Ease::In), Some(Ease::Out), Some(Ease::InOut), Some(Ease::Linear)].into_iter().enumerate() {
+        assert_eq!(st.verb("opacity-ease"), Some(Ok(())));
+        assert_eq!(st.undo_depth(), d0 + n + 1, "one undo step each");
+        assert_eq!(st.timeline.tracks[0].clips[0].opacity_keys.leave_of(0), want);
+    }
+    while st.undo_depth() > 0 {
+        assert!(st.undo());
+    }
+    assert_eq!(st.timeline, tl);
+    println!("striaopacityeaseface: bare opacity-ease walks hold in out inout linear");
+}
+
+/// `opacity_key_note` names the point at the playhead with its leave only when not linear; `leave_at` reads the
+/// segment the tick is in (linear outside); `leave_label` appends a leave that is not linear; `next_leave` cycles.
+#[test]
+fn striaopacityeaseface_note_and_label() {
+    use timeline_core::editor::EditorState;
+    use timeline_core::view::leave_label;
+    use timeline_core::{Ease, next_leave};
+    let mut st = EditorState::new(striaopacitykeysface_keyed(&[(0, 0), (8, 80)]));
+    st.select(0, 0).unwrap();
+    st.seek(0);
+    assert_eq!(st.opacity_key_note(), "opacity key: 0 % at 0");
+    assert_eq!(st.verb("opacity-ease hold"), Some(Ok(())));
+    assert_eq!(st.opacity_key_note(), "opacity key: 0 % at 0 hold");
+    let k = st.timeline.tracks[0].clips[0].opacity_keys;
+    assert_eq!((k.leave_at(0), k.leave_at(4), k.leave_at(8), k.leave_at(-1), k.leave_at(20)), (None, None, Some(Ease::Linear), Some(Ease::Linear), Some(Ease::Linear)));
+    assert_eq!(leave_label(String::from("A 40%"), None), "A 40% hold");
+    assert_eq!(leave_label(String::from("A"), Some(Ease::InOut)), "A inout");
+    assert_eq!(leave_label(String::from("A 40%"), Some(Ease::Linear)), "A 40%");
+    let mut l = Some(Ease::Linear);
+    let walk: Vec<_> = (0..5).map(|_| { l = next_leave(l); l }).collect();
+    assert_eq!(walk, vec![None, Some(Ease::In), Some(Ease::Out), Some(Ease::InOut), Some(Ease::Linear)]);
+    println!("striaopacityeaseface: note {:?}", st.opacity_key_note());
 }
