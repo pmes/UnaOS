@@ -7449,3 +7449,12 @@ impl Timeline {
         self.align_each(picks.to_vec(), |_| at)
     }
 }
+
+// ---- STRIASOURCEUNUSED (LEDGER SR9334): the sources no clip plays (named tail block) ----
+// A pure query for the face's `unused` word: every source id (in `sources` order) that no clip on any track plays.
+impl Timeline {
+    /// STRIASOURCEUNUSED: the sources no clip on any track plays, in source order.
+    pub fn unused_sources(&self) -> Vec<SourceId> {
+        self.sources.iter().map(|s| s.id).filter(|id| !self.tracks.iter().any(|tr| tr.clips.iter().any(|c| c.src == *id))).collect()
+    }
+}

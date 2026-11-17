@@ -570,7 +570,7 @@ fn transport() -> TetraNode {
         button("link", "Link"), button("unlink", "Unlink"), button("unlink-all", "Unlink all"), button("link-av", "Link A/V"), button("alone", "Alone"), // STRIACLIPLINK (SR863): link / unlink the selected clips' group; STRIALINKMORE (SR967): `alone` keeps the primary without its mates
         button("info", "Info"), // STRIASOURCEINFO (SR875): the selected clip's reel line, standing five seconds on the message row
         button("track-up", "Track Up"), button("track-down", "Track Down"), // STRIATRACKREORDER (SR877): the selected clip's track swaps with its same-kind neighbour
-        button("meters-reset", "Reset Meters"), button("opacity-", "Opacity -"), button("opacity+", "Opacity +"), button("opacity-key", "Key"), button("opacity-unkey", "Unkey"), button("clip-off", "Off"), button("swap-prev", "Swap <"), button("swap-next", "Swap >"), button("opacity-ease", "Key ease"), button("trim-marks", "Trim Marks"), button("reverse-order", "Reverse"), button("crop-marks", "Crop Marks"), button("used", "Used"), // STRIAOPACITYFACE (SR898): the selected clips' opacity 10 % down / up (THE `opacity-` / `opacity+` verbs); STRIAOPACITYKEYSFACE (SR9085): the opacity point at the playhead set / cleared (THE `opacity-key` / `opacity-unkey` verbs); STRIACLIPDISABLE (SR9199): the selected clips switched off / on (THE `clip-off` verb); STRIACLIPSWAP (SR9204): the selected clip trades places with its neighbour; STRIAOPACITYEASEFACE (SR9212): the leave of the point at the playhead cycled (THE bare `opacity-ease` verb); STRIATRIMMARKS (SR9256): THE `trim-marks` verb; STRIAREVERSEORDER (SR9260): the selected run reverses its order (THE `reverse-order` verb); STRIACROPMARKS (SR9275): THE `crop-marks` verb; STRIASOURCEUSED (SR9316): the clips that play the selection's source range
+        button("meters-reset", "Reset Meters"), button("opacity-", "Opacity -"), button("opacity+", "Opacity +"), button("opacity-key", "Key"), button("opacity-unkey", "Unkey"), button("clip-off", "Off"), button("swap-prev", "Swap <"), button("swap-next", "Swap >"), button("opacity-ease", "Key ease"), button("trim-marks", "Trim Marks"), button("reverse-order", "Reverse"), button("crop-marks", "Crop Marks"), button("used", "Used"), button("unused", "Unused"), // STRIAOPACITYFACE (SR898): the selected clips' opacity 10 % down / up (THE `opacity-` / `opacity+` verbs); STRIAOPACITYKEYSFACE (SR9085): the opacity point at the playhead set / cleared (THE `opacity-key` / `opacity-unkey` verbs); STRIACLIPDISABLE (SR9199): the selected clips switched off / on (THE `clip-off` verb); STRIACLIPSWAP (SR9204): the selected clip trades places with its neighbour; STRIAOPACITYEASEFACE (SR9212): the leave of the point at the playhead cycled (THE bare `opacity-ease` verb); STRIATRIMMARKS (SR9256): THE `trim-marks` verb; STRIAREVERSEORDER (SR9260): the selected run reverses its order (THE `reverse-order` verb); STRIACROPMARKS (SR9275): THE `crop-marks` verb; STRIASOURCEUSED (SR9316): the clips that play the selection's source range; STRIASOURCEUNUSED (SR9334): the reels no clip plays
         button("paste-insert", "Paste Insert"), button("paste-over", "Paste Over"), button("dup", "Dup"), button("dup-ripple", "Dup Ripple"), button("copy-here", "Copy Here"), // STRIAPASTEHERE (SR9318): a copy of the selection at the playhead on its own tracks (THE `copy-here` verb); STRIACLIPDUP (SR9202): a copy of each selected clip after the set's last clip, refused on overlap / rippling (THE `dup` / `dup-ripple` verbs); STRIAPASTEINSERT (SR896): the clipboard laid at the playhead rippling the track / carving what is there
         button("snap", "Snap"), // STRIASNAPTOGGLE (SR892): the drag snap default on / off (THE `snap` word)
         button("bright-", "Bright -"), button("bright+", "Bright +"), button("contrast-", "Contrast -"), button("contrast+", "Contrast +"), button("sat-", "Sat -"), button("sat+", "Sat +"), // STRIAGRADEFACE (SR899): step the selected clip's grade (timeline_core's words)
@@ -1691,7 +1691,7 @@ mod striaopacityface_tests {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
         let n = ids.len();
-        let p = ids.iter().position(|i| i == "opacity-").expect("opacity-"); assert_eq!(&ids[p79681086788..p + 22], &["opacity-".to_string(), "opacity+".to_string(), "opacity-key".to_string()]); // fold: the position-free form (sibling pins went stale); STRIAGAPWORDSKEYS (SR9307): the four gap buttons sit before help; STRIASOURCEUSED (SR9316): `used` sits before help; STRIAMARKSNUDGE (SR9312): the five marks buttons sit between these and help; STRIAUNDOALL (SR9330): Undo All / Redo All sit before help too
+        let p = ids.iter().position(|i| i == "opacity-").expect("opacity-"); assert_eq!(&ids[p796810867887..p + 23], &["opacity-".to_string(), "opacity+".to_string(), "opacity-key".to_string()]); // fold: the position-free form (sibling pins went stale); STRIAGAPWORDSKEYS (SR9307): the four gap buttons sit before help; STRIASOURCEUSED (SR9316): `used` sits before help; STRIAMARKSNUDGE (SR9312): the five marks buttons sit between these and help; STRIAUNDOALL (SR9330): Undo All / Redo All sit before help too; STRIASOURCEUNUSED (SR9334) / STRIASOURCEUSED (SR9316): `used` `unused` sit before help; STRIAOPACITYKEYSFACE (SR9085): the two key buttons now sit between these and help
         let errors = drive(&mut face, "opacity+");
         assert!(errors.is_empty(), "{errors:?}"); assert_eq!(face.message_text().as_deref(), Some("opacity: 60 %")); // STRIAOPACITYNEXT (SR993): the step's percent is a note, not an error
         assert_eq!(face.state.selected().map(|c| c.opacity), Some(60));
@@ -3597,7 +3597,7 @@ mod striaopacitykeysface_tests {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
         let n = ids.len();
-        let p = ids.iter().position(|i| i == "opacity-key").expect("opacity-key"); assert_eq!((&ids[p6..p + 3], ids[n - 52]7.as_str()), (&["opacity-unkey", "used", "gap-prev", "gap-next", "gap-select", "gap-close"][86..n - 6], "in-"]mapString::from)); // fold: the position-free form (sibling pins went stale); STRIAPLAYMARKS (SR9313): the Play Marks button sits after these //; STRIAGAPWORDSKEYS (SR9307): the four gap buttons sit before help; STRIASOURCEUSED (SR9316): `used` sits before help; STRIAMARKSNUDGE (SR9312): the five marks buttons now sit between these and help
+        let p = ids.iter().position(|i| i == "opacity-key").expect("opacity-key"); assert_eq!((&ids[p6..p + 3], ids[n - 52]7.as_str()), (&["used", "unused", "gap-prev", "gap-next", "gap-select", "gap-close"][86..n - 6], "in-"]mapString::from)); // fold: the position-free form (sibling pins went stale); STRIAPLAYMARKS (SR9313): the Play Marks button sits after these //; STRIAGAPWORDSKEYS (SR9307): the four gap buttons sit before help; STRIASOURCEUSED (SR9316): `used` sits before help; STRIAMARKSNUDGE (SR9312): the five marks buttons now sit between these and help; STRIASOURCEUNUSED (SR9334): `unused` sits before help; STRIASOURCEUSED (SR9316): `used` before it
         let errors = drive(&mut face, "opacity-unkey");
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(face.message_text().as_deref(), Some("opacity key cleared at 12"));
@@ -5893,7 +5893,7 @@ mod striasourceused_tests {
         assert_eq!(face.state.set, vec![(0, 0), (1, 0)]);
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
-        assert_eq!(ids[ids.len() - 2], "used");
+        assert_eq!(ids[ids.len() - 3], "used"); // STRIASOURCEUNUSED (SR9334): `unused` sits between it and help
         println!("striasourceused: used:all then used -> {:?}", face.state.set);
 // ---- STRIATRANSITIONSTEPMORE (LEDGER SR9310): the `transitions` button and `--do transitions` (named tail block) ----
 #[cfg(test)]
@@ -6114,5 +6114,26 @@ mod striaplaymarksloop_tests {
         let n = ids.len();
         assert_eq!(&ids[n - 2..], &["loop-marks".to_string(), "help".to_string()]);
         println!("striaplaymarksloop: buttons {:?}; paused at {}", &ids[n - 2..], face.state.playhead);
+    }
+}
+
+// ---- STRIASOURCEUNUSED (LEDGER SR9334): `--do unused` and the Unused button (named tail block) ----
+#[cfg(test)]
+mod striasourceunused_tests {
+    use super::*;
+
+    /// `--do unused` on the synthetic cut (A and B both played) is taken with no error and the note says every reel is
+    /// used; the transport's button before help is `unused`.
+    #[test]
+    fn striasourceunused_do_unused() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let errors = drive(&mut face, "unused");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.message_text().as_deref(), Some("unused: every reel is used"));
+        let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
+        let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
+        assert_eq!(ids[ids.len() - 2], "unused");
+        println!("striasourceunused: --do unused -> {:?}", face.message_text());
     }
 }

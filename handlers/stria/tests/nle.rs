@@ -22525,7 +22525,7 @@ fn striajumptcone_face_tc_is_the_core_rule() {
 fn striasourceused_face_note() {
     use stria::nle_face::{EditorState, Face, PixelOrder, VERBS, synth_fixture};
     let pos = |w: &str| VERBS.iter().position(|v| *v == w);
-    assert!(pos("used").is_some_and(|i| Some(i + 1) == pos("help")));
+    assert!(pos("used").is_some_and(|i| Some(i + 1) == pos("unused"))); // STRIASOURCEUNUSED (SR9334): `unused` sits between `used` and `help`
     let (tl0, src) = synth_fixture();
     let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
     face.state.select(0, 0).unwrap();
@@ -22898,4 +22898,39 @@ fn striaplaymarksloop_nothing_to_play_is_refused() {
     assert_eq!(f.last_error.as_deref(), Some("loop-marks: nothing to play in 00:00:01:15 .. 00:00:01:10"));
     assert_eq!((f.playing, f.state.playhead, f.around(), f.marks_looping()), (false, 12, None, false));
     println!("striaplaymarksloop: in 40 past end 35 refused");
+}
+
+// ---- STRIASOURCEUNUSED (LEDGER SR9334): `unused` names the reels no clip plays (named tail block) ----
+
+/// On the synthetic cut (A and B both played) `unused` says every reel is used; with reels C..G added it names the first
+/// four then `, ..`; one unused reel is `1 reel`; the word pushes no undo step, does not dirty the document and keeps the
+/// selection; `unused <x>` is the usage line; `unused` is a VERBS word before `help`.
+#[test]
+fn striasourceunused_face_note() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, VERBS, synth_fixture};
+    let pos = |w: &str| VERBS.iter().position(|v| *v == w);
+    assert!(pos("unused").is_some_and(|i| Some(i + 1) == pos("help")));
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    assert!(face.verb("unused"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("unused: every reel is used")));
+    assert!(face.verb("unused now"));
+    assert_eq!(face.last_error.take().as_deref(), Some("unused: usage: unused"));
+    let mut tl1 = tl0.clone();
+    tl1.add_source("C", 50);
+    let (_, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl1.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    assert!(face.verb("unused"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("unused: 1 reel: C")));
+    for r in ["D", "E", "F", "G"] {
+        tl1.add_source(r, 50);
+    }
+    let (_, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl1.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.select(0, 1).unwrap();
+    assert!(face.verb("unused"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("unused: 5 reels: C, D, E, F, ..")));
+    assert_eq!((face.state.undo_depth(), face.dirty(), &face.state.timeline), (0, false, &tl1));
+    assert_eq!((face.state.selection, face.state.set.clone()), (Some((0, 1)), vec![(0, 1)]));
+    println!("striasourceunused: every reel is used, then 1 reel: C, then 5 reels: C, D, E, F, ..");
 }
