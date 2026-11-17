@@ -154,7 +154,7 @@ pub fn synth_fixture() -> (Timeline, Sources) {
 /// The transport verbs a button (or the headless witness) fires as `SMessage::Input { target: SURFACE, text }`.
 /// NLESIZEPOLICYUI (SR402): `size` cycles the selected clip's reel's size policy (timeline_core's `EditorState::verb`).
 /// NLEHOSTSAVE (SR677): `save` writes the timeline to the document's path through timeline_core's ONE writer.
-pub const VERBS: [&str; 33] = ["play", "prev", "next", "split", "delete", "undo", "redo", "zoom-", "zoom+", "[", "]", "{", "}", "lift", "size", "save", "export", "in", "out", "kind", "ease", "slip-", "slip+", "slide-", "slide+", "opacity-", "opacity+", "opacity-key", "opacity-unkey", "undo-all", "redo-all", "undo-saved", "help"]; // STRIAUNDOSAVED (SR9347): `undo-saved` walks the undo stack back to the saved timeline (file tail); STRIAUNDOALL (SR9330): `undo-all` / `redo-all` walk the whole stack (timeline_core editor.rs tail); STRIAOPACITYKEYSFACE (SR9085): `opacity-key` / `opacity-unkey` are transport buttons (the point at the playhead); STRIAOPACITYFACE (SR898): `opacity-` / `opacity+` step the selection's opacity 10 % (file tail); NLEFACEEXPORT (SR694): `export [<dir>] [h264|png|i420|y4m|raw]` off the face's thread (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` cycle the selected transition (file tail); NLE5DEXPORTRANGE (SR717): `in` / `out` mark the export range (file tail); NLE3ESLIPFACE (SR737): one-frame slip / slide (file tail); NLE5DKEYSHELPBUTTON (SR765): help (file tail)
+pub const VERBS: [&str; 34] = ["play", "prev", "next", "split", "delete", "undo", "redo", "zoom-", "zoom+", "[", "]", "{", "}", "lift", "size", "save", "export", "in", "out", "kind", "ease", "slip-", "slip+", "slide-", "slide+", "opacity-", "opacity+", "opacity-key", "opacity-unkey", "undo-all", "redo-all", "undo-saved", "redo-saved", "help"]; // STRIAUNDOSAVEDREDO (SR9392): `redo-saved` walks the redo stack forward to the saved timeline (file tail); STRIAUNDOSAVED (SR9347): `undo-saved` walks the undo stack back to the saved timeline (file tail); STRIAUNDOALL (SR9330): `undo-all` / `redo-all` walk the whole stack (timeline_core editor.rs tail); STRIAOPACITYKEYSFACE (SR9085): `opacity-key` / `opacity-unkey` are transport buttons (the point at the playhead); STRIAOPACITYFACE (SR898): `opacity-` / `opacity+` step the selection's opacity 10 % (file tail); NLEFACEEXPORT (SR694): `export [<dir>] [h264|png|i420|y4m|raw]` off the face's thread (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` cycle the selected transition (file tail); NLE5DEXPORTRANGE (SR717): `in` / `out` mark the export range (file tail); NLE3ESLIPFACE (SR737): one-frame slip / slide (file tail); NLE5DKEYSHELPBUTTON (SR765): help (file tail)
 
 /// One editor window's model: the state, the media, the canvas size and pixel order, the transport.
 pub struct Face {
@@ -237,7 +237,7 @@ impl Face {
     }
     /// A transport verb ([`VERBS`]); false for any other word.
     pub fn verb(&mut self, v: &str) -> bool {
-        if let Some(r) = self.undo_saved_word(v) { return r; } if let Some(r) = self.undo_count_word(v) { return r; } if let Some(r) = self.opacity_key_word(v) { return r; } if let Some(r) = self.opacity_word(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } // STRIAUNDOSAVED (SR9347): `undo-saved` refuses or walks back to the save (file tail); STRIAUNDOCOUNT (SR9311): undo / redo name the two depths or refuse by name (file tail); STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` and their note (file tail); STRIAOPACITYFACE (SR898): the opacity step words name the percent (file tail); NLEHOSTSAVE (SR677): the save verb (file tail)
+        if let Some(r) = self.redo_saved_word(v) { return r; } if let Some(r) = self.undo_saved_word(v) { return r; } if let Some(r) = self.undo_count_word(v) { return r; } if let Some(r) = self.opacity_key_word(v) { return r; } if let Some(r) = self.opacity_word(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } // STRIAUNDOSAVEDREDO (SR9392): `redo-saved` refuses or walks forward to the save (file tail); STRIAUNDOSAVED (SR9347): `undo-saved` refuses or walks back to the save (file tail); STRIAUNDOCOUNT (SR9311): undo / redo name the two depths or refuse by name (file tail); STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` and their note (file tail); STRIAOPACITYFACE (SR898): the opacity step words name the percent (file tail); NLEHOSTSAVE (SR677): the save verb (file tail)
         let r = match v {
             "play" => {
                 self.playing = !self.playing;
@@ -3223,12 +3223,40 @@ impl Face {
             return Some(true);
         }
         if self.state.undo_holds(&self.clean).is_none() {
-            self.last_error = Some("undo-saved: the saved state is not in the undo history".into());
+            self.last_error = Some(if self.state.redo_holds(&self.clean).is_some() { "undo-saved: the saved state is ahead: redo-saved" } else { "undo-saved: the saved state is not in the undo history" }.into()); // STRIAUNDOSAVEDREDO (SR9392): a save ahead names the word that reaches it
             return Some(true);
         }
         self.state.walk_until("undo", Some(&self.clean));
         self.last_error = None;
         self.note = Some(format!("undo-saved: {} back, {} forward", self.state.undo_depth(), self.state.redo_depth()));
+        Some(true)
+    }
+}
+
+// ---- STRIAUNDOSAVEDREDO (LEDGER SR9392): redo-saved walks the redo stack forward to the saved timeline (named tail block) ----
+// NLE-UNDO-SAVED-REDO. The mirror of `undo-saved` for a save that lies AHEAD (undone past): a clean document is refused
+// (`redo-saved: nothing changed since the save`), so is one whose redo stack does not hold the saved timeline
+// (`redo-saved: the saved state is not in the redo history`), both before any step; otherwise timeline_core's ONE walk
+// (`EditorState::walk_until`) steps the redo arm forward until the timeline is the saved one, and the note is the depth
+// note (`redo-saved: <n> back, <m> forward`). No commit: the walk pushes no undo step.
+
+impl Face {
+    /// STRIAUNDOSAVEDREDO: the `redo-saved` word; `None` for any other word.
+    fn redo_saved_word(&mut self, v: &str) -> Option<bool> {
+        if v != "redo-saved" {
+            return None;
+        }
+        if !self.dirty() {
+            self.last_error = Some("redo-saved: nothing changed since the save".into());
+            return Some(true);
+        }
+        if self.state.redo_holds(&self.clean).is_none() {
+            self.last_error = Some("redo-saved: the saved state is not in the redo history".into());
+            return Some(true);
+        }
+        self.state.walk_until("redo", Some(&self.clean));
+        self.last_error = None;
+        self.note = Some(format!("redo-saved: {} back, {} forward", self.state.undo_depth(), self.state.redo_depth()));
         Some(true)
     }
 }
