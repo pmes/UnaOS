@@ -3313,11 +3313,11 @@ impl Face {
             return None;
         }
         let rest = w.collect::<Vec<&str>>().join(" "); // STRIAUNDOLISTREDO (SR9546): empty = undo, `redo` = redo
-        let note = match rest.as_str() {
-            "" => undo_list_note(&self.state.timeline, self.state.undo_entries(), false),
-            "redo" => undo_list_note(&self.state.timeline, self.state.redo_entries(), true),
-            _ => {
-                self.last_error = Some(format!("undo-list: '{rest}' is not redo"));
+        let note = match undo_list_args(&rest) { // STRIAUNDOLISTCOUNT (SR9600): redo and a count in either order
+            Ok((false, max)) => undo_list_note(&self.state.timeline, self.state.undo_entries(), false, max),
+            Ok((true, max)) => undo_list_note(&self.state.timeline, self.state.redo_entries(), true, max),
+            Err(e) => {
+                self.last_error = Some(e);
                 return Some(true);
             }
         };
@@ -3357,22 +3357,49 @@ fn undo_list_time(tl: &Timeline, t: i64) -> String {
     }
 }
 
-/// STRIAUNDOLISTREDO (SR9546): the lifted listing both `undo-list` and `undo-list redo` call: the first [`UNDO_LIST_N`]
+/// STRIAUNDOLISTREDO (SR9546): the lifted listing both `undo-list` and `undo-list redo` call: the first `max` (the bare forms pass [`UNDO_LIST_N`])
 /// steps of `stack` from its top (the last entry), each worded by [`undo_list_step`] from its two neighbouring timelines
 /// (`cur` beside the top). An undo step reads from the older entry to the newer one; a redo step from the timeline the
 /// redo starts at to the one it restores, so each reads as what that undo or redo did / would do.
-fn undo_list_note(cur: &Timeline, stack: &[Timeline], redo: bool) -> String {
+fn undo_list_note(cur: &Timeline, stack: &[Timeline], redo: bool, max: usize) -> String {
     let (head, verb, more) = if redo { ("undo-list redo", "redo", "later") } else { ("undo-list", "undo", "older") };
     let n = stack.len();
     if n == 0 {
         return format!("{head}: nothing to {verb}");
     }
-    let steps: Vec<String> = (1..=n.min(UNDO_LIST_N))
+    let steps: Vec<String> = (1..=n.min(max))
         .map(|k| {
             let (far, near) = (&stack[n - k], if k == 1 { cur } else { &stack[n - k + 1] });
             if redo { undo_list_step(near, far) } else { undo_list_step(far, near) }
         })
         .collect();
-    let tail = if n > UNDO_LIST_N { format!(", and {} {more}", n - UNDO_LIST_N) } else { String::new() };
+    let tail = if n > max { format!(", and {} {more}", n - max) } else { String::new() };
     format!("{head}: {n} {}: {}{tail}", if n == 1 { "step" } else { "steps" }, steps.join(", "))
+}
+
+// ---- STRIAUNDOLISTCOUNT (LEDGER SR9600): undo-list <n> lists the last n steps (named tail block) ----
+// NLE-UNDO-LIST-COUNT. `undo-list <n>`, `undo-list redo <n>` and `undo-list <n> redo` list n steps (1 to 24) through the
+// ONE loop `undo_list_note`'s count; the bare forms pass `UNDO_LIST_N` and stay byte-identical. A number out of range
+// refuses `undo-list: <n> is not 1 to 24`; any other argument `undo-list: '<arg>' is not redo or a number of steps`.
+
+/// STRIAUNDOLISTCOUNT: the most steps `undo-list <n>` words.
+const UNDO_LIST_MAX: usize = 24;
+
+/// STRIAUNDOLISTCOUNT (SR9600): `undo-list`'s argument text as (redo, how many steps): one `redo` and one number in
+/// either order, each optional (no number = [`UNDO_LIST_N`]); `Err` is the refusal the message row shows.
+fn undo_list_args(rest: &str) -> Result<(bool, usize), String> {
+    let (mut redo, mut max) = (false, None);
+    for t in rest.split_whitespace() {
+        if t == "redo" && !redo {
+            redo = true;
+        } else if let (None, Ok(k)) = (max, t.parse::<i64>()) {
+            if !(1..=UNDO_LIST_MAX as i64).contains(&k) {
+                return Err(format!("undo-list: {t} is not 1 to {UNDO_LIST_MAX}"));
+            }
+            max = Some(k as usize);
+        } else {
+            return Err(format!("undo-list: '{rest}' is not redo or a number of steps"));
+        }
+    }
+    Ok((redo, max.unwrap_or(UNDO_LIST_N)))
 }

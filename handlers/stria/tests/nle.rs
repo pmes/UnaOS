@@ -4426,7 +4426,46 @@ fn striaundolistredo_refuses_other_args() {
     let (tl0, src) = synth_fixture();
     let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
     striaundolistredo_check(&mut face, "undo-list", Some("undo-list: nothing to undo"), None);
-    striaundolistredo_check(&mut face, "undo-list foo", None, Some("undo-list: 'foo' is not redo"));
-    striaundolistredo_check(&mut face, "undo-list redo now", None, Some("undo-list: 'redo now' is not redo"));
+    striaundolistredo_check(&mut face, "undo-list foo", None, Some("undo-list: 'foo' is not redo or a number of steps"));
+    striaundolistredo_check(&mut face, "undo-list redo now", None, Some("undo-list: 'redo now' is not redo or a number of steps"));
     println!("striaundolistredo: other arguments refused by name");
+}
+
+// ---- STRIAUNDOLISTCOUNT (LEDGER SR9600): undo-list <n> lists the last n steps (named tail block) ----
+// NLE-UNDO-LIST-COUNT. The count rides the parent's one listing loop; `redo` and the number in either order; a number
+// out of 1 to 24 or any other word refuses by name. Nothing moves.
+
+/// Eight splits: `undo-list 2` words two and counts six older, `undo-list 24` words all eight; all undone, `undo-list
+/// redo 3` and `undo-list 3 redo` word three and count five later; the bare word is unchanged.
+#[test]
+fn striaundolistcount_counts() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    for t in 1..=8 {
+        face.state.select_at(0, t).unwrap();
+        face.state.seek(t);
+        assert!(face.verb("split"));
+    }
+    striaundolistredo_check(&mut face, "undo-list 2", Some("undo-list: 8 steps: +1 clip, +1 clip, and 6 older"), None);
+    striaundolistredo_check(&mut face, "undo-list 24", Some("undo-list: 8 steps: +1 clip, +1 clip, +1 clip, +1 clip, +1 clip, +1 clip, +1 clip, +1 clip"), None);
+    striaundolistredo_check(&mut face, "undo-list", Some("undo-list: 8 steps: +1 clip, +1 clip, +1 clip, +1 clip, +1 clip, +1 clip, and 2 older"), None);
+    while face.state.undo() {}
+    striaundolistredo_check(&mut face, "undo-list redo 3", Some("undo-list redo: 8 steps: +1 clip, +1 clip, +1 clip, and 5 later"), None);
+    striaundolistredo_check(&mut face, "undo-list 3 redo", Some("undo-list redo: 8 steps: +1 clip, +1 clip, +1 clip, and 5 later"), None);
+    println!("striaundolistcount: two, all eight, three redo either order");
+}
+
+/// A number out of 1 to 24 refuses naming it; a second `redo`, a second number or any word refuses with the forms.
+#[test]
+fn striaundolistcount_refuses() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    striaundolistredo_check(&mut face, "undo-list 0", None, Some("undo-list: 0 is not 1 to 24"));
+    striaundolistredo_check(&mut face, "undo-list redo 25", None, Some("undo-list: 25 is not 1 to 24"));
+    striaundolistredo_check(&mut face, "undo-list foo", None, Some("undo-list: 'foo' is not redo or a number of steps"));
+    striaundolistredo_check(&mut face, "undo-list redo redo", None, Some("undo-list: 'redo redo' is not redo or a number of steps"));
+    striaundolistredo_check(&mut face, "undo-list 3 4", None, Some("undo-list: '3 4' is not redo or a number of steps"));
+    println!("striaundolistcount: out of range and other words refused by name");
 }
