@@ -185,7 +185,7 @@ fn token(face: &Face, tok: &str) -> Option<Vec<SMessage>> {
         }
         ["wheel", n] => SMessage::BrowserScroll(0.0, -nle_face::WHEEL_STEP * px(n)?, 0),
         [v] if nle_face::VERBS.contains(v) => SMessage::Input { target: SURFACE.into(), text: v.to_string() },
-        [w @ ("kind" | "ease" | "key-for" | "words" | "key-of"), arg] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {arg}") }, // STRIAKEYOF (SR9502): `key-of:<key name>` (a key name holds no colon); NLETRANSITIONFACE (SR691): `kind:W007`, `ease:in`
+        [w @ ("kind" | "ease" | "key-for" | "words" | "key-of" | "key-free"), arg] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {arg}") }, // STRIAKEYFREE (SR9534): `key-free:ctrl+alt` (a modifier set holds no colon); STRIAKEYOF (SR9502): `key-of:<key name>` (a key name holds no colon); NLETRANSITIONFACE (SR691): `kind:W007`, `ease:in`
         ["help"] => SMessage::Input { target: SURFACE.into(), text: "help".into() }, // NLE5DKEYSHELP (SR744) / NLE5DKEYSHELPBUTTON (SR765): the keys help word and button
         _ => return None,
     };
@@ -526,6 +526,7 @@ fn transport() -> TetraNode {
         button("key-for", "Key ?"), // STRIAKEYFOR (SR9450): the bare `key-for` word (a refusal that says how to name a word); `--do key-for:<word>` notes its keys
         button("words", "Words ?"), // STRIAWORDS (SR9471): the bare `words` notes the count; `--do words:<text>` lists the words containing it
         button("key-of", "Key Of ?"), // STRIAKEYOF (SR9502): the bare `key-of` word (a refusal that says how to name a key); `--do key-of:<key name>` notes the action it fires
+        TetraNode::Button { id: "key-free".into(), label: "Free Keys ?".into(), action: SMessage::Input { target: SURFACE.into(), text: "key-free plain".into() } }, // STRIAKEYFREE (SR9534): a literal (id `key-free`, text `key-free plain`): the unbound plain letters and digits; `--do key-free:<modifiers>` lists a chord set
         button("help", "?"), // NLE5DKEYSHELPBUTTON (SR765): the keys help overlay on / off (THE `help` verb, like `?`)
     ])
 }
@@ -1072,5 +1073,32 @@ mod striakeyof_tests {
         assert_eq!(face.last_error.take().as_deref(), Some("key-of: name a key (key-of <key name>)"));
         assert!(!face.dirty());
         println!("striakeyof witness: key-of:Space -> {:?}", face.note);
+    }
+}
+
+// ---- STRIAKEYFREE (LEDGER SR9534): the Free Keys ? button and `key-free:<modifiers>` on the witness (named tail block) ----
+#[cfg(test)]
+mod striakeyfree_tests {
+    use super::*;
+
+    /// STRIAKEYFREE M3: the `key-free` button sits before `?` and sends `key-free plain` (the unbound plain keys);
+    /// `--do key-free:alt+ctrl` lists the Ctrl+Alt set in the table's spelling through the arg arm; the bare word refuses.
+    #[test]
+    fn striakeyfree_button_and_arg_arm() {
+        let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
+        let pos = |w: &str| row.iter().position(|b| matches!(b, TetraNode::Button { id, .. } if id == w)).unwrap_or_else(|| panic!("{w} button"));
+        assert!(pos("key-free") < pos("help"));
+        let TetraNode::Button { label, action, .. } = &row[pos("key-free")] else { panic!("not a button") };
+        assert_eq!(label, "Free Keys ?");
+        let SMessage::Input { target, text } = action else { panic!("not an Input") };
+        assert_eq!((target.as_str(), text.as_str()), (SURFACE, "key-free plain"));
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        drive(&mut face, "key-free:alt+ctrl");
+        assert_eq!(face.note.as_deref(), Some("key-free Ctrl+Alt: a* b c* d e f g h i j k l m n o p q r s t u v* w x y z 0 1 2 3 4 5 6 7 8 9 (* taken by the desktop)"));
+        drive(&mut face, "key-free");
+        assert_eq!(face.last_error.take().as_deref(), Some("key-free: name the modifiers (key-free ctrl+alt) or plain"));
+        assert!(!face.dirty());
+        println!("striakeyfree witness: key-free:alt+ctrl -> {:?}", face.note);
     }
 }

@@ -4330,7 +4330,7 @@ fn striawords_lists_the_matching_words() {
     assert_eq!(f.note.take(), Some(format!("words: {} words, {} key actions, try words <text>", VERBS.len(), stria::nle_face::KEYS.iter().map(|k| k.1).enumerate().filter(|&(i, a)| !VERBS.contains(&a) && !stria::nle_face::KEYS[..i].iter().any(|k| k.1 == a)).count())));
     for (w, want) in [
         ("words ZOOM", "words ZOOM: zoom- (-), zoom+ (+)"),
-        ("words key", "words key: key-for, key-of"),
+        ("words key", "words key: key-for, key-of, key-free"), // STRIAKEYFREE (SR9534): key-free joins the key words (VERBS order)
         ("words marker   colour", "words marker colour: marker colour"),
     ] {
         assert!(f.verb(w), "{w}");
@@ -4481,4 +4481,54 @@ fn striakeyofnormal_takes_modifiers_in_any_order_and_case() {
     assert!(f.verb("undo"));
     assert_eq!(f.state.timeline, tl0, "key-of pushed no undo step");
     println!("striakeyofnormal: key-of alt+ctrl+Home -> Ctrl+Alt+Home: marker-first; hyper+k -> no action");
+}
+
+// ---- STRIAKEYFREE (LEDGER SR9534): the key-free word lists the unbound letter and digit keys (named tail block) ----
+
+/// `key-free` is a transport word before `help`; through `Face::verb` (and `Face::on`'s Input road) it notes the letter
+/// and digit keys the one key table leaves unbound under a modifier set (read in any order and case, echoed in the
+/// table's spelling) or `plain`; Ctrl / Meta sets star a / c / v with the desktop tail; Shift sets list upper-case
+/// letters and no digits; the bare word, an unknown or repeated modifier and `shift` alone refuse; a view word: the
+/// undo stack and dirty unmoved.
+#[test]
+fn striakeyfree_lists_the_unbound_keys() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, VERBS, synth_fixture};
+    let help = VERBS.iter().position(|v| *v == "help").unwrap();
+    let i = VERBS.iter().position(|x| *x == "key-free").expect("key-free is a VERBS word");
+    assert!(i < help, "key-free before help");
+    let (tl, src) = synth_fixture();
+    let tl0 = tl.clone();
+    let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+    for (w, want) in [
+        ("key-free", "key-free: name the modifiers (key-free ctrl+alt) or plain"),
+        ("key-free hyper", "key-free: 'hyper' is not a modifier set"),
+        ("key-free ctrl+ctrl", "key-free: 'ctrl+ctrl' is not a modifier set"),
+        ("key-free ctrl+", "key-free: 'ctrl+' is not a modifier set"),
+        ("key-free shift", "key-free: shift alone types the upper-case letters (key-free plain lists them)"),
+    ] {
+        assert!(f.verb(w), "{w} is taken");
+        assert_eq!(f.last_error.take().as_deref(), Some(want), "{w}");
+        assert_eq!(f.note, None, "{w}");
+    }
+    for (w, want) in [
+        ("key-free plain", "key-free plain: a b c d e f g h n p q r s t u v w x y z A B C D E F G H J K L M N P Q R S T U V W Y 0 1 2 3 4 5 6 7 8 9"),
+        ("key-free PLAIN", "key-free plain: a b c d e f g h n p q r s t u v w x y z A B C D E F G H J K L M N P Q R S T U V W Y 0 1 2 3 4 5 6 7 8 9"),
+        ("key-free ctrl", "key-free Ctrl: a* b c* d e f g h i j k l m n o p q r t u v* w x y 0 1 2 3 4 5 6 7 8 9 (* taken by the desktop)"),
+        ("key-free alt+CTRL", "key-free Ctrl+Alt: a* b c* d e f g h i j k l m n o p q r s t u v* w x y z 0 1 2 3 4 5 6 7 8 9 (* taken by the desktop)"),
+        ("key-free Ctrl+Alt", "key-free Ctrl+Alt: a* b c* d e f g h i j k l m n o p q r s t u v* w x y z 0 1 2 3 4 5 6 7 8 9 (* taken by the desktop)"),
+        ("key-free shift+alt+ctrl", "key-free Ctrl+Alt+Shift: A* B C* D E F G H J K L M N O P Q R S T U V* W X Y Z (* taken by the desktop)"),
+        ("key-free shift+meta", "key-free Meta+Shift: A* B C* D E F G H I J K L M N O P Q R S T U V* W X Y (* taken by the desktop)"),
+        ("key-free alt", "key-free Alt: a b c d e f g h i j k l m n o p q r s t u v w x y z 0 1 2 3 4 5 6 7 8 9"),
+    ] {
+        assert!(f.verb(w), "{w}");
+        assert_eq!(f.last_error.take(), None, "{w}");
+        assert_eq!(f.note.take().as_deref(), Some(want), "{w}");
+    }
+    assert!(f.on(&bandy::SMessage::Input { target: stria::nle_face::SURFACE.into(), text: "key-free plain".into() }));
+    assert!(f.note.take().is_some_and(|n| n.starts_with("key-free plain: a b c d e f g h n ")));
+    assert_eq!(f.state.timeline, tl0);
+    assert!(!f.dirty(), "a view word is not dirty");
+    assert!(f.verb("undo"));
+    assert_eq!(f.state.timeline, tl0, "key-free pushed no undo step");
+    println!("striakeyfree: key-free alt+CTRL -> Ctrl+Alt (a* c* v*); plain -> j k l i m o Z I O X bound; shift alone refused");
 }
