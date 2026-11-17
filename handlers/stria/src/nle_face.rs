@@ -237,7 +237,7 @@ impl Face {
     }
     /// A transport verb ([`VERBS`]); false for any other word.
     pub fn verb(&mut self, v: &str) -> bool {
-        if let Some(r) = self.opacity_key_word(v) { return r; } if let Some(r) = self.opacity_word(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } // STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` and their note (file tail); STRIAOPACITYFACE (SR898): the opacity step words name the percent (file tail); NLEHOSTSAVE (SR677): the save verb (file tail)
+        if let Some(r) = self.track_lock_word(v) { return r; } if let Some(r) = self.opacity_key_word(v) { return r; } if let Some(r) = self.opacity_word(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } // STRIATRACKLOCKALL (SR9226): every `track-lock` word names the locked tracks on the note (file tail); STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` and their note (file tail); STRIAOPACITYFACE (SR898): the opacity step words name the percent (file tail); NLEHOSTSAVE (SR677): the save verb (file tail)
         let r = match v {
             "play" => {
                 self.playing = !self.playing;
@@ -389,6 +389,7 @@ pub const KEYS: &[(&str, &str)] = &[
     ("Ctrl+Shift+greater", "slide+10"),
     ("Meta+Shift+greater", "slide+10"),
     ("8", "opacity-"), ("9", "opacity+"), // STRIAOPACITYMORE (SR958): 8 / 9 (text keys) step the selection's opacity through the VERBS words
+    ("Ctrl+Shift+L", "track-lock"), ("Meta+Shift+L", "track-lock"), // STRIATRACKLOCKALL (SR9226): Ctrl / Cmd+Shift+L toggles the selected clip's track lock (the VERBS word)
     ("?", "help"), // NLE5DKEYSHELP (SR744): `?` (Shift+/, text) shows the keys help over the timeline band (file tail)
 ];
 /// The wheel delta one zoom step takes (the AppKit surface sends 3 per notch).
@@ -2606,6 +2607,7 @@ pub const HELP: &[(&str, &str)] = &[
     ("slide-10", "slide the clip 10 frames earlier"),
     ("slide+10", "slide the clip 10 frames later"),
     ("opacity-", "selection 10 % more transparent"), ("opacity+", "selection 10 % more opaque"), // STRIAOPACITYMORE (SR958)
+    ("track-lock", "lock / unlock the selected clip's track"), // STRIATRACKLOCKALL (SR9226)
     ("help", "show / hide this help"),
 ];
 /// NLE5DKEYSHELP (SR744): the help's inset from the band's top and left (px).
@@ -3172,4 +3174,35 @@ impl Face {
         }
         Some(true)
     }
+}
+
+// ---- STRIATRACKLOCKALL (LEDGER SR9226): every lock word names the locked tracks on the note (named tail block) ----
+// `track-lock [<label> | all | none | others]` (the Lock button, the Ctrl / Cmd+Shift+L chord, a typed word) goes through
+// timeline_core's ONE verb dispatch; a success is the face note `track-lock: V1 A1 locked` (each locked track by its kind
+// and number, in track order) or `track-lock: no track locked`; a refusal reads `track-lock: <EditError>` in `last_error`.
+
+impl Face {
+    /// STRIATRACKLOCKALL: a `track-lock` word through the one dispatch, the locked tracks on the note; `None` for any other word.
+    fn track_lock_word(&mut self, v: &str) -> Option<bool> {
+        if v.split_ascii_whitespace().next()? != "track-lock" {
+            return None;
+        }
+        match self.state.verb(v).unwrap_or(Err(EditError::NoTrack)) {
+            Ok(()) => {
+                self.last_error = None;
+                self.note = Some(locked_line(&self.state.timeline));
+            }
+            Err(e) => self.last_error = Some(format!("track-lock: {e}")),
+        }
+        Some(true)
+    }
+}
+
+/// STRIATRACKLOCKALL: the message row's list of locked tracks (`track-lock: V1 A1 locked`, `track-lock: no track locked`).
+pub fn locked_line(tl: &Timeline) -> String {
+    let names: Vec<String> = (0..tl.tracks.len())
+        .filter(|&t| tl.tracks[t].locked)
+        .map(|t| format!("{}{}", if tl.tracks[t].kind == timeline_core::Kind::Video { "V" } else { "A" }, tl.track_number(t).unwrap_or(1)))
+        .collect();
+    if names.is_empty() { "track-lock: no track locked".into() } else { format!("track-lock: {} locked", names.join(" ")) }
 }
