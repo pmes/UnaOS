@@ -1119,3 +1119,31 @@ mod striaplayheadsnaplist_tests {
         println!("striaplayheadsnaplist witness: 29 -> list marker no marker earlier, 30 later; list 25, 20, 10 and 1 more earlier, 30, 35 later");
     }
 }
+
+// ---- STRIAPLAYHEADSNAPSKIP (LEDGER SR9658): `--do playhead-snap:later:<n>` carries the count (named tail block) ----
+
+#[cfg(test)]
+mod striaplayheadsnapskip_tests {
+    use super::*;
+
+    /// STRIAPLAYHEADSNAPSKIP M3: `playhead-snap:later:2` (the two-part-plus rest arm) and `playhead-snap:earlier:2:edge`
+    /// reach THE word with the count: from 29 the playhead lands on the second target later (35, past the marker at 30),
+    /// then on the second edge earlier (20); `playhead-snap:marker:later:2` from 20 is refused `only 1 marker later`.
+    #[test]
+    fn striaplayheadsnapskip_token_skips() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        face.state.timeline = face.state.timeline.mark(30, "M").unwrap();
+        face.state.seek(29);
+        let errors = drive(&mut face, "playhead-snap:later:2");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.state.playhead, 35);
+        let errors = drive(&mut face, "playhead-snap:earlier:2:edge");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.state.playhead, 20);
+        let errors = drive(&mut face, "playhead-snap:marker:later:2");
+        assert_eq!(errors, vec!["playhead-snap: only 1 marker later".to_string()]);
+        assert_eq!(face.state.playhead, 20, "the playhead kept");
+        println!("striaplayheadsnapskip witness: 29 -> later 2 35 -> earlier 2 edge 20; marker later 2 refused");
+    }
+}

@@ -3378,19 +3378,19 @@ impl Face {
 impl Face {
     /// The `playhead-snap` word through the one dispatch, with its note or refusal; `None` for any other word.
     fn playhead_snap_verb(&mut self, v: &str) -> Option<bool> {
-        let kind = match timeline_core::editor::playhead_snap_parts(v) { None => return None, Some(Ok(k)) => k, Some(Err(a)) => { self.last_error = Some(format!("playhead-snap: '{a}' is not edge, marker, marks, selection, earlier, later, where, count or list")); return Some(true); } }; // STRIAPLAYHEADSNAPINFO (SR9599): the triple (kind, way, where) (timeline_core editor.rs tail); STRIAPLAYHEADSNAPCOUNT (SR9624): `count` named; STRIAPLAYHEADSNAPLIST (SR9642): `list` named
+        let kind = match timeline_core::editor::playhead_snap_parts(v) { None => return None, Some(Ok(k)) => k, Some(Err(a)) => { self.last_error = Some(format!("playhead-snap: '{a}' is not edge, marker, marks, selection, earlier, later, where, count or list, or a count with earlier / later")); return Some(true); } }; // STRIAPLAYHEADSNAPSKIP (SR9658): the count named; STRIAPLAYHEADSNAPINFO (SR9599): the triple (kind, way, where) (timeline_core editor.rs tail); STRIAPLAYHEADSNAPCOUNT (SR9624): `count` named; STRIAPLAYHEADSNAPLIST (SR9642): `list` named
         let ph = self.state.playhead;
         if let Err(e) = self.state.verb(v).unwrap_or(Ok(())) {
             self.last_error = Some(format!("playhead-snap: {e}"));
             return Some(true);
         }
-        let now = self.state.playhead; if let Some(l) = kind.2 { return Some(match l { timeline_core::editor::Look::Where => self.playhead_snap_where(kind.0, kind.1), timeline_core::editor::Look::Count => { self.note = Some(self.state.playhead_snap_count_text(kind.0, kind.1)); true } timeline_core::editor::Look::List => { self.note = Some(self.state.playhead_snap_list_text(kind.0, kind.1)); true } }); } // STRIAPLAYHEADSNAPLIST (SR9642): `list` words the nearest targets each way; STRIAPLAYHEADSNAPCOUNT (SR9624): `count` words the targets each way; STRIAPLAYHEADSNAPINFO (SR9599): `where` words the target, the verb did not seek (file tail)
+        let now = self.state.playhead; if let Some(l) = kind.2 { return Some(match l { timeline_core::editor::Look::Where => self.playhead_snap_where(kind.0, kind.1, kind.3), timeline_core::editor::Look::Count => { self.note = Some(self.state.playhead_snap_count_text(kind.0, kind.1)); true } timeline_core::editor::Look::List => { self.note = Some(self.state.playhead_snap_list_text(kind.0, kind.1)); true } }); } // STRIAPLAYHEADSNAPSKIP (SR9658): `where` with a count names the n-th; STRIAPLAYHEADSNAPLIST (SR9642): `list` words the nearest targets each way; STRIAPLAYHEADSNAPCOUNT (SR9624): `count` words the targets each way; STRIAPLAYHEADSNAPINFO (SR9599): `where` words the target, the verb did not seek (file tail)
         if now != ph {
             let tl = &self.state.timeline;
             let dir = if now < ph { "earlier" } else { "later" };
             self.note = Some(format!("playhead-snap: {}, {} {dir}", timeline_core::editor::jump_tc(tl, now), timeline_core::editor::jump_tc(tl, (now - ph).abs())));
         } else {
-            self.last_error = self.state.playhead_snap_toward(kind.0, kind.1).err().map(|e| format!("playhead-snap: {e}"));
+            self.last_error = self.state.playhead_snap_go(kind.0, kind.1, kind.3).err().map(|e| format!("playhead-snap: {e}")); // STRIAPLAYHEADSNAPSKIP (SR9658): the one tick road, the n-th with a count (timeline_core editor.rs tail)
         }
         Some(true)
     }
@@ -3424,9 +3424,9 @@ impl Face {
 
 impl Face {
     /// STRIAPLAYHEADSNAPINFO (SR9599): the `where` form's note (the target, what it is, how far and which way) or refusal.
-    fn playhead_snap_where(&mut self, kind: Option<timeline_core::editor::Snap>, way: Option<core::cmp::Ordering>) -> bool {
+    fn playhead_snap_where(&mut self, kind: Option<timeline_core::editor::Snap>, way: Option<core::cmp::Ordering>, n: Option<usize>) -> bool { // STRIAPLAYHEADSNAPSKIP (SR9658): the count
         let ph = self.state.playhead;
-        match self.state.playhead_snap_toward(kind, way) {
+        match self.state.playhead_snap_go(kind, way, n) { // STRIAPLAYHEADSNAPSKIP (SR9658): the n-th with a count (timeline_core editor.rs tail)
             Ok(t) => {
                 let tl = &self.state.timeline;
                 let dir = if t < ph { "earlier" } else { "later" };
@@ -3444,3 +3444,11 @@ impl Face {
 // timeline_core's `EditorState::playhead_snap_list_text`: up to three targets earlier and three later, nearest first, each
 // `<tc> <names>` (`playhead-snap list: earlier 00:00:00:20 clip edge, ...; later 00:00:01:00 clip edge, marker M2, ...`).
 // A bad argument names `list` among the words it may be. Nothing moves, no undo step, no edit. No new fn here.
+
+// ---- STRIAPLAYHEADSNAPSKIP (LEDGER SR9658): playhead-snap later <n>, worded by the parent's face fn (named tail block) ----
+// `playhead-snap later 3` / `playhead-snap earlier 2 marker` (`--do playhead-snap:later:3`) is the parent's
+// `Face::playhead_snap_verb`: the count is the parser's fourth part, the verb seeks to timeline_core's
+// `EditorState::playhead_snap_go` (the n-th distinct target that way), and a move is the same note (`playhead-snap: <tc>,
+// <length> later`). Fewer than n that way is `last_error` from the same fn (`playhead-snap: only 1 marker later`, none that
+// way the target fn's text); `where` with a count names the n-th without moving. A count without a way, or beside `count` /
+// `list`, is the bad argument (`..., or a count with earlier / later`). No new fn here.
