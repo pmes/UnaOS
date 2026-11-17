@@ -55,13 +55,13 @@ struct Cli {
     labels: bool,
     two: bool,
     split: bool,
-    mute: bool,
+    mute: bool, served: bool, // STRIAWITNESSWAITMORE (SR9237): `--served` runs the face's threads as `serve` does (file tail)
 }
 
 /// SURFACEID (SR332): the second Surface of `--two-surfaces` (no painter: a press on it must not reach the editor).
 const AUX_SURFACE: &str = "stria.nle.aux";
 
-const USAGE: &str = "usage: stria-view <edl> [--fps N] --src REEL=<media> ... | --synth  [--size WxH] [--do SCRIPT] [--out shot.rgba] [--labels] [--two-surfaces | --split] [--mute]  (SCRIPT: verbs, at:T:ROW, ruler:T, press:X:Y, move:X:Y, release, key:NAME, wheel:N, marquee:X0:Y0:X1:Y1, shift:TOKEN, alt:TOKEN, transition:T:I, meters, tick:N, wait[:KIND], aux:TOKEN)"; // STRIAWITNESSWAIT (SR9222): wait[:export|proxy|normalize|loudness|thumbs]
+const USAGE: &str = "usage: stria-view <edl> [--fps N] --src REEL=<media> ... | --synth  [--size WxH] [--do SCRIPT] [--out shot.rgba] [--labels] [--two-surfaces | --split] [--mute] [--served]  (SCRIPT: verbs, at:T:ROW, ruler:T, press:X:Y, move:X:Y, release, key:NAME, wheel:N, marquee:X0:Y0:X1:Y1, shift:TOKEN, alt:TOKEN, transition:T:I, meters, tick:N, wait[:KIND[:TICKS]], aux:TOKEN)"; // STRIAWITNESSWAITMORE (SR9237): `--served`, and a wait bound of TICKS (digits, at least 1; default 3000); STRIAWITNESSWAIT (SR9222): wait[:export|proxy|normalize|loudness|thumbs]
 
 fn die(msg: String) -> ! {
     eprintln!("stria-view: {msg}");
@@ -69,7 +69,7 @@ fn die(msg: String) -> ! {
 }
 
 fn cli() -> Cli {
-    let mut c = Cli { edl: None, synth: false, fps: 25, srcs: Vec::new(), size: (960, 540), script: None, out: None, labels: false, two: false, split: false, mute: false };
+    let mut c = Cli { edl: None, synth: false, fps: 25, srcs: Vec::new(), size: (960, 540), script: None, out: None, labels: false, two: false, split: false, mute: false, served: false };
     let mut a = std::env::args().skip(1);
     while let Some(arg) = a.next() {
         match arg.as_str() {
@@ -78,6 +78,7 @@ fn cli() -> Cli {
             "--two-surfaces" => c.two = true,
             "--split" => c.split = true,
             "--mute" => c.mute = true, // NLEPLAYAUDIO (SR676): the window plays no sound
+            "--served" => c.served = true, // STRIAWITNESSWAITMORE (SR9237): the witness face runs `Face::serve_threads` (file tail)
             "--fps" => c.fps = a.next().and_then(|s| s.parse().ok()).unwrap_or_else(|| die(USAGE.into())),
             "--size" => {
                 let v = a.next().unwrap_or_default();
@@ -234,7 +235,7 @@ fn witness(c: &Cli, mut face: Face) -> i32 {
         c.two.then(|| (map.number(SURFACE).unwrap_or(0), map.number(AUX_SURFACE).unwrap_or(0)))
     };
     let mut presses = Vec::new();
-    let mut errors = drive_on(&mut face, c.script.as_deref().unwrap_or(""), surfaces, &mut presses);
+    if c.served { face.serve_threads(); } let mut errors = drive_on(&mut face, c.script.as_deref().unwrap_or(""), surfaces, &mut presses); // STRIAWITNESSWAITMORE (SR9237): `--served` threads the scans as `serve` does (file tail)
     let blits = face.frames();
     let fnvs = blits_json(c, &blits);
     let Some(SMessage::SurfaceBlit { width, height, pixels, .. }) = blits.into_iter().last() else { return 1 };
@@ -422,7 +423,7 @@ mod tests {
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(face.state.timeline, tl0.trim_in(0, 1, 3).unwrap());
         assert_eq!(presses, vec![(0, false), (1, true)]);
-        let c = Cli { edl: None, synth: true, fps: 25, srcs: Vec::new(), size: (320, 160), script: None, out: None, labels: false, two: true, split: false, mute: false };
+        let c = Cli { edl: None, synth: true, fps: 25, srcs: Vec::new(), size: (320, 160), script: None, out: None, labels: false, two: true, split: false, mute: false, served: false };
         assert_eq!(presses_json(&c, &presses), r#","presses":[[0,false],[1,true]]"#);
         assert_eq!(presses_json(&Cli { two: false, ..c }, &presses), "");
     }
@@ -573,7 +574,7 @@ mod split_tests {
         let TetraNode::VStack(top) = split_tree() else { panic!("not a VStack") };
         let TetraNode::VStack(one) = editor_tree() else { panic!("not a VStack") };
         assert_eq!(format!("{:?}", top[1]), format!("{:?}", one[1]), "the one transport row");
-        let c = Cli { edl: None, synth: true, fps: 25, srcs: Vec::new(), size: (320, 160), script: None, out: None, labels: false, two: false, split: true, mute: false };
+        let c = Cli { edl: None, synth: true, fps: 25, srcs: Vec::new(), size: (320, 160), script: None, out: None, labels: false, two: false, split: true, mute: false, served: false };
         let (tl, src) = nle_face::synth_fixture();
         let tl0 = tl.clone();
         let mut face = route(&c, Face::new(EditorState::new(tl), src, c.size, PixelOrder::Rgba, false));
@@ -1027,16 +1028,31 @@ const WAIT_TICKS: u32 = 3000;
 /// `wait` / `wait:<kind>` (`kind` one of `nle_face::BUSY_KINDS`; bare `wait`: any of them): drive the face clock
 /// ([`Face::clock_tick`], `serve`'s body, one frame of the timeline's rate apart) until `Face::busy(kind)` is false, a
 /// repaint after each tick that asks for one; each tick's message line goes to `errors`. Still busy after
-/// [`WAIT_TICKS`]: the named error `wait:<kind>: still running after <n> ticks`. Any other token is `None`
+/// the bound: the named error `<tok>: still running after <n> ticks`. Any other token is `None`
 /// (`wait:x` stays a bad token). Playback and a hover dwell are not waited on.
+/// STRIAWITNESSWAITMORE (SR9237): `wait:<kind>:<ticks>` sets the bound (`<ticks>` ASCII digits, a u32 of at least 1;
+/// [`WAIT_TICKS`] without it); a bad bound (empty, 0, a sign, a non-digit, an overflow, a further `:`) and `wait::<n>`
+/// are bad tokens.
 fn wait_token(face: &mut Face, tok: &str, errors: &mut Vec<String>) -> Option<Vec<SMessage>> {
-    let kind = match tok.strip_prefix("wait") {
-        Some("") => "",
-        Some(rest) => rest.strip_prefix(':').filter(|k| nle_face::BUSY_KINDS.contains(k))?,
+    let (kind, bound) = match tok.strip_prefix("wait") {
+        Some("") => ("", WAIT_TICKS),
+        Some(rest) => {
+            let rest = rest.strip_prefix(':')?;
+            let (kind, bound) = match rest.split_once(':') {
+                Some((k, n)) => (k, Some(n)),
+                None => (rest, None),
+            };
+            let kind = Some(kind).filter(|k| nle_face::BUSY_KINDS.contains(k))?;
+            let bound = match bound {
+                None => WAIT_TICKS,
+                Some(n) => Some(n).filter(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())).and_then(|n| n.parse::<u32>().ok()).filter(|n| *n >= 1)?,
+            };
+            (kind, bound)
+        }
         None => return None,
     };
     let frame = std::time::Duration::from_nanos(1_000_000_000 / face.state.timeline.fps().unwrap_or(25).max(1) as u64);
-    for _ in 0..WAIT_TICKS {
+    for _ in 0..bound {
         if !face.busy(kind) {
             return Some(Vec::new());
         }
@@ -1049,7 +1065,7 @@ fn wait_token(face: &mut Face, tok: &str, errors: &mut Vec<String>) -> Option<Ve
         }
     }
     if face.busy(kind) {
-        errors.push(format!("{tok}: still running after {WAIT_TICKS} ticks"));
+        errors.push(format!("{tok}: still running after {bound} ticks"));
     }
     Some(Vec::new())
 }
@@ -1082,5 +1098,64 @@ mod striawitnesswait_tests {
         assert!(t.elapsed() < std::time::Duration::from_secs(1));
         assert_eq!(drive(&mut f, "wait:bogus"), vec!["bad token wait:bogus".to_string()]);
         assert_eq!(drive(&mut f, "waitx"), vec!["bad token waitx".to_string()]);
+    }
+}
+
+// ---- STRIAWITNESSWAITMORE (LEDGER SR9237): served witness and the wait bound tests (named tail block) ----
+#[cfg(test)]
+mod striawitnesswaitmore_tests {
+    use super::*;
+
+    /// STRIAWITNESSWAITMORE M3: a held export under `wait:export:3` gives up after exactly 3 ticks with the named error;
+    /// once cancelled, `wait:export:200` joins it with no timeout.
+    #[test]
+    fn striawitnesswaitmore_bound_names_its_ticks() {
+        let exe = std::env::current_exe().expect("the test binary");
+        let dir = exe.parent().expect("its directory").join("striawitnesswaitmore-bound");
+        let _ = std::fs::remove_dir_all(&dir);
+        let (tl, src) = nle_face::synth_fixture();
+        let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        f.export_paused_at(&dir, "png", 3).unwrap();
+        let errors = drive(&mut f, "wait:export:3");
+        let timeouts: Vec<&String> = errors.iter().filter(|e| e.contains("still running")).collect();
+        assert_eq!(timeouts, vec![&"wait:export:3: still running after 3 ticks".to_string()], "{errors:?}");
+        assert!(f.busy("export"));
+        assert!(f.cancel_export());
+        let errors = drive(&mut f, "wait:export:200");
+        assert!(!errors.iter().any(|e| e.contains("still running")), "{errors:?}");
+        assert!(!f.busy("export"));
+        let _ = std::fs::remove_dir_all(&dir);
+        println!("striawitnesswaitmore bound: {timeouts:?}");
+    }
+
+    /// STRIAWITNESSWAITMORE M3: a bad bound is a bad token (and so is `wait::<n>`); a good bound with nothing running
+    /// returns at once with no error.
+    #[test]
+    fn striawitnesswaitmore_bad_bounds() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        for tok in ["wait:loudness:0", "wait:loudness:x", "wait:loudness:", "wait:loudness:-1", "wait:loudness:+1", "wait:loudness:1:2", "wait:loudness:99999999999", "wait:", "wait::5"] {
+            assert_eq!(drive(&mut f, tok), vec![format!("bad token {tok}")], "{tok}");
+        }
+        let t = std::time::Instant::now();
+        assert!(drive(&mut f, "wait:export:5").is_empty());
+        assert!(drive(&mut f, "wait:normalize:007").is_empty());
+        assert!(t.elapsed() < std::time::Duration::from_secs(1));
+    }
+
+    /// STRIAWITNESSWAITMORE M3: a served witness face (`serve_threads`, what `--served` calls) measures normalize on its
+    /// own thread (`normalize: measuring`) and `wait:normalize` joins it: no timeout, nothing running, the scan fresh.
+    #[test]
+    fn striawitnesswaitmore_served_normalize() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        f.serve_threads();
+        assert!(f.scan.thread);
+        let errors = drive(&mut f, "at:5:1,normalize,wait:normalize");
+        assert!(errors.iter().any(|e| e == "normalize: measuring"), "{errors:?}");
+        assert!(!errors.iter().any(|e| e.contains("still running")), "{errors:?}");
+        assert!(!f.busy("normalize"));
+        assert_eq!(scan_json(&f), r#","scan":{"kind":"normalize","stale":false}"#);
+        println!("striawitnesswaitmore served: {errors:?} {}", scan_json(&f));
     }
 }
