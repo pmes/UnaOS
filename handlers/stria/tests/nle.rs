@@ -23861,3 +23861,47 @@ fn striamarkerstepkeys_chords_move_marker_and_playhead() {
     assert_eq!((f.state.timeline.clone(), f.state.undo_depth()), (tl, depth));
     println!("striamarkerstepkeys: Ctrl+Alt+Shift+J M1 12 -> 13, Ctrl+Alt+j back, no marker at 5 refused");
 }
+
+// ---- STRIAALIGNKEYS (LEDGER SR9365): the GTK chords send the four align words (named tail block) ----
+
+/// `Ctrl+Alt+Shift+H` / `Ctrl+Alt+h` / `Ctrl+Alt+comma` / `Ctrl+Alt+period` (GTK `BrowserKey` names) reach the parent chain's
+/// `align-end-here` / `align-here` / `align-start` / `align-end` through `Face::key`'s VERBS road, each one undo step (the
+/// last a no-op, no step); a bare `h` text key aligns nothing; the keys help names each chord with its HELP phrase.
+#[test]
+fn striaalignkeys_chords_send_the_align_words() {
+    use stria::nle_face::{EditorState, Face, KEYS, PixelOrder, VERBS, help_phrase, help_rows, synth_fixture};
+    let chords = [("Ctrl+Alt+comma", "align-start"), ("Ctrl+Alt+period", "align-end"), ("Ctrl+Alt+h", "align-here"), ("Ctrl+Alt+Shift+H", "align-end-here")];
+    let rows = help_rows();
+    for (k, w) in chords {
+        assert!(KEYS.contains(&(k, w)) && VERBS.contains(&w), "{k} {w}");
+        assert!(rows.iter().any(|(keys, p)| *p == help_phrase(w) && keys.split(" / ").any(|x| x == k)), "{k} {w}");
+        assert_ne!(help_phrase(w), w, "{w} has a phrase");
+    }
+    let key = |f: &mut Face, k: &str| f.on(&bandy::SMessage::BrowserKey(k.to_string()));
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.select(1, 1).unwrap();
+    assert!(face.verb("lift"));
+    assert_eq!(face.last_error.take(), None);
+    face.state.select(1, 0).unwrap();
+    let d0 = face.state.undo_depth();
+    face.state.seek(20);
+    assert!(key(&mut face, "Ctrl+Alt+Shift+H"));
+    assert_eq!((face.last_error.take(), face.state.undo_depth()), (None, d0 + 1));
+    assert_eq!(face.state.timeline.tracks[1].clips[0].at, 10);
+    face.state.seek(0);
+    let tl = face.state.timeline.clone();
+    face.on(&bandy::SMessage::BrowserText("h".into()));
+    assert_eq!(face.state.timeline, tl, "a bare h is no align");
+    assert!(key(&mut face, "Ctrl+Alt+h"));
+    assert_eq!((face.last_error.take(), face.state.undo_depth()), (None, d0 + 2));
+    assert_eq!(face.state.timeline.tracks[1].clips[0].at, 0);
+    face.state.select(1, 0).unwrap();
+    face.state.select_add(0, 1).unwrap();
+    assert!(key(&mut face, "Ctrl+Alt+comma"));
+    assert_eq!((face.last_error.take(), face.state.undo_depth()), (None, d0 + 3));
+    assert_eq!(face.state.timeline.tracks[1].clips[0].at, 10);
+    assert!(key(&mut face, "Ctrl+Alt+period"));
+    assert_eq!((face.last_error.take(), face.state.undo_depth()), (None, d0 + 3), "already aligned: no step");
+    println!("striaalignkeys: H -> 10, h -> 0, comma -> 10, period no step; help rows {}", rows.len());
+}

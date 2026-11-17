@@ -522,6 +522,7 @@ pub const KEYS: &[(&str, &str)] = &[
     ("Ctrl+Alt+p", "play-marks"), ("Ctrl+Alt+Shift+P", "loop-marks"), // STRIAPLAYMARKSKEYS (SR9366): GTK chords for the parent words (VERBS: the one verb road); AppKit owed
     ("Ctrl+Alt+j", "marker-left"), // STRIAMARKERSTEPKEYS (SR9370): Ctrl+Alt+j / Ctrl+Alt+Shift+J move the playhead's marker one tick earlier / later (GTK's names: the shifted keyval keeps its Shift+)
     ("Ctrl+Alt+Shift+J", "marker-right"),
+    ("Ctrl+Alt+comma", "align-start"), ("Ctrl+Alt+period", "align-end"), ("Ctrl+Alt+h", "align-here"), ("Ctrl+Alt+Shift+H", "align-end-here"), // STRIAALIGNKEYS (SR9365): GTK chords send the four align VERBS words (Ctrl+Alt+a is GTK's select-all, so comma / period)
     ("?", "help"), // NLE5DKEYSHELP (SR744): `?` (Shift+/, text) shows the keys help over the timeline band (file tail)
     ("E", "export-skip"), // STRIAEXPORTQUEUELIST (SR932): Shift+e (text, both faces) skips the running export through the `export-skip` word; STRIAUNDOJUMP (SR934): `h` lists the undo history
     ("Shift+Escape", "export-skip"), // STRIAEXPORTQUEUETHREE (SR9042): GTK's Shift+Esc skips the running export (AppKit drops Escape; `E` is its key)
@@ -2641,6 +2642,7 @@ fn slipslide_word(v: &str) -> Option<String> { timeline_core::editor::slipslide_
     ("play-marks", "play the marked range once"), ("loop-marks", "play the marked range again and again"), // STRIAPLAYMARKSKEYS (SR9366)
     ("marker-left", "move the marker one frame earlier"), // STRIAMARKERSTEPKEYS (SR9370)
     ("marker-right", "move the marker one frame later"),
+    ("align-start", "align the selection's starts to the primary clip"), ("align-end", "align the selection's ends to the primary clip"), ("align-here", "move the selection's starts to the playhead"), ("align-end-here", "move the selection's ends to the playhead"), // STRIAALIGNKEYS (SR9365)
 pub use timeline_core::editor::{HELP, help_phrase}; // STRIAKHELP (SR9128): the phrases and their lookup live in timeline_core, the one table the kernel Player reads too (file tail)
 /// NLE5DKEYSHELP (SR744): the help's inset from the band's top and left (px).
 const HELP_PAD: f32 = 4.0;
