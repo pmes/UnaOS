@@ -154,7 +154,7 @@ pub fn synth_fixture() -> (Timeline, Sources) {
 /// The transport verbs a button (or the headless witness) fires as `SMessage::Input { target: SURFACE, text }`.
 /// NLESIZEPOLICYUI (SR402): `size` cycles the selected clip's reel's size policy (timeline_core's `EditorState::verb`).
 /// NLEHOSTSAVE (SR677): `save` writes the timeline to the document's path through timeline_core's ONE writer.
-pub const VERBS: [&str; 34] = ["play", "prev", "next", "split", "delete", "undo", "redo", "zoom-", "zoom+", "[", "]", "{", "}", "lift", "size", "save", "export", "in", "out", "kind", "ease", "slip-", "slip+", "slide-", "slide+", "link", "unlink", "alone", "select-linked", "transition-info", "transition-list", "transition-pick", "transition-seek", "help"]; // NLEFACEEXPORT (SR694): `export [<dir>] [h264|png|i420|y4m|raw]` off the face's thread (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` cycle the selected transition (file tail); NLE5DEXPORTRANGE (SR717): `in` / `out` mark the export range (file tail); NLE3ESLIPFACE (SR737): one-frame slip / slide (file tail); NLE5DKEYSHELPBUTTON (SR765): help (file tail); STRIACLIPLINK (SR863): `link` / `unlink` the selection's clip group (timeline_core editor.rs tail); STRIALINKSELECT (SR9355): `select-linked` (timeline_core editor.rs tail); STRIATRANSITIONINFO (SR9439): `transition-info` notes the selected transition (file tail); STRIATRANSITIONLIST (SR9478): `transition-list` lists a track's transitions (file tail); STRIATRANSITIONPICK (SR9497): `transition-pick <n>` selects the n-th listed transition (file tail); STRIATRANSITIONSEEK (SR9521): `transition-seek` moves the playhead to the selected transition (file tail)
+pub const VERBS: [&str; 35] = ["play", "prev", "next", "split", "delete", "undo", "redo", "zoom-", "zoom+", "[", "]", "{", "}", "lift", "size", "save", "export", "in", "out", "kind", "ease", "slip-", "slip+", "slide-", "slide+", "link", "unlink", "alone", "select-linked", "transition-info", "transition-list", "transition-pick", "transition-seek", "transition-here", "help"]; // NLEFACEEXPORT (SR694): `export [<dir>] [h264|png|i420|y4m|raw]` off the face's thread (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` cycle the selected transition (file tail); NLE5DEXPORTRANGE (SR717): `in` / `out` mark the export range (file tail); NLE3ESLIPFACE (SR737): one-frame slip / slide (file tail); NLE5DKEYSHELPBUTTON (SR765): help (file tail); STRIACLIPLINK (SR863): `link` / `unlink` the selection's clip group (timeline_core editor.rs tail); STRIALINKSELECT (SR9355): `select-linked` (timeline_core editor.rs tail); STRIATRANSITIONINFO (SR9439): `transition-info` notes the selected transition (file tail); STRIATRANSITIONLIST (SR9478): `transition-list` lists a track's transitions (file tail); STRIATRANSITIONPICK (SR9497): `transition-pick <n>` selects the n-th listed transition (file tail); STRIATRANSITIONSEEK (SR9521): `transition-seek` moves the playhead to the selected transition (file tail); STRIATRANSITIONHERE (SR9552): `transition-here` selects the transition under the playhead (file tail)
 
 /// One editor window's model: the state, the media, the canvas size and pixel order, the transport.
 pub struct Face {
@@ -236,7 +236,7 @@ impl Face {
     }
     /// A transport verb ([`VERBS`]); false for any other word.
     pub fn verb(&mut self, v: &str) -> bool {
-        if let Some(r) = self.transition_seek_selected_word(v) { return r; } if let Some(r) = self.transition_pick_word(v) { return r; } if let Some(r) = self.transition_list_word(v) { return r; } if let Some(r) = self.transition_info_word(v) { return r; } if let Some(r) = self.link_note_word(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } // STRIATRANSITIONSEEK (SR9521): the playhead to the selected transition (file tail); STRIATRANSITIONPICK (SR9497): the n-th listed transition (file tail); STRIATRANSITIONLIST (SR9478): a track's transitions on the note (file tail); STRIATRANSITIONINFO (SR9439): the selected transition's note (file tail); STRIALINKNOTE (SR9394): the link words' selection note (file tail); NLEHOSTSAVE (SR677): the save verb (file tail)
+        if let Some(r) = self.transition_here_word(v) { return r; } if let Some(r) = self.transition_seek_selected_word(v) { return r; } if let Some(r) = self.transition_pick_word(v) { return r; } if let Some(r) = self.transition_list_word(v) { return r; } if let Some(r) = self.transition_info_word(v) { return r; } if let Some(r) = self.link_note_word(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } // STRIATRANSITIONHERE (SR9552): the transition under the playhead (file tail); STRIATRANSITIONSEEK (SR9521): the playhead to the selected transition (file tail); STRIATRANSITIONPICK (SR9497): the n-th listed transition (file tail); STRIATRANSITIONLIST (SR9478): a track's transitions on the note (file tail); STRIATRANSITIONINFO (SR9439): the selected transition's note (file tail); STRIALINKNOTE (SR9394): the link words' selection note (file tail); NLEHOSTSAVE (SR677): the save verb (file tail)
         let r = match v {
             "play" => {
                 self.playing = !self.playing;
@@ -3338,4 +3338,47 @@ impl Face {
         self.note = Some(transition_info_line(&self.state));
         Some(true)
     }
+}
+
+// ---- STRIATRANSITIONHERE (LEDGER SR9552): select the transition under the playhead (named tail block) ----
+// `transition-here` selects the transition the playhead is in (`at <= playhead < at + dur`, every kind) through THE
+// select-transition road `EditorState::select_transition` (it drops the clip selection) and writes `transition_info_line`
+// (THE one info wording) as the note. It looks on the listed track first (`transition_list_track`, THE one track rule),
+// then on every other track in track order; when several have one, the listed track's wins and the note ends
+// ` (1 of <n> under the playhead)`. None: `transition-here: no transition under the playhead` in `last_error`, both
+// selections kept. A VIEW word: no undo step, not dirty, the playhead untouched. Owed NLE-TRANSITION-HERE-KERNEL (the
+// Player has no face words or note line), NLE-TRANSITION-HERE-KEY (no key or chord).
+
+impl Face {
+    /// STRIATRANSITIONHERE: the `transition-here` word (or its refusal); `None` for any other word.
+    fn transition_here_word(&mut self, v: &str) -> Option<bool> {
+        if v != "transition-here" {
+            return None;
+        }
+        let tl = &self.state.timeline;
+        let t = self.state.playhead;
+        let listed = transition_list_track(&self.state).ok();
+        let order = listed.into_iter().chain((0..tl.tracks.len()).filter(|&i| Some(i) != listed));
+        let hits: Vec<(usize, usize)> = order.filter_map(|i| tl.tracks.get(i).and_then(|tr| transition_under(tr, t)).map(|k| (i, k))).collect();
+        let Some(&(ti, k)) = hits.first() else {
+            self.last_error = Some("transition-here: no transition under the playhead".to_string());
+            return Some(true);
+        };
+        let n = hits.len();
+        match self.state.select_transition(ti, k) {
+            Ok(()) => {
+                self.last_error = None;
+                let more = if n > 1 { format!(" (1 of {n} under the playhead)") } else { String::new() };
+                self.note = Some(format!("{}{more}", transition_info_line(&self.state)));
+            }
+            Err(e) => self.last_error = Some(format!("transition-here: {e}")),
+        }
+        Some(true)
+    }
+}
+
+/// STRIATRANSITIONHERE: the index of track `tr`'s first transition (time order) that tick `t` is in (`at <= t < at + dur`).
+/// The fold swaps this for a model `Track` hit-by-tick fn when one lands, and schedule.rs `black_over`'s inline span onto it.
+fn transition_under(tr: &timeline_core::Track, t: i64) -> Option<usize> {
+    tr.transitions.iter().position(|x| x.at <= t && t < x.at.saturating_add(x.dur))
 }

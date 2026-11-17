@@ -4016,3 +4016,42 @@ fn striatransitionseekend_face_seeks_end() {
     assert_eq!((face.last_error.take(), face.state.playhead), (None, 4), "the from-black's end");
     println!("striatransitionseekend: {:?}", face.note);
 }
+
+// ---- STRIATRANSITIONHERE (LEDGER SR9552): select the transition under the playhead (named tail block) ----
+#[test]
+fn striatransitionhere_face_selects() {
+    use timeline_core::TransitionKind;
+    let pos = |w: &str| VERBS.iter().position(|v| *v == w);
+    assert!(pos("transition-here").is_some() && pos("transition-here") < pos("help"), "the word, before help");
+    let (mut tl, src) = synth_fixture();
+    let v2 = tl.add_track(Kind::Video);
+    tl.tracks[v2].clips = tl.tracks[0].clips.clone();
+    let tl = tl.add_transition_from_black(0, 0, TransitionKind::Dissolve, 4).unwrap().add_transition(0, 10, TransitionKind::Dissolve, 4).unwrap().add_transition_to_black(0, 35, TransitionKind::Dissolve, 4).unwrap().add_transition(v2, 10, TransitionKind::Dissolve, 4).unwrap();
+    let mut face = nlefaceexport_face(tl, src);
+    face.state.seek(11);
+    let before = (face.state.timeline.clone(), face.state.undo_depth(), face.dirty(), face.state.playhead);
+    assert!(face.verb("transition-here"));
+    assert_eq!(face.last_error.take(), None);
+    assert_eq!(face.state.transition, Some((v2, 0)), "nothing selected: the listed track is the last video track, V2");
+    assert_eq!(face.note.as_deref(), Some("transition-info: D on V2 at 00:00:00:10, 00:00:00:04, linear, A to B (1 of 2 under the playhead)"));
+    face.state.transition = None; // `select` keeps a transition selection; the listed track would stay V2
+    face.state.select(0, 0).unwrap();
+    assert!(face.verb("transition-here"));
+    assert_eq!(face.last_error.take(), None);
+    assert_eq!((face.state.transition, face.state.selection, face.state.set.is_empty()), (Some((0, 1)), None, true), "a clip on V1 lists V1; the one select road drops the clips");
+    assert_eq!(face.note.as_deref(), Some("transition-info: D on V1 at 00:00:00:10, 00:00:00:04, linear, A to B (1 of 2 under the playhead)"));
+    assert_eq!((face.state.timeline.clone(), face.state.undo_depth(), face.dirty(), face.state.playhead), before, "a view word: no edit, no undo step, not dirty, no seek");
+    face.state.seek(0);
+    assert!(face.verb("transition-here"));
+    assert_eq!((face.last_error.take(), face.state.transition), (None, Some((0, 0))), "the from-black, on V1 only");
+    assert_eq!(face.note.as_deref(), Some("transition-info: D from black on V1 at 00:00:00:00, 00:00:00:04, linear"), "one under the playhead: no count");
+    face.state.select(0, 1).unwrap();
+    let kept = (face.state.transition, face.state.selection, face.state.set.clone(), face.note.clone());
+    for t in [14, 20] {
+        face.state.seek(t);
+        assert!(face.verb("transition-here"), "{t}");
+        assert_eq!(face.last_error.take().as_deref(), Some("transition-here: no transition under the playhead"), "{t}: the end is exclusive");
+        assert_eq!((face.state.transition, face.state.selection, face.state.set.clone(), face.note.clone()), kept, "{t}: a refusal keeps both selections");
+    }
+    println!("striatransitionhere: {:?}", face.note);
+}

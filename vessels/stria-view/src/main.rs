@@ -522,6 +522,7 @@ fn transport() -> TetraNode {
         button("transition-list", "Transitions ?"), // STRIATRANSITIONLIST (SR9478): a track's transitions on the note (THE `transition-list` word)
         TetraNode::Button { id: "transition-pick".into(), label: "Pick Transition".into(), action: SMessage::Input { target: SURFACE.into(), text: "transition-pick 1".into() } }, // STRIATRANSITIONPICK (SR9497): select the listed track's first transition (THE `transition-pick <n>` word)
         button("transition-seek", "Seek Transition"), // STRIATRANSITIONSEEK (SR9521): the playhead to the selected transition's start (THE `transition-seek` word)
+        button("transition-here", "Transition Here"), // STRIATRANSITIONHERE (SR9552): select the transition under the playhead (THE `transition-here` word)
         button("help", "?"), // NLE5DKEYSHELPBUTTON (SR765): the keys help overlay on / off (THE `help` verb, like `?`)
     ])
 }
@@ -1078,5 +1079,35 @@ mod striatransitionseekend_tests {
         assert_eq!(errors.len(), 1, "{errors:?}");
         assert!(errors[0].contains("'mid' is not start or end"), "{errors:?}");
         assert_eq!(f.state.playhead, 14, "a refused argument moves nothing");
+    }
+}
+
+// ---- STRIATRANSITIONHERE (LEDGER SR9552): the `transition-here` word and its button through `--do` (named tail block) ----
+#[cfg(test)]
+mod striatransitionhere_tests {
+    use super::*;
+    use timeline_core::TransitionKind;
+
+    /// `--do transition-here` at tick 11 selects V1's dissolve at 10 (no undo step, the playhead stays); at tick 20 it is
+    /// one refusal by name; the `Transition Here` button sits before `help`.
+    #[test]
+    fn striatransitionhere_button() {
+        let (tl, src) = nle_face::synth_fixture();
+        let three = tl.add_transition_from_black(0, 0, TransitionKind::Dissolve, 4).unwrap().add_transition(0, 10, TransitionKind::Dissolve, 4).unwrap().add_transition_to_black(0, 35, TransitionKind::Dissolve, 4).unwrap();
+        let mut f = Face::new(EditorState::new(three), src, (320, 160), PixelOrder::Rgba, false);
+        f.state.seek(11);
+        let errors = drive(&mut f, "transition-here");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!((f.state.transition, f.state.playhead, f.state.undo_depth()), (Some((0, 1)), 11, 0));
+        f.state.seek(20);
+        let errors = drive(&mut f, "transition-here");
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert!(errors[0].contains("no transition under the playhead"), "{errors:?}");
+        assert_eq!(f.state.transition, Some((0, 1)), "a refusal keeps the selection");
+        let TetraNode::VStack(top) = editor_tree() else { panic!("not a VStack") };
+        let TetraNode::HStack(row) = &top[1] else { panic!("no transport row") };
+        let at = row.iter().position(|b| matches!(b, TetraNode::Button { id, label, action: SMessage::Input { text, .. } } if id == "transition-here" && label == "Transition Here" && text == "transition-here")).expect("the Transition Here button");
+        let help = row.iter().position(|b| matches!(b, TetraNode::Button { id, .. } if id == "help")).expect("the help button");
+        assert!(at < help, "before help");
     }
 }
