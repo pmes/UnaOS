@@ -3190,7 +3190,7 @@ impl Face {
         match self.state.fill_gaps_with(edge, partial) { // STRIAFILLGAPSPARTIAL (SR9470): the walk with its mode
             Ok((filled, parts, skipped)) => { // STRIAFILLGAPSPARTIAL (SR9470): part fills counted apart
                 self.last_error = None;
-                self.note = Some(timeline_core::editor::fill_gaps_note_parts(w, filled, parts, skipped)); // STRIAFILLGAPSPARTIAL (SR9470): `, <k> part(s) filled`
+                self.note = Some(timeline_core::editor::fill_gaps_note_parts(w, filled, parts, skipped, "filled", "skipped")); // STRIAFILLGAPSINFO (SR9590): the note pair takes its verb phrases; STRIAFILLGAPSPARTIAL (SR9470): `, <k> part(s) filled`
             }
             Err(e) => self.last_error = Some(format!("{v}: {e}")),
         }
@@ -3227,14 +3227,14 @@ impl Face {
 impl Face {
     /// STRIAFILLGAPINFO: the `fill-gap-info` word, its reading on the note; `None` for any other word.
     fn fill_gap_info_word(&mut self, v: &str) -> Option<bool> {
-        let (edge, partial) = match timeline_core::editor::fill_gap_info_args(v)? {
+        let (edge, partial, all) = match timeline_core::editor::fill_gap_info_args(v)? { // STRIAFILLGAPSINFO (SR9590): `all` reads the walk
             Ok(a) => a,
             Err(e) => {
                 self.last_error = Some(e);
                 return Some(true);
             }
         };
-        match self.state.fill_gap_info(edge, partial) {
+        if all { return Some(self.fill_gaps_info_reading(v, edge, partial)); } match self.state.fill_gap_info(edge, partial) { // STRIAFILLGAPSINFO (SR9590): the walk's reading (file tail)
             Ok(r) => {
                 self.last_error = None;
                 self.note = Some(timeline_core::editor::fill_gap_info_note(edge, r));
@@ -3242,5 +3242,24 @@ impl Face {
             Err(e) => self.last_error = Some(format!("{v}: {e}")),
         }
         Some(true)
+    }
+}
+
+// ---- STRIAFILLGAPSINFO (LEDGER SR9590): `fill-gap-info all` puts what the `fill-gaps` walk would do on the note (named tail block) ----
+// `fill-gap-info all [before] [partial]` reads `EditorState::fill_gaps_info` (SR9420's ONE walk on a clone of the state:
+// nothing committed, no undo step, not dirty, timeline and selection untouched) and words it through
+// `fill_gaps_info_note` on the face's note: `fill-gap-info all: 1 gap would fill`, or `fill-gap-info all: fill-gaps would
+// refuse: <e>`. Nothing selected refuses on the message row; SR9565's `fill_gap_info_word` routes the `all` form here.
+impl Face {
+    /// STRIAFILLGAPSINFO: the walk's reading on the note (nothing selected on the message row); always taken.
+    fn fill_gaps_info_reading(&mut self, v: &str, edge: Edge, partial: bool) -> bool {
+        match self.state.fill_gaps_info(edge, partial) {
+            Ok(r) => {
+                self.last_error = None;
+                self.note = Some(timeline_core::editor::fill_gaps_info_note(edge, r));
+            }
+            Err(e) => self.last_error = Some(format!("{v}: {e}")),
+        }
+        true
     }
 }

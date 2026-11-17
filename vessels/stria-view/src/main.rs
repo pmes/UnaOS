@@ -1139,7 +1139,7 @@ mod striafillgapinfo_tests {
         let (tl, src) = nle_face::synth_fixture();
         let mut face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
         let errors = drive(&mut face, "at:12:0,fill-gap-info:bogus");
-        assert_eq!(errors, vec!["fill-gap-info: 'bogus' is not before or partial".to_string()]);
+        assert_eq!(errors, vec!["fill-gap-info: 'bogus' is not all, before or partial".to_string()]);
         let errors = drive(&mut face, "fill-gap-info");
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(face.message_text().as_deref(), Some("fill-gap-info: 1 clip would fill, 0 would be skipped"));
@@ -1153,5 +1153,24 @@ mod striafillgapinfo_tests {
         let SMessage::Input { target, text } = action else { panic!("not an Input") };
         assert_eq!((target.as_str(), text.as_str()), (SURFACE, "fill-gap-info"));
         println!("striafillgapinfo: --do fill-gap-info -> {}; button {id:?} {label:?}", face.message_text().unwrap_or_default());
+    }
+}
+
+// ---- STRIAFILLGAPSINFO (LEDGER SR9590): `--do fill-gap-info:all`, the walk's reading on the note (named tail block) ----
+#[cfg(test)]
+mod striafillgapsinfo_tests {
+    use super::*;
+
+    /// `--do at:12:0,fill-gap-info:all` (the parent's arg arm) notes `fill-gap-info all: 1 gap would fill` with no error
+    /// and leaves the tracks, the undo stack and the dirty reading as they were.
+    #[test]
+    fn striafillgapsinfo_do_all() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
+        let errors = drive(&mut face, "at:12:0,fill-gap-info:all");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.message_text().as_deref(), Some("fill-gap-info all: 1 gap would fill"));
+        assert_eq!((face.state.timeline.clone(), face.state.undo_depth(), face.dirty()), (tl, 0, false));
+        println!("striafillgapsinfo: --do fill-gap-info:all -> {}", face.message_text().unwrap_or_default());
     }
 }

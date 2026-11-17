@@ -4194,7 +4194,7 @@ fn striafillgapinfo_face_note() {
     assert_eq!(face.note.as_deref(), Some("fill-gap-info: 1 clip would fill, 2 would be skipped (1 no source room, 1 no gap)"));
     assert_eq!((face.state.clone(), face.state.undo_depth(), face.dirty()), (st0.clone(), 0, false));
     assert!(face.verb("fill-gap-info bogus"));
-    assert_eq!(face.last_error.take().as_deref(), Some("fill-gap-info: 'bogus' is not before or partial"));
+    assert_eq!(face.last_error.take().as_deref(), Some("fill-gap-info: 'bogus' is not all, before or partial"));
     assert_eq!(face.state, st0);
     assert!(face.verb("fill-gap skip"));
     assert_eq!(face.note.as_deref(), Some("fill-gap: 1 clip filled, 2 skipped (1 no source room, 1 no gap)"));
@@ -4210,3 +4210,29 @@ fn striafillgapinfo_face_note() {
     println!("striafillgapinfo: face fill-gap-info -> {}", face.note.as_deref().unwrap_or(""));
 }
 
+// ---- STRIAFILLGAPSINFO (LEDGER SR9590): the face's `fill-gap-info all` reading on the note (named tail block) ----
+
+/// Synth V1 (A 0..10, B 10..20, A 25..35: one 5-tick gap after B, B's source has room): with B selected
+/// `fill-gap-info all` notes `fill-gap-info all: 1 gap would fill` and moves nothing (state, undo depth 0, not dirty);
+/// then `fill-gaps` does what it said; nothing selected goes on the row; `all bogus` is refused by name.
+#[test]
+fn striafillgapsinfo_face_note() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    assert!(face.verb("fill-gap-info all"));
+    assert_eq!(face.last_error.take().as_deref(), Some("fill-gap-info all: no such clip"));
+    face.state.select_many(&[(0, 1)], false);
+    let st0 = face.state.clone();
+    assert!(face.verb("fill-gap-info all"));
+    assert_eq!(face.last_error.take(), None);
+    assert_eq!(face.note.as_deref(), Some("fill-gap-info all: 1 gap would fill"));
+    assert_eq!((face.state.clone(), face.state.undo_depth(), face.dirty()), (st0.clone(), 0, false));
+    assert!(face.verb("fill-gap-info all bogus"));
+    assert_eq!(face.last_error.take().as_deref(), Some("fill-gap-info: 'all bogus' is not all, before or partial"));
+    assert_eq!(face.state, st0);
+    assert!(face.verb("fill-gaps"));
+    assert_eq!(face.note.as_deref(), Some("fill-gaps: 1 gap filled"));
+    assert_eq!(face.state.timeline.tracks[0].clips[1].end(), 25);
+    println!("striafillgapsinfo: face fill-gap-info all -> fill-gap-info all: 1 gap would fill; fill-gaps did it");
+}

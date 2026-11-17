@@ -894,9 +894,9 @@ impl EditorState {
 }
 
 /// STRIAFILLGAPSALL: the note for a `fill-gaps` that filled `filled` gaps and skipped `skipped`.
-pub fn fill_gaps_note(word: &str, filled: usize, skipped: usize) -> alloc::string::String { // STRIAFILLGAPSBEFORE (SR9446): the note names its word
-    let skip = if skipped > 0 { alloc::format!(", {skipped} skipped") } else { alloc::string::String::new() };
-    alloc::format!("{word}: {filled} gap{} filled{skip}", if filled == 1 { "" } else { "s" })
+pub fn fill_gaps_note(word: &str, filled: usize, skipped: usize, done: &str, passed: &str) -> alloc::string::String { // STRIAFILLGAPSINFO (SR9590): the two verb phrases are parameters (`filled` / `skipped`, `would fill` / `would be skipped`); STRIAFILLGAPSBEFORE (SR9446): the note names its word
+    let skip = if skipped > 0 { alloc::format!(", {skipped} {passed}") } else { alloc::string::String::new() }; // STRIAFILLGAPSINFO (SR9590): the phrase in place of the literal
+    alloc::format!("{word}: {filled} gap{} {done}{skip}", if filled == 1 { "" } else { "s" }) // STRIAFILLGAPSINFO (SR9590): the phrase in place of the literal
 }
 
 // ---- STRIAFILLGAPSBEFORE (LEDGER SR9446): `fill-gaps-before`, the in-edge twin of `fill-gaps` (named tail block) ----
@@ -981,13 +981,13 @@ impl EditorState {
 }
 
 /// STRIAFILLGAPSPARTIAL: [`fill_gaps_note`] with `, <k> part(s) filled` after the whole fills; `parts == 0` reads as it.
-pub fn fill_gaps_note_parts(word: &str, filled: usize, parts: usize, skipped: usize) -> alloc::string::String {
-    let note = fill_gaps_note(word, filled, skipped);
+pub fn fill_gaps_note_parts(word: &str, filled: usize, parts: usize, skipped: usize, done: &str, passed: &str) -> alloc::string::String { // STRIAFILLGAPSINFO (SR9590): the two verb phrases, passed on
+    let note = fill_gaps_note(word, filled, skipped, done, passed); // STRIAFILLGAPSINFO (SR9590): the phrases passed on
     if parts == 0 {
         return note;
     }
-    let at = note.find(" filled").map_or(note.len(), |i| i + " filled".len());
-    alloc::format!("{}, {parts} part{} filled{}", &note[..at], if parts == 1 { "" } else { "s" }, &note[at..])
+    let at = { let d = alloc::format!(" {done}"); note.find(d.as_str()).map_or(note.len(), |i| i + d.len()) }; // STRIAFILLGAPSINFO (SR9590): the splice finds the done phrase
+    alloc::format!("{}, {parts} part{} {done}{}", &note[..at], if parts == 1 { "" } else { "s" }, &note[at..]) // STRIAFILLGAPSINFO (SR9590): the phrase in place of the literal
 }
 
 // ---- STRIAFILLGAPPARTIAL (LEDGER SR9498): `fill-gap partial` / `fill-gap-before partial` (named tail block) ----
@@ -1079,20 +1079,21 @@ fn fill_why_groups(skipped: [usize; 4]) -> alloc::string::String {
 
 /// STRIAFILLGAPINFO: `Ok((edge, partial))` for `fill-gap-info [before] [partial]`; `Err(<refusal>)` for another
 /// argument; `None` for any other word.
-pub fn fill_gap_info_args(v: &str) -> Option<Result<(Edge, bool), alloc::string::String>> {
+pub fn fill_gap_info_args(v: &str) -> Option<Result<(Edge, bool, bool), alloc::string::String>> { // STRIAFILLGAPSINFO (SR9590): `(edge, partial, all)`
     let (word, rest) = v.split_once(' ').unwrap_or((v, ""));
     if word != "fill-gap-info" {
         return None;
     }
-    let (mut before, mut partial) = (false, false);
+    let (mut before, mut partial, mut all) = (false, false, false); // STRIAFILLGAPSINFO (SR9590): `all`
     for a in rest.split_whitespace() {
         match a {
+            "all" if !all => all = true, // STRIAFILLGAPSINFO (SR9590): the walk's reading (file tail)
             "before" if !before => before = true,
             "partial" if !partial => partial = true,
-            _ => return Some(Err(alloc::format!("fill-gap-info: '{}' is not before or partial", rest.trim()))),
+            _ => return Some(Err(alloc::format!("fill-gap-info: '{}' is not all, before or partial", rest.trim()))), // STRIAFILLGAPSINFO (SR9590): names all three
         }
     }
-    Some(Ok((if before { Edge::In } else { Edge::Out }, partial)))
+    Some(Ok((if before { Edge::In } else { Edge::Out }, partial, all))) // STRIAFILLGAPSINFO (SR9590): `all`
 }
 
 impl EditorState {
@@ -1110,5 +1111,31 @@ pub fn fill_gap_info_note(edge: Edge, r: Result<(usize, [usize; 4]), EditError>)
     match r {
         Ok((filled, skipped)) => fill_gap_skip_note("fill-gap-info", filled, skipped, "would fill", "would be skipped"),
         Err(e) => alloc::format!("fill-gap-info: {} would refuse: {e}", if edge == Edge::In { "fill-gap-before" } else { "fill-gap" }),
+    }
+}
+
+// ---- STRIAFILLGAPSINFO (LEDGER SR9590): fill-gap-info all, what the fill-gaps walk would do now (named tail block) ----
+// `fill-gap-info all` (with `before` / `partial`, each at most once, order free, read by SR9565's ONE args fn) says what
+// the `fill-gaps` WALK would do NOW to every gap on the selection's track without doing it: SR9420's ONE walk
+// `fill_gaps_with` runs on a CLONE of the editor state (its commit lands on the clone, which is dropped), so the real
+// timeline, selection, undo stack and dirty reading are untouched; the counts are worded by the walk's ONE note pair
+// (`fill_gaps_note_parts` over `fill_gaps_note`) with the phrases `would fill` / `would be skipped`. A refusal of the walk
+// is a note too (`fill-gap-info all: fill-gaps would refuse: <e>`, `fill-gaps-before` for the in edge). Nothing selected
+// refuses `EditError::NoClip` on the row, as the parent. No core `verb` arm, no key (owed -KEY).
+impl EditorState {
+    /// STRIAFILLGAPSINFO: what `fill_gaps_with(edge, partial)` would return now, run on a clone; `self` is untouched.
+    /// The outer `Err(NoClip)` is nothing selected; the inner result is the walk's own (its refusal included).
+    pub fn fill_gaps_info(&self, edge: Edge, partial: bool) -> Result<Result<(usize, usize, usize), EditError>, EditError> {
+        self.selection.ok_or(EditError::NoClip)?;
+        Ok(self.clone().fill_gaps_with(edge, partial))
+    }
+}
+
+/// STRIAFILLGAPSINFO: the note of a `fill-gap-info all` reading: `fill-gap-info all: 2 gaps would fill, 1 part would
+/// fill, 1 would be skipped`, or `fill-gap-info all: fill-gaps would refuse: <e>` (`fill-gaps-before` for the in edge).
+pub fn fill_gaps_info_note(edge: Edge, r: Result<(usize, usize, usize), EditError>) -> alloc::string::String {
+    match r {
+        Ok((filled, parts, skipped)) => fill_gaps_note_parts("fill-gap-info all", filled, parts, skipped, "would fill", "would be skipped"),
+        Err(e) => alloc::format!("fill-gap-info all: {} would refuse: {e}", if edge == Edge::In { "fill-gaps-before" } else { "fill-gaps" }),
     }
 }
