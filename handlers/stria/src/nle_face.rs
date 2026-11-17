@@ -154,7 +154,7 @@ pub fn synth_fixture() -> (Timeline, Sources) {
 /// The transport verbs a button (or the headless witness) fires as `SMessage::Input { target: SURFACE, text }`.
 /// NLESIZEPOLICYUI (SR402): `size` cycles the selected clip's reel's size policy (timeline_core's `EditorState::verb`).
 /// NLEHOSTSAVE (SR677): `save` writes the timeline to the document's path through timeline_core's ONE writer.
-pub const VERBS: [&str; 41] = ["play", "prev", "next", "split", "delete", "undo", "redo", "zoom-", "zoom+", "[", "]", "{", "}", "lift", "size", "save", "export", "in", "out", "kind", "ease", "slip-", "slip+", "slide-", "slide+", "mark", "unmark", "title", "marker-", "marker+", "cut-", "cut+", "marker colour", "marker range", "marker marks", "export marker", "export markers", "export-skip", "export-clear", "export-list", "help"]; // STRIAEXPORTRANGE (SR9075): `export marker` / `export markers` queue the marker ranges as export-queue entries (file tail); STRIAMARKERRANGES (SR9052): `marker marks` sets the export marks to the playhead's marker's range (file tail); STRIAMARKERJUMPKEYSNEXT (SR984): `marker colour [<name>]` / `marker range` style the playhead's marker (file tail); NLEFACEEXPORT (SR694): `export [<dir>] [h264|png|i420|y4m|raw]` off the face's thread (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` cycle the selected transition (file tail); NLE5DEXPORTRANGE (SR717): `in` / `out` mark the export range (file tail); NLE3ESLIPFACE (SR737): one-frame slip / slide (file tail); NLE5DKEYSHELPBUTTON (SR765): help (file tail); STRIATITLECLIP (SR828): title (file tail); STRIAMARKERS (SR835): `mark [<name>]` / `unmark` at the playhead (file tail); STRIAMARKERJUMP (SR894): `marker-` / `marker+` / `cut-` / `cut+` jump the playhead to the previous / next marker / clip edge (timeline_core editor.rs tail); STRIAEXPORTQUEUESKIP (SR914): export-skip / export-clear (file tail); STRIAEXPORTQUEUELIST (SR932): export-list (file tail)
+pub const VERBS: [&str; 43] = ["play", "prev", "next", "split", "delete", "undo", "redo", "zoom-", "zoom+", "[", "]", "{", "}", "lift", "size", "save", "export", "in", "out", "kind", "ease", "slip-", "slip+", "slide-", "slide+", "mark", "unmark", "title", "marker-", "marker+", "cut-", "cut+", "marker colour", "marker range", "marker marks", "export marker", "export markers", "export-skip", "export-clear", "export-list", "export-up", "export-down", "help"]; // STRIAEXPORTNAMES (SR9124): `export-up [<n>]` / `export-down [<n>]` move a waiting export entry (file tail); STRIAEXPORTRANGE (SR9075): `export marker` / `export markers` queue the marker ranges as export-queue entries (file tail); STRIAMARKERRANGES (SR9052): `marker marks` sets the export marks to the playhead's marker's range (file tail); STRIAMARKERJUMPKEYSNEXT (SR984): `marker colour [<name>]` / `marker range` style the playhead's marker (file tail); NLEFACEEXPORT (SR694): `export [<dir>] [h264|png|i420|y4m|raw]` off the face's thread (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` cycle the selected transition (file tail); NLE5DEXPORTRANGE (SR717): `in` / `out` mark the export range (file tail); NLE3ESLIPFACE (SR737): one-frame slip / slide (file tail); NLE5DKEYSHELPBUTTON (SR765): help (file tail); STRIATITLECLIP (SR828): title (file tail); STRIAMARKERS (SR835): `mark [<name>]` / `unmark` at the playhead (file tail); STRIAMARKERJUMP (SR894): `marker-` / `marker+` / `cut-` / `cut+` jump the playhead to the previous / next marker / clip edge (timeline_core editor.rs tail); STRIAEXPORTQUEUESKIP (SR914): export-skip / export-clear (file tail); STRIAEXPORTQUEUELIST (SR932): export-list (file tail)
 
 /// One editor window's model: the state, the media, the canvas size and pixel order, the transport.
 pub struct Face {
@@ -2102,7 +2102,7 @@ pub struct ExportJob {
     /// The fnv1a of the export line ([`job_line`]) the last [`Face::export_tick`] saw (a repaint only when it moved: done or the eta word, NLE5DEXPORTMESSAGEETABAND SR803).
     shown: u64,
     /// NLE5DEXPORTRANGE (SR717): the marked range exported (`None`: the whole timeline), named in the result line.
-    range: Option<std::ops::Range<i64>>, video: String, audio: AudioOut, started: std::time::Instant, rate_ema: f64, rate_at: (std::time::Instant, u64), named: bool, // STRIAEXPORTRANGEBAND (SR9099): the entry is named on the running row (a queued start or a marker word, file tail); NLE5DEXPORTMESSAGEAUDIO (SR756): the video word and the audio the result line and the witness name
+    range: Option<std::ops::Range<i64>>, video: String, audio: AudioOut, started: std::time::Instant, rate_ema: f64, rate_at: (std::time::Instant, u64), named: bool, marker: Option<String>, // STRIAEXPORTNAMES (SR9124): the marker entry's real name, on the result line (file tail); STRIAEXPORTRANGEBAND (SR9099): the entry is named on the running row (a queued start or a marker word, file tail); NLE5DEXPORTMESSAGEAUDIO (SR756): the video word and the audio the result line and the witness name
 }
 
 impl Face {
@@ -2160,7 +2160,7 @@ impl Face {
                 export_as_with(&tl, span, &sources, &path, video, audio, Container::Mp4, &mut progress)
             })
             .map_err(|e| format!("{}: {e}", dir.display()))?;
-        let started = std::time::Instant::now(); self.export = Some(ExportJob { dir: dir.to_path_buf(), done, total, cancel, handle: Some(handle), shown: 0, range, video, audio, started, rate_ema: 0.0, rate_at: (started, 0), named: false }); // STRIAEXPORTRANGEBAND (SR9099): a plain start is unnamed (file tail)
+        let started = std::time::Instant::now(); self.export = Some(ExportJob { dir: dir.to_path_buf(), done, total, cancel, handle: Some(handle), shown: 0, range, video, audio, started, rate_ema: 0.0, rate_at: (started, 0), named: false, marker: None }); // STRIAEXPORTRANGEBAND (SR9099): a plain start is unnamed (file tail)
         Ok(())
     }
     /// The deterministic seam: start an export of `fmt` into `dir` that holds after frame `k` until it is cancelled (Esc,
@@ -2227,7 +2227,7 @@ impl Face {
             Some(Ok(Err(e))) => format!("export: {e}"),
             _ => "export: the export thread panicked".to_string(),
         };
-        self.last_error = Some(line);
+        self.last_error = Some(marker_line(line, j.marker.as_deref())); // STRIAEXPORTNAMES (SR9124): a marker entry's line names its marker (file tail)
     }
 }
 
@@ -3300,7 +3300,7 @@ pub struct ExportRequest {
     fmt: String,
     range: Option<std::ops::Range<i64>>,
     audio: AudioOut,
-    timeline: Timeline, // STRIAEXPORTQUEUESKIP (SR914): the timeline as it stood when queued, swapped in around start_export (file tail)
+    timeline: Timeline, marker: Option<String>, // STRIAEXPORTNAMES (SR9124): the marker entry's real name (file tail); STRIAEXPORTQUEUESKIP (SR914): the timeline as it stood when queued, swapped in around start_export (file tail)
 }
 
 impl Face {
@@ -3315,7 +3315,7 @@ impl Face {
             return Err(format!("unknown format {fmt} ({})", VIDEO_NAMES.join("|")));
         }
         self.range_check(&range)?;
-        self.export_queue.push_back(ExportRequest { dir: dir.to_path_buf(), fmt: fmt.to_string(), range, audio, timeline: self.state.timeline.clone() }); // STRIAEXPORTQUEUESKIP (SR914): the queued snapshot
+        self.export_queue.push_back(ExportRequest { dir: dir.to_path_buf(), fmt: fmt.to_string(), range, audio, timeline: self.state.timeline.clone(), marker: None }); // STRIAEXPORTQUEUESKIP (SR914): the queued snapshot
         self.last_error = Some(format!("export: queued ({} waiting)", self.export_queue.len()));
         Ok(())
     }
@@ -3367,7 +3367,7 @@ impl Face {
     /// timeline is back in place before this returns, whatever the outcome.
     fn start_request(&mut self, r: &mut ExportRequest) -> Result<(), String> {
         std::mem::swap(&mut self.state.timeline, &mut r.timeline);
-        let res = self.start_export(&r.dir, &r.fmt, None, r.range.clone(), r.audio); self.mark_named(&res); // STRIAEXPORTRANGEBAND (SR9099): a queued start is named on the running row (file tail)
+        let res = self.start_export(&r.dir, &r.fmt, None, r.range.clone(), r.audio); self.mark_named(&res); self.carry_marker(&res, r); // STRIAEXPORTNAMES (SR9124): the marker name rides into the job (file tail); STRIAEXPORTRANGEBAND (SR9099): a queued start is named on the running row (file tail)
         std::mem::swap(&mut self.state.timeline, &mut r.timeline);
         res
     }
@@ -3386,7 +3386,7 @@ impl Face {
                 Some(true)
             }
             "export-list" => { self.last_error = Some(self.export_list()); Some(true) } // STRIAEXPORTQUEUELIST (SR932): the waiting requests on the message row, a view word (file tail)
-            _ => None,
+            _ => self.export_move_verb(v), // STRIAEXPORTNAMES (SR9124): export-up / export-down (file tail)
         }
     }
     /// Drop the waiting export requests, the running job untouched; the number dropped.
@@ -3415,9 +3415,9 @@ impl Face {
         if n == 0 {
             return "export: nothing waiting".to_string();
         }
-        let names: Vec<String> = self.export_queue.iter().take(EXPORT_LIST_SHOWN).map(|r| {
-            let name = entry_name(&r.dir); // STRIAEXPORTRANGEBAND (SR9099): the one name rule, lifted (file tail)
-            format!("{name} {}{}", r.fmt, list_entry_note(r)) // STRIAEXPORTQUEUEMORE (SR971): the range / audio word (file tail)
+        let names: Vec<String> = self.export_queue.iter().take(EXPORT_LIST_SHOWN).enumerate().map(|(i, r)| { // STRIAEXPORTNAMES (SR9124): numbered (file tail)
+            let name = entry_name(&r.dir, r.marker.as_deref()); // STRIAEXPORTNAMES (SR9124): the marker's real name when it has one; STRIAEXPORTRANGEBAND (SR9099): the one name rule, lifted (file tail)
+            format!("#{} {name} {}{}", i + 1, r.fmt, list_entry_note(r)) // STRIAEXPORTQUEUEMORE (SR971): the range / audio word (file tail)
         }).collect();
         let more = if n > EXPORT_LIST_SHOWN { format!(", +{} more", n - EXPORT_LIST_SHOWN) } else { String::new() };
         format!("export: {n} waiting: {}{more}", names.join(", "))
@@ -3582,14 +3582,14 @@ impl Face {
             return Some(true);
         }
         let mut started = None;
-        for (i, (_, safe, r)) in list.iter().enumerate() {
+        for (i, (name, safe, r)) in list.iter().enumerate() {
             let dir = base.join(safe);
             let idle = self.export.is_none();
             if let Err(e) = self.export_or_queue(&dir, &fmt, Some(r.clone()), audio) {
                 self.last_error = Some(if all { format!("{word}: {safe}: {e} ({i} queued before it)") } else { format!("{word}: {e}") });
                 return Some(true);
             }
-            if idle {
+            self.tag_marker(idle, name); if idle { // STRIAEXPORTNAMES (SR9124): the entry carries the marker's real name (file tail)
                 started = Some(dir); self.mark_named(&Ok(())); // STRIAEXPORTRANGEBAND (SR9099): a lone marker entry started idle is named on the running row (file tail)
             }
         }
@@ -3624,8 +3624,8 @@ impl Face {
 
 /// STRIAEXPORTRANGEBAND (SR9099): an export entry's name: its directory's last component, else the whole path
 /// (SR932's export-list rule, the one copy).
-fn entry_name(dir: &std::path::Path) -> String {
-    dir.file_name().map_or_else(|| dir.display().to_string(), |f| f.to_string_lossy().into_owned())
+fn entry_name(dir: &std::path::Path, marker: Option<&str>) -> String { // STRIAEXPORTNAMES (SR9124): the marker's real name first
+    if let Some(m) = marker { return m.to_string(); } dir.file_name().map_or_else(|| dir.display().to_string(), |f| f.to_string_lossy().into_owned())
 }
 
 impl Face {
@@ -3637,7 +3637,7 @@ impl Face {
     }
     /// The running entry's name while the row names it: a named entry, or any request waiting; `None` otherwise.
     pub fn export_running_name(&self) -> Option<String> {
-        self.export.as_ref().filter(|j| j.named || !self.export_queue.is_empty()).map(|j| entry_name(&j.dir))
+        self.export.as_ref().filter(|j| j.named || !self.export_queue.is_empty()).map(|j| entry_name(&j.dir, j.marker.as_deref())) // STRIAEXPORTNAMES (SR9124): the marker's real name
     }
     /// The running row's name part: ` -> <name>` ([`Face::export_running_name`]), else empty.
     fn running_note(&self) -> String {
@@ -3659,4 +3659,86 @@ fn paint_queue_depth(px: Vec<u8>, l: Layout, order: PixelOrder, n: usize) -> Vec
         c.rect(x0, y1 - EXPORT_BAND_H as i64, x0 + 2, y1, view::TICK);
     }
     c.px
+}
+
+// ---- STRIAEXPORTNAMES (LEDGER SR9124): the marker entry's name on the result line, the queue's order words (named tail block) ----
+// A marker entry (SR9075's `export marker(s)`) carries the marker's REAL name (`ExportRequest.marker` / `ExportJob.marker`;
+// `None` for a plain entry): `export_marker_verb` tags the entry it just put on SR881's road (`tag_marker`: the job it
+// started idle, else the queue's back), SR914's `start_request` carries it into the job (`carry_marker`), and
+// `finish_export` prefixes all three finish lines through `marker_line` (`export: M 2: 6 frames ticks 24..30, .. -> <dir>/M_2`,
+// `export: M1: cancelled at ..`). SR9099's lifted `entry_name` takes the optional name first, so the running row and
+// export-list read it too (NLE-EXPORT-RANGE-QUEUE-NAME-ROW). export-list numbers its entries `#<k>`; `export-up [<n>]` /
+// `export-down [<n>]` swap waiting entry n (export-list's numbers; bare: the last entry up, entry 1 down) with its
+// neighbour and show the renumbered list. View words: no commit, no undo step, no dirty document; the running job is
+// untouched. Face thread only, no lock. Owed: NLE-EXPORT-QUEUE-REORDER-KEY, NLE-EXPORT-QUEUE-REORDER-WITNESS.
+
+/// STRIAEXPORTNAMES (SR9124): a finish line named by its marker: `export: <marker>: <rest>`; unchanged with no marker.
+fn marker_line(line: String, marker: Option<&str>) -> String {
+    let named = marker.and_then(|m| line.strip_prefix("export: ").map(|rest| format!("export: {m}: {rest}")));
+    named.unwrap_or(line)
+}
+
+impl Face {
+    /// Tag the entry `export_or_queue` just took with the marker's name: the running job when it started idle, else the
+    /// queue's newest request.
+    fn tag_marker(&mut self, idle: bool, name: &str) {
+        let m = Some(name.to_string());
+        if idle {
+            if let Some(j) = self.export.as_mut() {
+                j.marker = m;
+            }
+        } else if let Some(r) = self.export_queue.back_mut() {
+            r.marker = m;
+        }
+    }
+    /// A queued request that started hands its marker name to the running job.
+    fn carry_marker(&mut self, res: &Result<(), String>, r: &mut ExportRequest) {
+        if let (Ok(()), Some(j)) = (res, self.export.as_mut()) {
+            j.marker = r.marker.take();
+        }
+    }
+    /// The `export-up [<n>]` / `export-down [<n>]` words; `None` for any other word. Every outcome is the message row.
+    fn export_move_verb(&mut self, v: &str) -> Option<bool> {
+        let mut words = v.split_whitespace();
+        let (w, up) = match words.next() {
+            Some("export-up") => ("export-up", true),
+            Some("export-down") => ("export-down", false),
+            _ => return None,
+        };
+        let (arg, extra) = (words.next(), words.next());
+        let len = self.export_queue.len();
+        let line = if extra.is_some() {
+            format!("{w}: usage: {w} [<n>]")
+        } else if len == 0 {
+            format!("{w}: nothing waiting")
+        } else {
+            let n = match arg {
+                None => Ok(if up { len } else { 1 }),
+                Some(a) => a.parse::<usize>().map_err(|_| format!("{w}: {a} is not an entry number")),
+            };
+            match n.and_then(|n| self.export_move(n, up).map_err(|e| format!("{w}: {e}"))) {
+                Ok(()) => self.export_list(),
+                Err(e) => e,
+            }
+        };
+        self.last_error = Some(line);
+        Some(true)
+    }
+    /// Swap waiting entry `n` (1-based, export-list's numbers) with the one before it (`up`) or after it. Refused by name:
+    /// `no entry <n> (<len> waiting)`, `entry 1 is first`, `entry <n> is last`.
+    pub fn export_move(&mut self, n: usize, up: bool) -> Result<(), String> {
+        let len = self.export_queue.len();
+        if n == 0 || n > len {
+            return Err(format!("no entry {n} ({len} waiting)"));
+        }
+        if up && n == 1 {
+            return Err("entry 1 is first".to_string());
+        }
+        if !up && n == len {
+            return Err(format!("entry {n} is last"));
+        }
+        let other = if up { n - 2 } else { n };
+        self.export_queue.swap(n - 1, other);
+        Ok(())
+    }
 }
