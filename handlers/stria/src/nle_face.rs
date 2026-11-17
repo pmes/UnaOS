@@ -117,15 +117,7 @@ impl RenderSink for OneFrame {
 pub fn preview(tl: &Timeline, sources: &Sources, t: i64) -> Result<Option<Still>, RenderError> {
     let mut video = tl.playing().into_owned(); // STRIACLIPOFFMORE (SR9219): the preview's one copy is the playing view (timeline_core `Timeline::playing`)
     video.tracks.retain(|tr| tr.kind == Kind::Video);
-    if video.tracks.is_empty() {
-        return Ok(None);
-    }
-    let mut sink = OneFrame(None);
-    match render(&video, t..t + 1, sources, &mut sink) {
-        Ok(_) => Ok(sink.0),
-        Err(RenderError::NoSize) => Ok(None),
-        Err(e) => Err(e),
-    }
+    preview_in(&video, sources, t) // STRIACLIPONKERNEL (SR9264): the one render-a-tick body (file tail)
 }
 
 /// NLE1's two-source fixture (`tests/nle.rs`): 25 fps, V1 + A1, A[13,23)@0, B[0,10)@10, A[23,33)@25 on both tracks,
@@ -1594,7 +1586,7 @@ impl Face {
         let shown = self.drag.as_ref().and_then(|d| d.shown(&self.state));
         let st = shown.as_ref().unwrap_or(&self.state);
         if role != Role::Tracks && !self.play.take_still(&mut self.still, st.playhead, shown.is_none()) { // NLEPLAYAUDIO (SR676): a played tick's paint shows its own render
-            self.still = match preview(&st.timeline, &self.sources, st.playhead) {
+            self.still = match if shown.is_none() { preview_in(preview_programme(&mut self.play.view, &mut self.play.views, &mut self.play.video, &mut self.play.video_views, &self.state), &self.sources, st.playhead) } else { preview(&st.timeline, &self.sources, st.playhead) } { // STRIACLIPONKERNEL (SR9264): no drag: the one cached video-only playing view (file tail)
                 Ok(s) => s,
                 Err(e) => {
                     self.last_error = Some(format!("preview: {e}"));
@@ -1768,7 +1760,7 @@ struct PlayAudio {
     pushed: u64,
     run_base: u64,
     run_pushed: u64,
-    rate: u32, view: Option<(u64, Timeline)>, views: u64, // STRIACLIPOFFKERNEL (SR9245): the one cached playing view and its rebuild count (file tail `programme`)
+    rate: u32, view: Option<(u64, Timeline)>, views: u64, video: Option<(u64, Timeline)>, video_views: u64, // STRIACLIPOFFKERNEL (SR9245): the one cached playing view and its rebuild count (file tail `programme`); STRIACLIPONKERNEL (SR9264): the paint's video-only view and its rebuild count (file tail `preview_programme`)
 }
 
 impl PlayAudio {
@@ -3198,5 +3190,44 @@ impl Face {
     /// STRIACLIPOFFKERNEL: how many times the play step / meters rebuilt their cached playing view.
     pub fn playing_views(&self) -> u64 {
         self.play.views
+    }
+}
+
+// ---- STRIACLIPONKERNEL (LEDGER SR9264): the paint's preview reads the one playing view (named tail block) ----
+// The paint (no live drag) previews from a video-only copy of `programme` (THE cached playing view), rebuilt only when
+// `EditorState::edits` moves, instead of copying the whole timeline on every paint; a live drag's state is a fresh
+// `EditorState` whose count collides with the face's, so it keeps `preview`. Same bytes: `programme` is `playing()` of the
+// timeline in both of its branches, then the same video retain and the same render. A direct write to the pub
+// `timeline` after a paint shows a stale preview until the next edit (edit through the undo road, as `programme`).
+
+/// STRIACLIPONKERNEL: the frame tick `t` shows over `video`, a timeline holding only video tracks and no clip off (the
+/// body `preview` calls after its copy). `None` when it has no track or nothing sizes a frame there.
+pub fn preview_in(video: &Timeline, sources: &Sources, t: i64) -> Result<Option<Still>, RenderError> {
+    if video.tracks.is_empty() {
+        return Ok(None);
+    }
+    let mut sink = OneFrame(None);
+    match render(video, t..t + 1, sources, &mut sink) {
+        Ok(_) => Ok(sink.0),
+        Err(RenderError::NoSize) => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+/// STRIACLIPONKERNEL: the video-only playing view the paint previews (see the block head); `video_views` counts rebuilds.
+fn preview_programme<'a>(cache: &mut Option<(u64, Timeline)>, views: &mut u64, video: &'a mut Option<(u64, Timeline)>, video_views: &mut u64, st: &EditorState) -> &'a Timeline {
+    if video.as_ref().map(|c| c.0) != Some(st.edits()) {
+        let mut v = programme(cache, views, st).clone();
+        v.tracks.retain(|tr| tr.kind == Kind::Video);
+        *video = Some((st.edits(), v));
+        *video_views += 1;
+    }
+    &video.as_ref().expect("set above").1
+}
+
+impl Face {
+    /// STRIACLIPONKERNEL: how many times the paint rebuilt its cached video-only playing view.
+    pub fn preview_views(&self) -> u64 {
+        self.play.video_views
     }
 }

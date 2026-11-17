@@ -1908,7 +1908,7 @@ pub fn edit_key(path: &str, b: u8, ms: u64) -> Option<u64> {
         st.seek(tick_of(tb, ms));
         let at = st.playhead;
         if verb.starts_with("zoom") { return edit_zoom(st, verb, at); } if verb != "undo" && verb != "redo" { // NLE6KEYSLABELS (rmbp-ledger B968): a zoom key neither reselects nor saves (section tail)
-            let top = shown_clip(&st.timeline, at); // KERNELPRESENTPOLICY (rmbp-ledger B997): the ONE shown-clip rule, the present's too (file tail)
+            let top = shown_clip(&st.timeline, at).or_else(|| (verb == "clip-off").then(|| off_clip(&st.timeline, at)).flatten()); // KERNELPRESENTPOLICY (rmbp-ledger B997): the ONE shown-clip rule, the present's too (file tail); STRIACLIPONKERNEL (SR9264): `clip-off` with no shown clip takes the off one (file tail)
             match top {
                 Some((t, i)) => {
                     let _ = st.select(t, i);
@@ -2686,4 +2686,16 @@ fn mix_what(tl: &timeline_core::Timeline, s: &timeline_core::schedule::Step) -> 
 /// STRIAOPACITYNEXT: the refusal line's subject and tail for [`EdlReport::mix_what`].
 fn refuse_words(what: &str) -> (&'static str, &'static str) {
     if what == "opacity" { ("opacity", "; the top clip shows opaque") } else { ("transition", "") }
+}
+
+// ---- STRIACLIPONKERNEL (LEDGER SR9264): the off clip E switches back on (named tail block) ----
+// `edit_key` selects through `shown_clip` (THE shown rule, which skips off clips) before every word; for `clip-off` alone,
+// when no clip is shown at the playhead, it selects the clip this fn finds, so `toggle_off` switches it back ON (one undo
+// step). The shown rule itself is unchanged (the present's fit reads it too). With an ON clip under the off one the shown
+// rule wins (handlers.md NLE-CLIP-ON-KERNEL-STACK, owed).
+
+/// STRIACLIPONKERNEL: the clip tick `at` would show were off clips shown: `(track, clip)` on the highest-numbered video
+/// track whose clip at `at` is switched off.
+fn off_clip(tl: &timeline_core::Timeline, at: i64) -> Option<(usize, usize)> {
+    (0..tl.tracks.len()).rev().filter(|&i| tl.tracks[i].kind == timeline_core::Kind::Video).find_map(|i| tl.clip_at(i, at).filter(|&c| tl.tracks[i].clips[c].off).map(|c| (i, c)))
 }
