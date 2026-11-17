@@ -185,7 +185,7 @@ fn token(face: &Face, tok: &str) -> Option<Vec<SMessage>> {
         }
         ["wheel", n] => SMessage::BrowserScroll(0.0, -nle_face::WHEEL_STEP * px(n)?, 0),
         [v] if nle_face::VERBS.contains(v) => SMessage::Input { target: SURFACE.into(), text: v.to_string() },
-        [w @ ("kind" | "ease" | "export-up" | "export-down" | "export-drop"), arg] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {arg}") }, // STRIAEXPORTREORDERKEY (SR9142): `export-drop:2`; STRIAEXPORTNAMES (SR9124): `export-up:2` / `export-down:1`; NLETRANSITIONFACE (SR691): `kind:W007`, `ease:in`
+        [w @ ("kind" | "ease" | "export-up" | "export-down" | "export-drop"), arg] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {arg}") }, ["export-preset-run", name] => SMessage::Input { target: SURFACE.into(), text: format!("export-preset run {name}") }, // STRIAEXPORTPRESETDIR (SR9218): `export-preset-run:<name>` runs a preset by name; STRIAEXPORTREORDERKEY (SR9142): `export-drop:2`; STRIAEXPORTNAMES (SR9124): `export-up:2` / `export-down:1`; NLETRANSITIONFACE (SR691): `kind:W007`, `ease:in`
         ["help"] => SMessage::Input { target: SURFACE.into(), text: "help".into() }, // NLE5DKEYSHELP (SR744) / NLE5DKEYSHELPBUTTON (SR765): the keys help word and button
         _ => return None,
     };
@@ -253,7 +253,7 @@ fn witness(c: &Cli, mut face: Face) -> i32 {
     let clip = st.selected().map(|c| format!("\"{}:{}:{}\"", c.at, c.src_in, c.src_out)).unwrap_or_else(|| "null".into());
     let err = errors.join("; ").replace('"', "'");
     let meters = meters_json(c, &face) + &help_json(&face); // NLE5DKEYSHELP (SR744): `"help":true` while the keys help shows (file tail)
-    let presses = presses_json(c, &presses); let export = export_json(&face) + &range_json(&face) + &reel_json(&face) + &markers_json(&face) + &queued_json(&face); // NLEFACEEXPORT (SR694): the running export's reading (file tail); NLE5DEXPORTRANGE (SR717): the marks' range (file tail); STRIAINFOREEL (SR743): the selected reel (file tail); STRIAMARKERS (SR835): the markers (file tail); STRIAEXPORTQUEUEMORE (SR971): the waiting count (file tail)
+    let presses = presses_json(c, &presses); let export = export_json(&face) + &range_json(&face) + &reel_json(&face) + &markers_json(&face) + &queued_json(&face) + &presets_json(&face); // STRIAEXPORTPRESETDIR (SR9218): the document's export presets (file tail); NLEFACEEXPORT (SR694): the running export's reading (file tail); NLE5DEXPORTRANGE (SR717): the marks' range (file tail); STRIAINFOREEL (SR743): the selected reel (file tail); STRIAMARKERS (SR835): the markers (file tail); STRIAEXPORTQUEUEMORE (SR971): the waiting count (file tail)
     println!(
         "{{\"playhead\":{},\"tracks\":{},\"clips\":{},\"selection\":{sel},\"clip\":{clip},\"playing\":{},\"rate\":{},\"undo\":{},\"zoom\":{},\"w\":{width},\"h\":{height},\"fnv\":\"{:016x}\",\"errors\":\"{err}\",\"set\":{},\"transition\":{},\"dirty\":{}{meters}{presses}{fnvs}{export}{}}}",
         st.playhead,
@@ -1023,5 +1023,66 @@ mod striaexportqueuemore_tests {
         assert!(!other.exists(), "the dropped request made nothing");
         let _ = std::fs::remove_dir_all(&dir);
         println!("striaexportqueuemore witness: ,\"queued\":1 then cleared");
+    }
+}
+
+// ---- STRIAEXPORTPRESETDIR (LEDGER SR9218): the witness's export presets (named tail block) ----
+/// The witness's `"presets"` field: every export preset of the document as `{"name","format","audio","range","dir"}` in
+/// stored order (`range` the kind: `all`, `marks` or `marker`; `dir` as the document stores it, relative to its folder
+/// when under it), only when the document holds one (a `"` shown `'`, `markers_json`'s rule); the default line is unchanged.
+fn presets_json(face: &Face) -> String {
+    let p = &face.state.timeline.export_presets;
+    if p.is_empty() {
+        return String::new();
+    }
+    let q = |s: &str| s.replace('"', "'");
+    let items: Vec<String> = p
+        .iter()
+        .map(|k| {
+            let range = match k.range {
+                timeline_core::PresetRange::Whole => "all",
+                timeline_core::PresetRange::Marks(..) => "marks",
+                timeline_core::PresetRange::Marker(_) => "marker",
+            };
+            format!("{{\"name\":\"{}\",\"format\":\"{}\",\"audio\":\"{}\",\"range\":\"{range}\",\"dir\":\"{}\"}}", q(&k.name), q(&k.fmt), q(&k.audio), q(&k.dir))
+        })
+        .collect();
+    format!(",\"presets\":[{}]", items.join(","))
+}
+
+#[cfg(test)]
+mod striaexportpresetdir_tests {
+    use super::*;
+
+    fn preset(name: &str, dir: &str, range: timeline_core::PresetRange) -> timeline_core::ExportPreset {
+        timeline_core::ExportPreset { name: name.to_string(), dir: dir.to_string(), fmt: "png".to_string(), audio: "aac:96".to_string(), range }
+    }
+
+    /// STRIAEXPORTPRESETDIR M3: no `"presets"` on a fresh face; two presets (a relative directory, a marker range) listed
+    /// in stored order with the directory as stored.
+    #[test]
+    fn striaexportpresetdir_witness_presets_field() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        assert_eq!(presets_json(&face), "");
+        assert!(face.state.save_export_preset(preset("Daily cut", "out", timeline_core::PresetRange::Whole)));
+        assert!(face.state.save_export_preset(preset("Take \"1\"", "/abs/x", timeline_core::PresetRange::Marker("Take".to_string()))));
+        assert_eq!(
+            presets_json(&face),
+            r#","presets":[{"name":"Daily cut","format":"png","audio":"aac:96","range":"all","dir":"out"},{"name":"Take '1'","format":"png","audio":"aac:96","range":"marker","dir":"/abs/x"}]"#
+        );
+        println!("striaexportpresetdir witness: {}", presets_json(&face));
+    }
+
+    /// STRIAEXPORTPRESETDIR M3: `export-preset-run:<name>` carries the name (spaces kept) to the face's word; a name holding
+    /// `:` is a bad token (owed NLE-EXPORT-PRESET-WITNESS-COLON).
+    #[test]
+    fn striaexportpresetdir_run_token() {
+        let (tl, src) = nle_face::synth_fixture();
+        let face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let ms = token(&face, "export-preset-run:Daily cut").expect("the token");
+        assert!(matches!(ms.as_slice(), [SMessage::Input { text, .. }] if text == "export-preset run Daily cut"), "{ms:?}");
+        assert!(token(&face, "export-preset-run:a:b").is_none());
+        assert!(token(&face, "export-preset-run").is_none());
     }
 }
