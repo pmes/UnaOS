@@ -4145,3 +4145,24 @@ fn striafillgapskip_face_note() {
     assert_eq!(face.state.timeline.tracks[0].clips[1].end(), 25);
     println!("striafillgapskip: face fill-gap skip -> {}", face.note.as_deref().unwrap_or(""));
 }
+
+// ---- STRIAFILLGAPSKIPWHY (LEDGER SR9544): the face's `fill-gap skip` note groups its reasons (named tail block) ----
+
+/// Synth with V1's first clip re-cut to A 45..50 (no source room after it) and all three V1 clips selected: `fill-gap
+/// skip` fills B (end 25), passes over the first (no source room) and the last (no gap) in ONE undo step, and notes
+/// `fill-gap: 1 clip filled, 2 skipped (1 no source room, 1 no gap)`.
+#[test]
+fn striafillgapskipwhy_face_note() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (mut tl0, src) = synth_fixture();
+    tl0.tracks[0].clips[0] = Clip::new(tl0.tracks[0].clips[0].src, 45, 50, 0);
+    tl0.validate().unwrap();
+    let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.select_many(&[(0, 0), (0, 1), (0, 2)], false);
+    assert!(face.verb("fill-gap skip"));
+    assert_eq!(face.last_error.take(), None);
+    assert_eq!(face.note.as_deref(), Some("fill-gap: 1 clip filled, 2 skipped (1 no source room, 1 no gap)"));
+    assert_eq!((face.state.timeline.clone(), face.state.undo_depth()), (tl0.trim_out(0, 1, 15).unwrap(), 1));
+    assert_eq!(face.state.timeline.tracks[0].clips[1].end(), 25);
+    println!("striafillgapskipwhy: face fill-gap skip -> {}", face.note.as_deref().unwrap_or(""));
+}

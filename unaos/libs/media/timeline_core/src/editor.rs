@@ -832,11 +832,11 @@ impl EditorState {
 // clips, so the later picks' indices hold across the loop and the selection needs no re-pick.
 impl EditorState {
     /// STRIACLIPFILLGAPMORE: fill the gap on `edge`'s side of every selected clip, last clip first, one commit.
-    pub fn fill_set(&mut self, edge: Edge, partial: bool, skip: bool) -> Result<(usize, usize), EditError> { // STRIAFILLGAPSKIP (SR9514): `skip` and `(filled, skipped)` (file tail); STRIAFILLGAPPARTIAL (SR9498): `partial` passed to the ONE `fill_step` (file tail)
+    pub fn fill_set(&mut self, edge: Edge, partial: bool, skip: bool) -> Result<(usize, [usize; 4]), EditError> { // STRIAFILLGAPSKIPWHY (SR9544): a skipped count per reason, `FILL_WHY`'s order (file tail); STRIAFILLGAPSKIP (SR9514): `skip` and `(filled, skipped)` (file tail); STRIAFILLGAPPARTIAL (SR9498): `partial` passed to the ONE `fill_step` (file tail)
         self.selection.ok_or(EditError::NoClip)?;
-        let (mut tl, mut filled, mut skipped, mut first) = (self.timeline.clone(), 0usize, 0usize, None); // STRIAFILLGAPSKIP (SR9514): the counts and the first skipped refusal
+        let (mut tl, mut filled, mut skipped, mut first) = (self.timeline.clone(), 0usize, [0usize; 4], None); // STRIAFILLGAPSKIPWHY (SR9544): the counts by reason; STRIAFILLGAPSKIP (SR9514): the counts and the first skipped refusal
         for pick in crate::picks_desc(&self.timeline, &self.set)? {
-            match fill_step(&tl, pick, edge, partial) { Ok(next) => { tl = next; filled += 1 } Err(e) if skip && fill_no_room(e) => { skipped += 1; first.get_or_insert(e); } Err(e) => return Err(e) } // STRIAFILLGAPSKIP (SR9514): a clip with no source room passed over under `skip`; STRIAFILLGAPPARTIAL (SR9498): the single-clip words pass their mode; STRIAFILLGAPSPARTIAL (SR9470)
+            match fill_step(&tl, pick, edge, partial) { Ok(next) => { tl = next; filled += 1 } Err(e) => match fill_why(e, 1).filter(|_| skip) { Some((k, _)) => { skipped[k] += 1; first.get_or_insert(e); } None => return Err(e) } } // STRIAFILLGAPSKIPWHY (SR9544): every per-clip refusal passed over under `skip`, counted by reason (file tail); STRIAFILLGAPSKIP (SR9514): a clip with no source room passed over under `skip`; STRIAFILLGAPPARTIAL (SR9498): the single-clip words pass their mode; STRIAFILLGAPSPARTIAL (SR9470)
         }
         if let (0, Some(e)) = (filled, first) { return Err(e); } self.commit(tl); // STRIAFILLGAPSKIP (SR9514): none filled refuses with the first refusal, nothing committed
         Ok((filled, skipped)) // STRIAFILLGAPSKIP (SR9514): the counts
@@ -1003,12 +1003,7 @@ pub fn fill_gaps_note_parts(word: &str, filled: usize, parts: usize, skipped: us
 // `skip`: a selected clip whose fill refuses for want of source room (`OutOfSource` out, `Negative` in) is passed over and
 // counted, the rest are filled through the ONE `fill_step` in ONE commit (one undo step); none filled refuses with the
 // first refusal and commits nothing. Any other refusal (NoGap, a transition, a handle) still refuses the whole word
-// (owed NLE-FILL-GAP-SKIP-WHY). ONE token reader `fill_gap_args` reads behind THE word match `fill_gaps_split`.
-
-/// STRIAFILLGAPSKIP: a refusal for want of source room on the fill's edge (`skip` passes the clip over).
-fn fill_no_room(e: EditError) -> bool {
-    matches!(e, EditError::OutOfSource | EditError::Negative)
-}
+// (built by SR9544: `skip` passes over those too). ONE token reader `fill_gap_args` reads behind THE word match `fill_gaps_split`.
 
 /// STRIAFILLGAPSKIP: `(word, edge, partial, skip)` for a fill word whose arguments are `partial` / `skip`, each at most
 /// once, in either order (`skip` on `fill-gap` / `fill-gap-before` only); `None` for anything else.
@@ -1034,6 +1029,41 @@ fn fill_gap_bad(v: &str, w: &str, arg: &str) -> Option<alloc::string::String> {
 }
 
 /// STRIAFILLGAPSKIP: the face note of a `skip` fill: `fill-gap: 1 clip filled, 2 skipped (no source room)`.
-pub fn fill_gap_skip_note(word: &str, filled: usize, skipped: usize) -> alloc::string::String {
-    alloc::format!("{word}: {filled} clip{} filled, {skipped} skipped (no source room)", if filled == 1 { "" } else { "s" })
+/// STRIAFILLGAPSKIPWHY (SR9544): `skipped` is the count per reason in `FILL_WHY`'s order; the reasons are grouped (file tail).
+pub fn fill_gap_skip_note(word: &str, filled: usize, skipped: [usize; 4]) -> alloc::string::String {
+    alloc::format!("{word}: {filled} clip{} filled, {} skipped{}", if filled == 1 { "" } else { "s" }, skipped.iter().sum::<usize>(), fill_why_groups(skipped))
+}
+
+// ---- STRIAFILLGAPSKIPWHY (LEDGER SR9544): `skip` passes over every per-clip refusal, grouped on the note (named tail block) ----
+// Under `skip`, SR9514's ONE set fn `fill_set` passes over every refusal `fill_step` can raise for ONE clip: no source room
+// (`OutOfSource` out, `Negative` in), no gap (`NoGap`), a transition (`Transition`) and a handle (`Handle`), each counted
+// in its group. The whole word still refuses on the rest: nothing selected or a stale pick (`NoClip` / `NoTrack`, raised
+// before the loop), a clip naming a missing source (`NoSource`, a broken document), and the variants a lengthening trim
+// of a validated timeline cannot raise. None filled refuses with the first refusal and commits nothing (SR9514's rule).
+// The note groups the reasons in `FILL_WHY`'s order: `fill-gap: 2 clips filled, 3 skipped (2 no source room, 1 no gap)`;
+// one group keeps the parent's shape `1 skipped (no source room)`; none skipped reads `0 skipped`.
+
+/// STRIAFILLGAPSKIPWHY: the skip groups in note order, one variant standing for each slot of [`fill_why`].
+const FILL_WHY: [EditError; 4] = [EditError::OutOfSource, EditError::NoGap, EditError::Transition, EditError::Handle];
+
+/// STRIAFILLGAPSKIPWHY: a per-clip fill refusal's group slot and its phrase for `n` clips; `None` refuses the whole word.
+fn fill_why(e: EditError, n: usize) -> Option<(usize, &'static str)> {
+    let one = n == 1;
+    Some(match e {
+        EditError::OutOfSource | EditError::Negative => (0, "no source room"),
+        EditError::NoGap => (1, if one { "no gap" } else { "no gaps" }),
+        EditError::Transition => (2, if one { "transition" } else { "transitions" }),
+        EditError::Handle => (3, if one { "handle" } else { "handles" }),
+        _ => return None,
+    })
+}
+
+/// STRIAFILLGAPSKIPWHY: the note's reasons: `""` none skipped, ` (<phrase>)` one group, ` (2 no source room, 1 no gap)` more.
+fn fill_why_groups(skipped: [usize; 4]) -> alloc::string::String {
+    let groups: Vec<(usize, &str)> = FILL_WHY.iter().zip(skipped).filter(|&(_, n)| n > 0).filter_map(|(&e, n)| fill_why(e, n).map(|(_, w)| (n, w))).collect();
+    match groups.as_slice() {
+        [] => alloc::string::String::new(),
+        [(_, w)] => alloc::format!(" ({w})"),
+        _ => alloc::format!(" ({})", groups.iter().map(|(n, w)| alloc::format!("{n} {w}")).collect::<Vec<_>>().join(", ")),
+    }
 }

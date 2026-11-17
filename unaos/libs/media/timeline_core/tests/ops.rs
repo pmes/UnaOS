@@ -934,7 +934,7 @@ fn striafillgappartial_in_edge_and_no_room() {
 
 /// SR9498's track (X 5..15 gap 5, B 20..30 of a 12-tick source gap 10, C at 40): X and B selected, `fill-gap skip` fills
 /// X and passes B over (no source room), ONE undo step; `partial skip` in either order fills both; B alone refuses
-/// trim_out's own way and nothing moves; a NoGap clip in the set still refuses the whole word.
+/// trim_out's own way and nothing moves; a NoGap clip in the set is passed over too (STRIAFILLGAPSKIPWHY SR9544).
 #[test]
 fn striafillgapskip_out_edge_set() {
     use timeline_core::editor::{Edge, EditorState, fill_gap_args, fill_gaps_bad_arg, fill_gap_skip_note};
@@ -952,14 +952,14 @@ fn striafillgapskip_out_edge_set() {
     assert_eq!(fill_gaps_bad_arg("fill-gaps skip").as_deref(), Some("fill-gaps: 'skip' is not partial"));
     assert_eq!(fill_gaps_bad_arg("fill-gap partial x").as_deref(), Some("fill-gap: 'partial x' is not partial or skip"));
     assert_eq!((fill_gaps_bad_arg("fill-gap skip"), fill_gaps_bad_arg("fill-gap-before skip partial")), (None, None));
-    assert_eq!(fill_gap_skip_note("fill-gap", 1, 0), "fill-gap: 1 clip filled, 0 skipped (no source room)");
-    assert_eq!(fill_gap_skip_note("fill-gap-before", 2, 1), "fill-gap-before: 2 clips filled, 1 skipped (no source room)");
+    assert_eq!(fill_gap_skip_note("fill-gap", 1, [0; 4]), "fill-gap: 1 clip filled, 0 skipped"); // STRIAFILLGAPSKIPWHY (SR9544): none skipped names no reason
+    assert_eq!(fill_gap_skip_note("fill-gap-before", 2, [1, 0, 0, 0]), "fill-gap-before: 2 clips filled, 1 skipped (no source room)"); // STRIAFILLGAPSKIPWHY (SR9544): the counts by reason
     let mut st = EditorState::new(tl.clone());
     st.select_many(&[(0, 0), (0, 1)], false);
     assert_eq!(st.verb("fill-gap skip"), Some(Ok(())));
     assert_eq!((st.timeline.clone(), st.undo_depth()), (tl.trim_out(0, 0, 25).unwrap(), 1));
     assert!(st.undo());
-    assert_eq!(st.fill_set(Edge::Out, false, true), Ok((1, 1)));
+    assert_eq!(st.fill_set(Edge::Out, false, true), Ok((1, [1, 0, 0, 0]))); // STRIAFILLGAPSKIPWHY (SR9544): the counts by reason
     assert!(st.undo());
     let both = tl.trim_out(0, 1, 12).unwrap().trim_out(0, 0, 25).unwrap();
     for w in ["fill-gap partial skip", "fill-gap skip partial"] {
@@ -972,8 +972,8 @@ fn striafillgapskip_out_edge_set() {
     assert_eq!(st.verb("fill-gap skip"), Some(Err(refusal)));
     assert_eq!((st.timeline.clone(), st.undo_depth()), (tl.clone(), 0));
     st.select_many(&[(0, 0), (0, 2)], false);
-    assert_eq!(st.verb("fill-gap skip"), Some(Err(EditError::NoGap)));
-    assert_eq!((st.timeline.clone(), st.undo_depth()), (tl, 0));
+    assert_eq!(st.verb("fill-gap skip"), Some(Ok(()))); // STRIAFILLGAPSKIPWHY (SR9544): the NoGap clip C is passed over, X filled
+    assert_eq!((st.timeline.clone(), st.undo_depth()), (tl.trim_out(0, 0, 25).unwrap(), 1)); // STRIAFILLGAPSKIPWHY (SR9544): one undo step
     println!("striafillgapskip: X filled, B skipped; partial skip both; B alone {refusal}; NoGap refuses");
 }
 
@@ -989,7 +989,7 @@ fn striafillgapskip_in_edge() {
     tl.validate().unwrap();
     let mut st = EditorState::new(tl.clone());
     st.select_many(&[(0, 0), (0, 1)], false);
-    assert_eq!(st.fill_set(Edge::In, true, true), Ok((1, 1)));
+    assert_eq!(st.fill_set(Edge::In, true, true), Ok((1, [1, 0, 0, 0]))); // STRIAFILLGAPSKIPWHY (SR9544): the counts by reason
     assert_eq!((st.timeline.clone(), st.undo_depth()), (tl.trim_in(0, 1, 0).unwrap(), 1));
     assert!(st.undo());
     assert_eq!(st.verb("fill-gap-before partial skip"), Some(Ok(())));
@@ -1000,4 +1000,37 @@ fn striafillgapskip_in_edge() {
     assert_eq!(st.verb("fill-gap-before skip"), Some(Err(refusal)));
     assert_eq!((st.timeline.clone(), st.undo_depth()), (tl, 0));
     println!("striafillgapskip: fill-gap-before partial skip -> at 27, 1 skipped; none filled {refusal}");
+}
+
+// ---- STRIAFILLGAPSKIPWHY (LEDGER SR9544): `skip` passes over every per-clip refusal, grouped on the note (named tail block) ----
+
+/// SR9514's track (X 5..15 gap 5, B 20..30 of a 12-tick source gap 10, C at 40 the last clip): all three selected,
+/// `fill-gap skip` fills X and passes over B (no source room) and C (no gap), ONE undo step; B and C alone fill none and
+/// refuse with the first refusal (C, the last clip, comes first: NoGap), nothing moved; the note groups the reasons.
+#[test]
+fn striafillgapskipwhy_groups() {
+    use timeline_core::editor::{Edge, EditorState, fill_gap_skip_note};
+    let mut tl = Timeline::new(25);
+    let a = tl.add_source("A", 100);
+    let b = tl.add_source("B", 12);
+    tl.add_track(Kind::Video);
+    tl.tracks[0].clips = vec![Clip::new(a, 10, 20, 5), Clip::new(b, 0, 10, 20), Clip::new(a, 10, 20, 40)];
+    tl.validate().unwrap();
+    let mut st = EditorState::new(tl.clone());
+    st.select_many(&[(0, 0), (0, 1), (0, 2)], false);
+    assert_eq!(st.fill_set(Edge::Out, false, true), Ok((1, [1, 1, 0, 0])));
+    assert_eq!((st.timeline.clone(), st.undo_depth()), (tl.trim_out(0, 0, 25).unwrap(), 1));
+    assert!(st.undo());
+    assert_eq!(st.verb("fill-gap skip"), Some(Ok(())));
+    assert_eq!((st.timeline.clone(), st.undo_depth()), (tl.trim_out(0, 0, 25).unwrap(), 1));
+    assert!(st.undo());
+    st.select_many(&[(0, 1), (0, 2)], false);
+    assert_eq!(st.verb("fill-gap skip"), Some(Err(EditError::NoGap)));
+    assert_eq!((st.timeline.clone(), st.undo_depth()), (tl, 0));
+    assert_eq!(fill_gap_skip_note("fill-gap", 2, [2, 1, 0, 0]), "fill-gap: 2 clips filled, 3 skipped (2 no source room, 1 no gap)");
+    assert_eq!(fill_gap_skip_note("fill-gap", 1, [0, 2, 0, 0]), "fill-gap: 1 clip filled, 2 skipped (no gaps)");
+    assert_eq!(fill_gap_skip_note("fill-gap-before", 3, [0, 0, 1, 2]), "fill-gap-before: 3 clips filled, 3 skipped (1 transition, 2 handles)");
+    assert_eq!(fill_gap_skip_note("fill-gap", 1, [1, 0, 0, 0]), "fill-gap: 1 clip filled, 1 skipped (no source room)");
+    assert_eq!(fill_gap_skip_note("fill-gap", 1, [0, 0, 2, 0]), "fill-gap: 1 clip filled, 2 skipped (transitions)");
+    println!("striafillgapskipwhy: X filled, B no source room, C no gap; B + C alone refuse NoGap");
 }

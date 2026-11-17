@@ -1110,7 +1110,7 @@ mod striafillgapskip_tests {
     use super::*;
 
     /// `--do at:12:0,fill-gap:skip` puts the clicked B's out edge on the next clip's start (25) with no error and notes
-    /// `fill-gap: 1 clip filled, 0 skipped (no source room)`; `fill-gap:bogus` names both arguments.
+    /// `fill-gap: 1 clip filled, 0 skipped` (STRIAFILLGAPSKIPWHY SR9544: none skipped names no reason); `fill-gap:bogus` names both arguments.
     #[test]
     fn striafillgapskip_do_skip() {
         let (tl, src) = nle_face::synth_fixture();
@@ -1120,7 +1120,7 @@ mod striafillgapskip_tests {
         let errors = drive(&mut face, "fill-gap:skip");
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(face.state.timeline.tracks[0].clips[1].end(), 25);
-        assert_eq!(face.message_text().as_deref(), Some("fill-gap: 1 clip filled, 0 skipped (no source room)"));
+        assert_eq!(face.message_text().as_deref(), Some("fill-gap: 1 clip filled, 0 skipped")); // STRIAFILLGAPSKIPWHY (SR9544): none skipped names no reason
         println!("striafillgapskip: --do fill-gap:skip -> end 25; bogus names both arguments");
     }
 }
