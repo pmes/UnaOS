@@ -154,7 +154,7 @@ pub fn synth_fixture() -> (Timeline, Sources) {
 /// The transport verbs a button (or the headless witness) fires as `SMessage::Input { target: SURFACE, text }`.
 /// NLESIZEPOLICYUI (SR402): `size` cycles the selected clip's reel's size policy (timeline_core's `EditorState::verb`).
 /// NLEHOSTSAVE (SR677): `save` writes the timeline to the document's path through timeline_core's ONE writer.
-pub const VERBS: [&str; 34] = ["play", "prev", "next", "split", "delete", "undo", "redo", "zoom-", "zoom+", "[", "]", "{", "}", "lift", "size", "save", "export", "in", "out", "kind", "ease", "slip-", "slip+", "slide-", "slide+", "opacity-", "opacity+", "opacity-key", "opacity-unkey", "gap-prev", "gap-next", "gap-select", "gap-close", "help"]; // STRIAGAPWORDSKEYS (SR9307): the four gap words are transport buttons (file tail); STRIAOPACITYKEYSFACE (SR9085): `opacity-key` / `opacity-unkey` are transport buttons (the point at the playhead); STRIAOPACITYFACE (SR898): `opacity-` / `opacity+` step the selection's opacity 10 % (file tail); NLEFACEEXPORT (SR694): `export [<dir>] [h264|png|i420|y4m|raw]` off the face's thread (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` cycle the selected transition (file tail); NLE5DEXPORTRANGE (SR717): `in` / `out` mark the export range (file tail); NLE3ESLIPFACE (SR737): one-frame slip / slide (file tail); NLE5DKEYSHELPBUTTON (SR765): help (file tail)
+pub const VERBS: [&str; 35] = ["play", "prev", "next", "split", "delete", "undo", "redo", "zoom-", "zoom+", "[", "]", "{", "}", "lift", "size", "save", "export", "in", "out", "kind", "ease", "slip-", "slip+", "slide-", "slide+", "opacity-", "opacity+", "opacity-key", "opacity-unkey", "gap-prev", "gap-next", "gap-select", "gap-close", "gap-close-all", "help"]; // STRIAGAPCLOSEALL (SR9329): `gap-close-all` closes every gap of the gap words' track (file tail); STRIAGAPWORDSKEYS (SR9307): the four gap words are transport buttons (file tail); STRIAOPACITYKEYSFACE (SR9085): `opacity-key` / `opacity-unkey` are transport buttons (the point at the playhead); STRIAOPACITYFACE (SR898): `opacity-` / `opacity+` step the selection's opacity 10 % (file tail); NLEFACEEXPORT (SR694): `export [<dir>] [h264|png|i420|y4m|raw]` off the face's thread (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` cycle the selected transition (file tail); NLE5DEXPORTRANGE (SR717): `in` / `out` mark the export range (file tail); NLE3ESLIPFACE (SR737): one-frame slip / slide (file tail); NLE5DKEYSHELPBUTTON (SR765): help (file tail)
 
 /// One editor window's model: the state, the media, the canvas size and pixel order, the transport.
 pub struct Face {
@@ -3186,20 +3186,26 @@ impl Face {
 impl Face {
     /// STRIAGAPWORDSKEYS: a gap word through the one dispatch, its span on the note; `None` for any other word.
     fn gap_word(&mut self, v: &str) -> Option<bool> {
-        if !matches!(v, "gap-prev" | "gap-next" | "gap-select" | "gap-close") {
+        if !matches!(v, "gap-prev" | "gap-next" | "gap-select" | "gap-close" | "gap-close-all") {
             return None;
         }
-        let before = self.state.gap_here();
+        let before = self.state.gap_here(); let n = self.state.gap_count(); // STRIAGAPCLOSEALL (SR9329): the gaps `gap-close-all` will close (file tail)
         match self.state.verb(v).unwrap_or(Err(EditError::Gap)) {
             Ok(()) => {
                 let span = if v == "gap-close" { before } else { self.state.gap_here() };
                 let fps = self.state.timeline.fps();
                 let at = |t: i64| fps.map_or_else(|| t.to_string(), |f| timeline_core::edl::timecode(t, f));
                 self.last_error = None;
-                self.note = span.map(|(a, b)| format!("{v}: gap {} - {}", at(a), at(b)));
+                self.note = if v == "gap-close-all" { Some(format!("{v}: {n} gap{} closed", if n == 1 { "" } else { "s" })) } else { span.map(|(a, b)| format!("{v}: gap {} - {}", at(a), at(b))) }; // STRIAGAPCLOSEALL (SR9329): the count closed (file tail)
             }
             Err(e) => self.last_error = Some(format!("{v}: {e}")),
         }
         Some(true)
     }
 }
+
+// ---- STRIAGAPCLOSEALL (LEDGER SR9329): gap-close-all on the transport (named tail block) ----
+// `gap-close-all` (VERBS, the transport's `Close Gaps` button; no key: the chord table is full) goes through the parent
+// `gap_word` (one word list, the one dispatch): every gap of the gap words' track closed in ONE undo step, the note
+// `gap-close-all: <n> gaps closed` (`1 gap closed`), the count read before the close; a refusal reads
+// `gap-close-all: <EditError>` in `last_error`. No new fn.
