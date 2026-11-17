@@ -16298,7 +16298,7 @@ impl Face {
             Ok(()) => {
                 let span = if v == "gap-close" { before } else { self.state.gap_here() };
                 let fps = self.state.timeline.fps();
-                let at = |t: i64| fps.map_or_else(|| t.to_string(), |f| timeline_core::edl::timecode(t, f));
+                let at = |t: i64| gaps_at(fps, t); // STRIAGAPSNOTELEN (SR9454): the point-in-time rule, one fn (file tail)
                 self.last_error = None;
                 self.note = if v == "gap-close-sync" { Some(format!("{v}: {sn} span{} closed, {st} ticks", if sn == 1 { "" } else { "s" })) } else if v == "gap-close-tracks" { Some(format!("{v}: {gn} gap{} closed on {gm} track{}", if gn == 1 { "" } else { "s" }, if gm == 1 { "" } else { "s" })) } else if v == "gap-close-all" { Some(format!("{v}: {n} gap{} closed", if n == 1 { "" } else { "s" })) } else { span.map(|(a, b)| format!("{v}: gap {} - {}", at(a), at(b))) }; // STRIAGAPCLOSETRACKS (SR9351): the gaps and tracks closed (file tail); STRIAGAPCLOSEALL (SR9329): the count closed (file tail); STRIAGAPCLOSESYNC (SR9375): the spans and ticks closed (file tail)
             }
@@ -17832,7 +17832,7 @@ fn marks_playhead_text(marks: (Option<i64>, Option<i64>), ph: i64, fps: Option<u
 // call per track), the common part from `Timeline::common_gaps` when a span exists; tracks with no gap are left out; no
 // gap anywhere (or no track): `gaps: none`. It does not consult the gap words' track. Any other argument is refused
 // `gaps: '<arg>' is not all` in `last_error`. Both notes write their lengths through `gaps_len`: a timecode when the time
-// base is `1/fps`, else `<n> tick(s)`. A view word: no commit, no undo step, not dirty. Owed: NLE-GAPS-NOTE-ALL-LEN.
+// base is `1/fps`, else `<n> tick(s)`. A view word: no commit, no undo step, not dirty. NLE-GAPS-NOTE-ALL-LEN: built by SR9454.
 
 /// STRIAGAPSNOTEALL: a gap length `n` as the face writes it: `HH:MM:SS:FF` when the time base is `1/fps`, else
 /// `<n> tick(s)`. Fold swap: the fps arm becomes `timeline_core::editor::jump_tc` when it lands (its None arm writes a
@@ -17856,16 +17856,16 @@ impl Face {
         if rest.is_empty() {
             return None;
         }
-        if rest != ["all"] {
-            self.last_error = Some(format!("gaps: '{}' is not all", rest.join(" ")));
+        if rest == ["longest"] { return Some(self.gaps_longest_word()); } if rest != ["all"] { // STRIAGAPSNOTELEN (SR9454): `gaps longest` (file tail)
+            self.last_error = Some(format!("gaps: '{}' is not all or longest", rest.join(" "))); // STRIAGAPSNOTELEN (SR9454): the refusal names both
             return Some(true);
         }
         let tl = &self.state.timeline;
         let s = |n: usize| if n == 1 { "" } else { "s" };
         let parts: Vec<String> = (0..tl.tracks.len())
             .filter_map(|t| {
-                let n = tl.track_gaps(t).len();
-                (n > 0).then(|| format!("{} {n} gap{}", gaps_note_label(tl, t), s(n)))
+                let g = tl.track_gaps(t); let n = g.len(); // STRIAGAPSNOTELEN (SR9454): the one call's spans also give the length
+                (n > 0).then(|| format!("{} {n} gap{} {}", gaps_note_label(tl, t), s(n), gaps_len(tl, g.iter().map(|(a, b)| b - a).sum::<i64>()))) // STRIAGAPSNOTELEN (SR9454): the track's summed gap length
             })
             .collect();
         let mut note = if parts.is_empty() { String::from("gaps: none") } else { format!("gaps: {}", parts.join(", ")) };
@@ -18316,5 +18316,38 @@ impl Face {
         self.last_error = None;
         self.note = Some(format!("doc-info: {name}, {state}"));
         Some(true)
+
+// ---- STRIAGAPSNOTELEN (LEDGER SR9454): gaps all lengths and gaps longest (named tail block) ----
+// `gaps all` writes each track's summed gap length after its count, `gaps: V1 2 gaps <length>, A1 1 gap <length>; 1
+// common, <length>`, summed off the spans of the parent's one `track_gaps` call per track. `gaps longest` (taken by the
+// parent `gaps_arg_word`) notes the longest gap on the gap words' track, `gaps: longest on V1 is <length> at <time>`
+// (the gap's start; a tie takes the earlier; no gap: `gaps: none on V1`; no track: `gaps: <EditError>` as the bare word
+// refuses). Lengths through `gaps_len`, points in time through `gaps_at` (the rule `gap_word` uses too). A view word: no
+// commit, no undo step, not dirty, the playhead untouched.
+
+/// STRIAGAPSNOTELEN: a point in time `t` as the face writes it: `HH:MM:SS:FF` when the time base is `1/fps`, else the
+/// bare tick.
+fn gaps_at(fps: Option<u32>, t: i64) -> String {
+    fps.map_or_else(|| t.to_string(), |f| timeline_core::edl::timecode(t, f))
+}
+
+impl Face {
+    /// STRIAGAPSNOTELEN: `gaps longest`: the longest gap of the gap words' track and where it starts, read-only.
+    fn gaps_longest_word(&mut self) -> bool {
+        match self.state.gap_words_track() {
+            Ok(t) => {
+                let tl = &self.state.timeline;
+                let label = gaps_note_label(tl, t);
+                let best = tl.track_gaps(t).into_iter().fold(None, |m: Option<(i64, i64)>, (a, b)| if m.is_some_and(|(x, y)| y - x >= b - a) { m } else { Some((a, b)) });
+                let note = match best {
+                    None => format!("gaps: none on {label}"),
+                    Some((a, b)) => format!("gaps: longest on {label} is {} at {}", gaps_len(tl, b - a), gaps_at(tl.fps(), a)),
+                };
+                self.last_error = None;
+                self.note = Some(note);
+            }
+            Err(e) => self.last_error = Some(format!("gaps: {e}")),
+        }
+        true
     }
 }

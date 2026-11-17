@@ -26070,7 +26070,7 @@ fn striagapsnoteall_all_note() {
     face.state.seek(12);
     assert!(face.verb("gaps all"));
     assert_eq!(face.last_error.take(), None);
-    assert_eq!(face.note.as_deref(), Some("gaps: V1 1 gap, A1 1 gap; 1 common, 00:00:00:05"));
+    assert_eq!(face.note.as_deref(), Some("gaps: V1 1 gap 00:00:00:05, A1 1 gap 00:00:00:05; 1 common, 00:00:00:05")); // STRIAGAPSNOTELEN (SR9454): each track's length
     assert_eq!((face.state.undo_depth(), face.dirty(), face.state.playhead), (0, false, 12));
     assert_eq!(face.state.timeline, tl0);
     assert!(face.verb("gap-close-sync"));
@@ -26081,7 +26081,7 @@ fn striagapsnoteall_all_note() {
     tl0.tracks[0].clips.truncate(2);
     let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
     assert!(face.verb("gaps all"));
-    assert_eq!(face.note.as_deref(), Some("gaps: A1 1 gap; 1 common, 00:00:00:05"));
+    assert_eq!(face.note.as_deref(), Some("gaps: A1 1 gap 00:00:00:05; 1 common, 00:00:00:05")); // STRIAGAPSNOTELEN (SR9454): each track's length
     let (mut tl0, src) = synth_fixture();
     tl0.tracks.clear();
     let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
@@ -26102,9 +26102,9 @@ fn striagapsnoteall_ticks_and_refusal() {
     assert!(face.verb("gaps"));
     assert_eq!(face.note.as_deref(), Some("gaps: 1 gap on V1, 5 ticks; 1 common, 5 ticks"));
     assert!(face.verb("gaps all"));
-    assert_eq!(face.note.as_deref(), Some("gaps: V1 1 gap, A1 1 gap; 1 common, 5 ticks"));
+    assert_eq!(face.note.as_deref(), Some("gaps: V1 1 gap 5 ticks, A1 1 gap 5 ticks; 1 common, 5 ticks")); // STRIAGAPSNOTELEN (SR9454): each track's length
     assert!(face.verb("gaps foo"));
-    assert_eq!(face.last_error.take().as_deref(), Some("gaps: 'foo' is not all"));
+    assert_eq!(face.last_error.take().as_deref(), Some("gaps: 'foo' is not all or longest")); // STRIAGAPSNOTELEN (SR9454): the refusal names both
     assert_eq!((face.state.timeline.clone(), face.state.undo_depth(), face.dirty()), (tl0, 0, false));
     println!("striagapsnoteall: ticks and the refusal");
 }
@@ -26772,4 +26772,76 @@ fn striadocinfo_untitled_and_verbs_tail() {
     let n = VERBS.len();
     assert_eq!(&VERBS[n - 3..], &["undo-info", "doc-info", "help"]);
     println!("striadocinfo: VERBS tail {:?}", &VERBS[n - 3..]);
+
+// ---- STRIAGAPSNOTELEN (LEDGER SR9454): gaps all lengths and gaps longest (named tail block) ----
+
+/// `gaps longest` on the synth fixture (V1 and A1 each empty 20..25, fps 25) names V1's gap and its start and changes
+/// nothing; the selection names A1; a longer later gap wins; a tie takes the earlier.
+#[test]
+fn striagapsnotelen_longest() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.seek(12);
+    assert!(face.verb("gaps longest"));
+    assert_eq!(face.last_error.take(), None);
+    assert_eq!(face.note.as_deref(), Some("gaps: longest on V1 is 00:00:00:05 at 00:00:00:20"));
+    assert_eq!((face.state.undo_depth(), face.dirty(), face.state.playhead), (0, false, 12));
+    assert_eq!(face.state.timeline, tl0);
+    face.state.select(1, 0).unwrap();
+    assert!(face.verb("gaps longest"));
+    assert_eq!(face.note.as_deref(), Some("gaps: longest on A1 is 00:00:00:05 at 00:00:00:20"));
+    let (mut tl0, src) = synth_fixture();
+    tl0.tracks[0].clips[1].at = 15;
+    tl0.tracks[0].clips[2].at = 32;
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    assert!(face.verb("gaps longest"));
+    assert_eq!(face.note.as_deref(), Some("gaps: longest on V1 is 00:00:00:07 at 00:00:01:00"));
+    let (mut tl0, src) = synth_fixture();
+    tl0.tracks[0].clips[1].at = 15;
+    tl0.tracks[0].clips[2].at = 30;
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    assert!(face.verb("gaps longest"));
+    assert_eq!(face.note.as_deref(), Some("gaps: longest on V1 is 00:00:00:05 at 00:00:00:10"));
+    println!("striagapsnotelen: longest on V1, A1, the longer later gap, the tie");
+}
+
+/// A track with no gap reads `none`; an audio-only timeline refuses as the bare word does; at a time base that is not
+/// `1/fps` the length is in ticks and the start the bare tick.
+#[test]
+fn striagapsnotelen_none_and_refusal() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (mut tl0, src) = synth_fixture();
+    tl0.tracks[0].clips.truncate(2);
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    assert!(face.verb("gaps longest"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("gaps: none on V1")));
+    let (mut tl0, src) = synth_fixture();
+    tl0.tracks.remove(0);
+    let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    assert!(face.verb("gaps longest"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (Some(format!("gaps: {}", timeline_core::EditError::NoTrack)), None));
+    assert_eq!((face.state.timeline.clone(), face.state.undo_depth()), (tl0, 0));
+    let (mut tl0, src) = synth_fixture();
+    tl0.tb.num = 1001;
+    tl0.tb.den = 30000;
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    assert!(face.verb("gaps longest"));
+    assert_eq!(face.note.as_deref(), Some("gaps: longest on V1 is 5 ticks at 20"));
+    println!("striagapsnotelen: none, refused, ticks");
+}
+
+/// `gaps all` sums each track's gaps: V1 with two gaps (10..15, 25..30) and A1 with one (20..25) share no empty span.
+#[test]
+fn striagapsnotelen_all_lengths() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (mut tl0, src) = synth_fixture();
+    tl0.tracks[0].clips[1].at = 15;
+    tl0.tracks[0].clips[2].at = 30;
+    let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    assert!(face.verb("gaps all"));
+    assert_eq!(face.last_error.take(), None);
+    assert_eq!(face.note.as_deref(), Some("gaps: V1 2 gaps 00:00:00:10, A1 1 gap 00:00:00:05"));
+    assert_eq!((face.state.timeline.clone(), face.state.undo_depth(), face.dirty()), (tl0, 0, false));
+    println!("striagapsnotelen: {:?}", face.note);
 }

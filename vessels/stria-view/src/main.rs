@@ -7423,7 +7423,7 @@ mod striagapsnoteall_tests {
         let mut face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
         let errors = drive(&mut face, "gaps:all");
         assert!(errors.is_empty(), "{errors:?}");
-        assert_eq!(face.message_text().as_deref(), Some("gaps: V1 1 gap, A1 1 gap; 1 common, 00:00:00:05"));
+        assert_eq!(face.message_text().as_deref(), Some("gaps: V1 1 gap 00:00:00:05, A1 1 gap 00:00:00:05; 1 common, 00:00:00:05")); // STRIAGAPSNOTELEN (SR9454): each track's length
         assert_eq!((face.state.undo_depth(), face.state.timeline == tl), (0, true));
         println!("striagapsnoteall: {:?}", face.message_text());
     }
@@ -7766,5 +7766,21 @@ mod striadocinfo_tests {
         assert_eq!(face.message_text().as_deref(), Some("doc-info: untitled, never saved"));
         assert_eq!((face.state.undo_depth(), face.state.redo_depth()), (1, 0));
         println!("striadocinfo: buttons {:?}", &ids[n - 3..]);
+// ---- STRIAGAPSNOTELEN (LEDGER SR9454): the gaps:longest token (named tail block) ----
+#[cfg(test)]
+mod striagapsnotelen_tests {
+    use super::*;
+
+    /// `gaps:longest` rides the arg arm to `gaps longest`: the message names V1's gap of the synth fixture by length and
+    /// start, with no undo step and the timeline unchanged.
+    #[test]
+    fn striagapsnotelen_token() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
+        let errors = drive(&mut face, "gaps:longest");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.message_text().as_deref(), Some("gaps: longest on V1 is 00:00:00:05 at 00:00:00:20"));
+        assert_eq!((face.state.undo_depth(), face.state.timeline == tl), (0, true));
+        println!("striagapsnotelen: {:?}", face.message_text());
     }
 }
