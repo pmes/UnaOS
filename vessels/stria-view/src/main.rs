@@ -17,7 +17,7 @@
 //! `--do`: comma-separated transport verbs (`stria::nle_face::VERBS`), `at:<tick>:<track>` (a click on that track at
 //! that tick) and `ruler:<tick>` (a click on the ruler); STRIAFREEZEMORE (SR970): `freeze:<len>`, `freeze-all:<len>`, `title:<text>`, `retitle:<text>` (the word, a space, everything after the first `:`); STRIAFREEZETHREE (SR9029): `title-style:<key=value ...>`. NLE2B (SR208), the gestures as a face sends them:
 //! `press:<x>:<y>` / `move:<x>:<y>` (surface pixels), `release` (at the last pointer: `BrowserButton` up + `BrowserClick`),
-//! `key:<name>` (as GTK sends it: `BrowserKey`, plus `BrowserText` for a one-character key; `key:space` types a space; a Ctrl / Meta chord on c, v or a is GTK's `BrowserCopy` / `BrowserPaste` / `BrowserSelectAll`, and `rawkey:<name>` is always the `BrowserKey`: STRIAWITNESSGTKKEYS SR9405; `emptykey:<name>` is GTK on an empty OS clipboard: a paste chord sends nothing, any other name as `key:` (STRIAWITNESSEMPTYPASTE SR9428))
+//! `key:<name>` (as GTK sends it: `BrowserKey`, plus `BrowserText` for a one-character key; `key:space` types a space; a Ctrl / Meta chord on c, v or a is GTK's `BrowserCopy` / `BrowserPaste` / `BrowserSelectAll`, and `rawkey:<name>` is always the `BrowserKey`: STRIAWITNESSGTKKEYS SR9405; `emptykey:<name>` is GTK on an empty OS clipboard: a paste chord sends nothing, any other name as `key:` (STRIAWITNESSEMPTYPASTE SR9428); `clip:empty` makes every later `key:` behave as `emptykey:`, `clip:text` (the default) restores it (STRIAWITNESSCLIPTEXT SR9444))
 //! and `wheel:<n>` (n notches at the last pointer, n > 0 up = zoom in). The JSON line also carries `playing`, `rate`
 //! and the selected clip as `clip: "<at>:<src_in>:<src_out>"`. NLE2c (SR217): `shift:<token>` / `alt:<token>` set
 //! `MOD_SHIFT` / `MOD_ALT` in the `mods` of every press the token sends (NLE2-MODS SR306, as both faces send them: add to
@@ -69,7 +69,7 @@ struct Cli {
 /// SURFACEID (SR332): the second Surface of `--two-surfaces` (no painter: a press on it must not reach the editor).
 const AUX_SURFACE: &str = "stria.nle.aux";
 
-const USAGE: &str = "usage: stria-view <edl> [--fps N] --src REEL=<media|dir/frame_%04d.png> ... | --synth  [--size WxH] [--do SCRIPT] [--out shot.rgba] [--labels] [--two-surfaces | --split [--bin]] [--mute] [--presets] [--keys MAP] [--peak-cache | --no-peak-cache] [--keys FILE] [--keys-dump] [--served] [--clips]  (SCRIPT: verbs, at:T:ROW, ruler:T, press:X:Y, move:X:Y, release, key:NAME, rawkey:NAME, emptykey:NAME, wheel:N, marquee:X0:Y0:X1:Y1, shift:TOKEN, alt:TOKEN, transition:T:I, meters, tick:N, wait[:KIND[:TICKS]], watch, aux:TOKEN, bin:ROW, freeze:LEN, freeze-all:LEN, title:TEXT, retitle:TEXT, binsize:W:H, binwheel:N, source:REEL, binload:ROW, play-around:PRE:POST)"; // STRIAWITNESSWAIT (SR9222): wait[:export|proxy|normalize|loudness|thumbs]; STRIAWITNESSWAITMORE (SR9237): `--served`, and a wait bound of TICKS (digits, at least 1; default 3000); STRIAWITNESSWATCH (SR9255): `watch`, one idle reel-watch pass
+const USAGE: &str = "usage: stria-view <edl> [--fps N] --src REEL=<media|dir/frame_%04d.png> ... | --synth  [--size WxH] [--do SCRIPT] [--out shot.rgba] [--labels] [--two-surfaces | --split [--bin]] [--mute] [--presets] [--keys MAP] [--peak-cache | --no-peak-cache] [--keys FILE] [--keys-dump] [--served] [--clips]  (SCRIPT: verbs, at:T:ROW, ruler:T, press:X:Y, move:X:Y, release, key:NAME, rawkey:NAME, emptykey:NAME, clip:empty, clip:text, wheel:N, marquee:X0:Y0:X1:Y1, shift:TOKEN, alt:TOKEN, transition:T:I, meters, tick:N, wait[:KIND[:TICKS]], watch, aux:TOKEN, bin:ROW, freeze:LEN, freeze-all:LEN, title:TEXT, retitle:TEXT, binsize:W:H, binwheel:N, source:REEL, binload:ROW, play-around:PRE:POST)"; // STRIAWITNESSWAIT (SR9222): wait[:export|proxy|normalize|loudness|thumbs]; STRIAWITNESSWAITMORE (SR9237): `--served`, and a wait bound of TICKS (digits, at least 1; default 3000); STRIAWITNESSWATCH (SR9255): `watch`, one idle reel-watch pass
 
 fn die(msg: String) -> ! {
     eprintln!("stria-view: {msg}");
@@ -236,10 +236,10 @@ fn drive(face: &mut Face, script: &str) -> Vec<String> {
 /// token's pointer messages are stamped with the editor's (`aux:<token>`: the aux one's), and each press is recorded in
 /// `presses` as (its Surface, whether the face took it).
 fn drive_on(face: &mut Face, script: &str, surfaces: Option<(u32, u32)>, presses: &mut Vec<(u32, bool)>) -> Vec<String> {
-    let mut errors = Vec::new();
+    let mut errors = Vec::new(); let mut clip_empty = false; // STRIAWITNESSCLIPTEXT (SR9444): clip:empty / clip:text (file tail)
     for tok in script.split(',').filter(|t| !t.is_empty()) {
         let (tok, aux) = match tok.strip_prefix("aux:") { Some(rest) => (rest, true), None => (tok, false) };
-        match if tok == "meters" { face.feed_meters(face.state.playhead, 1); Some(Vec::new()) } else { tick_token(face, tok).or_else(|| recent_token(tok)).or_else(|| bin_token(face, tok)).or_else(|| nudge_token(tok)).or_else(|| binmore_token(face, tok)).or_else(|| binthree_token(face, tok)).or_else(|| source_token(face, tok)).or_else(|| wait_token(face, tok, &mut errors)).or_else(|| watch_token(face, tok, &mut errors)).or_else(|| token(face, tok)).or_else(|| word_token(tok)) } { // STRIAINFOREELHOVERDELAY (SR789): `tick:<n>` steps the face clock n times (file tail); STRIAPROJECTBIN (SR885): `bin:<row>` clicks the bin (file tail); STRIANUDGEMORE (SR944): the nudge words (file tail); STRIAFREEZEMORE (SR970): `freeze:<len>` / `title:<text>` ... (file tail); STRIABINMORE (SR976): `binsize:<w>:<h>` / `binwheel:<n>` (file tail); STRIABINTHREE (SR9025): `binpress` / `binmove` / `binrelease` (file tail); STRIASOURCEVIEWER (SR9045): `source:<reel>` / `binload:<row>` (file tail); STRIAWITNESSWAIT (SR9222): `wait[:<kind>]` drives the face clock until that work ends (file tail); STRIAWITNESSWATCH (SR9255): `watch` runs one idle reel-watch pass now (file tail)
+        match if tok == "meters" { face.feed_meters(face.state.playhead, 1); Some(Vec::new()) } else { striawitnesscliptext_token(face, tok, &mut clip_empty).or_else(|| tick_token(face, tok)).or_else(|| recent_token(tok)).or_else(|| bin_token(face, tok)).or_else(|| nudge_token(tok)).or_else(|| binmore_token(face, tok)).or_else(|| binthree_token(face, tok)).or_else(|| source_token(face, tok)).or_else(|| wait_token(face, tok, &mut errors)).or_else(|| watch_token(face, tok, &mut errors)).or_else(|| token(face, tok)).or_else(|| word_token(tok)) } { // STRIAINFOREELHOVERDELAY (SR789): `tick:<n>` steps the face clock n times (file tail); STRIAPROJECTBIN (SR885): `bin:<row>` clicks the bin (file tail); STRIANUDGEMORE (SR944): the nudge words (file tail); STRIAFREEZEMORE (SR970): `freeze:<len>` / `title:<text>` ... (file tail); STRIABINMORE (SR976): `binsize:<w>:<h>` / `binwheel:<n>` (file tail); STRIABINTHREE (SR9025): `binpress` / `binmove` / `binrelease` (file tail); STRIASOURCEVIEWER (SR9045): `source:<reel>` / `binload:<row>` (file tail); STRIAWITNESSWAIT (SR9222): `wait[:<kind>]` drives the face clock until that work ends (file tail); STRIAWITNESSWATCH (SR9255): `watch` runs one idle reel-watch pass now (file tail); STRIAWITNESSCLIPTEXT (SR9444): clip:empty / clip:text (file tail)
             Some(ms) => {
                 for mut m in ms {
                     if let (Some((editor, other)), Some(s)) = (surfaces, m.surface_mut()) {
@@ -7425,5 +7425,60 @@ mod striaundoinfo_tests {
         assert_eq!(face.message_text().as_deref(), Some("undo-info: 1 step back, 0 forward, the save is 1 step back"));
         assert_eq!((face.state.undo_depth(), face.state.redo_depth()), (1, 0));
         println!("striaundoinfo: buttons {:?}", &ids[n - 3..]);
+// ---- STRIAWITNESSCLIPTEXT (LEDGER SR9444): clip:empty / clip:text, the witness's OS clipboard (named tail block) ----
+
+/// The witness's OS clipboard for the tokens after it: `clip:empty` sets `empty` and `clip:text` (the default each
+/// script run starts at) clears it, each sending nothing; while `empty` is set every `key:<name>` is the parent's
+/// `emptykey:<name>` (`striawitnessemptypaste_token`: a paste chord sends nothing, the rest as `key:`). `rawkey:` and
+/// `emptykey:` are unchanged; `shift:key:..` / `alt:key:..` are not intercepted (those prefixes only stamp button
+/// mods). `None` for any other token, which goes on to `tick_token` / `token`.
+fn striawitnesscliptext_token(face: &Face, tok: &str, empty: &mut bool) -> Option<Vec<SMessage>> {
+    match tok {
+        "clip:empty" => {
+            *empty = true;
+            Some(Vec::new())
+        }
+        "clip:text" => {
+            *empty = false;
+            Some(Vec::new())
+        }
+        _ if *empty => tok.strip_prefix("key:").and_then(|n| striawitnessemptypaste_token(face, &format!("emptykey:{n}"))),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod striawitnesscliptext_tests {
+    use super::*;
+
+    /// `--do at:12:0,key:Ctrl+c,ruler:35,clip:empty,key:Ctrl+v` pastes nothing (no error, undo depth 0, tracks
+    /// unchanged); `clip:empty,key:Ctrl+v,clip:text,key:Ctrl+v` pastes once (B at 35, one undo step).
+    #[test]
+    fn striawitnesscliptext_witness_clip_state() {
+        let (tl, src) = nle_face::synth_fixture();
+        let tl0 = tl.clone();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let mut empty = true;
+        for t in ["key:Ctrl+v", "key:Meta+Shift+V"] {
+            assert!(matches!(striawitnesscliptext_token(&face, t, &mut empty).as_deref(), Some([])), "{t}");
+        }
+        assert!(matches!(striawitnesscliptext_token(&face, "key:Ctrl+a", &mut empty).as_deref(), Some([SMessage::BrowserSelectAll])));
+        assert!(matches!(striawitnesscliptext_token(&face, "key:x", &mut empty).as_deref(), Some([SMessage::BrowserKey(k), SMessage::BrowserText(t)]) if k == "x" && t == "x"));
+        assert!(matches!(striawitnesscliptext_token(&face, "clip:text", &mut empty).as_deref(), Some([])));
+        assert!(!empty);
+        assert!(striawitnesscliptext_token(&face, "key:Ctrl+v", &mut empty).is_none());
+        assert!(matches!(striawitnesscliptext_token(&face, "clip:empty", &mut empty).as_deref(), Some([])));
+        assert!(empty);
+        let errors = drive(&mut face, "at:12:0,key:Ctrl+c,ruler:35,clip:empty,key:Ctrl+v");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.state.timeline.tracks, tl0.tracks);
+        assert_eq!(face.state.undo_depth(), 0);
+        let errors = drive(&mut face, "clip:empty,key:Ctrl+v,clip:text,key:Ctrl+v");
+        assert!(errors.is_empty(), "{errors:?}");
+        let v1 = &face.state.timeline.tracks[0].clips;
+        assert_eq!(v1.last().map(|c| (c.src_in, c.src_out, c.at)), Some((0, 10, 35)));
+        assert_eq!(face.state.undo_depth(), 1);
+        assert_eq!(drive(&mut face, "clip:bogus"), vec!["bad token clip:bogus".to_string()]);
+        println!("striawitnesscliptext witness: clip:empty key:Ctrl+v -> nothing; clip:text -> paste");
     }
 }
