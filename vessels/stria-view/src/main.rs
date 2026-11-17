@@ -188,6 +188,7 @@ fn token(face: &Face, tok: &str) -> Option<Vec<SMessage>> {
         [w @ ("kind" | "ease" | "opacity" | "opacity-key" | "doc-info"), arg] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {arg}") }, // STRIADOCINFOPATH (SR9475): `doc-info:path`; STRIAOPACITYKEYSFACE (SR9085): `opacity-key:40`; STRIAOPACITYFACE (SR898): `opacity:50`; NLETRANSITIONFACE (SR691): `kind:W007`, `ease:in`
         [w @ ("save-as" | "save-as!"), rest @ ..] => SMessage::Input { target: SURFACE.into(), text: if rest.is_empty() { w.to_string() } else { format!("{w} {}", rest.join(":")) } }, // STRIASAVEAS (SR9570): `save-as:<path>` / `save-as!:<path>`, the colons the split took put back (`save-as:dir/a:b.edl` -> `save-as dir/a:b.edl`; a path cannot hold a comma, the script's separator)
         ["revert!"] => SMessage::Input { target: SURFACE.into(), text: "revert!".into() }, // STRIAREVERT (SR9591): the typed form that drops unsaved edits (not a button)
+        ["revert", arg] => SMessage::Input { target: SURFACE.into(), text: format!("revert {arg}") }, // STRIAREVERTINFO (SR9625): `revert:info`, what revert would do (any other arg: the face refuses it by name)
         ["help"] => SMessage::Input { target: SURFACE.into(), text: "help".into() }, // NLE5DKEYSHELP (SR744) / NLE5DKEYSHELPBUTTON (SR765): the keys help word and button
         _ => return None,
     };
@@ -1188,5 +1189,23 @@ mod striarevert_tests {
         assert_eq!(drive(&mut face, "revert!"), vec!["revert: no document path".to_string()]);
         assert_eq!(face.state.timeline, tl);
         println!("striarevert: button at {i} of {}; tokens revert / revert!", ids.len());
+    }
+}
+
+// ---- STRIAREVERTINFO (LEDGER SR9625): the `revert:info` token (named tail block) ----
+#[cfg(test)]
+mod striarevertinfo_tests {
+    use super::*;
+
+    /// `revert:info` reaches the face as `revert info`; on a pathless face it refuses by name and nothing moves.
+    #[test]
+    fn striarevertinfo_token() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
+        assert!(matches!(token(&face, "revert:info").as_deref(), Some([SMessage::Input { text, .. }]) if text == "revert info"));
+        assert_eq!(drive(&mut face, "revert:info"), vec!["revert info: no document path".to_string()]);
+        assert_eq!(drive(&mut face, "revert:what"), vec!["revert: 'what' is not info (revert, revert!, revert info)".to_string()]);
+        assert_eq!((face.state.timeline == tl, face.state.undo_depth()), (true, 0));
+        println!("striarevertinfo: revert:info -> revert info");
     }
 }

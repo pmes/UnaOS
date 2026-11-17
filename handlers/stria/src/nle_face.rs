@@ -3349,14 +3349,7 @@ impl Face {
     }
     /// STRIADOCINFOPATH: `, <n> clip(s) on <k> track(s), ends at <time>`, or `, empty` with no clip on any track.
     fn doc_info_holds(&self) -> String {
-        let tl = &self.state.timeline;
-        let n: usize = tl.tracks.iter().map(|t| t.clips.len()).sum();
-        if n == 0 {
-            return ", empty".to_string();
-        }
-        let k = tl.tracks.len();
-        let (cs, ts) = (if n == 1 { "clip" } else { "clips" }, if k == 1 { "track" } else { "tracks" });
-        format!(", {n} {cs} on {k} {ts}, ends at {}", doc_info_tc(tl.end(), tl.fps().unwrap_or(25).max(1)))
+        doc_info_holds_of(&self.state.timeline) // STRIAREVERTINFO (SR9625): the body lifted to take a timeline (file tail)
     }
 }
 
@@ -3457,28 +3450,12 @@ impl Face {
 impl Face {
     /// STRIAREVERT: `revert` / `revert!`; `None` for any other word.
     fn revert_word(&mut self, v: &str) -> Option<bool> {
-        let force = match v {
+        if let Some(r) = self.revert_info_word(v) { return Some(r); } let force = match v { // STRIAREVERTINFO (SR9625): `revert <arg>` (file tail)
             "revert" => false,
             "revert!" => true,
             _ => return None,
         };
-        let Some(path) = self.doc_path.clone() else {
-            self.last_error = Some("revert: no document path".to_string());
-            return Some(true);
-        };
-        let read = std::fs::read_to_string(&path).map_err(|e| e.to_string()).and_then(|text| timeline_core::edl::parse(&text, self.state.timeline.fps().unwrap_or(25)).map_err(|e| e.to_string()));
-        let tl = match read {
-            Ok(tl) => tl,
-            Err(e) => {
-                self.last_error = Some(format!("revert: {}: {e}", path.display()));
-                return Some(true);
-            }
-        };
-        let reels = |t: &Timeline| t.sources.iter().map(|s| (s.id, s.reel.clone())).collect::<Vec<_>>();
-        if tl.tb != self.state.timeline.tb || reels(&tl) != reels(&self.state.timeline) {
-            self.last_error = Some(format!("revert: {}: the reels changed on disk (reopen the document)", path.display()));
-            return Some(true);
-        }
+        let tl = match self.revert_judge() { Ok(tl) => tl, Err(e) => { self.last_error = Some(format!("revert{e}")); return Some(true); } }; // STRIAREVERTINFO (SR9625): the path, the one read and parse and the reels check, lifted (file tail)
         if tl == self.state.timeline {
             self.last_error = Some("revert: nothing to revert".to_string());
             return Some(true);
@@ -3493,4 +3470,83 @@ impl Face {
         self.note = Some(format!("revert: {}{} (undo brings back the timeline it replaced)", self.doc_info_name(), self.doc_info_holds()));
         Some(true)
     }
+}
+
+// ---- STRIAREVERTINFO (LEDGER SR9625): revert info says what revert would do (named tail block) ----
+// NLE-REVERT-INFO. `revert info` walks the parent's ONE read-and-judge (`Face::revert_judge`: the document path, the one
+// file read and `edl::parse`, the reels check, lifted from STRIAREVERT's `revert_word`, which calls it too) and words the
+// outcome as a note, changing nothing (no undo step, not dirty, playhead / selection / marks untouched): `revert info:
+// nothing to revert`, else `revert info: <name> on disk holds <h>, <k> unsaved edit(s) would be dropped` (<h> the disk
+// timeline's holds text through `doc_info_holds_of`, STRIADOCINFOPATH's body lifted to take a timeline; k the steps back
+// to the save, `undo_holds`; `unsaved edits would be dropped` when the save is not on the undo stack; `no unsaved edits
+// would be dropped` on a clean face). Refusals in last_error: `revert info: no document path`, `revert info: <path>:
+// <why>`, `revert info: <path>: the reels changed on disk (reopen the document)`; any other argument `revert: '<arg>' is
+// not info (revert, revert!, revert info)`. Owed: NLE-REVERT-INFO-DIFF.
+
+impl Face {
+    /// STRIAREVERTINFO: `revert <arg>`; `None` for the bare word, `revert!` (the parent's) and any other word.
+    fn revert_info_word(&mut self, v: &str) -> Option<bool> {
+        let mut words = v.split_whitespace();
+        if words.next() != Some("revert") {
+            return None;
+        }
+        let arg = words.collect::<Vec<&str>>().join(" ");
+        if arg.is_empty() {
+            return None;
+        }
+        if arg != "info" {
+            self.last_error = Some(format!("revert: '{arg}' is not info (revert, revert!, revert info)"));
+            return Some(true);
+        }
+        let tl = match self.revert_judge() {
+            Ok(tl) => tl,
+            Err(e) => {
+                self.last_error = Some(format!("revert info{e}"));
+                return Some(true);
+            }
+        };
+        self.last_error = None;
+        if tl == self.state.timeline {
+            self.note = Some("revert info: nothing to revert".to_string());
+            return Some(true);
+        }
+        let holds = doc_info_holds_of(&tl);
+        let holds = holds.strip_prefix(", ").unwrap_or(&holds);
+        let dropped = if !self.dirty() {
+            "no unsaved edits would be dropped".to_string()
+        } else if let Some(k) = self.state.undo_holds(&self.clean) {
+            format!("{k} unsaved {} would be dropped", if k == 1 { "edit" } else { "edits" })
+        } else {
+            "unsaved edits would be dropped".to_string()
+        };
+        self.note = Some(format!("revert info: {} on disk holds {holds}, {dropped}", self.doc_info_name()));
+        Some(true)
+    }
+    /// STRIAREVERTINFO: the parent's read-and-judge (lifted from `revert_word`): the timeline the document path holds,
+    /// or the refusal text after the word (`: no document path`, `: <path>: <why>`, `: <path>: the reels changed on disk
+    /// (reopen the document)`). Reads only.
+    fn revert_judge(&self) -> Result<Timeline, String> {
+        let Some(path) = self.doc_path.clone() else {
+            return Err(": no document path".to_string());
+        };
+        let read = std::fs::read_to_string(&path).map_err(|e| e.to_string()).and_then(|text| timeline_core::edl::parse(&text, self.state.timeline.fps().unwrap_or(25)).map_err(|e| e.to_string()));
+        let tl = read.map_err(|e| format!(": {}: {e}", path.display()))?;
+        let reels = |t: &Timeline| t.sources.iter().map(|s| (s.id, s.reel.clone())).collect::<Vec<_>>();
+        if tl.tb != self.state.timeline.tb || reels(&tl) != reels(&self.state.timeline) {
+            return Err(format!(": {}: the reels changed on disk (reopen the document)", path.display()));
+        }
+        Ok(tl)
+    }
+}
+
+/// STRIAREVERTINFO: `, <n> clip(s) on <k> track(s), ends at <time>`, or `, empty` with no clip on any track, for any
+/// timeline (STRIADOCINFOPATH's `doc_info_holds` body, lifted).
+fn doc_info_holds_of(tl: &Timeline) -> String {
+    let n: usize = tl.tracks.iter().map(|t| t.clips.len()).sum();
+    if n == 0 {
+        return ", empty".to_string();
+    }
+    let k = tl.tracks.len();
+    let (cs, ts) = (if n == 1 { "clip" } else { "clips" }, if k == 1 { "track" } else { "tracks" });
+    format!(", {n} {cs} on {k} {ts}, ends at {}", doc_info_tc(tl.end(), tl.fps().unwrap_or(25).max(1)))
 }

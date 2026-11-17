@@ -4765,3 +4765,82 @@ fn striarevert_verbs_holds_revert() {
     assert!(!VERBS.contains(&"revert!"), "the dropping form is typed, not a button");
     println!("striarevert: VERBS holds revert ({} words)", VERBS.len());
 }
+
+// ---- STRIAREVERTINFO (LEDGER SR9625): revert info says what revert would do (named tail block) ----
+
+/// A dirty face (one split since the save): `revert info` names what the file holds and the one edit it would drop,
+/// and changes nothing; on the clean face after `undo` it notes that nothing would be reverted.
+#[test]
+fn striarevertinfo_dirty_note_changes_nothing() {
+    let dir = nlehostsave_dir("revertinfodirty");
+    let a = dir.join("a.edl");
+    let mut face = striasaveas_face(&a, true);
+    let (edited, depth, playhead) = (face.state.timeline.clone(), face.state.undo_depth(), face.state.playhead);
+    assert!(face.verb("revert info"));
+    assert_eq!(face.last_error.take(), None);
+    assert_eq!(face.note.as_deref(), Some("revert info: a.edl on disk holds 6 clips on 2 tracks, ends at 00:00:01:10, 1 unsaved edit would be dropped"));
+    assert_eq!((face.state.timeline == edited, face.state.undo_depth(), face.state.playhead, face.dirty()), (true, depth, playhead, true), "a view word");
+    assert!(face.verb("undo"));
+    assert!(!face.dirty());
+    assert!(face.verb("revert info"));
+    assert_eq!(face.note.as_deref(), Some("revert info: nothing to revert"));
+    std::fs::remove_dir_all(&dir).unwrap();
+    println!("striarevertinfo: 1 unsaved edit named, nothing moved");
+}
+
+/// A clean face whose file another program rewrote: no unsaved edit would be dropped; two edits since the save count 2.
+#[test]
+fn striarevertinfo_counts_edits() {
+    let dir = nlehostsave_dir("revertinfocount");
+    let a = dir.join("a.edl");
+    let mut face = striarevert_face(&a, true);
+    let mut tl1 = face.state.timeline.clone();
+    for t in 0..2 {
+        tl1.tracks[t].clips.truncate(2);
+    }
+    std::fs::write(&a, edl::write(&tl1, "a").unwrap()).unwrap();
+    assert!(face.verb("revert info"));
+    assert_eq!(face.note.as_deref(), Some("revert info: a.edl on disk holds 4 clips on 2 tracks, ends at 00:00:00:20, no unsaved edits would be dropped"));
+    face.state.select(0, 1).unwrap();
+    face.state.seek(15);
+    assert!(face.verb("split"));
+    face.state.seek(5);
+    assert!(face.verb("split"));
+    assert!(face.verb("revert info"));
+    assert_eq!(face.note.as_deref(), Some("revert info: a.edl on disk holds 4 clips on 2 tracks, ends at 00:00:00:20, 2 unsaved edits would be dropped"));
+    std::fs::remove_dir_all(&dir).unwrap();
+    println!("striarevertinfo: 0 then 2 unsaved edits");
+}
+
+/// The refusals name the form and change nothing: no path, an unreadable file, reels changed, a wrong argument; the
+/// bare word keeps its own texts after the lift.
+#[test]
+fn striarevertinfo_refusals() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let dir = nlehostsave_dir("revertinforefuse");
+    let (tl0, src) = synth_fixture();
+    let mut pathless = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    assert!(pathless.verb("revert info"));
+    assert_eq!(pathless.last_error.take().as_deref(), Some("revert info: no document path"));
+    assert!(pathless.verb("revert"));
+    assert_eq!(pathless.last_error.take().as_deref(), Some("revert: no document path"));
+    assert!(pathless.verb("revert what"));
+    assert_eq!(pathless.last_error.take().as_deref(), Some("revert: 'what' is not info (revert, revert!, revert info)"));
+    assert_eq!((pathless.state.timeline == tl0, pathless.state.undo_depth()), (true, 0));
+    let missing = dir.join("missing.edl");
+    let mut face = striarevert_face(&missing, false);
+    assert!(face.verb("revert info"));
+    let e = face.last_error.take().unwrap_or_default();
+    assert!(e.starts_with(&format!("revert info: {}: ", missing.display())), "{e}");
+    let reels = dir.join("reels.edl");
+    let mut tl_c = tl0.clone();
+    let c = tl_c.add_source("C", 50);
+    tl_c.tracks[0].clips.push(Clip::new(c, 0, 5, 40));
+    std::fs::write(&reels, edl::write(&tl_c, "reels").unwrap()).unwrap();
+    let mut face = striarevert_face(&reels, false);
+    assert!(face.verb("revert info"));
+    assert_eq!(face.last_error.take(), Some(format!("revert info: {}: the reels changed on disk (reopen the document)", reels.display())));
+    assert_eq!((face.state.timeline == tl0, face.state.undo_depth(), face.dirty()), (true, 0, false));
+    std::fs::remove_dir_all(&dir).unwrap();
+    println!("striarevertinfo: four refusals changed nothing");
+}
