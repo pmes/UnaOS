@@ -2013,3 +2013,44 @@ mod striapasteinsertsync_tests {
         assert!(!sync_arg("paste-insert") && sync_arg("paste-insert sync") && !sync_arg("sync"));
     }
 }
+
+// ---- STRIAPASTEINSERTSYNCMARKS (LEDGER SR9634): paste-insert sync moves the export marks in its one commit (named tail block) ----
+#[cfg(test)]
+mod striapasteinsertsyncmarks_tests {
+    use super::*;
+    use crate::Kind;
+
+    /// SR854's fixture: A 13..23 at 0, B 0..10 at 10, A 23..33 at 25 on V1 and on A1.
+    fn state() -> EditorState {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        let b = tl.add_source("B", 50);
+        tl.add_track(Kind::Video);
+        tl.add_track(Kind::Audio);
+        for t in 0..2 {
+            tl.tracks[t].clips = alloc::vec![Clip::new(a, 13, 23, 0), Clip::new(b, 0, 10, 10), Clip::new(a, 23, 33, 25)];
+        }
+        EditorState::new(tl)
+    }
+
+    /// Marks (5, 30); B (10 ticks) copied and laid at 12 with `paste-insert sync`: the out mark moves to 40, the in mark
+    /// stays; one undo returns the marked timeline exactly; the plain `paste-insert` leaves the marks.
+    #[test]
+    fn striapasteinsertsyncmarks_paste_insert_sync_moves_marks_one_undo() {
+        let mut st = state();
+        st.set_marks((Some(5), Some(30))).unwrap();
+        let tl0 = st.timeline.clone();
+        st.select(0, 1).unwrap();
+        st.verb("copy").unwrap().unwrap();
+        st.seek(12);
+        assert_eq!(st.verb("paste-insert sync"), Some(Ok(())));
+        assert_eq!(st.timeline.marks, (Some(5), Some(40)));
+        assert_eq!(st.undo_depth(), 2, "the marks and the paste: one step each");
+        assert_eq!(st.verb("undo"), Some(Ok(())));
+        assert_eq!(st.timeline, tl0, "one undo per paste-insert sync, marks included");
+        st.seek(12);
+        assert_eq!(st.verb("paste-insert"), Some(Ok(())));
+        assert_eq!(st.timeline.marks, (Some(5), Some(30)), "the plain paste-insert leaves the marks");
+    }
+}
+

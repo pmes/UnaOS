@@ -620,3 +620,20 @@ fn striapasteinsertsync_refuses_a_transition_at_the_tick_whole() {
     let later = (1, Kind::Audio, Clip::new(a, 0, 5, 2));
     assert_eq!(tl.paste_insert_sync(&[later]).unwrap().tracks[0].transitions[0].at, 15, "a later cut moves with its clips");
 }
+
+// ---- STRIAPASTEINSERTSYNCMARKS (LEDGER SR9634): the export marks ride paste_insert_sync's gap (named tail block) ----
+#[test]
+fn striapasteinsertsyncmarks_marks_ride_the_sync_gap() {
+    let (tl, a, _) = base(); // V1: A[0,10)@0 B[20,30)@10; A1 empty
+    let item = (1, Kind::Audio, Clip::new(a, 50, 55, 5)); // laid at 5, 5 ticks long
+    let marked = |m: (Option<i64>, Option<i64>)| tl.set_marks(m).unwrap();
+    let synced = |m| marked(m).paste_insert_sync(&[item]).unwrap().marks;
+    assert_eq!(synced((Some(2), Some(12))), (Some(2), Some(17)), "in before the tick stays, out after it moves");
+    assert_eq!(synced((Some(5), Some(20))), (Some(10), Some(25)), "a mark AT the tick moves");
+    assert_eq!(synced((Some(1), Some(4))), (Some(1), Some(4)), "marks before the tick stay");
+    assert_eq!(synced((None, Some(8))), (None, Some(13)), "an unset mark stays unset");
+    assert_eq!(synced((None, None)), (None, None));
+    let m = (Some(2), Some(12));
+    assert_eq!(marked(m).paste_as(&[item], Some(Mode::Insert)).unwrap().marks, m, "the plain paste-insert leaves the marks");
+}
+

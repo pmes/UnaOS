@@ -1832,11 +1832,26 @@ impl Timeline {
         }
         tl.retarget_transitions(self)?;
         tl.validate()?;
-        Ok(tl)
+        tl.sync_marks(at, len) // STRIAPASTEINSERTSYNCMARKS (SR9634): the export marks at or after the tick ride the gap (file tail)
     }
 
     /// `paste_as(items, Some(Mode::Insert))` then [`Timeline::sync_gaps`]: ONE edit, all-or-nothing.
     pub fn paste_insert_sync(&self, items: &[(usize, Kind, Clip)]) -> Result<Timeline, EditError> {
         self.paste_as(items, Some(Mode::Insert))?.sync_gaps(items)
+    }
+}
+
+// ---- STRIAPASTEINSERTSYNCMARKS (LEDGER SR9634): the export marks ride the sync gap (named tail block) ----
+// NLE-PASTE-INSERT-SYNC-MARKS. `paste-insert sync` opens the same gap (tick `at`, length `len`) on every track, so each set
+// export mark at or after `at` (`m >= at`, `place` Insert's own `c.at >= at` and SR931's rule) moves by `len` in the same
+// value: the marked range keeps naming the same pictures. A mark before `at` stays; plain `paste-insert` leaves the marks.
+// `set_marks` stays the one gate (the shift keeps in < out and every mark >= 0). The markers carry is owed
+// (NLE-PASTE-INSERT-SYNC-MARKERS: `Timeline.markers` is SR835's, not on this chain).
+impl Timeline {
+    /// STRIAPASTEINSERTSYNCMARKS: each set export mark `m >= at` moved to `m + by` (marks before `at` stay), through
+    /// [`Timeline::set_marks`]. The body of SR931's `ripple_marks` (sibling chain): at the fold this becomes a call to it.
+    fn sync_marks(&self, at: i64, by: i64) -> Result<Timeline, EditError> {
+        let mv = |m: Option<i64>| m.map(|x| if x >= at { x + by } else { x });
+        self.set_marks((mv(self.marks.0), mv(self.marks.1)))
     }
 }
