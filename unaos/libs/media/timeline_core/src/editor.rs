@@ -46,11 +46,12 @@ pub struct EditorState {
     /// NLE3d (SR302): the selected transition, `(track, index into tracks[track].transitions)`; the face's widget.
     pub transition: Option<(usize, usize)>,
     pub clipboard: Vec<(usize, crate::Kind, Clip)>, // STRIACOPYPASTE (SR854): the copied clips as (track, its kind, clip), replaced whole by `copy` / `cut` (file tail)
+    pub clipboard_spare: Vec<(usize, crate::Kind, Clip)>, // STRIACLIPBOARDSWAP (SR9549): one spare slot beside the clipboard, exchanged by `clipboard-swap`; outside the Timeline and outside undo exactly as the clipboard is; `clear_clipboard` leaves it alone (file tail)
 }
 
 impl EditorState {
     pub fn new(timeline: Timeline) -> EditorState {
-        EditorState { timeline, selection: None, set: Vec::new(), playhead: 0, zoom: ZOOM_DEFAULT, undo: Vec::new(), redo: Vec::new(), transition: None, clipboard: Vec::new() }
+        EditorState { timeline, selection: None, set: Vec::new(), playhead: 0, zoom: ZOOM_DEFAULT, undo: Vec::new(), redo: Vec::new(), transition: None, clipboard: Vec::new(), clipboard_spare: Vec::new() } // STRIACLIPBOARDSWAP (SR9549): the spare starts empty
     }
     /// Open a CMX 3600 EDL (`fps` when it carries no `* UNA FPS` line).
     pub fn open(text: &str, fps: u32) -> Result<EditorState, edl::EdlError> {
@@ -1735,5 +1736,54 @@ mod striaclipboardclear_tests {
         assert_eq!(st.clear_clipboard(), 0);
         assert_eq!(st.verb("paste"), Some(Err(EditError::NoClip)), "as on a fresh document");
         assert_eq!((st.timeline == tl0, st.undo_depth(), st.selection), (true, 0, Some((0, 0))));
+    }
+}
+
+// ---- STRIACLIPBOARDSWAP (LEDGER SR9549): the clipboard and its spare exchanged (named tail block) ----
+// NLE-CLIPBOARD-KEEP. The clipboard holds one thing and a copy replaces it; SR9549's `clipboard_spare` is ONE slot beside
+// it (the same type). The host face's `clipboard-swap` word exchanges the two through this ONE fn: no commit (both are
+// outside the Timeline and outside undo), the timeline, the selection, the playhead and the undo stacks untouched. So a
+// copy can be set aside, another made and pasted, and the first brought back. `clear_clipboard` leaves the spare alone.
+impl EditorState {
+    /// The clipboard and the spare exchanged; `(clipboard clips, spare clips)` after the swap.
+    pub fn swap_clipboard(&mut self) -> (usize, usize) {
+        core::mem::swap(&mut self.clipboard, &mut self.clipboard_spare);
+        (self.clipboard.len(), self.clipboard_spare.len())
+    }
+}
+
+#[cfg(test)]
+mod striaclipboardswap_tests {
+    use super::*;
+    use crate::Kind;
+
+    /// copy A, set it aside, copy B, swap back: A is on the clipboard and B on the spare; paste lays A; the clear drops
+    /// only the clipboard and leaves the spare; undo restores the timeline and touches neither.
+    #[test]
+    fn striaclipboardswap_exchanges_and_clear_keeps_spare() {
+        let mut tl = Timeline::new(25);
+        let b = tl.add_source("B", 50);
+        let v = tl.add_track(Kind::Video);
+        let (ca, cb) = (Clip::new(b, 0, 10, 10), Clip::new(b, 20, 30, 30));
+        tl.tracks[v].clips = alloc::vec![ca, cb];
+        let mut st = EditorState::new(tl);
+        let tl0 = st.timeline.clone();
+        assert!(st.clipboard_spare.is_empty());
+        st.select(0, 0).unwrap();
+        assert_eq!(st.verb("copy"), Some(Ok(())));
+        assert_eq!(st.swap_clipboard(), (0, 1));
+        st.select(0, 1).unwrap();
+        assert_eq!(st.verb("copy"), Some(Ok(())));
+        assert_eq!(st.swap_clipboard(), (1, 1));
+        assert_eq!((st.clipboard.clone(), st.clipboard_spare.clone()), (alloc::vec![(0, Kind::Video, ca)], alloc::vec![(0, Kind::Video, cb)]));
+        assert_eq!((st.timeline == tl0, st.undo_depth()), (true, 0), "the swap is not an edit");
+        st.seek(0);
+        assert_eq!(st.verb("paste"), Some(Ok(())));
+        assert_eq!((st.timeline.tracks[0].clips[0], st.undo_depth()), (Clip::new(b, 0, 10, 0), 1));
+        assert_eq!(st.clear_clipboard(), 1);
+        assert_eq!(st.clipboard_spare, alloc::vec![(0, Kind::Video, cb)], "the clear leaves the spare alone");
+        assert_eq!(st.swap_clipboard(), (1, 0));
+        assert!(st.undo());
+        assert_eq!((st.timeline == tl0, st.clipboard.clone(), st.clipboard_spare.len()), (true, alloc::vec![(0, Kind::Video, cb)], 0));
     }
 }

@@ -522,6 +522,7 @@ fn transport() -> TetraNode {
         button("paste-insert", "Paste Insert"), button("paste-over", "Paste Over"), button("dup", "Dup"), button("dup-ripple", "Dup Ripple"), button("copy-here", "Copy Here"), // STRIAPASTEHERE (SR9318): a copy of the selection at the playhead on its own tracks (THE `copy-here` verb); STRIACLIPDUP (SR9202): a copy of each selected clip after the set's last clip, refused on overlap / rippling (THE `dup` / `dup-ripple` verbs); STRIAPASTEINSERT (SR896): the clipboard laid at the playhead rippling the track / carving what is there
         button("clipboard-info", "Clipboard ?"), // STRIACLIPBOARDNOTE (SR9501): a note naming what copy / cut put on the clipboard (THE face word `clipboard-info`)
         button("clipboard-clear", "Clear Clipboard"), // STRIACLIPBOARDCLEAR (SR9519): the clipboard emptied, the clips dropped counted on the note (THE face word `clipboard-clear`)
+        button("clipboard-swap", "Swap Clipboard"), // STRIACLIPBOARDSWAP (SR9549): the clipboard exchanged with its one spare slot, both counts on the note (THE face word `clipboard-swap`)
         button("help", "?"), // NLE5DKEYSHELPBUTTON (SR765): the keys help overlay on / off (THE `help` verb, like `?`)
     ])
 }
@@ -1367,5 +1368,39 @@ mod striaclipboardclear_tests {
         let c = words.iter().position(|w| w == "clipboard-clear").expect("clipboard-clear");
         assert!(c < words.iter().position(|w| w == "help").expect("help"));
         println!("striaclipboardclear witness: copy, clear -> 1 clip dropped; paste and a second clear refused");
+    }
+}
+
+// ---- STRIACLIPBOARDSWAP (LEDGER SR9549): the Swap Clipboard button and the `clipboard-swap` `--do` word (named tail block) ----
+
+#[cfg(test)]
+mod striaclipboardswap_tests {
+    use super::*;
+
+    /// `--do clipboard-swap` on a fresh document is refused by name; `at:12:0,copy,clipboard-swap` sets B aside (no
+    /// error, both counts noted), so a `paste` refuses; `clipboard-swap,ruler:35,paste` brings B back and lays it at the
+    /// ruler's tick on V1 (one undo step); the button sits before the help button.
+    #[test]
+    fn striaclipboardswap_witness_swap_tokens() {
+        let (tl, src) = nle_face::synth_fixture();
+        let tl0 = tl.clone();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        assert_eq!(drive(&mut face, "clipboard-swap"), vec![String::from("clipboard-swap: the clipboard and the spare are both empty")]);
+        let errors = drive(&mut face, "at:12:0,copy,clipboard-swap");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.note.as_deref(), Some("clipboard-swap: clipboard 0 clips, spare 1 clip"));
+        assert_eq!(drive(&mut face, "paste"), vec![String::from("paste: no such clip")]);
+        assert_eq!((face.state.timeline.clone(), face.state.undo_depth()), (tl0.clone(), 0));
+        let errors = drive(&mut face, "clipboard-swap,ruler:35,paste");
+        assert!(errors.is_empty(), "{errors:?}");
+        let v1 = &face.state.timeline.tracks[0].clips;
+        assert_eq!(v1.last().map(|c| (c.src_in, c.src_out, c.at)), Some((0, 10, 35)));
+        assert_eq!((face.state.timeline.tracks[1].clone(), face.state.undo_depth()), (tl0.tracks[1].clone(), 1));
+        let TetraNode::VStack(top) = editor_tree() else { panic!("not a VStack") };
+        let TetraNode::HStack(row) = &top[1] else { panic!("no transport row") };
+        let words: Vec<String> = row.iter().filter_map(|b| match b { TetraNode::Button { action: SMessage::Input { text, .. }, .. } => Some(text.clone()), _ => None }).collect();
+        let w = words.iter().position(|w| w == "clipboard-swap").expect("clipboard-swap");
+        assert!(w < words.iter().position(|w| w == "help").expect("help"));
+        println!("striaclipboardswap witness: empty refused, B set aside, paste refused, B back at 35");
     }
 }

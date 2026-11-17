@@ -4359,3 +4359,37 @@ fn striaclipboardclear_face_clear_then_paste_refuses() {
     assert_eq!(face.note.as_deref(), Some("clipboard-info: empty"));
     println!("striaclipboardclear: empty refused, 2 clips dropped, paste refused, 1 clip dropped");
 }
+
+// ---- STRIACLIPBOARDSWAP (LEDGER SR9549): the clipboard-swap word (named tail block) ----
+
+/// `clipboard-swap` is a VERBS word before `help` (by position); through `Face::verb` it refuses when the clipboard and
+/// the spare are both empty, sets a copy aside and brings it back with both counts noted, edits nothing, and a
+/// `clipboard-clear` leaves the spare alone.
+#[test]
+fn striaclipboardswap_face_set_aside_and_bring_back() {
+    let w = VERBS.iter().position(|w| *w == "clipboard-swap").expect("clipboard-swap");
+    assert!(w < VERBS.iter().position(|w| *w == "help").expect("help"));
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl.clone(), src);
+    assert!(face.verb("clipboard-swap"), "taken bare");
+    assert_eq!((face.last_error.take(), face.note.clone()), (Some("clipboard-swap: the clipboard and the spare are both empty".to_string()), None));
+    face.state.select(0, 0).unwrap();
+    assert!(face.verb("copy"));
+    assert!(face.verb("clipboard-swap"));
+    assert_eq!((face.note.as_deref(), face.last_error.clone()), (Some("clipboard-swap: clipboard 0 clips, spare 1 clip"), None));
+    face.state.select_add(1, 2).unwrap();
+    assert!(face.verb("copy"));
+    face.state.seek(30);
+    let before = (face.state.timeline.clone(), face.state.playhead, face.state.set.clone(), face.state.timeline.marks, face.state.undo_depth());
+    assert!(face.verb("clipboard-swap"));
+    assert_eq!((face.note.as_deref(), face.last_error.clone()), (Some("clipboard-swap: clipboard 1 clip, spare 2 clips"), None));
+    assert_eq!((face.state.timeline.clone(), face.state.playhead, face.state.set.clone(), face.state.timeline.marks, face.state.undo_depth()), before);
+    assert!(!face.dirty(), "not a document edit");
+    assert!(face.verb("clipboard-clear"));
+    assert_eq!(face.note.as_deref(), Some("clipboard-clear: 1 clip dropped"));
+    assert_eq!(face.state.clipboard_spare.len(), 2, "the clear leaves the spare alone");
+    assert!(face.verb("clipboard-swap"));
+    assert_eq!(face.note.as_deref(), Some("clipboard-swap: clipboard 2 clips, spare 0 clips"));
+    assert_eq!((face.state.timeline.clone(), face.state.undo_depth()), (before.0.clone(), 0));
+    println!("striaclipboardswap: both empty refused, 1 set aside, 1 and 2 swapped, clear kept the spare, 2 back");
+}
