@@ -305,7 +305,7 @@ impl EditorState {
 /// NLE6KEYSLABELS (rmbp-ledger B968): `zoom0` puts the zoom back to [`ZOOM_DEFAULT`] (the kernel's `0` key).
 impl EditorState {
     pub fn verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
-        let ph = self.playhead; if let Some(r) = self.opacity_key_verb(v) { return Some(r); } if let Some(r) = self.opacity_verb(v) { return Some(r); } if let Some(r) = self.size_verb(v) { return Some(r); } if let Some(r) = self.look_verb(v) { return Some(r); } // STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` (file tail); STRIAOPACITY (SR868): `opacity <pct>` (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` (file tail); NLESIZEPOLICYUI (SR402): the `size` words (file tail)
+        let ph = self.playhead; if let Some(r) = self.track_dup_verb(v) { return Some(r); } if let Some(r) = self.opacity_key_verb(v) { return Some(r); } if let Some(r) = self.opacity_verb(v) { return Some(r); } if let Some(r) = self.size_verb(v) { return Some(r); } if let Some(r) = self.look_verb(v) { return Some(r); } // STRIATRACKDUP (SR9320): `track-dup` (file tail); STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` (file tail); STRIAOPACITY (SR868): `opacity <pct>` (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` (file tail); NLESIZEPOLICYUI (SR402): the `size` words (file tail)
         Some(match v {
             "prev" => {
                 self.nudge(-1);
@@ -802,4 +802,34 @@ fn key_step(tl: &crate::Timeline, pick: (usize, usize), ph: i64, d: i16) -> Opti
     }
     let pct = (c.opacity_at(ph) as i16 + d).clamp(0, crate::OPAQUE as i16) as u8;
     Some(tl.set_opacity_key(&[pick], ph, Some(pct)))
+}
+
+// ---- STRIATRACKDUP (LEDGER SR9320): track-dup through the one commit (named tail block) ----
+// `track-dup` copies the PRIMARY selected clip's track to a new track right after it (`Timeline::dup_track`) as ONE
+// commit (one undo step; a refusal commits nothing). The picks (`selection`, `set`, `transition`) hold track indices
+// that `settle` does not shift: every pick past the copied track moves up one, so the selection stays on the ORIGINAL
+// clip. Refused by name: no selection, or an extra word, `EditError::TrackDup`; a tenth track of a kind the same.
+impl EditorState {
+    /// STRIATRACKDUP: the selected clip's track copied right after it, one commit; the picks keep their clips.
+    pub fn dup_track(&mut self) -> Result<(), EditError> {
+        let (track, _) = self.selection.ok_or(EditError::TrackDup)?;
+        let tl = self.timeline.dup_track(track)?;
+        let up = |p: (usize, usize)| if p.0 > track { (p.0 + 1, p.1) } else { p };
+        self.selection = self.selection.map(up);
+        self.set = self.set.iter().map(|&p| up(p)).collect();
+        self.transition = self.transition.map(up);
+        self.commit(tl);
+        Ok(())
+    }
+    /// STRIATRACKDUP: the `track-dup` word of [`EditorState::verb`]; `None` for any other word.
+    fn track_dup_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
+        let mut w = v.split_ascii_whitespace();
+        if w.next() != Some("track-dup") {
+            return None;
+        }
+        Some(match w.next() {
+            None => self.dup_track(),
+            Some(_) => Err(EditError::TrackDup),
+        })
+    }
 }
