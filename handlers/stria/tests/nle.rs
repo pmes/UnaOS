@@ -4008,7 +4008,7 @@ fn striagotosaved_face_note_and_refusal() {
 
 // ---- STRIACHANGEDNOTE (LEDGER SR9360): `changed` on the face and its note (named tail block) ----
 /// `changed` is the VERBS word right before `help`, after `goto-saved`; a fresh face notes `changed: nothing since the
-/// save`; after a split at 16 and a seek to 0 it notes `changed: 1 track differs, first at 00:00:00:16 (tick 16)` at 25
+/// save`; after a split at 16 and a seek to 0 it notes `changed: V1 differs, first at 00:00:00:16 (tick 16)` at 25
 /// fps, and the playhead, the dirty reading and the undo depth do not move; the split undone notes nothing again.
 #[test]
 fn striachangednote_face_note() {
@@ -4026,7 +4026,7 @@ fn striachangednote_face_note() {
     face.state.seek(0);
     let depth = face.state.undo_depth();
     assert!(face.verb("changed"));
-    assert_eq!((face.last_error.take(), face.message_text().as_deref()), (None, Some("changed: 1 track differs, first at 00:00:00:16 (tick 16)")));
+    assert_eq!((face.last_error.take(), face.message_text().as_deref()), (None, Some("changed: V1 differs, first at 00:00:00:16 (tick 16)")));
     assert_eq!((face.state.playhead, face.dirty(), face.state.undo_depth()), (0, true, depth));
     assert!(face.verb("undo"));
     assert!(face.verb("changed"));
@@ -4038,7 +4038,7 @@ fn striachangednote_face_note() {
 // ---- STRIACHANGEDKEY (LEDGER SR9378): the GTK chord Ctrl+Alt+Shift+W sends `changed` through the face's KEYS (named tail block) ----
 /// `Ctrl+Alt+Shift+W` (GTK's BrowserKey spelling) is a KEYS row for the VERBS word `changed`, with a help phrase; `?`
 /// stays the last KEYS row. On a fresh face the chord notes `changed: nothing since the save`; after a split at 16 and
-/// a seek to 0 it notes `changed: 1 track differs, first at 00:00:00:16 (tick 16)`, moving neither the playhead, the
+/// a seek to 0 it notes `changed: V1 differs, first at 00:00:00:16 (tick 16)`, moving neither the playhead, the
 /// dirty reading nor the undo depth; the chord as `BrowserText` is not taken.
 #[test]
 fn striachangedkey_chord_sends_changed() {
@@ -4062,7 +4062,44 @@ fn striachangedkey_chord_sends_changed() {
     face.state.seek(0);
     let (dirty, depth) = (face.dirty(), face.state.undo_depth());
     assert!(face.on(&bandy::SMessage::BrowserKey(c.into())));
-    assert_eq!((face.last_error.take(), face.message_text().as_deref()), (None, Some("changed: 1 track differs, first at 00:00:00:16 (tick 16)")));
+    assert_eq!((face.last_error.take(), face.message_text().as_deref()), (None, Some("changed: V1 differs, first at 00:00:00:16 (tick 16)")));
     assert_eq!((face.state.playhead, face.dirty(), face.state.undo_depth()), (0, dirty, depth));
     println!("striachangedkey: {c} -> {:?}", face.note);
+}
+
+// ---- STRIACHANGEDDETAIL (LEDGER SR9402): the `changed` note names the tracks or the field that differ (named tail block) ----
+/// On `synth_fixture` (V1, A1) at 25 fps: a split at 16 on A1 notes `changed: A1 differs, first at 00:00:00:16 (tick
+/// 16)`; the same split on V1 too notes `V1, A1 differ`; on a fresh face the export marks alone note `the marks differ`
+/// at their tick 7; five video tracks added note the first four labels then `..` at tick 0. No note moves the playhead
+/// or the undo depth.
+#[test]
+fn striachangeddetail_face_names_tracks() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let fresh = || {
+        let (tl0, src) = synth_fixture();
+        Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false)
+    };
+    let mut face = fresh();
+    for (track, want) in [(1, "changed: A1 differs, first at 00:00:00:16 (tick 16)"), (0, "changed: V1, A1 differ, first at 00:00:00:16 (tick 16)")] {
+        face.state.select(track, 1).unwrap();
+        face.state.seek(16);
+        assert!(face.verb("split"));
+        assert_eq!(face.last_error.take(), None);
+        face.state.seek(0);
+        let depth = face.state.undo_depth();
+        assert!(face.verb("changed"));
+        assert_eq!((face.last_error.take(), face.message_text().as_deref()), (None, Some(want)));
+        assert_eq!((face.state.playhead, face.state.undo_depth()), (0, depth));
+    }
+    let mut face = fresh();
+    face.state.timeline.marks = (Some(7), None);
+    assert!(face.verb("changed"));
+    assert_eq!((face.last_error.take(), face.message_text().as_deref()), (None, Some("changed: the marks differ, first at 00:00:00:07 (tick 7)")));
+    let mut face = fresh();
+    for _ in 0..5 {
+        face.state.timeline.add_track(Kind::Video);
+    }
+    assert!(face.verb("changed"));
+    assert_eq!((face.last_error.take(), face.message_text().as_deref()), (None, Some("changed: V2, V3, V4, V5, .. differ, first at 00:00:00:00 (tick 0)")));
+    println!("striachangeddetail: changed -> {:?}", face.note);
 }
