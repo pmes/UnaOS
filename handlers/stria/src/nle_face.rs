@@ -390,6 +390,7 @@ pub const KEYS: &[(&str, &str)] = &[
     ("Ctrl+Shift+greater", "slide+10"),
     ("Meta+Shift+greater", "slide+10"),
     ("8", "opacity-"), ("9", "opacity+"), // STRIAOPACITYMORE (SR958): 8 / 9 (text keys) step the selection's opacity through the VERBS words
+    ("Alt+a", "play-around"), // STRIAPLAYAROUNDMORE (SR9294): Alt+A (GTK's name; no text with Alt) plays around the playhead
     ("?", "help"), // NLE5DKEYSHELP (SR744): `?` (Shift+/, text) shows the keys help over the timeline band (file tail)
 ];
 /// The wheel delta one zoom step takes (the AppKit surface sends 3 per notch).
@@ -2607,6 +2608,7 @@ pub const HELP: &[(&str, &str)] = &[
     ("slide-10", "slide the clip 10 frames earlier"),
     ("slide+10", "slide the clip 10 frames later"),
     ("opacity-", "selection 10 % more transparent"), ("opacity+", "selection 10 % more opaque"), // STRIAOPACITYMORE (SR958)
+    ("play-around", "play two seconds around the playhead, then back"), // STRIAPLAYAROUNDMORE (SR9294)
     ("help", "show / hide this help"),
 ];
 /// NLE5DKEYSHELP (SR744): the help's inset from the band's top and left (px).
@@ -3199,11 +3201,9 @@ struct Around {
 impl Face {
     /// STRIAPLAYAROUND: the `play-around` word; `None` for any other word.
     fn around_word(&mut self, v: &str) -> Option<bool> {
-        if v != "play-around" {
-            return None;
-        }
+        let secs = match around_len(v) { None => return None, Some(Err(e)) => { self.last_error = Some(e); return Some(true); } Some(Ok(s)) => s }; // STRIAPLAYAROUNDMORE (SR9294): the optional length, a bad one refused by name (file tail)
         let fps = self.state.timeline.fps().unwrap_or(25).max(1);
-        let span = AROUND_SECS * fps as i64;
+        let span = secs * fps as i64; // STRIAPLAYAROUNDMORE (SR9294): the word's length, AROUND_SECS when bare
         let at = self.around.map_or(self.state.playhead, |a| a.return_to);
         let (from, to) = ((at - span).max(0), (at + span).min(self.state.timeline.end()));
         if from >= to {
@@ -3247,4 +3247,33 @@ impl Face {
     pub fn around(&self) -> Option<(i64, i64)> {
         self.around.map(|a| (a.stop_at, a.return_to))
     }
+}
+
+// ---- STRIAPLAYAROUNDMORE (LEDGER SR9294): play-around's optional length and its key (named tail block) ----
+// `play-around <seconds>` (a whole number 1 to AROUND_MAX_SECS) plays that many seconds each side of the playhead instead
+// of AROUND_SECS, through the one word fn (`Face::around_word`); the bare word is unchanged. Any other length (0, past the
+// cap, a sign, not digits, a second argument) is refused by name on the message row and leaves a running play-around and
+// the playhead as they are. KEYS `Alt+a` (GTK's name: Alt held fires no text) fires the bare word through `Face::key`'s
+// VERBS road; HELP carries its phrase. Owed: NLE-PLAY-AROUND-KEY-APPKIT (AppKit sends no Option chord to the face).
+
+/// STRIAPLAYAROUNDMORE (SR9294): the longest pre / post-roll `play-around <seconds>` takes.
+pub const AROUND_MAX_SECS: i64 = 30;
+
+/// STRIAPLAYAROUNDMORE (SR9294): the seconds a `play-around` word plays each side: `None` when the word is not
+/// `play-around`; `AROUND_SECS` when bare; the one whole-number argument in `1..=AROUND_MAX_SECS`; else the refusal line.
+fn around_len(v: &str) -> Option<Result<i64, String>> {
+    let mut words = v.split_whitespace();
+    if words.next() != Some("play-around") {
+        return None;
+    }
+    let rest: Vec<&str> = words.collect();
+    let n = match rest.as_slice() {
+        [] => return Some(Ok(AROUND_SECS)),
+        [w] if w.bytes().all(|b| b.is_ascii_digit()) => w.parse::<i64>().ok(),
+        _ => None,
+    };
+    Some(match n {
+        Some(n) if (1..=AROUND_MAX_SECS).contains(&n) => Ok(n),
+        _ => Err(format!("play-around: length '{}' is not whole seconds 1 to {AROUND_MAX_SECS}", rest.join(" "))),
+    })
 }

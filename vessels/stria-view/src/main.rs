@@ -185,7 +185,7 @@ fn token(face: &Face, tok: &str) -> Option<Vec<SMessage>> {
         }
         ["wheel", n] => SMessage::BrowserScroll(0.0, -nle_face::WHEEL_STEP * px(n)?, 0),
         [v] if nle_face::VERBS.contains(v) => SMessage::Input { target: SURFACE.into(), text: v.to_string() },
-        [w @ ("kind" | "ease" | "opacity" | "opacity-key"), arg] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {arg}") }, // STRIAOPACITYKEYSFACE (SR9085): `opacity-key:40`; STRIAOPACITYFACE (SR898): `opacity:50`; NLETRANSITIONFACE (SR691): `kind:W007`, `ease:in`
+        [w @ ("kind" | "ease" | "opacity" | "opacity-key" | "play-around"), arg] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {arg}") }, // STRIAPLAYAROUNDMORE (SR9294): `play-around:3`; STRIAOPACITYKEYSFACE (SR9085): `opacity-key:40`; STRIAOPACITYFACE (SR898): `opacity:50`; NLETRANSITIONFACE (SR691): `kind:W007`, `ease:in`
         ["help"] => SMessage::Input { target: SURFACE.into(), text: "help".into() }, // NLE5DKEYSHELP (SR744) / NLE5DKEYSHELPBUTTON (SR765): the keys help word and button
         _ => return None,
     };
@@ -981,5 +981,31 @@ mod striaplayaround_tests {
         let n = ids.len();
         assert_eq!(&ids[n - 2..], &["play-around".to_string(), "help".to_string()]);
         println!("striaplayaround: buttons {:?}; back at {}", &ids[n - 2..], face.state.playhead);
+    }
+}
+
+// ---- STRIAPLAYAROUNDMORE (LEDGER SR9294): `--do play-around:<n>` and `key:Alt+a` (named tail block) ----
+#[cfg(test)]
+mod striaplayaroundmore_tests {
+    use super::*;
+
+    /// `play-around:3` reaches the word with its length (the 25 fps fixture clamps both ends, so the note reads as at 2 s);
+    /// `play-around:0` is refused by name; `key:Alt+a` fires the bare word.
+    #[test]
+    fn striaplayaroundmore_do_length_and_key() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let errors = drive(&mut face, "ruler:20,play-around:3");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.message_text().as_deref(), Some("play-around: 00:00:00:00 .. 00:00:01:10"));
+        assert_eq!(face.around(), Some((35, 20)));
+        let errors = drive(&mut face, "play-around:0");
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert!(errors[0].contains("is not whole seconds 1 to 30"), "{errors:?}");
+        assert!(drive(&mut face, "tick:100").is_empty());
+        assert_eq!((face.playing, face.state.playhead, face.around()), (false, 20, None));
+        assert!(drive(&mut face, "key:Alt+a").is_empty());
+        assert!(face.playing && face.around().is_some());
+        println!("striaplayaroundmore: play-around:3 / :0 refused / key:Alt+a plays, bound {:?}", face.around());
     }
 }
