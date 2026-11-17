@@ -196,13 +196,14 @@ pub struct Face {
     hover_ticks: Option<((usize, usize), u16)>, // STRIAINFOREELHOVERDELAY (SR789): the hovered clip and the face ticks it has stood (file tail)
     xform_note: Option<String>, // STRIAXFORMPRESETS (SR938): the placement line after a pip / scale word, until the next message (file tail)
     xform_drag: Option<view::XformDrag>, // STRIAXFORMTHREE (SR9033): the live placement drag on the preview picture (file tail)
+    xform_at: Option<(f64, f64)>, // STRIAXFORMALIGNED (SR9126): the split preview Surface's own pointer, for the placement hover (file tail)
 }
 
 impl Face {
     /// `labels`: name the clips through the host font stack (off for a golden).
     pub fn new(state: EditorState, sources: Sources, canvas: (u32, u32), order: PixelOrder, labels: bool) -> Face {
         let labels = labels.then(|| TextStyle::new(&["sans"], 11.0));
-        Face { clean: state.timeline.clone(), doc_path: None, state, sources: std::sync::Arc::new(sources), export: None, canvas, order, playing: false, labels, still: None, last_error: None, rate: 1, drag: None, pointer: None, buttons: false, wheel: 0.0, view: None, trans_still: None, meters: MixMeters::default(), surface: None, split: None, play: PlayAudio::default(), help: false, hover_ticks: None, xform_note: None, xform_drag: None }
+        Face { clean: state.timeline.clone(), doc_path: None, state, sources: std::sync::Arc::new(sources), export: None, canvas, order, playing: false, labels, still: None, last_error: None, rate: 1, drag: None, pointer: None, buttons: false, wheel: 0.0, view: None, trans_still: None, meters: MixMeters::default(), surface: None, split: None, play: PlayAudio::default(), help: false, hover_ticks: None, xform_note: None, xform_drag: None, xform_at: None }
     }
     /// The preview frame of the last [`Face::frame`].
     pub fn still(&self) -> Option<&Still> {
@@ -210,7 +211,7 @@ impl Face {
     }
     /// One message from the surface or the buttons; true when the canvas must be repainted.
     pub fn on(&mut self, msg: &SMessage) -> bool {
-        if let Some(r) = self.xform_drag_on(msg) { return r; } if !self.takes(msg) { return false; } self.xform_note = None; if let Some(r) = self.on_preview_resize(msg) { return r; } if let Some(r) = self.help_input(msg) { return r; } // NLE2-SPLIT (SR339): the preview Surface's resize; SURFACEID (SR332): another Surface's pointer is not this face's
+        if let Some(r) = self.xform_split_pointer(msg) { return r; } if let Some(r) = self.xform_drag_on(msg) { return r; } if !self.takes(msg) { return false; } self.xform_note = None; if let Some(r) = self.on_preview_resize(msg) { return r; } if let Some(r) = self.help_input(msg) { return r; } // STRIAXFORMALIGNED (SR9126): the split preview Surface's pointer kept for the hover (file tail); NLE2-SPLIT (SR339): the preview Surface's resize; SURFACEID (SR332): another Surface's pointer is not this face's
         match msg {
             SMessage::Input { target, text } if target == SURFACE => self.verb(text),
             SMessage::BrowserClick(x, y, _) if !self.buttons => self.click(*x, *y),
@@ -3240,10 +3241,10 @@ impl Face {
         if let Some(d) = self.xform_drag {
             return d.corner.is_some().then_some(d);
         }
-        if role != Role::Whole {
+        if role != Role::Whole && role != Role::Preview { // STRIAXFORMALIGNED (SR9126): the split preview Surface hovers from `xform_at` (file tail)
             return None;
         }
-        let (x, y) = self.pointer?;
+        let (x, y) = if role == Role::Preview { self.xform_at? } else { self.pointer? }; // STRIAXFORMALIGNED (SR9126): the preview Surface's own pointer (file tail)
         let s = self.still.as_ref()?;
         view::XformDrag::hover(st, l, s.width, s.height, x, y)
     }
@@ -3251,5 +3252,62 @@ impl Face {
     fn xform_hover_corner(&self) -> Option<u8> {
         let role = self.pointer_role();
         self.xform_hover(&self.state, self.layout_for(role).with_message(self.labels.is_some()), role).and_then(|d| d.corner)
+    }
+}
+
+// ---- STRIAXFORMALIGNED (LEDGER SR9126): the split preview Surface's own pointer for the placement hover (named tail block) ----
+// NLE-XFORM-HOVER-SPLIT: `takes` drops the split preview Surface's pointer messages (the face's `pointer` is the tracks
+// Surface's), and the placement drag already reads that Surface's own coordinates (`xform_drag_surface`). `Face::on`'s first
+// call is [`Face::xform_split_pointer`]: every pointer message of the preview Surface writes `xform_at` (a drag's moves and
+// release too, so the hover after a release stands where the pointer is); a bare move there (no placement drag live)
+// returns whether the lit corner changed; a button goes on to `xform_drag_on`. A pointer message of the tracks Surface
+// clears `xform_at`; when a corner was lit it runs `Face::on` once more (the cleared field makes this call fall through)
+// and asks the repaint that unlights it. `xform_hover` reads `xform_at` for `Role::Preview`: the corner is still the press
+// rule's (`view::XformDrag::hover`), the square still `view::paint_xform_hover`. Owed: NLE-XFORM-HOVER-LEAVE (bandy carries
+// no leave message: a pointer that leaves for no Surface keeps the last lit corner).
+
+impl Face {
+    /// STRIAXFORMALIGNED (SR9126): the split preview Surface's pointer kept for the hover (`Some(repaint)` for a bare move
+    /// there, or the tracks Surface's message that unlit a corner); `None` hands the message on.
+    fn xform_split_pointer(&mut self, msg: &SMessage) -> Option<bool> {
+        let s = self.split?;
+        if s.preview == s.tracks {
+            return None;
+        }
+        let got = msg.surface()?;
+        if got == s.tracks {
+            if self.xform_at.is_none() || matches!(msg, SMessage::BrowserResize(..)) {
+                return None;
+            }
+            let lit = self.xform_preview_corner().is_some();
+            self.xform_at = None;
+            if !lit {
+                return None;
+            }
+            let _ = self.on(msg);
+            return Some(true);
+        }
+        if got != s.preview {
+            return None;
+        }
+        match *msg {
+            SMessage::BrowserMouseMove(x, y, _) => {
+                let before = self.xform_preview_corner();
+                self.xform_at = Some((x, y));
+                if self.xform_drag.is_some() {
+                    return None;
+                }
+                Some(self.xform_preview_corner() != before)
+            }
+            SMessage::BrowserButton { x, y, .. } => {
+                self.xform_at = Some((x, y));
+                None
+            }
+            _ => None,
+        }
+    }
+    /// STRIAXFORMALIGNED (SR9126): the corner [`Face::xform_hover`] lights on the split preview Surface now.
+    fn xform_preview_corner(&self) -> Option<u8> {
+        self.xform_hover(&self.state, self.layout_for(Role::Preview).with_message(self.labels.is_some()), Role::Preview).and_then(|d| d.corner)
     }
 }
