@@ -519,6 +519,7 @@ fn transport() -> TetraNode {
         button("slip-", "Slip -"), button("slip+", "Slip +"), button("slide-", "Slide -"), button("slide+", "Slide +"), // NLE3ESLIPFACE (SR737): one-frame slip / slide of the selected clip
         button("link", "Link"), button("unlink", "Unlink"), button("alone", "Alone"), button("select-linked", "Sel Linked"), // STRIACLIPLINK (SR863): link / unlink the selected clips' group; STRIALINKMORE (SR967): `alone` keeps the primary without its mates; STRIALINKSELECT (SR9355): `select-linked` brings them back
         button("clip-info", "Clip ?"), // STRIACLIPINFO (SR9422): notes the primary selected clip (reel, track, place, length, source range)
+        button("clip-list", "Clips ?"), // STRIACLIPLIST (SR9485): notes up to five clips around the playhead on the selection's track
         button("help", "?"), // NLE5DKEYSHELPBUTTON (SR765): the keys help overlay on / off (THE `help` verb, like `?`)
     ])
 }
@@ -995,7 +996,7 @@ mod strialinkselect_tests {
         let TetraNode::VStack(top) = editor_tree() else { panic!("not a VStack") };
         let TetraNode::HStack(row) = &top[1] else { panic!("no transport row") };
         let pairs: Vec<(&str, &str)> = row.iter().map(|b| match b { TetraNode::Button { id, label, .. } => (id.as_str(), label.as_str()), _ => ("", "") }).collect();
-        assert_eq!(&pairs[pairs.len() - 3..pairs.len() - 1], [("select-linked", "Sel Linked"), ("clip-info", "Clip ?")]); // STRIACLIPINFO (SR9422): `Clip ?` now sits between Sel Linked and help
+        assert_eq!(pairs.iter().position(|p| *p == ("select-linked", "Sel Linked")).map(|i| &pairs[i..i + 2]), Some(&[("select-linked", "Sel Linked"), ("clip-info", "Clip ?")][..])); // STRIACLIPINFO (SR9422): `Clip ?` now sits between Sel Linked and help; STRIACLIPLIST (SR9485): by position, later buttons survive
     }
 }
 
@@ -1021,7 +1022,7 @@ mod striaclipinfo_tests {
         let TetraNode::VStack(top) = editor_tree() else { panic!("not a VStack") };
         let TetraNode::HStack(row) = &top[1] else { panic!("no transport row") };
         let pairs: Vec<(&str, &str)> = row.iter().map(|b| match b { TetraNode::Button { id, label, .. } => (id.as_str(), label.as_str()), _ => ("", "") }).collect();
-        assert_eq!(&pairs[pairs.len() - 2..], [("clip-info", "Clip ?"), ("help", "?")]);
+        assert!(pairs.iter().position(|p| *p == ("clip-info", "Clip ?")).is_some_and(|i| Some(i) < pairs.iter().position(|p| *p == ("help", "?"))) && pairs.last() == Some(&("help", "?"))); // STRIACLIPLIST (SR9485): by position, later buttons survive
     }
 }
 
@@ -1042,5 +1043,28 @@ mod striaclipinfohover_tests {
         assert!(errors.is_empty(), "{errors:?}");
         assert!(f.note.as_deref().is_some_and(|n| n.starts_with("clip-info (hover): B on V1")), "{:?}", f.note);
         assert_eq!((f.state.undo_depth(), f.dirty(), f.state.selection), (0, false, None), "a view word");
+    }
+}
+
+// ---- STRIACLIPLIST (LEDGER SR9485): the `Clips ?` button through `--do` (named tail block) ----
+#[cfg(test)]
+mod striacliplist_tests {
+    use super::*;
+
+    /// `--do clip-list` lists the clips around the playhead with no error and no undo step; `Clips ?` sits after `Clip ?`
+    /// and before `help`.
+    #[test]
+    fn striacliplist_button() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let errors = drive(&mut f, "clip-list");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert!(f.note.as_deref().is_some_and(|n| n.starts_with("clip-list: V1: [A")), "{:?}", f.note);
+        assert_eq!((f.state.undo_depth(), f.dirty(), f.state.selection), (0, false, None), "a view word");
+        let TetraNode::VStack(top) = editor_tree() else { panic!("not a VStack") };
+        let TetraNode::HStack(row) = &top[1] else { panic!("no transport row") };
+        let pairs: Vec<(&str, &str)> = row.iter().map(|b| match b { TetraNode::Button { id, label, .. } => (id.as_str(), label.as_str()), _ => ("", "") }).collect();
+        let at = |p: (&str, &str)| pairs.iter().position(|q| *q == p);
+        assert!(at(("clip-info", "Clip ?")).is_some() && at(("clip-info", "Clip ?")) < at(("clip-list", "Clips ?")) && at(("clip-list", "Clips ?")) < at(("help", "?")), "{pairs:?}");
     }
 }
