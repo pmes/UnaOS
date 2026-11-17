@@ -12149,7 +12149,7 @@ impl EditorState {
         let (Some(a), Some(b)) = self.timeline.marks else {
             return Err(EditError::NoMarks);
         };
-        let ats: Vec<i64> = self.timeline.markers.iter().map(|m| m.at).filter(|&at| (a <= at && at < b) == inside).collect(); // STRIAMARKERKEEPMARKS (SR9479): inside or outside
+        let ats: Vec<i64> = self.timeline.markers.iter().filter(|m| marker_side(m, a, b) == Some(inside)).map(|m| m.at).collect(); // STRIAMARKERKEEPMARKS (SR9479): inside or outside; STRIAMARKERMARKSRANGES (SR9495): a range marker by its whole span, a straddler on neither side (file tail)
         if ats.is_empty() {
             return Err(EditError::Marker);
         }
@@ -12906,4 +12906,88 @@ fn attrs_differ(p: crate::ClipAttrs, a: crate::ClipAttrs, both: bool) -> [bool; 
         both && a.opacity != p.opacity,
         both && a.keys != p.keys,
     ]
+}
+
+// ---- STRIAMARKERMARKSRANGES (LEDGER SR9495): range markers judged by their whole span (named tail block) ----
+// `marker-clear-marks` / `marker-keep-marks` judge a range marker (`len > 0`, span `at..at+len`, end exclusive) by its
+// whole span against the export marks `in..out` (out exclusive): wholly inside is inside, wholly outside is outside, and
+// one that straddles a mark is on NEITHER side, so neither word removes it. A point marker (`len == 0`) is judged by its
+// tick as before. [`marker_side`] is the ONE rule; the parent's walk `EditorState::marker_remove_marks` filters on it and
+// [`EditorState::marker_straddles`] counts the straddlers for the face's note and refusal.
+
+/// STRIAMARKERMARKSRANGES (SR9495): the side of the marks `a..b` that marker `m` lies on: `Some(true)` inside,
+/// `Some(false)` outside, `None` when a range marker straddles a mark. A point marker: `Some(a <= at && at < b)`.
+pub fn marker_side(m: &crate::Marker, a: i64, b: i64) -> Option<bool> {
+    if m.len <= 0 {
+        return Some(a <= m.at && m.at < b);
+    }
+    let end = m.at + m.len;
+    if a <= m.at && end <= b {
+        Some(true)
+    } else if end <= a || m.at >= b {
+        Some(false)
+    } else {
+        None
+    }
+}
+
+impl EditorState {
+    /// STRIAMARKERMARKSRANGES (SR9495): how many markers straddle a mark ([`marker_side`] `None`); 0 when a mark is
+    /// unset. Read-only.
+    pub fn marker_straddles(&self) -> usize {
+        let (Some(a), Some(b)) = self.timeline.marks else {
+            return 0;
+        };
+        self.timeline.markers.iter().filter(|m| marker_side(m, a, b).is_none()).count()
+    }
+}
+
+#[cfg(test)]
+mod striamarkermarksranges_tests {
+    use super::*;
+    use crate::{Kind, Marker, Timeline};
+
+    fn m(at: i64, len: i64) -> Marker {
+        Marker { at, name: "M".into(), colour: 0, len }
+    }
+
+    /// STRIAMARKERMARKSRANGES M3: a point marker keeps the tick rule; a range marker is inside only wholly inside,
+    /// outside only wholly outside (touching a mark from outside counts outside), else it straddles.
+    #[test]
+    fn striamarkermarksranges_side_rule() {
+        let (a, b) = (10, 30);
+        assert_eq!((marker_side(&m(10, 0), a, b), marker_side(&m(29, 0), a, b), marker_side(&m(30, 0), a, b), marker_side(&m(9, 0), a, b)), (Some(true), Some(true), Some(false), Some(false)));
+        assert_eq!(marker_side(&m(10, 20), a, b), Some(true), "exactly the marks is inside");
+        assert_eq!(marker_side(&m(12, 5), a, b), Some(true));
+        assert_eq!(marker_side(&m(0, 10), a, b), Some(false), "ends at in: outside");
+        assert_eq!(marker_side(&m(30, 5), a, b), Some(false), "starts at out: outside");
+        assert_eq!(marker_side(&m(5, 6), a, b), None, "crosses in");
+        assert_eq!(marker_side(&m(25, 6), a, b), None, "crosses out");
+        assert_eq!(marker_side(&m(0, 40), a, b), None, "covers both marks");
+    }
+
+    /// STRIAMARKERMARKSRANGES M3: neither word removes a straddler; each removes its own side in ONE commit; the
+    /// straddler count reads 0 without marks; a refusal when only straddlers remain commits nothing.
+    #[test]
+    fn striamarkermarksranges_walk_skips_straddlers() {
+        let mut tl = Timeline::new(25);
+        tl.add_track(Kind::Video);
+        for (at, name) in [(0, "A"), (5, "B"), (12, "C"), (40, "D")] {
+            tl = tl.mark(at, name).unwrap();
+        }
+        let tl = tl.range_marker(5, 10).unwrap().range_marker(12, 4).unwrap();
+        let mut s = EditorState::new(tl);
+        assert_eq!(s.marker_straddles(), 0, "no marks, no straddler");
+        s.set_marks((Some(10), Some(30))).unwrap();
+        assert_eq!(s.marker_straddles(), 1, "B 5..15 crosses in");
+        let depth = s.undo_depth();
+        assert_eq!(s.marker_clear_marks(), Ok(1), "C 12..16 is inside");
+        assert_eq!(s.marker_keep_marks(), Ok(2), "A and D are outside");
+        let got: alloc::vec::Vec<i64> = s.timeline.markers.iter().map(|m| m.at).collect();
+        assert_eq!(got, alloc::vec![5], "the straddler stays");
+        assert_eq!(s.undo_depth(), depth + 2);
+        assert_eq!(s.marker_clear_marks(), Err(EditError::Marker));
+        assert_eq!(s.marker_keep_marks(), Err(EditError::Marker));
+        assert_eq!((s.undo_depth(), s.marker_straddles()), (depth + 2, 1));
+    }
 }

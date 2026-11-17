@@ -18434,10 +18434,10 @@ impl Face {
         match self.state.verb(v).unwrap_or(Err(EditError::Marker)) {
             Ok(()) => {
                 let n = before.saturating_sub(self.state.timeline.markers.len());
-                self.note = Some(if n == 1 { String::from("marker-clear-marks: 1 marker removed") } else { format!("marker-clear-marks: {n} markers removed") });
+                self.note = Some((if n == 1 { String::from("marker-clear-marks: 1 marker removed") } else { format!("marker-clear-marks: {n} markers removed") }) + &straddle_note(self.state.marker_straddles())); // STRIAMARKERMARKSRANGES (SR9495): the straddlers kept (file tail)
             }
             Err(EditError::NoMarks) => self.last_error = Some(String::from("marker-clear-marks: no in or out mark is set")),
-            Err(EditError::Marker) => self.last_error = Some(String::from("marker-clear-marks: no marker between the marks")),
+            Err(EditError::Marker) => self.last_error = Some(String::from("marker-clear-marks: no marker between the marks") + &straddle_refusal(self.state.marker_straddles())), // STRIAMARKERMARKSRANGES (SR9495): the straddlers named (file tail)
             Err(e) => self.last_error = Some(format!("marker-clear-marks: {e}")),
         }
         Some(true)
@@ -19026,10 +19026,10 @@ impl Face {
         match self.state.verb(v).unwrap_or(Err(EditError::Marker)) {
             Ok(()) => {
                 let n = before.saturating_sub(self.state.timeline.markers.len());
-                self.note = Some(if n == 1 { String::from("marker-keep-marks: 1 marker removed") } else { format!("marker-keep-marks: {n} markers removed") });
+                self.note = Some((if n == 1 { String::from("marker-keep-marks: 1 marker removed") } else { format!("marker-keep-marks: {n} markers removed") }) + &straddle_note(self.state.marker_straddles())); // STRIAMARKERMARKSRANGES (SR9495): the straddlers kept (file tail)
             }
             Err(EditError::NoMarks) => self.last_error = Some(String::from("marker-keep-marks: no in or out mark is set")),
-            Err(EditError::Marker) => self.last_error = Some(String::from("marker-keep-marks: no marker outside the marks")),
+            Err(EditError::Marker) => self.last_error = Some(String::from("marker-keep-marks: no marker outside the marks") + &straddle_refusal(self.state.marker_straddles())), // STRIAMARKERMARKSRANGES (SR9495): the straddlers named (file tail)
             Err(e) => self.last_error = Some(format!("marker-keep-marks: {e}")),
         }
         Some(true)
@@ -19469,5 +19469,25 @@ impl Face {
         self.last_error = None;
         self.note = Some(note);
         Some(true)
+    }
+}
+
+// ---- STRIAMARKERMARKSRANGES (LEDGER SR9495): the straddling range markers in the two marks words' texts (named tail block) ----
+// A range marker that straddles an export mark is removed by neither `marker-clear-marks` nor `marker-keep-marks`
+// (timeline_core `marker_side`); the face counts them through `EditorState::marker_straddles` and appends the count to
+// the note (`, 1 straddling kept`) and to the nothing-to-remove refusal (`, 1 straddles a mark` / `, <n> straddle a
+// mark`). Zero appends nothing, so every text without a range marker is the parents'.
+
+/// STRIAMARKERMARKSRANGES (SR9495): the note's tail for `n` straddlers kept; empty at 0.
+fn straddle_note(n: usize) -> String {
+    if n == 0 { String::new() } else { format!(", {n} straddling kept") }
+}
+
+/// STRIAMARKERMARKSRANGES (SR9495): the refusal's tail for `n` straddlers; empty at 0.
+fn straddle_refusal(n: usize) -> String {
+    match n {
+        0 => String::new(),
+        1 => String::from(", 1 straddles a mark"),
+        _ => format!(", {n} straddle a mark"),
     }
 }

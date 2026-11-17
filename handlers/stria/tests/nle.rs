@@ -27995,3 +27995,42 @@ fn striamarkereverytc_face_frames_and_timecode() {
     assert_eq!(f.state.undo_depth(), 1);
     println!("striamarkereverytc: 12f -> 0 12 24, again refused, 00:00:01:00 -> 0 25, 0f / 00:00:00:25 / 15001f refused");
 }
+
+// ---- STRIAMARKERMARKSRANGES (LEDGER SR9495): range markers judged by their whole span; straddlers kept and counted (named tail block) ----
+
+/// `marker-clear-marks` / `marker-keep-marks` through `Face::verb` judge a range marker by its whole span: one that
+/// straddles a mark is removed by neither and counted in the note (`, 1 straddling kept`) and in the refusal (`, 1
+/// straddles a mark`); each removal is ONE undo step; without a straddler the texts are the parents'.
+#[test]
+fn striamarkermarksranges_face_notes_straddlers() {
+    let (mut tl, src) = synth_fixture();
+    for (at, name) in [(0, "A"), (5, "B"), (12, "C"), (25, "D"), (40, "E")] {
+        tl = tl.mark(at, name).unwrap();
+    }
+    let tl = tl.range_marker(5, 10).unwrap().range_marker(12, 4).unwrap().range_marker(25, 10).unwrap();
+    let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+    f.state.set_marks((Some(10), Some(30))).unwrap();
+    let tl0 = f.state.timeline.clone();
+    let depth = f.state.undo_depth();
+    assert!(f.verb("marker-clear-marks"));
+    assert_eq!(f.last_error.take(), None);
+    assert_eq!(f.note.take().as_deref(), Some("marker-clear-marks: 1 marker removed, 2 straddling kept"), "C 12..16 inside; B 5..15 and D 25..35 straddle");
+    assert_eq!(f.state.undo_depth(), depth + 1);
+    assert!(f.verb("marker-clear-marks"));
+    assert_eq!(f.last_error.take().as_deref(), Some("marker-clear-marks: no marker between the marks, 2 straddle a mark"));
+    assert!(f.verb("marker-keep-marks"));
+    assert_eq!(f.note.take().as_deref(), Some("marker-keep-marks: 2 markers removed, 2 straddling kept"), "A and E outside");
+    let got: Vec<i64> = f.state.timeline.markers.iter().map(|m| m.at).collect();
+    assert_eq!(got, vec![5, 25], "the straddlers stay");
+    assert_eq!(f.state.undo_depth(), depth + 2);
+    assert!(f.verb("undo"));
+    assert!(f.verb("undo"));
+    assert_eq!(f.state.timeline, tl0);
+    f.state.set_marks((Some(10), Some(35))).unwrap();
+    assert!(f.verb("marker-keep-marks"));
+    assert_eq!(f.note.take().as_deref(), Some("marker-keep-marks: 2 markers removed, 1 straddling kept"), "D 25..35 now inside; B still straddles");
+    assert!(f.verb("marker-keep-marks"));
+    assert_eq!(f.last_error.take().as_deref(), Some("marker-keep-marks: no marker outside the marks, 1 straddles a mark"));
+    assert_eq!(f.state.timeline.markers.len(), 3);
+    println!("striamarkermarksranges: 10..30 clear 1 (2 straddling), keep 2 (2 straddling); 10..35 keep 2 (1 straddling), again refused");
+}
