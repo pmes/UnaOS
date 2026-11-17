@@ -1382,3 +1382,65 @@ fn striatransitionstepmore_first_last_select_the_edges() {
     }
     assert_eq!((bare.transition, bare.playhead, bare.undo_depth()), (None, 7, 0));
 }
+
+// ---- STRIAMOVETRACKS (LEDGER SR9317): the selection one track of its kind up / down (named tail block) ----
+
+/// `striamovesetcarry_av()` (V1 0: A, B, C under the dissolve at 20 and the wipe at 40; A1 1: A, B under the explicit
+/// crossfade at 80) plus V2 2 and A2 3, interleaved so "the next track of its kind" skips the other kind.
+fn striamovetracks_av() -> Timeline {
+    let mut tl = striamovesetcarry_av();
+    assert_eq!((tl.add_track(Kind::Video), tl.add_track(Kind::Audio)), (2, 3));
+    tl
+}
+
+/// `clips-up` on all five clips moves V1's three to V2 and A1's two to A2 at the same ticks with the dissolve, the wipe
+/// and the explicit crossfade, as ONE step, the set following; again it is `NoTrack` and changes nothing; `clips-down`
+/// brings back the very timeline it started from.
+#[test]
+fn striamovetracks_a_set_changes_tracks() {
+    use timeline_core::editor::EditorState;
+    let tl = striamovetracks_av();
+    let mut st = EditorState::new(tl.clone());
+    st.select_many(&[(0, 0), (0, 1), (0, 2), (1, 0), (1, 1)], false);
+    assert_eq!(st.verb("clips-up"), Some(Ok(())));
+    let t = &st.timeline;
+    assert!(t.tracks[0].clips.is_empty() && t.tracks[0].transitions.is_empty() && t.tracks[1].clips.is_empty());
+    assert_eq!(t.tracks[2].clips.iter().map(|c| c.at).collect::<Vec<_>>(), vec![0, 20, 40]);
+    assert_eq!(t.tracks[2].transitions.iter().map(|x| (x.at, x.dur, x.kind)).collect::<Vec<_>>(), vec![(20, 9, TransitionKind::Dissolve), (40, 9, WIPE)]);
+    assert_eq!(t.tracks[3].clips.iter().map(|c| c.at).collect::<Vec<_>>(), vec![60, 80]);
+    assert_eq!(t.audio_xfades.iter().map(|x| (x.track, x.at, x.dur)).collect::<Vec<_>>(), vec![(3, 80, 5)]);
+    assert_eq!(t.crossfade_at(3, 1), tl.crossfade_at(1, 1));
+    assert_eq!((st.undo_depth(), st.set.clone()), (1, vec![(2, 0), (2, 1), (2, 2), (3, 0), (3, 1)]));
+    let up = st.timeline.clone();
+    assert_eq!(st.verb("clips-up"), Some(Err(EditError::NoTrack)));
+    assert_eq!((&st.timeline, st.undo_depth()), (&up, 1));
+    assert_eq!(st.verb("clips-down"), Some(Ok(())));
+    assert_eq!((&st.timeline, st.undo_depth()), (&tl, 2));
+    println!("striamovetracks: clips-up moves 5 clips V1->V2 / A1->A2 with 20/40 + xfade 80, one step; again NoTrack");
+}
+
+/// Refused whole by the op's name, nothing changed and no undo step: a join split by the move (V1's B alone: A and C
+/// stay at its two transitions; A1's B alone: A stays at the crossfade) `Transition`; a landing spot taken `Overlap`; no
+/// video track below V1 `NoTrack`; nothing selected `NoClip`.
+#[test]
+fn striamovetracks_refusals_by_name() {
+    use timeline_core::editor::EditorState;
+    let tl = striamovetracks_av();
+    let mut st = EditorState::new(tl.clone());
+    for pick in [(0, 1), (1, 1)] {
+        st.select(pick.0, pick.1).unwrap();
+        assert_eq!(st.verb("clips-up"), Some(Err(EditError::Transition)), "{pick:?}");
+        assert_eq!((&st.timeline, st.undo_depth()), (&tl, 0));
+    }
+    let mut taken = cuts();
+    let v2 = taken.add_track(Kind::Video);
+    taken.tracks[v2].clips = vec![Clip::new(SourceId(2), 0, 10, 30)];
+    let mut st = EditorState::new(taken.clone());
+    st.select(0, 1).unwrap();
+    assert_eq!(st.verb("clips-up"), Some(Err(EditError::Overlap)));
+    assert_eq!(st.verb("clips-down"), Some(Err(EditError::NoTrack)));
+    st.deselect();
+    assert_eq!(st.verb("clips-up"), Some(Err(EditError::NoClip)));
+    assert_eq!((&st.timeline, st.undo_depth()), (&taken, 0));
+    println!("striamovetracks: {{B}} Transition, taken Overlap, V1 down NoTrack, none NoClip");
+}

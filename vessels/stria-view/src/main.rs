@@ -625,6 +625,7 @@ fn transport() -> TetraNode {
         button("reset-attrs", "Reset Attrs"), // STRIAMATCHATTRSNOTE (SR9314): every selected clip back to unity gain, no fades, opaque, no points (THE `reset-attrs` verb)
         button("transitions", "Trans ?"), // STRIATRANSITIONSTEPMORE (SR9310): the note counts the transitions and their kinds (THE `transitions` verb)
         button("in-", "In -"), button("in+", "In +"), button("out-", "Out -"), button("out+", "Out +"), button("marks-here", "Marks Here"), // STRIAMARKSNUDGE (SR9312): an export mark one frame earlier / later, both marks moved to the playhead (THE `in-` ... `marks-here` verbs)
+        button("clips-up", "Clips Up"), button("clips-down", "Clips Down"), // STRIAMOVETRACKS (SR9317): the selection one track of its kind up / down (THE `clips-up` / `clips-down` verbs)
         TetraNode::TextField { id: nle_face::HELP_FIELD.into(), placeholder: "find a key".into(), action: quartzite::tetra::TextAction::ConsoleInput, secret: false }, button("headers", "Hdr"), button("label", "Label"), button("loop", "Loop"), button("heal", "Heal"), button("through", "Through"), button("goto-sel", "Go Sel"), button("through-marks", "Thru Marks"), button("goto-edit", "Go Edit"), button("help", "?"), // STRIAUNDOHISTORY (SR876): the undo history on the message line; NLE5DKEYSHELPBUTTON (SR765): the keys help overlay on / off (THE `help` verb, like `?`); STRIAAUDIOCROSSFADE (SR860): Xfade puts / takes the selected audio clip's head crossfade; STRIAXFADECURVEBUTTON (SR925): Curve swaps its curve linear / equal; STRIAHELPMORE (SR977): the help query field before it; STRIATRACKSTHREE (SR9038): the track header column on / off; STRIACLIPLABEL (SR9203): the selection's colour label stepped (THE `label` verb); STRIAPLAYLOOP (SR9253): the play loop on / off (THE `loop` verb); STRIACLIPHEAL (SR9261): the selected through edits healed (THE `heal` verb); STRIACLIPHEALMORE (SR9281): every clip on a through edit selected (THE `through` verb); STRIAGOTOSELECTION (SR9288): the playhead to the selection (THE `goto-sel` verb); STRIATHROUGHMARK (SR9299): the through edits' dashed ticks shown / hidden (THE `through-marks` verb); STRIAGOTOEDIT (SR9305): the playhead to where the last edit changed the timeline (THE `goto-edit` verb)
     ])
 }
@@ -1686,7 +1687,7 @@ mod striaopacityface_tests {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
         let n = ids.len();
-        let p = ids.iter().position(|i| i == "opacity-").expect("opacity-"); assert_eq!(&ids[p796810..p + 15], &["opacity-".to_string(), "opacity+".to_string(), "opacity-key".to_string()]); // fold: the position-free form (sibling pins went stale); STRIAGAPWORDSKEYS (SR9307): the four gap buttons sit before help; STRIASOURCEUSED (SR9316): `used` sits before help; STRIAMARKSNUDGE (SR9312): the five marks buttons sit between these and help
+        let p = ids.iter().position(|i| i == "opacity-").expect("opacity-"); assert_eq!(&ids[p7968108..p + 17], &["opacity-".to_string(), "opacity+".to_string(), "opacity-key".to_string()]); // fold: the position-free form (sibling pins went stale); STRIAGAPWORDSKEYS (SR9307): the four gap buttons sit before help; STRIASOURCEUSED (SR9316): `used` sits before help; STRIAMARKSNUDGE (SR9312): the five marks buttons sit between these and help
         let errors = drive(&mut face, "opacity+");
         assert!(errors.is_empty(), "{errors:?}"); assert_eq!(face.message_text().as_deref(), Some("opacity: 60 %")); // STRIAOPACITYNEXT (SR993): the step's percent is a note, not an error
         assert_eq!(face.state.selected().map(|c| c.opacity), Some(60));
@@ -5293,7 +5294,7 @@ mod striamovetoplayhead_tests {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
         let n = ids.len();
-        assert_eq!(&ids[n - 2..], &["move-here".to_string(), "help".to_string()]);
+        assert_eq!(&ids[n - 4..n - 2], &["move-here".to_string(), "clips-up".to_string()]); // STRIAMOVETRACKS (SR9317): `clips-up` / `clips-down` now sit between move-here and help
         let (tl, src) = nle_face::synth_fixture();
         let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
         let errors = drive(&mut face, "at:30:0,move-here");
@@ -5935,5 +5936,24 @@ mod striamarksnudge_tests {
         let n = ids.len();
         assert_eq!(&ids[n - 6..], &["in-", "in+", "out-", "out+", "marks-here", "help"].map(String::from));
         println!("striamarksnudge: buttons {:?}; in- -> {:?}", &ids[n - 6..n - 1], face.message_text());
+// ---- STRIAMOVETRACKS (LEDGER SR9317): the `Clips Up` / `Clips Down` buttons (named tail block) ----
+#[cfg(test)]
+mod striamovetracks_tests {
+    use super::*;
+
+    /// The transport's last three buttons are `clips-up`, `clips-down`, `help`; on the fixture (V1 and A1 only) the
+    /// clicked V1 clip has no video track above or below it, so `--do at:12:0,clips-up` names `NoTrack` and moves nothing.
+    #[test]
+    fn striamovetracks_buttons_and_do() {
+        let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
+        let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
+        let n = ids.len();
+        assert_eq!(&ids[n - 3..], &["clips-up".to_string(), "clips-down".to_string(), "help".to_string()]);
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
+        let errors = drive(&mut face, "at:12:0,clips-up");
+        assert_eq!(errors, vec![format!("clips-up: {}", timeline_core::EditError::NoTrack)]);
+        assert_eq!(face.state.timeline, tl);
+        println!("striamovetracks: buttons {:?}; at:12:0,clips-up -> {errors:?}", &ids[n - 3..]);
     }
 }

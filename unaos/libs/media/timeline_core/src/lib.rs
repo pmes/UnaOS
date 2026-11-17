@@ -7322,5 +7322,88 @@ impl Timeline {
             }
         }
         out
+
+// ---- STRIAMOVETRACKS (LEDGER SR9317): the selection one track of its kind up / down (named tail block) ----
+// `move_many`'s transaction shape with a TRACK MAP in place of a tick delta: every picked clip leaves for the next track of
+// its own kind (`up`: the next higher index, V1 -> V2, A1 -> A2, the schedule's upper layer; else the next lower), keeping
+// its ticks; all leave, all land, ONE `validate` (a taken landing spot `Overlap`, a destination join broken `Transition` /
+// `Handle`). No such track: `NoTrack`. Ticks never change, so no source-edge retarget: a join of a source track (a
+// transition: two-clip = outgoing + incoming, from black = incoming, to black = outgoing; an explicit audio crossfade =
+// outgoing + incoming) whose clips ALL moved goes with them to the destination track at the same `at`; NONE moved stays;
+// SOME moved is refused by name, `Transition`. `retarget_transitions` matches a track only against itself, which is why
+// `move_clip` / `move_riding` cannot carry a join across tracks.
+impl Timeline {
+    /// The next track of `track`'s kind: the next higher index when `up`, else the next lower.
+    fn next_track(&self, track: usize, up: bool) -> Option<usize> {
+        let k = self.tracks.get(track)?.kind;
+        if up {
+            (track + 1..self.tracks.len()).find(|&i| self.tracks[i].kind == k)
+        } else {
+            (0..track).rev().find(|&i| self.tracks[i].kind == k)
+        }
+    }
+
+    /// Move every clip in `picks` one track of its own kind up (`up`) or down, keeping its ticks, as ONE transaction; the
+    /// joins whose clips all moved go with them; see the block comment.
+    fn move_tracks(&self, picks: &[(usize, usize)], up: bool) -> Result<Timeline, EditError> {
+        let order = picks_desc(self, picks)?;
+        let mut dest = Vec::with_capacity(self.tracks.len());
+        for k in 0..self.tracks.len() {
+            dest.push(if order.iter().any(|p| p.0 == k) { Some(self.next_track(k, up).ok_or(EditError::NoTrack)?) } else { None });
+        }
+        // How many of a join's clips (the incoming at `at`, the outgoing ending at `at`, each when `want`) moved, of how many.
+        let moved = |k: usize, at: i64, inc: bool, out: bool| -> (usize, usize) {
+            let t = &self.tracks[k];
+            let mut n = (0, 0);
+            for (i, c) in t.clips.iter().enumerate() {
+                if (inc && c.at == at) || (out && c.end() == at) {
+                    n.1 += 1;
+                    if order.contains(&(k, i)) {
+                        n.0 += 1;
+                    }
+                }
+            }
+            n
+        };
+        let mut tl = self.clone();
+        let mut carried: Vec<(usize, Transition)> = Vec::new();
+        for (k, t) in self.tracks.iter().enumerate() {
+            let Some(d) = dest[k] else { continue };
+            let mut kept = Vec::with_capacity(t.transitions.len());
+            for x in &t.transitions {
+                match moved(k, x.at, !x.to_black, !x.from_black) {
+                    (0, _) => kept.push(*x),
+                    (m, n) if m == n => carried.push((d, *x)),
+                    _ => return Err(EditError::Transition),
+                }
+            }
+            tl.tracks[k].transitions = kept;
+        }
+        for x in &mut tl.audio_xfades {
+            let Some(d) = dest.get(x.track).copied().flatten() else { continue };
+            match moved(x.track, x.at, true, true) {
+                (0, _) => {}
+                (m, n) if m == n => x.track = d,
+                _ => return Err(EditError::Transition),
+            }
+        }
+        let mut landed: Vec<(usize, Clip)> = Vec::new();
+        for (t, i) in order {
+            let c = tl.tracks[t].clips.remove(i);
+            landed.push((dest[t].ok_or(EditError::NoTrack)?, c));
+        }
+        for (d, c) in landed {
+            tl.tracks[d].clips.push(c);
+        }
+        for (d, x) in carried {
+            tl.tracks[d].transitions.push(x);
+        }
+        for t in &mut tl.tracks {
+            sort(t);
+            t.transitions.sort_by_key(|x| x.at);
+        }
+        tl.audio_xfades.sort_by_key(|x| (x.track, x.at));
+        tl.validate()?;
+        Ok(tl)
     }
 }
