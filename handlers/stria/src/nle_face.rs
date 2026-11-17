@@ -516,6 +516,7 @@ pub const KEYS: &[(&str, &str)] = &[
     ("Ctrl+Alt+minus", "rows-"), ("Ctrl+Alt+equal", "rows+"), ("Ctrl+Alt+0", "rows0"), // STRIATRACKHEIGHTMORE (SR9308): the row height chords send SR9290's view words through `Face::verb`
     ("Alt+Page_Down", "transition-next"), ("Alt+Page_Up", "transition-prev"), // STRIATRANSITIONSTEPMORE (SR9310): GTK's Alt+Page chords step the transition selection through the VERBS words
     ("Alt+Home", "transition-first"), ("Alt+End", "transition-last"), // STRIATRANSITIONEDGEKEYS (SR9335): GTK's Alt+Home / Alt+End select the first / last transition through the VERBS words
+    ("Ctrl+Alt+k", "markers"), // STRIAMARKERSNOTEKEY (SR9364): Ctrl+Alt+k notes the markers (GTK order Ctrl, Alt, Shift, Meta; a VERBS word: Face::verb)
     ("?", "help"), // NLE5DKEYSHELP (SR744): `?` (Shift+/, text) shows the keys help over the timeline band (file tail)
     ("E", "export-skip"), // STRIAEXPORTQUEUELIST (SR932): Shift+e (text, both faces) skips the running export through the `export-skip` word; STRIAUNDOJUMP (SR934): `h` lists the undo history
     ("Shift+Escape", "export-skip"), // STRIAEXPORTQUEUETHREE (SR9042): GTK's Shift+Esc skips the running export (AppKit drops Escape; `E` is its key)
@@ -2630,6 +2631,7 @@ fn slipslide_word(v: &str) -> Option<String> { timeline_core::editor::slipslide_
 // its release (or click) dismisses; a key the face does not bind (a bare modifier, GTK's `Shift+question`) leaves it shown.
 // Owed: NLE5D-KEYS-HELP-KERNEL (the kernel Player paints the same table from EDIT_KEYS), NLE5D-KEYS-HELP-BUTTON (a `?` button).
 
+    ("markers", "note the marker count and the nearest markers"), // STRIAMARKERSNOTEKEY (SR9364)
 pub use timeline_core::editor::{HELP, help_phrase}; // STRIAKHELP (SR9128): the phrases and their lookup live in timeline_core, the one table the kernel Player reads too (file tail)
 /// NLE5DKEYSHELP (SR744): the help's inset from the band's top and left (px).
 const HELP_PAD: f32 = 4.0;
