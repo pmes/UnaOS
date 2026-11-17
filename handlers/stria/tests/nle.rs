@@ -23698,4 +23698,45 @@ fn striatrackclearside_face_words() {
     assert!(face.verb("track-clear-before"));
     assert_eq!(face.last_error.take(), Some(format!("track-clear-before: {}", timeline_core::EditError::TrackClear)));
     println!("striatrackclearside: after 12 drops V1's clip at 25, before 12 drops A1's clip at 0");
+
+// ---- STRIACLIPSUPDOWNKEYS (LEDGER SR9362): the Ctrl+Alt+Page chords (named tail block) ----
+
+/// GTK's `Ctrl+Alt+Page_Up` / `Ctrl+Alt+Page_Down` (a `BrowserKey`, never text) send `clips-up` / `clips-down`: the one
+/// V1 clip moves to V2 and back, one undo step each; a further Down names the editor's `NoTrack` on the message line and
+/// leaves the timeline; the help has a row per chord with its phrase.
+#[test]
+fn striaclipsupdownkeys_chords_move_the_selection_across_tracks() {
+    use stria::nle_face::{EditorState, Face, HELP, KEYS, PixelOrder, VERBS, help_phrase, help_rows};
+    let mut tl = Timeline::new(25);
+    let a = tl.add_source("A", 50);
+    tl.add_track(Kind::Video);
+    tl.add_track(Kind::Video);
+    tl.tracks[0].clips = vec![Clip::new(a, 0, 10, 0)];
+    let mut src = Sources::new(&tl);
+    src.add(a, synth_source(0, 50, 25)).unwrap();
+    let mut face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.select(0, 0).unwrap();
+    assert!(!face.on(&bandy::SMessage::BrowserText("Ctrl+Alt+Page_Up".into())), "a chord is a key name, not text");
+    assert_eq!(face.state.timeline, tl);
+    assert!(face.on(&bandy::SMessage::BrowserKey("Ctrl+Alt+Page_Up".into())));
+    assert!(face.last_error.take().is_none());
+    assert!(face.state.timeline.tracks[0].clips.is_empty());
+    assert_eq!(face.state.timeline.tracks[1].clips, vec![Clip::new(a, 0, 10, 0)]);
+    assert_eq!(face.state.undo_depth(), 1);
+    assert!(face.on(&bandy::SMessage::BrowserKey("Ctrl+Alt+Page_Down".into())));
+    assert!(face.last_error.take().is_none());
+    assert_eq!(face.state.timeline, tl);
+    assert_eq!(face.state.undo_depth(), 2);
+    assert!(face.on(&bandy::SMessage::BrowserKey("Ctrl+Alt+Page_Down".into())));
+    assert_eq!(face.last_error.take(), Some(format!("clips-down: {}", timeline_core::EditError::NoTrack)));
+    assert_eq!(face.state.timeline, tl);
+    assert_eq!(face.state.undo_depth(), 2);
+    let rows = help_rows();
+    for (k, w) in [("Ctrl+Alt+Page_Up", "clips-up"), ("Ctrl+Alt+Page_Down", "clips-down")] {
+        assert!(KEYS.contains(&(k, w)) && VERBS.contains(&w), "{w}");
+        assert!(HELP.iter().any(|(x, _)| *x == w), "{w}");
+        assert!(rows.iter().any(|(keys, p)| *p == help_phrase(w) && keys.split(" / ").any(|x| x == k)), "{k} {w}");
+        assert_ne!(help_phrase(w), w, "{w} has a phrase");
+    }
+    println!("striaclipsupdownkeys: Ctrl+Alt+Page_Up V1->V2 depth 1; Ctrl+Alt+Page_Down back depth 2; again clips-down: {}", timeline_core::EditError::NoTrack);
 }
