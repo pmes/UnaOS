@@ -1088,3 +1088,56 @@ fn striamovetrackshop_delta_frees_the_spot() {
     }
     println!("striamovetrackshop: V1 -> V2 +60 past the taken 0..50, one step; +10 Overlap, B alone Transition, -70 Negative");
 }
+
+// ---- STRIAMOVECARRYDERIVED (LEDGER SR9616): a move keeps the derived audio crossfade of a cut it leaves behind (named tail block) ----
+
+/// V1 and A1: A[10,30)@0, B[0,40)@20, a 9-tick dissolve on V1's cut at 20, so A1's cut at 20 crossfades (derived).
+fn striamovecarryderived_av() -> Timeline {
+    let mut tl = Timeline::new(25);
+    let a = tl.add_source("A", 50);
+    let b = tl.add_source("B", 50);
+    tl.add_track(Kind::Video);
+    tl.add_track(Kind::Audio);
+    for t in 0..2 {
+        tl.tracks[t].clips = vec![Clip::new(a, 10, 30, 0), Clip::new(b, 0, 40, 20)];
+    }
+    tl.add_transition(0, 20, TransitionKind::Dissolve, 9).unwrap()
+}
+
+/// V1's pair moved +5 alone: the dissolve rides to 25 and A1's cut at 20 keeps its fade as an explicit Linear record (the
+/// same `crossfade_at`), ONE undo step, undone whole; all four moved: still derived at 25, no record; A1's pair moved
+/// alone: the record rides to 25, the dissolve stays at 20; A1's B alone (a split cut): no record, as before; the carried
+/// record survives the EDL round trip.
+#[test]
+fn striamovecarryderived_a_move_keeps_the_derived_crossfade() {
+    use timeline_core::editor::EditorState;
+    use timeline_core::Curve;
+    let tl = striamovecarryderived_av();
+    let xs = |t: &Timeline| t.audio_xfades.iter().map(|x| (x.track, x.at, x.dur, x.curve)).collect::<Vec<_>>();
+    assert_eq!((tl.audio_crossfade(1, 1).map(|x| (x.at, x.dur)), xs(&tl)), (Some((20, 9)), vec![]));
+    let mut v = EditorState::new(tl.clone());
+    v.select_many(&[(0, 0), (0, 1)], false);
+    assert_eq!(v.move_set(5), Ok(()));
+    assert_eq!(ats(&v.timeline), vec![(25, 9, TransitionKind::Dissolve)]);
+    assert_eq!(xs(&v.timeline), vec![(1, 20, 9, Curve::Linear)]);
+    assert_eq!((v.timeline.audio_crossfade(1, 1), v.timeline.crossfade_at(1, 1)), (None, tl.crossfade_at(1, 1)));
+    assert_eq!(v.undo_depth(), 1);
+    let back = edl::parse(&edl::write(&v.timeline, "NLE3").unwrap(), 25).unwrap();
+    assert_eq!(xs(&back), xs(&v.timeline));
+    assert!(v.undo());
+    assert_eq!(v.timeline, tl);
+    let mut all = EditorState::new(tl.clone());
+    all.select_many(&[(0, 0), (0, 1), (1, 0), (1, 1)], false);
+    assert_eq!(all.move_set(5), Ok(()));
+    assert_eq!((all.timeline.audio_crossfade(1, 1).map(|x| (x.at, x.dur)), xs(&all.timeline)), (Some((25, 9)), vec![]));
+    let mut a = EditorState::new(tl.clone());
+    a.select_many(&[(1, 0), (1, 1)], false);
+    assert_eq!(a.move_set(5), Ok(()));
+    assert_eq!(ats(&a.timeline), vec![(20, 9, TransitionKind::Dissolve)]);
+    assert_eq!(xs(&a.timeline), vec![(1, 25, 9, Curve::Linear)]);
+    let mut split = EditorState::new(tl.clone());
+    split.select_many(&[(1, 1)], false);
+    assert_eq!(split.move_set(5), Ok(()));
+    assert_eq!((split.timeline.audio_crossfade(1, 1), xs(&split.timeline)), (None, vec![]));
+    println!("striamovecarryderived: V1 pair +5 -> record (1,20,9); all four -> derived at 25; A1 pair -> record at 25; split -> none");
+}

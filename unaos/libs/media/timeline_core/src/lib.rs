@@ -1778,7 +1778,7 @@ impl Timeline {
         }
         bare.audio_xfades.clear();
         let mut tl = bare.move_many(picks, delta)?;
-        tl.retarget_transitions(self)?;
+        tl.retarget_transitions(self)?; tl.carry_derived(self, picks, delta); // STRIAMOVECARRYDERIVED (SR9616): a surviving audio cut keeps the derived fade the move unpaired
         tl.validate()?;
         Ok(tl)
     }
@@ -1899,5 +1899,40 @@ impl Timeline {
     /// Move every clip in `picks` one track of its own kind up (`up`) or down, keeping its ticks; see the block comment.
     fn move_tracks(&self, picks: &[(usize, usize)], up: bool) -> Result<Timeline, EditError> {
         self.move_hop(picks, 1, up, 0)
+    }
+}
+
+// ---- STRIAMOVECARRYDERIVED (LEDGER SR9616): a move keeps the derived audio crossfade of a cut it leaves behind (named tail block) ----
+// NLE3b's derived audio crossfade is not stored: `crossfade_of` reads it from positions (a video transition at the audio
+// cut's tick over the same sources). A set move through `move_riding` that moves one side (the video pair, or the audio
+// cut's two clips) unpairs it, and the fade dropped silently. When the audio cut itself SURVIVES the move (both of its
+// clips moved, or neither) and no longer pairs, it keeps the exact fade it had as the explicit `AudioXfade` record the
+// model already holds (the video transition's `dur`, `Curve::Linear`: the derived weights), which `crossfade_at` reads
+// first in the host mix and the kernel Player alike. A cut that still pairs stays derived (no record); a cut with an
+// explicit record already rode `retarget_audio_xfades`; a split audio cut (one of its clips moved) is gone, as before.
+// `validate` stays the one gate. Owed: NLE-MOVE-CARRY-DERIVED-ROWS (`move_hop`'s delta), NLE-MOVE-CARRY-DERIVED-NOTE.
+impl Timeline {
+    /// After `move_riding` moved `picks` (indices into `before`) by `delta`: write the derived crossfade of every
+    /// surviving audio cut the move unpaired as an explicit Linear record; see the block comment.
+    fn carry_derived(&mut self, before: &Timeline, picks: &[(usize, usize)], delta: i64) {
+        for (ti, t) in before.tracks.iter().enumerate().filter(|(_, t)| t.kind == Kind::Audio) {
+            for ci in 1..t.clips.len() {
+                let Some(x) = before.crossfade_of(&t.clips, ci) else { continue };
+                if before.audio_xfades.iter().any(|r| r.track == ti && r.at == x.at) {
+                    continue;
+                }
+                let at = match (picks.contains(&(ti, ci - 1)), picks.contains(&(ti, ci))) {
+                    (false, false) => x.at,
+                    (true, true) => x.at.saturating_add(delta),
+                    _ => continue,
+                };
+                let Some(ni) = self.tracks.get(ti).and_then(|n| n.clips.iter().position(|c| c.at == at)) else { continue };
+                if self.crossfade_of(&self.tracks[ti].clips, ni).is_some() {
+                    continue;
+                }
+                self.audio_xfades.push(AudioXfade { track: ti, at, dur: x.dur, curve: Curve::Linear });
+            }
+        }
+        self.audio_xfades.sort_by_key(|r| (r.track, r.at));
     }
 }
