@@ -305,7 +305,7 @@ impl EditorState {
 /// NLE6KEYSLABELS (rmbp-ledger B968): `zoom0` puts the zoom back to [`ZOOM_DEFAULT`] (the kernel's `0` key).
 impl EditorState {
     pub fn verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
-        let ph = self.playhead; if let Some(r) = self.move_tracks_verb(v) { return Some(r); } if let Some(r) = self.move_here_verb(v) { return Some(r); } if let Some(r) = self.opacity_key_verb(v) { return Some(r); } if let Some(r) = self.opacity_verb(v) { return Some(r); } if let Some(r) = self.size_verb(v) { return Some(r); } if let Some(r) = self.look_verb(v) { return Some(r); } // STRIAMOVETRACKS (SR9317): `clips-up` / `clips-down` (file tail); STRIAMOVETOPLAYHEAD (SR9287): `move-here` / `move-here end` (file tail); STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` (file tail); STRIAOPACITY (SR868): `opacity <pct>` (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` (file tail); NLESIZEPOLICYUI (SR402): the `size` words (file tail)
+        let ph = self.playhead; if let Some(r) = self.clips_to_verb(v) { return Some(r); } if let Some(r) = self.move_tracks_verb(v) { return Some(r); } if let Some(r) = self.move_here_verb(v) { return Some(r); } if let Some(r) = self.opacity_key_verb(v) { return Some(r); } if let Some(r) = self.opacity_verb(v) { return Some(r); } if let Some(r) = self.size_verb(v) { return Some(r); } if let Some(r) = self.look_verb(v) { return Some(r); } // STRIACLIPSTOTRACK (SR9381): `clips-to <label>` (file tail); STRIAMOVETRACKS (SR9317): `clips-up` / `clips-down` (file tail); STRIAMOVETOPLAYHEAD (SR9287): `move-here` / `move-here end` (file tail); STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` (file tail); STRIAOPACITY (SR868): `opacity <pct>` (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` (file tail); NLESIZEPOLICYUI (SR402): the `size` words (file tail)
         Some(match v {
             "prev" => {
                 self.nudge(-1);
@@ -899,5 +899,38 @@ impl EditorState {
         let tl = self.timeline.move_rows(&self.set, steps, up, delta)?;
         self.commit_moved(primary, tl, |st, (t, i)| (st.timeline.nth_track(t, steps, up).unwrap_or(t), st.timeline.tracks[t].clips[i].at + delta));
         Ok(())
+    }
+}
+
+// ---- STRIACLIPSTOTRACK (LEDGER SR9381): the selection onto a named track (named tail block) ----
+// `clips-to <label>` (`V2`, `A1`: the EDL's own channel grammar, `edl::channel`) moves the selection so the PRIMARY clip
+// lands on the named track of its kind, every other selected clip moving the same number of tracks of its OWN kind,
+// through STRIAMOVETRACKSDRAG's `move_set_rows` with no tick delta (ONE `commit`). The label is read back through
+// `Timeline::track_number`. Refused whole before any change: nothing selected `NoClip`; a bare word, a label the grammar
+// refuses or one naming no track `NoTrack`; a label of the other kind `NoTrack` (the parent's check); the primary's own
+// track `SameTrack`. Owed: NLE-MOVE-TRACKS-TO-KEY (a key or picker that sends it), NLE-MOVE-TRACKS-TO-KERNEL (a kernel
+// `EDIT_KEYS` byte).
+impl EditorState {
+    /// Move the selection so the primary clip lands on the track named `label`; see the block comment.
+    pub fn clips_to(&mut self, label: &str) -> Result<(), EditError> {
+        let primary = self.selection.ok_or(EditError::NoClip)?;
+        let (k, n) = edl::channel(label).ok_or(EditError::NoTrack)?;
+        let tl = &self.timeline;
+        let to = (0..tl.tracks.len()).find(|&t| tl.tracks[t].kind == k && tl.track_number(t) == Some(n)).ok_or(EditError::NoTrack)?;
+        if to == primary.0 {
+            return Err(EditError::SameTrack);
+        }
+        self.move_set_rows(primary.0, to, 0)
+    }
+    /// STRIACLIPSTOTRACK: the `clips-to <label>` word of [`EditorState::verb`]; `None` for any other word.
+    fn clips_to_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
+        let mut w = v.split_ascii_whitespace();
+        if w.next() != Some("clips-to") {
+            return None;
+        }
+        Some(match (w.next(), w.next()) {
+            (Some(l), None) => self.clips_to(l),
+            _ => Err(EditError::NoTrack),
+        })
     }
 }

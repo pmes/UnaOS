@@ -185,7 +185,7 @@ fn token(face: &Face, tok: &str) -> Option<Vec<SMessage>> {
         }
         ["wheel", n] => SMessage::BrowserScroll(0.0, -nle_face::WHEEL_STEP * px(n)?, 0),
         [v] if nle_face::VERBS.contains(v) => SMessage::Input { target: SURFACE.into(), text: v.to_string() },
-        [w @ ("kind" | "ease" | "opacity" | "opacity-key" | "move-here"), arg] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {arg}") }, // STRIAMOVETOPLAYHEAD (SR9287): `move-here:end`; STRIAOPACITYKEYSFACE (SR9085): `opacity-key:40`; STRIAOPACITYFACE (SR898): `opacity:50`; NLETRANSITIONFACE (SR691): `kind:W007`, `ease:in`
+        [w @ ("kind" | "ease" | "opacity" | "opacity-key" | "move-here" | "clips-to"), arg] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {arg}") }, // STRIACLIPSTOTRACK (SR9381): `clips-to:V2`; STRIAMOVETOPLAYHEAD (SR9287): `move-here:end`; STRIAOPACITYKEYSFACE (SR9085): `opacity-key:40`; STRIAOPACITYFACE (SR898): `opacity:50`; NLETRANSITIONFACE (SR691): `kind:W007`, `ease:in`
         ["help"] => SMessage::Input { target: SURFACE.into(), text: "help".into() }, // NLE5DKEYSHELP (SR744) / NLE5DKEYSHELPBUTTON (SR765): the keys help word and button
         _ => return None,
     };
@@ -1005,5 +1005,33 @@ mod striamovetracks_tests {
         assert_eq!(errors, vec![format!("clips-up: {}", timeline_core::EditError::NoTrack)]);
         assert_eq!(face.state.timeline, tl);
         println!("striamovetracks: buttons {:?}; at:12:0,clips-up -> {errors:?}", &ids[n - 3..]);
+    }
+}
+
+// ---- STRIACLIPSTOTRACK (LEDGER SR9381): `--do clips-to:<label>` (named tail block) ----
+#[cfg(test)]
+mod striaclipstotrack_tests {
+    use super::*;
+
+    /// On the fixture (V1, A1) with two video tracks added (V2, V3): `--do at:12:0,clips-to:V1` names `SameTrack`,
+    /// `clips-to:A1` names `NoTrack`, both moving nothing; `clips-to:V3` lands the clicked V1 clip on V3 (two steps) with
+    /// no error and ONE undo step.
+    #[test]
+    fn striaclipstotrack_do_token_moves_to_v3() {
+        let (mut tl, src) = nle_face::synth_fixture();
+        let v2 = tl.add_track(timeline_core::Kind::Video);
+        let v3 = tl.add_track(timeline_core::Kind::Video);
+        assert_eq!((tl.track_number(v2), tl.track_number(v3)), (Some(2), Some(3)));
+        let mut face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
+        let errors = drive(&mut face, "at:12:0,clips-to:V1,clips-to:A1");
+        assert_eq!(errors, vec![format!("clips-to V1: {}", timeline_core::EditError::SameTrack), format!("clips-to A1: {}", timeline_core::EditError::NoTrack)]);
+        assert_eq!(face.state.timeline, tl);
+        let moved = face.state.selected();
+        let errors = drive(&mut face, "clips-to:V3");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.state.undo_depth(), 1);
+        assert_eq!(face.state.selection.map(|p| p.0), Some(v3));
+        assert_eq!(face.state.selected(), moved);
+        println!("striaclipstotrack: at:12:0,clips-to:V1 / A1 -> {:?}; clips-to:V3 -> track {v3}", (timeline_core::EditError::SameTrack, timeline_core::EditError::NoTrack));
     }
 }

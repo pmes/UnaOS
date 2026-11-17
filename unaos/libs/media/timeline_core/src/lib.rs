@@ -383,7 +383,7 @@ pub enum EditError {
     /// STRIAOPACITY (SR868): an opacity above [`OPAQUE`] percent, or a non-opaque clip on an audio track.
     Opacity,
     /// STRIAOPACITYKEYS (SR9048): no selected video clip under the playhead, a clip already at the most opacity points, or no point to clear there.
-    OpacityKey,
+    OpacityKey, SameTrack, // STRIACLIPSTOTRACK (SR9381): `clips-to <label>` named the primary's own track (editor.rs tail)
 }
 
 impl core::fmt::Display for EditError {
@@ -405,7 +405,7 @@ impl core::fmt::Display for EditError {
             EditError::Policy => "no such size policy (letterbox, fill, stretch, adopt)",
             EditError::Marks => "the in mark is not before the out mark",
             EditError::Opacity => "opacity is a percent 0..=100, and video only",
-            EditError::OpacityKey => "no opacity key here: a selected video clip under the playhead, at most 8 keys",
+            EditError::OpacityKey => "no opacity key here: a selected video clip under the playhead, at most 8 keys", EditError::SameTrack => "the selection is already on that track", // STRIACLIPSTOTRACK (SR9381)
         })
     }
 }
