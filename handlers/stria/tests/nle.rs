@@ -25450,4 +25450,43 @@ fn striaattrsshow_face_word() {
         (None, Some("attrs: gain 0.0 dB, fades 0/0 · slot: gain 0.0 dB, fades 0/0, opacity 100%"))
     );
     println!("striaattrsshow: the values note, the slot suffix, the refusal by name");
+
+// ---- STRIAMARKSGOTOKEYS (LEDGER SR9412): GTK's Ctrl+Alt+Shift Home / End fire the goto-mark words (named tail block) ----
+
+/// The two chords are KEYS rows whose actions are VERBS words with a phrase in the keys help; as GTK's `BrowserKey` each
+/// seeks the playhead to its export mark with the parent's note (25 fps), no undo step, the document clean; the chord as
+/// `BrowserText` is not taken; the bare `Home` still goes to the start; while the help shows a chord only dismisses it.
+#[test]
+fn striamarksgotokeys_chords_seek_to_the_marks() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, VERBS, synth_fixture};
+    let chords = [("Ctrl+Alt+Shift+Home", "goto-in"), ("Ctrl+Alt+Shift+End", "goto-out")];
+    let rows = stria::nle_face::help_rows();
+    for (k, w) in chords {
+        assert!(stria::nle_face::KEYS.contains(&(k, w)), "{k}");
+        assert!(VERBS.contains(&w), "{w}");
+        let phrase = stria::nle_face::help_phrase(w);
+        assert_ne!(phrase, w, "{w} has a phrase");
+        assert!(rows.iter().any(|(keys, p)| *p == phrase && keys.split(" / ").any(|x| x == k)), "{k} {w}");
+    }
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.set_marks((Some(5), Some(15))).unwrap();
+    let d0 = face.state.undo_depth();
+    let dirty0 = face.dirty();
+    let ph0 = face.state.playhead;
+    assert!(!face.on(&bandy::SMessage::BrowserText("Ctrl+Alt+Shift+Home".into())), "a chord is a named key only");
+    assert_eq!(face.state.playhead, ph0);
+    assert!(face.on(&bandy::SMessage::BrowserKey("Ctrl+Alt+Shift+Home".into())));
+    assert_eq!((face.last_error.take(), face.message_text().as_deref()), (None, Some("goto-in: 00:00:00:05")));
+    assert_eq!((face.state.playhead, face.state.undo_depth(), face.dirty()), (5, d0, dirty0));
+    assert!(face.on(&bandy::SMessage::BrowserKey("Ctrl+Alt+Shift+End".into())));
+    assert_eq!((face.last_error.take(), face.message_text().as_deref()), (None, Some("goto-out: 00:00:00:15")));
+    assert_eq!((face.state.playhead, face.state.undo_depth(), face.dirty()), (15, d0, dirty0));
+    assert!(face.on(&bandy::SMessage::BrowserKey("Home".into())));
+    assert_eq!(face.state.playhead, 0, "the bare Home row still goes to the start");
+    assert!(face.verb("help") && face.help_shown());
+    assert!(face.on(&bandy::SMessage::BrowserKey("Ctrl+Alt+Shift+End".into())));
+    assert!(!face.help_shown());
+    assert_eq!(face.state.playhead, 0, "the dismissing chord is not applied");
+    println!("striamarksgotokeys: Ctrl+Alt+Shift+Home -> 00:00:00:05, Ctrl+Alt+Shift+End -> 00:00:00:15; help rows name both");
 }

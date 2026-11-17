@@ -544,6 +544,7 @@ pub const KEYS: &[(&str, &str)] = &[
     ("Ctrl+Alt+6", "track-dup"), // STRIATRACKDUPKEY (SR9408): GTK's Ctrl+Alt+6 (BrowserKey spelling) sends the parent word track-dup through Face::verb (Ctrl with a / c / v is GTK's, so a digit)
     ("Ctrl+Alt+4", "used-prev"), ("Ctrl+Alt+5", "used-next"), // STRIAUSEDSTEPKEYS (SR9406): GTK's Ctrl+Alt 4 / 5 step to the previous / next clip of the selection's source through Face::verb
     ("Ctrl+Alt+backslash", "redo-saved"), // STRIAREDOSAVEDKEY (SR9413): the GTK chord sends the parent's forward-to-the-save VERBS word
+    ("Ctrl+Alt+Shift+Home", "goto-in"), ("Ctrl+Alt+Shift+End", "goto-out"), // STRIAMARKSGOTOKEYS (SR9412): GTK's Ctrl+Alt+Shift Home / End seek to an export mark through the VERBS road (AppKit Meta twins owed: NLE-MARKS-GOTO-KEYS-MAC)
     ("?", "help"), // NLE5DKEYSHELP (SR744): `?` (Shift+/, text) shows the keys help over the timeline band (file tail)
     ("E", "export-skip"), // STRIAEXPORTQUEUELIST (SR932): Shift+e (text, both faces) skips the running export through the `export-skip` word; STRIAUNDOJUMP (SR934): `h` lists the undo history
     ("Shift+Escape", "export-skip"), // STRIAEXPORTQUEUETHREE (SR9042): GTK's Shift+Esc skips the running export (AppKit drops Escape; `E` is its key)
@@ -2658,6 +2659,7 @@ fn slipslide_word(v: &str) -> Option<String> { timeline_core::editor::slipslide_
 // its release (or click) dismisses; a key the face does not bind (a bare modifier, GTK's `Shift+question`) leaves it shown.
 // Owed: NLE5D-KEYS-HELP-KERNEL (the kernel Player paints the same table from EDIT_KEYS), NLE5D-KEYS-HELP-BUTTON (a `?` button).
 
+    ("goto-in", "go to the export in mark"), ("goto-out", "go to the export out mark"), // STRIAMARKSGOTOKEYS (SR9412)
 pub use timeline_core::editor::{HELP, help_phrase}; // STRIAKHELP (SR9128): the phrases and their lookup live in timeline_core, the one table the kernel Player reads too (file tail)
 /// NLE5DKEYSHELP (SR744): the help's inset from the band's top and left (px).
 const HELP_PAD: f32 = 4.0;
