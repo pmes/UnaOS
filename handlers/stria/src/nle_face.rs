@@ -3625,10 +3625,10 @@ fn mod_set(word: &str, arg: &str) -> Result<(bool, String), String> {
 
 /// The `key-bound` note for `arg` (`Ok`), or its refusal (`Err`).
 fn key_bound(arg: &str, all: bool) -> Result<String, String> { // STRIAKEYBOUNDALL (SR9598): `all` lists every chord containing the set (file tail)
-    let (plain, set) = mod_set("key-bound", arg)?;
+    let sets = arg.eq_ignore_ascii_case("sets"); let (plain, set) = if sets { (true, String::from("plain")) } else { mod_set("key-bound", arg)? }; let all = all || sets; // STRIAKEYBOUNDSETS (SR9620): `sets` read before the modifier-set parse, walked as plain all (file tail)
     let all_s = if all { " all" } else { "" }; // STRIAKEYBOUNDALL (SR9598): the note echoes `all` (file tail)
     let mut seen: Vec<String> = Vec::new();
-    let mut bound: Vec<String> = Vec::new(); let mut nexact = 0usize; // STRIAKEYBOUNDALL (SR9598): exact keys go before the wider chords (file tail)
+    let mut bound: Vec<String> = Vec::new(); let mut nexact = 0usize; let mut tally: Vec<(String, usize)> = Vec::new(); // STRIAKEYBOUNDSETS (SR9620): the per-set counts; STRIAKEYBOUNDALL (SR9598): exact keys go before the wider chords (file tail)
     for &(k, act) in key_table() {
         let spelt = key_spelling(k);
         let Some((extra, rest)) = chord_rest(&spelt, plain, &set, all) else { continue }; // STRIAKEYBOUNDALL (SR9598): the set's modifiers all in the entry's, none extra unless `all` (file tail)
@@ -3637,9 +3637,9 @@ fn key_bound(arg: &str, all: bool) -> Result<String, String> { // STRIAKEYBOUNDA
         }
         seen.push(spelt.clone());
         let Some(lab) = key_label(&k[k.len() - rest.len()..]) else { continue };
-        if extra.is_empty() { bound.insert(nexact, format!("{lab} {act}")); nexact += 1; } else { bound.push(format!("{extra}+{lab} {act}")); } // STRIAKEYBOUNDALL (SR9598): a wider chord shown with the modifiers it adds, after the exact keys (file tail)
+        if sets { set_tally(&mut tally, &extra); } if extra.is_empty() { bound.insert(nexact, format!("{lab} {act}")); nexact += 1; } else { bound.push(format!("{extra}+{lab} {act}")); } // STRIAKEYBOUNDALL (SR9598): a wider chord shown with the modifiers it adds, after the exact keys (file tail); STRIAKEYBOUNDSETS (SR9620): each counted key tallied under its set (file tail)
     }
-    if bound.is_empty() {
+    if sets { return Ok(sets_note(tally)); } if bound.is_empty() { // STRIAKEYBOUNDSETS (SR9620): the counts note (file tail)
         return Ok(format!("key-bound {set}{all_s}: none")); // STRIAKEYBOUNDALL (SR9598): ` all` echoed (file tail)
     }
     let more = if bound.len() > BOUND_SHOWN { format!(", and {} more", bound.len() - BOUND_SHOWN) } else { String::new() };
@@ -3654,7 +3654,7 @@ impl Face {
         if w.next() != Some("key-bound") {
             return None;
         }
-        match trail_flag("key-bound", "all", &w.collect::<Vec<_>>()).and_then(|(a, all)| key_bound(&a, all)) { // STRIAKEYBOUNDALL (SR9598): the trailing word `all`, any other refused (file tail)
+        let a = w.collect::<Vec<_>>(); match sets_alone(&a).and_then(|_| trail_flag("key-bound", "all", &a)).and_then(|(a, all)| key_bound(&a, all)) { // STRIAKEYBOUNDSETS (SR9620): `sets` takes no other word (file tail); STRIAKEYBOUNDALL (SR9598): the trailing word `all`, any other refused (file tail)
             Ok(n) => self.note = Some(n),
             Err(e) => self.last_error = Some(e),
         }
@@ -3707,4 +3707,52 @@ fn chord_rest<'a>(spelt: &'a str, plain: bool, set: &str, all: bool) -> Option<(
         return None;
     }
     Some((extra.join("+"), key))
+}
+
+// ---- STRIAKEYBOUNDSETS (LEDGER SR9620): key-bound sets counts the keys per modifier set (named tail block) ----
+// `key-bound sets` lists every modifier set with at least one bound key and its count, through the parent's ONE
+// [`key_bound`] and its ONE walk: `sets` is read before the modifier-set parse (never taken as a set name), the walk runs
+// as `plain all` so [`chord_rest`] hands each counted entry's WHOLE modifier set to the push line, and the walk's own skip
+// rules govern the count (an AppKit private-use alias, a spelling seen twice, a `+`-bearing key are not counted). The
+// sets are ordered by modifier count, then the table's Ctrl, Meta, Alt, Shift order, plain first: `key-bound sets: plain
+// 33 keys, Ctrl 4 keys, Meta 4 keys, Ctrl+Alt 2 keys, Ctrl+Shift 3 keys, Meta+Shift 3 keys, Ctrl+Alt+Shift 1 key`; an
+// empty table reads `key-bound sets: none`. Any word after `sets` refuses `key-bound: sets takes no other word ('<x>')`.
+// A view word: no undo step, not dirty. Owed: NLE-KEY-BOUND-KERNEL (the parent's).
+
+/// Count one key under the modifier set `set` (the walk's `extra` at `plain all`; "" is `plain`).
+fn set_tally(tally: &mut Vec<(String, usize)>, set: &str) {
+    let name = if set.is_empty() { "plain" } else { set };
+    if let Some(i) = tally.iter().position(|(s, _)| s == name) {
+        tally[i].1 += 1;
+    } else {
+        tally.push((name.to_string(), 1));
+    }
+}
+
+/// The `key-bound sets` note: each set with its count, by modifier count, then the table's Ctrl, Meta, Alt, Shift order.
+fn sets_note(mut tally: Vec<(String, usize)>) -> String {
+    const MODS: [&str; 4] = ["Ctrl", "Meta", "Alt", "Shift"];
+    let order = |s: &str| -> Vec<usize> {
+        if s == "plain" {
+            return Vec::new();
+        }
+        s.split('+').map(|m| MODS.iter().position(|x| *x == m).unwrap_or(MODS.len())).collect()
+    };
+    tally.sort_by(|a, b| {
+        let (oa, ob) = (order(&a.0), order(&b.0));
+        oa.len().cmp(&ob.len()).then(oa.cmp(&ob))
+    });
+    if tally.is_empty() {
+        return String::from("key-bound sets: none");
+    }
+    let parts: Vec<String> = tally.iter().map(|(s, n)| format!("{s} {n} {}", if *n == 1 { "key" } else { "keys" })).collect();
+    format!("key-bound sets: {}", parts.join(", "))
+}
+
+/// `Err` (the refusal) when the words after `key-bound` are `sets` followed by any other word.
+fn sets_alone(a: &[&str]) -> Result<(), String> {
+    if a.len() > 1 && a[0].eq_ignore_ascii_case("sets") {
+        return Err(format!("key-bound: sets takes no other word ('{}')", a[1..].join(" ")));
+    }
+    Ok(())
 }

@@ -1172,3 +1172,22 @@ mod striakeyboundall_tests {
         println!("striakeyboundall witness: key-bound:alt+ctrl:all -> Home, End, Shift+I");
     }
 }
+
+// ---- STRIAKEYBOUNDSETS (LEDGER SR9620): `key-bound:sets` on the witness (named tail block) ----
+#[cfg(test)]
+mod striakeyboundsets_tests {
+    use super::*;
+
+    /// STRIAKEYBOUNDSETS M3: `--do key-bound:sets` reaches the face as `key-bound sets` through the existing two-part arm
+    /// and counts the bound keys per modifier set; not dirty.
+    #[test]
+    fn striakeyboundsets_witness_sets() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        drive(&mut face, "key-bound:sets");
+        assert_eq!(face.last_error.take(), None);
+        assert_eq!(face.note.as_deref(), Some("key-bound sets: plain 33 keys, Ctrl 4 keys, Meta 4 keys, Ctrl+Alt 2 keys, Ctrl+Shift 3 keys, Meta+Shift 3 keys, Ctrl+Alt+Shift 1 key"));
+        assert!(!face.dirty());
+        println!("striakeyboundsets witness: key-bound:sets -> {:?}", face.note);
+    }
+}

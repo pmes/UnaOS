@@ -4685,3 +4685,46 @@ fn striakeyboundall_lists_the_chords_containing_the_set() {
     assert_eq!(f.state.timeline, tl0, "key-bound all pushed no undo step");
     println!("striakeyboundall: ctrl+alt all -> Home, End, Shift+I; plain all -> 12 then 38 more");
 }
+
+// ---- STRIAKEYBOUNDSETS (LEDGER SR9620): key-bound sets counts the keys per modifier set (named tail block) ----
+
+/// `key-bound sets` lists every modifier set with a bound key and its count (plain first, then by modifier count and the
+/// table's Ctrl, Meta, Alt, Shift order), through the parent's one walk; the counts sum to `plain all`'s 50; a word after
+/// `sets` refuses; `sets` after a set is the parent's refusal; the parent's notes unchanged; a view word.
+#[test]
+fn striakeyboundsets_counts_the_keys_per_set() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (tl, src) = synth_fixture();
+    let tl0 = tl.clone();
+    let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+    for (w, want) in [
+        ("key-bound sets all", "key-bound: sets takes no other word ('all')"),
+        ("key-bound sets x y", "key-bound: sets takes no other word ('x y')"),
+        ("key-bound plain sets", "key-bound: 'sets' is not all"),
+        ("key-bound sets+ctrl", "key-bound: 'sets+ctrl' is not a modifier set"),
+        ("key-bound all", "key-bound: 'all' is not a modifier set"),
+        ("key-bound", "key-bound: name the modifiers (key-bound ctrl+alt) or plain"),
+    ] {
+        assert!(f.verb(w), "{w} is taken");
+        assert_eq!(f.last_error.take().as_deref(), Some(want), "{w}");
+        assert_eq!(f.note, None, "{w}");
+    }
+    let sets = "key-bound sets: plain 33 keys, Ctrl 4 keys, Meta 4 keys, Ctrl+Alt 2 keys, Ctrl+Shift 3 keys, Meta+Shift 3 keys, Ctrl+Alt+Shift 1 key";
+    for (w, want) in [
+        ("key-bound sets", sets),
+        ("key-bound SETS", sets),
+        ("key-bound ctrl+alt", "key-bound Ctrl+Alt: Home marker-first, End marker-last"),
+        ("key-bound ctrl+alt all", "key-bound Ctrl+Alt all: Home marker-first, End marker-last, Shift+I marker-clips"),
+        ("key-bound PLAIN", "key-bound plain: j shuttle-, k stop, l shuttle+, i mark-in, o mark-out, Space play, + zoom+, = zoom+, - zoom-, Z redo, Escape cancel, Delete delete, and 21 more"),
+        ("key-bound plain all", "key-bound plain all: j shuttle-, k stop, l shuttle+, i mark-in, o mark-out, Space play, + zoom+, = zoom+, - zoom-, Z redo, Escape cancel, Delete delete, and 38 more"),
+    ] {
+        assert!(f.verb(w), "{w}");
+        assert_eq!(f.last_error.take(), None, "{w}");
+        assert_eq!(f.note.take().as_deref(), Some(want), "{w}");
+    }
+    assert_eq!(f.state.timeline, tl0);
+    assert!(!f.dirty(), "a view word is not dirty");
+    assert!(f.verb("undo"));
+    assert_eq!(f.state.timeline, tl0, "key-bound sets pushed no undo step");
+    println!("striakeyboundsets: plain 33, Ctrl 4, Meta 4, Ctrl+Alt 2, Ctrl+Shift 3, Meta+Shift 3, Ctrl+Alt+Shift 1 (sum 50)");
+}
