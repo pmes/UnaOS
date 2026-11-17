@@ -11132,6 +11132,7 @@ fn strialinkmore_face_alone_word() {
     let (tl, src) = synth_fixture();
     let mut face = nlefaceexport_face(tl, src);
     assert_eq!(&VERBS[VERBS.len() - 4..VERBS.len() - 1], ["alone", "select-linked", "selection", "clip-info"], "alone, select-linked, selection, clip-info"); // STRIACLIPINFO (SR9422): clip-info now sits between select-linked and help
+    assert!(VERBS.contains(&"alone") && VERBS.last() == Some(&"help"), "alone, help last");
     assert!(face.verb("alone"));
     assert_eq!(face.last_error.take().as_deref(), Some("alone: no such clip"), "nothing selected, on the message row");
     face.state.select(0, 2).unwrap();
@@ -23448,6 +23449,7 @@ fn strialinkselect_face_word() {
     let (tl, src) = synth_fixture();
     let mut face = nlefaceexport_face(tl, src);
     assert_eq!(&VERBS[VERBS.len() - 3..VERBS.len() - 1], ["select-linked", "selection", "clip-info"], "select-linked, selection before clip-info"); // STRIACLIPINFO (SR9422): clip-info now sits between select-linked and help
+    assert!(VERBS.contains(&"select-linked") && VERBS.last() == Some(&"help"), "select-linked, help last");
     face.state.select(0, 2).unwrap();
     assert!(face.verb("select-linked"));
     assert_eq!(face.last_error.take().as_deref(), Some("select-linked: nothing linked to the selection to add"), "unlinked, on the message row");
@@ -25960,4 +25962,47 @@ fn striachangedall_face_names_every_part() {
     assert!(face.verb("changed"));
     assert_eq!((face.last_error.take(), face.message_text().as_deref()), (None, Some("changed: the sources and the marks differ, first at 00:00:00:00 (tick 0)")));
     println!("striachangedall: changed -> {:?}", face.note);
+// ---- STRIATRACKINFO (LEDGER SR9423): the `track-info` view word's track note (named tail block) ----
+/// The note and what the word leaves alone (no undo step, the timeline, playhead, selection, set and marks).
+fn striatrackinfo_note(face: &mut Face) -> Option<String> {
+    let (tl, ph, sel, set, depth) = (face.state.timeline.clone(), face.state.playhead, face.state.selection, face.state.set.clone(), face.state.undo_depth());
+    assert!(face.verb("track-info"));
+    assert_eq!((&face.state.timeline, face.state.playhead, face.state.selection, &face.state.set, face.state.undo_depth()), (&tl, ph, sel, &set, depth), "a view word");
+    assert_eq!(face.last_error, None);
+    assert_eq!(face.message_text(), face.note.clone(), "the note on the message row");
+    face.note.clone()
+}
+
+#[test]
+fn striatrackinfo_face_word() {
+    assert_eq!(&VERBS[VERBS.len() - 2..], ["track-info", "help"], "track-info before help");
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl.clone(), src);
+    assert_eq!(striatrackinfo_note(&mut face).as_deref(), Some("track-info: V1, 3 clips, 00:00:00:00 .. 00:00:01:10"));
+    face.state.select(1, 0).unwrap();
+    assert_eq!(striatrackinfo_note(&mut face).as_deref(), Some("track-info: A1, 3 clips, 00:00:00:00 .. 00:00:01:10"));
+    let (_, src) = synth_fixture();
+    let x = tl.add_transition(0, 10, timeline_core::TransitionKind::Dissolve, 4).unwrap();
+    let mut face = nlefaceexport_face(x, src);
+    assert_eq!(striatrackinfo_note(&mut face).as_deref(), Some("track-info: V1, 3 clips, 00:00:00:00 .. 00:00:01:10, 1 transition"));
+    let (mut tl2, src) = synth_fixture();
+    tl2.add_track(Kind::Video);
+    let mut face = nlefaceexport_face(tl2, src);
+    assert_eq!(striatrackinfo_note(&mut face).as_deref(), Some("track-info: V2, empty"));
+    let (mut tl3, src) = synth_fixture();
+    tl3.tb = timeline_core::Timebase { num: 1001, den: 30000 };
+    let mut face = nlefaceexport_face(tl3, src);
+    assert_eq!(striatrackinfo_note(&mut face).as_deref(), Some("track-info: V1, 3 clips, 0 .. 35"));
+    println!("striatrackinfo: V1 / A1 / transition / empty V2 / tick notes");
+}
+
+#[test]
+fn striatrackinfo_no_track_refuses() {
+    let tl = Timeline::new(25);
+    let src = Sources::new(&tl);
+    let mut face = nlefaceexport_face(tl.clone(), src);
+    assert!(face.verb("track-info"));
+    assert_eq!((face.last_error.take().as_deref(), face.note.as_deref()), (Some("track-info: no such track"), None));
+    assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl, 0));
+    println!("striatrackinfo: no track -> track-info: no such track");
 }
