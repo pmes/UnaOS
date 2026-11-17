@@ -305,7 +305,7 @@ impl EditorState {
 /// NLE6KEYSLABELS (rmbp-ledger B968): `zoom0` puts the zoom back to [`ZOOM_DEFAULT`] (the kernel's `0` key).
 impl EditorState {
     pub fn verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
-        let ph = self.playhead; if let Some(r) = self.opacity_key_verb(v) { return Some(r); } if let Some(r) = self.opacity_verb(v) { return Some(r); } if let Some(r) = self.size_verb(v) { return Some(r); } if let Some(r) = self.look_verb(v) { return Some(r); } // STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` (file tail); STRIAOPACITY (SR868): `opacity <pct>` (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` (file tail); NLESIZEPOLICYUI (SR402): the `size` words (file tail)
+        let ph = self.playhead; if let Some(r) = self.razor_verb(v) { return Some(r); } if let Some(r) = self.opacity_key_verb(v) { return Some(r); } if let Some(r) = self.opacity_verb(v) { return Some(r); } if let Some(r) = self.size_verb(v) { return Some(r); } if let Some(r) = self.look_verb(v) { return Some(r); } // STRIARAZORALL (SR9205): `split-all` / `split-sel` (file tail); STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` (file tail); STRIAOPACITY (SR868): `opacity <pct>` (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` (file tail); NLESIZEPOLICYUI (SR402): the `size` words (file tail)
         Some(match v {
             "prev" => {
                 self.nudge(-1);
@@ -802,4 +802,54 @@ fn key_step(tl: &crate::Timeline, pick: (usize, usize), ph: i64, d: i16) -> Opti
     }
     let pct = (c.opacity_at(ph) as i16 + d).clamp(0, crate::OPAQUE as i16) as u8;
     Some(tl.set_opacity_key(&[pick], ph, Some(pct)))
+}
+
+// ---- STRIARAZORALL (LEDGER SR9205): `split-all` / `split-sel` cut several tracks at the playhead in one commit (named tail block) ----
+// `split-all` cuts every track whose clip the playhead falls strictly inside; `split-sel` cuts only the tracks of the
+// selected clips the playhead falls strictly inside. Both run `Timeline::split_many` (THE one `Timeline::split` per
+// track on a running value: any refusal, e.g. a cut inside a transition's span, refuses the whole word with nothing
+// changed) through the ONE `commit` (one undo step); the right-hand halves become the selection. Nothing under the
+// playhead is `EditError::NoClip`. Owed: NLE-RAZOR-ALL-KERNEL-KEY (the kernel Player's EDIT_KEYS line, a granted byte),
+// NLE-RAZOR-ALL-HOST-KEY (a host KEYS row and its help phrase), NLE-RAZOR-ALL-LOCK (skip locked tracks).
+impl EditorState {
+    /// STRIARAZORALL: the two razor words; `None` for any other word.
+    fn razor_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
+        match v {
+            "split-all" => Some(self.split_all()),
+            "split-sel" => Some(self.split_selected()),
+            _ => None,
+        }
+    }
+    /// The clip on `track` the playhead falls strictly inside (`at < playhead < end`).
+    fn razor_under(&self, track: usize) -> Option<usize> {
+        let ph = self.playhead;
+        let i = self.timeline.clip_at(track, ph)?;
+        (self.timeline.tracks[track].clips[i].at < ph).then_some(i)
+    }
+    /// Cut every track at the playhead (`split-all`).
+    pub fn split_all(&mut self) -> Result<(), EditError> {
+        let tracks: Vec<usize> = (0..self.timeline.tracks.len()).filter(|&k| self.razor_under(k).is_some()).collect();
+        self.split_tracks(&tracks)
+    }
+    /// Cut the selected clips at the playhead (`split-sel`); a selected clip not under the playhead is not cut.
+    pub fn split_selected(&mut self) -> Result<(), EditError> {
+        self.selection.ok_or(EditError::NoClip)?;
+        let tracks: Vec<usize> = self.set.iter().filter(|&&(t, i)| self.razor_under(t) == Some(i)).map(|&(t, _)| t).collect();
+        self.split_tracks(&tracks)
+    }
+    /// ONE commit of `Timeline::split_many` over `tracks`; the right halves become the set, the primary the right half on
+    /// the old primary's track when that track was cut, else the first.
+    fn split_tracks(&mut self, tracks: &[usize]) -> Result<(), EditError> {
+        let tl = self.timeline.split_many(tracks, self.playhead)?;
+        let old = self.selection.map(|p| p.0);
+        self.commit(tl);
+        let ph = self.playhead;
+        let mut set: Vec<(usize, usize)> = tracks.iter().filter_map(|&k| self.timeline.clip_at(k, ph).map(|i| (k, i))).collect();
+        set.sort_unstable();
+        set.dedup();
+        self.selection = old.and_then(|t| set.iter().copied().find(|p| p.0 == t)).or(set.first().copied());
+        self.set = set;
+        self.settle();
+        Ok(())
+    }
 }
