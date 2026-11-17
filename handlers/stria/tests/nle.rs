@@ -28617,4 +28617,46 @@ fn striaclippick_refusals() {
     assert!(face.verb("clip-pick 1"));
     assert_eq!((face.last_error.take().as_deref(), face.state.selection), (Some("clip-pick: no such track"), None), "no video track, nothing selected");
     println!("striaclippick: refusals name the count");
+
+// ---- STRIASOURCESELECT (LEDGER SR9510): `source-select <name>`, every clip of the named source selected (named tail block) ----
+
+/// On the synthetic cut (A on (0,0) (0,2) (1,0) (1,2)) `source-select A` replaces the selection with A's four clips,
+/// primary (0,0), noting `source-select A: 4 clips selected`, with no undo step, no dirt and the playhead, the marks and the
+/// timeline untouched; `a` (case) and `Z` refuse `no source named`, an unplayed C refuses `C is unused`, each keeping the
+/// selection; with two sources reeled `A` only the first's clips are selected; one clip reads `1 clip selected`; the bare
+/// word is the usage line; the word sits after `source-list` and before `help`.
+#[test]
+fn striasourceselect_face_note() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, VERBS, synth_fixture};
+    let pos = |w: &str| VERBS.iter().position(|v| *v == w);
+    assert!(pos("source-list").is_some_and(|i| Some(i) < pos("source-select")) && pos("source-select") < pos("help"));
+    let (mut tl0, src) = synth_fixture();
+    tl0.add_source("C", 50);
+    tl0.marks = (Some(5), Some(40));
+    let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.select(0, 1).unwrap();
+    face.state.seek(12);
+    assert!(face.verb("source-select A"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("source-select A: 4 clips selected")));
+    assert_eq!((face.state.selection, face.state.set.clone(), face.state.playhead), (Some((0, 0)), vec![(0, 0), (0, 2), (1, 0), (1, 2)], 12));
+    assert_eq!((face.state.undo_depth(), face.dirty(), &face.state.timeline), (0, false, &tl0));
+    for (w, e) in [("source-select a", "source-select: no source named a"), ("source-select Z", "source-select: no source named Z"), ("source-select C", "source-select: C is unused"), ("source-select", "source-select: usage: source-select <name>")] {
+        assert!(face.verb(w), "{w}");
+        assert_eq!(face.last_error.take().as_deref(), Some(e));
+        assert_eq!((face.state.selection, face.state.set.clone()), (Some((0, 0)), vec![(0, 0), (0, 2), (1, 0), (1, 2)]));
+    }
+    assert!(!face.verb("source-selectA"));
+    let mut tl1 = Timeline::new(25);
+    let a0 = tl1.add_source("A", 30);
+    let a1 = tl1.add_source("A", 30);
+    tl1.add_track(Kind::Video);
+    tl1.add_track(Kind::Video);
+    tl1.tracks[0].clips = vec![Clip::new(a1, 0, 10, 0), Clip::new(a0, 0, 10, 10)];
+    tl1.tracks[1].clips = vec![Clip::new(a1, 0, 10, 0)];
+    let mut face = Face::new(EditorState::new(tl1.clone()), Sources::new(&tl1), (320, 160), PixelOrder::Rgba, false);
+    assert!(face.verb("source-select A"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("source-select A: 1 clip selected")));
+    assert_eq!((face.state.selection, face.state.set.clone()), (Some((0, 1)), vec![(0, 1)]));
+    assert_eq!((face.state.undo_depth(), face.dirty(), &face.state.timeline), (0, false, &tl1));
+    println!("striasourceselect: A 4 clips primary (0,0); a / Z / C refused; first of two A reels 1 clip");
 }
