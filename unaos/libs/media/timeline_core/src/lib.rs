@@ -477,6 +477,8 @@ pub enum EditError {
     TrackDup,
     /// STRIATRACKCLEAR (SR9321): `track-clear` with no selected clip and no row index, a row word that is not a number, or an extra word.
     TrackClear,
+    /// STRIAGOTOSAVED (SR9344): `goto-saved` when the timeline equals the saved one.
+    UnchangedSinceSave,
 }
 
 impl core::fmt::Display for EditError {
@@ -536,6 +538,7 @@ impl core::fmt::Display for EditError {
             EditError::AlignNone => "align-here needs a selected clip",
             EditError::TrackDup => "no track to duplicate: select a clip on it, at most 9 tracks of a kind",
             EditError::TrackClear => "no track to clear: select a clip on it, or name its row",
+            EditError::UnchangedSinceSave => "nothing changed since the save",
         })
     }
 }

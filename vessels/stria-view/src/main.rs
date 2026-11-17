@@ -633,7 +633,7 @@ fn transport() -> TetraNode {
         button("in--", "In --"), button("in++", "In ++"), button("out--", "Out --"), button("out++", "Out ++"), // STRIAMARKSNUDGETEN (SR9338): an export mark ten frames earlier / later (THE `in--` ... `out++` verbs)
         button("transition-first", "Trans |<"), button("transition-last", "Trans >|"), // STRIATRANSITIONEDGEKEYS (SR9335): select the first / last transition, the playhead at its cut (THE `transition-first` / `transition-last` verbs)
         button("track-dup", "Dup Track"), // STRIATRACKDUP (SR9320): the selected clip's track copied right after it (THE `track-dup` verb)
-        TetraNode::TextField { id: nle_face::HELP_FIELD.into(), placeholder: "find a key".into(), action: quartzite::tetra::TextAction::ConsoleInput, secret: false }, button("headers", "Hdr"), button("label", "Label"), button("loop", "Loop"), button("heal", "Heal"), button("through", "Through"), button("goto-sel", "Go Sel"), button("through-marks", "Thru Marks"), button("goto-edit", "Go Edit"), button("goto-redo", "Go Redo"), button("track-clear", "Clear Track"), button("help", "?"), // STRIAUNDOHISTORY (SR876): the undo history on the message line; NLE5DKEYSHELPBUTTON (SR765): the keys help overlay on / off (THE `help` verb, like `?`); STRIAAUDIOCROSSFADE (SR860): Xfade puts / takes the selected audio clip's head crossfade; STRIAXFADECURVEBUTTON (SR925): Curve swaps its curve linear / equal; STRIAHELPMORE (SR977): the help query field before it; STRIATRACKSTHREE (SR9038): the track header column on / off; STRIACLIPLABEL (SR9203): the selection's colour label stepped (THE `label` verb); STRIAPLAYLOOP (SR9253): the play loop on / off (THE `loop` verb); STRIACLIPHEAL (SR9261): the selected through edits healed (THE `heal` verb); STRIACLIPHEALMORE (SR9281): every clip on a through edit selected (THE `through` verb); STRIAGOTOSELECTION (SR9288): the playhead to the selection (THE `goto-sel` verb); STRIATHROUGHMARK (SR9299): the through edits' dashed ticks shown / hidden (THE `through-marks` verb); STRIAGOTOEDIT (SR9305): the playhead to where the last edit changed the timeline (THE `goto-edit` verb); STRIAGOTOREDO (SR9326): the playhead to where the next redo changes the timeline (THE `goto-redo` verb); STRIATRACKCLEAR (SR9321): the selected clip's track emptied (THE `track-clear` verb)
+        TetraNode::TextField { id: nle_face::HELP_FIELD.into(), placeholder: "find a key".into(), action: quartzite::tetra::TextAction::ConsoleInput, secret: false }, button("headers", "Hdr"), button("label", "Label"), button("loop", "Loop"), button("heal", "Heal"), button("through", "Through"), button("goto-sel", "Go Sel"), button("through-marks", "Thru Marks"), button("goto-edit", "Go Edit"), button("goto-redo", "Go Redo"), button("track-clear", "Clear Track"), button("goto-saved", "Go Saved"), button("help", "?"), // STRIAUNDOHISTORY (SR876): the undo history on the message line; NLE5DKEYSHELPBUTTON (SR765): the keys help overlay on / off (THE `help` verb, like `?`); STRIAAUDIOCROSSFADE (SR860): Xfade puts / takes the selected audio clip's head crossfade; STRIAXFADECURVEBUTTON (SR925): Curve swaps its curve linear / equal; STRIAHELPMORE (SR977): the help query field before it; STRIATRACKSTHREE (SR9038): the track header column on / off; STRIACLIPLABEL (SR9203): the selection's colour label stepped (THE `label` verb); STRIAPLAYLOOP (SR9253): the play loop on / off (THE `loop` verb); STRIACLIPHEAL (SR9261): the selected through edits healed (THE `heal` verb); STRIACLIPHEALMORE (SR9281): every clip on a through edit selected (THE `through` verb); STRIAGOTOSELECTION (SR9288): the playhead to the selection (THE `goto-sel` verb); STRIATHROUGHMARK (SR9299): the through edits' dashed ticks shown / hidden (THE `through-marks` verb); STRIAGOTOEDIT (SR9305): the playhead to where the last edit changed the timeline (THE `goto-edit` verb); STRIAGOTOREDO (SR9326): the playhead to where the next redo changes the timeline (THE `goto-redo` verb); STRIATRACKCLEAR (SR9321): the selected clip's track emptied (THE `track-clear` verb); STRIAGOTOSAVED (SR9344): the playhead to where the timeline differs from the saved one (THE `goto-saved` verb)
     ])
 }
 
@@ -6010,7 +6010,7 @@ mod striagotoredo_tests {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
         let n = ids.len();
-        assert_eq!(&ids[n - 2..], &["goto-redo".to_string(), "help".to_string()]);
+        let n = ids.iter().position(|i| i == "goto-redo").map_or(n, |i| i + 2); assert_eq!(&ids[n - 2..n], &["goto-redo".to_string(), "goto-saved".to_string()]); assert_eq!(ids.last().map(String::as_str), Some("help")); // STRIAGOTOSAVED (SR9344): anchored on the goto-redo button (Go Saved now sits between it and help)
         let errors = drive(&mut face, "at:16:0,split,prev,undo,goto-redo");
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(face.state.playhead, 16);
@@ -6244,5 +6244,25 @@ mod striatrackclear_tests {
         let n = ids.len();
         assert_eq!(&ids[n - 2..], &["track-clear".to_string(), "help".to_string()]);
         println!("striatrackclear: buttons {:?}", &ids[n - 2..]);
+// ---- STRIAGOTOSAVED (LEDGER SR9344): `--do goto-saved` and its button (named tail block) ----
+#[cfg(test)]
+mod striagotosaved_tests {
+    use super::*;
+
+    /// The `Go Saved` button sits right before the help button and fires `goto-saved`; `--do at:16:0,split,prev,goto-saved`
+    /// (the split leaves the timeline differing from the one opened at tick 16) lands on 16 and the note names it.
+    #[test]
+    fn striagotosaved_do_and_button() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
+        let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
+        let n = ids.len();
+        assert_eq!(&ids[n - 2..], &["goto-saved".to_string(), "help".to_string()]);
+        let errors = drive(&mut face, "at:16:0,split,prev,goto-saved");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.state.playhead, 16);
+        assert_eq!(face.message_text().as_deref(), Some("goto-saved: 00:00:00:16 (tick 16)"));
+        println!("striagotosaved: buttons {:?}", &ids[n - 2..]);
     }
 }

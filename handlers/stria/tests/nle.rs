@@ -22686,7 +22686,7 @@ fn striapastehere_face_refusal_names_the_error() {
 fn striagotoredo_face_note_and_refusal() {
     use stria::nle_face::{EditorState, Face, PixelOrder, VERBS, synth_fixture};
     let pos = |w: &str| VERBS.iter().position(|v| *v == w);
-    assert!(pos("goto-redo").is_some_and(|i| Some(i + 1) == pos("help") && Some(i) > pos("goto-edit")));
+    assert!(pos("goto-redo").is_some_and(|i| Some(i) < pos("help") && Some(i) > pos("goto-edit"))); // STRIAGOTOSAVED (SR9344): goto-saved now sits between goto-redo and help
     let (tl0, src) = synth_fixture();
     let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
     assert!(face.verb("goto-redo"));
@@ -23121,4 +23121,34 @@ fn striatrackclear_face_clears_the_selected_track() {
     assert_eq!(face.state.timeline.tracks[0], tl0.tracks[0]);
     assert_eq!(face.state.undo_depth(), 1);
     println!("striatrackclear: A1 cleared, V1 kept");
+// ---- STRIAGOTOSAVED (LEDGER SR9344): `goto-saved` on the face, its note and its refusal (named tail block) ----
+/// `goto-saved` is the VERBS word right before `help`, after `goto-redo`; a fresh face (the timeline as opened) refuses it
+/// by name; after a split at 16 and a seek to 0 it puts the playhead on 16, the note reads `goto-saved: 00:00:00:16
+/// (tick 16)` at 25 fps, and the dirty reading and the undo depth do not move; the split undone reads clean and refuses.
+#[test]
+fn striagotosaved_face_note_and_refusal() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, VERBS, synth_fixture};
+    let pos = |w: &str| VERBS.iter().position(|v| *v == w);
+    assert!(pos("goto-saved").is_some_and(|i| Some(i + 1) == pos("help") && Some(i) > pos("goto-redo")));
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    let refusal = Some(format!("goto-saved: {}", timeline_core::EditError::UnchangedSinceSave));
+    assert_eq!(refusal.as_deref(), Some("goto-saved: nothing changed since the save"));
+    assert!(face.verb("goto-saved"));
+    assert_eq!(face.last_error.take(), refusal);
+    face.state.select(0, 1).unwrap();
+    face.state.seek(16);
+    assert!(face.verb("split"));
+    assert_eq!(face.last_error.take(), None);
+    face.state.seek(0);
+    let depth = face.state.undo_depth();
+    assert!(face.dirty());
+    assert!(face.verb("goto-saved"));
+    assert_eq!((face.last_error.take(), face.message_text().as_deref()), (None, Some("goto-saved: 00:00:00:16 (tick 16)")));
+    assert_eq!((face.state.playhead, face.dirty(), face.state.undo_depth()), (16, true, depth));
+    assert!(face.verb("undo"));
+    assert!(!face.dirty());
+    assert!(face.verb("goto-saved"));
+    assert_eq!(face.last_error.take(), refusal);
+    println!("striagotosaved: split at 16, goto-saved -> {:?}", face.note);
 }
