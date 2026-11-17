@@ -6458,4 +6458,64 @@ fn striaextractkeys_joins_on_or_across_a_mark_refuse() {
     assert_eq!(x.extract_range(5, 11), Err(EditError::Handle));
     assert_eq!(x, before);
     println!("striaextractkeys: on a mark {} / across one {}", EditError::Transition, EditError::Handle);
+
+// ---- STRIACLIPSWAPSYNC (LEDGER SR9279): the swap carries the mirroring clips of every other track (named tail block) ----
+
+/// V1 = A1 = A[0,10)@0 | B[20,30)@10, A2 = A[0,15)@0 (no mirror): the sync swap from V1 or from A1 gives V1 = A1 =
+/// B@0, A@10 and leaves A2 alone; `swap-next sync` through EditorState is the same value, one undo step.
+#[test]
+fn striaclipswapsync_mirrors_swap_in_one_op() {
+    use timeline_core::editor::EditorState;
+    let (mut tl, a, b) = base();
+    tl.tracks[1].clips = tl.tracks[0].clips.clone();
+    let k = tl.add_track(Kind::Audio);
+    tl.tracks[k].clips = vec![Clip::new(a, 0, 15, 0)];
+    let want = vec![Clip::new(b, 20, 30, 0), Clip::new(a, 0, 10, 10)];
+    let s = tl.swap_runs_sync(0, 0, 1, 2).unwrap();
+    assert_eq!((&s.tracks[0].clips, &s.tracks[1].clips), (&want, &want));
+    assert_eq!(s.tracks[k].clips, tl.tracks[k].clips, "a track that does not mirror is left alone");
+    assert_eq!(tl.swap_runs_sync(1, 0, 1, 2).unwrap(), s, "from the audio track: the same value");
+    let mut st = EditorState::new(tl.clone());
+    st.select(1, 0).unwrap();
+    let d0 = st.undo_depth();
+    assert_eq!(st.verb("swap-next sync"), Some(Ok(())));
+    assert_eq!((st.undo_depth(), &st.timeline, st.selection), (d0 + 1, &s, Some((1, 1))));
+    assert_eq!(st.verb("swap-prev sync"), Some(Ok(())));
+    assert_eq!(st.timeline, tl, "and back");
+    println!("striaclipswapsync: V1 and A1 swapped in one op, A2 alone");
+}
+
+/// SR9265 (d)'s ground (V1 = A1 = A[0,10)@0 | B[20,26)@10 under a dissolve 5 at 10): from the AUDIO track the sync swap
+/// is the video swap then the audio swap in one op, and the derived crossfade is back at 6; the bare audio swap stays refused.
+#[test]
+fn striaclipswapsync_derived_crossfade_follows() {
+    use timeline_core::{Crossfade, Curve, Partner};
+    let (mut tl, a, b) = base();
+    tl.tracks[0].clips = vec![Clip::new(a, 0, 10, 0), Clip::new(b, 20, 26, 10)];
+    tl.tracks[1].clips = tl.tracks[0].clips.clone();
+    let g = tl.add_transition(0, 10, timeline_core::TransitionKind::Dissolve, 5).unwrap();
+    assert_eq!(g.swap_clips(1, 0), Err(EditError::Swap), "the bare audio swap: a derived crossfade pins");
+    let s = g.swap_runs_sync(1, 0, 1, 2).unwrap();
+    assert_eq!(s, g.swap_clips(0, 0).unwrap().swap_clips(1, 0).unwrap(), "video first, then audio");
+    assert_eq!(s.crossfade_at(1, 1), Some(Crossfade { at: 6, dur: 5, curve: Curve::Linear, partner: Partner::Clip }));
+    println!("striaclipswapsync: derived crossfade follows to 6 in one op");
+}
+
+/// A partly mirroring A1 is left alone; a mirroring V2 whose outer edge carries a dissolve refuses the whole op by
+/// `Swap` though V1's bare swap goes through; the selected track's own errors are the bare op's.
+#[test]
+fn striaclipswapsync_refusals_and_partial() {
+    let (tl, a, b) = base();
+    let mut p = tl.clone();
+    p.tracks[1].clips = vec![Clip::new(a, 0, 10, 0), Clip::new(b, 20, 25, 10)];
+    assert_eq!(p.swap_runs_sync(0, 0, 1, 2), p.swap_clips(0, 0), "a partial mirror is left alone");
+    let mut v = tl.clone();
+    let k = v.add_track(Kind::Video);
+    v.tracks[k].clips = vec![Clip::new(a, 0, 10, 0), Clip::new(b, 20, 30, 10), Clip::new(a, 40, 50, 20)];
+    let v = v.add_transition(k, 20, timeline_core::TransitionKind::Dissolve, 2).unwrap();
+    assert!(v.swap_clips(0, 0).is_ok());
+    assert_eq!(v.swap_runs_sync(0, 0, 1, 2), Err(EditError::Swap), "the mirror's outer-edge transition refuses the word");
+    assert_eq!(tl.swap_runs_sync(5, 0, 1, 2), Err(EditError::NoTrack));
+    assert_eq!(tl.swap_runs_sync(0, 1, 2, 3), tl.swap_runs(0, 1, 2, 3), "no neighbour: the bare op's refusal");
+    println!("striaclipswapsync: partial mirror alone, mirror edge refused");
 }

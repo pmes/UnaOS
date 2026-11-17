@@ -7091,11 +7091,11 @@ impl EditorState {
 // the run's edges `EditError::Swap` (STRIACLIPSWAPMORE SR9220: a run of selected clips moves as one block).
 impl EditorState {
     /// STRIACLIPSWAP: the selected clip trades places with its next (`next`) or previous neighbour.
-    pub fn swap_selected(&mut self, next: bool) -> Result<(), EditError> {
+    pub fn swap_selected(&mut self, next: bool) -> Result<(), EditError> { self.swap_selected_by(next, false) } fn swap_selected_by(&mut self, next: bool, sync: bool) -> Result<(), EditError> { // STRIACLIPSWAPSYNC (SR9279): the body takes `sync` (the `swap-next sync` / `swap-prev sync` words, file tail)
         let (t, i) = self.selection.ok_or(EditError::NoClip)?;
         let (lo, hi) = self.selected_run().ok_or(EditError::Swap)?; // STRIACLIPSWAPMORE (SR9220): the set as one run (file tail)
         let (a, m, b) = if next { (lo, hi + 1, hi + 2) } else { (lo.checked_sub(1).ok_or(EditError::Swap)?, lo, hi + 1) };
-        let tl = self.timeline.swap_runs(t, a, m, b)?;
+        let tl = self.swap_runs_picked(sync, t, a, m, b)?; // STRIACLIPSWAPSYNC (SR9279): `swap_runs`, or `swap_runs_sync` for the sync words (file tail)
         self.commit(tl)?;
         let to = |k: usize| if next { k + 1 } else { k - 1 };
         let picks: Vec<(usize, usize)> = (lo..=hi).map(|k| (t, to(k))).collect();
@@ -7105,7 +7105,7 @@ impl EditorState {
     }
     /// The swap words of [`EditorState::verb`]; `None` for any other word.
     fn swap_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
-        match v {
+        if let Some(next) = swap_sync_word(v) { return Some(self.swap_selected_by(next, true)); } match v { // STRIACLIPSWAPSYNC (SR9279): `swap-next sync` / `swap-prev sync` swap the mirroring tracks too (file tail)
             "swap-next" => Some(self.swap_selected(true)),
             "swap-prev" => Some(self.swap_selected(false)),
             _ => None,
@@ -9214,5 +9214,23 @@ impl EditorState {
         self.commit(tl);
         self.deselect();
         Ok(())
+
+// ---- STRIACLIPSWAPSYNC (LEDGER SR9279): the sync swap words through the one commit (named tail block) ----
+// `swap-next sync` / `swap-prev sync` are `swap-next` / `swap-prev` whose op is `Timeline::swap_runs_sync`: every other
+// track whose clips mirror the selected run and its neighbour swaps in the same op, ONE `commit` (one undo step); the
+// span and the selection follow are `swap_selected_by`'s, shared with the bare words.
+impl EditorState {
+    /// STRIACLIPSWAPSYNC: the swap op the words pick: the bare `swap_runs`, or `swap_runs_sync` when `sync`.
+    fn swap_runs_picked(&self, sync: bool, t: usize, a: usize, m: usize, b: usize) -> Result<Timeline, EditError> {
+        if sync { self.timeline.swap_runs_sync(t, a, m, b) } else { self.timeline.swap_runs(t, a, m, b) }
+    }
+}
+
+/// STRIACLIPSWAPSYNC: `Some(next)` for `swap-next sync` / `swap-prev sync`, `None` for any other word.
+fn swap_sync_word(v: &str) -> Option<bool> {
+    match v {
+        "swap-next sync" => Some(true),
+        "swap-prev sync" => Some(false),
+        _ => None,
     }
 }

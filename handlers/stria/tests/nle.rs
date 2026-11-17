@@ -21775,4 +21775,24 @@ fn striaextractkeys_alt_chords_fire_the_range_words() {
         assert_ne!(help_phrase(a), a, "{a} has a phrase");
     }
     println!("striaextractkeys: Alt+semicolon -> lift-marks, Alt+apostrophe -> extract-marks, help rows for both");
+
+// ---- STRIACLIPSWAPSYNC (LEDGER SR9279): the sync swap word moves the mirroring track too (named tail block) ----
+
+/// On the fixture (V1 and A1 hold the same clips) the selected B[0,10)@10 on V1 swaps past A[23,33)@25 on BOTH tracks
+/// through `swap-next sync`: no error, one undo step, the selection follows; `undo` puts the timeline back.
+#[test]
+fn striaclipswapsync_face_word_moves_both_tracks() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (tl0, src) = synth_fixture();
+    let (a, b) = (tl0.tracks[0].clips[0].src, tl0.tracks[0].clips[1].src);
+    let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.select(0, 1).unwrap();
+    assert!(face.verb("swap-next sync"));
+    assert_eq!(face.last_error.take(), None);
+    let want = vec![Clip::new(a, 13, 23, 0), Clip::new(a, 23, 33, 10), Clip::new(b, 0, 10, 25)];
+    assert_eq!((&face.state.timeline.tracks[0].clips, &face.state.timeline.tracks[1].clips), (&want, &want));
+    assert_eq!((face.state.selection, face.state.undo_depth()), (Some((0, 2)), 1));
+    assert!(face.verb("undo"));
+    assert_eq!(face.state.timeline, tl0);
+    println!("striaclipswapsync: swap-next sync moved B to 25 on V1 and A1");
 }

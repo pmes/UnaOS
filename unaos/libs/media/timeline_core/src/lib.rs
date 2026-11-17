@@ -6830,6 +6830,44 @@ impl Timeline {
         }
         for (k, at) in audio {
             tl = tl.remove_audio_xfade(k, at)?;
+
+// ---- STRIACLIPSWAPSYNC (LEDGER SR9279): the swap carries the mirroring clips of every other track (named tail block) ----
+// `swap_runs_sync` swaps runs `lo..mid` / `mid..hi` of `track` AND, on every other track, the clips that MIRROR them (the
+// same `at` and `end()` for the run and the neighbour it passes, consecutive indices); a track that mirrors only part
+// (or none) is left alone. It is the parent's `swap_runs` called once per participating track on ONE working value:
+// every VIDEO track first, then every AUDIO track (a derived audio crossfade pins its audio swap until its video partner
+// has moved, then pairs again on the new cut), so the derived crossfade follows its carried transition in one op. Any
+// refusal refuses the whole op: the selected track's error as the bare op names it, a mirror's as `EditError::Swap`.
+// Clip links (SR863) picking the partners instead of tick mirroring: owed NLE-CLIP-SWAP-LINKS.
+impl Timeline {
+    /// STRIACLIPSWAPSYNC: `(track, klo)` of every OTHER track whose clips `klo..klo + (hi - lo)` mirror `lo..hi` of `track`.
+    fn swap_mirrors(&self, track: usize, lo: usize, hi: usize) -> Vec<(usize, usize)> {
+        let Some(run) = self.tracks.get(track).and_then(|t| t.clips.get(lo..hi)) else { return Vec::new() };
+        let same = |c: &Clip, d: &Clip| c.at == d.at && c.end() == d.end();
+        self.tracks
+            .iter()
+            .enumerate()
+            .filter(|&(k, _)| k != track)
+            .filter_map(|(k, t)| {
+                let klo = t.clips.iter().position(|c| same(c, &run[0]))?;
+                run.iter().enumerate().all(|(j, c)| t.clips.get(klo + j).is_some_and(|d| same(c, d))).then_some((k, klo))
+            })
+            .collect()
+    }
+
+    /// STRIACLIPSWAPSYNC: [`Timeline::swap_runs`] on `track` and on every track that mirrors it, video first (see the block).
+    pub fn swap_runs_sync(&self, track: usize, lo: usize, mid: usize, hi: usize) -> Result<Timeline, EditError> {
+        let t = self.tracks.get(track).ok_or(EditError::NoTrack)?;
+        if !(lo < mid && mid < hi) || hi > t.clips.len() {
+            return self.swap_runs(track, lo, mid, hi);
+        }
+        let mut order = self.swap_mirrors(track, lo, hi);
+        order.push((track, lo));
+        order.sort_by_key(|&(k, _)| (self.tracks[k].kind == Kind::Audio, k));
+        let mut tl = self.clone();
+        for (k, klo) in order {
+            let r = tl.swap_runs(k, klo, klo + (mid - lo), klo + (hi - lo));
+            tl = if k == track { r? } else { r.map_err(|_| EditError::Swap)? };
         }
         Ok(tl)
     }
