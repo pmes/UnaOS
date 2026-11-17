@@ -6339,4 +6339,46 @@ fn striasnapshotpick_auto_name_and_newest() {
     assert_eq!(st.verb("snapshot-restore"), Some(Ok(())));
     assert_eq!((st.timeline == edited, st.undo_depth()), (true, 3), "the newest (snap-1) back: one commit");
     println!("striasnapshotpick: bare keep snap-1, snap-2; drop snap-1 -> next snap-1; bare restore -> the newest, one undo step");
+// ---- STRIAMARKSELECTION (LEDGER SR9272): the export marks set to the selection's / the shown clip's span (named tail block) ----
+
+/// V1 A[0,10)@0 and A[10,20)@15, V2 A[20,26)@5: `mark-selection` over V1's second clip and V2's clip marks (5, 25) in ONE
+/// undo step (the same again commits nothing, `undo` clears it); with nothing selected it is refused as `NoClip` and nothing
+/// moves; `mark-clip` marks the clip the picture shows (V2 over V1 at 7, V1 at 2) and is refused in a gap of both and past
+/// the end.
+#[test]
+fn striamarkselection_marks_span_and_shown_clip() {
+    use timeline_core::editor::EditorState;
+    let mut tl = Timeline::new(25);
+    let a = tl.add_source("A", 50);
+    tl.add_track(Kind::Video);
+    tl.add_track(Kind::Video);
+    tl.tracks[0].clips = vec![Clip::new(a, 0, 10, 0), Clip::new(a, 10, 20, 15)];
+    tl.tracks[1].clips = vec![Clip::new(a, 20, 26, 5)];
+    let mut st = EditorState::new(tl.clone());
+    st.select_many(&[(0, 1), (1, 0)], false);
+    let d0 = st.undo_depth();
+    assert_eq!(st.verb("mark-selection"), Some(Ok(())));
+    assert_eq!((st.timeline.marks, st.undo_depth()), ((Some(5), Some(25)), d0 + 1));
+    assert_eq!(st.verb("mark-selection"), Some(Ok(())));
+    assert_eq!(st.undo_depth(), d0 + 1, "the same marks again commit nothing");
+    assert!(st.undo());
+    assert_eq!(st.timeline.marks, (None, None));
+    st.deselect();
+    let (tl1, d1) = (st.timeline.clone(), st.undo_depth());
+    assert_eq!(st.verb("mark-selection"), Some(Err(EditError::NoClip)));
+    assert_eq!((&st.timeline, st.undo_depth()), (&tl1, d1));
+    st.seek(7);
+    assert_eq!(st.verb("mark-clip"), Some(Ok(())));
+    assert_eq!(st.timeline.marks, (Some(5), Some(11)), "V2's clip shows over V1's at 7");
+    st.seek(2);
+    assert_eq!(st.verb("mark-clip"), Some(Ok(())));
+    assert_eq!(st.timeline.marks, (Some(0), Some(10)));
+    let m = st.timeline.marks;
+    st.seek(12);
+    assert_eq!(st.verb("mark-clip"), Some(Err(EditError::NoClip)));
+    let e = st.timeline.end();
+    st.seek(e);
+    assert_eq!(st.verb("mark-clip"), Some(Err(EditError::NoClip)));
+    assert_eq!(st.timeline.marks, m);
+    println!("striamarkselection: mark-selection -> (5, 25); mark-clip at 7 -> (5, 11), at 2 -> (0, 10); gap / end -> NoClip");
 }
