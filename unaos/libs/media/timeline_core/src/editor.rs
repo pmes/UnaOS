@@ -305,7 +305,7 @@ impl EditorState {
 /// NLE6KEYSLABELS (rmbp-ledger B968): `zoom0` puts the zoom back to [`ZOOM_DEFAULT`] (the kernel's `0` key).
 impl EditorState {
     pub fn verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
-        let ph = self.playhead; if let Some(r) = self.deselect_here_verb(v) { return Some(r); } if let Some(r) = self.select_here_kind_verb(v) { return Some(r); } if let Some(r) = self.select_here_verb(v) { return Some(r); } if let Some(r) = self.link_verb(v) { return Some(r); } if let Some(r) = self.alone_verb(v) { return Some(r); } if let Some(r) = self.select_linked_verb(v) { return Some(r); } if let Some(r) = self.size_verb(v) { return Some(r); } if let Some(r) = self.look_verb(v) { return Some(r); } // STRIASELECTHERE (SR9461): `select-here` (file tail); STRIACLIPLINK (SR863): `link` / `unlink` (file tail); STRIALINKMORE (SR967): `alone` (file tail); STRIALINKSELECT (SR9355): `select-linked` (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` (file tail); NLESIZEPOLICYUI (SR402): the `size` words (file tail); STRIASELECTHEREKIND (SR9496): `select-here video|audio` (file tail); STRIADESELECTHERE (SR9513): `deselect-here` (file tail)
+        let ph = self.playhead; if let Some(r) = self.deselect_here_kind_verb(v) { return Some(r); } if let Some(r) = self.deselect_here_verb(v) { return Some(r); } if let Some(r) = self.select_here_kind_verb(v) { return Some(r); } if let Some(r) = self.select_here_verb(v) { return Some(r); } if let Some(r) = self.link_verb(v) { return Some(r); } if let Some(r) = self.alone_verb(v) { return Some(r); } if let Some(r) = self.select_linked_verb(v) { return Some(r); } if let Some(r) = self.size_verb(v) { return Some(r); } if let Some(r) = self.look_verb(v) { return Some(r); } // STRIASELECTHERE (SR9461): `select-here` (file tail); STRIACLIPLINK (SR863): `link` / `unlink` (file tail); STRIALINKMORE (SR967): `alone` (file tail); STRIALINKSELECT (SR9355): `select-linked` (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` (file tail); NLESIZEPOLICYUI (SR402): the `size` words (file tail); STRIASELECTHEREKIND (SR9496): `select-here video|audio` (file tail); STRIADESELECTHERE (SR9513): `deselect-here` (file tail); STRIADESELECTHEREKIND (SR9532): `deselect-here video|audio` (file tail)
         Some(match v {
             "prev" => {
                 self.nudge(-1);
@@ -784,9 +784,7 @@ impl EditorState {
 impl EditorState {
     /// STRIASELECTHEREKIND: the clips under the playhead on `kind`'s tracks (every track for `None`) selected.
     pub fn select_here_kind(&mut self, kind: Option<crate::Kind>) -> Result<(), EditError> {
-        let tl = &self.timeline;
-        let picks: Vec<(usize, usize)> =
-            tl.clips_at(self.playhead).into_iter().filter(|&(t, _)| kind.map_or(true, |k| tl.tracks[t].kind == k)).collect();
+        let picks: Vec<(usize, usize)> = self.clips_here_of(kind); // STRIADESELECTHEREKIND (SR9532): the one kind filter (file tail)
         let first = *picks.first().ok_or(EditError::NoClip)?;
         self.select_many(&picks, false);
         self.selection = Some(first);
@@ -812,8 +810,8 @@ impl EditorState {
 // under the playhead, the selection kept.
 impl EditorState {
     /// STRIADESELECTHERE: the selected clips under the playhead dropped; refused `NoClip` (selection kept) when none is.
-    pub fn deselect_here(&mut self) -> Result<(), EditError> {
-        let here = self.timeline.clips_at(self.playhead);
+    pub fn deselect_here_kind(&mut self, kind: Option<crate::Kind>) -> Result<(), EditError> { // STRIADESELECTHEREKIND (SR9532): the kind taken (file tail)
+        let here = self.clips_here_of(kind); // STRIADESELECTHEREKIND (SR9532): the walk through the one kind filter (file tail)
         if !self.set.iter().any(|p| here.contains(p)) {
             return Err(EditError::NoClip);
         }
@@ -828,5 +826,33 @@ impl EditorState {
     /// The `deselect-here` word of [`EditorState::verb`]; `None` for any other word.
     fn deselect_here_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
         (v == "deselect-here").then(|| self.deselect_here())
+    }
+}
+
+// ---- STRIADESELECTHEREKIND (LEDGER SR9532): deselect-here video|audio, the one kind filter on the one walk (named tail block) ----
+// NLE-DESELECT-HERE-KIND. `deselect-here video` / `deselect-here audio` drop only the selected clips under the playhead on
+// tracks of that kind; the bare word keeps both. The parent's fn itself takes the kind (`deselect_here_kind`, the set
+// narrowed in place as before); `deselect_here` stays the bare name. `clips_here_of` is THE kind filter on THE one walk
+// `Timeline::clips_at` (SR9481), called by `select_here_kind` (SR9496) and `deselect_here_kind` alike. A selection word:
+// no commit, no undo step. Refused `NoClip` with no selected clip of that kind under the playhead (selection kept),
+// `NotKind` for any other argument.
+impl EditorState {
+    /// STRIADESELECTHEREKIND: the clips under the playhead on `kind`'s tracks (every track for `None`), in the walk order.
+    fn clips_here_of(&self, kind: Option<crate::Kind>) -> Vec<(usize, usize)> {
+        let tl = &self.timeline;
+        tl.clips_at(self.playhead).into_iter().filter(|&(t, _)| kind.map_or(true, |k| tl.tracks[t].kind == k)).collect()
+    }
+    /// STRIADESELECTHERE: the selected clips under the playhead dropped (every kind); refused `NoClip` when none is.
+    pub fn deselect_here(&mut self) -> Result<(), EditError> {
+        self.deselect_here_kind(None)
+    }
+    /// The `deselect-here <arg>` words of [`EditorState::verb`]; `None` for any other word (the bare word included).
+    fn deselect_here_kind_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
+        Some(match v.strip_prefix("deselect-here ")?.trim() {
+            "" => self.deselect_here_kind(None),
+            "video" => self.deselect_here_kind(Some(crate::Kind::Video)),
+            "audio" => self.deselect_here_kind(Some(crate::Kind::Audio)),
+            _ => Err(EditError::NotKind),
+        })
     }
 }

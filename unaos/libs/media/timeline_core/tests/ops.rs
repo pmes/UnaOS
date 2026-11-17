@@ -784,3 +784,33 @@ fn striadeselecthere_link_mate_not_readded() {
     assert_eq!((st.selection, st.set.clone()), (Some((1, 1)), vec![(1, 1)]), "the mate off the playhead kept alone");
     assert_eq!((&st.timeline, st.undo_depth()), (&tl, 0));
 }
+
+// ---- STRIADESELECTHEREKIND (LEDGER SR9532): `deselect-here video|audio`, the kind filter on the one walk (named tail block) ----
+
+#[test]
+fn striadeselectherekind_drops_by_track_kind() {
+    let (mut tl, a, b) = base();
+    let v2 = tl.add_track(Kind::Video);
+    tl.tracks[1].clips = vec![Clip::new(b, 0, 5, 0), Clip::new(b, 0, 5, 30)];
+    tl.tracks[v2].clips = vec![Clip::new(a, 0, 5, 0)];
+    tl.validate().unwrap();
+    let mut st = EditorState::new(tl);
+    let doc = st.timeline.clone();
+    st.select_all();
+    st.seek(2);
+    assert_eq!(st.verb("deselect-here audio"), Some(Ok(())));
+    assert_eq!((st.selection, st.set.clone()), (Some((0, 0)), vec![(0, 0), (0, 1), (1, 1), (v2, 0)]), "only A1's clip under 2 dropped");
+    assert_eq!(st.verb("deselect-here audio"), Some(Err(EditError::NoClip)), "no selected audio clip under 2");
+    assert_eq!(st.set.clone(), vec![(0, 0), (0, 1), (1, 1), (v2, 0)], "the selection kept");
+    assert_eq!(st.verb("deselect-here video"), Some(Ok(())));
+    assert_eq!((st.selection, st.set.clone()), (Some((0, 1)), vec![(0, 1), (1, 1)]), "V1 and V2 under 2 dropped");
+    assert_eq!(st.verb("deselect-here up"), Some(Err(EditError::NotKind)));
+    assert_eq!(st.set.clone(), vec![(0, 1), (1, 1)], "a bad word keeps the selection");
+    st.seek(12);
+    assert_eq!(st.deselect_here_kind(None), Ok(()), "None is the bare word");
+    assert_eq!((st.selection, st.set.clone()), (Some((1, 1)), vec![(1, 1)]));
+    st.seek(32);
+    assert_eq!(st.verb("deselect-here "), Some(Ok(())), "blanks alone: the bare word");
+    assert_eq!((st.selection, st.set.clone()), (None, Vec::new()));
+    assert_eq!((&st.timeline, st.undo_depth()), (&doc, 0), "a selection word: no edit, no step");
+}

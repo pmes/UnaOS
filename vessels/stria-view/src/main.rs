@@ -185,7 +185,7 @@ fn token(face: &Face, tok: &str) -> Option<Vec<SMessage>> {
         }
         ["wheel", n] => SMessage::BrowserScroll(0.0, -nle_face::WHEEL_STEP * px(n)?, 0),
         [v] if nle_face::VERBS.contains(v) => SMessage::Input { target: SURFACE.into(), text: v.to_string() },
-        [w @ ("kind" | "ease" | "select-here"), arg] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {arg}") }, // NLETRANSITIONFACE (SR691): `kind:W007`, `ease:in`; STRIASELECTHEREKIND (SR9496): `select-here:video`
+        [w @ ("kind" | "ease" | "select-here" | "deselect-here"), arg] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {arg}") }, // NLETRANSITIONFACE (SR691): `kind:W007`, `ease:in`; STRIASELECTHEREKIND (SR9496): `select-here:video`; STRIADESELECTHEREKIND (SR9532): `deselect-here:audio`
         ["help"] => SMessage::Input { target: SURFACE.into(), text: "help".into() }, // NLE5DKEYSHELP (SR744) / NLE5DKEYSHELPBUTTON (SR765): the keys help word and button
         _ => return None,
     };
@@ -1089,5 +1089,25 @@ mod striadeselecthere_tests {
         let TetraNode::HStack(row) = &top[1] else { panic!("no transport row") };
         let pairs: Vec<(&str, &str)> = row.iter().map(|b| match b { TetraNode::Button { id, label, .. } => (id.as_str(), label.as_str()), _ => ("", "") }).collect();
         assert!(pairs.contains(&("deselect-here", "Desel Here")) && pairs.last() == Some(&("help", "?")), "{pairs:?}");
+    }
+}
+
+// ---- STRIADESELECTHEREKIND (LEDGER SR9532): `deselect-here:video|audio` through `--do` (named tail block) ----
+#[cfg(test)]
+mod striadeselectherekind_tests {
+    use super::*;
+
+    /// `--do select-here,deselect-here:audio` names no error, adds no undo step and drops only the A1 clip under the
+    /// playhead; `deselect-here:up` words the refusal.
+    #[test]
+    fn striadeselectherekind_token() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let errors = drive(&mut f, "select-here,deselect-here:audio");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(f.note.as_deref(), Some("deselect-here audio: 1 clip dropped, 1 kept"));
+        assert_eq!((f.state.selection, f.state.set.clone()), (Some((0, 0)), vec![(0, 0)]));
+        assert_eq!((f.state.playhead, f.state.undo_depth(), f.dirty()), (0, 0, false), "a view word");
+        assert_eq!(drive(&mut f, "deselect-here:up"), vec![String::from("deselect-here: 'up' is not video or audio")]);
     }
 }

@@ -236,7 +236,7 @@ impl Face {
     }
     /// A transport verb ([`VERBS`]); false for any other word.
     pub fn verb(&mut self, v: &str) -> bool {
-        if let Some(r) = self.deselect_here_word(v) { return r; } if let Some(r) = self.select_here_kind_word(v) { return r; } if let Some(r) = self.select_here_word(v) { return r; } if let Some(r) = self.playhead_info_word(v) { return r; } if let Some(r) = self.link_note_word(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } // STRIASELECTHERE (SR9461): the select-here note (file tail); STRIAPLAYHEADINFO (SR9438): the playhead note (file tail); STRIALINKNOTE (SR9394): the link words' selection note (file tail); NLEHOSTSAVE (SR677): the save verb (file tail); STRIASELECTHEREKIND (SR9496): `select-here video|audio` (file tail); STRIADESELECTHERE (SR9513): the deselect-here note (file tail)
+        if let Some(r) = self.deselect_here_kind_word(v) { return r; } if let Some(r) = self.deselect_here_word(v) { return r; } if let Some(r) = self.select_here_kind_word(v) { return r; } if let Some(r) = self.select_here_word(v) { return r; } if let Some(r) = self.playhead_info_word(v) { return r; } if let Some(r) = self.link_note_word(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } // STRIASELECTHERE (SR9461): the select-here note (file tail); STRIAPLAYHEADINFO (SR9438): the playhead note (file tail); STRIALINKNOTE (SR9394): the link words' selection note (file tail); NLEHOSTSAVE (SR677): the save verb (file tail); STRIASELECTHEREKIND (SR9496): `select-here video|audio` (file tail); STRIADESELECTHERE (SR9513): the deselect-here note (file tail); STRIADESELECTHEREKIND (SR9532): `deselect-here video|audio` (file tail)
         let r = match v {
             "play" => {
                 self.playing = !self.playing;
@@ -3263,6 +3263,37 @@ impl Face {
                 self.note = Some(format!("deselect-here: {n} clip{} dropped, {m} kept", if n == 1 { "" } else { "s" }));
             }
             Err(EditError::NoClip) => self.last_error = Some(String::from("deselect-here: no selected clip under the playhead")),
+            Err(e) => self.last_error = Some(format!("{v}: {e}")),
+        }
+        Some(true)
+    }
+}
+
+// ---- STRIADESELECTHEREKIND (LEDGER SR9532): the deselect-here video|audio note (named tail block) ----
+// `deselect-here video` / `deselect-here audio` run through timeline_core's ONE verb dispatch
+// (`EditorState::deselect_here_kind`, the parent's narrowing on the one kind filter); a success is the note
+// `deselect-here <kind>: <n> clip(s) dropped, <m> kept`; no selected clip of that kind under the playhead reads
+// `deselect-here <kind>: no selected <kind> clip under the playhead` in `last_error`, the selection kept; any other
+// argument `deselect-here: '<arg>' is not video or audio`. The bare word (or the word with blanks alone) stays the
+// parent's `deselect_here_word`. A view word: no undo step, not dirty.
+impl Face {
+    /// STRIADESELECTHEREKIND: the `deselect-here <arg>` words and their note (blanks alone: the bare word's arm); `None`
+    /// for any other word.
+    fn deselect_here_kind_word(&mut self, v: &str) -> Option<bool> {
+        let arg = v.strip_prefix("deselect-here ")?.trim();
+        if arg.is_empty() {
+            return self.deselect_here_word("deselect-here");
+        }
+        let before = self.state.set.len();
+        match self.state.verb(v).unwrap_or(Err(EditError::NoClip)) {
+            Ok(()) => {
+                self.last_error = None;
+                let m = self.state.set.len();
+                let n = before - m;
+                self.note = Some(format!("deselect-here {arg}: {n} clip{} dropped, {m} kept", if n == 1 { "" } else { "s" }));
+            }
+            Err(EditError::NoClip) => self.last_error = Some(format!("deselect-here {arg}: no selected {arg} clip under the playhead")),
+            Err(EditError::NotKind) => self.last_error = Some(format!("deselect-here: '{arg}' is not video or audio")),
             Err(e) => self.last_error = Some(format!("{v}: {e}")),
         }
         Some(true)
