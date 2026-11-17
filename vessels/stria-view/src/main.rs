@@ -185,7 +185,7 @@ fn token(face: &Face, tok: &str) -> Option<Vec<SMessage>> {
         }
         ["wheel", n] => SMessage::BrowserScroll(0.0, -nle_face::WHEEL_STEP * px(n)?, 0),
         [v] if nle_face::VERBS.contains(v) => SMessage::Input { target: SURFACE.into(), text: v.to_string() },
-        [w @ ("kind" | "ease" | "marker-move" | "marker-pick"), arg @ ..] if arg.len() == 1 || (*w == "marker-move" && arg.len() == 4) => SMessage::Input { target: SURFACE.into(), text: format!("{w} {}", arg.join(":")) }, // STRIAMARKERPICK (SR9511): `marker-pick:2`; STRIAMARKERMOVETC (SR9401): `marker-move:00:00:00:20`; STRIAMARKERMOVE (SR9385): `marker-move:20`; NLETRANSITIONFACE (SR691): `kind:W007`, `ease:in`
+        [w @ ("kind" | "ease" | "marker-move" | "marker-pick"), arg @ ..] if arg.len() == 1 || (*w == "marker-move" && arg.len() == 4) || (*w == "marker-pick" && !arg.is_empty()) => SMessage::Input { target: SURFACE.into(), text: format!("{w} {}", arg.join(if *w == "marker-pick" { " " } else { ":" })) }, // STRIAMARKERPICKNAME (SR9540): `marker-pick:Scene:A` is `marker-pick Scene A` (the parts joined by a space; a name holding `:` or `,` cannot ride a token); STRIAMARKERPICK (SR9511): `marker-pick:2`; STRIAMARKERMOVETC (SR9401): `marker-move:00:00:00:20`; STRIAMARKERMOVE (SR9385): `marker-move:20`; NLETRANSITIONFACE (SR691): `kind:W007`, `ease:in`
         ["help"] => SMessage::Input { target: SURFACE.into(), text: "help".into() }, // NLE5DKEYSHELP (SR744) / NLE5DKEYSHELPBUTTON (SR765): the keys help word and button
         _ => return None,
     };
@@ -1129,5 +1129,30 @@ mod striamarkerpick_tests {
         assert_eq!(face.message_text().as_deref(), Some("marker-info: M2 at 00:00:00:20, 2 of 2"));
         assert_eq!(face.state.undo_depth(), depth);
         println!("striamarkerpick witness: {}", face.message_text().unwrap_or_default());
+    }
+}
+
+// ---- STRIAMARKERPICKNAME (LEDGER SR9540): the `marker-pick:<name>` token (named tail block) ----
+
+#[cfg(test)]
+mod striamarkerpickname_tests {
+    use super::*;
+
+    /// STRIAMARKERPICKNAME M3: `marker-pick:Scene A` is the face's `marker-pick Scene A`; `marker-pick:Scene:A` joins its
+    /// parts with a space; driven, the playhead lands on the named marker and the message row is the marker-info note.
+    #[test]
+    fn striamarkerpickname_token_lands() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        assert!(matches!(token(&face, "marker-pick:Scene A").as_deref(), Some([SMessage::Input { text, .. }]) if text == "marker-pick Scene A"));
+        assert!(matches!(token(&face, "marker-pick:Scene:A").as_deref(), Some([SMessage::Input { text, .. }]) if text == "marker-pick Scene A"));
+        face.state.timeline = face.state.timeline.mark(12, "Scene A").unwrap().mark(20, "M2").unwrap();
+        let depth = face.state.undo_depth();
+        let errors = drive(&mut face, "marker-pick:Scene A");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.state.playhead, 12);
+        assert_eq!(face.message_text().as_deref(), Some("marker-info: Scene A at 00:00:00:12, 1 of 2"));
+        assert_eq!(face.state.undo_depth(), depth);
+        println!("striamarkerpickname witness: {}", face.message_text().unwrap_or_default());
     }
 }

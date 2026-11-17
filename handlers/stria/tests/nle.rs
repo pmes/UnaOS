@@ -4440,7 +4440,7 @@ fn striamarkerpick_refusals() {
     f.state.timeline = f.state.timeline.mark(20, "M2").unwrap().mark(40, "M3").unwrap();
     for (v, want) in [
         ("marker-pick", "marker-pick: no number, 1 to 3, first or last, 3 markers"),
-        ("marker-pick x", "marker-pick: 'x' is not 1 to 3, first or last, 3 markers"),
+        ("marker-pick x", "marker-pick: 'x' is not a marker name, 1 to 3, first or last, 3 markers"),
         ("marker-pick 0", "marker-pick: 0 is not 1 to 3, first or last, 3 markers"),
         ("marker-pick 7", "marker-pick: 7 is not 1 to 3, first or last, 3 markers"),
         ("marker-pick 3", "marker-pick: marker past the end at 00:00:01:15"),
@@ -4498,8 +4498,8 @@ fn striamarkerpicklast_last_refusals() {
     for (v, want) in [
         ("marker-pick last", "marker-pick: marker past the end at 00:00:01:15"),
         ("marker-pick first", "marker-pick: marker past the end at 00:00:01:15"),
-        ("marker-pick Last", "marker-pick: 'Last' is not 1 to 1, first or last, 1 marker"),
-        ("marker-pick lastx", "marker-pick: 'lastx' is not 1 to 1, first or last, 1 marker"),
+        ("marker-pick Last", "marker-pick: 'Last' is not a marker name, 1 to 1, first or last, 1 marker"),
+        ("marker-pick lastx", "marker-pick: 'lastx' is not a marker name, 1 to 1, first or last, 1 marker"),
     ] {
         assert!(f.verb(v), "{v}");
         assert_eq!(f.last_error.take().as_deref(), Some(want), "{v}");
@@ -4508,4 +4508,55 @@ fn striamarkerpicklast_last_refusals() {
     }
     assert_eq!(f.state.undo_depth(), 0);
     println!("striamarkerpicklast: refusals worded, the playhead kept");
+}
+
+// ---- STRIAMARKERPICKNAME (LEDGER SR9540): marker-pick <name> on the face (named tail block) ----
+
+/// `marker-pick <name>` lands on the first marker in time order whose name is exactly the argument (inner spaces kept),
+/// through the parent's one seek and the `marker-info` note; a marker named `2` is reached by its number only; nothing
+/// is committed.
+#[test]
+fn striamarkerpickname_name_lands() {
+    let mut f = striamarkerjumpkeys_face();
+    f.state.timeline = f.state.timeline.mark(12, "Scene A").unwrap().mark(16, "Scene A").unwrap().mark(20, "2").unwrap();
+    assert!(f.state.jump_end() >= 20, "every marker within the end");
+    let (tl, depth, dirty) = (f.state.timeline.clone(), f.state.undo_depth(), f.dirty());
+    for (w, ph, want) in [
+        ("Scene A", 12, "marker-info: Scene A at 00:00:00:12, 1 of 3"),
+        ("2", 16, "marker-info: Scene A at 00:00:00:16, 2 of 3"),
+        ("  Scene A  ", 12, "marker-info: Scene A at 00:00:00:12, 1 of 3"),
+    ] {
+        f.state.seek(0);
+        let _ = f.last_error.take();
+        assert!(f.verb(&format!("marker-pick {w}")), "{w}");
+        assert_eq!(f.state.playhead, ph, "{w}");
+        assert_eq!(f.note.take().as_deref(), Some(want), "{w}");
+        assert_eq!(f.last_error, None, "{w}");
+        assert_eq!((f.state.undo_depth(), f.dirty()), (depth, dirty), "{w}");
+        assert_eq!(f.state.timeline, tl, "{w}");
+    }
+    println!("striamarkerpickname: name / number landed, nothing committed");
+}
+
+/// Not the whole name, not the case, an extra word: refused with the name case in the range text; a named marker past
+/// the end gets the parent's refusal. The playhead stays.
+#[test]
+fn striamarkerpickname_name_refusals() {
+    let mut f = striamarkerjumpkeys_face();
+    f.state.timeline = f.state.timeline.mark(12, "Scene A").unwrap().mark(20, "M2").unwrap().mark(40, "Far").unwrap();
+    assert!(f.state.jump_end() >= 20 && f.state.jump_end() < 40, "Far past the end");
+    f.state.seek(5);
+    for (v, want) in [
+        ("marker-pick scene a", "marker-pick: 'scene a' is not a marker name, 1 to 3, first or last, 3 markers"),
+        ("marker-pick Scene", "marker-pick: 'Scene' is not a marker name, 1 to 3, first or last, 3 markers"),
+        ("marker-pick Scene A x", "marker-pick: 'Scene A x' is not a marker name, 1 to 3, first or last, 3 markers"),
+        ("marker-pick Far", "marker-pick: marker past the end at 00:00:01:15"),
+    ] {
+        assert!(f.verb(v), "{v}");
+        assert_eq!(f.last_error.take().as_deref(), Some(want), "{v}");
+        assert_eq!(f.note, None, "{v}");
+        assert_eq!(f.state.playhead, 5, "{v}");
+    }
+    assert_eq!(f.state.undo_depth(), 0);
+    println!("striamarkerpickname: refusals worded, the playhead kept");
 }

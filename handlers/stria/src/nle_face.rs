@@ -3409,8 +3409,7 @@ impl Face {
 // `EditorState::jump_targets(Jump::Marker)` (time order, as `marker-list` / `marker-info` count), refuses a marker past
 // `EditorState::jump_end()` (the marker jump's ONE landing limit: the jump skips it), else moves the playhead there through
 // THE `EditorState::seek` and leaves the `marker-info` note (`marker_info_verb`, the ONE note road). Refusals on
-// `last_error`: `marker-pick: no marker`, `marker-pick: no number, 1 to 3, 3 markers`, `marker-pick: 'x' is not 1 to 3,
-// 3 markers`, `marker-pick: 7 is not 1 to 3, 3 markers`, `marker-pick: marker past the end at <tc>`.
+// `last_error`: `marker-pick: no marker`, `marker-pick: no number, 1 to 3, first or last, 3 markers`, `marker-pick: 'x' is not a marker name, 1 to 3, first or last, 3 markers`, `marker-pick: 7 is not 1 to 3, first or last, 3 markers`, `marker-pick: marker past the end at <tc>` (STRIAMARKERPICKLAST SR9527 / STRIAMARKERPICKNAME SR9540 wording).
 
 impl Face {
     /// STRIAMARKERPICK (SR9511): the `marker-pick [<n>]` word; `None` for any other word.
@@ -3439,7 +3438,7 @@ impl Face {
                 return Some(true);
             }
             Err(_) => {
-                self.last_error = Some(format!("marker-pick: '{rest}' is not {range}"));
+                self.last_error = Some(format!("marker-pick: '{rest}' is not a marker name, {range}")); // STRIAMARKERPICKNAME (SR9540): not a number and no marker of that name
                 return Some(true);
             }
         };
@@ -3470,7 +3469,20 @@ impl Face {
                 let end = self.state.jump_end();
                 Some(t.iter().rposition(|&x| x <= end).map_or(1, |i| i + 1) as i64)
             }
-            _ => None,
+            // STRIAMARKERPICKNAME (SR9540): a number and the two words are read first, so a marker named `2`, `first` or
+            // `last` is reached by its number only; any other argument is a marker name (file tail).
+            _ if rest.is_empty() || rest.parse::<i64>().is_ok() => None,
+            _ => t.iter().position(|&x| self.state.timeline.marker_at(x).is_some_and(|m| m.name == rest)).map(|i| i as i64 + 1),
         }
     }
 }
+
+// ---- STRIAMARKERPICKNAME (LEDGER SR9540): marker-pick <name> (named tail block) ----
+// `marker-pick <name>` lands on the marker whose name is exactly the argument: case-sensitive, the whole name, read as
+// the trimmed rest of the word with inner spaces kept (the same reading as `mark <name>`, so every name `mark` makes is
+// reachable; an EDL name with leading or trailing spaces is not). The lookup is the last arm of SR9527's ONE
+// `marker_pick_word`, over the parent's time-ordered list `t` through THE `Timeline::marker_at` reader (`marker-info`'s
+// road for the name); names are not unique, so the first in time order is taken. A number, `first` and `last` are read
+// before a name. No marker of that name refuses `marker-pick: 'x' is not a marker name, 1 to 3, first or last, 3 markers`;
+// a named marker past the end gets the parent's `marker past the end` refusal. No new fn: the landing, the seek and the
+// note stay `marker_pick_verb`'s.
