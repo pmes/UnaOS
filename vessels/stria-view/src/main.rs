@@ -8301,3 +8301,23 @@ mod striafillgappartial_tests {
         println!("striafillgappartial: --do fill-gap:partial -> end 25; bogus refused by name");
     }
 }
+
+// ---- STRIADRAGLIVE (LEDGER SR9491): the live drag line through the witness tokens (named tail block) ----
+#[cfg(test)]
+mod striadraglive_tests {
+    use super::*;
+
+    /// NLE2B's gesture held (`at:12:0,press:81:100,move:105:100`: B's in handle 3 ticks right) reads
+    /// `trim: B in by +00:00:00:03 ..` with no error and nothing committed; `release` leaves `trim: B in by +00:00:00:03`.
+    #[test]
+    fn striadraglive_move_token_shows_the_live_line() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let errors = drive(&mut face, "at:12:0,press:81:100,move:105:100");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!((face.note.as_deref(), face.state.undo_depth()), (Some("trim: B in by +00:00:00:03 .."), 0));
+        assert!(drive(&mut face, "release").is_empty());
+        assert_eq!(face.note.as_deref(), Some("trim: B in by +00:00:00:03"));
+        println!("striadraglive: press,move -> trim: B in by +00:00:00:03 ..; release -> trim: B in by +00:00:00:03");
+    }
+}

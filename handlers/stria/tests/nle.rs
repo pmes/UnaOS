@@ -28211,3 +28211,65 @@ fn striafillgappartial_face_word() {
     assert_eq!((face.state.timeline.clone(), face.state.undo_depth()), (tl0.trim_out(0, 1, 15).unwrap(), 1));
     println!("striafillgappartial: face fill-gap partial -> B end 25; bogus refused by name");
 }
+
+// ---- STRIADRAGLIVE (LEDGER SR9491): the live drag line (named tail block) ----
+
+/// Press on tick `t` of row `r` (Alt: no snap) or move the held pointer there: the surface's own messages.
+fn striadraglive_at(face: &mut stria::nle_face::Face, down: Option<bool>, (r, t): (usize, i64)) {
+    let (x, y) = face.layout().point(r, t);
+    match down {
+        Some(down) => face.on(&bandy::SMessage::BrowserButton { down, x, y, mods: bandy::MOD_ALT, surface: 0 }),
+        None => face.on(&bandy::SMessage::BrowserMouseMove(x, y, 0)),
+    };
+}
+
+/// While a move drag is held the message row says what the release would do, with ` ..`, and nothing is committed:
+/// +5 along V1 `move: 1 clip by +00:00:00:05 ..`, onto V2 `move: 1 clip to V2 ..`, back on its origin nothing; the
+/// release on V2 leaves the finished note `move: 1 clip to V2` (one undo step).
+#[test]
+fn striadraglive_move_live_line_then_note() {
+    let (mut face, _) = striamovenotedrag_face(&[]);
+    let tl = face.state.timeline.clone();
+    striadraglive_at(&mut face, Some(true), (0, 5));
+    assert_eq!(face.note, None, "a drag that has not moved shows nothing");
+    striadraglive_at(&mut face, None, (0, 10));
+    assert_eq!(face.note.as_deref(), Some("move: 1 clip by +00:00:00:05 .."));
+    assert_eq!(face.message_text().as_deref(), Some("move: 1 clip by +00:00:00:05 .."));
+    assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl, 0), "nothing committed while the drag is live");
+    striadraglive_at(&mut face, None, (1, 5));
+    assert_eq!(face.note.as_deref(), Some("move: 1 clip to V2 .."));
+    striadraglive_at(&mut face, None, (0, 5));
+    assert_eq!(face.note, None, "back on its origin: nothing");
+    striadraglive_at(&mut face, None, (1, 5));
+    striadraglive_at(&mut face, Some(false), (1, 5));
+    assert_eq!((face.last_error.clone(), face.note.as_deref(), face.state.undo_depth()), (None, Some("move: 1 clip to V2"), 1));
+    println!("striadraglive: +5 -> move: 1 clip by +00:00:00:05 ..; V2 -> move: 1 clip to V2 ..; release -> move: 1 clip to V2");
+}
+
+/// A refused release, a cancel and a marquee leave no live line: on SR737's pair a Ctrl slip +40 px reads
+/// `slip: B by +00:00:00:05 ..`, released at -40 px it refuses `drag: <OutOfSource>` with no note; Escape mid-drag
+/// clears the line with the drag; a marquee shows nothing.
+#[test]
+fn striadraglive_refusal_cancel_marquee_leave_nothing() {
+    use timeline_core::EditError;
+    let (mut face, _, tl) = nle3eslipface_pair();
+    let l = face.layout();
+    let (x, y) = l.point(0, 15);
+    face.on(&nle3eslipdrag_btn(true, x, y, bandy::MOD_CONTROL));
+    face.on(&bandy::SMessage::BrowserMouseMove(x + 40.0, y, 0));
+    assert_eq!(face.note.as_deref(), Some("slip: B by +00:00:00:05 .."));
+    face.on(&nle3eslipdrag_btn(false, x - 40.0, y, bandy::MOD_CONTROL));
+    assert_eq!(face.last_error.take(), Some(format!("drag: {}", EditError::OutOfSource)));
+    assert_eq!((face.note.clone(), face.state.undo_depth(), &face.state.timeline), (None, 0, &tl));
+    face.on(&nle3eslipdrag_btn(true, x, y, bandy::MOD_CONTROL));
+    face.on(&bandy::SMessage::BrowserMouseMove(x + 40.0, y, 0));
+    assert_eq!(face.note.as_deref(), Some("slip: B by +00:00:00:05 .."));
+    face.on(&bandy::SMessage::BrowserKey("Escape".into()));
+    assert_eq!((face.dragging().is_none(), face.note.clone()), (true, None), "Escape drops the drag and its line");
+    face.on(&bandy::SMessage::BrowserButton { down: true, x: 316.0, y: 85.0, mods: 0, surface: 0 });
+    face.on(&bandy::SMessage::BrowserMouseMove(1.0, 155.0, 0));
+    assert_eq!(face.note, None, "a marquee shows nothing");
+    face.on(&bandy::SMessage::BrowserButton { down: false, x: 1.0, y: 155.0, mods: 0, surface: 0 });
+    assert_eq!(face.note, None);
+    println!("striadraglive: slip +5 live, release at -5 -> drag: {}; Escape and a marquee leave nothing", EditError::OutOfSource);
+}
