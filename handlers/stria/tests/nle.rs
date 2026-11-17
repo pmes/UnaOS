@@ -23111,7 +23111,7 @@ fn striatrackdup_verb_one_undo_step() {
 fn striatrackclear_face_clears_the_selected_track() {
     use stria::nle_face::{EditorState, Face, PixelOrder, VERBS, synth_fixture};
     let pos = |w: &str| VERBS.iter().position(|v| *v == w);
-    assert_eq!(pos("track-clear").map(|i| i + 1), pos("help"));
+    assert_eq!(pos("track-clear").map(|i| i + 3), pos("help")); // STRIATRACKCLEARSIDE (SR9359): `track-clear-after` / `track-clear-before` now sit between it and help
     let (tl0, src) = synth_fixture();
     let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
     assert!(face.verb("track-clear"));
@@ -23671,4 +23671,31 @@ fn striaclipfillgap_face_word() {
     assert_eq!(face.last_error.take(), Some(format!("fill-gap: {}", EditError::NoGap)));
     assert_eq!(face.state.timeline, tl1);
     println!("striaclipfillgap: face fill-gap B -> end 25; clip 0 -> {}", EditError::NoGap);
+
+// ---- STRIATRACKCLEARSIDE (LEDGER SR9359): the track-clear-after / track-clear-before words on the face (named tail block) ----
+
+/// `track-clear-after` / `track-clear-before` are the VERBS words between `track-clear` and `help`; on `synth_fixture` with
+/// V1's B[10,20) selected and the playhead at 12, `track-clear-after` drops V1's clip at 25 (B spans 12 and stays) and
+/// `track-clear-before 1` drops A1's clip ending at 10, each one undo step, no error; bare with nothing selected is refused.
+#[test]
+fn striatrackclearside_face_words() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, VERBS, synth_fixture};
+    let pos = |w: &str| VERBS.iter().position(|v| *v == w);
+    assert_eq!(pos("track-clear-after").map(|i| i + 1), pos("track-clear-before"));
+    assert_eq!(pos("track-clear-before").map(|i| i + 1), pos("help"));
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.select(0, 1).unwrap();
+    face.state.seek(12);
+    assert!(face.verb("track-clear-after"));
+    assert_eq!(face.last_error.take(), None);
+    assert_eq!(face.state.timeline.tracks[0].clips, tl0.tracks[0].clips[..2].to_vec());
+    assert_eq!(face.state.timeline.tracks[1], tl0.tracks[1]);
+    assert!(face.verb("track-clear-before 1"));
+    assert_eq!(face.last_error.take(), None);
+    assert_eq!(face.state.timeline.tracks[1].clips, tl0.tracks[1].clips[1..].to_vec());
+    assert_eq!(face.state.undo_depth(), 2);
+    assert!(face.verb("track-clear-before"));
+    assert_eq!(face.last_error.take(), Some(format!("track-clear-before: {}", timeline_core::EditError::TrackClear)));
+    println!("striatrackclearside: after 12 drops V1's clip at 25, before 12 drops A1's clip at 0");
 }

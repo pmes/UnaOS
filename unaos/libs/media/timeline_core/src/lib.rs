@@ -7547,11 +7547,30 @@ impl Timeline {
 impl Timeline {
     /// STRIATRACKCLEAR: `track` with no clips, no transitions and no audio crossfade records; `EditError::NoTrack` past the end.
     pub fn clear_track(&self, track: usize) -> Result<Timeline, EditError> {
+        self.clear_track_span(track, i64::MIN, i64::MAX) // STRIATRACKCLEARSIDE (SR9359): the whole tick range of the one span op (file tail)
+    }
+}
+
+// ---- STRIATRACKCLEARSIDE (LEDGER SR9359): the clips of one track wholly inside a tick range removed (named tail block) ----
+// `clear_track_span(track, lo, hi)` removes, on `track`, every clip with `lo <= at` and `end() <= hi` (no ripple: every other
+// track's clips, transitions and records stay byte-identical; a clip that crosses `lo` or `hi` stays whole). A transition or
+// explicit audio crossfade record on that track is keyed on its cut tick (`validate` guarantees its clips: the outgoing ends
+// there, the incoming starts there; BL has one of them), so it is dropped exactly when a removed clip starts or ends at its
+// cut: one of ITS clips goes. Over `i64::MIN..i64::MAX` that is every clip, transition and record of the track: the parent
+// `clear_track`. A derived crossfade on another track ends with its video transition, as in the parent. `validate` stays
+// the one gate. `track-clear-after` is `(playhead, i64::MAX)`, `track-clear-before` `(i64::MIN, playhead)`.
+impl Timeline {
+    /// STRIATRACKCLEARSIDE: `track` without the clips wholly inside `lo..=hi` (start `>= lo`, end `<= hi`) and the joins on
+    /// their cuts; `EditError::NoTrack` past the end.
+    pub fn clear_track_span(&self, track: usize, lo: i64, hi: i64) -> Result<Timeline, EditError> {
         let mut tl = self.clone();
         let tr = tl.tracks.get_mut(track).ok_or(EditError::NoTrack)?;
-        tr.clips.clear();
-        tr.transitions.clear();
-        tl.audio_xfades.retain(|x| x.track != track);
+        let goes = |c: &Clip| lo <= c.at && c.end() <= hi;
+        let gone: Vec<Clip> = tr.clips.iter().copied().filter(|c| goes(c)).collect();
+        let hit = |at: i64| gone.iter().any(|c| c.at == at || c.end() == at);
+        tr.transitions.retain(|x| !hit(x.at));
+        tr.clips.retain(|c| !goes(c));
+        tl.audio_xfades.retain(|x| x.track != track || !hit(x.at));
         tl.validate()?;
         Ok(tl)
     }

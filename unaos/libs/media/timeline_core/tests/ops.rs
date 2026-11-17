@@ -7906,3 +7906,54 @@ fn striaclipfillgap_refusals_change_nothing() {
     assert_eq!((short.timeline.clone(), short.undo_depth()), (tl1, 0));
     println!("striaclipfillgap: butted / last {}, short source {}", EditError::NoGap, EditError::OutOfSource);
 }
+
+// ---- STRIATRACKCLEARSIDE (LEDGER SR9359): the clips of one track wholly inside a tick range removed (named tail block) ----
+
+/// On SR9321's timeline (V1 and A1 each A[0,10)@0 + B[20,30)@10, a Dissolve on V1's cut at 10, A1's explicit crossfade
+/// there): the after side at 10 drops V1's B and the Dissolve, A1 and its record kept; the before side at 10 drops A1's A and
+/// its record, V1 kept; at 5 the clip spanning it stays whole; the whole range is `clear_track`.
+#[test]
+fn striatrackclearside_span_after_before() {
+    let tl = striatrackclear_tl();
+    let after = tl.clear_track_span(0, 10, i64::MAX).unwrap();
+    assert_eq!(after.tracks[0].clips, vec![tl.tracks[0].clips[0]]);
+    assert!(after.tracks[0].transitions.is_empty(), "B went: the Dissolve on its cut goes");
+    assert_eq!((&after.tracks[1], &after.audio_xfades), (&tl.tracks[1], &tl.audio_xfades));
+    let before = tl.clear_track_span(1, i64::MIN, 10).unwrap();
+    assert_eq!(before.tracks[1].clips, vec![tl.tracks[1].clips[1]]);
+    assert!(before.audio_xfades.is_empty(), "A went: the record on its cut goes");
+    assert_eq!(before.tracks[0], tl.tracks[0]);
+    assert_eq!(tl.clear_track_span(0, 5, i64::MAX).unwrap(), after, "A spans 5 and stays whole");
+    assert_eq!(tl.clear_track_span(0, i64::MIN, 5).unwrap(), tl, "nothing ends by 5");
+    assert_eq!(tl.clear_track_span(1, i64::MIN, i64::MAX).unwrap(), tl.clear_track(1).unwrap());
+    assert_eq!(tl.clear_track_span(2, 0, 10), Err(EditError::NoTrack));
+    println!("striatrackclearside: after 10 drops B + Dissolve, before 10 drops A + record, spanning clip kept");
+}
+
+/// The side words: one undo step each that undo restores, the selection cleared; nothing going commits nothing; the
+/// parent's refusals by name.
+#[test]
+fn striatrackclearside_words_one_commit() {
+    use timeline_core::editor::EditorState;
+    let tl = striatrackclear_tl();
+    let mut st = EditorState::new(tl.clone());
+    st.seek(10);
+    assert_eq!(st.verb("track-clear-before"), Some(Err(EditError::TrackClear)));
+    st.select(0, 1).unwrap();
+    assert_eq!(st.verb("track-clear-after"), Some(Ok(())));
+    assert_eq!((st.undo_depth(), st.selection, st.set.is_empty()), (1, None, true));
+    assert_eq!(st.timeline, tl.clear_track_span(0, 10, i64::MAX).unwrap());
+    assert_eq!(st.verb("track-clear-after 0"), Some(Ok(())));
+    assert_eq!(st.undo_depth(), 1, "nothing left after the playhead: no commit");
+    assert_eq!(st.verb("track-clear-before 1"), Some(Ok(())));
+    assert_eq!(st.undo_depth(), 2);
+    assert_eq!(st.timeline, tl.clear_track_span(0, 10, i64::MAX).unwrap().clear_track_span(1, i64::MIN, 10).unwrap());
+    assert!(st.undo() && st.undo());
+    assert_eq!(st.timeline, tl);
+    assert_eq!(st.verb("track-clear-after 9"), Some(Err(EditError::NoTrack)));
+    assert_eq!(st.verb("track-clear-before x"), Some(Err(EditError::TrackClear)));
+    assert_eq!(st.verb("track-clear-after 0 1"), Some(Err(EditError::TrackClear)));
+    assert_eq!(st.verb("track-clear-afterx"), None);
+    assert_eq!(st.timeline, tl);
+    println!("striatrackclearside: track-clear-after / -before one undo step each; nothing going none");
+}

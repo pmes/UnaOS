@@ -10558,27 +10558,50 @@ impl EditorState {
 impl EditorState {
     /// STRIATRACKCLEAR: track `track` (or the primary selection's track) emptied, one commit; none when nothing changes.
     pub fn clear_track(&mut self, track: Option<usize>) -> Result<(), EditError> {
+        self.clear_track_span(track, i64::MIN, i64::MAX) // STRIATRACKCLEARSIDE (SR9359): the whole tick range (file tail)
+    }
+    /// STRIATRACKCLEAR: the `track-clear [<row>]` word of [`EditorState::verb`]; `None` for any other word.
+    fn track_clear_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
+        self.track_clear_span_verb(v) // STRIATRACKCLEARSIDE (SR9359): `track-clear` and its two side words (file tail)
+    }
+}
+
+// ---- STRIATRACKCLEARSIDE (LEDGER SR9359): the track-clear words through one span and the one commit (named tail block) ----
+// `track-clear [<row>]` clears the whole track, `track-clear-after [<row>]` every clip on it that STARTS at or after the
+// playhead, `track-clear-before [<row>]` every clip that ENDS at or before it (a clip spanning the playhead stays whole),
+// all through `Timeline::clear_track_span` as ONE commit (none when nothing goes), then the selection cleared (indices shift).
+// The target and the refusals are SR9321's: bare = the primary selection's track (none: `EditError::TrackClear`), `<n>` =
+// row n (past the end: `EditError::NoTrack`), a row word that is not a number or an extra word `EditError::TrackClear`.
+impl EditorState {
+    /// STRIATRACKCLEARSIDE: on track `track` (or the primary selection's track) the clips wholly inside `lo..=hi` cleared,
+    /// one commit; none when nothing changes.
+    pub fn clear_track_span(&mut self, track: Option<usize>, lo: i64, hi: i64) -> Result<(), EditError> {
         let track = match track {
             Some(t) => t,
             None => self.selection.ok_or(EditError::TrackClear)?.0,
         };
-        let tl = self.timeline.clear_track(track)?;
+        let tl = self.timeline.clear_track_span(track, lo, hi)?;
         if tl != self.timeline {
             self.commit(tl);
             self.deselect();
         }
         Ok(())
     }
-    /// STRIATRACKCLEAR: the `track-clear [<row>]` word of [`EditorState::verb`]; `None` for any other word.
-    fn track_clear_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
+    /// STRIATRACKCLEARSIDE: the `track-clear` / `track-clear-after` / `track-clear-before` `[<row>]` words of
+    /// [`EditorState::verb`]; `None` for any other word.
+    fn track_clear_span_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
         let mut w = v.split_ascii_whitespace();
-        if w.next() != Some("track-clear") {
-            return None;
-        }
+        let ph = self.playhead;
+        let (lo, hi) = match w.next() {
+            Some("track-clear") => (i64::MIN, i64::MAX),
+            Some("track-clear-after") => (ph, i64::MAX),
+            Some("track-clear-before") => (i64::MIN, ph),
+            _ => return None,
+        };
         Some(match (w.next(), w.next()) {
-            (None, _) => self.clear_track(None),
+            (None, _) => self.clear_track_span(None, lo, hi),
             (Some(n), None) => match n.parse::<usize>() {
-                Ok(t) => self.clear_track(Some(t)),
+                Ok(t) => self.clear_track_span(Some(t), lo, hi),
                 Err(_) => Err(EditError::TrackClear),
             },
             _ => Err(EditError::TrackClear),
