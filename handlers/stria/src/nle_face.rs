@@ -535,6 +535,7 @@ pub const KEYS: &[(&str, &str)] = &[
     ("Ctrl+Alt+Shift+D", "copy-here"), // STRIACOPYHEREKEYS (SR9374): GTK's Ctrl+Alt+Shift+D fires the copy-here word through the VERBS road (the argument forms keep no key: owed)
     ("Ctrl+Alt+1", "attrs-copy"), ("Ctrl+Alt+2", "attrs-paste"), // STRIAATTRSCLIPKEYS (SR9384): GTK chords send the attrs clipboard VERBS words (Ctrl with c / v is GTK's copy / paste, so digits)
     ("Ctrl+Alt+Shift+W", "changed"), // STRIACHANGEDKEY (SR9378): the GTK chord (BrowserKey spelling) sends the parent word changed through Face::verb
+    ("Ctrl+Alt+3", "paste-insert"), ("Shift+Insert", "paste"), // STRIAPASTEKEYSGTK (SR9389): GTK swallows every Ctrl / Meta chord on v as BrowserPaste (Shift dropped, none for an empty OS clipboard); these BrowserKey chords reach paste-insert and the editor's paste
     ("?", "help"), // NLE5DKEYSHELP (SR744): `?` (Shift+/, text) shows the keys help over the timeline band (file tail)
     ("E", "export-skip"), // STRIAEXPORTQUEUELIST (SR932): Shift+e (text, both faces) skips the running export through the `export-skip` word; STRIAUNDOJUMP (SR934): `h` lists the undo history
     ("Shift+Escape", "export-skip"), // STRIAEXPORTQUEUETHREE (SR9042): GTK's Shift+Esc skips the running export (AppKit drops Escape; `E` is its key)

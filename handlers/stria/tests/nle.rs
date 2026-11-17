@@ -24611,4 +24611,61 @@ fn striamarkermove_face_refusals_name_why() {
     assert_eq!(f.last_error.take().as_deref(), Some("marker-move: no marker at 00:00:00:05"));
     assert_eq!((f.state.timeline.clone(), f.state.undo_depth(), f.note.as_deref()), (tl, depth, None));
     println!("striamarkermove: not a tick / taken / past the end / no marker refused by name");
+
+// ---- STRIAPASTEKEYSGTK (LEDGER SR9389): the GTK-reachable paste chords (named tail block) ----
+
+/// The two rows: each chord bound once, on its word, and listed in that word's existing help row (phrases unchanged).
+#[test]
+fn striapastekeysgtk_rows_bound_once_and_in_help() {
+    let rows = help_rows();
+    for (c, w) in [("Ctrl+Alt+3", "paste-insert"), ("Shift+Insert", "paste")] {
+        assert!(KEYS.contains(&(c, w)), "{c} {w}");
+        assert_eq!(KEYS.iter().filter(|(k, _)| *k == c).count(), 1, "{c}: a chord bound twice");
+        assert!(VERBS.contains(&w), "{w}");
+        let row = rows.iter().find(|r| r.1 == help_phrase(w)).expect("a help row");
+        assert!(row.0.split(" / ").any(|k| k == c), "{:?}", row.0);
+    }
+    assert_eq!(help_phrase("paste-insert"), "paste at the playhead, pushing later clips on");
+    println!("striapastekeysgtk: help rows={} keys={}", rows.len(), KEYS.len());
+}
+
+/// `Ctrl+Alt+3` (BrowserKey) pastes rippling as ONE undo step where GTK's Ctrl+Shift+V (a BrowserPaste) is the plain
+/// paste; the chord is not a text key.
+#[test]
+fn striapastekeysgtk_ctrl_alt_3_pastes_rippling() {
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl.clone(), src);
+    let (a, b) = (SourceId(0), SourceId(1));
+    face.state.select(0, 1).unwrap();
+    assert!(face.on(&bandy::SMessage::BrowserCopy));
+    face.state.seek(12);
+    assert!(!face.on(&bandy::SMessage::BrowserText("Ctrl+Alt+3".into())), "a named chord is read from BrowserKey only");
+    assert_eq!(face.state.timeline, tl);
+    assert!(face.on(&bandy::SMessage::BrowserKey("Ctrl+Alt+3".into())));
+    assert_eq!(face.state.timeline.tracks[0].clips, vec![Clip::new(a, 13, 23, 0), Clip::new(b, 0, 2, 10), Clip::new(b, 0, 10, 12), Clip::new(b, 2, 10, 22), Clip::new(a, 23, 33, 35)]);
+    assert_eq!((face.state.undo_depth(), face.last_error.clone()), (1, None));
+    assert!(face.verb("undo"));
+    assert_eq!(face.state.timeline, tl);
+    face.state.seek(35);
+    assert!(face.on(&bandy::SMessage::BrowserPaste("Ctrl+Shift+V".into())));
+    assert_eq!(face.state.timeline.tracks[0].clips[3], Clip::new(b, 0, 10, 35), "GTK's Ctrl+Shift+V is the plain paste");
+    println!("striapastekeysgtk: Ctrl+Alt+3 paste-insert at 12, one undo; BrowserPaste at 35 plain");
+}
+
+/// `Shift+Insert` pastes the editor's clipboard with NO BrowserPaste at all (GTK sends none for an empty OS clipboard):
+/// at the playhead, ONE undo step; with an empty editor clipboard it lands `paste: <NoClip>` and the timeline stays.
+#[test]
+fn striapastekeysgtk_shift_insert_pastes_without_the_os_clipboard() {
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl.clone(), src);
+    assert!(face.on(&bandy::SMessage::BrowserKey("Shift+Insert".into())));
+    assert_eq!(face.last_error.take(), Some(format!("paste: {}", EditError::NoClip)));
+    assert_eq!(face.state.timeline, tl);
+    face.state.select(0, 1).unwrap();
+    assert!(face.on(&bandy::SMessage::BrowserCopy));
+    face.state.seek(35);
+    assert!(face.on(&bandy::SMessage::BrowserKey("Shift+Insert".into())));
+    assert_eq!(face.state.timeline.tracks[0].clips[3], Clip::new(SourceId(1), 0, 10, 35));
+    assert_eq!((face.state.undo_depth(), face.last_error.clone()), (1, None));
+    println!("striapastekeysgtk: Shift+Insert pastes B at 35 with no BrowserPaste");
 }
