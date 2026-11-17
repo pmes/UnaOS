@@ -6702,7 +6702,7 @@ impl Timeline {
         if a < 0 || a >= b {
             return Err(EditError::Range);
         }
-        let mut tl = self.clone();
+        let mut tl = self.drop_inner_decor(a, b)?; // STRIAEXTRACTKEYS (SR9280): the transitions and audio crossfades wholly inside a..b go with the material (file tail)
         for k in 0..tl.tracks.len() {
             for t in [a, b] {
                 if tl.tracks[k].clips.iter().any(|c| c.at < t && t < c.end()) {
@@ -6806,5 +6806,31 @@ impl Timeline {
             return if trimmed { Ok(tl) } else { Err(EditError::NoClip) };
         }
         tl.lift_many(&picks)
+
+// ---- STRIAEXTRACTKEYS (LEDGER SR9280): the transitions and audio crossfades wholly inside a lifted range dropped (named tail block) ----
+// A join whose cut lies strictly inside `a..b` and whose whole span `at..at + dur` stays inside joins two clips the range
+// lift removes, so it has nothing left to join: `lift_range` drops it (and every explicit audio crossfade of the same
+// shape) through the model's own `remove_transition` / `remove_audio_xfade` before its splits, instead of refusing the
+// word at the retarget. A join ON a mark tick, or reaching across one, is kept and still refused by name (the lift's
+// retarget `Transition`, or the split's `Handle`). A paired audio crossfade has no record: it goes with its transition.
+impl Timeline {
+    /// STRIAEXTRACTKEYS: `self` without the video transitions and explicit audio crossfades wholly inside `a..b`.
+    fn drop_inner_decor(&self, a: i64, b: i64) -> Result<Timeline, EditError> {
+        let inner = |at: i64, dur: i64| a < at && at.saturating_add(dur) <= b;
+        let video: Vec<(usize, i64)> = self
+            .tracks
+            .iter()
+            .enumerate()
+            .flat_map(|(k, tr)| tr.transitions.iter().filter(|x| inner(x.at, x.dur)).map(move |x| (k, x.at)))
+            .collect();
+        let audio: Vec<(usize, i64)> = self.audio_xfades.iter().filter(|x| inner(x.at, x.dur)).map(|x| (x.track, x.at)).collect();
+        let mut tl = self.clone();
+        for (k, at) in video {
+            tl = tl.remove_transition(k, at)?;
+        }
+        for (k, at) in audio {
+            tl = tl.remove_audio_xfade(k, at)?;
+        }
+        Ok(tl)
     }
 }

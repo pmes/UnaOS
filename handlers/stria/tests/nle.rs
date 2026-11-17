@@ -21747,4 +21747,32 @@ fn striagainrange_set_range_line() {
     assert_eq!(f(&face), vec![vec![(0, 0), (5, 3), (0, 0)], vec![(0, 0), (0, 0), (3, 3)]], "B faded to the playhead, A1 skipped");
     assert_eq!(face.last_error.take().as_deref(), Some("fade-in 3..5, fade-out 3 on 2 clips"));
     assert_eq!(face.state.undo_depth(), 4, "one undo step per word");
+
+// ---- STRIAEXTRACTKEYS (LEDGER SR9280): Alt+; / Alt+' fire `lift-marks` / `extract-marks`, with help rows (named tail block) ----
+
+/// On the fixture marked 5..15, `BrowserKey("Alt+semicolon")` is taken and equals `Timeline::lift_range(5, 15)` as ONE undo
+/// step; after undo `BrowserKey("Alt+apostrophe")` equals `extract_range(5, 15)` with the out mark cleared; the keys help
+/// carries each chord with its phrase, not the bare word.
+#[test]
+fn striaextractkeys_alt_chords_fire_the_range_words() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, help_phrase, help_rows, synth_fixture};
+    let (tl0, src) = synth_fixture();
+    let marked = tl0.set_marks((Some(5), Some(15))).unwrap();
+    let mut face = Face::new(EditorState::new(marked.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    assert_eq!(face.state.timeline, marked);
+    assert!(face.on(&bandy::SMessage::BrowserKey("Alt+semicolon".into())));
+    assert_eq!(face.last_error.take(), None);
+    assert_eq!(face.state.undo_depth(), 1);
+    assert_eq!(face.state.timeline, marked.lift_range(5, 15).unwrap());
+    assert!(face.state.undo());
+    assert_eq!(face.state.timeline, marked);
+    assert!(face.on(&bandy::SMessage::BrowserKey("Alt+apostrophe".into())));
+    assert_eq!(face.last_error.take(), None);
+    assert_eq!(face.state.timeline, marked.extract_range(5, 15).unwrap().set_marks((Some(5), None)).unwrap());
+    let rows = help_rows();
+    for (k, a) in [("Alt+semicolon", "lift-marks"), ("Alt+apostrophe", "extract-marks")] {
+        assert!(rows.iter().any(|(keys, p)| *p == help_phrase(a) && keys.split(" / ").any(|x| x == k)), "{k} {a}");
+        assert_ne!(help_phrase(a), a, "{a} has a phrase");
+    }
+    println!("striaextractkeys: Alt+semicolon -> lift-marks, Alt+apostrophe -> extract-marks, help rows for both");
 }

@@ -6060,8 +6060,8 @@ fn striaextractmarks_refusals() {
     assert_eq!(tl.extract_range(15, 5), Err(EditError::Range));
     assert_eq!(tl.lift_range(40, 50), Err(EditError::Range));
     let x = tl.add_transition(0, 10, timeline_core::TransitionKind::Dissolve, 2).unwrap();
-    assert_eq!(x.lift_range(5, 15), Err(EditError::Transition));
-    assert_eq!(x.extract_range(5, 15), Err(EditError::Transition));
+    assert_eq!(x.lift_range(10, 15), Err(EditError::Transition)); // STRIAEXTRACTKEYS (SR9280): a join ON the in mark still refuses; one wholly inside is dropped with the material
+    assert_eq!(x.extract_range(5, 11), Err(EditError::Handle)); // STRIAEXTRACTKEYS (SR9280): a join reaching across the out mark refuses at the split
     println!("striaextractmarks: refusals {} / {}", EditError::Range, EditError::Transition);
 }
 
@@ -6416,4 +6416,46 @@ fn striacropmarks_word_is_one_undo_step() {
     assert!(st.undo());
     assert_eq!(st.timeline, before);
     println!("striacropmarks: one word, one undo step");
+
+// ---- STRIAEXTRACTKEYS (LEDGER SR9280): the transitions and audio crossfades wholly inside a lifted range dropped (named tail block) ----
+
+/// striaextractmarks_base() with A1 A[0,10)@0 B[20,30)@10 (V1's cut mirrored), a Dissolve at 10 dur 2 on V1 and an
+/// explicit audio crossfade at 10 dur 2 on A1: both joins wholly inside 5..15.
+fn striaextractkeys_decorated() -> (Timeline, Timeline) {
+    let mut plain = striaextractmarks_base();
+    let (a, b) = (SourceId(0), SourceId(1));
+    plain.tracks[1].clips = vec![Clip::new(a, 0, 10, 0), Clip::new(b, 20, 30, 10)];
+    plain.validate().unwrap();
+    let x = plain.add_transition(0, 10, timeline_core::TransitionKind::Dissolve, 2).unwrap();
+    let x = x.add_audio_xfade(1, 10, 2, timeline_core::Curve::EqualPower).unwrap();
+    (plain, x)
+}
+
+/// A join wholly inside the marked span goes with the material: `lift_range` / `extract_range` are taken, leave no
+/// transition and no audio crossfade, and equal the same op on the undecorated timeline.
+#[test]
+fn striaextractkeys_inner_joins_drop_with_the_material() {
+    let (plain, x) = striaextractkeys_decorated();
+    let lifted = x.lift_range(5, 15).unwrap();
+    assert!(lifted.tracks[0].transitions.is_empty() && lifted.audio_xfades.is_empty());
+    assert_eq!(lifted, plain.lift_range(5, 15).unwrap());
+    let closed = x.extract_range(5, 15).unwrap();
+    assert!(closed.tracks[0].transitions.is_empty() && closed.audio_xfades.is_empty());
+    assert_eq!(closed, plain.extract_range(5, 15).unwrap());
+    assert_eq!(closed.end(), 10);
+    println!("striaextractkeys: inner joins dropped, lift 5..15 -> V1 {:?}", lifted.tracks[0].clips);
+}
+
+/// A join ON a mark tick is still the lift's `Transition`; one reaching across the out mark is the split's `Handle`;
+/// the input is unchanged either way (the ops are pure).
+#[test]
+fn striaextractkeys_joins_on_or_across_a_mark_refuse() {
+    let (_, x) = striaextractkeys_decorated();
+    let before = x.clone();
+    assert_eq!(x.lift_range(10, 15), Err(EditError::Transition));
+    assert_eq!(x.extract_range(5, 10), Err(EditError::Transition));
+    assert_eq!(x.lift_range(5, 11), Err(EditError::Handle));
+    assert_eq!(x.extract_range(5, 11), Err(EditError::Handle));
+    assert_eq!(x, before);
+    println!("striaextractkeys: on a mark {} / across one {}", EditError::Transition, EditError::Handle);
 }

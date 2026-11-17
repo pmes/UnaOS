@@ -504,6 +504,8 @@ pub const KEYS: &[(&str, &str)] = &[
     ("Alt+p", "loop"), // STRIAPLAYLOOPMORE (SR9266): Alt+p toggles the play loop through the VERBS word (file tail)
     ("Ctrl+Shift+S", "snapshot"), ("Meta+Shift+S", "snapshot"), ("Ctrl+Shift+R", "snapshot-restore"), ("Meta+Shift+R", "snapshot-restore"), // STRIASNAPSHOTPICK (SR9273): keep under the next snap-N / put back the newest (VERBS words)
     ("Ctrl+t", "trim-marks"), ("Meta+t", "trim-marks"), ("Ctrl+Shift+T", "crop-marks"), ("Meta+Shift+T", "crop-marks"), // STRIACROPMARKS (SR9275): Ctrl / Cmd+t trims to the export marks, with Shift crops to them (GTK's names: the shifted keyval is upper-case)
+    ("Alt+semicolon", "lift-marks"), // STRIAEXTRACTKEYS (SR9280): Alt+; / Alt+' (GTK's keysym names, named keys only) fire the range words through the VERBS road
+    ("Alt+apostrophe", "extract-marks"),
     ("?", "help"), // NLE5DKEYSHELP (SR744): `?` (Shift+/, text) shows the keys help over the timeline band (file tail)
     ("E", "export-skip"), // STRIAEXPORTQUEUELIST (SR932): Shift+e (text, both faces) skips the running export through the `export-skip` word; STRIAUNDOJUMP (SR934): `h` lists the undo history
     ("Shift+Escape", "export-skip"), // STRIAEXPORTQUEUETHREE (SR9042): GTK's Shift+Esc skips the running export (AppKit drops Escape; `E` is its key)
@@ -2619,6 +2621,7 @@ fn slipslide_word(v: &str) -> Option<String> { timeline_core::editor::slipslide_
 // Owed: NLE5D-KEYS-HELP-KERNEL (the kernel Player paints the same table from EDIT_KEYS), NLE5D-KEYS-HELP-BUTTON (a `?` button).
 
     ("trim-marks", "trim clips to the export marks"), ("crop-marks", "trim to the export marks, lift clips outside"), // STRIACROPMARKS (SR9275)
+    ("lift-marks", "lift the marked range on every track (gap left)"), ("extract-marks", "extract the marked range on every track (gap closed)"), // STRIAEXTRACTKEYS (SR9280)
 pub use timeline_core::editor::{HELP, help_phrase}; // STRIAKHELP (SR9128): the phrases and their lookup live in timeline_core, the one table the kernel Player reads too (file tail)
 /// NLE5DKEYSHELP (SR744): the help's inset from the band's top and left (px).
 const HELP_PAD: f32 = 4.0;
