@@ -525,6 +525,7 @@ fn transport() -> TetraNode {
         button("marker-clips", "Mark Clips"), // STRIAMARKERCLIPS (SR9396): a marker at every unmarked clip start on the target track (THE `marker-clips` verb)
         button("marker-selection", "Mark Selected"), // STRIAMARKERSELECTION (SR9418): a marker at every unmarked selected clip start (THE `marker-selection` verb)
         button("marker-every 10", "Mark /10s"), // STRIAMARKEREVERY (SR9459): a marker every 10 s over the range or timeline (THE `marker-every` verb; `--do marker-every:<n>` for other counts)
+        button("marker-renumber", "Renumber Markers"), // STRIAMARKERRENUMBER (SR9494): the auto-named markers renamed M1, M2, .. in time order (THE `marker-renumber` verb)
         button("help", "?"), // NLE5DKEYSHELPBUTTON (SR765): the keys help overlay on / off (THE `help` verb, like `?`)
     ])
 }
@@ -1012,5 +1013,31 @@ mod striamarkerevery_tests {
         assert_eq!(markers_json(&face), r#","markers":[{"t":0,"name":"M1"},{"t":25,"name":"M2"}]"#);
         assert_eq!(drive(&mut face, "marker-every"), vec!["marker-every: give whole seconds from 1 to 600".to_string()]);
         println!("striamarkerevery witness: {}", markers_json(&face));
+    }
+}
+
+// ---- STRIAMARKERRENUMBER (LEDGER SR9494): the Renumber Markers button and the marker-renumber token (named tail block) ----
+
+#[cfg(test)]
+mod striamarkerrenumber_tests {
+    use super::*;
+
+    /// STRIAMARKERRENUMBER M3: the Renumber Markers button sits before `?` and fires `marker-renumber`; the bare token on a
+    /// fresh witness is refused `no marker`; M4 at 0 and M2 at 12 read M1 and M2 after it with no error; again is refused.
+    #[test]
+    fn striamarkerrenumber_button_and_token() {
+        let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
+        let help = row.iter().position(|b| matches!(b, TetraNode::Button { id, .. } if id == "help")).expect("a help button");
+        let at = row.iter().position(|b| matches!(b, TetraNode::Button { id, .. } if id == "marker-renumber")).expect("a marker-renumber button");
+        assert!(at < help, "Renumber Markers before help");
+        assert!(matches!(&row[at], TetraNode::Button { label, .. } if label == "Renumber Markers"));
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        assert_eq!(drive(&mut face, "marker-renumber"), vec!["marker-renumber: no marker".to_string()]);
+        face.state.timeline = face.state.timeline.mark(0, "M4").unwrap().mark(12, "M2").unwrap();
+        assert_eq!(drive(&mut face, "marker-renumber"), Vec::<String>::new());
+        assert_eq!(markers_json(&face), r#","markers":[{"t":0,"name":"M1"},{"t":12,"name":"M2"}]"#);
+        assert_eq!(drive(&mut face, "marker-renumber"), vec!["marker-renumber: the 2 auto-named markers already run M1 to M2 in time order".to_string()]);
+        println!("striamarkerrenumber witness: {}", markers_json(&face));
     }
 }
