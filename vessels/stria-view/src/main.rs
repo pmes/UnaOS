@@ -520,6 +520,7 @@ fn transport() -> TetraNode {
         button("link", "Link"), button("unlink", "Unlink"), button("alone", "Alone"), button("select-linked", "Sel Linked"), // STRIACLIPLINK (SR863): link / unlink the selected clips' group; STRIALINKMORE (SR967): `alone` keeps the primary without its mates; STRIALINKSELECT (SR9355): `select-linked` brings them back
         button("playhead-info", "Playhead ?"), // STRIAPLAYHEADINFO (SR9438): what lies under the playhead on the face note (a view word)
         button("select-here", "Sel Here"), // STRIASELECTHERE (SR9461): every clip under the playhead selected (a view word)
+        button("deselect-here", "Desel Here"), // STRIADESELECTHERE (SR9513): the selected clips under the playhead dropped (a view word)
         button("help", "?"), // NLE5DKEYSHELPBUTTON (SR765): the keys help overlay on / off (THE `help` verb, like `?`)
     ])
 }
@@ -1064,5 +1065,29 @@ mod striaselectherekind_tests {
         assert_eq!((f.state.selection, f.state.set.clone()), (Some((1, 0)), vec![(1, 0)]));
         assert_eq!((f.state.playhead, f.state.undo_depth(), f.dirty()), (0, 0, false), "a view word");
         assert_eq!(drive(&mut f, "select-here:up"), vec![String::from("select-here: 'up' is not video or audio")]);
+    }
+}
+
+// ---- STRIADESELECTHERE (LEDGER SR9513): the `deselect-here` button through `--do` (named tail block) ----
+#[cfg(test)]
+mod striadeselecthere_tests {
+    use super::*;
+
+    /// `--do select-here,deselect-here` names no error, adds no undo step and leaves nothing selected (both clips under
+    /// the playhead); a second `deselect-here` words the refusal; the `Desel Here` button sits before `help`.
+    #[test]
+    fn striadeselecthere_button() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let errors = drive(&mut f, "select-here,deselect-here");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(f.note.as_deref(), Some("deselect-here: 2 clips dropped, 0 kept"));
+        assert_eq!((f.state.selection, f.state.set.clone()), (None, Vec::new()));
+        assert_eq!((f.state.playhead, f.state.undo_depth(), f.dirty()), (0, 0, false), "a view word");
+        assert_eq!(drive(&mut f, "deselect-here"), vec![String::from("deselect-here: no selected clip under the playhead")]);
+        let TetraNode::VStack(top) = editor_tree() else { panic!("not a VStack") };
+        let TetraNode::HStack(row) = &top[1] else { panic!("no transport row") };
+        let pairs: Vec<(&str, &str)> = row.iter().map(|b| match b { TetraNode::Button { id, label, .. } => (id.as_str(), label.as_str()), _ => ("", "") }).collect();
+        assert!(pairs.contains(&("deselect-here", "Desel Here")) && pairs.last() == Some(&("help", "?")), "{pairs:?}");
     }
 }

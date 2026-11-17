@@ -305,7 +305,7 @@ impl EditorState {
 /// NLE6KEYSLABELS (rmbp-ledger B968): `zoom0` puts the zoom back to [`ZOOM_DEFAULT`] (the kernel's `0` key).
 impl EditorState {
     pub fn verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
-        let ph = self.playhead; if let Some(r) = self.select_here_kind_verb(v) { return Some(r); } if let Some(r) = self.select_here_verb(v) { return Some(r); } if let Some(r) = self.link_verb(v) { return Some(r); } if let Some(r) = self.alone_verb(v) { return Some(r); } if let Some(r) = self.select_linked_verb(v) { return Some(r); } if let Some(r) = self.size_verb(v) { return Some(r); } if let Some(r) = self.look_verb(v) { return Some(r); } // STRIASELECTHERE (SR9461): `select-here` (file tail); STRIACLIPLINK (SR863): `link` / `unlink` (file tail); STRIALINKMORE (SR967): `alone` (file tail); STRIALINKSELECT (SR9355): `select-linked` (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` (file tail); NLESIZEPOLICYUI (SR402): the `size` words (file tail); STRIASELECTHEREKIND (SR9496): `select-here video|audio` (file tail)
+        let ph = self.playhead; if let Some(r) = self.deselect_here_verb(v) { return Some(r); } if let Some(r) = self.select_here_kind_verb(v) { return Some(r); } if let Some(r) = self.select_here_verb(v) { return Some(r); } if let Some(r) = self.link_verb(v) { return Some(r); } if let Some(r) = self.alone_verb(v) { return Some(r); } if let Some(r) = self.select_linked_verb(v) { return Some(r); } if let Some(r) = self.size_verb(v) { return Some(r); } if let Some(r) = self.look_verb(v) { return Some(r); } // STRIASELECTHERE (SR9461): `select-here` (file tail); STRIACLIPLINK (SR863): `link` / `unlink` (file tail); STRIALINKMORE (SR967): `alone` (file tail); STRIALINKSELECT (SR9355): `select-linked` (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` (file tail); NLESIZEPOLICYUI (SR402): the `size` words (file tail); STRIASELECTHEREKIND (SR9496): `select-here video|audio` (file tail); STRIADESELECTHERE (SR9513): `deselect-here` (file tail)
         Some(match v {
             "prev" => {
                 self.nudge(-1);
@@ -800,5 +800,33 @@ impl EditorState {
             "audio" => self.select_here_kind(Some(crate::Kind::Audio)),
             _ => Err(EditError::NotKind),
         })
+    }
+}
+
+// ---- STRIADESELECTHERE (LEDGER SR9513): the deselect-here word, the selected clips under the playhead dropped (named tail block) ----
+// NLE-DESELECT-HERE. `deselect-here` drops from the set every clip under the playhead (THE one walk `Timeline::clips_at`,
+// SR9481) and keeps the rest. The set is narrowed IN PLACE (`retain`), the way `select_alone` (SR967) narrows it, and NOT
+// rebuilt through the select-set road `select_many`: that road's `select_add` calls `add_mates`, so a dropped clip linked
+// to a kept one would come straight back. The new primary is the set's first; an empty result goes through the one
+// `deselect`. A selection word: no commit, no undo step, the document untouched. Refused `NoClip` with no selected clip
+// under the playhead, the selection kept.
+impl EditorState {
+    /// STRIADESELECTHERE: the selected clips under the playhead dropped; refused `NoClip` (selection kept) when none is.
+    pub fn deselect_here(&mut self) -> Result<(), EditError> {
+        let here = self.timeline.clips_at(self.playhead);
+        if !self.set.iter().any(|p| here.contains(p)) {
+            return Err(EditError::NoClip);
+        }
+        self.set.retain(|p| !here.contains(p));
+        if self.set.is_empty() {
+            self.deselect();
+        } else {
+            self.selection = self.set.first().copied();
+        }
+        Ok(())
+    }
+    /// The `deselect-here` word of [`EditorState::verb`]; `None` for any other word.
+    fn deselect_here_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
+        (v == "deselect-here").then(|| self.deselect_here())
     }
 }

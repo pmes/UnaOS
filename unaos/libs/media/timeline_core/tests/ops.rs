@@ -742,3 +742,45 @@ fn striaselectherekind_filters_by_track_kind() {
     assert_eq!(st.set.clone(), vec![(0, 1)]);
     assert_eq!((&st.timeline, st.undo_depth()), (&doc, 0), "a selection word: no edit, no step");
 }
+
+// ---- STRIADESELECTHERE (LEDGER SR9513): `deselect-here` drops the selected clips under the playhead, no edit (named tail block) ----
+
+#[test]
+fn striadeselecthere_drops_clips_under_the_playhead() {
+    let (mut tl, a, b) = base();
+    let v2 = tl.add_track(Kind::Video);
+    tl.tracks[1].clips = vec![Clip::new(b, 0, 5, 0), Clip::new(b, 0, 5, 30)];
+    tl.tracks[v2].clips = vec![Clip::new(a, 0, 5, 0)];
+    tl.validate().unwrap();
+    let mut st = EditorState::new(tl);
+    let doc = st.timeline.clone();
+    st.select_all();
+    st.seek(2);
+    assert_eq!(st.verb("deselect-here"), Some(Ok(())));
+    assert_eq!((st.selection, st.set.clone()), (Some((0, 1)), vec![(0, 1), (1, 1)]), "the three under 2 dropped, the first kept primary");
+    assert_eq!(st.verb("deselect-here"), Some(Err(EditError::NoClip)), "no selected clip under the playhead");
+    assert_eq!((st.selection, st.set.clone()), (Some((0, 1)), vec![(0, 1), (1, 1)]), "the selection kept");
+    st.seek(12);
+    assert_eq!(st.deselect_here(), Ok(()));
+    assert_eq!((st.selection, st.set.clone()), (Some((1, 1)), vec![(1, 1)]));
+    st.seek(32);
+    assert_eq!(st.verb("deselect-here"), Some(Ok(())), "every selected clip under the playhead");
+    assert_eq!((st.selection, st.set.clone()), (None, Vec::new()), "the one deselect");
+    assert_eq!(st.verb("deselect-here"), Some(Err(EditError::NoClip)), "nothing selected");
+    assert_eq!((&st.timeline, st.undo_depth()), (&doc, 0), "a selection word: no edit, no step");
+}
+
+#[test]
+fn striadeselecthere_link_mate_not_readded() {
+    let tl = striacliplink_base().set_group(&[(0, 0), (1, 1)], 1).unwrap();
+    let mut st = EditorState::new(tl.clone());
+    st.select_all();
+    st.seek(2);
+    assert_eq!(st.verb("deselect-here"), Some(Ok(())));
+    assert_eq!((st.selection, st.set.clone()), (Some((0, 1)), vec![(0, 1), (1, 1)]), "(0, 0) dropped, its mate (1, 1) does not bring it back");
+    st.select(0, 0).unwrap();
+    assert_eq!(st.set, vec![(0, 0), (1, 1)], "select brings the mate");
+    assert_eq!(st.verb("deselect-here"), Some(Ok(())));
+    assert_eq!((st.selection, st.set.clone()), (Some((1, 1)), vec![(1, 1)]), "the mate off the playhead kept alone");
+    assert_eq!((&st.timeline, st.undo_depth()), (&tl, 0));
+}

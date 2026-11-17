@@ -3870,7 +3870,7 @@ fn striaselecthere_face_word() {
     assert_eq!((face.last_error.as_deref(), face.note.as_deref()), (None, Some("select-here: 2 clips selected")));
     assert_eq!((face.state.selection, face.state.set.clone()), (Some((0, 1)), vec![(0, 1), (1, 1)]), "both tracks, V1 primary");
     assert_eq!((face.state.playhead, face.state.undo_depth(), face.dirty()), (12, 0, false), "a view word: no step, not dirty");
-    println!("striaselecthere: VERBS[{}] select-here; set {:?}", VERBS.len() - 2, face.state.set);
+    println!("striaselecthere: VERBS[{}] select-here; set {:?}", VERBS.iter().position(|w| *w == "select-here").unwrap(), face.state.set);
 }
 
 // ---- STRIASELECTHEREKIND (LEDGER SR9496): the face's `select-here video|audio` words and notes (named tail block) ----
@@ -3893,4 +3893,26 @@ fn striaselectherekind_face_word() {
     assert_eq!(face.last_error.take().as_deref(), Some("select-here: 'up' is not video or audio"));
     assert_eq!((face.state.playhead, face.state.undo_depth(), face.dirty()), (22, 0, false), "a view word: no step, not dirty");
     println!("striaselectherekind: set {:?}", face.state.set);
+}
+
+// ---- STRIADESELECTHERE (LEDGER SR9513): the face's `deselect-here` word and note (named tail block) ----
+#[test]
+fn striadeselecthere_face_word() {
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl, src);
+    assert!(VERBS.contains(&"deselect-here") && VERBS.last() == Some(&"help"), "deselect-here, help last");
+    face.state.select_all();
+    face.state.seek(12);
+    assert!(face.verb("deselect-here"));
+    assert_eq!((face.last_error.as_deref(), face.note.as_deref()), (None, Some("deselect-here: 2 clips dropped, 4 kept")));
+    assert_eq!((face.state.selection, face.state.set.clone()), (Some((0, 0)), vec![(0, 0), (0, 2), (1, 0), (1, 2)]), "the first kept is primary");
+    assert!(face.verb("deselect-here"));
+    assert_eq!(face.last_error.take().as_deref(), Some("deselect-here: no selected clip under the playhead"), "on the message row");
+    assert_eq!(face.state.set.len(), 4, "the selection kept");
+    assert!(face.verb("select-here"));
+    assert!(face.on(&bandy::SMessage::Input { target: stria::nle_face::SURFACE.into(), text: "deselect-here".into() }));
+    assert_eq!((face.last_error.as_deref(), face.note.as_deref()), (None, Some("deselect-here: 2 clips dropped, 0 kept")));
+    assert_eq!((face.state.selection, face.state.set.clone()), (None, Vec::new()), "every selected clip was under the playhead");
+    assert_eq!((face.state.playhead, face.state.undo_depth(), face.dirty()), (12, 0, false), "a view word: no step, not dirty");
+    println!("striadeselecthere: VERBS[{}] deselect-here", VERBS.iter().position(|w| *w == "deselect-here").unwrap());
 }
