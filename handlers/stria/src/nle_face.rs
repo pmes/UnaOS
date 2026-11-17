@@ -234,13 +234,14 @@ pub struct Face {
     xform_cursor: &'static str, // STRIAXFORMALIGNMORE (SR9148): the pointer cursor keyword last fired on the bus (file tail)
     /// STRIAKSTACKPAINT (SR9143): the paint's ONE one-tick video step, set and cleared on `paint_role`'s paint line ([`Face::stack_cache`]).
     stack_paint: Option<Option<timeline_core::schedule::Step>>,
+    src_snap: SrcSnap, // STRIASOURCESCRUBSNAP (SR9184): the source scrub's snap: off under Alt at the press, the guide while a snap holds (file tail)
 }
 
 impl Face {
     /// `labels`: name the clips through the host font stack (off for a golden).
     pub fn new(state: EditorState, sources: Sources, canvas: (u32, u32), order: PixelOrder, labels: bool) -> Face {
         let labels = labels.then(|| TextStyle::new(&["sans"], 11.0));
-        let lost = sources.seq_lost(); Face { clean: state.timeline.clone(), doc_path: None, state, sources: std::sync::Arc::new(sources), export: None, canvas, order, playing: false, labels, still: None, last_error: lost, note: None, rate: 1, drag: None, drag_shown: DragShown::default(), pointer: None, buttons: false, wheel: 0.0, view: None, trans_still: None, meters: MixMeters::default(), surface: None, split: None, play: PlayAudio::default(), help: false, hover_ticks: None, frame_saved: None, peaks: WavePeaks::default(), tc: None, slip_view: None, loudness: None, meter_hold: MeterHold::default(), help_query: None, info: None, export_queue: std::collections::VecDeque::new(), snap_off: false, autosave: Autosave::default(), keymap: Keymap::default(), proxy: None, reel_paths: Vec::new(), zoom_fit: None, pcache: PreviewCache::default(), proxy_queue: Vec::new(), proxy_hold: None, laid: None, lcache: LabelCache::default(), xform_note: None, export_preset: None, preset_note: None, roll_tool: false, slip_hold: None, crop_drag: None, watched: Vec::new(), scan: NormalizeScan::default(), ripple_all: false, headers: None, xform_drag: None, sources_gen: 0, reloaded: Vec::new(), entry: None, xform_at: None, src_scrub: None, entry_ed: EntryEd::default(), watch_at: None, xform_cursor: "default", stack_paint: None, watch_seen: WatchSeen::default(), keys: keys_builtin(), seq_hole_cache: None, last_export: None } // STRIASEQPATH (SR9144): a document sequence pattern that failed to open is on the message row (nle.rs `Sources::seq_lost`)
+        let lost = sources.seq_lost(); Face { clean: state.timeline.clone(), doc_path: None, state, sources: std::sync::Arc::new(sources), export: None, canvas, order, playing: false, labels, still: None, last_error: lost, note: None, rate: 1, drag: None, drag_shown: DragShown::default(), pointer: None, buttons: false, wheel: 0.0, view: None, trans_still: None, meters: MixMeters::default(), surface: None, split: None, play: PlayAudio::default(), help: false, hover_ticks: None, frame_saved: None, peaks: WavePeaks::default(), tc: None, slip_view: None, loudness: None, meter_hold: MeterHold::default(), help_query: None, info: None, export_queue: std::collections::VecDeque::new(), snap_off: false, autosave: Autosave::default(), keymap: Keymap::default(), proxy: None, reel_paths: Vec::new(), zoom_fit: None, pcache: PreviewCache::default(), proxy_queue: Vec::new(), proxy_hold: None, laid: None, lcache: LabelCache::default(), xform_note: None, export_preset: None, preset_note: None, roll_tool: false, slip_hold: None, crop_drag: None, watched: Vec::new(), scan: NormalizeScan::default(), ripple_all: false, headers: None, xform_drag: None, sources_gen: 0, reloaded: Vec::new(), entry: None, xform_at: None, src_scrub: None, entry_ed: EntryEd::default(), watch_at: None, xform_cursor: "default", stack_paint: None, watch_seen: WatchSeen::default(), keys: keys_builtin(), seq_hole_cache: None, last_export: None, src_snap: SrcSnap::default() } // STRIASEQPATH (SR9144): a document sequence pattern that failed to open is on the message row (nle.rs `Sources::seq_lost`)
     }
     /// The preview frame of the last [`Face::frame`].
     pub fn still(&self) -> Option<&Still> {
@@ -1670,7 +1671,7 @@ impl Face {
             };
         }
         self.stack_paint = self.stack_cache(st, role); let still = if role == Role::Tracks { None } else { self.slip_view().or(self.still.as_ref()) }; // STRIASLIPVIEW (SR858): the pair replaces the playhead frame while it shows
-        let px = self.paint_message(self.paint_stack(paint_source_labels(view::paint_xform_hover(paint_source_ruler(view::paint_xform_handles(view::paint_xform_drag(self.slipthree_paint_tc(view::paint_crop_drag(self.pcache.band(l, vo(self.order), still, self.playing || self.drag.is_some(), |s| paint_labelled(st, l, self.order, self.labels.as_ref().map(|s| Labels(s, Some(&self.lcache))), s, Some(&self.peaks as &dyn view::PeakSource))), l, vo(self.order), self.crop_drag.as_ref().filter(|_| role != Role::Tracks)), l, role), l, vo(self.order), self.xform_drag.as_ref().filter(|_| role != Role::Tracks)), l, vo(self.order), self.xform_handles(st, l, role).as_ref()), l, self.order, st), l, vo(self.order), self.xform_hover(st, l, role).as_ref()), l, self.order, st, self.labels.as_ref()), l, st, role), l, role); self.stack_paint = None; // STRIAINFOREEL (SR743): the message line at the preview band's foot (file tail); STRIAPERFLABELSHAPE (SR935): labels through the face's cache (file tail); STRIACROPMORE (SR960): the dragged crop rect over the preview picture; STRIASLIPVIEWTHREE (SR9036): each cell's source timecode over the pair (file tail); STRIAPERFTHREE (SR9037): the band's pixels kept by still (file tail); STRIAXFORMTHREE (SR9033): the dragged placement rect over the preview picture; STRIAXFORMHANDLES (SR9068): the placed clip's corner handles (file tail); STRIASOURCEPLAY (SR9080): the source ruler strip while loaded (file tail); STRIAXFORMHOVER (SR9107): the hovered (or held) handle in SELECT (file tail); STRIASOURCESCRUB (SR9114): its timecodes above it with labels on (file tail); STRIASTACKPAINT (SR9119): the lower layers' badges (file tail).; STRIAKSTACKPAINT (SR9143): one schedule for the note and the badges (file tail).
+        let px = self.paint_message(self.paint_source_snap(self.paint_stack(paint_source_labels(view::paint_xform_hover(paint_source_ruler(view::paint_xform_handles(view::paint_xform_drag(self.slipthree_paint_tc(view::paint_crop_drag(self.pcache.band(l, vo(self.order), still, self.playing || self.drag.is_some(), |s| paint_labelled(st, l, self.order, self.labels.as_ref().map(|s| Labels(s, Some(&self.lcache))), s, Some(&self.peaks as &dyn view::PeakSource))), l, vo(self.order), self.crop_drag.as_ref().filter(|_| role != Role::Tracks)), l, role), l, vo(self.order), self.xform_drag.as_ref().filter(|_| role != Role::Tracks)), l, vo(self.order), self.xform_handles(st, l, role).as_ref()), l, self.order, st), l, vo(self.order), self.xform_hover(st, l, role).as_ref()), l, self.order, st, self.labels.as_ref()), l, st, role), l, st), l, role); self.stack_paint = None; // STRIAINFOREEL (SR743): the message line at the preview band's foot (file tail); STRIAPERFLABELSHAPE (SR935): labels through the face's cache (file tail); STRIACROPMORE (SR960): the dragged crop rect over the preview picture; STRIASLIPVIEWTHREE (SR9036): each cell's source timecode over the pair (file tail); STRIAPERFTHREE (SR9037): the band's pixels kept by still (file tail); STRIAXFORMTHREE (SR9033): the dragged placement rect over the preview picture; STRIAXFORMHANDLES (SR9068): the placed clip's corner handles (file tail); STRIASOURCEPLAY (SR9080): the source ruler strip while loaded (file tail); STRIAXFORMHOVER (SR9107): the hovered (or held) handle in SELECT (file tail); STRIASOURCESCRUB (SR9114): its timecodes above it with labels on (file tail); STRIASTACKPAINT (SR9119): the lower layers' badges (file tail).; STRIAKSTACKPAINT (SR9143): one schedule for the note and the badges (file tail).; STRIASOURCESCRUBSNAP (SR9184): the snap guide while a live source scrub holds a snap (file tail)
         if role == Role::Preview {
             return paint_meter_clips(paint_meters(px, l, self.order, &self.meter_levels()), l, self.order, self.meter_hold.clipped());
         }
@@ -10498,11 +10499,11 @@ impl Face {
         if x < 0.0 || x >= l.w as f64 || y < y0 as f64 || y >= y1 as f64 {
             return None;
         }
-        let dur = self.state.timeline.source(src)?.duration; let prev = self.state.shown_tick(); if button { self.src_scrub = Some(role); } // STRIASOURCESCRUB (SR9114): a button press starts a source scrub (file tail)
+        let dur = self.state.timeline.source(src)?.duration; let prev = self.state.shown_tick(); if button { self.src_scrub = Some(role); } self.src_snap_press(msg); // STRIASOURCESCRUBSNAP (SR9184): Alt at the press (or a bare click) turns the snap off (file tail); STRIASOURCESCRUB (SR9114): a button press starts a source scrub (file tail)
         if button {
             self.buttons = true;
         }
-        if let Err(e) = self.state.source_seek((x * dur as f64 / l.w as f64) as i64) {
+        if let Err(e) = self.state.source_seek(self.src_snap_tick(l, dur, x, (x * dur as f64 / l.w as f64) as i64)) { // STRIASOURCESCRUBSNAP (SR9184): the press's tick through the one snap rule (file tail)
             self.last_error = Some(format!("source: {e}"));
         }
         self.source_scrub_burst(prev); Some(true) // STRIASOURCESCRUB (SR9114): the press sounds its frame through the one scrub burst (file tail)
@@ -12046,11 +12047,11 @@ impl Face {
         };
         self.pointer = Some((x, y));
         let prev = self.state.shown_tick();
-        let _ = self.state.source_seek(src_tick_at(l, dur, x));
+        let g0 = self.src_snap.guide; let _ = self.state.source_seek(self.src_snap_tick(l, dur, x, src_tick_at(l, dur, x))); // STRIASOURCESCRUBSNAP (SR9184): each step's tick through the one snap rule (file tail)
         if up {
             self.src_scrub = None;
         }
-        let moved = self.state.shown_tick() != prev;
+        let moved = self.state.shown_tick() != prev || self.src_snap.guide != g0; // STRIASOURCESCRUBSNAP (SR9184): a guide on / off at one tick repaints (file tail)
         self.source_scrub_burst(prev);
         Some(moved || up)
     }
@@ -13959,5 +13960,169 @@ impl Face {
             }
         }
         Some(true)
+    }
+}
+
+// ---- STRIASOURCESCRUBSNAP (LEDGER SR9184): the source scrub snaps to the reel's marks and ends (named tail block) ----
+// SR9162 owed NLE-SOURCE-SCRUB-SNAP. Each source scrub step (the strip press `Face::source_ruler_input` and its moves /
+// release `Face::source_scrub_input`) takes its tick through [`Face::src_snap_tick`]: the targets are the reel ends (0 and
+// the last seekable tick `dur - 1`) and the loaded source's set in / out marks, each at its strip x (the map
+// `paint_source_ruler` paints); timeline_core's ONE snap rule `view::snap_to` is called over the strip's layout re-based so
+// its x_of is the identity in strip pixels (`zoom: 1, t0: 0`), and the px it returns maps back to the earliest target there
+// (snap_to's own tie rule). Alt at the press turns the snap off for that scrub, as on the timeline (`Drag.snap`); a bare
+// click (a surface sending no buttons) is no scrub and seeks unsnapped. While a live scrub holds a snap
+// [`Face::paint_source_snap`] paints a 1 px GUIDE line at the snapped x over the strip and the [`SRC_RULER_H`] band rows
+// above it; no snap, no scrub or nothing loaded: nothing painted, so every golden stays byte-identical.
+
+/// STRIASOURCESCRUBSNAP (SR9184): the live source scrub's snap state: `off` under Alt at the press (or a bare click), and
+/// the source tick the last step snapped to (`None`: no snap holds).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SrcSnap {
+    pub off: bool,
+    pub guide: Option<i64>,
+}
+
+impl Face {
+    /// A strip press: the snap is on for a `BrowserButton` press without Alt, off otherwise; no guide yet.
+    fn src_snap_press(&mut self, msg: &SMessage) {
+        let on = matches!(*msg, SMessage::BrowserButton { mods, .. } if mods & bandy::MOD_ALT == 0);
+        self.src_snap = SrcSnap { off: !on, guide: None };
+    }
+    /// The tick a source scrub step at pointer `x` on layout `l` (a reel of `dur` ticks) seeks: the target `view::snap_to`
+    /// finds within `SNAP_PX` of `x` among the reel ends and the set marks (the guide set to it), else `raw` (no guide).
+    fn src_snap_tick(&mut self, l: Layout, dur: i64, x: f64, raw: i64) -> i64 {
+        self.src_snap.guide = None;
+        if self.src_snap.off {
+            return raw;
+        }
+        let Some(m) = self.state.source.as_ref() else { return raw };
+        let last = (dur - 1).max(0);
+        let mut targets: Vec<i64> = [Some(0), Some(last), m.marks.0, m.marks.1].into_iter().flatten().map(|t| t.clamp(0, last)).collect();
+        targets.sort_unstable();
+        targets.dedup();
+        let d = dur.max(1);
+        let px: Vec<i64> = targets.iter().map(|&t| t.clamp(0, d) * l.w as i64 / d).collect();
+        let Some(p) = view::snap_to(&Layout { zoom: 1, t0: 0, ..l }, &px, x) else { return raw };
+        let Some(i) = px.iter().position(|&q| q == p) else { return raw };
+        self.src_snap.guide = Some(targets[i]);
+        targets[i]
+    }
+    /// While a live source scrub holds a snap on a loaded source: a 1 px GUIDE line at the snapped tick's strip x (clamped
+    /// inside the width) from [`SRC_RULER_H`] rows above the strip to its foot. Otherwise `px` unchanged.
+    fn paint_source_snap(&self, px: Vec<u8>, l: Layout, st: &EditorState) -> Vec<u8> {
+        let (Some(_), Some(t)) = (self.src_scrub, self.src_snap.guide) else { return px };
+        let Some(m) = st.source.as_ref() else { return px };
+        let Some(dur) = st.timeline.source(m.src).map(|s| s.duration.max(1)) else { return px };
+        let Some((y0, y1)) = src_ruler_band(l) else { return px };
+        let x = (t.clamp(0, dur) * l.w as i64 / dur).min(l.w as i64 - 1);
+        let mut c = Canvas { w: l.w, h: l.h, order: vo(self.order), px };
+        c.rect(x, (y0 - SRC_RULER_H as i64).max(0), x + 1, y1, GUIDE);
+        c.px
+    }
+}
+
+#[cfg(test)]
+mod striasourcescrubsnap_tests {
+    use super::*;
+
+    fn plain() -> Face {
+        let (tl, src) = synth_fixture();
+        Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false)
+    }
+
+    fn btn(down: bool, x: f64, y: f64, mods: u8) -> SMessage {
+        SMessage::BrowserButton { down, x, y, mods, surface: 0 }
+    }
+
+    fn at(f: &Face) -> Option<i64> {
+        f.state.source.as_ref().map(|m| m.at)
+    }
+
+    /// B (50 ticks) loaded with in 10 / out 40, the strip 320 px wide (6.4 px a tick).
+    fn marked() -> (Face, f64) {
+        let mut f = plain();
+        assert!(f.verb("source B"));
+        assert_eq!(f.state.source_seek(10), Ok(()));
+        assert!(f.verb("src-in"));
+        assert_eq!(f.state.source_seek(40), Ok(()));
+        assert!(f.verb("src-out"));
+        assert_eq!(f.state.source_seek(0), Ok(()));
+        let (y0, _) = src_ruler_band(f.layout_for(Role::Whole).with_message(false)).unwrap();
+        (f, y0 as f64 + 1.0)
+    }
+
+    /// The press and each move snap to the in / out marks and the reel ends within `SNAP_PX` through `snap_to`, the guide
+    /// set while a snap holds; a guide going off at the same tick is a taken move; the release ends the scrub.
+    #[test]
+    fn striasourcescrubsnap_snaps_to_marks_and_ends() {
+        let (mut f, y) = marked();
+        assert!(f.on(&btn(true, 60.0, y, 0)));
+        assert_eq!((at(&f), f.src_snap.guide), (Some(10), Some(10)), "raw 9, 4 px from the in mark");
+        f.on(&SMessage::BrowserMouseMove(70.0, 2.0, 0));
+        assert_eq!((at(&f), f.src_snap.guide), (Some(10), Some(10)));
+        assert!(f.on(&SMessage::BrowserMouseMove(70.2, 2.0, 0)), "the guide went off at the same tick: repaint");
+        assert_eq!((at(&f), f.src_snap.guide), (Some(10), None));
+        assert!(f.on(&SMessage::BrowserMouseMove(75.0, 2.0, 0)));
+        assert_eq!((at(&f), f.src_snap.guide), (Some(11), None));
+        assert!(f.on(&SMessage::BrowserMouseMove(252.0, 2.0, 0)));
+        assert_eq!((at(&f), f.src_snap.guide), (Some(40), Some(40)), "raw 39, 4 px from the out mark");
+        assert!(f.on(&SMessage::BrowserMouseMove(3.0, 2.0, 0)));
+        assert_eq!((at(&f), f.src_snap.guide), (Some(0), Some(0)), "the reel's start");
+        assert!(f.on(&SMessage::BrowserMouseMove(316.0, 2.0, 0)));
+        assert_eq!((at(&f), f.src_snap.guide), (Some(49), Some(49)), "the reel's last tick");
+        f.on(&SMessage::BrowserMouseMove(400.0, 2.0, 0));
+        assert_eq!((at(&f), f.src_snap.guide), (Some(49), None), "past the strip: clamped, no snap");
+        assert!(f.on(&btn(false, 400.0, 2.0, 0)));
+        assert_eq!(f.src_scrub, None);
+        assert_eq!((f.state.playhead, f.state.undo_depth(), f.dirty()), (0, 0, false));
+    }
+
+    /// Alt at the press turns the snap off for the whole scrub; the next plain press snaps again.
+    #[test]
+    fn striasourcescrubsnap_alt_at_the_press_turns_it_off() {
+        let (mut f, y) = marked();
+        assert!(f.on(&btn(true, 60.0, y, bandy::MOD_ALT)));
+        assert_eq!((at(&f), f.src_snap.guide), (Some(9), None));
+        assert!(f.on(&SMessage::BrowserMouseMove(252.0, 2.0, 0)));
+        assert_eq!((at(&f), f.src_snap.guide), (Some(39), None));
+        assert!(f.on(&btn(false, 252.0, 2.0, 0)));
+        assert!(f.on(&btn(true, 60.0, y, 0)));
+        assert_eq!((at(&f), f.src_snap.guide), (Some(10), Some(10)));
+    }
+
+    /// A bare click (a surface sending no buttons) is no scrub: it seeks the raw tick.
+    #[test]
+    fn striasourcescrubsnap_bare_click_seeks_unsnapped() {
+        let (mut f, y) = marked();
+        assert!(f.on(&SMessage::BrowserClick(60.0, y, 0)));
+        assert_eq!((at(&f), f.src_snap.guide, f.src_scrub), (Some(9), None, None));
+    }
+
+    /// The guide paints on the strip and the band rows above it only while a live scrub holds a snap; after the release the
+    /// strip shows the playhead there again; no scrub: `paint_source_snap` leaves the canvas unchanged.
+    #[test]
+    fn striasourcescrubsnap_guide_paints_only_while_snapped() {
+        let (mut f, y) = marked();
+        let l = f.layout_for(Role::Whole).with_message(false);
+        let (y0, _) = src_ruler_band(l).unwrap();
+        let blank = vec![0u8; 320 * 160 * 4];
+        assert_eq!(f.paint_source_snap(blank.clone(), l, &f.state), blank, "no scrub");
+        let px = |p: &[u8], x: i64, y: i64| {
+            let i = (y as usize * l.w as usize + x as usize) * 4;
+            [p[i], p[i + 1], p[i + 2], p[i + 3]]
+        };
+        let x = 10 * 320 / 50;
+        assert!(f.on(&btn(true, 60.0, y, 0)));
+        let p = f.paint();
+        assert_eq!(px(&p, x, y0), GUIDE, "the strip at the snapped tick");
+        assert_eq!(px(&p, x, y0 - 1), GUIDE, "and the band row above it");
+        assert!(f.on(&SMessage::BrowserMouseMove(75.0, 2.0, 0)));
+        assert_ne!(px(&f.paint(), x, y0 - 1), GUIDE, "no snap: no guide");
+        f.on(&SMessage::BrowserMouseMove(64.0, 2.0, 0));
+        assert_eq!(f.src_snap.guide, Some(10));
+        assert!(f.on(&btn(false, 64.0, 2.0, 0)));
+        let p = f.paint();
+        assert_eq!(px(&p, x, y0), PLAYHEAD, "released: the playhead line");
+        assert_ne!(px(&p, x, y0 - 1), GUIDE, "released: no guide");
     }
 }
