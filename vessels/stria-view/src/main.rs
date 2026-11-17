@@ -185,7 +185,7 @@ fn token(face: &Face, tok: &str) -> Option<Vec<SMessage>> {
         }
         ["wheel", n] => SMessage::BrowserScroll(0.0, -nle_face::WHEEL_STEP * px(n)?, 0),
         [v] if nle_face::VERBS.contains(v) => SMessage::Input { target: SURFACE.into(), text: v.to_string() },
-        [w @ ("kind" | "ease" | "export-up" | "export-down"), arg] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {arg}") }, // STRIAEXPORTNAMES (SR9124): `export-up:2` / `export-down:1`; NLETRANSITIONFACE (SR691): `kind:W007`, `ease:in`
+        [w @ ("kind" | "ease" | "export-up" | "export-down" | "export-drop"), arg] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {arg}") }, // STRIAEXPORTREORDERKEY (SR9142): `export-drop:2`; STRIAEXPORTNAMES (SR9124): `export-up:2` / `export-down:1`; NLETRANSITIONFACE (SR691): `kind:W007`, `ease:in`
         ["help"] => SMessage::Input { target: SURFACE.into(), text: "help".into() }, // NLE5DKEYSHELP (SR744) / NLE5DKEYSHELPBUTTON (SR765): the keys help word and button
         _ => return None,
     };
@@ -522,7 +522,7 @@ fn transport() -> TetraNode {
         button("marker-", "Marker <"), button("marker+", "Marker >"), button("cut-", "Cut <"), button("cut+", "Cut >"), // STRIAMARKERJUMP (SR894): the playhead to the previous / next marker / clip edge (view words)
         button("marker colour", "Marker Colour"), button("marker range", "Marker Range"), button("marker marks", "Marker Marks"), button("export marker", "Export Marker"), button("export markers", "Export Markers"), // STRIAEXPORTRANGE (SR9075): the marker ranges as export-queue entries; STRIAMARKERRANGES (SR9052): the export marks to the playhead's marker's range; STRIAMARKERJUMPKEYSNEXT (SR984): the playhead's marker's next colour / its range to the playhead
         button("export-skip", "Skip Export"), button("export-clear", "Clear Queue"), // STRIAEXPORTQUEUESKIP (SR914): cancel the running export (the next queued starts) / drop the waiting requests
-        button("export-list", "Export Queue"), button("export-up", "Queue Up"), button("export-down", "Queue Down"), // STRIAEXPORTNAMES (SR9124): move a waiting export entry up / down; STRIAEXPORTQUEUELIST (SR932): the waiting export requests on the message row
+        button("export-list", "Export Queue"), button("export-up", "Queue Up"), button("export-down", "Queue Down"), button("export-drop", "Drop Export"), // STRIAEXPORTREORDERKEY (SR9142): remove a waiting export entry; STRIAEXPORTNAMES (SR9124): move a waiting export entry up / down; STRIAEXPORTQUEUELIST (SR932): the waiting export requests on the message row
         button("help", "?"), // NLE5DKEYSHELPBUTTON (SR765): the keys help overlay on / off (THE `help` verb, like `?`)
     ])
 }

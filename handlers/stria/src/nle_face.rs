@@ -154,7 +154,7 @@ pub fn synth_fixture() -> (Timeline, Sources) {
 /// The transport verbs a button (or the headless witness) fires as `SMessage::Input { target: SURFACE, text }`.
 /// NLESIZEPOLICYUI (SR402): `size` cycles the selected clip's reel's size policy (timeline_core's `EditorState::verb`).
 /// NLEHOSTSAVE (SR677): `save` writes the timeline to the document's path through timeline_core's ONE writer.
-pub const VERBS: [&str; 43] = ["play", "prev", "next", "split", "delete", "undo", "redo", "zoom-", "zoom+", "[", "]", "{", "}", "lift", "size", "save", "export", "in", "out", "kind", "ease", "slip-", "slip+", "slide-", "slide+", "mark", "unmark", "title", "marker-", "marker+", "cut-", "cut+", "marker colour", "marker range", "marker marks", "export marker", "export markers", "export-skip", "export-clear", "export-list", "export-up", "export-down", "help"]; // STRIAEXPORTNAMES (SR9124): `export-up [<n>]` / `export-down [<n>]` move a waiting export entry (file tail); STRIAEXPORTRANGE (SR9075): `export marker` / `export markers` queue the marker ranges as export-queue entries (file tail); STRIAMARKERRANGES (SR9052): `marker marks` sets the export marks to the playhead's marker's range (file tail); STRIAMARKERJUMPKEYSNEXT (SR984): `marker colour [<name>]` / `marker range` style the playhead's marker (file tail); NLEFACEEXPORT (SR694): `export [<dir>] [h264|png|i420|y4m|raw]` off the face's thread (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` cycle the selected transition (file tail); NLE5DEXPORTRANGE (SR717): `in` / `out` mark the export range (file tail); NLE3ESLIPFACE (SR737): one-frame slip / slide (file tail); NLE5DKEYSHELPBUTTON (SR765): help (file tail); STRIATITLECLIP (SR828): title (file tail); STRIAMARKERS (SR835): `mark [<name>]` / `unmark` at the playhead (file tail); STRIAMARKERJUMP (SR894): `marker-` / `marker+` / `cut-` / `cut+` jump the playhead to the previous / next marker / clip edge (timeline_core editor.rs tail); STRIAEXPORTQUEUESKIP (SR914): export-skip / export-clear (file tail); STRIAEXPORTQUEUELIST (SR932): export-list (file tail)
+pub const VERBS: [&str; 44] = ["play", "prev", "next", "split", "delete", "undo", "redo", "zoom-", "zoom+", "[", "]", "{", "}", "lift", "size", "save", "export", "in", "out", "kind", "ease", "slip-", "slip+", "slide-", "slide+", "mark", "unmark", "title", "marker-", "marker+", "cut-", "cut+", "marker colour", "marker range", "marker marks", "export marker", "export markers", "export-skip", "export-clear", "export-list", "export-up", "export-down", "export-drop", "help"]; // STRIAEXPORTREORDERKEY (SR9142): `export-drop [<n>]` removes a waiting export entry (file tail); STRIAEXPORTNAMES (SR9124): `export-up [<n>]` / `export-down [<n>]` move a waiting export entry (file tail); STRIAEXPORTRANGE (SR9075): `export marker` / `export markers` queue the marker ranges as export-queue entries (file tail); STRIAMARKERRANGES (SR9052): `marker marks` sets the export marks to the playhead's marker's range (file tail); STRIAMARKERJUMPKEYSNEXT (SR984): `marker colour [<name>]` / `marker range` style the playhead's marker (file tail); NLEFACEEXPORT (SR694): `export [<dir>] [h264|png|i420|y4m|raw]` off the face's thread (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` cycle the selected transition (file tail); NLE5DEXPORTRANGE (SR717): `in` / `out` mark the export range (file tail); NLE3ESLIPFACE (SR737): one-frame slip / slide (file tail); NLE5DKEYSHELPBUTTON (SR765): help (file tail); STRIATITLECLIP (SR828): title (file tail); STRIAMARKERS (SR835): `mark [<name>]` / `unmark` at the playhead (file tail); STRIAMARKERJUMP (SR894): `marker-` / `marker+` / `cut-` / `cut+` jump the playhead to the previous / next marker / clip edge (timeline_core editor.rs tail); STRIAEXPORTQUEUESKIP (SR914): export-skip / export-clear (file tail); STRIAEXPORTQUEUELIST (SR932): export-list (file tail)
 
 /// One editor window's model: the state, the media, the canvas size and pixel order, the transport.
 pub struct Face {
@@ -399,6 +399,7 @@ pub const KEYS: &[(&str, &str)] = &[
     ("?", "help"), // NLE5DKEYSHELP (SR744): `?` (Shift+/, text) shows the keys help over the timeline band (file tail)
     ("E", "export-skip"), // STRIAEXPORTQUEUELIST (SR932): Shift+e (text, both faces) skips the running export through the `export-skip` word
     ("Shift+Escape", "export-skip"), // STRIAEXPORTQUEUETHREE (SR9042): GTK's Shift+Esc skips the running export (AppKit drops Escape; `E` is its key)
+    ("Alt+bracketleft", "export-up"), ("Alt+bracketright", "export-down"), // STRIAEXPORTREORDERKEY (SR9142): GTK's Alt+[ / Alt+] fire the bare queue order words (the last waiting entry up / entry 1 down)
 ];
 /// The wheel delta one zoom step takes (the AppKit surface sends 3 per notch).
 pub const WHEEL_STEP: f64 = 3.0;
@@ -2604,6 +2605,7 @@ pub const HELP: &[(&str, &str)] = &[
     ("cut+", "go to the next clip edge"),
     ("help", "show / hide this help"),
     ("export-skip", "skip the running export (the next waiting one starts)"), // STRIAEXPORTQUEUELIST (SR932): the `E` row
+    ("export-up", "move the last waiting export up"), ("export-down", "move the first waiting export down"), // STRIAEXPORTREORDERKEY (SR9142): the Alt+[ / Alt+] rows
 ];
 /// NLE5DKEYSHELP (SR744): the help's inset from the band's top and left (px).
 const HELP_PAD: f32 = 4.0;
@@ -3697,13 +3699,13 @@ impl Face {
             j.marker = r.marker.take();
         }
     }
-    /// The `export-up [<n>]` / `export-down [<n>]` words; `None` for any other word. Every outcome is the message row.
+    /// The `export-up [<n>]` / `export-down [<n>]` / `export-drop [<n>]` (STRIAEXPORTREORDERKEY SR9142) words; `None` for any other word. Every outcome is the message row.
     fn export_move_verb(&mut self, v: &str) -> Option<bool> {
         let mut words = v.split_whitespace();
         let (w, up) = match words.next() {
             Some("export-up") => ("export-up", true),
             Some("export-down") => ("export-down", false),
-            _ => return None,
+            Some("export-drop") => ("export-drop", false), _ => return None, // STRIAEXPORTREORDERKEY (SR9142): the third word (file tail)
         };
         let (arg, extra) = (words.next(), words.next());
         let len = self.export_queue.len();
@@ -3713,10 +3715,10 @@ impl Face {
             format!("{w}: nothing waiting")
         } else {
             let n = match arg {
-                None => Ok(if up { len } else { 1 }),
+                None => Ok(if up || w == "export-drop" { len } else { 1 }), // STRIAEXPORTREORDERKEY (SR9142): a bare drop takes the newest entry
                 Some(a) => a.parse::<usize>().map_err(|_| format!("{w}: {a} is not an entry number")),
             };
-            match n.and_then(|n| self.export_move(n, up).map_err(|e| format!("{w}: {e}"))) {
+            match n.and_then(|n| if w == "export-drop" { self.export_drop(n) } else { self.export_move(n, up) }.map_err(|e| format!("{w}: {e}"))) { // STRIAEXPORTREORDERKEY (SR9142): export-drop removes (file tail)
                 Ok(()) => self.export_list(),
                 Err(e) => e,
             }
@@ -3739,6 +3741,26 @@ impl Face {
         }
         let other = if up { n - 2 } else { n };
         self.export_queue.swap(n - 1, other);
+        Ok(())
+    }
+}
+
+// ---- STRIAEXPORTREORDERKEY (LEDGER SR9142): export-drop and the queue order chords (named tail block) ----
+// `export-drop [<n>]` removes waiting entry n (export-list's numbers; bare: the newest entry) through SR9124's one parser
+// (`export_move_verb`'s third word: the same usage / nothing-waiting / not-a-number refusals, the renumbered list on
+// success, `export: nothing waiting` once empty). The running job is untouched. A view word: no commit, no undo step, no
+// dirty document. KEYS `Alt+bracketleft` / `Alt+bracketright` (GTK's names; AppKit sends no Alt chords) fire the bare
+// `export-up` / `export-down` through `Face::key`'s VERBS road; HELP phrases name them. Face thread only, no lock.
+// Owed: NLE-EXPORT-QUEUE-DROP-KEY, NLE-EXPORT-QUEUE-CHORDS-APPKIT, NLE-EXPORT-QUEUE-REORDER-WITNESS.
+
+impl Face {
+    /// Remove waiting entry `n` (1-based, export-list's numbers). Refused by name: `no entry <n> (<len> waiting)`.
+    pub fn export_drop(&mut self, n: usize) -> Result<(), String> {
+        let len = self.export_queue.len();
+        if n == 0 || n > len {
+            return Err(format!("no entry {n} ({len} waiting)"));
+        }
+        self.export_queue.remove(n - 1);
         Ok(())
     }
 }
