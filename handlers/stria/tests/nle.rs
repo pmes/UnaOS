@@ -22787,3 +22787,29 @@ fn striaundoall_verbs_before_help() {
     assert_eq!(&VERBS[n - 3..], &["undo-all", "redo-all", "help"]);
     println!("striaundoall: VERBS tail {:?}", &VERBS[n - 3..]);
 }
+
+// ---- STRIAALIGNMORE (LEDGER SR9325): `align-here` on the face (named tail block) ----
+
+/// `align-here` is a VERBS word after `align-end` and before `help`; on the synth fixture with A1's middle clip lifted,
+/// A1's first clip with the playhead at 10 lands at 10 in ONE undo step.
+#[test]
+fn striaalignmore_face_word() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, VERBS, synth_fixture};
+    let pos = |w: &str| VERBS.iter().position(|v| *v == w);
+    assert!(pos("align-end").is_some_and(|i| pos("align-here").is_some_and(|j| i < j && Some(j) < pos("help"))));
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.select(1, 1).unwrap();
+    assert!(face.verb("lift"));
+    assert_eq!(face.last_error.take(), None);
+    face.state.select(1, 0).unwrap();
+    face.state.seek(10);
+    let d0 = face.state.undo_depth();
+    assert!(face.verb("align-here"));
+    assert_eq!(face.last_error.take(), None);
+    assert_eq!(face.state.undo_depth(), d0 + 1);
+    assert_eq!(face.state.timeline.tracks[1].clips[0].at, 10);
+    assert_eq!(face.state.selection, Some((1, 0)));
+    println!("striaalignmore: A1 clip at 10 after align-here; one step");
+}
+

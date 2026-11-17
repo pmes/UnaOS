@@ -471,6 +471,8 @@ pub enum EditError {
     NoRedo,
     /// STRIACLIPCENTER (SR9323): `clip-center` with no selected clip.
     Center,
+    /// STRIAALIGNMORE (SR9325): `align-here` with nothing selected, or with an extra word.
+    AlignNone,
 }
 
 impl core::fmt::Display for EditError {
@@ -527,6 +529,7 @@ impl core::fmt::Display for EditError {
             EditError::MarkUnset => "that mark is not set", EditError::MarkEnd => "the marks would pass the timeline's end", // STRIAMARKSNUDGE (SR9312)
             EditError::NoRedo => "no edit to go to: the redo stack is empty",
             EditError::Center => "clip-center needs a selected clip",
+            EditError::AlignNone => "align-here needs a selected clip",
         })
     }
 }
@@ -7159,24 +7162,30 @@ impl Timeline {
     /// returns it and each moved pick's landing `(track, at)` (a pick already in place lands where it is).
     pub fn align_to(&self, primary: (usize, usize), picks: &[(usize, usize)], end: bool) -> Result<(Timeline, Vec<(usize, i64)>), EditError> {
         let p = *self.tracks.get(primary.0).ok_or(EditError::NoTrack)?.clips.get(primary.1).ok_or(EditError::NoClip)?;
-        let mut others: Vec<(usize, usize)> = picks.iter().copied().filter(|&(t, _)| t != primary.0).collect();
-        others.sort_unstable();
-        others.dedup();
-        if others.is_empty() {
+        let others: Vec<(usize, usize)> = picks.iter().copied().filter(|&(t, _)| t != primary.0).collect();
+        self.align_each(others, |c| if end { p.end() - c.len() } else { p.at })
+    }
+    /// STRIAALIGNCLIPS: THE per-pick align (`align_to` and STRIAALIGNMORE's `align_here` call it): each pick moved to
+    /// `to(&clip)` by [`Timeline::move_clip`] on one working value; nothing picked `Align`, two picks on one track
+    /// `Overlap`; returns the value and each pick's landing `(track, at)`.
+    fn align_each(&self, mut picks: Vec<(usize, usize)>, to: impl Fn(&Clip) -> i64) -> Result<(Timeline, Vec<(usize, i64)>), EditError> {
+        picks.sort_unstable();
+        picks.dedup();
+        if picks.is_empty() {
             return Err(EditError::Align);
         }
-        if others.windows(2).any(|w| w[0].0 == w[1].0) {
+        if picks.windows(2).any(|w| w[0].0 == w[1].0) {
             return Err(EditError::Overlap);
         }
         let mut tl = self.clone();
-        let mut landed = Vec::with_capacity(others.len());
-        for (t, i) in others {
+        let mut landed = Vec::with_capacity(picks.len());
+        for (t, i) in picks {
             let c = *self.tracks.get(t).ok_or(EditError::NoTrack)?.clips.get(i).ok_or(EditError::NoClip)?;
-            let to = if end { p.end() - c.len() } else { p.at };
-            if to != c.at {
-                tl = tl.move_clip(t, i, t, to)?;
+            let at = to(&c);
+            if at != c.at {
+                tl = tl.move_clip(t, i, t, at)?;
             }
-            landed.push((t, to));
+            landed.push((t, at));
         }
         Ok((tl, landed))
     }
@@ -7429,5 +7438,14 @@ impl Timeline {
     /// STRIARESETATTRSNOTE: the success note of `reset-attrs` putting families `f` of `to` back to the defaults.
     pub fn reset_attrs_note(&self, to: &[(usize, usize)], f: MatchAttrs) -> String {
         self.attrs_note("reset-attrs", "on", to, f)
+
+// ---- STRIAALIGNMORE (LEDGER SR9325): align the selection to the playhead (named tail block) ----
+// `align-here` (editor.rs tail): every pick, the primary's track included, moves so its start sits at tick `at`
+// through the parent's ONE per-pick align (`align_each`), so the whole word is refused by the op's named error
+// (`Overlap` two picks on one track or a collision, `Transition` a clip on a transition cut).
+impl Timeline {
+    /// STRIAALIGNMORE: `picks` moved so each starts at `at`, as one value; returns it and each pick's landing.
+    pub fn align_here(&self, picks: &[(usize, usize)], at: i64) -> Result<(Timeline, Vec<(usize, i64)>), EditError> {
+        self.align_each(picks.to_vec(), |_| at)
     }
 }

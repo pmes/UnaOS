@@ -9938,7 +9938,7 @@ mod striajumprefuse_tests {
 // would overlap / go below 0 / break a transition cut the op's own error, the whole align refused.
 
 /// STRIAALIGNCLIPS: the two align words (the face's VERBS and buttons carry them).
-pub const ALIGN_WORDS: [&str; 2] = ["align-start", "align-end"];
+pub const ALIGN_WORDS: [&str; 3] = ["align-start", "align-end", "align-here"]; // STRIAALIGNMORE (SR9325): `align-here` (file tail)
 
 impl EditorState {
     /// STRIAALIGNCLIPS: the other selected clips aligned to the primary's start (`end`: its end), one commit.
@@ -9948,9 +9948,16 @@ impl EditorState {
             return Err(EditError::Align);
         }
         let (tl, landed) = self.timeline.align_to(primary, &self.set, end)?;
+        self.align_land(tl, landed)
+    }
+    /// STRIAALIGNCLIPS: THE landing of an align (`align` and STRIAALIGNMORE's `align_here` call it): nothing when the
+    /// value is unchanged, else ONE `commit`; the set follows its moved clips and the primary follows its clip when its
+    /// track moved (else it stays).
+    fn align_land(&mut self, tl: crate::Timeline, landed: Vec<(usize, i64)>) -> Result<(), EditError> {
         if tl == self.timeline {
             return Ok(());
         }
+        let primary = self.selection;
         let keep: Vec<(usize, usize)> = self.set.iter().copied().filter(|&(t, _)| landed.iter().all(|&(u, _)| u != t)).collect();
         self.commit(tl);
         self.set = keep;
@@ -9961,7 +9968,7 @@ impl EditorState {
         }
         self.set.sort_unstable();
         self.set.dedup();
-        self.selection = Some(primary);
+        self.selection = primary.map(|p| landed.iter().find(|&&(t, _)| t == p.0).and_then(|&(t, a)| self.timeline.clip_at(t, a).map(|i| (t, i))).unwrap_or(p));
         self.settle();
         Ok(())
     }
@@ -9971,6 +9978,7 @@ impl EditorState {
         let end = match w.next() {
             Some("align-start") => false,
             Some("align-end") => true,
+            Some("align-here") => return Some(match w.next() { None => self.align_here(), Some(_) => Err(EditError::AlignNone) }), // STRIAALIGNMORE (SR9325): the playhead as the anchor (file tail)
             _ => return None,
         };
         Some(match w.next() {
@@ -10446,5 +10454,19 @@ impl EditorState {
             _ => return None,
         };
         Some(Ok(()))
+
+// ---- STRIAALIGNMORE (LEDGER SR9325): `align-here` through the one commit (named tail block) ----
+// `align-here` rides THE verb dispatch both faces call (the parent's `align_verb`): every selected clip, the primary
+// included, moves so its start sits at the playhead (`Timeline::align_here`, the parent's per-pick fold), landed by the
+// parent's `align_land` (ONE `commit`, nothing when every pick already starts there). Refused by name: nothing selected
+// or an extra word `EditError::AlignNone`; two picks on one track or a collision `Overlap`, a transition cut `Transition`.
+impl EditorState {
+    /// STRIAALIGNMORE: every selected clip's start moved to the playhead, one commit.
+    pub fn align_here(&mut self) -> Result<(), EditError> {
+        if self.set.is_empty() {
+            return Err(EditError::AlignNone);
+        }
+        let (tl, landed) = self.timeline.align_here(&self.set, self.playhead)?;
+        self.align_land(tl, landed)
     }
 }

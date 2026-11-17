@@ -7402,3 +7402,45 @@ fn striaundoall_walk_runs_the_arm_per_step() {
     assert_eq!(st.walk_all("zoom+"), 0, "only undo / redo walk");
     println!("striaundoall: walk_all 3 back, 3 forward");
 }
+
+// ---- STRIAALIGNMORE (LEDGER SR9325): align the selection to the playhead (named tail block) ----
+
+/// `align-here` moves every selected clip (the primary's track included) so it starts at the playhead: the hand fold of
+/// `move_clip` per pick, ONE undo step, the primary follows its clip; a second `align-here` is a no-op (no step).
+#[test]
+fn striaalignmore_here() {
+    let tl = striaalignclips_three();
+    let mut st = striaalignclips_state(&tl);
+    st.seek(25);
+    assert_eq!(st.verb("align-here"), Some(Ok(())));
+    let want = tl.move_clip(0, 0, 0, 25).unwrap().move_clip(1, 0, 1, 25).unwrap().move_clip(2, 0, 2, 25).unwrap();
+    assert_eq!(st.timeline, want);
+    assert_eq!(st.undo_depth(), 1);
+    assert_eq!(st.selection, Some((0, 0)));
+    assert_eq!(st.set, vec![(0, 0), (1, 0), (2, 0)]);
+    assert_eq!(st.verb("align-here"), Some(Ok(())));
+    assert_eq!(st.undo_depth(), 1, "already at the playhead: nothing committed");
+    assert!(st.undo());
+    assert_eq!(st.timeline, tl);
+    println!("striaalignmore: align-here V1 V2 V3 @25, one step");
+}
+
+/// Refused whole by name: nothing selected or an extra word (`AlignNone`), two picks on one track (`Overlap`), a
+/// collision with an unselected clip (`Overlap`); a refused align changes nothing.
+#[test]
+fn striaalignmore_here_refusals() {
+    let tl = striaalignclips_three();
+    let mut st = timeline_core::editor::EditorState::new(tl.clone());
+    assert_eq!(st.verb("align-here"), Some(Err(EditError::AlignNone)));
+    let mut st = striaalignclips_state(&tl);
+    assert_eq!(st.verb("align-here now"), Some(Err(EditError::AlignNone)));
+    st.select_add(0, 1).unwrap();
+    assert_eq!(st.verb("align-here"), Some(Err(EditError::Overlap)));
+    let mut st = timeline_core::editor::EditorState::new(tl.clone());
+    st.select(0, 0).unwrap();
+    st.seek(45);
+    assert_eq!(st.verb("align-here"), Some(Err(EditError::Overlap)));
+    assert_eq!((st.timeline.clone(), st.undo_depth()), (tl, 0), "a refused align changes nothing");
+    println!("striaalignmore: AlignNone x2, Overlap x2 refused whole");
+}
+
