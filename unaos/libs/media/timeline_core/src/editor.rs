@@ -9884,7 +9884,7 @@ impl EditorState {
             Jump::Cut => "clip edge",
             Jump::Marker => "marker",
         };
-        Some(alloc::format!("{}: no {} {} {}", v.trim(), what, if forward { "after" } else { "before" }, jump_tc(&self.timeline, self.playhead)))
+        Some(self.jump_past_end(v).unwrap_or_else(|| alloc::format!("{}: no {} {} {}", v.trim(), what, if forward { "after" } else { "before" }, jump_tc(&self.timeline, self.playhead)))) // STRIAJUMPTCONE (SR9319): a forward marker jump past the end says so (file tail)
     }
 }
 
@@ -10048,5 +10048,77 @@ impl EditorState {
         let f = crate::MatchAttrs::word(w.next(), w.next())?;
         let from = self.selection.filter(|_| self.set.len() >= 2)?;
         Some(self.timeline.match_attrs_note(from, &self.set, f))
+
+// ---- STRIAJUMPTCONE (LEDGER SR9319): a forward marker jump with markers only past the end (named tail block) ----
+// After a still forward marker jump (`EditorState::jump` false), any marker after the playhead lies past `timeline.end()`
+// (the jump takes the first one at most `end`); `jump_refusal` then words `marker+: marker past the end at <tc>` (tc the
+// first such marker) instead of `no marker after`, read from SR894's one target list `jump_targets` (no end predicate here).
+
+impl EditorState {
+    /// STRIAJUMPTCONE (SR9319): `marker+: marker past the end at <tc>` for a forward marker word with a marker after the
+    /// playhead (read after a still jump, so it is past the end); `None` otherwise.
+    fn jump_past_end(&self, v: &str) -> Option<alloc::string::String> {
+        let (j, forward) = jump_word(v)?;
+        if j != Jump::Marker || !forward {
+            return None;
+        }
+        let x = self.jump_targets(j).into_iter().find(|&x| x > self.playhead)?;
+        Some(alloc::format!("{}: marker past the end at {}", v.trim(), jump_tc(&self.timeline, x)))
+    }
+}
+
+#[cfg(test)]
+mod striajumptcone_tests {
+    use super::*;
+    use crate::Kind;
+    use alloc::string::ToString;
+
+    fn state() -> EditorState {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        tl.add_track(Kind::Video);
+        tl.tracks[0].clips = alloc::vec![Clip::new(a, 0, 10, 0), Clip::new(a, 10, 35, 10)];
+        EditorState::new(tl)
+    }
+
+    #[test]
+    fn striajumptcone_jump_tc_is_the_face_rule() {
+        let mut st = state();
+        for t in [0i64, 35, 1234] {
+            let inline = st.timeline.fps().map_or_else(|| t.to_string(), |f| edl::timecode(t, f));
+            assert_eq!(jump_tc(&st.timeline, t), inline, "{t}");
+        }
+        assert_eq!(jump_tc(&st.timeline, 35), "00:00:01:10");
+        st.timeline.tb = crate::Timebase { num: 1001, den: 30000 };
+        for t in [0i64, 35, 1234] {
+            assert_eq!(jump_tc(&st.timeline, t), t.to_string(), "{t}");
+        }
+    }
+
+    #[test]
+    fn striajumptcone_marker_past_the_end_says_so() {
+        let mut st = state();
+        st.timeline = st.timeline.mark(50, "Late").unwrap();
+        let tl0 = st.timeline.clone();
+        assert_eq!(st.verb("marker+"), Some(Ok(())));
+        assert_eq!(st.playhead, 0, "the only marker lies past the end (35)");
+        assert_eq!(st.jump_refusal("marker+").as_deref(), Some("marker+: marker past the end at 00:00:02:00"));
+        st.timeline = st.timeline.mark(20, "Mid").unwrap();
+        assert_eq!(st.verb("marker+"), Some(Ok(())));
+        assert_eq!(st.playhead, 20);
+        assert_eq!(st.verb("marker+"), Some(Ok(())));
+        assert_eq!(st.playhead, 20);
+        assert_eq!(st.jump_refusal("marker+").as_deref(), Some("marker+: marker past the end at 00:00:02:00"));
+        assert_eq!(st.verb("marker-"), Some(Ok(())));
+        assert_eq!(st.playhead, 20);
+        assert_eq!(st.jump_refusal("marker-").as_deref(), Some("marker-: no marker before 00:00:00:20"));
+        st.seek(35);
+        assert_eq!(st.verb("cut+"), Some(Ok(())));
+        assert_eq!(st.jump_refusal("cut+").as_deref(), Some("cut+: no clip edge after 00:00:01:10"));
+        st.timeline = tl0.clone();
+        st.seek(0);
+        st.timeline.tb = crate::Timebase { num: 1001, den: 30000 };
+        assert_eq!(st.jump_refusal("marker+").as_deref(), Some("marker+: marker past the end at 50"));
+        assert!(!st.undo(), "a refusal is not an undo step");
     }
 }

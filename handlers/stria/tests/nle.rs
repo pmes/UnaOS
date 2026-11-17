@@ -22474,4 +22474,45 @@ fn striamatchattrsnote_face_note_and_reset_button() {
     assert!(face.verb("reset-attrs"));
     assert!(face.last_error.take().is_some_and(|e| e.starts_with("reset-attrs: reset-attrs:")));
     println!("striamatchattrsnote: the match note on the note road; reset-attrs refused by name with nothing selected");
+
+// ---- STRIAJUMPTCONE (LEDGER SR9319): the face's timecodes are the core rule; a marker past the end says so (named tail block) ----
+
+/// `synth_fixture` (edges 0..35) with its only marker `Late` at 50, past the end: `marker+` by button word or by the `'`
+/// text key leaves the playhead and words `marker+: marker past the end at 00:00:02:00` (timeline_core's
+/// `EditorState::jump_refusal`); `marker-` still says `no marker before`; no undo step, not dirty.
+#[test]
+fn striajumptcone_marker_past_the_end_says_so() {
+    let (tl, src) = synth_fixture();
+    let tl = tl.mark(50, "Late").unwrap();
+    let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+    assert!(f.verb("marker+"));
+    assert_eq!(f.state.playhead, 0, "the only marker lies past the end (35)");
+    assert_eq!(f.last_error.take().as_deref(), Some("marker+: marker past the end at 00:00:02:00"));
+    assert!(f.on(&bandy::SMessage::BrowserText("'".into())));
+    assert_eq!(f.state.playhead, 0);
+    assert_eq!(f.last_error.take().as_deref(), Some("marker+: marker past the end at 00:00:02:00"), "the key words the same refusal");
+    assert!(f.verb("marker-"));
+    assert_eq!(f.last_error.take().as_deref(), Some("marker-: no marker before 00:00:00:00"));
+    assert_eq!(f.state.undo_depth(), 0, "a jump is not an undo step");
+    assert!(!f.dirty(), "a jump does not dirty the document");
+    println!("striajumptcone: marker+ with Late at 50 past the end 35 says so");
+}
+
+/// The face's message timecodes (`mark`, a cut jump, the marker style refusal) are timeline_core's `editor::jump_tc`,
+/// byte for byte.
+#[test]
+fn striajumptcone_face_tc_is_the_core_rule() {
+    let (tl, src) = synth_fixture();
+    let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+    let tc = |f: &Face, t: i64| timeline_core::editor::jump_tc(&f.state.timeline, t);
+    assert!(f.verb("marker colour"));
+    assert_eq!(f.last_error.take(), Some(format!("marker colour: no marker at {}", tc(&f, 0))));
+    assert!(f.verb("cut+"));
+    assert_eq!(f.last_error.take(), Some(format!("cut+: {}", tc(&f, 10))));
+    assert_eq!(tc(&f, 10), "00:00:00:10");
+    f.state.seek(12);
+    assert!(f.verb("mark"));
+    assert_eq!(f.last_error.take(), Some(format!("marked M1 at {}", tc(&f, 12))));
+    assert_eq!(tc(&f, 12), "00:00:00:12");
+    println!("striajumptcone: mark / cut+ / marker colour timecodes are editor::jump_tc");
 }
