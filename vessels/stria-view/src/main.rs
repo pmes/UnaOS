@@ -3707,7 +3707,7 @@ fn watch_json(face: &Face) -> String {
         Some([]) => "false".to_string(),
         Some(rs) => format!("true,\"stale_reels\":[{}]", rs.iter().map(|r| q(r.as_str())).collect::<Vec<_>>().join(",")),
     };
-    format!(",\"watch\":{{\"reels\":[{}],\"gen\":{},\"note\":{note},\"export_stale\":{stale}}}", reels.join(","), face.sources_gen())
+    format!(",\"watch\":{{\"reels\":[{}],\"gen\":{},\"note\":{note},\"export_stale\":{stale}{}}}", reels.join(","), face.sources_gen(), lost_json(face)) // STRIAWATCHRELINK (SR9181): `"lost"` only when a reel is lost (file tail)
 }
 
 #[cfg(test)]
@@ -3866,5 +3866,49 @@ mod striaseqrelink_tests {
         let err = face.last_error.take().expect("the refusal on the message row");
         assert!(err.contains(&format!("{}/gone/f_%04d.png", dir.display())), "{err}");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+// ---- STRIAWATCHRELINK (LEDGER SR9181): the watch object's lost reels (named tail block) ----
+// `Face::watch_lost` (a reel whose file vanished after it was read, or that would not reopen) prints as `,"lost":["A"]`
+// inside SR9164's `"watch"` object, only when a reel is lost: every witness line without a lost reel stays byte-identical.
+
+/// STRIAWATCHRELINK (LEDGER SR9181): `""` when no reel is lost, else `,"lost":["A",..]`.
+fn lost_json(face: &Face) -> String {
+    let lost = face.watch_lost();
+    if lost.is_empty() {
+        return String::new();
+    }
+    let reels: Vec<String> = lost.iter().map(|r| format!("\"{}\"", r.replace('"', "'"))).collect();
+    format!(",\"lost\":[{}]", reels.join(","))
+}
+
+#[cfg(test)]
+mod striawatchrelink_tests {
+    use super::*;
+
+    /// STRIAWATCHRELINK M3: a watched reel whose file is removed after it was read is lost once: the watch object gains
+    /// `"lost":["A"]`; paths that never existed lose nothing (SR9164's object unchanged).
+    #[test]
+    fn striawatchrelink_lost_field_only_when_lost() {
+        let (tl, src) = nle_face::synth_fixture();
+        let paths = vec![("A".to_string(), "no-such-reel-a.mp4".into())];
+        let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false).with_reel_paths(paths);
+        assert!(drive(&mut f, "zoom+").is_empty());
+        assert_eq!(lost_json(&f), "", "a file missing at open is not lost");
+        let dir = std::env::current_exe().unwrap().parent().unwrap().join(format!("striawatchrelink-witness-{}", std::process::id())); // beside the test binary, inside the target dir
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let pa = dir.join("A.mp4");
+        std::fs::write(&pa, stria::nle::synth_source(0, 50, 25)).unwrap();
+        let (tl, src) = nle_face::synth_fixture();
+        let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false).with_reel_paths(vec![("A".to_string(), pa.clone())]);
+        assert_eq!(lost_json(&f), "");
+        std::fs::remove_file(&pa).unwrap();
+        let _ = drive(&mut f, "zoom+");
+        assert_eq!(lost_json(&f), r#","lost":["A"]"#);
+        assert!(watch_json(&f).ends_with(r#""export_stale":null,"lost":["A"]}"#), "{}", watch_json(&f));
+        let _ = std::fs::remove_dir_all(&dir);
+        println!("striawatchrelink witness: {}", watch_json(&f));
     }
 }

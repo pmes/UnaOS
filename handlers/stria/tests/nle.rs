@@ -18504,3 +18504,93 @@ fn striaktarget_face_a_steps_the_target_and_notes() {
     assert_eq!((face.state.undo_depth(), &face.state.timeline), (0, &tl), "the target is not the document");
     println!("striaktarget: A A A -> target V1 / A1 / off (message row == editor::edit_note)");
 }
+
+// ---- STRIAWATCHRELINK (LEDGER SR9181): a lost reel is said once and keeps its frames; relink through the watch's reload (named tail block) ----
+
+/// A watched reel whose file is removed keeps its last frames and says so once (`last_error`, `watch_lost`); the next
+/// acting input says nothing again; the file written back reloads and the reel is found.
+#[test]
+fn striawatchrelink_vanished_reel_keeps_frames_and_says_once() {
+    let (dir, pa, _, mut face, _) = striaproxyoff_face("relink-vanish");
+    face.last_error = None;
+    std::fs::remove_file(&pa).unwrap();
+    face.on(&striaproxythree_input("zoom+"));
+    assert_eq!(face.last_error.take(), Some(format!("watch: A: {} is gone; keeps its last frames", pa.display())));
+    assert_eq!(face.watch_lost(), vec!["A".to_string()]);
+    face.state.seek(3);
+    let _ = face.paint();
+    assert!(face.still().is_some(), "the lost reel keeps its last frames");
+    face.on(&striaproxythree_input("zoom-"));
+    assert!(face.last_error.is_none(), "said once: {:?}", face.last_error);
+    assert_eq!(face.watch_lost(), vec!["A".to_string()]);
+    let new = synth_source(5000, 50, 25);
+    std::fs::write(&pa, &new).unwrap();
+    let note = striaproxywatch_reload(&mut face, "A");
+    assert_eq!(note, format!("watch: A: reloaded {} bytes", new.len()));
+    assert!(face.watch_lost().is_empty(), "a reloaded reel is found");
+    assert!(!face.dirty());
+    let _ = std::fs::remove_dir_all(&dir);
+    println!("striawatchrelink vanish: A lost once, kept its frames, found on reload");
+}
+
+/// A reel whose new bytes will not reopen is lost (its `watch: B: <why>` line the one message); good bytes find it.
+#[test]
+fn striawatchrelink_refused_reopen_is_lost() {
+    let (dir, _, pb, mut face, _) = striaproxyoff_face("relink-refused");
+    face.last_error = None;
+    std::fs::write(&pb, b"not media").unwrap();
+    face.on(&striaproxythree_input("zoom+"));
+    let line = face.last_error.take().unwrap_or_default();
+    assert!(line.starts_with("watch: B: ") && !line.contains("is gone"), "{line}");
+    assert_eq!(face.watch_lost(), vec!["B".to_string()]);
+    face.on(&striaproxythree_input("zoom-"));
+    assert!(face.last_error.is_none(), "no repeat");
+    std::fs::write(&pb, synth_source(6000, 50, 25)).unwrap();
+    let _ = striaproxywatch_reload(&mut face, "B");
+    assert!(face.watch_lost().is_empty());
+    let _ = std::fs::remove_dir_all(&dir);
+    println!("striawatchrelink refused: B lost on \"{line}\", found on good bytes");
+}
+
+/// `relink A <copy>` after A's file vanished reloads A from the copy through the watch's road (its note, one generation,
+/// the reel found), with no undo step and the document clean; refusals by name: usage, an unknown reel, bytes that do not
+/// open, a duration off the open reel's.
+#[test]
+fn striawatchrelink_relink_through_the_watch_road() {
+    let (dir, pa, _, mut face, tl) = striaproxyoff_face("relink-word");
+    let bytes = std::fs::read(&pa).unwrap();
+    std::fs::remove_file(&pa).unwrap();
+    face.on(&striaproxythree_input("zoom+"));
+    assert_eq!(face.watch_lost(), vec!["A".to_string()]);
+    face.last_error = None;
+    let undo = face.state.undo_depth();
+    assert!(face.verb("relink"));
+    assert_eq!(face.last_error.take().as_deref(), Some("relink: usage: relink <reel> <path>"));
+    assert!(face.verb("relink Z x.mp4"));
+    assert_eq!(face.last_error.take().as_deref(), Some("relink: Z: no such reel"));
+    let bad = dir.join("bad.mp4");
+    std::fs::write(&bad, b"not media").unwrap();
+    assert!(face.verb(&format!("relink A {}", bad.display())));
+    let line = face.last_error.take().unwrap_or_default();
+    assert!(line.starts_with("relink: A: does not open: "), "{line}");
+    let short = dir.join("short.mp4");
+    std::fs::write(&short, synth_source(0, 40, 25)).unwrap();
+    assert!(face.verb(&format!("relink A {}", short.display())));
+    assert_eq!(face.last_error.take().as_deref(), Some("relink: A: duration 40 ticks, the reel is 50"));
+    assert_eq!((face.sources_gen(), face.watch_lost()), (0, vec!["A".to_string()]), "a refusal reloads nothing");
+    let copy = dir.join("A-moved.mp4");
+    std::fs::write(&copy, &bytes).unwrap();
+    assert!(face.verb(&format!("relink A {}", copy.display())));
+    assert!(face.last_error.is_none(), "{:?}", face.last_error);
+    assert_eq!(face.note, Some(format!("watch: A: reloaded {} bytes", bytes.len())));
+    assert_eq!(face.sources_gen(), 1);
+    assert!(face.watch_lost().is_empty(), "the relinked reel is found");
+    assert_eq!(face.watch_reels(), vec!["A".to_string(), "B".to_string()]);
+    assert_eq!(face.state.undo_depth(), undo, "a relink pushes no undo step");
+    assert_eq!(face.state.timeline.sources, tl.sources, "the document's sources are untouched");
+    assert!(!face.dirty());
+    face.on(&striaproxythree_input("zoom-"));
+    assert!(face.last_error.is_none(), "the new path is watched: nothing lost, nothing reloaded");
+    let _ = std::fs::remove_dir_all(&dir);
+    println!("striawatchrelink relink: refused usage / reel / open / duration, then A -> {} reloaded", copy.display());
+}

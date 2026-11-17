@@ -2729,3 +2729,73 @@ impl Sources {
         Ok(self.seq(id).map(Seq::pattern).unwrap_or_default())
     }
 }
+
+// ---- STRIAWATCHRELINK (LEDGER SR9181): a relink's match against the open reel (named tail block) ----
+// The face's `relink <reel> <path>` points a reel at a new file through the watch's ONE reload (`watch_sources`). Before
+// that, the new bytes are opened once and compared with the reel's OPEN media (what the document plays): the video
+// track's picture size, the track layout (has video / has audio) and `SourceIndex::duration` itself (a probe `Sources`
+// holding only the new media; the one ticks rule, `set_proxy`'s one-tick tolerance). The probe is dropped; nothing here
+// changes `self`.
+
+/// STRIAWATCHRELINK (LEDGER SR9181): why [`Sources::relink_check`] refused a new file for a reel. Each by name; the face
+/// prints it after `relink: <reel>: `.
+#[derive(Debug)]
+pub enum RelinkError {
+    /// The new bytes did not open (or the reel has no open media: `RenderError::NoSource`).
+    Open(RenderError),
+    /// The video track's picture size differs.
+    Size { now: (u32, u32), reel: (u32, u32) },
+    /// The duration (whole ticks) differs by more than one tick.
+    Duration { now: i64, reel: i64 },
+    /// The track layout (video / audio present) differs.
+    Layout { now: (bool, bool), reel: (bool, bool) },
+}
+
+/// STRIAWATCHRELINK (LEDGER SR9181): a layout as `video+audio`, `video`, `audio` or `none`.
+fn relink_layout(l: (bool, bool)) -> &'static str {
+    match l {
+        (true, true) => "video+audio",
+        (true, false) => "video",
+        (false, true) => "audio",
+        (false, false) => "none",
+    }
+}
+
+impl std::fmt::Display for RelinkError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            RelinkError::Open(e) => write!(f, "does not open: {e}"),
+            RelinkError::Size { now, reel } => write!(f, "size {}x{}, the reel is {}x{}", now.0, now.1, reel.0, reel.1),
+            RelinkError::Duration { now, reel } => write!(f, "duration {now} ticks, the reel is {reel}"),
+            RelinkError::Layout { now, reel } => write!(f, "tracks {}, the reel is {}", relink_layout(*now), relink_layout(*reel)),
+        }
+    }
+}
+impl std::error::Error for RelinkError {}
+
+impl Sources {
+    /// STRIAWATCHRELINK (LEDGER SR9181): `bytes` may stand in for source `id`: they open, and their track layout, video
+    /// picture size and duration (within one tick) match the reel's open media. Refused by name ([`RelinkError`]).
+    pub fn relink_check(&self, id: SourceId, bytes: Vec<u8>) -> Result<(), RelinkError> {
+        let old = self.get(id).map_err(RelinkError::Open)?;
+        let mut probe = Sources::new(&Timeline::new(1));
+        probe.tb = self.tb;
+        probe.media.push((id, Media::open(bytes).map_err(RelinkError::Open)?));
+        let new = probe.get(id).map_err(RelinkError::Open)?;
+        let layout = |m: &Media| (m.video.is_some(), m.audio.is_some());
+        if layout(new) != layout(old) {
+            return Err(RelinkError::Layout { now: layout(new), reel: layout(old) });
+        }
+        let size = |m: &Media| m.video.map(|i| (m.demux.tracks()[i].width, m.demux.tracks()[i].height));
+        if let (Some(now), Some(reel)) = (size(new), size(old)) {
+            if now != reel {
+                return Err(RelinkError::Size { now, reel });
+            }
+        }
+        let (now, reel) = (probe.duration(id).unwrap_or(0), self.duration(id).unwrap_or(0));
+        if (now - reel).abs() > 1 {
+            return Err(RelinkError::Duration { now, reel });
+        }
+        Ok(())
+    }
+}

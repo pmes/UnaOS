@@ -276,7 +276,7 @@ impl Face {
     }
     /// A transport verb ([`VERBS`]); false for any other word.
     fn verb_unnamed(&mut self, v: &str) -> bool {
-        if let Some(r) = self.seqrelink_verb(v) { return r; } if let Some(r) = self.env_curve_face_verb(v) { return r; } if let Some(r) = self.transition_step_note(v) { return r; } if let Some(r) = self.env_face_verb(v) { return r; } if let Some(r) = self.normalize_lufs_verb(v) { return r; } if let Some(r) = self.opacity_key_word(v) { return r; } if let Some(r) = self.target_verb(v) { return r; } if let Some(r) = self.proxy_words(v) { return r; } if let Some(r) = self.opacity_word(v) { return r; } if let Some(r) = self.meter_reset_verb(v) { return r; } if let Some(r) = self.normalize_verb(v) { return r; } if let Some(r) = self.proxy_verb(v) { return r; } if let Some(r) = self.gaps_note_verb(v) { return r; } if let Some(r) = self.track_order_word(v) { return r; } if let Some(r) = self.laid_verb(v) { return r; } if let Some(r) = self.xform_note_verb(v) { return r; } if let Some(r) = self.preset_verb(v) { return r; } if let Some(r) = self.transition_len_verb(v) { return r; } if let Some(r) = self.track_flag_face_verb(v) { return r; } if let Some(r) = self.headers_verb(v) { return r; } if let Some(r) = self.seqimport_verb(v) { return r; } if let Some(r) = self.seqretry_verb(v) { return r; } if let Some(r) = self.seqholes_verb(v) { return r; } if let Some(r) = self.seqrate_verb(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.info_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.snap_verb(v) { return r; } if let Some(r) = self.export_marker_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } if let Some(r) = self.frame_verb(v) { return r; } if let Some(r) = self.clip_audio_verb(v) { return r; } if let Some(r) = self.marker_verb(v) { return r; } if let Some(r) = self.fit_verb(v) { return r; } if let Some(r) = self.tc_verb(v) { return r; } if let Some(r) = self.nudge_verb(v) { return r; } if let Some(r) = self.track_remove_verb(v) { return r; } if let Some(r) = self.loudness_verb(v) { return r; } if let Some(r) = self.help_search_verb(v) { return r; } if let Some(r) = self.autosave_verb(v) { return r; } if let Some(r) = self.pan_face_verb(v) { return r; } if let Some(r) = self.track_gain_face_verb(v) { return r; } if let Some(r) = self.export_queue_verb(v) { return r; } if let Some(r) = self.jump_verb(v) { return r; } if let Some(r) = self.roll_tool_verb(v) { return r; } if let Some(r) = self.marker_style_verb(v) { return r; } if let Some(r) = self.ripple_all_verb(v) { return r; } if let Some(r) = self.marker_marks_verb(v) { return r; } if let Some(r) = self.goto_verb(v) { return r; } if let Some(r) = self.tc_amount_verb(v) { return r; } if let Some(r) = self.export_again_verb(v) { return r; } // STRIANORMALIZE (SR878): the normalize word (file tail); STRIACLIPGAINFACE (SR838): the gain / fade words and their message (file tail); STRIATRACKGAINSTEP (SR901): the track gain words and their message (file tail); STRIAOPACITYFACE (SR898): the opacity step words name the percent (file tail); STRIAPANFACE (SR897): the pan words and their readout (file tail); STRIATRACKORDERKEYS (SR922): the track words name the move (file tail); NLEHOSTSAVE (SR677): the save verb (file tail); STRIATRACKADDREMOVE (SR856): `track-` names what went (file tail); STRIAGAPSBLACK (SR909): the close-gaps note of removed black fades (file tail); STRIAINSERTMARKSKEYSNEXT (SR985): `target` (file tail); STRIAMARKERJUMPKEYSNEXT (SR984): `marker colour` / `marker range` (file tail); STRIATRACKGAINTHREE (SR9024): mute / solo and their note (file tail); STRIATRACKSTHREE (SR9038): `headers` (file tail); STRIAMARKERRANGES (SR9052): `marker marks` (file tail); STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` and their note (file tail); STRIAGAINENVELOPE (SR9047): the env words and their note (file tail); STRIAGAINENVCURVE (SR9083): `env-curve` and its note (file tail); STRIAEXPORTRANGE (SR9075): `export marker(s)` before `export` takes the words (file tail); STRIASEQFACE (SR9088): the `seqrate` word (file tail); STRIASEQIMPORT (SR9122): the `seq` word (file tail); STRIASEQSKIPFACE (SR9178): the `seq-retry` word (file tail); STRIAEXPORTAGAIN (SR9183): export-again (file tail)
+        if let Some(r) = self.relink_verb(v) { return r; } if let Some(r) = self.seqrelink_verb(v) { return r; } if let Some(r) = self.env_curve_face_verb(v) { return r; } if let Some(r) = self.transition_step_note(v) { return r; } if let Some(r) = self.env_face_verb(v) { return r; } if let Some(r) = self.normalize_lufs_verb(v) { return r; } if let Some(r) = self.opacity_key_word(v) { return r; } if let Some(r) = self.target_verb(v) { return r; } if let Some(r) = self.proxy_words(v) { return r; } if let Some(r) = self.opacity_word(v) { return r; } if let Some(r) = self.meter_reset_verb(v) { return r; } if let Some(r) = self.normalize_verb(v) { return r; } if let Some(r) = self.proxy_verb(v) { return r; } if let Some(r) = self.gaps_note_verb(v) { return r; } if let Some(r) = self.track_order_word(v) { return r; } if let Some(r) = self.laid_verb(v) { return r; } if let Some(r) = self.xform_note_verb(v) { return r; } if let Some(r) = self.preset_verb(v) { return r; } if let Some(r) = self.transition_len_verb(v) { return r; } if let Some(r) = self.track_flag_face_verb(v) { return r; } if let Some(r) = self.headers_verb(v) { return r; } if let Some(r) = self.seqimport_verb(v) { return r; } if let Some(r) = self.seqretry_verb(v) { return r; } if let Some(r) = self.seqholes_verb(v) { return r; } if let Some(r) = self.seqrate_verb(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.info_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.snap_verb(v) { return r; } if let Some(r) = self.export_marker_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } if let Some(r) = self.frame_verb(v) { return r; } if let Some(r) = self.clip_audio_verb(v) { return r; } if let Some(r) = self.marker_verb(v) { return r; } if let Some(r) = self.fit_verb(v) { return r; } if let Some(r) = self.tc_verb(v) { return r; } if let Some(r) = self.nudge_verb(v) { return r; } if let Some(r) = self.track_remove_verb(v) { return r; } if let Some(r) = self.loudness_verb(v) { return r; } if let Some(r) = self.help_search_verb(v) { return r; } if let Some(r) = self.autosave_verb(v) { return r; } if let Some(r) = self.pan_face_verb(v) { return r; } if let Some(r) = self.track_gain_face_verb(v) { return r; } if let Some(r) = self.export_queue_verb(v) { return r; } if let Some(r) = self.jump_verb(v) { return r; } if let Some(r) = self.roll_tool_verb(v) { return r; } if let Some(r) = self.marker_style_verb(v) { return r; } if let Some(r) = self.ripple_all_verb(v) { return r; } if let Some(r) = self.marker_marks_verb(v) { return r; } if let Some(r) = self.goto_verb(v) { return r; } if let Some(r) = self.tc_amount_verb(v) { return r; } if let Some(r) = self.export_again_verb(v) { return r; } // STRIANORMALIZE (SR878): the normalize word (file tail); STRIACLIPGAINFACE (SR838): the gain / fade words and their message (file tail); STRIATRACKGAINSTEP (SR901): the track gain words and their message (file tail); STRIAOPACITYFACE (SR898): the opacity step words name the percent (file tail); STRIAPANFACE (SR897): the pan words and their readout (file tail); STRIATRACKORDERKEYS (SR922): the track words name the move (file tail); NLEHOSTSAVE (SR677): the save verb (file tail); STRIATRACKADDREMOVE (SR856): `track-` names what went (file tail); STRIAGAPSBLACK (SR909): the close-gaps note of removed black fades (file tail); STRIAINSERTMARKSKEYSNEXT (SR985): `target` (file tail); STRIAMARKERJUMPKEYSNEXT (SR984): `marker colour` / `marker range` (file tail); STRIATRACKGAINTHREE (SR9024): mute / solo and their note (file tail); STRIATRACKSTHREE (SR9038): `headers` (file tail); STRIAMARKERRANGES (SR9052): `marker marks` (file tail); STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` and their note (file tail); STRIAGAINENVELOPE (SR9047): the env words and their note (file tail); STRIAGAINENVCURVE (SR9083): `env-curve` and its note (file tail); STRIAEXPORTRANGE (SR9075): `export marker(s)` before `export` takes the words (file tail); STRIASEQFACE (SR9088): the `seqrate` word (file tail); STRIASEQIMPORT (SR9122): the `seq` word (file tail); STRIASEQSKIPFACE (SR9178): the `seq-retry` word (file tail); STRIAEXPORTAGAIN (SR9183): export-again (file tail)
         let r = match v {
             "play" => {
                 self.playing = !self.playing;
@@ -7597,11 +7597,11 @@ impl Face {
         if !autosave_newer(&doc, 1) {
             return;
         }
-        let name = |p: &std::path::Path| p.file_name().map_or_else(|| p.display().to_string(), |n| n.to_string_lossy().into_owned());
+        let name(, mut gone) = (Vec::new(), |p: &std::path::Path| p.file_name().map_or_else(|| p.display().to_string(), |n| n.to_string_lossy().into_owned())); // STRIAWATCHRELINK (SR9181): the reels whose file vanished (file tail)
         let keep = autosave_keep_path(&doc);
         let line = match self.last_error.take() {
             None => format!("autosave: {} is newer than {}; the word recover 1 loads it", name(&keep), name(&doc)),
-            Some(offer) if offer.starts_with("autosave: ") => format!("{offer}; {} too: the word recover 1 loads it", name(&keep)),
+            Some(offer) self.watch_vanished(gone); if offer.starts_with("autosave: ") => format!("{offer}; {} too: the word recover 1 loads it", name(&keep)), // STRIAWATCHRELINK (SR9181): a vanished reel is lost, said once (file tail)
             Some(other) => other,
         };
         self.last_error = Some(line);
@@ -8830,7 +8830,7 @@ impl Face {
         }
         let mut changed = Vec::new();
         for (reel, path) in &self.reel_paths {
-            let Some(now) = proxy_stamp(path) else { continue };
+            let Some(now) = proxy_stamp(path) else { gone.push((reel.clone(), path.clone())); continue }; // STRIAWATCHRELINK (SR9181)
             let Some(src) = self.state.timeline.source_by_reel(reel).map(|s| s.id) else { continue };
             if self.watched.iter().find(|(r, _)| r == reel).map(|(_, s)| s.as_str()) != Some(now.as_str()) {
                 changed.push((src, reel.clone(), path.clone(), now));
@@ -8851,14 +8851,14 @@ impl Face {
                 sources.add(src, b).map(|()| n).map_err(|e| e.to_string())
             });
             match r {
-                Ok(n) => { self.sources_gen += 1; self.reloaded.retain(|(s, _)| *s != src); self.reloaded.push((src, self.sources_gen)); // STRIAPROXYWATCH (SR9079): the one generation moves (file tail)
+                Ok(n) => { self.sources_gen += 1; self.reloaded.retain(|(s, _)| *s != src); self.reloaded.push((src, self.sources_gen)); self.watch_seen.lost.retain(|(r, _)| *r != reel); // STRIAWATCHRELINK (SR9181): a reloaded reel is found; STRIAPROXYWATCH (SR9079): the one generation moves (file tail)
                     let follow = sources.clear_proxy(src);
                     if follow {
                         queue.push((src, reel.clone()));
                     }
                     parts.push(format!("{reel}: reloaded {n} bytes{}", if follow { ", proxy rebuilds" } else { "" }));
                 }
-                Err(e) => refused.push(format!("watch: {reel}: {e}")),
+                Err(e) => { self.watch_seen.lost.retain(|(r, _)| *r != reel); self.watch_seen.lost.push((reel.clone(), false)); refused.push(format!("watch: {reel}: {e}")) } // STRIAWATCHRELINK (SR9181): a refused reopen is lost (its line is the one message)
             }
             self.watched.retain(|(r, _)| *r != reel);
             self.watched.push((reel, now));
@@ -13406,7 +13406,7 @@ mod striamarkkeystoggle_tests {
 #[derive(Default)]
 struct WatchSeen {
     note: Option<String>,
-    export: Option<Vec<String>>,
+    export: Option<Vec<String>>, lost: Vec<(String, bool)>, // STRIAWATCHRELINK (SR9181): each lost reel (true: its file vanished; false: it would not reopen)
 }
 
 impl Face {
@@ -14124,5 +14124,80 @@ mod striasourcescrubsnap_tests {
         let p = f.paint();
         assert_eq!(px(&p, x, y0), PLAYHEAD, "released: the playhead line");
         assert_ne!(px(&p, x, y0 - 1), GUIDE, "released: no guide");
+// ---- STRIAWATCHRELINK (LEDGER SR9181): lost reels said once, the relink word (named tail block) ----
+// SR9026's watch skipped a vanished reel file silently on every scan and remembered nothing of a reel that would not
+// reopen; both keep their last good frames (the old `Media` stays: `Sources::add` opens before it replaces). RULES:
+// * LOST: `WatchSeen.lost` holds (reel, vanished). A reel whose file is gone (no stamp now) and whose recorded stamp is
+//   non-empty (it was read before; a file missing at open is not lost) enters once and says
+//   `watch: A: <path> is gone; keeps its last frames` on `last_error`; a refused reopen enters with its existing
+//   `watch: A: <why>` line as the one message. A successful reload removes the reel; a vanished entry whose file is back
+//   unchanged leaves at the next scan; a reel already lost says nothing again. The witness prints `"lost":[..]`.
+// * RELINK: `relink <reel> <path>` (a typed word reached through `Face::verb`; not in VERBS) checks the new file against
+//   the reel's open media (`Sources::relink_check`: picture size, track layout, duration within one tick), repoints
+//   `reel_paths`, forgets the reel's recorded stamp and runs the ONE reload, `watch_sources(None)` (the same reopen,
+//   generation, proxy detach + rebuild beside the new path, `cache_sweep`, note, and wait-and-retry while a job holds the
+//   sources). View-only: no undo step, the document clean (it holds no path). Refused by name as `relink: <reel>: <why>`.
+// No lock: face-thread fields. Owed: NLE-WATCH-RELINK-BUTTON, NLE-WATCH-RELINK-SAVE, NLE-WATCH-RELINK-SIZE-TEST.
+
+impl Face {
+    /// STRIAWATCHRELINK (LEDGER SR9181): this scan's vanished reels (`gone`): a vanished entry whose file is back leaves
+    /// `lost`; a reel read before and newly gone enters it and is said once on `last_error`.
+    fn watch_vanished(&mut self, gone: Vec<(String, std::path::PathBuf)>) {
+        self.watch_seen.lost.retain(|(r, vanished)| !*vanished || gone.iter().any(|(g, _)| g == r));
+        let mut said = Vec::new();
+        for (reel, path) in gone {
+            if self.watched.iter().find(|(r, _)| *r == reel).is_none_or(|(_, s)| s.is_empty()) {
+                continue;
+            }
+            if self.watch_seen.lost.iter().any(|(r, _)| *r == reel) {
+                continue;
+            }
+            said.push(format!("watch: {reel}: {} is gone; keeps its last frames", path.display()));
+            self.watch_seen.lost.push((reel, true));
+        }
+        if !said.is_empty() {
+            let line = said.join("; ");
+            self.last_error = Some(match self.last_error.take() {
+                Some(l) => format!("{l}; {line}"),
+                None => line,
+            });
+        }
+    }
+    /// STRIAWATCHRELINK (LEDGER SR9181): the `relink <reel> <path>` word; `None` for any other word.
+    fn relink_verb(&mut self, v: &str) -> Option<bool> {
+        let rest = v.strip_prefix("relink")?;
+        if !rest.is_empty() && !rest.starts_with(' ') {
+            return None;
+        }
+        let mut it = rest.trim_start().splitn(2, ' ');
+        let reel = it.next().filter(|s| !s.is_empty());
+        let path = it.next().map(str::trim).filter(|s| !s.is_empty());
+        let (Some(reel), Some(path)) = (reel, path) else {
+            self.last_error = Some("relink: usage: relink <reel> <path>".into());
+            return Some(true);
+        };
+        let reel = reel.to_string();
+        if let Err(e) = self.relink(&reel, std::path::Path::new(path)) {
+            self.last_error = Some(format!("relink: {reel}: {e}"));
+        }
+        Some(true)
+    }
+    /// STRIAWATCHRELINK (LEDGER SR9181): point `reel` at `path` after [`Sources::relink_check`], then reload it through
+    /// `watch_sources` (its note, or its wait-and-retry note while a job holds the sources).
+    fn relink(&mut self, reel: &str, path: &std::path::Path) -> Result<(), String> {
+        let src = self.state.timeline.source_by_reel(reel).map(|s| s.id).ok_or_else(|| "no such reel".to_string())?;
+        let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        self.sources.relink_check(src, bytes).map_err(|e| e.to_string())?;
+        match self.reel_paths.iter_mut().find(|(r, _)| r == reel) {
+            Some(e) => e.1 = path.to_path_buf(),
+            None => self.reel_paths.push((reel.to_string(), path.to_path_buf())),
+        }
+        self.watched.retain(|(r, _)| r != reel);
+        self.watch_sources(None);
+        Ok(())
+    }
+    /// STRIAWATCHRELINK (LEDGER SR9181): the lost reels (file gone, or it would not reopen), in the order they were lost.
+    pub fn watch_lost(&self) -> Vec<String> {
+        self.watch_seen.lost.iter().map(|(r, _)| r.clone()).collect()
     }
 }
