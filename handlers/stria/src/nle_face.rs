@@ -154,7 +154,7 @@ pub fn synth_fixture() -> (Timeline, Sources) {
 /// The transport verbs a button (or the headless witness) fires as `SMessage::Input { target: SURFACE, text }`.
 /// NLESIZEPOLICYUI (SR402): `size` cycles the selected clip's reel's size policy (timeline_core's `EditorState::verb`).
 /// NLEHOSTSAVE (SR677): `save` writes the timeline to the document's path through timeline_core's ONE writer.
-pub const VERBS: [&str; 33] = ["play", "prev", "next", "split", "delete", "undo", "redo", "zoom-", "zoom+", "[", "]", "{", "}", "lift", "size", "save", "export", "in", "out", "kind", "ease", "slip-", "slip+", "slide-", "slide+", "link", "unlink", "alone", "select-linked", "playhead-info", "select-here", "deselect-here", "help"]; // NLEFACEEXPORT (SR694): `export [<dir>] [h264|png|i420|y4m|raw]` off the face's thread (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` cycle the selected transition (file tail); NLE5DEXPORTRANGE (SR717): `in` / `out` mark the export range (file tail); NLE3ESLIPFACE (SR737): one-frame slip / slide (file tail); NLE5DKEYSHELPBUTTON (SR765): help (file tail); STRIACLIPLINK (SR863): `link` / `unlink` the selection's clip group (timeline_core editor.rs tail); STRIALINKSELECT (SR9355): `select-linked` (timeline_core editor.rs tail); STRIAPLAYHEADINFO (SR9438): `playhead-info` leaves the playhead note (file tail); STRIASELECTHERE (SR9461): `select-here` selects every clip under the playhead (timeline_core editor.rs tail, its note at the file tail); STRIADESELECTHERE (SR9513): `deselect-here` drops the selected clips under the playhead (timeline_core editor.rs tail, its note at the file tail)
+pub const VERBS: [&str; 34] = ["play", "prev", "next", "split", "delete", "undo", "redo", "zoom-", "zoom+", "[", "]", "{", "}", "lift", "size", "save", "export", "in", "out", "kind", "ease", "slip-", "slip+", "slide-", "slide+", "link", "unlink", "alone", "select-linked", "playhead-info", "select-here", "deselect-here", "select-at", "help"]; // NLEFACEEXPORT (SR694): `export [<dir>] [h264|png|i420|y4m|raw]` off the face's thread (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` cycle the selected transition (file tail); NLE5DEXPORTRANGE (SR717): `in` / `out` mark the export range (file tail); NLE3ESLIPFACE (SR737): one-frame slip / slide (file tail); NLE5DKEYSHELPBUTTON (SR765): help (file tail); STRIACLIPLINK (SR863): `link` / `unlink` the selection's clip group (timeline_core editor.rs tail); STRIALINKSELECT (SR9355): `select-linked` (timeline_core editor.rs tail); STRIAPLAYHEADINFO (SR9438): `playhead-info` leaves the playhead note (file tail); STRIASELECTHERE (SR9461): `select-here` selects every clip under the playhead (timeline_core editor.rs tail, its note at the file tail); STRIADESELECTHERE (SR9513): `deselect-here` drops the selected clips under the playhead (timeline_core editor.rs tail, its note at the file tail); STRIASELECTAT (SR9586): `select-at <time>` selects every clip under a typed time (timeline_core editor.rs tail, its note at the file tail)
 
 /// One editor window's model: the state, the media, the canvas size and pixel order, the transport.
 pub struct Face {
@@ -236,7 +236,7 @@ impl Face {
     }
     /// A transport verb ([`VERBS`]); false for any other word.
     pub fn verb(&mut self, v: &str) -> bool {
-        if let Some(r) = self.select_here_toggle_word(v) { return r; } if let Some(r) = self.select_here_add_word(v) { return r; } if let Some(r) = self.deselect_here_kind_word(v) { return r; } if let Some(r) = self.deselect_here_word(v) { return r; } if let Some(r) = self.select_here_kind_word(v) { return r; } if let Some(r) = self.select_here_word(v) { return r; } if let Some(r) = self.playhead_info_word(v) { return r; } if let Some(r) = self.link_note_word(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } // STRIASELECTHERE (SR9461): the select-here note (file tail); STRIAPLAYHEADINFO (SR9438): the playhead note (file tail); STRIALINKNOTE (SR9394): the link words' selection note (file tail); NLEHOSTSAVE (SR677): the save verb (file tail); STRIASELECTHEREKIND (SR9496): `select-here video|audio` (file tail); STRIADESELECTHERE (SR9513): the deselect-here note (file tail); STRIADESELECTHEREKIND (SR9532): `deselect-here video|audio` (file tail); STRIASELECTHEREADD (SR9545): `select-here add [video|audio]` (file tail); STRIASELECTHERETOGGLE (SR9566): `select-here toggle [video|audio]` (file tail)
+        if let Some(r) = self.select_at_word(v) { return r; } if let Some(r) = self.select_here_toggle_word(v) { return r; } if let Some(r) = self.select_here_add_word(v) { return r; } if let Some(r) = self.deselect_here_kind_word(v) { return r; } if let Some(r) = self.deselect_here_word(v) { return r; } if let Some(r) = self.select_here_kind_word(v) { return r; } if let Some(r) = self.select_here_word(v) { return r; } if let Some(r) = self.playhead_info_word(v) { return r; } if let Some(r) = self.link_note_word(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } // STRIASELECTHERE (SR9461): the select-here note (file tail); STRIAPLAYHEADINFO (SR9438): the playhead note (file tail); STRIALINKNOTE (SR9394): the link words' selection note (file tail); NLEHOSTSAVE (SR677): the save verb (file tail); STRIASELECTHEREKIND (SR9496): `select-here video|audio` (file tail); STRIADESELECTHERE (SR9513): the deselect-here note (file tail); STRIADESELECTHEREKIND (SR9532): `deselect-here video|audio` (file tail); STRIASELECTHEREADD (SR9545): `select-here add [video|audio]` (file tail); STRIASELECTHERETOGGLE (SR9566): `select-here toggle [video|audio]` (file tail); STRIASELECTAT (SR9586): `select-at <time>` (file tail)
         let r = match v {
             "play" => {
                 self.playing = !self.playing;
@@ -3365,6 +3365,40 @@ impl Face {
             Err(EditError::NoClip) => self.last_error = Some(format!("select-here {label}: no {of}clip under the playhead")),
             Err(EditError::NotKind) => self.last_error = Some(format!("select-here: '{kind}' is not add, toggle, video or audio")),
             Err(e) => self.last_error = Some(format!("{v}: {e}")),
+        }
+        Some(true)
+    }
+}
+
+// ---- STRIASELECTAT (LEDGER SR9586): the select-at note (named tail block) ----
+// `select-at <time>` runs through timeline_core's ONE verb dispatch (`EditorState::select_at_time`, the chain's one walk
+// at the typed tick), the time read by the editor's ONE reader `EditorState::at_time` (ticks, or a timecode through
+// `edl::parse_tc`). A success is the note `select-at <tc>: <n> clip(s) selected` (tc by the face's timecode-or-tick rule
+// `playhead_info_time`; n the whole set, link mates included); no clip under the time (past the end too) reads
+// `select-at: no clip at <tc>`; an unreadable time `select-at: '<arg>' is not a time`; the bare word (or blanks alone)
+// `select-at: usage: select-at <time>`. The selection is kept on every refusal. A view word: no undo step, not dirty, the
+// playhead untouched.
+impl Face {
+    /// STRIASELECTAT: the `select-at` word (bare included) and its note or refusal; `None` for any other word.
+    fn select_at_word(&mut self, v: &str) -> Option<bool> {
+        let arg = if v == "select-at" { "" } else { v.strip_prefix("select-at ")?.trim() };
+        if arg.is_empty() {
+            self.last_error = Some(String::from("select-at: usage: select-at <time>"));
+            return Some(true);
+        }
+        let Some(t) = self.state.at_time(arg) else {
+            self.last_error = Some(format!("select-at: '{arg}' is not a time"));
+            return Some(true);
+        };
+        let tc = playhead_info_time(&self.state.timeline, t);
+        match self.state.verb(v).unwrap_or(Err(EditError::NoClip)) {
+            Ok(()) => {
+                self.last_error = None;
+                let n = self.state.set.len();
+                self.note = Some(format!("select-at {tc}: {n} clip{} selected", if n == 1 { "" } else { "s" }));
+            }
+            Err(EditError::NoClip) => self.last_error = Some(format!("select-at: no clip at {tc}")),
+            Err(e) => self.last_error = Some(format!("select-at: {e}")),
         }
         Some(true)
     }

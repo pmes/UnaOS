@@ -187,6 +187,7 @@ fn token(face: &Face, tok: &str) -> Option<Vec<SMessage>> {
         [v] if nle_face::VERBS.contains(v) => SMessage::Input { target: SURFACE.into(), text: v.to_string() },
         [w @ ("kind" | "ease" | "select-here" | "deselect-here"), arg] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {arg}") }, // NLETRANSITIONFACE (SR691): `kind:W007`, `ease:in`; STRIASELECTHEREKIND (SR9496): `select-here:video`; STRIADESELECTHEREKIND (SR9532): `deselect-here:audio`
         ["select-here", a, b] => SMessage::Input { target: SURFACE.into(), text: format!("select-here {a} {b}") }, // STRIASELECTHEREADD (SR9545): `select-here:add:video`, the second part kept
+        ["select-at", rest @ ..] if !rest.is_empty() => SMessage::Input { target: SURFACE.into(), text: format!("select-at {}", rest.join(":")) }, // STRIASELECTAT (SR9586): `select-at:00:00:00:12`, the timecode's parts rejoined by `:`
         ["help"] => SMessage::Input { target: SURFACE.into(), text: "help".into() }, // NLE5DKEYSHELP (SR744) / NLE5DKEYSHELPBUTTON (SR765): the keys help word and button
         _ => return None,
     };
@@ -522,6 +523,7 @@ fn transport() -> TetraNode {
         button("playhead-info", "Playhead ?"), // STRIAPLAYHEADINFO (SR9438): what lies under the playhead on the face note (a view word)
         button("select-here", "Sel Here"), // STRIASELECTHERE (SR9461): every clip under the playhead selected (a view word)
         button("deselect-here", "Desel Here"), // STRIADESELECTHERE (SR9513): the selected clips under the playhead dropped (a view word)
+        button("select-at", "Select At"), // STRIASELECTAT (SR9586): every clip under a typed time selected (bare: the usage line)
         button("help", "?"), // NLE5DKEYSHELPBUTTON (SR765): the keys help overlay on / off (THE `help` verb, like `?`)
     ])
 }
@@ -1154,5 +1156,30 @@ mod striaselectheretoggle_tests {
         assert_eq!((f.state.selection, f.state.set.clone()), (Some((1, 0)), vec![(1, 0)]));
         assert_eq!((f.state.playhead, f.state.undo_depth(), f.dirty()), (0, 0, false), "a view word");
         assert_eq!(drive(&mut f, "select-here:toggle:up"), vec![String::from("select-here: 'up' is not add, toggle, video or audio")]);
+    }
+}
+
+// ---- STRIASELECTAT (LEDGER SR9586): `select-at:<time>` through `--do` (named tail block) ----
+#[cfg(test)]
+mod striaselectat_tests {
+    use super::*;
+
+    /// `--do select-at:00:00:00:12` (the timecode's colons rejoined) names no error, adds no undo step, leaves the
+    /// playhead at 0 and selects both clips under tick 12; the bare `select-at` (the button) words the usage line; the
+    /// `Select At` button sits before `help`.
+    #[test]
+    fn striaselectat_token() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let errors = drive(&mut f, "select-at:00:00:00:12");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(f.note.as_deref(), Some("select-at 00:00:00:12: 2 clips selected"));
+        assert_eq!((f.state.selection, f.state.set.clone()), (Some((0, 1)), vec![(0, 1), (1, 1)]));
+        assert_eq!((f.state.playhead, f.state.undo_depth(), f.dirty()), (0, 0, false), "a view word");
+        assert_eq!(drive(&mut f, "select-at"), vec![String::from("select-at: usage: select-at <time>")]);
+        let TetraNode::VStack(top) = editor_tree() else { panic!("not a VStack") };
+        let TetraNode::HStack(row) = &top[1] else { panic!("no transport row") };
+        let pairs: Vec<(&str, &str)> = row.iter().map(|b| match b { TetraNode::Button { id, label, .. } => (id.as_str(), label.as_str()), _ => ("", "") }).collect();
+        assert!(pairs.contains(&("select-at", "Select At")) && pairs.last() == Some(&("help", "?")), "{pairs:?}");
     }
 }

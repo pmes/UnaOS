@@ -3994,3 +3994,29 @@ fn striaselectheretoggle_face_word() {
     assert_eq!((face.state.playhead, face.state.undo_depth(), face.dirty()), (22, 0, false), "a view word: no step, not dirty");
     println!("striaselectheretoggle: set {:?}", face.state.set);
 }
+
+// ---- STRIASELECTAT (LEDGER SR9586): the select-at word on the face (named tail block) ----
+#[test]
+fn striaselectat_face_word() {
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl, src);
+    assert!(VERBS.contains(&"select-at") && VERBS.last() == Some(&"help"), "select-at, help last");
+    assert!(VERBS.iter().position(|w| *w == "select-at") < VERBS.iter().position(|w| *w == "help"));
+    assert!(face.verb("select-at 00:00:00:12"));
+    assert_eq!((face.last_error.as_deref(), face.note.as_deref()), (None, Some("select-at 00:00:00:12: 2 clips selected")));
+    assert_eq!((face.state.selection, face.state.set.clone()), (Some((0, 1)), vec![(0, 1), (1, 1)]));
+    assert!(face.verb("select-at 27"));
+    assert_eq!((face.last_error.as_deref(), face.note.as_deref()), (None, Some("select-at 00:00:01:02: 2 clips selected")));
+    assert_eq!(face.state.set, vec![(0, 2), (1, 2)]);
+    assert!(face.verb("select-at 22"));
+    assert_eq!(face.last_error.take().as_deref(), Some("select-at: no clip at 00:00:00:22"));
+    assert!(face.verb("select-at 99"));
+    assert_eq!(face.last_error.take().as_deref(), Some("select-at: no clip at 00:00:03:24"));
+    assert!(face.verb("select-at noon"));
+    assert_eq!(face.last_error.take().as_deref(), Some("select-at: 'noon' is not a time"));
+    assert!(face.verb("select-at"));
+    assert_eq!(face.last_error.take().as_deref(), Some("select-at: usage: select-at <time>"));
+    assert_eq!(face.state.set, vec![(0, 2), (1, 2)], "the selection kept on every refusal");
+    assert_eq!((face.state.playhead, face.state.undo_depth(), face.dirty()), (0, 0, false), "a view word: no step, not dirty");
+    println!("striaselectat: set {:?}", face.state.set);
+}

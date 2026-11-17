@@ -896,3 +896,33 @@ fn striaselectheretoggle_flips_under_playhead() {
     assert_eq!((st.selection, st.set.clone()), (Some((1, 0)), vec![(1, 0), (v2, 0)]), "V1 dropped though A1's mate");
     assert_eq!(st.undo_depth(), 0);
 }
+
+// ---- STRIASELECTAT (LEDGER SR9586): select-at <time>, every clip under a typed time (named tail block) ----
+#[test]
+fn striaselectat_selects_under_typed_time() {
+    let (mut tl, _a, b) = base();
+    tl.tracks[1].clips = vec![Clip::new(b, 0, 5, 12)];
+    tl.validate().unwrap();
+    let mut st = EditorState::new(tl);
+    assert_eq!(st.verb("select-at 00:00:00:12"), Some(Ok(())));
+    assert_eq!((st.selection, st.set.clone()), (Some((0, 1)), vec![(0, 1), (1, 0)]), "V1 and A1 under tick 12");
+    assert_eq!((st.playhead, st.undo_depth()), (0, 0), "the playhead untouched, no undo step");
+    st.select(0, 0).unwrap();
+    assert_eq!(st.verb("select-at 12"), Some(Ok(())), "a whole number of ticks");
+    assert_eq!((st.selection, st.set.clone()), (Some((0, 1)), vec![(0, 1), (1, 0)]));
+    assert_eq!(st.verb("select-at 3"), Some(Ok(())));
+    assert_eq!((st.selection, st.set.clone()), (Some((0, 0)), vec![(0, 0)]), "replaces the set");
+    for gone in ["select-at 25", "select-at 00:00:01:00"] {
+        assert_eq!(st.verb(gone), Some(Err(EditError::NoClip)), "{gone}: past the end");
+        assert_eq!(st.set, vec![(0, 0)], "{gone}: the selection kept");
+    }
+    for bad in ["select-at 1:2", "select-at 00:00:00:30", "select-at -3", "select-at x", "select-at  "] {
+        assert_eq!(st.verb(bad), Some(Err(EditError::NotTime)), "{bad}");
+    }
+    assert_eq!(st.verb("select-at"), None, "the bare word is the face's");
+    assert_eq!(st.at_time("00:00:01:02"), Some(27));
+    st.seek(15);
+    assert_eq!(st.verb("select-here"), Some(Ok(())), "select-here still walks the playhead");
+    assert_eq!((st.selection, st.set.clone()), (Some((0, 1)), vec![(0, 1), (1, 0)]));
+    assert_eq!(st.undo_depth(), 0);
+}

@@ -305,7 +305,7 @@ impl EditorState {
 /// NLE6KEYSLABELS (rmbp-ledger B968): `zoom0` puts the zoom back to [`ZOOM_DEFAULT`] (the kernel's `0` key).
 impl EditorState {
     pub fn verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
-        let ph = self.playhead; if let Some(r) = self.deselect_here_kind_verb(v) { return Some(r); } if let Some(r) = self.deselect_here_verb(v) { return Some(r); } if let Some(r) = self.select_here_kind_verb(v) { return Some(r); } if let Some(r) = self.select_here_verb(v) { return Some(r); } if let Some(r) = self.link_verb(v) { return Some(r); } if let Some(r) = self.alone_verb(v) { return Some(r); } if let Some(r) = self.select_linked_verb(v) { return Some(r); } if let Some(r) = self.size_verb(v) { return Some(r); } if let Some(r) = self.look_verb(v) { return Some(r); } // STRIASELECTHERE (SR9461): `select-here` (file tail); STRIACLIPLINK (SR863): `link` / `unlink` (file tail); STRIALINKMORE (SR967): `alone` (file tail); STRIALINKSELECT (SR9355): `select-linked` (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` (file tail); NLESIZEPOLICYUI (SR402): the `size` words (file tail); STRIASELECTHEREKIND (SR9496): `select-here video|audio` (file tail); STRIADESELECTHERE (SR9513): `deselect-here` (file tail); STRIADESELECTHEREKIND (SR9532): `deselect-here video|audio` (file tail)
+        let ph = self.playhead; if let Some(r) = self.select_at_verb(v) { return Some(r); } if let Some(r) = self.deselect_here_kind_verb(v) { return Some(r); } if let Some(r) = self.deselect_here_verb(v) { return Some(r); } if let Some(r) = self.select_here_kind_verb(v) { return Some(r); } if let Some(r) = self.select_here_verb(v) { return Some(r); } if let Some(r) = self.link_verb(v) { return Some(r); } if let Some(r) = self.alone_verb(v) { return Some(r); } if let Some(r) = self.select_linked_verb(v) { return Some(r); } if let Some(r) = self.size_verb(v) { return Some(r); } if let Some(r) = self.look_verb(v) { return Some(r); } // STRIASELECTHERE (SR9461): `select-here` (file tail); STRIACLIPLINK (SR863): `link` / `unlink` (file tail); STRIALINKMORE (SR967): `alone` (file tail); STRIALINKSELECT (SR9355): `select-linked` (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` (file tail); NLESIZEPOLICYUI (SR402): the `size` words (file tail); STRIASELECTHEREKIND (SR9496): `select-here video|audio` (file tail); STRIADESELECTHERE (SR9513): `deselect-here` (file tail); STRIADESELECTHEREKIND (SR9532): `deselect-here video|audio` (file tail); STRIASELECTAT (SR9586): `select-at <time>` (file tail)
         Some(match v {
             "prev" => {
                 self.nudge(-1);
@@ -839,8 +839,7 @@ impl EditorState {
 impl EditorState {
     /// STRIADESELECTHEREKIND: the clips under the playhead on `kind`'s tracks (every track for `None`), in the walk order.
     fn clips_here_of(&self, kind: Option<crate::Kind>) -> Vec<(usize, usize)> {
-        let tl = &self.timeline;
-        tl.clips_at(self.playhead).into_iter().filter(|&(t, _)| kind.map_or(true, |k| tl.tracks[t].kind == k)).collect()
+        self.clips_at_of(self.playhead, kind) // STRIASELECTAT (SR9586): the walk takes the tick, the playhead here (file tail)
     }
     /// STRIADESELECTHERE: the selected clips under the playhead dropped (every kind); refused `NoClip` when none is.
     pub fn deselect_here(&mut self) -> Result<(), EditError> {
@@ -949,5 +948,47 @@ impl EditorState {
     /// narrowing fn is `deselect_here_kind` (SR9532); it narrows by its own walk and cannot take a subset, hence this.
     fn drop_picks(&mut self, drops: &[(usize, usize)]) {
         self.set.retain(|p| !drops.contains(p));
+    }
+}
+
+// ---- STRIASELECTAT (LEDGER SR9586): select-at <time>, every clip under a typed time selected (named tail block) ----
+// NLE-SELECT-AT. `select-at <time>` selects every clip under a TYPED time, where `select-here` uses the playhead; the
+// playhead does not move. The time is read by ONE reader `at_time`: a whole number of ticks, else a timecode through the
+// tree's one parser `edl::parse_tc` (at the timeline's integer fps). The picks are THE one filtered walk, now
+// `clips_at_of(tick, kind)` (`clips_here_of` its one-line caller with the playhead), set through THE select-set road
+// `select_many` (link mates come); the primary is the walk's first pick, as `select-here`. A selection word: no commit,
+// no undo step. Refused `NoClip` with no clip under the time (past the end too; selection kept), `NotTime` for an
+// unreadable time. The bare word is not an editor word (the host face refuses it with its usage line).
+impl EditorState {
+    /// STRIASELECTAT: the clips showing tick `t` on `kind`'s tracks (every track for `None`), in the walk order.
+    fn clips_at_of(&self, t: i64, kind: Option<crate::Kind>) -> Vec<(usize, usize)> {
+        let tl = &self.timeline;
+        tl.clips_at(t).into_iter().filter(|&(i, _)| kind.map_or(true, |k| tl.tracks[i].kind == k)).collect()
+    }
+    /// STRIASELECTAT: THE read of a typed time: all ASCII digits are ticks, else `HH:MM:SS:FF` at the timeline's fps
+    /// (none on a non-integer time base); `None` when unreadable.
+    pub fn at_time(&self, arg: &str) -> Option<i64> {
+        let arg = arg.trim();
+        if !arg.is_empty() && arg.bytes().all(|b| b.is_ascii_digit()) {
+            return arg.parse::<i64>().ok();
+        }
+        edl::parse_tc(arg, self.timeline.fps()?, 0).ok()
+    }
+    /// STRIASELECTAT: every clip under tick `t` selected, replacing the set (the primary the walk's first pick); refused
+    /// `NoClip` (selection kept) when none is.
+    pub fn select_at_time(&mut self, t: i64) -> Result<(), EditError> {
+        let picks = self.clips_at_of(t, None);
+        let first = *picks.first().ok_or(EditError::NoClip)?;
+        self.select_many(&picks, false);
+        self.selection = Some(first);
+        Ok(())
+    }
+    /// The `select-at <time>` word of [`EditorState::verb`]; `None` for any other word (the bare word included).
+    fn select_at_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
+        let arg = v.strip_prefix("select-at ")?;
+        Some(match self.at_time(arg) {
+            Some(t) => self.select_at_time(t),
+            None => Err(EditError::NotTime),
+        })
     }
 }

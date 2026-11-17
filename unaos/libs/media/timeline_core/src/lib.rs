@@ -380,6 +380,7 @@ pub enum EditError {
     NoLink, // STRIALINKSELECT (SR9355): select-linked added no clip to the set
     NotKind, // STRIASELECTHEREKIND (SR9496): select-here's argument is not video or audio
     AllSelected, // STRIASELECTHEREADD (SR9545): select-here add found every clip under the playhead already selected
+    NotTime, // STRIASELECTAT (SR9586): select-at's argument is not a timecode or a whole number of ticks
 }
 
 impl core::fmt::Display for EditError {
@@ -403,6 +404,7 @@ impl core::fmt::Display for EditError {
             EditError::NoLink => "nothing linked to the selection to add",
             EditError::NotKind => "not video or audio", // STRIASELECTHEREKIND (SR9496)
             EditError::AllSelected => "every clip is already selected", // STRIASELECTHEREADD (SR9545)
+            EditError::NotTime => "not a time", // STRIASELECTAT (SR9586)
         })
     }
 }
