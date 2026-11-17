@@ -237,7 +237,7 @@ impl Face {
     }
     /// A transport verb ([`VERBS`]); false for any other word.
     pub fn verb(&mut self, v: &str) -> bool {
-        if let Some(r) = self.opacity_key_word(v) { return r; } if let Some(r) = self.opacity_word(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } // STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` and their note (file tail); STRIAOPACITYFACE (SR898): the opacity step words name the percent (file tail); NLEHOSTSAVE (SR677): the save verb (file tail)
+        if let Some(r) = self.undo_count_word(v) { return r; } if let Some(r) = self.opacity_key_word(v) { return r; } if let Some(r) = self.opacity_word(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } // STRIAUNDOCOUNT (SR9311): undo / redo name the two depths or refuse by name (file tail); STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` and their note (file tail); STRIAOPACITYFACE (SR898): the opacity step words name the percent (file tail); NLEHOSTSAVE (SR677): the save verb (file tail)
         let r = match v {
             "play" => {
                 self.playing = !self.playing;
@@ -3170,6 +3170,35 @@ impl Face {
             }
             Err(e) => self.last_error = Some(format!("{word}: {e}")),
         }
+        Some(true)
+    }
+}
+
+// ---- STRIAUNDOCOUNT (LEDGER SR9311): undo / redo say where the history stands (named tail block) ----
+// NLE-UNDO-STATUS. A bare `undo` / `redo` (button, typed word or key) whose stack is empty is refused by name on the
+// message row (`undo: nothing to undo` / `redo: nothing to redo`, SR934's text) and nothing moves; otherwise it runs
+// timeline_core's ONE dispatch and the face note reads `<word>: <n> back, <m> forward` (the two stacks' depths after the
+// step). `undo <n>` / `redo <n>` are not taken here.
+
+impl Face {
+    /// STRIAUNDOCOUNT: a bare undo / redo word, refused by name on an empty stack, else its depths on the note; `None`
+    /// for any other word.
+    fn undo_count_word(&mut self, v: &str) -> Option<bool> {
+        let (word, depth) = match v {
+            "undo" => ("undo", self.state.undo_depth()),
+            "redo" => ("redo", self.state.redo_depth()),
+            _ => return None,
+        };
+        if depth == 0 {
+            self.last_error = Some(format!("{word}: nothing to {word}"));
+            return Some(true);
+        }
+        if let Some(Err(e)) = self.state.verb(word) {
+            self.last_error = Some(format!("{word}: {e}"));
+            return Some(true);
+        }
+        self.last_error = None;
+        self.note = Some(format!("{word}: {} back, {} forward", self.state.undo_depth(), self.state.redo_depth()));
         Some(true)
     }
 }

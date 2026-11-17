@@ -255,13 +255,13 @@ fn witness(c: &Cli, mut face: Face) -> i32 {
     let meters = meters_json(c, &face) + &help_json(&face); // NLE5DKEYSHELP (SR744): `"help":true` while the keys help shows (file tail)
     let presses = presses_json(c, &presses); let export = export_json(&face) + &range_json(&face) + &reel_json(&face); // NLEFACEEXPORT (SR694): the running export's reading (file tail); NLE5DEXPORTRANGE (SR717): the marks' range (file tail); STRIAINFOREEL (SR743): the selected reel (file tail)
     println!(
-        "{{\"playhead\":{},\"tracks\":{},\"clips\":{},\"selection\":{sel},\"clip\":{clip},\"playing\":{},\"rate\":{},\"undo\":{},\"zoom\":{},\"w\":{width},\"h\":{height},\"fnv\":\"{:016x}\",\"errors\":\"{err}\",\"set\":{},\"transition\":{},\"dirty\":{}{meters}{presses}{fnvs}{export}{}}}",
+        "{{\"playhead\":{},\"tracks\":{},\"clips\":{},\"selection\":{sel},\"clip\":{clip},\"playing\":{},\"rate\":{},\"undo\":{},\"redo\":{},\"zoom\":{},\"w\":{width},\"h\":{height},\"fnv\":\"{:016x}\",\"errors\":\"{err}\",\"set\":{},\"transition\":{},\"dirty\":{}{meters}{presses}{fnvs}{export}{}}}",
         st.playhead,
         st.timeline.tracks.len(),
         clips,
         face.playing,
         face.rate,
-        st.undo_depth(),
+        st.undo_depth(), st.redo_depth(), // STRIAUNDOCOUNT (SR9311): the redo depth beside the undo count
         st.zoom,
         nle_face::fnv1a(&pixels),
         st.set.len(),
@@ -955,5 +955,29 @@ mod striaopacitykeysface_tests {
         assert_eq!(face.message_text().as_deref(), Some("opacity key cleared at 12"));
         assert_eq!(face.state.selected().map(|c| c.opacity_keys.is_empty()), Some(true));
         println!("striaopacitykeysface: buttons {:?}", &ids[n - 3..]);
+    }
+}
+
+// ---- STRIAUNDOCOUNT (LEDGER SR9311): the undo / redo tokens name the depths or refuse by name (named tail block) ----
+#[cfg(test)]
+mod striaundocount_tests {
+    use super::*;
+
+    /// `--do undo` on a fresh face is refused by name; `--do at:12:0,split,undo` has no error and the note names both
+    /// depths (the witness's `"redo"` field reads `redo_depth`); a second `redo` past the stack is refused by name.
+    #[test]
+    fn striaundocount_witness_tokens() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        assert_eq!(drive(&mut face, "undo"), vec!["undo: nothing to undo".to_string()]);
+        let errors = drive(&mut face, "at:12:0,split,undo");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.message_text().as_deref(), Some("undo: 0 back, 1 forward"));
+        assert_eq!((face.state.undo_depth(), face.state.redo_depth()), (0, 1));
+        let errors = drive(&mut face, "redo");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.message_text().as_deref(), Some("redo: 1 back, 0 forward"));
+        assert_eq!(drive(&mut face, "redo"), vec!["redo: nothing to redo".to_string()]);
+        println!("striaundocount: witness undo / redo tokens");
     }
 }

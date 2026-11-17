@@ -3922,3 +3922,45 @@ fn striakopacityrunline_adopt_keeps_its_size_on_the_kept_ticks() {
     assert!(sink.frames[1].2 == native[1].2 && sink.frames[2].2 == native[2].2, "kept ticks: B alone, as decoded");
     println!("striakopacityrunline: adopt kept ticks 1-2 at their own size");
 }
+
+// ---- STRIAUNDOCOUNT (LEDGER SR9311): undo / redo name the two depths, an empty stack is refused by name (named tail block) ----
+
+/// Two splits, then `undo` reads `undo: 1 back, 1 forward`, a second `undo: 0 back, 2 forward`, `redo` reads
+/// `redo: 1 back, 1 forward`, and Ctrl+z (the key road onto the same word) `undo: 0 back, 2 forward`; no error stands.
+#[test]
+fn striaundocount_note_names_both_depths() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.select(0, 1).unwrap();
+    face.state.seek(15);
+    assert!(face.verb("split"));
+    face.state.seek(17);
+    assert!(face.verb("split"));
+    assert_eq!((face.state.undo_depth(), face.state.redo_depth()), (2, 0));
+    assert!(face.verb("undo"));
+    assert_eq!((face.message_text().as_deref(), face.last_error.as_deref()), (Some("undo: 1 back, 1 forward"), None));
+    assert!(face.verb("undo"));
+    assert_eq!(face.message_text().as_deref(), Some("undo: 0 back, 2 forward"));
+    assert!(face.verb("redo"));
+    assert_eq!(face.message_text().as_deref(), Some("redo: 1 back, 1 forward"));
+    assert!(face.on(&bandy::SMessage::BrowserKey("Ctrl+z".into())));
+    assert_eq!(face.message_text().as_deref(), Some("undo: 0 back, 2 forward"));
+    assert!(face.last_error.is_none(), "{:?}", face.last_error);
+    println!("striaundocount: undo / redo notes name both depths");
+}
+
+/// On a fresh face `undo` and `redo` are taken (true) and refused by name on the message row; the timeline, both depths
+/// and the note do not move.
+#[test]
+fn striaundocount_empty_stack_refused_by_name() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    assert!(face.verb("undo"));
+    assert_eq!(face.last_error.take().as_deref(), Some("undo: nothing to undo"));
+    assert!(face.verb("redo"));
+    assert_eq!(face.last_error.take().as_deref(), Some("redo: nothing to redo"));
+    assert_eq!((&face.state.timeline, face.state.undo_depth(), face.state.redo_depth(), face.note.as_deref()), (&tl0, 0, 0, None));
+    println!("striaundocount: an empty stack is refused by name");
+}
