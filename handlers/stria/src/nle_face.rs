@@ -537,6 +537,7 @@ pub const KEYS: &[(&str, &str)] = &[
     ("Ctrl+Alt+Shift+W", "changed"), // STRIACHANGEDKEY (SR9378): the GTK chord (BrowserKey spelling) sends the parent word changed through Face::verb
     ("Ctrl+Alt+3", "paste-insert"), ("Shift+Insert", "paste"), // STRIAPASTEKEYSGTK (SR9389): GTK swallows every Ctrl / Meta chord on v as BrowserPaste (Shift dropped, none for an empty OS clipboard); these BrowserKey chords reach paste-insert and the editor's paste
     ("Ctrl+Alt+Shift+M", "mark-markers"), // STRIAMARKMARKERSKEY (SR9397): Ctrl+Alt+Shift+M marks the span between markers (GTK order Ctrl, Alt, Shift, Meta; Shift's keysym is M; a VERBS word: Face::verb)
+    ("Alt+Shift+Page_Up", "rows-up"), ("Alt+Shift+Page_Down", "rows-down"), // STRIAROWSKEYS (SR9399): GTK's Alt+Shift+Page chords step the first shown track row through the VERBS words
     ("?", "help"), // NLE5DKEYSHELP (SR744): `?` (Shift+/, text) shows the keys help over the timeline band (file tail)
     ("E", "export-skip"), // STRIAEXPORTQUEUELIST (SR932): Shift+e (text, both faces) skips the running export through the `export-skip` word; STRIAUNDOJUMP (SR934): `h` lists the undo history
     ("Shift+Escape", "export-skip"), // STRIAEXPORTQUEUETHREE (SR9042): GTK's Shift+Esc skips the running export (AppKit drops Escape; `E` is its key)
@@ -2657,6 +2658,7 @@ fn slipslide_word(v: &str) -> Option<String> { timeline_core::editor::slipslide_
     ("attrs-copy", "copy the clip's gain / fades / opacity"), ("attrs-paste", "paste gain / fades / opacity onto the selection"), // STRIAATTRSCLIPKEYS (SR9384)
     ("changed", "say how it differs from the save"), // STRIACHANGEDKEY (SR9378)
     ("mark-markers", "mark the export range between the markers around the playhead"), // STRIAMARKMARKERSKEY (SR9397)
+    ("rows-up", "show the track row above"), ("rows-down", "show the track row below"), // STRIAROWSKEYS (SR9399)
 pub use timeline_core::editor::{HELP, help_phrase}; // STRIAKHELP (SR9128): the phrases and their lookup live in timeline_core, the one table the kernel Player reads too (file tail)
 /// NLE5DKEYSHELP (SR744): the help's inset from the band's top and left (px).
 const HELP_PAD: f32 = 4.0;
@@ -17135,4 +17137,41 @@ fn around_len(v: &str) -> Option<Result<i64, String>> {
         _ => None,
     };
     Some(ok.ok_or_else(|| format!("play-around: {} is not 1 to {AROUND_MAX_SECS} seconds", rest.join(" "))))
+
+// ---- STRIAROWSKEYS (LEDGER SR9399): the first-shown-row chords (named tail block) ----
+// GTK's `Alt+Shift+Page_Up` / `Alt+Shift+Page_Down` (KEYS; GDK names the Page keys the same under Shift) send SR9356's
+// `rows-up` / `rows-down`: VERBS words, so `Face::key` hands them to `Face::verb` and the parent's `rows_scroll_word` (view
+// state only: no undo step, not dirty, refused by name at either end). The help names them (HELP).
+
+#[cfg(test)]
+mod striarowskeys_tests {
+    use super::*;
+
+    /// A 320x100 face at 64 px rows: Page_Down reaches the second row and is refused at the last, Page_Up comes back and is
+    /// refused at the first; as text the chords are not taken; no undo step, not dirty; each chord is in its word's help row.
+    #[test]
+    fn striarowskeys_chords_scroll_and_refuse() {
+        let (tl, src) = synth_fixture();
+        let mut f = Face::new(EditorState::new(tl), src, (320, 100), PixelOrder::Rgba, false);
+        let key = |f: &mut Face, k: &str| f.on(&SMessage::BrowserKey(k.into()));
+        assert!(f.verb("rows+"));
+        assert!(key(&mut f, "Alt+Shift+Page_Down"));
+        assert_eq!((f.row0(), f.last_error.take()), (1, None));
+        assert!(key(&mut f, "Alt+Shift+Page_Down"));
+        assert_eq!((f.row0(), f.last_error.take()), (1, Some("rows-down: the last track row is in view".to_string())));
+        assert!(key(&mut f, "Alt+Shift+Page_Up"));
+        assert_eq!((f.row0(), f.last_error.take()), (0, None));
+        assert!(key(&mut f, "Alt+Shift+Page_Up"));
+        assert_eq!((f.row0(), f.last_error.take()), (0, Some("rows-up: the first track row is at the top".to_string())));
+        assert!(!f.on(&SMessage::BrowserText("Alt+Shift+Page_Up".into())), "a named chord is read from BrowserKey only");
+        assert_eq!((f.state.undo_depth(), f.dirty()), (0, false));
+        let rows = help_rows();
+        for (k, w) in [("Alt+Shift+Page_Up", "rows-up"), ("Alt+Shift+Page_Down", "rows-down")] {
+            assert!(KEYS.contains(&(k, w)), "{k}");
+            let row = rows.iter().find(|r| r.0.split(" / ").any(|x| x == k)).expect("a help row");
+            assert_eq!(row.1, help_phrase(w));
+            assert_ne!(row.1, w, "{w}: a phrase, not the word");
+        }
+        println!("striarowskeys: Page_Down -> row0 1, both ends refused by name, help rows named");
+    }
 }
