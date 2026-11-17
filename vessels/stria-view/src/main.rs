@@ -185,7 +185,7 @@ fn token(face: &Face, tok: &str) -> Option<Vec<SMessage>> {
         }
         ["wheel", n] => SMessage::BrowserScroll(0.0, -nle_face::WHEEL_STEP * px(n)?, 0),
         [v] if nle_face::VERBS.contains(v) => SMessage::Input { target: SURFACE.into(), text: v.to_string() },
-        [w @ ("kind" | "ease" | "key-for" | "words"), arg] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {arg}") }, // NLETRANSITIONFACE (SR691): `kind:W007`, `ease:in`
+        [w @ ("kind" | "ease" | "key-for" | "words" | "key-of"), arg] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {arg}") }, // STRIAKEYOF (SR9502): `key-of:<key name>` (a key name holds no colon); NLETRANSITIONFACE (SR691): `kind:W007`, `ease:in`
         ["help"] => SMessage::Input { target: SURFACE.into(), text: "help".into() }, // NLE5DKEYSHELP (SR744) / NLE5DKEYSHELPBUTTON (SR765): the keys help word and button
         _ => return None,
     };
@@ -525,6 +525,7 @@ fn transport() -> TetraNode {
         button("marker-clips", "Mark Clips"), // STRIAMARKERCLIPS (SR9396): a marker at every unmarked clip start on the target track (THE `marker-clips` verb)
         button("key-for", "Key ?"), // STRIAKEYFOR (SR9450): the bare `key-for` word (a refusal that says how to name a word); `--do key-for:<word>` notes its keys
         button("words", "Words ?"), // STRIAWORDS (SR9471): the bare `words` notes the count; `--do words:<text>` lists the words containing it
+        button("key-of", "Key Of ?"), // STRIAKEYOF (SR9502): the bare `key-of` word (a refusal that says how to name a key); `--do key-of:<key name>` notes the action it fires
         button("help", "?"), // NLE5DKEYSHELPBUTTON (SR765): the keys help overlay on / off (THE `help` verb, like `?`)
     ])
 }
@@ -1042,5 +1043,34 @@ mod striawords_tests {
         assert_eq!(face.note.as_deref(), Some(format!("words: {} words, {} key actions, try words <text>", nle_face::VERBS.len(), nle_face::KEYS.iter().map(|k| k.1).enumerate().filter(|&(i, a)| !nle_face::VERBS.contains(&a) && !nle_face::KEYS[..i].iter().any(|k| k.1 == a)).count()).as_str()));
         assert!(!face.dirty());
         println!("striawords witness: words:zoom -> zoom- (-), zoom+ (+)");
+    }
+}
+
+// ---- STRIAKEYOF (LEDGER SR9502): the Key Of ? button and `key-of:<key name>` on the witness (named tail block) ----
+#[cfg(test)]
+mod striakeyof_tests {
+    use super::*;
+
+    /// STRIAKEYOF M3: the `key-of` button sits before `?` and sends the bare word (taken, refused true); `--do
+    /// key-of:Ctrl+Alt+Shift+I` and `--do key-of:Space` note the action and its phrase through the arg arm.
+    #[test]
+    fn striakeyof_button_and_arg_arm() {
+        let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
+        let pos = |w: &str| row.iter().position(|b| matches!(b, TetraNode::Button { id, .. } if id == w)).unwrap_or_else(|| panic!("{w} button"));
+        assert!(pos("key-of") < pos("help"));
+        let TetraNode::Button { label, action, .. } = &row[pos("key-of")] else { panic!("not a button") };
+        assert_eq!(label, "Key Of ?");
+        let SMessage::Input { target, text } = action else { panic!("not an Input") };
+        assert_eq!((target.as_str(), text.as_str()), (SURFACE, "key-of"));
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        drive(&mut face, "key-of:Ctrl+Alt+Shift+I");
+        assert_eq!(face.note.as_deref(), Some("key-of Ctrl+Alt+Shift+I: marker-clips (drop a marker at every clip start)"));
+        drive(&mut face, "key-of:Space");
+        assert_eq!(face.note.as_deref(), Some("key-of Space: play (play / pause)"));
+        drive(&mut face, "key-of");
+        assert_eq!(face.last_error.take().as_deref(), Some("key-of: name a key (key-of <key name>)"));
+        assert!(!face.dirty());
+        println!("striakeyof witness: key-of:Space -> {:?}", face.note);
     }
 }

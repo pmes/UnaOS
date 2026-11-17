@@ -154,7 +154,7 @@ pub fn synth_fixture() -> (Timeline, Sources) {
 /// The transport verbs a button (or the headless witness) fires as `SMessage::Input { target: SURFACE, text }`.
 /// NLESIZEPOLICYUI (SR402): `size` cycles the selected clip's reel's size policy (timeline_core's `EditorState::verb`).
 /// NLEHOSTSAVE (SR677): `save` writes the timeline to the document's path through timeline_core's ONE writer.
-pub const VERBS: [&str; 40] = ["play", "prev", "next", "split", "delete", "undo", "redo", "zoom-", "zoom+", "[", "]", "{", "}", "lift", "size", "save", "export", "in", "out", "kind", "ease", "slip-", "slip+", "slide-", "slide+", "mark", "unmark", "title", "marker-", "marker+", "cut-", "cut+", "marker colour", "marker range", "marker-first", "marker-last", "marker-clips", "key-for", "words", "help"]; // STRIAWORDS (SR9471): `words [<text>]` lists the VERBS words containing the text (file tail); STRIAKEYFOR (SR9450): `key-for <word>` notes the keys bound to a word (file tail); STRIAMARKERCLIPS (SR9396): `marker-clips` marks every clip start on the target track (file tail); STRIAMARKEREDGE (SR9354): `marker-first` / `marker-last` seek the first / last marker (timeline_core editor.rs tail); STRIAMARKERJUMPKEYSNEXT (SR984): `marker colour [<name>]` / `marker range` style the playhead's marker (file tail); NLEFACEEXPORT (SR694): `export [<dir>] [h264|png|i420|y4m|raw]` off the face's thread (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` cycle the selected transition (file tail); NLE5DEXPORTRANGE (SR717): `in` / `out` mark the export range (file tail); NLE3ESLIPFACE (SR737): one-frame slip / slide (file tail); NLE5DKEYSHELPBUTTON (SR765): help (file tail); STRIATITLECLIP (SR828): title (file tail); STRIAMARKERS (SR835): `mark [<name>]` / `unmark` at the playhead (file tail); STRIAMARKERJUMP (SR894): `marker-` / `marker+` / `cut-` / `cut+` jump the playhead to the previous / next marker / clip edge (timeline_core editor.rs tail)
+pub const VERBS: [&str; 41] = ["play", "prev", "next", "split", "delete", "undo", "redo", "zoom-", "zoom+", "[", "]", "{", "}", "lift", "size", "save", "export", "in", "out", "kind", "ease", "slip-", "slip+", "slide-", "slide+", "mark", "unmark", "title", "marker-", "marker+", "cut-", "cut+", "marker colour", "marker range", "marker-first", "marker-last", "marker-clips", "key-for", "words", "key-of", "help"]; // STRIAKEYOF (SR9502): `key-of <key name>` notes the action a key fires (file tail); STRIAWORDS (SR9471): `words [<text>]` lists the VERBS words containing the text (file tail); STRIAKEYFOR (SR9450): `key-for <word>` notes the keys bound to a word (file tail); STRIAMARKERCLIPS (SR9396): `marker-clips` marks every clip start on the target track (file tail); STRIAMARKEREDGE (SR9354): `marker-first` / `marker-last` seek the first / last marker (timeline_core editor.rs tail); STRIAMARKERJUMPKEYSNEXT (SR984): `marker colour [<name>]` / `marker range` style the playhead's marker (file tail); NLEFACEEXPORT (SR694): `export [<dir>] [h264|png|i420|y4m|raw]` off the face's thread (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` cycle the selected transition (file tail); NLE5DEXPORTRANGE (SR717): `in` / `out` mark the export range (file tail); NLE3ESLIPFACE (SR737): one-frame slip / slide (file tail); NLE5DKEYSHELPBUTTON (SR765): help (file tail); STRIATITLECLIP (SR828): title (file tail); STRIAMARKERS (SR835): `mark [<name>]` / `unmark` at the playhead (file tail); STRIAMARKERJUMP (SR894): `marker-` / `marker+` / `cut-` / `cut+` jump the playhead to the previous / next marker / clip edge (timeline_core editor.rs tail)
 
 /// One editor window's model: the state, the media, the canvas size and pixel order, the transport.
 pub struct Face {
@@ -236,7 +236,7 @@ impl Face {
     }
     /// A transport verb ([`VERBS`]); false for any other word.
     pub fn verb(&mut self, v: &str) -> bool {
-        if let Some(r) = self.words_verb(v) { return r; } if let Some(r) = self.key_for_verb(v) { return r; } if let Some(r) = self.marker_clips_verb(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } if let Some(r) = self.marker_verb(v) { return r; } if let Some(r) = self.jump_verb(v) { return r; } if let Some(r) = self.marker_style_verb(v) { return r; } // STRIAMARKERCLIPS (SR9396): `marker-clips`, first (file tail); STRIAMARKERJUMPKEYSNEXT (SR984): `marker colour` / `marker range` (file tail); NLEHOSTSAVE (SR677): the save verb (file tail)
+        if let Some(r) = self.key_of_verb(v) { return r; } if let Some(r) = self.words_verb(v) { return r; } if let Some(r) = self.key_for_verb(v) { return r; } if let Some(r) = self.marker_clips_verb(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } if let Some(r) = self.marker_verb(v) { return r; } if let Some(r) = self.jump_verb(v) { return r; } if let Some(r) = self.marker_style_verb(v) { return r; } // STRIAMARKERCLIPS (SR9396): `marker-clips`, first (file tail); STRIAMARKERJUMPKEYSNEXT (SR984): `marker colour` / `marker range` (file tail); NLEHOSTSAVE (SR677): the save verb (file tail)
         let r = match v {
             "play" => {
                 self.playing = !self.playing;
@@ -3394,4 +3394,40 @@ fn key_actions() -> Vec<&'static str> {
 /// What a `words` count names: `words and actions` when any hit is not a [`VERBS`] word, else `words`.
 fn words_noun(hits: &[&'static str]) -> &'static str {
     if hits.iter().any(|h| !VERBS.contains(h)) { "words and actions" } else { "words" }
+}
+
+// ---- STRIAKEYOF (LEDGER SR9502): the key-of word names the action a key fires (named tail block) ----
+// `key-of <key name>` (the Key Of ? button sends the bare word) is a view word: it touches no state, so no undo step
+// and the document is not dirty. The name is matched whole, ASCII case-sensitive, against the parent's ONE key table
+// [`key_table`] as the key road matches it, or against a key's shown name through the ONE [`key_label`] (`Space` finds
+// the space key). A success is the face `note` (`key-of Ctrl+Alt+Shift+I: marker-clips (drop a marker at every clip
+// start)`, the phrase through the ONE [`help_phrase`] and left out when it is the action itself; `key-of F5: no
+// action`), the bare word a refusal `last_error` (`key-of: name a key (key-of <key name>)`).
+// Owed: NLE-KEY-OF-KERNEL (the kernel Player names the action of an EDIT_KEYS key).
+
+/// The action the key named `name` fires: the first [`key_table`] entry whose name is `name`, or whose shown name
+/// ([`key_label`]) is `name`. `None` when no key of that name fires anything.
+pub fn action_of(name: &str) -> Option<&'static str> {
+    key_table().iter().find(|&&(k, _)| k == name || key_label(k) == Some(name)).map(|&(_, a)| a)
+}
+
+impl Face {
+    /// The `key-of` word: its note or refusal; `None` for any other word.
+    fn key_of_verb(&mut self, v: &str) -> Option<bool> {
+        let mut w = v.split_ascii_whitespace();
+        if w.next() != Some("key-of") {
+            return None;
+        }
+        let name = w.collect::<Vec<_>>().join(" ");
+        if name.is_empty() {
+            self.last_error = Some(String::from("key-of: name a key (key-of <key name>)"));
+        } else if let Some(act) = action_of(&name) {
+            let phrase = help_phrase(act);
+            let tail = if phrase != act { format!(" ({phrase})") } else { String::new() };
+            self.note = Some(format!("key-of {name}: {act}{tail}"));
+        } else {
+            self.note = Some(format!("key-of {name}: no action"));
+        }
+        Some(true)
+    }
 }
