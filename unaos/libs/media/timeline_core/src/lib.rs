@@ -475,6 +475,8 @@ pub enum EditError {
     AlignNone,
     /// STRIATRACKDUP (SR9320): no selected clip to name the track to duplicate, an extra word, or its kind already at [`TRACKS_PER_KIND`] tracks.
     TrackDup,
+    /// STRIATRACKCLEAR (SR9321): `track-clear` with no selected clip and no row index, a row word that is not a number, or an extra word.
+    TrackClear,
 }
 
 impl core::fmt::Display for EditError {
@@ -533,6 +535,7 @@ impl core::fmt::Display for EditError {
             EditError::Center => "clip-center needs a selected clip",
             EditError::AlignNone => "align-here needs a selected clip",
             EditError::TrackDup => "no track to duplicate: select a clip on it, at most 9 tracks of a kind",
+            EditError::TrackClear => "no track to clear: select a clip on it, or name its row",
         })
     }
 }
@@ -7503,6 +7506,22 @@ impl Timeline {
         }
         tl.audio_xfades.extend(copies);
         tl.audio_xfades.sort_by_key(|x| (x.track, x.at));
+
+// ---- STRIATRACKCLEAR (LEDGER SR9321): one track emptied, the rest untouched (named tail block) ----
+// `clear_track` removes every clip and transition of one track and every explicit audio crossfade record on it, as ONE
+// value (no ripple: every other track's clips, transitions and records stay byte-identical; the track and its kind stay).
+// It does not go through `lift_many`: `retarget_transitions` refuses there when a transition's cut disappears, which on a
+// cleared track is every cut. A derived audio crossfade a cleared video transition implied ends with it, as
+// `remove_transition` already does. `validate` stays the one gate. Owed: NLE-TRACK-CLEAR-LOCK (no track lock on this
+// cut), NLE-TRACK-CLEAR-LINK (no clip link on this cut).
+impl Timeline {
+    /// STRIATRACKCLEAR: `track` with no clips, no transitions and no audio crossfade records; `EditError::NoTrack` past the end.
+    pub fn clear_track(&self, track: usize) -> Result<Timeline, EditError> {
+        let mut tl = self.clone();
+        let tr = tl.tracks.get_mut(track).ok_or(EditError::NoTrack)?;
+        tr.clips.clear();
+        tr.transitions.clear();
+        tl.audio_xfades.retain(|x| x.track != track);
         tl.validate()?;
         Ok(tl)
     }

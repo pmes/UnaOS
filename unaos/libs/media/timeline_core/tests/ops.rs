@@ -7539,4 +7539,53 @@ fn striatrackdup_copy_after_and_xfades() {
     assert_eq!(back.tracks.iter().map(|t| (t.kind, t.clips.clone())).collect::<Vec<_>>(), d.tracks.iter().map(|t| (t.kind, t.clips.clone())).collect::<Vec<_>>());
     assert_eq!(back.audio_xfades.iter().map(|x| (x.track, x.at)).collect::<Vec<_>>(), vec![(2, 10)]);
     println!("striatrackdup: V1 copied to V2, A1's crossfade at track 2; tenth refused");
+// ---- STRIATRACKCLEAR (LEDGER SR9321): one track emptied, the rest untouched (named tail block) ----
+
+/// base() with A1 holding V1's two clips, a Dissolve on V1's cut at 10 and an explicit audio crossfade on A1's cut there.
+fn striatrackclear_tl() -> Timeline {
+    let (mut tl, a, b) = base();
+    tl.tracks[1].clips = vec![Clip::new(a, 0, 10, 0), Clip::new(b, 20, 30, 10)];
+    let tl = tl.add_transition(0, 10, timeline_core::TransitionKind::Dissolve, 2).unwrap();
+    tl.add_audio_xfade(1, 10, 4, timeline_core::Curve::EqualPower).unwrap()
+}
+
+/// `clear_track(0)` empties V1's clips and transitions and keeps A1 and its record; `clear_track(1)` drops A1's record and
+/// keeps V1; an empty track clears to an equal value; a row past the tracks is `NoTrack`.
+#[test]
+fn striatrackclear_clear_track_leaves_the_rest() {
+    let tl = striatrackclear_tl();
+    let v = tl.clear_track(0).unwrap();
+    assert!(v.tracks[0].clips.is_empty() && v.tracks[0].transitions.is_empty());
+    assert_eq!((v.tracks[0].kind, v.tracks.len()), (Kind::Video, 2));
+    assert_eq!((&v.tracks[1], &v.audio_xfades), (&tl.tracks[1], &tl.audio_xfades));
+    let a = tl.clear_track(1).unwrap();
+    assert!(a.tracks[1].clips.is_empty() && a.audio_xfades.is_empty());
+    assert_eq!(a.tracks[0], tl.tracks[0]);
+    assert_eq!(v.clear_track(0).unwrap(), v);
+    assert_eq!(tl.clear_track(2), Err(EditError::NoTrack));
+    println!("striatrackclear: V1 cleared keeps A1 and its crossfade; A1 cleared keeps V1");
+}
+
+/// The word: one undo step that undo restores, the selection cleared; an empty row commits nothing; refusals by name.
+#[test]
+fn striatrackclear_word_is_one_commit() {
+    use timeline_core::editor::EditorState;
+    let tl = striatrackclear_tl();
+    let mut st = EditorState::new(tl.clone());
+    assert_eq!(st.verb("track-clear"), Some(Err(EditError::TrackClear)));
+    st.select(1, 0).unwrap();
+    assert_eq!(st.verb("track-clear"), Some(Ok(())));
+    assert_eq!((st.undo_depth(), st.selection, st.set.is_empty()), (1, None, true));
+    assert_eq!(st.timeline, tl.clear_track(1).unwrap());
+    assert_eq!(st.verb("track-clear 1"), Some(Ok(())));
+    assert_eq!(st.undo_depth(), 1, "an empty track commits nothing");
+    assert!(st.undo());
+    assert_eq!(st.timeline, tl);
+    assert_eq!(st.verb("track-clear 0"), Some(Ok(())));
+    assert_eq!(st.timeline, tl.clear_track(0).unwrap());
+    assert_eq!(st.verb("track-clear 9"), Some(Err(EditError::NoTrack)));
+    assert_eq!(st.verb("track-clear x"), Some(Err(EditError::TrackClear)));
+    assert_eq!(st.verb("track-clear 0 1"), Some(Err(EditError::TrackClear)));
+    assert_eq!(st.verb("track-clearx"), None);
+    println!("striatrackclear: track-clear one undo step; empty row none; {}", EditError::TrackClear);
 }
