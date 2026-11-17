@@ -185,7 +185,7 @@ fn token(face: &Face, tok: &str) -> Option<Vec<SMessage>> {
         }
         ["wheel", n] => SMessage::BrowserScroll(0.0, -nle_face::WHEEL_STEP * px(n)?, 0),
         [v] if nle_face::VERBS.contains(v) => SMessage::Input { target: SURFACE.into(), text: v.to_string() },
-        [w @ ("kind" | "ease"), arg] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {arg}") }, // NLETRANSITIONFACE (SR691): `kind:W007`, `ease:in`
+        [w @ ("kind" | "ease" | "marker-move"), arg] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {arg}") }, // STRIAMARKERMOVE (SR9385): `marker-move:20`; NLETRANSITIONFACE (SR691): `kind:W007`, `ease:in`
         ["help"] => SMessage::Input { target: SURFACE.into(), text: "help".into() }, // NLE5DKEYSHELP (SR744) / NLE5DKEYSHELPBUTTON (SR765): the keys help word and button
         _ => return None,
     };
@@ -985,5 +985,29 @@ mod striamarkerjumpkeysnext_tests {
         assert!(face.verb("marker range"));
         assert_eq!(markers_json(&face), r#","markers":[{"t":12,"name":"M1","colour":"red","len":8}]"#);
         println!("striamarkerjumpkeysnext witness: {}", markers_json(&face));
+    }
+}
+
+// ---- STRIAMARKERMOVE (LEDGER SR9385): the `marker-move:<tick>` token (named tail block) ----
+
+#[cfg(test)]
+mod striamarkermove_tests {
+    use super::*;
+
+    /// STRIAMARKERMOVE M3: `marker-move:20` is the face's `marker-move 20`; driven, it moves the playhead's marker and the
+    /// playhead; no button carries it (VERBS untouched).
+    #[test]
+    fn striamarkermove_token_moves_the_marker() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        assert!(matches!(token(&face, "marker-move:20").as_deref(), Some([SMessage::Input { text, .. }]) if text == "marker-move 20"));
+        assert!(!nle_face::VERBS.contains(&"marker-move"));
+        face.state.seek(12);
+        assert!(face.verb("mark"));
+        let _ = face.last_error.take();
+        let errors = drive(&mut face, "marker-move:20");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!((face.state.playhead, face.state.timeline.marker_at(20).map(|m| m.name.clone())), (20, Some("M1".to_string())));
+        println!("striamarkermove witness: {}", markers_json(&face));
     }
 }
