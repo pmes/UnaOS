@@ -5448,4 +5448,68 @@ fn striacliplabelkernel_bare_label_note_as_the_player_reads_it() {
     st.deselect();
     assert_eq!(st.verb("label"), Some(Err(EditError::NoClip)));
     println!("striacliplabelkernel: N -> {:?}", st.label_note("label"));
+
+// ---- STRIAEXTENDRIPPLE (LEDGER SR9249): extend-in-ripple / extend-out-ripple through the ripple trims (named tail block) ----
+
+/// A[13,23)@0 selected at 15: `extend-out-ripple` is `ripple_trim_out` at 28 (B to 15, the second A to 30) where plain
+/// `extend-out` is `Overlap`; A[23,33)@25 at 18: `extend-in-ripple` is `ripple_trim_in` at 16 (at 25 kept) where plain
+/// `extend-in` is `Overlap`. One undo step each, selection and playhead kept; a V1 + A1 set grows both in ONE commit.
+#[test]
+fn striaextendripple_words_are_the_ripple_trims() {
+    let tl0 = striatoptail_state(false).timeline;
+    let cases = [
+        ((0, 0), 15, "extend-out-ripple", "extend-out", tl0.ripple_trim_out(0, 0, 28).unwrap()),
+        ((0, 2), 18, "extend-in-ripple", "extend-in", tl0.ripple_trim_in(0, 2, 16).unwrap()),
+    ];
+    for ((t, i), ph, w, plain, want) in cases {
+        let mut st = striatoptail_state(false);
+        st.select(t, i).unwrap();
+        st.seek(ph);
+        assert_eq!(st.verb(plain), Some(Err(EditError::Overlap)), "{plain}");
+        assert_eq!(st.verb(w), Some(Ok(())), "{w}");
+        assert_eq!(st.timeline, want, "{w}");
+        assert_eq!((st.undo_depth(), st.playhead, st.selection), (1, ph, Some((t, i))), "{w}");
+        assert!(st.undo());
+        assert_eq!(st.timeline, tl0, "{w}: one undo step");
+    }
+    let mut st = striatoptail_state(false);
+    st.select(0, 0).unwrap();
+    st.seek(15);
+    assert_eq!(st.verb("extend-out-ripple"), Some(Ok(())));
+    let cl = &st.timeline.tracks[0].clips;
+    assert_eq!((cl[0].src_out, cl[0].at, cl[1].at, cl[2].at), (28, 0, 15, 30));
+    let mut st = striatoptail_state(true);
+    st.select(0, 2).unwrap();
+    st.select_add(1, 2).unwrap();
+    st.seek(18);
+    assert_eq!(st.verb("extend-in-ripple"), Some(Ok(())));
+    assert_eq!(st.undo_depth(), 1);
+    for t in 0..2 {
+        assert_eq!(st.timeline.tracks[t].clips[2], Clip::new(SourceId(0), 16, 33, 25), "track {t}");
+    }
+    println!("striaextendripple: extend-out-ripple at 15 -> A[13,28)@0 B@15 A@30; extend-in-ripple at 18 -> A[16,33)@25; V1 + A1 in one commit");
+}
+
+/// Refused by name, nothing changed: nothing selected or the playhead not outside on that side (`NoClip`), no source past
+/// the tail (`OutOfSource`), none before the head (`Negative`).
+#[test]
+fn striaextendripple_refusals_change_nothing() {
+    let cases: [(Option<(usize, usize)>, i64, &str, EditError); 5] = [
+        (None, 22, "extend-in-ripple", EditError::NoClip),
+        (Some((0, 2)), 27, "extend-in-ripple", EditError::NoClip),
+        (Some((0, 2)), 27, "extend-out-ripple", EditError::NoClip),
+        (Some((0, 2)), 80, "extend-out-ripple", EditError::OutOfSource),
+        (Some((0, 1)), 5, "extend-in-ripple", EditError::Negative),
+    ];
+    for (pick, ph, w, e) in cases {
+        let mut st = striatoptail_state(true);
+        let tl0 = st.timeline.clone();
+        if let Some((t, i)) = pick {
+            st.select(t, i).unwrap();
+        }
+        st.seek(ph);
+        assert_eq!(st.verb(w), Some(Err(e)), "{w} at {ph}");
+        assert_eq!((&st.timeline, st.undo_depth()), (&tl0, 0), "{w} at {ph}");
+    }
+    println!("striaextendripple: NoClip / OutOfSource / Negative refused whole");
 }

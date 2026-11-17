@@ -8212,8 +8212,8 @@ impl EditorState {
 // own named error (`Negative`: the source has no more at the head; `OutOfSource`: none past the tail; `Overlap`: a
 // neighbour is in the way), returned whole with nothing committed. The selection and the playhead stay.
 impl EditorState {
-    /// Extend every selected clip's `edge` out to the playhead (when the playhead lies outside it on that side), ONE commit.
-    pub fn extend(&mut self, edge: Edge) -> Result<(), EditError> {
+    /// Extend every selected clip's `edge` out to the playhead (when the playhead lies outside it on that side; `ripple`: through the ripple trims, which keep `at` and push the rest of the track), ONE commit.
+    pub fn extend(&mut self, edge: Edge, ripple: bool) -> Result<(), EditError> {
         let ph = self.playhead;
         let outside = |tl: &Timeline, (t, i): (usize, usize)| {
             tl.tracks.get(t).and_then(|tr| tr.clips.get(i)).is_some_and(|c| match edge {
@@ -8231,8 +8231,8 @@ impl EditorState {
         for &(t, i) in picks.iter().rev() {
             let k = tl.tracks[t].clips[i].key_tick(ph);
             tl = match edge {
-                Edge::In => tl.trim_in(t, i, k)?,
-                Edge::Out => tl.trim_out(t, i, k)?,
+                Edge::In => if ripple { tl.ripple_trim_in(t, i, k)? } else { tl.trim_in(t, i, k)? },
+                Edge::Out => if ripple { tl.ripple_trim_out(t, i, k)? } else { tl.trim_out(t, i, k)? },
             };
         }
         self.commit(tl);
@@ -8240,12 +8240,14 @@ impl EditorState {
     }
     /// The extend words of [`EditorState::verb`]; `None` for any other word.
     fn extend_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
-        let edge = match v {
-            "extend-in" => Edge::In,
-            "extend-out" => Edge::Out,
+        let (edge, ripple) = match v {
+            "extend-in" => (Edge::In, false),
+            "extend-out" => (Edge::Out, false),
+            "extend-in-ripple" => (Edge::In, true),
+            "extend-out-ripple" => (Edge::Out, true),
             _ => return None,
         };
-        Some(self.extend(edge))
+        Some(self.extend(edge, ripple))
     }
 }
 // ---- STRIACLIPDUPMORE (LEDGER SR9230): a dup carries the joins between its copied neighbours (named tail block) ----
@@ -8594,3 +8596,13 @@ impl EditorState {
         }
     }
 }
+
+// ---- STRIAEXTENDRIPPLE (LEDGER SR9249): extend-in-ripple / extend-out-ripple through the ripple trims (named tail block) ----
+// The parent's `EditorState::extend` takes `ripple`: the same picks and the same descending loop go through
+// `Timeline::ripple_trim_in` / `ripple_trim_out`, which keep the clip's `at` and shift every later clip, transition and audio
+// crossfade of its track by the length change, so a growing clip meets no neighbour. `extend-out-ripple` (playhead after the
+// clip) puts the out edge ON the playhead and pushes what follows on by `playhead - end`. `extend-in-ripple` (playhead
+// before the clip) grows the head by `at - playhead` frames of handle with `at` kept, pushing the clip's tail and what
+// follows on by the same amount (the inverse of `top-ripple`; a form that pulls what precedes is owed, NLE-EXTEND-PULL).
+// Descending (track, idx) stays valid: a ripple moves only clips after its pick. Refusals are `validate`'s by name
+// (`Negative`, `OutOfSource`, `Handle` / `Transition`), returned whole with nothing committed.
