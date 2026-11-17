@@ -4293,3 +4293,33 @@ fn striapastekeysgtk_shift_insert_pastes_without_the_os_clipboard() {
     assert_eq!((face.state.undo_depth(), face.last_error.clone()), (1, None));
     println!("striapastekeysgtk: Shift+Insert pastes B at 35 with no BrowserPaste");
 }
+
+// ---- STRIACLIPBOARDNOTE (LEDGER SR9501): the clipboard-info word's note (named tail block) ----
+
+/// `clipboard-info` is a VERBS word before `help` (by position); through `Face::verb` it notes `empty`, then the count,
+/// the recorded tracks and the span of what copy put on the clipboard, a missing track as `?`; it edits nothing.
+#[test]
+fn striaclipboardnote_face_note() {
+    let c = VERBS.iter().position(|w| *w == "clipboard-info").expect("clipboard-info");
+    assert!(c < VERBS.iter().position(|w| *w == "help").expect("help"));
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl.clone(), src);
+    assert!(face.verb("clipboard-info"));
+    assert_eq!((face.note.clone(), face.last_error.clone()), (Some("clipboard-info: empty".to_string()), None));
+    face.state.select(0, 0).unwrap();
+    assert!(face.verb("copy"));
+    assert!(face.verb("clipboard-info"));
+    assert_eq!(face.note.as_deref(), Some("clipboard-info: 1 clip from V1, 00:00:00:10"));
+    face.state.select_add(1, 2).unwrap();
+    assert!(face.verb("copy"));
+    face.state.seek(30);
+    let before = (face.state.timeline.clone(), face.state.playhead, face.state.set.clone(), face.state.timeline.marks, face.state.undo_depth());
+    assert!(face.verb("clipboard-info"));
+    assert_eq!(face.note.as_deref(), Some("clipboard-info: 2 clips from V1 and A1, 00:00:01:10"));
+    assert_eq!((face.state.timeline.clone(), face.state.playhead, face.state.set.clone(), face.state.timeline.marks, face.state.undo_depth()), before);
+    assert!(!face.dirty(), "a view word");
+    face.state.timeline.tracks.pop();
+    assert!(face.verb("clipboard-info"));
+    assert_eq!(face.note.as_deref(), Some("clipboard-info: 2 clips from V1 and ?, 00:00:01:10"));
+    println!("striaclipboardnote: empty, 1 clip from V1, 2 clips from V1 and A1, then V1 and ?");
+}

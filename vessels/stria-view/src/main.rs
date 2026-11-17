@@ -520,6 +520,7 @@ fn transport() -> TetraNode {
         button("opacity-", "Opacity -"), button("opacity+", "Opacity +"), button("opacity-key", "Key"), button("opacity-unkey", "Unkey"), // STRIAOPACITYKEYSFACE (SR9085): the opacity point at the playhead set / cleared (THE `opacity-key` / `opacity-unkey` verbs); STRIAOPACITYFACE (SR898): the selected clips' opacity 10 % down / up (THE `opacity-` / `opacity+` verbs)
         button("copy", "Copy"), button("cut", "Cut"), button("paste", "Paste"), // STRIACOPYPASTE (SR854): the selection onto the clipboard / lifted onto it / laid at the playhead on the selected track
         button("paste-insert", "Paste Insert"), button("paste-over", "Paste Over"), button("dup", "Dup"), button("dup-ripple", "Dup Ripple"), button("copy-here", "Copy Here"), // STRIAPASTEHERE (SR9318): a copy of the selection at the playhead on its own tracks (THE `copy-here` verb); STRIACLIPDUP (SR9202): a copy of each selected clip after the set's last clip, refused on overlap / rippling (THE `dup` / `dup-ripple` verbs); STRIAPASTEINSERT (SR896): the clipboard laid at the playhead rippling the track / carving what is there
+        button("clipboard-info", "Clipboard ?"), // STRIACLIPBOARDNOTE (SR9501): a note naming what copy / cut put on the clipboard (THE face word `clipboard-info`)
         button("help", "?"), // NLE5DKEYSHELPBUTTON (SR765): the keys help overlay on / off (THE `help` verb, like `?`)
     ])
 }
@@ -1309,5 +1310,33 @@ mod striawitnesscliptext_tests {
         assert_eq!(face.state.undo_depth(), 1);
         assert_eq!(drive(&mut face, "clip:bogus"), vec!["bad token clip:bogus".to_string()]);
         println!("striawitnesscliptext witness: clip:empty key:Ctrl+v -> nothing; clip:text -> paste");
+    }
+}
+
+// ---- STRIACLIPBOARDNOTE (LEDGER SR9501): the Clipboard ? button and the `clipboard-info` `--do` word (named tail block) ----
+
+#[cfg(test)]
+mod striaclipboardnote_tests {
+    use super::*;
+
+    /// `--do clipboard-info` on an empty clipboard notes `empty`; `at:12:0,copy,clipboard-info` notes B off V1 (10 ticks);
+    /// the word edits nothing and its button sits before the help button.
+    #[test]
+    fn striaclipboardnote_witness_copy_then_note() {
+        let (tl, src) = nle_face::synth_fixture();
+        let tl0 = tl.clone();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        assert!(drive(&mut face, "clipboard-info").is_empty());
+        assert_eq!(face.note.as_deref(), Some("clipboard-info: empty"));
+        let errors = drive(&mut face, "at:12:0,copy,clipboard-info");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.note.as_deref(), Some("clipboard-info: 1 clip from V1, 00:00:00:10"));
+        assert_eq!((face.state.timeline.clone(), face.state.undo_depth(), face.last_error.clone()), (tl0, 0, None));
+        let TetraNode::VStack(top) = editor_tree() else { panic!("not a VStack") };
+        let TetraNode::HStack(row) = &top[1] else { panic!("no transport row") };
+        let words: Vec<String> = row.iter().filter_map(|b| match b { TetraNode::Button { action: SMessage::Input { text, .. }, .. } => Some(text.clone()), _ => None }).collect();
+        let c = words.iter().position(|w| w == "clipboard-info").expect("clipboard-info");
+        assert!(c < words.iter().position(|w| w == "help").expect("help"));
+        println!("striaclipboardnote witness: {:?}", face.note);
     }
 }

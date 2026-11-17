@@ -154,7 +154,7 @@ pub fn synth_fixture() -> (Timeline, Sources) {
 /// The transport verbs a button (or the headless witness) fires as `SMessage::Input { target: SURFACE, text }`.
 /// NLESIZEPOLICYUI (SR402): `size` cycles the selected clip's reel's size policy (timeline_core's `EditorState::verb`).
 /// NLEHOSTSAVE (SR677): `save` writes the timeline to the document's path through timeline_core's ONE writer.
-pub const VERBS: [&str; 38] = ["play", "prev", "next", "split", "delete", "undo", "redo", "zoom-", "zoom+", "[", "]", "{", "}", "lift", "size", "save", "export", "in", "out", "kind", "ease", "slip-", "slip+", "slide-", "slide+", "opacity-", "opacity+", "opacity-key", "opacity-unkey", "copy", "cut", "paste", "paste-insert", "paste-over", "dup", "dup-ripple", "copy-here", "help"]; // STRIAPASTEHERE (SR9318): `copy-here [insert]` a copy of the selection at the playhead (timeline_core editor.rs tail); STRIAOPACITYKEYSFACE (SR9085): `opacity-key` / `opacity-unkey` are transport buttons (the point at the playhead); STRIAOPACITYFACE (SR898): `opacity-` / `opacity+` step the selection's opacity 10 % (file tail); NLEFACEEXPORT (SR694): `export [<dir>] [h264|png|i420|y4m|raw]` off the face's thread (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` cycle the selected transition (file tail); NLE5DEXPORTRANGE (SR717): `in` / `out` mark the export range (file tail); NLE3ESLIPFACE (SR737): one-frame slip / slide (file tail); NLE5DKEYSHELPBUTTON (SR765): help (file tail); STRIACOPYPASTE (SR854): copy / cut / paste of the selection at the playhead (timeline_core editor.rs); STRIAPASTEINSERT (SR896): paste-insert / paste-over (timeline_core editor.rs); STRIACLIPDUP (SR9202): dup / dup-ripple lay the set's copies after its last clip (timeline_core editor.rs)
+pub const VERBS: [&str; 39] = ["play", "prev", "next", "split", "delete", "undo", "redo", "zoom-", "zoom+", "[", "]", "{", "}", "lift", "size", "save", "export", "in", "out", "kind", "ease", "slip-", "slip+", "slide-", "slide+", "opacity-", "opacity+", "opacity-key", "opacity-unkey", "copy", "cut", "paste", "paste-insert", "paste-over", "dup", "dup-ripple", "copy-here", "clipboard-info", "help"]; // STRIACLIPBOARDNOTE (SR9501): `clipboard-info` notes what copy / cut put on the clipboard (file tail); STRIAPASTEHERE (SR9318): `copy-here [insert]` a copy of the selection at the playhead (timeline_core editor.rs tail); STRIAOPACITYKEYSFACE (SR9085): `opacity-key` / `opacity-unkey` are transport buttons (the point at the playhead); STRIAOPACITYFACE (SR898): `opacity-` / `opacity+` step the selection's opacity 10 % (file tail); NLEFACEEXPORT (SR694): `export [<dir>] [h264|png|i420|y4m|raw]` off the face's thread (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` cycle the selected transition (file tail); NLE5DEXPORTRANGE (SR717): `in` / `out` mark the export range (file tail); NLE3ESLIPFACE (SR737): one-frame slip / slide (file tail); NLE5DKEYSHELPBUTTON (SR765): help (file tail); STRIACOPYPASTE (SR854): copy / cut / paste of the selection at the playhead (timeline_core editor.rs); STRIAPASTEINSERT (SR896): paste-insert / paste-over (timeline_core editor.rs); STRIACLIPDUP (SR9202): dup / dup-ripple lay the set's copies after its last clip (timeline_core editor.rs)
 
 /// One editor window's model: the state, the media, the canvas size and pixel order, the transport.
 pub struct Face {
@@ -237,7 +237,7 @@ impl Face {
     }
     /// A transport verb ([`VERBS`]); false for any other word.
     pub fn verb(&mut self, v: &str) -> bool {
-        if let Some(r) = self.opacity_key_word(v) { return r; } if let Some(r) = self.opacity_word(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } // STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` and their note (file tail); STRIAOPACITYFACE (SR898): the opacity step words name the percent (file tail); NLEHOSTSAVE (SR677): the save verb (file tail)
+        if let Some(r) = self.clipboard_note_word(v) { return r; } if let Some(r) = self.opacity_key_word(v) { return r; } if let Some(r) = self.opacity_word(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } // STRIACLIPBOARDNOTE (SR9501): the clipboard-info note (file tail); STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` and their note (file tail); STRIAOPACITYFACE (SR898): the opacity step words name the percent (file tail); NLEHOSTSAVE (SR677): the save verb (file tail)
         let r = match v {
             "play" => {
                 self.playing = !self.playing;
@@ -3195,4 +3195,58 @@ impl Face {
             _ => None,
         }
     }
+}
+
+// ---- STRIACLIPBOARDNOTE (LEDGER SR9501): the clipboard-info word's note (named tail block) ----
+// NLE-CLIPBOARD-INFO. `clipboard-info` (a VERBS word, the `Clipboard ?` button) reads the editor's clipboard (SR854's pub
+// `EditorState.clipboard`: each entry the track index and kind recorded at copy time, and the clip) and leaves the face
+// note `clipboard-info: <n> clip(s) from <tracks>, <length>` or `clipboard-info: empty`. A view word: no edit, no undo
+// step, not dirty; the playhead, the selection and the marks untouched. Owed: NLE-CLIPBOARD-INFO-KEY,
+// NLE-CLIPBOARD-INFO-KERNEL, NLE-CLIPBOARD-INFO-STALE-TRACK.
+
+impl Face {
+    /// STRIACLIPBOARDNOTE: the `clipboard-info` word's note; `None` for any other word.
+    fn clipboard_note_word(&mut self, v: &str) -> Option<bool> {
+        if v != "clipboard-info" {
+            return None;
+        }
+        let tl = &self.state.timeline;
+        let clip = &self.state.clipboard;
+        let note = match (clip.iter().map(|e| e.2.at).min(), clip.iter().map(|e| e.2.end()).max()) {
+            (Some(a), Some(b)) => {
+                let mut idx: Vec<(usize, Kind)> = clip.iter().map(|e| (e.0, e.1)).collect();
+                idx.sort_by_key(|e| e.0);
+                idx.dedup_by_key(|e| e.0);
+                let labels: Vec<String> = idx.iter().map(|&(t, k)| clipboard_track(tl, t, k)).collect();
+                let tracks = match labels.split_last() {
+                    Some((last, [])) => last.clone(),
+                    Some((last, rest)) => format!("{} and {last}", rest.join(", ")),
+                    None => String::new(),
+                };
+                let n = clip.len();
+                format!("clipboard-info: {n} {} from {tracks}, {}", if n == 1 { "clip" } else { "clips" }, clipboard_len(tl, b - a))
+            }
+            _ => String::from("clipboard-info: empty"),
+        };
+        self.last_error = None;
+        self.note = Some(note);
+        Some(true)
+    }
+}
+
+/// STRIACLIPBOARDNOTE: a recorded clipboard track as `V<n>` / `A<n>` (the RECORDED kind's letter, [`Timeline::track_number`]);
+/// `?` when the index no longer exists or its track's kind is no longer the recorded one. The fold swaps this body for
+/// `Timeline::track_label` (STRIATRACKLABEL, a sibling branch) once it lands.
+fn clipboard_track(tl: &Timeline, track: usize, kind: Kind) -> String {
+    match (tl.tracks.get(track), tl.track_number(track)) {
+        (Some(tr), Some(n)) if tr.kind == kind => format!("{}{n}", if kind == Kind::Video { "V" } else { "A" }),
+        _ => String::from("?"),
+    }
+}
+
+/// STRIACLIPBOARDNOTE: a length of `t` ticks as the message row words it: `HH:MM:SS:FF` when the time base is an integer
+/// fps, the bare tick count otherwise. The fold swaps this body for `timeline_core::editor::jump_tc(tl, t)` (SR9303, a
+/// sibling branch) once it lands.
+fn clipboard_len(tl: &Timeline, t: i64) -> String {
+    tl.fps().map_or_else(|| t.to_string(), |f| timeline_core::edl::timecode(t, f))
 }
