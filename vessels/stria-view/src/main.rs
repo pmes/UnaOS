@@ -1206,3 +1206,20 @@ mod striacliplisttrack_tests {
         assert_eq!(f.last_error.take().as_deref(), Some("clip-list: no such track V9"));
     }
 }
+
+// ---- STRIACLIPLISTHERE (LEDGER SR9638): `clip-list:here` through `--do` (named tail block) ----
+#[cfg(test)]
+mod striacliplisthere_tests {
+    use super::*;
+
+    /// `--do clip-list:here` reaches the here note through the existing arg arm with no error and no undo step.
+    #[test]
+    fn striacliplisthere_do_here() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let errors = drive(&mut f, "clip-list:here");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!((f.last_error.take(), f.note.as_deref()), (None, Some("clip-list here: 2 clips: V1: [A 00:00:00:00]; A1: [A 00:00:00:00]")));
+        assert_eq!((f.state.undo_depth(), f.dirty(), f.state.selection), (0, false, None), "a view word");
+    }
+}
