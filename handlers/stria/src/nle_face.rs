@@ -527,6 +527,7 @@ pub const KEYS: &[(&str, &str)] = &[
     ("Ctrl+Alt+bracketleft", "in-"), ("Ctrl+Alt+bracketright", "in+"), ("Ctrl+Alt+semicolon", "out-"), ("Ctrl+Alt+apostrophe", "out+"), ("Ctrl+Alt+o", "marks-here"), ("Ctrl+Alt+w", "marks-all"), // STRIAMARKSKEYS (SR9367): GTK's Ctrl+Alt chords fire the export-mark words through the VERBS road (AppKit Meta twins owed: NLE-MARKS-KEYS-MAC)
     ("Ctrl+Alt+e", "goto-edit"), ("Ctrl+Alt+Shift+E", "goto-redo"), ("Ctrl+Alt+Shift+G", "goto-saved"), // STRIAGOTOKEYS (SR9363): GTK Ctrl+Alt chords (BrowserKey spelling) send the parent chain's goto words through Face::verb
     ("Ctrl+Alt+slash", "clip-center"), // STRIACLIPCENTERKEY (SR9368): GTK's Ctrl+Alt+/ (BrowserKey, keysym `slash`) sends the VERBS word clip-center
+    ("Ctrl+Alt+Shift+S", "mark-selection"), ("Ctrl+Alt+Shift+K", "mark-clip"), ("Ctrl+Alt+Shift+T", "mark-track"), // STRIAMARKSPANKEYS (SR9371): GTK's Ctrl+Alt+Shift chords send the mark span VERBS words (Ctrl+C is the surface's copy: K for the clip)
     ("?", "help"), // NLE5DKEYSHELP (SR744): `?` (Shift+/, text) shows the keys help over the timeline band (file tail)
     ("E", "export-skip"), // STRIAEXPORTQUEUELIST (SR932): Shift+e (text, both faces) skips the running export through the `export-skip` word; STRIAUNDOJUMP (SR934): `h` lists the undo history
     ("Shift+Escape", "export-skip"), // STRIAEXPORTQUEUETHREE (SR9042): GTK's Shift+Esc skips the running export (AppKit drops Escape; `E` is its key)
@@ -2651,6 +2652,7 @@ fn slipslide_word(v: &str) -> Option<String> { timeline_core::editor::slipslide_
     ("in-", "export in one frame earlier"), ("in+", "export in one frame later"), ("out-", "export out one frame earlier"), ("out+", "export out one frame later"), ("marks-here", "export marks to the playhead, length kept"), ("marks-all", "export marks over the whole programme"), // STRIAMARKSKEYS (SR9367)
     ("goto-edit", "go to where the last edit changed it"), ("goto-redo", "go to where the redo would change it"), ("goto-saved", "go to where it differs from the save"), // STRIAGOTOKEYS (SR9363)
     ("clip-center", "center the selection on the playhead"), // STRIACLIPCENTERKEY (SR9368)
+    ("mark-selection", "marks over the selection's span"), ("mark-clip", "marks over the clip at the playhead"), ("mark-track", "marks over the track's span"), // STRIAMARKSPANKEYS (SR9371)
 pub use timeline_core::editor::{HELP, help_phrase}; // STRIAKHELP (SR9128): the phrases and their lookup live in timeline_core, the one table the kernel Player reads too (file tail)
 /// NLE5DKEYSHELP (SR744): the help's inset from the band's top and left (px).
 const HELP_PAD: f32 = 4.0;

@@ -24071,3 +24071,45 @@ fn striaclipcenterkey_chord_centers_and_helps() {
     assert_eq!(face.message_text().as_deref(), Some("clip-center: 00:00:00:23"));
     println!("striaclipcenterkey: Ctrl+Alt+slash -> clip-center: A@25 -> 23, note 00:00:00:23; help row {:?}", help_phrase(chord.1));
 }
+
+// ---- STRIAMARKSPANKEYS (LEDGER SR9371): GTK's Ctrl+Alt+Shift chords send the mark span words (named tail block) ----
+
+/// The three chords are KEYS rows right before `?` and their phrases HELP rows right before `help`; each word is a VERBS
+/// word and its help row names its chord. `Ctrl+Alt+Shift+T` (nothing selected) marks V1's span (0, 35) with the parent's
+/// note; `Ctrl+Alt+Shift+S` names the selection's span; `Ctrl+Alt+Shift+K` the clip at the playhead, refused in a gap;
+/// a chord as text, and `Ctrl+Alt+Shift+C` (the GTK surface's copy, never a key), are not taken.
+#[test]
+fn striamarkspankeys_chords_send_the_mark_span_words() {
+    use stria::nle_face::{EditorState, Face, HELP, KEYS, PixelOrder, VERBS, help_phrase, help_rows, synth_fixture};
+    let rows = [("Ctrl+Alt+Shift+S", "mark-selection"), ("Ctrl+Alt+Shift+K", "mark-clip"), ("Ctrl+Alt+Shift+T", "mark-track")];
+    let k = KEYS.iter().position(|r| *r == ("?", "help")).unwrap();
+    assert_eq!(&KEYS[k - 3..k], &rows);
+    let h = HELP.iter().position(|r| r.0 == "help").unwrap();
+    assert_eq!(HELP[h - 3..h].iter().map(|r| r.0).collect::<Vec<_>>(), vec!["mark-selection", "mark-clip", "mark-track"]);
+    let help = help_rows();
+    for (c, w) in rows {
+        assert!(VERBS.contains(&w), "{w}");
+        assert!(help.iter().any(|(keys, p)| *p == help_phrase(w) && keys.split(" / ").any(|x| x == c)), "{c} {w}");
+        assert_ne!(help_phrase(w), w, "{w} has a phrase");
+    }
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    let key = |f: &mut Face, k: &str| f.on(&bandy::SMessage::BrowserKey(k.into()));
+    assert!(!face.on(&bandy::SMessage::BrowserText("Ctrl+Alt+Shift+T".into())), "a chord is a key name, not text");
+    assert!(key(&mut face, "Ctrl+Alt+Shift+T"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("mark-track: 00:00:00:00 .. 00:00:01:10")));
+    assert_eq!(face.state.timeline.marks, (Some(0), Some(35)));
+    face.state.select_many(&[(0, 0), (1, 2)], false);
+    assert!(key(&mut face, "Ctrl+Alt+Shift+S"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("mark-selection: 00:00:00:00 .. 00:00:01:10")));
+    face.state.seek(27);
+    assert!(key(&mut face, "Ctrl+Alt+Shift+K"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("mark-clip: 00:00:01:00 .. 00:00:01:10")));
+    assert_eq!(face.state.timeline.marks, (Some(25), Some(35)));
+    face.state.seek(22);
+    assert!(key(&mut face, "Ctrl+Alt+Shift+K"));
+    assert_eq!((face.last_error.take().as_deref(), face.note.as_deref()), (Some("mark-clip: no such clip"), None));
+    assert_eq!(face.state.timeline.marks, (Some(25), Some(35)));
+    assert!(!key(&mut face, "Ctrl+Alt+Shift+C"), "C is the surface's copy chord: not a KEYS row");
+    println!("striamarkspankeys: Ctrl+Alt+Shift+T / S / K -> mark-track / mark-selection / mark-clip; C not taken");
+}
