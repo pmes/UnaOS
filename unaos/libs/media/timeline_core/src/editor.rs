@@ -3690,7 +3690,7 @@ impl crate::Curve {
 // a track by its `Timeline::track_number` label; `target off` clears it; an unknown label (or more words) is
 // `EditError::NoTrack`. Every insert road (`insert_selected`, `insert_reel`, `place_marked`: all six insert words) lays on
 // the target when one is set; a target of another kind than the road's own track is `EditError::Kind` (`move_clip`'s rule).
-// Owed: NLE-INSERT-TARGET-PAINT (the band marks the target's header). NLE-INSERT-KERNEL: the Player's `A` steps the target (STRIAKTARGET SR9182).
+// NLE-INSERT-TARGET-PAINT: view.rs `paint_target` marks the target row on both faces (STRIATARGETPAINT SR9197; the header click owed). NLE-INSERT-KERNEL: the Player's `A` steps the target (STRIAKTARGET SR9182).
 impl EditorState {
     /// The track an insert road lays on: the target when one is set (another kind than `track`'s: `Kind`; gone:
     /// `NoTrack`), else `track`.

@@ -8242,7 +8242,7 @@ mod striametersnext_tests {
 // `insert-all` / `insert-marked-all` are SR924's laid words too (the laid line names the clip they lay); `target` goes through
 // timeline_core's ONE dispatch (`EditorState::verb`: session state, no undo step, the document stays clean) and leaves
 // `target: V2` / `target: off` in SR924's `laid` note (cleared by the next taken input); a refusal is `<word>: <why>`.
-// Owed: NLE-INSERT-TARGET-PAINT (the band marks the target's header).
+// NLE-INSERT-TARGET-PAINT: timeline_core view.rs `paint_target` marks the target row, no face code (STRIATARGETPAINT SR9197); owed NLE-INSERT-TARGET-HEADER-CLICK.
 
 impl Face {
     /// The `target` words: timeline_core's dispatch, then the note (`Some(true)`); `None` for any other word.

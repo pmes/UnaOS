@@ -352,7 +352,7 @@ pub fn paint_in(st: &EditorState, l: Layout, order: Order, mut labels: Option<&m
         c.rect(x0, y0 + 2, x0 + HANDLE_W, y1 - 2, HANDLE);
         c.rect(x1 - HANDLE_W, y0 + 2, x1, y1 - 2, HANDLE); pan_curve(&mut c, &l, st, row, clip); paint_opacity_keys(&mut c, l, &clip, y0, y1); // STRIAPANAUTOWRITE (SR9084): the selected keyed audio clip's pan curve, nothing unkeyed (file tail); STRIAOPACITYKEYSFACE (SR9085): the primary's opacity curve and points (file tail)
     }
-    paint_grade_badges(&mut c, l, st); paint_links(&mut c, l, st); paint_xkeys(&mut c, l, st); paint_transitions(&mut c, l, st); paint_audio_xfades(&mut c, l, st, &mut labels); paint_headers(&mut c, l, st, &mut labels); paint_reverse_badges(&mut c, l, st); // STRIAAUDIOCROSSFADE (SR860): the explicit audio crossfades' brackets (file tail) // STRIAGRADEFACE (SR899): a graded clip's badge, nothing at identity (file tail) // STRIALINKTRIM (SR910): the chain mark on linked clips (file tail); STRIATRACKSTHREE (SR9038): the header column, nothing while `left` is 0 (file tail); STRIAXFORMKEYSNAV (SR9069): a keyed clip's point marks (file tail); STRIAREVERSEEDIT (SR9094): a reversed body's badge, nothing when none is reversed (file tail)
+    paint_grade_badges(&mut c, l, st); paint_links(&mut c, l, st); paint_xkeys(&mut c, l, st); paint_transitions(&mut c, l, st); paint_audio_xfades(&mut c, l, st, &mut labels); paint_headers(&mut c, l, st, &mut labels); paint_reverse_badges(&mut c, l, st); paint_target(&mut c, l, st); // STRIAAUDIOCROSSFADE (SR860): the explicit audio crossfades' brackets (file tail) // STRIAGRADEFACE (SR899): a graded clip's badge, nothing at identity (file tail) // STRIALINKTRIM (SR910): the chain mark on linked clips (file tail); STRIATRACKSTHREE (SR9038): the header column, nothing while `left` is 0 (file tail); STRIAXFORMKEYSNAV (SR9069): a keyed clip's point marks (file tail); STRIAREVERSEEDIT (SR9094): a reversed body's badge, nothing when none is reversed (file tail); STRIATARGETPAINT (SR9197): the insert target row's left-edge bar, nothing with no target (file tail)
     // The playhead, through the ruler and the tracks.
     let px = l.x_of(st.playhead);
     c.rect(px, ry, px + 1, h as i64, PLAYHEAD);
@@ -9306,5 +9306,109 @@ mod striabandcursorcost_tests {
         assert_eq!(Drag::cursor_at(&st, l, 140.0, 90.0), "grab", "a body");
         assert_eq!(Drag::cursor_at(&st, l, 10.0, 10.0), "default", "the preview band");
         assert_eq!(st.transition, None, "asking selected nothing");
+// ---- STRIATARGETPAINT (LEDGER SR9197): the insert target's mark on the band (named tail block) ----
+// The insert words' target track (`EditorState.target`, SR985: set by `target` through `EditorState::verb`, stepped by
+// both faces' `A`, SR9182) is marked by THE painter: a `TARGET_W` px bar in `TARGET` at the target row's left edge (this
+// cut has no header column: rows run from x 0). No target paints NOTHING, so every golden stays byte-identical. The
+// kernel Player's band calls the same `paint_in` on the state its `A` steps, so the bar shows there with no vplay.rs
+// edit. Owed: NLE-INSERT-TARGET-HEADER-CLICK (a click on the header sets the target through `target <label>`; refused on
+// this cut because a zone at x 0 would take the leftmost pixels from the clip starting there: the click and this mark
+// move to the header column `paint_headers` of exec-rmbp-striatracksthree at the fold).
+
+/// The target mark's ink.
+pub const TARGET: [u8; 4] = [0x40, 0xd0, 0xff, 255];
+/// The target mark's width (px), from the row's left edge.
+pub const TARGET_W: i64 = 3;
+
+/// The target row's bar; nothing when no target is set or the target is not a painted row.
+fn paint_target(c: &mut Canvas, l: Layout, st: &EditorState) {
+    let Some(row) = st.target.filter(|&r| r < l.rows && r < st.timeline.tracks.len()) else { return };
+    let y0 = l.row_y(row);
+    c.rect(0, y0, TARGET_W, y0 + ROW_H as i64, TARGET);
+}
+
+#[cfg(test)]
+mod striatargetpaint_tests {
+    use super::*;
+    use crate::{Clip, Timeline};
+
+    /// V1 (NLEFXA 0..20 at 0), V2 (NLEFXA 20..30 at 4), A1 (NLEFXA 0..20 at 0), playhead 10 (the playhead line off x 0..3).
+    fn striatargetpaint_state() -> EditorState {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("NLEFXA", 40);
+        tl.add_track(Kind::Video);
+        tl.add_track(Kind::Video);
+        tl.add_track(Kind::Audio);
+        tl.tracks[0].clips = alloc::vec![Clip::new(a, 0, 20, 0)];
+        tl.tracks[1].clips = alloc::vec![Clip::new(a, 20, 30, 4)];
+        tl.tracks[2].clips = alloc::vec![Clip::new(a, 0, 20, 0)];
+        let mut st = EditorState::new(tl);
+        st.seek(10);
+        st
+    }
+
+    fn px_at(px: &[u8], w: u32, x: i64, y: i64) -> [u8; 4] {
+        let i = (y as usize * w as usize + x as usize) * 4;
+        [px[i], px[i + 1], px[i + 2], px[i + 3]]
+    }
+
+    /// Target off paints byte-identically to a state that never had one (`target` then `target off` included).
+    #[test]
+    fn striatargetpaint_off_paints_nothing() {
+        let st = striatargetpaint_state();
+        let l = Layout::of_role(Role::Tracks, 320, 136, &st);
+        let base = paint_in(&st, l, Order::Rgba, None, None);
+        let mut off = st.clone();
+        assert_eq!(off.verb("target V2"), Some(Ok(())));
+        assert_eq!(off.verb("target off"), Some(Ok(())));
+        assert_eq!(off.target, None);
+        assert_eq!(paint_in(&off, l, Order::Rgba, None, None), base, "no target: not one byte moves");
+        assert_eq!(paint(&off, 320, 200, Order::Bgra, None, None), paint(&st, 320, 200, Order::Bgra, None, None));
+    }
+
+    /// Each target row paints the bar over x 0..TARGET_W of its whole row and nothing else: every other pixel is the
+    /// no-target picture's.
+    #[test]
+    fn striatargetpaint_each_target_row_paints_the_bar() {
+        let st = striatargetpaint_state();
+        let l = Layout::of_role(Role::Tracks, 320, 136, &st);
+        let base = paint_in(&st, l, Order::Rgba, None, None);
+        for row in 0..3usize {
+            let mut t = st.clone();
+            t.set_target(Some(row)).unwrap();
+            let px = paint_in(&t, l, Order::Rgba, None, None);
+            let (y0, y1) = (l.row_y(row), l.row_y(row) + ROW_H as i64);
+            for y in 0..l.h as i64 {
+                for x in 0..l.w as i64 {
+                    let want = if x < TARGET_W && y >= y0 && y < y1 { TARGET } else { px_at(&base, l.w, x, y) };
+                    assert_eq!(px_at(&px, l.w, x, y), want, "row {row} at ({x}, {y})");
+                }
+            }
+        }
+    }
+
+    /// The Player's sequence: its `A` is the bare `target` word on the same state, then its band paints through the same
+    /// `paint_in` (`Role::Tracks`): the bar steps V1 -> V2 -> A1 -> gone.
+    #[test]
+    fn striatargetpaint_player_a_then_paint_shows_the_bar() {
+        let mut st = striatargetpaint_state();
+        let base = paint_in(&st, Layout::of_role(Role::Tracks, 320, 136, &st), Order::Rgba, None, None);
+        for want in [Some(0usize), Some(1), Some(2), None] {
+            assert_eq!(st.verb("target"), Some(Ok(())));
+            assert_eq!(st.target, want);
+            let l = Layout::of_role(Role::Tracks, 320, 136, &st);
+            let px = paint_in(&st, l, Order::Rgba, None, None);
+            match want {
+                Some(row) => {
+                    let mid = l.row_y(row) + ROW_H as i64 / 2;
+                    assert_eq!(px_at(&px, l.w, 1, mid), TARGET, "the bar on row {row}");
+                    for other in (0..3).filter(|&r| r != row) {
+                        assert_ne!(px_at(&px, l.w, 1, l.row_y(other) + ROW_H as i64 / 2), TARGET, "no bar on row {other}");
+                    }
+                }
+                None => assert_eq!(px, base, "stepped to off: the no-target picture"),
+            }
+        }
+        assert_eq!(st.undo_depth(), 0, "the target is session state");
     }
 }
