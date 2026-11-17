@@ -154,7 +154,7 @@ pub fn synth_fixture() -> (Timeline, Sources) {
 /// The transport verbs a button (or the headless witness) fires as `SMessage::Input { target: SURFACE, text }`.
 /// NLESIZEPOLICYUI (SR402): `size` cycles the selected clip's reel's size policy (timeline_core's `EditorState::verb`).
 /// NLEHOSTSAVE (SR677): `save` writes the timeline to the document's path through timeline_core's ONE writer.
-pub const VERBS: [&str; 30] = ["play", "prev", "next", "split", "delete", "undo", "redo", "zoom-", "zoom+", "[", "]", "{", "}", "lift", "size", "save", "export", "in", "out", "kind", "ease", "slip-", "slip+", "slide-", "slide+", "link", "unlink", "alone", "select-linked", "help"]; // NLEFACEEXPORT (SR694): `export [<dir>] [h264|png|i420|y4m|raw]` off the face's thread (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` cycle the selected transition (file tail); NLE5DEXPORTRANGE (SR717): `in` / `out` mark the export range (file tail); NLE3ESLIPFACE (SR737): one-frame slip / slide (file tail); NLE5DKEYSHELPBUTTON (SR765): help (file tail); STRIACLIPLINK (SR863): `link` / `unlink` the selection's clip group (timeline_core editor.rs tail); STRIALINKSELECT (SR9355): `select-linked` (timeline_core editor.rs tail)
+pub const VERBS: [&str; 31] = ["play", "prev", "next", "split", "delete", "undo", "redo", "zoom-", "zoom+", "[", "]", "{", "}", "lift", "size", "save", "export", "in", "out", "kind", "ease", "slip-", "slip+", "slide-", "slide+", "link", "unlink", "alone", "select-linked", "selection", "help"]; // NLEFACEEXPORT (SR694): `export [<dir>] [h264|png|i420|y4m|raw]` off the face's thread (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` cycle the selected transition (file tail); NLE5DEXPORTRANGE (SR717): `in` / `out` mark the export range (file tail); NLE3ESLIPFACE (SR737): one-frame slip / slide (file tail); NLE5DKEYSHELPBUTTON (SR765): help (file tail); STRIACLIPLINK (SR863): `link` / `unlink` the selection's clip group (timeline_core editor.rs tail); STRIALINKSELECT (SR9355): `select-linked` (timeline_core editor.rs tail); STRIASELECTIONNOTE (SR9421): `selection` notes the selection (file tail)
 
 /// One editor window's model: the state, the media, the canvas size and pixel order, the transport.
 pub struct Face {
@@ -236,7 +236,7 @@ impl Face {
     }
     /// A transport verb ([`VERBS`]); false for any other word.
     pub fn verb(&mut self, v: &str) -> bool {
-        if let Some(r) = self.link_note_word(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } // STRIALINKNOTE (SR9394): the link words' selection note (file tail); NLEHOSTSAVE (SR677): the save verb (file tail)
+        if let Some(r) = self.selection_note_word(v) { return r; } if let Some(r) = self.link_note_word(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } // STRIASELECTIONNOTE (SR9421): the selection word's note (file tail); STRIALINKNOTE (SR9394): the link words' selection note (file tail); NLEHOSTSAVE (SR677): the save verb (file tail)
         let r = match v {
             "play" => {
                 self.playing = !self.playing;
@@ -3123,4 +3123,58 @@ impl Face {
         }
         Some(true)
     }
+}
+
+// ---- STRIASELECTIONNOTE (LEDGER SR9421): the selection word's note (named tail block) ----
+// NLE-SELECTION-NOTE. `selection` is a view word: it writes the face note describing the set and changes nothing (no
+// `commit`, no undo step, the document stays clean, playhead and marks untouched). Nothing selected: `selection: none`;
+// one clip: `selection: 1 clip on <V1>, <a> .. <b>`; more: `selection: <n> clips on <k> track(s), <a> .. <b>`; either form
+// gains `, <g> linked` when the parent's `EditorState::linked_count` is nonzero. The span is the first start .. the last
+// end over the set. Owed NLE-SELECTION-NOTE-KERNEL (the Player has no note line).
+
+impl Face {
+    /// STRIASELECTIONNOTE: the `selection` word's note; `None` for any other word.
+    fn selection_note_word(&mut self, v: &str) -> Option<bool> {
+        if v != "selection" {
+            return None;
+        }
+        self.last_error = None;
+        let tl = &self.state.timeline;
+        let clips: Vec<(usize, Clip)> = self.state.set.iter().filter_map(|&(t, i)| tl.tracks.get(t)?.clips.get(i).map(|c| (t, *c))).collect();
+        let note = match (clips.iter().map(|(_, c)| c.at).min(), clips.iter().map(|(_, c)| c.end()).max()) {
+            (Some(a), Some(b)) => {
+                let span = format!("{} .. {}", selection_tc(tl, a), selection_tc(tl, b));
+                let mut tracks: Vec<usize> = clips.iter().map(|&(t, _)| t).collect();
+                tracks.dedup();
+                let head = if clips.len() == 1 {
+                    format!("selection: 1 clip on {}, {span}", selection_label(tl, clips[0].0))
+                } else {
+                    let k = tracks.len();
+                    format!("selection: {} clips on {k} track{}, {span}", clips.len(), if k == 1 { "" } else { "s" })
+                };
+                match self.state.linked_count() {
+                    0 => head,
+                    g => format!("{head}, {g} linked"),
+                }
+            }
+            _ => String::from("selection: none"),
+        };
+        self.note = Some(note);
+        Some(true)
+    }
+}
+
+/// STRIASELECTIONNOTE: the track's channel name, its kind letter and [`Timeline::track_number`] (`V1`, `A2`); `"-"` for
+/// no such track. The fold swaps this body for `Timeline::track_label` (STRIATRACKLABEL, a sibling branch) once it lands.
+fn selection_label(tl: &Timeline, track: usize) -> String {
+    match (tl.tracks.get(track), tl.track_number(track)) {
+        (Some(tr), Some(n)) => format!("{}{n}", if tr.kind == Kind::Video { "V" } else { "A" }),
+        _ => String::from("-"),
+    }
+}
+
+/// STRIASELECTIONNOTE: tick `t` as the message row words it: `HH:MM:SS:FF` when the time base is an integer fps, the bare
+/// tick otherwise. The fold swaps this body for `timeline_core::editor::jump_tc(tl, t)` (SR9303, a sibling branch).
+fn selection_tc(tl: &Timeline, t: i64) -> String {
+    tl.fps().map_or_else(|| t.to_string(), |f| timeline_core::edl::timecode(t, f))
 }
