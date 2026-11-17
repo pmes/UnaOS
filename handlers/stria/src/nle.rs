@@ -2800,5 +2800,25 @@ impl Sources {
             return Err(RelinkError::Duration { now, reel });
         }
         Ok(())
+// ---- STRIASEQBIN (LEDGER SR9187): a bin row's reel facts — the sequence reel line and the lost text (named tail block) ----
+// The bin (timeline_core view `paint_bin`) reads only the model; its `facts` lookup is fed from here. A sequence reel's facts
+// are THE reel line (`Sources::summary_in`: range, size, rate, orientation and holes); a document sequence that failed to
+// open (`Sources::add_doc_sequence`, kept in `seq_lost` as `<reel>: <why>`) is `lost: <why>`; any other reel has none, so
+// its row is unchanged.
+
+impl Sources {
+    /// STRIASEQBIN: why the document's sequence reel `reel` failed to open (the text after `<reel>: ` in `seq_lost`).
+    pub fn seq_lost_of(&self, reel: &str) -> Option<&str> {
+        self.seq_lost.iter().find_map(|l| l.strip_prefix(reel).and_then(|r| r.strip_prefix(": ")))
+    }
+    /// STRIASEQBIN: source `id`'s bin facts: a title none; an open sequence reel its reel line; a document sequence that
+    /// failed to open `lost: <why>`; any other reel none.
+    pub fn bin_facts(&self, tl: &Timeline, id: SourceId) -> Option<String> {
+        let s = tl.source(id).filter(|s| s.title.is_none())?;
+        if self.seq(id).is_some() {
+            return self.summary_in(tl, id);
+        }
+        s.seq_path.as_ref()?;
+        self.seq_lost_of(&s.reel).map(|why| format!("lost: {why}"))
     }
 }

@@ -5451,7 +5451,7 @@ impl Face {
     fn paint_bin(&self) -> Vec<u8> {
         let (w, h) = self.bin().map(|b| b.canvas).unwrap_or(self.canvas);
         let mut lab = self.labels.as_ref().map(|s| Labels(s, Some(&self.lcache)));
-        self.bin_range_paint(view::paint_bin_thumb(&self.state.timeline, w, h, self.bin().map_or(0, |b| b.top), vo(self.order), lab.as_mut().map(|t| t as &mut dyn view::Text))) // STRIABINTHREE (SR9025): a row drag's range bar (file tail); STRIABINSCROLL (SR939): the rows from the first shown one (timeline_core view.rs tail); STRIABINMORE (SR976): the scroll thumb on overflow (view.rs tail)
+        self.bin_range_paint(view::paint_bin_thumb(&self.state.timeline, w, h, self.bin().map_or(0, |b| b.top), vo(self.order), lab.as_mut().map(|t| t as &mut dyn view::Text), Some(&(|id: timeline_core::SourceId| self.bin_facts(id))) as &dyn Fn(timeline_core::SourceId) -> Option<String>)) // STRIABINTHREE (SR9025): a row drag's range bar (file tail); STRIABINSCROLL (SR939): the rows from the first shown one (timeline_core view.rs tail); STRIABINMORE (SR976): the scroll thumb on overflow (view.rs tail); STRIASEQBIN (SR9187): each row's reel facts (file tail)
     }
     /// [`Face::frames`]' blits, with the bin's appended when the face has one.
     fn bin_blit(&mut self, mut v: Vec<SMessage>) -> Vec<SMessage> {
@@ -5496,7 +5496,7 @@ mod striaprojectbin_tests {
         assert_eq!(frames.len(), 3);
         assert_eq!(blit(&frames[0]).0, PREVIEW_SURFACE);
         assert_eq!(blit(&frames[1]).0, TRACKS_SURFACE);
-        let want = view::paint_bin(&f.state.timeline, 320, 36, Order::Rgba, None);
+        let want = view::paint_bin(&f.state.timeline, 320, 36, Order::Rgba, None, None);
         assert_eq!(blit(&frames[2]), (BIN_SURFACE, 320, 36, want.as_slice()));
         assert_eq!(f.paint_role(Role::Bin), want);
         assert_eq!(plain().on_surfaces(0, 1).frames().len(), 2, "no bin: the two split blits");
@@ -8957,7 +8957,7 @@ impl Face {
             return r;
         }
         let Some(word) = view::bin_range_word(&self.state.timeline, i, range) else { return false };
-        self.verb(&word)
+        if let Some(e) = self.bin_lost_at(x, y) { self.last_error = Some(e); return true; } self.verb(&word) // STRIASEQBIN (SR9187): a lost sequence reel's row is refused by name, no edit (file tail)
     }
     /// `px` with the range bar of a live row drag of at least `view::BIN_RANGE_MIN` px; unchanged otherwise.
     fn bin_range_paint(&self, px: Vec<u8>) -> Vec<u8> {
@@ -14507,5 +14507,28 @@ mod striaentryhint_tests {
         assert!(f.verb("tc x"));
         assert_eq!(f.last_error.take().as_deref(), Some("tc: unknown unit x (timecode / frames / seconds / off)"));
         assert_eq!(f.state.undo_depth(), 0);
+// ---- STRIASEQBIN (LEDGER SR9187): the bin's reel facts and a lost sequence reel's refused click (named tail block) ----
+// The bin's painter (`view::paint_bin`) takes the face's facts lookup: an image sequence reel's row names THE reel line
+// (`nle::Sources::bin_facts` -> `summary_in`: range, size, rate), a document sequence that failed to open names `lost: <why>`
+// instead of passing for an ordinary row. A click on a lost row is refused on the message row by name: no edit, no undo
+// step, the document not dirtied (a clip with no media would only fail at the preview). The source monitor a bin load
+// would fill lives on a sibling lineage (NLE-BIN-MONITOR owed).
+
+impl Face {
+    /// STRIASEQBIN: source `id`'s bin facts (`nle::Sources::bin_facts`): a sequence reel's line, a lost reel's
+    /// `lost: <why>`, else `None`.
+    pub fn bin_facts(&self, id: timeline_core::SourceId) -> Option<String> {
+        self.sources.bin_facts(&self.state.timeline, id)
+    }
+    /// STRIASEQBIN: the refusal for a click at `(x, y)` on the bin when its row is a lost sequence reel
+    /// (`<reel>: lost: <why>`); `None` for any other row.
+    fn bin_lost_at(&self, x: f64, y: f64) -> Option<String> {
+        let b = self.bin()?;
+        let tl = &self.state.timeline;
+        let s = tl.sources.get(view::bin_hit(tl, b.canvas.0, b.canvas.1, x, y)?)?;
+        if self.sources.seq_lost_of(&s.reel).is_none() || s.seq_path.is_none() {
+            return None;
+        }
+        self.bin_facts(s.id).map(|f| format!("{}: {f}", s.reel))
     }
 }

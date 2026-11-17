@@ -1960,7 +1960,7 @@ fn bin_json(c: &Cli, face: &Face) -> String {
     let fps = tl.fps().unwrap_or(25);
     let rows: Vec<String> = timeline_core::view::bin_rows(tl)
         .iter()
-        .map(|r| format!("{{\"reel\":\"{}\",\"dur\":\"{}\",\"kind\":\"{}\"}}", r.reel.replace('"', "'"), edl::timecode(r.duration, fps), r.kind.name()))
+        .map(|r| format!("{{\"reel\":\"{}\",\"dur\":\"{}\",\"kind\":\"{}\"{}}}", r.reel.replace('"', "'"), edl::timecode(r.duration, fps), r.kind.name(), bin_facts_json(face, r.src))) // STRIASEQBIN (SR9187): `"facts"` when the reel has some (file tail)
         .collect();
     format!(",\"bin\":[{}]", rows.join(","))
 }
@@ -3948,5 +3948,47 @@ mod striakeyslive_tests {
             assert!(matches!(msgs.as_slice(), [SMessage::Input { target, text }] if target == SURFACE && *text == format!("{w} mine.keys")), "{w}: {msgs:?}");
         }
         println!("striakeyslive witness: keys-save / keys-save! / keys-load tokens");
+// ---- STRIASEQBIN (LEDGER SR9187): the witness's bin rows name a reel's facts (named tail block) ----
+/// STRIASEQBIN: a bin row's `,"facts":"<text>"` (`Face::bin_facts`: a sequence reel's line, a lost reel's `lost: <why>`);
+/// empty when the reel has none, so a movie reel's row is unchanged.
+fn bin_facts_json(face: &Face, id: timeline_core::SourceId) -> String {
+    face.bin_facts(id).map(|f| format!(",\"facts\":\"{}\"", f.replace('\\', "/").replace('"', "'"))).unwrap_or_default()
+}
+
+#[cfg(test)]
+mod striaseqbin_tests {
+    use super::*;
+
+    /// A document whose sequence reel failed to open: the witness's bin row names it `lost: <why>`, the movie-free synth
+    /// rows stay as they were, and `bin:0` on the lost row is refused by name with no edit.
+    #[test]
+    fn striaseqbin_bin_json_carries_facts() {
+        let dir = std::env::current_exe().unwrap().parent().unwrap().join(format!("striaseqbin-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let gone = format!("{}/gone/f_%04d.png", dir.display());
+        let mut tl = Timeline::new(25);
+        let s = tl.add_source("SHOT", 3);
+        tl.add_track(timeline_core::Kind::Video);
+        tl.tracks[0].clips = vec![timeline_core::Clip::new(s, 0, 3, 0)];
+        tl.sources[0].seq_path = Some(gone.clone());
+        let edl_path = dir.join("shot.edl");
+        std::fs::write(&edl_path, edl::write(&tl, "shot").unwrap()).unwrap();
+        let c = Cli { edl: Some(edl_path.display().to_string()), synth: false, fps: 25, srcs: Vec::new(), size: (320, 160), script: None, out: None, labels: false, two: false, split: true, mute: false, bin: true };
+        let (opened, sources) = load(&c);
+        let mut face = route(&c, Face::new(EditorState::new(opened.clone()), sources, c.size, PixelOrder::Rgba, false));
+        let _ = face.last_error.take();
+        let j = bin_json(&c, &face);
+        assert!(j.starts_with(r#","bin":[{"reel":"SHOT","dur":"00:00:00:03","kind":"V","facts":"lost: "#), "{j}");
+        assert!(j.contains("gone"), "names the pattern: {j}");
+        let mut presses = Vec::new();
+        let errors = drive_on(&mut face, "bin:0", Some((1, 0)), &mut presses);
+        assert!(errors.is_empty(), "{errors:?}");
+        assert!(face.last_error.as_deref().is_some_and(|e| e.starts_with("SHOT: lost: ")), "{:?}", face.last_error);
+        assert_eq!((&face.state.timeline, face.state.undo_depth()), (&opened, 0), "no edit, no undo step");
+        let (tl, src) = nle_face::synth_fixture();
+        let plain = route(&c, Face::new(EditorState::new(tl), src, c.size, PixelOrder::Rgba, false));
+        assert!(!bin_json(&c, &plain).contains("facts"), "movie reels carry no facts");
+        let _ = std::fs::remove_dir_all(&dir);
+        println!("striaseqbin witness: a lost SEQPATH reel's bin row reads `lost: ...`; bin:0 refused, no edit");
     }
 }

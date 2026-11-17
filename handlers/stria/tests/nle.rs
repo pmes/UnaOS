@@ -18978,3 +18978,76 @@ fn striakeyslive_keys_save_and_load_from_the_window() {
     assert_eq!(f.last_error.take().as_deref(), Some("keys-save: no path"));
     println!("striakeyslive: keys-save / keys-save! / keys-load through Face::verb");
 }
+
+// ---- STRIASEQBIN (LEDGER SR9187): the bin lists a sequence reel with its facts and names a lost one (named tail block) ----
+// An image sequence reel is ONE `Timeline::sources` entry, so the bin (timeline_core view `bin_rows` / `paint_bin`) lists it
+// as one row; the face feeds the painter's facts lookup (`Face::bin_facts` -> `Sources::bin_facts`): the reel line for an
+// open sequence, `lost: <why>` for a document sequence that failed to open. A click on a sequence row is SR852's insert as
+// for a movie reel; a click on a lost row is refused by name with no edit. Written, not run here.
+
+fn striaseqbin_click(face: &mut Face, row: usize) -> bool {
+    let (x, y) = timeline_core::view::bin_point(row);
+    face.on(&bandy::SMessage::BrowserClick(x, y, 2))
+}
+
+#[test]
+fn striaseqbin_seq_reel_row_names_range_size_rate() {
+    let (face, _, pat) = striaseqimport_face("seqbin-row");
+    let mut face = face.on_surfaces(0, 1).with_bin(2);
+    assert!(face.verb(&format!("seq SHOT {pat}@12")));
+    assert_eq!(face.last_error, None);
+    let rows = timeline_core::view::bin_rows(&face.state.timeline);
+    assert_eq!(rows.len(), 1, "one row for the whole sequence");
+    assert_eq!((rows[0].reel.as_str(), rows[0].kind.name()), ("SHOT", "V"));
+    assert_eq!(rows[0].duration, face.state.timeline.sources[0].duration);
+    assert_eq!(face.bin_facts(SourceId(0)).as_deref(), Some("seq 7..=9 4x4 @12"), "range, size and rate");
+    println!("striaseqbin: seq SHOT <pat>@12 -> one bin row SHOT V, facts `seq 7..=9 4x4 @12`");
+}
+
+#[test]
+fn striaseqbin_click_inserts_the_sequence_reel() {
+    let (face, _, pat) = striaseqimport_face("seqbin-click");
+    let mut face = face.on_surfaces(0, 1).with_bin(2);
+    assert!(face.verb(&format!("seq SHOT {pat}")));
+    face.state.deselect();
+    face.state.seek(3);
+    let tl0 = face.state.timeline.clone();
+    let depth = face.state.undo_depth();
+    assert!(striaseqbin_click(&mut face, 0));
+    assert!(face.last_error.is_none(), "{:?}", face.last_error);
+    assert_eq!(face.state.timeline, tl0.place(0, Clip::new(SourceId(0), 0, 3, 3), timeline_core::Mode::Insert).unwrap());
+    assert_eq!(face.state.undo_depth(), depth + 1, "one undo step");
+    println!("striaseqbin: a bin click on SHOT lays 0..3 at the playhead (SR852's insert), one undo step");
+}
+
+#[test]
+fn striaseqbin_lost_reel_is_named_and_refused() {
+    let d = common::fresh_dir("striaseqbin", "lost");
+    let gone = format!("{}/gone/frame_%04d.png", d.display());
+    let (mut tl, _) = striaimportimagesequence_tl(3);
+    tl.sources[0].seq_path = Some(gone.clone());
+    let opened = edl::parse(&edl::write(&tl, "lost").unwrap(), 25).unwrap();
+    let mut src = Sources::new(&opened);
+    assert_eq!(src.add_doc_sequence(&opened.sources[0]), Some(false));
+    let why = src.seq_lost_of("SEQ").expect("the refusal").to_string();
+    assert!(why.contains(&gone), "{why}");
+    assert_eq!(src.seq_lost_of("SE"), None, "a reel is matched whole");
+    assert_eq!(src.bin_facts(&opened, SourceId(0)), Some(format!("lost: {why}")));
+    let mut face = Face::new(EditorState::new(opened.clone()), src, (320, 160), PixelOrder::Rgba, false).on_surfaces(0, 1).with_bin(2);
+    let _ = face.last_error.take();
+    assert_eq!(face.bin_facts(SourceId(0)), Some(format!("lost: {why}")), "the row names it, not an ordinary row");
+    assert_eq!(timeline_core::view::bin_rows(&face.state.timeline).len(), 1, "listed, not hidden");
+    assert!(striaseqbin_click(&mut face, 0));
+    assert_eq!(face.last_error.take(), Some(format!("SEQ: lost: {why}")));
+    assert_eq!((&face.state.timeline, face.state.undo_depth()), (&opened, 0), "no edit, no undo step");
+    assert!(!face.dirty());
+    println!("striaseqbin: a lost SEQPATH reel's bin row reads `lost: {why}`; its click is refused, no edit");
+}
+
+#[test]
+fn striaseqbin_movie_reel_has_no_facts() {
+    let (tl, src) = synth_fixture();
+    let face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+    assert_eq!((face.bin_facts(SourceId(0)), face.bin_facts(SourceId(1))), (None, None), "a movie reel's row is unchanged");
+    assert_eq!(face.bin_facts(SourceId(9)), None);
+}

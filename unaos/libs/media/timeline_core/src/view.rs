@@ -2429,7 +2429,7 @@ pub fn bin_word(tl: &Timeline, i: usize) -> Option<alloc::string::String> {
 
 /// Paint the bin on a `w` x `h` canvas in `order`: [`BG`], one [`ROW`]-striped row per source with its swatch and, through
 /// `labels`, `"<reel>  <HH:MM:SS:FF>  <kind>"`.
-pub fn paint_bin(tl: &Timeline, w: u32, h: u32, order: Order, mut labels: Option<&mut dyn Text>) -> Vec<u8> {
+pub fn paint_bin(tl: &Timeline, w: u32, h: u32, order: Order, mut labels: Option<&mut dyn Text>, facts: Option<&dyn Fn(crate::SourceId) -> Option<alloc::string::String>>) -> Vec<u8> { // STRIASEQBIN (SR9187): `facts` a row's reel facts after its kind (file tail)
     let mut c = Canvas::new(w, h, order);
     c.rect(0, 0, w as i64, h as i64, BG);
     let fps = tl.fps().unwrap_or(25).max(1);
@@ -2443,7 +2443,7 @@ pub fn paint_bin(tl: &Timeline, w: u32, h: u32, order: Order, mut labels: Option
         c.rect(0, y0, w as i64, y1, ROW[i % 2]);
         c.rect(BIN_PAD, y0 + 3, BIN_PAD + BIN_SWATCH, y1 - 3, r.swatch());
         if let Some(text) = labels.as_mut() {
-            let s = alloc::format!("{}  {}  {}", r.reel, edl::timecode(r.duration, fps), r.kind.name());
+            let s = alloc::format!("{}  {}  {}{}", r.reel, edl::timecode(r.duration, fps), r.kind.name(), bin_facts_text(facts, r.src)); // STRIASEQBIN (SR9187): the reel facts, when the lookup has them (file tail)
             text.text(&mut c, &s, lx as f32, y0 as f32 + 13.0, (lx as i32, w as i32));
         }
     }
@@ -2511,7 +2511,7 @@ mod striaprojectbin_tests {
     fn striaprojectbin_paint_rows_and_swatches() {
         let tl = tl();
         let (w, h) = (120u32, 100u32);
-        let c = paint_bin(&tl, w, h, Order::Rgba, None);
+        let c = paint_bin(&tl, w, h, Order::Rgba, None, None);
         assert_eq!(c.len(), (w * h * 4) as usize);
         let mid = |i: usize| bin_row_y(i) + BIN_ROW_H as i64 / 2;
         assert_eq!(px(&c, w, BIN_PAD + 1, mid(0)), clip_colour(0, Kind::Video));
@@ -2521,10 +2521,10 @@ mod striaprojectbin_tests {
         assert_eq!(px(&c, w, 100, mid(0)), ROW[0]);
         assert_eq!(px(&c, w, 100, mid(1)), ROW[1]);
         assert_eq!(px(&c, w, 100, 90), BG, "under the rows");
-        let b = paint_bin(&tl, w, h, Order::Bgra, None);
+        let b = paint_bin(&tl, w, h, Order::Bgra, None, None);
         let s = clip_colour(0, Kind::Video);
         assert_eq!(px(&b, w, BIN_PAD + 1, mid(0)), [s[2], s[1], s[0], s[3]]);
-        let short = paint_bin(&tl, w, 20, Order::Rgba, None);
+        let short = paint_bin(&tl, w, 20, Order::Rgba, None, None);
         assert_eq!(short.len(), (w * 20 * 4) as usize, "rows past the canvas are clipped");
     }
 }
@@ -9410,5 +9410,74 @@ mod striatargetpaint_tests {
             }
         }
         assert_eq!(st.undo_depth(), 0, "the target is session state");
+// ---- STRIASEQBIN (LEDGER SR9187): a bin row's reel facts through the painter's optional lookup (named tail block) ----
+// The bin reads only the model, so what a face knows about a reel beyond `Timeline::sources` (an image sequence's range,
+// size and rate; a document sequence that failed to open) reaches [`paint_bin`] through its `facts` lookup: the row's label
+// gains `"  <facts>"`. `None`, or a lookup answering `None`, paints the same bytes as before.
+
+/// The label tail for source `src`: `"  <facts>"` when the lookup names some, else empty.
+pub fn bin_facts_text(facts: Option<&dyn Fn(crate::SourceId) -> Option<alloc::string::String>>, src: crate::SourceId) -> alloc::string::String {
+    match facts.and_then(|f| f(src)) {
+        Some(t) if !t.is_empty() => alloc::format!("  {t}"),
+        _ => alloc::string::String::new(),
+    }
+}
+
+#[cfg(test)]
+mod striaseqbin_tests {
+    use super::*;
+    use crate::{Clip, SourceId, Timeline};
+
+    /// Records every label the painter draws.
+    struct Rec(Vec<alloc::string::String>);
+
+    impl Text for Rec {
+        fn text(&mut self, _c: &mut Canvas, s: &str, _x: f32, _baseline: f32, _clip: (i32, i32)) {
+            self.0.push(alloc::string::String::from(s));
+        }
+    }
+
+    /// A (a movie reel on V1) and SHOT (a sequence reel on no track) at 25 fps.
+    fn tl() -> Timeline {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        tl.add_source("SHOT", 7);
+        tl.add_track(Kind::Video);
+        tl.tracks[0].clips = alloc::vec![Clip::new(a, 0, 10, 0)];
+        tl
+    }
+
+    type Facts<'a> = &'a dyn Fn(SourceId) -> Option<alloc::string::String>;
+
+    fn facts(id: SourceId) -> Option<alloc::string::String> {
+        (id == SourceId(1)).then(|| alloc::string::String::from("seq 7..=9 4x4 @12"))
+    }
+
+    fn none(_: SourceId) -> Option<alloc::string::String> {
+        None
+    }
+
+    fn empty(_: SourceId) -> Option<alloc::string::String> {
+        Some(alloc::string::String::new())
+    }
+
+    #[test]
+    fn striaseqbin_facts_ride_the_label() {
+        let tl = tl();
+        let mut rec = Rec(Vec::new());
+        paint_bin(&tl, 200, 60, Order::Rgba, Some(&mut rec as &mut dyn Text), Some(&facts as Facts));
+        assert_eq!(rec.0, alloc::vec![alloc::string::String::from("A  00:00:02:00  V"), alloc::string::String::from("SHOT  00:00:00:07  -  seq 7..=9 4x4 @12")]);
+        let mut plain = Rec(Vec::new());
+        paint_bin(&tl, 200, 60, Order::Rgba, Some(&mut plain as &mut dyn Text), None);
+        assert_eq!(plain.0[1], "SHOT  00:00:00:07  -", "no lookup: the row as before");
+        assert_eq!(bin_facts_text(Some(&empty as Facts), SourceId(0)), "", "an empty answer adds nothing");
+    }
+
+    #[test]
+    fn striaseqbin_no_facts_same_bytes() {
+        let tl = tl();
+        let want = paint_bin(&tl, 200, 60, Order::Rgba, None, None);
+        assert_eq!(paint_bin(&tl, 200, 60, Order::Rgba, None, Some(&none as Facts)), want);
+        assert_eq!(paint_bin(&tl, 200, 60, Order::Rgba, None, Some(&facts as Facts)), want, "facts ride the labels only");
     }
 }
