@@ -154,7 +154,7 @@ pub fn synth_fixture() -> (Timeline, Sources) {
 /// The transport verbs a button (or the headless witness) fires as `SMessage::Input { target: SURFACE, text }`.
 /// NLESIZEPOLICYUI (SR402): `size` cycles the selected clip's reel's size policy (timeline_core's `EditorState::verb`).
 /// NLEHOSTSAVE (SR677): `save` writes the timeline to the document's path through timeline_core's ONE writer.
-pub const VERBS: [&str; 36] = ["play", "prev", "next", "split", "delete", "undo", "redo", "zoom-", "zoom+", "[", "]", "{", "}", "lift", "size", "save", "export", "in", "out", "kind", "ease", "slip-", "slip+", "slide-", "slide+", "opacity-", "opacity+", "opacity-key", "opacity-unkey", "match-attrs", "reset-attrs", "attrs-copy", "attrs-paste", "attrs", "select-same-attrs", "help"]; // STRIASELECTSAMEATTRS (SR9480): `select-same-attrs` selects the primary clip and every clip with its gain / fades / opacity (timeline_core editor.rs tail); STRIAATTRSSHOW (SR9403): `attrs` leaves a note with the primary clip's gain / fades / opacity and the slot's (timeline_core editor.rs tail); STRIAATTRSCLIP (SR9358): `attrs-copy` / `attrs-paste [gain|fades|opacity]` carry clip attributes across selections (timeline_core editor.rs tail); STRIAMATCHATTRS (SR9295): `match-attrs` copies the primary clip's gain / fades / opacity onto the other selected clips (timeline_core editor.rs tail); STRIAOPACITYKEYSFACE (SR9085): `opacity-key` / `opacity-unkey` are transport buttons (the point at the playhead); STRIAOPACITYFACE (SR898): `opacity-` / `opacity+` step the selection's opacity 10 % (file tail); NLEFACEEXPORT (SR694): `export [<dir>] [h264|png|i420|y4m|raw]` off the face's thread (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` cycle the selected transition (file tail); NLE5DEXPORTRANGE (SR717): `in` / `out` mark the export range (file tail); NLE3ESLIPFACE (SR737): one-frame slip / slide (file tail); NLE5DKEYSHELPBUTTON (SR765): help (file tail)
+pub const VERBS: [&str; 37] = ["play", "prev", "next", "split", "delete", "undo", "redo", "zoom-", "zoom+", "[", "]", "{", "}", "lift", "size", "save", "export", "in", "out", "kind", "ease", "slip-", "slip+", "slide-", "slide+", "opacity-", "opacity+", "opacity-key", "opacity-unkey", "match-attrs", "reset-attrs", "attrs-copy", "attrs-paste", "attrs", "select-same-attrs", "select-same-length", "help"]; // STRIASELECTSAMELENGTH (SR9504): `select-same-length` selects the primary clip and every clip as long as it (timeline_core editor.rs tail); STRIASELECTSAMEATTRS (SR9480): `select-same-attrs` selects the primary clip and every clip with its gain / fades / opacity (timeline_core editor.rs tail); STRIAATTRSSHOW (SR9403): `attrs` leaves a note with the primary clip's gain / fades / opacity and the slot's (timeline_core editor.rs tail); STRIAATTRSCLIP (SR9358): `attrs-copy` / `attrs-paste [gain|fades|opacity]` carry clip attributes across selections (timeline_core editor.rs tail); STRIAMATCHATTRS (SR9295): `match-attrs` copies the primary clip's gain / fades / opacity onto the other selected clips (timeline_core editor.rs tail); STRIAOPACITYKEYSFACE (SR9085): `opacity-key` / `opacity-unkey` are transport buttons (the point at the playhead); STRIAOPACITYFACE (SR898): `opacity-` / `opacity+` step the selection's opacity 10 % (file tail); NLEFACEEXPORT (SR694): `export [<dir>] [h264|png|i420|y4m|raw]` off the face's thread (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` cycle the selected transition (file tail); NLE5DEXPORTRANGE (SR717): `in` / `out` mark the export range (file tail); NLE3ESLIPFACE (SR737): one-frame slip / slide (file tail); NLE5DKEYSHELPBUTTON (SR765): help (file tail)
 
 /// One editor window's model: the state, the media, the canvas size and pixel order, the transport.
 pub struct Face {
@@ -3184,15 +3184,15 @@ impl Face {
 impl Face {
     /// STRIAMATCHATTRSNOTE: the `match-attrs` word through the one dispatch, its note on the note road; `None` for any other word.
     fn match_attrs_word(&mut self, v: &str) -> Option<bool> {
-        if !matches!(v.split_ascii_whitespace().next(), Some("match-attrs" | "reset-attrs" | "attrs-copy" | "attrs-paste" | "attrs" | "select-same-attrs")) { // STRIASELECTSAMEATTRS (SR9480): the select word too; STRIAATTRSSHOW (SR9403): the values view word too; STRIAATTRSCLIP (SR9358): the attrs clipboard words too; STRIARESETATTRSNOTE (SR9331): `reset-attrs` too
+        if !matches!(v.split_ascii_whitespace().next(), Some("match-attrs" | "reset-attrs" | "attrs-copy" | "attrs-paste" | "attrs" | "select-same-attrs")) && v != "select-same-length" { // STRIASELECTSAMELENGTH (SR9504): the bare length word too (an extra word is not a face word); STRIASELECTSAMEATTRS (SR9480): the select word too; STRIAATTRSSHOW (SR9403): the values view word too; STRIAATTRSCLIP (SR9358): the attrs clipboard words too; STRIARESETATTRSNOTE (SR9331): `reset-attrs` too
             return None;
         }
         match self.state.verb(v).unwrap_or(Err(EditError::Match)) {
             Ok(()) => {
                 self.last_error = None;
-                self.note = self.state.match_attrs_note(v).or_else(|| self.state.reset_attrs_note(v)).or_else(|| self.state.attrs_clip_note(v)).or_else(|| self.select_same_note(v)); // STRIASELECTSAMEATTRS (SR9480): the count note (file tail); STRIAATTRSCLIP (SR9358): the copy / paste note (timeline_core tail); STRIARESETATTRSNOTE (SR9331): the reset note (timeline_core tail)
+                self.note = self.state.match_attrs_note(v).or_else(|| self.state.reset_attrs_note(v)).or_else(|| self.state.attrs_clip_note(v)).or_else(|| self.select_same_note(v)).or_else(|| self.select_same_length_text(v, None)); // STRIASELECTSAMELENGTH (SR9504): the count and length note (file tail); STRIASELECTSAMEATTRS (SR9480): the count note (file tail); STRIAATTRSCLIP (SR9358): the copy / paste note (timeline_core tail); STRIARESETATTRSNOTE (SR9331): the reset note (timeline_core tail)
             }
-            Err(e) => self.last_error = Some(format!("{v}: {e}")),
+            Err(e) => self.last_error = Some(self.select_same_length_text(v, Some(e)).unwrap_or_else(|| format!("{v}: {e}"))), // STRIASELECTSAMELENGTH (SR9504): the no-match refusal names the length (file tail)
         }
         Some(true)
     }
@@ -3211,5 +3211,31 @@ impl Face {
         }
         // A success holds the primary and at least one match (no match is refused), so the count is never 1: plural only.
         Some(format!("select-same-attrs: {} clips selected", self.state.set.len()))
+    }
+}
+
+// ---- STRIASELECTSAMELENGTH (LEDGER SR9504): the select-same-length note and refusal on the face (named tail block) ----
+// `select-same-length` goes through timeline_core's ONE verb dispatch (`EditorState::select_same_length`, no commit) via the
+// parent's `match_attrs_word`; a success puts `select-same-length: <n> clips selected, each <length>` on [`Face::note`]; the
+// no-match refusal `EditError::SameLength` reads `select-same-length: no other clip is <length> long` in `last_error`.
+
+impl Face {
+    /// STRIASELECTSAMELENGTH: the note (`e` None) or the no-match refusal (`e` `SameLength`) of `select-same-length`;
+    /// `None` for any other word or error (the generic `<word>: <EditError>` stands).
+    fn select_same_length_text(&self, v: &str, e: Option<EditError>) -> Option<String> {
+        if v.split_ascii_whitespace().next() != Some("select-same-length") {
+            return None;
+        }
+        let len = self.same_length_tc(self.state.selected()?.len());
+        match e {
+            // A success holds the primary and at least one other clip (no match is refused), so the count is never 1: plural only.
+            None => Some(format!("select-same-length: {} clips selected, each {len}", self.state.set.len())),
+            Some(EditError::SameLength) => Some(format!("select-same-length: no other clip is {len} long")),
+            Some(_) => None,
+        }
+    }
+    /// STRIASELECTSAMELENGTH: `t` ticks as `HH:MM:SS:FF`, bare ticks off an integer fps (fold swap: `timeline_core::editor::jump_tc`).
+    fn same_length_tc(&self, t: i64) -> String {
+        self.state.timeline.fps().map_or_else(|| format!("{t}"), |f| timeline_core::edl::timecode(t, f))
     }
 }

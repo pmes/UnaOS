@@ -921,6 +921,7 @@ impl EditorState {
             Some("attrs-copy") => Some(if w.next().is_none() { self.attrs_copy() } else { Err(EditError::Attrs) }),
             Some("attrs") => Some(if w.next().is_none() { self.attrs_show() } else { Err(EditError::Attrs) }), // STRIAATTRSSHOW (SR9403): the values note, no edit (file tail)
             Some("select-same-attrs") => Some(if w.next().is_none() { self.select_same_attrs() } else { Err(EditError::Attrs) }), // STRIASELECTSAMEATTRS (SR9480): the primary and every clip with its values, no edit (file tail)
+            Some("select-same-length") if v.split_ascii_whitespace().nth(1).is_none() => Some(self.select_same_length()), // STRIASELECTSAMELENGTH (SR9504): the primary and every clip as long as it, no edit; an extra word is not this word (file tail)
             Some("attrs-paste") => Some(match crate::MatchAttrs::word(w.next(), w.next()) {
                 Some(f) => self.attrs_paste(f),
                 None => Err(EditError::Attrs),
@@ -1092,8 +1093,13 @@ impl EditorState {
         if picks.is_empty() {
             return Err(EditError::SameAttrs);
         }
+        self.select_keep((pt, pi), &picks)?; // STRIASELECTSAMELENGTH (SR9504): the one select-and-keep road
+        Ok(())
+    }
+    /// STRIASELECTSAMELENGTH (SR9504): the set becomes `primary` plus `picks` (`select`, then `select_many` additive, which keeps the primary).
+    fn select_keep(&mut self, (pt, pi): (usize, usize), picks: &[(usize, usize)]) -> Result<(), EditError> {
         self.select(pt, pi)?;
-        self.select_many(&picks, true);
+        self.select_many(picks, true);
         Ok(())
     }
 }
@@ -1107,4 +1113,30 @@ fn attrs_differ(p: crate::ClipAttrs, a: crate::ClipAttrs, both: bool) -> [bool; 
         both && a.opacity != p.opacity,
         both && a.keys != p.keys,
     ]
+}
+
+// ---- STRIASELECTSAMELENGTH (LEDGER SR9504): select every clip as long as the primary (named tail block) ----
+// NLE-SELECT-SAME-LENGTH. `select-same-length` (through the parent chain's `attrs_clip_verb`, the bare word only) walks
+// every clip on every track in track then index order and keeps those whose timeline length (`Clip::len`) equals the
+// primary selected clip's. The set becomes the primary plus the matches through the parent's `select_keep`. No commit: no
+// undo step, not dirty. Refused by name: nothing selected `EditError::NoClip`; no other clip of that length
+// `EditError::SameLength`, the selection left as it is (the host face words it with the length).
+impl EditorState {
+    /// STRIASELECTSAMELENGTH: select the primary and every clip as long as it (see the block comment).
+    pub fn select_same_length(&mut self) -> Result<(), EditError> {
+        let (pt, pi) = self.selection.ok_or(EditError::NoClip)?;
+        let len = self.selected().ok_or(EditError::NoClip)?.len();
+        let mut picks = Vec::new();
+        for (t, tr) in self.timeline.tracks.iter().enumerate() {
+            for (i, c) in tr.clips.iter().enumerate() {
+                if (t, i) != (pt, pi) && c.len() == len {
+                    picks.push((t, i));
+                }
+            }
+        }
+        if picks.is_empty() {
+            return Err(EditError::SameLength);
+        }
+        self.select_keep((pt, pi), &picks)
+    }
 }

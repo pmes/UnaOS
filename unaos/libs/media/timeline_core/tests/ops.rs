@@ -946,3 +946,34 @@ fn striaselectsameattrs_selects_matches() {
     assert_eq!(st.undo_depth(), 0);
     println!("striaselectsameattrs: primary kept, the audio match selected, the 50 % and -6 dB clips not; no match refused");
 }
+
+// ---- STRIASELECTSAMELENGTH (LEDGER SR9504): select every clip as long as the primary (named tail block) ----
+
+/// `select-same-length` keeps the primary and selects every clip on every track with its timeline length (the 5-tick
+/// clip not, and it leaves the set); no undo step, the timeline untouched. A primary no other clip is as long as is
+/// refused `SameLength` with the set untouched; nothing selected is refused `NoClip`; an extra word is not the word
+/// (`None`). `select-same-attrs` still selects through the lifted `select_keep`.
+#[test]
+fn striaselectsamelength_selects_same_length() {
+    use timeline_core::editor::EditorState;
+    let (mut tl, a, b) = base();
+    tl.tracks[1].clips = vec![Clip::new(a, 0, 10, 0), Clip::new(b, 20, 25, 10)];
+    let mut st = EditorState::new(tl.clone());
+    assert_eq!(st.verb("select-same-length"), Some(Err(EditError::NoClip)));
+    st.select(0, 0).unwrap();
+    st.select_add(1, 1).unwrap();
+    st.select_add(0, 0).unwrap();
+    assert_eq!(st.verb("select-same-length 5"), None);
+    assert_eq!(st.verb("select-same-length"), Some(Ok(())));
+    assert_eq!((st.selection, st.set.clone()), (Some((0, 0)), vec![(0, 0), (0, 1), (1, 0)]));
+    assert_eq!((st.undo_depth(), &st.timeline), (0, &tl));
+    st.select(1, 1).unwrap();
+    st.select_add(0, 1).unwrap();
+    st.select_add(1, 1).unwrap();
+    assert_eq!(st.verb("select-same-length"), Some(Err(EditError::SameLength)));
+    assert_eq!((st.selection, st.set.clone()), (Some((1, 1)), vec![(0, 1), (1, 1)]));
+    st.select(0, 0).unwrap();
+    assert_eq!(st.verb("select-same-attrs"), Some(Ok(())));
+    assert_eq!((st.selection, st.set.len(), st.undo_depth()), (Some((0, 0)), 4, 0));
+    println!("striaselectsamelength: primary kept, the 10-tick clips selected, the 5-tick clip not; no match refused");
+}

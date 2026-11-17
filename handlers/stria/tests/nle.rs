@@ -4143,3 +4143,33 @@ fn striaselectsameattrs_face_word() {
     assert_eq!((face.state.selection, face.state.set.len(), face.state.undo_depth()), (Some((1, 2)), 1, 0));
     println!("striaselectsameattrs: 5 clips selected; the -6 dB clip alone is refused");
 }
+
+// ---- STRIASELECTSAMELENGTH (LEDGER SR9504): the select-same-length word on the face (named tail block) ----
+
+/// `select-same-length` is a VERBS word before `help`; with nothing selected the refusal reads `no such clip`; an extra
+/// word is not a face word; with a 10-tick clip selected the face selects it and every 10-tick clip (the shortened 5-tick
+/// audio clip not), the note names the count and the length, no error, no undo step, a clean document; with the 5-tick
+/// clip as the primary the refusal names its length and the selection stays.
+#[test]
+fn striaselectsamelength_face_word() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, VERBS, synth_fixture};
+    let pos = |w: &str| VERBS.iter().position(|v| *v == w);
+    assert!(pos("select-same-length").is_some_and(|i| Some(i) < pos("help")));
+    let (mut tl0, src) = synth_fixture();
+    let c = tl0.tracks[1].clips[2];
+    tl0.tracks[1].clips[2] = Clip { src_out: c.src_out - 5, ..c };
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    assert!(face.verb("select-same-length"));
+    assert_eq!(face.last_error.take().as_deref(), Some("select-same-length: no such clip"));
+    face.state.select(0, 0).unwrap();
+    assert!(!face.verb("select-same-length x"));
+    assert!(face.verb("select-same-length"));
+    assert_eq!((face.last_error.take(), face.note.take().as_deref()), (None, Some("select-same-length: 5 clips selected, each 00:00:00:10")));
+    assert_eq!((face.state.selection, face.state.set.len(), face.state.undo_depth(), face.dirty()), (Some((0, 0)), 5, 0, false));
+    assert!(!face.state.set.contains(&(1, 2)));
+    face.state.select(1, 2).unwrap();
+    assert!(face.verb("select-same-length"));
+    assert_eq!(face.last_error.take().as_deref(), Some("select-same-length: no other clip is 00:00:00:05 long"));
+    assert_eq!((face.state.selection, face.state.set.len(), face.state.undo_depth()), (Some((1, 2)), 1, 0));
+    println!("striaselectsamelength: 5 clips selected, each 00:00:00:10; the 5-tick clip alone is refused");
+}
