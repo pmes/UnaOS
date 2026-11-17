@@ -4055,3 +4055,28 @@ fn striatransitionhere_face_selects() {
     }
     println!("striatransitionhere: {:?}", face.note);
 }
+
+// ---- STRIATRANSITIONNONE (LEDGER SR9576): `transition-deselect` drops the transition selection (named tail block) ----
+#[test]
+fn striatransitionnone_face_deselects() {
+    use timeline_core::TransitionKind;
+    let pos = |w: &str| VERBS.iter().position(|v| *v == w);
+    assert!(pos("transition-deselect").is_some() && pos("transition-deselect") < pos("help"), "the word, before help");
+    let (tl, src) = synth_fixture();
+    let tl = tl.add_transition_from_black(0, 0, TransitionKind::Dissolve, 4).unwrap().add_transition(0, 10, TransitionKind::Dissolve, 4).unwrap();
+    let mut face = nlefaceexport_face(tl, src);
+    face.state.select_transition(0, 1).unwrap();
+    face.state.select(0, 0).unwrap(); // `select` keeps a transition selection
+    face.state.seek(12);
+    let before = (face.state.timeline.clone(), face.state.undo_depth(), face.dirty(), face.state.playhead, face.state.selection, face.state.set.clone());
+    assert!(face.verb("transition-deselect"));
+    assert_eq!((face.last_error.take(), face.state.transition), (None, None));
+    assert_eq!(face.note.as_deref(), Some("transition-deselect: D on V1 at 00:00:00:10 deselected"));
+    assert_eq!((face.state.timeline.clone(), face.state.undo_depth(), face.dirty(), face.state.playhead, face.state.selection, face.state.set.clone()), before, "a view word: no edit, no undo step, not dirty, no seek, the clips kept");
+    assert!(face.verb("transition-deselect"));
+    assert_eq!(face.last_error.take().as_deref(), Some("transition-deselect: no transition is selected"));
+    face.state.select_transition(0, 0).unwrap();
+    assert!(face.verb("transition-deselect"));
+    assert_eq!(face.note.as_deref(), Some("transition-deselect: D from black on V1 at 00:00:00:00 deselected"));
+    println!("striatransitionnone: {:?}", face.note);
+}

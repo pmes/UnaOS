@@ -756,3 +756,17 @@ impl EditorState {
         self.set.iter().filter(|&&(t, i)| self.timeline.tracks.get(t).and_then(|tr| tr.clips.get(i)).is_some_and(|c| c.group != 0)).count()
     }
 }
+
+// ---- STRIATRANSITIONNONE (LEDGER SR9576): drop the transition selection (named tail block) ----
+// The face word `transition-deselect` lets go of the selected transition (the seat renamed the entry's `transition-none`:
+// that word is SR9217 / SR9236's editing word on the fold, it removes transitions). A view op: no commit, no undo step,
+// the clip selection and the playhead untouched.
+impl EditorState {
+    /// STRIATRANSITIONNONE: drop the transition selection and return the transition that was selected (`None` when none
+    /// was). The face's click road (`Face::pick_transition`'s miss branch, a field write today) is the fold's other caller.
+    pub fn deselect_transition(&mut self) -> Option<Transition> {
+        let x = self.selected_transition();
+        self.transition = None;
+        x
+    }
+}

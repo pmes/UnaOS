@@ -523,6 +523,7 @@ fn transport() -> TetraNode {
         TetraNode::Button { id: "transition-pick".into(), label: "Pick Transition".into(), action: SMessage::Input { target: SURFACE.into(), text: "transition-pick 1".into() } }, // STRIATRANSITIONPICK (SR9497): select the listed track's first transition (THE `transition-pick <n>` word)
         button("transition-seek", "Seek Transition"), // STRIATRANSITIONSEEK (SR9521): the playhead to the selected transition's start (THE `transition-seek` word)
         button("transition-here", "Transition Here"), // STRIATRANSITIONHERE (SR9552): select the transition under the playhead (THE `transition-here` word)
+        button("transition-deselect", "Deselect Trans"), // STRIATRANSITIONNONE (SR9576): drop the transition selection (THE `transition-deselect` word)
         button("help", "?"), // NLE5DKEYSHELPBUTTON (SR765): the keys help overlay on / off (THE `help` verb, like `?`)
     ])
 }
@@ -1107,6 +1108,36 @@ mod striatransitionhere_tests {
         let TetraNode::VStack(top) = editor_tree() else { panic!("not a VStack") };
         let TetraNode::HStack(row) = &top[1] else { panic!("no transport row") };
         let at = row.iter().position(|b| matches!(b, TetraNode::Button { id, label, action: SMessage::Input { text, .. } } if id == "transition-here" && label == "Transition Here" && text == "transition-here")).expect("the Transition Here button");
+        let help = row.iter().position(|b| matches!(b, TetraNode::Button { id, .. } if id == "help")).expect("the help button");
+        assert!(at < help, "before help");
+    }
+}
+
+// ---- STRIATRANSITIONNONE (LEDGER SR9576): the `transition-deselect` word and its button through `--do` (named tail block) ----
+#[cfg(test)]
+mod striatransitionnone_tests {
+    use super::*;
+    use timeline_core::TransitionKind;
+
+    /// `--do transition-deselect` drops the selected dissolve (no undo step, the playhead and the clip selection stay);
+    /// a second fire is one refusal by name; the `Deselect Trans` button sits before `help`.
+    #[test]
+    fn striatransitionnone_button() {
+        let (tl, src) = nle_face::synth_fixture();
+        let two = tl.add_transition(0, 10, TransitionKind::Dissolve, 4).unwrap();
+        let mut f = Face::new(EditorState::new(two), src, (320, 160), PixelOrder::Rgba, false);
+        f.state.select_transition(0, 0).unwrap();
+        f.state.select(0, 0).unwrap();
+        f.state.seek(11);
+        let errors = drive(&mut f, "transition-deselect");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!((f.state.transition, f.state.selection, f.state.playhead, f.state.undo_depth()), (None, Some((0, 0)), 11, 0));
+        let errors = drive(&mut f, "transition-deselect");
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert!(errors[0].contains("no transition is selected"), "{errors:?}");
+        let TetraNode::VStack(top) = editor_tree() else { panic!("not a VStack") };
+        let TetraNode::HStack(row) = &top[1] else { panic!("no transport row") };
+        let at = row.iter().position(|b| matches!(b, TetraNode::Button { id, label, action: SMessage::Input { text, .. } } if id == "transition-deselect" && label == "Deselect Trans" && text == "transition-deselect")).expect("the Deselect Trans button");
         let help = row.iter().position(|b| matches!(b, TetraNode::Button { id, .. } if id == "help")).expect("the help button");
         assert!(at < help, "before help");
     }

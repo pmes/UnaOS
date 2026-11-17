@@ -833,3 +833,18 @@ fn nle3etrimgrow_the_want_line_round_trips_byte_exact_and_refuses_by_name() {
     let orphan = NLE3ETRIMGROW_EDL.replace(first, &format!("{first}* UNA WANT 9\n"));
     assert_eq!(edl::parse(&orphan, 25), Err(EdlError::Syntax { line: 9 }));
 }
+
+// ---- STRIATRANSITIONNONE (LEDGER SR9576): drop the transition selection (named tail block) ----
+#[test]
+fn striatransitionnone_editor_drops_the_selection() {
+    use timeline_core::editor::EditorState;
+    let mut st = EditorState::new(three());
+    st.select_transition(0, 1).unwrap();
+    st.select(0, 0).unwrap(); // `select` keeps a transition selection
+    st.seek(7);
+    let want = three().tracks[0].transitions[1];
+    assert_eq!(st.deselect_transition(), Some(want));
+    assert_eq!((st.transition, st.selection, st.playhead, st.undo_depth()), (None, Some((0, 0)), 7, 0), "the clips, the playhead and the undo stack untouched");
+    assert_eq!(st.timeline, three());
+    assert_eq!(st.deselect_transition(), None, "none selected");
+}
