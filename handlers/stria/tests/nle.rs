@@ -17900,4 +17900,41 @@ fn striakeysconfig_refusals_keep_the_builtin_map() {
     assert!(f.keys().iter().any(|(k, a)| k == "=" && *a == "zoom-"));
     assert_eq!(stria::nle_face::parse_keys("x = slip-10\n").map(|k| k.len()), Ok(stria::nle_face::KEYS.len() + 1));
     println!("striakeysconfig: unknown / unparsable / twice refused, built-in kept");
+
+// ---- STRIAKPOINTNAV (LEDGER SR9165): K / L, the point words' one-character keys on both faces (named tail block) ----
+
+/// `K` / `L` (text, Shift+k / Shift+l) fire `point prev` / `point next` exactly as Alt+comma / Alt+period do (the kernel
+/// Player's K / L bytes name the same words): between two pan points with no undo step, past the last the one refusal; the
+/// help row of each word lists both keys.
+#[test]
+fn striakpointnav_face_k_l() {
+    let (tl, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+    let input = |f: &mut Face, v: &str| f.on(&bandy::SMessage::Input { target: stria::nle_face::SURFACE.into(), text: v.into() });
+    let text = |f: &mut Face, k: &str| f.on(&bandy::SMessage::BrowserText(k.into()));
+    face.state.select(1, 1).unwrap();
+    let c = *face.state.selected().unwrap();
+    let mid = c.at + (c.end() - c.at) / 2;
+    assert!(mid > c.at, "the fixture clip spans more than one tick");
+    face.state.seek(c.at);
+    assert!(input(&mut face, "pan-key 1"));
+    face.state.seek(mid);
+    assert!(input(&mut face, "pan-key -1"));
+    assert_eq!(face.last_error.take(), None);
+    face.state.seek(c.at);
+    let (d0, before) = (face.state.undo_depth(), face.state.timeline.clone());
+    assert!(text(&mut face, "L"));
+    assert_eq!((face.state.playhead, face.last_error.take()), (mid, None));
+    assert!(text(&mut face, "L"));
+    assert_eq!(face.last_error.take(), Some(format!("point next: {}", EditError::NoPoint)), "past the last");
+    assert!(text(&mut face, "K"));
+    assert_eq!((face.state.playhead, face.last_error.take()), (c.at, None));
+    assert_eq!((face.state.undo_depth(), &face.state.timeline), (d0, &before), "view-only");
+    let rows = help_rows();
+    for (k, alt, w) in [("K", "Alt+comma", "point prev"), ("L", "Alt+period", "point next")] {
+        assert!(KEYS.contains(&(k, w)), "{k}");
+        let row = rows.iter().find(|r| r.0.split(" / ").any(|x| x == k)).expect("a help row");
+        assert!(row.0.split(" / ").any(|x| x == alt), "{k} and {alt} share the {w} row");
+        assert_eq!(row.1, help_phrase(w));
+    }
 }

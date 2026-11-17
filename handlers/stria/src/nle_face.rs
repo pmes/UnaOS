@@ -487,6 +487,7 @@ pub const KEYS: &[(&str, &str)] = &[
     ("Alt+k", "opacity-key"), ("Alt+Shift+K", "opacity-unkey"), // STRIAOPACITYDRAGPT (SR9113): chords for the opacity point words (GTK order Ctrl, Alt, Shift, Meta; Face::verb: SR9048's note)
     ("Alt+comma", "point prev"), ("Alt+period", "point next"), // STRIAPANSEEKPT (SR9131): Alt with , / . seek the playhead to the selected clip's previous / next point (timeline_core editor.rs tail; GTK names, AppKit owed)
     ("@", "seqrate"), // STRIAKSEQRATEFACE (SR9151): `@` (text) steps the selected clip's sequence rate, the kernel Player's `@` too
+    ("K", "point prev"), ("L", "point next"), // STRIAKPOINTNAV (SR9165): K / L (Shift+k / Shift+l, text) the same point words, the kernel Player's K / L bytes too (one character, one word)
     ("?", "help"), // NLE5DKEYSHELP (SR744): `?` (Shift+/, text) shows the keys help over the timeline band (file tail)
     ("E", "export-skip"), // STRIAEXPORTQUEUELIST (SR932): Shift+e (text, both faces) skips the running export through the `export-skip` word; STRIAUNDOJUMP (SR934): `h` lists the undo history
     ("Shift+Escape", "export-skip"), // STRIAEXPORTQUEUETHREE (SR9042): GTK's Shift+Esc skips the running export (AppKit drops Escape; `E` is its key)

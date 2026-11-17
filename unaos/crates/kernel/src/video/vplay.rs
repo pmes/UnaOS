@@ -1991,7 +1991,7 @@ static EDIT: crate::sync::Mutex<Option<Edit>> = crate::sync::Mutex::new(None);
 /// to the playhead (the host face's meanings; Space and the arrows stay the Player's transport); NLE6KEYSLABELS (B968):
 /// `+` / `=` zoom in, `-` zoom out, `0` the default zoom (the host's `KEYS` + / = / -); KERNELSIZEKEY (rmbp-ledger B994):
 /// `f` the selected clip's reel's size policy (its fit), cycled (`size`: letterbox -> fill -> stretch -> adopt).
-const EDIT_KEYS: [(u8, &str); 56] = [ // STRIAXFADETHREE (SR9023): 18 -> 20, `c` / `C` the crossfade words (the host's own keys); STRIAKSHUTTLE (SR9061): + j / k / l, the host KEYS words; STRIAKXFORMKEYS (LEDGER SR9073): 18 -> 20, `p` / `P`; STRIAKSEQRATEFACE (LEDGER SR9151): `@` the sequence rate word (file tail)
+const EDIT_KEYS: [(u8, &str); 58] = [ // STRIAXFADETHREE (SR9023): 18 -> 20, `c` / `C` the crossfade words (the host's own keys); STRIAKSHUTTLE (SR9061): + j / k / l, the host KEYS words; STRIAKXFORMKEYS (LEDGER SR9073): 18 -> 20, `p` / `P`; STRIAKSEQRATEFACE (LEDGER SR9151): `@` the sequence rate word (file tail)
     (b's', "split"),
     (b'x', "delete"),
     (0x7F, "delete"),
@@ -2033,6 +2033,8 @@ const EDIT_KEYS: [(u8, &str); 56] = [ // STRIAXFADETHREE (SR9023): 18 -> 20, `c`
     (b'8', "opacity-"), (b'9', "opacity+"), // STRIAKOPACITY (SR9013): the host's KEYS 8 / 9, the shown clip's opacity 10 % down / up (file tail)
     (b'p', "pip key"), (b'P', "pip unkey"), // STRIAKXFORMKEYS (LEDGER SR9073): the placement point at the playhead set / removed on the shown clip (the host KEYS p / P)
     (b'a', "reverse"), // STRIAKREVERSE (SR9095): the selected clip played backwards / forwards (timeline_core's `reverse`, the host's `a`)
+    (b'K', "point prev"), // STRIAKPOINTNAV (SR9165): K / L seek the playhead to the shown clip's previous / next point (the host's K / L; file tail)
+    (b'L', "point next"),
 ];
 
 /// The EDL job's open: a fresh EDL (or another path) seeds the Player's editor state; the same path keeps it (a restart
@@ -2086,7 +2088,7 @@ pub fn edit_key(path: &str, b: u8, ms: u64) -> Option<u64> {
                 None => st.gap_select(verb, at), // STRIAKDUR (SR9089): deselect; dur- / dur+ take the fade to black over the playhead
             }
         }
-        let before = st.timeline.clone(); let gone = edit_track_gone(st, verb); // STRIAKTRACKADD (SR9007): the removal's note, read before the verb (file tail)
+        if verb.starts_with("point ") { return edit_seekpt(st, verb, at); } let before = st.timeline.clone(); let gone = edit_track_gone(st, verb); // STRIAKTRACKADD (SR9007): the removal's note, read before the verb (file tail); STRIAKPOINTNAV (LEDGER SR9165): a point word seeks the job, saves nothing (file tail)
         match edit_verb_or_jump(st, verb) {
             Some(Ok(())) if edit_word(st, timeline != before => { { edit_dur_note(st, verb, at); { edit_size_note, pathst, , at); edit_track_note(st; edit_audio_note(st } verb; edit_opacity_note(st, at, gone) } verb, at) } verb, at) } // KERNELSIZEKEY (rmbp-ledger B994): the reel and its new size policy (file tail); STRIAKTRACKADD (SR9007): the track count and the removal's note (file tail); STRIAKTRACKGAIN (LEDGER SR9016): the clip / track gain line (file tail); STRIAKOPACITY (SR9013): the opacity key's new percent (file tail); STRIAKSEQRATEFACE (LEDGER SR9151): `seqrate` on the reel's recorded file count, every other word timeline_core's verb (file tail)
             Some(Ok(())) => {
@@ -5107,4 +5109,29 @@ fn seq_hold_pick(q: &SeqReel, n: u64) -> u64 {
         serial_println!("[nle] seq hold reel {} frame {} -> {}", q.id.0, n, m);
     }
     m
+
+// ---- STRIAKPOINTNAV (LEDGER SR9165): point prev / next on the Player (named tail block) ----
+// `K` / `L` in [`EDIT_KEYS`] name timeline_core's `point prev` / `point next` (`EditorState::verb`'s ONE dispatch, SR9131's
+// `point_nav`, the host face's K / L and Alt+comma / Alt+period) on the clip the Player shows at the playhead. View-only: the
+// timeline is untouched, nothing is saved, no undo step; the job is sent to the new playhead through the seek door.
+// `[nle] edit <point prev|point next> at=<tick> seek=<tick>`, or `... refused (<why>)` / `... unchanged`.
+
+/// A point word on the Player's editor state: `Some(ms)` the new playhead for the seek door, `None` refused or unchanged.
+/// The ms is rounded UP: `edit_key` reads the playhead back with the floored [`tick_of`], and a floored ms can land one tick
+/// before the point (1/30: tick 31 -> 1033 ms -> tick 30), so the next press would find the same point again.
+fn edit_seekpt(st: &mut timeline_core::editor::EditorState, verb: &str, at: i64) -> Option<u64> {
+    match st.verb(verb) {
+        Some(Ok(())) if st.playhead != at => {
+            serial_println!("[nle] edit {} at={} seek={}", verb, at, st.playhead);
+            Some((st.timeline.tb.to_ns(st.playhead).max(0) as u64 + 999_999) / 1_000_000)
+        }
+        Some(Err(why)) => {
+            serial_println!("[nle] edit {} at={} refused ({})", verb, at, why);
+            None
+        }
+        _ => {
+            serial_println!("[nle] edit {} at={} unchanged", verb, at);
+            None
+        }
+    }
 }

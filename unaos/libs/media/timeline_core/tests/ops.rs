@@ -4322,3 +4322,35 @@ fn striapointnavall_shown_ticks() {
     assert_eq!(c.pan_point_ticks().collect::<Vec<_>>(), c.shown_ticks(pans).collect::<Vec<_>>());
     assert_eq!(Clip::new(SourceId(0), 0, 10, 0).shown_ticks([0, 9, 10, -1]).collect::<Vec<_>>(), vec![0, 9]);
 }
+
+// ---- STRIAKPOINTNAV (LEDGER SR9165): the kernel Player's K / L road on the shared words (named tail block) ----
+
+/// The Player's sequence for a `K` / `L` press (vplay.rs `edit_key` -> `edit_seekpt`): seek to the shown frame's tick, select
+/// the clip shown there, then `point next` / `point prev` through `EditorState::verb`. Each press walks one point (a second
+/// press from the point it landed on finds the NEXT point, the reason the Player rounds its ms up), the document and the undo
+/// depth never move, past either end the refusal the serial line prints is "no point that way", and no clip is `NoClip`.
+#[test]
+fn striakpointnav_kernel_road() {
+    let tl = striapanseekpt_keyed();
+    let mut st = EditorState::new(tl.clone());
+    let d0 = st.undo_depth();
+    st.seek(5);
+    st.select(1, 0).unwrap();
+    for want in [7, 15, 20] {
+        assert_eq!(st.verb("point next"), Some(Ok(())));
+        assert_eq!(st.playhead, want);
+        assert_eq!((st.undo_depth(), &st.timeline), (d0, &tl), "view-only at {want}");
+    }
+    let refused = st.verb("point next");
+    assert_eq!(refused, Some(Err(EditError::NoPoint)), "past the last");
+    assert_eq!(format!("{}", EditError::NoPoint), "no point that way");
+    assert_eq!(st.playhead, 20, "a refusal leaves the playhead");
+    for want in [15, 7] {
+        assert_eq!(st.verb("point prev"), Some(Ok(())));
+        assert_eq!(st.playhead, want);
+    }
+    assert_eq!(st.verb("point prev"), Some(Err(EditError::NoPoint)), "before the first shown");
+    assert_eq!((st.undo_depth(), &st.timeline), (d0, &tl), "view-only throughout");
+    st.deselect();
+    assert_eq!(st.verb("point next"), Some(Err(EditError::NoClip)), "no clip shown at the playhead");
+}
