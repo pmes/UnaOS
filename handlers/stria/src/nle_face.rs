@@ -154,7 +154,7 @@ pub fn synth_fixture() -> (Timeline, Sources) {
 /// The transport verbs a button (or the headless witness) fires as `SMessage::Input { target: SURFACE, text }`.
 /// NLESIZEPOLICYUI (SR402): `size` cycles the selected clip's reel's size policy (timeline_core's `EditorState::verb`).
 /// NLEHOSTSAVE (SR677): `save` writes the timeline to the document's path through timeline_core's ONE writer.
-pub const VERBS: [&str; 36] = ["play", "prev", "next", "split", "delete", "undo", "redo", "zoom-", "zoom+", "[", "]", "{", "}", "lift", "size", "save", "export", "in", "out", "kind", "ease", "slip-", "slip+", "slide-", "slide+", "opacity-", "opacity+", "opacity-key", "opacity-unkey", "used", "unused", "purge-unused", "used-prev", "used-next", "sources-info", "help"]; // STRIASOURCESINFO (SR9441): `sources-info` notes the source bin's count, unused count and length (file tail); STRIASOURCEUSEDNEXT (SR9387): `used-prev` / `used-next` step to the previous / next clip of the selection's source (file tail); STRIASOURCEPURGE (SR9350): `purge-unused` removes the reels no clip plays (file tail); STRIASOURCEUSED (SR9316): `used` selects the clips that play the selection's source range (file tail); STRIAOPACITYKEYSFACE (SR9085): `opacity-key` / `opacity-unkey` are transport buttons (the point at the playhead); STRIAOPACITYFACE (SR898): `opacity-` / `opacity+` step the selection's opacity 10 % (file tail); NLEFACEEXPORT (SR694): `export [<dir>] [h264|png|i420|y4m|raw]` off the face's thread (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` cycle the selected transition (file tail); NLE5DEXPORTRANGE (SR717): `in` / `out` mark the export range (file tail); NLE3ESLIPFACE (SR737): one-frame slip / slide (file tail); NLE5DKEYSHELPBUTTON (SR765): help (file tail)
+pub const VERBS: [&str; 37] = ["play", "prev", "next", "split", "delete", "undo", "redo", "zoom-", "zoom+", "[", "]", "{", "}", "lift", "size", "save", "export", "in", "out", "kind", "ease", "slip-", "slip+", "slide-", "slide+", "opacity-", "opacity+", "opacity-key", "opacity-unkey", "used", "unused", "purge-unused", "used-prev", "used-next", "sources-info", "source-list", "help"]; // STRIASOURCELIST (SR9486): `source-list` notes each source's clip count in bin order (file tail); STRIASOURCESINFO (SR9441): `sources-info` notes the source bin's count, unused count and length (file tail); STRIASOURCEUSEDNEXT (SR9387): `used-prev` / `used-next` step to the previous / next clip of the selection's source (file tail); STRIASOURCEPURGE (SR9350): `purge-unused` removes the reels no clip plays (file tail); STRIASOURCEUSED (SR9316): `used` selects the clips that play the selection's source range (file tail); STRIAOPACITYKEYSFACE (SR9085): `opacity-key` / `opacity-unkey` are transport buttons (the point at the playhead); STRIAOPACITYFACE (SR898): `opacity-` / `opacity+` step the selection's opacity 10 % (file tail); NLEFACEEXPORT (SR694): `export [<dir>] [h264|png|i420|y4m|raw]` off the face's thread (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` cycle the selected transition (file tail); NLE5DEXPORTRANGE (SR717): `in` / `out` mark the export range (file tail); NLE3ESLIPFACE (SR737): one-frame slip / slide (file tail); NLE5DKEYSHELPBUTTON (SR765): help (file tail)
 
 /// One editor window's model: the state, the media, the canvas size and pixel order, the transport.
 pub struct Face {
@@ -237,7 +237,7 @@ impl Face {
     }
     /// A transport verb ([`VERBS`]); false for any other word.
     pub fn verb(&mut self, v: &str) -> bool {
-        if let Some(r) = self.sources_info_word(v) { return r; } if let Some(r) = self.used_step_word(v) { return r; } if let Some(r) = self.purge_word(v) { return r; } if let Some(r) = self.unused_word(v) { return r; } if let Some(r) = self.used_word(v) { return r; } if let Some(r) = self.opacity_key_word(v) { return r; } if let Some(r) = self.opacity_word(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } // STRIASOURCESINFO (SR9441): `sources-info` and its note (file tail); STRIASOURCEUSEDNEXT (SR9387): `used-next` / `used-prev` and their note (file tail); STRIASOURCEUSED (SR9316): `used [all]` and its note (file tail); STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` and their note (file tail); STRIAOPACITYFACE (SR898): the opacity step words name the percent (file tail); NLEHOSTSAVE (SR677): the save verb (file tail)
+        if let Some(r) = self.source_list_word(v) { return r; } if let Some(r) = self.sources_info_word(v) { return r; } if let Some(r) = self.used_step_word(v) { return r; } if let Some(r) = self.purge_word(v) { return r; } if let Some(r) = self.unused_word(v) { return r; } if let Some(r) = self.used_word(v) { return r; } if let Some(r) = self.opacity_key_word(v) { return r; } if let Some(r) = self.opacity_word(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } // STRIASOURCESINFO (SR9441): `sources-info` and its note (file tail); STRIASOURCEUSEDNEXT (SR9387): `used-next` / `used-prev` and their note (file tail); STRIASOURCEUSED (SR9316): `used [all]` and its note (file tail); STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` and their note (file tail); STRIAOPACITYFACE (SR898): the opacity step words name the percent (file tail); NLEHOSTSAVE (SR677): the save verb (file tail)
         let r = match v {
             "play" => {
                 self.playing = !self.playing;
@@ -3346,5 +3346,52 @@ impl Face {
             None if t == 1 => "1 tick".to_string(),
             None => format!("{t} ticks"),
         }
+    }
+}
+
+// ---- STRIASOURCELIST (LEDGER SR9486): `source-list`, each source's clip count in bin order (named tail block) ----
+// A view word (no undo step, not dirty, the playhead, the selection and the marks untouched): the face note
+// `source-list: A 3 clips, B 1 clip, C unused` (each source's reel and its clip count over every track, in bin order; a
+// zero count reads `unused`), at most six then ` ..; <n> sources`; no source is `source-list: no source`; any
+// `source-list <x>` is the usage line. The counts come from ONE private pass (`source_clip_counts`): timeline_core's
+// `Timeline::unused_sources` lists only the unused ids and gives no count, so it is not called (a zero count IS unused).
+impl Face {
+    /// STRIASOURCELIST: the `source-list` word; `None` for any other word.
+    fn source_list_word(&mut self, v: &str) -> Option<bool> {
+        let rest = v.strip_prefix("source-list")?;
+        if !(rest.is_empty() || rest.starts_with(char::is_whitespace)) {
+            return None;
+        }
+        if !rest.trim().is_empty() {
+            self.last_error = Some("source-list: usage: source-list".into());
+            return Some(true);
+        }
+        self.last_error = None;
+        let counts = self.source_clip_counts();
+        let n = counts.len();
+        if n == 0 {
+            self.note = Some("source-list: no source".to_string());
+            return Some(true);
+        }
+        let mut list = counts
+            .iter()
+            .take(6)
+            .map(|(reel, c)| match c {
+                0 => format!("{reel} unused"),
+                1 => format!("{reel} 1 clip"),
+                _ => format!("{reel} {c} clips"),
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        if n > 6 {
+            list.push_str(&format!(" ..; {n} sources"));
+        }
+        self.note = Some(format!("source-list: {list}"));
+        Some(true)
+    }
+    /// STRIASOURCELIST: each source's reel and the number of clips on every track that play it, in bin order.
+    fn source_clip_counts(&self) -> Vec<(String, usize)> {
+        let tl = &self.state.timeline;
+        tl.sources.iter().map(|s| (s.reel.clone(), tl.tracks.iter().map(|tr| tr.clips.iter().filter(|c| c.src == s.id).count()).sum::<usize>())).collect()
     }
 }

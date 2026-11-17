@@ -519,6 +519,7 @@ fn transport() -> TetraNode {
         button("slip-", "Slip -"), button("slip+", "Slip +"), button("slide-", "Slide -"), button("slide+", "Slide +"), // NLE3ESLIPFACE (SR737): one-frame slip / slide of the selected clip
         button("opacity-", "Opacity -"), button("opacity+", "Opacity +"), button("opacity-key", "Key"), button("opacity-unkey", "Unkey"), button("used", "Used"), button("unused", "Unused"), button("purge-unused", "Purge Unused"), button("used-prev", "Used <"), button("used-next", "Used >"), // STRIASOURCEUSEDNEXT (SR9387): the previous / next clip of the selection's source; STRIASOURCEPURGE (SR9350): the reels no clip plays removed; STRIASOURCEUNUSED (SR9334): the reels no clip plays; STRIASOURCEUSED (SR9316): the clips that play the selection's source range; STRIAOPACITYKEYSFACE (SR9085): the opacity point at the playhead set / cleared (THE `opacity-key` / `opacity-unkey` verbs); STRIAOPACITYFACE (SR898): the selected clips' opacity 10 % down / up (THE `opacity-` / `opacity+` verbs)
         button("sources-info", "Sources ?"), // STRIASOURCESINFO (SR9441): the source bin's count, unused count and length on the note (THE `sources-info` verb)
+        button("source-list", "Source List"), // STRIASOURCELIST (SR9486): each source's clip count in bin order on the note (THE `source-list` verb)
         button("help", "?"), // NLE5DKEYSHELPBUTTON (SR765): the keys help overlay on / off (THE `help` verb, like `?`)
     ])
 }
@@ -924,7 +925,7 @@ mod striaopacityface_tests {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
         let n = ids.len();
-        assert_eq!(&ids[n - 11..n - 8], &["opacity-".to_string(), "opacity+".to_string(), "opacity-key".to_string()]); // STRIASOURCESINFO (SR9441): `sources-info` sits before help too; STRIASOURCEPURGE (SR9350): `purge-unused` sits before help too; STRIASOURCEUNUSED (SR9334) / STRIASOURCEUSED (SR9316): `used` `unused` sit before help; STRIAOPACITYKEYSFACE (SR9085): the two key buttons now sit between these and help
+        let i = ids.iter().position(|x| x == "opacity-").expect("opacity- button"); assert_eq!(&ids[i..i + 3], &["opacity-".to_string(), "opacity+".to_string(), "opacity-key".to_string()]); // STRIASOURCELIST (SR9486): anchored on its own first word, so a later word before help does not flip it; STRIASOURCESINFO (SR9441): `sources-info` sits before help too; STRIASOURCEPURGE (SR9350): `purge-unused` sits before help too; STRIASOURCEUNUSED (SR9334) / STRIASOURCEUSED (SR9316): `used` `unused` sit before help; STRIAOPACITYKEYSFACE (SR9085): the two key buttons now sit between these and help
         let errors = drive(&mut face, "opacity+");
         assert!(errors.is_empty(), "{errors:?}"); assert_eq!(face.message_text().as_deref(), Some("opacity: 60 %")); // STRIAOPACITYNEXT (SR993): the step's percent is a note, not an error
         assert_eq!(face.state.selected().map(|c| c.opacity), Some(60));
@@ -950,7 +951,7 @@ mod striaopacitykeysface_tests {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
         let n = ids.len();
-        assert_eq!(&ids[n - 6..], &["unused".to_string(), "purge-unused".to_string(), "used-prev".to_string(), "used-next".to_string(), "sources-info".to_string(), "help".to_string()]); // STRIASOURCESINFO (SR9441): `sources-info` sits before help; STRIASOURCEUSEDNEXT (SR9387): `used-prev` `used-next` sit before help; STRIASOURCEPURGE (SR9350): `purge-unused` sits before help; STRIASOURCEUNUSED (SR9334): `unused` sits before help; STRIASOURCEUSED (SR9316): `used` before it
+        let i = ids.iter().position(|x| x == "unused").expect("unused button"); assert_eq!(&ids[i..i + 5], &["unused".to_string(), "purge-unused".to_string(), "used-prev".to_string(), "used-next".to_string(), "sources-info".to_string()]); assert_eq!(ids[n - 1], "help"); // STRIASOURCELIST (SR9486): anchored on its own first word, so a later word before help does not flip it; STRIASOURCESINFO (SR9441): `sources-info` sits before help; STRIASOURCEUSEDNEXT (SR9387): `used-prev` `used-next` sit before help; STRIASOURCEPURGE (SR9350): `purge-unused` sits before help; STRIASOURCEUNUSED (SR9334): `unused` sits before help; STRIASOURCEUSED (SR9316): `used` before it
         let errors = drive(&mut face, "opacity-unkey");
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(face.message_text().as_deref(), Some("opacity key cleared at 12"));
@@ -980,7 +981,7 @@ mod striasourceused_tests {
         assert_eq!(face.state.set, vec![(0, 0), (1, 0)]);
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
-        assert_eq!(ids[ids.len() - 7], "used"); // STRIASOURCESINFO (SR9441): `sources-info` sits before help too; STRIASOURCEUSEDNEXT (SR9387): `used-prev` `used-next` sit before help too; STRIASOURCEPURGE (SR9350): `purge-unused` sits before help too; STRIASOURCEUNUSED (SR9334): `unused` sits between it and help
+        assert!(ids.iter().position(|x| x == "used").is_some_and(|i| ids[i + 1] == "unused" && i + 1 < ids.len() - 1)); // STRIASOURCELIST (SR9486): anchored on its own first word, so a later word before help does not flip it; STRIASOURCESINFO (SR9441): `sources-info` sits before help too; STRIASOURCEUSEDNEXT (SR9387): `used-prev` `used-next` sit before help too; STRIASOURCEPURGE (SR9350): `purge-unused` sits before help too; STRIASOURCEUNUSED (SR9334): `unused` sits between it and help
         println!("striasourceused: used:all then used -> {:?}", face.state.set);
     }
 }
@@ -1001,7 +1002,7 @@ mod striasourceunused_tests {
         assert_eq!(face.message_text().as_deref(), Some("unused: every reel is used"));
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
-        assert_eq!(ids[ids.len() - 6], "unused"); // STRIASOURCESINFO (SR9441): `sources-info` sits before help too; STRIASOURCEUSEDNEXT (SR9387): `used-prev` `used-next` sit before help too; STRIASOURCEPURGE (SR9350): `purge-unused` sits between it and help
+        assert!(ids.iter().position(|x| x == "unused").is_some_and(|i| ids[i + 1] == "purge-unused" && i + 1 < ids.len() - 1)); // STRIASOURCELIST (SR9486): anchored on its own first word, so a later word before help does not flip it; STRIASOURCESINFO (SR9441): `sources-info` sits before help too; STRIASOURCEUSEDNEXT (SR9387): `used-prev` `used-next` sit before help too; STRIASOURCEPURGE (SR9350): `purge-unused` sits between it and help
         println!("striasourceunused: --do unused -> {:?}", face.message_text());
     }
 }
@@ -1022,7 +1023,7 @@ mod striasourcepurge_tests {
         assert_eq!((face.state.undo_depth(), &face.state.timeline), (0, &tl));
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
-        assert_eq!(ids[ids.len() - 5], "purge-unused"); // STRIASOURCESINFO (SR9441): `sources-info` sits before help too; STRIASOURCEUSEDNEXT (SR9387): `used-prev` `used-next` sit between it and help
+        assert!(ids.iter().position(|x| x == "purge-unused").is_some_and(|i| ids[i + 1] == "used-prev" && i + 1 < ids.len() - 1)); // STRIASOURCELIST (SR9486): anchored on its own first word, so a later word before help does not flip it; STRIASOURCESINFO (SR9441): `sources-info` sits before help too; STRIASOURCEUSEDNEXT (SR9387): `used-prev` `used-next` sit between it and help
         println!("striasourcepurge: --do purge-unused -> {errors:?}");
     }
 }
@@ -1050,7 +1051,7 @@ mod striasourceusednext_tests {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
         let n = ids.len();
-        assert_eq!(&ids[n - 4..], &["used-prev".to_string(), "used-next".to_string(), "sources-info".to_string(), "help".to_string()]); // STRIASOURCESINFO (SR9441): `sources-info` sits before help
+        let i = ids.iter().position(|x| x == "used-prev").expect("used-prev button"); assert_eq!(&ids[i..i + 3], &["used-prev".to_string(), "used-next".to_string(), "sources-info".to_string()]); assert_eq!(ids[n - 1], "help"); // STRIASOURCELIST (SR9486): anchored on its own first word, so a later word before help does not flip it; STRIASOURCESINFO (SR9441): `sources-info` sits before help
         println!("striasourceusednext: used-next twice -> {:?} at {}", face.state.selection, face.state.playhead);
     }
 }
@@ -1074,7 +1075,31 @@ mod striasourcesinfo_tests {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
         let n = ids.len();
-        assert_eq!(&ids[n - 2..], &["sources-info".to_string(), "help".to_string()]);
+        assert!(ids.iter().position(|x| x == "sources-info").is_some_and(|i| i < n - 1) && ids[n - 1] == "help"); // STRIASOURCELIST (SR9486): anchored on its own first word, so a later word before help does not flip it
         println!("striasourcesinfo: --do sources-info -> {:?}", face.message_text());
+    }
+}
+
+// ---- STRIASOURCELIST (LEDGER SR9486): `--do source-list` and the Source List button (named tail block) ----
+#[cfg(test)]
+mod striasourcelist_tests {
+    use super::*;
+
+    /// `--do source-list` on the synthetic cut (A on 4 clips, B on 2, over both tracks) leaves the note
+    /// `source-list: A 4 clips, B 2 clips` with no error, no undo step and the timeline unchanged; the transport's
+    /// `source-list` button sits after `sources-info` and before `help`.
+    #[test]
+    fn striasourcelist_do_note() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
+        let errors = drive(&mut face, "source-list");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.message_text().as_deref(), Some("source-list: A 4 clips, B 2 clips"));
+        assert_eq!((face.state.undo_depth(), &face.state.timeline), (0, &tl));
+        let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
+        let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
+        let at = |w: &str| ids.iter().position(|x| x == w);
+        assert!(at("sources-info") < at("source-list") && at("source-list") < at("help") && at("sources-info").is_some());
+        println!("striasourcelist: --do source-list -> {:?}", face.message_text());
     }
 }
