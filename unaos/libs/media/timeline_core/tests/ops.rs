@@ -6256,3 +6256,47 @@ fn strialabelelide_no_width_unchanged() {
     assert_eq!(strialabelelide_b_label("Kids_720p_reel", Fill, 50, false), "Kids_720p_reel fill 50%");
     println!("strialabelelide: no width, labels as before");
 }
+
+// ---- STRIASELECTMARKSMORE (LEDGER SR9276): select-marks track scopes the marks pick to the primary's track (named tail block) ----
+
+/// `select-marks track [touch]` (either order) keeps SR9262's marks picks on the primary's track only (V1 [0,10) [10,20)
+/// [20,30); V2 B[5,15) [20,30)); the note names the one track; no undo step, timeline untouched.
+#[test]
+fn striaselectmarksmore_track_scope_inside_touch_and_order() {
+    let mut st = striaselectfwd_state();
+    st.set_marks((Some(5), Some(20))).unwrap();
+    let (tl, d0) = (st.timeline.clone(), st.undo_depth());
+    st.select(1, 0).unwrap();
+    assert_eq!(st.verb("select-marks track"), Some(Ok(())));
+    assert_eq!((st.set.clone(), st.selection), (vec![(1, 0)], Some((1, 0))));
+    assert_eq!(st.select_note("select-marks track"), "select-marks track: 1 clip on V2");
+    assert_eq!(st.verb("select-marks track touch"), Some(Ok(())));
+    assert_eq!(st.set, vec![(1, 0)]);
+    assert_eq!(st.verb("select-marks touch track"), Some(Ok(())));
+    assert_eq!(st.set, vec![(1, 0)]);
+    st.select(0, 0).unwrap();
+    assert_eq!(st.verb("select-marks track touch"), Some(Ok(())));
+    assert_eq!(st.set, vec![(0, 0), (0, 1)]);
+    assert_eq!(st.verb("select-marks track"), Some(Ok(())));
+    assert_eq!(st.set, vec![(0, 1)]);
+    assert_eq!((st.timeline.clone(), st.undo_depth()), (tl, d0), "a view word: no commit");
+    println!("striaselectmarksmore: track scope inside / touch / either order, no undo step");
+}
+
+/// Nothing selected is `EditError::NoClip` (before the marks), a selection with no marks `EditError::NoMarks`, nothing
+/// inside on the primary's track `EditError::Select` with the set kept; a repeated or other argument is not the word.
+#[test]
+fn striaselectmarksmore_refusals() {
+    let mut st = striaselectfwd_state();
+    assert_eq!(st.verb("select-marks track"), Some(Err(EditError::NoClip)));
+    assert!(st.set.is_empty());
+    st.select(0, 0).unwrap();
+    assert_eq!(st.verb("select-marks track"), Some(Err(EditError::NoMarks)));
+    st.set_marks((Some(11), Some(14))).unwrap();
+    assert_eq!(st.verb("select-marks track"), Some(Err(EditError::Select)), "no V1 clip wholly inside 11..14");
+    assert_eq!((st.set.clone(), st.selection), (vec![(0, 0)], Some((0, 0))));
+    assert_eq!(st.verb("select-marks track track"), None);
+    assert_eq!(st.verb("select-marks track x"), None);
+    assert_eq!(st.verb("select-marks touch touch"), None);
+    println!("striaselectmarksmore: refusals by name: {} / {} / {}", EditError::NoClip, EditError::NoMarks, EditError::Select);
+}

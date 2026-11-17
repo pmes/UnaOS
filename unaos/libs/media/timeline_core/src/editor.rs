@@ -8763,7 +8763,7 @@ impl EditorState {
 impl EditorState {
     /// STRIASELECTMARKS: the picks of `select-marks` / `select-marks touch`; `None` for any other word.
     fn select_marks_picks(&self, v: &str) -> Option<Result<Vec<(usize, usize)>, EditError>> {
-        let mut w = v.split_ascii_whitespace();
+        if let Some(r) = self.select_marks_track_picks(v) { return Some(r); } let mut w = v.split_ascii_whitespace(); // STRIASELECTMARKSMORE (SR9276): `select-marks track [touch]` scopes this pick to the primary's track (file tail)
         if w.next() != Some("select-marks") {
             return None;
         }
@@ -9087,5 +9087,37 @@ impl EditorState {
             (Some(n), None) => self.split_count(n),
             _ => Err(EditError::SplitEvery),
         })
+    }
+}
+
+// ---- STRIASELECTMARKSMORE (LEDGER SR9276): select-marks track scopes the marks pick to the primary's track (named tail block) ----
+// `select-marks track` / `select-marks track touch` (the words `track` and `touch` each at most once, in either order) take
+// SR9262's marks pick (`select_marks_picks`, called with the word without `track`) and keep only the picks on the primary's
+// track, the scope SR9216's `select-track` uses; nothing selected is `EditError::NoClip` (before the marks are read), then
+// the inner `EditError::NoMarks`, then SR9216's road refuses an empty pick with `EditError::Select`. A form without
+// `track` is not this word (`None`), so the inner call never comes back here; a repeated or other word is `None`.
+impl EditorState {
+    /// STRIASELECTMARKSMORE: the picks of `select-marks track [touch]`; `None` for any other word.
+    fn select_marks_track_picks(&self, v: &str) -> Option<Result<Vec<(usize, usize)>, EditError>> {
+        let mut w = v.split_ascii_whitespace();
+        if w.next() != Some("select-marks") {
+            return None;
+        }
+        let (mut track, mut touch) = (false, false);
+        for a in w {
+            match a {
+                "track" if !track => track = true,
+                "touch" if !touch => touch = true,
+                _ => return None,
+            }
+        }
+        if !track {
+            return None;
+        }
+        let Some((only, _)) = self.selection else { return Some(Err(EditError::NoClip)) };
+        Some(self.select_marks_picks(if touch { "select-marks touch" } else { "select-marks" })?.map(|mut picks| {
+            picks.retain(|&(t, _)| t == only);
+            picks
+        }))
     }
 }

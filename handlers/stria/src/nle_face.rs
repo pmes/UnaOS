@@ -499,6 +499,7 @@ pub const KEYS: &[(&str, &str)] = &[
     ("Ctrl+Shift+B", "fade-both"), ("Meta+Shift+B", "fade-both"), // STRIAFADESLINE (SR9254): bare `fade-both` clears both fades of the selection (file tail)
     ("Ctrl+Alt+y", "extend-in-ripple"), ("Ctrl+Alt+Shift+Y", "extend-out-ripple"), // STRIAEXTENDKEYS (SR9270): Ctrl+Alt chords (named keys, GTK spelling) fire the ripple extend words through Face::verb (file tail)
     ("Ctrl+Alt+r", "reverse-order"), // STRIAREVERSEKEYS (SR9274): Ctrl+Alt+r (GTK's name) reverses the selected run through the VERBS word
+    ("Ctrl+Alt+m", "select-marks"), // STRIASELECTMARKSMORE (SR9276): Ctrl+Alt+m (GTK's spelling) fires the bare select-marks word
     ("?", "help"), // NLE5DKEYSHELP (SR744): `?` (Shift+/, text) shows the keys help over the timeline band (file tail)
     ("E", "export-skip"), // STRIAEXPORTQUEUELIST (SR932): Shift+e (text, both faces) skips the running export through the `export-skip` word; STRIAUNDOJUMP (SR934): `h` lists the undo history
     ("Shift+Escape", "export-skip"), // STRIAEXPORTQUEUETHREE (SR9042): GTK's Shift+Esc skips the running export (AppKit drops Escape; `E` is its key)
@@ -2618,6 +2619,7 @@ fn slipslide_word(v: &str) -> Option<String> { timeline_core::editor::slipslide_
     ("fade-both", "clear both fades of the selection"), // STRIAFADESLINE (SR9254): the Ctrl / Cmd+Shift+B chord
     ("extend-in-ripple", "extend the selection's start to the playhead, push the rest on"), ("extend-out-ripple", "extend the selection's end to the playhead, push the rest on"), // STRIAEXTENDKEYS (SR9270)
     ("reverse-order", "reverse the order of the selected run"), // STRIAREVERSEKEYS (SR9274)
+    ("select-marks", "select the clips inside the in / out marks"), // STRIASELECTMARKSMORE (SR9276)
 pub use timeline_core::editor::{HELP, help_phrase}; // STRIAKHELP (SR9128): the phrases and their lookup live in timeline_core, the one table the kernel Player reads too (file tail)
 /// NLE5DKEYSHELP (SR744): the help's inset from the band's top and left (px).
 const HELP_PAD: f32 = 4.0;

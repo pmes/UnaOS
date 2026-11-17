@@ -21405,3 +21405,27 @@ fn striareversekeys_chord_reverses_the_run_and_help_names_it() {
     assert_ne!(help_phrase("reverse-order"), "reverse-order", "a phrase, not the word");
     println!("striareversekeys: Ctrl+Alt+r mirrors V1, again mirrors back, help row {:?}", row.0);
 }
+
+// ---- STRIASELECTMARKSMORE (LEDGER SR9276): the select-marks chord and the track-scoped form on the face (named tail block) ----
+
+/// `Ctrl+Alt+m` (a BrowserKey, GTK's spelling) fires the bare `select-marks` and names it on the note; the keys help names
+/// the chord with its phrase; `select-marks track` keeps the primary's track only; no commit.
+#[test]
+fn striaselectmarksmore_chord_help_and_track_note() {
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl, src);
+    face.state.set_marks((Some(5), Some(20))).unwrap();
+    face.state.select(0, 0).unwrap();
+    let (marked, d0) = (face.state.timeline.clone(), face.state.undo_depth());
+    assert!(!face.on(&bandy::SMessage::BrowserText("Ctrl+Alt+m".into())), "a chord is a BrowserKey");
+    assert!(face.on(&bandy::SMessage::BrowserKey("Ctrl+Alt+m".into())));
+    assert!(face.last_error.is_none(), "{:?}", face.last_error);
+    assert_eq!((face.state.set.clone(), face.message_text().as_deref()), (vec![(0, 1), (1, 1)], Some("select-marks: 2 clips on 2 tracks")));
+    let rows = help_rows();
+    assert!(rows.iter().any(|(k, p)| *p == help_phrase("select-marks") && k.split(" / ").any(|x| x == "Ctrl+Alt+m")));
+    assert_eq!(help_phrase("select-marks"), "select the clips inside the in / out marks");
+    assert!(face.verb("select-marks track"));
+    assert_eq!((face.state.set.clone(), face.message_text().as_deref()), (vec![(0, 1)], Some("select-marks track: 1 clip on V1")));
+    assert_eq!((face.state.timeline.clone(), face.state.undo_depth()), (marked, d0), "a view word: no commit");
+    println!("striaselectmarksmore: Ctrl+Alt+m -> select-marks; select-marks track: 1 clip on V1");
+}
