@@ -305,7 +305,7 @@ impl EditorState {
 /// NLE6KEYSLABELS (rmbp-ledger B968): `zoom0` puts the zoom back to [`ZOOM_DEFAULT`] (the kernel's `0` key).
 impl EditorState {
     pub fn verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
-        let ph = self.playhead; if let Some(r) = self.opacity_key_verb(v) { return Some(r); } if let Some(r) = self.opacity_verb(v) { return Some(r); } if let Some(r) = self.size_verb(v) { return Some(r); } if let Some(r) = self.look_verb(v) { return Some(r); } // STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` (file tail); STRIAOPACITY (SR868): `opacity <pct>` (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` (file tail); NLESIZEPOLICYUI (SR402): the `size` words (file tail)
+        let ph = self.playhead; if let Some(r) = self.swap_verb(v) { return Some(r); } if let Some(r) = self.opacity_key_verb(v) { return Some(r); } if let Some(r) = self.opacity_verb(v) { return Some(r); } if let Some(r) = self.size_verb(v) { return Some(r); } if let Some(r) = self.look_verb(v) { return Some(r); } // STRIACLIPSWAP (SR9204): `swap-prev` / `swap-next` (file tail); STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` (file tail); STRIAOPACITY (SR868): `opacity <pct>` (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` (file tail); NLESIZEPOLICYUI (SR402): the `size` words (file tail)
         Some(match v {
             "prev" => {
                 self.nudge(-1);
@@ -802,4 +802,31 @@ fn key_step(tl: &crate::Timeline, pick: (usize, usize), ph: i64, d: i16) -> Opti
     }
     let pct = (c.opacity_at(ph) as i16 + d).clamp(0, crate::OPAQUE as i16) as u8;
     Some(tl.set_opacity_key(&[pick], ph, Some(pct)))
+}
+
+// ---- STRIACLIPSWAP (LEDGER SR9204): the neighbour swap words through the one commit (named tail block) ----
+// `swap-next` / `swap-prev` trade the selected clip with the clip after / before it on its track
+// (`Timeline::swap_clips`), ONE `commit`, and the selection follows the moved clip so the word repeats. Refused by name:
+// nothing selected `EditError::NoClip`; more than one clip selected, no neighbour, or a transition / fade on the pair
+// `EditError::Swap`.
+impl EditorState {
+    /// STRIACLIPSWAP: the selected clip trades places with its next (`next`) or previous neighbour.
+    pub fn swap_selected(&mut self, next: bool) -> Result<(), EditError> {
+        let (t, i) = self.selection.ok_or(EditError::NoClip)?;
+        if self.set.len() > 1 {
+            return Err(EditError::Swap);
+        }
+        let first = if next { i } else { i.checked_sub(1).ok_or(EditError::Swap)? };
+        let tl = self.timeline.swap_clips(t, first)?;
+        self.commit(tl);
+        self.select(t, if next { i + 1 } else { i - 1 })
+    }
+    /// The swap words of [`EditorState::verb`]; `None` for any other word.
+    fn swap_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
+        match v {
+            "swap-next" => Some(self.swap_selected(true)),
+            "swap-prev" => Some(self.swap_selected(false)),
+            _ => None,
+        }
+    }
 }
