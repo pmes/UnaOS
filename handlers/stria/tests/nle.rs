@@ -4728,3 +4728,50 @@ fn striakeyboundsets_counts_the_keys_per_set() {
     assert_eq!(f.state.timeline, tl0, "key-bound sets pushed no undo step");
     println!("striakeyboundsets: plain 33, Ctrl 4, Meta 4, Ctrl+Alt 2, Ctrl+Shift 3, Meta+Shift 3, Ctrl+Alt+Shift 1 (sum 50)");
 }
+
+// ---- STRIAKEYBOUNDFIND (LEDGER SR9648): key-bound find lists the keys whose action holds a text (named tail block) ----
+
+/// `key-bound find <text>` lists every bound key, in any modifier set, whose action contains the text (ASCII
+/// case-insensitive), each with its full chord spelling, through the parent's one walk run plain all (exact keys first,
+/// the cap and the `, and <k> more` tail); the text keeps its inner spaces; a bare `find` refuses; `finder` is the
+/// parent's refusal; the parent's notes unchanged; a view word.
+#[test]
+fn striakeyboundfind_lists_the_keys_whose_action_holds_the_text() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (tl, src) = synth_fixture();
+    let tl0 = tl.clone();
+    let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+    for (w, want) in [
+        ("key-bound find", "key-bound: name the text to find (key-bound find <text>)"),
+        ("key-bound FIND   ", "key-bound: name the text to find (key-bound find <text>)"),
+        ("key-bound finder", "key-bound: 'finder' is not a modifier set"),
+        ("key-bound sets all", "key-bound: sets takes no other word ('all')"),
+        ("key-bound ctrl bogus", "key-bound: 'bogus' is not all"),
+        ("key-bound", "key-bound: name the modifiers (key-bound ctrl+alt) or plain"),
+    ] {
+        assert!(f.verb(w), "{w} is taken");
+        assert_eq!(f.last_error.take().as_deref(), Some(want), "{w}");
+        assert_eq!(f.note, None, "{w}");
+    }
+    let marker = "key-bound find marker: ; marker-, ' marker+, Ctrl+Alt+Home marker-first, Ctrl+Alt+End marker-last, Ctrl+Alt+Shift+I marker-clips";
+    for (w, want) in [
+        ("key-bound find marker", marker),
+        ("key-bound   find   marker  ", marker),
+        ("key-bound Find MARK IN", "key-bound find MARK IN: I mark in"),
+        ("key-bound find -", "key-bound find -: j shuttle-, i mark-in, o mark-out, - zoom-, Left nudge-, , slip-, < slide-, Up cut-, ; marker-, Ctrl+comma slip-10, Meta+comma slip-10, Ctrl+Shift+less slide-10, and 4 more"),
+        ("key-bound find zzz", "key-bound find zzz: none"),
+        ("key-bound find all", "key-bound find all: none"),
+        ("key-bound ctrl+alt", "key-bound Ctrl+Alt: Home marker-first, End marker-last"),
+        ("key-bound ctrl+alt all", "key-bound Ctrl+Alt all: Home marker-first, End marker-last, Shift+I marker-clips"),
+        ("key-bound sets", "key-bound sets: plain 33 keys, Ctrl 4 keys, Meta 4 keys, Ctrl+Alt 2 keys, Ctrl+Shift 3 keys, Meta+Shift 3 keys, Ctrl+Alt+Shift 1 key"),
+    ] {
+        assert!(f.verb(w), "{w}");
+        assert_eq!(f.last_error.take(), None, "{w}");
+        assert_eq!(f.note.take().as_deref(), Some(want), "{w}");
+    }
+    assert_eq!(f.state.timeline, tl0);
+    assert!(!f.dirty(), "a view word is not dirty");
+    assert!(f.verb("undo"));
+    assert_eq!(f.state.timeline, tl0, "key-bound find pushed no undo step");
+    println!("striakeyboundfind: marker -> 5 keys; mark in -> I; '-' -> 12 then 4 more; zzz -> none");
+}

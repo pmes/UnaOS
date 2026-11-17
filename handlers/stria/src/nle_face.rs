@@ -3625,8 +3625,8 @@ fn mod_set(word: &str, arg: &str) -> Result<(bool, String), String> {
 
 /// The `key-bound` note for `arg` (`Ok`), or its refusal (`Err`).
 fn key_bound(arg: &str, all: bool) -> Result<String, String> { // STRIAKEYBOUNDALL (SR9598): `all` lists every chord containing the set (file tail)
-    let sets = arg.eq_ignore_ascii_case("sets"); let (plain, set) = if sets { (true, String::from("plain")) } else { mod_set("key-bound", arg)? }; let all = all || sets; // STRIAKEYBOUNDSETS (SR9620): `sets` read before the modifier-set parse, walked as plain all (file tail)
-    let all_s = if all { " all" } else { "" }; // STRIAKEYBOUNDALL (SR9598): the note echoes `all` (file tail)
+    let sets = arg.eq_ignore_ascii_case("sets"); let find = find_text(arg); let (plain, set) = if sets { (true, String::from("plain")) } else if let Some(t) = find { (true, format!("find {t}")) } else { mod_set("key-bound", arg)? }; let all = all || sets || find.is_some(); // STRIAKEYBOUNDFIND (SR9648): `find <text>` read beside `sets`, walked as plain all, the note named `find <text>` (file tail); STRIAKEYBOUNDSETS (SR9620): `sets` read before the modifier-set parse, walked as plain all (file tail)
+    let all_s = if all && find.is_none() { " all" } else { "" }; // STRIAKEYBOUNDALL (SR9598): the note echoes `all` (file tail); STRIAKEYBOUNDFIND (SR9648): not for `find` (file tail)
     let mut seen: Vec<String> = Vec::new();
     let mut bound: Vec<String> = Vec::new(); let mut nexact = 0usize; let mut tally: Vec<(String, usize)> = Vec::new(); // STRIAKEYBOUNDSETS (SR9620): the per-set counts; STRIAKEYBOUNDALL (SR9598): exact keys go before the wider chords (file tail)
     for &(k, act) in key_table() {
@@ -3637,7 +3637,7 @@ fn key_bound(arg: &str, all: bool) -> Result<String, String> { // STRIAKEYBOUNDA
         }
         seen.push(spelt.clone());
         let Some(lab) = key_label(&k[k.len() - rest.len()..]) else { continue };
-        if sets { set_tally(&mut tally, &extra); } if extra.is_empty() { bound.insert(nexact, format!("{lab} {act}")); nexact += 1; } else { bound.push(format!("{extra}+{lab} {act}")); } // STRIAKEYBOUNDALL (SR9598): a wider chord shown with the modifiers it adds, after the exact keys (file tail); STRIAKEYBOUNDSETS (SR9620): each counted key tallied under its set (file tail)
+        if find_miss(find, act) { continue; } if sets { set_tally(&mut tally, &extra); } if extra.is_empty() { bound.insert(nexact, format!("{lab} {act}")); nexact += 1; } else { bound.push(format!("{extra}+{lab} {act}")); } // STRIAKEYBOUNDALL (SR9598): a wider chord shown with the modifiers it adds, after the exact keys (file tail); STRIAKEYBOUNDSETS (SR9620): each counted key tallied under its set (file tail); STRIAKEYBOUNDFIND (SR9648): an action without the text is skipped (file tail)
     }
     if sets { return Ok(sets_note(tally)); } if bound.is_empty() { // STRIAKEYBOUNDSETS (SR9620): the counts note (file tail)
         return Ok(format!("key-bound {set}{all_s}: none")); // STRIAKEYBOUNDALL (SR9598): ` all` echoed (file tail)
@@ -3654,7 +3654,7 @@ impl Face {
         if w.next() != Some("key-bound") {
             return None;
         }
-        let a = w.collect::<Vec<_>>(); match sets_alone(&a).and_then(|_| trail_flag("key-bound", "all", &a)).and_then(|(a, all)| key_bound(&a, all)) { // STRIAKEYBOUNDSETS (SR9620): `sets` takes no other word (file tail); STRIAKEYBOUNDALL (SR9598): the trailing word `all`, any other refused (file tail)
+        let a = w.collect::<Vec<_>>(); match find_arg(v).unwrap_or_else(|| sets_alone(&a).and_then(|_| trail_flag("key-bound", "all", &a))).and_then(|(a, all)| key_bound(&a, all)) { // STRIAKEYBOUNDFIND (SR9648): `find <text>` cut from the raw word first (file tail); STRIAKEYBOUNDSETS (SR9620): `sets` takes no other word (file tail); STRIAKEYBOUNDALL (SR9598): the trailing word `all`, any other refused (file tail)
             Ok(n) => self.note = Some(n),
             Err(e) => self.last_error = Some(e),
         }
@@ -3755,4 +3755,41 @@ fn sets_alone(a: &[&str]) -> Result<(), String> {
         return Err(format!("key-bound: sets takes no other word ('{}')", a[1..].join(" ")));
     }
     Ok(())
+}
+
+// ---- STRIAKEYBOUNDFIND (LEDGER SR9648): key-bound find lists the keys whose action holds a text (named tail block) ----
+// `key-bound find <text>` lists every bound key, in any modifier set, whose ACTION contains the text (ASCII
+// case-insensitive), each with its full chord spelling, through the parent's ONE [`key_bound`] and its ONE walk run as
+// `plain all` (as `sets` is): `find` is read before the modifier-set parse beside `sets`, and the push line skips an
+// action without the text, so the walk's own skip rules, order (exact keys first, then the chords in table order), cap
+// and `, and <k> more` tail are the parent's: `key-bound find marker: ; marker-, ' marker+, Ctrl+Alt+Home marker-first,
+// Ctrl+Alt+End marker-last, Ctrl+Alt+Shift+I marker-clips`, `key-bound find <text>: none`. The text is cut from the RAW
+// word, so inner spaces survive (`key-bound find mark in: I mark in`); `key-bound find` alone refuses `key-bound: name
+// the text to find (key-bound find <text>)`. A view word: no undo step, not dirty. Owed: NLE-KEY-BOUND-KERNEL (the
+// parent's).
+
+/// The text after a leading word `find` in `s` (ASCII case-insensitive, a whole word), trimmed with its inner spaces
+/// as typed; `None` when `s` does not start with the word `find`.
+fn find_text(s: &str) -> Option<&str> {
+    let s = s.trim_start();
+    let end = s.find(|c: char| c.is_ascii_whitespace()).unwrap_or(s.len());
+    if !s[..end].eq_ignore_ascii_case("find") {
+        return None;
+    }
+    Some(s[end..].trim())
+}
+
+/// The [`key_bound`] argument for the raw word `v` when its first word after `key-bound` is `find`: `Ok` the whole
+/// `find <text>` (not `all`), `Err` the refusal when no text follows; `None` for every other form.
+fn find_arg(v: &str) -> Option<Result<(String, bool), String>> {
+    let t = find_text(v.trim_start().strip_prefix("key-bound")?)?;
+    if t.is_empty() {
+        return Some(Err(String::from("key-bound: name the text to find (key-bound find <text>)")));
+    }
+    Some(Ok((format!("find {t}"), false)))
+}
+
+/// Whether the action `act` misses the `find` text `t` (ASCII case-insensitive); never when there is no text.
+fn find_miss(t: Option<&str>, act: &str) -> bool {
+    t.is_some_and(|t| !act.to_ascii_lowercase().contains(&t.to_ascii_lowercase()))
 }

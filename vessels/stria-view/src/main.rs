@@ -1191,3 +1191,22 @@ mod striakeyboundsets_tests {
         println!("striakeyboundsets witness: key-bound:sets -> {:?}", face.note);
     }
 }
+
+// ---- STRIAKEYBOUNDFIND (LEDGER SR9648): `key-bound:find <text>` on the witness (named tail block) ----
+#[cfg(test)]
+mod striakeyboundfind_tests {
+    use super::*;
+
+    /// STRIAKEYBOUNDFIND M3: `--do key-bound:find marker` reaches the face as `key-bound find marker` through the
+    /// existing two-part arm and lists the keys whose action holds the text; not dirty.
+    #[test]
+    fn striakeyboundfind_witness_find() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        drive(&mut face, "key-bound:find marker");
+        assert_eq!(face.last_error.take(), None);
+        assert_eq!(face.note.as_deref(), Some("key-bound find marker: ; marker-, ' marker+, Ctrl+Alt+Home marker-first, Ctrl+Alt+End marker-last, Ctrl+Alt+Shift+I marker-clips"));
+        assert!(!face.dirty());
+        println!("striakeyboundfind witness: key-bound:find marker -> {:?}", face.note);
+    }
+}
