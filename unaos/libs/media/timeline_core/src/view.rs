@@ -51,6 +51,7 @@ pub struct Layout {
     pub message_y: u32, // STRIAINFOREELSTRIP (SR747): the message row's top (0 with no row: [`Layout::with_message`])
     pub message_h: u32, // STRIAINFOREELSTRIP (SR747): the message row's height (0: no row)
     pub left: u32, // STRIATRACKSTHREE (SR9038): the header column's width (0: none; [`Layout::with_headers`])
+    pub row_h: u32, // STRIATRACKHEIGHT (SR9290): one track row's height (px): `ROW_H` from `Layout::of`, the face's ladder step through [`Layout::with_rows`] (file tail)
 }
 
 /// What a point on the canvas is.
@@ -72,7 +73,7 @@ impl Layout {
         let zoom = st.zoom.max(1); let squeeze = st.squeeze.max(1); // STRIAZOOMFITTHREE (SR9040): the squeeze, ticks per `zoom` px (file tail)
         let per_page = (w as i64 * squeeze as i64 / zoom as i64).max(1); // STRIAZOOMFITTHREE (SR9040): the squeeze, ticks per `zoom` px (file tail)
         let t0 = st.playhead.max(0) / per_page * per_page;
-        Layout { w, h, preview_h, ruler_y: preview_h, tracks_y: preview_h + RULER_H, rows, zoom, squeeze, t0, message_y: 0, message_h: 0, left: 0 }
+        Layout { w, h, preview_h, ruler_y: preview_h, tracks_y: preview_h + RULER_H, rows, zoom, squeeze, t0, message_y: 0, message_h: 0, left: 0, row_h: ROW_H }
     }
     /// The x of tick `t`'s left edge.
     pub fn x_of(&self, t: i64) -> i64 {
@@ -84,11 +85,11 @@ impl Layout {
     }
     /// The y of track row `row`'s top.
     pub fn row_y(&self, row: usize) -> i64 {
-        self.tracks_y as i64 + row as i64 * ROW_H as i64
+        self.tracks_y as i64 + row as i64 * self.row_h as i64
     }
     /// The centre of tick `t` on track row `row` (what a click on that clip sends).
     pub fn point(&self, row: usize, t: i64) -> (f64, f64) {
-        (self.x_of(t) as f64 + self.zoom as f64 / (2.0 * self.squeeze.max(1) as f64), self.row_y(row) as f64 + ROW_H as f64 / 2.0)
+        (self.x_of(t) as f64 + self.zoom as f64 / (2.0 * self.squeeze.max(1) as f64), self.row_y(row) as f64 + self.row_h as f64 / 2.0)
     }
     pub fn hit(&self, tl: &Timeline, x: f64, y: f64) -> Hit {
         if x < 0.0 || y < 0.0 || x >= self.w as f64 || y >= self.h as f64 || y < self.ruler_y as f64 || x < self.left as f64 {
@@ -98,7 +99,7 @@ impl Layout {
         if y < self.tracks_y as f64 {
             return Hit::Ruler(t);
         }
-        let row = ((y - self.tracks_y as f64) / ROW_H as f64) as usize;
+        let row = ((y - self.tracks_y as f64) / self.row_h as f64) as usize;
         if row >= self.rows {
             return Hit::None;
         }
@@ -114,7 +115,7 @@ impl Layout {
         let (ya, yb) = (y0.min(y1), y0.max(y1));
         let mut out = Vec::new();
         for (row, tr) in tl.tracks.iter().enumerate().take(self.rows) {
-            let (r0, r1) = (self.row_y(row) as f64, (self.row_y(row) + ROW_H as i64) as f64);
+            let (r0, r1) = (self.row_y(row) as f64, (self.row_y(row) + self.row_h as i64) as f64);
             if yb < r0 || ya >= r1 {
                 continue;
             }
@@ -321,7 +322,7 @@ pub fn paint_in(st: &EditorState, l: Layout, order: Order, mut labels: Option<&m
     paint_markers(&mut c, l, tl, &mut labels); // The tracks and their clips.
     for (row, track) in tl.tracks.iter().enumerate() {
         let y0 = l.row_y(row);
-        let y1 = y0 + ROW_H as i64; if !l.band_on(y0, y1) { continue; } // STRIAPERFCANVASFILL (SR919): an off-canvas row paints and shapes nothing
+        let y1 = y0 + l.row_h as i64; if !l.band_on(y0, y1) { continue; } // STRIAPERFCANVASFILL (SR919): an off-canvas row paints and shapes nothing
         c.rect(0, y0, w as i64, y1, ROW[row % 2]);
         for clip in &track.clips {
             let (x0, x1) = (l.x_of(clip.at), l.x_of(clip.end()));
@@ -342,12 +343,12 @@ pub fn paint_in(st: &EditorState, l: Layout, order: Order, mut labels: Option<&m
     // The selection (NLE2c: every clip of the set outlined), and the primary's two trim handles.
     for &(row, i) in &st.set {
         if let Some(clip) = tl.tracks.get(row).and_then(|tr| tr.clips.get(i)) {
-            c.frame(l.x_of(clip.at), l.row_y(row), l.x_of(clip.end()), l.row_y(row) + ROW_H as i64, SELECT); paint_opacity_keys(&mut c, l, clip, l.row_y(row), l.row_y(row) + ROW_H as i64); // STRIAOPACITYDRAGPT (SR9113): every selected keyed clip's curve (file tail)
+            c.frame(l.x_of(clip.at), l.row_y(row), l.x_of(clip.end()), l.row_y(row) + l.row_h as i64, SELECT); paint_opacity_keys(&mut c, l, clip, l.row_y(row), l.row_y(row) + ROW_H as i64); // STRIAOPACITYDRAGPT (SR9113): every selected keyed clip's curve (file tail)
         }
     }
     if let (Some((row, _)), Some(clip)) = (st.selection, st.selected()) {
         let (x0, x1) = (l.x_of(clip.at), l.x_of(clip.end()));
-        let (y0, y1) = (l.row_y(row), l.row_y(row) + ROW_H as i64);
+        let (y0, y1) = (l.row_y(row), l.row_y(row) + l.row_h as i64);
         c.frame(x0, y0, x1, y1, SELECT);
         c.rect(x0, y0 + 2, x0 + HANDLE_W, y1 - 2, HANDLE);
         c.rect(x1 - HANDLE_W, y0 + 2, x1, y1 - 2, HANDLE); pan_curve(&mut c, &l, st, row, clip); paint_opacity_keys(&mut c, l, &clip, y0, y1); // STRIAPANAUTOWRITE (SR9084): the selected keyed audio clip's pan curve, nothing unkeyed (file tail); STRIAOPACITYKEYSFACE (SR9085): the primary's opacity curve and points (file tail)
@@ -404,7 +405,7 @@ impl Layout {
     pub fn transition_rect(&self, row: usize, x: &Transition) -> (i64, i64, i64, i64) {
         let x0 = self.x_of(x.at);
         let x1 = self.x_of(x.at + x.dur).max(x0 + TRANS_MIN_W);
-        let y1 = self.row_y(row) + ROW_H as i64 - 2;
+        let y1 = self.row_y(row) + self.row_h as i64 - 2;
         (x0, y1 - TRANS_H, x1, y1)
     }
     /// The transition whose widget is under `(x, y)`: `(track, index)` (the last drawn wins).
@@ -658,7 +659,7 @@ impl Drag {
         };
         if let Some((t, i)) = pan_point_grip(st, &l, x, y, shift, slip) { return Some(mk(DragKind::PanPoint, t, i)); } if let (Some((track, idx)), Some(c), false) = (st.selection, st.selected(), shift && slip) { // STRIAPANDRAGPT (SR9112): a press on a pan point drags it, before the trim handles (file tail)
             let y0 = l.row_y(track) as f64;
-            if y >= y0 && y < y0 + ROW_H as f64 {
+            if y >= y0 && y < y0 + l.row_h as f64 {
                 let (x0, x1) = (l.x_of(c.at) as f64, l.x_of(c.end()) as f64);
                 let hw = HANDLE_W as f64;
                 let kind = if x >= x0 && x < x0 + hw {
@@ -10234,4 +10235,102 @@ fn head_keeps(t: &dyn Text, head: &str, w: f32) -> Option<alloc::string::String>
     let h = elide(head, w, |x| t.width(x).unwrap_or(0.0));
     let kept = h.strip_suffix(ELLIPSIS).map_or(true, |b| !b.is_empty() || head.is_empty());
     (kept && t.width(&h).unwrap_or(0.0) <= w).then_some(h)
+// ---- STRIATRACKHEIGHT (LEDGER SR9290): the face's row height ladder (named tail block) ----
+// The row height is a [`Layout`] VALUE (`row_h`): `Layout::of` sets `ROW_H`, and every reader (`row_y`, `point`, `hit`,
+// `crossing`, `transition_rect`, `begin_with`, the painter's row / selection / handles, the face's meters) takes it from the
+// layout, so a click, a drag (its frozen layout) and the paint read the same height. The face keeps a step on this ladder
+// (its view words `rows-` / `rows+` / `rows0`: no undo step, not the document) and applies it in its one geometry fn through
+// [`Layout::with_rows`]; at `ROW_H` the layout is unchanged, so every golden stays byte-identical. The kernel Player's band
+// keeps `Layout::of` (ROW_H). After the fold every `ROW_H` reader outside `Layout::of`, tests and the kernel reads `row_h`.
+
+/// STRIATRACKHEIGHT: the row heights a face can show (px): small, default ([`ROW_H`]), large.
+pub const ROW_LADDER: [u32; 3] = [24, ROW_H, 64];
+/// STRIATRACKHEIGHT: the default step of [`ROW_LADDER`] (`ROW_H`).
+pub const ROW_DEFAULT: usize = 1;
+
+/// STRIATRACKHEIGHT: the ladder step after `word` from step `i`: `rows-` one down, `rows+` one up (clamped at the ends),
+/// `rows0` the default; `None` for any other word.
+pub fn row_step(i: usize, word: &str) -> Option<usize> {
+    let top = ROW_LADDER.len() - 1;
+    match word {
+        "rows-" => Some(i.min(top).saturating_sub(1)),
+        "rows+" => Some((i + 1).min(top)),
+        "rows0" => Some(ROW_DEFAULT),
+        _ => None,
+    }
+}
+
+impl Layout {
+    /// STRIATRACKHEIGHT: this layout with rows `row_h` px tall (at least 1). `Role::Whole` re-cuts its band with
+    /// [`Layout::of`]'s own formula (the preview takes what the ruler and the rows leave); the `Tracks` and `Preview` bands
+    /// do not depend on the rows. At the layout's own height it is unchanged.
+    pub fn with_rows(mut self, role: Role, row_h: u32) -> Layout {
+        let row_h = row_h.max(1);
+        if row_h == self.row_h {
+            return self;
+        }
+        self.row_h = row_h;
+        if role == Role::Whole {
+            let below = RULER_H + self.rows as u32 * row_h;
+            self.preview_h = self.h.saturating_sub(below);
+            self.ruler_y = self.preview_h;
+            self.tracks_y = self.preview_h + RULER_H;
+        }
+        self
+    }
+}
+
+#[cfg(test)]
+mod striatrackheight_tests {
+    extern crate std;
+    use super::*;
+    use crate::{Clip, Timeline};
+
+    fn two_tracks() -> EditorState {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("ROWS", 40);
+        tl.add_track(Kind::Video);
+        tl.add_track(Kind::Video);
+        for t in 0..2 {
+            tl.tracks[t].clips = alloc::vec![Clip::new(a, 0, 20, 0)];
+        }
+        EditorState::new(tl)
+    }
+
+    /// At `ROW_H` `with_rows` is the identity for every role, and the paint is byte-identical.
+    #[test]
+    fn striatrackheight_default_is_identity() {
+        let st = two_tracks();
+        for (role, h) in [(Role::Whole, 160), (Role::Tracks, 96), (Role::Preview, 90)] {
+            let l = Layout::of_role(role, 320, h, &st);
+            assert_eq!(l.row_h, ROW_H);
+            assert_eq!(l.with_rows(role, ROW_LADDER[ROW_DEFAULT]), l, "{role:?}");
+        }
+        let l = Layout::of(320, 160, &st);
+        let m = l.with_rows(Role::Whole, ROW_H);
+        assert_eq!(paint_in(&st, l, Order::Rgba, None, None), paint_in(&st, m, Order::Rgba, None, None));
+        std::println!("striatrackheight: default row_h={} identity on all roles", ROW_H);
+    }
+
+    /// At 64 px the band, `row_y`, `point` / `hit` and the trim handle's hit all read the layout's height; the ladder clamps.
+    #[test]
+    fn striatrackheight_hit_reads_the_layout() {
+        let mut st = two_tracks();
+        let l = Layout::of(320, 160, &st);
+        let t = l.with_rows(Role::Whole, 64);
+        assert_eq!((t.row_h, t.preview_h, t.ruler_y, t.tracks_y), (64, 16, 16, 32));
+        assert_eq!(l.preview_h - t.preview_h, 2 * (64 - ROW_H));
+        assert_eq!(t.row_y(1), t.tracks_y as i64 + 64);
+        let (x, y) = t.point(1, 5);
+        assert_eq!(t.hit(&st.timeline, x, y), Hit::Clip(1, 0, 5));
+        assert_eq!(t.hit(&st.timeline, x, t.row_y(1) as f64 + 60.0), Hit::Clip(1, 0, 5), "the tall row's foot is still row 1");
+        let s = Layout::of_role(Role::Tracks, 320, 96, &st).with_rows(Role::Tracks, 24);
+        assert_eq!((s.preview_h, s.ruler_y, s.tracks_y, s.row_h), (0, 0, RULER_H, 24));
+        assert_eq!(s.hit(&st.timeline, x, RULER_H as f64 + 30.0), Hit::Clip(1, 0, 5), "24 px rows: y 30 under the ruler is row 1");
+        st.select(0, 0).unwrap();
+        let d = Drag::begin_with(&mut st, t, 1.0, t.row_y(0) as f64 + 60.0, false, false, false).expect("a drag");
+        assert_eq!((d.kind, d.layout.row_h), (DragKind::TrimIn, 64));
+        assert_eq!((row_step(0, "rows-"), row_step(0, "rows+"), row_step(2, "rows+"), row_step(2, "rows0"), row_step(1, "zoom+")), (Some(0), Some(1), Some(2), Some(ROW_DEFAULT), None));
+        std::println!("striatrackheight: rows 64 -> preview_h={} tracks_y={} row_y(1)={}", t.preview_h, t.tracks_y, t.row_y(1));
+    }
 }

@@ -284,7 +284,7 @@ fn witness(c: &Cli, mut face: Face) -> i32 {
     let sel = st.selection.map(|(t, i)| format!("\"{t}:{i}\"")).unwrap_or_else(|| "null".into());
     let clip = st.selected().map(|c| format!("\"{}:{}:{}{}\"", c.at, c.src_in, c.src_out, if c.rate_q16 == 0x1_0000 { String::new() } else { format!(":{}", c.rate_q16) })).unwrap_or_else(|| "null".into()); // STRIACLIPSPEED (SR829): `:<rate_q16>` only at a rate other than 1x
     let err = json_str(&errors.join("; ")); // STRIAWITNESSESCAPE (SR9283): JSON-escaped through the one escape fn (file tail)
-    let meters = meters_json(c, &face) + &help_json(&face) + &snap_json(&face) + &tc_json(&face) + &help_search_json(&face) + &info_json(&face) + &clipped_json(&face) + &autosaved_json(&face) + &held_json(&face) + &slip_json(&face) + &note_json(&face) + &reverse_json(&face) + &stats_json(&face) + &loop_json(&face) + &snapshots_json(&face); // STRIAAUTOSAVECAP (SR913): `"autosaved":true` while this session's autosave stands (file tail); NLE5DKEYSHELP (SR744): `"help":true` while the keys help shows (file tail); STRIASNAPMORE (SR952): `"snap":false` while the drag snap default is off (file tail); STRIASLIPVIEWMORE (SR946): `"slip":"WxH"` while a slip / slide pair shows (file tail); STRIAPANNEXT (SR994): `"note":"<text>"` while a note stands (file tail); STRIASPEEDREVERSE (SR9067): `"reverse":true` only for a reversed selected clip (file tail); STRIASTATSMORE (SR9252): the `"stats"` object, always (file tail); STRIAPLAYLOOP (SR9253): `"loop":true` while the loop is on (file tail); STRIASNAPSHOTFACE (SR9258): `"snapshots":[...]` while the store is not empty (file tail)
+    let meters = meters_json(c, &face) + &help_json(&face) + &snap_json(&face) + &tc_json(&face) + &help_search_json(&face) + &info_json(&face) + &clipped_json(&face) + &autosaved_json(&face) + &held_json(&face) + &slip_json(&face) + &note_json(&face) + &reverse_json(&face) + &stats_json(&face) + &loop_json(&face) + &snapshots_json(&face) + &rows_json(&face); // STRIAAUTOSAVECAP (SR913): `"autosaved":true` while this session's autosave stands (file tail); NLE5DKEYSHELP (SR744): `"help":true` while the keys help shows (file tail); STRIASNAPMORE (SR952): `"snap":false` while the drag snap default is off (file tail); STRIASLIPVIEWMORE (SR946): `"slip":"WxH"` while a slip / slide pair shows (file tail); STRIAPANNEXT (SR994): `"note":"<text>"` while a note stands (file tail); STRIASPEEDREVERSE (SR9067): `"reverse":true` only for a reversed selected clip (file tail); STRIASTATSMORE (SR9252): the `"stats"` object, always (file tail); STRIAPLAYLOOP (SR9253): `"loop":true` while the loop is on (file tail); STRIASNAPSHOTFACE (SR9258): `"snapshots":[...]` while the store is not empty (file tail); STRIATRACKHEIGHT (SR9290): `"rows":<px>` off the default row height (file tail)
     let presses = presses_json(c, &presses); let export = export_json(&face) + &range_json(&face) + &reel_json(&face) + &bin_json(c, &face) + &recent_json(c) + &frame_json(&face) + &markers_json(&face) + &color_json(&face) + &paint + &proxy_json(&face) + &queued_json(&face) + &bin_top_json(c, &face) + &source_json(&face) + &watch_json(&face) + &scan_json(&face) + &presets_json(&face) + &label_json(&face) + &note_json(&face) + &bin_header_json(c, &face) + &clips_json(c.clips, &face); // STRIACOLORLIFT (SR869): the selected clip's grade (file tail); STRIAPROXYBUTTONS (SR930): the reels with an attached proxy (file tail); NLEFACEEXPORT (SR694): the running export's reading (file tail); NLE5DEXPORTRANGE (SR717): the marks' range (file tail); STRIAINFOREEL (SR743): the selected reel (file tail); STRIAEXPORTFRAME (SR830): the saved frame (file tail); STRIAMARKERS (SR835): the markers (file tail); STRIAPROJECTBIN (SR885): the bin's rows with --bin (file tail); STRIAEXPORTQUEUEMORE (SR971): the waiting count (file tail); STRIASOURCEVIEWER (SR9045): the loaded source (file tail); STRIASTALEWITNESS (SR9209): the last ended scan's stale verdict (file tail); STRIAEXPORTPRESETDIR (SR9218): the document's export presets (file tail); STRIACLIPLABELMORE (SR9227): the primary clip's label (file tail); STRIAWITNESSNOTE (SR9268): the face note while one stands (file tail); STRIABINHEADERTOKEN (SR9269): `"header":true` while the bin's header shows (file tail); STRIAWITNESSTIMELINE (SR9292): the timeline object under `--clips` (file tail)
     println!(
         "{{\"playhead\":{},\"tracks\":{},\"clips\":{},\"selection\":{sel},\"clip\":{clip},\"playing\":{},\"rate\":{},\"undo\":{},\"zoom\":{},\"w\":{width},\"h\":{height},\"fnv\":\"{:016x}\",\"errors\":\"{err}\",\"set\":{},\"transition\":{},\"dirty\":{}{meters}{presses}{fnvs}{export}{}}}",
@@ -614,6 +614,7 @@ fn transport() -> TetraNode {
         button("mark-selection", "Mark Sel"), button("mark-clip", "Mark Clip"), // STRIAMARKSELECTION (SR9272): the export marks to the selection's / the shown clip's span (THE `mark-selection` / `mark-clip` verbs)
         button("play-around", "Around"), // STRIAPLAYAROUND (SR9278): two seconds either side of the playhead, then back (THE `play-around` verb)
         button("move-here", "Move Here"), // STRIAMOVETOPLAYHEAD (SR9287): the selection onto the playhead (THE `move-here` verb)
+        button("rows-", "Rows -"), button("rows+", "Rows +"), button("rows0", "Rows"), // STRIATRACKHEIGHT (SR9290): the face's row height smaller / larger / default (THE `rows-` / `rows+` / `rows0` verbs, view only)
         TetraNode::TextField { id: nle_face::HELP_FIELD.into(), placeholder: "find a key".into(), action: quartzite::tetra::TextAction::ConsoleInput, secret: false }, button("headers", "Hdr"), button("label", "Label"), button("loop", "Loop"), button("heal", "Heal"), button("through", "Through"), button("goto-sel", "Go Sel"), button("help", "?"), // STRIAUNDOHISTORY (SR876): the undo history on the message line; NLE5DKEYSHELPBUTTON (SR765): the keys help overlay on / off (THE `help` verb, like `?`); STRIAAUDIOCROSSFADE (SR860): Xfade puts / takes the selected audio clip's head crossfade; STRIAXFADECURVEBUTTON (SR925): Curve swaps its curve linear / equal; STRIAHELPMORE (SR977): the help query field before it; STRIATRACKSTHREE (SR9038): the track header column on / off; STRIACLIPLABEL (SR9203): the selection's colour label stepped (THE `label` verb); STRIAPLAYLOOP (SR9253): the play loop on / off (THE `loop` verb); STRIACLIPHEAL (SR9261): the selected through edits healed (THE `heal` verb); STRIACLIPHEALMORE (SR9281): every clip on a through edit selected (THE `through` verb); STRIAGOTOSELECTION (SR9288): the playhead to the selection (THE `goto-sel` verb)
     ])
 }
@@ -1675,7 +1676,7 @@ mod striaopacityface_tests {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
         let n = ids.len();
-        let p = ids.iter().position(|i| i == "opacity-").expect("opacity-"); assert_eq!(&ids[p66787676..p + 70], &["opacity-".to_string(), "opacity+".to_string(), "opacity-key".to_string()]); // STRIAPLAYLOOP (SR9253): `loop` now sits before help; STRIASNAPSHOTFACE (SR9258): the snapshots button now sits before help; STRIASNAPSHOTPICK (SR9273): the snapshot / restore buttons sit before help too; STRIAMARKSELECTION (SR9272): the two mark buttons now sit before help; //
+        let p = ids.iter().position(|i| i == "opacity-").expect("opacity-"); assert_eq!(ids.iter().position(|i| i == "opacity-").map(|k| &ids[p66787676k..pk + 71]), Some(&["opacity-".to_string(), "opacity+".to_string(), "opacity-key".to_string()][..])); // STRIAPLAYLOOP (SR9253): `loop` now sits before help; STRIASNAPSHOTFACE (SR9258): the snapshots button now sits before help; STRIASNAPSHOTPICK (SR9273): the snapshot / restore buttons sit before help too; STRIAMARKSELECTION (SR9272): the two mark buttons now sit before help; //; STRIATRACKHEIGHT (SR9290): found by position (the rows buttons now sit before help)
         let errors = drive(&mut face, "opacity+");
         assert!(errors.is_empty(), "{errors:?}"); assert_eq!(face.message_text().as_deref(), Some("opacity: 60 %")); // STRIAOPACITYNEXT (SR993): the step's percent is a note, not an error
         assert_eq!(face.state.selected().map(|c| c.opacity), Some(60));
@@ -3581,7 +3582,7 @@ mod striaopacitykeysface_tests {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
         let n = ids.len();
-        let p = ids.iter().position(|i| i == "opacity-key").expect("opacity-key"); assert_eq!((&ids[p..p + 2], ids[n - 1]5454.as_str())n - 2n - 1n - 1, (&["opacity-key".to_string(), "opacity-unkey".to_string()][..], "mark-selectionplay-around")throughmove-here".to_string(), "); // fold: the position-free form (SR9253 / SR9255 / SR9259 pins at n - 4.. went stale); STRIAMARKSELECTION (SR9272): the two mark buttons now sit between these and help; STRIAPLAYAROUND (SR9278): the Around button now sits between these and help; STRIACLIPHEALMORE (SR9281): then Through; STRIAMOVETOPLAYHEAD (SR9287): `move-here` now sits between these and help
+        let p = ids.iter().position(|i| i == "opacity-key").expect("opacity-key"); assert_eq!((ids.iter().position(|i| i == "opacity-key").map(|k| &ids[p..p + 2], ids[k1]5454.as_str())n - 2n - 1n - 1k + 2), (Some(&["opacity-key".to_string(), "opacity-unkey".to_string()][..]][..])); assert_eq!(ids[n - 1], "mark-selectionplay-around")throughmove-here", "); // fold: the position-free form (SR9253 / SR9255 / SR9259 pins at n - 4.. went stale); STRIAMARKSELECTION (SR9272): the two mark buttons now sit between these and help; STRIAPLAYAROUND (SR9278): the Around button now sits between these and help; STRIACLIPHEALMORE (SR9281): then Through; STRIAMOVETOPLAYHEAD (SR9287): `move-here` now sits between these and help; STRIATRACKHEIGHT (SR9290): found by position (the rows buttons now sit before help)
         let errors = drive(&mut face, "opacity-unkey");
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(face.message_text().as_deref(), Some("opacity key cleared at 12"));
@@ -5451,5 +5452,39 @@ mod striagapwords_tests {
         let errors = drive(&mut face, "gap-prev");
         assert_eq!(errors, vec![format!("gap-prev: {}", timeline_core::EditError::Gap)]);
         println!("striagapwords: --do gap-next,gap-select,gap-close");
+    }
+}
+
+// ---- STRIATRACKHEIGHT (LEDGER SR9290): the row height buttons and the witness's `"rows"` field (named tail block) ----
+/// The witness's `"rows"` field (the face's row height in px), only off the default (the default line is unchanged).
+fn rows_json(face: &Face) -> String {
+    if face.row_h() == nle_face::ROW_H { String::new() } else { format!(",\"rows\":{}", face.row_h()) }
+}
+
+#[cfg(test)]
+mod striatrackheight_tests {
+    use super::*;
+
+    /// The three rows buttons sit right before help and fire their VERBS words; `--do rows+` gives `"rows":64`, `rows0`
+    /// takes the field away again with no error.
+    #[test]
+    fn striatrackheight_buttons_and_witness() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
+        let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
+        let n = ids.len();
+        assert_eq!(&ids[n - 4..], &["rows-".to_string(), "rows+".to_string(), "rows0".to_string(), "help".to_string()]);
+        assert_eq!(rows_json(&face), "");
+        let errors = drive(&mut face, "rows+");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(rows_json(&face), ",\"rows\":64");
+        let errors = drive(&mut face, "rows-,rows-");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(rows_json(&face), ",\"rows\":24");
+        let errors = drive(&mut face, "rows0");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!((rows_json(&face), face.state.undo_depth(), face.dirty()), (String::new(), 0, false));
+        println!("striatrackheight: buttons {:?}", &ids[n - 4..]);
     }
 }
