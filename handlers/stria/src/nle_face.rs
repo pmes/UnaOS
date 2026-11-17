@@ -15240,4 +15240,9 @@ impl Face {
 /// STRIATOPTAILKEYS: a KEYS action that is one of the editor's trim-to-playhead or extend words.
 fn toptail_key(act: &str) -> bool {
     matches!(act, "top" | "tail" | "top-ripple" | "tail-ripple" | "extend-in" | "extend-out")
+// ---- STRIACLIPNAME (LEDGER SR9221): the reel line names a named clip (named tail block) ----
+/// STRIACLIPNAME (SR9221): the reel line's head for clip `c` of reel `reel`: `<name> (<reel>)` when the clip is named
+/// (timeline_core's `Clip::name`), else `<reel>` as before.
+fn reel_named(c: &timeline_core::Clip, reel: String) -> String {
+    if c.name.is_empty() { reel } else { format!("{} ({reel})", c.name.as_str()) }
 }

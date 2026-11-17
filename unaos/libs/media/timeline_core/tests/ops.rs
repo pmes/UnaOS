@@ -5298,4 +5298,70 @@ fn striatoptailkeys_extend_refusals_change_nothing() {
         assert_eq!((&st.timeline, st.undo_depth()), (&tl0, 0), "{w} at {ph}");
     }
     println!("striatoptailkeys: NoClip / Overlap / OutOfSource / Negative refused whole");
+// ---- STRIACLIPNAME (LEDGER SR9221): a clip's own name (named tail block) ----
+
+/// `clip-name <text>` names the primary selected clip as ONE commit (the same name again commits nothing), bare
+/// `clip-name` clears it as one more, undo walks back; `clip-names` is not the word.
+#[test]
+fn striaclipname_word_one_commit_and_clear() {
+    use timeline_core::editor::EditorState;
+    let (tl, _, _) = base();
+    let mut st = EditorState::new(tl.clone());
+    assert_eq!(st.verb("clip-name Intro"), Some(Err(EditError::NoClip)), "nothing selected");
+    st.select(0, 1).unwrap();
+    let d0 = st.undo_depth();
+    assert_eq!(st.verb("clip-name  Intro shot "), Some(Ok(())));
+    assert_eq!(st.undo_depth(), d0 + 1);
+    let c = st.timeline.tracks[0].clips[1];
+    assert_eq!(c.name.as_str(), "Intro shot", "the text after the word, trimmed");
+    assert_eq!(c.shown("B"), "Intro shot");
+    assert_eq!(st.timeline.tracks[0].clips[0].shown("A"), "A", "an unnamed clip shows its reel");
+    assert_eq!(st.verb("clip-name Intro shot"), Some(Ok(())));
+    assert_eq!(st.undo_depth(), d0 + 1, "the same name commits nothing");
+    assert_eq!(st.verb("clip-name"), Some(Ok(())));
+    assert_eq!(st.undo_depth(), d0 + 2);
+    assert_eq!(st.timeline, tl, "bare clip-name clears: the timeline is as before");
+    assert!(st.undo());
+    assert_eq!(st.timeline.tracks[0].clips[1].name.as_str(), "Intro shot");
+    assert_eq!(st.verb("clip-names x"), None, "not the word");
+    println!("striaclipname: clip-name one commit, bare clears");
+}
+
+/// The name rides the clip through split (both halves), move, insert and ripple delete with no op touched; `Clip` stays
+/// `Copy`.
+#[test]
+fn striaclipname_carried_by_split_and_moves() {
+    fn copy<T: Copy>(_: T) {}
+    let (tl, a, _) = base();
+    let n = timeline_core::ClipName::new("Intro").unwrap();
+    let tl = tl.set_name(0, 1, n).unwrap();
+    copy(tl.tracks[0].clips[1]);
+    let s = tl.split(0, 15).unwrap();
+    assert_eq!((s.tracks[0].clips[1].name, s.tracks[0].clips[2].name), (n, n), "both halves");
+    let m = tl.move_clip(0, 1, 0, 40).unwrap();
+    assert_eq!(m.tracks[0].clips[1].name, n);
+    let i = tl.place(0, Clip::new(a, 50, 55, 5), Mode::Insert).unwrap();
+    assert!(i.tracks[0].clips.iter().any(|c| c.name == n && c.at == 15), "pushed by the insert, still named");
+    let r = tl.ripple_delete(0, 0).unwrap();
+    assert_eq!((r.tracks[0].clips[0].name, r.tracks[0].clips[0].at), (n, 0));
+    println!("striaclipname: the name rides split / move / insert / ripple");
+}
+
+/// Refused by name: past 32 bytes or a control character (`EditError::Name`, nothing commits); no such clip.
+#[test]
+fn striaclipname_refusals() {
+    use timeline_core::editor::EditorState;
+    let (tl, _, _) = base();
+    assert_eq!(timeline_core::ClipName::new(&"x".repeat(32)).map(|n| n.as_str().len()), Some(32));
+    assert_eq!(timeline_core::ClipName::new(&"x".repeat(33)), None);
+    assert_eq!(timeline_core::ClipName::new("a\tb"), None);
+    assert_eq!(timeline_core::ClipName::new(""), Some(timeline_core::ClipName::NONE));
+    assert_eq!(tl.set_name(0, 9, timeline_core::ClipName::NONE), Err(EditError::NoClip));
+    let mut st = EditorState::new(tl.clone());
+    st.select(0, 0).unwrap();
+    let d0 = st.undo_depth();
+    assert_eq!(st.verb(&format!("clip-name {}", "x".repeat(33))), Some(Err(EditError::Name)));
+    assert_eq!(st.verb("clip-name a\u{7}b"), Some(Err(EditError::Name)));
+    assert_eq!((st.undo_depth(), &st.timeline), (d0, &tl), "nothing commits");
+    println!("striaclipname: refusals named");
 }

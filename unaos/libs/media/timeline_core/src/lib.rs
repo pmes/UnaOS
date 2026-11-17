@@ -122,6 +122,8 @@ pub struct Clip {
     /// STRIACLIPDISABLE (SR9199): the clip is switched off (false, the default): kept on the track, absent from the schedule.
     pub off: bool,
     pub label: u8, // STRIACLIPLABEL (SR9203): the colour label, 0 = none, n = `CLIP_LABELS[n - 1]` (file tail)
+    /// STRIACLIPNAME (SR9221): the clip's own short name, apart from its reel (none, the default: the label shows the reel).
+    pub name: ClipName,
 }
 
 /// NLE4: the gain range a clip may carry, centi-dB (-144 dB .. +24 dB).
@@ -130,7 +132,7 @@ pub const GAIN_MAX_CDB: i32 = 2_400;
 
 impl Clip {
     pub fn new(src: SourceId, src_in: i64, src_out: i64, at: i64) -> Clip {
-        Clip { src, src_in, src_out, at, gain_cdb: 0, fade_in: 0, fade_out: 0, rate_q16: 0x1_0000, crop: Crop::NONE, opacity: OPAQUE, group: 0, grade: Grade::IDENTITY, pan_cq8: 0, xform: Xform::NONE, xkeys: XKeys::NONE, opacity_keys: OpacityKeys::NONE, pan_keys: PanKeys::EMPTY, gain_env: GainEnv::EMPTY, reverse: false, off: false, label: 0 }
+        Clip { src, src_in, src_out, at, gain_cdb: 0, fade_in: 0, fade_out: 0, rate_q16: 0x1_0000, crop: Crop::NONE, opacity: OPAQUE, group: 0, grade: Grade::IDENTITY, pan_cq8: 0, xform: Xform::NONE, xkeys: XKeys::NONE, opacity_keys: OpacityKeys::NONE, pan_keys: PanKeys::EMPTY, gain_env: GainEnv::EMPTY, reverse: false, off: false, label: 0, name: ClipName::NONE }
     }
     /// The same clip at gain `cdb` (centi-dB).
     pub fn gained(self, cdb: i32) -> Clip {
@@ -439,6 +441,8 @@ pub enum EditError {
     Select, // STRIASELECTFWD (SR9216): no clip matches a select-fwd / select-back / select-track word
     NoMarks, // STRIARAZORKEYS (SR9223): `split-marks` with neither the in nor the out mark set
     NoLabel, // STRIACLIPLABELMORE (SR9227): a bare `select-label` with an unlabelled primary clip (file tail)
+    /// STRIACLIPNAME (SR9221): a clip name longer than [`CLIP_NAME_MAX`] bytes or holding a control character.
+    Name,
 }
 
 impl core::fmt::Display for EditError {
@@ -478,6 +482,7 @@ impl core::fmt::Display for EditError {
             EditError::Select => "no clip to select there (from the playhead on the track, or every track)",
             EditError::NoMarks => "no in or out mark is set", // STRIARAZORKEYS (SR9223)
             EditError::NoLabel => "the selected clip has no label", // STRIACLIPLABELMORE (SR9227)
+            EditError::Name => "a clip name is at most 32 bytes of text, no control characters",
         })
     }
 }
@@ -6269,4 +6274,62 @@ impl Timeline {
 /// STRIACLIPLABELMORE: label `label`'s [`CLIP_LABELS`] name; `"none"` for 0 (or a label past the palette).
 pub fn clip_label_name(label: u8) -> &'static str {
     usize::from(label).checked_sub(1).and_then(|i| CLIP_LABELS.get(i)).copied().unwrap_or("none")
+
+// ---- STRIACLIPNAME (LEDGER SR9221): a clip's own name, the model and its one op (named tail block) ----
+// A clip may carry a short name of its own ([`Clip::name`], a fixed byte array like [`OpacityKeys`]: `Clip` stays `Copy`),
+// so place, lift, split (both halves), ripple, moves and trims carry it by update syntax and no op edits it. The label
+// shows it in place of the reel ([`Clip::shown`]); `* UNA NAME "<text>"` in the EDL; the editor's `clip-name [<text>]` word.
+
+/// STRIACLIPNAME: the most bytes (UTF-8) a clip name holds.
+pub const CLIP_NAME_MAX: usize = 32;
+
+/// STRIACLIPNAME: a clip's name, UTF-8 in a fixed array (empty: unnamed, every clip's default).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ClipName {
+    n: u8,
+    b: [u8; CLIP_NAME_MAX],
+}
+
+impl ClipName {
+    /// STRIACLIPNAME: no name.
+    pub const NONE: ClipName = ClipName { n: 0, b: [0; CLIP_NAME_MAX] };
+    /// STRIACLIPNAME: `text` as a name (`""` is [`ClipName::NONE`]); `None` past [`CLIP_NAME_MAX`] bytes or with a control character.
+    pub fn new(text: &str) -> Option<ClipName> {
+        if text.len() > CLIP_NAME_MAX || text.chars().any(char::is_control) {
+            return None;
+        }
+        let mut name = ClipName::NONE;
+        name.b[..text.len()].copy_from_slice(text.as_bytes());
+        name.n = text.len() as u8;
+        Some(name)
+    }
+    /// STRIACLIPNAME: the name's text (`""` when unnamed).
+    pub fn as_str(&self) -> &str {
+        core::str::from_utf8(&self.b[..self.n as usize]).unwrap_or("")
+    }
+    /// STRIACLIPNAME: unnamed.
+    pub fn is_empty(&self) -> bool {
+        self.n == 0
+    }
+}
+
+impl Clip {
+    /// STRIACLIPNAME: the same clip named `name`.
+    pub fn with_name(self, name: ClipName) -> Clip {
+        Clip { name, ..self }
+    }
+    /// STRIACLIPNAME: what the clip's label shows: its name, else `reel`.
+    pub fn shown<'a>(&'a self, reel: &'a str) -> &'a str {
+        if self.name.is_empty() { reel } else { self.name.as_str() }
+    }
+}
+
+impl Timeline {
+    /// STRIACLIPNAME: clip `idx` on `track` named `name` (unnamed with [`ClipName::NONE`]) as ONE edit.
+    pub fn set_name(&self, track: usize, idx: usize, name: ClipName) -> Result<Timeline, EditError> {
+        let mut tl = self.clone();
+        clip_mut(&mut tl, track, idx)?.name = name;
+        tl.validate()?;
+        Ok(tl)
+    }
 }

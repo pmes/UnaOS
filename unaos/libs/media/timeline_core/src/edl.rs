@@ -213,7 +213,7 @@ pub fn parse(text: &str, fps_if_absent: u32) -> Result<Timeline, EdlError> {
             xease_comment(l, line, cur.and_then(|i| events.get_mut(i)).filter(|e| e.1 == Kind::Video).map(|e| &mut e.3))?; xkey_comment(l, line, cur.and_then(|i| events.get_mut(i)).filter(|e| e.1 == Kind::Video).map(|e| &mut e.3))?; xform_comment(l, line, cur.and_then(|i| events.get_mut(i)).filter(|e| e.1 == Kind::Video).map(|e| &mut e.3))?; crop_comment(l, line, cur.and_then(|i| events.get_mut(i)).filter(|e| e.1 == Kind::Video).map(|e| &mut e.3))?; group_comment(l, line, cur.and_then(|i| events.get_mut(i)).map(|e| &mut e.3))?; pan_comment(l, line, cur.and_then(|i| events.get_mut(i)).map(|e| &mut e.3))?; pankeys_comment(l, fps, line, cur.and_then(|i| events.get_mut(i)).map(|e| &mut e.3))?; if l.starts_with("* UNA GAIN ") || l.starts_with("* UNA FADE ") { // STRIACLIPLINK (SR863): `* UNA GROUP` (file tail) // STRIAPAN (SR861): the `* UNA PAN` line (file tail)
                 audio_comment(l, fps, line, cur.and_then(|i| events.get_mut(i)).map(|e| &mut e.3))?;
             }
-            marker_comment(l, fps, line, &mut tl)?; marker_style_comment(l, fps, line, &mut tl)?; off_comment(l, line, cur.and_then(|i| events.get_mut(i)).map(|e| &mut e.3))?; label_comment(l, line, cur.and_then(|i| events.get_mut(i)).map(|e| &mut e.3))?; alpha_comment(l, line, cur.and_then(|i| events.get_mut(i)).map(|e| &mut e.3))?; grade_comment(l, line, cur.and_then(|i| events.get_mut(i)).map(|e| &mut e.3))?; alpha_keys_comment(l, line, cur.and_then(|i| events.get_mut(i)).map(|e| &mut e.3))?; genv_comment(l, fps, line, cur.and_then(|i| events.get_mut(i)).map(|e| &mut e.3))?; export_comment(l, line, &mut tl)?; if l.starts_with("* UNA XFADE") { // STRIACOLORLIFT (SR869): `* UNA COLOR` (file tail); STRIAMARKERJUMPKEYSNEXT (SR984): `* UNA MCOLOUR` / `* UNA MRANGE` (file tail); STRIAEXPORTPRESET (SR9198): `* UNA EXPORT` (file tail)
+            marker_comment(l, fps, line, &mut tl)?; marker_style_comment(l, fps, line, &mut tl)?; off_comment(l, line, cur.and_then(|i| events.get_mut(i)).map(|e| &mut e.3))?; label_comment(l, line, cur.and_then(|i| events.get_mut(i)).map(|e| &mut e.3))?; alpha_comment(l, line, cur.and_then(|i| events.get_mut(i)).map(|e| &mut e.3))?; grade_comment(l, line, cur.and_then(|i| events.get_mut(i)).map(|e| &mut e.3))?; alpha_keys_comment(l, line, cur.and_then(|i| events.get_mut(i)).map(|e| &mut e.3))?; genv_comment(l, fps, line, cur.and_then(|i| events.get_mut(i)).map(|e| &mut e.3))?; export_comment(l, line, &mut tl)?; name_comment(l, line, cur.and_then(|i| events.get_mut(i)).map(|e| &mut e.3))?; if l.starts_with("* UNA XFADE") { // STRIACOLORLIFT (SR869): `* UNA COLOR` (file tail); STRIAMARKERJUMPKEYSNEXT (SR984): `* UNA MCOLOUR` / `* UNA MRANGE` (file tail); STRIAEXPORTPRESET (SR9198): `* UNA EXPORT` (file tail)
                 xfade_comment(l, line, xq.map(|k| trans[k].5), &mut eq)?; // NLEXFADEPOWER (SR678)
             }
             continue;
@@ -447,7 +447,7 @@ pub fn write(tl: &Timeline, title: &str) -> Result<String, EdlError> {
         if c.fade_in != 0 || c.fade_out != 0 {
             s.push_str(&format!("* UNA FADE {} {}\n", timecode(c.fade_in, fps), timecode(c.fade_out, fps)));
         }
-        s.push_str(&grade_line(c)); s.push_str(&pan_line(c)); s.push_str(&pankeys_line(c, fps)); s.push_str(xfade_line(tl, *ti, c.at)); s.push_str(&alpha_line(c)); s.push_str(&group_line(c)); s.push_str(&alpha_keys_line(c)); s.push_str(&genv_line(c, fps)); s.push_str(off_line(c)); s.push_str(&label_line(c)); // STRIACLIPLINK (SR863): `* UNA GROUP` (file tail); STRIACOLORLIFT (SR869): the clip's `* UNA COLOR` line (file tail); NLEXFADEPOWER (SR678); STRIAOPACITY (SR868): `* UNA ALPHA` (file tail); STRIAPAN (SR861): `* UNA PAN` (file tail); STRIAOPACITYKEYS (SR9048): `* UNA ALPHAKEYS` (file tail); STRIAGAINENVELOPE (SR9047): the clip's `* UNA GENV` line (file tail); STRIACLIPDISABLE (SR9199): `* UNA OFF` (file tail); STRIACLIPLABEL (SR9203): `* UNA LABEL` (file tail)
+        s.push_str(&grade_line(c)); s.push_str(&pan_line(c)); s.push_str(&pankeys_line(c, fps)); s.push_str(xfade_line(tl, *ti, c.at)); s.push_str(&alpha_line(c)); s.push_str(&group_line(c)); s.push_str(&alpha_keys_line(c)); s.push_str(&genv_line(c, fps)); s.push_str(off_line(c)); s.push_str(&label_line(c)); s.push_str(&name_line(c)); // STRIACLIPLINK (SR863): `* UNA GROUP` (file tail); STRIACOLORLIFT (SR869): the clip's `* UNA COLOR` line (file tail); NLEXFADEPOWER (SR678); STRIAOPACITY (SR868): `* UNA ALPHA` (file tail); STRIAPAN (SR861): `* UNA PAN` (file tail); STRIAOPACITYKEYS (SR9048): `* UNA ALPHAKEYS` (file tail); STRIAGAINENVELOPE (SR9047): the clip's `* UNA GENV` line (file tail); STRIACLIPDISABLE (SR9199): `* UNA OFF` (file tail); STRIACLIPLABEL (SR9203): `* UNA LABEL` (file tail); STRIACLIPNAME (SR9221): `* UNA NAME` (file tail)
     }
     Ok(drop_write(s, tl)) // STRIATCTHREE (SR9030): an NTSC 30 / 60 timeline's labels become drop-frame (file tail)
 }
@@ -2532,5 +2532,63 @@ fn label_line(c: &Clip) -> String {
     match usize::from(c.label).checked_sub(1).and_then(|i| crate::CLIP_LABELS.get(i)) {
         Some(name) => format!("* UNA LABEL {name}\n"),
         None => String::new(),
+
+// ---- STRIACLIPNAME (LEDGER SR9221): the `* UNA NAME` line (named tail block) ----
+// `* UNA NAME "<text>"` is the event line just above's own name ([`crate::Clip::name`]), quoted, ONE line written after its
+// `* UNA ALPHAKEYS` line and only when the clip is named (every other EDL writes what it always wrote). A syntax error:
+// no event above, a second line on one event, a malformed quote, an empty name, a name `crate::ClipName::new` refuses.
+// `quote` / `unquote` below are STRIATITLECLIP (SR828)'s, written here under the SAME names and bodies (SR828 is not on
+// this cut): the fold keeps ONE copy (NLE-CLIP-NAME-QUOTE-FOLD).
+
+/// STRIACLIPNAME: a `* UNA NAME` line applied to the event above (`None`: no event); any other line is left alone.
+fn name_comment(l: &str, line: usize, clip: Option<&mut Clip>) -> Result<(), EdlError> {
+    let Some(r) = l.strip_prefix("* UNA NAME ") else { return Ok(()) };
+    let c = clip.ok_or(EdlError::Syntax { line })?;
+    if !c.name.is_empty() {
+        return Err(EdlError::Syntax { line });
+    }
+    let text = unquote(r.trim()).ok_or(EdlError::Syntax { line })?;
+    c.name = crate::ClipName::new(&text).filter(|n| !n.is_empty()).ok_or(EdlError::Syntax { line })?;
+    Ok(())
+}
+
+/// STRIACLIPNAME: the event's `* UNA NAME` line (empty for an unnamed clip).
+fn name_line(c: &Clip) -> String {
+    if c.name.is_empty() { String::new() } else { format!("* UNA NAME {}\n", quote(c.name.as_str())) }
+}
+
+/// STRIATITLECLIP (SR828)'s quote, written here by STRIACLIPNAME (SR9221) under the same name and body: `text` in double
+/// quotes with `\`, `"`, newline and carriage return escaped.
+fn quote(text: &str) -> String {
+    let mut q = String::from("\"");
+    for c in text.chars() {
+        match c {
+            '\\' => q.push_str("\\\\"),
+            '"' => q.push_str("\\\""),
+            '\n' => q.push_str("\\n"),
+            '\r' => q.push_str("\\r"),
+            c => q.push(c),
+        }
+    }
+    q.push('"');
+    q
+}
+
+/// STRIATITLECLIP: the text of a [`quote`]d string that is the whole of `q`; `None` for anything else.
+fn unquote(q: &str) -> Option<String> {
+    let mut it = q.strip_prefix('"')?.chars();
+    let mut out = String::new();
+    loop {
+        match it.next()? {
+            '"' => return it.next().is_none().then_some(out),
+            '\\' => out.push(match it.next()? {
+                '\\' => '\\',
+                '"' => '"',
+                'n' => '\n',
+                'r' => '\r',
+                _ => return None,
+            }),
+            c => out.push(c),
+        }
     }
 }

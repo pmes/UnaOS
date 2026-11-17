@@ -1084,4 +1084,42 @@ fn striatracklockall_all_none_others() {
     while st.undo() {}
     assert_eq!(st.timeline, tl0, "undo steps back through every word");
     println!("striatracklockall: all / none / others one step each, none when nothing changes");
+
+// ---- STRIACLIPNAME (LEDGER SR9221): the `* UNA NAME` line (named tail block) ----
+
+/// A named clip writes ONE quoted `* UNA NAME` line under its event (after its ALPHA line) and reads back equal, quotes
+/// and backslashes escaped; an unnamed timeline writes what it wrote.
+#[test]
+fn striaclipname_round_trip_quoted() {
+    let tl = cut();
+    let plain = edl::write(&tl, "CUT ONE").unwrap();
+    assert!(!plain.contains("UNA NAME"), "unnamed, no line");
+    let n = timeline_core::ClipName::new(r#"Say "hi" \ now"#).unwrap();
+    let tl = tl.set_opacity(&[(1, 0)], 50).unwrap().set_name(1, 0, n).unwrap();
+    let text = edl::write(&tl, "CUT ONE").unwrap();
+    let ev = text.lines().position(|l| l.contains(" V2 ")).unwrap();
+    assert_eq!(text.lines().nth(ev + 1), Some("* UNA ALPHA 50"));
+    assert_eq!(text.lines().nth(ev + 2), Some(r#"* UNA NAME "Say \"hi\" \\ now""#), "quoted, under its ALPHA line");
+    let back = edl::parse(&text, 30).unwrap();
+    assert_eq!(back, tl);
+    assert_eq!(back.tracks[1].clips[0].name.as_str(), r#"Say "hi" \ now"#);
+    assert_eq!(edl::write(&back, "CUT ONE").unwrap(), text);
+    println!("striaclipname: UNA NAME round trip");
+}
+
+/// Each refusal is a named syntax error: no event above, a second line, an unquoted or half-quoted name, an empty name,
+/// an unknown escape, a name past 32 bytes.
+#[test]
+fn striaclipname_edl_refusals() {
+    let head = "TITLE: X\nFCM: NON-DROP FRAME\n";
+    let v = "001  A        V     C        00:00:00:00 00:00:01:00 00:00:00:00 00:00:01:00\n";
+    assert_eq!(edl::parse(&format!("{head}* UNA NAME \"x\"\n"), 25), Err(EdlError::Syntax { line: 3 }), "no event above");
+    let long = format!("\"{}\"", "x".repeat(33));
+    for bad in ["x", "\"x", "\"x\" y", "\"\"", "\"a\\qb\"", long.as_str()] {
+        assert_eq!(edl::parse(&format!("{head}{v}* UNA NAME {bad}\n"), 25), Err(EdlError::Syntax { line: 4 }), "{bad:?}");
+    }
+    assert_eq!(edl::parse(&format!("{head}{v}* UNA NAME \"a\"\n* UNA NAME \"b\"\n"), 25), Err(EdlError::Syntax { line: 5 }), "a second line");
+    let one = edl::parse(&format!("{head}{v}* UNA NAME \"Intro\"\n"), 25).unwrap();
+    assert_eq!(one.tracks[0].clips[0].name.as_str(), "Intro");
+    println!("striaclipname: UNA NAME refusals named");
 }
