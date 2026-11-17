@@ -26906,4 +26906,43 @@ fn striatransitioninfomore_face_black_and_names() {
     assert_eq!(face.note.as_deref(), Some("transition-info: D to black on V1 at 00:00:01:10, 00:00:00:04, linear"), "to black: no clip names");
     assert_eq!((face.state.undo_depth(), face.dirty()), (depth, false), "a view word");
     println!("striatransitioninfomore: {:?}", face.note);
+
+// ---- STRIAMARKERCLEARMARKS (LEDGER SR9457): marker-clear-marks removes every marker inside the export marks (named tail block) ----
+
+/// `marker-clear-marks` is a transport word before `help`; through `Face::verb` it removes every marker inside the export
+/// marks (in inclusive, out exclusive) as ONE undo step, notes the count, and words a refusal true.
+#[test]
+fn striamarkerclearmarks_face_clears_markers_inside_marks() {
+    let help = VERBS.iter().position(|v| *v == "help").unwrap();
+    let i = VERBS.iter().position(|x| *x == "marker-clear-marks").expect("marker-clear-marks is a VERBS word");
+    assert!(i < help, "marker-clear-marks before help");
+    let (mut tl, src) = synth_fixture();
+    for (at, name) in [(0, "A"), (10, "B"), (20, "C"), (30, "D")] {
+        tl = tl.mark(at, name).unwrap();
+    }
+    let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+    assert!(f.verb("marker-clear-marks"));
+    assert_eq!(f.last_error.take().as_deref(), Some("marker-clear-marks: no in or out mark is set"));
+    assert_eq!(f.state.undo_depth(), 0, "a refusal is no undo step");
+    f.state.set_marks((Some(10), Some(30))).unwrap();
+    let tl0 = f.state.timeline.clone();
+    let depth = f.state.undo_depth();
+    assert!(f.verb("marker-clear-marks"));
+    assert_eq!(f.last_error.take(), None);
+    assert_eq!(f.note.take().as_deref(), Some("marker-clear-marks: 2 markers removed"));
+    let got: Vec<i64> = f.state.timeline.markers.iter().map(|m| m.at).collect();
+    assert_eq!(got, vec![0, 30], "in inclusive, out exclusive");
+    assert_eq!(f.state.undo_depth(), depth + 1);
+    assert!(f.dirty(), "marker-clear-marks edits the document");
+    assert!(f.verb("marker-clear-marks"));
+    assert_eq!(f.last_error.take().as_deref(), Some("marker-clear-marks: no marker between the marks"));
+    assert_eq!(f.note.take(), None);
+    assert_eq!(f.state.undo_depth(), depth + 1);
+    assert!(f.verb("undo"));
+    assert_eq!(f.state.timeline, tl0);
+    f.state.set_marks((Some(25), Some(31))).unwrap();
+    assert!(f.verb("marker-clear-marks"));
+    assert_eq!(f.note.take().as_deref(), Some("marker-clear-marks: 1 marker removed"));
+    assert!(f.state.timeline.marker_at(30).is_none());
+    println!("striamarkerclearmarks: no marks refused, marks 10..30 -> 2 markers removed (B C), again refused, 25..31 -> 1");
 }

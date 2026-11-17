@@ -492,6 +492,8 @@ pub enum EditError {
     CenterMarks,
     /// STRIATRACKCUTMARKS (SR9407): `track-cut-marks` with a clip of the track straddling the in or the out mark.
     Straddle,
+    /// STRIATRACKCLEARMARKS (SR9380): `track-clear-marks` with the in or the out mark unset.
+    NoMarks,
 }
 
 impl core::fmt::Display for EditError {
@@ -560,6 +562,7 @@ impl core::fmt::Display for EditError {
             EditError::Attrs => "attrs: attrs-copy one selected clip, then attrs-paste onto selected clips (gain, fades, opacity)", // STRIAATTRSCLIP (SR9358)
             EditError::CenterMarks => "clip-center-marks needs the in and out marks",
             EditError::Straddle => "a clip straddles a mark: closing the span would cut it",
+            EditError::NoMarks => "no in or out mark is set",
         })
     }
 }
