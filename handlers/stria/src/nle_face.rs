@@ -3146,7 +3146,7 @@ impl Face {
     fn marker_verb(&mut self, v: &str) -> Option<bool> {
         let word = timeline_core::editor::marker_word(v)?;
         let ph = self.state.playhead;
-        let tc = self.state.timeline.fps().map_or_else(|| ph.to_string(), |f| timeline_core::edl::timecode(ph, f));
+        let tc = timeline_core::editor::jump_tc(&self.state.timeline, ph); // STRIAJUMPTCONE (SR9319): THE tc rule (timeline_core editor.rs)
         let before = self.state.timeline.marker_at(ph).map(|m| m.name.clone());
         let r = self.state.verb(v).unwrap_or(Err(EditError::Marker));
         let now = self.state.timeline.marker_at(ph).map(|m| m.name.clone());
@@ -3179,7 +3179,7 @@ impl Face {
         }
         let now = self.state.playhead;
         if now != ph {
-            let tc = self.state.timeline.fps().map_or_else(|| now.to_string(), |f| timeline_core::edl::timecode(now, f));
+            let tc = timeline_core::editor::jump_tc(&self.state.timeline, now); // STRIAJUMPTCONE (SR9319): THE tc rule (timeline_core editor.rs)
             self.last_error = Some(match j {
                 timeline_core::editor::Jump::Marker => {
                     let name = self.state.timeline.marker_at(now).map(|m| m.name.clone()).unwrap_or_default();
@@ -3216,7 +3216,7 @@ impl Face {
     }
     /// The playhead tick `t` as the message rows word it (`HH:MM:SS:FF`, the tick when the rate is not an integer fps).
     fn marker_tc(&self, t: i64) -> String {
-        self.state.timeline.fps().map_or_else(|| t.to_string(), |f| timeline_core::edl::timecode(t, f))
+        timeline_core::editor::jump_tc(&self.state.timeline, t) // STRIAJUMPTCONE (SR9319): THE tc rule (timeline_core editor.rs)
     }
     /// The marker style words (`timeline_core::editor::marker_style_word`) through the one dispatch, with their note or
     /// refusal; `None` for any other word.
