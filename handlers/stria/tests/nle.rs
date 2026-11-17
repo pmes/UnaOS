@@ -4645,3 +4645,39 @@ fn striamarkerspanmarks_face_sets_marks_one_undo_step() {
     assert_eq!(f.note.take().as_deref(), Some("marker-span-longest: M1 .. M2 00:00:01:00, at 00:00:00:05"), "the bare word's note unchanged");
     println!("striamarkerspanmarks: no span / past the end refused by form, longest and shortest marks set in one undo step each");
 }
+
+// ---- STRIAMARKERSPANHERE (LEDGER SR9645): marker-span-here, the span around the playhead (named tail block) ----
+
+/// `marker-span-here` through `Face::verb` seeks the start of the span around the playhead with no undo step (the note
+/// naming the span); `marker-span-here marks` sets the export marks to it through timeline_core's one marks commit; no
+/// span is a refusal on `last_error` naming the playhead, an end past the end the chain's refusal.
+#[test]
+fn striamarkerspanhere_face_seeks_and_marks() {
+    let help = VERBS.iter().position(|v| *v == "help").unwrap();
+    let i = VERBS.iter().position(|v| *v == "marker-span-here").expect("marker-span-here is a VERBS word");
+    assert!(i < help, "marker-span-here before help");
+    let (tl, src) = synth_fixture();
+    let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+    f.state.select(0, 1).unwrap();
+    f.state.seek(12);
+    assert!(f.verb("marker-span-here"));
+    assert_eq!(f.last_error.take().as_deref(), Some("marker-span-here: no span at 00:00:00:12"));
+    assert_eq!((f.note.take(), f.state.playhead), (None, 12));
+    // the timeline ends at 35: the span 30 .. 40 ends past it
+    f.state.timeline = f.state.timeline.mark(5, "M1").unwrap().mark(30, "M2").unwrap().mark(40, "M3").unwrap();
+    assert!(f.verb("marker-span-here"));
+    assert_eq!(f.last_error.take(), None);
+    assert_eq!(f.note.take().as_deref(), Some("marker-span-here: M1 .. M2 00:00:01:00, at 00:00:00:05"));
+    assert_eq!((f.state.playhead, f.state.undo_depth()), (5, 0));
+    f.state.seek(12);
+    assert!(f.verb("marker-span-here marks"));
+    assert_eq!(f.last_error.take(), None);
+    assert_eq!(f.note.take().as_deref(), Some("marker-span-here marks: M1 .. M2 00:00:01:00, marks 00:00:00:05 .. 00:00:01:05"));
+    assert_eq!((f.state.timeline.marks, f.state.playhead, f.state.undo_depth()), ((Some(5), Some(30)), 5, 1));
+    assert!(f.dirty());
+    f.state.seek(32);
+    assert!(f.verb("marker-span-here marks"));
+    assert_eq!(f.last_error.take().as_deref(), Some("marker-span-here marks: marker past the end at 00:00:01:15"));
+    assert_eq!((f.state.timeline.marks, f.state.playhead, f.state.undo_depth()), ((Some(5), Some(30)), 32, 1), "nothing moved");
+    println!("striamarkerspanhere: no span refused at the playhead, the span around it seeked, its marks set in one undo step");
+}

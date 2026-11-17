@@ -186,7 +186,7 @@ fn token(face: &Face, tok: &str) -> Option<Vec<SMessage>> {
         ["wheel", n] => SMessage::BrowserScroll(0.0, -nle_face::WHEEL_STEP * px(n)?, 0),
         [v] if nle_face::VERBS.contains(v) => SMessage::Input { target: SURFACE.into(), text: v.to_string() },
         [w @ ("kind" | "ease" | "marker-every" | "marker-renumber"), arg] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {arg}") }, // STRIAMARKERRENUMBERFROM (SR9517): `marker-renumber:<n>`; STRIAMARKEREVERY (SR9459): `marker-every:<n>`; NLETRANSITIONFACE (SR691): `kind:W007`, `ease:in`
-        [w @ ("marker-span-longest" | "marker-span-shortest"), "marks"] => SMessage::Input { target: SURFACE.into(), text: format!("{w} marks") }, // STRIAMARKERSPANMARKS (SR9628): `marker-span-longest:marks` / `marker-span-shortest:marks` set the export marks to the span
+        [w @ ("marker-span-longest" | "marker-span-shortest" | "marker-span-here"), "marks"] => SMessage::Input { target: SURFACE.into(), text: format!("{w} marks") }, // STRIAMARKERSPANHERE (SR9645): `marker-span-here:marks`; STRIAMARKERSPANMARKS (SR9628): `marker-span-longest:marks` / `marker-span-shortest:marks` set the export marks to the span
         [w @ "marker-renumber", n, rest @ ..] if !rest.is_empty() => SMessage::Input { target: SURFACE.into(), text: format!("{w} {n} {}", rest.join(" ")) }, // STRIAMARKERRENUMBERSTEP (SR9539): `marker-renumber:<n>:<step>`; a further part reaches the face's `too many numbers`
         ["help"] => SMessage::Input { target: SURFACE.into(), text: "help".into() }, // NLE5DKEYSHELP (SR744) / NLE5DKEYSHELPBUTTON (SR765): the keys help word and button
         _ => return None,
@@ -532,6 +532,7 @@ fn transport() -> TetraNode {
         button("marker-spans", "Marker Spans"), // STRIAMARKERSPANS (SR9585): a note listing the time between each marker and the next (a view word: THE `marker-spans` verb)
         button("marker-span-longest", "Longest Span"), // STRIAMARKERSPANSEEK (SR9596): the playhead to the marker starting the longest marker-to-marker span (THE `marker-span-longest` verb)
         button("marker-span-shortest", "Shortest Span"), // STRIAMARKERSPANSEEK (SR9596): the playhead to the marker starting the shortest marker-to-marker span (THE `marker-span-shortest` verb)
+        button("marker-span-here", "Span Here"), // STRIAMARKERSPANHERE (SR9645): the playhead to the marker starting the span around it (THE `marker-span-here` verb)
         button("help", "?"), // NLE5DKEYSHELPBUTTON (SR765): the keys help overlay on / off (THE `help` verb, like `?`)
     ])
 }
@@ -1202,5 +1203,38 @@ mod striamarkerspanmarks_tests {
         assert_eq!((face.state.timeline.marks, face.state.playhead), ((Some(30), Some(32)), 30));
         assert_eq!(drive(&mut face, "marker-span-longest:x"), vec!["bad token marker-span-longest:x".to_string()]);
         println!("striamarkerspanmarks witness: {}", markers_json(&face));
+    }
+}
+
+// ---- STRIAMARKERSPANHERE (LEDGER SR9645): the Span Here button and the marker-span-here tokens (named tail block) ----
+
+#[cfg(test)]
+mod striamarkerspanhere_tests {
+    use super::*;
+
+    /// STRIAMARKERSPANHERE M3: the Span Here button sits before `?` and fires `marker-span-here`; the bare token seeks the
+    /// start of the span around the playhead (the note, no error line), `marker-span-here:marks` sets the export marks to
+    /// it; with no span the refusal naming the playhead is the error line.
+    #[test]
+    fn striamarkerspanhere_button_and_tokens() {
+        let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
+        let help = row.iter().position(|b| matches!(b, TetraNode::Button { id, .. } if id == "help")).expect("a help button");
+        let at = row.iter().position(|b| matches!(b, TetraNode::Button { id, .. } if id == "marker-span-here")).expect("a marker-span-here button");
+        assert!(at < help, "Span Here before help");
+        assert!(matches!(&row[at], TetraNode::Button { label, .. } if label == "Span Here"));
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        face.state.seek(0);
+        assert_eq!(drive(&mut face, "marker-span-here"), vec!["marker-span-here: no span at 00:00:00:00".to_string()]);
+        face.state.timeline = face.state.timeline.mark(5, "M1").unwrap().mark(30, "M2").unwrap().mark(32, "M3").unwrap();
+        face.state.seek(10);
+        assert_eq!(drive(&mut face, "marker-span-here"), Vec::<String>::new());
+        assert_eq!(face.note.take().as_deref(), Some("marker-span-here: M1 .. M2 00:00:01:00, at 00:00:00:05"));
+        assert_eq!(face.state.playhead, 5);
+        face.state.seek(31);
+        assert_eq!(drive(&mut face, "marker-span-here:marks"), Vec::<String>::new());
+        assert_eq!(face.note.take().as_deref(), Some("marker-span-here marks: M2 .. M3 00:00:00:02, marks 00:00:01:05 .. 00:00:01:07"));
+        assert_eq!((face.state.timeline.marks, face.state.playhead), ((Some(30), Some(32)), 30));
+        println!("striamarkerspanhere witness: {}", markers_json(&face));
     }
 }
