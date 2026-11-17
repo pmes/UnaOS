@@ -3922,3 +3922,33 @@ fn striakopacityrunline_adopt_keeps_its_size_on_the_kept_ticks() {
     assert!(sink.frames[1].2 == native[1].2 && sink.frames[2].2 == native[2].2, "kept ticks: B alone, as decoded");
     println!("striakopacityrunline: adopt kept ticks 1-2 at their own size");
 }
+
+// ---- STRIACLIPFIND (LEDGER SR9211): `find-clip <text>` on the face, its note and refusals (named tail block) ----
+
+/// A typed `find-clip b` on the synth fixture selects the two B clips, moves the playhead to 10 and reads the note
+/// `find-clip: 2 clips of b`; no match, a bare word and `@<marker>` are named refusals that leave the selection; the
+/// document is never dirtied and no undo step is pushed.
+#[test]
+fn striaclipfind_face_note() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, SURFACE, synth_fixture};
+    let typed = |f: &mut Face, w: &str| f.on(&bandy::SMessage::Input { target: SURFACE.into(), text: w.into() });
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    let d0 = face.state.undo_depth();
+    assert!(typed(&mut face, "find-clip b"));
+    assert_eq!((face.last_error.take(), face.message_text().as_deref()), (None, Some("find-clip: 2 clips of b")));
+    assert_eq!((face.state.selection, face.state.set.clone(), face.state.playhead), (Some((0, 1)), vec![(0, 1), (1, 1)], 10));
+    assert!(typed(&mut face, "find-clip b"));
+    assert_eq!((face.state.selection, face.state.playhead), (Some((1, 1)), 10), "the repeat steps to A1's B");
+    assert!(typed(&mut face, "find-clip zz"));
+    assert_eq!(face.last_error.take().as_deref(), Some("find-clip: no clip of zz"));
+    assert_eq!((face.state.selection, face.state.playhead), (Some((1, 1)), 10), "no match: the selection as it was");
+    assert!(typed(&mut face, "find-clip"));
+    assert_eq!(face.last_error.take().as_deref(), Some("find-clip: usage: find-clip <text>"));
+    assert!(typed(&mut face, "find-clip @intro"));
+    assert_eq!(face.last_error.take().as_deref(), Some("find-clip: no named markers at this cut"));
+    assert!(typed(&mut face, "find-clip A"));
+    assert_eq!(face.note.as_deref(), Some("find-clip: 4 clips of A"));
+    assert_eq!((face.dirty(), face.state.undo_depth()), (false, d0), "view-only: not dirtied, no undo step");
+    println!("striaclipfind: find-clip b -> 2 clips, zz / bare / @ refused");
+}

@@ -237,7 +237,7 @@ impl Face {
     }
     /// A transport verb ([`VERBS`]); false for any other word.
     pub fn verb(&mut self, v: &str) -> bool {
-        if let Some(r) = self.opacity_key_word(v) { return r; } if let Some(r) = self.opacity_word(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } // STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` and their note (file tail); STRIAOPACITYFACE (SR898): the opacity step words name the percent (file tail); NLEHOSTSAVE (SR677): the save verb (file tail)
+        if let Some(r) = self.find_clip_word(v) { return r; } if let Some(r) = self.opacity_key_word(v) { return r; } if let Some(r) = self.opacity_word(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } // STRIACLIPFIND (SR9211): `find-clip <text>` selects and steps through the clips of a reel (file tail); STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` and their note (file tail); STRIAOPACITYFACE (SR898): the opacity step words name the percent (file tail); NLEHOSTSAVE (SR677): the save verb (file tail)
         let r = match v {
             "play" => {
                 self.playing = !self.playing;
@@ -3169,6 +3169,38 @@ impl Face {
                 self.note = Some(format!("opacity key cleared at {ph}"));
             }
             Err(e) => self.last_error = Some(format!("{word}: {e}")),
+        }
+        Some(true)
+    }
+}
+
+// ---- STRIACLIPFIND (LEDGER SR9211): `find-clip <text>`, the clips of a reel selected and stepped through (named tail block) ----
+// A typed view word: timeline_core's `EditorState::find` selects every clip whose reel contains the text (the one
+// selection road), moves the playhead to the first match at or after it, and a repeat steps to the next. No undo step,
+// the document is not dirtied. A success is the face note `find-clip: 3 clips of B` (the text as typed); a refusal is
+// `last_error`: a bare word (usage), `@<marker>` (no named markers at this cut: NLE-CLIP-FIND-MARKER), or no match
+// (`find-clip: no clip of <text>`, the selection and the playhead as they were).
+
+impl Face {
+    /// STRIACLIPFIND: the `find-clip` word; `None` for any other word.
+    fn find_clip_word(&mut self, v: &str) -> Option<bool> {
+        let rest = v.strip_prefix("find-clip")?;
+        if !(rest.is_empty() || rest.starts_with(char::is_whitespace)) {
+            return None;
+        }
+        let text = rest.trim();
+        if text.is_empty() {
+            self.last_error = Some("find-clip: usage: find-clip <text>".into());
+        } else if text.starts_with('@') {
+            self.last_error = Some("find-clip: no named markers at this cut".into());
+        } else {
+            match self.state.find(text) {
+                0 => self.last_error = Some(format!("find-clip: no clip of {text}")),
+                n => {
+                    self.last_error = None;
+                    self.note = Some(format!("find-clip: {n} clip{} of {text}", if n == 1 { "" } else { "s" }));
+                }
+            }
         }
         Some(true)
     }

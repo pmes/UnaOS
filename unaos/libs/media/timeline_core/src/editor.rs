@@ -803,3 +803,37 @@ fn key_step(tl: &crate::Timeline, pick: (usize, usize), ph: i64, d: i16) -> Opti
     let pct = (c.opacity_at(ph) as i16 + d).clamp(0, crate::OPAQUE as i16) as u8;
     Some(tl.set_opacity_key(&[pick], ph, Some(pct)))
 }
+
+// ---- STRIACLIPFIND (LEDGER SR9211): select the clips a reel text names and step the playhead through them (named tail block) ----
+// View-only (no `commit`: no undo step, the document is not dirtied). [`Timeline::find_reel`] gives the matches in
+// `(at, track, idx)` order; they are selected through the ONE selection road (`select_many`, i.e. `deselect` +
+// `select_add`), then `select_add` makes the target the primary, and `seek` moves the playhead to its `at`. The target
+// is the first match at or after the playhead (wrapping to the first). A REPEAT is stateless: when the matches are
+// exactly the current set, the primary is one of them and the playhead stands at its `at`, the target is the match
+// after the primary (wrapping). No match: nothing changes and 0 is returned.
+
+impl EditorState {
+    /// STRIACLIPFIND: select every clip whose reel contains `text` and move to the next one; the match count (0: no
+    /// change).
+    pub fn find(&mut self, text: &str) -> usize {
+        let hits = self.timeline.find_reel(text);
+        if hits.is_empty() {
+            return 0;
+        }
+        let at = |st: &EditorState, (t, i): (usize, usize)| st.timeline.tracks[t].clips[i].at;
+        let mut sorted = hits.clone();
+        sorted.sort_unstable();
+        let ph = self.playhead;
+        let cur = self.selection.and_then(|p| hits.iter().position(|&h| h == p));
+        let k = match cur {
+            Some(k) if self.set == sorted && at(self, hits[k]) == ph => (k + 1) % hits.len(),
+            _ => hits.iter().position(|&h| at(self, h) >= ph).unwrap_or(0),
+        };
+        let target = hits[k];
+        self.select_many(&hits, false);
+        let _ = self.select_add(target.0, target.1);
+        let to = at(self, target);
+        self.seek(to);
+        hits.len()
+    }
+}
