@@ -389,6 +389,7 @@ pub const KEYS: &[(&str, &str)] = &[
     ("Ctrl+Shift+greater", "slide+10"),
     ("Meta+Shift+greater", "slide+10"),
     ("8", "opacity-"), ("9", "opacity+"), // STRIAOPACITYMORE (SR958): 8 / 9 (text keys) step the selection's opacity through the VERBS words
+    ("Alt+k", "opacity-key"), ("Alt+Shift+K", "opacity-unkey"), // STRIAOPACITYDRAGPT (SR9113): chords for the opacity point words (GTK order Ctrl, Alt, Shift, Meta; Face::verb: SR9048's note)
     ("?", "help"), // NLE5DKEYSHELP (SR744): `?` (Shift+/, text) shows the keys help over the timeline band (file tail)
 ];
 /// The wheel delta one zoom step takes (the AppKit surface sends 3 per notch).
@@ -424,7 +425,7 @@ impl Face {
     fn press(&mut self, x: f64, y: f64, mods: u8) -> bool {
         self.buttons = true;
         self.pointer = Some((x, y));
-        if let Some(r) = self.press_transition_edge(x, y, mods) { return r; } if let Some(r) = self.pick_transition(x, y) { return r; }
+        if let Some(r) = self.press_transition_edge(x, y, mods) { return r; } if let Some(r) = self.pick_transition(x, y) { return r; } if let Some(r) = self.press_opacity_key(x, y, mods) { return r; } // STRIAOPACITYDRAGPT (SR9113): the selected video clip's opacity point or curve (file tail)
         let l = self.layout();
         let dropped = self.drag.take().is_some();
         let (sel, set, ph) = (self.state.selection, self.state.set.clone(), self.state.playhead);
@@ -447,7 +448,7 @@ impl Face {
             self.state.seek(d.origin_tick + d.delta);
             return true;
         }
-        if let Err(e) = d.finish(&mut self.state) {
+        let land = self.opacity_key_land(&d); if let Err(e) = d.finish(&mut self.state).inspect(|_| self.opacity_key_drag_note(land)) { // STRIAOPACITYDRAGPT (SR9113): an opacity point drag's note (file tail)
             self.last_error = Some(format!("drag: {e}"));
         }
         true
@@ -460,6 +461,7 @@ impl Face {
         d.update(&self.state, x, y);
         let changed = match d.kind {
             DragKind::Marquee => d.at != before.2,
+            DragKind::OpacityKey => d.at != before.2, // STRIAOPACITYDRAGPT (SR9113): a vertical opacity point drag repaints
             _ => (d.delta, d.to_track, d.guide) != (before.0, before.1, before.3),
         };
         if d.kind == DragKind::Scrub {
@@ -2606,6 +2608,7 @@ pub const HELP: &[(&str, &str)] = &[
     ("slide-10", "slide the clip 10 frames earlier"),
     ("slide+10", "slide the clip 10 frames later"),
     ("opacity-", "selection 10 % more transparent"), ("opacity+", "selection 10 % more opaque"), // STRIAOPACITYMORE (SR958)
+    ("opacity-key", "opacity point at the playhead"), ("opacity-unkey", "remove the opacity point at the playhead"), // STRIAOPACITYDRAGPT (SR9113)
     ("help", "show / hide this help"),
 ];
 /// NLE5DKEYSHELP (SR744): the help's inset from the band's top and left (px).
@@ -3171,5 +3174,34 @@ impl Face {
             Err(e) => self.last_error = Some(format!("{word}: {e}")),
         }
         Some(true)
+    }
+}
+
+// ---- STRIAOPACITYDRAGPT (LEDGER SR9113): the opacity point drag's press and its note (named tail block) ----
+// A press with no Shift / Ctrl / Cmd on the selected video clip's painted opacity curve begins timeline_core's opacity point
+// drag (`Drag::begin_opacity_key`, before `begin_with`, as the transition edge); the release's generic `Drag::finish` is its
+// ONE `set_selected_opacity_keys`, `Drag::shown` its preview. After the commit the NOTE reads `opacity key: <pct> % at
+// <tick>` (SR9048's words: the landed point's percent and timeline tick); a refusal stays `drag: <EditError>` on `last_error`.
+impl Face {
+    /// The press began an opacity point drag (`Some(true)`); `None`: a modifier held, or not on the curve.
+    fn press_opacity_key(&mut self, x: f64, y: f64, mods: u8) -> Option<bool> {
+        if mods & (bandy::MOD_SHIFT | bandy::MOD_CONTROL | bandy::MOD_SUPER) != 0 {
+            return None;
+        }
+        let d = Drag::begin_opacity_key(&self.state, self.layout(), x, y)?;
+        self.drag = Some(d);
+        Some(true)
+    }
+    /// Where an opacity point drag's point lands `(source tick, percent)`, read before its commit; `None` for any other drag.
+    fn opacity_key_land(&self, d: &Drag) -> Option<(i64, u8)> {
+        if d.kind != DragKind::OpacityKey {
+            return None;
+        }
+        d.opacity_key_landing(&self.state).ok().map(|(_, s, p)| (s, p))
+    }
+    /// The note after an opacity point drag's commit.
+    fn opacity_key_drag_note(&mut self, land: Option<(i64, u8)>) {
+        let (Some((s, p)), Some(c)) = (land, self.state.selected()) else { return };
+        self.note = Some(format!("opacity key: {p} % at {}", c.at + (s - c.src_in)));
     }
 }

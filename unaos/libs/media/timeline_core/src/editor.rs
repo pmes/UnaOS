@@ -803,3 +803,21 @@ fn key_step(tl: &crate::Timeline, pick: (usize, usize), ph: i64, d: i16) -> Opti
     let pct = (c.opacity_at(ph) as i16 + d).clamp(0, crate::OPAQUE as i16) as u8;
     Some(tl.set_opacity_key(&[pick], ph, Some(pct)))
 }
+
+// ---- STRIAOPACITYDRAGPT (LEDGER SR9113): the selected clip's opacity points replaced as one commit (named tail block) ----
+// The opacity point drag (view.rs `Drag::finish_opacity_key`) moves or adds ONE point; SR9048's playhead words only add or
+// remove at one tick, so the drag's commit replaces the PRIMARY selected clip's whole point set through `commit` (one undo
+// step; the same points commit nothing). `validate` refuses points on an audio clip or out of order.
+impl EditorState {
+    /// STRIAOPACITYDRAGPT: the primary selected clip's opacity points become `keys`, as ONE edit.
+    pub fn set_selected_opacity_keys(&mut self, keys: crate::OpacityKeys) -> Result<(), EditError> {
+        let (track, idx) = self.selection.ok_or(EditError::NoClip)?;
+        let mut tl = self.timeline.clone();
+        crate::clip_mut(&mut tl, track, idx)?.opacity_keys = keys;
+        tl.validate()?;
+        if tl != self.timeline {
+            self.commit(tl);
+        }
+        Ok(())
+    }
+}
