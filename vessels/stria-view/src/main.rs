@@ -632,6 +632,7 @@ fn transport() -> TetraNode {
         button("loop-marks", "Loop Marks"), // STRIAPLAYMARKSLOOP (SR9328): the marked range again and again until play / stop / a seek (THE `loop-marks` verb)
         button("in--", "In --"), button("in++", "In ++"), button("out--", "Out --"), button("out++", "Out ++"), // STRIAMARKSNUDGETEN (SR9338): an export mark ten frames earlier / later (THE `in--` ... `out++` verbs)
         button("transition-first", "Trans |<"), button("transition-last", "Trans >|"), // STRIATRANSITIONEDGEKEYS (SR9335): select the first / last transition, the playhead at its cut (THE `transition-first` / `transition-last` verbs)
+        button("track-dup", "Dup Track"), // STRIATRACKDUP (SR9320): the selected clip's track copied right after it (THE `track-dup` verb)
         TetraNode::TextField { id: nle_face::HELP_FIELD.into(), placeholder: "find a key".into(), action: quartzite::tetra::TextAction::ConsoleInput, secret: false }, button("headers", "Hdr"), button("label", "Label"), button("loop", "Loop"), button("heal", "Heal"), button("through", "Through"), button("goto-sel", "Go Sel"), button("through-marks", "Thru Marks"), button("goto-edit", "Go Edit"), button("goto-redo", "Go Redo"), button("help", "?"), // STRIAUNDOHISTORY (SR876): the undo history on the message line; NLE5DKEYSHELPBUTTON (SR765): the keys help overlay on / off (THE `help` verb, like `?`); STRIAAUDIOCROSSFADE (SR860): Xfade puts / takes the selected audio clip's head crossfade; STRIAXFADECURVEBUTTON (SR925): Curve swaps its curve linear / equal; STRIAHELPMORE (SR977): the help query field before it; STRIATRACKSTHREE (SR9038): the track header column on / off; STRIACLIPLABEL (SR9203): the selection's colour label stepped (THE `label` verb); STRIAPLAYLOOP (SR9253): the play loop on / off (THE `loop` verb); STRIACLIPHEAL (SR9261): the selected through edits healed (THE `heal` verb); STRIACLIPHEALMORE (SR9281): every clip on a through edit selected (THE `through` verb); STRIAGOTOSELECTION (SR9288): the playhead to the selection (THE `goto-sel` verb); STRIATHROUGHMARK (SR9299): the through edits' dashed ticks shown / hidden (THE `through-marks` verb); STRIAGOTOEDIT (SR9305): the playhead to where the last edit changed the timeline (THE `goto-edit` verb); STRIAGOTOREDO (SR9326): the playhead to where the next redo changes the timeline (THE `goto-redo` verb)
     ])
 }
@@ -1693,7 +1694,7 @@ mod striaopacityface_tests {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
         let n = ids.len();
-        let p = ids.iter().position(|i| i == "opacity-").expect("opacity-"); assert_eq!(&ids[p796810867887141010..p + 30], &["opacity-".to_string(), "opacity+".to_string(), "opacity-key".to_string()]); // fold: the position-free form (sibling pins went stale); STRIAGAPWORDSKEYS (SR9307): the four gap buttons sit before help; STRIASOURCEUSED (SR9316): `used` sits before help; STRIAMARKSNUDGE (SR9312): the five marks buttons sit between these and help; STRIAUNDOALL (SR9330): Undo All / Redo All sit before help too; STRIASOURCEUNUSED (SR9334) / STRIASOURCEUSED (SR9316): `used` `unused` sit before help; STRIAOPACITYKEYSFACE (SR9085): the two key buttons now sit between these and help; STRIAMARKSNUDGETEN (SR9338): four more buttons before help; STRIAGAPCLOSEALL (SR9329): the Close Gaps button sits before help
+        let p = ids.iter().position(|i| i == "opacity-").expect("opacity-"); assert_eq!(&ids[p7968108678871410106..p + 31], &["opacity-".to_string(), "opacity+".to_string(), "opacity-key".to_string()]); // fold: the position-free form (sibling pins went stale); STRIAGAPWORDSKEYS (SR9307): the four gap buttons sit before help; STRIASOURCEUSED (SR9316): `used` sits before help; STRIAMARKSNUDGE (SR9312): the five marks buttons sit between these and help; STRIAUNDOALL (SR9330): Undo All / Redo All sit before help too; STRIASOURCEUNUSED (SR9334) / STRIASOURCEUSED (SR9316): `used` `unused` sit before help; STRIAOPACITYKEYSFACE (SR9085): the two key buttons now sit between these and help; STRIAMARKSNUDGETEN (SR9338): four more buttons before help; STRIAGAPCLOSEALL (SR9329): the Close Gaps button sits before help
         let errors = drive(&mut face, "opacity+");
         assert!(errors.is_empty(), "{errors:?}"); assert_eq!(face.message_text().as_deref(), Some("opacity: 60 %")); // STRIAOPACITYNEXT (SR993): the step's percent is a note, not an error
         assert_eq!(face.state.selected().map(|c| c.opacity), Some(60));
@@ -6194,5 +6195,28 @@ mod striatransitionedgekeys_tests {
         assert_eq!((face.state.transition, face.state.playhead), (Some((0, 0)), 10));
         assert!(!face.dirty());
         println!("striatransitionedgekeys: buttons {:?}", &ids[n - 4..]);
+    }
+}
+
+// ---- STRIATRACKDUP (LEDGER SR9320): `--do track-dup` and its button (named tail block) ----
+#[cfg(test)]
+mod striatrackdup_tests {
+    use super::*;
+
+    /// `--do at:12:0,track-dup` copies V1 right after it with no error (three tracks, V1' == V1); the transport's last
+    /// two buttons are `track-dup` and `help`.
+    #[test]
+    fn striatrackdup_do_and_button() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let errors = drive(&mut face, "at:12:0,track-dup");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.state.timeline.tracks.len(), 3);
+        assert_eq!(face.state.timeline.tracks[1], face.state.timeline.tracks[0]);
+        let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
+        let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
+        let n = ids.len();
+        assert_eq!(&ids[n - 2..], &["track-dup".to_string(), "help".to_string()]);
+        println!("striatrackdup: buttons {:?}; tracks {}", &ids[n - 2..], face.state.timeline.tracks.len());
     }
 }

@@ -23064,4 +23064,39 @@ fn striatransitionedgekeys_verbs_pin_and_bare_refusal() {
         assert_eq!(bare.state.transition, None);
     }
     println!("striatransitionedgekeys: VERBS tail {:?}", &VERBS[VERBS.len() - 3..]);
+
+// ---- STRIATRACKDUP (LEDGER SR9320): the track-dup word through the one commit (named tail block) ----
+
+/// `track-dup` is the VERBS word right before `help`; on the synth fixture it copies A1, then V1, right after itself,
+/// each as ONE undo step, the selection staying on the original clip; undo takes the copy away; with no selection it is
+/// refused by name and commits nothing.
+#[test]
+fn striatrackdup_verb_one_undo_step() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, VERBS, synth_fixture};
+    let pos = |w: &str| VERBS.iter().position(|v| *v == w);
+    assert_eq!(pos("track-dup").map(|i| i + 1), pos("help"));
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.select(1, 1).unwrap();
+    let d0 = face.state.undo_depth();
+    assert!(face.verb("track-dup"));
+    assert_eq!(face.last_error.take(), None);
+    assert_eq!(face.state.timeline.tracks.len(), 3);
+    assert_eq!(face.state.timeline.tracks[2], tl0.tracks[1], "A1 copied right after it");
+    assert_eq!(face.state.undo_depth(), d0 + 1);
+    assert_eq!((face.state.selection, face.state.set.clone()), (Some((1, 1)), vec![(1, 1)]), "the selection stays on the original");
+    face.state.select(0, 1).unwrap();
+    assert!(face.verb("track-dup"));
+    assert_eq!(face.last_error.take(), None);
+    assert_eq!(face.state.timeline.tracks.len(), 4);
+    assert_eq!(face.state.timeline.tracks[1], tl0.tracks[0], "V1 copied right after it");
+    assert!(face.verb("undo"));
+    assert!(face.verb("undo"));
+    assert_eq!(face.state.timeline, tl0);
+    face.state.deselect();
+    let d1 = face.state.undo_depth();
+    assert!(face.verb("track-dup"));
+    assert_eq!(face.last_error.take().as_deref(), Some("track-dup: no track to duplicate: select a clip on it, at most 9 tracks of a kind"));
+    assert_eq!((face.state.undo_depth(), face.state.timeline.tracks.len()), (d1, 2));
+    println!("striatrackdup: VERBS[{}] = track-dup; one undo step each, refused with no selection", VERBS.len() - 2);
 }

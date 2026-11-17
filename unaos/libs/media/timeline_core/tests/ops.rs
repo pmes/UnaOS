@@ -7509,4 +7509,34 @@ fn striagapcloseall_verb_one_undo_step() {
     assert!(st.undo());
     assert_eq!((st.timeline.clone(), st.undo_depth()), (tl, 0));
     println!("striagapcloseall: gap-close-all one undo step, undo restores");
+// ---- STRIATRACKDUP (LEDGER SR9320): the track copy (named tail block) ----
+
+/// `Timeline::dup_track` places a clone of the track right after it (clips and the dissolve), moves the explicit audio
+/// crossfades past it up one and copies the copied track's own; a tenth track of a kind is refused by name, a track past
+/// the end is `NoTrack`; the copied timeline round-trips through the EDL.
+#[test]
+fn striatrackdup_copy_after_and_xfades() {
+    let (tl, _, _) = base();
+    let mut tl = tl.add_transition(0, 10, timeline_core::TransitionKind::Dissolve, 2).unwrap();
+    tl.tracks[1].clips = tl.tracks[0].clips.clone();
+    let tl = tl.add_audio_xfade(1, 10, 3, timeline_core::Curve::EqualPower).unwrap();
+    let d = tl.dup_track(0).unwrap();
+    assert_eq!(d.tracks.iter().map(|t| t.kind).collect::<Vec<_>>(), vec![Kind::Video, Kind::Video, Kind::Audio]);
+    assert_eq!(d.tracks[1], tl.tracks[0], "the copy is the whole track, dissolve included");
+    assert_eq!(d.tracks[2], tl.tracks[1]);
+    assert_eq!(d.audio_xfades.iter().map(|x| (x.track, x.at, x.dur)).collect::<Vec<_>>(), vec![(2, 10, 3)], "A1's record moved up one");
+    let a = tl.dup_track(1).unwrap();
+    assert_eq!(a.tracks.iter().map(|t| t.kind).collect::<Vec<_>>(), vec![Kind::Video, Kind::Audio, Kind::Audio]);
+    assert_eq!(a.audio_xfades.iter().map(|x| (x.track, x.at, x.dur)).collect::<Vec<_>>(), vec![(1, 10, 3), (2, 10, 3)], "the copy carries A1's crossfade");
+    assert_eq!(tl.dup_track(5), Err(EditError::NoTrack));
+    let mut full = tl.clone();
+    for _ in 0..8 {
+        full.add_track(Kind::Video);
+    }
+    assert_eq!(full.dup_track(0), Err(EditError::TrackDup), "nine video tracks: no tenth");
+    let text = timeline_core::edl::write(&d, "DUP").unwrap();
+    let back = timeline_core::edl::parse(&text, 25).unwrap();
+    assert_eq!(back.tracks.iter().map(|t| (t.kind, t.clips.clone())).collect::<Vec<_>>(), d.tracks.iter().map(|t| (t.kind, t.clips.clone())).collect::<Vec<_>>());
+    assert_eq!(back.audio_xfades.iter().map(|x| (x.track, x.at)).collect::<Vec<_>>(), vec![(2, 10)]);
+    println!("striatrackdup: V1 copied to V2, A1's crossfade at track 2; tenth refused");
 }

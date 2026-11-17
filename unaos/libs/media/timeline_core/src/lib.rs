@@ -473,6 +473,8 @@ pub enum EditError {
     Center,
     /// STRIAALIGNMORE (SR9325): `align-here` with nothing selected, or with an extra word.
     AlignNone,
+    /// STRIATRACKDUP (SR9320): no selected clip to name the track to duplicate, an extra word, or its kind already at [`TRACKS_PER_KIND`] tracks.
+    TrackDup,
 }
 
 impl core::fmt::Display for EditError {
@@ -530,6 +532,7 @@ impl core::fmt::Display for EditError {
             EditError::NoRedo => "no edit to go to: the redo stack is empty",
             EditError::Center => "clip-center needs a selected clip",
             EditError::AlignNone => "align-here needs a selected clip",
+            EditError::TrackDup => "no track to duplicate: select a clip on it, at most 9 tracks of a kind",
         })
     }
 }
@@ -7474,6 +7477,33 @@ impl Timeline {
         for &(a, _) in gaps.iter().rev() {
             tl = tl.close_gap(track, a)?;
         }
+
+// ---- STRIATRACKDUP (LEDGER SR9320): the track copy (named tail block) ----
+// `Timeline::dup_track(i)` is ONE pure op like every edit: a clone of track `i` (its kind, clips and transitions: the
+// whole `Track` the model holds; no link exists on this cut, so none is carried) inserted at `i + 1`. The explicit audio
+// crossfades are keyed by track index: every record past `i` moves up one and each record of `i` is copied to `i + 1`.
+// Refused by name: past the last track `EditError::NoTrack`; a kind already at [`TRACKS_PER_KIND`] (the EDL writer's
+// V9 / A9 limit) `EditError::TrackDup`.
+
+/// STRIATRACKDUP: the most tracks of one kind (CMX 3600 channels V1..V9 / A1..A9; `edl::write` refuses a tenth).
+pub const TRACKS_PER_KIND: usize = 9;
+
+impl Timeline {
+    /// STRIATRACKDUP: a copy of track `track` placed right after it (same kind), its audio crossfades copied with it.
+    pub fn dup_track(&self, track: usize) -> Result<Timeline, EditError> {
+        let src = self.tracks.get(track).ok_or(EditError::NoTrack)?.clone();
+        if self.tracks.iter().filter(|t| t.kind == src.kind).count() >= TRACKS_PER_KIND {
+            return Err(EditError::TrackDup);
+        }
+        let mut tl = self.clone();
+        tl.tracks.insert(track + 1, src);
+        let copies: Vec<AudioXfade> = tl.audio_xfades.iter().filter(|x| x.track == track).map(|x| AudioXfade { track: track + 1, ..*x }).collect();
+        for x in tl.audio_xfades.iter_mut().filter(|x| x.track > track) {
+            x.track += 1;
+        }
+        tl.audio_xfades.extend(copies);
+        tl.audio_xfades.sort_by_key(|x| (x.track, x.at));
+        tl.validate()?;
         Ok(tl)
     }
 }
