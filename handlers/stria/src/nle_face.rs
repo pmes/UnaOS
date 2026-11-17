@@ -284,7 +284,7 @@ impl Face {
             v if title_text(v).is_some() => add_title(&mut self.state, &timeline_core::editor::title_lines(title_text(v).unwrap_or("Title"))), // STRIATITLECLIP (SR828): `title [<text...>]` lays a 5 s title card at the playhead (file tail); STRIAFREEZETHREE (SR9029): a typed `\n` is a line break
             v if slipslide_word(v).is_some() => self.slip_word(v), // STRIASLIPVIEWMORE (SR946): the same call, then a slip / slide holds its pair (file tail); NLE3ESLIPFACE (SR737): the one-frame words onto SR704's `slip <d>` / `slide <d>` (file tail); NLE3ESLIPSTEP (SR752): and the SLIP_STEP words `slip-10` ... (keys only)
             _ => match self.state.verb(v) {
-                Some(r) => r, // NLE6KEYS (rmbp-ledger B961): timeline_core's ONE verb dispatch (the kernel Player's keys call it too)
+                Some(r) => self.source_reloaded(v, r), // NLE6KEYS (rmbp-ledger B961): timeline_core's ONE verb dispatch (the kernel Player's keys call it too); STRIASOURCEMARKS (SR9145): a source load starts its play memory fresh (file tail)
                 None => return false,
             },
         };
@@ -9855,7 +9855,7 @@ impl Face {
         let Some(i) = view::bin_hit_from(&self.state.timeline, b.canvas.0, b.canvas.1, b.top, x, y) else { return false };
         let Some(src) = self.state.timeline.sources.get(i).map(|s| s.id) else { return false };
         let kinds: Vec<Kind> = [Kind::Video, Kind::Audio].into_iter().filter(|k| self.sources.holds(src, *k)).collect();
-        if let Err(e) = self.state.load_source(src, &kinds) {
+        if let Err(e) = self.state.load_source(src, &kinds).map(|()| self.forget_source_play()) { // STRIASOURCEMARKS (SR9145): a load starts its play memory fresh (file tail)
             self.last_error = Some(format!("source: {e}"));
         }
         true
@@ -12633,7 +12633,7 @@ impl Face {
     /// The face's `in` / `out` while a source is loaded: timeline_core's `mark in` / `mark out` (the loaded source's mark
     /// at the source playhead); a refusal is `last_error` `"<word>: <error>"`. `None` with nothing loaded.
     fn source_in_out(&mut self, v: &str) -> Option<bool> {
-        self.state.source.as_ref()?;
+        self.state.source.as_ref()?; if self.source_mark_toggle(v) { return Some(true); } // STRIASOURCEMARKS (SR9145): the same tick again clears that source mark (file tail)
         let w = if v == "in" { "mark in" } else { "mark out" };
         if let Some(Err(e)) = self.state.verb(w) {
             self.last_error = Some(format!("{v}: {e}"));
@@ -13015,5 +13015,114 @@ mod striasourcescrubmore_tests {
         assert!(mute.verb("source B"));
         mute.on(&btn(true, 32.0, y0 as f64 + 1.0));
         assert!(mute.meter_levels().is_empty());
+
+// ---- STRIASOURCEMARKS (LEDGER SR9145): the face's in / out toggle the source marks; a load starts its play memory fresh (named tail block) ----
+// With a source loaded the face's `in` / `out` ([`Face::source_in_out`]) pressed again at the source tick its mark already
+// sits on clear that source mark, as they toggle the timeline's marks unloaded ([`Face::source_mark_toggle`]; session
+// state: no commit, no undo step, no dirty). Every successful load on the face's two load roads (a `source` word through
+// [`Face::verb`], the bin's Shift release [`Face::bin_load`]) starts the source playhead's play memory fresh
+// ([`Face::forget_source_play`]), so a reload of the same reel at the tick last shown plays that tick (no skip, meters
+// reset). A refused load and `unload` keep the memory. The kernel Player never loads a source: unchanged.
+
+impl Face {
+    /// The face's `in` / `out` while a source is loaded, at the source tick that edge's mark already sits on: that mark
+    /// cleared, true. False otherwise (nothing loaded, or the mark elsewhere: the set road).
+    fn source_mark_toggle(&mut self, v: &str) -> bool {
+        let Some(m) = self.state.source.as_mut() else { return false };
+        let at = m.at;
+        let mine = if v == "in" { &mut m.marks.0 } else { &mut m.marks.1 };
+        if *mine != Some(at) {
+            return false;
+        }
+        *mine = None;
+        true
+    }
+    /// The source playhead's play memory forgotten: the next source play starts fresh (its reel stamped by `swap_reel`).
+    fn forget_source_play(&mut self) {
+        self.play.source_mem = PlayMemory::default();
+    }
+    /// `r`, timeline_core's answer to word `v`; a successful `source` word (a load) forgets the source play memory first.
+    fn source_reloaded(&mut self, v: &str, r: Result<(), EditError>) -> Result<(), EditError> {
+        if r.is_ok() && v.split_ascii_whitespace().next() == Some("source") {
+            self.forget_source_play();
+        }
+        r
+    }
+}
+
+#[cfg(test)]
+mod striasourcemarks_tests {
+    use super::*;
+
+    fn plain() -> Face {
+        let (tl, src) = synth_fixture();
+        Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false)
+    }
+
+    fn src_marks(f: &Face) -> Option<(Option<i64>, Option<i64>)> {
+        f.state.source.as_ref().map(|m| m.marks)
+    }
+
+    /// With B loaded, `in` / `out` again at the source tick the mark sits on clear that mark (the other kept); the
+    /// timeline's marks, undo and dirty stay.
+    #[test]
+    fn striasourcemarks_in_out_again_clears_the_source_mark() {
+        let mut f = plain();
+        assert!(f.verb("source B") && f.verb("src-next") && f.verb("in"));
+        assert!(f.verb("src-next") && f.verb("src-next") && f.verb("out"));
+        assert_eq!(src_marks(&f), Some((Some(1), Some(3))));
+        assert!(f.verb("out"));
+        assert_eq!(src_marks(&f), Some((Some(1), None)), "out again at 3 clears out");
+        assert!(f.verb("src-prev") && f.verb("src-prev") && f.verb("in"));
+        assert_eq!(src_marks(&f), Some((None, None)), "in again at 1 clears in");
+        assert!(f.verb("in"));
+        assert_eq!(src_marks(&f), Some((Some(1), None)), "and sets it again");
+        assert!(f.last_error.is_none(), "{:?}", f.last_error);
+        assert_eq!((f.marks(), f.state.undo_depth(), f.dirty()), ((None, None), 0, false));
+    }
+
+    /// B played to 2 and paused, reloaded (after `unload`, then while loaded) and sought to 2: the first played tick
+    /// renders 2, not 3, and the paint shows B's frame 2.
+    #[test]
+    fn striasourcemarks_reload_resets_the_play_memory() {
+        let mut f = plain();
+        assert!(f.verb("source B") && f.verb("play"));
+        for _ in 0..3 {
+            assert!(f.tick());
+            f.paint();
+        }
+        assert_eq!(f.state.source.as_ref().map(|m| m.at), Some(2));
+        assert!(f.verb("play") && f.verb("unload") && f.verb("source B"));
+        assert_eq!(f.state.source_seek(2), Ok(()));
+        assert!(f.verb("play") && f.tick());
+        assert_eq!((f.state.source.as_ref().map(|m| m.at), f.played().renders), (Some(2), 4), "reloaded: 2 is played");
+        f.paint();
+        assert_eq!(f.still().cloned(), preview(&f.state.source_reel().unwrap(), &f.sources, 2).unwrap());
+        assert!(f.verb("play") && f.verb("source B"));
+        assert_eq!(f.state.source_seek(2), Ok(()));
+        assert!(f.verb("play") && f.tick());
+        assert_eq!((f.state.source.as_ref().map(|m| m.at), f.played().renders), (Some(2), 5), "loaded again while loaded: 2 is played");
+        assert!(f.last_error.is_none(), "{:?}", f.last_error);
+        assert_eq!((f.state.playhead, f.state.undo_depth(), f.dirty()), (0, 0, false));
+    }
+
+    /// The bin's Shift release is a load road too: B played after a bin load, paused, loaded again from the bin: the
+    /// source play memory is fresh.
+    #[test]
+    fn striasourcemarks_bin_load_resets_the_play_memory() {
+        let mut f = plain().on_surfaces(0, 1).with_bin(2);
+        let (x, y) = view::bin_point(1);
+        let shift_up = SMessage::BrowserButton { down: false, x, y, mods: bandy::MOD_SHIFT, surface: 2 };
+        assert!(f.on(&shift_up));
+        assert!(f.verb("play"));
+        for _ in 0..3 {
+            assert!(f.tick());
+        }
+        assert!(f.verb("play"));
+        assert_eq!((f.state.source.as_ref().map(|m| m.at), f.play.source_mem.shown), (Some(2), Some(2)));
+        assert!(f.on(&shift_up));
+        let m = &f.play.source_mem;
+        assert!(m.src.is_none() && m.shown.is_none() && m.next.is_none() && m.pending.is_none());
+        assert_eq!(f.state.source.as_ref().map(|m| m.at), Some(0));
     }
 }
