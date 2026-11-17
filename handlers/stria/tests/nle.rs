@@ -19949,4 +19949,24 @@ fn striawitnesswait_served_wait_sees_a_reload() {
     assert_eq!(face.scan_seen(), Some(("normalize", &["A".to_string()][..])));
     let _ = std::fs::remove_dir_all(&dir);
     println!("striawitnesswait served: {:?}", face.scan_seen());
+
+// ---- STRIATRANSITIONALL (LEDGER SR9217): a refused `transition-all` names its first refused cut on the face (named tail block) ----
+
+/// Over the synthetic cut list, Ctrl+A then a bare `transition-all` (one second = 25 ticks, past B's 10) refuses whole:
+/// the message row names `V1 10` and the handle refusal, the timeline and the undo depth unchanged; `transition-all 4`
+/// then puts the 4-tick Dissolve on that cut through the face's one verb road, one undo step.
+#[test]
+fn striatransitionall_face_names_the_refused_cut() {
+    let (tl, src) = stria::nle_face::synth_fixture();
+    let mut f = stria::nle_face::Face::new(stria::nle_face::EditorState::new(tl.clone()), src, (320, 160), stria::nle_face::PixelOrder::Rgba, false);
+    assert!(f.on(&bandy::SMessage::BrowserSelectAll));
+    assert!(f.verb("transition-all"));
+    assert_eq!(f.last_error.as_deref(), Some("transition-all: cut at V1 10: transition is longer than a clip's handle"));
+    assert_eq!((f.state.timeline == tl, f.state.undo_depth()), (true, 0));
+    f.last_error = None;
+    assert!(f.verb("transition-all 4"));
+    assert!(f.last_error.is_none(), "{:?}", f.last_error);
+    assert_eq!(f.state.timeline, tl.add_transition(0, 10, timeline_core::TransitionKind::Dissolve, 4).unwrap());
+    assert_eq!(f.state.undo_depth(), 1);
+    println!("striatransitionall: face refusal names V1 10; transition-all 4 -> one undo step");
 }

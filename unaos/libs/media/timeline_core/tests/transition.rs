@@ -1089,4 +1089,88 @@ fn striakdur_tail_black_step() {
     assert_eq!((st.selection, st.transition), (None, None), "another word only deselects");
     st.gap_select("dur+", 25);
     assert_eq!(st.transition, None);
+// ---- STRIATRANSITIONALL (LEDGER SR9217): `transition-all` / `transition-none` over the selected cuts (named tail block) ----
+
+/// V1 A[0,10)@0 B[0,10)@10 A[20,30)@20 butted, a gap, B[20,30)@40; A1 the same cut list (sources 60 ticks, 25 fps).
+fn striatransitionall_state() -> timeline_core::editor::EditorState {
+    let mut tl = Timeline::new(25);
+    let a = tl.add_source("A", 60);
+    let b = tl.add_source("B", 60);
+    tl.add_track(Kind::Video);
+    tl.add_track(Kind::Audio);
+    for t in 0..2 {
+        tl.tracks[t].clips = vec![Clip::new(a, 0, 10, 0), Clip::new(b, 0, 10, 10), Clip::new(a, 20, 30, 20), Clip::new(b, 20, 30, 40)];
+    }
+    timeline_core::editor::EditorState::new(tl)
+}
+
+/// The word is the add op chained per selected video cut (audio pairs skipped), ONE undo step; an existing transition
+/// is skipped (its kind kept); a kind / tick count is taken; an unbutted or unselected cut gets nothing.
+#[test]
+fn striatransitionall_adds_every_selected_cut_as_one_commit() {
+    let mut st = striatransitionall_state();
+    let tl0 = st.timeline.clone();
+    st.select_all();
+    assert_eq!(st.selected_cuts(), vec![(0, 10), (0, 20)]);
+    assert_eq!(st.verb("transition-all W001 4"), Some(Ok(())));
+    let want = tl0.add_transition(0, 10, WIPE, 4).unwrap().add_transition(0, 20, WIPE, 4).unwrap();
+    assert_eq!(st.timeline, want);
+    assert_eq!(st.undo_depth(), 1);
+    assert!(st.undo());
+    assert_eq!(st.timeline, tl0);
+    let one = tl0.add_transition(0, 10, WIPE, 3).unwrap();
+    st.timeline = one.clone();
+    assert_eq!(st.verb("transition-all 5"), Some(Ok(())));
+    assert_eq!(st.timeline, one.add_transition(0, 20, TransitionKind::Dissolve, 5).unwrap(), "the existing cut is skipped");
+    let d = st.undo_depth();
+    assert_eq!(st.verb("transition-all 5"), Some(Ok(())));
+    assert_eq!(st.undo_depth(), d, "every cut carries one: nothing commits");
+    st.select(0, 1).unwrap();
+    st.select_add(0, 2).unwrap();
+    assert_eq!(st.selected_cuts(), vec![(0, 20)]);
+    println!("striatransitionall: cuts {:?}", st.selected_cuts());
+}
+
+/// A cut the add op refuses (one second = 25 ticks, past the incoming's 10) refuses the whole word with nothing changed,
+/// and the fold names the FIRST refused cut; no butted pair / no selection / a bad word refuse by name.
+#[test]
+fn striatransitionall_refuses_whole_and_names_the_cut() {
+    let mut st = striatransitionall_state();
+    let tl0 = st.timeline.clone();
+    assert_eq!(st.verb("transition-all"), Some(Err(EditError::NoClip)));
+    st.select_all();
+    assert_eq!(st.transition_all_dur(), 25);
+    assert_eq!(st.verb("transition-all"), Some(Err(EditError::Handle)));
+    assert_eq!((st.timeline == tl0, st.undo_depth()), (true, 0));
+    assert_eq!(st.transition_all_fold(TransitionKind::Dissolve, 25), Err((0, 10, EditError::Handle)));
+    for bad in ["transition-all C", "transition-all X99", "transition-all 0", "transition-all D 4 9", "transition-none x"] {
+        assert_eq!(st.verb(bad), Some(Err(EditError::Transition)), "{bad}");
+    }
+    st.select(0, 3).unwrap();
+    assert_eq!(st.verb("transition-all 4"), Some(Err(EditError::Transition)));
+    assert_eq!(st.verb("transition-none"), Some(Err(EditError::Transition)));
+    st.select(1, 0).unwrap();
+    st.select_add(1, 1).unwrap();
+    assert_eq!(st.verb("transition-all 4"), Some(Err(EditError::Transition)), "an audio pair is no video cut");
+    assert_eq!(st.undo_depth(), 0);
+}
+
+/// `transition-none` removes every transition on a selected cut (one undo step) and leaves an unselected cut's.
+#[test]
+fn striatransitionall_none_removes_the_selected_cuts() {
+    let mut st = striatransitionall_state();
+    let tl0 = st.timeline.clone();
+    let both = tl0.add_transition(0, 10, WIPE, 4).unwrap().add_transition(0, 20, TransitionKind::Dissolve, 4).unwrap();
+    st.timeline = both.clone();
+    st.select(0, 0).unwrap();
+    st.select_add(0, 1).unwrap();
+    assert_eq!(st.verb("transition-none"), Some(Ok(())));
+    assert_eq!(st.timeline, both.remove_transition(0, 10).unwrap());
+    assert_eq!(st.undo_depth(), 1);
+    st.select_all();
+    assert_eq!(st.verb("transition-none"), Some(Ok(())));
+    assert_eq!(st.timeline, tl0);
+    assert_eq!(st.undo_depth(), 2);
+    assert_eq!(st.verb("transition-none"), Some(Ok(())));
+    assert_eq!(st.undo_depth(), 2, "no transition left: nothing commits");
 }

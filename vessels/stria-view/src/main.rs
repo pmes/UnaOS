@@ -213,6 +213,7 @@ fn token(face: &Face, tok: &str) -> Option<Vec<SMessage>> {
         ["env", db] => SMessage::Input { target: SURFACE.into(), text: format!("env {db}") }, // STRIAGAINENVELOPE (SR9047): `env:-6` a gain point at the playhead
         ["seq", reel, pat @ ..] => SMessage::Input { target: SURFACE.into(), text: format!("seq {reel} {}", pat.join(":")) }, // STRIASEQIMPORT (SR9122): `seq:SHOT:<dir>/f_%04d.png@12` (a `:` in the path survives)
         ["seq-relink", reel, pat @ ..] => SMessage::Input { target: SURFACE.into(), text: format!("seq-relink {reel} {}", pat.join(":")) }, // STRIASEQRELINK (SR9174): `seq-relink:SHOT:<dir>/f_%04d.png` (a `:` in the path survives)
+        [w @ ("transition-all" | "transition-none"), args @ ..] => SMessage::Input { target: SURFACE.into(), text: std::iter::once(*w).chain(args.iter().copied()).collect::<Vec<&str>>().join(" ") }, // STRIATRANSITIONALL (SR9217): `transition-all:W001:6`, `transition-none`
         ["help"] => SMessage::Input { target: SURFACE.into(), text: "help".into() }, ["find", q] => SMessage::ConsoleInput(q.to_string()), // NLE5DKEYSHELP (SR744) / NLE5DKEYSHELPBUTTON (SR765): the keys help word and button; STRIAHELPMORE (SR977): `find:<q>` the bar field's Enter
         _ => return None,
     };
@@ -4323,5 +4324,30 @@ mod striawitnesswait_tests {
         assert!(t.elapsed() < std::time::Duration::from_secs(1));
         assert_eq!(drive(&mut f, "wait:bogus"), vec!["bad token wait:bogus".to_string()]);
         assert_eq!(drive(&mut f, "waitx"), vec!["bad token waitx".to_string()]);
+
+// ---- STRIATRANSITIONALL (LEDGER SR9217): `--do transition-all[:<kind>][:<ticks>]` / `transition-none` (named tail block) ----
+#[cfg(test)]
+mod striatransitionall_tests {
+    use super::*;
+
+    /// Over the synthetic cut list (A@0, B@10 butted, a gap, A@25), Ctrl+A then `transition-all:4` puts a 4-tick
+    /// Dissolve on the one butted cut (V1 10) as one undo step; `transition-none` takes it off as one more; a bare
+    /// `transition-all` (one second = 25 ticks, past B's 10) refuses whole and names the cut, nothing changed.
+    #[test]
+    fn striatransitionall_do_words() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
+        let errors = drive(&mut face, "key:Ctrl+a,transition-all:4");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.state.timeline, tl.add_transition(0, 10, timeline_core::TransitionKind::Dissolve, 4).unwrap());
+        assert_eq!(face.state.undo_depth(), 1);
+        let errors = drive(&mut face, "transition-none");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.state.timeline, tl);
+        assert_eq!(face.state.undo_depth(), 2);
+        let errors = drive(&mut face, "transition-all");
+        assert_eq!(errors, vec!["transition-all: cut at V1 10: transition is longer than a clip's handle".to_string()]);
+        assert_eq!((face.state.timeline == tl, face.state.undo_depth()), (true, 2));
+        println!("striatransitionall: do words -> {errors:?}");
     }
 }
