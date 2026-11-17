@@ -25741,4 +25741,54 @@ fn striamarkerselection_face_marks_selected_starts_once() {
     assert!(f.verb("undo"));
     assert_eq!(f.state.timeline, tl0);
     println!("striamarkerselection: none refused, V1#0 + A1#2 -> 2 markers (M1 M2), again refused, + V1#1 -> 1");
+// ---- STRIAMOVEHOPNOTE (LEDGER SR9419): the move words leave a note (named tail block) ----
+
+/// On the `clips-to` face: `clips-up` notes `clips-up: 1 clip to V2` (the message row too, no error); `clips-to V1`
+/// notes `clips-to: 1 clip to V1`; two V1 clips moved up note `clips-up: 2 clips to V2`; a V1 + A1 set sent to V2 notes
+/// `clips-to: 2 clips moved`, and the Ctrl+Alt+Page_Down chord brings it back with `clips-down: 2 clips moved`.
+#[test]
+fn striamovehopnote_notes_name_the_landing_track() {
+    let (mut face, _, a) = striaclipstotrack_face(&[(0, 0)]);
+    assert!(face.verb("clips-up"));
+    assert!(face.last_error.is_none(), "{:?}", face.last_error);
+    assert_eq!(face.note.as_deref(), Some("clips-up: 1 clip to V2"));
+    assert_eq!(face.message_text().as_deref(), Some("clips-up: 1 clip to V2"));
+    assert!(face.verb("clips-to V1"));
+    assert_eq!((face.last_error.clone(), face.note.as_deref()), (None, Some("clips-to: 1 clip to V1")));
+    assert_eq!(face.state.undo_depth(), 2);
+    let (mut face, _, _) = striaclipstotrack_face(&[]);
+    face.state.timeline.tracks[0].clips.push(Clip::new(a, 0, 10, 20));
+    face.state.select_many(&[(0, 0), (0, 1)], false);
+    assert!(face.verb("clips-up"));
+    assert_eq!((face.last_error.clone(), face.note.as_deref()), (None, Some("clips-up: 2 clips to V2")));
+    assert_eq!(face.state.timeline.tracks[1].clips.len(), 2);
+    let (mut face, _, _) = striaclipstotrack_face(&[(0, 0), (3, 0)]);
+    assert!(face.verb("clips-to V2"));
+    assert_eq!((face.last_error.clone(), face.note.as_deref()), (None, Some("clips-to: 2 clips moved")));
+    assert!(face.on(&bandy::SMessage::BrowserKey("Ctrl+Alt+Page_Down".into())));
+    assert_eq!((face.last_error.clone(), face.note.as_deref()), (None, Some("clips-down: 2 clips moved")));
+    assert_eq!(face.state.set, vec![(0, 0), (3, 0)]);
+    println!("striamovehopnote: clips-up -> 1 clip to V2; clips-to V1 -> 1 clip to V1; two up -> 2 clips to V2; V1+A1 -> 2 clips moved");
+}
+
+/// A refusal names itself on the error row exactly as before and leaves no note, no undo step and the timeline as it was:
+/// a taken V2 under `clips-up` (`Overlap`), the other kind `clips-to A1` (`NoTrack`); `clips-up extra` is not a word the
+/// face takes; `clips-to V3` then hops the taken V2 and notes `clips-to: 1 clip to V3`.
+#[test]
+fn striamovehopnote_refusals_leave_no_note() {
+    use timeline_core::EditError;
+    let (mut face, _, a) = striaclipstotrack_face(&[(0, 0)]);
+    face.state.timeline.tracks[1].clips = vec![Clip::new(a, 0, 10, 0)];
+    let before = face.state.timeline.clone();
+    assert!(face.verb("clips-up"));
+    assert_eq!(face.last_error.take(), Some(format!("clips-up: {}", EditError::Overlap)));
+    assert_eq!(face.note, None);
+    assert!(face.verb("clips-to A1"));
+    assert_eq!(face.last_error.take(), Some(format!("clips-to A1: {}", EditError::NoTrack)));
+    assert_eq!(face.note, None);
+    assert!(!face.verb("clips-up extra"));
+    assert_eq!((&face.state.timeline, face.state.undo_depth(), face.last_error.clone(), face.note.clone()), (&before, 0, None, None));
+    assert!(face.verb("clips-to V3"));
+    assert_eq!(face.note.as_deref(), Some("clips-to: 1 clip to V3"));
+    println!("striamovehopnote: clips-up on taken V2 -> {}; clips-to A1 -> {}; no note; clips-up extra untaken", EditError::Overlap, EditError::NoTrack);
 }
