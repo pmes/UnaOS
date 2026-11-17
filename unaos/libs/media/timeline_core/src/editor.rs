@@ -6753,3 +6753,27 @@ mod striamarkkeystoggle_tests {
         assert_eq!((st.timeline.marks, st.undo_depth()), ((Some(6), None), 3));
     }
 }
+
+// ---- STRIAKBANDDRAGREFUSAL (LEDGER SR9171): a refused drag's note, the label beside refusal_note (named tail block) ----
+// [`drag_refusal_note`] is the ONE text of a refused drag, `drag: <EditError>` ([`refusal_note`] under the label `drag`,
+// held once here): the host face's release (stria nle_face.rs `release`) and the kernel Player's band note (vplay.rs
+// `drag_refused`; its serial refused line keeps its own shape) both call it. Answers SR9156's owed
+// NLE-KERNEL-BAND-NOTES-DRAGREFUSAL.
+
+/// The note both faces show for a refused drag: `drag: <why>`.
+pub fn drag_refusal_note(e: &EditError) -> alloc::string::String {
+    refusal_note("drag", e)
+}
+
+#[cfg(test)]
+mod striakbanddragrefusal_tests {
+    use super::*;
+
+    /// The refused drag's note is the label `drag`, a colon and the EditError's text: refusal_note under `drag`.
+    #[test]
+    fn striakbanddragrefusal_note_is_drag_colon_why() {
+        assert_eq!(drag_refusal_note(&EditError::Overlap), "drag: clips overlap");
+        assert_eq!(drag_refusal_note(&EditError::OutOfSource), refusal_note("drag", &EditError::OutOfSource));
+        assert_eq!(drag_refusal_note(&EditError::OutOfSource), "drag: past the source's end");
+    }
+}

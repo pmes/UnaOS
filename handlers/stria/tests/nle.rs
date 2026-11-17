@@ -17759,4 +17759,20 @@ fn striaproxyexportwitness_export_verdict_by_the_range_rule() {
     assert_eq!(face.sources_gen(), 2);
     let _ = std::fs::remove_dir_all(&dir);
     println!("striaproxyexportwitness export: [A] then [] then [] (B outside the range)");
+
+// ---- STRIAKBANDDRAGREFUSAL (LEDGER SR9171): the face's refused-drag text is timeline_core's drag_refusal_note (named tail block) ----
+
+/// A slip past the source (nle3eslipdrag's refused slip) reads on the face's message row as
+/// `timeline_core::editor::drag_refusal_note`, the one text the kernel Player's band shows for a refused drag.
+#[test]
+fn striakbanddragrefusal_face_drag_refusal_is_drag_refusal_note() {
+    let (mut face, _twin, _tl) = nle3eslipface_pair();
+    let (x, y) = face.layout().point(0, 15);
+    face.on(&nle3eslipdrag_btn(true, x, y, bandy::MOD_CONTROL));
+    face.on(&bandy::SMessage::BrowserMouseMove(x - 40.0, y, 0));
+    face.on(&nle3eslipdrag_btn(false, x - 40.0, y, bandy::MOD_CONTROL));
+    let got = face.last_error.take();
+    assert_eq!(got, Some(timeline_core::editor::drag_refusal_note(&EditError::OutOfSource)));
+    assert_eq!(got.as_deref(), Some("drag: past the source's end"));
+    println!("striakbanddragrefusal: refused slip drag -> message row == editor::drag_refusal_note");
 }

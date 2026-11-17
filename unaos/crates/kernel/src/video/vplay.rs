@@ -2090,7 +2090,7 @@ pub fn edit_key(path: &str, b: u8, ms: u64) -> Option<u64> {
         match edit_verb_or_jump(st, verb) {
             Some(Ok(())) if edit_word(st, timeline != before => { { edit_dur_note(st, verb, at); { edit_size_note, pathst, , at); edit_track_note(st; edit_audio_note(st } verb; edit_opacity_note(st, at, gone) } verb, at) } verb, at) } // KERNELSIZEKEY (rmbp-ledger B994): the reel and its new size policy (file tail); STRIAKTRACKADD (SR9007): the track count and the removal's note (file tail); STRIAKTRACKGAIN (LEDGER SR9016): the clip / track gain line (file tail); STRIAKOPACITY (SR9013): the opacity key's new percent (file tail); STRIAKSEQRATEFACE (LEDGER SR9151): `seqrate` on the reel's recorded file count, every other word timeline_core's verb (file tail)
             Some(Ok(())) => {
-                edit_say(alloc::format!("edit {} at={} unchanged", verb, at)); // STRIAKBANDNOTES (SR9127): the line on the band's note too (file tail)
+                edit_unchanged(alloc::format!("edit {} at={} unchanged", verb, at)); // STRIAKBANDNOTES (SR9127): the line on the band's note too; STRIAKBANDDRAGREFUSAL (SR9171): serial only, the band clear as the host row is (file tail)
                 return None;
             }
             Some(Err(why)) => {
@@ -2475,7 +2475,7 @@ pub fn edit_drag_end(path: &str) -> Option<u64> {
             _ => {}
         }
         if !d.moved() { if still_toggle(&d, st) { return None; } // STRIAKMULTISEL (LEDGER SR9020): a shift still-press on a member takes it out (file tail)
-            edit_say(alloc::format!("drag {} from={} to={} unchanged", word, from, to)); // STRIAKBANDNOTES (SR9127): the line on the band's note too (file tail)
+            edit_unchanged(alloc::format!("drag {} from={} to={} unchanged", word, from, to)); // STRIAKBANDNOTES (SR9127): the line on the band's note too; STRIAKBANDDRAGREFUSAL (SR9171): serial only, the band clear as the host row is (file tail)
             return None;
         }
         let snapped = snap_word(&d, st.playhead);
@@ -2483,11 +2483,11 @@ pub fn edit_drag_end(path: &str) -> Option<u64> {
         match d.finish(st) {
             Ok(()) if st.timeline != before => {}
             Ok(()) => {
-                edit_say(alloc::format!("drag {} from={} to={} unchanged", word, from, to)); // STRIAKBANDNOTES (SR9127): the line on the band's note too (file tail)
+                edit_unchanged(alloc::format!("drag {} from={} to={} unchanged", word, from, to)); // STRIAKBANDNOTES (SR9127): the line on the band's note too; STRIAKBANDDRAGREFUSAL (SR9171): serial only, the band clear as the host row is (file tail)
                 drag_note_say(note); return None; // STRIAKOPACITYNOTE (SR9157): a click on a point says its note as the host does (file tail)
             }
             Err(why) => {
-                edit_say(alloc::format!("drag {} from={} to={} refused ({})", word, from, to, why)); // STRIAKBANDNOTES (SR9127): the line on the band's note too (file tail)
+                drag_refused(word, from, to, why); // STRIAKBANDNOTES (SR9127): the line on the band's note too; STRIAKBANDDRAGREFUSAL (SR9171): the band's note is the host's drag refusal text (file tail)
                 return None;
             }
         }
@@ -5065,4 +5065,29 @@ fn edit_word(st: &mut timeline_core::editor::EditorState, verb: &str, path: &str
             None
         }
     }
+
+// ---- STRIAKBANDDRAGREFUSAL (LEDGER SR9171): a refused drag's band note and a clear band for an unchanged edit (named tail block) ----
+// [`edit_drag_end`]'s refused arm calls [`drag_refused`]: the serial line keeps its shape (`[nle] drag <kind> from=<tick>
+// to=<tick> refused (<why>)`, byte for byte) and the band's note is timeline_core `editor::drag_refusal_note(&why)`, the
+// host face's release text (`drag: <EditError>`). [`edit_key`]'s unchanged arm and [`edit_drag_end`]'s two unchanged arms
+// call [`edit_unchanged`]: the serial line keeps its shape and the band is left clear, as the host row is for a word or drag
+// that changes nothing (the note was cleared by the input; `BAND_DIRTY` repaints a paused band clear). Same
+// `band_note_store` / `band_note_clear` / `BAND_DIRTY`; lock order `EDIT` then `BAND_NOTE`, as before. Answers SR9156's owed
+// NLE-KERNEL-BAND-NOTES-DRAGREFUSAL and NLE-KERNEL-BAND-NOTES-UNCHANGED. Owed: NLE-KERNEL-BAND-NOTES-DRAGRESULT (a committed
+// drag's and a marquee's band line where the host row shows nothing; sibling SR9170 answers it at the fold).
+
+/// A refused drag: the serial refused line as before, the band's note the host's drag refusal text, the band marked for
+/// the pass's repaint (a paused Player shows it).
+fn drag_refused(word: &str, from: i64, to: i64, why: timeline_core::EditError) {
+    serial_println!("[nle] drag {} from={} to={} refused ({})", word, from, to, why);
+    band_note_store(timeline_core::editor::drag_refusal_note(&why));
+    BAND_DIRTY.store(true, Ordering::Release);
+}
+
+/// A key or drag that changed nothing: the serial line `[nle] <line>` as before, the band's note clear (the host row shows
+/// nothing), the band marked for the pass's repaint.
+fn edit_unchanged(line: String) {
+    serial_println!("[nle] {}", line);
+    band_note_clear();
+    BAND_DIRTY.store(true, Ordering::Release);
 }
