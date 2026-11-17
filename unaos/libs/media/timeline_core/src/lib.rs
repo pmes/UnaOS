@@ -411,7 +411,7 @@ impl core::fmt::Display for EditError {
             EditError::Opacity => "opacity is a percent 0..=100, and video only",
             EditError::OpacityKey => "no opacity key here: a selected video clip under the playhead, at most 8 keys",
             EditError::Align => "align needs the primary clip and a selected clip on another track",
-            EditError::AlignNone => "align-here needs a selected clip",
+            EditError::AlignNone => "align-end-here or align-here needs a selected clip", // STRIAALIGNENDHERE (SR9348): names both playhead words
         })
     }
 }
@@ -1817,5 +1817,16 @@ impl Timeline {
     /// STRIAALIGNMORE: `picks` moved so each starts at `at`, as one value; returns it and each pick's landing.
     pub fn align_here(&self, picks: &[(usize, usize)], at: i64) -> Result<(Timeline, Vec<(usize, i64)>), EditError> {
         self.align_each(picks.to_vec(), |_| at)
+    }
+}
+
+// ---- STRIAALIGNENDHERE (LEDGER SR9348): align the selection's ends to the playhead (named tail block) ----
+// `align-end-here` (editor.rs tail): every pick, the primary's track included, moves so its END sits at tick `at`
+// (its start at `at - len`) through the parent's ONE per-pick align (`align_each`), so the whole word is refused by the
+// op's named error (`Negative` a start below 0, `Overlap` two picks on one track or a collision, `Transition` a cut).
+impl Timeline {
+    /// STRIAALIGNENDHERE: `picks` moved so each ends at `at`, as one value; returns it and each pick's landing.
+    pub fn align_end_here(&self, picks: &[(usize, usize)], at: i64) -> Result<(Timeline, Vec<(usize, i64)>), EditError> {
+        self.align_each(picks.to_vec(), |c| at - c.len())
     }
 }

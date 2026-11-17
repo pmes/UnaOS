@@ -520,6 +520,7 @@ fn transport() -> TetraNode {
         button("opacity-", "Opacity -"), button("opacity+", "Opacity +"), button("opacity-key", "Key"), button("opacity-unkey", "Unkey"), // STRIAOPACITYKEYSFACE (SR9085): the opacity point at the playhead set / cleared (THE `opacity-key` / `opacity-unkey` verbs); STRIAOPACITYFACE (SR898): the selected clips' opacity 10 % down / up (THE `opacity-` / `opacity+` verbs)
         button("align-start", "Align Start"), button("align-end", "Align End"), // STRIAALIGNCLIPS (SR9306): the selection aligned to the primary clip's start / end
         button("align-here", "Align Here"), // STRIAALIGNMORE (SR9325): every selected clip's start to the playhead
+        button("align-end-here", "Align End Here"), // STRIAALIGNENDHERE (SR9348): every selected clip's end to the playhead
         button("help", "?"), // NLE5DKEYSHELPBUTTON (SR765): the keys help overlay on / off (THE `help` verb, like `?`)
     ])
 }
@@ -925,7 +926,7 @@ mod striaopacityface_tests {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
         let n = ids.len();
-        assert_eq!(&ids[n - 8..n - 5], &["opacity-".to_string(), "opacity+".to_string(), "opacity-key".to_string()]); // STRIAOPACITYKEYSFACE (SR9085): the two key buttons now sit between these and help; STRIAALIGNCLIPS (SR9306): the two align buttons after them
+        assert_eq!(&ids[n - 9..n - 6], &["opacity-".to_string(), "opacity+".to_string(), "opacity-key".to_string()]); // STRIAOPACITYKEYSFACE (SR9085): the two key buttons now sit between these and help; STRIAALIGNCLIPS (SR9306): the two align buttons after them
         let errors = drive(&mut face, "opacity+");
         assert!(errors.is_empty(), "{errors:?}"); assert_eq!(face.message_text().as_deref(), Some("opacity: 60 %")); // STRIAOPACITYNEXT (SR993): the step's percent is a note, not an error
         assert_eq!(face.state.selected().map(|c| c.opacity), Some(60));
@@ -951,7 +952,7 @@ mod striaopacitykeysface_tests {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
         let n = ids.len();
-        assert_eq!(&ids[n - 6..n - 4], &["opacity-key".to_string(), "opacity-unkey".to_string()]); // STRIAALIGNCLIPS (SR9306): the two align buttons sit between these and help
+        assert_eq!(&ids[n - 7..n - 5], &["opacity-key".to_string(), "opacity-unkey".to_string()]); // STRIAALIGNCLIPS (SR9306): the two align buttons sit between these and help
         let errors = drive(&mut face, "opacity-unkey");
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(face.message_text().as_deref(), Some("opacity key cleared at 12"));
@@ -972,7 +973,7 @@ mod striaalignclips_tests {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
         let n = ids.len();
-        assert_eq!(&ids[n - 4..], &["align-start".to_string(), "align-end".to_string(), "align-here".to_string(), "help".to_string()]); // STRIAALIGNMORE (SR9325): `align-here` sits between these and help
+        assert_eq!(&ids[n - 5..], &["align-start".to_string(), "align-end".to_string(), "align-here".to_string(), "align-end-here".to_string(), "help".to_string()]); // STRIAALIGNENDHERE (SR9348): `align-end-here` before help; STRIAALIGNMORE (SR9325): `align-here` sits between these and help
         let (tl, src) = nle_face::synth_fixture();
         let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
         let errors = drive(&mut face, "align-start");
@@ -994,7 +995,7 @@ mod striaalignmore_tests {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
         let n = ids.len();
-        assert_eq!(&ids[n - 2..], &["align-here".to_string(), "help".to_string()]);
+        assert_eq!(&ids[n - 3..], &["align-here".to_string(), "align-end-here".to_string(), "help".to_string()]); // STRIAALIGNENDHERE (SR9348): `align-end-here` sits between these
         let (tl, src) = nle_face::synth_fixture();
         let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
         let errors = drive(&mut face, "align-here");
@@ -1004,3 +1005,24 @@ mod striaalignmore_tests {
     }
 }
 
+// ---- STRIAALIGNENDHERE (LEDGER SR9348): the `align-end-here` button and `--do align-end-here` (named tail block) ----
+#[cfg(test)]
+mod striaalignendhere_tests {
+    use super::*;
+
+    /// The transport's last two buttons are `align-end-here`, `help`; `--do align-end-here` with nothing selected is
+    /// refused by name on the message row (one error naming the word and `EditError::AlignNone`'s widened text).
+    #[test]
+    fn striaalignendhere_button_and_do() {
+        let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
+        let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
+        let n = ids.len();
+        assert_eq!(&ids[n - 2..], &["align-end-here".to_string(), "help".to_string()]);
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let errors = drive(&mut face, "align-end-here");
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert!(errors[0].contains("align-end-here or align-here needs a selected clip"), "{errors:?}");
+        println!("striaalignendhere: buttons {:?}; align-end-here -> {errors:?}", &ids[n - 2..]);
+    }
+}

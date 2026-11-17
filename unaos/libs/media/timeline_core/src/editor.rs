@@ -812,7 +812,7 @@ fn key_step(tl: &crate::Timeline, pick: (usize, usize), ph: i64, d: i16) -> Opti
 // would overlap / go below 0 / break a transition cut the op's own error, the whole align refused.
 
 /// STRIAALIGNCLIPS: the two align words (the face's VERBS and buttons carry them).
-pub const ALIGN_WORDS: [&str; 3] = ["align-start", "align-end", "align-here"]; // STRIAALIGNMORE (SR9325): `align-here` (file tail)
+pub const ALIGN_WORDS: [&str; 4] = ["align-start", "align-end", "align-here", "align-end-here"]; // STRIAALIGNENDHERE (SR9348): `align-end-here` (file tail); STRIAALIGNMORE (SR9325): `align-here` (file tail)
 
 impl EditorState {
     /// STRIAALIGNCLIPS: the other selected clips aligned to the primary's start (`end`: its end), one commit.
@@ -853,6 +853,7 @@ impl EditorState {
             Some("align-start") => false,
             Some("align-end") => true,
             Some("align-here") => return Some(match w.next() { None => self.align_here(), Some(_) => Err(EditError::AlignNone) }), // STRIAALIGNMORE (SR9325): the playhead as the anchor (file tail)
+            Some("align-end-here") => return Some(match w.next() { None => self.align_end_here(), Some(_) => Err(EditError::AlignNone) }), // STRIAALIGNENDHERE (SR9348): the playhead as the end anchor (file tail)
             _ => return None,
         };
         Some(match w.next() {
@@ -874,6 +875,23 @@ impl EditorState {
             return Err(EditError::AlignNone);
         }
         let (tl, landed) = self.timeline.align_here(&self.set, self.playhead)?;
+        self.align_land(tl, landed)
+    }
+}
+
+// ---- STRIAALIGNENDHERE (LEDGER SR9348): `align-end-here` through the one commit (named tail block) ----
+// `align-end-here` rides THE verb dispatch both faces call (the parent's `align_verb`): every selected clip, the primary
+// included, moves so its END sits at the playhead (`Timeline::align_end_here`, the parent's per-pick fold), landed by
+// the parent's `align_land` (ONE `commit`, nothing when every pick already ends there). Refused by name: nothing
+// selected or an extra word `EditError::AlignNone`; a start below 0 `Negative`; two picks on one track or a collision
+// `Overlap`, a transition cut `Transition`.
+impl EditorState {
+    /// STRIAALIGNENDHERE: every selected clip's end moved to the playhead, one commit.
+    pub fn align_end_here(&mut self) -> Result<(), EditError> {
+        if self.set.is_empty() {
+            return Err(EditError::AlignNone);
+        }
+        let (tl, landed) = self.timeline.align_end_here(&self.set, self.playhead)?;
         self.align_land(tl, landed)
     }
 }
