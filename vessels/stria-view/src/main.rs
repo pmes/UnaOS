@@ -1208,3 +1208,26 @@ mod striasourcelisttime_tests {
         println!("striasourcelisttime: --do source-list:time / :used:time / :used:by-clips:time -> {:?}", face.message_text());
     }
 }
+
+// ---- STRIASOURCELISTFIND (LEDGER SR9668): `--do source-list:find:a` through the three-part arm (named tail block) ----
+#[cfg(test)]
+mod striasourcelistfind_tests {
+    use super::*;
+
+    /// On the synthetic cut (A on 4 clips, B on 2), `--do source-list:find:a` rides the existing three-part arm as
+    /// `source-list find a` and notes `source-list find a: 1 source: A 4 clips` (case-insensitive); `--do source-list:find:z`
+    /// notes `source-list find z: no source`; none meets an error, pushes an undo step or changes the timeline.
+    #[test]
+    fn striasourcelistfind_do_find() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
+        let errors = drive(&mut face, "source-list:find:a");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.message_text().as_deref(), Some("source-list find a: 1 source: A 4 clips"));
+        let errors = drive(&mut face, "source-list:find:z");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.message_text().as_deref(), Some("source-list find z: no source"));
+        assert_eq!((face.state.undo_depth(), &face.state.timeline), (0, &tl));
+        println!("striasourcelistfind: --do source-list:find:a / :find:z -> {:?}", face.message_text());
+    }
+}

@@ -3362,15 +3362,15 @@ impl Face {
         if !(rest.is_empty() || rest.starts_with(char::is_whitespace)) {
             return None;
         }
-        let Some((filter, order, time)) = source_list_args(rest.trim()) else {
-            self.last_error = Some(format!("source-list: '{}' is not used, unused, by-clips, by-name or time", rest.trim()));
+        let Some((filter, order, time, find)) = source_list_args(rest.trim()) else {
+            self.last_error = Some(format!("source-list: '{}' is not used, unused, by-clips, by-name, time or find", rest.trim()));
             return Some(true);
         };
-        self.last_error = None;
-        let counts = source_list_sorted(self.source_clip_counts(filter), order);
+        if self.source_list_find_refused(find) { return Some(true); } self.last_error = None;
+        let counts = source_list_sorted(self.source_clip_counts(filter, find), order);
         let n = counts.len();
         if n == 0 {
-            self.note = Some(format!("{}: no source", source_list_head_time(filter, 0, order, time)));
+            self.note = Some(format!("{}: no source", source_list_head_find(filter, 0, order, time, find)));
             return Some(true);
         }
         let mut list = counts
@@ -3386,13 +3386,13 @@ impl Face {
         if n > 6 {
             list.push_str(&format!(" ..; {n} sources"));
         }
-        self.note = Some(format!("{}: {list}", source_list_head_time(filter, n, order, time)));
+        self.note = Some(format!("{}: {list}", source_list_head_find(filter, n, order, time, find)));
         Some(true)
     }
     /// STRIASOURCELIST: each source's reel and the number of clips on every track that play it, in bin order (STRIASOURCELISTUSED: `filter` Some(true) keeps the played, Some(false) the unplayed).
-    fn source_clip_counts(&self, filter: Option<bool>) -> Vec<(String, usize, i64)> {
+    fn source_clip_counts(&self, filter: Option<bool>, find: Option<&str>) -> Vec<(String, usize, i64)> {
         let tl = &self.state.timeline;
-        tl.sources.iter().map(|s| { let (c, len) = tl.tracks.iter().flat_map(|tr| tr.clips.iter()).filter(|c| c.src == s.id).fold((0usize, 0i64), |(n, l), c| (n + 1, l + c.len())); (s.reel.clone(), c, len) }).filter(|(_, c, _)| filter.is_none_or(|u| (*c > 0) == u)).collect()
+        tl.sources.iter().map(|s| { let (c, len) = tl.tracks.iter().flat_map(|tr| tr.clips.iter()).filter(|c| c.src == s.id).fold((0usize, 0i64), |(n, l), c| (n + 1, l + c.len())); (s.reel.clone(), c, len) }).filter(|(r, c, _)| filter.is_none_or(|u| (*c > 0) == u) && source_list_finds(r, find)).collect()
     }
 }
 
@@ -3431,14 +3431,14 @@ fn source_list_head(filter: Option<bool>, n: usize) -> String {
 
 /// STRIASOURCELISTSORT: the `source-list` argument as (filter, by-clips): at most one `by-clips` token is lifted out and
 /// the remaining text is read by `source_list_filter`; `None` refuses.
-fn source_list_args(arg: &str) -> Option<(Option<bool>, SourceOrder, bool)> {
-    let words: Vec<&str> = arg.split_whitespace().collect();
+fn source_list_args(arg: &str) -> Option<(Option<bool>, SourceOrder, bool, Option<&str>)> {
+    let (arg, find) = source_list_find_cut(arg); let words: Vec<&str> = arg.split_whitespace().collect();
     let sorts = words.iter().filter(|w| source_list_order(w).is_some()).count();
     if sorts > 1 {
         return None;
     }
     let rest = words.iter().copied().filter(|w| source_list_order(w).is_none() && !source_list_is_time(w)).collect::<Vec<_>>().join(" ");
-    Some((source_list_filter(&rest)?, words.iter().find_map(|w| source_list_order(w)).unwrap_or(SourceOrder::Bin), source_list_time(&words)?))
+    Some((source_list_filter(&rest)?, words.iter().find_map(|w| source_list_order(w)).unwrap_or(SourceOrder::Bin), source_list_time(&words)?, find))
 }
 
 /// STRIASOURCELISTSORT: the walk's (reel, count) list, most clips first when `by_clips` (stable: ties keep bin order).
@@ -3537,5 +3537,55 @@ impl Face {
     /// STRIASOURCELISTTIME: an item's time suffix: ` <len>` through `sources_len_words` when `time`, else empty.
     fn source_list_time_words(&self, len: i64, time: bool) -> String {
         if time { format!(" {}", self.sources_len_words(len)) } else { String::new() }
+    }
+}
+
+// ---- STRIASOURCELISTFIND (LEDGER SR9668): `source-list find <text>`, only the sources whose reel holds the text (named tail block) ----
+// `find` is the LAST token of the `source-list` argument: it is cut from the RAW argument (the first word `find`), so
+// everything after it is the text with its inner spaces kept, and everything before it goes to the parent's token
+// reader unchanged. The match (case-insensitive substring of the reel) is a predicate beside the filter in the parent's
+// ONE walk (`Face::source_clip_counts`); the head names `find <text>` last and counts as the filter forms do; an empty
+// text is refused by name. A stria-view `--do` script splits on `,` and its tokens on `:`, so a witnessed text holds neither.
+
+/// STRIASOURCELISTFIND: the raw `source-list` argument split at its first word `find`: (the text before, trimmed;
+/// `Some(text after, trimmed, inner spaces kept)`), or (the whole argument, `None`) when no word is `find`.
+fn source_list_find_cut(arg: &str) -> (&str, Option<&str>) {
+    let mut at = 0;
+    for w in arg.split_whitespace() {
+        let i = at + arg[at..].find(w).unwrap_or(0);
+        if w == "find" {
+            return (arg[..i].trim_end(), Some(arg[i + 4..].trim()));
+        }
+        at = i + w.len();
+    }
+    (arg, None)
+}
+
+/// STRIASOURCELISTFIND: whether a reel passes the find text (`None` passes all; else a case-insensitive substring).
+fn source_list_finds(reel: &str, find: Option<&str>) -> bool {
+    find.is_none_or(|t| reel.to_lowercase().contains(&t.to_lowercase()))
+}
+
+/// STRIASOURCELISTFIND: `source_list_head_time`, with ` find <text>` after the form (before its first `:`) when `find`,
+/// so it is named last; the bare form then counts what passed as the filter forms do (`: 1 source` / `: <n> sources`).
+fn source_list_head_find(filter: Option<bool>, n: usize, order: SourceOrder, time: bool, find: Option<&str>) -> String {
+    let h = source_list_head_time(filter, n, order, time);
+    let Some(t) = find else { return h };
+    match h.find(':') {
+        Some(i) => format!("{} find {t}{}", &h[..i], &h[i..]),
+        None if filter.is_none() && n == 1 => format!("{h} find {t}: 1 source"),
+        None if filter.is_none() && n > 1 => format!("{h} find {t}: {n} sources"),
+        None => format!("{h} find {t}"),
+    }
+}
+
+impl Face {
+    /// STRIASOURCELISTFIND: refuses `find` with no text (`source-list find: no text to find`); `true` when refused.
+    fn source_list_find_refused(&mut self, find: Option<&str>) -> bool {
+        if find != Some("") {
+            return false;
+        }
+        self.last_error = Some("source-list find: no text to find".to_string());
+        true
     }
 }
