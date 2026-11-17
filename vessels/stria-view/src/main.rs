@@ -59,7 +59,7 @@ struct Cli {
     labels: bool,
     two: bool,
     split: bool,
-    mute: bool, keys: Option<String>, served: bool, // STRIAKEYSCONFIG (SR9161): `--keys <file>` rebinds the face's key table (file tail); STRIAWITNESSWAITMORE (SR9237): `--served` runs the face's threads as `serve` does (file tail)
+    mute: bool, keys: Option<String>, served: bool, clips: bool, // STRIAKEYSCONFIG (SR9161): `--keys <file>` rebinds the face's key table (file tail); STRIAWITNESSWAITMORE (SR9237): `--served` runs the face's threads as `serve` does (file tail); STRIAWITNESSTIMELINE (SR9292): `--clips` prints the timeline object (file tail)
     keymap: Option<String>, // STRIAKEYBOARDMAP (SR886): `--keys MAP`, the key overlay text handed to `Face::with_keys` // fold: renamed keymap; `--keys` is SR9161's file (KEYMAP-TWO-TABLES)
     bin: bool, // STRIAPROJECTBIN (SR885): `--bin` puts the source bin Surface under the split tree's tracks (file tail)
     peak_cache: bool, // STRIAWAVEMULTI (SR9071): `--peak-cache` keeps each reel's peak table beside its media (file tail)
@@ -68,7 +68,7 @@ struct Cli {
 /// SURFACEID (SR332): the second Surface of `--two-surfaces` (no painter: a press on it must not reach the editor).
 const AUX_SURFACE: &str = "stria.nle.aux";
 
-const USAGE: &str = "usage: stria-view <edl> [--fps N] --src REEL=<media|dir/frame_%04d.png> ... | --synth  [--size WxH] [--do SCRIPT] [--out shot.rgba] [--labels] [--two-surfaces | --split [--bin]] [--mute] [--presets] [--keys MAP] [--peak-cache | --no-peak-cache] [--keys FILE] [--keys-dump] [--served]  (SCRIPT: verbs, at:T:ROW, ruler:T, press:X:Y, move:X:Y, release, key:NAME, wheel:N, marquee:X0:Y0:X1:Y1, shift:TOKEN, alt:TOKEN, transition:T:I, meters, tick:N, wait[:KIND[:TICKS]], watch, aux:TOKEN, bin:ROW, freeze:LEN, freeze-all:LEN, title:TEXT, retitle:TEXT, binsize:W:H, binwheel:N, source:REEL, binload:ROW)"; // STRIAWITNESSWAIT (SR9222): wait[:export|proxy|normalize|loudness|thumbs]; STRIAWITNESSWAITMORE (SR9237): `--served`, and a wait bound of TICKS (digits, at least 1; default 3000); STRIAWITNESSWATCH (SR9255): `watch`, one idle reel-watch pass
+const USAGE: &str = "usage: stria-view <edl> [--fps N] --src REEL=<media|dir/frame_%04d.png> ... | --synth  [--size WxH] [--do SCRIPT] [--out shot.rgba] [--labels] [--two-surfaces | --split [--bin]] [--mute] [--presets] [--keys MAP] [--peak-cache | --no-peak-cache] [--keys FILE] [--keys-dump] [--served] [--clips]  (SCRIPT: verbs, at:T:ROW, ruler:T, press:X:Y, move:X:Y, release, key:NAME, wheel:N, marquee:X0:Y0:X1:Y1, shift:TOKEN, alt:TOKEN, transition:T:I, meters, tick:N, wait[:KIND[:TICKS]], watch, aux:TOKEN, bin:ROW, freeze:LEN, freeze-all:LEN, title:TEXT, retitle:TEXT, binsize:W:H, binwheel:N, source:REEL, binload:ROW)"; // STRIAWITNESSWAIT (SR9222): wait[:export|proxy|normalize|loudness|thumbs]; STRIAWITNESSWAITMORE (SR9237): `--served`, and a wait bound of TICKS (digits, at least 1; default 3000); STRIAWITNESSWATCH (SR9255): `watch`, one idle reel-watch pass
 
 fn die(msg: String) -> ! {
     eprintln!("stria-view: {msg}");
@@ -76,7 +76,7 @@ fn die(msg: String) -> ! {
 }
 
 fn cli() -> Cli {
-    let mut c = Cli { edl: None, synth: false, fps: 25, srcs: Vec::new(), size: (960, 540), script: None, out: None, labels: false, two: false, split: false, mute: false, keys: None, served: false, keymap: None, bin: false, peak_cache: false };
+    let mut c = Cli { edl: None, synth: false, fps: 25, srcs: Vec::new(), size: (960, 540), script: None, out: None, labels: false, two: false, split: false, mute: false, keys: None, served: false, keymap: None, bin: false, peak_cache: false, clips: false };
     let mut a = std::env::args().skip(1); let mut peak_off = false; // STRIAWAVECACHEPREF (SR9098): `--no-peak-cache` wins over the preference for one run (file tail)
     while let Some(arg) = a.next() {
         match arg.as_str() {
@@ -89,6 +89,7 @@ fn cli() -> Cli {
             "--peak-cache" => c.peak_cache = true, // STRIAWAVEMULTI (SR9071): the peak table cached beside each reel's media (opt-in)
             "--no-peak-cache" => peak_off = true, // STRIAWAVECACHEPREF (SR9098): no peak cache this run, whatever the preference says
             "--served" => c.served = true, // STRIAWITNESSWAITMORE (SR9237): the witness face runs `Face::serve_threads` (file tail)
+            "--clips" => c.clips = true, // STRIAWITNESSTIMELINE (SR9292): the whole timeline as data (file tail)
             "--fps" => c.fps = a.next().and_then(|s| s.parse().ok()).unwrap_or_else(|| die(USAGE.into())),
             "--size" => {
                 let v = a.next().unwrap_or_default();
@@ -283,7 +284,7 @@ fn witness(c: &Cli, mut face: Face) -> i32 {
     let clip = st.selected().map(|c| format!("\"{}:{}:{}{}\"", c.at, c.src_in, c.src_out, if c.rate_q16 == 0x1_0000 { String::new() } else { format!(":{}", c.rate_q16) })).unwrap_or_else(|| "null".into()); // STRIACLIPSPEED (SR829): `:<rate_q16>` only at a rate other than 1x
     let err = json_str(&errors.join("; ")); // STRIAWITNESSESCAPE (SR9283): JSON-escaped through the one escape fn (file tail)
     let meters = meters_json(c, &face) + &help_json(&face) + &snap_json(&face) + &tc_json(&face) + &help_search_json(&face) + &info_json(&face) + &clipped_json(&face) + &autosaved_json(&face) + &held_json(&face) + &slip_json(&face) + &note_json(&face) + &reverse_json(&face) + &stats_json(&face) + &loop_json(&face) + &snapshots_json(&face); // STRIAAUTOSAVECAP (SR913): `"autosaved":true` while this session's autosave stands (file tail); NLE5DKEYSHELP (SR744): `"help":true` while the keys help shows (file tail); STRIASNAPMORE (SR952): `"snap":false` while the drag snap default is off (file tail); STRIASLIPVIEWMORE (SR946): `"slip":"WxH"` while a slip / slide pair shows (file tail); STRIAPANNEXT (SR994): `"note":"<text>"` while a note stands (file tail); STRIASPEEDREVERSE (SR9067): `"reverse":true` only for a reversed selected clip (file tail); STRIASTATSMORE (SR9252): the `"stats"` object, always (file tail); STRIAPLAYLOOP (SR9253): `"loop":true` while the loop is on (file tail); STRIASNAPSHOTFACE (SR9258): `"snapshots":[...]` while the store is not empty (file tail)
-    let presses = presses_json(c, &presses); let export = export_json(&face) + &range_json(&face) + &reel_json(&face) + &bin_json(c, &face) + &recent_json(c) + &frame_json(&face) + &markers_json(&face) + &color_json(&face) + &paint + &proxy_json(&face) + &queued_json(&face) + &bin_top_json(c, &face) + &source_json(&face) + &watch_json(&face) + &scan_json(&face) + &presets_json(&face) + &label_json(&face) + &note_json(&face) + &bin_header_json(c, &face); // STRIACOLORLIFT (SR869): the selected clip's grade (file tail); STRIAPROXYBUTTONS (SR930): the reels with an attached proxy (file tail); NLEFACEEXPORT (SR694): the running export's reading (file tail); NLE5DEXPORTRANGE (SR717): the marks' range (file tail); STRIAINFOREEL (SR743): the selected reel (file tail); STRIAEXPORTFRAME (SR830): the saved frame (file tail); STRIAMARKERS (SR835): the markers (file tail); STRIAPROJECTBIN (SR885): the bin's rows with --bin (file tail); STRIAEXPORTQUEUEMORE (SR971): the waiting count (file tail); STRIASOURCEVIEWER (SR9045): the loaded source (file tail); STRIASTALEWITNESS (SR9209): the last ended scan's stale verdict (file tail); STRIAEXPORTPRESETDIR (SR9218): the document's export presets (file tail); STRIACLIPLABELMORE (SR9227): the primary clip's label (file tail); STRIAWITNESSNOTE (SR9268): the face note while one stands (file tail); STRIABINHEADERTOKEN (SR9269): `"header":true` while the bin's header shows (file tail)
+    let presses = presses_json(c, &presses); let export = export_json(&face) + &range_json(&face) + &reel_json(&face) + &bin_json(c, &face) + &recent_json(c) + &frame_json(&face) + &markers_json(&face) + &color_json(&face) + &paint + &proxy_json(&face) + &queued_json(&face) + &bin_top_json(c, &face) + &source_json(&face) + &watch_json(&face) + &scan_json(&face) + &presets_json(&face) + &label_json(&face) + &note_json(&face) + &bin_header_json(c, &face) + &clips_json(c.clips, &face); // STRIACOLORLIFT (SR869): the selected clip's grade (file tail); STRIAPROXYBUTTONS (SR930): the reels with an attached proxy (file tail); NLEFACEEXPORT (SR694): the running export's reading (file tail); NLE5DEXPORTRANGE (SR717): the marks' range (file tail); STRIAINFOREEL (SR743): the selected reel (file tail); STRIAEXPORTFRAME (SR830): the saved frame (file tail); STRIAMARKERS (SR835): the markers (file tail); STRIAPROJECTBIN (SR885): the bin's rows with --bin (file tail); STRIAEXPORTQUEUEMORE (SR971): the waiting count (file tail); STRIASOURCEVIEWER (SR9045): the loaded source (file tail); STRIASTALEWITNESS (SR9209): the last ended scan's stale verdict (file tail); STRIAEXPORTPRESETDIR (SR9218): the document's export presets (file tail); STRIACLIPLABELMORE (SR9227): the primary clip's label (file tail); STRIAWITNESSNOTE (SR9268): the face note while one stands (file tail); STRIABINHEADERTOKEN (SR9269): `"header":true` while the bin's header shows (file tail); STRIAWITNESSTIMELINE (SR9292): the timeline object under `--clips` (file tail)
     println!(
         "{{\"playhead\":{},\"tracks\":{},\"clips\":{},\"selection\":{sel},\"clip\":{clip},\"playing\":{},\"rate\":{},\"undo\":{},\"zoom\":{},\"w\":{width},\"h\":{height},\"fnv\":\"{:016x}\",\"errors\":\"{err}\",\"set\":{},\"transition\":{},\"dirty\":{}{meters}{presses}{fnvs}{export}{}}}",
         st.playhead,
@@ -452,7 +453,7 @@ mod tests {
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(face.state.timeline, tl0.trim_in(0, 1, 3).unwrap());
         assert_eq!(presses, vec![(0, false), (1, true)]);
-        let c = Cli { edl: None, synth: true, fps: 25, srcs: Vec::new(), size: (320, 160), script: None, out: None, labels: false, two: true, split: false, mute: false, keys: None, served: false, keymap: None, bin: false, peak_cache: false };
+        let c = Cli { edl: None, synth: true, fps: 25, srcs: Vec::new(), size: (320, 160), script: None, out: None, labels: false, two: true, split: false, mute: false, keys: None, served: false, keymap: None, bin: false, peak_cache: false, clips: false };
         assert_eq!(presses_json(&c, &presses), r#","presses":[[0,false],[1,true]]"#);
         assert_eq!(presses_json(&Cli { two: false, ..c }, &presses), "");
     }
@@ -664,7 +665,7 @@ mod split_tests {
         let TetraNode::VStack(top) = split_tree() else { panic!("not a VStack") };
         let TetraNode::VStack(one) = editor_tree() else { panic!("not a VStack") };
         assert_eq!(format!("{:?}", top[1]), format!("{:?}", one[1]), "the one transport row");
-        let c = Cli { edl: None, synth: true, fps: 25, srcs: Vec::new(), size: (320, 160), script: None, out: None, labels: false, two: false, split: true, mute: false, keys: None, served: false, keymap: None, bin: false, peak_cache: false };
+        let c = Cli { edl: None, synth: true, fps: 25, srcs: Vec::new(), size: (320, 160), script: None, out: None, labels: false, two: false, split: true, mute: false, keys: None, served: false, keymap: None, bin: false, peak_cache: false, clips: false };
         let (tl, src) = nle_face::synth_fixture();
         let tl0 = tl.clone();
         let mut face = route(&c, Face::new(EditorState::new(tl), src, c.size, PixelOrder::Rgba, false));
@@ -5314,5 +5315,96 @@ mod striaclipduration_tests {
         assert!(errors[0].contains("clips overlap"), "{errors:?}");
         assert_eq!(face.state.timeline, before);
         println!("striaclipduration: duration:16 -> {errors:?}");
+// ---- STRIAWITNESSTIMELINE (LEDGER SR9292): the witness's timeline object (named tail block) ----
+// A script checking an edit had to parse the EDL. `--clips` adds `"timeline"` (the entry's `"tracks"` is already the
+// track count): each track's kind and its clips' reel (through `json_str`), `at`, `in`, `out`, and only the extras the
+// clip carries off their default (`gain` centi-dB, `fade_in`, `fade_out`). Without the switch the line is unchanged.
+// Owed: NLE-WITNESS-TIMELINE-TRANSITIONS (transitions / audio crossfades / marks), NLE-WITNESS-TIMELINE-SIBLINGS (the
+// fields sibling arcs add print their non-default extra here at the fold).
+
+/// The witness's `"timeline"` field, only with `on` (`--clips`): every track's kind and clips, in model order.
+fn clips_json(on: bool, face: &Face) -> String {
+    if !on {
+        return String::new();
+    }
+    let tl = &face.state.timeline;
+    let clip = |c: &timeline_core::Clip| {
+        let reel = tl.source(c.src).map(|s| json_str(&s.reel)).unwrap_or_default();
+        let mut o = format!("{{\"reel\":\"{reel}\",\"at\":{},\"in\":{},\"out\":{}", c.at, c.src_in, c.src_out);
+        if c.gain_cdb != 0 {
+            o.push_str(&format!(",\"gain\":{}", c.gain_cdb));
+        }
+        if c.fade_in != 0 {
+            o.push_str(&format!(",\"fade_in\":{}", c.fade_in));
+        }
+        if c.fade_out != 0 {
+            o.push_str(&format!(",\"fade_out\":{}", c.fade_out));
+        }
+        o.push('}');
+        o
+    };
+    let tracks: Vec<String> = tl
+        .tracks
+        .iter()
+        .map(|t| {
+            let kind = if t.kind == timeline_core::Kind::Video { "V" } else { "A" };
+            let clips: Vec<String> = t.clips.iter().map(&clip).collect();
+            format!("{{\"kind\":\"{kind}\",\"clips\":[{}]}}", clips.join(","))
+        })
+        .collect();
+    format!(",\"timeline\":[{}]", tracks.join(","))
+}
+
+#[cfg(test)]
+mod striawitnesstimeline_tests {
+    use super::*;
+
+    const FIXTURE_TRACK: &str = r#"[{"reel":"A","at":0,"in":13,"out":23},{"reel":"B","at":10,"in":0,"out":10},{"reel":"A","at":25,"in":23,"out":33}]"#;
+
+    fn fixture_line() -> String {
+        let t = FIXTURE_TRACK;
+        format!(r#","timeline":[{{"kind":"V","clips":{t}}},{{"kind":"A","clips":{t}}}]"#)
+    }
+
+    /// STRIAWITNESSTIMELINE M3: without the switch the field is absent.
+    #[test]
+    fn striawitnesstimeline_off() {
+        let (tl, src) = nle_face::synth_fixture();
+        let f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        assert_eq!(clips_json(false, &f), "");
+    }
+
+    /// STRIAWITNESSTIMELINE M3: the untouched fixture, both tracks, four fields per clip and no extras.
+    #[test]
+    fn striawitnesstimeline_fixture() {
+        let (tl, src) = nle_face::synth_fixture();
+        let f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        assert_eq!(clips_json(true, &f), fixture_line());
+    }
+
+    /// STRIAWITNESSTIMELINE M3: a split at tick 12 on V1 cuts B in two there (A1 untouched); an undo restores the fixture.
+    #[test]
+    fn striawitnesstimeline_split_undo() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let errors = drive(&mut f, "at:12:0,split");
+        assert!(errors.is_empty(), "{errors:?}");
+        let v = r#"[{"reel":"A","at":0,"in":13,"out":23},{"reel":"B","at":10,"in":0,"out":2},{"reel":"B","at":12,"in":2,"out":10},{"reel":"A","at":25,"in":23,"out":33}]"#;
+        let a = FIXTURE_TRACK;
+        let want = format!(r#","timeline":[{{"kind":"V","clips":{v}}},{{"kind":"A","clips":{a}}}]"#);
+        assert_eq!(clips_json(true, &f), want);
+        let errors = drive(&mut f, "undo");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(clips_json(true, &f), fixture_line());
+    }
+
+    /// STRIAWITNESSTIMELINE M3: a clip off its default gain / fades prints those extras after `"out"`, in that order.
+    #[test]
+    fn striawitnesstimeline_extras() {
+        let (mut tl, src) = nle_face::synth_fixture();
+        tl.tracks[1].clips[0] = tl.tracks[1].clips[0].gained(-600).faded(5, 3);
+        let f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let j = clips_json(true, &f);
+        assert!(j.contains(r#"{"kind":"A","clips":[{"reel":"A","at":0,"in":13,"out":23,"gain":-600,"fade_in":5,"fade_out":3},{"reel":"B""#), "{j}");
     }
 }
