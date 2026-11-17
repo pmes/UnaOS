@@ -650,7 +650,7 @@ fn striastackkernel_composite_one_order() {
     timeline_core::vmix::mix_step(Dissolve, Frac { num: 40, den: 100 }, &mut model, &f1, 2, 1);
     timeline_core::vmix::mix_step(Dissolve, Frac { num: 50, den: 100 }, &mut model, &top, 2, 1);
     assert_eq!(out, model);
-
+}
 // ---- STRIASTACKPAINT (LEDGER SR9119): the lower layers' badges and a two-layer step's vmix text (named tail block) ----
 
 /// On `striastack_three`: tick 12's lower layers are B (row 1, layer 2) and A (row 0, layer 1); tick 5 (two layers) has
@@ -674,7 +674,7 @@ fn striastackpaint_badges_and_vmix_line() {
     assert_eq!(stack_badges(&bl, &bsteps[12]), vec![(1, 0, 2)]);
     let st = EditorState::new(tl.clone());
     let l = Layout::of(320, 240, &st);
-    let px = paint_in(&st, l, Order::Rgba, None, None);
+    let px = paint_in(&st, l, Order::Rgba, None, None, None);
     assert_eq!(paint_stack(px.clone(), l, Order::Rgba, &tl, None), px, "no step: unchanged");
     assert_eq!(paint_stack(px.clone(), l, Order::Rgba, &tl, Some(&steps[5])), px, "two layers: unchanged");
     assert_ne!(paint_stack(px.clone(), l, Order::Rgba, &tl, Some(&steps[12])), px, "three layers: badged");

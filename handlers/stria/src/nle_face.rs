@@ -533,7 +533,7 @@ impl Face {
             self.state.seek(d.origin_tick + d.delta);
             return true;
         }
-        let land = self.gain_env_land(&d); let r = self.finish_drag(d).inspect(|_| self.gain_env_drag_note(land)); self.pan_drag_note(d.kind, &r); if let Err(e) = r { // STRIAGAINENVDRAG (SR9082): an envelope drag's note (file tail); STRIAPANNEXT (SR994): a committed pan drag reads its pan on the note (file tail); STRIATRANSITIONKERNEL (SR9057): an edge drag's commit sets the length note (file tail)
+        let land = self.gain_env_land(&d); let oland = self.opacity_key_land(&d); let r = self.finish_drag(d).inspect(|_| self.gain_env_drag_note(land)).inspect(|_| self.opacity_key_drag_note(oland)); self.pan_drag_note(d.kind, &r); if let Err(e) = r { // STRIAGAINENVDRAG (SR9082): an envelope drag's note (file tail); STRIAOPACITYDRAGPT (SR9113): an opacity point drag's note (file tail); STRIAPANNEXT (SR994): a committed pan drag reads its pan on the note (file tail); STRIATRANSITIONKERNEL (SR9057): an edge drag's commit sets the length note (file tail)
             self.last_error = Some(format!("drag: {e}"));
         }
         true
@@ -2599,56 +2599,6 @@ fn slipslide_word(v: &str) -> Option<String> { timeline_core::editor::slipslide_
 // its release (or click) dismisses; a key the face does not bind (a bare modifier, GTK's `Shift+question`) leaves it shown.
 // Owed: NLE5D-KEYS-HELP-KERNEL (the kernel Player paints the same table from EDIT_KEYS), NLE5D-KEYS-HELP-BUTTON (a `?` button).
 
-    ("cancel", "cancel the drag, the export or the loudness measure"),
-    ("nudge-10", "move the selection 10 frames earlier"), // STRIANUDGE (SR855)
-    ("nudge+10", "move the selection 10 frames later"),
-    ("[", "clip start one frame earlier; a selected transition one frame shorter"), // STRIATRANSITIONMORE (SR956): the key's two roads (Face::transition_verb first)
-    ("]", "clip start one frame later; a selected transition one frame longer"),
-    ("mark", "drop a marker at the playhead"), // STRIAMARKERS (SR835)
-    ("roll-", "roll the cut one frame earlier"), ("roll+", "roll the cut one frame later"), ("roll-10", "roll the cut 10 frames earlier"), ("roll+10", "roll the cut 10 frames later"), // STRIAROLLKEYS (SR893)
-    ("tc", "playhead readout: off / timecode / frames / seconds"), // STRIATCSET (SR908)
-    ("zoom-fit", "fit the whole timeline in the window"), ("zoom-sel", "fit the selection in the window"), // STRIAZOOMFITKEYS (SR907)
-    ("copy", "copy the selection"), ("cut", "cut the selection (the gap stays)"), ("paste", "paste at the playhead"), ("paste-insert", "paste at the playhead, pushing later clips on"), // STRIAPASTEKEYS (SR921): the clipboard chords' phrases
-    ("track-up", "move the clip's track up (same kind)"), ("track-down", "move the clip's track down (same kind)"), // STRIATRACKORDERKEYS (SR922)
-    ("marker-", "go to the previous marker"), // STRIAMARKERJUMPKEYS (SR923)
-    ("marker+", "go to the next marker"),
-    ("cut-", "go to the previous clip edge"),
-    ("cut+", "go to the next clip edge"),
-    ("xfade", "put / take the selected audio clip's crossfade"), // STRIAXFADECURVEBUTTON (SR925)
-    ("xfade-curve", "switch the crossfade's curve linear / equal"),
-    ("gain-", "clip gain down one step"), ("gain+", "clip gain up one step"), ("track-gain-", "track gain down 1 dB"), ("track-gain+", "track gain up 1 dB"), ("mute", "mute / unmute the clip's track"), ("solo", "solo / unsolo the clip's track"), // STRIATRACKGAINKEYS (SR926)
-    ("history", "list the last undo steps"), ("info", "name the selected clip's source for 5 seconds"), // STRIASOURCEINFOKEY (SR942): the Ctrl+i / Meta+i row
-    ("snap", "drag snap on / off (Alt: this drag only)"), // STRIASNAPMORE (SR952)
-    ("bright-", "brightness down one step"), ("bright+", "brightness up one step"), ("contrast-", "contrast down one step"), ("contrast+", "contrast up one step"), ("sat-", "saturation down one step"), ("sat+", "saturation up one step"), // STRIAGRADEMORE (SR957): the grade keys' phrases
-    ("opacity-", "selection 10 % more transparent"), ("opacity+", "selection 10 % more opaque"), // STRIAOPACITYMORE (SR958)
-    ("pan-", "pan the clip one eighth left"), ("pan", "centre the clip's pan"), ("pan+", "pan the clip one eighth right"), // STRIAPANMORE (SR959): the Alt pan keys' phrases
-    ("meters-reset", "clear the meters' clip caps and peak holds"), // STRIAMETERSMORE (SR962)
-    ("roll-tool", "roll tool on / off: drag a clip edge to roll its cut"), // STRIAROLLMORE (SR954)
-    ("unmark all", "remove every marker"), // STRIAMARKERSMORE (SR966)
-    ("crop-l+", "crop the left side in"), // STRIACROPMORE (SR960): the crop chords' words
-    ("crop-l-", "uncrop the left side"),
-    ("crop-t+", "crop the top in"),
-    ("crop-t-", "uncrop the top"),
-    ("crop-r+", "crop the right side in"),
-    ("crop-r-", "uncrop the right side"),
-    ("crop-b+", "crop the bottom in"),
-    ("crop-b-", "uncrop the bottom"),
-    ("link-av", "link each picture to its sound"), ("unlink", "unlink the selected clips"), ("link", "link the selected clips"), ("unlink-all", "unlink every clip"), // STRIALINKAUTOTHREE (SR9039): the link keys' phrases
-    ("ripple-all", "ripple all tracks on / off: shift-drag a clip edge to ripple every track"), // STRIARIPPLETHREE (SR9034)
-    ("pip key", "set the placement point at the playhead"), ("pip unkey", "remove the placement point at the playhead"), // STRIAKXFORMKEYS (LEDGER SR9073)
-    ("source", "load the clip's reel at the playhead (match frame)"), // STRIASOURCEPLAY (SR9080): the source monitor's words
-    ("unload", "unload the source"),
-    ("src-prev", "source one frame back"),
-    ("src-next", "source one frame on"),
-    ("src-in", "source in at its playhead"),
-    ("src-out", "source out at its playhead"),
-    ("dur-", "the clip's transition (its head, else its fade to black) one frame shorter"), ("dur+", "the clip's transition (its head, else its fade to black) one frame longer"), // STRIAKDUR (SR9089)
-    ("env", "gain point at the playhead"), ("env-del", "remove the gain point at the playhead"), ("env-", "gain point down one step"), ("env+", "gain point up one step"), // STRIAGAINENVDRAG (SR9082)
-    ("enter goto", "go to a typed timecode (Return: go, Escape: cancel)"), // STRIAGOTOMORE (SR9097)
-    ("enter", "type a face word (Return: do it, Escape: cancel)"),
-    ("reverse", "play the clip backwards (again: forwards)"), // STRIAKREVERSE (SR9095)
-    ("opacity-key", "opacity point at the playhead"), ("opacity-unkey", "remove the opacity point at the playhead"), // STRIAOPACITYDRAGPT (SR9113)
-    ("export-skip", "skip the running export (the next waiting one starts)"), // STRIAEXPORTQUEUELIST (SR932): the `E` row // STRIAUNDOJUMP (SR934)
 pub use timeline_core::editor::{HELP, help_phrase}; // STRIAKHELP (SR9128): the phrases and their lookup live in timeline_core, the one table the kernel Player reads too (file tail)
 /// NLE5DKEYSHELP (SR744): the help's inset from the band's top and left (px).
 const HELP_PAD: f32 = 4.0;
@@ -5933,7 +5883,8 @@ impl Face {
                 self.last_error = Some(format!("export: dropped {n} waiting"));
                 Some(true)
             }
-            _ => None,
+            "export-list" => { self.last_error = Some(self.export_list()); Some(true) } // STRIAEXPORTQUEUELIST (SR932): the waiting requests on the message row, a view word (file tail)
+            _ => self.export_move_verb(v), // STRIAEXPORTNAMES (SR9124): export-up / export-down (file tail)
         }
     }
     /// Drop the waiting export requests, the running job untouched; the number dropped.
@@ -10516,7 +10467,6 @@ impl Face {
     /// playhead (no source loaded in it, so it does not come back here), the hover dwell kept as it was; the editor is
     /// swapped back and the source playhead set to where the tick left the reel. `None` when nothing is loaded.
     fn source_tick(&mut self) -> Option<bool> {
-        let outer = self.swap_reel(inner); // STRIASOURCEMEMORY (SR9129): the editor and the play memory swap together
         let hover = self.hover_ticks;
         let (r, got) = self.on_source_reel(|f| f.tick())?; // STRIASOURCESCRUB (SR9114): the one reel swap (file tail)
         self.hover_ticks = hover;
@@ -11586,7 +11536,7 @@ impl Face {
     /// While the entry line is open: the typed text, BackSpace, Return (fire), Escape (close); any other key is taken and
     /// ignored (`Some(false)`). `None` with the line closed, and for every message that is not a key.
     fn entry_input(&mut self, msg: &SMessage) -> Option<bool> {
-        self.entry.as_ref()?; if let Some(r) = self.entry_edit(msg) { return r; } // STRIAENTRYMORE (SR9118): caret, history and Tab completion (file tail)
+        self.entry.as_ref()?; if let Some(r) = self.entry_edit(msg) { return Some(r); } // STRIAENTRYMORE (SR9118): caret, history and Tab completion (file tail)
         match msg {
             SMessage::BrowserText(t) => Some(self.entry_insert(t)), // STRIAENTRYMORE (SR9118): inserted at the caret (file tail)
             SMessage::BrowserKey(k) => match k.as_str() {
@@ -11957,6 +11907,8 @@ impl Face {
     fn opacity_key_drag_note(&mut self, land: Option<(i64, u8)>) {
         let (Some((s, p)), Some(c)) = (land, self.state.selected()) else { return };
         self.note = Some(format!("opacity key: {p} % at {}", c.at + (s - c.src_in)));
+    }
+}
 // ---- STRIAXFORMALIGNED (LEDGER SR9126): the split preview Surface's own pointer for the placement hover (named tail block) ----
 // NLE-XFORM-HOVER-SPLIT: `takes` drops the split preview Surface's pointer messages (the face's `pointer` is the tracks
 // Surface's), and the placement drag already reads that Surface's own coordinates (`xform_drag_surface`). `Face::on`'s first
@@ -12055,7 +12007,7 @@ fn paint_source_labels(px: Vec<u8>, l: Layout, order: PixelOrder, st: &EditorSta
             continue;
         }
         kept.push((x, x + tw));
-        view::Text::text(&mut Labels(style), &mut c, &s, x, y0 as f32 - 2.0, (0, l.w as i32));
+        view::Text::text(&mut Labels(style, None), &mut c, &s, x, y0 as f32 - 2.0, (0, l.w as i32));
     }
     c.px
 }
@@ -12068,7 +12020,7 @@ impl Face {
         let at = self.state.source.as_ref()?.at;
         let mut inner = EditorState::new(reel);
         inner.seek(at);
-        let outer = std::mem::replace(&mut self.state, inner);
+        let outer = self.swap_reel(inner); // STRIASOURCEMEMORY (SR9129): the editor and the play memory swap together
         let r = f(self);
         let got = self.state.playhead;
         let _ = self.swap_reel(outer);
@@ -12234,6 +12186,7 @@ mod striasourcescrub_tests {
         assert_eq!(f.state.source_seek(25), Ok(()));
         assert_ne!(lab(&f, Some(&style)), on, "the out mark's own label");
     }
+}
 // ---- STRIANORMALIZEPEAKCANCEL (LEDGER SR9120): the peak scan watched; a loudness normalize near the absolute gate measures once more (named tail block) ----
 // The served peak scans (one clip, a selection) are SR9086 `LufsRun`s built WATCHED, their watches handed to nle.rs
 // `peak_mix_watched` (SR9035's one peak body with SR903's count and stop), so Esc's `cancel_normalize`, the join's
@@ -12282,6 +12235,7 @@ pub fn normalize_lufs_read(tl: &Timeline, track: usize, idx: usize, sources: &So
         return Ok(Some(r));
     }
     Ok(Some(normalize_lufs_at_unity(&r2, g)))
+}
 // ---- STRIAENTRYMORE (LEDGER SR9118): the entry line's caret, history and VERBS completion (named tail block) ----
 // The parent's entry line (STRIAGOTOMORE, `Face::entry_input`) gains, through ONE fold on its first line (`entry_edit`) and its
 // text / BackSpace arms (`entry_insert` / `entry_delete`): a caret (a char index, `None` = at the end) moved by Left / Right /
@@ -12514,7 +12468,8 @@ mod striaentrymore_tests {
         assert!(verb_matches("zz").is_empty());
         assert_eq!(appkit_key('\u{f702}'), Some("Left"));
         assert_eq!(appkit_key('a'), None);
-
+    }
+}
 // ---- STRIAEXPORTNAMES (LEDGER SR9124): the marker entry's name on the result line, the queue's order words (named tail block) ----
 // A marker entry (SR9075's `export marker(s)`) carries the marker's REAL name (`ExportRequest.marker` / `ExportJob.marker`;
 // `None` for a plain entry): `export_marker_verb` tags the entry it just put on SR881's road (`tag_marker`: the job it
@@ -12594,6 +12549,8 @@ impl Face {
         let other = if up { n - 2 } else { n };
         self.export_queue.swap(n - 1, other);
         Ok(())
+    }
+}
 // ---- STRIASTACKPAINT (LEDGER SR9119): the lower layers of the playhead's stack carry their layer number (named tail block) ----
 // NLE-STACK-FACE-PAINT. `paint_role` passes the painted bytes through [`Face::paint_stack`]: one one-tick
 // `schedule::schedule` of the shown state at its playhead, its video step handed to timeline_core's
@@ -12610,7 +12567,8 @@ impl Face {
         }
         let step = timeline_core::schedule::schedule(&st.timeline, ph..ph + 1, &*self.sources).ok().and_then(|v| v.into_iter().find(|s| s.kind == Kind::Video));
         view::paint_stack(px, l, vo(self.order), &st.timeline, step.as_ref())
-
+    }
+}
 // ---- STRIASOURCEMEMORY (LEDGER SR9129): the play memory per playhead; the mark words mark the loaded source (named tail block) ----
 // The play road's memory (`PlayAudio::next` / `shown` / `pending`) belongs to the playhead it played: `PlayAudio`'s own
 // fields are the TIMELINE playhead's, [`PlayMemory`] in `PlayAudio::source_mem` the SOURCE playhead's. [`Face::swap_reel`]
@@ -12770,6 +12728,8 @@ mod striasourcememory_tests {
         assert_eq!((f.marks(), f.state.undo_depth(), f.dirty()), ((None, None), 0, false));
         assert!(f.verb("unload") && f.verb("in"));
         assert_eq!((f.marks(), f.state.undo_depth()), ((Some(7), None), 1));
+    }
+}
 // ---- STRIASEQIMPORT (LEDGER SR9122): the `seq` word — an image sequence opened as a new reel at the playhead (named tail block) ----
 // `seq <reel> <pattern>[@rate]` opens `pattern` through THE one open road (`Sources::add_sequence`: its `%d` / `%0Nd`, its
 // formats, its `@R`, its refusals) as a new source `<reel>` and lays the reel's whole length at the playhead on the first

@@ -2421,7 +2421,7 @@ pub fn peak_watch(watch: Option<(&LoudnessWatch, u64)>, done: i64, total: i64) -
 /// STRIANORMALIZEPEAKCANCEL (SR9120): SR9035's [`peak_mix`] with the optional watch over `span` ticks ([`peak_watch`]).
 pub fn peak_mix_watched(sources: &Sources, id: SourceId, ns: std::ops::Range<i64>, os: u32, watch: Option<(&LoudnessWatch, u64)>) -> Result<Option<f32>, RenderError> {
     peak_at(sources, id, ns, os, sources.audio_rate, watch)
-
+}
 // ---- STRIASEQIMPORT (LEDGER SR9122): what the face's `seq` word commits for a reel it opened (named tail block) ----
 impl Sources {
     /// STRIASEQIMPORT: sequence source `id`'s open rate reduced `(n, d)` frames a second (`None`: one file per tick) and its

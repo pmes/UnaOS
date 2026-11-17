@@ -6206,7 +6206,8 @@ impl EditorState {
             return Ok(Some(None));
         }
         Ok(Some(Some(tl.set_pan_key(t, i, c.src_in + (self.playhead - c.at), pan)?)))
-
+    }
+}
 // ---- STRIAOPACITYDRAGPT (LEDGER SR9113): the selected clip's opacity points replaced as one commit (named tail block) ----
 // The opacity point drag (view.rs `Drag::finish_opacity_key`) moves or adds ONE point; SR9048's playhead words only add or
 // remove at one tick, so the drag's commit replaces the PRIMARY selected clip's whole point set through `commit` (one undo
@@ -6222,6 +6223,8 @@ impl EditorState {
             self.commit(tl);
         }
         Ok(())
+    }
+}
 // ---- STRIASOURCESCRUB (LEDGER SR9114): the source tick's text, for the standing line and the source ruler's labels (named tail block) ----
 // [`EditorState::source_tc`] is the ONE text of a source tick: `source_line` and the face's source ruler labels both read it.
 
@@ -6250,7 +6253,8 @@ mod striasourcescrub_tests {
         assert_eq!(st.source_seek(37), Ok(()));
         let line = st.source_line().unwrap();
         assert_eq!(line, alloc::format!("source A {}  in --  out --", st.source_tc(37)));
-
+    }
+}
 // ---- STRIAKHELP (LEDGER SR9128): the keys help's phrases, one table both faces read (named tail block) ----
 // The keys help names each action in words a person reads. The table was stria nle_face.rs's own (SR744), a crate the
 // kernel does not link, so the Player's help (vplay.rs SR9043 `help_rows`) showed the bare verb word. It lives here now:
@@ -6273,13 +6277,15 @@ pub const HELP: &[(&str, &str)] = &[
     ("delete", "delete the clip and close the gap"),
     ("home", "go to the start"),
     ("end", "go to the end"),
-    ("cancel", "cancel the drag or the export"),
+    ("cancel", "cancel the drag, the export or the loudness measure"),
     ("undo", "undo"),
     ("save", "save"),
     ("nudge-", "move the selection one frame earlier"),
     ("nudge+", "move the selection one frame later"),
-    ("[", "clip start one frame earlier"),
-    ("]", "clip start one frame later"),
+    ("nudge-10", "move the selection 10 frames earlier"), // STRIANUDGE (SR855)
+    ("nudge+10", "move the selection 10 frames later"),
+    ("[", "clip start one frame earlier; a selected transition one frame shorter"), // STRIATRANSITIONMORE (SR956): the key's two roads (Face::transition_verb first)
+    ("]", "clip start one frame later; a selected transition one frame longer"),
     ("mark in", "export from the playhead"),
     ("mark out", "export up to the playhead"),
     ("mark clear", "export the whole timeline"),
@@ -6287,20 +6293,65 @@ pub const HELP: &[(&str, &str)] = &[
     ("slip+", "slip the clip one frame on"),
     ("slide-", "slide the clip one frame earlier"),
     ("slide+", "slide the clip one frame later"),
-    ("slip-10", "slip the clip 10 frames back"),
+    ("slip-10", "slip the clip 10 frames back"), // NLE3ESLIPSTEP (SR752): the Ctrl / Cmd chords' SLIP_STEP words
     ("slip+10", "slip the clip 10 frames on"),
     ("slide-10", "slide the clip 10 frames earlier"),
     ("slide+10", "slide the clip 10 frames later"),
-    ("insert", "insert the clip's source at the playhead"),
+    ("mark", "drop a marker at the playhead"), // STRIAMARKERS (SR835)
+    ("roll-", "roll the cut one frame earlier"), ("roll+", "roll the cut one frame later"), ("roll-10", "roll the cut 10 frames earlier"), ("roll+10", "roll the cut 10 frames later"), // STRIAROLLKEYS (SR893)
+    ("tc", "playhead readout: off / timecode / frames / seconds"), // STRIATCSET (SR908)
+    ("zoom-fit", "fit the whole timeline in the window"), ("zoom-sel", "fit the selection in the window"), // STRIAZOOMFITKEYS (SR907)
+    ("copy", "copy the selection"), ("cut", "cut the selection (the gap stays)"), ("paste", "paste at the playhead"), ("paste-insert", "paste at the playhead, pushing later clips on"), // STRIAPASTEKEYS (SR921): the clipboard chords' phrases
+    ("track-up", "move the clip's track up (same kind)"), ("track-down", "move the clip's track down (same kind)"), // STRIATRACKORDERKEYS (SR922)
+    ("marker-", "go to the previous marker"), // STRIAMARKERJUMPKEYS (SR923)
+    ("marker+", "go to the next marker"),
+    ("cut-", "go to the previous clip edge"),
+    ("cut+", "go to the next clip edge"),
+    ("insert", "insert the clip's source at the playhead"), // STRIAINSERTMARKSKEYS (SR924): the insert words' keys
     ("overwrite", "overwrite at the playhead with the clip's source"),
     ("insert-marked", "insert the clip's source into the in / out marks"),
     ("overwrite-marked", "overwrite the in / out marks with the clip's source"),
-    ("help", "show / hide this help"),
+    ("xfade", "put / take the selected audio clip's crossfade"), // STRIAXFADECURVEBUTTON (SR925)
+    ("xfade-curve", "switch the crossfade's curve linear / equal"),
+    ("gain-", "clip gain down one step"), ("gain+", "clip gain up one step"), ("track-gain-", "track gain down 1 dB"), ("track-gain+", "track gain up 1 dB"), ("mute", "mute / unmute the clip's track"), ("solo", "solo / unsolo the clip's track"), // STRIATRACKGAINKEYS (SR926)
+    ("history", "list the last undo steps"), ("info", "name the selected clip's source for 5 seconds"), // STRIASOURCEINFOKEY (SR942): the Ctrl+i / Meta+i row
+    ("snap", "drag snap on / off (Alt: this drag only)"), // STRIASNAPMORE (SR952)
+    ("bright-", "brightness down one step"), ("bright+", "brightness up one step"), ("contrast-", "contrast down one step"), ("contrast+", "contrast up one step"), ("sat-", "saturation down one step"), ("sat+", "saturation up one step"), // STRIAGRADEMORE (SR957): the grade keys' phrases
+    ("opacity-", "selection 10 % more transparent"), ("opacity+", "selection 10 % more opaque"), // STRIAOPACITYMORE (SR958)
+    ("pan-", "pan the clip one eighth left"), ("pan", "centre the clip's pan"), ("pan+", "pan the clip one eighth right"), // STRIAPANMORE (SR959): the Alt pan keys' phrases
+    ("meters-reset", "clear the meters' clip caps and peak holds"), // STRIAMETERSMORE (SR962)
+    ("roll-tool", "roll tool on / off: drag a clip edge to roll its cut"), // STRIAROLLMORE (SR954)
+    ("unmark all", "remove every marker"), // STRIAMARKERSMORE (SR966)
+    ("crop-l+", "crop the left side in"), // STRIACROPMORE (SR960): the crop chords' words
+    ("crop-l-", "uncrop the left side"),
+    ("crop-t+", "crop the top in"),
+    ("crop-t-", "uncrop the top"),
+    ("crop-r+", "crop the right side in"),
+    ("crop-r-", "uncrop the right side"),
+    ("crop-b+", "crop the bottom in"),
+    ("crop-b-", "uncrop the bottom"),
+    ("link-av", "link each picture to its sound"), ("unlink", "unlink the selected clips"), ("link", "link the selected clips"), ("unlink-all", "unlink every clip"), // STRIALINKAUTOTHREE (SR9039): the link keys' phrases
+    ("ripple-all", "ripple all tracks on / off: shift-drag a clip edge to ripple every track"), // STRIARIPPLETHREE (SR9034)
+    ("pip key", "set the placement point at the playhead"), ("pip unkey", "remove the placement point at the playhead"), // STRIAKXFORMKEYS (LEDGER SR9073)
+    ("source", "load the clip's reel at the playhead (match frame)"), // STRIASOURCEPLAY (SR9080): the source monitor's words
+    ("unload", "unload the source"),
+    ("src-prev", "source one frame back"),
+    ("src-next", "source one frame on"),
+    ("src-in", "source in at its playhead"),
+    ("src-out", "source out at its playhead"),
+    ("dur-", "the clip's transition (its head, else its fade to black) one frame shorter"), ("dur+", "the clip's transition (its head, else its fade to black) one frame longer"), // STRIAKDUR (SR9089)
+    ("env", "gain point at the playhead"), ("env-del", "remove the gain point at the playhead"), ("env-", "gain point down one step"), ("env+", "gain point up one step"), // STRIAGAINENVDRAG (SR9082)
+    ("enter goto", "go to a typed timecode (Return: go, Escape: cancel)"), // STRIAGOTOMORE (SR9097)
+    ("enter", "type a face word (Return: do it, Escape: cancel)"),
+    ("reverse", "play the clip backwards (again: forwards)"), // STRIAKREVERSE (SR9095)
+    ("export-skip", "skip the running export (the next waiting one starts)"), // STRIAEXPORTQUEUELIST (SR932): the `E` row // STRIAUNDOJUMP (SR934)
+    ("opacity-key", "opacity point at the playhead"), ("opacity-unkey", "remove the opacity point at the playhead"), // STRIAOPACITYDRAGPT (SR9113)
     ("split", "split the clip at the playhead"), // the Player's EDIT_KEYS words the host binds no key for
     ("{", "clip end one frame earlier"),
     ("}", "clip end one frame later"),
     ("zoom0", "zoom to the default"),
     ("size", "cycle the clip's size policy"),
+    ("help", "show / hide this help"),
 ];
 
 /// The phrase for a key's word ([`HELP`]); the word itself when it has none.
@@ -6338,6 +6389,8 @@ mod striakhelp_tests {
         }
         assert_eq!(help_phrase("split"), "split the clip at the playhead");
         assert_eq!(help_phrase("zoom0"), "zoom to the default");
+    }
+}
 // ---- STRIASOURCEMEMORY (LEDGER SR9129): the mark words mark the loaded source (named tail block) ----
 // While a source is loaded, `mark in` / `mark out` set the SOURCE's mark at the source playhead (`source_mark`: keeps the
 // other, in not before out `EditError::Marks`) and `mark clear` clears both source marks: session state, no commit, no undo
@@ -6388,7 +6441,8 @@ mod striasourcememory_tests {
         assert_eq!(st.verb("unload"), Some(Ok(())));
         assert_eq!(st.verb("mark in"), Some(Ok(())));
         assert_eq!((st.timeline.marks, st.undo_depth()), ((Some(7), None), 1));
-
+    }
+}
 // ---- STRIASEQIMPORT (LEDGER SR9122): a new source laid whole at the playhead as ONE commit (named tail block) ----
 impl EditorState {
     /// A new source `reel` (`dur` ticks; `title` its title text, `seq_rate` its image-sequence rate, `edl`'s `* UNA TITLE` /

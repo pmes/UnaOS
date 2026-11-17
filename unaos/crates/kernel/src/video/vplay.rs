@@ -4864,6 +4864,7 @@ fn edit_say(line: String) {
     serial_println!("[nle] {}", line);
     band_note_store(line);
     BAND_DIRTY.store(true, Ordering::Release);
+}
 // ---- STRIAKSEQRATE (LEDGER SR9125): the Player's sequence rate (named tail block) ----
 // A sequence reel plays at its source's rate (`timeline_core::seq::source_rate`, the EDL's `* UNA SEQRATE`, folded on the
 // timeline's tick by `seq::rate_tick` in `seq_open`), else one file a tick. Its length in ticks (`Reels::duration`, the

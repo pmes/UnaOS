@@ -2837,7 +2837,7 @@ impl DragKind {
             DragKind::Move => Some("drag move"),
             DragKind::Slip => Some("drag slip"),
             DragKind::Slide => Some("drag slide"),
-            DragKind::XfadeIn => Some("drag crossfade in"), DragKind::XfadeOut => Some("drag crossfade out"), DragKind::Source => Some("drag source"), DragKind::GainEnv => Some("drag gain point"), DragKind::Pan | DragKind::PanPoint => Some("drag pan"), // fold: the kinds siblings added
+            DragKind::XfadeIn => Some("drag crossfade in"), DragKind::XfadeOut => Some("drag crossfade out"), DragKind::Source => Some("drag source"), DragKind::GainEnv => Some("drag gain point"), DragKind::Pan | DragKind::PanPoint => Some("drag pan"), DragKind::OpacityKey => Some("drag opacity point"), // fold: the kinds siblings added
             DragKind::Marquee | DragKind::Scrub => None,
         }
     }
@@ -8020,6 +8020,8 @@ impl Drag {
     fn finish_pan_point(&self, st: &mut EditorState) -> Result<(), EditError> {
         let (s0, s1, p1) = self.pan_point_target(st).ok_or(EditError::PanKey)?;
         st.move_pan_key(s0, s1, p1)
+    }
+}
 // ---- STRIAOPACITYDRAGPT (LEDGER SR9113): drag an opacity point, a press on the curve adds one (named tail block) ----
 // A press (the host face's, no Shift / Ctrl / Cmd; begun BEFORE `begin_with`, the `begin_transition_edge` shape, so the
 // kernel Player, which calls only `begin_with`, never begins one) on the SELECTED video clip's painted opacity curve
@@ -8106,6 +8108,7 @@ impl Drag {
             snap: false,
             additive: false,
             guide: None,
+            ripple: false, ripple_all: false, roll: false, toggle: false, // fold: fields siblings added
         })
     }
     /// STRIAOPACITYDRAGPT (SR9113): the points the release commits and where the point lands: `(points, source tick,
@@ -8263,14 +8266,15 @@ mod striaopacitydragpt_tests {
             [px[i], px[i + 1], px[i + 2], px[i + 3]]
         };
         let (bx, by) = (l.x_of(26), key_y(y0, y1, 50));
-        let px = paint_in(&s, l, Order::Rgba, None, None);
+        let px = paint_in(&s, l, Order::Rgba, None, None, None);
         assert_eq!(at(&px, l.x_of(4), key_y(y0, y1, 20)), KEY_INK, "the primary");
         assert_ne!(at(&px, bx, by), KEY_INK, "unselected: no curve");
         s.select_add(0, 1).unwrap();
-        let px = paint_in(&s, l, Order::Rgba, None, None);
+        let px = paint_in(&s, l, Order::Rgba, None, None, None);
         assert_eq!(at(&px, bx, by), KEY_INK, "the second selected clip");
         assert_eq!(at(&px, l.x_of(4), key_y(y0, y1, 20)), KEY_INK, "the first still");
-
+    }
+}
 // ---- STRIAXFORMALIGNED (LEDGER SR9126): the aligned guide and the split preview's hover (named tail block) ----
 // NLE-XFORM-GUIDES-ALIGNED: the alignment test SR9107's `guides` held behind its delta gates (the no-snap twin compare) is
 // ONE fn, [`XformDrag::frame_lines`]: per axis, a move's left / centre / right (top / middle / bottom) line, a corner's
@@ -8331,7 +8335,7 @@ mod striaxformaligned_tests {
         let free = XformDrag::begin_nosnap(&st, l, 160, 90, 160.0, 78.0, true).unwrap();
         assert_eq!(free.guides(), (None, None), "Alt: no guide");
     }
-
+}
 // ---- STRIASTACKPAINT (LEDGER SR9119): a layer-number badge on each visible lower layer of the playhead's stack (named tail block) ----
 // NLE-STACK-FACE-PAINT. When the playhead's video step shows more than two layers ([`crate::schedule::Step::layers`]),
 // each clip under the winner that the step mixes carries a small box with its layer number (bottom = 1) on its body's
@@ -8341,7 +8345,7 @@ mod striaxformaligned_tests {
 // `None`, or a step of two layers or fewer, returns the bytes untouched, so every golden stays byte-identical.
 
 /// STRIASTACKPAINT: the badge's fill and its digit's ink.
-pub const BADGE: [u8; 4] = [0x30, 0xe0, 0x90, 255];
+pub const STACK_BADGE: [u8; 4] = [0x30, 0xe0, 0x90, 255];
 pub const BADGE_INK: [u8; 4] = [0x10, 0x10, 0x10, 255];
 /// STRIASTACKPAINT: the badge box (px).
 pub const BADGE_W: i64 = 7;
@@ -8383,7 +8387,7 @@ pub fn paint_stack(px: Vec<u8>, l: Layout, order: Order, tl: &Timeline, step: Op
             continue;
         }
         let by = l.row_y(row) + 3;
-        c.rect(bx, by, bx + BADGE_W, by + BADGE_H, BADGE);
+        c.rect(bx, by, bx + BADGE_W, by + BADGE_H, STACK_BADGE);
         let g = &DIGITS[layer.clamp(1, 4) - 1];
         for (dy, bits) in g.iter().enumerate() {
             for dx in 0..3i64 {

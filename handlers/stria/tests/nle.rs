@@ -16013,6 +16013,7 @@ fn striaopacitydragpt_keys_free() {
         assert!(k.chars().count() > 1 && !siblings.contains(&k), "{k}");
     }
     println!("striaopacitydragpt: Alt+k / Alt+Shift+K free and helped");
+}
 // ---- STRIAXFORMALIGNED (LEDGER SR9126): the split preview Surface's own pointer for the placement hover (named tail block) ----
 
 /// On a split face a move on the preview Surface onto a placed, selected clip's top-left handle repaints and the preview
@@ -16045,6 +16046,7 @@ fn striaxformaligned_split_preview_hover() {
     assert!(face.on(&SMessage::BrowserKey("Escape".into())));
     assert!(face.xform_dragging().is_none());
     assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl, depth), "hover edits nothing");
+}
 // ---- STRIANORMALIZEPEAKCANCEL (LEDGER SR9120): the peak scan's stop and progress; a loudness normalize near the gate measures once more (named tail block) ----
 
 /// Rule: `peak_at` with a watch reads the unwatched peak and counts the whole span; a watch cancelled before the scan
@@ -16144,7 +16146,7 @@ fn strianormalizepeakcancel_low_target_re_measures_onto_it() {
     assert!((got + 65.0).abs() < 0.1, "{got} LUFS for a -65 LUFS target");
     assert!(got <= -65.0 + 0.01, "never above the target");
     println!("strianormalizepeakcancel: {:.2} LUFS -> {got:.2} LUFS at gain {} cdB", r.lufs, face.state.selected().unwrap().gain_cdb);
-
+}
 // ---- STRIAKHELP (LEDGER SR9128): the face's keys help reads timeline_core's one phrase table (named tail block) ----
 
 /// `stria::nle_face::HELP` is timeline_core's table (re-exported, no host copy), and every help row's phrase
@@ -16202,7 +16204,7 @@ fn striaentrymore_caret_edits_in_place() {
     assert!(striagotomore_text(&mut face, "\u{f72b}"));
     assert_eq!((face.entry(), face.entry_caret()), (Some("goto 2"), 6));
     assert!(striagotomore_key(&mut face, "Return"));
-    assert_eq!((face.entry(), face.state.playhead, face.last_error.take()), (None, 2, None));
+    assert_eq!((face.entry().map(str::to_owned), face.state.playhead, face.last_error.take()), (None, 2, None));
     assert!(striagotomore_key(&mut face, "Ctrl+Return"));
     assert_eq!((face.entry(), face.entry_caret()), (Some(""), 0), "a reopened line starts with the caret at its end");
     println!("striaentrymore: caret edits `goto 12` to `goto 2` in place; AppKit keys move the caret");
@@ -16287,7 +16289,7 @@ fn striaentrymore_tab_completes_verbs() {
     assert_eq!(face.entry(), Some("goto"));
     assert!(striagotomore_text(&mut face, " 4"));
     assert!(striagotomore_key(&mut face, "Return"));
-    assert_eq!((face.entry(), face.state.playhead, face.last_error.take()), (None, 4, None));
+    assert_eq!((face.entry().map(str::to_owned), face.state.playhead, face.last_error.take()), (None, 4, None));
     println!("striaentrymore: Tab completes `got` to `goto`, cycles {} `s` words", want.len());
 }
 
@@ -16305,6 +16307,7 @@ fn striaentrymore_closed_entry_takes_nothing() {
     assert!(!striagotomore_text(&mut f, "\u{f700}"));
     assert_eq!((f.entry(), f.entry_caret()), (None, 0));
     assert_eq!(f.paint(), before, "nothing painted while closed");
+}
 // ---- STRIAEXPORTNAMES (LEDGER SR9124): the marker entry's name on the result line, the queue's order words (named tail block) ----
 
 /// `export markers` with M1 and "M 2": each finish line is named by its marker's real name (`export: M 2: ..`), the dir
@@ -16408,7 +16411,7 @@ fn striaexportnames_words_sit_before_help() {
     assert_eq!(f.last_error.take().as_deref(), Some("export-down: nothing waiting"));
     assert_eq!(f.export_move(1, true), Err("no entry 1 (0 waiting)".to_string()));
     println!("striaexportnames: VERBS[{up}] export-up, [{down}] export-down, help {help}");
-
+}
 // ---- STRIASTACKPAINT (LEDGER SR9119): the lower layers of the playhead's stack carry their layer number (named tail block) ----
 
 /// The STRIASTACK three-layer timeline on the face: at playhead 12 the band paints a badge at the top of B's body (row 1)
@@ -16416,7 +16419,7 @@ fn striaexportnames_words_sit_before_help() {
 #[test]
 fn striastackpaint_badges_paint_the_lower_layers() {
     use stria::nle_face::Role;
-    use timeline_core::view::BADGE;
+    use timeline_core::view::STACK_BADGE;
     let mut tl = Timeline::new(25);
     let (a, b, c) = (tl.add_source("A", 50), tl.add_source("B", 50), tl.add_source("C", 50));
     for _ in 0..3 {
@@ -16441,13 +16444,13 @@ fn striastackpaint_badges_paint_the_lower_layers() {
         let px = face.paint_role(Role::Whole);
         let x = l.x_of(ph) + 2;
         for row in 0..2 {
-            assert_eq!(px_at(&px, l.w, x, l.row_y(row) + 3) == BADGE, badged, "playhead {ph} row {row}");
+            assert_eq!(px_at(&px, l.w, x, l.row_y(row) + 3) == STACK_BADGE, badged, "playhead {ph} row {row}");
         }
-        assert_ne!(px_at(&px, l.w, x, l.row_y(2) + 3), BADGE, "the winner carries none (playhead {ph})");
+        assert_ne!(px_at(&px, l.w, x, l.row_y(2) + 3), STACK_BADGE, "the winner carries none (playhead {ph})");
     }
     assert_eq!((face.state.undo_depth(), &face.state.timeline), (0, &tl), "view-only");
     println!("striastackpaint: badges on rows 0 and 1 at tick 12, none at tick 5");
-
+}
 // ---- STRIASEQIMPORT (LEDGER SR9122): the face's `seq` word opens an image sequence as a new reel (named tail block) ----
 // `seq <reel> <pattern>[@rate]` opens the pattern through `Sources::add_sequence` and lays the reel's whole length at the
 // playhead in ONE commit (`EditorState::add_reel`); the new clip is selected, so the reel line names it. Written, not run here.
