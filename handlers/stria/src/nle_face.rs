@@ -497,6 +497,7 @@ pub const KEYS: &[(&str, &str)] = &[
     ("Ctrl+Alt+i", "stats"), // STRIASTATSMORE (SR9252): Ctrl+Alt+i (GTK's BrowserKey spelling) words the document's facts on the note through the `stats` verb
     ("J", "dup"), // STRIACLIPDUPKERNEL (SR9250): J (text) fires dup, the kernel Player's EDIT_KEYS byte
     ("Ctrl+Shift+B", "fade-both"), ("Meta+Shift+B", "fade-both"), // STRIAFADESLINE (SR9254): bare `fade-both` clears both fades of the selection (file tail)
+    ("Ctrl+Alt+y", "extend-in-ripple"), ("Ctrl+Alt+Shift+Y", "extend-out-ripple"), // STRIAEXTENDKEYS (SR9270): Ctrl+Alt chords (named keys, GTK spelling) fire the ripple extend words through Face::verb (file tail)
     ("?", "help"), // NLE5DKEYSHELP (SR744): `?` (Shift+/, text) shows the keys help over the timeline band (file tail)
     ("E", "export-skip"), // STRIAEXPORTQUEUELIST (SR932): Shift+e (text, both faces) skips the running export through the `export-skip` word; STRIAUNDOJUMP (SR934): `h` lists the undo history
     ("Shift+Escape", "export-skip"), // STRIAEXPORTQUEUETHREE (SR9042): GTK's Shift+Esc skips the running export (AppKit drops Escape; `E` is its key)
@@ -2614,6 +2615,7 @@ fn slipslide_word(v: &str) -> Option<String> { timeline_core::editor::slipslide_
     ("swap-prev", "swap the selection with the clip before it"), ("swap-next", "swap the selection with the clip after it"), // STRIACLIPSWAPKEYS (SR9246)
     ("stats", "the document's facts on the note"), // STRIASTATSMORE (SR9252)
     ("fade-both", "clear both fades of the selection"), // STRIAFADESLINE (SR9254): the Ctrl / Cmd+Shift+B chord
+    ("extend-in-ripple", "extend the selection's start to the playhead, push the rest on"), ("extend-out-ripple", "extend the selection's end to the playhead, push the rest on"), // STRIAEXTENDKEYS (SR9270)
 pub use timeline_core::editor::{HELP, help_phrase}; // STRIAKHELP (SR9128): the phrases and their lookup live in timeline_core, the one table the kernel Player reads too (file tail)
 /// NLE5DKEYSHELP (SR744): the help's inset from the band's top and left (px).
 const HELP_PAD: f32 = 4.0;
@@ -15312,7 +15314,7 @@ impl Face {
 
 /// STRIATOPTAILKEYS: a KEYS action that is one of the editor's trim-to-playhead or extend words.
 fn toptail_key(act: &str) -> bool {
-    matches!(act, "top" | "tail" | "top-ripple" | "tail-ripple" | "extend-in" | "extend-out")
+    matches!(act, "top" | "tail" | "top-ripple" | "tail-ripple" | "extend-in" | "extend-out" | "extend-in-ripple" | "extend-out-ripple")
 }
 // ---- STRIACLIPNAME (LEDGER SR9221): the reel line names a named clip (named tail block) ----
 /// STRIACLIPNAME (SR9221): the reel line's head for clip `c` of reel `reel`: `<name> (<reel>)` when the clip is named
@@ -15715,3 +15717,9 @@ impl Face {
         self.play.video_views
     }
 }
+
+// ---- STRIAEXTENDKEYS (LEDGER SR9270): the Ctrl+Alt chords of the ripple extend words (named tail block) ----
+// `Ctrl+Alt+y` fires `extend-in-ripple`, `Ctrl+Alt+Shift+Y` `extend-out-ripple` (the GTK surface's BrowserKey spelling:
+// Ctrl+ Alt+ Shift+ Meta+ then the keyval name). `toptail_key` names both words, so `Face::key` hands them to `Face::verb`
+// and on to timeline_core's ONE dispatch (`EditorState::verb` -> `extend_verb` -> `extend(edge, true)`): one commit, a
+// refusal reads `<word>: <EditError>`. AppKit sends these chords as plain text (owed: NLE-EXTEND-RIPPLE-KEYS-MAC).

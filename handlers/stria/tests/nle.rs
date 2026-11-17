@@ -21304,4 +21304,43 @@ fn striagainsline_set_gain_line() {
     assert_eq!(face.state.undo_depth(), 3, "one undo step per word");
     assert!(face.verb("undo"));
     assert_eq!(g(&face), vec![vec![0, -200, 0], vec![0, 0, 100]]);
+
+// ---- STRIAEXTENDKEYS (LEDGER SR9270): the Ctrl+Alt chords fire the ripple extend words, the help names them (named tail block) ----
+
+/// Each chord (a named key, BrowserKey only) leaves the face exactly where its typed word does, in one undo step; the same
+/// name as BrowserText is not taken; the keys help has each chord in its action's row with a phrase of its own.
+#[test]
+fn striaextendkeys_keys_fire_the_ripple_words_and_help_names_them() {
+    use stria::nle_face::{EditorState, Face, KEYS, PixelOrder, help_phrase, help_rows, synth_fixture};
+    let chords = [("Ctrl+Alt+y", "extend-in-ripple", (0, 2), 22), ("Ctrl+Alt+Shift+Y", "extend-out-ripple", (0, 2), 40)];
+    let rows = help_rows();
+    for (k, w, (t, i), ph) in chords {
+        assert!(KEYS.contains(&(k, w)), "{k}");
+        let face_at = || {
+            let (tl0, src) = synth_fixture();
+            let mut f = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+            f.state.select(t, i).unwrap();
+            f.state.seek(ph);
+            f
+        };
+        let mut by_key = face_at();
+        assert!(by_key.on(&bandy::SMessage::BrowserKey(k.into())), "{k}");
+        assert_eq!(by_key.last_error.take(), None, "{k}");
+        assert_eq!(by_key.state.undo_depth(), 1, "{k}");
+        let mut by_word = face_at();
+        assert!(by_word.verb(w));
+        assert_eq!(by_key.state.timeline, by_word.state.timeline, "{k} == {w}");
+        let mut text = face_at();
+        assert!(!text.on(&bandy::SMessage::BrowserText(k.into())), "{k}: a named key is not text");
+        assert_eq!(text.state.undo_depth(), 0);
+        assert!(rows.iter().any(|(keys, p)| *p == help_phrase(w) && keys.split(" / ").any(|x| x == k)), "{k} {w}");
+        assert_ne!(help_phrase(w), w, "{w} has a phrase");
+    }
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.seek(15);
+    assert!(face.on(&bandy::SMessage::BrowserKey("Ctrl+Alt+y".into())));
+    assert_eq!(face.last_error.take(), Some(format!("extend-in-ripple: {}", timeline_core::EditError::NoClip)));
+    assert_eq!(face.state.timeline, tl0);
+    println!("striaextendkeys: two Ctrl+Alt chords == their words, help rows carry them; Ctrl+Alt+y with nothing selected -> {}", timeline_core::EditError::NoClip);
 }
