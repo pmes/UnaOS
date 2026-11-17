@@ -369,7 +369,7 @@ struct Job {
     eos: bool,
     /// VPLAYAUDIO (B475): the opened file's share for the sound (`shared_audio`), and where the picture starts.
     sound: Option<Demuxer>,
-    seek_ms: u64,
+    seek_ms: u64, sched: JobSched, // STRIAKSTACKJOB (SR9207): the job's typed verdict on its schedule (file tail)
 }
 
 static JOB: crate::sync::Mutex<Option<Job>> = crate::sync::Mutex::new(None);
@@ -451,7 +451,7 @@ pub fn start(path: &str) -> u32 {
 pub fn start_at(path: &str, ms: u64) -> u32 {
     stop();
     let jid = GEN.fetch_add(1, Ordering::AcqRel).wrapping_add(1);
-    *JOB.lock() = Some(Job { jid, path: String::from(path), facts: None, queue: VecDeque::new(), decoded: 0, err: None, eos: false, sound: None, seek_ms: ms });
+    *JOB.lock() = Some(Job { jid, path: String::from(path), facts: None, queue: VecDeque::new(), decoded: 0, err: None, eos: false, sound: None, seek_ms: ms, sched: JobSched::Pending });
     let t = now();
     *PLAY.lock() = Play { open_ms: t, wall_ms: t, media_ms: ms, ..Play::new() }; knobs_latch(); shuttle_latch(path); // STRIAKSHUTTLE (SR9061): the shuttle rate this job plays at (file tail). KERNELSCALEONEARM (rmbp-ledger B980): the `vid` queue depth and filter apply from this job start (file tail)
     PAUSED.store(false, Ordering::Release);
@@ -1064,7 +1064,7 @@ fn edl_run(jid: u32, path: &str, seek_ms: u64, rep: &mut EdlReport) -> Result<()
     }
     if let Some(t) = tl.sources.iter().find(|s| s.title.is_some()) { return Err(("title-unsupported", Some(alloc::format!("title reel {} (the Player's EDL mode draws no title card)", t.reel)))); } if tl.tracks.iter().any(|t| t.clips.iter().any(|c| c.crop != timeline_core::Crop::NONE)) { return Err(("crop-unsupported", Some(String::from("the EDL crops a clip (* UNA CROP): the Player's frame road has no crop pass")))); } // NLE-CROP-KERNEL (SR867): a cropped clip refused by name, not shown uncropped (STRIACROP, LEDGER SR867)
     // NLE-GRADE-KERNEL BUILT by STRIAGRADENEXT (SR992): each step graded below, the outgoing side of a mix in edl_mix (edl_grade / edl_graded, file tail)
-    let steps = timeline_core::schedule::schedule(tl, 0..tl.end(), &reels).map_err(|e| ("schedule-refused", Some(alloc::format!("schedule: {}", e))))?; // NLE-TITLE-KERNEL (SR828): a titled source is refused by name, never scheduled onto a frame road with no title arm
+    let steps = timeline_core::schedule::schedule(tl, 0..tl.end(), &reels); job_sched(jid, &steps); let steps = steps.map_err(|e| ("schedule-refused", Some(alloc::format!("schedule: {}", e))))?; // NLE-TITLE-KERNEL (SR828): a titled source is refused by name, never scheduled onto a frame road with no title arm; STRIAKSTACKJOB (SR9207): the job keeps a typed verdict of its schedule, the band reads it (file tail)
     let steps = timeline_core::schedule::schedule(tl, 0..tl.end(), &reels).map_err(|e| ("schedule-refused", Some(alloc::format!("schedule: {}", e))))?; // STRIAKTITLE (LEDGER SR9009): a titled source is scheduled (every frame its own key) and drawn by `title_card` (file tail)
     rep.reels = reels.reels.len(); super::export::set_reels(jid, tl.reels_colour(|id| reels.get(id).and_then(|r| r.v.as_ref()).and_then(|v| v.1.colour))); super::export::set_extras(jid, demux_core::build::Mp4Extras { chapters: tl.chapter_starts(0..tl.end()), ..Default::default() }); // STRIAEXPORTCHAPTERSCLI (SR9136): the range's markers as the export file's chapters, handed whole (video/export.rs tail); EXPORTCOLOURPRIM (rmbp-ledger B979): the reels' one primaries / transfer pair, the export file's (video/export.rs)
     rep.clips = tl.tracks.iter().map(|t| t.clips.len()).sum();
@@ -1196,7 +1196,7 @@ fn edl_frame(
 /// timeline_core's ONE outgoing-run rule (`vmix::take_outgoing`, Stria's too) over the job's two runs; when the live run
 /// becomes the outgoing (two decoders now coexist) the heap is asked first, and a refusal drops it (`Err(why)`).
 fn edl_take(s: &timeline_core::schedule::Step, run: &mut Option<EdlRun>, mix: &mut Option<EdlRun>, w: usize, h: usize) -> Result<(), String> {
-    if timeline_core::vmix::take_outgoing(s, run, mix, |x| x.src) {
+    if edl_hand_on(s, run, mix) | timeline_core::vmix::take_outgoing(s, run, mix, |x| x.src) { // STRIAKSTACKJOB (SR9207): the runs moved through the one hand-on rule first; room asked when either put a different run in the mix slot (file tail)
         if let Err(why) = slot_room(w, h) {
             *mix = None;
             return Err(why);
@@ -5017,7 +5017,7 @@ static STACK_SAID: AtomicU32 = AtomicU32::new(u32::MAX);
 
 /// STRIAKSTACKPAINT: `px` with the badges of `st`'s playhead step (`px` itself with two layers or fewer).
 fn view_stack(px: Vec<u8>, l: timeline_core::view::Layout, st: &timeline_core::editor::EditorState) -> Vec<u8> {
-    let step = timeline_core::schedule::video_step(&st.timeline, st.playhead, &timeline_core::schedule::AnyFrame);
+    let step = timeline_core::schedule::video_step(&st.timeline, st.playhead, &timeline_core::schedule::AnyFrame).filter(|_| job_schedules()); // STRIAKSTACKJOB (SR9207): a job whose Reels refused the schedule paints no badges (file tail)
     let k = step.as_ref().map_or(0, |s| timeline_core::view::stack_badges(&st.timeline, s).len()) as u32;
     if STACK_SAID.swap(k, Ordering::Relaxed) != k {
         serial_println!("[nle] stack at={} layers={} badges={}", st.playhead, step.as_ref().map_or(0, |s| s.layers()), k);
@@ -5255,4 +5255,46 @@ fn edit_pan_note(st: &timeline_core::editor::EditorState, verb: &str) {
     if timeline_core::editor::pan_note_word(verb) {
         serial_println!("[nle] note {}", st.pan_note());
     }
+
+// ---- STRIAKSTACKJOB (LEDGER SR9207): the job's schedule verdict and the two-slot hand-on (named tail block) ----
+// NLE-STACK-KERNEL-INDEX-JOB: `edl_run` keeps THE schedule's verdict on the job ([`JobSched`], never a match on the
+// refusal's text); [`view_stack`] paints no badges for a job whose Reels refused it ([`job_schedules`]). The verdict is
+// the whole job's (the band holds no Reels): owed NLE-STACK-KERNEL-INDEX-TICK; a job refused before it schedules stays
+// `Pending`: owed NLE-STACK-KERNEL-INDEX-EARLY. NLE-STACK-HANDOFF-KERNEL: [`edl_take`] moves the job's two runs through
+// timeline_core's ONE run rule (`vmix::hand_on`, an empty stack slice: the two-slot rule) before `take_outgoing`, so a
+// stack's shrink continues the winner its mix slot held; the decoder room is asked when either put a different run in
+// the mix slot ([`edl_hand_on`]'s return), as `take_outgoing`'s own return asked it before.
+
+/// STRIAKSTACKJOB: the job's verdict on its schedule, set once where `edl_run` schedules.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum JobSched {
+    Pending,
+    Scheduled,
+    #[allow(dead_code)] // the refusal itself is kept for a per-tick reader (owed NLE-STACK-KERNEL-INDEX-TICK)
+    Refused(timeline_core::schedule::ScheduleError),
+}
+
+/// STRIAKSTACKJOB: job `jid`'s verdict from `edl_run`'s schedule result.
+fn job_sched(jid: u32, r: &Result<Vec<timeline_core::schedule::Step>, timeline_core::schedule::ScheduleError>) {
+    if let Some(j) = JOB.lock().as_mut().filter(|j| j.jid == jid) {
+        j.sched = match r {
+            Ok(_) => JobSched::Scheduled,
+            Err(e) => JobSched::Refused(*e),
+        };
+    }
+}
+
+/// STRIAKSTACKJOB: false only when the live job's schedule was refused (a busy lock keeps the badges).
+fn job_schedules() -> bool {
+    !matches!(JOB.try_lock().and_then(|g| g.as_ref().map(|j| j.sched)), Some(JobSched::Refused(_)))
+}
+
+/// STRIAKSTACKJOB: the job's two runs moved through `vmix::hand_on` (no stack slots); true when the mix slot now holds
+/// a run of another source than before (two decoders may now coexist: the caller asks for room).
+fn edl_hand_on(s: &timeline_core::schedule::Step, run: &mut Option<EdlRun>, mix: &mut Option<EdlRun>) -> bool {
+    let was = mix.as_ref().map(|x| x.src);
+    let mut none: [Option<EdlRun>; 0] = [];
+    timeline_core::vmix::hand_on(s, run, mix, &mut none, |x| x.src);
+    let now = mix.as_ref().map(|x| x.src);
+    now.is_some() && now != was
 }

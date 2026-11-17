@@ -955,3 +955,58 @@ fn striaclipdisable_off_schedules_as_absent() {
     assert_eq!(schedule(&off, 0..20, &g).unwrap(), schedule(&gone, 0..20, &g).unwrap());
     println!("striaclipdisable: an off clip schedules as lifted; a dissolve onto it plays as a plain end");
 }
+
+// ---- STRIAKSTACKJOB (LEDGER SR9207): a to-black step after a stack, and the two-slot hand-on (named tail block) ----
+
+/// V1 A[0,20)@0 opaque with a 5-tick dissolve to black at 20, V2 B[0,20)@0 at 40 %, V3 C[0,10)@10 at 50 %.
+fn striakstackjob_black() -> Timeline {
+    let mut tl = Timeline::new(25);
+    let (a, b, c) = (tl.add_source("A", 50), tl.add_source("B", 50), tl.add_source("C", 50));
+    for _ in 0..3 {
+        tl.add_track(Kind::Video);
+    }
+    tl.tracks[0].clips = vec![Clip::new(a, 0, 20, 0)];
+    tl.tracks[1].clips = vec![Clip::new(b, 0, 20, 0).with_opacity(40)];
+    tl.tracks[2].clips = vec![Clip::new(c, 0, 10, 10).with_opacity(50)];
+    tl.add_transition_to_black(0, 20, timeline_core::TransitionKind::Dissolve, 5).unwrap()
+}
+
+/// Tick 19 is a stack (C over B over A); tick 20 is V1's to-black, its outgoing A at its handle continuing A's stack[0]
+/// run of tick 19: no seek (it was `Some(20 * NS)` before the black step was handed on); tick 21 continues; the renderers'
+/// `hand_on` moves A's run from stack[0] to the mix slot.
+#[test]
+fn striakstackjob_black_after_stack_hands_on() {
+    let (a, b, c) = (SourceId(0), SourceId(1), SourceId(2));
+    let steps = schedule(&striakstackjob_black(), 0..25, &Gop { dur: 50 }).unwrap();
+    assert_eq!(steps[19].stack[0].map(|m| (m.src, m.src_t)), Some((Some(a), 19)), "tick 19 is a stack");
+    let s20 = steps[20];
+    assert_eq!((s20.src, s20.track), (None, Some(0)));
+    assert_eq!(s20.vmix.map(|m| (m.src, m.src_t, m.seek)), Some((Some(a), 20, None)), "A's stack run hands on");
+    assert_eq!(steps[21].vmix.map(|m| (m.src, m.src_t, m.seek)), Some((Some(a), 21, None)));
+    let (mut live, mut mix, mut stack) = (Some(c), Some(b), [Some(a), None]);
+    timeline_core::vmix::hand_on(&s20, &mut live, &mut mix, &mut stack, |r| *r);
+    assert_eq!((live, mix, stack), (Some(c), Some(a), [None, None]));
+    println!("striakstackjob: the to-black after a stack seeks nothing");
+}
+
+/// `vmix::hand_on` with NO stack slots (the kernel Player's two runs): `striastackindex_four`'s shrink at tick 20 moves
+/// the mix run to the live slot (C continues; B, from the undecoded stack, has no run); its growth at tick 10 moves the
+/// live run to the mix slot as `take_outgoing` does; a two-layer overlay's first tick likewise.
+#[test]
+fn striakstackjob_two_slot_hand_on() {
+    use timeline_core::vmix::hand_on;
+    let (a, b, c, d) = (SourceId(0), SourceId(1), SourceId(2), SourceId(3));
+    let steps = schedule(&striastackindex_four(), 0..30, &Gop { dur: 50 }).unwrap();
+    let mut none: [Option<SourceId>; 0] = [];
+    let (mut live, mut mix) = (Some(d), Some(c));
+    hand_on(&steps[20], &mut live, &mut mix, &mut none, |r| *r);
+    assert_eq!((live, mix), (Some(c), None), "the shrink: the winner continues the mix run");
+    let (mut live, mut mix) = (Some(c), Some(b));
+    hand_on(&steps[10], &mut live, &mut mix, &mut none, |r| *r);
+    assert_eq!((live, mix), (None, Some(c)), "the growth: the live run to the mix slot");
+    let tr = schedule(&striaopacity_stack(50), 0..30, &Gop { dur: 50 }).unwrap();
+    let (mut live, mut mix) = (Some(a), None::<SourceId>);
+    hand_on(&tr[10], &mut live, &mut mix, &mut none, |r| *r);
+    assert_eq!((live, mix), (None, Some(a)));
+    println!("striakstackjob: two-slot hand_on");
+}

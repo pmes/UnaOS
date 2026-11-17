@@ -145,7 +145,7 @@ pub fn schedule(tl: &Timeline, range: Range<i64>, idx: &dyn SourceIndex) -> Resu
         if video {
             let hp = (v_next, m_next, s_next); let win = top(tl, Kind::Video, t); // STRIASTACKKERNEL (SR9092): the previous tick's continuations, every slot (file tail)
             let step = match (black_over(tl, t, win.map(|w| w.0)), win) {
-                (Some((ti, x)), _) => black_step(tl, idx, ti, &x, t, &mut v_next, &mut m_next)?,
+                (Some((ti, x)), _) => hand_on_prev(out.iter().rev().find(|p| p.kind == Kind::Video), black_step(tl, idx, ti, &x, t, &mut v_next, &mut m_next)?), // STRIAKSTACKJOB (SR9207): a to-black step after a stack hands its outgoing on too (STRIASTACKINDEX's tail fn)
                 (None, Some((ti, ci))) => {
                     let c = tl.tracks[ti].clips[ci];
                     let src_t = c.src_at(t); // STRIACLIPSPEED (SR829): the clip's rate (1x: src_in + (t - at))
