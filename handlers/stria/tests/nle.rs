@@ -27188,3 +27188,50 @@ fn striatrackinfopaired_face_counts() {
     assert_eq!(striatrackinfo_note(&mut face).as_deref(), Some("track-info: A1, 3 clips, 00:00:00:00 .. 00:00:01:10, 1 gap, 1 selected"), "a from-black transition pairs no crossfade");
     println!("striatrackinfopaired: paired / explicit-over-paired / from-black notes");
 }
+
+// ---- STRIAWORDS (LEDGER SR9471): the words word lists the VERBS words a text names (named tail block) ----
+
+/// `words` is a transport word before `help`; through `Face::verb` (and `Face::on`'s Input road) it notes the VERBS
+/// words containing the text (ASCII case-insensitive, list order), each with its first key through `keys_for`, at most
+/// eight then `; <n> words`; a bare word notes the count; nothing matching is refused true; a view word: the timeline,
+/// the undo stack and dirty unmoved.
+#[test]
+fn striawords_lists_the_matching_words() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, VERBS, synth_fixture};
+    let help = VERBS.iter().position(|v| *v == "help").unwrap();
+    let i = VERBS.iter().position(|x| *x == "words").expect("words is a VERBS word");
+    assert!(i < help, "words before help");
+    let (tl, src) = synth_fixture();
+    let tl0 = tl.clone();
+    let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+    assert!(f.verb("words"));
+    assert_eq!(f.last_error.take(), None);
+    assert_eq!(f.note.take(), Some(format!("words: {} words, try words <text>", VERBS.len())));
+    for (w, want) in [
+        ("words ZOOM", "words ZOOM: zoom- (-), zoom+ (+)"),
+        ("words key", "words key: key-for"),
+        ("words marker   colour", "words marker colour: marker colour"),
+    ] {
+        assert!(f.verb(w), "{w}");
+        assert_eq!(f.last_error.take(), None, "{w}");
+        assert_eq!(f.note.take().as_deref(), Some(want), "{w}");
+    }
+    assert!(f.verb("words mark"));
+    let note = f.note.take().expect("a words note");
+    let n = VERBS.iter().filter(|v| v.contains("mark")).count();
+    assert!(n > 8, "more than eight mark words");
+    assert!(note.starts_with("words mark: mark (m), unmark, marker- (;), marker+ (')"), "{note}");
+    assert!(note.ends_with(&format!("; {n} words")), "{note}");
+    let list = note.strip_prefix("words mark: ").unwrap().split("; ").next().unwrap();
+    assert_eq!(list.split(", ").count(), 8, "{note}");
+    assert!(f.verb("words explode"));
+    assert_eq!(f.last_error.take().as_deref(), Some("words: nothing matches 'explode'"));
+    assert_eq!(f.note, None);
+    assert!(f.on(&bandy::SMessage::Input { target: stria::nle_face::SURFACE.into(), text: "words help".into() }));
+    assert_eq!(f.note.take().as_deref(), Some("words help: help (?)"));
+    assert_eq!(f.state.timeline, tl0);
+    assert!(!f.dirty(), "a view word is not dirty");
+    assert!(f.verb("undo"));
+    assert_eq!(f.state.timeline, tl0, "words pushed no undo step");
+    println!("striawords: words mark -> {note}");
+}
