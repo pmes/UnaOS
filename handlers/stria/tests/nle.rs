@@ -19790,4 +19790,82 @@ fn striaentryusage_bare_word_refused_with_usage() {
         }
     }
     println!("striaentryusage: bare mark -> its usage; a narrow face's hint stays on the message row");
+
+// ---- STRIAEXPORTPRESETDIR (LEDGER SR9218): a preset directory relative to the document (named tail block) ----
+
+/// The one path rule: under the document's folder → the remainder; outside, the folder itself, or already relative →
+/// unchanged; a relative directory is read back against the folder; with no document everything stays as stored.
+#[test]
+fn striaexportpresetdir_rel_path_rule() {
+    let doc = std::path::Path::new("/proj/cut.edl");
+    assert_eq!(stria::nle::preset_doc_rel_path("/proj/out", doc), "out");
+    assert_eq!(stria::nle::preset_doc_rel_path("/proj/a/b", doc), "a/b");
+    assert_eq!(stria::nle::preset_doc_rel_path("/elsewhere/out", doc), "/elsewhere/out");
+    assert_eq!(stria::nle::preset_doc_rel_path("/proj", doc), "/proj", "the folder itself stays absolute (owed DIRSELF)");
+    assert_eq!(stria::nle::preset_doc_rel_path("/projx/out", doc), "/projx/out", "a sibling folder is not under it");
+    assert_eq!(stria::nle::preset_doc_rel_path("out", doc), "out");
+    assert_eq!(stria::nle::preset_store_dir(std::path::Path::new("/proj/out"), Some(doc)), "out");
+    assert_eq!(stria::nle::preset_store_dir(std::path::Path::new("/proj/out"), None), "/proj/out");
+    let cwd = std::env::current_dir().unwrap();
+    assert_eq!(stria::nle::preset_store_dir(std::path::Path::new("rel"), None), cwd.join("rel").display().to_string(), "a cwd-relative dir made absolute");
+    assert_eq!(stria::nle::preset_doc_resolve("out", Some(doc)), "/proj/out");
+    assert_eq!(stria::nle::preset_doc_resolve("/abs/out", Some(doc)), "/abs/out");
+    assert_eq!(stria::nle::preset_doc_resolve("out", None), "out");
+    println!("striaexportpresetdir: /proj/out under /proj/cut.edl stored as out, read back as /proj/out");
+}
+
+/// A preset saved on a face opened from `D/proj.edl` whose export went into `D/out` keeps `out` in the document; the same
+/// text opened from a moved folder `D2/proj.edl` runs into `D2/out`.
+#[test]
+fn striaexportpresetdir_moved_folder_runs_beside_it() {
+    let d = fresh_dir("striaexportpresetdir", "proj-a");
+    let doc = d.join("proj.edl");
+    let out = d.join("out");
+    let (tl, src) = synth_fixture();
+    let mut f = nlefaceexport_face(tl, src).with_doc(Some(doc.as_path()));
+    assert!(f.verb(&format!("export --all {} png", out.display())));
+    assert_eq!(f.wait_exports(), 1);
+    let _ = f.last_error.take();
+    assert!(f.verb("export-preset save Beside"));
+    assert_eq!(f.note.take().as_deref(), Some("export-preset: saved Beside"));
+    assert_eq!(f.state.timeline.export_preset("Beside").map(|p| p.dir.as_str()), Some("out"), "stored relative to the document's folder");
+    let text = edl::write(&f.state.timeline, "proj").unwrap();
+    assert!(text.contains("* UNA EXPORT \"Beside\" png wav all \"out\"\n"), "{text}");
+    let d2 = fresh_dir("striaexportpresetdir", "proj-moved");
+    let doc2 = d2.join("proj.edl");
+    std::fs::write(&doc2, text.as_bytes()).unwrap();
+    let back = edl::parse(&std::fs::read_to_string(&doc2).unwrap(), 25).unwrap();
+    let (_, src) = synth_fixture();
+    let mut g = nlefaceexport_face(back, src).with_doc(Some(doc2.as_path()));
+    assert!(g.verb("export-preset run Beside"));
+    assert_eq!(g.wait_exports(), 1);
+    let line = g.last_error.take().expect("the run's line");
+    assert!(line.ends_with(&format!(" -> {}", d2.join("out").display())), "{line}");
+    assert!(d2.join("out").join("000034.png").is_file(), "exported beside the moved document");
+    assert_eq!(g.last_export_dir(), Some(d2.join("out").as_path()));
+    assert!(g.verb("export-preset save Beside"));
+    assert_eq!(g.last_error.take().as_deref(), Some("export-preset save: Beside is already saved"), "the resolved run saves back to the same text");
+    let _ = (std::fs::remove_dir_all(&d), std::fs::remove_dir_all(&d2));
+    println!("striaexportpresetdir: moved folder ran \"{line}\"");
+}
+
+/// A preset whose export went outside the document's folder keeps its absolute directory and runs there.
+#[test]
+fn striaexportpresetdir_outside_stays_absolute() {
+    let d = fresh_dir("striaexportpresetdir", "proj-b");
+    let doc = d.join("proj.edl");
+    let out = nlefaceexport_dir("presetdir-outside");
+    let (tl, src) = synth_fixture();
+    let mut f = nlefaceexport_face(tl, src).with_doc(Some(doc.as_path()));
+    assert!(f.verb(&format!("export --all {} png", out.display())));
+    assert_eq!(f.wait_exports(), 1);
+    assert!(f.verb("export-preset save Away"));
+    assert_eq!(f.state.timeline.export_preset("Away").map(|p| p.dir.clone()), Some(out.display().to_string()));
+    let _ = std::fs::remove_dir_all(&out);
+    let _ = f.last_error.take();
+    assert!(f.verb("export-preset run Away"));
+    assert_eq!(f.wait_exports(), 1);
+    assert!(out.join("000034.png").is_file());
+    let _ = (std::fs::remove_dir_all(&d), std::fs::remove_dir_all(&out));
+    println!("striaexportpresetdir: outside the folder stays {}", out.display());
 }

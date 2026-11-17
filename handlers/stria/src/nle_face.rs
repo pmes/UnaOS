@@ -14105,7 +14105,7 @@ impl Face {
             }
             AgainRange::Marker(m) => timeline_core::PresetRange::Marker(m.clone()),
         };
-        let p = timeline_core::ExportPreset { name: name.to_string(), dir: dir.to_string(), fmt: a.fmt.clone(), audio: crate::nle_export::audio_word(&a.audio), range };
+        let p = timeline_core::ExportPreset { name: name.to_string(), dir: crate::nle::preset_store_dir(std::path::Path::new(dir), self.doc_path.as_deref()), fmt: a.fmt.clone(), audio: crate::nle_export::audio_word(&a.audio), range }; // STRIAEXPORTPRESETDIR (SR9218): the directory made absolute, then relative to the document's folder when under it (nle.rs tail)
         if self.state.save_export_preset(p) {
             self.note = Some(format!("export-preset: saved {name}"));
         } else {
@@ -14128,7 +14128,7 @@ impl Face {
             timeline_core::PresetRange::Marks(a, b) => AgainRange::Marks(a..b),
             timeline_core::PresetRange::Marker(m) => AgainRange::Marker(m),
         };
-        self.replay_export(&word, ExportAgain { dir: std::path::PathBuf::from(p.dir), fmt: p.fmt, range, audio });
+        self.replay_export(&word, ExportAgain { dir: std::path::PathBuf::from(crate::nle::preset_doc_resolve(&p.dir, self.doc_path.as_deref())), fmt: p.fmt, range, audio }); // STRIAEXPORTPRESETDIR (SR9218): a relative directory read against the document's folder (nle.rs tail)
     }
 }
 

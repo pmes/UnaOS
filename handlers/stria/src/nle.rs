@@ -2901,5 +2901,49 @@ impl Sources {
             }
             _ => Ok(()),
         }
+
+// ---- STRIAEXPORTPRESETDIR (LEDGER SR9218): a preset directory relative to the document (named tail block) ----
+// `export-preset save` stores its directory made absolute and, when the face has a document, relative to the document's
+// folder when under it ([`preset_store_dir`]); `export-preset run` reads a relative one back against that folder
+// ([`preset_doc_resolve`]), so a project folder can move and its presets still export beside it. ONE path rule: these
+// fns have the SAME behaviour as STRIASEQRELINK's `seq_doc_dir` / `seq_doc_rel_path` / `seq_doc_resolve` (branch
+// exec-rmbp-striaseqrelink); the fold keeps one.
+
+/// STRIAEXPORTPRESETDIR: the absolute folder of the document `doc` (its parent joined onto the current directory when
+/// relative; not canonicalized), without a trailing `/`.
+fn preset_doc_dir(doc: &std::path::Path) -> String {
+    let dir = doc.parent().unwrap_or(std::path::Path::new(""));
+    let abs = if dir.is_absolute() { dir.to_path_buf() } else { std::env::current_dir().map(|d| d.join(dir)).unwrap_or_else(|_| dir.to_path_buf()) };
+    let s = abs.display().to_string();
+    s.strip_suffix('/').map(String::from).unwrap_or(s)
+}
+
+/// STRIAEXPORTPRESETDIR: directory `p` as the document `doc` writes it: the remainder when `p` lies under the document's
+/// folder, else `p` unchanged (a relative `p` is the document's text already).
+pub fn preset_doc_rel_path(p: &str, doc: &std::path::Path) -> String {
+    let dir = format!("{}/", preset_doc_dir(doc));
+    match p.strip_prefix(dir.as_str()) {
+        Some(rest) if !rest.is_empty() => String::from(rest),
+        _ => String::from(p),
+    }
+}
+
+/// STRIAEXPORTPRESETDIR: the text a preset keeps for export directory `dir` (as the job took it, maybe relative to the
+/// current directory): made absolute, then [`preset_doc_rel_path`] when the face has a document `doc`.
+pub fn preset_store_dir(dir: &std::path::Path, doc: Option<&std::path::Path>) -> String {
+    let abs = if dir.is_absolute() { dir.to_path_buf() } else { std::env::current_dir().map(|d| d.join(dir)).unwrap_or_else(|_| dir.to_path_buf()) };
+    let abs = abs.display().to_string();
+    match doc {
+        Some(doc) => preset_doc_rel_path(&abs, doc),
+        None => abs,
+    }
+}
+
+/// STRIAEXPORTPRESETDIR: a preset's stored directory `p` as the run takes it: a relative one joined onto the document
+/// `doc`'s folder; an absolute one, or any with no document, as stored.
+pub fn preset_doc_resolve(p: &str, doc: Option<&std::path::Path>) -> String {
+    match doc {
+        Some(doc) if !p.starts_with('/') => format!("{}/{p}", preset_doc_dir(doc)),
+        _ => String::from(p),
     }
 }
