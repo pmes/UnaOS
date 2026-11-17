@@ -284,7 +284,7 @@ impl Canvas {
 /// The label hook: one line of text at `x` / `baseline`, clipped to columns `clip` (the host's text_host shaper; a face
 /// with no font passes none and the paint is the rects alone).
 pub trait Text {
-    fn text(&mut self, c: &mut Canvas, s: &str, x: f32, baseline: f32, clip: (i32, i32));
+    fn text(&mut self, c: &mut Canvas, s: &str, x: f32, baseline: f32, clip: (i32, i32)); fn width(&self, _s: &str) -> Option<f32> { None } // STRIACLIPNAMESET (SR9251): the advance of `s` in px; none (the default): labels are not fitted (file tail)
 }
 
 /// Paint the editor on a `w` x `h` canvas in `order`. `labels` names the clips (and the seconds on the ruler); `preview`
@@ -333,7 +333,7 @@ pub fn paint_in(st: &EditorState, l: Layout, order: Order, mut labels: Option<&m
             c.rect(x0 + 1, y0 + 2, x1 - 1, y1 - 2, opacity_colour(clip_colour(clip.src.0, track.kind), ROW[row % 2], clip.opacity_at(st.playhead))); // STRIAOPACITYKEYSFACE (SR9085): a keyed clip's shade is its curve at the playhead; STRIAOPACITYFACE (SR898): the body at its opacity (file tail)
             if let (Some(text), Some(src)) = (labels.as_mut(), tl.source(clip.src)) {
                 let label = if src.size_policy == crate::SizePolicy::Letterbox { alloc::string::String::from(clip.shown(&src.reel)) } else { alloc::format!("{} {}", clip.shown(&src.reel), src.size_policy.name()) }; // NLESIZEPOLICYUI (SR402): the reel's policy as a token; STRIACLIPNAME (SR9221): a named clip shows its name in place of the reel (timeline_core lib.rs tail)
-                text.text(&mut c, &opacity_label(label, clip.opacity_at(st.playhead)), x0 as f32 + 4.0, y0 as f32 + 15.0, ((x0 + 1) as i32, (x1 - 1) as i32)); // STRIAOPACITYKEYSFACE (SR9085): a keyed clip's label reads its curve at the playhead; STRIAOPACITYMORE (SR958): the label names a non-opaque clip's percent (file tail)
+                let shown = fit_name(&**text, clip, opacity_label(label, clip.opacity_at(st.playhead)), (x1 - 1 - (x0 + 4)) as f32); text.text(&mut c, &shown, x0 as f32 + 4.0, y0 as f32 + 15.0, ((x0 + 1) as i32, (x1 - 1) as i32)); // STRIACLIPNAMESET (SR9251): a named clip's label that does not fit ends in an ellipsis (file tail); STRIAOPACITYKEYSFACE (SR9085): a keyed clip's label reads its curve at the playhead; STRIAOPACITYMORE (SR958): the label names a non-opaque clip's percent (file tail)
             }
         }
     }
@@ -1248,4 +1248,36 @@ fn paint_opacity_keys(c: &mut Canvas, l: Layout, clip: &crate::Clip, y0: i64, y1
             c.rect(x - 1, y - 1, x + 2, y + 2, KEY_INK);
         }
     }
+}
+
+// ---- STRIACLIPNAMESET (LEDGER SR9251): a named clip's label fitted to its body (named tail block) ----
+// A named clip's label wider than its body ends in [`ELLIPSIS`] instead of being cut mid-glyph, measured through the
+// hook's [`Text::width`]. An unnamed clip, and every hook that answers no width (the kernel's, the recorders), paints
+// exactly as before (NLE-CLIP-LABEL-ELIDE, NLE-CLIP-NAME-ELIDE-KERNEL owed).
+
+/// STRIACLIPNAMESET: the end of a label that does not fit.
+pub const ELLIPSIS: char = '\u{2026}';
+
+/// STRIACLIPNAMESET: `s` when `width(s)` is at most `w`, else its longest head (trailing space trimmed) that fits with
+/// [`ELLIPSIS`] after it (the ellipsis alone when nothing does).
+pub fn elide(s: &str, w: f32, width: impl Fn(&str) -> f32) -> alloc::string::String {
+    if width(s) <= w {
+        return alloc::string::String::from(s);
+    }
+    let mut head: Vec<char> = s.chars().collect();
+    loop {
+        let t = alloc::format!("{}{ELLIPSIS}", head.iter().collect::<alloc::string::String>().trim_end());
+        if head.is_empty() || width(&t) <= w {
+            return t;
+        }
+        head.pop();
+    }
+}
+
+/// STRIACLIPNAMESET: the label `s` of `clip` fitted to `w` px: elided only when the clip is named and the hook measures.
+fn fit_name(t: &dyn Text, clip: &crate::Clip, s: alloc::string::String, w: f32) -> alloc::string::String {
+    if clip.name.is_empty() || t.width(&s).is_none() {
+        return s;
+    }
+    elide(&s, w, |x| t.width(x).unwrap_or(0.0))
 }

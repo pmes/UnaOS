@@ -79,7 +79,7 @@ fn po(o: Order) -> PixelOrder {
 /// The view's label hook over text_host: the clip names and the ruler's seconds.
 struct Labels<'a>(&'a TextStyle);
 
-impl view::Text for Labels<'_> {
+impl view::Text for Labels<'_> { fn width(&self, s: &str) -> Option<f32> { Some(self.0.width(s)) } // STRIACLIPNAMESET (SR9251): the clip label is fitted by the shaper's advance
     fn text(&mut self, c: &mut Canvas, s: &str, x: f32, baseline: f32, clip: (i32, i32)) {
         let (w, h, order) = (c.w, c.h, po(c.order));
         self.0.shape(s).paint(&mut c.px, w, h, w as usize * 4, order, x, baseline, LABEL, clip);
