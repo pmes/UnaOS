@@ -847,6 +847,8 @@ impl Exp {
         } else {
             fit
         }
+    }
+}
 // ---- STRIAEXPORTCHAPTERSCLI (LEDGER SR9136): the job's MP4 extras from its timeline (named tail block) ----
 // `Exp` holds no Timeline: vplay's `edl_run` (which has it) hands the export a whole `build::Mp4Extras` seeded from it —
 // today its `chapters` (`Timeline::chapter_starts` over the range the job schedules) — as `set_reels` hands the colour pair.

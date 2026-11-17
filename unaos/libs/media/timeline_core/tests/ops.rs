@@ -4197,8 +4197,8 @@ fn striaseqimport_add_reel_one_commit() {
     let mut st = timeline_core::editor::EditorState::new(audio.clone());
     assert_eq!(st.add_reel("SHOT", 7, None, None), Err(EditError::NoTrack));
     assert_eq!((st.timeline.clone(), st.undo_depth()), (audio, 0), "refused: nothing committed");
+}
 // ---- STRIAPANSEEKPT (LEDGER SR9131): the nearest point tick and the pan point seek (named tail block) ----
-use timeline_core::editor::EditorState;
 use timeline_core::key_nav;
 
 /// `key_nav`: the nearest tick strictly after / before the playhead, in any order, repeats fine; none that way `None`.

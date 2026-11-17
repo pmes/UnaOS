@@ -3642,6 +3642,9 @@ mod striaseqimport_tests {
         assert_eq!(drive(&mut face, "seq"), vec![format!("seq: {}", nle_face::SEQ_USAGE)]);
         let errs = drive(&mut face, "seq:SHOT:/nonexistent-striaseqimport/f_%04d.png");
         assert!(errs.len() == 1 && errs[0].starts_with("seq: SHOT: "), "{errs:?}");
+        assert_eq!(face.state.timeline, tl);
+    }
+}
 // ---- STRIASEQHOLES (LEDGER SR9137): the witness's `seq-holes:<policy>` token (named tail block) ----
 #[cfg(test)]
 mod striaseqholes_tests {

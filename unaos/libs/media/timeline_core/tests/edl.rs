@@ -778,6 +778,7 @@ fn striahandlefit_reel_fit_is_the_policy_and_adopt_mixes_letterbox() {
         let mixed = if p == SizePolicy::Adopt { SizePolicy::Letterbox } else { p };
         assert_eq!(tl.reel_fit(SourceId(1), false), mixed, "in a mix: Adopt places as Letterbox");
     }
+}
 // ---- STRIASEQHOLES (LEDGER SR9137): the `* UNA SEQHOLES` line (named tail block) ----
 #[test]
 fn striaseqholes_line_round_trips() {

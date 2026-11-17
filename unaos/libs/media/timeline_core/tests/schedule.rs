@@ -679,7 +679,7 @@ fn striastackpaint_badges_and_vmix_line() {
     assert_eq!(paint_stack(px.clone(), l, Order::Rgba, &tl, Some(&steps[5])), px, "two layers: unchanged");
     assert_ne!(paint_stack(px.clone(), l, Order::Rgba, &tl, Some(&steps[12])), px, "three layers: badged");
     println!("striastackpaint: badges {:?}; {}", stack_badges(&tl, &steps[12]), stack_line(&tl, &steps[5]).unwrap_or_default());
-
+}
 // ---- STRIAOPACITYRUN (LEDGER SR9135): a keyed opaque stretch keeps the lower run (named tail block) ----
 
 /// 50 -> 100 -> 100 -> 50 over A: the opaque ticks 13..=16 lie between two dips, so they mix A at 100/100 and the lower

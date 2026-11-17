@@ -806,7 +806,7 @@ impl Drag {
         let one = [(self.track, self.idx)];
         let slide_ex: Vec<(usize, usize)>;
         let (edges, exclude, playhead): (Vec<i64>, &[(usize, usize)], bool) = match self.kind {
-            DragKind::Marquee | DragKind::Slip => return, DragKind::OpacityKey | DragKind::Pan | DragKind::PanPoint => return, DragKind::GainEnv => return self.snap_gain_env(st, x) self.snap_opacity_key(st, x), DragKind::TransitionIn | DragKind::TransitionOut => return self.snap_transition(st, x), DragKind::TrimIn | DragKind::TrimOut if self.ripple => return self.snap_ripple(st, x), DragKind::XfadeIn | DragKind::XfadeOut => return self.snap_xfade(st, x), // STRIARIPPLEMORE (SR953): a ripple snaps the edge that moves (file tail); STRIAGAINENVDEL (SR9110): an envelope point snaps to the playhead (file tail); STRIAPANDRAGPT (SR9112): pan and pan-point drags never snap (`update` returns before this; the match is exhaustive); STRIAOPACITYDRAGDEL (SR9138): an opacity point snaps to the playhead (file tail)
+            DragKind::Marquee | DragKind::Slip | DragKind::Pan | DragKind::PanPoint => return, DragKind::OpacityKey => return self.snap_opacity_key(st, x), DragKind::GainEnv => return self.snap_gain_env(st, x), DragKind::TransitionIn | DragKind::TransitionOut => return self.snap_transition(st, x), DragKind::TrimIn | DragKind::TrimOut if self.ripple => return self.snap_ripple(st, x), DragKind::XfadeIn | DragKind::XfadeOut => return self.snap_xfade(st, x), // STRIARIPPLEMORE (SR953): a ripple snaps the edge that moves (file tail); STRIAGAINENVDEL (SR9110): an envelope point snaps to the playhead (file tail); STRIAPANDRAGPT (SR9112): pan and pan-point drags never snap (`update` returns before this; the match is exhaustive); STRIAOPACITYDRAGDEL (SR9138): an opacity point snaps to the playhead (file tail)
             DragKind::Scrub | DragKind::Source => { // STRIASOURCEDRAG (SR9081): the drop tick snaps as the scrub's pointer does
                 if let Some(t) = snap_to(&l, &snap_targets(st, &[], false), x) {
                     self.delta = t - self.origin_tick;
@@ -8399,7 +8399,7 @@ pub fn paint_stack(px: Vec<u8>, l: Layout, order: Order, tl: &Timeline, step: Op
         }
     }
     c.px
-
+}
 // ---- STRIAKOPACITYDRAG (LEDGER SR9139): the kernel Player's press order for the opacity point drag (named tail block) ----
 // The kernel Player's `edit_press` (vplay.rs `edit_begin_opacity`) tries [`Drag::begin_opacity_key`] before `begin_with`
 // with no modifiers, and its release is the generic `Drag::finish` and the EDL save; this module exercises that order here,
@@ -8466,7 +8466,8 @@ mod striakopacitydrag_tests {
         let (mut u, l2) = st(c, false);
         let d = player(&mut u, l2, cx, cy).unwrap();
         assert_eq!((d.kind, u.selection), (DragKind::Move, Some((0, 0))));
-
+    }
+}
 // ---- STRIAOPACITYDRAGDEL (LEDGER SR9138): delete an opacity point by a Shift-click, snap a dragged one (named tail block) ----
 // SR9113 owed NLE-OPACITY-KEYS-DRAG-DEL and NLE-OPACITY-KEYS-DRAG-SNAP. DELETE: the host face's opacity press refuses
 // Shift, so a Shift press on the selected clip falls to `begin_with` (an additive Move; `select_add` of the selected clip

@@ -6351,6 +6351,7 @@ pub const HELP: &[(&str, &str)] = &[
     ("}", "clip end one frame later"),
     ("zoom0", "zoom to the default"),
     ("size", "cycle the clip's size policy"),
+    ("point prev", "playhead to the clip's previous point"), ("point next", "playhead to the clip's next point"), // STRIAPANSEEKPT (SR9131): the Alt , / . keys' phrases
     ("help", "show / hide this help"),
     ("seek-", "seek back a step"), ("seek+", "seek forward a step"), // STRIAKHELPTRANSPORT (SR9147): the Player's Left / Right, its transport route's seek (file tail)
 ];
@@ -6464,7 +6465,8 @@ impl EditorState {
         self.commit(tl);
         let _ = self.select_at(track, at);
         Ok(id)
-
+    }
+}
 // ---- STRIAPANSEEKPT (LEDGER SR9131): the playhead to the selected clip's previous / next point (named tail block) ----
 // `pan prev` / `pan next` seek the playhead ([`EditorState::seek`]) to the nearest pan point the selected clip SHOWS
 // ([`crate::Clip::pan_point_ticks`]) strictly before / after it; `point prev` / `point next` do the same over EVERY point kind
@@ -6490,7 +6492,8 @@ impl EditorState {
             _ => return None,
         };
         Some(self.point_nav(all, fwd))
-
+    }
+}
 // ---- STRIAKBANDSAVE (LEDGER SR9140): the committed word's note both faces show (named tail block) ----
 // [`edit_note`] is the ONE note text after a successful word: a laying word's laid line ([`EditorState::laid_line`]) and the
 // `target` words' `target: <V2|off>`. The host face's message row (stria nle_face.rs `laid_verb` / `target_verb`) and the
@@ -6561,7 +6564,8 @@ mod striakbandsave_tests {
             let _ = st.verb(w);
             assert_eq!(edit_note(&st, w), None, "{w}");
         }
-
+    }
+}
 // ---- STRIASEQHOLES (LEDGER SR9137): a sequence reel's hole policy as ONE commit (named tail block) ----
 impl EditorState {
     /// Source `src`'s image-sequence hole policy (`true`: a missing file shows the last present one; `false`: refused by name,
@@ -6576,7 +6580,8 @@ impl EditorState {
         s.seq_holes = hold;
         self.commit(tl);
         Ok(())
-
+    }
+}
 // ---- STRIAKHELPTRANSPORT (LEDGER SR9147): the Player's transport words' phrases (named tail block) ----
 // The kernel Player's help (vplay.rs `help_transport`) lists its transport keys first: Space `play` (player.rs `key_route`'s
 // play / pause, the host's `play` word) and Left / Right `seek-` / `seek+` (the Player's step seek; the host binds those keys

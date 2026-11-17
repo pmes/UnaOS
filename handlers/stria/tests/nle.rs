@@ -16548,7 +16548,7 @@ fn striaseqimport_undone_id_is_no_title_reel() {
     let text = std::fs::read_to_string(&path).unwrap();
     assert!(!text.contains("SEQRATE"), "the save writes no SEQRATE for the title: {text}");
     println!("striaseqimport: seq + undo + title -> T1 on id 0 reads no stale sequence");
-
+}
 // ---- STRIAPANSEEKPT (LEDGER SR9131): Alt+comma / Alt+period seek the playhead to the selected clip's points (named tail block) ----
 
 /// On an audio clip with pan points at its start and its middle, `Alt+period` / `Alt+comma` (GTK's names) seek the playhead
@@ -16561,7 +16561,7 @@ fn striapanseekpt_alt_keys_seek_between_points() {
     let input = |f: &mut Face, v: &str| f.on(&bandy::SMessage::Input { target: stria::nle_face::SURFACE.into(), text: v.into() });
     let key = |f: &mut Face, k: &str| f.on(&bandy::SMessage::BrowserKey(k.into()));
     face.state.select(1, 1).unwrap();
-    let c = *face.state.selected().unwrap();
+    let c = face.state.selected().unwrap();
     let mid = c.at + (c.end() - c.at) / 2;
     assert!(mid > c.at, "the fixture clip spans more than one tick");
     face.state.seek(c.at);
@@ -16652,7 +16652,7 @@ fn striareversehandle_elst_negative_rate_opens_reversed() {
     let want = vec![Clip::new(SourceId(0), 25, 35, 0).reversed(true), Clip::new(SourceId(0), 5, 15, 10).reversed(true)];
     assert_eq!((&tl.tracks[0].clips, &tl.tracks[1].clips), (&want, &want));
     println!("striareversehandle: elst rate -1 -> {} reversed clips per track", want.len());
-
+}
 // ---- STRIAPROXYWORKERSCAN (LEDGER SR9132): the idle watch on the clock, the export clause by the range's reels (named tail block) ----
 
 /// With no input at all, the clock's `watch_idle` reloads a reel changed on disk (the same reload as an acting input); a
@@ -16708,6 +16708,7 @@ fn striaproxyworkerscan_export_clause_names_only_the_ranges_reels() {
     assert!(line2.ends_with(&format!(" -> {}; A reloaded after the export started (it holds the old media)", again.display())), "{line2}");
     let _ = std::fs::remove_dir_all(&dir);
     println!("striaproxyworkerscan range: B outside [0,10) silent, A named");
+}
 // ---- STRIAOPACITYRUN (LEDGER SR9135): a keyed opaque stretch keeps the lower run in the render (named tail block) ----
 
 /// SR993's stack with B keyed 50 -> 100 -> 100 -> 50: the opaque ticks 13..=16 lie between two dips, so A's run stays
@@ -16735,6 +16736,7 @@ fn striaopacityrun_render_keeps_the_lower_run() {
     assert_eq!((at(13), at(16), at(20), at(29)), (Some(1003), Some(1006), Some(20), Some(29)));
     assert_eq!(r.seeks, 2, "A at 0, B at 10; A's run is never reopened");
     println!("striaopacityrun: frames={} seeks={} runup={}", r.frames, r.seeks, r.runup_frames);
+}
 // ---- STRIAKBANDSAVE (LEDGER SR9140): the face's note is timeline_core's edit_note (named tail block) ----
 
 /// After `insert`, `target V2` and `target off` the face's message row reads `timeline_core::editor::edit_note`, the one
@@ -16755,7 +16757,7 @@ fn striakbandsave_face_note_is_edit_note() {
     }
     assert_eq!(timeline_core::editor::edit_note(&face.state, "split"), None);
     println!("striakbandsave: insert / target V2 / target off -> message row == editor::edit_note; split -> no note");
-
+}
 // ---- STRIASEQHOLES (LEDGER SR9137): a sequence reel plays through its holes under hold (named tail block) ----
 // `seq-holes [hold|refuse]` (bare: toggles) commits the selected sequence reel's `Source::seq_holes` in one step; under hold the
 // render's frame pick shows the nearest present file at or below a missing one (an animated file its last canvas), under
@@ -16891,7 +16893,7 @@ fn striaseqholes_animated_hold_shows_last_canvas() {
         assert!(&sink.0[t].3 == want, "tick {t}: {:?}", sink.0[t].3);
     }
     println!("striaseqholes: GIFs 1, 3 under hold -> ticks W B W (the hole holds file 1's last canvas)");
-
+}
 // ---- STRIAOPACITYDRAGDEL (LEDGER SR9138): a Shift-click removes an opacity point, a dragged point snaps (named tail block) ----
 
 /// M3: on V1's B[0,10)@10 with points (src 2, 40 %) and (src 8, 80 %): a Shift-click on the first point is ONE commit
@@ -16922,7 +16924,7 @@ fn striaopacitydragdel_face_delete_and_snap() {
         let (x, y) = striaopacitydragpt_point(&face, 0, 12);
         face.on(&nle3eslipdrag_btn(true, x, y, mods));
         assert_eq!(face.dragging().map(|d| (d.kind, d.snap)), Some((DragKind::OpacityKey, mods == 0)), "mods {mods}");
-        face.on(&bandy::SMessage::BrowserMouseMove(px, y, mods));
+        face.on(&bandy::SMessage::BrowserMouseMove(px, y, 0));
         face.on(&nle3eslipdrag_btn(false, px, y, mods));
         assert_eq!(pts(&face), vec![(src_at, 40), (8, 80)], "mods {mods}");
         assert_eq!((face.state.undo_depth(), face.last_error.as_deref(), face.note.as_deref()), (3, None, Some(note)), "mods {mods}");
@@ -16933,6 +16935,7 @@ fn striaopacitydragdel_face_delete_and_snap() {
     }
     assert_eq!(face.state.timeline, tl);
     println!("striaopacitydragdel face: Shift-click removes src 2; drag snaps to the playhead 15 (src 5), Alt lands 14 (src 4)");
+}
 // ---- STRIAKHELPTRANSPORT (LEDGER SR9147): the Player-only transport words stay off the host's help (named tail block) ----
 
 /// The one table carries the kernel Player's `seek-` / `seek+`, but no host KEYS action names them, so the face's help

@@ -378,6 +378,7 @@ pub fn stack_composite<E>(
         top.copy_from_slice(&o);
     }
     Ok(())
+}
 // ---- STRIAOPACITYRUN (LEDGER SR9135): a full-weight dissolve is the incoming (named tail block) ----
 // NLE-OPACITY-KEYS-RUN: an opaque tick between two dips of a keyed clip mixes at 100/100 to keep the lower run open.
 // `blend_nonpremult` at alpha 255 gives every channel minus one, so [`mix_step`] copies the incoming exactly there: the

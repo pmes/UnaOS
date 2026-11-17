@@ -4913,7 +4913,7 @@ fn seq_rate_note(q: &SeqReel) -> String {
 fn edit_begin_opacity(st: &mut timeline_core::editor::EditorState, l: timeline_core::view::Layout, x: f64, y: f64) -> Option<timeline_core::view::Drag> {
     use timeline_core::view::Drag;
     Drag::begin_opacity_key(st, l, x, y).or_else(|| Drag::begin_with(st, l, x, y, false, false, false))
-
+}
 // ---- STRIAKPANPOINT (LEDGER SR9134): a keyed pan ramped across each run on the Player's sound road (named tail block) ----
 // NLE-PAN-AUTO-KERNEL: `snd::setup` takes BOTH edges of the playing layer's pan (timeline_core `schedule::pan_edges_q16`,
 // Stria's `mix_into` calls the same) and `snd::make` ramps each channel's factor from the run's first frame to its end edge
@@ -4933,6 +4933,7 @@ fn snd_pan_ramp(buf: &mut [i32], w: [[i64; 2]; 2], off: u64, n: u64, ch: usize) 
         let f = audio_core::ramp::at(w[0][c], w[1][c], off as i64 + (j / ch) as i64, n as i64);
         *v = ((*v as i64 * f) >> 16).clamp(i32::MIN as i64, i32::MAX as i64) as i32;
     }
+}
 // ---- STRIAKHELPTRANSPORT (LEDGER SR9147): the transport keys in the Player's help (named tail block) ----
 // handlers.md §5 NLE5b's NLE5D-KEYS-HELP-KERNEL-TRANSPORT. player.rs `key_route` takes Space (play / pause) and the arrows
 // (a step seek) before `edit_post`, so no EDIT_KEYS row names them and the help never listed them. [`help_rows`] now

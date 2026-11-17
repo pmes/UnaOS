@@ -2600,7 +2600,6 @@ fn slipslide_word(v: &str) -> Option<String> { timeline_core::editor::slipslide_
 // its release (or click) dismisses; a key the face does not bind (a bare modifier, GTK's `Shift+question`) leaves it shown.
 // Owed: NLE5D-KEYS-HELP-KERNEL (the kernel Player paints the same table from EDIT_KEYS), NLE5D-KEYS-HELP-BUTTON (a `?` button).
 
-    ("point prev", "playhead to the clip's previous point"), ("point next", "playhead to the clip's next point"), // STRIAPANSEEKPT (SR9131): the Alt , / . keys' phrases
 pub use timeline_core::editor::{HELP, help_phrase}; // STRIAKHELP (SR9128): the phrases and their lookup live in timeline_core, the one table the kernel Player reads too (file tail)
 /// NLE5DKEYSHELP (SR744): the help's inset from the band's top and left (px).
 const HELP_PAD: f32 = 4.0;
@@ -12775,6 +12774,8 @@ impl Face {
         let got = self.state.add_reel(reel, dur, None, rate).map_err(|e| format!("{reel}: {e}"))?;
         debug_assert_eq!(got, id, "add_source's id is its index");
         Ok(())
+    }
+}
 // ---- STRIAPROXYWORKERSCAN (LEDGER SR9132): the idle watch on the clock, the export clause by the range's reels (named tail block) ----
 // SR9026's `watch_sources` ran only on an acting input, so an idle face never reloaded a reel changed on disk; and SR9116's
 // `export_stale` named every reel reloaded after the clone, even one the exported range never shows or plays. RULES:
@@ -12822,6 +12823,8 @@ impl Face {
         let (g0, note, err) = (self.sources_gen, self.note.clone(), self.last_error.clone());
         self.watch_sources(None);
         self.sources_gen != g0 || self.note != note || self.last_error != err
+    }
+}
 // ---- STRIASEQHOLES (LEDGER SR9137): the `seq-holes` word on the selected clip's sequence reel (named tail block) ----
 // `seq-holes [hold|refuse]` sets the selected clip's image-sequence reel hole policy (bare: toggles; the Holes button): under
 // hold the render shows the nearest present file for a missing one (nle.rs `Seq::present`), under refuse (the default) a
@@ -12860,7 +12863,8 @@ impl Face {
             Some(a) => return Err(format!("{name}: \"{a}\" is not hold or refuse")),
         };
         self.state.set_seq_holes(c.src, hold).map_err(|e| format!("{name}: {e}"))
-
+    }
+}
 // ---- STRIAOPACITYDRAGDEL (LEDGER SR9138): a Shift-click on an opacity point removes it (named tail block) ----
 // The unmoved release of a Shift press on a point of the selected video clip's painted opacity curve (timeline_core's
 // `Drag::opacity_key_removal`) is ONE `set_selected_opacity_keys` of the points without it; the NOTE reads `opacity key

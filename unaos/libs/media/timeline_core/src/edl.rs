@@ -2068,7 +2068,7 @@ pub(crate) fn kind_code(k: TransitionKind) -> String {
         TransitionKind::Dissolve => String::from("D"),
         TransitionKind::Wipe(d) => format!("W{:03}", d.code()),
     }
-
+}
 // ---- STRIASEQHOLES (LEDGER SR9137): the `* UNA SEQHOLES` line (named tail block) ----
 // `* UNA SEQHOLES <reel> hold` says an image-sequence reel plays through a missing file by holding the last present one
 // ([`crate::Source::seq_holes`]), written right after that reel's SEQRATE line and only when set, so an EDL whose reels refuse

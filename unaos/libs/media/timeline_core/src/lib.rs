@@ -4043,7 +4043,7 @@ impl Clip {
     /// STRIACLIPSPEEDTHREE: the timeline ticks of handle past `end()` that a source of `duration` ticks holds at this
     /// clip's rate (1x: `duration - src_out`; negative when the clip already runs past it).
     pub fn handle_room(&self, duration: i64) -> i64 {
-        rated_len(duration - self.src_in, self.rate_q16) - self.len()
+        if self.reverse { return self.src_in; } rated_len(duration - self.src_in, self.rate_q16) - self.len() // STRIAREVERSEHANDLE (SR9130): a reversed clip's room is below src_in (file tail)
     }
 }
 
@@ -5422,7 +5422,8 @@ mod striachaptersrange_tests {
             t.markers.iter().map(|m| (m.at, m.name.as_str(), m.len)).collect::<Vec<_>>(),
             alloc::vec![(2, "A", 8), (15, "Same", 0), (20, "Back", 0), (25, "Point", 0)]
         );
-
+    }
+}
 // ---- STRIAPANSEEKPT (LEDGER SR9131): the nearest point tick, and the ticks a clip shows its pan points at (named tail block) ----
 // [`key_nav`] is THE nearest-point search every point kind calls (pan points here; SR9069's placement points, an opacity or
 // gain envelope at the fold): over any list of TIMELINE ticks, the nearest one strictly after (`fwd`) / before the playhead.
@@ -5440,6 +5441,8 @@ impl Clip {
     /// STRIAPANSEEKPT: the timeline ticks of the pan points this clip shows, ascending.
     pub fn pan_point_ticks(&self) -> impl Iterator<Item = i64> + '_ {
         self.pan_keys.points().iter().map(move |&(s, _)| self.at + (s - self.src_in)).filter(move |&t| self.covers(t))
+    }
+}
 // ---- STRIAREVERSEHANDLE (LEDGER SR9130): the one handle room and handle tick, both directions (named tail block) ----
 // An outgoing clip's HANDLE is the source past the edge it leaves at: a forward clip plays on past `src_out` (`src_out + k`,
 // room `duration - src_out`), a reversed clip plays on BELOW `src_in` (`src_in - 1 - k`, room `src_in`). Every handle room
@@ -5451,11 +5454,6 @@ impl Clip {
 // list segment at a negative `media_rate` lays the window its magnitude would, played backwards (`lay_edit_list`).
 
 impl Clip {
-    /// STRIAREVERSEHANDLE: how many handle ticks the source holds past the edge this clip leaves at: `duration - src_out`
-    /// forward, `src_in` reversed.
-    pub fn handle_room(&self, duration: i64) -> i64 {
-        if self.reverse { self.src_in } else { duration - self.src_out }
-    }
     /// STRIAREVERSEHANDLE: the source tick of handle tick `k` (0 = the first tick past the clip's end): `src_out + k`
     /// forward, `src_in - 1 - k` reversed.
     pub fn handle_at(&self, k: i64) -> i64 {

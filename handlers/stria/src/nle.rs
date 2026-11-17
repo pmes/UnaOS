@@ -2179,14 +2179,13 @@ fn vid_back(tl: &Timeline, sources: &Sources, run: &mut Option<Vid>, src: Source
 }
 /// STRIASPEEDREVERSE: layer `li` of `run` plays a reversed clip (timeline_core's `AudioRun::layer_clip`).
 fn reversed_layer(tl: &Timeline, run: &AudioRun, li: usize) -> bool {
-    run.reversed_lo(tl, li).is_some() // STRIAKREVERSE (SR9095): timeline_core's ONE reversed-layer read
     run.reverse_lo(tl, li).is_some() // STRIAREVERSEHANDLE (SR9130): a reversed clip, or a reversed outgoing's handle (under layer, fade to silence)
 }
 /// STRIASPEEDREVERSE: a reversed layer's `n` output samples: its slot re-opened at the keyframe at or before the run's lowest
 /// source tick, read forward from there through THE `take_rated`, the frames reversed; `None`: not a reversed layer.
 #[allow(clippy::too_many_arguments)]
 fn take_reversed(tl: &Timeline, run: &AudioRun, li: usize, sources: &Sources, slot: &mut Option<Aud>, rate: u32, ch: u16, n: i64, seeks: &mut u64) -> Result<Option<Vec<f32>>, RenderError> {
-    let Some(lo) = run.reversed_loreverse_lo(tl, li) else { return Ok(None) }; // STRIAKREVERSE (SR9095): timeline_core's ONE reversed-layer read; STRIAREVERSEHANDLE (SR9130): timeline_core's one lowest tick, handles included
+    let Some(lo) = run.reverse_lo(tl, li) else { return Ok(None) }; // STRIAKREVERSE (SR9095): timeline_core's ONE reversed-layer read; STRIAREVERSEHANDLE (SR9130): timeline_core's one lowest tick, handles included
     let l = run.layers[li];
     let key = sources.keyframe_ns(l.src, Kind::Audio, tl.tb.to_ns(lo)).ok_or(RenderError::NoStream(l.src, Kind::Audio))?;
     *slot = Some(Aud::open(sources.get(l.src)?, l.src, key, ch)?);
@@ -2432,7 +2431,8 @@ impl Sources {
     pub fn seq_added(&self, id: SourceId) -> Option<(Option<(u64, u64)>, i64)> {
         let q = self.seq(id)?;
         Some((q.rate.map(|r| (r.0, r.3)), q.len()))
-
+    }
+}
 // ---- STRIASEQHOLES (LEDGER SR9137): a sequence reel plays through its holes under hold (named tail block) ----
 // A sequence reel's hole policy is the MODEL's (`Source::seq_holes`, `* UNA SEQHOLES`), since `Sources` is shared and
 // immutable. Under hold, [`seq_frame`]'s pick shows the nearest present file at or below a missing number (a stat walk at
