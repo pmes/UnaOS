@@ -3382,19 +3382,19 @@ impl Face {
 // today's text (`paste-insert sync: <e>`, `paste-spare: <e>`). Owed: NLE-PASTE-NOTE (the plain paste words' note).
 
 impl Face {
-    /// STRIAPASTESYNCNOTE: the two paste sync forms and their note; `None` for any other word or an empty slot.
+    /// STRIAPASTESYNCNOTE / STRIAPASTENOTE (SR9666): the two paste sync forms and the three plain paste words, and their note; `None` for any other word or an empty slot.
     fn paste_sync_note_word(&mut self, v: &str) -> Option<bool> {
         let w: Vec<&str> = v.split_whitespace().collect();
         let spare = match w.as_slice() {
             ["paste-insert", "sync"] => false,
             ["paste-spare", "insert", "sync"] => true,
-            _ => return None,
+            _ => paste_plain_word(&w)?, // STRIAPASTENOTE (SR9666): paste / paste-insert / paste-over (file tail)
         };
         let slot = if spare { &self.state.clipboard_spare } else { &self.state.clipboard };
         if slot.is_empty() {
             return None;
         }
-        let n = slot.len();
+        let (n, sync, at) = (slot.len(), w.last() == Some(&"sync"), self.state.playhead); // STRIAPASTENOTE (SR9666): the anchor read BEFORE the verb
         let mut hit: Vec<usize> = slot.iter().map(|e| e.0).collect();
         hit.sort_unstable();
         hit.dedup();
@@ -3406,9 +3406,22 @@ impl Face {
             _ => {
                 self.last_error = None;
                 let moved = if self.state.timeline.marks != marks { ", marks moved" } else { "" };
-                self.note = Some(format!("{}: {n} {} pasted, {k} other {} opened by {}{moved}", w.join(" "), clips(n), if k == 1 { "track" } else { "tracks" }, clipboard_len(&self.state.timeline, len)));
+                self.note = Some(if sync { format!("{}: {n} {} pasted, {k} other {} opened by {}{moved}", w.join(" "), clips(n), if k == 1 { "track" } else { "tracks" }, clipboard_len(&self.state.timeline, len)) } else { format!("{v}: {n} {} pasted at {}", clips(n), clipboard_len(&self.state.timeline, at)) }); // STRIAPASTENOTE (SR9666): the plain words' note
             }
         }
         Some(true)
     }
+}
+
+// ---- STRIAPASTENOTE (LEDGER SR9666): the plain paste words' note (named tail block) ----
+// NLE-PASTE-NOTE. `paste`, `paste-insert` and `paste-over` (the editor's three plain paste words, whose parsers are
+// private arms of `EditorState::verb` that also run the paste) are taken by SR9650's `Face::paste_sync_note_word`, which
+// runs THE editor dispatch once (one commit) and notes `<word>: <n> clip(s) pasted at <tc>`, tc = the playhead read
+// BEFORE the verb through the chain's one writer `clipboard_len` (as SR9588's spare note words a playhead). An empty
+// clipboard falls to the generic arm (`paste: no such clip`); a model refusal keeps `<word>: <e>`. The plain spare forms
+// stay SR9588's. Owed: NLE-PASTE-NOTE-KERNEL (the kernel Player sends no paste word).
+
+/// STRIAPASTENOTE: `Some(false)` (not the spare) for the three plain paste words; `None` for any other word.
+fn paste_plain_word(w: &[&str]) -> Option<bool> {
+    matches!(w, ["paste"] | ["paste-insert"] | ["paste-over"]).then_some(false)
 }

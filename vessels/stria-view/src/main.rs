@@ -1508,3 +1508,21 @@ mod striapastesyncnote_tests {
         println!("striapastesyncnote witness: {:?}", face.note);
     }
 }
+// ---- STRIAPASTENOTE (LEDGER SR9666): the plain paste words' note through the `--do` words (named tail block) ----
+
+#[cfg(test)]
+mod striapastenote_tests {
+    use super::*;
+
+    /// `at:12:0,copy,ruler:35,paste` (existing tokens) leaves the plain paste note and no error.
+    #[test]
+    fn striapastenote_witness_plain_note() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let errors = drive(&mut face, "at:12:0,copy,ruler:35,paste");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.note.as_deref(), Some("paste: 1 clip pasted at 00:00:01:10"));
+        assert_eq!(face.state.undo_depth(), 1);
+        println!("striapastenote witness: {:?}", face.note);
+    }
+}
