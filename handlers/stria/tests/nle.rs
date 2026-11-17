@@ -4360,3 +4360,73 @@ fn striaundolist_verbs_before_help() {
     assert!(pos("undo-info").is_some_and(|i| pos("undo-list").is_some_and(|j| i < j && Some(j) < pos("help"))));
     println!("striaundolist: undo-list at {:?} of {}", pos("undo-list"), VERBS.len());
 }
+
+// ---- STRIAUNDOLISTREDO (LEDGER SR9546): undo-list redo words each of the next six redo steps (named tail block) ----
+// NLE-UNDO-LIST-REDO. The redo listing through the parent's one step fn, nearest first, each read as what the redo would
+// do; the bare word stays byte-identical; any other argument refuses by name. Nothing moves.
+
+/// `word` on `face` must leave `note` = `want` (or, with `err`, the error `err` and the note unchanged) and move nothing.
+fn striaundolistredo_check(face: &mut stria::nle_face::Face, word: &str, want: Option<&str>, err: Option<&str>) {
+    let facts = |f: &stria::nle_face::Face| (f.state.timeline.clone(), f.state.undo_depth(), f.state.redo_depth(), f.state.playhead, f.state.selection, f.state.timeline.marks, f.dirty());
+    let before = facts(&*face);
+    let note0 = face.note.clone();
+    assert!(face.verb(word));
+    assert_eq!(face.last_error.take().as_deref(), err);
+    match want {
+        Some(w) => assert_eq!(face.note.as_deref(), Some(w)),
+        None => assert_eq!(face.note, note0, "a refusal leaves the note"),
+    }
+    assert_eq!(facts(&*face), before, "{word} moved nothing");
+}
+
+/// Empty; then a split and a two-clip ripple delete, both undone: the redo list reads the split first (`+1 clip`), then
+/// the delete (`-2 clips`, the end 35 -> 20 at 25 fps); the bare word then notes an empty undo stack.
+#[test]
+fn striaundolistredo_names_each_step() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    striaundolistredo_check(&mut face, "undo-list redo", Some("undo-list redo: nothing to redo"), None);
+    face.state.select(0, 1).unwrap();
+    face.state.seek(15);
+    assert!(face.verb("split"));
+    face.state.select_many(&[(0, 3), (1, 2)], false);
+    assert!(face.verb("delete"));
+    assert_eq!(face.last_error.take(), None);
+    assert!(face.state.undo() && face.state.undo());
+    striaundolistredo_check(&mut face, "undo-list redo", Some("undo-list redo: 2 steps: +1 clip, -2 clips and end 00:00:01:10 to 00:00:00:20"), None);
+    striaundolistredo_check(&mut face, "undo-list", Some("undo-list: nothing to undo"), None);
+    assert!(face.state.redo());
+    striaundolistredo_check(&mut face, "undo-list redo", Some("undo-list redo: 1 step: -2 clips and end 00:00:01:10 to 00:00:00:20"), None);
+    striaundolistredo_check(&mut face, "undo-list", Some("undo-list: 1 step: +1 clip"), None);
+    println!("striaundolistredo: empty, the split then the delete, nearest first");
+}
+
+/// Eight splits, all undone: the six nearest redo steps are worded, then `, and 2 later`.
+#[test]
+fn striaundolistredo_six_and_later() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    for t in 1..=8 {
+        face.state.select_at(0, t).unwrap();
+        face.state.seek(t);
+        assert!(face.verb("split"));
+    }
+    while face.state.undo() {}
+    assert_eq!(face.state.redo_depth(), 8);
+    striaundolistredo_check(&mut face, "undo-list redo", Some("undo-list redo: 8 steps: +1 clip, +1 clip, +1 clip, +1 clip, +1 clip, +1 clip, and 2 later"), None);
+    println!("striaundolistredo: six worded, two later");
+}
+
+/// Any argument but `redo` refuses by name and leaves the note; the bare word is untouched.
+#[test]
+fn striaundolistredo_refuses_other_args() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    striaundolistredo_check(&mut face, "undo-list", Some("undo-list: nothing to undo"), None);
+    striaundolistredo_check(&mut face, "undo-list foo", None, Some("undo-list: 'foo' is not redo"));
+    striaundolistredo_check(&mut face, "undo-list redo now", None, Some("undo-list: 'redo now' is not redo"));
+    println!("striaundolistredo: other arguments refused by name");
+}

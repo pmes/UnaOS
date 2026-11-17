@@ -3297,6 +3297,10 @@ impl Face {
 // ` and `; a step where none differs reads `edit`. More than six steps end `, and <k> older`; an empty stack notes
 // `undo-list: nothing to undo`. Nothing walks, nothing commits: no undo step, not dirty. The fold sees SR876's `history`
 // (exec-rmbp-striaundohistory, the steps named by their words from its own parallel stack) beside it: no shared code.
+// STRIAUNDOLISTREDO (SR9546): `undo-list redo` lists the redo stack the same way, nearest first, each step worded from
+// the timeline the redo starts at to the one it restores (so a redone split reads `+1 clip`), `, and <k> later` past six,
+// `undo-list redo: nothing to redo` when empty; any other argument refuses `undo-list: '<arg>' is not redo`. Both
+// listings go through the ONE lifted loop `undo_list_note`.
 
 /// STRIAUNDOLIST: the undo steps `undo-list` words before it ends `, and <k> older`.
 const UNDO_LIST_N: usize = 6;
@@ -3304,19 +3308,18 @@ const UNDO_LIST_N: usize = 6;
 impl Face {
     /// STRIAUNDOLIST: the `undo-list` word; `None` for any other word.
     fn undo_list_word(&mut self, v: &str) -> Option<bool> {
-        if v != "undo-list" {
+        let mut w = v.split_whitespace(); // STRIAUNDOLISTREDO (SR9546): the word takes one argument
+        if w.next() != Some("undo-list") {
             return None;
         }
-        let u = self.state.undo_entries();
-        let n = u.len();
-        let note = if n == 0 {
-            "undo-list: nothing to undo".to_string()
-        } else {
-            let steps: Vec<String> = (1..=n.min(UNDO_LIST_N))
-                .map(|k| undo_list_step(&u[n - k], if k == 1 { &self.state.timeline } else { &u[n - k + 1] }))
-                .collect();
-            let older = if n > UNDO_LIST_N { format!(", and {} older", n - UNDO_LIST_N) } else { String::new() };
-            format!("undo-list: {n} {}: {}{older}", if n == 1 { "step" } else { "steps" }, steps.join(", "))
+        let rest = w.collect::<Vec<&str>>().join(" "); // STRIAUNDOLISTREDO (SR9546): empty = undo, `redo` = redo
+        let note = match rest.as_str() {
+            "" => undo_list_note(&self.state.timeline, self.state.undo_entries(), false),
+            "redo" => undo_list_note(&self.state.timeline, self.state.redo_entries(), true),
+            _ => {
+                self.last_error = Some(format!("undo-list: '{rest}' is not redo"));
+                return Some(true);
+            }
         };
         self.last_error = None;
         self.note = Some(note);
@@ -3352,4 +3355,24 @@ fn undo_list_time(tl: &Timeline, t: i64) -> String {
         Some(fps) => timeline_core::edl::timecode(t, fps),
         None => format!("tick {t}"),
     }
+}
+
+/// STRIAUNDOLISTREDO (SR9546): the lifted listing both `undo-list` and `undo-list redo` call: the first [`UNDO_LIST_N`]
+/// steps of `stack` from its top (the last entry), each worded by [`undo_list_step`] from its two neighbouring timelines
+/// (`cur` beside the top). An undo step reads from the older entry to the newer one; a redo step from the timeline the
+/// redo starts at to the one it restores, so each reads as what that undo or redo did / would do.
+fn undo_list_note(cur: &Timeline, stack: &[Timeline], redo: bool) -> String {
+    let (head, verb, more) = if redo { ("undo-list redo", "redo", "later") } else { ("undo-list", "undo", "older") };
+    let n = stack.len();
+    if n == 0 {
+        return format!("{head}: nothing to {verb}");
+    }
+    let steps: Vec<String> = (1..=n.min(UNDO_LIST_N))
+        .map(|k| {
+            let (far, near) = (&stack[n - k], if k == 1 { cur } else { &stack[n - k + 1] });
+            if redo { undo_list_step(near, far) } else { undo_list_step(far, near) }
+        })
+        .collect();
+    let tail = if n > UNDO_LIST_N { format!(", and {} {more}", n - UNDO_LIST_N) } else { String::new() };
+    format!("{head}: {n} {}: {}{tail}", if n == 1 { "step" } else { "steps" }, steps.join(", "))
 }
