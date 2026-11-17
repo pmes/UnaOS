@@ -328,8 +328,8 @@ pub async fn serve(bus: Synapse, mut rx: tokio::sync::broadcast::Receiver<SMessa
                 Err(RecvError::Lagged(_)) => continue,
                 Err(RecvError::Closed) => break,
             },
-            _ = clock.tick(), if face.playing || face.exporting() || face.hover_pending() || face.loudness_pending() || face.normalizing() || face.proxying() || face.thumbs_pending() => { // STRIAPROXYIDLEWAKE (SR9153): watched reels wake on their own 1 s arm, not this clock; STRIATHUMBNAILS (SR839): and heads left undecoded; STRIAPROXYMEDIA (SR882): and a running proxy job; STRIAINFOREELHOVERDELAY (SR789): and a counting hover dwell; NLEFACEEXPORT (SR694): the clock also paints a running export's band; STRIAINFOREELHOVERDELAY (SR789): and a counting hover dwell; NLEFACEEXPORT (SR694): the clock also paints a running export's band
-                if face.tick() | face.export_tick() | face.loudness_tick() | face.normalize_tick() | face.normalize_progress() | face.proxy_tick() | face.thumbs_pending() { // STRIAPROXYIDLEWAKE (SR9153): the idle watch moved to its own arm; STRIAPROXYMEDIA (SR882): a finished proxy attaches and repaints; STRIATHUMBNAILS (SR839): an idle face paints its remaining heads on the clock; STRIANORMALIZELUFSMORE (SR9086): a running clip measure's progress line (file tail)
+            _ = clock.tick(), if face.playing || face.hover_pending() || face.busy("") => { // STRIAWITNESSWAIT (SR9222): the background work is the one list `Face::busy` reads; STRIAPROXYIDLEWAKE (SR9153): watched reels wake on their own 1 s arm, not this clock; STRIATHUMBNAILS (SR839): and heads left undecoded; STRIAPROXYMEDIA (SR882): and a running proxy job; STRIAINFOREELHOVERDELAY (SR789): and a counting hover dwell; NLEFACEEXPORT (SR694): the clock also paints a running export's band; STRIAINFOREELHOVERDELAY (SR789): and a counting hover dwell; NLEFACEEXPORT (SR694): the clock also paints a running export's band
+                if face.clock_tick() { // STRIAWITNESSWAIT (SR9222): the one clock body, `Face::clock_tick`, the witness's `wait` calls too; STRIAPROXYIDLEWAKE (SR9153): the idle watch moved to its own arm; STRIAPROXYMEDIA (SR882): a finished proxy attaches and repaints; STRIATHUMBNAILS (SR839): an idle face paints its remaining heads on the clock; STRIANORMALIZELUFSMORE (SR9086): a running clip measure's progress line (file tail)
                     for m in face.frames() { bus.fire(m); }
                 }
             }
@@ -3357,7 +3357,7 @@ impl Face {
     /// The peak of the selected clip `c` (track `track`) over source time `ns` at the mix's rate: `Ok(Some)` measured
     /// here, `Ok(None)` a scan started on its own thread (served face), `Err` a refusal by name (`busy`, `no audio`, the decode error).
     fn normalize_peak(&mut self, track: usize, c: Clip, ns: std::ops::Range<i64>, target: i32, os: u32) -> Result<Option<f32>, String> {
-        if !self.scan.thread {
+        if !self.scan.thread { let _ = self.scan_see("normalize", self.sources_gen, &[]); // STRIAWITNESSWAIT (SR9222): a synchronous measure reads at the current generation: a fresh verdict (file tail)
             return crate::nle::peak_mix(&self.sources, c.src, ns, os).map_err(|e| e.to_string())?.ok_or_else(|| "no audio".to_string()).map(Some);
         }
         if self.scan.job.is_some() {
@@ -3465,7 +3465,7 @@ impl Face {
         if self.state.timeline.tracks.get(track).map(|t| t.kind) != Some(Kind::Audio) {
             return Err("not an audio clip".to_string());
         }
-        if !self.scan.thread {
+        if !self.scan.thread { let _ = self.scan_see("normalize", self.sources_gen, &[]); // STRIAWITNESSWAIT (SR9222): a synchronous measure reads at the current generation: a fresh verdict (file tail)
             let r = normalize_lufs_read(&self.state.timeline, track, index, &self.sources, None, target).map_err(|e| e.to_string())?.ok_or_else(|| "no audio".to_string())?; // STRIANORMALIZEPEAKCANCEL (SR9120): a second pass near the gate (file tail)
             return self.normalize_lufs_finish(r, target);
         }
@@ -3576,7 +3576,7 @@ impl Face {
     /// (unserved) or on one thread clip by clip (served: `measuring`, `busy` while a scan runs).
     fn normalize_lufs_many(&mut self, target: i32) -> Option<Result<String, String>> {
         let clips = self.normalize_set()?;
-        if !self.scan.thread {
+        if !self.scan.thread { let _ = self.scan_see("normalize", self.sources_gen, &[]); // STRIAWITNESSWAIT (SR9222): a synchronous measure reads at the current generation: a fresh verdict (file tail)
             let mut rs = Vec::with_capacity(clips.len());
             for &((t, i), _) in &clips {
                 match normalize_lufs_read(&self.state.timeline, t, i, &self.sources, None, target) { // STRIANORMALIZEPEAKCANCEL (SR9120): a second pass near the gate (file tail)
@@ -3615,7 +3615,7 @@ impl Face {
         let clips = self.normalize_set()?;
         let tb = self.state.timeline.tb;
         let spans: Vec<(timeline_core::SourceId, std::ops::Range<i64>)> = clips.iter().map(|(_, c)| (c.src, tb.to_ns(c.src_in)..tb.to_ns(c.src_out))).collect();
-        if !self.scan.thread {
+        if !self.scan.thread { let _ = self.scan_see("normalize", self.sources_gen, &[]); // STRIAWITNESSWAIT (SR9222): a synchronous measure reads at the current generation: a fresh verdict (file tail)
             let mut ps = Vec::with_capacity(spans.len());
             for (src, ns) in &spans {
                 match crate::nle::peak_mix(&self.sources, *src, ns.clone(), os) {
@@ -4961,5 +4961,39 @@ impl Face {
     /// (`normalize` / `loudness`) and the reels it read that reloaded after its clone (empty: fresh).
     pub fn scan_seen(&self) -> Option<(&'static str, &[String])> {
         self.scan.seen.as_ref().map(|(k, r)| (*k, r.as_slice()))
+    }
+}
+
+// ---- STRIAWITNESSWAIT (LEDGER SR9222): the face's background work by kind, and the one clock tick (named tail block) ----
+// `serve`'s clock guard listed the pending predicates inline and its body the ticks inline, and the stria-view witness had
+// no token that waits for an export, proxy, normalize, loudness measure or thumbnail decode to end. RULES:
+// * BUSY: `busy(kind)` is the one list: each of `BUSY_KINDS` reads its own predicate, `""` any of them, another word
+//   false. `serve`'s guard is `playing || hover_pending() || busy("")` (playback and a hover dwell are the clock's own
+//   work, not background jobs).
+// * TICK: `clock_tick` is the one clock body (`serve` and the witness's `wait` token both call it), the same `|` order.
+// * SYNC: an unserved normalize records `("normalize", [])` through SR9209's `scan_see` on each synchronous road.
+// No lock: face-thread fields; the jobs are read through their existing predicates.
+
+/// STRIAWITNESSWAIT (SR9222): the background work `Face::busy` names, the words the witness's `wait:<kind>` takes.
+pub const BUSY_KINDS: &[&str] = &["export", "proxy", "normalize", "loudness", "thumbs"];
+
+impl Face {
+    /// STRIAWITNESSWAIT (SR9222): true while background work of `kind` has not been reported (`""`: any of
+    /// [`BUSY_KINDS`]); false for any other word.
+    pub fn busy(&self, kind: &str) -> bool {
+        match kind {
+            "export" => self.exporting(),
+            "proxy" => self.proxying(),
+            "normalize" => self.normalizing(),
+            "loudness" => self.loudness_pending(),
+            "thumbs" => self.thumbs_pending(),
+            "" => BUSY_KINDS.iter().any(|k| self.busy(k)),
+            _ => false,
+        }
+    }
+    /// STRIAWITNESSWAIT (SR9222): one tick of the face clock (`serve`'s body): playback / hover, the export, the loudness
+    /// measure, the normalize scan and its progress, the proxy job, the thumbnails; true when the face should repaint.
+    pub fn clock_tick(&mut self) -> bool {
+        self.tick() | self.export_tick() | self.loudness_tick() | self.normalize_tick() | self.normalize_progress() | self.proxy_tick() | self.thumbs_pending()
     }
 }
