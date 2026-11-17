@@ -518,6 +518,7 @@ fn transport() -> TetraNode {
         button("kind", "Kind"), button("ease", "Ease"), // NLETRANSITIONFACE (SR691): the selected transition's kind / ease cycle
         button("slip-", "Slip -"), button("slip+", "Slip +"), button("slide-", "Slide -"), button("slide+", "Slide +"), // NLE3ESLIPFACE (SR737): one-frame slip / slide of the selected clip
         button("link", "Link"), button("unlink", "Unlink"), button("alone", "Alone"), button("select-linked", "Sel Linked"), // STRIACLIPLINK (SR863): link / unlink the selected clips' group; STRIALINKMORE (SR967): `alone` keeps the primary without its mates; STRIALINKSELECT (SR9355): `select-linked` brings them back
+        button("playhead-info", "Playhead ?"), // STRIAPLAYHEADINFO (SR9438): what lies under the playhead on the face note (a view word)
         button("help", "?"), // NLE5DKEYSHELPBUTTON (SR765): the keys help overlay on / off (THE `help` verb, like `?`)
     ])
 }
@@ -933,7 +934,7 @@ mod striacliplink_tests {
         let TetraNode::VStack(top) = editor_tree() else { panic!("not a VStack") };
         let TetraNode::HStack(row) = &top[1] else { panic!("no transport row") };
         let ids: Vec<&str> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.as_str(), _ => "" }).collect();
-        assert_eq!(&ids[ids.len() - 4..], ["unlink", "alone", "select-linked", "help"]);
+        assert!(["unlink", "alone", "select-linked"].iter().all(|w| ids.contains(w)) && ids.last() == Some(&"help"), "{ids:?}"); // STRIAPLAYHEADINFO (SR9438): the words present and help last, whatever words fold before help
     }
 }
 
@@ -963,7 +964,7 @@ mod strialinkmore_tests {
         let TetraNode::VStack(top) = editor_tree() else { panic!("not a VStack") };
         let TetraNode::HStack(row) = &top[1] else { panic!("no transport row") };
         let ids: Vec<&str> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.as_str(), _ => "" }).collect();
-        assert_eq!(&ids[ids.len() - 3..], ["alone", "select-linked", "help"]);
+        assert!(["alone", "select-linked"].iter().all(|w| ids.contains(w)) && ids.last() == Some(&"help"), "{ids:?}"); // STRIAPLAYHEADINFO (SR9438): the words present and help last, whatever words fold before help
     }
 }
 
@@ -994,6 +995,30 @@ mod strialinkselect_tests {
         let TetraNode::VStack(top) = editor_tree() else { panic!("not a VStack") };
         let TetraNode::HStack(row) = &top[1] else { panic!("no transport row") };
         let pairs: Vec<(&str, &str)> = row.iter().map(|b| match b { TetraNode::Button { id, label, .. } => (id.as_str(), label.as_str()), _ => ("", "") }).collect();
-        assert_eq!(&pairs[pairs.len() - 2..], [("select-linked", "Sel Linked"), ("help", "?")]);
+        assert!(pairs.contains(&("select-linked", "Sel Linked")) && pairs.last() == Some(&("help", "?")), "{pairs:?}"); // STRIAPLAYHEADINFO (SR9438): the button present and help last, whatever words fold before help
+    }
+}
+
+// ---- STRIAPLAYHEADINFO (LEDGER SR9438): the `playhead-info` button through `--do` (named tail block) ----
+#[cfg(test)]
+mod striaplayheadinfo_tests {
+    use super::*;
+
+    /// `--do playhead-info` names no error, adds no undo step, leaves the playhead, the selection and the document as
+    /// they were, and words the clips under the playhead on the face note; the `Playhead ?` button sits before `help`.
+    #[test]
+    fn striaplayheadinfo_button() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        f.state.select(0, 1).unwrap();
+        f.state.seek(12);
+        let errors = drive(&mut f, "playhead-info");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(f.note.as_deref(), Some("playhead-info: 00:00:00:12, 2 clips: B on V1, B on A1"));
+        assert_eq!((f.state.playhead, f.state.selection, f.state.undo_depth(), f.dirty()), (12, Some((0, 1)), 0, false), "a view word");
+        let TetraNode::VStack(top) = editor_tree() else { panic!("not a VStack") };
+        let TetraNode::HStack(row) = &top[1] else { panic!("no transport row") };
+        let pairs: Vec<(&str, &str)> = row.iter().map(|b| match b { TetraNode::Button { id, label, .. } => (id.as_str(), label.as_str()), _ => ("", "") }).collect();
+        assert!(pairs.contains(&("playhead-info", "Playhead ?")) && pairs.last() == Some(&("help", "?")), "{pairs:?}");
     }
 }

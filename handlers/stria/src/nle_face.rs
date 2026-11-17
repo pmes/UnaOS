@@ -154,7 +154,7 @@ pub fn synth_fixture() -> (Timeline, Sources) {
 /// The transport verbs a button (or the headless witness) fires as `SMessage::Input { target: SURFACE, text }`.
 /// NLESIZEPOLICYUI (SR402): `size` cycles the selected clip's reel's size policy (timeline_core's `EditorState::verb`).
 /// NLEHOSTSAVE (SR677): `save` writes the timeline to the document's path through timeline_core's ONE writer.
-pub const VERBS: [&str; 30] = ["play", "prev", "next", "split", "delete", "undo", "redo", "zoom-", "zoom+", "[", "]", "{", "}", "lift", "size", "save", "export", "in", "out", "kind", "ease", "slip-", "slip+", "slide-", "slide+", "link", "unlink", "alone", "select-linked", "help"]; // NLEFACEEXPORT (SR694): `export [<dir>] [h264|png|i420|y4m|raw]` off the face's thread (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` cycle the selected transition (file tail); NLE5DEXPORTRANGE (SR717): `in` / `out` mark the export range (file tail); NLE3ESLIPFACE (SR737): one-frame slip / slide (file tail); NLE5DKEYSHELPBUTTON (SR765): help (file tail); STRIACLIPLINK (SR863): `link` / `unlink` the selection's clip group (timeline_core editor.rs tail); STRIALINKSELECT (SR9355): `select-linked` (timeline_core editor.rs tail)
+pub const VERBS: [&str; 31] = ["play", "prev", "next", "split", "delete", "undo", "redo", "zoom-", "zoom+", "[", "]", "{", "}", "lift", "size", "save", "export", "in", "out", "kind", "ease", "slip-", "slip+", "slide-", "slide+", "link", "unlink", "alone", "select-linked", "playhead-info", "help"]; // NLEFACEEXPORT (SR694): `export [<dir>] [h264|png|i420|y4m|raw]` off the face's thread (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` cycle the selected transition (file tail); NLE5DEXPORTRANGE (SR717): `in` / `out` mark the export range (file tail); NLE3ESLIPFACE (SR737): one-frame slip / slide (file tail); NLE5DKEYSHELPBUTTON (SR765): help (file tail); STRIACLIPLINK (SR863): `link` / `unlink` the selection's clip group (timeline_core editor.rs tail); STRIALINKSELECT (SR9355): `select-linked` (timeline_core editor.rs tail); STRIAPLAYHEADINFO (SR9438): `playhead-info` leaves the playhead note (file tail)
 
 /// One editor window's model: the state, the media, the canvas size and pixel order, the transport.
 pub struct Face {
@@ -236,7 +236,7 @@ impl Face {
     }
     /// A transport verb ([`VERBS`]); false for any other word.
     pub fn verb(&mut self, v: &str) -> bool {
-        if let Some(r) = self.link_note_word(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } // STRIALINKNOTE (SR9394): the link words' selection note (file tail); NLEHOSTSAVE (SR677): the save verb (file tail)
+        if let Some(r) = self.playhead_info_word(v) { return r; } if let Some(r) = self.link_note_word(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } // STRIAPLAYHEADINFO (SR9438): the playhead note (file tail); STRIALINKNOTE (SR9394): the link words' selection note (file tail); NLEHOSTSAVE (SR677): the save verb (file tail)
         let r = match v {
             "play" => {
                 self.playing = !self.playing;
@@ -3122,5 +3122,70 @@ impl Face {
             Err(e) => self.last_error = Some(format!("{v}: {e}")),
         }
         Some(true)
+    }
+}
+
+// ---- STRIAPLAYHEADINFO (LEDGER SR9438): the playhead-info note (named tail block) ----
+// NLE-PLAYHEAD-INFO. `playhead-info` (VERBS, the `Playhead ?` button) words what lies under the playhead on the face note:
+// `playhead-info: <time>, <n> clip(s): <reel> on <label>, ..` (at most three, then `..`), each clip found through
+// timeline_core's ONE clip-at-tick lookup `Timeline::clip_at`, one call per track in the schedule's order (video tracks
+// from the top down, then audio from A1); `playhead-info: <time>, no clip` between clips; `, at the end` at the end of a
+// timeline that holds clips; `, empty timeline` with no clip at all. A view word: no undo step, the document not
+// dirtied, the playhead, the selection and the marks untouched.
+
+impl Face {
+    /// STRIAPLAYHEADINFO: the `playhead-info` word, its line on the note; `None` for any other word.
+    fn playhead_info_word(&mut self, v: &str) -> Option<bool> {
+        if v != "playhead-info" {
+            return None;
+        }
+        self.last_error = None;
+        self.note = Some(playhead_info_line(&self.state.timeline, self.state.playhead));
+        Some(true)
+    }
+}
+
+/// STRIAPLAYHEADINFO: THE `playhead-info` line for playhead `ph` (see the block comment).
+pub fn playhead_info_line(tl: &Timeline, ph: i64) -> String {
+    let time = playhead_info_time(tl, ph);
+    let end = tl.end();
+    if end <= 0 {
+        return format!("playhead-info: {time}, empty timeline");
+    }
+    if ph >= end {
+        return format!("playhead-info: {time}, at the end");
+    }
+    let video = (0..tl.tracks.len()).rev().filter(|&i| tl.tracks[i].kind == Kind::Video);
+    let audio = (0..tl.tracks.len()).filter(|&i| tl.tracks[i].kind == Kind::Audio);
+    let hits: Vec<String> = video
+        .chain(audio)
+        .filter_map(|i| {
+            let c = tl.tracks[i].clips[tl.clip_at(i, ph)?];
+            Some(format!("{} on {}", tl.source(c.src).map_or("?", |s| s.reel.as_str()), playhead_info_track(tl, i)))
+        })
+        .collect();
+    if hits.is_empty() {
+        return format!("playhead-info: {time}, no clip");
+    }
+    let n = hits.len();
+    let mut s = format!("playhead-info: {time}, {n} clip{}: {}", if n == 1 { "" } else { "s" }, hits[..n.min(3)].join(", "));
+    if n > 3 {
+        s.push_str(", ..");
+    }
+    s
+}
+
+/// STRIAPLAYHEADINFO: tick `t` as the line writes it: `HH:MM:SS:FF`, or the tick when the time base is not an integer
+/// fps. Fold swap: `timeline_core::editor::jump_tc` (the same rule).
+fn playhead_info_time(tl: &Timeline, t: i64) -> String {
+    tl.fps().map_or_else(|| t.to_string(), |f| timeline_core::edl::timecode(t, f))
+}
+
+/// STRIAPLAYHEADINFO: track `track` as `V<n>` / `A<n>` through `Timeline::track_number` (`-` when out of range). Fold
+/// swap: `Timeline::track_label` (the same rule).
+fn playhead_info_track(tl: &Timeline, track: usize) -> String {
+    match (tl.tracks.get(track), tl.track_number(track)) {
+        (Some(tr), Some(n)) => format!("{}{n}", if tr.kind == Kind::Video { "V" } else { "A" }),
+        _ => String::from("-"),
     }
 }

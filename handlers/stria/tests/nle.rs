@@ -3719,7 +3719,7 @@ fn strialinkslide_face_slide_word() {
 fn strialinkmore_face_alone_word() {
     let (tl, src) = synth_fixture();
     let mut face = nlefaceexport_face(tl, src);
-    assert_eq!(&VERBS[VERBS.len() - 3..], ["alone", "select-linked", "help"], "alone, select-linked, help");
+    assert!(VERBS.contains(&"alone") && VERBS.contains(&"select-linked") && VERBS.last() == Some(&"help"), "alone, select-linked, help last"); // STRIAPLAYHEADINFO (SR9438): survives later words before help
     assert!(face.verb("alone"));
     assert_eq!(face.last_error.take().as_deref(), Some("alone: no such clip"), "nothing selected, on the message row");
     face.state.select(0, 2).unwrap();
@@ -3740,7 +3740,7 @@ fn strialinkmore_face_alone_word() {
 fn strialinkselect_face_word() {
     let (tl, src) = synth_fixture();
     let mut face = nlefaceexport_face(tl, src);
-    assert_eq!(&VERBS[VERBS.len() - 2..], ["select-linked", "help"], "select-linked before help");
+    assert!(VERBS.contains(&"select-linked") && VERBS.last() == Some(&"help"), "select-linked, help last"); // STRIAPLAYHEADINFO (SR9438): survives later words before help
     face.state.select(0, 2).unwrap();
     assert!(face.verb("select-linked"));
     assert_eq!(face.last_error.take().as_deref(), Some("select-linked: nothing linked to the selection to add"), "unlinked, on the message row");
@@ -3816,4 +3816,40 @@ fn strialinknote_face_notes() {
     assert_eq!((face.last_error.take().as_deref(), face.note.as_deref()), (Some("select-linked: nothing linked to the selection to add"), None), "a taken input clears the stale note");
     assert_eq!(face.state.undo_depth(), 2, "link, unlink: the selection words add no step");
     println!("strialinknote: link / alone / select-linked / unlink notes; set {:?}", face.state.set);
+}
+
+// ---- STRIAPLAYHEADINFO (LEDGER SR9438): the face's `playhead-info` note (named tail block) ----
+#[test]
+fn striaplayheadinfo_face_note() {
+    use stria::nle_face::playhead_info_line;
+    let (tl, src) = synth_fixture();
+    let b = tl.tracks[0].clips[1].src;
+    let mut face = nlefaceexport_face(tl, src);
+    assert!(VERBS.contains(&"playhead-info") && VERBS.last() == Some(&"help"), "playhead-info, help last");
+    face.state.select(0, 1).unwrap();
+    let before = (face.state.selection, face.state.set.clone(), face.state.timeline.marks, face.state.timeline.clone());
+    assert!(face.verb("playhead-info"));
+    assert_eq!((face.last_error.as_deref(), face.note.as_deref()), (None, Some("playhead-info: 00:00:00:00, 2 clips: A on V1, A on A1")));
+    assert_eq!(face.message_text().as_deref(), Some("playhead-info: 00:00:00:00, 2 clips: A on V1, A on A1"), "the note on the message row");
+    face.state.seek(22);
+    assert!(face.on(&bandy::SMessage::Input { target: stria::nle_face::SURFACE.into(), text: "playhead-info".into() }));
+    assert_eq!(face.note.as_deref(), Some("playhead-info: 00:00:00:22, no clip"), "between clips");
+    face.state.seek(35);
+    assert!(face.verb("playhead-info"));
+    assert_eq!(face.note.as_deref(), Some("playhead-info: 00:00:01:10, at the end"));
+    assert_eq!((face.state.selection, face.state.set.clone(), face.state.timeline.marks, face.state.timeline.clone()), before, "selection, marks, document untouched");
+    assert_eq!((face.state.playhead, face.state.undo_depth(), face.dirty()), (35, 0, false), "a view word: no step, not dirty");
+    assert!(face.on(&bandy::SMessage::Input { target: stria::nle_face::SURFACE.into(), text: "zoom+".into() }));
+    assert_eq!(face.note, None, "a taken input clears the note");
+    let mut tl = face.state.timeline.clone();
+    tl.tracks[1].clips.truncate(2);
+    assert_eq!(playhead_info_line(&tl, 30), "playhead-info: 00:00:01:05, 1 clip: A on V1", "one clip, singular");
+    let v2 = tl.add_track(Kind::Video);
+    let a2 = tl.add_track(Kind::Audio);
+    tl.tracks[1].clips = face.state.timeline.tracks[1].clips.clone();
+    tl.tracks[v2].clips = vec![Clip::new(b, 0, 5, 0)];
+    tl.tracks[a2].clips = vec![Clip::new(b, 0, 5, 0)];
+    assert_eq!(playhead_info_line(&tl, 2), "playhead-info: 00:00:00:02, 4 clips: B on V2, A on V1, A on A1, ..", "top video first, three then ..");
+    assert_eq!(playhead_info_line(&Timeline::new(25), 0), "playhead-info: 00:00:00:00, empty timeline");
+    println!("striaplayheadinfo: VERBS[{}] playhead-info; notes at 0 / 22 / 35 / four tracks", VERBS.len() - 2);
 }
