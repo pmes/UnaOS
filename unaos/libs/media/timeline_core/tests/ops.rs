@@ -6982,3 +6982,54 @@ fn striamatchattrs_refusals() {
     assert_eq!(st.verb("match-attrs"), Some(Err(EditError::Fade)), "3 + 3 onto a 5-tick clip");
     assert_eq!((st.undo_depth(), &st.timeline), (0, &tl));
 }
+
+// ---- STRIADURATIONFACE (LEDGER SR9302): the one-frame duration steps and the length note (named tail block) ----
+
+/// On V1's A[0,10)@0, B[20,30)@10 with both selected: `duration-` shortens EACH by one frame by its out edge as ONE undo
+/// step; `duration+` grows them back; a second `duration+` runs A into B and refuses the whole set by name, unchanged; a
+/// 1-tick clip shrunk is `Duration`; nothing selected is `NoClip`; the core still refuses a bare `duration`.
+#[test]
+fn striadurationface_step_words_each_own_length() {
+    use timeline_core::editor::EditorState;
+    let (tl, _, _) = base();
+    let mut st = EditorState::new(tl.clone());
+    assert_eq!(st.verb("duration-"), Some(Err(EditError::NoClip)), "nothing selected");
+    st.select(0, 0).unwrap();
+    st.select_add(0, 1).unwrap();
+    let d0 = st.undo_depth();
+    assert_eq!(st.verb("duration-"), Some(Ok(())));
+    assert_eq!(st.undo_depth(), d0 + 1, "one commit for the set");
+    let (a, b) = (st.timeline.tracks[0].clips[0], st.timeline.tracks[0].clips[1]);
+    assert_eq!(((a.src_in, a.src_out, a.at), (b.src_in, b.src_out, b.at)), ((0, 9, 0), (20, 29, 10)));
+    assert_eq!(st.verb("duration+"), Some(Ok(())));
+    assert_eq!(st.timeline, tl, "each clip back to its own length");
+    let before = st.timeline.clone();
+    assert_eq!(st.verb("duration+"), Some(Err(EditError::Overlap)), "A runs into B");
+    assert_eq!(st.timeline, before, "refused whole");
+    st.select(0, 0).unwrap();
+    assert_eq!(st.verb("duration 1"), Some(Ok(())));
+    assert_eq!(st.verb("duration-"), Some(Err(EditError::Duration)), "a 1-tick clip");
+    assert_eq!(st.verb("duration"), Some(Err(EditError::Duration)), "the core keeps refusing the bare word");
+    println!("striadurationface: duration- / duration+ each own length, one commit");
+}
+
+/// The length note: one clip `duration: <ticks> (<timecode>)`, a set `<lo>..<hi> on <n> clips` (equal lengths once),
+/// nothing selected `None`; reading it pushes no undo step.
+#[test]
+fn striadurationface_duration_note() {
+    use timeline_core::editor::EditorState;
+    let (tl, _, _) = base();
+    let mut st = EditorState::new(tl);
+    assert_eq!(st.duration_note(), None);
+    st.select(0, 0).unwrap();
+    assert_eq!(st.duration_note().as_deref(), Some("duration: 10 (00:00:00:10)"));
+    st.select_add(0, 1).unwrap();
+    assert_eq!(st.duration_note().as_deref(), Some("duration: 10 on 2 clips"));
+    st.select(0, 0).unwrap();
+    assert_eq!(st.verb("duration 4"), Some(Ok(())));
+    st.select_add(0, 1).unwrap();
+    let d0 = st.undo_depth();
+    assert_eq!(st.duration_note().as_deref(), Some("duration: 4..10 on 2 clips"));
+    assert_eq!(st.undo_depth(), d0, "a read");
+    println!("striadurationface: notes one / equal set / range set");
+}
