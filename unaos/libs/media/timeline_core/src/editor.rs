@@ -305,7 +305,7 @@ impl EditorState {
 /// NLE6KEYSLABELS (rmbp-ledger B968): `zoom0` puts the zoom back to [`ZOOM_DEFAULT`] (the kernel's `0` key).
 impl EditorState {
     pub fn verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
-        let ph = self.playhead; if let Some(r) = self.opacity_key_verb(v) { return Some(r); } if let Some(r) = self.opacity_verb(v) { return Some(r); } if let Some(r) = self.size_verb(v) { return Some(r); } if let Some(r) = self.look_verb(v) { return Some(r); } // STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` (file tail); STRIAOPACITY (SR868): `opacity <pct>` (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` (file tail); NLESIZEPOLICYUI (SR402): the `size` words (file tail)
+        let ph = self.playhead; if let Some(r) = self.duration_verb(v) { return Some(r); } if let Some(r) = self.opacity_key_verb(v) { return Some(r); } if let Some(r) = self.opacity_verb(v) { return Some(r); } if let Some(r) = self.size_verb(v) { return Some(r); } if let Some(r) = self.look_verb(v) { return Some(r); } // STRIACLIPDURATION (SR9286): `duration <n> [ripple]` (file tail); STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` (file tail); STRIAOPACITY (SR868): `opacity <pct>` (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` (file tail); NLESIZEPOLICYUI (SR402): the `size` words (file tail)
         Some(match v {
             "prev" => {
                 self.nudge(-1);
@@ -802,4 +802,47 @@ fn key_step(tl: &crate::Timeline, pick: (usize, usize), ph: i64, d: i16) -> Opti
     }
     let pct = (c.opacity_at(ph) as i16 + d).clamp(0, crate::OPAQUE as i16) as u8;
     Some(tl.set_opacity_key(&[pick], ph, Some(pct)))
+}
+
+// ---- STRIACLIPDURATION (LEDGER SR9286): `duration <n> [ripple]` through the one commit (named tail block) ----
+// `duration <n>` sets every selected clip exactly `n` ticks long by its out edge (`Timeline::set_duration`, THE trim-out op
+// on one running value); `duration <n> ripple` takes the ripple trim so what follows moves. `n` is a tick count, or an EDL
+// timecode `HH:MM:SS:FF` at the timeline's fps through THE one parser `edl::parse_tc`. ONE commit; nothing changed commits
+// nothing. Refused by name: no selection `EditError::NoClip`; a missing, bad or extra word, or a length under 1,
+// `EditError::Duration`; the trim's own refusals (`Overlap`, `OutOfSource`, `Fade`, `Transition`, `Handle`) as named.
+impl EditorState {
+    /// STRIACLIPDURATION: every selected clip `len` ticks long by its out edge (`ripple`: the rest of its track follows).
+    pub fn set_duration(&mut self, len: i64, ripple: bool) -> Result<(), EditError> {
+        if self.set.is_empty() {
+            return Err(EditError::NoClip);
+        }
+        let tl = self.timeline.set_duration(&self.set, len, ripple)?;
+        if tl != self.timeline {
+            self.commit(tl);
+        }
+        Ok(())
+    }
+    /// STRIACLIPDURATION: the `duration` word of [`EditorState::verb`]; `None` when `v` is not a `duration` verb.
+    fn duration_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
+        let mut w = v.split_ascii_whitespace();
+        if w.next() != Some("duration") {
+            return None;
+        }
+        let fps = self.timeline.fps();
+        let len = w.next().and_then(|s| duration_count(s, fps));
+        Some(match (len, w.next(), w.next()) {
+            (Some(n), None, _) => self.set_duration(n, false),
+            (Some(n), Some("ripple"), None) => self.set_duration(n, true),
+            _ => Err(EditError::Duration),
+        })
+    }
+}
+
+/// STRIACLIPDURATION: a clip length: a whole number of ticks, else an EDL timecode at `fps` (`edl::parse_tc`); `None`
+/// refuses it. (One count reader at the fold: NLE-CLIP-DURATION-COUNT.)
+fn duration_count(s: &str, fps: Option<u32>) -> Option<i64> {
+    if let Ok(n) = s.parse::<i64>() {
+        return Some(n);
+    }
+    edl::parse_tc(s, fps?, 0).ok()
 }
