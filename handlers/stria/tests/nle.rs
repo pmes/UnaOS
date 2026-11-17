@@ -27234,4 +27234,44 @@ fn striawords_lists_the_matching_words() {
     assert!(f.verb("undo"));
     assert_eq!(f.state.timeline, tl0, "words pushed no undo step");
     println!("striawords: words mark -> {note}");
+
+// ---- STRIAMARKEREVERY (LEDGER SR9459): marker-every drops a marker every N seconds (named tail block) ----
+
+/// `marker-every` is a transport word before `help`; through `Face::verb` it drops a marker (THE `M<n>` names) every N
+/// whole seconds over the timeline (synth_fixture: 25 fps, end 35) as ONE undo step, notes the count, and words each
+/// refusal true (the range for a bare or bad number, every tick marked, an empty timeline with no range).
+#[test]
+fn striamarkerevery_face_marks_every_n_seconds_once() {
+    let help = VERBS.iter().position(|v| *v == "help").unwrap();
+    let i = VERBS.iter().position(|x| *x == "marker-every").expect("marker-every is a VERBS word");
+    assert!(i < help, "marker-every before help");
+    let (tl, src) = synth_fixture();
+    let tl0 = tl.clone();
+    let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+    assert!(f.verb("marker-every 1"));
+    assert_eq!(f.last_error.take(), None);
+    assert_eq!(f.note.take().as_deref(), Some("marker-every 1: 2 markers added"));
+    let got: Vec<(i64, String)> = f.state.timeline.markers.iter().map(|m| (m.at, m.name.clone())).collect();
+    assert_eq!(got, vec![(0, "M1".to_string()), (25, "M2".to_string())]);
+    assert_eq!(f.state.undo_depth(), 1);
+    assert!(f.dirty(), "marker-every edits the document");
+    assert!(f.verb("marker-every 1"));
+    assert_eq!(f.last_error.take().as_deref(), Some("marker-every 1: every 1-second tick is marked"));
+    assert_eq!(f.note.take(), None);
+    assert_eq!(f.state.undo_depth(), 1, "a refusal is no undo step");
+    assert!(f.verb("undo"));
+    assert_eq!(f.state.timeline, tl0);
+    assert!(f.verb("marker-every 10"));
+    assert_eq!(f.note.take().as_deref(), Some("marker-every 10: 1 marker added"));
+    for bad in ["marker-every", "marker-every 601", "marker-every 0"] {
+        assert!(f.verb(bad), "{bad} is taken");
+        assert_eq!(f.last_error.take(), Some(format!("{bad}: give whole seconds from 1 to 600")));
+    }
+    for t in f.state.timeline.tracks.iter_mut() {
+        t.clips.clear();
+    }
+    assert!(f.verb("marker-every 5"));
+    assert_eq!(f.last_error.take().as_deref(), Some("marker-every 5: the timeline is empty and no range is marked"));
+    assert_eq!(f.state.undo_depth(), 1);
+    println!("striamarkerevery: 1 s -> 2 markers (M1 M2), again refused, 10 s -> 1, bare / 601 / 0 refused, empty refused");
 }
