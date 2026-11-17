@@ -607,6 +607,7 @@ fn transport() -> TetraNode {
         button("transition-all", "All Trans"), button("transition-none", "No Trans"), // STRIATRANSITIONALLMORE (SR9236): every selected cut's transition on / off, the count on the note
         button("snapshots", "Snapshots"), // STRIASNAPSHOTFACE (SR9258): the kept names on the note (THE `snapshots` verb)
         button("lift-marks", "Lift Range"), button("extract-marks", "Extract Range"), // STRIAEXTRACTMARKS (SR9263): the marked range lifted / extracted on every track (THE `lift-marks` / `extract-marks` verbs)
+        button("replace", "Replace"), // STRIACLIPREPLACE (SR9257): the selected clip shows the loaded source from its in mark / playhead (THE `replace` verb)
         TetraNode::TextField { id: nle_face::HELP_FIELD.into(), placeholder: "find a key".into(), action: quartzite::tetra::TextAction::ConsoleInput, secret: false }, button("headers", "Hdr"), button("label", "Label"), button("loop", "Loop"), button("heal", "Heal"), button("help", "?"), // STRIAUNDOHISTORY (SR876): the undo history on the message line; NLE5DKEYSHELPBUTTON (SR765): the keys help overlay on / off (THE `help` verb, like `?`); STRIAAUDIOCROSSFADE (SR860): Xfade puts / takes the selected audio clip's head crossfade; STRIAXFADECURVEBUTTON (SR925): Curve swaps its curve linear / equal; STRIAHELPMORE (SR977): the help query field before it; STRIATRACKSTHREE (SR9038): the track header column on / off; STRIACLIPLABEL (SR9203): the selection's colour label stepped (THE `label` verb); STRIAPLAYLOOP (SR9253): the play loop on / off (THE `loop` verb); STRIACLIPHEAL (SR9261): the selected through edits healed (THE `heal` verb)
     ])
 }
@@ -1112,7 +1113,7 @@ mod striainsertoverwrite_tests {
     fn striainsertoverwrite_buttons_and_token() {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
-        assert_eq!(ids[ids.len() - 18..], ["insert", "overwrite", "insert-marked", "overwrite-marked", "insert-all", "insert-marked-all", "target", "source", "src-prev", "src-next", "src-in", "src-out", "unload", "match", "match-back", "bin-sort", "bin-filter", "help"]); // STRIAINSERTMARKS (SR905); STRIAINSERTMARKSKEYSNEXT (SR985); STRIASOURCEVIEWER (SR9045): the source monitor's six buttons before help; STRIAMATCHFRAME (SR9201): match before help; STRIAMATCHREVERSE (SR9224): match-back before help; STRIABINSORT (SR9214): the bin's view buttons before help
+        assert_eq!(ids[ids.len() - 19..], ["insert", "overwrite", "insert-marked", "overwrite-marked", "insert-all", "insert-marked-all", "target", "source", "src-prev", "src-next", "src-in", "src-out", "unload", "match", "match-back", "bin-sort", "bin-filter", "replace", "help"]); // STRIAINSERTMARKS (SR905); STRIAINSERTMARKSKEYSNEXT (SR985); STRIASOURCEVIEWER (SR9045): the source monitor's six buttons before help; STRIAMATCHFRAME (SR9201): match before help; STRIAMATCHREVERSE (SR9224): match-back before help; STRIABINSORT (SR9214): the bin's view buttons before help; STRIACLIPREPLACE (SR9257): `replace` before help
         let mut f = face();
         let a1 = f.state.timeline.tracks[1].clone();
         let errors = drive(&mut f, "at:12:0,ruler:15,insert");

@@ -4676,7 +4676,7 @@ fn striarolledit_refusals_read_on_the_message_row() {
 /// message row reads the laid clip's reel line.
 #[test]
 fn striainsertoverwrite_face_words_are_place_at_the_playhead() {
-    assert_eq!(VERBS[VERBS.len() - 16..], ["insert", "overwrite", "insert-marked", "overwrite-marked", "insert-all", "insert-marked-all", "target", "source", "src-prev", "src-next", "src-in", "src-out", "unload", "match", "match-back", "help"]); // STRIAINSERTMARKS (SR905): the two marked words before help; STRIAINSERTMARKSKEYSNEXT (SR985); STRIASOURCEVIEWER (SR9045): the source monitor's six words before help; STRIAMATCHFRAME (SR9201): match before help; STRIAMATCHREVERSE (SR9224): match-back before help
+    assert_eq!(VERBS[VERBS.len() - 17..], ["insert", "overwrite", "insert-marked", "overwrite-marked", "insert-all", "insert-marked-all", "target", "source", "src-prev", "src-next", "src-in", "src-out", "unload", "match", "match-back", "replace", "help"]); // STRIAINSERTMARKS (SR905): the two marked words before help; STRIAINSERTMARKSKEYSNEXT (SR985); STRIASOURCEVIEWER (SR9045): the source monitor's six words before help; STRIAMATCHFRAME (SR9201): match before help; STRIAMATCHREVERSE (SR9224): match-back before help; STRIACLIPREPLACE (SR9257): `replace` before help
     for (word, mode) in [("insert", timeline_core::Mode::Insert), ("overwrite", timeline_core::Mode::Overwrite)] {
         let (tl, src) = synth_fixture();
         let mut face = nlefaceexport_face(tl.clone(), src);
@@ -21343,4 +21343,31 @@ fn striaextendkeys_keys_fire_the_ripple_words_and_help_names_them() {
     assert_eq!(face.last_error.take(), Some(format!("extend-in-ripple: {}", timeline_core::EditError::NoClip)));
     assert_eq!(face.state.timeline, tl0);
     println!("striaextendkeys: two Ctrl+Alt chords == their words, help rows carry them; Ctrl+Alt+y with nothing selected -> {}", timeline_core::EditError::NoClip);
+}
+
+// ---- STRIACLIPREPLACE (LEDGER SR9257): the face's `replace` word through timeline_core's dispatch (named tail block) ----
+
+/// `replace` is a transport word just before `help`; with A's first clip selected and B loaded at source tick 20 the
+/// face's `replace` makes V1's clip 0 B 20..30 at 0 (A1 untouched), ONE undo step; with nothing loaded the message row
+/// names the refusal.
+#[test]
+fn striaclipreplace_face_word_swaps_the_selected_source() {
+    assert_eq!(VERBS[VERBS.len() - 2..], ["replace", "help"]);
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl.clone(), src);
+    face.state.select(0, 0).unwrap();
+    assert!(face.verb("replace"));
+    assert_eq!(face.last_error.as_deref(), Some("replace: no such source"));
+    assert_eq!(face.state.timeline, tl);
+    face.last_error = None;
+    assert!(face.verb("source B"));
+    face.state.source_seek(20).unwrap();
+    let depth = face.state.undo_depth();
+    assert!(face.verb("replace"));
+    assert!(face.last_error.is_none(), "{:?}", face.last_error);
+    let c = face.state.timeline.tracks[0].clips[0];
+    assert_eq!((c.src, c.src_in, c.src_out, c.at), (SourceId(1), 20, 30, 0));
+    assert_eq!(face.state.timeline.tracks[1], tl.tracks[1], "A1 untouched");
+    assert_eq!(face.state.undo_depth(), depth + 1);
+    println!("striaclipreplace: nothing loaded -> replace: {}; B at 20 -> V1 clip 0 = B 20..30 at 0", EditError::NoSource);
 }
