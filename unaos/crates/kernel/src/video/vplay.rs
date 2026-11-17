@@ -2838,6 +2838,7 @@ fn adopt_rows(dst: &mut [u32], w: usize, vh: usize, f: &Frame) -> Option<(usize,
     Some((dw, dh))
 }
 
+}
 // ---- STRIAZOOMFITMORE (LEDGER SR965): the Player's fit and its keys (named tail block) ----
 // handlers.md §5 NLE5b's NLE-ZOOMFIT-KERNEL and NLE-ZOOMFIT-KEYS-KERNEL. `\` / `|` in [`EDIT_KEYS`] name the host face's
 // `zoom-fit` / `zoom-sel` (SR859 / SR907), which are not `EditorState::verb` words: [`edit_fit`] runs timeline_core's ONE
@@ -2868,6 +2869,7 @@ fn edit_fit(view: &mut Option<(i64, i64)>, st: &mut timeline_core::editor::Edito
             Some(None)
         }
     }
+}
 // ---- STRIAGRADENEXT (LEDGER SR992): the Player's grade pass (named tail block) ----
 // NLE-GRADE-KERNEL: the EDL job grades each video step's own frame (`Timeline::grade_at(track, out_t, false)`) after the
 // coded witness, and `edl_mix` the outgoing source's frame (`grade_at(.., true)`) before the ONE mix, through timeline_core's
@@ -2954,6 +2956,8 @@ fn mix_what(tl: &timeline_core::Timeline, s: &timeline_core::schedule::Step) -> 
 /// STRIAOPACITYNEXT: the refusal line's subject and tail for [`EdlReport::mix_what`].
 fn refuse_words(what: &str) -> (&'static str, &'static str) {
     if what == "opacity" { ("opacity", "; the top clip shows opaque") } else { ("transition", "") }
+    }
+}
 // ---- STRIAKUNDOHIST (LEDGER SR9004): the Player's history line and its count jump (named tail block) ----
 // `H` ([`EDIT_KEYS`]) prints timeline_core's history line (`EditorState::history_line`, SR876: the top `HISTORY_N` undo
 // entries, newest first, numbered by stack position, the host face's line) on the wire, the Player's message, and arms
@@ -2998,13 +3002,14 @@ fn edit_undo_word(v: &str) -> bool {
 /// The count jump (its landing or refusal line on the wire, then `Some(Ok(()))` so `edit_key`'s arms save or say
 /// `unchanged`), else timeline_core's ONE verb dispatch.
 fn edit_verb_or_jump(st: &mut timeline_core::editor::EditorState, verb: &str) -> Option<Result<(), timeline_core::EditError>> {
-    match st.jump(verb) {
+    match st.undo_jump_word(verb) {
         Some(line) => {
             serial_println!("[nle] {}", line);
             Some(Ok(()))
         }
         None => st.verb(verb),
     }
+}
 // ---- STRIAKCROP (LEDGER SR9010): the Player's frame road through the clip's crop (named tail block) ----
 // handlers.md §5 NLE5b's NLE-CROP-KERNEL. The EDL job crops as Stria's render does (nle.rs `reel_rgba` then `cropped`): a
 // step's own frame is placed at its reel's track size by the reel's fit (`Timeline::reel_fit`, lifted from the host) through
@@ -3058,6 +3063,7 @@ fn crop_own(reels: &Reels, tl: &timeline_core::Timeline, s: &timeline_core::sche
 fn out_crop(tl: &timeline_core::Timeline, s: &timeline_core::schedule::Step, m: &timeline_core::schedule::VideoMix) -> (timeline_core::Crop, timeline_core::SizePolicy) {
     let crop = s.track.map_or(timeline_core::Crop::NONE, |ti| tl.crop_at(ti, s.out_t, true));
     (crop, m.src.map_or(timeline_core::SizePolicy::Letterbox, |o| tl.reel_fit(o, false)))
+}
 // ---- STRIAKTRACKADD (LEDGER SR9007): the Player adds / removes a track by key, its band following (named tail block) ----
 // `T` / `R` in [`EDIT_KEYS`] name timeline_core's `track+ video` / bare `track-` (`EditorState::verb`'s ONE dispatch: the
 // canonical slot, the nine-track cap, the one commit, SR955's undo remap). Bare `track-` removes the primary selection's
@@ -3081,6 +3087,8 @@ fn edit_track_note(st: &timeline_core::editor::EditorState, verb: &str, at: i64,
     match gone {
         Some(g) => serial_println!("[nle] edit {} at={} tracks={} {}", verb, at, st.timeline.tracks.len(), g),
         None => serial_println!("[nle] edit {} at={} tracks={}", verb, at, st.timeline.tracks.len()),
+    }
+}
 // ---- STRIAKPAN (LEDGER SR9015): the clip's pan on the Player's sound road (named tail block) ----
 // NLE-PAN-KERNEL: `snd::setup` takes the playing layer's factor from timeline_core's ONE rule (`schedule::pan_mix_q16`,
 // Stria's `mix_into` calls the same) and `snd::make` scales each channel's decoded samples by it before the PCM16 cut.
@@ -3098,6 +3106,7 @@ fn snd_pan(buf: &mut [i32], w: [i64; 2], ch: usize) {
     for (j, v) in buf.iter_mut().enumerate() {
         *v = ((*v as i64 * w[(j % ch).min(1)]) >> 16).clamp(i32::MIN as i64, i32::MAX as i64) as i32;
     }
+}
 // ---- STRIAKFREEZE (LEDGER SR9008): the Player plays a video hold — the held picture, the `e` key (named tail block) ----
 // SR880's freeze is a rated one-tick clip: its schedule steps repeat ONE source tick with no seek. [`edl_frame`] decodes the
 // next sample on every such step, so a hold would play on at 1x; the job instead keeps the decoded picture of each step
@@ -3134,6 +3143,7 @@ fn edl_keep(held: &mut Option<EdlHeld>, holds: &[i64], s: &timeline_core::schedu
     serial_println!("[nle] hold src={} src_t={} at={}", id.0, s.src_t, s.out_t);
     *held = Some(EdlHeld { src: id, src_t: s.src_t, w: f.0, h: f.1, rgb: f.2.rgb().to_vec(), ord: f.3 });
     f
+}
 // ---- STRIAKMUTE (LEDGER SR9017): the Player's mute / solo keys and their target (named tail block) ----
 // NLE-TRACK-MUTE-KERNEL. The Player's picture and sound already follow `Timeline::active_tracks` (the schedule's winner
 // `schedule::top`, `schedule::audio_runs`); [`shown_clip`] now calls that same winner, so the present's size policy and the
@@ -3150,6 +3160,7 @@ fn flag_target(tl: &timeline_core::Timeline, at: i64, verb: &str) -> Option<(usi
         _ => false,
     };
     (0..tl.tracks.len()).rev().filter(|&i| tl.tracks[i].kind == timeline_core::Kind::Video && flagged(&tl.tracks[i])).find_map(|i| tl.clip_at(i, at).map(|c| (i, c))).or_else(|| shown_clip(tl, at))
+}
 // ---- STRIAKTRACKGAIN (LEDGER SR9016): the Player's gain keys on the heard clip (named tail block) ----
 // `v` / `V` / `:` / `"` in [`EDIT_KEYS`] name timeline_core's `gain-` / `gain+` (SR838) and `track-gain-` / `track-gain+`
 // (SR901), the host KEYS' bytes and words (SR926). Those words act on the SELECTED clip / its track, and the sound is
@@ -3187,6 +3198,7 @@ fn edit_audio_note(st: &timeline_core::editor::EditorState, verb: &str, at: i64)
     let Some(c) = st.timeline.tracks.get(ti).and_then(|t| t.clips.get(ci)) else { return };
     let tg = st.timeline.tracks[ti].gain_cdb;
     serial_println!("[nle] edit audio {} track={} clip={} gain={} track_gain={} heard={} at={}", verb, ti, ci, c.gain_cdb, tg, st.timeline.heard_cdb(ti, c.gain_cdb), at);
+}
 // ---- STRIAKMULTISEL (LEDGER SR9020): the Player's shift-press and still-release toggle (named tail block) ----
 // handlers.md §5 NLE5b's NLE-MULTISELECT-KERNEL. [`edit_press`] hands the kernel's ONE modifier state
 // (`keymap::shift_held`, the latest HID report's Shift, read at the press as Quarry's drag and the window resize read it)
@@ -3204,6 +3216,7 @@ fn still_toggle(d: &timeline_core::view::Drag, st: &mut timeline_core::editor::E
     }
     serial_println!("[nle] drag toggle track={} clip={} selected={}", d.track, d.idx, st.set.len());
     true
+}
 // ---- STRIAKTC (LEDGER SR9018): the playhead timecode on the view band (named tail block) ----
 // handlers.md §5 NLE5b's NLE-TC-KERNEL. The band is the Tracks role (no message row, where the host face's `tc` readout
 // sits), so the Player shows the readout at the RULER's right end: a `view::RULER` rect clears the ticks / second labels
@@ -3224,6 +3237,7 @@ fn band_tc(px: Vec<u8>, l: timeline_core::view::Layout, st: &timeline_core::edit
     c.rect(x0 as i64, l.ruler_y as i64, l.w as i64, l.tracks_y as i64, view::RULER);
     view::Text::text(lab, &mut c, &s, (x0 + 4) as f32, l.ruler_y as f32 + 9.0, (x0 as i32, l.w as i32));
     c.px
+}
 // ---- STRIAKSPEED (LEDGER SR9012): the Player plays a rated clip — the picture at the step's source tick (named tail block) ----
 // handlers.md §5 NLE5b's NLE-SPEED-KERNEL. timeline_core's schedule names a rated clip's source tick per step (`Clip::src_at`)
 // with no seek: 2x steps two source ticks, 0.5x repeats one. [`edl_frame`] returns ONE picture per call and counts it in its
@@ -3267,6 +3281,7 @@ fn edl_rated(
         x.last = if slow { Some((w, h, px.rgb().to_vec(), ord)) } else { None };
     }
     Ok((w, h, px, ord))
+}
 // ---- STRIAKTHUMBS (LEDGER SR9019): the view band's head stills (named tail block) ----
 // The Player's track view shows the host face's heads, filmstrip and tail: [`view_band`] hands the band's `paint_in` the
 // Player's still cache ([`KThumbs`], timeline_core's `PeakSource` hook: `thumb` only, no peaks) and records the layout it
@@ -3422,6 +3437,7 @@ fn thumb_decode(reels: &Reels, tl: &timeline_core::Timeline, src: timeline_core:
 /// STRIAKTHUMBS (SR9019): the Player closed: its stills go.
 fn thumbs_close() {
     *THUMBS.lock() = None; *KSCAN.lock() = None; // STRIAKWAVEFORM (LEDGER SR9059): the scan in progress goes too (file tail)
+}
 // ---- STRIAHELPTHREE (LEDGER SR9043): the kernel face's keys help, painted from EDIT_KEYS (named tail block) ----
 // handlers.md §5 NLE5b's NLE5D-KEYS-HELP-KERNEL. `?` ([`HELP_KEY`], the host `KEYS` key for the same word) is admitted by the
 // ONE lookup ([`edit_verb`]) without an EDIT_KEYS row and taken on the ONE key road ([`edit_key`]) before the editor state:
@@ -3602,6 +3618,7 @@ fn edit_refit(e: &mut Edit, path: &str, w: u32) {
         }
         Err(why) => serial_println!("[nle] edit {} refit w={} refused ({})", verb, w, why),
     }
+}
 // ---- STRIAKMARKERJUMP (LEDGER SR9064): the Player's marker jump keys through the seek door (named tail block) ----
 // `;` / `'` (timeline_core `JUMP_KEYS`, the host face's keys) name SR894's view words `marker-` / `marker+`: the ONE jump
 // (`EditorState::verb` -> `EditorState::jump`) on the Player's editor state, then the seek door (`vid::seek`, run by
@@ -3648,6 +3665,7 @@ fn edit_snap(off: &mut bool, at: i64) -> Option<u64> {
     *off = !*off; BAND_DIRTY.store(true, Ordering::Release); // STRIAKSNAPSHOW (SR9104): a paused band repaints its snap-off badge (file tail)
     serial_println!("[nle] edit snap at={} snap={}", at, if *off { "off" } else { "on" });
     None
+}
 // ---- STRIAKSCRUB (LEDGER SR9060): a ruler scrub seeks per step, one in flight (named tail block) ----
 // handlers.md §5 NLE5b's NLE-SCRUB-KERNEL. The host face shows the picture under the pointer on every scrub step; the Player
 // showed only the release tick's. [`edit_scrub_step`] names the step the pass may seek: the live Scrub drag's tick
@@ -3703,6 +3721,8 @@ fn scrub_in_flight() -> bool {
     match JOB.try_lock() {
         Some(g) => g.as_ref().is_some_and(|j| !j.eos && j.err.is_none()),
         None => true,
+    }
+}
 // ---- STRIATRANSITIONKERNEL (LEDGER SR9057): `_` / `*` a transition's length (named tail block) ----
 // [`EDIT_KEYS`] `_` / `*` name timeline_core's `dur-` / `dur+` (`EditorState::verb`): [`edit_key`] has selected the shown
 // clip, so the key gives the transition on that clip's head cut one tick less / more through THE length op
@@ -3717,6 +3737,7 @@ fn edit_dur_note(st: &timeline_core::editor::EditorState, verb: &str, at: i64) {
     if let Some(x) = st.selected_transition() {
         serial_println!("[nle] edit {} at={} transition at={} dur={}", verb, at, x.at, x.dur);
     }
+}
 // ---- STRIAKSHUTTLE (LEDGER SR9061): J / K / L on the Player's EDL, through timeline_core's ONE ladder (named tail block) ----
 // handlers.md §5 NLE5b's NLE-SHUTTLE-KERNEL. `j` / `k` / `l` in [`EDIT_KEYS`] name the host KEYS words `shuttle-` / `stop` /
 // `shuttle+`; [`edit_key`] hands them to [`shuttle_key`], which takes the new rate from `timeline_core::editor::shuttle_rate`
@@ -3805,6 +3826,7 @@ fn shuttle_close() {
     *SHUTTLE.lock() = None;
     SHUTTLE_RUN.store(1, Ordering::Release);
     SHUTTLE_PLAY.store(0, Ordering::Release);
+}
 // ---- STRIAKTITLE (LEDGER SR9009): the Player's title card over the kernel text seam (named tail block) ----
 // handlers.md §5 NLE5b NLE-TITLE-KERNEL. A generated title source (`timeline_core::Source::title`) has no file: `edl_run`
 // keeps its text in `Reels::titles`, and its frame is a card drawn here: opaque black, one line in the title's ink, sized
@@ -3856,6 +3878,7 @@ fn title_card(reels: &Reels, id: timeline_core::SourceId, w: usize, h: usize, sl
         }
     });
     Some((w, h, px.into(), None))
+}
 // ---- STRIAKMETER (LEDGER SR9058): the Player's level meters (named tail block) ----
 //
 // The band shows a level meter per audio track, painted by timeline_core's ONE strip (`view::paint_meters`,
@@ -3938,6 +3961,7 @@ fn band_meters(px: Vec<u8>, l: timeline_core::view::Layout, fresh: bool, fps: Op
     }
     let shown = k.hold.strip(playing, levels);
     view::paint_meter_clips(view::paint_meters(px, l, view::Order::Rgba, &shown), l, view::Order::Rgba, k.hold.clipped())
+}
 // ---- STRIAKOPACITY (LEDGER SR9013): the opacity layer's wire and the Player's opacity keys (named tail block) ----
 // The Player already blends a non-opaque winner through SR868's Dissolve `VideoMix` (`edl_mix`, the ONE `vmix::mix_step`).
 // Each video step's layer opacity is timeline_core's `schedule::step_opacity` (`EdlReport.layer`): a refused second slot on
@@ -3969,6 +3993,7 @@ fn edit_opacity_note(st: &timeline_core::editor::EditorState, verb: &str, at: i6
     }
     let Some(c) = st.selected() else { return };
     serial_println!("[nle] edit {} -> {}% at={}", verb, c.opacity, at);
+}
 // ---- STRIAKWAVEFORM (LEDGER SR9059): the view band's waveforms (named tail block) ----
 // The Player's track view paints each audio clip's waveform through timeline_core's ONE painter (`paint_peaks`, from
 // `paint_in`'s audio-body arm) over the SAME hook object STRIAKTHUMBS hands it ([`KThumbs`]: its `peaks` map answers
@@ -4136,6 +4161,25 @@ fn peaks_open(reels: &Reels, src: timeline_core::SourceId, room: u64) -> Result<
     if info.rate == 0 {
         return Err(false);
     Ok(Some(KScanRun { src, dec, rate: info.rate, ch: info.channels.max(1), cap, want: stated, n: 0, buf: Vec::new(), ms: 0, dirty: 0 }))
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
 // ---- STRIAKSEQ (LEDGER SR9065): the image-sequence reel (named tail block) ----
 // A reel with no movie file beside the EDL is an image sequence when `<dir>/<REEL>/` holds frames named `<digits><ext>`
 // (timeline_core::seq's `dir_shape`, the six pixel_core formats of `seq::format`): one file a timeline tick (the EDL
@@ -4534,6 +4578,7 @@ fn shuttle_hold(path: &str, verb: &str, rate: i64, next: i64) -> bool {
     }
     *SHUTTLE_MARK.lock() = (0, 0);
     false
+}
 // ---- STRIAKWAVEPARTIAL (LEDGER SR9102): the band's waveform grows as it scans, and the byte cap evicts (named tail block) ----
 // PARTIAL: a scan publishes its table as it grows: opened as an EMPTY table in `KThumbs.peaks` (held for the want, paints
 // nothing), each step's buckets appended there by `kpeaks_extend` under a short THUMBS lock (the decode never under it);
@@ -4563,6 +4608,7 @@ fn peaks_evict(t: &mut KThumbs, k: &mut KScan, stamp: u64, need: u64) {
         let Some(s) = old else { return };
         t.peaks.remove(&s);
         k.evicted += 1;
+    }
 }
 // ---- STRIAKCUTJUMPMORE (LEDGER SR9108): Home / End the Player's timeline start / end jumps (named tail block) ----
 // timeline_core `END_JUMP_KEYS` names the bytes 0x91 / 0x92 `home` / `end` (the host's Home / End words, `EditorState::verb`'s
@@ -4609,6 +4655,7 @@ fn meter_reset(at: i64) -> Option<u64> {
     BAND_DIRTY.store(true, Ordering::Release);
     serial_println!("[nle] edit meters-reset at={} cleared={}+{}", at, latches, holds);
     None
+}
 // ---- STRIAKGAINENV (LEDGER SR9111): the Player's press takes timeline_core's ONE press order (named tail block) ----
 // handlers.md §5 NLE5b's NLE-GAIN-ENV-DRAG-KERNEL. [`edit_press`] called only `Drag::begin_with`, so the Player's band never
 // began a transition edge drag or the selected audio clip's envelope drag the host face begins. [`edit_begin`] asks the host's
@@ -4636,6 +4683,7 @@ fn edit_begin(st: &mut timeline_core::editor::EditorState, l: timeline_core::vie
         }
         None => Drag::begin_with(st, l, x, y, false, nosnap, false).ok_or(false),
     }
+}
 // ---- STRIAKREVERSE (LEDGER SR9095): a reversed clip on the Player — the back cache in edl_frame, the reversed sound in snd (named tail block) ----
 // NLE-REVERSE-KERNEL. A reversed 1x clip's source ticks DESCEND (THE `Clip::src_at`; the schedule seeks only at its first
 // step), and `edl_frame`'s continuing run returns the NEXT decoded picture, so it would play forward. `edl_back`, folded

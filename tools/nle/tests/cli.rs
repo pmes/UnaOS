@@ -451,6 +451,7 @@ fn striaexportpresetsnext_cli_preset_scale_then_knob_wins() {
     assert_ne!(std::fs::read(dir.join("half/movie.mp4")).unwrap(), std::fs::read(dir.join("full/movie.mp4")).unwrap(), "proxy's own scale halves the frame");
     assert!(usage_text().lines().nth(2).unwrap().contains("[--scale N]"), "the usage names --scale");
     println!("striaexportpresetsnext cli: {half}");
+}
 // ---- STRIASTACKTOOL (LEDGER SR9093): `schedule` prints a stack step's layers (named tail block) ----
 
 /// STRIASTACK's three layers as CMX text: V1 A opaque, V2 B at 40 %, V3 C[0,10)@10 at 50 % (`* UNA ALPHA`), 30 ticks.

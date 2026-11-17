@@ -10371,6 +10371,7 @@ fn striathumbnailsmore_heads_before_tiles() {
         assert!(face.thumb(a, i * 10 + 3).is_some() && face.thumb(a, i * 10 + 9).is_some(), "clip {i}'s middle and tail");
     }
     println!("striathumbnailsmore: heads first, decodes=12 after {paints} paints");
+}
 // ---- STRIAMULTISELECTMORE (LEDGER SR950): the set toggle and the set dragged to another track (named tail block) ----
 // A shift-click on a clip already in NLE2c's set takes it out (timeline_core `Drag::release_still` ->
 // `EditorState::select_remove`, no undo step); a set dragged onto another row of its kind lands there as ONE commit
@@ -10422,6 +10423,7 @@ fn striamultiselectmore_set_drag_down_to_another_video_track_one_undo() {
     assert_eq!(face.state.set, vec![(2, 0), (2, 1)]);
     assert!(face.verb("undo"));
     assert_eq!(face.state.timeline, tl0);
+}
 // ---- STRIATRACKSMORE (LEDGER SR955): the `track-` success line is the face's note, not an error (named tail block) ----
 
 /// `track- A2` through `Face::on` names the removal in `note` (no `last_error`: the witness counts that as an error);
@@ -10449,6 +10451,7 @@ fn striatracksmore_track_remove_note_cleared_by_next_input() {
     assert!(face.on(&input("undo")));
     assert_eq!((face.state.timeline.clone(), face.state.selection, face.state.selected(), face.note.clone()), (tl0.clone(), Some((1, 0)), a, None));
     println!("striatracksmore: track- A2 -> note {line:?}, cleared by zoom+; track- V then undo -> the A1 selection back on track 1");
+}
 // ---- STRIAROLLMORE (LEDGER SR954): the roll tool on the face — r / `roll-tool`, the trim-handle drag rolls (named tail block) ----
 
 /// Rule: `r` (text) and the word `roll-tool` toggle the roll tool; the word is view-only (no undo step, the document stays
@@ -10516,6 +10519,7 @@ fn striarollmore_message_names_the_tool() {
     assert!(face.verb("roll-tool"));
     assert_eq!(face.message_text(), before);
     println!("striarollmore: the message line reads {:?} while the tool is on", stria::nle_face::ROLL_TOOL_NOTE);
+}
 // ---- STRIATCMORE (LEDGER SR964): the readout reads the time base (named tail block) ----
 
 /// A 30000/1001 timeline's readout is drop-frame at the real rate (frames the tick, seconds at 1001/30000); a 1/25 base
@@ -10554,6 +10558,7 @@ fn striatcmore_readout_off_ntsc_paint_is_unchanged() {
     assert!(face.verb("tc off"));
     assert_eq!(face.paint(), off, "off: byte-identical");
     println!("striatcmore: ntsc off fnv {:016x}", stria::nle_face::fnv1a(&off));
+}
 // ---- STRIANORMALIZEMORE (LEDGER SR963): `normalize ... tp` against the true (oversampled) peak (named tail block) ----
 
 /// Rule: `up_peak` through the mix's one Sinc at 4x reads the inter-sample peak a sample peak misses: a 48 kHz sine at
@@ -10609,6 +10614,7 @@ fn strianormalizemore_normalize_tp_sets_gain_from_the_true_peak() {
     assert!(face.verb("normalize tp x"));
     assert_eq!(face.last_error.take(), Some("normalize: x is not a dBFS level".to_string()));
     assert_eq!(face.state.selected().unwrap().gain_cdb, 0, "a refusal leaves the timeline");
+}
 // ---- STRIASLIPVIEWMORE (LEDGER SR946): the slide drag's cuts, the word slips' hold, the witness size (named tail block) ----
 
 /// A FIELD-filled cell of `w` x `h` (the side `slip_split` leaves when its frame is missing).
@@ -10739,6 +10745,7 @@ fn striaslipviewmore_refused_and_audio_words_hold_no_pair() {
     face.paint();
     assert!(face.slip_view().is_none(), "an audio clip shows no pair");
     println!("striaslipviewmore: refused slip- and an audio slip+ -> no pair");
+}
 // ---- STRIACLIPSPEEDMORE (LEDGER SR951): the rippling speed word on the face (named tail block) ----
 
 /// STRIACLIPSPEEDMORE: on the synth fixture (A 13..23 @0, B @10, A 23..33 @25) `speed 0.5` on the first clip runs into B
@@ -10760,6 +10767,7 @@ fn striaclipspeedmore_face_rspeed_ripples_where_speed_overlaps() {
     assert!(face.state.undo());
     assert_eq!(face.state.timeline, tl, "undo restores");
     println!("striaclipspeedmore: rspeed 0.5 -> {ats:?}; speed 0.5 -> {}", EditError::Overlap);
+}
 // ---- STRIARIPPLEMORE (LEDGER SR953): the ripple across every track through the face's word road (named tail block) ----
 
 /// Rule: `rtrim-all out -3` on V1 clip 0 (A[13,23)@0) reaches timeline_core's verb through the face: V1 and A1 (whose
@@ -10789,6 +10797,7 @@ fn striaripplemore_a_straddler_reads_on_the_message_row() {
     assert_eq!(face.last_error.take(), Some(format!("rtrim-all out 1: {}", EditError::Overlap)));
     assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl, 0));
     println!("striaripplemore: rtrim-all out 1 over A1's 25..35 -> {}", EditError::Overlap);
+}
 // ---- STRIAMARKERSMORE (LEDGER SR966): `Alt+m` and the help row for `unmark all` (named tail block) ----
 
 /// `unmark all` is a VERBS word just before `help`; `Alt+m` (a named key, never text) removes every marker in ONE commit
@@ -10822,6 +10831,7 @@ fn striamarkersmore_alt_m_unmarks_all_and_help_row() {
     assert_eq!(f.state.undo_depth(), depth, "no undo step");
     assert!(help_rows().iter().any(|(k, p)| k == "Alt+m" && *p == help_phrase("unmark all") && *p == "remove every marker"));
     println!("striamarkersmore: Alt+m -> unmarked 2 markers; none -> refused; help row Alt+m -> {}", help_phrase("unmark all"));
+}
 // ---- STRIAAUTOSAVEMORE (LEDGER SR972): the kept autosave offered at open (named tail block) ----
 // SR913's kept `<stem>.autosave.1.edl` newer than the document is offered at open on SR883's message row, naming
 // `recover 1`; with the autosave also newer, both are offered on one line; an older kept file is not offered, and a
@@ -10973,6 +10983,7 @@ fn striazoomfitmore_face_layout_is_the_anchor() {
         assert_eq!(face.layout(), want, "playhead {ph}");
     }
     println!("striazoomfitmore: face layout == Layout::anchor at 5 playheads");
+}
 // ---- STRIAFREEZEMORE (LEDGER SR970): `retitle` retypes the selected title through the face (named tail block) ----
 
 /// synth_fixture: `title Hello` at 12, then `retitle Bye` retypes T1 in one undo step and the document keeps the new text; one
@@ -10999,6 +11010,7 @@ fn striafreezemore_face_retitle_renders_the_new_text() {
     assert_eq!(face.last_error.take().as_deref(), Some("retitle X: no such source"));
     assert_eq!(text(&face).as_deref(), Some("Hello"));
     println!("striafreezemore: title Hello -> retitle Bye -> undo Hello; a media clip -> no such source");
+}
 // ---- STRIACROPMORE (LEDGER SR960): the crop chords and the crop drag on the preview picture (named tail block) ----
 
 /// The synth fixture's face (320 x 160, labels off: the preview band 0..64), V1's first clip selected at playhead 0, painted
@@ -11113,6 +11125,7 @@ fn striacropmore_keys_step_the_crop() {
     assert_eq!((face.state.undo_depth(), face.last_error.take()), (3, None));
     assert!(!face.on(&bandy::SMessage::BrowserText("Alt+l".into())));
     println!("striacropmore: eight chords, Alt+l Alt+b Alt+Shift+L -> 0/0/0/{s}");
+}
 // ---- STRIALINKMORE (LEDGER SR967): the face's `alone` word (named tail block) ----
 #[test]
 fn strialinkmore_face_alone_word() {
@@ -11132,6 +11145,7 @@ fn strialinkmore_face_alone_word() {
     assert_eq!((face.state.selection, face.state.set.clone()), (Some((0, 2)), vec![(0, 2)]));
     assert_eq!((&face.state.timeline, face.state.undo_depth()), (&linked, 1), "link only: alone is no edit");
     println!("strialinkmore: VERBS[{}] alone; set {:?}", VERBS.len() - 2, face.state.set);
+}
 // ---- STRIAUNDOMORE (LEDGER SR973): pick an undo step on the history line (named tail block) ----
 
 /// SR934's three named commits (split, delete, slip+) on the synth face, labels on or off: (the face, the post-split
@@ -11218,6 +11232,7 @@ fn striaundomore_pick_misses_and_clears() {
     off.last_error = None;
     assert_eq!(off.state.undo_depth(), 3, "no row: nothing is picked");
     assert!(off.message_text().is_none_or(|m| !m.starts_with("history:")), "the press clears the note");
+}
 // ---- STRIAGAPSMORE (LEDGER SR969): the Close All button word and `close-gaps sync` on the host face (named tail block) ----
 
 /// `close-all` sits right before `gap` in VERBS and is the argument word `close-gaps all` (one commit, the timeline_core op by
@@ -11244,6 +11259,7 @@ fn striagapsmore_face_close_all_and_sync() {
     assert_eq!((face.state.timeline.tracks[0].clips[2].at, face.state.timeline.tracks[1].clips[2].at), (20, 20));
     assert_eq!(face.state.undo_depth(), 1);
     println!("striagapsmore: V1 {:?} A1 {:?}", face.state.timeline.tracks[0].clips, face.state.timeline.tracks[1].clips);
+}
 // ---- STRIAXFORMMORE (LEDGER SR975): the face's nudge words and the placement line (named tail block) ----
 
 /// `pip left` (a timeline_core nudge word, no VERBS change) moves the selected clip's rect one step, one undo step; the
@@ -11263,6 +11279,7 @@ fn striaxformmore_face_nudge_note() {
     assert!(face.verb("pip left"));
     assert_eq!(face.last_error.take(), Some(format!("pip left: {}", timeline_core::EditError::Xform)));
     assert_eq!(face.state.undo_depth(), 2);
+}
 // ---- STRIAPROXYMORE (LEDGER SR979): purge all, an Adopt reel's proxy, the proxy's audio (named tail block) ----
 
 /// `proxy purge all` detaches every reel and removes each proxy file and stamp; again: nothing to remove. View-only.
@@ -11375,6 +11392,7 @@ fn striaproxymore_proxy_leaves_the_audio_original() {
     assert!(!before.pcm.is_empty());
     assert!(after.pcm == before.pcm, "the audio stays the original's");
     println!("striaproxymore audio: {} samples unchanged under a proxy", after.pcm.len());
+}
 // ---- STRIAWAVVALIDBITSNEXT (LEDGER SR982): RF64 / BW64 ds64 table sizes (named tail block) ----
 
 /// STRIAWAVVALIDBITSNEXT (SR982): a mono 48 kHz PCM16 `magic` (RF64 / BW64) file: a `ds64` chunk first carrying `table`
@@ -11443,6 +11461,7 @@ fn striawavvalidbitsnext_rf64_table_refusal_by_name() {
         let e = refusal(striawavvalidbitsnext_rf64(b"RF64", table, 6, &payload));
         assert!(e.contains("wav: RF64 chunk size not in the ds64 table"), "{e}");
     }
+}
 // ---- STRIAHELPMORE (LEDGER SR977): the help query field on the bar and drawn on the band (named tail block) ----
 
 fn striahelpmore_field(f: &mut Face, q: &str) -> bool {
@@ -11516,6 +11535,7 @@ fn striahelpmore_typed_query_drawn() {
     assert_eq!((f.help_shown(), f.help_query_text()), (true, None));
     assert_eq!(f.paint(), bare);
     println!("striahelpmore: typed sl, Backspace -> find: s_, Backspace -> bare");
+}
 // ---- STRIATRACKGAINKEYSNEXT (LEDGER SR983): `mute <ch>` / `solo <ch>` on the face with no selection (named tail block) ----
 /// M3: the face takes `solo A1` / `mute V1` with nothing selected (timeline_core's verb, no line), one undo step each, the
 /// EDL carries the flags; a channel naming no track is refused by name on the message line, the state kept.
@@ -11537,6 +11557,7 @@ fn striatrackgainkeysnext_face_mute_by_channel() {
     assert!(face.verb("undo") && face.verb("undo"));
     assert_eq!((&face.state.timeline, face.dirty()), (&tl0, false));
     println!("striatrackgainkeysnext face: solo A1 + mute V1 with no selection, two undos restore; mute A9 -> {}", timeline_core::EditError::NoTrack);
+}
 // ---- STRIASEQMORE (LEDGER SR978): sequence formats, fractional rates, the title size (named tail block) ----
 /// STRIASEQMORE: a `w` x `h` 24-bit bottom-up BMP (BITMAPINFOHEADER, BI_RGB) of one colour `c`.
 fn striaseqmore_bmp(w: u32, h: u32, c: [u8; 3]) -> Vec<u8> {
@@ -11664,6 +11685,7 @@ fn striaseqmore_title_only_range_takes_sequence_size() {
     assert_eq!((r.width, r.height), (16, 8), "the sequence reel's size, not TITLE_SIZE");
     assert!(sink.0.iter().all(|f| (f.1, f.2) == (16, 8)));
     println!("striaseqmore: a title-only range beside a 16x8 sequence reel renders at 16x8");
+}
 // ---- STRIASNAPNEXT (LEDGER SR990): the snap line is a face note held until the next acting input (named tail block) ----
 
 /// Rule: the `snap` word's line is `Face.note`, not `last_error`: `message_text` names it; a pointer move and a zoom keep
@@ -11752,6 +11774,7 @@ fn striatransitionnext_length_note_on_message_row() {
     assert!(face.note.is_some());
     face.on(&input("zoom+"));
     assert_eq!(face.note, None, "the next command input drops the note");
+}
 // ---- STRIAINSERTMARKSKEYSNEXT (LEDGER SR985): the all-tracks insert words and the target track on the face (named tail block) ----
 
 /// `insert-all` at 15 with B selected lays B 0..10 on V1 and ripples A1 (place's `Mode::InsertAll`, one undo step); the
@@ -11799,6 +11822,7 @@ fn striainsertmarkskeysnext_face_target_steers_and_notes() {
     assert!(face.verb("target V9"));
     assert_eq!(face.last_error.take(), Some("target V9: no such track".to_string()));
     println!("striainsertmarkskeysnext: target V2 -> insert on V2; target A1 -> insert refused by kind");
+}
 // ---- STRIAEXPORTPRESETSNEXT (LEDGER SR989): a preset's scale through THE one scaler, the pick on the message row (named tail block) ----
 
 /// A PNG's IHDR width and height.
@@ -11890,6 +11914,7 @@ fn striakmarkers_host_keys_agree_with_the_players_m_and_shift_m() {
     use stria::nle_face::KEYS;
     assert!(KEYS.contains(&("m", "mark")));
     assert!(!KEYS.iter().any(|&(k, _)| k == "M"), "M is unbound on the host");
+}
 // ---- STRIAOPACITYNEXT (LEDGER SR993): the lower run hands back; the step note is not an error (named tail block) ----
 
 /// SR868's stack (V1 A[0,30)@0 counter 0, V2 B[0,10)@10 counter 1000 at 50 %): after the overlay A's run (kept in the mix
@@ -12071,6 +12096,7 @@ fn striathumbnailsnext_unserved_face_stays_synchronous() {
     assert!(!face.thumbs_pending());
     face.bg_settle();
     assert_eq!(face.thumb_decodes(), 3, "settling a face with no worker is a no-op");
+}
 // ---- STRIALOUDNESSNEXT (LEDGER SR995): an audio-only measure under an empty video track; range and true peak on the line (named tail block) ----
 
 /// NLE1's fixture with every video track's clips removed: the video track holds only gaps, the audio track its clips.
@@ -12165,6 +12191,7 @@ fn strialoudnessnext_face_line_reads_range_and_peak() {
     assert!(marked.ends_with(" ticks 5..30"), "{marked}");
     assert_eq!(stria::nle_face::loudness_reading_line(&Ok(None), &None), "loudness: no audio in the range");
     println!("strialoudnessnext: {line}");
+}
 // ---- STRIAPANNEXT (LEDGER SR994): the face note and the pan drag's reading (named tail block) ----
 
 /// `pan+` reads its pan on the face note (not `last_error`), and `message_text` shows it; a pointer move keeps it, a named key
@@ -12200,6 +12227,7 @@ fn striapannext_note_reads_after_last_error() {
     assert_eq!((p0, face.state.timeline.tracks[1].clips[1].pan_cq8, face.state.undo_depth()), (16, 127, d0 + 1));
     assert_eq!((face.note.as_deref(), face.last_error.as_deref()), (Some("pan: R 100"), None), "the release reads the pan");
     println!("striapannext: note pan: R 13 kept by a move, cleared by Home; grip drag -> R 100");
+}
 // ---- STRIAMARKERJUMPKEYSNEXT (LEDGER SR984): marker colour / marker range on the face, the note (named tail block) ----
 
 /// `marker colour` / `marker range` sit before `help`; each success is ONE undo step that dirties the document and words
@@ -12571,6 +12599,7 @@ fn striacropthree_drag_moves_whole_rect() {
     assert_eq!(face.state.selected().map(|c| c.crop), Some(c100));
     println!("striacropthree: centre press moved the rect {dx} px -> l=200 r=0, one commit, undo restores");
 
+}
 // ---- STRIAXFADETHREE (LEDGER SR9023): the face drags the audio crossfade bracket's edge (named tail block) ----
 
 /// A 4-tick crossfade on A1's cut at 10 (its bracket x 80..112 at zoom 8, in A1's foot band): a press on its right edge
@@ -12747,6 +12776,7 @@ fn striagapsthree_note_keep_and_close_sync() {
     assert_eq!(face.note.take().as_deref(), Some("close-gaps sync: closed 1 gap, removed 2 fades"));
     assert_eq!((face.state.timeline.clone(), face.state.undo_depth()), (tl.close_gaps_sync().unwrap(), 1));
     println!("striagapsthree: VERBS[{i}] = close-sync; V1 {:?}", face.state.timeline.tracks[0].clips);
+}
 // ---- STRIAEXPORTQUEUETHREE (LEDGER SR9042): GTK's Shift+Escape keys export-skip (named tail block) ----
 
 /// GTK's `Shift+Escape` skips the running export through the `export-skip` word: the queue is kept (unlike Esc) and B runs;
@@ -12790,6 +12820,7 @@ fn striaexportqueuethree_help_row_names_both_keys() {
     assert!(!face.on(&bandy::SMessage::BrowserText("Shift+Escape".into())), "a multi-char name is never text");
     println!("striaexportqueuethree: help row {:?}", row);
 
+}
 // ---- STRIALINKAUTOTHREE (LEDGER SR9039): the link words' keys (named tail block) ----
 const STRIALINKAUTOTHREE_KEYS: [(&str, &str); 6] = [("y", "link-av"), ("Y", "unlink"), ("Ctrl+l", "link"), ("Meta+l", "link"), ("Ctrl+Shift+L", "unlink-all"), ("Shift+Meta+L", "unlink-all")];
 
@@ -12967,6 +12998,7 @@ fn striaslipviewthree_slip_word_timecodes() {
     let (w, h) = (s.width / 2, s.height);
     assert_eq!(striaslipview_halves(&s).0.len(), (w * h * 4) as usize, "still two cells");
     println!("striaslipviewthree: slip+ -> {:?}", tcs);
+}
 // ---- STRIAMARKERCHAPTERS (LEDGER SR9046): an export writes its range's markers as a chapters sidecar (named tail block) ----
 
 /// Markers inside the marked range become `chapters.txt` beside the export (ffmetadata, ns from the range start; the
@@ -13176,6 +13208,7 @@ fn striatracksthree_headers_toggle_target_track_minus() {
     assert!(face.on(&input("headers")));
     assert_eq!(face.layout().left, 0);
     println!("striatracksthree: headers on (left {HEADER_W}), A2's header -> bare track- removed A2; a ruler click drops the target");
+}
 // ---- STRIAEXPORTPRESETSTHREE (LEDGER SR9021): stria reads THE preset table from the shared core (named tail block) ----
 #[test]
 fn striaexportpresetsthree_stria_reads_the_core_table() {
@@ -13192,6 +13225,7 @@ fn striaexportpresetsthree_stria_reads_the_core_table() {
         assert_eq!(scaled_size(w, h, d), timeline_core::export_presets::scaled_size(w, h, d));
     }
     println!("striaexportpresetsthree: {}", PRESETS.iter().map(|p| format!("{}={:?}", p.name, p.aac_kbps())).collect::<Vec<_>>().join(" "));
+}
 // ---- STRIAMARKERRANGES (LEDGER SR9052): a range end as a marker jump stop; `marker marks` on the face (named tail block) ----
 
 /// `marker marks` sits before `help`; `'` (marker+) stops at a range end and names it `M1 end`; `marker marks` sets the
@@ -13294,6 +13328,7 @@ fn striaxformthree_nudge_words_are_buttons() {
         assert_eq!(face.last_error.take(), Some(format!("{v}: {}", EditError::NoClip)));
     }
     assert_eq!(face.state.timeline, tl);
+}
 // ---- STRIAHISTORYSPLIT (LEDGER SR9056): the history line picked on the split preview Surface (named tail block) ----
 
 /// SR973's face split over Surfaces 0 (preview) and 1 (tracks): the message row is the preview Surface's.
@@ -13430,6 +13465,7 @@ fn striawaveformstereo_scan_keeps_both_channels() {
     assert!(m.chans.is_empty(), "a mono source keeps no channel tables");
     assert_eq!(m.lod.last().map(|top| top.len()), Some(1));
     println!("striawaveformstereo: stereo scan buckets={} chans={} L max={lmax} lod levels={}", p.buckets.len(), p.chans.len(), p.lod.len());
+}
 // ---- STRIAOPACITYKEYS (LEDGER SR9048): the opacity point words on the face, their note (named tail block) ----
 
 /// A typed `opacity-key 40` on the selected clip under the playhead is one undo step and reads the note
@@ -13485,6 +13521,7 @@ fn striapanautomation_face_words_set_and_clear_a_point() {
     assert!(input(&mut face, "pan-unkey"));
     assert_eq!((face.state.selected().unwrap().pan_keys.n, face.state.undo_depth()), (0, d0 + 2));
     println!("striapanautomation face: pan-key 1 then pan-unkey on audio clip (1, 1)");
+}
 // ---- STRIANORMALIZELUFS (LEDGER SR9054): `normalize lufs` — the clip's gain from its loudness, bounded by its true peak (named tail block) ----
 
 /// STRIANORMALIZELUFS (SR9054): the selected clip (track 1, index 0) of `face` measured alone at unity.
@@ -13638,6 +13675,7 @@ fn strianormalizelufs_gain_rule() {
     assert_eq!(g(&r(-30.0, -5.0), -2300), Some((400, true)));
     assert_eq!(g(&r(-30.004, f64::NEG_INFINITY), -2300), Some((700, false)));
     assert_eq!(g(&r(-12.0, -1.0), -2300), Some((-1100, false)));
+}
 // ---- STRIAKMARKERJUMP (LEDGER SR9064): the host KEYS rows match timeline_core's JUMP_KEYS (named tail block) ----
 // One character means one word on both faces: the kernel Player reads `timeline_core::editor::JUMP_KEYS`; the host face's
 // KEYS slice is a literal, so this test ties every shared jump byte to a KEYS row naming the same VERBS word.
@@ -13668,6 +13706,7 @@ fn striakinsert_face_keys_name_the_laying_words() {
         assert!(!timeline_core::editor::lays(w), "{w}");
     }
     println!("striakinsert: KEYS w d W D -> laying words (the Player's bytes, the same words)");
+}
 // ---- STRIASEQRATEEDL (LEDGER SR9053): the sequence rate in the document, animated files inside a sequence (named tail block) ----
 // A sequence reel's rate rides the EDL as `* UNA SEQRATE <reel> <n>[/<d>]`: `Sources::new` reads it, `add_sequence` takes it
 // when the pattern carries no `@R` (the pattern's own `@R` wins), and the face's save writes each sequence reel's open rate.
@@ -13785,6 +13824,7 @@ fn striaseqrateedl_animated_default_shows_first_frame() {
         assert!(sink.0[t].3 == [255u8, 255, 255, 255].to_vec(), "tick {t}: one tick per file shows its canvas 0");
     }
     println!("striaseqrateedl: no rate -> each tick its file's first canvas");
+}
 // ---- STRIAGAINENVELOPE (LEDGER SR9047): a clip's gain envelope through the render's mix and the face's words (named tail block) ----
 /// M3: a flat -6.02 dB envelope renders sample for sample as the clip gained -602; a ramp from -6 dB (source tick 10) to
 /// 0 dB (tick 14) is the -6 dB render before it and the plain render after it.
@@ -13850,6 +13890,7 @@ fn striatransitionkernel_edge_drag_note() {
     face.on(&btn(false, 110.0, 113.0));
     assert_eq!(face.note, None, "a press and release that did not move sets no note");
     assert_eq!(face.state.undo_depth(), 1);
+}
 // ---- STRIAXFORMKEYSNAV (LEDGER SR9069): the key / unkey buttons and the playhead to a clip's points (named tail block) ----
 /// STRIAXFORMKEYSNAV (SR9069): `pip key` / `pip unkey` are VERBS words just before `help` (their buttons); two points set
 /// through them, `pip prev` / `pip next` move the playhead between them with no undo step and the message row reads the
@@ -13909,6 +13950,7 @@ fn striakwaveform_wave_fill_scans_through_peaks_want() {
     let _ = face.paint();
     assert_eq!(face.wave_scans() as usize, want.len(), "a second paint scans nothing");
     println!("striakwaveform: face scans={} by peaks_want {want:?}", face.wave_scans());
+}
 // ---- STRIAHISTORYRIPPLE (LEDGER SR9072): a set edit's undo entry names its clip count (named tail block) ----
 
 /// A body drag of a two-clip set is `drag move (2 clips)` (`Drag::finish` arms `Drag::word` through `arm_word`, which
@@ -13936,6 +13978,7 @@ fn striahistoryripple_face_set_drag_and_delete() {
     assert_eq!(face.last_error.take().as_deref(), Some("undo 1: back to before \"delete (2 clips)\""));
     assert_eq!(face.state.undo_depth(), 1);
     println!("striahistoryripple: {line:?}");
+}
 // ---- STRIASTACK (LEDGER SR9066): three video layers rendered through the one mix (named tail block) ----
 
 /// V1 A[0,30)@0 (counter 0) opaque, V2 B[0,30)@0 (counter 1000) at 40 %, V3 C[0,10)@10 (counter 2000) at 50 %: an
@@ -14077,6 +14120,7 @@ fn striaxformhandles_face_paints_handles() {
     face.state.selection = sel;
     assert!(face.verb("pip off"));
     assert_ne!(&face.paint_role(Role::Whole)[o..o + 4], &timeline_core::view::HANDLE, "unplaced: no handle");
+}
 // ---- STRIACHAPTERSMP4 (LEDGER SR9076): an export's MP4 carries the range's markers as a Nero chpl (named tail block) ----
 
 /// The markers inside the exported range land in the MP4 itself (`moov/udta/chpl`: 100 ns starts from the range start,
@@ -14202,6 +14246,7 @@ fn striawavemulti_scan_reads_the_cache() {
     assert_eq!(three, first, "a changed media rescans");
     assert_eq!(three.chans.len(), 2);
     println!("striawavemulti: cache {} buckets={} lanes={}", cache.display(), three.buckets.len(), three.chans.len());
+}
 // ---- STRIAKXFORMKEYS (LEDGER SR9073): the placement key words on keys, the same byte pair on both faces (named tail block) ----
 /// STRIAKXFORMKEYS (SR9073): `p` / `P` (text) are `pip key` / `pip unkey` in the face's KEYS and in the kernel Player's
 /// EDIT_KEYS (vplay.rs, read as text: the kernel is not a host crate), each with a help phrase; `p` sets the point at the
@@ -14292,6 +14337,7 @@ fn striadropframeface_goto_seeks_as_a_view_word() {
     assert_eq!(face.state.playhead, face.state.timeline.end(), "clamped as every seek");
     assert_eq!((&face.state.timeline, face.state.undo_depth(), face.dirty()), (&before, 0, false));
     println!("striadropframeface: goto 00:00:01;00 -> 30 on 29.97; dropped and bare refused by name");
+}
 // ---- STRIAKCUTJUMP (LEDGER SR9091): the host KEYS rows match timeline_core's CUT_JUMP_KEYS (named tail block) ----
 // One key means one word on both faces: the kernel Player reads the arrow bytes of `timeline_core::editor::CUT_JUMP_KEYS`;
 // the host face's named keys (and AppKit's private-use arrows) must name the same words.
@@ -14404,6 +14450,7 @@ fn striakdur_host_words_keys_note() {
     assert_eq!(face.note, None);
     assert_eq!(face.state.timeline, before);
     assert_eq!(face.state.undo_depth(), 2);
+}
 // ---- STRIAGAINENVCURVE (LEDGER SR9083): the envelope curve and the crossfade's under layer through the render, the face's word (named tail block) ----
 /// One audio track of `clips` over source S0 (50 ticks), the explicit crossfades `xf`, rendered over `0..ticks`.
 fn striagainenvcurve_mix(clips: Vec<Clip>, xf: &[(i64, i64)], ticks: i64) -> Pcm {
@@ -14508,6 +14555,7 @@ fn striapanautowrite_face_pan_word_writes_the_point_and_reads_it() {
     assert_eq!((k.pan_keys.points().to_vec(), k.pan_cq8, face.state.undo_depth()), (vec![(c.src_in, 111i8)], 0, d0 + 1));
     assert_eq!((face.note.as_deref(), face.last_error.as_deref()), (Some("pan: R 87 keys 1"), None));
     println!("striapanautowrite face: pan- on a keyed clip -> {:?}", face.note);
+}
 // ---- STRIAOPACITYKEYSFACE (LEDGER SR9085): the key words on the transport, the step on a keyed clip names its curve (named tail block) ----
 
 /// `opacity-key` / `opacity-unkey` are VERBS words before `help`; after `opacity-key 40` at 12 the transport's
@@ -14714,6 +14762,7 @@ fn striaproxywatch_worker_in_flight_never_blocks_a_reload() {
     let _ = std::fs::remove_dir_all(&dir);
     println!("striaproxywatch worker: reload landed with the worker running, stale head and table dropped, re-asked");
 
+}
 // ---- STRIASTACKTOOL (LEDGER SR9093): the message row names the layer count under the playhead (named tail block) ----
 
 /// The STRIASTACK three-layer timeline (V1 A opaque, V2 B 40 %, V3 C[0,10)@10 50 %) on the face: at playhead 12 the
@@ -14748,6 +14797,7 @@ fn striastacktool_message_names_the_layers() {
     assert_eq!(face.message_text().as_deref(), Some("split: no such clip"), "an error wins over the note");
     assert_eq!((face.state.undo_depth(), &face.state.timeline), (0, &tl), "view-only");
     println!("striastacktool: stack: 3 layers at tick 12");
+}
 // ---- STRIAGAINENVDRAG (LEDGER SR9082): the envelope drag on the face, a click on the line, the env chords (named tail block) ----
 use timeline_core::view::{gain_env_rows, gain_y};
 
@@ -15025,6 +15075,7 @@ fn striawavecachepref_readonly_dir_falls_back() {
     assert_eq!(first.chans.len(), 2);
     std::fs::set_permissions(&ro, std::fs::Permissions::from_mode(0o755)).unwrap();
     println!("striawavecachepref: read-only dir root={root} alt={} buckets={}", alt.display(), first.buckets.len());
+}
 // ---- STRIACHAPTERSMKV (LEDGER SR9096): a Matroska export carries Chapters; a re-imported export shows its markers (named tail block) ----
 
 /// SR9076's fixture (markers 5 / 12 / 20, the last ranged to the range end; range 10..30) exported as Matroska and as MP4:
@@ -15058,6 +15109,7 @@ fn striachaptersmkv_export_reimports_markers() {
     assert!(!file.windows(4).any(|w| w == [0x10, 0x43, 0xA7, 0x70]), "no markers, no Chapters");
     assert!(Sources::from_media("RE", &file, 25).unwrap().unwrap().0.markers.is_empty());
 
+}
 // ---- STRIASTACKKERNEL (LEDGER SR9092): a layer that changes slot keeps its run (named tail block) ----
 
 /// SR9066's three-layer scene: the frames are the same model byte for byte, and the render opens three runs (B and A at
@@ -15208,6 +15260,7 @@ fn striagotomore_entry_paints_on_the_message_row() {
     assert!(striagotomore_key(&mut off, "Ctrl+g"));
     assert_eq!(off.paint(), blank, "labels off: byte-identical");
 
+}
 // ---- STRIAKSNAPSHOW (LEDGER SR9104): the snap-off badge on the ruler follows the face's snap default; a press on it turns snap on (named tail block) ----
 
 /// Rule: the face paints timeline_core's `paint_snap_badge` over its tracks chain: nothing while snap is on, the badge's
@@ -15264,6 +15317,7 @@ fn striaksnapshow_press_on_the_badge_turns_snap_on_without_a_scrub() {
     face.on(&nle3eslipdrag_btn(false, x, y, 0));
     assert_eq!((face.state.undo_depth(), face.dirty()), (0, false));
     println!("striaksnapshow: badge press -> snap on, playhead stays 3; a second press scrubs");
+}
 // ---- STRIAEXPORTRANGEBAND (LEDGER SR9099): the running entry's name and the queue depth on the band (named tail block) ----
 
 fn striaexportrangeband_name(d: &std::path::Path) -> String {
@@ -15504,6 +15558,7 @@ fn striaseqface_summary_names_holes() {
     src.add_sequence(s, &pat).unwrap();
     assert_eq!(src.summary(s).as_deref(), Some("seq 7..=9 4x4 2 of 3 files"), "a hole names the files found");
     println!("striaseqface: files 7, 9 -> seq 7..=9 4x4 2 of 3 files (orientation: striaseqthree_jpeg_exif6_is_upright)");
+}
 // ---- STRIAKCUTJUMPMORE (LEDGER SR9108): the host KEYS rows match timeline_core's END_JUMP_KEYS (named tail block) ----
 // One key means one word on both faces: the kernel Player reads the bytes of `timeline_core::editor::END_JUMP_KEYS`; the
 // host face's named keys (and AppKit's private-use Home / End) must name the same words, and move the playhead only.
@@ -15584,6 +15639,7 @@ fn striahistorynames_face_words() {
     let line = face.last_error.take();
     assert_eq!(line.as_deref(), Some("history: 2 kind W001 | 1 transition +1"));
     println!("striahistorynames: {line:?}");
+}
 // ---- STRIAKGAINENV (LEDGER SR9111): the face's press takes timeline_core's ONE press order (named tail block) ----
 
 /// M3: the host press through `Drag::begin_grab` keeps its order: on V1's dissolve at tick 10 the left edge zone begins
@@ -15620,6 +15676,7 @@ fn striakgainenv_face_order() {
     face.on(&nle3eslipdrag_btn(true, lx, ly, 0));
     assert_eq!(face.dragging().map(|d| d.kind), Some(DragKind::GainEnv), "a plain press on the line");
     println!("striakgainenv face: edge -> TransitionIn, middle -> picked, Shift on the line -> not GainEnv, plain -> GainEnv");
+}
 // ---- STRIAKREVERSE (LEDGER SR9095): `a` is the word `reverse` on the host face (the kernel Player's EDIT_KEYS `a` too) (named tail block) ----
 
 /// `a` (text) toggles the selected clip's reverse through the ONE word (one undo step each way), and the help names it.
@@ -15698,6 +15755,7 @@ fn striaproxyscan_export_started_before_a_reload_says_so() {
     assert!(!face.dirty());
     let _ = std::fs::remove_dir_all(&dir);
     println!("striaproxyscan export: {line}");
+}
 // ---- STRIAGAINENVDEL (LEDGER SR9110): a Shift-click removes an envelope point, a dragged one snaps (named tail block) ----
 /// M3: on A1's A[13,23)@0 with points (18, -6 dB) and (22, 0 dB): a Shift-click on the first dot (timeline tick 5) is ONE
 /// commit removing it with the note; undone, with the playhead at 7 a plain drag of that dot to x_of(6) + 3 snaps to the

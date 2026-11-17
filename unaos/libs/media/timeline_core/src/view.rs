@@ -312,7 +312,7 @@ pub fn paint_in(st: &EditorState, l: Layout, order: Order, mut labels: Option<&m
         if ruler_second(tl, t, fps) { // STRIATCTHREE (SR9030): a drop-frame base marks where the label's second changes (file tail)
             c.rect(x, ry + RULER_H as i64 / 2, x + 1, ty, TICK);
             if let Some(text) = labels.as_mut().filter(|_| l.zoom as i64 * fps >= 60 * l.squeeze.max(1) as i64) {
-                text.text(&mut c, ruler_tctimecode_in(tl, &mut tc, t, fps), x as f32 + 2.0, ry as f32 + 9.0, (x as i32, w as i32)); // STRIATCTHREE (SR9030): drop-frame labels on a drop-frame base (file tail)
+                text.text(&mut c, &ruler_tc(tl, t, fps), x as f32 + 2.0, ry as f32 + 9.0, (x as i32, w as i32)); // STRIATCTHREE (SR9030): drop-frame labels on a drop-frame base (file tail)
             }
         } else if l.zoom >= 4 {
             c.rect(x, ty - 3, x + 1, ty, TICK);
@@ -352,7 +352,7 @@ pub fn paint_in(st: &EditorState, l: Layout, order: Order, mut labels: Option<&m
         c.rect(x0, y0 + 2, x0 + HANDLE_W, y1 - 2, HANDLE);
         c.rect(x1 - HANDLE_W, y0 + 2, x1, y1 - 2, HANDLE); pan_curve(&mut c, &l, st, row, clip); paint_opacity_keys(&mut c, l, &clip, y0, y1); // STRIAPANAUTOWRITE (SR9084): the selected keyed audio clip's pan curve, nothing unkeyed (file tail); STRIAOPACITYKEYSFACE (SR9085): the primary's opacity curve and points (file tail)
     }
-    paint_grade_badges(&mut c, l, st); paint_links(&mut c, l, st); paint_xkeys(&mut c, l, st); paint_transitions(&mut c, l, st); paint_audio_xfades(&mut c, l, st, &mut labels); paint_headers(&mut c, l, st, labels.as_deref_mut()); paint_reverse_badges(&mut c, l, st); // STRIAAUDIOCROSSFADE (SR860): the explicit audio crossfades' brackets (file tail) // STRIAGRADEFACE (SR899): a graded clip's badge, nothing at identity (file tail) // STRIALINKTRIM (SR910): the chain mark on linked clips (file tail); STRIATRACKSTHREE (SR9038): the header column, nothing while `left` is 0 (file tail); STRIAXFORMKEYSNAV (SR9069): a keyed clip's point marks (file tail); STRIAREVERSEEDIT (SR9094): a reversed body's badge, nothing when none is reversed (file tail)
+    paint_grade_badges(&mut c, l, st); paint_links(&mut c, l, st); paint_xkeys(&mut c, l, st); paint_transitions(&mut c, l, st); paint_audio_xfades(&mut c, l, st, &mut labels); paint_headers(&mut c, l, st, &mut labels); paint_reverse_badges(&mut c, l, st); // STRIAAUDIOCROSSFADE (SR860): the explicit audio crossfades' brackets (file tail) // STRIAGRADEFACE (SR899): a graded clip's badge, nothing at identity (file tail) // STRIALINKTRIM (SR910): the chain mark on linked clips (file tail); STRIATRACKSTHREE (SR9038): the header column, nothing while `left` is 0 (file tail); STRIAXFORMKEYSNAV (SR9069): a keyed clip's point marks (file tail); STRIAREVERSEEDIT (SR9094): a reversed body's badge, nothing when none is reversed (file tail)
     // The playhead, through the ruler and the tracks.
     let px = l.x_of(st.playhead);
     c.rect(px, ry, px + 1, h as i64, PLAYHEAD);
@@ -595,7 +595,7 @@ pub enum DragKind {
     Slip,
     /// NLE3ESLIPDRAG (SR760): the slip modifier on the selected clip's trim handle (`EditorState::slide_selected`).
     Slide, XfadeIn, XfadeOut, // STRIAXFADETHREE (SR9023): the explicit audio crossfade bracket's left / right edge (file tail)
-    Slide, Source, // STRIASOURCEDRAG (SR9081): a press on the loaded source's preview dropped on a track (`Drag::begin_source`, file tail)
+    Source, // STRIASOURCEDRAG (SR9081): a press on the loaded source's preview dropped on a track (`Drag::begin_source`, file tail)
     GainEnv, // STRIAGAINENVDRAG (SR9082): a point of the selected audio clip's gain envelope (Drag::begin_gain_env, file tail)
     Pan, PanPoint, // STRIAPANDRAGPT (SR9112): a pan point of the selected keyed AUDIO clip (`EditorState::move_pan_key`; `delta` is the source-tick change, the pan change is the pointer's y travel) (file tail); STRIAPANNEXT (SR994): the selected AUDIO clip's pan grip (`EditorState::set_selected_pan`; `delta` is the pan change in cq8, not ticks) (file tail)
 }
@@ -1012,7 +1012,7 @@ impl Drag {
             snap: !nosnap,
             additive: false, toggle: false,
             guide: None,
-            ripple: false, roll: false, // STRIAROLLMORE (SR954)
+            ripple: false, ripple_all: false, roll: false, // STRIAROLLMORE (SR954)
         })
     }
     /// The edge drag's ONE commit: the transition `(track, idx)` selected, then `set_transition_dur` of the pointer's length.
@@ -2836,6 +2836,7 @@ impl DragKind {
             DragKind::Move => Some("drag move"),
             DragKind::Slip => Some("drag slip"),
             DragKind::Slide => Some("drag slide"),
+            DragKind::XfadeIn => Some("drag crossfade in"), DragKind::XfadeOut => Some("drag crossfade out"), DragKind::Source => Some("drag source"), DragKind::GainEnv => Some("drag gain point"), DragKind::Pan | DragKind::PanPoint => Some("drag pan"), // fold: the kinds siblings added
             DragKind::Marquee | DragKind::Scrub => None,
         }
     }
@@ -3094,6 +3095,7 @@ pub fn opacity_label(label: alloc::string::String, pct: u8) -> alloc::string::St
         return label;
     }
     alloc::format!("{label} {pct}%")
+}
 // ---- STRIATHUMBNAILSMORE (LEDGER SR949): a wide video clip's filmstrip and tail (named tail block) ----
 // A video clip body at least two heads wide shows more than its head: [`head_tiles`] (THE tile rule, read by BOTH this
 // painter and the face's fill, Stria's `Thumbs::fill_strip`) lays the head (`src_in`) at the body's left, the TAIL
@@ -3258,6 +3260,8 @@ mod strip_tests {
         assert!(box_is(&buf, l.w, x0, y0, &marked(0)));
         let bar = clip_colour(0, Kind::Video);
         assert!((x0 + 48..x1).all(|x| px(&buf, l.w, x, y0 + 10) == bar), "undecoded middles and tail keep the bar");
+    }
+}
 // ---- STRIAMULTISELECTMORE (LEDGER SR950): the set toggle at a still release, the set dragged to another row (named tail block) ----
 // `Drag.toggle` is set by `begin_with` when a shift-press lands on a clip already in the set; the face's still release
 // calls [`Drag::release_still`], which takes that clip out (`EditorState::select_remove`: view-only, no commit). A
@@ -3337,6 +3341,8 @@ mod striamultiselectmore_tests {
         assert!(!d.toggle, "a shift-press on a non-member adds it");
         assert!(!d.release_still(&mut st));
         assert_eq!(st.set, alloc::vec![(0, 0), (0, 1)]);
+    }
+}
 // ---- STRIAROLLMORE (LEDGER SR954): the roll tool's drag (named tail block) ----
 // No modifier and no hit region is free on the selected clip's edge zone, so a roll drag is a FACE TOOL: the host face
 // passes its tool flag to [`Drag::rolled`] right after `Drag::begin_with` (whose signature the kernel calls, unchanged).
@@ -3459,6 +3465,8 @@ mod striarollmore_tests {
         assert_eq!(d.trim_exclude(), alloc::vec![(0, 0), (0, 1)]);
         d.update(&st, x + 3.25 * z, y);
         assert_eq!((d.delta, d.guide), (3, Some(13)));
+    }
+}
 // ---- STRIARIPPLEMORE (LEDGER SR953): a ripple drag snaps the edge that moves (named tail block) ----
 // A ripple trim keeps the clip's start, so the edge that MOVES on the timeline is its out edge: by `+delta` for a ripple
 // TrimOut and by `-delta` for a ripple TrimIn (the in point eats the clip from inside). `snap_ripple` snaps that edge
@@ -3547,6 +3555,8 @@ mod ripple_more_tests {
         assert_eq!((d.ripple, d.snap, d.delta, d.guide), (true, false, 3, None));
         assert_eq!(d.finish(&mut st), Ok(()));
         assert_eq!(st.timeline, tl.ripple_trim_in(0, 1, 13).unwrap());
+    }
+}
 // ---- STRIAZOOMFITMORE (LEDGER SR965): the view anchor rule (named tail block) ----
 // THE rule both faces apply to a stored view origin (the host face's `Face.view`, the kernel Player's `Edit.view`: a
 // wheel zoom's or a fit's `(t0, the playhead it was anchored at)`): the layout keeps that `t0` while the playhead is where
@@ -3561,6 +3571,8 @@ impl Layout {
             }
         }
         self
+    }
+}
 // ---- STRIACROPMORE (LEDGER SR960): the crop drag on the preview (named tail block) ----
 // NLE-CROP-DRAG: a press in the preview band within [`CROP_GRAB`] px of an edge of the picture rect `q` (the still letterboxed
 // into the band: `Canvas::blit_fit`'s ONE geometry, `SizePolicy::Letterbox.place`; a corner takes two sides) begins a
@@ -3630,8 +3642,8 @@ impl CropDrag {
     /// Each side's change since the press, 1/1000 of the picture: `[l, t, r, b]` (0 for a side not grabbed).
     pub fn deltas(&self) -> [i32; 4] {
         let (dx, dy) = (self.at.0 - self.origin.0, self.at.1 - self.origin.1);
-        let fx = (dx * 1000.0 / self.q.w.max(1) as f64).round() as i32;
-        let fy = (dy * 1000.0 / self.q.h.max(1) as f64).round() as i32;
+        let fx = libm::round(dx * 1000.0 / self.q.w.max(1) as f64) as i32;
+        let fy = libm::round(dy * 1000.0 / self.q.h.max(1) as f64) as i32;
         let (fx, fy) = self.move_clamp(fx, fy); let on = |b: u8| self.sides & b != 0; // STRIACROPTHREE (SR9032): a move keeps the rect's size (file tail)
         [if on(1) { fx } else { 0 }, if on(2) { fy } else { 0 }, if on(4) { -fx } else { 0 }, if on(8) { -fy } else { 0 }]
     }
@@ -3771,6 +3783,8 @@ mod striacropmore_tests {
         assert_eq!(at(239, 45), CROP_BADGE.to_vec());
         assert_eq!(at(150, 0), CROP_BADGE.to_vec());
         assert_eq!(at(150, 45), px[(45 * 320 + 150) * 4..(45 * 320 + 150) * 4 + 4].to_vec(), "inside untouched");
+    }
+}
 // ---- STRIABINMORE (LEDGER SR976): the bin's scroll thumb (named tail block) ----
 // When the sources overflow the bin canvas, a [`TICK`] thumb [`BIN_THUMB_W`] px wide at the canvas's right edge shows the
 // shown rows' share of the list and where they sit ([`bin_thumb`], `top` clamped by SR939's `bin_clamp`). Paint only: a
@@ -3860,6 +3874,8 @@ mod striabinmore_tests {
                 assert_eq!(px(&got, w, w as i64 - BIN_THUMB_W - 1, y), px(&base, w, w as i64 - BIN_THUMB_W - 1, y), "left of the thumb unchanged");
             }
         }
+    }
+}
 // ---- STRIAXFADEMORE (LEDGER SR980): the crossfade bracket names its curve (named tail block) ----
 // SR925 owed NLE-XFADE-CURVE-PAINT: the bracket plots its curve but never names it. With labels on, each explicit audio
 // crossfade's bracket (drawn by `paint_audio_xfades`, THE `transition_rect`) names its curve (`Curve::word`: `equal` /
@@ -4025,6 +4041,8 @@ mod striamultiselectnext_tests {
         assert_eq!(d.finish(&mut st), Ok(()));
         assert_eq!(st.timeline, tl0.move_many(&[(0, 0), (0, 1), (0, 2)], 5).unwrap(), "a shift-drag of a member moves the set");
         assert_eq!((st.selection, st.set.len(), st.undo_depth()), (Some((0, 1)), 3, 1), "the pressed clip is primary after");
+    }
+}
 // ---- STRIAPANNEXT (LEDGER SR994): the pan drag on the pan tick's strip (named tail block) ----
 // A press (no shift, no slip modifier) on the selected AUDIO clip's top [`PAN_GRIP_H`] px between its trim handles (the strip
 // SR897's [`pan_tick`] paints in) begins a [`DragKind::Pan`]: the pointer's x travel from the press, over [`pan_half`] px per
@@ -4077,6 +4095,8 @@ impl Drag {
     fn finish_pan(&self, st: &mut EditorState) -> Result<(), EditError> {
         let (p0, _) = self.pan_origin(st).ok_or(EditError::NoClip)?;
         st.set_selected_pan((p0 + self.delta).clamp(-127, 127) as i8)
+    }
+}
 // ---- STRIAMARKERJUMPKEYSNEXT (LEDGER SR984): a marker's colour and range bar on the ruler (named tail block) ----
 // [`paint_markers`] paints each triangle in [`marker_rgba`] of the marker's colour (index 0 is SR835's [`MARKER`], so a
 // default marker paints byte-identical) and, for a range marker (`len > 0`), a [`MARKER_BAR_H`]-row bar along the ruler's
@@ -4207,6 +4227,7 @@ mod striakmultisel_tests {
         assert_eq!(d.finish(&mut st), Ok(()));
         assert_eq!((st.selection, st.set.clone()), (Some((1, 0)), alloc::vec![(1, 0)]), "a plain marquee replaces the set");
     }
+}
 // ---- STRIAKTC (LEDGER SR9018): the playhead readout text, lifted from nle_face (named tail block) ----
 // SR872's `TcUnit` / `tc_text` and SR964's `tc_text_tb` moved byte for byte from `stria::nle_face` (which re-exports them), so
 // the host face's message-row readout and the kernel Player's view band (vplay.rs `band_tc`) read ONE text: [`tc_readout`] is
@@ -4267,6 +4288,7 @@ pub fn tc_text_tb(t: i64, tb: crate::Timebase, fps: u32, unit: TcUnit) -> alloc:
 /// (`Timeline::fps` else 25; an NTSC base at its real rate).
 pub fn tc_readout(tl: &Timeline, t: i64, unit: TcUnit) -> alloc::string::String {
     tc_text_tb(t, tl.tb, tl.fps().unwrap_or(25).max(1), unit)
+}
 // ---- STRIABINTHREE (LEDGER SR9025): the bin's row range and the thumb's inverse (named tail block) ----
 // A drag along a bin row picks a source range: the row's strip ([`bin_strip`], right of the swatch, left of SR976's thumb
 // column) maps x to the reel's ticks ([`bin_range`]), and the lay is the SAME word road, [`bin_range_word`] =
@@ -4465,6 +4487,8 @@ mod striacropthree_tests {
         assert_eq!(CropDrag::begin(&st, l, 160, 90, 80.0, 45.0).map(|d| d.sides), Some(1), "the edge still grabs one side");
         st.timeline = st.timeline.set_crop(0, 0, Crop::NONE).unwrap();
         assert!(CropDrag::begin(&st, l, 160, 90, 160.0, 45.0).is_none(), "an uncropped clip: nothing to move");
+    }
+}
 // ---- STRIAXFADETHREE (LEDGER SR9023): the audio crossfade bracket's edge drag (named tail block) ----
 // SR980 owed NLE-XFADE-WIDGET: the explicit audio crossfade's bracket (SR860's `paint_audio_xfades`) had its geometry inline
 // in the painter, so nothing could hit it. `Layout::xfade_rect` is now THE bracket geometry (the painter's and the hit's,
@@ -4527,6 +4551,7 @@ impl Drag {
             snap: !nosnap,
             additive: false,
             guide: None,
+            ripple: false, ripple_all: false, roll: false, toggle: false, // fold: fields siblings added
         })
     }
     /// The record on the head cut of clip `(track, idx)`.
@@ -4789,6 +4814,8 @@ mod striaripplethree_tests {
         let own = alloc::vec![(0, 0), (0, 1)];
         assert_eq!(d.all_riders(&st, own.clone(), c), own);
         assert_eq!(d.synced(true).all_riders(&st, own.clone(), c), alloc::vec![(0, 0), (0, 1), (1, 0), (1, 1)]);
+    }
+}
 // ---- STRIATCTHREE (LEDGER SR9030): the ruler reads a drop-frame base (named tail block) ----
 // `paint_in` rules a 30000/1001 or 60000/1001 timeline at its nominal: a long mark (and label) where the drop-frame label's
 // whole second changes (`edl::drop_number`), so the marks sit on `;00` (or `;02` / `;04` past a minute) labels, the text
@@ -4878,6 +4905,8 @@ impl Layout {
         }
         let start = -((-self.t0).div_euclid(s)) * s;
         (start..=t_end).step_by(s as usize)
+    }
+}
 // ---- STRIATRACKSTHREE (LEDGER SR9038): the track header column (named tail block) ----
 // NLE-TRACK-HEADER, opt-in: a face that asks for it ([`Layout::with_headers`]) gets a column [`HEADER_W`] px wide at the
 // left of the ruler and the rows; `left` moves every clip's x right by that width through THE two maps (`x_of` /
@@ -4913,7 +4942,7 @@ impl Layout {
 
 /// STRIATRACKSTHREE (SR9038): the header column over whatever ran left of the page: the ruler's corner, one header per row
 /// with a one-pixel edge, and the row's channel word. Nothing at all while `l.left` is 0.
-fn paint_headers(c: &mut Canvas, l: Layout, st: &EditorState, mut labels: Option<&mut dyn Text>) {
+fn paint_headers(c: &mut Canvas, l: Layout, st: &EditorState, labels: &mut Option<&mut dyn Text>) {
     if l.left == 0 {
         return;
     }
@@ -5009,6 +5038,8 @@ mod striathumbnailsthree_tests {
         std::println!("striathumbnailsthree: fade_in=4 zoom=8 tick1 bars={bars:?}");
         assert!(bars.windows(2).all(|w| w[0] <= w[1]), "nondecreasing inside the tick: {bars:?}");
         assert!(bars[7] > bars[0], "the bar grows inside one tick: {bars:?}");
+    }
+}
 // ---- STRIAXFORMTHREE (LEDGER SR9033): the placement drag on the preview (named tail block) ----
 // NLE-XFORM-DRAG: a press in the preview band on the rect of a PLACED primary (`Clip::xform` not [`crate::Xform::NONE`]),
 // the video clip at the playhead the schedule shows (`schedule::top`), begins an [`XformDrag`]: within [`XFORM_GRAB`] px of
@@ -5473,6 +5504,8 @@ mod striawaveformstereo_tests {
         stale.append(table(alloc::vec![9]));
         assert!(stale.lod.is_empty(), "append drops a pyramid built before");
         assert_eq!(stale.range_max(0, 5), 9);
+    }
+}
 // ---- STRIAKSNAP (LEDGER SR9063): the press's snap rule, one fn both faces call (named tail block) ----
 // STRIASNAPTOGGLE (SR892) gave the host face a snap default (`snap_off`, the `snap` word, `n`) and Alt / Option at the
 // press inverts it for that drag; the rule was written twice in nle_face.rs and nowhere the kernel Player could reach.
@@ -5520,6 +5553,8 @@ mod striaksnap_tests {
         let mut d = Drag::begin_with(&mut st, l, x, y, false, press_nosnap(false, true), false).unwrap();
         d.update(&st, to, y);
         assert_eq!((d.delta, d.guide), (19, None), "the default off moves raw");
+    }
+}
 // ---- STRIAKSCRUB (LEDGER SR9060): the scrub step's tick (named tail block) ----
 
 impl Drag {
@@ -5653,6 +5688,8 @@ mod striagainenvelope_tests {
         assert!(!lo.is_empty() && !hi.is_empty());
         assert!(hi[0] < lo[0], "0 dB sits higher than -12 dB: {hi:?} {lo:?}");
         assert!(rows(l2.x_of(4) - 1).len() >= 3, "the dot at source tick 4");
+    }
+}
 // ---- STRIAKTITLE (LEDGER SR9009): the title card's rules, both faces' (named tail block) ----
 /// STRIAKTITLE (LEDGER SR9009): a title card's frame size when nothing else sizes it (Stria's render and the kernel Player).
 pub const TITLE_SIZE: (u32, u32) = (1280, 720);
@@ -5751,6 +5788,8 @@ mod striaktitle_tests {
             (p, 0.0, 0.0)
         });
         assert_eq!((px, n), (8.0, 1));
+    }
+}
 // ---- STRIAKMETER (LEDGER SR9058): the one meter strip, its hold and clip latch, both faces (named tail block) ----
 //
 // Moved from Stria's nle_face.rs (NLE4C SR301, STRIAMETERSCLIPHOLD SR862, STRIAMETERCLIPVERB SR902, STRIAMETERSMORE
@@ -6010,6 +6049,8 @@ mod striakstereowave_tests {
         }
         assert_eq!(peaks_bytes(360_000, 2), 3 * peaks_bytes(360_000, 1), "stereo: three tables");
         assert!(peaks_bytes(360_000, 1) < 2 * 360_000 + 20, "a pyramid adds under the table's own size");
+    }
+}
 // ---- STRIAXFORMKEYSNAV (LEDGER SR9069): a keyed clip's placement points marked on its body (named tail block) ----
 // One 3 px x 7 px [`XKEY`] mark centred on each point a clip shows ([`crate::Clip::point_ticks`]), at the body's vertical
 // middle, painted over the selection and under the transitions and the playhead. An unkeyed clip paints nothing here.
@@ -6026,6 +6067,9 @@ fn paint_xkeys(c: &mut Canvas, l: Layout, st: &EditorState) {
                 let x = l.x_of(t);
                 c.rect(x - 1, ym - 3, x + 2, ym + 4, XKEY);
             }
+        }
+    }
+}
 // ---- STRIAKWAVEFORM (LEDGER SR9059): the peak want rule (named tail block) ----
 // WHICH source's peak table a face scans next for the waveforms [`paint_peaks`] paints: lifted from Stria's
 // `Face::wave_fill` so the host face and the kernel Player (vplay.rs `peaks_step`) read ONE rule. Every clip on an AUDIO
@@ -6098,6 +6142,8 @@ mod striakwaveform_tests {
             }
             assert_eq!(fed, peaks_of(rate, ch, &pcm, PEAKS_PER_SEC).buckets, "rate {rate}");
         }
+    }
+}
 // ---- STRIAHISTORYRIPPLE (LEDGER SR9072): the drag's one word fn (named tail block) ----
 // [`Drag::finish`] arms the word [`Drag::word`] gives: today the kind's word ([`DragKind::word`]). This is the one place a
 // drag's state beyond its kind names the entry: when SR850's `ripple` field folds, its arm is
@@ -6108,6 +6154,8 @@ impl Drag {
     /// The word this drag names its undo entry with; `None` for the kinds that commit nothing (marquee, scrub).
     pub fn word(&self) -> Option<alloc::string::String> {
         self.kind.word().map(|w| alloc::format!("{w} {:+}", self.delta)) // STRIAHISTORYNAMES (SR9106): the kind's word and the delta it commits (`drag slip -5`)
+    }
+}
 // ---- STRIAXFORMHANDLES (LEDGER SR9068): corner handles on a placed clip and the frame snap (named tail block) ----
 // NLE-XFORM-DRAG-HANDLES: [`XformDrag::rest`] is SR9033's own press rule (`XformDrag::begin`) pressed at the centre of the
 // selected clip's placed rect, so the handles show exactly where a press would begin a placement drag (a placed, selected
@@ -6391,6 +6439,7 @@ impl Drag {
             snap: !nosnap,
             additive: insert,
             guide: None,
+            ripple: false, ripple_all: false, roll: false, toggle: false, // fold: fields siblings added
         })
     }
     /// The rest of [`Drag::update`] for a source drag: the drop tick snapped, the row under the pointer when its kind is
@@ -6656,6 +6705,7 @@ impl Drag {
             snap: false,
             additive: false,
             guide: None,
+            ripple: false, ripple_all: false, roll: false, toggle: false, // fold: fields siblings added
         })
     }
     /// STRIAGAINENVDRAG (SR9082): the envelope the release commits and where its point lands: `(envelope, source tick,
@@ -7116,6 +7166,8 @@ mod striakwavepartial_tests {
         }
         assert_ne!(half, flat, "the scanned part paints");
         assert_ne!(half, full, "the unscanned part does not");
+    }
+}
 // ---- STRIAKMETERRESET (LEDGER SR9101): a crossfade's two sources summed into one track reading (named tail block) ----
 //
 // The kernel Player plays a crossfade span's under layer on a SECOND mixer source (vplay.rs `snd`), written apart from the
@@ -7294,6 +7346,8 @@ mod striakmeterreset_tests {
         let out = p.take(false, true, 1, 2, 1, vec![0.125, 0.25, 0.5, 0.5, 0.5, 0.5]);
         assert_eq!(out, vec![0.125, 0.25], "PAIR_MAX_S x rate 2 x 1 ch = 4 held");
         assert_eq!(p.take(true, false, 5, 2, 1, vec![0.5]), vec![1.0]);
+    }
+}
 // ---- STRIAXFORMHOVER (LEDGER SR9107): the hovered handle and the snap guides (named tail block) ----
 // NLE-XFORM-HANDLES-HOVER: the hovered handle IS the corner SR9033's press rule would grab ([`XformDrag::hover`] is
 // [`XformDrag::begin`] at the pointer, kept only with a corner); [`paint_xform_hover`] paints that corner's square
@@ -7438,6 +7492,8 @@ mod striaxformhover_tests {
         let at = |x: usize, y: usize| &out[(y * l.w as usize + x) * 4..(y * l.w as usize + x) * 4 + 4];
         assert_eq!(at(196, 65), &SELECT, "the hovered corner");
         assert_eq!(at(235, 65), &[0u8; 4], "another corner untouched");
+    }
+}
 // ---- STRIAKGAINENV (LEDGER SR9111): the press's ordered begins before begin_with, both faces (named tail block) ----
 // The host face tried three begins before `begin_with` and the kernel Player none, so the Player could not begin a transition
 // edge or an envelope drag. [`Drag::begin_grab`] is THE ordered list both faces call before their (unchanged) `begin_with`:
@@ -7535,6 +7591,8 @@ mod striakgainenv_tests {
         assert_eq!(Drag::begin_grab(&mut s, l, x, y, false, false, true), None, "slip");
         assert_eq!(Drag::begin_grab(&mut s, l, x, y + 10.0, false, false, false), None, "off the line");
         std::println!("striakgainenv: plain -> GainEnv, Shift / slip / off the line -> None");
+    }
+}
 // ---- STRIASOURCEGHOST (LEDGER SR9115): the source frame following a source drag (named tail block) ----
 // SR9081 owed NLE-SOURCE-DRAG-GHOST. While a `DragKind::Source` drag's pointer is over the tracks, a THUMB_W x THUMB_H box
 // above the pointer shows the loaded source's frame through the one blit road (`Canvas::rect`, `blit_fit`, `frame`, as
@@ -7661,6 +7719,8 @@ mod striasourceghost_tests {
         let (x0, y0) = ghost_box(&l, (x, y));
         assert_eq!(at(&got, &l, x0, y0), GUIDE);
         assert_eq!(at(&got, &l, x0 + THUMB_W / 2, y0 + THUMB_H / 2), FIELD);
+    }
+}
 // ---- STRIAREVERSEEDIT (LEDGER SR9094): a reversed clip body carries a small badge in the band (named tail block) ----
 // A "<<" (8x7, LABEL ink) at the body's BOTTOM-RIGHT corner, inside the out handle (HANDLE_W + 2 px in, 4 px up), so the
 // label (baseline y0 + 15), the selection handles and the marks / curves siblings paint on the body stay clear. Painted
@@ -7739,6 +7799,8 @@ mod striareverseedit_tests {
         assert_eq!(reverse_badge_box(0, 8, 0), None, "a narrow body gets none");
         extern crate std;
         std::println!("striareverseedit: badge box {:?}, {changed} px", (bx0, by0, bx1, by1));
+    }
+}
 // ---- STRIAGAINENVDEL (LEDGER SR9110): delete a gain point by a Shift-click, snap a dragged one (named tail block) ----
 // SR9082 owed NLE-GAIN-ENV-DRAG-DEL and NLE-GAIN-ENV-DRAG-SNAP. DELETE: a Shift press on the selected clip changes nothing
 // today (`select_add` of a selected clip; the unmoved additive release returns), so a Shift-CLICK (an unmoved additive Move
@@ -7897,6 +7959,8 @@ mod striagainenvdel_tests {
         let mut d = Drag::begin_with(&mut v, l, x, y, true, false, false).unwrap();
         d.update(&v, x, y);
         assert_eq!(d.gain_env_removal(&v), None, "video");
+    }
+}
 // ---- STRIAPANDRAGPT (LEDGER SR9112): drag a pan point on the curve (named tail block) ----
 // A press (no shift, no slip modifier) within [`PAN_PT_HIT`] px of a pan point's plus mark (SR9084's [`pan_curve`]: x at the
 // point's tick, y at [`pan_curve_y`] of its pan) on the selected AUDIO clip that carries pan points begins a

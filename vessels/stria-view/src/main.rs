@@ -2615,6 +2615,8 @@ mod striaslipviewmore_tests {
         face.frames();
         assert_eq!(slip_json(&face), "");
         println!("striaslipviewmore witness: at:12:0,slip+ -> ,\"slip\":\"128x48\"; undo -> cleared");
+    }
+}
 // ---- STRIAMARKERSMORE (LEDGER SR966): the Unmark All button and the `mark:<name>` token (named tail block) ----
 // The button fires THE `unmark all` word; `mark:<name>` is the witness's spelling of `mark <name>` (a name holding `:` or
 // `,` cannot ride a token). Both land on SR835 / SR895's words through `Face::verb`.
@@ -2641,6 +2643,8 @@ mod striamarkersmore_tests {
         println!("striamarkersmore witness: {}", markers_json(&face));
         assert_eq!(drive(&mut face, "unmark all"), vec!["unmarked 2 markers".to_string()]);
         assert_eq!(markers_json(&face), "");
+    }
+}
 // ---- STRIAEXPORTQUEUEMORE (LEDGER SR971): the witness's waiting export count (named tail block) ----
 /// The witness's `"queued"` field, only while export requests wait (`Face::export_queued`); the default line is unchanged.
 fn queued_json(face: &Face) -> String {
@@ -2675,6 +2679,8 @@ mod striaexportqueuemore_tests {
         assert!(!other.exists(), "the dropped request made nothing");
         let _ = std::fs::remove_dir_all(&dir);
         println!("striaexportqueuemore witness: ,\"queued\":1 then cleared");
+    }
+}
 // ---- STRIAFREEZEMORE (LEDGER SR970): the witness's word:arg tokens (named tail block) ----
 /// STRIAFREEZEMORE: `freeze:<len>`, `freeze-all:<len>`, `title:<text>`, `retitle:<text>` as the Input word `"<w> <rest>"`, `rest`
 /// everything after the FIRST `:` (so `freeze:00:00:01:00` keeps the timecode's colons); `None` for any other token.
@@ -2724,6 +2730,8 @@ mod striafreezemore_tests {
         assert_eq!(text(&face).as_deref(), Some("Bye: now"));
         assert_eq!(drive(&mut face, "nope:x"), vec!["bad token nope:x".to_string()]);
         println!("striafreezemore witness: title:Hello world -> T1, retitle:Bye: now -> {:?}", text(&face));
+    }
+}
 // ---- STRIACROPMORE (LEDGER SR960): the witness's crop drag on the preview picture (named tail block) ----
 #[cfg(test)]
 mod striacropmore_tests {
@@ -2746,6 +2754,8 @@ mod striacropmore_tests {
         assert_eq!(face.state.selected().map(|c| c.crop), Some(timeline_core::Crop { l: 100, t: 0, r: 0, b: 0 }));
         assert_eq!(face.state.undo_depth(), 1);
         assert!(face.crop_dragging().is_none());
+    }
+}
 // ---- STRIALINKMORE (LEDGER SR967): the `alone` button through `--do` (named tail block) ----
 mod strialinkmore_tests {
     /// `--do alone` with nothing selected names its refusal; on a linked pair it keeps the primary alone in the set with
@@ -2763,6 +2773,8 @@ mod strialinkmore_tests {
         assert_eq!(f.state.undo_depth(), 1, "link only: alone is no edit");
         let ids: Vec<&str> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.as_str(), _ => "" }).collect();
         assert_eq!(&ids[ids.len() - 2..], ["alone", "help"]);
+    }
+}
 // ---- STRIAGAPSMORE (LEDGER SR969): the witness's Close All button and `close-gaps:sync` token (named tail block) ----
 #[cfg(test)]
 mod striagapsmore_tests {
@@ -2787,6 +2799,8 @@ mod striagapsmore_tests {
         assert_eq!(face.state.timeline, tl0.close_gaps_sync().unwrap());
         assert_eq!(tl0.sync_gaps(), vec![(20, 25)]);
         println!("striagapsmore witness: close-gaps:sync -> {:?}", face.state.timeline.tracks[0].clips);
+    }
+}
 // ---- STRIAXFORMMORE (LEDGER SR975): the witness's nudge tokens (named tail block) ----
 #[cfg(test)]
 mod striaxformmore_tests {
@@ -2805,6 +2819,8 @@ mod striaxformmore_tests {
         assert!(drive(&mut face, "pip:up,pip:up").is_empty());
         assert_eq!(drive(&mut face, "pip:up"), vec![format!("pip up: {}", timeline_core::EditError::Xform)]);
         assert_eq!(face.state.undo_depth(), 5);
+    }
+}
 // ---- STRIAHELPMORE (LEDGER SR977): the witness's help query field on the bar (named tail block) ----
 #[cfg(test)]
 mod striahelpmore_tests {
@@ -2835,6 +2851,8 @@ mod striahelpmore_tests {
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!((f.help_shown(), f.help_query()), (false, None));
         println!("striahelpmore witness: find:slip -> {}", help_search_json(&word));
+    }
+}
 // ---- STRIABINMORE (LEDGER SR976): the bin's size and wheel tokens, the witness's first shown row (named tail block) ----
 
 /// `binsize:<w>:<h>` resizes the bin Surface and `binwheel:<n>` turns its wheel `n` notches (n > 0 = later rows), each a
@@ -2890,6 +2908,8 @@ mod striabinmore_tests {
         let mut plain = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
         assert_eq!(drive(&mut plain, "binwheel:1,binsize:9:9"), vec!["bad token binwheel:1".to_string(), "bad token binsize:9:9".to_string()]);
         println!("striabinmore witness: --split --bin --do binsize:320:18,binwheel:1,ruler:15,bin:0 -> B at 15 on V1, bintop 1");
+    }
+}
 // ---- STRIATRACKGAINKEYSNEXT (LEDGER SR983): the `mute:<ch>` / `solo:<ch>` tokens (named tail block) ----
 #[cfg(test)]
 mod striatrackgainkeysnext_tests {
@@ -2906,6 +2926,8 @@ mod striatrackgainkeysnext_tests {
         assert_eq!(drive(&mut face, "mute:A9"), vec![format!("mute A9: {}", timeline_core::EditError::NoTrack)]);
         assert_eq!(face.state.undo_depth(), 2);
         println!("striatrackgainkeysnext witness: mute:A1 + solo:V1 with no selection; mute:A9 -> {}", timeline_core::EditError::NoTrack);
+    }
+}
 // ---- STRIASNAPNEXT (LEDGER SR990): the witness's face note reading (named tail block) ----
 /// The witness's `"note"` field, only while a face note stands (`Face.note`, read by `message_text` after
 /// `last_error`); `"` becomes `'` as in `errors`. The default line is unchanged.
@@ -2931,6 +2953,8 @@ mod striasnapnext_tests {
         assert_eq!(drive(&mut f, "zoom+"), Vec::<String>::new());
         assert_eq!(note_json(&f), "");
         println!("striasnapnext witness: snap -> \"note\":\"snap: off\", key:n -> snap: on, zoom+ -> absent");
+    }
+}
 // ---- STRIAXFADEMORE (LEDGER SR980): the witness's note (named tail block) ----
 /// The witness's `"note"` field, only while the face's note stands (`Face::note`: a success reading such as
 /// `xfade: 10 equal`, no longer an error); the default line is unchanged.
@@ -2953,6 +2977,8 @@ mod striaxfademore_tests {
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(note_json(&face), r#","note":"xfade: 10 equal""#);
         println!("striaxfademore witness: {}", note_json(&face));
+    }
+}
 // ---- STRIATRANSITIONNEXT (LEDGER SR991): the `dur:SS:FF` / `dur:MM:SS:FF` short tokens (named tail block) ----
 
 #[cfg(test)]
@@ -2976,6 +3002,8 @@ mod striatransitionnext_tests {
         let before = face.state.clone();
         assert_eq!(drive(&mut face, "dur:0:9"), vec![format!("dur 0:9: {}", timeline_core::EditError::Transition)]);
         assert_eq!(face.state, before);
+    }
+}
 // ---- STRIAINSERTMARKSKEYSNEXT (LEDGER SR985): the insert-all / insert-marked-all / target buttons through `--do` (named tail block) ----
 
 #[cfg(test)]
@@ -3001,6 +3029,8 @@ mod striainsertmarkskeysnext_tests {
         assert_eq!(f.state.target, Some(1));
         assert!(errors.iter().any(|e| e.contains("video and audio tracks do not mix")), "{errors:?}");
         println!("striainsertmarkskeysnext witness: at:12:0,ruler:15,insert-all -> clip 15:0:10, A1 rippled; target:A1,insert -> {errors:?}");
+    }
+}
 // ---- STRIAEXPORTPRESETSNEXT (LEDGER SR989): the picked preset stays named on the message line (named tail block) ----
 
 #[cfg(test)]
@@ -3022,6 +3052,8 @@ mod striaexportpresetsnext_tests {
         assert_eq!(f.message_text().as_deref(), Some("export preset proxy"));
         assert!(presets_text().contains("proxy: h264 + aac:64 crf=32 scale=1/2"));
         println!("striaexportpresetsnext witness: {:?}", f.message_text());
+    }
+}
 // ---- STRIAPANNEXT (LEDGER SR994): the witness's face note (named tail block) ----
 /// The witness's `"note"` field, only while a note stands (`Face::note`: SR897's pan reading, a committed pan drag's); the
 /// default line is unchanged.
@@ -3045,6 +3077,8 @@ mod striapannext_tests {
         face.on(&SMessage::BrowserKey("Home".into()));
         assert_eq!(note_json(&face), "");
         println!("striapannext witness: pan+ -> note pan: R 13");
+    }
+}
 // ---- STRIAMARKERJUMPKEYSNEXT (LEDGER SR984): the Marker Colour / Marker Range buttons, the markers' style keys (named tail block) ----
 /// A marker's style keys inside its `"markers"` item: `,"colour":"<name>"` when not orange, `,"len":<ticks>` when a range;
 /// empty for a default marker (so the pinned witness lines are unchanged).
@@ -3317,6 +3351,8 @@ mod striapanautomation_tests {
         assert_eq!(face.state.selected().map(|c| c.pan_keys.n), Some(0));
         assert_eq!(face.state.undo_depth(), depth + 1);
         println!("striapanautomation witness: pan-key -0.5 then pan-unkey");
+    }
+}
 // ---- STRIAGAINENVELOPE (LEDGER SR9047): the `env:<dB>` token and the Env buttons (named tail block) ----
 #[cfg(test)]
 mod striagainenvelope_tests {
@@ -3346,6 +3382,8 @@ mod striagainenvelope_tests {
         assert_eq!(drive(&mut face, "env:x"), vec![format!("env x: {}", timeline_core::EditError::Gain)]);
         assert_eq!(face.state.undo_depth(), 3);
         println!("striagainenvelope witness: at:12:1,env:-6 -> ({s}, -600); env+ -> -500; env-del -> empty; env:x -> {}", timeline_core::EditError::Gain);
+    }
+}
 // ---- STRIAXFORMKEYSNAV (LEDGER SR9069): the witness's key / unkey buttons and point nav tokens (named tail block) ----
 #[cfg(test)]
 mod striaxformkeysnav_tests {
@@ -3427,6 +3465,8 @@ mod striadropframeface_tests {
         assert_eq!(drive(&mut f, "goto"), vec![String::from(nle_face::GOTO_USAGE)]);
         assert_eq!((f.state.undo_depth(), f.dirty()), (0, false));
         println!("striadropframeface witness: goto=00:00:01;00 -> 30; ;00 at minute 1 refused; bare goto -> usage");
+    }
+}
 // ---- STRIASPEEDREVERSE (LEDGER SR9067): the witness reads a reversed selected clip (named tail block) ----
 /// STRIASPEEDREVERSE: `,"reverse":true` while the selected clip plays backwards; empty otherwise, so every forward line is
 /// unchanged.
@@ -3471,6 +3511,8 @@ mod striagainenvcurve_tests {
         assert!(drive(&mut face, "env-curve").is_empty());
         assert_eq!(face.state.selected().unwrap().gain_env.curve(), timeline_core::Curve::Linear);
         println!("striagainenvcurve witness: at:12:1,env:-6,env-curve -> equal-power; env-curve -> linear");
+    }
+}
 // ---- STRIASOURCEDRAG (LEDGER SR9081): the witness drags the loaded source from the preview Surface onto a track (named tail block) ----
 // No new token: under `--split`, `aux:press` / `aux:move` / `aux:release` already reach the face stamped with the preview
 // Surface's number, which is the source drag's road (nle_face `source_drag_input`).
@@ -3499,6 +3541,8 @@ mod striasourcedrag_tests {
         assert_eq!(face.state.timeline, tl0.place(0, b, Mode::Overwrite).unwrap().place(1, b, Mode::Overwrite).unwrap());
         assert_eq!(face.state.undo_depth(), 1);
         println!("striasourcedrag witness: --split --bin --do binload:1,src-next,src-in,src-next,src-next,src-out,aux:alt:press:20:10,aux:move:{x}:{y},aux:release -> B 1..3 at 15 on V1 + A1, undo 1");
+    }
+}
 // ---- STRIAOPACITYKEYSFACE (LEDGER SR9085): `--do opacity-key:<n>` and the two key buttons (named tail block) ----
 #[cfg(test)]
 mod striaopacitykeysface_tests {
@@ -3523,6 +3567,8 @@ mod striaopacitykeysface_tests {
         assert_eq!(face.message_text().as_deref(), Some("opacity key cleared at 12"));
         assert_eq!(face.state.selected().map(|c| c.opacity_keys.is_empty()), Some(true));
         println!("striaopacitykeysface: buttons {:?}", &ids[n - 3..]);
+    }
+}
 // ---- STRIAWAVECACHEPREF (LEDGER SR9098): the peak cache as a saved preference (named tail block) ----
 // `stria.waveform.peak_cache` (prefs_core SCHEMA, Bool, default false) is read ONCE at start from Principia's store,
 // read-only (tabula `HighlightPrefs::load`'s shape; Principia stays the writer of record). `--peak-cache` turns the cache
@@ -3553,6 +3599,8 @@ mod striawavecachepref_tests {
         assert!(!peak_cache_from(None));
         assert!(!peak_cache_from(Some(PrefValue::Str("true".into()))));
         println!("striawavecachepref: pref true -> on; false / unset / string -> off");
+    }
+}
 // ---- STRIASEQFACE (LEDGER SR9088): the witness's `seqrate:<rate>` token (named tail block) ----
 #[cfg(test)]
 mod striaseqface_tests {

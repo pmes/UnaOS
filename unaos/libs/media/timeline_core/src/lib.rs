@@ -2077,7 +2077,6 @@ impl Timeline {
         Ok(tl)
     }
 }
-
 // ---- STRIATRACKADDREMOVE (LEDGER SR856): add / remove a track at its canonical slot, the xfade indices shifted (named tail block) ----
 // A new track goes to its CANONICAL slot (after the last track of its kind; with none, video first and audio last), so a
 // timeline built V1..Vn, A1..An stays so and an EDL save / reopen keeps every track index. The one carrier of a track index
@@ -2139,7 +2138,6 @@ impl Timeline {
         Ok(tl)
     }
 }
-
 // ---- STRIATRACKGAIN (LEDGER SR864): the per-track gain and the one heard-gain sum (named tail block) ----
 // `Track::gain_cdb` is a plain field of the Timeline value (undo, `dirty`, save follow), in the clip range
 // (`GAIN_MIN_CDB..=GAIN_MAX_CDB`, `validate`'s `EditError::Gain`). THE RULE: a layer is heard at its clip's gain PLUS its
@@ -2362,7 +2360,6 @@ impl Timeline {
         Ok(tl)
     }
 }
-
 // ---- STRIACOLORLIFT (LEDGER SR869): the per-clip grade, its op and THE per-pixel pass (named tail block) ----
 // A clip's colour grade: brightness / contrast / saturation, each in 1/1000 in `GRADE_MIN..=GRADE_MAX` (0 = unchanged).
 // [`Grade::apply`] is THE per-pixel pass (integer, straight RGBA, alpha untouched): saturation about the pixel's luma Y' by
@@ -3236,6 +3233,8 @@ impl Xform {
         }
         let xf = Xform { x: x as u16, y: y as u16, s: s as u16 };
         xf.ok().then_some(xf)
+    }
+}
 // ---- STRIAMULTISELECTMORE (LEDGER SR950): a set moved to another track (named tail block) ----
 // `move_many`'s all-leave / all-land with every clip landing `dtrack` tracks away: `move_clip`'s rules per clip (a track
 // that does not exist is `NoTrack`, one of the other kind is `Kind`), then `move_clip`'s road (`retarget_transitions`,
@@ -3269,6 +3268,8 @@ impl Timeline {
         tl.retarget_transitions(&self.carry_cuts(picks, dtrack))?; // STRIAMULTISELECTNEXT (SR998): a fully picked cut is carried (file tail)
         tl.validate()?;
         Ok(tl)
+    }
+}
 // ---- STRIACLIPSPEEDMORE (LEDGER SR951): a rated clip edits like a 1x clip — slide follows through src_at, the rippling speed change (named tail block) ----
 // `slide` makes its butted neighbours follow through ONE `follow_src`: at 1x the old `saturating_add` (so every 1x slide is
 // unchanged), at a rate the source point THE `Clip::src_at` of the PRE-move clip gives at the moved edge; the parent's
@@ -3392,6 +3393,8 @@ mod striaclipspeedmore_tests {
         assert_eq!(st.undo_depth(), 1, "a refusal pushes nothing");
         assert_eq!(st.verb("rspeed x"), None);
         std::println!("striaclipspeedmore: 2x drag -2 ticks ends at 3; rspeed 0.5 one undo step; rspeed 0 -> {}", EditError::Rate);
+    }
+}
 // ---- STRIARIPPLEMORE (LEDGER SR953): the ripple across every track (named tail block) ----
 // SR692's `ripple_trim` ripples ONE track, so a derived audio crossfade (the audio cut and the video transition at one
 // tick, `crossfade_of`) un-pairs. The all-tracks ripple runs that one `ripple_trim` on the primary's track and on every
@@ -3464,6 +3467,8 @@ impl Timeline {
             x.at += d;
         }
         Ok(())
+    }
+}
 // ---- STRIAFREEZEMORE (LEDGER SR970): retype a title source (named tail block) ----
 // A title's text lives on its ONE `Source` (`Source::title`, STRIATITLECLIP SR828); the render keys its still by text, so a
 // new text needs no cache work. `EditorState::retitle` commits this op's value as one undo step.
@@ -3497,6 +3502,8 @@ mod striafreezemore_tests {
         assert_eq!(back, tl, "only the text moved");
         assert_eq!(tl.set_title(a, "X"), Err(EditError::NoSource), "a media reel");
         assert_eq!(tl.set_title(SourceId(99), "X"), Err(EditError::NoSource), "no such source");
+    }
+}
 // ---- STRIAGAPSMORE (LEDGER SR969): close-gaps sync, the spans empty on every track (named tail block) ----
 // A sync gap is a span no clip of ANY track covers (the leading one, tick 0 to the first clip anywhere, included).
 // `close_gaps_sync` closes only those, shifting EVERY track by the same delta at the same edge through SR857's one
@@ -3570,16 +3577,13 @@ impl Xform {
     pub fn nudged(self, dx: i32, dy: i32) -> Option<Xform> {
         let xf = Xform::clamped(self.s as i32, self.x as i32 + dx, self.y as i32 + dy);
         (xf != self).then_some(xf)
+    }
+}
 // ---- STRIATRACKGAINKEYSNEXT (LEDGER SR983): the track's channel word both ways, ONE name rule (named tail block) ----
 // A track as a person names it is its kind's letter and its 1-based number within the kind (`V1`, `A2`):
 // [`Timeline::track_name`] is THE spelling (the face's message lines read it). [`Timeline::track_named`] is its inverse
 // over the EDL's channel parser (`V` / `V1`..`V9`, `A` / `A1`..`A9`, uppercase only): the nth track of that kind.
 impl Timeline {
-    /// Track `ti`'s name (`V1`, `A2`); `None` for no such track.
-    pub fn track_name(&self, ti: usize) -> Option<String> {
-        let k = if self.tracks.get(ti)?.kind == Kind::Video { "V" } else { "A" };
-        Some(alloc::format!("{k}{}", self.track_number(ti)?))
-    }
     /// The index of the track a channel word names; `None` for a word that is not a channel or names no track.
     pub fn track_named(&self, word: &str) -> Option<usize> {
         let (kind, num) = edl::channel(word)?;
@@ -3608,6 +3612,8 @@ mod striatrackgainkeysnext_tests {
             assert_eq!(tl.track_named(bad), None, "{bad}");
         }
         assert_eq!(tl.track_name(4), None);
+    }
+}
 // ---- STRIAINSERTMARKSKEYSNEXT (LEDGER SR985): the all-tracks insert's room on the other tracks (named tail block) ----
 // `Mode::InsertAll` rides THE one `Timeline::place`: its Insert arm makes room on the target track, then `ripple_others`
 // makes the same room on every other track (the clip spanning `at` split there, every clip from `at` on later by `len`),
@@ -3676,6 +3682,8 @@ impl Timeline {
         }
         pre.audio_xfades.sort_by_key(|x| (x.track, x.at));
         pre
+    }
+}
 // ---- STRIAMARKERJUMPKEYSNEXT (LEDGER SR984): a marker's colour and range length (named tail block) ----
 // SR835's `Marker` carries a colour (`colour`, an index into [`MARKER_COLOURS`], 0 = the orange every marker had) and a
 // range length (`len` ticks from `at`, 0 = a point marker). Both are set only through the pure ops below and the editor's
@@ -3788,6 +3796,8 @@ impl Timeline {
         }
         let fit = self.source(src).map_or(SizePolicy::Letterbox, |r| r.size_policy);
         Some(xform_frame(top, under, w, h, self.crop_at(ti, s.out_t, false), fit, xf, m.t))
+    }
+}
 // ---- STRIAKCROP (LEDGER SR9010): a step's reel fit, lifted from stria nle.rs (named tail block) ----
 // The size policy a video step places (and crops) its frame by: both faces call it (stria nle.rs `reel_fit`, the kernel
 // Player's crop in vplay.rs), so the Adopt-in-a-mix rule lives once.
@@ -3800,6 +3810,8 @@ impl Timeline {
             SizePolicy::Adopt if !alone => SizePolicy::Letterbox,
             p => p,
         }
+    }
+}
 // ---- STRIAKTRACKADD (LEDGER SR9007): the note a `track-` removal leaves, one text for both faces (named tail block) ----
 // A removal takes the track's clips with it, so each face names what went: the host face's `note` (nle_face.rs
 // `track_remove_verb`) and the kernel Player's `[nle] edit track-` line (vplay.rs `edit_track_note`) both print this text,
@@ -3896,6 +3908,7 @@ mod striakfreeze_tests {
         assert!(steps.iter().filter(|s| s.kind == Kind::Video && (7..=57).contains(&s.out_t)).all(|s| s.src_t == 7 && s.seek.is_none()));
         std::println!("striakfreeze: freeze at 7 for 50 -> held ticks 7..57 ({})", held.len());
     }
+}
 // ---- STRIAGAPSTHREE (LEDGER SR9028): one close-gaps body, keep a faded gap open, the all-tracks close validated once (named tail block) ----
 // SR857's per-track loop (with SR909's black rule folded on its `if at > end` line) is the ONE body `close_gaps_on`: the plain
 // close, the keep close and the all-tracks fast path call it; it neither clones nor validates. `keep` leaves open an inner gap
@@ -4274,6 +4287,8 @@ mod striafreezethree_tests {
         assert_eq!(back, tl, "only the style moved");
         assert_eq!(tl.set_title_style(a, s), Err(EditError::NoSource), "a media reel");
         assert_eq!(tl.set_title_style(SourceId(99), s), Err(EditError::NoSource), "no such source");
+    }
+}
 // ---- STRIAEXPORTPRESETSTHREE (LEDGER SR9021): THE export preset table, shared by both rings (named tail block) ----
 /// THE export preset table (SR871's rows, SR989's scale), moved here unchanged so the host export (`stria::nle_export`
 /// re-exports every name) and the kernel's `nle export --preset` (`video/export.rs`) read the same rows.
@@ -4468,6 +4483,9 @@ impl Timeline {
         }
         let mut tl = self.clone();
         clip_mut(&mut tl, track, idx)?.xkeys = keys;
+        Ok(tl)
+    }
+}
 // ---- STRIAOPACITYKEYS (LEDGER SR9048): animated opacity, the points and their one reader (named tail block) ----
 // A clip may carry up to [`OPACITY_KEYS_MAX`] opacity points (source tick, percent) on its SOURCE ticks, so split, trims,
 // moves and rolls keep the curve with the picture and no op edits them. [`Clip::opacity_at`] is the ONE reader: no
@@ -4627,6 +4645,10 @@ impl Timeline {
         if !any {
             return Err(EditError::OpacityKey);
         }
+        tl.validate()?;
+        Ok(tl)
+    }
+}
 // ---- STRIAPANAUTOMATION (LEDGER SR9050): per-clip pan points, linear between (named tail block) ----
 // A clip's [`Clip::pan_keys`] are up to [`PAN_KEYS_MAX`] points `(source tick, pan_cq8)` sorted by tick. On SOURCE ticks so a
 // trim, slip or split (`..c` gives both halves every point) keeps the curve on the material. [`Clip::pan_at`] is THE pan
@@ -4727,7 +4749,6 @@ impl Timeline {
         Ok(tl)
     }
 }
-
 // ---- STRIAGAINENVELOPE (LEDGER SR9047): a clip's gain keyframes on its source ticks (named tail block) ----
 // A clip carries up to [`GAIN_ENV_MAX`] points `(source tick, centi-dB offset)`, ticks strictly increasing, each offset in
 // `GAIN_MIN_CDB..=GAIN_MAX_CDB`. The heard gain at source tick `s` is `gain_cdb + gain_env.at(s)` (plus the track's):
@@ -4823,10 +4844,6 @@ impl GainEnv {
 }
 
 impl Clip {
-    /// STRIAGAINENVELOPE (SR9047): the source tick heard at timeline tick (edge) `t` (past the ends too).
-    pub fn src_tick(&self, t: i64) -> i64 {
-        self.src_in + (t - self.at)
-    }
 }
 
 impl Timeline {
@@ -4882,6 +4899,8 @@ mod striagainenvelope_tests {
         assert_eq!(tl.set_gain_env(a, 3, e), Err(EditError::NoClip));
         let sp = tl.split(a, 10).unwrap();
         assert!(sp.tracks[a].clips.iter().all(|c| c.gain_env == e));
+    }
+}
 // ---- STRIAXFORMKEYSNAV (LEDGER SR9069): the timeline ticks a keyed clip shows its points at (named tail block) ----
 // A clip's placement points sit on SOURCE ticks ([`XKeys`]); [`Clip::point_tick`] maps one back to the timeline (the
 // inverse of [`Clip::src_tick`], rate 1) and [`Clip::point_ticks`] yields only the points the clip SHOWS (a trim can leave
@@ -4925,6 +4944,8 @@ impl XKeys {
             e => e.apply(schedule::Frac { num: num * XEASE_Q / den, den: XEASE_Q }),
         }
 
+    }
+}
 // ---- STRIACHAPTERSMP4 (LEDGER SR9076): the in-range markers and their chapter starts (named tail block) ----
 // THE in-range rule of an export's chapters (`span.start <= at < span.end`, tick order), read by SR9046's ffmetadata
 // `chapters` and by `chapter_starts`, the (start ns from the range start, title) list the MP4's `chpl` carries.
@@ -5164,6 +5185,8 @@ mod striagainenvcurve_tests {
         assert_eq!(one.curve(), Curve::EqualPower, "one point left keeps the curve");
         assert_eq!(one.without(20).unwrap(), GainEnv::EMPTY);
         assert_ne!(q, e);
+    }
+}
 // ---- STRIACHAPTERSMKV (LEDGER SR9096): a chapter's end and chapters laid back as markers (named tail block) ----
 // A ranged marker's chapter ends where SR9046's ffmetadata ends it (`min(at + len, span.end)`, ns from the range start);
 // a point marker carries no end (the next chapter's start is the reader's). A media file's chapters ((start ns, title),
@@ -5206,6 +5229,8 @@ mod striachaptersmkv_tests {
         assert_eq!(r.chapter_end(&r.markers[0], &(10..100)), Some(1_600_000_000));
         let p = tl.mark(20, "P").unwrap();
         assert_eq!(p.chapter_end(&p.markers[0], &(10..30)), None);
+    }
+}
 // ---- STRIAREVERSEEDIT (LEDGER SR9094): cut, trim and slide-follow work on a reversed clip (named tail block) ----
 // A reversed clip shows its `src_out` side at its timeline START and its `src_in` side at its END (SR9067's descending
 // `src_at`). THE cut `cut_halves` cuts either direction: the head keeps the high source ticks on a reversed clip (forward:
@@ -5345,22 +5370,15 @@ mod striareverseedit_tests {
         assert_eq!(st.selected(), Some(r(10, 17, 2)), "rtrim in: the head shortens, the start stays");
         assert_eq!(st.undo_depth(), 7, "one undo step each");
         std::println!("striareverseedit: ] } mark-in mark-out drag drag rtrim on R[10,20)@0 -> {:?}", st.selected());
+    }
+}
 // ---- STRIAHANDLEFIT (LEDGER SR9117): a step's reel fit, lifted from stria nle.rs (named tail block) ----
 // The size policy a video step places its frame by: both faces call it (stria nle.rs `reel_fit`, the kernel Player's
 // mix fit in vplay.rs `edl_mix`), so the Adopt-in-a-mix rule lives once. Sibling SR9010 lifts the same fn under the
 // same name and body: the fold keeps one.
 
 impl Timeline {
-    /// Source `src`'s size policy as a step places its frame (absent: Letterbox). `alone` is false inside a transition:
-    /// the mix is one size, so Adopt mixes as Letterbox there.
-    pub fn reel_fit(&self, src: SourceId, alone: bool) -> SizePolicy {
-        match self.source(src).map_or(SizePolicy::Letterbox, |s| s.size_policy) {
-            SizePolicy::Adopt if !alone => SizePolicy::Letterbox,
-            p => p,
-        }
-    }
 }
-
 // ---- STRIACHAPTERSRANGE (LEDGER SR9121): a read-back chapter end as a ranged marker (named tail block) ----
 // NLE-CHAPTERS-RANGE-PROBE: a chapter read back with an end (Matroska ChapterTimeEnd, demux_core `facts::chapters_of`)
 // becomes a ranged marker through the one `range_marker` (`Marker.len` = end tick - start tick); an end at or before its

@@ -966,6 +966,7 @@ fn striatransitionnext_dur_short_timecode() {
     let mut st = timeline_core::editor::EditorState::new(tl);
     st.select_transition(0, 0).unwrap();
     assert_eq!(st.verb("dur 00:07"), Some(Err(EditError::Transition)));
+}
 // ---- STRIAKSLIP (LEDGER SR9002): THE dispatch takes the faces' slip / slide step words (named tail block) ----
 // The kernel Player's `,` / `.` keys name `slip-` / `slip+` and hand them to `EditorState::verb` as the host face does:
 // each word is its `slip <d>` / `slide <d>` twin (same result, same timeline, same undo depth); any other count is not a

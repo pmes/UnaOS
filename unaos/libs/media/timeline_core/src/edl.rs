@@ -1408,6 +1408,7 @@ fn xform_line(c: &Clip) -> String {
         return String::new();
     }
     format!("* UNA XFORM {} {} {}\n", c.xform.x, c.xform.y, c.xform.s)
+}
 // ---- STRIATCMORE (LEDGER SR964): drop-frame timecode text (named tail block) ----
 // SMPTE drop-frame labels for the NTSC rates (30000/1001 at nominal 30, 60000/1001 at nominal 60): `drop` = nominal / 15
 // frame NUMBERS (2 or 4) are skipped at the start of every minute except each tenth, so the label keeps wall-clock time.
@@ -1553,6 +1554,7 @@ fn drop_write(s: String, tl: &Timeline) -> String {
         Ok(timecode_drop(((num(0) * 60 + num(3)) * 60 + num(6)) * nom + num(9), nominal))
     })
     .unwrap_or(s)
+}
 // ---- STRIAPERFTHREE (LEDGER SR9037): the timecode written into a caller's buffer (named tail block) ----
 /// `HH:MM:SS:FF` for `t` at `fps` written into `out` (cleared first), returned as a str: THE timecode grammar ([`timecode`]
 /// wraps it), so the ruler's paint reuses one buffer for every second mark instead of a String each.
@@ -1564,6 +1566,7 @@ pub fn timecode_in(out: &mut String, t: i64, fps: u32) -> &str {
     out.clear();
     let _ = write!(out, "{:02}:{:02}:{:02}:{:02}", s / 3600, (s / 60) % 60, s % 60, ff);
     out.as_str()
+}
 // ---- STRIAFREEZETHREE (LEDGER SR9029): the `* UNA TITLESTYLE` line (named tail block) ----
 // `* UNA TITLESTYLE <reel> <size> <align> <RRGGBB>` is a title source's non-default style ([`crate::TitleStyle::words`]),
 // written right after its `* UNA TITLE` line and only when the style is not [`crate::TitleStyle::DEFAULT`], so every EDL
@@ -1678,6 +1681,7 @@ fn xkey_comment(l: &str, line: usize, clip: Option<&mut Clip>) -> Result<(), Edl
 /// STRIAXFORMKEYS: the clip's `* UNA XKEY` lines, or nothing when it has no points.
 fn xkey_lines(c: &Clip) -> String {
     c.xkeys.iter().map(|(t, xf)| format!("* UNA XKEY {} {} {} {}\n", t, xf.x, xf.y, xf.s)).collect()
+}
 // ---- STRIAOPACITYKEYS (LEDGER SR9048): the `* UNA ALPHAKEYS` line (named tail block) ----
 // `* UNA ALPHAKEYS <tick>:<pct> ...` is the event line just above's opacity points ([`crate::Clip::opacity_keys`]: source
 // ticks, percents 0..=100), ONE line written after its `* UNA ALPHA` line and only when the clip has points (every other
@@ -1715,6 +1719,7 @@ fn alpha_keys_line(c: &Clip) -> String {
     }
     let pairs: Vec<String> = c.opacity_keys.iter().map(|(t, p)| format!("{t}:{p}")).collect();
     format!("* UNA ALPHAKEYS {}\n", pairs.join(" "))
+}
 // ---- STRIAPANAUTOMATION (LEDGER SR9050): the `* UNA PANKEYS` line (named tail block) ----
 // `* UNA PANKEYS <tc>=<cq8> ...` is the event's [`crate::PanKeys`]: every point, its SOURCE tick as timecode and its pan
 // as an integer, in tick order; written only when the clip has points (after `* UNA PAN`), read onto the event line just
@@ -1750,6 +1755,7 @@ fn pankeys_line(c: &Clip, fps: u32) -> String {
     }
     let w: Vec<String> = c.pan_keys.points().iter().map(|&(s, p)| format!("{}={}", timecode(s, fps), p)).collect();
     format!("* UNA PANKEYS {}\n", w.join(" "))
+}
 // ---- STRIASEQRATEEDL (LEDGER SR9053): the `* UNA SEQRATE` line (named tail block) ----
 // `* UNA SEQRATE <reel> <n>[/<d>]` is an image-sequence reel's own rate in frames a second ([`crate::Source::seq_rate`],
 // reduced), written right after that reel's SOURCE (SIZE, TITLE) lines and only when set, so an EDL with no sequence rate
@@ -1793,6 +1799,7 @@ fn seqrate_q(r: &str) -> Option<(u64, u64)> {
         (x, y) = (y, x % y);
     }
     Some((n / x, d / x))
+}
 // ---- STRIAGAINENVELOPE (LEDGER SR9047): the `* UNA GENV` line (named tail block) ----
 // `* UNA GENV <tc> <cdb> [<tc> <cdb> ...]` is the event's gain envelope ([`crate::Clip::gain_env`]): each pair a SOURCE
 // timecode and a centi-dB offset, in tick order. Written under the event (after its GAIN / FADE / XFADE lines) only when
@@ -1950,6 +1957,7 @@ pub fn tc_entry(s: &str, tl: &Timeline) -> Result<i64, String> {
     }
     let rate = tl.fps().or(ntsc_nominal(tl.tb)).unwrap_or(25).max(1);
     parse_tc(s, rate, 0).map_err(|_| shape())
+}
 // ---- STRIASPEEDREVERSE (LEDGER SR9067): the M2 sign — a reversed clip (named tail block) ----
 // A reversed clip writes its M2 line at any rate (1x included) with the speed negated (`-025.0` at 25 fps 1x); the reader
 // takes ONE leading `-` as `reverse`, a second sign or a zero speed stays `Rate`. A forward 1x clip writes no M2 (unchanged).
@@ -1985,6 +1993,8 @@ mod striaspeedreverse_tests {
         let twice = one.replacen("-025.0", "--025.0", 1);
         assert!(matches!(parse(&twice, 25), Err(EdlError::Edit(EditError::Rate))), "two signs");
         std::println!("striaspeedreverse: M2 -025.0 / -050.0 round trip byte-identical; forward 1x writes none");
+    }
+}
 // ---- STRIAGAINENVCURVE (LEDGER SR9083): the GENV line's curve word (named tail block) ----
 // `* UNA GENV EQUAL <tc> <cdb> ...` is an equal-power envelope ([`crate::Curve::EqualPower`], the `* UNA XFADE EQUAL`
 // precedent); absent = linear, so a linear envelope writes as before. `EQUAL` with no pair is refused as GENV refuses any
@@ -2047,6 +2057,8 @@ pub fn tc_delta(s: &str, tl: &Timeline) -> Result<i64, String> {
         Some(b'+') => tc_entry(&s[1..], tl),
         Some(b'-') => tc_entry(&s[1..], tl).map(|t| -t),
         _ => tc_entry(s, tl),
+    }
+}
 // ---- STRIAHISTORYNAMES (LEDGER SR9106): a transition kind's code text, ONE fn (named tail block) ----
 // The CMX transition field's code (`code_field`) and the editor's `kind <code>` undo word read the same text.
 

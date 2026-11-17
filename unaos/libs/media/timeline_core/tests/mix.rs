@@ -609,6 +609,7 @@ fn striapannext_pan_drag_on_the_grip() {
     let vy = vl.row_y(0) as f64 + 2.0;
     assert_eq!(Drag::begin_with(&mut vs, vl, x, vy, false, false, false).map(|d| d.kind), Some(DragKind::Move), "no grip on a video clip");
     println!("striapannext: grip drag +{} px -> pan 64, far left -> -127", half / 2.0);
+}
 // ---- STRIAKPAN (LEDGER SR9015): the per-channel pan factor both faces apply (named tail block) ----
 
 /// The lifted rule: on two channels the constant-power law over its centre (centre unity, hard side +3.01 dB, the other

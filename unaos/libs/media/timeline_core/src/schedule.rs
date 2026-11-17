@@ -47,6 +47,7 @@
 
 use alloc::collections::VecDeque;
 use alloc::vec::Vec;
+use alloc::{format, string::{String, ToString}};
 use core::ops::Range;
 
 use crate::{EditError, Kind, SourceId, SourceIndex, Timeline, TransitionKind};
@@ -123,7 +124,7 @@ impl core::fmt::Display for ScheduleError {
 }
 
 /// The winner at tick `t` for `kind`: (track index, clip index).
-pub(crate) pub pub fn top(tl: &Timeline, kind: Kind, t: i64) -> Option<(usize, usize)> { // STRIAFREEZEFRAME (SR880): pub(crate), `Timeline::freeze` reads the same winner; STRIAKMUTE (SR9017): pub, the kernel Player's shown clip (vplay.rs `shown_clip`)
+pub fn top(tl: &Timeline, kind: Kind, t: i64) -> Option<(usize, usize)> { // STRIAFREEZEFRAME (SR880): pub(crate), `Timeline::freeze` reads the same winner; STRIAKMUTE (SR9017): pub, the kernel Player's shown clip (vplay.rs `shown_clip`)
     tl.active_tracks().rev().filter(|&i| tl.tracks[i].kind == kind).find_map(|i| tl.clip_at(i, t).map(|c| (i, c))) // STRIATRACKMUTESOLO (SR837): a muted / unsoloed track never wins
 }
 
@@ -553,7 +554,7 @@ fn opacity_mix(
         return Ok(Some(VideoMix { kind: TransitionKind::Dissolve, src: None, src_t: 0, seek: None, t: w }));
     };
     let lc = tl.tracks[li].clips[lci];
-    ifplaced() { return Err(ScheduleError::Xform(c.src)); } if lc.opacity_at(t) tl.tracks[li].transitions.iter().any(|x| x.at == lc.at && t < lc.at + x.dur) {
+    if lc.placed() { return Err(ScheduleError::Xform(c.src)); } if lc.opacity_at(t) != crate::OPAQUE || tl.tracks[li].transitions.iter().any(|x| x.at == lc.at && t < lc.at + x.dur) {
         return Err(ScheduleError::Opacity(c.src));
     }
     let src_t = lc.src_in + (t - lc.at);
@@ -581,6 +582,7 @@ fn below(tl: &Timeline, ti: usize, t: i64) -> Option<(usize, usize)> {
 pub fn pan_q16(pan_cq8: i8) -> [u32; 2] {
     let p = ((pan_cq8.max(-127) as i64 + 127) * ENV_ONE as i64 / 254) as u32;
     [qsin(ENV_ONE - p), qsin(p)]
+}
 // ---- STRIAOPACITYNEXT (LEDGER SR993): the lower run hands back after an opacity overlay (named tail block) ----
 // NLE-OPACITY-HANDBACK. While a non-opaque clip overlays the track below, `opacity_mix` keeps the lower clip's run in the
 // mix slot (`m_next`). At the first plain tick after the overlay the lower clip wins again at exactly the tick that run
@@ -610,6 +612,7 @@ pub fn pan_mix_q16(pan_cq8: i8, ch: usize) -> [i64; 2] {
     }
     let (w, c) = (pan_q16(pan_cq8), pan_q16(0)[0] as i64);
     [w[0] as i64 * 65536 / c, w[1] as i64 * 65536 / c]
+}
 // ---- STRIAKSPEED (LEDGER SR9012): the speed a layer plays at, and its effective rate (named tail block) ----
 // Lifted from Stria's render (nle.rs, STRIACLIPSPEED SR829) so the kernel Player's EDL feed calls the SAME rule: a layer of a
 // clip at `rate_q16` plays at that speed, pitch following it as a tape does (its `n` output samples are asked at the
@@ -634,6 +637,7 @@ pub fn rated_hz(rate: u32, q: u32) -> u32 {
         return rate;
     }
     ((rate as u64 * 0x1_0000 + q as u64 / 2) / q as u64).clamp(1, u32::MAX as u64) as u32
+}
 // ---- STRIACLIPSPEEDTHREE (LEDGER SR9031): the speed a handle plays at (named tail block) ----
 // A transition's outgoing handle, a crossfade's UNDER layer and a fade-to-silence tail are the outgoing clip's source read
 // through THE `Clip::src_at` past its `end()`, so they play at that clip's rate: the clip of the layer's source on its track
@@ -660,6 +664,7 @@ fn pan_piece(tl: &Timeline, tracks: &[usize], t: i64) -> Vec<Option<i8>> {
             (c.pan_keys.n > 0).then(|| c.pan_at(t))
         })
         .collect()
+}
 // ---- STRIAGAINENVELOPE (LEDGER SR9047): a clip's gain envelope through the layer's one gain and edge envelope (named tail block) ----
 // No second ramp: a layer keeps ONE gain and the linear envelope at its two edges that every renderer interpolates. A clip
 // with gain points is heard at `gain_cdb + peak` (the envelope's largest offset) and each edge of its envelope is scaled
@@ -742,6 +747,7 @@ mod striagainenvelope_tests {
         assert_eq!(cdb_q16(0), ENV_ONE);
         assert!((32_700..=32_900).contains(&cdb_q16(-602)), "{}", cdb_q16(-602));
     }
+}
 // ---- STRIAKOPACITY (LEDGER SR9013): a step's layer opacity (named tail block) ----
 
 /// STRIAKOPACITY: the percent of step `s`'s winning clip when the step mixes the track below by opacity: `s` carries a
@@ -753,6 +759,7 @@ pub fn step_opacity(tl: &Timeline, s: &Step) -> Option<u8> {
     let ti = s.track?;
     let c = tl.tracks.get(ti)?.clips.get(tl.clip_at(ti, s.out_t)?)?;
     (c.opacity < crate::OPAQUE).then_some(c.opacity)
+}
 // ---- STRIASTACK (LEDGER SR9066): the full visible stack under a non-opaque winner (named tail block) ----
 // NLE-OPACITY-STACK. `opacity_mix` mixes the layer right below the winner (`Step::vmix`, at the winner's opacity). When
 // that layer is itself below [`crate::OPAQUE`], the layers under it ride [`Step::stack`], BOTTOM TO TOP from index 0: each
@@ -824,6 +831,7 @@ fn stack_under(
         *next = stack[k].and_then(|m| m.src.map(|src| (src, m.src_t + 1)));
     }
     Ok(stack)
+}
 // ---- STRIASPEEDREVERSE (LEDGER SR9067): the clip a mix layer plays (named tail block) ----
 impl AudioRun {
     /// STRIASPEEDREVERSE: the clip layer `li` plays: `None` for an under layer (a crossfade's outgoing handle) or one no clip
@@ -1018,6 +1026,8 @@ fn clear_seek(step: &mut Step, i: usize) {
                 m.seek = None;
             }
         }
+    }
+}
 // ---- STRIAKREVERSE (LEDGER SR9095): the back-cache rule and the reversed layer, both faces (named tail block) ----
 // A reversed clip's source ticks DESCEND (THE `Clip::src_at`); a decoder runs forward only. The host's render (nle.rs
 // `vid_back` / `take_reversed`) and the kernel Player (vplay.rs `edl_back` / `snd::seat_rev`) serve it by ONE rule:

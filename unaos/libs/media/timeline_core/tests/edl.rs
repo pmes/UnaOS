@@ -492,6 +492,7 @@ fn striacolorlift_color_refusals_are_named() {
     assert_eq!(edl::parse(&format!("{head}{a}* UNA COLOR 1 2 3\n"), 25), Err(EdlError::Edit(EditError::Kind)));
     let ok = edl::parse(&format!("{head}{v}* UNA COLOR 0 0 -1000\n"), 25).unwrap();
     assert_eq!(ok.tracks[0].clips[0].grade.saturation, -1000);
+}
 // ---- STRIATCMORE (LEDGER SR964): drop-frame timecode text (named tail block) ----
 
 /// SMPTE drop-frame: two numbers skipped each minute but every tenth (four at 60), labels strictly increasing, other
@@ -514,6 +515,7 @@ fn striatcmore_timecode_drop_counts_smpte() {
     for (t, nom) in [(312, 25), (45, 24), (1800, 50)] {
         assert_eq!(timecode_drop(t, nom), timecode(t, nom), "non-drop nominal {nom}");
     }
+}
 // ---- STRIAKMARKERS (LEDGER SR9001): the kernel Player's marker keys' calls, host side (named tail block) ----
 
 /// The Player's `m` / `M` bytes (vplay.rs `EDIT_KEYS`) name exactly `mark` / `unmark`; `edit_key` runs them through
@@ -623,6 +625,7 @@ fn striatcthree_drop_number_inverse() {
     assert_eq!((drop_tick(1800, 30), drop_tick(1801, 30), drop_tick(18000, 30)), (None, None, Some(17982)));
     assert_eq!((drop_number(7, 25), drop_tick(7, 25), drop_number(-3, 30)), (7, Some(7), 0));
     assert_eq!(timecode_drop(1800, 30), "00:01:00;02");
+}
 // ---- STRIAPERFTHREE (LEDGER SR9037): timecode_in is timecode into a reused buffer (named tail block) ----
 #[test]
 fn striaperfthree_timecode_in_matches() {
@@ -636,6 +639,7 @@ fn striaperfthree_timecode_in_matches() {
     let cap = buf.capacity();
     assert_eq!(edl::timecode_in(&mut buf, 0, 25), "00:00:00:00");
     assert_eq!(buf.capacity(), cap, "the buffer is reused");
+}
 // ---- STRIAOPACITYKEYS (LEDGER SR9048): the `* UNA ALPHAKEYS` line (named tail block) ----
 
 /// A clip with opacity points writes ONE `* UNA ALPHAKEYS` line under its event (after its ALPHA line) and reads back
@@ -665,6 +669,7 @@ fn striaopacitykeys_alphakeys_round_trip_and_refusals() {
     let one = edl::parse(&format!("{head}{v}* UNA ALPHAKEYS 0:0 24:96\n"), 25).unwrap();
     assert_eq!(one.tracks[0].clips[0].opacity_at(12), 48);
     println!("striaopacitykeys: ALPHAKEYS round trip");
+}
 // ---- STRIASEQRATEEDL (LEDGER SR9053): the `* UNA SEQRATE` line (named tail block) ----
 
 /// CUT with `l` right after reel A's SOURCE line (line 5).
@@ -760,6 +765,7 @@ fn striagotomore_tc_delta_signs() {
     assert!(edl::tc_delta("+", &pal).unwrap_err().ends_with("is not HH:MM:SS:FF or a frame count"));
     assert_eq!(edl::tc_delta("--5", &pal), Err(String::from("-5 is not HH:MM:SS:FF or a frame count")));
     assert!(edl::tc_delta("-00:01:00;00", &df).unwrap_err().starts_with("00:01:00;00 is a dropped drop-frame number"));
+}
 // ---- STRIAHANDLEFIT (LEDGER SR9117): the lifted reel fit (named tail block) ----
 #[test]
 fn striahandlefit_reel_fit_is_the_policy_and_adopt_mixes_letterbox() {

@@ -2578,6 +2578,7 @@ fn striaopacitymore_label_names_the_percent() {
     assert_eq!(opacity_label(String::from("A"), 0), "A 0%");
     assert_eq!(opacity_label(String::from("A"), timeline_core::OPAQUE), "A");
     println!("striaopacitymore: labels {got:?}");
+}
 // ---- STRIATRACKSMORE (LEDGER SR955): undo / redo of a track add or remove remap the selection (named tail block) ----
 mod striatracksmore {
     use timeline_core::editor::{EditorState, TrackMap, UNDO_MAX};
@@ -2661,6 +2662,7 @@ mod striatracksmore {
         }
         assert_eq!(st.timeline, tl);
     }
+}
 // ---- STRIARIPPLEMORE (LEDGER SR953): the ripple across every track (named tail block) ----
 
 /// `base()` with A1 holding V1's twins (A[0,10)@0 B[20,30)@10) and a 4-tick dissolve on V1's cut at 10, so A1's cut at
@@ -2730,6 +2732,7 @@ fn striaripplemore_the_editor_word_is_one_undo_step() {
     }
     assert!(st.undo());
     assert_eq!(st.timeline, tl);
+}
 // ---- STRIALINKAUTOMORE (LEDGER SR968): the near pass also needs src_in within one tick (named tail block) ----
 
 #[test]
@@ -2744,6 +2747,7 @@ fn strialinkautomore_near_needs_src_in() {
     tl.tracks[1].clips[1] = Clip::new(b, 21, 30, 11);
     tl.validate().unwrap();
     assert_eq!(strialinkautofuzz_groups(&tl.link_av()), vec![vec![1, 2], vec![1, 2]], "src_in within one tick: linked");
+}
 // ---- STRIAZOOMFITMORE (LEDGER SR965): the view anchor rule both faces apply (named tail block) ----
 
 /// `Layout::anchor`: a stored origin `(t0, at)` holds while the playhead is `at` or inside the anchored view, else the
@@ -2774,6 +2778,7 @@ fn striazoomfitmore_anchor_rule() {
     assert_eq!(Layout::of(320, 160, &st).anchor(view, st.playhead).t0, 0, "outside, away from the anchor: the page");
     st.seek(25);
     assert_eq!(Layout::of(320, 160, &st).anchor(view, st.playhead).t0, 20, "outside: the page holding the playhead");
+}
 // ---- STRIALINKMORE (LEDGER SR967): `alone` narrows the selection set to the primary, no edit (named tail block) ----
 
 /// V1's and A1's SECOND clips (B[20,30)@10, nothing after them) linked as group 1.
@@ -2808,6 +2813,7 @@ fn strialinkmore_alone_on_an_unlinked_clip_keeps_it() {
     assert_eq!(st.verb("alone"), Some(Ok(())));
     assert_eq!((st.selection, st.set.clone()), (Some((1, 1)), vec![(1, 1)]), "the primary is the last added");
     assert_eq!((&st.timeline, st.undo_depth()), (&tl, 0));
+}
 // ---- STRIAGAPSMORE (LEDGER SR969): close-gaps sync, the spans empty on every track (named tail block) ----
 
 /// SR909's black base: V1 A@0|B@20|A@30|B@45, A1 A@0. The spans no track covers are 10..20 and 40..45; A1 has no clip
@@ -2873,6 +2879,7 @@ fn striagapsmore_editor_one_undo_step() {
     assert!(st.undo());
     assert_eq!(st.timeline, k);
     assert_eq!(st.verb("close-gaps sync x"), None);
+}
 // ---- STRIAXFORMMORE (LEDGER SR975): the placement's clamped step and nudge (named tail block) ----
 mod striaxformmore {
     use super::base;
@@ -3072,6 +3079,7 @@ fn striakgaps_player_keys_route() {
     assert_eq!(st.timeline, tl);
     assert_eq!(key(&mut st, 2, "close-gaps sync"), Some(Ok(())));
     assert_eq!(st.timeline, tl.close_gaps_sync().unwrap());
+}
 // ---- STRIAKUNDOHIST (LEDGER SR9004): the count jump lifted into the editor state (named tail block) ----
 
 /// Three named steps; `undo 2` names the oldest it undid and lands two back; `redo 2` returns exactly and names the newest
@@ -3124,6 +3132,7 @@ fn striakundohist_jump_ignores_other_words() {
         assert_eq!(st.jump(w), None, "{w}");
     }
     assert_eq!((&st.timeline, st.undo_depth()), (&tl, 0));
+}
 // ---- STRIAKXFORM (LEDGER SR9011): a schedule step's placement, the one rule both faces call (named tail block) ----
 mod striakxform {
     use timeline_core::schedule::{Frac, Step, VideoMix};
@@ -3190,6 +3199,8 @@ mod striakxform {
         let stretch = tl.set_size_policy(b, SizePolicy::Stretch).unwrap();
         let want = xform_frame(&top, &under, W, H, Crop::NONE, SizePolicy::Stretch, Xform::PIP, Frac { num: 1, den: 1 });
         assert_eq!(stretch.place_step(&s, &under, &top, W, H), Some(want), "the source's own policy");
+    }
+}
 // ---- STRIAKCROP (LEDGER SR9010): the lifted reel fit and the crop pass on packed pixels (named tail block) ----
 mod striakcrop {
     use super::base;
@@ -3274,6 +3285,7 @@ mod striaktrackadd {
         assert_eq!(st.verb("track-"), Some(Err(EditError::NoTrack)));
         assert_eq!(st.undo_depth(), depth, "a refusal commits nothing");
     }
+}
 // ---- STRIAKTC (LEDGER SR9018): the playhead readout text, lifted from nle_face (named tail block) ----
 
 /// `view::tc_readout` reads the timeline's rate: a 1/n base at n (SR872's values), an NTSC base at its real rate (SR964's
@@ -3299,6 +3311,7 @@ fn striaktc_tc_readout_reads_the_timeline() {
         assert_eq!(tc_readout(&tl, 312, u), tc_text(312, 25, u), "a non-1/n base reads at 25");
     }
     assert_eq!([TcUnit::Timecode, TcUnit::Frames, TcUnit::Seconds].map(TcUnit::word), ["timecode", "frames", "seconds"]);
+}
 // ---- STRIAUNDOTHREE (LEDGER SR9027): the redo entries' words (named tail block) ----
 
 /// `redo_history` lists the redo entries next first with the count that reaches each; an unnamed step is None; a redo
@@ -3324,6 +3337,7 @@ fn striaundothree_redo_history() {
     assert_eq!(st.verb("mark out"), Some(Ok(())));
     assert!(st.redo_history(HISTORY_N).is_empty(), "a commit drops the redo words");
 
+}
 // ---- STRIAXFADETHREE (LEDGER SR9023): the audio crossfade bracket's edge drag (named tail block) ----
 
 /// SR860's fixture at zoom 8 with an 8-tick equal-power crossfade on A1's cut at 20 (its bracket x 160..224); the layout.
@@ -3573,6 +3587,7 @@ mod striatracksthree {
         assert_eq!(words(l.with_headers(true, &st)), vec![("V".to_string(), 4.0), ("A".to_string(), 4.0)]);
         assert_eq!(words(l), vec![]);
     }
+}
 // ---- STRIAEXPORTPRESETSTHREE (LEDGER SR9021): THE export preset table lives in the shared core (named tail block) ----
 #[test]
 fn striaexportpresetsthree_table_lives_in_the_core() {
@@ -3587,6 +3602,7 @@ fn striaexportpresetsthree_table_lives_in_the_core() {
     assert_eq!(scaled_size(5, 5, 2), (2, 2));
     assert_eq!(scaled_size(1280, 720, 1), (1280, 720));
 
+}
 // ---- STRIAXFORMKEYS (LEDGER SR9049): per-clip placement keyframes, their words and their EDL lines (named tail block) ----
 mod striaxformkeys {
     use super::base;
@@ -3730,6 +3746,7 @@ fn striaopacitykeys_words_are_one_undo_step() {
         assert!(st.undo());
     }
     assert_eq!(st.timeline, tl);
+}
 // ---- STRIAXFORMKEYSNAV (LEDGER SR9069): the playhead to a clip's placement points and their marks (named tail block) ----
 mod striaxformkeysnav {
     use super::base;
@@ -4085,6 +4102,7 @@ fn striaopacitykeysface_curve_paints_on_the_selected_clip() {
     let px = paint(&st);
     let i = (by as usize * w as usize + bx as usize) * 4;
     assert_eq!([px[i], px[i + 1], px[i + 2], px[i + 3]], opacity_colour(clip_colour(a.0, Kind::Video), ROW[0], 50), "the body at its curve at the playhead");
+}
 // ---- STRIAKTITLESTYLE (LEDGER SR9100): a title contributes no colour to the export's pair (named tail block) ----
 #[test]
 fn striaktitlestyle_reels_colour_skips_titles() {
@@ -4096,6 +4114,7 @@ fn striaktitlestyle_reels_colour_skips_titles() {
     assert_eq!(tl.reels_colour(by), (9, 16), "the media reel's pair; the title is skipped");
     tl.tracks[0].clips.retain(|c| c.src == b);
     assert_eq!(tl.reels_colour(by), (2, 2), "a title-only EDL states no pair");
+}
 // ---- STRIASEQFACE (LEDGER SR9088): a sequence reel's rate and length as one commit (named tail block) ----
 #[test]
 fn striaseqface_set_seq_rate_one_commit() {
@@ -4112,6 +4131,7 @@ fn striaseqface_set_seq_rate_one_commit() {
     st.undo();
     assert_eq!(st.timeline, tl, "undo restores the rate and the length");
 
+}
 // ---- STRIAHISTORYNAMES (LEDGER SR9106): readable undo words with their amount (named tail block) ----
 
 /// The glyph trims name the trim they commit (`]` -> `trim in +1`, `{` -> `trim out -1`), `mark-in` its amount, a selected

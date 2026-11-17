@@ -1691,12 +1691,14 @@ pub fn up_peak(s: &mut resample::Sinc, ch: usize, pcm: &[f32], end: bool) -> f32
         }
     }
     peak
+}
 // ---- STRIAPROXYMORE (LEDGER SR979): an Adopt reel's proxy up-fits (named tail block) ----
 /// STRIAPROXYMORE (LEDGER SR979): the policy [`reel_rgba`] paints a frame by. A run whose track size is not the reel's is a
 /// proxied run (SR882: the proxy is a scaled stand-in of frames at the reel's size): Adopt fits it as Letterbox, so the
 /// preview shows the reel's size, not the proxy's. An original's run (its track IS the reel's) keeps `fit` unchanged.
 fn proxy_fit(fit: SizePolicy, run: Option<&Track>, reel: (u32, u32)) -> SizePolicy {
     if fit == SizePolicy::Adopt && run.is_some_and(|t| (t.width, t.height) != reel) { SizePolicy::Letterbox } else { fit }
+}
 // ---- STRIASEQMORE (LEDGER SR978): sequence formats, fractional rates, the title size (named tail block) ----
 /// STRIASEQMORE (LEDGER SR978): the bytes [`Sources::add_sequence`] reads of a sequence's first file for its header: long enough
 /// for a JPEG whose EXIF APP1 (up to 64 KiB) and ICC APP2 segments sit before the SOF that [`gneiss_pal::dsp::image::facts_of`]
@@ -1753,6 +1755,7 @@ fn seq_rate_tick(rate: Option<(u64, u64)>, tb: Timebase) -> Result<SeqRate, Stri
 fn seq_rate_text(r: (u64, u64, u64, u64)) -> String {
     if r.3 == 1 { format!(" @{}", r.0) } else { format!(" @{}/{}", r.0, r.3) }
 
+}
 // ---- STRIALOUDNESSNEXT (LEDGER SR995): an audio-only measure under an empty video track; loudness range and true peak (named tail block) ----
 // STRIALOUDNESSNEXT (SR995): `render`'s `NoSize` refusal (before the step loop) now asks the sink's `frame_wanted` for
 // the first video step, so a sink that declines it (the loudness sink declines every frame, SR961) renders its audio
@@ -1903,6 +1906,7 @@ pub fn peak_at(sources: &Sources, id: SourceId, ns: std::ops::Range<i64>, os: u3
 /// project rate, 0 = the source's own), `os` times oversampled: an overshoot the mix's resample builds is seen.
 pub fn peak_mix(sources: &Sources, id: SourceId, ns: std::ops::Range<i64>, os: u32) -> Result<Option<f32>, RenderError> {
     peak_at(sources, id, ns, os, sources.audio_rate)
+}
 // ---- STRIAFREEZETHREE (LEDGER SR9029): the one title raster — lines and a style (named tail block) ----
 // THE title raster (`title_still` and `title_still_cached` are its default-style calls). The text's LF-separated lines (a
 // trailing CR dropped) are shaped at `h / 10 * (size / 10)` px (8 at least; the default size 10 is a factor of exactly 1.0,
@@ -1961,6 +1965,8 @@ impl Sources {
             c.push((String::from(text), w, h, s.clone(), *style));
         }
         s
+    }
+}
 // ---- STRIAPANAUTOMATION (LEDGER SR9050): the pan factor ramped between a run's two edges (named tail block) ----
 
 /// STRIAPANAUTOMATION: channel `c`'s pan factor at frame `j` of a run of `n` frames: the ONE law's factor at the run's first
@@ -2028,6 +2034,7 @@ pub fn clip_alone(tl: &Timeline, track: usize, idx: usize) -> Option<(Timeline, 
 pub fn loudness_clip(tl: &Timeline, track: usize, idx: usize, sources: &Sources, watch: Option<LoudnessWatch>) -> Result<Option<LoudnessReading>, RenderError> {
     let Some((alone, range)) = clip_alone(tl, track, idx) else { return Ok(None) };
     loudness_reading(&alone, range, sources, watch)
+}
 // ---- STRIASEQRATEEDL (LEDGER SR9053): the sequence rate in the document, animated files inside a sequence (named tail block) ----
 /// STRIASEQRATEEDL (LEDGER SR9053): the document's sequence rates `(source, (n, d))`, from each source's `seq_rate`
 /// (`* UNA SEQRATE`), recorded once by [`Sources::new`]; immutable after: no lock.
@@ -2088,6 +2095,7 @@ fn seq_pick(all: &[u8], w: u32, h: u32, i: usize) -> Vec<u8> {
 fn seq_pick_vec(all: Vec<u8>, w: u32, h: u32, i: usize) -> Vec<u8> {
     let size = w as usize * h as usize * 4;
     if size == 0 || all.len() <= size { all } else { seq_pick(&all, w, h, i) }
+}
 // ---- STRIASTACK (LEDGER SR9066): the stack under the mixed layer, composited through the one mix (named tail block) ----
 // NLE-OPACITY-STACK. A step's `stack` (timeline_core `schedule::Step::stack`, bottom to top) lies under `vmix`'s source:
 // the bottom layer's frame (or opaque black), each next layer put on at the `t` of the entry below it, then
@@ -2118,6 +2126,7 @@ fn stack_rgba(
         Ok(reel_rgba(sources, src, &a, &mut stack_runs[j], w, h, reel_fit(tl, src, false))?.0)
     })?;
     Ok(top)
+}
 // ---- STRIASPEEDREVERSE (LEDGER SR9067): a reversed clip on the one render — the back cache and the reversed take (named tail block) ----
 // The schedule names a reversed clip's source ticks DESCENDING and seeks only at its first step (timeline_core's `src_at`
 // continuity). VIDEO: a continuing run (same source, no seek) whose target is behind the frame it last showed is served by
@@ -2342,6 +2351,7 @@ fn seq_facts(q: &Seq) -> String {
         s.push_str(&format!(" {} of {range} files", q.files));
     }
     s
+}
 // ---- STRIAWAVECACHEPRUNE (LEDGER SR9123): the per-user peak dir pruned least-recently-used to a byte budget (named tail block) ----
 // SR9098's per-user dir was written by `peak_file_write`'s fallback and never pruned. A face that turns the cache on calls
 // [`prune_peak_dir`] ONCE at start (stria-view `load`, with [`peak_user_dir`] and [`PEAK_DIR_BUDGET`]): it lists ONLY the

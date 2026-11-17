@@ -12,6 +12,7 @@
 //! returned values; there are no inverse ops). A refused edit leaves the state unchanged. No painter lives here.
 
 use alloc::vec::Vec;
+use alloc::{format, string::{String, ToString}};
 
 use crate::{Clip, EditError, Timeline, Transition, edl};
 
@@ -311,7 +312,7 @@ impl EditorState {
 /// NLE6KEYSLABELS (rmbp-ledger B968): `zoom0` puts the zoom back to [`ZOOM_DEFAULT`] (the kernel's `0` key).
 impl EditorState {
     fn verb_unnamed(&mut self, v: &str) -> Option<Result<(), EditError>> {
-        if let Some(r) = self.title_step_verb(v) { return Some(r); } if let Some(r) = self.title_style_verb(v) { return Some(r); } if let Some(r) = self.retitle_verb(v) { return Some(r); } if let Some(r) = self.freeze_verb(v) { return Some(r); } if let Some(r) = self.crop_face_verb(v) { return Some(r); } let ph = self.playhead; if let Some(r) = self.opacity_key_verb(v) { return Some(r); } if let Some(r) = self.crop_verb(v) { return Some(r); } if let Some(r) = self.opacity_verb(v) { return Some(r); } if let Some(r) = self.xform_verb(v) { return Some(r); } if let Some(r) = self.link_verb(v) { return Some(r); } if let Some(r) = self.grade_step_verb(v) { return Some(r); } if let Some(r) = self.grade_verb(v) { return Some(r); } if let Some(r) = self.alone_verb(v) { return Some(r); } if let Some(r) = self.target_verb(v) { return Some(r); } if let Some(r) = self.source_verb(v) { return Some(r); } if let Some(r) = self.env_curve_verb(v) { return Some(r); } if let Some(r) = self.env_verb(v) { return Some(r); } if let Some(r) = self.size_verb(v) { return Some(r); } if let Some(r) = self.look_verb(v) { return Some(r); } if let Some(r) = self.gain_verb(v) { return Some(r); } if let Some(r) = self.track_verb(v) { return Some(r); } if let Some(r) = self.marker_verb(v) { return Some(r); } if let Some(r) = self.roll_verb(v) { return Some(r); } if let Some(r) = self.insert_verb(v) { return Some(r); } if let Some(r) = self.transition_dur_verb(v) { return Some(r); } if let Some(r) = self.xfade_verb(v) { return Some(r); } if let Some(r) = self.clipboard_verb(v) { return Some(r); } if let Some(r) = self.gap_verb(v) { return Some(r); } if let Some(r) = self.tracks_verbtrack_ch_verb(v) { return Some(r); } if let Some(r) = self.(v) { return Some(r); } if let Some(r) = self.track_gain_ch_verb(v) { return Some(r); } if let Some(r) = self.track_gain_verb(v) { return Some(r); } if let Some(r) = self.pan_verb(v) { return Some(r); } if let Some(r) = self.track_order_verb(v) { return Some(r); } if let Some(r) = self.paste_mode_verb(v) { return Some(r); } if let Some(r) = self.jump_verb(v) { return Some(r); } if let Some(r) = self.track_gain_step_verb(v) { return Some(r); } if let Some(r) = self.xfade_cycle_verb(v) { return Some(r); } if let Some(r) = self.rspeed_verb(v) { return Some(r); } if let Some(r) = self.rtrim_all_verb(v) { return Some(r); } if let Some(w) = slipslide_word(v) { return Some(self.slipslide_verb(&w)); } if let Some(r) = self.marker_style_verb(v) { return Some(r); } if let Some(r) = self.marker_marks_verb(v) { return Some(r); } if let Some(r) = self.pankey_verb(v) { return Some(r); } if let Some(r) = self.transition_step_verb(v) { return Some(r); } if let Some(r) = self.reverse_verb(v) { return Some(r); } // STRIACLIPGAINFACE (SR838): the gain / fade words (file tail); STRIATRANSITIONLENGTH (SR870): `dur <n>` (file tail); STRIAOPACITY (SR868): `opacity <pct>` (file tail); STRIACLIPLINK (SR863): `link` / `unlink` (file tail); STRIAGRADEFACE (SR899): the six grade step words (file tail); STRIACOLORLIFT (SR869): `color` (file tail); STRIAPAN (SR861): `pan <x>` (file tail); STRIATRACKREORDER (SR877): `track-up` / `track-down` (file tail); STRIAPOSITIONSCALE (SR879): `pip` / `scale` (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` (file tail); NLESIZEPOLICYUI (SR402): the `size` words (file tail); STRIATRACKMUTESOLO (SR837): `mute` / `solo` (file tail); STRIAROLLEDIT (SR851): the `roll` words (file tail); STRIAINSERTOVERWRITE (SR852): insert / overwrite (file tail); STRIACOPYPASTE (SR854): copy / cut / paste (file tail); STRIAGAPCLOSE (SR857): `close-gaps` / `gap <n>` (file tail); STRIATRACKADDREMOVE (SR856): `track+` / `track-` (file tail); STRIATRACKGAIN (SR864): `track-gain` (file tail); STRIAPASTEINSERT (SR896): paste-insert / paste-over (file tail); STRIAFREEZEFRAME (SR880): `freeze` (file tail); STRIATRACKGAINSTEP (SR901): `track-gain-` / `track-gain+` (file tail); STRIACLIPSPEEDMORE (SR951): `rspeed <q>` (file tail); STRIARIPPLEMORE (SR953): `rtrim-all` (file tail); STRIAFREEZEMORE (SR970): `retitle` (file tail); STRIACLIPLINK (SR863): `link` / `unlink` (file tail); STRIALINKMORE (SR967): `alone` (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` (file tail); NLESIZEPOLICYUI (SR402): the `size` words (file tail); STRIATRACKGAINKEYSNEXT (SR983): `mute <ch>` / `solo <ch>` (file tail); STRIAINSERTMARKSKEYSNEXT (SR985): `target` (file tail); STRIAKSLIP (SR9002): the faces' slip / slide step words `slip-` .. `slide+10` (file tail); STRIAMARKERJUMPKEYSNEXT (SR984): `marker colour` / `marker range` (file tail); STRIATRACKGAINTHREE (SR9024): `track-gain <ch> [<dB>]` / `track-gain- <ch>` / `track-gain+ <ch>` (file tail); STRIAFREEZETHREE (SR9029): `title-style` (file tail); STRIAMARKERRANGES (SR9052): `marker marks` (file tail); STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` (file tail); STRIASOURCEVIEWER (SR9045): the source monitor's words (file tail); STRIAPANAUTOMATION (SR9050): `pan-key [<x>]` / `pan-unkey` (file tail); STRIAGAINENVELOPE (SR9047): the `env` words (file tail); STRIATITLESTYLEFACE (SR9077): the title step words (file tail); STRIASPEEDREVERSE (SR9067): `reverse` (file tail); STRIAGAINENVCURVE (SR9083): `env-curve` (file tail)
+        if let Some(r) = self.title_step_verb(v) { return Some(r); } if let Some(r) = self.title_style_verb(v) { return Some(r); } if let Some(r) = self.retitle_verb(v) { return Some(r); } if let Some(r) = self.freeze_verb(v) { return Some(r); } if let Some(r) = self.crop_face_verb(v) { return Some(r); } let ph = self.playhead; if let Some(r) = self.opacity_key_verb(v) { return Some(r); } if let Some(r) = self.crop_verb(v) { return Some(r); } if let Some(r) = self.opacity_verb(v) { return Some(r); } if let Some(r) = self.xform_verb(v) { return Some(r); } if let Some(r) = self.link_verb(v) { return Some(r); } if let Some(r) = self.grade_step_verb(v) { return Some(r); } if let Some(r) = self.grade_verb(v) { return Some(r); } if let Some(r) = self.alone_verb(v) { return Some(r); } if let Some(r) = self.target_verb(v) { return Some(r); } if let Some(r) = self.source_verb(v) { return Some(r); } if let Some(r) = self.env_curve_verb(v) { return Some(r); } if let Some(r) = self.env_verb(v) { return Some(r); } if let Some(r) = self.size_verb(v) { return Some(r); } if let Some(r) = self.look_verb(v) { return Some(r); } if let Some(r) = self.gain_verb(v) { return Some(r); } if let Some(r) = self.track_verb(v) { return Some(r); } if let Some(r) = self.marker_verb(v) { return Some(r); } if let Some(r) = self.roll_verb(v) { return Some(r); } if let Some(r) = self.insert_verb(v) { return Some(r); } if let Some(r) = self.transition_dur_verb(v) { return Some(r); } if let Some(r) = self.xfade_verb(v) { return Some(r); } if let Some(r) = self.clipboard_verb(v) { return Some(r); } if let Some(r) = self.gap_verb(v) { return Some(r); } if let Some(r) = self.tracks_verb(v) { return Some(r); } if let Some(r) = self.track_ch_verb(v) { return Some(r); } if let Some(r) = self.track_gain_ch_verb(v) { return Some(r); } if let Some(r) = self.track_gain_verb(v) { return Some(r); } if let Some(r) = self.pan_verb(v) { return Some(r); } if let Some(r) = self.track_order_verb(v) { return Some(r); } if let Some(r) = self.paste_mode_verb(v) { return Some(r); } if let Some(r) = self.jump_verb(v) { return Some(r); } if let Some(r) = self.track_gain_step_verb(v) { return Some(r); } if let Some(r) = self.xfade_cycle_verb(v) { return Some(r); } if let Some(r) = self.rspeed_verb(v) { return Some(r); } if let Some(r) = self.rtrim_all_verb(v) { return Some(r); } if let Some(w) = slipslide_word(v) { return Some(self.slipslide_verb(&w)); } if let Some(r) = self.marker_style_verb(v) { return Some(r); } if let Some(r) = self.marker_marks_verb(v) { return Some(r); } if let Some(r) = self.pankey_verb(v) { return Some(r); } if let Some(r) = self.transition_step_verb(v) { return Some(r); } if let Some(r) = self.reverse_verb(v) { return Some(r); } // STRIACLIPGAINFACE (SR838): the gain / fade words (file tail); STRIATRANSITIONLENGTH (SR870): `dur <n>` (file tail); STRIAOPACITY (SR868): `opacity <pct>` (file tail); STRIACLIPLINK (SR863): `link` / `unlink` (file tail); STRIAGRADEFACE (SR899): the six grade step words (file tail); STRIACOLORLIFT (SR869): `color` (file tail); STRIAPAN (SR861): `pan <x>` (file tail); STRIATRACKREORDER (SR877): `track-up` / `track-down` (file tail); STRIAPOSITIONSCALE (SR879): `pip` / `scale` (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` (file tail); NLESIZEPOLICYUI (SR402): the `size` words (file tail); STRIATRACKMUTESOLO (SR837): `mute` / `solo` (file tail); STRIAROLLEDIT (SR851): the `roll` words (file tail); STRIAINSERTOVERWRITE (SR852): insert / overwrite (file tail); STRIACOPYPASTE (SR854): copy / cut / paste (file tail); STRIAGAPCLOSE (SR857): `close-gaps` / `gap <n>` (file tail); STRIATRACKADDREMOVE (SR856): `track+` / `track-` (file tail); STRIATRACKGAIN (SR864): `track-gain` (file tail); STRIAPASTEINSERT (SR896): paste-insert / paste-over (file tail); STRIAFREEZEFRAME (SR880): `freeze` (file tail); STRIATRACKGAINSTEP (SR901): `track-gain-` / `track-gain+` (file tail); STRIACLIPSPEEDMORE (SR951): `rspeed <q>` (file tail); STRIARIPPLEMORE (SR953): `rtrim-all` (file tail); STRIAFREEZEMORE (SR970): `retitle` (file tail); STRIACLIPLINK (SR863): `link` / `unlink` (file tail); STRIALINKMORE (SR967): `alone` (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` (file tail); NLESIZEPOLICYUI (SR402): the `size` words (file tail); STRIATRACKGAINKEYSNEXT (SR983): `mute <ch>` / `solo <ch>` (file tail); STRIAINSERTMARKSKEYSNEXT (SR985): `target` (file tail); STRIAKSLIP (SR9002): the faces' slip / slide step words `slip-` .. `slide+10` (file tail); STRIAMARKERJUMPKEYSNEXT (SR984): `marker colour` / `marker range` (file tail); STRIATRACKGAINTHREE (SR9024): `track-gain <ch> [<dB>]` / `track-gain- <ch>` / `track-gain+ <ch>` (file tail); STRIAFREEZETHREE (SR9029): `title-style` (file tail); STRIAMARKERRANGES (SR9052): `marker marks` (file tail); STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` (file tail); STRIASOURCEVIEWER (SR9045): the source monitor's words (file tail); STRIAPANAUTOMATION (SR9050): `pan-key [<x>]` / `pan-unkey` (file tail); STRIAGAINENVELOPE (SR9047): the `env` words (file tail); STRIATITLESTYLEFACE (SR9077): the title step words (file tail); STRIASPEEDREVERSE (SR9067): `reverse` (file tail); STRIAGAINENVCURVE (SR9083): `env-curve` (file tail)
         Some(match v {
             "prev" => {
                 self.nudge(-1);
@@ -1937,7 +1938,6 @@ impl EditorState {
         Ok(())
     }
 }
-
 // ---- STRIAPASTEINSERT (LEDGER SR896): paste-insert / paste-over through the one paste walk (named tail block) ----
 // `paste-insert` lays the clipboard through `Timeline::place(.., Mode::Insert)` (each target track ripples) and `paste-over`
 // through `Mode::Overwrite` WITHOUT SR854's overlap refusal (it carves): the same anchor rule as `paste` (lowest copied
@@ -3171,6 +3171,8 @@ impl EditorState {
             self.commit(tl);
         }
         Ok(())
+    }
+}
 // ---- STRIAMULTISELECTMORE (LEDGER SR950): set toggle and the set's track move (named tail block) ----
 // `select_remove` is `select_add`'s inverse (view.rs `Drag::release_still` calls it for a shift-press released still on a
 // set member): view-only, no commit; a removed primary hands off to the set's first member (none left: nothing
@@ -3263,6 +3265,8 @@ mod striamultiselectmore_tests {
         let mut plain = state();
         assert_eq!(same.move_set_track(0, 5), plain.move_set(5));
         assert_eq!(same, plain, "dtrack 0 is move_set");
+    }
+}
 // ---- STRIATRACKSMORE (LEDGER SR955): the track map an undo entry carries, so undo / redo remap the selection (named tail block) ----
 // A track op (`add_track`, `remove_track`; SR877's `move_track` tags `Swap` at the fold) moves track indices, and the
 // selection, the set and the selected transition hold them. The op remaps them before its commit; its undo / redo used to
@@ -3326,6 +3330,8 @@ impl EditorState {
             if undo { self.retrack(|t| m.inv(t)) } else { self.retrack(|t| m.fwd(t)) }
         }
         if undo { self.track_maps.1.push(m) } else { self.track_maps.0.push(m) }
+    }
+}
 // ---- STRIACLIPSPEEDMORE (LEDGER SR951): the drag's timeline delta through src_at, the rippling speed word (named tail block) ----
 // A drag moves a trim edge by TIMELINE ticks while `trim` takes SOURCE ticks; `trim_by_ticks` converts through THE
 // `Clip::src_at` (the source point that puts the edge at the moved tick; exactly `dt` at 1x) and calls THE `trim`, so the
@@ -3359,6 +3365,7 @@ impl EditorState {
         let q = crate::speed_q16(v.strip_prefix("rspeed ")?.trim(), 1)?;
         Some(self.ripple_speed(q))
     }
+}
 // ---- STRIARIPPLEMORE (LEDGER SR953): the ripple across every track from the editor (named tail block) ----
 // `rtrim-all <in|out> <delta>` rides THE verb dispatch both faces call (the host face's `Face::verb` falls through to it;
 // no VERBS button, no key: the word carries a delta): the selected clip's edge moves by `delta` source ticks through
@@ -3387,6 +3394,7 @@ impl EditorState {
 fn rtrim_all_words(v: &str) -> Option<(Edge, i64)> {
     let rest = v.strip_prefix("rtrim-all")?.strip_prefix(' ')?;
     rtrim_words(&alloc::format!("rtrim {rest}"))
+}
 // ---- STRIAFREEZEMORE (LEDGER SR970): the retitle word as ONE commit (named tail block) ----
 impl EditorState {
     /// STRIAFREEZEMORE: the selected clip's title source retyped to `text` through `Timeline::set_title`: ONE commit, so undo
@@ -3456,6 +3464,8 @@ mod striafreezemore_tests {
         st.deselect();
         assert_eq!(st.verb("retitle X"), Some(Err(EditError::NoClip)));
         assert_eq!((text(&st), st.undo_depth()), (Some("Hello"), d));
+    }
+}
 // ---- STRIALINKMORE (LEDGER SR967): the `alone` word, one link mate selected without its group (named tail block) ----
 // `select` / `select_add` grow the set by the primary's link mates, and the set ops (`move_set`, `ripple_delete`,
 // `lift_selected`, the body drag) read the set; a press on a clip already in the set adds no mates. So `alone` narrows
@@ -3473,6 +3483,8 @@ impl EditorState {
     /// The `alone` word of [`EditorState::verb`]; `None` for any other word.
     fn alone_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
         (v == "alone").then(|| self.select_alone())
+    }
+}
 // ---- STRIAGAPSMORE (LEDGER SR969): `close-gaps sync` through the one commit (named tail block) ----
 // Only the spans empty on every track close, every track moving alike (`Timeline::close_gaps_sync`), as ONE commit (one
 // undo step); no selection is needed, and no such span commits nothing.
@@ -3484,6 +3496,8 @@ impl EditorState {
             self.commit(tl);
         }
         Ok(())
+    }
+}
 // ---- STRIAXFORMMORE (LEDGER SR975): the placement's nudge words through the one commit (named tail block) ----
 // `pip left|right|up|down` move the selected clip's rect by [`crate::Xform::NUDGE_STEP`], stopped at the frame's edges
 // ([`crate::Xform::nudged`]), each ONE commit of SR879's [`EditorState::set_xform`]. Refused: no clip selected
@@ -3505,6 +3519,8 @@ impl EditorState {
             Some(xf) => self.set_xform(xf),
             None => self.set_xform(cur).and(Err(EditError::Xform)),
         })
+    }
+}
 // ---- STRIABINMORE (LEDGER SR976): one source range laid on several tracks in ONE commit (named tail block) ----
 // THE placing road: `Timeline::place` on each named track in turn (each track's own Insert ripple / Overwrite hole, the
 // same clip on every one, so the tracks stay in sync) and the ONE `commit`, so one undo restores all of them; any refusal
@@ -3581,6 +3597,8 @@ mod striabinmore_tests {
         assert_eq!(st.place_tracks_at_playhead(&[0, 7], SourceId(2), 0, 50, Mode::Insert), Err(EditError::NoTrack), "a missing second track");
         assert_eq!(st.place_tracks_at_playhead(&[0, 1], SourceId(2), 0, 51, Mode::Insert), Err(EditError::OutOfSource));
         assert_eq!((st.timeline.clone(), st.undo_depth(), st.playhead), (tl0, 0, 5));
+    }
+}
 // ---- STRIATRACKGAINKEYSNEXT (LEDGER SR983): `mute <ch>` / `solo <ch>` on the NAMED track through the one commit (named tail block) ----
 // SR837's words with a channel word (`mute A2`, `solo V1`; [`Timeline::track_named`], uppercase only): they toggle that
 // track's flag with no selection needed (the selection stays), ONE `commit` each through `Timeline::set_track_flags` like
@@ -3660,6 +3678,8 @@ mod striatrackgainkeysnext_tests {
         assert_eq!((&st.timeline, st.undo_depth()), (&tl0, 0));
         assert_eq!(st.verb("mute"), Some(Err(EditError::NoTrack)), "bare: SR837's word, nothing selected");
         assert_eq!(st.verb("muteA2"), None, "not this word");
+    }
+}
 // ---- STRIAXFADEMORE (LEDGER SR980): the curve's word (named tail block) ----
 // The one name of a crossfade curve, as the `xfade` words spell it (`xfade linear|equal`): the face's reading and the
 // bracket's label (view.rs `paint_xfade_name`) both read it.
@@ -3670,6 +3690,8 @@ impl crate::Curve {
             crate::Curve::Linear => "linear",
             crate::Curve::EqualPower => "equal",
         }
+    }
+}
 // ---- STRIAINSERTMARKSKEYSNEXT (LEDGER SR985): the all-tracks insert words and the insert target track (named tail block) ----
 // `insert-all` (bare, or SR852's `<reel> <in> <out>`) and `insert-marked-all` are SR852's / SR905's roads in
 // `Mode::InsertAll`: THE one `Timeline::place` ripples every track, the ONE `commit` makes it one undo step. `target`
@@ -3835,6 +3857,7 @@ mod striainsertmarkskeysnext_tests {
         }
         assert_eq!(st.verb("targets"), None);
     }
+}
 // ---- STRIAKSLIP (LEDGER SR9002): the face's slip / slide step words in THE dispatch (named tail block) ----
 // Lifted from stria's nle_face.rs (SR737 / SR752): a key or a button carries no number, so `slip-` / `slip+` / `slide-` /
 // `slide+` are SR704's `slip <d>` / `slide <d>` at one frame (the time base is `1/fps`: one frame is one tick), and
@@ -3862,6 +3885,7 @@ pub fn slipslide_word(v: &str) -> Option<alloc::string::String> {
         _ => return None,
     };
     Some(alloc::format!("{word} {}", sign * step))
+}
 // ---- STRIAKUNDOHIST (LEDGER SR9004): the count jump `undo <n>` / `redo <n>`, lifted from the host face (named tail block) ----
 // SR934's rule, moved here unchanged from `stria::nle_face` `Face::undo_jump_verb` so both faces run ONE copy (the host
 // face's word and the kernel Player's digit after `H`): `undo <n>` / `redo <n>` step the ONE `undo` / `redo` n times (n in
@@ -3870,7 +3894,7 @@ pub fn slipslide_word(v: &str) -> Option<alloc::string::String> {
 // a redo (`history(1)`); an unnamed step reads `(unnamed)`. Any other count is refused by name and nothing moves.
 impl EditorState {
     /// `undo <n>` / `redo <n>`: the steps and the landing line, or the refusal line; `None` for any other word.
-    pub fn jump(&mut self, v: &str) -> Option<alloc::string::String> {
+    pub fn undo_jump_word(&mut self, v: &str) -> Option<alloc::string::String> {
         let (back, arg) = match (v.strip_prefix("undo "), v.strip_prefix("redo ")) {
             (Some(a), _) => (true, a.trim()),
             (_, Some(a)) => (false, a.trim()),
@@ -3959,6 +3983,8 @@ mod striamultiselectnext_tests {
         assert_eq!(xs, alloc::vec![(2, 13, 4)]);
         assert!(moved.tracks[0].clips.is_empty());
         assert_eq!(tl.move_many_track(&[(0, 1)], 2, 3), Err(EditError::Transition), "half picked: refused");
+    }
+}
 // ---- STRIAMARKERJUMPKEYSNEXT (LEDGER SR984): `marker colour` / `marker range` through the one commit (named tail block) ----
 // `marker colour` cycles the colour of the marker AT the playhead to the next of `MARKER_COLOURS`, `marker colour <name>`
 // sets it (an unknown name is not a word); `marker range` gives the last marker at or before the playhead the length
@@ -4186,6 +4212,8 @@ mod striatrackgainthree_tests {
         assert_eq!((&st.timeline, st.undo_depth()), (&tl0, 0));
         assert_eq!(st.verb("track-gain a2"), Some(Err(EditError::Gain)), "lowercase: not a channel, SR864's number refusal");
         assert_eq!(st.verb("track-gainA2"), None, "not this word");
+    }
+}
 // ---- STRIAUNDOTHREE (LEDGER SR9027): the redo entries' words (named tail block) ----
 // SR876's [`UndoNames`] keeps the redo entries' words in lockstep with the redo stack but only the undo side had a reader;
 // [`EditorState::redo_history`] is the ONE reader of the redo side (the host face's history note lists them).
@@ -4228,6 +4256,8 @@ impl EditorState {
             Some(c) if c.rate_q16 > 0x1_0000 => self.trim_by_ticks(edge, d),
             _ => self.trim(edge, d),
         }
+    }
+}
 // ---- STRIAZOOMFITTHREE (LEDGER SR9040): the squeeze, a zoom below one px per tick (named tail block) ----
 // `EditorState.squeeze` is ticks per `zoom` px: 1 at every zoom from ZOOM_MIN up (every geometry then equals the old one),
 // above 1 only at ZOOM_MIN. A fit of a range wider than `w` ticks sets the smallest squeeze that puts it inside `w` px;
@@ -4365,6 +4395,8 @@ mod striafreezethree_tests {
         let mut st = titled();
         assert_eq!(st.verb("retitle One\\nTwo"), Some(Ok(())));
         assert_eq!(st.timeline.source_by_reel("T1").and_then(|s| s.title.as_deref()), Some("One\nTwo"));
+    }
+}
 // ---- STRIAMARKERRANGES (LEDGER SR9052): range ends as marker jump targets; marks to a marker's range (named tail block) ----
 // A ranged marker (`Marker.len > 0`, SR984) has two jump targets for SR894's `marker-` / `marker+`: its `at` and its end
 // `at + len` (`marker_jump_targets`, the `Jump::Marker` list `jump` walks, sorted, one entry per tick). `marker marks` sets
@@ -4525,6 +4557,8 @@ impl EditorState {
             Some(k) => self.set_xkeys(k),
             None => Err(EditError::XKey),
         })
+    }
+}
 // ---- STRIAOPACITYKEYS (LEDGER SR9048): the opacity point words through the one commit (named tail block) ----
 // `opacity-key [<pct>]` sets (or replaces) an opacity point at the playhead on every selected clip under it (bare: the
 // clip's own `opacity_at(playhead)`, pinning the curve there); `opacity-unkey` removes the point at the playhead. Each is
@@ -4897,6 +4931,7 @@ fn pankey_words(v: &str) -> Option<Option<Option<i8>>> {
         return Some(Some(None));
     }
     rest.starts_with(' ').then(|| pan_words(&alloc::format!("pan{rest}")))?.map(|p| Some(Some(p)))
+}
 // ---- STRIAKMARKERJUMP (LEDGER SR9064): the jump keys both faces bind (named tail block) ----
 // One character means one word on both faces: `;` / `'` are SR894's `marker-` / `marker+` (view words through
 // `EditorState::verb`). The kernel Player's key door reads this table (vplay.rs `edit_verb`); the host face's KEYS rows
@@ -5147,6 +5182,8 @@ mod striagainenvelope_tests {
         assert_eq!(st.verb("env"), Some(Err(EditError::NoClip)));
         assert_eq!((&st.timeline, st.undo_depth()), (&tl0, 0));
         assert_eq!(st.verb("envelope"), None);
+    }
+}
 // ---- STRIATRANSITIONKERNEL (LEDGER SR9057): `dur-` / `dur+` the head cut's transition one tick (named tail block) ----
 // The kernel Player selects a clip (the shown one), never a transition; `dur-` / `dur+` give it a transition target: the
 // transition on the SELECTED CLIP's head cut (its track, `at == clip.at`, not `to_black`), else the selected transition,
@@ -5177,6 +5214,8 @@ impl EditorState {
             (self.selection, self.set, self.transition) = keep;
         }
         Some(r)
+    }
+}
 // ---- STRIAKSHUTTLE (LEDGER SR9061): the J / K / L shuttle ladder both faces call (named tail block) ----
 // The host face's rule, lifted from `stria::nle_face::Face::key` so the kernel Player's keys take the SAME ladder: the
 // face passes its own ceiling (the host 8, the Player 4). Transport only: no timeline change, no undo step.
@@ -5265,6 +5304,8 @@ impl EditorState {
             }
             None => Err(EditError::XKey),
         })
+    }
+}
 // ---- STRIAHISTORYRIPPLE (LEDGER SR9072): a set edit's undo entry names its clip count (named tail block) ----
 // The words in [`SET_WORDS`] run their op over the whole selected set (`ripple_delete_many`, `lift_many`, `move_many` /
 // `move_pair`, a set body drag's `move_set`); every other word acts on the primary only. SR876's ONE name store
@@ -5441,6 +5482,8 @@ mod striatitlestyleface_tests {
             assert_eq!(st.verb(w), Some(Err(EditError::NoClip)), "{w}");
         }
         assert_eq!(st.undo_depth(), d, "a refusal commits nothing");
+    }
+}
 // ---- STRIAKCUTJUMP (LEDGER SR9091): the clip-edge jump keys both faces bind (named tail block) ----
 // One key means one word on both faces: Up / Down are SR894's `cut-` / `cut+` (view words through `EditorState::verb`).
 // The kernel Player gets the arrows as single bytes (una_abi `KEY_UP` 0x1F / `KEY_DOWN` 0x1E; player.rs `key_route`
@@ -5511,6 +5554,8 @@ impl EditorState {
     /// The `reverse` word of [`EditorState::verb`]; `None`: not this word.
     fn reverse_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
         (v == "reverse").then(|| self.reverse_selected())
+    }
+}
 // ---- STRIASOURCEPLAY (LEDGER SR9080): the loaded source as a playable reel, its seek and the tick the preview shows (named tail block) ----
 // The face plays a loaded source through its ONE play road over [`EditorState::source_reel`] (the whole reel at tick 0, one
 // track per kind, so a reel tick is a timeline tick): a second playhead, never a second play road. The stopped preview
@@ -5719,6 +5764,8 @@ mod striagainenvcurve_tests {
         assert_eq!(st.verb("env-curve"), Some(Err(EditError::NoClip)));
         assert_eq!((&st.timeline, st.undo_depth()), (&tl0, d0));
         assert_eq!(st.verb("env-curves"), None);
+    }
+}
 // ---- STRIAKINSERTALL (LEDGER SR9090): the laid line both faces show (named tail block) ----
 // After a laying word (`lays`, SR9062) the selected clip is the laid one: [`EditorState::laid_line`] is its one line,
 // `<word>: <reel> <length> at <record in>` (timecode at the timeline's rate, frames for a non-integer time base). The host
@@ -5774,6 +5821,8 @@ mod striakinsertall_tests {
         st.seek(15);
         assert_eq!(st.verb("overwrite"), Some(Ok(())));
         assert_eq!(st.laid_line("overwrite").as_deref(), Some("overwrite: B 10 at 15"));
+    }
+}
 // ---- STRIASOURCEDRAG (LEDGER SR9081): the loaded source dropped on a track at a tick through the one placing road (named tail block) ----
 // THE drag model's `DragKind::Source` (view.rs) finishes here: the loaded source's marked range (`source_marked`, the rule
 // `insert_source` reads too) laid at the drop tick through SR976's `place_tracks_at_playhead` (ONE commit, one undo) on
@@ -5873,6 +5922,7 @@ impl EditorState {
         }
         Some(self.pan_key_at_playhead(Some(Some(pan_cq8))))
     }
+}
 // ---- STRIAOPACITYKEYSFACE (LEDGER SR9085): the opacity step on a keyed clip writes the point at the playhead (named tail block) ----
 // `opacity-` / `opacity+` (SR958's `step_opacity_each`) on a clip WITH opacity points step the curve, not the static
 // percent the points override: the point at the playhead is set (replaced, or inserted there) to the clip's
@@ -5887,6 +5937,7 @@ fn key_step(tl: &crate::Timeline, pick: (usize, usize), ph: i64, d: i16) -> Opti
     }
     let pct = (c.opacity_at(ph) as i16 + d).clamp(0, crate::OPAQUE as i16) as u8;
     Some(tl.set_opacity_key(&[pick], ph, Some(pct)))
+}
 // ---- STRIANORMALIZELUFSMORE (LEDGER SR9086): every listed clip's gain in ONE commit (named tail block) ----
 
 impl EditorState {
@@ -5933,6 +5984,8 @@ mod strianormalizelufsmore_tests {
         assert_eq!(st.timeline, before, "a refusal commits nothing");
         assert!(st.undo());
         assert_eq!((st.timeline.tracks[0].clips[0].gain_cdb, st.timeline.tracks[0].clips[1].gain_cdb), (0, 0));
+    }
+}
 // ---- STRIAKSHUTTLEHOLD (LEDGER SR9105): the shuttle ceiling's lag rule (named tail block) ----
 // The kernel Player's 8x ceiling (vplay.rs `shuttle_top`): a face whose decode keeps up at its base ceiling may climb to
 // its top. The measure is the lag of each shown frame behind the clock (summed), not the drop count: at Nx frames are
@@ -5978,6 +6031,8 @@ mod striakshuttlehold_tests {
         assert_eq!(shuttle_rate("shuttle+", true, 4, shuttle_ceiling(12, 0, 4, 8)), 8);
         assert_eq!(shuttle_rate("shuttle+", true, 4, shuttle_ceiling(3, 0, 4, 8)), 4);
         assert_eq!(shuttle_rate("shuttle+", true, 8, 4), 4);
+    }
+}
 // ---- STRIASEQFACE (LEDGER SR9088): a sequence reel's rate and length as ONE commit (named tail block) ----
 impl EditorState {
     /// Source `src`'s image-sequence rate `rate` (reduced frames a second, `edl`'s `* UNA SEQRATE`) and its length `dur` in
@@ -5995,6 +6050,8 @@ impl EditorState {
         tl.validate()?;
         self.commit(tl);
         Ok(())
+    }
+}
 // ---- STRIAKCUTJUMPMORE (LEDGER SR9108): Home / End both faces bind (named tail block) ----
 // One key means one word on both faces: Home / End are `verb`'s existing view words `home` / `end` (`seek` to 0 / to
 // `timeline.end()`, no commit). The host face binds the named keys (`Home` / `End`, AppKit U+F729 / U+F72B) through its KEYS
@@ -6059,6 +6116,8 @@ mod striakcutjumpmore_tests {
         assert_eq!(st.playhead, 0);
         assert_eq!(st.timeline, tl0);
         assert!(!st.undo(), "Home / End are not an undo step");
+    }
+}
 // ---- STRIAHISTORYNAMES (LEDGER SR9106): readable undo words with their amount (named tail block) ----
 // SR876's ONE name store ([`EditorState::arm_word`]) reads [`EditorState::entry_word`] before SR9072's `counted_word`: the
 // glyph trims (`[` `]` `{` `}`) name what they commit (`trim in -1` ... `trim out +1`; the face's `[` / `]` on a selected

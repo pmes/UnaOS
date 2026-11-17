@@ -290,6 +290,7 @@ fn striapositionscale_refusals_are_named() {
     let tl = striaopacity_stack(timeline_core::OPAQUE).set_xform(0, 0, Xform::PIP).unwrap().set_xform(1, 0, Xform::PIP).unwrap();
     assert_eq!(schedule(&tl, 0..30, &g), Err(ScheduleError::Xform(SourceId(1))));
     assert_eq!(ScheduleError::Xform(SourceId(1)).to_string(), "source 1 is placed (pip / scale) over a transition or under another layer (two layers only)");
+}
 // ---- STRIAOPACITYNEXT (LEDGER SR993): the lower run hands back after an opacity overlay (named tail block) ----
 
 /// 50 % B over A: the first tick after the overlay is A's own step at its own tick with NO seek (the run the overlay
@@ -327,6 +328,7 @@ fn striaopacitynext_take_outgoing_hands_back() {
     assert!(!take_outgoing(&step(None), &mut live, &mut mix, |r| *r));
     assert_eq!((live, mix), (Some(a), None));
     println!("striaopacitynext: the mix run hands back to the live slot");
+}
 // ---- STRIAKMUTE (LEDGER SR9017): the schedule's winner, now pub, is the kernel Player's shown clip (named tail block) ----
 
 /// M3: `schedule::top` follows `Timeline::active_tracks`: unflagged -> the top video track; V2 muted -> V1; V1 solo -> V1;
@@ -350,6 +352,7 @@ fn striakmute_top_follows_active_tracks() {
     assert_eq!(top(&tl, Kind::Audio, 3), Some((a1, 0)));
     assert_eq!(top(&tl, Kind::Video, 12), None, "a gap");
     println!("striakmute: top follows active_tracks");
+}
 // ---- STRIAKSPEED (SR9012): the speed a layer plays at and its effective rate, lifted from Stria's render for the kernel Player.
 
 #[test]
@@ -451,6 +454,7 @@ fn striaopacitykeys_validate_refuses() {
     assert_eq!(full.with(3, 20).map(|k| k.len()), Some(timeline_core::OPACITY_KEYS_MAX), "a point at a held tick replaces");
     assert_eq!(full.without(99), None);
     assert_eq!(full.without(3).map(|k| k.iter().any(|(t, _)| t == 3)), Some(false));
+}
 // ---- STRIAKOPACITY (LEDGER SR9013): a step's layer opacity, the read the kernel Player names its mix by (named tail block) ----
 
 /// 50%: `step_opacity` is `Some(50)` on the overlay ticks 10..20 and `None` outside; an opaque top is `None` everywhere;
@@ -568,6 +572,7 @@ fn striastacktool_stack_line_names_the_layers() {
     assert_eq!(steps[12].layers(), 3);
     assert_eq!(stack_line(&bl, &steps[12]).as_deref(), Some("layers=3 stack=BL:0@40/100"));
     println!("striastacktool: {}", stack_line(&bl, &steps[12]).unwrap_or_default());
+}
 // ---- STRIASTACKKERNEL (LEDGER SR9092): a layer that changes slot continues its run; the ONE composite (named tail block) ----
 
 /// The runs a consumer holds (0 live, 1 mix, 2.. stack) walked through `vmix::hand_stack` then `vmix::take_outgoing`;
