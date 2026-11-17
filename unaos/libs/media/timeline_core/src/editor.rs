@@ -8500,3 +8500,26 @@ mod striafadeboth_tests {
         assert_eq!(st.verb("fade-both"), Some(Err(EditError::NoClip)));
     }
 }
+
+// ---- STRIATRANSITIONALLMORE (LEDGER SR9236): the transition-all / transition-none count note (named tail block) ----
+// The selection survives the commit (`settle` keeps `set` when the clip count is unchanged), so the selected cuts that
+// carry a transition, counted before and after the word, give how many gained or lost one. The text is written here so
+// the kernel Player can show it too (owed NLE-TRANSITION-ALL-KERNEL).
+
+impl EditorState {
+    /// STRIATRANSITIONALLMORE: how many selected cuts ([`EditorState::selected_cuts`]) carry a transition.
+    pub fn selected_transitions(&self) -> usize {
+        self.selected_cuts().iter().filter(|&&(t, at)| self.timeline.tracks[t].transitions.iter().any(|x| x.at == at)).count()
+    }
+    /// STRIATRANSITIONALLMORE: the success note of `word` given the [`EditorState::selected_transitions`] count before it:
+    /// `transition-all: <n> cut(s) gained a transition` / `transition-none: <n> cut(s) lost a transition`.
+    pub fn transition_all_note(&self, word: &str, before: usize) -> alloc::string::String {
+        let n = self.selected_transitions().abs_diff(before);
+        let cuts = if n == 1 { "cut" } else { "cuts" };
+        if word == "transition-none" {
+            alloc::format!("transition-none: {n} {cuts} lost a transition")
+        } else {
+            alloc::format!("transition-all: {n} {cuts} gained a transition")
+        }
+    }
+}

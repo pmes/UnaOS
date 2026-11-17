@@ -1174,3 +1174,39 @@ fn striatransitionall_none_removes_the_selected_cuts() {
     assert_eq!(st.verb("transition-none"), Some(Ok(())));
     assert_eq!(st.undo_depth(), 2, "no transition left: nothing commits");
 }
+
+// ---- STRIATRANSITIONALLMORE (LEDGER SR9236): the count note and the track label (named tail block) ----
+
+/// A track's label is its kind letter plus its number within the kind (audio first: index 1 is `V1`, not `V2`).
+#[test]
+fn striatransitionallmore_track_label_by_kind_and_number() {
+    let mut tl = Timeline::new(25);
+    tl.add_track(Kind::Audio);
+    tl.add_track(Kind::Video);
+    tl.add_track(Kind::Video);
+    tl.add_track(Kind::Audio);
+    let labels: Vec<String> = (0..5).map(|t| tl.track_label(t)).collect();
+    assert_eq!(labels, vec!["A1", "V1", "V2", "A2", "?"]);
+    println!("striatransitionallmore: labels {labels:?}");
+}
+
+/// Over SR9217's state (two butted video cuts selected): `transition-all 4` gains 2, a second one 0, `transition-none`
+/// loses 2; the selection survives each commit, so the before / after count is what changed.
+#[test]
+fn striatransitionallmore_note_counts_what_changed() {
+    let mut st = striatransitionall_state();
+    st.select_all();
+    let before = st.selected_transitions();
+    assert_eq!(before, 0);
+    assert_eq!(st.verb("transition-all 4"), Some(Ok(())));
+    assert_eq!(st.transition_all_note("transition-all", before), "transition-all: 2 cuts gained a transition");
+    let before = st.selected_transitions();
+    assert_eq!(st.verb("transition-all 4"), Some(Ok(())));
+    assert_eq!(st.transition_all_note("transition-all", before), "transition-all: 0 cuts gained a transition");
+    st.timeline = st.timeline.remove_transition(0, 20).unwrap();
+    let before = st.selected_transitions();
+    assert_eq!(before, 1);
+    assert_eq!(st.verb("transition-none"), Some(Ok(())));
+    assert_eq!(st.transition_all_note("transition-none", before), "transition-none: 1 cut lost a transition");
+    println!("striatransitionallmore: notes 2 / 0 / 1");
+}

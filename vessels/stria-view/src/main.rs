@@ -604,6 +604,7 @@ fn transport() -> TetraNode {
         button("bin-sort", "Sort"), button("bin-filter", "All"), // STRIABINSORT (SR9214): the bin's next order; the filter cleared
         button("find-prev", "Find <"), button("find-next", "Find >"), // STRIAFINDNEXT (SR9225): step the last find-clip text back / forward (THE `find-prev` / `find-next` verbs)
         button("stats", "Stats"), // STRIATIMELINEINFO (SR9228): the document's facts on the note (THE `stats` verb)
+        button("transition-all", "All Trans"), button("transition-none", "No Trans"), // STRIATRANSITIONALLMORE (SR9236): every selected cut's transition on / off, the count on the note
         TetraNode::TextField { id: nle_face::HELP_FIELD.into(), placeholder: "find a key".into(), action: quartzite::tetra::TextAction::ConsoleInput, secret: false }, button("headers", "Hdr"), button("label", "Label"), button("help", "?"), // STRIAUNDOHISTORY (SR876): the undo history on the message line; NLE5DKEYSHELPBUTTON (SR765): the keys help overlay on / off (THE `help` verb, like `?`); STRIAAUDIOCROSSFADE (SR860): Xfade puts / takes the selected audio clip's head crossfade; STRIAXFADECURVEBUTTON (SR925): Curve swaps its curve linear / equal; STRIAHELPMORE (SR977): the help query field before it; STRIATRACKSTHREE (SR9038): the track header column on / off; STRIACLIPLABEL (SR9203): the selection's colour label stepped (THE `label` verb)
     ])
 }
@@ -1665,7 +1666,7 @@ mod striaopacityface_tests {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
         let n = ids.len();
-        assert_eq!({ let o = ids.iter().position(|i| i == "opacity-").unwrap(); &ids[o126..o + 11] }, &["opacity-".to_string(), "opacity+".to_string(), "opacity-key".to_string()]); // STRIAOPACITYKEYSFACE (SR9085): the two key buttons now sit between these and help; STRIARAZORALL (SR9205): the two razor buttons sit before help too; STRIAOPACITYEASEFACE (SR9212): `opacity-ease` sits before help too; STRIAFINDNEXT (SR9225): the two find buttons now sit before help; STRIARAZORKEYS (SR9223): the split-marks button too; STRIASELECTMORE (SR9231): indexed by position, not from the end; STRIATIMELINEINFO (SR9228): `stats` sits before help
+        assert_eq!({ let o = ids.iter().position(|i| i == "opacity-").unwrap(); &ids[o1267..o + 13] }, &["opacity-".to_string(), "opacity+".to_string(), "opacity-key".to_string()]); // STRIAOPACITYKEYSFACE (SR9085): the two key buttons now sit between these and help; STRIARAZORALL (SR9205): the two razor buttons sit before help too; STRIAOPACITYEASEFACE (SR9212): `opacity-ease` sits before help too; STRIAFINDNEXT (SR9225): the two find buttons now sit before help; STRIARAZORKEYS (SR9223): the split-marks button too; STRIASELECTMORE (SR9231): indexed by position, not from the end; STRIATIMELINEINFO (SR9228): `stats` sits before help
         let errors = drive(&mut face, "opacity+");
         assert!(errors.is_empty(), "{errors:?}"); assert_eq!(face.message_text().as_deref(), Some("opacity: 60 %")); // STRIAOPACITYNEXT (SR993): the step's percent is a note, not an error
         assert_eq!(face.state.selected().map(|c| c.opacity), Some(60));
@@ -3571,7 +3572,7 @@ mod striaopacitykeysface_tests {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
         let n = ids.len();
-        { let k = ids.iter().position(|i| i == "opacity-key").unwrap(); assert_eq!([&ids[k46..n - 4k + 2], &ids[n - 2..n - 1]].concat(), &["opacity-key".to_string(), "opacity-unkey".to_string()]); assert_eq!(ids[n - 1], "opacity-easestats".to_string(), ""); } // STRIACLIPDISABLE (SR9199): the clip-off button now sits between these and help; STRIARAZORALL (SR9205): the two razor buttons sit between these and help; STRIAOPACITYEASEFACE (SR9212): the ease button between unkey and help; STRIAFINDNEXT (SR9225): the two find buttons sit between these and help; STRIARAZORKEYS (SR9223): the split-marks button too; STRIASELECTMORE (SR9231): indexed by position, not from the end; STRIATIMELINEINFO (SR9228): `stats` before `help`
+        { let k = ids.iter().position(|i| i == "opacity-key").unwrap(); assert_eq!([&ids[k46..n - 4k + 2], &ids[n - 4..n - 1]].concat(), &["opacity-key".to_string(), "opacity-unkey".to_string()]); assert_eq!(ids[n - 1], "opacity-easestatstransition-all".to_string(), "transition-none".to_string(), "".to_string(), ""); } // STRIACLIPDISABLE (SR9199): the clip-off button now sits between these and help; STRIARAZORALL (SR9205): the two razor buttons sit between these and help; STRIAOPACITYEASEFACE (SR9212): the ease button between unkey and help; STRIAFINDNEXT (SR9225): the two find buttons sit between these and help; STRIARAZORKEYS (SR9223): the split-marks button too; STRIASELECTMORE (SR9231): indexed by position, not from the end; STRIATIMELINEINFO (SR9228): `stats` before `help`; STRIATRANSITIONALLMORE (SR9236): the two transition-all buttons sit before help
         let errors = drive(&mut face, "opacity-unkey");
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(face.message_text().as_deref(), Some("opacity key cleared at 12"));
@@ -4654,5 +4655,33 @@ mod striaexportpresetwitness_tests {
         assert!(face.state.mark(Some("M \"1\"\\x")).is_ok());
         assert_eq!(markers_json(&face), r#","markers":[{"t":3,"name":"M \"1\"\\x"}]"#);
         println!("striaexportpresetwitness witness: {}", presets_json(&face));
+    }
+}
+
+// ---- STRIATRANSITIONALLMORE (LEDGER SR9236): the `All Trans` / `No Trans` buttons and their note (named tail block) ----
+#[cfg(test)]
+mod striatransitionallmore_tests {
+    use super::*;
+
+    /// The transport's last three buttons are `transition-all`, `transition-none`, `help`; over the synthetic cut list
+    /// (one butted cut, V1 10) Ctrl+A then `transition-all:4` writes the gained note, the bare `transition-none` button
+    /// word the lost note, one undo step each, no error.
+    #[test]
+    fn striatransitionallmore_buttons_and_notes() {
+        let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
+        let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
+        let n = ids.len();
+        assert_eq!(&ids[n - 3..], &["transition-all".to_string(), "transition-none".to_string(), "help".to_string()]);
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
+        let errors = drive(&mut face, "key:Ctrl+a,transition-all:4");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.message_text().as_deref(), Some("transition-all: 1 cut gained a transition"));
+        assert_eq!(face.state.undo_depth(), 1);
+        let errors = drive(&mut face, "transition-none");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.message_text().as_deref(), Some("transition-none: 1 cut lost a transition"));
+        assert_eq!((face.state.timeline == tl, face.state.undo_depth()), (true, 2));
+        println!("striatransitionallmore: buttons {:?}; notes gained / lost 1", &ids[n - 3..]);
     }
 }

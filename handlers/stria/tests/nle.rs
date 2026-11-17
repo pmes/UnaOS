@@ -20616,3 +20616,29 @@ fn strianoteone_one_note_one_rule() {
     assert_eq!((face.state.target, face.message_text().as_deref()), (Some(1), Some("target: A1")), "the release's click twin is not taken input");
     println!("strianoteone: insert / track- / header target -> one note; move, scroll, click twin keep it; a word clears it");
 }
+
+// ---- STRIATRANSITIONALLMORE (LEDGER SR9236): the count note and the refusal's track label on the face (named tail block) ----
+
+/// Ctrl+A then `transition-all 4` writes the face note `transition-all: 1 cut gained a transition` (no error);
+/// `transition-none` writes `transition-none: 1 cut lost a transition`; with the audio track FIRST (the video track at
+/// index 1) a bare `transition-all` refusal names the cut on `V1`, by kind and number, not the overall index.
+#[test]
+fn striatransitionallmore_face_note_and_track_label() {
+    let (tl, src) = stria::nle_face::synth_fixture();
+    let mut f = stria::nle_face::Face::new(stria::nle_face::EditorState::new(tl.clone()), src, (320, 160), stria::nle_face::PixelOrder::Rgba, false);
+    assert!(stria::nle_face::VERBS.contains(&"transition-all") && stria::nle_face::VERBS.contains(&"transition-none"));
+    assert!(f.on(&bandy::SMessage::BrowserSelectAll));
+    assert!(f.verb("transition-all 4"));
+    assert_eq!((f.last_error.as_deref(), f.note.as_deref()), (None, Some("transition-all: 1 cut gained a transition")));
+    assert!(f.verb("transition-none"));
+    assert_eq!((f.last_error.as_deref(), f.note.as_deref()), (None, Some("transition-none: 1 cut lost a transition")));
+    assert_eq!((f.state.timeline == tl, f.state.undo_depth()), (true, 2));
+    let (mut tl2, src2) = stria::nle_face::synth_fixture();
+    tl2.tracks.swap(0, 1);
+    let mut g = stria::nle_face::Face::new(stria::nle_face::EditorState::new(tl2.clone()), src2, (320, 160), stria::nle_face::PixelOrder::Rgba, false);
+    assert!(g.on(&bandy::SMessage::BrowserSelectAll));
+    assert!(g.verb("transition-all"));
+    assert_eq!(g.last_error.as_deref(), Some("transition-all: cut at V1 10: transition is longer than a clip's handle"));
+    assert_eq!((g.note.as_deref(), g.state.timeline == tl2, g.state.undo_depth()), (None, true, 0));
+    println!("striatransitionallmore: face notes gained / lost 1; audio-first refusal names V1 10");
+}
