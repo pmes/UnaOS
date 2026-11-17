@@ -11953,7 +11953,7 @@ impl EditorState {
         if n < 2 {
             return alloc::format!("attrs: {head}");
         }
-        let (k, fam) = self.attrs_show_which(p, video); // STRIAATTRSSHOWWHICH (SR9447): values field by field (file tail)
+        let (k, fam, who) = self.attrs_show_which(p, video); let fam = alloc::format!("{fam}{}", self.attrs_show_who(&who)); // STRIAATTRSSHOWWHICH (SR9447): values field by field; STRIAATTRSSHOWWHO (SR9464): the members named (file tail)
         match k {
             0 => alloc::format!("attrs: {n} clips, {head}"),
             1 => alloc::format!("attrs: {n} clips, 1 differs from the primary{fam}: {head}"),
@@ -12010,8 +12010,8 @@ pub fn fill_gaps_note(word: &str, filled: usize, skipped: usize) -> alloc::strin
 // member that names no clip counts and names no family; nothing named leaves the ` in ...` out.
 impl EditorState {
     /// STRIAATTRSSHOWWHICH: (the members differing from primary values `p`, ` in <families>` or "").
-    fn attrs_show_which(&self, p: crate::ClipAttrs, video: bool) -> (usize, alloc::string::String) {
-        let mut k = 0;
+    fn attrs_show_which(&self, p: crate::ClipAttrs, video: bool) -> (usize, alloc::string::String, Vec<(usize, usize)>) {
+        let (mut k, mut who) = (0, Vec::new());
         let mut fam = [false; 4];
         for &(t, i) in self.set.iter().filter(|&&q| Some(q) != self.selection) {
             let Some(tr) = self.timeline.tracks.get(t) else {
@@ -12031,7 +12031,7 @@ impl EditorState {
                 both && a.keys != p.keys,
             ];
             if d.iter().any(|&x| x) {
-                k += 1;
+                k += 1; who.push((t, i));
             }
             for (f, x) in fam.iter_mut().zip(d) {
                 *f |= x;
@@ -12039,11 +12039,11 @@ impl EditorState {
         }
         let names: alloc::vec::Vec<&str> = ["gain", "fades", "opacity", "points"].into_iter().zip(fam).filter(|&(_, x)| x).map(|(n, _)| n).collect();
         let list = match names.len() {
-            0 => return (k, alloc::string::String::new()),
+            0 => return (k, alloc::string::String::new(), who),
             1 => alloc::string::String::from(names[0]),
             m => alloc::format!("{} and {}", names[..m - 1].join(", "), names[m - 1]),
         };
-        (k, alloc::format!(" in {list}"))
+        (k, alloc::format!(" in {list}"), who)
 }
 // ---- STRIAFILLGAPSBEFORE (LEDGER SR9446): `fill-gaps-before`, the in-edge twin of `fill-gaps` (named tail block) ----
 // `fill-gaps-before` extends the START of every clip on the primary selection's track back to the previous clip's end
@@ -12214,5 +12214,28 @@ mod striamarkerclearmarks_tests {
         assert_eq!(s.marker_clear_marks(), Ok(1));
         assert!(s.timeline.marker_at(10).is_none() && s.timeline.marker_at(0).is_some());
         assert!(!marker_clear_marks_word("marker-clear") && marker_clear_marks_word(" marker-clear-marks "));
+// ---- STRIAATTRSSHOWWHO (LEDGER SR9464): which members differ in the attrs note (named tail block) ----
+// NLE-ATTRS-SHOW-SET-WHO. The parent's walk `attrs_show_which` also returns the differing picks that name a clip (in
+// set order: track then index); [`EditorState::attrs_show_who`] names at most three after the families as
+// ` (<reel> on V1 at HH:MM:SS:FF, ..)`, then `, ..` when more differ; a member that names no clip is counted, not listed.
+    /// STRIAATTRSSHOWWHO: ` (<m1>, <m2>, <m3>[, ..])` for the differing picks `who`, or "" when none names a clip.
+    fn attrs_show_who(&self, who: &[(usize, usize)]) -> alloc::string::String {
+        if who.is_empty() {
+            return alloc::string::String::new();
+        let mut names: Vec<alloc::string::String> = Vec::new();
+        for &(t, i) in who.iter().take(3) {
+            let Some(c) = self.timeline.tracks.get(t).and_then(|tr| tr.clips.get(i)) else { continue };
+            let reel = self.timeline.source(c.src).map_or("?", |s| s.reel.as_str());
+            names.push(alloc::format!("{reel} on {} at {}", self.attrs_who_label(t), self.attrs_who_tc(c.at)));
+        if who.len() > 3 {
+            names.push(alloc::string::String::from(".."));
+        alloc::format!(" ({})", names.join(", "))
+    /// STRIAATTRSSHOWWHO: the track's label `V<n>` / `A<n>` (fold swap: `Timeline::track_label`).
+    fn attrs_who_label(&self, track: usize) -> alloc::string::String {
+        let k = if self.timeline.tracks.get(track).map(|tr| tr.kind) == Some(crate::Kind::Audio) { 'A' } else { 'V' };
+        alloc::format!("{k}{}", self.timeline.track_number(track).unwrap_or(1))
+    /// STRIAATTRSSHOWWHO: tick `t` as `HH:MM:SS:FF`, bare ticks off an integer fps (fold swap: `timeline_core::editor::jump_tc`).
+    fn attrs_who_tc(&self, t: i64) -> alloc::string::String {
+        self.timeline.fps().map_or_else(|| alloc::format!("{t}"), |f| edl::timecode(t, f))
     }
 }

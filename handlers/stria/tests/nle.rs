@@ -26537,7 +26537,7 @@ fn striaattrsshowwhich_face_names_family() {
     let depth = face.state.undo_depth();
     face.state.select_add(0, 0).unwrap();
     assert!(face.verb("attrs"));
-    assert_eq!((face.last_error.take(), face.note.take().as_deref()), (None, Some("attrs: 2 clips, 1 differs from the primary in opacity: gain 0.0 dB, fades 0/0, opacity 100%")));
+    assert_eq!((face.last_error.take(), face.note.take().as_deref()), (None, Some("attrs: 2 clips, 1 differs from the primary in opacity (B on V1 at 00:00:00:10): gain 0.0 dB, fades 0/0, opacity 100%")));
     assert_eq!(face.state.undo_depth(), depth, "a view word is not an edit");
     println!("striaattrsshowwhich: the face names the differing family");
 // ---- STRIACLIPINFOHOVER (LEDGER SR9448): with nothing selected clip-info notes the clip under the pointer (named tail block) ----
