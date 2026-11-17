@@ -381,6 +381,8 @@ pub enum EditError {
     Marks,
     /// STRIAMARKERS (SR835): a marker already at that tick (or none there to remove; or markers out of tick order).
     Marker,
+    /// STRIATRACKCLEARMARKS (SR9380): `track-clear-marks` with the in or the out mark unset.
+    NoMarks,
 }
 
 impl core::fmt::Display for EditError {
@@ -402,6 +404,7 @@ impl core::fmt::Display for EditError {
             EditError::Policy => "no such size policy (letterbox, fill, stretch, adopt)",
             EditError::Marks => "the in mark is not before the out mark",
             EditError::Marker => "one marker per tick (one is already there, or none is there to remove)",
+            EditError::NoMarks => "no in or out mark is set",
         })
     }
 }

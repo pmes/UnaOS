@@ -524,6 +524,7 @@ fn transport() -> TetraNode {
         button("marker-first", "Marker |<"), button("marker-last", "Marker >|"), // STRIAMARKEREDGE (SR9354): the playhead to the first / last marker (view words)
         button("marker-clips", "Mark Clips"), // STRIAMARKERCLIPS (SR9396): a marker at every unmarked clip start on the target track (THE `marker-clips` verb)
         button("marker-selection", "Mark Selected"), // STRIAMARKERSELECTION (SR9418): a marker at every unmarked selected clip start (THE `marker-selection` verb)
+        button("marker-clear-marks", "Clear Markers In Marks"), // STRIAMARKERCLEARMARKS (SR9457): every marker inside the export marks removed (THE `marker-clear-marks` verb)
         button("help", "?"), // NLE5DKEYSHELPBUTTON (SR765): the keys help overlay on / off (THE `help` verb, like `?`)
     ])
 }
@@ -974,8 +975,8 @@ mod striamarkerjumpkeysnext_tests {
     fn striamarkerjumpkeysnext_buttons_and_marker_style_json() {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let n = row.len();
-        assert!(matches!(&row[n - 3], TetraNode::Button { id, .. } if id == "marker colour"));
-        assert!(matches!(&row[n - 2], TetraNode::Button { id, .. } if id == "marker range"));
+        let at = row.iter().position(|b| matches!(b, TetraNode::Button { id, .. } if id == "marker colour")).expect("a marker colour button"); assert!(at + 2 < n, "marker colour and marker range before help"); // STRIAMARKERCLEARMARKS (SR9457): position-relative, survives later buttons
+        assert!(matches!(&row[at + 1], TetraNode::Button { id, .. } if id == "marker range")); // STRIAMARKERCLEARMARKS (SR9457): marker range right after marker colour
         assert!(matches!(row.last(), Some(TetraNode::Button { id, .. }) if id == "help"));
         let (tl, src) = nle_face::synth_fixture();
         let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);

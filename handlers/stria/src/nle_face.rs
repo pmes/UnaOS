@@ -154,7 +154,7 @@ pub fn synth_fixture() -> (Timeline, Sources) {
 /// The transport verbs a button (or the headless witness) fires as `SMessage::Input { target: SURFACE, text }`.
 /// NLESIZEPOLICYUI (SR402): `size` cycles the selected clip's reel's size policy (timeline_core's `EditorState::verb`).
 /// NLEHOSTSAVE (SR677): `save` writes the timeline to the document's path through timeline_core's ONE writer.
-pub const VERBS: [&str; 39] = ["play", "prev", "next", "split", "delete", "undo", "redo", "zoom-", "zoom+", "[", "]", "{", "}", "lift", "size", "save", "export", "in", "out", "kind", "ease", "slip-", "slip+", "slide-", "slide+", "mark", "unmark", "title", "marker-", "marker+", "cut-", "cut+", "marker colour", "marker range", "marker-first", "marker-last", "marker-clips", "marker-selection", "help"]; // STRIAMARKERSELECTION (SR9418): `marker-selection` marks every selected clip start (file tail); STRIAMARKERCLIPS (SR9396): `marker-clips` marks every clip start on the target track (file tail); STRIAMARKEREDGE (SR9354): `marker-first` / `marker-last` seek the first / last marker (timeline_core editor.rs tail); STRIAMARKERJUMPKEYSNEXT (SR984): `marker colour [<name>]` / `marker range` style the playhead's marker (file tail); NLEFACEEXPORT (SR694): `export [<dir>] [h264|png|i420|y4m|raw]` off the face's thread (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` cycle the selected transition (file tail); NLE5DEXPORTRANGE (SR717): `in` / `out` mark the export range (file tail); NLE3ESLIPFACE (SR737): one-frame slip / slide (file tail); NLE5DKEYSHELPBUTTON (SR765): help (file tail); STRIATITLECLIP (SR828): title (file tail); STRIAMARKERS (SR835): `mark [<name>]` / `unmark` at the playhead (file tail); STRIAMARKERJUMP (SR894): `marker-` / `marker+` / `cut-` / `cut+` jump the playhead to the previous / next marker / clip edge (timeline_core editor.rs tail)
+pub const VERBS: [&str; 40] = ["play", "prev", "next", "split", "delete", "undo", "redo", "zoom-", "zoom+", "[", "]", "{", "}", "lift", "size", "save", "export", "in", "out", "kind", "ease", "slip-", "slip+", "slide-", "slide+", "mark", "unmark", "title", "marker-", "marker+", "cut-", "cut+", "marker colour", "marker range", "marker-first", "marker-last", "marker-clips", "marker-selection", "marker-clear-marks", "help"]; // STRIAMARKERCLEARMARKS (SR9457): `marker-clear-marks` removes every marker inside the export marks (file tail); STRIAMARKERSELECTION (SR9418): `marker-selection` marks every selected clip start (file tail); STRIAMARKERCLIPS (SR9396): `marker-clips` marks every clip start on the target track (file tail); STRIAMARKEREDGE (SR9354): `marker-first` / `marker-last` seek the first / last marker (timeline_core editor.rs tail); STRIAMARKERJUMPKEYSNEXT (SR984): `marker colour [<name>]` / `marker range` style the playhead's marker (file tail); NLEFACEEXPORT (SR694): `export [<dir>] [h264|png|i420|y4m|raw]` off the face's thread (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` cycle the selected transition (file tail); NLE5DEXPORTRANGE (SR717): `in` / `out` mark the export range (file tail); NLE3ESLIPFACE (SR737): one-frame slip / slide (file tail); NLE5DKEYSHELPBUTTON (SR765): help (file tail); STRIATITLECLIP (SR828): title (file tail); STRIAMARKERS (SR835): `mark [<name>]` / `unmark` at the playhead (file tail); STRIAMARKERJUMP (SR894): `marker-` / `marker+` / `cut-` / `cut+` jump the playhead to the previous / next marker / clip edge (timeline_core editor.rs tail)
 
 /// One editor window's model: the state, the media, the canvas size and pixel order, the transport.
 pub struct Face {
@@ -236,7 +236,7 @@ impl Face {
     }
     /// A transport verb ([`VERBS`]); false for any other word.
     pub fn verb(&mut self, v: &str) -> bool {
-        if let Some(r) = self.marker_selection_verb(v) { return r; } if let Some(r) = self.marker_clips_verb(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } if let Some(r) = self.marker_verb(v) { return r; } if let Some(r) = self.jump_verb(v) { return r; } if let Some(r) = self.marker_style_verb(v) { return r; } // STRIAMARKERSELECTION (SR9418): `marker-selection`, first (file tail); STRIAMARKERCLIPS (SR9396): `marker-clips` (file tail); STRIAMARKERJUMPKEYSNEXT (SR984): `marker colour` / `marker range` (file tail); NLEHOSTSAVE (SR677): the save verb (file tail)
+        if let Some(r) = self.marker_clear_marks_verb(v) { return r; } if let Some(r) = self.marker_selection_verb(v) { return r; } if let Some(r) = self.marker_clips_verb(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } if let Some(r) = self.marker_verb(v) { return r; } if let Some(r) = self.jump_verb(v) { return r; } if let Some(r) = self.marker_style_verb(v) { return r; } // STRIAMARKERCLEARMARKS (SR9457): `marker-clear-marks`, first (file tail); STRIAMARKERSELECTION (SR9418): `marker-selection` (file tail); STRIAMARKERCLIPS (SR9396): `marker-clips` (file tail); STRIAMARKERJUMPKEYSNEXT (SR984): `marker colour` / `marker range` (file tail); NLEHOSTSAVE (SR677): the save verb (file tail)
         let r = match v {
             "play" => {
                 self.playing = !self.playing;
@@ -3308,6 +3308,32 @@ impl Face {
             Err(EditError::NoClip) => self.last_error = Some(String::from("marker-selection: nothing selected")),
             Err(EditError::Marker) => self.last_error = Some(String::from("marker-selection: every selected clip start is marked")),
             Err(e) => self.last_error = Some(format!("marker-selection: {e}")),
+        }
+        Some(true)
+    }
+}
+
+// ---- STRIAMARKERCLEARMARKS (LEDGER SR9457): the marker-clear-marks word's note and refusals (named tail block) ----
+// `marker-clear-marks` (the Clear Markers In Marks button) is timeline_core's `EditorState::verb` word (ONE commit); the
+// face words the result: a success is the face `note` (`marker-clear-marks: 1 marker removed` / `marker-clear-marks: <n>
+// markers removed`), a refusal is `last_error` (`marker-clear-marks: no in or out mark is set`, `marker-clear-marks: no
+// marker between the marks`, `marker-clear-marks: <e>`).
+
+impl Face {
+    /// The `marker-clear-marks` word through the one dispatch, with its note or refusal; `None` for any other word.
+    fn marker_clear_marks_verb(&mut self, v: &str) -> Option<bool> {
+        if !timeline_core::editor::marker_clear_marks_word(v) {
+            return None;
+        }
+        let before = self.state.timeline.markers.len();
+        match self.state.verb(v).unwrap_or(Err(EditError::Marker)) {
+            Ok(()) => {
+                let n = before.saturating_sub(self.state.timeline.markers.len());
+                self.note = Some(if n == 1 { String::from("marker-clear-marks: 1 marker removed") } else { format!("marker-clear-marks: {n} markers removed") });
+            }
+            Err(EditError::NoMarks) => self.last_error = Some(String::from("marker-clear-marks: no in or out mark is set")),
+            Err(EditError::Marker) => self.last_error = Some(String::from("marker-clear-marks: no marker between the marks")),
+            Err(e) => self.last_error = Some(format!("marker-clear-marks: {e}")),
         }
         Some(true)
     }

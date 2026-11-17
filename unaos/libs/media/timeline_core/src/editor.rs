@@ -305,7 +305,7 @@ impl EditorState {
 /// NLE6KEYSLABELS (rmbp-ledger B968): `zoom0` puts the zoom back to [`ZOOM_DEFAULT`] (the kernel's `0` key).
 impl EditorState {
     pub fn verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
-        let ph = self.playhead; if let Some(r) = self.size_verb(v) { return Some(r); } if let Some(r) = self.look_verb(v) { return Some(r); } if let Some(r) = self.marker_verb(v) { return Some(r); } if let Some(r) = self.jump_verb(v) { return Some(r); } if let Some(r) = self.marker_style_verb(v) { return Some(r); } if let Some(r) = self.marker_clips_verb(v) { return Some(r); } if let Some(r) = self.marker_selection_verb(v) { return Some(r); } // STRIAMARKERSELECTION (SR9418): `marker-selection` (file tail); STRIAMARKERCLIPS (SR9396): `marker-clips` (file tail); STRIAMARKERJUMPKEYSNEXT (SR984): `marker colour` / `marker range` (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` (file tail); NLESIZEPOLICYUI (SR402): the `size` words (file tail)
+        let ph = self.playhead; if let Some(r) = self.size_verb(v) { return Some(r); } if let Some(r) = self.look_verb(v) { return Some(r); } if let Some(r) = self.marker_verb(v) { return Some(r); } if let Some(r) = self.jump_verb(v) { return Some(r); } if let Some(r) = self.marker_style_verb(v) { return Some(r); } if let Some(r) = self.marker_clips_verb(v) { return Some(r); } if let Some(r) = self.marker_selection_verb(v) { return Some(r); } if let Some(r) = self.marker_clear_marks_verb(v) { return Some(r); } // STRIAMARKERCLEARMARKS (SR9457): `marker-clear-marks` (file tail); STRIAMARKERSELECTION (SR9418): `marker-selection` (file tail); STRIAMARKERCLIPS (SR9396): `marker-clips` (file tail); STRIAMARKERJUMPKEYSNEXT (SR984): `marker colour` / `marker range` (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` (file tail); NLESIZEPOLICYUI (SR402): the `size` words (file tail)
         Some(match v {
             "prev" => {
                 self.nudge(-1);
@@ -1531,5 +1531,91 @@ mod striamarkerselection_tests {
         assert_eq!(s.marker_clips(), Ok(2), "marker-clips marks the rest of the selection's track through mark_starts");
         assert_eq!(s.undo_depth(), 2);
         assert!(!marker_selection_word("marker-select") && marker_selection_word(" marker-selection "));
+    }
+}
+
+// ---- STRIAMARKERCLEARMARKS (LEDGER SR9457): marker-clear-marks removes every marker inside the export marks (named tail block) ----
+// `marker-clear-marks` removes every marker whose tick lies inside the export marks (in inclusive, out exclusive: the
+// export range `in..out`), each through THE one marker delete op `Timeline::unmark`, on ONE working value, with ONE
+// `commit` (the loop shape of SR9418's `mark_starts`). Refused by name, neither commits: the in or the out mark unset
+// `EditError::NoMarks`; no marker inside the marks `EditError::Marker`.
+
+/// STRIAMARKERCLEARMARKS (SR9457): `marker-clear-marks` (trimmed).
+pub fn marker_clear_marks_word(v: &str) -> bool {
+    v.trim() == "marker-clear-marks"
+}
+
+impl EditorState {
+    /// STRIAMARKERCLEARMARKS (SR9457): every marker with `in <= at < out` removed through [`Timeline::unmark`] on one
+    /// working value, then ONE commit; the count removed. Refused: a mark unset (`NoMarks`); none inside (`Marker`).
+    pub fn marker_clear_marks(&mut self) -> Result<usize, EditError> {
+        let (Some(a), Some(b)) = self.timeline.marks else {
+            return Err(EditError::NoMarks);
+        };
+        let ats: Vec<i64> = self.timeline.markers.iter().map(|m| m.at).filter(|&at| a <= at && at < b).collect();
+        if ats.is_empty() {
+            return Err(EditError::Marker);
+        }
+        let mut tl = self.timeline.clone();
+        for &at in &ats {
+            tl = tl.unmark(at).ok_or(EditError::Marker)?;
+        }
+        self.commit(tl);
+        Ok(ats.len())
+    }
+    /// STRIAMARKERCLEARMARKS (SR9457): the word of [`EditorState::verb`]; `None` for any other word.
+    fn marker_clear_marks_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
+        if !marker_clear_marks_word(v) {
+            return None;
+        }
+        Some(self.marker_clear_marks().map(|_| ()))
+    }
+}
+
+#[cfg(test)]
+mod striamarkerclearmarks_tests {
+    use super::*;
+    use crate::{Kind, Timeline};
+
+    fn st() -> EditorState {
+        let mut tl = Timeline::new(25);
+        tl.add_track(Kind::Video);
+        for (at, name) in [(0, "A"), (10, "B"), (20, "C"), (30, "D")] {
+            tl = tl.mark(at, name).unwrap();
+        }
+        EditorState::new(tl)
+    }
+
+    /// STRIAMARKERCLEARMARKS M3: marks (10, 30) remove the markers at 10 and 20 (in inclusive, out exclusive) in ONE
+    /// undo step; 0 and 30 stay; again refuses `Marker` with no commit; undo brings both back.
+    #[test]
+    fn striamarkerclearmarks_removes_inside_once() {
+        let mut s = st();
+        s.set_marks((Some(10), Some(30))).unwrap();
+        let depth = s.undo_depth();
+        assert_eq!(s.verb("marker-clear-marks"), Some(Ok(())));
+        let got: Vec<i64> = s.timeline.markers.iter().map(|m| m.at).collect();
+        assert_eq!(got, alloc::vec![0, 30]);
+        assert_eq!(s.undo_depth(), depth + 1);
+        assert_eq!(s.verb("marker-clear-marks"), Some(Err(EditError::Marker)));
+        assert_eq!(s.undo_depth(), depth + 1, "a refusal commits nothing");
+        s.undo();
+        assert_eq!(s.timeline.markers.len(), 4);
+    }
+
+    /// STRIAMARKERCLEARMARKS M3: no marks, or one mark, refuses `NoMarks` with no commit; one marker inside counts 1;
+    /// the word trims.
+    #[test]
+    fn striamarkerclearmarks_refusals_and_word() {
+        let mut s = st();
+        assert_eq!(s.marker_clear_marks(), Err(EditError::NoMarks));
+        s.set_marks((Some(5), None)).unwrap();
+        let depth = s.undo_depth();
+        assert_eq!(s.marker_clear_marks(), Err(EditError::NoMarks));
+        assert_eq!(s.undo_depth(), depth);
+        s.set_marks((Some(5), Some(15))).unwrap();
+        assert_eq!(s.marker_clear_marks(), Ok(1));
+        assert!(s.timeline.marker_at(10).is_none() && s.timeline.marker_at(0).is_some());
+        assert!(!marker_clear_marks_word("marker-clear") && marker_clear_marks_word(" marker-clear-marks "));
     }
 }
