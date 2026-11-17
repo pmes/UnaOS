@@ -10714,8 +10714,8 @@ mod striamarkersnote_tests {
 // `Timeline::move_tracks`, once per row step on one working value, then the tick delta through `move_riding`
 // (`Timeline::move_rows`), ONE `commit`; the set and the primary follow (`commit_moved`). The preview
 // ([`crate::view::Drag::shown`]) is this same result. Refused whole by the op's name (`NoTrack`, `Overlap`, `Transition`,
-// `Negative`); the faces put it on the message row as every drag refusal. Owed: NLE-MOVE-TRACKS-HOP (each step validates
-// alone: a taken spot on an in-between row, or a landing spot freed only by the delta, refuses the drag).
+// `Negative`); the faces put it on the message row as every drag refusal. NLE-MOVE-TRACKS-HOP built by SR9400: the steps
+// and the delta are ONE transaction (`Timeline::move_hop`), so an in-between row or a spot freed by the delta never refuses.
 impl EditorState {
     /// Move the set from row `from` to row `to` (tracks of one kind) and by `delta` ticks; see the block comment.
     pub fn move_set_rows(&mut self, from: usize, to: usize, delta: i64) -> Result<(), EditError> {

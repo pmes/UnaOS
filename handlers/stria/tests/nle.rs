@@ -25088,3 +25088,25 @@ fn strialinknote_face_notes() {
     assert_eq!(face.state.undo_depth(), 2, "link, unlink: the selection words add no step");
     println!("strialinknote: link / alone / select-linked / unlink notes; set {:?}", face.state.set);
 }
+
+// ---- STRIAMOVETRACKSHOP (LEDGER SR9400): `clips-to` hops a taken row (named tail block) ----
+
+/// The `clips-to` face with V2 taken at 0..10 over the selected V1 clip: `clips-up` names `Overlap` on the message row
+/// and changes nothing; `clips-to V3` hops V2 as ONE transaction, no message, ONE undo step, V2 untouched.
+#[test]
+fn striamovetrackshop_clips_to_hops_a_taken_v2() {
+    use timeline_core::EditError;
+    let (mut face, _, a) = striaclipstotrack_face(&[(0, 0)]);
+    face.state.timeline.tracks[1].clips = vec![Clip::new(a, 0, 10, 0)];
+    let before = face.state.timeline.clone();
+    assert!(face.verb("clips-up"));
+    assert_eq!(face.last_error.take(), Some(format!("clips-up: {}", EditError::Overlap)));
+    assert_eq!((&face.state.timeline, face.state.undo_depth()), (&before, 0));
+    assert!(face.verb("clips-to V3"));
+    assert!(face.last_error.take().is_none());
+    let t = &face.state.timeline.tracks;
+    assert!(t[0].clips.is_empty());
+    assert_eq!((t[1].clips.clone(), t[2].clips.clone()), (before.tracks[1].clips.clone(), vec![Clip::new(a, 0, 10, 0)]));
+    assert_eq!((face.state.undo_depth(), face.state.selection), (1, Some((2, 0))));
+    println!("striamovetrackshop: clips-up onto taken V2 -> {}; clips-to V3 hops it, depth 1", EditError::Overlap);
+}

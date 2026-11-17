@@ -1514,3 +1514,64 @@ fn striamovetracksdrag_refusals_and_own_row() {
     assert_eq!((&st.timeline, st.undo_depth()), (&hand.timeline, 1));
     println!("striamovetracksdrag: taken V2 spot Overlap, nothing changed; an audio row keeps V1 (move_set)");
 }
+
+// ---- STRIAMOVETRACKSHOP (LEDGER SR9400): a move N tracks away is ONE transaction (named tail block) ----
+
+/// `striamovetracks_av()` plus V3 4 and A3 5, with V2 taken at 0..50 under all of V1's clips: `clips-up` still lands on
+/// the taken V2 (`Overlap`, nothing changed), but `clips-to V3` hops over it as ONE transaction and ONE undo step, the
+/// dissolve, the wipe and the explicit crossfade riding along, V2 untouched, the set and the primary on V3 / A3.
+#[test]
+fn striamovetrackshop_hops_a_taken_row() {
+    use timeline_core::editor::EditorState;
+    let mut tl = striamovetracks_av();
+    assert_eq!((tl.add_track(Kind::Video), tl.add_track(Kind::Audio)), (4, 5));
+    tl.tracks[2].clips = vec![Clip::new(SourceId(0), 0, 50, 0)];
+    tl.validate().unwrap();
+    let mut st = EditorState::new(tl.clone());
+    st.select_many(&[(0, 0), (0, 1), (0, 2), (1, 0), (1, 1)], false);
+    assert_eq!(st.verb("clips-up"), Some(Err(EditError::Overlap)), "one step still lands on the taken V2");
+    assert_eq!((&st.timeline, st.undo_depth()), (&tl, 0));
+    assert_eq!(st.verb("clips-to V3"), Some(Ok(())));
+    let t = &st.timeline;
+    assert!(t.tracks[0].clips.is_empty() && t.tracks[0].transitions.is_empty() && t.tracks[1].clips.is_empty());
+    assert_eq!(t.tracks[2].clips, tl.tracks[2].clips);
+    assert_eq!(t.tracks[4].clips.iter().map(|c| c.at).collect::<Vec<_>>(), vec![0, 20, 40]);
+    assert_eq!(t.tracks[4].transitions.iter().map(|x| (x.at, x.dur, x.kind)).collect::<Vec<_>>(), vec![(20, 9, TransitionKind::Dissolve), (40, 9, WIPE)]);
+    assert_eq!(t.tracks[5].clips.iter().map(|c| c.at).collect::<Vec<_>>(), vec![60, 80]);
+    assert_eq!(t.audio_xfades.iter().map(|x| (x.track, x.at, x.dur)).collect::<Vec<_>>(), vec![(5, 80, 5)]);
+    assert_eq!((st.undo_depth(), st.selection, st.set.clone()), (1, Some((4, 0)), vec![(4, 0), (4, 1), (4, 2), (5, 0), (5, 1)]));
+    assert!(st.undo());
+    assert_eq!(st.timeline, tl);
+    println!("striamovetrackshop: clips-up onto taken V2 Overlap; clips-to V3 hops it, joins carried, one step");
+}
+
+/// V2 taken at 0..50: a set dragged one row up and +60 ticks lands where the delta freed the spot (the hop alone would
+/// overlap), joins carried to their new ticks, ONE undo step. Refused whole, nothing changed (timeline, undo, set,
+/// primary): a final spot still taken (+10) `Overlap`, a join split by the move (V1's B alone) `Transition`, a landing
+/// before tick 0 (-70) `Negative`.
+#[test]
+fn striamovetrackshop_delta_frees_the_spot() {
+    use timeline_core::editor::EditorState;
+    let mut tl = striamovetracks_av();
+    tl.tracks[2].clips = vec![Clip::new(SourceId(0), 0, 50, 0)];
+    tl.validate().unwrap();
+    let all = [(0, 0), (0, 1), (0, 2), (1, 0), (1, 1)];
+    let mut st = EditorState::new(tl.clone());
+    st.select_many(&all, false);
+    assert_eq!(st.move_set_rows(0, 2, 60), Ok(()));
+    let t = &st.timeline;
+    assert!(t.tracks[0].clips.is_empty() && t.tracks[1].clips.is_empty());
+    assert_eq!(t.tracks[2].clips.iter().map(|c| c.at).collect::<Vec<_>>(), vec![0, 60, 80, 100]);
+    assert_eq!(t.tracks[2].transitions.iter().map(|x| (x.at, x.dur, x.kind)).collect::<Vec<_>>(), vec![(80, 9, TransitionKind::Dissolve), (100, 9, WIPE)]);
+    assert_eq!(t.tracks[3].clips.iter().map(|c| c.at).collect::<Vec<_>>(), vec![120, 140]);
+    assert_eq!(t.audio_xfades.iter().map(|x| (x.track, x.at, x.dur)).collect::<Vec<_>>(), vec![(3, 140, 5)]);
+    assert_eq!((st.undo_depth(), st.selection, st.set.clone()), (1, Some((2, 1)), vec![(2, 1), (2, 2), (2, 3), (3, 0), (3, 1)]));
+    for (picks, delta, e) in [(&all[..], 10i64, EditError::Overlap), (&[(0usize, 1usize)][..], 60, EditError::Transition), (&all[..], -70, EditError::Negative)] {
+        let mut st = EditorState::new(tl.clone());
+        st.select_many(picks, false);
+        let (sel, set) = (st.selection, st.set.clone());
+        assert_eq!(st.move_set_rows(0, 2, delta), Err(e), "{delta}");
+        assert_eq!((&st.timeline, st.undo_depth(), st.selection, st.set.clone()), (&tl, 0, sel, set), "{delta}");
+    }
+    println!("striamovetrackshop: V1 -> V2 +60 past the taken 0..50, one step; +10 Overlap, B alone Transition, -70 Negative");
+}

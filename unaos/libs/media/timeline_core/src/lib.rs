@@ -7410,13 +7410,13 @@ impl Timeline {
         }
     }
 
-    /// Move every clip in `picks` one track of its own kind up (`up`) or down, keeping its ticks, as ONE transaction; the
-    /// joins whose clips all moved go with them; see the block comment.
-    fn move_tracks(&self, picks: &[(usize, usize)], up: bool) -> Result<Timeline, EditError> {
+    /// Move every clip in `picks` `steps` tracks of its own kind up (`up`) or down and by `delta` ticks, as ONE transaction;
+    /// the joins whose clips all moved go with them (STRIAMOVETRACKSHOP SR9400: steps and delta); see the block comment.
+    fn move_hop(&self, picks: &[(usize, usize)], steps: usize, up: bool, delta: i64) -> Result<Timeline, EditError> {
         let order = picks_desc(self, picks)?;
         let mut dest = Vec::with_capacity(self.tracks.len());
         for k in 0..self.tracks.len() {
-            dest.push(if order.iter().any(|p| p.0 == k) { Some(self.next_track(k, up).ok_or(EditError::NoTrack)?) } else { None });
+            dest.push(if order.iter().any(|p| p.0 == k) { Some(self.nth_track(k, steps, up).ok_or(EditError::NoTrack)?) } else { None });
         }
         // How many of a join's clips (the incoming at `at`, the outgoing ending at `at`, each when `want`) moved, of how many.
         let moved = |k: usize, at: i64, inc: bool, out: bool| -> (usize, usize) {
@@ -7440,7 +7440,7 @@ impl Timeline {
             for x in &t.transitions {
                 match moved(k, x.at, !x.to_black, !x.from_black) {
                     (0, _) => kept.push(*x),
-                    (m, n) if m == n => carried.push((d, *x)),
+                    (m, n) if m == n => carried.push((d, Transition { at: x.at.saturating_add(delta), ..*x })),
                     _ => return Err(EditError::Transition),
                 }
             }
@@ -7450,13 +7450,13 @@ impl Timeline {
             let Some(d) = dest.get(x.track).copied().flatten() else { continue };
             match moved(x.track, x.at, true, true) {
                 (0, _) => {}
-                (m, n) if m == n => x.track = d,
+                (m, n) if m == n => { x.track = d; x.at = x.at.saturating_add(delta); }
                 _ => return Err(EditError::Transition),
             }
         }
         let mut landed: Vec<(usize, Clip)> = Vec::new();
         for (t, i) in order {
-            let c = tl.tracks[t].clips.remove(i);
+            let mut c = tl.tracks[t].clips.remove(i); c.at = c.at.saturating_add(delta);
             landed.push((dest[t].ok_or(EditError::NoTrack)?, c));
         }
         for (d, c) in landed {
@@ -7595,7 +7595,7 @@ impl Timeline {
 // ---- STRIAMOVETRACKSDRAG (LEDGER SR9339): a set drag across tracks (named tail block) ----
 // The parent's `move_tracks` once per row step on ONE working value (the picks re-found by `clip_at` on their landing
 // track at their own `at` between steps), then the tick delta through `move_riding` (SR9301): what
-// `EditorState::move_set_rows` commits once. Each step validates alone (owed NLE-MOVE-TRACKS-HOP).
+// `EditorState::move_set_rows` commits once. One transaction since STRIAMOVETRACKSHOP (SR9400): `move_hop`, one validate.
 impl Timeline {
     /// The track `steps` tracks of `track`'s kind away (higher numbers when `up`); `None` when there is none.
     fn nth_track(&self, track: usize, steps: usize, up: bool) -> Option<usize> {
@@ -7609,22 +7609,19 @@ impl Timeline {
     /// Move every clip in `picks` `steps` tracks of its own kind up (`up`) or down, then by `delta` ticks; see the block
     /// comment.
     fn move_rows(&self, picks: &[(usize, usize)], steps: usize, up: bool, delta: i64) -> Result<Timeline, EditError> {
-        let mut tl = self.clone();
-        let mut p = picks_desc(self, picks)?;
-        for _ in 0..steps {
-            let next = tl.move_tracks(&p, up)?;
-            let mut q = Vec::with_capacity(p.len());
-            for &(t, i) in &p {
-                let d = tl.next_track(t, up).ok_or(EditError::NoTrack)?;
-                q.push((d, next.clip_at(d, tl.tracks[t].clips[i].at).ok_or(EditError::NoClip)?));
-            }
-            p = q;
-            tl = next;
-        }
-        if delta != 0 {
-            tl = tl.move_riding(&p, delta)?;
-        }
-        Ok(tl)
+        self.move_hop(picks, steps, up, delta)
+    }
+}
+
+// ---- STRIAMOVETRACKSHOP (LEDGER SR9400): a move N tracks away is ONE transaction (named tail block) ----
+// STRIAMOVETRACKS' op, generalised in place to `move_hop(picks, steps, up, delta)`: every pick maps to its final track
+// (`nth_track`) and its final tick (`at + delta`) at once, the joins whose clips all moved go with it under the ONE
+// relocation rule, ONE `validate`; a taken spot on an in-between row, or a landing spot freed only by the delta, no longer
+// refuses. `move_rows` (the drag, `clips-to`) is one call of it; the one-step words keep this name, `steps` 1, `delta` 0.
+impl Timeline {
+    /// Move every clip in `picks` one track of its own kind up (`up`) or down, keeping its ticks; see the block comment.
+    fn move_tracks(&self, picks: &[(usize, usize)], up: bool) -> Result<Timeline, EditError> {
+        self.move_hop(picks, 1, up, 0)
     }
 }
 // ---- STRIAALIGNENDHERE (LEDGER SR9348): align the selection's ends to the playhead (named tail block) ----
