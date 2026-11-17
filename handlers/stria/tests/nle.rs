@@ -23360,4 +23360,54 @@ fn striaundosaved_verbs_before_help() {
     let n = VERBS.len();
     assert_eq!(&VERBS[n - 2..], &["undo-saved", "help"]);
     println!("striaundosaved: VERBS tail {:?}", &VERBS[n - 2..]);
+
+// ---- STRIAMARKERSTEP (LEDGER SR9343): marker-left / marker-right on the face, the note and the refusals (named tail block) ----
+
+/// `marker-left` / `marker-right` sit before `help`; a step moves the playhead's marker and the playhead one tick, is ONE
+/// undo step that dirties the document, and words the face note through the core tc rule (`editor::jump_tc`).
+#[test]
+fn striamarkerstep_face_words_move_marker_and_playhead() {
+    let help = VERBS.iter().position(|v| *v == "help").unwrap();
+    for v in ["marker-left", "marker-right"] {
+        let i = VERBS.iter().position(|x| *x == v).unwrap_or_else(|| panic!("{v} is a VERBS word"));
+        assert!(i < help, "{v} before help");
+    }
+    let mut f = striamarkerjumpkeys_face();
+    f.state.seek(12);
+    assert!(f.verb("mark"));
+    let _ = f.last_error.take();
+    let depth = f.state.undo_depth();
+    assert!(f.verb("marker-right"));
+    assert_eq!((f.state.playhead, f.state.undo_depth()), (13, depth + 1));
+    assert_eq!(f.state.timeline.marker_at(13).map(|m| m.name.as_str()), Some("M1"));
+    assert_eq!(f.note.as_deref(), Some("marker-right: M1 at 00:00:00:13"));
+    assert_eq!(f.note.clone(), Some(format!("marker-right: M1 at {}", timeline_core::editor::jump_tc(&f.state.timeline, 13))));
+    assert!(f.dirty(), "a marker step dirties the document");
+    assert!(f.verb("marker-left"));
+    assert_eq!((f.state.playhead, f.note.as_deref()), (12, Some("marker-left: M1 at 00:00:00:12")));
+    assert!(f.verb("undo"));
+    assert_eq!(f.state.timeline.marker_at(13).map(|m| m.name.as_str()), Some("M1"), "one undo per step");
+    println!("striamarkerstep: marker-right M1 12 -> 13, marker-left back, undo one step");
+}
+
+/// No marker at the playhead, a marker at the new tick, below 0 and past the end are refused on `last_error` by name;
+/// nothing is committed.
+#[test]
+fn striamarkerstep_face_refusals_name_why() {
+    let mut f = striamarkerjumpkeys_face();
+    f.state.seek(5);
+    assert!(f.verb("marker-right"));
+    assert_eq!(f.last_error.take().as_deref(), Some("marker-right: no marker at 00:00:00:05"));
+    f.state.timeline = f.state.timeline.mark(0, "Z").unwrap().mark(1, "A").unwrap().mark(35, "E").unwrap();
+    let (tl, depth) = (f.state.timeline.clone(), f.state.undo_depth());
+    f.state.seek(0);
+    assert!(f.verb("marker-right"));
+    assert_eq!(f.last_error.take().as_deref(), Some("marker-right: A is already at 00:00:00:01"));
+    assert!(f.verb("marker-left"));
+    assert_eq!(f.last_error.take().as_deref(), Some("marker-left: Z is at the start 00:00:00:00"));
+    f.state.seek(35);
+    assert!(f.verb("marker-right"));
+    assert_eq!(f.last_error.take().as_deref(), Some("marker-right: E is at the end 00:00:01:10"));
+    assert_eq!((f.state.timeline.clone(), f.state.undo_depth(), f.note.as_deref()), (tl, depth, None));
+    println!("striamarkerstep: no marker / taken / start / end refused by name");
 }

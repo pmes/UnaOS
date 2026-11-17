@@ -7581,5 +7581,69 @@ impl Timeline {
     /// STRIAALIGNENDHERE: `picks` moved so each ends at `at`, as one value; returns it and each pick's landing.
     pub fn align_end_here(&self, picks: &[(usize, usize)], at: i64) -> Result<(Timeline, Vec<(usize, i64)>), EditError> {
         self.align_each(picks.to_vec(), |c| at - c.len())
+// ---- STRIAMARKERSTEP (LEDGER SR9343): move a marker to another tick (named tail block) ----
+// The marker at tick `at` moved to tick `to`, every other field (name, colour, range length) kept and the markers' tick
+// order kept (removed, then re-inserted by tick). Refused by name: no marker at `at`, or `to == at` (`Marker`, nothing to
+// move); `to < 0` (`Negative`); a marker already at `to` (`Marker`). The editor's `marker-left` / `marker-right` words
+// (editor.rs tail) call it through the ONE commit.
+
+impl Timeline {
+    /// STRIAMARKERSTEP (SR9343): the timeline with the marker at tick `at` moved to tick `to`. Refused: no marker at `at`
+    /// or `to == at` (`Marker`), `to < 0` (`Negative`), a marker already at `to` (`Marker`).
+    pub fn move_marker(&self, at: i64, to: i64) -> Result<Timeline, EditError> {
+        let i = self.markers.binary_search_by_key(&at, |m| m.at).map_err(|_| EditError::Marker)?;
+        if to == at {
+            return Err(EditError::Marker);
+        }
+        if to < 0 {
+            return Err(EditError::Negative);
+        }
+        let mut tl = self.clone();
+        let mut m = tl.markers.remove(i);
+        m.at = to;
+        match tl.markers.binary_search_by_key(&to, |m| m.at) {
+            Ok(_) => Err(EditError::Marker),
+            Err(j) => {
+                tl.markers.insert(j, m);
+                Ok(tl)
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod striamarkerstep_tests {
+    use super::*;
+
+    fn tl() -> Timeline {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        tl.add_track(Kind::Video);
+        tl.tracks[0].clips = alloc::vec![Clip::new(a, 0, 20, 0)];
+        tl.mark(5, "A").unwrap().mark(6, "B").unwrap().mark(12, "C").unwrap()
+    }
+
+    /// STRIAMARKERSTEP M3: `move_marker` moves only the marker at the tick, keeps its name / colour / length and the
+    /// tick order (also across another marker).
+    #[test]
+    fn striamarkerstep_move_keeps_fields_and_order() {
+        let styled = tl().colour_marker(12, 3).unwrap().range_marker(12, 4).unwrap();
+        let t = styled.move_marker(12, 13).expect("C to 13");
+        assert_eq!(t.markers[2], Marker { at: 13, name: "C".into(), colour: 3, len: 4 });
+        assert_eq!((t.markers[0].at, t.markers[1].at), (5, 6));
+        assert_eq!(t.validate(), Ok(()));
+        let far = tl().move_marker(5, 9).expect("A past B");
+        assert_eq!(far.markers.iter().map(|m| (m.at, m.name.as_str())).collect::<Vec<_>>(), alloc::vec![(6, "B"), (9, "A"), (12, "C")]);
+        assert_eq!(far.validate(), Ok(()));
+    }
+
+    /// STRIAMARKERSTEP M3: no marker, the same tick, a taken tick and a negative tick are refused by name.
+    #[test]
+    fn striamarkerstep_move_refusals() {
+        assert_eq!(tl().move_marker(7, 8), Err(EditError::Marker), "no marker at 7");
+        assert_eq!(tl().move_marker(5, 5), Err(EditError::Marker), "nothing to move");
+        assert_eq!(tl().move_marker(5, 6), Err(EditError::Marker), "B is at 6");
+        let z = tl().mark(0, "Z").unwrap();
+        assert_eq!(z.move_marker(0, -1), Err(EditError::Negative));
     }
 }
