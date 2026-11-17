@@ -521,6 +521,7 @@ fn transport() -> TetraNode {
         button("rows-", "Rows -"), button("rows+", "Rows +"), button("rows0", "Rows"), // STRIATRACKHEIGHT (SR9290): the face's row height smaller / larger / default (THE `rows-` / `rows+` / `rows0` verbs, view only)
         button("rows-up", "Rows Up"), button("rows-down", "Rows Down"), // STRIATRACKHEIGHTSCROLL (SR9356): the tracks band's first shown row one up / down (THE `rows-up` / `rows-down` verbs, view only)
         button("view-info", "View ?"), // STRIAVIEWINFO (SR9449): the shown time span and rows on the note (THE `view-info` verb, view only)
+        button("select-view", "Select View"), // STRIASELECTVIEW (SR9473): the clips wholly in view selected (THE `select-view` verb, view only)
         button("help", "?"), // NLE5DKEYSHELPBUTTON (SR765): the keys help overlay on / off (THE `help` verb, like `?`)
     ])
 }
@@ -1117,5 +1118,28 @@ mod striaviewinfo_tests {
         assert_eq!(face.note.as_deref(), Some("view-info: 00:00:00:00 .. 00:00:01:14, all rows"));
         assert_eq!((face.state.undo_depth(), face.dirty()), (0, false));
         println!("striaviewinfo: button -> {:?}", face.note);
+    }
+}
+
+// ---- STRIASELECTVIEW (LEDGER SR9473): the `Select View` button (named tail block) ----
+
+#[cfg(test)]
+mod striaselectview_tests {
+    use super::*;
+
+    /// `Select View` sits before help and fires `select-view`: no error, all six clips of the default view selected.
+    #[test]
+    fn striaselectview_button() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
+        let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
+        let pos = |w: &str| ids.iter().position(|i| i == w);
+        assert!(pos("select-view").is_some_and(|i| Some(i) < pos("help")));
+        let errors = drive(&mut face, "select-view");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.note.as_deref(), Some("select-view: 6 clips selected"));
+        assert_eq!((face.state.set.len(), face.state.undo_depth(), face.dirty()), (6, 0, false));
+        println!("striaselectview: button -> {:?}", face.note);
     }
 }

@@ -155,7 +155,7 @@ pub fn synth_fixture() -> (Timeline, Sources) {
 /// The transport verbs a button (or the headless witness) fires as `SMessage::Input { target: SURFACE, text }`.
 /// NLESIZEPOLICYUI (SR402): `size` cycles the selected clip's reel's size policy (timeline_core's `EditorState::verb`).
 /// NLEHOSTSAVE (SR677): `save` writes the timeline to the document's path through timeline_core's ONE writer.
-pub const VERBS: [&str; 36] = ["play", "prev", "next", "split", "delete", "undo", "redo", "zoom-", "zoom+", "[", "]", "{", "}", "lift", "size", "save", "export", "in", "out", "kind", "ease", "slip-", "slip+", "slide-", "slide+", "opacity-", "opacity+", "opacity-key", "opacity-unkey", "rows-", "rows+", "rows0", "rows-up", "rows-down", "view-info", "help"]; // STRIAVIEWINFO (SR9449): `view-info` notes the shown time span and rows (view only, file tail); STRIATRACKHEIGHTSCROLL (SR9356): `rows-up` / `rows-down` step the tracks band's first shown row (view only, refused by name at either end, file tail); STRIATRACKHEIGHT (SR9290): `rows-` / `rows+` / `rows0` step the face's row height ladder (view only, file tail); STRIAOPACITYKEYSFACE (SR9085): `opacity-key` / `opacity-unkey` are transport buttons (the point at the playhead); STRIAOPACITYFACE (SR898): `opacity-` / `opacity+` step the selection's opacity 10 % (file tail); NLEFACEEXPORT (SR694): `export [<dir>] [h264|png|i420|y4m|raw]` off the face's thread (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` cycle the selected transition (file tail); NLE5DEXPORTRANGE (SR717): `in` / `out` mark the export range (file tail); NLE3ESLIPFACE (SR737): one-frame slip / slide (file tail); NLE5DKEYSHELPBUTTON (SR765): help (file tail)
+pub const VERBS: [&str; 37] = ["play", "prev", "next", "split", "delete", "undo", "redo", "zoom-", "zoom+", "[", "]", "{", "}", "lift", "size", "save", "export", "in", "out", "kind", "ease", "slip-", "slip+", "slide-", "slide+", "opacity-", "opacity+", "opacity-key", "opacity-unkey", "rows-", "rows+", "rows0", "rows-up", "rows-down", "view-info", "select-view", "help"]; // STRIASELECTVIEW (SR9473): `select-view` selects the clips wholly in view (view only, file tail); STRIAVIEWINFO (SR9449): `view-info` notes the shown time span and rows (view only, file tail); STRIATRACKHEIGHTSCROLL (SR9356): `rows-up` / `rows-down` step the tracks band's first shown row (view only, refused by name at either end, file tail); STRIATRACKHEIGHT (SR9290): `rows-` / `rows+` / `rows0` step the face's row height ladder (view only, file tail); STRIAOPACITYKEYSFACE (SR9085): `opacity-key` / `opacity-unkey` are transport buttons (the point at the playhead); STRIAOPACITYFACE (SR898): `opacity-` / `opacity+` step the selection's opacity 10 % (file tail); NLEFACEEXPORT (SR694): `export [<dir>] [h264|png|i420|y4m|raw]` off the face's thread (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` cycle the selected transition (file tail); NLE5DEXPORTRANGE (SR717): `in` / `out` mark the export range (file tail); NLE3ESLIPFACE (SR737): one-frame slip / slide (file tail); NLE5DKEYSHELPBUTTON (SR765): help (file tail)
 
 /// One editor window's model: the state, the media, the canvas size and pixel order, the transport.
 pub struct Face {
@@ -240,7 +240,7 @@ impl Face {
     }
     /// A transport verb ([`VERBS`]); false for any other word.
     pub fn verb(&mut self, v: &str) -> bool {
-        if let Some(r) = self.view_info_word(v) { return r; } if let Some(r) = self.rows_word(v) { return r; } if let Some(r) = self.opacity_key_word(v) { return r; } if let Some(r) = self.opacity_word(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } // STRIAVIEWINFO (SR9449): the shown span and rows note, view only (file tail); STRIATRACKHEIGHT (SR9290): the row height view words, no undo step (file tail); STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` and their note (file tail); STRIAOPACITYFACE (SR898): the opacity step words name the percent (file tail); NLEHOSTSAVE (SR677): the save verb (file tail)
+        if let Some(r) = self.select_view_word(v) { return r; } if let Some(r) = self.view_info_word(v) { return r; } if let Some(r) = self.rows_word(v) { return r; } if let Some(r) = self.opacity_key_word(v) { return r; } if let Some(r) = self.opacity_word(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } // STRIASELECTVIEW (SR9473): select the clips wholly in view, view only (file tail); STRIAVIEWINFO (SR9449): the shown span and rows note, view only (file tail); STRIATRACKHEIGHT (SR9290): the row height view words, no undo step (file tail); STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` and their note (file tail); STRIAOPACITYFACE (SR898): the opacity step words name the percent (file tail); NLEHOSTSAVE (SR677): the save verb (file tail)
         let r = match v {
             "play" => {
                 self.playing = !self.playing;
@@ -3503,19 +3503,24 @@ impl Face {
         if v != "view-info" {
             return None;
         }
-        let l = self.layout();
+        let (l, first, last, shown) = self.view_shown(); // STRIASELECTVIEW (SR9473): the span and rows read once, shared with `select-view`
         let tl = &self.state.timeline;
-        let (first, last) = (l.tick_at(0.0), l.tick_at(l.w.saturating_sub(1) as f64));
-        let max = l.row0_max();
-        let rows = match (max, l.rows) {
+        let rows = match (shown.len(), l.rows) {
             (_, 0) => "no rows".to_string(),
-            (0, 1) => "the one row".to_string(),
-            (0, _) => "all rows".to_string(),
-            (m, n) if n - m == 1 => format!("row {} of {n}", l.row0 + 1),
-            (m, n) => format!("rows {} to {} of {n}", l.row0 + 1, l.row0 + n - m),
+            (1, 1) => "the one row".to_string(),
+            (s, n) if s == n => "all rows".to_string(),
+            (1, n) => format!("row {} of {n}", shown.start + 1),
+            (_, n) => format!("rows {} to {} of {n}", shown.start + 1, shown.end),
         };
         self.note = Some(format!("view-info: {} .. {}, {rows}", view_info_time(tl, first), view_info_time(tl, last)));
         Some(true)
+    }
+    /// STRIASELECTVIEW (SR9473): the face's one layout, the tick under the band's left edge and under its last pixel column,
+    /// and the wholly shown track rows (`row0 ..` the fit read off `Layout::row0_max`); `view-info` and `select-view` read it.
+    fn view_shown(&self) -> (Layout, i64, i64, core::ops::Range<usize>) {
+        let l = self.layout();
+        let fit = l.rows - l.row0_max();
+        (l, l.tick_at(0.0), l.tick_at(l.w.saturating_sub(1) as f64), l.row0..l.row0 + fit)
     }
 }
 
@@ -3572,6 +3577,103 @@ mod striaviewinfo_tests {
     fn striaviewinfo_verb_before_help() {
         let pos = |w: &str| VERBS.iter().position(|v| *v == w);
         assert!(pos("view-info").is_some_and(|i| Some(i) < pos("help")));
+        assert_eq!(VERBS.last(), Some(&"help"));
+    }
+}
+
+// ---- STRIASELECTVIEW (LEDGER SR9473): select the clips wholly in view (named tail block) ----
+// NLE-SELECT-VIEW. `select-view` (VERBS, the `Select View` button before help) selects every clip that lies wholly inside the
+// shown span on the shown rows, read by the parent's [`Face::view_shown`] (the tick under the band's left edge to the tick
+// under its last pixel column; the rows `Layout::row0` and the fit off `Layout::row0_max`), through the editor's ONE set
+// road `EditorState::select_many` (no commit). No clip wholly in view refuses by name and keeps the selection. View state
+// only: no `EditorState::verb`, no undo step, not dirty; the playhead, zoom, page and first row untouched (the new primary
+// lies on a shown row, so `follow_primary` does not move the band). No editor fn: the span and rows are the face's layout.
+
+impl Face {
+    /// STRIASELECTVIEW: `select-view` selects the clips wholly in view (true: taken); `None` for any other word.
+    fn select_view_word(&mut self, v: &str) -> Option<bool> {
+        if v != "select-view" {
+            return None;
+        }
+        let (_, first, last, shown) = self.view_shown();
+        let mut picks = Vec::new();
+        for (t, tr) in self.state.timeline.tracks.iter().enumerate().take(shown.end).skip(shown.start) {
+            for (i, c) in tr.clips.iter().enumerate() {
+                if c.at >= first && c.end() <= last + 1 {
+                    picks.push((t, i));
+                }
+            }
+        }
+        if picks.is_empty() {
+            self.last_error = Some("select-view: no clip lies wholly in view".to_string());
+            return Some(true);
+        }
+        self.state.select_many(&picks, false);
+        let n = picks.len();
+        self.note = Some(if n == 1 { "select-view: 1 clip selected".to_string() } else { format!("select-view: {n} clips selected") });
+        Some(true)
+    }
+}
+
+#[cfg(test)]
+mod striaselectview_tests {
+    use super::*;
+
+    /// The default 320x160 face shows ticks 0..39 and both rows: all six clips are wholly in view. View only: no undo step,
+    /// not dirty, no error; the playhead, zoom and first row unchanged.
+    #[test]
+    fn striaselectview_selects_all_in_view() {
+        let (tl, src) = synth_fixture();
+        let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        assert!(f.verb("select-view"));
+        assert_eq!(f.note.as_deref(), Some("select-view: 6 clips selected"));
+        assert_eq!(f.state.set, vec![(0, 0), (0, 1), (0, 2), (1, 0), (1, 1), (1, 2)]);
+        assert_eq!(f.state.selection, Some((0, 0)));
+        assert_eq!((f.state.undo_depth(), f.dirty(), f.last_error.take()), (0, false, None));
+        assert_eq!((f.state.playhead, f.state.zoom, f.row0()), (0, timeline_core::editor::ZOOM_DEFAULT, 0));
+        println!("striaselectview: {:?}", f.note);
+    }
+
+    /// 320x100 at 64 px shows one row: track 0's three clips, then track 1's after `rows-down`; at zoom 16 with the playhead
+    /// at 25 the page is ticks 20..39 and only [25,35) on track 1 is wholly in it.
+    #[test]
+    fn striaselectview_rows_and_page() {
+        let (tl, src) = synth_fixture();
+        let mut f = Face::new(EditorState::new(tl), src, (320, 100), PixelOrder::Rgba, false);
+        assert!(f.verb("rows+"));
+        assert!(f.verb("select-view"));
+        assert_eq!((f.note.as_deref(), f.state.set.clone()), (Some("select-view: 3 clips selected"), vec![(0, 0), (0, 1), (0, 2)]));
+        assert!(f.verb("rows-down"));
+        assert!(f.verb("select-view"));
+        assert_eq!((f.note.as_deref(), f.state.set.clone()), (Some("select-view: 3 clips selected"), vec![(1, 0), (1, 1), (1, 2)]));
+        assert!(f.verb("zoom+"));
+        f.state.seek(25);
+        assert!(f.verb("select-view"));
+        assert_eq!((f.note.as_deref(), f.state.set.clone(), f.state.selection), (Some("select-view: 1 clip selected"), vec![(1, 2)], Some((1, 2))));
+        assert_eq!((f.state.playhead, f.row0(), f.state.undo_depth(), f.last_error.take()), (25, 1, 0, None));
+        println!("striaselectview: {:?}", f.note);
+    }
+
+    /// At 32 px per tick with the playhead at 22 the page is ticks 20..29: no clip lies wholly in it, so the word refuses
+    /// by name and the selection stays.
+    #[test]
+    fn striaselectview_refuses_and_keeps() {
+        let (tl, src) = synth_fixture();
+        let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        f.state.select(0, 0).unwrap();
+        f.state.zoom = 32;
+        f.state.seek(22);
+        assert!(f.verb("select-view"));
+        assert_eq!(f.last_error.take(), Some("select-view: no clip lies wholly in view".to_string()));
+        assert_eq!((f.state.selection, f.state.undo_depth(), f.dirty()), (Some((0, 0)), 0, false));
+        println!("striaselectview: refused at ticks 20..29");
+    }
+
+    /// `select-view` is a VERBS word before `help`, and `help` stays last.
+    #[test]
+    fn striaselectview_verb_before_help() {
+        let pos = |w: &str| VERBS.iter().position(|v| *v == w);
+        assert!(pos("select-view").is_some_and(|i| Some(i) < pos("help")));
         assert_eq!(VERBS.last(), Some(&"help"));
     }
 }
