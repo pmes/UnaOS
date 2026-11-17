@@ -389,6 +389,7 @@ pub const KEYS: &[(&str, &str)] = &[
     ("Meta+Shift+greater", "slide+10"),
     ("Alt+Left", "pan-"), ("Alt+0", "pan"), ("Alt+Right", "pan+"), // STRIAPANMORE (SR959): Alt with Left / 0 / Right step / centre the selected clips' pan (SR897's face words; GTK names, AppKit owed)
     ("Alt+comma", "point prev"), ("Alt+period", "point next"), // STRIAPANSEEKPT (SR9131): Alt with , / . seek the playhead to the selected clip's previous / next point (timeline_core editor.rs tail; GTK names, AppKit owed)
+    ("K", "point prev"), ("L", "point next"), // STRIAKPOINTNAV (SR9165): K / L (Shift+k / Shift+l, text) the same point words, the kernel Player's K / L bytes too (one character, one word)
     ("?", "help"), // NLE5DKEYSHELP (SR744): `?` (Shift+/, text) shows the keys help over the timeline band (file tail)
 ];
 /// The wheel delta one zoom step takes (the AppKit surface sends 3 per notch).

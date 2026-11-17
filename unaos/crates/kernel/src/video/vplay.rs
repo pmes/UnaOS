@@ -1842,7 +1842,7 @@ static EDIT: crate::sync::Mutex<Option<Edit>> = crate::sync::Mutex::new(None);
 /// to the playhead (the host face's meanings; Space and the arrows stay the Player's transport); NLE6KEYSLABELS (B968):
 /// `+` / `=` zoom in, `-` zoom out, `0` the default zoom (the host's `KEYS` + / = / -); KERNELSIZEKEY (rmbp-ledger B994):
 /// `f` the selected clip's reel's size policy (its fit), cycled (`size`: letterbox -> fill -> stretch -> adopt).
-const EDIT_KEYS: [(u8, &str); 18] = [
+const EDIT_KEYS: [(u8, &str); 20] = [
     (b's', "split"),
     (b'x', "delete"),
     (0x7F, "delete"),
@@ -1861,6 +1861,8 @@ const EDIT_KEYS: [(u8, &str); 18] = [
     (b'-', "zoom-"),
     (b'0', "zoom0"),
     (b'f', "size"),
+    (b'K', "point prev"), // STRIAKPOINTNAV (SR9165): K / L seek the playhead to the shown clip's previous / next point (the host's K / L; file tail)
+    (b'L', "point next"),
 ];
 
 /// The EDL job's open: a fresh EDL (or another path) seeds the Player's editor state; the same path keeps it (a restart
@@ -1914,7 +1916,7 @@ pub fn edit_key(path: &str, b: u8, ms: u64) -> Option<u64> {
                 None => st.deselect(),
             }
         }
-        let before = st.timeline.clone();
+        if verb.starts_with("point ") { return edit_seekpt(st, verb, at); } let before = st.timeline.clone(); // STRIAKPOINTNAV (LEDGER SR9165): a point word seeks the job, saves nothing (file tail)
         match st.verb(verb) {
             Some(Ok(())) if st.timeline != before => edit_size_note(st, verb, at), // KERNELSIZEKEY (rmbp-ledger B994): the reel and its new size policy (file tail)
             Some(Ok(())) => {
@@ -2664,4 +2666,30 @@ fn adopt_rows(dst: &mut [u32], w: usize, vh: usize, f: &Frame) -> Option<(usize,
         dst[d..d + dw].copy_from_slice(&px[s..s + dw]);
     }
     Some((dw, dh))
+}
+
+// ---- STRIAKPOINTNAV (LEDGER SR9165): point prev / next on the Player (named tail block) ----
+// `K` / `L` in [`EDIT_KEYS`] name timeline_core's `point prev` / `point next` (`EditorState::verb`'s ONE dispatch, SR9131's
+// `point_nav`, the host face's K / L and Alt+comma / Alt+period) on the clip the Player shows at the playhead. View-only: the
+// timeline is untouched, nothing is saved, no undo step; the job is sent to the new playhead through the seek door.
+// `[nle] edit <point prev|point next> at=<tick> seek=<tick>`, or `... refused (<why>)` / `... unchanged`.
+
+/// A point word on the Player's editor state: `Some(ms)` the new playhead for the seek door, `None` refused or unchanged.
+/// The ms is rounded UP: `edit_key` reads the playhead back with the floored [`tick_of`], and a floored ms can land one tick
+/// before the point (1/30: tick 31 -> 1033 ms -> tick 30), so the next press would find the same point again.
+fn edit_seekpt(st: &mut timeline_core::editor::EditorState, verb: &str, at: i64) -> Option<u64> {
+    match st.verb(verb) {
+        Some(Ok(())) if st.playhead != at => {
+            serial_println!("[nle] edit {} at={} seek={}", verb, at, st.playhead);
+            Some((st.timeline.tb.to_ns(st.playhead).max(0) as u64 + 999_999) / 1_000_000)
+        }
+        Some(Err(why)) => {
+            serial_println!("[nle] edit {} at={} refused ({})", verb, at, why);
+            None
+        }
+        _ => {
+            serial_println!("[nle] edit {} at={} unchanged", verb, at);
+            None
+        }
+    }
 }
