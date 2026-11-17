@@ -3264,13 +3264,13 @@ impl Face {
         let Some(b) = self.bin() else { return false };
         let tl = &self.state.timeline;
         let Some(word) = view::bin_hit(tl, b.canvas.0, b.canvas.1, x, y).and_then(|i| view::bin_word(tl, i)) else { return false };
-        self.verb(&word)
+        if let Some(e) = self.bin_lost_at(x, y) { self.last_error = Some(e); return true; } self.verb(&word) // STRIASEQBIN (SR9187): a lost sequence reel's row is refused by name, no edit (file tail)
     }
     /// The bin's pixels (`Role::Bin`): timeline_core view's `paint_bin`, the labels through [`Labels`].
     fn paint_bin(&self) -> Vec<u8> {
         let (w, h) = self.bin().map(|b| b.canvas).unwrap_or(self.canvas);
         let mut lab = self.labels.as_ref().map(Labels);
-        view::paint_bin(&self.state.timeline, w, h, vo(self.order), lab.as_mut().map(|t| t as &mut dyn view::Text))
+        view::paint_bin(&self.state.timeline, w, h, vo(self.order), lab.as_mut().map(|t| t as &mut dyn view::Text), Some(&(|id: timeline_core::SourceId| self.bin_facts(id)) as &dyn Fn(timeline_core::SourceId) -> Option<String>)) // STRIASEQBIN (SR9187): each row's reel facts (file tail)
     }
     /// [`Face::frames`]' blits, with the bin's appended when the face has one.
     fn bin_blit(&mut self, mut v: Vec<SMessage>) -> Vec<SMessage> {
@@ -3315,7 +3315,7 @@ mod striaprojectbin_tests {
         assert_eq!(frames.len(), 3);
         assert_eq!(blit(&frames[0]).0, PREVIEW_SURFACE);
         assert_eq!(blit(&frames[1]).0, TRACKS_SURFACE);
-        let want = view::paint_bin(&f.state.timeline, 320, 36, Order::Rgba, None);
+        let want = view::paint_bin(&f.state.timeline, 320, 36, Order::Rgba, None, None);
         assert_eq!(blit(&frames[2]), (BIN_SURFACE, 320, 36, want.as_slice()));
         assert_eq!(f.paint_role(Role::Bin), want);
         assert_eq!(plain().on_surfaces(0, 1).frames().len(), 2, "no bin: the two split blits");
@@ -3379,5 +3379,31 @@ mod striaprojectbin_tests {
         assert!(!f.on(&SMessage::BrowserMouseMove(5.0, 5.0, 2)));
         assert!(f.pointer().is_none(), "the bin's pointer is not the tracks'");
         assert_eq!(blit(&f.frames()[2]).1, 200);
+    }
+}
+
+// ---- STRIASEQBIN (LEDGER SR9187): the bin's reel facts and a lost sequence reel's refused click (named tail block) ----
+// The bin's painter (`view::paint_bin`) takes the face's facts lookup: an image sequence reel's row names THE reel line
+// (`nle::Sources::bin_facts` -> `summary_in`: range, size, rate), a document sequence that failed to open names `lost: <why>`
+// instead of passing for an ordinary row. A click on a lost row is refused on the message row by name: no edit, no undo
+// step, the document not dirtied (a clip with no media would only fail at the preview). The source monitor a bin load
+// would fill lives on a sibling lineage (NLE-BIN-MONITOR owed).
+
+impl Face {
+    /// STRIASEQBIN: source `id`'s bin facts (`nle::Sources::bin_facts`): a sequence reel's line, a lost reel's
+    /// `lost: <why>`, else `None`.
+    pub fn bin_facts(&self, id: timeline_core::SourceId) -> Option<String> {
+        self.sources.bin_facts(&self.state.timeline, id)
+    }
+    /// STRIASEQBIN: the refusal for a click at `(x, y)` on the bin when its row is a lost sequence reel
+    /// (`<reel>: lost: <why>`); `None` for any other row.
+    fn bin_lost_at(&self, x: f64, y: f64) -> Option<String> {
+        let b = self.bin()?;
+        let tl = &self.state.timeline;
+        let s = tl.sources.get(view::bin_hit(tl, b.canvas.0, b.canvas.1, x, y)?)?;
+        if self.sources.seq_lost_of(&s.reel).is_none() || s.seq_path.is_none() {
+            return None;
+        }
+        self.bin_facts(s.id).map(|f| format!("{}: {f}", s.reel))
     }
 }
