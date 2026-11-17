@@ -207,7 +207,7 @@ pub fn parse(text: &str, fps_if_absent: u32) -> Result<Timeline, EdlError> {
                     tl.add_source(w[0], d);
                 }
             }
-            srcmark_comment(l, line, &mut srcmarks)?; mark_comment(l, line, &mut tl)?; if let Some(r) = l.strip_prefix("* UNA SIZE ") { // STRIASOURCEMARKSDOC (SR9180): `* UNA SRCMARK` (file tail)
+            sourcemon_comment(l, line, &mut tl)?; srcmark_comment(l, line, &mut srcmarks)?; mark_comment(l, line, &mut tl)?; if let Some(r) = l.strip_prefix("* UNA SIZE ") { // STRIASOURCEMARKSDOC (SR9180): `* UNA SRCMARK` (file tail); STRIASOURCEKEPT (SR9206): `* UNA SOURCEMON` (file tail)
                 sizes.push(size_comment(r, line)?);
             }
             want_comment(l, line, last_trans.and_then(|i| trans.get_mut(i)).filter(|x| x.0 == Kind::Video).map(|x| &mut x.2))?; if let Some(r) = l.strip_prefix("* UNA EASE ") {
@@ -397,7 +397,7 @@ pub fn write(tl: &Timeline, title: &str) -> Result<String, EdlError> {
             s.push_str(&format!("* UNA SIZE {} {}\n", src.reel, src.size_policy.name())); // NLESIZEPOLICY (SR394)
         }
     }
-    s.push_str(&mark_line(tl)); s.push_str(&srcmark_lines(tl)); s.push('\n'); // NLE5DRANGESAVE (SR723): the document's `* UNA MARK` line, last in the header (file tail); STRIASOURCEMARKSDOC (SR9180): then each marked reel's `* UNA SRCMARK` (file tail)
+    s.push_str(&mark_line(tl)); s.push_str(&srcmark_lines(tl)); s.push_str(&sourcemon_line(tl)); s.push('\n'); // NLE5DRANGESAVE (SR723): the document's `* UNA MARK` line, last in the header (file tail); STRIASOURCEMARKSDOC (SR9180): then each marked reel's `* UNA SRCMARK` (file tail); STRIASOURCEKEPT (SR9206): then the `* UNA SOURCEMON` line (file tail)
     // NLE3cBLACK: `Err` = a transition TO black, an event at its `at` (no clip).
     let mut ev: Vec<(i64, usize, Result<Clip, Transition>)> = Vec::new();
     for (ti, t) in tl.tracks.iter().enumerate() {
@@ -671,4 +671,35 @@ fn srcmark_lines(tl: &Timeline) -> String {
         s.push_str(&format!("* UNA SRCMARK {} {} {}\n", src.reel, word(src.marks.0), word(src.marks.1)));
     }
     s
+}
+
+// ---- STRIASOURCEKEPT (LEDGER SR9206): the `* UNA SOURCEMON` line, the saved source monitor (named tail block) ----
+// `* UNA SOURCEMON <reel> <tick>` is the source monitor the host face had loaded at its last save: the reel name and its
+// source playhead ([`crate::Timeline::source_mon`]). Written after the `* UNA SRCMARK` lines, last in the header, and only
+// when set, so an EDL without it writes as before and a CMX reader skips it as a comment. Kept VERBATIM: an unknown reel
+// or a tick past the reel parses (the host face's open refuses it by name and opens with nothing loaded, editor.rs tail),
+// so the kernel Player, which loads no monitor, keeps the line across its own save. A wrong word count, a bad reel name, a
+// tick not a non-negative integer, or a second line is a syntax error at that line.
+
+/// STRIASOURCEKEPT: a `* UNA SOURCEMON` line read onto `tl.source_mon`; any other line is left alone.
+fn sourcemon_comment(l: &str, line: usize, tl: &mut Timeline) -> Result<(), EdlError> {
+    let Some(r) = l.strip_prefix("* UNA SOURCEMON ") else { return Ok(()) };
+    let w: Vec<&str> = r.split_whitespace().collect();
+    if w.len() != 2 || !reel_ok(w[0]) || tl.source_mon.is_some() {
+        return Err(EdlError::Syntax { line });
+    }
+    let t = w[1].parse::<i64>().map_err(|_| EdlError::Syntax { line })?;
+    if t < 0 {
+        return Err(EdlError::Syntax { line });
+    }
+    tl.source_mon = Some((String::from(w[0]), t));
+    Ok(())
+}
+
+/// STRIASOURCEKEPT: the `* UNA SOURCEMON` line (empty when no monitor was saved).
+fn sourcemon_line(tl: &Timeline) -> String {
+    match &tl.source_mon {
+        Some((reel, t)) => format!("* UNA SOURCEMON {reel} {t}\n"),
+        None => String::new(),
+    }
 }

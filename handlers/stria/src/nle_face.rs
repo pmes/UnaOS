@@ -200,7 +200,7 @@ impl Face {
     /// `labels`: name the clips through the host font stack (off for a golden).
     pub fn new(state: EditorState, sources: Sources, canvas: (u32, u32), order: PixelOrder, labels: bool) -> Face {
         let labels = labels.then(|| TextStyle::new(&["sans"], 11.0));
-        Face { clean: state.timeline.clone(), doc_path: None, state, sources: std::sync::Arc::new(sources), export: None, canvas, order, playing: false, labels, still: None, last_error: None, rate: 1, drag: None, pointer: None, buttons: false, wheel: 0.0, view: None, trans_still: None, meters: MixMeters::default(), surface: None, split: None, play: PlayAudio::default(), help: false, hover_ticks: None }
+        Face { clean: state.timeline.clone(), doc_path: None, state, sources: std::sync::Arc::new(sources), export: None, canvas, order, playing: false, labels, still: None, last_error: None, rate: 1, drag: None, pointer: None, buttons: false, wheel: 0.0, view: None, trans_still: None, meters: MixMeters::default(), surface: None, split: None, play: PlayAudio::default(), help: false, hover_ticks: None }.source_mon_opened() // STRIASOURCEKEPT (SR9206): the document's saved source monitor loaded (file tail)
     }
     /// The preview frame of the last [`Face::frame`].
     pub fn still(&self) -> Option<&Still> {
@@ -1747,7 +1747,7 @@ impl Face {
     pub fn save(&mut self) -> Result<usize, String> {
         let Some(path) = self.doc_path.clone() else { return Err("no document path".into()) };
         let title = path.file_stem().and_then(|s| s.to_str()).unwrap_or("untitled");
-        let text = timeline_core::edl::write(&self.state.timeline, title).map_err(|e| format!("{}: {e}", path.display()))?;
+        self.state.keep_source_mon(); let text = timeline_core::edl::write(&self.state.timeline, title).map_err(|e| format!("{}: {e}", path.display()))?; // STRIASOURCEKEPT (SR9206): the loaded source monitor rides the document (timeline_core editor.rs tail)
         std::fs::write(&path, text.as_bytes()).map_err(|e| format!("{}: {e}", path.display()))?;
         self.clean = self.state.timeline.clone();
         Ok(text.len())
@@ -4169,5 +4169,59 @@ mod striasourcemarksdoc_tests {
         assert!(f.verb("in"), "in again at its mark clears it");
         assert_eq!(f.state.source.as_ref().map(|m| m.marks), Some((None, None)));
         assert_eq!((f.state.undo_depth(), f.dirty()), (0, false));
+    }
+}
+
+// ---- STRIASOURCEKEPT (LEDGER SR9206): the source monitor reopens from the document (named tail block) ----
+// `save` writes the loaded monitor onto the document (timeline_core's `EditorState::keep_source_mon`, `* UNA SOURCEMON`)
+// and every face open loads it back here through timeline_core's `EditorState::open_source_mon` (the one load road). A
+// saved reel the document lacks, or a tick past it, opens with nothing loaded and the message row names it
+// (`sourcemon: <why>`). Loading, stepping or playing the monitor does not dirty the document.
+
+impl Face {
+    /// The face with the document's saved source monitor loaded; a refusal is `last_error`.
+    fn source_mon_opened(mut self) -> Face {
+        if let Err(e) = self.state.open_source_mon() {
+            self.last_error = Some(format!("sourcemon: {e}"));
+        }
+        self
+    }
+}
+
+#[cfg(test)]
+mod striasourcekept_tests {
+    use super::*;
+
+    fn plain() -> Face {
+        let (tl, src) = synth_fixture();
+        Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false)
+    }
+
+    /// B loaded and stepped to 3 does not dirty; the saved text carries it and a face opened on it shows B at 3, clean.
+    #[test]
+    fn striasourcekept_face_reopens_the_saved_monitor() {
+        let mut f = plain();
+        assert!(f.verb("source B") && f.verb("src-next") && f.verb("src-next") && f.verb("src-next"));
+        assert!(f.last_error.is_none(), "{:?}", f.last_error);
+        assert_eq!((f.state.undo_depth(), f.dirty()), (0, false), "a monitor change is not an edit");
+        f.state.keep_source_mon();
+        let text = timeline_core::edl::write(&f.state.timeline, "SOURCEMON").unwrap();
+        assert!(text.contains("* UNA SOURCEMON B 3\n"), "{text}");
+        let (_, src) = synth_fixture();
+        let g = Face::new(EditorState::open(&text, 25).unwrap(), src, (320, 160), PixelOrder::Rgba, false);
+        assert!(g.last_error.is_none(), "{:?}", g.last_error);
+        assert_eq!(g.state.source_line().as_deref(), Some("source B 00:00:00:03  in --  out --"));
+        assert_eq!((g.state.undo_depth(), g.dirty()), (0, false), "opened: clean");
+    }
+
+    /// A saved reel the document lacks opens the document with nothing loaded, named on the message row.
+    #[test]
+    fn striasourcekept_face_unknown_reel_opens_unloaded() {
+        let (mut tl, src) = synth_fixture();
+        tl.source_mon = Some(("Z".to_string(), 1));
+        let f = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
+        assert_eq!(f.state.source, None);
+        assert_eq!(f.last_error.as_deref(), Some("sourcemon: no such source"));
+        assert_eq!((f.state.timeline.clone(), f.dirty()), (tl, false));
     }
 }
