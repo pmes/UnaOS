@@ -17661,4 +17661,49 @@ fn striareverserate_rated_under_layer_sounds_at_rate() {
     let ratio = z2 as f64 / z1.max(1) as f64;
     assert!((1.85..2.15).contains(&ratio), "1x handle {z1} crossings, 2x handle {z2}: ratio {ratio}");
     println!("striareverserate: under layer crossings 1x={z1} 2x={z2} ratio {ratio:.3}");
+
+// ---- STRIAOPACITYDRAGFRESH (LEDGER SR9160): a Shift-click on a point of an unselected clip, the percent snap's guide (named tail block) ----
+
+/// M3: on V1's B[0,10)@10 with points (src 2, 40 %) and (src 8, 80 %) and A (0,0) selected: a Shift-click on B's first
+/// point is ONE commit removing it (note `opacity key cleared at 12`), B the primary of the set {A, B}; undo restores. With
+/// B selected, its first point dragged straight up to 80 %'s row + 1 px carries the percent guide on 80 %'s row and lands
+/// 80 %; with Alt at the press no guide and it lands 77 %; undo restores.
+#[test]
+fn striaopacitydragfresh_face_unselected_and_guide() {
+    let (tl, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.select(0, 1).unwrap();
+    face.state.seek(12);
+    assert!(face.verb("opacity-key 40"));
+    face.state.seek(18);
+    assert!(face.verb("opacity-key 80"));
+    let pts = |f: &Face| f.state.timeline.tracks[0].clips[1].opacity_keys.iter().collect::<Vec<_>>();
+    assert_eq!((pts(&face), face.state.undo_depth()), (vec![(2, 40), (8, 80)], 2));
+    let (x, y) = striaopacitydragpt_point(&face, 0, 12);
+    face.state.select(0, 0).unwrap();
+    face.on(&nle3eslipdrag_btn(true, x, y, bandy::MOD_SHIFT));
+    assert_eq!(face.dragging().map(|d| (d.kind, d.additive)), Some((DragKind::Move, true)));
+    face.on(&nle3eslipdrag_btn(false, x, y, bandy::MOD_SHIFT));
+    assert_eq!(pts(&face), vec![(8, 80)]);
+    assert_eq!((face.state.undo_depth(), face.last_error.as_deref(), face.note.as_deref()), (3, None, Some("opacity key cleared at 12")));
+    assert_eq!((face.state.selection, face.state.set.clone()), (Some((0, 1)), vec![(0, 0), (0, 1)]));
+    assert!(face.verb("undo"));
+    assert_eq!(pts(&face), vec![(2, 40), (8, 80)]);
+    face.state.select(0, 1).unwrap();
+    let l = face.layout();
+    let row80 = l.row_y(0) + stria::nle_face::ROW_H as i64 - 3 - (stria::nle_face::ROW_H as i64 - 6) * 80 / timeline_core::OPAQUE as i64;
+    for (mods, guide, land) in [(0u8, Some(row80), 80u8), (bandy::MOD_ALT, None, 77)] {
+        face.on(&nle3eslipdrag_btn(true, x, y, mods));
+        assert_eq!(face.dragging().map(|d| d.kind), Some(DragKind::OpacityKey), "mods {mods}");
+        face.on(&bandy::SMessage::BrowserMouseMove(x, row80 as f64 + 1.5, mods));
+        assert_eq!(face.dragging().and_then(|d| d.pct_guide).map(|g| g.0), guide, "mods {mods}");
+        face.on(&nle3eslipdrag_btn(false, x, row80 as f64 + 1.5, mods));
+        assert_eq!((pts(&face), face.state.undo_depth()), (vec![(2, land), (8, 80)], 3), "mods {mods}");
+        assert!(face.verb("undo"));
+    }
+    for _ in 0..2 {
+        assert!(face.verb("undo"));
+    }
+    assert_eq!(face.state.timeline, tl);
+    println!("striaopacitydragfresh face: Shift-click on unselected B's point removes it (set {{A, B}}); guide on 80 % row, Alt none (77 %)");
 }

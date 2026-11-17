@@ -624,7 +624,7 @@ pub struct Drag {
     /// NLE2c: begun with shift (adds to the set instead of replacing it).
     pub additive: bool, pub toggle: bool,
     /// NLE2c: the tick the delta snapped to (painted as the guide line).
-    pub guide: Option<i64>,
+    pub guide: Option<i64>, pub pct_guide: Option<(i64, i64, i64)>, // STRIAOPACITYDRAGFRESH (SR9160): the snapped percent's row and the clip body's x span (Drag::opacity_pct_guide, file tail)
     /// STRIARIPPLETRIM (SR850): a trim begun with shift on the primary's handle ripples (`EditorState::ripple_trim`).
     pub ripple: bool, pub ripple_all: bool, // STRIARIPPLETHREE (SR9034): a ripple begun with the face's ripple-all tool on runs on every track (`EditorState::ripple_trim_all`, file tail)
     pub roll: bool, // STRIAROLLMORE (SR954): the face's roll tool turned this trim into a roll of its handle's cut (`EditorState::roll_selected`; set by [`Drag::rolled`])
@@ -653,7 +653,7 @@ impl Drag {
             at: (x, y),
             snap: !nosnap,
             additive: shift, toggle: false,
-            guide: None,
+            guide: None, pct_guide: None, // STRIAOPACITYDRAGFRESH (SR9160): no percent guide (file tail)
             ripple: false, roll: false, ripple_all: false, // STRIAROLLMORE (SR954)
         };
         if let Some((t, i)) = pan_point_grip(st, &l, x, y, shift, slip) { return Some(mk(DragKind::PanPoint, t, i)); } if let (Some((track, idx)), Some(c), false) = (st.selection, st.selected(), shift && slip) { // STRIAPANDRAGPT (SR9112): a press on a pan point drags it, before the trim handles (file tail)
@@ -694,7 +694,7 @@ impl Drag {
         self.delta = self.layout.tick_at(x) - self.origin_tick;
         self.guide = None; if self.kind == DragKind::Source { return self.update_source(st, x, y); } // STRIASOURCEDRAG (SR9081): the drop tick and row (file tail)
         if self.snap {
-            self.snap_delta(st, x);
+            self.snap_delta(st, x); self.pct_guide = self.opacity_pct_guide(st); // STRIAOPACITYDRAGFRESH (SR9160): the opacity point's percent snap row (file tail)
         }
         if self.kind != DragKind::Move { // STRIAMULTISELECTMORE (SR950): a set follows the row too (`move_set_track`)
             return;
@@ -927,7 +927,7 @@ pub const MARQUEE: [u8; 4] = [0xa0, 0xa0, 0xff, 255];
 /// The live drag over the painted canvas: the snap guide (a vertical line from the ruler down) and the marquee's rect.
 pub fn paint_drag(px: Vec<u8>, l: Layout, order: Order, drag: Option<&Drag>) -> Vec<u8> {
     let Some(d) = drag else { return px };
-    let mut c = Canvas { w: l.w, h: l.h, order, px };
+    let mut c = Canvas { w: l.w, h: l.h, order, px }; paint_pct_guide(&mut c, d); // STRIAOPACITYDRAGFRESH (SR9160): the percent snap's horizontal guide (file tail)
     if let Some(t) = d.guide {
         let x = l.x_of(t);
         c.rect(x, l.ruler_y as i64, x + 1, l.h as i64, GUIDE);
@@ -1012,7 +1012,7 @@ impl Drag {
             at: (x, y),
             snap: !nosnap,
             additive: false, toggle: false,
-            guide: None,
+            guide: None, pct_guide: None, // STRIAOPACITYDRAGFRESH (SR9160): no percent guide (file tail)
             ripple: false, ripple_all: false, roll: false, // STRIAROLLMORE (SR954)
         })
     }
@@ -8107,7 +8107,7 @@ impl Drag {
             at: (x, y),
             snap: false,
             additive: false,
-            guide: None,
+            guide: None, pct_guide: None, // STRIAOPACITYDRAGFRESH (SR9160): no percent guide (file tail)
             ripple: false, ripple_all: false, roll: false, toggle: false, // fold: fields siblings added
         })
     }
@@ -8512,10 +8512,10 @@ impl Drag {
         best.map_or(pct, |(_, o)| o)
     }
     /// STRIAOPACITYDRAGDEL (SR9138): a Shift-click on a point of the selected Video clip's opacity curve: `(the points
-    /// without it, its source tick)`; `None` for any other gesture (moved, not additive, not a Move, another clip, a set of
-    /// more than one, an audio track, the curve between points).
+    /// without it, its source tick)`; `None` for any other gesture (moved, not additive, not a Move, another clip,
+    /// an audio track, the curve between points). STRIAOPACITYDRAGFRESH (SR9160): the set may hold more clips.
     pub fn opacity_key_removal(&self, st: &EditorState) -> Option<(crate::OpacityKeys, i64)> {
-        if self.kind != DragKind::Move || !self.additive || self.moved() || st.selection != Some((self.track, self.idx)) || st.set.len() != 1 {
+        if self.kind != DragKind::Move || !self.additive || self.moved() || st.selection != Some((self.track, self.idx)) {
             return None;
         }
         if st.timeline.tracks.get(self.track)?.kind != Kind::Video {
@@ -8756,5 +8756,128 @@ mod striakopacitynote_tests {
         let mv = Drag::begin_with(&mut m, lm, bx, by - 6.0, false, false, false).unwrap();
         assert_ne!(mv.kind, DragKind::OpacityKey);
         assert_eq!(mv.opacity_key_note(&m), None);
+
+// ---- STRIAOPACITYDRAGFRESH (LEDGER SR9160): the percent snap's guide, a Shift-click on a point of an unselected clip (named tail block) ----
+// SR9138 owed NLE-OPACITY-KEYS-SNAP-GUIDE-PCT and NLE-OPACITY-KEYS-DEL-FRESH. GUIDE: while an opacity point drag snaps
+// (`snap`, the pointer's y moved), `update` stores in `Drag::pct_guide` the row of the percent `opacity_key_landing` (the one
+// landing rule) lands on when that percent is 0, 100 or a neighbour's (a snap target), with the clip body's x span;
+// `paint_drag` paints it as a one-pixel horizontal [`GUIDE`] line, and nothing when it is None (every other drag). FRESH: a
+// Shift press on an unselected clip `select_add`s it (the primary, joining the set); `opacity_key_removal` no longer needs
+// the set to hold one clip, so a Shift-click on a point of that clip removes it with another clip selected too (ONE commit;
+// Shift stays additive: the set keeps the other clips).
+
+impl Drag {
+    /// STRIAOPACITYDRAGFRESH (SR9160): the snapped percent's `(row, x0, x1)` on the dragged clip's body; `None` unless an
+    /// opacity point drag with `snap` whose pointer's y moved lands on 0, 100 or a neighbour's percent.
+    fn opacity_pct_guide(&self, st: &EditorState) -> Option<(i64, i64, i64)> {
+        if self.kind != DragKind::OpacityKey || !self.snap || (self.at.1 - self.origin.1) as i64 == 0 {
+            return None;
+        }
+        let (keys, s1, p) = self.opacity_key_landing(st).ok()?;
+        let c = st.timeline.tracks.get(self.track)?.clips.get(self.idx)?;
+        let left = keys.iter().filter(|q| q.0 < s1).max_by_key(|q| q.0).map(|q| q.1);
+        let right = keys.iter().filter(|q| q.0 > s1).min_by_key(|q| q.0).map(|q| q.1);
+        if ![Some(0), Some(crate::OPAQUE), left, right].contains(&Some(p)) {
+            return None;
+        }
+        let l = self.layout;
+        let (y0, y1) = (l.row_y(self.track), l.row_y(self.track) + ROW_H as i64);
+        Some((key_y(y0, y1, p), l.x_of(c.at) + 1, l.x_of(c.end()) - 1))
+    }
+}
+
+/// STRIAOPACITYDRAGFRESH (SR9160): the percent snap's horizontal guide across the clip body; nothing when unset.
+fn paint_pct_guide(c: &mut Canvas, d: &Drag) {
+    if let Some((y, x0, x1)) = d.pct_guide {
+        c.rect(x0, y, x1, y + 1, GUIDE);
+    }
+}
+
+#[cfg(test)]
+mod striaopacitydragfresh_tests {
+    extern crate std;
+    use super::*;
+    use crate::{Clip, OpacityKeys};
+
+    /// One track of `kind` holding A 0..20 at 0 with points (4, 20 %) and (16, 80 %), plus B 30..40 (unkeyed) when `two`;
+    /// A selected; the tracks band of a 320x56 canvas (8 px a tick; row 0 is 16..56: 100 % on row 19, 80 % on 26, 20 % on
+    /// 47, 0 % on 53).
+    fn st(kind: Kind, two: bool) -> (EditorState, Layout, Clip) {
+        let k = OpacityKeys::NONE.with(4, 20).unwrap().with(16, 80).unwrap();
+        let c = Clip::new(crate::SourceId(0), 0, 20, 0).with_opacity_keys(k);
+        let mut tl = Timeline::new(25);
+        tl.add_source("A", 50);
+        tl.add_track(kind);
+        tl.tracks[0].clips = alloc::vec![c];
+        if two {
+            tl.tracks[0].clips.push(Clip::new(crate::SourceId(0), 30, 40, 30));
+        }
+        let mut s = EditorState::new(tl);
+        s.select(0, 0).unwrap();
+        let l = Layout::of_role(Role::Tracks, 320, 56, &s);
+        (s, l, c)
+    }
+
+    /// The press point over timeline tick `t` of the clip's curve (row 0).
+    fn on_curve(l: &Layout, c: &Clip, t: i64) -> (f64, f64) {
+        let (y0, y1) = (l.row_y(0), l.row_y(0) + ROW_H as i64);
+        (l.x_of(t) as f64 + 0.5, key_y(y0, y1, c.opacity_at(t)) as f64 + 0.5)
+    }
+
+    fn px_at(px: &[u8], w: u32, x: i64, y: i64) -> [u8; 4] {
+        let i = ((y * w as i64 + x) * 4) as usize;
+        [px[i], px[i + 1], px[i + 2], px[i + 3]]
+    }
+
+    /// M3: point 4 moved to row 21 with snap lands 100 % and carries the guide (row 19, the body's x span), painted in
+    /// GUIDE; snap off: no guide and paint_drag's bytes unchanged; dy 0: none; row 30 (68 %, 4 px off 80's row): none.
+    #[test]
+    fn striaopacitydragfresh_pct_guide() {
+        let (s, l, c) = st(Kind::Video, false);
+        let (x, y) = on_curve(&l, &c, 4);
+        let drag = |snap: bool, dx: f64, row: f64| {
+            let mut d = Drag::begin_opacity_key(&s, l, x, y).unwrap();
+            d.snap = snap;
+            d.update(&s, x + dx, row);
+            d
+        };
+        let d = drag(true, 0.0, 21.5);
+        assert_eq!(d.opacity_key_landing(&s).unwrap().2, 100);
+        assert_eq!(d.pct_guide, Some((19, l.x_of(0) + 1, l.x_of(20) - 1)));
+        let blank = alloc::vec![0u8; (l.w * l.h * 4) as usize];
+        let px = paint_drag(blank.clone(), l, Order::Rgba, Some(&d));
+        assert_eq!(px_at(&px, l.w, l.x_of(10), 19), GUIDE, "the percent guide");
+        assert_eq!(px_at(&px, l.w, l.x_of(10), 20), [0, 0, 0, 0], "one pixel tall");
+        let off = drag(false, 0.0, 21.5);
+        assert_eq!(off.pct_guide, None, "snap off");
+        assert_eq!(paint_drag(blank.clone(), l, Order::Rgba, Some(&off)), blank, "nothing painted");
+        assert_eq!(drag(true, 2.0 * l.zoom as f64, y).pct_guide, None, "dy 0");
+        let d = drag(true, 0.0, 30.5);
+        assert_eq!((d.opacity_key_landing(&s).unwrap().2, d.pct_guide), (68, None), "off every target");
+        std::println!("striaopacitydragfresh: row 21 -> 100 % guide on row 19; snap off / dy 0 / 68 % none");
+    }
+
+    /// M3: B selected, a Shift press on A's point 4 released unmoved is its removal (the set {A, B}, A the primary); with
+    /// nothing selected too; on an audio track none.
+    #[test]
+    fn striaopacitydragfresh_removal_unselected() {
+        let (mut s, l, c) = st(Kind::Video, true);
+        let (x, y) = on_curve(&l, &c, 4);
+        s.select(0, 1).unwrap();
+        let mut d = Drag::begin_with(&mut s, l, x, y, true, false, false).unwrap();
+        d.update(&s, x, y);
+        assert_eq!((s.selection, s.set.clone()), (Some((0, 0)), alloc::vec![(0, 0), (0, 1)]));
+        let (k, t) = d.opacity_key_removal(&s).unwrap();
+        assert_eq!((k.iter().collect::<alloc::vec::Vec<_>>(), t), (alloc::vec![(16, 80)], 4));
+        s.deselect();
+        let mut d = Drag::begin_with(&mut s, l, x, y, true, false, false).unwrap();
+        d.update(&s, x, y);
+        assert!(d.opacity_key_removal(&s).is_some(), "nothing selected before");
+        let (mut a, l, c) = st(Kind::Audio, true);
+        let (x, y) = on_curve(&l, &c, 4);
+        a.select(0, 1).unwrap();
+        let mut d = Drag::begin_with(&mut a, l, x, y, true, false, false).unwrap();
+        d.update(&a, x, y);
+        assert!(d.opacity_key_removal(&a).is_none(), "audio");
     }
 }
