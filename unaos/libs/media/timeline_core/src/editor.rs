@@ -305,7 +305,7 @@ impl EditorState {
 /// NLE6KEYSLABELS (rmbp-ledger B968): `zoom0` puts the zoom back to [`ZOOM_DEFAULT`] (the kernel's `0` key).
 impl EditorState {
     pub fn verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
-        let ph = self.playhead; if let Some(r) = self.opacity_key_verb(v) { return Some(r); } if let Some(r) = self.opacity_verb(v) { return Some(r); } if let Some(r) = self.size_verb(v) { return Some(r); } if let Some(r) = self.look_verb(v) { return Some(r); } // STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` (file tail); STRIAOPACITY (SR868): `opacity <pct>` (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` (file tail); NLESIZEPOLICYUI (SR402): the `size` words (file tail)
+        let ph = self.playhead; if let Some(r) = self.fill_gap_verb(v) { return Some(r); } if let Some(r) = self.opacity_key_verb(v) { return Some(r); } if let Some(r) = self.opacity_verb(v) { return Some(r); } if let Some(r) = self.size_verb(v) { return Some(r); } if let Some(r) = self.look_verb(v) { return Some(r); } // STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` (file tail); STRIAOPACITY (SR868): `opacity <pct>` (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` (file tail); NLESIZEPOLICYUI (SR402): the `size` words (file tail)
         Some(match v {
             "prev" => {
                 self.nudge(-1);
@@ -802,4 +802,29 @@ fn key_step(tl: &crate::Timeline, pick: (usize, usize), ph: i64, d: i16) -> Opti
     }
     let pct = (c.opacity_at(ph) as i16 + d).clamp(0, crate::OPAQUE as i16) as u8;
     Some(tl.set_opacity_key(&[pick], ph, Some(pct)))
+}
+
+// ---- STRIACLIPFILLGAP (LEDGER SR9361): `fill-gap` puts the selected clip's out edge on the next clip's start (named tail block) ----
+// `fill-gap` rides THE verb dispatch both faces call: the primary selected clip's out point moves by exactly the gap to the
+// next clip on its track, through [`EditorState::trim`] (`Timeline::trim_out` and the ONE commit: one undo step). Every
+// refusal past the gap check is trim_out's own (a source too short for the whole gap `OutOfSource`, a to-black at the out
+// edge, a handle): nothing is filled partway. Refused by name: no selection `EditError::NoClip`; no next clip, or a next
+// clip butted to the selected one, `EditError::NoGap`. Primary only (owed NLE-FILL-GAP-SET); at 1x a gap of g timeline
+// ticks is g source ticks (owed NLE-FILL-GAP-RATE at the speed chain's fold).
+impl EditorState {
+    /// STRIACLIPFILLGAP: the primary selected clip's out edge on the next clip's start, one commit.
+    pub fn fill_gap(&mut self) -> Result<(), EditError> {
+        let (track, idx) = self.selection.ok_or(EditError::NoClip)?;
+        let c = self.selected().ok_or(EditError::NoClip)?;
+        let next = self.timeline.tracks.get(track).and_then(|t| t.clips.get(idx + 1)).copied().ok_or(EditError::NoGap)?;
+        let gap = next.at - c.end();
+        if gap <= 0 {
+            return Err(EditError::NoGap);
+        }
+        self.trim(Edge::Out, gap)
+    }
+    /// STRIACLIPFILLGAP: the `fill-gap` word of [`EditorState::verb`]; `None` for any other word.
+    fn fill_gap_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
+        (v == "fill-gap").then(|| self.fill_gap())
+    }
 }

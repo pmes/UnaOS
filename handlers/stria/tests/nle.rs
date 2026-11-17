@@ -3922,3 +3922,27 @@ fn striakopacityrunline_adopt_keeps_its_size_on_the_kept_ticks() {
     assert!(sink.frames[1].2 == native[1].2 && sink.frames[2].2 == native[2].2, "kept ticks: B alone, as decoded");
     println!("striakopacityrunline: adopt kept ticks 1-2 at their own size");
 }
+
+// ---- STRIACLIPFILLGAP (LEDGER SR9361): the `fill-gap` word on the transport (named tail block) ----
+
+/// `fill-gap` is a VERBS word before `help`; on the synth fixture's B (a 5-tick gap after it) the face fills it to 25 with
+/// no error; on the butted first clip the message names the refusal and the timeline does not move.
+#[test]
+fn striaclipfillgap_face_word() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, VERBS, synth_fixture};
+    use timeline_core::EditError;
+    let pos = |w: &str| VERBS.iter().position(|v| *v == w);
+    assert!(pos("fill-gap").is_some_and(|i| Some(i + 1) == pos("help")));
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.select(0, 1).unwrap();
+    assert!(face.verb("fill-gap"));
+    assert_eq!(face.last_error.take(), None);
+    assert_eq!(face.state.timeline, tl0.trim_out(0, 1, 15).unwrap());
+    let tl1 = face.state.timeline.clone();
+    face.state.select(0, 0).unwrap();
+    assert!(face.verb("fill-gap"));
+    assert_eq!(face.last_error.take(), Some(format!("fill-gap: {}", EditError::NoGap)));
+    assert_eq!(face.state.timeline, tl1);
+    println!("striaclipfillgap: face fill-gap B -> end 25; clip 0 -> {}", EditError::NoGap);
+}
