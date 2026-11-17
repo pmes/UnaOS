@@ -251,7 +251,7 @@ impl Face {
             },
         };
         if let Err(e) = r {
-            self.last_error = Some(format!("{v}: {e}"));
+            self.last_error = Some(timeline_core::editor::refusal_note(v, &e)); // STRIAKBANDREFUSAL (SR9156): timeline_core's refusal_note, the text the kernel Player's band shows too
         }
         true
     }
@@ -524,7 +524,7 @@ impl Face {
             _ => return false,
         };
         if let Err(e) = r {
-            self.last_error = Some(format!("{}: {e}", act.trim_end_matches(['-', '+'])));
+            self.last_error = Some(timeline_core::editor::refusal_note(act.trim_end_matches(['-', '+']), &e)); // STRIAKBANDREFUSAL (SR9156): timeline_core's refusal_note, the text the kernel Player's band shows too
         }
         true
     }
@@ -572,7 +572,7 @@ impl Face {
             _ => return None,
         };
         if let Err(e) = r {
-            self.last_error = Some(format!("{v}: {e}"));
+            self.last_error = Some(timeline_core::editor::refusal_note(v, &e)); // STRIAKBANDREFUSAL (SR9156): timeline_core's refusal_note, the text the kernel Player's band shows too
         }
         Some(true)
     }
@@ -2281,7 +2281,7 @@ impl Face {
                 _ => Some(ph),
             }
         };
-        if let Err(e) = self.state.set_marks(if is_in { (set, other) } else { (other, set) }) { self.last_error = Some(format!("{v}: {e}")); } // NLE5DRANGESAVE (SR723): one commit
+        if let Err(e) = self.state.set_marks(if is_in { (set, other) } else { (other, set) }) { self.last_error = Some(timeline_core::editor::refusal_note(v, &e)); } // NLE5DRANGESAVE (SR723): one commit; STRIAKBANDREFUSAL (SR9156): the refusal text is timeline_core's refusal_note
         Some(true)
     }
     /// The marks `(in, out)` as set (either may be `None`).
@@ -3125,7 +3125,7 @@ impl Face {
             Ok(()) => self.laid = timeline_core::editor::edit_note(&self.state, v), // STRIAKINSERTALL (SR9090): timeline_core's ONE laid line (the kernel Player paints it too); STRIAKBANDSAVE (SR9140): through edit_note, the one note fn
             Err(e) => {
                 self.laid = None;
-                self.last_error = Some(format!("{v}: {e}"));
+                self.last_error = Some(timeline_core::editor::refusal_note(v, &e)); // STRIAKBANDREFUSAL (SR9156): timeline_core's refusal_note, the text the kernel Player's band shows too
             }
         }
         Some(true)
@@ -3161,7 +3161,7 @@ impl Face {
             Ok(()) => self.laid = timeline_core::editor::edit_note(&self.state, v), // STRIAKBANDSAVE (SR9140): the target note is timeline_core's edit_note (both faces)
             Err(e) => {
                 self.laid = None;
-                self.last_error = Some(format!("{v}: {e}"));
+                self.last_error = Some(timeline_core::editor::refusal_note(v, &e)); // STRIAKBANDREFUSAL (SR9156): timeline_core's refusal_note, the text the kernel Player's band shows too
             }
         }
         Some(true)
