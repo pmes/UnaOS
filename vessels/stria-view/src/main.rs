@@ -519,6 +519,7 @@ fn transport() -> TetraNode {
         button("slip-", "Slip -"), button("slip+", "Slip +"), button("slide-", "Slide -"), button("slide+", "Slide +"), // NLE3ESLIPFACE (SR737): one-frame slip / slide of the selected clip
         button("link", "Link"), button("unlink", "Unlink"), button("alone", "Alone"), button("select-linked", "Sel Linked"), // STRIACLIPLINK (SR863): link / unlink the selected clips' group; STRIALINKMORE (SR967): `alone` keeps the primary without its mates; STRIALINKSELECT (SR9355): `select-linked` brings them back
         button("selection", "Selection ?"), // STRIASELECTIONNOTE (SR9421): the selection note on the message row (a view word)
+        button("selection-list", "Selection List"), // STRIASELECTIONLIST (SR9488): the selected clips listed on the message row (a view word)
         button("help", "?"), // NLE5DKEYSHELPBUTTON (SR765): the keys help overlay on / off (THE `help` verb, like `?`)
     ])
 }
@@ -934,7 +935,7 @@ mod striacliplink_tests {
         let TetraNode::VStack(top) = editor_tree() else { panic!("not a VStack") };
         let TetraNode::HStack(row) = &top[1] else { panic!("no transport row") };
         let ids: Vec<&str> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.as_str(), _ => "" }).collect();
-        assert_eq!(&ids[ids.len() - 4..], ["unlink", "alone", "select-linked", "help"]);
+        assert!(["unlink", "alone", "select-linked", "selection", "selection-list"].iter().map(|w| ids.iter().position(|i| i == w).expect(w)).collect::<Vec<_>>().windows(2).all(|p| p[0] < p[1]) && ids.last() == Some(&"help"), "{ids:?}");
     }
 }
 
@@ -964,7 +965,7 @@ mod strialinkmore_tests {
         let TetraNode::VStack(top) = editor_tree() else { panic!("not a VStack") };
         let TetraNode::HStack(row) = &top[1] else { panic!("no transport row") };
         let ids: Vec<&str> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.as_str(), _ => "" }).collect();
-        assert_eq!(&ids[ids.len() - 3..], ["alone", "select-linked", "help"]);
+        assert!(["alone", "select-linked", "selection", "selection-list"].iter().map(|w| ids.iter().position(|i| i == w).expect(w)).collect::<Vec<_>>().windows(2).all(|p| p[0] < p[1]) && ids.last() == Some(&"help"), "{ids:?}");
     }
 }
 
@@ -995,6 +996,29 @@ mod strialinkselect_tests {
         let TetraNode::VStack(top) = editor_tree() else { panic!("not a VStack") };
         let TetraNode::HStack(row) = &top[1] else { panic!("no transport row") };
         let pairs: Vec<(&str, &str)> = row.iter().map(|b| match b { TetraNode::Button { id, label, .. } => (id.as_str(), label.as_str()), _ => ("", "") }).collect();
-        assert_eq!(&pairs[pairs.len() - 2..], [("select-linked", "Sel Linked"), ("help", "?")]);
+        assert!(pairs.iter().position(|p| *p == ("select-linked", "Sel Linked")).expect("Sel Linked") < pairs.len() - 1 && pairs.last() == Some(&("help", "?")), "{pairs:?}");
+    }
+}
+
+// ---- STRIASELECTIONLIST (LEDGER SR9488): the `selection-list` button through `--do` (named tail block) ----
+#[cfg(test)]
+mod striaselectionlist_tests {
+    use super::*;
+
+    /// `--do selection-list` names no error and changes nothing; the `Selection List` button sits before `help`.
+    #[test]
+    fn striaselectionlist_button() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        f.state.select(0, 0).unwrap();
+        let before = f.state.clone();
+        let errors = drive(&mut f, "selection-list");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(f.state, before, "a view word: no edit, no step");
+        let TetraNode::VStack(top) = editor_tree() else { panic!("not a VStack") };
+        let TetraNode::HStack(row) = &top[1] else { panic!("no transport row") };
+        let pairs: Vec<(&str, &str)> = row.iter().map(|b| match b { TetraNode::Button { id, label, .. } => (id.as_str(), label.as_str()), _ => ("", "") }).collect();
+        let at = pairs.iter().position(|p| *p == ("selection-list", "Selection List")).expect("the Selection List button");
+        assert!(at < pairs.len() - 1 && pairs.last() == Some(&("help", "?")), "{pairs:?}");
     }
 }
