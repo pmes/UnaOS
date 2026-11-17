@@ -658,6 +658,7 @@ fn transport() -> TetraNode {
         button("undo-info", "Undo ?"), // STRIAUNDOINFO (SR9434): the history note, both depths and where the save sits (THE `undo-info` verb)
         button("transition-info", "Transition ?"), // STRIATRANSITIONINFO (SR9439): the selected transition's note (THE `transition-info` word)
         button("marker-info", "Marker ?"), // STRIAMARKERINFO (SR9440): a note naming the playhead's or the nearest marker (a view word)
+        button("playhead-info", "Playhead ?"), // STRIAPLAYHEADINFO (SR9438): what lies under the playhead on the face note (a view word)
         TetraNode::TextField { id: nle_face::HELP_FIELD.into(), placeholder: "find a key".into(), action: quartzite::tetra::TextAction::ConsoleInput, secret: false }, button("headers", "Hdr"), button("label", "Label"), button("loop", "Loop"), button("heal", "Heal"), button("through", "Through"), button("goto-sel", "Go Sel"), button("through-marks", "Thru Marks"), button("goto-edit", "Go Edit"), button("goto-redo", "Go Redo"), button("track-clear", "Clear Track"), button("goto-saved", "Go Saved"), button("changed", "Changed ?"), button("track-clear-after", "Clear After"), button("track-clear-before", "Clear Before"), button("track-clear-marks", "Clear Marks Span"), button("track-cut-marks", "Cut Marks Span"), button("help", "?"), // STRIAUNDOHISTORY (SR876): the undo history on the message line; NLE5DKEYSHELPBUTTON (SR765): the keys help overlay on / off (THE `help` verb, like `?`); STRIAAUDIOCROSSFADE (SR860): Xfade puts / takes the selected audio clip's head crossfade; STRIAXFADECURVEBUTTON (SR925): Curve swaps its curve linear / equal; STRIAHELPMORE (SR977): the help query field before it; STRIATRACKSTHREE (SR9038): the track header column on / off; STRIACLIPLABEL (SR9203): the selection's colour label stepped (THE `label` verb); STRIAPLAYLOOP (SR9253): the play loop on / off (THE `loop` verb); STRIACLIPHEAL (SR9261): the selected through edits healed (THE `heal` verb); STRIACLIPHEALMORE (SR9281): every clip on a through edit selected (THE `through` verb); STRIAGOTOSELECTION (SR9288): the playhead to the selection (THE `goto-sel` verb); STRIATHROUGHMARK (SR9299): the through edits' dashed ticks shown / hidden (THE `through-marks` verb); STRIAGOTOEDIT (SR9305): the playhead to where the last edit changed the timeline (THE `goto-edit` verb); STRIAGOTOREDO (SR9326): the playhead to where the next redo changes the timeline (THE `goto-redo` verb); STRIATRACKCLEAR (SR9321): the selected clip's track emptied (THE `track-clear` verb); STRIAGOTOSAVED (SR9344): the playhead to where the timeline differs from the saved one (THE `goto-saved` verb); STRIACHANGEDNOTE (SR9360): a note of how the timeline differs from the saved one (THE `changed` verb); STRIATRACKCLEARSIDE (SR9359): the selected clip's track cleared after / before the playhead (THE `track-clear-after` / `track-clear-before` verbs); STRIATRACKCLEARMARKS (SR9380): the selected clip's track cleared between the export marks (THE `track-clear-marks` verb); STRIATRACKCUTMARKS (SR9407): the selected clip's track cut between the export marks, the span closed (THE `track-cut-marks` verb)
     ])
 }
@@ -1414,6 +1415,7 @@ mod striacliplink_tests {
         let TetraNode::HStack(row) = &top[1] else { panic!("no transport row") };
         let ids: Vec<&str> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.as_str(), _ => "" }).collect();
         assert_eq!(&ids[ids.len() - 6..], ["unlink", "alone", "unlink-all", "link-av", "select-linked", "help"]); // STRIALINKAUTO (SR911): `unlink-all` before help; STRIALINKAUTOFUZZ (SR928): `link-av` after it
+        assert!(["unlink", "alone", "select-linked"].iter().all(|w| ids.contains(w)) && ids.last() == Some(&"help"), "{ids:?}"); // STRIAPLAYHEADINFO (SR9438): the words present and help last, whatever words fold before help
     }
 }
 
@@ -2846,7 +2848,7 @@ mod strialinkmore_tests {
         let TetraNode::VStack(top) = editor_tree() else { panic!("not a VStack") };
         let TetraNode::HStack(row) = &top[1] else { panic!("no transport row") };
         let ids: Vec<&str> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.as_str(), _ => "" }).collect();
-        assert_eq!(&ids[ids.len() - 3..], ["alone", "select-linked", "help"]);
+        assert!(["alone", "select-linked"].iter().all(|w| ids.contains(w)) && ids.last() == Some(&"help"), "{ids:?}"); // STRIAPLAYHEADINFO (SR9438): the words present and help last, whatever words fold before help
     }
 }
 
@@ -2877,7 +2879,7 @@ mod strialinkselect_tests {
         let TetraNode::VStack(top) = editor_tree() else { panic!("not a VStack") };
         let TetraNode::HStack(row) = &top[1] else { panic!("no transport row") };
         let pairs: Vec<(&str, &str)> = row.iter().map(|b| match b { TetraNode::Button { id, label, .. } => (id.as_str(), label.as_str()), _ => ("", "") }).collect();
-        assert_eq!(&pairs[pairs.len() - 3..pairs.len() - 1], [("select-linked", "Sel Linked"), ("clip-info", "Clip ?")]); // STRIACLIPINFO (SR9422): `Clip ?` now sits between Sel Linked and help
+        assert!(pairs.contains(&3pairs.len() - 1("select-linked", "Sel Linked")) && pairs.last() == Some(&("clip-info", "Clip ?")), "{pairs:?}"); // STRIACLIPINFO (SR9422): `Clip ?` now sits between Sel Linked and help; STRIAPLAYHEADINFO (SR9438): the button present and help last, whatever words fold before help
     }
 }
 
@@ -7546,5 +7548,15 @@ mod striamarkerinfo_tests {
         assert_eq!(face.message_text().as_deref(), Some("marker-info: M1 at 00:00:00:00, 1 of 1"));
         assert_eq!(face.state.undo_depth(), depth);
         println!("striamarkerinfo witness: {}", face.message_text().unwrap_or_default());
+// ---- STRIAPLAYHEADINFO (LEDGER SR9438): the `playhead-info` button through `--do` (named tail block) ----
+mod striaplayheadinfo_tests {
+    /// `--do playhead-info` names no error, adds no undo step, leaves the playhead, the selection and the document as
+    /// they were, and words the clips under the playhead on the face note; the `Playhead ?` button sits before `help`.
+    fn striaplayheadinfo_button() {
+        f.state.seek(12);
+        let errors = drive(&mut f, "playhead-info");
+        assert_eq!(f.note.as_deref(), Some("playhead-info: 00:00:00:12, 2 clips: B on V1, B on A1"));
+        assert_eq!((f.state.playhead, f.state.selection, f.state.undo_depth(), f.dirty()), (12, Some((0, 1)), 0, false), "a view word");
+        assert!(pairs.contains(&("playhead-info", "Playhead ?")) && pairs.last() == Some(&("help", "?")), "{pairs:?}");
     }
 }

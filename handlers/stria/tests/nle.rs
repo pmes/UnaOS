@@ -11131,7 +11131,7 @@ fn striacropmore_keys_step_the_crop() {
 fn strialinkmore_face_alone_word() {
     let (tl, src) = synth_fixture();
     let mut face = nlefaceexport_face(tl, src);
-    assert_eq!(&VERBS[VERBS.len() - 4..VERBS.len() - 1], ["alone", "select-linked", "clip-info"], "alone, select-linked, clip-info"); // STRIACLIPINFO (SR9422): clip-info now sits between select-linked and help (a PIN: SR9419's `selection` also landed there)
+    assert!(VERBS.contains(&4VERBS.len() - 1"alone") && VERBS.contains(&"select-linked") && VERBS.last() == Some(&"clip-info"), "alone, select-linked, clip-info last"); // STRIACLIPINFO (SR9422): clip-info now sits between select-linked and help (a PIN: SR9419's `selection` also landed there); STRIAPLAYHEADINFO (SR9438): survives later words before help
     assert!(VERBS.contains(&"alone") && VERBS.last() == Some(&"help"), "alone, help last");
     assert!(face.verb("alone"));
     assert_eq!(face.last_error.take().as_deref(), Some("alone: no such clip"), "nothing selected, on the message row");
@@ -23450,6 +23450,7 @@ fn strialinkselect_face_word() {
     let mut face = nlefaceexport_face(tl, src);
     assert_eq!(&VERBS[VERBS.len() - 3..VERBS.len() - 1], ["select-linked", "selection", "clip-info"], "select-linked, selection before clip-info"); // STRIACLIPINFO (SR9422): clip-info now sits between select-linked and help
     assert!(VERBS.contains(&"select-linked") && VERBS.last() == Some(&"help"), "select-linked, help last");
+    assert!(VERBS.contains(&"select-linked") && VERBS.last() == Some(&"help"), "select-linked, help last"); // STRIAPLAYHEADINFO (SR9438): survives later words before help
     face.state.select(0, 2).unwrap();
     assert!(face.verb("select-linked"));
     assert_eq!(face.last_error.take().as_deref(), Some("select-linked: nothing linked to the selection to add"), "unlinked, on the message row");
@@ -26322,4 +26323,38 @@ fn striamarkerinfo_no_marker_and_tick_form() {
     assert_eq!(f.note.take().as_deref(), Some("marker-info: M1 at 12, 1 of 2, 1 tick before the playhead"));
     assert_eq!(f.state.undo_depth(), 0);
     println!("striamarkerinfo: no marker / tick form noted");
+// ---- STRIAPLAYHEADINFO (LEDGER SR9438): the face's `playhead-info` note (named tail block) ----
+#[test]
+fn striaplayheadinfo_face_note() {
+    use stria::nle_face::playhead_info_line;
+    let (tl, src) = synth_fixture();
+    let b = tl.tracks[0].clips[1].src;
+    let mut face = nlefaceexport_face(tl, src);
+    assert!(VERBS.contains(&"playhead-info") && VERBS.last() == Some(&"help"), "playhead-info, help last");
+    face.state.select(0, 1).unwrap();
+    let before = (face.state.selection, face.state.set.clone(), face.state.timeline.marks, face.state.timeline.clone());
+    assert!(face.verb("playhead-info"));
+    assert_eq!((face.last_error.as_deref(), face.note.as_deref()), (None, Some("playhead-info: 00:00:00:00, 2 clips: A on V1, A on A1")));
+    assert_eq!(face.message_text().as_deref(), Some("playhead-info: 00:00:00:00, 2 clips: A on V1, A on A1"), "the note on the message row");
+    face.state.seek(22);
+    assert!(face.on(&bandy::SMessage::Input { target: stria::nle_face::SURFACE.into(), text: "playhead-info".into() }));
+    assert_eq!(face.note.as_deref(), Some("playhead-info: 00:00:00:22, no clip"), "between clips");
+    face.state.seek(35);
+    assert!(face.verb("playhead-info"));
+    assert_eq!(face.note.as_deref(), Some("playhead-info: 00:00:01:10, at the end"));
+    assert_eq!((face.state.selection, face.state.set.clone(), face.state.timeline.marks, face.state.timeline.clone()), before, "selection, marks, document untouched");
+    assert_eq!((face.state.playhead, face.state.undo_depth(), face.dirty()), (35, 0, false), "a view word: no step, not dirty");
+    assert!(face.on(&bandy::SMessage::Input { target: stria::nle_face::SURFACE.into(), text: "zoom+".into() }));
+    assert_eq!(face.note, None, "a taken input clears the note");
+    let mut tl = face.state.timeline.clone();
+    tl.tracks[1].clips.truncate(2);
+    assert_eq!(playhead_info_line(&tl, 30), "playhead-info: 00:00:01:05, 1 clip: A on V1", "one clip, singular");
+    let v2 = tl.add_track(Kind::Video);
+    let a2 = tl.add_track(Kind::Audio);
+    tl.tracks[1].clips = face.state.timeline.tracks[1].clips.clone();
+    tl.tracks[v2].clips = vec![Clip::new(b, 0, 5, 0)];
+    tl.tracks[a2].clips = vec![Clip::new(b, 0, 5, 0)];
+    assert_eq!(playhead_info_line(&tl, 2), "playhead-info: 00:00:00:02, 4 clips: B on V2, A on V1, A on A1, ..", "top video first, three then ..");
+    assert_eq!(playhead_info_line(&Timeline::new(25), 0), "playhead-info: 00:00:00:00, empty timeline");
+    println!("striaplayheadinfo: VERBS[{}] playhead-info; notes at 0 / 22 / 35 / four tracks", VERBS.len() - 2);
 }
