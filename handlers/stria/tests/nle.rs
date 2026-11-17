@@ -4646,3 +4646,47 @@ fn striamarkerspliteven_face_splits_and_refuses() {
     assert_eq!(f.note.take().as_deref(), Some("marker-split-here 3: D into 3 parts of 00:00:00:03, the last 00:00:00:04"));
     println!("striamarkerspliteven: five refusals by name, B into 4 parts of 3 ticks, undo; D into 3, the last 4 ticks");
 }
+
+// ---- STRIAMARKERSPLITLEN (LEDGER SR9629): marker-split-here every <len> cuts the covering range marker into parts of one length (named tail block) ----
+
+/// `marker-split-here every <len>` (ticks) through `Face::verb` cuts the range marker covering the playhead into parts
+/// of len ticks in ONE undo step, the remainder to the last (`, the last` when it differs); a non-number, a length
+/// under 1 tick, no cover, one part, over 24 parts and a marker on a cut tick are refused by name.
+#[test]
+fn striamarkersplitlen_face_splits_and_refuses() {
+    let (tl, src) = synth_fixture();
+    let tl = tl.mark(5, "B").unwrap().range_marker(5, 12).unwrap().colour_marker(5, 2).unwrap().mark(18, "D").unwrap().range_marker(18, 10).unwrap().mark(23, "Q").unwrap().mark(30, "S").unwrap().range_marker(30, 3).unwrap().mark(50, "L").unwrap().range_marker(50, 30).unwrap();
+    let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+    assert!(f.verb("marker-split-here every 4"));
+    assert_eq!(f.last_error.take().as_deref(), Some("marker-split-here every 4: no range marker covers the playhead"));
+    assert!(f.verb("marker-split-here every x"));
+    assert_eq!(f.last_error.take().as_deref(), Some("marker-split-here every: 'x' is not a number of ticks"));
+    assert!(f.verb("marker-split-here every 0"));
+    assert_eq!(f.last_error.take().as_deref(), Some("marker-split-here every 0: under 1 tick"));
+    f.state.seek(31);
+    assert!(f.verb("marker-split-here every 2"));
+    assert_eq!(f.last_error.take().as_deref(), Some("marker-split-here every 2: S is 00:00:00:03 long, 1 part"));
+    f.state.playhead = 51;
+    assert!(f.verb("marker-split-here every 1"));
+    assert_eq!(f.last_error.take().as_deref(), Some("marker-split-here every 1: L gives 30 parts, over 24"));
+    f.state.seek(19);
+    assert!(f.verb("marker-split-here every 5"));
+    assert_eq!(f.last_error.take().as_deref(), Some("marker-split-here every 5: a marker already sits at 00:00:00:23"));
+    f.state.seek(9);
+    let tl0 = f.state.timeline.clone();
+    let depth = f.state.undo_depth();
+    assert!(f.verb("marker-split-here every 4"));
+    assert_eq!(f.last_error.take(), None);
+    assert_eq!(f.note.take().as_deref(), Some("marker-split-here every 4: B into 3 parts of 00:00:00:04"));
+    let got: Vec<(i64, i64, String, u8)> = f.state.timeline.markers.iter().take(3).map(|m| (m.at, m.len, m.name.clone(), m.colour)).collect();
+    assert_eq!(got, vec![(5, 4, String::from("B"), 2), (9, 4, String::from("M1"), 2), (13, 4, String::from("M2"), 2)]);
+    assert_eq!(f.state.undo_depth(), depth + 1);
+    assert!(f.verb("undo"));
+    assert_eq!(f.state.timeline, tl0);
+    assert!(f.verb("marker-split-here every 5"));
+    assert_eq!(f.note.take().as_deref(), Some("marker-split-here every 5: B into 2 parts of 00:00:00:05, the last 00:00:00:07"));
+    assert!(f.verb("undo"));
+    assert!(f.verb("marker-split-here 4"));
+    assert_eq!(f.note.take().as_deref(), Some("marker-split-here 4: B into 4 parts of 00:00:00:03"), "the count form unchanged");
+    println!("striamarkersplitlen: six refusals by name, B every 4 into 3 parts, undo; every 5 into 2, the last 7 ticks; the count form unchanged");
+}

@@ -2128,7 +2128,7 @@ impl EditorState {
     /// `EditError::Marker`: none covers, it starts at the playhead, or a marker already sits at the playhead.
     pub fn marker_split_here(&mut self, n: Option<i64>) -> Result<(), EditError> { // STRIAMARKERSPLITEVEN (SR9603): `Some(n)` cuts into n equal parts (file tail)
         let (m, _) = self.marker_covering().ok_or(EditError::Marker)?;
-        let ph = self.playhead; if let Some(n) = n { let tl = marker_split_even(&self.timeline, &m, n)?; self.commit(tl); return Ok(()); } // STRIAMARKERSPLITEVEN (SR9603): the even cut (file tail)
+        let ph = self.playhead; if let Some(n) = n { let tl = marker_split_even(&self.timeline, &m, m.len / n.max(1), n)?; self.commit(tl); return Ok(()); } // STRIAMARKERSPLITEVEN (SR9603): the even cut (file tail); STRIAMARKERSPLITLEN (SR9629): the count form computes its part
         if m.at == ph || self.timeline.marker_at(ph).is_some() {
             return Err(EditError::Marker);
         }
@@ -2140,7 +2140,7 @@ impl EditorState {
     }
     /// STRIAMARKERSPLITHERE (SR9568): the word of [`EditorState::verb`]; `None` for any other word.
     fn marker_split_here_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
-        if marker_split_here_word(v).is_none() { // STRIAMARKERSPLITEVEN (SR9603): the Option word
+        if let Some(l) = marker_split_every_word(v) { return Some(l.map_or(Err(EditError::Marker), |l| self.marker_split_every(l))); } if marker_split_here_word(v).is_none() { // STRIAMARKERSPLITLEN (SR9629): `marker-split-here every <len>`, first (file tail); STRIAMARKERSPLITEVEN (SR9603): the Option word
             return None;
         }
         Some(match marker_split_here_word(v)? { None => self.marker_split_here(None), Some(Ok(n)) => self.marker_split_here(Some(n)), Some(Err(_)) => Err(EditError::Marker) }) // STRIAMARKERSPLITEVEN (SR9603): the count, a non-number refused
@@ -2317,21 +2317,21 @@ mod striamarkerjoinhere_tests {
 // `EditorState::marker_split_here(Some(n))`). Refused `EditError::Marker`, nothing committed: n outside 2 to 24, the
 // marker shorter than n ticks, a marker already on a cut tick (`Timeline::mark` refuses it inside `marker_place`).
 
-/// STRIAMARKERSPLITEVEN (SR9603): THE cut ticks of marker `m` cut into `n` equal parts: `m.at + k * (m.len / n)` for
+/// STRIAMARKERSPLITEVEN (SR9603): THE cut ticks of marker `m` cut into `n` parts of `part` ticks: `m.at + k * part` for
 /// k in 1..n (the editor and the face both read it).
-pub fn marker_split_ticks(m: &crate::Marker, n: i64) -> impl Iterator<Item = i64> {
-    let (at, part) = (m.at, m.len / n.max(1));
+pub fn marker_split_ticks(m: &crate::Marker, part: i64, n: i64) -> impl Iterator<Item = i64> { // STRIAMARKERSPLITLEN (SR9629): the part length and the count
+    let at = m.at; // STRIAMARKERSPLITLEN (SR9629): the part is given
     (1..n).map(move |k| at + k * part)
 }
 
 /// STRIAMARKERSPLITEVEN (SR9603): `m` cut into `n` equal parts on `tl` (the remainder to the last part). Refused
 /// `EditError::Marker`: n outside 2 to 24, `m.len < n`, or a marker already on a cut tick.
-fn marker_split_even(tl: &Timeline, m: &crate::Marker, n: i64) -> Result<Timeline, EditError> {
-    if !(2..=24).contains(&n) || m.len < n {
+fn marker_split_even(tl: &Timeline, m: &crate::Marker, part: i64, n: i64) -> Result<Timeline, EditError> { // STRIAMARKERSPLITLEN (SR9629): n parts of `part` ticks, the remainder to the last
+    if !(2..=24).contains(&n) || part < 1 { // STRIAMARKERSPLITLEN (SR9629): `part < 1` is the count form's `m.len < n`
         return Err(EditError::Marker);
     }
-    let mut tl = tl.range_marker(m.at, m.len / n).ok_or(EditError::Marker)?;
-    let ticks: Vec<i64> = marker_split_ticks(m, n).collect();
+    let mut tl = tl.range_marker(m.at, part).ok_or(EditError::Marker)?; // STRIAMARKERSPLITLEN (SR9629): the given part
+    let ticks: Vec<i64> = marker_split_ticks(m, part, n).collect(); // STRIAMARKERSPLITLEN (SR9629): the one tick fn
     for (k, &at) in ticks.iter().enumerate() {
         let len = ticks.get(k + 1).map_or(m.at + m.len, |&next| next) - at;
         let name = tl.marker_name();
@@ -2377,7 +2377,7 @@ mod striamarkerspliteven_tests {
         s.playhead = 10;
         assert_eq!(s.marker_split_here(Some(3)), Ok(()));
         assert_eq!(cells(&s), alloc::vec![cell(0, 0, "M1", 0), cell(10, 3, "C", 0), cell(13, 3, "M2", 0), cell(16, 4, "M3", 0)]);
-        assert_eq!(marker_split_ticks(&s.timeline.markers[1], 1).count(), 0);
+        assert_eq!(marker_split_ticks(&s.timeline.markers[1], 3, 1).count(), 0); // STRIAMARKERSPLITLEN (SR9629): the part travels
     }
 
     /// STRIAMARKERSPLITEVEN M3: n 1 / 25 / 0 / -3, a 3-tick marker into 4, a point marker on a cut tick, no cover and a
@@ -2408,5 +2408,117 @@ mod striamarkerspliteven_tests {
         assert!(s.undo());
         assert_eq!(s.verb("marker-split-here"), Some(Ok(())));
         assert_eq!(s.timeline.marker_at(7).map(|m| (m.name.as_str(), m.len)), Some(("M1", 8)), "the bare word cuts at the playhead");
+    }
+}
+
+// ---- STRIAMARKERSPLITLEN (LEDGER SR9629): marker-split-here every <len> cuts the covering range marker into parts of one length (named tail block) ----
+// `marker-split-here every <len>` (len in TICKS: this chain has the timecode writer `edl::timecode` and no public
+// parser, so a timecode length is owed NLE-MARKER-SPLIT-LEN-TC) cuts the range marker covering the playhead (THE read
+// fn `EditorState::marker_covering`) into `m.len / len` parts of `len` ticks, the remainder to the LAST part, through
+// SR9603's ONE walk `marker_split_even` and ONE tick fn `marker_split_ticks` (the count form passes its own part),
+// ONE `commit`. Refused `EditError::Marker`, nothing committed: a non-number, len under 1, one part, over 24 parts, a
+// marker already on a cut tick, no cover.
+
+/// STRIAMARKERSPLITLEN (SR9629): `marker-split-here every <len>` (trimmed); `None` for any other word or form.
+pub fn marker_split_every_word(v: &str) -> Option<Result<i64, core::num::ParseIntError>> {
+    let rest = v.trim().strip_prefix("marker-split-here")?;
+    if !rest.starts_with(char::is_whitespace) {
+        return None;
+    }
+    let rest = rest.trim_start().strip_prefix("every")?;
+    if !rest.is_empty() && !rest.starts_with(char::is_whitespace) {
+        return None;
+    }
+    Some(rest.trim().parse::<i64>())
+}
+
+impl EditorState {
+    /// STRIAMARKERSPLITLEN (SR9629): the covering range marker cut into parts of `len` ticks (the remainder to the
+    /// last part, ONE commit). Refused `EditError::Marker`: none covers, len under 1, one part, over 24 parts, or a
+    /// marker already on a cut tick.
+    pub fn marker_split_every(&mut self, len: i64) -> Result<(), EditError> {
+        let (m, _) = self.marker_covering().ok_or(EditError::Marker)?;
+        if len < 1 {
+            return Err(EditError::Marker);
+        }
+        let tl = marker_split_even(&self.timeline, &m, len, m.len / len)?;
+        self.commit(tl);
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod striamarkersplitlen_tests {
+    use super::*;
+    use crate::{Kind, Timeline};
+
+    fn cells(s: &EditorState) -> Vec<(i64, i64, alloc::string::String, u8)> {
+        s.timeline.markers.iter().map(|m| (m.at, m.len, m.name.clone(), m.colour)).collect()
+    }
+
+    fn cell(at: i64, len: i64, name: &str, colour: u8) -> (i64, i64, alloc::string::String, u8) {
+        (at, len, alloc::string::String::from(name), colour)
+    }
+
+    fn fixture() -> EditorState {
+        let mut tl = Timeline::new(25);
+        tl.add_track(Kind::Video);
+        let tl = tl.mark(0, "A").unwrap().mark(5, "B").unwrap().range_marker(5, 12).unwrap().colour_marker(5, 3).unwrap();
+        EditorState::new(tl)
+    }
+
+    /// STRIAMARKERSPLITLEN M3: B 5..17 colour 3, playhead 9: `every 4` -> B 5+4, M1 9+4, M2 13+4, ONE undo step, undo
+    /// restores; `every 5` -> 5 and 7 (the remainder last); the tick fn in both forms; the count form unchanged.
+    #[test]
+    fn striamarkersplitlen_splits_every() {
+        let mut s = fixture();
+        s.playhead = 9;
+        let tl0 = s.timeline.clone();
+        let depth = s.undo_depth();
+        assert_eq!(s.verb("marker-split-here every 4"), Some(Ok(())));
+        assert_eq!(cells(&s), alloc::vec![cell(0, 0, "A", 0), cell(5, 4, "B", 3), cell(9, 4, "M1", 3), cell(13, 4, "M2", 3)]);
+        assert_eq!(s.undo_depth(), depth + 1);
+        assert!(s.undo());
+        assert_eq!(s.timeline, tl0);
+        assert_eq!(s.verb(" marker-split-here  every  5 "), Some(Ok(())));
+        assert_eq!(cells(&s), alloc::vec![cell(0, 0, "A", 0), cell(5, 5, "B", 3), cell(10, 7, "M1", 3)]);
+        assert!(s.undo());
+        let m = s.timeline.markers[1].clone();
+        assert_eq!(marker_split_ticks(&m, 4, 3).collect::<Vec<i64>>(), alloc::vec![9, 13]);
+        assert_eq!(marker_split_ticks(&m, 12 / 4, 4).collect::<Vec<i64>>(), alloc::vec![8, 11, 14]);
+        assert_eq!(s.verb("marker-split-here 4"), Some(Ok(())));
+        assert_eq!(cells(&s), alloc::vec![cell(0, 0, "A", 0), cell(5, 3, "B", 3), cell(8, 3, "M1", 3), cell(11, 3, "M2", 3), cell(14, 3, "M3", 3)]);
+    }
+
+    /// STRIAMARKERSPLITLEN M3: every 0 / -2 / 7 (one part) / x / nothing, every 1 on a 30-tick marker (30 parts), a
+    /// point marker on a cut tick and no cover all refuse `Marker` and commit nothing; the word parses its form only.
+    #[test]
+    fn striamarkersplitlen_refusals() {
+        let mut tl = Timeline::new(25);
+        tl.add_track(Kind::Video);
+        let tl = tl.mark(5, "B").unwrap().range_marker(5, 12).unwrap().mark(11, "Q").unwrap().mark(40, "L").unwrap().range_marker(40, 30).unwrap();
+        let mut s = EditorState::new(tl);
+        let depth = s.undo_depth();
+        s.playhead = 6;
+        for len in [0, -2, 7] {
+            assert_eq!(s.marker_split_every(len), Err(EditError::Marker), "{len}");
+        }
+        assert_eq!(s.verb("marker-split-here every x"), Some(Err(EditError::Marker)));
+        assert_eq!(s.verb("marker-split-here every"), Some(Err(EditError::Marker)));
+        assert_eq!(s.verb("marker-split-here every 3"), Some(Err(EditError::Marker)), "Q sits on cut tick 11");
+        s.playhead = 41;
+        assert_eq!(s.verb("marker-split-here every 1"), Some(Err(EditError::Marker)), "30 parts");
+        s.playhead = 20;
+        assert_eq!(s.verb("marker-split-here every 2"), Some(Err(EditError::Marker)), "no cover");
+        assert_eq!(s.undo_depth(), depth, "no refusal commits");
+        assert_eq!(marker_split_every_word("marker-split-here every 5"), Some(Ok(5)));
+        assert!(matches!(marker_split_every_word("marker-split-here every"), Some(Err(_))));
+        assert!(marker_split_every_word("marker-split-here 5").is_none());
+        assert!(marker_split_every_word("marker-split-here everyx").is_none());
+        assert!(marker_split_every_word("marker-split-hereevery 5").is_none());
+        assert!(marker_split_every_word("marker-split-here").is_none());
+        s.playhead = 41;
+        assert_eq!(s.verb("marker-split-here every 2"), Some(Ok(())), "15 parts of 2 ticks");
+        assert_eq!(s.timeline.markers.iter().filter(|m| m.at >= 40).count(), 15);
     }
 }

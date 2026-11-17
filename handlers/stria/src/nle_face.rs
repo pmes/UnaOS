@@ -3480,7 +3480,7 @@ impl Face {
 impl Face {
     /// The `marker-split-here` word through the one dispatch, with its note or refusal; `None` for any other word.
     fn marker_split_here_verb(&mut self, v: &str) -> Option<bool> {
-        if let Some(Some(n)) = timeline_core::editor::marker_split_here_word(v) { return Some(self.marker_split_even_verb(v, n)); } if timeline_core::editor::marker_split_here_word(v).is_none() { // STRIAMARKERSPLITEVEN (SR9603): `marker-split-here <n>` (file tail)
+        if let Some(l) = timeline_core::editor::marker_split_every_word(v) { return Some(self.marker_split_every_verb(v, l)); } if let Some(Some(n)) = timeline_core::editor::marker_split_here_word(v) { return Some(self.marker_split_even_verb(v, n)); } if timeline_core::editor::marker_split_here_word(v).is_none() { // STRIAMARKERSPLITLEN (SR9629): `marker-split-here every <len>`, first (file tail); STRIAMARKERSPLITEVEN (SR9603): `marker-split-here <n>` (file tail)
             return None;
         }
         let covering = self.state.marker_covering();
@@ -3555,7 +3555,7 @@ impl Face {
             return true;
         }
         let covering = self.state.marker_covering();
-        let taken = covering.as_ref().and_then(|(m, _)| timeline_core::editor::marker_split_ticks(m, n).find(|&t| self.state.timeline.marker_at(t).is_some()));
+        let taken = covering.as_ref().and_then(|(m, _)| timeline_core::editor::marker_split_ticks(m, m.len / n, n).find(|&t| self.state.timeline.marker_at(t).is_some())); // STRIAMARKERSPLITLEN (SR9629): the count form passes its part
         match (self.state.verb(v).unwrap_or(Err(EditError::Marker)), covering) {
             (Ok(()), Some((m, c))) => {
                 let part = m.len / n;
@@ -3568,6 +3568,48 @@ impl Face {
             (Err(EditError::Marker), Some((m, _))) if m.len < n => self.last_error = Some(format!("marker-split-here: {} is too short for {n} parts", m.name)),
             (Err(EditError::Marker), Some(_)) if taken.is_some() => self.last_error = Some(format!("marker-split-here: a marker already sits at {}", self.marker_tc(taken.unwrap_or_default()))),
             (Err(e), _) => self.last_error = Some(format!("marker-split-here: {e}")),
+            (Ok(()), None) => {}
+        }
+        true
+    }
+}
+
+// ---- STRIAMARKERSPLITLEN (LEDGER SR9629): the marker-split-here every <len> word's note and refusals (named tail block) ----
+// `marker-split-here every <len>` (len in ticks) is the `EditorState::verb` word routed first (ONE commit through
+// `EditorState::marker_split_every`); the face reads THE selection rule `EditorState::marker_covering` and THE cut-tick
+// rule `editor::marker_split_ticks` before it to word the result: a success is the face `note`
+// (`marker-split-here every <len>: <name> into <n> parts of <tc>`, `, the last <tc>` when the remainder makes it
+// differ, SR9568's ` (the latest of <c> covering markers)`; lengths by THE tc rule `jump_tc`), a refusal is
+// `last_error` (`'<arg>' is not a number of ticks`, `under 1 tick`, `no range marker covers the playhead`, `<name> is
+// <tc> long, 1 part`, `<name> gives <n> parts, over 24`, `a marker already sits at <tc>`, `<e>`).
+
+impl Face {
+    /// The `marker-split-here every <len>` word through the one dispatch, with its note or refusal.
+    fn marker_split_every_verb(&mut self, v: &str, len: Result<i64, core::num::ParseIntError>) -> bool {
+        let Ok(len) = len else {
+            let arg = v.trim().strip_prefix("marker-split-here").unwrap_or_default().trim_start().strip_prefix("every").unwrap_or_default().trim();
+            self.last_error = Some(format!("marker-split-here every: '{arg}' is not a number of ticks"));
+            return true;
+        };
+        if len < 1 {
+            self.last_error = Some(format!("marker-split-here every {len}: under 1 tick"));
+            return true;
+        }
+        let covering = self.state.marker_covering();
+        let taken = covering.as_ref().filter(|(m, _)| (2..=24).contains(&(m.len / len))).and_then(|(m, _)| timeline_core::editor::marker_split_ticks(m, len, m.len / len).find(|&t| self.state.timeline.marker_at(t).is_some()));
+        match (self.state.verb(v).unwrap_or(Err(EditError::Marker)), covering) {
+            (Ok(()), Some((m, c))) => {
+                let n = m.len / len;
+                let last = m.len - (n - 1) * len;
+                let tail = if last != len { format!(", the last {}", self.marker_tc(last)) } else { String::new() };
+                let more = if c > 1 { format!(" (the latest of {c} covering markers)") } else { String::new() };
+                self.note = Some(format!("marker-split-here every {len}: {} into {n} parts of {}{tail}{more}", m.name, self.marker_tc(len)));
+            }
+            (Err(EditError::Marker), None) => self.last_error = Some(format!("marker-split-here every {len}: no range marker covers the playhead")),
+            (Err(EditError::Marker), Some((m, _))) if m.len / len < 2 => self.last_error = Some(format!("marker-split-here every {len}: {} is {} long, 1 part", m.name, self.marker_tc(m.len))),
+            (Err(EditError::Marker), Some((m, _))) if m.len / len > 24 => self.last_error = Some(format!("marker-split-here every {len}: {} gives {} parts, over 24", m.name, m.len / len)),
+            (Err(EditError::Marker), Some(_)) if taken.is_some() => self.last_error = Some(format!("marker-split-here every {len}: a marker already sits at {}", self.marker_tc(taken.unwrap_or_default()))),
+            (Err(e), _) => self.last_error = Some(format!("marker-split-here every {len}: {e}")),
             (Ok(()), None) => {}
         }
         true
