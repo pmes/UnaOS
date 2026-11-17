@@ -305,7 +305,7 @@ impl EditorState {
 /// NLE6KEYSLABELS (rmbp-ledger B968): `zoom0` puts the zoom back to [`ZOOM_DEFAULT`] (the kernel's `0` key).
 impl EditorState {
     pub fn verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
-        let ph = self.playhead; if let Some(r) = self.opacity_key_verb(v) { return Some(r); } if let Some(r) = self.opacity_verb(v) { return Some(r); } if let Some(r) = self.size_verb(v) { return Some(r); } if let Some(r) = self.look_verb(v) { return Some(r); } // STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` (file tail); STRIAOPACITY (SR868): `opacity <pct>` (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` (file tail); NLESIZEPOLICYUI (SR402): the `size` words (file tail)
+        let ph = self.playhead; if let Some(r) = self.marks_step_verb(v) { return Some(r); } if let Some(r) = self.opacity_key_verb(v) { return Some(r); } if let Some(r) = self.opacity_verb(v) { return Some(r); } if let Some(r) = self.size_verb(v) { return Some(r); } if let Some(r) = self.look_verb(v) { return Some(r); } // STRIAMARKSNUDGE (SR9312): `in-` / `in+` / `out-` / `out+` / `marks-here` (file tail); STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` (file tail); STRIAOPACITY (SR868): `opacity <pct>` (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` (file tail); NLESIZEPOLICYUI (SR402): the `size` words (file tail)
         Some(match v {
             "prev" => {
                 self.nudge(-1);
@@ -802,4 +802,44 @@ fn key_step(tl: &crate::Timeline, pick: (usize, usize), ph: i64, d: i16) -> Opti
     }
     let pct = (c.opacity_at(ph) as i16 + d).clamp(0, crate::OPAQUE as i16) as u8;
     Some(tl.set_opacity_key(&[pick], ph, Some(pct)))
+}
+
+// ---- STRIAMARKSNUDGE (LEDGER SR9312): the export marks stepped a frame and moved to the playhead (named tail block) ----
+// `in-` / `in+` / `out-` / `out+` move that export mark one tick (one frame: the time base is 1/fps), the other kept;
+// `marks-here` moves BOTH so the in mark sits at the playhead with the marked length kept. Each goes through
+// [`EditorState::set_marks`] (`Timeline::set_marks`, then the one commit: one undo step), so a step that would cross the
+// other mark is `EditError::Marks` and one below 0 `EditError::Negative`, set_marks's own rules, nothing changed. Refused
+// by name here: a stepped mark that is not set, or `marks-here` without both marks, `EditError::MarkUnset`; `marks-here`
+// whose out mark would pass `Timeline::end` (the programme end; equal is kept: the out mark is exclusive),
+// `EditError::MarkEnd`, never clamped.
+impl EditorState {
+    /// STRIAMARKSNUDGE: the `edge` export mark moved by `d` ticks, the other kept (one commit).
+    pub fn step_mark(&mut self, edge: Edge, d: i64) -> Result<(), EditError> {
+        let (a, b) = self.timeline.marks;
+        match edge {
+            Edge::In => self.set_marks((Some(a.ok_or(EditError::MarkUnset)?.saturating_add(d)), b)),
+            Edge::Out => self.set_marks((a, Some(b.ok_or(EditError::MarkUnset)?.saturating_add(d)))),
+        }
+    }
+    /// STRIAMARKSNUDGE: both export marks moved so the in mark sits at the playhead, the marked length kept (one commit).
+    pub fn marks_here(&mut self) -> Result<(), EditError> {
+        let (Some(a), Some(b)) = self.timeline.marks else { return Err(EditError::MarkUnset) };
+        let ph = self.playhead;
+        let out = ph.saturating_add(b - a);
+        if out > self.timeline.end() {
+            return Err(EditError::MarkEnd);
+        }
+        self.set_marks((Some(ph), Some(out)))
+    }
+    /// STRIAMARKSNUDGE: the five words of [`EditorState::verb`]; `None` for any other word.
+    fn marks_step_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
+        Some(match v {
+            "in-" => self.step_mark(Edge::In, -1),
+            "in+" => self.step_mark(Edge::In, 1),
+            "out-" => self.step_mark(Edge::Out, -1),
+            "out+" => self.step_mark(Edge::Out, 1),
+            "marks-here" => self.marks_here(),
+            _ => return None,
+        })
+    }
 }
