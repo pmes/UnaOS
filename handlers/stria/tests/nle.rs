@@ -3922,3 +3922,19 @@ fn striakopacityrunline_adopt_keeps_its_size_on_the_kept_ticks() {
     assert!(sink.frames[1].2 == native[1].2 && sink.frames[2].2 == native[2].2, "kept ticks: B alone, as decoded");
     println!("striakopacityrunline: adopt kept ticks 1-2 at their own size");
 }
+
+// ---- STRIAMOVETOPLAYHEAD (LEDGER SR9287): `move-here` on the transport (named tail block) ----
+
+/// `move-here` is the VERBS word right before `help`; with nothing selected the face takes it and names the editor's
+/// refusal on the message line, and the timeline does not move.
+#[test]
+fn striamovetoplayhead_word_before_help() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, VERBS, synth_fixture};
+    assert_eq!(VERBS.iter().position(|v| *v == "move-here"), Some(VERBS.len() - 2));
+    let (tl, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    assert!(face.verb("move-here"));
+    assert_eq!(face.last_error.take(), Some(format!("move-here: {}", timeline_core::EditError::NoClip)));
+    assert_eq!(face.state.timeline, tl);
+    println!("striamovetoplayhead: no selection -> move-here: {}", timeline_core::EditError::NoClip);
+}

@@ -305,7 +305,7 @@ impl EditorState {
 /// NLE6KEYSLABELS (rmbp-ledger B968): `zoom0` puts the zoom back to [`ZOOM_DEFAULT`] (the kernel's `0` key).
 impl EditorState {
     pub fn verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
-        let ph = self.playhead; if let Some(r) = self.opacity_key_verb(v) { return Some(r); } if let Some(r) = self.opacity_verb(v) { return Some(r); } if let Some(r) = self.size_verb(v) { return Some(r); } if let Some(r) = self.look_verb(v) { return Some(r); } // STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` (file tail); STRIAOPACITY (SR868): `opacity <pct>` (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` (file tail); NLESIZEPOLICYUI (SR402): the `size` words (file tail)
+        let ph = self.playhead; if let Some(r) = self.move_here_verb(v) { return Some(r); } if let Some(r) = self.opacity_key_verb(v) { return Some(r); } if let Some(r) = self.opacity_verb(v) { return Some(r); } if let Some(r) = self.size_verb(v) { return Some(r); } if let Some(r) = self.look_verb(v) { return Some(r); } // STRIAMOVETOPLAYHEAD (SR9287): `move-here` / `move-here end` (file tail); STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` (file tail); STRIAOPACITY (SR868): `opacity <pct>` (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` (file tail); NLESIZEPOLICYUI (SR402): the `size` words (file tail)
         Some(match v {
             "prev" => {
                 self.nudge(-1);
@@ -802,4 +802,42 @@ fn key_step(tl: &crate::Timeline, pick: (usize, usize), ph: i64, d: i16) -> Opti
     }
     let pct = (c.opacity_at(ph) as i16 + d).clamp(0, crate::OPAQUE as i16) as u8;
     Some(tl.set_opacity_key(&[pick], ph, Some(pct)))
+}
+
+// ---- STRIAMOVETOPLAYHEAD (LEDGER SR9287): the selection to the playhead (named tail block) ----
+// `move-here` moves the whole selection as one block so its earliest start lands on the playhead, `move-here end` so its
+// latest end lands there. The move is the drag's own ([`crate::view::Drag::finish`]'s split): a set of more than one
+// through [`EditorState::move_set`] (one `move_many` / `move_pair` transaction, every track), a single clip through
+// [`EditorState::move_selected`] (`move_clip`, its transitions retargeted); ONE commit. Refused by the op's own name: an
+// overlap `Overlap`, a start below 0 `Negative`, a pinned transition `Transition`, nothing selected `NoClip`. A delta of
+// 0 commits nothing. Owed: NLE-MOVE-TO-PLAYHEAD-KEY (a KEYS binding and the kernel Player's `EDIT_KEYS` byte).
+impl EditorState {
+    /// Move the selection so its earliest start (`end`: its latest end) lands on the playhead; see the block comment.
+    pub fn move_here(&mut self, end: bool) -> Result<(), EditError> {
+        let primary = self.selection.ok_or(EditError::NoClip)?;
+        let clips: Vec<Clip> = self.set.iter().filter_map(|&(t, i)| self.timeline.tracks.get(t)?.clips.get(i).copied()).collect();
+        let edge = if end { clips.iter().map(|c| c.end()).max() } else { clips.iter().map(|c| c.at).min() };
+        let delta = self.playhead - edge.ok_or(EditError::NoClip)?;
+        if delta == 0 {
+            return Ok(());
+        }
+        if self.set.len() > 1 {
+            self.move_set(delta)
+        } else {
+            let at = self.selected().ok_or(EditError::NoClip)?.at;
+            self.move_selected(primary.0, at + delta)
+        }
+    }
+    /// STRIAMOVETOPLAYHEAD: the `move-here` / `move-here end` words of [`EditorState::verb`]; `None` for any other shape.
+    fn move_here_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
+        let mut w = v.split_ascii_whitespace();
+        if w.next() != Some("move-here") {
+            return None;
+        }
+        match (w.next(), w.next()) {
+            (None, _) => Some(self.move_here(false)),
+            (Some("end"), None) => Some(self.move_here(true)),
+            _ => None,
+        }
+    }
 }
