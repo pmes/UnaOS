@@ -611,7 +611,7 @@ impl Face {
                 self.rate = 1; self.sync_audio(); // NLEPLAYAUDIO (SR676): the device follows the transport
                 Ok(())
             }
-            "mark-in" | "mark-out" | "home" | "end" | "nudge-" | "nudge+" | "mark in" | "mark out" | "mark clear" | "point prev" | "point next" => self.state.verb(act).unwrap_or(Err(EditError::NoClip)), // NLE6KEYS: the ONE dispatch; NLE5DRANGEKEYS (SR735): the export marks; STRIAPANSEEKPT (SR9131): the point seek
+            "mark-in" | "mark-out" | "home" | "end" | "nudge-" | "nudge+" | "mark in" | "mark out" | "mark clear" | "point prev" | "point next" => self.state.mark_toggle_word(act).unwrap_or_else(|| self.state.verb(act).unwrap_or(Err(EditError::NoClip))), // NLE6KEYS: the ONE dispatch; NLE5DRANGEKEYS (SR735): the export marks; STRIAPANSEEKPT (SR9131): the point seek; STRIAMARKKEYSTOGGLE (SR9163): I / O at their mark clear it (editor.rs tail)
             "cancel" => return self.drag.take().is_some() || self.cancel_export() || self.cancel_loudness() || self.cancel_proxy() || self.cancel_normalize(), // STRIAPROXYOFF (SR915): then a running proxy job (file tail); NLEFACEEXPORT (SR694): a live drag first, else the running export; STRIANORMALIZELUFSMORE (SR9086): else the running clip measure (file tail)
             _ => return false,
         };
@@ -2318,7 +2318,7 @@ impl Face {
         };
         if let Some(r) = self.source_in_out(v) { return Some(r); } let ph = match arg.map(|a| timeline_core::edl::tc_entry(a, &self.state.timeline)) { None => self.state.playhead, Some(Ok(t)) => t, Some(Err(m)) => { self.last_error = Some(format!("{v}: {m}")); return Some(true); } }; // STRIADROPFRAMEFACE (SR9078): `in` / `out <timecode|frames>` marks at the typed tick (file tail); STRIASOURCEMEMORY (SR9129): with a source loaded `in` / `out` mark the source (file tail)
         let (a, b) = self.state.timeline.marks; let (mine, other) = if is_in { (a, b) } else { (b, a) }; // NLE5DRANGESAVE (SR723): the marks are the timeline's
-        let set = if mine == Some(ph) && arg.is_none() { // STRIADROPFRAMEFACE (SR9078): a typed timecode always sets
+        let set = if timeline_core::editor::mark_toggle(if is_in { (mine, other) } else { (other, mine) }, if is_in { Edge::In } else { Edge::Out }, ph).is_some() && arg.is_none() { // STRIADROPFRAMEFACE (SR9078): a typed timecode always sets; STRIAMARKKEYSTOGGLE (SR9163): the one mark toggle rule (editor.rs tail)
             None
         } else {
             match other {
@@ -13022,11 +13022,8 @@ impl Face {
     fn source_mark_toggle(&mut self, v: &str) -> bool {
         let Some(m) = self.state.source.as_mut() else { return false };
         let at = m.at;
-        let mine = if v == "in" { &mut m.marks.0 } else { &mut m.marks.1 };
-        if *mine != Some(at) {
-            return false;
-        }
-        *mine = None;
+        let Some(marks) = timeline_core::editor::mark_toggle(m.marks, if v == "in" { Edge::In } else { Edge::Out }, at) else { return false }; // STRIAMARKKEYSTOGGLE (SR9163): the one mark toggle rule (editor.rs tail)
+        m.marks = marks;
         true
     }
     /// The source playhead's play memory forgotten: the next source play starts fresh (its reel stamped by `swap_reel`).
@@ -13339,5 +13336,61 @@ impl Face {
     /// STRIAKSTACKPAINT: the one step this paint of `role` reads (`Some`), or `None` when it reads none.
     fn stack_cache(&self, st: &EditorState, role: Role) -> Option<Option<timeline_core::schedule::Step>> {
         (role != Role::Preview || self.labels.is_some()).then(|| timeline_core::schedule::video_step(&st.timeline, st.playhead, &*self.sources))
+
+// ---- STRIAMARKKEYSTOGGLE (LEDGER SR9163): keys I / O go through the one mark toggle (named tail block) ----
+// The keys `I` / `O` try timeline_core's `EditorState::mark_toggle_word` before the editor's set road, so pressed again at
+// the tick their mark sits on they clear it: the timeline's (one commit) or, with a source loaded, the source's (session
+// state). The face's `in` / `out` toggles ([`Face::mark_verb`], [`Face::source_mark_toggle`]) read the same pure
+// `timeline_core::editor::mark_toggle`. The editor's `mark in` / `mark out` words still set (owed NLE-MARK-WORD-TOGGLE).
+
+#[cfg(test)]
+mod striamarkkeystoggle_tests {
+    use super::*;
+
+    fn plain() -> Face {
+        let (tl, src) = synth_fixture();
+        Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false)
+    }
+
+    fn text(f: &mut Face, k: &str) {
+        assert!(f.on(&SMessage::BrowserText(k.into())), "{k}");
+    }
+
+    /// Unloaded, `I` / `O` again at the tick the mark sits on clear the timeline's mark (one commit each, undo-able).
+    #[test]
+    fn striamarkkeystoggle_keys_i_o_again_clear_the_timeline_mark() {
+        let mut f = plain();
+        f.state.seek(5);
+        text(&mut f, "I");
+        assert_eq!((f.marks(), f.state.undo_depth()), ((Some(5), None), 1));
+        text(&mut f, "I");
+        assert_eq!((f.marks(), f.state.undo_depth()), ((None, None), 2), "I again at 5 clears in");
+        f.state.seek(15);
+        text(&mut f, "O");
+        assert_eq!(f.marks(), (None, Some(15)));
+        text(&mut f, "O");
+        assert_eq!((f.marks(), f.state.undo_depth()), ((None, None), 4), "O again at 15 clears out");
+        assert!(f.on(&SMessage::BrowserKey("Ctrl+z".into())));
+        assert_eq!(f.marks(), (None, Some(15)), "undo restores the cleared out mark");
+        assert!(f.last_error.is_none(), "{:?}", f.last_error);
+    }
+
+    /// With B loaded, `I` / `O` again at the source tick the mark sits on clear the source's mark; the timeline's marks,
+    /// undo and dirty stay.
+    #[test]
+    fn striamarkkeystoggle_keys_i_o_again_clear_the_source_mark() {
+        let mut f = plain();
+        assert!(f.verb("source B") && f.verb("src-next"));
+        text(&mut f, "I");
+        assert_eq!(f.state.source.as_ref().map(|m| m.marks), Some((Some(1), None)));
+        text(&mut f, "I");
+        assert_eq!(f.state.source.as_ref().map(|m| m.marks), Some((None, None)), "I again at 1 clears in");
+        assert!(f.verb("src-next") && f.verb("src-next"));
+        text(&mut f, "O");
+        assert_eq!(f.state.source.as_ref().map(|m| m.marks), Some((None, Some(3))));
+        text(&mut f, "O");
+        assert_eq!(f.state.source.as_ref().map(|m| m.marks), Some((None, None)), "O again at 3 clears out");
+        assert!(f.last_error.is_none(), "{:?}", f.last_error);
+        assert_eq!((f.marks(), f.state.undo_depth(), f.dirty()), ((None, None), 0, false));
     }
 }

@@ -6675,4 +6675,81 @@ fn pan_side_words(v: &str) -> Option<i8> {
         }
     };
     w.next().is_none().then_some(p as i8)
+
+// ---- STRIAMARKKEYSTOGGLE (LEDGER SR9163): the mark toggle, one pure rule both playheads read (named tail block) ----
+// A mark word at the tick its mark already sits on clears that mark; anywhere else it sets it ([`mark_toggle`]). The host
+// face's `in` / `out` toggles (timeline and loaded source) call it, and its keys `I` / `O` try
+// [`EditorState::mark_toggle_word`] before THE verb dispatch's set road. The `mark in` / `mark out` words of
+// [`EditorState::verb`] still set (owed NLE-MARK-WORD-TOGGLE); the kernel Player binds no mark word.
+
+/// The mark toggle rule: `Some(marks)` with `edge`'s mark cleared when it sits at `at` (the word clears); `None` when the
+/// word sets it (the caller's set road, with its in-before-out refusal).
+pub fn mark_toggle(marks: (Option<i64>, Option<i64>), edge: Edge, at: i64) -> Option<(Option<i64>, Option<i64>)> {
+    match edge {
+        Edge::In if marks.0 == Some(at) => Some((None, marks.1)),
+        Edge::Out if marks.1 == Some(at) => Some((marks.0, None)),
+        _ => None,
+    }
+}
+
+impl EditorState {
+    /// `mark in` / `mark out` at the tick their mark sits on: that mark cleared (the loaded source's: session state, no
+    /// commit; else the timeline's: one commit through [`EditorState::set_marks`]). `None` for any other word, or when the
+    /// word would set (THE verb dispatch's road).
+    pub fn mark_toggle_word(&mut self, v: &str) -> Option<Result<(), EditError>> {
+        let edge = mark_words(v)??;
+        if let Some(m) = self.source.as_mut() {
+            m.marks = mark_toggle(m.marks, edge, m.at)?;
+            return Some(Ok(()));
+        }
+        let marks = mark_toggle(self.timeline.marks, edge, self.playhead)?;
+        Some(self.set_marks(marks))
+    }
+}
+
+#[cfg(test)]
+mod striamarkkeystoggle_tests {
+    use super::*;
+    use crate::Kind;
+
+    /// The rule clears only the edge whose mark sits at the tick.
+    #[test]
+    fn striamarkkeystoggle_mark_toggle_clears_only_at_the_mark() {
+        let m = (Some(5), Some(9));
+        assert_eq!(mark_toggle(m, Edge::In, 5), Some((None, Some(9))));
+        assert_eq!(mark_toggle(m, Edge::Out, 9), Some((Some(5), None)));
+        assert_eq!(mark_toggle(m, Edge::In, 6), None);
+        assert_eq!(mark_toggle(m, Edge::Out, 5), None);
+        assert_eq!(mark_toggle((None, None), Edge::In, 0), None);
+    }
+
+    /// Unloaded the toggle word clears the timeline's mark in one commit; with B loaded it clears B's mark, no commit.
+    #[test]
+    fn striamarkkeystoggle_toggle_word_both_playheads() {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        tl.add_source("B", 40);
+        tl.add_track(Kind::Video);
+        tl.tracks[0].clips = alloc::vec![Clip::new(a, 0, 20, 0)];
+        let mut st = EditorState::new(tl);
+        st.seek(5);
+        assert_eq!(st.verb("mark in"), Some(Ok(())));
+        assert_eq!(st.mark_toggle_word("mark in"), Some(Ok(())));
+        assert_eq!((st.timeline.marks, st.undo_depth()), ((None, None), 2));
+        st.seek(6);
+        assert_eq!(st.verb("mark in"), Some(Ok(())));
+        st.seek(7);
+        assert_eq!(st.mark_toggle_word("mark in"), None, "elsewhere the word sets");
+        assert_eq!(st.mark_toggle_word("mark clear"), None);
+        assert_eq!(st.mark_toggle_word("mark-in"), None);
+        assert_eq!(st.mark_toggle_word("split"), None);
+        assert_eq!((st.timeline.marks, st.undo_depth()), ((Some(6), None), 3));
+        assert_eq!(st.verb("source B"), Some(Ok(())));
+        assert_eq!(st.source_seek(2), Ok(()));
+        assert_eq!(st.verb("mark in"), Some(Ok(())));
+        assert_eq!(st.source.as_ref().map(|m| m.marks), Some((Some(2), None)));
+        assert_eq!(st.mark_toggle_word("mark in"), Some(Ok(())));
+        assert_eq!(st.source.as_ref().map(|m| m.marks), Some((None, None)));
+        assert_eq!((st.timeline.marks, st.undo_depth()), ((Some(6), None), 3));
+    }
 }
