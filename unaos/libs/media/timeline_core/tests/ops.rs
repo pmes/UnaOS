@@ -6083,4 +6083,62 @@ fn striaextractmarks_editor_words() {
     assert_eq!(st.verb("lift-marks"), Some(Ok(())));
     assert_eq!((st.timeline.marks, st.undo_depth()), ((Some(5), Some(15)), 1));
     println!("striaextractmarks: editor words, one undo step each");
+// ---- STRIACLIPHEAL (LEDGER SR9261): the inverse of split, one through edit healed (named tail block) ----
+
+/// V1's A[0,10)@0, gained, faded, half opaque and keyed, split at 5 heals back to itself (the head's fade-in, the tail's
+/// fade-out); A1's plain split heals too. Refused by name: A then B (two sources), a gap, a tail gain that differs, a
+/// dissolve on the cut, an explicit audio crossfade on A1's cut (`Heal`); no clip after the last (`NoClip`), track 9.
+#[test]
+fn striaclipheal_heal_inverts_split() {
+    use timeline_core::{Curve, OpacityKeys, TransitionKind};
+    let (mut tl, a, _) = base();
+    let keys = OpacityKeys::NONE.with(2, 20).unwrap().with(8, 80).unwrap();
+    tl.tracks[0].clips[0] = Clip::new(a, 0, 10, 0).gained(-600).faded(2, 3).with_opacity(50).with_opacity_keys(keys);
+    tl.tracks[1].clips = vec![Clip::new(a, 0, 10, 0)];
+    tl.validate().unwrap();
+    let cut = tl.split(0, 5).unwrap();
+    assert_eq!(cut.tracks[0].clips.len(), 3);
+    assert_eq!(cut.heal(0, 0).unwrap(), tl, "heal undoes split");
+    assert_eq!(tl.heal(0, 0), Err(EditError::Heal), "A then B: two sources");
+    let gap = cut.trim_out(0, 0, 4).unwrap();
+    assert_eq!(gap.heal(0, 0), Err(EditError::Heal), "a gap at the cut");
+    let loud = cut.set_gain(0, 1, 0).unwrap();
+    assert_eq!(loud.heal(0, 0), Err(EditError::Heal), "the tail's gain differs");
+    let dissolved = cut.add_transition(0, 5, TransitionKind::Dissolve, 2).unwrap();
+    assert_eq!(dissolved.heal(0, 0), Err(EditError::Heal), "a dissolve on the cut");
+    let audio = cut.split(1, 5).unwrap();
+    assert_eq!(audio.heal(1, 0).unwrap(), cut, "A1's split heals");
+    let xf = audio.add_audio_xfade(1, 5, 2, Curve::Linear).unwrap();
+    assert_eq!(xf.heal(1, 0), Err(EditError::Heal), "an audio crossfade on the cut");
+    assert_eq!(cut.heal(0, 2), Err(EditError::NoClip));
+    assert_eq!(cut.heal(9, 0), Err(EditError::NoTrack));
+    println!("striaclipheal: split(5) then heal(0, 0) is the original clip; six refusals by name");
+}
+
+/// The `heal` word over V1's A cut in three: the three pieces selected heal into one clip in ONE commit, selected; undo
+/// restores the pieces. Refused with nothing changed: no selection (`NoClip`), two pieces that are not neighbours, the last
+/// piece of A beside B (`Heal`).
+#[test]
+fn striaclipheal_word_heals_the_selection_in_one_commit() {
+    use timeline_core::editor::EditorState;
+    let (tl, _, _) = base();
+    let pieces = tl.split(0, 3).unwrap().split(0, 6).unwrap();
+    let mut st = EditorState::new(pieces.clone());
+    assert_eq!(st.verb("heal"), Some(Err(EditError::NoClip)));
+    st.select(0, 0).unwrap();
+    st.select_add(0, 2).unwrap();
+    assert_eq!(st.verb("heal"), Some(Err(EditError::Heal)), "not neighbours");
+    st.select(0, 2).unwrap();
+    st.select_add(0, 3).unwrap();
+    assert_eq!(st.verb("heal"), Some(Err(EditError::Heal)), "the last piece of A and B");
+    assert_eq!((st.timeline == pieces, st.undo_depth()), (true, 0), "a refusal changes nothing");
+    st.select(0, 0).unwrap();
+    st.select_add(0, 1).unwrap();
+    st.select_add(0, 2).unwrap();
+    assert_eq!(st.verb("heal"), Some(Ok(())));
+    assert_eq!(st.timeline, tl);
+    assert_eq!((st.undo_depth(), st.selection, st.set.clone()), (1, Some((0, 0)), vec![(0, 0)]));
+    assert!(st.undo());
+    assert_eq!(st.timeline, pieces);
+    println!("striaclipheal: three pieces -> one clip, one undo step");
 }

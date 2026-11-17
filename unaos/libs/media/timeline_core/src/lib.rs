@@ -454,6 +454,8 @@ pub enum EditError {
     Range,
     /// STRIAEXTRACTMARKS (SR9263): a range edit over the marks with the in or the out mark unset.
     NoMarks,
+    /// STRIACLIPHEAL (SR9261): a heal whose pair is not a through edit (butted, one source continuing, every other field equal) or whose cut carries a transition.
+    Heal,
 }
 
 impl core::fmt::Display for EditError {
@@ -498,6 +500,7 @@ impl core::fmt::Display for EditError {
             EditError::NoMarks => "no in or out mark is set",
             EditError::SplitEvery => "split-every: a length of 1 tick or more, at most 256 pieces",
             EditError::Range => "lift / extract needs the in and out marks around some material",
+            EditError::Heal => "not a through edit: one source continuing on the next tick, every other field equal, no transition on the cut",
         })
     }
 }
@@ -6724,6 +6727,34 @@ impl Timeline {
         bare.audio_xfades.clear();
         let mut tl = bare.move_many(&later, a - b)?;
         tl.retarget_transitions(&lifted)?;
+
+// ---- STRIACLIPHEAL (LEDGER SR9261): the inverse of split, one through edit healed (named tail block) ----
+// `Timeline::heal(track, idx)` joins clip `idx` and clip `idx + 1` of one track back into one clip when the cut between them
+// is a THROUGH EDIT, what `split` leaves: they butt (`b.at == a.end()`), the second continues the first in the source
+// (`b.src_in == a.src_out`), no fade sits at the join (`a.fade_out == 0`, `b.fade_in == 0`), and every other field is equal
+// (ONE expression: `b` with `a`'s five positional fields IS `a`, so a field a sibling adds must match too). A cut carrying
+// a video transition (any kind) or an audio crossfade (`Timeline::crossfade_at`, explicit or implied) is refused. Refused by
+// name: `EditError::NoTrack`, `EditError::NoClip` (no clip `idx + 1`), `EditError::Heal`. No other edge moves: `validate`
+// is the gate.
+impl Timeline {
+    /// STRIACLIPHEAL: clips `idx` and `idx + 1` of `track` healed into one (the inverse of [`Timeline::split`]).
+    pub fn heal(&self, track: usize, idx: usize) -> Result<Timeline, EditError> {
+        let tr = self.tracks.get(track).ok_or(EditError::NoTrack)?;
+        let (a, b) = match (tr.clips.get(idx), tr.clips.get(idx + 1)) {
+            (Some(a), Some(b)) => (*a, *b),
+            _ => return Err(EditError::NoClip),
+        };
+        let cut = a.end();
+        let rest = Clip { src_in: a.src_in, src_out: a.src_out, at: a.at, fade_in: a.fade_in, fade_out: a.fade_out, ..b } == a;
+        let through = b.at == cut && b.src_in == a.src_out && a.fade_out == 0 && b.fade_in == 0 && rest;
+        let carried = tr.transitions.iter().any(|x| x.at == cut) || self.crossfade_at(track, idx + 1).is_some();
+        if !through || carried {
+            return Err(EditError::Heal);
+        }
+        let mut tl = self.clone();
+        let t = &mut tl.tracks[track];
+        t.clips[idx] = Clip { src_out: b.src_out, fade_out: b.fade_out, ..a };
+        t.clips.remove(idx + 1);
         tl.validate()?;
         Ok(tl)
     }

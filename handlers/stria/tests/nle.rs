@@ -21218,4 +21218,31 @@ fn striaextractmarks_face_words() {
     let (a, b) = (SourceId(0), SourceId(1));
     assert_eq!(face.state.timeline.tracks[0].clips, vec![Clip::new(a, 13, 18, 0), Clip::new(b, 5, 10, 15), Clip::new(a, 23, 33, 25)]);
     println!("striaextractmarks: lift-marks 5..15 -> V1 {:?}", face.state.timeline.tracks[0].clips);
+
+// ---- STRIACLIPHEAL (LEDGER SR9261): the heal word on the face (named tail block) ----
+
+/// `heal` is a VERBS word before `help`; on synth_fixture's V1, B split at 15 with both halves selected heals back to the
+/// fixture with no error; A@0 and A@25 (one source, continuing, but not neighbours: B lies between) are refused by name on
+/// the message row.
+#[test]
+fn striaclipheal_face_word() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, VERBS, synth_fixture};
+    let pos = |w: &str| VERBS.iter().position(|v| *v == w);
+    assert!(pos("heal").is_some_and(|i| Some(i) < pos("help")));
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.select(0, 1).unwrap();
+    face.state.seek(15);
+    assert!(face.verb("split"));
+    assert_eq!((face.last_error.take(), face.state.selection), (None, Some((0, 2))));
+    face.state.select_add(0, 1).unwrap();
+    assert!(face.verb("heal"));
+    assert_eq!(face.last_error.take(), None);
+    assert_eq!(face.state.timeline, tl0);
+    face.state.select(0, 0).unwrap();
+    face.state.select_add(0, 2).unwrap();
+    assert!(face.verb("heal"));
+    assert!(face.last_error.take().is_some_and(|e| e.starts_with("heal: not a through edit")));
+    assert_eq!(face.state.timeline, tl0);
+    println!("striaclipheal: split at 15 then heal -> the fixture; A@0 + A@25 refused");
 }

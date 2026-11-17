@@ -607,7 +607,7 @@ fn transport() -> TetraNode {
         button("transition-all", "All Trans"), button("transition-none", "No Trans"), // STRIATRANSITIONALLMORE (SR9236): every selected cut's transition on / off, the count on the note
         button("snapshots", "Snapshots"), // STRIASNAPSHOTFACE (SR9258): the kept names on the note (THE `snapshots` verb)
         button("lift-marks", "Lift Range"), button("extract-marks", "Extract Range"), // STRIAEXTRACTMARKS (SR9263): the marked range lifted / extracted on every track (THE `lift-marks` / `extract-marks` verbs)
-        TetraNode::TextField { id: nle_face::HELP_FIELD.into(), placeholder: "find a key".into(), action: quartzite::tetra::TextAction::ConsoleInput, secret: false }, button("headers", "Hdr"), button("label", "Label"), button("loop", "Loop"), button("help", "?"), // STRIAUNDOHISTORY (SR876): the undo history on the message line; NLE5DKEYSHELPBUTTON (SR765): the keys help overlay on / off (THE `help` verb, like `?`); STRIAAUDIOCROSSFADE (SR860): Xfade puts / takes the selected audio clip's head crossfade; STRIAXFADECURVEBUTTON (SR925): Curve swaps its curve linear / equal; STRIAHELPMORE (SR977): the help query field before it; STRIATRACKSTHREE (SR9038): the track header column on / off; STRIACLIPLABEL (SR9203): the selection's colour label stepped (THE `label` verb); STRIAPLAYLOOP (SR9253): the play loop on / off (THE `loop` verb)
+        TetraNode::TextField { id: nle_face::HELP_FIELD.into(), placeholder: "find a key".into(), action: quartzite::tetra::TextAction::ConsoleInput, secret: false }, button("headers", "Hdr"), button("label", "Label"), button("loop", "Loop"), button("heal", "Heal"), button("help", "?"), // STRIAUNDOHISTORY (SR876): the undo history on the message line; NLE5DKEYSHELPBUTTON (SR765): the keys help overlay on / off (THE `help` verb, like `?`); STRIAAUDIOCROSSFADE (SR860): Xfade puts / takes the selected audio clip's head crossfade; STRIAXFADECURVEBUTTON (SR925): Curve swaps its curve linear / equal; STRIAHELPMORE (SR977): the help query field before it; STRIATRACKSTHREE (SR9038): the track header column on / off; STRIACLIPLABEL (SR9203): the selection's colour label stepped (THE `label` verb); STRIAPLAYLOOP (SR9253): the play loop on / off (THE `loop` verb); STRIACLIPHEAL (SR9261): the selected through edits healed (THE `heal` verb)
     ])
 }
 
@@ -1668,7 +1668,7 @@ mod striaopacityface_tests {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
         let n = ids.len();
-        let p = ids.iter().position(|i| i == "opacity-").expect("opacity-"); assert_eq!(&ids[p667..p + 5], &["opacity-".to_string(), "opacity+".to_string(), "opacity-key".to_string()]); // STRIAPLAYLOOP (SR9253): `loop` now sits before help; STRIASNAPSHOTFACE (SR9258): the snapshots button now sits before help
+        let p = ids.iter().position(|i| i == "opacity-").expect("opacity-"); assert_eq!(&ids[p667..p + 63], &["opacity-".to_string(), "opacity+".to_string(), "opacity-key".to_string()]); // STRIAPLAYLOOP (SR9253): `loop` now sits before help; STRIASNAPSHOTFACE (SR9258): the snapshots button now sits before help
         let errors = drive(&mut face, "opacity+");
         assert!(errors.is_empty(), "{errors:?}"); assert_eq!(face.message_text().as_deref(), Some("opacity: 60 %")); // STRIAOPACITYNEXT (SR993): the step's percent is a note, not an error
         assert_eq!(face.state.selected().map(|c| c.opacity), Some(60));
@@ -3574,7 +3574,7 @@ mod striaopacitykeysface_tests {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
         let n = ids.len();
-        let p = ids.iter().position(|i| i == "opacity-key").expect("opacity-key"); assert_eq!(([&ids[p..p + 2], ids[n - 1]445.as_str())n - 1n - 3, (&ids[n - 1..]].concat(), vec!["opacity-key".to_string(), "opacity-unkey".to_string()][..], "loop".to_string(), "snapshots")); // STRIAPLAYLOOP (SR9253): `loop` before help; STRIASNAPSHOTFACE (SR9258): the snapshots button sits between unkey and help; STRIAEXTRACTMARKS (SR9263): the two range buttons sit between these and help
+        let p = ids.iter().position(|i| i == "opacity-key").expect("opacity-key"); assert_eq!(([&ids[p..p + 2], ids[n - 1]445.as_str())n - 1n - 3, (&ids[n - 2..]].concat(), vec!["opacity-key".to_string(), "opacity-unkey".to_string()][..], "loopheal".to_string(), "".to_string(), "snapshots")); // STRIAPLAYLOOP (SR9253): `loop` before help; STRIASNAPSHOTFACE (SR9258): the snapshots button sits between unkey and help; STRIAEXTRACTMARKS (SR9263): the two range buttons sit between these and help; STRIACLIPHEAL (SR9261): the Heal button sits before help
         let errors = drive(&mut face, "opacity-unkey");
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(face.message_text().as_deref(), Some("opacity key cleared at 12"));
