@@ -237,7 +237,7 @@ impl Face {
     }
     /// A transport verb ([`VERBS`]); false for any other word.
     pub fn verb(&mut self, v: &str) -> bool {
-        if let Some(r) = self.opacity_key_word(v) { return r; } if let Some(r) = self.opacity_word(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } // STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` and their note (file tail); STRIAOPACITYFACE (SR898): the opacity step words name the percent (file tail); NLEHOSTSAVE (SR677): the save verb (file tail)
+        if let Some(r) = self.move_note_word(v) { return r; } if let Some(r) = self.opacity_key_word(v) { return r; } if let Some(r) = self.opacity_word(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } // STRIAMOVEHOPNOTE (SR9419): `clips-up` / `clips-down` / `clips-to` leave a note (file tail); STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` and their note (file tail); STRIAOPACITYFACE (SR898): the opacity step words name the percent (file tail); NLEHOSTSAVE (SR677): the save verb (file tail)
         let r = match v {
             "play" => {
                 self.playing = !self.playing;
@@ -3174,4 +3174,47 @@ impl Face {
         }
         Some(true)
     }
+}
+
+// ---- STRIAMOVEHOPNOTE (LEDGER SR9419): the move words' note (named tail block) ----
+// NLE-MOVE-TRACKS-NOTE. `clips-up`, `clips-down` and `clips-to <label>` go through timeline_core's ONE verb dispatch (one
+// commit; the editor rebuilds the set on the landing spots) and a success leaves the face note `<word>: 1 clip to <label>`
+// / `<word>: <n> clips to <label>` when every selected clip landed on one track, else `<word>: <n> clips moved`. A refusal
+// reads `<word as typed>: <EditError>` in `last_error`, byte-identical to `Face::verb`'s own refusal line.
+
+impl Face {
+    /// STRIAMOVEHOPNOTE: a move word through the one dispatch, its result on the note; `None` for any other word.
+    fn move_note_word(&mut self, v: &str) -> Option<bool> {
+        let word = v.split_ascii_whitespace().next()?;
+        if !matches!(word, "clips-up" | "clips-down" | "clips-to") {
+            return None;
+        }
+        match self.state.verb(v) {
+            None => return Some(false),
+            Some(Ok(())) => {
+                self.last_error = None;
+                self.note = Some(move_note(word, &self.state.timeline, &self.state.set));
+            }
+            Some(Err(e)) => self.last_error = Some(format!("{v}: {e}")),
+        }
+        Some(true)
+    }
+}
+
+/// STRIAMOVEHOPNOTE: the note for a move of `set` (the picks after the move) by `word`; see the block comment.
+fn move_note(word: &str, tl: &Timeline, set: &[(usize, usize)]) -> String {
+    let n = set.len();
+    let one = set.first().map(|p| p.0).filter(|&t| set.iter().all(|p| p.0 == t));
+    match one.and_then(|t| move_note_label(tl, t)) {
+        Some(l) if n == 1 => format!("{word}: 1 clip to {l}"),
+        Some(l) => format!("{word}: {n} clips to {l}"),
+        None => format!("{word}: {n} clips moved"),
+    }
+}
+
+/// STRIAMOVEHOPNOTE: track `t`'s label in the `clips-to` grammar, always numbered (`V1`, `A2`); `None` for no such track.
+/// The fold swap: a `Timeline::track_label` beside `Timeline::track_number` replaces this (owed NLE-TRACK-LABEL-CORE).
+fn move_note_label(tl: &Timeline, t: usize) -> Option<String> {
+    let k = if tl.tracks.get(t)?.kind == Kind::Video { "V" } else { "A" };
+    Some(format!("{k}{}", tl.track_number(t)?))
 }
