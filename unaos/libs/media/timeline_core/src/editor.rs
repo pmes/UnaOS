@@ -4692,8 +4692,7 @@ impl EditorState {
         let tc = |t: Option<i64>| -> alloc::string::String {
             match (t, fps) {
                 (None, _) => alloc::string::String::from("--"),
-                (Some(t), Some(f)) => edl::timecode(t, f),
-                (Some(t), None) => alloc::format!("{t}"),
+                (Some(t), _) => self.source_tc(t), // STRIASOURCESCRUB (SR9114): the one tick text (file tail)
             }
         };
         Some(alloc::format!("source {reel} {}  in {}  out {}", tc(Some(m.at)), tc(m.marks.0), tc(m.marks.1)))
@@ -6233,5 +6232,33 @@ impl EditorState {
             self.commit(tl);
         }
         Ok(())
+// ---- STRIASOURCESCRUB (LEDGER SR9114): the source tick's text, for the standing line and the source ruler's labels (named tail block) ----
+// [`EditorState::source_tc`] is the ONE text of a source tick: `source_line` and the face's source ruler labels both read it.
+
+impl EditorState {
+    /// Source tick `t` as text: the non-drop timecode at the timeline's whole fps (`edl::timecode`), else the tick number.
+    pub fn source_tc(&self, t: i64) -> alloc::string::String {
+        match self.timeline.fps() {
+            Some(f) => edl::timecode(t, f),
+            None => alloc::format!("{t}"),
+        }
+    }
+}
+
+#[cfg(test)]
+mod striasourcescrub_tests {
+    use super::*;
+
+    /// The tick text is the timecode at a whole fps and the standing line reads it for the playhead and each mark.
+    #[test]
+    fn striasourcescrub_tc_is_the_standing_lines_text() {
+        let mut tl = Timeline::new(25);
+        tl.add_source("A", 50);
+        let mut st = EditorState::new(tl);
+        assert_eq!(st.source_tc(37), "00:00:01:12");
+        assert_eq!(st.verb("source A"), Some(Ok(())));
+        assert_eq!(st.source_seek(37), Ok(()));
+        let line = st.source_line().unwrap();
+        assert_eq!(line, alloc::format!("source A {}  in --  out --", st.source_tc(37)));
     }
 }

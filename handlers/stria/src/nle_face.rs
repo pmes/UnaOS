@@ -229,13 +229,14 @@ pub struct Face {
     xform_drag: Option<view::XformDrag>, // STRIAXFORMTHREE (SR9033): the live placement drag on the preview picture (file tail)
     entry: Option<String>, // STRIAGOTOMORE (SR9097): the open entry line's text (`None`: closed, the default) (file tail)
     xform_at: Option<(f64, f64)>, // STRIAXFORMALIGNED (SR9126): the split preview Surface's own pointer, for the placement hover (file tail)
+    src_scrub: Option<Role>, // STRIASOURCESCRUB (SR9114): the live source ruler scrub, by the role whose layout maps its x (file tail)
 }
 
 impl Face {
     /// `labels`: name the clips through the host font stack (off for a golden).
     pub fn new(state: EditorState, sources: Sources, canvas: (u32, u32), order: PixelOrder, labels: bool) -> Face {
         let labels = labels.then(|| TextStyle::new(&["sans"], 11.0));
-        Face { clean: state.timeline.clone(), doc_path: None, state, sources: std::sync::Arc::new(sources), export: None, canvas, order, playing: false, labels, still: None, last_error: None, note: None, rate: 1, drag: None, drag_shown: DragShown::default(), pointer: None, buttons: false, wheel: 0.0, view: None, trans_still: None, meters: MixMeters::default(), surface: None, split: None, play: PlayAudio::default(), help: false, hover_ticks: None, frame_saved: None, peaks: WavePeaks::default(), tc: None, slip_view: None, loudness: None, meter_hold: MeterHold::default(), help_query: None, info: None, export_queue: std::collections::VecDeque::new(), snap_off: false, autosave: Autosave::default(), keymap: Keymap::default(), proxy: None, reel_paths: Vec::new(), zoom_fit: None, pcache: PreviewCache::default(), proxy_queue: Vec::new(), proxy_hold: None, laid: None, lcache: LabelCache::default(), xform_note: None, export_preset: None, preset_note: None, roll_tool: false, slip_hold: None, crop_drag: None, watched: Vec::new(), scan: NormalizeScan::default(), ripple_all: false, headers: None, xform_drag: None, sources_gen: 0, reloaded: Vec::new(), entry: None, xform_at: None }
+        Face { clean: state.timeline.clone(), doc_path: None, state, sources: std::sync::Arc::new(sources), export: None, canvas, order, playing: false, labels, still: None, last_error: None, note: None, rate: 1, drag: None, drag_shown: DragShown::default(), pointer: None, buttons: false, wheel: 0.0, view: None, trans_still: None, meters: MixMeters::default(), surface: None, split: None, play: PlayAudio::default(), help: false, hover_ticks: None, frame_saved: None, peaks: WavePeaks::default(), tc: None, slip_view: None, loudness: None, meter_hold: MeterHold::default(), help_query: None, info: None, export_queue: std::collections::VecDeque::new(), snap_off: false, autosave: Autosave::default(), keymap: Keymap::default(), proxy: None, reel_paths: Vec::new(), zoom_fit: None, pcache: PreviewCache::default(), proxy_queue: Vec::new(), proxy_hold: None, laid: None, lcache: LabelCache::default(), xform_note: None, export_preset: None, preset_note: None, roll_tool: false, slip_hold: None, crop_drag: None, watched: Vec::new(), scan: NormalizeScan::default(), ripple_all: false, headers: None, xform_drag: None, sources_gen: 0, reloaded: Vec::new(), entry: None, xform_at: None, src_scrub: None }
     }
     /// The preview frame of the last [`Face::frame`].
     pub fn still(&self) -> Option<&Still> {
@@ -243,7 +244,7 @@ impl Face {
     }
     /// One message from the surface or the buttons; true when the canvas must be repainted.
     pub fn on(&mut self, msg: &SMessage) -> bool {
-        if let Some(r) = self.xform_split_pointer(msg) { return r; } if let Some(r) = self.bin_input(msg) { return r; } if let Some(r) = self.preview_meter_input(msg) { return r; } if let Some(r) = self.crop_drag_on(msg) { return r; } if let Some(r) = self.xform_drag_on(msg) { return r; } if let Some(r) = self.preview_history_input(msg) { return r; } if let Some(r) = self.source_ruler_input(msg) { return r; } if let Some(r) = self.source_drag_input(msg) { return r; } if !self.takes(msg) { return false; } self.laid_clear(msg); self.xform_note = None; self.preset_note = None; self.note = None; self.clear_note(msg); self.watch_sources(msg); if let Some(r) = self.on_preview_resize(msg) { return r; } if let Some(r) = self.help_input(msg) { return r; } if let Some(r) = self.clipboard_key(msg) { return r; } if let Some(r) = self.help_type_input(msg) { return r; } if let Some(r) = self.history_pick(msg) { return r; } if let Some(r) = self.entry_input(msg) { return r; } // STRIAPASTEKEYS (SR921): BrowserCopy / BrowserPaste reach Face::key as the Ctrl+c / Ctrl+v chords (file tail); NLE2-SPLIT (SR339): the preview Surface's resize; SURFACEID (SR332): another Surface's pointer is not this face's; STRIAPROJECTBIN (SR885): the bin Surface's pointer first (file tail); STRIATRACKGAINTHREE (SR9024): an acting input clears the note (file tail); STRIATITLESTYLEFACE (SR9077): an input clears the note (file tail); STRIASOURCEDRAG (SR9081): the split preview Surface's source drag (file tail); STRIAXFORMALIGNED (SR9126): the split preview Surface's pointer kept for the hover (file tail)
+        if let Some(r) = self.xform_split_pointer(msg) { return r; } if let Some(r) = self.bin_input(msg) { return r; } if let Some(r) = self.preview_meter_input(msg) { return r; } if let Some(r) = self.crop_drag_on(msg) { return r; } if let Some(r) = self.xform_drag_on(msg) { return r; } if let Some(r) = self.preview_history_input(msg) { return r; } if let Some(r) = self.source_scrub_input(msg) { return r; } if let Some(r) = self.source_ruler_input(msg) { return r; } if let Some(r) = self.source_drag_input(msg) { return r; } if !self.takes(msg) { return false; } self.laid_clear(msg); self.xform_note = None; self.preset_note = None; self.note = None; self.clear_note(msg); self.watch_sources(msg); if let Some(r) = self.on_preview_resize(msg) { return r; } if let Some(r) = self.help_input(msg) { return r; } if let Some(r) = self.clipboard_key(msg) { return r; } if let Some(r) = self.help_type_input(msg) { return r; } if let Some(r) = self.history_pick(msg) { return r; } if let Some(r) = self.entry_input(msg) { return r; } // STRIAPASTEKEYS (SR921): BrowserCopy / BrowserPaste reach Face::key as the Ctrl+c / Ctrl+v chords (file tail); NLE2-SPLIT (SR339): the preview Surface's resize; SURFACEID (SR332): another Surface's pointer is not this face's; STRIAPROJECTBIN (SR885): the bin Surface's pointer first (file tail); STRIATRACKGAINTHREE (SR9024): an acting input clears the note (file tail); STRIATITLESTYLEFACE (SR9077): an input clears the note (file tail); STRIASOURCEDRAG (SR9081): the split preview Surface's source drag (file tail); STRIAXFORMALIGNED (SR9126): the split preview Surface's pointer kept for the hover (file tail)
         match msg {
             SMessage::Input { target, text } if target == SURFACE => self.verb(text), SMessage::ConsoleInput(q) => self.help_field(q), // STRIAHELPMORE (SR977): the bar's help query field, its Enter (file tail)
             SMessage::BrowserClick(x, y, _) if !self.buttons => self.click(*x, *y),
@@ -1658,7 +1659,7 @@ impl Face {
             };
         }
         let still = if role == Role::Tracks { None } else { self.slip_view().or(self.still.as_ref()) }; // STRIASLIPVIEW (SR858): the pair replaces the playhead frame while it shows
-        let px = self.paint_message(view::paint_xform_hover(paint_source_ruler(view::paint_xform_handles(view::paint_xform_drag(self.slipthree_paint_tc(view::paint_crop_drag(self.pcache.band(l, vo(self.order), still, self.playing || self.drag.is_some(), |s| paint_labelled(st, l, self.order, self.labels.as_ref().map(|s| Labels(s, Some(&self.lcache))), s, Some(&self.peaks as &dyn view::PeakSource))), l, vo(self.order), self.crop_drag.as_ref().filter(|_| role != Role::Tracks)), l, role), l, vo(self.order), self.xform_drag.as_ref().filter(|_| role != Role::Tracks)), l, vo(self.order), self.xform_handles(st, l, role).as_ref()), l, self.order, st), l, vo(self.order), self.xform_hover(st, l, role).as_ref()), l, role); // STRIAINFOREEL (SR743): the message line at the preview band's foot (file tail); STRIAPERFLABELSHAPE (SR935): labels through the face's cache (file tail); STRIACROPMORE (SR960): the dragged crop rect over the preview picture; STRIASLIPVIEWTHREE (SR9036): each cell's source timecode over the pair (file tail); STRIAPERFTHREE (SR9037): the band's pixels kept by still (file tail); STRIAXFORMTHREE (SR9033): the dragged placement rect over the preview picture; STRIAXFORMHANDLES (SR9068): the placed clip's corner handles (file tail); STRIASOURCEPLAY (SR9080): the source ruler strip while loaded (file tail); STRIAXFORMHOVER (SR9107): the hovered (or held) handle in SELECT (file tail)
+        let px = self.paint_message(paint_source_labels(view::paint_xform_hover(paint_source_ruler(view::paint_xform_handles(view::paint_xform_drag(self.slipthree_paint_tc(view::paint_crop_drag(self.pcache.band(l, vo(self.order), still, self.playing || self.drag.is_some(), |s| paint_labelled(st, l, self.order, self.labels.as_ref().map(|s| Labels(s, Some(&self.lcache))), s, Some(&self.peaks as &dyn view::PeakSource))), l, vo(self.order), self.crop_drag.as_ref().filter(|_| role != Role::Tracks)), l, role), l, vo(self.order), self.xform_drag.as_ref().filter(|_| role != Role::Tracks)), l, vo(self.order), self.xform_handles(st, l, role).as_ref()), l, self.order, st), l, vo(self.order), self.xform_hover(st, l, role).as_ref()), l, self.order, st, self.labels.as_ref()), l, role); // STRIAINFOREEL (SR743): the message line at the preview band's foot (file tail); STRIAPERFLABELSHAPE (SR935): labels through the face's cache (file tail); STRIACROPMORE (SR960): the dragged crop rect over the preview picture; STRIASLIPVIEWTHREE (SR9036): each cell's source timecode over the pair (file tail); STRIAPERFTHREE (SR9037): the band's pixels kept by still (file tail); STRIAXFORMTHREE (SR9033): the dragged placement rect over the preview picture; STRIAXFORMHANDLES (SR9068): the placed clip's corner handles (file tail); STRIASOURCEPLAY (SR9080): the source ruler strip while loaded (file tail); STRIAXFORMHOVER (SR9107): the hovered (or held) handle in SELECT (file tail); STRIASOURCESCRUB (SR9114): its timecodes above it with labels on (file tail)
         if role == Role::Preview {
             return paint_meter_clips(paint_meters(px, l, self.order, &self.meter_levels()), l, self.order, self.meter_hold.clipped());
         }
@@ -10552,16 +10553,9 @@ impl Face {
     /// playhead (no source loaded in it, so it does not come back here), the hover dwell kept as it was; the editor is
     /// swapped back and the source playhead set to where the tick left the reel. `None` when nothing is loaded.
     fn source_tick(&mut self) -> Option<bool> {
-        let reel = self.state.source_reel()?;
-        let at = self.state.source.as_ref()?.at;
-        let mut inner = EditorState::new(reel);
-        inner.seek(at);
-        let outer = std::mem::replace(&mut self.state, inner);
         let hover = self.hover_ticks;
-        let r = self.tick();
+        let (r, got) = self.on_source_reel(|f| f.tick())?; // STRIASOURCESCRUB (SR9114): the one reel swap (file tail)
         self.hover_ticks = hover;
-        let got = self.state.playhead;
-        self.state = outer;
         let _ = self.state.source_seek(got);
         Some(r)
     }
@@ -10589,14 +10583,14 @@ impl Face {
         if x < 0.0 || x >= l.w as f64 || y < y0 as f64 || y >= y1 as f64 {
             return None;
         }
-        let dur = self.state.timeline.source(src)?.duration;
+        let dur = self.state.timeline.source(src)?.duration; let prev = self.state.shown_tick(); if button { self.src_scrub = Some(role); } // STRIASOURCESCRUB (SR9114): a button press starts a source scrub (file tail)
         if button {
             self.buttons = true;
         }
         if let Err(e) = self.state.source_seek((x * dur as f64 / l.w as f64) as i64) {
             self.last_error = Some(format!("source: {e}"));
         }
-        Some(true)
+        self.source_scrub_burst(prev); Some(true) // STRIASOURCESCRUB (SR9114): the press sounds its frame through the one scrub burst (file tail)
     }
 }
 
@@ -12063,5 +12057,227 @@ impl Face {
     /// STRIAXFORMALIGNED (SR9126): the corner [`Face::xform_hover`] lights on the split preview Surface now.
     fn xform_preview_corner(&self) -> Option<u8> {
         self.xform_hover(&self.state, self.layout_for(Role::Preview).with_message(self.labels.is_some()), Role::Preview).and_then(|d| d.corner)
+    }
+}
+
+// ---- STRIASOURCESCRUB (LEDGER SR9114): the source ruler's drag scrubs the source with the one scrub burst; its timecode labels (named tail block) ----
+// A button press on STRIASOURCEPLAY's strip (`Face::source_ruler_input`) starts a source scrub ([`Face::src_scrub`]: the
+// role whose layout maps x); while it lives each `BrowserMouseMove` from the press's Surface seeks the source to the tick
+// under x (clamped to the strip's width, any y) and the release does the last seek, ends it and is taken (so it is not
+// `release`'s click). Each tick-changing step sounds through STRIAAUDIOSCRUB's ONE `scrub_burst`, run over the reel by
+// [`Face::on_source_reel`] (the one reel swap `source_tick` also uses): one render through `PlaySink`, its still keyed on
+// the source tick, nothing without a device. A source step the drain gate refuses is dropped, not retried (SR988's retry
+// reads the timeline playhead). With labels on, [`paint_source_labels`] draws the source playhead's timecode and each
+// mark's in the [`SRC_LABEL_H`] rows above the strip (`EditorState::source_tc`); labels off or nothing loaded: unchanged.
+
+/// The rows above the source ruler strip its timecode labels take (px); no labels on a band shorter than this above it.
+pub const SRC_LABEL_H: u32 = 12;
+
+/// The source tick under x on layout `l` for a reel of `dur` ticks, x clamped to the strip's width.
+fn src_tick_at(l: Layout, dur: i64, x: f64) -> i64 {
+    (x.max(0.0).min(l.w as f64 - 1.0) * dur as f64 / l.w as f64) as i64
+}
+
+/// With `labels` on and a source loaded: the source playhead's timecode, then each set mark's, each centred on its x on the
+/// strip and clamped inside the width, baseline 2 px above the strip; a label that would overlap one already drawn is
+/// skipped (the playhead's wins). Labels off, nothing loaded, no strip or under [`SRC_LABEL_H`] above it: `px` unchanged.
+fn paint_source_labels(px: Vec<u8>, l: Layout, order: PixelOrder, st: &EditorState, labels: Option<&TextStyle>) -> Vec<u8> {
+    let Some(style) = labels else { return px };
+    let Some(m) = st.source.as_ref() else { return px };
+    let Some(dur) = st.timeline.source(m.src).map(|s| s.duration.max(1)) else { return px };
+    let Some((y0, _)) = src_ruler_band(l) else { return px };
+    if y0 < SRC_LABEL_H as i64 {
+        return px;
+    }
+    let w = l.w as f32;
+    let mut c = Canvas { w: l.w, h: l.h, order: vo(order), px };
+    let mut kept: Vec<(f32, f32)> = Vec::new();
+    for t in [Some(m.at), m.marks.0, m.marks.1].into_iter().flatten() {
+        let s = st.source_tc(t);
+        let tw = style.width(&s);
+        let cx = (t.clamp(0, dur) * l.w as i64 / dur) as f32;
+        let x = (cx - tw / 2.0).clamp(0.0, (w - tw).max(0.0));
+        if kept.iter().any(|&(a, b)| x < b && a < x + tw) {
+            continue;
+        }
+        kept.push((x, x + tw));
+        view::Text::text(&mut Labels(style), &mut c, &s, x, y0 as f32 - 2.0, (0, l.w as i32));
+    }
+    c.px
+}
+
+impl Face {
+    /// `f` over an editor holding the loaded source's reel (`EditorState::source_reel`) seeked to the source playhead,
+    /// swapped into `self.state` and back: `f`'s result and where it left the reel playhead. `None` when nothing is loaded.
+    fn on_source_reel<R>(&mut self, f: impl FnOnce(&mut Face) -> R) -> Option<(R, i64)> {
+        let reel = self.state.source_reel()?;
+        let at = self.state.source.as_ref()?.at;
+        let mut inner = EditorState::new(reel);
+        inner.seek(at);
+        let outer = std::mem::replace(&mut self.state, inner);
+        let r = f(self);
+        let got = self.state.playhead;
+        self.state = outer;
+        Some((r, got))
+    }
+    /// STRIAAUDIOSCRUB's `scrub_burst` for a source step off source tick `prev`, over the reel; a refusal it recorded for
+    /// SR988's retry is dropped (that retry reads the timeline playhead).
+    fn source_scrub_burst(&mut self, prev: i64) {
+        if self.on_source_reel(|f| f.scrub_burst(prev)).is_some() {
+            self.play.scrub_retry = None;
+        }
+    }
+    /// While a source scrub lives: a `BrowserMouseMove` from the press's Surface seeks the source to the tick under x and
+    /// sounds it (`Some(moved)`); a `BrowserButton` up does the same, ends the scrub and is taken (`Some(true)`). The help
+    /// showing, nothing loaded or no strip ends the scrub (`None`). Anything else, or no scrub: `None`.
+    fn source_scrub_input(&mut self, msg: &SMessage) -> Option<bool> {
+        let role = self.src_scrub?;
+        let (x, y, n, up) = match *msg {
+            SMessage::BrowserMouseMove(x, y, n) => (x, y, n, false),
+            SMessage::BrowserButton { down: false, x, y, surface, .. } => (x, y, surface, true),
+            _ => return None,
+        };
+        let ours = match (self.split, role) {
+            (Some(s), Role::Preview) => n == s.preview,
+            _ => self.takes(msg),
+        };
+        if !ours {
+            return None;
+        }
+        let l = self.layout_for(role).with_message(self.labels.is_some());
+        let dur = self.state.source.as_ref().and_then(|m| self.state.timeline.source(m.src)).map(|s| s.duration);
+        let (Some(dur), false, Some(_)) = (dur, self.help, src_ruler_band(l)) else {
+            self.src_scrub = None;
+            return None;
+        };
+        self.pointer = Some((x, y));
+        let prev = self.state.shown_tick();
+        let _ = self.state.source_seek(src_tick_at(l, dur, x));
+        if up {
+            self.src_scrub = None;
+        }
+        let moved = self.state.shown_tick() != prev;
+        self.source_scrub_burst(prev);
+        Some(moved || up)
+    }
+}
+
+#[cfg(test)]
+mod striasourcescrub_tests {
+    use super::playaudio_tests::{face, pushes};
+    use super::*;
+
+    fn plain(w: u32, h: u32) -> Face {
+        let (tl, src) = synth_fixture();
+        Face::new(EditorState::new(tl), src, (w, h), PixelOrder::Rgba, false)
+    }
+
+    fn btn(down: bool, x: f64, y: f64, s: u32) -> SMessage {
+        SMessage::BrowserButton { down, x, y, mods: 0, surface: s }
+    }
+
+    fn at(f: &Face) -> Option<i64> {
+        f.state.source.as_ref().map(|m| m.at)
+    }
+
+    /// A press on the strip then moves scrub the source per tick (any y, x clamped); the release does the last seek and is
+    /// taken; the timeline playhead, undo and the document stay; after the release a move is not the strip's.
+    #[test]
+    fn striasourcescrub_drag_seeks_the_source_per_move() {
+        let mut f = plain(320, 160);
+        let tl0 = f.state.timeline.clone();
+        let (y0, _) = src_ruler_band(f.layout_for(Role::Whole).with_message(false)).unwrap();
+        assert!(f.verb("source B"));
+        assert!(f.on(&btn(true, 32.0, y0 as f64 + 1.0, 0)));
+        assert_eq!((at(&f), f.src_scrub), (Some(5), Some(Role::Whole)));
+        assert!(f.on(&SMessage::BrowserMouseMove(160.0, 2.0, 0)), "any y");
+        assert_eq!(at(&f), Some(25));
+        assert!(!f.on(&SMessage::BrowserMouseMove(161.0, 2.0, 0)), "the same tick: no repaint");
+        assert!(f.on(&btn(false, 400.0, 2.0, 0)), "the release is taken");
+        assert_eq!((at(&f), f.src_scrub), (Some(49), None), "x clamped to the strip's width");
+        f.on(&SMessage::BrowserMouseMove(32.0, y0 as f64 + 1.0, 0));
+        assert_eq!(at(&f), Some(49), "the scrub ended");
+        assert_eq!((f.state.playhead, &f.state.timeline, f.state.undo_depth(), f.dirty()), (0, &tl0, 0, false));
+        assert!(f.last_error.is_none(), "{:?}", f.last_error);
+    }
+
+    /// On the split preview Surface the press, its moves and its release scrub the source; a move from the tracks Surface is
+    /// not the strip's.
+    #[test]
+    fn striasourcescrub_drag_on_the_split_preview() {
+        let mut s = plain(320, 160).on_surfaces(0, 1);
+        assert!(s.verb("source B"));
+        let (p0, _) = src_ruler_band(s.layout_for(Role::Preview).with_message(false)).unwrap();
+        assert!(s.on(&btn(true, 80.0, p0 as f64 + 1.0, 0)));
+        assert_eq!((at(&s), s.src_scrub), (Some(12), Some(Role::Preview)));
+        assert!(s.on(&SMessage::BrowserMouseMove(160.0, 5.0, 0)));
+        assert_eq!(at(&s), Some(25));
+        s.on(&SMessage::BrowserMouseMove(0.0, 5.0, 1));
+        assert_eq!(at(&s), Some(25), "the tracks Surface's move is not the strip's");
+        assert!(s.on(&btn(false, 0.0, 5.0, 0)));
+        assert_eq!((at(&s), s.src_scrub, s.state.playhead), (Some(0), None, 0));
+    }
+
+    /// With a device a strip press and each tick-changing move is ONE render through the play road (one push), the paint
+    /// takes that render (the reel's frame at the source tick); the same tick renders nothing; no retry is left recorded.
+    #[test]
+    fn striasourcescrub_step_sounds_through_the_one_scrub_burst() {
+        let (mut f, log) = face();
+        assert!(f.verb("source B"));
+        let (y0, _) = src_ruler_band(f.layout_for(Role::Whole).with_message(false)).unwrap();
+        log.lock().unwrap().clear();
+        assert!(f.on(&btn(true, 32.0, y0 as f64 + 1.0, 0)));
+        assert_eq!((at(&f), f.played().renders, pushes(&log).len()), (Some(5), 1, 1));
+        let _ = f.frames();
+        assert!(f.play.pending.is_none(), "the paint took the scrub step's still");
+        let want = preview(&f.state.source_reel().unwrap(), &f.sources, 5).unwrap();
+        assert_eq!(f.still().cloned(), want, "B's frame 5");
+        f.on(&SMessage::BrowserMouseMove(33.0, 2.0, 0));
+        assert_eq!((at(&f), f.played().renders), (Some(5), 1), "the same tick sounds nothing");
+        assert!(f.on(&SMessage::BrowserMouseMove(160.0, 2.0, 0)));
+        assert_eq!((at(&f), f.played().renders, pushes(&log).len()), (Some(25), 2, 2));
+        assert!(!f.scrub_pending(), "no retry recorded for a source step");
+        assert!(f.on(&btn(false, 160.0, 2.0, 0)));
+        assert_eq!((f.state.playhead, f.state.undo_depth(), f.playing), (0, 0, false));
+        assert!(f.last_error.is_none(), "{:?}", f.last_error);
+    }
+
+    /// Unload during the drag ends the scrub: the next move is not the strip's.
+    #[test]
+    fn striasourcescrub_unload_ends_the_scrub() {
+        let mut f = plain(320, 160);
+        let (y0, _) = src_ruler_band(f.layout_for(Role::Whole).with_message(false)).unwrap();
+        assert!(f.verb("source B"));
+        assert!(f.on(&btn(true, 32.0, y0 as f64 + 1.0, 0)));
+        assert!(f.verb("unload"));
+        assert_eq!(f.source_scrub_input(&SMessage::BrowserMouseMove(160.0, 2.0, 0)), None);
+        assert_eq!((f.src_scrub, f.state.source.as_ref()), (None, None));
+    }
+
+    /// Labels paint the source playhead's timecode (and each mark's not under it) only above the strip, only with labels
+    /// on and a source loaded; a mark at the playhead adds nothing (its label would overlap).
+    #[test]
+    fn striasourcescrub_labels_only_with_labels_on_and_loaded() {
+        let mut f = plain(320, 160);
+        let l = f.layout_for(Role::Whole).with_message(true);
+        let (y0, _) = src_ruler_band(l).unwrap();
+        let style = TextStyle::new(&["sans"], 11.0);
+        let blank = vec![0u8; 320 * 160 * 4];
+        let lab = |f: &Face, s: Option<&TextStyle>| paint_source_labels(blank.clone(), l, PixelOrder::Rgba, &f.state, s);
+        assert_eq!(lab(&f, Some(&style)), blank, "nothing loaded");
+        assert!(f.verb("source A"));
+        assert_eq!(f.state.source_seek(25), Ok(()));
+        assert_eq!(lab(&f, None), blank, "labels off");
+        let on = lab(&f, Some(&style));
+        assert_ne!(on, blank, "the playhead's timecode");
+        let row = |y: i64| y as usize * 320 * 4;
+        assert_eq!(on[row(y0)..], blank[row(y0)..], "nothing on or under the strip");
+        assert_eq!(on[..row(y0 - SRC_LABEL_H as i64)], blank[..row(y0 - SRC_LABEL_H as i64)], "nothing above the label rows");
+        assert!(f.verb("src-in"));
+        assert_eq!(lab(&f, Some(&style)), on, "the in mark under the playhead's label is skipped");
+        assert_eq!(f.state.source_seek(45), Ok(()));
+        assert!(f.verb("src-out"));
+        assert_eq!(f.state.source_seek(25), Ok(()));
+        assert_ne!(lab(&f, Some(&style)), on, "the out mark's own label");
     }
 }
