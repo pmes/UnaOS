@@ -16708,4 +16708,31 @@ fn striaproxyworkerscan_export_clause_names_only_the_ranges_reels() {
     assert!(line2.ends_with(&format!(" -> {}; A reloaded after the export started (it holds the old media)", again.display())), "{line2}");
     let _ = std::fs::remove_dir_all(&dir);
     println!("striaproxyworkerscan range: B outside [0,10) silent, A named");
+// ---- STRIAOPACITYRUN (LEDGER SR9135): a keyed opaque stretch keeps the lower run in the render (named tail block) ----
+
+/// SR993's stack with B keyed 50 -> 100 -> 100 -> 50: the opaque ticks 13..=16 lie between two dips, so A's run stays
+/// open through them (two runs, not three: no reseek of A at the second dip) and their frames are B's own, unblended.
+#[test]
+fn striaopacityrun_render_keeps_the_lower_run() {
+    let mut tl = Timeline::new(25);
+    let a = tl.add_source("A", 50);
+    let b = tl.add_source("B", 50);
+    tl.add_track(Kind::Video);
+    tl.add_track(Kind::Video);
+    let keys = [(0, 50), (3, 100), (6, 100), (9, 50)].iter().fold(timeline_core::OpacityKeys::NONE, |k, &(t, p)| k.with(t, p).unwrap());
+    tl.tracks[0].clips = vec![Clip::new(a, 0, 30, 0)];
+    tl.tracks[1].clips = vec![Clip::new(b, 0, 10, 10).with_opacity_keys(keys)];
+    tl.validate().unwrap();
+    let mut src = Sources::new(&tl);
+    src.add(a, synth_source(0, 50, 25)).unwrap();
+    src.add(b, synth_source(1000, 50, 25)).unwrap();
+    let steps = schedule(&tl, 0..30, &src).unwrap();
+    assert!(steps[13..=16].iter().all(|s| s.vmix.is_some_and(|m| m.seek.is_none())), "the opaque stretch keeps A's run");
+    let mut sink = Collect::default();
+    let r = render(&tl, 0..30, &src, &mut sink).unwrap();
+    assert_eq!(sink.frames.len(), 30);
+    let at = |t: usize| TestPattern::read_counter(&sink.frames[t].1, 64, 48);
+    assert_eq!((at(13), at(16), at(20), at(29)), (Some(1003), Some(1006), Some(20), Some(29)));
+    assert_eq!(r.seeks, 2, "A at 0, B at 10; A's run is never reopened");
+    println!("striaopacityrun: frames={} seeks={} runup={}", r.frames, r.seeks, r.runup_frames);
 }

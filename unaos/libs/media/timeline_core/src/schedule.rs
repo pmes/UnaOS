@@ -538,7 +538,7 @@ fn opacity_mix(
     m_next: &mut Option<(SourceId, i64)>,
 ) -> Result<Option<VideoMix>, ScheduleError> {
     let c = tl.tracks[ti].clips[ci];
-    if c.opacity_at(t) == crate::OPAQUE && !c.placed() { // STRIAPOSITIONSCALE (SR879): a placed clip is the two-layer case too; STRIAOPACITYKEYS (SR9048): the percent at this tick (`Clip::opacity_at`, lib.rs tail)
+    if c.opacity_at(t) == crate::OPAQUE && !c.placed() && !keep_lower(tl, ti, ci, t, vmix.is_some()) { // STRIAPOSITIONSCALE (SR879): a placed clip is the two-layer case too; STRIAOPACITYKEYS (SR9048): the percent at this tick (`Clip::opacity_at`, lib.rs tail); STRIAOPACITYRUN (SR9135): an opaque tick between two dips keeps the lower run (file tail).
         return Ok(vmix);
     }
     if vmix.is_some() && c.placed() { return Err(ScheduleError::Xform(c.src)); } if vmix.is_some() { // STRIAPOSITIONSCALE (SR879): a placed clip over a transition, named
@@ -1225,4 +1225,38 @@ impl AudioRun {
         let o = tl.tracks.get(l.track)?.clips.iter().rfind(|c| c.end() <= self.out_t && c.src == l.src)?;
         (o.reverse && o.handle_at(self.out_t - o.end()) == l.src_t).then(|| o.handle_at(last - o.end()))
     }
+// ---- STRIAOPACITYRUN (LEDGER SR9135): a keyed opaque stretch keeps the lower run (named tail block) ----
+// NLE-OPACITY-KEYS-RUN. A keyed curve that dips, touches 100 and dips again used to schedule its opaque ticks as plain
+// steps: `vmix_for` dropped the mix run and both consumers dropped the mix slot, so the next dip sought the lower clip
+// again. An opaque tick BETWEEN two dips of the same clip now runs `opacity_mix`'s own mix path at 100/100 (the lower
+// run continues; `vmix::mix_step`'s full-weight dissolve is the step's own picture). When the lower clip cannot be kept
+// there (none, not opaque, in its own transition, a transition to black between, or the tick already mixes a transition)
+// the tick schedules as before: a fallback, never a new refusal.
+
+/// STRIAOPACITYRUN: any timeline tick in `a..b` of clip `c` below [`crate::OPAQUE`]. The curve holds outside its points and
+/// is linear between them, so its minimum over the span is at either end or at a point inside it.
+fn dips(c: &crate::Clip, a: i64, b: i64) -> bool {
+    if a >= b {
+        return false;
+    }
+    c.opacity_at(a) < crate::OPAQUE
+        || c.opacity_at(b - 1) < crate::OPAQUE
+        || c.opacity_keys.iter().any(|(k, p)| p < crate::OPAQUE && (a..b).contains(&(c.at + (k - c.src_in))))
+}
+
+/// STRIAOPACITYRUN: the opaque tick `t` of clip `ci` on track `ti` keeps the lower run: the clip is keyed, dips before
+/// and after `t` inside its own span, the tick mixes no transition (`mixing`), and the lower clip passes the three checks
+/// [`opacity_mix`] refuses on.
+fn keep_lower(tl: &Timeline, ti: usize, ci: usize, t: i64, mixing: bool) -> bool {
+    let c = tl.tracks[ti].clips[ci];
+    if mixing || c.opacity_keys.is_empty() || !dips(&c, c.at, t) || !dips(&c, t + 1, c.end()) {
+        return false;
+    }
+    let Some((li, lci)) = below(tl, ti, t) else {
+        return false;
+    };
+    let lc = tl.tracks[li].clips[lci];
+    lc.opacity_at(t) == crate::OPAQUE
+        && !tl.tracks[li].transitions.iter().any(|x| x.at == lc.at && t < lc.at + x.dur)
+        && !black_over(tl, t, Some(li)).is_some_and(|(i, _)| i < ti)
 }

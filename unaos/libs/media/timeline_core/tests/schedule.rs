@@ -679,4 +679,41 @@ fn striastackpaint_badges_and_vmix_line() {
     assert_eq!(paint_stack(px.clone(), l, Order::Rgba, &tl, Some(&steps[5])), px, "two layers: unchanged");
     assert_ne!(paint_stack(px.clone(), l, Order::Rgba, &tl, Some(&steps[12])), px, "three layers: badged");
     println!("striastackpaint: badges {:?}; {}", stack_badges(&tl, &steps[12]), stack_line(&tl, &steps[5]).unwrap_or_default());
+
+// ---- STRIAOPACITYRUN (LEDGER SR9135): a keyed opaque stretch keeps the lower run (named tail block) ----
+
+/// 50 -> 100 -> 100 -> 50 over A: the opaque ticks 13..=16 lie between two dips, so they mix A at 100/100 and the lower
+/// run continues through them: no A seek anywhere in the overlay, and the dip after the stretch continues it too.
+#[test]
+fn striaopacityrun_opaque_stretch_keeps_the_lower_run() {
+    use timeline_core::TransitionKind;
+    use timeline_core::schedule::Frac;
+    let g = Gop { dur: 50 };
+    let steps = schedule(&striaopacitykeys_stack(&[(0, 50), (3, 100), (6, 100), (9, 50)]), 0..30, &g).unwrap();
+    for (t, s) in steps.iter().enumerate().take(20).skip(10) {
+        let m = s.vmix.expect("every overlay tick mixes, the opaque stretch too");
+        assert_eq!((m.kind, m.src, m.src_t), (TransitionKind::Dissolve, Some(SourceId(0)), t as i64), "tick {t}");
+        assert_eq!(m.seek, None, "tick {t}: the lower run continues");
+        if (13..=16).contains(&t) {
+            assert_eq!(m.t, Frac { num: 100, den: 100 }, "tick {t}: opaque mixes at full weight");
+        }
+        assert_eq!(s.seek.is_some(), t == 10, "tick {t}: the top opens once");
+    }
+    assert_eq!(steps[20].seek, None, "A continues after the overlay");
+    println!("striaopacityrun: the lower run stays open through the opaque stretch");
+}
+
+/// The fallback: with no lower clip the opaque stretch schedules plain steps (nothing to keep); a curve that ends at 100
+/// with no later dip stops mixing where it reaches 100, as before.
+#[test]
+fn striaopacityrun_falls_back_without_a_lower_run() {
+    let g = Gop { dur: 50 };
+    let mut tl = striaopacitykeys_stack(&[(0, 50), (3, 100), (6, 100), (9, 50)]);
+    tl.tracks[0].clips.clear();
+    let steps = schedule(&tl, 0..30, &g).unwrap();
+    assert!(steps[13..=16].iter().all(|s| s.vmix.is_none()), "no lower clip: plain opaque steps");
+    assert!(steps[10..13].iter().chain(&steps[17..20]).all(|s| s.vmix.is_some_and(|m| m.src.is_none())), "the dips mix over black");
+    let steps = schedule(&striaopacitykeys_stack(&[(0, 50), (5, 100)]), 0..30, &g).unwrap();
+    assert!(steps[15..20].iter().all(|s| s.vmix.is_none()), "no later dip: no kept run");
+    println!("striaopacityrun: no lower run, no later dip: as before");
 }

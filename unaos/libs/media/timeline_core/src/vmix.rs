@@ -23,6 +23,7 @@ pub fn mix_step(kind: TransitionKind, t: Frac, out: &mut [u8], b: &[u8], w: u32,
     let den = t.den.max(1);
     let round = |n: i64| (2 * n * t.num + den) / (2 * den);
     match kind {
+        TransitionKind::Dissolve if t.num >= den => full_incoming(out, b), // STRIAOPACITYRUN (SR9135): full weight is the incoming itself (file tail)
         TransitionKind::Dissolve => {
             let alpha = round(255).clamp(0, 255) as u8;
             for (o, p) in out.chunks_exact_mut(4).zip(b.chunks_exact(4)) {
@@ -377,4 +378,36 @@ pub fn stack_composite<E>(
         top.copy_from_slice(&o);
     }
     Ok(())
+// ---- STRIAOPACITYRUN (LEDGER SR9135): a full-weight dissolve is the incoming (named tail block) ----
+// NLE-OPACITY-KEYS-RUN: an opaque tick between two dips of a keyed clip mixes at 100/100 to keep the lower run open.
+// `blend_nonpremult` at alpha 255 gives every channel minus one, so [`mix_step`] copies the incoming exactly there: the
+// plain step's picture, in Stria's render and the kernel Player alike. No transition reaches num == den.
+
+/// STRIAOPACITYRUN: `out` becomes the incoming `b`, pixel by pixel as the dissolve walks.
+fn full_incoming(out: &mut [u8], b: &[u8]) {
+    for (o, p) in out.chunks_exact_mut(4).zip(b.chunks_exact(4)) {
+        o.copy_from_slice(p);
+    }
+}
+
+#[cfg(test)]
+mod striaopacityrun_tests {
+    use super::*;
+    use crate::schedule::Frac;
+    use alloc::vec::Vec;
+
+    fn flat(l: u8) -> Vec<u8> {
+        [l, l, l, 255].repeat(64 * 48)
+    }
+
+    #[test]
+    fn striaopacityrun_full_dissolve_is_the_incoming() {
+        let (a, b) = (flat(51), flat(200));
+        let mut out = a.clone();
+        mix_step(TransitionKind::Dissolve, Frac { num: 100, den: 100 }, &mut out, &b, 64, 48);
+        assert_eq!(out, b, "full weight: the incoming, byte for byte");
+        let mut out = a.clone();
+        mix_step(TransitionKind::Dissolve, Frac { num: 99, den: 100 }, &mut out, &b, 64, 48);
+        assert_ne!(out, b, "below full weight still blends");
+    }
 }
