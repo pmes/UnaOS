@@ -3964,3 +3964,43 @@ fn striaundocount_empty_stack_refused_by_name() {
     assert_eq!((&face.state.timeline, face.state.undo_depth(), face.state.redo_depth(), face.note.as_deref()), (&tl0, 0, 0, None));
     println!("striaundocount: an empty stack is refused by name");
 }
+
+// ---- STRIAUNDOALL (LEDGER SR9330): undo-all / redo-all walk the whole stack, named on the message row (named tail block) ----
+
+/// Two splits, then `undo-all` puts the first timeline back and reads `undo-all: 0 back, 2 forward`; `redo-all` puts the
+/// last back and reads `redo-all: 2 back, 0 forward`; a fresh face refuses both by the stack's name and nothing moves.
+#[test]
+fn striaundoall_face_notes_and_refusals() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (tl0, src) = synth_fixture();
+    let (_, src1) = synth_fixture();
+    let mut fresh = Face::new(EditorState::new(tl0.clone()), src1, (320, 160), PixelOrder::Rgba, false);
+    assert!(fresh.verb("undo-all"));
+    assert_eq!(fresh.last_error.take().as_deref(), Some("undo-all: nothing to undo"));
+    assert!(fresh.verb("redo-all"));
+    assert_eq!(fresh.last_error.take().as_deref(), Some("redo-all: nothing to redo"));
+    assert_eq!((&fresh.state.timeline, fresh.state.undo_depth(), fresh.state.redo_depth(), fresh.note.as_deref()), (&tl0, 0, 0, None));
+    let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.select(0, 1).unwrap();
+    face.state.seek(15);
+    assert!(face.verb("split"));
+    face.state.seek(17);
+    assert!(face.verb("split"));
+    let tl2 = face.state.timeline.clone();
+    assert!(face.verb("undo-all"));
+    assert_eq!((face.message_text().as_deref(), face.last_error.as_deref()), (Some("undo-all: 0 back, 2 forward"), None));
+    assert_eq!(face.state.timeline, tl0);
+    assert!(face.verb("redo-all"));
+    assert_eq!((face.message_text().as_deref(), face.last_error.as_deref()), (Some("redo-all: 2 back, 0 forward"), None));
+    assert_eq!(face.state.timeline, tl2);
+    println!("striaundoall: undo-all / redo-all notes and refusals");
+}
+
+/// `undo-all` / `redo-all` are VERBS words right before `help` (help stays last).
+#[test]
+fn striaundoall_verbs_before_help() {
+    use stria::nle_face::VERBS;
+    let n = VERBS.len();
+    assert_eq!(&VERBS[n - 3..], &["undo-all", "redo-all", "help"]);
+    println!("striaundoall: VERBS tail {:?}", &VERBS[n - 3..]);
+}

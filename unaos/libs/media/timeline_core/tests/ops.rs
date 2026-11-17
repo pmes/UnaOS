@@ -530,3 +530,34 @@ fn striaopacityrate_key_at_inverts_key_tick() {
     assert_eq!((c.key_at(23), c.opacity_at(13)), (13, 40), "the point lands under the playhead");
     println!("striaopacityrate: key_at(key_tick(t)) == t over B[20,30)@10");
 }
+
+// ---- STRIAUNDOALL (LEDGER SR9330): undo-all / redo-all walk the stack through the one dispatch (named tail block) ----
+
+/// Three splits, then `walk_all("undo")` takes three steps back to the first timeline (depths 0 / 3, the selection
+/// settled onto the timeline it lands on); `redo-all` walks forward to the last; an empty walk takes no step and moves
+/// nothing; neither word pushes an undo step.
+#[test]
+fn striaundoall_walk_runs_the_arm_per_step() {
+    use timeline_core::editor::EditorState;
+    let (tl, _, _) = base();
+    let mut st = EditorState::new(tl.clone());
+    assert_eq!(st.walk_all("undo"), 0);
+    assert_eq!(st.verb("redo-all"), Some(Ok(())));
+    assert_eq!((&st.timeline, st.undo_depth(), st.redo_depth()), (&tl, 0, 0));
+    st.select(0, 1).unwrap();
+    for t in [12, 14, 16] {
+        st.seek(t);
+        st.split_at_playhead().unwrap();
+    }
+    let last = st.timeline.clone();
+    assert_eq!(st.undo_depth(), 3);
+    assert_eq!(st.walk_all("undo"), 3);
+    assert_eq!((&st.timeline, st.undo_depth(), st.redo_depth()), (&tl, 0, 3));
+    assert!(st.selected().is_none() || st.selection.is_some_and(|(t, i)| i < st.timeline.tracks[t].clips.len()));
+    assert_eq!(st.verb("redo-all"), Some(Ok(())));
+    assert_eq!((&st.timeline, st.undo_depth(), st.redo_depth()), (&last, 3, 0));
+    assert_eq!(st.verb("undo-all"), Some(Ok(())));
+    assert_eq!((&st.timeline, st.undo_depth(), st.redo_depth()), (&tl, 0, 3));
+    assert_eq!(st.walk_all("zoom+"), 0, "only undo / redo walk");
+    println!("striaundoall: walk_all 3 back, 3 forward");
+}

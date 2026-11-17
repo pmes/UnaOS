@@ -305,7 +305,7 @@ impl EditorState {
 /// NLE6KEYSLABELS (rmbp-ledger B968): `zoom0` puts the zoom back to [`ZOOM_DEFAULT`] (the kernel's `0` key).
 impl EditorState {
     pub fn verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
-        let ph = self.playhead; if let Some(r) = self.opacity_key_verb(v) { return Some(r); } if let Some(r) = self.opacity_verb(v) { return Some(r); } if let Some(r) = self.size_verb(v) { return Some(r); } if let Some(r) = self.look_verb(v) { return Some(r); } // STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` (file tail); STRIAOPACITY (SR868): `opacity <pct>` (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` (file tail); NLESIZEPOLICYUI (SR402): the `size` words (file tail)
+        let ph = self.playhead; if let Some(r) = self.undo_all_verb(v) { return Some(r); } if let Some(r) = self.opacity_key_verb(v) { return Some(r); } if let Some(r) = self.opacity_verb(v) { return Some(r); } if let Some(r) = self.size_verb(v) { return Some(r); } if let Some(r) = self.look_verb(v) { return Some(r); } // STRIAUNDOALL (SR9330): `undo-all` / `redo-all` walk the stack through the undo / redo arms (file tail); STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` (file tail); STRIAOPACITY (SR868): `opacity <pct>` (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` (file tail); NLESIZEPOLICYUI (SR402): the `size` words (file tail)
         Some(match v {
             "prev" => {
                 self.nudge(-1);
@@ -802,4 +802,44 @@ fn key_step(tl: &crate::Timeline, pick: (usize, usize), ph: i64, d: i16) -> Opti
     }
     let pct = (c.opacity_at(ph) as i16 + d).clamp(0, crate::OPAQUE as i16) as u8;
     Some(tl.set_opacity_key(&[pick], ph, Some(pct)))
+}
+
+// ---- STRIAUNDOALL (LEDGER SR9330): undo-all / redo-all walk the stack through the one dispatch (named tail block) ----
+// NLE-UNDO-ALL. `undo-all` / `redo-all` walk the undo / redo stack to its far end, one step per entry, each step through
+// THE dispatch's own `"undo"` / `"redo"` arm (`verb`), so `undo` / `redo` and their `settle`, and whatever folds on that
+// arm, run per step. Bounded by the depth read before the walk; a step that leaves the depth unchanged ends it. No
+// commit: a walk pushes no undo step (the other word walks it back). An empty stack is Ok like the bare arms (the host
+// face refuses it by name).
+
+impl EditorState {
+    /// STRIAUNDOALL: step `"undo"` or `"redo"` through [`EditorState::verb`] until its stack is empty; the steps taken
+    /// (0 for any other word).
+    pub fn walk_all(&mut self, step: &str) -> usize {
+        let depth = |st: &EditorState| match step {
+            "undo" => st.undo_depth(),
+            "redo" => st.redo_depth(),
+            _ => 0,
+        };
+        let mut steps = 0;
+        let mut d = depth(self);
+        while d > 0 {
+            let _ = self.verb(step);
+            let after = depth(self);
+            if after >= d {
+                break;
+            }
+            steps += 1;
+            d = after;
+        }
+        steps
+    }
+    /// STRIAUNDOALL: the `undo-all` / `redo-all` words; `None` for any other word.
+    fn undo_all_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
+        match v {
+            "undo-all" => self.walk_all("undo"),
+            "redo-all" => self.walk_all("redo"),
+            _ => return None,
+        };
+        Some(Ok(()))
+    }
 }
