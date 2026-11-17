@@ -22381,7 +22381,7 @@ fn striaplaymarks_nothing_to_play_is_refused() {
 #[test]
 fn striagapwordskeys_verbs_keys_and_help() {
     use stria::nle_face::{HELP, KEYS, VERBS, help_phrase};
-    assert_eq!(&VERBS[VERBS.len() - 5..], &["gap-prev", "gap-next", "gap-select", "gap-close", "help"]);
+    assert_eq!(&VERBS[VERBS.len() - 6..], &["gap-prev", "gap-next", "gap-select", "gap-close", "gap-close-all", "help"]); // STRIAGAPCLOSEALL (SR9329): `gap-close-all` sits before help
     for (k, w) in [("Alt+g", "gap-next"), ("Alt+Shift+G", "gap-prev"), ("Ctrl+Alt+g", "gap-close")] {
         assert!(KEYS.contains(&(k, w)), "{k}");
         assert!(HELP.iter().any(|(a, _)| *a == w) && help_phrase(w) != w, "{w}: a phrase");
@@ -22954,4 +22954,40 @@ fn striamarksnudgeten_words_note() {
     assert_eq!(face.last_error.take(), Some(format!("in++: {}", timeline_core::EditError::Marks)));
     assert_eq!(face.state.timeline.marks, (Some(10), Some(15)), "a refused step leaves the marks");
     println!("striamarksnudgeten: out++ (5,15) -> 00:00:00:05 .. 00:00:01:00; in++ (10,15) refused");
+}
+
+// ---- STRIAGAPCLOSEALL (LEDGER SR9329): `gap-close-all` in VERBS and its count note (named tail block) ----
+
+/// `gap-close-all` sits right before `help` in VERBS, after `gap-close`; it has no key (the chord table is full).
+#[test]
+fn striagapcloseall_verbs_before_help() {
+    use stria::nle_face::{KEYS, VERBS};
+    assert_eq!(&VERBS[VERBS.len() - 3..], &["gap-close", "gap-close-all", "help"]);
+    assert!(!KEYS.iter().any(|(_, a)| *a == "gap-close-all"));
+    println!("striagapcloseall: VERBS {:?}", &VERBS[VERBS.len() - 3..]);
+}
+
+/// On the synth fixture with V1's first clip cut to 0..7 (V1 gaps 7..10 and 20..25): `gap-close-all` closes both in ONE
+/// undo step, V1 butts 0..7 7..17 17..27, A1 never moves, the note reads `gap-close-all: 2 gaps closed`; again: refused
+/// by name (`Gap`), no commit, no note.
+#[test]
+fn striagapcloseall_face_note() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (mut tl0, src) = synth_fixture();
+    let c0 = tl0.tracks[0].clips[0].clone();
+    tl0.tracks[0].clips[0] = timeline_core::Clip::new(c0.src, 13, 20, 0);
+    let a1 = tl0.tracks[1].clone();
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    assert_eq!(face.state.gap_count(), 2);
+    let input = |f: &mut Face, w: &str| f.on(&bandy::SMessage::Input { target: stria::nle_face::SURFACE.into(), text: w.to_string() });
+    assert!(input(&mut face, "gap-close-all"));
+    assert_eq!((face.last_error.take(), face.state.undo_depth()), (None, 1));
+    assert_eq!(face.note.as_deref(), Some("gap-close-all: 2 gaps closed"));
+    let at: Vec<i64> = face.state.timeline.tracks[0].clips.iter().map(|c| c.at).collect();
+    assert_eq!(at, vec![0, 7, 17]);
+    assert_eq!(face.state.timeline.tracks[1], a1, "the other track never moves");
+    assert_eq!(face.state.gap_count(), 0);
+    assert!(input(&mut face, "gap-close-all"));
+    assert_eq!((face.last_error.take(), face.note.as_deref(), face.state.undo_depth()), (Some(format!("gap-close-all: {}", timeline_core::EditError::Gap)), None, 1));
+    println!("striagapcloseall: face gap-close-all 2 gaps, then refused");
 }

@@ -621,7 +621,7 @@ fn transport() -> TetraNode {
         button("duration-", "Dur -"), button("duration+", "Dur +"), // STRIADURATIONFACE (SR9302): every selected clip one frame shorter / longer (THE `duration-` / `duration+` verbs)
         button("align-start", "Align Start"), button("align-end", "Align End"), // STRIAALIGNCLIPS (SR9306): the selection aligned to the primary clip's start / end
         button("play-marks", "Play Marks"), // STRIAPLAYMARKS (SR9313): the marked range once, stopping at the out mark (THE `play-marks` verb)
-        button("gap-prev", "Gap <"), button("gap-next", "Gap >"), button("gap-select", "Gap Sel"), button("gap-close", "Close Gap"), // STRIAGAPWORDSKEYS (SR9307): the gap words (THE `gap-prev` / `gap-next` / `gap-select` / `gap-close` verbs)
+        button("gap-prev", "Gap <"), button("gap-next", "Gap >"), button("gap-select", "Gap Sel"), button("gap-close", "Close Gap"), button("gap-close-all", "Close Gaps"), // STRIAGAPCLOSEALL (SR9329): every gap of the track (THE `gap-close-all` verb); STRIAGAPWORDSKEYS (SR9307): the gap words (THE `gap-prev` / `gap-next` / `gap-select` / `gap-close` verbs)
         button("reset-attrs", "Reset Attrs"), // STRIAMATCHATTRSNOTE (SR9314): every selected clip back to unity gain, no fades, opaque, no points (THE `reset-attrs` verb)
         button("transitions", "Trans ?"), // STRIATRANSITIONSTEPMORE (SR9310): the note counts the transitions and their kinds (THE `transitions` verb)
         button("in-", "In -"), button("in+", "In +"), button("out-", "Out -"), button("out+", "Out +"), button("marks-here", "Marks Here"), // STRIAMARKSNUDGE (SR9312): an export mark one frame earlier / later, both marks moved to the playhead (THE `in-` ... `marks-here` verbs)
@@ -1692,7 +1692,7 @@ mod striaopacityface_tests {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
         let n = ids.len();
-        let p = ids.iter().position(|i| i == "opacity-").expect("opacity-"); assert_eq!(&ids[p79681086788714..p + 27], &["opacity-".to_string(), "opacity+".to_string(), "opacity-key".to_string()]); // fold: the position-free form (sibling pins went stale); STRIAGAPWORDSKEYS (SR9307): the four gap buttons sit before help; STRIASOURCEUSED (SR9316): `used` sits before help; STRIAMARKSNUDGE (SR9312): the five marks buttons sit between these and help; STRIAUNDOALL (SR9330): Undo All / Redo All sit before help too; STRIASOURCEUNUSED (SR9334) / STRIASOURCEUSED (SR9316): `used` `unused` sit before help; STRIAOPACITYKEYSFACE (SR9085): the two key buttons now sit between these and help; STRIAMARKSNUDGETEN (SR9338): four more buttons before help
+        let p = ids.iter().position(|i| i == "opacity-").expect("opacity-"); assert_eq!(&ids[p7968108678871410..p + 28], &["opacity-".to_string(), "opacity+".to_string(), "opacity-key".to_string()]); // fold: the position-free form (sibling pins went stale); STRIAGAPWORDSKEYS (SR9307): the four gap buttons sit before help; STRIASOURCEUSED (SR9316): `used` sits before help; STRIAMARKSNUDGE (SR9312): the five marks buttons sit between these and help; STRIAUNDOALL (SR9330): Undo All / Redo All sit before help too; STRIASOURCEUNUSED (SR9334) / STRIASOURCEUSED (SR9316): `used` `unused` sit before help; STRIAOPACITYKEYSFACE (SR9085): the two key buttons now sit between these and help; STRIAMARKSNUDGETEN (SR9338): four more buttons before help; STRIAGAPCLOSEALL (SR9329): the Close Gaps button sits before help
         let errors = drive(&mut face, "opacity+");
         assert!(errors.is_empty(), "{errors:?}"); assert_eq!(face.message_text().as_deref(), Some("opacity: 60 %")); // STRIAOPACITYNEXT (SR993): the step's percent is a note, not an error
         assert_eq!(face.state.selected().map(|c| c.opacity), Some(60));
@@ -3598,7 +3598,7 @@ mod striaopacitykeysface_tests {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
         let n = ids.len();
-        let p = ids.iter().position(|i| i == "opacity-key").expect("opacity-key"); assert_eq!((&ids[p6..p + 3], ids[n - 52]7.as_str()), (&["used", "unused", "gap-prev", "gap-next", "gap-select", "gap-close"][86..n - 6], "in-"]mapString::from)); // fold: the position-free form (sibling pins went stale); STRIAPLAYMARKS (SR9313): the Play Marks button sits after these //; STRIAGAPWORDSKEYS (SR9307): the four gap buttons sit before help; STRIASOURCEUSED (SR9316): `used` sits before help; STRIAMARKSNUDGE (SR9312): the five marks buttons now sit between these and help; STRIASOURCEUNUSED (SR9334): `unused` sits before help; STRIASOURCEUSED (SR9316): `used` before it
+        let p = ids.iter().position(|i| i == "opacity-key").expect("opacity-key"); assert_eq!((&ids[p6..p + 3], ids[n - 52]8.as_str()), (&["used", "unused", "gap-prev", "gap-next", "gap-select", "gap-close"][86..n - 6], "in-gap-close-all", ""]mapString::from)); // fold: the position-free form (sibling pins went stale); STRIAPLAYMARKS (SR9313): the Play Marks button sits after these //; STRIAGAPWORDSKEYS (SR9307): the four gap buttons sit before help; STRIASOURCEUSED (SR9316): `used` sits before help; STRIAMARKSNUDGE (SR9312): the five marks buttons now sit between these and help; STRIASOURCEUNUSED (SR9334): `unused` sits before help; STRIASOURCEUSED (SR9316): `used` before it; STRIAGAPCLOSEALL (SR9329): the Close Gaps button sits before help
         let errors = drive(&mut face, "opacity-unkey");
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(face.message_text().as_deref(), Some("opacity key cleared at 12"));
@@ -5839,7 +5839,7 @@ mod striagapwordskeys_tests {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
         let n = ids.len();
-        assert_eq!(&ids[n - 5..], &["gap-prev", "gap-next", "gap-select", "gap-close", "help"].map(String::from));
+        assert_eq!(&ids[n - 6..], &["gap-prev", "gap-next", "gap-select", "gap-close", "gap-close-all", "help"].map(String::from)); // STRIAGAPCLOSEALL (SR9329): the Close Gaps button sits before help
         let (tl, src) = nle_face::synth_fixture();
         let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
         assert!(face.on(&SMessage::Input { target: SURFACE.into(), text: "gap-next".into() }));
@@ -6146,5 +6146,27 @@ mod striamarksnudgeten_tests {
         assert_eq!(face.message_text().as_deref(), Some("marks: 00:00:00:20 .. unset"));
         assert_eq!(&ids[n - 5..], &["in--", "in++", "out--", "out++", "help"].map(String::from));
         println!("striamarksnudgeten: buttons {:?}; in-- -> {:?}", &ids[n - 5..n - 1], face.message_text());
+// ---- STRIAGAPCLOSEALL (LEDGER SR9329): the Close Gaps button (named tail block) ----
+#[cfg(test)]
+mod striagapcloseall_tests {
+    use super::*;
+
+    /// The transport's last three buttons are Close Gap, Close Gaps and help; the `Close Gaps` button's message closes the
+    /// synth fixture's one V1 gap 20..25 in one undo step and the note names the count.
+    #[test]
+    fn striagapcloseall_button() {
+        let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
+        let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
+        let n = ids.len();
+        assert_eq!(&ids[n - 3..], &["gap-close", "gap-close-all", "help"].map(String::from));
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        assert!(face.on(&SMessage::Input { target: SURFACE.into(), text: "gap-close-all".into() }));
+        assert_eq!((face.last_error.take(), face.state.undo_depth()), (None, 1));
+        assert_eq!(face.state.timeline.tracks[0].clips[2].at, 20);
+        assert_eq!(face.message_text().as_deref(), Some("gap-close-all: 1 gap closed"));
+        let errors = drive(&mut face, "gap-close-all");
+        assert_eq!(errors, vec![format!("gap-close-all: {}", timeline_core::EditError::Gap)]);
+        println!("striagapcloseall: buttons {:?}", &ids[n - 3..]);
     }
 }

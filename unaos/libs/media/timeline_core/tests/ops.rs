@@ -7458,4 +7458,55 @@ fn striasourceunused_unused_sources() {
     let b = tl.source_by_reel("B").unwrap().id;
     tl.tracks[0].clips.pop();
     assert_eq!(tl.unused_sources(), vec![b, c, d]);
+
+// ---- STRIAGAPCLOSEALL (LEDGER SR9329): every gap of a track closed, last first, in one undo step (named tail block) ----
+
+/// `close_gaps` closes the leading and the inner gap (last first), the butted dissolve on B|C rides, the other track
+/// stays, the original is untouched; no gap left is `Gap`, a bad track `NoTrack`; a black edge on the gap closed SECOND
+/// refuses the whole op (`Transition`) although the first close succeeded on the working value.
+#[test]
+fn striagapcloseall_close_gaps_all_last_first() {
+    let (tl, a, b, c) = striagapwords_tl();
+    let d = timeline_core::TransitionKind::Dissolve;
+    let mut lead = tl.add_transition(0, 25, d, 5).unwrap();
+    lead.tracks[0].clips[0].at = 3;
+    lead.tracks[1].clips = vec![Clip::new(a, 0, 40, 0)];
+    lead.validate().unwrap();
+    assert_eq!(lead.track_gaps(0), vec![(0, 3), (13, 15)]);
+    let closed = lead.close_gaps(0).unwrap();
+    assert_eq!(closed.tracks[0].clips, vec![Clip::new(a, 0, 10, 0), Clip::new(b, 20, 30, 10), Clip::new(c, 0, 10, 20)]);
+    assert_eq!((closed.tracks[0].transitions.len(), closed.tracks[0].transitions[0].at), (1, 20), "the dissolve rides");
+    assert_eq!(closed.tracks[1], lead.tracks[1], "the other track never moves");
+    assert_eq!((closed.track_gaps(0), lead.tracks[0].clips[0].at), (vec![], 3), "pure");
+    assert_eq!(closed.close_gaps(0), Err(EditError::Gap));
+    assert_eq!(lead.close_gaps(1), Err(EditError::Gap), "a track with no gap");
+    assert_eq!(lead.close_gaps(5), Err(EditError::NoTrack));
+    let mut two = tl.clone();
+    two.tracks[0].clips[2].at = 27;
+    two.validate().unwrap();
+    let two = two.add_transition_to_black(0, 10, d, 5).unwrap();
+    assert_eq!(two.track_gaps(0), vec![(10, 15), (25, 27)]);
+    assert_eq!(two.close_gaps(0), Err(EditError::Transition), "the second close refuses the whole op");
+    println!("striagapcloseall: close_gaps(0) {:?} -> A@0 B@10 C@20, dissolve at 20", lead.track_gaps(0));
+}
+
+/// `gap-close-all` through `EditorState::verb`: ONE undo step closes every gap of the top video track, `undo` restores
+/// the whole timeline; again: `Gap`, no commit; `gap_count` reads the gaps before and after.
+#[test]
+fn striagapcloseall_verb_one_undo_step() {
+    use timeline_core::editor::EditorState;
+    let (tl, _, _, _) = striagapwords_tl();
+    let mut tl = tl;
+    tl.tracks[0].clips[0].at = 3;
+    tl.validate().unwrap();
+    let mut st = EditorState::new(tl.clone());
+    assert_eq!(st.gap_count(), 2);
+    assert_eq!(st.verb("gap-close-all"), Some(Ok(())));
+    assert_eq!((st.undo_depth(), st.gap_count()), (1, 0));
+    assert_eq!(st.timeline, tl.close_gaps(0).unwrap());
+    assert_eq!(st.verb("gap-close-all"), Some(Err(EditError::Gap)));
+    assert_eq!(st.undo_depth(), 1, "a refusal commits nothing");
+    assert!(st.undo());
+    assert_eq!((st.timeline.clone(), st.undo_depth()), (tl, 0));
+    println!("striagapcloseall: gap-close-all one undo step, undo restores");
 }

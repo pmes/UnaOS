@@ -9541,6 +9541,7 @@ impl EditorState {
         Some(match v {
             "gap-select" => self.gap_select_marks(),
             "gap-close" => self.gap_close(),
+            "gap-close-all" => self.gap_close_all(),
             "gap-next" => self.gap_seek(true),
             "gap-prev" => self.gap_seek(false),
             _ => return None,
@@ -10469,5 +10470,22 @@ impl EditorState {
         }
         let (tl, landed) = self.timeline.align_here(&self.set, self.playhead)?;
         self.align_land(tl, landed)
+    }
+}
+
+// ---- STRIAGAPCLOSEALL (LEDGER SR9329): gap-close-all, every gap of the gap words' track in one undo step (named tail block) ----
+// `gap-close-all` (an arm of SR9289's `gap_word_verb`) closes every gap of the gap words' track (`gap_track`) through
+// [`crate::Timeline::close_gaps`] and ONE commit; a refusal commits nothing. `gap_count` reads how many gaps that track has
+// (the face's note), no commit.
+impl EditorState {
+    /// STRIAGAPCLOSEALL: every gap of the gap words' track closed (one commit).
+    pub fn gap_close_all(&mut self) -> Result<(), EditError> {
+        let tl = self.timeline.close_gaps(self.gap_track()?)?;
+        self.commit(tl);
+        Ok(())
+    }
+    /// STRIAGAPCLOSEALL: the number of gaps on the gap words' track; 0 when there is no such track.
+    pub fn gap_count(&self) -> usize {
+        self.gap_track().map_or(0, |t| self.timeline.track_gaps(t).len())
     }
 }

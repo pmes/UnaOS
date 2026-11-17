@@ -7456,5 +7456,24 @@ impl Timeline {
     /// STRIASOURCEUNUSED: the sources no clip on any track plays, in source order.
     pub fn unused_sources(&self) -> Vec<SourceId> {
         self.sources.iter().map(|s| s.id).filter(|id| !self.tracks.iter().any(|tr| tr.clips.iter().any(|c| c.src == *id))).collect()
+
+// ---- STRIAGAPCLOSEALL (LEDGER SR9329): every gap of a track closed (named tail block) ----
+// `close_gaps` folds STRIAGAPWORDS' `close_gap` over `track_gaps`, LAST gap first, on one working value: a close moves only
+// the clips at or after its gap's end, so every earlier gap stays where the one scan put it, and each close goes through
+// the one riding recipe (`move_riding`). The first refusal refuses the whole op (nothing changes); no gap is `Gap`.
+impl Timeline {
+    /// STRIAGAPCLOSEALL: every gap of `track` closed (the leading one included). Refused: a bad track (`NoTrack`), no gap
+    /// on the track (`Gap`), and whatever one [`Timeline::close_gap`] refuses.
+    pub fn close_gaps(&self, track: usize) -> Result<Timeline, EditError> {
+        self.tracks.get(track).ok_or(EditError::NoTrack)?;
+        let gaps = self.track_gaps(track);
+        if gaps.is_empty() {
+            return Err(EditError::Gap);
+        }
+        let mut tl = self.clone();
+        for &(a, _) in gaps.iter().rev() {
+            tl = tl.close_gap(track, a)?;
+        }
+        Ok(tl)
     }
 }
