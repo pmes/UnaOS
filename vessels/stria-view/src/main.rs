@@ -518,7 +518,7 @@ fn transport() -> TetraNode {
         button("kind", "Kind"), button("ease", "Ease"), // NLETRANSITIONFACE (SR691): the selected transition's kind / ease cycle
         button("slip-", "Slip -"), button("slip+", "Slip +"), button("slide-", "Slide -"), button("slide+", "Slide +"), // NLE3ESLIPFACE (SR737): one-frame slip / slide of the selected clip
         button("opacity-", "Opacity -"), button("opacity+", "Opacity +"), button("opacity-key", "Key"), button("opacity-unkey", "Unkey"), // STRIAOPACITYKEYSFACE (SR9085): the opacity point at the playhead set / cleared (THE `opacity-key` / `opacity-unkey` verbs); STRIAOPACITYFACE (SR898): the selected clips' opacity 10 % down / up (THE `opacity-` / `opacity+` verbs)
-        button("mark-selection", "Mark Sel"), button("mark-clip", "Mark Clip"), // STRIAMARKSELECTION (SR9272): the export marks to the selection's / the shown clip's span (THE `mark-selection` / `mark-clip` verbs)
+        button("mark-selection", "Mark Sel"), button("mark-clip", "Mark Clip"), button("mark-track", "Mark Track"), // STRIAMARKTRACK (SR9353): the export marks to one track's span (THE `mark-track` verb); STRIAMARKSELECTION (SR9272): the export marks to the selection's / the shown clip's span (THE `mark-selection` / `mark-clip` verbs)
         button("help", "?"), // NLE5DKEYSHELPBUTTON (SR765): the keys help overlay on / off (THE `help` verb, like `?`)
     ])
 }
@@ -924,7 +924,7 @@ mod striaopacityface_tests {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
         let n = ids.len();
-        assert_eq!(&ids[n - 7..n - 4], &["opacity-".to_string(), "opacity+".to_string(), "opacity-key".to_string()]); // STRIAMARKSELECTION (SR9272): the two mark buttons now sit before help; // STRIAOPACITYKEYSFACE (SR9085): the two key buttons now sit between these and help
+        assert_eq!(&ids[n - 8..n - 5], &["opacity-".to_string(), "opacity+".to_string(), "opacity-key".to_string()]); // STRIAMARKSELECTION (SR9272): the two mark buttons now sit before help; // STRIAOPACITYKEYSFACE (SR9085): the two key buttons now sit between these and help
         let errors = drive(&mut face, "opacity+");
         assert!(errors.is_empty(), "{errors:?}"); assert_eq!(face.message_text().as_deref(), Some("opacity: 60 %")); // STRIAOPACITYNEXT (SR993): the step's percent is a note, not an error
         assert_eq!(face.state.selected().map(|c| c.opacity), Some(60));
@@ -950,7 +950,7 @@ mod striaopacitykeysface_tests {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
         let n = ids.len();
-        assert_eq!(&ids[n - 5..n - 2], &["opacity-key".to_string(), "opacity-unkey".to_string(), "mark-selection".to_string()]); // STRIAMARKSELECTION (SR9272): the two mark buttons now sit between these and help
+        assert_eq!(&ids[n - 6..n - 3], &["opacity-key".to_string(), "opacity-unkey".to_string(), "mark-selection".to_string()]); // STRIAMARKSELECTION (SR9272): the two mark buttons now sit between these and help
         let errors = drive(&mut face, "opacity-unkey");
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(face.message_text().as_deref(), Some("opacity key cleared at 12"));
@@ -972,7 +972,7 @@ mod striamarkselection_tests {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
         let n = ids.len();
-        assert_eq!(&ids[n - 3..], &["mark-selection".to_string(), "mark-clip".to_string(), "help".to_string()]);
+        assert_eq!(&ids[n - 4..n - 1], &["mark-selection".to_string(), "mark-clip".to_string(), "mark-track".to_string()]); // STRIAMARKTRACK (SR9353): Mark Track now sits between these and help
         let (tl, src) = nle_face::synth_fixture();
         let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
         let errors = drive(&mut face, "mark-selection");
@@ -989,5 +989,37 @@ mod striamarkselection_tests {
         assert_eq!(errors, vec!["mark-clip: no such clip".to_string()]);
         assert_eq!(face.state.timeline.marks, (Some(25), Some(35)));
         println!("striamarkselection: buttons {:?}; marks {:?}", &ids[n - 3..], face.state.timeline.marks);
+    }
+}
+
+// ---- STRIAMARKTRACK (LEDGER SR9353): `--do mark-track` and its button (named tail block) ----
+#[cfg(test)]
+mod striamarktrack_tests {
+    use super::*;
+
+    /// The Mark Track button sits right before the help button; with nothing selected `mark-track` marks V1's span
+    /// (0, 35); with A1's first clip selected the same span (A1 carries the same clips); a cleared V1 with nothing selected
+    /// is refused by name and the marks stay.
+    #[test]
+    fn striamarktrack_do_word_and_button() {
+        let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
+        let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
+        let n = ids.len();
+        assert_eq!(&ids[n - 2..], &["mark-track".to_string(), "help".to_string()]);
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let errors = drive(&mut face, "mark-track");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.state.timeline.marks, (Some(0), Some(35)));
+        face.state.select(1, 0).unwrap();
+        let errors = drive(&mut face, "mark-track");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.state.timeline.marks, (Some(0), Some(35)));
+        face.state.deselect();
+        face.state.timeline.tracks[0].clips.clear();
+        let errors = drive(&mut face, "mark-track");
+        assert_eq!(errors, vec!["mark-track: no such clip".to_string()]);
+        assert_eq!(face.state.timeline.marks, (Some(0), Some(35)));
+        println!("striamarktrack: buttons {:?}; marks {:?}", &ids[n - 2..], face.state.timeline.marks);
     }
 }
