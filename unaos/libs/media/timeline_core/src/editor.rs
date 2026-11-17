@@ -305,7 +305,7 @@ impl EditorState {
 /// NLE6KEYSLABELS (rmbp-ledger B968): `zoom0` puts the zoom back to [`ZOOM_DEFAULT`] (the kernel's `0` key).
 impl EditorState {
     pub fn verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
-        let ph = self.playhead; if let Some(r) = self.opacity_key_verb(v) { return Some(r); } if let Some(r) = self.opacity_verb(v) { return Some(r); } if let Some(r) = self.size_verb(v) { return Some(r); } if let Some(r) = self.look_verb(v) { return Some(r); } // STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` (file tail); STRIAOPACITY (SR868): `opacity <pct>` (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` (file tail); NLESIZEPOLICYUI (SR402): the `size` words (file tail)
+        if let Some(r) = self.marks_edit_verb(v) { return Some(r); } let ph = self.playhead; if let Some(r) = self.opacity_key_verb(v) { return Some(r); } if let Some(r) = self.opacity_verb(v) { return Some(r); } if let Some(r) = self.size_verb(v) { return Some(r); } if let Some(r) = self.look_verb(v) { return Some(r); } // STRIAEXTRACTMARKS (SR9263): `lift-marks` / `extract-marks` (file tail); STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` (file tail); STRIAOPACITY (SR868): `opacity <pct>` (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` (file tail); NLESIZEPOLICYUI (SR402): the `size` words (file tail)
         Some(match v {
             "prev" => {
                 self.nudge(-1);
@@ -802,4 +802,37 @@ fn key_step(tl: &crate::Timeline, pick: (usize, usize), ph: i64, d: i16) -> Opti
     }
     let pct = (c.opacity_at(ph) as i16 + d).clamp(0, crate::OPAQUE as i16) as u8;
     Some(tl.set_opacity_key(&[pick], ph, Some(pct)))
+}
+
+// ---- STRIAEXTRACTMARKS (LEDGER SR9263): `lift-marks` / `extract-marks` over the export marks through the one commit (named tail block) ----
+// `lift-marks` removes the material between the in and out marks on every track and leaves the gap
+// (`Timeline::lift_range`); `extract-marks` also closes it on every track (`Timeline::extract_range`), keeps the in mark
+// and clears the out mark (it no longer bounds anything). Each is ONE commit, then the selection clears (the cuts moved
+// the clip indices, `lift_selected`'s rule). Refused by name with nothing changed: a mark unset `EditError::NoMarks`,
+// nothing between them `EditError::Range`, a cut that eats a transition's room `Handle`, a decorated edge `Transition`.
+impl EditorState {
+    /// STRIAEXTRACTMARKS: lift the marked range on every track (ONE commit).
+    pub fn lift_marks(&mut self) -> Result<(), EditError> {
+        self.marks_edit(false)
+    }
+    /// STRIAEXTRACTMARKS: extract the marked range on every track, closing the gap (ONE commit).
+    pub fn extract_marks(&mut self) -> Result<(), EditError> {
+        self.marks_edit(true)
+    }
+    /// The one body of the two range words.
+    fn marks_edit(&mut self, close: bool) -> Result<(), EditError> {
+        let (Some(a), Some(b)) = self.timeline.marks else { return Err(EditError::NoMarks) };
+        let tl = if close { self.timeline.extract_range(a, b)?.set_marks((Some(a), None))? } else { self.timeline.lift_range(a, b)? };
+        self.commit(tl);
+        self.deselect();
+        Ok(())
+    }
+    /// STRIAEXTRACTMARKS: the `lift-marks` / `extract-marks` words of [`EditorState::verb`]; `None` for any other word.
+    fn marks_edit_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
+        match v {
+            "lift-marks" => Some(self.lift_marks()),
+            "extract-marks" => Some(self.extract_marks()),
+            _ => None,
+        }
+    }
 }
