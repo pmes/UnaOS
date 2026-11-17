@@ -642,7 +642,7 @@ fn mix_run(
 /// NLE4: add one layer into the accumulator: each sample as i16, x its gain (Q16) x its envelope (Q16, linear from
 /// `env[0]` at the run's first sample toward `env[1]` at its end edge).
 fn mix_into(acc: &mut [i64], pcm: &[f32], l: &Layer, n: i64, ch: usize) {
-    let g = gneiss_pal::dsp::audio::ramp::gain_q16(l.gain_cdb); let pw = [pan_mix(l.pan_cq8, ch), pan_mix(l.pan_to, ch)]; // STRIAPANAUTOMATION (SR9050): the factor at both edges (file tail); STRIAPAN (SR861): the pan factor per channel (file tail); NLE6MIXAUDIO (rmbp-ledger B953): audio_core's one curve
+    let g = gneiss_pal::dsp::audio::ramp::gain_q16(l.gain_cdb); let pw = timeline_core::schedule::pan_edges_q16(l, ch); // STRIAKPANPOINT (SR9134): the one edge pair (schedule.rs tail); STRIAPANAUTOMATION (SR9050): the factor at both edges (file tail); STRIAPAN (SR861): the pan factor per channel (file tail); NLE6MIXAUDIO (rmbp-ledger B953): audio_core's one curve
     let (e0, e1) = (l.env[0] as i64, l.env[1] as i64);
     for (j, frame) in pcm.chunks(ch).enumerate() {
         let e = gneiss_pal::dsp::audio::ramp::at(e0, e1, j as i64, n);

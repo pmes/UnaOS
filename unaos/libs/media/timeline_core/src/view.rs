@@ -6549,7 +6549,7 @@ mod striasourcedrag_tests {
 // left up, centre the row's middle, hard right down, over `ROW_H / 2 - 6` px), and each point inside the clip a 5 px plus in
 // the same ink. Nothing on an unkeyed clip, so every golden stays byte-identical. Its ink (green) and plus marks stay
 // distinct from the gain envelope's orange square marks (siblings SR9047 / SR9082 share the body). The kernel Player paints
-// it through this same painter (it plays the pan centred: NLE-PAN-AUTO-KERNEL).
+// it through this same painter (its sound road ramps the pan across each run: STRIAKPANPOINT SR9134).
 
 /// STRIAPANAUTOWRITE (SR9084): the pan curve's ink.
 pub const PAN_INK: [u8; 4] = [0x50, 0xe0, 0x90, 255];

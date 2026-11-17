@@ -962,3 +962,36 @@ fn striapandragpt_set_writes_points_at_the_playhead() {
     assert_eq!((both.timeline == tl, both.undo_depth()), (true, 0));
     println!("striapandragpt set: keyed {:?}", st.timeline.tracks[1].clips[0].pan_keys.points());
 }
+
+// ---- STRIAKPANPOINT (LEDGER SR9134): the pan factor at both edges of a run (named tail block) ----
+
+/// `pan_edges_q16`: a keyed run's layer gives `pan_mix_q16` at its first tick and at its end edge, distinct while the pan
+/// moves; an unkeyed layer's two edges are equal (the kernel's static `snd_pan` road); a mono bus is unity at both.
+#[test]
+fn striakpanpoint_pan_edges_q16_reads_both_edges() {
+    use timeline_core::schedule::{pan_edges_q16, pan_mix_q16};
+    let tl = two_tracks().set_pan_key(0, 0, 0, -127).unwrap().set_pan_key(0, 0, 10, 127).unwrap();
+    let runs = audio_runs(&tl, 0..20, &Gop).unwrap();
+    let mut moving = 0;
+    for r in &runs {
+        let l = r.layers.iter().find(|l| l.track == 0).unwrap();
+        let e = pan_edges_q16(l, 2);
+        assert_eq!(e, [pan_mix_q16(l.pan_cq8, 2), pan_mix_q16(l.pan_to, 2)], "run at {}", r.out_t);
+        if r.out_t < 10 {
+            assert_ne!(e[0], e[1], "the pan moves across run {}", r.out_t);
+            moving += 1;
+        }
+        assert_eq!(pan_edges_q16(l, 1), [[65536; 2]; 2], "mono: unity at both edges");
+        if let Some(b) = r.layers.iter().find(|l| l.track == 1) {
+            let eb = pan_edges_q16(b, 2);
+            assert_eq!((eb[0], eb[1]), ([65536; 2], [65536; 2]), "an unkeyed centred clip: equal unity edges");
+        }
+    }
+    assert_eq!(moving, 10, "one moving run per tick of the ramp");
+    let flat = two_tracks().set_pan(0, 0, 64).unwrap();
+    for r in &audio_runs(&flat, 0..20, &Gop).unwrap() {
+        let l = r.layers.iter().find(|l| l.track == 0).unwrap();
+        assert_eq!(pan_edges_q16(l, 2), [pan_mix_q16(64, 2); 2], "a static pan: equal edges");
+    }
+    println!("striakpanpoint: run 0 edges {:?}", pan_edges_q16(runs[0].layers.iter().find(|l| l.track == 0).unwrap(), 2));
+}

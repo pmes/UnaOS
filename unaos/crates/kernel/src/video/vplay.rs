@@ -1411,7 +1411,7 @@ mod snd {
         /// Top only: this span's second source was opened (`span`) or refused (`cut`: the span is a cut).
         span: bool,
         cut: bool,
-        done: bool, pan_w: [i64; 2], // STRIAKPAN (LEDGER SR9015): the playing layer's per-channel pan factor (Q16, timeline_core's pan_mix_q16)
+        done: bool, pan_w: [i64; 2], pan_to_w: [i64; 2], cnt: u64, // STRIAKPANPOINT (SR9134): the factor at the run's end edge and the run's frames (file tail); STRIAKPAN (LEDGER SR9015): the playing layer's per-channel pan factor (Q16, timeline_core's pan_mix_q16)
         meter_gain: (i64, i64, u64), // STRIAKMETER (SR9058): the run's mixer ramp `(e0, e1, cnt)` (Q8), so the level meter reads what the mixer plays (file tail)
         /// STRIAKREVERSE (SR9095): a reversed run's frames read forward, not yet served (served from the tail, reversed).
         rev: Option<Vec<i32>>,
@@ -1453,7 +1453,7 @@ mod snd {
     }
 
     fn slot(track: usize, under: bool, id: u32, rate: u32, ch: u8, ri: usize) -> Slot {
-        Slot { track, under, id, rate, ch, aud: None, ri, off: 0, set: false, play: false, pend: Vec::new(), span: false, cut: false, done: false, pan_w: [65536; 2], meter_gain: (0, 0, 0), rev: None }
+        Slot { track, under, id, rate, ch, aud: None, ri, off: 0, set: false, play: false, pend: Vec::new(), span: false, cut: false, done: false, pan_w: [65536; 2], meter_gain: (0, 0, 0), rev: None, pan_to_w: [65536; 2], cnt: 0 }
     }
 
     /// The EDL's sound (see the section head); a refusal leaves the pictures playing silent.
@@ -1687,7 +1687,7 @@ mod snd {
             }
             let mut play = false;
             if let Some(li) = li {
-                let l = run.layers[li]; self.slots[i].pan_w = timeline_core::schedule::pan_mix_q16(l.pan_cq8, self.slots[i].ch as usize); // STRIAKPAN (SR9015): the clip's pan, applied in make (file tail)
+                let l = run.layers[li]; [self.slots[i].pan_w, self.slots[i].pan_to_w] = timeline_core::schedule::pan_edges_q16(&l, self.slots[i].ch as usize); self.slots[i].cnt = cnt; // STRIAKPANPOINT (SR9134): the pan at both run edges; STRIAKPAN (SR9015): the clip's pan, applied in make (file tail)
                 let env = if self.slots[i].cut { [ENV_ONE, ENV_ONE] } else { l.env };
                 let (e0, e1) = (audio_core::ramp::layer_q8(l.gain_cdb, env[0]) as i64, audio_core::ramp::layer_q8(l.gain_cdb, env[1]) as i64);
                 let from = audio_core::ramp::at(e0, e1, s0 as i64, cnt as i64) as u16;
@@ -1796,7 +1796,7 @@ mod snd {
             let got = a.dec.next_i32(&mut buf).unwrap_or(0);
             a.pos += got as u64;
         }
-        super::snd_pan(&mut buf, sl.pan_w, ch); super::meter_feed(sl.track, sl.under, sl.span && !sl.cut, sl.id, sl.rate, sl.ch, sl.off, sl.meter_gain, &buf); sl.pend.reserve(buf.len() * 2); // STRIAKPAN (SR9015): the clip's pan per channel (file tail); STRIAKMETER (SR9058): the track's level from the frames already decoded (file tail); STRIAKMETERRESET (SR9101): a span's top and under summed (file tail)
+        super::snd_pan_ramp(&mut buf, [sl.pan_w, sl.pan_to_w], sl.off, sl.cnt, ch); super::meter_feed(sl.track, sl.under, sl.span && !sl.cut, sl.id, sl.rate, sl.ch, sl.off, sl.meter_gain, &buf); sl.pend.reserve(buf.len() * 2); // STRIAKPAN (SR9015): the clip's pan per channel (file tail); STRIAKMETER (SR9058): the track's level from the frames already decoded (file tail); STRIAKMETERRESET (SR9101): a span's top and under summed (file tail); STRIAKPANPOINT (SR9134): ramped across the run (file tail)
         for v in &buf {
             sl.pend.extend_from_slice(&((*v >> 16) as i16).to_le_bytes());
         }
@@ -2430,7 +2430,7 @@ pub fn edit_press(path: &str, x: usize, y: usize) -> bool {
     band_note_clear(); let d = { // STRIAKINSERTALL (SR9090): a band press ends the band's note (it marks BAND_DIRTY: the band repaints)
         let Some(mut g) = EDIT.try_lock() else { return false };
         let Some(e) = g.as_mut().filter(|e| e.path == path) else { return false }; if e.snap_off && timeline_core::view::snap_badge_hit(&l, x as f64, (y - y0) as f64) { let at = e.st.playhead; edit_snap(&mut e.snap_off, at); return true; } // STRIAKSNAPSHOW (SR9104): a press on the snap-off badge turns snap on, no drag (file tail)
-        let Some(d) = edit_begin_opacity(&mut e.st, l, x as f64, (y - y0) as f64crate::video::keymap::shift_held(), timeline_core::view::press_nosnap(super::keymap::option_held(), e.snap_off)).map(|d| d.rolled(&e.stROLL_TOOL.load(Ordering::Acquire))).filter(|d| !matches!(d.kind, timeline_core::view::DragKind::Pan | timeline_core::view::DragKind::PanPoint)) else { return false }; // STRIAKROLL (LEDGER SR9003): the roll tool turns a trim-handle drag into a roll of its cut (file tail); STRIAPANNEXT (SR994): no pan drag until the Player's sound road pans (NLE-PAN-DRAG-KERNEL); STRIAKMULTISEL (LEDGER SR9020): Shift adds to the set (file tail); STRIAPANDRAGPT (SR9112): nor a pan point drag (NLE-PAN-AUTO-KERNEL); STRIAKOPACITYDRAG (SR9139): the selected video clip's opacity point before begin_with (file tail)
+        let Some(d) = edit_begin_opacity(&mut e.st, l, x as f64, (y - y0) as f64crate::video::keymap::shift_held(), timeline_core::view::press_nosnap(super::keymap::option_held(), e.snap_off)).map(|d| d.rolled(&e.stROLL_TOOL.load(Ordering::Acquire)))!matches!(, | timeline_core::view::DragKind::PanPoint) else { return false }; // STRIAKROLL (LEDGER SR9003): the roll tool turns a trim-handle drag into a roll of its cut (file tail); STRIAPANNEXT (SR994): no pan drag until the Player's sound road pans (NLE-PAN-DRAG-KERNEL); STRIAKMULTISEL (LEDGER SR9020): Shift adds to the set (file tail); STRIAPANDRAGPT (SR9112): nor a pan point drag (NLE-PAN-AUTO-KERNEL); STRIAKOPACITYDRAG (SR9139): the selected video clip's opacity point before begin_with (file tail); STRIAKPANPOINT (SR9134): the Player's sound road pans (SR9015) and ramps keyed pan, so the pan drag is no longer refused (SR994's refusal removed)
         let d = match edit_begin(&mut e.st, l, x as f64, (y - y0) as f64) { Ok(d) => d, Err(picked) => return picked }; // STRIAKGAINENV (SR9111): timeline_core's ONE press order, then begin_with (file tail)
         d
     };
@@ -4913,4 +4913,24 @@ fn seq_rate_note(q: &SeqReel) -> String {
 fn edit_begin_opacity(st: &mut timeline_core::editor::EditorState, l: timeline_core::view::Layout, x: f64, y: f64) -> Option<timeline_core::view::Drag> {
     use timeline_core::view::Drag;
     Drag::begin_opacity_key(st, l, x, y).or_else(|| Drag::begin_with(st, l, x, y, false, false, false))
+
+// ---- STRIAKPANPOINT (LEDGER SR9134): a keyed pan ramped across each run on the Player's sound road (named tail block) ----
+// NLE-PAN-AUTO-KERNEL: `snd::setup` takes BOTH edges of the playing layer's pan (timeline_core `schedule::pan_edges_q16`,
+// Stria's `mix_into` calls the same) and `snd::make` ramps each channel's factor from the run's first frame to its end edge
+// by audio_core's ONE curve (`ramp::at`) on the gain ramp's own offset (`Slot.off`) and count (`Slot.cnt`), exactly as the
+// host's `pan_frame`. Equal edges (every unkeyed clip) take SR9015's `snd_pan`: those bytes are unchanged.
+
+/// Slot samples (`ch` interleaved, i32 full scale) from frame `off` of a run of `n` frames x the per-channel pan factor
+/// ramped from `w[0]` (the run's first frame) to `w[1]` (its end edge), Q16, clamped.
+#[cfg(any(feature = "uvc", feature = "hda-tone"))]
+fn snd_pan_ramp(buf: &mut [i32], w: [[i64; 2]; 2], off: u64, n: u64, ch: usize) {
+    if w[0] == w[1] {
+        return snd_pan(buf, w[0], ch);
+    }
+    let ch = ch.max(1);
+    for (j, v) in buf.iter_mut().enumerate() {
+        let c = (j % ch).min(1);
+        let f = audio_core::ramp::at(w[0][c], w[1][c], off as i64 + (j / ch) as i64, n as i64);
+        *v = ((*v as i64 * f) >> 16).clamp(i32::MIN as i64, i32::MAX as i64) as i32;
+    }
 }

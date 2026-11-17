@@ -1260,3 +1260,12 @@ fn keep_lower(tl: &Timeline, ti: usize, ci: usize, t: i64, mixing: bool) -> bool
         && !tl.tracks[li].transitions.iter().any(|x| x.at == lc.at && t < lc.at + x.dur)
         && !black_over(tl, t, Some(li)).is_some_and(|(i, _)| i < ti)
 }
+
+// ---- STRIAKPANPOINT (LEDGER SR9134): the pan factor at both edges of a run (named tail block) ----
+
+/// STRIAKPANPOINT: a layer's per-channel pan factor ([`pan_mix_q16`]) at the run's first tick (`pan_cq8`) and at its end
+/// edge (`pan_to`): THE edge pair Stria's `mix_into` and the kernel Player's `snd` both ramp between with audio_core's one
+/// curve. Equal without pan points.
+pub fn pan_edges_q16(l: &Layer, ch: usize) -> [[i64; 2]; 2] {
+    [pan_mix_q16(l.pan_cq8, ch), pan_mix_q16(l.pan_to, ch)]
+}
