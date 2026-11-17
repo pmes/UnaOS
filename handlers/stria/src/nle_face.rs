@@ -154,7 +154,7 @@ pub fn synth_fixture() -> (Timeline, Sources) {
 /// The transport verbs a button (or the headless witness) fires as `SMessage::Input { target: SURFACE, text }`.
 /// NLESIZEPOLICYUI (SR402): `size` cycles the selected clip's reel's size policy (timeline_core's `EditorState::verb`).
 /// NLEHOSTSAVE (SR677): `save` writes the timeline to the document's path through timeline_core's ONE writer.
-pub const VERBS: [&str; 30] = ["play", "prev", "next", "split", "delete", "undo", "redo", "zoom-", "zoom+", "[", "]", "{", "}", "lift", "size", "save", "export", "in", "out", "kind", "ease", "slip-", "slip+", "slide-", "slide+", "opacity-", "opacity+", "opacity-key", "opacity-unkey", "help"]; // STRIAOPACITYKEYSFACE (SR9085): `opacity-key` / `opacity-unkey` are transport buttons (the point at the playhead); STRIAOPACITYFACE (SR898): `opacity-` / `opacity+` step the selection's opacity 10 % (file tail); NLEFACEEXPORT (SR694): `export [<dir>] [h264|png|i420|y4m|raw]` off the face's thread (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` cycle the selected transition (file tail); NLE5DEXPORTRANGE (SR717): `in` / `out` mark the export range (file tail); NLE3ESLIPFACE (SR737): one-frame slip / slide (file tail); NLE5DKEYSHELPBUTTON (SR765): help (file tail)
+pub const VERBS: [&str; 38] = ["play", "prev", "next", "split", "delete", "undo", "redo", "zoom-", "zoom+", "[", "]", "{", "}", "lift", "size", "save", "export", "in", "out", "kind", "ease", "slip-", "slip+", "slide-", "slide+", "opacity-", "opacity+", "opacity-key", "opacity-unkey", "insert", "overwrite", "source", "src-prev", "src-next", "src-in", "src-out", "unload", "help"]; // STRIAOPACITYKEYSFACE (SR9085): `opacity-key` / `opacity-unkey` are transport buttons (the point at the playhead); STRIAOPACITYFACE (SR898): `opacity-` / `opacity+` step the selection's opacity 10 % (file tail); NLEFACEEXPORT (SR694): `export [<dir>] [h264|png|i420|y4m|raw]` off the face's thread (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` cycle the selected transition (file tail); NLE5DEXPORTRANGE (SR717): `in` / `out` mark the export range (file tail); NLE3ESLIPFACE (SR737): one-frame slip / slide (file tail); NLE5DKEYSHELPBUTTON (SR765): help (file tail); STRIAINSERTOVERWRITE (SR852): insert / overwrite at the playhead (timeline_core); STRIASOURCEVIEWER (SR9045): the source monitor's words (timeline_core)
 
 /// One editor window's model: the state, the media, the canvas size and pixel order, the transport.
 pub struct Face {
@@ -202,7 +202,7 @@ impl Face {
     /// `labels`: name the clips through the host font stack (off for a golden).
     pub fn new(state: EditorState, sources: Sources, canvas: (u32, u32), order: PixelOrder, labels: bool) -> Face {
         let labels = labels.then(|| TextStyle::new(&["sans"], 11.0));
-        Face { clean: state.timeline.clone(), doc_path: None, state, sources: std::sync::Arc::new(sources), export: None, canvas, order, playing: false, labels, still: None, last_error: None, rate: 1, drag: None, pointer: None, buttons: false, wheel: 0.0, view: None, trans_still: None, meters: MixMeters::default(), surface: None, split: None, play: PlayAudio::default(), help: false, hover_ticks: None, note: None }
+        Face { clean: state.timeline.clone(), doc_path: None, state, sources: std::sync::Arc::new(sources), export: None, canvas, order, playing: false, labels, still: None, last_error: None, rate: 1, drag: None, pointer: None, buttons: false, wheel: 0.0, view: None, trans_still: None, meters: MixMeters::default(), surface: None, split: None, play: PlayAudio::default(), help: false, hover_ticks: None, note: None }.source_mon_opened() // STRIASOURCEKEPT (SR9206): the document's saved source monitor loaded (file tail)
     }
     /// The preview frame of the last [`Face::frame`].
     pub fn still(&self) -> Option<&Still> {
@@ -210,7 +210,7 @@ impl Face {
     }
     /// One message from the surface or the buttons; true when the canvas must be repainted.
     pub fn on(&mut self, msg: &SMessage) -> bool {
-        if !self.takes(msg) { return false; } self.clear_note(msg); if let Some(r) = self.on_preview_resize(msg) { return r; } if let Some(r) = self.help_input(msg) { return r; } // NLE2-SPLIT (SR339): the preview Surface's resize; SURFACEID (SR332): another Surface's pointer is not this face's
+        if let Some(r) = self.bin_input(msg) { return r; } if let Some(r) = self.source_ruler_input(msg) { return r; } if !self.takes(msg) { return false; } self.clear_note(msg); if let Some(r) = self.on_preview_resize(msg) { return r; } if let Some(r) = self.help_input(msg) { return r; } // NLE2-SPLIT (SR339): the preview Surface's resize; SURFACEID (SR332): another Surface's pointer is not this face's; STRIAPROJECTBIN (SR885): the bin Surface's pointer first (file tail)
         match msg {
             SMessage::Input { target, text } if target == SURFACE => self.verb(text),
             SMessage::BrowserClick(x, y, _) if !self.buttons => self.click(*x, *y),
@@ -247,7 +247,7 @@ impl Face {
             "help" => { self.help = !self.help; Ok(()) } // NLE5DKEYSHELP (SR744): the keys help overlay on / off (file tail)
             v if slipslide_word(v).is_some() => slipslide_word(v).and_then(|w| self.state.verb(&w)).unwrap_or(Err(EditError::NoClip)), // NLE3ESLIPFACE (SR737): the one-frame words onto SR704's `slip <d>` / `slide <d>` (file tail); NLE3ESLIPSTEP (SR752): and the SLIP_STEP words `slip-10` ... (keys only)
             _ => match self.state.verb(v) {
-                Some(r) => r, // NLE6KEYS (rmbp-ledger B961): timeline_core's ONE verb dispatch (the kernel Player's keys call it too)
+                Some(r) => self.source_reloaded(v, r), // NLE6KEYS (rmbp-ledger B961): timeline_core's ONE verb dispatch (the kernel Player's keys call it too); STRIASOURCEMARKS (SR9145): a source load starts its play memory fresh (file tail)
                 None => return false,
             },
         };
@@ -282,7 +282,7 @@ impl Face {
         if !self.playing {
             return false;
         }
-        let ph = self.state.playhead;
+        if let Some(r) = self.source_tick() { return r; } let ph = self.state.playhead; // STRIASOURCEPLAY (SR9080): a loaded source plays through this same body over its reel (file tail)
         if (self.rate > 0 && ph >= self.state.timeline.end()) || (self.rate <= 0 && ph <= 0) {
             self.playing = false; self.sync_audio(); // NLEPLAYAUDIO (SR676)
             return true;
@@ -389,6 +389,12 @@ pub const KEYS: &[(&str, &str)] = &[
     ("Ctrl+Shift+greater", "slide+10"),
     ("Meta+Shift+greater", "slide+10"),
     ("8", "opacity-"), ("9", "opacity+"), // STRIAOPACITYMORE (SR958): 8 / 9 (text keys) step the selection's opacity through the VERBS words
+    ("Alt+s", "source"), // STRIASOURCEPLAY (SR9080): the source monitor's words as Alt chords (GTK's spelling)
+    ("Alt+u", "unload"),
+    ("Alt+Left", "src-prev"),
+    ("Alt+Right", "src-next"),
+    ("Alt+i", "src-in"),
+    ("Alt+o", "src-out"),
     ("?", "help"), // NLE5DKEYSHELP (SR744): `?` (Shift+/, text) shows the keys help over the timeline band (file tail)
 ];
 /// The wheel delta one zoom step takes (the AppKit surface sends 3 per notch).
@@ -517,7 +523,7 @@ impl Face {
                 self.rate = 1; self.sync_audio(); // NLEPLAYAUDIO (SR676): the device follows the transport
                 Ok(())
             }
-            "mark-in" | "mark-out" | "home" | "end" | "nudge-" | "nudge+" | "mark in" | "mark out" | "mark clear" => self.state.verb(act).unwrap_or(Err(EditError::NoClip)), // NLE6KEYS: the ONE dispatch; NLE5DRANGEKEYS (SR735): the export marks
+            "mark-in" | "mark-out" | "home" | "end" | "nudge-" | "nudge+" | "mark in" | "mark out" | "mark clear" => self.state.mark_toggle_word(act).unwrap_or_else(|| self.state.verb(act).unwrap_or(Err(EditError::NoClip))), // STRIAMARKKEYSTOGGLE (SR9163): I / O at their mark clear it (editor.rs tail); NLE6KEYS: the ONE dispatch; NLE5DRANGEKEYS (SR735): the export marks
             "cancel" => return self.drag.take().is_some() || self.cancel_export(), // NLEFACEEXPORT (SR694): a live drag first, else the running export
             _ => return false,
         };
@@ -1541,6 +1547,7 @@ pub struct Split {
     pub preview: u32,
     pub tracks: u32,
     pub preview_canvas: (u32, u32),
+    pub bin: Option<BinSurface>, // STRIAPROJECTBIN (SR885): the source bin's Surface ([`Face::with_bin`], file tail)
 }
 
 impl Face {
@@ -1550,7 +1557,7 @@ impl Face {
     pub fn on_surfaces(mut self, preview: u32, tracks: u32) -> Face {
         let (w, h) = self.canvas;
         let ph = Layout::of(w, h, &self.state).preview_h;
-        self.split = Some(Split { preview, tracks, preview_canvas: (w, ph.max(1)) });
+        self.split = Some(Split { preview, tracks, preview_canvas: (w, ph.max(1)), bin: None });
         self.canvas = (w, h.saturating_sub(ph).max(1));
         self.surface = Some(tracks);
         self
@@ -1590,11 +1597,11 @@ impl Face {
     /// the one-Surface paint; `Preview` carries no drag guide, marquee or transition thumbnail (their coordinates are the
     /// tracks Surface's).
     pub fn paint_role(&mut self, role: Role) -> Vec<u8> {
-        let l = self.layout_for(role).with_message(self.labels.is_some()); // STRIAINFOREELSTRIP (SR747): the message row of its own (timeline_core view.rs tail)
+        if role == Role::Bin { return self.paint_bin(); } let l = self.layout_for(role).with_message(self.labels.is_some()); // STRIAINFOREELSTRIP (SR747): the message row of its own (timeline_core view.rs tail); STRIAPROJECTBIN (SR885): the bin's own painter (file tail)
         let shown = self.drag.as_ref().and_then(|d| d.shown(&self.state));
         let st = shown.as_ref().unwrap_or(&self.state);
-        if role != Role::Tracks && !self.play.take_still(&mut self.still, st.playhead, shown.is_none()) { // NLEPLAYAUDIO (SR676): a played tick's paint shows its own render
-            self.still = match preview(&st.timeline, &self.sources, st.playhead) {
+        if role != Role::Tracks && !self.play.take_still_of(st.source.as_ref().map(|m| m.src), &mut self.still, st.shown_tick(), shown.is_none()) { // NLEPLAYAUDIO (SR676): a played tick's paint shows its own render; STRIASOURCEPLAY (SR9080): keyed on the source playhead while loaded; STRIASOURCEMEMORY (SR9129): the still of the memory it shows (file tail)
+            self.still = match preview_shown(st, &self.sources) { // STRIASOURCEVIEWER (SR9045): a loaded source shows through the same frame road (file tail)
                 Ok(s) => s,
                 Err(e) => {
                     self.last_error = Some(format!("preview: {e}"));
@@ -1603,7 +1610,7 @@ impl Face {
             };
         }
         let still = if role == Role::Tracks { None } else { self.still.as_ref() };
-        let px = self.paint_message(paint_in(st, l, self.order, self.labels.as_ref(), still), l, role); // STRIAINFOREEL (SR743): the message line at the preview band's foot (file tail)
+        let px = self.paint_message(paint_source_ruler(paint_in(st, l, self.order, self.labels.as_ref(), still), l, self.order, st), l, role); // STRIAINFOREEL (SR743): the message line at the preview band's foot (file tail); STRIASOURCEPLAY (SR9080): the source ruler strip while loaded (file tail)
         if role == Role::Preview {
             return paint_meters(px, l, self.order, &self.meter_levels());
         }
@@ -1616,10 +1623,10 @@ impl Face {
         let tracks = self.paint_role(Role::Tracks);
         let (pw, ph) = s.preview_canvas;
         let (tw, th) = self.canvas;
-        vec![
+        self.bin_blit(vec![ // STRIAPROJECTBIN (SR885): the bin's blit after the tracks' (file tail)
             SMessage::SurfaceBlit { url: PREVIEW_SURFACE.into(), width: pw, height: ph, pixels: preview, damage: None, scroll: None },
             SMessage::SurfaceBlit { url: TRACKS_SURFACE.into(), width: tw, height: th, pixels: tracks, damage: None, scroll: None },
-        ]
+        ])
     }
 }
 
@@ -1743,7 +1750,7 @@ impl Face {
     pub fn save(&mut self) -> Result<usize, String> {
         let Some(path) = self.doc_path.clone() else { return Err("no document path".into()) };
         let title = path.file_stem().and_then(|s| s.to_str()).unwrap_or("untitled");
-        let text = timeline_core::edl::write(&self.state.timeline, title).map_err(|e| format!("{}: {e}", path.display()))?;
+        self.state.keep_source_mon(); let text = timeline_core::edl::write(&self.state.timeline, title).map_err(|e| format!("{}: {e}", path.display()))?; // STRIASOURCEKEPT (SR9206): the loaded source monitor rides the document (timeline_core editor.rs tail)
         std::fs::write(&path, text.as_bytes()).map_err(|e| format!("{}: {e}", path.display()))?;
         self.clean = self.state.timeline.clone();
         Ok(text.len())
@@ -1764,6 +1771,7 @@ struct PlayAudio {
     next: Option<i64>,
     shown: Option<i64>,
     pending: Option<(i64, Option<Still>)>,
+    source_mem: PlayMemory, // STRIASOURCEMEMORY (SR9129): the source playhead's play memory, swapped in with the reel (file tail)
     renders: u64,
     pushed: u64,
     run_base: u64,
@@ -2262,9 +2270,9 @@ impl Face {
             "out" => false,
             _ => return None,
         };
-        let ph = self.state.playhead;
+        if let Some(r) = self.source_in_out(v) { return Some(r); } let ph = self.state.playhead; // STRIASOURCEMEMORY (SR9129): with a source loaded `in` / `out` mark the source (file tail)
         let (a, b) = self.state.timeline.marks; let (mine, other) = if is_in { (a, b) } else { (b, a) }; // NLE5DRANGESAVE (SR723): the marks are the timeline's
-        let set = if mine == Some(ph) {
+        let set = if timeline_core::editor::mark_toggle(if is_in { (mine, other) } else { (other, mine) }, if is_in { Edge::In } else { Edge::Out }, ph).is_some() { // STRIAMARKKEYSTOGGLE (SR9163): the one mark toggle rule (editor.rs tail)
             None
         } else {
             match other {
@@ -2363,7 +2371,7 @@ impl Face {
     }
     /// The face's message line: the last error while one stands, else [`Face::reel_line`].
     pub fn message_text(&self) -> Option<String> {
-        self.last_error.clone().or_else(|| self.note.clone()).or_else(|| self.export.as_ref().map(job_line)).or_else(|| self.reel_line()) // STRIAOPACITYNEXT (SR993): a standing note after the error (file tail)
+        self.last_error.clone().or_else(|| self.note.clone()).or_else(|| self.export.as_ref().map(job_line)).or_else(|| self.state.source_line()).or_else(|| self.reel_line()) // STRIASOURCEVIEWER (SR9045): the loaded source's standing line (timeline_core editor.rs tail); STRIAOPACITYNEXT (SR993): a standing note after the error (file tail)
     }
     /// The message over a painted canvas: one line at x 4, baseline the message row's foot - 4, clipped to the canvas width, through
     /// [`Labels`]; unchanged with labels off, on the tracks Surface, or a band under [`MESSAGE_H`].
@@ -2606,6 +2614,12 @@ pub const HELP: &[(&str, &str)] = &[
     ("slide-10", "slide the clip 10 frames earlier"),
     ("slide+10", "slide the clip 10 frames later"),
     ("opacity-", "selection 10 % more transparent"), ("opacity+", "selection 10 % more opaque"), // STRIAOPACITYMORE (SR958)
+    ("source", "load the clip's reel at the playhead (match frame)"), // STRIASOURCEPLAY (SR9080): the source monitor's words
+    ("unload", "unload the source"),
+    ("src-prev", "source one frame back"),
+    ("src-next", "source one frame on"),
+    ("src-in", "source in at its playhead"),
+    ("src-out", "source out at its playhead"),
     ("help", "show / hide this help"),
 ];
 /// NLE5DKEYSHELP (SR744): the help's inset from the band's top and left (px).
@@ -3171,5 +3185,1119 @@ impl Face {
             Err(e) => self.last_error = Some(format!("{word}: {e}")),
         }
         Some(true)
+    }
+}
+
+// ---- STRIAPROJECTBIN (LEDGER SR885): the source bin Surface (named tail block) ----
+// The split editor's third Surface, [`BIN_SURFACE`]: timeline_core view's `paint_bin` (one row per source: the reel, its
+// duration as timecode, the kind read from the tracks its clips sit on) and `bin_hit`. A click on a row is SR852's word
+// `insert <reel> 0 <duration>` (`view::bin_word`) through [`Face::verb`]: the reel's whole range at the playhead on the first
+// track holding it, ONE commit and one undo step, a refusal on the message line by name. Drag-to-timeline is owed
+// (NLE-BIN-DRAG): a `Drag` is one Surface's frozen layout and cannot cross onto the tracks Surface.
+
+/// The split editor's bin Surface (the sources list).
+pub const BIN_SURFACE: &str = "stria.nle.bin";
+
+/// The bin's Surface: its number, its canvas and whether it sends `BrowserButton` (its release then stands for the click).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BinSurface {
+    pub n: u32,
+    pub canvas: (u32, u32),
+    buttons: bool,
+    pub top: usize, wheel: i64, // STRIABINSCROLL (SR939): the first shown row and the wheel's notch remainder in thousandths of dy (file tail)
+}
+
+impl Face {
+    /// Put the source bin on Surface `n` of a split face ([`Face::on_surfaces`] first; an unsplit face is returned
+    /// unchanged). Its canvas starts at the tracks' width, one [`view::BIN_ROW_H`] row per source.
+    pub fn with_bin(mut self, n: u32) -> Face {
+        let Some(s) = self.split else { return self };
+        let rows = self.state.timeline.sources.len().max(1) as u32;
+        self.split = Some(Split { bin: Some(BinSurface { n, canvas: (self.canvas.0, view::BIN_ROW_H * rows), buttons: false, top: 0, wheel: 0 }), ..s }); // STRIABINSCROLL (SR939): the first shown row and the wheel's remainder
+        self
+    }
+    /// The bin's Surface, when the face has one.
+    pub fn bin(&self) -> Option<BinSurface> {
+        self.split.and_then(|s| s.bin)
+    }
+    /// A pointer message from the bin Surface (`Some(repaint)`); `None` for every other message. A resize sizes the bin's
+    /// canvas only; the release (or the click, on a surface that sends no buttons) is [`Face::bin_click`]; a press, move or
+    /// wheel is taken and changes nothing.
+    fn bin_input(&mut self, msg: &SMessage) -> Option<bool> {
+        let s = self.split?;
+        let b = s.bin?;
+        if msg.surface() != Some(b.n) {
+            return None;
+        }
+        let set = |f: &mut Face, b: BinSurface| f.split = Some(Split { bin: Some(b), ..s });
+        Some(match *msg {
+            SMessage::BrowserResize(w, h, _) => {
+                let changed = w > 0 && h > 0 && (w, h) != b.canvas;
+                if changed {
+                    set(self, BinSurface { canvas: (w, h), ..b });
+                }
+                changed
+            }
+            SMessage::BrowserButton { down: true, .. } => {
+                set(self, BinSurface { buttons: true, ..b });
+                false
+            }
+            SMessage::BrowserButton { down: false, x, y, mods, .. } => if mods & bandy::MOD_SHIFT != 0 { self.bin_load(x, y) } else { self.bin_click(x, y) }, // STRIASOURCEVIEWER (SR9045): Shift on the release loads the row's reel (file tail)
+            SMessage::BrowserClick(x, y, _) if !b.buttons => self.bin_click(x, y),
+            SMessage::BrowserScroll(_, dy, _) => self.bin_scroll(dy), // STRIABINSCROLL (SR939): the wheel scrolls the rows (file tail)
+            _ => false,
+        })
+    }
+    /// A click on the bin at `(x, y)`: the row's word (`view::bin_hit` -> `view::bin_word`) through [`Face::verb`];
+    /// false under the last row.
+    fn bin_click(&mut self, x: f64, y: f64) -> bool {
+        let Some(b) = self.bin() else { return false };
+        let tl = &self.state.timeline;
+        let Some(i) = view::bin_hit_from(tl, b.canvas.0, b.canvas.1, b.top, x, y) else { return false }; if let Some(r) = self.bin_unused(i) { return r; } let Some(word) = view::bin_word(&self.state.timeline, i) else { return false }; // STRIABINSCROLL (SR939): the hit shifted by the bin's first shown row; a reel on no track laid by its media's kind (file tail)
+        self.verb(&word)
+    }
+    /// The bin's pixels (`Role::Bin`): timeline_core view's `paint_bin`, the labels through [`Labels`].
+    fn paint_bin(&self) -> Vec<u8> {
+        let (w, h) = self.bin().map(|b| b.canvas).unwrap_or(self.canvas);
+        let mut lab = self.labels.as_ref().map(Labels);
+        view::paint_bin_thumb(&self.state.timeline, w, h, self.bin().map_or(0, |b| b.top), vo(self.order), lab.as_mut().map(|t| t as &mut dyn view::Text)) // STRIABINSCROLL (SR939): the rows from the first shown one (timeline_core view.rs tail); STRIABINMORE (SR976): the scroll thumb on overflow (view.rs tail)
+    }
+    /// [`Face::frames`]' blits, with the bin's appended when the face has one.
+    fn bin_blit(&mut self, mut v: Vec<SMessage>) -> Vec<SMessage> {
+        if let Some(b) = self.bin() {
+            let pixels = self.paint_role(Role::Bin);
+            v.push(SMessage::SurfaceBlit { url: BIN_SURFACE.into(), width: b.canvas.0, height: b.canvas.1, pixels, damage: None, scroll: None });
+        }
+        v
+    }
+}
+
+#[cfg(test)]
+mod striaprojectbin_tests {
+    use super::*;
+    use timeline_core::{Mode, SourceId, edl};
+
+    fn plain() -> Face {
+        let (tl, src) = synth_fixture();
+        Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false)
+    }
+
+    fn face() -> Face {
+        plain().on_surfaces(0, 1).with_bin(2)
+    }
+
+    fn click(n: u32, (x, y): (f64, f64)) -> SMessage {
+        SMessage::BrowserClick(x, y, n)
+    }
+
+    fn blit(m: &SMessage) -> (&str, u32, u32, &[u8]) {
+        let SMessage::SurfaceBlit { url, width, height, pixels, .. } = m else { panic!("not a blit: {m:?}") };
+        (url.as_str(), *width, *height, pixels.as_slice())
+    }
+
+    /// The bin is the third blit, painted by timeline_core view's `paint_bin`; a split face without a bin and an unsplit
+    /// face keep their blits.
+    #[test]
+    fn striaprojectbin_frames_carry_the_bin_last() {
+        let mut f = face();
+        assert_eq!(f.bin().map(|b| (b.n, b.canvas)), Some((2, (320, 2 * view::BIN_ROW_H))));
+        let frames = f.frames();
+        assert_eq!(frames.len(), 3);
+        assert_eq!(blit(&frames[0]).0, PREVIEW_SURFACE);
+        assert_eq!(blit(&frames[1]).0, TRACKS_SURFACE);
+        let want = view::paint_bin(&f.state.timeline, 320, 36, Order::Rgba, None);
+        assert_eq!(blit(&frames[2]), (BIN_SURFACE, 320, 36, want.as_slice()));
+        assert_eq!(f.paint_role(Role::Bin), want);
+        assert_eq!(plain().on_surfaces(0, 1).frames().len(), 2, "no bin: the two split blits");
+        let mut unsplit = plain().with_bin(2);
+        assert!(unsplit.bin().is_none());
+        assert_eq!(unsplit.frames().len(), 1);
+    }
+
+    /// A click on bin row B is SR852's `insert B 0 50`: B's whole range laid at the playhead on V1, one undo step, the EDL
+    /// round trip; the same pixels on the tracks Surface are the clip face's click, not an insert.
+    #[test]
+    fn striaprojectbin_click_inserts_the_reel_at_the_playhead() {
+        let mut f = face();
+        let tl0 = f.state.timeline.clone();
+        f.state.seek(15);
+        assert!(f.on(&click(1, view::bin_point(1))), "the tracks Surface takes its own click");
+        assert_eq!((&f.state.timeline, f.state.undo_depth()), (&tl0, 0), "no insert from the tracks Surface");
+        f.state.deselect();
+        f.state.seek(15);
+        assert!(f.on(&click(2, view::bin_point(1))));
+        assert!(f.last_error.is_none(), "{:?}", f.last_error);
+        assert_eq!(f.state.timeline, tl0.place(0, Clip::new(SourceId(1), 0, 50, 15), Mode::Insert).unwrap());
+        assert_eq!(f.state.timeline.tracks[1], tl0.tracks[1], "only the reel's first track moves");
+        assert_eq!((f.state.selected(), f.state.playhead, f.state.undo_depth()), (Some(Clip::new(SourceId(1), 0, 50, 15)), 65, 1));
+        let text = edl::write(&f.state.timeline, "BIN").unwrap();
+        assert_eq!(edl::parse(&text, 25).unwrap(), f.state.timeline);
+        assert!(f.verb("undo"));
+        assert_eq!(f.state.timeline, tl0, "one undo restores");
+        assert!(!f.on(&click(2, (5.0, 40.0))), "under the last row (the canvas is 36 px): nothing");
+        assert_eq!(f.state.timeline, tl0);
+    }
+
+    /// A press / release pair is ONE insert (the trailing click is not a second); a reel on no track is refused by name.
+    #[test]
+    fn striaprojectbin_release_is_the_click_and_refusal_by_name() {
+        let mut f = face();
+        let (x, y) = view::bin_point(0);
+        f.on(&SMessage::BrowserButton { down: true, x, y, mods: 0, surface: 2 });
+        assert_eq!(f.state.undo_depth(), 0, "a press changes nothing");
+        f.on(&SMessage::BrowserButton { down: false, x, y, mods: 0, surface: 2 });
+        f.on(&click(2, (x, y)));
+        assert_eq!(f.state.undo_depth(), 1, "one insert per press / release");
+        let (mut tl, src) = synth_fixture();
+        tl.add_source("C", 25);
+        let mut g = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false).on_surfaces(0, 1).with_bin(2);
+        assert_eq!(g.bin().unwrap().canvas, (320, 3 * view::BIN_ROW_H));
+        assert!(g.on(&click(2, view::bin_point(2))));
+        assert_eq!(g.last_error.take(), Some(format!("insert C 0 25: {}", EditError::NoTrack)));
+        assert_eq!((&g.state.timeline, g.state.undo_depth()), (&tl, 0));
+    }
+
+    /// The bin Surface's resize sizes its canvas only; a move on it is taken and changes nothing.
+    #[test]
+    fn striaprojectbin_resize_and_move_stay_on_the_bin() {
+        let mut f = face();
+        let (canvas, preview) = (f.canvas, f.split().unwrap().preview_canvas);
+        assert!(f.on(&SMessage::BrowserResize(200, 54, 2)));
+        assert!(!f.on(&SMessage::BrowserResize(200, 54, 2)), "the same size: no repaint");
+        assert_eq!(f.bin().unwrap().canvas, (200, 54));
+        assert_eq!((f.canvas, f.split().unwrap().preview_canvas), (canvas, preview));
+        assert!(!f.on(&SMessage::BrowserMouseMove(5.0, 5.0, 2)));
+        assert!(f.pointer().is_none(), "the bin's pointer is not the tracks'");
+        assert_eq!(blit(&f.frames()[2]).1, 200);
+    }
+}
+
+// ---- STRIABINSCROLL (LEDGER SR939): the bin's wheel scroll and the unused reel's lay (named tail block) ----
+// The bin reaches every source: the wheel over the bin Surface moves its first shown row `BinSurface::top` one row per
+// [`WHEEL_STEP`] notch (down = later rows), clamped by timeline_core view's `bin_clamp`, and view's `paint_bin_from` /
+// `bin_hit_from` shift by that ONE offset. A reel that sits on no track yet is laid on the first track of a kind its media
+// holds (`Sources::holds`: video first, else audio) through `EditorState::place_at_playhead`, the road SR852's
+// `insert_reel` ends in (ONE commit, one undo step); a reel with no media opened keeps the word road and its refusal.
+
+impl Face {
+    /// The wheel over the bin: `dy` accumulates (thousandths, the remainder kept) and each whole [`WHEEL_STEP`] moves the
+    /// first shown row by one, clamped to the list; true only when the row moved.
+    fn bin_scroll(&mut self, dy: f64) -> bool {
+        let Some(s) = self.split else { return false };
+        let Some(b) = s.bin else { return false };
+        let step = (WHEEL_STEP * 1000.0) as i64;
+        let acc = b.wheel + (dy * 1000.0) as i64;
+        let notches = acc / step;
+        let top = view::bin_clamp(&self.state.timeline, b.canvas.1, (b.top as i64 + notches).max(0) as usize);
+        let moved = top != view::bin_clamp(&self.state.timeline, b.canvas.1, b.top);
+        self.split = Some(Split { bin: Some(BinSurface { top, wheel: acc - notches * step, ..b }), ..s });
+        moved
+    }
+    /// A click on bin row `i` whose reel sits on no track: laid at the playhead on the first track of a kind its media
+    /// holds (`Some(true)`; no such track: the word's refusal by name on the message line). `None` for a reel on a track
+    /// or one with no media opened (the word road decides).
+    fn bin_unused(&mut self, i: usize) -> Option<bool> {
+        let r = view::bin_rows(&self.state.timeline).into_iter().nth(i)?;
+        if r.kind != view::BinKind::Unused {
+            return None;
+        }
+        let held: Vec<Kind> = [Kind::Video, Kind::Audio].into_iter().filter(|k| self.sources.holds(r.src, *k)).collect();
+        if held.is_empty() {
+            return None;
+        }
+        let word = view::bin_word(&self.state.timeline, i)?;
+        let tracks: Vec<usize> = held.iter().filter_map(|k| self.state.timeline.tracks.iter().position(|t| t.kind == *k)).collect(); // STRIABINMORE (SR976): every held kind's first track (NLE-BIN-AVLINK)
+        let res = self.state.place_tracks_at_playhead(&tracks, r.src, 0, r.duration, timeline_core::Mode::Insert); // STRIABINMORE (SR976): all of them in ONE commit (timeline_core editor.rs tail)
+        if let Err(e) = res {
+            self.last_error = Some(format!("{word}: {e}"));
+        }
+        Some(true)
+    }
+}
+
+#[cfg(test)]
+mod striabinscroll_tests {
+    use super::*;
+    use timeline_core::{Mode, SourceId};
+
+    fn click(n: u32, (x, y): (f64, f64)) -> SMessage {
+        SMessage::BrowserClick(x, y, n)
+    }
+
+    fn wheel(dy: f64) -> SMessage {
+        SMessage::BrowserScroll(0.0, dy, 2)
+    }
+
+    /// The fixture plus reel C (synth media: video and audio) on no track.
+    fn with_unused() -> (Face, SourceId) {
+        let (mut tl, mut src) = synth_fixture();
+        let c = tl.add_source("C", 50);
+        src.add(c, synth_source(2000, 50, 25)).expect("synthetic source opens");
+        (Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false).on_surfaces(0, 1).with_bin(2), c)
+    }
+
+    /// A one-row bin: a notch down shows row 1 (B) and a click on the first row's pixels inserts B; the scroll clamps to
+    /// the list, half a notch is no step, a notch up comes back; the paint is view's `paint_bin_from`.
+    #[test]
+    fn striabinscroll_wheel_scrolls_rows_and_clamps() {
+        let (tl, src) = synth_fixture();
+        let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false).on_surfaces(0, 1).with_bin(2);
+        assert_eq!(f.bin().unwrap().top, 0);
+        assert!(!f.on(&wheel(WHEEL_STEP)), "every row fits: nothing to scroll");
+        assert_eq!(f.bin().unwrap().top, 0);
+        assert!(f.on(&SMessage::BrowserResize(320, view::BIN_ROW_H, 2)));
+        assert!(!f.on(&wheel(WHEEL_STEP / 2.0)), "half a notch is no step");
+        assert!(f.on(&wheel(WHEEL_STEP / 2.0)));
+        assert_eq!(f.bin().unwrap().top, 1);
+        assert!(!f.on(&wheel(WHEEL_STEP)), "clamped to the list");
+        assert_eq!(f.bin().unwrap().top, 1);
+        let want = view::paint_bin_thumb(&f.state.timeline, 320, view::BIN_ROW_H, 1, Order::Rgba, None);
+        assert_eq!(f.paint_role(Role::Bin), want);
+        let tl0 = f.state.timeline.clone();
+        f.state.deselect();
+        f.state.seek(15);
+        assert!(f.on(&click(2, view::bin_point(0))));
+        assert!(f.last_error.is_none(), "{:?}", f.last_error);
+        assert_eq!(f.state.timeline, tl0.place(0, Clip::new(SourceId(1), 0, 50, 15), Mode::Insert).unwrap(), "row 1 (B) under the first row's pixels");
+        assert!(f.on(&wheel(-WHEEL_STEP)));
+        assert_eq!(f.bin().unwrap().top, 0);
+        assert!(!f.on(&wheel(-WHEEL_STEP)), "clamped at the top");
+    }
+
+    /// An unused reel with media is laid on the first video track at the playhead: ONE commit, one undo step, the clip
+    /// selected and the playhead at its end; undo restores.
+    #[test]
+    fn striabinscroll_unused_reel_lays_on_its_kind_track() {
+        let (mut f, c) = with_unused();
+        let tl0 = f.state.timeline.clone();
+        f.state.deselect();
+        f.state.seek(15);
+        assert!(f.on(&click(2, view::bin_point(2))));
+        assert!(f.last_error.is_none(), "{:?}", f.last_error);
+        assert_eq!(f.state.timeline, tl0.place(0, Clip::new(c, 0, 50, 15), Mode::Insert).unwrap().place(1, Clip::new(c, 0, 50, 15), Mode::Insert).unwrap());
+        assert_eq!(f.state.timeline.tracks[1].clips.iter().filter(|x| x.src == c).count(), 1, "the audio track too (STRIABINMORE SR976)");
+        assert_eq!((f.state.selected(), f.state.playhead, f.state.undo_depth()), (Some(Clip::new(c, 0, 50, 15)), 65, 1));
+        assert!(f.verb("undo"));
+        assert_eq!(f.state.timeline, tl0);
+    }
+
+    /// No track of a kind the media holds: refused by the word's name, nothing changes; media on an audio-only timeline
+    /// goes to the audio track.
+    #[test]
+    fn striabinscroll_unused_reel_refusal_and_audio_track() {
+        let (mut f, c) = with_unused();
+        f.state.timeline.tracks.clear();
+        let tl0 = f.state.timeline.clone();
+        assert!(f.on(&click(2, view::bin_point(2))));
+        assert_eq!(f.last_error.take(), Some(format!("insert C 0 50: {}", EditError::NoTrack)));
+        assert_eq!((&f.state.timeline, f.state.undo_depth()), (&tl0, 0));
+        let (mut g, c2) = with_unused();
+        assert_eq!(c, c2);
+        g.state.timeline.tracks.remove(0);
+        let tl1 = g.state.timeline.clone();
+        g.state.deselect();
+        g.state.seek(0);
+        assert!(g.on(&click(2, view::bin_point(2))));
+        assert!(g.last_error.is_none(), "{:?}", g.last_error);
+        assert_eq!(g.state.timeline, tl1.place(0, Clip::new(c, 0, 50, 0), Mode::Insert).unwrap(), "the audio track");
+    }
+}
+
+// ---- STRIABINMORE (LEDGER SR976): the unused AV reel's lay on every kind its media holds, the bin's thumb (named tail block) ----
+// No fn of its own: `bin_unused` lays an unused reel on the first track of EVERY kind its media holds through timeline_core
+// `EditorState::place_tracks_at_playhead` (ONE commit, one undo step), and `paint_bin` paints view's `paint_bin_thumb`
+// (SR939's rows plus a scroll thumb only when they overflow). The laid V / A pair is not linked (NLE-BIN-AVLINK-GROUP owed).
+
+#[cfg(test)]
+mod striabinmore_tests {
+    use super::*;
+    use timeline_core::{Mode, SourceId};
+
+    fn click(n: u32, (x, y): (f64, f64)) -> SMessage {
+        SMessage::BrowserClick(x, y, n)
+    }
+
+    /// The fixture plus reel C (synth media: video and audio) on no track.
+    fn with_unused() -> (Face, SourceId) {
+        let (mut tl, mut src) = synth_fixture();
+        let c = tl.add_source("C", 50);
+        src.add(c, synth_source(2000, 50, 25)).expect("synthetic source opens");
+        (Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false).on_surfaces(0, 1).with_bin(2), c)
+    }
+
+    /// An unused AV reel lands on V1 and A1 at the playhead in ONE commit; one undo takes both away.
+    #[test]
+    fn striabinmore_unused_av_reel_lays_video_and_audio() {
+        let (mut f, c) = with_unused();
+        let tl0 = f.state.timeline.clone();
+        f.state.deselect();
+        f.state.seek(15);
+        assert!(f.on(&click(2, view::bin_point(2))));
+        assert!(f.last_error.is_none(), "{:?}", f.last_error);
+        let laid = Clip::new(c, 0, 50, 15);
+        assert_eq!(f.state.timeline, tl0.place(0, laid, Mode::Insert).unwrap().place(1, laid, Mode::Insert).unwrap());
+        assert_eq!((f.state.selection.map(|p| p.0), f.state.selected(), f.state.playhead, f.state.undo_depth()), (Some(0), Some(laid), 65, 1));
+        assert!(f.verb("undo"));
+        assert_eq!(f.state.timeline, tl0, "one undo restores both tracks");
+    }
+
+    /// The bin paints a thumb at its right edge only when the rows overflow its canvas.
+    #[test]
+    fn striabinmore_bin_paint_carries_the_thumb_on_overflow() {
+        let (mut f, _) = with_unused();
+        let fit = f.paint_role(Role::Bin);
+        let (w, h) = f.bin().unwrap().canvas;
+        assert_eq!(fit, view::paint_bin_from(&f.state.timeline, w, h, 0, Order::Rgba, None), "every row fits: no thumb");
+        assert!(f.on(&SMessage::BrowserResize(320, view::BIN_ROW_H, 2)));
+        let got = f.paint_role(Role::Bin);
+        assert_eq!(got, view::paint_bin_thumb(&f.state.timeline, 320, view::BIN_ROW_H, 0, Order::Rgba, None));
+        assert_ne!(got, view::paint_bin_from(&f.state.timeline, 320, view::BIN_ROW_H, 0, Order::Rgba, None), "the thumb shows");
+    }
+}
+
+// ---- STRIASOURCEVIEWER (LEDGER SR9045): the source monitor's preview and the bin's load (named tail block) ----
+// A source loaded into timeline_core's `EditorState::source` (session state: its own playhead and in / out marks) shows
+// in the preview through THE one frame road, [`preview`], over `EditorState::source_view` (a one-clip timeline at its tick
+// 0); nothing loaded paints exactly as before. Playback stays the timeline's transport (its played stills show) and a live
+// drag paints the timeline (`Drag::shown` carries no source). Shift on the bin's release loads that row's reel with the
+// kinds its media holds (`Sources::holds`); a plain click still lays it. The words and the three-point insert are
+// timeline_core's (`EditorState::verb`); the message line reads `EditorState::source_line`.
+
+/// The frame the preview shows: the loaded source's one-clip view at its tick 0, else the timeline at the playhead.
+fn preview_shown(st: &EditorState, sources: &Sources) -> Result<Option<Still>, RenderError> {
+    match st.source_reel() { // STRIASOURCEPLAY (SR9080): the reel the play road plays, at the source playhead
+        Some(v) => preview(&v, sources, st.shown_tick()),
+        None => preview(&st.timeline, sources, st.playhead),
+    }
+}
+
+impl Face {
+    /// A Shift release on the bin at `(x, y)`: that row's reel loaded into the source monitor (the kinds its media holds;
+    /// none opened: the kinds of the tracks it sits on); false under the last row. Pushes nothing.
+    fn bin_load(&mut self, x: f64, y: f64) -> bool {
+        let Some(b) = self.bin() else { return false };
+        let Some(i) = view::bin_hit_from(&self.state.timeline, b.canvas.0, b.canvas.1, b.top, x, y) else { return false };
+        let Some(src) = self.state.timeline.sources.get(i).map(|s| s.id) else { return false };
+        let kinds: Vec<Kind> = [Kind::Video, Kind::Audio].into_iter().filter(|k| self.sources.holds(src, *k)).collect();
+        if let Err(e) = self.state.load_source(src, &kinds).map(|()| self.forget_source_play()) { // STRIASOURCEMARKS (SR9145): a load starts its play memory fresh (file tail)
+            self.last_error = Some(format!("source: {e}"));
+        }
+        true
+    }
+}
+
+#[cfg(test)]
+mod striasourceviewer_tests {
+    use super::*;
+    use timeline_core::{Mode, SourceId};
+
+    fn plain() -> Face {
+        let (tl, src) = synth_fixture();
+        Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false)
+    }
+
+    /// A loaded source paints its own frame through the one frame road; stepping and `unload` push nothing and dirty
+    /// nothing; unloaded, the preview is the timeline's again.
+    #[test]
+    fn striasourceviewer_preview_shows_the_loaded_source() {
+        let mut f = plain();
+        f.paint();
+        let timeline = preview(&f.state.timeline, &f.sources, 0).unwrap();
+        assert_eq!(f.still().cloned(), timeline);
+        for v in ["source B", "src-next", "src-next", "src-next"] {
+            assert!(f.verb(v), "{v}");
+        }
+        assert!(f.last_error.is_none(), "{:?}", f.last_error);
+        f.paint();
+        let want = preview(&f.state.source_view().unwrap(), &f.sources, 0).unwrap();
+        assert!(want.is_some(), "B's frame 3");
+        assert_eq!(f.still().cloned(), want);
+        assert_ne!(f.still().cloned(), timeline, "the source, not the timeline");
+        assert!(f.verb("unload"));
+        f.paint();
+        assert_eq!(f.still().cloned(), timeline);
+        assert_eq!((f.state.undo_depth(), f.dirty()), (0, false));
+    }
+
+    /// Shift on the bin's release loads the row's reel (no edit); a plain click still lays; with marks, `insert` lays the
+    /// marked range at the timeline playhead on V1 and A1 in one undo step.
+    #[test]
+    fn striasourceviewer_bin_shift_release_loads_then_insert_lays() {
+        let mut f = plain().on_surfaces(0, 1).with_bin(2);
+        let tl0 = f.state.timeline.clone();
+        let (x, y) = view::bin_point(1);
+        assert!(f.on(&SMessage::BrowserButton { down: false, x, y, mods: bandy::MOD_SHIFT, surface: 2 }));
+        assert_eq!(f.state.source.as_ref().map(|m| (m.src, m.at, m.kinds.clone())), Some((SourceId(1), 0, vec![Kind::Video, Kind::Audio])));
+        assert_eq!((&f.state.timeline, f.state.undo_depth()), (&tl0, 0), "loading lays nothing");
+        for v in ["src-next", "src-in", "src-next", "src-next", "src-out"] {
+            assert!(f.verb(v), "{v}");
+        }
+        f.state.deselect();
+        f.state.seek(15);
+        assert!(f.verb("insert"));
+        assert!(f.last_error.is_none(), "{:?}", f.last_error);
+        let c = Clip::new(SourceId(1), 1, 3, 15);
+        assert_eq!(f.state.timeline, tl0.set_source_marks(SourceId(1), (Some(1), Some(3))).unwrap().place(0, c, Mode::Insert).unwrap().place(1, c, Mode::Insert).unwrap()); // STRIASOURCEMARKSDOC (SR9180): B keeps its marks on the document
+        assert_eq!((f.state.undo_depth(), f.state.playhead), (1, 17));
+        assert!(f.verb("undo"));
+        assert_eq!(f.state.timeline, tl0.set_source_marks(SourceId(1), (Some(1), Some(3))).unwrap()); // STRIASOURCEMARKSDOC (SR9180): undo keeps B's marks
+        assert!(f.verb("unload"));
+        f.state.seek(15);
+        assert!(f.on(&SMessage::BrowserClick(x, y, 2)), "a plain click is SR852's insert word, as before");
+        assert_eq!(f.state.timeline, tl0.set_source_marks(SourceId(1), (Some(1), Some(3))).unwrap().place(0, Clip::new(SourceId(1), 0, 50, 15), Mode::Insert).unwrap()); // STRIASOURCEMARKSDOC (SR9180): B keeps its marks on the document
+    }
+
+    /// The message line reads the loaded source after a standing error; a src word with nothing loaded is refused by name.
+    #[test]
+    fn striasourceviewer_message_line_reads_the_source() {
+        let mut f = plain();
+        assert!(f.verb("src-in"));
+        assert_eq!(f.last_error.take(), Some(format!("src-in: {}", EditError::NoSource)));
+        for v in ["source B", "src-next", "src-next", "src-next", "src-in"] {
+            assert!(f.verb(v), "{v}");
+        }
+        assert_eq!(f.message_text().as_deref(), Some("source B 00:00:00:03  in 00:00:00:03  out --"));
+        assert!(f.verb("src-out"));
+        assert_eq!(f.message_text(), Some(format!("src-out: {}", EditError::Marks)), "the error first");
+    }
+}
+
+// ---- STRIASOURCEPLAY (LEDGER SR9080): the loaded source plays through the one play road; its ruler strip (named tail block) ----
+// While a source is loaded the transport (play / Space, J K L, stop) drives the SOURCE playhead: [`Face::source_tick`] runs
+// [`Face::tick`]'s own body ONCE over an editor holding timeline_core's `EditorState::source_reel` (the whole reel at tick 0,
+// so a reel tick is a source tick) seeked to the source playhead, then swaps the editor back and keeps where it got as the
+// source playhead. `play_tick`, `render` through `PlaySink`, the meters, the device and the end stop are the same code: a
+// second playhead, never a second play road; the timeline playhead stays. The paint keys a played still on
+// `EditorState::shown_tick`. A strip [`SRC_RULER_H`] px at the foot of the preview band shows the reel (its in / out range,
+// the marks, the source playhead) ONLY while a source is loaded, and a press on it seeks the source (the one-Surface face
+// and the split preview Surface, whose other pointer messages stay not taken). Unloaded: nothing painted, nothing taken.
+
+/// The source ruler strip's height (px), at the foot of the preview band.
+pub const SRC_RULER_H: u32 = 6;
+
+/// The source ruler strip's rows `y0..y1` on layout `l` (the preview band's foot, after its message row is taken); `None`
+/// on a band under two strips (Role::Tracks has none).
+fn src_ruler_band(l: Layout) -> Option<(i64, i64)> {
+    if l.preview_h < 2 * SRC_RULER_H {
+        return None;
+    }
+    Some(((l.preview_h - SRC_RULER_H) as i64, l.preview_h as i64))
+}
+
+/// The strip over `px` while `st` has a source loaded: the reel across the width (RULER), its marked range (in or 0 .. out
+/// or the duration, only when a mark is set) in TICK, each set mark a 1 px GUIDE line, the source playhead a 1 px PLAYHEAD
+/// line. Nothing loaded (or no band): `px` unchanged.
+fn paint_source_ruler(px: Vec<u8>, l: Layout, order: PixelOrder, st: &EditorState) -> Vec<u8> {
+    let Some(m) = st.source.as_ref() else { return px };
+    let Some(dur) = st.timeline.source(m.src).map(|s| s.duration.max(1)) else { return px };
+    let Some((y0, y1)) = src_ruler_band(l) else { return px };
+    let x_of = |t: i64| t.clamp(0, dur) * l.w as i64 / dur;
+    let mut c = Canvas { w: l.w, h: l.h, order: vo(order), px };
+    c.rect(0, y0, l.w as i64, y1, view::RULER);
+    if m.marks != (None, None) {
+        c.rect(x_of(m.marks.0.unwrap_or(0)), y0, x_of(m.marks.1.unwrap_or(dur)), y1, view::TICK);
+    }
+    for t in [m.marks.0, m.marks.1].into_iter().flatten() {
+        let x = x_of(t).min(l.w as i64 - 1);
+        c.rect(x, y0, x + 1, y1, GUIDE);
+    }
+    let x = x_of(m.at);
+    c.rect(x, y0, x + 1, y1, PLAYHEAD);
+    c.px
+}
+
+impl Face {
+    /// One playback tick of the loaded source: [`Face::tick`]'s body over an editor holding the reel at the source
+    /// playhead (no source loaded in it, so it does not come back here), the hover dwell kept as it was; the editor is
+    /// swapped back and the source playhead set to where the tick left the reel. `None` when nothing is loaded.
+    fn source_tick(&mut self) -> Option<bool> {
+        let reel = self.state.source_reel()?;
+        let at = self.state.source.as_ref()?.at;
+        let mut inner = EditorState::new(reel);
+        inner.seek(at);
+        let outer = self.swap_reel(inner); // STRIASOURCEMEMORY (SR9129): the editor and the play memory swap together
+        let hover = self.hover_ticks;
+        let r = self.tick();
+        self.hover_ticks = hover;
+        let got = self.state.playhead;
+        let _ = self.swap_reel(outer);
+        let _ = self.state.source_seek(got);
+        Some(r)
+    }
+    /// A press (a `BrowserButton` down, or a `BrowserClick` while the surface sends no buttons) on the source ruler strip
+    /// seeks the source to the tick under it and is taken: on the one-Surface face (Role::Whole) or on the split preview
+    /// Surface (Role::Preview). `None` for anything else, with nothing loaded, or while the help shows.
+    fn source_ruler_input(&mut self, msg: &SMessage) -> Option<bool> {
+        if self.help {
+            return None;
+        }
+        let src = self.state.source.as_ref()?.src;
+        let (x, y, n, button) = match *msg {
+            SMessage::BrowserButton { down: true, x, y, surface, .. } => (x, y, surface, true),
+            SMessage::BrowserClick(x, y, n) if !self.buttons => (x, y, n, false),
+            _ => return None,
+        };
+        let role = match self.split {
+            Some(s) if n == s.preview && s.preview != s.tracks => Role::Preview,
+            Some(_) => return None,
+            None if self.takes(msg) => Role::Whole,
+            None => return None,
+        };
+        let l = self.layout_for(role).with_message(self.labels.is_some());
+        let (y0, y1) = src_ruler_band(l)?;
+        if x < 0.0 || x >= l.w as f64 || y < y0 as f64 || y >= y1 as f64 {
+            return None;
+        }
+        let dur = self.state.timeline.source(src)?.duration;
+        if button {
+            self.buttons = true;
+        }
+        if let Err(e) = self.state.source_seek((x * dur as f64 / l.w as f64) as i64) {
+            self.last_error = Some(format!("source: {e}"));
+        }
+        Some(true)
+    }
+}
+
+#[cfg(test)]
+mod striasourceplay_tests {
+    use super::*;
+
+    fn plain(w: u32, h: u32) -> Face {
+        let (tl, src) = synth_fixture();
+        Face::new(EditorState::new(tl), src, (w, h), PixelOrder::Rgba, false)
+    }
+
+    /// With B loaded, play steps the SOURCE playhead through the one play road (one render a tick, the paint shows that
+    /// render, equal to the stopped preview of the same source tick); the timeline playhead, the document and undo stay.
+    #[test]
+    fn striasourceplay_play_steps_the_source_not_the_timeline() {
+        let mut f = plain(320, 160);
+        f.state.seek(4);
+        let tl0 = f.state.timeline.clone();
+        assert!(f.verb("source B") && f.verb("play"));
+        assert!(f.playing);
+        for _ in 0..3 {
+            assert!(f.tick());
+        }
+        assert_eq!(f.state.source.as_ref().map(|m| m.at), Some(2), "three ticks show 0, 1, 2");
+        assert_eq!(f.played().renders, 3);
+        f.paint();
+        let played = f.still().cloned();
+        assert!(played.is_some());
+        let want = preview(&f.state.source_view().unwrap(), &f.sources, 0).unwrap();
+        assert_eq!(played, want, "the played render is B's frame 2");
+        assert_eq!((f.state.playhead, &f.state.timeline, f.state.undo_depth(), f.dirty()), (4, &tl0, 0, false));
+        assert!(f.last_error.is_none(), "{:?}", f.last_error);
+        assert!(f.verb("play"));
+        assert!(!f.tick(), "paused: nothing moves");
+        assert_eq!(f.state.source.as_ref().map(|m| m.at), Some(2));
+    }
+
+    /// Play stops at the reel's last tick and the source playhead stays on it; unloaded, play is the timeline's again.
+    #[test]
+    fn striasourceplay_play_stops_at_the_reels_end() {
+        let mut f = plain(320, 160);
+        assert!(f.verb("source B"));
+        assert_eq!(f.state.source_seek(47), Ok(()));
+        assert!(f.verb("play"));
+        for _ in 0..8 {
+            f.tick();
+        }
+        assert!(!f.playing, "the reel's end stops play");
+        assert_eq!((f.state.source.as_ref().map(|m| m.at), f.state.playhead), (Some(49), 0));
+        assert!(f.verb("unload") && f.verb("play"));
+        assert!(f.tick());
+        assert!(f.state.playhead > 0 || f.played().renders > 0, "the timeline plays");
+    }
+
+    /// The strip paints only while a source is loaded, only on its rows; after unload the canvas is byte-identical.
+    #[test]
+    fn striasourceplay_ruler_paints_only_while_loaded() {
+        let mut f = plain(320, 160);
+        let off = f.paint();
+        let l = f.layout_for(Role::Whole).with_message(false);
+        let (y0, y1) = src_ruler_band(l).expect("a band");
+        assert!(f.verb("source A") && f.verb("src-next") && f.verb("src-in"));
+        assert_eq!(f.state.source_seek(40), Ok(()));
+        assert!(f.verb("src-out"));
+        let on = f.paint();
+        let row = |y: i64| y as usize * 320 * 4;
+        assert_eq!(on[row(y1)..], off[row(y1)..], "nothing under the strip");
+        let px = |x: usize| &on[row(y0) + x * 4..row(y0) + x * 4 + 4];
+        assert_eq!(px(319), view::RULER, "past out: the reel");
+        assert_eq!(px(100), view::TICK, "inside in..out: the range");
+        assert_eq!(px(40 * 320 / 50), PLAYHEAD, "the source playhead");
+        assert!(f.verb("unload"));
+        assert_eq!(f.paint(), off, "unloaded: byte-identical");
+    }
+
+    /// A press on the strip seeks the source (one Surface and the split preview Surface); above the strip, or with nothing
+    /// loaded, the press is not the strip's.
+    #[test]
+    fn striasourceplay_ruler_press_seeks_the_source() {
+        let mut f = plain(320, 160);
+        let l = f.layout_for(Role::Whole).with_message(false);
+        let (y0, _) = src_ruler_band(l).unwrap();
+        let press = |x: f64, y: f64, s: u32| SMessage::BrowserButton { down: true, x, y, mods: 0, surface: s };
+        assert_eq!(f.source_ruler_input(&press(160.0, y0 as f64 + 1.0, 0)), None, "nothing loaded");
+        assert!(f.verb("source B"));
+        assert!(f.on(&press(160.0, y0 as f64 + 1.0, 0)));
+        assert_eq!((f.state.source.as_ref().map(|m| m.at), f.state.playhead), (Some(25), 0));
+        assert_eq!(f.source_ruler_input(&press(160.0, y0 as f64 - 1.0, 0)), None, "above the strip");
+        let mut s = plain(320, 160).on_surfaces(0, 1);
+        assert!(s.verb("source B"));
+        let lp = s.layout_for(Role::Preview).with_message(false);
+        let (p0, _) = src_ruler_band(lp).unwrap();
+        assert!(s.on(&press(80.0, p0 as f64 + 1.0, 0)));
+        assert_eq!(s.state.source.as_ref().map(|m| m.at), Some(12));
+        assert!(!s.on(&press(80.0, 2.0, 0)), "the preview Surface's other presses stay not taken");
+    }
+
+    /// The six Alt chords (GTK's BrowserKey spelling) drive the source words; their one-char text is not taken by them.
+    #[test]
+    fn striasourceplay_alt_chords_drive_the_source_words() {
+        let mut f = plain(320, 160);
+        let key = |f: &mut Face, k: &str| assert!(f.on(&SMessage::BrowserKey(k.into())), "{k}");
+        assert!(f.state.select(0, 1).is_ok());
+        f.state.seek(13);
+        key(&mut f, "Alt+s");
+        assert_eq!(f.state.source.as_ref().map(|m| (m.src, m.at)), Some((timeline_core::SourceId(1), 3)), "match frame");
+        for k in ["Alt+Right", "Alt+i", "Alt+Right", "Alt+Right", "Alt+o", "Alt+Left"] {
+            key(&mut f, k);
+        }
+        assert_eq!(f.state.source.as_ref().map(|m| (m.at, m.marks)), Some((5, (Some(4), Some(6)))));
+        key(&mut f, "Alt+u");
+        assert_eq!(f.state.source, None);
+        assert!(f.last_error.is_none(), "{:?}", f.last_error);
+        assert_eq!((f.state.undo_depth(), f.dirty()), (0, true)); // STRIASOURCEMARKSDOC (SR9180): the reel's marks are the document's
+    }
+}
+
+// ---- STRIASOURCEMEMORY (LEDGER SR9129): the play memory per playhead; the mark words mark the loaded source (named tail block) ----
+// The play road's memory (`PlayAudio::next` / `shown` / `pending`) belongs to the playhead it played: `PlayAudio`'s own
+// fields are the TIMELINE playhead's, [`PlayMemory`] in `PlayAudio::source_mem` the SOURCE playhead's. [`Face::swap_reel`]
+// is THE reel swap (the editor AND the memory, always together; `source_tick` calls it for both swaps), so a source play
+// followed by a timeline play at the same tick (or the other way) starts from its own memory: no skipped tick, and a run
+// that does not continue its own resets the meters and flushes the ring. The paint takes the still of the memory it shows
+// ([`PlayAudio::take_still_of`]). A memory is the reel's it was played on: a different reel loaded starts a fresh one.
+// While a source is loaded the face's `in` / `out` ([`Face::source_in_out`]) go through timeline_core's `mark in` /
+// `mark out`, which mark the source (editor.rs tail STRIASOURCEMEMORY): no commit, no undo step, no dirty.
+
+/// One playhead's play memory: the reel it was played on (`None`: never played), and `PlayAudio`'s three fields.
+#[derive(Default)]
+struct PlayMemory {
+    src: Option<timeline_core::SourceId>,
+    next: Option<i64>,
+    shown: Option<i64>,
+    pending: Option<(i64, Option<Still>)>,
+}
+
+impl PlayAudio {
+    /// The play memory in use swapped with `source_mem` (twice: as it was).
+    fn swap_memory(&mut self) {
+        std::mem::swap(&mut self.next, &mut self.source_mem.next);
+        std::mem::swap(&mut self.shown, &mut self.source_mem.shown);
+        std::mem::swap(&mut self.pending, &mut self.source_mem.pending);
+    }
+    /// [`PlayAudio::take_still`] from the memory of the playhead the paint shows: `src` loaded, the source memory's (only
+    /// when it was played on that reel), else the timeline's. The other memory's pending still is dropped (a pending still
+    /// lives until the next paint).
+    fn take_still_of(&mut self, src: Option<timeline_core::SourceId>, into: &mut Option<Still>, playhead: i64, live: bool) -> bool {
+        let Some(s) = src else {
+            self.source_mem.pending = None;
+            return self.take_still(into, playhead, live);
+        };
+        self.pending = None;
+        if self.source_mem.src != Some(s) {
+            self.source_mem.pending = None;
+            return false;
+        }
+        self.swap_memory();
+        let r = self.take_still(into, playhead, live);
+        self.swap_memory();
+        r
+    }
+}
+
+impl Face {
+    /// THE reel swap: `st` becomes the editor and the old one is returned, the play memory swapped with it. Entering (the
+    /// editor going out has a source loaded) a memory played on another reel is reset for the loaded one first.
+    fn swap_reel(&mut self, st: EditorState) -> EditorState {
+        if let Some(src) = self.state.source.as_ref().map(|m| m.src) {
+            if self.play.source_mem.src != Some(src) {
+                self.play.source_mem = PlayMemory { src: Some(src), ..PlayMemory::default() };
+            }
+        }
+        self.play.swap_memory();
+        std::mem::replace(&mut self.state, st)
+    }
+    /// The face's `in` / `out` while a source is loaded: timeline_core's `mark in` / `mark out` (the loaded source's mark
+    /// at the source playhead); a refusal is `last_error` `"<word>: <error>"`. `None` with nothing loaded.
+    fn source_in_out(&mut self, v: &str) -> Option<bool> {
+        self.state.source.as_ref()?; if self.source_mark_toggle(v) { return Some(true); } // STRIASOURCEMARKS (SR9145): the same tick again clears that source mark (file tail)
+        let w = if v == "in" { "mark in" } else { "mark out" };
+        if let Some(Err(e)) = self.state.verb(w) {
+            self.last_error = Some(format!("{v}: {e}"));
+        }
+        Some(true)
+    }
+}
+
+#[cfg(test)]
+mod striasourcememory_tests {
+    use super::*;
+
+    fn plain() -> Face {
+        let (tl, src) = synth_fixture();
+        Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false)
+    }
+
+    fn src_at(f: &Face) -> Option<i64> {
+        f.state.source.as_ref().map(|m| m.at)
+    }
+
+    /// B played to 2 and paused, unloaded, the timeline played from 2: its first tick renders 2 (not 3).
+    #[test]
+    fn striasourcememory_timeline_play_after_source_play_skips_nothing() {
+        let mut f = plain();
+        assert!(f.verb("source B") && f.verb("play"));
+        for _ in 0..3 {
+            assert!(f.tick());
+            f.paint();
+        }
+        assert_eq!(src_at(&f), Some(2));
+        assert!(f.verb("play") && f.verb("unload"));
+        f.state.seek(2);
+        assert!(f.verb("play") && f.tick());
+        assert_eq!((f.state.playhead, f.played().renders), (2, 4), "the timeline's first played tick is shown at 2");
+        f.paint();
+        assert_eq!(f.still().cloned(), preview(&f.state.timeline, &f.sources, 2).unwrap());
+        assert!(f.last_error.is_none(), "{:?}", f.last_error);
+    }
+
+    /// The timeline played to 2 and paused, B loaded at 2 and played: its first tick renders B's 2 (not 3); the timeline's
+    /// memory comes back after unload (a played tick there continues from 2 to 3).
+    #[test]
+    fn striasourcememory_source_play_after_timeline_play_skips_nothing() {
+        let mut f = plain();
+        assert!(f.verb("play"));
+        for _ in 0..3 {
+            assert!(f.tick());
+            f.paint();
+        }
+        assert_eq!(f.state.playhead, 2);
+        assert!(f.verb("play") && f.verb("source B"));
+        assert_eq!(f.state.source_seek(2), Ok(()));
+        assert!(f.verb("play") && f.tick());
+        assert_eq!(src_at(&f), Some(2), "the source's first played tick is shown at 2");
+        f.paint();
+        assert_eq!(f.still().cloned(), preview(&f.state.source_reel().unwrap(), &f.sources, 2).unwrap());
+        assert!(f.verb("play") && f.verb("unload") && f.verb("play") && f.tick());
+        assert_eq!(f.state.playhead, 3, "the timeline's own memory: 2 was shown, so it steps on");
+    }
+
+    /// A source tick's still not yet painted is not the timeline's after unload: the paint renders the timeline's frame and
+    /// both memories' pending stills are gone.
+    #[test]
+    fn striasourcememory_unpainted_source_still_is_not_the_timelines() {
+        let mut f = plain();
+        assert!(f.verb("source B") && f.verb("play") && f.tick());
+        assert!(f.verb("play") && f.verb("unload"));
+        assert_eq!(f.state.playhead, 0);
+        f.paint();
+        assert_eq!(f.still().cloned(), preview(&f.state.timeline, &f.sources, 0).unwrap());
+        assert!(f.play.pending.is_none() && f.play.source_mem.pending.is_none());
+    }
+
+    /// With B loaded, `in` / `out` and the keys `I` / `O` / `X` mark B at the source playhead (the timeline's marks, undo
+    /// and dirty untouched); a refused mark is named; unloaded they are the timeline's again.
+    #[test]
+    fn striasourcememory_mark_words_mark_the_loaded_source() {
+        let mut f = plain();
+        f.state.seek(7);
+        let text = |f: &mut Face, k: &str| assert!(f.on(&SMessage::BrowserText(k.into())), "{k}");
+        assert!(f.verb("source B") && f.verb("src-next") && f.verb("in"));
+        assert!(f.verb("src-next") && f.verb("src-next") && f.verb("out"));
+        assert_eq!(f.state.source.as_ref().map(|m| m.marks), Some((Some(1), Some(3))));
+        assert!(f.verb("src-next"));
+        text(&mut f, "I");
+        assert_eq!(f.last_error.take(), Some(format!("mark in: {}", EditError::Marks)), "in not before out");
+        text(&mut f, "O");
+        assert_eq!(f.state.source.as_ref().map(|m| m.marks), Some((Some(1), Some(4))));
+        text(&mut f, "X");
+        assert_eq!(f.state.source.as_ref().map(|m| m.marks), Some((None, None)));
+        assert!(f.verb("out") && f.verb("src-prev") && f.verb("in"));
+        assert_eq!(f.state.source.as_ref().map(|m| m.marks), Some((Some(3), Some(4))));
+        assert!(f.last_error.is_none(), "{:?}", f.last_error);
+        assert_eq!((f.marks(), f.state.undo_depth(), f.dirty()), ((None, None), 0, true)); // STRIASOURCEMARKSDOC (SR9180): the reel's marks are the document's
+        assert!(f.verb("unload") && f.verb("in"));
+        assert_eq!((f.marks(), f.state.undo_depth()), ((Some(7), None), 1));
+    }
+}
+
+// ---- STRIASOURCEMARKS (LEDGER SR9145): the face's in / out toggle the source marks; a load starts its play memory fresh (named tail block) ----
+// With a source loaded the face's `in` / `out` ([`Face::source_in_out`]) pressed again at the source tick its mark already
+// sits on clear that source mark, as they toggle the timeline's marks unloaded ([`Face::source_mark_toggle`]; session
+// state: no commit, no undo step, no dirty). Every successful load on the face's two load roads (a `source` word through
+// [`Face::verb`], the bin's Shift release [`Face::bin_load`]) starts the source playhead's play memory fresh
+// ([`Face::forget_source_play`]), so a reload of the same reel at the tick last shown plays that tick (no skip, meters
+// reset). A refused load and `unload` keep the memory. The kernel Player never loads a source: unchanged.
+
+impl Face {
+    /// The face's `in` / `out` while a source is loaded, at the source tick that edge's mark already sits on: that mark
+    /// cleared, true. False otherwise (nothing loaded, or the mark elsewhere: the set road).
+    fn source_mark_toggle(&mut self, v: &str) -> bool {
+        let Some(m) = self.state.source.as_mut() else { return false };
+        let at = m.at;
+        let Some(marks) = timeline_core::editor::mark_toggle(m.marks, if v == "in" { Edge::In } else { Edge::Out }, at) else { return false }; // STRIAMARKKEYSTOGGLE (SR9163): the one mark toggle rule (editor.rs tail)
+        self.state.keep_source_marks(marks); // STRIASOURCEMARKSDOC (SR9180): the monitor and its reel's document marks (timeline_core editor.rs tail)
+        true
+    }
+    /// The source playhead's play memory forgotten: the next source play starts fresh (its reel stamped by `swap_reel`).
+    fn forget_source_play(&mut self) {
+        self.play.source_mem = PlayMemory::default();
+    }
+    /// `r`, timeline_core's answer to word `v`; a successful `source` word (a load) forgets the source play memory first.
+    fn source_reloaded(&mut self, v: &str, r: Result<(), EditError>) -> Result<(), EditError> {
+        if r.is_ok() && v.split_ascii_whitespace().next() == Some("source") {
+            self.forget_source_play();
+        }
+        r
+    }
+}
+
+#[cfg(test)]
+mod striasourcemarks_tests {
+    use super::*;
+
+    fn plain() -> Face {
+        let (tl, src) = synth_fixture();
+        Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false)
+    }
+
+    fn src_marks(f: &Face) -> Option<(Option<i64>, Option<i64>)> {
+        f.state.source.as_ref().map(|m| m.marks)
+    }
+
+    /// With B loaded, `in` / `out` again at the source tick the mark sits on clear that mark (the other kept); the
+    /// timeline's marks, undo and dirty stay.
+    #[test]
+    fn striasourcemarks_in_out_again_clears_the_source_mark() {
+        let mut f = plain();
+        assert!(f.verb("source B") && f.verb("src-next") && f.verb("in"));
+        assert!(f.verb("src-next") && f.verb("src-next") && f.verb("out"));
+        assert_eq!(src_marks(&f), Some((Some(1), Some(3))));
+        assert!(f.verb("out"));
+        assert_eq!(src_marks(&f), Some((Some(1), None)), "out again at 3 clears out");
+        assert!(f.verb("src-prev") && f.verb("src-prev") && f.verb("in"));
+        assert_eq!(src_marks(&f), Some((None, None)), "in again at 1 clears in");
+        assert!(f.verb("in"));
+        assert_eq!(src_marks(&f), Some((Some(1), None)), "and sets it again");
+        assert!(f.last_error.is_none(), "{:?}", f.last_error);
+        assert_eq!((f.marks(), f.state.undo_depth(), f.dirty()), ((None, None), 0, true)); // STRIASOURCEMARKSDOC (SR9180): the reel's marks are the document's
+    }
+
+    /// B played to 2 and paused, reloaded (after `unload`, then while loaded) and sought to 2: the first played tick
+    /// renders 2, not 3, and the paint shows B's frame 2.
+    #[test]
+    fn striasourcemarks_reload_resets_the_play_memory() {
+        let mut f = plain();
+        assert!(f.verb("source B") && f.verb("play"));
+        for _ in 0..3 {
+            assert!(f.tick());
+            f.paint();
+        }
+        assert_eq!(f.state.source.as_ref().map(|m| m.at), Some(2));
+        assert!(f.verb("play") && f.verb("unload") && f.verb("source B"));
+        assert_eq!(f.state.source_seek(2), Ok(()));
+        assert!(f.verb("play") && f.tick());
+        assert_eq!((f.state.source.as_ref().map(|m| m.at), f.played().renders), (Some(2), 4), "reloaded: 2 is played");
+        f.paint();
+        assert_eq!(f.still().cloned(), preview(&f.state.source_reel().unwrap(), &f.sources, 2).unwrap());
+        assert!(f.verb("play") && f.verb("source B"));
+        assert_eq!(f.state.source_seek(2), Ok(()));
+        assert!(f.verb("play") && f.tick());
+        assert_eq!((f.state.source.as_ref().map(|m| m.at), f.played().renders), (Some(2), 5), "loaded again while loaded: 2 is played");
+        assert!(f.last_error.is_none(), "{:?}", f.last_error);
+        assert_eq!((f.state.playhead, f.state.undo_depth(), f.dirty()), (0, 0, false));
+    }
+
+    /// The bin's Shift release is a load road too: B played after a bin load, paused, loaded again from the bin: the
+    /// source play memory is fresh.
+    #[test]
+    fn striasourcemarks_bin_load_resets_the_play_memory() {
+        let mut f = plain().on_surfaces(0, 1).with_bin(2);
+        let (x, y) = view::bin_point(1);
+        let shift_up = SMessage::BrowserButton { down: false, x, y, mods: bandy::MOD_SHIFT, surface: 2 };
+        assert!(f.on(&shift_up));
+        assert!(f.verb("play"));
+        for _ in 0..3 {
+            assert!(f.tick());
+        }
+        assert!(f.verb("play"));
+        assert_eq!((f.state.source.as_ref().map(|m| m.at), f.play.source_mem.shown), (Some(2), Some(2)));
+        assert!(f.on(&shift_up));
+        let m = &f.play.source_mem;
+        assert!(m.src.is_none() && m.shown.is_none() && m.next.is_none() && m.pending.is_none());
+        assert_eq!(f.state.source.as_ref().map(|m| m.at), Some(0));
+    }
+}
+
+// ---- STRIAMARKKEYSTOGGLE (LEDGER SR9163): keys I / O go through the one mark toggle (named tail block) ----
+// The keys `I` / `O` try timeline_core's `EditorState::mark_toggle_word` before the editor's set road, so pressed again at
+// the tick their mark sits on they clear it: the timeline's (one commit) or, with a source loaded, the source's (session
+// state). The face's `in` / `out` toggles ([`Face::mark_verb`], [`Face::source_mark_toggle`]) read the same pure
+// `timeline_core::editor::mark_toggle`. The editor's `mark in` / `mark out` words still set (owed NLE-MARK-WORD-TOGGLE).
+
+#[cfg(test)]
+mod striamarkkeystoggle_tests {
+    use super::*;
+
+    fn plain() -> Face {
+        let (tl, src) = synth_fixture();
+        Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false)
+    }
+
+    fn text(f: &mut Face, k: &str) {
+        assert!(f.on(&SMessage::BrowserText(k.into())), "{k}");
+    }
+
+    /// Unloaded, `I` / `O` again at the tick the mark sits on clear the timeline's mark (one commit each, undo-able).
+    #[test]
+    fn striamarkkeystoggle_keys_i_o_again_clear_the_timeline_mark() {
+        let mut f = plain();
+        f.state.seek(5);
+        text(&mut f, "I");
+        assert_eq!((f.marks(), f.state.undo_depth()), ((Some(5), None), 1));
+        text(&mut f, "I");
+        assert_eq!((f.marks(), f.state.undo_depth()), ((None, None), 2), "I again at 5 clears in");
+        f.state.seek(15);
+        text(&mut f, "O");
+        assert_eq!(f.marks(), (None, Some(15)));
+        text(&mut f, "O");
+        assert_eq!((f.marks(), f.state.undo_depth()), ((None, None), 4), "O again at 15 clears out");
+        assert!(f.on(&SMessage::BrowserKey("Ctrl+z".into())));
+        assert_eq!(f.marks(), (None, Some(15)), "undo restores the cleared out mark");
+        assert!(f.last_error.is_none(), "{:?}", f.last_error);
+    }
+
+    /// With B loaded, `I` / `O` again at the source tick the mark sits on clear the source's mark; the timeline's marks,
+    /// undo and dirty stay.
+    #[test]
+    fn striamarkkeystoggle_keys_i_o_again_clear_the_source_mark() {
+        let mut f = plain();
+        assert!(f.verb("source B") && f.verb("src-next"));
+        text(&mut f, "I");
+        assert_eq!(f.state.source.as_ref().map(|m| m.marks), Some((Some(1), None)));
+        text(&mut f, "I");
+        assert_eq!(f.state.source.as_ref().map(|m| m.marks), Some((None, None)), "I again at 1 clears in");
+        assert!(f.verb("src-next") && f.verb("src-next"));
+        text(&mut f, "O");
+        assert_eq!(f.state.source.as_ref().map(|m| m.marks), Some((None, Some(3))));
+        text(&mut f, "O");
+        assert_eq!(f.state.source.as_ref().map(|m| m.marks), Some((None, None)), "O again at 3 clears out");
+        assert!(f.last_error.is_none(), "{:?}", f.last_error);
+        assert_eq!((f.marks(), f.state.undo_depth(), f.dirty()), ((None, None), 0, false));
+    }
+}
+
+// ---- STRIASOURCEMARKSDOC (LEDGER SR9180): each reel keeps its own source marks, on the document (named tail block) ----
+// The face's source mark writes go through timeline_core's `EditorState::keep_source_marks` (the loaded monitor and its
+// reel's `Source::marks`), so a reel loaded again shows its own marks, the document is dirty while they differ from the
+// saved ones, and `save` writes them (`* UNA SRCMARK`, timeline_core edl.rs tail). No undo step.
+
+#[cfg(test)]
+mod striasourcemarksdoc_tests {
+    use super::*;
+
+    fn plain() -> Face {
+        let (tl, src) = synth_fixture();
+        Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false)
+    }
+
+    /// B's marks survive loading A and B again, and the document's text carries them: reopened, B shows them.
+    #[test]
+    fn striasourcemarksdoc_face_reel_marks_survive_reload_and_save() {
+        let mut f = plain();
+        assert!(f.verb("source B") && f.verb("src-next") && f.verb("in"));
+        assert!(f.verb("source A") && f.verb("src-next") && f.verb("src-next") && f.verb("out"));
+        assert!(f.verb("source B"));
+        assert_eq!(f.state.source.as_ref().map(|m| m.marks), Some((Some(1), None)), "B's marks again");
+        assert!(f.verb("source A"));
+        assert_eq!(f.state.source.as_ref().map(|m| m.marks), Some((None, Some(2))), "A's marks again");
+        assert!(f.last_error.is_none(), "{:?}", f.last_error);
+        let text = timeline_core::edl::write(&f.state.timeline, "SRCMARK").unwrap();
+        assert!(text.contains("* UNA SRCMARK A - 2\n* UNA SRCMARK B 1 -\n"), "{text}");
+        let (_, src) = synth_fixture();
+        let mut g = Face::new(EditorState::open(&text, 25).unwrap(), src, (320, 160), PixelOrder::Rgba, false);
+        assert!(g.verb("source B"));
+        assert_eq!(g.state.source_line().as_deref(), Some("source B 00:00:00:00  in 00:00:00:01  out --"));
+        assert!(!g.dirty(), "opened: clean");
+    }
+
+    /// A source mark dirties the document and makes no undo step; cleared back to the saved marks it reads clean.
+    #[test]
+    fn striasourcemarksdoc_face_marking_dirties() {
+        let mut f = plain();
+        assert!(f.verb("source B") && f.verb("src-next") && f.verb("in"));
+        assert_eq!((f.state.undo_depth(), f.dirty()), (0, true));
+        assert!(f.verb("in"), "in again at its mark clears it");
+        assert_eq!(f.state.source.as_ref().map(|m| m.marks), Some((None, None)));
+        assert_eq!((f.state.undo_depth(), f.dirty()), (0, false));
+    }
+}
+
+// ---- STRIASOURCEKEPT (LEDGER SR9206): the source monitor reopens from the document (named tail block) ----
+// `save` writes the loaded monitor onto the document (timeline_core's `EditorState::keep_source_mon`, `* UNA SOURCEMON`)
+// and every face open loads it back here through timeline_core's `EditorState::open_source_mon` (the one load road). A
+// saved reel the document lacks, or a tick past it, opens with nothing loaded and the message row names it
+// (`sourcemon: <why>`). Loading, stepping or playing the monitor does not dirty the document.
+
+impl Face {
+    /// The face with the document's saved source monitor loaded; a refusal is `last_error`.
+    fn source_mon_opened(mut self) -> Face {
+        if let Err(e) = self.state.open_source_mon() {
+            self.last_error = Some(format!("sourcemon: {e}"));
+        }
+        self
+    }
+}
+
+#[cfg(test)]
+mod striasourcekept_tests {
+    use super::*;
+
+    fn plain() -> Face {
+        let (tl, src) = synth_fixture();
+        Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false)
+    }
+
+    /// B loaded and stepped to 3 does not dirty; the saved text carries it and a face opened on it shows B at 3, clean.
+    #[test]
+    fn striasourcekept_face_reopens_the_saved_monitor() {
+        let mut f = plain();
+        assert!(f.verb("source B") && f.verb("src-next") && f.verb("src-next") && f.verb("src-next"));
+        assert!(f.last_error.is_none(), "{:?}", f.last_error);
+        assert_eq!((f.state.undo_depth(), f.dirty()), (0, false), "a monitor change is not an edit");
+        f.state.keep_source_mon();
+        let text = timeline_core::edl::write(&f.state.timeline, "SOURCEMON").unwrap();
+        assert!(text.contains("* UNA SOURCEMON B 3\n"), "{text}");
+        let (_, src) = synth_fixture();
+        let g = Face::new(EditorState::open(&text, 25).unwrap(), src, (320, 160), PixelOrder::Rgba, false);
+        assert!(g.last_error.is_none(), "{:?}", g.last_error);
+        assert_eq!(g.state.source_line().as_deref(), Some("source B 00:00:00:03  in --  out --"));
+        assert_eq!((g.state.undo_depth(), g.dirty()), (0, false), "opened: clean");
+    }
+
+    /// A saved reel the document lacks opens the document with nothing loaded, named on the message row.
+    #[test]
+    fn striasourcekept_face_unknown_reel_opens_unloaded() {
+        let (mut tl, src) = synth_fixture();
+        tl.source_mon = Some(("Z".to_string(), 1));
+        let f = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
+        assert_eq!(f.state.source, None);
+        assert_eq!(f.last_error.as_deref(), Some("sourcemon: no such source"));
+        assert_eq!((f.state.timeline.clone(), f.dirty()), (tl, false));
     }
 }

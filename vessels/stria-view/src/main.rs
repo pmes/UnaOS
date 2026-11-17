@@ -56,12 +56,13 @@ struct Cli {
     two: bool,
     split: bool,
     mute: bool,
+    bin: bool, // STRIAPROJECTBIN (SR885): `--bin` puts the source bin Surface under the split tree's tracks (file tail)
 }
 
 /// SURFACEID (SR332): the second Surface of `--two-surfaces` (no painter: a press on it must not reach the editor).
 const AUX_SURFACE: &str = "stria.nle.aux";
 
-const USAGE: &str = "usage: stria-view <edl> [--fps N] --src REEL=<media> ... | --synth  [--size WxH] [--do SCRIPT] [--out shot.rgba] [--labels] [--two-surfaces | --split] [--mute]  (SCRIPT: verbs, at:T:ROW, ruler:T, press:X:Y, move:X:Y, release, key:NAME, wheel:N, marquee:X0:Y0:X1:Y1, shift:TOKEN, alt:TOKEN, transition:T:I, meters, tick:N, aux:TOKEN)";
+const USAGE: &str = "usage: stria-view <edl> [--fps N] --src REEL=<media> ... | --synth  [--size WxH] [--do SCRIPT] [--out shot.rgba] [--labels] [--two-surfaces | --split [--bin]] [--mute]  (SCRIPT: verbs, at:T:ROW, ruler:T, press:X:Y, move:X:Y, release, key:NAME, wheel:N, marquee:X0:Y0:X1:Y1, shift:TOKEN, alt:TOKEN, transition:T:I, meters, tick:N, aux:TOKEN, bin:ROW, binsize:W:H, binwheel:N, source:REEL, binload:ROW)";
 
 fn die(msg: String) -> ! {
     eprintln!("stria-view: {msg}");
@@ -69,7 +70,7 @@ fn die(msg: String) -> ! {
 }
 
 fn cli() -> Cli {
-    let mut c = Cli { edl: None, synth: false, fps: 25, srcs: Vec::new(), size: (960, 540), script: None, out: None, labels: false, two: false, split: false, mute: false };
+    let mut c = Cli { edl: None, synth: false, fps: 25, srcs: Vec::new(), size: (960, 540), script: None, out: None, labels: false, two: false, split: false, mute: false, bin: false };
     let mut a = std::env::args().skip(1);
     while let Some(arg) = a.next() {
         match arg.as_str() {
@@ -78,6 +79,7 @@ fn cli() -> Cli {
             "--two-surfaces" => c.two = true,
             "--split" => c.split = true,
             "--mute" => c.mute = true, // NLEPLAYAUDIO (SR676): the window plays no sound
+            "--bin" => c.bin = true, // STRIAPROJECTBIN (SR885): the source bin Surface (with --split)
             "--fps" => c.fps = a.next().and_then(|s| s.parse().ok()).unwrap_or_else(|| die(USAGE.into())),
             "--size" => {
                 let v = a.next().unwrap_or_default();
@@ -99,7 +101,7 @@ fn cli() -> Cli {
             _ => die(USAGE.into()),
         }
     }
-    if (c.edl.is_none() && !c.synth) || (c.two && c.split) {
+    if (c.edl.is_none() && !c.synth) || (c.two && c.split) || (c.bin && !c.split) { // STRIAPROJECTBIN (SR885): the bin rides the split tree
         die(USAGE.into());
     }
     c
@@ -186,6 +188,7 @@ fn token(face: &Face, tok: &str) -> Option<Vec<SMessage>> {
         ["wheel", n] => SMessage::BrowserScroll(0.0, -nle_face::WHEEL_STEP * px(n)?, 0),
         [v] if nle_face::VERBS.contains(v) => SMessage::Input { target: SURFACE.into(), text: v.to_string() },
         [w @ ("kind" | "ease" | "opacity" | "opacity-key"), arg] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {arg}") }, // STRIAOPACITYKEYSFACE (SR9085): `opacity-key:40`; STRIAOPACITYFACE (SR898): `opacity:50`; NLETRANSITIONFACE (SR691): `kind:W007`, `ease:in`
+        [w @ ("insert" | "overwrite"), reel, a, b] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {reel} {a} {b}") }, // STRIAINSERTOVERWRITE (SR852): `insert:A:13:23` (frames: `:` is the token separator)
         ["help"] => SMessage::Input { target: SURFACE.into(), text: "help".into() }, // NLE5DKEYSHELP (SR744) / NLE5DKEYSHELPBUTTON (SR765): the keys help word and button
         _ => return None,
     };
@@ -204,7 +207,7 @@ fn drive_on(face: &mut Face, script: &str, surfaces: Option<(u32, u32)>, presses
     let mut errors = Vec::new();
     for tok in script.split(',').filter(|t| !t.is_empty()) {
         let (tok, aux) = match tok.strip_prefix("aux:") { Some(rest) => (rest, true), None => (tok, false) };
-        match if tok == "meters" { face.feed_meters(face.state.playhead, 1); Some(Vec::new()) } else { tick_token(face, tok).or_else(|| token(face, tok)) } { // STRIAINFOREELHOVERDELAY (SR789): `tick:<n>` steps the face clock n times (file tail)
+        match if tok == "meters" { face.feed_meters(face.state.playhead, 1); Some(Vec::new()) } else { tick_token(face, tok).or_else(|| bin_token(face, tok)).or_else(|| binmore_token(face, tok)).or_else(|| source_token(face, tok)).or_else(|| token(face, tok)) } { // STRIAINFOREELHOVERDELAY (SR789): `tick:<n>` steps the face clock n times (file tail); STRIAPROJECTBIN (SR885): `bin:<row>` clicks the bin (file tail); STRIABINMORE (SR976): `binsize:<w>:<h>` / `binwheel:<n>` (file tail); STRIASOURCEVIEWER (SR9045): `source:<reel>` / `binload:<row>` (file tail)
             Some(ms) => {
                 for mut m in ms {
                     if let (Some((editor, other)), Some(s)) = (surfaces, m.surface_mut()) {
@@ -237,7 +240,7 @@ fn witness(c: &Cli, mut face: Face) -> i32 {
     let mut errors = drive_on(&mut face, c.script.as_deref().unwrap_or(""), surfaces, &mut presses);
     let blits = face.frames();
     let fnvs = blits_json(c, &blits);
-    let Some(SMessage::SurfaceBlit { width, height, pixels, .. }) = blits.into_iter().last() else { return 1 };
+    let Some(SMessage::SurfaceBlit { width, height, pixels, .. }) = blits.into_iter().filter(|m| !matches!(m, SMessage::SurfaceBlit { url, .. } if url == nle_face::BIN_SURFACE)).last() else { return 1 }; // STRIAPROJECTBIN (SR885): w / h / fnv stay the tracks blit's with --bin
     if let Some(e) = face.last_error.take() {
         errors.push(e);
     }
@@ -253,7 +256,7 @@ fn witness(c: &Cli, mut face: Face) -> i32 {
     let clip = st.selected().map(|c| format!("\"{}:{}:{}\"", c.at, c.src_in, c.src_out)).unwrap_or_else(|| "null".into());
     let err = errors.join("; ").replace('"', "'");
     let meters = meters_json(c, &face) + &help_json(&face); // NLE5DKEYSHELP (SR744): `"help":true` while the keys help shows (file tail)
-    let presses = presses_json(c, &presses); let export = export_json(&face) + &range_json(&face) + &reel_json(&face); // NLEFACEEXPORT (SR694): the running export's reading (file tail); NLE5DEXPORTRANGE (SR717): the marks' range (file tail); STRIAINFOREEL (SR743): the selected reel (file tail)
+    let presses = presses_json(c, &presses); let export = export_json(&face) + &range_json(&face) + &reel_json(&face) + &bin_json(c, &face) + &bin_top_json(c, &face) + &source_json(&face); // NLEFACEEXPORT (SR694): the running export's reading (file tail); NLE5DEXPORTRANGE (SR717): the marks' range (file tail); STRIAINFOREEL (SR743): the selected reel (file tail); STRIAPROJECTBIN (SR885): the bin's rows with --bin (file tail); STRIASOURCEVIEWER (SR9045): the loaded source (file tail)
     println!(
         "{{\"playhead\":{},\"tracks\":{},\"clips\":{},\"selection\":{sel},\"clip\":{clip},\"playing\":{},\"rate\":{},\"undo\":{},\"zoom\":{},\"w\":{width},\"h\":{height},\"fnv\":\"{:016x}\",\"errors\":\"{err}\",\"set\":{},\"transition\":{},\"dirty\":{}{meters}{presses}{fnvs}{export}{}}}",
         st.playhead,
@@ -422,7 +425,7 @@ mod tests {
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(face.state.timeline, tl0.trim_in(0, 1, 3).unwrap());
         assert_eq!(presses, vec![(0, false), (1, true)]);
-        let c = Cli { edl: None, synth: true, fps: 25, srcs: Vec::new(), size: (320, 160), script: None, out: None, labels: false, two: true, split: false, mute: false };
+        let c = Cli { edl: None, synth: true, fps: 25, srcs: Vec::new(), size: (320, 160), script: None, out: None, labels: false, two: true, split: false, mute: false, bin: false };
         assert_eq!(presses_json(&c, &presses), r#","presses":[[0,false],[1,true]]"#);
         assert_eq!(presses_json(&Cli { two: false, ..c }, &presses), "");
     }
@@ -518,6 +521,8 @@ fn transport() -> TetraNode {
         button("kind", "Kind"), button("ease", "Ease"), // NLETRANSITIONFACE (SR691): the selected transition's kind / ease cycle
         button("slip-", "Slip -"), button("slip+", "Slip +"), button("slide-", "Slide -"), button("slide+", "Slide +"), // NLE3ESLIPFACE (SR737): one-frame slip / slide of the selected clip
         button("opacity-", "Opacity -"), button("opacity+", "Opacity +"), button("opacity-key", "Key"), button("opacity-unkey", "Unkey"), // STRIAOPACITYKEYSFACE (SR9085): the opacity point at the playhead set / cleared (THE `opacity-key` / `opacity-unkey` verbs); STRIAOPACITYFACE (SR898): the selected clips' opacity 10 % down / up (THE `opacity-` / `opacity+` verbs)
+        button("insert", "Insert"), button("overwrite", "Overwrite"), // STRIAINSERTOVERWRITE (SR852): the selected clip's source range at the playhead, rippling / over its track
+        button("source", "Source"), button("src-prev", "Src <"), button("src-next", "Src >"), button("src-in", "Src In"), button("src-out", "Src Out"), button("unload", "Unload"), // STRIASOURCEVIEWER (SR9045): the source monitor (load the selected clip's reel, step, mark, unload)
         button("help", "?"), // NLE5DKEYSHELPBUTTON (SR765): the keys help overlay on / off (THE `help` verb, like `?`)
     ])
 }
@@ -529,14 +534,14 @@ fn split_tree() -> TetraNode {
 
 /// The tree this run declares: `--split`'s, else the editor tree (with `--two-surfaces` its aux Surface).
 fn tree(c: &Cli) -> TetraNode {
-    if c.split { split_tree() } else if c.two { editor_tree_for(true) } else { editor_tree() }
+    if c.split { bin_tree(c, split_tree()) } else if c.two { editor_tree_for(true) } else { editor_tree() }
 }
 
 /// The face routed by the tree's `SurfaceMap`: split over the preview and tracks Surfaces, else on the editor's.
 fn route(c: &Cli, face: Face) -> Face {
     let map = SurfaceMap::of(&tree(c));
     if c.split {
-        face.on_surfaces(map.number(PREVIEW_SURFACE).unwrap_or(0), map.number(TRACKS_SURFACE).unwrap_or(1))
+        bin_route(c, &map, face.on_surfaces(map.number(PREVIEW_SURFACE).unwrap_or(0), map.number(TRACKS_SURFACE).unwrap_or(1))) // STRIAPROJECTBIN (SR885): and the bin's Surface with --bin (file tail)
     } else {
         face.on_surface(map.number(SURFACE).unwrap_or(0))
     }
@@ -570,7 +575,7 @@ mod split_tests {
         let TetraNode::VStack(top) = split_tree() else { panic!("not a VStack") };
         let TetraNode::VStack(one) = editor_tree() else { panic!("not a VStack") };
         assert_eq!(format!("{:?}", top[1]), format!("{:?}", one[1]), "the one transport row");
-        let c = Cli { edl: None, synth: true, fps: 25, srcs: Vec::new(), size: (320, 160), script: None, out: None, labels: false, two: false, split: true, mute: false };
+        let c = Cli { edl: None, synth: true, fps: 25, srcs: Vec::new(), size: (320, 160), script: None, out: None, labels: false, two: false, split: true, mute: false, bin: false };
         let (tl, src) = nle_face::synth_fixture();
         let tl0 = tl.clone();
         let mut face = route(&c, Face::new(EditorState::new(tl), src, c.size, PixelOrder::Rgba, false));
@@ -949,11 +954,263 @@ mod striaopacitykeysface_tests {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
         let n = ids.len();
-        assert_eq!(&ids[n - 3..], &["opacity-key".to_string(), "opacity-unkey".to_string(), "help".to_string()]);
+        assert_eq!(&ids[n - 11..n - 8], &["opacity-key".to_string(), "opacity-unkey".to_string(), "insert".to_string()]); // merge of exec-rmbp-striasourcekept (SR852 / SR9045): the source words now sit between the opacity pair and help
         let errors = drive(&mut face, "opacity-unkey");
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(face.message_text().as_deref(), Some("opacity key cleared at 12"));
         assert_eq!(face.state.selected().map(|c| c.opacity_keys.is_empty()), Some(true));
         println!("striaopacitykeysface: buttons {:?}", &ids[n - 3..]);
+    }
+}
+
+// ---- STRIAINSERTOVERWRITE (LEDGER SR852): the insert / overwrite buttons and the `--do` argument token (named tail block) ----
+
+#[cfg(test)]
+mod striainsertoverwrite_tests {
+    use super::*;
+    use timeline_core::{Clip, SourceId};
+
+    fn face() -> Face {
+        let (tl, src) = nle_face::synth_fixture();
+        Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false)
+    }
+
+    /// STRIAINSERTOVERWRITE M3: the two buttons sit just before `help`; `--do at:12:0,ruler:15,insert` lays the selected
+    /// B 0..10 at 15 on V1 (the witness's `"clip"` reads `15:0:10`), A1 untouched; `insert:A:13:23` is the face's word.
+    #[test]
+    fn striainsertoverwrite_buttons_and_token() {
+        let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
+        let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
+        assert_eq!(ids[ids.len() - 9..], ["insert", "overwrite", "source", "src-prev", "src-next", "src-in", "src-out", "unload", "help"]); // STRIASOURCEVIEWER (SR9045): the source monitor's six buttons before help
+        let mut f = face();
+        let a1 = f.state.timeline.tracks[1].clone();
+        let errors = drive(&mut f, "at:12:0,ruler:15,insert");
+        assert!(errors.is_empty(), "{errors:?}");
+        let c = f.state.selected().expect("the laid clip selected");
+        assert_eq!(format!("{}:{}:{}", c.at, c.src_in, c.src_out), "15:0:10");
+        assert_eq!((c.src, f.state.playhead, f.state.timeline.tracks[0].clips.iter().map(|c| c.end()).max()), (SourceId(1), 25, Some(45)));
+        assert_eq!(f.state.timeline.tracks[1], a1, "insert ripples only the target track");
+        assert!(matches!(token(&f, "insert:A:13:23").as_deref(), Some([SMessage::Input { text, .. }]) if text == "insert A 13 23"));
+        let mut g = face();
+        let errors = drive(&mut g, "ruler:5,overwrite:A:40:45");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(g.state.timeline.tracks[0].clips[1], Clip::new(SourceId(0), 40, 45, 5));
+        println!("striainsertoverwrite witness: at:12:0,ruler:15,insert -> clip 15:0:10, V1 end 45; overwrite:A:40:45 at 5");
+    }
+}
+
+// ---- STRIAPROJECTBIN (LEDGER SR885): the bin Surface in the split tree, the `bin:<row>` token, the witness's bin rows (named tail block) ----
+
+/// `--bin`: the split tree with the source bin Surface ([`nle_face::BIN_SURFACE`]) last, so it is number 2 and the
+/// preview / tracks numbers stay 0 / 1. Without `--bin` the tree is returned unchanged.
+fn bin_tree(c: &Cli, t: TetraNode) -> TetraNode {
+    match t {
+        TetraNode::VStack(mut v) if c.bin => {
+            v.push(TetraNode::Surface { id: nle_face::BIN_SURFACE.into() });
+            TetraNode::VStack(v)
+        }
+        t => t,
+    }
+}
+
+/// `--bin`: the split face with its bin on the tree's bin Surface (`Face::with_bin`).
+fn bin_route(c: &Cli, map: &SurfaceMap, face: Face) -> Face {
+    if c.bin { face.with_bin(map.number(nle_face::BIN_SURFACE).unwrap_or(2)) } else { face }
+}
+
+/// `bin:<row>`: a click on that bin row, stamped with the bin's Surface number and sent through `Face::on` here (so
+/// `drive_on`'s stamping does not move it to the tracks Surface). `None` with no bin (a bad token).
+fn bin_token(face: &mut Face, tok: &str) -> Option<Vec<SMessage>> {
+    let row = tok.strip_prefix("bin:")?.parse::<usize>().ok()?;
+    let b = face.bin()?;
+    let (x, y) = timeline_core::view::bin_point(row);
+    face.on(&SMessage::BrowserClick(x, y, b.n));
+    Some(Vec::new())
+}
+
+/// The witness's `"bin"` field with `--bin` only: each source's reel, duration as timecode and kind (the default line is
+/// unchanged).
+fn bin_json(c: &Cli, face: &Face) -> String {
+    if !c.bin {
+        return String::new();
+    }
+    let tl = &face.state.timeline;
+    let fps = tl.fps().unwrap_or(25);
+    let rows: Vec<String> = timeline_core::view::bin_rows(tl)
+        .iter()
+        .map(|r| format!("{{\"reel\":\"{}\",\"dur\":\"{}\",\"kind\":\"{}\"}}", r.reel.replace('"', "'"), edl::timecode(r.duration, fps), r.kind.name()))
+        .collect();
+    format!(",\"bin\":[{}]", rows.join(","))
+}
+
+#[cfg(test)]
+mod striaprojectbin_tests {
+    use super::*;
+    use timeline_core::{Clip, Mode, SourceId};
+
+    fn bin_cli() -> Cli {
+        Cli { edl: None, synth: true, fps: 25, srcs: Vec::new(), size: (320, 160), script: None, out: None, labels: false, two: false, split: true, mute: false, bin: true }
+    }
+
+    /// `--split --bin` numbers the bin Surface 2 (preview 0, tracks 1); `--split` alone is today's tree; the routed face
+    /// carries the bin and its three blits.
+    #[test]
+    fn striaprojectbin_tree_numbers_the_bin_two() {
+        let c = bin_cli();
+        let m = SurfaceMap::of(&tree(&c));
+        assert_eq!((m.number(PREVIEW_SURFACE), m.number(TRACKS_SURFACE), m.number(nle_face::BIN_SURFACE)), (Some(0), Some(1), Some(2)));
+        assert_eq!(format!("{:?}", tree(&Cli { bin: false, ..bin_cli() })), format!("{:?}", split_tree()));
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = route(&c, Face::new(EditorState::new(tl), src, c.size, PixelOrder::Rgba, false));
+        assert_eq!(face.bin().map(|b| b.n), Some(2));
+        let frames = face.frames();
+        assert_eq!(frames.len(), 3);
+        assert!(blits_json(&c, &frames).starts_with(r#","surfaces":3,"fnvs":[""#));
+    }
+
+    /// `ruler:15,bin:1` lays reel B's whole range at 15 on V1 (SR852's `insert B 0 50`, one undo step); the witness's bin
+    /// field lists both reels; without a bin `bin:1` is a bad token.
+    #[test]
+    fn striaprojectbin_token_inserts_and_json_lists_the_sources() {
+        let c = bin_cli();
+        let (tl, src) = nle_face::synth_fixture();
+        let tl0 = tl.clone();
+        let mut face = route(&c, Face::new(EditorState::new(tl), src, c.size, PixelOrder::Rgba, false));
+        assert_eq!(bin_json(&c, &face), r#","bin":[{"reel":"A","dur":"00:00:02:00","kind":"AV"},{"reel":"B","dur":"00:00:02:00","kind":"AV"}]"#);
+        assert_eq!(bin_json(&Cli { bin: false, ..bin_cli() }, &face), "");
+        let mut presses = Vec::new();
+        let errors = drive_on(&mut face, "ruler:15,bin:1", Some((1, 0)), &mut presses);
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.state.timeline, tl0.place(0, Clip::new(SourceId(1), 0, 50, 15), Mode::Insert).unwrap());
+        assert_eq!((face.state.undo_depth(), face.state.playhead), (1, 65));
+        let (tl, src) = nle_face::synth_fixture();
+        let mut plain = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        assert_eq!(drive(&mut plain, "bin:1"), vec!["bad token bin:1".to_string()]);
+        println!("striaprojectbin witness: --split --bin --do ruler:15,bin:1 -> B 0..50 at 15 on V1, undo 1, playhead 65");
+    }
+}
+
+// ---- STRIABINMORE (LEDGER SR976): the bin's size and wheel tokens, the witness's first shown row (named tail block) ----
+
+/// `binsize:<w>:<h>` resizes the bin Surface and `binwheel:<n>` turns its wheel `n` notches (n > 0 = later rows), each a
+/// plain `BrowserResize` / `BrowserScroll` stamped with the bin's Surface number into `Face::on` (the face's own bin
+/// input), as `bin_token` does. `None` with no bin (a bad token). `bin:<row>` after a scroll clicks that CANVAS row.
+fn binmore_token(face: &mut Face, tok: &str) -> Option<Vec<SMessage>> {
+    let parts: Vec<&str> = tok.split(':').collect();
+    let msg = match parts.as_slice() {
+        ["binsize", w, h] => SMessage::BrowserResize(w.parse().ok()?, h.parse().ok()?, face.bin()?.n),
+        ["binwheel", n] => SMessage::BrowserScroll(0.0, nle_face::WHEEL_STEP * n.parse::<f64>().ok()?, face.bin()?.n),
+        _ => return None,
+    };
+    face.on(&msg);
+    Some(Vec::new())
+}
+
+/// The witness's `"bintop"` with `--bin` only: the bin's first shown row.
+fn bin_top_json(c: &Cli, face: &Face) -> String {
+    match face.bin() {
+        Some(b) if c.bin => format!(",\"bintop\":{}", b.top),
+        _ => String::new(),
+    }
+}
+
+#[cfg(test)]
+mod striabinmore_tests {
+    use super::*;
+    use timeline_core::{Clip, Mode, SourceId};
+
+    fn bin_cli() -> Cli {
+        Cli { edl: None, synth: true, fps: 25, srcs: Vec::new(), size: (320, 160), script: None, out: None, labels: false, two: false, split: true, mute: false, bin: true }
+    }
+
+    /// `binsize:320:18,binwheel:1` shows row 1 (B) on a one-row bin, so `bin:0` lays B at 15 on V1; `"bintop":1`; a
+    /// notch back is row 0; without a bin the tokens are bad.
+    #[test]
+    fn striabinmore_binsize_binwheel_and_bintop() {
+        let c = bin_cli();
+        let (tl, src) = nle_face::synth_fixture();
+        let tl0 = tl.clone();
+        let mut face = route(&c, Face::new(EditorState::new(tl), src, c.size, PixelOrder::Rgba, false));
+        assert_eq!(bin_top_json(&c, &face), r#","bintop":0"#);
+        let mut presses = Vec::new();
+        let errors = drive_on(&mut face, "binsize:320:18,binwheel:1,ruler:15,bin:0", Some((1, 0)), &mut presses);
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.bin().map(|b| (b.canvas, b.top)), Some(((320, 18), 1)));
+        assert_eq!(bin_top_json(&c, &face), r#","bintop":1"#);
+        assert_eq!(face.state.timeline, tl0.place(0, Clip::new(SourceId(1), 0, 50, 15), Mode::Insert).unwrap());
+        assert!(drive_on(&mut face, "binwheel:-1", Some((1, 0)), &mut presses).is_empty());
+        assert_eq!(face.bin().map(|b| b.top), Some(0));
+        assert_eq!(bin_top_json(&Cli { bin: false, ..bin_cli() }, &face), "");
+        let (tl, src) = nle_face::synth_fixture();
+        let mut plain = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        assert_eq!(drive(&mut plain, "binwheel:1,binsize:9:9"), vec!["bad token binwheel:1".to_string(), "bad token binsize:9:9".to_string()]);
+        println!("striabinmore witness: --split --bin --do binsize:320:18,binwheel:1,ruler:15,bin:0 -> B at 15 on V1, bintop 1");
+    }
+}
+
+// ---- STRIASOURCEVIEWER (LEDGER SR9045): the source monitor's tokens and the witness's loaded source (named tail block) ----
+
+/// `source:<reel>` is the face's word `source <reel>` (load that reel); `binload:<row>` is a Shift release on that bin
+/// row, stamped with the bin's Surface number into `Face::on` (the bin's load), as `bin_token` does. `None` for any other
+/// token, and `binload` with no bin (a bad token). The six bare words are VERBS (`token`).
+fn source_token(face: &mut Face, tok: &str) -> Option<Vec<SMessage>> {
+    let parts: Vec<&str> = tok.split(':').collect();
+    match parts.as_slice() {
+        ["source", reel] => Some(vec![SMessage::Input { target: SURFACE.into(), text: format!("source {reel}") }]),
+        ["binload", row] => {
+            let row = row.parse::<usize>().ok()?;
+            let b = face.bin()?;
+            let (x, y) = timeline_core::view::bin_point(row);
+            face.on(&SMessage::BrowserButton { down: false, x, y, mods: bandy::MOD_SHIFT, surface: b.n });
+            Some(Vec::new())
+        }
+        _ => None,
+    }
+}
+
+/// The witness's `"source"` while a source is loaded: its reel, source playhead and marks (`null` when unset); nothing
+/// otherwise (the default line is unchanged).
+fn source_json(face: &Face) -> String {
+    let Some(m) = face.state.source.as_ref() else { return String::new() };
+    let tl = &face.state.timeline;
+    let reel = tl.source(m.src).map_or_else(|| m.src.0.to_string(), |s| s.reel.replace('"', "'"));
+    let mark = |t: Option<i64>| t.map_or_else(|| "null".to_string(), |t| t.to_string());
+    format!(",\"source\":{{\"reel\":\"{reel}\",\"at\":{},\"in\":{},\"out\":{}}}", m.at, mark(m.marks.0), mark(m.marks.1))
+}
+
+#[cfg(test)]
+mod striasourceviewer_tests {
+    use super::*;
+    use timeline_core::{Clip, Mode, SourceId};
+
+    fn bin_cli() -> Cli {
+        Cli { edl: None, synth: true, fps: 25, srcs: Vec::new(), size: (320, 160), script: None, out: None, labels: false, two: false, split: true, mute: false, bin: true }
+    }
+
+    /// `binload:1` loads B, the words step and mark it, `ruler:15,insert` lays B 1..3 at 15 on V1 and A1 (one undo step);
+    /// `"source"` reads the monitor until `unload`; `source:A` is the face's word; `binload` without a bin is bad.
+    #[test]
+    fn striasourceviewer_binload_marks_insert_and_json() {
+        let c = bin_cli();
+        let (tl, src) = nle_face::synth_fixture();
+        let tl0 = tl.clone();
+        let mut face = route(&c, Face::new(EditorState::new(tl), src, c.size, PixelOrder::Rgba, false));
+        assert_eq!(source_json(&face), "");
+        let mut presses = Vec::new();
+        let errors = drive_on(&mut face, "binload:1,src-next,src-in,src-next,src-next,src-out,ruler:15,insert", Some((1, 0)), &mut presses);
+        assert!(errors.is_empty(), "{errors:?}");
+        let b = Clip::new(SourceId(1), 1, 3, 15);
+        assert_eq!(face.state.timeline, tl0.set_source_marks(SourceId(1), (Some(1), Some(3))).unwrap().place(0, b, Mode::Insert).unwrap().place(1, b, Mode::Insert).unwrap()); // STRIASOURCEMARKSDOC (SR9180): B keeps its marks on the document
+        assert_eq!(face.state.undo_depth(), 1);
+        assert_eq!(source_json(&face), r#","source":{"reel":"B","at":3,"in":1,"out":3}"#);
+        assert!(drive_on(&mut face, "unload", Some((1, 0)), &mut presses).is_empty());
+        assert_eq!(source_json(&face), "");
+        assert!(matches!(source_token(&mut face, "source:A").as_deref(), Some([SMessage::Input { text, .. }]) if text == "source A"));
+        let (tl, src) = nle_face::synth_fixture();
+        let mut plain = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        assert_eq!(drive(&mut plain, "binload:1"), vec!["bad token binload:1".to_string()]);
+        assert!(drive(&mut plain, "source:B,src-next").is_empty());
+        assert_eq!(source_json(&plain), r#","source":{"reel":"B","at":1,"in":null,"out":null}"#);
+        println!("striasourceviewer witness: --split --bin --do binload:1,src-next,src-in,src-next,src-next,src-out,ruler:15,insert -> B 1..3 at 15 on V1 + A1, undo 1");
     }
 }

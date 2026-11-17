@@ -136,6 +136,7 @@ pub enum Role {
     Preview,
     /// The ruler and the tracks only.
     Tracks,
+    Bin, // STRIAPROJECTBIN (SR885): the source bin (`paint_bin` / `bin_hit`, its own row geometry: no band of the track view)
 }
 
 impl Layout {
@@ -156,6 +157,7 @@ impl Layout {
                 l.ruler_y = 0;
                 l.tracks_y = RULER_H;
             }
+            Role::Bin => { l.preview_h = 0; l.ruler_y = h + RULER_H; l.tracks_y = h + 2 * RULER_H; } // STRIAPROJECTBIN (SR885): no band of the track view on a bin Surface
         }
         l
     }
@@ -1246,6 +1248,401 @@ fn paint_opacity_keys(c: &mut Canvas, l: Layout, clip: &crate::Clip, y0: i64, y1
         if clip.covers(t) {
             let (x, y) = (l.x_of(t), key_y(y0, y1, pct));
             c.rect(x - 1, y - 1, x + 2, y + 2, KEY_INK);
+        }
+    }
+}
+
+// ---- STRIAPROJECTBIN (LEDGER SR885): the source bin — rows, geometry, paint, hit, the insert word (named tail block) ----
+// The editor's source bin, painted by THIS painter so the kernel face can show it later (NLE-BIN-KERNEL owed): one row per
+// `Timeline::sources` entry (reel, duration as `edl::timecode`, the kind read from the tracks its clips sit on), each row
+// [`BIN_ROW_H`] px from the top of its own Surface ([`Role::Bin`]). A click is NOT an edit of its own: [`bin_word`] names
+// SR852's `insert <reel> 0 <duration>`, which the face sends through its one verb road (`EditorState::verb` ->
+// `insert_reel` -> `Timeline::place` -> the ONE `commit`). Rows past the canvas are not shown (NLE-BIN-SCROLL owed).
+
+/// One bin row's height (px).
+pub const BIN_ROW_H: u32 = 18;
+/// The row's left pad and the reel swatch's width (px).
+pub const BIN_PAD: i64 = 4;
+pub const BIN_SWATCH: i64 = 12;
+
+/// What a source feeds, read from the tracks its clips sit on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BinKind {
+    Video,
+    Audio,
+    /// On a video and an audio track.
+    Both,
+    /// On no track.
+    Unused,
+}
+
+impl BinKind {
+    /// The bin's word: `V`, `A`, `AV`, `-`.
+    pub fn name(self) -> &'static str {
+        match self {
+            BinKind::Video => "V",
+            BinKind::Audio => "A",
+            BinKind::Both => "AV",
+            BinKind::Unused => "-",
+        }
+    }
+}
+
+/// One bin row: a source of the timeline.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BinRow {
+    pub src: crate::SourceId,
+    pub reel: alloc::string::String,
+    pub duration: i64,
+    pub kind: BinKind,
+}
+
+impl BinRow {
+    /// The row's swatch: the reel's clip colour (darker for an audio-only source), [`TICK`] grey when unused.
+    pub fn swatch(&self) -> [u8; 4] {
+        match self.kind {
+            BinKind::Video | BinKind::Both => clip_colour(self.src.0, Kind::Video),
+            BinKind::Audio => clip_colour(self.src.0, Kind::Audio),
+            BinKind::Unused => TICK,
+        }
+    }
+}
+
+/// THE bin's rows, in `Timeline::sources` order (read by [`paint_bin`], [`bin_hit`]'s index, the witness's JSON).
+pub fn bin_rows(tl: &Timeline) -> Vec<BinRow> {
+    tl.sources
+        .iter()
+        .map(|s| {
+            let on = |k: Kind| tl.tracks.iter().any(|t| t.kind == k && t.clips.iter().any(|c| c.src == s.id));
+            let kind = match (on(Kind::Video), on(Kind::Audio)) {
+                (true, true) => BinKind::Both,
+                (true, false) => BinKind::Video,
+                (false, true) => BinKind::Audio,
+                (false, false) => BinKind::Unused,
+            };
+            BinRow { src: s.id, reel: s.reel.clone(), duration: s.duration, kind }
+        })
+        .collect()
+}
+
+/// The y of bin row `i`'s top.
+pub fn bin_row_y(i: usize) -> i64 {
+    i as i64 * BIN_ROW_H as i64
+}
+
+/// A point inside bin row `i` (what a click on that row sends).
+pub fn bin_point(i: usize) -> (f64, f64) {
+    (BIN_PAD as f64 + 1.0, bin_row_y(i) as f64 + BIN_ROW_H as f64 / 2.0)
+}
+
+/// The source row under `(x, y)` on a `w` x `h` bin canvas: `Some(index into tl.sources)`, `None` off the canvas or
+/// under the last row.
+pub fn bin_hit(tl: &Timeline, w: u32, h: u32, x: f64, y: f64) -> Option<usize> {
+    if x < 0.0 || y < 0.0 || x >= w as f64 || y >= h as f64 {
+        return None;
+    }
+    let i = (y / BIN_ROW_H as f64) as usize;
+    (i < tl.sources.len()).then_some(i)
+}
+
+/// The word a click on bin row `i` sends: SR852's `insert <reel> 0 <duration>` (the reel's whole range at the playhead).
+pub fn bin_word(tl: &Timeline, i: usize) -> Option<alloc::string::String> {
+    tl.sources.get(i).map(|s| alloc::format!("insert {} 0 {}", s.reel, s.duration))
+}
+
+/// Paint the bin on a `w` x `h` canvas in `order`: [`BG`], one [`ROW`]-striped row per source with its swatch and, through
+/// `labels`, `"<reel>  <HH:MM:SS:FF>  <kind>"`.
+pub fn paint_bin(tl: &Timeline, w: u32, h: u32, order: Order, mut labels: Option<&mut dyn Text>) -> Vec<u8> {
+    let mut c = Canvas::new(w, h, order);
+    c.rect(0, 0, w as i64, h as i64, BG);
+    let fps = tl.fps().unwrap_or(25).max(1);
+    let lx = BIN_PAD * 2 + BIN_SWATCH;
+    for (i, r) in bin_rows(tl).iter().enumerate() {
+        let y0 = bin_row_y(i);
+        if y0 >= h as i64 {
+            break;
+        }
+        let y1 = y0 + BIN_ROW_H as i64;
+        c.rect(0, y0, w as i64, y1, ROW[i % 2]);
+        c.rect(BIN_PAD, y0 + 3, BIN_PAD + BIN_SWATCH, y1 - 3, r.swatch());
+        if let Some(text) = labels.as_mut() {
+            let s = alloc::format!("{}  {}  {}", r.reel, edl::timecode(r.duration, fps), r.kind.name());
+            text.text(&mut c, &s, lx as f32, y0 as f32 + 13.0, (lx as i32, w as i32));
+        }
+    }
+    c.px
+}
+
+#[cfg(test)]
+mod striaprojectbin_tests {
+    use super::*;
+    use crate::{Clip, SourceId, Timeline};
+
+    /// A (on V1 and A1), B (V1 only), C (no track), D (A1 only) at 25 fps.
+    fn tl() -> Timeline {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        let b = tl.add_source("B", 50);
+        tl.add_source("C", 25);
+        let d = tl.add_source("D", 30);
+        tl.add_track(Kind::Video);
+        tl.add_track(Kind::Audio);
+        tl.tracks[0].clips = alloc::vec![Clip::new(a, 0, 10, 0), Clip::new(b, 0, 10, 10)];
+        tl.tracks[1].clips = alloc::vec![Clip::new(a, 0, 10, 0), Clip::new(d, 0, 10, 10)];
+        tl
+    }
+
+    fn px(c: &[u8], w: u32, x: i64, y: i64) -> [u8; 4] {
+        let i = (y as usize * w as usize + x as usize) * 4;
+        [c[i], c[i + 1], c[i + 2], c[i + 3]]
+    }
+
+    #[test]
+    fn striaprojectbin_rows_kind_duration_and_word() {
+        let tl = tl();
+        let rows = bin_rows(&tl);
+        let got: Vec<(&str, i64, &str)> = rows.iter().map(|r| (r.reel.as_str(), r.duration, r.kind.name())).collect();
+        assert_eq!(got, alloc::vec![("A", 50, "AV"), ("B", 50, "V"), ("C", 25, "-"), ("D", 30, "A")]);
+        assert_eq!(rows[3].src, SourceId(3));
+        assert_eq!(edl::timecode(rows[0].duration, 25), "00:00:02:00");
+        assert_eq!(bin_word(&tl, 1).as_deref(), Some("insert B 0 50"));
+        assert_eq!(bin_word(&tl, 4), None);
+        assert!(bin_rows(&Timeline::new(25)).is_empty());
+    }
+
+    #[test]
+    fn striaprojectbin_hit_maps_rows_and_refuses_off_canvas() {
+        let tl = tl();
+        assert_eq!(bin_hit(&tl, 120, 100, 5.0, 0.0), Some(0));
+        assert_eq!(bin_hit(&tl, 120, 100, 5.0, 18.0), Some(1));
+        assert_eq!(bin_hit(&tl, 120, 100, 119.0, 71.9), Some(3));
+        assert_eq!(bin_hit(&tl, 120, 100, 5.0, 72.0), None, "under the last row");
+        assert_eq!(bin_hit(&tl, 120, 100, -1.0, 5.0), None);
+        assert_eq!(bin_hit(&tl, 120, 100, 120.0, 5.0), None);
+        assert_eq!(bin_hit(&tl, 120, 30, 5.0, 40.0), None, "past the canvas");
+        for i in 0..4 {
+            let (x, y) = bin_point(i);
+            assert_eq!(bin_hit(&tl, 120, 100, x, y), Some(i));
+        }
+        let st = EditorState::new(tl.clone());
+        let l = Layout::of_role(Role::Bin, 120, 100, &st);
+        assert_eq!(l.preview_h, 0);
+        assert_eq!(l.hit(&tl, 5.0, 20.0), Hit::None, "the track view finds nothing on a bin Surface");
+    }
+
+    #[test]
+    fn striaprojectbin_paint_rows_and_swatches() {
+        let tl = tl();
+        let (w, h) = (120u32, 100u32);
+        let c = paint_bin(&tl, w, h, Order::Rgba, None);
+        assert_eq!(c.len(), (w * h * 4) as usize);
+        let mid = |i: usize| bin_row_y(i) + BIN_ROW_H as i64 / 2;
+        assert_eq!(px(&c, w, BIN_PAD + 1, mid(0)), clip_colour(0, Kind::Video));
+        assert_eq!(px(&c, w, BIN_PAD + 1, mid(1)), clip_colour(1, Kind::Video));
+        assert_eq!(px(&c, w, BIN_PAD + 1, mid(2)), TICK, "an unused source's swatch is grey");
+        assert_eq!(px(&c, w, BIN_PAD + 1, mid(3)), clip_colour(3, Kind::Audio));
+        assert_eq!(px(&c, w, 100, mid(0)), ROW[0]);
+        assert_eq!(px(&c, w, 100, mid(1)), ROW[1]);
+        assert_eq!(px(&c, w, 100, 90), BG, "under the rows");
+        let b = paint_bin(&tl, w, h, Order::Bgra, None);
+        let s = clip_colour(0, Kind::Video);
+        assert_eq!(px(&b, w, BIN_PAD + 1, mid(0)), [s[2], s[1], s[0], s[3]]);
+        let short = paint_bin(&tl, w, 20, Order::Rgba, None);
+        assert_eq!(short.len(), (w * 20 * 4) as usize, "rows past the canvas are clipped");
+    }
+}
+
+// ---- STRIABINSCROLL (LEDGER SR939): the bin's row offset — clamp, offset hit, offset paint (named tail block) ----
+// The bin's reach: rows past the canvas are reached by a first-shown row `top` (the face's wheel moves it). ONE shared
+// offset, [`bin_offset`], feeds both [`bin_hit_from`] and [`paint_bin_from`], and both call STRIAPROJECTBIN's unchanged
+// [`bin_hit`] / [`paint_bin`] on a canvas `off` px taller (the paint crops those rows off). `top` is clamped to the list
+// ([`bin_clamp`]), so the last row sits at the canvas's bottom at most; `top` 0 paints `paint_bin`'s exact bytes.
+
+/// The largest first-shown row on a bin canvas `h` px tall: the sources past the rows that fit whole (at least one).
+pub fn bin_top_max(tl: &Timeline, h: u32) -> usize {
+    tl.sources.len().saturating_sub((h / BIN_ROW_H).max(1) as usize)
+}
+
+/// `top` clamped to `0..=bin_top_max(tl, h)`.
+pub fn bin_clamp(tl: &Timeline, h: u32, top: usize) -> usize {
+    top.min(bin_top_max(tl, h))
+}
+
+/// THE bin's row offset (px) for a first-shown row `top`: what the paint and the hit both shift by.
+pub fn bin_offset(top: usize) -> i64 {
+    bin_row_y(top)
+}
+
+/// [`bin_hit`] with the rows shifted up by `top` (clamped): the source row under canvas point `(x, y)`.
+pub fn bin_hit_from(tl: &Timeline, w: u32, h: u32, top: usize, x: f64, y: f64) -> Option<usize> {
+    if y < 0.0 {
+        return None;
+    }
+    let off = bin_offset(bin_clamp(tl, h, top));
+    bin_hit(tl, w, h.saturating_add(off as u32), x, y + off as f64)
+}
+
+/// [`paint_bin`] with the rows shifted up by `top` (clamped): painted `off` px taller, the first `off` rows dropped.
+pub fn paint_bin_from(tl: &Timeline, w: u32, h: u32, top: usize, order: Order, labels: Option<&mut dyn Text>) -> Vec<u8> {
+    let off = bin_offset(bin_clamp(tl, h, top)) as u32;
+    if off == 0 {
+        return paint_bin(tl, w, h, order, labels);
+    }
+    let mut px = paint_bin(tl, w, h.saturating_add(off), order, labels);
+    px.drain(..off as usize * w as usize * 4);
+    px
+}
+
+#[cfg(test)]
+mod striabinscroll_tests {
+    use super::*;
+    use crate::{Clip, Timeline};
+
+    /// A (on V1), B, C, D (on no track) at 25 fps: four rows.
+    fn tl() -> Timeline {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        tl.add_source("B", 50);
+        tl.add_source("C", 25);
+        tl.add_source("D", 30);
+        tl.add_track(Kind::Video);
+        tl.tracks[0].clips = alloc::vec![Clip::new(a, 0, 10, 0)];
+        tl
+    }
+
+    #[test]
+    fn striabinscroll_top_clamps_to_the_list() {
+        let tl = tl();
+        let h = 2 * BIN_ROW_H;
+        assert_eq!(bin_top_max(&tl, h), 2);
+        assert_eq!(bin_clamp(&tl, h, 1), 1);
+        assert_eq!(bin_clamp(&tl, h, 9), 2, "the last row sits at the bottom at most");
+        assert_eq!(bin_top_max(&tl, 4 * BIN_ROW_H), 0, "every row fits: no scroll");
+        assert_eq!(bin_top_max(&tl, 5), 3, "a canvas under one row still shows one");
+        assert_eq!(bin_top_max(&Timeline::new(25), h), 0);
+        assert_eq!(bin_offset(2), 2 * BIN_ROW_H as i64);
+    }
+
+    #[test]
+    fn striabinscroll_hit_shifts_by_the_offset() {
+        let tl = tl();
+        let (w, h) = (120u32, 2 * BIN_ROW_H);
+        for top in 0..3 {
+            for i in 0..2 {
+                let (x, y) = bin_point(i);
+                assert_eq!(bin_hit_from(&tl, w, h, top, x, y), Some(i + top));
+            }
+        }
+        assert_eq!(bin_hit_from(&tl, w, h, 0, 5.0, 5.0), bin_hit(&tl, w, h, 5.0, 5.0), "top 0 is bin_hit");
+        assert_eq!(bin_hit_from(&tl, w, h, 9, 5.0, 5.0), Some(2), "top clamped");
+        assert_eq!(bin_hit_from(&tl, w, h, 1, 5.0, -1.0), None);
+        assert_eq!(bin_hit_from(&tl, w, h, 1, 5.0, h as f64), None, "past the canvas");
+        assert_eq!(bin_hit_from(&tl, w, h, 1, w as f64, 5.0), None);
+    }
+
+    #[test]
+    fn striabinscroll_paint_crops_the_shifted_rows() {
+        let tl = tl();
+        let (w, h) = (120u32, 2 * BIN_ROW_H);
+        assert_eq!(paint_bin_from(&tl, w, h, 0, Order::Rgba, None), paint_bin(&tl, w, h, Order::Rgba, None), "top 0: byte-identical");
+        for top in 1..3 {
+            let got = paint_bin_from(&tl, w, h, top, Order::Rgba, None);
+            assert_eq!(got.len(), (w * h * 4) as usize);
+            let tall = paint_bin(&tl, w, h + top as u32 * BIN_ROW_H, Order::Rgba, None);
+            assert_eq!(got.as_slice(), &tall[top * BIN_ROW_H as usize * w as usize * 4..]);
+        }
+        assert_eq!(paint_bin_from(&tl, w, h, 9, Order::Bgra, None), paint_bin_from(&tl, w, h, 2, Order::Bgra, None));
+    }
+}
+
+// ---- STRIABINMORE (LEDGER SR976): the bin's scroll thumb (named tail block) ----
+// When the sources overflow the bin canvas, a [`TICK`] thumb [`BIN_THUMB_W`] px wide at the canvas's right edge shows the
+// shown rows' share of the list and where they sit ([`bin_thumb`], `top` clamped by SR939's `bin_clamp`). Paint only: a
+// click on its column is the row's click (NLE-BIN-SCROLLBAR-DRAG owed). Every row fitting paints `paint_bin_from`'s exact
+// bytes, so the default bin (the face sizes it to every row) is unchanged.
+
+/// The scroll thumb's width (px) at the bin canvas's right edge.
+pub const BIN_THUMB_W: i64 = 4;
+/// The thumb's least height (px), so a long list still shows one.
+pub const BIN_THUMB_MIN: i64 = 6;
+
+/// The thumb's `(y0, y1)` on a bin canvas `h` px tall with first-shown row `top`: `None` when every row fits.
+pub fn bin_thumb(tl: &Timeline, h: u32, top: usize) -> Option<(i64, i64)> {
+    if bin_top_max(tl, h) == 0 {
+        return None;
+    }
+    let (n, h) = (tl.sources.len() as i64, h as i64);
+    let shown = (h / BIN_ROW_H as i64).max(1);
+    let top = bin_clamp(tl, h as u32, top) as i64;
+    let y0 = h * top / n;
+    let y1 = (h * (top + shown) / n).max(y0 + BIN_THUMB_MIN).min(h);
+    Some((y0.min(h - BIN_THUMB_MIN).max(0), y1))
+}
+
+/// [`paint_bin_from`] with the scroll thumb painted over the right edge when the rows overflow.
+pub fn paint_bin_thumb(tl: &Timeline, w: u32, h: u32, top: usize, order: Order, labels: Option<&mut dyn Text>) -> Vec<u8> {
+    let px = paint_bin_from(tl, w, h, top, order, labels);
+    let Some((y0, y1)) = bin_thumb(tl, h, top) else { return px };
+    let mut c = Canvas { w, h, order, px };
+    c.rect(w as i64 - BIN_THUMB_W, y0, w as i64, y1, TICK);
+    c.px
+}
+
+#[cfg(test)]
+mod striabinmore_tests {
+    use super::*;
+    use crate::Timeline;
+
+    /// Four sources A..D at 25 fps, none on a track.
+    fn tl() -> Timeline {
+        let mut tl = Timeline::new(25);
+        for r in ["A", "B", "C", "D"] {
+            tl.add_source(r, 25);
+        }
+        tl
+    }
+
+    fn px(c: &[u8], w: u32, x: i64, y: i64) -> [u8; 4] {
+        let i = (y as usize * w as usize + x as usize) * 4;
+        [c[i], c[i + 1], c[i + 2], c[i + 3]]
+    }
+
+    #[test]
+    fn striabinmore_thumb_geometry() {
+        let tl = tl();
+        let h = 2 * BIN_ROW_H;
+        assert_eq!(bin_thumb(&tl, 4 * BIN_ROW_H, 0), None, "every row fits: no thumb");
+        assert_eq!(bin_thumb(&Timeline::new(25), h, 0), None);
+        assert_eq!(bin_thumb(&tl, h, 0), Some((0, 18)), "two of four rows: half the canvas, at the top");
+        assert_eq!(bin_thumb(&tl, h, 2), Some((18, 36)), "the last rows: at the bottom");
+        assert_eq!(bin_thumb(&tl, h, 9), bin_thumb(&tl, h, 2), "top clamped");
+        let mut long = Timeline::new(25);
+        for i in 0..100 {
+            long.add_source(&alloc::format!("R{i}"), 25);
+        }
+        let (y0, y1) = bin_thumb(&long, h, 0).unwrap();
+        assert_eq!((y0, y1), (0, BIN_THUMB_MIN), "a long list keeps the least thumb");
+        let (y0, y1) = bin_thumb(&long, h, 99).unwrap();
+        assert_eq!((y0, y1), (h as i64 - BIN_THUMB_MIN, h as i64), "the least thumb stays on the canvas");
+    }
+
+    #[test]
+    fn striabinmore_thumb_paints_only_on_overflow() {
+        let tl = tl();
+        let w = 120u32;
+        let fit = 4 * BIN_ROW_H;
+        assert_eq!(paint_bin_thumb(&tl, w, fit, 0, Order::Rgba, None), paint_bin_from(&tl, w, fit, 0, Order::Rgba, None), "no overflow: byte-identical");
+        let h = 2 * BIN_ROW_H;
+        for top in 0..3 {
+            let base = paint_bin_from(&tl, w, h, top, Order::Rgba, None);
+            let got = paint_bin_thumb(&tl, w, h, top, Order::Rgba, None);
+            assert_eq!(got.len(), base.len());
+            let (y0, y1) = bin_thumb(&tl, h, top).unwrap();
+            for y in 0..h as i64 {
+                let on = y >= y0 && y < y1;
+                assert_eq!(px(&got, w, w as i64 - 1, y), if on { TICK } else { px(&base, w, w as i64 - 1, y) }, "top {top} y {y}");
+                assert_eq!(px(&got, w, w as i64 - BIN_THUMB_W - 1, y), px(&base, w, w as i64 - BIN_THUMB_W - 1, y), "left of the thumb unchanged");
+            }
         }
     }
 }

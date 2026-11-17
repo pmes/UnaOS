@@ -450,3 +450,58 @@ fn striaopacitykeys_alphakeys_round_trip_and_refusals() {
     assert_eq!(one.tracks[0].clips[0].opacity_at(12), 48);
     println!("striaopacitykeys: ALPHAKEYS round trip");
 }
+
+// ---- STRIASOURCEMARKSDOC (LEDGER SR9180): the `* UNA SRCMARK` line (named tail block) ----
+
+#[test]
+fn striasourcemarksdoc_srcmark_round_trip() {
+    let text = nle5drangesave_at("* UNA MARK 5 15\n* UNA SRCMARK A 3 -\n* UNA SRCMARK B 1 40");
+    let tl = edl::parse(&text, 25).unwrap();
+    let want = cut().set_marks((Some(5), Some(15))).unwrap();
+    let want = want.set_source_marks(timeline_core::SourceId(0), (Some(3), None)).unwrap();
+    let want = want.set_source_marks(timeline_core::SourceId(1), (Some(1), Some(40))).unwrap();
+    assert_eq!(tl, want);
+    assert_eq!(edl::write(&tl, "CUT ONE").unwrap(), text, "after the MARK line, in source order");
+    // only a marked reel writes a line; with no MARK line the SRCMARK line is the header's last
+    let one = cut().set_source_marks(timeline_core::SourceId(1), (None, Some(7))).unwrap();
+    let text = nle5drangesave_at("* UNA SRCMARK B - 7");
+    assert_eq!(edl::write(&one, "CUT ONE").unwrap(), text);
+    assert_eq!(edl::parse(&text, 25).unwrap(), one);
+    // no source marks: every pinned EDL writes as before
+    assert_eq!(edl::write(&cut(), "CUT ONE").unwrap(), CUT);
+}
+
+#[test]
+fn striasourcemarksdoc_srcmark_refusals() {
+    for bad in ["* UNA SRCMARK A 15 5", "* UNA SRCMARK A 5 5", "* UNA SRCMARK A x 15", "* UNA SRCMARK A - -", "* UNA SRCMARK A -1 15", "* UNA SRCMARK A 5", "* UNA SRCMARK A 5 15 20", "* UNA SRCMARK Z 5 15", "* UNA SRCMARK A 50 -", "* UNA SRCMARK A - 51"] {
+        assert_eq!(edl::parse(&nle5drangesave_at(bad), 25), Err(EdlError::Syntax { line: 6 }), "{bad}");
+    }
+    assert_eq!(edl::parse(&nle5drangesave_at("* UNA SRCMARK A 5 15\n* UNA SRCMARK A 1 2"), 25), Err(EdlError::Syntax { line: 7 }), "a second line for one reel");
+    assert_eq!(cut().set_source_marks(timeline_core::SourceId(9), (Some(1), None)), Err(EditError::NoSource));
+}
+
+// ---- STRIASOURCEKEPT (LEDGER SR9206): the `* UNA SOURCEMON` line (named tail block) ----
+
+#[test]
+fn striasourcekept_sourcemon_round_trip() {
+    let text = nle5drangesave_at("* UNA SRCMARK B 1 -\n* UNA SOURCEMON B 7");
+    let tl = edl::parse(&text, 25).unwrap();
+    let mut want = cut().set_source_marks(timeline_core::SourceId(1), (Some(1), None)).unwrap();
+    want.source_mon = Some((String::from("B"), 7));
+    assert_eq!(tl, want);
+    assert_eq!(edl::write(&tl, "CUT ONE").unwrap(), text, "after the SRCMARK lines, last in the header");
+    // kept verbatim: an unknown reel or a tick past the reel parses and writes back (the host's open refuses it)
+    for kept in ["* UNA SOURCEMON Z 3", "* UNA SOURCEMON A 99"] {
+        let text = nle5drangesave_at(kept);
+        assert_eq!(edl::write(&edl::parse(&text, 25).unwrap(), "CUT ONE").unwrap(), text, "{kept}");
+    }
+    assert_eq!(edl::write(&cut(), "CUT ONE").unwrap(), CUT, "no monitor: as before");
+}
+
+#[test]
+fn striasourcekept_sourcemon_refusals() {
+    for bad in ["* UNA SOURCEMON B", "* UNA SOURCEMON B 7 8", "* UNA SOURCEMON B x", "* UNA SOURCEMON B -1"] {
+        assert_eq!(edl::parse(&nle5drangesave_at(bad), 25), Err(EdlError::Syntax { line: 6 }), "{bad}");
+    }
+    assert_eq!(edl::parse(&nle5drangesave_at("* UNA SOURCEMON B 1\n* UNA SOURCEMON A 2"), 25), Err(EdlError::Syntax { line: 7 }), "a second line");
+}

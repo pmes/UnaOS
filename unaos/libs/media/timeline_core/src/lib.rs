@@ -84,6 +84,7 @@ pub struct Source {
     pub duration: i64,
     /// NLESIZEPOLICY (SR394): how a frame of another size than the reel's first fills it ([`SizePolicy::Letterbox`] by default).
     pub size_policy: SizePolicy,
+    pub marks: (Option<i64>, Option<i64>), // STRIASOURCEMARKSDOC (SR9180): the reel's own source in / out, the document's (`* UNA SRCMARK`; file tail)
 }
 
 /// One event: source ticks `src_in..src_out` (exclusive end) shown from timeline tick `at`.
@@ -335,6 +336,7 @@ pub struct Timeline {
     pub audio_xfades: Vec<AudioXfade>,
     /// NLE5DRANGESAVE (SR723): the export range's in / out marks (ticks; either may be unset), kept in the EDL as `* UNA MARK`.
     pub marks: (Option<i64>, Option<i64>),
+    pub source_mon: Option<(String, i64)>, // STRIASOURCEKEPT (SR9206): the saved source monitor (reel verbatim, source tick), `* UNA SOURCEMON` (edl.rs / editor.rs tails)
 }
 
 /// How [`Timeline::place`] makes room.
@@ -423,7 +425,7 @@ pub trait SourceIndex {
 impl Timeline {
     /// An empty timeline at an integer frame rate (one tick = one frame).
     pub fn new(fps: u32) -> Timeline {
-        Timeline { tb: Timebase { num: 1, den: fps.max(1) as u64 }, sources: Vec::new(), tracks: Vec::new(), audio_xfades: Vec::new(), marks: (None, None) }
+        Timeline { tb: Timebase { num: 1, den: fps.max(1) as u64 }, sources: Vec::new(), tracks: Vec::new(), audio_xfades: Vec::new(), marks: (None, None), source_mon: None }
     }
     /// The frame rate when the time base is `1/n`.
     pub fn fps(&self) -> Option<u32> {
@@ -432,7 +434,7 @@ impl Timeline {
     /// Add a source (builder); its id is its index.
     pub fn add_source(&mut self, reel: &str, duration: i64) -> SourceId {
         let id = SourceId(self.sources.len() as u32);
-        self.sources.push(Source { id, reel: String::from(reel), duration, size_policy: SizePolicy::Letterbox });
+        self.sources.push(Source { id, reel: String::from(reel), duration, size_policy: SizePolicy::Letterbox, marks: (None, None) });
         id
     }
     /// Add an empty track (builder); returns its index.
@@ -1758,5 +1760,32 @@ impl Clip {
     /// STRIAOPACITYRATE: THE first timeline tick that shows source tick `k` (the inverse of [`Clip::key_tick`]).
     pub fn key_at(&self, k: i64) -> i64 {
         self.at + (k - self.src_in)
+    }
+}
+
+// ---- STRIASOURCEMARKSDOC (LEDGER SR9180): a reel's own source in / out on the document (named tail block) ----
+// Each [`Source`] keeps its own source in / out marks (`Source::marks`, out exclusive like the timeline's): the editor's
+// loaded monitor mirrors its reel's, and the EDL keeps them on a `* UNA SRCMARK` line. Setting one makes no undo step.
+
+impl Timeline {
+    /// The timeline with source `src`'s own marks `(in, out)` set (either may be `None`). Refused: an unknown source
+    /// (`EditError::NoSource`); a negative mark (`EditError::Negative`); in at or past the reel's end, out past it, or both
+    /// set with `in >= out` (`EditError::Marks`). The EDL reader and the editor both call it.
+    pub fn set_source_marks(&self, src: SourceId, m: (Option<i64>, Option<i64>)) -> Result<Timeline, EditError> {
+        let dur = self.source(src).ok_or(EditError::NoSource)?.duration;
+        if m.0.is_some_and(|t| t < 0) || m.1.is_some_and(|t| t < 0) {
+            return Err(EditError::Negative);
+        }
+        if m.0.is_some_and(|t| t >= dur) || m.1.is_some_and(|t| t > dur) {
+            return Err(EditError::Marks);
+        }
+        if let (Some(a), Some(b)) = m {
+            if a >= b {
+                return Err(EditError::Marks);
+            }
+        }
+        let mut tl = self.clone();
+        tl.sources.iter_mut().find(|s| s.id == src).ok_or(EditError::NoSource)?.marks = m;
+        Ok(tl)
     }
 }

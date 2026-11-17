@@ -45,11 +45,12 @@ pub struct EditorState {
     redo: Vec<Timeline>,
     /// NLE3d (SR302): the selected transition, `(track, index into tracks[track].transitions)`; the face's widget.
     pub transition: Option<(usize, usize)>,
+    pub source: Option<SourceMon>, // STRIASOURCEVIEWER (SR9045): the loaded source monitor, session state (file tail)
 }
 
 impl EditorState {
     pub fn new(timeline: Timeline) -> EditorState {
-        EditorState { timeline, selection: None, set: Vec::new(), playhead: 0, zoom: ZOOM_DEFAULT, undo: Vec::new(), redo: Vec::new(), transition: None }
+        EditorState { timeline, selection: None, set: Vec::new(), playhead: 0, zoom: ZOOM_DEFAULT, undo: Vec::new(), redo: Vec::new(), transition: None, source: None } // STRIASOURCEVIEWER (SR9045): no source loaded
     }
     /// Open a CMX 3600 EDL (`fps` when it carries no `* UNA FPS` line).
     pub fn open(text: &str, fps: u32) -> Result<EditorState, edl::EdlError> {
@@ -135,7 +136,7 @@ impl EditorState {
     /// Step back one edit; false when there is none.
     pub fn undo(&mut self) -> bool {
         let Some(prev) = self.undo.pop() else { return false };
-        let cur = core::mem::replace(&mut self.timeline, prev);
+        let cur = core::mem::replace(&mut self.timeline, prev); self.carry_source_marks(&cur); // STRIASOURCEMARKSDOC (SR9180): a source mark is no undo step (file tail)
         self.redo.push(cur);
         self.settle();
         true
@@ -143,7 +144,7 @@ impl EditorState {
     /// Re-apply the last undone edit; false when there is none.
     pub fn redo(&mut self) -> bool {
         let Some(next) = self.redo.pop() else { return false };
-        let cur = core::mem::replace(&mut self.timeline, next);
+        let cur = core::mem::replace(&mut self.timeline, next); self.carry_source_marks(&cur); // STRIASOURCEMARKSDOC (SR9180): a source mark is no undo step (file tail)
         self.undo.push(cur);
         self.settle();
         true
@@ -305,7 +306,7 @@ impl EditorState {
 /// NLE6KEYSLABELS (rmbp-ledger B968): `zoom0` puts the zoom back to [`ZOOM_DEFAULT`] (the kernel's `0` key).
 impl EditorState {
     pub fn verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
-        let ph = self.playhead; if let Some(r) = self.opacity_key_verb(v) { return Some(r); } if let Some(r) = self.opacity_verb(v) { return Some(r); } if let Some(r) = self.size_verb(v) { return Some(r); } if let Some(r) = self.look_verb(v) { return Some(r); } // STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` (file tail); STRIAOPACITY (SR868): `opacity <pct>` (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` (file tail); NLESIZEPOLICYUI (SR402): the `size` words (file tail)
+        let ph = self.playhead; if let Some(r) = self.opacity_key_verb(v) { return Some(r); } if let Some(r) = self.opacity_verb(v) { return Some(r); } if let Some(r) = self.source_verb(v) { return Some(r); } if let Some(r) = self.size_verb(v) { return Some(r); } if let Some(r) = self.look_verb(v) { return Some(r); } if let Some(r) = self.insert_verb(v) { return Some(r); } // STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` (file tail); STRIAOPACITY (SR868): `opacity <pct>` (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` (file tail); NLESIZEPOLICYUI (SR402): the `size` words (file tail); STRIAINSERTOVERWRITE (SR852): insert / overwrite (file tail); STRIASOURCEVIEWER (SR9045): the source monitor's words (file tail)
         Some(match v {
             "prev" => {
                 self.nudge(-1);
@@ -563,7 +564,7 @@ impl EditorState {
     }
     /// The `mark` words of [`EditorState::verb`].
     fn marks_verb(&mut self, v: &str) -> Result<(), EditError> {
-        let (ph, (a, b)) = (self.playhead, self.timeline.marks);
+        if let Some(r) = self.source_marks_verb(v) { return r; } let (ph, (a, b)) = (self.playhead, self.timeline.marks); // STRIASOURCEMEMORY (SR9129): with a source loaded the mark words mark the source (file tail)
         match mark_words(v) {
             Some(Some(Edge::In)) => self.set_marks((Some(ph), b)),
             Some(Some(Edge::Out)) => self.set_marks((a, Some(ph))),
@@ -802,4 +803,925 @@ fn key_step(tl: &crate::Timeline, pick: (usize, usize), ph: i64, d: i16) -> Opti
     }
     let pct = (c.opacity_at(ph) as i16 + d).clamp(0, crate::OPAQUE as i16) as u8;
     Some(tl.set_opacity_key(&[pick], ph, Some(pct)))
+}
+
+// ---- STRIAINSERTOVERWRITE (LEDGER SR852): insert / overwrite a source range at the playhead through place (named tail block) ----
+// `insert` / `overwrite` ride THE verb dispatch both faces call and lay a source range at the PLAYHEAD through
+// `Timeline::place` (`Mode::Insert` splits what spans the playhead and ripples THAT track only; `Mode::Overwrite` carves
+// the hole) and the ONE `commit` (undo restores the whole pre-op timeline). Three-point editing without a source viewer:
+// bare, the range is the SELECTED clip's `(src, src_in, src_out)` on its track (nothing selected: `EditError::NoClip`);
+// `insert <reel> <in> <out>` names it (frames or a non-drop `HH:MM:SS:FF` through `edl::parse_tc`) on the FIRST track
+// holding a clip of that reel (none: `EditError::NoTrack`; an unknown reel `EditError::NoSource`). The laid clip is a fresh
+// `Clip::new` (unity gain, no fades). The timeline's marks are the export range and are not consulted. After the edit
+// the laid clip is selected and the playhead sits at its end, so a repeat appends. A malformed shape is not this verb.
+impl EditorState {
+    /// Lay source `src` ticks `src_in..src_out` at the playhead on `track` (`Timeline::place` in `mode`, ONE commit); the
+    /// laid clip is selected and the playhead moves to its end.
+    pub fn place_at_playhead(&mut self, track: usize, src: crate::SourceId, src_in: i64, src_out: i64, mode: crate::Mode) -> Result<(), EditError> {
+        self.place_tracks_at_playhead(&[track], src, src_in, src_out, mode) // STRIABINMORE (SR976): the one-track case of the several-track lay (file tail)
+    }
+    /// The selected clip's source range laid at the playhead on its own track.
+    pub fn insert_selected(&mut self, mode: crate::Mode) -> Result<(), EditError> {
+        let (track, _) = self.selection.ok_or(EditError::NoClip)?;
+        let c = self.selected().ok_or(EditError::NoClip)?;
+        self.place_at_playhead(track, c.src, c.src_in, c.src_out, mode)
+    }
+    /// Reel `reel`'s ticks `src_in..src_out` laid at the playhead on the first track holding a clip of that reel.
+    pub fn insert_reel(&mut self, reel: &str, src_in: i64, src_out: i64, mode: crate::Mode) -> Result<(), EditError> {
+        let src = self.timeline.source_by_reel(reel).ok_or(EditError::NoSource)?.id;
+        let track = self.timeline.tracks.iter().position(|t| t.clips.iter().any(|c| c.src == src)).ok_or(EditError::NoTrack)?;
+        self.place_at_playhead(track, src, src_in, src_out, mode)
+    }
+    /// The `insert` / `overwrite` words of [`EditorState::verb`]; `None` when `v` is neither (or malformed).
+    fn insert_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
+        let (mode, range) = insert_words(v, self.timeline.fps())?;
+        Some(match range {
+            None => self.insert_source(mode).unwrap_or_else(|| self.insert_selected(mode)), // STRIASOURCEVIEWER (SR9045): a loaded source's marked range first (file tail)
+            Some((reel, a, b)) => self.insert_reel(reel, a, b, mode),
+        })
+    }
+}
+
+/// `insert` / `overwrite` bare -> `(mode, None)`; `insert <reel> <in> <out>` -> `(mode, Some((reel, in, out)))`; any other
+/// shape is not this verb.
+fn insert_words(v: &str, fps: Option<u32>) -> Option<(crate::Mode, Option<(&str, i64, i64)>)> {
+    let mut w = v.split_ascii_whitespace();
+    let mode = match w.next()? {
+        "insert" => crate::Mode::Insert,
+        "overwrite" => crate::Mode::Overwrite,
+        _ => return None,
+    };
+    let Some(reel) = w.next() else { return Some((mode, None)) };
+    let a = insert_tick(w.next()?, fps)?;
+    let b = insert_tick(w.next()?, fps)?;
+    w.next().is_none().then_some((mode, Some((reel, a, b))))
+}
+
+/// A source tick: an integer frame count, else a non-drop `HH:MM:SS:FF` at `fps` through the EDL's one parser.
+fn insert_tick(s: &str, fps: Option<u32>) -> Option<i64> {
+    s.parse::<i64>().ok().or_else(|| edl::parse_tc(s, fps?, 0).ok())
+}
+
+#[cfg(test)]
+mod striainsertoverwrite_tests {
+    use super::*;
+    use crate::{Kind, Mode, SourceId};
+
+    /// `verb_tests`' cut list (A 13..23 at 0, B 0..10 at 10, A 23..33 at 25) on V1 and on A1.
+    fn state() -> EditorState {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        let b = tl.add_source("B", 50);
+        tl.add_source("C", 50);
+        tl.add_track(Kind::Video);
+        tl.add_track(Kind::Audio);
+        for t in 0..2 {
+            tl.tracks[t].clips = alloc::vec![Clip::new(a, 13, 23, 0), Clip::new(b, 0, 10, 10), Clip::new(a, 23, 33, 25)];
+        }
+        EditorState::new(tl)
+    }
+
+    #[test]
+    fn striainsertoverwrite_insert_splits_ripples_the_track_and_undoes_once() {
+        let mut st = state();
+        let tl0 = st.timeline.clone();
+        st.select(0, 1).unwrap();
+        st.seek(15);
+        assert_eq!(st.verb("insert"), Some(Ok(())));
+        let want = tl0.place(0, Clip::new(SourceId(1), 0, 10, 15), Mode::Insert).unwrap();
+        assert_eq!(st.timeline, want);
+        let v1 = &st.timeline.tracks[0].clips;
+        assert_eq!(v1[1], Clip::new(SourceId(1), 0, 5, 10), "the spanned clip split at the playhead");
+        assert_eq!(v1[2], Clip::new(SourceId(1), 0, 10, 15), "the laid clip at the playhead");
+        assert_eq!(v1[3], Clip::new(SourceId(1), 5, 10, 25), "its tail moved later by the range's length");
+        assert_eq!(v1[4], Clip::new(SourceId(0), 23, 33, 35));
+        assert_eq!(st.timeline.tracks[1], tl0.tracks[1], "insert ripples only the target track");
+        assert_eq!((st.selection, st.playhead), (Some((0, 2)), 25), "laid clip selected, playhead at its end");
+        assert_eq!(st.undo_depth(), 1);
+        assert_eq!(st.verb("undo"), Some(Ok(())));
+        assert_eq!(st.timeline, tl0, "ONE undo restores");
+    }
+
+    #[test]
+    fn striainsertoverwrite_overwrite_cuts_the_hole_and_keeps_the_end() {
+        let mut st = state();
+        let tl0 = st.timeline.clone();
+        st.select(0, 1).unwrap();
+        st.seek(12);
+        assert_eq!(st.verb("overwrite"), Some(Ok(())));
+        assert_eq!(st.timeline, tl0.place(0, Clip::new(SourceId(1), 0, 10, 12), Mode::Overwrite).unwrap());
+        assert_eq!(st.timeline.end(), tl0.end(), "the range fits: the end is unchanged");
+        assert_eq!(st.timeline.tracks[0].clips[1], Clip::new(SourceId(1), 0, 2, 10));
+        assert_eq!(st.timeline.tracks[0].clips[2], Clip::new(SourceId(1), 0, 10, 12));
+        assert_eq!(st.playhead, 22);
+    }
+
+    #[test]
+    fn striainsertoverwrite_argument_form_by_frames_and_timecode() {
+        let mut st = state();
+        let tl0 = st.timeline.clone();
+        st.seek(10);
+        assert_eq!(st.verb("insert A 40 45"), Some(Ok(())));
+        assert_eq!(st.timeline, tl0.place(0, Clip::new(SourceId(0), 40, 45, 10), Mode::Insert).unwrap(), "reel A's first track is V1");
+        let mut tc = state();
+        tc.seek(10);
+        assert_eq!(tc.verb("insert A 00:00:01:15 00:00:01:20"), Some(Ok(())));
+        assert_eq!(tc.timeline, st.timeline, "the timecode form is the frame form");
+        let mut ow = state();
+        ow.seek(10);
+        assert_eq!(ow.verb("overwrite B 00:00:00:00 5"), Some(Ok(())));
+        assert_eq!(ow.timeline, tl0.place(0, Clip::new(SourceId(1), 0, 5, 10), Mode::Overwrite).unwrap());
+    }
+
+    #[test]
+    fn striainsertoverwrite_refusals_by_name_leave_the_state() {
+        let mut st = state();
+        let tl0 = st.timeline.clone();
+        st.seek(10);
+        assert_eq!(st.verb("insert"), Some(Err(EditError::NoClip)));
+        assert_eq!(st.verb("overwrite"), Some(Err(EditError::NoClip)));
+        assert_eq!(st.verb("insert Z 0 5"), Some(Err(EditError::NoSource)));
+        assert_eq!(st.verb("insert A 5 5"), Some(Err(EditError::Empty)));
+        assert_eq!(st.verb("insert A 9 3"), Some(Err(EditError::Empty)));
+        assert_eq!(st.verb("insert A 45 51"), Some(Err(EditError::OutOfSource)));
+        assert_eq!(st.verb("insert A -1 5"), Some(Err(EditError::Negative)));
+        assert_eq!(st.verb("insert C 0 5"), Some(Err(EditError::NoTrack)), "a reel on no track");
+        assert_eq!((st.timeline.clone(), st.undo_depth(), st.playhead), (tl0, 0, 10));
+        for v in ["insert A", "insert A 1", "insert A 1 x", "insert A 1 2 3", "inserts", "overwrite A 00:00:00:25 30"] {
+            assert_eq!(st.verb(v), None, "{v}: not this verb");
+        }
+    }
+
+    #[test]
+    fn striainsertoverwrite_repeat_appends_and_edl_round_trips() {
+        let mut st = state();
+        st.select(0, 1).unwrap();
+        st.seek(35);
+        assert_eq!(st.verb("insert"), Some(Ok(())));
+        assert_eq!(st.verb("insert"), Some(Ok(())));
+        let v1 = &st.timeline.tracks[0].clips;
+        assert_eq!((v1[3], v1[4]), (Clip::new(SourceId(1), 0, 10, 35), Clip::new(SourceId(1), 0, 10, 45)));
+        assert_eq!(st.playhead, 55);
+        let text = edl::write(&st.timeline, "INSERT").unwrap();
+        assert_eq!(edl::parse(&text, 25).unwrap(), st.timeline);
+    }
+}
+
+// ---- STRIABINMORE (LEDGER SR976): one source range laid on several tracks in ONE commit (named tail block) ----
+// THE placing road: `Timeline::place` on each named track in turn (each track's own Insert ripple / Overwrite hole, the
+// same clip on every one, so the tracks stay in sync) and the ONE `commit`, so one undo restores all of them; any refusal
+// commits nothing. SR852's `place_at_playhead` is its one-track case; the bin's unused AV reel lays its video and audio.
+impl EditorState {
+    /// Lay source `src` ticks `src_in..src_out` at the playhead on every track of `tracks` (`Timeline::place` in `mode`
+    /// on each, ONE commit); the clip on the first track is selected and the playhead moves to its end. No track:
+    /// `EditError::NoTrack`.
+    pub fn place_tracks_at_playhead(&mut self, tracks: &[usize], src: crate::SourceId, src_in: i64, src_out: i64, mode: crate::Mode) -> Result<(), EditError> {
+        let (&first, rest) = tracks.split_first().ok_or(EditError::NoTrack)?;
+        let clip = Clip::new(src, src_in, src_out, self.playhead);
+        let mut tl = self.timeline.place(first, clip, mode)?;
+        for &t in rest {
+            tl = tl.place(t, clip, mode)?;
+        }
+        self.commit(tl);
+        self.select_at(first, clip.at).unwrap_or_else(|_| self.deselect());
+        self.seek(clip.end());
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod striabinmore_tests {
+    use super::*;
+    use crate::{Kind, Mode, SourceId};
+
+    /// A 13..23 at 0 on V1 and A1; C (50 ticks) on no track.
+    fn state() -> EditorState {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        tl.add_source("B", 50);
+        tl.add_source("C", 50);
+        tl.add_track(Kind::Video);
+        tl.add_track(Kind::Audio);
+        for t in 0..2 {
+            tl.tracks[t].clips = alloc::vec![Clip::new(a, 13, 23, 0)];
+        }
+        EditorState::new(tl)
+    }
+
+    #[test]
+    fn striabinmore_two_tracks_one_commit_one_undo() {
+        let mut st = state();
+        let tl0 = st.timeline.clone();
+        st.seek(5);
+        let c = Clip::new(SourceId(2), 0, 50, 5);
+        assert_eq!(st.place_tracks_at_playhead(&[0, 1], SourceId(2), 0, 50, Mode::Insert), Ok(()));
+        let want = tl0.place(0, c, Mode::Insert).unwrap().place(1, c, Mode::Insert).unwrap();
+        assert_eq!(st.timeline, want);
+        assert_eq!(st.timeline.tracks[0].clips, st.timeline.tracks[1].clips, "both tracks carry the same cut");
+        assert_eq!((st.selection, st.selected(), st.playhead, st.undo_depth()), (Some((0, 1)), Some(c), 55, 1));
+        assert!(st.undo());
+        assert_eq!(st.timeline, tl0, "ONE undo restores both tracks");
+    }
+
+    #[test]
+    fn striabinmore_one_track_is_place_at_playhead() {
+        let mut a = state();
+        let mut b = state();
+        a.seek(5);
+        b.seek(5);
+        assert_eq!(a.place_at_playhead(1, SourceId(1), 0, 10, Mode::Overwrite), Ok(()));
+        assert_eq!(b.place_tracks_at_playhead(&[1], SourceId(1), 0, 10, Mode::Overwrite), Ok(()));
+        assert_eq!((a.timeline.clone(), a.selection, a.playhead), (b.timeline.clone(), b.selection, b.playhead));
+    }
+
+    #[test]
+    fn striabinmore_refusals_commit_nothing() {
+        let mut st = state();
+        let tl0 = st.timeline.clone();
+        st.seek(5);
+        assert_eq!(st.place_tracks_at_playhead(&[], SourceId(2), 0, 50, Mode::Insert), Err(EditError::NoTrack));
+        assert_eq!(st.place_tracks_at_playhead(&[0, 7], SourceId(2), 0, 50, Mode::Insert), Err(EditError::NoTrack), "a missing second track");
+        assert_eq!(st.place_tracks_at_playhead(&[0, 1], SourceId(2), 0, 51, Mode::Insert), Err(EditError::OutOfSource));
+        assert_eq!((st.timeline.clone(), st.undo_depth(), st.playhead), (tl0, 0, 5));
+    }
+}
+
+// ---- STRIASOURCEVIEWER (LEDGER SR9045): the source monitor, session state, and the three-point edit from it (named tail block) ----
+// A source is LOADED into [`EditorState::source`] ([`SourceMon`]: the reel, its own source playhead and its own in / out
+// marks, out exclusive like the timeline's): SESSION state, never the document's (no commit, no undo step, no dirty, no
+// EDL line; `Timeline::marks` stays the export range). The words ride THE dispatch both faces call: `source <reel>` (at 0),
+// bare `source` (the selected clip's reel at the source tick under the playhead: match frame), `unload`, `src-prev` /
+// `src-next` (one tick, clamped to the reel), `src-in` / `src-out` (at the source playhead, keeping the other; in not before
+// out: `EditError::Marks`; nothing loaded: `EditError::NoSource`). With a source loaded, bare `insert` / `overwrite` lay its
+// marked range (in or 0 .. out or the duration) at the TIMELINE playhead through SR976's `place_tracks_at_playhead` (ONE
+// commit): on each of its kinds' first track holding the reel, else that kind's first track. The source stays loaded.
+// The host face previews it through its one frame road over [`EditorState::source_view`] (a one-clip timeline).
+
+/// A loaded source: the reel, the source playhead (`0..duration`), its own in / out marks and the track kinds an insert
+/// lays it on.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SourceMon {
+    pub src: crate::SourceId,
+    pub at: i64,
+    pub marks: (Option<i64>, Option<i64>),
+    pub kinds: Vec<crate::Kind>,
+}
+
+impl EditorState {
+    /// Load source `src` at its tick 0, no marks. `kinds`: the kinds an insert lays it on (empty: the kinds of the tracks
+    /// its clips sit on). Unknown `src`: `EditError::NoSource`. Pushes nothing.
+    pub fn load_source(&mut self, src: crate::SourceId, kinds: &[crate::Kind]) -> Result<(), EditError> {
+        self.load_source_at(src, 0, kinds)
+    }
+    /// [`EditorState::load_source`] at source tick `at` (clamped to the reel).
+    fn load_source_at(&mut self, src: crate::SourceId, at: i64, kinds: &[crate::Kind]) -> Result<(), EditError> {
+        let dur = self.timeline.source(src).ok_or(EditError::NoSource)?.duration;
+        let kinds: Vec<crate::Kind> = if kinds.is_empty() {
+            [crate::Kind::Video, crate::Kind::Audio].into_iter().filter(|k| self.timeline.tracks.iter().any(|t| t.kind == *k && t.clips.iter().any(|c| c.src == src))).collect()
+        } else {
+            kinds.to_vec()
+        };
+        self.source = Some(SourceMon { src, at: at.clamp(0, (dur - 1).max(0)), marks: self.timeline.source(src).map_or((None, None), |s| s.marks), kinds }); // STRIASOURCEMARKSDOC (SR9180): the reel's kept marks (file tail)
+        Ok(())
+    }
+    /// The tracks a loaded source's insert lays on: for each of its kinds, the first track of that kind holding a clip of
+    /// the reel, else the first track of that kind (deduped, in kind order). Empty when nothing is loaded.
+    pub fn source_tracks(&self) -> Vec<usize> {
+        let Some(m) = self.source.as_ref() else { return Vec::new() };
+        let tracks = &self.timeline.tracks;
+        let mut out = Vec::new();
+        for k in &m.kinds {
+            let holding = tracks.iter().position(|t| t.kind == *k && t.clips.iter().any(|c| c.src == m.src));
+            if let Some(t) = holding.or_else(|| tracks.iter().position(|t| t.kind == *k)) {
+                if !out.contains(&t) {
+                    out.push(t);
+                }
+            }
+        }
+        out
+    }
+    /// The loaded source's marked range laid at the playhead (ONE commit through `place_tracks_at_playhead`); `None` when
+    /// nothing is loaded (SR852's selected-clip road decides). No track for its kinds: `EditError::NoTrack`.
+    pub fn insert_source(&mut self, mode: crate::Mode) -> Option<Result<(), EditError>> {
+        let m = self.source.clone()?;
+        let Some(dur) = self.timeline.source(m.src).map(|s| s.duration) else { return Some(Err(EditError::NoSource)) };
+        let (a, b) = (m.marks.0.unwrap_or(0), m.marks.1.unwrap_or(dur));
+        let tracks = self.source_tracks();
+        Some(self.place_tracks_at_playhead(&tracks, m.src, a, b, mode))
+    }
+    /// The loaded source as a one-clip timeline: one video track showing source tick `at` at tick 0 (the face's frame road
+    /// renders its tick 0). `None` when nothing is loaded or the reel is gone.
+    pub fn source_view(&self) -> Option<Timeline> {
+        let m = self.source.as_ref()?;
+        self.timeline.source(m.src)?;
+        let mut v = self.timeline.clone();
+        v.tracks.clear();
+        v.audio_xfades.clear();
+        v.marks = (None, None);
+        let t = v.add_track(crate::Kind::Video);
+        v.tracks[t].clips.push(Clip::new(m.src, m.at, m.at + 1, 0));
+        Some(v)
+    }
+    /// The face's standing line while a source is loaded: `source A 00:00:00:12  in 00:00:00:05  out --` (ticks when the
+    /// timebase is not a whole fps).
+    pub fn source_line(&self) -> Option<alloc::string::String> {
+        let m = self.source.as_ref()?;
+        let reel = self.timeline.source(m.src).map_or_else(|| alloc::format!("{}", m.src.0), |s| s.reel.clone());
+        let fps = self.timeline.fps();
+        let tc = |t: Option<i64>| -> alloc::string::String {
+            match (t, fps) {
+                (None, _) => alloc::string::String::from("--"),
+                (Some(t), Some(f)) => edl::timecode(t, f),
+                (Some(t), None) => alloc::format!("{t}"),
+            }
+        };
+        Some(alloc::format!("source {reel} {}  in {}  out {}", tc(Some(m.at)), tc(m.marks.0), tc(m.marks.1)))
+    }
+    /// The selected clip's reel loaded at the source tick under the playhead (clamped into the clip).
+    fn load_selected(&mut self) -> Result<(), EditError> {
+        let c = self.selected().ok_or(EditError::NoClip)?;
+        let at = c.src_in + (self.playhead - c.at).clamp(0, (c.src_out - c.src_in - 1).max(0));
+        self.load_source_at(c.src, at, &[])
+    }
+    /// The source playhead stepped `dt` ticks, clamped to the reel.
+    fn source_step(&mut self, dt: i64) -> Result<(), EditError> {
+        let src = self.source.as_ref().ok_or(EditError::NoSource)?.src;
+        let dur = self.timeline.source(src).ok_or(EditError::NoSource)?.duration;
+        let m = self.source.as_mut().ok_or(EditError::NoSource)?;
+        m.at = (m.at + dt).clamp(0, (dur - 1).max(0));
+        Ok(())
+    }
+    /// The source's `edge` mark set at the source playhead, keeping the other; in not before out: `EditError::Marks`.
+    fn source_mark(&mut self, edge: Edge) -> Result<(), EditError> {
+        let m = self.source.as_mut().ok_or(EditError::NoSource)?;
+        let marks = match edge {
+            Edge::In => (Some(m.at), m.marks.1),
+            Edge::Out => (m.marks.0, Some(m.at)),
+        };
+        if let (Some(a), Some(b)) = marks {
+            if a >= b {
+                return Err(EditError::Marks);
+            }
+        }
+        self.keep_source_marks(marks); // STRIASOURCEMARKSDOC (SR9180): the monitor and its reel's document marks (file tail)
+        Ok(())
+    }
+    /// The source monitor's words of [`EditorState::verb`]; `None` for any other word or shape.
+    fn source_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
+        Some(match source_words(v)? {
+            ("source", Some(reel)) => match self.timeline.source_by_reel(reel).map(|s| s.id) {
+                Some(id) => self.load_source(id, &[]),
+                None => Err(EditError::NoSource),
+            },
+            ("source", None) => self.load_selected(),
+            ("unload", None) => {
+                self.source = None;
+                Ok(())
+            }
+            ("src-prev", None) => self.source_step(-1),
+            ("src-next", None) => self.source_step(1),
+            ("src-in", None) => self.source_mark(Edge::In),
+            ("src-out", None) => self.source_mark(Edge::Out),
+            _ => return None,
+        })
+    }
+}
+
+/// `source [<reel>]`, `unload`, `src-prev`, `src-next`, `src-in`, `src-out` -> `(word, argument)`; any other word, or more
+/// than one argument, is not this verb.
+fn source_words(v: &str) -> Option<(&str, Option<&str>)> {
+    let mut w = v.split_ascii_whitespace();
+    let head = w.next()?;
+    let arg = w.next();
+    if w.next().is_some() || !matches!(head, "source" | "unload" | "src-prev" | "src-next" | "src-in" | "src-out") {
+        return None;
+    }
+    Some((head, arg))
+}
+
+#[cfg(test)]
+mod striasourceviewer_tests {
+    use super::*;
+    use crate::{Kind, Mode, SourceId};
+
+    /// A 13..23 at 0 on V1 and A1; B and C (50 ticks each) on no track.
+    fn state() -> EditorState {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        tl.add_source("B", 50);
+        tl.add_source("C", 50);
+        tl.add_track(Kind::Video);
+        tl.add_track(Kind::Audio);
+        for t in 0..2 {
+            tl.tracks[t].clips = alloc::vec![Clip::new(a, 13, 23, 0)];
+        }
+        EditorState::new(tl)
+    }
+
+    fn words(st: &mut EditorState, vs: &[&str]) {
+        for v in vs {
+            assert_eq!(st.verb(v), Some(Ok(())), "{v}");
+        }
+    }
+
+    /// Loading, stepping and marking push nothing: the timeline, undo, redo and playhead stay; the step clamps to the reel.
+    #[test]
+    fn striasourceviewer_load_step_mark_push_nothing() {
+        let mut st = state();
+        let tl0 = st.timeline.clone();
+        assert_eq!(st.verb("source A"), Some(Ok(())));
+        assert_eq!(st.source, Some(SourceMon { src: SourceId(0), at: 0, marks: (None, None), kinds: alloc::vec![Kind::Video, Kind::Audio] }));
+        words(&mut st, &["src-next", "src-next", "src-in", "src-next", "src-next", "src-next", "src-out", "src-prev"]);
+        assert_eq!(st.source.as_ref().map(|m| (m.at, m.marks)), Some((4, (Some(2), Some(5)))));
+        assert_eq!((st.timeline.clone(), st.undo_depth(), st.redo_depth(), st.playhead), (tl0.set_source_marks(SourceId(0), (Some(2), Some(5))).unwrap(), 0, 0, 0)); // STRIASOURCEMARKSDOC (SR9180): A keeps its marks on the document
+        words(&mut st, &["source C", "src-prev"]);
+        assert_eq!(st.source.as_ref().map(|m| (m.src, m.at, m.marks, m.kinds.len())), Some((SourceId(2), 0, (None, None), 0)), "C on no track: no kinds");
+        for _ in 0..60 {
+            words(&mut st, &["src-next"]);
+        }
+        assert_eq!(st.source.as_ref().map(|m| m.at), Some(49), "clamped to the reel's last tick");
+        words(&mut st, &["unload", "unload"]);
+        assert_eq!(st.source, None);
+    }
+
+    /// With a source loaded, bare insert / overwrite lay its marked range at the timeline playhead on V1 and A1 in ONE
+    /// commit; the source stays loaded with its marks; one undo restores.
+    #[test]
+    fn striasourceviewer_insert_lays_the_marked_range() {
+        let mut st = state();
+        let tl0 = st.timeline.clone();
+        assert_eq!(st.load_source(SourceId(2), &[Kind::Video, Kind::Audio]), Ok(()));
+        for _ in 0..10 {
+            words(&mut st, &["src-next"]);
+        }
+        words(&mut st, &["src-in"]);
+        for _ in 0..10 {
+            words(&mut st, &["src-next"]);
+        }
+        words(&mut st, &["src-out"]);
+        st.seek(5);
+        assert_eq!(st.verb("insert"), Some(Ok(())));
+        let c = Clip::new(SourceId(2), 10, 20, 5);
+        assert_eq!(st.timeline, tl0.set_source_marks(SourceId(2), (Some(10), Some(20))).unwrap().place(0, c, Mode::Insert).unwrap().place(1, c, Mode::Insert).unwrap()); // STRIASOURCEMARKSDOC (SR9180): C keeps its marks on the document
+        assert_eq!((st.undo_depth(), st.playhead, st.selected()), (1, 15, Some(c)));
+        assert_eq!(st.source.as_ref().map(|m| m.marks), Some((Some(10), Some(20))), "the source stays loaded, marks kept");
+        assert!(st.undo());
+        assert_eq!(st.timeline, tl0.set_source_marks(SourceId(2), (Some(10), Some(20))).unwrap()); // STRIASOURCEMARKSDOC (SR9180): undo keeps C's marks
+        let mut o = state();
+        assert_eq!(o.load_source(SourceId(1), &[Kind::Video]), Ok(()));
+        o.seek(2);
+        assert_eq!(o.verb("overwrite"), Some(Ok(())));
+        assert_eq!(o.timeline, state().timeline.place(0, Clip::new(SourceId(1), 0, 50, 2), Mode::Overwrite).unwrap(), "no marks: the whole reel, V1 only");
+    }
+
+    /// Refusals by name, each changing nothing; a malformed shape is not this verb.
+    #[test]
+    fn striasourceviewer_refusals() {
+        let mut st = state();
+        for v in ["src-in", "src-out", "src-prev", "src-next"] {
+            assert_eq!(st.verb(v), Some(Err(EditError::NoSource)), "{v}");
+        }
+        assert_eq!(st.verb("source Z"), Some(Err(EditError::NoSource)));
+        assert_eq!(st.verb("source A B"), None);
+        words(&mut st, &["source A", "src-next", "src-next", "src-next", "src-next", "src-next", "src-out", "src-next", "src-next", "src-next"]);
+        assert_eq!(st.verb("src-in"), Some(Err(EditError::Marks)));
+        assert_eq!(st.source.as_ref().map(|m| m.marks), Some((None, Some(5))));
+        words(&mut st, &["source B"]);
+        let tl0 = st.timeline.clone();
+        assert_eq!(st.verb("insert"), Some(Err(EditError::NoTrack)), "B sits on no track and names no kind");
+        assert_eq!((st.timeline.clone(), st.undo_depth()), (tl0, 0));
+    }
+
+    /// Bare `source` is match frame: the selected clip's reel at the source tick under the playhead; none selected: NoClip.
+    #[test]
+    fn striasourceviewer_bare_source_matches_the_frame() {
+        let mut st = state();
+        assert_eq!(st.verb("source"), Some(Err(EditError::NoClip)));
+        assert_eq!(st.select(0, 0), Ok(()));
+        st.seek(4);
+        assert_eq!(st.verb("source"), Some(Ok(())));
+        assert_eq!(st.source.as_ref().map(|m| (m.src, m.at)), Some((SourceId(0), 17)));
+    }
+
+    /// The one-clip view and the standing line follow the source; nothing loaded: neither.
+    #[test]
+    fn striasourceviewer_view_and_line() {
+        let mut st = state();
+        assert_eq!((st.source_view(), st.source_line()), (None, None));
+        words(&mut st, &["source A", "src-next", "src-next", "src-next"]);
+        let mut want = st.timeline.clone();
+        want.tracks.clear();
+        want.audio_xfades.clear();
+        want.marks = (None, None);
+        want.add_track(Kind::Video);
+        want.tracks[0].clips = alloc::vec![Clip::new(SourceId(0), 3, 4, 0)];
+        assert_eq!(st.source_view(), Some(want));
+        assert_eq!(st.source_line().as_deref(), Some("source A 00:00:00:03  in --  out --"));
+        words(&mut st, &["src-in"]);
+        assert_eq!(st.source_line().as_deref(), Some("source A 00:00:00:03  in 00:00:00:03  out --"));
+    }
+}
+
+// ---- STRIASOURCEPLAY (LEDGER SR9080): the loaded source as a playable reel, its seek and the tick the preview shows (named tail block) ----
+// The face plays a loaded source through its ONE play road over [`EditorState::source_reel`] (the whole reel at tick 0, one
+// track per kind, so a reel tick is a timeline tick): a second playhead, never a second play road. The stopped preview
+// renders the same reel at the source playhead. [`EditorState::source_seek`] is the source ruler's seek; session state:
+// no commit, no undo step, no dirty, no EDL line.
+
+impl EditorState {
+    /// The loaded source as a timeline: the document's clone with its tracks, audio crossfades and marks cleared, then one
+    /// track per kind of `kinds` (none: one video track) carrying the whole reel `0..duration` at tick 0. `None` when
+    /// nothing is loaded or the reel is gone.
+    pub fn source_reel(&self) -> Option<Timeline> {
+        let m = self.source.as_ref()?;
+        let dur = self.timeline.source(m.src)?.duration;
+        let mut v = self.timeline.clone();
+        v.tracks.clear();
+        v.audio_xfades.clear();
+        v.marks = (None, None);
+        let kinds: Vec<crate::Kind> = if m.kinds.is_empty() { alloc::vec![crate::Kind::Video] } else { m.kinds.clone() };
+        for k in kinds {
+            let t = v.add_track(k);
+            v.tracks[t].clips.push(Clip::new(m.src, 0, dur, 0));
+        }
+        Some(v)
+    }
+    /// The source playhead moved to source tick `t`, clamped to the reel; nothing loaded: `EditError::NoSource`. Pushes
+    /// nothing.
+    pub fn source_seek(&mut self, t: i64) -> Result<(), EditError> {
+        let src = self.source.as_ref().ok_or(EditError::NoSource)?.src;
+        let dur = self.timeline.source(src).ok_or(EditError::NoSource)?.duration;
+        let m = self.source.as_mut().ok_or(EditError::NoSource)?;
+        m.at = t.clamp(0, (dur - 1).max(0));
+        Ok(())
+    }
+    /// The tick the preview shows: the source playhead while a source is loaded, else the timeline playhead.
+    pub fn shown_tick(&self) -> i64 {
+        self.source.as_ref().map_or(self.playhead, |m| m.at)
+    }
+}
+
+#[cfg(test)]
+mod striasourceplay_tests {
+    use super::*;
+    use crate::{Kind, SourceId};
+
+    /// A 13..23 at 0 on V1 and A1; B (40 ticks) on no track.
+    fn state() -> EditorState {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        tl.add_source("B", 40);
+        tl.add_track(Kind::Video);
+        tl.add_track(Kind::Audio);
+        for t in 0..2 {
+            tl.tracks[t].clips = alloc::vec![Clip::new(a, 13, 23, 0)];
+        }
+        tl.marks = (Some(2), Some(9));
+        EditorState::new(tl)
+    }
+
+    /// The reel: one track per loaded kind carrying the whole reel at 0, marks cleared; no kinds: one video track; nothing
+    /// loaded: `None`. The document is untouched.
+    #[test]
+    fn striasourceplay_reel_is_the_whole_source_per_kind() {
+        let mut st = state();
+        let tl0 = st.timeline.clone();
+        assert_eq!(st.source_reel(), None);
+        assert_eq!(st.verb("source A"), Some(Ok(())));
+        let r = st.source_reel().unwrap();
+        assert_eq!(r.tracks.iter().map(|t| (t.kind, t.clips.clone())).collect::<Vec<_>>(), alloc::vec![(Kind::Video, alloc::vec![Clip::new(SourceId(0), 0, 50, 0)]), (Kind::Audio, alloc::vec![Clip::new(SourceId(0), 0, 50, 0)])]);
+        assert_eq!((r.marks, r.end(), r.sources.len()), ((None, None), 50, 2));
+        assert_eq!(st.verb("source B"), Some(Ok(())));
+        let r = st.source_reel().unwrap();
+        assert_eq!(r.tracks.iter().map(|t| (t.kind, t.clips.clone())).collect::<Vec<_>>(), alloc::vec![(Kind::Video, alloc::vec![Clip::new(SourceId(1), 0, 40, 0)])], "B on no track: one video track");
+        assert_eq!((st.timeline.clone(), st.undo_depth()), (tl0, 0));
+    }
+
+    /// The seek clamps to the reel and pushes nothing; the shown tick is the source playhead while loaded, else the
+    /// timeline's; nothing loaded: refused by name.
+    #[test]
+    fn striasourceplay_seek_clamps_and_shown_tick_follows() {
+        let mut st = state();
+        st.seek(7);
+        assert_eq!(st.source_seek(3), Err(EditError::NoSource));
+        assert_eq!(st.shown_tick(), 7);
+        assert_eq!(st.verb("source B"), Some(Ok(())));
+        assert_eq!(st.shown_tick(), 0);
+        assert_eq!(st.source_seek(12), Ok(()));
+        assert_eq!((st.shown_tick(), st.playhead), (12, 7));
+        assert_eq!(st.source_seek(400), Ok(()));
+        assert_eq!(st.shown_tick(), 39);
+        assert_eq!(st.source_seek(-5), Ok(()));
+        assert_eq!(st.shown_tick(), 0);
+        assert_eq!((st.undo_depth(), st.redo_depth()), (0, 0));
+        assert_eq!(st.verb("unload"), Some(Ok(())));
+        assert_eq!(st.shown_tick(), 7);
+    }
+}
+
+// ---- STRIASOURCEMEMORY (LEDGER SR9129): the mark words mark the loaded source (named tail block) ----
+// While a source is loaded, `mark in` / `mark out` set the SOURCE's mark at the source playhead (`source_mark`: keeps the
+// other, in not before out `EditError::Marks`) and `mark clear` clears both source marks: session state, no commit, no undo
+// step, no dirty. Nothing loaded (the kernel Player never loads one): the export marks, as before.
+
+impl EditorState {
+    /// The `mark` words while a source is loaded; `None` with nothing loaded or for any other word.
+    fn source_marks_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
+        self.source.as_ref()?;
+        Some(match mark_words(v)? {
+            Some(edge) => self.source_mark(edge),
+            None => {
+                if let Some(m) = self.source.as_mut() {
+                    let _ = m; self.keep_source_marks((None, None)); // STRIASOURCEMARKSDOC (SR9180): the monitor and its reel's document marks (file tail)
+                }
+                Ok(())
+            }
+        })
+    }
+}
+
+#[cfg(test)]
+mod striasourcememory_tests {
+    use super::*;
+    use crate::Kind;
+
+    /// With B loaded the mark words mark B at the source playhead (no commit); unloaded they are the export marks again.
+    #[test]
+    fn striasourcememory_mark_words_mark_the_loaded_source() {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        tl.add_source("B", 40);
+        tl.add_track(Kind::Video);
+        tl.tracks[0].clips = alloc::vec![Clip::new(a, 0, 20, 0)];
+        let mut st = EditorState::new(tl);
+        st.seek(7);
+        assert_eq!(st.verb("source B"), Some(Ok(())));
+        assert_eq!(st.source_seek(2), Ok(()));
+        assert_eq!(st.verb("mark in"), Some(Ok(())));
+        assert_eq!(st.source_seek(5), Ok(()));
+        assert_eq!(st.verb("mark out"), Some(Ok(())));
+        assert_eq!(st.source.as_ref().map(|m| m.marks), Some((Some(2), Some(5))));
+        assert_eq!(st.source_seek(6), Ok(()));
+        assert_eq!(st.verb("mark in"), Some(Err(EditError::Marks)));
+        assert_eq!(st.verb("mark clear"), Some(Ok(())));
+        assert_eq!(st.source.as_ref().map(|m| m.marks), Some((None, None)));
+        assert_eq!((st.timeline.marks, st.undo_depth()), ((None, None), 0));
+        assert_eq!(st.verb("unload"), Some(Ok(())));
+        assert_eq!(st.verb("mark in"), Some(Ok(())));
+        assert_eq!((st.timeline.marks, st.undo_depth()), ((Some(7), None), 1));
+    }
+}
+
+// ---- STRIAMARKKEYSTOGGLE (LEDGER SR9163): the mark toggle, one pure rule both playheads read (named tail block) ----
+// A mark word at the tick its mark already sits on clears that mark; anywhere else it sets it ([`mark_toggle`]). The host
+// face's `in` / `out` toggles (timeline and loaded source) call it, and its keys `I` / `O` try
+// [`EditorState::mark_toggle_word`] before THE verb dispatch's set road. The `mark in` / `mark out` words of
+// [`EditorState::verb`] still set (owed NLE-MARK-WORD-TOGGLE); the kernel Player binds no mark word.
+
+/// The mark toggle rule: `Some(marks)` with `edge`'s mark cleared when it sits at `at` (the word clears); `None` when the
+/// word sets it (the caller's set road, with its in-before-out refusal).
+pub fn mark_toggle(marks: (Option<i64>, Option<i64>), edge: Edge, at: i64) -> Option<(Option<i64>, Option<i64>)> {
+    match edge {
+        Edge::In if marks.0 == Some(at) => Some((None, marks.1)),
+        Edge::Out if marks.1 == Some(at) => Some((marks.0, None)),
+        _ => None,
+    }
+}
+
+impl EditorState {
+    /// `mark in` / `mark out` at the tick their mark sits on: that mark cleared (the loaded source's: session state, no
+    /// commit; else the timeline's: one commit through [`EditorState::set_marks`]). `None` for any other word, or when the
+    /// word would set (THE verb dispatch's road).
+    pub fn mark_toggle_word(&mut self, v: &str) -> Option<Result<(), EditError>> {
+        let edge = mark_words(v)??;
+        if let Some(m) = self.source.as_mut() {
+            let k = mark_toggle(m.marks, edge, m.at)?; self.keep_source_marks(k); // STRIASOURCEMARKSDOC (SR9180): the monitor and its reel's document marks (file tail)
+            return Some(Ok(()));
+        }
+        let marks = mark_toggle(self.timeline.marks, edge, self.playhead)?;
+        Some(self.set_marks(marks))
+    }
+}
+
+#[cfg(test)]
+mod striamarkkeystoggle_tests {
+    use super::*;
+    use crate::Kind;
+
+    /// The rule clears only the edge whose mark sits at the tick.
+    #[test]
+    fn striamarkkeystoggle_mark_toggle_clears_only_at_the_mark() {
+        let m = (Some(5), Some(9));
+        assert_eq!(mark_toggle(m, Edge::In, 5), Some((None, Some(9))));
+        assert_eq!(mark_toggle(m, Edge::Out, 9), Some((Some(5), None)));
+        assert_eq!(mark_toggle(m, Edge::In, 6), None);
+        assert_eq!(mark_toggle(m, Edge::Out, 5), None);
+        assert_eq!(mark_toggle((None, None), Edge::In, 0), None);
+    }
+
+    /// Unloaded the toggle word clears the timeline's mark in one commit; with B loaded it clears B's mark, no commit.
+    #[test]
+    fn striamarkkeystoggle_toggle_word_both_playheads() {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        tl.add_source("B", 40);
+        tl.add_track(Kind::Video);
+        tl.tracks[0].clips = alloc::vec![Clip::new(a, 0, 20, 0)];
+        let mut st = EditorState::new(tl);
+        st.seek(5);
+        assert_eq!(st.verb("mark in"), Some(Ok(())));
+        assert_eq!(st.mark_toggle_word("mark in"), Some(Ok(())));
+        assert_eq!((st.timeline.marks, st.undo_depth()), ((None, None), 2));
+        st.seek(6);
+        assert_eq!(st.verb("mark in"), Some(Ok(())));
+        st.seek(7);
+        assert_eq!(st.mark_toggle_word("mark in"), None, "elsewhere the word sets");
+        assert_eq!(st.mark_toggle_word("mark clear"), None);
+        assert_eq!(st.mark_toggle_word("mark-in"), None);
+        assert_eq!(st.mark_toggle_word("split"), None);
+        assert_eq!((st.timeline.marks, st.undo_depth()), ((Some(6), None), 3));
+        assert_eq!(st.verb("source B"), Some(Ok(())));
+        assert_eq!(st.source_seek(2), Ok(()));
+        assert_eq!(st.verb("mark in"), Some(Ok(())));
+        assert_eq!(st.source.as_ref().map(|m| m.marks), Some((Some(2), None)));
+        assert_eq!(st.mark_toggle_word("mark in"), Some(Ok(())));
+        assert_eq!(st.source.as_ref().map(|m| m.marks), Some((None, None)));
+        assert_eq!((st.timeline.marks, st.undo_depth()), ((Some(6), None), 3));
+    }
+}
+
+// ---- STRIASOURCEMARKSDOC (LEDGER SR9180): each reel keeps its own source marks on the document (named tail block) ----
+// The loaded monitor's marks ([`SourceMon::marks`]) mirror its reel's document marks (`Source::marks`): every write goes
+// through [`EditorState::keep_source_marks`] (both, through `Timeline::set_source_marks`), and a load reads the reel's
+// kept marks, so loading reel B then reel A again shows A's. No commit, no undo step; the document is dirty (the face's
+// `dirty` reads the timeline) and the EDL keeps them (`* UNA SRCMARK`). Undo / redo swap whole snapshots, so they carry
+// the current source marks onto the restored one ([`EditorState::carry_source_marks`]).
+
+impl EditorState {
+    /// The loaded source's marks set to `m`, on the monitor and on its reel's document marks; nothing loaded: nothing.
+    pub fn keep_source_marks(&mut self, m: (Option<i64>, Option<i64>)) {
+        let Some(mon) = self.source.as_mut() else { return };
+        mon.marks = m;
+        let src = mon.src;
+        if let Ok(tl) = self.timeline.set_source_marks(src, m) {
+            self.timeline = tl;
+        }
+    }
+    /// Each source's marks copied by id from `from` onto the current timeline (a source `from` lacks keeps its own).
+    fn carry_source_marks(&mut self, from: &Timeline) {
+        for s in self.timeline.sources.iter_mut() {
+            if let Some(f) = from.source(s.id) {
+                s.marks = f.marks;
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod striasourcemarksdoc_tests {
+    use super::*;
+    use crate::{Kind, SourceId};
+
+    /// A 0..20 at 0 on V1; A (50 ticks) and B (40 ticks).
+    fn state() -> EditorState {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        tl.add_source("B", 40);
+        tl.add_track(Kind::Video);
+        tl.tracks[0].clips = alloc::vec![Clip::new(a, 0, 20, 0)];
+        EditorState::new(tl)
+    }
+
+    fn words(st: &mut EditorState, vs: &[&str]) {
+        for v in vs {
+            assert_eq!(st.verb(v), Some(Ok(())), "{v}");
+        }
+    }
+
+    /// Loading B then A again shows A's marks; each reel's marks sit on its document Source; no undo step.
+    #[test]
+    fn striasourcemarksdoc_reload_shows_the_reels_marks() {
+        let mut st = state();
+        words(&mut st, &["source B", "src-next", "src-in", "source A", "src-next", "src-next", "src-out"]);
+        assert_eq!(st.source.as_ref().map(|m| m.marks), Some((None, Some(2))));
+        words(&mut st, &["source B"]);
+        assert_eq!(st.source.as_ref().map(|m| m.marks), Some((Some(1), None)), "B's marks again");
+        words(&mut st, &["unload", "source A"]);
+        assert_eq!(st.source.as_ref().map(|m| m.marks), Some((None, Some(2))), "A's marks after an unload");
+        assert_eq!(st.timeline.source(SourceId(0)).map(|s| s.marks), Some((None, Some(2))));
+        assert_eq!(st.timeline.source(SourceId(1)).map(|s| s.marks), Some((Some(1), None)));
+        words(&mut st, &["mark clear"]);
+        assert_eq!(st.timeline.source(SourceId(0)).map(|s| s.marks), Some((None, None)), "mark clear clears the reel's");
+        assert_eq!((st.undo_depth(), st.timeline.marks), (0, (None, None)));
+    }
+
+    /// Undo and redo swap the timeline but keep the source marks set since.
+    #[test]
+    fn striasourcemarksdoc_undo_keeps_source_marks() {
+        let mut st = state();
+        st.seek(5);
+        words(&mut st, &["mark in", "source B", "src-next", "src-next", "src-out"]);
+        assert_eq!(st.undo_depth(), 1);
+        assert!(st.undo());
+        assert_eq!(st.timeline.marks, (None, None), "the export mark undone");
+        assert_eq!(st.timeline.source(SourceId(1)).map(|s| s.marks), Some((None, Some(2))), "B's mark kept");
+        assert!(st.redo());
+        assert_eq!(st.timeline.marks, (Some(5), None));
+        assert_eq!(st.timeline.source(SourceId(1)).map(|s| s.marks), Some((None, Some(2))));
+        assert_eq!(st.source.as_ref().map(|m| m.marks), Some((None, Some(2))));
+    }
+
+    /// The one validator refuses by name and changes nothing.
+    #[test]
+    fn striasourcemarksdoc_set_source_marks_refusals() {
+        let tl = state().timeline;
+        assert_eq!(tl.set_source_marks(SourceId(7), (Some(1), None)), Err(EditError::NoSource));
+        assert_eq!(tl.set_source_marks(SourceId(1), (Some(-1), None)), Err(EditError::Negative));
+        assert_eq!(tl.set_source_marks(SourceId(1), (Some(40), None)), Err(EditError::Marks));
+        assert_eq!(tl.set_source_marks(SourceId(1), (None, Some(41))), Err(EditError::Marks));
+        assert_eq!(tl.set_source_marks(SourceId(1), (Some(5), Some(5))), Err(EditError::Marks));
+        let ok = tl.set_source_marks(SourceId(1), (Some(0), Some(40))).unwrap();
+        assert_eq!(ok.source(SourceId(1)).map(|s| s.marks), Some((Some(0), Some(40))));
+        assert_eq!(ok.source(SourceId(0)).map(|s| s.marks), Some((None, None)));
+    }
+}
+
+// ---- STRIASOURCEKEPT (LEDGER SR9206): the source monitor kept on the document (named tail block) ----
+// The loaded monitor (reel and source playhead) rides the document as `Timeline::source_mon` (`* UNA SOURCEMON`, edl.rs
+// tail). The HOST face writes it at save ([`EditorState::keep_source_mon`]) and restores it at its own open
+// ([`EditorState::open_source_mon`], THE load road, so the reel's kept marks come with it). Loading, stepping or playing
+// the monitor does not touch the field, so it does not dirty the document. [`EditorState::open`] restores nothing: the
+// kernel Player opens through it and shows no monitor (it keeps the line verbatim through its own save).
+
+impl EditorState {
+    /// The document's saved monitor set from the loaded one: `(reel, source playhead)`, or none when nothing is loaded.
+    pub fn keep_source_mon(&mut self) {
+        let mon = self.source.as_ref().and_then(|m| self.timeline.source(m.src).map(|s| (s.reel.clone(), m.at)));
+        self.timeline.source_mon = mon;
+    }
+    /// The document's saved monitor loaded (no saved monitor: nothing, `Ok`). An unknown reel: `EditError::NoSource`; a
+    /// tick at or past the reel's end: `EditError::OutOfSource`; on a refusal nothing is loaded. Pushes nothing.
+    pub fn open_source_mon(&mut self) -> Result<(), EditError> {
+        let Some((reel, t)) = self.timeline.source_mon.clone() else { return Ok(()) };
+        let s = self.timeline.source_by_reel(&reel).ok_or(EditError::NoSource)?;
+        if t < 0 || t >= s.duration {
+            return Err(EditError::OutOfSource);
+        }
+        let id = s.id;
+        self.load_source_at(id, t, &[])
+    }
+}
+
+#[cfg(test)]
+mod striasourcekept_tests {
+    use super::*;
+    use crate::{Kind, SourceId};
+
+    /// A 0..20 at 0 on V1; A (50 ticks) and B (40 ticks).
+    fn state() -> EditorState {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        tl.add_source("B", 40);
+        tl.add_track(Kind::Video);
+        tl.tracks[0].clips = alloc::vec![Clip::new(a, 0, 20, 0)];
+        EditorState::new(tl)
+    }
+
+    /// The loaded monitor written as (reel, tick); unloaded: none; loading and stepping alone leave the field alone.
+    #[test]
+    fn striasourcekept_keep_writes_the_loaded_monitor() {
+        let mut st = state();
+        for v in ["source B", "src-next", "src-next", "src-next"] {
+            assert_eq!(st.verb(v), Some(Ok(())), "{v}");
+        }
+        assert_eq!(st.timeline.source_mon, None, "a monitor change does not touch the document");
+        st.keep_source_mon();
+        assert_eq!(st.timeline.source_mon, Some((alloc::string::String::from("B"), 3)));
+        assert_eq!(st.verb("unload"), Some(Ok(())));
+        st.keep_source_mon();
+        assert_eq!(st.timeline.source_mon, None);
+        assert_eq!(st.undo_depth(), 0);
+    }
+
+    /// The saved monitor reopens B at its tick with B's kept marks and pushes nothing; refusals load nothing.
+    #[test]
+    fn striasourcekept_open_restores_or_refuses() {
+        let mut tl = state().timeline.set_source_marks(SourceId(1), (Some(2), None)).unwrap();
+        tl.source_mon = Some((alloc::string::String::from("B"), 7));
+        let mut st = EditorState::new(tl.clone());
+        assert_eq!(st.source, None, "EditorState::new / open restore nothing (the kernel Player's road)");
+        assert_eq!(st.open_source_mon(), Ok(()));
+        assert_eq!(st.source.as_ref().map(|m| (m.src, m.at, m.marks)), Some((SourceId(1), 7, (Some(2), None))));
+        assert_eq!((st.timeline.clone(), st.undo_depth()), (tl.clone(), 0));
+        for (mon, e) in [(("Z", 1), EditError::NoSource), (("B", 40), EditError::OutOfSource)] {
+            let mut tl = tl.clone();
+            tl.source_mon = Some((alloc::string::String::from(mon.0), mon.1));
+            let mut st = EditorState::new(tl.clone());
+            assert_eq!(st.open_source_mon(), Err(e));
+            assert_eq!((st.source.clone(), st.timeline.clone()), (None, tl), "nothing loaded, the document unchanged");
+        }
+        let mut none = state();
+        assert_eq!(none.open_source_mon(), Ok(()));
+        assert_eq!(none.source, None);
+    }
 }

@@ -18,7 +18,7 @@ never add a second parameter), the undo road (whole-timeline snapshot: name it o
 ## A. Editing core (timeline_core lib.rs + nle_face.rs)
 1. STRIARIPPLETRIM — trim-in / trim-out with ripple (the following clips move by the trimmed amount) as a `trim-ripple` modifier on the existing trim drag (measure SR737's trim op; ONE op variant through the undo road); EDL unchanged.
 2. STRIAROLLEDIT — a roll edit on a cut (one drag moves the out of A and the in of B together; total length unchanged); the cut hit region (measure `Layout::hit` for an edge hit); verbs `roll-` / `roll+` by one frame.
-3. STRIAINSERTOVERWRITE — `insert` / `overwrite` of a source range at the playhead on the selected track (three-point editing: measure whether a source viewer exists; if not, the source range is the clip under the playhead's src range: name the rule).
+3. [SR852 started] STRIAINSERTOVERWRITE — `insert` / `overwrite` of a source range at the playhead on the selected track (three-point editing: measure whether a source viewer exists; if not, the source range is the clip under the playhead's src range: name the rule).
 4. STRIAMULTISELECT — shift-click adds to the selection, a marquee drag selects clips crossing the rectangle (`Layout::crossing` :110 EXISTS: wire it); every clip op applies to the whole selection (move / delete / gain).
 5. STRIACOPYPASTE — `copy` / `cut` / `paste` of the selection at the playhead (an in-face clipboard `Vec<Clip>`; paste on the selected track; overlaps refused by `validate`).
 6. STRIANUDGE — `,` / `.` move the selection by one frame, shift by ten (through move_clip + undo); the message row reads the new `at`.
@@ -52,7 +52,7 @@ never add a second parameter), the undo road (whole-timeline snapshot: name it o
 ## D. Document, project, face
 29. STRIAAUTOSAVE — write `<doc>.autosave.edl` every N edits or 60 s off the face's thread; reopen offers it on the message row.
 30. STRIARECENTFILES — `~/.config/stria/recent` (5 entries), `open-recent <n>`; stria-view lists them.
-31. STRIAPROJECTBIN — a source bin pane listing the Sources (reel, duration, type) with drag-to-timeline (SR339's split surfaces as the precedent).
+31. [SR885 started] STRIAPROJECTBIN — a source bin pane listing the Sources (reel, duration, type) with drag-to-timeline (SR339's split surfaces as the precedent).
 32. STRIAKEYBOARDMAP — `~/.config/stria/keys` remapping the KEYS table (SR744; the owed NLE5D-KEYS-CONFIG in the row: build it).
 33. STRIATIMECODEDISPLAY — a timecode readout at the playhead (SR747's message row, left half); `tc` toggles frames / timecode / seconds.
 34. STRIAJKLTRANSPORT — J / K / L shuttle (reverse / stop / forward at 1x, 2x, 4x on repeats) through the Player's `set_rate` (media.rs :552 EXISTS).
