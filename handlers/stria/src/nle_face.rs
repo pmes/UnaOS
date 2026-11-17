@@ -157,7 +157,7 @@ pub fn synth_fixture() -> (Timeline, Sources) {
 /// The transport verbs a button (or the headless witness) fires as `SMessage::Input { target: SURFACE, text }`.
 /// NLESIZEPOLICYUI (SR402): `size` cycles the selected clip's reel's size policy (timeline_core's `EditorState::verb`).
 /// NLEHOSTSAVE (SR677): `save` writes the timeline to the document's path through timeline_core's ONE writer.
-pub const VERBS: [&str; 34] = ["play", "prev", "next", "split", "delete", "undo", "redo", "zoom-", "zoom+", "[", "]", "{", "}", "lift", "size", "save", "export", "in", "out", "kind", "ease", "slip-", "slip+", "slide-", "slide+", "insert", "overwrite", "source", "src-prev", "src-next", "src-in", "src-out", "unload", "help"]; // NLEFACEEXPORT (SR694): `export [<dir>] [h264|png|i420|y4m|raw]` off the face's thread (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` cycle the selected transition (file tail); NLE5DEXPORTRANGE (SR717): `in` / `out` mark the export range (file tail); NLE3ESLIPFACE (SR737): one-frame slip / slide (file tail); NLE5DKEYSHELPBUTTON (SR765): help (file tail); STRIAINSERTOVERWRITE (SR852): insert / overwrite at the playhead (timeline_core); STRIASOURCEVIEWER (SR9045): the source monitor's words (timeline_core)
+pub const VERBS: [&str; 35] = ["play", "prev", "next", "split", "delete", "undo", "redo", "zoom-", "zoom+", "[", "]", "{", "}", "lift", "size", "save", "export", "in", "out", "kind", "ease", "slip-", "slip+", "slide-", "slide+", "insert", "overwrite", "source", "src-prev", "src-next", "src-in", "src-out", "unload", "match", "help"]; // NLEFACEEXPORT (SR694): `export [<dir>] [h264|png|i420|y4m|raw]` off the face's thread (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` cycle the selected transition (file tail); NLE5DEXPORTRANGE (SR717): `in` / `out` mark the export range (file tail); NLE3ESLIPFACE (SR737): one-frame slip / slide (file tail); NLE5DKEYSHELPBUTTON (SR765): help (file tail); STRIAINSERTOVERWRITE (SR852): insert / overwrite at the playhead (timeline_core); STRIASOURCEVIEWER (SR9045): the source monitor's words (timeline_core); STRIAMATCHFRAME (SR9201): match (timeline_core)
 
 /// One editor window's model: the state, the media, the canvas size and pixel order, the transport.
 pub struct Face {
@@ -4692,7 +4692,7 @@ impl Face {
         }
         let Some(m) = self.state.source.as_ref() else { return raw };
         let last = (dur - 1).max(0);
-        let mut targets: Vec<i64> = [Some(0), Some(last), m.marks.0, m.marks.1].into_iter().flatten().map(|t| t.clamp(0, last)).collect();
+        let mut targets: Vec<i64> = [Some(0), Some(last), m.marks.0, m.marks.1, m.matched].into_iter().flatten().map(|t| t.clamp(0, last)).collect(); // STRIAMATCHFRAME (SR9201): the matched tick is a target too (file tail)
         targets.sort_unstable();
         targets.dedup();
         let d = dur.max(1);
@@ -4819,5 +4819,68 @@ mod striasourcescrubsnap_tests {
         let p = f.paint();
         assert_eq!(px(&p, x, y0), PLAYHEAD, "released: the playhead line");
         assert_ne!(px(&p, x, y0 - 1), GUIDE, "released: no guide");
+    }
+}
+
+// ---- STRIAMATCHFRAME (LEDGER SR9201): the source strip scrub snaps to the matched tick (named tail block) ----
+// SR9184 owed NLE-SOURCE-SCRUB-SNAP-PLAYHEAD. `match` (timeline_core's word, VERBS before `help`) loads the reel of the
+// clip under the timeline playhead and records the source tick it showed (`SourceMon::matched`); `Face::src_snap_tick`
+// takes that tick as one more target beside the reel ends and the marks. No match: the same targets as before, so every
+// golden and SR9184 test is unchanged. No new face fn: the word rides `Face::verb` into `EditorState::verb`.
+
+#[cfg(test)]
+mod striamatchframe_tests {
+    use super::*;
+
+    fn plain() -> Face {
+        let (tl, src) = synth_fixture();
+        Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false)
+    }
+
+    fn btn(down: bool, x: f64, y: f64, mods: u8) -> SMessage {
+        SMessage::BrowserButton { down, x, y, mods, surface: 0 }
+    }
+
+    fn strip_y(f: &Face) -> f64 {
+        let (y0, _) = src_ruler_band(f.layout_for(Role::Whole).with_message(false)).unwrap();
+        y0 as f64 + 1.0
+    }
+
+    /// After `match` at 15 (B 0..10 at 10: tick 5, marks 0 / 10) a press 3 px from tick 5's strip x (32) seeks 5 with the
+    /// guide there; the same press with B loaded by `source B` (no matched tick) seeks the raw tick 4, no guide.
+    #[test]
+    fn striamatchframe_scrub_snaps_to_matched_tick() {
+        let mut f = plain();
+        f.state.seek(15);
+        assert!(f.verb("match"));
+        assert_eq!(f.last_error, None);
+        assert_eq!(f.state.source.as_ref().map(|m| (m.at, m.marks, m.matched)), Some((5, (Some(0), Some(10)), Some(5))));
+        assert_eq!(f.state.source_seek(30), Ok(()));
+        let y = strip_y(&f);
+        assert!(f.on(&btn(true, 29.0, y, 0)));
+        assert_eq!((f.state.source.as_ref().map(|m| m.at), f.src_snap.guide), (Some(5), Some(5)));
+        f.on(&btn(false, 29.0, y, 0));
+        let mut g = plain();
+        assert!(g.verb("source B"));
+        assert_eq!(g.state.source_seek(30), Ok(()));
+        let y = strip_y(&g);
+        assert!(g.on(&btn(true, 29.0, y, 0)));
+        assert_eq!((g.state.source.as_ref().map(|m| m.at), g.src_snap.guide), (Some(4), None));
+    }
+
+    /// `match` is a view word just before `help`: no undo step, not dirty, the timeline playhead kept; a gap is refused on
+    /// the message line by name.
+    #[test]
+    fn striamatchframe_match_is_a_view_word() {
+        assert_eq!(VERBS[VERBS.len() - 2..], ["match", "help"]);
+        let mut f = plain();
+        f.state.seek(15);
+        assert!(f.verb("match"));
+        assert_eq!((f.state.undo_depth(), f.dirty(), f.state.playhead), (0, false, 15));
+        let mut g = plain();
+        g.state.seek(22);
+        assert!(g.verb("match"));
+        assert_eq!(g.last_error.as_deref(), Some("match: no such clip"));
+        assert_eq!(g.state.source, None);
     }
 }

@@ -521,7 +521,7 @@ fn transport() -> TetraNode {
         button("kind", "Kind"), button("ease", "Ease"), // NLETRANSITIONFACE (SR691): the selected transition's kind / ease cycle
         button("slip-", "Slip -"), button("slip+", "Slip +"), button("slide-", "Slide -"), button("slide+", "Slide +"), // NLE3ESLIPFACE (SR737): one-frame slip / slide of the selected clip
         button("insert", "Insert"), button("overwrite", "Overwrite"), // STRIAINSERTOVERWRITE (SR852): the selected clip's source range at the playhead, rippling / over its track
-        button("source", "Source"), button("src-prev", "Src <"), button("src-next", "Src >"), button("src-in", "Src In"), button("src-out", "Src Out"), button("unload", "Unload"), // STRIASOURCEVIEWER (SR9045): the source monitor (load the selected clip's reel, step, mark, unload)
+        button("source", "Source"), button("src-prev", "Src <"), button("src-next", "Src >"), button("src-in", "Src In"), button("src-out", "Src Out"), button("unload", "Unload"), button("match", "Match"), // STRIASOURCEVIEWER (SR9045): the source monitor (load the selected clip's reel, step, mark, unload); STRIAMATCHFRAME (SR9201): match frame from the timeline playhead
         button("help", "?"), // NLE5DKEYSHELPBUTTON (SR765): the keys help overlay on / off (THE `help` verb, like `?`)
     ])
 }
@@ -928,7 +928,7 @@ mod striainsertoverwrite_tests {
     fn striainsertoverwrite_buttons_and_token() {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
-        assert_eq!(ids[ids.len() - 9..], ["insert", "overwrite", "source", "src-prev", "src-next", "src-in", "src-out", "unload", "help"]); // STRIASOURCEVIEWER (SR9045): the source monitor's six buttons before help
+        assert_eq!(ids[ids.len() - 10..], ["insert", "overwrite", "source", "src-prev", "src-next", "src-in", "src-out", "unload", "match", "help"]); // STRIASOURCEVIEWER (SR9045): the source monitor's six buttons before help; STRIAMATCHFRAME (SR9201): match before help
         let mut f = face();
         let a1 = f.state.timeline.tracks[1].clone();
         let errors = drive(&mut f, "at:12:0,ruler:15,insert");
@@ -1159,5 +1159,30 @@ mod striasourceviewer_tests {
         assert!(drive(&mut plain, "source:B,src-next").is_empty());
         assert_eq!(source_json(&plain), r#","source":{"reel":"B","at":1,"in":null,"out":null}"#);
         println!("striasourceviewer witness: --split --bin --do binload:1,src-next,src-in,src-next,src-next,src-out,ruler:15,insert -> B 1..3 at 15 on V1 + A1, undo 1");
+    }
+}
+
+// ---- STRIAMATCHFRAME (LEDGER SR9201): `match` on the witness (named tail block) ----
+
+#[cfg(test)]
+mod striamatchframe_tests {
+    use super::*;
+
+    /// `--do ruler:15,match` loads B at 5 with the clip's range as marks, the timeline and undo untouched; a gap tick is
+    /// refused on the message line and loads nothing.
+    #[test]
+    fn striamatchframe_token_loads_the_matched_reel() {
+        let (tl, src) = nle_face::synth_fixture();
+        let tl0 = tl.clone();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let errors = drive(&mut face, "ruler:15,match");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(source_json(&face), r#","source":{"reel":"B","at":5,"in":0,"out":10}"#);
+        assert_eq!((face.state.timeline.clone(), face.state.undo_depth()), (tl0, 0));
+        let (tl, src) = nle_face::synth_fixture();
+        let mut gap = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        assert_eq!(drive(&mut gap, "ruler:22,match"), vec!["match: no such clip".to_string()]);
+        assert_eq!(source_json(&gap), "");
+        println!("striamatchframe witness: --do ruler:15,match -> source B at 5 in 0 out 10; ruler:22,match -> match: no such clip");
     }
 }
