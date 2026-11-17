@@ -8374,14 +8374,14 @@ mod striaclipdupmore_tests {
     }
 }
 // ---- STRIACLIPNAME (LEDGER SR9221): the selected clip's name from the editor through the one commit (named tail block) ----
-// `clip-name <text>` (bare `clip-name` clears) rides THE verb dispatch both faces call: the primary selected clip named
+// `clip-name <text>` (bare `clip-name` clears) rides THE verb dispatch both faces call: every selected clip named (STRIACLIPNAMESET SR9251)
 // through `Timeline::set_name` as ONE commit (one undo step; `edl::write` keeps it as `* UNA NAME`). Refused by name: no
 // selection `EditError::NoClip`; a name past `crate::CLIP_NAME_MAX` bytes or with a control character `EditError::Name`.
 impl EditorState {
-    /// STRIACLIPNAME: the primary selected clip named `name`, one commit; nothing commits when it already has it.
+    /// STRIACLIPNAME: every selected clip named `name` (STRIACLIPNAMESET SR9251), one commit; nothing commits when each already has it.
     pub fn set_name(&mut self, name: crate::ClipName) -> Result<(), EditError> {
-        let (track, idx) = self.selection.ok_or(EditError::NoClip)?;
-        let tl = self.timeline.set_name(track, idx, name)?;
+        self.selection.ok_or(EditError::NoClip)?;
+        let tl = self.name_set(name)?; // STRIACLIPNAMESET (SR9251): every clip of the set (file tail)
         if tl != self.timeline {
             self.commit(tl);
         }
@@ -8603,3 +8603,12 @@ impl EditorState {
 // follows on by the same amount (the inverse of `top-ripple`; a form that pulls what precedes is owed, NLE-EXTEND-PULL).
 // Descending (track, idx) stays valid: a ripple moves only clips after its pick. Refusals are `validate`'s by name
 // (`Negative`, `OutOfSource`, `Handle` / `Transition`), returned whole with nothing committed.
+// ---- STRIACLIPNAMESET (LEDGER SR9251): the name over the whole selection set (named tail block) ----
+// `clip-name` names every clip of the set: SR9221's `Timeline::set_name` per clip on ONE working value, so
+// `EditorState::set_name` commits it as one undo step (nothing when unchanged) and any refusal refuses the whole set.
+impl EditorState {
+    /// STRIACLIPNAMESET: the timeline with every clip of the set named `name`.
+    fn name_set(&self, name: crate::ClipName) -> Result<Timeline, EditError> {
+        self.set.iter().try_fold(self.timeline.clone(), |tl, &(t, i)| tl.set_name(t, i, name))
+    }
+}

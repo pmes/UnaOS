@@ -5532,4 +5532,69 @@ fn striatracklabel_track_label_names_kind_and_number() {
     let chans: Vec<&str> = text.lines().filter(|l| l.as_bytes().first().is_some_and(|b| b.is_ascii_digit())).filter_map(|l| l.split_whitespace().nth(2)).collect();
     assert_eq!(chans, ["V", "A", "V2", "A2"]);
     println!("striatracklabel: labels {labels:?}; EDL channels {chans:?}");
+
+// ---- STRIACLIPNAMESET (LEDGER SR9251): the name over the set, and a long name's ellipsis (named tail block) ----
+
+/// `clip-name <text>` names every clip of the set in ONE commit; the same again commits nothing; bare `clip-name`
+/// clears them all in one more; undo walks back.
+#[test]
+fn striaclipnameset_names_every_clip_of_the_set() {
+    use timeline_core::editor::EditorState;
+    let (tl, _, _) = base();
+    let mut st = EditorState::new(tl.clone());
+    st.select_many(&[(0, 0), (0, 1)], false);
+    let d0 = st.undo_depth();
+    assert_eq!(st.verb("clip-name Intro"), Some(Ok(())));
+    assert_eq!(st.undo_depth(), d0 + 1, "one commit for the whole set");
+    let names = |st: &EditorState| (st.timeline.tracks[0].clips[0].name.as_str().to_string(), st.timeline.tracks[0].clips[1].name.as_str().to_string());
+    assert_eq!(names(&st), ("Intro".to_string(), "Intro".to_string()));
+    assert_eq!(st.verb("clip-name Intro"), Some(Ok(())));
+    assert_eq!(st.undo_depth(), d0 + 1, "unchanged: nothing commits");
+    assert_eq!(st.verb("clip-name"), Some(Ok(())));
+    assert_eq!((st.undo_depth(), &st.timeline), (d0 + 2, &tl), "bare clears both in one step");
+    assert!(st.undo());
+    assert_eq!(names(&st), ("Intro".to_string(), "Intro".to_string()));
+    println!("striaclipnameset: two clips named in one commit, cleared in one");
+}
+
+/// A hook that measures 7 px per char: B (x 80..160, 75 px for the label) named past its body reads `Intro sho…`; a
+/// short name and the unnamed A read whole; a hook with no width gets the whole name.
+#[test]
+fn striaclipnameset_long_name_elides() {
+    use timeline_core::editor::EditorState;
+    use timeline_core::view::{self, Canvas, Order, Text};
+    struct Cell(Vec<String>, bool);
+    impl Text for Cell {
+        fn text(&mut self, _: &mut Canvas, s: &str, _: f32, _: f32, _: (i32, i32)) {
+            self.0.push(String::from(s));
+        }
+        fn width(&self, s: &str) -> Option<f32> {
+            self.1.then(|| 7.0 * s.chars().count() as f32)
+        }
+    }
+    let (tl, _, _) = base();
+    let labels = |tl: &Timeline, measures: bool| {
+        let mut rec = Cell(Vec::new(), measures);
+        view::paint(&EditorState::new(tl.clone()), 320, 160, Order::Rgba, Some(&mut rec as &mut dyn Text), None);
+        rec.0.into_iter().filter(|s| !s.contains(':')).collect::<Vec<_>>()
+    };
+    let long = tl.set_name(0, 1, timeline_core::ClipName::new("Intro shot long").unwrap()).unwrap();
+    assert_eq!(labels(&long, true), ["A", "Intro sho\u{2026}"]);
+    assert_eq!(labels(&long, false), ["A", "Intro shot long"], "no width: as before");
+    let short = tl.set_name(0, 1, timeline_core::ClipName::new("Intro").unwrap()).unwrap();
+    assert_eq!(labels(&short, true), ["A", "Intro"]);
+    assert_eq!(labels(&tl, true), ["A", "B"], "unnamed: as before");
+    println!("striaclipnameset: long name elides to {:?}", labels(&long, true));
+}
+
+/// `view::elide`: fits whole, cuts to the longest head with the ellipsis (trailing space trimmed), the ellipsis alone.
+#[test]
+fn striaclipnameset_elide_pure() {
+    use timeline_core::view::{ELLIPSIS, elide};
+    let w = |s: &str| s.chars().count() as f32;
+    assert_eq!(elide("abc", 3.0, w), "abc");
+    assert_eq!(elide("abcdef", 4.0, w), format!("abc{ELLIPSIS}"));
+    assert_eq!(elide("ab cdef", 4.0, w), format!("ab{ELLIPSIS}"), "the space before the cut is trimmed");
+    assert_eq!(elide("abcdef", 0.0, w), ELLIPSIS.to_string());
+    println!("striaclipnameset: elide fits, cuts, ellipsis alone");
 }
