@@ -4477,3 +4477,44 @@ fn striamarkertrimhere_face_trims_and_notes() {
     assert_eq!(got, vec![(5, 10), (7, 2)]);
     println!("striamarkertrimhere: bare refused, on start refused, end refused, 8 -> B now 3 ticks, undo; two covering 9 -> C trimmed");
 }
+
+// ---- STRIAMARKERTRIMHERESTART (LEDGER SR9547): marker-trim-here start begins the covering range marker at the playhead (named tail block) ----
+
+/// `marker-trim-here start` through `Face::verb` begins the covering range marker at the playhead in ONE undo step and
+/// notes its new length; `end` is the bare word; the playhead on the start, another marker at the playhead and a bad
+/// argument are refused by name and change nothing.
+#[test]
+fn striamarkertrimherestart_face_moves_start_and_notes() {
+    let (tl, src) = synth_fixture();
+    let tl = tl.mark(5, "B").unwrap().range_marker(5, 10).unwrap();
+    let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+    f.state.seek(5);
+    assert!(f.verb("marker-trim-here start"));
+    assert_eq!(f.last_error.take().as_deref(), Some("marker-trim-here: the playhead is on the marker's start"));
+    f.state.seek(8);
+    let tl0 = f.state.timeline.clone();
+    let depth = f.state.undo_depth();
+    assert!(f.verb("marker-trim-here sideways"));
+    assert_eq!(f.last_error.take().as_deref(), Some("marker-trim-here: 'sideways' is not start or end"));
+    assert_eq!(f.state.timeline, tl0);
+    assert!(f.verb("marker-trim-here start"));
+    assert_eq!(f.last_error.take(), None);
+    assert_eq!(f.note.take().as_deref(), Some("marker-trim-here start: B now 00:00:00:07"));
+    let b = f.state.timeline.marker_at(8).unwrap();
+    assert_eq!((b.name.as_str(), b.len), ("B", 7));
+    assert_eq!(f.state.undo_depth(), depth + 1);
+    assert!(f.verb("undo"));
+    assert_eq!(f.state.timeline, tl0);
+    assert!(f.verb("marker-trim-here end"));
+    assert_eq!(f.note.take().as_deref(), Some("marker-trim-here: B now 00:00:00:03"));
+    let (tl, src) = synth_fixture();
+    let tl = tl.mark(5, "B").unwrap().range_marker(5, 10).unwrap().mark(8, "P").unwrap();
+    let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+    f.state.seek(8);
+    let tl0 = f.state.timeline.clone();
+    assert!(f.verb("marker-trim-here start"));
+    assert_eq!(f.last_error.take().as_deref(), Some("marker-trim-here: a marker already sits at the playhead"));
+    assert_eq!(f.state.timeline, tl0);
+    println!("striamarkertrimherestart: on start refused, sideways refused, 8 -> B 8..15 one undo step, end -> 5..8; taken tick refused");
+}
+

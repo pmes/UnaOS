@@ -3434,21 +3434,38 @@ fn trim_left(k: usize) -> String {
 impl Face {
     /// The `marker-trim-here` word through the one dispatch, with its note or refusal; `None` for any other word.
     fn marker_trim_here_verb(&mut self, v: &str) -> Option<bool> {
-        if !timeline_core::editor::marker_trim_here_word(v) {
-            return None;
-        }
+        let Some(start) = timeline_core::editor::marker_trim_here_word(v) else { return self.marker_trim_here_arg(v) }; // STRIAMARKERTRIMHERESTART (SR9547): the side, a bad argument refused by name (file tail)
         let covering = self.state.marker_covering();
+        let ph = self.state.playhead; let taken = start && self.state.timeline.marker_at(ph).is_some(); // STRIAMARKERTRIMHERESTART (SR9547): the taken tick, read before the verb
         match (self.state.verb(v).unwrap_or(Err(EditError::Marker)), covering) {
             (Ok(()), Some((m, n))) => {
-                let len = self.state.timeline.marker_at(m.at).map_or(0, |x| x.len);
+                let len = self.state.timeline.marker_at(if start { ph } else { m.at }).map_or(0, |x| x.len); // STRIAMARKERTRIMHERESTART (SR9547): a moved start is at the playhead
                 let more = if n > 1 { format!(" (the latest of {n} covering markers)") } else { String::new() };
-                self.note = Some(format!("marker-trim-here: {} now {}{more}", m.name, self.marker_tc(len)));
+                self.note = Some(format!("marker-trim-here{}: {} now {}{more}", if start { " start" } else { "" }, m.name, self.marker_tc(len))); // STRIAMARKERTRIMHERESTART (SR9547): the start note
             }
             (Err(EditError::Marker), None) => self.last_error = Some(String::from("marker-trim-here: no range marker covers the playhead")),
+            (Err(EditError::Marker), Some((m, _))) if m.at != ph && taken => self.last_error = Some(String::from("marker-trim-here: a marker already sits at the playhead")), // STRIAMARKERTRIMHERESTART (SR9547): the taken-tick refusal
             (Err(EditError::Marker), Some(_)) => self.last_error = Some(String::from("marker-trim-here: the playhead is on the marker's start")),
             (Err(e), _) => self.last_error = Some(format!("marker-trim-here: {e}")),
             (Ok(()), None) => {}
         }
+        Some(true)
+    }
+}
+
+// ---- STRIAMARKERTRIMHERESTART (LEDGER SR9547): marker-trim-here's bad argument refused by name (named tail block) ----
+// `marker-trim-here <arg>` with an argument other than `start` / `end` is not an editor word (timeline_core
+// `marker_trim_here_word` is `None`); the face refuses it by name (`'<arg>' is not start or end`), like SR984's
+// `marker colour <x>`, and takes it.
+
+impl Face {
+    /// `Some(true)` with the refusal when `v`'s first word is `marker-trim-here`; `None` for any other word.
+    fn marker_trim_here_arg(&mut self, v: &str) -> Option<bool> {
+        let rest = v.trim_start().strip_prefix("marker-trim-here")?;
+        if !rest.starts_with(char::is_whitespace) {
+            return None;
+        }
+        self.last_error = Some(format!("marker-trim-here: '{}' is not start or end", rest.trim()));
         Some(true)
     }
 }

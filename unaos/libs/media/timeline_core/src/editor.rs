@@ -1803,6 +1803,17 @@ pub fn marker_trim_marks_word(v: &str) -> bool {
     v.trim() == "marker-trim-marks"
 }
 
+/// STRIAMARKERTRIMHERESTART (SR9547): THE marker start move, lifted from `marker_trim_marks` (both it and
+/// `EditorState::marker_trim_here` call it): `m` taken off its tick and set at `at` (name kept, colour kept when not 0)
+/// with length `len`, through `Timeline::unmark` / `mark` / `colour_marker` / `range_marker` on `tl`. The caller checks
+/// `at` is free.
+fn marker_move(tl: &Timeline, m: &crate::Marker, at: i64, len: i64) -> Result<Timeline, EditError> {
+    let tl = tl.unmark(m.at).ok_or(EditError::Marker)?;
+    let tl = tl.mark(at, &m.name)?;
+    let tl = if m.colour != 0 { tl.colour_marker(at, m.colour).ok_or(EditError::Marker)? } else { tl };
+    tl.range_marker(at, len).ok_or(EditError::Marker)
+}
+
 impl EditorState {
     /// STRIAMARKERTRIMMARKS (SR9512): every straddling range marker shortened to the marks (one commit); `(trimmed,
     /// left)`, `left` counting the markers whose new start is taken. Refused: `NoMarks`; nothing trimmed `Marker`.
@@ -1826,12 +1837,7 @@ impl EditorState {
                     left += 1;
                     continue;
                 }
-                tl = tl.unmark(m.at).ok_or(EditError::Marker)?;
-                tl = tl.mark(at, &m.name)?;
-                if m.colour != 0 {
-                    tl = tl.colour_marker(at, m.colour).ok_or(EditError::Marker)?;
-                }
-                tl = tl.range_marker(at, len).ok_or(EditError::Marker)?;
+                tl = marker_move(&tl, m, at, len)?; // STRIAMARKERTRIMHERESTART (SR9547): the move lifted into `marker_move`
             }
             trimmed += 1;
         }
@@ -1927,9 +1933,11 @@ mod striamarkertrimmarks_tests {
 // `EditError::Marker`, neither commits: no range marker covers the playhead; the chosen marker starts AT the playhead (a
 // zero-length result would turn it into a point marker).
 
-/// STRIAMARKERTRIMHERE (SR9529): `marker-trim-here` (trimmed).
-pub fn marker_trim_here_word(v: &str) -> bool {
-    v.trim() == "marker-trim-here"
+/// STRIAMARKERTRIMHERE (SR9529): `marker-trim-here` (trimmed). STRIAMARKERTRIMHERESTART (SR9547): the side it names:
+/// `Some(false)` bare or `end` (end at the playhead), `Some(true)` `start` (begin at the playhead), `None` otherwise.
+pub fn marker_trim_here_word(v: &str) -> Option<bool> {
+    let mut w = v.split_ascii_whitespace();
+    match (w.next(), w.next(), w.next()) { (Some("marker-trim-here"), None | Some("end"), None) => Some(false), (Some("marker-trim-here"), Some("start"), None) => Some(true), _ => None }
 }
 
 impl EditorState {
@@ -1942,22 +1950,22 @@ impl EditorState {
     }
     /// STRIAMARKERTRIMHERE (SR9529): the covering range marker ([`EditorState::marker_covering`]) ended at the playhead
     /// (ONE commit). Refused `EditError::Marker`: none covers, or it starts at the playhead.
-    pub fn marker_trim_here(&mut self) -> Result<(), EditError> {
+    /// STRIAMARKERTRIMHERESTART (SR9547): `start` begins it at the playhead instead (end, name, colour kept) through
+    /// [`marker_move`]; also refused when another marker already sits at the playhead.
+    pub fn marker_trim_here(&mut self, start: bool) -> Result<(), EditError> {
         let (m, _) = self.marker_covering().ok_or(EditError::Marker)?;
         let ph = self.playhead;
         if m.at == ph {
             return Err(EditError::Marker);
         }
-        let tl = self.timeline.range_marker(m.at, ph - m.at).ok_or(EditError::Marker)?;
+        let tl = if start { if self.timeline.marker_at(ph).is_some() { return Err(EditError::Marker); } marker_move(&self.timeline, &m, ph, m.at + m.len - ph)? } else { self.timeline.range_marker(m.at, ph - m.at).ok_or(EditError::Marker)? }; // STRIAMARKERTRIMHERESTART (SR9547): the side
         self.commit(tl);
         Ok(())
     }
     /// STRIAMARKERTRIMHERE (SR9529): the word of [`EditorState::verb`]; `None` for any other word.
     fn marker_trim_here_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
-        if !marker_trim_here_word(v) {
-            return None;
-        }
-        Some(self.marker_trim_here())
+        let start = marker_trim_here_word(v)?; // STRIAMARKERTRIMHERESTART (SR9547): the side
+        Some(self.marker_trim_here(start))
     }
 }
 
@@ -1995,7 +2003,7 @@ mod striamarkertrimhere_tests {
         let mut s = EditorState::new(tl);
         s.playhead = 9;
         assert_eq!(s.marker_covering().map(|(m, n)| (m.name, n)), Some((alloc::string::String::from("C"), 2)));
-        assert_eq!(s.marker_trim_here(), Ok(()));
+        assert_eq!(s.marker_trim_here(false), Ok(()));
         assert_eq!(spans(&s), alloc::vec![(5, 10), (7, 2)], "the latest start trimmed");
     }
 
@@ -2011,13 +2019,87 @@ mod striamarkertrimhere_tests {
         for ph in [2, 15, 20, 0] {
             s.playhead = ph;
             assert_eq!(s.marker_covering(), None, "{ph}");
-            assert_eq!(s.marker_trim_here(), Err(EditError::Marker), "{ph}");
+            assert_eq!(s.marker_trim_here(false), Err(EditError::Marker), "{ph}");
         }
         s.playhead = 5;
         assert_eq!(s.marker_covering().map(|(m, n)| (m.at, n)), Some((5, 1)));
         assert_eq!(s.verb("marker-trim-here"), Some(Err(EditError::Marker)), "on the start");
         assert_eq!(s.undo_depth(), depth, "no refusal commits");
         assert_eq!(spans(&s), alloc::vec![(2, 0), (5, 10)]);
-        assert!(!marker_trim_here_word("marker-trim") && marker_trim_here_word(" marker-trim-here "));
+        assert!(marker_trim_here_word("marker-trim").is_none() && marker_trim_here_word(" marker-trim-here ") == Some(false));
+    }
+}
+
+// ---- STRIAMARKERTRIMHERESTART (LEDGER SR9547): marker-trim-here start begins the covering range marker at the playhead (named tail block) ----
+// `marker-trim-here start` is the parent's ONE fn `EditorState::marker_trim_here(true)`: the marker `marker_covering`
+// picks moves to start at the playhead (end, name, colour kept) through SR9512's lifted `marker_move`, ONE commit.
+
+#[cfg(test)]
+mod striamarkertrimherestart_tests {
+    use super::*;
+    use crate::{Kind, Timeline};
+
+    fn spans(s: &EditorState) -> Vec<(i64, i64)> {
+        s.timeline.markers.iter().map(|m| (m.at, m.len)).collect()
+    }
+
+    /// STRIAMARKERTRIMHERESTART M3: B 5..15 colour 3, playhead 8: `start` -> B 8..15, name and colour kept, ONE undo
+    /// step, undo restores; `end` does what the bare word does (B 5..8).
+    #[test]
+    fn striamarkertrimherestart_moves_start_once() {
+        let mut tl = Timeline::new(25);
+        tl.add_track(Kind::Video);
+        let tl = tl.mark(0, "A").unwrap().mark(5, "B").unwrap().range_marker(5, 10).unwrap().colour_marker(5, 3).unwrap();
+        let mut s = EditorState::new(tl);
+        s.playhead = 8;
+        let tl0 = s.timeline.clone();
+        let depth = s.undo_depth();
+        assert_eq!(s.verb("marker-trim-here start"), Some(Ok(())));
+        assert_eq!(spans(&s), alloc::vec![(0, 0), (8, 7)]);
+        let b = s.timeline.marker_at(8).unwrap();
+        assert_eq!((b.name.as_str(), b.colour), ("B", 3), "name and colour kept");
+        assert_eq!(s.undo_depth(), depth + 1);
+        assert!(s.undo());
+        assert_eq!(s.timeline, tl0);
+        assert_eq!(s.verb("marker-trim-here end"), Some(Ok(())));
+        assert_eq!(spans(&s), alloc::vec![(0, 0), (5, 3)], "end is the bare word");
+    }
+
+    /// STRIAMARKERTRIMHERESTART M3: on the start and with a point marker at the playhead inside B both refuse
+    /// `Marker` and commit nothing; the word parse takes bare / end / start only.
+    #[test]
+    fn striamarkertrimherestart_refusals() {
+        let mut tl = Timeline::new(25);
+        tl.add_track(Kind::Video);
+        let tl = tl.mark(5, "B").unwrap().range_marker(5, 10).unwrap().mark(8, "P").unwrap();
+        let mut s = EditorState::new(tl);
+        let depth = s.undo_depth();
+        s.playhead = 5;
+        assert_eq!(s.marker_trim_here(true), Err(EditError::Marker), "on the start");
+        s.playhead = 8;
+        assert_eq!(s.verb("marker-trim-here start"), Some(Err(EditError::Marker)), "taken tick");
+        assert_eq!(s.undo_depth(), depth, "no refusal commits");
+        assert_eq!(spans(&s), alloc::vec![(5, 10), (8, 0)]);
+        assert_eq!(marker_trim_here_word("marker-trim-here"), Some(false));
+        assert_eq!(marker_trim_here_word(" marker-trim-here  end "), Some(false));
+        assert_eq!(marker_trim_here_word(" marker-trim-here  start "), Some(true));
+        assert_eq!(marker_trim_here_word("marker-trim-here sideways"), None);
+        assert_eq!(marker_trim_here_word("marker-trim-here start x"), None);
+        assert_eq!(s.verb("marker-trim-here sideways"), None, "not taken by the editor");
+    }
+
+    /// STRIAMARKERTRIMHERESTART M3: `marker-trim-marks` after the lift: E 2..40 coloured 5, marks 10..30 -> E 10..30,
+    /// name and colour kept.
+    #[test]
+    fn striamarkertrimherestart_trim_marks_unchanged_by_lift() {
+        let mut tl = Timeline::new(25);
+        tl.add_track(Kind::Video);
+        let mut tl = tl.mark(2, "E").unwrap().range_marker(2, 38).unwrap().colour_marker(2, 5).unwrap();
+        tl.marks = (Some(10), Some(30));
+        let mut s = EditorState::new(tl);
+        assert_eq!(s.marker_trim_marks(), Ok((1, 0)));
+        assert_eq!(spans(&s), alloc::vec![(10, 20)]);
+        let e = s.timeline.marker_at(10).unwrap();
+        assert_eq!((e.name.as_str(), e.colour), ("E", 5));
     }
 }
