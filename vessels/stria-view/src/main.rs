@@ -5588,11 +5588,8 @@ fn transitions_json(t: &timeline_core::Track) -> String {
         .transitions
         .iter()
         .map(|x| {
-            let kind = match x.kind {
-                timeline_core::TransitionKind::Dissolve => "D".to_string(),
-                timeline_core::TransitionKind::Wipe(d) => format!("W{:03}", d.code()),
-            };
-            let mut o = format!("{{\"at\":{},\"kind\":\"{kind}\",\"dur\":{}", x.at, x.dur);
+            let kind = transition_kind_word(x.kind); // STRIAWITNESSKIND (SR9315): the one kind word (file tail)
+            let mut o = format!("{{\"at\":{},\"kind\":\"{kind}\",\"dur\":{}{}", x.at, x.dur, want_json(x)); // STRIAWITNESSKIND (SR9315): a fit's ask (file tail)
             if x.ease != timeline_core::Ease::Linear {
                 o.push_str(&format!(",\"ease\":\"{}\"", x.ease.name()));
             }
@@ -5745,5 +5742,56 @@ mod striagotoedit_tests {
         assert_eq!(face.state.playhead, 16);
         assert_eq!(face.message_text().as_deref(), Some("goto-edit: 00:00:00:16 (tick 16)"));
         println!("striagotoedit: buttons {:?}", &ids[n - 2..]);
+// ---- STRIAWITNESSKIND (LEDGER SR9315): the witness's one kind word and a fit's ask (named tail block) ----
+// The joins field (SR9304) spells a transition's kind through ONE fn, the EDL word D / Wnnn, and carries `"want"` (the
+// length a trim's fit is below) under the EDL writer's own predicate (edl.rs `want_line`: `want != dur`), so the key is
+// present exactly when the EDL carries `* UNA WANT`. Owed: NLE-WITNESS-KIND-WORD-SELECTED (the NLE3d `transition_json`
+// still spells its own word), NLE-WITNESS-TRANSITION-WANT (the selected field does not print `want`).
+
+/// The EDL kind word of a transition: `D` for a dissolve, `Wnnn` for a wipe (its SMPTE code).
+fn transition_kind_word(k: timeline_core::TransitionKind) -> String {
+    match k {
+        timeline_core::TransitionKind::Dissolve => "D".to_string(),
+        timeline_core::TransitionKind::Wipe(d) => format!("W{:03}", d.code()),
+    }
+}
+
+/// A join's `"want"` field: the asked length while a trim's fit holds `dur` below it; empty otherwise.
+fn want_json(x: &timeline_core::Transition) -> String {
+    match x.want.filter(|&w| w != x.dur) {
+        Some(w) => format!(",\"want\":{w}"),
+        None => String::new(),
+    }
+}
+
+#[cfg(test)]
+mod striawitnesskind_tests {
+    use super::*;
+    use timeline_core::{TransitionKind, WipeDir};
+
+    /// STRIAWITNESSKIND M3: the one kind word.
+    #[test]
+    fn striawitnesskind_word() {
+        assert_eq!(transition_kind_word(TransitionKind::Dissolve), "D");
+        assert_eq!(transition_kind_word(TransitionKind::Wipe(WipeDir::LeftToRight)), "W001");
+    }
+
+    /// STRIAWITNESSKIND M3: a dissolve a trim fitted below its ask carries `"want"`; grown back to the ask it does not.
+    #[test]
+    fn striawitnesskind_want() {
+        let (tl, src) = nle_face::synth_fixture();
+        let tl = tl.add_transition(0, 10, TransitionKind::Dissolve, 9).expect("dissolve");
+        let fit = tl.trim_out(0, 1, 5).expect("trim");
+        let x = fit.tracks[0].transitions[0];
+        assert_eq!((x.dur, x.want), (5, Some(9)));
+        let back = fit.trim_out(0, 1, 10).expect("trim back");
+        let f = Face::new(EditorState::new(fit), src, (320, 160), PixelOrder::Rgba, false);
+        let j = clips_json(true, &f);
+        assert!(j.contains(r#","transitions":[{"at":10,"kind":"D","dur":5,"want":9}]"#), "{j}");
+        let (_, src) = nle_face::synth_fixture();
+        let f = Face::new(EditorState::new(back), src, (320, 160), PixelOrder::Rgba, false);
+        let j = clips_json(true, &f);
+        assert!(j.contains(r#","transitions":[{"at":10,"kind":"D","dur":9}]"#), "{j}");
+        assert!(!j.contains("\"want\""), "{j}");
     }
 }
