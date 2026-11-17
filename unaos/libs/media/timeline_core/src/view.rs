@@ -350,7 +350,7 @@ pub fn paint_in(st: &EditorState, l: Layout, order: Order, mut labels: Option<&m
         c.rect(x0, y0 + 2, x0 + HANDLE_W, y1 - 2, HANDLE);
         c.rect(x1 - HANDLE_W, y0 + 2, x1, y1 - 2, HANDLE); paint_opacity_keys(&mut c, l, &clip, y0, y1); // STRIAOPACITYKEYSFACE (SR9085): the primary's opacity curve and points (file tail)
     }
-    paint_transitions(&mut c, l, st);
+    paint_transitions(&mut c, l, st); paint_track_locks(&mut c, l, tl); // STRIATRACKLOCK (SR9200): the padlock at each locked row's right edge (file tail)
     // The playhead, through the ruler and the tracks.
     let px = l.x_of(st.playhead);
     c.rect(px, ry, px + 1, h as i64, PLAYHEAD);
@@ -1247,5 +1247,68 @@ fn paint_opacity_keys(c: &mut Canvas, l: Layout, clip: &crate::Clip, y0: i64, y1
             let (x, y) = (l.x_of(t), key_y(y0, y1, pct));
             c.rect(x - 1, y - 1, x + 2, y + 2, KEY_INK);
         }
+    }
+}
+
+// ---- STRIATRACKLOCK (LEDGER SR9200): the padlock mark on a locked row (named tail block) ----
+// Every locked row shows a small grey box at its RIGHT edge (the left edge is the mute / solo badges'; there is no header
+// column) with a 7x7 padlock in FIELD. No track locked: nothing is touched (every golden unchanged).
+
+/// The lock mark's colour (grey).
+pub const LOCK: [u8; 4] = [0xb0, 0xb0, 0xb8, 255];
+/// The lock mark's side (px).
+pub const LOCK_BOX: i64 = 11;
+/// The padlock, 7x7 (bit 6 the leftmost column): the shackle, then the body with its keyhole.
+const LOCK_GLYPH: [u8; 7] = [0x1c, 0x22, 0x22, 0x7f, 0x77, 0x77, 0x7f];
+
+fn paint_track_locks(c: &mut Canvas, l: Layout, tl: &Timeline) {
+    if !tl.tracks.iter().any(|t| t.locked) {
+        return;
+    }
+    let x = l.w as i64 - LOCK_BOX - 2;
+    for (row, _) in tl.tracks.iter().enumerate().take(l.rows).filter(|(_, t)| t.locked) {
+        let y = l.row_y(row) + 2;
+        c.rect(x, y, x + LOCK_BOX, y + LOCK_BOX, LOCK);
+        for (dy, bits) in LOCK_GLYPH.iter().enumerate() {
+            for dx in 0..7i64 {
+                if bits & (0x40 >> dx) != 0 {
+                    let (px, py) = (x + 2 + dx, y + 2 + dy as i64);
+                    c.rect(px, py, px + 1, py + 1, FIELD);
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod striatracklock_tests {
+    use super::*;
+    use crate::{Clip, Timeline};
+
+    /// M3: A1 of two audio rows locked: LOCK pixels in its row's right-edge box only; unlocked, the paint is byte-equal
+    /// to the plain paint.
+    #[test]
+    fn striatracklock_lock_mark_paint() {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        for _ in 0..2 {
+            let t = tl.add_track(Kind::Audio);
+            tl.tracks[t].clips = alloc::vec![Clip::new(a, 0, 20, 0)];
+        }
+        let st0 = EditorState::new(tl);
+        let l = Layout::of(320, 120, &st0);
+        let px0 = paint_in(&st0, l, Order::Rgba, None, None);
+        let mut st = st0.clone();
+        st.timeline = st.timeline.set_track_lock(0, true).unwrap();
+        let px = paint_in(&st, l, Order::Rgba, None, None);
+        let at = |p: &[u8], x: i64, y: i64| -> [u8; 4] {
+            let i = (y as usize * 320 + x as usize) * 4;
+            [p[i], p[i + 1], p[i + 2], p[i + 3]]
+        };
+        let grey = |row: usize| (320 - LOCK_BOX - 2..320).flat_map(|x| (0..ROW_H as i64).map(move |y| (x, y))).filter(|&(x, y)| at(&px, x, l.row_y(row) + y) == LOCK).count();
+        assert!(grey(0) > 0, "the padlock on the locked row");
+        assert_eq!(grey(1), 0, "none on the unlocked row");
+        st.timeline = st.timeline.set_track_lock(0, false).unwrap();
+        assert!(paint_in(&st, l, Order::Rgba, None, None) == px0, "unlocked: byte-equal");
     }
 }

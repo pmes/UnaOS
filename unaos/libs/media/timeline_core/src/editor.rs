@@ -99,7 +99,7 @@ impl EditorState {
     pub fn split_at_playhead(&mut self) -> Result<(), EditError> {
         let (track, _) = self.selection.ok_or(EditError::NoClip)?;
         let tl = self.timeline.split(track, self.playhead)?;
-        self.commit(tl);
+        self.commit(tl)?;
         self.select_at(track, self.playhead).unwrap_or_else(|_| self.deselect());
         Ok(())
     }
@@ -111,7 +111,7 @@ impl EditorState {
             Edge::In => self.timeline.trim_in(track, idx, c.src_in + delta)?,
             Edge::Out => self.timeline.trim_out(track, idx, c.src_out + delta)?,
         };
-        self.commit(tl);
+        self.commit(tl)?;
         Ok(())
     }
     /// Move the selected clip to `to_at` on `to_track` (`Timeline::move_clip`); the selection follows the clip.
@@ -119,7 +119,7 @@ impl EditorState {
     pub fn move_selected(&mut self, to_track: usize, to_at: i64) -> Result<(), EditError> {
         let (track, idx) = self.selection.ok_or(EditError::NoClip)?;
         let tl = self.timeline.move_clip(track, idx, to_track, to_at)?;
-        self.commit(tl);
+        self.commit(tl)?;
         self.select_at(to_track, to_at).unwrap_or_else(|_| self.deselect());
         Ok(())
     }
@@ -128,7 +128,7 @@ impl EditorState {
     pub fn ripple_delete(&mut self) -> Result<(), EditError> {
         self.selection.ok_or(EditError::NoClip)?;
         let tl = self.timeline.ripple_delete_many(&self.set)?;
-        self.commit(tl);
+        self.commit(tl)?;
         self.deselect();
         Ok(())
     }
@@ -157,14 +157,14 @@ impl EditorState {
         self.zoom = z.clamp(ZOOM_MIN, ZOOM_MAX);
     }
     /// THE one edit path: the op's value replaces the timeline, the old one goes on the undo stack.
-    fn commit(&mut self, tl: Timeline) {
-        let old = core::mem::replace(&mut self.timeline, tl);
+    #[must_use] fn commit(&mut self, tl: Timeline) -> Result<(), EditError> { // STRIATRACKLOCK (SR9200): a Result, refused by the lock guard (EVERY sibling `self.commit(tl);` BECOMES `self.commit(tl)?;`)
+        self.timeline.lock_guard(&tl)?; let old = core::mem::replace(&mut self.timeline, tl); // STRIATRACKLOCK (SR9200): a locked track's clips / transitions / crossfades unchanged, else `EditError::Locked` (lib.rs tail)
         self.undo.push(old);
         if self.undo.len() > UNDO_MAX {
             self.undo.remove(0);
         }
         self.redo.clear();
-        self.settle();
+        self.settle(); Ok(())
     }
     /// Keep the selection and the playhead valid for the current timeline.
     fn settle(&mut self) {
@@ -228,7 +228,7 @@ impl EditorState {
     pub fn lift_selected(&mut self) -> Result<(), EditError> {
         self.selection.ok_or(EditError::NoClip)?;
         let tl = self.timeline.lift_many(&self.set)?;
-        self.commit(tl);
+        self.commit(tl)?;
         self.deselect();
         Ok(())
     }
@@ -240,7 +240,7 @@ impl EditorState {
         let at = |st: &EditorState, (t, i): (usize, usize)| st.timeline.tracks[t].clips[i].at + delta;
         let landed: Vec<(usize, i64)> = self.set.iter().map(|&p| (p.0, at(self, p))).collect();
         let p_at = (primary.0, at(self, primary));
-        self.commit(tl);
+        self.commit(tl)?;
         self.set.clear();
         for &(t, a) in &landed {
             if let Some(i) = self.timeline.clip_at(t, a) {
@@ -278,7 +278,7 @@ impl EditorState {
         let (track, _) = self.transition.ok_or(EditError::Transition)?;
         let x = self.selected_transition().ok_or(EditError::Transition)?;
         let tl = self.timeline.remove_transition(track, x.at)?;
-        self.commit(tl);
+        self.commit(tl)?;
         self.transition = None;
         Ok(())
     }
@@ -292,7 +292,7 @@ impl EditorState {
         } else {
             self.timeline.add_transition(track, x.at, x.kind, dur)?
         };
-        self.commit(tl);
+        self.commit(tl)?;
         self.transition = Some((track, idx));
         Ok(())
     }
@@ -305,7 +305,7 @@ impl EditorState {
 /// NLE6KEYSLABELS (rmbp-ledger B968): `zoom0` puts the zoom back to [`ZOOM_DEFAULT`] (the kernel's `0` key).
 impl EditorState {
     pub fn verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
-        let ph = self.playhead; if let Some(r) = self.opacity_key_verb(v) { return Some(r); } if let Some(r) = self.opacity_verb(v) { return Some(r); } if let Some(r) = self.size_verb(v) { return Some(r); } if let Some(r) = self.look_verb(v) { return Some(r); } // STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` (file tail); STRIAOPACITY (SR868): `opacity <pct>` (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` (file tail); NLESIZEPOLICYUI (SR402): the `size` words (file tail)
+        let ph = self.playhead; if let Some(r) = self.track_lock_verb(v) { return Some(r); } if let Some(r) = self.opacity_key_verb(v) { return Some(r); } if let Some(r) = self.opacity_verb(v) { return Some(r); } if let Some(r) = self.size_verb(v) { return Some(r); } if let Some(r) = self.look_verb(v) { return Some(r); } // STRIATRACKLOCK (SR9200): `track-lock [<label>]` (file tail); STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` (file tail); STRIAOPACITY (SR868): `opacity <pct>` (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` (file tail); NLESIZEPOLICYUI (SR402): the `size` words (file tail)
         Some(match v {
             "prev" => {
                 self.nudge(-1);
@@ -423,7 +423,7 @@ impl EditorState {
             return Ok(());
         }
         let tl = self.timeline.set_size_policy(src.id, p)?;
-        self.commit(tl);
+        self.commit(tl)?;
         Ok(())
     }
     /// The selected clip's reel steps to its next size policy (Letterbox -> Fill -> Stretch -> Adopt -> Letterbox).
@@ -431,7 +431,7 @@ impl EditorState {
         let c = self.selected().ok_or(EditError::NoClip)?;
         let src = self.timeline.source(c.src).ok_or(EditError::NoSource)?;
         let tl = self.timeline.set_size_policy(src.id, src.size_policy.next())?;
-        self.commit(tl);
+        self.commit(tl)?;
         Ok(())
     }
     /// The `size` words of [`EditorState::verb`]; `None` when `v` is not a `size` verb.
@@ -468,7 +468,7 @@ impl EditorState {
             Edge::In => self.timeline.ripple_trim_in(track, idx, c.src_in + delta)?,
             Edge::Out => self.timeline.ripple_trim_out(track, idx, c.src_out + delta)?,
         };
-        self.commit(tl);
+        self.commit(tl)?;
         Ok(())
     }
     /// The set as a transitioned pair: `(track, outgoing index)` when it is exactly clips `i` and `i + 1` of one track,
@@ -514,14 +514,14 @@ impl EditorState {
     pub fn slip_selected(&mut self, delta: i64) -> Result<(), EditError> {
         let (track, idx) = self.selection.ok_or(EditError::NoClip)?;
         let tl = self.timeline.slip(track, idx, delta)?;
-        self.commit(tl);
+        self.commit(tl)?;
         Ok(())
     }
     /// Slide the selected clip by `delta` timeline ticks (`Timeline::slide`); the selection stays on it.
     pub fn slide_selected(&mut self, delta: i64) -> Result<(), EditError> {
         let (track, idx) = self.selection.ok_or(EditError::NoClip)?;
         let tl = self.timeline.slide(track, idx, delta)?;
-        self.commit(tl);
+        self.commit(tl)?;
         Ok(())
     }
     /// The `slip` / `slide` words of [`EditorState::verb`].
@@ -558,7 +558,7 @@ impl EditorState {
             return Ok(());
         }
         let tl = self.timeline.set_marks(m)?;
-        self.commit(tl);
+        self.commit(tl)?;
         Ok(())
     }
     /// The `mark` words of [`EditorState::verb`].
@@ -607,7 +607,7 @@ impl EditorState {
             return Ok(());
         }
         let tl = self.timeline.put_transition(track, Transition { kind, ..x })?;
-        self.commit(tl);
+        self.commit(tl)?;
         self.transition = Some((track, idx));
         Ok(())
     }
@@ -630,7 +630,7 @@ impl EditorState {
             return Ok(());
         }
         let tl = self.timeline.remove_transition(track, x.at)?.put_transition(track, Transition { ease, ..x })?;
-        self.commit(tl);
+        self.commit(tl)?;
         self.transition = Some((track, idx));
         Ok(())
     }
@@ -674,7 +674,7 @@ impl EditorState {
         let picks = self.set.clone();
         let tl = self.timeline.set_opacity(&picks, pct)?;
         if tl != self.timeline {
-            self.commit(tl);
+            self.commit(tl)?;
         }
         Ok(())
     }
@@ -734,7 +734,7 @@ impl EditorState {
             tl = match key_step(&tl, (track, idx), self.playhead, d) { Some(r) => r?, None => tl.set_opacity(&[(track, idx)], pct)? }; // STRIAOPACITYKEYSFACE (SR9085): a keyed clip writes its point at the playhead (file tail)
         }
         if tl != self.timeline {
-            self.commit(tl);
+            self.commit(tl)?;
         }
         Ok(())
     }
@@ -754,7 +754,7 @@ impl EditorState {
         }
         let tl = self.timeline.set_opacity_key(&self.set, self.playhead, pct)?;
         if tl != self.timeline {
-            self.commit(tl);
+            self.commit(tl)?;
         }
         Ok(())
     }
@@ -764,7 +764,7 @@ impl EditorState {
             return Err(EditError::NoClip);
         }
         let tl = self.timeline.clear_opacity_key(&self.set, self.playhead)?;
-        self.commit(tl);
+        self.commit(tl)?;
         Ok(())
     }
     /// STRIAOPACITYKEYS: the `opacity-key` / `opacity-unkey` words of [`EditorState::verb`]; `None` for any other word.
@@ -802,4 +802,35 @@ fn key_step(tl: &crate::Timeline, pick: (usize, usize), ph: i64, d: i16) -> Opti
     }
     let pct = (c.opacity_at(ph) as i16 + d).clamp(0, crate::OPAQUE as i16) as u8;
     Some(tl.set_opacity_key(&[pick], ph, Some(pct)))
+}
+
+// ---- STRIATRACKLOCK (LEDGER SR9200): `track-lock [<label>]` through the one commit (named tail block) ----
+// The word rides THE verb dispatch both faces call. Bare, it toggles the lock of the SELECTED clip's track (the primary);
+// with a channel word (`V`, `V2`, `A1` ...: the EDL's) it toggles that track. ONE `commit` (undo-able, it dirties the
+// document, `edl::write` keeps it as `* UNA LOCK`); the selection stays. Refused `EditError::NoTrack`: nothing selected on
+// a bare word, an unknown channel or no such track, a third word. Every edit that would change a locked track is refused
+// in `commit` itself (`Timeline::lock_guard`, lib.rs tail).
+impl EditorState {
+    /// Toggle the lock of the selected clip's track (`None`) or of the track `label` names (one commit).
+    pub fn track_lock(&mut self, label: Option<&str>) -> Result<(), EditError> {
+        let track = match label {
+            None => self.selection.ok_or(EditError::NoTrack)?.0,
+            Some(w) => edl::track_of(&self.timeline, w).ok_or(EditError::NoTrack)?,
+        };
+        let on = !self.timeline.tracks.get(track).ok_or(EditError::NoTrack)?.locked;
+        let tl = self.timeline.set_track_lock(track, on)?;
+        self.commit(tl)?;
+        Ok(())
+    }
+    /// The `track-lock` word of [`EditorState::verb`]; `None` for any other word.
+    fn track_lock_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
+        let mut w = v.split_ascii_whitespace();
+        if w.next() != Some("track-lock") {
+            return None;
+        }
+        Some(match (w.next(), w.next()) {
+            (label, None) => self.track_lock(label),
+            _ => Err(EditError::NoTrack),
+        })
+    }
 }

@@ -339,7 +339,7 @@ pub fn parse(text: &str, fps_if_absent: u32) -> Result<Timeline, EdlError> {
         let id = tl.source_by_reel(reel).map(|s| s.id).ok_or(EdlError::Syntax { line })?;
         tl = tl.set_size_policy(id, p).map_err(EdlError::Edit)?;
     }
-    tl.validate().map_err(EdlError::Edit)?;
+    track_locks(text, &mut tl)?; tl.validate().map_err(EdlError::Edit)?; // STRIATRACKLOCK (SR9200): the `* UNA LOCK` lines, once the tracks exist (file tail)
     Ok(tl)
 }
 
@@ -397,7 +397,7 @@ pub fn write(tl: &Timeline, title: &str) -> Result<String, EdlError> {
             s.push_str(&format!("* UNA SIZE {} {}\n", src.reel, src.size_policy.name())); // NLESIZEPOLICY (SR394)
         }
     }
-    s.push_str(&mark_line(tl)); s.push('\n'); // NLE5DRANGESAVE (SR723): the document's `* UNA MARK` line, last in the header (file tail)
+    s.push_str(&mark_line(tl)); s.push('\n'); s.insert_str(s.len() - 1, &lock_lines(tl)); // STRIATRACKLOCK (SR9200): the locked tracks' `* UNA LOCK` lines before the header's blank line (file tail); NLE5DRANGESAVE (SR723): the document's `* UNA MARK` line, last in the header (file tail)
     // NLE3cBLACK: `Err` = a transition TO black, an event at its `at` (no clip).
     let mut ev: Vec<(i64, usize, Result<Clip, Transition>)> = Vec::new();
     for (ti, t) in tl.tracks.iter().enumerate() {
@@ -682,4 +682,58 @@ fn alpha_keys_line(c: &Clip) -> String {
     }
     let pairs: Vec<String> = c.opacity_keys.iter().map(|(t, p)| format!("{t}:{p}")).collect();
     format!("* UNA ALPHAKEYS {}\n", pairs.join(" "))
+}
+
+// ---- STRIATRACKLOCK (LEDGER SR9200): the `* UNA LOCK` lines and the channel word's track (named tail block) ----
+// `* UNA LOCK <ch>` sets a track's [`crate::Track::locked`]; `<ch>` is the event channel word (`V`, `V2`..`V9`, `A`,
+// `A2`..`A9`; `V1` / `A1` read too). One line per locked track, written last in the header (after `* UNA MARK`, before
+// the blank line) and only when a track is locked, so an EDL with no lock writes as before. A lock is written only for a
+// track the EDL carries (a track of its kind at or after it holds a clip: the reader makes tracks up to the highest channel
+// an event names), so `write(parse(write(tl)))` stays byte-identical. Read once the tracks exist; a syntax error: not
+// exactly one word, an unknown channel, a channel naming no track, the same track twice. [`track_of`] is the editor's
+// `track-lock <label>` resolver too (one channel parser).
+
+/// STRIATRACKLOCK: the track a channel word names (the `n`th track of its kind); `None` for no such word or track.
+pub(crate) fn track_of(tl: &Timeline, word: &str) -> Option<usize> {
+    let (kind, num) = channel(word)?;
+    (0..tl.tracks.len()).filter(|&t| tl.tracks[t].kind == kind).nth(num - 1)
+}
+
+/// STRIATRACKLOCK: the header's `* UNA LOCK <ch>\n` line for every carried locked track (empty when none).
+fn lock_lines(tl: &Timeline) -> String {
+    let mut s = String::new();
+    for (ti, t) in tl.tracks.iter().enumerate() {
+        let carried = tl.tracks[ti..].iter().any(|u| u.kind == t.kind && !u.clips.is_empty());
+        if !t.locked || !carried {
+            continue;
+        }
+        let num = tl.track_number(ti).unwrap_or(1);
+        let k = if t.kind == Kind::Video { "V" } else { "A" };
+        if num == 1 {
+            s.push_str(&format!("* UNA LOCK {k}\n"));
+        } else {
+            s.push_str(&format!("* UNA LOCK {k}{num}\n"));
+        }
+    }
+    s
+}
+
+/// STRIATRACKLOCK: the post-pass over `text` applying every `* UNA LOCK` line to `tl`.
+fn track_locks(text: &str, tl: &mut Timeline) -> Result<(), EdlError> {
+    let mut seen: Vec<usize> = Vec::new();
+    for (i, raw) in text.lines().enumerate() {
+        let line = i + 1;
+        let Some(r) = raw.trim().strip_prefix("* UNA LOCK ") else { continue };
+        let w: Vec<&str> = r.split_whitespace().collect();
+        if w.len() != 1 {
+            return Err(EdlError::Syntax { line });
+        }
+        let ti = track_of(tl, w[0]).ok_or(EdlError::Syntax { line })?;
+        if seen.contains(&ti) {
+            return Err(EdlError::Syntax { line });
+        }
+        seen.push(ti);
+        *tl = tl.set_track_lock(ti, true).map_err(|_| EdlError::Syntax { line })?;
+    }
+    Ok(())
 }
