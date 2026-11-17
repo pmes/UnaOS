@@ -8557,7 +8557,7 @@ pub const SNAPSHOT_MAX: usize = 16;
 impl EditorState {
     /// STRIASNAPSHOT: keep the current timeline under `name` (trimmed; empty refused). No commit.
     pub fn snapshot(&mut self, name: &str) -> Result<(), EditError> {
-        let name = name.trim();
+        let name = name.trim(); if name.contains([':', ',']) { return Err(EditError::SnapshotName); } // STRIASNAPSHOTFACE (SR9258): a name the witness cannot carry is refused by name
         if name.is_empty() {
             return Err(EditError::Snapshot);
         }
@@ -8588,6 +8588,7 @@ impl EditorState {
         match word {
             "snapshot" => Some(self.snapshot(rest)),
             "snapshot-restore" => Some(self.snapshot_restore(rest)),
+            "snapshot-drop" => Some(self.snapshot_drop(rest)), // STRIASNAPSHOTFACE (SR9258): drop one kept version (file tail)
             "snapshots" if rest.is_empty() => Some(Ok(())),
             _ => None,
         }
@@ -8732,5 +8733,16 @@ mod striaclipdupkernel_tests {
         st.select_many(&[(0, 0), (1, 0)], false);
         assert_eq!(st.verb("dup"), Some(Err(EditError::Handle)));
         assert_eq!((st.timeline == tl0, st.undo_depth()), (true, 0));
+// ---- STRIASNAPSHOTFACE (LEDGER SR9258): drop one kept version (named tail block) ----
+// `snapshot-drop <name>` removes one kept version from the store: no commit (the timeline, undo and redo unchanged, the
+// document not dirtied); an unknown or empty name is refused by the parent's `EditError::Snapshot`.
+
+impl EditorState {
+    /// STRIASNAPSHOTFACE: remove the version kept under `name` (trimmed). No commit.
+    pub fn snapshot_drop(&mut self, name: &str) -> Result<(), EditError> {
+        let name = name.trim();
+        let i = self.snapshots.iter().position(|(n, _)| n == name).ok_or(EditError::Snapshot)?;
+        self.snapshots.remove(i);
+        Ok(())
     }
 }

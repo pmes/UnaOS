@@ -21107,4 +21107,25 @@ fn striaplayloop_wrap_takes_the_seek_road() {
     assert!(face.played().live && face.playing);
     assert!(pushed11 > pushed10, "the wrapped render feeds the same device");
     println!("striaplayloop: wrap flushes {flushes10} -> {flushes11}, pushed {pushed10} -> {pushed11}");
+// ---- STRIASNAPSHOTFACE (LEDGER SR9258): `snapshots` a VERBS word, `snapshot-drop` on the face (named tail block) ----
+
+/// `snapshots` is the VERBS word right before `help`; typed `snapshot-drop v1` reads `snapshot dropped: v1` and leaves the
+/// document clean (no undo step); a name holding ':' is refused by name in `last_error`.
+#[test]
+fn striasnapshotface_face_button_and_drop() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, SURFACE, VERBS, synth_fixture};
+    assert_eq!(VERBS[VERBS.len() - 2], "snapshots");
+    let typed = |f: &mut Face, w: &str| f.on(&bandy::SMessage::Input { target: SURFACE.into(), text: w.into() });
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    assert!(typed(&mut face, "snapshot v1"));
+    assert!(typed(&mut face, "snapshot-drop v1"));
+    assert_eq!((face.last_error.take(), face.message_text().as_deref()), (None, Some("snapshot dropped: v1")));
+    assert_eq!((face.state.undo_depth(), face.dirty(), face.state.snapshot_names().is_empty()), (0, false, true));
+    assert!(typed(&mut face, "snapshot a:b"));
+    assert_eq!(face.last_error.take().as_deref(), Some("snapshot a:b: a snapshot name holds no ':' or ',' (the witness splits on them)"));
+    assert!(face.state.snapshot_names().is_empty());
+    assert!(face.verb("snapshots"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("snapshots: none")));
+    println!("striasnapshotface: snapshots before help; drop -> clean; a:b refused by name");
 }
