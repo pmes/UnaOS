@@ -252,7 +252,7 @@ fn witness(c: &Cli, mut face: Face) -> i32 {
     let sel = st.selection.map(|(t, i)| format!("\"{t}:{i}\"")).unwrap_or_else(|| "null".into());
     let clip = st.selected().map(|c| format!("\"{}:{}:{}\"", c.at, c.src_in, c.src_out)).unwrap_or_else(|| "null".into());
     let err = errors.join("; ").replace('"', "'");
-    let meters = meters_json(c, &face) + &help_json(&face); // NLE5DKEYSHELP (SR744): `"help":true` while the keys help shows (file tail)
+    let meters = meters_json(c, &face) + &help_json(&face) + &stats_json(&face); // STRIASTATSMORE (SR9252): the `"stats"` object, always (file tail); NLE5DKEYSHELP (SR744): `"help":true` while the keys help shows (file tail)
     let presses = presses_json(c, &presses); let export = export_json(&face) + &range_json(&face) + &reel_json(&face); // NLEFACEEXPORT (SR694): the running export's reading (file tail); NLE5DEXPORTRANGE (SR717): the marks' range (file tail); STRIAINFOREEL (SR743): the selected reel (file tail)
     println!(
         "{{\"playhead\":{},\"tracks\":{},\"clips\":{},\"selection\":{sel},\"clip\":{clip},\"playing\":{},\"rate\":{},\"undo\":{},\"zoom\":{},\"w\":{width},\"h\":{height},\"fnv\":\"{:016x}\",\"errors\":\"{err}\",\"set\":{},\"transition\":{},\"dirty\":{}{meters}{presses}{fnvs}{export}{}}}",
@@ -982,5 +982,33 @@ mod striatimelineinfo_tests {
         assert_eq!(face.message_text().as_deref(), Some("stats: B on V1 at 00:00:00:10; A1 at 00:00:00:10"));
         assert_eq!((face.state.undo_depth(), face.dirty()), (d0, false));
         println!("striatimelineinfo: {:?}", face.message_text());
+    }
+}
+
+// ---- STRIASTATSMORE (LEDGER SR9252): the witness's "stats" object (named tail block) ----
+/// The witness's `"stats"` field, ALWAYS: timeline_core's ONE writer (`Timeline::info_json`, what `nle stats` prints), the
+/// frame-rate fallback nle's default 25.
+fn stats_json(face: &Face) -> String {
+    format!(",\"stats\":{}", face.state.timeline.info_json(25))
+}
+
+#[cfg(test)]
+mod striastatsmore_tests {
+    use super::*;
+
+    /// The field is `,"stats":` + the core's object (two tracks, six clips, end 35 on the fixture), and the `stats` word
+    /// leaves it, the undo depth and the dirty flag as they were.
+    #[test]
+    fn striastatsmore_witness_stats_field() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let j = stats_json(&face);
+        assert_eq!(j, format!(",\"stats\":{}", face.state.timeline.info_json(25)));
+        assert!(j.starts_with(",\"stats\":{\"tracks\":2,") && j.contains("\"clips\":6,\"end\":35,"), "{j}");
+        let d0 = face.state.undo_depth();
+        let errors = drive(&mut face, "stats");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!((stats_json(&face), face.state.undo_depth(), face.dirty()), (j.clone(), d0, false));
+        println!("striastatsmore witness: {j}");
     }
 }
