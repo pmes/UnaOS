@@ -22604,4 +22604,27 @@ fn striatransitionstepmore_alt_page_chords_step() {
         assert_ne!(help_phrase(a), a, "{a} has a phrase");
     }
     println!("striatransitionstepmore: Alt+Page_Down / Alt+Page_Up step the transitions");
+
+// ---- STRIAMARKSNUDGE (LEDGER SR9312): the marks step words on the transport, the note names the marks as timecode (named tail block) ----
+
+/// `in-` / `in+` / `out-` / `out+` / `marks-here` are the VERBS words directly before `help`; each success is the face
+/// note `marks: <in> .. <out>` in timecode (25 fps), not an error; a refusal names the word and the editor's error.
+#[test]
+fn striamarksnudge_words_note_timecode() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, VERBS, synth_fixture};
+    let n = VERBS.len();
+    assert_eq!(&VERBS[n - 6..], &["in-", "in+", "out-", "out+", "marks-here", "help"]);
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.set_marks((Some(5), Some(15))).unwrap();
+    assert!(face.verb("in+"));
+    assert_eq!((face.last_error.take(), face.message_text().as_deref()), (None, Some("marks: 00:00:00:06 .. 00:00:00:15")));
+    face.state.seek(10);
+    assert!(face.verb("marks-here"));
+    assert_eq!((face.last_error.take(), face.message_text().as_deref()), (None, Some("marks: 00:00:00:10 .. 00:00:00:19")));
+    face.state.set_marks((None, None)).unwrap();
+    assert!(face.verb("out+"));
+    assert_eq!(face.last_error.take(), Some(format!("out+: {}", EditError::MarkUnset)));
+    assert_eq!(face.state.timeline.marks, (None, None));
+    println!("striamarksnudge: in+ -> 00:00:00:06 .. 00:00:00:15; marks-here at 10 -> 00:00:00:10 .. 00:00:00:19");
 }

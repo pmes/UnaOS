@@ -1144,4 +1144,48 @@ fn striatracklockkernel_locked_line() {
     let v2 = three.set_track_lock(1, true).unwrap();
     assert_eq!(v2.locked_line(), "track-lock: V2 locked");
     println!("striatracklockkernel: the locked-tracks line names V1 A1 / V2 / none");
+
+// ---- STRIAMARKSNUDGE (LEDGER SR9312): the export marks stepped a frame and moved to the playhead (named tail block) ----
+
+/// `in-` / `in+` / `out-` / `out+` step a mark one tick through `set_marks` (one undo step each); a crossing is
+/// `EditError::Marks`, below 0 `EditError::Negative`, an unset mark `EditError::MarkUnset`, each leaving the marks.
+/// `marks-here` moves both so the in mark is at the playhead with the length kept; past the end (35) `EditError::MarkEnd`.
+#[test]
+fn striamarksnudge_steps_and_refusals() {
+    use timeline_core::editor::EditorState;
+    let mut st = EditorState::open(CUT, 25).unwrap();
+    assert_eq!(st.timeline.end(), 35);
+    st.set_marks((Some(5), Some(15))).unwrap();
+    let d0 = st.undo_depth();
+    assert_eq!(st.verb("in+"), Some(Ok(())));
+    assert_eq!((st.timeline.marks, st.undo_depth()), ((Some(6), Some(15)), d0 + 1));
+    assert_eq!(st.verb("out-"), Some(Ok(())));
+    assert_eq!((st.timeline.marks, st.undo_depth()), ((Some(6), Some(14)), d0 + 2));
+    assert!(st.undo());
+    assert_eq!(st.timeline.marks, (Some(6), Some(15)), "undo takes one step back");
+    st.set_marks((Some(13), Some(14))).unwrap();
+    assert_eq!(st.verb("in+"), Some(Err(EditError::Marks)));
+    assert_eq!(st.verb("out-"), Some(Err(EditError::Marks)));
+    assert_eq!(st.timeline.marks, (Some(13), Some(14)), "a refused step leaves the marks");
+    st.set_marks((Some(0), Some(14))).unwrap();
+    assert_eq!(st.verb("in-"), Some(Err(EditError::Negative)));
+    assert_eq!(st.timeline.marks, (Some(0), Some(14)));
+    st.set_marks((None, Some(14))).unwrap();
+    assert_eq!(st.verb("in+"), Some(Err(EditError::MarkUnset)));
+    assert_eq!(st.verb("marks-here"), Some(Err(EditError::MarkUnset)));
+    assert_eq!(st.verb("out+"), Some(Ok(())));
+    assert_eq!(st.timeline.marks, (None, Some(15)));
+    st.set_marks((Some(5), Some(15))).unwrap();
+    st.seek(20);
+    assert_eq!(st.verb("marks-here"), Some(Ok(())));
+    assert_eq!(st.timeline.marks, (Some(20), Some(30)));
+    st.seek(25);
+    assert_eq!(st.verb("marks-here"), Some(Ok(())));
+    assert_eq!(st.timeline.marks, (Some(25), Some(35)), "the out mark at the end is kept");
+    st.seek(30);
+    let d1 = st.undo_depth();
+    assert_eq!(st.verb("marks-here"), Some(Err(EditError::MarkEnd)));
+    assert_eq!((st.timeline.marks, st.undo_depth()), ((Some(25), Some(35)), d1), "refused, not clamped");
+    assert_eq!(edl::write(&st.timeline, "CUT ONE").unwrap(), nle5drangesave_at("* UNA MARK 25 35"));
+    println!("striamarksnudge: steps (5,15) -> (6,15) -> (6,14); marks-here 25 -> (25,35); 30 refused");
 }
