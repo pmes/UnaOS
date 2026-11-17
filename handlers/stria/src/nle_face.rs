@@ -197,7 +197,7 @@ pub struct Face {
     /// STRIAOPACITYNEXT (SR993): a success line for the message row ([`Face::message_text`] after `last_error`), cleared by the next taken input ([`Face::clear_note`]).
     pub note: Option<String>,
     /// STRIAKSTACKPAINT (SR9143): the paint's ONE one-tick video step, set and cleared on `paint_role`'s paint line ([`Face::stack_cache`]).
-    stack_paint: Option<Option<timeline_core::schedule::Step>>,
+    stack_paint: Option<Result<Option<timeline_core::schedule::Step>, timeline_core::schedule::ScheduleError>>, // STRIASTACKINDEX (SR9173): a refusal the real index makes rides the cache (file tail)
 }
 
 impl Face {
@@ -3159,7 +3159,7 @@ impl Face {
         if ph < 0 {
             return None;
         }
-        let step = self.stack_paint.unwrap_or_else(|| timeline_core::schedule::video_step(&self.state.timeline, ph, &*self.sources))?; // STRIAKSTACKPAINT (SR9143): the paint's one step (file tail)
+        let step = match self.stack_paint.unwrap_or_else(|| timeline_core::schedule::stack_step(&self.state.timeline, ph, &*self.sources)) { Ok(s) => s?, Err(e) => return Some(format!("stack: refused ({e})")) }; // STRIASTACKINDEX (SR9173): a stack the real index refuses is named (file tail). STRIAKSTACKPAINT (SR9143): the paint's one step (file tail)
         let n = step.layers();
         (n > 2).then(|| format!("stack: {n} layers"))
     }
@@ -3179,7 +3179,7 @@ impl Face {
         if role == Role::Preview || ph < 0 {
             return px;
         }
-        let step = self.stack_paint.unwrap_or_else(|| timeline_core::schedule::video_step(&st.timeline, ph, &*self.sources)); // STRIAKSTACKPAINT (SR9143): the paint's one step (file tail)
+        let step = self.stack_paint.unwrap_or_else(|| timeline_core::schedule::stack_step(&st.timeline, ph, &*self.sources)).ok().flatten(); // STRIASTACKINDEX (SR9173): a refused step badges nothing (file tail). STRIAKSTACKPAINT (SR9143): the paint's one step (file tail)
         view::paint_stack(px, l, vo(self.order), &st.timeline, step.as_ref())
     }
 }
@@ -3192,7 +3192,7 @@ impl Face {
 
 impl Face {
     /// STRIAKSTACKPAINT: the one step this paint of `role` reads (`Some`), or `None` when it reads none.
-    fn stack_cache(&self, st: &EditorState, role: Role) -> Option<Option<timeline_core::schedule::Step>> {
-        (role != Role::Preview || self.labels.is_some()).then(|| timeline_core::schedule::video_step(&st.timeline, st.playhead, &*self.sources))
+    fn stack_cache(&self, st: &EditorState, role: Role) -> Option<Result<Option<timeline_core::schedule::Step>, timeline_core::schedule::ScheduleError>> { // STRIASTACKINDEX (SR9173): the refusal kept (file tail)
+        (role != Role::Preview || self.labels.is_some()).then(|| timeline_core::schedule::stack_step(&st.timeline, st.playhead, &*self.sources)) // STRIASTACKINDEX (SR9173): THE one stack read (file tail)
     }
 }
