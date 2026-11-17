@@ -3947,7 +3947,7 @@ fn striaalignclips_face_words() {
     assert_eq!(face.state.timeline.tracks[1].clips[0].at, 10);
     assert_eq!(face.state.selection, Some((0, 1)));
     assert!(face.verb("align-end"));
-    assert_eq!((face.last_error.take(), face.state.undo_depth()), (None, d0 + 1));
+    assert_eq!((face.last_error.take(), face.state.undo_depth()), (Some("align-end: already aligned".into()), d0 + 1)); // STRIAALIGNNOTE (SR9621): the no-op refusal names it
     face.state.select(0, 1).unwrap();
     assert!(face.verb("align-start"));
     assert_eq!(face.last_error.take().as_deref(), Some("align-start: align needs the primary clip and a selected clip on another track"));
@@ -4044,7 +4044,7 @@ fn striaalignkeys_chords_send_the_align_words() {
     assert_eq!((face.last_error.take(), face.state.undo_depth()), (None, d0 + 3));
     assert_eq!(face.state.timeline.tracks[1].clips[0].at, 10);
     assert!(key(&mut face, "Ctrl+Alt+period"));
-    assert_eq!((face.last_error.take(), face.state.undo_depth()), (None, d0 + 3), "already aligned: no step");
+    assert_eq!((face.last_error.take(), face.state.undo_depth()), (Some("align-end: already aligned".into()), d0 + 3), "already aligned: no step"); // STRIAALIGNNOTE (SR9621): the no-op refusal names it
     println!("striaalignkeys: H -> 10, h -> 0, comma -> 10, period no step; help rows {}", rows.len());
 }
 
@@ -4157,4 +4157,59 @@ fn striabuttnote_word_and_key_note() {
     assert!(face.verb("butt"));
     assert_eq!((face.last_error.take(), face.state.undo_depth()), (Some(format!("butt: {}", EditError::AlignNone)), d3));
     println!("striabuttnote: two tracks -> 2 clips 00:00:00:20; again -> no gap; V1 -> 1 clip 00:00:00:15; none -> AlignNone");
+}
+
+// ---- STRIAALIGNNOTE (LEDGER SR9621): the align words' notes and no-change refusals (named tail block) ----
+
+/// On the synth fixture with A1's middle clip lifted: `align-start` (A1 0 to the primary V1 1) reads `align-start: 1 clip
+/// moved, start at 00:00:00:10 on A1` in ONE step and `align-end` then refuses `align-end: already aligned` with no step;
+/// `align-end-here` at 20 reads `... end at 00:00:00:20 on A1` and again `already aligned`; with V1's middle clip lifted
+/// too, `align-here` at 12 on V1 0 + A1 0 reads `align-here: 2 clips moved, start at 00:00:00:12 on V1 and A1` and the
+/// chord again `align-here: already aligned`; one selected `align-start` keeps the model's `Align` text.
+#[test]
+fn striaalignnote_words_note_and_refuse() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    use timeline_core::EditError;
+    let key = |f: &mut Face, k: &str| f.on(&bandy::SMessage::BrowserKey(k.to_string()));
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.select(1, 1).unwrap();
+    assert!(face.verb("lift"));
+    assert_eq!(face.last_error.take(), None);
+    face.state.select(1, 0).unwrap();
+    face.state.select_add(0, 1).unwrap();
+    let d0 = face.state.undo_depth();
+    assert!(face.verb("align-start"));
+    assert_eq!((face.last_error.take(), face.state.undo_depth()), (None, d0 + 1));
+    assert_eq!(face.state.timeline.tracks[1].clips[0].at, 10);
+    assert_eq!(face.message_text().as_deref(), Some("align-start: 1 clip moved, start at 00:00:00:10 on A1"));
+    assert!(face.verb("align-end"));
+    assert_eq!((face.last_error.take().as_deref(), face.state.undo_depth()), (Some("align-end: already aligned"), d0 + 1), "already aligned: no step");
+    assert!(face.state.undo());
+    face.state.select(1, 0).unwrap();
+    face.state.seek(20);
+    assert!(face.verb("align-end-here"));
+    assert_eq!((face.last_error.take(), face.state.undo_depth()), (None, d0 + 1));
+    assert_eq!(face.state.timeline.tracks[1].clips[0].at, 10);
+    assert_eq!(face.message_text().as_deref(), Some("align-end-here: 1 clip moved, end at 00:00:00:20 on A1"));
+    assert!(face.verb("align-end-here"));
+    assert_eq!((face.last_error.take().as_deref(), face.state.undo_depth()), (Some("align-end-here: already aligned"), d0 + 1));
+    assert!(face.state.undo());
+    face.state.select(0, 1).unwrap();
+    assert!(face.verb("lift"));
+    assert_eq!(face.last_error.take(), None);
+    face.state.select(0, 0).unwrap();
+    face.state.select_add(1, 0).unwrap();
+    face.state.seek(12);
+    let d1 = face.state.undo_depth();
+    assert!(face.verb("align-here"));
+    assert_eq!((face.last_error.take(), face.state.undo_depth()), (None, d1 + 1));
+    assert_eq!((face.state.timeline.tracks[0].clips[0].at, face.state.timeline.tracks[1].clips[0].at), (12, 12));
+    assert_eq!(face.message_text().as_deref(), Some("align-here: 2 clips moved, start at 00:00:00:12 on V1 and A1"));
+    assert!(key(&mut face, "Ctrl+Alt+h"));
+    assert_eq!((face.last_error.take().as_deref(), face.state.undo_depth()), (Some("align-here: already aligned"), d1 + 1));
+    face.state.select(0, 0).unwrap();
+    assert!(face.verb("align-start"));
+    assert_eq!((face.last_error.take(), face.state.undo_depth()), (Some(format!("align-start: {}", EditError::Align)), d1 + 1));
+    println!("striaalignnote: align-start 1 clip at 10; align-end already aligned; end-here 20; here 2 clips at 12; one selected refused");
 }

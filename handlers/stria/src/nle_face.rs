@@ -3188,27 +3188,27 @@ impl Face {
 // the moved ones counted, the closed time the sum of their moves, the tracks the moved clips' tracks in order.
 
 impl Face {
-    /// STRIABUTTNOTE: `butt` through the one dispatch with its note or its no-gap refusal; `None` for any other word.
+    /// STRIABUTTNOTE: `butt` through the one dispatch with its note or its no-gap refusal; `None` for any other word; STRIAALIGNNOTE (SR9621): every align word.
     fn butt_word(&mut self, v: &str) -> Option<bool> {
-        if v.split_ascii_whitespace().next() != Some("butt") {
+        if !v.split_ascii_whitespace().next().is_some_and(|w| timeline_core::editor::ALIGN_WORDS.contains(&w)) { // STRIAALIGNNOTE (SR9621): every align word (the core's one list)
             return None;
         }
-        let before = self.butt_starts();
+        let (word, before) = (v.split_ascii_whitespace().next().unwrap_or("butt"), self.butt_starts()); // STRIAALIGNNOTE (SR9621): the word names its own note
         let mut probe = self.state.clone();
         match probe.verb(v).unwrap_or(Err(EditError::NoClip)) {
             Err(e) => {
-                self.last_error = Some(format!("butt: {e}"));
+                self.last_error = Some(format!("{word}: {e}"));
                 return Some(true);
             }
             Ok(()) if probe.timeline == self.state.timeline => {
-                self.last_error = Some("butt: no gap between the selected clips".into());
+                self.last_error = Some(align_unchanged(word)); // STRIAALIGNNOTE (SR9621): butt keeps its text, the others `already aligned`
                 return Some(true);
             }
             Ok(()) => {}
         }
         drop(probe);
         if let Err(e) = self.state.verb(v).unwrap_or(Err(EditError::NoClip)) {
-            self.last_error = Some(format!("butt: {e}"));
+            self.last_error = Some(format!("{word}: {e}"));
             return Some(true);
         }
         let after = self.butt_starts();
@@ -3230,7 +3230,7 @@ impl Face {
             None => String::from("-"),
         };
         self.last_error = None;
-        self.note = Some(format!("butt: {moved} clip{} moved, {} closed on {on}", if moved == 1 { "" } else { "s" }, butt_tc(tl, closed)));
+        self.note = Some(self.align_note(word, moved, closed, &on)); // STRIAALIGNNOTE (SR9621): the note per word (file tail)
         Some(true)
     }
     /// STRIABUTTNOTE: each selected clip's `(track, start)`, in the set's order (one reader for before and after).
@@ -3253,4 +3253,33 @@ fn butt_label(tl: &Timeline, track: usize) -> String {
 /// `timeline_core::editor::jump_tc` (STRIAJUMPREFUSE SR9303), THE one timecode-or-tick fn, where the fold carries it.
 fn butt_tc(tl: &Timeline, t: i64) -> String {
     tl.fps().map_or_else(|| t.to_string(), |f| timeline_core::edl::timecode(t, f))
+}
+
+// ---- STRIAALIGNNOTE (LEDGER SR9621): the align words' notes and no-change refusals (named tail block) ----
+// NLE-ALIGN-NOTE. The parent's ONE `butt_word` (probe on a clone, the real verb once, the before / after zip) now takes
+// every word of `timeline_core::editor::ALIGN_WORDS`; these two fns word what it found: the note `<word>: <n> clip(s)
+// moved, start|end at <tc> on <tracks>` (the anchor: the primary clip's start / end for `align-start` / `align-end`,
+// read after the verb since its track never moves, the playhead for `align-here` / `align-end-here`) and the no-change
+// refusal `<word>: already aligned`; `butt` keeps the parent's texts byte-identical.
+
+impl Face {
+    /// STRIAALIGNNOTE: the note after an align word moved `moved` clips (`closed`: butt's summed move; `on`: the tracks).
+    fn align_note(&self, word: &str, moved: usize, closed: i64, on: &str) -> String {
+        let tl = &self.state.timeline;
+        let s = if moved == 1 { "" } else { "s" };
+        if word == "butt" {
+            return format!("butt: {moved} clip{s} moved, {} closed on {on}", butt_tc(tl, closed));
+        }
+        let end = word == "align-end" || word == "align-end-here";
+        let at = match word {
+            "align-start" | "align-end" => self.state.selection.and_then(|(t, i)| tl.tracks.get(t)?.clips.get(i)).map_or(0, |c| if end { c.end() } else { c.at }),
+            _ => self.state.playhead,
+        };
+        format!("{word}: {moved} clip{s} moved, {} at {} on {on}", if end { "end" } else { "start" }, butt_tc(tl, at))
+    }
+}
+
+/// STRIAALIGNNOTE: the refusal when an align word would move nothing (`butt` keeps the parent's no-gap text).
+fn align_unchanged(word: &str) -> String {
+    if word == "butt" { String::from("butt: no gap between the selected clips") } else { format!("{word}: already aligned") }
 }
