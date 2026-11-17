@@ -6196,3 +6196,63 @@ fn striasplitcount_word_is_one_undo_step() {
     }
     println!("striasplitcount: set after the word {:?}", st.set);
 }
+
+// ---- STRIALABELELIDE (LEDGER SR9271): every clip label fitted, its tokens kept whole (named tail block) ----
+
+/// The labels `view::paint` draws for clip B (A is the short reel `A`), under a hook that measures 7 px per char when
+/// `measures` (B's body leaves 75 px for its label: 10 chars) and answers no width otherwise.
+fn strialabelelide_b_label(reel: &str, size: timeline_core::SizePolicy, pct: u8, measures: bool) -> String {
+    use timeline_core::editor::EditorState;
+    use timeline_core::view::{self, Canvas, Order, Text};
+    struct Cell(Vec<String>, bool);
+    impl Text for Cell {
+        fn text(&mut self, _: &mut Canvas, s: &str, _: f32, _: f32, _: (i32, i32)) {
+            self.0.push(String::from(s));
+        }
+        fn width(&self, s: &str) -> Option<f32> {
+            self.1.then(|| 7.0 * s.chars().count() as f32)
+        }
+    }
+    let mut tl = Timeline::new(25);
+    let a = tl.add_source("A", 100);
+    let b = tl.add_source(reel, 60);
+    tl.add_track(Kind::Video);
+    tl.add_track(Kind::Audio);
+    tl.tracks[0].clips = vec![Clip::new(a, 0, 10, 0), Clip::new(b, 20, 30, 10)];
+    let tl = tl.set_size_policy(b, size).unwrap().set_opacity(&[(0, 1)], pct).unwrap();
+    let mut rec = Cell(Vec::new(), measures);
+    view::paint(&EditorState::new(tl), 320, 160, Order::Rgba, Some(&mut rec as &mut dyn Text), None);
+    let labels: Vec<String> = rec.0.into_iter().filter(|s| !s.contains(':')).collect();
+    assert_eq!(labels.len(), 2, "two clip labels: {labels:?}");
+    assert_eq!(labels[0], "A");
+    labels[1].clone()
+}
+
+/// An UNNAMED reel wider than its body ends in the ellipsis (SR9251 elided only a named clip); a short one reads whole.
+#[test]
+fn strialabelelide_unnamed_reel_elides() {
+    use timeline_core::SizePolicy::Letterbox;
+    assert_eq!(strialabelelide_b_label("Kids_720p_reel", Letterbox, 100, true), "Kids_720p\u{2026}");
+    assert_eq!(strialabelelide_b_label("Kids", Letterbox, 100, true), "Kids");
+    println!("strialabelelide: unnamed reel elides to Kids_720p\u{2026}");
+}
+
+/// The tokens after the reel text are kept whole and dropped last-first: the percent goes before the size token, and
+/// only when the elided reel text would keep no char before the ellipsis.
+#[test]
+fn strialabelelide_tokens_drop_last_first() {
+    use timeline_core::SizePolicy::{Fill, Letterbox};
+    assert_eq!(strialabelelide_b_label("Kids_720p_reel", Fill, 50, true), "Kids\u{2026} fill", "the percent dropped first");
+    assert_eq!(strialabelelide_b_label("Abcdefgh", Letterbox, 50, true), "Abcde\u{2026} 50%", "the token kept, the reel elided");
+    assert_eq!(strialabelelide_b_label("Abc", Fill, 100, true), "Abc fill", "fits: whole");
+    println!("strialabelelide: tokens kept whole, dropped last-first");
+}
+
+/// A hook that answers no width (the recorders) gets every label composed exactly as before.
+#[test]
+fn strialabelelide_no_width_unchanged() {
+    use timeline_core::SizePolicy::{Fill, Letterbox};
+    assert_eq!(strialabelelide_b_label("Kids_720p_reel", Letterbox, 100, false), "Kids_720p_reel");
+    assert_eq!(strialabelelide_b_label("Kids_720p_reel", Fill, 50, false), "Kids_720p_reel fill 50%");
+    println!("strialabelelide: no width, labels as before");
+}

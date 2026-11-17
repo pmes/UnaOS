@@ -2180,9 +2180,9 @@ const LABEL_RISE: f32 = 9.0;
 /// the hook's clip columns; the host's positions, the kernel's glyphs. Counts the labels drawn (the `[nle] view` line).
 struct ViewLabels(usize);
 
-impl timeline_core::view::Text for ViewLabels {
+impl timeline_core::view::Text for ViewLabels { fn width(&self, s: &str) -> Option<f32> { Some(super::text::advance(cell_label(s).as_bytes(), false, super::text::Face::Body) as f32) } // STRIALABELELIDE (SR9271): the label is fitted by the advance draw_with uses (file tail)
     fn text(&mut self, c: &mut timeline_core::view::Canvas, s: &str, x: f32, baseline: f32, clip: (i32, i32)) {
-        let (w, h) = (c.w as isize, c.h as isize);
+        let s = cell_label(s); let s = &*s; let (w, h) = (c.w as isize, c.h as isize); // STRIALABELELIDE (SR9271): the ellipsis drawn as three dots (file tail)
         let (lo, hi) = (clip.0.max(0) as isize, (clip.1 as isize).min(w));
         if x < 0.0 || x as isize >= hi {
             return;
@@ -5337,4 +5337,17 @@ fn edit_label_note(st: &timeline_core::editor::EditorState, verb: &str, at: i64)
 /// track whose clip at `at` is switched off.
 fn off_clip(tl: &timeline_core::Timeline, at: i64) -> Option<(usize, usize)> {
     (0..tl.tracks.len()).rev().filter(|&i| tl.tracks[i].kind == timeline_core::Kind::Video).find_map(|i| tl.clip_at(i, at).filter(|&c| tl.tracks[i].clips[c].off).map(|c| (i, c)))
+
+// ---- STRIALABELELIDE (LEDGER SR9271): the view's ellipsis in the kernel's Body face (named tail block) ----
+// `timeline_core::view::fit_name` ends a label that does not fit in `view::ELLIPSIS`; the Body bitmap atlas has no U+2026
+// glyph (a non-ASCII byte draws blank), so `ViewLabels` measures and draws it as `...` — the same string both ways, so
+// the cut matches what is drawn on the tt road and the bitmap road (NLE-LABEL-ELIDE-GLYPH owed).
+
+/// STRIALABELELIDE: `s` with every [`timeline_core::view::ELLIPSIS`] as `...` (borrowed unchanged when it has none).
+fn cell_label(s: &str) -> alloc::borrow::Cow<'_, str> {
+    if s.contains(timeline_core::view::ELLIPSIS) {
+        alloc::borrow::Cow::Owned(s.replace(timeline_core::view::ELLIPSIS, "..."))
+    } else {
+        alloc::borrow::Cow::Borrowed(s)
+    }
 }
