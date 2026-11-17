@@ -22677,3 +22677,29 @@ fn striapastehere_face_refusal_names_the_error() {
     assert_eq!((face.state.timeline == tl, face.state.undo_depth()), (true, 0));
     println!("striapastehere: copy-here insert with nothing selected -> {}", EditError::NoClip);
 }
+
+// ---- STRIAGOTOREDO (LEDGER SR9326): `goto-redo` on the face, its note and its refusal (named tail block) ----
+/// `goto-redo` is the VERBS word right before `help`, after `goto-edit`; a fresh face refuses it by name; after a split at
+/// 16, its undo and a seek to 0 it puts the playhead on 16, the note reads `goto-redo: 00:00:00:16 (tick 16)` at 25 fps,
+/// and the document's dirty reading and the redo depth do not move.
+#[test]
+fn striagotoredo_face_note_and_refusal() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, VERBS, synth_fixture};
+    let pos = |w: &str| VERBS.iter().position(|v| *v == w);
+    assert!(pos("goto-redo").is_some_and(|i| Some(i + 1) == pos("help") && Some(i) > pos("goto-edit")));
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    assert!(face.verb("goto-redo"));
+    assert_eq!(face.last_error.take(), Some(format!("goto-redo: {}", timeline_core::EditError::NoRedo)));
+    face.state.select(0, 1).unwrap();
+    face.state.seek(16);
+    assert!(face.verb("split"));
+    assert!(face.verb("undo"));
+    assert_eq!(face.last_error.take(), None);
+    face.state.seek(0);
+    let (dirty, depth) = (face.dirty(), face.state.redo_depth());
+    assert!(face.verb("goto-redo"));
+    assert_eq!((face.last_error.take(), face.message_text().as_deref()), (None, Some("goto-redo: 00:00:00:16 (tick 16)")));
+    assert_eq!((face.state.playhead, face.dirty(), face.state.redo_depth()), (16, dirty, depth));
+    println!("striagotoredo: split at 16, undo, goto-redo -> {:?}", face.note);
+}

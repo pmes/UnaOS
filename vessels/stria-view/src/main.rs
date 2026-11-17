@@ -626,7 +626,7 @@ fn transport() -> TetraNode {
         button("transitions", "Trans ?"), // STRIATRANSITIONSTEPMORE (SR9310): the note counts the transitions and their kinds (THE `transitions` verb)
         button("in-", "In -"), button("in+", "In +"), button("out-", "Out -"), button("out+", "Out +"), button("marks-here", "Marks Here"), // STRIAMARKSNUDGE (SR9312): an export mark one frame earlier / later, both marks moved to the playhead (THE `in-` ... `marks-here` verbs)
         button("clips-up", "Clips Up"), button("clips-down", "Clips Down"), // STRIAMOVETRACKS (SR9317): the selection one track of its kind up / down (THE `clips-up` / `clips-down` verbs)
-        TetraNode::TextField { id: nle_face::HELP_FIELD.into(), placeholder: "find a key".into(), action: quartzite::tetra::TextAction::ConsoleInput, secret: false }, button("headers", "Hdr"), button("label", "Label"), button("loop", "Loop"), button("heal", "Heal"), button("through", "Through"), button("goto-sel", "Go Sel"), button("through-marks", "Thru Marks"), button("goto-edit", "Go Edit"), button("help", "?"), // STRIAUNDOHISTORY (SR876): the undo history on the message line; NLE5DKEYSHELPBUTTON (SR765): the keys help overlay on / off (THE `help` verb, like `?`); STRIAAUDIOCROSSFADE (SR860): Xfade puts / takes the selected audio clip's head crossfade; STRIAXFADECURVEBUTTON (SR925): Curve swaps its curve linear / equal; STRIAHELPMORE (SR977): the help query field before it; STRIATRACKSTHREE (SR9038): the track header column on / off; STRIACLIPLABEL (SR9203): the selection's colour label stepped (THE `label` verb); STRIAPLAYLOOP (SR9253): the play loop on / off (THE `loop` verb); STRIACLIPHEAL (SR9261): the selected through edits healed (THE `heal` verb); STRIACLIPHEALMORE (SR9281): every clip on a through edit selected (THE `through` verb); STRIAGOTOSELECTION (SR9288): the playhead to the selection (THE `goto-sel` verb); STRIATHROUGHMARK (SR9299): the through edits' dashed ticks shown / hidden (THE `through-marks` verb); STRIAGOTOEDIT (SR9305): the playhead to where the last edit changed the timeline (THE `goto-edit` verb)
+        TetraNode::TextField { id: nle_face::HELP_FIELD.into(), placeholder: "find a key".into(), action: quartzite::tetra::TextAction::ConsoleInput, secret: false }, button("headers", "Hdr"), button("label", "Label"), button("loop", "Loop"), button("heal", "Heal"), button("through", "Through"), button("goto-sel", "Go Sel"), button("through-marks", "Thru Marks"), button("goto-edit", "Go Edit"), button("goto-redo", "Go Redo"), button("help", "?"), // STRIAUNDOHISTORY (SR876): the undo history on the message line; NLE5DKEYSHELPBUTTON (SR765): the keys help overlay on / off (THE `help` verb, like `?`); STRIAAUDIOCROSSFADE (SR860): Xfade puts / takes the selected audio clip's head crossfade; STRIAXFADECURVEBUTTON (SR925): Curve swaps its curve linear / equal; STRIAHELPMORE (SR977): the help query field before it; STRIATRACKSTHREE (SR9038): the track header column on / off; STRIACLIPLABEL (SR9203): the selection's colour label stepped (THE `label` verb); STRIAPLAYLOOP (SR9253): the play loop on / off (THE `loop` verb); STRIACLIPHEAL (SR9261): the selected through edits healed (THE `heal` verb); STRIACLIPHEALMORE (SR9281): every clip on a through edit selected (THE `through` verb); STRIAGOTOSELECTION (SR9288): the playhead to the selection (THE `goto-sel` verb); STRIATHROUGHMARK (SR9299): the through edits' dashed ticks shown / hidden (THE `through-marks` verb); STRIAGOTOEDIT (SR9305): the playhead to where the last edit changed the timeline (THE `goto-edit` verb); STRIAGOTOREDO (SR9326): the playhead to where the next redo changes the timeline (THE `goto-redo` verb)
     ])
 }
 
@@ -5742,7 +5742,7 @@ mod striagotoedit_tests {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
         let n = ids.len();
-        assert_eq!(&ids[n - 2..], &["goto-edit".to_string(), "help".to_string()]);
+        let n = ids.iter().position(|i| i == "goto-edit").map_or(n, |i| i + 1); assert_eq!(&ids[n - 1..n], &["goto-edit".to_string()]); assert_eq!(ids.last().map(String::as_str), Some("help")); // STRIAGOTOREDO (SR9326): anchored on the goto-edit button (Go Redo now sits between it and help)
         let errors = drive(&mut face, "at:16:0,split,prev,goto-edit");
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(face.state.playhead, 16);
@@ -5986,5 +5986,28 @@ mod striapastehere_tests {
         let p = words.iter().position(|w| w == "copy-here").expect("copy-here button");
         assert_eq!((words[p - 1].as_str(), words[p + 1].as_str()), ("dup-ripple", "help"));
         println!("striapastehere witness: V1 {v1:?}");
+    }
+}
+
+// ---- STRIAGOTOREDO (LEDGER SR9326): `--do goto-redo` and its button (named tail block) ----
+#[cfg(test)]
+mod striagotoredo_tests {
+    use super::*;
+
+    /// The `Go Redo` button sits right before the help button and fires `goto-redo`; `--do at:16:0,split,prev,undo,goto-redo`
+    /// (a step back after the split, then the split undone) lands on 16 and the note names it.
+    #[test]
+    fn striagotoredo_do_and_button() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
+        let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
+        let n = ids.len();
+        assert_eq!(&ids[n - 2..], &["goto-redo".to_string(), "help".to_string()]);
+        let errors = drive(&mut face, "at:16:0,split,prev,undo,goto-redo");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.state.playhead, 16);
+        assert_eq!(face.message_text().as_deref(), Some("goto-redo: 00:00:00:16 (tick 16)"));
+        println!("striagotoredo: buttons {:?}", &ids[n - 2..]);
     }
 }

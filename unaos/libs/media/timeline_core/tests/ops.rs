@@ -7284,3 +7284,37 @@ fn striasourceused_used_selects_and_keeps_primary() {
     assert_eq!((st.selection, st.set.clone()), (Some((0, 3)), vec![(0, 3), (1, 0)]));
     assert_eq!(st.undo_depth(), 0);
 }
+
+// ---- STRIAGOTOREDO (LEDGER SR9326): goto-redo against the redo top (named tail block) ----
+
+/// `goto-redo`: refused by name on an empty redo stack; after a split at 5, its undo and a seek to 0 it lands on 5
+/// through the one seek (no undo or redo step, the timeline kept); after the redo it is refused again; an equal commit
+/// (B moved onto its own spot) undone leaves an equal redo top, refused as unchanged with the playhead kept.
+#[test]
+fn striagotoredo_goto_redo_seeks_and_refuses() {
+    use timeline_core::editor::EditorState;
+    let (tl, _, _) = base();
+    let mut st = EditorState::new(tl.clone());
+    assert_eq!(st.verb("goto-redo"), Some(Err(EditError::NoRedo)));
+    st.select(0, 0).unwrap();
+    st.seek(5);
+    st.split_at_playhead().unwrap();
+    assert!(st.undo());
+    st.seek(0);
+    let (tl1, u1, r1) = (st.timeline.clone(), st.undo_depth(), st.redo_depth());
+    assert_eq!(st.goto_redo(), Ok(5));
+    assert_eq!((st.playhead, st.undo_depth(), st.redo_depth(), &st.timeline), (5, u1, r1, &tl1));
+    st.seek(0);
+    assert_eq!(st.verb("goto-redo"), Some(Ok(())));
+    assert_eq!(st.playhead, 5);
+    assert!(st.redo());
+    assert_eq!(st.verb("goto-redo"), Some(Err(EditError::NoRedo)));
+    let mut same = EditorState::new(tl);
+    same.select(0, 1).unwrap();
+    same.move_selected(0, 10).unwrap();
+    assert!(same.undo());
+    same.seek(3);
+    assert_eq!(same.goto_redo(), Err(EditError::Unchanged));
+    assert_eq!(same.playhead, 3);
+    println!("striagotoredo: goto-redo -> 5; empty stack {:?}; equal top {:?}", EditError::NoRedo, EditError::Unchanged);
+}

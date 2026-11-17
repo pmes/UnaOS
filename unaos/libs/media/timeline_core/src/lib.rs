@@ -467,6 +467,8 @@ pub enum EditError {
     Unchanged,
     Reset, // STRIAMATCHATTRSNOTE (SR9314): `reset-attrs` with nothing selected, an unknown family word, or `opacity` named with only audio clips
     MarkUnset, MarkEnd, // STRIAMARKSNUDGE (SR9312): a stepped mark that is not set; `marks-here` past the timeline's end
+    /// STRIAGOTOREDO (SR9326): `goto-redo` with an empty redo stack.
+    NoRedo,
 }
 
 impl core::fmt::Display for EditError {
@@ -521,6 +523,7 @@ impl core::fmt::Display for EditError {
             EditError::Unchanged => "the last edit changed nothing on the timeline",
             EditError::Reset => "reset-attrs: select at least one clip (gain, fades, opacity)",
             EditError::MarkUnset => "that mark is not set", EditError::MarkEnd => "the marks would pass the timeline's end", // STRIAMARKSNUDGE (SR9312)
+            EditError::NoRedo => "no edit to go to: the redo stack is empty",
         })
     }
 }
