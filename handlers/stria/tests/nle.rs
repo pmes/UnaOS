@@ -17080,7 +17080,7 @@ fn striaexportreorderkey_drop_sits_before_help() {
     let help = VERBS.iter().position(|v| *v == "help").unwrap();
     let down = VERBS.iter().position(|v| *v == "export-down").unwrap();
     let drop = VERBS.iter().position(|v| *v == "export-drop").expect("export-drop is a VERBS word");
-    assert!(down < drop && drop + 1 == help);
+    assert!(down < drop && drop < help); // STRIAEXPORTAGAIN (SR9183): relaxed (export-again sits between export-drop and help)
     let (tl, src) = synth_fixture();
     let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
     assert!(f.verb("export-drop 2"));
@@ -18365,4 +18365,120 @@ fn striaseqrelink_docrel_folder_moves() {
     assert!(sink.0[2].3 == striaimportimagesequence_px(4, 4, [10, 10, 200]), "tick 2: file 9");
     let _ = std::fs::remove_dir_all(&moved);
     println!("striaseqrelink: SEQPATH \"frames/frame_%04d.png\" under the doc; folder moved -> reopens 7..=9 4x4");
+}
+
+// ---- STRIAEXPORTAGAIN (LEDGER SR9183): export-again replays the last ended export request (named tail block) ----
+
+/// `export-again` sits after `export-drop`, last before `help`; before any export has ended it refuses by name, and it
+/// is a view word (no undo step, no dirty document, no job).
+#[test]
+fn striaexportagain_refused_before_any_finish() {
+    let help = VERBS.iter().position(|v| *v == "help").unwrap();
+    let drop = VERBS.iter().position(|v| *v == "export-drop").unwrap();
+    let again = VERBS.iter().position(|v| *v == "export-again").expect("export-again is a VERBS word");
+    assert!(drop < again && again + 1 == help);
+    let (tl, src) = synth_fixture();
+    let mut f = nlefaceexport_face(tl, src);
+    let depth = f.state.undo_depth();
+    assert!(f.verb("export-again"));
+    assert_eq!(f.last_error.take().as_deref(), Some("export-again: nothing finished yet"));
+    assert!(!f.exporting() && f.last_export_dir().is_none());
+    assert_eq!(f.state.undo_depth(), depth);
+    assert!(!f.dirty());
+    println!("striaexportagain: VERBS[{again}] export-again, help {help}; refused before any finish");
+}
+
+/// A whole-timeline export, then `export-again`: the same directory and format once more, the same finish line shape.
+#[test]
+fn striaexportagain_replays_the_last_export() {
+    let a = nlefaceexport_dir("again-whole");
+    let (tl, src) = synth_fixture();
+    let mut f = nlefaceexport_face(tl, src);
+    assert!(f.verb(&format!("export --all {} png", a.display())));
+    assert_eq!(f.wait_exports(), 1);
+    let first = f.last_error.take().expect("the first line");
+    assert_eq!(f.last_export_dir(), Some(a.as_path()));
+    let _ = std::fs::remove_dir_all(&a);
+    let depth = f.state.undo_depth();
+    assert!(f.verb("export-again"));
+    assert!(f.exporting(), "idle: the replay starts at once");
+    assert_eq!(f.wait_exports(), 1);
+    let second = f.last_error.take().expect("the second line");
+    assert!(second.starts_with("export: 35 frames, ") && second.ends_with(&format!(" -> {}", a.display())), "{second}");
+    assert!(first.starts_with("export: 35 frames, "), "{first}");
+    assert!(a.join("000034.png").is_file());
+    assert_eq!(f.state.undo_depth(), depth);
+    assert!(!f.dirty());
+    let _ = std::fs::remove_dir_all(&a);
+    println!("striaexportagain: replayed \"{second}\"");
+}
+
+/// A marked export replays over the marks as they stand at the word; with the marks cleared it refuses by name.
+#[test]
+fn striaexportagain_rereads_the_marks() {
+    let a = nlefaceexport_dir("again-marks");
+    let mut f = nle5dexportrange_face(5, 15);
+    assert!(f.verb(&format!("export {} png", a.display())));
+    assert_eq!(f.wait_exports(), 1);
+    let first = f.last_error.take().expect("the first line");
+    assert!(first.contains(" ticks 5..15, "), "{first}");
+    f.state.seek(20);
+    assert!(f.verb("out"));
+    let _ = f.last_error.take();
+    assert!(f.verb("export-again"));
+    assert_eq!(f.wait_exports(), 1);
+    let second = f.last_error.take().expect("the second line");
+    assert!(second.contains(" ticks 5..20, "), "{second}");
+    assert!(f.verb("out"), "the same tick again clears the out mark");
+    assert!(f.verb("export-again"));
+    assert_eq!(f.last_error.take().as_deref(), Some("export-again: no marks (the last export took ticks 5..20)"));
+    assert!(!f.exporting());
+    let _ = std::fs::remove_dir_all(&a);
+    println!("striaexportagain: marks re-read \"{second}\"");
+}
+
+/// A marker entry replays by its marker's name (the line names it); with that marker gone it refuses by name.
+#[test]
+fn striaexportagain_marker_entry_by_name() {
+    let base = striaexportrange_dir("again");
+    let mut f = striaexportrange_face("Take");
+    f.state.seek(25);
+    assert!(f.verb(&format!("export marker {} png", base.display())));
+    assert_eq!(f.wait_exports(), 1);
+    let _ = (f.last_error.take(), f.note.take());
+    assert_eq!(f.last_export_dir(), Some(base.join("Take").as_path()));
+    assert!(f.verb("export-again"));
+    assert_eq!(f.wait_exports(), 1);
+    let line = f.last_error.take().expect("the replay's line");
+    assert!(line.starts_with("export: Take: 6 frames ticks 24..30, "), "{line}");
+    f.state.seek(24);
+    assert!(f.verb("unmark"));
+    let _ = (f.last_error.take(), f.note.take());
+    assert!(f.verb("export-again"));
+    assert_eq!(f.last_error.take().as_deref(), Some("export-again: no ranged marker named Take"));
+    let _ = std::fs::remove_dir_all(&base);
+    println!("striaexportagain: marker entry \"{line}\"");
+}
+
+/// With a job running the replay queues behind it through the one queue road: its message is the queue line.
+#[test]
+fn striaexportagain_queues_behind_a_running_job() {
+    let (a, b) = (nlefaceexport_dir("again-run-a"), nlefaceexport_dir("again-run-b"));
+    let (tl, src) = synth_fixture();
+    let mut f = nlefaceexport_face(tl, src);
+    assert!(f.verb(&format!("export --all {} png", b.display())));
+    assert_eq!(f.wait_exports(), 1);
+    let _ = f.last_error.take();
+    f.export_paused_at(&a, "png", 3).unwrap();
+    nlefaceexport_until(&f, (3, 35));
+    assert!(f.verb("export-again"));
+    assert_eq!(f.last_error.take().as_deref(), Some("export: queued (1 waiting)"));
+    assert_eq!(f.export_queued(), 1);
+    assert!(f.export_skip());
+    assert_eq!(f.wait_exports(), 2);
+    let line = f.last_error.take().expect("the replay's line");
+    assert!(line.ends_with(&format!(" -> {}", b.display())), "{line}");
+    assert_eq!(f.last_export_dir(), Some(b.as_path()));
+    let _ = (std::fs::remove_dir_all(&a), std::fs::remove_dir_all(&b));
+    println!("striaexportagain: queued behind the running job, then \"{line}\"");
 }
