@@ -1836,8 +1836,7 @@ struct PlayAudio {
     run_pushed: u64,
     rate: u32, stretch: Option<ShuttleStretch>, rev_next: Option<i64>, sync: PlaySync, pace: PlayPace, // STRIAPLAYSYNCPACE (SR9055): the shown still paced to the AudioClock (file tail); STRIAJKLNEXT (SR987): the A/V offset against consumed (file tail); STRIAJKLTRANSPORT (SR873): the shuttle's ONE stretch (file tail); STRIAJKLMORE (SR945): two stages past 4x, and where the last reverse render began (file tail)
     scrub: Option<(u64, u64)>, // STRIAAUDIOSCRUBMORE (SR947): the last scrub burst (device consumed before it, frames it pushed)
-    scrub_retry: Option<i64>, // STRIAAUDIOSCRUBNEXT (SR988): the tick a refused scrub step owes
-    src_retry: Option<i64>, // STRIASOURCESCRUBMORE (SR9149): the SOURCE tick a refused source scrub step owes (file tail)
+    scrub_retry: Option<(i64, ScrubHead)>, // STRIASOURCESCRUBORDER (SR9162): ONE record tagged with its playhead, the newest step's (file tail); STRIAAUDIOSCRUBNEXT (SR988): the tick a refused scrub step owes
 }
 
 impl PlayAudio {
@@ -1915,7 +1914,7 @@ impl Face {
         if want == self.play.live {
             return;
         }
-        self.play.live = want; self.play.scrub = None; self.play.scrub_retry = None; self.sync_run(want); self.pace_run(want); self.play.src_retry = None; // STRIAAUDIOSCRUBNEXT (SR988): and the owed retry; STRIAAUDIOSCRUBMORE (SR947): a transport change ends the scrub gate (file tail); STRIAJKLNEXT (SR987): a heard run starts / ends its A/V measurement (file tail); STRIAPLAYSYNCPACE (SR9055): and its pacing (file tail); STRIASOURCESCRUBMORE (SR9149): and the source's owed retry
+        self.play.live = want; self.play.scrub = None; self.play.scrub_retry = None;sync_run(want); self.pace_run(want); self. // STRIAAUDIOSCRUBNEXT (SR988): and the owed retry; STRIAAUDIOSCRUBMORE (SR947): a transport change ends the scrub gate (file tail); STRIAJKLNEXT (SR987): a heard run starts / ends its A/V measurement (file tail); STRIAPLAYSYNCPACE (SR9055): and its pacing (file tail); STRIASOURCESCRUBMORE (SR9149): and the source's owed retry; STRIASOURCESCRUBORDER (SR9162): the one record, either playhead's; STRIAAUDIOSCRUBNEXT (SR988): and the owed retry; STRIAAUDIOSCRUBMORE (SR947): a transport change ends the scrub gate (file tail)
         let rate = self.play.rate;
         let Some(o) = self.play.out.as_mut() else { return };
         if want {
@@ -8049,7 +8048,7 @@ impl Face {
     /// clock tick owes its sound; due drops the record. Reached only when every other clause of `scrub_burst`'s guard passed.
     fn scrub_gate(&mut self, ph: i64) -> bool {
         let due = self.scrub_due();
-        self.play.scrub_retry = if due { None } else { Some(ph) };
+        self.play.scrub_retry = if due { None } else { Some((ph, ScrubHead::Timeline)) }; // STRIASOURCESCRUBORDER (SR9162): the newest step's record replaces either playhead's (over the reel the caller re-tags it)
         due
     }
     /// STRIAAUDIOSCRUBNEXT (SR988): a refused scrub step is owed its sound: `serve` runs its clock.
@@ -8060,7 +8059,7 @@ impl Face {
     /// drops it; not yet due keeps it; due runs SR865's `scrub_burst` itself (the whole guard re-checked) and drops it.
     /// True only when a render happened (the repaint takes its still).
     fn scrub_retry_tick(&mut self) -> bool {
-        let Some(t) = self.play.scrub_retry else { return self.source_retry_tick() }; // STRIASOURCESCRUBMORE (SR9149): no timeline record: the source's, over the reel (file tail)
+        let Some((t, ScrubHead::Timeline)) = self.play.scrub_retry else { return self.source_retry_tick() }; // STRIASOURCESCRUBORDER (SR9162): a timeline-tagged record only; STRIASOURCESCRUBMORE (SR9149): no timeline record: the source's, over the reel (file tail)
         if self.playing || t != self.state.playhead {
             self.play.scrub_retry = None;
             return false;
@@ -11406,6 +11405,7 @@ mod striapacetail_tests {
         assert!(f.tick());
         assert_eq!(f.state.playhead, 34);
         assert_eq!(f.played().pushed, pushed, "a drain tick renders and pushes nothing");
+        self.play.scrub_retry.is_some() // STRIASOURCESCRUBORDER (SR9162): the one record, either playhead's (file tail)
         assert!(f.playing);
         assert!(f.tick());
         assert!(!f.playing);
@@ -12019,11 +12019,11 @@ impl Face {
         Some((r, got))
     }
     /// STRIAAUDIOSCRUB's `scrub_burst` for a source step off source tick `prev`, over the reel; a refusal it records is kept
-    /// as the source's own (`PlayAudio::src_retry`, STRIASOURCESCRUBMORE), a pending timeline record dropped.
+    /// as the source's own (the record tagged `ScrubHead::Source`, STRIASOURCESCRUBORDER), a pending timeline record dropped.
     fn source_scrub_burst(&mut self, prev: i64) {
-        let owed = self.play.src_retry.take(); // STRIASOURCESCRUBMORE (SR9149): the source's own record rides into the reel
+        let owed = into_reel(self.play.scrub_retry.take()); // STRIASOURCESCRUBORDER (SR9162): re-tagged for the reel, a timeline record dropped; STRIASOURCESCRUBMORE (SR9149): the source's own record rides into the reel
         if self.on_source_reel(|f| { f.play.scrub_retry = owed; f.scrub_burst(prev) }).is_some() {
-            self.play.src_retry = self.play.scrub_retry.take(); // STRIASOURCESCRUBMORE (SR9149): the gate's record kept as the source's (the timeline's dropped)
+            self.play.scrub_retry = out_of_reel(self.play.scrub_retry.take()); // STRIASOURCESCRUBORDER (SR9162): tagged as the source's; STRIASOURCESCRUBMORE (SR9149): the gate's record kept as the source's (the timeline's dropped)
         }
     }
     /// While a source scrub lives: a `BrowserMouseMove` from the press's Surface seeks the source to the tick under x and
@@ -12875,7 +12875,7 @@ impl Face {
     }
 }
 // ---- STRIASOURCESCRUBMORE (LEDGER SR9149): a refused source scrub step is retried over the reel; the meter strip shows a source scrub (named tail block) ----
-// A source scrub step SR947's gate refused is recorded in `PlayAudio::src_retry` (the source tick; never compared with the
+// A source scrub step SR947's gate refused is recorded in `PlayAudio::scrub_retry` tagged Source (STRIASOURCESCRUBORDER; never compared with the
 // timeline playhead) by STRIASOURCESCRUB's `source_scrub_burst`. On the face clock, with no timeline record pending,
 // STRIAAUDIOSCRUBNEXT's `scrub_retry_tick` hands over to [`Face::source_retry_tick`], which runs that SAME retry tick over
 // the reel (`on_source_reel`), where the playhead is the source tick: one retry rule, two records. `scrub_pending` counts
@@ -12886,14 +12886,14 @@ impl Face {
     /// its own (dropped when playing or the source playhead moved off it, kept until the device drained, else sounded);
     /// what it leaves recorded stays the source's. Nothing owed or nothing loaded: false (the record dropped).
     fn source_retry_tick(&mut self) -> bool {
-        let Some(owed) = self.play.src_retry.take() else { return false };
+        let Some(owed) = into_reel(self.play.scrub_retry.take()) else { return false }; // STRIASOURCESCRUBORDER (SR9162): the Source-tagged record, re-tagged for the reel
         let Some((r, _)) = self.on_source_reel(|f| {
             f.play.scrub_retry = Some(owed);
             f.scrub_retry_tick()
         }) else {
             return false;
         };
-        self.play.src_retry = self.play.scrub_retry.take();
+        self.play.scrub_retry = out_of_reel(self.play.scrub_retry.take()); // STRIASOURCESCRUBORDER (SR9162): what it leaves stays the source's
         r
     }
 }
@@ -12923,7 +12923,7 @@ mod striasourcescrubmore_tests {
         log.lock().unwrap().clear();
         assert!(f.on(&SMessage::BrowserMouseMove(160.0, 2.0, 0)));
         assert_eq!((at(&f), f.played().renders), (Some(25), 1), "refused: the last snippet is not played yet");
-        assert_eq!((f.play.src_retry, f.play.scrub_retry), (Some(25), None));
+        assert_eq!(f.play.scrub_retry, Some((25, ScrubHead::Source))); // STRIASOURCESCRUBORDER (SR9162): the one tagged record
         assert!(f.scrub_pending());
         (f, log)
     }
@@ -12934,7 +12934,7 @@ mod striasourcescrubmore_tests {
     fn striasourcescrubmore_retry_sounds() {
         let (mut f, log) = refused_at_25();
         assert!(!f.tick(), "not drained yet");
-        assert_eq!((f.played().renders, f.play.src_retry), (1, Some(25)));
+        assert_eq!((f.played().renders, f.play.scrub_retry), (1, Some((25, ScrubHead::Source)))); // STRIASOURCESCRUBORDER (SR9162): the one tagged record
         log.lock().unwrap().push(Ev::Push(vec![0.0; 2 * 1440]));
         assert!(f.tick());
         assert_eq!((at(&f), f.played().renders), (Some(25), 2));
@@ -12978,10 +12978,10 @@ mod striasourcescrubmore_tests {
         f.on(&btn(true, 44.0, 70.0));
         log.lock().unwrap().clear();
         f.on(&SMessage::BrowserMouseMove(124.0, 70.0, 0));
-        assert_eq!((f.state.playhead, f.play.scrub_retry, f.play.src_retry), (15, Some(15), None));
+        assert_eq!((f.state.playhead, f.play.scrub_retry), (15, Some((15, ScrubHead::Timeline)))); // STRIASOURCESCRUBORDER (SR9162): the one tagged record
         log.lock().unwrap().push(Ev::Push(vec![0.0; 2 * 1440]));
         assert!(f.tick());
-        assert_eq!((f.played().renders, f.play.src_retry), (2, None));
+        assert_eq!((f.played().renders, f.play.scrub_retry), (2, None)); // STRIASOURCESCRUBORDER (SR9162): the one tagged record
         assert!(!f.scrub_pending());
         let _ = f.frames();
         assert_eq!(f.still().cloned(), still_at(15));
@@ -13439,3 +13439,148 @@ impl Face {
 // step, no dirty document. Two HELP tuples on SR9142's HELP line phrase them (they move to timeline_core `editor::HELP`
 // with SR9128 at the fold). AppKit sends no Alt chords. Face thread only, no lock.
 // Owed: NLE-EXPORT-QUEUE-CHORDS-APPKIT (carried), NLE-EXPORT-QUEUE-REORDER-WITNESS (carried).
+
+// ---- STRIASOURCESCRUBORDER (LEDGER SR9162): one tagged scrub retry record, the newest step wins (named tail block) ----
+// SR988's `PlayAudio::scrub_retry` is the ONE record of a refused scrub step, tagged with the playhead it belongs to
+// ([`ScrubHead`]); STRIASOURCESCRUBMORE's second field is folded into it. Every step's gate (`scrub_gate`) writes it, so the
+// newest step wins whichever playhead it moved (a timeline step drops an owed source step, as a source step already
+// dropped an owed timeline one). The one retry tick, `scrub_retry_tick`, takes a Timeline record itself and hands a Source
+// record to `source_retry_tick` over the reel. Inside the reel swap the reel IS the playhead, so a record crossing it is
+// re-tagged by [`into_reel`] and [`out_of_reel`]. The source strip's PLAYHEAD line already follows every source scrub step
+// (`paint_source_ruler` paints `m.at`, which each step seeks): no new paint; a test pins it.
+
+/// Which playhead a refused scrub step's record belongs to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ScrubHead {
+    /// The timeline playhead (or, inside the reel swap, the reel's own playhead).
+    Timeline,
+    /// The loaded source's playhead (outside the reel swap).
+    Source,
+}
+
+/// A record carried into the reel swap: the source's record becomes the reel playhead's; a timeline record is dropped.
+fn into_reel(r: Option<(i64, ScrubHead)>) -> Option<(i64, ScrubHead)> {
+    match r {
+        Some((t, ScrubHead::Source)) => Some((t, ScrubHead::Timeline)),
+        _ => None,
+    }
+}
+
+/// A record the reel swap leaves recorded: it belongs to the source playhead.
+fn out_of_reel(r: Option<(i64, ScrubHead)>) -> Option<(i64, ScrubHead)> {
+    r.map(|(t, _)| (t, ScrubHead::Source))
+}
+
+#[cfg(test)]
+mod striasourcescruborder_tests {
+    use super::playaudio_tests::{Ev, face};
+    use super::*;
+
+    type Log = std::sync::Arc<std::sync::Mutex<Vec<Ev>>>;
+
+    fn btn(down: bool, x: f64, y: f64) -> SMessage {
+        SMessage::BrowserButton { down, x, y, mods: 0, surface: 0 }
+    }
+
+    fn at(f: &Face) -> Option<i64> {
+        f.state.source.as_ref().map(|m| m.at)
+    }
+
+    /// B loaded, a strip press sounds source tick 5, the move to 25 is refused (device not drained), the release, unload:
+    /// the source's record is owed (unload drops it only on the next tick).
+    fn source_refused() -> (Face, Log) {
+        let (mut f, log) = face();
+        assert!(f.verb("source B"));
+        let (y0, _) = src_ruler_band(f.layout_for(Role::Whole).with_message(false)).unwrap();
+        log.lock().unwrap().clear();
+        assert!(f.on(&btn(true, 32.0, y0 as f64 + 1.0)));
+        log.lock().unwrap().clear();
+        assert!(f.on(&SMessage::BrowserMouseMove(160.0, 2.0, 0)));
+        assert!(f.on(&btn(false, 160.0, 2.0)));
+        assert!(f.verb("unload"));
+        assert_eq!((f.play.scrub_retry, f.played().renders), (Some((25, ScrubHead::Source)), 1));
+        (f, log)
+    }
+
+    /// A newer timeline step the gate refuses replaces the owed source step: the tick after the drain sounds the timeline's.
+    #[test]
+    fn striasourcescruborder_timeline_refusal_drops_source() {
+        let (mut f, log) = source_refused();
+        f.on(&btn(true, 60.0, 70.0));
+        assert_eq!((f.state.playhead, f.play.scrub_retry), (7, Some((7, ScrubHead::Timeline))));
+        assert_eq!(f.played().renders, 1, "refused");
+        log.lock().unwrap().push(Ev::Push(vec![0.0; 2 * 1440]));
+        assert!(f.tick());
+        assert_eq!((f.state.playhead, f.played().renders), (7, 2));
+        assert!(!f.scrub_pending());
+    }
+
+    /// A newer timeline step that sounds leaves no older source step owed.
+    #[test]
+    fn striasourcescruborder_timeline_sound_drops_source() {
+        let (mut f, log) = source_refused();
+        log.lock().unwrap().push(Ev::Push(vec![0.0; 2 * 1440]));
+        f.on(&btn(true, 60.0, 70.0));
+        assert_eq!((f.state.playhead, f.played().renders), (7, 2));
+        assert_eq!(f.play.scrub_retry, None);
+        assert!(!f.scrub_pending(), "the stale source step is not owed");
+        assert!(!f.tick());
+        assert_eq!(f.played().renders, 2);
+    }
+
+    /// A newer source step the gate refuses replaces the owed timeline step, tagged Source; the tick after the drain sounds
+    /// it at the source tick and the timeline playhead stays.
+    #[test]
+    fn striasourcescruborder_source_refusal_drops_timeline() {
+        let (mut f, log) = face();
+        log.lock().unwrap().clear();
+        f.on(&btn(true, 44.0, 70.0));
+        log.lock().unwrap().clear();
+        f.on(&SMessage::BrowserMouseMove(124.0, 70.0, 0));
+        assert_eq!(f.play.scrub_retry, Some((15, ScrubHead::Timeline)));
+        f.on(&btn(false, 124.0, 70.0));
+        assert!(f.verb("source B"));
+        let (y0, _) = src_ruler_band(f.layout_for(Role::Whole).with_message(false)).unwrap();
+        assert!(f.on(&btn(true, 64.0, y0 as f64 + 1.0)));
+        assert_eq!((at(&f), f.play.scrub_retry), (Some(10), Some((10, ScrubHead::Source))));
+        log.lock().unwrap().push(Ev::Push(vec![0.0; 2 * 1440]));
+        assert!(f.tick());
+        assert_eq!((at(&f), f.state.playhead, f.played().renders), (Some(10), 15, 2));
+        assert!(!f.scrub_pending());
+        assert!(f.on(&btn(false, 64.0, y0 as f64 + 1.0)));
+    }
+
+    /// The source strip's PLAYHEAD line follows each source scrub step and leaves the last step's x; after unload the paint
+    /// is the never-loaded paint (no new paint: goldens unchanged).
+    #[test]
+    fn striasourcescruborder_strip_follows_scrub() {
+        let (tl, src) = synth_fixture();
+        let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let off = f.paint();
+        assert!(f.verb("source B"));
+        let l = f.layout_for(Role::Whole).with_message(f.labels.is_some());
+        let (y0, _) = src_ruler_band(l).unwrap();
+        let dur = f.state.source.as_ref().and_then(|m| f.state.timeline.source(m.src)).map(|s| s.duration.max(1)).unwrap();
+        let px = |p: &[u8], t: i64| {
+            let x = (t.clamp(0, dur) * l.w as i64 / dur).min(l.w as i64 - 1) as usize;
+            let i = (y0 as usize * l.w as usize + x) * 4;
+            [p[i], p[i + 1], p[i + 2], p[i + 3]]
+        };
+        assert!(f.on(&btn(true, 32.0, y0 as f64 + 1.0)));
+        let mut last = at(&f).unwrap();
+        let p = f.paint();
+        assert_eq!(px(&p, last), PLAYHEAD, "the press's step");
+        for x in [96.0, 160.0] {
+            assert!(f.on(&SMessage::BrowserMouseMove(x, 2.0, 0)));
+            let now = at(&f).unwrap();
+            assert_ne!(now, last);
+            let p = f.paint();
+            assert_eq!(px(&p, now), PLAYHEAD, "the strip's playhead follows the scrub step");
+            assert_ne!(px(&p, last), PLAYHEAD, "and leaves the last step's x");
+            last = now;
+        }
+        assert!(f.on(&btn(false, 160.0, 2.0)));
+        assert!(f.verb("unload"));
+        assert_eq!(f.paint(), off, "unloaded: byte-identical");
+    }
+}
