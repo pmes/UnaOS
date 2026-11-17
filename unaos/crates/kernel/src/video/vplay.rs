@@ -2416,7 +2416,7 @@ fn drag_word(k: timeline_core::view::DragKind) -> &'static str {
         DragKind::TrimOut => "trim-out",
         DragKind::Move => "move",
         DragKind::Marquee => "marquee",
-        DragKind::Scrub => "scrub", DragKind::TransitionIn => "transition-in", DragKind::TransitionOut => "transition-out", DragKind::Slip => "slip", DragKind::Slide => "slide", DragKind::Pan => "pan", DragKind::XfadeIn => "xfade-in", DragKind::XfadeOut => "xfade-out", DragKind::Source => "source", DragKind::GainEnv => "gain-env", DragKind::PanPoint => "pan-point", DragKind::OpacityKey => "opacity-key", // STRIAPANNEXT (SR994): the pan grip's word (never begun here: edit_press refuses it); STRIAXFADETHREE (SR9023): the audio crossfade bracket's edges (the Player's press never begins them); STRIASOURCEDRAG (SR9081): never begun here (the Player loads no source); named for the exhaustive match; STRIAGAINENVDRAG (SR9082): the arm only; the Player never begins one (edit_press calls begin_with); STRIAGAINENVDRAG (SR9082) / STRIAKGAINENV (SR9111): begun by edit_begin (Drag::begin_grab); STRIAPANDRAGPT (SR9112): the pan point's word (never begun here: edit_press refuses it); STRIAOPACITYDRAGPT (SR9113): the arm only; the Player never begins one (edit_press calls begin_with)
+        DragKind::Scrub => "scrub", DragKind::TransitionIn => "transition-in", DragKind::TransitionOut => "transition-out", DragKind::Slip => "slip", DragKind::Slide => "slide", DragKind::Pan => "pan", DragKind::XfadeIn => "xfade-in", DragKind::XfadeOut => "xfade-out", DragKind::Source => "source", DragKind::GainEnv => "gain-env", DragKind::PanPoint => "pan-point", DragKind::OpacityKey => "opacity-key", // STRIAPANNEXT (SR994): the pan grip's word (never begun here: edit_press refuses it); STRIAXFADETHREE (SR9023): the audio crossfade bracket's edges (the Player's press never begins them); STRIASOURCEDRAG (SR9081): never begun here (the Player loads no source); named for the exhaustive match; STRIAGAINENVDRAG (SR9082): the arm only; the Player never begins one (edit_press calls begin_with); STRIAGAINENVDRAG (SR9082) / STRIAKGAINENV (SR9111): begun by edit_begin (Drag::begin_grab); STRIAPANDRAGPT (SR9112): the pan point's word (never begun here: edit_press refuses it); STRIAOPACITYDRAGPT (SR9113): the arm only; the Player never begins one (edit_press calls begin_with); STRIAOPACITYDRAGPT (SR9113) / STRIAKOPACITYDRAG (SR9139): begun by edit_press (edit_begin_opacity)
     }
 }
 
@@ -2430,7 +2430,7 @@ pub fn edit_press(path: &str, x: usize, y: usize) -> bool {
     band_note_clear(); let d = { // STRIAKINSERTALL (SR9090): a band press ends the band's note (it marks BAND_DIRTY: the band repaints)
         let Some(mut g) = EDIT.try_lock() else { return false };
         let Some(e) = g.as_mut().filter(|e| e.path == path) else { return false }; if e.snap_off && timeline_core::view::snap_badge_hit(&l, x as f64, (y - y0) as f64) { let at = e.st.playhead; edit_snap(&mut e.snap_off, at); return true; } // STRIAKSNAPSHOW (SR9104): a press on the snap-off badge turns snap on, no drag (file tail)
-        let Some(d) = timeline_core::view::Drag::begin_with(&mut e.st, l, x as f64, (y - y0) as f64, crate::video::keymap::shift_held(), timeline_core::view::press_nosnap(super::keymap::option_held(), e.snap_off), false).map(|d| d.rolled(&e.st, ROLL_TOOL.load(Ordering::Acquire))).filter(|d| !matches!(d.kind, timeline_core::view::DragKind::Pan | timeline_core::view::DragKind::PanPoint)) else { return false }; // STRIAKROLL (LEDGER SR9003): the roll tool turns a trim-handle drag into a roll of its cut (file tail); STRIAPANNEXT (SR994): no pan drag until the Player's sound road pans (NLE-PAN-DRAG-KERNEL); STRIAKMULTISEL (LEDGER SR9020): Shift adds to the set (file tail); STRIAPANDRAGPT (SR9112): nor a pan point drag (NLE-PAN-AUTO-KERNEL)
+        let Some(d) = edit_begin_opacity(&mut e.st, l, x as f64, (y - y0) as f64crate::video::keymap::shift_held(), timeline_core::view::press_nosnap(super::keymap::option_held(), e.snap_off)).map(|d| d.rolled(&e.stROLL_TOOL.load(Ordering::Acquire))).filter(|d| !matches!(d.kind, timeline_core::view::DragKind::Pan | timeline_core::view::DragKind::PanPoint)) else { return false }; // STRIAKROLL (LEDGER SR9003): the roll tool turns a trim-handle drag into a roll of its cut (file tail); STRIAPANNEXT (SR994): no pan drag until the Player's sound road pans (NLE-PAN-DRAG-KERNEL); STRIAKMULTISEL (LEDGER SR9020): Shift adds to the set (file tail); STRIAPANDRAGPT (SR9112): nor a pan point drag (NLE-PAN-AUTO-KERNEL); STRIAKOPACITYDRAG (SR9139): the selected video clip's opacity point before begin_with (file tail)
         let d = match edit_begin(&mut e.st, l, x as f64, (y - y0) as f64) { Ok(d) => d, Err(picked) => return picked }; // STRIAKGAINENV (SR9111): timeline_core's ONE press order, then begin_with (file tail)
         d
     };
@@ -4897,3 +4897,20 @@ fn seq_rate_note(q: &SeqReel) -> String {
 // note (split, delete, undo, redo, the trims, the marks) leaves the band clear. The save line (`[nle] edit <verb> at= clips=
 // undo= saved=`) stays serial only, its byte count kept there. Wire: unchanged. Owed: NLE-KERNEL-BAND-NOTES-REFUSALTEXT (the
 // refusal note as the host's `<word>: <EditError>`), NLE-KERNEL-TARGET-KEY (a Player byte for `target`).
+
+// ---- STRIAKOPACITYDRAG (LEDGER SR9139): the Player's press begins the opacity point drag (named tail block) ----
+// handlers.md §5 NLE5b's NLE-OPACITY-KEYS-DRAG-KERNEL. [`edit_press`] called only `Drag::begin_with`, so a press on the
+// selected video clip's painted opacity curve began a move and its points could not be reached. [`edit_begin_opacity`] tries
+// timeline_core's `view::Drag::begin_opacity_key` first (the host face's order; the Player passes no modifiers, so the host's
+// Shift / Ctrl / Cmd gate has nothing to read here), then `begin_with`; the motion, the band's `Drag::shown` preview, the
+// release ([`edit_drag_end`]: `Drag::finish` -> `set_selected_opacity_keys`, ONE undo step) and [`edit_save`] (`* UNA
+// ALPHAKEYS`) are the existing road. Wire: `[nle] drag press opacity-key at=<tick> track=<n> clip=<n>`, then `[nle] drag
+// opacity-key from=<t> to=<t> snapped=none clips=<n> undo=<n> saved=<bytes>` | `unchanged` (a click on a point) | `refused
+// (<why>)` (a full clip). At the fold with STRIAKGAINENV (SR9111) this fn goes: its first call moves into `Drag::begin_grab`.
+
+/// STRIAKOPACITYDRAG (SR9139): the press's begin on the Player's editor state: the selected video clip's opacity point or
+/// curve, else `begin_with` (no modifiers).
+fn edit_begin_opacity(st: &mut timeline_core::editor::EditorState, l: timeline_core::view::Layout, x: f64, y: f64) -> Option<timeline_core::view::Drag> {
+    use timeline_core::view::Drag;
+    Drag::begin_opacity_key(st, l, x, y).or_else(|| Drag::begin_with(st, l, x, y, false, false, false))
+}

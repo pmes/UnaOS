@@ -8399,4 +8399,72 @@ pub fn paint_stack(px: Vec<u8>, l: Layout, order: Order, tl: &Timeline, step: Op
         }
     }
     c.px
+
+// ---- STRIAKOPACITYDRAG (LEDGER SR9139): the kernel Player's press order for the opacity point drag (named tail block) ----
+// The kernel Player's `edit_press` (vplay.rs `edit_begin_opacity`) tries [`Drag::begin_opacity_key`] before `begin_with`
+// with no modifiers, and its release is the generic `Drag::finish` and the EDL save; this module exercises that order here,
+// where the host tests run (the kernel crate has none).
+
+#[cfg(test)]
+mod striakopacitydrag_tests {
+    extern crate std;
+    use super::*;
+    use crate::{Clip, OpacityKeys};
+
+    /// One video track holding `c` (selected when `select`), the tracks band of a 320x56 canvas.
+    fn st(c: Clip, select: bool) -> (EditorState, Layout) {
+        let mut tl = Timeline::new(25);
+        tl.add_source("A", 50);
+        tl.add_track(Kind::Video);
+        tl.tracks[0].clips = alloc::vec![c];
+        let mut st = EditorState::new(tl);
+        if select {
+            st.select(0, 0).unwrap();
+        }
+        let l = Layout::of_role(Role::Tracks, 320, 56, &st);
+        (st, l)
+    }
+
+    /// The Player's press (vplay.rs `edit_begin_opacity`): the opacity point first, else `begin_with`, no modifiers.
+    fn player(s: &mut EditorState, l: Layout, x: f64, y: f64) -> Option<Drag> {
+        Drag::begin_opacity_key(s, l, x, y).or_else(|| Drag::begin_with(s, l, x, y, false, false, false))
+    }
+
+    /// The press point over timeline tick `t` of `c`'s curve (row 0).
+    fn on_curve(l: &Layout, c: &Clip, t: i64) -> (f64, f64) {
+        let (y0, y1) = (l.row_y(0), l.row_y(0) + ROW_H as i64);
+        (l.x_of(t) as f64 + 0.5, key_y(y0, y1, c.opacity_at(t)) as f64 + 0.5)
+    }
+
+    /// M3: on the selected keyed clip's curve `begin_with` alone begins a move while the Player's order begins the opacity
+    /// point drag; the point dragged +2 ticks and 4 px up commits through the generic release (ONE undo step) and the EDL
+    /// save keeps it; with nothing selected the same press falls to `begin_with` (the clip selected, a move).
+    #[test]
+    fn striakopacitydrag_player_press() {
+        let k = OpacityKeys::NONE.with(4, 20).unwrap().with(16, 80).unwrap();
+        let c = Clip::new(crate::SourceId(0), 0, 20, 0).with_opacity_keys(k);
+        let (mut s, l) = st(c, true);
+        let (cx, cy) = on_curve(&l, &c, 10);
+        let mut alone = s.clone();
+        assert_eq!(Drag::begin_with(&mut alone, l, cx, cy, false, false, false).map(|d| d.kind), Some(DragKind::Move));
+        assert_eq!(player(&mut s, l, cx, cy).map(|d| d.kind), Some(DragKind::OpacityKey));
+        let z = l.zoom as f64;
+        let (x, y) = on_curve(&l, &c, 4);
+        let mut d = player(&mut s, l, x, y).unwrap();
+        assert_eq!((d.kind, d.track, d.idx), (DragKind::OpacityKey, 0, 0));
+        d.update(&s, x + 2.0 * z, y - 4.0);
+        assert!(d.moved());
+        let before = s.timeline.clone();
+        d.finish(&mut s).unwrap();
+        assert!(s.timeline != before);
+        assert_eq!(s.undo_depth(), 1);
+        let pts = |tl: &Timeline| tl.tracks[0].clips[0].opacity_keys.iter().collect::<Vec<_>>();
+        assert_eq!(pts(&s.timeline), alloc::vec![(6, 30), (16, 80)]);
+        let text = edl::write(&s.timeline, "NLEKEY").unwrap();
+        let back = edl::parse(&text, 25).unwrap();
+        assert_eq!(pts(&back), pts(&s.timeline), "the save keeps the moved point");
+        let (mut u, l2) = st(c, false);
+        let d = player(&mut u, l2, cx, cy).unwrap();
+        assert_eq!((d.kind, u.selection), (DragKind::Move, Some((0, 0))));
+    }
 }
