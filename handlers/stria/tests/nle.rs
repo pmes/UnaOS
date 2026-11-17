@@ -4690,3 +4690,43 @@ fn striamarkersplitlen_face_splits_and_refuses() {
     assert_eq!(f.note.take().as_deref(), Some("marker-split-here 4: B into 4 parts of 00:00:00:03"), "the count form unchanged");
     println!("striamarkersplitlen: six refusals by name, B every 4 into 3 parts, undo; every 5 into 2, the last 7 ticks; the count form unchanged");
 }
+
+// ---- STRIAMARKERSPLITMARKS (LEDGER SR9651): marker-split-here marks cuts the covering range marker at the marks (named tail block) ----
+
+/// `marker-split-here marks` through `Face::verb` cuts the range marker covering the playhead at the in / out marks
+/// strictly inside it in ONE undo step (the note names the parts and the cut ticks); no cover, no mark inside and a
+/// marker on a cut tick are refused by name.
+#[test]
+fn striamarkersplitmarks_face_splits_and_refuses() {
+    let (tl, src) = synth_fixture();
+    let tl = tl.mark(5, "B").unwrap().range_marker(5, 12).unwrap().colour_marker(5, 2).unwrap().mark(18, "D").unwrap().range_marker(18, 10).unwrap().mark(23, "Q").unwrap().mark(30, "S").unwrap().range_marker(30, 3).unwrap();
+    let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+    assert!(f.verb("marker-split-here marks"));
+    assert_eq!(f.last_error.take().as_deref(), Some("marker-split-here marks: no range marker covers the playhead"));
+    f.state.seek(9);
+    assert!(f.verb("marker-split-here marks"));
+    assert_eq!(f.last_error.take().as_deref(), Some("marker-split-here marks: no mark inside B"), "no marks set");
+    assert_eq!(f.state.set_marks((Some(1), Some(40))), Ok(()));
+    assert!(f.verb("marker-split-here marks"));
+    assert_eq!(f.last_error.take().as_deref(), Some("marker-split-here marks: no mark inside B"), "both marks outside B");
+    assert_eq!(f.state.set_marks((Some(23), None)), Ok(()));
+    f.state.seek(19);
+    assert!(f.verb("marker-split-here marks"));
+    assert_eq!(f.last_error.take().as_deref(), Some("marker-split-here marks: a marker already sits at 00:00:00:23"));
+    assert_eq!(f.state.set_marks((Some(9), Some(14))), Ok(()));
+    f.state.seek(9);
+    let tl0 = f.state.timeline.clone();
+    let depth = f.state.undo_depth();
+    assert!(f.verb("marker-split-here marks"));
+    assert_eq!(f.last_error.take(), None);
+    assert_eq!(f.note.take().as_deref(), Some("marker-split-here marks: B into 3 parts at 00:00:00:09 and 00:00:00:14"));
+    let got: Vec<(i64, i64, String, u8)> = f.state.timeline.markers.iter().take(3).map(|m| (m.at, m.len, m.name.clone(), m.colour)).collect();
+    assert_eq!(got, vec![(5, 4, String::from("B"), 2), (9, 5, String::from("M1"), 2), (14, 3, String::from("M2"), 2)]);
+    assert_eq!(f.state.undo_depth(), depth + 1);
+    assert!(f.verb("undo"));
+    assert_eq!(f.state.timeline, tl0);
+    assert_eq!(f.state.set_marks((Some(12), Some(40))), Ok(()));
+    assert!(f.verb("marker-split-here marks"));
+    assert_eq!(f.note.take().as_deref(), Some("marker-split-here marks: B into 2 parts at 00:00:00:12"));
+    println!("striamarkersplitmarks: three refusals by name, B at the marks into 3 parts, undo; one mark inside into 2");
+}
