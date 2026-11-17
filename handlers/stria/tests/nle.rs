@@ -25017,3 +25017,48 @@ fn striagapclosekeys_chords_close_and_note() {
     assert_eq!((face.last_error.take(), face.note.as_deref(), face.state.undo_depth()), (Some(format!("gap-close-sync: {}", timeline_core::EditError::Gap)), None, 1));
     println!("striagapclosekeys: chords 7 / 8 / 9 closed with their buttons' notes, 9 again refused");
 }
+
+// ---- STRIAMARKERCLIPS (LEDGER SR9396): marker-clips marks every clip start on the target track (named tail block) ----
+
+/// `marker-clips` is a transport word before `help`; through `Face::verb` it drops a marker (THE `M<n>` names) at every
+/// unmarked clip start on the target track (no selection: the highest video track; else the selection's track) as ONE
+/// undo step, notes the count (`1 marker added` / `<n> markers added`), and words a refusal true.
+#[test]
+fn striamarkerclips_face_marks_every_clip_start_once() {
+    let help = VERBS.iter().position(|v| *v == "help").unwrap();
+    let i = VERBS.iter().position(|x| *x == "marker-clips").expect("marker-clips is a VERBS word");
+    assert!(i < help, "marker-clips before help");
+    let (tl, src) = synth_fixture();
+    let tl0 = tl.clone();
+    let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+    assert!(f.verb("marker-clips"));
+    assert_eq!(f.last_error.take(), None);
+    assert_eq!(f.note.take().as_deref(), Some("marker-clips: 3 markers added"));
+    let got: Vec<(i64, String)> = f.state.timeline.markers.iter().map(|m| (m.at, m.name.clone())).collect();
+    assert_eq!(got, vec![(0, "M1".to_string()), (10, "M2".to_string()), (25, "M3".to_string())]);
+    assert_eq!(f.state.undo_depth(), 1);
+    assert!(f.dirty(), "marker-clips edits the document");
+    assert!(f.verb("marker-clips"));
+    assert_eq!(f.last_error.take().as_deref(), Some("marker-clips: every clip start is marked"));
+    assert_eq!(f.note.take(), None);
+    assert_eq!(f.state.undo_depth(), 1, "a refusal is no undo step");
+    assert!(f.verb("undo"));
+    assert_eq!(f.state.timeline, tl0);
+    // The selection's track (A1) with its middle start already marked: the other two.
+    f.state.seek(10);
+    assert!(f.verb("mark"));
+    f.last_error = None;
+    f.state.select(1, 0).unwrap();
+    assert!(f.verb("marker-clips"));
+    assert_eq!(f.note.take().as_deref(), Some("marker-clips: 2 markers added"));
+    f.state.timeline.markers.retain(|m| m.at != 25);
+    assert!(f.verb("marker-clips"));
+    assert_eq!(f.note.take().as_deref(), Some("marker-clips: 1 marker added"));
+    f.state.timeline.tracks[1].clips.clear();
+    f.state.deselect();
+    f.state.select(0, 0).unwrap();
+    f.state.timeline.tracks[0].clips.clear();
+    assert!(f.verb("marker-clips"));
+    assert_eq!(f.last_error.take().as_deref(), Some("marker-clips: no clip on the track"));
+    println!("striamarkerclips: V1 -> 3 markers (M1 M2 M3), again refused, A1 -> 2 then 1, empty track refused");
+}
