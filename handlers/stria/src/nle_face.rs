@@ -193,6 +193,7 @@ pub struct Face {
     export: Option<ExportJob>,
     /// NLE5DKEYSHELP (SR744): the keys help overlay is shown over the timeline band ([`Face::paint_help`]).
     help: bool,
+    help_query: Option<String>, // STRIAHELPSEARCH (SR874): `help <word>`'s query, the rows the help shows are THE help_rows filtered by it (file tail)
     hover_ticks: Option<((usize, usize), u16)>, // STRIAINFOREELHOVERDELAY (SR789): the hovered clip and the face ticks it has stood (file tail)
     laid: Option<String>, // STRIAINSERTMARKSKEYS (SR924): the last laid insert's line (file tail)
 }
@@ -201,7 +202,7 @@ impl Face {
     /// `labels`: name the clips through the host font stack (off for a golden).
     pub fn new(state: EditorState, sources: Sources, canvas: (u32, u32), order: PixelOrder, labels: bool) -> Face {
         let labels = labels.then(|| TextStyle::new(&["sans"], 11.0));
-        Face { clean: state.timeline.clone(), doc_path: None, state, sources: std::sync::Arc::new(sources), export: None, canvas, order, playing: false, labels, still: None, last_error: None, rate: 1, drag: None, pointer: None, buttons: false, wheel: 0.0, view: None, trans_still: None, meters: MixMeters::default(), surface: None, split: None, play: PlayAudio::default(), help: false, hover_ticks: None, laid: None }
+        Face { clean: state.timeline.clone(), doc_path: None, state, sources: std::sync::Arc::new(sources), export: None, canvas, order, playing: false, labels, still: None, last_error: None, rate: 1, drag: None, pointer: None, buttons: false, wheel: 0.0, view: None, trans_still: None, meters: MixMeters::default(), surface: None, split: None, play: PlayAudio::default(), help: false, hover_ticks: None, laid: None, help_query: None }
     }
     /// The preview frame of the last [`Face::frame`].
     pub fn still(&self) -> Option<&Still> {
@@ -209,9 +210,9 @@ impl Face {
     }
     /// One message from the surface or the buttons; true when the canvas must be repainted.
     pub fn on(&mut self, msg: &SMessage) -> bool {
-        if !self.takes(msg) { return false; } self.laid_clear(msg); if let Some(r) = self.on_preview_resize(msg) { return r; } if let Some(r) = self.help_input(msg) { return r; } // NLE2-SPLIT (SR339): the preview Surface's resize; SURFACEID (SR332): another Surface's pointer is not this face's
+        if !self.takes(msg) { return false; } self.laid_clear(msg); if let Some(r) = self.on_preview_resize(msg) { return r; } if let Some(r) = self.help_input(msg) { return r; } if let Some(r) = self.help_type_input(msg) { return r; } // NLE2-SPLIT (SR339): the preview Surface's resize; SURFACEID (SR332): another Surface's pointer is not this face's
         match msg {
-            SMessage::Input { target, text } if target == SURFACE => self.verb(text),
+            SMessage::Input { target, text } if target == SURFACE => self.verb(text), SMessage::ConsoleInput(q) => self.help_field(q), // STRIAHELPMORE (SR977): the bar's help query field, its Enter (file tail)
             SMessage::BrowserClick(x, y, _) if !self.buttons => self.click(*x, *y),
             SMessage::BrowserResize(w, h, _) if *w > 0 && *h > 0 && (*w, *h) != self.canvas => {
                 self.canvas = (*w, *h);
@@ -236,14 +237,14 @@ impl Face {
     }
     /// A transport verb ([`VERBS`]); false for any other word.
     pub fn verb(&mut self, v: &str) -> bool {
-        if let Some(r) = self.target_verb(v) { return r; } if let Some(r) = self.laid_verb(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } // NLEHOSTSAVE (SR677): the save verb (file tail); STRIAINSERTMARKSKEYSNEXT (SR985): `target` (file tail)
+        if let Some(r) = self.target_verb(v) { return r; } if let Some(r) = self.laid_verb(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } if let Some(r) = self.help_search_verb(v) { return r; } // NLEHOSTSAVE (SR677): the save verb (file tail); STRIAINSERTMARKSKEYSNEXT (SR985): `target` (file tail)
         let r = match v {
             "play" => {
                 self.playing = !self.playing;
                 self.rate = 1; self.sync_audio(); // NLEPLAYAUDIO (SR676): the device follows the transport
                 Ok(())
             }
-            "help" => { self.help = !self.help; Ok(()) } // NLE5DKEYSHELP (SR744): the keys help overlay on / off (file tail)
+            "help" => { self.help = !self.help; self.help_query = None; Ok(()) } // NLE5DKEYSHELP (SR744): the keys help overlay on / off (file tail)
             v if slipslide_word(v).is_some() => slipslide_word(v).and_then(|w| self.state.verb(&w)).unwrap_or(Err(EditError::NoClip)), // NLE3ESLIPFACE (SR737): the one-frame words onto SR704's `slip <d>` / `slide <d>` (file tail); NLE3ESLIPSTEP (SR752): and the SLIP_STEP words `slip-10` ... (keys only)
             _ => match self.state.verb(v) {
                 Some(r) => r, // NLE6KEYS (rmbp-ledger B961): timeline_core's ONE verb dispatch (the kernel Player's keys call it too)
@@ -2695,12 +2696,12 @@ impl Face {
         }
         let (ascent, descent, gap) = style.metrics();
         let pitch = (ascent + descent + gap).max(1.0);
-        let top = l.ruler_y as f32 + HELP_PAD;
+        let top = l.ruler_y as f32 + HELP_PAD + self.help_query_line(pitch); // STRIAHELPMORE (SR977): a query takes the band's first line (file tail)
         let per = ((l.h as f32 - top) / pitch).floor().max(0.0) as usize;
         if per == 0 {
             return px;
         }
-        let rows = help_rows();
+        let rows = self.help_rows_shown();
         // The columns: (first row, keys width, phrase width), as many as the width holds, at least one.
         let mut cols: Vec<(usize, f32, f32)> = Vec::new();
         let (mut x, mut start) = (HELP_PAD, 0usize);
@@ -2718,7 +2719,7 @@ impl Face {
         let cut = start < rows.len();
         let mut c = Canvas { w: l.w, h: l.h, order: vo(self.order), px };
         c.rect(0, l.ruler_y as i64, l.w as i64, l.h as i64, view::BG);
-        let mut lab = Labels(style);
+        let mut lab = Labels(style); self.paint_help_query(&mut lab, &mut c, l, ascent); // STRIAHELPMORE (SR977): the query drawn on the band's first line (file tail)
         let mut x = HELP_PAD;
         for (ci, &(first, kw, pw)) in cols.iter().enumerate() {
             let end = (first + per).min(rows.len());
@@ -3165,5 +3166,132 @@ impl Face {
             }
         }
         Some(true)
+    }
+}
+
+// ---- STRIAHELPSEARCH (LEDGER SR874): help <word> filters the keys help rows (named tail block) ----
+// `help <word>` (the words after `help`, joined by one space) shows the keys help with only THE `help_rows` whose keys or
+// phrase contain the query, ASCII case-insensitive; `paint_help` paints them through its one column / `…` road. No row
+// matches: refused by name on the one message line (`help: no key matches "<q>"`), the help left as it was. Bare `help`
+// (`?`, the button) is SR744's toggle unchanged and clears the query, so it always shows the whole table. View-only: no
+// undo step, the document not dirtied. Owed: NLE5D-KEYS-HELP-SEARCH-ACTION (match the action word too: help_rows drops it),
+// NLE5D-KEYS-HELP-SEARCH-LIVE (type to filter while shown), NLE5D-KEYS-HELP-SEARCH-BUTTON (a query field on the bar).
+
+/// STRIAHELPSEARCH (SR874): [`help_rows`] whose keys or phrase contain `q` (ASCII case-insensitive).
+pub fn help_matching(q: &str) -> Vec<(String, &'static str)> {
+    let q = q.to_ascii_lowercase();
+    help_rows().into_iter().filter(|(k, p)| k.to_ascii_lowercase().contains(&q) || p.to_ascii_lowercase().contains(&q) || help_action(p).to_ascii_lowercase().contains(&q)).collect()
+}
+
+impl Face {
+    /// The `help <word>` form: show the help filtered by the query; a query no row matches is refused by name and the help
+    /// left as it was; a blank query is the bare `help`. `None` for any other word (bare `help` included).
+    fn help_search_verb(&mut self, v: &str) -> Option<bool> {
+        let mut words = v.split_whitespace();
+        if words.next() != Some("help") || v == "help" {
+            return None;
+        }
+        let q = words.collect::<Vec<_>>().join(" ");
+        if q.is_empty() {
+            return Some(self.verb("help"));
+        }
+        if help_matching(&q).is_empty() {
+            self.last_error = Some(format!("help: no key matches \"{q}\""));
+            return Some(true);
+        }
+        self.help = true;
+        self.help_query = Some(q);
+        Some(true)
+    }
+    /// The query the help is filtered by (`help <word>`); `None` for the whole table.
+    pub fn help_query(&self) -> Option<&str> {
+        self.help_query.as_deref()
+    }
+    /// The rows the help shows: [`help_matching`] the query, or [`help_rows`] verbatim without one.
+    pub fn help_rows_shown(&self) -> Vec<(String, &'static str)> {
+        match &self.help_query {
+            Some(q) => help_matching(q),
+            None => help_rows(),
+        }
+    }
+}
+
+// ---- STRIAHELPSEARCHLIVE (LEDGER SR941): the help filter typed live, matching the action word (named tail block) ----
+// While the keys help shows, a typed character (BrowserText, one char, not `?`, not control, not an AppKit private-use key)
+// extends SR874's query and Backspace (BrowserKey, both platforms) shortens it, an empty query being the whole table; the
+// key is never applied. A char that would leave no row is refused by name on the one message line (`help: no key matches
+// "<q>"`) and not added. Backspace with no query is taken and ignored. Escape and `?` still close (SR744's `key` rule).
+// `help_matching` also matches the row's action word, recovered from its phrase through THE `HELP` table. View-only.
+// Owed: NLE5D-KEYS-HELP-SEARCH-BUTTON (a query field on the bar), NLE5D-KEYS-HELP-SEARCH-CURSOR (the query drawn on the band).
+
+/// STRIAHELPSEARCHLIVE (SR941): the KEYS action a help row's phrase names: the [`HELP`] entry with that phrase (the inverse
+/// of [`help_phrase`], HELP's phrases are distinct), else the phrase itself (an action with no HELP phrase shows its word).
+fn help_action(p: &str) -> &str {
+    HELP.iter().find(|(_, ph)| *ph == p).map_or(p, |&(a, _)| a)
+}
+
+impl Face {
+    /// While the help shows: a typed character narrows the query, Backspace widens it (`Some(repaint)`); `None` for every
+    /// other message (Escape and `?` reach [`Face::key`]'s dismiss), or with the help hidden.
+    fn help_type_input(&mut self, msg: &SMessage) -> Option<bool> {
+        if !self.help {
+            return None;
+        }
+        match msg {
+            SMessage::BrowserKey(k) if k.as_str() == "BackSpace" => {
+                let Some(q) = self.help_query.as_mut() else { return Some(false) };
+                q.pop();
+                if q.is_empty() {
+                    self.help_query = None;
+                }
+                Some(true)
+            }
+            SMessage::BrowserText(t) if t.as_str() != "?" && t.chars().count() == 1 && t.chars().all(|c| !c.is_control() && !('\u{f700}'..='\u{f8ff}').contains(&c)) => {
+                let q = format!("{}{}", self.help_query.as_deref().unwrap_or(""), t);
+                if help_matching(&q).is_empty() {
+                    self.last_error = Some(format!("help: no key matches \"{q}\""));
+                    return Some(true);
+                }
+                self.help_query = Some(q);
+                Some(true)
+            }
+            _ => None,
+        }
+    }
+}
+
+// ---- STRIAHELPMORE (LEDGER SR977): the help query field on the bar and drawn on the band (named tail block) ----
+// The bar's query field (stria-view's TextField `HELP_FIELD`, firing `SMessage::ConsoleInput` on Enter) is a second door
+// onto THE `help <word>` road (`help_search_verb`): its text filters, a text no row matches is refused by name and the help
+// left as it was, a blank Enter is the bare `help` toggle. Every ConsoleInput the face takes is a help query (stria reads
+// no other). While a query is set, `paint_help` draws it on the band's first line (`find: <q>_`, the `_` the caret) and its
+// rows start one line lower; with no query nothing moves, so the bare help paints byte-identically. View-only.
+// Owed: NLE5D-KEYS-HELP-FIELD-SYNC (the field's text is not updated when keys change the query: quartzite has no set-text
+// message for a TextField), NLE5D-KEYS-HELP-BUTTON-STATE (a Tetra Button carries no state).
+
+/// STRIAHELPMORE (SR977): the id of the bar's help query field (stria-view's `TextField`).
+pub const HELP_FIELD: &str = "help_query";
+
+impl Face {
+    /// The bar's query field's Enter: `help <q>` through [`Face::help_search_verb`] (a blank text is the bare `help`).
+    fn help_field(&mut self, q: &str) -> bool {
+        let q = q.trim();
+        if q.is_empty() {
+            return self.verb("help");
+        }
+        self.verb(&format!("help {q}"))
+    }
+    /// The query line the help draws on the band while a query is set (`find: <q>_`); `None` without one.
+    pub fn help_query_text(&self) -> Option<String> {
+        self.help_query.as_deref().map(|q| format!("find: {q}_"))
+    }
+    /// The height the query line takes from the band's top: one `pitch` while a query is set, else nothing.
+    fn help_query_line(&self, pitch: f32) -> f32 {
+        if self.help_query.is_some() { pitch } else { 0.0 }
+    }
+    /// Draw [`Face::help_query_text`] on the band's first line; nothing without a query.
+    fn paint_help_query(&self, lab: &mut Labels<'_>, c: &mut Canvas, l: Layout, ascent: f32) {
+        let Some(s) = self.help_query_text() else { return };
+        view::Text::text(lab, c, &s, HELP_PAD, l.ruler_y as f32 + HELP_PAD + ascent, (0, l.w as i32));
     }
 }

@@ -2204,7 +2204,7 @@ fn nle5dkeyshelp_rows_cover_every_key() {
     println!("nle5dkeyshelp: rows={} keys={}", rows.len(), KEYS.len());
 }
 
-/// `?` (text) shows the help; a following `j` only dismisses it (no shuttle, the playhead still); `?` while shown hides it;
+/// `?` (text) shows the help; a following `End` only dismisses it (no seek, the playhead still); `?` while shown hides it;
 /// a bare modifier and GTK's `Shift+question` are not taken and leave it shown; Escape dismisses; `help` is the one toggle.
 #[test]
 fn nle5dkeyshelp_keys_toggle_and_the_dismiss_is_not_applied() {
@@ -2214,7 +2214,7 @@ fn nle5dkeyshelp_keys_toggle_and_the_dismiss_is_not_applied() {
     assert!(!f.on(&bandy::SMessage::BrowserKey("?".into())), "a one-char BrowserKey alone is not taken");
     assert!(f.on(&bandy::SMessage::BrowserText("?".into())));
     assert!(f.help_shown());
-    assert!(f.on(&bandy::SMessage::BrowserText("j".into())));
+    assert!(f.on(&bandy::SMessage::BrowserKey("End".into())));
     assert_eq!((f.help_shown(), f.playing, f.rate, f.state.playhead), (false, false, 1, ph));
     assert!(f.on(&bandy::SMessage::BrowserText("?".into())));
     assert!(!f.on(&bandy::SMessage::BrowserKey("Shift+Shift_L".into())));
@@ -2264,6 +2264,7 @@ fn nle5dkeyshelp_paints_over_the_timeline_band_only_with_labels() {
     assert!(plain.verb("help"));
     assert_eq!(plain.paint(), a, "labels off: no overlay");
     println!("nle5dkeyshelp: band fnv {:016x} -> {:016x}", stria::nle_face::fnv1a(&off[cut..]), stria::nle_face::fnv1a(&on[cut..]));
+}
 // ---- NLE5DKEYSHELPBUTTON (LEDGER SR765): the keys help word on the transport — `help` the last VERBS word (named tail block) ----
 
 /// The button's message: `Input { target: SURFACE, text: "help" }`, what stria-view's `?` transport button fires.
@@ -2309,8 +2310,6 @@ fn nle5dkeyshelpbutton_paint_toggles_back_byte_identical() {
     assert!(nle5dkeyshelpbutton_press(&mut plain));
     assert_eq!(plain.paint(), a);
     println!("nle5dkeyshelpbutton: fnv {:016x} -> {:016x} -> back", stria::nle_face::fnv1a(&before), stria::nle_face::fnv1a(&shown));
-}
-
 }
 
 // ---- STRIAINFOREELAUDIO (LEDGER SR761): an editor reel's line carries its audio part, equal to the Player's (named tail block) ----
@@ -3892,4 +3891,282 @@ fn striakinsertall_face_laid_line_is_the_editors() {
         assert_eq!(face.message_text(), line, "{word}: the message row is the editor's laid line");
     }
     println!("striakinsertall: insert / overwrite -> message row == EditorState::laid_line");
+}
+
+// ---- STRIAHELPSEARCH (LEDGER SR874): `help <word>` filters the keys help rows; bare `help` unchanged (named tail block) ----
+
+/// `help slip` shows the help with only the rows whose keys or phrase contain "slip" (ASCII case-insensitive), fewer than the
+/// whole table; `help SLIP` the same rows; `help Space` finds the play row by its key.
+#[test]
+fn striahelpsearch_filters_by_substring() {
+    let mut f = nle5dkeyshelp_face(640, 480, false);
+    assert!(f.verb("help slip"));
+    assert!(f.help_shown());
+    assert_eq!(f.help_query(), Some("slip"));
+    let shown = f.help_rows_shown();
+    let want: Vec<_> = help_rows().into_iter().filter(|(k, p)| k.to_ascii_lowercase().contains("slip") || p.contains("slip")).collect();
+    assert!(!shown.is_empty() && shown.len() < help_rows().len(), "{} of {}", shown.len(), help_rows().len());
+    assert_eq!(shown, want);
+    assert!(f.last_error.is_none(), "{:?}", f.last_error);
+    assert!(f.verb("help SLIP"));
+    assert_eq!(f.help_rows_shown(), want);
+    assert!(f.verb("help Space"));
+    assert!(f.help_rows_shown().iter().any(|(k, p)| *p == help_phrase("play") && k.split(" / ").any(|x| x == "Space")));
+    println!("striahelpsearch: help slip -> {} of {} rows", want.len(), help_rows().len());
+}
+
+/// A query no row matches is refused by name on the message line; the help is left as it was (hidden here; shown and
+/// filtered when it was).
+#[test]
+fn striahelpsearch_no_match_refused_by_name() {
+    let mut f = nle5dkeyshelp_face(640, 480, false);
+    assert!(f.verb("help zzz"));
+    assert_eq!(f.last_error.take().as_deref(), Some("help: no key matches \"zzz\""));
+    assert_eq!((f.help_shown(), f.help_query()), (false, None));
+    assert!(f.verb("help slip"));
+    assert!(f.verb("help zzz"));
+    assert_eq!(f.last_error.take().as_deref(), Some("help: no key matches \"zzz\""));
+    assert_eq!((f.help_shown(), f.help_query()), (true, Some("slip")));
+    println!("striahelpsearch: help zzz refused, the help left as it was");
+}
+
+/// View-only: no undo step, the document not dirtied, the timeline and playhead untouched.
+#[test]
+fn striahelpsearch_view_only() {
+    let mut f = nle5dkeyshelp_face(640, 480, false);
+    let (tl, ph, depth) = (f.state.timeline.clone(), f.state.playhead, f.state.undo_depth());
+    assert!(f.verb("help slip"));
+    assert!(f.verb("help"));
+    assert_eq!((&f.state.timeline, f.state.playhead, f.state.undo_depth(), f.dirty()), (&tl, ph, depth, false));
+    println!("striahelpsearch: undo depth {depth} kept, clean");
+}
+
+/// Bare `help` after a filtered help hides it and clears the query; a blank query is the bare word.
+#[test]
+fn striahelpsearch_bare_help_toggles_off_a_filtered_help() {
+    let mut f = nle5dkeyshelp_face(640, 480, false);
+    assert!(f.verb("help slip"));
+    assert!(f.verb("help"));
+    assert_eq!((f.help_shown(), f.help_query()), (false, None));
+    assert!(f.verb("help   "));
+    assert_eq!((f.help_shown(), f.help_query()), (true, None));
+    assert_eq!(f.help_rows_shown(), help_rows());
+    println!("striahelpsearch: bare help clears the query");
+}
+
+/// PIN: bare `help` paints exactly as today — after `help slip`, Escape, `help` the labelled frame equals a fresh face's bare
+/// help; the filtered frame differs only below the ruler; labels off stays byte-identical; `help` is still the last of 26.
+#[test]
+fn striahelpsearch_bare_help_unchanged() {
+    assert_eq!((VERBS.len(), VERBS.last()), (26, Some(&"help")));
+    let mut fresh = nle5dkeyshelp_face(640, 480, true);
+    assert!(fresh.verb("help"));
+    let bare = fresh.paint();
+    let mut f = nle5dkeyshelp_face(640, 480, true);
+    assert!(f.verb("help slip"));
+    let filtered = f.paint();
+    let cut = f.layout().ruler_y as usize * 640 * 4;
+    assert_eq!(filtered[..cut], bare[..cut], "the preview band is untouched");
+    assert_ne!(filtered[cut..], bare[cut..], "the filtered help paints fewer rows");
+    assert!(f.on(&bandy::SMessage::BrowserKey("Escape".into())));
+    assert!(!f.help_shown());
+    assert!(f.verb("help"));
+    assert_eq!(f.paint(), bare, "bare help after a search paints the whole table");
+    let mut plain = nle5dkeyshelp_face(640, 480, false);
+    let a = plain.paint();
+    assert!(plain.verb("help slip"));
+    assert_eq!(plain.paint(), a, "labels off: no overlay");
+    println!("striahelpsearch: bare fnv {:016x}, filtered {:016x}", stria::nle_face::fnv1a(&bare[cut..]), stria::nle_face::fnv1a(&filtered[cut..]));
+}
+
+// ---- STRIAHELPSEARCHLIVE (LEDGER SR941): the help filter typed live, matching the action word (named tail block) ----
+
+fn striahelpsearchlive_type(f: &mut Face, s: &str) {
+    for c in s.chars() {
+        assert!(f.on(&bandy::SMessage::BrowserText(c.to_string())), "{c:?} taken");
+    }
+}
+
+fn striahelpsearchlive_backspace(f: &mut Face) -> bool {
+    f.on(&bandy::SMessage::BrowserKey("BackSpace".into()))
+}
+
+/// While shown, typed characters narrow the help (never applied: `l` does not shuttle, `i` marks nothing); Backspace
+/// widens it back to the whole table; Backspace with no query is taken and ignored, the help still shown.
+#[test]
+fn striahelpsearchlive_typing_narrows_backspace_widens() {
+    let mut f = nle5dkeyshelp_face(640, 480, false);
+    let (ph, tl) = (f.state.playhead, f.state.timeline.clone());
+    assert!(f.on(&bandy::SMessage::BrowserText("?".into())));
+    assert_eq!((f.help_shown(), f.help_query()), (true, None));
+    striahelpsearchlive_type(&mut f, "sli");
+    assert_eq!((f.help_shown(), f.help_query()), (true, Some("sli")));
+    assert_eq!(f.help_rows_shown(), stria::nle_face::help_matching("sli"));
+    assert!(f.help_rows_shown().len() < help_rows().len());
+    assert_eq!((f.playing, f.rate, f.state.playhead, &f.state.timeline), (false, 1, ph, &tl));
+    assert!(f.last_error.is_none(), "{:?}", f.last_error);
+    assert!(striahelpsearchlive_backspace(&mut f));
+    assert_eq!(f.help_query(), Some("sl"));
+    assert!(striahelpsearchlive_backspace(&mut f));
+    assert!(striahelpsearchlive_backspace(&mut f));
+    assert_eq!((f.help_shown(), f.help_query()), (true, None));
+    assert_eq!(f.help_rows_shown(), help_rows());
+    assert!(!striahelpsearchlive_backspace(&mut f), "no query: taken, nothing to repaint");
+    assert_eq!((f.help_shown(), f.help_query()), (true, None));
+    println!("striahelpsearchlive: sli -> {} rows, back to {}", stria::nle_face::help_matching("sli").len(), help_rows().len());
+}
+
+/// A character that would leave no row is refused by name on the message line and not added.
+#[test]
+fn striahelpsearchlive_no_match_keeps_the_filter() {
+    let mut f = nle5dkeyshelp_face(640, 480, false);
+    assert!(f.verb("help"));
+    striahelpsearchlive_type(&mut f, "slip");
+    assert!(f.last_error.is_none(), "{:?}", f.last_error);
+    assert!(f.on(&bandy::SMessage::BrowserText("z".into())));
+    assert_eq!(f.last_error.take().as_deref(), Some("help: no key matches \"slipz\""));
+    assert_eq!((f.help_shown(), f.help_query()), (true, Some("slip")));
+    println!("striahelpsearchlive: slipz refused, slip kept");
+}
+
+/// Escape and `?` still close a typed help; reopening by `?` shows the whole table.
+#[test]
+fn striahelpsearchlive_escape_and_question_close() {
+    let mut f = nle5dkeyshelp_face(640, 480, false);
+    assert!(f.verb("help"));
+    striahelpsearchlive_type(&mut f, "zo");
+    assert!(f.on(&bandy::SMessage::BrowserKey("Escape".into())));
+    assert!(!f.help_shown());
+    assert!(f.on(&bandy::SMessage::BrowserText("?".into())));
+    assert_eq!((f.help_shown(), f.help_query()), (true, None));
+    striahelpsearchlive_type(&mut f, "zo");
+    assert!(f.on(&bandy::SMessage::BrowserText("?".into())));
+    assert!(!f.help_shown());
+    assert!(f.last_error.is_none(), "{:?}", f.last_error);
+    println!("striahelpsearchlive: Escape and ? close");
+}
+
+/// The action word matches too: `help nudge` (neither key nor phrase says nudge) shows the two nudge rows; typed `slip-`
+/// shows the slip- and slip-10 rows; HELP's phrases are distinct (the inverse the action match reads).
+#[test]
+fn striahelpsearchlive_matches_the_action_word() {
+    for (i, (_, a)) in HELP.iter().enumerate() {
+        assert!(HELP[i + 1..].iter().all(|(_, b)| b != a), "phrase {a:?} twice");
+    }
+    let mut f = nle5dkeyshelp_face(640, 480, false);
+    assert!(f.verb("help nudge"));
+    let rows = f.help_rows_shown();
+    assert_eq!(rows.iter().map(|r| r.1).collect::<Vec<_>>(), vec![help_phrase("nudge-"), help_phrase("nudge+")]);
+    assert!(f.verb("help"));
+    assert!(!f.help_shown());
+    assert!(f.verb("help"));
+    striahelpsearchlive_type(&mut f, "slip-");
+    assert_eq!(f.help_query(), Some("slip-"));
+    assert_eq!(f.help_rows_shown().iter().map(|r| r.1).collect::<Vec<_>>(), vec![help_phrase("slip-"), help_phrase("slip-10")]);
+    println!("striahelpsearchlive: nudge -> {} rows, slip- -> 2 rows", rows.len());
+}
+
+/// View-only: typing and Backspace push no undo step and leave the document clean.
+#[test]
+fn striahelpsearchlive_view_only() {
+    let mut f = nle5dkeyshelp_face(640, 480, false);
+    let (tl, ph, depth) = (f.state.timeline.clone(), f.state.playhead, f.state.undo_depth());
+    assert!(f.verb("help"));
+    striahelpsearchlive_type(&mut f, "del");
+    assert!(striahelpsearchlive_backspace(&mut f));
+    assert_eq!((&f.state.timeline, f.state.playhead, f.state.undo_depth(), f.dirty()), (&tl, ph, depth, false));
+    println!("striahelpsearchlive: undo depth {depth} kept, clean");
+}
+
+/// A typed `slip` paints exactly the `help slip` frame on a labelled face; labels off stays byte-identical while typing.
+#[test]
+fn striahelpsearchlive_paint_matches_the_word_form() {
+    let mut word = nle5dkeyshelp_face(640, 480, true);
+    assert!(word.verb("help slip"));
+    let want = word.paint();
+    let mut typed = nle5dkeyshelp_face(640, 480, true);
+    assert!(typed.verb("help"));
+    striahelpsearchlive_type(&mut typed, "slip");
+    assert_eq!(typed.paint(), want);
+    let mut plain = nle5dkeyshelp_face(640, 480, false);
+    let a = plain.paint();
+    assert!(plain.verb("help"));
+    striahelpsearchlive_type(&mut plain, "slip");
+    assert_eq!(plain.paint(), a, "labels off: no overlay");
+    println!("striahelpsearchlive: typed slip fnv {:016x}", stria::nle_face::fnv1a(&want));
+}
+
+// ---- STRIAHELPMORE (LEDGER SR977): the help query field on the bar and drawn on the band (named tail block) ----
+
+fn striahelpmore_field(f: &mut Face, q: &str) -> bool {
+    f.on(&bandy::SMessage::ConsoleInput(q.into()))
+}
+
+/// The bar field's Enter is `help <q>`: `slip` shows the filtered help as `help slip` does; `zzz` is refused by name and
+/// the help left as it was; a blank Enter is the bare `help` toggle (hides it, clears the query); view-only.
+#[test]
+fn striahelpmore_field_enter_filters() {
+    let mut f = nle5dkeyshelp_face(640, 480, false);
+    let (tl, ph, depth) = (f.state.timeline.clone(), f.state.playhead, f.state.undo_depth());
+    assert!(striahelpmore_field(&mut f, "slip"));
+    assert_eq!((f.help_shown(), f.help_query()), (true, Some("slip")));
+    assert_eq!(f.help_rows_shown(), stria::nle_face::help_matching("slip"));
+    assert!(f.last_error.is_none(), "{:?}", f.last_error);
+    assert!(striahelpmore_field(&mut f, "zzz"));
+    assert_eq!(f.last_error.take().as_deref(), Some("help: no key matches \"zzz\""));
+    assert_eq!((f.help_shown(), f.help_query()), (true, Some("slip")));
+    assert!(striahelpmore_field(&mut f, "  "));
+    assert_eq!((f.help_shown(), f.help_query()), (false, None));
+    assert!(striahelpmore_field(&mut f, ""));
+    assert_eq!((f.help_shown(), f.help_query()), (true, None));
+    assert_eq!((&f.state.timeline, f.state.playhead, f.state.undo_depth(), f.dirty()), (&tl, ph, depth, false));
+    println!("striahelpmore: field slip -> {} rows, zzz refused, blank toggles", f.help_rows_shown().len());
+}
+
+/// While a query is set the band's first line reads `find: <q>_`: `help slip` and `help SLIP` show the same rows and their
+/// frames differ (only below the ruler) by that line; the bare help paints as a fresh face's; labels off byte-identical.
+#[test]
+fn striahelpmore_query_drawn_on_the_band() {
+    let mut lower = nle5dkeyshelp_face(640, 480, true);
+    assert!(lower.verb("help slip"));
+    assert_eq!(lower.help_query_text().as_deref(), Some("find: slip_"));
+    let mut upper = nle5dkeyshelp_face(640, 480, true);
+    assert!(upper.verb("help SLIP"));
+    assert_eq!(upper.help_rows_shown(), lower.help_rows_shown());
+    let (a, b) = (lower.paint(), upper.paint());
+    let cut = lower.layout().ruler_y as usize * 640 * 4;
+    assert_eq!(a[..cut], b[..cut], "the preview band is untouched");
+    assert_ne!(a[cut..], b[cut..], "the query line differs");
+    let mut fresh = nle5dkeyshelp_face(640, 480, true);
+    assert!(fresh.verb("help"));
+    assert_eq!(fresh.help_query_text(), None);
+    let bare = fresh.paint();
+    assert!(lower.verb("help"));
+    assert!(lower.verb("help"));
+    assert_eq!(lower.paint(), bare, "no query: no line, the whole table as before");
+    let mut plain = nle5dkeyshelp_face(640, 480, false);
+    let p = plain.paint();
+    assert!(plain.verb("help slip"));
+    assert_eq!(plain.paint(), p, "labels off: no overlay");
+    println!("striahelpmore: find: slip_ fnv {:016x}", stria::nle_face::fnv1a(&a[cut..]));
+}
+
+/// The typed query is drawn as typed: `sl` then Backspace reads `find: s_` and paints as `help s`; Backspace to empty
+/// draws no line and paints the bare help.
+#[test]
+fn striahelpmore_typed_query_drawn() {
+    let mut f = nle5dkeyshelp_face(640, 480, true);
+    assert!(f.verb("help"));
+    let bare = f.paint();
+    striahelpsearchlive_type(&mut f, "sl");
+    assert_eq!(f.help_query_text().as_deref(), Some("find: sl_"));
+    assert!(striahelpsearchlive_backspace(&mut f));
+    assert_eq!(f.help_query_text().as_deref(), Some("find: s_"));
+    let mut word = nle5dkeyshelp_face(640, 480, true);
+    assert!(word.verb("help s"));
+    assert_eq!(f.paint(), word.paint());
+    assert!(striahelpsearchlive_backspace(&mut f));
+    assert_eq!((f.help_shown(), f.help_query_text()), (true, None));
+    assert_eq!(f.paint(), bare);
+    println!("striahelpmore: typed sl, Backspace -> find: s_, Backspace -> bare");
 }

@@ -185,9 +185,9 @@ fn token(face: &Face, tok: &str) -> Option<Vec<SMessage>> {
         }
         ["wheel", n] => SMessage::BrowserScroll(0.0, -nle_face::WHEEL_STEP * px(n)?, 0),
         [v] if nle_face::VERBS.contains(v) => SMessage::Input { target: SURFACE.into(), text: v.to_string() },
-        [w @ ("kind" | "ease" | "target"), arg] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {arg}") }, // NLETRANSITIONFACE (SR691): `kind:W007`, `ease:in`; STRIAINSERTMARKSKEYSNEXT (SR985): `target:V2`
+        [w @ ("kind" | "ease" | "target" | "help"), arg] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {arg}") }, // NLETRANSITIONFACE (SR691): `kind:W007`, `ease:in`; STRIAINSERTMARKSKEYSNEXT (SR985): `target:V2`
         [w @ ("insert" | "overwrite" | "insert-all"), reel, a, b] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {reel} {a} {b}") }, // STRIAINSERTOVERWRITE (SR852): `insert:A:13:23` (frames: `:` is the token separator)
-        ["help"] => SMessage::Input { target: SURFACE.into(), text: "help".into() }, // NLE5DKEYSHELP (SR744) / NLE5DKEYSHELPBUTTON (SR765): the keys help word and button
+        ["help"] => SMessage::Input { target: SURFACE.into(), text: "help".into() }, ["find", q] => SMessage::ConsoleInput(q.to_string()), // NLE5DKEYSHELP (SR744) / NLE5DKEYSHELPBUTTON (SR765): the keys help word and button; STRIAHELPMORE (SR977): `find:<q>` the bar field's Enter
         _ => return None,
     };
     Some(vec![one])
@@ -253,7 +253,7 @@ fn witness(c: &Cli, mut face: Face) -> i32 {
     let sel = st.selection.map(|(t, i)| format!("\"{t}:{i}\"")).unwrap_or_else(|| "null".into());
     let clip = st.selected().map(|c| format!("\"{}:{}:{}\"", c.at, c.src_in, c.src_out)).unwrap_or_else(|| "null".into());
     let err = errors.join("; ").replace('"', "'");
-    let meters = meters_json(c, &face) + &help_json(&face); // NLE5DKEYSHELP (SR744): `"help":true` while the keys help shows (file tail)
+    let meters = meters_json(c, &face) + &help_json(&face) + &help_search_json(&face); // NLE5DKEYSHELP (SR744): `"help":true` while the keys help shows (file tail)
     let presses = presses_json(c, &presses); let export = export_json(&face) + &range_json(&face) + &reel_json(&face); // NLEFACEEXPORT (SR694): the running export's reading (file tail); NLE5DEXPORTRANGE (SR717): the marks' range (file tail); STRIAINFOREEL (SR743): the selected reel (file tail)
     println!(
         "{{\"playhead\":{},\"tracks\":{},\"clips\":{},\"selection\":{sel},\"clip\":{clip},\"playing\":{},\"rate\":{},\"undo\":{},\"zoom\":{},\"w\":{width},\"h\":{height},\"fnv\":\"{:016x}\",\"errors\":\"{err}\",\"set\":{},\"transition\":{},\"dirty\":{}{meters}{presses}{fnvs}{export}{}}}",
@@ -328,9 +328,9 @@ mod tests {
         let TetraNode::HStack(row) = &top[1] else { panic!("no transport row") };
         let (tl, src) = nle_face::synth_fixture();
         let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
-        assert_eq!(row.len(), nle_face::VERBS.len());
+        assert_eq!(row.len(), nle_face::VERBS.len() + 1); // STRIAHELPMORE (SR977): plus the help query field
         for b in row {
-            let TetraNode::Button { action, .. } = b else { panic!("not a button") };
+            let TetraNode::Button { action, .. } = b else { assert!(matches!(b, TetraNode::TextField { id, .. } if id == nle_face::HELP_FIELD), "not a button"); continue }; // STRIAHELPMORE (SR977): the one non-button is the help field
             let SMessage::Input { target, text } = action else { panic!("not an Input") };
             assert_eq!(target, SURFACE);
             assert!(face.verb(text), "{text}");
@@ -521,7 +521,7 @@ fn transport() -> TetraNode {
         button("insert", "Insert"), button("overwrite", "Overwrite"), // STRIAINSERTOVERWRITE (SR852): the selected clip's source range at the playhead, rippling / over its track
         button("insert-marked", "Insert Marks"), button("overwrite-marked", "Overwrite Marks"), // STRIAINSERTMARKS (SR905): the selected clip's source into the in / out marks, rippling / over its track
         button("insert-all", "Insert All"), button("insert-marked-all", "Insert Marks All"), button("target", "Target"), // STRIAINSERTMARKSKEYSNEXT (SR985): the inserts that ripple every track; the insert target track cycle
-        button("help", "?"), // NLE5DKEYSHELPBUTTON (SR765): the keys help overlay on / off (THE `help` verb, like `?`)
+        TetraNode::TextField { id: nle_face::HELP_FIELD.into(), placeholder: "find a key".into(), action: quartzite::tetra::TextAction::ConsoleInput, secret: false }, button("help", "?"), // NLE5DKEYSHELPBUTTON (SR765): the keys help overlay on / off (THE `help` verb, like `?`); STRIAHELPMORE (SR977): the help query field before it
     ])
 }
 
@@ -719,7 +719,7 @@ mod nle5dkeyshelp_tests {
     }
 
     /// NLE5DKEYSHELP M3: `--do help` shows the help and the line carries `"help":true`; a second `help` hides it (the field
-    /// absent); `key:?` shows it; a following `key:j` only dismisses it (no shuttle: not playing, rate 1).
+    /// absent); `key:?` shows it; a following `key:End` only dismisses it (no seek: not playing, rate 1).
     #[test]
     fn help_field_while_the_help_shows() {
         let mut f = face();
@@ -732,7 +732,7 @@ mod nle5dkeyshelp_tests {
         let errors = drive(&mut f, "key:?");
         assert!(errors.is_empty(), "{errors:?}");
         assert!(f.help_shown());
-        let errors = drive(&mut f, "key:j");
+        let errors = drive(&mut f, "key:End");
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!((f.help_shown(), f.playing, f.rate), (false, false, 1));
         println!("nle5dkeyshelp witness: help -> ,\"help\":true; key:? shows; key:j dismisses unapplied");
@@ -998,5 +998,98 @@ mod striainsertmarkskeysnext_tests {
         assert_eq!(f.state.target, Some(1));
         assert!(errors.iter().any(|e| e.contains("video and audio tracks do not mix")), "{errors:?}");
         println!("striainsertmarkskeysnext witness: at:12:0,ruler:15,insert-all -> clip 15:0:10, A1 rippled; target:A1,insert -> {errors:?}");
+    }
+}
+
+// ---- STRIAHELPSEARCH (LEDGER SR874): the witness's `help <word>` reading (named tail block) ----
+/// `"help_query"` and the shown row count, only while the keys help shows filtered (`help:<word>`, `Face::help_query`);
+/// the bare help's line is unchanged.
+fn help_search_json(face: &Face) -> String {
+    match face.help_query() {
+        Some(q) if face.help_shown() => format!(",\"help_query\":\"{}\",\"help_rows\":{}", q.replace('"', "'"), face.help_rows_shown().len()),
+        _ => String::new(),
+    }
+}
+
+#[cfg(test)]
+mod striahelpsearch_tests {
+    use super::*;
+
+    /// STRIAHELPSEARCH M3: `--do help:slip` shows the filtered help, the line carries the query and the shown count; a
+    /// bare `help` hides it and both fields are gone; `help:zzz` is refused by name.
+    #[test]
+    fn striahelpsearch_witness_query_field() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        assert_eq!(help_search_json(&f), "");
+        let errors = drive(&mut f, "help:slip");
+        assert!(errors.is_empty(), "{errors:?}");
+        let n = nle_face::help_matching("slip").len();
+        assert!(n > 0);
+        assert_eq!(help_json(&f), ",\"help\":true");
+        assert_eq!(help_search_json(&f), format!(",\"help_query\":\"slip\",\"help_rows\":{n}"));
+        drive(&mut f, "help");
+        assert_eq!((help_json(&f), help_search_json(&f)), (String::new(), String::new()));
+        let errors = drive(&mut f, "help:zzz");
+        assert_eq!(errors, vec!["help: no key matches \"zzz\"".to_string()]);
+        assert!(!f.help_shown());
+        println!("striahelpsearch witness: help:slip -> ,\"help_query\":\"slip\",\"help_rows\":{n}");
+    }
+}
+
+// ---- STRIAHELPSEARCHLIVE (LEDGER SR941): the witness's live help filter (named tail block) ----
+#[cfg(test)]
+mod striahelpsearchlive_tests {
+    use super::*;
+
+    /// STRIAHELPSEARCHLIVE M3: with the help shown, `key:s` `key:l` narrow the help (the line carries `"help_query":"sl"`
+    /// and the shown count), `key:BackSpace` widens it to `"s"`; nothing is applied (not playing).
+    #[test]
+    fn striahelpsearchlive_witness_typed_query() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let errors = drive(&mut f, "help,key:s,key:l");
+        assert!(errors.is_empty(), "{errors:?}");
+        let n = nle_face::help_matching("sl").len();
+        assert_eq!(help_search_json(&f), format!(",\"help_query\":\"sl\",\"help_rows\":{n}"));
+        assert!(!f.playing);
+        let errors = drive(&mut f, "key:BackSpace");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(f.help_query(), Some("s"));
+        assert!(f.help_shown());
+        println!("striahelpsearchlive witness: help,key:s,key:l -> ,\"help_query\":\"sl\",\"help_rows\":{n}");
+    }
+}
+
+// ---- STRIAHELPMORE (LEDGER SR977): the witness's help query field on the bar (named tail block) ----
+#[cfg(test)]
+mod striahelpmore_tests {
+    use super::*;
+
+    /// STRIAHELPMORE M3: the transport row's field `HELP_FIELD` sits just before the `?` button and fires ConsoleInput;
+    /// `--do find:slip` (its Enter) prints the `help:slip` line; `find:zzz` is refused by name; a blank `find:` toggles.
+    #[test]
+    fn striahelpmore_witness_help_field() {
+        let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
+        let Some(TetraNode::TextField { id, action, secret, .. }) = row.get(row.len() - 2) else { panic!("no field before ?") };
+        assert_eq!((id.as_str(), *secret), (nle_face::HELP_FIELD, false));
+        assert!(matches!(action, quartzite::tetra::TextAction::ConsoleInput));
+        let (tl, src) = nle_face::synth_fixture();
+        let mut word = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        assert!(matches!(token(&word, "find:slip").as_deref(), Some([SMessage::ConsoleInput(q)]) if q == "slip"));
+        assert!(drive(&mut word, "help:slip").is_empty());
+        let (tl, src) = nle_face::synth_fixture();
+        let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let errors = drive(&mut f, "find:slip");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!((help_json(&f), help_search_json(&f)), (help_json(&word), help_search_json(&word)));
+        assert_eq!(f.help_query(), Some("slip"));
+        let errors = drive(&mut f, "find:zzz");
+        assert_eq!(errors, vec!["help: no key matches \"zzz\"".to_string()]);
+        assert_eq!((f.help_shown(), f.help_query()), (true, Some("slip")));
+        let errors = drive(&mut f, "find:");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!((f.help_shown(), f.help_query()), (false, None));
+        println!("striahelpmore witness: find:slip -> {}", help_search_json(&word));
     }
 }
