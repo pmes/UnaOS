@@ -1991,7 +1991,7 @@ static EDIT: crate::sync::Mutex<Option<Edit>> = crate::sync::Mutex::new(None);
 /// to the playhead (the host face's meanings; Space and the arrows stay the Player's transport); NLE6KEYSLABELS (B968):
 /// `+` / `=` zoom in, `-` zoom out, `0` the default zoom (the host's `KEYS` + / = / -); KERNELSIZEKEY (rmbp-ledger B994):
 /// `f` the selected clip's reel's size policy (its fit), cycled (`size`: letterbox -> fill -> stretch -> adopt).
-const EDIT_KEYS: [(u8, &str); 64] = [ // STRIAXFADETHREE (SR9023): 18 -> 20, `c` / `C` the crossfade words (the host's own keys); STRIAKSHUTTLE (SR9061): + j / k / l, the host KEYS words; STRIAKXFORMKEYS (LEDGER SR9073): 18 -> 20, `p` / `P`; STRIAKSEQRATEFACE (LEDGER SR9151): `@` the sequence rate word (file tail)
+const EDIT_KEYS: [(u8, &str); 65] = [ // STRIAXFADETHREE (SR9023): 18 -> 20, `c` / `C` the crossfade words (the host's own keys); STRIAKSHUTTLE (SR9061): + j / k / l, the host KEYS words; STRIAKXFORMKEYS (LEDGER SR9073): 18 -> 20, `p` / `P`; STRIAKSEQRATEFACE (LEDGER SR9151): `@` the sequence rate word (file tail)
     (b's', "split"),
     (b'x', "delete"),
     (0x7F, "delete"),
@@ -2009,7 +2009,7 @@ const EDIT_KEYS: [(u8, &str); 64] = [ // STRIAXFADETHREE (SR9023): 18 -> 20, `c`
     (b'=', "zoom+"),
     (b'-', "zoom-"),
     (b'0', "zoom0"),
-    (b'f', "size"), (b'!', "meters-reset"), (b'@', "seqrate"), // STRIAKMETERRESET (SR9101): `!` clears every clip latch and peak hold, the host KEYS' `!` too (file tail); STRIAKSEQRATEFACE (LEDGER SR9151): `@` steps the selected clip's sequence reel rate, the host face's `@` / `seqrate` (file tail)
+    (b'f', "size"), (b'!', "meters-reset"), (b'@', "seqrate"), (b'N', "label"), // STRIAKMETERRESET (SR9101): `!` clears every clip latch and peak hold, the host KEYS' `!` too (file tail); STRIAKSEQRATEFACE (LEDGER SR9151): `@` steps the selected clip's sequence reel rate, the host face's `@` / `seqrate` (file tail); STRIACLIPLABELKERNEL (LEDGER SR9247): N the bare label (the host's KEYS N)
     (b'\\', "zoom-fit"), (b'|', "zoom-sel"), // STRIAZOOMFITMORE (SR965): the host's `\` / `|` fit the timeline / the selection (file tail)
     (b'(', "nudge-"), (b')', "nudge+"), // STRIANUDGENEXT (LEDGER SR986): `(` / `)` (Shift+9 / Shift+0) nudge the shown clip one frame (STRIANUDGE SR855's words, `EditorState::move_set`, one undo step); `<` / `>` are the host face's slide keys
     (b',', "slip-"), (b'.', "slip+"), // STRIAKSLIP (LEDGER SR9002): `,` / `.` slip the shown clip one frame back / on (timeline_core's step words, the host KEYS' bytes)
@@ -2093,7 +2093,7 @@ pub fn edit_key(path: &str, b: u8, ms: u64) -> Option<u64> {
         }
         if verb.starts_with("point ") { return edit_seekpt(st, verb, at); } let before = st.timeline.clone(); let gone = edit_track_gone(st, verb); // STRIAKTRACKADD (SR9007): the removal's note, read before the verb (file tail); STRIAKPOINTNAV (LEDGER SR9165): a point word seeks the job, saves nothing (file tail)
         match edit_verb_or_jump(st, verb) {
-            Some(Ok(())) if edit_word(st, timeline != before => { { edit_dur_note{ { (st, verb, at); { edit_size_note; edit_pan_note(st; edit_lock_note(st, pathst, , at); edit_track_note(st; edit_audio_note(st } verb; edit_opacity_note(st, at, gone) } verb, at) } verb, at) } verb) } verb, at); } // KERNELSIZEKEY (rmbp-ledger B994): the reel and its new size policy (file tail); STRIAKTRACKADD (SR9007): the track count and the removal's note (file tail); STRIAKTRACKGAIN (LEDGER SR9016): the clip / track gain line (file tail); STRIAKOPACITY (SR9013): the opacity key's new percent (file tail); STRIAKSEQRATEFACE (LEDGER SR9151): `seqrate` on the reel's recorded file count, every other word timeline_core's verb (file tail); STRIAKPANKEYS (SR9189): the pan reading (file tail); STRIATRACKLOCKKERNEL (SR9241): the locked tracks (file tail)
+            Some(Ok(())) if edit_word(st, timeline != before => { { edit_dur_note{ { { (st, verb, at); { edit_size_note; edit_pan_note(st; edit_lock_note(st; edit_label_note(st, pathst, , at); edit_track_note(st; edit_audio_note(st } verb; edit_opacity_note(st, at, gone) } verb, at) } verb, at) } verb) } verb, at); } verb, at) }, // KERNELSIZEKEY (rmbp-ledger B994): the reel and its new size policy (file tail); STRIAKTRACKADD (SR9007): the track count and the removal's note (file tail); STRIAKTRACKGAIN (LEDGER SR9016): the clip / track gain line (file tail); STRIAKOPACITY (SR9013): the opacity key's new percent (file tail); STRIAKSEQRATEFACE (LEDGER SR9151): `seqrate` on the reel's recorded file count, every other word timeline_core's verb (file tail); STRIAKPANKEYS (SR9189): the pan reading (file tail); STRIATRACKLOCKKERNEL (SR9241): the locked tracks (file tail); STRIACLIPLABELKERNEL (LEDGER SR9247): the label note (file tail)
             Some(Ok(())) => { edit_pan_note(st, verb); // STRIAKPANKEYS (SR9189): an unchanged pan word still says the reading (file tail)
                 edit_unchanged(alloc::format!("edit {} at={} unchanged", verb, at)); // STRIAKBANDNOTES (SR9127): the line on the band's note too; STRIAKBANDDRAGREFUSAL (SR9171): serial only, the band clear as the host row is (file tail)
                 return None;
@@ -5314,4 +5314,14 @@ fn edit_lock_note(st: &timeline_core::editor::EditorState, verb: &str, at: i64) 
         return;
     }
     serial_println!("[nle] edit {} at={}", st.timeline.locked_line(), at);
+
+// ---- STRIACLIPLABELKERNEL (LEDGER SR9247): the label key's note (named tail block) ----
+// handlers.md NLE-CLIP-LABEL-KERNEL-KEY. `N` in [`EDIT_KEYS`] fires timeline_core's bare `label` (the host's KEYS `N`) on
+// the shown clip [`edit_key`] selects; after it changed the timeline, the Player prints timeline_core's ONE note
+// (`EditorState::label_note`): `[nle] edit label: <name> on 1 clip at=<tick>` before the save line. Any other verb: nothing.
+
+/// STRIACLIPLABELKERNEL: the core's label note for `verb`, on its own `[nle] edit` line; nothing for a non-label verb.
+fn edit_label_note(st: &timeline_core::editor::EditorState, verb: &str, at: i64) {
+    let Some(note) = st.label_note(verb) else { return };
+    serial_println!("[nle] edit {} at={}", note, at);
 }
