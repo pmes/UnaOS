@@ -22613,7 +22613,7 @@ fn striatransitionstepmore_alt_page_chords_step() {
 fn striamarksnudge_words_note_timecode() {
     use stria::nle_face::{EditorState, Face, PixelOrder, VERBS, synth_fixture};
     let n = VERBS.len();
-    assert_eq!(&VERBS[n - 6..], &["in-", "in+", "out-", "out+", "marks-here", "help"]);
+    assert_eq!(&VERBS[n - 10..n - 4], &["in-", "in+", "out-", "out+", "marks-here", "in--"]); // STRIAMARKSNUDGETEN (SR9338): the four ten-frame words now sit between these and help
     let (tl0, src) = synth_fixture();
     let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
     face.state.set_marks((Some(5), Some(15))).unwrap();
@@ -22933,4 +22933,25 @@ fn striasourceunused_face_note() {
     assert_eq!((face.state.undo_depth(), face.dirty(), &face.state.timeline), (0, false, &tl1));
     assert_eq!((face.state.selection, face.state.set.clone()), (Some((0, 1)), vec![(0, 1)]));
     println!("striasourceunused: every reel is used, then 1 reel: C, then 5 reels: C, D, E, F, ..");
+}
+
+// ---- STRIAMARKSNUDGETEN (LEDGER SR9338): the ten-frame marks step words on the transport (named tail block) ----
+
+/// `in--` / `in++` / `out--` / `out++` are the VERBS words directly before `help`; a success is the parent's face note
+/// `marks: <in> .. <out>` in timecode (25 fps); a step that would cross the other mark names the word and `EditError::Marks`.
+#[test]
+fn striamarksnudgeten_words_note() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, VERBS, synth_fixture};
+    let n = VERBS.len();
+    assert_eq!(&VERBS[n - 5..], &["in--", "in++", "out--", "out++", "help"]);
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.set_marks((Some(5), Some(15))).unwrap();
+    assert!(face.verb("out++"));
+    assert_eq!((face.last_error.take(), face.message_text().as_deref()), (None, Some("marks: 00:00:00:05 .. 00:00:01:00")));
+    face.state.set_marks((Some(10), Some(15))).unwrap();
+    assert!(face.verb("in++"));
+    assert_eq!(face.last_error.take(), Some(format!("in++: {}", timeline_core::EditError::Marks)));
+    assert_eq!(face.state.timeline.marks, (Some(10), Some(15)), "a refused step leaves the marks");
+    println!("striamarksnudgeten: out++ (5,15) -> 00:00:00:05 .. 00:00:01:00; in++ (10,15) refused");
 }

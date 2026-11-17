@@ -10201,6 +10201,7 @@ impl EditorState {
             "in+" => self.step_mark(Edge::In, 1),
             "out-" => self.step_mark(Edge::Out, -1),
             "out+" => self.step_mark(Edge::Out, 1),
+            "in--" => self.step_mark(Edge::In, -10), "in++" => self.step_mark(Edge::In, 10), "out--" => self.step_mark(Edge::Out, -10), "out++" => self.step_mark(Edge::Out, 10), // STRIAMARKSNUDGETEN (SR9338): a mark stepped ten ticks (ten frames)
             "marks-here" => self.marks_here(),
             _ => return None,
         })

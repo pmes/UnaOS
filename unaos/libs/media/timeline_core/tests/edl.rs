@@ -1189,3 +1189,33 @@ fn striamarksnudge_steps_and_refusals() {
     assert_eq!(edl::write(&st.timeline, "CUT ONE").unwrap(), nle5drangesave_at("* UNA MARK 25 35"));
     println!("striamarksnudge: steps (5,15) -> (6,15) -> (6,14); marks-here 25 -> (25,35); 30 refused");
 }
+
+// ---- STRIAMARKSNUDGETEN (LEDGER SR9338): the export marks stepped ten frames (named tail block) ----
+
+/// `in--` / `in++` / `out--` / `out++` step a mark ten ticks through the parent `step_mark` (one undo step each); a
+/// crossing is `EditError::Marks`, below 0 `EditError::Negative`, an unset mark `EditError::MarkUnset`, each leaving the marks.
+#[test]
+fn striamarksnudgeten_steps_ten_and_refusals() {
+    use timeline_core::editor::EditorState;
+    let mut st = EditorState::open(CUT, 25).unwrap();
+    st.set_marks((Some(12), Some(30))).unwrap();
+    let d0 = st.undo_depth();
+    assert_eq!(st.verb("in++"), Some(Ok(())));
+    assert_eq!((st.timeline.marks, st.undo_depth()), ((Some(22), Some(30)), d0 + 1));
+    let d1 = st.undo_depth();
+    assert_eq!(st.verb("out--"), Some(Err(EditError::Marks)));
+    assert_eq!((st.timeline.marks, st.undo_depth()), ((Some(22), Some(30)), d1), "a refused step leaves the marks");
+    assert_eq!(st.verb("in--"), Some(Ok(())));
+    assert_eq!(st.verb("in--"), Some(Ok(())));
+    assert_eq!(st.timeline.marks, (Some(2), Some(30)));
+    assert_eq!(st.verb("in--"), Some(Err(EditError::Negative)));
+    assert_eq!(st.timeline.marks, (Some(2), Some(30)), "never clamped to 0");
+    assert_eq!(st.verb("out--"), Some(Ok(())));
+    assert_eq!(st.timeline.marks, (Some(2), Some(20)));
+    assert!(st.undo());
+    assert_eq!(st.timeline.marks, (Some(2), Some(30)), "undo takes one step back");
+    st.set_marks((None, Some(30))).unwrap();
+    assert_eq!(st.verb("in++"), Some(Err(EditError::MarkUnset)));
+    assert_eq!(st.timeline.marks, (None, Some(30)));
+    println!("striamarksnudgeten: (12,30) -> in++ (22,30) -> in-- x2 (2,30) -> out-- (2,20); refusals Marks / Negative / MarkUnset");
+}
