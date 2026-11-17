@@ -17770,7 +17770,7 @@ impl Face {
             return None;
         }
         self.last_error = None;
-        self.note = Some(marks_info_note(&self.state.timeline));
+        self.note = Some(marks_info_note(&self.state.timeline, self.state.playhead)); // STRIAMARKSINFOMORE (SR9453): the playhead too (file tail)
         Some(true)
     }
 }
@@ -17778,9 +17778,9 @@ impl Face {
 /// STRIAMARKSINFO: `marks-info: <in> .. <out>, <length>` (plus `, <n> clip(s) inside` counting the clips on all tracks wholly
 /// inside the span, out exclusive, left out when zero) with both marks; `marks-info: in <in>, no out` / `out <out>, no in`
 /// with one; `marks-info: none` with neither.
-fn marks_info_note(tl: &Timeline) -> String {
+fn marks_info_note(tl: &Timeline, ph: i64) -> String {
     let fps = tl.fps();
-    match tl.marks {
+    let s = match tl.marks {
         (Some(a), Some(b)) => {
             let n = tl.tracks.iter().flat_map(|t| t.clips.iter()).filter(|c| c.at >= a && c.end() <= b).count();
             let inside = if n == 0 { String::new() } else { format!(", {n} clip{} inside", if n == 1 { "" } else { "s" }) };
@@ -17789,6 +17789,40 @@ fn marks_info_note(tl: &Timeline) -> String {
         (Some(a), None) => format!("marks-info: in {}, no out", mark_text(Some(a), fps)),
         (None, Some(b)) => format!("marks-info: out {}, no in", mark_text(Some(b), fps)),
         (None, None) => String::from("marks-info: none"),
+    }; s + &marks_playhead_text(tl.marks, ph, fps) // STRIAMARKSINFOMORE (SR9453): where the playhead stands, appended last (file tail)
+}
+
+// ---- STRIAMARKSINFOMORE (LEDGER SR9453): where the playhead stands against the marks (named tail block) ----
+// The `marks-info` note ends with the playhead against the export marks, every distance by the parent's [`mark_text`] as a
+// length. Both marks (out exclusive): `, playhead inside` / `, playhead <d> before the in mark` / `, playhead at the out mark`
+// / `, playhead <d> after the out mark`; one mark: `, playhead <d> before it` / `, playhead on it` / `, playhead <d> after it`;
+// no mark: nothing.
+
+/// STRIAMARKSINFOMORE: the playhead `ph` against `marks` (the suffix [`marks_info_note`] appends last).
+fn marks_playhead_text(marks: (Option<i64>, Option<i64>), ph: i64, fps: Option<u32>) -> String {
+    let len = |d: i64| mark_text(Some(d), fps);
+    match marks {
+        (Some(a), Some(b)) => {
+            if ph < a {
+                format!(", playhead {} before the in mark", len(a - ph))
+            } else if ph < b {
+                String::from(", playhead inside")
+            } else if ph == b {
+                String::from(", playhead at the out mark")
+            } else {
+                format!(", playhead {} after the out mark", len(ph - b))
+            }
+        }
+        (Some(m), None) | (None, Some(m)) => {
+            if ph < m {
+                format!(", playhead {} before it", len(m - ph))
+            } else if ph == m {
+                String::from(", playhead on it")
+            } else {
+                format!(", playhead {} after it", len(ph - m))
+            }
+        }
+        (None, None) => String::new(),
     }
 }
 

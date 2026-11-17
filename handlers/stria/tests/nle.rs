@@ -26040,11 +26040,11 @@ fn striamarksinfo_word_notes() {
     let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
     face.state.seek(12);
     let cases: [((Option<i64>, Option<i64>), &str); 6] = [
-        ((Some(5), Some(15)), "marks-info: 00:00:00:05 .. 00:00:00:15, 00:00:00:10"),
-        ((Some(0), Some(20)), "marks-info: 00:00:00:00 .. 00:00:00:20, 00:00:00:20, 2 clips inside"),
-        ((Some(10), Some(20)), "marks-info: 00:00:00:10 .. 00:00:00:20, 00:00:00:10, 1 clip inside"),
-        ((Some(5), None), "marks-info: in 00:00:00:05, no out"),
-        ((None, Some(15)), "marks-info: out 00:00:00:15, no in"),
+        ((Some(5), Some(15)), "marks-info: 00:00:00:05 .. 00:00:00:15, 00:00:00:10, playhead inside"), // STRIAMARKSINFOMORE (SR9453): the playhead suffix
+        ((Some(0), Some(20)), "marks-info: 00:00:00:00 .. 00:00:00:20, 00:00:00:20, 2 clips inside, playhead inside"), // STRIAMARKSINFOMORE (SR9453): the playhead suffix
+        ((Some(10), Some(20)), "marks-info: 00:00:00:10 .. 00:00:00:20, 00:00:00:10, 1 clip inside, playhead inside"), // STRIAMARKSINFOMORE (SR9453): the playhead suffix
+        ((Some(5), None), "marks-info: in 00:00:00:05, no out, playhead 00:00:00:07 after it"), // STRIAMARKSINFOMORE (SR9453): the playhead suffix
+        ((None, Some(15)), "marks-info: out 00:00:00:15, no in, playhead 00:00:00:03 before it"), // STRIAMARKSINFOMORE (SR9453): the playhead suffix
         ((None, None), "marks-info: none"),
     ];
     for (m, want) in cases {
@@ -26562,4 +26562,42 @@ fn striaclipinfohover_face_hovered_clip() {
     assert!(face.verb("clip-info"));
     assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("clip-info: A on V1 at 00:00:00:00, 00:00:00:10, source 00:00:00:13 .. 00:00:00:23")), "the selection wins over the pointer");
     println!("striaclipinfohover: {:?}", face.note);
+// ---- STRIAMARKSINFOMORE (LEDGER SR9453): the marks-info note says where the playhead stands against the marks (named tail block) ----
+
+/// On the fixture with A1's clips cleared (V1: [0,10) [10,20) [25,35), 25 fps, end 35) the `marks-info` note ends with the
+/// playhead against the marks: both marks (5,15) at 0 / 5 / 14 / 15 / 20 read before by 5, inside, inside, at the out mark,
+/// after by 5 (out exclusive); one mark at 10 (in alone, then out alone) at 4 / 10 / 12 reads before by 6, on it, after by 2;
+/// no mark adds nothing. Every call: no error, undo depth / dirty / playhead / marks kept.
+#[test]
+fn striamarksinfomore_playhead_notes() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (mut tl0, src) = synth_fixture();
+    tl0.tracks[1].clips.clear();
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    let both = "marks-info: 00:00:00:05 .. 00:00:00:15, 00:00:00:10";
+    let cases: Vec<((Option<i64>, Option<i64>), i64, String)> = vec![
+        ((Some(5), Some(15)), 0, format!("{both}, playhead 00:00:00:05 before the in mark")),
+        ((Some(5), Some(15)), 5, format!("{both}, playhead inside")),
+        ((Some(5), Some(15)), 14, format!("{both}, playhead inside")),
+        ((Some(5), Some(15)), 15, format!("{both}, playhead at the out mark")),
+        ((Some(5), Some(15)), 20, format!("{both}, playhead 00:00:00:05 after the out mark")),
+        ((Some(10), None), 4, String::from("marks-info: in 00:00:00:10, no out, playhead 00:00:00:06 before it")),
+        ((Some(10), None), 10, String::from("marks-info: in 00:00:00:10, no out, playhead on it")),
+        ((Some(10), None), 12, String::from("marks-info: in 00:00:00:10, no out, playhead 00:00:00:02 after it")),
+        ((None, Some(10)), 4, String::from("marks-info: out 00:00:00:10, no in, playhead 00:00:00:06 before it")),
+        ((None, Some(10)), 10, String::from("marks-info: out 00:00:00:10, no in, playhead on it")),
+        ((None, Some(10)), 12, String::from("marks-info: out 00:00:00:10, no in, playhead 00:00:00:02 after it")),
+        ((None, None), 12, String::from("marks-info: none")),
+    ];
+    for (m, ph, want) in cases {
+        face.state.set_marks(m).unwrap();
+        face.state.seek(ph);
+        assert_eq!(face.state.playhead, ph);
+        let (d0, dirty0) = (face.state.undo_depth(), face.dirty());
+        assert!(face.verb("marks-info"));
+        assert_eq!((face.last_error.take(), face.message_text()), (None, Some(want)));
+        assert_eq!((face.state.undo_depth(), face.dirty(), face.state.playhead), (d0, dirty0, ph));
+        assert_eq!(face.state.timeline.marks, m);
+    }
+    println!("striamarksinfomore: (5,15) at 0/5/14/15/20 before, inside, inside, at out, after; one mark at 10 before/on/after; none adds nothing");
 }
