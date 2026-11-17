@@ -4569,7 +4569,7 @@ fn striaclipswap_words_are_one_undo_step() {
     assert_eq!(st.timeline, tl);
     assert_eq!(st.verb("swap-prev"), Some(Err(EditError::Swap)), "no clip before the first");
     st.select_add(0, 1).unwrap();
-    assert_eq!(st.verb("swap-next"), Some(Err(EditError::Swap)), "two clips selected");
+    assert_eq!(st.verb("swap-next"), Some(Err(EditError::Swap)), "a block of two with no clip after it");
     assert!(st.undo());
     assert_eq!(st.timeline, tl.swap_clips(0, 0).unwrap());
     println!("striaclipswap: swap-next then swap-prev, two undo steps");
@@ -5092,4 +5092,77 @@ fn striaclipoffmore_label_says_off() {
     assert_eq!(got, ["A", "A off", "A 50% off", "A"]);
     assert_eq!(off_label(String::from("A"), false), "A");
     println!("striaclipoffmore: labels {got:?}");
+
+// ---- STRIACLIPSWAPMORE (LEDGER SR9220): a run of clips swaps past its neighbour, inner transitions ride (named tail block) ----
+
+/// V1 holding A[0,10)@0, B[20,30)@12 (a 2-tick inner gap) and C = A[40,45)@33.
+fn swapmore_three() -> (Timeline, SourceId, SourceId) {
+    let (mut tl, a, b) = base();
+    tl.tracks[0].clips = vec![Clip::new(a, 0, 10, 0).gained(-600), Clip::new(b, 20, 30, 12), Clip::new(a, 40, 45, 33)];
+    tl.validate().unwrap();
+    (tl, a, b)
+}
+
+/// The block A,B (0..22) swaps past C (33..38): C takes the block's start, the block keeps its inner gap and its gain
+/// and ends where C did, the span is kept; the reverse swap is the original; the pair op is the run op's case.
+#[test]
+fn striaclipswapmore_block_moves_past_neighbour() {
+    let (g, a, b) = swapmore_three();
+    let s = g.swap_runs(0, 0, 2, 3).unwrap();
+    assert_eq!(s.tracks[0].clips, vec![Clip::new(a, 40, 45, 0), Clip::new(a, 0, 10, 16).gained(-600), Clip::new(b, 20, 30, 28)]);
+    assert_eq!(s.end(), g.end(), "the runs keep their span");
+    assert_eq!(s.swap_runs(0, 0, 1, 3).unwrap(), g, "the reverse swap is the original");
+    assert_eq!(g.swap_clips(0, 0), g.swap_runs(0, 0, 1, 2));
+    assert_eq!(g.swap_runs(0, 0, 2, 4), Err(EditError::Swap), "no clip after the run");
+    assert_eq!(g.swap_runs(0, 1, 1, 3), Err(EditError::Swap), "an empty run");
+    assert_eq!(g.swap_runs(0, 3, 4, 5), Err(EditError::NoClip));
+    println!("striaclipswapmore: C@0, A@16, B@28 over span 0..38");
+}
+
+/// Butted A|B with a dissolve on their cut swap past C: the transition rides with the block (kind, dur, ease kept); a
+/// transition on the block's head or on the block-neighbour cut is still the refusal.
+#[test]
+fn striaclipswapmore_inner_transition_rides() {
+    let (tl, a, b) = base();
+    let mut g = tl.clone();
+    g.tracks[0].clips = vec![Clip::new(a, 0, 10, 0), Clip::new(b, 20, 30, 10), Clip::new(a, 40, 45, 33)];
+    let g = g.add_transition(0, 10, timeline_core::TransitionKind::Dissolve, 5).unwrap();
+    let x0 = g.tracks[0].transitions[0];
+    let s = g.swap_runs(0, 0, 2, 3).unwrap();
+    assert_eq!(s.tracks[0].clips, vec![Clip::new(a, 40, 45, 0), Clip::new(a, 0, 10, 18), Clip::new(b, 20, 30, 28)]);
+    assert_eq!(s.tracks[0].transitions, vec![timeline_core::Transition { at: 28, ..x0 }], "the inner cut's transition rides");
+    assert_eq!(s.swap_runs(0, 0, 1, 3).unwrap(), g, "and rides back");
+    let head = g.add_transition_from_black(0, 0, timeline_core::TransitionKind::Dissolve, 5).unwrap();
+    assert_eq!(head.swap_runs(0, 0, 2, 3), Err(EditError::Swap), "a transition on the block's head");
+    let mut n = tl.clone();
+    n.tracks[0].clips = vec![Clip::new(a, 0, 10, 0), Clip::new(b, 20, 30, 10), Clip::new(a, 40, 45, 20)];
+    let n = n.add_transition(0, 20, timeline_core::TransitionKind::Dissolve, 5).unwrap();
+    assert_eq!(n.swap_runs(0, 0, 2, 3), Err(EditError::Swap), "a transition on the block-neighbour cut");
+    println!("striaclipswapmore: dissolve 10 -> 28 with the block");
+}
+
+/// A selected run of two moves as ONE undo step and the set follows it; a set with a hole or across two tracks is `Swap`.
+#[test]
+fn striaclipswapmore_set_words() {
+    use timeline_core::editor::EditorState;
+    let (mut g, a, _) = swapmore_three();
+    g.tracks[1].clips = vec![Clip::new(a, 0, 10, 0)];
+    g.validate().unwrap();
+    let mut st = EditorState::new(g.clone());
+    st.select_many(&[(0, 0), (0, 1)], false);
+    let d0 = st.undo_depth();
+    assert_eq!(st.verb("swap-next"), Some(Ok(())));
+    assert_eq!(st.timeline, g.swap_runs(0, 0, 2, 3).unwrap());
+    assert_eq!((st.undo_depth(), st.set.clone(), st.selection), (d0 + 1, vec![(0, 1), (0, 2)], Some((0, 1))));
+    assert_eq!(st.verb("swap-prev"), Some(Ok(())));
+    assert_eq!(st.timeline, g);
+    assert_eq!((st.undo_depth(), st.set.clone(), st.selection), (d0 + 2, vec![(0, 0), (0, 1)], Some((0, 0))));
+    st.select_many(&[(0, 0), (0, 2)], false);
+    assert_eq!(st.verb("swap-next"), Some(Err(EditError::Swap)), "a hole in the run");
+    st.select_many(&[(0, 0), (1, 0)], false);
+    assert_eq!(st.verb("swap-next"), Some(Err(EditError::Swap)), "two tracks");
+    assert_eq!(st.undo_depth(), d0 + 2);
+    assert!(st.undo());
+    assert_eq!(st.timeline, g.swap_runs(0, 0, 2, 3).unwrap());
+    println!("striaclipswapmore: a run of two, two undo steps");
 }

@@ -7071,19 +7071,21 @@ impl EditorState {
 // ---- STRIACLIPSWAP (LEDGER SR9204): the neighbour swap words through the one commit (named tail block) ----
 // `swap-next` / `swap-prev` trade the selected clip with the clip after / before it on its track
 // (`Timeline::swap_clips`), ONE `commit`, and the selection follows the moved clip so the word repeats. Refused by name:
-// nothing selected `EditError::NoClip`; more than one clip selected, no neighbour, or a transition / fade on the pair
-// `EditError::Swap`.
+// nothing selected `EditError::NoClip`; a set that is not one run on one track, no neighbour, or a transition / fade on
+// the run's edges `EditError::Swap` (STRIACLIPSWAPMORE SR9220: a run of selected clips moves as one block).
 impl EditorState {
     /// STRIACLIPSWAP: the selected clip trades places with its next (`next`) or previous neighbour.
     pub fn swap_selected(&mut self, next: bool) -> Result<(), EditError> {
         let (t, i) = self.selection.ok_or(EditError::NoClip)?;
-        if self.set.len() > 1 {
-            return Err(EditError::Swap);
-        }
-        let first = if next { i } else { i.checked_sub(1).ok_or(EditError::Swap)? };
-        let tl = self.timeline.swap_clips(t, first)?;
+        let (lo, hi) = self.selected_run().ok_or(EditError::Swap)?; // STRIACLIPSWAPMORE (SR9220): the set as one run (file tail)
+        let (a, m, b) = if next { (lo, hi + 1, hi + 2) } else { (lo.checked_sub(1).ok_or(EditError::Swap)?, lo, hi + 1) };
+        let tl = self.timeline.swap_runs(t, a, m, b)?;
         self.commit(tl)?;
-        self.select(t, if next { i + 1 } else { i - 1 })
+        let to = |k: usize| if next { k + 1 } else { k - 1 };
+        let picks: Vec<(usize, usize)> = (lo..=hi).map(|k| (t, to(k))).collect();
+        self.select_many(&picks, false);
+        self.selection = Some((t, to(i)));
+        Ok(())
     }
     /// The swap words of [`EditorState::verb`]; `None` for any other word.
     fn swap_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
@@ -8102,5 +8104,14 @@ impl EditorState {
         }
         self.select_many(&picks, false);
         Ok(())
+// ---- STRIACLIPSWAPMORE (LEDGER SR9220): the selection as one run (named tail block) ----
+// The swap words move the whole selection when it is ONE run: every pick on one track, the indices consecutive.
+impl EditorState {
+    /// STRIACLIPSWAPMORE: `(first, last)` clip index (inclusive) of the selected run, or `None` (nothing selected, picks
+    /// on two tracks, or a hole in the indices).
+    fn selected_run(&self) -> Option<(usize, usize)> {
+        let &(t, lo) = self.set.first()?;
+        let one = self.set.iter().enumerate().all(|(k, &(tt, ii))| tt == t && ii == lo + k);
+        one.then_some((lo, lo + self.set.len() - 1))
     }
 }

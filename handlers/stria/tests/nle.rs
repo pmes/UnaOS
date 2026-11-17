@@ -20237,4 +20237,20 @@ fn striaclipoffmore_preview_as_lifted() {
         assert_eq!(preview(&off, &src, t).unwrap(), preview(&gone, &src, t).unwrap(), "tick {t}");
     }
     println!("striaclipoffmore: preview of off == preview of lifted at 5 / 12 / 27");
+// ---- STRIACLIPSWAPMORE (LEDGER SR9220): a selected run through the face's swap word (named tail block) ----
+
+/// On the fixture's V1 the selected run A[13,23)@0, B[0,10)@10 swaps past A[23,33)@25: the neighbour takes tick 0, the
+/// run keeps its layout and ends at 35, the set follows, and the message row stays empty.
+#[test]
+fn striaclipswapmore_face_block_word() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (tl0, src) = synth_fixture();
+    let (a, b) = (tl0.tracks[0].clips[0].src, tl0.tracks[0].clips[1].src);
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.select_many(&[(0, 0), (0, 1)], false);
+    assert!(face.verb("swap-next"));
+    assert_eq!(face.last_error.take(), None);
+    assert_eq!(face.state.timeline.tracks[0].clips, vec![Clip::new(a, 23, 33, 0), Clip::new(a, 13, 23, 15), Clip::new(b, 0, 10, 25)]);
+    assert_eq!(face.state.set, vec![(0, 1), (0, 2)]);
+    println!("striaclipswapmore: run of two -> @15 on V1");
 }

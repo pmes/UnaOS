@@ -431,7 +431,7 @@ pub enum EditError {
     /// STRIAPANAUTOMATION (SR9050): a clip's pan points are full ([`PAN_KEYS_MAX`]), or there is no point to clear.
     PanKey,
     NoPoint, // STRIAPOINTNAVALL (SR9150): no point of any kind that way (point_nav)
-    /// STRIACLIPSWAP (SR9204): no clip beside the selected one on its track, a transition or audio fade touching the pair, or more than one clip selected.
+    /// STRIACLIPSWAP (SR9204): no clip beside the selected run on its track, a transition or audio fade on its edges, or a selection that is not one run on one track.
     Swap,
     /// STRIATRACKLOCK (SR9200): the edit would change a clip, transition or audio crossfade on a locked track.
     Locked,
@@ -471,7 +471,7 @@ impl core::fmt::Display for EditError {
             EditError::OpacityKey => "no opacity key here: a selected video clip under the playhead, at most 8 keys, an ease linear|hold|in|out|inout",
             EditError::PanKey => "pan points full, or no pan point there",
             EditError::NoPoint => "no point that way",
-            EditError::Swap => "no clip beside it to swap with, a transition or fade on the pair, or more than one clip selected",
+            EditError::Swap => "no clip beside it to swap with, a transition or fade on its edges, or a selection that is not one run on one track",
             EditError::Locked => "the track is locked",
             EditError::Label => "no such label (none, orange, red, yellow, green, cyan, blue, purple, pink, or 0..=8)", // STRIACLIPLABEL (SR9203)
             EditError::Select => "no clip to select there (from the playhead on the track, or every track)",
@@ -5986,26 +5986,26 @@ impl Timeline {
 impl Timeline {
     /// STRIACLIPSWAP: clip `idx` of `track` and clip `idx + 1` trade order inside the span they fill (see the block).
     pub fn swap_clips(&self, track: usize, idx: usize) -> Result<Timeline, EditError> {
-        let t = self.tracks.get(track).ok_or(EditError::NoTrack)?;
-        let a = *t.clips.get(idx).ok_or(EditError::NoClip)?;
-        let b = *t.clips.get(idx + 1).ok_or(EditError::Swap)?;
-        if self.swap_pinned(track, idx) {
-            return Err(EditError::Swap);
-        }
-        let gap = b.at - a.end();
-        self.lift_many(&[(track, idx), (track, idx + 1)])?
-            .place(track, Clip { at: a.at, ..b }, Mode::Overwrite)?
-            .place(track, Clip { at: a.at + b.len() + gap, ..a }, Mode::Overwrite)
+        self.swap_runs(track, idx, idx + 1, idx + 2) // STRIACLIPSWAPMORE (SR9220): the pair is the run-past-run op's case (file tail)
     }
 
-    /// STRIACLIPSWAP: true when a transition (video track) or an audio fade (audio track) touches clips `i` / `i + 1`.
-    fn swap_pinned(&self, track: usize, i: usize) -> bool {
+    /// STRIACLIPSWAP: true when a transition (video track) or an audio fade (audio track) pins runs `lo..mid` / `mid..hi`.
+    /// STRIACLIPSWAPMORE (SR9220): run edges only: a video transition AT a run's start or end (inner cuts ride through
+    /// `retarget_transitions`); on audio a fade on the edge heads `lo` / `mid` / `hi`, any fade to silence, or a DERIVED
+    /// crossfade on an inner head (its video partner does not move; an explicit `audio_xfades` one rides).
+    fn swap_pinned(&self, track: usize, lo: usize, mid: usize, hi: usize) -> bool {
         let Some(t) = self.tracks.get(track) else { return false };
-        let (Some(a), Some(b)) = (t.clips.get(i), t.clips.get(i + 1)) else { return false };
-        let edges = [a.at, a.end(), b.at, b.end()];
+        let (Some(e0), Some(e1), Some(l0), Some(l1)) = (t.clips.get(lo), t.clips.get(mid - 1), t.clips.get(mid), t.clips.get(hi - 1)) else { return false };
+        let edges = [e0.at, e1.end(), l0.at, l1.end()];
         match t.kind {
             Kind::Video => t.transitions.iter().any(|x| edges.contains(&x.at)),
-            Kind::Audio => (i..=i + 2).any(|ci| self.crossfade_at(track, ci).is_some()) || (i..=i + 1).any(|ci| self.fade_to_silence(track, ci).is_some()),
+            Kind::Audio => {
+                [lo, mid, hi].iter().any(|&ci| self.crossfade_at(track, ci).is_some())
+                    || (lo..hi).any(|ci| self.fade_to_silence(track, ci).is_some())
+                    || (lo + 1..hi).filter(|&ci| ci != mid).any(|ci| {
+                        self.crossfade_at(track, ci).is_some() && !self.audio_xfades.iter().any(|x| x.track == track && x.at == t.clips[ci].at)
+                    })
+            }
         }
     }
 }
@@ -6225,5 +6225,39 @@ impl Timeline {
     /// STRIACLIPOFFMORE: the first tick after the last clip that is on (0 when none); [`Timeline::end`] when no clip is off.
     pub fn end_playing(&self) -> i64 {
         self.tracks.iter().flat_map(|t| t.clips.iter()).filter(|c| !c.off).map(|c| c.end()).max().unwrap_or(0)
+// ---- STRIACLIPSWAPMORE (LEDGER SR9220): a run of clips swaps past a run (named tail block) ----
+// Runs `lo..mid` (E) and `mid..hi` (L) of one track trade order inside the span they fill: L starts where E did, E ends
+// where L did, each run keeps its inner order, gaps and fields (`Clip { at, ..c }`), and the gap between them stays
+// between them. The pair swap is the case `(idx, idx + 1, idx + 2)`. Built on `move_pair`'s shape: the parent's
+// `lift_many` + Overwrite `place`s run on a BARE copy (no transitions, no explicit audio crossfades), then
+// `retarget_transitions` moves every transition of the original to where its cut now is by source edges, so a cut INSIDE
+// a run rides with it; `place`'s `validate` and the final `validate` are the one gate. A transition or fade on a run's
+// edges is refused by name (`swap_pinned`, `EditError::Swap`; carrying it is owed NLE-CLIP-SWAP-EDGE). A derived audio
+// crossfade on another track paired to a moved inner video transition is not followed (as `move_pair`): owed
+// NLE-CLIP-SWAP-AUDIOPAIR.
+impl Timeline {
+    /// STRIACLIPSWAPMORE: clips `lo..mid` and `mid..hi` of `track` trade order inside the span they fill (see the block).
+    pub fn swap_runs(&self, track: usize, lo: usize, mid: usize, hi: usize) -> Result<Timeline, EditError> {
+        let t = self.tracks.get(track).ok_or(EditError::NoTrack)?;
+        t.clips.get(lo).ok_or(EditError::NoClip)?;
+        if !(lo < mid && mid < hi) || hi > t.clips.len() || self.swap_pinned(track, lo, mid, hi) {
+            return Err(EditError::Swap);
+        }
+        let de = t.clips[hi - 1].end() - t.clips[mid - 1].end();
+        let dl = t.clips[lo].at - t.clips[mid].at;
+        let mut bare = self.clone();
+        for tr in &mut bare.tracks {
+            tr.transitions.clear();
+        }
+        bare.audio_xfades.clear();
+        let picks: Vec<(usize, usize)> = (lo..hi).map(|i| (track, i)).collect();
+        let mut tl = bare.lift_many(&picks)?;
+        for (i, c) in t.clips[lo..hi].iter().enumerate() {
+            let d = if lo + i < mid { de } else { dl };
+            tl = tl.place(track, Clip { at: c.at + d, ..*c }, Mode::Overwrite)?;
+        }
+        tl.retarget_transitions(self)?;
+        tl.validate()?;
+        Ok(tl)
     }
 }
