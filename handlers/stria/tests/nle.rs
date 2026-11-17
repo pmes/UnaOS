@@ -20575,4 +20575,44 @@ fn striaexportpresetwitness_colon_comma_refused_by_name() {
     assert_eq!(f.state.undo_depth(), depth + 1);
     let _ = std::fs::remove_dir_all(&a);
     println!("striaexportpresetwitness: ':' and ',' refused by name at the save word");
+
+// ---- STRIANOTEONE (LEDGER SR9243): one success line, one setter, one clear rule (named tail block) ----
+
+/// The laid insert line, `track-`'s removed line and the header click's `target` line all land on ONE field, `note`, which
+/// `message_text` reads (an error still wins); a pointer move, a scroll and a release keep it, the next word clears it, and
+/// the click twin of a buttons surface's release does not wipe the header click's line.
+#[test]
+fn strianoteone_one_note_one_rule() {
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    let input = |w: &str| bandy::SMessage::Input { target: stria::nle_face::SURFACE.into(), text: w.into() };
+    face.state.select(0, 1).unwrap();
+    face.state.seek(15);
+    assert!(face.on(&input("insert")));
+    let laid = timeline_core::editor::edit_note(&face.state, "insert");
+    assert!(laid.is_some());
+    assert_eq!((face.last_error.clone(), face.note.clone(), face.message_text()), (None, laid.clone(), laid.clone()), "the laid line is the note");
+    face.on(&bandy::SMessage::BrowserMouseMove(100.0, 100.0, 0));
+    face.on(&bandy::SMessage::BrowserScroll(0.0, 1.0, 0));
+    assert_eq!(face.note, laid, "a pointer move and a scroll are not taken input");
+    face.last_error = Some("x: y".into());
+    assert_eq!(face.message_text().as_deref(), Some("x: y"), "an error wins over the note");
+    face.last_error = None;
+    assert!(face.on(&input("undo")));
+    assert_eq!((face.note.clone(), face.state.timeline.clone()), (None, tl0.clone()), "the next word clears it");
+    assert!(face.on(&input("track+ audio")));
+    assert!(face.on(&input("track- A2")));
+    let line = "track-: removed A2 (0 clips)";
+    assert_eq!((face.note.as_deref(), face.message_text().as_deref()), (Some(line), Some(line)));
+    face.on(&bandy::SMessage::BrowserMouseMove(120.0, 90.0, 0));
+    assert_eq!(face.note.as_deref(), Some(line), "track-'s line keeps the one rule too");
+    assert!(face.on(&input("headers")));
+    assert_eq!(face.note, None);
+    let (x, y) = (5.0, face.layout().row_y(1) as f64 + 1.0);
+    face.on(&bandy::SMessage::BrowserButton { down: true, x, y, mods: 0, surface: 0 });
+    face.on(&bandy::SMessage::BrowserButton { down: false, x, y, mods: 0, surface: 0 });
+    assert_eq!((face.state.target, face.note.as_deref()), (Some(1), Some("target: A1")));
+    face.on(&bandy::SMessage::BrowserClick(x, y, 0));
+    assert_eq!((face.state.target, face.message_text().as_deref()), (Some(1), Some("target: A1")), "the release's click twin is not taken input");
+    println!("strianoteone: insert / track- / header target -> one note; move, scroll, click twin keep it; a word clears it");
 }
