@@ -506,6 +506,7 @@ pub const KEYS: &[(&str, &str)] = &[
     ("Ctrl+t", "trim-marks"), ("Meta+t", "trim-marks"), ("Ctrl+Shift+T", "crop-marks"), ("Meta+Shift+T", "crop-marks"), // STRIACROPMARKS (SR9275): Ctrl / Cmd+t trims to the export marks, with Shift crops to them (GTK's names: the shifted keyval is upper-case)
     ("Alt+semicolon", "lift-marks"), // STRIAEXTRACTKEYS (SR9280): Alt+; / Alt+' (GTK's keysym names, named keys only) fire the range words through the VERBS road
     ("Alt+apostrophe", "extract-marks"),
+    ("Alt+c", "replace"), // STRIAREPLACEKEYS (SR9285): Alt+c fires THE `replace` verb (the selected clip shows the loaded source)
     ("?", "help"), // NLE5DKEYSHELP (SR744): `?` (Shift+/, text) shows the keys help over the timeline band (file tail)
     ("E", "export-skip"), // STRIAEXPORTQUEUELIST (SR932): Shift+e (text, both faces) skips the running export through the `export-skip` word; STRIAUNDOJUMP (SR934): `h` lists the undo history
     ("Shift+Escape", "export-skip"), // STRIAEXPORTQUEUETHREE (SR9042): GTK's Shift+Esc skips the running export (AppKit drops Escape; `E` is its key)
@@ -2622,6 +2623,7 @@ fn slipslide_word(v: &str) -> Option<String> { timeline_core::editor::slipslide_
 
     ("trim-marks", "trim clips to the export marks"), ("crop-marks", "trim to the export marks, lift clips outside"), // STRIACROPMARKS (SR9275)
     ("lift-marks", "lift the marked range on every track (gap left)"), ("extract-marks", "extract the marked range on every track (gap closed)"), // STRIAEXTRACTKEYS (SR9280)
+    ("replace", "replace the clip's reel with the source from its in"), // STRIAREPLACEKEYS (SR9285)
 pub use timeline_core::editor::{HELP, help_phrase}; // STRIAKHELP (SR9128): the phrases and their lookup live in timeline_core, the one table the kernel Player reads too (file tail)
 /// NLE5DKEYSHELP (SR744): the help's inset from the band's top and left (px).
 const HELP_PAD: f32 = 4.0;
@@ -15879,5 +15881,30 @@ mod striagainrange_tests {
         assert_eq!(audio_line("fade-in", &a, &[a, b, c]), "fade-in 0..12, fade-out 2 on 3 clips");
         assert_eq!(audio_line("fade-out", &a, &[a, a]), "fade-in 0, fade-out 2 on 2 clips", "an equal set is unchanged");
         assert_eq!(audio_line("gain+", &a, &[a]), "gain +1.0 dB", "a one-clip line is unchanged");
+// ---- STRIAREPLACEKEYS (LEDGER SR9285): Alt+c fires `replace`, with its help row (named tail block) ----
+#[cfg(test)]
+mod striareplacekeys_tests {
+    use super::*;
+
+    /// B loaded at 3 by Alt+s (match frame on V1's B clip), then V1's A clip selected: Alt+c makes it B 3..13 at 0, ONE
+    /// undo step, no message; the help row for `replace` lists Alt+c.
+    #[test]
+    fn striareplacekeys_alt_c_fires_replace() {
+        let (tl, src) = synth_fixture();
+        let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        assert!(f.state.select(0, 1).is_ok());
+        f.state.seek(13);
+        assert!(f.on(&SMessage::BrowserKey("Alt+s".into())));
+        assert_eq!(f.state.source.as_ref().map(|m| (m.src, m.at)), Some((timeline_core::SourceId(1), 3)));
+        assert!(f.state.select(0, 0).is_ok());
+        let depth = f.state.undo_depth();
+        assert!(f.on(&SMessage::BrowserKey("Alt+c".into())));
+        assert!(f.last_error.is_none(), "{:?}", f.last_error);
+        let c = f.state.timeline.tracks[0].clips[0];
+        assert_eq!((c.src, c.src_in, c.src_out, c.at), (timeline_core::SourceId(1), 3, 13, 0));
+        assert_eq!(f.state.undo_depth(), depth + 1);
+        let rows = help_rows();
+        assert!(rows.iter().any(|(keys, p)| *p == help_phrase("replace") && keys.split(" / ").any(|x| x == "Alt+c")));
+        assert_ne!(help_phrase("replace"), "replace", "a phrase, not the word");
     }
 }

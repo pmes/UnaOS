@@ -21795,4 +21795,36 @@ fn striaclipswapsync_face_word_moves_both_tracks() {
     assert!(face.verb("undo"));
     assert_eq!(face.state.timeline, tl0);
     println!("striaclipswapsync: swap-next sync moved B to 25 on V1 and A1");
+// ---- STRIAREPLACEKEYS (LEDGER SR9285): a replaced clip's opacity points keep their timeline ticks (named tail block) ----
+
+/// V1's A clip (13..23 at 0) keyed at A's source 15:0 / 20:100, B loaded at 30: the face's `replace` shows the same curve
+/// at every timeline tick (the points now B's 32 / 37); a point that would land before source tick 0 refuses the word,
+/// named on the message row, nothing committed.
+#[test]
+fn striareplacekeys_face_keyed_clip_keeps_its_curve() {
+    let (mut tl, src) = synth_fixture();
+    let keys = timeline_core::OpacityKeys::NONE.with(15, 0).unwrap().with(20, 100).unwrap();
+    tl.tracks[0].clips[0] = tl.tracks[0].clips[0].with_opacity_keys(keys);
+    let c0 = tl.tracks[0].clips[0];
+    let mut face = nlefaceexport_face(tl, src);
+    face.state.select(0, 0).unwrap();
+    assert!(face.verb("source B"));
+    face.state.source_seek(30).unwrap();
+    assert!(face.verb("replace"));
+    assert!(face.last_error.is_none(), "{:?}", face.last_error);
+    let c = face.state.timeline.tracks[0].clips[0];
+    assert_eq!(c.opacity_keys.iter().collect::<Vec<_>>(), vec![(32, 0), (37, 100)]);
+    for t in 0..10 {
+        assert_eq!(c.opacity_at(t), c0.opacity_at(t), "tick {t}");
+    }
+    assert!(face.state.undo());
+    let early = timeline_core::OpacityKeys::NONE.with(5, 40).unwrap();
+    face.state.timeline.tracks[0].clips[0] = c0.with_opacity_keys(early);
+    face.state.select(0, 0).unwrap();
+    let tl1 = face.state.timeline.clone();
+    face.state.source_seek(0).unwrap();
+    assert!(face.verb("replace"));
+    assert_eq!(face.last_error.as_deref(), Some(format!("replace: {}", EditError::OpacityKey).as_str()));
+    assert_eq!(face.state.timeline, tl1);
+    println!("striareplacekeys: B at 30 -> points 32:0 / 37:100, curve kept; a point at -8 -> {}", EditError::OpacityKey);
 }

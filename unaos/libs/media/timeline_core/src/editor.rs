@@ -8926,7 +8926,7 @@ impl EditorState {
 // ---- STRIACLIPREPLACE (LEDGER SR9257): replace the selected clip's source with the loaded one (named tail block) ----
 // `replace` rides THE verb dispatch both faces call: the selected clip's reel becomes the source monitor's
 // ([`EditorState::source`], SR9045), read from the monitor's in mark when set, else its source playhead; the clip keeps
-// its position, length and every other field (gain, fades, opacity, its opacity points as they are: NLE-CLIP-REPLACE-KEYS
+// its position, length and every other field (gain, fades, opacity; its opacity points keep their timeline ticks: SR9285, nothing
 // owed). ONE commit through `commit` (one undo step). Refused by name, nothing committed: no clip selected
 // `EditError::NoClip`; nothing loaded `EditError::NoSource`; the clip's track kind not among the kinds the monitor lays
 // (`SourceMon::kinds`, the rule `drop_source` / `source_tracks` read) `EditError::NoTrack`; too little material after the
@@ -8944,7 +8944,7 @@ impl EditorState {
         }
         let a = m.marks.0.unwrap_or(m.at);
         let mut tl = self.timeline.clone();
-        tl.tracks[track].clips[idx] = Clip { src: m.src, src_in: a, src_out: a + (c.src_out - c.src_in), ..c };
+        tl.tracks[track].clips[idx] = Clip { src: m.src, src_in: a, src_out: a + (c.src_out - c.src_in), opacity_keys: replace_keys(&c, a)?, ..c }; // STRIAREPLACEKEYS (SR9285): the points shifted to keep their timeline ticks (file tail)
         tl.validate()?;
         self.commit(tl);
         Ok(())
@@ -9232,5 +9232,94 @@ fn swap_sync_word(v: &str) -> Option<bool> {
         "swap-next sync" => Some(true),
         "swap-prev sync" => Some(false),
         _ => None,
+// ---- STRIAREPLACEKEYS (LEDGER SR9285): a replaced clip's opacity points keep their timeline ticks (named tail block) ----
+// The points live on SOURCE ticks ([`crate::OpacityKeys`], SR9048), so `replace` moves each by the difference between the
+// new source in point and the old (`a - c.src_in`): [`Clip::key_at`] of every point is then the same timeline tick, and
+// the curve the clip shows is unchanged. Rebuilt through the model's own op (`OpacityKeys::with`). A point that would
+// land before source tick 0 (the one bound the model's `validate` checks) refuses the WHOLE word by
+// `EditError::OpacityKey`, nothing committed; a point past the new reel's end is legal, as it is elsewhere.
+
+/// STRIAREPLACEKEYS: clip `c`'s opacity points for the same clip read from source tick `a`; `EditError::OpacityKey`
+/// when one would land before source tick 0.
+fn replace_keys(c: &Clip, a: i64) -> Result<crate::OpacityKeys, EditError> {
+    let d = a - c.src_in;
+    c.opacity_keys.iter().try_fold(crate::OpacityKeys::NONE, |k, (t, p)| {
+        if t + d < 0 {
+            return Err(EditError::OpacityKey);
+        }
+        k.with(t + d, p).ok_or(EditError::OpacityKey)
+    })
+}
+
+#[cfg(test)]
+mod striareplacekeys_tests {
+    use super::*;
+    use crate::{Kind, OpacityKeys, SourceId};
+
+    /// V1: A 13..23 at 0 (points at A's source 15:0 and 20:100), B 0..10 at 10. A and B 50 ticks.
+    fn state() -> EditorState {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        let b = tl.add_source("B", 50);
+        tl.add_track(Kind::Video);
+        let keys = OpacityKeys::NONE.with(15, 0).unwrap().with(20, 100).unwrap();
+        tl.tracks[0].clips = alloc::vec![Clip::new(a, 13, 23, 0).with_opacity_keys(keys), Clip::new(b, 0, 10, 10)];
+        EditorState::new(tl)
+    }
+
+    /// B from 30: the points become 32:0 / 37:100, each on the same timeline tick, the curve the same at every tick;
+    /// ONE undo step.
+    #[test]
+    fn striareplacekeys_points_keep_their_timeline_ticks() {
+        let mut st = state();
+        let c0 = st.timeline.tracks[0].clips[0];
+        st.select(0, 0).unwrap();
+        assert_eq!(st.verb("source B"), Some(Ok(())));
+        st.source_seek(30).unwrap();
+        let depth = st.undo_depth();
+        assert_eq!(st.verb("replace"), Some(Ok(())));
+        let c = st.timeline.tracks[0].clips[0];
+        assert_eq!((c.src, c.src_in, c.src_out), (SourceId(1), 30, 40));
+        assert_eq!(c.opacity_keys.iter().collect::<Vec<_>>(), alloc::vec![(32, 0), (37, 100)]);
+        let before: Vec<i64> = c0.opacity_keys.iter().map(|(k, _)| c0.key_at(k)).collect();
+        let after: Vec<i64> = c.opacity_keys.iter().map(|(k, _)| c.key_at(k)).collect();
+        assert_eq!(before, after);
+        for t in 0..10 {
+            assert_eq!(c.opacity_at(t), c0.opacity_at(t), "tick {t}");
+        }
+        assert_eq!(st.undo_depth(), depth + 1);
+    }
+
+    /// A point at A's source 5 (before the clip's in 13) read from B's 0 would land at -8: the whole word is refused by
+    /// `OpacityKey`, nothing committed. A point past B's end is legal (the model's one bound is `>= 0`).
+    #[test]
+    fn striareplacekeys_point_before_zero_refuses_the_word() {
+        let mut st = state();
+        let keys = OpacityKeys::NONE.with(5, 40).unwrap().with(20, 100).unwrap();
+        st.timeline.tracks[0].clips[0] = st.timeline.tracks[0].clips[0].with_opacity_keys(keys);
+        let tl0 = st.timeline.clone();
+        st.select(0, 0).unwrap();
+        assert_eq!(st.verb("source B"), Some(Ok(())));
+        st.source_seek(0).unwrap();
+        let depth = st.undo_depth();
+        assert_eq!(st.verb("replace"), Some(Err(EditError::OpacityKey)));
+        assert_eq!((st.timeline.tracks.clone(), st.undo_depth()), (tl0.tracks.clone(), depth));
+        let far = OpacityKeys::NONE.with(15, 0).unwrap().with(60, 100).unwrap();
+        st.timeline.tracks[0].clips[0] = st.timeline.tracks[0].clips[0].with_opacity_keys(far);
+        st.source_seek(30).unwrap();
+        assert_eq!(st.verb("replace"), Some(Ok(())), "60 + 17 = 77 past B's 50 ticks is legal");
+        assert_eq!(st.timeline.tracks[0].clips[0].opacity_keys.iter().collect::<Vec<_>>(), alloc::vec![(32, 0), (77, 100)]);
+    }
+
+    /// An unkeyed clip replaces with no points.
+    #[test]
+    fn striareplacekeys_unkeyed_clip_stays_unkeyed() {
+        let mut st = state();
+        st.timeline.tracks[0].clips[0] = st.timeline.tracks[0].clips[0].with_opacity_keys(OpacityKeys::NONE);
+        st.select(0, 0).unwrap();
+        assert_eq!(st.verb("source B"), Some(Ok(())));
+        st.source_seek(4).unwrap();
+        assert_eq!(st.verb("replace"), Some(Ok(())));
+        assert_eq!(st.timeline.tracks[0].clips[0].opacity_keys, OpacityKeys::NONE);
     }
 }
