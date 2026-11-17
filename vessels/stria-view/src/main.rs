@@ -610,6 +610,7 @@ fn transport() -> TetraNode {
         button("replace", "Replace"), // STRIACLIPREPLACE (SR9257): the selected clip shows the loaded source from its in mark / playhead (THE `replace` verb)
         button("snapshot", "Snapshot"), button("snapshot-restore", "Restore"), // STRIASNAPSHOTPICK (SR9273): keep under the next snap-N / put back the newest (THE bare `snapshot` / `snapshot-restore` verbs)
         button("mark-selection", "Mark Sel"), button("mark-clip", "Mark Clip"), // STRIAMARKSELECTION (SR9272): the export marks to the selection's / the shown clip's span (THE `mark-selection` / `mark-clip` verbs)
+        button("play-around", "Around"), // STRIAPLAYAROUND (SR9278): two seconds either side of the playhead, then back (THE `play-around` verb)
         TetraNode::TextField { id: nle_face::HELP_FIELD.into(), placeholder: "find a key".into(), action: quartzite::tetra::TextAction::ConsoleInput, secret: false }, button("headers", "Hdr"), button("label", "Label"), button("loop", "Loop"), button("heal", "Heal"), button("help", "?"), // STRIAUNDOHISTORY (SR876): the undo history on the message line; NLE5DKEYSHELPBUTTON (SR765): the keys help overlay on / off (THE `help` verb, like `?`); STRIAAUDIOCROSSFADE (SR860): Xfade puts / takes the selected audio clip's head crossfade; STRIAXFADECURVEBUTTON (SR925): Curve swaps its curve linear / equal; STRIAHELPMORE (SR977): the help query field before it; STRIATRACKSTHREE (SR9038): the track header column on / off; STRIACLIPLABEL (SR9203): the selection's colour label stepped (THE `label` verb); STRIAPLAYLOOP (SR9253): the play loop on / off (THE `loop` verb); STRIACLIPHEAL (SR9261): the selected through edits healed (THE `heal` verb)
     ])
 }
@@ -1671,7 +1672,7 @@ mod striaopacityface_tests {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
         let n = ids.len();
-        let p = ids.iter().position(|i| i == "opacity-").expect("opacity-"); assert_eq!(&ids[p66787..p + 67], &["opacity-".to_string(), "opacity+".to_string(), "opacity-key".to_string()]); // STRIAPLAYLOOP (SR9253): `loop` now sits before help; STRIASNAPSHOTFACE (SR9258): the snapshots button now sits before help; STRIASNAPSHOTPICK (SR9273): the snapshot / restore buttons sit before help too; STRIAMARKSELECTION (SR9272): the two mark buttons now sit before help; //
+        let p = ids.iter().position(|i| i == "opacity-").expect("opacity-"); assert_eq!(&ids[p667876..p + 68], &["opacity-".to_string(), "opacity+".to_string(), "opacity-key".to_string()]); // STRIAPLAYLOOP (SR9253): `loop` now sits before help; STRIASNAPSHOTFACE (SR9258): the snapshots button now sits before help; STRIASNAPSHOTPICK (SR9273): the snapshot / restore buttons sit before help too; STRIAMARKSELECTION (SR9272): the two mark buttons now sit before help; //
         let errors = drive(&mut face, "opacity+");
         assert!(errors.is_empty(), "{errors:?}"); assert_eq!(face.message_text().as_deref(), Some("opacity: 60 %")); // STRIAOPACITYNEXT (SR993): the step's percent is a note, not an error
         assert_eq!(face.state.selected().map(|c| c.opacity), Some(60));
@@ -3577,7 +3578,7 @@ mod striaopacitykeysface_tests {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
         let n = ids.len();
-        let p = ids.iter().position(|i| i == "opacity-key").expect("opacity-key"); assert_eq!((&ids[p..p + 2], ids[n - 1]5.as_str())n - 2, (&["opacity-key".to_string(), "opacity-unkey".to_string()][..], "mark-selection")); // fold: the position-free form (SR9253 / SR9255 / SR9259 pins at n - 4.. went stale); STRIAMARKSELECTION (SR9272): the two mark buttons now sit between these and help
+        let p = ids.iter().position(|i| i == "opacity-key").expect("opacity-key"); assert_eq!((&ids[p..p + 2], ids[n - 1]54.as_str())n - 2n - 1, (&["opacity-key".to_string(), "opacity-unkey".to_string()][..], "mark-selectionplay-around")); // fold: the position-free form (SR9253 / SR9255 / SR9259 pins at n - 4.. went stale); STRIAMARKSELECTION (SR9272): the two mark buttons now sit between these and help; STRIAPLAYAROUND (SR9278): the Around button now sits between these and help
         let errors = drive(&mut face, "opacity-unkey");
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(face.message_text().as_deref(), Some("opacity key cleared at 12"));
@@ -5231,5 +5232,30 @@ mod striawitnessescape_tests {
         assert!(drive(&mut f, "at:12:0").is_empty());
         let line = f.reel_line().expect("a selected clip");
         assert_eq!(reel_json(&f), format!(",\"reel\":\"{}\"", line));
+    }
+}
+
+// ---- STRIAPLAYAROUND (LEDGER SR9278): `--do play-around` and its Around button (named tail block) ----
+#[cfg(test)]
+mod striaplayaround_tests {
+    use super::*;
+
+    /// `--do ruler:20,play-around` names the bound on the note with no error; `tick:100` plays it out and the playhead is
+    /// back at 20, stopped; the transport's last two buttons are `play-around`, `help`.
+    #[test]
+    fn striaplayaround_do_word_and_button() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let errors = drive(&mut face, "ruler:20,play-around");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.message_text().as_deref(), Some("play-around: 00:00:00:00 .. 00:00:01:10"));
+        assert!(face.playing);
+        assert!(drive(&mut face, "tick:100").is_empty());
+        assert_eq!((face.playing, face.state.playhead, face.around()), (false, 20, None));
+        let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
+        let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
+        let n = ids.len();
+        assert_eq!(&ids[n - 2..], &["play-around".to_string(), "help".to_string()]);
+        println!("striaplayaround: buttons {:?}; back at {}", &ids[n - 2..], face.state.playhead);
     }
 }

@@ -21640,4 +21640,81 @@ fn striadragpreviewcost_drag_preview_one_view_per_change() {
     assert_eq!(face.last_error.take(), None);
     paint_all(&mut face, 4);
     println!("striadragpreviewcost: preview views 1 (press) -> 2 (delta 2, three paints, a same-delta move) -> 3 (delta 3) -> 4 (release)");
+
+// ---- STRIAPLAYAROUND (LEDGER SR9278): the bounded play-around and its return (named tail block) ----
+
+/// The synth fixture (25 fps, end 35) with the playhead at `at`, on the face.
+fn striaplayaround_face(at: i64) -> stria::nle_face::Face {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (tl, src) = synth_fixture();
+    let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+    f.state.seek(at);
+    f
+}
+
+/// Tick until play stops (bounded); the ticks taken.
+fn striaplayaround_run(f: &mut stria::nle_face::Face) -> usize {
+    let mut n = 0;
+    while f.playing && n < 200 {
+        f.tick();
+        n += 1;
+    }
+    assert!(!f.playing, "play stopped within 200 ticks");
+    n
+}
+
+/// `play-around` at 20 plays 0 .. 35 (the pre-roll clamped at 0, the post-roll at the programme end), names it on the note,
+/// then stops with the playhead back at 20: no undo step, the document not dirtied, the timeline untouched. At 0 the same.
+#[test]
+fn striaplayaround_plays_the_bound_and_returns() {
+    use stria::nle_face::VERBS;
+    assert_eq!(VERBS.last(), Some(&"help"));
+    assert_eq!(VERBS[VERBS.len() - 2], "play-around");
+    for at in [20, 0] {
+        let mut f = striaplayaround_face(at);
+        let (tl, depth) = (f.state.timeline.clone(), f.state.undo_depth());
+        assert!(f.verb("play-around"));
+        assert_eq!(f.last_error, None);
+        assert_eq!(f.message_text().as_deref(), Some("play-around: 00:00:00:00 .. 00:00:01:10"));
+        assert_eq!((f.playing, f.rate, f.state.playhead, f.around()), (true, 1, 0, Some((35, at))));
+        let n = striaplayaround_run(&mut f);
+        assert_eq!((f.state.playhead, f.around()), (at, None), "back where it was");
+        assert!(!f.dirty());
+        assert_eq!((f.state.undo_depth(), &f.state.timeline), (depth, &tl));
+        println!("striaplayaround: at {at} played 0..35 in {n} ticks, back at {}", f.state.playhead);
+    }
+}
+
+/// A seek during the play-around (the playhead moved between two ticks) drops the bound: play goes on to the programme end
+/// and stays there (no return).
+#[test]
+fn striaplayaround_a_seek_cancels_the_return() {
+    let mut f = striaplayaround_face(20);
+    assert!(f.verb("play-around"));
+    for _ in 0..5 {
+        f.tick();
+    }
+    assert!(f.around().is_some());
+    f.state.seek(30);
+    f.tick();
+    assert_eq!(f.around(), None);
+    striaplayaround_run(&mut f);
+    assert_eq!(f.state.playhead, 35, "played on to the end, no return");
+    println!("striaplayaround: a seek to 30 -> no return, stopped at {}", f.state.playhead);
+}
+
+/// Pressing play during the play-around pauses where the playhead is and cancels the return; later ticks do nothing.
+#[test]
+fn striaplayaround_play_cancels_the_return() {
+    let mut f = striaplayaround_face(20);
+    assert!(f.verb("play-around"));
+    for _ in 0..5 {
+        f.tick();
+    }
+    let at = f.state.playhead;
+    assert!(f.verb("play"));
+    assert_eq!((f.playing, f.around()), (false, None));
+    assert!(!f.tick());
+    assert_eq!(f.state.playhead, at, "paused where it was, no return");
+    println!("striaplayaround: play at {at} -> paused there");
 }
