@@ -535,7 +535,7 @@ impl core::fmt::Display for EditError {
             EditError::MarkUnset => "that mark is not set", EditError::MarkEnd => "the marks would pass the timeline's end", // STRIAMARKSNUDGE (SR9312)
             EditError::NoRedo => "no edit to go to: the redo stack is empty",
             EditError::Center => "clip-center needs a selected clip",
-            EditError::AlignNone => "align-here needs a selected clip",
+            EditError::AlignNone => "align-end-here or align-here needs a selected clip", // STRIAALIGNENDHERE (SR9348): names both playhead words
             EditError::TrackDup => "no track to duplicate: select a clip on it, at most 9 tracks of a kind",
             EditError::TrackClear => "no track to clear: select a clip on it, or name its row",
             EditError::UnchangedSinceSave => "nothing changed since the save",
@@ -7571,5 +7571,13 @@ impl Timeline {
             tl = tl.move_riding(&p, delta)?;
         }
         Ok(tl)
+// ---- STRIAALIGNENDHERE (LEDGER SR9348): align the selection's ends to the playhead (named tail block) ----
+// `align-end-here` (editor.rs tail): every pick, the primary's track included, moves so its END sits at tick `at`
+// (its start at `at - len`) through the parent's ONE per-pick align (`align_each`), so the whole word is refused by the
+// op's named error (`Negative` a start below 0, `Overlap` two picks on one track or a collision, `Transition` a cut).
+impl Timeline {
+    /// STRIAALIGNENDHERE: `picks` moved so each ends at `at`, as one value; returns it and each pick's landing.
+    pub fn align_end_here(&self, picks: &[(usize, usize)], at: i64) -> Result<(Timeline, Vec<(usize, i64)>), EditError> {
+        self.align_each(picks.to_vec(), |c| at - c.len())
     }
 }

@@ -23219,4 +23219,27 @@ fn strialoopmarkspaint_one_shot_shows_no_loop() {
     assert_eq!(f.marks_loop_line(), None);
     assert_eq!(f.message_text(), f.reel_line());
     println!("strialoopmarkspaint: play-marks shows no loop line");
+// ---- STRIAALIGNENDHERE (LEDGER SR9348): `align-end-here` on the face (named tail block) ----
+
+/// `align-end-here` is a VERBS word after `align-here` and before `help`; on the synth fixture with A1's middle clip
+/// lifted, A1's first clip (10 ticks) with the playhead at 20 lands at 10 in ONE undo step.
+#[test]
+fn striaalignendhere_face_word() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, VERBS, synth_fixture};
+    let pos = |w: &str| VERBS.iter().position(|v| *v == w);
+    assert!(pos("align-here").is_some_and(|i| pos("align-end-here").is_some_and(|j| i < j && Some(j) < pos("help"))));
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.select(1, 1).unwrap();
+    assert!(face.verb("lift"));
+    assert_eq!(face.last_error.take(), None);
+    face.state.select(1, 0).unwrap();
+    face.state.seek(20);
+    let d0 = face.state.undo_depth();
+    assert!(face.verb("align-end-here"));
+    assert_eq!(face.last_error.take(), None);
+    assert_eq!(face.state.undo_depth(), d0 + 1);
+    assert_eq!(face.state.timeline.tracks[1].clips[0].at, 10);
+    assert_eq!(face.state.selection, Some((1, 0)));
+    println!("striaalignendhere: A1 clip ends at 20 after align-end-here; one step");
 }

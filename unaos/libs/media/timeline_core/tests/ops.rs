@@ -7594,4 +7594,39 @@ fn striatrackclear_word_is_one_commit() {
     assert_eq!(st.verb("track-clear 0 1"), Some(Err(EditError::TrackClear)));
     assert_eq!(st.verb("track-clearx"), None);
     println!("striatrackclear: track-clear one undo step; empty row none; {}", EditError::TrackClear);
+// ---- STRIAALIGNENDHERE (LEDGER SR9348): align the selection's ends to the playhead (named tail block) ----
+
+/// `align-end-here` moves every selected clip (the primary's track included) so it ends at the playhead: the hand fold
+/// of `move_clip` per pick, ONE undo step, the primary follows its clip; a second `align-end-here` is a no-op (no step).
+#[test]
+fn striaalignendhere_end_here() {
+    let tl = striaalignclips_three();
+    let mut st = striaalignclips_state(&tl);
+    st.seek(30);
+    assert_eq!(st.verb("align-end-here"), Some(Ok(())));
+    let want = tl.move_clip(0, 0, 0, 20).unwrap().move_clip(1, 0, 1, 25).unwrap().move_clip(2, 0, 2, 20).unwrap();
+    assert_eq!(st.timeline, want);
+    assert_eq!(st.undo_depth(), 1);
+    assert_eq!(st.selection, Some((0, 0)));
+    assert_eq!(st.set, vec![(0, 0), (1, 0), (2, 0)]);
+    assert_eq!(st.verb("align-end-here"), Some(Ok(())));
+    assert_eq!(st.undo_depth(), 1, "already ending at the playhead: nothing committed");
+    assert!(st.undo());
+    assert_eq!(st.timeline, tl);
+    println!("striaalignendhere: align-end-here V1 V2 V3 end @30, one step");
+}
+
+/// Refused whole by name: nothing selected or an extra word (`AlignNone`), a start below 0 (`Negative`, the move op's
+/// own error); a refused align changes nothing.
+#[test]
+fn striaalignendhere_refusals() {
+    let tl = striaalignclips_three();
+    let mut st = timeline_core::editor::EditorState::new(tl.clone());
+    assert_eq!(st.verb("align-end-here"), Some(Err(EditError::AlignNone)));
+    let mut st = striaalignclips_state(&tl);
+    assert_eq!(st.verb("align-end-here now"), Some(Err(EditError::AlignNone)));
+    st.seek(5);
+    assert_eq!(st.verb("align-end-here"), Some(Err(EditError::Negative)));
+    assert_eq!((st.timeline.clone(), st.undo_depth()), (tl, 0), "a refused align changes nothing");
+    println!("striaalignendhere: AlignNone x2, Negative refused whole");
 }
