@@ -1242,3 +1242,29 @@ fn striamarksall_whole_programme_and_refusals() {
     assert_eq!((empty.timeline.marks, empty.undo_depth()), ((None, None), 0));
     println!("striamarksall: (5,15) -> marks-all (0,35) +1 undo, again +0, undo (5,15); empty programme EmptyProgramme");
 }
+
+// ---- STRIAMARKSGOTO (LEDGER SR9388): the playhead to an export mark through the one seek (named tail block) ----
+
+/// `goto-in` / `goto-out` seek the playhead to the in / out mark on CUT (end 35) with no undo step and the marks kept; an
+/// out mark past the end seeks to the end (the seek clamp); an unset mark is `EditError::MarkUnset`, the playhead kept.
+#[test]
+fn striamarksgoto_seek_no_commit() {
+    use timeline_core::editor::EditorState;
+    let mut st = EditorState::open(CUT, 25).unwrap();
+    assert_eq!(st.timeline.end(), 35);
+    st.set_marks((Some(5), Some(15))).unwrap();
+    let d0 = st.undo_depth();
+    assert_eq!(st.verb("goto-in"), Some(Ok(())));
+    assert_eq!((st.playhead, st.undo_depth(), st.timeline.marks), (5, d0, (Some(5), Some(15))));
+    assert_eq!(st.verb("goto-out"), Some(Ok(())));
+    assert_eq!((st.playhead, st.undo_depth(), st.timeline.marks), (15, d0, (Some(5), Some(15))));
+    st.set_marks((Some(5), Some(50))).unwrap();
+    assert_eq!(st.verb("goto-out"), Some(Ok(())));
+    assert_eq!(st.playhead, 35, "a mark past the end seeks to the end");
+    st.set_marks((None, Some(15))).unwrap();
+    assert_eq!(st.verb("goto-in"), Some(Err(EditError::MarkUnset)));
+    assert_eq!(st.playhead, 35, "a refused goto keeps the playhead");
+    assert_eq!(st.verb("goto-out"), Some(Ok(())));
+    assert_eq!(st.playhead, 15);
+    println!("striamarksgoto: (5,15) goto-in 5, goto-out 15, +0 undo; out 50 -> 35; unset in MarkUnset");
+}

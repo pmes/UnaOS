@@ -10235,6 +10235,7 @@ impl EditorState {
             "out+" => self.step_mark(Edge::Out, 1),
             "in--" => self.step_mark(Edge::In, -10), "in++" => self.step_mark(Edge::In, 10), "out--" => self.step_mark(Edge::Out, -10), "out++" => self.step_mark(Edge::Out, 10), // STRIAMARKSNUDGETEN (SR9338): a mark stepped ten ticks (ten frames)
             "marks-all" => self.marks_all(), // STRIAMARKSALL (SR9352): both marks set to the whole programme (file tail)
+            "goto-in" => self.goto_mark(Edge::In), "goto-out" => self.goto_mark(Edge::Out), // STRIAMARKSGOTO (SR9388): the playhead to an export mark through the one seek (file tail)
             "marks-here" => self.marks_here(),
             _ => return None,
         })
@@ -11520,5 +11521,21 @@ impl EditorState {
     pub fn butt(&mut self) -> Result<(), EditError> {
         let (tl, landed) = self.timeline.butt(&self.set, self.selection)?;
         self.align_land(tl, landed)
+
+// ---- STRIAMARKSGOTO (LEDGER SR9388): the playhead to an export mark (named tail block) ----
+// `goto-in` / `goto-out` seek the playhead to the in / out export mark through [`EditorState::seek`], the one seek road: no
+// commit, no undo step, the marks untouched, the document not dirtied. An unset mark is refused by name,
+// `EditError::MarkUnset`, the playhead kept. `Timeline::set_marks` never clamps, so a mark past the programme end seeks to
+// the end, as every seek clamps (the face note says so).
+impl EditorState {
+    /// STRIAMARKSGOTO: the playhead to the `edge` export mark (clamped to the programme as every seek is); no commit.
+    pub fn goto_mark(&mut self, edge: Edge) -> Result<(), EditError> {
+        let (a, b) = self.timeline.marks;
+        let m = match edge {
+            Edge::In => a,
+            Edge::Out => b,
+        };
+        self.seek(m.ok_or(EditError::MarkUnset)?);
+        Ok(())
     }
 }
