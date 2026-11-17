@@ -17416,7 +17416,7 @@ impl Face {
     /// STRIAGAPSNOTE: the `gaps` word: the note counting the gap words' track's gaps and the common spans; `None` for any
     /// other word.
     fn gaps_word(&mut self, v: &str) -> Option<bool> {
-        if v != "gaps" {
+        if let Some(r) = self.gaps_arg_word(v) { return Some(r); } if v != "gaps" { // STRIAGAPSNOTEALL (SR9437): `gaps all` and a refused argument (file tail)
             return None;
         }
         match self.state.gap_words_track() {
@@ -17427,9 +17427,9 @@ impl Face {
                 let (n, ticks) = (gaps.len() as i64, gaps.iter().map(|(a, b)| b - a).sum::<i64>());
                 let (m, u) = (common.len(), common.iter().map(|(a, b)| b - a).sum::<i64>());
                 let label = gaps_note_label(tl, t);
-                let mut note = if n == 0 { format!("{v}: none on {label}") } else { format!("{v}: {n} gap{} on {label}, {ticks} tick{}", s(n), s(ticks)) };
+                let mut note = if n == 0 { format!("{v}: none on {label}") } else { format!("{v}: {n} gap{} on {label}, {}", s(n), gaps_len(tl, ticks)) }; // STRIAGAPSNOTEALL (SR9437): the length by the timecode-or-tick rule (file tail)
                 if m > 0 {
-                    note.push_str(&format!("; {m} common, {u} tick{}", s(u)));
+                    note.push_str(&format!("; {m} common, {}", gaps_len(tl, u))); // STRIAGAPSNOTEALL (SR9437): the length by the timecode-or-tick rule (file tail)
                 }
                 self.last_error = None;
                 self.note = Some(note);
@@ -17774,5 +17774,58 @@ fn marks_info_note(tl: &Timeline) -> String {
         (Some(a), None) => format!("marks-info: in {}, no out", mark_text(Some(a), fps)),
         (None, Some(b)) => format!("marks-info: out {}, no in", mark_text(Some(b), fps)),
         (None, None) => String::from("marks-info: none"),
+    }
+}
+
+// ---- STRIAGAPSNOTEALL (LEDGER SR9437): gaps all and the lengths as timecode (named tail block) ----
+// `gaps all` (the parent `gaps_word` takes the argument through one folded call) counts every track that holds a gap in
+// one note, `gaps: V1 2 gaps, A1 1 gap; 1 common, <length>`, each count through the ONE scan `Timeline::track_gaps` (one
+// call per track), the common part from `Timeline::common_gaps` when a span exists; tracks with no gap are left out; no
+// gap anywhere (or no track): `gaps: none`. It does not consult the gap words' track. Any other argument is refused
+// `gaps: '<arg>' is not all` in `last_error`. Both notes write their lengths through `gaps_len`: a timecode when the time
+// base is `1/fps`, else `<n> tick(s)`. A view word: no commit, no undo step, not dirty. Owed: NLE-GAPS-NOTE-ALL-LEN.
+
+/// STRIAGAPSNOTEALL: a gap length `n` as the face writes it: `HH:MM:SS:FF` when the time base is `1/fps`, else
+/// `<n> tick(s)`. Fold swap: the fps arm becomes `timeline_core::editor::jump_tc` when it lands (its None arm writes a
+/// bare tick, so the `<n> tick(s)` arm stays here).
+fn gaps_len(tl: &Timeline, n: i64) -> String {
+    match tl.fps() {
+        Some(f) => timeline_core::edl::timecode(n, f),
+        None => format!("{n} tick{}", if n == 1 { "" } else { "s" }),
+    }
+}
+
+impl Face {
+    /// STRIAGAPSNOTEALL: `gaps <arg>`: `all` writes the every-track note, any other argument is refused; `None` for the
+    /// bare `gaps` (the parent's note) and any other word.
+    fn gaps_arg_word(&mut self, v: &str) -> Option<bool> {
+        let mut words = v.split_whitespace();
+        if words.next() != Some("gaps") {
+            return None;
+        }
+        let rest: Vec<&str> = words.collect();
+        if rest.is_empty() {
+            return None;
+        }
+        if rest != ["all"] {
+            self.last_error = Some(format!("gaps: '{}' is not all", rest.join(" ")));
+            return Some(true);
+        }
+        let tl = &self.state.timeline;
+        let s = |n: usize| if n == 1 { "" } else { "s" };
+        let parts: Vec<String> = (0..tl.tracks.len())
+            .filter_map(|t| {
+                let n = tl.track_gaps(t).len();
+                (n > 0).then(|| format!("{} {n} gap{}", gaps_note_label(tl, t), s(n)))
+            })
+            .collect();
+        let mut note = if parts.is_empty() { String::from("gaps: none") } else { format!("gaps: {}", parts.join(", ")) };
+        let common = tl.common_gaps();
+        if !common.is_empty() {
+            note.push_str(&format!("; {} common, {}", common.len(), gaps_len(tl, common.iter().map(|(a, b)| b - a).sum::<i64>())));
+        }
+        self.last_error = None;
+        self.note = Some(note);
+        Some(true)
     }
 }

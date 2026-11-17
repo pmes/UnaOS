@@ -25608,7 +25608,7 @@ fn striagapsnote_verbs_and_note() {
     face.state.seek(12);
     assert!(face.verb("gaps"));
     assert_eq!(face.last_error.take(), None);
-    assert_eq!(face.note.as_deref(), Some("gaps: 1 gap on V1, 5 ticks; 1 common, 5 ticks"));
+    assert_eq!(face.note.as_deref(), Some("gaps: 1 gap on V1, 00:00:00:05; 1 common, 00:00:00:05")); // STRIAGAPSNOTEALL (SR9437): lengths as timecode at fps 25
     assert_eq!((face.state.undo_depth(), face.dirty(), face.state.playhead), (0, false, 12));
     assert_eq!(face.state.timeline, tl0);
     println!("striagapsnote: {:?}", face.note);
@@ -25623,7 +25623,7 @@ fn striagapsnote_selection_and_none() {
     let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
     face.state.select(1, 0).unwrap();
     assert!(face.verb("gaps"));
-    assert_eq!(face.note.as_deref(), Some("gaps: 1 gap on A1, 5 ticks; 1 common, 5 ticks"));
+    assert_eq!(face.note.as_deref(), Some("gaps: 1 gap on A1, 00:00:00:05; 1 common, 00:00:00:05")); // STRIAGAPSNOTEALL (SR9437): lengths as timecode at fps 25
     let (tl0, src) = synth_fixture();
     let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
     assert!(face.verb("gap-close-all"));
@@ -25642,7 +25642,7 @@ fn striagapsnote_common_only_and_no_track() {
     tl0.tracks[0].clips.truncate(2);
     let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
     assert!(face.verb("gaps"));
-    assert_eq!(face.note.as_deref(), Some("gaps: none on V1; 1 common, 5 ticks"));
+    assert_eq!(face.note.as_deref(), Some("gaps: none on V1; 1 common, 00:00:00:05")); // STRIAGAPSNOTEALL (SR9437): lengths as timecode at fps 25
     let (mut tl0, src) = synth_fixture();
     tl0.tracks.remove(0);
     let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
@@ -26038,4 +26038,55 @@ fn striamarksinfo_word_notes() {
         assert_eq!(face.state.timeline.marks, m);
     }
     println!("striamarksinfo: (5,15) no clips; (0,20) 2 clips inside; (10,20) 1 clip inside; in only, out only, none");
+}
+
+// ---- STRIAGAPSNOTEALL (LEDGER SR9437): gaps all and the lengths as timecode (named tail block) ----
+
+/// `gaps all` on the synth fixture (V1 and A1 each empty 20..25, fps 25) counts both tracks and the common span and
+/// changes nothing; a track with no gap is left out; with every gap closed, or no track at all, it reads `gaps: none`.
+#[test]
+fn striagapsnoteall_all_note() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.seek(12);
+    assert!(face.verb("gaps all"));
+    assert_eq!(face.last_error.take(), None);
+    assert_eq!(face.note.as_deref(), Some("gaps: V1 1 gap, A1 1 gap; 1 common, 00:00:00:05"));
+    assert_eq!((face.state.undo_depth(), face.dirty(), face.state.playhead), (0, false, 12));
+    assert_eq!(face.state.timeline, tl0);
+    assert!(face.verb("gap-close-sync"));
+    assert_eq!((face.last_error.take(), face.state.undo_depth()), (None, 1));
+    assert!(face.verb("gaps all"));
+    assert_eq!((face.last_error.take(), face.note.as_deref(), face.state.undo_depth()), (None, Some("gaps: none"), 1));
+    let (mut tl0, src) = synth_fixture();
+    tl0.tracks[0].clips.truncate(2);
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    assert!(face.verb("gaps all"));
+    assert_eq!(face.note.as_deref(), Some("gaps: A1 1 gap; 1 common, 00:00:00:05"));
+    let (mut tl0, src) = synth_fixture();
+    tl0.tracks.clear();
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    assert!(face.verb("gaps all"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("gaps: none")));
+    println!("striagapsnoteall: V1 and A1, A1 only, none");
+}
+
+/// At a time base that is not `1/fps` both notes write their lengths in ticks; an argument other than `all` is refused
+/// by name and changes nothing.
+#[test]
+fn striagapsnoteall_ticks_and_refusal() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (mut tl0, src) = synth_fixture();
+    tl0.tb.num = 1001;
+    tl0.tb.den = 30000;
+    let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    assert!(face.verb("gaps"));
+    assert_eq!(face.note.as_deref(), Some("gaps: 1 gap on V1, 5 ticks; 1 common, 5 ticks"));
+    assert!(face.verb("gaps all"));
+    assert_eq!(face.note.as_deref(), Some("gaps: V1 1 gap, A1 1 gap; 1 common, 5 ticks"));
+    assert!(face.verb("gaps foo"));
+    assert_eq!(face.last_error.take().as_deref(), Some("gaps: 'foo' is not all"));
+    assert_eq!((face.state.timeline.clone(), face.state.undo_depth(), face.dirty()), (tl0, 0, false));
+    println!("striagapsnoteall: ticks and the refusal");
 }
