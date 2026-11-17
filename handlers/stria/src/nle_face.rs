@@ -389,6 +389,7 @@ pub const KEYS: &[(&str, &str)] = &[
     ("Ctrl+Shift+greater", "slide+10"),
     ("Meta+Shift+greater", "slide+10"),
     ("8", "opacity-"), ("9", "opacity+"), // STRIAOPACITYMORE (SR958): 8 / 9 (text keys) step the selection's opacity through the VERBS words
+    ("Ctrl+Alt+e", "goto-edit"), ("Ctrl+Alt+Shift+E", "goto-redo"), ("Ctrl+Alt+Shift+G", "goto-saved"), // STRIAGOTOKEYS (SR9363): GTK Ctrl+Alt chords (BrowserKey spelling) send the parent chain's goto words through Face::verb
     ("?", "help"), // NLE5DKEYSHELP (SR744): `?` (Shift+/, text) shows the keys help over the timeline band (file tail)
 ];
 /// The wheel delta one zoom step takes (the AppKit surface sends 3 per notch).
@@ -2606,6 +2607,7 @@ pub const HELP: &[(&str, &str)] = &[
     ("slide-10", "slide the clip 10 frames earlier"),
     ("slide+10", "slide the clip 10 frames later"),
     ("opacity-", "selection 10 % more transparent"), ("opacity+", "selection 10 % more opaque"), // STRIAOPACITYMORE (SR958)
+    ("goto-edit", "go to where the last edit changed it"), ("goto-redo", "go to where the redo would change it"), ("goto-saved", "go to where it differs from the save"), // STRIAGOTOKEYS (SR9363)
     ("help", "show / hide this help"),
 ];
 /// NLE5DKEYSHELP (SR744): the help's inset from the band's top and left (px).
