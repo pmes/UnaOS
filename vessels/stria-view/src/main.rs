@@ -1757,7 +1757,7 @@ mod striaopacityface_tests {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
         let n = ids.len();
-        let p = ids.iter().position(|i| i == "opacity-").expect("opacity-"); let i = ids.iter().position(|x| x == "opacity-").expect("opacity- button"); assert_eq!(&ids[pi..pi + 3], &["opacity-".to_string(), "opacity+".to_string(), "opacity-key".to_string()]); // fold: the position-free form (sibling pins went stale); STRIASOURCELIST (SR9486): anchored on its own first word, so a later word before help does not flip it
+        let p = ids.iter().position(|i| i == "opacity-").expect("opacity-"); assert_eq!(&ids[p..p + 3], &["opacity-".to_string(), "opacity+".to_string(), "opacity-key".to_string()]); // fold: the position-free form (sibling pins went stale)
         assert!(ids.windows(3).any(|w| w == ["opacity-", "opacity+", "opacity-key"])); // STRIAGAPCLOSESYNC (SR9375): the Close Sync Gaps button sits before help; STRIAGAPCLOSETRACKS (SR9351): the Close All Gaps button sits before help; STRIAGAPCLOSEALL (SR9329): the Close Gaps button sits before help; STRIAGAPWORDSKEYS (SR9307): the four gap buttons sit before help; STRIAOPACITYKEYSFACE (SR9085): the two key buttons now sit between these and help; STRIAGAPLONGEST (SR9476): position-based, survives later words before help
         let errors = drive(&mut face, "opacity+");
         assert!(errors.is_empty(), "{errors:?}"); assert_eq!(face.message_text().as_deref(), Some("opacity: 60 %")); // STRIAOPACITYNEXT (SR993): the step's percent is a note, not an error
@@ -2919,7 +2919,7 @@ mod strialinkselect_tests {
         let TetraNode::VStack(top) = editor_tree() else { panic!("not a VStack") };
         let TetraNode::HStack(row) = &top[1] else { panic!("no transport row") };
         let pairs: Vec<(&str, &str)> = row.iter().map(|b| match b { TetraNode::Button { id, label, .. } => (id.as_str(), label.as_str()), _ => ("", "") }).collect();
-        assert!(pairs.itercontains(&.position(|p|*p==("select-linked", "Sel Linked")).map(|i|) icontains(3pairs.iter.position(|p|*pi + 2]==Some(&&& pairs.last() == Some(&("select-linked", "Sel Linked"))).expect("Sel && pairs.last() == Some(&Linked") < pairs.len() - 1 && pairs.last() == Some(&("clip-info", "Clip ?")), "{pairs:?}"[..), "{pairs:?}")); // STRIACLIPINFO (SR9422): `Clip ?` now sits between Sel Linked and help; STRIAPLAYHEADINFO (SR9438): the button present and help last, whatever words fold before help; STRIACLIPLIST (SR9485): by position, later buttons survive; STRIATRANSITIONPICK (SR9497): a position check, not the tail
+        assert!(pairs.contains(&("select-linked", "Sel Linked")) && pairs.last() == Some(&("help", "?")), "{pairs:?}");
     }
 }
 
@@ -2945,7 +2945,7 @@ mod striaclipinfo_tests {
         let TetraNode::VStack(top) = editor_tree() else { panic!("not a VStack") };
         let TetraNode::HStack(row) = &top[1] else { panic!("no transport row") };
         let pairs: Vec<(&str, &str)> = row.iter().map(|b| match b { TetraNode::Button { id, label, .. } => (id.as_str(), label.as_str()), _ => ("", "") }).collect();
-        assert!(pairs.containsiter(&.position(|p|*p==("clip-info", "Clip ?"))).is_some_and(|i| Some(i) < pairs.iter().position(|p| *p == && pairs.last() == Some(&("help", "?")), "select-linked, help last")) && pairs.last() == Some(&("help", "?"))); // STRIATRACKINFOHOVER (SR9467): relaxed (SR9423's `Track ?` sits before `?`); STRIACLIPLIST (SR9485): by position, later buttons survive
+        assert!(pairs.iter().position(|p| *p == ("clip-info", "Clip ?")).is_some_and(|i| Some(i) < pairs.iter().position(|p| *p == ("help", "?"))) && pairs.last() == Some(&("help", "?")));
     }
 }
 // ---- STRIAGAPSMORE (LEDGER SR969): the witness's Close All button and `close-gaps:sync` token (named tail block) ----
@@ -5972,7 +5972,7 @@ mod striagapwordskeys_tests {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
         let n = ids.len();
-        assert!(ids.windows(8).any(|w| w 10== ["gap-prev", "gap-next", "gap-select", "gap-close", "gap-close-all", "gap-close-tracks", "gap-close-sync", "gaps"]) && ids.last().map(String::as_str) == Some("help")); // STRIAGAPCLOSETRACKS (SR9351): the Close All Gaps button sits before help; STRIAGAPCLOSEALL (SR9329): the Close Gaps button sits before help; STRIAGAPCLOSESYNC (SR9375): the Close Sync Gaps button sits before help; STRIAGAPLONGEST (SR9476): position-based, survives later words before help
+        assert!(ids.windows(8).any(|w| w == ["gap-prev", "gap-next", "gap-select", "gap-close", "gap-close-all", "gap-close-tracks", "gap-close-sync", "gaps"]) && ids.last().map(String::as_str) == Some("help"));
         let (tl, src) = nle_face::synth_fixture();
         let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
         assert!(face.on(&SMessage::Input { target: SURFACE.into(), text: "gap-next".into() }));
@@ -8056,7 +8056,8 @@ mod striadragnote_tests {
         assert!(drive(&mut face, "ruler:0").is_empty());
         assert_eq!(face.note, None, "the next input clears it");
         println!("striadragnote: release token -> trim: B in by +00:00:00:03 kept; ruler:0 clears it");
-
+    }
+}
 // ---- STRIADOCINFOPATH (LEDGER SR9475): the `doc-info:<arg>` token (named tail block) ----
 #[cfg(test)]
 mod striadocinfopath_tests {
@@ -8073,6 +8074,8 @@ mod striadocinfopath_tests {
         assert_eq!(face.state.timeline, tl);
         assert_eq!((face.state.undo_depth(), face.state.redo_depth()), (0, 0));
         println!("striadocinfopath: token carried");
+    }
+}
 // ---- STRIAGAPLONGEST (LEDGER SR9476): the Longest Gap button (named tail block) ----
 #[cfg(test)]
 mod striagaplongest_tests {
@@ -8092,7 +8095,8 @@ mod striagaplongest_tests {
         assert_eq!(face.message_text().as_deref(), Some("gap-longest: gap 00:00:00:20 - 00:00:01:00"));
         assert_eq!((face.state.playhead, face.state.undo_depth(), face.state.timeline == tl), (20, 0, true));
         println!("striagaplongest: {:?}", face.message_text());
-
+    }
+}
 // ---- STRIAFILLGAPSPARTIAL (LEDGER SR9470): `--do fill-gaps:partial` through the arg arm (named tail block) ----
 #[cfg(test)]
 mod striafillgapspartial_tests {
@@ -8111,7 +8115,8 @@ mod striafillgapspartial_tests {
         assert_eq!(face.state.timeline.tracks[0].clips[1].end(), 25);
         assert_eq!(face.message_text().as_deref(), Some("fill-gaps: 1 gap filled"));
         println!("striafillgapspartial: --do fill-gaps:partial -> end 25; bogus refused by name");
-
+    }
+}
 // ---- STRIATRACKLIST (LEDGER SR9487): `track-list` through `--do` (named tail block) ----
 #[cfg(test)]
 mod striatracklist_tests {
@@ -8126,17 +8131,29 @@ mod striatracklist_tests {
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(f.note.as_deref(), Some("track-list: V1 3 clips, A1 3 clips"));
         assert_eq!(f.state.undo_depth(), 0, "a view word");
+    }
+}
 // ---- STRIASELECTIONLIST (LEDGER SR9488): the `selection-list` button through `--do` (named tail block) ----
+#[cfg(test)]
 mod striaselectionlist_tests {
+    use super::*;
     /// `--do selection-list` names no error and changes nothing; the `Selection List` button sits before `help`.
+    #[test]
     fn striaselectionlist_button() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
         f.state.select(0, 0).unwrap();
         let before = f.state.clone();
         let errors = drive(&mut f, "selection-list");
+        assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(f.state, before, "a view word: no edit, no step");
+        let TetraNode::VStack(top) = editor_tree() else { panic!("not a VStack") };
+        let TetraNode::HStack(row) = &top[1] else { panic!("no transport row") };
+        let pairs: Vec<(&str, &str)> = row.iter().map(|b| match b { TetraNode::Button { id, label, .. } => (id.as_str(), label.as_str()), _ => ("", "") }).collect();
         let at = pairs.iter().position(|p| *p == ("selection-list", "Selection List")).expect("the Selection List button");
         assert!(at < pairs.len() - 1 && pairs.last() == Some(&("help", "?")), "{pairs:?}");
-
+    }
+}
 // ---- STRIASOURCELIST (LEDGER SR9486): `--do source-list` and the Source List button (named tail block) ----
 #[cfg(test)]
 mod striasourcelist_tests {
@@ -8158,7 +8175,8 @@ mod striasourcelist_tests {
         let at = |w: &str| ids.iter().position(|x| x == w);
         assert!(at("sources-info") < at("source-list") && at("source-list") < at("help") && at("sources-info").is_some());
         println!("striasourcelist: --do source-list -> {:?}", face.message_text());
-
+    }
+}
 // ---- STRIAVIEWSELECTION (LEDGER SR9490): the `View Selection` button (named tail block) ----
 
 #[cfg(test)]
@@ -8182,7 +8200,8 @@ mod striaviewselection_tests {
         assert_eq!(face.note.as_deref(), Some("view-selection: showing 00:00:01:00 .. 00:00:01:09, row 2"));
         assert_eq!((face.layout().t0, face.state.playhead, face.state.undo_depth(), face.dirty()), (25, 0, 0, false));
         println!("striaviewselection: button -> {:?}", face.note);
-
+    }
+}
 // ---- STRIACLIPLIST (LEDGER SR9485): the `Clips ?` button through `--do` (named tail block) ----
 #[cfg(test)]
 mod striacliplist_tests {
@@ -8203,6 +8222,8 @@ mod striacliplist_tests {
         let pairs: Vec<(&str, &str)> = row.iter().map(|b| match b { TetraNode::Button { id, label, .. } => (id.as_str(), label.as_str()), _ => ("", "") }).collect();
         let at = |p: (&str, &str)| pairs.iter().position(|q| *q == p);
         assert!(at(("clip-info", "Clip ?")).is_some() && at(("clip-info", "Clip ?")) < at(("clip-list", "Clips ?")) && at(("clip-list", "Clips ?")) < at(("help", "?")), "{pairs:?}");
+    }
+}
 // ---- STRIAMARKEREVERYTC (LEDGER SR9489): the marker-every:<timecode> and marker-every:<n>f tokens (named tail block) ----
 
 #[cfg(test)]
@@ -8221,6 +8242,8 @@ mod striamarkereverytc_tests {
         let ats: Vec<i64> = face.state.timeline.markers.iter().map(|m| m.at).collect();
         assert_eq!(ats, vec![0, 12, 24, 25]);
         println!("striamarkereverytc witness: {}", markers_json(&face));
+    }
+}
 // ---- STRIASELECTHEREKIND (LEDGER SR9496): `select-here:video|audio` through `--do` (named tail block) ----
 #[cfg(test)]
 mod striaselectherekind_tests {
@@ -8238,6 +8261,8 @@ mod striaselectherekind_tests {
         assert_eq!((f.state.selection, f.state.set.clone()), (Some((1, 0)), vec![(1, 0)]));
         assert_eq!((f.state.playhead, f.state.undo_depth(), f.dirty()), (0, 0, false), "a view word");
         assert_eq!(drive(&mut f, "select-here:up"), vec![String::from("select-here: 'up' is not video or audio")]);
+    }
+}
 // ---- STRIAMARKERRENUMBER (LEDGER SR9494): the Renumber Markers button and the marker-renumber token (named tail block) ----
 
 #[cfg(test)]
@@ -8325,22 +8350,33 @@ mod striadraglive_tests {
         assert!(drive(&mut face, "release").is_empty());
         assert_eq!(face.note.as_deref(), Some("trim: B in by +00:00:00:03"));
         println!("striadraglive: press,move -> trim: B in by +00:00:00:03 ..; release -> trim: B in by +00:00:00:03");
+    }
+}
 // ---- STRIATRANSITIONPICK (LEDGER SR9497): the `transition-pick` word and its button through `--do` (named tail block) ----
+#[cfg(test)]
 mod striatransitionpick_tests {
+    use super::*;
     use timeline_core::TransitionKind;
     /// `--do transition-pick:3` selects the third transition of the listed track; the bare word is one refusal naming the
     /// count; the `Pick Transition` button sends `transition-pick 1` and sits before `help`.
+    #[test]
     fn striatransitionpick_button() {
+        let (tl, src) = nle_face::synth_fixture();
         let three = tl.add_transition_from_black(0, 0, TransitionKind::Dissolve, 4).unwrap().add_transition(0, 10, TransitionKind::Dissolve, 4).unwrap().add_transition_to_black(0, 35, TransitionKind::Dissolve, 4).unwrap();
         let mut f = Face::new(EditorState::new(three), src, (320, 160), PixelOrder::Rgba, false);
         let errors = drive(&mut f, "transition-pick");
+        assert_eq!(errors.len(), 1, "{errors:?}");
         assert!(errors[0].contains("V1 has 3 transitions"), "{errors:?}");
         let errors = drive(&mut f, "transition-pick:3");
+        assert!(errors.is_empty(), "{errors:?}");
         assert_eq!((f.state.transition, f.state.selection, f.state.undo_depth()), (Some((0, 2)), None, 0));
+        let TetraNode::VStack(top) = editor_tree() else { panic!("not a VStack") };
+        let TetraNode::HStack(row) = &top[1] else { panic!("no transport row") };
         let at = row.iter().position(|b| matches!(b, TetraNode::Button { id, label, action: SMessage::Input { text, .. } } if id == "transition-pick" && label == "Pick Transition" && text == "transition-pick 1")).expect("the Pick Transition button");
         let help = row.iter().position(|b| matches!(b, TetraNode::Button { id, .. } if id == "help")).expect("the help button");
         assert!(at < help, "before help");
-
+    }
+}
 // ---- STRIAKEYOF (LEDGER SR9502): the Key Of ? button and `key-of:<key name>` on the witness (named tail block) ----
 #[cfg(test)]
 mod striakeyof_tests {
@@ -8367,6 +8403,8 @@ mod striakeyof_tests {
         assert_eq!(face.last_error.take().as_deref(), Some("key-of: name a key (key-of <key name>)"));
         assert!(!face.dirty());
         println!("striakeyof witness: key-of:Space -> {:?}", face.note);
+    }
+}
 // ---- STRIACLIPBOARDNOTE (LEDGER SR9501): the Clipboard ? button and the `clipboard-info` `--do` word (named tail block) ----
 
 #[cfg(test)]
@@ -8392,7 +8430,8 @@ mod striaclipboardnote_tests {
         let c = words.iter().position(|w| w == "clipboard-info").expect("clipboard-info");
         assert!(c < words.iter().position(|w| w == "help").expect("help"));
         println!("striaclipboardnote witness: {:?}", face.note);
-
+    }
+}
 // ---- STRIASELECTSAMEFAMILY (LEDGER SR9503): `--do select-same-attrs:<family>` (named tail block) ----
 #[cfg(test)]
 mod striaselectsamefamily_tests {

@@ -27342,6 +27342,7 @@ fn striadragnote_marquee_and_refusal_leave_no_note() {
     assert_eq!(face.last_error.take(), Some(format!("drag: {}", EditError::OutOfSource)));
     assert_eq!((face.note.clone(), face.state.undo_depth(), &face.state.timeline), (None, 0, &tl));
     println!("striadragnote: marquee -> no note; slip past the source -> drag: {}", EditError::OutOfSource);
+}
 // ---- STRIARAZORNOTE (LEDGER SR9469): split-all / split-sel name what they cut on the face note (named tail block) ----
 
 /// `split-all` / `split-sel` leave a face note with the count they cut (not an error), and their nothing-to-cut refusal
@@ -27379,7 +27380,7 @@ fn striarazornote_face_notes() {
         assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("split-all: 2 clips split")), "{msg:?}");
     }
     println!("striarazornote: split-all at 12 -> note 'split-all: 2 clips split'; split-sel -> '1 clip split'; refusals read true");
-
+}
 // ---- STRIADOCINFOPATH (LEDGER SR9475): doc-info path and what the document holds (named tail block) ----
 // NLE-DOC-INFO-PATH. `doc-info path` notes the whole path or `untitled, no path`; any other argument refuses by name;
 // the bare note gains the clips, the tracks and the end, or `empty`; nothing moves.
@@ -27427,6 +27428,7 @@ fn striadocinfopath_empty() {
     let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
     striadocinfo_note(&mut face, "doc-info: untitled, never saved, empty");
     println!("striadocinfopath: an empty timeline named");
+}
 // ---- STRIAMARKERKEEPMARKS (LEDGER SR9479): marker-keep-marks removes every marker outside the export marks (named tail block) ----
 
 /// `marker-keep-marks` is a transport word before `help`; through `Face::verb` it removes every marker outside the export
@@ -27465,7 +27467,7 @@ fn striamarkerkeepmarks_face_keeps_markers_inside_marks() {
     assert_eq!(f.note.take().as_deref(), Some("marker-keep-marks: 1 marker removed"));
     assert!(f.state.timeline.marker_at(30).is_none() && f.state.timeline.marker_at(0).is_some());
     println!("striamarkerkeepmarks: no marks refused, marks 10..30 -> 2 markers removed (A D), again refused, 0..30 -> 1");
-
+}
 // ---- STRIATRANSITIONLIST (LEDGER SR9478): a track's transitions on the face note (named tail block) ----
 #[test]
 fn striatransitionlist_face_lists() {
@@ -27615,6 +27617,7 @@ fn striafillgapspartial_face_word() {
     assert_eq!(face.note.as_deref(), Some("fill-gaps: 1 gap filled"));
     assert_eq!((face.state.timeline.clone(), face.state.undo_depth()), (tl0.trim_out(0, 1, 15).unwrap(), 1));
     println!("striafillgapspartial: face fill-gaps partial -> B end 25, 1 gap filled; bogus refused by name");
+}
 // ---- STRIAMARKERSNAP (LEDGER SR9477): marker-snap moves markers onto the nearest clip edge (named tail block) ----
 
 /// `marker-snap` is a transport word before `help`; through `Face::verb` it moves every marker within one second of a
@@ -27651,7 +27654,7 @@ fn striamarkersnap_face_snaps_markers_once() {
     assert!(f.verb("undo"));
     assert_eq!(f.state.timeline.marker_at(18).map(|m| m.name.as_str()), Some("E"));
     println!("striamarkersnap: none refused, 3/10/23/61 -> 0/10/25/61 (2 moved), again refused, 18 -> 20 (1 moved), undo");
-
+}
 // ---- STRIAWORDSARGS (LEDGER SR9484): words lists the KEYS-only actions too (named tail block) ----
 
 /// `words <text>` lists the KEYS actions that are not VERBS words after the words, each `<action> (<first key>)`
@@ -27691,6 +27694,7 @@ fn striawordsargs_lists_the_key_actions() {
     assert!(f.verb("undo"));
     assert_eq!(f.state.timeline, tl0, "words pushed no undo step");
     println!("striawordsargs: words 10 -> the four step actions; words mark -> {note}");
+}
 // ---- STRIATRACKINFOBLACK (LEDGER SR9483): the BL fades in the track note (named tail block) ----
 #[test]
 fn striatrackinfoblack_face_fades() {
@@ -27716,7 +27720,7 @@ fn striatrackinfoblack_face_fades() {
     face.state.select(1, 0).unwrap();
     assert_eq!(striatrackinfo_note(&mut face).as_deref(), Some("track-info: A1, 3 clips, 00:00:00:00 .. 00:00:01:10, 1 crossfade, 1 paired, 2 fades, 1 gap, 1 selected"), "a fade is never also a crossfade");
     println!("striatrackinfoblack: none / video / to-black / both / with a dissolve notes");
-
+}
 // ---- STRIASELECTSAMEATTRS (LEDGER SR9480): the select-same-attrs word on the face (named tail block) ----
 
 /// `select-same-attrs` is a VERBS word before `help`; with nothing selected the refusal names `Attrs`; with a clip
@@ -27743,6 +27747,7 @@ fn striaselectsameattrs_face_word() {
     assert_eq!(face.last_error.take(), Some(format!("select-same-attrs: {}", EditError::SameAttrs)));
     assert_eq!((face.state.selection, face.state.set.len(), face.state.undo_depth()), (Some((1, 2)), 1, 0));
     println!("striaselectsameattrs: 5 clips selected; the -6 dB clip alone is refused");
+}
 // ---- STRIATRACKLIST (LEDGER SR9487): the `track-list` view word's note (named tail block) ----
 /// The note and what the word leaves alone (no undo step, the timeline, playhead, selection, set and marks).
 fn striatracklist_note(face: &mut Face) -> Option<String> {
@@ -27826,7 +27831,7 @@ fn striasplitmarksnote_face_notes() {
     assert!(face.on(&bandy::SMessage::BrowserText("`".into())));
     assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("split-marks: 4 clips split")));
     println!("striasplitmarksnote: marks (12,-) -> 2 clips split, (12,28) / (12,18) -> 4; no mark / a gap refused true");
-
+}
 // ---- STRIASELECTIONLIST (LEDGER SR9488): the `selection-list` word's note (named tail block) ----
 #[test]
 fn striaselectionlist_face_list() {
@@ -27856,7 +27861,7 @@ fn striaselectionlist_face_list() {
     assert_eq!(face.last_error.take(), None);
     assert_eq!((&face.state.timeline, face.state.playhead, face.marks(), face.state.undo_depth(), &face.state.set), (&before, ph, marks, depth, &set), "a view word: no edit, no step");
     println!("striaselectionlist: {:?}", face.note);
-
+}
 // ---- STRIASOURCELIST (LEDGER SR9486): `source-list`, each source's clip count in bin order (named tail block) ----
 
 /// On the synthetic cut (A on 4 clips, B on 2, over both tracks) `source-list` notes `A 4 clips, B 2 clips`; with an
@@ -27901,7 +27906,7 @@ fn striasourcelist_face_note() {
     assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("source-list: no source")));
     assert_eq!((face.state.undo_depth(), face.dirty()), (0, false));
     println!("striasourcelist: A 4 clips, B 2 clips; +C unused; D 1 clip .. 8 sources; no source");
-
+}
 // ---- STRIACLIPLIST (LEDGER SR9485): the clip-list word lists the clips around the playhead (named tail block) ----
 #[test]
 fn striacliplist_face_note() {
@@ -27958,6 +27963,7 @@ fn striacliplist_empty_and_no_track() {
     assert!(face.verb("clip-list"));
     assert_eq!((face.last_error.take().as_deref(), face.note.as_deref()), (Some("clip-list: no such track"), None), "no video track, nothing selected");
     println!("striacliplist: no such track");
+}
 // ---- STRIAMARKEREVERYTC (LEDGER SR9489): marker-every takes frames or a timecode (named tail block) ----
 
 /// `marker-every 12f` and `marker-every 00:00:01:00` through `Face::verb` on synth_fixture (25 fps, end 35): each drops
@@ -28033,6 +28039,7 @@ fn striamarkermarksranges_face_notes_straddlers() {
     assert_eq!(f.last_error.take().as_deref(), Some("marker-keep-marks: no marker outside the marks, 1 straddles a mark"));
     assert_eq!(f.state.timeline.markers.len(), 3);
     println!("striamarkermarksranges: 10..30 clear 1 (2 straddling), keep 2 (2 straddling); 10..35 keep 2 (1 straddling), again refused");
+}
 // ---- STRIASELECTHEREKIND (LEDGER SR9496): the face's `select-here video|audio` words and notes (named tail block) ----
 #[test]
 fn striaselectherekind_face_word() {
@@ -28053,6 +28060,7 @@ fn striaselectherekind_face_word() {
     assert_eq!(face.last_error.take().as_deref(), Some("select-here: 'up' is not video or audio"));
     assert_eq!((face.state.playhead, face.state.undo_depth(), face.dirty()), (22, 0, false), "a view word: no step, not dirty");
     println!("striaselectherekind: set {:?}", face.state.set);
+}
 // ---- STRIAMARKERRENUMBER (LEDGER SR9494): marker-renumber renames the auto-named markers in time order (named tail block) ----
 
 /// `marker-renumber` is a transport word before `help`; through `Face::verb` it renames the auto-named markers (`M` and
@@ -28111,6 +28119,7 @@ fn striamarkerrenumber_face_renames_and_notes_once() {
     assert_eq!(h.last_error.take().as_deref(), Some("marker-renumber: no marker has an M<n> name"));
     assert_eq!(h.state.undo_depth(), 1);
     println!("striamarkerrenumber: none refused, M9 Intro M1 -> M1 Intro M2 (2 renamed), again refused, M1 + M7 -> 1 renamed, hand-only refused");
+}
 // ---- STRIAGAPSHORTEST (LEDGER SR9499): gaps shortest and gap-shortest (named tail block) ----
 
 /// With V1's gaps 10..15 and 25..32 (synth fixture, clip 1 at 15, clip 2 at 32, fps 25) `gaps shortest` names the
@@ -28272,6 +28281,7 @@ fn striadraglive_refusal_cancel_marquee_leave_nothing() {
     face.on(&bandy::SMessage::BrowserButton { down: false, x: 1.0, y: 155.0, mods: 0, surface: 0 });
     assert_eq!(face.note, None);
     println!("striadraglive: slip +5 live, release at -5 -> drag: {}; Escape and a marquee leave nothing", EditError::OutOfSource);
+}
 // ---- STRIATRANSITIONPICK (LEDGER SR9497): pick the n-th transition of the listed track (named tail block) ----
 #[test]
 fn striatransitionpick_face_picks() {
@@ -28389,7 +28399,7 @@ fn striaplayheadsnap_face_snaps_the_playhead() {
     assert!(f.verb("playhead-snap"));
     assert_eq!(f.last_error.take().as_deref(), Some("playhead-snap: no clip edge or marker to snap to"));
     println!("striaplayheadsnap: 13 -> 10 (3 earlier), again refused, 29 -> marker 30 (1 later), empty refused");
-
+}
 // ---- STRIACLIPBOARDNOTE (LEDGER SR9501): the clipboard-info word's note (named tail block) ----
 
 /// `clipboard-info` is a VERBS word before `help` (by position); through `Face::verb` it notes `empty`, then the count,

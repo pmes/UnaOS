@@ -18940,6 +18940,8 @@ mod striadragnote_tests {
         assert_eq!(face.note.as_deref(), Some("transition: 00:00:00:07 long"));
         face.on(&SMessage::BrowserClick(134.0, 113.0, 0));
         assert_eq!(face.note.as_deref(), Some("transition: 00:00:00:07 long"), "the trailing click keeps it");
+    }
+}
 // ---- STRIARAZORNOTE (LEDGER SR9469): split-all / split-sel name what they cut on the face note (named tail block) ----
 // NLE-SPLIT-ALL-NOTE. The two razor words go through timeline_core's ONE verb dispatch (one commit). After an accepted
 // cut the editor's set holds exactly one pick per cut track (the right halves, `split_tracks`), so its length is the count:
@@ -18968,7 +18970,7 @@ impl Face {
         }
         Some(true)
     }
-
+}
 // ---- STRIADOCINFOPATH (LEDGER SR9475): doc-info path and what the document holds (named tail block) ----
 // NLE-DOC-INFO-PATH. `doc-info path` notes the document's whole path (lossy, as the name is written) or
 // `doc-info: untitled, no path`; any other argument refuses `doc-info: '<arg>' is not path`. The bare note gains
@@ -19011,6 +19013,7 @@ impl Face {
 /// one timecode writer (`HH:MM:SS:FF`).
 fn doc_info_tc(t: i64, fps: u32) -> String {
     timeline_core::edl::timecode(t, fps)
+}
 // ---- STRIAMARKERKEEPMARKS (LEDGER SR9479): the marker-keep-marks word's note and refusals (named tail block) ----
 // `marker-keep-marks` (the Keep Markers In Marks button) is timeline_core's `EditorState::verb` word (ONE commit through the
 // parent's one removal walk); the face words the result: a success is the face `note` (`marker-keep-marks: 1 marker
@@ -19035,7 +19038,7 @@ impl Face {
         }
         Some(true)
     }
-
+}
 // ---- STRIATRANSITIONLIST (LEDGER SR9478): a track's transitions on the note (named tail block) ----
 // `transition-list` is a VIEW word: it writes the face note and nothing else, no undo step, not dirty, the playhead, the
 // selection and the marks untouched. The track is the selected transition's, else the selected clip's, else the last
@@ -19086,7 +19089,7 @@ fn transition_list_line(st: &EditorState) -> Result<String, EditError> {
     let (pre, post) = (if start > 0 { ".. " } else { "" }, if end < n { " .." } else { "" });
     let count = if n > 5 { format!("; {n} transition{}", if n == 1 { "" } else { "s" }) } else { String::new() };
     Ok(format!("transition-list: {label}: {pre}{}{post}{count}", items.join(", ")))
-
+}
 // ---- STRIAGAPLONGEST (LEDGER SR9476): gap-longest, the playhead to the longest gap (named tail block) ----
 // `gap-longest` (VERBS, the transport's `Longest Gap` button; taken by the parent `gap_word`, the gap words' one
 // dispatch) moves the playhead to the start of the longest gap of the gap words' track (`EditorState::gap_words_track`),
@@ -19112,6 +19115,8 @@ impl Face {
             Err(e) => self.last_error = Some(format!("{v}: {e}")),
         }
         true
+    }
+}
 // ---- STRIAMARKERSNAP (LEDGER SR9477): the marker-snap word's note and refusals (named tail block) ----
 // `marker-snap` (the Snap Markers button) is timeline_core's `EditorState::verb` word (ONE commit); the face words the
 // result: a success is the face `note` (`marker-snap: 1 marker moved` / `marker-snap: <n> markers moved`), a refusal is
@@ -19137,7 +19142,7 @@ impl Face {
         }
         Some(true)
     }
-
+}
 // ---- STRIAWORDSARGS (LEDGER SR9484): words lists the KEYS-only actions too (named tail block) ----
 // `words <text>` walks the KEYS actions that are not VERBS words after the words (one walk, one filter, one lookup
 // [`keys_for`], one cap [`WORDS_SHOWN`]): each reads `<action> (<first key>)`. The actions come from the parent's ONE
@@ -19158,12 +19163,11 @@ fn key_actions() -> Vec<&'static str> {
 /// What a `words` count names: `words and actions` when any hit is not a [`VERBS`] word, else `words`.
 fn words_noun(hits: &[&'static str]) -> &'static str {
     if hits.iter().any(|h| !VERBS.contains(h)) { "words and actions" } else { "words" }
-
+}
 // ---- STRIASELECTSAMEATTRS (LEDGER SR9480): the select-same-attrs note on the face's note road (named tail block) ----
 // `select-same-attrs` goes through timeline_core's ONE verb dispatch (`EditorState::select_same_attrs`, no commit); a
 // success puts `select-same-attrs: <n> clips selected` (the primary counted) on [`Face::note`]; a refusal reads
 // `<word>: <EditError>` in `last_error` through the parent's `match_attrs_word`.
-
 impl Face {
     /// STRIASELECTSAMEATTRS: the success note of `select-same-attrs` over the selected set; `None` for any other word.
     fn select_same_note(&self, v: &str) -> Option<String> {
@@ -19173,6 +19177,7 @@ impl Face {
         // A success holds the primary and at least one match (no match is refused), so the count is never 1: plural only.
         Some(format!("{}: {} clips selected", v.split_ascii_whitespace().collect::<Vec<_>>().join(" "), self.state.set.len())) // STRIASELECTSAMEFAMILY (SR9503): the family word in the note
     }
+}
 // ---- STRIATRACKLIST (LEDGER SR9487): the track-list view word's note (named tail block) ----
 // `track-list` lists every track on the face note: the video tracks from the top (the largest video index) down, then the
 // audio tracks from A1, each `<label> <n> clip(s)` or `<label> empty` through SR9423's label and count fns, the primary
@@ -19216,7 +19221,7 @@ fn track_list_line(tl: &Timeline, sel: Option<usize>) -> String {
         .collect();
     let more = if n > 8 { format!(" ..; {}", track_info_count(n, "track")) } else { String::new() };
     format!("{}{more}", items.join(", "))
-
+}
 // ---- STRIASELECTIONLIST (LEDGER SR9488): the selection-list word's note (named tail block) ----
 // NLE-SELECTION-LIST. `selection-list` is a view word: it writes the face note listing the selected clips in set order
 // (track, then index) and changes nothing (no `commit`, no undo step, the document stays clean, playhead, selection and
@@ -19260,7 +19265,8 @@ impl Face {
         };
         self.note = Some(note);
         Some(true)
-
+    }
+}
 // ---- STRIASOURCELIST (LEDGER SR9486): `source-list`, each source's clip count in bin order (named tail block) ----
 // A view word (no undo step, not dirty, the playhead, the selection and the marks untouched): the face note
 // `source-list: A 3 clips, B 1 clip, C unused` (each source's reel and its clip count over every track, in bin order; a
@@ -19305,7 +19311,8 @@ impl Face {
     fn source_clip_counts(&self) -> Vec<(String, usize)> {
         let tl = &self.state.timeline;
         tl.sources.iter().map(|s| (s.reel.clone(), tl.tracks.iter().map(|tr| tr.clips.iter().filter(|c| c.src == s.id).count()).sum::<usize>())).collect()
-
+    }
+}
 // ---- STRIAVIEWSELECTION (LEDGER SR9490): bring the selection into view (named tail block) ----
 // NLE-VIEW-SELECTION. `view-selection` (VERBS, the `View Selection` button before help) brings the selection into view
 // without changing it: the primary's row through the face's one band move [`Face::show_row`], and, when the selection's
@@ -19314,7 +19321,6 @@ impl Face {
 // `Face::zoom_at`), anchored at the unmoved playhead so `Face::layout` keeps it until the playhead leaves the shown page.
 // Nothing selected refuses by name; a selection wholly in view (span and primary row) notes so and moves nothing. View
 // state only: no `EditorState::verb`, no undo step, not dirty; the playhead, zoom and selection untouched.
-
 impl Face {
     /// STRIAVIEWSELECTION: `view-selection` brings the selection into view (true: taken); `None` for any other word; STRIAVIEWTRANSITION (SR9507): a selected transition when no clip is.
     fn view_selection_word(&mut self, v: &str) -> Option<bool> {
@@ -19325,6 +19331,8 @@ impl Face {
             self.last_error = Some("view-selection: nothing is selected".to_string());
             return Some(true);
         };
+        let tl = &self.state.timeline;
+        let (s, e) = self.state.set.iter().filter_map(|&(t, i)| tl.tracks.get(t)?.clips.get(i)).fold((i64::MAX, i64::MIN), |(s, e), c| (s.min(c.at), e.max(c.end())));
         let (_, first, last, shown) = self.view_shown();
         let span_in = s >= first && e <= last + 1;
         if span_in && shown.contains(&row) {
@@ -19341,11 +19349,9 @@ impl Face {
         Some(true)
     }
 }
-
 #[cfg(test)]
 mod striaviewselection_tests {
     use super::*;
-
     /// Nothing selected: the word refuses by name and moves nothing.
     #[test]
     fn striaviewselection_refuses_nothing_selected() {
@@ -19356,7 +19362,6 @@ mod striaviewselection_tests {
         assert_eq!((f.layout().t0, f.row0(), f.state.playhead, f.state.undo_depth(), f.dirty()), (0, 0, 0, 0, false));
         println!("striaviewselection: refused with nothing selected");
     }
-
     /// The default 320x160 face shows ticks 0..39 and both rows: clip (0,0) [0,10) is already in view.
     #[test]
     fn striaviewselection_already_in_view() {
@@ -19368,7 +19373,6 @@ mod striaviewselection_tests {
         assert_eq!((f.layout().t0, f.row0(), f.state.undo_depth(), f.dirty(), f.last_error.take()), (0, 0, 0, false, None));
         println!("striaviewselection: {:?}", f.note);
     }
-
     /// At 32 px per tick the page is 10 ticks: selecting (1,2) [25,35) moves the page to start at 25 with the playhead
     /// left at 0; a set (0,1) [10,20) + (1,2) from page 0 starts the page at 10 and names the primary's row 1.
     #[test]
@@ -19390,7 +19394,6 @@ mod striaviewselection_tests {
         assert_eq!((g.layout().t0, g.state.playhead, g.state.set.clone()), (10, 0, vec![(0, 1), (1, 2)]));
         println!("striaviewselection: {:?} / {:?}", f.note, g.note);
     }
-
     /// 320x100 at 64 px shows one row: selecting (1,0) [0,10) moves the band to row 1 and leaves the page at 0.
     #[test]
     fn striaviewselection_moves_band() {
@@ -19404,14 +19407,14 @@ mod striaviewselection_tests {
         assert_eq!((f.row0(), f.layout().t0, f.state.playhead, f.state.undo_depth(), f.last_error.take()), (1, 0, 0, 0, None));
         println!("striaviewselection: {:?}", f.note);
     }
-
     /// `view-selection` is a VERBS word before `help`, and `help` stays last.
     #[test]
     fn striaviewselection_verb_before_help() {
         let pos = |w: &str| VERBS.iter().position(|v| *v == w);
         assert!(pos("view-selection").is_some_and(|i| Some(i) < pos("help")));
         assert_eq!(VERBS.last(), Some(&"help"));
-
+    }
+}
 // ---- STRIACLIPLIST (LEDGER SR9485): the clip-list word lists the clips around the playhead (named tail block) ----
 // `clip-list` is a view word: on the primary selection's track (nothing selected: the highest video track) it notes at
 // most five clips around the playhead, `clip-list: V1: A <time>, [B <time>], A <time>`, centred on the clip under the
@@ -19486,6 +19489,8 @@ fn straddle_refusal(n: usize) -> String {
         0 => String::new(),
         1 => String::from(", 1 straddles a mark"),
         _ => format!(", {n} straddle a mark"),
+    }
+}
 // ---- STRIASELECTHEREKIND (LEDGER SR9496): the select-here video|audio note (named tail block) ----
 // `select-here video` / `select-here audio` run through timeline_core's ONE verb dispatch (`EditorState::select_here_kind`,
 // the parent walk filtered by the track kind); a success is the note `select-here <kind>: <n> clip(s) selected` (n the
@@ -19509,6 +19514,10 @@ impl Face {
             Err(EditError::NoClip) => self.last_error = Some(format!("select-here {arg}: no {arg} clip under the playhead")),
             Err(EditError::NotKind) => self.last_error = Some(format!("select-here: '{arg}' is not video or audio")),
             Err(e) => self.last_error = Some(format!("{v}: {e}")),
+        }
+        Some(true)
+    }
+}
 // ---- STRIAMARKERRENUMBER (LEDGER SR9494): the marker-renumber word's note and refusals (named tail block) ----
 // `marker-renumber` (the Renumber Markers button) is timeline_core's `EditorState::verb` word (ONE commit); the face words
 // the result. Refusals first, from the plan (no verb call): `marker-renumber: no marker`, `marker-renumber: no marker has
@@ -19711,6 +19720,7 @@ impl Face {
         }
         Some(true)
     }
+}
 // ---- STRIACLIPBOARDNOTE (LEDGER SR9501): the clipboard-info word's note (named tail block) ----
 // NLE-CLIPBOARD-INFO. `clipboard-info` (a VERBS word, the `Clipboard ?` button) reads the editor's clipboard (SR854's pub
 // `EditorState.clipboard`: each entry the track index and kind recorded at copy time, and the clip) and leaves the face
@@ -19763,6 +19773,7 @@ fn clipboard_track(tl: &Timeline, track: usize, kind: Kind) -> String {
 /// sibling branch) once it lands.
 fn clipboard_len(tl: &Timeline, t: i64) -> String {
     tl.fps().map_or_else(|| t.to_string(), |f| timeline_core::edl::timecode(t, f))
+}
 // ---- STRIAVIEWTRANSITION (LEDGER SR9507): view-selection shows a selected transition (named tail block) ----
 // NLE-VIEW-SELECTION-TRANSITION. The parent's span-and-row choice, lifted into one fn so `view-selection` keeps one road:
 // a clip selection gives the primary's row and the set's first `at` to its last `end` (exactly the parent's fold); with

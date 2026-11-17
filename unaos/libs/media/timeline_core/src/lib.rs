@@ -8061,6 +8061,8 @@ impl Track {
     /// there (`None`: black, a transition from / to black).
     pub fn transition_clips(&self, at: i64) -> (Option<&Clip>, Option<&Clip>) {
         (self.clips.iter().find(|c| c.end() == at), self.clips.iter().find(|c| c.at == at))
+    }
+}
 // ---- STRIACLIPSATWALK (LEDGER SR9481): the clips under one tick, in the walk order (named tail block) ----
 // NLE-SELECT-HERE-ONE-WALK. THE track walk the words that ask "what is under the playhead" share: video tracks from the
 // top down, then audio from A1, ONE `Timeline::clip_at` per track; the picks `(track, clip)` in that order. Its callers:

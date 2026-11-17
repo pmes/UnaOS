@@ -12479,6 +12479,8 @@ mod striamarkerevery_tests {
         big.timeline = big.timeline.mark(0, "A").unwrap().mark(25, "B").unwrap();
         assert_eq!(big.marker_every_ticks(Some(EveryStep::Secs(1))).map(|g| g.len()), Ok(502), "500 to add passes the cap");
         assert_eq!(big.marker_every_ticks(Some(EveryStep::Secs(600))), Ok(alloc::vec![0]));
+    }
+}
 
 // ---- STRIAMARKERKEEPMARKS (LEDGER SR9479): marker-keep-marks removes every marker outside the export marks (named tail block) ----
 // `marker-keep-marks` removes every marker whose tick lies OUTSIDE the export marks (before the in mark, or at or after the
@@ -12491,110 +12493,6 @@ impl EditorState {
     /// STRIAMARKERCLEARMARKS (SR9457) under its old name: [`EditorState::marker_remove_marks`] with `inside` true.
     pub fn marker_clear_marks(&mut self) -> Result<usize, EditError> {
         self.marker_remove_marks(true)
-    }
-}
-// ---- STRIAMARKEREVERYTC (LEDGER SR9489): marker-every takes its step as seconds, frames or a timecode (named tail block) ----
-// `marker-every 10` (whole seconds), `marker-every 12f` (frames: ticks on a whole-rate timeline) or `marker-every
-// 00:00:02:12` (a timecode through THE core's one parser `edl::parse_tc`): SR9459's word fn returns the [`EveryStep`] and
-// its plan fn turns it into ticks by [`EveryStep::ticks`]; a step of 1 tick up to 600 seconds, the 500 cap unchanged; a
-// timeline with no whole frame rate refuses every form. The one refusal text names all three forms.
-/// STRIAMARKEREVERYTC (SR9489): the refusal for a bare word or a bad step, naming all three forms.
-pub const MARKER_EVERY_FORMS: &str = "give a step as whole seconds (10), frames (12f) or a timecode (00:00:02:12), from 1 frame to 600 seconds";
-/// STRIAMARKEREVERYTC (SR9489): the step of `marker-every` with its unit, as [`marker_every_word`] reads it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum EveryStep<'a> {
-    /// Whole seconds in [`MARKER_EVERY_SECS`].
-    Secs(u32),
-    /// Frames (>= 1), written `<n>f`.
-    Frames(u32),
-    /// A timecode `HH:MM:SS:FF`, parsed against the timeline's rate by `edl::parse_tc`.
-    Tc(&'a str),
-}
-impl core::fmt::Display for EveryStep<'_> {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        match self {
-            EveryStep::Secs(n) => write!(f, "{n}"),
-            EveryStep::Frames(n) => write!(f, "{n}f"),
-            EveryStep::Tc(s) => f.write_str(s),
-        }
-    }
-}
-impl EveryStep<'_> {
-    /// STRIAMARKEREVERYTC (SR9489): the step in ticks at `fps` (frames are ticks); `Step` for a timecode `edl::parse_tc`
-    /// refuses or a step outside 1 tick ..= 600 seconds.
-    pub fn ticks(&self, fps: u32) -> Result<i64, MarkerEvery> {
-        let t = match *self {
-            EveryStep::Secs(n) => i64::from(n) * i64::from(fps),
-            EveryStep::Frames(n) => i64::from(n),
-            EveryStep::Tc(s) => edl::parse_tc(s, fps, 0).map_err(|_| MarkerEvery::Step)?,
-        };
-        if t < 1 || t > 600 * i64::from(fps) {
-            return Err(MarkerEvery::Step);
-        }
-        Ok(t)
-    }
-    /// STRIAMARKEREVERYTC (SR9489): the tick wording of the nothing-to-add refusal: `10-second` for seconds, the step as
-    /// written for frames and a timecode (`12f`, `00:00:02:12`).
-    pub fn unit_label(&self) -> alloc::string::String {
-        use alloc::string::ToString;
-        match self {
-            EveryStep::Secs(n) => alloc::format!("{n}-second"),
-            other => other.to_string(),
-        }
-    }
-}
-#[cfg(test)]
-mod striamarkereverytc_tests {
-    use super::*;
-    use crate::{Clip, Kind, Timebase, Timeline};
-    fn st(len: i64) -> EditorState {
-        let mut tl = Timeline::new(25);
-        let a = tl.add_source("A", len + 10);
-        tl.add_track(Kind::Video);
-        tl.tracks[0].clips = alloc::vec![Clip::new(a, 0, len, 0)];
-        EditorState::new(tl)
-    }
-    /// STRIAMARKEREVERYTC M3: the word reads the three forms; `0f` and a bare `f` are bad; a timecode is kept as written.
-    #[test]
-    fn striamarkereverytc_word_forms() {
-        assert_eq!(marker_every_word("marker-every 12f"), Some(Some(EveryStep::Frames(12))));
-        assert_eq!(marker_every_word("marker-every 1f"), Some(Some(EveryStep::Frames(1))));
-        assert_eq!(marker_every_word("marker-every 00:00:02:12"), Some(Some(EveryStep::Tc("00:00:02:12"))));
-        assert_eq!(marker_every_word("marker-every 10"), Some(Some(EveryStep::Secs(10))));
-        for bad in ["marker-every 0f", "marker-every f", "marker-every -3f", "marker-every 12F"] {
-            assert_eq!(marker_every_word(bad), Some(None), "{bad}");
-        }
-        assert_eq!(alloc::format!("{}", EveryStep::Frames(12)), "12f");
-        assert_eq!(EveryStep::Secs(10).unit_label(), "10-second");
-        assert_eq!(EveryStep::Tc("00:00:02:12").unit_label(), "00:00:02:12");
-    }
-    /// STRIAMARKEREVERYTC M3: each form into ticks at 25 fps, the 1-tick and 600-second limits, a refused timecode, no
-    /// rate refuses frames and timecodes, and the word marks in ONE commit.
-    #[test]
-    fn striamarkereverytc_ticks_and_limits() {
-        assert_eq!(EveryStep::Frames(12).ticks(25), Ok(12));
-        assert_eq!(EveryStep::Tc("00:00:01:00").ticks(25), EveryStep::Secs(1).ticks(25));
-        assert_eq!(EveryStep::Tc("00:00:02:12").ticks(25), Ok(62));
-        assert_eq!(EveryStep::Tc("00:10:00:00").ticks(25), Ok(15000));
-        for bad in ["00:00:00:00", "00:00:00:25", "00;00;01;00", "00:10:00:01", "1:2"] {
-            assert_eq!(EveryStep::Tc(bad).ticks(25), Err(MarkerEvery::Step), "{bad}");
-        }
-        assert_eq!(EveryStep::Frames(15001).ticks(25), Err(MarkerEvery::Step));
-        assert_eq!(EveryStep::Frames(15000).ticks(25), Ok(15000));
-        let mut s = st(50);
-        assert_eq!(s.marker_every_ticks(Some(EveryStep::Frames(12))), Ok(alloc::vec![0, 12, 24, 36, 48]));
-        assert_eq!(s.marker_every_ticks(Some(EveryStep::Tc("00:00:01:00"))), Ok(alloc::vec![0, 25]));
-        assert_eq!(s.marker_every_ticks(Some(EveryStep::Tc("00:00:00:25"))), Err(MarkerEvery::Step));
-        assert_eq!(s.verb("marker-every 12f"), Some(Ok(())));
-        assert_eq!(s.timeline.markers.len(), 5);
-        assert_eq!(s.undo_depth(), 1);
-        assert_eq!(s.verb("marker-every 00:00:00:10"), Some(Ok(())));
-        assert_eq!(s.undo_depth(), 2);
-        assert_eq!(s.verb("marker-every 0f"), Some(Err(EditError::Marker)));
-        assert_eq!(s.undo_depth(), 2, "a refusal commits nothing");
-        s.timeline.tb = Timebase { num: 1001, den: 30000 };
-        assert_eq!(s.marker_every_ticks(Some(EveryStep::Frames(12))), Err(MarkerEvery::NoRate));
-        assert_eq!(s.marker_every_ticks(Some(EveryStep::Tc("00:00:01:00"))), Err(MarkerEvery::NoRate));
     }
 }
 
@@ -12666,6 +12564,120 @@ mod striamarkerkeepmarks_tests {
         assert!(s.timeline.markers.is_empty());
         assert!(!marker_keep_marks_word("marker-keep") && marker_keep_marks_word(" marker-keep-marks "));
     }
+}
+
+// ---- STRIAMARKEREVERYTC (LEDGER SR9489): marker-every takes its step as seconds, frames or a timecode (named tail block) ----
+// `marker-every 10` (whole seconds), `marker-every 12f` (frames: ticks on a whole-rate timeline) or `marker-every
+// 00:00:02:12` (a timecode through THE core's one parser `edl::parse_tc`): SR9459's word fn returns the [`EveryStep`] and
+// its plan fn turns it into ticks by [`EveryStep::ticks`]; a step of 1 tick up to 600 seconds, the 500 cap unchanged; a
+// timeline with no whole frame rate refuses every form. The one refusal text names all three forms.
+
+/// STRIAMARKEREVERYTC (SR9489): the refusal for a bare word or a bad step, naming all three forms.
+pub const MARKER_EVERY_FORMS: &str = "give a step as whole seconds (10), frames (12f) or a timecode (00:00:02:12), from 1 frame to 600 seconds";
+
+/// STRIAMARKEREVERYTC (SR9489): the step of `marker-every` with its unit, as [`marker_every_word`] reads it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EveryStep<'a> {
+    /// Whole seconds in [`MARKER_EVERY_SECS`].
+    Secs(u32),
+    /// Frames (>= 1), written `<n>f`.
+    Frames(u32),
+    /// A timecode `HH:MM:SS:FF`, parsed against the timeline's rate by `edl::parse_tc`.
+    Tc(&'a str),
+}
+
+impl core::fmt::Display for EveryStep<'_> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            EveryStep::Secs(n) => write!(f, "{n}"),
+            EveryStep::Frames(n) => write!(f, "{n}f"),
+            EveryStep::Tc(s) => f.write_str(s),
+        }
+    }
+}
+
+impl EveryStep<'_> {
+    /// STRIAMARKEREVERYTC (SR9489): the step in ticks at `fps` (frames are ticks); `Step` for a timecode `edl::parse_tc`
+    /// refuses or a step outside 1 tick ..= 600 seconds.
+    pub fn ticks(&self, fps: u32) -> Result<i64, MarkerEvery> {
+        let t = match *self {
+            EveryStep::Secs(n) => i64::from(n) * i64::from(fps),
+            EveryStep::Frames(n) => i64::from(n),
+            EveryStep::Tc(s) => edl::parse_tc(s, fps, 0).map_err(|_| MarkerEvery::Step)?,
+        };
+        if t < 1 || t > 600 * i64::from(fps) {
+            return Err(MarkerEvery::Step);
+        }
+        Ok(t)
+    }
+    /// STRIAMARKEREVERYTC (SR9489): the tick wording of the nothing-to-add refusal: `10-second` for seconds, the step as
+    /// written for frames and a timecode (`12f`, `00:00:02:12`).
+    pub fn unit_label(&self) -> alloc::string::String {
+        use alloc::string::ToString;
+        match self {
+            EveryStep::Secs(n) => alloc::format!("{n}-second"),
+            other => other.to_string(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod striamarkereverytc_tests {
+    use super::*;
+    use crate::{Clip, Kind, Timebase, Timeline};
+
+    fn st(len: i64) -> EditorState {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", len + 10);
+        tl.add_track(Kind::Video);
+        tl.tracks[0].clips = alloc::vec![Clip::new(a, 0, len, 0)];
+        EditorState::new(tl)
+    }
+
+    /// STRIAMARKEREVERYTC M3: the word reads the three forms; `0f` and a bare `f` are bad; a timecode is kept as written.
+    #[test]
+    fn striamarkereverytc_word_forms() {
+        assert_eq!(marker_every_word("marker-every 12f"), Some(Some(EveryStep::Frames(12))));
+        assert_eq!(marker_every_word("marker-every 1f"), Some(Some(EveryStep::Frames(1))));
+        assert_eq!(marker_every_word("marker-every 00:00:02:12"), Some(Some(EveryStep::Tc("00:00:02:12"))));
+        assert_eq!(marker_every_word("marker-every 10"), Some(Some(EveryStep::Secs(10))));
+        for bad in ["marker-every 0f", "marker-every f", "marker-every -3f", "marker-every 12F"] {
+            assert_eq!(marker_every_word(bad), Some(None), "{bad}");
+        }
+        assert_eq!(alloc::format!("{}", EveryStep::Frames(12)), "12f");
+        assert_eq!(EveryStep::Secs(10).unit_label(), "10-second");
+        assert_eq!(EveryStep::Tc("00:00:02:12").unit_label(), "00:00:02:12");
+    }
+
+    /// STRIAMARKEREVERYTC M3: each form into ticks at 25 fps, the 1-tick and 600-second limits, a refused timecode, no
+    /// rate refuses frames and timecodes, and the word marks in ONE commit.
+    #[test]
+    fn striamarkereverytc_ticks_and_limits() {
+        assert_eq!(EveryStep::Frames(12).ticks(25), Ok(12));
+        assert_eq!(EveryStep::Tc("00:00:01:00").ticks(25), EveryStep::Secs(1).ticks(25));
+        assert_eq!(EveryStep::Tc("00:00:02:12").ticks(25), Ok(62));
+        assert_eq!(EveryStep::Tc("00:10:00:00").ticks(25), Ok(15000));
+        for bad in ["00:00:00:00", "00:00:00:25", "00;00;01;00", "00:10:00:01", "1:2"] {
+            assert_eq!(EveryStep::Tc(bad).ticks(25), Err(MarkerEvery::Step), "{bad}");
+        }
+        assert_eq!(EveryStep::Frames(15001).ticks(25), Err(MarkerEvery::Step));
+        assert_eq!(EveryStep::Frames(15000).ticks(25), Ok(15000));
+        let mut s = st(50);
+        assert_eq!(s.marker_every_ticks(Some(EveryStep::Frames(12))), Ok(alloc::vec![0, 12, 24, 36, 48]));
+        assert_eq!(s.marker_every_ticks(Some(EveryStep::Tc("00:00:01:00"))), Ok(alloc::vec![0, 25]));
+        assert_eq!(s.marker_every_ticks(Some(EveryStep::Tc("00:00:00:25"))), Err(MarkerEvery::Step));
+        assert_eq!(s.verb("marker-every 12f"), Some(Ok(())));
+        assert_eq!(s.timeline.markers.len(), 5);
+        assert_eq!(s.undo_depth(), 1);
+        assert_eq!(s.verb("marker-every 00:00:00:10"), Some(Ok(())));
+        assert_eq!(s.undo_depth(), 2);
+        assert_eq!(s.verb("marker-every 0f"), Some(Err(EditError::Marker)));
+        assert_eq!(s.undo_depth(), 2, "a refusal commits nothing");
+        s.timeline.tb = Timebase { num: 1001, den: 30000 };
+        assert_eq!(s.marker_every_ticks(Some(EveryStep::Frames(12))), Err(MarkerEvery::NoRate));
+        assert_eq!(s.marker_every_ticks(Some(EveryStep::Tc("00:00:01:00"))), Err(MarkerEvery::NoRate));
+    }
+}
 
 // ---- STRIAFILLGAPSPARTIAL (LEDGER SR9470): `fill-gaps partial` fills a short source's gap as far as it allows (named tail block) ----
 // The argument `partial` on `fill-gaps` / `fill-gaps-before` puts SR9379's ONE `fill_step` in its partial mode: the gap a
@@ -12743,7 +12755,7 @@ pub fn fill_gaps_note_parts(word: &str, filled: usize, parts: usize, skipped: us
     }
     let at = note.find(" filled").map_or(note.len(), |i| i + " filled".len());
     alloc::format!("{}, {parts} part{} filled{}", &note[..at], if parts == 1 { "" } else { "s" }, &note[at..])
-
+}
 // ---- STRIAMARKERSNAP (LEDGER SR9477): marker-snap moves markers onto the nearest clip edge (named tail block) ----
 // `marker-snap` moves every marker within one second (inclusive; `Timeline::fps`, 25 ticks when the rate is not an
 // integer, as the ruler and the face's clock read it) of a clip edge (THE edge walk `jump_targets(Jump::Cut)`, every
@@ -12862,6 +12874,7 @@ mod striamarkersnap_tests {
         assert_eq!(ticks(&r), alloc::vec![40, 66]);
         assert!(!marker_snap_word("marker snap") && marker_snap_word(" marker-snap "));
     }
+}
 // ---- STRIASELECTSAMEATTRS (LEDGER SR9480): select every clip whose values equal the primary's (named tail block) ----
 // NLE-SELECT-SAME-ATTRS. `select-same-attrs` (through the parent chain's `attrs_clip_verb`) walks every clip in track then
 // index order and keeps those whose values equal the primary selected clip's under [`attrs_differ`], the one field-by-field
@@ -12985,7 +12998,8 @@ mod striamarkermarksranges_tests {
         assert_eq!(s.marker_clear_marks(), Err(EditError::Marker));
         assert_eq!(s.marker_keep_marks(), Err(EditError::Marker));
         assert_eq!((s.undo_depth(), s.marker_straddles()), (depth + 2, 1));
-
+    }
+}
 // ---- STRIASELECTHEREKIND (LEDGER SR9496): select-here video|audio, the walk filtered by track kind (named tail block) ----
 // NLE-SELECT-HERE-KIND. `select-here video` / `select-here audio` select only the clips under the playhead on tracks of
 // that kind: the picks of THE one walk `Timeline::clips_at` (SR9481) through ONE filter on the track kind, set through
@@ -13229,6 +13243,8 @@ mod striaplayheadsnap_tests {
         assert_eq!(e.verb("playhead-snap"), Some(Ok(())));
         assert_eq!(e.playhead, 0);
         assert!(!playhead_snap_word("playhead snap") && playhead_snap_word(" playhead-snap "));
+    }
+}
 // ---- STRIASELECTSAMEFAMILY (LEDGER SR9503): select-same-attrs on one family (named tail block) ----
 // NLE-SELECT-SAME-ATTRS-FAMILY. `select-same-attrs gain|fades|opacity` (the family through `MatchAttrs::word`, the one
 // word table; the bare word is `MatchAttrs::ALL`, the parent's) reads only that family's flags of the ONE comparison

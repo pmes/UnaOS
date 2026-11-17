@@ -8915,8 +8915,8 @@ fn striaclipsatwalk_order_on_three_tracks() {
     st.seek(2);
     assert_eq!(st.select_here(), Ok(()));
     assert_eq!(st.selection, tl.clips_at(2).first().copied(), "select-here's primary is the walk's first pick");
+}
 // ---- STRIAFILLGAPSPARTIAL (LEDGER SR9470): `fill-gaps partial` fills a short source's gap as far as it allows (named tail block) ----
-
 /// SR9420's short-source track (B 0..10 of a 12-tick source, a 10-tick gap after it): `fill-gaps partial` trims B out to
 /// its source's end (B ends at 32) and fills X's gap whole, counted `(1 filled, 1 part, 0 skipped)` in ONE undo step;
 /// `verb("fill-gaps partial")` is the same edit; without `partial` the walk still skips B, as the parent.
@@ -8948,7 +8948,6 @@ fn striafillgapspartial_out_edge_part_fill() {
     assert_eq!(fill_gaps_note_parts("fill-gaps", 1, 0, 1), fill_gaps_note("fill-gaps", 1, 1));
     println!("striafillgapspartial: short B to 32, X whole -> {}", fill_gaps_note_parts("fill-gaps", 1, 1, 0));
 }
-
 /// `fill-gaps-before partial`: a clip with 3 source ticks before its in point and a 15-tick gap moves its start back 3
 /// (a part), a clip with room fills whole, a clip with no room at all (`src_in` 0) is skipped with trim_in's refusal, in
 /// ONE commit; a lone clip with no room refuses as the parent does and nothing moves.
@@ -8983,7 +8982,6 @@ fn striafillgapspartial_in_edge_part_skip_and_refuse() {
     assert_eq!((lone.timeline.clone(), lone.undo_depth()), (one, 0));
     println!("striafillgapspartial: in edge starts 5,27,40 -> {}; lone {refusal}", fill_gaps_note_parts("fill-gaps-before", 1, 1, 1));
 }
-
 /// The argument is `partial` or nothing: `fill_gaps_args` reads both words with and without it, any other argument is
 /// `None` and `fill_gaps_bad_arg` names it (`fill-gaps: 'bogus' is not partial`); other words are neither.
 #[test]
@@ -8999,7 +8997,7 @@ fn striafillgapspartial_args() {
     assert_eq!(fill_gaps_bad_arg("fill-gaps-before 3").as_deref(), Some("fill-gaps-before: '3' is not partial"));
     assert_eq!((fill_gaps_bad_arg("fill-gaps"), fill_gaps_bad_arg("fill-gaps partial"), fill_gaps_bad_arg("fill-gap x").as_deref()), (None, None, Some("fill-gap: 'x' is not partial"))); // STRIAFILLGAPPARTIAL (SR9498): refused by name
     println!("striafillgapspartial: args ok; {}", fill_gaps_bad_arg("fill-gaps bogus").unwrap());
-
+}
 // ---- STRIASELECTSAMEATTRS (LEDGER SR9480): select every clip whose values equal the primary's (named tail block) ----
 
 /// `select-same-attrs` keeps the primary and selects every clip whose values equal its values (an audio clip on gain and
@@ -9115,6 +9113,7 @@ fn striafillgappartial_in_edge_and_no_room() {
     assert_eq!(st.verb("fill-gap-before partial"), Some(Err(refusal)));
     assert_eq!((st.timeline.clone(), st.undo_depth()), (tl, 0));
     println!("striafillgappartial: fill-gap-before partial -> at 27; no room {refusal}");
+}
 // ---- STRIASELECTSAMEFAMILY (LEDGER SR9503): select-same-attrs on one family (named tail block) ----
 
 /// `select-same-attrs gain|fades|opacity` reads one family of the parent's comparison: from the opaque video primary
