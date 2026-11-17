@@ -26274,4 +26274,52 @@ fn striatransitioninfo_face_notes() {
     assert!(face.verb("transition-info"));
     assert_eq!(face.note.as_deref(), Some("transition-info: W001 on V1 at 00:00:00:10, 00:00:00:04, inout"));
     println!("striatransitioninfo: {:?}", face.note);
+
+// ---- STRIAMARKERINFO (LEDGER SR9440): marker-info on the face, the note (named tail block) ----
+
+/// `marker-info` sits before `help`; it notes the marker under the playhead, else the nearest (a tie: the earlier), with
+/// its place in time order and its distance from the playhead; nothing moves, nothing is committed, nothing is dirtied.
+#[test]
+fn striamarkerinfo_face_word_notes_the_nearest_marker() {
+    let help = VERBS.iter().position(|v| *v == "help").unwrap();
+    assert!(VERBS.iter().position(|v| *v == "marker-info").is_some_and(|i| i < help), "marker-info before help");
+    let mut f = striamarkerjumpkeys_face();
+    f.state.timeline = f.state.timeline.mark(12, "M1").unwrap().mark(20, "M2").unwrap();
+    assert!(f.verb("in"));
+    let (tl, depth, marks, sel, dirty) = (f.state.timeline.clone(), f.state.undo_depth(), f.marks(), f.state.selection, f.dirty());
+    for (ph, want) in [
+        (12, "marker-info: M1 at 00:00:00:12, 1 of 2"),
+        (15, "marker-info: M1 at 00:00:00:12, 1 of 2, 00:00:00:03 before the playhead"),
+        (17, "marker-info: M2 at 00:00:00:20, 2 of 2, 00:00:00:03 after the playhead"),
+        (16, "marker-info: M1 at 00:00:00:12, 1 of 2, 00:00:00:04 before the playhead"),
+        (0, "marker-info: M1 at 00:00:00:12, 1 of 2, 00:00:00:12 after the playhead"),
+        (30, "marker-info: M2 at 00:00:00:20, 2 of 2, 00:00:00:10 before the playhead"),
+    ] {
+        f.state.seek(ph);
+        let _ = f.last_error.take();
+        assert!(f.verb("marker-info"), "{ph}");
+        assert_eq!(f.note.take().as_deref(), Some(want), "{ph}");
+        assert_eq!(f.last_error, None, "{ph}");
+        assert_eq!((f.state.playhead, f.state.undo_depth(), f.marks(), f.state.selection, f.dirty()), (ph, depth, marks, sel, dirty), "{ph}");
+        assert_eq!(f.state.timeline, tl, "{ph}");
+    }
+    println!("striamarkerinfo: under / before / after / tie / ends noted, nothing committed");
+}
+
+/// No marker notes so; with a non-integral time base the times are ticks and the distance a pluralised tick count.
+#[test]
+fn striamarkerinfo_no_marker_and_tick_form() {
+    let mut f = striamarkerjumpkeys_face();
+    assert!(f.verb("marker-info"));
+    assert_eq!(f.note.take().as_deref(), Some("marker-info: no marker"));
+    f.state.timeline = f.state.timeline.mark(12, "M1").unwrap().mark(20, "M2").unwrap();
+    f.state.timeline.tb = timeline_core::Timebase { num: 1001, den: 30000 };
+    f.state.seek(15);
+    assert!(f.verb("marker-info"));
+    assert_eq!(f.note.take().as_deref(), Some("marker-info: M1 at 12, 1 of 2, 3 ticks before the playhead"));
+    f.state.seek(13);
+    assert!(f.verb("marker-info"));
+    assert_eq!(f.note.take().as_deref(), Some("marker-info: M1 at 12, 1 of 2, 1 tick before the playhead"));
+    assert_eq!(f.state.undo_depth(), 0);
+    println!("striamarkerinfo: no marker / tick form noted");
 }
