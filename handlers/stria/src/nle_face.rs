@@ -155,7 +155,7 @@ pub fn synth_fixture() -> (Timeline, Sources) {
 /// The transport verbs a button (or the headless witness) fires as `SMessage::Input { target: SURFACE, text }`.
 /// NLESIZEPOLICYUI (SR402): `size` cycles the selected clip's reel's size policy (timeline_core's `EditorState::verb`).
 /// NLEHOSTSAVE (SR677): `save` writes the timeline to the document's path through timeline_core's ONE writer.
-pub const VERBS: [&str; 38] = ["play", "prev", "next", "split", "delete", "undo", "redo", "zoom-", "zoom+", "[", "]", "{", "}", "lift", "size", "save", "export", "in", "out", "kind", "ease", "slip-", "slip+", "slide-", "slide+", "opacity-", "opacity+", "opacity-key", "opacity-unkey", "rows-", "rows+", "rows0", "rows-up", "rows-down", "view-info", "select-view", "view-selection", "help"]; // STRIAVIEWSELECTION (SR9490): `view-selection` brings the selection into view (view only, file tail); STRIASELECTVIEW (SR9473): `select-view` selects the clips wholly in view (view only, file tail); STRIAVIEWINFO (SR9449): `view-info` notes the shown time span and rows (view only, file tail); STRIATRACKHEIGHTSCROLL (SR9356): `rows-up` / `rows-down` step the tracks band's first shown row (view only, refused by name at either end, file tail); STRIATRACKHEIGHT (SR9290): `rows-` / `rows+` / `rows0` step the face's row height ladder (view only, file tail); STRIAOPACITYKEYSFACE (SR9085): `opacity-key` / `opacity-unkey` are transport buttons (the point at the playhead); STRIAOPACITYFACE (SR898): `opacity-` / `opacity+` step the selection's opacity 10 % (file tail); NLEFACEEXPORT (SR694): `export [<dir>] [h264|png|i420|y4m|raw]` off the face's thread (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` cycle the selected transition (file tail); NLE5DEXPORTRANGE (SR717): `in` / `out` mark the export range (file tail); NLE3ESLIPFACE (SR737): one-frame slip / slide (file tail); NLE5DKEYSHELPBUTTON (SR765): help (file tail)
+pub const VERBS: [&str; 39] = ["play", "prev", "next", "split", "delete", "undo", "redo", "zoom-", "zoom+", "[", "]", "{", "}", "lift", "size", "save", "export", "in", "out", "kind", "ease", "slip-", "slip+", "slide-", "slide+", "opacity-", "opacity+", "opacity-key", "opacity-unkey", "rows-", "rows+", "rows0", "rows-up", "rows-down", "view-info", "select-view", "view-selection", "view-marks", "help"]; // STRIAVIEWMARKS (SR9523): `view-marks` pages the view to the in .. out marks (view only, file tail); STRIAVIEWSELECTION (SR9490): `view-selection` brings the selection into view (view only, file tail); STRIASELECTVIEW (SR9473): `select-view` selects the clips wholly in view (view only, file tail); STRIAVIEWINFO (SR9449): `view-info` notes the shown time span and rows (view only, file tail); STRIATRACKHEIGHTSCROLL (SR9356): `rows-up` / `rows-down` step the tracks band's first shown row (view only, refused by name at either end, file tail); STRIATRACKHEIGHT (SR9290): `rows-` / `rows+` / `rows0` step the face's row height ladder (view only, file tail); STRIAOPACITYKEYSFACE (SR9085): `opacity-key` / `opacity-unkey` are transport buttons (the point at the playhead); STRIAOPACITYFACE (SR898): `opacity-` / `opacity+` step the selection's opacity 10 % (file tail); NLEFACEEXPORT (SR694): `export [<dir>] [h264|png|i420|y4m|raw]` off the face's thread (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` cycle the selected transition (file tail); NLE5DEXPORTRANGE (SR717): `in` / `out` mark the export range (file tail); NLE3ESLIPFACE (SR737): one-frame slip / slide (file tail); NLE5DKEYSHELPBUTTON (SR765): help (file tail)
 
 /// One editor window's model: the state, the media, the canvas size and pixel order, the transport.
 pub struct Face {
@@ -240,7 +240,7 @@ impl Face {
     }
     /// A transport verb ([`VERBS`]); false for any other word.
     pub fn verb(&mut self, v: &str) -> bool {
-        if let Some(r) = self.view_selection_word(v) { return r; } if let Some(r) = self.select_view_word(v) { return r; } if let Some(r) = self.view_info_word(v) { return r; } if let Some(r) = self.rows_word(v) { return r; } if let Some(r) = self.opacity_key_word(v) { return r; } if let Some(r) = self.opacity_word(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } // STRIAVIEWSELECTION (SR9490): bring the selection into view, view only (file tail); STRIASELECTVIEW (SR9473): select the clips wholly in view, view only (file tail); STRIAVIEWINFO (SR9449): the shown span and rows note, view only (file tail); STRIATRACKHEIGHT (SR9290): the row height view words, no undo step (file tail); STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` and their note (file tail); STRIAOPACITYFACE (SR898): the opacity step words name the percent (file tail); NLEHOSTSAVE (SR677): the save verb (file tail)
+        if let Some(r) = self.view_marks_word(v) { return r; } if let Some(r) = self.view_selection_word(v) { return r; } if let Some(r) = self.select_view_word(v) { return r; } if let Some(r) = self.view_info_word(v) { return r; } if let Some(r) = self.rows_word(v) { return r; } if let Some(r) = self.opacity_key_word(v) { return r; } if let Some(r) = self.opacity_word(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } // STRIAVIEWMARKS (SR9523): page the view to the marks, view only (file tail); STRIAVIEWSELECTION (SR9490): bring the selection into view, view only (file tail); STRIASELECTVIEW (SR9473): select the clips wholly in view, view only (file tail); STRIAVIEWINFO (SR9449): the shown span and rows note, view only (file tail); STRIATRACKHEIGHT (SR9290): the row height view words, no undo step (file tail); STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` and their note (file tail); STRIAOPACITYFACE (SR898): the opacity step words name the percent (file tail); NLEHOSTSAVE (SR677): the save verb (file tail)
         let r = match v {
             "play" => {
                 self.playing = !self.playing;
@@ -3688,7 +3688,7 @@ mod striaselectview_tests {
 // state only: no `EditorState::verb`, no undo step, not dirty; the playhead, zoom and selection untouched.
 
 impl Face {
-    /// STRIAVIEWSELECTION: `view-selection` brings the selection into view (true: taken); `None` for any other word; STRIAVIEWTRANSITION (SR9507): a selected transition when no clip is.
+    /// STRIAVIEWSELECTION: `view-selection` brings the selection into view (true: taken); `None` for any other word; STRIAVIEWTRANSITION (SR9507): a selected transition when no clip is; STRIAVIEWMARKS (SR9523): its tail is `view_span_show`.
     fn view_selection_word(&mut self, v: &str) -> Option<bool> {
         if v != "view-selection" {
             return None;
@@ -3697,19 +3697,7 @@ impl Face {
             self.last_error = Some("view-selection: nothing is selected".to_string());
             return Some(true);
         };
-        let (_, first, last, shown) = self.view_shown();
-        let span_in = s >= first && e <= last + 1;
-        if span_in && shown.contains(&row) {
-            self.note = Some("view-selection: the selection is already in view".to_string());
-            return Some(true);
-        }
-        self.show_row(row);
-        if !span_in {
-            self.view = Some((s.max(0), self.state.playhead));
-        }
-        let (_, first, last, _) = self.view_shown();
-        let tl = &self.state.timeline;
-        self.note = Some(format!("view-selection: showing {} .. {}, row {}", view_info_time(tl, first), view_info_time(tl, last), row + 1));
+        self.view_span_show("view-selection", "the selection is", Some(row), s, e);
         Some(true)
     }
 }
@@ -3866,5 +3854,135 @@ mod striaviewtransition_tests {
         assert_eq!(f.note.as_deref(), Some("view-selection: showing 00:00:00:00 .. 00:00:01:14, row 1"));
         assert_eq!((f.row0(), f.layout().t0, f.state.playhead, f.state.undo_depth(), f.last_error.take()), (0, 0, 0, 0, None));
         println!("striaviewtransition: {:?}", f.note);
+    }
+}
+
+// ---- STRIAVIEWMARKS (LEDGER SR9523): view-marks pages the view to the marks (named tail block) ----
+// NLE-VIEW-MARKS. `view-marks` (VERBS, the `View Marks` button before help) pages the view so the export marks' span is
+// shown: both set is `[in, out)` (out exclusive, as the export range reads it), one set is that mark as a one-tick point
+// `[m, m + 1)`, neither refuses by name. The band row does not move (marks have no row). The parent's tail (the in-view
+// test against [`Face::view_shown`], [`Face::show_row`], the wheel anchor `Face.view` and the note through
+// `view_info_time`) is ONE fn, [`Face::view_span_show`], that `view-selection` and `view-marks` both call. View state
+// only: no `EditorState::verb`, no undo step, not dirty; the playhead, zoom, selection and marks untouched.
+
+impl Face {
+    /// STRIAVIEWMARKS: `view-marks` pages the view to the in .. out marks (true: taken); `None` for any other word.
+    fn view_marks_word(&mut self, v: &str) -> Option<bool> {
+        if v != "view-marks" {
+            return None;
+        }
+        let (s, e) = match self.state.timeline.marks {
+            (Some(a), Some(b)) => (a, b),
+            (Some(m), None) | (None, Some(m)) => (m, m + 1),
+            (None, None) => {
+                self.last_error = Some("view-marks: no in or out mark is set".to_string());
+                return Some(true);
+            }
+        };
+        self.view_span_show("view-marks", "the marks are", None, s, e);
+        Some(true)
+    }
+    /// STRIAVIEWMARKS: bring the tick span `[s, e)` (and track row `row`, when given) into view and leave the note
+    /// `<word>: showing <first> .. <last>[, row <n>]`, or `<word>: <already> already in view` when nothing needs to move.
+    fn view_span_show(&mut self, word: &str, already: &str, row: Option<usize>, s: i64, e: i64) {
+        let (_, first, last, shown) = self.view_shown();
+        let span_in = s >= first && e <= last + 1;
+        if span_in && row.map_or(true, |r| shown.contains(&r)) {
+            self.note = Some(format!("{word}: {already} already in view"));
+            return;
+        }
+        if let Some(r) = row {
+            self.show_row(r);
+        }
+        if !span_in {
+            self.view = Some((s.max(0), self.state.playhead));
+        }
+        let (_, first, last, _) = self.view_shown();
+        let tl = &self.state.timeline;
+        let row_note = row.map(|r| format!(", row {}", r + 1)).unwrap_or_default();
+        self.note = Some(format!("{word}: showing {} .. {}{row_note}", view_info_time(tl, first), view_info_time(tl, last)));
+    }
+}
+
+#[cfg(test)]
+mod striaviewmarks_tests {
+    use super::*;
+
+    /// The fixture with the marks set on the timeline before the face is built (so the face is clean).
+    fn marks_face(size: (u32, u32), marks: (Option<i64>, Option<i64>)) -> Face {
+        let (tl, src) = synth_fixture();
+        let mut st = EditorState::new(tl);
+        st.timeline.marks = marks;
+        Face::new(st, src, size, PixelOrder::Rgba, false)
+    }
+
+    /// Neither mark set: the word refuses by name and moves nothing.
+    #[test]
+    fn striaviewmarks_refuses_no_marks() {
+        let mut f = marks_face((320, 160), (None, None));
+        assert!(f.verb("view-marks"));
+        assert_eq!(f.last_error.take(), Some("view-marks: no in or out mark is set".to_string()));
+        assert_eq!((f.layout().t0, f.row0(), f.state.playhead, f.state.undo_depth(), f.dirty()), (0, 0, 0, 0, false));
+        println!("striaviewmarks: refused with no marks");
+    }
+
+    /// The default 320x160 face shows ticks 0..39: marks [5,20) are already in view.
+    #[test]
+    fn striaviewmarks_already_in_view() {
+        let mut f = marks_face((320, 160), (Some(5), Some(20)));
+        assert!(f.verb("view-marks"));
+        assert_eq!(f.note.as_deref(), Some("view-marks: the marks are already in view"));
+        assert_eq!((f.layout().t0, f.row0(), f.state.undo_depth(), f.dirty(), f.last_error.take()), (0, 0, 0, false, None));
+        println!("striaviewmarks: {:?}", f.note);
+    }
+
+    /// At 32 px per tick the page is 10 ticks: marks [25,35) start the page at 25; the playhead, zoom, selection and
+    /// marks are kept; no undo step, not dirty.
+    #[test]
+    fn striaviewmarks_moves_page() {
+        let mut f = marks_face((320, 160), (Some(25), Some(35)));
+        f.state.zoom = 32;
+        assert!(f.verb("view-marks"));
+        assert_eq!(f.note.as_deref(), Some("view-marks: showing 00:00:01:00 .. 00:00:01:09"));
+        assert_eq!((f.layout().t0, f.state.playhead, f.state.zoom, f.state.selection), (25, 0, 32, None));
+        assert_eq!((f.marks(), f.state.undo_depth(), f.dirty(), f.last_error.take()), ((Some(25), Some(35)), 0, false, None));
+        println!("striaviewmarks: {:?}", f.note);
+    }
+
+    /// One mark set is a one-tick point: out 30 alone starts the page at 30; in 12 alone starts it at 12.
+    #[test]
+    fn striaviewmarks_one_mark_is_a_point() {
+        let mut f = marks_face((320, 160), (None, Some(30)));
+        f.state.zoom = 32;
+        assert!(f.verb("view-marks"));
+        assert_eq!(f.note.as_deref(), Some("view-marks: showing 00:00:01:05 .. 00:00:01:14"));
+        assert_eq!((f.layout().t0, f.state.playhead, f.last_error.take()), (30, 0, None));
+        let mut g = marks_face((320, 160), (Some(12), None));
+        g.state.zoom = 32;
+        assert!(g.verb("view-marks"));
+        assert_eq!(g.note.as_deref(), Some("view-marks: showing 00:00:00:12 .. 00:00:00:21"));
+        assert_eq!((g.layout().t0, g.state.playhead, g.last_error.take()), (12, 0, None));
+        println!("striaviewmarks: {:?} / {:?}", f.note, g.note);
+    }
+
+    /// 320x100 after `rows+` shows one row: with the band on row 1 the marks move the page, never the band.
+    #[test]
+    fn striaviewmarks_band_unmoved() {
+        let mut f = marks_face((320, 100), (Some(25), Some(35)));
+        assert!(f.verb("rows+"));
+        f.show_row(1);
+        assert_eq!(f.row0(), 1);
+        f.state.zoom = 32;
+        assert!(f.verb("view-marks"));
+        assert_eq!((f.row0(), f.layout().t0, f.state.playhead, f.state.undo_depth(), f.last_error.take()), (1, 25, 0, 0, None));
+        println!("striaviewmarks: {:?}", f.note);
+    }
+
+    /// `view-marks` is a VERBS word before `help`, and `help` stays last.
+    #[test]
+    fn striaviewmarks_verb_before_help() {
+        let pos = |w: &str| VERBS.iter().position(|v| *v == w);
+        assert!(pos("view-marks").is_some_and(|i| Some(i) < pos("help")));
+        assert_eq!(VERBS.last(), Some(&"help"));
     }
 }
