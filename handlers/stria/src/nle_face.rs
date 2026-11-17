@@ -3264,7 +3264,7 @@ impl Face {
     fn bin_click(&mut self, x: f64, y: f64) -> bool {
         let Some(b) = self.bin() else { return false };
         let tl = &self.state.timeline;
-        let Some(word) = view::bin_hit(tl, b.canvas.0, b.canvas.1, x, y, Some(&self.bin_view), Some(&(|id: timeline_core::SourceId| self.bin_facts(id)) as &dyn Fn(timeline_core::SourceId) -> Option<String>)).and_then(|i| view::bin_word(tl, i)) else { return false }; // STRIABINSORT (SR9214): the slot read through the shown order (file tail)
+        let Some(word) = view::bin_hit(tl, b.canvas.0, b.canvas.1, x, y, Some(&self.bin_view), Some(&(|id: timeline_core::SourceId| self.bin_facts(id)) as &dyn Fn(timeline_core::SourceId) -> Option<String>)).and_then(|i| view::bin_word(tl, i)) else { return self.bin_header_click(x, y) }; // STRIABINSORTMORE (SR9240): the header slot cycles the order (file tail); STRIABINSORT (SR9214): the slot read through the shown order (file tail)
         if let Some(e) = self.bin_lost_at(x, y) { self.last_error = Some(e); return true; } self.verb(&word) // STRIASEQBIN (SR9187): a lost sequence reel's row is refused by name, no edit (file tail)
     }
     /// The bin's pixels (`Role::Bin`): timeline_core view's `paint_bin`, the labels through [`Labels`].
@@ -3431,14 +3431,29 @@ impl Face {
     fn binsort_verb(&mut self, v: &str) -> Option<bool> {
         let (w, rest) = v.split_once(' ').map_or((v, ""), |(w, r)| (w, r.trim()));
         match w {
-            "bin-sort" if rest.is_empty() => self.bin_view.sort = self.bin_view.sort.next(),
-            "bin-sort" => match view::BinSort::named(rest) {
-                Some(s) => self.bin_view.sort = s,
+            "bin-sort" if rest.is_empty() => { self.bin_view.sort = self.bin_view.sort.next(); self.bin_view.desc = false; } // STRIABINSORTMORE (SR9240): the cycle is ascending (file tail)
+            "bin-sort" => match self.bin_view.sort_word(rest) { // STRIABINSORTMORE (SR9240): `<order> [desc]`, a repeat toggles (timeline_core view)
+                Some((s, d)) => { self.bin_view.sort = s; self.bin_view.desc = d; } // STRIABINSORTMORE (SR9240): the order and its direction (timeline_core view)
                 None => self.last_error = Some(format!("bin-sort: unknown order {rest} ({})", view::BinSort::NAMES.join("|"))),
             },
             "bin-filter" => self.bin_view.filter = rest.to_string(),
             _ => return None,
         }
         Some(true)
+    }
+}
+
+// ---- STRIABINSORTMORE (LEDGER SR9240): a click on the bin's header cycles its order (named tail block) ----
+// The header is painted only on a FREE slot (timeline_core view's `bin_top`), so it steals no source row; a click there is
+// the Sort button's word, bare `bin-sort`, through [`Face::verb`]: the next order, ascending, no undo step, not dirty.
+
+impl Face {
+    /// STRIABINSORTMORE: a bin click that hit no row: on the header's slot, `bin-sort` (repaint); anywhere else false.
+    fn bin_header_click(&mut self, x: f64, y: f64) -> bool {
+        let Some(b) = self.bin() else { return false };
+        if !view::bin_header_hit(b.canvas.0, b.canvas.1, x, y, self.bin_top()) {
+            return false;
+        }
+        self.verb("bin-sort")
     }
 }
