@@ -25844,3 +25844,24 @@ fn striaplayaroundfrac_refuses_under_a_frame() {
     assert_eq!((f.last_error, f.playing, f.state.playhead, f.around()), (None, true, 19, Some((21, 20))));
     println!("striaplayaroundfrac: at 2 fps 0.1 0.2 refused; 0.3 played 19..21");
 }
+
+// ---- STRIAATTRSSHOWSET (LEDGER SR9430): the `attrs` note over the selected set on the face (named tail block) ----
+
+/// With two default clips selected (an audio primary, a video member) the face's note is the set head with no error,
+/// no undo step and a clean document; a third member makes a video primary and the head names three clips.
+#[test]
+fn striaattrsshowset_face_set_note() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.select(0, 0).unwrap();
+    face.state.select_add(1, 0).unwrap();
+    assert!(face.verb("attrs"));
+    assert_eq!((face.last_error.take(), face.note.take().as_deref()), (None, Some("attrs: 2 clips, gain 0.0 dB, fades 0/0")));
+    face.state.select_add(0, 1).unwrap();
+    assert!(face.verb("attrs"));
+    assert_eq!((face.last_error.take(), face.note.take().as_deref()), (None, Some("attrs: 3 clips, gain 0.0 dB, fades 0/0, opacity 100%")));
+    assert!(!face.dirty(), "a view word is not an edit");
+    assert_eq!(face.state.undo_depth(), 0);
+    println!("striaattrsshowset: the face's set head");
+}

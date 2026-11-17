@@ -11751,7 +11751,7 @@ impl EditorState {
         let (track, _) = self.selection?;
         let c = self.selected()?;
         let video = self.timeline.tracks.get(track)?.kind == crate::Kind::Video;
-        let mut s = alloc::format!("attrs: {}", c.attrs().text(video));
+        let mut s = self.attrs_show_set(c.attrs(), video); // STRIAATTRSSHOWSET (SR9430): the set's head when more than one clip is selected (file tail)
         if let Some(v) = self.attrs {
             s.push_str(" · slot: ");
             s.push_str(&v.text(true));
@@ -11902,5 +11902,39 @@ mod striamarkerselection_tests {
         assert_eq!(s.marker_clips(), Ok(2), "marker-clips marks the rest of the selection's track through mark_starts");
         assert_eq!(s.undo_depth(), 2);
         assert!(!marker_selection_word("marker-select") && marker_selection_word(" marker-selection "));
+    }
+}
+
+// ---- STRIAATTRSSHOWSET (LEDGER SR9430): the attrs note over the selected set (named tail block) ----
+// NLE-ATTRS-SHOW-SET. With more than one clip in `set` the parent's `attrs_show_note` head covers the set:
+// `attrs: <n> clips, <primary text>` when every member gives the primary's text, else `attrs: <n> clips, 1 differs from
+// the primary: <primary text>` / `<k> differ from the primary: ...`. A member compares with the primary on the parts both
+// have, through the one writer `ClipAttrs::text`: `text(true)` when both sit on video tracks, `text(false)` when either
+// is audio (so a mixed set with matching gain and fades does not differ); a member that names no clip differs. One clip
+// selected reads exactly as the parent's note.
+impl EditorState {
+    /// STRIAATTRSSHOWSET: the head of the `attrs` note for primary values `p` (`video`: the primary sits on a video track).
+    fn attrs_show_set(&self, p: crate::ClipAttrs, video: bool) -> alloc::string::String {
+        let head = p.text(video);
+        let n = self.set.len();
+        if n < 2 {
+            return alloc::format!("attrs: {head}");
+        }
+        let k = self
+            .set
+            .iter()
+            .filter(|&&q| Some(q) != self.selection)
+            .filter(|&&(t, i)| {
+                let Some(tr) = self.timeline.tracks.get(t) else { return true };
+                let Some(c) = tr.clips.get(i) else { return true };
+                let both = video && tr.kind == crate::Kind::Video;
+                c.attrs().text(both) != p.text(both)
+            })
+            .count();
+        match k {
+            0 => alloc::format!("attrs: {n} clips, {head}"),
+            1 => alloc::format!("attrs: {n} clips, 1 differs from the primary: {head}"),
+            _ => alloc::format!("attrs: {n} clips, {k} differ from the primary: {head}"),
+        }
     }
 }

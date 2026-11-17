@@ -8397,7 +8397,7 @@ fn striaattrsshow_note_clip_slot_refusal() {
     let tl0 = st.timeline.clone();
     assert_eq!(st.verb("attrs"), Some(Ok(())));
     assert_eq!((st.undo_depth(), &st.timeline), (0, &tl0), "a view word is not an edit");
-    assert_eq!(st.attrs_clip_note("attrs").as_deref(), Some("attrs: gain -6.0 dB, fades 2/3, opacity 50%, 2 points"));
+    assert_eq!(st.attrs_clip_note("attrs").as_deref(), Some("attrs: 2 clips, 1 differs from the primary: gain -6.0 dB, fades 2/3, opacity 50%, 2 points")); // STRIAATTRSSHOWSET (SR9430): the fixture selects two clips
     assert_eq!(st.verb("attrs-copy"), Some(Ok(())));
     st.select(0, 1).unwrap();
     assert_eq!(st.verb("attrs"), Some(Ok(())));
@@ -8524,4 +8524,42 @@ fn striatrackcutmarks_word_one_commit() {
     assert_eq!(st.verb("track-cut-marks 0 1"), Some(Err(EditError::TrackClear)));
     assert_eq!(st.verb("track-cut-marksx"), None);
     println!("striatrackcutmarks: one undo step; A1 at 0..10 drops A + record, B to 0");
+}
+
+// ---- STRIAATTRSSHOWSET (LEDGER SR9430): the attrs note over the selected set (named tail block) ----
+
+/// Two selected clips that differ read `1 differs from the primary`; after `match-attrs` they read the same text; a
+/// video primary and an audio member with matching gain and fades do not differ (compared on `text(false)`); two members
+/// that differ read `2 differ`; the slot suffix follows the set head; one clip reads exactly the parent's note.
+#[test]
+fn striaattrsshowset_note_over_the_set() {
+    use timeline_core::editor::EditorState;
+    let v = "gain -6.0 dB, fades 2/3, opacity 50%, 2 points";
+    let mut st = striamatchattrs_state();
+    assert_eq!(st.verb("attrs"), Some(Ok(())));
+    assert_eq!(st.attrs_clip_note("attrs"), Some(format!("attrs: 2 clips, 1 differs from the primary: {v}")));
+    assert_eq!(st.verb("match-attrs"), Some(Ok(())));
+    assert_eq!(st.verb("attrs"), Some(Ok(())));
+    assert_eq!(st.undo_depth(), 1, "attrs adds no undo step");
+    assert_eq!(st.attrs_clip_note("attrs"), Some(format!("attrs: 2 clips, {v}")));
+    let (mut tl, a, _) = base();
+    tl.tracks[1].clips = vec![Clip::new(a, 0, 10, 0)];
+    let tl = tl.set_gain(0, 0, -600).unwrap().set_fades(0, 0, 2, 3).unwrap().set_opacity(&[(0, 0)], 50).unwrap();
+    let tl = tl.set_gain(1, 0, -600).unwrap().set_fades(1, 0, 2, 3).unwrap();
+    let mut mx = EditorState::new(tl);
+    mx.select(1, 0).unwrap();
+    mx.select_add(0, 0).unwrap();
+    assert_eq!(mx.selection, Some((0, 0)));
+    assert_eq!(mx.attrs_clip_note("attrs").as_deref(), Some("attrs: 2 clips, gain -6.0 dB, fades 2/3, opacity 50%"), "audio compares on gain and fades");
+    mx.select_add(0, 1).unwrap();
+    assert_eq!(mx.attrs_clip_note("attrs").as_deref(), Some("attrs: 3 clips, 2 differ from the primary: gain 0.0 dB, fades 0/0, opacity 100%"));
+    assert_eq!(mx.verb("attrs-copy"), Some(Ok(())));
+    assert_eq!(
+        mx.attrs_clip_note("attrs").as_deref(),
+        Some("attrs: 3 clips, 2 differ from the primary: gain 0.0 dB, fades 0/0, opacity 100% · slot: gain 0.0 dB, fades 0/0, opacity 100%")
+    );
+    mx.select(1, 0).unwrap();
+    assert_eq!(mx.attrs_clip_note("attrs").as_deref(), Some("attrs: gain -6.0 dB, fades 2/3 · slot: gain 0.0 dB, fades 0/0, opacity 100%"));
+    assert_eq!(mx.undo_depth(), 0);
+    println!("striaattrsshowset: set head, same and differing counts, audio on the shared parts, slot suffix");
 }
