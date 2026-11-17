@@ -1770,7 +1770,7 @@ impl Timeline {
         }
         bare.audio_xfades.clear();
         let mut tl = bare.move_many(picks, delta)?;
-        tl.retarget_halved(self, picks, delta)?; // STRIAMOVEHALFJOIN (SR9631): a join the move parts leaves its two black halves
+        tl.retarget_halved(self, picks, delta, None)?; // STRIAMOVEHALFJOIN (SR9631): a join the move parts leaves its two black halves
         tl.validate()?;
         Ok(tl)
     }
@@ -1783,7 +1783,7 @@ impl Timeline {
 // `Handle`). No such track: `NoTrack`. Ticks never change, so no source-edge retarget: a join of a source track (a
 // transition: two-clip = outgoing + incoming, from black = incoming, to black = outgoing; an explicit audio crossfade =
 // outgoing + incoming) whose clips ALL moved goes with them to the destination track at the same `at`; NONE moved stays;
-// SOME moved is refused by name, `Transition`. `retarget_transitions` matches a track only against itself, which is why
+// SOME moved: a two-clip join parts into its black halves (`retarget_halved`, STRIAMOVEHALFJOINROWS SR9646), else `Transition`. `retarget_transitions` matches a track only against itself, which is why
 // `move_clip` / `move_riding` cannot carry a join across tracks.
 impl Timeline {
     /// The next track of `track`'s kind: the next higher index when `up`, else the next lower.
@@ -1827,7 +1827,7 @@ impl Timeline {
                 match moved(k, x.at, !x.to_black, !x.from_black) {
                     (0, _) => kept.push(*x),
                     (m, n) if m == n => carried.push((d, Transition { at: x.at.saturating_add(delta), ..*x })),
-                    _ => return Err(EditError::Transition),
+                    (1, 2) => {}, _ => return Err(EditError::Transition), // STRIAMOVEHALFJOINROWS (SR9646): a hop that parts a two-clip join: retarget_halved puts its halves
                 }
             }
             tl.tracks[k].transitions = kept;
@@ -1856,7 +1856,7 @@ impl Timeline {
             t.transitions.sort_by_key(|x| x.at);
         }
         tl.audio_xfades.sort_by_key(|x| (x.track, x.at));
-        tl.validate()?;
+        tl.retarget_halved(self, picks, delta, Some(&dest[..]))?; tl.validate()?; // STRIAMOVEHALFJOINROWS (SR9646): a parted join's halves, the travelling one on its destination track
         Ok(tl)
     }
 }
@@ -1902,11 +1902,11 @@ impl Timeline {
 // one clip moved stays refused `Transition`: it has no black form), and the join becomes what the model represents on
 // each side: a to-black on the clip keeping its out edge and a from-black on the clip keeping its in edge, each with the
 // join's kind and ease, asking the join's current `dur` (`want: None`) and cut down by the one fit rule (`fit_want`) to
-// its room. `validate` in `move_riding` stays the one gate (a half landing on a cut is refused `Transition` there).
+// its room. `validate` in `move_riding` stays the one gate (a half landing on a cut is refused `Transition` there). `move_hop` calls it too with its destination tracks (`rows`, STRIAMOVEHALFJOINROWS SR9646): a hop always parts, the travelling half lands on its destination, and the matcher is skipped (the hop relocated the rest itself).
 impl Timeline {
     /// `retarget_transitions` against `before` with every join `picks` parts by `delta` replaced by its two black halves;
     /// see the block comment.
-    fn retarget_halved(&mut self, before: &Timeline, picks: &[(usize, usize)], delta: i64) -> Result<(), EditError> {
+    fn retarget_halved(&mut self, before: &Timeline, picks: &[(usize, usize)], delta: i64, rows: Option<&[Option<usize>]>) -> Result<(), EditError> {
         let mut rest = before.clone();
         let mut halves: Vec<(usize, Transition, i64)> = Vec::new();
         for (k, bt) in before.tracks.iter().enumerate() {
@@ -1914,7 +1914,7 @@ impl Timeline {
             for x in &bt.transitions {
                 let o = bt.clips.iter().position(|c| c.end() == x.at);
                 let i = bt.clips.iter().position(|c| c.at == x.at);
-                let (Some(o), Some(i), false, false, true) = (o, i, x.from_black, x.to_black, delta != 0) else {
+                let (Some(o), Some(i), false, false, true) = (o, i, x.from_black, x.to_black, delta != 0 || rows.is_some()) else {
                     kept.push(*x);
                     continue;
                 };
@@ -1924,15 +1924,16 @@ impl Timeline {
                     continue;
                 }
                 let tick = |p: bool| if p { x.at.saturating_add(delta) } else { x.at };
+                let row = |p: bool| if p { rows.and_then(|r| r.get(k).copied().flatten()).unwrap_or(k) } else { k };
                 let half = Transition { from_black: false, to_black: false, want: None, ..*x };
                 let (oc, ic) = (bt.clips[o], bt.clips[i]);
                 let handle = before.source(oc.src).ok_or(EditError::NoSource)?.duration - oc.src_out;
-                halves.push((k, Transition { at: tick(po), to_black: true, ..half }, handle));
-                halves.push((k, Transition { at: tick(pi), from_black: true, ..half }, ic.len()));
+                halves.push((row(po), Transition { at: tick(po), to_black: true, ..half }, handle));
+                halves.push((row(pi), Transition { at: tick(pi), from_black: true, ..half }, ic.len()));
             }
             rest.tracks[k].transitions = kept;
         }
-        self.retarget_transitions(&rest)?;
+        if rows.is_none() { self.retarget_transitions(&rest)?; } // STRIAMOVEHALFJOINROWS (SR9646): a hop relocated the rest itself (move_hop)
         for (k, mut h, room) in halves {
             let tr = self.tracks.get_mut(k).ok_or(EditError::NoTrack)?;
             let room = match tr.clips.iter().map(|c| c.at).filter(|&a| h.to_black && a > h.at).min() {
