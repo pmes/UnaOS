@@ -487,6 +487,7 @@ pub enum EditError {
     Pairing,
     /// STRIACLIPFILLGAP (SR9361): no next clip on the selected clip's track, or it butts the selected clip (no gap to fill).
     NoGap,
+    Attrs, // STRIAATTRSCLIP (SR9358): `attrs-copy` with nothing selected or an extra word; `attrs-paste` with an empty slot, nothing selected, an unknown family word, or `opacity` named with only audio targets
 }
 
 impl core::fmt::Display for EditError {
@@ -552,6 +553,7 @@ impl core::fmt::Display for EditError {
             EditError::NothingUnused => "every reel is used",
             EditError::Pairing => "a paired audio fade would come apart: the tracks close by different amounts",
             EditError::NoGap => "no gap after the selected clip to fill",
+            EditError::Attrs => "attrs: attrs-copy one selected clip, then attrs-paste onto selected clips (gain, fades, opacity)", // STRIAATTRSCLIP (SR9358)
         })
     }
 }
@@ -7116,7 +7118,7 @@ impl Clip {
     /// STRIAMATCHATTRS: `p`'s opacity points moved onto this clip head-relative: the source tick `p` shows `d` ticks after
     /// its head becomes the source tick this clip shows `d` ticks after its own (through [`Clip::key_at`] / [`Clip::key_tick`]).
     pub fn keys_from(&self, p: &Clip) -> OpacityKeys {
-        p.opacity_keys.iter().fold(OpacityKeys::NONE, |ks, (k, pct)| ks.with(self.key_tick(self.at + (p.key_at(k) - p.at)), pct).unwrap_or(ks))
+        self.keys_rel(p.attrs().keys) // STRIAATTRSCLIP (SR9358): the head-relative math in `Clip::attrs` / `Clip::keys_rel` (file tail)
     }
 }
 
@@ -7125,26 +7127,35 @@ impl Timeline {
     /// ONE edit; refused whole by the first op's named error (`Fade`, `Gain`, `Opacity`, `NoTrack`, `NoClip`), and
     /// `EditError::Match` when `opacity` alone finds no video target.
     pub fn match_attrs(&self, from: (usize, usize), to: &[(usize, usize)], f: MatchAttrs) -> Result<Timeline, EditError> {
-        let p = *self.tracks.get(from.0).ok_or(EditError::NoTrack)?.clips.get(from.1).ok_or(EditError::NoClip)?;
+        let p = *self.tracks.get(from.0).ok_or(EditError::NoTrack)?.clips.get(from.1).ok_or(EditError::NoClip)?; let v = p.attrs(); // STRIAATTRSCLIP (SR9358): the primary's values (file tail)
         let mut tl = self.clone();
         let mut video = false;
-        for &(track, idx) in to.iter().filter(|&&q| q != from) {
-            if f.gain {
-                tl = tl.set_gain(track, idx, p.gain_cdb)?;
-            }
-            if f.fades {
-                tl = tl.set_fades(track, idx, p.fade_in, p.fade_out)?;
-            }
-            if f.opacity && tl.tracks.get(track).ok_or(EditError::NoTrack)?.kind == Kind::Video {
-                video = true;
-                tl = tl.set_opacity(&[(track, idx)], p.opacity)?;
-                let c = clip_mut(&mut tl, track, idx)?;
-                c.opacity_keys = c.keys_from(&p);
-                tl.validate()?;
-            }
+        for &q in to.iter().filter(|&&q| q != from) {
+            tl = Timeline::attrs_onto(tl, q, &v, f, &mut video)?; // STRIAATTRSCLIP (SR9358): the per-target body lifted into `attrs_onto`
         }
         if f.opacity && !f.gain && !f.fades && !video {
             return Err(EditError::Match);
+        }
+        Ok(tl)
+    }
+
+    /// STRIAATTRSCLIP (SR9358): THE per-target body of the attrs words (`match-attrs`, `attrs-paste`): the families `f` of
+    /// the values `v` onto clip `(track, idx)` of `tl` through the family ops on ONE working value; the opacity family
+    /// (with the points, head-relative) only on a video track, where it sets `video`.
+    fn attrs_onto(tl: Timeline, (track, idx): (usize, usize), v: &ClipAttrs, f: MatchAttrs, video: &mut bool) -> Result<Timeline, EditError> {
+        let mut tl = tl;
+        if f.gain {
+            tl = tl.set_gain(track, idx, v.gain_cdb)?;
+        }
+        if f.fades {
+            tl = tl.set_fades(track, idx, v.fade_in, v.fade_out)?;
+        }
+        if f.opacity && tl.tracks.get(track).ok_or(EditError::NoTrack)?.kind == Kind::Video {
+            *video = true;
+            tl = tl.set_opacity(&[(track, idx)], v.opacity)?;
+            let c = clip_mut(&mut tl, track, idx)?;
+            c.opacity_keys = c.keys_rel(v.keys);
+            tl.validate()?;
         }
         Ok(tl)
     }
@@ -7747,5 +7758,60 @@ impl Timeline {
     pub fn tracks_differing(&self, other: &Timeline) -> usize {
         let paired = self.tracks.iter().zip(other.tracks.iter()).filter(|(x, y)| track_first_difference(x, y).is_some()).count();
         paired + self.tracks.len().abs_diff(other.tracks.len())
+
+// ---- STRIAATTRSCLIP (LEDGER SR9358): the attrs clipboard values and paste (named tail block) ----
+// NLE-ATTRS-CLIPBOARD. [`ClipAttrs`] is one clip's attribute values (the families [`MatchAttrs`] names; never a whole
+// `Clip`), the opacity points held head-relative ([`Clip::attrs`] to, [`Clip::keys_rel`] from). `attrs-copy` (editor.rs)
+// keeps them in ONE editor slot outside the document; [`Timeline::paste_attrs`] writes them onto every clip of a set
+// through the SAME per-target body `match_attrs` uses (`attrs_onto`). The notes go through the parent's `attrs_note`.
+
+/// STRIAATTRSCLIP: one clip's attribute values, the opacity points on ticks relative to the clip's head.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ClipAttrs {
+    /// `gain_cdb`.
+    pub gain_cdb: i32,
+    /// `fade_in`.
+    pub fade_in: i64,
+    /// `fade_out`.
+    pub fade_out: i64,
+    /// `opacity`.
+    pub opacity: u8,
+    /// `opacity_keys`, each tick the distance from the clip's head (may be negative before `src_in`).
+    pub keys: OpacityKeys,
+}
+
+impl Clip {
+    /// STRIAATTRSCLIP: this clip's attribute values, the points head-relative (through [`Clip::key_at`]).
+    pub fn attrs(&self) -> ClipAttrs {
+        let keys = self.opacity_keys.iter().fold(OpacityKeys::NONE, |ks, (k, pct)| ks.with(self.key_at(k) - self.at, pct).unwrap_or(ks));
+        ClipAttrs { gain_cdb: self.gain_cdb, fade_in: self.fade_in, fade_out: self.fade_out, opacity: self.opacity, keys }
+    }
+    /// STRIAATTRSCLIP: head-relative points `rel` placed on this clip's source ticks (through [`Clip::key_tick`]).
+    pub fn keys_rel(&self, rel: OpacityKeys) -> OpacityKeys {
+        rel.iter().fold(OpacityKeys::NONE, |ks, (d, pct)| ks.with(self.key_tick(self.at + d), pct).unwrap_or(ks))
+    }
+}
+
+impl Timeline {
+    /// STRIAATTRSCLIP: the families `f` of the values `v` onto EVERY clip of `to` as ONE edit; refused whole by the first
+    /// op's named error, and `EditError::Attrs` when `opacity` alone finds no video target.
+    pub fn paste_attrs(&self, to: &[(usize, usize)], v: &ClipAttrs, f: MatchAttrs) -> Result<Timeline, EditError> {
+        let mut tl = self.clone();
+        let mut video = false;
+        for &q in to {
+            tl = Timeline::attrs_onto(tl, q, v, f, &mut video)?;
+        }
+        if f.opacity && !f.gain && !f.fades && !video {
+            return Err(EditError::Attrs);
+        }
+        Ok(tl)
+    }
+    /// STRIAATTRSCLIP: the success note of `attrs-paste`: `attrs-paste: <families> onto <n> clip(s)`.
+    pub fn attrs_paste_note(&self, to: &[(usize, usize)], f: MatchAttrs) -> String {
+        self.attrs_note("attrs-paste", "onto", to, f)
+    }
+    /// STRIAATTRSCLIP: the success note of `attrs-copy`: `attrs-copy: <families> from 1 clip` (opacity left out for audio).
+    pub fn attrs_copy_note(&self, from: (usize, usize)) -> String {
+        self.attrs_note("attrs-copy", "from", &[from], MatchAttrs::ALL)
     }
 }

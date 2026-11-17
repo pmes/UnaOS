@@ -7956,4 +7956,76 @@ fn striatrackclearside_words_one_commit() {
     assert_eq!(st.verb("track-clear-afterx"), None);
     assert_eq!(st.timeline, tl);
     println!("striatrackclearside: track-clear-after / -before one undo step each; nothing going none");
+
+// ---- STRIAATTRSCLIP (LEDGER SR9358): attrs-copy / attrs-paste across selections (named tail block) ----
+
+/// `attrs-copy` keeps A's values in the editor's slot (no undo step, the timeline untouched, kept across a deselect);
+/// `attrs-paste` onto B alone writes them in ONE commit, the identity kept and the points head-relative; the same paste
+/// again commits nothing.
+#[test]
+fn striaattrsclip_copy_paste_across_selections() {
+    let mut st = striamatchattrs_state();
+    let tl0 = st.timeline.clone();
+    st.select(0, 0).unwrap();
+    assert_eq!(st.verb("attrs-copy"), Some(Ok(())));
+    assert_eq!((st.undo_depth(), &st.timeline), (0, &tl0), "copy is not an edit");
+    assert_eq!(st.attrs.map(|v| (v.gain_cdb, v.fade_in, v.fade_out, v.opacity)), Some((-600, 2, 3, 50)));
+    assert_eq!(st.attrs_clip_note("attrs-copy").as_deref(), Some("attrs-copy: gain, fades, opacity from 1 clip"));
+    st.deselect();
+    assert!(st.attrs.is_some(), "the slot survives the selection");
+    st.select(0, 1).unwrap();
+    assert_eq!(st.verb("attrs-paste"), Some(Ok(())));
+    assert_eq!(st.undo_depth(), 1);
+    let (a, b) = (st.timeline.tracks[0].clips[0], st.timeline.tracks[0].clips[1]);
+    assert_eq!((b.src_in, b.src_out, b.at), (20, 30, 10), "identity kept");
+    assert_eq!((b.gain_cdb, b.fade_in, b.fade_out, b.opacity), (-600, 2, 3, 50));
+    assert_eq!(b.opacity_keys.iter().collect::<Vec<_>>(), vec![(22, 20), (28, 80)]);
+    for d in 0..10 {
+        assert_eq!(a.opacity_at(a.at + d), b.opacity_at(b.at + d), "{d} ticks after the head");
+    }
+    assert_eq!(st.attrs_clip_note("attrs-paste").as_deref(), Some("attrs-paste: gain, fades, opacity onto 1 clip"));
+    assert_eq!(st.verb("attrs-paste"), Some(Ok(())));
+    assert_eq!(st.undo_depth(), 1, "nothing changed: no commit");
+    println!("striaattrsclip: A's values copied to the slot, pasted onto B in one commit");
+}
+
+/// One family pastes alone; refused by name `Attrs`: nothing selected (copy and paste), an empty slot, an extra or
+/// unknown word, and `opacity` alone onto only audio clips; pasting every family onto an audio clip skips opacity.
+#[test]
+fn striaattrsclip_family_and_refusals() {
+    use timeline_core::editor::EditorState;
+    let mut st = striamatchattrs_state();
+    let mut empty = EditorState::new(st.timeline.clone());
+    assert_eq!(empty.verb("attrs-copy"), Some(Err(EditError::Attrs)), "nothing selected");
+    empty.select(0, 1).unwrap();
+    assert_eq!(empty.verb("attrs-paste"), Some(Err(EditError::Attrs)), "an empty slot");
+    assert_eq!(empty.attrs_clip_note("attrs-paste"), None);
+    assert_eq!(st.verb("attrs-copy extra"), Some(Err(EditError::Attrs)));
+    assert_eq!(st.verb("attrs-copy"), Some(Ok(())));
+    assert_eq!(st.verb("attrs-paste loud"), Some(Err(EditError::Attrs)));
+    st.select(0, 1).unwrap();
+    assert_eq!(st.verb("attrs-paste gain"), Some(Ok(())));
+    let b = st.timeline.tracks[0].clips[1];
+    assert_eq!((b.gain_cdb, b.fade_in, b.fade_out, b.opacity), (-600, 0, 0, timeline_core::OPAQUE));
+    assert!(b.opacity_keys.is_empty());
+    st.deselect();
+    assert_eq!(st.verb("attrs-paste"), Some(Err(EditError::Attrs)), "nothing selected");
+    assert_eq!(st.undo_depth(), 1);
+
+    let mut tl = striamatchattrs_state().timeline;
+    let a = tl.tracks[0].clips[0].src;
+    tl.tracks[1].clips = vec![Clip::new(a, 0, 10, 0)];
+    tl.validate().unwrap();
+    let mut st = EditorState::new(tl);
+    st.select(0, 0).unwrap();
+    assert_eq!(st.verb("attrs-copy"), Some(Ok(())));
+    st.select(1, 0).unwrap();
+    assert_eq!(st.verb("attrs-paste opacity"), Some(Err(EditError::Attrs)), "opacity named, only audio targets");
+    assert_eq!(st.undo_depth(), 0);
+    assert_eq!(st.verb("attrs-paste"), Some(Ok(())));
+    let c = st.timeline.tracks[1].clips[0];
+    assert_eq!((c.gain_cdb, c.fade_in, c.fade_out, c.opacity), (-600, 2, 3, timeline_core::OPAQUE));
+    assert!(c.opacity_keys.is_empty());
+    assert_eq!(st.attrs_clip_note("attrs-paste").as_deref(), Some("attrs-paste: gain, fades onto 1 clip"));
+    println!("striaattrsclip: one family alone; the refusals by name; opacity skipped on audio");
 }

@@ -23785,4 +23785,29 @@ fn striaplaymarkskeys_help_rows_name_the_chords() {
     assert!(f.on(&bandy::SMessage::BrowserKey("Ctrl+Alt+p".into())));
     assert_eq!((f.help_shown(), f.playing, f.state.playhead), (false, false, 30));
     println!("striaplaymarkskeys: help rows name Ctrl+Alt+p / Ctrl+Alt+Shift+P; a chord over the help only dismisses");
+
+// ---- STRIAATTRSCLIP (LEDGER SR9358): the attrs clipboard words on the transport (named tail block) ----
+
+/// `attrs-copy` / `attrs-paste` are VERBS words after `reset-attrs` and before `help`; a paste with an empty slot names
+/// its refusal in `last_error`; a copy puts timeline_core's note on the note road and leaves the document clean; a
+/// paste puts its note there too, also when nothing changed.
+#[test]
+fn striaattrsclip_buttons_and_notes() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, VERBS, synth_fixture};
+    let pos = |w: &str| VERBS.iter().position(|v| *v == w);
+    assert!(pos("attrs-copy").is_some_and(|i| Some(i) > pos("reset-attrs") && Some(i) < pos("attrs-paste")));
+    assert!(pos("attrs-paste").is_some_and(|i| Some(i) < pos("help")));
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.select(0, 1).unwrap();
+    assert!(face.verb("attrs-paste"));
+    assert!(face.last_error.take().is_some_and(|e| e.starts_with("attrs-paste: attrs:")));
+    assert!(face.verb("attrs-copy"));
+    assert_eq!(face.last_error.take(), None);
+    assert!(face.note.take().is_some_and(|n| n.starts_with("attrs-copy: gain, fades") && n.ends_with("from 1 clip")));
+    assert!(!face.dirty(), "copy is not an edit");
+    face.state.select(0, 0).unwrap();
+    assert!(face.verb("attrs-paste gain"));
+    assert_eq!((face.last_error.take(), face.note.take().as_deref()), (None, Some("attrs-paste: gain onto 1 clip")));
+    println!("striaattrsclip: copy note, paste note, empty-slot refusal by name");
 }
