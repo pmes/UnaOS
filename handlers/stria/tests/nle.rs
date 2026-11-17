@@ -26400,4 +26400,67 @@ fn striasourcesinfo_face_note() {
     assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("sources-info: no source")));
     assert_eq!((face.state.undo_depth(), face.dirty()), (0, false));
     println!("striasourcesinfo: 2 sources 00:00:04:00; +C 3 sources, 1 unused, 00:00:06:00; 1 source 00:00:01:05 / 30 ticks; no source");
+
+// ---- STRIAMOVENOTEDRAG (LEDGER SR9443): a move drag across rows leaves the move note (named tail block) ----
+
+/// The parent's `clips-to` face on a canvas tall enough for its five rows (the drags below land on A2).
+fn striamovenotedrag_face(set: &[(usize, usize)]) -> (stria::nle_face::Face, SourceId) {
+    let (mut face, _, a) = striaclipstotrack_face(set);
+    face.canvas = (320, 400);
+    (face, a)
+}
+
+/// Press on tick `t0` of row `r0`, move to tick `t1` of row `r1`, release there: the surface's own messages, Alt held
+/// (no snap), points from the face's own layout.
+fn striamovenotedrag_drag(face: &mut stria::nle_face::Face, (r0, t0): (usize, i64), (r1, t1): (usize, i64)) {
+    let l = face.layout();
+    let ((x0, y0), (x1, y1)) = (l.point(r0, t0), l.point(r1, t1));
+    face.on(&bandy::SMessage::BrowserButton { down: true, x: x0, y: y0, mods: bandy::MOD_ALT, surface: 0 });
+    face.on(&bandy::SMessage::BrowserMouseMove(x1, y1, 0));
+    face.on(&bandy::SMessage::BrowserButton { down: false, x: x1, y: y1, mods: bandy::MOD_ALT, surface: 0 });
+}
+
+/// A move drag released on another row notes where it landed: one V1 clip dragged to V2 `move: 1 clip to V2` (the
+/// message row too, no error, one undo step); two V1 clips `move: 2 clips to V2`; a V1 + A1 set dragged V1 -> V2
+/// `move: 2 clips moved` (the A1 clip lands on A2).
+#[test]
+fn striamovenotedrag_drag_across_rows_notes() {
+    let (mut face, a) = striamovenotedrag_face(&[]);
+    striamovenotedrag_drag(&mut face, (0, 5), (1, 5));
+    assert_eq!(face.state.timeline.tracks[1].clips, vec![Clip::new(a, 0, 10, 0)]);
+    assert!(face.last_error.is_none(), "{:?}", face.last_error);
+    assert_eq!(face.note.as_deref(), Some("move: 1 clip to V2"));
+    assert_eq!(face.message_text().as_deref(), Some("move: 1 clip to V2"));
+    assert_eq!(face.state.undo_depth(), 1);
+    let (mut face, a) = striamovenotedrag_face(&[]);
+    face.state.timeline.tracks[0].clips.push(Clip::new(a, 0, 10, 20));
+    face.state.select_many(&[(0, 0), (0, 1)], false);
+    striamovenotedrag_drag(&mut face, (0, 5), (1, 5));
+    assert_eq!(face.state.timeline.tracks[1].clips.len(), 2);
+    assert_eq!((face.last_error.clone(), face.note.as_deref()), (None, Some("move: 2 clips to V2")));
+    let (mut face, _) = striamovenotedrag_face(&[(0, 0), (3, 0)]);
+    striamovenotedrag_drag(&mut face, (0, 5), (1, 5));
+    assert_eq!((face.state.timeline.tracks[1].clips.len(), face.state.timeline.tracks[4].clips.len()), (1, 1));
+    assert_eq!((face.last_error.clone(), face.note.as_deref()), (None, Some("move: 2 clips moved")));
+    println!("striamovenotedrag: one clip -> move: 1 clip to V2; two V1 -> move: 2 clips to V2; V1+A1 -> move: 2 clips moved");
+}
+
+/// A drag that stays on its rows moves and leaves no note; a drag onto a taken V2 refuses on the error row exactly as
+/// before (`drag: <EditError>`), with no note, no undo step and the timeline as it was.
+#[test]
+fn striamovenotedrag_same_row_and_refusal_leave_no_note() {
+    use timeline_core::EditError;
+    let (mut face, a) = striamovenotedrag_face(&[]);
+    face.state.timeline.tracks[0].clips.push(Clip::new(a, 0, 10, 20));
+    face.state.select_many(&[(0, 0), (0, 1)], false);
+    striamovenotedrag_drag(&mut face, (0, 5), (0, 10));
+    assert_eq!(face.state.timeline.tracks[0].clips[0].at, 5);
+    assert_eq!((face.last_error.clone(), face.note.clone(), face.state.undo_depth()), (None, None, 1));
+    let (mut face, a) = striamovenotedrag_face(&[(0, 0), (3, 0)]);
+    face.state.timeline.tracks[1].clips = vec![Clip::new(a, 0, 10, 0)];
+    let before = face.state.timeline.clone();
+    striamovenotedrag_drag(&mut face, (0, 5), (1, 5));
+    assert_eq!(face.last_error.take(), Some(format!("drag: {}", EditError::Overlap)));
+    assert_eq!((&face.state.timeline, face.state.undo_depth(), face.note.clone()), (&before, 0, None));
+    println!("striamovenotedrag: same row -> no note; onto taken V2 -> drag: {}", EditError::Overlap);
 }
