@@ -635,11 +635,11 @@ impl Drag {
     pub fn begin(st: &mut EditorState, l: Layout, x: f64, y: f64) -> Option<Drag> {
         Drag::begin_with(st, l, x, y, false, false, false)
     }
-    /// A press at `(x, y)`: on the primary's drawn trim handle (the rects [`paint`] draws) a trim; on a clip body a move
+    /// The drag a press at `(x, y)` would begin, `st` untouched (STRIABANDCURSORCOST SR9191: the pure half; the tail [`Drag::begin_with`] selects): on the primary's drawn trim handle (the rects [`paint`] draws) a trim; on a clip body a move
     /// (a clip of the set keeps the set and becomes its primary, `shift` adds the clip, else it alone is selected); on
     /// an empty track spot a marquee; on the ruler a scrub; anywhere else no drag. NLE3ESLIPDRAG (SR760): with `slip` the
     /// same hits begin a slide (the trim handle) or a slip (the clip body) instead. STRIARIPPLETRIM (SR850): with `shift` (and not `slip`) the trim handle begins a ripple trim (`ripple`).
-    pub fn begin_with(st: &mut EditorState, l: Layout, x: f64, y: f64, shift: bool, nosnap: bool, slip: bool) -> Option<Drag> {
+    pub fn hit_with(st: &EditorState, l: Layout, x: f64, y: f64, shift: bool, nosnap: bool, slip: bool) -> Option<Drag> {
         let origin_tick = l.tick_at(x);
         let mk = |kind, track, idx| Drag {
             kind,
@@ -674,14 +674,9 @@ impl Drag {
             }
         }
         if let Some((t, i)) = pan_grip(st, &l, x, y, shift, slip) { return Some(mk(DragKind::Pan, t, i)); } match l.hit(&st.timeline, x, y) { // STRIAPANNEXT (SR994): the pan grip over the tick's strip (file tail)
-            Hit::Clip(track, idx, _) => { let toggle = shift && st.set.contains(&(track, idx)); // STRIAMULTISELECTMORE (SR950): a shift-press on a member toggles it out if released still (file tail)
+            Hit::Clip(track, idx, _) => Some(mk(if slip { let toggle = shift && st.set.contains(&(track, idx)); DragKind::Slip } else { DragKind::Move }, track, idx)), // STRIAMULTISELECTMORE (SR950): a shift-press on a member toggles it out if released still (file tail)
                 if toggle {} else if shift || st.set.contains(&(track, idx)) { // STRIAMULTISELECTNEXT (SR998): a member's shift-press keeps the primary until the drag commits (`finish`)
-                    st.select_add(track, idx).ok()?;
-                } else {
-                    st.select(track, idx).ok()?;
-                }
                 Some(Drag { toggle, ..mk(if slip { DragKind::Slip } else { DragKind::Move }, track, idx) })
-            }
             Hit::Track(track, _) => Some(mk(DragKind::Marquee, track, 0)),
             Hit::Ruler(_) => Some(mk(DragKind::Scrub, 0, 0)),
             Hit::None => None,
@@ -985,9 +980,9 @@ mod snap_tests {
 // `dur + delta` and the left `dur - delta` (dragging it left lengthens the transition, re-anchored at the cut), at least 1.
 
 impl Drag {
-    /// A press at `(x, y)` on the edge zone of a transition's widget: the edge drag (the transition selected); `None`
+    /// A press at `(x, y)` on the edge zone of a transition's widget: the edge drag, `st` untouched (STRIABANDCURSORCOST SR9191: the pure half; the tail [`Drag::begin_transition_edge`] selects the transition); `None`
     /// anywhere else (the widget's middle stays the NLE3d click). The left zone wins where a narrow widget's zones overlap.
-    pub fn begin_transition_edge(st: &mut EditorState, l: Layout, x: f64, y: f64, nosnap: bool) -> Option<Drag> {
+    pub fn hit_transition_edge(st: &EditorState, l: Layout, x: f64, y: f64, nosnap: bool) -> Option<Drag> {
         let (row, i) = l.transition_at(&st.timeline, x, y)?;
         let tr = *st.timeline.tracks.get(row)?.transitions.get(i)?;
         let (x0, _, x1, _) = l.transition_rect(row, &tr);
@@ -999,7 +994,6 @@ impl Drag {
         } else {
             return None;
         };
-        st.select_transition(row, i).ok()?;
         Some(Drag {
             kind,
             track: row,
@@ -8983,28 +8977,23 @@ mod striakdragnotes_tests {
 }
 // ---- STRIABANDCURSORS (LEDGER SR9167): the band press rule's cursor (named tail block) ----
 // The cursor a press on the ruler / tracks band would grab: [`Drag::press_at`] runs the face's press order (a transition
-// widget's edge zone, its middle a click, else [`Drag::begin_with`] with no modifier) on a scratch state, because the press
+// widget's edge zone, its middle a click, else [`Drag::hit_with`] with no modifier) on the real state through the pure halves (SR9191), because the press
 // rule selects the clip under a body press; [`Drag::cursor`] names the grab as the css-ui-4 keyword bandy's
 // `BrowserCursorChanged` carries. Owed: NLE-BAND-CURSOR-MODS (a hover has no modifier bits: no slip / slide shown before the
-// press), NLE-BAND-CURSOR-ROLL (no roll drag), NLE-BAND-CURSOR-COST (the scratch clones the timeline per read).
+// press), NLE-BAND-CURSOR-ROLL (no roll drag); NLE-BAND-CURSOR-COST BUILT by SR9191 (no scratch clone per read).
 
 impl Drag {
     /// STRIABANDCURSORS (SR9167): the drag a modifier-less press at `(x, y)` would begin, `st` untouched: the transition
-    /// edge drag, `None` on a widget's middle (a click), else [`Drag::begin_with`]; on the same scratch state [`Drag::shown`]
-    /// builds.
+    /// edge drag, `None` on a widget's middle (a click), else [`Drag::hit_with`]; the pure halves read `st` (SR9191: no scratch clone)
+    /// (one set of zones: the press fns' own).
     pub fn press_at(st: &EditorState, l: Layout, x: f64, y: f64) -> Option<Drag> {
-        let mut s = EditorState::new(st.timeline.clone());
-        s.selection = st.selection;
-        s.set = st.set.clone();
-        s.playhead = st.playhead;
-        s.zoom = st.zoom;
-        if let Some(d) = Drag::begin_transition_edge(&mut s, l, x, y, false) {
+        if let Some(d) = Drag::hit_transition_edge(st, l, x, y, false) {
             return Some(d);
         }
-        if l.transition_at(&s.timeline, x, y).is_some() {
+        if l.transition_at(&st.timeline, x, y).is_some() {
             return None;
         }
-        Drag::begin_with(&mut s, l, x, y, false, false, false)
+        Drag::hit_with(st, l, x, y, false, false, false)
     }
     /// STRIABANDCURSORS (SR9167): the pointer cursor keyword for this drag's grab.
     pub fn cursor(&self) -> &'static str {
@@ -9027,7 +9016,7 @@ mod striabandcursors_tests {
     /// V1 A 0..10 at 0, A 10..20 at 10, a 4-tick dissolve on the cut at 10; A1 A 0..20; V1's first clip selected. The
     /// layout 320 x 160 at zoom 8: the ruler y 64..80, V1 y 80..120 (clips x 0..80, 80..160; the widget x 80..112,
     /// y 108..118), A1 y 120..160.
-    fn fixture() -> (EditorState, Layout) {
+    pub(super) fn fixture() -> (EditorState, Layout) {
         let mut tl = Timeline::new(25);
         let a = tl.add_source("A", 50);
         tl.add_track(Kind::Video);
@@ -9218,5 +9207,87 @@ mod striadragnotetc_tests {
         assert_eq!(d.finish_note(&os, &tc).as_deref(), Some("opacity key: 20 % at 00:00:00:04"));
         assert_eq!(d.finish_note(&os, &note_ticks).as_deref(), Some("opacity key: 20 % at 4"));
         std::println!("striadragnotetc: transition-out: 4 -> 7; trim-out under timecode 00:00:00:20 -> 00:00:00:18");
+
+// ---- STRIABANDCURSORCOST (LEDGER SR9191): the press rule's pure half (named tail block) ----
+// NLE-BAND-CURSOR-COST and NLE-BAND-CURSOR-TRANSITION-PICK: each press fn is split into its pure zone test
+// ([`Drag::hit_with`], [`Drag::hit_transition_edge`], in place, reading `&EditorState`) and the begin of the old name here,
+// which calls it and then makes the press's ONE write, the selection; so there is still one set of zones, [`Drag::press_at`]
+// reads the real state with no timeline clone, and [`Drag::cursor_at`] names a transition widget's middle `pointer`.
+
+impl Drag {
+    /// A press at `(x, y)`: the drag [`Drag::hit_with`] names, and on a clip body (a move or a slip) the clip selected (a
+    /// clip of the set keeps the set and becomes its primary, `shift` adds the clip, else it alone is selected).
+    pub fn begin_with(st: &mut EditorState, l: Layout, x: f64, y: f64, shift: bool, nosnap: bool, slip: bool) -> Option<Drag> {
+        let d = Drag::hit_with(st, l, x, y, shift, nosnap, slip)?;
+        if matches!(d.kind, DragKind::Move | DragKind::Slip) {
+            if shift || st.set.contains(&(d.track, d.idx)) {
+                st.select_add(d.track, d.idx).ok()?;
+            } else {
+                st.select(d.track, d.idx).ok()?;
+            }
+        }
+        Some(d)
+    }
+    /// A press at `(x, y)` on the edge zone of a transition's widget: the edge drag [`Drag::hit_transition_edge`] names,
+    /// the transition selected; `None` anywhere else (the widget's middle stays the NLE3d click).
+    pub fn begin_transition_edge(st: &mut EditorState, l: Layout, x: f64, y: f64, nosnap: bool) -> Option<Drag> {
+        let d = Drag::hit_transition_edge(st, l, x, y, nosnap)?;
+        st.select_transition(d.track, d.idx).ok()?;
+        Some(d)
+    }
+    /// The pointer cursor keyword at `(x, y)` on the band: the grab [`Drag::press_at`] names; `pointer` on a transition
+    /// widget's middle (a press there picks the transition); else `default`.
+    pub fn cursor_at(st: &EditorState, l: Layout, x: f64, y: f64) -> &'static str {
+        match Drag::press_at(st, l, x, y) {
+            Some(d) => d.cursor(),
+            None if l.transition_at(&st.timeline, x, y).is_some() => "pointer",
+            None => "default",
+        }
+    }
+}
+
+#[cfg(test)]
+mod striabandcursorcost_tests {
+    use super::*;
+    use super::striabandcursors_tests::fixture;
+
+    /// Over the ruler, both rows and the widget, the pure halves name exactly the drag the begins begin, and leave the
+    /// state untouched; the begins still select.
+    #[test]
+    fn striabandcursorcost_hit_is_the_begin_without_the_select() {
+        let (st, l) = fixture();
+        let before = st.clone();
+        let mut y = 60.0;
+        while y < 160.0 {
+            let mut x = 0.0;
+            while x < 320.0 {
+                for (shift, slip) in [(false, false), (true, false), (false, true), (true, true)] {
+                    let mut s = st.clone();
+                    assert_eq!(Drag::hit_with(&st, l, x, y, shift, false, slip), Drag::begin_with(&mut s, l, x, y, shift, false, slip), "({x}, {y}) shift {shift} slip {slip}");
+                }
+                let mut s = st.clone();
+                assert_eq!(Drag::hit_transition_edge(&st, l, x, y, false), Drag::begin_transition_edge(&mut s, l, x, y, false), "edge ({x}, {y})");
+                x += 3.0;
+            }
+            y += 3.0;
+        }
+        assert_eq!(st, before, "the pure halves touched nothing");
+        let mut s = st.clone();
+        assert_eq!(Drag::begin_with(&mut s, l, 140.0, 90.0, false, false, false).map(|d| d.kind), Some(DragKind::Move));
+        assert_eq!(s.selection, Some((0, 1)), "a body press still selects its clip");
+        let mut s = st.clone();
+        assert_eq!(Drag::begin_transition_edge(&mut s, l, 110.0, 113.0, false).map(|d| d.kind), Some(DragKind::TransitionOut));
+        assert_eq!(s.transition, Some((0, 0)), "an edge press still selects the transition");
+    }
+
+    /// The widget's middle answers `pointer`; the other zones keep their grab's keyword.
+    #[test]
+    fn striabandcursorcost_widget_middle_is_pointer() {
+        let (st, l) = fixture();
+        assert_eq!(Drag::cursor_at(&st, l, 96.0, 113.0), "pointer", "the widget's middle");
+        assert_eq!(Drag::cursor_at(&st, l, 110.0, 113.0), "ew-resize", "its right edge");
+        assert_eq!(Drag::cursor_at(&st, l, 140.0, 90.0), "grab", "a body");
+        assert_eq!(Drag::cursor_at(&st, l, 10.0, 10.0), "default", "the preview band");
+        assert_eq!(st.transition, None, "asking selected nothing");
     }
 }

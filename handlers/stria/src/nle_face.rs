@@ -13651,10 +13651,10 @@ impl Face {
 // ---- STRIABANDCURSORS (LEDGER SR9167): the tracks band's cursor (named tail block) ----
 // NLE-XFORM-CURSOR-TICK and the band cursors: off the preview's placed rect, [`Face::xform_cursor_now`] falls through to the
 // band's press rule at the pointer the hover keeps ([`Drag::press_at`] on the layout `press` uses: the face's press order on a
-// scratch state, so a hover selects nothing), named by [`Drag::cursor`]; a live band drag names its own grab; `serve`'s clock
+// the pure press halves (SR9191), so a hover selects nothing), named by [`Drag::cursor`]; a live band drag names its own grab; `serve`'s clock
 // branch fires a changed cursor after a played tick. Owed: NLE-BAND-CURSOR-MODS (the move message carries no modifier bits),
-// NLE-BAND-CURSOR-ROLL (no roll drag in the model), NLE-BAND-CURSOR-KERNEL, NLE-BAND-CURSOR-TRANSITION-PICK,
-// NLE-BAND-CURSOR-COST (each read clones the timeline).
+// NLE-BAND-CURSOR-ROLL (no roll drag in the model), NLE-BAND-CURSOR-KERNEL; NLE-BAND-CURSOR-TRANSITION-PICK and
+// NLE-BAND-CURSOR-COST BUILT by SR9191 (the pure press halves: no clone per read; a widget's middle `pointer`).
 
 impl Face {
     /// STRIABANDCURSORS (SR9167): the cursor the band's press rule names at the pointer; `default` on the split preview
@@ -13664,7 +13664,7 @@ impl Face {
             return "default";
         }
         let Some((x, y)) = self.pointer else { return "default" };
-        Drag::press_at(&self.state, self.layout(), x, y).map_or("default", |d| d.cursor())
+        Drag::cursor_at(&self.state, self.layout(), x, y) // STRIABANDCURSORCOST (SR9191): the pure press rule, `pointer` on a widget's middle
     }
 }
 // ---- STRIAENTRYWORDS (LEDGER SR9169): Tab completes the fixed argument words, each row reading its parser's list (named tail block) ----
