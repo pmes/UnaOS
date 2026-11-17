@@ -283,7 +283,7 @@ fn witness(c: &Cli, mut face: Face) -> i32 {
     let clip = st.selected().map(|c| format!("\"{}:{}:{}{}\"", c.at, c.src_in, c.src_out, if c.rate_q16 == 0x1_0000 { String::new() } else { format!(":{}", c.rate_q16) })).unwrap_or_else(|| "null".into()); // STRIACLIPSPEED (SR829): `:<rate_q16>` only at a rate other than 1x
     let err = errors.join("; ").replace('"', "'");
     let meters = meters_json(c, &face) + &help_json(&face) + &snap_json(&face) + &tc_json(&face) + &help_search_json(&face) + &info_json(&face) + &clipped_json(&face) + &autosaved_json(&face) + &held_json(&face) + &slip_json(&face) + &note_json(&face) + &reverse_json(&face) + &stats_json(&face) + &loop_json(&face) + &snapshots_json(&face); // STRIAAUTOSAVECAP (SR913): `"autosaved":true` while this session's autosave stands (file tail); NLE5DKEYSHELP (SR744): `"help":true` while the keys help shows (file tail); STRIASNAPMORE (SR952): `"snap":false` while the drag snap default is off (file tail); STRIASLIPVIEWMORE (SR946): `"slip":"WxH"` while a slip / slide pair shows (file tail); STRIAPANNEXT (SR994): `"note":"<text>"` while a note stands (file tail); STRIASPEEDREVERSE (SR9067): `"reverse":true` only for a reversed selected clip (file tail); STRIASTATSMORE (SR9252): the `"stats"` object, always (file tail); STRIAPLAYLOOP (SR9253): `"loop":true` while the loop is on (file tail); STRIASNAPSHOTFACE (SR9258): `"snapshots":[...]` while the store is not empty (file tail)
-    let presses = presses_json(c, &presses); let export = export_json(&face) + &range_json(&face) + &reel_json(&face) + &bin_json(c, &face) + &recent_json(c) + &frame_json(&face) + &markers_json(&face) + &color_json(&face) + &paint + &proxy_json(&face) + &queued_json(&face) + &bin_top_json(c, &face) + &source_json(&face) + &watch_json(&face) + &scan_json(&face) + &presets_json(&face) + &label_json(&face); // STRIACOLORLIFT (SR869): the selected clip's grade (file tail); STRIAPROXYBUTTONS (SR930): the reels with an attached proxy (file tail); NLEFACEEXPORT (SR694): the running export's reading (file tail); NLE5DEXPORTRANGE (SR717): the marks' range (file tail); STRIAINFOREEL (SR743): the selected reel (file tail); STRIAEXPORTFRAME (SR830): the saved frame (file tail); STRIAMARKERS (SR835): the markers (file tail); STRIAPROJECTBIN (SR885): the bin's rows with --bin (file tail); STRIAEXPORTQUEUEMORE (SR971): the waiting count (file tail); STRIASOURCEVIEWER (SR9045): the loaded source (file tail); STRIASTALEWITNESS (SR9209): the last ended scan's stale verdict (file tail); STRIAEXPORTPRESETDIR (SR9218): the document's export presets (file tail); STRIACLIPLABELMORE (SR9227): the primary clip's label (file tail)
+    let presses = presses_json(c, &presses); let export = export_json(&face) + &range_json(&face) + &reel_json(&face) + &bin_json(c, &face) + &recent_json(c) + &frame_json(&face) + &markers_json(&face) + &color_json(&face) + &paint + &proxy_json(&face) + &queued_json(&face) + &bin_top_json(c, &face) + &source_json(&face) + &watch_json(&face) + &scan_json(&face) + &presets_json(&face) + &label_json(&face) + &note_json(&face); // STRIACOLORLIFT (SR869): the selected clip's grade (file tail); STRIAPROXYBUTTONS (SR930): the reels with an attached proxy (file tail); NLEFACEEXPORT (SR694): the running export's reading (file tail); NLE5DEXPORTRANGE (SR717): the marks' range (file tail); STRIAINFOREEL (SR743): the selected reel (file tail); STRIAEXPORTFRAME (SR830): the saved frame (file tail); STRIAMARKERS (SR835): the markers (file tail); STRIAPROJECTBIN (SR885): the bin's rows with --bin (file tail); STRIAEXPORTQUEUEMORE (SR971): the waiting count (file tail); STRIASOURCEVIEWER (SR9045): the loaded source (file tail); STRIASTALEWITNESS (SR9209): the last ended scan's stale verdict (file tail); STRIAEXPORTPRESETDIR (SR9218): the document's export presets (file tail); STRIACLIPLABELMORE (SR9227): the primary clip's label (file tail); STRIAWITNESSNOTE (SR9268): the face note while one stands (file tail)
     println!(
         "{{\"playhead\":{},\"tracks\":{},\"clips\":{},\"selection\":{sel},\"clip\":{clip},\"playing\":{},\"rate\":{},\"undo\":{},\"zoom\":{},\"w\":{width},\"h\":{height},\"fnv\":\"{:016x}\",\"errors\":\"{err}\",\"set\":{},\"transition\":{},\"dirty\":{}{meters}{presses}{fnvs}{export}{}}}",
         st.playhead,
@@ -4951,5 +4951,61 @@ mod striasplitevery_tests {
         assert_eq!(face.state.selection, Some((0, 1)));
         assert!(!nle_face::VERBS.contains(&"split-every"));
         println!("striasplitevery: track 0 {ats:?}, set {:?}", face.state.set);
+// ---- STRIAWITNESSNOTE (LEDGER SR9268): the face note on the witness (named tail block) ----
+// The face's success line (`Face.note`: a normalize result, a watch reload verdict, a stale clause appended to either)
+// reached the JSON only where a token copied it into `errors`. `"note"` carries it whenever one stands at the end of the
+// script (an acting input clears it); escaped by the errors field's inline rule (`"` -> `'`). Owed:
+// NLE-WITNESS-JSON-ESCAPE (one escape fn for every witness text field).
+
+/// The witness's `"note"` field, only while the face note stands; the default line is unchanged.
+fn note_json(face: &Face) -> String {
+    face.note.as_ref().map(|n| format!(",\"note\":\"{}\"", n.replace('"', "'"))).unwrap_or_default()
+}
+
+#[cfg(test)]
+mod striawitnessnote_tests {
+    use super::*;
+
+    /// STRIAWITNESSNOTE M3: a fresh face has no note, so no field.
+    #[test]
+    fn striawitnessnote_absent() {
+        let (tl, src) = nle_face::synth_fixture();
+        let f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        assert_eq!(note_json(&f), "");
+    }
+
+    /// STRIAWITNESSNOTE M3: a standing note is the field, its double quotes turned to single ones.
+    #[test]
+    fn striawitnessnote_quotes() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        f.note = Some("a \"b\"".into());
+        assert_eq!(note_json(&f), ",\"note\":\"a 'b'\"");
+    }
+
+    /// STRIAWITNESSNOTE M3: after reel A's file is rewritten, `watch` leaves its reload verdict in `"note"` (and still
+    /// in errors); an acting token after it clears the note and the field.
+    #[test]
+    fn striawitnessnote_watch() {
+        let exe = std::env::current_exe().expect("the test binary");
+        let dir = exe.parent().expect("its directory").join("striawitnessnote-watch");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let pa = dir.join("A.mp4");
+        std::fs::write(&pa, stria::nle::synth_source(0, 50, 25)).unwrap();
+        let (tl, src) = nle_face::synth_fixture();
+        let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false).with_reel_paths(vec![("A".into(), pa.clone())]);
+        assert!(drive(&mut f, "watch").is_empty());
+        assert_eq!(note_json(&f), "");
+        std::fs::write(&pa, stria::nle::synth_source(5000, 60, 25)).unwrap();
+        let errors = drive(&mut f, "watch");
+        let j = note_json(&f);
+        assert!(j.starts_with(",\"note\":\"watch: A: reloaded "), "{j} {errors:?}");
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        let errors = drive(&mut f, "at:5:0");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(note_json(&f), "");
+        let _ = std::fs::remove_dir_all(&dir);
+        println!("striawitnessnote watch: {j}");
     }
 }
