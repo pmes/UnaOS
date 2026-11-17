@@ -305,7 +305,7 @@ impl EditorState {
 /// NLE6KEYSLABELS (rmbp-ledger B968): `zoom0` puts the zoom back to [`ZOOM_DEFAULT`] (the kernel's `0` key).
 impl EditorState {
     pub fn verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
-        let ph = self.playhead; if v == "heal" { return Some(self.heal_selected()); } if let Some(r) = self.opacity_key_verb(v) { return Some(r); } if let Some(r) = self.opacity_verb(v) { return Some(r); } if let Some(r) = self.size_verb(v) { return Some(r); } if let Some(r) = self.look_verb(v) { return Some(r); } // STRIACLIPHEAL (SR9261): `heal` (file tail); STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` (file tail); STRIAOPACITY (SR868): `opacity <pct>` (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` (file tail); NLESIZEPOLICYUI (SR402): the `size` words (file tail)
+        let ph = self.playhead; if v == "through" { self.select_through(); return Some(Ok(())); } if v == "heal" { return Some(self.heal_selected()); } if let Some(r) = self.opacity_key_verb(v) { return Some(r); } if let Some(r) = self.opacity_verb(v) { return Some(r); } if let Some(r) = self.size_verb(v) { return Some(r); } if let Some(r) = self.look_verb(v) { return Some(r); } // STRIACLIPHEALMORE (SR9281): `through` selects every clip on a through edit (file tail); STRIACLIPHEAL (SR9261): `heal` (file tail); STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` (file tail); STRIAOPACITY (SR868): `opacity <pct>` (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` (file tail); NLESIZEPOLICYUI (SR402): the `size` words (file tail)
         Some(match v {
             "prev" => {
                 self.nudge(-1);
@@ -813,7 +813,7 @@ fn key_step(tl: &crate::Timeline, pick: (usize, usize), ph: i64, d: i16) -> Opti
 impl EditorState {
     /// STRIACLIPHEAL: every selected neighbouring pair healed (the inverse of split), one commit.
     pub fn heal_selected(&mut self) -> Result<(), EditError> {
-        let primary = self.selection.ok_or(EditError::NoClip)?;
+        let Some(primary) = self.selection else { return self.heal_all(); }; // STRIACLIPHEALMORE (SR9281): nothing selected heals every through edit (file tail)
         let picks = self.set.clone();
         let mut tl = self.timeline.clone();
         let mut healed = false;
@@ -841,5 +841,47 @@ impl EditorState {
         self.selection = self.timeline.clip_at(p_at.0, p_at.1).map(|i| (p_at.0, i));
         self.settle();
         Ok(())
+    }
+}
+
+// ---- STRIACLIPHEALMORE (LEDGER SR9281): the bare heal and the `through` view word (named tail block) ----
+// A `heal` with NOTHING selected heals every through edit on every track: on each track from the last cut to the first, each
+// cut `Timeline::through` names heals through `Timeline::heal` on the running value (a chain heals whole), ONE commit (one
+// undo step); none found is refused by name, `EditError::Heal`, with nothing changed. The word `through` selects every clip
+// that sits on a through edit (what a bare heal would join) through THE selection road (`select_many`, replacing the set;
+// none found leaves nothing selected): no commit, no undo step, the timeline untouched.
+impl EditorState {
+    /// STRIACLIPHEALMORE: every through edit on every track healed, one commit.
+    pub fn heal_all(&mut self) -> Result<(), EditError> {
+        let mut tl = self.timeline.clone();
+        let mut healed = false;
+        for t in 0..tl.tracks.len() {
+            for i in (0..tl.tracks[t].clips.len().saturating_sub(1)).rev() {
+                if tl.through(t, i) {
+                    tl = tl.heal(t, i)?;
+                    healed = true;
+                }
+            }
+        }
+        if !healed {
+            return Err(EditError::Heal);
+        }
+        self.commit(tl);
+        self.settle();
+        Ok(())
+    }
+    /// STRIACLIPHEALMORE: every clip on a through edit selected (the set replaced); the number selected.
+    pub fn select_through(&mut self) -> usize {
+        let mut picks: Vec<(usize, usize)> = Vec::new();
+        for (t, tr) in self.timeline.tracks.iter().enumerate() {
+            for i in 1..tr.clips.len() {
+                if self.timeline.through(t, i - 1) {
+                    picks.push((t, i - 1));
+                    picks.push((t, i));
+                }
+            }
+        }
+        self.select_many(&picks, false);
+        self.set.len()
     }
 }
