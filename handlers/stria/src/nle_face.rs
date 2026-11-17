@@ -155,7 +155,7 @@ pub fn synth_fixture() -> (Timeline, Sources) {
 /// The transport verbs a button (or the headless witness) fires as `SMessage::Input { target: SURFACE, text }`.
 /// NLESIZEPOLICYUI (SR402): `size` cycles the selected clip's reel's size policy (timeline_core's `EditorState::verb`).
 /// NLEHOSTSAVE (SR677): `save` writes the timeline to the document's path through timeline_core's ONE writer.
-pub const VERBS: [&str; 35] = ["play", "prev", "next", "split", "delete", "undo", "redo", "zoom-", "zoom+", "[", "]", "{", "}", "lift", "size", "save", "export", "in", "out", "kind", "ease", "slip-", "slip+", "slide-", "slide+", "opacity-", "opacity+", "opacity-key", "opacity-unkey", "rows-", "rows+", "rows0", "rows-up", "rows-down", "help"]; // STRIATRACKHEIGHTSCROLL (SR9356): `rows-up` / `rows-down` step the tracks band's first shown row (view only, refused by name at either end, file tail); STRIATRACKHEIGHT (SR9290): `rows-` / `rows+` / `rows0` step the face's row height ladder (view only, file tail); STRIAOPACITYKEYSFACE (SR9085): `opacity-key` / `opacity-unkey` are transport buttons (the point at the playhead); STRIAOPACITYFACE (SR898): `opacity-` / `opacity+` step the selection's opacity 10 % (file tail); NLEFACEEXPORT (SR694): `export [<dir>] [h264|png|i420|y4m|raw]` off the face's thread (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` cycle the selected transition (file tail); NLE5DEXPORTRANGE (SR717): `in` / `out` mark the export range (file tail); NLE3ESLIPFACE (SR737): one-frame slip / slide (file tail); NLE5DKEYSHELPBUTTON (SR765): help (file tail)
+pub const VERBS: [&str; 36] = ["play", "prev", "next", "split", "delete", "undo", "redo", "zoom-", "zoom+", "[", "]", "{", "}", "lift", "size", "save", "export", "in", "out", "kind", "ease", "slip-", "slip+", "slide-", "slide+", "opacity-", "opacity+", "opacity-key", "opacity-unkey", "rows-", "rows+", "rows0", "rows-up", "rows-down", "view-info", "help"]; // STRIAVIEWINFO (SR9449): `view-info` notes the shown time span and rows (view only, file tail); STRIATRACKHEIGHTSCROLL (SR9356): `rows-up` / `rows-down` step the tracks band's first shown row (view only, refused by name at either end, file tail); STRIATRACKHEIGHT (SR9290): `rows-` / `rows+` / `rows0` step the face's row height ladder (view only, file tail); STRIAOPACITYKEYSFACE (SR9085): `opacity-key` / `opacity-unkey` are transport buttons (the point at the playhead); STRIAOPACITYFACE (SR898): `opacity-` / `opacity+` step the selection's opacity 10 % (file tail); NLEFACEEXPORT (SR694): `export [<dir>] [h264|png|i420|y4m|raw]` off the face's thread (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` cycle the selected transition (file tail); NLE5DEXPORTRANGE (SR717): `in` / `out` mark the export range (file tail); NLE3ESLIPFACE (SR737): one-frame slip / slide (file tail); NLE5DKEYSHELPBUTTON (SR765): help (file tail)
 
 /// One editor window's model: the state, the media, the canvas size and pixel order, the transport.
 pub struct Face {
@@ -240,7 +240,7 @@ impl Face {
     }
     /// A transport verb ([`VERBS`]); false for any other word.
     pub fn verb(&mut self, v: &str) -> bool {
-        if let Some(r) = self.rows_word(v) { return r; } if let Some(r) = self.opacity_key_word(v) { return r; } if let Some(r) = self.opacity_word(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } // STRIATRACKHEIGHT (SR9290): the row height view words, no undo step (file tail); STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` and their note (file tail); STRIAOPACITYFACE (SR898): the opacity step words name the percent (file tail); NLEHOSTSAVE (SR677): the save verb (file tail)
+        if let Some(r) = self.view_info_word(v) { return r; } if let Some(r) = self.rows_word(v) { return r; } if let Some(r) = self.opacity_key_word(v) { return r; } if let Some(r) = self.opacity_word(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } // STRIAVIEWINFO (SR9449): the shown span and rows note, view only (file tail); STRIATRACKHEIGHT (SR9290): the row height view words, no undo step (file tail); STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` and their note (file tail); STRIAOPACITYFACE (SR898): the opacity step words name the percent (file tail); NLEHOSTSAVE (SR677): the save verb (file tail)
         let r = match v {
             "play" => {
                 self.playing = !self.playing;
@@ -3337,7 +3337,7 @@ mod striatrackheightscroll_tests {
     #[test]
     fn striatrackheightscroll_verbs_before_help() {
         let n = VERBS.len();
-        assert_eq!(&VERBS[n - 3..], &["rows-up", "rows-down", "help"]);
+        assert_eq!(VERBS.iter().position(|v| *v == "rows-up").map(|k| &VERBS[k..k + 2]), Some(&["rows-up", "rows-down"][..])); assert_eq!(VERBS[n - 1], "help"); // STRIAVIEWINFO (SR9449): found by position (view-info now sits before help)
     }
 }
 
@@ -3486,5 +3486,92 @@ mod striascrollfollowat_tests {
         assert!(!f.show_row(1));
         assert_eq!(f.row0(), 0);
         assert_eq!(f.paint(), hand.paint());
+    }
+}
+
+// ---- STRIAVIEWINFO (LEDGER SR9449): the shown span and rows note (named tail block) ----
+// NLE-VIEW-INFO. `view-info` (VERBS, the `View ?` button before help) reads the face's one layout ([`Face::layout`]) once
+// and leaves the note `view-info: <first> .. <last>, rows <a> to <b> of <n>`: the times are timeline_core view's ONE
+// x-to-tick map `Layout::tick_at` at the band's left edge and its last pixel column, the rows are `Layout::row0` and the
+// fit read off `Layout::row0_max` (the one fit formula, as `row0_showing` reads it). One shown row reads `row <a> of <n>`;
+// every row fitting reads `, all rows` (`, the one row` for one track, `, no rows` for none). View state only: no
+// `EditorState::verb`, no commit, not dirty; the playhead, the selection, the marks, the zoom and the scroll untouched.
+
+impl Face {
+    /// STRIAVIEWINFO: `view-info` leaves the shown span and rows on the note (true: taken); `None` for any other word.
+    fn view_info_word(&mut self, v: &str) -> Option<bool> {
+        if v != "view-info" {
+            return None;
+        }
+        let l = self.layout();
+        let tl = &self.state.timeline;
+        let (first, last) = (l.tick_at(0.0), l.tick_at(l.w.saturating_sub(1) as f64));
+        let max = l.row0_max();
+        let rows = match (max, l.rows) {
+            (_, 0) => "no rows".to_string(),
+            (0, 1) => "the one row".to_string(),
+            (0, _) => "all rows".to_string(),
+            (m, n) if n - m == 1 => format!("row {} of {n}", l.row0 + 1),
+            (m, n) => format!("rows {} to {} of {n}", l.row0 + 1, l.row0 + n - m),
+        };
+        self.note = Some(format!("view-info: {} .. {}, {rows}", view_info_time(tl, first), view_info_time(tl, last)));
+        Some(true)
+    }
+}
+
+/// STRIAVIEWINFO: a tick by the face's timecode-or-tick rule (timecode at 1/fps, the bare tick otherwise). Fold swap:
+/// `timeline_core::editor::jump_tc`.
+fn view_info_time(tl: &Timeline, t: i64) -> String {
+    match tl.fps() {
+        Some(fps) => timeline_core::edl::timecode(t, fps),
+        None => format!("{t}"),
+    }
+}
+
+#[cfg(test)]
+mod striaviewinfo_tests {
+    use super::*;
+
+    /// The default 320x160 face shows ticks 0..39 (zoom 8) with both rows fitting; the word is view only: no undo step,
+    /// not dirty, no error, the playhead, selection, zoom and first row unchanged, the paint byte-identical.
+    #[test]
+    fn striaviewinfo_note_is_view_only() {
+        let (tl, src) = synth_fixture();
+        let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let before = f.paint();
+        assert!(f.verb("view-info"));
+        assert_eq!(f.note.as_deref(), Some("view-info: 00:00:00:00 .. 00:00:01:14, all rows"));
+        assert_eq!((f.state.undo_depth(), f.dirty(), f.last_error.take()), (0, false, None));
+        assert_eq!((f.state.playhead, f.state.selection, f.state.zoom, f.row0()), (0, None, timeline_core::editor::ZOOM_DEFAULT, 0));
+        assert_eq!(f.paint(), before, "the paint is unchanged");
+        println!("striaviewinfo: {:?}", f.note);
+    }
+
+    /// 320x100 at 64 px shows one of two rows: `row 1 of 2`, then `row 2 of 2` after `rows-down`; at zoom 16 with the
+    /// playhead at 25 the page is ticks 20..39.
+    #[test]
+    fn striaviewinfo_rows_and_page() {
+        let (tl, src) = synth_fixture();
+        let mut f = Face::new(EditorState::new(tl), src, (320, 100), PixelOrder::Rgba, false);
+        assert!(f.verb("rows+"));
+        assert!(f.verb("view-info"));
+        assert_eq!(f.note.as_deref(), Some("view-info: 00:00:00:00 .. 00:00:01:14, row 1 of 2"));
+        assert!(f.verb("rows-down"));
+        assert!(f.verb("view-info"));
+        assert_eq!(f.note.as_deref(), Some("view-info: 00:00:00:00 .. 00:00:01:14, row 2 of 2"));
+        assert!(f.verb("zoom+"));
+        f.state.seek(25);
+        assert!(f.verb("view-info"));
+        assert_eq!(f.note.as_deref(), Some("view-info: 00:00:00:20 .. 00:00:01:14, row 2 of 2"));
+        assert_eq!((f.state.playhead, f.row0(), f.last_error.take()), (25, 1, None));
+        println!("striaviewinfo: {:?}", f.note);
+    }
+
+    /// `view-info` is a VERBS word before `help`, and `help` stays last.
+    #[test]
+    fn striaviewinfo_verb_before_help() {
+        let pos = |w: &str| VERBS.iter().position(|v| *v == w);
+        assert!(pos("view-info").is_some_and(|i| Some(i) < pos("help")));
+        assert_eq!(VERBS.last(), Some(&"help"));
     }
 }

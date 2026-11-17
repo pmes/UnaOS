@@ -520,6 +520,7 @@ fn transport() -> TetraNode {
         button("opacity-", "Opacity -"), button("opacity+", "Opacity +"), button("opacity-key", "Key"), button("opacity-unkey", "Unkey"), // STRIAOPACITYKEYSFACE (SR9085): the opacity point at the playhead set / cleared (THE `opacity-key` / `opacity-unkey` verbs); STRIAOPACITYFACE (SR898): the selected clips' opacity 10 % down / up (THE `opacity-` / `opacity+` verbs)
         button("rows-", "Rows -"), button("rows+", "Rows +"), button("rows0", "Rows"), // STRIATRACKHEIGHT (SR9290): the face's row height smaller / larger / default (THE `rows-` / `rows+` / `rows0` verbs, view only)
         button("rows-up", "Rows Up"), button("rows-down", "Rows Down"), // STRIATRACKHEIGHTSCROLL (SR9356): the tracks band's first shown row one up / down (THE `rows-up` / `rows-down` verbs, view only)
+        button("view-info", "View ?"), // STRIAVIEWINFO (SR9449): the shown time span and rows on the note (THE `view-info` verb, view only)
         button("help", "?"), // NLE5DKEYSHELPBUTTON (SR765): the keys help overlay on / off (THE `help` verb, like `?`)
     ])
 }
@@ -1008,7 +1009,7 @@ mod striatrackheightscroll_tests {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
         let n = ids.len();
-        assert_eq!(&ids[n - 3..], &["rows-up".to_string(), "rows-down".to_string(), "help".to_string()]);
+        assert_eq!(ids.iter().position(|i| i == "rows-up").map(|k| &ids[k..k + 2]), Some(&["rows-up".to_string(), "rows-down".to_string()][..])); assert_eq!(ids[n - 1], "help"); // STRIAVIEWINFO (SR9449): found by position (view-info now sits before help)
         let errors = drive(&mut face, "rows-up");
         assert_eq!((errors.len(), face.row0(), face.state.undo_depth(), face.dirty()), (1, 0, 0, false), "{errors:?}");
         assert!(errors[0].contains("rows-up: the first track row is at the top"), "{errors:?}");
@@ -1093,5 +1094,28 @@ mod striascrollfollowattrans_tests {
         let out = token(&mut face, "transition:0:0");
         assert!(matches!(out.as_deref(), Some([SMessage::BrowserClick(cx, cy, 0)]) if *cx == x && *cy == y), "{out:?}");
         assert_eq!(face.row0(), 0);
+    }
+}
+
+// ---- STRIAVIEWINFO (LEDGER SR9449): the `View ?` button (named tail block) ----
+
+#[cfg(test)]
+mod striaviewinfo_tests {
+    use super::*;
+
+    /// `View ?` sits before help and fires `view-info`: no error, and the note names the shown span and rows.
+    #[test]
+    fn striaviewinfo_button() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
+        let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
+        let pos = |w: &str| ids.iter().position(|i| i == w);
+        assert!(pos("view-info").is_some_and(|i| Some(i) < pos("help")));
+        let errors = drive(&mut face, "view-info");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.note.as_deref(), Some("view-info: 00:00:00:00 .. 00:00:01:14, all rows"));
+        assert_eq!((face.state.undo_depth(), face.dirty()), (0, false));
+        println!("striaviewinfo: button -> {:?}", face.note);
     }
 }
