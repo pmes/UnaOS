@@ -305,7 +305,7 @@ impl EditorState {
 /// NLE6KEYSLABELS (rmbp-ledger B968): `zoom0` puts the zoom back to [`ZOOM_DEFAULT`] (the kernel's `0` key).
 impl EditorState {
     pub fn verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
-        let ph = self.playhead; if let Some(r) = self.opacity_key_verb(v) { return Some(r); } if let Some(r) = self.opacity_verb(v) { return Some(r); } if let Some(r) = self.size_verb(v) { return Some(r); } if let Some(r) = self.look_verb(v) { return Some(r); } // STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` (file tail); STRIAOPACITY (SR868): `opacity <pct>` (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` (file tail); NLESIZEPOLICYUI (SR402): the `size` words (file tail)
+        let ph = self.playhead; if let Some(r) = self.clip_off_verb(v) { return Some(r); } if let Some(r) = self.opacity_key_verb(v) { return Some(r); } if let Some(r) = self.opacity_verb(v) { return Some(r); } if let Some(r) = self.size_verb(v) { return Some(r); } if let Some(r) = self.look_verb(v) { return Some(r); } // STRIACLIPDISABLE (SR9199): `clip-off` (file tail); STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` (file tail); STRIAOPACITY (SR868): `opacity <pct>` (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` (file tail); NLESIZEPOLICYUI (SR402): the `size` words (file tail)
         Some(match v {
             "prev" => {
                 self.nudge(-1);
@@ -802,4 +802,24 @@ fn key_step(tl: &crate::Timeline, pick: (usize, usize), ph: i64, d: i16) -> Opti
     }
     let pct = (c.opacity_at(ph) as i16 + d).clamp(0, crate::OPAQUE as i16) as u8;
     Some(tl.set_opacity_key(&[pick], ph, Some(pct)))
+}
+
+// ---- STRIACLIPDISABLE (LEDGER SR9199): the `clip-off` word through the one commit (named tail block) ----
+// `clip-off` toggles the selection's switch as ONE commit through `Timeline::set_off`: every selected clip off, or on
+// when every one is already off. Refused by name: no selection `EditError::NoClip`.
+impl EditorState {
+    /// STRIACLIPDISABLE: the selection switched off (on when every selected clip is off), one commit.
+    pub fn toggle_off(&mut self) -> Result<(), EditError> {
+        if self.set.is_empty() {
+            return Err(EditError::NoClip);
+        }
+        let all_off = self.set.iter().all(|&(t, i)| self.timeline.tracks.get(t).and_then(|tr| tr.clips.get(i)).is_some_and(|c| c.off));
+        let tl = self.timeline.set_off(&self.set, !all_off)?;
+        self.commit(tl);
+        Ok(())
+    }
+    /// STRIACLIPDISABLE: the `clip-off` word of [`EditorState::verb`]; `None` for any other word.
+    fn clip_off_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
+        (v == "clip-off").then(|| self.toggle_off())
+    }
 }

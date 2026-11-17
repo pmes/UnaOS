@@ -123,7 +123,7 @@ fn top(tl: &Timeline, kind: Kind, t: i64) -> Option<(usize, usize)> {
 
 /// The schedule for output ticks `range` (see the module docs).
 pub fn schedule(tl: &Timeline, range: Range<i64>, idx: &dyn SourceIndex) -> Result<Vec<Step>, ScheduleError> {
-    check(tl, &range, idx)?;
+    let on = tl.playing(); let tl: &Timeline = &on; check(tl, &range, idx)?; // STRIACLIPDISABLE (SR9199): an off clip is not there (lib.rs tail `Timeline::playing`)
     handles_fit(tl, idx)?;
     let has = |k: Kind| tl.tracks.iter().any(|t| t.kind == k);
     let (video, audio) = (has(Kind::Video), has(Kind::Audio));
@@ -216,7 +216,7 @@ impl AudioRun {
 
 /// NLE4: the audio mix runs for output ticks `range` (see the module docs).
 pub fn audio_runs(tl: &Timeline, range: Range<i64>, idx: &dyn SourceIndex) -> Result<Vec<AudioRun>, ScheduleError> {
-    check(tl, &range, idx)?;
+    let on = tl.playing(); let tl: &Timeline = &on; check(tl, &range, idx)?; // STRIACLIPDISABLE (SR9199): an off clip is not there (lib.rs tail `Timeline::playing`)
     let tracks: Vec<usize> = (0..tl.tracks.len()).filter(|&i| tl.tracks[i].kind == Kind::Audio).collect();
     if tracks.is_empty() {
         return Ok(Vec::new());

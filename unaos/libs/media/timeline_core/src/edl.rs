@@ -216,7 +216,7 @@ pub fn parse(text: &str, fps_if_absent: u32) -> Result<Timeline, EdlError> {
             if l.starts_with("* UNA GAIN ") || l.starts_with("* UNA FADE ") {
                 audio_comment(l, fps, line, cur.and_then(|i| events.get_mut(i)).map(|e| &mut e.3))?;
             }
-            alpha_comment(l, line, cur.and_then(|i| events.get_mut(i)).map(|e| &mut e.3))?; alpha_keys_comment(l, line, cur.and_then(|i| events.get_mut(i)).map(|e| &mut e.3))?; if l.starts_with("* UNA XFADE") {
+            off_comment(l, line, cur.and_then(|i| events.get_mut(i)).map(|e| &mut e.3))?; alpha_comment(l, line, cur.and_then(|i| events.get_mut(i)).map(|e| &mut e.3))?; alpha_keys_comment(l, line, cur.and_then(|i| events.get_mut(i)).map(|e| &mut e.3))?; if l.starts_with("* UNA XFADE") {
                 xfade_comment(l, line, xq.map(|k| trans[k].5), &mut eq)?; // NLEXFADEPOWER (SR678)
             }
             continue;
@@ -444,7 +444,7 @@ pub fn write(tl: &Timeline, title: &str) -> Result<String, EdlError> {
         if c.fade_in != 0 || c.fade_out != 0 {
             s.push_str(&format!("* UNA FADE {} {}\n", timecode(c.fade_in, fps), timecode(c.fade_out, fps)));
         }
-        s.push_str(xfade_line(tl, *ti, c.at)); s.push_str(&alpha_line(c)); s.push_str(&alpha_keys_line(c)); // NLEXFADEPOWER (SR678); STRIAOPACITY (SR868): `* UNA ALPHA` (file tail); STRIAOPACITYKEYS (SR9048): `* UNA ALPHAKEYS` (file tail)
+        s.push_str(xfade_line(tl, *ti, c.at)); s.push_str(&alpha_line(c)); s.push_str(&alpha_keys_line(c)); s.push_str(off_line(c)); // STRIACLIPDISABLE (SR9199): `* UNA OFF` (file tail); NLEXFADEPOWER (SR678); STRIAOPACITY (SR868): `* UNA ALPHA` (file tail); STRIAOPACITYKEYS (SR9048): `* UNA ALPHAKEYS` (file tail)
     }
     Ok(s)
 }
@@ -682,4 +682,28 @@ fn alpha_keys_line(c: &Clip) -> String {
     }
     let pairs: Vec<String> = c.opacity_keys.iter().map(|(t, p)| format!("{t}:{p}")).collect();
     format!("* UNA ALPHAKEYS {}\n", pairs.join(" "))
+}
+
+// ---- STRIACLIPDISABLE (LEDGER SR9199): the `* UNA OFF` line (named tail block) ----
+// `* UNA OFF` (no words) is the event line just above's switch ([`crate::Clip::off`]), written after its `* UNA ALPHAKEYS`
+// line and only when the clip is off (every other EDL writes what it always wrote). A syntax error: no event above, a
+// second line on one event, any word after it.
+
+/// STRIACLIPDISABLE: a `* UNA OFF` line applied to the event above (`None`: no event); any other line is left alone.
+fn off_comment(l: &str, line: usize, clip: Option<&mut Clip>) -> Result<(), EdlError> {
+    let Some(r) = l.strip_prefix("* UNA OFF") else { return Ok(()) };
+    if !r.is_empty() && !r.starts_with(char::is_whitespace) {
+        return Ok(()); // another word that begins with OFF
+    }
+    let c = clip.ok_or(EdlError::Syntax { line })?;
+    if !r.trim().is_empty() || c.off {
+        return Err(EdlError::Syntax { line });
+    }
+    c.off = true;
+    Ok(())
+}
+
+/// STRIACLIPDISABLE: the event's `* UNA OFF` line (empty for a clip that is on).
+fn off_line(c: &Clip) -> &'static str {
+    if c.off { "* UNA OFF\n" } else { "" }
 }

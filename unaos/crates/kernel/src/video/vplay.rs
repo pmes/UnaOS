@@ -2604,7 +2604,7 @@ static PRESENT_FIT: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8:
 
 /// The clip tick `at` shows: `(track, clip)` on the highest-numbered video track holding one (what the schedule shows).
 fn shown_clip(tl: &timeline_core::Timeline, at: i64) -> Option<(usize, usize)> {
-    (0..tl.tracks.len()).rev().filter(|&i| tl.tracks[i].kind == timeline_core::Kind::Video).find_map(|i| tl.clip_at(i, at).map(|c| (i, c)))
+    (0..tl.tracks.len()).rev().filter(|&i| tl.tracks[i].kind == timeline_core::Kind::Video).find_map(|i| tl.clip_at(i, at).filter(|&c| !tl.tracks[i].clips[c].off).map(|c| (i, c))) // STRIACLIPDISABLE (SR9199): an off clip is not the shown one (timeline_core `Timeline::playing`)
 }
 
 /// The presented frame's reel and its size policy, from the live job's EDL editor state at the frame's tick (`pts_ms` is
