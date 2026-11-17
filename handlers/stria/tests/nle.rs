@@ -16652,4 +16652,60 @@ fn striareversehandle_elst_negative_rate_opens_reversed() {
     let want = vec![Clip::new(SourceId(0), 25, 35, 0).reversed(true), Clip::new(SourceId(0), 5, 15, 10).reversed(true)];
     assert_eq!((&tl.tracks[0].clips, &tl.tracks[1].clips), (&want, &want));
     println!("striareversehandle: elst rate -1 -> {} reversed clips per track", want.len());
+
+// ---- STRIAPROXYWORKERSCAN (LEDGER SR9132): the idle watch on the clock, the export clause by the range's reels (named tail block) ----
+
+/// With no input at all, the clock's `watch_idle` reloads a reel changed on disk (the same reload as an acting input); a
+/// second change inside the same second is not scanned (one stat pass a second), and a quiet scan asks no repaint.
+#[test]
+fn striaproxyworkerscan_idle_clock_reloads_once_a_second() {
+    let (dir, pa, _, mut face, _) = striaproxyoff_face("workerscan-idle");
+    assert!(face.watching());
+    let new = synth_source(5000, 50, 25);
+    std::fs::write(&pa, &new).unwrap();
+    assert!(face.watch_idle(), "the idle scan reloads A and asks a repaint");
+    assert_eq!(face.note.as_deref(), Some(format!("watch: A: reloaded {} bytes", new.len()).as_str()));
+    let newer = synth_source(7000, 40, 25);
+    std::fs::write(&pa, &newer).unwrap();
+    let t0 = std::time::Instant::now();
+    assert!(!face.watch_idle(), "inside the second: no scan");
+    if t0.elapsed() < std::time::Duration::from_millis(900) {
+        assert_eq!(face.note.as_deref(), Some(format!("watch: A: reloaded {} bytes", new.len()).as_str()), "the second change waits");
+    }
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    assert!(face.watch_idle(), "a second later the next scan reloads A again");
+    assert_eq!(face.note.as_deref(), Some(format!("watch: A: reloaded {} bytes", newer.len()).as_str()));
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    assert!(!face.watch_idle(), "a quiet scan changes nothing and asks no repaint");
+    assert!(!face.dirty(), "an idle reload leaves the document clean");
+    let _ = std::fs::remove_dir_all(&dir);
+    println!("striaproxyworkerscan idle: reloaded with no input, one scan a second, a quiet scan paints nothing");
+}
+
+/// An export of the marked range [0, 10) reads only reel A: a reload of B after it started says nothing; a reload of A
+/// appends SR9116's clause.
+#[test]
+fn striaproxyworkerscan_export_clause_names_only_the_ranges_reels() {
+    let (dir, pa, pb, mut face, _) = striaproxyoff_face("workerscan-range");
+    face.state.set_marks((Some(0), Some(10))).unwrap();
+    let out = dir.join("export");
+    assert!(face.verb(&format!("export {} png none", out.display())));
+    assert!(face.last_error.is_none(), "{:?}", face.last_error);
+    std::fs::write(&pb, synth_source(6000, 50, 25)).unwrap();
+    let _ = striaproxywatch_reload(&mut face, "B");
+    face.last_error = None;
+    assert!(face.wait_export());
+    let line = face.last_error.take().expect("the result line");
+    assert!(line.ends_with(&format!(" -> {}", out.display())), "B is outside the range: no clause: {line}");
+    let again = dir.join("again");
+    assert!(face.verb(&format!("export {} png none", again.display())));
+    assert!(face.last_error.is_none(), "{:?}", face.last_error);
+    std::fs::write(&pa, synth_source(5000, 50, 25)).unwrap();
+    let _ = striaproxywatch_reload(&mut face, "A");
+    face.last_error = None;
+    assert!(face.wait_export());
+    let line2 = face.last_error.take().expect("the second result line");
+    assert!(line2.ends_with(&format!(" -> {}; A reloaded after the export started (it holds the old media)", again.display())), "{line2}");
+    let _ = std::fs::remove_dir_all(&dir);
+    println!("striaproxyworkerscan range: B outside [0,10) silent, A named");
 }
