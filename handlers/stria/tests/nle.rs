@@ -3890,7 +3890,7 @@ fn striaselectherekind_face_word() {
     assert_eq!(face.last_error.take().as_deref(), Some("select-here video: no video clip under the playhead"));
     assert_eq!((face.state.selection, face.state.set.clone()), (Some((1, 1)), vec![(1, 1)]), "the selection kept");
     assert!(face.verb("select-here up"));
-    assert_eq!(face.last_error.take().as_deref(), Some("select-here: 'up' is not video or audio"));
+    assert_eq!(face.last_error.take().as_deref(), Some("select-here: 'up' is not add, video or audio"));
     assert_eq!((face.state.playhead, face.state.undo_depth(), face.dirty()), (22, 0, false), "a view word: no step, not dirty");
     println!("striaselectherekind: set {:?}", face.state.set);
 }
@@ -3937,4 +3937,33 @@ fn striadeselectherekind_face_word() {
     assert_eq!(face.state.set.clone(), vec![(0, 0), (0, 2), (1, 0), (1, 2)], "A1's clip under 12 dropped");
     assert_eq!((face.state.playhead, face.state.undo_depth(), face.dirty()), (12, 0, false), "a view word: no step, not dirty");
     println!("striadeselectherekind: set {:?}", face.state.set);
+}
+
+// ---- STRIASELECTHEREADD (LEDGER SR9545): the face's `select-here add [video|audio]` words and notes (named tail block) ----
+#[test]
+fn striaselecthereadd_face_word() {
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl, src);
+    face.state.seek(12);
+    assert!(face.verb("select-here video"));
+    assert!(face.verb("select-here add"));
+    assert_eq!((face.last_error.as_deref(), face.note.as_deref()), (None, Some("select-here add: 1 clip added, 2 selected")));
+    assert_eq!((face.state.selection, face.state.set.clone()), (Some((0, 1)), vec![(0, 1), (1, 1)]), "A1 added, the V1 primary kept");
+    assert!(face.verb("select-here add"));
+    assert_eq!(face.last_error.take().as_deref(), Some("select-here add: every clip under the playhead is already selected"));
+    assert_eq!(face.state.set.len(), 2, "the selection kept");
+    face.state.seek(2);
+    assert!(face.on(&bandy::SMessage::Input { target: stria::nle_face::SURFACE.into(), text: "select-here audio add".into() }));
+    assert_eq!((face.last_error.as_deref(), face.note.as_deref()), (None, Some("select-here add audio: 1 clip added, 3 selected")));
+    assert_eq!((face.state.selection, face.state.set.clone()), (Some((0, 1)), vec![(0, 1), (1, 0), (1, 1)]));
+    face.state.seek(22);
+    assert!(face.verb("select-here add video"));
+    assert_eq!(face.last_error.take().as_deref(), Some("select-here add video: no video clip under the playhead"));
+    assert!(face.verb("select-here add"));
+    assert_eq!(face.last_error.take().as_deref(), Some("select-here add: no clip under the playhead"));
+    assert!(face.verb("select-here add up"));
+    assert_eq!(face.last_error.take().as_deref(), Some("select-here: 'up' is not add, video or audio"));
+    assert_eq!(face.state.set.len(), 3, "every refusal keeps the selection");
+    assert_eq!((face.state.playhead, face.state.undo_depth(), face.dirty()), (22, 0, false), "a view word: no step, not dirty");
+    println!("striaselecthereadd: set {:?}", face.state.set);
 }

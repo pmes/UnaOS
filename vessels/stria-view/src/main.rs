@@ -186,6 +186,7 @@ fn token(face: &Face, tok: &str) -> Option<Vec<SMessage>> {
         ["wheel", n] => SMessage::BrowserScroll(0.0, -nle_face::WHEEL_STEP * px(n)?, 0),
         [v] if nle_face::VERBS.contains(v) => SMessage::Input { target: SURFACE.into(), text: v.to_string() },
         [w @ ("kind" | "ease" | "select-here" | "deselect-here"), arg] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {arg}") }, // NLETRANSITIONFACE (SR691): `kind:W007`, `ease:in`; STRIASELECTHEREKIND (SR9496): `select-here:video`; STRIADESELECTHEREKIND (SR9532): `deselect-here:audio`
+        ["select-here", a, b] => SMessage::Input { target: SURFACE.into(), text: format!("select-here {a} {b}") }, // STRIASELECTHEREADD (SR9545): `select-here:add:video`, the second part kept
         ["help"] => SMessage::Input { target: SURFACE.into(), text: "help".into() }, // NLE5DKEYSHELP (SR744) / NLE5DKEYSHELPBUTTON (SR765): the keys help word and button
         _ => return None,
     };
@@ -1064,7 +1065,7 @@ mod striaselectherekind_tests {
         assert_eq!(f.note.as_deref(), Some("select-here audio: 1 clip selected"));
         assert_eq!((f.state.selection, f.state.set.clone()), (Some((1, 0)), vec![(1, 0)]));
         assert_eq!((f.state.playhead, f.state.undo_depth(), f.dirty()), (0, 0, false), "a view word");
-        assert_eq!(drive(&mut f, "select-here:up"), vec![String::from("select-here: 'up' is not video or audio")]);
+        assert_eq!(drive(&mut f, "select-here:up"), vec![String::from("select-here: 'up' is not add, video or audio")]);
     }
 }
 
@@ -1109,5 +1110,25 @@ mod striadeselectherekind_tests {
         assert_eq!((f.state.selection, f.state.set.clone()), (Some((0, 0)), vec![(0, 0)]));
         assert_eq!((f.state.playhead, f.state.undo_depth(), f.dirty()), (0, 0, false), "a view word");
         assert_eq!(drive(&mut f, "deselect-here:up"), vec![String::from("deselect-here: 'up' is not video or audio")]);
+    }
+}
+
+// ---- STRIASELECTHEREADD (LEDGER SR9545): `select-here:add[:video|audio]` through `--do` (named tail block) ----
+#[cfg(test)]
+mod striaselecthereadd_tests {
+    use super::*;
+
+    /// `--do select-here:video,select-here:add:audio` names no error, adds no undo step and adds the A1 clip under the
+    /// playhead to the V1 one (the primary kept); a second `select-here:add` words the nothing-new refusal.
+    #[test]
+    fn striaselecthereadd_token() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let errors = drive(&mut f, "select-here:video,select-here:add:audio");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(f.note.as_deref(), Some("select-here add audio: 1 clip added, 2 selected"));
+        assert_eq!((f.state.selection, f.state.set.clone()), (Some((0, 0)), vec![(0, 0), (1, 0)]));
+        assert_eq!((f.state.playhead, f.state.undo_depth(), f.dirty()), (0, 0, false), "a view word");
+        assert_eq!(drive(&mut f, "select-here:add"), vec![String::from("select-here add: every clip under the playhead is already selected")]);
     }
 }

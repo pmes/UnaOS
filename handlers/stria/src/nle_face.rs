@@ -236,7 +236,7 @@ impl Face {
     }
     /// A transport verb ([`VERBS`]); false for any other word.
     pub fn verb(&mut self, v: &str) -> bool {
-        if let Some(r) = self.deselect_here_kind_word(v) { return r; } if let Some(r) = self.deselect_here_word(v) { return r; } if let Some(r) = self.select_here_kind_word(v) { return r; } if let Some(r) = self.select_here_word(v) { return r; } if let Some(r) = self.playhead_info_word(v) { return r; } if let Some(r) = self.link_note_word(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } // STRIASELECTHERE (SR9461): the select-here note (file tail); STRIAPLAYHEADINFO (SR9438): the playhead note (file tail); STRIALINKNOTE (SR9394): the link words' selection note (file tail); NLEHOSTSAVE (SR677): the save verb (file tail); STRIASELECTHEREKIND (SR9496): `select-here video|audio` (file tail); STRIADESELECTHERE (SR9513): the deselect-here note (file tail); STRIADESELECTHEREKIND (SR9532): `deselect-here video|audio` (file tail)
+        if let Some(r) = self.select_here_add_word(v) { return r; } if let Some(r) = self.deselect_here_kind_word(v) { return r; } if let Some(r) = self.deselect_here_word(v) { return r; } if let Some(r) = self.select_here_kind_word(v) { return r; } if let Some(r) = self.select_here_word(v) { return r; } if let Some(r) = self.playhead_info_word(v) { return r; } if let Some(r) = self.link_note_word(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } // STRIASELECTHERE (SR9461): the select-here note (file tail); STRIAPLAYHEADINFO (SR9438): the playhead note (file tail); STRIALINKNOTE (SR9394): the link words' selection note (file tail); NLEHOSTSAVE (SR677): the save verb (file tail); STRIASELECTHEREKIND (SR9496): `select-here video|audio` (file tail); STRIADESELECTHERE (SR9513): the deselect-here note (file tail); STRIADESELECTHEREKIND (SR9532): `deselect-here video|audio` (file tail); STRIASELECTHEREADD (SR9545): `select-here add [video|audio]` (file tail)
         let r = match v {
             "play" => {
                 self.playing = !self.playing;
@@ -3235,7 +3235,7 @@ impl Face {
                 self.note = Some(format!("select-here {arg}: {n} clip{} selected", if n == 1 { "" } else { "s" }));
             }
             Err(EditError::NoClip) => self.last_error = Some(format!("select-here {arg}: no {arg} clip under the playhead")),
-            Err(EditError::NotKind) => self.last_error = Some(format!("select-here: '{arg}' is not video or audio")),
+            Err(EditError::NotKind) => self.last_error = Some(format!("select-here: '{arg}' is not add, video or audio")), // STRIASELECTHEREADD (SR9545): `add` named too
             Err(e) => self.last_error = Some(format!("{v}: {e}")),
         }
         Some(true)
@@ -3294,6 +3294,40 @@ impl Face {
             }
             Err(EditError::NoClip) => self.last_error = Some(format!("deselect-here {arg}: no selected {arg} clip under the playhead")),
             Err(EditError::NotKind) => self.last_error = Some(format!("deselect-here: '{arg}' is not video or audio")),
+            Err(e) => self.last_error = Some(format!("{v}: {e}")),
+        }
+        Some(true)
+    }
+}
+
+// ---- STRIASELECTHEREADD (LEDGER SR9545): the select-here add note (named tail block) ----
+// `select-here add` / `select-here add video|audio` (or `video|audio add`) run through timeline_core's ONE verb dispatch
+// (`EditorState::select_here_kind_add`, the parent chain's fn on the select-set road with `additive` true), the argument
+// read by the editor's ONE parser `EditorState::select_here_add_arg`. A success is the note `select-here <add|add kind>:
+// <n> clip(s) added, <m> selected` (n the set's growth, link mates included; m the whole set); every clip under the
+// playhead already selected reads `select-here add: every clip under the playhead is already selected`; no clip under the
+// playhead reads as the bare word does; any other argument `select-here: '<arg>' is not add, video or audio`. The
+// selection is kept on every refusal. A view word: no undo step, not dirty.
+impl Face {
+    /// STRIASELECTHEREADD: the `select-here` words carrying `add` and their note; `None` for any other word.
+    fn select_here_add_word(&mut self, v: &str) -> Option<bool> {
+        let (kind, add) = EditorState::select_here_add_arg(v.strip_prefix("select-here ")?);
+        if !add {
+            return None;
+        }
+        let label = if kind.is_empty() { String::from("add") } else { format!("add {kind}") };
+        let of = if kind.is_empty() { String::new() } else { format!("{kind} ") };
+        let before = self.state.set.len();
+        match self.state.verb(v).unwrap_or(Err(EditError::NoClip)) {
+            Ok(()) => {
+                self.last_error = None;
+                let m = self.state.set.len();
+                let n = m - before;
+                self.note = Some(format!("select-here {label}: {n} clip{} added, {m} selected", if n == 1 { "" } else { "s" }));
+            }
+            Err(EditError::NoClip) => self.last_error = Some(format!("select-here {label}: no {of}clip under the playhead")),
+            Err(EditError::AllSelected) => self.last_error = Some(format!("select-here {label}: every {of}clip under the playhead is already selected")),
+            Err(EditError::NotKind) => self.last_error = Some(format!("select-here: '{kind}' is not add, video or audio")),
             Err(e) => self.last_error = Some(format!("{v}: {e}")),
         }
         Some(true)

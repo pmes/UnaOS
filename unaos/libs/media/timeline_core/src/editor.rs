@@ -783,19 +783,19 @@ impl EditorState {
 // `NotKind` for any other argument.
 impl EditorState {
     /// STRIASELECTHEREKIND: the clips under the playhead on `kind`'s tracks (every track for `None`) selected.
-    pub fn select_here_kind(&mut self, kind: Option<crate::Kind>) -> Result<(), EditError> {
+    pub fn select_here_kind_add(&mut self, kind: Option<crate::Kind>, additive: bool) -> Result<(), EditError> { // STRIASELECTHEREADD (SR9545): the additive flag taken (file tail)
         let picks: Vec<(usize, usize)> = self.clips_here_of(kind); // STRIADESELECTHEREKIND (SR9532): the one kind filter (file tail)
-        let first = *picks.first().ok_or(EditError::NoClip)?;
-        self.select_many(&picks, false);
-        self.selection = Some(first);
+        let first = *picks.first().ok_or(EditError::NoClip)?; self.select_here_all_in(&picks, additive)?; let keep = self.selection.filter(|_| additive); // STRIASELECTHEREADD (SR9545): nothing new refused, the old primary kept (file tail)
+        self.select_many(&picks, additive); // STRIASELECTHEREADD (SR9545): the one select-set road, additive (file tail)
+        self.selection = keep.or(Some(first)); // STRIASELECTHEREADD (SR9545): the old primary, else the first pick (file tail)
         Ok(())
     }
     /// The `select-here <arg>` words of [`EditorState::verb`]; `None` for any other word (the bare word included).
     fn select_here_kind_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
-        Some(match v.strip_prefix("select-here ")?.trim() {
-            "" => self.select_here_kind(None),
-            "video" => self.select_here_kind(Some(crate::Kind::Video)),
-            "audio" => self.select_here_kind(Some(crate::Kind::Audio)),
+        let (arg, add) = Self::select_here_add_arg(v.strip_prefix("select-here ")?); Some(match arg { // STRIASELECTHEREADD (SR9545): `add` beside the kind (file tail)
+            "" => self.select_here_kind_add(None, add),
+            "video" => self.select_here_kind_add(Some(crate::Kind::Video), add),
+            "audio" => self.select_here_kind_add(Some(crate::Kind::Audio), add),
             _ => Err(EditError::NotKind),
         })
     }
@@ -854,5 +854,42 @@ impl EditorState {
             "audio" => self.deselect_here_kind(Some(crate::Kind::Audio)),
             _ => Err(EditError::NotKind),
         })
+    }
+}
+
+// ---- STRIASELECTHEREADD (LEDGER SR9545): select-here add, the additive flag on the one select-set road (named tail block) ----
+// NLE-SELECT-HERE-ADD. `select-here add` ADDS every clip under the playhead to the set and keeps what was selected (the
+// primary stays when one was selected, else the first pick of the walk); `select-here add video|audio` (or `video|audio
+// add`) adds by kind. The parent chain's fn takes the flag (`select_here_kind_add`) and reaches THE select-set road
+// `select_many` with `additive` true: no second walk, no second kind filter. `select_here_kind` stays the name of the
+// replacing pick. A selection word: no commit, no undo step. Refused `AllSelected` when every pick is already in the set
+// (selection kept), `NoClip` with no clip under the playhead, `NotKind` for any other argument.
+impl EditorState {
+    /// STRIASELECTHEREKIND: the clips under the playhead on `kind`'s tracks (every track for `None`) selected, replacing
+    /// the set.
+    pub fn select_here_kind(&mut self, kind: Option<crate::Kind>) -> Result<(), EditError> {
+        self.select_here_kind_add(kind, false)
+    }
+    /// STRIASELECTHEREADD: `AllSelected` when `additive` and every pick is already in the set; `Ok` otherwise.
+    fn select_here_all_in(&self, picks: &[(usize, usize)], additive: bool) -> Result<(), EditError> {
+        if additive && picks.iter().all(|p| self.set.contains(p)) {
+            return Err(EditError::AllSelected);
+        }
+        Ok(())
+    }
+    /// STRIASELECTHEREADD: THE parse of `select-here`'s argument: the kind word left and whether `add` stood first or
+    /// last (`add`, `add <k>`, `<k> add`); any other argument comes back trimmed with `false`.
+    pub fn select_here_add_arg(arg: &str) -> (&str, bool) {
+        let arg = arg.trim();
+        if arg == "add" {
+            return ("", true);
+        }
+        if let Some(k) = arg.strip_prefix("add ") {
+            return (k.trim(), true);
+        }
+        if let Some(k) = arg.strip_suffix(" add") {
+            return (k.trim(), true);
+        }
+        (arg, false)
     }
 }

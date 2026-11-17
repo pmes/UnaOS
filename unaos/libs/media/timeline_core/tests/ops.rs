@@ -814,3 +814,37 @@ fn striadeselectherekind_drops_by_track_kind() {
     assert_eq!((st.selection, st.set.clone()), (None, Vec::new()));
     assert_eq!((&st.timeline, st.undo_depth()), (&doc, 0), "a selection word: no edit, no step");
 }
+
+// ---- STRIASELECTHEREADD (LEDGER SR9545): `select-here add [video|audio]`, the additive flag on the one select-set road (named tail block) ----
+
+#[test]
+fn striaselecthereadd_adds_and_keeps_primary() {
+    let (mut tl, a, b) = base();
+    let v2 = tl.add_track(Kind::Video);
+    tl.tracks[1].clips = vec![Clip::new(b, 0, 5, 0), Clip::new(b, 0, 5, 30)];
+    tl.tracks[v2].clips = vec![Clip::new(a, 0, 5, 0)];
+    tl.validate().unwrap();
+    let mut st = EditorState::new(tl);
+    let doc = st.timeline.clone();
+    st.seek(12);
+    assert_eq!(st.verb("select-here"), Some(Ok(())));
+    st.seek(2);
+    assert_eq!(st.verb("select-here add"), Some(Ok(())));
+    assert_eq!((st.selection, st.set.clone()), (Some((0, 1)), vec![(0, 0), (0, 1), (1, 0), (v2, 0)]), "added, the primary kept");
+    assert_eq!(st.verb("select-here add"), Some(Err(EditError::AllSelected)), "nothing new under 2");
+    assert_eq!(EditError::AllSelected.to_string(), "every clip is already selected");
+    assert_eq!((st.selection, st.set.len()), (Some((0, 1)), 4), "the selection kept");
+    st.deselect();
+    assert_eq!(st.verb("select-here audio add"), Some(Ok(())));
+    assert_eq!((st.selection, st.set.clone()), (Some((1, 0)), vec![(1, 0)]), "nothing selected: the first pick is primary");
+    assert_eq!(st.verb("select-here add video"), Some(Ok(())));
+    assert_eq!((st.selection, st.set.clone()), (Some((1, 0)), vec![(0, 0), (1, 0), (v2, 0)]), "video added, the primary kept");
+    assert_eq!(st.verb("select-here add up"), Some(Err(EditError::NotKind)));
+    assert_eq!(st.verb("select-here add add"), Some(Err(EditError::NotKind)));
+    st.seek(25);
+    assert_eq!(st.verb("select-here add"), Some(Err(EditError::NoClip)), "no clip under the playhead");
+    assert_eq!(st.set.len(), 3, "every refusal keeps the selection");
+    assert_eq!(EditorState::select_here_add_arg(" video add "), ("video", true));
+    assert_eq!(EditorState::select_here_add_arg("audio"), ("audio", false));
+    assert_eq!((&st.timeline, st.undo_depth()), (&doc, 0), "a selection word: no edit, no step");
+}

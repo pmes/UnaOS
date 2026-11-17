@@ -379,6 +379,7 @@ pub enum EditError {
     Marks,
     NoLink, // STRIALINKSELECT (SR9355): select-linked added no clip to the set
     NotKind, // STRIASELECTHEREKIND (SR9496): select-here's argument is not video or audio
+    AllSelected, // STRIASELECTHEREADD (SR9545): select-here add found every clip under the playhead already selected
 }
 
 impl core::fmt::Display for EditError {
@@ -401,6 +402,7 @@ impl core::fmt::Display for EditError {
             EditError::Marks => "the in mark is not before the out mark",
             EditError::NoLink => "nothing linked to the selection to add",
             EditError::NotKind => "not video or audio", // STRIASELECTHEREKIND (SR9496)
+            EditError::AllSelected => "every clip is already selected", // STRIASELECTHEREADD (SR9545)
         })
     }
 }
