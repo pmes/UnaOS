@@ -19603,4 +19603,37 @@ fn striatracklock_face_button_and_refusal() {
     assert_eq!(face.last_error.take(), None);
     assert_eq!(face.state.timeline.tracks[1].clips.len(), 2);
     println!("striatracklock: Lock button before help; a locked delete names the lock");
+
+// ---- STRIACLIPLABEL (LEDGER SR9203): the label word and button on the host face (named tail block) ----
+
+/// `label` is a VERBS word just before `help` (its transport button before `?`); `label red` on the face is ONE undo
+/// step and dirties the document; `select-label red` selects by label with no undo step and no dirt; a refused word is
+/// the face's `last_error`.
+#[test]
+fn striacliplabel_face_word_and_button() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, VERBS, synth_fixture};
+    let pos = |w: &str| VERBS.iter().position(|v| *v == w);
+    assert!(pos("label").is_some_and(|i| Some(i + 1) == pos("help")));
+    assert_eq!(VERBS.last(), Some(&"help"));
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.select(0, 1).unwrap();
+    let d0 = face.state.undo_depth();
+    assert!(!face.dirty());
+    assert!(face.verb("label red"));
+    assert_eq!(face.last_error.take(), None);
+    assert_eq!((face.state.undo_depth(), face.dirty(), face.state.timeline.tracks[0].clips[1].label), (d0 + 1, true, 2));
+    assert!(face.verb("undo"));
+    assert!(!face.dirty(), "undo back to the opened timeline reads clean");
+    assert!(face.verb("redo"));
+    face.state.select(0, 0).unwrap();
+    let d1 = face.state.undo_depth();
+    assert!(face.verb("select-label red"));
+    assert_eq!(face.last_error.take(), None);
+    assert_eq!((face.state.set.clone(), face.state.undo_depth()), (vec![(0, 1)], d1), "view-only");
+    assert!(face.verb("label"));
+    assert_eq!(face.state.timeline.tracks[0].clips[1].label, 3, "the button's bare word steps red -> yellow");
+    assert!(face.verb("label mauve"));
+    assert!(face.last_error.take().is_some_and(|e| e.starts_with("label mauve: no such label")));
+    println!("striacliplabel: VERBS[{}] = label; label red one step, select-label red view-only", VERBS.len() - 2);
 }

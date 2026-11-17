@@ -4686,4 +4686,85 @@ fn striaclipfind_selects_and_steps() {
     assert_eq!((st.selection, st.playhead), (Some((0, 1)), 10));
     assert_eq!((st.timeline == tl, st.undo_depth()), (true, d0), "view-only: no edit, no undo step");
     println!("striaclipfind: find a -> 4, steps (1,0)@0 (0,2)@25 (1,2)@25 wrap; zz -> 0");
+// ---- STRIACLIPLABEL (LEDGER SR9203): the label words, the select by label and the stripe (named tail block) ----
+
+/// `label red` gives every selected clip label 2 as ONE undo step (the same word again commits nothing); a bare `label`
+/// steps the primary's label (pink -> none); every refusal is named; `validate` refuses a label past the palette.
+#[test]
+fn striacliplabel_word_one_commit_and_cycle() {
+    use timeline_core::editor::EditorState;
+    let (tl, _, _) = base();
+    let mut st = EditorState::new(tl.clone());
+    assert_eq!(st.verb("label red"), Some(Err(EditError::NoClip)), "nothing selected");
+    st.select_all();
+    let d0 = st.undo_depth();
+    assert_eq!(st.verb("label red"), Some(Ok(())));
+    assert_eq!(st.undo_depth(), d0 + 1, "one commit for the whole selection");
+    assert!(st.timeline.tracks[0].clips.iter().all(|c| c.label == 2));
+    assert_eq!(st.verb("label RED"), Some(Ok(())));
+    assert_eq!(st.undo_depth(), d0 + 1, "already red: nothing commits");
+    assert_eq!(st.verb("label"), Some(Ok(())));
+    assert!(st.timeline.tracks[0].clips.iter().all(|c| c.label == 3), "bare label steps red -> yellow");
+    assert_eq!(st.verb("label 8"), Some(Ok(())));
+    assert_eq!(st.verb("label"), Some(Ok(())));
+    assert!(st.timeline.tracks[0].clips.iter().all(|c| c.label == 0), "pink -> none");
+    assert_eq!(st.verb("label 9"), Some(Err(EditError::Label)));
+    assert_eq!(st.verb("label mauve"), Some(Err(EditError::Label)));
+    assert_eq!(st.verb("label red blue"), Some(Err(EditError::Label)));
+    while st.undo_depth() > 0 {
+        assert!(st.undo());
+    }
+    assert_eq!(st.timeline, tl);
+    assert_eq!(timeline_core::clip_label("none"), Some(0));
+    assert_eq!(timeline_core::clip_label("Pink"), Some(8));
+    let mut bad = tl.clone();
+    bad.tracks[0].clips[0] = bad.tracks[0].clips[0].with_label(9);
+    assert_eq!(bad.validate(), Err(EditError::Label));
+    assert_eq!(tl.set_label(&[(0, 0)], 9), Err(EditError::Label));
+    println!("striacliplabel: label red one commit, bare label cycles, 9 / mauve refused");
+}
+
+/// `select-label <name>` selects every clip with that label and pushes no undo step and leaves the timeline as it was;
+/// a label no clip carries is `NoClip` with the selection unchanged; a bare `select-label` is `Label`.
+#[test]
+fn striacliplabel_select_label_is_view_only() {
+    use timeline_core::editor::EditorState;
+    let (tl, _, _) = base();
+    let tl = tl.set_label(&[(0, 1)], 5).unwrap();
+    let mut st = EditorState::new(tl.clone());
+    st.select(0, 0).unwrap();
+    assert_eq!(st.verb("select-label cyan"), Some(Ok(())));
+    assert_eq!((st.selection, st.set.clone(), st.undo_depth()), (Some((0, 1)), vec![(0, 1)], 0));
+    assert_eq!(st.timeline, tl, "view-only");
+    assert_eq!(st.verb("select-label none"), Some(Ok(())));
+    assert_eq!(st.set, vec![(0, 0)], "the unlabelled clip");
+    assert_eq!(st.verb("select-label red"), Some(Err(EditError::NoClip)));
+    assert_eq!(st.set, vec![(0, 0)], "unchanged");
+    assert_eq!(st.verb("select-label"), Some(Err(EditError::Label)));
+    assert_eq!(st.undo_depth(), 0);
+    println!("striacliplabel: select-label cyan -> [(0, 1)], no undo step");
+}
+
+/// A labelled clip paints a `CLIP_LABEL_RGBA` stripe at the top of its body; label 0 paints byte-identical to a clip
+/// that never had one.
+#[test]
+fn striacliplabel_stripe_paints_only_when_labelled() {
+    use timeline_core::editor::EditorState;
+    use timeline_core::view::{self, CLIP_LABEL_RGBA, Layout, Order};
+    let (w, h) = (320u32, 160u32);
+    let paint = |tl: &Timeline| view::paint(&EditorState::new(tl.clone()), w, h, Order::Rgba, None, None);
+    let (plain, _, _) = base();
+    let none = plain.set_label(&[(0, 0)], 0).unwrap();
+    assert_eq!(paint(&none), paint(&plain), "label 0: byte-identical");
+    let red = plain.set_label(&[(0, 0)], 2).unwrap();
+    let px = paint(&red);
+    assert_ne!(px, paint(&plain));
+    let st = EditorState::new(red.clone());
+    let l = Layout::of(w, h, &st);
+    let (x, y) = (l.x_of(5), l.row_y(0) + 3);
+    let i = (y as usize * w as usize + x as usize) * 4;
+    assert_eq!([px[i], px[i + 1], px[i + 2], px[i + 3]], CLIP_LABEL_RGBA[1], "red stripe at the body's top");
+    let below = ((y + 3) as usize * w as usize + x as usize) * 4;
+    assert_eq!(px[below..below + 4], paint(&plain)[below..below + 4], "under the stripe the body is unchanged");
+    println!("striacliplabel: red stripe at ({x}, {y})");
 }

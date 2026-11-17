@@ -1020,4 +1020,30 @@ fn striatracklock_lock_line_round_trip_and_refusals() {
     assert_eq!(with("* UNA LOCK A2"), Err(EdlError::Syntax { line: at }));
     assert_eq!(with("* UNA LOCK V\n* UNA LOCK V1"), Err(EdlError::Syntax { line: at + 1 }));
     println!("striatracklock: * UNA LOCK round trip");
+
+// ---- STRIACLIPLABEL (LEDGER SR9203): the `* UNA LABEL` line (named tail block) ----
+
+/// A labelled clip writes ONE `* UNA LABEL <name>` line under its event and reads back equal; an unlabelled timeline
+/// writes what it wrote; each refusal is a named syntax error.
+#[test]
+fn striacliplabel_round_trip_and_refusals() {
+    let tl = cut();
+    let plain = edl::write(&tl, "CUT ONE").unwrap();
+    assert!(!plain.contains("LABEL"), "an unlabelled timeline writes no LABEL line");
+    let tl = tl.set_label(&[(1, 0)], 2).unwrap();
+    let text = edl::write(&tl, "CUT ONE").unwrap();
+    assert_eq!(text.matches("* UNA LABEL ").count(), 1);
+    let ev = text.lines().position(|l| l.contains(" V2 ")).unwrap();
+    assert_eq!(text.lines().nth(ev + 1), Some("* UNA LABEL red"), "under its own event");
+    let back = edl::parse(&text, 30).unwrap();
+    assert_eq!(back, tl);
+    assert_eq!(edl::write(&back, "CUT ONE").unwrap(), text);
+    let head = "TITLE: X\nFCM: NON-DROP FRAME\n";
+    let v = "001  A        V     C        00:00:00:00 00:00:01:00 00:00:00:00 00:00:01:00\n";
+    let a = "001  A        A     C        00:00:00:00 00:00:01:00 00:00:00:00 00:00:01:00\n";
+    assert_eq!(edl::parse(&format!("{head}* UNA LABEL red\n"), 25), Err(EdlError::Syntax { line: 3 }), "no event above");
+    for bad in ["mauve", "none", "2"] {
+        assert_eq!(edl::parse(&format!("{head}{v}* UNA LABEL {bad}\n"), 25), Err(EdlError::Syntax { line: 4 }), "{bad:?}");
+    }
+    assert_eq!(edl::parse(&format!("{head}{a}* UNA LABEL Pink\n"), 25).unwrap().tracks[0].clips[0].label, 8, "audio clips take labels");
 }

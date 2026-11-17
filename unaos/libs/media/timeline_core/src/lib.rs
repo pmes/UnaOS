@@ -121,6 +121,7 @@ pub struct Clip {
     pub reverse: bool,
     /// STRIACLIPDISABLE (SR9199): the clip is switched off (false, the default): kept on the track, absent from the schedule.
     pub off: bool,
+    pub label: u8, // STRIACLIPLABEL (SR9203): the colour label, 0 = none, n = `CLIP_LABELS[n - 1]` (file tail)
 }
 
 /// NLE4: the gain range a clip may carry, centi-dB (-144 dB .. +24 dB).
@@ -129,7 +130,7 @@ pub const GAIN_MAX_CDB: i32 = 2_400;
 
 impl Clip {
     pub fn new(src: SourceId, src_in: i64, src_out: i64, at: i64) -> Clip {
-        Clip { src, src_in, src_out, at, gain_cdb: 0, fade_in: 0, fade_out: 0, rate_q16: 0x1_0000, crop: Crop::NONE, opacity: OPAQUE, group: 0, grade: Grade::IDENTITY, pan_cq8: 0, xform: Xform::NONE, xkeys: XKeys::NONE, opacity_keys: OpacityKeys::NONE, pan_keys: PanKeys::EMPTY, gain_env: GainEnv::EMPTY, reverse: false, off: false }
+        Clip { src, src_in, src_out, at, gain_cdb: 0, fade_in: 0, fade_out: 0, rate_q16: 0x1_0000, crop: Crop::NONE, opacity: OPAQUE, group: 0, grade: Grade::IDENTITY, pan_cq8: 0, xform: Xform::NONE, xkeys: XKeys::NONE, opacity_keys: OpacityKeys::NONE, pan_keys: PanKeys::EMPTY, gain_env: GainEnv::EMPTY, reverse: false, off: false, label: 0 }
     }
     /// The same clip at gain `cdb` (centi-dB).
     pub fn gained(self, cdb: i32) -> Clip {
@@ -434,6 +435,7 @@ pub enum EditError {
     Swap,
     /// STRIATRACKLOCK (SR9200): the edit would change a clip, transition or audio crossfade on a locked track.
     Locked,
+    Label, // STRIACLIPLABEL (SR9203): a label word that names no `CLIP_LABELS` colour (or a label past them) (file tail)
 }
 
 impl core::fmt::Display for EditError {
@@ -469,6 +471,7 @@ impl core::fmt::Display for EditError {
             EditError::NoPoint => "no point that way",
             EditError::Swap => "no clip beside it to swap with, a transition or fade on the pair, or more than one clip selected",
             EditError::Locked => "the track is locked",
+            EditError::Label => "no such label (none, orange, red, yellow, green, cyan, blue, purple, pink, or 0..=8)", // STRIACLIPLABEL (SR9203)
         })
     }
 }
@@ -529,7 +532,7 @@ impl Timeline {
             let mut prev: Option<&Clip> = None;
             for c in &t.clips {
                 let s = self.source(c.src).ok_or(EditError::NoSource)?;
-                opacity_ok(t.kind, c)?; if c.at < 0 || c.src_in < 0 {
+                label_ok(c)?; opacity_ok(t.kind, c)?; if c.at < 0 || c.src_in < 0 { // STRIACLIPLABEL (SR9203): a label past `CLIP_LABELS` (file tail)
                     return Err(EditError::Negative);
                 }
                 if c.rate_q16 == 0 { return Err(EditError::Rate); } if c.src_in >= c.src_out { // STRIACLIPSPEED (SR829): rate 0 refused by name
@@ -6104,5 +6107,54 @@ mod striatracklock_tests {
         assert_eq!(l.lock_guard(&l.move_many(&[(0, 2)], 5).unwrap()), Ok(()));
         assert_eq!(l.lock_guard(&l.move_many(&[(0, 2), (1, 2)], 5).unwrap()), Err(EditError::Locked));
         assert_eq!(l.lock_guard(&l.set_track_lock(1, false).unwrap()), Ok(()), "unlocking passes");
+    }
+}
+
+// ---- STRIACLIPLABEL (LEDGER SR9203): the clip's colour label, the palette and its one op (named tail block) ----
+// A clip carries `label` (0 = none; n = `CLIP_LABELS[n - 1]`). The names, their order and their pixels
+// (`view::CLIP_LABEL_RGBA`) are SR984's marker palette (`MARKER_COLOURS` / `MARKER_RGBA`, on the fold line, not on this
+// cut), written once more so the fold can make them one table (owed NLE-CLIP-LABEL-PALETTE). `* UNA LABEL <name>` in the
+// EDL; the editor's `label` / `select-label` words; the painter's stripe on a labelled body.
+
+/// STRIACLIPLABEL: the label colours' names; label n (1..=8) is `CLIP_LABELS[n - 1]`.
+pub const CLIP_LABELS: [&str; 8] = ["orange", "red", "yellow", "green", "cyan", "blue", "purple", "pink"];
+
+/// STRIACLIPLABEL: the label a word names: a [`CLIP_LABELS`] name (any case) is its index + 1, `none` is 0, digits
+/// `0..=8` are themselves; `None` for every other word.
+pub fn clip_label(word: &str) -> Option<u8> {
+    if word.eq_ignore_ascii_case("none") {
+        return Some(0);
+    }
+    if let Some(i) = CLIP_LABELS.iter().position(|c| c.eq_ignore_ascii_case(word)) {
+        return Some(i as u8 + 1);
+    }
+    word.parse::<u8>().ok().filter(|&n| usize::from(n) <= CLIP_LABELS.len())
+}
+
+/// STRIACLIPLABEL: `validate`'s rule: a label is 0 or names a [`CLIP_LABELS`] colour.
+fn label_ok(c: &Clip) -> Result<(), EditError> {
+    if usize::from(c.label) > CLIP_LABELS.len() {
+        return Err(EditError::Label);
+    }
+    Ok(())
+}
+
+impl Clip {
+    /// STRIACLIPLABEL: the same clip with label `label` (0 = none).
+    pub fn with_label(self, label: u8) -> Clip {
+        Clip { label, ..self }
+    }
+}
+
+impl Timeline {
+    /// STRIACLIPLABEL: every clip in `picks` (`(track, index)`) given label `label` as ONE edit; refused by name
+    /// (`EditError::Label`) past [`CLIP_LABELS`].
+    pub fn set_label(&self, picks: &[(usize, usize)], label: u8) -> Result<Timeline, EditError> {
+        let mut tl = self.clone();
+        for &(track, idx) in picks {
+            clip_mut(&mut tl, track, idx)?.label = label;
+        }
+        tl.validate()?;
+        Ok(tl)
     }
 }
