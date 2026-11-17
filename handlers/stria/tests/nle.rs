@@ -4267,3 +4267,45 @@ fn striamarkclipskey_chord_marks_every_clip_start() {
     assert_eq!(row.1, p);
     println!("striamarkclipskey: Ctrl+Alt+Shift+I -> 3 markers (M1 M2 M3), again refused; help rows={}", rows.len());
 }
+
+// ---- STRIAKEYFOR (LEDGER SR9450): the key-for word names a word's keys (named tail block) ----
+
+/// `key-for` is a transport word before `help`; through `Face::verb` (and `Face::on`'s Input road) it notes the keys
+/// bound to a word from the one key table, in table order through the help's label rule, `no key` for a word or action
+/// without one, and refuses a bare word or a non-word true; a view word: the timeline, the undo stack and dirty unmoved.
+#[test]
+fn striakeyfor_names_the_keys_of_a_word() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, VERBS, synth_fixture};
+    let help = VERBS.iter().position(|v| *v == "help").unwrap();
+    let i = VERBS.iter().position(|x| *x == "key-for").expect("key-for is a VERBS word");
+    assert!(i < help, "key-for before help");
+    let (tl, src) = synth_fixture();
+    let tl0 = tl.clone();
+    let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+    assert!(f.verb("key-for"));
+    assert_eq!(f.last_error.take().as_deref(), Some("key-for: name a word (key-for <word>)"));
+    assert_eq!(f.note, None);
+    for (w, want) in [
+        ("key-for marker-clips", "key-for marker-clips: Ctrl+Alt+Shift+I"),
+        ("key-for zoom+", "key-for zoom+: +, ="),
+        ("key-for play", "key-for play: Space"),
+        ("key-for delete", "key-for delete: Delete, KP_Delete, BackSpace"),
+        ("key-for shuttle-", "key-for shuttle-: j"),
+        ("key-for export", "key-for export: no key"),
+        ("key-for marker   colour", "key-for marker colour: no key"),
+    ] {
+        assert!(f.verb(w), "{w}");
+        assert_eq!(f.last_error.take(), None, "{w}");
+        assert_eq!(f.note.take().as_deref(), Some(want), "{w}");
+    }
+    assert!(f.verb("key-for explode"));
+    assert_eq!(f.last_error.take().as_deref(), Some("key-for: 'explode' is not a word"));
+    assert_eq!(f.note, None);
+    assert!(f.on(&bandy::SMessage::Input { target: stria::nle_face::SURFACE.into(), text: "key-for help".into() }));
+    assert_eq!(f.note.take().as_deref(), Some("key-for help: ?"));
+    assert_eq!(f.state.timeline, tl0);
+    assert!(!f.dirty(), "a view word is not dirty");
+    assert!(f.verb("undo"));
+    assert_eq!(f.state.timeline, tl0, "key-for pushed no undo step");
+    println!("striakeyfor: key-for marker-clips -> Ctrl+Alt+Shift+I; export -> no key; explode refused");
+}

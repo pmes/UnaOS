@@ -185,7 +185,7 @@ fn token(face: &Face, tok: &str) -> Option<Vec<SMessage>> {
         }
         ["wheel", n] => SMessage::BrowserScroll(0.0, -nle_face::WHEEL_STEP * px(n)?, 0),
         [v] if nle_face::VERBS.contains(v) => SMessage::Input { target: SURFACE.into(), text: v.to_string() },
-        [w @ ("kind" | "ease"), arg] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {arg}") }, // NLETRANSITIONFACE (SR691): `kind:W007`, `ease:in`
+        [w @ ("kind" | "ease" | "key-for"), arg] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {arg}") }, // NLETRANSITIONFACE (SR691): `kind:W007`, `ease:in`
         ["help"] => SMessage::Input { target: SURFACE.into(), text: "help".into() }, // NLE5DKEYSHELP (SR744) / NLE5DKEYSHELPBUTTON (SR765): the keys help word and button
         _ => return None,
     };
@@ -523,6 +523,7 @@ fn transport() -> TetraNode {
         button("marker colour", "Marker Colour"), button("marker range", "Marker Range"), // STRIAMARKERJUMPKEYSNEXT (SR984): the playhead's marker's next colour / its range to the playhead
         button("marker-first", "Marker |<"), button("marker-last", "Marker >|"), // STRIAMARKEREDGE (SR9354): the playhead to the first / last marker (view words)
         button("marker-clips", "Mark Clips"), // STRIAMARKERCLIPS (SR9396): a marker at every unmarked clip start on the target track (THE `marker-clips` verb)
+        button("key-for", "Key ?"), // STRIAKEYFOR (SR9450): the bare `key-for` word (a refusal that says how to name a word); `--do key-for:<word>` notes its keys
         button("help", "?"), // NLE5DKEYSHELPBUTTON (SR765): the keys help overlay on / off (THE `help` verb, like `?`)
     ])
 }
@@ -973,8 +974,8 @@ mod striamarkerjumpkeysnext_tests {
     fn striamarkerjumpkeysnext_buttons_and_marker_style_json() {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let n = row.len();
-        assert!(matches!(&row[n - 3], TetraNode::Button { id, .. } if id == "marker colour"));
-        assert!(matches!(&row[n - 2], TetraNode::Button { id, .. } if id == "marker range"));
+        let pos = |w: &str| row.iter().position(|b| matches!(b, TetraNode::Button { id, .. } if id == w)).expect("a button"); assert!(pos("marker colour") + 1 == pos("marker range") && pos("marker range") < n - 1); // STRIAKEYFOR (SR9450): position-relative (buttons were added after them)
+        assert!(pos("marker range") < pos("help"));
         assert!(matches!(row.last(), Some(TetraNode::Button { id, .. }) if id == "help"));
         let (tl, src) = nle_face::synth_fixture();
         let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
@@ -986,5 +987,32 @@ mod striamarkerjumpkeysnext_tests {
         assert!(face.verb("marker range"));
         assert_eq!(markers_json(&face), r#","markers":[{"t":12,"name":"M1","colour":"red","len":8}]"#);
         println!("striamarkerjumpkeysnext witness: {}", markers_json(&face));
+    }
+}
+
+// ---- STRIAKEYFOR (LEDGER SR9450): the Key ? button and `key-for:<word>` on the witness (named tail block) ----
+#[cfg(test)]
+mod striakeyfor_tests {
+    use super::*;
+
+    /// STRIAKEYFOR M3: the `key-for` button sits before `?` and sends the bare word (taken, refused true); `--do
+    /// key-for:marker-clips` notes the chord through the arg arm.
+    #[test]
+    fn striakeyfor_button_and_arg_arm() {
+        let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
+        let pos = |w: &str| row.iter().position(|b| matches!(b, TetraNode::Button { id, .. } if id == w)).unwrap_or_else(|| panic!("{w} button"));
+        assert!(pos("key-for") < pos("help"));
+        let TetraNode::Button { label, action, .. } = &row[pos("key-for")] else { panic!("not a button") };
+        assert_eq!(label, "Key ?");
+        let SMessage::Input { target, text } = action else { panic!("not an Input") };
+        assert_eq!((target.as_str(), text.as_str()), (SURFACE, "key-for"));
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        drive(&mut face, "key-for:marker-clips");
+        assert_eq!(face.note.as_deref(), Some("key-for marker-clips: Ctrl+Alt+Shift+I"));
+        drive(&mut face, "key-for");
+        assert_eq!(face.last_error.take().as_deref(), Some("key-for: name a word (key-for <word>)"));
+        assert!(!face.dirty());
+        println!("striakeyfor witness: key-for:marker-clips -> {:?}", face.note);
     }
 }
