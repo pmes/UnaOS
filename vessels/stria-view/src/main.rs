@@ -185,7 +185,7 @@ fn token(face: &Face, tok: &str) -> Option<Vec<SMessage>> {
         }
         ["wheel", n] => SMessage::BrowserScroll(0.0, -nle_face::WHEEL_STEP * px(n)?, 0),
         [v] if nle_face::VERBS.contains(v) => SMessage::Input { target: SURFACE.into(), text: v.to_string() },
-        [w @ ("kind" | "ease" | "opacity" | "opacity-key"), arg] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {arg}") }, // STRIAOPACITYKEYSFACE (SR9085): `opacity-key:40`; STRIAOPACITYFACE (SR898): `opacity:50`; NLETRANSITIONFACE (SR691): `kind:W007`, `ease:in`
+        [w @ ("kind" | "ease" | "opacity" | "opacity-key" | "select-marks"), arg] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {arg}") }, // STRIASELECTMARKSRULE (SR9561): `select-marks:outside`; STRIAOPACITYKEYSFACE (SR9085): `opacity-key:40`; STRIAOPACITYFACE (SR898): `opacity:50`; NLETRANSITIONFACE (SR691): `kind:W007`, `ease:in`
         ["help"] => SMessage::Input { target: SURFACE.into(), text: "help".into() }, // NLE5DKEYSHELP (SR744) / NLE5DKEYSHELPBUTTON (SR765): the keys help word and button
         _ => return None,
     };
@@ -956,5 +956,25 @@ mod striaopacitykeysface_tests {
         assert_eq!(face.message_text().as_deref(), Some("opacity key cleared at 12"));
         assert_eq!(face.state.selected().map(|c| c.opacity_keys.is_empty()), Some(true));
         println!("striaopacitykeysface: buttons {:?}", &ids[n - 3..]);
+    }
+}
+
+// ---- STRIASELECTMARKSRULE (LEDGER SR9561): `select-marks:outside` through `--do` (named tail block) ----
+#[cfg(test)]
+mod striaselectmarksrule_tests {
+    use super::*;
+
+    /// `--do select-marks:outside` with marks 5..20 on the synth fixture (V1 and A1 each [0,10) [10,20) [25,35)) selects
+    /// the two [25,35) clips and names the rule on the note; no undo step.
+    #[test]
+    fn striaselectmarksrule_do_token() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        f.state.timeline.marks = (Some(5), Some(20));
+        let errors = drive(&mut f, "select-marks:outside");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(f.message_text().as_deref(), Some("select-marks outside: 2 clips on 2 tracks"));
+        assert_eq!(f.state.set, vec![(0, 2), (1, 2)]);
+        assert_eq!(f.state.undo_depth(), 0, "a view word");
     }
 }

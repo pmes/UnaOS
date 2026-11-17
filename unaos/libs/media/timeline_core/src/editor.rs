@@ -915,9 +915,11 @@ impl EditorState {
         if w.next() != Some("select-marks") {
             return None;
         }
-        let touch = match (w.next(), w.next()) {
-            (None, _) => false,
-            (Some("touch"), None) => true,
+        let rule = match (w.next(), w.next()) {
+            (None, _) => MarksRule::Inside,
+            (Some("touch" | "touching"), None) => MarksRule::Touching,
+            (Some("inside"), None) => MarksRule::Inside,
+            (Some("outside"), None) => MarksRule::Outside,
             _ => return None,
         };
         let (lo, hi) = match self.timeline.marks {
@@ -927,12 +929,39 @@ impl EditorState {
         let mut picks = Vec::new();
         for (t, tr) in self.timeline.tracks.iter().enumerate() {
             for (i, c) in tr.clips.iter().enumerate() {
-                let take = if touch { c.end() > lo && c.at < hi } else { c.at >= lo && c.end() <= hi };
+                let take = rule.drops(c.at, c.end(), lo, hi);
                 if take {
                     picks.push((t, i));
                 }
             }
         }
         Some(Ok(picks))
+    }
+}
+
+// ---- STRIASELECTMARKSRULE (LEDGER SR9561): the marks rule (named tail block) ----
+// `select_marks_picks` reads its rule through this enum: the bare word and `inside` wholly inside, `touching` (and the
+// parent's `touch`) any overlap, `outside` no overlap. Byte-identical to STRIADESELECTMARKSCROSS (SR9543)'s enum on
+// exec-rmbp-striadeselectmarkscross: the fold keeps ONE copy.
+/// STRIADESELECTMARKSCROSS: which selected clips `deselect_inside` drops against the marks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MarksRule {
+    /// Wholly inside: `a <= at && end <= b`.
+    Inside,
+    /// Any overlap: `at < b && end > a`.
+    Touching,
+    /// No overlap at all.
+    Outside,
+}
+
+impl MarksRule {
+    /// STRIADESELECTMARKSCROSS: true when the clip `at..end` drops under this rule against the marks `a..b`.
+    pub fn drops(self, at: i64, end: i64, a: i64, b: i64) -> bool {
+        let overlaps = at < b && end > a;
+        match self {
+            MarksRule::Inside => a <= at && end <= b,
+            MarksRule::Touching => overlaps,
+            MarksRule::Outside => !overlaps,
+        }
     }
 }

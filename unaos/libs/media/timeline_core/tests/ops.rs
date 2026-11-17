@@ -689,3 +689,38 @@ fn striaselectmarks_refusals() {
     assert_eq!(EditError::NoMarks.to_string(), "no in or out mark is set");
     println!("striaselectmarks: refusals by name: {}", EditError::NoMarks);
 }
+
+// ---- STRIASELECTMARKSRULE (LEDGER SR9561): select-marks inside / touching / outside (named tail block) ----
+
+/// The parent's one pick fn reads its rule through `MarksRule` (V1 [0,10) [10,20) [20,30); V2 B[5,15) [20,30); marks
+/// 5..20): `inside` picks as the bare word, `touching` as `touch`, `outside` the clips with no overlap (an abutting clip
+/// is outside, not touching); one mark alone bounds one side; an empty match is `EditError::Select`, the set kept; any
+/// other argument is not the word. No undo step, the timeline untouched.
+#[test]
+fn striaselectmarksrule_rules_and_parent_words() {
+    use timeline_core::editor::MarksRule;
+    let mut st = striaselectfwd_state();
+    st.set_marks((Some(5), Some(20))).unwrap();
+    let (tl, d0) = (st.timeline.clone(), st.undo_depth());
+    assert_eq!(st.verb("select-marks inside"), Some(Ok(())));
+    assert_eq!(st.set, vec![(0, 1), (1, 0)], "inside == the bare word");
+    assert_eq!(st.select_note("select-marks inside"), "select-marks inside: 2 clips on 2 tracks");
+    assert_eq!(st.verb("select-marks touching"), Some(Ok(())));
+    assert_eq!(st.set, vec![(0, 0), (0, 1), (1, 0)], "touching == touch; [20,30) only abuts the out mark");
+    assert_eq!(st.verb("select-marks outside"), Some(Ok(())));
+    assert_eq!((st.set.clone(), st.selection), (vec![(0, 2), (1, 1)], Some((0, 2))));
+    assert_eq!(st.select_note("select-marks outside"), "select-marks outside: 2 clips on 2 tracks");
+    assert_eq!((st.timeline.clone(), st.undo_depth()), (tl, d0), "a view word: no commit");
+    st.set_marks((Some(20), None)).unwrap();
+    assert_eq!(st.verb("select-marks outside"), Some(Ok(())), "outside the in mark to the end");
+    assert_eq!(st.set, vec![(0, 0), (0, 1), (1, 0)]);
+    st.set_marks((Some(0), Some(30))).unwrap();
+    assert_eq!(st.verb("select-marks outside"), Some(Err(EditError::Select)), "every clip touches 0..30");
+    assert_eq!(st.set, vec![(0, 0), (0, 1), (1, 0)], "the set kept");
+    st.set_marks((Some(11), Some(14))).unwrap();
+    assert_eq!(st.verb("select-marks inside"), Some(Err(EditError::Select)));
+    assert_eq!(st.verb("select-marks over"), None);
+    assert_eq!(st.verb("select-marks outside x"), None);
+    assert!(MarksRule::Outside.drops(20, 30, 5, 20) && !MarksRule::Touching.drops(20, 30, 5, 20));
+    println!("striaselectmarksrule: inside / touching / outside through the one pick fn, no undo step");
+}

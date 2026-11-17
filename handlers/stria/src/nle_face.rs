@@ -3182,7 +3182,7 @@ impl Face {
 impl Face {
     /// STRIASELECTMORE: a select word through the one dispatch, its count on the note; `None` for any other word.
     fn select_word(&mut self, v: &str) -> Option<bool> {
-        if !v.starts_with("select-") {
+        if let Some(r) = self.select_marks_arg_word(v) { return Some(r); } if !v.starts_with("select-") { // STRIASELECTMARKSRULE (SR9561): a select-marks argument that is no rule is refused by name (file tail)
             return None;
         }
         match self.state.verb(v)? {
@@ -3190,8 +3190,51 @@ impl Face {
                 self.last_error = None;
                 self.note = Some(self.state.select_note(v));
             }
-            Err(e) => self.last_error = Some(format!("{v}: {e}")),
+            Err(e) => self.last_error = Some(select_marks_refusal(v, &e).unwrap_or_else(|| format!("{v}: {e}"))), // STRIASELECTMARKSRULE (SR9561): an empty match under a named rule is refused by rule (file tail)
         }
         Some(true)
     }
+}
+
+// ---- STRIASELECTMARKSRULE (LEDGER SR9561): select-marks rule words on the face (named tail block) ----
+// `select-marks inside` / `touching` / `outside` (and the parent's bare word and `touch`) go through `select_word` and
+// timeline_core's ONE pick fn (`select_marks_picks`, its rule read through `MarksRule`); the note head is the word with
+// its argument. An argument that is no rule is refused `select-marks: '<arg>' is not inside, touching or outside`, the
+// selection kept. An empty match under one of the three named rules is refused by rule; the bare word and `touch`
+// keep the parent's `<word>: <EditError>` text byte for byte. A view word: no undo step, not dirty.
+
+impl Face {
+    /// STRIASELECTMARKSRULE: refuse a `select-marks` argument that is no rule; `None` for every other word.
+    fn select_marks_arg_word(&mut self, v: &str) -> Option<bool> {
+        let mut w = v.split_ascii_whitespace();
+        if w.next() != Some("select-marks") {
+            return None;
+        }
+        let rest: Vec<&str> = w.collect();
+        match rest.as_slice() {
+            [] | ["touch" | "inside" | "touching" | "outside"] => None,
+            arg => {
+                self.last_error = Some(format!("select-marks: '{}' is not inside, touching or outside", arg.join(" ")));
+                Some(true)
+            }
+        }
+    }
+}
+
+/// STRIASELECTMARKSRULE: the by-rule refusal of an empty `select-marks inside` / `touching` / `outside`; `None` otherwise.
+fn select_marks_refusal(v: &str, e: &EditError) -> Option<String> {
+    if !matches!(e, EditError::Select) {
+        return None;
+    }
+    let mut w = v.split_ascii_whitespace();
+    if w.next() != Some("select-marks") {
+        return None;
+    }
+    let why = match (w.next(), w.next()) {
+        (Some("inside"), None) => "no clip is inside the marks",
+        (Some("touching"), None) => "no clip touches the marks",
+        (Some("outside"), None) => "every clip touches the marks",
+        _ => return None,
+    };
+    Some(format!("{v}: {why}"))
 }

@@ -4009,3 +4009,45 @@ fn striaselectmarks_face_word_note() {
     assert_eq!((face.state.timeline.clone(), face.state.undo_depth()), (marked, d0), "a view word: no commit");
     println!("striaselectmarks: VERBS[{}] = select-marks; note road {}", pos("select-marks").unwrap(), "select-marks touch: 4 clips on 2 tracks");
 }
+
+// ---- STRIASELECTMARKSRULE (LEDGER SR9561): select-marks rule words on the face (named tail block) ----
+
+/// On the synth fixture (V1 and A1 each [0,10) [10,20) [25,35)) with marks 5..20, `select-marks inside` / `touching` /
+/// `outside` note their head and count, `touch` keeps the parent's note; an empty match under a named rule is refused
+/// by rule, the bare word and `touch` keep the parent's text; a bad argument is refused by name with the set kept; no
+/// undo step, the timeline untouched.
+#[test]
+fn striaselectmarksrule_face_rule_notes_and_refusals() {
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl, src);
+    face.state.set_marks((Some(5), Some(20))).unwrap();
+    let (marked, d0) = (face.state.timeline.clone(), face.state.undo_depth());
+    assert!(face.verb("select-marks inside"));
+    assert_eq!((face.state.set.clone(), face.message_text().as_deref()), (vec![(0, 1), (1, 1)], Some("select-marks inside: 2 clips on 2 tracks")));
+    assert!(face.verb("select-marks touching"));
+    assert_eq!((face.state.set.clone(), face.message_text().as_deref()), (vec![(0, 0), (0, 1), (1, 0), (1, 1)], Some("select-marks touching: 4 clips on 2 tracks")));
+    assert!(face.verb("select-marks touch"));
+    assert_eq!(face.message_text().as_deref(), Some("select-marks touch: 4 clips on 2 tracks"));
+    assert!(face.verb("select-marks outside"));
+    assert!(face.last_error.is_none(), "{:?}", face.last_error);
+    assert_eq!((face.state.set.clone(), face.message_text().as_deref()), (vec![(0, 2), (1, 2)], Some("select-marks outside: 2 clips on 2 tracks")));
+    assert!(face.verb("select-marks over"));
+    assert_eq!(face.last_error.take().as_deref(), Some("select-marks: 'over' is not inside, touching or outside"));
+    assert_eq!(face.state.set, vec![(0, 2), (1, 2)], "the set kept");
+    assert_eq!((face.state.timeline.clone(), face.state.undo_depth()), (marked, d0), "a view word: no commit");
+    face.state.set_marks((Some(11), Some(14))).unwrap();
+    assert!(face.verb("select-marks inside"));
+    assert_eq!(face.last_error.take().as_deref(), Some("select-marks inside: no clip is inside the marks"));
+    assert!(face.verb("select-marks"));
+    assert_eq!(face.last_error.take(), Some(format!("select-marks: {}", EditError::Select)), "the bare word keeps the parent's text");
+    face.state.set_marks((Some(20), Some(25))).unwrap();
+    assert!(face.verb("select-marks touching"));
+    assert_eq!(face.last_error.take().as_deref(), Some("select-marks touching: no clip touches the marks"));
+    assert!(face.verb("select-marks touch"));
+    assert_eq!(face.last_error.take(), Some(format!("select-marks touch: {}", EditError::Select)), "touch keeps the parent's text");
+    face.state.set_marks((Some(0), Some(35))).unwrap();
+    assert!(face.verb("select-marks outside"));
+    assert_eq!(face.last_error.take().as_deref(), Some("select-marks outside: every clip touches the marks"));
+    assert_eq!(face.state.set, vec![(0, 2), (1, 2)], "the set kept through every refusal");
+    println!("striaselectmarksrule: rule notes and refusals by rule on the face");
+}
