@@ -11327,6 +11327,7 @@ impl EditorState {
         match w.next() {
             Some("attrs-copy") => Some(if w.next().is_none() { self.attrs_copy() } else { Err(EditError::Attrs) }),
             Some("attrs") => Some(if w.next().is_none() { self.attrs_show() } else { Err(EditError::Attrs) }), // STRIAATTRSSHOW (SR9403): the values note, no edit (file tail)
+            Some("select-same-attrs") => Some(if w.next().is_none() { self.select_same_attrs() } else { Err(EditError::Attrs) }), // STRIASELECTSAMEATTRS (SR9480): the primary and every clip with its values, no edit (file tail)
             Some("attrs-paste") => Some(match crate::MatchAttrs::word(w.next(), w.next()) {
                 Some(f) => self.attrs_paste(f),
                 None => Err(EditError::Attrs),
@@ -12022,12 +12023,7 @@ impl EditorState {
             };
             let a = c.attrs();
             let both = video && tr.kind == crate::Kind::Video;
-            let d = [
-                a.gain_cdb != p.gain_cdb,
-                (a.fade_in, a.fade_out) != (p.fade_in, p.fade_out),
-                both && a.opacity != p.opacity,
-                both && a.keys != p.keys,
-            ];
+            let d = attrs_differ(p, a, both); // STRIASELECTSAMEATTRS (SR9480): the one field-by-field test (file tail)
             if d.iter().any(|&x| x) {
                 k += 1; who.push((t, i));
             }
@@ -12761,4 +12757,44 @@ mod striamarkersnap_tests {
         assert_eq!(ticks(&r), alloc::vec![40, 66]);
         assert!(!marker_snap_word("marker snap") && marker_snap_word(" marker-snap "));
     }
+// ---- STRIASELECTSAMEATTRS (LEDGER SR9480): select every clip whose values equal the primary's (named tail block) ----
+// NLE-SELECT-SAME-ATTRS. `select-same-attrs` (through the parent chain's `attrs_clip_verb`) walks every clip in track then
+// index order and keeps those whose values equal the primary selected clip's under [`attrs_differ`], the one field-by-field
+// test `attrs_show_which` also calls (gain and fades always, opacity and points only between two video clips). The set
+// becomes the primary plus the matches through the one select road (`select`, then `select_many` additive, which keeps the
+// primary). No commit: no undo step, not dirty. Refused by name: nothing selected (or an extra word) `EditError::Attrs`; no
+// other clip matching `EditError::SameAttrs`, the selection left as it is.
+impl EditorState {
+    /// STRIASELECTSAMEATTRS: select the primary and every clip whose values equal its values (see the block comment).
+    pub fn select_same_attrs(&mut self) -> Result<(), EditError> {
+        let (pt, pi) = self.selection.ok_or(EditError::Attrs)?;
+        let p = self.selected().ok_or(EditError::Attrs)?.attrs();
+        let video = self.timeline.tracks.get(pt).is_some_and(|tr| tr.kind == crate::Kind::Video);
+        let mut picks = Vec::new();
+        for (t, tr) in self.timeline.tracks.iter().enumerate() {
+            let both = video && tr.kind == crate::Kind::Video;
+            for (i, c) in tr.clips.iter().enumerate() {
+                if (t, i) != (pt, pi) && !attrs_differ(p, c.attrs(), both).iter().any(|&x| x) {
+                    picks.push((t, i));
+                }
+            }
+        }
+        if picks.is_empty() {
+            return Err(EditError::SameAttrs);
+        }
+        self.select(pt, pi)?;
+        self.select_many(&picks, true);
+        Ok(())
+    }
+}
+
+/// STRIASELECTSAMEATTRS: which families of values `a` differ from primary values `p`: [gain, fades, opacity, points];
+/// opacity and points only when `both` sit on video tracks.
+fn attrs_differ(p: crate::ClipAttrs, a: crate::ClipAttrs, both: bool) -> [bool; 4] {
+    [
+        a.gain_cdb != p.gain_cdb,
+        (a.fade_in, a.fade_out) != (p.fade_in, p.fade_out),
+        both && a.opacity != p.opacity,
+        both && a.keys != p.keys,
+    ]
 }

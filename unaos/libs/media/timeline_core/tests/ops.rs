@@ -8999,4 +8999,35 @@ fn striafillgapspartial_args() {
     assert_eq!(fill_gaps_bad_arg("fill-gaps-before 3").as_deref(), Some("fill-gaps-before: '3' is not partial"));
     assert_eq!((fill_gaps_bad_arg("fill-gaps"), fill_gaps_bad_arg("fill-gaps partial"), fill_gaps_bad_arg("fill-gap x")), (None, None, None));
     println!("striafillgapspartial: args ok; {}", fill_gaps_bad_arg("fill-gaps bogus").unwrap());
+
+// ---- STRIASELECTSAMEATTRS (LEDGER SR9480): select every clip whose values equal the primary's (named tail block) ----
+
+/// `select-same-attrs` keeps the primary and selects every clip whose values equal its values (an audio clip on gain and
+/// fades alone; a video clip at another opacity and an audio clip at another gain not); a previously selected clip that
+/// does not match leaves the set; no undo step. A primary whose values no other clip has is refused `SameAttrs` with the
+/// set untouched; nothing selected or an extra word is refused `Attrs`. The parent walk still names the differing family.
+#[test]
+fn striaselectsameattrs_selects_matches() {
+    use timeline_core::editor::EditorState;
+    let (mut tl, a, b) = base();
+    tl.tracks[1].clips = vec![Clip::new(a, 0, 10, 0), Clip::new(b, 20, 30, 10)];
+    let tl = tl.set_opacity(&[(0, 1)], 50).unwrap().set_gain(1, 1, -600).unwrap();
+    let mut st = EditorState::new(tl.clone());
+    assert_eq!(st.verb("select-same-attrs"), Some(Err(EditError::Attrs)));
+    st.select(0, 1).unwrap();
+    st.select_add(0, 0).unwrap();
+    assert_eq!(
+        st.attrs_clip_note("attrs").as_deref(),
+        Some("attrs: 2 clips, 1 differs from the primary in opacity (B on V1 at 00:00:00:10): gain 0.0 dB, fades 0/0, opacity 100%")
+    );
+    assert_eq!(st.verb("select-same-attrs gain"), Some(Err(EditError::Attrs)));
+    assert_eq!(st.verb("select-same-attrs"), Some(Ok(())));
+    assert_eq!((st.selection, st.set.clone()), (Some((0, 0)), vec![(0, 0), (1, 0)]));
+    assert_eq!((st.undo_depth(), &st.timeline), (0, &tl));
+    st.select(0, 1).unwrap();
+    st.select_add(1, 1).unwrap();
+    assert_eq!(st.verb("select-same-attrs"), Some(Err(EditError::SameAttrs)));
+    assert_eq!((st.selection, st.set.clone()), (Some((1, 1)), vec![(0, 1), (1, 1)]));
+    assert_eq!(st.undo_depth(), 0);
+    println!("striaselectsameattrs: primary kept, the audio match selected, the 50 % and -6 dB clips not; no match refused");
 }

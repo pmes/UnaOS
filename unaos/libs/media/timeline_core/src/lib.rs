@@ -492,6 +492,7 @@ pub enum EditError {
     CenterMarks,
     /// STRIATRACKCUTMARKS (SR9407): `track-cut-marks` with a clip of the track straddling the in or the out mark.
     Straddle,
+    SameAttrs, // STRIASELECTSAMEATTRS (SR9480): `select-same-attrs` found no other clip whose values equal the primary selected clip's
 }
 
 impl core::fmt::Display for EditError {
@@ -560,6 +561,7 @@ impl core::fmt::Display for EditError {
             EditError::Attrs => "attrs: attrs-copy one selected clip, then attrs-paste onto selected clips (gain, fades, opacity)", // STRIAATTRSCLIP (SR9358)
             EditError::CenterMarks => "clip-center-marks needs the in and out marks",
             EditError::Straddle => "a clip straddles a mark: closing the span would cut it",
+            EditError::SameAttrs => "no other clip matches the primary clip's values", // STRIASELECTSAMEATTRS (SR9480)
         })
     }
 }
