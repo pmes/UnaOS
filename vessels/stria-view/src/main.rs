@@ -185,7 +185,7 @@ fn token(face: &Face, tok: &str) -> Option<Vec<SMessage>> {
         }
         ["wheel", n] => SMessage::BrowserScroll(0.0, -nle_face::WHEEL_STEP * px(n)?, 0),
         [v] if nle_face::VERBS.contains(v) => SMessage::Input { target: SURFACE.into(), text: v.to_string() },
-        [w @ ("kind" | "ease" | "clip-pick"), arg] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {arg}") }, ["clip-pick", w @ ("reel" | "reel-prev"), name] => SMessage::Input { target: SURFACE.into(), text: format!("clip-pick {w} {name}") }, // NLETRANSITIONFACE (SR691): `kind:W007`, `ease:in`; STRIACLIPPICK (SR9509): `clip-pick:<n>`; STRIACLIPPICKREEL (SR9592): `clip-pick:reel:<name>` (a name holding a colon cannot ride a token); STRIACLIPPICKREELPREV (SR9630): and `clip-pick:reel-prev:<name>`
+        [w @ ("kind" | "ease" | "clip-pick"), arg] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {arg}") }, ["clip-pick", w @ ("reel" | "reel-prev" | "reel-first" | "reel-last"), name] => SMessage::Input { target: SURFACE.into(), text: format!("clip-pick {w} {name}") }, // NLETRANSITIONFACE (SR691): `kind:W007`, `ease:in`; STRIACLIPPICK (SR9509): `clip-pick:<n>`; STRIACLIPPICKREEL (SR9592): `clip-pick:reel:<name>` (a name holding a colon cannot ride a token); STRIACLIPPICKREELPREV (SR9630): and `clip-pick:reel-prev:<name>`; STRIACLIPPICKREELENDS (SR9657): and `clip-pick:reel-first:<name>` / `clip-pick:reel-last:<name>`
         ["help"] => SMessage::Input { target: SURFACE.into(), text: "help".into() }, // NLE5DKEYSHELP (SR744) / NLE5DKEYSHELPBUTTON (SR765): the keys help word and button
         _ => return None,
     };
@@ -1213,5 +1213,22 @@ mod striaclippickreelcount_tests {
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(f.state.selection, Some((0, 0)));
         assert!(f.note.as_deref().is_some_and(|n| n.ends_with(", 1 of 2 of A")), "{:?}", f.note);
+    }
+}
+
+// ---- STRIACLIPPICKREELENDS (LEDGER SR9657): `clip-pick:reel-first:<name>` / `clip-pick:reel-last:<name>` (named tail block) ----
+#[cfg(test)]
+mod striaclippickreelends_tests {
+    use super::*;
+
+    /// `--do clip-pick:reel-last:A` with nothing selected picks V1's last A clip, and the note ends `, 2 of 2 of A`.
+    #[test]
+    fn striaclippickreelends_do_reel_last() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let errors = drive(&mut f, "clip-pick:reel-last:A");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!((f.state.selection, f.state.undo_depth(), f.dirty()), (Some((0, 2)), 0, false), "a view word");
+        assert!(f.note.as_deref().is_some_and(|n| n.ends_with(", 2 of 2 of A")), "{:?}", f.note);
     }
 }
