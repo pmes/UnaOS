@@ -185,7 +185,7 @@ fn token(face: &Face, tok: &str) -> Option<Vec<SMessage>> {
         }
         ["wheel", n] => SMessage::BrowserScroll(0.0, -nle_face::WHEEL_STEP * px(n)?, 0),
         [v] if nle_face::VERBS.contains(v) => SMessage::Input { target: SURFACE.into(), text: v.to_string() },
-        [v @ ("top" | "tail" | "top-ripple" | "tail-ripple" | "extend-in" | "extend-out")] => SMessage::Input { target: SURFACE.into(), text: v.to_string() }, // STRIATOPTAILKEYS (SR9232): and the extend words; STRIATOPTAIL (SR9213): the trim-to-playhead words (timeline_core editor.rs file tail), typed words with no button
+        [v @ ("top" | "tail" | "top-ripple" | "tail-ripple" | "extend-in" | "extend-out" | "extend-in-ripple" | "extend-out-ripple")] => SMessage::Input { target: SURFACE.into(), text: v.to_string() }, // STRIAEXTENDRIPPLE (SR9249): and the ripple extend words; STRIATOPTAILKEYS (SR9232): and the extend words; STRIATOPTAIL (SR9213): the trim-to-playhead words (timeline_core editor.rs file tail), typed words with no button
         [w @ ("kind" | "ease" | "opacity" | "opacity-key"), arg] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {arg}") }, // STRIAOPACITYKEYSFACE (SR9085): `opacity-key:40`; STRIAOPACITYFACE (SR898): `opacity:50`; NLETRANSITIONFACE (SR691): `kind:W007`, `ease:in`
         ["help"] => SMessage::Input { target: SURFACE.into(), text: "help".into() }, // NLE5DKEYSHELP (SR744) / NLE5DKEYSHELPBUTTON (SR765): the keys help word and button
         _ => return None,
@@ -1009,5 +1009,32 @@ mod striatoptailkeys_tests {
         assert_eq!(drive(&mut face, "extend-out"), vec![format!("extend-out: {}", timeline_core::EditError::NoClip)]);
         assert_eq!(face.state.timeline, tl1);
         println!("striatoptailkeys: --do extend-in at 22 -> A src_in {} at {}", c.src_in, c.at);
+    }
+}
+
+// ---- STRIAEXTENDRIPPLE (LEDGER SR9249): `--do extend-in-ripple` / `extend-out-ripple` reach the editor's ripple extend (named tail block) ----
+#[cfg(test)]
+mod striaextendripple_tests {
+    use super::*;
+
+    /// `at:5:0` selects A[13,23)@0; at 15 `extend-out-ripple` grows it to the playhead (src_out 28) and pushes B to 15 and
+    /// the second A to 30 in one undo step; `extend-in-ripple` there is refused by name (the playhead is not before it).
+    #[test]
+    fn striaextendripple_do_extend_out_ripple() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let errors = drive(&mut face, "at:5:0");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.state.selection, Some((0, 0)));
+        face.state.seek(15);
+        let d0 = face.state.undo_depth();
+        let errors = drive(&mut face, "extend-out-ripple");
+        assert!(errors.is_empty(), "{errors:?}");
+        let cl = &face.state.timeline.tracks[0].clips;
+        assert_eq!((cl[0].src_in, cl[0].src_out, cl[0].at, cl[1].at, cl[2].at, face.state.undo_depth()), (13, 28, 0, 15, 30, d0 + 1));
+        let tl1 = face.state.timeline.clone();
+        assert_eq!(drive(&mut face, "extend-in-ripple"), vec![format!("extend-in-ripple: {}", timeline_core::EditError::NoClip)]);
+        assert_eq!(face.state.timeline, tl1);
+        println!("striaextendripple: --do extend-out-ripple at 15 -> A src_out 28, B at 15, A2 at 30");
     }
 }
