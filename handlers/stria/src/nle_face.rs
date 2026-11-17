@@ -154,7 +154,7 @@ pub fn synth_fixture() -> (Timeline, Sources) {
 /// The transport verbs a button (or the headless witness) fires as `SMessage::Input { target: SURFACE, text }`.
 /// NLESIZEPOLICYUI (SR402): `size` cycles the selected clip's reel's size policy (timeline_core's `EditorState::verb`).
 /// NLEHOSTSAVE (SR677): `save` writes the timeline to the document's path through timeline_core's ONE writer.
-pub const VERBS: [&str; 32] = ["play", "prev", "next", "split", "delete", "undo", "redo", "zoom-", "zoom+", "[", "]", "{", "}", "lift", "size", "save", "export", "in", "out", "kind", "ease", "slip-", "slip+", "slide-", "slide+", "opacity-", "opacity+", "opacity-key", "opacity-unkey", "fill-gap", "fill-gap-before", "help"]; // STRIACLIPFILLGAPMORE (SR9379): `fill-gap-before` puts the selected clips' in edges on the previous clip's end, and both fill words act on the whole selection (timeline_core editor.rs tail); STRIACLIPFILLGAP (SR9361): `fill-gap` puts the selected clip's out edge on the next clip's start (timeline_core editor.rs tail); STRIAOPACITYKEYSFACE (SR9085): `opacity-key` / `opacity-unkey` are transport buttons (the point at the playhead); STRIAOPACITYFACE (SR898): `opacity-` / `opacity+` step the selection's opacity 10 % (file tail); NLEFACEEXPORT (SR694): `export [<dir>] [h264|png|i420|y4m|raw]` off the face's thread (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` cycle the selected transition (file tail); NLE5DEXPORTRANGE (SR717): `in` / `out` mark the export range (file tail); NLE3ESLIPFACE (SR737): one-frame slip / slide (file tail); NLE5DKEYSHELPBUTTON (SR765): help (file tail)
+pub const VERBS: [&str; 33] = ["play", "prev", "next", "split", "delete", "undo", "redo", "zoom-", "zoom+", "[", "]", "{", "}", "lift", "size", "save", "export", "in", "out", "kind", "ease", "slip-", "slip+", "slide-", "slide+", "opacity-", "opacity+", "opacity-key", "opacity-unkey", "fill-gap", "fill-gap-before", "fill-gaps", "help"]; // STRIAFILLGAPSALL (SR9420): `fill-gaps` fills every gap on the selection's track, its counts on the note (file tail); STRIACLIPFILLGAPMORE (SR9379): `fill-gap-before` puts the selected clips' in edges on the previous clip's end, and both fill words act on the whole selection (timeline_core editor.rs tail); STRIACLIPFILLGAP (SR9361): `fill-gap` puts the selected clip's out edge on the next clip's start (timeline_core editor.rs tail); STRIAOPACITYKEYSFACE (SR9085): `opacity-key` / `opacity-unkey` are transport buttons (the point at the playhead); STRIAOPACITYFACE (SR898): `opacity-` / `opacity+` step the selection's opacity 10 % (file tail); NLEFACEEXPORT (SR694): `export [<dir>] [h264|png|i420|y4m|raw]` off the face's thread (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` cycle the selected transition (file tail); NLE5DEXPORTRANGE (SR717): `in` / `out` mark the export range (file tail); NLE3ESLIPFACE (SR737): one-frame slip / slide (file tail); NLE5DKEYSHELPBUTTON (SR765): help (file tail)
 
 /// One editor window's model: the state, the media, the canvas size and pixel order, the transport.
 pub struct Face {
@@ -237,7 +237,7 @@ impl Face {
     }
     /// A transport verb ([`VERBS`]); false for any other word.
     pub fn verb(&mut self, v: &str) -> bool {
-        if let Some(r) = self.opacity_key_word(v) { return r; } if let Some(r) = self.opacity_word(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } // STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` and their note (file tail); STRIAOPACITYFACE (SR898): the opacity step words name the percent (file tail); NLEHOSTSAVE (SR677): the save verb (file tail)
+        if let Some(r) = self.fill_gaps_word(v) { return r; } if let Some(r) = self.opacity_key_word(v) { return r; } if let Some(r) = self.opacity_word(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } // STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` and their note (file tail); STRIAOPACITYFACE (SR898): the opacity step words name the percent (file tail); NLEHOSTSAVE (SR677): the save verb (file tail)
         let r = match v {
             "play" => {
                 self.playing = !self.playing;
@@ -3171,6 +3171,28 @@ impl Face {
                 self.note = Some(format!("opacity key cleared at {ph}"));
             }
             Err(e) => self.last_error = Some(format!("{word}: {e}")),
+        }
+        Some(true)
+    }
+}
+
+// ---- STRIAFILLGAPSALL (LEDGER SR9420): `fill-gaps` and its note (named tail block) ----
+// `fill-gaps` calls `EditorState::fill_gaps` directly (its one commit, one undo step) because the note's counts do not
+// come back through `verb`'s `Result<(), EditError>`; the core's `verb` arm stays for every other caller. A success is
+// the face note `fill-gaps: 1 gap filled` / `<n> gaps filled`, with `, <k> skipped` when any; a refusal is the message
+// row's `fill-gaps: <e>` (`NoGap`, `NoClip`, or the first skipped clip's refusal when every gap was skipped).
+impl Face {
+    /// STRIAFILLGAPSALL: the `fill-gaps` word, its counts on the note; `None` for any other word.
+    fn fill_gaps_word(&mut self, v: &str) -> Option<bool> {
+        if v != "fill-gaps" {
+            return None;
+        }
+        match self.state.fill_gaps() {
+            Ok((filled, skipped)) => {
+                self.last_error = None;
+                self.note = Some(timeline_core::editor::fill_gaps_note(filled, skipped));
+            }
+            Err(e) => self.last_error = Some(format!("{v}: {e}")),
         }
         Some(true)
     }

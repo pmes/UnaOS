@@ -520,6 +520,7 @@ fn transport() -> TetraNode {
         button("opacity-", "Opacity -"), button("opacity+", "Opacity +"), button("opacity-key", "Key"), button("opacity-unkey", "Unkey"), // STRIAOPACITYKEYSFACE (SR9085): the opacity point at the playhead set / cleared (THE `opacity-key` / `opacity-unkey` verbs); STRIAOPACITYFACE (SR898): the selected clips' opacity 10 % down / up (THE `opacity-` / `opacity+` verbs)
         button("fill-gap", "Fill Gap"), // STRIACLIPFILLGAP (SR9361): the selected clip's out edge on the next clip's start (THE `fill-gap` verb)
         button("fill-gap-before", "Fill Before"), // STRIACLIPFILLGAPMORE (SR9379): the selected clips' in edges on the previous clip's end (THE `fill-gap-before` verb)
+        button("fill-gaps", "Fill Gaps"), // STRIAFILLGAPSALL (SR9420): every gap on the selection's track filled, one undo step (THE `fill-gaps` verb)
         button("help", "?"), // NLE5DKEYSHELPBUTTON (SR765): the keys help overlay on / off (THE `help` verb, like `?`)
     ])
 }
@@ -951,7 +952,7 @@ mod striaopacitykeysface_tests {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
         let n = ids.len();
-        assert_eq!(&ids[n - 5..], &["opacity-key".to_string(), "opacity-unkey".to_string(), "fill-gap".to_string(), "fill-gap-before".to_string(), "help".to_string()]); // STRIACLIPFILLGAPMORE (SR9379): fill-gap-before sits between fill-gap and help; STRIACLIPFILLGAP (SR9361): the fill-gap button sits before help
+        assert_eq!(&ids[n - 6..], &["opacity-key".to_string(), "opacity-unkey".to_string(), "fill-gap".to_string(), "fill-gap-before".to_string(), "fill-gaps".to_string(), "help".to_string()]); // STRIAFILLGAPSALL (SR9420): fill-gaps sits between fill-gap-before and help; STRIACLIPFILLGAPMORE (SR9379): fill-gap-before sits between fill-gap and help; STRIACLIPFILLGAP (SR9361): the fill-gap button sits before help
         let errors = drive(&mut face, "opacity-unkey");
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(face.message_text().as_deref(), Some("opacity key cleared at 12"));
@@ -976,7 +977,7 @@ mod striaclipfillgap_tests {
         assert_eq!(face.state.selected().map(|c| c.end()), Some(25));
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let n = row.len();
-        let TetraNode::Button { id, label, action } = &row[n - 3] else { panic!("not a button") }; // STRIACLIPFILLGAPMORE (SR9379): Fill Before now sits between it and help
+        let TetraNode::Button { id, label, action } = &row[n - 4] else { panic!("not a button") }; // STRIAFILLGAPSALL (SR9420): Fill Gaps too; STRIACLIPFILLGAPMORE (SR9379): Fill Before now sits between it and help
         assert_eq!((id.as_str(), label.as_str()), ("fill-gap", "Fill Gap"));
         let SMessage::Input { target, text } = action else { panic!("not an Input") };
         assert_eq!((target.as_str(), text.as_str()), (SURFACE, "fill-gap"));
@@ -1000,10 +1001,35 @@ mod striaclipfillgapmore_tests {
         assert_eq!(face.state.selected().map(|c| c.at), Some(20));
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let n = row.len();
-        let TetraNode::Button { id, label, action } = &row[n - 2] else { panic!("not a button") };
+        let TetraNode::Button { id, label, action } = &row[n - 3] else { panic!("not a button") }; // STRIAFILLGAPSALL (SR9420): Fill Gaps now sits between it and help
         assert_eq!((id.as_str(), label.as_str()), ("fill-gap-before", "Fill Before"));
         let SMessage::Input { target, text } = action else { panic!("not an Input") };
         assert_eq!((target.as_str(), text.as_str()), (SURFACE, "fill-gap-before"));
         println!("striaclipfillgapmore: --do fill-gap-before -> at 20; button {id:?} {label:?}");
+    }
+}
+
+// ---- STRIAFILLGAPSALL (LEDGER SR9420): `--do fill-gaps` and the Fill Gaps button (named tail block) ----
+#[cfg(test)]
+mod striafillgapsall_tests {
+    use super::*;
+
+    /// `--do at:12:0,fill-gaps` fills the one gap on V1 (B's end to 25) with no error and the note `fill-gaps: 1 gap
+    /// filled`; the Fill Gaps button sits right before the help button and fires THE `fill-gaps` verb.
+    #[test]
+    fn striafillgapsall_do_and_button() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let errors = drive(&mut face, "at:12:0,fill-gaps");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.state.timeline.tracks[0].clips[1].end(), 25);
+        assert_eq!(face.message_text().as_deref(), Some("fill-gaps: 1 gap filled"));
+        let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
+        let n = row.len();
+        let TetraNode::Button { id, label, action } = &row[n - 2] else { panic!("not a button") };
+        assert_eq!((id.as_str(), label.as_str()), ("fill-gaps", "Fill Gaps"));
+        let SMessage::Input { target, text } = action else { panic!("not an Input") };
+        assert_eq!((target.as_str(), text.as_str()), (SURFACE, "fill-gaps"));
+        println!("striafillgapsall: --do fill-gaps -> end 25; button {id:?} {label:?}");
     }
 }
