@@ -20312,4 +20312,51 @@ fn striaselectmore_face_words_note_and_never_dirty() {
     assert_eq!(face.last_error.take(), Some(format!("select-invert: {}", EditError::Select)));
     assert_eq!(face.state.set, vec![(0, 0), (0, 1), (0, 2)], "the set kept");
     println!("striaselectmore: VERBS[{}..{}] select words; note road {}", pos("select-invert").unwrap(), pos("help").unwrap(), "select-under: 2 clips on 2 tracks");
+// ---- STRIATOPTAILKEYS (LEDGER SR9232): the Alt chords fire top / tail / their ripples / extend, the help names them (named tail block) ----
+
+/// Each chord (a named key, BrowserKey only) leaves the face exactly where its typed word does, in one undo step; the same
+/// name as BrowserText is not taken; the keys help has each chord in its action's row with a phrase of its own.
+#[test]
+fn striatoptailkeys_keys_fire_the_words_and_help_names_them() {
+    use stria::nle_face::{EditorState, Face, KEYS, PixelOrder, help_phrase, help_rows, synth_fixture};
+    let chords = [
+        ("Alt+q", "top", None, 15),
+        ("Alt+w", "tail", None, 15),
+        ("Alt+Shift+Q", "top-ripple", None, 15),
+        ("Alt+Shift+W", "tail-ripple", None, 15),
+        ("Alt+y", "extend-in", Some((0, 2)), 22),
+        ("Alt+Shift+Y", "extend-out", Some((0, 2)), 40),
+    ];
+    let rows = help_rows();
+    for (k, w, pick, ph) in chords {
+        assert!(KEYS.contains(&(k, w)), "{k}");
+        let face_at = || {
+            let (tl0, src) = synth_fixture();
+            let mut f = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+            if let Some((t, i)) = pick {
+                f.state.select(t, i).unwrap();
+            }
+            f.state.seek(ph);
+            f
+        };
+        let mut by_key = face_at();
+        assert!(by_key.on(&bandy::SMessage::BrowserKey(k.into())), "{k}");
+        assert_eq!(by_key.last_error.take(), None, "{k}");
+        assert_eq!(by_key.state.undo_depth(), 1, "{k}");
+        let mut by_word = face_at();
+        assert!(by_word.verb(w));
+        assert_eq!(by_key.state.timeline, by_word.state.timeline, "{k} == {w}");
+        let mut text = face_at();
+        assert!(!text.on(&bandy::SMessage::BrowserText(k.into())), "{k}: a named key is not text");
+        assert_eq!(text.state.undo_depth(), 0);
+        assert!(rows.iter().any(|(keys, p)| *p == help_phrase(w) && keys.split(" / ").any(|x| x == k)), "{k} {w}");
+        assert_ne!(help_phrase(w), w, "{w} has a phrase");
+    }
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.seek(15);
+    assert!(face.on(&bandy::SMessage::BrowserKey("Alt+y".into())));
+    assert_eq!(face.last_error.take(), Some(format!("extend-in: {}", timeline_core::EditError::NoClip)));
+    assert_eq!(face.state.timeline, tl0);
+    println!("striatoptailkeys: six Alt chords == their words, help rows carry them; Alt+y with nothing selected -> {}", timeline_core::EditError::NoClip);
 }

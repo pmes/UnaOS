@@ -498,6 +498,7 @@ pub const KEYS: &[(&str, &str)] = &[
     ("Ctrl+Shift+L", "track-lock"), ("Meta+Shift+L", "track-lock"), // STRIATRACKLOCKALL (SR9226): Ctrl / Cmd+Shift+L toggles the selected clip's track lock (the VERBS word)
     ("Ctrl+Shift+K", "split-all"), ("Meta+Shift+K", "split-all"), // STRIARAZORKEYS (SR9223): Ctrl / Cmd+Shift+K cuts every track at the playhead (THE `split-all` VERBS word)
     ("N", "label"), // STRIACLIPLABELMORE (SR9227): N (Shift+n, text) steps the selection's colour label through the VERBS word
+    ("Alt+q", "top"), ("Alt+w", "tail"), ("Alt+Shift+Q", "top-ripple"), ("Alt+Shift+W", "tail-ripple"), ("Alt+y", "extend-in"), ("Alt+Shift+Y", "extend-out"), // STRIATOPTAILKEYS (SR9232): Alt chords (named keys) fire the trim-to-playhead words and the extend words through Face::verb (file tail)
     ("?", "help"), // NLE5DKEYSHELP (SR744): `?` (Shift+/, text) shows the keys help over the timeline band (file tail)
     ("E", "export-skip"), // STRIAEXPORTQUEUELIST (SR932): Shift+e (text, both faces) skips the running export through the `export-skip` word; STRIAUNDOJUMP (SR934): `h` lists the undo history
     ("Shift+Escape", "export-skip"), // STRIAEXPORTQUEUETHREE (SR9042): GTK's Shift+Esc skips the running export (AppKit drops Escape; `E` is its key)
@@ -603,7 +604,7 @@ impl Face {
         }
         let Some(act) = self.bound(k) else { return false }; // STRIAKEYBOARDMAP (SR886): the face's key overlay first, then KEYS (file tail)
         if self.help { self.help = false; return true; } if act == "help" { return self.verb(act); } if let Some(r) = self.entry_open(act) { return r; } // NLE5DKEYSHELP (SR744): a taken key while the help shows only dismisses it (not applied); `?` shows it through the one verb
-        if VERBS.contains(&act) || slipslide_word(act).is_some() || act.starts_with("crop-") || matches!(act, "pip key" | "pip unkey") { // STRIACROPMORE (SR960): the crop chords' SR900 step words; NLE3ESLIPSTEP (SR752): the 10-frame words are keys, not VERBS: the same road; STRIAKXFORMKEYS (LEDGER SR9073): the key words through the face's one verb road
+        if VERBS.contains(&act) || slipslide_word(act).is_some() || act.starts_with("crop-") || matches!(act, "pip key" | "pip unkey") || toptail_key(act) { // STRIACROPMORE (SR960): the crop chords' SR900 step words; NLE3ESLIPSTEP (SR752): the 10-frame words are keys, not VERBS: the same road; STRIAKXFORMKEYS (LEDGER SR9073): the key words through the face's one verb road; STRIATOPTAILKEYS (SR9232): the top / tail / extend words, the same road
             return self.verb(act);
         }
         let r = match act {
@@ -2615,6 +2616,7 @@ fn slipslide_word(v: &str) -> Option<String> { timeline_core::editor::slipslide_
     ("track-lock", "lock / unlock the selected clip's track"), // STRIATRACKLOCKALL (SR9226)
     ("split-all", "cut every track at the playhead"), // STRIARAZORKEYS (SR9223)
     ("label", "step the selection's colour label"), // STRIACLIPLABELMORE (SR9227)
+    ("top", "cut each clip under the playhead before it"), ("tail", "cut each clip under the playhead after it"), ("top-ripple", "cut before the playhead and close the gap"), ("tail-ripple", "cut after the playhead and close the gap"), ("extend-in", "extend the selection's start to the playhead"), ("extend-out", "extend the selection's end to the playhead"), // STRIATOPTAILKEYS (SR9232)
 pub use timeline_core::editor::{HELP, help_phrase}; // STRIAKHELP (SR9128): the phrases and their lookup live in timeline_core, the one table the kernel Player reads too (file tail)
 /// NLE5DKEYSHELP (SR744): the help's inset from the band's top and left (px).
 const HELP_PAD: f32 = 4.0;
@@ -15229,4 +15231,11 @@ impl Face {
         }
         Some(true)
     }
+// ---- STRIATOPTAILKEYS (LEDGER SR9232): the KEYS actions that are the editor's top / tail / extend words (named tail block) ----
+// The Alt chords' actions are typed words, not VERBS (no button): `Face::key` hands them to `Face::verb`, whose fallthrough is
+// timeline_core's ONE dispatch (`EditorState::verb`: `top_tail` / `extend`), so a refusal reads `<word>: <EditError>`.
+
+/// STRIATOPTAILKEYS: a KEYS action that is one of the editor's trim-to-playhead or extend words.
+fn toptail_key(act: &str) -> bool {
+    matches!(act, "top" | "tail" | "top-ripple" | "tail-ripple" | "extend-in" | "extend-out")
 }

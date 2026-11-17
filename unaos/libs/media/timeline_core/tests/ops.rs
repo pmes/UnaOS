@@ -5245,3 +5245,57 @@ fn striaselectmore_refusals_and_note() {
     assert_eq!(st.select_note("select-under"), "select-under: 1 clip on V1");
     println!("striaselectmore: refusals by name; notes name the count and the track");
 }
+
+// ---- STRIATOPTAILKEYS (LEDGER SR9232): extend-in / extend-out to the playhead through trim_in / trim_out (named tail block) ----
+
+/// A[23,33)@25 selected: at 22 `extend-in` is `trim_in` at the handle tick 20, at 40 `extend-out` is `trim_out` at 38, one
+/// undo step each, selection and playhead kept; a V1 + A1 set grows both copies in ONE commit.
+#[test]
+fn striatoptailkeys_extend_words_are_the_trim_ops() {
+    let tl0 = striatoptail_state(false).timeline;
+    for (w, ph, want) in [("extend-in", 22, tl0.trim_in(0, 2, 20).unwrap()), ("extend-out", 40, tl0.trim_out(0, 2, 38).unwrap())] {
+        let mut st = striatoptail_state(false);
+        st.select(0, 2).unwrap();
+        st.seek(ph);
+        assert_eq!(st.verb(w), Some(Ok(())), "{w}");
+        assert_eq!(st.timeline, want, "{w}");
+        assert_eq!((st.undo_depth(), st.playhead, st.selection), (1, ph, Some((0, 2))), "{w}");
+        assert!(st.undo());
+        assert_eq!(st.timeline, tl0, "{w}: one undo step");
+    }
+    let mut st = striatoptail_state(true);
+    st.select(0, 2).unwrap();
+    st.select_add(1, 2).unwrap();
+    st.seek(22);
+    assert_eq!(st.verb("extend-in"), Some(Ok(())));
+    assert_eq!(st.undo_depth(), 1);
+    for t in 0..2 {
+        assert_eq!(st.timeline.tracks[t].clips[2], Clip::new(SourceId(0), 20, 33, 22), "track {t}");
+    }
+    println!("striatoptailkeys: extend-in at 22 -> A[20,33)@22, extend-out at 40 -> A[23,38)@25; V1 + A1 in one commit");
+}
+
+/// Refused by name, nothing changed: nothing selected or the playhead not outside on that side (`NoClip`), a neighbour in
+/// the way (`Overlap`), no source past the tail (`OutOfSource`), none before the head (`Negative`).
+#[test]
+fn striatoptailkeys_extend_refusals_change_nothing() {
+    let cases: [(Option<(usize, usize)>, i64, &str, EditError); 6] = [
+        (None, 22, "extend-in", EditError::NoClip),
+        (Some((0, 2)), 27, "extend-in", EditError::NoClip),
+        (Some((0, 2)), 27, "extend-out", EditError::NoClip),
+        (Some((0, 2)), 18, "extend-in", EditError::Overlap),
+        (Some((0, 2)), 80, "extend-out", EditError::OutOfSource),
+        (Some((0, 1)), 5, "extend-in", EditError::Negative),
+    ];
+    for (pick, ph, w, e) in cases {
+        let mut st = striatoptail_state(true);
+        let tl0 = st.timeline.clone();
+        if let Some((t, i)) = pick {
+            st.select(t, i).unwrap();
+        }
+        st.seek(ph);
+        assert_eq!(st.verb(w), Some(Err(e)), "{w} at {ph}");
+        assert_eq!((&st.timeline, st.undo_depth()), (&tl0, 0), "{w} at {ph}");
+    }
+    println!("striatoptailkeys: NoClip / Overlap / OutOfSource / Negative refused whole");
+}
