@@ -1490,3 +1490,21 @@ mod striapasteinsertsync_tests {
         println!("striapasteinsertsync witness: V1 and A1 both pushed on by 10 at 12");
     }
 }
+// ---- STRIAPASTESYNCNOTE (LEDGER SR9650): the paste sync forms' note through the `--do` words (named tail block) ----
+
+#[cfg(test)]
+mod striapastesyncnote_tests {
+    use super::*;
+
+    /// `at:12:0,copy,ruler:12,paste-insert:sync` (the existing token) leaves the sync note and no error.
+    #[test]
+    fn striapastesyncnote_witness_sync_note() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let errors = drive(&mut face, "at:12:0,copy,ruler:12,paste-insert:sync");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.note.as_deref(), Some("paste-insert sync: 1 clip pasted, 1 other track opened by 00:00:00:10"));
+        assert_eq!(face.state.undo_depth(), 1);
+        println!("striapastesyncnote witness: {:?}", face.note);
+    }
+}

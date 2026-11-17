@@ -4501,3 +4501,41 @@ fn striapasteinsertsync_face_paste_insert_sync() {
     assert_eq!(face.state.timeline, tl);
     println!("striapasteinsertsync: V1 and A1 both pushed on by 10 at 12, one undo step");
 }
+// ---- STRIAPASTESYNCNOTE (LEDGER SR9650): the paste sync forms' note through the face (named tail block) ----
+
+/// B (10 ticks) copied off V1 and laid at 12 with `paste-insert sync`: the note counts the clip, the other track opened
+/// and the gap's timecode, no error, one undo step; marks (5, 30) add `, marks moved` (30 >= 12 moves), marks (2, 8)
+/// do not; the spare form notes under its own word; an empty spare keeps its refusal.
+#[test]
+fn striapastesyncnote_face_notes_sync_paste() {
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl.clone(), src);
+    face.state.select(0, 1).unwrap();
+    assert!(face.verb("copy"));
+    face.state.seek(12);
+    assert!(face.verb("paste-insert sync"));
+    assert_eq!((face.note.as_deref(), face.last_error.clone()), (Some("paste-insert sync: 1 clip pasted, 1 other track opened by 00:00:00:10"), None));
+    assert_eq!(face.state.undo_depth(), 1);
+    assert!(face.verb("undo"));
+    assert_eq!(face.state.timeline, tl);
+    face.state.set_marks((Some(5), Some(30))).unwrap();
+    face.state.seek(12);
+    assert!(face.verb("paste-insert sync"));
+    assert_eq!(face.note.as_deref(), Some("paste-insert sync: 1 clip pasted, 1 other track opened by 00:00:00:10, marks moved"));
+    assert_eq!(face.state.timeline.marks, (Some(5), Some(40)));
+    assert!(face.verb("undo"));
+    face.state.set_marks((Some(2), Some(8))).unwrap();
+    face.state.seek(12);
+    assert!(face.verb("paste-insert sync"));
+    assert_eq!(face.note.as_deref(), Some("paste-insert sync: 1 clip pasted, 1 other track opened by 00:00:00:10"));
+    assert!(face.verb("undo"));
+    assert!(face.verb("clipboard-swap"));
+    face.state.seek(12);
+    assert!(face.verb("paste-spare insert sync"));
+    assert_eq!((face.note.as_deref(), face.last_error.clone()), (Some("paste-spare insert sync: 1 clip pasted, 1 other track opened by 00:00:00:10"), None));
+    assert!(face.verb("undo"));
+    assert!(face.verb("clipboard-clear spare"));
+    assert!(face.verb("paste-spare insert sync"));
+    assert_eq!(face.last_error.take(), Some("paste-spare: the spare is empty".to_string()));
+    println!("striapastesyncnote: the sync note counts 1 clip, 1 other track, 10 ticks; marks moved once; spare form; empty refused");
+}

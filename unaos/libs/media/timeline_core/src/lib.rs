@@ -1823,7 +1823,7 @@ impl Timeline {
     /// whose cut the gap breaks `Transition`; anything `validate` refuses.
     pub fn sync_gaps(&self, items: &[(usize, Kind, Clip)]) -> Result<Timeline, EditError> {
         let at = items.iter().map(|e| e.2.at).min().ok_or(EditError::NoClip)?;
-        let len = items.iter().map(|e| items.iter().filter(|f| f.0 == e.0).map(|f| f.2.len()).sum::<i64>()).max().unwrap_or(0);
+        let len = sync_gap_len(items); // STRIAPASTESYNCNOTE (SR9650): the one gap formula, lifted (file tail)
         let mut tl = self.clone();
         for (k, t) in tl.tracks.iter_mut().enumerate() {
             if !items.iter().any(|e| e.0 == k) {
@@ -1854,4 +1854,13 @@ impl Timeline {
         let mv = |m: Option<i64>| m.map(|x| if x >= at { x + by } else { x });
         self.set_marks((mv(self.marks.0), mv(self.marks.1)))
     }
+}
+
+// ---- STRIAPASTESYNCNOTE (LEDGER SR9650): the sync gap's length, one formula (named tail block) ----
+// NLE-PASTE-INSERT-SYNC-NOTE. The length of the gap `Timeline::sync_gaps` opens: the largest per-track total of pasted
+// lengths, lifted out of `sync_gaps` so the model and the host face's note read ONE formula. Track indices only group
+// (any one-to-one shift of them gives the same value) and only clip lengths count, so a clipboard and its pasted items agree.
+/// STRIAPASTESYNCNOTE: the largest per-track sum of `items`' clip lengths; 0 for no items.
+pub fn sync_gap_len(items: &[(usize, Kind, Clip)]) -> i64 {
+    items.iter().map(|e| items.iter().filter(|f| f.0 == e.0).map(|f| f.2.len()).sum::<i64>()).max().unwrap_or(0)
 }

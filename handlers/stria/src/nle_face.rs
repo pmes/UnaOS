@@ -237,7 +237,7 @@ impl Face {
     }
     /// A transport verb ([`VERBS`]); false for any other word.
     pub fn verb(&mut self, v: &str) -> bool {
-        if let Some(r) = self.paste_spare_word(v) { return r; } if let Some(r) = self.clipboard_swap_word(v) { return r; } if let Some(r) = self.clipboard_clear_word(v) { return r; } if let Some(r) = self.clipboard_note_word(v) { return r; } if let Some(r) = self.opacity_key_word(v) { return r; } if let Some(r) = self.opacity_word(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } // STRIAPASTESPARE (SR9588): the paste-spare word (file tail); STRIACLIPBOARDSWAP (SR9549): the clipboard-swap word (file tail); STRIACLIPBOARDCLEAR (SR9519): the clipboard-clear word (file tail); STRIACLIPBOARDNOTE (SR9501): the clipboard-info note (file tail); STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` and their note (file tail); STRIAOPACITYFACE (SR898): the opacity step words name the percent (file tail); NLEHOSTSAVE (SR677): the save verb (file tail)
+        if let Some(r) = self.paste_sync_note_word(v) { return r; } if let Some(r) = self.paste_spare_word(v) { return r; } if let Some(r) = self.clipboard_swap_word(v) { return r; } if let Some(r) = self.clipboard_clear_word(v) { return r; } if let Some(r) = self.clipboard_note_word(v) { return r; } if let Some(r) = self.opacity_key_word(v) { return r; } if let Some(r) = self.opacity_word(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } // STRIAPASTESYNCNOTE (SR9650): the sync forms' note (file tail); STRIAPASTESPARE (SR9588): the paste-spare word (file tail); STRIACLIPBOARDSWAP (SR9549): the clipboard-swap word (file tail); STRIACLIPBOARDCLEAR (SR9519): the clipboard-clear word (file tail); STRIACLIPBOARDNOTE (SR9501): the clipboard-info note (file tail); STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` and their note (file tail); STRIAOPACITYFACE (SR898): the opacity step words name the percent (file tail); NLEHOSTSAVE (SR677): the save verb (file tail)
         let r = match v {
             "play" => {
                 self.playing = !self.playing;
@@ -3366,6 +3366,47 @@ impl Face {
             _ => {
                 self.last_error = None;
                 self.note = Some(format!("paste-spare: {n} {} at {}", clips(n), clipboard_len(&self.state.timeline, at)));
+            }
+        }
+        Some(true)
+    }
+}
+
+// ---- STRIAPASTESYNCNOTE (LEDGER SR9650): the paste sync forms' note (named tail block) ----
+// NLE-PASTE-INSERT-SYNC-NOTE. `paste-insert sync` and `paste-spare insert sync` run ONCE through THE editor dispatch
+// `EditorState::verb` (one commit) and leave the note `<word>: <n> clip(s) pasted, <k> other track(s) opened by <tc>`,
+// plus `, marks moved` when the in / out marks differ before and after. n = the slot's entries (each one item, all land
+// on Ok); k = the tracks minus the slot's DISTINCT recorded tracks (the paste shifts tracks one to one and adds none);
+// the gap is timeline_core's ONE `sync_gap_len` on the slot (the value `sync_gaps` used; the end's growth is not it);
+// the tick writer is `clipboard_len`. An empty slot is `None`, so today's roads refuse as before; a model refusal keeps
+// today's text (`paste-insert sync: <e>`, `paste-spare: <e>`). Owed: NLE-PASTE-NOTE (the plain paste words' note).
+
+impl Face {
+    /// STRIAPASTESYNCNOTE: the two paste sync forms and their note; `None` for any other word or an empty slot.
+    fn paste_sync_note_word(&mut self, v: &str) -> Option<bool> {
+        let w: Vec<&str> = v.split_whitespace().collect();
+        let spare = match w.as_slice() {
+            ["paste-insert", "sync"] => false,
+            ["paste-spare", "insert", "sync"] => true,
+            _ => return None,
+        };
+        let slot = if spare { &self.state.clipboard_spare } else { &self.state.clipboard };
+        if slot.is_empty() {
+            return None;
+        }
+        let n = slot.len();
+        let mut hit: Vec<usize> = slot.iter().map(|e| e.0).collect();
+        hit.sort_unstable();
+        hit.dedup();
+        let k = self.state.timeline.tracks.len().saturating_sub(hit.len());
+        let len = timeline_core::sync_gap_len(slot);
+        let marks = self.state.timeline.marks;
+        match self.state.verb(v) {
+            Some(Err(e)) => self.last_error = Some(format!("{}: {e}", if spare { "paste-spare" } else { v })),
+            _ => {
+                self.last_error = None;
+                let moved = if self.state.timeline.marks != marks { ", marks moved" } else { "" };
+                self.note = Some(format!("{}: {n} {} pasted, {k} other {} opened by {}{moved}", w.join(" "), clips(n), if k == 1 { "track" } else { "tracks" }, clipboard_len(&self.state.timeline, len)));
             }
         }
         Some(true)

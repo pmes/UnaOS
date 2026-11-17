@@ -637,3 +637,13 @@ fn striapasteinsertsyncmarks_marks_ride_the_sync_gap() {
     assert_eq!(marked(m).paste_as(&[item], Some(Mode::Insert)).unwrap().marks, m, "the plain paste-insert leaves the marks");
 }
 
+// ---- STRIAPASTESYNCNOTE (LEDGER SR9650): the sync gap's length, one formula (named tail block) ----
+
+/// `sync_gap_len` is the largest per-track total: 10 + 5 on track 3 beats 7 on track 4 (15); no items 0.
+#[test]
+fn striapastesyncnote_sync_gap_len_is_the_gap() {
+    let (_, a, b) = base();
+    let items = [(3, Kind::Video, Clip::new(a, 0, 10, 12)), (4, Kind::Audio, Clip::new(b, 0, 7, 12)), (3, Kind::Video, Clip::new(a, 20, 25, 22))];
+    assert_eq!(timeline_core::sync_gap_len(&items), 15);
+    assert_eq!(timeline_core::sync_gap_len(&[]), 0);
+}
