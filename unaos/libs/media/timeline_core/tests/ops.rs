@@ -8369,4 +8369,20 @@ fn striaundosavedredo_redo_holds_reads_the_redo_stack() {
     assert_eq!(st.walk_until("redo", Some(&seen[1])), 2);
     assert_eq!((&st.timeline, st.undo_depth(), st.redo_depth()), (&seen[1], 2, 1));
     println!("striaundosavedredo: redo_holds 1 / 3 forward, walk_until redo stops 2 on");
+
+// ---- STRIALINKNOTE (LEDGER SR9394): `linked_count` counts the selected clips in a link group (named tail block) ----
+
+#[test]
+fn strialinknote_linked_count() {
+    let tl = strialinkmore_linked();
+    let mut st = EditorState::new(tl.clone());
+    assert_eq!(st.linked_count(), 0, "nothing selected");
+    st.select(0, 1).unwrap();
+    assert_eq!((st.set.len(), st.linked_count()), (2, 2), "the pair");
+    assert_eq!(st.verb("alone"), Some(Ok(())));
+    assert_eq!((st.set.len(), st.linked_count()), (1, 1), "the primary alone, still linked");
+    assert_eq!(st.verb("unlink"), Some(Ok(())));
+    assert_eq!((st.set.len(), st.linked_count()), (1, 0), "unlinked");
+    st.select(0, 0).unwrap();
+    assert_eq!((st.set.len(), st.linked_count()), (1, 0), "an unlinked clip");
 }

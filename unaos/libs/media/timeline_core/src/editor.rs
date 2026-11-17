@@ -11646,5 +11646,13 @@ mod striamarkerclips_tests {
         let mut e = EditorState::new(Timeline::new(25));
         assert_eq!(e.marker_clips(), Err(EditError::NoTrack));
         assert!(!marker_clips_word("marker-clip") && marker_clips_word(" marker-clips "));
+
+// ---- STRIALINKNOTE (LEDGER SR9394): the count of linked clips in the selection (named tail block) ----
+// The host face's link note (`<word>: <n> clip(s) selected, <g> linked`) reads g here: the selected clips whose
+// `Clip::group` is nonzero, the one field `unlink_selected` reads too (no second link rule, no walk of `mates`).
+impl EditorState {
+    /// STRIALINKNOTE: how many clips of the set belong to a link group (0 with nothing selected).
+    pub fn linked_count(&self) -> usize {
+        self.set.iter().filter(|&&(t, i)| self.timeline.tracks.get(t).and_then(|tr| tr.clips.get(i)).is_some_and(|c| c.group != 0)).count()
     }
 }
