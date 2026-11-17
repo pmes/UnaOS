@@ -110,6 +110,7 @@ impl RenderSink for OneFrame {
         self.0 = Some(Still { width, height, rgba: rgba.to_vec() });
     }
     fn pcm(&mut self, _out_t: i64, _rate: u32, _channels: u16, _interleaved: &[f32]) {}
+    fn proxy(&self) -> bool { true } // STRIAPROXYMEDIA (SR882): the preview decodes a source's attached proxy (file tail)
 }
 
 /// The frame tick `t` shows: `stria::nle::render` of `t..t+1` over the video tracks (the audio is not this face's).
@@ -154,7 +155,7 @@ pub fn synth_fixture() -> (Timeline, Sources) {
 /// The transport verbs a button (or the headless witness) fires as `SMessage::Input { target: SURFACE, text }`.
 /// NLESIZEPOLICYUI (SR402): `size` cycles the selected clip's reel's size policy (timeline_core's `EditorState::verb`).
 /// NLEHOSTSAVE (SR677): `save` writes the timeline to the document's path through timeline_core's ONE writer.
-pub const VERBS: [&str; 33] = ["play", "prev", "next", "split", "delete", "undo", "redo", "zoom-", "zoom+", "[", "]", "{", "}", "lift", "size", "save", "export", "in", "out", "kind", "ease", "slip-", "slip+", "slide-", "slide+", "loudness", "gain-", "gain+", "gain", "fade-in", "fade-out", "normalize", "help"]; // STRIANORMALIZE (SR878): the selected clip's gain to its exact peak (file tail); STRIACLIPGAINFACE (SR838): the selected clip's gain / fades (timeline_core's `EditorState::verb`; file tail); NLEFACEEXPORT (SR694): `export [<dir>] [h264|png|i420|y4m|raw]` off the face's thread (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` cycle the selected transition (file tail); NLE5DEXPORTRANGE (SR717): `in` / `out` mark the export range (file tail); NLE3ESLIPFACE (SR737): one-frame slip / slide (file tail); NLE5DKEYSHELPBUTTON (SR765): help (file tail)
+pub const VERBS: [&str; 36] = ["play", "prev", "next", "split", "delete", "undo", "redo", "zoom-", "zoom+", "[", "]", "{", "}", "lift", "size", "save", "export", "in", "out", "kind", "ease", "slip-", "slip+", "slide-", "slide+", "loudness", "gain-", "gain+", "gain", "fade-in", "fade-out", "normalize", "proxy", "proxy-off", "proxy-all", "help"]; // STRIANORMALIZE (SR878): the selected clip's gain to its exact peak (file tail); STRIACLIPGAINFACE (SR838): the selected clip's gain / fades (timeline_core's `EditorState::verb`; file tail); STRIAPROXYBUTTONS (SR930): `proxy-off` / `proxy-all` are the buttons' words for `proxy off` / `proxy all` (file tail); STRIAPROXYMEDIA (SR882): `proxy` renders the selected clip's source at half size once and previews from it (file tail); NLEFACEEXPORT (SR694): `export [<dir>] [h264|png|i420|y4m|raw]` off the face's thread (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` cycle the selected transition (file tail); NLE5DEXPORTRANGE (SR717): `in` / `out` mark the export range (file tail); NLE3ESLIPFACE (SR737): one-frame slip / slide (file tail); NLE5DKEYSHELPBUTTON (SR765): help (file tail)
 
 /// One editor window's model: the state, the media, the canvas size and pixel order, the transport.
 pub struct Face {
@@ -193,8 +194,11 @@ pub struct Face {
     export: Option<ExportJob>,
     /// NLE5DKEYSHELP (SR744): the keys help overlay is shown over the timeline band ([`Face::paint_help`]).
     help: bool,
+    proxy: Option<ProxyJob>, reel_paths: Vec<(String, std::path::PathBuf)>, proxy_queue: Vec<(timeline_core::SourceId, String)>, proxy_hold: Option<u64>, // STRIAPROXYOFF (SR915): the `proxy all` queue and the job's hold seam (file tail); STRIAPROXYMEDIA (SR882): the running proxy job and each reel's source file (file tail)
     hover_ticks: Option<((usize, usize), u16)>, loudness: Option<LoudnessJob>, // STRIAINFOREELHOVERDELAY (SR789): the hovered clip and the face ticks it has stood (file tail)
     pub scan: NormalizeScan, pub note: Option<String>, // STRIANORMALIZELUFS (SR9054): a success line on the message row, read after last_error, cleared by the next acting input (file tail); STRIANORMALIZETHREE (SR9035): the normalize scan (synchronous, or off the face's thread under `serve`; file tail)
+    watched: Vec<(String, String)>, // STRIAPROXYTHREE (SR9026): each reel's file stamp as last opened (file tail)
+    sources_gen: u64, reloaded: Vec<(timeline_core::SourceId, u64)>, watch_at: Option<std::time::Instant>, // STRIAPROXYWORKERSCAN (SR9132): the idle watch's last scan (file tail); STRIAPROXYWATCH (SR9079): the one sources generation and each source's last reload generation (file tail)
     peaks: WavePeaks, // STRIAWAVEFORM (SR827): each audio source's peak table, scanned once at the first paint that shows it (file tail)
 }
 
@@ -202,7 +206,7 @@ impl Face {
     /// `labels`: name the clips through the host font stack (off for a golden).
     pub fn new(state: EditorState, sources: Sources, canvas: (u32, u32), order: PixelOrder, labels: bool) -> Face {
         let labels = labels.then(|| TextStyle::new(&["sans"], 11.0));
-        Face { clean: state.timeline.clone(), doc_path: None, state, sources: std::sync::Arc::new(sources), export: None, canvas, order, playing: false, labels, still: None, last_error: None, rate: 1, drag: None, pointer: None, buttons: false, wheel: 0.0, view: None, trans_still: None, meters: MixMeters::default(), surface: None, split: None, play: PlayAudio::default(), help: false, hover_ticks: None, loudness: None, peaks: WavePeaks::default(), scan: NormalizeScan::default(), note: None }
+        Face { clean: state.timeline.clone(), doc_path: None, state, sources: std::sync::Arc::new(sources), export: None, canvas, order, playing: false, labels, still: None, last_error: None, rate: 1, drag: None, pointer: None, buttons: false, wheel: 0.0, view: None, trans_still: None, meters: MixMeters::default(), surface: None, split: None, play: PlayAudio::default(), help: false, hover_ticks: None, loudness: None, peaks: WavePeaks::default(), scan: NormalizeScan::default(), note: None, proxy: None, reel_paths: Vec::new(), proxy_queue: Vec::new(), proxy_hold: None, watched: Vec::new(), sources_gen: 0, reloaded: Vec::new(), watch_at: None }
     }
     /// The preview frame of the last [`Face::frame`].
     pub fn still(&self) -> Option<&Still> {
@@ -210,7 +214,7 @@ impl Face {
     }
     /// One message from the surface or the buttons; true when the canvas must be repainted.
     pub fn on(&mut self, msg: &SMessage) -> bool {
-        if !self.takes(msg) { return false; } self.clear_note(msg); if let Some(r) = self.on_preview_resize(msg) { return r; } if let Some(r) = self.help_input(msg) { return r; } // NLE2-SPLIT (SR339): the preview Surface's resize; SURFACEID (SR332): another Surface's pointer is not this face's
+        if !self.takes(msg) { return false; } self.clear_note(msg); self.watch_sources(Some(msg)); if let Some(r) = self.on_preview_resize(msg) { return r; } if let Some(r) = self.help_input(msg) { return r; } // NLE2-SPLIT (SR339): the preview Surface's resize; SURFACEID (SR332): another Surface's pointer is not this face's
         match msg {
             SMessage::Input { target, text } if target == SURFACE => self.verb(text),
             SMessage::BrowserClick(x, y, _) if !self.buttons => self.click(*x, *y),
@@ -237,7 +241,7 @@ impl Face {
     }
     /// A transport verb ([`VERBS`]); false for any other word.
     pub fn verb(&mut self, v: &str) -> bool {
-        if let Some(r) = self.normalize_lufs_verb(v) { return r; } if let Some(r) = self.normalize_verb(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } if let Some(r) = self.loudness_verb(v) { return r; } if let Some(r) = self.clip_audio_verb(v) { return r; } // STRIANORMALIZE (SR878): the normalize word (file tail); STRIACLIPGAINFACE (SR838): the gain / fade words and their message (file tail); NLEHOSTSAVE (SR677): the save verb (file tail)
+        if let Some(r) = self.normalize_lufs_verb(v) { return r; } if let Some(r) = self.normalize_verb(v) { return r; } if let Some(r) = self.proxy_words(v) { return r; } if let Some(r) = self.proxy_verb(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } if let Some(r) = self.loudness_verb(v) { return r; } if let Some(r) = self.clip_audio_verb(v) { return r; } // STRIAPROXYMEDIA (SR882): the proxy words (file tail); STRIANORMALIZE (SR878): the normalize word (file tail); STRIACLIPGAINFACE (SR838): the gain / fade words and their message (file tail); NLEHOSTSAVE (SR677): the save verb (file tail)
         let r = match v {
             "play" => {
                 self.playing = !self.playing;
@@ -306,10 +310,10 @@ impl Face {
 /// Serve one editor face on the bus: the first frame, then every surface / button message through [`Face::on`] and a
 /// fresh blit after each change; while playing, a clock at the timeline's frame rate steps the playhead.
 pub async fn serve(bus: Synapse, mut rx: tokio::sync::broadcast::Receiver<SMessage>, mut face: Face) {
-    use tokio::sync::broadcast::error::RecvError;
+    use tokio::sync::broadcast::error::RecvError; face.decode_off_thread(); // STRIATHUMBNAILSNEXT (SR997): the served face decodes heads and peak tables off its thread (file tail)
     face.scan.thread = true; for m in face.frames() { bus.fire(m); }
     let fps = face.state.timeline.fps().unwrap_or(25).max(1);
-    let mut clock = tokio::time::interval(Duration::from_nanos(1_000_000_000 / fps as u64)); clock.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip); // STRIAINFOREELHOVERDELAY (SR789): a clock idle under its guard skips the missed ticks (no catch-up burst)
+    let mut clock = tokio::time::interval(Duration::from_nanos(1_000_000_000 / fps as u64)); clock.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip); let mut watch_clock = tokio::time::interval(Duration::from_secs(1)); watch_clock.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip); // STRIAPROXYIDLEWAKE (SR9153): the idle watch's own 1 s clock; STRIAINFOREELHOVERDELAY (SR789): a clock idle under its guard skips the missed ticks (no catch-up burst)
     loop {
         tokio::select! {
             m = rx.recv() => match m {
@@ -324,11 +328,12 @@ pub async fn serve(bus: Synapse, mut rx: tokio::sync::broadcast::Receiver<SMessa
                 Err(RecvError::Lagged(_)) => continue,
                 Err(RecvError::Closed) => break,
             },
-            _ = clock.tick(), if face.playing || face.exporting() || face.hover_pending() || face.loudness_pending() || face.normalizing() => { // STRIAINFOREELHOVERDELAY (SR789): and a counting hover dwell; NLEFACEEXPORT (SR694): the clock also paints a running export's band
-                if face.tick() | face.export_tick() | face.loudness_tick() | face.normalize_tick() | face.normalize_progress() { // STRIANORMALIZELUFSMORE (SR9086): a running clip measure's progress line (file tail)
+            _ = clock.tick(), if face.playing || face.exporting() || face.hover_pending() || face.loudness_pending() || face.normalizing() || face.proxying() || face.thumbs_pending() => { // STRIAPROXYIDLEWAKE (SR9153): watched reels wake on their own 1 s arm, not this clock; STRIATHUMBNAILS (SR839): and heads left undecoded; STRIAPROXYMEDIA (SR882): and a running proxy job; STRIAINFOREELHOVERDELAY (SR789): and a counting hover dwell; NLEFACEEXPORT (SR694): the clock also paints a running export's band; STRIAINFOREELHOVERDELAY (SR789): and a counting hover dwell; NLEFACEEXPORT (SR694): the clock also paints a running export's band
+                if face.tick() | face.export_tick() | face.loudness_tick() | face.normalize_tick() | face.normalize_progress() | face.proxy_tick() | face.thumbs_pending() { // STRIAPROXYIDLEWAKE (SR9153): the idle watch moved to its own arm; STRIAPROXYMEDIA (SR882): a finished proxy attaches and repaints; STRIATHUMBNAILS (SR839): an idle face paints its remaining heads on the clock; STRIANORMALIZELUFSMORE (SR9086): a running clip measure's progress line (file tail)
                     for m in face.frames() { bus.fire(m); }
                 }
             }
+            _ = watch_clock.tick(), if face.watching() => { if face.watch_wake() { for m in face.frames() { bus.fire(m); } } } // STRIAPROXYIDLEWAKE (SR9153): watched reels scan once a second on this arm; a quiet scan paints nothing
         }
     }
 }
@@ -517,7 +522,7 @@ impl Face {
                 Ok(())
             }
             "mark-in" | "mark-out" | "home" | "end" | "nudge-" | "nudge+" | "mark in" | "mark out" | "mark clear" => self.state.verb(act).unwrap_or(Err(EditError::NoClip)), // NLE6KEYS: the ONE dispatch; NLE5DRANGEKEYS (SR735): the export marks
-            "cancel" => return self.drag.take().is_some() || self.cancel_export() || self.cancel_loudness() || self.cancel_normalize(), // STRIANORMALIZELUFSMORE (SR9086): else the running clip measure (file tail); NLEFACEEXPORT (SR694): a live drag first, else the running export
+            "cancel" => return self.drag.take().is_some() || self.cancel_export() || self.cancel_loudness() || self.cancel_normalize() || self.cancel_proxy(), // STRIAPROXYOFF (SR915): then a running proxy job (file tail); STRIANORMALIZELUFSMORE (SR9086): else the running clip measure (file tail); NLEFACEEXPORT (SR694): a live drag first, else the running export
             _ => return false,
         };
         if let Err(e) = r {
@@ -1591,7 +1596,7 @@ impl Face {
     pub fn paint_role(&mut self, role: Role) -> Vec<u8> {
         let l = self.layout_for(role).with_message(self.labels.is_some()); self.wave_fill(); // STRIAINFOREELSTRIP (SR747): the message row of its own (timeline_core view.rs tail)
         let shown = self.drag.as_ref().and_then(|d| d.shown(&self.state));
-        let st = shown.as_ref().unwrap_or(&self.state);
+        let st = shown.as_ref().unwrap_or(&self.state); self.peaks.thumbs.fill(&st.timeline, &self.sources, l); // STRIATHUMBNAILS (SR839): the visible video heads decoded before the paint, THUMBS_PER_PAINT / THUMB_BUDGET_MS at most (file tail)
         if role != Role::Tracks && !self.play.take_still(&mut self.still, st.playhead, shown.is_none()) { // NLEPLAYAUDIO (SR676): a played tick's paint shows its own render
             self.still = match preview(&st.timeline, &self.sources, st.playhead) {
                 Ok(s) => s,
@@ -1803,6 +1808,7 @@ struct PlaySink<'a> {
 }
 
 impl RenderSink for PlaySink<'_> {
+    fn proxy(&self) -> bool { true } // STRIAPROXYMEDIA (SR882): the played still decodes a source's attached proxy too
     fn frame(&mut self, _out_t: i64, width: u32, height: u32, rgba: &[u8]) {
         self.still = Some(Still { width, height, rgba: rgba.to_vec() });
     }
@@ -2093,6 +2099,7 @@ pub struct ExportJob {
     shown: u64,
     /// NLE5DEXPORTRANGE (SR717): the marked range exported (`None`: the whole timeline), named in the result line.
     range: Option<std::ops::Range<i64>>, video: String, audio: AudioOut, started: std::time::Instant, rate_ema: f64, rate_at: (std::time::Instant, u64), // NLE5DEXPORTMESSAGEAUDIO (SR756): the video word and the audio the result line and the witness name
+    sgen: u64, used: Option<Vec<timeline_core::SourceId>>, // STRIAPROXYWORKERSCAN (SR9132): the sources the exported range reads (None: unknown, every reel) (file tail); STRIAPROXYSCAN (SR9116): the sources generation the export cloned (file tail)
 }
 
 impl Face {
@@ -2144,7 +2151,7 @@ impl Face {
             return Err(format!("unknown format {fmt} ({})", VIDEO_NAMES.join("|")));
         }
         self.range_check(&range)?; std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-        let span = range.clone().unwrap_or(0..self.state.timeline.end()); let (done, total, cancel) = (Arc::new(AtomicU64::new(0)), Arc::new(AtomicU64::new(crate::nle_export::export_total(&self.state.timeline, &span))), Arc::new(AtomicBool::new(false))); // NLE5DEXPORTMESSAGEETATOTAL (SR820): the range resolved once, the total seeded before the spawn
+        let span = range.clone().unwrap_or(0..self.state.timeline.end()); let (done, total, cancel) = (Arc::new(AtomicU64::new(0)), Arc::new(AtomicU64::new(crate::nle_export::export_total(&self.state.timeline, &span))), Arc::new(AtomicBool::new(false))); let span_used = span.clone(); // STRIAPROXYWORKERSCAN (SR9132): the span the clause's reels are read over; NLE5DEXPORTMESSAGEETATOTAL (SR820): the range resolved once, the total seeded before the spawn
         let (d, t, c) = (Arc::clone(&done), Arc::clone(&total), Arc::clone(&cancel));
         let video = fmt.to_string(); let (tl, sources, path, fmt, span) = (self.state.timeline.clone(), Arc::clone(&self.sources), dir.to_path_buf(), fmt.to_string(), span);
         let handle = std::thread::Builder::new()
@@ -2167,7 +2174,7 @@ impl Face {
                 export_as_with(&tl, span, &sources, &path, video, audio, Container::Mp4, &mut progress)
             })
             .map_err(|e| format!("{}: {e}", dir.display()))?;
-        let started = std::time::Instant::now(); self.export = Some(ExportJob { dir: dir.to_path_buf(), done, total, cancel, handle: Some(handle), shown: 0, range, video, audio, started, rate_ema: 0.0, rate_at: (started, 0) });
+        let started = std::time::Instant::now(); self.export = Some(ExportJob { dir: dir.to_path_buf(), done, total, cancel, handle: Some(handle), shown: 0, range, video, audio, started, rate_ema: 0.0, rate_at: (started, 0), sgen: self.sources_gen, used: range_sources(&self.state.timeline, &span_used, &*self.sources, audio) }); // STRIAPROXYWORKERSCAN (SR9132): the range's reels, for the stale clause (file tail)
         Ok(())
     }
     /// The deterministic seam: start an export of `fmt` into `dir` that holds after frame `k` until it is cancelled (Esc,
@@ -2234,7 +2241,7 @@ impl Face {
             Some(Ok(Err(e))) => format!("export: {e}"),
             _ => "export: the export thread panicked".to_string(),
         };
-        self.last_error = Some(line);
+        self.last_error = Some(line); self.export_stale(j.sgen, j.used.as_deref()); // STRIAPROXYWORKERSCAN (SR9132): only the range's reels; STRIAPROXYSCAN (SR9116): an export cloned before a reload says so (file tail)
     }
 }
 
@@ -3232,64 +3239,6 @@ pub fn loudness_reading_line(r: &Result<Option<crate::nle::LoudnessReading>, Ren
     }
 }
 
-// ---- STRIAWAVEFORM (LEDGER SR827): the face's peak tables, scanned once per source (named tail block) ----
-// An audio clip's body shows its waveform (timeline_core view.rs `paint_peaks`, through `paint_in`'s `PeakSource` hook). The
-// tables live here, beside `sources`, never in the EDL. LAZY: `paint_role`'s first line calls `wave_fill`, which scans each
-// source on an audio track the first time a paint sees it (`nle::scan_peaks`, the render's own decoder) and never again: the
-// tables are immutable, so no paint invalidates them. The scan runs on the face's thread, so the first paint that shows a long
-// source waits for its whole decode (owed NLE-WAVEFORM-SCAN-THREAD). A source that fails to scan stays flat (logged at debug,
-// never in `last_error`, so no message row changes).
-
-/// STRIAWAVEFORM (SR827): every scanned source's table (`None`: scanned, no audio or refused) and the scans made.
-#[derive(Default)]
-pub struct WavePeaks {
-    map: std::collections::BTreeMap<timeline_core::SourceId, Option<view::Peaks>>,
-    scans: u32,
-}
-
-impl view::PeakSource for WavePeaks {
-    fn peaks(&self, src: timeline_core::SourceId) -> Option<&view::Peaks> {
-        self.map.get(&src).and_then(|p| p.as_ref())
-    }
-    /// The mix's ONE gain curve (nle.rs `mix_into`'s).
-    fn gain_q16(&self, cdb: i32) -> i64 {
-        gneiss_pal::dsp::audio::ramp::gain_q16(cdb)
-    }
-}
-
-impl Face {
-    /// STRIAWAVEFORM (SR827): scan every audio-track source not scanned yet (once per source for the face's life).
-    fn wave_fill(&mut self) {
-        let mut want: Vec<timeline_core::SourceId> = Vec::new();
-        for tr in self.state.timeline.tracks.iter().filter(|tr| tr.kind == Kind::Audio) {
-            for c in &tr.clips {
-                if !self.peaks.map.contains_key(&c.src) && !want.contains(&c.src) {
-                    want.push(c.src);
-                }
-            }
-        }
-        for id in want {
-            let p = match crate::nle::scan_peaks(&self.sources, id, view::PEAKS_PER_SEC) {
-                Ok(p) => p,
-                Err(e) => {
-                    log::debug!("[nle-face] waveform {id:?}: {e}");
-                    None
-                }
-            };
-            self.peaks.map.insert(id, p);
-            self.peaks.scans += 1;
-        }
-    }
-    /// STRIAWAVEFORM (SR827): the peak scans this face has made.
-    pub fn wave_scans(&self) -> u32 {
-        self.peaks.scans
-    }
-    /// STRIAWAVEFORM (SR827): source `id`'s peak table, once a paint has scanned it.
-    pub fn wave_peaks(&self, id: timeline_core::SourceId) -> Option<&view::Peaks> {
-        self.peaks.map.get(&id).and_then(|p| p.as_ref())
-    }
-}
-
 // ---- STRIACLIPGAINFACE (LEDGER SR838): the gain / fade words and their message line (named tail block) ----
 // `gain-` / `gain+` / `gain [<dB>]` / `fade-in [<frames|tc>]` / `fade-out [<frames|tc>]` ride timeline_core's ONE verb
 // dispatch (`EditorState::verb`: `Timeline::set_gain` / `set_fades` through the one commit). The face puts the outcome on
@@ -3546,25 +3495,6 @@ impl Face {
             Err(line) => self.last_error = Some(format!("normalize: {line}")),
         }
         true
-    }
-}
-
-// The face note (the settled SR990 shape; this branch had none): `Face.note` is read by `message_text` after
-// `last_error` (an error wins) and before the export line and the reel line; it stands across repaints until the next
-// acting input clears it.
-impl Face {
-    /// Clear the note on an acting input: a typed word, a click, a press, select-all, a named key, a one-char text
-    /// key. A move, a release, the wheel, a zoom and a resize keep it.
-    fn clear_note(&mut self, msg: &SMessage) {
-        let acts = match msg {
-            SMessage::Input { .. } | SMessage::BrowserClick(..) | SMessage::BrowserButton { down: true, .. } | SMessage::BrowserSelectAll => true,
-            SMessage::BrowserKey(k) => k.chars().count() > 1,
-            SMessage::BrowserText(t) => t.chars().count() == 1,
-            _ => false,
-        };
-        if acts {
-            self.note = None;
-        }
     }
 }
 
@@ -3832,5 +3762,1094 @@ impl LufsRun {
         let done: Vec<u64> = self.watches.iter().map(|w| w.done.load(Relaxed)).collect();
         let spans: Vec<u64> = self.clips.iter().map(|(_, c)| (c.end() - c.at).max(0) as u64).collect();
         normalize_second_pass(&done, &spans).map_or_else(|| normalize_progress_line(self.done(), self.total), |(d, s)| normalize_progress_line_second(d, s))
+    }
+}
+
+// ---- STRIAPROXYMEDIA (LEDGER SR882): the `proxy` verb — a half-size H.264 of a source, previewed from (named tail block) ----
+// `proxy` (VERBS, the Proxy button) takes the SELECTED clip's source: its file (the reel's path, [`Face::with_reel_paths`]:
+// stria-view's `--src`) renders ONCE through the one export door, `nle_export::export_as_with`, over the h264 table encoder
+// wrapped in `nle_export::HalfSize` (half each side through yuv_core's nearest_rows), off the face's thread on the export
+// door's shape (a job, two AtomicU64 readings, a join at the face's clock), into `<name>.proxy.mp4` beside the source, with a
+// `<name>.proxy.stamp` of the source's `<len> <mtime ns>` taken at the job's start. The finished proxy is attached to the
+// shared `Sources` (`Sources::set_proxy`); the preview's sinks then decode it, an export never does. A proxy whose stamp no
+// longer matches its source is STALE and rebuilt; one that matches is reused. View-only: no undo step, the document clean.
+// Owed: NLE-PROXY-OFF, NLE-PROXY-ALL, NLE-PROXY-CANCEL, NLE-PROXY-AUTO, NLE-PROXY-WATCH, NLE-PROXY-ADOPT, NLE-PROXY-AUDIO,
+// NLE-PROXY-SAVEFRAME (a saved frame of a proxied reel, through `preview`, is the proxy's).
+
+/// STRIAPROXYMEDIA (LEDGER SR882): one proxy render running off the face's thread; the thread returns the frames encoded.
+pub struct ProxyJob {
+    src: timeline_core::SourceId,
+    reel: String,
+    path: std::path::PathBuf,
+    done: Arc<AtomicU64>,
+    total: Arc<AtomicU64>,
+    handle: Option<std::thread::JoinHandle<Result<u64, String>>>,
+    cancel: Arc<AtomicBool>, // STRIAPROXYOFF (SR915): Esc's ask to stop (`Face::cancel_proxy`)
+    sgen: u64, // STRIAPROXYWATCH (SR9079): the sources generation the job cloned (file tail)
+}
+
+/// STRIAPROXYMEDIA (LEDGER SR882): the proxy, its stamp and its transient export directory beside source file `src`
+/// (`clip.mp4` -> `clip.proxy.mp4`, `clip.proxy.stamp`, `clip.proxy.d`).
+pub fn proxy_paths(src: &std::path::Path) -> (std::path::PathBuf, std::path::PathBuf, std::path::PathBuf) {
+    (src.with_extension("proxy.mp4"), src.with_extension("proxy.stamp"), src.with_extension("proxy.d"))
+}
+
+/// STRIAPROXYMEDIA (LEDGER SR882): source file `src`'s stamp now: `<len> <mtime ns>\n`; `None` when it cannot be read.
+pub fn proxy_stamp(src: &std::path::Path) -> Option<String> {
+    let m = std::fs::metadata(src).ok()?;
+    let ns = m.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_nanos();
+    Some(format!("{} {ns}\n", m.len()))
+}
+
+/// STRIAPROXYMEDIA (LEDGER SR882): the proxy beside `src` exists and its stamp equals the source's now (size and mtime);
+/// false = absent or STALE.
+pub fn proxy_fresh(src: &std::path::Path) -> bool {
+    let (proxy, stamp, _) = proxy_paths(src);
+    proxy.is_file() && proxy_stamp(src).is_some_and(|now| std::fs::read_to_string(stamp).is_ok_and(|s| s == now))
+}
+
+impl Face {
+    /// Each reel's source file (reel name, path), the files `proxy` renders from and writes beside.
+    pub fn with_reel_paths(mut self, paths: Vec<(String, std::path::PathBuf)>) -> Face {
+        self.reel_paths = paths; self.proxy_auto(); self.watch_arm(); // STRIAPROXYOFF (SR915): a fresh proxy beside a reel attaches at open (file tail)
+        self
+    }
+    /// True while a proxy job's result has not been reported.
+    pub fn proxying(&self) -> bool {
+        self.proxy.is_some()
+    }
+    /// The running proxy job's reading `(frames done, frames total)`.
+    pub fn proxy_progress(&self) -> Option<(u64, u64)> {
+        self.proxy.as_ref().map(|j| (j.done.load(Relaxed), j.total.load(Relaxed)))
+    }
+    /// The `proxy` verb: every outcome is the message line `proxy: ..` (`proxy: no clip selected`, `proxy: busy (d/t)`, or
+    /// `proxy: <reel>: <outcome>`).
+    fn proxy_verb(&mut self, v: &str) -> Option<bool> {
+        if v.trim() != "proxy" {
+            return None;
+        }
+        let Some(c) = self.state.selected() else {
+            self.last_error = Some("proxy: no clip selected".into());
+            return Some(true);
+        };
+        if let Some((d, t)) = self.proxy_progress() {
+            self.last_error = Some(format!("proxy: busy ({d}/{t})"));
+            return Some(true);
+        }
+        let reel = self.state.timeline.source(c.src).map_or_else(|| c.src.0.to_string(), |s| s.reel.clone());
+        let line = self.proxy_start(c.src, &reel).unwrap_or_else(|e| e);
+        self.last_error = Some(format!("proxy: {reel}: {line}"));
+        Some(true)
+    }
+    /// Reuse a fresh proxy (`reused <path>`) or start the job (`building (new|stale) -> <path>`); refused by name: `no source
+    /// path`, `<file>: unreadable`, `stale (the file changed since it was opened)`, `no video stream`, a `set_proxy` refusal.
+    fn proxy_start(&mut self, src: timeline_core::SourceId, reel: &str) -> Result<String, String> {
+        let file = self.reel_paths.iter().find(|(r, _)| r == reel).map(|(_, p)| p.clone()).ok_or("no source path")?;
+        let now = proxy_stamp(&file).ok_or_else(|| format!("{}: unreadable", file.display()))?;
+        if std::fs::metadata(&file).map(|m| m.len()).ok() != self.sources.byte_len(src) {
+            return Err("stale (the file changed since it was opened)".into());
+        }
+        let (proxy, stamp, work) = proxy_paths(&file);
+        if proxy_fresh(&file) {
+            let bytes = std::fs::read(&proxy).map_err(|e| format!("{}: {e}", proxy.display()))?;
+            self.sources.set_proxy(src, bytes).map_err(|e| e.to_string())?;
+            return Ok(format!("reused {}", proxy.display()));
+        }
+        let why = if proxy.exists() { "stale" } else { "new" };
+        let n = self.sources.video_ticks(src).ok_or("no video stream")?;
+        let mut tl = self.state.timeline.clone();
+        tl.tracks.clear();
+        let t = tl.add_track(Kind::Video);
+        tl.tracks[t].clips = vec![Clip::new(src, 0, n, 0)];
+        std::fs::create_dir_all(&work).map_err(|e| format!("{}: {e}", work.display()))?;
+        let (done, total) = (Arc::new(AtomicU64::new(0)), Arc::new(AtomicU64::new(n.max(0) as u64))); let cancel = Arc::new(AtomicBool::new(false)); // STRIAPROXYOFF (SR915): the job's cancel flag
+        let (d, tt, sources, out, dir) = (Arc::clone(&done), Arc::clone(&total), Arc::clone(&self.sources), proxy.clone(), work.clone()); let (c, hold) = (Arc::clone(&cancel), self.proxy_hold); // STRIAPROXYOFF (SR915): the flag and the hold the closure reads
+        let handle = std::thread::Builder::new()
+            .name("nle-proxy".into())
+            .spawn(move || -> Result<u64, String> {
+                let video: Box<dyn crate::nle_export::VideoEncoder> = Box::new(crate::nle_export::HalfSize(video_named("h264", tl.tb).expect("h264 is a VIDEO_NAMES word")));
+                let mut progress = |k: u64, of: u64| -> Result<(), ExportError> {
+                    d.store(k, Relaxed);
+                    tt.store(of, Relaxed);
+                    proxy_gate(&c, hold, k) // STRIAPROXYOFF (SR915): the hold, then Esc's refusal (file tail)
+                };
+                let r = export_as_with(&tl, 0..n, &sources, &dir, video, AudioOut::None, Container::Mp4, &mut progress).map_err(|e| { let _ = std::fs::remove_dir_all(&dir); e.to_string() })?; // STRIAPROXYOFF (SR915): a failed or cancelled job leaves no work dir
+                std::fs::rename(dir.join("video.mp4"), &out).map_err(|e| format!("{}: {e}", out.display()))?;
+                std::fs::write(&stamp, now).map_err(|e| format!("{}: {e}", stamp.display()))?;
+                let _ = std::fs::remove_dir_all(&dir);
+                Ok(r.frames)
+            })
+            .map_err(|e| format!("{}: {e}", work.display()))?;
+        self.proxy = Some(ProxyJob { src, reel: reel.to_string(), path: proxy.clone(), done, total, handle: Some(handle), cancel, sgen: self.sources_gen });
+        Ok(format!("building ({why}) -> {}", proxy.display()))
+    }
+    /// One clock tick for the proxy job: a finished job attaches its proxy and reports; true then (the preview repaints).
+    pub fn proxy_tick(&mut self) -> bool {
+        if !self.proxy.as_ref().is_some_and(|j| j.handle.as_ref().is_some_and(|h| h.is_finished())) {
+            return false;
+        }
+        self.finish_proxy();
+        true
+    }
+    /// Block until the running proxy job ends and report it as [`Face::proxy_tick`] would; false when none runs.
+    pub fn wait_proxy(&mut self) -> bool {
+        if self.proxy.is_none() {
+            return false;
+        }
+        self.finish_proxy();
+        true
+    }
+    /// Join the job, attach the proxy (`Sources::set_proxy`) and put `proxy: <reel>: <n> frames -> <path>` (or the refusal)
+    /// on the message line.
+    fn finish_proxy(&mut self) {
+        let Some(mut j) = self.proxy.take() else { return }; if self.proxy_stale(&mut j) { return; } // STRIAPROXYWATCH (SR9079): a job cloned before its reel reloaded attaches nothing and rebuilds (file tail)
+        let r = match j.handle.take().map(|h| h.join()) {
+            Some(Ok(Ok(frames))) => std::fs::read(&j.path)
+                .map_err(|e| format!("{}: {e}", j.path.display()))
+                .and_then(|b| self.sources.set_proxy(j.src, b).map_err(|e| e.to_string()))
+                .map(|()| format!("{frames} frames -> {}", j.path.display())),
+            Some(Ok(Err(e))) => Err(if j.cancel.load(Relaxed) { format!("cancelled at {}/{} frames", j.done.load(Relaxed), j.total.load(Relaxed)) } else { e }), // STRIAPROXYOFF (SR915): Esc's stop by name
+            _ => Err("the proxy thread panicked".to_string()),
+        };
+        self.last_error = Some(format!("proxy: {}: {}", j.reel, r.unwrap_or_else(|e| e))); self.proxy_next(); // STRIAPROXYOFF (SR915): `proxy all` chains the next reel (file tail)
+    }
+}
+
+// ---- STRIAPROXYOFF (LEDGER SR915): proxy off / all / cancel / auto-attach (named tail block) ----
+// The proxy's other words, every build on SR882's ONE road (`Face::proxy_start`): `proxy off` detaches the selected clip's
+// source's proxy (`Sources::clear_proxy`: the preview reads the original again; the files stay on disk); `proxy all` queues
+// every reel with a source path, in source order, and runs them one job at a time (`finish_proxy` chains `proxy_next`);
+// Esc (after the drag and the export) cancels the running job and drops the queue, refused inside the job with the export's
+// own `Interrupted` shape; a FRESH proxy beside a reel attaches at open (`with_reel_paths`), a stale one is left alone.
+// View-only: no undo step, the document clean. Owed: NLE-PROXY-BUTTONS, NLE-PROXY-PURGE.
+
+/// STRIAPROXYOFF (LEDGER SR915): the proxy job's progress gate after frame `k`: hold while `hold == Some(k)` until
+/// cancelled (the test seam, [`Face::hold_proxy_at`]), then refuse with `Interrupted "cancelled"` once Esc asked.
+fn proxy_gate(c: &AtomicBool, hold: Option<u64>, k: u64) -> Result<(), ExportError> {
+    if hold == Some(k) {
+        while !c.load(Relaxed) {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+    if c.load(Relaxed) {
+        return Err(ExportError::Io(std::io::Error::new(std::io::ErrorKind::Interrupted, "cancelled")));
+    }
+    Ok(())
+}
+
+impl Face {
+    /// `proxy off` / `proxy all` / `proxy <other>` (the usage); the bare word is SR882's [`Face::proxy_verb`] (None here).
+    fn proxy_words(&mut self, v: &str) -> Option<bool> {
+        let mut words = proxy_alias(v).split_whitespace(); // STRIAPROXYBUTTONS (SR930): the button words read as their arguments (file tail)
+        if words.next() != Some("proxy") {
+            return None;
+        }
+        let args: Vec<&str> = words.collect();
+        match args.as_slice() {
+            [] => return None,
+            ["off"] => self.proxy_off(),
+            ["all"] => self.proxy_all(), ["purge"] => self.proxy_purge(), ["purge", "all"] | ["purge-all"] => self.proxy_purge_all(), // STRIAPROXYMORE (SR979): purge every source (file tail); STRIAPROXYBUTTONS (SR930): purge detaches then removes the files (file tail)
+            _ => self.last_error = Some("proxy: usage: proxy [off|all|purge [all]]".into()), // STRIAPROXYMORE (SR979): purge all joins the usage
+        }
+        Some(true)
+    }
+    /// `proxy off` on the selected clip's source: `proxy: <reel>: off (the preview reads the original)` or `.. no proxy
+    /// attached`; refused while that source's own proxy is building.
+    fn proxy_off(&mut self) {
+        let Some(c) = self.state.selected() else {
+            self.last_error = Some("proxy: no clip selected".into());
+            return;
+        };
+        let reel = self.state.timeline.source(c.src).map_or_else(|| c.src.0.to_string(), |s| s.reel.clone());
+        if let (Some(j), Some((d, t))) = (self.proxy.as_ref(), self.proxy_progress()) {
+            if j.src == c.src {
+                self.last_error = Some(format!("proxy: {reel}: busy ({d}/{t}): Esc cancels the build"));
+                return;
+            }
+        }
+        let line = if self.sources.clear_proxy(c.src) { "off (the preview reads the original)" } else { "no proxy attached" };
+        self.last_error = Some(format!("proxy: {reel}: {line}"));
+    }
+    /// `proxy all`: every source whose reel has a path, in source order, through [`Face::proxy_next`].
+    fn proxy_all(&mut self) {
+        if let Some((d, t)) = self.proxy_progress() {
+            self.last_error = Some(format!("proxy: busy ({d}/{t})"));
+            return;
+        }
+        let queue: Vec<(timeline_core::SourceId, String)> = self.state.timeline.sources.iter().filter(|s| self.reel_paths.iter().any(|(r, _)| *r == s.reel)).map(|s| (s.id, s.reel.clone())).collect();
+        if queue.is_empty() {
+            self.last_error = Some("proxy: all: no reel has a source path".into());
+            return;
+        }
+        self.last_error = Some(format!("proxy: all: {} reels", queue.len()));
+        self.proxy_queue = queue;
+        self.proxy_next();
+    }
+    /// Run the queue's next reels through SR882's `proxy_start` until one starts a job or the queue empties; each step is
+    /// appended to the message line as `; <reel>: <outcome>` (`proxy: <reel>: <outcome>` when the line is empty).
+    fn proxy_next(&mut self) {
+        let mut line = self.last_error.take();
+        while self.proxy.is_none() && !self.proxy_queue.is_empty() {
+            let (src, reel) = self.proxy_queue.remove(0);
+            let r = self.proxy_start(src, &reel).unwrap_or_else(|e| e);
+            line = Some(match line {
+                Some(l) => format!("{l}; {reel}: {r}"),
+                None => format!("proxy: {reel}: {r}"),
+            });
+        }
+        self.last_error = line;
+    }
+    /// Esc's proxy arm: ask the running job to stop (its next frame refuses) and drop the `proxy all` queue; false when
+    /// no job runs.
+    pub fn cancel_proxy(&mut self) -> bool {
+        let Some(j) = self.proxy.as_ref() else { return false };
+        j.cancel.store(true, Relaxed);
+        self.proxy_queue.clear();
+        true
+    }
+    /// The test seam (the export's `pause_at` shape): the next proxy job holds after frame `k` until it is cancelled.
+    pub fn hold_proxy_at(&mut self, k: Option<u64>) {
+        self.proxy_hold = k;
+    }
+    /// Source `src` has an attached proxy (the preview reads it).
+    pub fn has_proxy(&self, src: timeline_core::SourceId) -> bool {
+        self.sources.has_proxy(src)
+    }
+    /// At open: attach each reel's FRESH proxy (stamp matches the file, the file is the one opened); a stale or absent
+    /// proxy is left alone. Message only when something attached or refused: `proxy: attached A, B` (`; C: <refusal>`).
+    fn proxy_auto(&mut self) {
+        let (mut attached, mut refused) = (Vec::new(), Vec::new());
+        for (reel, path) in self.reel_paths.clone() {
+            let Some(src) = self.state.timeline.source_by_reel(&reel).map(|s| s.id) else { continue };
+            if !proxy_fresh(&path) || std::fs::metadata(&path).map(|m| m.len()).ok() != self.sources.byte_len(src) {
+                continue;
+            }
+            let (proxy, _, _) = proxy_paths(&path);
+            match std::fs::read(&proxy).map_err(|e| format!("{}: {e}", proxy.display())).and_then(|b| self.sources.set_proxy(src, b).map_err(|e| e.to_string())) {
+                Ok(()) => attached.push(reel),
+                Err(e) => refused.push(format!("{reel}: {e}")),
+            }
+        }
+        if attached.is_empty() && refused.is_empty() {
+            return;
+        }
+        let mut line = format!("proxy: attached {}", if attached.is_empty() { "none".to_string() } else { attached.join(", ") });
+        for r in refused {
+            line.push_str("; ");
+            line.push_str(&r);
+        }
+        self.last_error = Some(line);
+    }
+}
+
+// ---- STRIAPROXYBUTTONS (LEDGER SR930): the proxy's buttons, purge and reels (named tail block) ----
+// The stria-view buttons `Proxy Off` / `Proxy All` send the VERBS words `proxy-off` / `proxy-all`, read by SR915's ONE
+// dispatch (`proxy_words`) as `proxy off` / `proxy all`. `proxy purge` (an argument, no button: it deletes files) detaches
+// through SR915's `proxy_off` (its selection and busy refusals stand), then removes the selected source's proxy file, stamp
+// and any leftover work dir (SR882's `proxy_paths`). `proxy_reels` names the reels with an attached proxy (the witness's
+// `"proxy"` field). View-only: no undo step, the document clean. Owed: NLE-PROXY-PURGE-ALL.
+
+/// STRIAPROXYBUTTONS (LEDGER SR930): a button word as the `proxy` argument it stands for; any other text unchanged.
+fn proxy_alias(v: &str) -> &str {
+    match v.trim() {
+        "proxy-off" => "proxy off",
+        "proxy-all" => "proxy all",
+        _ => v,
+    }
+}
+
+impl Face {
+    /// `proxy purge` on the selected clip's source: [`Face::proxy_off`]'s line, then `; removed <proxy>, <stamp>` /
+    /// `; no proxy files` / `; no source path`; refused (proxy_off's busy line) while that source's own job runs.
+    fn proxy_purge(&mut self) {
+        self.proxy_off();
+        let Some(c) = self.state.selected() else { return };
+        let src = c.src;
+        if self.proxy.as_ref().is_some_and(|j| j.src == src) {
+            return;
+        }
+        self.proxy_queue.retain(|(s, _)| *s != src);
+        let tail = self.purge_files(src); // STRIAPROXYMORE (SR979): the one file removal (file tail)
+        let line = self.last_error.take().unwrap_or_else(|| "proxy:".to_string());
+        self.last_error = Some(format!("{line}; {tail}"));
+    }
+    /// The reels whose source has an attached proxy, in source order (the witness's `"proxy"` field).
+    pub fn proxy_reels(&self) -> Vec<String> {
+        self.state.timeline.sources.iter().filter(|s| self.sources.has_proxy(s.id)).map(|s| s.reel.clone()).collect()
+    }
+}
+
+// ---- STRIAPROXYMORE (LEDGER SR979): purge all, the shared file removal (named tail block) ----
+// `proxy purge all` (also `proxy purge-all`, the witness's `--do proxy:purge-all`) walks every timeline source in source
+// order: the running job's source is skipped by name (proxy_off's busy line), every other is detached
+// (`Sources::clear_proxy`) and its proxy file, stamp and leftover work dir are removed through the ONE removal fn
+// [`Face::purge_files`] that SR930's `proxy purge` also calls. The `proxy all` queue is dropped; a running job of another
+// reel finishes. View-only: no undo step, the document clean.
+
+impl Face {
+    /// Remove source `src`'s proxy file, stamp and leftover work dir (SR882's `proxy_paths` beside its reel's path):
+    /// `removed <p>, ..` / `no proxy files` / `no source path`. Detaches nothing.
+    fn purge_files(&self, src: timeline_core::SourceId) -> String {
+        let reel = self.state.timeline.source(src).map(|s| s.reel.clone());
+        let file = reel.and_then(|r| self.reel_paths.iter().find(|(p, _)| *p == r).map(|(_, f)| f.clone()));
+        match file {
+            None => "no source path".to_string(),
+            Some(f) => {
+                let (proxy, stamp, work) = proxy_paths(&f);
+                let mut removed = Vec::new();
+                for p in [&proxy, &stamp] {
+                    if p.is_file() && std::fs::remove_file(p).is_ok() {
+                        removed.push(p.display().to_string());
+                    }
+                }
+                if work.is_dir() && std::fs::remove_dir_all(&work).is_ok() {
+                    removed.push(work.display().to_string());
+                }
+                if removed.is_empty() { "no proxy files".to_string() } else { format!("removed {}", removed.join(", ")) }
+            }
+        }
+    }
+    /// `proxy purge all`: `proxy: purge all: <reel>: [off, ]<purge_files line>; ..` per source in source order, the running
+    /// job's source `<reel>: busy (d/t): Esc cancels the build`; `proxy: purge all: no reels` on a timeline without sources.
+    fn proxy_purge_all(&mut self) {
+        self.proxy_queue.clear();
+        let running = self.proxy.as_ref().map(|j| j.src);
+        let progress = self.proxy_progress();
+        let sources: Vec<(timeline_core::SourceId, String)> = self.state.timeline.sources.iter().map(|s| (s.id, s.reel.clone())).collect();
+        if sources.is_empty() {
+            self.last_error = Some("proxy: purge all: no reels".into());
+            return;
+        }
+        let mut parts = Vec::new();
+        for (src, reel) in sources {
+            if running == Some(src) {
+                let (d, t) = progress.unwrap_or((0, 0));
+                parts.push(format!("{reel}: busy ({d}/{t}): Esc cancels the build"));
+                continue;
+            }
+            let off = if self.sources.clear_proxy(src) { "off, " } else { "" };
+            parts.push(format!("{reel}: {off}{}", self.purge_files(src)));
+        }
+        self.last_error = Some(format!("proxy: purge all: {}", parts.join("; ")));
+    }
+}
+
+// ---- STRIAPROXYTHREE (LEDGER SR9026): a reel changed on disk reloads, its proxy follows; the face note (named tail block) ----
+// `Face::note` (SR994's shape) holds a success line: `message_text` reads it after `last_error`; `clear_note` clears it on the
+// next acting input. WATCH: at each acting input (`Face::on`, after `takes`) every reel path's SR882 `proxy_stamp` is compared
+// with the stamp recorded at open (`watch_arm`, from `with_reel_paths`; a file already off the opened bytes' length records ""
+// so the first acting input reloads it). A changed reel reopens through the ONE reopen, `Sources::add` (its old media stays on
+// a refusal), only while no export / proxy job holds the shared `Arc<Sources>` (else the note says it waits and the next acting
+// input retries); a proxy it carried is detached (`Sources::clear_proxy`: it is the old content's) and queued on SR915's
+// `proxy_queue`, so SR882's one `proxy_start` rebuilds it. The timeline is untouched (Source.duration is the document's): no
+// undo step, the document clean. Owed: NLE-PROXY-WATCH-LENGTH, NLE-PROXY-WATCH-IDLE, NLE-PROXY-WATCH-WORKER.
+
+/// STRIAPROXYTHREE (LEDGER SR9026): an acting input (SR994's set): an `Input`, a `BrowserClick`, a button press,
+/// `BrowserSelectAll`, a named `BrowserKey` or a one-character `BrowserText` (a pointer move, a release, a resize are not).
+fn acting(msg: &SMessage) -> bool {
+    match msg {
+        SMessage::Input { .. } | SMessage::BrowserClick(..) | SMessage::BrowserButton { down: true, .. } | SMessage::BrowserSelectAll => true,
+        SMessage::BrowserKey(k) => k.chars().count() > 1,
+        SMessage::BrowserText(t) => t.chars().count() == 1,
+        _ => false,
+    }
+}
+
+impl Face {
+    /// Clear the note on a taken acting input ([`Face::on`], after the `takes` check).
+    fn clear_note(&mut self, msg: &SMessage) {
+        if acting(msg) {
+            self.note = None;
+        }
+    }
+    /// Record each reel file's stamp as opened; a file whose length is not the opened bytes' records "" (reloads at once).
+    fn watch_arm(&mut self) {
+        let mut watched = Vec::new();
+        for (reel, path) in &self.reel_paths {
+            let src = self.state.timeline.source_by_reel(reel).map(|s| s.id);
+            let same = src.is_some_and(|s| std::fs::metadata(path).map(|m| m.len()).ok() == self.sources.byte_len(s));
+            watched.push((reel.clone(), if same { proxy_stamp(path).unwrap_or_default() } else { String::new() }));
+        }
+        self.watched = watched;
+    }
+    /// On an acting input: reload every reel whose file stamp moved since it was recorded. The note reads
+    /// `watch: A: reloaded <n> bytes[, proxy rebuilds]; ..` (or `watch: A: changed on disk; reloads after the running job`);
+    /// a refusal is `watch: A: <why>` on `last_error`; a queued rebuild runs SR915's `proxy_next`.
+    fn watch_sources(&mut self, msg: Option<&SMessage>) { // STRIAPROXYWORKERSCAN (SR9132): `None` is the clock's idle scan (file tail)
+        if !msg.is_none_or(|m| acting(m)) || self.reel_paths.is_empty() { // STRIAPROXYWORKERSCAN (SR9132): an idle scan passes the gate (file tail)
+            return;
+        }
+        let mut changed = Vec::new();
+        for (reel, path) in &self.reel_paths {
+            let Some(now) = proxy_stamp(path) else { continue };
+            let Some(src) = self.state.timeline.source_by_reel(reel).map(|s| s.id) else { continue };
+            if self.watched.iter().find(|(r, _)| r == reel).map(|(_, s)| s.as_str()) != Some(now.as_str()) {
+                changed.push((src, reel.clone(), path.clone(), now));
+            }
+        }
+        if changed.is_empty() {
+            return;
+        }
+        self.bg_release(); let Some(sources) = Arc::get_mut(&mut self.sources) else { // STRIAPROXYWATCH (SR9079): the decode worker's parked lease released first (file tail)
+            let reels: Vec<String> = changed.into_iter().map(|(_, r, _, _)| r).collect();
+            self.note = Some(format!("watch: {}: changed on disk; reloads after the running job", reels.join(", ")));
+            return;
+        };
+        let (mut parts, mut refused, mut queue) = (Vec::new(), Vec::new(), Vec::new());
+        for (src, reel, path, now) in changed {
+            let r = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display())).and_then(|b| {
+                let n = b.len();
+                sources.add(src, b).map(|()| n).map_err(|e| e.to_string())
+            });
+            match r {
+                Ok(n) => { self.sources_gen += 1; self.reloaded.retain(|(s, _)| *s != src); self.reloaded.push((src, self.sources_gen)); // STRIAPROXYWATCH (SR9079): the one generation moves (file tail)
+                    let follow = sources.clear_proxy(src);
+                    if follow {
+                        queue.push((src, reel.clone()));
+                    }
+                    parts.push(format!("{reel}: reloaded {n} bytes{}", if follow { ", proxy rebuilds" } else { "" }));
+                }
+                Err(e) => refused.push(format!("watch: {reel}: {e}")),
+            }
+            self.watched.retain(|(r, _)| *r != reel);
+            self.watched.push((reel, now));
+        }
+        self.trans_still = None; self.cache_sweep(); // STRIAPROXYSCAN (SR9116): heads, tiles and tables of the reloaded reels dropped (file tail)
+        self.meters.reset();
+        if !parts.is_empty() {
+            self.note = Some(format!("watch: {}", parts.join("; ")));
+        }
+        if !refused.is_empty() {
+            let line = refused.join("; ");
+            self.last_error = Some(match self.last_error.take() {
+                Some(l) => format!("{l}; {line}"),
+                None => line,
+            });
+        }
+        if !queue.is_empty() {
+            self.proxy_queue.extend(queue);
+            self.proxy_next();
+        }
+    }
+}
+
+// ---- STRIAWAVEFORM (LEDGER SR827): the face's peak tables, scanned once per source (named tail block) ----
+// An audio clip's body shows its waveform (timeline_core view.rs `paint_peaks`, through `paint_in`'s `PeakSource` hook). The
+// tables live here, beside `sources`, never in the EDL. LAZY: `paint_role`'s first line calls `wave_fill`, which scans each
+// source on an audio track the first time a paint sees it (`nle::scan_peaks`, the render's own decoder) and never again: the
+// tables are immutable, so no paint invalidates them. The scan runs on the face's thread, so the first paint that shows a long
+// source waits for its whole decode (owed NLE-WAVEFORM-SCAN-THREAD). A source that fails to scan stays flat (logged at debug,
+// never in `last_error`, so no message row changes).
+
+/// STRIAWAVEFORM (SR827): every scanned source's table (`None`: scanned, no audio or refused) and the scans made.
+#[derive(Default)]
+pub struct WavePeaks {
+    map: std::collections::BTreeMap<timeline_core::SourceId, Option<view::Peaks>>,
+    scans: u32,
+    swept: u64, // STRIAPROXYSCAN (SR9116): the sources generation of the last cache sweep (file tail)
+    thumbs: Thumbs, // STRIATHUMBNAILS (SR839): each video clip head's still, decoded once per (source, src_in) (file tail)
+}
+
+impl view::PeakSource for WavePeaks {
+    fn peaks(&self, src: timeline_core::SourceId) -> Option<&view::Peaks> {
+        self.map.get(&src).and_then(|p| p.as_ref())
+    }
+    /// The mix's ONE gain curve (nle.rs `mix_into`'s).
+    fn gain_q16(&self, cdb: i32) -> i64 {
+        gneiss_pal::dsp::audio::ramp::gain_q16(cdb)
+    }
+    /// STRIATHUMBNAILS (SR839): the head still the face decoded for `(src, src_tick)`.
+    fn thumb(&self, src: timeline_core::SourceId, src_tick: i64) -> Option<&Still> {
+        self.thumbs.get(src, src_tick)
+    }
+}
+
+impl Face {
+    /// STRIAWAVEFORM (SR827): scan every audio-track source not scanned yet (once per source for the face's life).
+    fn wave_fill(&mut self) {
+        let mut want: Vec<timeline_core::SourceId> = Vec::new(); self.bg_lease(); self.peaks.drain_bg(false, &self.reloaded); // STRIAPROXYWATCH (SR9079): the worker's lease re-taken at the generation, a stale result dropped; STRIATHUMBNAILSNEXT (SR997): the worker's finished heads and tables land first (file tail)
+        for tr in self.state.timeline.tracks.iter().filter(|tr| tr.kind == Kind::Audio) {
+            for c in &tr.clips {
+                if !self.peaks.map.contains_key(&c.src) && !want.contains(&c.src) {
+                    want.push(c.src);
+                }
+            }
+        }
+        for id in want { if self.peaks.thumbs.ask_scan(id) { self.peaks.map.insert(id, None); continue; } // STRIATHUMBNAILSNEXT (SR997): a served face queues the scan, the placeholder keeps the body flat (file tail)
+            let p = match crate::nle::scan_peaks(&self.sources, id, view::PEAKS_PER_SEC) {
+                Ok(p) => p,
+                Err(e) => {
+                    log::debug!("[nle-face] waveform {id:?}: {e}");
+                    None
+                }
+            };
+            self.peaks.map.insert(id, p);
+            self.peaks.scans += 1;
+        }
+    }
+    /// STRIAWAVEFORM (SR827): the peak scans this face has made.
+    pub fn wave_scans(&self) -> u32 {
+        self.peaks.scans
+    }
+    /// STRIAWAVEFORM (SR827): source `id`'s peak table, once a paint has scanned it.
+    pub fn wave_peaks(&self, id: timeline_core::SourceId) -> Option<&view::Peaks> {
+        self.peaks.map.get(&id).and_then(|p| p.as_ref())
+    }
+}
+
+// ---- STRIATHUMBNAILS (LEDGER SR839): each video clip head's still, decoded once and cached (named tail block) ----
+// A video clip's body shows its head (timeline_core view.rs `paint_head`, through SR827's `PeakSource` hook, its `thumb`
+// method). The stills live in `Face.peaks` (`WavePeaks.thumbs`), beside the peak tables, never in the EDL. LAZY: `paint_role`
+// calls `Thumbs::fill` once the drag's shown timeline exists (a slip drag's new head fills live) and before `paint_in`. RULES:
+// * fill walks VIDEO tracks only, rows on the canvas, clips whose body left `x_of(at) + 1` lies in `0..w` (paint_head's rule)
+//   and whose body is at least THUMB_MIN_W px wide, not yet keyed; it always decodes the first wanted head, then stops once
+//   THUMBS_PER_PAINT heads are decoded or the fill has spent more than THUMB_BUDGET_MS; `pending` says a wanted head was left,
+//   and `serve`'s clock runs while it is set, so an idle face fills its heads at the timeline's frame rate.
+// * thumb_for keys `(src, src_in)` (a trim or slip changes the key; an entry never changes). A source `Sources` holds no media
+//   for (`SourceIndex::duration` none: a titled source (STRIATITLECLIP SR828) or a reel that failed to open) caches `None` with
+//   no decode; otherwise ONE `preview` of a one-clip timeline at tick 0 (the preview band's road: keyframe, run-up, colour,
+//   size policy, stand-in), scaled by `view::head_still`. A refusal is logged at debug (never `last_error`) and cached `None`.
+// * EVICTION: at THUMB_CACHE entries the OLDEST decoded (smallest insertion seq) goes before the insert; a hit refreshes nothing.
+// The decode runs on the face's thread (owed NLE-THUMBNAILS-BACKGROUND): on a long-GOP source one head costs a run-up of up
+// to one GOP, and the budget makes that one head per paint.
+
+/// STRIATHUMBNAILS (SR839): the most head stills a face keeps.
+pub const THUMB_CACHE: usize = 256;
+/// STRIATHUMBNAILS (SR839): the most heads one paint decodes.
+pub const THUMBS_PER_PAINT: u32 = 4;
+/// STRIATHUMBNAILS (SR839): a paint's fill stops past this many ms (after its first head).
+pub const THUMB_BUDGET_MS: u64 = 100;
+/// STRIATHUMBNAILS (SR839): a clip body narrower than this (px) asks for no head.
+pub const THUMB_MIN_W: i64 = 8;
+
+/// STRIATHUMBNAILS (SR839): the head stills by `(source, src_in)` (`None`: asked, no picture), each with its insertion seq.
+#[derive(Default)]
+pub struct Thumbs {
+    map: std::collections::BTreeMap<(timeline_core::SourceId, i64), (u64, Option<Still>)>,
+    seq: u64,
+    decodes: u32,
+    pending: bool,
+    bg: Option<Bg>, // STRIATHUMBNAILSNEXT (SR997): the served face's decode worker (None: decode on the face's thread) (file tail)
+}
+
+impl Thumbs {
+    fn get(&self, src: timeline_core::SourceId, src_in: i64) -> Option<&Still> {
+        self.map.get(&(src, src_in)).and_then(|e| e.1.as_ref())
+    }
+    /// The visible video heads not keyed yet, decoded within this paint's bounds (see the block's RULES).
+    fn fill(&mut self, tl: &Timeline, sources: &Sources, l: Layout) {
+        let t0 = std::time::Instant::now();
+        let mut done = 0u32;
+        self.pending = false;
+        for (row, tr) in tl.tracks.iter().enumerate().filter(|(_, tr)| tr.kind == Kind::Video) {
+            let y = l.row_y(row);
+            if y >= l.h as i64 || y + ROW_H as i64 <= 0 {
+                continue;
+            }
+            for c in &tr.clips {
+                let (x0, x1) = (l.x_of(c.at) + 1, l.x_of(c.end()) - 1);
+                if x0 < 0 || x0 >= l.w as i64 || x1 - x0 < THUMB_MIN_W || self.map.contains_key(&(c.src, c.src_in)) {
+                    continue;
+                }
+                if done >= THUMBS_PER_PAINT || (done > 0 && t0.elapsed() > Duration::from_millis(THUMB_BUDGET_MS)) {
+                    self.pending = true;
+                    return;
+                }
+                let _ = self.thumb_for(tl, sources, c.src, c.src_in);
+                done += 1;
+            }
+        } self.fill_strip(tl, sources, l, t0, done); // STRIATHUMBNAILSMORE (SR949): every head wanted is decoded: the wide bodies' filmstrip and tail on the same budget (file tail)
+    }
+    /// The head of `src` at `src_in`: cached, else decoded once (see the block's RULES).
+    fn thumb_for(&mut self, tl: &Timeline, sources: &Sources, src: timeline_core::SourceId, src_in: i64) -> Option<&Still> {
+        use timeline_core::SourceIndex as _; if self.ask_head(tl, src, src_in) { return None; } // STRIATHUMBNAILSNEXT (SR997): a served face queues the head, a None placeholder holds the bar (file tail)
+        if !self.map.contains_key(&(src, src_in)) {
+            let still = if sources.duration(src).is_none() {
+                None
+            } else {
+                self.decodes += 1;
+                let mut one = tl.clone();
+                one.tracks.clear();
+                let v = one.add_track(Kind::Video);
+                one.tracks[v].clips.push(Clip::new(src, src_in, src_in + 1, 0));
+                match preview(&one, sources, 0) {
+                    Ok(f) => f.and_then(|f| view::head_still(&f)),
+                    Err(e) => {
+                        log::debug!("[nle-face] head {src:?}@{src_in}: {e}");
+                        None
+                    }
+                }
+            };
+            self.insert((src, src_in), still);
+        }
+        self.get(src, src_in)
+    }
+    /// Key `k` takes `v`, the oldest entry dropped first at THUMB_CACHE.
+    fn insert(&mut self, k: (timeline_core::SourceId, i64), v: Option<Still>) {
+        if !self.map.contains_key(&k) && self.map.len() >= THUMB_CACHE {
+            if let Some(old) = self.map.iter().min_by_key(|e| (e.1).0).map(|e| *e.0) {
+                self.map.remove(&old);
+            }
+        }
+        self.seq += 1;
+        self.map.insert(k, (self.seq, v));
+    }
+}
+
+impl Face {
+    /// STRIATHUMBNAILS (SR839): the head decodes (`preview` calls) this face has made.
+    pub fn thumb_decodes(&self) -> u32 {
+        self.peaks.thumbs.decodes
+    }
+    /// STRIATHUMBNAILS (SR839): the head still of `(src, src_in)`, once a paint has decoded it.
+    pub fn thumb(&self, src: timeline_core::SourceId, src_in: i64) -> Option<&Still> {
+        self.peaks.thumbs.get(src, src_in)
+    }
+    /// STRIATHUMBNAILS (SR839): the last paint's fill left a wanted head undecoded (`serve`'s clock runs while it is true).
+    pub fn thumbs_pending(&self) -> bool {
+        self.peaks.thumbs.pending || self.peaks.thumbs.bg_busy() // STRIATHUMBNAILSNEXT (SR997): and while the worker holds a job (file tail)
+    }
+}
+
+#[cfg(test)]
+mod thumb_tests {
+    use super::*;
+
+    #[test]
+    fn thumb_cache_drops_the_oldest() {
+        let mut t = Thumbs::default();
+        let s = Still { width: 1, height: 1, rgba: vec![1, 2, 3, 255] };
+        for i in 0..=THUMB_CACHE as i64 {
+            t.insert((timeline_core::SourceId(0), i), Some(s.clone()));
+        }
+        assert_eq!(t.map.len(), THUMB_CACHE);
+        assert!(t.get(timeline_core::SourceId(0), 0).is_none(), "the first key went");
+        assert!(t.get(timeline_core::SourceId(0), 1).is_some() && t.get(timeline_core::SourceId(0), THUMB_CACHE as i64).is_some());
+        println!("striathumbnails: cache {} entries after {} inserts, oldest dropped", t.map.len(), THUMB_CACHE + 1);
+    }
+}
+
+// ---- STRIATHUMBNAILSMORE (LEDGER SR949): a wide video clip's filmstrip and tail stills (named tail block) ----
+// timeline_core view.rs `head_tiles` is THE tile rule (the painter `paint_strip` reads it too): a body two heads wide shows
+// its head, a filmstrip still every head width and its tail (`src_out - 1`). `Thumbs::fill_strip` decodes those tiles' keys
+// into the SAME map through the SAME `thumb_for` (one `preview`, `head_still`), continuing `fill`'s count and clock, so the
+// THUMBS_PER_PAINT / THUMB_BUDGET_MS rule spans both and `pending` keeps `serve`'s clock filling. ORDER: `fill` calls it only
+// once every visible head is decoded (heads first). A body starting left of the canvas (the head pass skips it) whose visible
+// part is at least THUMB_MIN_W px decodes its head key first, since the head still's width sets the tiles. Tiles left of the
+// canvas or right of it ask nothing (paint_head paints neither). Owed: NLE-THUMBNAILS-STRIP-CACHE (more visible tiles than
+// THUMB_CACHE re-decode every paint), NLE-THUMBNAILS-RATE (STRIACLIPSPEED SR829's `src_at` in `head_tiles`).
+
+impl Thumbs {
+    /// STRIATHUMBNAILSMORE (SR949): the visible tiles beyond each head, decoded within the paint's bounds (the block's rules).
+    fn fill_strip(&mut self, tl: &Timeline, sources: &Sources, l: Layout, t0: std::time::Instant, mut done: u32) {
+        let spent = |done: u32| done >= THUMBS_PER_PAINT || (done > 0 && t0.elapsed() > Duration::from_millis(THUMB_BUDGET_MS));
+        for (row, tr) in tl.tracks.iter().enumerate().filter(|(_, tr)| tr.kind == Kind::Video) {
+            let y = l.row_y(row);
+            if y >= l.h as i64 || y + ROW_H as i64 <= 0 {
+                continue;
+            }
+            for c in &tr.clips {
+                let (x0, x1) = (l.x_of(c.at) + 1, l.x_of(c.end()) - 1);
+                if x1 <= 0 || x0 >= l.w as i64 || x1.min(l.w as i64) - x0.max(0) < THUMB_MIN_W {
+                    continue;
+                }
+                if !self.map.contains_key(&(c.src, c.src_in)) {
+                    if x0 >= 0 {
+                        continue; // the head pass's rule left it (a body under THUMB_MIN_W): no strip either
+                    }
+                    if spent(done) {
+                        self.pending = true;
+                        return;
+                    }
+                    let _ = self.thumb_for(tl, sources, c.src, c.src_in);
+                    done += 1;
+                }
+                let Some(sw) = self.get(c.src, c.src_in).map(|s| s.width as i64) else { continue };
+                for (x, _, tick) in view::head_tiles(x0, x1, sw, l.zoom, c).into_iter().skip(1) {
+                    if x < 0 || x >= l.w as i64 || self.map.contains_key(&(c.src, tick)) {
+                        continue;
+                    }
+                    if spent(done) {
+                        self.pending = true;
+                        return;
+                    }
+                    let _ = self.thumb_for(tl, sources, c.src, tick);
+                    done += 1;
+                }
+            }
+        }
+    }
+}
+
+// ---- STRIATHUMBNAILSNEXT (LEDGER SR997): heads and peak tables decoded off the face's thread (named tail block) ----
+// SR839's heads (`Thumbs::thumb_for`) and SR827's peak tables (`nle::scan_peaks`) were decoded on the face's thread inside the
+// paint: a long-GOP head held a paint for its run-up, a long source's first paint for its whole audio decode. `serve` (the
+// windowed face; its only caller is stria-view's window) now calls `Face::decode_off_thread`, which starts ONE worker thread
+// taking the face's `Arc<Sources>` per job (STRIAPROXYWATCH SR9079: no lifelong clone; see its tail block). RULES:
+// * ASK: with a worker, `thumb_for` sends a `BgJob::Head` for an absent key and caches a `None` placeholder (the body keeps its
+//   bar; `fill`'s `contains_key` asks once); `wave_fill` sends a `BgJob::Scan` and caches `None` (the body stays flat). The
+//   THUMBS_PER_PAINT / THUMB_BUDGET_MS rules are unchanged: they bound the requests one paint makes.
+// * DECODE: the worker runs THE SAME roads: `thumb_for` on a scratch `Thumbs` (no worker: synchronous) and `scan_peaks`.
+// * TAKE: `WavePeaks::drain_bg`, at `wave_fill`'s start (every paint), moves each finished job into the face's maps (a head
+//   through `Thumbs::insert`, overwriting its placeholder; `decodes` / `scans` counted as they land).
+// * WAKE: `thumbs_pending` is also true while a job is out, so `serve`'s existing clock repaints until the results land.
+// * LOST: a worker gone (its channel disconnected) is dropped and its in-flight keys are removed, so the face's own thread asks
+//   again. A face not served (the witness, every test) never starts a worker and stays synchronous (its frames unchanged).
+// No lock: the maps stay the face thread's; the results move by channel. Owed: NLE-THUMBNAILS-BG-WAKE (a repaint per clock
+// tick while a job is out, not only on arrival), NLE-THUMBNAILS-BG-CANCEL (a queued job for a key scrolled away still runs; a
+// dropped face's running job finishes).
+
+/// STRIATHUMBNAILSNEXT (SR997): one job for the decode worker.
+enum BgJob {
+    /// A head: the face's timeline with its tracks cleared (`thumb_for` builds its one-clip timeline from it) and the key.
+    Head(Timeline, timeline_core::SourceId, i64, Arc<Sources>, u64), // STRIAPROXYWATCH (SR9079): the job's own clone and its generation
+    /// A source's peak table.
+    Scan(timeline_core::SourceId, Arc<Sources>, u64), // STRIAPROXYWATCH (SR9079): the job's own clone and its generation
+}
+
+/// STRIATHUMBNAILSNEXT (SR997): one finished job (a head with the worker's decode count; a table).
+enum BgDone {
+    Head((timeline_core::SourceId, i64), Option<Still>, u32, u64), // STRIAPROXYWATCH (SR9079): + the job's generation
+    Scan(timeline_core::SourceId, Option<view::Peaks>, u64), // STRIAPROXYWATCH (SR9079): + the job's generation
+}
+
+/// STRIATHUMBNAILSNEXT (SR997): the decode worker's channel ends and the jobs in flight.
+struct Bg {
+    tx: std::sync::mpsc::Sender<BgJob>,
+    rx: std::sync::mpsc::Receiver<BgDone>,
+    out: u32,
+    heads: Vec<(timeline_core::SourceId, i64)>,
+    scans: Vec<timeline_core::SourceId>,
+    lease: Option<(Arc<Sources>, u64)>, // STRIAPROXYWATCH (SR9079): the face's parked clone and generation, taken at a paint, released by a reload
+}
+
+impl Bg {
+    /// The worker thread over `sources`; it ends when the face's job sender drops. A refused spawn: `None` (synchronous).
+    fn start() -> Option<Bg> { // STRIAPROXYWATCH (SR9079): no lifelong clone: each job carries its own
+        let (tx, jobs) = std::sync::mpsc::channel::<BgJob>();
+        let (done, rx) = std::sync::mpsc::channel::<BgDone>();
+        let spawned = std::thread::Builder::new().name("nle-face-decode".into()).spawn(move || {
+            for job in jobs {
+                let d = match job {
+                    BgJob::Head(tl, src, src_in, sources, sgen) => {
+                        let mut t = Thumbs::default();
+                        let s = t.thumb_for(&tl, &sources, src, src_in).cloned();
+                        drop(sources);
+                        BgDone::Head((src, src_in), s, t.decodes, sgen)
+                    }
+                    BgJob::Scan(id, sources, sgen) => {
+                        let p = match crate::nle::scan_peaks(&sources, id, view::PEAKS_PER_SEC) {
+                            Ok(p) => p,
+                            Err(e) => {
+                                log::debug!("[nle-face] waveform {id:?}: {e}");
+                                None
+                            }
+                        };
+                        drop(sources);
+                        BgDone::Scan(id, p, sgen)
+                    }
+                };
+                if done.send(d).is_err() {
+                    break;
+                }
+            }
+        });
+        match spawned {
+            Ok(_) => Some(Bg { tx, rx, out: 0, heads: Vec::new(), scans: Vec::new(), lease: None }),
+            Err(e) => {
+                log::warn!("[nle-face] decode worker: {e} (decoding on the face's thread)");
+                None
+            }
+        }
+    }
+}
+
+impl Thumbs {
+    /// STRIATHUMBNAILSNEXT (SR997): with a worker and `(src, src_in)` not keyed, queue its head and cache the `None`
+    /// placeholder (true); otherwise false (the synchronous road runs).
+    fn ask_head(&mut self, tl: &Timeline, src: timeline_core::SourceId, src_in: i64) -> bool {
+        if self.map.contains_key(&(src, src_in)) {
+            return false;
+        }
+        let sent = match self.bg.as_mut() {
+            None => false,
+            Some(bg) => {
+                let mut one = tl.clone();
+                one.tracks.clear();
+                let ok = bg.lease.clone().is_some_and(|(s, g)| bg.tx.send(BgJob::Head(one, src, src_in, s, g)).is_ok()); // STRIAPROXYWATCH (SR9079): no lease: the face's own road
+                if ok {
+                    bg.out += 1;
+                    bg.heads.push((src, src_in));
+                }
+                ok
+            }
+        };
+        if sent {
+            self.insert((src, src_in), None);
+        }
+        sent
+    }
+    /// STRIATHUMBNAILSNEXT (SR997): with a worker, queue source `id`'s peak scan (true: the caller caches the placeholder).
+    fn ask_scan(&mut self, id: timeline_core::SourceId) -> bool {
+        match self.bg.as_mut() {
+            None => false,
+            Some(bg) => {
+                let ok = bg.lease.clone().is_some_and(|(s, g)| bg.tx.send(BgJob::Scan(id, s, g)).is_ok()); // STRIAPROXYWATCH (SR9079): no lease: the face's own road
+                if ok {
+                    bg.out += 1;
+                    bg.scans.push(id);
+                }
+                ok
+            }
+        }
+    }
+    /// STRIATHUMBNAILSNEXT (SR997): a job is out on the worker.
+    fn bg_busy(&self) -> bool {
+        self.bg.as_ref().is_some_and(|b| b.out > 0)
+    }
+}
+
+impl WavePeaks {
+    /// STRIATHUMBNAILSNEXT (SR997): every finished job into the face's maps; `block`: wait until no job is out.
+    fn drain_bg(&mut self, block: bool, reloaded: &[(timeline_core::SourceId, u64)]) { // STRIAPROXYWATCH (SR9079): `reloaded` judges each result's generation
+        use std::sync::mpsc::TryRecvError;
+        loop {
+            let Some(bg) = self.thumbs.bg.as_mut() else { return };
+            if bg.out == 0 {
+                return;
+            }
+            let got = if block { bg.rx.recv().map_err(|_| TryRecvError::Disconnected) } else { bg.rx.try_recv() };
+            match got {
+                Err(TryRecvError::Empty) => return,
+                Err(TryRecvError::Disconnected) => {
+                    self.bg_lost();
+                    return;
+                }
+                Ok(BgDone::Head(k, s, n, g)) => {
+                    bg.out = bg.out.saturating_sub(1);
+                    bg.heads.retain(|h| *h != k); if stale_in(reloaded, Some(k.0), g) { self.thumbs.map.remove(&k); continue; } // STRIAPROXYWATCH (SR9079): a head of the media before a reload: dropped with its placeholder (the face asks again)
+                    self.thumbs.decodes += n;
+                    self.thumbs.insert(k, s);
+                }
+                Ok(BgDone::Scan(id, p, g)) => {
+                    bg.out = bg.out.saturating_sub(1);
+                    bg.scans.retain(|x| *x != id); if stale_in(reloaded, Some(id), g) { self.map.remove(&id); continue; } // STRIAPROXYWATCH (SR9079): a table of the media before a reload: dropped with its placeholder
+                    self.map.insert(id, p);
+                    self.scans += 1;
+                }
+            }
+        }
+    }
+    /// STRIATHUMBNAILSNEXT (SR997): the worker is gone: drop it and its in-flight placeholders (the face's thread asks again).
+    fn bg_lost(&mut self) {
+        if let Some(bg) = self.thumbs.bg.take() {
+            log::warn!("[nle-face] decode worker gone: {} jobs back on the face's thread", bg.out);
+            for k in &bg.heads {
+                self.thumbs.map.remove(k);
+            }
+            for id in &bg.scans {
+                self.map.remove(id);
+            }
+        }
+    }
+}
+
+impl Face {
+    /// STRIATHUMBNAILSNEXT (SR997): decode heads and peak tables on one worker thread from now on (`serve` calls it once).
+    pub fn decode_off_thread(&mut self) {
+        if self.peaks.thumbs.bg.is_none() {
+            self.peaks.thumbs.bg = Bg::start(); // STRIAPROXYWATCH (SR9079): the lease is taken at the next paint
+        }
+    }
+    /// STRIATHUMBNAILSNEXT (SR997): wait until the worker holds no job, every result in the face's maps.
+    pub fn bg_settle(&mut self) {
+        self.peaks.drain_bg(true, &self.reloaded); // STRIAPROXYWATCH (SR9079)
+    }
+    /// STRIATHUMBNAILSNEXT (SR997): the face decodes off its thread.
+    pub fn bg_running(&self) -> bool {
+        self.peaks.thumbs.bg.is_some()
+    }
+}
+
+// ---- STRIAPROXYWATCH (LEDGER SR9079): one sources generation; a reload releases and re-takes the shared sources, a job's result from before it is dropped (named tail block) ----
+// SR9026's reload (`watch_sources`) reopens a reel through `Arc::get_mut` on the face's `Arc<Sources>`, so it runs only while
+// no other clone lives. Two holes: SR997's decode worker held a clone for the face's whole life (a served face never
+// reloaded), and a job whose thread had ended but was not yet joined let the reload through and then landed a result made
+// from the OLD media (a proxy attached onto the new media, a head or a peak table cached for it). RULES:
+// * GENERATION: `Face.sources_gen` moves once per reel reloaded; `Face.reloaded` keeps each source's last reload generation.
+//   A job records `sources_gen` when it takes its clone; its result is STALE when its source (or, for a reader over the
+//   whole timeline, any source: `None`) reloaded at a later generation (`stale_in`, the one rule; `Face::sources_stale`).
+// * WORKER: `Bg` keeps no lifelong clone. `wave_fill` (every paint, before `Thumbs::fill`) parks a lease (`bg_lease`: the
+//   clone and the generation) on it; each `BgJob` carries its own clone of the lease, dropped by the worker before its
+//   result is sent; `watch_sources` releases the lease (`bg_release`) before its `Arc::get_mut`. A job in flight still holds
+//   its clone, so the reload waits (the note) and the next acting input retries: it never blocks. `drain_bg` drops a stale
+//   head or table with its placeholder, so the face asks again at the reload's generation.
+// * PROXY: `finish_proxy` asks `proxy_stale` first: a stale job attaches nothing; not cancelled, its reel goes to the front of
+//   SR915's `proxy_queue` (`proxy: <reel>: built before the reel reloaded; rebuilds`, then SR882's one `proxy_start`).
+// No lock: the generation is the face thread's own field, read at the clone and at the landing on that thread. Owed:
+// NLE-PROXY-WATCH-WORKER-SCAN (the normalize and loudness scans record `sources_gen` at their clone and their ticks drop a
+// stale result through `sources_stale`), NLE-PROXY-WATCH-EXPORT (an export started before a reload finishes on the old media),
+// NLE-PROXY-WATCH-CACHE (a reloaded source's heads and table cached BEFORE the reload stay until evicted).
+
+/// STRIAPROXYWATCH (LEDGER SR9079): a result taken at generation `sgen` is stale when `src` (any source: `None`) reloaded later.
+fn stale_in(reloaded: &[(timeline_core::SourceId, u64)], src: Option<timeline_core::SourceId>, sgen: u64) -> bool {
+    reloaded.iter().any(|(s, g)| *g > sgen && src.is_none_or(|x| x == *s))
+}
+
+impl Face {
+    /// STRIAPROXYWATCH (LEDGER SR9079): a job's result taken at `sgen` is stale ([`stale_in`] over this face's reloads).
+    fn sources_stale(&self, src: Option<timeline_core::SourceId>, sgen: u64) -> bool {
+        stale_in(&self.reloaded, src, sgen)
+    }
+    /// STRIAPROXYWATCH (LEDGER SR9079): park the sources' clone and generation on the decode worker (none: nothing).
+    fn bg_lease(&mut self) {
+        if self.peaks.thumbs.bg.is_some() {
+            let lease = (Arc::clone(&self.sources), self.sources_gen);
+            if let Some(bg) = self.peaks.thumbs.bg.as_mut() {
+                bg.lease = Some(lease);
+            }
+        }
+    }
+    /// STRIAPROXYWATCH (LEDGER SR9079): drop the decode worker's parked clone (the reload's `Arc::get_mut` needs it gone).
+    fn bg_release(&mut self) {
+        if let Some(bg) = self.peaks.thumbs.bg.as_mut() {
+            bg.lease = None;
+        }
+    }
+    /// STRIAPROXYWATCH (LEDGER SR9079): a proxy job cloned before its reel reloaded: joined and discarded (true); not
+    /// cancelled, its reel rebuilds first on SR915's queue. A current job: false (`finish_proxy` attaches it).
+    fn proxy_stale(&mut self, j: &mut ProxyJob) -> bool {
+        if !self.sources_stale(Some(j.src), j.sgen) {
+            return false;
+        }
+        let _ = j.handle.take().map(|h| h.join());
+        if j.cancel.load(Relaxed) {
+            self.last_error = Some(format!("proxy: {}: cancelled (the reel reloaded)", j.reel));
+        } else {
+            self.last_error = Some(format!("proxy: {}: built before the reel reloaded; rebuilds", j.reel));
+            self.proxy_queue.insert(0, (j.src, j.reel.clone()));
+        }
+        self.proxy_next();
+        true
+    }
+}
+
+// ---- STRIAPROXYSCAN (LEDGER SR9116): the caches and the export judged by the one sources generation (named tail block) ----
+// SR9079's `stale_in` dropped a head or a peak table whose job was IN FLIGHT across a reload, but what the face had CACHED
+// before the reload stayed: `wave_fill`, `Thumbs::fill` and `fill_strip` ask only for absent keys, so the band painted the old
+// media's heads, filmstrip tiles and table for the face's life. And an export whose thread had ended (its clone dropped) but
+// was not yet joined let a reload through, then reported a file of the old media with no word of it. RULES:
+// * CACHE: `WavePeaks.swept` is the generation of the last sweep. `watch_sources` calls `cache_sweep` once after its loop
+//   (beside `trans_still = None`): every `WavePeaks.map` / `Thumbs.map` entry whose source reloaded after `swept`
+//   (`stale_in`, the one rule) goes, then `swept` takes `sources_gen`. No job can have inserted at the new generation yet
+//   (jobs are sent only from a paint), so the sweep drops exactly the old media's entries; the next paint asks again (on the
+//   face's thread, or SR997's worker at the new lease); an old job's queued result is still dropped by `drain_bg`. Another
+//   source's entries stay. SR9071 / SR9098's peak FILE cache keys a table by the media's size and mtime, so a reloaded reel
+//   misses it by its stamp: the sweep and the file cache agree.
+// * EXPORT: `ExportJob.sgen` is the generation at its clone; `finish_export`, after its line is built, calls `export_stale`:
+//   any source reloaded later (`sources_stale(None, ..)`) appends `; <reels> reloaded after the export started (it holds
+//   the old media)` to every outcome. `job_line` / `export_eta` / `export_json` are untouched.
+// No lock: the generation is the face thread's own field. Owed: NLE-PROXY-WATCH-EXPORT-WITNESS (stria-view `export_json`
+// carries no stale flag), NLE-PROXY-WATCH-PREVIEW (the clause names every reloaded reel, not only those in the range).
+
+impl Face {
+    /// STRIAPROXYSCAN (LEDGER SR9116): drop every cached head, tile and peak table of a source reloaded since the last sweep.
+    fn cache_sweep(&mut self) {
+        let swept = self.peaks.swept;
+        if self.sources_gen == swept {
+            return;
+        }
+        let reloaded = &self.reloaded;
+        self.peaks.map.retain(|id, _| !stale_in(reloaded, Some(*id), swept));
+        self.peaks.thumbs.map.retain(|k, _| !stale_in(reloaded, Some(k.0), swept));
+        self.peaks.swept = self.sources_gen;
+    }
+    /// STRIAPROXYSCAN (LEDGER SR9116): an export cloned at `sgen` before a reload: its result line names the reloaded reels.
+    fn export_stale(&mut self, sgen: u64, used: Option<&[timeline_core::SourceId]>) { // STRIAPROXYWORKERSCAN (SR9132): `used`, the range's reels (None: every reel)
+        if !self.reloaded.iter().any(|(s, g)| *g > sgen && used.is_none_or(|u| u.contains(s))) { // STRIAPROXYWORKERSCAN (SR9132): a reload of a reel the range never reads says nothing
+            return;
+        }
+        let reels: Vec<String> = self
+            .reloaded
+            .iter()
+            .filter(|(s, g)| *g > sgen && used.is_none_or(|u| u.contains(s))) // STRIAPROXYWORKERSCAN (SR9132)
+            .map(|(s, _)| self.state.timeline.source(*s).map(|x| x.reel.clone()).unwrap_or_else(|| format!("{s:?}")))
+            .collect();
+        let clause = format!("{} reloaded after the export started (it holds the old media)", reels.join(", "));
+        self.last_error = Some(match self.last_error.take() {
+            Some(l) => format!("{l}; {clause}"),
+            None => clause,
+        });
+    }
+}
+
+// ---- STRIAPROXYWORKERSCAN (LEDGER SR9132): the idle watch on the clock, the export clause by the range's reels (named tail block) ----
+// SR9026's `watch_sources` ran only on an acting input, so an idle face never reloaded a reel changed on disk; and SR9116's
+// `export_stale` named every reel reloaded after the clone, even one the exported range never shows or plays. RULES:
+// * IDLE: `watch_sources` takes `Option<&SMessage>`; `None` (the clock) passes its gate. `serve`'s clock also runs while
+//   reel paths are watched (`watching`), and its arm ORs `watch_idle`: at most one scan (one `proxy_stamp` stat per reel)
+//   per second (`Face.watch_at`), through the SAME reload, wait-and-retry note, `cache_sweep` and `proxy_queue`. A scan
+//   that changes nothing returns false: no repaint. No thread, no second timer.
+// * PREVIEW: `ExportJob.used` is the sorted set of sources the exported span reads (`range_sources`: the video schedule's
+//   steps and their transition's outgoing source, and the audio runs' layers unless the audio word is `none`), taken at the
+//   clone; `export_stale` names only those. A schedule refusal keeps SR9116's every-reel clause (`None`).
+// No lock: face-thread fields. Owed: NLE-PROXY-WATCH-WORKER-SCAN, NLE-PROXY-WATCH-EXPORT-WITNESS, NLE-PROXY-WATCH-IDLE-WAKE
+// (the clock wakes at the timeline rate while reels are watched; a 1 s arm in `serve` would be its own select arm).
+
+/// STRIAPROXYWORKERSCAN (LEDGER SR9132): the sources `span` of `tl` reads: video steps (and a transition's outgoing source),
+/// and audio layers unless `audio` is [`AudioOut::None`]; sorted, deduplicated. `None` when the schedule refuses.
+fn range_sources(tl: &Timeline, span: &std::ops::Range<i64>, idx: &dyn timeline_core::SourceIndex, audio: AudioOut) -> Option<Vec<timeline_core::SourceId>> {
+    let mut used = Vec::new();
+    for st in timeline_core::schedule::schedule(tl, span.clone(), idx).ok()? {
+        used.extend(st.src);
+        used.extend(st.vmix.and_then(|m| m.src));
+    }
+    if audio != AudioOut::None {
+        for run in timeline_core::schedule::audio_runs(tl, span.clone(), idx).ok()? {
+            used.extend(run.layers.iter().map(|l| l.src));
+        }
+    }
+    used.sort();
+    used.dedup();
+    Some(used)
+}
+
+impl Face {
+    /// STRIAPROXYWORKERSCAN (LEDGER SR9132): reel paths are watched (`serve`'s clock runs the idle scan).
+    pub fn watching(&self) -> bool {
+        !self.reel_paths.is_empty()
+    }
+    /// STRIAPROXYWORKERSCAN (LEDGER SR9132): the clock's idle watch: at most one scan a second, no input needed; true when
+    /// it reloaded a reel or moved the note or the message line (the face repaints), false for a quiet or skipped scan.
+    pub fn watch_idle(&mut self) -> bool {
+        let now = std::time::Instant::now();
+        if self.reel_paths.is_empty() || self.watch_at.is_some_and(|t| now.duration_since(t) < Duration::from_secs(1)) {
+            return false;
+        }
+        self.watch_at = Some(now);
+        let (g0, note, err) = (self.sources_gen, self.note.clone(), self.last_error.clone());
+        self.watch_sources(None);
+        self.sources_gen != g0 || self.note != note || self.last_error != err
+    }
+}
+
+// ---- STRIAPROXYIDLEWAKE (LEDGER SR9153): the idle watch on its own 1 s arm (named tail block) ----
+// SR9132 ran the idle watch from `serve`'s fps clock, whose guard ORed `watching()`: with reels watched an idle served face
+// woke at the timeline rate for a scan that runs once a second. RULES:
+// * `serve` keeps a second interval (`watch_clock`, 1 s, Skip) with its own select arm guarded by `watching()`; the fps
+//   clock's guard and body no longer name the watch, so an idle face with watched reels wakes once a second.
+// * The arm calls `watch_wake`: `watch_at` cleared, then SR9132's `watch_idle` unchanged (the same reload, note,
+//   `cache_sweep`, `proxy_queue`; a quiet scan returns false and paints nothing). The arm's interval is the throttle on the
+//   served road, so a tick a few ms early against a late `watch_at` never skips a second. `watch_idle` keeps its own
+//   throttle for direct callers.
+// No lock: face-thread field; the interval lives on `serve`'s stack. Owed: NLE-PROXY-WATCH-WORKER-SCAN (the normalize and
+// loudness scans are not on this lineage), NLE-PROXY-WATCH-EXPORT-WITNESS.
+
+impl Face {
+    /// STRIAPROXYIDLEWAKE (LEDGER SR9153): one idle scan now, as `serve`'s 1 s arm asks (that arm is the throttle); true
+    /// when it reloaded a reel or moved the note or the message line.
+    pub fn watch_wake(&mut self) -> bool {
+        self.watch_at = None;
+        self.watch_idle()
     }
 }

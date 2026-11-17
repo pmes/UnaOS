@@ -4869,3 +4869,997 @@ fn strianormalizegate_other_tracks_do_not_reach_the_measure() {
     assert_eq!(busy.state.selected().unwrap().gain_cdb, face.state.selected().unwrap().gain_cdb, "the same gain");
     assert_eq!(busy.state.timeline.tracks[k].clips[0].gain_cdb, 0, "the other track's clip untouched");
 }
+
+// ---- STRIAPROXYMEDIA (LEDGER SR882): a source's preview proxy — the preview reads it, the export the original (named tail block) ----
+
+/// The preview (its sink asks for the proxy) shows an attached proxy's frame; the export's render (its sink never asks)
+/// reads the original: its fnv is the un-proxied export's.
+#[test]
+fn striaproxymedia_preview_reads_the_proxy_export_the_original() {
+    use stria::nle_export::{AudioOut, export, video_named};
+    use stria::nle_face::preview;
+    let (tl, src) = synth_fixture();
+    let (a, b) = (tl.sources[0].id, tl.sources[1].id);
+    let mut alt = Sources::new(&tl);
+    alt.add(a, synth_source(5000, 50, 25)).unwrap();
+    alt.add(b, synth_source(1000, 50, 25)).unwrap();
+    let dir = common::scratch_dir("striaproxymedia", "export");
+    std::fs::create_dir_all(&dir).unwrap();
+    let before = export(&tl, 0..tl.end(), &src, &dir, video_named("png", tl.tb).unwrap(), AudioOut::None).unwrap();
+    let orig = preview(&tl, &src, 3).unwrap().expect("A's frame at 3");
+    assert!(!src.has_proxy(a));
+    src.set_proxy(a, synth_source(5000, 50, 25)).unwrap();
+    assert!(src.has_proxy(a) && !src.has_proxy(b));
+    let shown = preview(&tl, &src, 3).unwrap().expect("the proxy's frame at 3");
+    let want = preview(&tl, &alt, 3).unwrap().expect("the 5000 reel's frame at 3");
+    assert_eq!((shown.width, shown.height), (64, 48));
+    assert!(shown.rgba == want.rgba && shown.rgba != orig.rgba, "the preview reads the proxy");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let after = export(&tl, 0..tl.end(), &src, &dir, video_named("png", tl.tb).unwrap(), AudioOut::None).unwrap();
+    assert_eq!((after.fnv, after.frames), (before.fnv, before.frames), "the export reads the original");
+    let _ = std::fs::remove_dir_all(&dir);
+    println!("striaproxymedia: preview at 3 = the proxy's frame; export fnv {:016x} unchanged", after.fnv);
+}
+
+/// `Sources::set_proxy` refuses by name: a proxy of another length (`Stale`), an unknown source and bytes that do not open
+/// (`Open`); nothing is attached.
+#[test]
+fn striaproxymedia_set_proxy_refusals() {
+    use stria::nle::{ProxyError, RenderError};
+    let (tl, src) = synth_fixture();
+    let a = tl.sources[0].id;
+    let e = src.set_proxy(a, synth_source(5000, 30, 25)).unwrap_err();
+    assert!(matches!(e, ProxyError::Stale { proxy: 30, source: 50 }), "{e}");
+    assert_eq!(e.to_string(), "stale (proxy 30 ticks, source 50)");
+    assert!(matches!(src.set_proxy(SourceId(9), synth_source(5000, 50, 25)), Err(ProxyError::Open(RenderError::NoSource(_)))));
+    assert!(matches!(src.set_proxy(a, vec![0u8; 64]), Err(ProxyError::Open(_))));
+    assert!(!src.has_proxy(a));
+    println!("striaproxymedia refusals: {e}");
+}
+
+/// The verb over reels written beside each other: `proxy` builds `A.proxy.mp4` (half size, every frame) off the face's
+/// thread and attaches it; again reuses it; a stamp that no longer matches the source is stale and rebuilt. View-only.
+#[test]
+fn striaproxymedia_verb_builds_reuses_and_rebuilds() {
+    let dir = common::scratch_dir("striaproxymedia", "verb");
+    std::fs::create_dir_all(&dir).unwrap();
+    let (pa, pb) = (dir.join("A.mp4"), dir.join("B.mp4"));
+    std::fs::write(&pa, synth_source(0, 50, 25)).unwrap();
+    std::fs::write(&pb, synth_source(1000, 50, 25)).unwrap();
+    let (tl, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false).with_reel_paths(vec![("A".into(), pa.clone()), ("B".into(), pb.clone())]);
+    face.state.select(0, 0).unwrap();
+    let (proxy, stamp, work) = stria::nle_face::proxy_paths(&pa);
+    assert_eq!(proxy, dir.join("A.proxy.mp4"));
+    assert!(face.verb("proxy"));
+    assert_eq!(face.last_error.take(), Some(format!("proxy: A: building (new) -> {}", proxy.display())));
+    assert!(face.proxying());
+    assert!(face.verb("proxy") && face.last_error.take().is_some_and(|l| l.starts_with("proxy: busy (")), "one job at a time");
+    assert!(face.wait_proxy());
+    assert!(!face.proxying());
+    assert_eq!(face.last_error.take(), Some(format!("proxy: A: 50 frames -> {}", proxy.display())));
+    assert!(proxy.is_file() && !work.exists() && stria::nle_face::proxy_fresh(&pa));
+    let d = gneiss_pal::dsp::demux::Demuxer::open(std::fs::read(&proxy).unwrap()).unwrap();
+    let v = d.tracks().iter().position(|t| t.kind == gneiss_pal::dsp::demux::TrackKind::Video).expect("a video track");
+    assert_eq!((d.tracks()[v].width, d.tracks()[v].height, d.track_samples(v).count()), (32, 24, 50));
+    assert!(face.verb("proxy"));
+    assert_eq!(face.last_error.take(), Some(format!("proxy: A: reused {}", proxy.display())));
+    std::fs::write(&stamp, "0 0\n").unwrap();
+    assert!(!stria::nle_face::proxy_fresh(&pa));
+    assert!(face.verb("proxy"));
+    assert_eq!(face.last_error.take(), Some(format!("proxy: A: building (stale) -> {}", proxy.display())));
+    assert!(face.wait_proxy());
+    assert_eq!(face.last_error.take(), Some(format!("proxy: A: 50 frames -> {}", proxy.display())));
+    assert!(stria::nle_face::proxy_fresh(&pa));
+    assert_eq!(face.state.timeline, tl, "view-only: the timeline is untouched");
+    assert!(!face.dirty(), "view-only: the document stays clean");
+    let _ = std::fs::remove_dir_all(&dir);
+    println!("striaproxymedia verb: built 32x24 x 50, reused, rebuilt when stale");
+}
+
+/// Refusals by name on the message line, and `proxy` is the VERBS word right before `help`.
+#[test]
+fn striaproxymedia_verb_refusals() {
+    let (tl, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+    assert!(face.verb("proxy"));
+    assert_eq!(face.last_error.take().as_deref(), Some("proxy: no clip selected"));
+    face.state.select(0, 0).unwrap();
+    assert!(face.verb("proxy"));
+    assert_eq!(face.last_error.take().as_deref(), Some("proxy: A: no source path"));
+    assert!(!face.proxying() && !face.dirty());
+    assert!(VERBS.contains(&"proxy")); // STRIAPROXYBUTTONS (SR930): words now sit between `proxy` and `help`
+    assert_eq!(VERBS.last(), Some(&"help"));
+    println!("striaproxymedia refusals: no clip selected; A: no source path; VERBS[{}] = proxy", VERBS.len() - 2);
+}
+
+// ---- STRIAPROXYOFF (LEDGER SR915): proxy off / all / cancel / auto-attach (named tail block) ----
+
+/// Reels A and B written into a fresh scratch dir (the bytes `synth_fixture` opened), and a face over them with their paths.
+fn striaproxyoff_face(case: &str) -> (std::path::PathBuf, std::path::PathBuf, std::path::PathBuf, Face, Timeline) {
+    let dir = common::scratch_dir("striaproxyoff", case);
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let (pa, pb) = (dir.join("A.mp4"), dir.join("B.mp4"));
+    std::fs::write(&pa, synth_source(0, 50, 25)).unwrap();
+    std::fs::write(&pb, synth_source(1000, 50, 25)).unwrap();
+    let (tl, src) = synth_fixture();
+    let face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false).with_reel_paths(vec![("A".into(), pa.clone()), ("B".into(), pb.clone())]);
+    (dir, pa, pb, face, tl)
+}
+
+/// `proxy off` detaches the selected clip's source's proxy (the files stay); again: nothing attached. View-only.
+#[test]
+fn striaproxyoff_off_detaches() {
+    let (dir, pa, _, mut face, tl) = striaproxyoff_face("off");
+    let a = tl.sources[0].id;
+    face.state.select(0, 0).unwrap();
+    assert!(face.verb("proxy") && face.wait_proxy());
+    assert!(face.has_proxy(a));
+    assert!(face.verb("proxy off"));
+    assert_eq!(face.last_error.take().as_deref(), Some("proxy: A: off (the preview reads the original)"));
+    assert!(!face.has_proxy(a) && stria::nle_face::proxy_paths(&pa).0.is_file(), "detached; the file stays");
+    assert!(face.verb("proxy off"));
+    assert_eq!(face.last_error.take().as_deref(), Some("proxy: A: no proxy attached"));
+    assert_eq!(face.state.timeline, tl, "view-only");
+    assert!(!face.dirty());
+    let _ = std::fs::remove_dir_all(&dir);
+    println!("striaproxyoff off: A detached, then no proxy attached");
+}
+
+/// `proxy all` builds every reel with a path, one job at a time in source order (finish chains the next); again: both reused.
+#[test]
+fn striaproxyoff_all_builds_in_order_then_reuses() {
+    let (dir, pa, pb, mut face, tl) = striaproxyoff_face("all");
+    let (a, b) = (tl.sources[0].id, tl.sources[1].id);
+    let (xa, xb) = (stria::nle_face::proxy_paths(&pa).0, stria::nle_face::proxy_paths(&pb).0);
+    assert!(face.verb("proxy all"));
+    assert_eq!(face.last_error.take(), Some(format!("proxy: all: 2 reels; A: building (new) -> {}", xa.display())));
+    assert!(face.wait_proxy());
+    assert_eq!(face.last_error.take(), Some(format!("proxy: A: 50 frames -> {}; B: building (new) -> {}", xa.display(), xb.display())));
+    assert!(face.proxying(), "B's job runs after A's");
+    assert!(face.wait_proxy());
+    assert_eq!(face.last_error.take(), Some(format!("proxy: B: 50 frames -> {}", xb.display())));
+    assert!(!face.proxying() && face.has_proxy(a) && face.has_proxy(b));
+    assert!(stria::nle_face::proxy_fresh(&pa) && stria::nle_face::proxy_fresh(&pb));
+    assert!(face.verb("proxy all"));
+    assert_eq!(face.last_error.take(), Some(format!("proxy: all: 2 reels; A: reused {}; B: reused {}", xa.display(), xb.display())));
+    assert!(!face.proxying() && !face.dirty());
+    let _ = std::fs::remove_dir_all(&dir);
+    println!("striaproxyoff all: A then B built, then both reused");
+}
+
+/// Esc cancels a running proxy job (held after frame 3): the message names it, no proxy file or work dir is left, nothing
+/// attaches; under `proxy all` the queue is dropped.
+#[test]
+fn striaproxyoff_esc_cancels_the_job() {
+    let (dir, pa, pb, mut face, tl) = striaproxyoff_face("cancel");
+    let a = tl.sources[0].id;
+    let (xa, _, work) = stria::nle_face::proxy_paths(&pa);
+    face.hold_proxy_at(Some(3));
+    face.state.select(0, 0).unwrap();
+    assert!(face.verb("proxy") && face.proxying());
+    assert!(face.on(&bandy::SMessage::BrowserKey("Escape".into())), "Esc cancels the running proxy job");
+    assert!(face.wait_proxy());
+    let line = face.last_error.take().unwrap_or_default();
+    assert!(line.starts_with("proxy: A: cancelled at 3/"), "{line}");
+    assert!(!xa.exists() && !work.exists() && !face.has_proxy(a));
+    assert!(!face.on(&bandy::SMessage::BrowserKey("Escape".into())), "Esc with nothing running takes nothing");
+    assert!(face.verb("proxy all") && face.proxying());
+    assert!(face.cancel_proxy());
+    assert!(face.wait_proxy());
+    assert!(face.last_error.take().is_some_and(|l| l.starts_with("proxy: A: cancelled at 3/")), "the queue is dropped: B never starts");
+    assert!(!face.proxying() && !stria::nle_face::proxy_paths(&pb).0.exists());
+    let _ = std::fs::remove_dir_all(&dir);
+    println!("striaproxyoff cancel: {line}");
+}
+
+/// A FRESH proxy beside a reel attaches when a face opens with the reel's path; a stale one is left alone (not attached,
+/// the file untouched); no proxy on disk = no message.
+#[test]
+fn striaproxyoff_fresh_proxy_attaches_at_open() {
+    let (dir, pa, pb, mut face, tl) = striaproxyoff_face("auto");
+    let a = tl.sources[0].id;
+    assert_eq!(face.last_error.take(), None, "nothing on disk: no message");
+    face.state.select(0, 0).unwrap();
+    assert!(face.verb("proxy") && face.wait_proxy());
+    let paths = vec![("A".into(), pa.clone()), ("B".into(), pb.clone())];
+    let (t2, s2) = synth_fixture();
+    let mut fresh = Face::new(EditorState::new(t2), s2, (320, 160), PixelOrder::Rgba, false).with_reel_paths(paths.clone());
+    assert!(fresh.has_proxy(a));
+    assert_eq!(fresh.last_error.take().as_deref(), Some("proxy: attached A"));
+    let (xa, stamp, _) = stria::nle_face::proxy_paths(&pa);
+    let before = std::fs::read(&xa).unwrap();
+    std::fs::write(&stamp, "0 0\n").unwrap();
+    let (t3, s3) = synth_fixture();
+    let mut stale = Face::new(EditorState::new(t3), s3, (320, 160), PixelOrder::Rgba, false).with_reel_paths(paths);
+    assert!(!stale.has_proxy(a) && !stale.proxying());
+    assert_eq!(stale.last_error.take(), None);
+    assert_eq!(std::fs::read(&xa).unwrap(), before, "a stale proxy is left alone");
+    let _ = std::fs::remove_dir_all(&dir);
+    println!("striaproxyoff auto: fresh A attached at open; stale left alone");
+}
+
+/// `proxy <other>` prints the usage; `proxy off` / `proxy all` without a selection / a path refuse by name. No VERBS word added.
+#[test]
+fn striaproxyoff_usage_and_refusals() {
+    let (tl, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+    assert!(face.verb("proxy foo"));
+    assert_eq!(face.last_error.take().as_deref(), Some("proxy: usage: proxy [off|all|purge [all]]")); // STRIAPROXYMORE (SR979): purge all joins the usage; STRIAPROXYBUTTONS (SR930): purge joins the usage
+    assert!(face.verb("proxy off"));
+    assert_eq!(face.last_error.take().as_deref(), Some("proxy: no clip selected"));
+    assert!(face.verb("proxy all"));
+    assert_eq!(face.last_error.take().as_deref(), Some("proxy: all: no reel has a source path"));
+    assert!(!face.proxying() && !face.dirty());
+    assert!(!VERBS.contains(&"proxy off") && !VERBS.contains(&"proxy all"));
+    println!("striaproxyoff usage: proxy [off|all]");
+}
+
+// ---- STRIAPROXYBUTTONS (LEDGER SR930): the proxy's button words, purge and the attached reels (named tail block) ----
+
+/// `proxy-off` / `proxy-all` (the buttons' words) are `proxy off` / `proxy all`; `proxy_reels` follows the attachments.
+#[test]
+fn striaproxybuttons_words_alias_the_arguments() {
+    let (dir, pa, pb, mut face, tl) = striaproxyoff_face("buttons");
+    let a = tl.sources[0].id;
+    let (xa, xb) = (stria::nle_face::proxy_paths(&pa).0, stria::nle_face::proxy_paths(&pb).0);
+    assert_eq!(&VERBS[VERBS.len() - 3..], &["proxy-off", "proxy-all", "help"]);
+    face.state.select(0, 0).unwrap();
+    assert!(face.verb("proxy") && face.wait_proxy());
+    assert_eq!(face.proxy_reels(), vec!["A".to_string()]);
+    assert!(face.verb("proxy-off"));
+    assert_eq!(face.last_error.take().as_deref(), Some("proxy: A: off (the preview reads the original)"));
+    assert!(!face.has_proxy(a) && face.proxy_reels().is_empty());
+    assert!(face.verb("proxy-all"));
+    assert_eq!(face.last_error.take(), Some(format!("proxy: all: 2 reels; A: reused {}; B: building (new) -> {}", xa.display(), xb.display())));
+    assert!(face.wait_proxy());
+    assert_eq!(face.proxy_reels(), vec!["A".to_string(), "B".to_string()]);
+    assert!(!face.dirty());
+    assert_eq!(face.state.timeline, tl, "view-only");
+    let _ = std::fs::remove_dir_all(&dir);
+    println!("striaproxybuttons words: proxy-off detached A; proxy-all reused A, built B");
+}
+
+/// `proxy purge` detaches and removes the proxy file and stamp; again: nothing attached, no files. View-only.
+#[test]
+fn striaproxybuttons_purge_removes_files() {
+    let (dir, pa, _, mut face, tl) = striaproxyoff_face("purge");
+    let a = tl.sources[0].id;
+    let (xa, stamp, work) = stria::nle_face::proxy_paths(&pa);
+    face.state.select(0, 0).unwrap();
+    assert!(face.verb("proxy") && face.wait_proxy());
+    assert!(face.has_proxy(a) && xa.is_file() && stamp.is_file());
+    assert!(face.verb("proxy purge"));
+    assert_eq!(face.last_error.take(), Some(format!("proxy: A: off (the preview reads the original); removed {}, {}", xa.display(), stamp.display())));
+    assert!(!face.has_proxy(a) && !xa.exists() && !stamp.exists() && !work.exists());
+    assert!(pa.is_file(), "the source stays");
+    assert!(face.verb("proxy purge"));
+    assert_eq!(face.last_error.take().as_deref(), Some("proxy: A: no proxy attached; no proxy files"));
+    assert_eq!(face.state.timeline, tl, "view-only");
+    assert!(!face.dirty());
+    let _ = std::fs::remove_dir_all(&dir);
+    println!("striaproxybuttons purge: A detached, proxy and stamp removed");
+}
+
+/// `proxy purge` is refused by name while that source's own job runs (its files untouched); without a path it detaches only.
+#[test]
+fn striaproxybuttons_purge_refusals() {
+    let (dir, pa, _, mut face, _) = striaproxyoff_face("purgebusy");
+    let work = stria::nle_face::proxy_paths(&pa).2;
+    face.hold_proxy_at(Some(3));
+    face.state.select(0, 0).unwrap();
+    assert!(face.verb("proxy") && face.proxying());
+    assert!(face.verb("proxy purge"));
+    let line = face.last_error.take().unwrap_or_default();
+    assert!(line.starts_with("proxy: A: busy (") && line.ends_with("): Esc cancels the build"), "{line}");
+    assert!(work.is_dir() && face.proxying(), "the job and its work dir untouched");
+    assert!(face.cancel_proxy() && face.wait_proxy());
+    let _ = face.last_error.take();
+    let (tl, src) = synth_fixture();
+    let mut bare = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+    assert!(bare.verb("proxy purge"));
+    assert_eq!(bare.last_error.take().as_deref(), Some("proxy: no clip selected"));
+    bare.state.select(0, 0).unwrap();
+    assert!(bare.verb("proxy purge"));
+    assert_eq!(bare.last_error.take().as_deref(), Some("proxy: A: no proxy attached; no source path"));
+    let _ = std::fs::remove_dir_all(&dir);
+    println!("striaproxybuttons purge refusals: {line}");
+}
+
+// ---- STRIAPROXYMORE (LEDGER SR979): purge all, an Adopt reel's proxy, the proxy's audio (named tail block) ----
+
+/// `proxy purge all` detaches every reel and removes each proxy file and stamp; again: nothing to remove. View-only.
+#[test]
+fn striaproxymore_purge_all_removes_every_reel() {
+    let (dir, pa, pb, mut face, tl) = striaproxyoff_face("purgeall");
+    let (a, b) = (tl.sources[0].id, tl.sources[1].id);
+    let ((xa, sa, wa), (xb, sb, wb)) = (stria::nle_face::proxy_paths(&pa), stria::nle_face::proxy_paths(&pb));
+    assert!(face.verb("proxy all") && face.wait_proxy() && face.wait_proxy());
+    assert!(face.has_proxy(a) && face.has_proxy(b) && xa.is_file() && xb.is_file());
+    let _ = face.last_error.take();
+    assert!(face.verb("proxy purge all"));
+    assert_eq!(face.last_error.take(), Some(format!("proxy: purge all: A: off, removed {}, {}; B: off, removed {}, {}", xa.display(), sa.display(), xb.display(), sb.display())));
+    assert!(!face.has_proxy(a) && !face.has_proxy(b));
+    assert!(!xa.exists() && !sa.exists() && !wa.exists() && !xb.exists() && !sb.exists() && !wb.exists());
+    assert!(pa.is_file() && pb.is_file(), "the sources stay");
+    assert!(face.verb("proxy purge all"));
+    assert_eq!(face.last_error.take().as_deref(), Some("proxy: purge all: A: no proxy files; B: no proxy files"));
+    assert!(face.proxy_reels().is_empty());
+    assert_eq!(face.state.timeline, tl, "view-only");
+    assert!(!face.dirty());
+    let _ = std::fs::remove_dir_all(&dir);
+    println!("striaproxymore purge all: A and B detached, their proxies and stamps removed");
+}
+
+/// `proxy purge all` skips the source whose job runs (its work dir untouched) and purges the rest; `proxy purge-all` is the
+/// same word; without paths every reel says so.
+#[test]
+fn striaproxymore_purge_all_skips_the_running_job() {
+    let (dir, pa, pb, mut face, tl) = striaproxyoff_face("purgeallbusy");
+    let b = tl.sources[1].id;
+    let ((_, _, wa), (xb, sb, _)) = (stria::nle_face::proxy_paths(&pa), stria::nle_face::proxy_paths(&pb));
+    face.state.select(0, 1).unwrap();
+    assert!(face.verb("proxy") && face.wait_proxy());
+    assert!(face.has_proxy(b));
+    face.hold_proxy_at(Some(3));
+    face.state.select(0, 0).unwrap();
+    assert!(face.verb("proxy") && face.proxying());
+    let _ = face.last_error.take();
+    assert!(face.verb("proxy purge-all"));
+    let line = face.last_error.take().unwrap_or_default();
+    assert!(line.starts_with("proxy: purge all: A: busy ("), "{line}");
+    assert!(line.ends_with(&format!("): Esc cancels the build; B: off, removed {}, {}", xb.display(), sb.display())), "{line}");
+    assert!(wa.is_dir() && face.proxying(), "A's job and its work dir untouched");
+    assert!(!face.has_proxy(b) && !xb.exists() && !sb.exists());
+    assert!(face.cancel_proxy() && face.wait_proxy());
+    let _ = face.last_error.take();
+    let (t2, s2) = synth_fixture();
+    let mut bare = Face::new(EditorState::new(t2), s2, (320, 160), PixelOrder::Rgba, false);
+    for word in ["proxy purge all", "proxy purge-all"] {
+        assert!(bare.verb(word));
+        assert_eq!(bare.last_error.take().as_deref(), Some("proxy: purge all: A: no source path; B: no source path"), "{word}");
+    }
+    assert!(!bare.dirty());
+    let _ = std::fs::remove_dir_all(&dir);
+    println!("striaproxymore purge all busy: {line}");
+}
+
+/// An Adopt reel's half-size proxy previews at the reel's size (the Letterbox up-fit), not the proxy's; an Adopt reel
+/// without a proxy previews as before.
+#[test]
+fn striaproxymore_adopt_reel_proxy_fits_the_reel() {
+    use stria::nle_face::preview;
+    let (dir, pa, _, mut face, tl) = striaproxyoff_face("adopt");
+    let a = tl.sources[0].id;
+    face.state.select(0, 0).unwrap();
+    assert!(face.verb("proxy") && face.wait_proxy());
+    let bytes = std::fs::read(stria::nle_face::proxy_paths(&pa).0).unwrap();
+    let (t2, s2) = synth_fixture();
+    let adopt = t2.set_size_policy(a, SizePolicy::Adopt).unwrap();
+    let plain = preview(&adopt, &s2, 3).unwrap().expect("A's frame at 3");
+    assert_eq!((plain.width, plain.height), (64, 48));
+    assert!(plain.rgba == preview(&t2, &s2, 3).unwrap().expect("A's frame at 3").rgba, "no proxy: Adopt unchanged");
+    s2.set_proxy(a, bytes).unwrap();
+    let shown = preview(&adopt, &s2, 3).unwrap().expect("the proxy's frame at 3");
+    let boxed = preview(&t2, &s2, 3).unwrap().expect("the proxy's frame at 3");
+    assert_eq!((shown.width, shown.height), (64, 48), "the reel's size, not the proxy's 32x24");
+    assert!(shown.rgba == boxed.rgba, "Adopt fits the proxy as Letterbox does");
+    let _ = std::fs::remove_dir_all(&dir);
+    println!("striaproxymore adopt: proxied preview {}x{}", shown.width, shown.height);
+}
+
+/// A preview-sink render (`proxy() == true`) reads an attached proxy's video but never its audio: the PCM is the original's.
+#[test]
+fn striaproxymore_proxy_leaves_the_audio_original() {
+    #[derive(Default)]
+    struct ProxySink {
+        frames: Vec<Vec<u8>>,
+        pcm: Vec<f32>,
+    }
+    impl RenderSink for ProxySink {
+        fn frame(&mut self, _out_t: i64, _w: u32, _h: u32, rgba: &[u8]) {
+            self.frames.push(rgba.to_vec());
+        }
+        fn pcm(&mut self, _out_t: i64, _rate: u32, _ch: u16, s: &[f32]) {
+            self.pcm.extend_from_slice(s);
+        }
+        fn proxy(&self) -> bool {
+            true
+        }
+    }
+    let (tl, src) = synth_fixture();
+    let a = tl.sources[0].id;
+    let mut before = ProxySink::default();
+    render(&tl, 0..tl.end(), &src, &mut before).unwrap();
+    src.set_proxy(a, synth_source(5000, 50, 25)).unwrap();
+    let mut after = ProxySink::default();
+    render(&tl, 0..tl.end(), &src, &mut after).unwrap();
+    assert!(after.frames != before.frames, "the video reads the proxy");
+    assert!(!before.pcm.is_empty());
+    assert!(after.pcm == before.pcm, "the audio stays the original's");
+    println!("striaproxymore audio: {} samples unchanged under a proxy", after.pcm.len());
+}
+
+// ---- STRIAPROXYTHREE (LEDGER SR9026): a reel changed on disk reloads at the next acting input, its proxy follows (named tail block) ----
+
+/// The `help` button's message (an acting input that edits nothing).
+fn striaproxythree_input(text: &str) -> bandy::SMessage {
+    bandy::SMessage::Input { target: stria::nle_face::SURFACE.into(), text: text.into() }
+}
+
+/// A proxied reel rewritten on disk reloads at the next acting input: the note names it, its stale proxy is detached and
+/// rebuilt on SR915's queue, the preview shows the new file; the timeline and the document are untouched.
+#[test]
+fn striaproxythree_changed_reel_reloads_and_the_proxy_follows() {
+    use stria::nle_face::{preview, proxy_fresh, proxy_paths};
+    let (dir, pa, _, mut face, tl) = striaproxyoff_face("three-reload");
+    let a = tl.sources[0].id;
+    let xa = proxy_paths(&pa).0;
+    face.state.select(0, 0).unwrap();
+    assert!(face.verb("proxy") && face.wait_proxy() && face.has_proxy(a));
+    face.last_error = None;
+    assert!(face.on(&striaproxythree_input("zoom+")));
+    assert_eq!(face.note, None, "nothing changed on disk: no note");
+    let new = synth_source(5000, 50, 25);
+    std::fs::write(&pa, &new).unwrap();
+    face.on(&striaproxythree_input("zoom-"));
+    assert_eq!(face.note, Some(format!("watch: A: reloaded {} bytes, proxy rebuilds", new.len())));
+    assert_eq!(face.last_error.take(), Some(format!("proxy: A: building (stale) -> {}", xa.display())));
+    assert!(face.proxying() && !face.has_proxy(a), "the old proxy is detached while the new one builds");
+    assert!(face.wait_proxy());
+    assert_eq!(face.last_error.take(), Some(format!("proxy: A: 50 frames -> {}", xa.display())));
+    assert!(face.has_proxy(a) && proxy_fresh(&pa));
+    assert!(face.verb("proxy off"));
+    face.last_error = None;
+    face.state.seek(3);
+    let _ = face.paint();
+    let mut alt = Sources::new(&tl);
+    alt.add(a, new.clone()).unwrap();
+    alt.add(tl.sources[1].id, synth_source(1000, 50, 25)).unwrap();
+    let want = preview(&tl, &alt, 3).unwrap().expect("the rewritten reel's frame at 3");
+    assert!(face.still().is_some_and(|s| s.rgba == want.rgba), "the preview reads the reloaded file");
+    face.on(&striaproxythree_input("zoom+"));
+    assert_eq!(face.note, None, "the next acting input clears the note and reloads nothing");
+    assert!(face.last_error.is_none());
+    assert_eq!(face.state.timeline.sources, tl.sources, "the document's sources are untouched");
+    assert!(!face.dirty(), "a reload leaves the document clean");
+    let _ = std::fs::remove_dir_all(&dir);
+    println!("striaproxythree reload: A reloaded {} bytes, proxy rebuilt, preview = the new file", new.len());
+}
+
+/// A reel changed while a job holds the sources waits (the note; the next acting input retries); bytes that do not open are
+/// refused by name with the old media kept; a pointer move stats nothing; a face without paths watches nothing.
+#[test]
+fn striaproxythree_busy_waits_unreadable_and_pointer() {
+    let (dir, _, pb, mut face, _) = striaproxyoff_face("three-busy");
+    face.hold_proxy_at(Some(3));
+    face.state.select(0, 0).unwrap();
+    assert!(face.verb("proxy") && face.proxying());
+    face.last_error = None;
+    let new = synth_source(7000, 50, 25);
+    std::fs::write(&pb, &new).unwrap();
+    face.on(&striaproxythree_input("zoom+"));
+    assert_eq!(face.note.as_deref(), Some("watch: B: changed on disk; reloads after the running job"));
+    assert!(face.cancel_proxy() && face.wait_proxy());
+    face.last_error = None;
+    face.on(&striaproxythree_input("zoom-"));
+    assert_eq!(face.note, Some(format!("watch: B: reloaded {} bytes", new.len())));
+    assert!(face.last_error.is_none(), "B carried no proxy: nothing rebuilds");
+    std::fs::write(&pb, b"not media").unwrap();
+    face.on(&bandy::SMessage::BrowserMouseMove(5.0, 5.0, 0));
+    assert!(face.last_error.is_none(), "a pointer move stats nothing");
+    face.on(&striaproxythree_input("zoom+"));
+    let line = face.last_error.take().unwrap_or_default();
+    assert!(line.starts_with("watch: B: "), "{line}");
+    assert_eq!(face.note, None);
+    face.state.seek(12);
+    let _ = face.paint();
+    assert!(face.still().is_some(), "the old media stays after a refused reload");
+    face.on(&striaproxythree_input("zoom-"));
+    assert!(face.last_error.is_none(), "a refused stamp is recorded: no repeat");
+    assert!(!face.dirty());
+    let (t2, s2) = synth_fixture();
+    let mut bare = Face::new(EditorState::new(t2), s2, (320, 160), PixelOrder::Rgba, false);
+    bare.on(&striaproxythree_input("zoom+"));
+    assert!(bare.note.is_none() && bare.last_error.is_none(), "no paths: nothing watched");
+    let _ = std::fs::remove_dir_all(&dir);
+    println!("striaproxythree busy: waited, reloaded, refused \"{line}\"");
+}
+
+// ---- STRIATHUMBNAILS (LEDGER SR839): a video clip's head is its src_in frame, decoded once per key (named tail block) ----
+
+/// STRIATHUMBNAILS (SR839): the head still the face should hold for `(src, src_in)`: `preview` of a one-clip timeline at tick 0,
+/// scaled by `view::head_still` (the face's own road, re-walked here).
+fn striathumbnails_expected(tl: &Timeline, src: &Sources, id: SourceId, src_in: i64) -> timeline_core::view::Still {
+    let mut one = tl.clone();
+    one.tracks.clear();
+    let v = one.add_track(Kind::Video);
+    one.tracks[v].clips.push(Clip::new(id, src_in, src_in + 1, 0));
+    let full = stria::nle_face::preview(&one, src, 0).unwrap().expect("a frame");
+    timeline_core::view::head_still(&full).expect("a head")
+}
+
+/// STRIATHUMBNAILS (SR839): the box `(x0, y0)`, `w` x `h` of an RGBA canvas `w_canvas` wide, as bytes.
+fn striathumbnails_box(buf: &[u8], w_canvas: u32, x0: i64, y0: i64, w: u32, h: u32) -> Vec<u8> {
+    let mut out = Vec::new();
+    for y in 0..h as i64 {
+        let i = ((y0 + y) as usize * w_canvas as usize + x0 as usize) * 4;
+        out.extend_from_slice(&buf[i..i + w as usize * 4]);
+    }
+    out
+}
+
+/// STRIATHUMBNAILS (SR839): the synth fixture's face: V1 clip 0 (reel A, src_in 13) shows its src_in frame at the body's left
+/// (the box == the cached head == the preview road's frame scaled), the box's dominant colour is the source frame's, the colour
+/// bar continues to the right; three paints decode the three video heads once (the audio clips none). The line carries the
+/// measured decode time per head (on the face's thread).
+#[test]
+fn striathumbnails_face_head_is_the_src_in_frame_decoded_once() {
+    use timeline_core::view::{HEAD_H, clip_colour};
+    let (tl, src) = synth_fixture();
+    let expect = striathumbnails_expected(&tl, &src, SourceId(0), 13);
+    // the decode cost of one head: the face's road (`preview` of a one-clip timeline + `head_still`), timed over the 3 heads
+    let t0 = std::time::Instant::now();
+    for (id, at) in [(SourceId(0), 13), (SourceId(1), 0), (SourceId(0), 23)] {
+        let _ = striathumbnails_expected(&tl, &src, id, at);
+    }
+    let per_head = t0.elapsed() / 3;
+    let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+    assert_eq!(face.thumb_decodes(), 0, "Face::new decodes nothing");
+    let t0 = std::time::Instant::now();
+    let first = face.paint();
+    let took = t0.elapsed(); // the whole first paint: the preview band, SR827's two peak scans and the three heads
+    assert_eq!(face.thumb_decodes(), 3, "the first paint decodes the three video heads");
+    assert!(!face.thumbs_pending());
+    let head = face.thumb(SourceId(0), 13).expect("A@13 decoded").clone();
+    assert_eq!((head.width, head.height), (48, HEAD_H));
+    assert_eq!(head, expect, "the head is the preview road's src_in frame");
+    let c = face.state.timeline.tracks[0].clips[0];
+    let l = face.layout();
+    let (bx, by) = (l.x_of(c.at) + 1, l.row_y(0) + 2);
+    let got = striathumbnails_box(&first, l.w, bx, by, head.width, head.height);
+    assert_eq!(got, head.rgba, "the head box shows the cached still 1:1");
+    // the box's dominant colour is the frame's (the bars)
+    let dominant = |px: &[u8]| {
+        let mut n: Vec<([u8; 4], usize)> = Vec::new();
+        for p in px.chunks(4) {
+            let p = [p[0], p[1], p[2], p[3]];
+            match n.iter_mut().find(|e| e.0 == p) {
+                Some(e) => e.1 += 1,
+                None => n.push((p, 1)),
+            }
+        }
+        n.into_iter().max_by_key(|e| e.1).map(|e| e.0)
+    };
+    assert_eq!(dominant(&got), dominant(&expect.rgba));
+    let bar = clip_colour(c.src.0, Kind::Video);
+    let i = ((by + 10) as usize * l.w as usize + (bx + head.width as i64) as usize) * 4;
+    assert_eq!(&first[i..i + 4], &bar, "the colour bar continues right of the box");
+    let _ = face.paint();
+    let third = face.paint();
+    assert_eq!(face.thumb_decodes(), 3, "three paints, three decodes");
+    assert_eq!(first, third, "the heads never change the picture between paints");
+    println!("striathumbnails: head={}x{} box_match=1 decodes after 3 paints={} thumb_us={} per head first_paint_us={} (synth 64x48, face thread)", head.width, head.height, face.thumb_decodes(), per_head.as_micros(), took.as_micros());
+}
+
+/// STRIATHUMBNAILS (SR839): trimming V1 clip 0's in by 5 frames changes its key (A@13 -> A@18): the next paint decodes the new
+/// head once and the box shows it.
+#[test]
+fn striathumbnails_trim_in_changes_the_head() {
+    let (tl, src) = synth_fixture();
+    let expect = striathumbnails_expected(&tl, &src, SourceId(0), 18);
+    let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+    let before = face.paint();
+    let l = face.layout();
+    let c = face.state.timeline.tracks[0].clips[0];
+    let old_box = striathumbnails_box(&before, l.w, l.x_of(c.at) + 1, l.row_y(0) + 2, 48, 36);
+    face.state.select(0, 0).unwrap();
+    face.state.trim(stria::nle_face::Edge::In, 5).unwrap();
+    face.state.deselect(); // the selection outline and trim handles paint over a body (the painter's order): off for the box read
+    let c = face.state.timeline.tracks[0].clips[0];
+    assert_eq!(c.src_in, 18);
+    let after = face.paint();
+    assert_eq!(face.thumb_decodes(), 4, "one more decode: the new key");
+    assert_eq!(face.thumb(SourceId(0), 18), Some(&expect));
+    let l = face.layout();
+    // the trimmed body (5 ticks at zoom 8: 38 px) is narrower than the 48 px head: the box is the head's centre 38 columns
+    let bw = (l.x_of(c.end()) - 1 - (l.x_of(c.at) + 1)) as u32;
+    assert_eq!(bw, 38);
+    let new_box = striathumbnails_box(&after, l.w, l.x_of(c.at) + 1, l.row_y(0) + 2, bw, 36);
+    let c0 = ((48 - bw) / 2) as usize;
+    let crop: Vec<u8> = expect.rgba.chunks(48 * 4).flat_map(|row| row[c0 * 4..(c0 + bw as usize) * 4].to_vec()).collect();
+    assert_eq!(new_box, crop, "the box shows the frame at the new src_in, clipped to the body");
+    assert_ne!(new_box, old_box[..].chunks(48 * 4).flat_map(|row| row[c0 * 4..(c0 + bw as usize) * 4].to_vec()).collect::<Vec<u8>>(), "the head changed with src_in");
+    println!("striathumbnails: trim in +5 -> head A@{} decodes={}", c.src_in, face.thumb_decodes());
+}
+
+/// STRIATHUMBNAILS (SR839): ten 5-frame video clips (zoom 4, all on the canvas): the first paint decodes THUMBS_PER_PAINT (4),
+/// the second 8, the third all 10; `thumbs_pending` (what keeps `serve`'s clock running on an idle face) is true until then.
+#[test]
+fn striathumbnails_ten_clips_fill_over_three_paints() {
+    let mut tl = Timeline::new(25);
+    let a = tl.add_source("A", 50);
+    let v = tl.add_track(Kind::Video);
+    tl.tracks[v].clips = (0..10).map(|i| Clip::new(a, i * 5, i * 5 + 5, i * 5)).collect();
+    let mut src = Sources::new(&tl);
+    src.add(a, synth_source(0, 50, 25)).unwrap();
+    let mut st = EditorState::new(tl);
+    st.zoom = 4;
+    let mut face = Face::new(st, src, (320, 160), PixelOrder::Rgba, false);
+    let mut seen = Vec::new();
+    let mut pending = Vec::new();
+    for _ in 0..3 {
+        let _ = face.paint();
+        seen.push(face.thumb_decodes());
+        pending.push(face.thumbs_pending());
+    }
+    assert_eq!(seen, vec![4, 8, 10], "THUMBS_PER_PAINT per paint");
+    assert_eq!(pending, vec![true, true, false], "pending until every visible head is decoded");
+    assert_eq!(stria::nle_face::THUMBS_PER_PAINT, 4);
+    let _ = face.paint();
+    assert_eq!(face.thumb_decodes(), 10, "a fourth paint decodes nothing");
+    println!("striathumbnails: ten clips decodes={}/{}/{} pending={pending:?}", seen[0], seen[1], seen[2]);
+}
+
+// ---- STRIATHUMBNAILSMORE (LEDGER SR949): a wide video clip's filmstrip and tail, decoded on the heads' budget (named tail block) ----
+
+/// STRIATHUMBNAILSMORE (SR949): the synth fixture at zoom 16 on a 640 px canvas (each V1 body 158 px, over two 48 px heads):
+/// painted until no tile is pending, clip 0 (A[13,23)@0) shows A@13 at its left, A@16 (48 px / 16 px per tick = 3 ticks in)
+/// next to it and A@22 (src_out - 1) right-aligned, each box the preview road's frame scaled; three clips x three stills =
+/// nine decodes, and a further paint decodes none.
+#[test]
+fn striathumbnailsmore_face_filmstrip_and_tail() {
+    let (tl, src) = synth_fixture();
+    let want = [13i64, 16, 22].map(|t| striathumbnails_expected(&tl, &src, SourceId(0), t));
+    let mut st = EditorState::new(tl);
+    st.zoom = 16;
+    let mut face = Face::new(st, src, (640, 160), PixelOrder::Rgba, false);
+    let mut buf = face.paint();
+    let mut paints = 1;
+    while face.thumbs_pending() && paints < 10 {
+        buf = face.paint();
+        paints += 1;
+    }
+    assert!(!face.thumbs_pending(), "every visible tile decoded within {paints} paints");
+    assert_eq!(face.thumb_decodes(), 9, "three clips: head, one middle, tail each");
+    let c = face.state.timeline.tracks[0].clips[0];
+    let l = face.layout();
+    let (x0, x1, y0) = (l.x_of(c.at) + 1, l.x_of(c.end()) - 1, l.row_y(0) + 2);
+    assert_eq!(x1 - x0, 158);
+    for (i, (bx, t)) in [(x0, 13i64), (x0 + 48, 16), (x1 - 48, 22)].into_iter().enumerate() {
+        assert_eq!(face.thumb(SourceId(0), t), Some(&want[i]), "A@{t} cached");
+        let got = striathumbnails_box(&buf, l.w, bx, y0, want[i].width, want[i].height);
+        assert_eq!(got, want[i].rgba, "the box at x {bx} is A@{t}");
+    }
+    let again = face.paint();
+    assert_eq!(face.thumb_decodes(), 9, "a further paint decodes nothing");
+    assert_eq!(again, buf, "the strip never changes the picture between paints");
+    println!("striathumbnailsmore: filmstrip A@13 / A@16 / A@22 decodes={} paints={paints}", face.thumb_decodes());
+}
+
+/// STRIATHUMBNAILSMORE (SR949): heads first: four wide clips (zoom 16, 158 px bodies) on a 640 px canvas: the first paint's
+/// THUMBS_PER_PAINT (4) decodes are the four heads and leaves the tiles pending; the next paints fill every middle and tail.
+#[test]
+fn striathumbnailsmore_heads_before_tiles() {
+    let mut tl = Timeline::new(25);
+    let a = tl.add_source("A", 50);
+    let v = tl.add_track(Kind::Video);
+    tl.tracks[v].clips = (0..5).map(|i| Clip::new(a, i * 10, i * 10 + 10, i * 10)).collect();
+    let mut src = Sources::new(&tl);
+    src.add(a, synth_source(0, 50, 25)).unwrap();
+    let mut st = EditorState::new(tl);
+    st.zoom = 16;
+    let mut face = Face::new(st, src, (640, 160), PixelOrder::Rgba, false);
+    let _ = face.paint();
+    assert_eq!(face.thumb_decodes(), 4, "THUMBS_PER_PAINT");
+    assert!(face.thumbs_pending(), "tiles left");
+    for i in 0..4i64 {
+        assert!(face.thumb(a, i * 10).is_some(), "head {i} first");
+        assert!(face.thumb(a, i * 10 + 3).is_none() && face.thumb(a, i * 10 + 9).is_none(), "no tile of clip {i} before every head");
+    }
+    let mut paints = 1;
+    while face.thumbs_pending() && paints < 10 {
+        let _ = face.paint();
+        paints += 1;
+    }
+    assert_eq!(face.thumb_decodes(), 12, "four visible clips x (head, middle, tail); clip 4 is off the canvas");
+    for i in 0..4i64 {
+        assert!(face.thumb(a, i * 10 + 3).is_some() && face.thumb(a, i * 10 + 9).is_some(), "clip {i}'s middle and tail");
+    }
+    println!("striathumbnailsmore: heads first, decodes=12 after {paints} paints");
+}
+
+// ---- STRIATHUMBNAILSNEXT (LEDGER SR997): heads and peak tables decoded off the face's thread (named tail block) ----
+
+/// STRIATHUMBNAILSNEXT (SR997): a face decoding off its thread paints its first frame with no head (the jobs queued, the face
+/// pending); once the worker settles it holds the three heads (the preview road's frames) and its next paint is a synchronous
+/// face's first paint, byte for byte.
+#[test]
+fn striathumbnailsnext_heads_decode_off_the_face_thread() {
+    let (tl, src) = synth_fixture();
+    let expect = striathumbnails_expected(&tl, &src, SourceId(0), 13);
+    let (tl2, src2) = synth_fixture();
+    let mut sync = Face::new(EditorState::new(tl2), src2, (320, 160), PixelOrder::Rgba, false);
+    let want = sync.paint();
+    let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+    face.decode_off_thread();
+    assert!(face.bg_running());
+    let first = face.paint();
+    assert_eq!(face.thumb_decodes(), 0, "the first paint decodes no head on the face's thread");
+    assert!(face.thumb(SourceId(0), 13).is_none(), "the placeholder holds the bar");
+    assert!(face.thumbs_pending(), "jobs out: serve's clock keeps running");
+    face.bg_settle();
+    assert_eq!(face.thumb_decodes(), 3, "the worker decoded the three heads once");
+    assert_eq!(face.thumb(SourceId(0), 13), Some(&expect), "the worker's head is the preview road's src_in frame");
+    let second = face.paint();
+    assert!(!face.thumbs_pending());
+    assert_ne!(first, second, "the heads and peaks landed");
+    assert_eq!(second, want, "the settled face paints the synchronous face's frame");
+    println!("striathumbnailsnext: first paint decodes=0 pending=1, settled decodes={} second==sync", face.thumb_decodes());
+}
+
+/// STRIATHUMBNAILSNEXT (SR997): the peak scans go to the worker too: none after the first paint, then the synchronous face's
+/// scans and tables once settled.
+#[test]
+fn striathumbnailsnext_peaks_scan_off_the_face_thread() {
+    let (tl2, src2) = synth_fixture();
+    let mut sync = Face::new(EditorState::new(tl2), src2, (320, 160), PixelOrder::Rgba, false);
+    let _ = sync.paint();
+    assert!(sync.wave_scans() > 0);
+    let (tl, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+    face.decode_off_thread();
+    let _ = face.paint();
+    assert_eq!(face.wave_scans(), 0, "no scan on the face's thread");
+    assert!(face.wave_peaks(SourceId(0)).is_none());
+    face.bg_settle();
+    assert_eq!(face.wave_scans(), sync.wave_scans());
+    for id in [SourceId(0), SourceId(1)] {
+        assert_eq!(face.wave_peaks(id), sync.wave_peaks(id), "source {id:?}'s table");
+    }
+    println!("striathumbnailsnext: settled scans={}", face.wave_scans());
+}
+
+/// STRIATHUMBNAILSNEXT (SR997): a face nobody serves starts no worker and decodes inside the paint as before.
+#[test]
+fn striathumbnailsnext_unserved_face_stays_synchronous() {
+    let (tl, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+    assert!(!face.bg_running());
+    let _ = face.paint();
+    assert_eq!(face.thumb_decodes(), 3);
+    assert!(!face.thumbs_pending());
+    face.bg_settle();
+    assert_eq!(face.thumb_decodes(), 3, "settling a face with no worker is a no-op");
+}
+
+// ---- STRIAPROXYWATCH (LEDGER SR9079): one sources generation; a reload never waits on the worker, a result from before it is dropped (named tail block) ----
+
+/// Acting inputs (`zoom+` / `zoom-`, balanced on return) until the note names `reel` reloaded: every clone a job held is gone.
+/// At most 20 s.
+fn striaproxywatch_reload(face: &mut Face, reel: &str) -> String {
+    let (t0, want) = (std::time::Instant::now(), format!("watch: {reel}: reloaded"));
+    let mut k = 0u32;
+    loop {
+        face.on(&striaproxythree_input(if k % 2 == 0 { "zoom+" } else { "zoom-" }));
+        k += 1;
+        if let Some(n) = face.note.clone().filter(|n| n.starts_with(&want)) {
+            if k % 2 == 1 {
+                face.on(&striaproxythree_input("zoom-"));
+            }
+            return n;
+        }
+        assert!(t0.elapsed() < std::time::Duration::from_secs(20), "the reload never landed: {:?}", face.note);
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+}
+
+/// A proxy job whose thread ended (its clone dropped) but is not joined lets the reload through; its result, made from the
+/// old file, attaches nothing at the join: the reel rebuilds first on SR915's queue and the rebuilt proxy attaches.
+#[test]
+fn striaproxywatch_proxy_finished_before_a_reload_is_rebuilt() {
+    use stria::nle_face::{proxy_fresh, proxy_paths};
+    let (dir, pa, _, mut face, tl) = striaproxyoff_face("watch-proxy");
+    let a = tl.sources[0].id;
+    let xa = proxy_paths(&pa).0;
+    face.state.select(0, 0).unwrap();
+    assert!(face.verb("proxy") && face.proxying());
+    let new = synth_source(5000, 50, 25);
+    std::fs::write(&pa, &new).unwrap();
+    let note = striaproxywatch_reload(&mut face, "A");
+    assert_eq!(note, format!("watch: A: reloaded {} bytes", new.len()), "nothing was attached yet: the reload queues nothing");
+    assert!(face.proxying(), "the ended job is not joined yet");
+    face.last_error = None;
+    assert!(face.wait_proxy());
+    assert_eq!(face.last_error.take(), Some(format!("proxy: A: built before the reel reloaded; rebuilds; A: building (stale) -> {}", xa.display())));
+    assert!(!face.has_proxy(a), "the old file's proxy never attached");
+    assert!(face.wait_proxy());
+    assert_eq!(face.last_error.take(), Some(format!("proxy: A: 50 frames -> {}", xa.display())));
+    assert!(face.has_proxy(a) && proxy_fresh(&pa));
+    assert_eq!(face.state.timeline.sources, tl.sources);
+    assert!(!face.dirty(), "a reload and a rebuild leave the document clean");
+    let _ = std::fs::remove_dir_all(&dir);
+    println!("striaproxywatch proxy: stale landing dropped, A rebuilt from the new file");
+}
+
+/// A served-face decode worker with jobs in flight no longer pins the sources: its lease is released by the reload, the
+/// reload lands once the jobs end, the head and table made from the old media are dropped with their placeholders, and the
+/// next paint asks again at the new generation (the synchronous face over the new bytes paints the same head and table).
+#[test]
+fn striaproxywatch_worker_in_flight_never_blocks_a_reload() {
+    let (dir, pa, _, mut face, tl) = striaproxyoff_face("watch-worker");
+    let a = tl.sources[0].id;
+    face.decode_off_thread();
+    assert!(face.bg_running());
+    let _ = face.paint();
+    assert!(face.thumbs_pending(), "heads and tables are out on the worker");
+    let new = synth_source(5000, 50, 25);
+    std::fs::write(&pa, &new).unwrap();
+    let note = striaproxywatch_reload(&mut face, "A");
+    assert_eq!(note, format!("watch: A: reloaded {} bytes", new.len()), "the worker held no clone past its jobs");
+    face.bg_settle();
+    assert!(face.thumb(a, 13).is_none(), "A's head from the old media is dropped with its placeholder");
+    assert!(face.wave_peaks(a).is_none(), "A's table from the old media is dropped");
+    let mut alt = Sources::new(&tl);
+    alt.add(a, new.clone()).unwrap();
+    alt.add(tl.sources[1].id, synth_source(1000, 50, 25)).unwrap();
+    let mut sync = Face::new(EditorState::new(tl.clone()), alt, (320, 160), PixelOrder::Rgba, false);
+    let _ = sync.paint();
+    let _ = face.paint();
+    face.bg_settle();
+    assert!(face.thumb(a, 13).is_some(), "the next paint asked A's head again");
+    assert_eq!(face.thumb(a, 13), sync.thumb(a, 13), "the head is the new file's");
+    assert_eq!(face.wave_peaks(a), sync.wave_peaks(a), "the table is the new file's");
+    assert!(!face.dirty());
+    let _ = std::fs::remove_dir_all(&dir);
+    println!("striaproxywatch worker: reload landed with the worker running, stale head and table dropped, re-asked");
+}
+
+// ---- STRIAPROXYSCAN (LEDGER SR9116): the caches and the export judged by the one sources generation (named tail block) ----
+
+/// A reload drops the reloaded reel's heads and peak table cached before it (the sweep, through `stale_in`); another reel's
+/// table stays; the next paint decodes and scans the new file once.
+#[test]
+fn striaproxyscan_reload_drops_the_reels_cached_heads_and_table() {
+    let (dir, pa, _, mut face, tl) = striaproxyoff_face("scan-cache");
+    let (a, b) = (tl.sources[0].id, tl.sources[1].id);
+    let _ = face.paint();
+    assert!(face.thumb(a, 13).is_some() && face.wave_peaks(a).is_some() && face.wave_peaks(b).is_some());
+    let (scans, decodes) = (face.wave_scans(), face.thumb_decodes());
+    let b_table = face.wave_peaks(b).cloned();
+    let new = synth_source(5000, 50, 25);
+    std::fs::write(&pa, &new).unwrap();
+    let note = striaproxywatch_reload(&mut face, "A");
+    assert_eq!(note, format!("watch: A: reloaded {} bytes", new.len()));
+    assert!(face.thumb(a, 13).is_none(), "A's head of the old media is dropped at the reload");
+    assert!(face.wave_peaks(a).is_none(), "A's table of the old media is dropped at the reload");
+    assert_eq!(face.wave_peaks(b).cloned(), b_table, "B did not reload: its table stays");
+    let _ = face.paint();
+    assert_eq!(face.wave_scans(), scans + 1, "only A is scanned again");
+    assert!(face.thumb_decodes() > decodes, "A's heads are decoded again");
+    let mut alt = Sources::new(&tl);
+    alt.add(a, new.clone()).unwrap();
+    alt.add(b, synth_source(1000, 50, 25)).unwrap();
+    let mut sync = Face::new(EditorState::new(tl.clone()), alt, (320, 160), PixelOrder::Rgba, false);
+    let _ = sync.paint();
+    assert_eq!(face.thumb(a, 13), sync.thumb(a, 13), "the head is the new file's");
+    assert_eq!(face.wave_peaks(a), sync.wave_peaks(a), "the table is the new file's");
+    assert!(!face.dirty(), "a reload and a sweep leave the document clean");
+    let _ = std::fs::remove_dir_all(&dir);
+    println!("striaproxyscan cache: A's head and table swept at the reload, B kept, A re-scanned once");
+}
+
+/// An export whose thread ended (its clone dropped) but is not joined lets the reload through; its result line then says
+/// the reel reloaded after it started. An export started after the reload carries no clause.
+#[test]
+fn striaproxyscan_export_started_before_a_reload_says_so() {
+    let (dir, pa, _, mut face, _) = striaproxyoff_face("scan-export");
+    let out = dir.join("export");
+    assert!(face.verb(&format!("export {} png none", out.display())));
+    assert!(face.last_error.is_none(), "{:?}", face.last_error);
+    let new = synth_source(5000, 50, 25);
+    std::fs::write(&pa, &new).unwrap();
+    let note = striaproxywatch_reload(&mut face, "A");
+    assert_eq!(note, format!("watch: A: reloaded {} bytes", new.len()));
+    assert!(face.exporting(), "the ended export is not joined yet");
+    face.last_error = None;
+    assert!(face.wait_export());
+    let line = face.last_error.take().expect("the result line");
+    assert!(line.starts_with("export: 35 frames, "), "{line}");
+    assert!(line.ends_with(&format!(" -> {}; A reloaded after the export started (it holds the old media)", out.display())), "{line}");
+    let again = dir.join("again");
+    assert!(face.verb(&format!("export {} png none", again.display())));
+    assert!(face.wait_export());
+    let line2 = face.last_error.take().expect("the second result line");
+    assert!(line2.ends_with(&format!(" -> {}", again.display())), "started after the reload: no clause: {line2}");
+    assert!(!face.dirty());
+    let _ = std::fs::remove_dir_all(&dir);
+    println!("striaproxyscan export: {line}");
+}
+
+// ---- STRIAPROXYWORKERSCAN (LEDGER SR9132): the idle watch on the clock, the export clause by the range's reels (named tail block) ----
+
+/// With no input at all, the clock's `watch_idle` reloads a reel changed on disk (the same reload as an acting input); a
+/// second change inside the same second is not scanned (one stat pass a second), and a quiet scan asks no repaint.
+#[test]
+fn striaproxyworkerscan_idle_clock_reloads_once_a_second() {
+    let (dir, pa, _, mut face, _) = striaproxyoff_face("workerscan-idle");
+    assert!(face.watching());
+    let new = synth_source(5000, 50, 25);
+    std::fs::write(&pa, &new).unwrap();
+    assert!(face.watch_idle(), "the idle scan reloads A and asks a repaint");
+    assert_eq!(face.note.as_deref(), Some(format!("watch: A: reloaded {} bytes", new.len()).as_str()));
+    let newer = synth_source(7000, 40, 25);
+    std::fs::write(&pa, &newer).unwrap();
+    let t0 = std::time::Instant::now();
+    assert!(!face.watch_idle(), "inside the second: no scan");
+    if t0.elapsed() < std::time::Duration::from_millis(900) {
+        assert_eq!(face.note.as_deref(), Some(format!("watch: A: reloaded {} bytes", new.len()).as_str()), "the second change waits");
+    }
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    assert!(face.watch_idle(), "a second later the next scan reloads A again");
+    assert_eq!(face.note.as_deref(), Some(format!("watch: A: reloaded {} bytes", newer.len()).as_str()));
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    assert!(!face.watch_idle(), "a quiet scan changes nothing and asks no repaint");
+    assert!(!face.dirty(), "an idle reload leaves the document clean");
+    let _ = std::fs::remove_dir_all(&dir);
+    println!("striaproxyworkerscan idle: reloaded with no input, one scan a second, a quiet scan paints nothing");
+}
+
+/// An export of the marked range [0, 10) reads only reel A: a reload of B after it started says nothing; a reload of A
+/// appends SR9116's clause.
+#[test]
+fn striaproxyworkerscan_export_clause_names_only_the_ranges_reels() {
+    let (dir, pa, pb, mut face, _) = striaproxyoff_face("workerscan-range");
+    face.state.set_marks((Some(0), Some(10))).unwrap();
+    let out = dir.join("export");
+    assert!(face.verb(&format!("export {} png none", out.display())));
+    assert!(face.last_error.is_none(), "{:?}", face.last_error);
+    std::fs::write(&pb, synth_source(6000, 50, 25)).unwrap();
+    let _ = striaproxywatch_reload(&mut face, "B");
+    face.last_error = None;
+    assert!(face.wait_export());
+    let line = face.last_error.take().expect("the result line");
+    assert!(line.ends_with(&format!(" -> {}", out.display())), "B is outside the range: no clause: {line}");
+    let again = dir.join("again");
+    assert!(face.verb(&format!("export {} png none", again.display())));
+    assert!(face.last_error.is_none(), "{:?}", face.last_error);
+    std::fs::write(&pa, synth_source(5000, 50, 25)).unwrap();
+    let _ = striaproxywatch_reload(&mut face, "A");
+    face.last_error = None;
+    assert!(face.wait_export());
+    let line2 = face.last_error.take().expect("the second result line");
+    assert!(line2.ends_with(&format!(" -> {}; A reloaded after the export started (it holds the old media)", again.display())), "{line2}");
+    let _ = std::fs::remove_dir_all(&dir);
+    println!("striaproxyworkerscan range: B outside [0,10) silent, A named");
+}
+
+// ---- STRIAPROXYIDLEWAKE (LEDGER SR9153): the idle watch on its own 1 s arm (named tail block) ----
+
+/// `serve`'s 1 s arm calls `watch_wake`: a change `watch_idle` skips inside its second is reloaded by `watch_wake` at once
+/// (the arm's interval is the throttle), and a quiet wake asks no repaint.
+#[test]
+fn striaproxyidlewake_wake_scans_on_every_arm_tick() {
+    let (dir, pa, _, mut face, _) = striaproxyoff_face("idlewake");
+    assert!(face.watching());
+    let new = synth_source(5000, 50, 25);
+    std::fs::write(&pa, &new).unwrap();
+    assert!(face.watch_idle(), "the idle scan reloads A");
+    let newer = synth_source(7000, 40, 25);
+    std::fs::write(&pa, &newer).unwrap();
+    let t0 = std::time::Instant::now();
+    let skipped = !face.watch_idle();
+    if t0.elapsed() < std::time::Duration::from_millis(900) {
+        assert!(skipped, "watch_idle keeps its own throttle inside the second");
+    }
+    if skipped {
+        assert!(face.watch_wake(), "the arm's wake scans at once and reloads A");
+    }
+    assert_eq!(face.note.as_deref(), Some(format!("watch: A: reloaded {} bytes", newer.len()).as_str()));
+    assert!(!face.watch_wake(), "a quiet wake changes nothing and asks no repaint");
+    assert!(!face.dirty(), "an idle reload leaves the document clean");
+    let _ = std::fs::remove_dir_all(&dir);
+    println!("striaproxyidlewake: the arm's wake scans on every tick, a quiet wake paints nothing");
+}
