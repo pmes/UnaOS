@@ -154,7 +154,7 @@ pub fn synth_fixture() -> (Timeline, Sources) {
 /// The transport verbs a button (or the headless witness) fires as `SMessage::Input { target: SURFACE, text }`.
 /// NLESIZEPOLICYUI (SR402): `size` cycles the selected clip's reel's size policy (timeline_core's `EditorState::verb`).
 /// NLEHOSTSAVE (SR677): `save` writes the timeline to the document's path through timeline_core's ONE writer.
-pub const VERBS: [&str; 28] = ["play", "prev", "next", "split", "delete", "undo", "redo", "zoom-", "zoom+", "[", "]", "{", "}", "lift", "size", "save", "export", "in", "out", "kind", "ease", "slip-", "slip+", "slide-", "slide+", "title", "seqrate", "help"]; // STRIASEQFACE (SR9088): seqrate (file tail); NLEFACEEXPORT (SR694): `export [<dir>] [h264|png|i420|y4m|raw]` off the face's thread (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` cycle the selected transition (file tail); NLE5DEXPORTRANGE (SR717): `in` / `out` mark the export range (file tail); NLE3ESLIPFACE (SR737): one-frame slip / slide (file tail); NLE5DKEYSHELPBUTTON (SR765): help (file tail); STRIATITLECLIP (SR828): title (file tail)
+pub const VERBS: [&str; 29] = ["play", "prev", "next", "split", "delete", "undo", "redo", "zoom-", "zoom+", "[", "]", "{", "}", "lift", "size", "save", "export", "in", "out", "kind", "ease", "slip-", "slip+", "slide-", "slide+", "title", "seqrate", "seq", "help"]; // STRIASEQIMPORT (SR9122): seq (file tail); STRIASEQFACE (SR9088): seqrate (file tail); NLEFACEEXPORT (SR694): `export [<dir>] [h264|png|i420|y4m|raw]` off the face's thread (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` cycle the selected transition (file tail); NLE5DEXPORTRANGE (SR717): `in` / `out` mark the export range (file tail); NLE3ESLIPFACE (SR737): one-frame slip / slide (file tail); NLE5DKEYSHELPBUTTON (SR765): help (file tail); STRIATITLECLIP (SR828): title (file tail)
 
 /// One editor window's model: the state, the media, the canvas size and pixel order, the transport.
 pub struct Face {
@@ -235,7 +235,7 @@ impl Face {
     }
     /// A transport verb ([`VERBS`]); false for any other word.
     pub fn verb(&mut self, v: &str) -> bool {
-        if let Some(r) = self.seqrate_verb(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } // STRIASEQFACE (SR9088): the `seqrate` word (file tail); NLEHOSTSAVE (SR677): the save verb (file tail)
+        if let Some(r) = self.seqimport_verb(v) { return r; } if let Some(r) = self.seqrate_verb(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } // STRIASEQIMPORT (SR9122): the `seq` word (file tail); STRIASEQFACE (SR9088): the `seqrate` word (file tail); NLEHOSTSAVE (SR677): the save verb (file tail)
         let r = match v {
             "play" => {
                 self.playing = !self.playing;
@@ -3150,5 +3150,51 @@ impl Face {
         }
         let Some((rate, dur)) = self.sources.seq_rerate(&self.state.timeline, c.src, arg).map_err(|e| format!("{name}: {e}"))? else { return Ok(()) };
         self.state.set_seq_rate(c.src, rate, dur).map_err(|e| format!("{name}: {e}"))
+    }
+}
+
+// ---- STRIASEQIMPORT (LEDGER SR9122): the `seq` word — an image sequence opened as a new reel at the playhead (named tail block) ----
+// `seq <reel> <pattern>[@rate]` opens `pattern` through THE one open road (`Sources::add_sequence`: its `%d` / `%0Nd`, its
+// formats, its `@R`, its refusals) as a new source `<reel>` and lays the reel's whole length at the playhead on the first
+// video track in ONE commit (`EditorState::add_reel`, the road `add_title` takes too); the new clip is selected, so the
+// message row's reel line names it. The face's Sources is mutated only while no export shares the `Arc`. Refusals ride
+// `last_error` as `seq: <why>`; bare `seq` (the button) prints the usage. Not an `EditorState::verb` word: the kernel
+// Player opens no sequence.
+
+/// STRIASEQIMPORT (SR9122): the `seq` word's usage line (bare `seq`, the Seq button; the import dialog is owed).
+pub const SEQ_USAGE: &str = "seq <reel> <pattern>[@rate]";
+
+impl Face {
+    /// STRIASEQIMPORT (SR9122): the `seq` word (taken, refused or not, as `Some(true)`); `None` for any other word
+    /// (`seqrate` included).
+    fn seqimport_verb(&mut self, v: &str) -> Option<bool> {
+        let rest = if v == "seq" { "" } else { v.strip_prefix("seq ")?.trim() };
+        let (reel, pat) = rest.split_once(char::is_whitespace).map_or((rest, ""), |(r, p)| (r, p.trim()));
+        let r = if reel.is_empty() || pat.is_empty() { Err(String::from(SEQ_USAGE)) } else { self.seq_import(reel, pat) };
+        if let Err(e) = r {
+            self.last_error = Some(format!("seq: {e}"));
+        }
+        Some(true)
+    }
+    /// STRIASEQIMPORT: the word's work, refused by name in this order: `<reel>: <EdlError::Reel>` (not CMX), `<reel>: reel
+    /// taken`, `EditError::NoTrack`, an export holding the sources, `<reel>: <add_sequence's refusal>` (no `%d`, a format,
+    /// no file matches, a header, a rate); then ONE commit of the reel and its clip.
+    fn seq_import(&mut self, reel: &str, pat: &str) -> Result<(), String> {
+        if !timeline_core::edl::reel_ok(reel) {
+            return Err(format!("{reel}: {}", timeline_core::edl::EdlError::Reel));
+        }
+        if self.state.timeline.source_by_reel(reel).is_some() {
+            return Err(format!("{reel}: reel taken"));
+        }
+        if !self.state.timeline.tracks.iter().any(|t| t.kind == Kind::Video) {
+            return Err(EditError::NoTrack.to_string());
+        }
+        let id = timeline_core::SourceId(self.state.timeline.sources.len() as u32);
+        let sources = std::sync::Arc::get_mut(&mut self.sources).ok_or_else(|| String::from("an export holds the sources; import after it ends"))?;
+        sources.add_sequence(id, pat).map_err(|e| format!("{reel}: {e}"))?;
+        let (rate, dur) = self.sources.seq_added(id).ok_or_else(|| format!("{reel}: not an image sequence"))?;
+        let got = self.state.add_reel(reel, dur, None, rate).map_err(|e| format!("{reel}: {e}"))?;
+        debug_assert_eq!(got, id, "add_source's id is its index");
+        Ok(())
     }
 }

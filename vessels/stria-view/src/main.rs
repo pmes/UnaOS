@@ -186,6 +186,7 @@ fn token(face: &Face, tok: &str) -> Option<Vec<SMessage>> {
         ["wheel", n] => SMessage::BrowserScroll(0.0, -nle_face::WHEEL_STEP * px(n)?, 0),
         [v] if nle_face::VERBS.contains(v) => SMessage::Input { target: SURFACE.into(), text: v.to_string() },
         [w @ ("kind" | "ease" | "seqrate"), arg] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {arg}") }, // STRIASEQFACE (SR9088): `seqrate:12`, `seqrate:25/2`; NLETRANSITIONFACE (SR691): `kind:W007`, `ease:in`
+        ["seq", reel, pat @ ..] => SMessage::Input { target: SURFACE.into(), text: format!("seq {reel} {}", pat.join(":")) }, // STRIASEQIMPORT (SR9122): `seq:SHOT:<dir>/f_%04d.png@12` (a `:` in the path survives)
         ["help"] => SMessage::Input { target: SURFACE.into(), text: "help".into() }, // NLE5DKEYSHELP (SR744) / NLE5DKEYSHELPBUTTON (SR765): the keys help word and button
         _ => return None,
     };
@@ -517,7 +518,7 @@ fn transport() -> TetraNode {
         button("in", "Range In"), button("out", "Range Out"), // NLE5DEXPORTRANGE (SR717): the export range's marks at the playhead
         button("kind", "Kind"), button("ease", "Ease"), // NLETRANSITIONFACE (SR691): the selected transition's kind / ease cycle
         button("slip-", "Slip -"), button("slip+", "Slip +"), button("slide-", "Slide -"), button("slide+", "Slide +"), // NLE3ESLIPFACE (SR737): one-frame slip / slide of the selected clip
-        button("title", "Title"), button("seqrate", "Rate"), // STRIASEQFACE (SR9088): the selected sequence reel's next rate (THE `seqrate` word); STRIATITLECLIP (SR828): a 5 s title card at the playhead (THE `title` verb)
+        button("title", "Title"), button("seqrate", "Rate"), button("seq", "Seq"), // STRIASEQIMPORT (SR9122): the `seq` word (bare: its usage line; the import dialog is owed); STRIASEQFACE (SR9088): the selected sequence reel's next rate (THE `seqrate` word); STRIATITLECLIP (SR828): a 5 s title card at the playhead (THE `title` verb)
         button("help", "?"), // NLE5DKEYSHELPBUTTON (SR765): the keys help overlay on / off (THE `help` verb, like `?`)
     ])
 }
@@ -923,6 +924,30 @@ mod striaseqface_tests {
         }
         let mut face = face;
         assert_eq!(drive(&mut face, "seqrate:12"), vec![format!("seqrate: {}", timeline_core::EditError::NoClip)]);
+        assert_eq!(face.state.timeline, tl);
+    }
+}
+
+// ---- STRIASEQIMPORT (LEDGER SR9122): the witness's `seq:<reel>:<pattern>` token (named tail block) ----
+#[cfg(test)]
+mod striaseqimport_tests {
+    use super::*;
+
+    /// `seq:<reel>:<pattern>` is the face's `seq <reel> <pattern>` word (a `:` in the pattern kept), bare `seq` the Seq
+    /// button's; over the synthetic fixture the bare word is taken and refused with its usage, a pattern matching no file
+    /// refused by name, the timeline unchanged.
+    #[test]
+    fn striaseqimport_token_carries_the_pattern() {
+        let (tl, src) = nle_face::synth_fixture();
+        let face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
+        for (tok, want) in [("seq:SHOT:/d/f_%04d.png@25/2", "seq SHOT /d/f_%04d.png@25/2"), ("seq:SHOT:/a:b/f_%d.png", "seq SHOT /a:b/f_%d.png"), ("seq", "seq")] {
+            let m = token(&face, tok).expect(tok);
+            assert!(matches!(m.as_slice(), [SMessage::Input { target, text }] if target == SURFACE && text == want), "{tok}");
+        }
+        let mut face = face;
+        assert_eq!(drive(&mut face, "seq"), vec![format!("seq: {}", nle_face::SEQ_USAGE)]);
+        let errs = drive(&mut face, "seq:SHOT:/nonexistent-striaseqimport/f_%04d.png");
+        assert!(errs.len() == 1 && errs[0].starts_with("seq: SHOT: "), "{errs:?}");
         assert_eq!(face.state.timeline, tl);
     }
 }

@@ -153,7 +153,7 @@ fn channel(s: &str) -> Option<(Kind, usize)> {
     Some((k, n))
 }
 
-fn reel_ok(r: &str) -> bool {
+pub fn reel_ok(r: &str) -> bool { // STRIASEQIMPORT (SR9122): the face's `seq` word checks a new reel's name by this one CMX rule
     !r.is_empty() && r.len() <= 8 && !r.chars().any(|c| c.is_whitespace())
 }
 
