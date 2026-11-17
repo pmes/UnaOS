@@ -678,7 +678,7 @@ pub fn stack_line(tl: &Timeline, s: &Step) -> Option<alloc::string::String> {
         .flatten()
         .map(|m| mix_entry(tl, m)) // STRIASTACKPAINT (SR9119): the ONE entry text (file tail)
         .collect();
-    Some(alloc::format!("layers={} stack={}", s.layers(), es.join(",")))
+    Some(alloc::format!("layers={} stack={}{}", s.layers(), es.join(","), s.vmix.map_or_else(alloc::string::String::new, |m| alloc::format!(" vmix={}", mix_entry(tl, &m))))) // STRIAKSTACKPAINT (SR9143): a stack step names its vmix layer last (file tail)
 }
 
 // ---- STRIASTACKPAINT (LEDGER SR9119): the one entry text of a mixed layer (named tail block) ----
@@ -691,5 +691,32 @@ pub fn mix_entry(tl: &Timeline, m: &VideoMix) -> alloc::string::String {
     match m.src {
         Some(id) => alloc::format!("{}:{}@{}/{}", tl.source(id).map_or_else(|| alloc::format!("{}", id.0), |x| x.reel.clone()), m.src_t, m.t.num, m.t.den),
         None => alloc::format!("BL:0@{}/{}", m.t.num, m.t.den),
+    }
+}
+
+// ---- STRIAKSTACKPAINT (LEDGER SR9143): the one one-tick video step both faces read, and an index of shape only (named tail block) ----
+// NLE-STACK-VMIX-ON-STACK: [`stack_line`] closes a stack step's line with ` vmix=<e>` (bottom to top: the stack, then
+// `vmix`'s layer right under the winner). NLE-STACK-FACE-CACHE / NLE-STACK-PAINT-KERNEL: [`video_step`] is the ONE
+// one-tick video step a face reads for the stack note and the badges ([`crate::view::paint_stack`]); Stria passes its
+// own `Sources`, the kernel Player's view band, which holds no demuxer, passes [`AnyFrame`].
+
+/// STRIAKSTACKPAINT: the video step at tick `t` of `tl` (one tick scheduled); `None` for `t < 0` or a refused schedule.
+pub fn video_step(tl: &Timeline, t: i64, idx: &dyn SourceIndex) -> Option<Step> {
+    if t < 0 {
+        return None;
+    }
+    schedule(tl, t..t + 1, idx).ok()?.into_iter().find(|s| s.kind == Kind::Video)
+}
+
+/// STRIAKSTACKPAINT: a [`SourceIndex`] that gives only the schedule's SHAPE (which clips, which layers, `vmix`, `stack`):
+/// every length unknown (no length refusal) and every frame a keyframe. Its seeks are meaningless: never decode by it.
+pub struct AnyFrame;
+
+impl SourceIndex for AnyFrame {
+    fn duration(&self, _src: SourceId) -> Option<i64> {
+        None
+    }
+    fn keyframe_ns(&self, _src: SourceId, _kind: Kind, t_ns: i64) -> Option<i64> {
+        Some(t_ns)
     }
 }

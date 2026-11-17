@@ -196,13 +196,15 @@ pub struct Face {
     hover_ticks: Option<((usize, usize), u16)>, // STRIAINFOREELHOVERDELAY (SR789): the hovered clip and the face ticks it has stood (file tail)
     /// STRIAOPACITYNEXT (SR993): a success line for the message row ([`Face::message_text`] after `last_error`), cleared by the next taken input ([`Face::clear_note`]).
     pub note: Option<String>,
+    /// STRIAKSTACKPAINT (SR9143): the paint's ONE one-tick video step, set and cleared on `paint_role`'s paint line ([`Face::stack_cache`]).
+    stack_paint: Option<Option<timeline_core::schedule::Step>>,
 }
 
 impl Face {
     /// `labels`: name the clips through the host font stack (off for a golden).
     pub fn new(state: EditorState, sources: Sources, canvas: (u32, u32), order: PixelOrder, labels: bool) -> Face {
         let labels = labels.then(|| TextStyle::new(&["sans"], 11.0));
-        Face { clean: state.timeline.clone(), doc_path: None, state, sources: std::sync::Arc::new(sources), export: None, canvas, order, playing: false, labels, still: None, last_error: None, rate: 1, drag: None, pointer: None, buttons: false, wheel: 0.0, view: None, trans_still: None, meters: MixMeters::default(), surface: None, split: None, play: PlayAudio::default(), help: false, hover_ticks: None, note: None }
+        Face { clean: state.timeline.clone(), doc_path: None, state, sources: std::sync::Arc::new(sources), export: None, canvas, order, playing: false, labels, still: None, last_error: None, rate: 1, drag: None, pointer: None, buttons: false, wheel: 0.0, view: None, trans_still: None, meters: MixMeters::default(), surface: None, split: None, play: PlayAudio::default(), help: false, hover_ticks: None, note: None, stack_paint: None }
     }
     /// The preview frame of the last [`Face::frame`].
     pub fn still(&self) -> Option<&Still> {
@@ -1603,7 +1605,7 @@ impl Face {
             };
         }
         let still = if role == Role::Tracks { None } else { self.still.as_ref() };
-        let px = self.paint_message(self.paint_stack(paint_in(st, l, self.order, self.labels.as_ref(), still), l, st, role), l, role); // STRIASTACKPAINT (SR9119): the lower layers' badges (file tail). STRIAINFOREEL (SR743): the message line at the preview band's foot (file tail)
+        self.stack_paint = self.stack_cache(st, role); let px = self.paint_message(self.paint_stack(paint_in(st, l, self.order, self.labels.as_ref(), still), l, st, role), l, role); self.stack_paint = None; // STRIAKSTACKPAINT (SR9143): one schedule for the note and the badges (file tail). STRIASTACKPAINT (SR9119): the lower layers' badges (file tail). STRIAINFOREEL (SR743): the message line at the preview band's foot (file tail)
         if role == Role::Preview {
             return paint_meters(px, l, self.order, &self.meter_levels());
         }
@@ -3157,8 +3159,8 @@ impl Face {
         if ph < 0 {
             return None;
         }
-        let steps = timeline_core::schedule::schedule(&self.state.timeline, ph..ph + 1, &*self.sources).ok()?;
-        let n = steps.iter().find(|s| s.kind == Kind::Video)?.layers();
+        let step = self.stack_paint.unwrap_or_else(|| timeline_core::schedule::video_step(&self.state.timeline, ph, &*self.sources))?; // STRIAKSTACKPAINT (SR9143): the paint's one step (file tail)
+        let n = step.layers();
         (n > 2).then(|| format!("stack: {n} layers"))
     }
 }
@@ -3177,7 +3179,20 @@ impl Face {
         if role == Role::Preview || ph < 0 {
             return px;
         }
-        let step = timeline_core::schedule::schedule(&st.timeline, ph..ph + 1, &*self.sources).ok().and_then(|v| v.into_iter().find(|s| s.kind == Kind::Video));
+        let step = self.stack_paint.unwrap_or_else(|| timeline_core::schedule::video_step(&st.timeline, ph, &*self.sources)); // STRIAKSTACKPAINT (SR9143): the paint's one step (file tail)
         view::paint_stack(px, l, vo(self.order), &st.timeline, step.as_ref())
+    }
+}
+
+// ---- STRIAKSTACKPAINT (LEDGER SR9143): one one-tick schedule per paint for the stack note and the badges (named tail block) ----
+// NLE-STACK-FACE-CACHE. `paint_role` sets [`Face::stack_paint`] from [`Face::stack_cache`] before its paint line and
+// clears it after: [`Face::paint_stack`] (the badges) and [`Face::stack_note`] (through `message_text`, the note) read
+// that one `schedule::video_step` of the PAINTED state instead of each scheduling. Outside a paint `stack_note` schedules
+// the committed state as before. A paint that reads neither (the Preview Surface with labels off) schedules nothing.
+
+impl Face {
+    /// STRIAKSTACKPAINT: the one step this paint of `role` reads (`Some`), or `None` when it reads none.
+    fn stack_cache(&self, st: &EditorState, role: Role) -> Option<Option<timeline_core::schedule::Step>> {
+        (role != Role::Preview || self.labels.is_some()).then(|| timeline_core::schedule::video_step(&st.timeline, st.playhead, &*self.sources))
     }
 }

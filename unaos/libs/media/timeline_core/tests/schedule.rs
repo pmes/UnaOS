@@ -367,14 +367,14 @@ fn striastacktool_stack_line_names_the_layers() {
     let tl = striastack_three();
     let steps = schedule(&tl, 0..30, &g).unwrap();
     assert_eq!(steps[10].layers(), 3);
-    assert_eq!(stack_line(&tl, &steps[10]).as_deref(), Some("layers=3 stack=A:10@40/100"));
+    assert_eq!(stack_line(&tl, &steps[10]).as_deref(), Some("layers=3 stack=A:10@40/100 vmix=B:10@50/100")); // STRIAKSTACKPAINT (SR9143): a stack step names its vmix layer
     assert_eq!(steps[5].layers(), 2);
     assert_eq!(stack_line(&tl, &steps[5]).as_deref(), Some("layers=2 vmix=A:5@40/100")); // STRIASTACKPAINT (SR9119): a two-layer step names its vmix layer
     let mut bl = striastack_three();
     bl.tracks[0].clips.clear();
     let steps = schedule(&bl, 0..30, &g).unwrap();
     assert_eq!(steps[12].layers(), 3);
-    assert_eq!(stack_line(&bl, &steps[12]).as_deref(), Some("layers=3 stack=BL:0@40/100"));
+    assert_eq!(stack_line(&bl, &steps[12]).as_deref(), Some("layers=3 stack=BL:0@40/100 vmix=B:12@50/100")); // STRIAKSTACKPAINT (SR9143): a stack step names its vmix layer
     println!("striastacktool: {}", stack_line(&bl, &steps[12]).unwrap_or_default());
 }
 
@@ -394,7 +394,7 @@ fn striastackpaint_badges_and_vmix_line() {
     assert_eq!(stack_badges(&tl, &steps[12]), vec![(1, 0, 2), (0, 0, 1)]);
     assert_eq!(stack_badges(&tl, &steps[5]), vec![]);
     assert_eq!(stack_line(&tl, &steps[5]).as_deref(), Some("layers=2 vmix=A:5@40/100"));
-    assert_eq!(stack_line(&tl, &steps[12]).as_deref(), Some("layers=3 stack=A:12@40/100"), "a stack step's line is unchanged");
+    assert_eq!(stack_line(&tl, &steps[12]).as_deref(), Some("layers=3 stack=A:12@40/100 vmix=B:12@50/100"), "a stack step names its vmix layer"); // STRIAKSTACKPAINT (SR9143): the vmix suffix
     let mut bl = striastack_three();
     bl.tracks[0].clips.clear();
     let bsteps = schedule(&bl, 0..30, &g).unwrap();
@@ -406,4 +406,28 @@ fn striastackpaint_badges_and_vmix_line() {
     assert_eq!(paint_stack(px.clone(), l, Order::Rgba, &tl, Some(&steps[5])), px, "two layers: unchanged");
     assert_ne!(paint_stack(px.clone(), l, Order::Rgba, &tl, Some(&steps[12])), px, "three layers: badged");
     println!("striastackpaint: badges {:?}; {}", stack_badges(&tl, &steps[12]), stack_line(&tl, &steps[5]).unwrap_or_default());
+}
+
+// ---- STRIAKSTACKPAINT (LEDGER SR9143): a stack step's vmix text and the one one-tick video step (named tail block) ----
+
+/// On `striastack_three`: tick 12's line ends with B's vmix layer; `video_step` over `Gop` is the schedule's own tick-12
+/// step, over `AnyFrame` the same layers, vmix and stack (only the seeks may differ); a negative tick has none.
+#[test]
+fn striakstackpaint_vmix_on_stack_and_video_step() {
+    use timeline_core::schedule::{AnyFrame, stack_line, video_step};
+    use timeline_core::view::stack_badges;
+    let g = Gop { dur: 50 };
+    let tl = striastack_three();
+    let steps = schedule(&tl, 0..30, &g).unwrap();
+    assert_eq!(stack_line(&tl, &steps[12]).as_deref(), Some("layers=3 stack=A:12@40/100 vmix=B:12@50/100"));
+    assert_eq!(stack_line(&tl, &steps[5]).as_deref(), Some("layers=2 vmix=A:5@40/100"), "a two-layer step unchanged");
+    let s = video_step(&tl, 12, &g).expect("tick 12 schedules");
+    assert_eq!((s.src, s.track, s.layers()), (steps[12].src, steps[12].track, 3));
+    let any = video_step(&tl, 12, &AnyFrame).expect("the shape schedules");
+    assert_eq!((any.src, any.track, any.layers()), (s.src, s.track, 3));
+    assert_eq!((any.vmix.map(|m| (m.src, m.src_t, m.t)), any.stack.map(|m| m.map(|m| (m.src, m.src_t, m.t)))), (s.vmix.map(|m| (m.src, m.src_t, m.t)), s.stack.map(|m| m.map(|m| (m.src, m.src_t, m.t)))));
+    assert_eq!(stack_badges(&tl, &any), stack_badges(&tl, &steps[12]));
+    assert_eq!(video_step(&tl, -1, &AnyFrame), None);
+    assert_eq!(video_step(&tl, 5, &AnyFrame).map(|s| s.layers()), Some(2));
+    println!("striakstackpaint: {}", stack_line(&tl, &steps[12]).unwrap_or_default());
 }

@@ -1973,7 +1973,7 @@ fn view_band(dst: &mut [u32], w: usize, vh: usize, pts_ms: Option<u64>) -> usize
     let drag = DRAG.try_lock().and_then(|g| g.as_ref().map(|d| d.1));
     let shown = drag.as_ref().and_then(|d| d.shown(&e.st));
     let st = shown.as_ref().unwrap_or(&e.st);
-    let px = pack(&view::paint_drag(view::paint_in(st, l, view::Order::Rgba, Some(&mut lab as &mut dyn view::Text), None), l, view::Order::Rgba, drag.as_ref()));
+    let px = pack(&view::paint_drag(view_stack(view::paint_in(st, l, view::Order::Rgba, Some(&mut lab as &mut dyn view::Text), None), l, st), l, view::Order::Rgba, drag.as_ref())); // STRIAKSTACKPAINT (SR9143): the stack's layer badges, the host's painter (file tail)
     let y0 = vh - band; band_note(&live, y0, l); // NLE6FACEDRAG (rmbp-ledger B975): the layout painted is the layout a press hits (file tail)
     dst[y0 * w..vh * w].copy_from_slice(&px);
     if !e.said {
@@ -2706,4 +2706,24 @@ fn stack_refuse(rep: &mut EdlReport, s: &timeline_core::schedule::Step) {
     if rep.stack_refused <= 4 {
         serial_println!("[vplay] opacity: a stack of {} layers refused (two decoder slots); the top two show", n + 2);
     }
+}
+
+// ---- STRIAKSTACKPAINT (LEDGER SR9143): the view band badges the playhead's lower stack layers (named tail block) ----
+// NLE-STACK-PAINT-KERNEL. [`view_band`] passes the painted track view through [`view_stack`]: timeline_core's ONE
+// one-tick step (`schedule::video_step`) of the shown state at its playhead, over `schedule::AnyFrame` (the band holds
+// no demuxer; layers, `vmix` and `stack` never read the index), handed to the host's ONE badge painter
+// (`view::paint_stack`) before the drag guide, as the host face paints. View-only: the picture and the sound are
+// untouched. Wire, edge-triggered (only when the badge count changes): `[nle] stack at=<tick> layers=<n> badges=<k>`.
+
+/// STRIAKSTACKPAINT: the last badge count said (`u32::MAX` before the first paint).
+static STACK_SAID: AtomicU32 = AtomicU32::new(u32::MAX);
+
+/// STRIAKSTACKPAINT: `px` with the badges of `st`'s playhead step (`px` itself with two layers or fewer).
+fn view_stack(px: Vec<u8>, l: timeline_core::view::Layout, st: &timeline_core::editor::EditorState) -> Vec<u8> {
+    let step = timeline_core::schedule::video_step(&st.timeline, st.playhead, &timeline_core::schedule::AnyFrame);
+    let k = step.as_ref().map_or(0, |s| timeline_core::view::stack_badges(&st.timeline, s).len()) as u32;
+    if STACK_SAID.swap(k, Ordering::Relaxed) != k {
+        serial_println!("[nle] stack at={} layers={} badges={}", st.playhead, step.as_ref().map_or(0, |s| s.layers()), k);
+    }
+    timeline_core::view::paint_stack(px, l, timeline_core::view::Order::Rgba, &st.timeline, step.as_ref())
 }
