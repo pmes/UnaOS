@@ -520,6 +520,7 @@ fn transport() -> TetraNode {
         button("link", "Link"), button("unlink", "Unlink"), button("alone", "Alone"), button("select-linked", "Sel Linked"), // STRIACLIPLINK (SR863): link / unlink the selected clips' group; STRIALINKMORE (SR967): `alone` keeps the primary without its mates; STRIALINKSELECT (SR9355): `select-linked` brings them back
         button("track-info", "Track ?"), // STRIATRACKINFO (SR9423): the selection's track (or the highest video track) on the note
         button("track-list", "Tracks ?"), // STRIATRACKLIST (SR9487): every track's clip count on the note
+        button("deselect-track", "Deselect Track"), // STRIADESELECTTRACK (SR9506): drop the primary's track from the selection
         button("help", "?"), // NLE5DKEYSHELPBUTTON (SR765): the keys help overlay on / off (THE `help` verb, like `?`)
     ])
 }
@@ -1031,6 +1032,25 @@ mod striatracklist_tests {
         let errors = drive(&mut f, "track-list");
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(f.note.as_deref(), Some("track-list: V1 3 clips, A1 3 clips"));
+        assert_eq!(f.state.undo_depth(), 0, "a view word");
+    }
+}
+
+// ---- STRIADESELECTTRACK (LEDGER SR9506): `deselect-track` through `--do` (named tail block) ----
+#[cfg(test)]
+mod striadeselecttrack_tests {
+    use super::*;
+
+    /// `--do deselect-track` after select-all drops V1's three clips and keeps A1's; a view word, no undo step.
+    #[test]
+    fn striadeselecttrack_do_token() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        f.state.select_all();
+        let errors = drive(&mut f, "deselect-track");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(f.note.as_deref(), Some("deselect-track: 3 clips on V1 dropped, 3 kept"));
+        assert_eq!(f.state.set, vec![(1, 0), (1, 1), (1, 2)]);
         assert_eq!(f.state.undo_depth(), 0, "a view word");
     }
 }

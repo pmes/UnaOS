@@ -154,7 +154,7 @@ pub fn synth_fixture() -> (Timeline, Sources) {
 /// The transport verbs a button (or the headless witness) fires as `SMessage::Input { target: SURFACE, text }`.
 /// NLESIZEPOLICYUI (SR402): `size` cycles the selected clip's reel's size policy (timeline_core's `EditorState::verb`).
 /// NLEHOSTSAVE (SR677): `save` writes the timeline to the document's path through timeline_core's ONE writer.
-pub const VERBS: [&str; 32] = ["play", "prev", "next", "split", "delete", "undo", "redo", "zoom-", "zoom+", "[", "]", "{", "}", "lift", "size", "save", "export", "in", "out", "kind", "ease", "slip-", "slip+", "slide-", "slide+", "link", "unlink", "alone", "select-linked", "track-info", "track-list", "help"]; // NLEFACEEXPORT (SR694): `export [<dir>] [h264|png|i420|y4m|raw]` off the face's thread (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` cycle the selected transition (file tail); NLE5DEXPORTRANGE (SR717): `in` / `out` mark the export range (file tail); NLE3ESLIPFACE (SR737): one-frame slip / slide (file tail); NLE5DKEYSHELPBUTTON (SR765): help (file tail); STRIACLIPLINK (SR863): `link` / `unlink` the selection's clip group (timeline_core editor.rs tail); STRIALINKSELECT (SR9355): `select-linked` (timeline_core editor.rs tail); STRIATRACKINFO (SR9423): track-info (file tail); STRIATRACKLIST (SR9487): track-list (file tail)
+pub const VERBS: [&str; 33] = ["play", "prev", "next", "split", "delete", "undo", "redo", "zoom-", "zoom+", "[", "]", "{", "}", "lift", "size", "save", "export", "in", "out", "kind", "ease", "slip-", "slip+", "slide-", "slide+", "link", "unlink", "alone", "select-linked", "track-info", "track-list", "deselect-track", "help"]; // NLEFACEEXPORT (SR694): `export [<dir>] [h264|png|i420|y4m|raw]` off the face's thread (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` cycle the selected transition (file tail); NLE5DEXPORTRANGE (SR717): `in` / `out` mark the export range (file tail); NLE3ESLIPFACE (SR737): one-frame slip / slide (file tail); NLE5DKEYSHELPBUTTON (SR765): help (file tail); STRIACLIPLINK (SR863): `link` / `unlink` the selection's clip group (timeline_core editor.rs tail); STRIALINKSELECT (SR9355): `select-linked` (timeline_core editor.rs tail); STRIATRACKINFO (SR9423): track-info (file tail); STRIATRACKLIST (SR9487): track-list (file tail); STRIADESELECTTRACK (SR9506): deselect-track (file tail)
 
 /// One editor window's model: the state, the media, the canvas size and pixel order, the transport.
 pub struct Face {
@@ -236,7 +236,7 @@ impl Face {
     }
     /// A transport verb ([`VERBS`]); false for any other word.
     pub fn verb(&mut self, v: &str) -> bool {
-        if let Some(r) = self.track_list_word(v) { return r; } if let Some(r) = self.track_info_word(v) { return r; } if let Some(r) = self.link_note_word(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } // STRIATRACKLIST (SR9487): the track list note (file tail); STRIATRACKINFO (SR9423): the track note (file tail); STRIALINKNOTE (SR9394): the link words' selection note (file tail); NLEHOSTSAVE (SR677): the save verb (file tail)
+        if let Some(r) = self.deselect_track_word(v) { return r; } if let Some(r) = self.track_list_word(v) { return r; } if let Some(r) = self.track_info_word(v) { return r; } if let Some(r) = self.link_note_word(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } // STRIADESELECTTRACK (SR9506): the deselect-track note (file tail); STRIATRACKLIST (SR9487): the track list note (file tail); STRIATRACKINFO (SR9423): the track note (file tail); STRIALINKNOTE (SR9394): the link words' selection note (file tail); NLEHOSTSAVE (SR677): the save verb (file tail)
         let r = match v {
             "play" => {
                 self.playing = !self.playing;
@@ -3259,4 +3259,31 @@ fn track_list_line(tl: &Timeline, sel: Option<usize>) -> String {
         .collect();
     let more = if n > 8 { format!(" ..; {}", track_info_count(n, "track")) } else { String::new() };
     format!("{}{more}", items.join(", "))
+}
+
+// ---- STRIADESELECTTRACK (LEDGER SR9506): the deselect-track view word's note (named tail block) ----
+// `deselect-track` drops every clip on the primary's track from the selected set through timeline_core's ONE narrowing
+// fn (`EditorState::deselect_track`) and keeps the rest, the first remaining pick the new primary; the note reads
+// `deselect-track: <n> clip(s) on <label> dropped, <m> kept`, the label through SR9423's `track_info_label` taken
+// before the call. Refusals in `last_error`, the selection kept: `deselect-track: every selected clip is on <label>`,
+// `deselect-track: nothing selected`. A view word: no undo step, not dirty. Owed NLE-DESELECT-TRACK-KEY,
+// NLE-DESELECT-TRACK-KERNEL.
+
+impl Face {
+    /// STRIADESELECTTRACK: the `deselect-track` word, its count or refusal on the message row; `None` for any other word.
+    fn deselect_track_word(&mut self, v: &str) -> Option<bool> {
+        if v != "deselect-track" {
+            return None;
+        }
+        let label = self.state.selection.map(|(t, _)| track_info_label(&self.state.timeline, t));
+        match (self.state.deselect_track(), label) {
+            (Ok((n, m)), Some(label)) => {
+                self.last_error = None;
+                self.note = Some(format!("{v}: {} on {label} dropped, {m} kept", track_info_count(n, "clip")));
+            }
+            (Err(EditError::OneTrack), Some(label)) => self.last_error = Some(format!("{v}: every selected clip is on {label}")),
+            _ => self.last_error = Some(format!("{v}: nothing selected")),
+        }
+        Some(true)
+    }
 }
