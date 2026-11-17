@@ -176,6 +176,7 @@ pub static SCHEMA: &[Key] = &[
         ns: "stria", key: "keys", kind: Kind::Str { max_len: 2048, printable: false }, default: Default::Consumer("empty: the built-in KEYS table"),
         writers: OP, reader: "stria-view (`window_keys` through quartzite `chrome_rows::stored_str`, at a window's open; `--keys` wins; the witness never reads it), handed to `nle_face::Face::with_keys`",
         doc: "The editor's key overlay over its built-in table: `<key> <action>` entries split on a newline or `;` (`Space` names the space bar, an action is a VERBS word or a KEYS action, `none` unbinds); a refused map (an unknown action, a key named twice, no key showing the help) keeps the built-in table and says why on the message row (STRIAKEYMAPSTORE, SR917).",
+    },
     // ── stria — the NLE editor's witness (STRIAWAVECACHEPREF SR9098; read once at start by stria-view) ──
     Key {
         ns: "stria", key: "waveform.peak_cache", kind: Kind::Bool, default: Default::Bool(false),
@@ -914,5 +915,4 @@ mod tests {
             assert_eq!(a.value.to_literal(), v.to_literal());
         }
     }
-}
 }
