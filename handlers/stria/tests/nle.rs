@@ -24765,3 +24765,33 @@ fn striaclipsbutt_face_word() {
     assert_eq!((face.last_error.take(), face.state.undo_depth()), (None, d0 + 1), "already butted: no step");
     println!("striaclipsbutt: V1 clip 1 at 10 after butt; second butt no step");
 }
+
+// ---- STRIAMARKMARKERSKEY (LEDGER SR9397): the GTK chord Ctrl+Alt+Shift+M sends `mark-markers` (named tail block) ----
+
+/// `Ctrl+Alt+Shift+M` (GTK's spelling: Ctrl+, Alt+, Shift+, Meta+ then the keysym, upper-case under Shift) is ONE KEYS
+/// row before `?`, sending the VERBS word `mark-markers` through `Face::verb`: the same marks, note and one undo step as
+/// the word; `Ctrl+Alt+k` still notes the markers; the help row naming the chord carries the `mark-markers` phrase.
+#[test]
+fn striamarkmarkerskey_chord_marks_span_and_is_helped() {
+    assert_eq!(KEYS.iter().filter(|r| r.0 == "Ctrl+Alt+Shift+M").count(), 1, "one Ctrl+Alt+Shift+M row");
+    let i = KEYS.iter().position(|r| *r == ("Ctrl+Alt+Shift+M", "mark-markers")).expect("Ctrl+Alt+Shift+M -> mark-markers");
+    let h = KEYS.iter().position(|r| *r == ("?", "help")).unwrap();
+    assert!(i < h, "the chord row sits before ? help");
+    assert!(VERBS.contains(&"mark-markers"), "mark-markers is a VERBS word");
+    assert!(KEYS.contains(&("Ctrl+Alt+k", "markers")), "Ctrl+Alt+k still notes the markers");
+    let (tl, src) = synth_fixture();
+    let tl = tl.mark(5, "A").unwrap().mark(20, "B").unwrap();
+    let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+    f.state.seek(12);
+    assert!(f.on(&bandy::SMessage::BrowserKey("Ctrl+Alt+Shift+M".into())));
+    assert_eq!(f.note.as_deref(), Some("mark-markers: 00:00:00:05 .. 00:00:00:20"));
+    assert!(f.last_error.is_none(), "{:?}", f.last_error);
+    assert_eq!(f.marks(), (Some(5), Some(20)));
+    assert_eq!(f.state.undo_depth(), 1, "one undo step");
+    assert!(f.dirty(), "the marks are the document's");
+    let rows = help_rows();
+    let row = rows.iter().find(|r| r.0.split(" / ").any(|k| k == "Ctrl+Alt+Shift+M")).expect("a help row for the chord");
+    assert_eq!(row.1, help_phrase("mark-markers"));
+    assert!(!row.1.is_empty() && row.1 != "mark-markers", "a phrase, not the word");
+    println!("striamarkmarkerskey: Ctrl+Alt+Shift+M at 12 -> {:?}; help {:?}", f.note, row);
+}

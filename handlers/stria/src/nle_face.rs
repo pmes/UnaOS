@@ -536,6 +536,7 @@ pub const KEYS: &[(&str, &str)] = &[
     ("Ctrl+Alt+1", "attrs-copy"), ("Ctrl+Alt+2", "attrs-paste"), // STRIAATTRSCLIPKEYS (SR9384): GTK chords send the attrs clipboard VERBS words (Ctrl with c / v is GTK's copy / paste, so digits)
     ("Ctrl+Alt+Shift+W", "changed"), // STRIACHANGEDKEY (SR9378): the GTK chord (BrowserKey spelling) sends the parent word changed through Face::verb
     ("Ctrl+Alt+3", "paste-insert"), ("Shift+Insert", "paste"), // STRIAPASTEKEYSGTK (SR9389): GTK swallows every Ctrl / Meta chord on v as BrowserPaste (Shift dropped, none for an empty OS clipboard); these BrowserKey chords reach paste-insert and the editor's paste
+    ("Ctrl+Alt+Shift+M", "mark-markers"), // STRIAMARKMARKERSKEY (SR9397): Ctrl+Alt+Shift+M marks the span between markers (GTK order Ctrl, Alt, Shift, Meta; Shift's keysym is M; a VERBS word: Face::verb)
     ("?", "help"), // NLE5DKEYSHELP (SR744): `?` (Shift+/, text) shows the keys help over the timeline band (file tail)
     ("E", "export-skip"), // STRIAEXPORTQUEUELIST (SR932): Shift+e (text, both faces) skips the running export through the `export-skip` word; STRIAUNDOJUMP (SR934): `h` lists the undo history
     ("Shift+Escape", "export-skip"), // STRIAEXPORTQUEUETHREE (SR9042): GTK's Shift+Esc skips the running export (AppKit drops Escape; `E` is its key)
@@ -2655,6 +2656,7 @@ fn slipslide_word(v: &str) -> Option<String> { timeline_core::editor::slipslide_
     ("copy-here", "copy the selection to the playhead"), // STRIACOPYHEREKEYS (SR9374): the copy-here chord's phrase
     ("attrs-copy", "copy the clip's gain / fades / opacity"), ("attrs-paste", "paste gain / fades / opacity onto the selection"), // STRIAATTRSCLIPKEYS (SR9384)
     ("changed", "say how it differs from the save"), // STRIACHANGEDKEY (SR9378)
+    ("mark-markers", "mark the export range between the markers around the playhead"), // STRIAMARKMARKERSKEY (SR9397)
 pub use timeline_core::editor::{HELP, help_phrase}; // STRIAKHELP (SR9128): the phrases and their lookup live in timeline_core, the one table the kernel Player reads too (file tail)
 /// NLE5DKEYSHELP (SR744): the help's inset from the band's top and left (px).
 const HELP_PAD: f32 = 4.0;
