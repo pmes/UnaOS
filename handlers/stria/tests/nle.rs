@@ -23448,7 +23448,7 @@ fn striamarktrack_face_notes_the_track_span() {
 fn strialinkselect_face_word() {
     let (tl, src) = synth_fixture();
     let mut face = nlefaceexport_face(tl, src);
-    assert_eq!(&VERBS[VERBS.len() - 3..VERBS.len() - 1], ["select-linked", "selection", "clip-info"], "select-linked, selection before clip-info"); // STRIACLIPINFO (SR9422): clip-info now sits between select-linked and help
+    assert!(VERBS.len() - 1["select-linked", "selection", "clip-infoselection-list"].iter().map(|w| VERBS.iter().position(|v| v == w).expect(w)).collect::<Vec<_>>().windows(2).all(|p| p[0] < p[1]) && VERBS.last() == Some(&""), "select-linked, selection, selection-list in order, clip-info last"); // STRIACLIPINFO (SR9422): clip-info now sits between select-linked and help
     assert!(VERBS.contains(&"select-linked") && VERBS.last() == Some(&"help"), "select-linked, help last");
     assert!(VERBS.contains(&"select-linked") && VERBS.last() == Some(&"help"), "select-linked, help last"); // STRIAPLAYHEADINFO (SR9438): survives later words before help
     face.state.select(0, 2).unwrap();
@@ -25694,7 +25694,7 @@ fn striamarkclipskey_chord_marks_every_clip_start() {
 fn striaselectionnote_face_note() {
     let (tl, src) = synth_fixture();
     let mut face = nlefaceexport_face(tl, src);
-    assert_eq!(&VERBS[VERBS.len() - 2..], ["selection", "help"], "selection before help");
+    assert!(VERBS.iter().position(|v| *v == "selection").expect("selection") < VERBS.len() - 1 && VERBS.last() == Some(&"help"), "selection before help");
     assert!(face.verb("selection"));
     assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("selection: none")));
     face.state.select(0, 0).unwrap();
@@ -27826,4 +27826,34 @@ fn striasplitmarksnote_face_notes() {
     assert!(face.on(&bandy::SMessage::BrowserText("`".into())));
     assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("split-marks: 4 clips split")));
     println!("striasplitmarksnote: marks (12,-) -> 2 clips split, (12,28) / (12,18) -> 4; no mark / a gap refused true");
+
+// ---- STRIASELECTIONLIST (LEDGER SR9488): the `selection-list` word's note (named tail block) ----
+#[test]
+fn striaselectionlist_face_list() {
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl, src);
+    let at = VERBS.iter().position(|v| *v == "selection-list").expect("selection-list is a VERBS word");
+    assert!(at < VERBS.len() - 1 && VERBS.last() == Some(&"help"), "selection-list before help");
+    assert!(face.verb("selection-list"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("selection-list: none")));
+    face.state.select(0, 0).unwrap();
+    assert!(face.verb("selection-list"));
+    assert_eq!(face.note.as_deref(), Some("selection-list: [A on V1 at 00:00:00:00]"));
+    face.state.select_add(1, 2).unwrap();
+    assert!(face.verb("selection-list"));
+    assert_eq!(face.note.as_deref(), Some("selection-list: A on V1 at 00:00:00:00, [A on A1 at 00:00:01:00]"), "select_add moves the primary");
+    assert_eq!(face.message_text().as_deref(), Some("selection-list: A on V1 at 00:00:00:00, [A on A1 at 00:00:01:00]"), "the note on the message row");
+    for (t, i) in [(0, 1), (0, 2), (1, 0), (1, 1)] {
+        face.state.select_add(t, i).unwrap();
+    }
+    face.state.selection = Some((0, 1));
+    let (before, ph, marks, depth, set) = (face.state.timeline.clone(), face.state.playhead, face.marks(), face.state.undo_depth(), face.state.set.clone());
+    assert!(face.verb("selection-list"));
+    assert_eq!(face.note.as_deref(), Some("selection-list: A on V1 at 00:00:00:00, [B on V1 at 00:00:00:10], A on V1 at 00:00:01:00, A on A1 at 00:00:00:00, B on A1 at 00:00:00:10 ..; 6 clips"));
+    face.state.selection = Some((1, 2));
+    assert!(face.verb("selection-list"));
+    assert_eq!(face.note.as_deref(), Some("selection-list: A on V1 at 00:00:00:00, B on V1 at 00:00:00:10, A on V1 at 00:00:01:00, A on A1 at 00:00:00:00 .., [A on A1 at 00:00:01:00] ..; 6 clips"), "the primary past the fifth is still shown");
+    assert_eq!(face.last_error.take(), None);
+    assert_eq!((&face.state.timeline, face.state.playhead, face.marks(), face.state.undo_depth(), &face.state.set), (&before, ph, marks, depth, &set), "a view word: no edit, no step");
+    println!("striaselectionlist: {:?}", face.note);
 }
