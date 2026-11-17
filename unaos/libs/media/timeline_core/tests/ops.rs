@@ -6865,3 +6865,40 @@ fn striaselectshort_select_short_and_gap_seek() {
     assert_eq!(st.set, vec![(0, 1), (1, 0)], "the gap word keeps the selection");
     println!("striaselectshort: select-short 3 -> 2 picks; gaps under 4: 10 -> 14 -> 1");
 }
+
+// ---- STRIASWAPSYNCKEYS (LEDGER SR9297): the sync swap judges pins without the transitions that ride (named tail block) ----
+
+/// THE ALIAS: V1 = A1 = A[0,10)@0 | A[20,30)@10 (equal runs of one source) under a dissolve 5 at 10 on V1. The carried
+/// dissolve lands on the new cut at 10, where the not-yet-swapped A1 has a cut of the same sources; the sync swap no
+/// longer refuses: from V1 or A1, V1 == A1 == A[20,30)@0 | A[0,10)@10, the dissolve at 10 and the derived crossfade on
+/// A1's new cut. The bare audio swap stays refused (the original pairing pins it).
+#[test]
+fn striaswapsynckeys_alias_equal_runs_swap_in_sync() {
+    use timeline_core::{Crossfade, Curve, Partner};
+    let (mut tl, a, _b) = base();
+    tl.tracks[0].clips = vec![Clip::new(a, 0, 10, 0), Clip::new(a, 20, 30, 10)];
+    tl.tracks[1].clips = tl.tracks[0].clips.clone();
+    let g = tl.add_transition(0, 10, timeline_core::TransitionKind::Dissolve, 5).unwrap();
+    assert_eq!(g.swap_clips(1, 0), Err(EditError::Swap), "the bare audio swap: the derived crossfade pins");
+    let s = g.swap_runs_sync(0, 0, 1, 2).unwrap();
+    let want = vec![Clip::new(a, 20, 30, 0), Clip::new(a, 0, 10, 10)];
+    assert_eq!((&s.tracks[0].clips, &s.tracks[1].clips), (&want, &want));
+    assert_eq!(s.tracks[0].transitions.iter().map(|x| (x.at, x.dur)).collect::<Vec<_>>(), vec![(10, 5)]);
+    assert_eq!(s.crossfade_at(1, 1), Some(Crossfade { at: 10, dur: 5, curve: Curve::Linear, partner: Partner::Clip }));
+    assert_eq!(g.swap_runs_sync(1, 0, 1, 2).unwrap(), s, "from the audio track: the same value");
+    println!("striaswapsynckeys: equal runs of one source swapped in sync, crossfade at 10");
+}
+
+/// A derived pairing with a NON-participating video track still pins: V2 = A[0,10)@0 | B[20,25)@10 (does not mirror the
+/// run) carries a dissolve at A1's cut, so the sync swap from A1 or from V1 refuses `Swap`.
+#[test]
+fn striaswapsynckeys_foreign_partner_still_pins() {
+    let (mut tl, a, b) = base();
+    tl.tracks[1].clips = tl.tracks[0].clips.clone();
+    let k = tl.add_track(Kind::Video);
+    tl.tracks[k].clips = vec![Clip::new(a, 0, 10, 0), Clip::new(b, 20, 25, 10)];
+    let g = tl.add_transition(k, 10, timeline_core::TransitionKind::Dissolve, 5).unwrap();
+    assert_eq!(g.swap_runs_sync(1, 0, 1, 2), Err(EditError::Swap), "the selected audio track pinned by V2");
+    assert_eq!(g.swap_runs_sync(0, 0, 1, 2), Err(EditError::Swap), "the audio mirror pinned by V2");
+    println!("striaswapsynckeys: a foreign partner still pins");
+}

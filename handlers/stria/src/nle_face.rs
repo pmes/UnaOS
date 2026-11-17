@@ -511,6 +511,7 @@ pub const KEYS: &[(&str, &str)] = &[
     ("Alt+c", "replace"), // STRIAREPLACEKEYS (SR9285): Alt+c fires THE `replace` verb (the selected clip shows the loaded source)
     ("Alt+h", "heal"), // STRIACLIPHEALMORE (SR9281): Alt+h (GTK BrowserKey, no text) heals through the VERBS word
     ("Alt+a", "play-around"), // STRIAPLAYAROUNDMORE (SR9294): Alt+A (GTK's name; no text with Alt) plays around the playhead
+    ("Ctrl+Alt+Shift+Left", "swap-prev sync"), ("Ctrl+Alt+Shift+Right", "swap-next sync"), // STRIASWAPSYNCKEYS (SR9297): GTK's Ctrl+Alt+Shift arrow chords fire the sync swap words through `Face::verb` (`swap_sync_key`, file tail)
     ("?", "help"), // NLE5DKEYSHELP (SR744): `?` (Shift+/, text) shows the keys help over the timeline band (file tail)
     ("E", "export-skip"), // STRIAEXPORTQUEUELIST (SR932): Shift+e (text, both faces) skips the running export through the `export-skip` word; STRIAUNDOJUMP (SR934): `h` lists the undo history
     ("Shift+Escape", "export-skip"), // STRIAEXPORTQUEUETHREE (SR9042): GTK's Shift+Esc skips the running export (AppKit drops Escape; `E` is its key)
@@ -616,7 +617,7 @@ impl Face {
         }
         let Some(act) = self.bound(k) else { return false }; // STRIAKEYBOARDMAP (SR886): the face's key overlay first, then KEYS (file tail)
         if self.help { self.help = false; return true; } if act == "help" { return self.verb(act); } if let Some(r) = self.entry_open(act) { return r; } // NLE5DKEYSHELP (SR744): a taken key while the help shows only dismisses it (not applied); `?` shows it through the one verb
-        if VERBS.contains(&act) || slipslide_word(act).is_some() || act.starts_with("crop-") || matches!(act, "pip key" | "pip unkey") || toptail_key(act) { // STRIACROPMORE (SR960): the crop chords' SR900 step words; NLE3ESLIPSTEP (SR752): the 10-frame words are keys, not VERBS: the same road; STRIAKXFORMKEYS (LEDGER SR9073): the key words through the face's one verb road; STRIATOPTAILKEYS (SR9232): the top / tail / extend words, the same road
+        if VERBS.contains(&act) || slipslide_word(act).is_some() || act.starts_with("crop-") || matches!(act, "pip key" | "pip unkey") || toptail_key(act) || swap_sync_key(act) { // STRIACROPMORE (SR960): the crop chords' SR900 step words; NLE3ESLIPSTEP (SR752): the 10-frame words are keys, not VERBS: the same road; STRIAKXFORMKEYS (LEDGER SR9073): the key words through the face's one verb road; STRIATOPTAILKEYS (SR9232): the top / tail / extend words, the same road; STRIASWAPSYNCKEYS (SR9297): the sync swap words (file tail)
             return self.verb(act);
         }
         let r = match act {
@@ -2631,6 +2632,7 @@ fn slipslide_word(v: &str) -> Option<String> { timeline_core::editor::slipslide_
     ("replace", "replace the clip's reel with the source from its in"), // STRIAREPLACEKEYS (SR9285)
     ("heal", "heal the selected through edits (none selected: all)"), // STRIACLIPHEALMORE (SR9281)
     ("play-around", "play two seconds around the playhead, then back"), // STRIAPLAYAROUNDMORE (SR9294)
+    ("swap-prev sync", "swap the selection and its mirrored tracks with the clip before it"), ("swap-next sync", "swap the selection and its mirrored tracks with the clip after it"), // STRIASWAPSYNCKEYS (SR9297)
 pub use timeline_core::editor::{HELP, help_phrase}; // STRIAKHELP (SR9128): the phrases and their lookup live in timeline_core, the one table the kernel Player reads too (file tail)
 /// NLE5DKEYSHELP (SR744): the help's inset from the band's top and left (px).
 const HELP_PAD: f32 = 4.0;
@@ -16179,4 +16181,9 @@ impl Face {
         }
         Some(true)
     }
+// ---- STRIASWAPSYNCKEYS (LEDGER SR9297): the sync swap chords take the key road to `Face::verb` (named tail block) ----
+/// STRIASWAPSYNCKEYS: the KEYS actions that are the sync swap words (not VERBS words: they carry an argument); `Face::key`
+/// sends them to `Face::verb`, which hands them to timeline_core's one dispatch (`swap-next sync` / `swap-prev sync`).
+fn swap_sync_key(act: &str) -> bool {
+    matches!(act, "swap-prev sync" | "swap-next sync")
 }

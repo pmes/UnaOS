@@ -6871,7 +6871,7 @@ impl Timeline {
         order.sort_by_key(|&(k, _)| (self.tracks[k].kind == Kind::Audio, k));
         let mut tl = self.clone();
         for (k, klo) in order {
-            let r = tl.swap_runs(k, klo, klo + (mid - lo), klo + (hi - lo));
+            let r = tl.swap_runs_carried(self, track, lo, hi, k, klo, klo + (mid - lo), klo + (hi - lo)); // STRIASWAPSYNCKEYS (SR9297): an audio swap judged without the transitions riding in this op (file tail)
             tl = if k == track { r? } else { r.map_err(|_| EditError::Swap)? };
         }
         Ok(tl)
@@ -7014,5 +7014,42 @@ impl Timeline {
             (Some(tr), Some(n)) => alloc::format!("{}{n}", if tr.kind == Kind::Video { "V" } else { "A" }),
             _ => String::from("-"),
         }
+// ---- STRIASWAPSYNCKEYS (LEDGER SR9297): the sync swap judges pins without the transitions that ride (named tail block) ----
+// Inside `swap_runs_sync` a carried video transition can land on a tick where a not-yet-swapped audio mirror has a cut of
+// the same sources (equal runs of one source): `crossfade_of` pairs by tick and source, so the audio swap would be pinned
+// by the very transition that rides with it (and swapping audio first is pinned by the ORIGINAL pairing in every case).
+// So an AUDIO participant's `swap_runs` runs on a probe of the working value with the participating video tracks'
+// non-black transitions strictly inside the span hidden; they are put back after (the audio swap moves no video clip) and
+// `validate` is the gate on the restored value, where the derived crossfade pairs again on the new cut. A derived pairing
+// with a NON-participating video track, an explicit record, a fade to / from silence and every outer-edge pin still pin.
+impl Timeline {
+    /// STRIASWAPSYNCKEYS: `swap_runs(k, klo, kmid, khi)` on the sync op's working value `self`; `orig` is the op's input,
+    /// `track` / `lo..hi` its selected run (see the block).
+    #[allow(clippy::too_many_arguments)]
+    fn swap_runs_carried(&self, orig: &Timeline, track: usize, lo: usize, hi: usize, k: usize, klo: usize, kmid: usize, khi: usize) -> Result<Timeline, EditError> {
+        if self.tracks.get(k).is_none_or(|t| t.kind != Kind::Audio) {
+            return self.swap_runs(k, klo, kmid, khi);
+        }
+        let Some(run) = orig.tracks.get(track).and_then(|t| t.clips.get(lo..hi)).filter(|r| !r.is_empty()) else {
+            return self.swap_runs(k, klo, kmid, khi);
+        };
+        let (s, e) = (run[0].at, run[run.len() - 1].end());
+        let vids: Vec<usize> = orig
+            .swap_mirrors(track, lo, hi)
+            .into_iter()
+            .map(|(v, _)| v)
+            .chain([track])
+            .filter(|&v| orig.tracks[v].kind == Kind::Video)
+            .collect();
+        let mut probe = self.clone();
+        for &v in &vids {
+            probe.tracks[v].transitions.retain(|x| x.from_black || x.to_black || x.at <= s || x.at >= e);
+        }
+        let mut tl = probe.swap_runs(k, klo, kmid, khi)?;
+        for &v in &vids {
+            tl.tracks[v].transitions = self.tracks[v].transitions.clone();
+        }
+        tl.validate().map_err(|_| EditError::Swap)?;
+        Ok(tl)
     }
 }

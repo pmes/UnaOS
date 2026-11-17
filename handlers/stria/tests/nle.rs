@@ -22132,3 +22132,34 @@ fn striaselectshort_face_notes() {
     assert_eq!(face.last_error.take(), Some(format!("select-short: {}", EditError::ShortLength)));
     println!("striaselectshort: gap note at 20 on V1, select-short 11 -> 6 clips");
 }
+
+// ---- STRIASWAPSYNCKEYS (LEDGER SR9297): the Ctrl+Alt+Shift arrow chords fire the sync swap words; the help names them (named tail block) ----
+
+/// On the fixture (V1 and A1 hold the same clips) `Ctrl+Alt+Shift+Right` (BrowserKey) does what `swap-next sync` does
+/// (B -> @25 on BOTH tracks, one undo step, the selection follows), `Ctrl+Alt+Shift+Left` swaps back; the help rows name
+/// both chords with their phrases.
+#[test]
+fn striaswapsynckeys_shift_chords_fire_sync_and_help() {
+    use stria::nle_face::{EditorState, Face, KEYS, PixelOrder, VERBS, help_phrase, help_rows, synth_fixture};
+    let (tl0, src) = synth_fixture();
+    let (a, b) = (tl0.tracks[0].clips[0].src, tl0.tracks[0].clips[1].src);
+    let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.select(0, 1).unwrap();
+    assert!(face.on(&bandy::SMessage::BrowserKey("Ctrl+Alt+Shift+Right".into())));
+    assert_eq!(face.last_error.take(), None);
+    let want = vec![Clip::new(a, 13, 23, 0), Clip::new(a, 23, 33, 10), Clip::new(b, 0, 10, 25)];
+    assert_eq!((&face.state.timeline.tracks[0].clips, &face.state.timeline.tracks[1].clips), (&want, &want));
+    assert_eq!((face.state.selection, face.state.undo_depth()), (Some((0, 2)), 1));
+    assert!(face.on(&bandy::SMessage::BrowserKey("Ctrl+Alt+Shift+Left".into())));
+    assert_eq!(face.last_error.take(), None);
+    assert_eq!(face.state.timeline, tl0);
+    assert_eq!((face.state.selection, face.state.undo_depth()), (Some((0, 1)), 2));
+    let rows = help_rows();
+    for (k, w) in [("Ctrl+Alt+Shift+Left", "swap-prev sync"), ("Ctrl+Alt+Shift+Right", "swap-next sync")] {
+        assert!(KEYS.contains(&(k, w)), "{k}");
+        assert!(!VERBS.contains(&w), "{w}: a key's word, no button");
+        assert!(rows.iter().any(|(keys, p)| *p == help_phrase(w) && keys.split(" / ").any(|x| x == k)), "{k} {w}");
+        assert_ne!(help_phrase(w), w, "{w} has a phrase");
+    }
+    println!("striaswapsynckeys: Ctrl+Alt+Shift+Right -> @25 on V1 and A1, Ctrl+Alt+Shift+Left back, help rows named");
+}
