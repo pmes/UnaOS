@@ -2414,12 +2414,12 @@ pub fn bin_point(i: usize) -> (f64, f64) {
 
 /// The source row under `(x, y)` on a `w` x `h` bin canvas: `Some(index into tl.sources)`, `None` off the canvas or
 /// under the last row.
-pub fn bin_hit(tl: &Timeline, w: u32, h: u32, x: f64, y: f64) -> Option<usize> {
+pub fn bin_hit(tl: &Timeline, w: u32, h: u32, x: f64, y: f64, bv: Option<&BinView>, facts: Option<&dyn Fn(crate::SourceId) -> Option<alloc::string::String>>) -> Option<usize> { // STRIABINSORT (SR9214): the slot read through THE shown order (file tail)
     if x < 0.0 || y < 0.0 || x >= w as f64 || y >= h as f64 {
         return None;
     }
     let i = (y / BIN_ROW_H as f64) as usize;
-    (i < tl.sources.len()).then_some(i)
+    bin_shown_at(tl, h, bv, facts, i) // STRIABINSORT (SR9214): slot -> the shown row's source index; `None, None` is the document order (file tail)
 }
 
 /// The word a click on bin row `i` sends: SR852's `insert <reel> 0 <duration>` (the reel's whole range at the playhead).
@@ -2429,13 +2429,13 @@ pub fn bin_word(tl: &Timeline, i: usize) -> Option<alloc::string::String> {
 
 /// Paint the bin on a `w` x `h` canvas in `order`: [`BG`], one [`ROW`]-striped row per source with its swatch and, through
 /// `labels`, `"<reel>  <HH:MM:SS:FF>  <kind>"`.
-pub fn paint_bin(tl: &Timeline, w: u32, h: u32, order: Order, mut labels: Option<&mut dyn Text>, facts: Option<&dyn Fn(crate::SourceId) -> Option<alloc::string::String>>) -> Vec<u8> { // STRIASEQBIN (SR9187): `facts` a row's reel facts after its kind (file tail)
+pub fn paint_bin(tl: &Timeline, w: u32, h: u32, order: Order, mut labels: Option<&mut dyn Text>, facts: Option<&dyn Fn(crate::SourceId) -> Option<alloc::string::String>>, bv: Option<&BinView>) -> Vec<u8> { // STRIASEQBIN (SR9187): `facts` a row's reel facts after its kind (file tail); STRIABINSORT (SR9214): `bv` the sort / filter (file tail)
     let mut c = Canvas::new(w, h, order);
     c.rect(0, 0, w as i64, h as i64, BG);
     let fps = tl.fps().unwrap_or(25).max(1);
-    let lx = BIN_PAD * 2 + BIN_SWATCH;
-    for (i, r) in bin_rows(tl).iter().enumerate() {
-        let y0 = bin_row_y(i);
+    let lx = BIN_PAD * 2 + BIN_SWATCH; let shown = bin_shown(tl, bv, facts); let top = bin_top(bv, shown.len(), h); if top > 0 { bin_header_paint(&mut c, w, bv, labels.as_mut().map(|t| &mut **t as &mut dyn Text), lx); } // STRIABINSORT (SR9214): THE shown order; the header only on a free slot (file tail)
+    for (i, (_, r)) in shown.iter().enumerate() { // STRIABINSORT (SR9214): the shown rows (file tail)
+        let y0 = bin_row_y(i + top); // STRIABINSORT (SR9214): under the header when it shows (file tail)
         if y0 >= h as i64 {
             break;
         }
@@ -2490,16 +2490,16 @@ mod striaprojectbin_tests {
     #[test]
     fn striaprojectbin_hit_maps_rows_and_refuses_off_canvas() {
         let tl = tl();
-        assert_eq!(bin_hit(&tl, 120, 100, 5.0, 0.0), Some(0));
-        assert_eq!(bin_hit(&tl, 120, 100, 5.0, 18.0), Some(1));
-        assert_eq!(bin_hit(&tl, 120, 100, 119.0, 71.9), Some(3));
-        assert_eq!(bin_hit(&tl, 120, 100, 5.0, 72.0), None, "under the last row");
-        assert_eq!(bin_hit(&tl, 120, 100, -1.0, 5.0), None);
-        assert_eq!(bin_hit(&tl, 120, 100, 120.0, 5.0), None);
-        assert_eq!(bin_hit(&tl, 120, 30, 5.0, 40.0), None, "past the canvas");
+        assert_eq!(bin_hit(&tl, 120, 100, 5.0, 0.0, None, None), Some(0));
+        assert_eq!(bin_hit(&tl, 120, 100, 5.0, 18.0, None, None), Some(1));
+        assert_eq!(bin_hit(&tl, 120, 100, 119.0, 71.9, None, None), Some(3));
+        assert_eq!(bin_hit(&tl, 120, 100, 5.0, 72.0, None, None), None, "under the last row");
+        assert_eq!(bin_hit(&tl, 120, 100, -1.0, 5.0, None, None), None);
+        assert_eq!(bin_hit(&tl, 120, 100, 120.0, 5.0, None, None), None);
+        assert_eq!(bin_hit(&tl, 120, 30, 5.0, 40.0, None, None), None, "past the canvas");
         for i in 0..4 {
             let (x, y) = bin_point(i);
-            assert_eq!(bin_hit(&tl, 120, 100, x, y), Some(i));
+            assert_eq!(bin_hit(&tl, 120, 100, x, y, None, None), Some(i));
         }
         let st = EditorState::new(tl.clone());
         let l = Layout::of_role(Role::Bin, 120, 100, &st);
@@ -2511,7 +2511,7 @@ mod striaprojectbin_tests {
     fn striaprojectbin_paint_rows_and_swatches() {
         let tl = tl();
         let (w, h) = (120u32, 100u32);
-        let c = paint_bin(&tl, w, h, Order::Rgba, None, None);
+        let c = paint_bin(&tl, w, h, Order::Rgba, None, None, None);
         assert_eq!(c.len(), (w * h * 4) as usize);
         let mid = |i: usize| bin_row_y(i) + BIN_ROW_H as i64 / 2;
         assert_eq!(px(&c, w, BIN_PAD + 1, mid(0)), clip_colour(0, Kind::Video));
@@ -2521,10 +2521,10 @@ mod striaprojectbin_tests {
         assert_eq!(px(&c, w, 100, mid(0)), ROW[0]);
         assert_eq!(px(&c, w, 100, mid(1)), ROW[1]);
         assert_eq!(px(&c, w, 100, 90), BG, "under the rows");
-        let b = paint_bin(&tl, w, h, Order::Bgra, None, None);
+        let b = paint_bin(&tl, w, h, Order::Bgra, None, None, None);
         let s = clip_colour(0, Kind::Video);
         assert_eq!(px(&b, w, BIN_PAD + 1, mid(0)), [s[2], s[1], s[0], s[3]]);
-        let short = paint_bin(&tl, w, 20, Order::Rgba, None, None);
+        let short = paint_bin(&tl, w, 20, Order::Rgba, None, None, None);
         assert_eq!(short.len(), (w * 20 * 4) as usize, "rows past the canvas are clipped");
     }
 }
@@ -9471,10 +9471,10 @@ mod striaseqbin_tests {
     fn striaseqbin_facts_ride_the_label() {
         let tl = tl();
         let mut rec = Rec(Vec::new());
-        paint_bin(&tl, 200, 60, Order::Rgba, Some(&mut rec as &mut dyn Text), Some(&facts as Facts));
+        paint_bin(&tl, 200, 60, Order::Rgba, Some(&mut rec as &mut dyn Text), Some(&facts as Facts), None);
         assert_eq!(rec.0, alloc::vec![alloc::string::String::from("A  00:00:02:00  V"), alloc::string::String::from("SHOT  00:00:00:07  -  seq 7..=9 4x4 @12")]);
         let mut plain = Rec(Vec::new());
-        paint_bin(&tl, 200, 60, Order::Rgba, Some(&mut plain as &mut dyn Text), None);
+        paint_bin(&tl, 200, 60, Order::Rgba, Some(&mut plain as &mut dyn Text), None, None);
         assert_eq!(plain.0[1], "SHOT  00:00:00:07  -", "no lookup: the row as before");
         assert_eq!(bin_facts_text(Some(&empty as Facts), SourceId(0)), "", "an empty answer adds nothing");
     }
@@ -9482,9 +9482,258 @@ mod striaseqbin_tests {
     #[test]
     fn striaseqbin_no_facts_same_bytes() {
         let tl = tl();
-        let want = paint_bin(&tl, 200, 60, Order::Rgba, None, None);
-        assert_eq!(paint_bin(&tl, 200, 60, Order::Rgba, None, Some(&none as Facts)), want);
-        assert_eq!(paint_bin(&tl, 200, 60, Order::Rgba, None, Some(&facts as Facts)), want, "facts ride the labels only");
+        let want = paint_bin(&tl, 200, 60, Order::Rgba, None, None, None);
+        assert_eq!(paint_bin(&tl, 200, 60, Order::Rgba, None, Some(&none as Facts), None), want);
+        assert_eq!(paint_bin(&tl, 200, 60, Order::Rgba, None, Some(&facts as Facts), None), want, "facts ride the labels only");
+    }
+}
+
+// ---- STRIABINSORT (LEDGER SR9214): the bin's sort and filter, THE shown-row order (named tail block) ----
+// The bin can be ordered and narrowed without touching the document: a face holds a [`BinView`] (the sort and the filter
+// text) and every reader of the bin's rows reads [`bin_shown`]: [`paint_bin`] paints its rows, [`bin_hit`] maps a slot to
+// the shown row's index into `Timeline::sources`, the witness lists them. The default view (document order, no filter) is
+// exactly [`bin_rows`] in order, so every golden stays byte-identical. When the view is not the default its header names
+// it on slot 0, but only when the shown rows leave a free slot on the canvas: a sort never hides a row.
+
+/// The bin's order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum BinSort {
+    /// `Timeline::sources` order (the default).
+    #[default]
+    Doc,
+    /// By reel name (byte order).
+    Name,
+    /// By duration, shortest first.
+    Dur,
+    /// By kind: V, A, AV, then unused.
+    Kind,
+}
+
+impl BinSort {
+    /// The words, in the cycle's order.
+    pub const NAMES: [&'static str; 4] = ["doc", "name", "dur", "kind"];
+    /// The order a word names.
+    pub fn named(w: &str) -> Option<BinSort> {
+        match w {
+            "doc" => Some(BinSort::Doc),
+            "name" => Some(BinSort::Name),
+            "dur" => Some(BinSort::Dur),
+            "kind" => Some(BinSort::Kind),
+            _ => None,
+        }
+    }
+    /// The order's word.
+    pub fn name(self) -> &'static str {
+        match self {
+            BinSort::Doc => "doc",
+            BinSort::Name => "name",
+            BinSort::Dur => "dur",
+            BinSort::Kind => "kind",
+        }
+    }
+    /// The next order in the cycle doc -> name -> dur -> kind -> doc.
+    pub fn next(self) -> BinSort {
+        match self {
+            BinSort::Doc => BinSort::Name,
+            BinSort::Name => BinSort::Dur,
+            BinSort::Dur => BinSort::Kind,
+            BinSort::Kind => BinSort::Doc,
+        }
+    }
+}
+
+/// A face's view of its bin: the order and the filter text (empty: every row). Not part of the document.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct BinView {
+    pub sort: BinSort,
+    pub filter: alloc::string::String,
+}
+
+impl BinView {
+    /// Document order, no filter.
+    pub fn is_default(&self) -> bool {
+        self.sort == BinSort::Doc && self.filter.is_empty()
+    }
+    /// The header's text: `sort: <order>` and / or `filter: <text>` (the parts not default, two spaces apart); `None`
+    /// for the default view.
+    pub fn header(&self) -> Option<alloc::string::String> {
+        let mut parts: Vec<alloc::string::String> = Vec::new();
+        if self.sort != BinSort::Doc {
+            parts.push(alloc::format!("sort: {}", self.sort.name()));
+        }
+        if !self.filter.is_empty() {
+            parts.push(alloc::format!("filter: {}", self.filter));
+        }
+        (!parts.is_empty()).then(|| parts.join("  "))
+    }
+}
+
+/// The sort rank of a kind: V, A, AV, unused.
+fn bin_kind_rank(k: BinKind) -> u8 {
+    match k {
+        BinKind::Video => 0,
+        BinKind::Audio => 1,
+        BinKind::Both => 2,
+        BinKind::Unused => 3,
+    }
+}
+
+/// THE bin's shown rows: [`bin_rows`] with each row's index into `Timeline::sources`, kept when the view's filter is empty
+/// or the reel or the row's `facts` contains it (ASCII case-insensitive), then stably sorted by the view's order (ties
+/// keep document order). `None` or the default view: every row in document order.
+pub fn bin_shown(tl: &Timeline, bv: Option<&BinView>, facts: Option<&dyn Fn(crate::SourceId) -> Option<alloc::string::String>>) -> Vec<(usize, BinRow)> {
+    let mut rows: Vec<(usize, BinRow)> = bin_rows(tl).into_iter().enumerate().collect();
+    let Some(v) = bv else { return rows };
+    let needle = v.filter.to_ascii_lowercase();
+    if !needle.is_empty() {
+        let has = |s: &str| s.to_ascii_lowercase().contains(needle.as_str());
+        rows.retain(|(_, r)| has(r.reel.as_str()) || facts.and_then(|f| f(r.src)).is_some_and(|t| has(t.as_str())));
+    }
+    match v.sort {
+        BinSort::Doc => {}
+        BinSort::Name => rows.sort_by(|a, b| a.1.reel.cmp(&b.1.reel)),
+        BinSort::Dur => rows.sort_by_key(|r| r.1.duration),
+        BinSort::Kind => rows.sort_by_key(|r| bin_kind_rank(r.1.kind)),
+    }
+    rows
+}
+
+/// The slots the header takes on an `h` px bin showing `shown` rows: 1 when the view is not the default AND a free slot
+/// is left under the rows, else 0 (a sort never hides a row).
+pub fn bin_top(bv: Option<&BinView>, shown: usize, h: u32) -> usize {
+    usize::from(bv.is_some_and(|v| !v.is_default()) && shown < (h / BIN_ROW_H) as usize)
+}
+
+/// Slot `i` of an `h` px bin under the view: the shown row's index into `Timeline::sources`; `None` on the header's slot
+/// and under the last shown row.
+pub fn bin_shown_at(tl: &Timeline, h: u32, bv: Option<&BinView>, facts: Option<&dyn Fn(crate::SourceId) -> Option<alloc::string::String>>, i: usize) -> Option<usize> {
+    let shown = bin_shown(tl, bv, facts);
+    let top = bin_top(bv, shown.len(), h);
+    i.checked_sub(top).and_then(|k| shown.get(k)).map(|r| r.0)
+}
+
+/// The header label on slot 0 (through `labels`; nothing without labels or for the default view).
+pub fn bin_header_paint(c: &mut Canvas, w: u32, bv: Option<&BinView>, labels: Option<&mut dyn Text>, lx: i64) {
+    if let (Some(text), Some(s)) = (labels, bv.and_then(BinView::header)) {
+        text.text(c, &s, lx as f32, 13.0, (lx as i32, w as i32));
+    }
+}
+
+#[cfg(test)]
+mod striabinsort_tests {
+    use super::*;
+    use crate::{Clip, SourceId, Timeline};
+
+    /// Records every label the painter draws.
+    struct Rec(Vec<alloc::string::String>);
+
+    impl Text for Rec {
+        fn text(&mut self, _c: &mut Canvas, s: &str, _x: f32, _baseline: f32, _clip: (i32, i32)) {
+            self.0.push(alloc::string::String::from(s));
+        }
+    }
+
+    /// C (50, on V1), a (10, on A1), B (30, on no track), SHOT (20, on V1) at 25 fps.
+    fn tl() -> Timeline {
+        let mut tl = Timeline::new(25);
+        let c = tl.add_source("C", 50);
+        let a = tl.add_source("a", 10);
+        tl.add_source("B", 30);
+        let s = tl.add_source("SHOT", 20);
+        tl.add_track(Kind::Video);
+        tl.add_track(Kind::Audio);
+        tl.tracks[0].clips = alloc::vec![Clip::new(c, 0, 10, 0), Clip::new(s, 0, 10, 10)];
+        tl.tracks[1].clips = alloc::vec![Clip::new(a, 0, 10, 0)];
+        tl
+    }
+
+    type Facts<'a> = &'a dyn Fn(SourceId) -> Option<alloc::string::String>;
+
+    fn facts(id: SourceId) -> Option<alloc::string::String> {
+        (id == SourceId(2)).then(|| alloc::string::String::from("seq 1..=30 4x4 @25"))
+    }
+
+    fn view(sort: BinSort, filter: &str) -> BinView {
+        BinView { sort, filter: alloc::string::String::from(filter) }
+    }
+
+    fn reels(rows: &[(usize, BinRow)]) -> Vec<&str> {
+        rows.iter().map(|r| r.1.reel.as_str()).collect()
+    }
+
+    #[test]
+    fn striabinsort_default_is_document_order() {
+        let tl = tl();
+        let doc: Vec<(usize, BinRow)> = bin_rows(&tl).into_iter().enumerate().collect();
+        assert_eq!(bin_shown(&tl, None, None), doc);
+        assert_eq!(bin_shown(&tl, Some(&BinView::default()), Some(&facts as Facts)), doc);
+        assert!(BinView::default().is_default());
+        assert_eq!(BinView::default().header(), None);
+        assert_eq!(bin_top(Some(&BinView::default()), 0, 200), 0);
+    }
+
+    #[test]
+    fn striabinsort_sort_orders_stably() {
+        let tl = tl();
+        let by = |s: BinSort| reels(&bin_shown(&tl, Some(&view(s, "")), None)).join(" ");
+        assert_eq!(by(BinSort::Doc), "C a B SHOT");
+        assert_eq!(by(BinSort::Name), "B C SHOT a", "byte order: capitals first");
+        assert_eq!(by(BinSort::Dur), "a SHOT B C");
+        assert_eq!(by(BinSort::Kind), "C SHOT a B", "V (C, SHOT in document order), A, unused");
+        assert_eq!(BinSort::NAMES.map(|w| BinSort::named(w).unwrap().name()), BinSort::NAMES);
+        assert_eq!(BinSort::Kind.next(), BinSort::Doc);
+        assert_eq!(BinSort::named("size"), None);
+    }
+
+    #[test]
+    fn striabinsort_filter_reel_or_facts() {
+        let tl = tl();
+        assert_eq!(reels(&bin_shown(&tl, Some(&view(BinSort::Doc, "sh")), None)), alloc::vec!["SHOT"], "case-insensitive reel");
+        assert_eq!(reels(&bin_shown(&tl, Some(&view(BinSort::Doc, "SEQ")), Some(&facts as Facts))), alloc::vec!["B"], "the facts");
+        assert!(bin_shown(&tl, Some(&view(BinSort::Doc, "SEQ")), None).is_empty(), "no lookup: reels only");
+        let both = bin_shown(&tl, Some(&view(BinSort::Dur, "c")), None);
+        assert_eq!(reels(&both), alloc::vec!["C"]);
+        assert_eq!(both[0].0, 0, "the row keeps its source index");
+        assert_eq!(view(BinSort::Dur, "c").header().as_deref(), Some("sort: dur  filter: c"));
+        assert_eq!(view(BinSort::Doc, "c").header().as_deref(), Some("filter: c"));
+    }
+
+    #[test]
+    fn striabinsort_hit_maps_shown_row_to_source() {
+        let tl = tl();
+        let dur = view(BinSort::Dur, "");
+        // 4 rows on a 72 px (4-slot) canvas: no free slot, no header; slot 0 is `a` (source 1).
+        assert_eq!(bin_top(Some(&dur), 4, 72), 0);
+        assert_eq!(bin_hit(&tl, 120, 72, 5.0, 1.0, Some(&dur), None), Some(1));
+        assert_eq!(bin_hit(&tl, 120, 72, 5.0, 55.0, Some(&dur), None), Some(0), "C is last by duration");
+        // A 100 px canvas has a free slot: the header takes slot 0, rows follow.
+        assert_eq!(bin_top(Some(&dur), 4, 100), 1);
+        assert_eq!(bin_hit(&tl, 120, 100, 5.0, 1.0, Some(&dur), None), None, "the header slot");
+        assert_eq!(bin_hit(&tl, 120, 100, 5.0, 19.0, Some(&dur), None), Some(1));
+        let f = view(BinSort::Doc, "sh");
+        assert_eq!(bin_hit(&tl, 120, 100, 5.0, 19.0, Some(&f), None), Some(3), "the one shown row is SHOT");
+        assert_eq!(bin_hit(&tl, 120, 100, 5.0, 37.0, Some(&f), None), None, "under the shown rows");
+        for i in 0..4 {
+            let (x, y) = bin_point(i);
+            assert_eq!(bin_hit(&tl, 120, 100, x, y, Some(&BinView::default()), None), Some(i), "the default view is the document order");
+        }
+    }
+
+    #[test]
+    fn striabinsort_paint_default_same_bytes_header_when_set() {
+        let tl = tl();
+        let want = paint_bin(&tl, 200, 100, Order::Rgba, None, None, None);
+        assert_eq!(paint_bin(&tl, 200, 100, Order::Rgba, None, None, Some(&BinView::default())), want);
+        let mut rec = Rec(Vec::new());
+        paint_bin(&tl, 200, 100, Order::Rgba, Some(&mut rec as &mut dyn Text), None, Some(&view(BinSort::Dur, "")));
+        assert_eq!(rec.0[0], "sort: dur", "a free slot: the header names the view");
+        assert_eq!(rec.0[1], "a  00:00:00:10  A");
+        assert_eq!(rec.0.len(), 5);
+        let mut full = Rec(Vec::new());
+        paint_bin(&tl, 200, 72, Order::Rgba, Some(&mut full as &mut dyn Text), None, Some(&view(BinSort::Dur, "")));
+        assert_eq!(full.0.len(), 4, "every slot needed: no header, no row hidden");
+        assert_eq!(full.0[3], "C  00:00:02:00  V");
+        assert_ne!(paint_bin(&tl, 200, 100, Order::Rgba, None, None, Some(&view(BinSort::Dur, ""))), want, "the rows move");
     }
 }
 

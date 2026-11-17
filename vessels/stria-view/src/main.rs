@@ -214,6 +214,7 @@ fn token(face: &Face, tok: &str) -> Option<Vec<SMessage>> {
         ["seq", reel, pat @ ..] => SMessage::Input { target: SURFACE.into(), text: format!("seq {reel} {}", pat.join(":")) }, // STRIASEQIMPORT (SR9122): `seq:SHOT:<dir>/f_%04d.png@12` (a `:` in the path survives)
         ["seq-relink", reel, pat @ ..] => SMessage::Input { target: SURFACE.into(), text: format!("seq-relink {reel} {}", pat.join(":")) }, // STRIASEQRELINK (SR9174): `seq-relink:SHOT:<dir>/f_%04d.png` (a `:` in the path survives)
         [w @ ("transition-all" | "transition-none"), args @ ..] => SMessage::Input { target: SURFACE.into(), text: std::iter::once(*w).chain(args.iter().copied()).collect::<Vec<&str>>().join(" ") }, // STRIATRANSITIONALL (SR9217): `transition-all:W001:6`, `transition-none`
+        [w @ ("bin-sort" | "bin-filter"), rest @ ..] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {}", rest.join(":")).trim_end().to_string() }, // STRIABINSORT (SR9214): `bin-sort:dur`, `bin-filter:shot` (bare: cycle / clear)
         ["help"] => SMessage::Input { target: SURFACE.into(), text: "help".into() }, ["find", q] => SMessage::ConsoleInput(q.to_string()), // NLE5DKEYSHELP (SR744) / NLE5DKEYSHELPBUTTON (SR765): the keys help word and button; STRIAHELPMORE (SR977): `find:<q>` the bar field's Enter
         _ => return None,
     };
@@ -599,6 +600,7 @@ fn transport() -> TetraNode {
         button("split-all", "Split All"), button("split-sel", "Split Sel"), // STRIARAZORALL (SR9205): cut every track / the selected clips at the playhead (one undo step)
         button("track-lock", "Lock"), // STRIATRACKLOCK (SR9200): lock / unlock the selected clip's track (help stays the last button)
         button("select-fwd", "Select >"), button("select-back", "Select <"), button("select-track", "Select Track"), // STRIASELECTFWD (SR9216): the clips from the playhead on / up to it / on the track (THE `select-fwd` / `select-back` / `select-track` verbs)
+        button("bin-sort", "Sort"), button("bin-filter", "All"), // STRIABINSORT (SR9214): the bin's next order; the filter cleared
         TetraNode::TextField { id: nle_face::HELP_FIELD.into(), placeholder: "find a key".into(), action: quartzite::tetra::TextAction::ConsoleInput, secret: false }, button("headers", "Hdr"), button("label", "Label"), button("help", "?"), // STRIAUNDOHISTORY (SR876): the undo history on the message line; NLE5DKEYSHELPBUTTON (SR765): the keys help overlay on / off (THE `help` verb, like `?`); STRIAAUDIOCROSSFADE (SR860): Xfade puts / takes the selected audio clip's head crossfade; STRIAXFADECURVEBUTTON (SR925): Curve swaps its curve linear / equal; STRIAHELPMORE (SR977): the help query field before it; STRIATRACKSTHREE (SR9038): the track header column on / off; STRIACLIPLABEL (SR9203): the selection's colour label stepped (THE `label` verb)
     ])
 }
@@ -1104,7 +1106,7 @@ mod striainsertoverwrite_tests {
     fn striainsertoverwrite_buttons_and_token() {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
-        assert_eq!(ids[ids.len() - 16..], ["insert", "overwrite", "insert-marked", "overwrite-marked", "insert-all", "insert-marked-all", "target", "source", "src-prev", "src-next", "src-in", "src-out", "unload", "match", "match-back", "help"]); // STRIAINSERTMARKS (SR905); STRIAINSERTMARKSKEYSNEXT (SR985); STRIASOURCEVIEWER (SR9045): the source monitor's six buttons before help; STRIAMATCHFRAME (SR9201): match before help; STRIAMATCHREVERSE (SR9224): match-back before help
+        assert_eq!(ids[ids.len() - 18..], ["insert", "overwrite", "insert-marked", "overwrite-marked", "insert-all", "insert-marked-all", "target", "source", "src-prev", "src-next", "src-in", "src-out", "unload", "match", "match-back", "bin-sort", "bin-filter", "help"]); // STRIAINSERTMARKS (SR905); STRIAINSERTMARKSKEYSNEXT (SR985); STRIASOURCEVIEWER (SR9045): the source monitor's six buttons before help; STRIAMATCHFRAME (SR9201): match before help; STRIAMATCHREVERSE (SR9224): match-back before help; STRIABINSORT (SR9214): the bin's view buttons before help
         let mut f = face();
         let a1 = f.state.timeline.tracks[1].clone();
         let errors = drive(&mut f, "at:12:0,ruler:15,insert");
@@ -1950,7 +1952,7 @@ fn bin_route(c: &Cli, map: &SurfaceMap, face: Face) -> Face {
 fn bin_token(face: &mut Face, tok: &str) -> Option<Vec<SMessage>> {
     let row = tok.strip_prefix("bin:")?.parse::<usize>().ok()?;
     let b = face.bin()?;
-    let (x, y) = timeline_core::view::bin_point(row);
+    let (x, y) = timeline_core::view::bin_point(row + face.bin_top()); // STRIABINSORT (SR9214): the SHOWN row, under the header when it shows (file tail)
     face.on(&SMessage::BrowserClick(x, y, b.n));
     Some(Vec::new())
 }
@@ -1963,11 +1965,11 @@ fn bin_json(c: &Cli, face: &Face) -> String {
     }
     let tl = &face.state.timeline;
     let fps = tl.fps().unwrap_or(25);
-    let rows: Vec<String> = timeline_core::view::bin_rows(tl)
+    let rows: Vec<String> = bin_shown_rows(face) // STRIABINSORT (SR9214): THE shown order (file tail)
         .iter()
         .map(|r| format!("{{\"reel\":\"{}\",\"dur\":\"{}\",\"kind\":\"{}\"{}}}", r.reel.replace('"', "'"), edl::timecode(r.duration, fps), r.kind.name(), bin_facts_json(face, r.src))) // STRIASEQBIN (SR9187): `"facts"` when the reel has some (file tail)
         .collect();
-    format!(",\"bin\":[{}]", rows.join(","))
+    format!(",\"bin\":[{}]", rows.join(",")) + &bin_view_json(face) // STRIABINSORT (SR9214): the view, when not the default (file tail)
 }
 
 #[cfg(test)]
@@ -4349,5 +4351,51 @@ mod striatransitionall_tests {
         assert_eq!(errors, vec!["transition-all: cut at V1 10: transition is longer than a clip's handle".to_string()]);
         assert_eq!((face.state.timeline == tl, face.state.undo_depth()), (true, 2));
         println!("striatransitionall: do words -> {errors:?}");
+
+// ---- STRIABINSORT (LEDGER SR9214): the witness's bin rows in THE shown order, its view named (named tail block) ----
+/// STRIABINSORT: the bin's rows as the face shows them (timeline_core view's `bin_shown` under `Face::bin_view` and the
+/// face's facts), the one order the painter and the click read.
+fn bin_shown_rows(face: &Face) -> Vec<timeline_core::view::BinRow> {
+    let facts = |id: timeline_core::SourceId| face.bin_facts(id);
+    timeline_core::view::bin_shown(&face.state.timeline, Some(face.bin_view()), Some(&facts as &dyn Fn(timeline_core::SourceId) -> Option<String>)).into_iter().map(|(_, r)| r).collect()
+}
+
+/// STRIABINSORT: `,"binview":"<header>"` (`sort: <order>` / `filter: <text>`) whenever the view is not the default, even
+/// when the canvas leaves no slot for the painted header; empty for the default view (the line unchanged).
+fn bin_view_json(face: &Face) -> String {
+    face.bin_view().header().map(|h| format!(",\"binview\":\"{}\"", h.replace('\\', "/").replace('"', "'"))).unwrap_or_default()
+}
+
+#[cfg(test)]
+mod striabinsort_tests {
+    use super::*;
+
+    fn bin_cli() -> Cli {
+        Cli { edl: None, synth: true, fps: 25, srcs: Vec::new(), size: (320, 160), script: None, out: None, labels: false, two: false, split: true, mute: false, bin: true }
+    }
+
+    /// The two buttons sit just before `help`; `bin-sort:name` + `bin-filter:b` narrow the witness's bin rows to B and name
+    /// the view; `bin:0` with the header on its slot is B's row (SR852's insert), and bare `bin-filter` restores both rows
+    /// with no `binview` field.
+    #[test]
+    fn striabinsort_bin_json_follows_the_view() {
+        let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
+        let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
+        assert_eq!(ids[ids.len() - 3..], ["bin-sort", "bin-filter", "help"]);
+        let c = bin_cli();
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = route(&c, Face::new(EditorState::new(tl), src, c.size, PixelOrder::Rgba, false));
+        let errors = drive(&mut face, "bin-sort:name,bin-filter:b");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(bin_json(&c, &face), r#","bin":[{"reel":"B","dur":"00:00:02:00","kind":"AV"}],"binview":"sort: name  filter: b""#);
+        assert_eq!(face.state.undo_depth(), 0, "a view, not an edit");
+        assert_eq!(face.bin_top(), 1, "one row on a two-row canvas: the header shows");
+        let errors = drive(&mut face, "bin:0");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.state.undo_depth(), 1, "bin:0 is the shown row B, not the header");
+        assert_eq!(face.state.timeline.tracks[0].clips.iter().filter(|k| k.src == timeline_core::SourceId(1)).count(), 2);
+        drive(&mut face, "bin-filter,bin-sort:doc");
+        assert_eq!(bin_json(&c, &face), r#","bin":[{"reel":"A","dur":"00:00:02:00","kind":"AV"},{"reel":"B","dur":"00:00:02:00","kind":"AV"}]"#);
+        println!("striabinsort witness: bin-sort:name,bin-filter:b -> bin [B] binview `sort: name  filter: b`; bin:0 inserts B");
     }
 }

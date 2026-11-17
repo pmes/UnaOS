@@ -19969,4 +19969,89 @@ fn striatransitionall_face_names_the_refused_cut() {
     assert_eq!(f.state.timeline, tl.add_transition(0, 10, timeline_core::TransitionKind::Dissolve, 4).unwrap());
     assert_eq!(f.state.undo_depth(), 1);
     println!("striatransitionall: face refusal names V1 10; transition-all 4 -> one undo step");
+
+// ---- STRIABINSORT (LEDGER SR9214): the bin's sort and filter words read THE shown order (named tail block) ----
+// `bin-sort` / `bin-filter` set the face's bin view only (no undo step, not dirty, the timeline untouched); the click reads
+// timeline_core view's `bin_shown` through `bin_hit`, so a sorted or narrowed bin inserts the reel it shows. Written, not
+// run here.
+
+/// The synth fixture plus C (25 frames, on no track): a three-row bin on a 54 px canvas.
+fn striabinsort_face() -> (Face, Timeline) {
+    let (mut tl, src) = synth_fixture();
+    tl.add_source("C", 25);
+    let face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false).on_surfaces(0, 1).with_bin(2);
+    (face, tl)
+}
+
+fn striabinsort_reels(face: &Face) -> Vec<String> {
+    let facts = |id: SourceId| face.bin_facts(id);
+    timeline_core::view::bin_shown(&face.state.timeline, Some(face.bin_view()), Some(&facts as &dyn Fn(SourceId) -> Option<String>)).into_iter().map(|(_, r)| r.reel).collect()
+}
+
+fn striabinsort_click(face: &mut Face, slot: usize) -> bool {
+    let (x, y) = timeline_core::view::bin_point(slot);
+    face.on(&bandy::SMessage::BrowserClick(x, y, 2))
+}
+
+#[test]
+fn striabinsort_words_order_and_narrow_without_undo() {
+    let (mut face, tl) = striabinsort_face();
+    assert_eq!(striabinsort_reels(&face), ["A", "B", "C"], "document order by default");
+    assert!(face.verb("bin-sort dur"));
+    assert_eq!(striabinsort_reels(&face), ["C", "A", "B"], "shortest first, ties in document order");
+    assert!(face.verb("bin-sort name"));
+    assert_eq!(striabinsort_reels(&face), ["A", "B", "C"]);
+    assert!(face.verb("bin-sort kind"));
+    assert_eq!(striabinsort_reels(&face), ["A", "B", "C"], "AV, AV, unused");
+    assert!(face.verb("bin-sort dur"));
+    assert!(face.verb("bin-filter b"));
+    assert_eq!(striabinsort_reels(&face), ["B"], "case-insensitive");
+    assert_eq!(face.bin_view().header().as_deref(), Some("sort: dur  filter: b"));
+    assert!(face.last_error.is_none(), "{:?}", face.last_error);
+    assert_eq!((&face.state.timeline, face.state.undo_depth(), face.dirty()), (&tl, 0, false), "a view, not an edit");
+    println!("striabinsort: bin-sort dur -> C A B; bin-filter b -> B; no undo step, not dirty");
+}
+
+#[test]
+fn striabinsort_click_reads_the_shown_order() {
+    let (mut face, tl) = striabinsort_face();
+    assert!(face.verb("bin-sort dur"));
+    assert_eq!(face.bin_top(), 0, "three rows on three slots: no header, no row hidden");
+    assert!(striabinsort_click(&mut face, 0));
+    assert_eq!(face.last_error.take(), Some(format!("insert C 0 25: {}", EditError::NoTrack)), "slot 0 is C, shortest");
+    assert!(face.verb("bin-filter B"));
+    assert_eq!(face.bin_top(), 1, "one shown row leaves a slot: the header shows");
+    assert!(!striabinsort_click(&mut face, 0), "the header slot is no row");
+    face.state.deselect();
+    face.state.seek(15);
+    assert!(striabinsort_click(&mut face, 1));
+    assert!(face.last_error.is_none(), "{:?}", face.last_error);
+    assert_eq!(face.state.timeline, tl.place(0, Clip::new(SourceId(1), 0, 50, 15), timeline_core::Mode::Insert).unwrap(), "B inserted");
+    assert_eq!(face.state.undo_depth(), 1, "the insert's one step; the view words added none");
+    println!("striabinsort: sorted slot 0 = C (refused, no track); filtered slot 1 = B inserted at 15");
+}
+
+#[test]
+fn striabinsort_unknown_order_refused() {
+    let (mut face, tl) = striabinsort_face();
+    assert!(face.verb("bin-sort size"));
+    assert_eq!(face.last_error.take().as_deref(), Some("bin-sort: unknown order size (doc|name|dur|kind)"));
+    assert!(face.bin_view().is_default());
+    assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl, 0));
+}
+
+#[test]
+fn striabinsort_bare_sort_cycles_bare_filter_clears() {
+    let (mut face, _) = striabinsort_face();
+    let mut seen = Vec::new();
+    for _ in 0..4 {
+        assert!(face.verb("bin-sort"));
+        seen.push(face.bin_view().sort.name());
+    }
+    assert_eq!(seen, ["name", "dur", "kind", "doc"]);
+    assert!(face.verb("bin-filter  sh ot "));
+    assert_eq!(face.bin_view().filter, "sh ot", "the rest of the line, trimmed");
+    assert!(face.verb("bin-filter"));
+    assert!(face.bin_view().is_default(), "bare clears");
+    assert!(face.last_error.is_none(), "{:?}", face.last_error);
 }
