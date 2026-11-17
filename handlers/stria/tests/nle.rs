@@ -25705,4 +25705,40 @@ fn striaselectionnote_face_note() {
     assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("selection: 2 clips on 2 tracks, 00:00:00:00 .. 00:00:01:10, 2 linked")));
     assert_eq!(face.state.undo_depth(), depth + 1, "link only");
     println!("striaselectionnote: {:?}", face.note);
+
+// ---- STRIAMARKERSELECTION (LEDGER SR9418): marker-selection marks every selected clip start (named tail block) ----
+
+/// `marker-selection` is a transport word before `help`; through `Face::verb` it drops a marker (THE `M<n>` names) at
+/// every unmarked start of the selected set (all tracks) as ONE undo step, notes the count, and words a refusal true.
+#[test]
+fn striamarkerselection_face_marks_selected_starts_once() {
+    let help = VERBS.iter().position(|v| *v == "help").unwrap();
+    let i = VERBS.iter().position(|x| *x == "marker-selection").expect("marker-selection is a VERBS word");
+    assert!(i < help, "marker-selection before help");
+    let (tl, src) = synth_fixture();
+    let tl0 = tl.clone();
+    let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+    assert!(f.verb("marker-selection"));
+    assert_eq!(f.last_error.take().as_deref(), Some("marker-selection: nothing selected"));
+    assert_eq!(f.state.undo_depth(), 0, "a refusal is no undo step");
+    f.state.select(0, 0).unwrap();
+    f.state.select_add(1, 2).unwrap();
+    assert!(f.verb("marker-selection"));
+    assert_eq!(f.last_error.take(), None);
+    assert_eq!(f.note.take().as_deref(), Some("marker-selection: 2 markers added"));
+    let got: Vec<(i64, String)> = f.state.timeline.markers.iter().map(|m| (m.at, m.name.clone())).collect();
+    assert_eq!(got, vec![(0, "M1".to_string()), (25, "M2".to_string())]);
+    assert_eq!(f.state.undo_depth(), 1);
+    assert!(f.dirty(), "marker-selection edits the document");
+    assert!(f.verb("marker-selection"));
+    assert_eq!(f.last_error.take().as_deref(), Some("marker-selection: every selected clip start is marked"));
+    assert_eq!(f.note.take(), None);
+    assert_eq!(f.state.undo_depth(), 1);
+    f.state.select_add(0, 1).unwrap();
+    assert!(f.verb("marker-selection"));
+    assert_eq!(f.note.take().as_deref(), Some("marker-selection: 1 marker added"));
+    assert!(f.verb("undo"));
+    assert!(f.verb("undo"));
+    assert_eq!(f.state.timeline, tl0);
+    println!("striamarkerselection: none refused, V1#0 + A1#2 -> 2 markers (M1 M2), again refused, + V1#1 -> 1");
 }
