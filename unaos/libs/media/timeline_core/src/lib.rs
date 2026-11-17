@@ -5577,5 +5577,53 @@ mod striareversehandle_tests {
         assert_eq!(lay(0x1_0000), Ok(alloc::vec![a(5, 15, 0)]), "forward unchanged");
         assert_eq!(lay(0), Err(EditError::Rate), "a dwell stays refused");
         std::println!("striareversehandle: elst rate -1 -> reversed 5..15; rate 0 -> {}", EditError::Rate);
+// ---- STRIACHAPTERSCLIRANGE (LEDGER SR9154): the export range of the marks, lifted from the face (named tail block) ----
+// THE export-range rule of the document's `* UNA MARK` marks, read by the host face (`nle_face::Face::export_range` /
+// `range_check` delegate here) and by `nle export` (tools/nle `export_span`): both marks set -> `in..min(out, end)`
+// (never below `in`); otherwise `None`, the whole timeline. A marked range holding no tick is refused by name.
+
+impl Timeline {
+    /// The range an export takes: `in..min(out, end)` when both marks are set; `None` (the whole timeline) otherwise.
+    /// The range is empty when an edit shortened the timeline to the in mark or before it ([`Timeline::range_check`] refuses).
+    pub fn export_range(&self) -> Option<core::ops::Range<i64>> {
+        match self.marks {
+            (Some(a), Some(b)) => Some(a..b.min(self.end()).max(a)),
+            _ => None,
+        }
+    }
+
+    /// A marked `range` holding no tick of the timeline is refused by name: `the marks <in>..<out> are past the
+    /// timeline's end <end>`; the whole timeline (`None`) or a non-empty range passes.
+    pub fn range_check(&self, range: &Option<core::ops::Range<i64>>) -> Result<(), String> {
+        match (range, self.marks.0, self.marks.1) {
+            (Some(r), Some(a), Some(b)) if r.is_empty() => Err(alloc::format!("the marks {a}..{b} are past the timeline's end {}", self.end())),
+            _ => Ok(()),
+        }
+    }
+}
+
+#[cfg(test)]
+mod striachaptersclirange_tests {
+    use super::*;
+
+    /// STRIACHAPTERSCLIRANGE M3: both marks give `in..min(out, end)`; one mark or none is the whole timeline; an out past
+    /// the end is clipped; a range past the end is empty and refused by name.
+    #[test]
+    fn striachaptersclirange_export_range() {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        tl.add_track(Kind::Video);
+        tl.tracks[0].clips = alloc::vec![Clip::new(a, 0, 40, 0)];
+        assert_eq!(tl.export_range(), None);
+        assert_eq!(tl.range_check(&None), Ok(()));
+        let m = tl.set_marks((Some(5), Some(15))).unwrap();
+        assert_eq!(m.export_range(), Some(5..15));
+        assert_eq!(m.range_check(&m.export_range()), Ok(()));
+        assert_eq!(tl.set_marks((None, Some(15))).unwrap().export_range(), None);
+        assert_eq!(tl.set_marks((Some(5), None)).unwrap().export_range(), None);
+        assert_eq!(tl.set_marks((Some(10), Some(90))).unwrap().export_range(), Some(10..40));
+        let past = tl.set_marks((Some(50), Some(60))).unwrap();
+        assert_eq!(past.export_range(), Some(50..50));
+        assert_eq!(past.range_check(&past.export_range()), Err(String::from("the marks 50..60 are past the timeline's end 40")));
     }
 }

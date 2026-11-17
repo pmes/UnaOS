@@ -2340,17 +2340,11 @@ impl Face {
     /// The range an `export` takes: `in..min(out, end)` when both marks are set; `None` (the whole timeline) otherwise.
     /// The range is empty when an edit shortened the timeline to the in mark or before it ([`Face::range_check`] refuses).
     pub fn export_range(&self) -> Option<std::ops::Range<i64>> {
-        match self.state.timeline.marks { // NLE5DRANGESAVE (SR723)
-            (Some(a), Some(b)) => Some(a..b.min(self.state.timeline.end()).max(a)),
-            _ => None,
-        }
+        self.state.timeline.export_range() // NLE5DRANGESAVE (SR723); STRIACHAPTERSCLIRANGE (SR9154): THE rule, lifted onto the Timeline (timeline_core lib.rs tail) so `nle export` reads it too
     }
     /// A marked range holding no tick of the timeline is refused by name (no directory made, no thread).
     fn range_check(&self, range: &Option<std::ops::Range<i64>>) -> Result<(), String> {
-        match (range, self.state.timeline.marks.0, self.state.timeline.marks.1) { // NLE5DRANGESAVE (SR723)
-            (Some(r), Some(a), Some(b)) if r.is_empty() => Err(format!("the marks {a}..{b} are past the timeline's end {}", self.state.timeline.end())),
-            _ => Ok(()),
-        }
+        self.state.timeline.range_check(range) // NLE5DRANGESAVE (SR723); STRIACHAPTERSCLIRANGE (SR9154): THE refusal, lifted onto the Timeline (timeline_core lib.rs tail)
     }
 }
 

@@ -527,3 +527,56 @@ fn striaexportchapterscli_export_writes_chapters() {
     assert!(!none.join(stria::nle_face::CHAPTERS_FILE).exists(), "no markers, no file");
     println!("striaexportchapterscli: {} bytes, 2 chapters", chapters.len());
 }
+
+// ---- STRIACHAPTERSCLIRANGE (LEDGER SR9154): `nle export` renders the document's marked range unless --all (named tail block) ----
+
+/// The fixture EDL with `* UNA MARK <mark>` and SR9136's two markers (ticks 5 and 25) after the SOURCE lines.
+fn marked_edl(dir: &Path, name: &str, mark: &str) -> String {
+    let p = dir.join(name);
+    let text = EDL.replacen("* UNA SOURCE B 00:00:02:00\n", &format!("* UNA SOURCE B 00:00:02:00\n* UNA MARK {mark}\n* UNA MARKER 00:00:00:05 \"Intro\"\n* UNA MARKER 00:00:01:00 \"End\"\n"), 1);
+    assert_ne!(text, EDL, "the mark lines went in");
+    std::fs::write(&p, text).unwrap();
+    s(&p)
+}
+
+/// A document marked 10..30 exports those 20 ticks (`nle: export ticks 10..30` on stderr) and its chapters follow the
+/// range: only "End" (tick 25) is inside, 15 ticks from the range start, ending at the range's end. `--all` exports the
+/// whole 35 ticks with both chapters and no ticks line.
+#[test]
+fn striachaptersclirange_export_renders_the_marked_range() {
+    let (dir, _, srcs) = fixture("striachaptersclirange");
+    let marked = marked_edl(&dir, "marked.edl", "10 30");
+    let out = dir.join("out");
+    let (code, stdout, err) = export(&marked, &srcs, &out, &["--video", "raw", "--fps", "25"]);
+    assert_eq!(code, 0, "{err}");
+    assert!(stdout.starts_with("{\"codec\":\"raw\",\"frames\":20,"), "{stdout}");
+    assert!(err.lines().any(|l| l == "nle: export ticks 10..30"), "{err}");
+    assert!(err.lines().any(|l| l == "nle: chapters.txt 1 chapter"), "{err}");
+    let chapters = std::fs::read_to_string(out.join(stria::nle_face::CHAPTERS_FILE)).unwrap();
+    assert_eq!(chapters, ";FFMETADATA1\n[CHAPTER]\nTIMEBASE=1/1000000000\nSTART=600000000\nEND=800000000\ntitle=End\n");
+    assert_eq!(std::fs::read(out.join("video.rgba")).unwrap().len(), 20 * W * H * 4);
+
+    let all = dir.join("all");
+    let (code, stdout, err) = export(&marked, &srcs, &all, &["--video", "raw", "--fps", "25", "--all"]);
+    assert_eq!(code, 0, "{err}");
+    assert!(stdout.starts_with(&format!("{{\"codec\":\"raw\",\"frames\":{TICKS},")), "{stdout}");
+    assert!(!err.contains("nle: export ticks"), "{err}");
+    assert!(err.lines().any(|l| l == "nle: chapters.txt 2 chapters"), "{err}");
+    println!("striachaptersclirange: marked 20 frames 1 chapter, --all {TICKS} frames 2 chapters");
+}
+
+/// Marks past the timeline's end (40..50 on 35 ticks) hold no tick: refused by the face's own words, exit 1, before the
+/// output dir is made; `--all` exports the whole timeline.
+#[test]
+fn striachaptersclirange_empty_marked_range_refused() {
+    let (dir, _, srcs) = fixture("striachaptersclirange-empty");
+    let marked = marked_edl(&dir, "past.edl", "40 50");
+    let out = dir.join("out");
+    let (code, stdout, err) = export(&marked, &srcs, &out, &["--video", "raw", "--fps", "25"]);
+    assert_eq!((code, err.as_str(), stdout.as_str()), (1, "nle: export: the marks 40..50 are past the timeline's end 35\n", ""));
+    assert!(!out.exists(), "refused before the output dir is made");
+    let all = dir.join("all");
+    let (code, stdout, err) = export(&marked, &srcs, &all, &["--video", "raw", "--fps", "25", "--all"]);
+    assert_eq!(code, 0, "{err}");
+    assert!(stdout.starts_with(&format!("{{\"codec\":\"raw\",\"frames\":{TICKS},")), "{stdout}");
+}
