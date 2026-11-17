@@ -154,7 +154,7 @@ pub fn synth_fixture() -> (Timeline, Sources) {
 /// The transport verbs a button (or the headless witness) fires as `SMessage::Input { target: SURFACE, text }`.
 /// NLESIZEPOLICYUI (SR402): `size` cycles the selected clip's reel's size policy (timeline_core's `EditorState::verb`).
 /// NLEHOSTSAVE (SR677): `save` writes the timeline to the document's path through timeline_core's ONE writer.
-pub const VERBS: [&str; 35] = ["play", "prev", "next", "split", "delete", "undo", "redo", "zoom-", "zoom+", "[", "]", "{", "}", "lift", "size", "save", "export", "in", "out", "kind", "ease", "slip-", "slip+", "slide-", "slide+", "opacity-", "opacity+", "opacity-key", "opacity-unkey", "match-attrs", "reset-attrs", "attrs-copy", "attrs-paste", "attrs", "help"]; // STRIAATTRSSHOW (SR9403): `attrs` leaves a note with the primary clip's gain / fades / opacity and the slot's (timeline_core editor.rs tail); STRIAATTRSCLIP (SR9358): `attrs-copy` / `attrs-paste [gain|fades|opacity]` carry clip attributes across selections (timeline_core editor.rs tail); STRIAMATCHATTRS (SR9295): `match-attrs` copies the primary clip's gain / fades / opacity onto the other selected clips (timeline_core editor.rs tail); STRIAOPACITYKEYSFACE (SR9085): `opacity-key` / `opacity-unkey` are transport buttons (the point at the playhead); STRIAOPACITYFACE (SR898): `opacity-` / `opacity+` step the selection's opacity 10 % (file tail); NLEFACEEXPORT (SR694): `export [<dir>] [h264|png|i420|y4m|raw]` off the face's thread (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` cycle the selected transition (file tail); NLE5DEXPORTRANGE (SR717): `in` / `out` mark the export range (file tail); NLE3ESLIPFACE (SR737): one-frame slip / slide (file tail); NLE5DKEYSHELPBUTTON (SR765): help (file tail)
+pub const VERBS: [&str; 36] = ["play", "prev", "next", "split", "delete", "undo", "redo", "zoom-", "zoom+", "[", "]", "{", "}", "lift", "size", "save", "export", "in", "out", "kind", "ease", "slip-", "slip+", "slide-", "slide+", "opacity-", "opacity+", "opacity-key", "opacity-unkey", "match-attrs", "reset-attrs", "attrs-copy", "attrs-paste", "attrs", "select-same-attrs", "help"]; // STRIASELECTSAMEATTRS (SR9480): `select-same-attrs` selects the primary clip and every clip with its gain / fades / opacity (timeline_core editor.rs tail); STRIAATTRSSHOW (SR9403): `attrs` leaves a note with the primary clip's gain / fades / opacity and the slot's (timeline_core editor.rs tail); STRIAATTRSCLIP (SR9358): `attrs-copy` / `attrs-paste [gain|fades|opacity]` carry clip attributes across selections (timeline_core editor.rs tail); STRIAMATCHATTRS (SR9295): `match-attrs` copies the primary clip's gain / fades / opacity onto the other selected clips (timeline_core editor.rs tail); STRIAOPACITYKEYSFACE (SR9085): `opacity-key` / `opacity-unkey` are transport buttons (the point at the playhead); STRIAOPACITYFACE (SR898): `opacity-` / `opacity+` step the selection's opacity 10 % (file tail); NLEFACEEXPORT (SR694): `export [<dir>] [h264|png|i420|y4m|raw]` off the face's thread (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` cycle the selected transition (file tail); NLE5DEXPORTRANGE (SR717): `in` / `out` mark the export range (file tail); NLE3ESLIPFACE (SR737): one-frame slip / slide (file tail); NLE5DKEYSHELPBUTTON (SR765): help (file tail)
 
 /// One editor window's model: the state, the media, the canvas size and pixel order, the transport.
 pub struct Face {
@@ -3184,16 +3184,32 @@ impl Face {
 impl Face {
     /// STRIAMATCHATTRSNOTE: the `match-attrs` word through the one dispatch, its note on the note road; `None` for any other word.
     fn match_attrs_word(&mut self, v: &str) -> Option<bool> {
-        if !matches!(v.split_ascii_whitespace().next(), Some("match-attrs" | "reset-attrs" | "attrs-copy" | "attrs-paste" | "attrs")) { // STRIAATTRSSHOW (SR9403): the values view word too; STRIAATTRSCLIP (SR9358): the attrs clipboard words too; STRIARESETATTRSNOTE (SR9331): `reset-attrs` too
+        if !matches!(v.split_ascii_whitespace().next(), Some("match-attrs" | "reset-attrs" | "attrs-copy" | "attrs-paste" | "attrs" | "select-same-attrs")) { // STRIASELECTSAMEATTRS (SR9480): the select word too; STRIAATTRSSHOW (SR9403): the values view word too; STRIAATTRSCLIP (SR9358): the attrs clipboard words too; STRIARESETATTRSNOTE (SR9331): `reset-attrs` too
             return None;
         }
         match self.state.verb(v).unwrap_or(Err(EditError::Match)) {
             Ok(()) => {
                 self.last_error = None;
-                self.note = self.state.match_attrs_note(v).or_else(|| self.state.reset_attrs_note(v)).or_else(|| self.state.attrs_clip_note(v)); // STRIAATTRSCLIP (SR9358): the copy / paste note (timeline_core tail); STRIARESETATTRSNOTE (SR9331): the reset note (timeline_core tail)
+                self.note = self.state.match_attrs_note(v).or_else(|| self.state.reset_attrs_note(v)).or_else(|| self.state.attrs_clip_note(v)).or_else(|| self.select_same_note(v)); // STRIASELECTSAMEATTRS (SR9480): the count note (file tail); STRIAATTRSCLIP (SR9358): the copy / paste note (timeline_core tail); STRIARESETATTRSNOTE (SR9331): the reset note (timeline_core tail)
             }
             Err(e) => self.last_error = Some(format!("{v}: {e}")),
         }
         Some(true)
+    }
+}
+
+// ---- STRIASELECTSAMEATTRS (LEDGER SR9480): the select-same-attrs note on the face's note road (named tail block) ----
+// `select-same-attrs` goes through timeline_core's ONE verb dispatch (`EditorState::select_same_attrs`, no commit); a
+// success puts `select-same-attrs: <n> clips selected` (the primary counted) on [`Face::note`]; a refusal reads
+// `<word>: <EditError>` in `last_error` through the parent's `match_attrs_word`.
+
+impl Face {
+    /// STRIASELECTSAMEATTRS: the success note of `select-same-attrs` over the selected set; `None` for any other word.
+    fn select_same_note(&self, v: &str) -> Option<String> {
+        if v.split_ascii_whitespace().next() != Some("select-same-attrs") {
+            return None;
+        }
+        // A success holds the primary and at least one match (no match is refused), so the count is never 1: plural only.
+        Some(format!("select-same-attrs: {} clips selected", self.state.set.len()))
     }
 }

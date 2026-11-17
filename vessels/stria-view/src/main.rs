@@ -522,6 +522,7 @@ fn transport() -> TetraNode {
         button("reset-attrs", "Reset Attrs"), // STRIAMATCHATTRSNOTE (SR9314): every selected clip back to unity gain, no fades, opaque, no points (THE `reset-attrs` verb)
         button("attrs-copy", "Copy Attrs"), button("attrs-paste", "Paste Attrs"), // STRIAATTRSCLIP (SR9358): the primary clip's gain / fades / opacity into the editor's slot, and onto every selected clip (THE `attrs-copy` / `attrs-paste` verbs)
         button("attrs", "Attrs ?"), // STRIAATTRSSHOW (SR9403): the primary clip's gain / fades / opacity and the slot's as a note (THE `attrs` verb)
+        button("select-same-attrs", "Select Same Attrs"), // STRIASELECTSAMEATTRS (SR9480): the primary clip and every clip with its gain / fades / opacity selected (THE `select-same-attrs` verb)
         button("help", "?"), // NLE5DKEYSHELPBUTTON (SR765): the keys help overlay on / off (THE `help` verb, like `?`)
     ])
 }

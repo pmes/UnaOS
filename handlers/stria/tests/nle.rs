@@ -4055,7 +4055,7 @@ fn striaattrsclipkeys_chords_copy_and_paste() {
 fn striaattrsshow_face_word() {
     use stria::nle_face::{EditorState, Face, PixelOrder, VERBS, synth_fixture};
     let pos = |w: &str| VERBS.iter().position(|v| *v == w);
-    assert!(pos("attrs").is_some_and(|i| Some(i + 1) == pos("help")));
+    assert!(pos("attrs").is_some_and(|i| Some(i) < pos("help"))); // STRIASELECTSAMEATTRS (SR9480): before help, not next to it
     let (tl0, src) = synth_fixture();
     let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
     assert!(face.verb("attrs"));
@@ -4114,4 +4114,32 @@ fn striaattrsshowwhich_face_names_family() {
     assert_eq!((face.last_error.take(), face.note.take().as_deref()), (None, Some("attrs: 2 clips, 1 differs from the primary in opacity (B on V1 at 00:00:00:10): gain 0.0 dB, fades 0/0, opacity 100%")));
     assert_eq!(face.state.undo_depth(), depth, "a view word is not an edit");
     println!("striaattrsshowwhich: the face names the differing family");
+}
+
+// ---- STRIASELECTSAMEATTRS (LEDGER SR9480): the select-same-attrs word on the face (named tail block) ----
+
+/// `select-same-attrs` is a VERBS word before `help`; with nothing selected the refusal names `Attrs`; with a clip
+/// selected the face selects it and every clip with its values (the -6 dB audio clip not), the count note on the note
+/// road, no error, no undo step, a clean document; with the -6 dB clip as the primary the refusal names `SameAttrs` and
+/// the selection stays.
+#[test]
+fn striaselectsameattrs_face_word() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, VERBS, synth_fixture};
+    let pos = |w: &str| VERBS.iter().position(|v| *v == w);
+    assert!(pos("select-same-attrs").is_some_and(|i| Some(i) < pos("help")));
+    let (tl0, src) = synth_fixture();
+    let tl0 = tl0.set_gain(1, 2, -600).unwrap();
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    assert!(face.verb("select-same-attrs"));
+    assert_eq!(face.last_error.take(), Some(format!("select-same-attrs: {}", EditError::Attrs)));
+    face.state.select(0, 0).unwrap();
+    assert!(face.verb("select-same-attrs"));
+    assert_eq!((face.last_error.take(), face.note.take().as_deref()), (None, Some("select-same-attrs: 5 clips selected")));
+    assert_eq!((face.state.selection, face.state.set.len(), face.state.undo_depth(), face.dirty()), (Some((0, 0)), 5, 0, false));
+    assert!(!face.state.set.contains(&(1, 2)));
+    face.state.select(1, 2).unwrap();
+    assert!(face.verb("select-same-attrs"));
+    assert_eq!(face.last_error.take(), Some(format!("select-same-attrs: {}", EditError::SameAttrs)));
+    assert_eq!((face.state.selection, face.state.set.len(), face.state.undo_depth()), (Some((1, 2)), 1, 0));
+    println!("striaselectsameattrs: 5 clips selected; the -6 dB clip alone is refused");
 }
