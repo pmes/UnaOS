@@ -95,6 +95,7 @@ impl Layout {
     }
     pub fn hit(&self, tl: &Timeline, x: f64, y: f64) -> Hit {
         if x < 0.0 || y < 0.0 || x >= self.w as f64 || y >= self.h as f64 || y < self.ruler_y as f64 || x < self.left as f64 {
+        if !self.on_canvas(x, y) { // STRIASCROLLFOLLOWHIT (SR9429): the one on-canvas test, shared with the transition and handle hits (file tail)
             return Hit::None;
         }
         let t = self.tick_at(x);
@@ -412,7 +413,7 @@ impl Layout {
     }
     /// The transition whose widget is under `(x, y)`: `(track, index)` (the last drawn wins).
     pub fn transition_at(&self, tl: &Timeline, x: f64, y: f64) -> Option<(usize, usize)> {
-        let mut hit = None;
+        let mut hit = None; if !self.on_canvas(x, y) { return hit; } // STRIASCROLLFOLLOWHIT (SR9429): no widget is hit off the canvas (file tail)
         for (row, tr) in tl.tracks.iter().enumerate().take(self.rows).skip(self.row0) { // STRIATRACKHEIGHTSCROLL (SR9356): no row above the band
             for (i, t) in tr.transitions.iter().enumerate() {
                 let (x0, y0, x1, y1) = self.transition_rect(row, t);
@@ -661,7 +662,7 @@ impl Drag {
         };
         if let Some((t, i)) = pan_point_grip(st, &l, x, y, shift, slip) { return Some(mk(DragKind::PanPoint, t, i)); } if let (Some((track, idx)), Some(c), false) = (st.selection, st.selected(), shift && slip) { // STRIAPANDRAGPT (SR9112): a press on a pan point drags it, before the trim handles (file tail)
             let y0 = l.row_y(track) as f64;
-            if y >= y0 && y < y0 + l.row_h as f64 && track >= l.row0 { // STRIATRACKHEIGHTSCROLL (SR9356): a row above the band has no handle under the ruler
+            if y >= y0 && y < y0 + l.row_h as f64 && track >= l.row0 && l.on_canvas(x, y) { // STRIASCROLLFOLLOWHIT (SR9429): no handle off the canvas; STRIATRACKHEIGHTSCROLL (SR9356): a row above the band has no handle under the ruler
                 let (x0, x1) = (l.x_of(c.at) as f64, l.x_of(c.end()) as f64);
                 let hw = HANDLE_W as f64;
                 let kind = if x >= x0 && x < x0 + hw {
@@ -10852,5 +10853,97 @@ mod striatrackscrollfollow_tests {
         assert_eq!(s.row0_showing(1), 1);
         assert_eq!(s.row0_showing(9), 1, "clamped");
         std::println!("striatrackscrollfollow: one row shown -> row0_showing(1) = {}", l.row0_showing(1));
+    }
+}
+
+// ---- STRIASCROLLFOLLOWHIT (LEDGER SR9429): the one on-canvas hit test (named tail block) ----
+// NLE-TRACK-HEIGHT-SCROLL-FOLLOW-TRANSITION-HIT. `Layout::hit`'s first guard (a point off the canvas or above the ruler is
+// nothing) is the visible test; it is ONE private fn read by the clip hit, `transition_at` and `Drag::begin_with`'s trim
+// handle, so a widget or a handle on a row below the band is not hit by a pointer past the canvas, and a row the band shows
+// in part is hit on its drawn part (as its clip is). With every row fitting no point a face sends is off it: identity.
+
+impl Layout {
+    /// STRIASCROLLFOLLOWHIT: `(x, y)` is on the canvas and not above the ruler (the clip hit's own guard).
+    fn on_canvas(&self, x: f64, y: f64) -> bool {
+        !(x < 0.0 || y < 0.0 || x >= self.w as f64 || y >= self.h as f64 || y < self.ruler_y as f64)
+    }
+}
+
+#[cfg(test)]
+mod striascrollfollowhit_tests {
+    extern crate std;
+    use super::*;
+    use crate::{Clip, Timeline, TransitionKind};
+
+    /// Two video tracks, a 4-tick dissolve on row 1's cut at 10.
+    fn two_tracks() -> EditorState {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        tl.add_track(crate::Kind::Video);
+        tl.add_track(crate::Kind::Video);
+        tl.tracks[0].clips = alloc::vec![Clip::new(a, 0, 10, 0), Clip::new(a, 10, 20, 10)];
+        tl.tracks[1].clips = alloc::vec![Clip::new(a, 0, 10, 0), Clip::new(a, 10, 20, 10)];
+        let tl = tl.add_transition(1, 10, TransitionKind::Dissolve, 4).unwrap();
+        EditorState::new(tl)
+    }
+
+    fn centre(l: &Layout, st: &EditorState, row: usize) -> (f64, f64) {
+        let (x0, y0, x1, y1) = l.transition_rect(row, &st.timeline.tracks[row].transitions[0]);
+        ((x0 + x1) as f64 / 2.0, (y0 + y1) as f64 / 2.0)
+    }
+
+    /// Tracks 320x84 at 64 px shows one row: row 1's widget (past the canvas) is not hit; scrolled to row 1 it is.
+    #[test]
+    fn striascrollfollowhit_widget_past_band_is_refused() {
+        let st = two_tracks();
+        let l = Layout::of_role(Role::Tracks, 320, 84, &st).with_rows(Role::Tracks, 64);
+        assert_eq!(l.row0_max(), 1);
+        let (x, y) = centre(&l, &st, 1);
+        assert!(y >= l.h as f64);
+        assert_eq!(l.transition_at(&st.timeline, x, y), None);
+        let s = l.with_row0(1);
+        let (x, y) = centre(&s, &st, 1);
+        assert_eq!(s.transition_at(&st.timeline, x, y), Some((1, 0)));
+        std::println!("striascrollfollowhit: row 1's widget refused at row0 0, hit at row0 1");
+    }
+
+    /// Tracks 320x138 at 64 px: row 1 is shown in part and its widget (132..142) is hit on its drawn part only.
+    #[test]
+    fn striascrollfollowhit_drawn_part_is_hit() {
+        let st = two_tracks();
+        let l = Layout::of_role(Role::Tracks, 320, 138, &st).with_rows(Role::Tracks, 64);
+        assert_eq!(l.row0_max(), 1);
+        let (x0, y0, x1, y1) = l.transition_rect(1, &st.timeline.tracks[1].transitions[0]);
+        assert_eq!((y0, y1), (132, 142));
+        let x = (x0 + x1) as f64 / 2.0;
+        assert_eq!(l.transition_at(&st.timeline, x, 135.0), Some((1, 0)));
+        assert_eq!(l.transition_at(&st.timeline, x, 138.0), None);
+        assert_eq!(l.hit(&st.timeline, x, 138.0), Hit::None);
+    }
+
+    /// With every row fitting the widget and the clips are hit as before.
+    #[test]
+    fn striascrollfollowhit_fitting_rows_identity() {
+        let st = two_tracks();
+        let l = Layout::of_role(Role::Tracks, 320, 160, &st);
+        assert_eq!(l.row0_max(), 0);
+        let (x, y) = centre(&l, &st, 1);
+        assert_eq!(l.transition_at(&st.timeline, x, y), Some((1, 0)));
+        let (px, py) = l.point(0, 4);
+        assert_eq!(l.hit(&st.timeline, px, py), Hit::Clip(0, 0, 4));
+    }
+
+    /// A primary clip on row 1 below the band: a press at its trim handle past the canvas begins no trim (no drag at all).
+    #[test]
+    fn striascrollfollowhit_handle_past_band_is_refused() {
+        let mut st = two_tracks();
+        st.select(1, 0).unwrap();
+        let l = Layout::of_role(Role::Tracks, 320, 84, &st).with_rows(Role::Tracks, 64);
+        let (x, y) = (l.x_of(0) as f64 + 1.0, l.row_y(1) as f64 + 10.0);
+        assert!(y >= l.h as f64);
+        assert!(Drag::begin(&mut st, l, x, y).is_none());
+        let s = l.with_row0(1);
+        let (x, y) = (s.x_of(0) as f64 + 1.0, s.row_y(1) as f64 + 10.0);
+        assert_eq!(Drag::begin(&mut st, s, x, y).map(|d| d.kind), Some(DragKind::TrimIn));
     }
 }

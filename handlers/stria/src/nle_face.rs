@@ -17263,7 +17263,7 @@ mod striascrollfollowmore_tests {
     /// only (no undo step, not dirty).
     #[test]
     fn striascrollfollowmore_transition_brings_row_in() {
-        let mut f = face((320, 100));
+        let mut f = face((320, 138)); // STRIASCROLLFOLLOWHIT (SR9429): row 1 shown in part, its widget on the canvas
         assert!(word(&mut f, "rows+"));
         assert!(f.layout().row0_max() >= 1);
         assert_eq!(f.row0(), 0);
@@ -17276,7 +17276,7 @@ mod striascrollfollowmore_tests {
     /// With the transition unchanged nothing follows: `rows-up` scrolls away and `]` (same tuple) does not snap back.
     #[test]
     fn striascrollfollowmore_unchanged_transition_holds() {
-        let mut f = face((320, 100));
+        let mut f = face((320, 138)); // STRIASCROLLFOLLOWHIT (SR9429): row 1 shown in part, its widget on the canvas
         assert!(word(&mut f, "rows+"));
         assert!(click_transition(&mut f, 1, 0));
         assert_eq!(f.row0(), 1);
@@ -17648,4 +17648,33 @@ fn clip_info_track(tl: &Timeline, t: usize) -> String {
         _ => "V",
     };
     format!("{k}{}", tl.track_number(t).unwrap_or(t + 1))
+// ---- STRIASCROLLFOLLOWHIT (LEDGER SR9429): a widget off the canvas is not picked (named tail block) ----
+// NLE-TRACK-HEIGHT-SCROLL-FOLLOW-TRANSITION-HIT. timeline_core's `Layout::transition_at` now reads the clip hit's own
+// on-canvas test, so a click past the band bottom no longer picks a hidden row's widget. Tests only here.
+
+#[cfg(test)]
+mod striascrollfollowhit_tests {
+    use super::*;
+
+    fn word(f: &mut Face, w: &str) -> bool {
+        f.on(&SMessage::Input { target: SURFACE.into(), text: w.into() })
+    }
+
+    /// 320x100 at the taller row: a click at row 1's widget centre (past the canvas) picks nothing and moves no row.
+    #[test]
+    fn striascrollfollowhit_hidden_row_click_misses() {
+        let (mut tl, src) = synth_fixture();
+        tl.tracks[1].kind = Kind::Video;
+        let tl = tl.add_transition(1, 10, TransitionKind::Dissolve, 4).unwrap();
+        let mut f = Face::new(EditorState::new(tl), src, (320, 100), PixelOrder::Rgba, false);
+        assert!(word(&mut f, "rows+"));
+        let x = f.state.timeline.tracks[1].transitions[0];
+        let (x0, y0, x1, y1) = f.layout().transition_rect(1, &x);
+        let (cx, cy) = ((x0 + x1) as f64 / 2.0, (y0 + y1) as f64 / 2.0);
+        assert!(cy >= 100.0);
+        f.on(&SMessage::BrowserClick(cx, cy, 0));
+        assert_eq!((f.state.transition, f.row0()), (None, 0));
+        assert_eq!((f.state.undo_depth(), f.dirty()), (0, false));
+        println!("striascrollfollowhit: a click past the band at row 1's widget picks nothing");
+    }
 }
