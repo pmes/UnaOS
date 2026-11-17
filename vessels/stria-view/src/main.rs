@@ -6462,5 +6462,27 @@ mod striasourcepurge_tests {
         let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
         assert_eq!(ids[ids.len() - 2], "purge-unused");
         println!("striasourcepurge: --do purge-unused -> {errors:?}");
+// ---- STRIACOPYHERETRACK (LEDGER SR9340): `--do copy-here:track[ <label>][ insert]` (named tail block) ----
+
+#[cfg(test)]
+mod striacopyheretrack_tests {
+    use super::*;
+
+    /// SR9318's `copy-here:<arg>` arm carries the track words as they are: `copy-here:track` is the word `copy-here track`
+    /// and the three-word form is ONE token with spaces, `copy-here:track A1 insert` (shell-quoted); a second `:` makes a
+    /// token no arm takes.
+    #[test]
+    fn striacopyheretrack_witness_tokens() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        assert!(drive(&mut face, "at:12:0").is_empty());
+        face.state.seek(30);
+        let errors = drive(&mut face, "copy-here:track");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!((face.state.undo_depth(), face.state.selection), (1, Some((0, 3))));
+        let msgs = token(&face, "copy-here:track A1 insert").expect("copy-here:track A1 insert is a token");
+        assert!(matches!(msgs.as_slice(), [SMessage::Input { text, .. }] if text == "copy-here track A1 insert"));
+        assert!(token(&face, "copy-here:track:A1").is_none());
+        println!("striacopyheretrack witness: copy-here:track -> one undo");
     }
 }

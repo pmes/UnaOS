@@ -23494,4 +23494,27 @@ fn striasourcepurge_face_note() {
     assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("purge-unused: 1 reel removed")));
     assert_eq!(face.state.timeline, tl0);
     println!("striasourcepurge: 2 reels removed, undo restores them, then 1 reel removed");
+// ---- STRIACOPYHERETRACK (LEDGER SR9340): copy-here track through the face's words (named tail block) ----
+
+/// `copy-here track [<label>] [insert]` falls through `Face::verb` onto timeline_core's ONE dispatch: bare, a single
+/// clip lands as `copy-here` (ONE undo step); a label of the other kind or of no track refuses on the message line by
+/// the editor's name (`{v}: {e}`) and the timeline does not move.
+#[test]
+fn striacopyheretrack_face_copy_here_track() {
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl.clone(), src);
+    face.state.select(0, 1).unwrap();
+    face.state.seek(30);
+    assert!(face.verb("copy-here track"));
+    assert_eq!(face.state.timeline.tracks[0].clips[3], Clip::new(SourceId(1), 0, 10, 30));
+    assert_eq!((face.state.selection, face.state.undo_depth(), face.dirty(), face.last_error.clone()), (Some((0, 3)), 1, true, None));
+    assert!(face.verb("undo"));
+    assert_eq!(face.state.timeline, tl);
+    face.state.select(0, 1).unwrap();
+    assert!(face.verb("copy-here track A1"));
+    assert_eq!(face.last_error.take(), Some(format!("copy-here track A1: {}", EditError::Kind)));
+    assert!(face.verb("copy-here track V2 insert"));
+    assert_eq!(face.last_error.take(), Some(format!("copy-here track V2 insert: {}", EditError::NoTrack)));
+    assert_eq!(face.state.timeline, tl);
+    println!("striacopyheretrack: copy-here track of B at 30 one undo; A1 -> {}; V2 -> {}", EditError::Kind, EditError::NoTrack);
 }
