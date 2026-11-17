@@ -17143,7 +17143,60 @@ fn striaxformalignmore_cursor_follows_the_handle() {
     face.on(&SMessage::BrowserMouseMove(x0 as f64, y0 as f64, 0));
     assert_eq!(cur(face.cursor_changed()).as_deref(), Some("nwse-resize"), "the preview Surface's own pointer on the handle");
     face.on(&SMessage::BrowserMouseMove(10.0, 10.0, 1));
-    assert_eq!(cur(face.cursor_changed()).as_deref(), Some("default"), "the pointer on the tracks Surface");
+    assert_eq!(cur(face.cursor_changed()).as_deref(), Some("col-resize"), "the ruler on the tracks Surface"); // STRIABANDCURSORS (SR9167): the band's press rule names the ruler's scrub (file tail)
+}
+// ---- STRIABANDCURSORS (LEDGER SR9167): the tracks band's cursor (named tail block) ----
+
+/// The band's press rule names the cursor at the pointer (synth_fixture, 320 x 160 at zoom 8: the ruler y 64..80, V1 y
+/// 80..120 with clips x 0..80, 80..160, 200..280): the ruler `col-resize`, the selected clip's out handle `ew-resize`
+/// (fired once), another clip's body `grab` (the hover selects nothing), an empty spot `crosshair`; a live body drag keeps
+/// `grab`; zoomed in with the pointer still, played ticks across a page flip change the keyword without a pointer message.
+#[test]
+fn striabandcursors_band_cursor_follows() {
+    use bandy::SMessage;
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let cur = |m: Option<SMessage>| match m {
+        Some(SMessage::BrowserCursorChanged(k)) => Some(k),
+        None => None,
+        Some(other) => panic!("not a cursor: {other:?}"),
+    };
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.select(0, 0).unwrap();
+    let tl = face.state.timeline.clone();
+    assert_eq!(cur(face.cursor_changed()), None, "no pointer: the default stands");
+    face.on(&SMessage::BrowserMouseMove(70.0, 70.0, 0));
+    assert_eq!(cur(face.cursor_changed()).as_deref(), Some("col-resize"), "the ruler");
+    face.on(&SMessage::BrowserMouseMove(78.0, 90.0, 0));
+    assert_eq!(cur(face.cursor_changed()).as_deref(), Some("ew-resize"), "the selected clip's out handle");
+    assert_eq!(cur(face.cursor_changed()), None, "fired once");
+    face.on(&SMessage::BrowserMouseMove(120.0, 90.0, 0));
+    assert_eq!(cur(face.cursor_changed()).as_deref(), Some("grab"), "another clip's body");
+    assert_eq!(face.state.selection, Some((0, 0)), "the hover selected nothing");
+    face.on(&SMessage::BrowserMouseMove(180.0, 90.0, 0));
+    assert_eq!(cur(face.cursor_changed()).as_deref(), Some("crosshair"), "an empty track spot");
+    face.on(&SMessage::BrowserMouseMove(120.0, 90.0, 0));
+    assert_eq!(cur(face.cursor_changed()).as_deref(), Some("grab"));
+    assert!(face.on(&SMessage::BrowserButton { down: true, x: 120.0, y: 90.0, mods: 0, surface: 0 }));
+    face.on(&SMessage::BrowserMouseMove(128.0, 90.0, 0));
+    assert!(face.dragging().is_some(), "a body press begins the move drag");
+    assert_eq!(cur(face.cursor_changed()), None, "the live move drag keeps `grab`");
+    assert!(face.on(&SMessage::BrowserKey("Escape".into())));
+    assert_eq!(face.state.timeline, tl, "the cancelled drag edits nothing");
+
+    face.state.zoom = 32;
+    face.on(&SMessage::BrowserMouseMove(8.0, 90.0, 0));
+    assert_eq!(face.layout().t0, 0);
+    assert_eq!(cur(face.cursor_changed()).as_deref(), None, "tick 0: the first clip's body, `grab` stands");
+    assert!(face.verb("play"));
+    for _ in 0..40 {
+        if face.layout().t0 >= 20 {
+            break;
+        }
+        face.tick();
+    }
+    assert!(face.layout().t0 >= 20, "the page flipped to the gap at tick 20");
+    assert_eq!(cur(face.cursor_changed()).as_deref(), Some("crosshair"), "a played tick moved the band under the still pointer");
 }
 // ---- STRIANORMALIZEGATE (LEDGER SR9146): the gate's second pass counts as pass 2 of 2; other tracks never reach the measure (named tail block) ----
 

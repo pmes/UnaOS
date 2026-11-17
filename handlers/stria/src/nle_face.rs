@@ -367,7 +367,7 @@ pub async fn serve(bus: Synapse, mut rx: tokio::sync::broadcast::Receiver<SMessa
             },
             _ = clock.tick(), if face.playing || face.exporting() || face.hover_pending() || face.autosave_pending() || face.info_pending() || face.meter_hold_pending() || face.loudness_pending() || face.slip_due() || face.thumbs_pending() || face.proxying() || face.scrub_pending() || face.normalizing() => { // STRIAPROXYIDLEWAKE (SR9153): watched reels wake on their own 1 s arm, not this clock; STRIATHUMBNAILS (SR839): and heads left undecoded; STRIAPROXYMEDIA (SR882): and a running proxy job; STRIAINFOREELHOVERDELAY (SR789): and a counting hover dwell; NLEFACEEXPORT (SR694): the clock also paints a running export's band; STRIAAUDIOSCRUBNEXT (SR988): and a refused scrub step owed its sound; STRIAPROXYWORKERSCAN (SR9132): and watched reel paths (the idle watch)
                 if face.tick() | face.export_tick() | face.thumbs_pending() | face.slip_tick() | face.loudness_tick() | face.autosave_tick() | face.proxy_tick() | face.normalize_tick() | face.normalize_progress() { // STRIAPROXYIDLEWAKE (SR9153): the idle watch moved to its own arm; STRIATHUMBNAILS (SR839): an idle face paints its remaining heads on the clock // STRIAPROXYMEDIA (SR882): a finished proxy attaches and repaints; STRIANORMALIZELUFSMORE (SR9086): a running clip measure's progress line (file tail); STRIAPROXYWORKERSCAN (SR9132): an idle reload repaints, a quiet scan does not
-                    for m in face.frames() { bus.fire(m); }
+                    for m in face.frames() { bus.fire(m); } if let Some(c) = face.cursor_changed() { bus.fire(c); } // STRIABANDCURSORS (SR9167): a played tick refreshes the cursor without a pointer message (file tail)
                 }
             }
             _ = watch_clock.tick(), if face.watching() => { if face.watch_wake() { for m in face.frames() { bus.fire(m); } } } // STRIAPROXYIDLEWAKE (SR9153): watched reels scan once a second on this arm; a quiet scan paints nothing
@@ -13160,7 +13160,7 @@ impl Face {
 impl Face {
     /// STRIAXFORMALIGNMORE (SR9148): the cursor keyword the pointer asks for now.
     fn xform_cursor_now(&self) -> &'static str {
-        if let Some(d) = self.xform_drag {
+        if let Some(d) = self.drag { return d.cursor(); } if let Some(d) = self.xform_drag { // STRIABANDCURSORS (SR9167): a live band drag names its own grab (file tail)
             return d.cursor();
         }
         if self.help {
@@ -13172,9 +13172,9 @@ impl Face {
             Role::Whole => self.pointer,
             _ => None,
         };
-        let (Some((x, y)), Some(s)) = (at, self.still.as_ref()) else { return "default" };
+        let (Some((x, y)), Some(s)) = (at, self.still.as_ref()) else { return self.band_cursor(role) }; // STRIABANDCURSORS (SR9167): off the preview, the band's press rule (file tail)
         let l = self.layout_for(role).with_message(self.labels.is_some());
-        view::XformDrag::begin(&self.state, l, s.width, s.height, x, y).map_or("default", |d| d.cursor())
+        view::XformDrag::begin(&self.state, l, s.width, s.height, x, y).map_or_else(|| self.band_cursor(role), |d| d.cursor()) // STRIABANDCURSORS (SR9167): off the placed rect, the band's press rule (file tail)
     }
     /// STRIAXFORMALIGNMORE (SR9148): the `BrowserCursorChanged` to fire when the cursor keyword changed since the last one
     /// (kept); `None` when it stands.
@@ -13643,5 +13643,23 @@ impl Face {
     /// STRIAKEYSCONFIG (SR9161): THE key table this face reads (key -> action): the built-in [`KEYS`] or a keys file's.
     pub fn keys(&self) -> &[(String, &'static str)] {
         &self.keys
+
+// ---- STRIABANDCURSORS (LEDGER SR9167): the tracks band's cursor (named tail block) ----
+// NLE-XFORM-CURSOR-TICK and the band cursors: off the preview's placed rect, [`Face::xform_cursor_now`] falls through to the
+// band's press rule at the pointer the hover keeps ([`Drag::press_at`] on the layout `press` uses: the face's press order on a
+// scratch state, so a hover selects nothing), named by [`Drag::cursor`]; a live band drag names its own grab; `serve`'s clock
+// branch fires a changed cursor after a played tick. Owed: NLE-BAND-CURSOR-MODS (the move message carries no modifier bits),
+// NLE-BAND-CURSOR-ROLL (no roll drag in the model), NLE-BAND-CURSOR-KERNEL, NLE-BAND-CURSOR-TRANSITION-PICK,
+// NLE-BAND-CURSOR-COST (each read clones the timeline).
+
+impl Face {
+    /// STRIABANDCURSORS (SR9167): the cursor the band's press rule names at the pointer; `default` on the split preview
+    /// Surface, with no pointer, or where a press begins no drag.
+    fn band_cursor(&self, role: Role) -> &'static str {
+        if role == Role::Preview {
+            return "default";
+        }
+        let Some((x, y)) = self.pointer else { return "default" };
+        Drag::press_at(&self.state, self.layout(), x, y).map_or("default", |d| d.cursor())
     }
 }

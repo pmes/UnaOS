@@ -8974,5 +8974,84 @@ mod striakdragnotes_tests {
         let mut done = s.clone();
         as_kind(DragKind::Move, 3).finish(&mut done).unwrap();
         assert_eq!(done.timeline.tracks[0].clips[0].at, 13, "the note names the landing finish commits");
+
+// ---- STRIABANDCURSORS (LEDGER SR9167): the band press rule's cursor (named tail block) ----
+// The cursor a press on the ruler / tracks band would grab: [`Drag::press_at`] runs the face's press order (a transition
+// widget's edge zone, its middle a click, else [`Drag::begin_with`] with no modifier) on a scratch state, because the press
+// rule selects the clip under a body press; [`Drag::cursor`] names the grab as the css-ui-4 keyword bandy's
+// `BrowserCursorChanged` carries. Owed: NLE-BAND-CURSOR-MODS (a hover has no modifier bits: no slip / slide shown before the
+// press), NLE-BAND-CURSOR-ROLL (no roll drag), NLE-BAND-CURSOR-COST (the scratch clones the timeline per read).
+
+impl Drag {
+    /// STRIABANDCURSORS (SR9167): the drag a modifier-less press at `(x, y)` would begin, `st` untouched: the transition
+    /// edge drag, `None` on a widget's middle (a click), else [`Drag::begin_with`]; on the same scratch state [`Drag::shown`]
+    /// builds.
+    pub fn press_at(st: &EditorState, l: Layout, x: f64, y: f64) -> Option<Drag> {
+        let mut s = EditorState::new(st.timeline.clone());
+        s.selection = st.selection;
+        s.set = st.set.clone();
+        s.playhead = st.playhead;
+        s.zoom = st.zoom;
+        if let Some(d) = Drag::begin_transition_edge(&mut s, l, x, y, false) {
+            return Some(d);
+        }
+        if l.transition_at(&s.timeline, x, y).is_some() {
+            return None;
+        }
+        Drag::begin_with(&mut s, l, x, y, false, false, false)
+    }
+    /// STRIABANDCURSORS (SR9167): the pointer cursor keyword for this drag's grab.
+    pub fn cursor(&self) -> &'static str {
+        match self.kind {
+            DragKind::TrimIn | DragKind::TrimOut | DragKind::TransitionIn | DragKind::TransitionOut | DragKind::Slide => "ew-resize",
+            DragKind::Move => "grab",
+            DragKind::Slip => "all-scroll",
+            DragKind::Marquee => "crosshair",
+            DragKind::Scrub => "col-resize",
+        }
+    }
+}
+
+#[cfg(test)]
+mod striabandcursors_tests {
+    use super::*;
+    use crate::{Clip, Timeline};
+
+    /// V1 A 0..10 at 0, A 10..20 at 10, a 4-tick dissolve on the cut at 10; A1 A 0..20; V1's first clip selected. The
+    /// layout 320 x 160 at zoom 8: the ruler y 64..80, V1 y 80..120 (clips x 0..80, 80..160; the widget x 80..112,
+    /// y 108..118), A1 y 120..160.
+    fn fixture() -> (EditorState, Layout) {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        tl.add_track(Kind::Video);
+        tl.add_track(Kind::Audio);
+        tl.tracks[0].clips = alloc::vec![Clip::new(a, 0, 10, 0), Clip::new(a, 10, 20, 10)];
+        tl.tracks[1].clips = alloc::vec![Clip::new(a, 0, 20, 0)];
+        let tl = tl.add_transition(0, 10, TransitionKind::Dissolve, 4).unwrap();
+        let mut st = EditorState::new(tl);
+        st.select(0, 0).unwrap();
+        let l = Layout::of(320, 160, &st);
+        (st, l)
+    }
+
+    /// Each zone of the press rule names its grab's cursor, and asking selects nothing.
+    #[test]
+    fn striabandcursors_press_cursor_per_zone() {
+        let (st, l) = fixture();
+        let at = |x: f64, y: f64| Drag::press_at(&st, l, x, y).map(|d| (d.kind, d.cursor()));
+        assert_eq!(at(1.0, 90.0), Some((DragKind::TrimIn, "ew-resize")), "the selected clip's in handle");
+        assert_eq!(at(78.0, 90.0), Some((DragKind::TrimOut, "ew-resize")), "its out handle");
+        assert_eq!(at(140.0, 90.0), Some((DragKind::Move, "grab")), "another clip's body");
+        assert_eq!(st.selection, Some((0, 0)), "the hover selected nothing");
+        assert_eq!(at(200.0, 90.0), Some((DragKind::Marquee, "crosshair")), "an empty track spot");
+        assert_eq!(at(10.0, 70.0), Some((DragKind::Scrub, "col-resize")), "the ruler");
+        assert_eq!(at(10.0, 10.0), None, "the preview band: no drag");
+        assert_eq!(at(110.0, 113.0), Some((DragKind::TransitionOut, "ew-resize")), "the widget's right edge");
+        assert_eq!(at(96.0, 113.0), None, "the widget's middle is a click");
+        assert_eq!(st.transition, None, "the hover selected no transition");
+        let mut s = EditorState::new(st.timeline.clone());
+        s.select(0, 0).unwrap();
+        assert_eq!(Drag::begin_with(&mut s, l, 1.0, 90.0, false, false, true).map(|d| d.cursor()), Some("ew-resize"), "a slide");
+        assert_eq!(Drag::begin_with(&mut s, l, 140.0, 90.0, false, false, true).map(|d| d.cursor()), Some("all-scroll"), "a slip");
     }
 }
