@@ -8343,4 +8343,30 @@ fn striaclipcentermarks_word_centers_on_the_marks_middle() {
     while st.undo() {}
     assert_eq!(st.timeline, tl);
     println!("striaclipcentermarks: B@10 -> 25 on marks (20, 40) at playhead 0; unset mark -> {}", EditError::CenterMarks);
+
+// ---- STRIAUNDOSAVEDREDO (LEDGER SR9392): the redo stack's holding read over the one stack scan (named tail block) ----
+
+/// An empty redo stack holds nothing; three splits walked all the way back put them on the redo stack: the one-split
+/// timeline is one step forward, the three-split one three, the base none; the undo read is untouched (empty undo
+/// stack); `walk_until("redo", Some(two))` takes two steps and stops on it.
+#[test]
+fn striaundosavedredo_redo_holds_reads_the_redo_stack() {
+    use timeline_core::editor::EditorState;
+    let (tl, _, _) = base();
+    let mut st = EditorState::new(tl.clone());
+    assert_eq!(st.redo_holds(&tl), None, "an empty stack holds nothing");
+    st.select(0, 1).unwrap();
+    let mut seen = Vec::new();
+    for at in [12, 14, 16] {
+        st.seek(at);
+        st.split_at_playhead().unwrap();
+        seen.push(st.timeline.clone());
+    }
+    assert_eq!(st.walk_all("undo"), 3);
+    assert_eq!(st.timeline, tl);
+    assert_eq!((st.redo_holds(&seen[0]), st.redo_holds(&seen[2]), st.redo_holds(&tl)), (Some(1), Some(3), None));
+    assert_eq!((st.undo_holds(&seen[0]), st.undo_depth()), (None, 0));
+    assert_eq!(st.walk_until("redo", Some(&seen[1])), 2);
+    assert_eq!((&st.timeline, st.undo_depth(), st.redo_depth()), (&seen[1], 2, 1));
+    println!("striaundosavedredo: redo_holds 1 / 3 forward, walk_until redo stops 2 on");
 }

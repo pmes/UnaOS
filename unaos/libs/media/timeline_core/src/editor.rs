@@ -10771,7 +10771,22 @@ impl EditorState {
 impl EditorState {
     /// STRIAUNDOSAVED: the undo steps back to the nearest undo entry equal to `tl`; `None` when no entry holds it.
     pub fn undo_holds(&self, tl: &Timeline) -> Option<usize> {
-        self.undo.iter().rev().position(|t| t == tl).map(|i| i + 1)
+        Self::stack_holds(&self.undo, tl) // STRIAUNDOSAVEDREDO (SR9392): the one stack scan, shared with redo_holds (file tail)
+    }
+}
+
+// ---- STRIAUNDOSAVEDREDO (LEDGER SR9392): whether the redo stack holds a timeline; the one stack scan (named tail block) ----
+// NLE-UNDO-SAVED-REDO. The host face's `redo-saved` asks how far forward the saved timeline sits before it walks
+// (`walk_until("redo", ..)`); `undo_holds` and `redo_holds` share ONE scan over the stack they name (the top is last).
+
+impl EditorState {
+    /// STRIAUNDOSAVEDREDO: the steps from the top of `stack` to its nearest entry equal to `tl`; `None` when none is.
+    fn stack_holds(stack: &[Timeline], tl: &Timeline) -> Option<usize> {
+        stack.iter().rev().position(|t| t == tl).map(|i| i + 1)
+    }
+    /// STRIAUNDOSAVEDREDO: the redo steps forward to the nearest redo entry equal to `tl`; `None` when no entry holds it.
+    pub fn redo_holds(&self, tl: &Timeline) -> Option<usize> {
+        Self::stack_holds(&self.redo, tl)
     }
 }
 // ---- STRIAMARKERSTEP (LEDGER SR9343): marker-left / marker-right move the playhead's marker one tick (named tail block) ----

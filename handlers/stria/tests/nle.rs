@@ -22787,7 +22787,7 @@ fn striaundoall_face_notes_and_refusals() {
 fn striaundoall_verbs_before_help() {
     use stria::nle_face::VERBS;
     let n = VERBS.len();
-    assert_eq!(&VERBS[n - 4..n - 1], &["undo-all", "redo-all", "undo-saved"]); // STRIAUNDOSAVED (SR9347): undo-saved sits between these and help
+    assert_eq!(&VERBS[n - 5..n - 2], &["undo-all", "redo-all", "undo-saved"]); // STRIAUNDOSAVEDREDO (SR9392): redo-saved after them; STRIAUNDOSAVED (SR9347): undo-saved sits between these and help
     println!("striaundoall: VERBS tail {:?}", &VERBS[n - 3..]);
 }
 
@@ -23362,7 +23362,7 @@ fn striaundosaved_refusals() {
 fn striaundosaved_verbs_before_help() {
     use stria::nle_face::VERBS;
     let n = VERBS.len();
-    assert_eq!(&VERBS[n - 2..], &["undo-saved", "help"]);
+    assert_eq!(&VERBS[n - 3..], &["undo-saved", "redo-saved", "help"]); // STRIAUNDOSAVEDREDO (SR9392): redo-saved between undo-saved and help
     println!("striaundosaved: VERBS tail {:?}", &VERBS[n - 2..]);
 }
 // ---- STRIAMARKERSTEP (LEDGER SR9343): marker-left / marker-right on the face, the note and the refusals (named tail block) ----
@@ -24851,4 +24851,75 @@ fn striamarksgoto_words_note() {
     assert_eq!(face.last_error.take(), Some(format!("goto-in: {}", timeline_core::EditError::MarkUnset)));
     assert_eq!(face.state.playhead, 35, "a refused goto keeps the playhead");
     println!("striamarksgoto: (5,15) goto-in -> 00:00:00:05, goto-out -> 00:00:00:15; out 50 clamps to 35; unset refused");
+// ---- STRIAUNDOSAVEDREDO (LEDGER SR9392): redo-saved walks the redo stack forward to the saved timeline (named tail block) ----
+
+/// Split, split, save, undo, undo: the save lies ahead, so `undo-saved` is refused by naming `redo-saved` and nothing
+/// moves; `redo-saved` puts the saved timeline back (clean), the note reads `redo-saved: 2 back, 0 forward`; a second
+/// `redo-saved` is refused as nothing changed.
+#[test]
+fn striaundosavedredo_walks_forward_to_the_save() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (tl0, src) = synth_fixture();
+    let path = nlehostsave_dir("undosavedredo").join("cut.edl");
+    let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false).with_doc(Some(path.as_path()));
+    face.state.select(0, 1).unwrap();
+    face.state.seek(15);
+    assert!(face.verb("split"));
+    face.state.seek(17);
+    assert!(face.verb("split"));
+    assert!(face.verb("save"));
+    assert_eq!(face.last_error.take(), None);
+    let saved = face.state.timeline.clone();
+    assert!(face.verb("undo"));
+    assert!(face.verb("undo"));
+    assert_eq!(face.state.timeline, tl0);
+    assert!(face.dirty());
+    assert!(face.verb("undo-saved"));
+    assert_eq!(face.last_error.take().as_deref(), Some("undo-saved: the saved state is ahead: redo-saved"));
+    assert_eq!((&face.state.timeline, face.state.undo_depth(), face.state.redo_depth()), (&tl0, 0, 2));
+    assert!(face.verb("redo-saved"));
+    assert_eq!((face.message_text().as_deref(), face.last_error.as_deref()), (Some("redo-saved: 2 back, 0 forward"), None));
+    assert_eq!(face.state.timeline, saved);
+    assert!(!face.dirty(), "forward at the saved timeline reads clean");
+    assert!(face.verb("redo-saved"));
+    assert_eq!(face.last_error.take().as_deref(), Some("redo-saved: nothing changed since the save"));
+    assert_eq!((face.state.undo_depth(), face.state.redo_depth()), (2, 0));
+    println!("striaundosavedredo: walked forward to the save, 2 back, 0 forward");
+}
+
+/// A fresh face is refused as nothing changed; split, save, split puts the save BEHIND (undo stack), so `redo-saved` is
+/// refused by name before any step and nothing moves.
+#[test]
+fn striaundosavedredo_refusals() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (tl0, src) = synth_fixture();
+    let path = nlehostsave_dir("undosavedredogone").join("cut.edl");
+    let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false).with_doc(Some(path.as_path()));
+    assert!(face.verb("redo-saved"));
+    assert_eq!(face.last_error.take().as_deref(), Some("redo-saved: nothing changed since the save"));
+    assert_eq!((&face.state.timeline, face.state.redo_depth(), face.note.as_deref()), (&tl0, 0, None));
+    face.state.select(0, 1).unwrap();
+    face.state.seek(15);
+    assert!(face.verb("split"));
+    assert!(face.verb("save"));
+    assert_eq!(face.last_error.take(), None);
+    face.state.select(0, 1).unwrap();
+    face.state.seek(17);
+    assert!(face.verb("split"));
+    let tl = face.state.timeline.clone();
+    let depths = (face.state.undo_depth(), face.state.redo_depth());
+    assert!(face.dirty());
+    assert!(face.verb("redo-saved"));
+    assert_eq!(face.last_error.take().as_deref(), Some("redo-saved: the saved state is not in the redo history"));
+    assert_eq!((&face.state.timeline, (face.state.undo_depth(), face.state.redo_depth())), (&tl, depths));
+    println!("striaundosavedredo: clean and not-ahead refused");
+}
+
+/// `redo-saved` is a VERBS word right before `help`, after `undo-saved` (help stays last).
+#[test]
+fn striaundosavedredo_verbs_before_help() {
+    use stria::nle_face::VERBS;
+    let n = VERBS.len();
+    assert_eq!(&VERBS[n - 3..], &["undo-saved", "redo-saved", "help"]);
+    println!("striaundosavedredo: VERBS tail {:?}", &VERBS[n - 3..]);
 }
