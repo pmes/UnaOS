@@ -16838,8 +16838,8 @@ impl Face {
 
 // ---- STRIACHANGEDNOTE (LEDGER SR9360): how the timeline differs from the saved one, as a note (named tail block) ----
 // `changed` (a VERBS word, the transport's `Changed ?` button) reads the saved timeline through the parent's ONE accessor
-// `saved_timeline` and notes `changed: <n> tracks differ, first at <tick words>` (`1 track differs`, `no track
-// differs` when only sources / time base / marks / crossfades differ) or `changed: nothing since the save`; the tick
+// `saved_timeline` and notes `changed: <labels> differ, first at <tick words>` (`V1 differs`, `the marks differ`
+// when only a field off the tracks differs: STRIACHANGEDDETAIL `changed_what`) or `changed: nothing since the save`; the tick
 // through the lifted `tick_words`. A view word: no seek, no undo step, not dirty.
 
 impl Face {
@@ -16850,16 +16850,11 @@ impl Face {
         }
         let saved = self.saved_timeline();
         let first = self.state.timeline.first_difference(saved);
-        let n = self.state.timeline.tracks_differing(saved);
+        let tracks = changed_what(&self.state.timeline, saved);
         self.last_error = None;
         self.note = Some(match first {
             None => "changed: nothing since the save".to_string(),
             Some(t) => {
-                let tracks = match n {
-                    0 => "no track differs".to_string(),
-                    1 => "1 track differs".to_string(),
-                    n => format!("{n} tracks differ"),
-                };
                 format!("changed: {tracks}, first at {}", self.tick_words(t))
             }
         });
@@ -17370,4 +17365,35 @@ mod striascrollfollowat_tests {
         assert_eq!(f.row0(), 0);
         assert_eq!(f.paint(), hand.paint());
     }
+
+// ---- STRIACHANGEDDETAIL (LEDGER SR9402): the changed note names the tracks or the field (named tail block) ----
+// `changed_what` words the parent `changed` note's middle: the tracks `Timeline::differing_tracks` lists, each labelled
+// by kind and `Timeline::track_number` on the side that has it (at most 4, then `, ..`), `V1 differs` / `V1, A1 differ`;
+// with no track differing, the field `Timeline::off_track_difference` names (`the marks differ`); else the parent's
+// `no track differs`.
+
+/// STRIACHANGEDDETAIL: a track's label, `V<n>` / `A<n>` by its kind and number within the kind (`?` past the end); the
+/// fold swaps it for `Timeline::track_label`.
+fn changed_label(tl: &Timeline, i: usize) -> String {
+    match (tl.tracks.get(i), tl.track_number(i)) {
+        (Some(t), Some(n)) => format!("{}{n}", if t.kind == Kind::Video { "V" } else { "A" }),
+        _ => "?".to_string(),
+    }
+}
+
+/// STRIACHANGEDDETAIL: what differs between the current and the saved timeline, as the `changed` note words it.
+fn changed_what(now: &Timeline, saved: &Timeline) -> String {
+    let ix = now.differing_tracks(saved);
+    if ix.is_empty() {
+        return match now.off_track_difference(saved) {
+            Some("time base") => "the time base differs".to_string(),
+            Some(w) => format!("the {w} differ"),
+            None => "no track differs".to_string(),
+        };
+    }
+    let mut labels: Vec<String> = ix.iter().take(4).map(|&i| changed_label(if i < now.tracks.len() { now } else { saved }, i)).collect();
+    if ix.len() > 4 {
+        labels.push("..".to_string());
+    }
+    format!("{} {}", labels.join(", "), if ix.len() == 1 { "differs" } else { "differ" })
 }

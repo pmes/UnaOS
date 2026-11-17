@@ -7763,8 +7763,38 @@ impl Timeline {
 impl Timeline {
     /// STRIACHANGEDNOTE: how many tracks differ between `self` and `other` (0 when every track is equal).
     pub fn tracks_differing(&self, other: &Timeline) -> usize {
-        let paired = self.tracks.iter().zip(other.tracks.iter()).filter(|(x, y)| track_first_difference(x, y).is_some()).count();
-        paired + self.tracks.len().abs_diff(other.tracks.len())
+        self.differing_tracks(other).len()
+    }
+}
+
+// ---- STRIACHANGEDDETAIL (LEDGER SR9402): which tracks differ, and what differs off the tracks (named tail block) ----
+// [`Timeline::differing_tracks`] lists the track indices the parent's per-track comparison (`track_first_difference`)
+// finds unequal, then every track on one side only ([`Timeline::tracks_differing`] is its length).
+// [`Timeline::off_track_difference`] names the first field off the tracks that differs, in `first_difference`'s order and
+// through its comparisons: the time base, the sources, the audio crossfades (`first_at_difference`), the export marks.
+
+impl Timeline {
+    /// STRIACHANGEDDETAIL: the indices of the tracks that differ between `self` and `other`, ascending (empty when every
+    /// track is equal); a track on one side only is listed by its index on that side.
+    pub fn differing_tracks(&self, other: &Timeline) -> Vec<usize> {
+        let mut v: Vec<usize> = self.tracks.iter().zip(other.tracks.iter()).enumerate().filter(|(_, (x, y))| track_first_difference(x, y).is_some()).map(|(i, _)| i).collect();
+        v.extend(self.tracks.len().min(other.tracks.len())..self.tracks.len().max(other.tracks.len()));
+        v
+    }
+    /// STRIACHANGEDDETAIL: the first field off the tracks that differs (`"time base"`, `"sources"`, `"crossfades"`,
+    /// `"marks"`); `None` when all four are equal.
+    pub fn off_track_difference(&self, other: &Timeline) -> Option<&'static str> {
+        if self.tb != other.tb {
+            Some("time base")
+        } else if self.sources != other.sources {
+            Some("sources")
+        } else if first_at_difference(&self.audio_xfades, &other.audio_xfades, |x| x.at).is_some() {
+            Some("crossfades")
+        } else if self.marks != other.marks {
+            Some("marks")
+        } else {
+            None
+        }
     }
 }
 // ---- STRIAATTRSCLIP (LEDGER SR9358): the attrs clipboard values and paste (named tail block) ----

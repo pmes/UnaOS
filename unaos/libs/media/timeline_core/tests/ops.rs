@@ -8418,4 +8418,45 @@ fn striaattrsshow_note_clip_slot_refusal() {
     assert_eq!(Clip::new(a, 0, 10, 0).gained(250).attrs().text(false), "gain +2.5 dB, fades 0/0");
     assert_eq!(Clip::new(a, 0, 10, 0).gained(-4).attrs().text(false), "gain 0.0 dB, fades 0/0");
     println!("striaattrsshow: clip values, slot suffix, audio without opacity, refusal by name");
+
+// ---- STRIACHANGEDDETAIL (LEDGER SR9402): which tracks differ, and the first field off the tracks (named tail block) ----
+
+/// `Timeline::differing_tracks` on `base()` (V1: A[0,10)@0, B[20,30)@10; A1 empty): equal is empty; a split on V1 is [0];
+/// that split and a clip on A1 is [0, 1]; an added track is [2]; each the same both ways and `tracks_differing` its length.
+/// `Timeline::off_track_difference`: equal is `None`; the marks, an added source, a 30 fps time base and an added audio
+/// crossfade name `marks`, `sources`, `time base`, `crossfades`, with no track differing.
+#[test]
+fn striachangeddetail_differing_tracks_and_off_track() {
+    use timeline_core::{AudioXfade, Curve};
+    let (tl, a, _) = base();
+    assert_eq!(tl.differing_tracks(&tl.clone()), Vec::<usize>::new());
+    assert_eq!(tl.off_track_difference(&tl.clone()), None);
+    let split = tl.split(0, 5).unwrap();
+    let mut both = split.clone();
+    both.tracks[1].clips = vec![Clip::new(a, 0, 10, 0)];
+    let mut more = tl.clone();
+    more.add_track(Kind::Video);
+    let cases = [(split, vec![0]), (both, vec![0, 1]), (more, vec![2])];
+    for (i, (other, want)) in cases.iter().enumerate() {
+        assert_eq!(&tl.differing_tracks(other), want, "case {i}");
+        assert_eq!(&other.differing_tracks(&tl), want, "case {i} reversed");
+        assert_eq!(tl.tracks_differing(other), want.len(), "case {i} count");
+    }
+    let marked = tl.set_marks((Some(7), None)).unwrap();
+    let mut sourced = tl.clone();
+    sourced.add_source("C", 40);
+    let mut based = Timeline::new(30);
+    let (a30, b30) = (based.add_source("A", 100), based.add_source("B", 60));
+    based.add_track(Kind::Video);
+    based.add_track(Kind::Audio);
+    based.tracks[0].clips = vec![Clip::new(a30, 0, 10, 0), Clip::new(b30, 20, 30, 10)];
+    let mut faded = tl.clone();
+    faded.audio_xfades.push(AudioXfade { track: 1, at: 4, dur: 2, curve: Curve::Linear });
+    let named = [(marked, "marks"), (sourced, "sources"), (based, "time base"), (faded, "crossfades")];
+    for (i, (other, want)) in named.iter().enumerate() {
+        assert_eq!(tl.differing_tracks(other), Vec::<usize>::new(), "named {i}");
+        assert_eq!(tl.off_track_difference(other), Some(*want), "named {i}");
+        assert_eq!(other.off_track_difference(&tl), Some(*want), "named {i} reversed");
+    }
+    println!("striachangeddetail: differing_tracks split [0], split + A1 [0, 1], track [2]; off the tracks marks / sources / time base / crossfades");
 }

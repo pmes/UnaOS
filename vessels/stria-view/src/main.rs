@@ -6579,7 +6579,7 @@ mod striachangednote_tests {
         let errors = drive(&mut face, "changed");
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(face.state.playhead, at);
-        assert_eq!(face.message_text().as_deref(), Some("changed: 1 track differs, first at 00:00:00:16 (tick 16)"));
+        assert_eq!(face.message_text().as_deref(), Some("changed: V1 differs, first at 00:00:00:16 (tick 16)"));
         println!("striachangednote: buttons {:?}", &ids[n - 2..]);
     }
 }
