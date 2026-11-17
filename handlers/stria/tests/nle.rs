@@ -18051,4 +18051,47 @@ fn striakdragnotes_face_trim_note() {
     assert!(face.on(&SMessage::BrowserSelectAll));
     assert_eq!(face.note, None, "the next taken input clears it");
     println!("striakdragnotes face: {want}");
+
+// ---- STRIAENTRYWORDS (LEDGER SR9169): Tab completes the fixed argument words (named tail block) ----
+
+/// `tc ` + Tab cycles timecode, frames, seconds, off and wraps; `export p` completes `png`; `kind W00` cycles the built
+/// W00x codes (the EDL parser's) and wraps; `mark c` -> `mark clear`; `rtrim o` -> `rtrim out`; Return of the completed
+/// `tc frames` sets the readout; completion commits nothing.
+#[test]
+fn striaentrywords_tab_completes_fixed_words() {
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl, src);
+    assert!(striagotomore_key(&mut face, "Ctrl+Return"));
+    assert!(striagotomore_text(&mut face, "tc "));
+    for w in ["tc timecode", "tc frames", "tc seconds", "tc off", "tc timecode"] {
+        assert!(striagotomore_key(&mut face, "Tab"));
+        assert_eq!(face.entry(), Some(w));
+    }
+    assert!(striagotomore_key(&mut face, "Escape"));
+    let codes: Vec<String> = edl::kind_codes().into_iter().filter(|c| c.starts_with("W00")).map(|c| format!("kind {c}")).collect();
+    assert!(codes.len() > 1);
+    assert!(striagotomore_key(&mut face, "Ctrl+Return"));
+    assert!(striagotomore_text(&mut face, "kind W00"));
+    for w in codes.iter().chain(codes.first()) {
+        assert!(striagotomore_key(&mut face, "Tab"));
+        assert_eq!(face.entry(), Some(w.as_str()));
+    }
+    assert!(striagotomore_key(&mut face, "Escape"));
+    for (line, want) in [("export p", "export png"), ("export out.d y", "export out.d y4m"), ("export --a", "export --all"), ("mark c", "mark clear"), ("rtrim o", "rtrim out")] {
+        assert!(striagotomore_key(&mut face, "Ctrl+Return"));
+        assert!(striagotomore_text(&mut face, line));
+        assert!(striagotomore_key(&mut face, "Tab"), "{line}");
+        assert_eq!(face.entry(), Some(want));
+        assert!(striagotomore_key(&mut face, "Escape"));
+    }
+    assert_eq!(face.state.undo_depth(), 0, "completion commits nothing");
+    assert!(striagotomore_key(&mut face, "Ctrl+Return"));
+    assert!(striagotomore_text(&mut face, "tc f"));
+    assert!(striagotomore_key(&mut face, "Tab"));
+    assert_eq!(face.entry(), Some("tc frames"));
+    assert!(striagotomore_key(&mut face, "Return"));
+    assert_eq!((face.entry(), face.last_error.take()), (None, None));
+    assert_eq!(face.tc_unit(), Some(stria::nle_face::TcUnit::Frames));
+    assert_eq!(face.state.undo_depth(), 0);
+    println!("striaentrywords: tc cycles 4 words, kind W00 cycles {} codes, export / mark / rtrim complete", codes.len());
 }

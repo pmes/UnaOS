@@ -2177,7 +2177,7 @@ impl Face {
         if words.next() != Some("export") {
             return None;
         }
-        let all = v.split_whitespace().any(|w| w == "--all"); let args: Vec<&str> = words.filter(|w| *w != "--all").collect(); let (args, opts) = export_preset_words(self.picked_preset_words(args)); let (args, audio) = export_audio_word(args);
+        let all = v.split_whitespace().any(|w| w == EXPORT_ALL); let args: Vec<&str> = words.filter(|w| *w != EXPORT_ALL).collect(); let (args, opts) = export_preset_words(self.picked_preset_words(args)); let (args, audio) = export_audio_word(args); // STRIAENTRYWORDS (SR9169): the `--all` word is one const (file tail)
         if let Some((d, t)) = self.export_progress().filter(|_| self.export_queue.len() >= EXPORT_QUEUE_MAX) { // STRIAEXPORTQUEUE (SR881): busy = running and the queue full
             self.last_error = Some(format!("export: busy ({d}/{t})"));
             return Some(true);
@@ -5569,10 +5569,10 @@ mod striaprojectbin_tests {
 
 /// STRIATCSET (SR908): a `tc` argument as a unit: `off` -> `Some(None)`, a [`TcUnit::word`] -> `Some(Some(unit))`, else `None`.
 pub fn tc_unit_of(w: &str) -> Option<Option<TcUnit>> {
-    if w == "off" {
+    if w == TC_OFF { // STRIAENTRYWORDS (SR9169): the one off word (file tail)
         return Some(None);
     }
-    [TcUnit::Timecode, TcUnit::Frames, TcUnit::Seconds].into_iter().find(|u| u.word() == w).map(Some)
+    TcUnit::ALL.into_iter().find(|u| u.word() == w).map(Some) // STRIAENTRYWORDS (SR9169): the one unit list (file tail)
 }
 
 impl Face {
@@ -11510,7 +11510,7 @@ impl Face {
         let w: Vec<&str> = v.split_whitespace().collect();
         let (word, x) = match w.as_slice() {
             [h @ ("slip" | "slide"), x] => (String::from(*h), *x),
-            ["rtrim", e @ ("in" | "out"), x] => (format!("rtrim {e}"), *x),
+            ["rtrim", e, x] if timeline_core::editor::EDGE_WORDS.contains(e) => (format!("rtrim {e}"), *x), // STRIAENTRYWORDS (SR9169): the editor's one edge list (file tail)
             _ => return None,
         };
         if x.parse::<i64>().is_ok() || !x.contains([':', ';']) {
@@ -13239,10 +13239,11 @@ enum ArgKind {
     Policy,
     /// An ease word (`Ease::ALL`).
     Ease,
+    Word(WordList), // STRIAENTRYWORDS (SR9169): one of a fixed argument word list (file tail)
 }
 
 /// STRIAENTRYARGS (SR9141): THE table of which verb takes what, one kind per argument position.
-const ENTRY_ARGS: [(&str, &[ArgKind]); 2] = [("size", &[ArgKind::Reel, ArgKind::Policy]), ("ease", &[ArgKind::Ease])];
+const ENTRY_ARGS: [(&str, &[ArgKind]); 7] = [("size", &[ArgKind::Reel, ArgKind::Policy]), ("ease", &[ArgKind::Ease]), ("kind", &[ArgKind::Word(WordList::Kind)]), ("tc", &[ArgKind::Word(WordList::Tc)]), ("export", &[ArgKind::Word(WordList::Export); 4]), ("mark", &[ArgKind::Word(WordList::Mark)]), ("rtrim", &[ArgKind::Word(WordList::Edge)])]; // STRIAENTRYWORDS (SR9169): the fixed-word rows (file tail)
 
 /// The values argument `k` (0: the first after the verb) of `verb` takes, in the model's order; empty when the table names none.
 fn arg_values(tl: &Timeline, verb: &str, k: usize) -> Vec<String> {
@@ -13251,6 +13252,7 @@ fn arg_values(tl: &Timeline, verb: &str, k: usize) -> Vec<String> {
         ArgKind::Reel => tl.sources.iter().map(|s| s.reel.clone()).collect(),
         ArgKind::Policy => timeline_core::SizePolicy::ALL.iter().map(|p| p.name().to_string()).collect(),
         ArgKind::Ease => timeline_core::Ease::ALL.iter().map(|e| e.name().to_string()).collect(),
+        ArgKind::Word(w) => w.words(), // STRIAENTRYWORDS (SR9169): a fixed argument word list (file tail)
     }
 }
 
@@ -13661,5 +13663,74 @@ impl Face {
         }
         let Some((x, y)) = self.pointer else { return "default" };
         Drag::press_at(&self.state, self.layout(), x, y).map_or("default", |d| d.cursor())
+
+// ---- STRIAENTRYWORDS (LEDGER SR9169): Tab completes the fixed argument words, each row reading its parser's list (named tail block) ----
+// SR9141's table (`ENTRY_ARGS`) gains one row per verb whose argument is one of a fixed set, through ONE `ArgKind::Word`
+// variant: `tc` (`TcUnit::ALL` then `TC_OFF`, the lists `tc_unit_of` reads), `export` (`VIDEO_NAMES`, `AUDIO_NAMES` and
+// `EXPORT_ALL`, the lists `export_verb` / `audio_named` read; every position, since a directory may sit anywhere), `kind`
+// (`edl::kind_codes`, filtered through the EDL's one code parser), `mark` (`editor::MARK_WORDS`) and `rtrim`
+// (`editor::EDGE_WORDS`, also read by `tc_amount_verb`). No word list is copied: each parser reads the same consts.
+// Owed: NLE-ENTRY-ARG-AAC-RATE (`aac:KBPS` completes only as `aac`), NLE-ENTRY-ARG-TC-MSG (`tc_set`'s refusal spells the units).
+
+impl TcUnit {
+    /// STRIAENTRYWORDS (SR9169): every unit, in the cycle's order (`tc_unit_of` reads it).
+    pub const ALL: [TcUnit; 3] = [TcUnit::Timecode, TcUnit::Frames, TcUnit::Seconds];
+}
+
+/// STRIAENTRYWORDS (SR9169): `tc off`'s word (`tc_unit_of` reads it).
+pub const TC_OFF: &str = "off";
+/// STRIAENTRYWORDS (SR9169): the export word that ignores the marks (`export_verb` reads it).
+pub const EXPORT_ALL: &str = "--all";
+
+/// STRIAENTRYWORDS (SR9169): which fixed word list an argument takes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum WordList {
+    /// `tc`'s units and `off`.
+    Tc,
+    /// `export`'s formats, audio words and `--all`.
+    Export,
+    /// `kind`'s transition codes.
+    Kind,
+    /// `mark`'s words.
+    Mark,
+    /// `rtrim`'s edges.
+    Edge,
+}
+
+impl WordList {
+    /// The list's words, in its parser's order.
+    fn words(self) -> Vec<String> {
+        match self {
+            WordList::Tc => TcUnit::ALL.iter().map(|u| u.word()).chain([TC_OFF]).map(String::from).collect(),
+            WordList::Export => VIDEO_NAMES.iter().chain(crate::nle_export::AUDIO_NAMES.iter()).copied().chain([EXPORT_ALL]).map(String::from).collect(),
+            WordList::Kind => timeline_core::edl::kind_codes(),
+            WordList::Mark => timeline_core::editor::MARK_WORDS.iter().map(|w| w.to_string()).collect(),
+            WordList::Edge => timeline_core::editor::EDGE_WORDS.iter().map(|w| w.to_string()).collect(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod striaentrywords_tests {
+    use super::*;
+
+    /// Each new row reads its parser's list: every `tc` word parses through `tc_unit_of`, every export word is a format or
+    /// an audio word or `--all`, every `kind` code through the EDL's parser count, `mark` / `rtrim` the editor's arrays.
+    #[test]
+    fn striaentrywords_rows_read_the_parsers_lists() {
+        let (tl, _) = synth_fixture();
+        let tc = arg_values(&tl, "tc", 0);
+        assert_eq!(tc, ["timecode", "frames", "seconds", "off"]);
+        assert!(tc.iter().all(|w| tc_unit_of(w).is_some()));
+        let ex = arg_values(&tl, "export", 0);
+        assert_eq!(ex.len(), VIDEO_NAMES.len() + crate::nle_export::AUDIO_NAMES.len() + 1);
+        assert!(ex.iter().all(|w| VIDEO_NAMES.contains(&w.as_str()) || crate::nle_export::audio_named(w).is_some() || w == EXPORT_ALL));
+        assert_eq!(arg_values(&tl, "export", 3), ex);
+        assert!(arg_values(&tl, "export", 4).is_empty());
+        assert_eq!(arg_values(&tl, "kind", 0), timeline_core::edl::kind_codes());
+        assert_eq!(arg_values(&tl, "kind", 0).first().map(String::as_str), Some("D"));
+        assert_eq!(arg_values(&tl, "mark", 0), ["in", "out", "clear"]);
+        assert_eq!(arg_values(&tl, "rtrim", 0), ["in", "out"]);
+        assert!(arg_values(&tl, "rtrim", 1).is_empty());
     }
 }

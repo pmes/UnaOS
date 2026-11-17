@@ -505,8 +505,8 @@ fn rtrim_words(v: &str) -> Option<(Edge, i64)> {
         return None;
     }
     let edge = match w.next()? {
-        "in" => Edge::In,
-        "out" => Edge::Out,
+        EDGE_IN => Edge::In, // STRIAENTRYWORDS (SR9169): the one edge words (file tail)
+        EDGE_OUT => Edge::Out, // STRIAENTRYWORDS (SR9169)
         _ => return None,
     };
     let delta = w.next()?.parse::<i64>().ok()?;
@@ -589,9 +589,9 @@ fn mark_words(v: &str) -> Option<Option<Edge>> {
         return None;
     }
     let m = match w.next()? {
-        "in" => Some(Edge::In),
-        "out" => Some(Edge::Out),
-        "clear" => None,
+        EDGE_IN => Some(Edge::In), // STRIAENTRYWORDS (SR9169): the one mark words (file tail)
+        EDGE_OUT => Some(Edge::Out), // STRIAENTRYWORDS (SR9169)
+        MARK_CLEAR => None, // STRIAENTRYWORDS (SR9169)
         _ => return None,
     };
     w.next().is_none().then_some(m)
@@ -6808,5 +6808,32 @@ impl EditorState {
         let n = c.pan_keys.n;
         let line = pan_line(c.pan_at(self.playhead));
         if n > 0 { alloc::format!("{line} keys {n}") } else { line }
+// ---- STRIAENTRYWORDS (LEDGER SR9169): the edge and mark argument words as one const each (named tail block) ----
+// `rtrim_words` and `mark_words` match these consts as patterns; the host face's Tab completion (`stria::nle_face`
+// `WordList`) reads the arrays built from the same consts, and its `rtrim <tc>` amount word reads `EDGE_WORDS`.
+
+/// STRIAENTRYWORDS (SR9169): the in-edge word of `rtrim` / `mark`.
+pub const EDGE_IN: &str = "in";
+/// STRIAENTRYWORDS (SR9169): the out-edge word of `rtrim` / `mark`.
+pub const EDGE_OUT: &str = "out";
+/// STRIAENTRYWORDS (SR9169): `mark clear`'s word.
+pub const MARK_CLEAR: &str = "clear";
+/// STRIAENTRYWORDS (SR9169): the words `rtrim` takes as its edge.
+pub const EDGE_WORDS: [&str; 2] = [EDGE_IN, EDGE_OUT];
+/// STRIAENTRYWORDS (SR9169): the words `mark` takes.
+pub const MARK_WORDS: [&str; 3] = [EDGE_IN, EDGE_OUT, MARK_CLEAR];
+
+#[cfg(test)]
+mod striaentrywords_tests {
+    use super::*;
+
+    /// Every const word parses through its parser; the verdicts are the literals' (`mark clear`, `rtrim in 3`, not `mark x`).
+    #[test]
+    fn striaentrywords_edge_and_mark_words() {
+        assert_eq!(MARK_WORDS.map(|w| mark_words(&alloc::format!("mark {w}"))), [Some(Some(Edge::In)), Some(Some(Edge::Out)), Some(None)]);
+        assert_eq!(EDGE_WORDS.map(|w| rtrim_words(&alloc::format!("rtrim {w} -2"))), [Some((Edge::In, -2)), Some((Edge::Out, -2))]);
+        assert_eq!(mark_words("mark x"), None);
+        assert_eq!(rtrim_words("rtrim clear 1"), None);
+        assert_eq!(EDGE_WORDS, ["in", "out"]);
     }
 }

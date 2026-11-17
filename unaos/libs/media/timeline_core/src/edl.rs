@@ -346,9 +346,9 @@ pub fn parse(text: &str, fps_if_absent: u32) -> Result<Timeline, EdlError> {
 pub(crate) fn transition_kind(s: &str) -> Option<Option<TransitionKind>> {
     match s {
         "C" => Some(None),
-        "D" => Some(Some(TransitionKind::Dissolve)),
+        DISSOLVE_CODE => Some(Some(TransitionKind::Dissolve)), // STRIAENTRYWORDS (SR9169): the one code consts (file tail)
         _ => {
-            let code = s.strip_prefix('W').filter(|c| c.len() == 3 && c.bytes().all(|b| b.is_ascii_digit()))?;
+            let code = s.strip_prefix(WIPE_PREFIX).filter(|c| c.len() == 3 && c.bytes().all(|b| b.is_ascii_digit()))?;
             WipeDir::from_code(code.parse().ok()?).map(|d| Some(TransitionKind::Wipe(d)))
         }
     }
@@ -2066,7 +2066,7 @@ pub fn tc_delta(s: &str, tl: &Timeline) -> Result<i64, String> {
 pub(crate) fn kind_code(k: TransitionKind) -> String {
     match k {
         TransitionKind::Dissolve => String::from("D"),
-        TransitionKind::Wipe(d) => format!("W{:03}", d.code()),
+        TransitionKind::Wipe(d) => format!("{}{:<5}{:03}", WIPE_PREFIX, dDISSOLVE_CODE, .code()), // STRIAENTRYWORDS (SR9169): the writer reads the parser's code consts (file tail)
     }
 }
 // ---- STRIASEQHOLES (LEDGER SR9137): the `* UNA SEQHOLES` line (named tail block) ----
@@ -2113,5 +2113,38 @@ fn seqpath_line(src: &crate::Source) -> String {
     match &src.seq_path {
         Some(p) => format!("* UNA SEQPATH {} {}\n", src.reel, quote(p)),
         None => String::new(),
+
+// ---- STRIAENTRYWORDS (LEDGER SR9169): the transition codes as consts, and every code the parser takes (named tail block) ----
+// `transition_kind` (the parser) and `code_field` (the writer) read `DISSOLVE_CODE` / `WIPE_PREFIX`; `kind_codes` lists every
+// code a `kind <code>` word takes by filtering candidates through `transition_kind` itself (no copied wipe list): `D`, then
+// each built wipe in ascending SMPTE code (the order `EditorState::cycle_transition_kind` steps). The host face's Tab
+// completion (`stria::nle_face` `WordList::Kind`) reads it.
+
+/// STRIAENTRYWORDS (SR9169): the CMX dissolve code.
+pub const DISSOLVE_CODE: &str = "D";
+/// STRIAENTRYWORDS (SR9169): the CMX wipe code's prefix (followed by the three-digit SMPTE code).
+pub const WIPE_PREFIX: char = 'W';
+
+/// STRIAENTRYWORDS (SR9169): every transition code `kind <code>` takes, in the cycle's order.
+pub fn kind_codes() -> Vec<String> {
+    core::iter::once(String::from(DISSOLVE_CODE))
+        .chain((1..=999u16).map(|c| format!("{}{:03}", WIPE_PREFIX, c)))
+        .filter(|s| matches!(transition_kind(s), Some(Some(_))))
+        .collect()
+}
+
+#[cfg(test)]
+mod striaentrywords_tests {
+    use super::*;
+
+    /// Each code parses to a kind; `D` first, then one per built wipe in ascending code; `C` (a cut) is not one.
+    #[test]
+    fn striaentrywords_kind_codes_parse() {
+        let codes = kind_codes();
+        assert_eq!(codes.first().map(String::as_str), Some("D"));
+        assert!(codes.iter().all(|c| matches!(transition_kind(c), Some(Some(_)))));
+        let built = (1..=999u16).filter_map(WipeDir::from_code).count();
+        assert_eq!(codes.len(), 1 + built);
+        assert!(codes.contains(&String::from("W001")) && !codes.contains(&String::from("C")));
     }
 }
