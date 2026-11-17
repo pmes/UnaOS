@@ -531,6 +531,7 @@ pub const KEYS: &[(&str, &str)] = &[
     ("Ctrl+Alt+q", "select-linked"), ("Ctrl+Alt+Shift+Q", "alone"), // STRIALINKSELECTKEY (SR9372): GTK's Ctrl+Alt chords fire the link chain's selection words through the VERBS road (no Meta twin: owed NLE-SELECT-LINKED-KEY-MAC)
     ("Ctrl+Alt+z", "undo-all"), ("Ctrl+Alt+Shift+Z", "redo-all"), ("Ctrl+Alt+x", "undo-saved"), // STRIAUNDOKEYS (SR9369): the GTK chords send the parent chain's whole-stack and back-to-the-save VERBS words
     ("Ctrl+Alt+Home", "marker-first"), ("Ctrl+Alt+End", "marker-last"), // STRIAMARKEREDGEKEYS (SR9377): GTK's Ctrl+Alt+Home / Ctrl+Alt+End seek the first / last marker through the VERBS words (SR9354)
+    ("Ctrl+Alt+Shift+R", "play-around"), // STRIAPLAYAROUNDKEY (SR9383): GTK chord for the parent word (VERBS: the one verb road); AppKit owed
     ("?", "help"), // NLE5DKEYSHELP (SR744): `?` (Shift+/, text) shows the keys help over the timeline band (file tail)
     ("E", "export-skip"), // STRIAEXPORTQUEUELIST (SR932): Shift+e (text, both faces) skips the running export through the `export-skip` word; STRIAUNDOJUMP (SR934): `h` lists the undo history
     ("Shift+Escape", "export-skip"), // STRIAEXPORTQUEUETHREE (SR9042): GTK's Shift+Esc skips the running export (AppKit drops Escape; `E` is its key)
@@ -2646,6 +2647,7 @@ fn slipslide_word(v: &str) -> Option<String> { timeline_core::editor::slipslide_
 // Owed: NLE5D-KEYS-HELP-KERNEL (the kernel Player paints the same table from EDIT_KEYS), NLE5D-KEYS-HELP-BUTTON (a `?` button).
 
     ("marker-first", "go to the first marker"), ("marker-last", "go to the last marker"), // STRIAMARKEREDGEKEYS (SR9377)
+    ("play-around", "play around the playhead and come back"), // STRIAPLAYAROUNDKEY (SR9383)
 pub use timeline_core::editor::{HELP, help_phrase}; // STRIAKHELP (SR9128): the phrases and their lookup live in timeline_core, the one table the kernel Player reads too (file tail)
 /// NLE5DKEYSHELP (SR744): the help's inset from the band's top and left (px).
 const HELP_PAD: f32 = 4.0;

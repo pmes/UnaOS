@@ -24331,4 +24331,42 @@ fn striamarkeredgekeys_chords_seek_the_marker_edges() {
         assert_eq!(row.1, p);
     }
     println!("striamarkeredgekeys: Ctrl+Alt+Home 30 -> 12 (A), Ctrl+Alt+End -> 20 (B); help rows={}", rows.len());
+
+// ---- STRIAPLAYAROUNDKEY (LEDGER SR9383): the play-around chord (named tail block) ----
+
+/// GTK's `Ctrl+Alt+Shift+R` is `play-around`, a VERBS word through the one verb road: at 20 it plays 0 .. 35 and puts the
+/// playhead back at 20; no undo step, the document not dirtied; a bare text `R` is no key.
+#[test]
+fn striaplayaroundkey_chord_reaches_the_word() {
+    use stria::nle_face::{KEYS, VERBS};
+    assert!(KEYS.contains(&("Ctrl+Alt+Shift+R", "play-around")));
+    assert!(VERBS.contains(&"play-around"));
+    let mut f = striaplayaround_face(20);
+    let (tl, depth, dirty) = (f.state.timeline.clone(), f.state.undo_depth(), f.dirty());
+    assert!(!f.on(&bandy::SMessage::BrowserText("R".into())), "a bare R is no key");
+    assert!(!f.playing);
+    assert!(f.on(&bandy::SMessage::BrowserKey("Ctrl+Alt+Shift+R".into())));
+    assert_eq!(f.last_error, None);
+    assert_eq!(f.message_text().as_deref(), Some("play-around: 00:00:00:00 .. 00:00:01:10"));
+    assert_eq!((f.playing, f.state.playhead, f.around()), (true, 0, Some((35, 20))));
+    assert_eq!((f.state.undo_depth(), f.dirty(), &f.state.timeline), (depth, dirty, &tl));
+    let n = striaplayaround_run(&mut f);
+    assert_eq!((f.state.playhead, f.around()), (20, None), "back where it was");
+    assert_eq!((f.state.undo_depth(), f.dirty(), &f.state.timeline), (depth, dirty, &tl));
+    println!("striaplayaroundkey: Ctrl+Alt+Shift+R -> play-around 0..35 in {n} ticks, back at 20");
+}
+
+/// The keys help names the chord on the word's row, with a phrase that is not the word; while the help shows the chord only
+/// dismisses it (nothing plays).
+#[test]
+fn striaplayaroundkey_help_row_names_the_chord() {
+    use stria::nle_face::{help_phrase, help_rows};
+    let p = help_phrase("play-around");
+    assert_ne!(p, "play-around", "play-around has a phrase");
+    assert!(help_rows().iter().any(|(keys, q)| *q == p && keys.split(" / ").any(|x| x == "Ctrl+Alt+Shift+R")));
+    let mut f = striaplayaround_face(20);
+    assert!(f.verb("help") && f.help_shown());
+    assert!(f.on(&bandy::SMessage::BrowserKey("Ctrl+Alt+Shift+R".into())));
+    assert_eq!((f.help_shown(), f.playing, f.state.playhead), (false, false, 20));
+    println!("striaplayaroundkey: the help row names Ctrl+Alt+Shift+R; the chord over the help only dismisses");
 }
