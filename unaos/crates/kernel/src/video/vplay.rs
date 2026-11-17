@@ -1844,7 +1844,7 @@ static EDIT: crate::sync::Mutex<Option<Edit>> = crate::sync::Mutex::new(None);
 /// to the playhead (the host face's meanings; Space and the arrows stay the Player's transport); NLE6KEYSLABELS (B968):
 /// `+` / `=` zoom in, `-` zoom out, `0` the default zoom (the host's `KEYS` + / = / -); KERNELSIZEKEY (rmbp-ledger B994):
 /// `f` the selected clip's reel's size policy (its fit), cycled (`size`: letterbox -> fill -> stretch -> adopt).
-const EDIT_KEYS: [(u8, &str); 18] = [
+const EDIT_KEYS: [(u8, &str); 20] = [ // STRIARAZORKERNEL (SR9244): `#` split-all, `` ` `` split-marks (`~` stays out: dimidle / lidsleep push it as a synthetic wake key)
     (b's', "split"),
     (b'x', "delete"),
     (0x7F, "delete"),
@@ -1863,6 +1863,7 @@ const EDIT_KEYS: [(u8, &str); 18] = [
     (b'-', "zoom-"),
     (b'0', "zoom0"),
     (b'f', "size"),
+    (b'#', "split-all"), (b'`', "split-marks"), // STRIARAZORKERNEL (SR9244): cut every track at the playhead / at the export marks (timeline_core `EditorState::verb`, the host's KEYS # / `)
 ];
 
 /// The EDL job's open: a fresh EDL (or another path) seeds the Player's editor state; the same path keeps it (a restart

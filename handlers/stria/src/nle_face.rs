@@ -390,6 +390,7 @@ pub const KEYS: &[(&str, &str)] = &[
     ("Meta+Shift+greater", "slide+10"),
     ("8", "opacity-"), ("9", "opacity+"), // STRIAOPACITYMORE (SR958): 8 / 9 (text keys) step the selection's opacity through the VERBS words
     ("Ctrl+Shift+K", "split-all"), ("Meta+Shift+K", "split-all"), // STRIARAZORKEYS (SR9223): Ctrl / Cmd+Shift+K cuts every track at the playhead (THE `split-all` VERBS word)
+    ("#", "split-all"), ("Ctrl+Shift+M", "split-marks"), ("Meta+Shift+M", "split-marks"), ("`", "split-marks"), // STRIARAZORKERNEL (SR9244): `#` / `` ` `` (text) mirror the kernel Player's EDIT_KEYS bytes; Ctrl / Cmd+Shift+M cuts at the export marks
     ("?", "help"), // NLE5DKEYSHELP (SR744): `?` (Shift+/, text) shows the keys help over the timeline band (file tail)
 ];
 /// The wheel delta one zoom step takes (the AppKit surface sends 3 per notch).
@@ -2608,6 +2609,7 @@ pub const HELP: &[(&str, &str)] = &[
     ("slide+10", "slide the clip 10 frames later"),
     ("opacity-", "selection 10 % more transparent"), ("opacity+", "selection 10 % more opaque"), // STRIAOPACITYMORE (SR958)
     ("split-all", "cut every track at the playhead"), // STRIARAZORKEYS (SR9223)
+    ("split-marks", "cut every track at the export marks"), // STRIARAZORKERNEL (SR9244)
     ("help", "show / hide this help"),
 ];
 /// NLE5DKEYSHELP (SR744): the help's inset from the band's top and left (px).
