@@ -7659,4 +7659,29 @@ fn striaclipcentermore_set_moves_whole_by_the_primary_delta() {
     assert!(st.undo());
     assert_eq!(st.timeline, tl);
     println!("striaclipcentermore: set B@10 + A1@20 -> 15 + 25 at playhead 20; overlap refused whole");
+// ---- STRIAUNDOSAVED (LEDGER SR9347): the walk stops at a target timeline; the undo stack's holding read (named tail block) ----
+
+/// Three splits; `undo_holds` finds the one-split timeline two steps back, nothing for an absent timeline or an
+/// empty stack; `walk_until("undo", Some(one))` takes two steps and stops on it; neither pushes an undo step.
+#[test]
+fn striaundosaved_walk_until_stops_at_target() {
+    use timeline_core::editor::EditorState;
+    let (tl, _, _) = base();
+    let mut st = EditorState::new(tl.clone());
+    assert_eq!(st.undo_holds(&tl), None, "an empty stack holds nothing");
+    st.select(0, 1).unwrap();
+    let mut seen = Vec::new();
+    for t in [12, 14, 16] {
+        st.seek(t);
+        st.split_at_playhead().unwrap();
+        seen.push(st.timeline.clone());
+    }
+    let one = seen[0].clone();
+    assert_eq!((st.undo_holds(&one), st.undo_holds(&tl), st.undo_holds(&seen[2])), (Some(2), Some(3), None));
+    assert_eq!(st.walk_until("undo", Some(&one)), 2);
+    assert_eq!((&st.timeline, st.undo_depth(), st.redo_depth()), (&one, 1, 2));
+    assert_eq!(st.walk_until("undo", Some(&one)), 0, "already there");
+    assert_eq!(st.walk_until("redo", None), 2);
+    assert_eq!((&st.timeline, st.undo_depth(), st.redo_depth()), (&seen[2], 3, 0));
+    println!("striaundosaved: walk_until stops 2 back at the target");
 }

@@ -10454,6 +10454,10 @@ impl EditorState {
     /// STRIAUNDOALL: step `"undo"` or `"redo"` through [`EditorState::verb`] until its stack is empty; the steps taken
     /// (0 for any other word).
     pub fn walk_all(&mut self, step: &str) -> usize {
+        self.walk_until(step, None) // STRIAUNDOSAVED (SR9347): the one walk, with no stop
+    }
+    /// STRIAUNDOSAVED (SR9347): [`EditorState::walk_all`]'s walk, ending early once the timeline equals `stop`.
+    pub fn walk_until(&mut self, step: &str, stop: Option<&Timeline>) -> usize {
         let depth = |st: &EditorState| match step {
             "undo" => st.undo_depth(),
             "redo" => st.redo_depth(),
@@ -10461,7 +10465,7 @@ impl EditorState {
         };
         let mut steps = 0;
         let mut d = depth(self);
-        while d > 0 {
+        while d > 0 && stop.is_none_or(|s| self.timeline != *s) { // STRIAUNDOSAVED (SR9347): the optional stop
             let _ = self.verb(step);
             let after = depth(self);
             if after >= d {
@@ -10690,5 +10694,14 @@ impl EditorState {
             return Err(EditError::EmptyProgramme);
         }
         self.set_marks((Some(0), Some(end)))
+
+// ---- STRIAUNDOSAVED (LEDGER SR9347): whether the undo stack holds a timeline (named tail block) ----
+// NLE-UNDO-TO-SAVED. The host face's `undo-saved` asks how far back the saved timeline sits before it walks
+// (`walk_until`); the undo stack is private, so this is its one read.
+
+impl EditorState {
+    /// STRIAUNDOSAVED: the undo steps back to the nearest undo entry equal to `tl`; `None` when no entry holds it.
+    pub fn undo_holds(&self, tl: &Timeline) -> Option<usize> {
+        self.undo.iter().rev().position(|t| t == tl).map(|i| i + 1)
     }
 }
