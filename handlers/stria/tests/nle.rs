@@ -24037,3 +24037,37 @@ fn striagotokeys_chords_send_the_goto_words() {
     assert_eq!((face.state.playhead, face.dirty(), face.state.redo_depth()), (16, dirty, depth));
     println!("striagotokeys: three chords -> {:?}", face.note);
 }
+
+// ---- STRIACLIPCENTERKEY (LEDGER SR9368): the Ctrl+Alt+slash chord sends `clip-center` (named tail block) ----
+
+/// GTK's `Ctrl+Alt+slash` (a `BrowserKey`; GTK's Ctrl+c is a copy, so the chord is on `/`) centers synth_fixture's
+/// V1 A[23,33)@25 at playhead 28 (to 23, one undo step, note `clip-center: 00:00:00:23`) exactly as the word does; the bare
+/// key is not the chord; the row sits just before `?` and its help row names the chord with a phrase; with the help shown
+/// the chord only dismisses it.
+#[test]
+fn striaclipcenterkey_chord_centers_and_helps() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, KEYS, VERBS, help_phrase, help_rows, synth_fixture};
+    let chord = ("Ctrl+Alt+slash", "clip-center");
+    assert!(VERBS.contains(&chord.1));
+    let i = KEYS.iter().position(|k| *k == chord).expect("the chord row");
+    assert_eq!(KEYS[i + 1], ("?", "help"));
+    assert_ne!(help_phrase(chord.1), chord.1, "a phrase, not the word");
+    let rows = help_rows();
+    assert!(rows.iter().any(|(keys, p)| *p == help_phrase(chord.1) && keys.split(" / ").any(|k| k == chord.0)), "{rows:?}");
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.select(0, 2).unwrap();
+    face.state.seek(28);
+    let d0 = face.state.undo_depth();
+    assert!(!face.on(&bandy::SMessage::BrowserKey("slash".into())), "the bare key is not the chord");
+    assert!(face.verb("help"));
+    assert!(face.help_shown());
+    assert!(face.on(&bandy::SMessage::BrowserKey(chord.0.into())));
+    assert!(!face.help_shown());
+    assert_eq!((face.state.timeline.tracks[0].clips[2].at, face.state.undo_depth()), (25, d0), "the dismissing chord is not applied");
+    assert!(face.on(&bandy::SMessage::BrowserKey(chord.0.into())));
+    assert_eq!(face.last_error, None);
+    assert_eq!((face.state.timeline.tracks[0].clips[2].at, face.state.undo_depth()), (23, d0 + 1));
+    assert_eq!(face.message_text().as_deref(), Some("clip-center: 00:00:00:23"));
+    println!("striaclipcenterkey: Ctrl+Alt+slash -> clip-center: A@25 -> 23, note 00:00:00:23; help row {:?}", help_phrase(chord.1));
+}
