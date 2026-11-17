@@ -154,7 +154,7 @@ pub fn synth_fixture() -> (Timeline, Sources) {
 /// The transport verbs a button (or the headless witness) fires as `SMessage::Input { target: SURFACE, text }`.
 /// NLESIZEPOLICYUI (SR402): `size` cycles the selected clip's reel's size policy (timeline_core's `EditorState::verb`).
 /// NLEHOSTSAVE (SR677): `save` writes the timeline to the document's path through timeline_core's ONE writer.
-pub const VERBS: [&str; 32] = ["play", "prev", "next", "split", "delete", "undo", "redo", "zoom-", "zoom+", "[", "]", "{", "}", "lift", "size", "save", "export", "in", "out", "kind", "ease", "slip-", "slip+", "slide-", "slide+", "link", "unlink", "alone", "select-linked", "selection", "selection-list", "help"]; // NLEFACEEXPORT (SR694): `export [<dir>] [h264|png|i420|y4m|raw]` off the face's thread (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` cycle the selected transition (file tail); NLE5DEXPORTRANGE (SR717): `in` / `out` mark the export range (file tail); NLE3ESLIPFACE (SR737): one-frame slip / slide (file tail); NLE5DKEYSHELPBUTTON (SR765): help (file tail); STRIACLIPLINK (SR863): `link` / `unlink` the selection's clip group (timeline_core editor.rs tail); STRIALINKSELECT (SR9355): `select-linked` (timeline_core editor.rs tail); STRIASELECTIONNOTE (SR9421): `selection` notes the selection (file tail); STRIASELECTIONLIST (SR9488): `selection-list` lists the selection (file tail)
+pub const VERBS: [&str; 33] = ["play", "prev", "next", "split", "delete", "undo", "redo", "zoom-", "zoom+", "[", "]", "{", "}", "lift", "size", "save", "export", "in", "out", "kind", "ease", "slip-", "slip+", "slide-", "slide+", "link", "unlink", "alone", "select-linked", "selection", "selection-list", "selection-gaps", "help"]; // NLEFACEEXPORT (SR694): `export [<dir>] [h264|png|i420|y4m|raw]` off the face's thread (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` cycle the selected transition (file tail); NLE5DEXPORTRANGE (SR717): `in` / `out` mark the export range (file tail); NLE3ESLIPFACE (SR737): one-frame slip / slide (file tail); NLE5DKEYSHELPBUTTON (SR765): help (file tail); STRIACLIPLINK (SR863): `link` / `unlink` the selection's clip group (timeline_core editor.rs tail); STRIALINKSELECT (SR9355): `select-linked` (timeline_core editor.rs tail); STRIASELECTIONNOTE (SR9421): `selection` notes the selection (file tail); STRIASELECTIONLIST (SR9488): `selection-list` lists the selection (file tail); STRIASELECTIONGAPS (SR9581): `selection-gaps` notes the gaps between selected clips (file tail)
 
 /// One editor window's model: the state, the media, the canvas size and pixel order, the transport.
 pub struct Face {
@@ -236,7 +236,7 @@ impl Face {
     }
     /// A transport verb ([`VERBS`]); false for any other word.
     pub fn verb(&mut self, v: &str) -> bool {
-        if let Some(r) = self.selection_list_word(v) { return r; } if let Some(r) = self.selection_note_word(v) { return r; } if let Some(r) = self.link_note_word(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } // STRIASELECTIONLIST (SR9488): the selection-list word's note (file tail); STRIASELECTIONNOTE (SR9421): the selection word's note (file tail); STRIALINKNOTE (SR9394): the link words' selection note (file tail); NLEHOSTSAVE (SR677): the save verb (file tail)
+        if let Some(r) = self.selection_gaps_word(v) { return r; } if let Some(r) = self.selection_list_word(v) { return r; } if let Some(r) = self.selection_note_word(v) { return r; } if let Some(r) = self.link_note_word(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } // STRIASELECTIONGAPS (SR9581): the selection-gaps word's note (file tail); STRIASELECTIONLIST (SR9488): the selection-list word's note (file tail); STRIASELECTIONNOTE (SR9421): the selection word's note (file tail); STRIALINKNOTE (SR9394): the link words' selection note (file tail); NLEHOSTSAVE (SR677): the save verb (file tail)
         let r = match v {
             "play" => {
                 self.playing = !self.playing;
@@ -3219,6 +3219,64 @@ impl Face {
                 Some(p) if p >= 5 => format!("selection-list: {} .., {} ..; {n} clips", entries[..4].join(", "), entries[p]),
                 _ => format!("selection-list: {} ..; {n} clips", entries[..5].join(", ")),
             }
+        };
+        self.note = Some(note);
+        Some(true)
+    }
+}
+
+// ---- STRIASELECTIONGAPS (LEDGER SR9581): the selection-gaps word's note (named tail block) ----
+// NLE-SELECTION-GAPS. `selection-gaps` is a view word: it writes the face note naming the empty time between the selected
+// clips, per track, and changes nothing (no `commit`, no undo step, the document stays clean, playhead, selection and marks
+// untouched). The set is sorted by (track, index) and a track's clips are ordered by `at` without overlap, so consecutive
+// set entries on one track are its selected clips in time order. Each gap runs from one selected clip's end to the NEXT
+// selected clip's start on that track: unselected clips lying between them do not shrink it. A track with two or more
+// selected clips reads `<V1> <n> gap(s) <total>` (through the parent's `selection_label` / `selection_tc`), or `<V1> no gap`
+// when they all abut; tracks in order. No track holds two selected clips: `selection-gaps: no two selected clips share a
+// track`. Nothing selected refuses `selection-gaps: nothing selected`. Owed NLE-SELECTION-GAPS-KERNEL (the Player has no
+// note line), NLE-SELECTION-GAPS-KEY (no key or chord).
+
+impl Face {
+    /// STRIASELECTIONGAPS: the `selection-gaps` word's note; `None` for any other word.
+    fn selection_gaps_word(&mut self, v: &str) -> Option<bool> {
+        if v != "selection-gaps" {
+            return None;
+        }
+        if self.state.set.is_empty() {
+            self.last_error = Some(format!("{v}: nothing selected"));
+            return Some(true);
+        }
+        self.last_error = None;
+        let tl = &self.state.timeline;
+        let clips: Vec<(usize, Clip)> = self.state.set.iter().filter_map(|&(t, i)| tl.tracks.get(t)?.clips.get(i).map(|c| (t, *c))).collect();
+        let mut entries: Vec<String> = Vec::new();
+        let mut k = 0;
+        while k < clips.len() {
+            let t = clips[k].0;
+            let mut j = k + 1;
+            let (mut n, mut total) = (0usize, 0i64);
+            while j < clips.len() && clips[j].0 == t {
+                let gap = clips[j].1.at - clips[j - 1].1.end();
+                if gap > 0 {
+                    n += 1;
+                    total += gap;
+                }
+                j += 1;
+            }
+            if j - k >= 2 {
+                let label = selection_label(tl, t);
+                entries.push(if n == 0 {
+                    format!("{label} no gap")
+                } else {
+                    format!("{label} {n} gap{} {}", if n == 1 { "" } else { "s" }, selection_tc(tl, total))
+                });
+            }
+            k = j;
+        }
+        let note = if entries.is_empty() {
+            String::from("selection-gaps: no two selected clips share a track")
+        } else {
+            format!("selection-gaps: {}", entries.join(", "))
         };
         self.note = Some(note);
         Some(true)

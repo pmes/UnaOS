@@ -3872,3 +3872,41 @@ fn striaselectionlist_face_list() {
     assert_eq!((&face.state.timeline, face.state.playhead, face.marks(), face.state.undo_depth(), &face.state.set), (&before, ph, marks, depth, &set), "a view word: no edit, no step");
     println!("striaselectionlist: {:?}", face.note);
 }
+
+// ---- STRIASELECTIONGAPS (LEDGER SR9581): the `selection-gaps` word's note (named tail block) ----
+#[test]
+fn striaselectiongaps_face_gaps() {
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl, src);
+    let at = VERBS.iter().position(|v| *v == "selection-gaps").expect("selection-gaps is a VERBS word");
+    assert!(at < VERBS.len() - 1 && VERBS.last() == Some(&"help"), "selection-gaps before help");
+    assert!(face.verb("selection-gaps"));
+    assert_eq!((face.last_error.take().as_deref(), face.note.as_deref()), (Some("selection-gaps: nothing selected"), None), "nothing selected refuses");
+    face.state.select(0, 0).unwrap();
+    face.state.select_add(1, 2).unwrap();
+    assert!(face.verb("selection-gaps"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("selection-gaps: no two selected clips share a track")));
+    face.state.select_add(0, 2).unwrap();
+    let (before, ph, marks, depth, set) = (face.state.timeline.clone(), face.state.playhead, face.marks(), face.state.undo_depth(), face.state.set.clone());
+    assert!(face.verb("selection-gaps"));
+    assert_eq!(face.note.as_deref(), Some("selection-gaps: V1 1 gap 00:00:00:15"), "the unselected clip between does not shrink the gap");
+    assert_eq!(face.message_text().as_deref(), Some("selection-gaps: V1 1 gap 00:00:00:15"), "the note on the message row");
+    assert_eq!((&face.state.timeline, face.state.playhead, face.marks(), face.state.undo_depth(), &face.state.set), (&before, ph, marks, depth, &set), "a view word: no edit, no step");
+    face.state.select_add(1, 0).unwrap();
+    face.state.select_add(1, 1).unwrap();
+    assert!(face.verb("selection-gaps"));
+    assert_eq!(face.note.as_deref(), Some("selection-gaps: V1 1 gap 00:00:00:15, A1 1 gap 00:00:00:05"), "tracks in order; abutting pairs add no gap");
+    face.state.select_add(0, 1).unwrap();
+    assert!(face.verb("selection-gaps"));
+    assert_eq!(face.note.as_deref(), Some("selection-gaps: V1 1 gap 00:00:00:05, A1 1 gap 00:00:00:05"));
+    face.state.select(0, 0).unwrap();
+    face.state.select_add(0, 1).unwrap();
+    assert!(face.verb("selection-gaps"));
+    assert_eq!(face.note.as_deref(), Some("selection-gaps: V1 no gap"), "selected clips that abut");
+    face.state.select_add(0, 2).unwrap();
+    face.state.timeline.tracks[0].clips[1].at = 12;
+    assert!(face.verb("selection-gaps"));
+    assert_eq!(face.note.as_deref(), Some("selection-gaps: V1 2 gaps 00:00:00:05"), "2 + 3 ticks, the noun pluralised");
+    assert_eq!(face.last_error.take(), None);
+    println!("striaselectiongaps: {:?}", face.note);
+}

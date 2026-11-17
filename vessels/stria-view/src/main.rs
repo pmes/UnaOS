@@ -520,6 +520,7 @@ fn transport() -> TetraNode {
         button("link", "Link"), button("unlink", "Unlink"), button("alone", "Alone"), button("select-linked", "Sel Linked"), // STRIACLIPLINK (SR863): link / unlink the selected clips' group; STRIALINKMORE (SR967): `alone` keeps the primary without its mates; STRIALINKSELECT (SR9355): `select-linked` brings them back
         button("selection", "Selection ?"), // STRIASELECTIONNOTE (SR9421): the selection note on the message row (a view word)
         button("selection-list", "Selection List"), // STRIASELECTIONLIST (SR9488): the selected clips listed on the message row (a view word)
+        button("selection-gaps", "Selection Gaps"), // STRIASELECTIONGAPS (SR9581): the gaps between the selected clips per track on the message row (a view word)
         button("help", "?"), // NLE5DKEYSHELPBUTTON (SR765): the keys help overlay on / off (THE `help` verb, like `?`)
     ])
 }
@@ -1019,6 +1020,30 @@ mod striaselectionlist_tests {
         let TetraNode::HStack(row) = &top[1] else { panic!("no transport row") };
         let pairs: Vec<(&str, &str)> = row.iter().map(|b| match b { TetraNode::Button { id, label, .. } => (id.as_str(), label.as_str()), _ => ("", "") }).collect();
         let at = pairs.iter().position(|p| *p == ("selection-list", "Selection List")).expect("the Selection List button");
+        assert!(at < pairs.len() - 1 && pairs.last() == Some(&("help", "?")), "{pairs:?}");
+    }
+}
+
+// ---- STRIASELECTIONGAPS (LEDGER SR9581): the `selection-gaps` button through `--do` (named tail block) ----
+#[cfg(test)]
+mod striaselectiongaps_tests {
+    use super::*;
+
+    /// `--do selection-gaps` names no error and changes nothing; the `Selection Gaps` button sits before `help`.
+    #[test]
+    fn striaselectiongaps_button() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        f.state.select(0, 0).unwrap();
+        f.state.select_add(0, 2).unwrap();
+        let before = f.state.clone();
+        let errors = drive(&mut f, "selection-gaps");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(f.state, before, "a view word: no edit, no step");
+        let TetraNode::VStack(top) = editor_tree() else { panic!("not a VStack") };
+        let TetraNode::HStack(row) = &top[1] else { panic!("no transport row") };
+        let pairs: Vec<(&str, &str)> = row.iter().map(|b| match b { TetraNode::Button { id, label, .. } => (id.as_str(), label.as_str()), _ => ("", "") }).collect();
+        let at = pairs.iter().position(|p| *p == ("selection-gaps", "Selection Gaps")).expect("the Selection Gaps button");
         assert!(at < pairs.len() - 1 && pairs.last() == Some(&("help", "?")), "{pairs:?}");
     }
 }
