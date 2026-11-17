@@ -5,9 +5,9 @@
 //! `stria::nle`: argument plumbing and files, no editing or rendering logic.
 //!
 //! ```text
-//! nle schedule <edl|media> [--fps N] --src REEL=<media> ...
-//! nle render   <edl|media> [--fps N] --src REEL=<media> ... --out <stem>
-//! nle export   <edl|media> [--fps N] --src REEL=<media> ... --out <dir> [--video png|raw|h264|i420|y4m] [--qp N] [--gop N] [--bitrate KBPS | --crf N] [--scenecut [K]] [--min-keyint N] [--aq [K]] [--two-pass | --pass 1|2 --stats <file>] [--qcomp F] [--cplxblur N] [--qblur F] [--qpstep N] [--pass2 k=v,...] [--hrd] [--audio wav|aac[:KBPS]|mp4|none] [--aac] [--mkv] [--png]
+//! nle schedule <edl|media> [--fps N] --src REEL=<media> ... [--all] [--range IN..OUT]
+//! nle render   <edl|media> [--fps N] --src REEL=<media> ... --out <stem> [--all] [--range IN..OUT]
+//! nle export   <edl|media> [--fps N] --src REEL=<media> ... --out <dir> [--video png|raw|h264|i420|y4m] [--qp N] [--gop N] [--bitrate KBPS | --crf N] [--scenecut [K]] [--min-keyint N] [--aq [K]] [--two-pass | --pass 1|2 --stats <file>] [--qcomp F] [--cplxblur N] [--qblur F] [--qpstep N] [--pass2 k=v,...] [--hrd] [--audio wav|aac[:KBPS]|mp4|none] [--aac] [--mkv] [--png] [--all] [--range IN..OUT]
 //! nle --make-src <out.mp4> <base> [frames] [fps]
 //! nle size <edl> <reel> <letterbox|fill|stretch|adopt> [--fps N]
 //! nle completions bash|zsh|fish
@@ -113,7 +113,7 @@ fn main() {
     let (mut video, mut audio) = ("png".to_string(), "wav".to_string());
     let (mut qp, mut gop, mut bitrate, mut crf) = (26u8, None::<u32>, None::<u32>, None::<u8>);
     let mut scenecut = None::<u8>; let mut aq = None::<u8>; let mut two_pass = TwoPass::Off; let (mut pass, mut stats) = (None::<u8>, None::<String>); let mut hrd = false; let mut min_keyint = None::<u32>; let mut p2 = Pass2Cli::default(); let mut preset_crf = false; let mut scale = 1u8; // STRIAEXPORTPRESETSNEXT (SR989): `--scale N`, the frame's divisor (a preset sets it); H264ENCSCENECUT (SR680): `--scenecut [K]`, h264enc_core's `Config::scenecut`; STRIAEXPORTPRESETSMORE (SR948): `preset_crf` = the crf came from a `--preset`
-    let mut container = Container::Mp4; let mut all = false; // STRIACHAPTERSCLIRANGE (SR9154): `--all` exports the whole timeline, not the document's marked range
+    let mut container = Container::Mp4; let mut all = false; let mut span = None::<String>; // STRIACLIRANGE (SR9172): `--range IN..OUT`'s text; STRIACHAPTERSCLIRANGE (SR9154): `--all` exports the whole timeline, not the document's marked range
     let mut it = args[2..].iter();
     while let Some(a) = it.next() {
         match a.as_str() {
@@ -148,11 +148,12 @@ fn main() {
                 srcs.push((r.to_string(), p.to_string()));
             }
             "--all" => all = true, // STRIACHAPTERSCLIRANGE (SR9154): the whole timeline, not the marked range (`export_span`, file tail)
+            "--range" => span = Some(value(&mut it, "--range")), // STRIACLIRANGE (SR9172): an explicit IN..OUT in ticks, winning over the marks and --all (`export_span`, file tail)
             _ => die(unknown_flag(a)), // NLECLIDIDYOUMEAN (SR816): the nearest arm within 2 by name, else SR801's text (file tail)
         }
     }
     let (tl, sources) = load(edl_path, fps, &srcs);
-    let range = 0..tl.end();
+    let range = export_span(verb, &tl, 0..tl.end(), all, span.as_deref()); // STRIACLIRANGE (SR9172): schedule / render / export take ONE range: --range, else the document's marks unless --all (file tail)
     match verb.as_str() {
         "schedule" => {
             let steps = schedule(&tl, range, &sources).unwrap_or_else(|e| die(e.to_string()));
@@ -192,7 +193,7 @@ fn main() {
             }
             let two_pass = two_pass_of(two_pass, pass, stats, bitrate.is_some(), &video); // H264ENCTWOPASS (SR698) / H264ENCTWOPASSFILE (SR719): the mode and its refusals (file tail)
             let gop = gop.unwrap_or((tl.tb.den / tl.tb.num.max(1)).max(1) as u32);
-            export_verb(&tl, export_span(&tl, range, all), &sources, &out.unwrap_or_else(|| die(format!("export: {}", what("export --out")))), &video, &audio, qp, gop, bitrate, crf, scenecut, min_keyint, aq, two_pass, hrd, p2, container, scale) // STRIAEXPORTPRESETSNEXT (SR989): the divisor
+            export_verb(&tl, range, &sources, &out.unwrap_or_else(|| die(format!("export: {}", what("export --out")))), &video, &audio, qp, gop, bitrate, crf, scenecut, min_keyint, aq, two_pass, hrd, p2, container, scale) // STRIAEXPORTPRESETSNEXT (SR989): the divisor
         }
         _ => usage(),
     }
@@ -396,9 +397,9 @@ fn help_asked(args: &[String]) -> bool {
 
 /// NLECLIREFUSALSBYNAME (SR801): THE usage text, to `w`, then exit `code` (`usage()`: stderr, 2; the help road: stdout, 0).
 fn usage_to(w: &mut dyn Write, code: i32) -> ! {
-    let _ = writeln!(w, "usage: nle schedule <edl|media> [--fps N] --src REEL=<media> ...");
-    let _ = writeln!(w, "       nle render <edl|media> [--fps N] --src REEL=<media> ... --out <stem>");
-    let _ = writeln!(w, "       nle export <edl|media> [--fps N] --src REEL=<media> ... --out <dir> [--video {}] [--qp N] [--gop N] [--bitrate KBPS | --crf N] [--scenecut [K]] [--min-keyint N] [--aq [K]] [--two-pass | --pass 1|2 --stats <file>] [--qcomp F] [--cplxblur N] [--qblur F] [--qpstep N] [--pass2 k=v,...] [--hrd] [--audio {}|aac:KBPS] [--aac] [--mkv] [--png] [--preset {}] [--scale N] [--all]", VIDEO_NAMES.join("|"), stria::nle_export::AUDIO_NAMES.join("|"), preset_words()); // STRIAEXPORTPRESETS (SR871): the preset words
+    let _ = writeln!(w, "usage: nle schedule <edl|media> [--fps N] --src REEL=<media> ... [--all] [--range IN..OUT]");
+    let _ = writeln!(w, "       nle render <edl|media> [--fps N] --src REEL=<media> ... --out <stem> [--all] [--range IN..OUT]");
+    let _ = writeln!(w, "       nle export <edl|media> [--fps N] --src REEL=<media> ... --out <dir> [--video {}] [--qp N] [--gop N] [--bitrate KBPS | --crf N] [--scenecut [K]] [--min-keyint N] [--aq [K]] [--two-pass | --pass 1|2 --stats <file>] [--qcomp F] [--cplxblur N] [--qblur F] [--qpstep N] [--pass2 k=v,...] [--hrd] [--audio {}|aac:KBPS] [--aac] [--mkv] [--png] [--preset {}] [--scale N] [--all] [--range IN..OUT]", VIDEO_NAMES.join("|"), stria::nle_export::AUDIO_NAMES.join("|"), preset_words()); // STRIAEXPORTPRESETS (SR871): the preset words
     let _ = writeln!(w, "       nle --make-src <out.mp4> <base> [frames] [fps]");
     let _ = writeln!(w, "       nle size <edl> <reel> <letterbox|fill|stretch|adopt> [--fps N]");
     let _ = writeln!(w, "       nle completions bash|zsh|fish");
@@ -409,9 +410,9 @@ fn usage_to(w: &mut dyn Write, code: i32) -> ! {
 // ---- NLECLIDIDYOUMEAN (LEDGER SR816): the nearest arm / verb of an unknown word (named tail block) ----
 /// NLECLIDIDYOUMEAN (SR816): THE list of the option loop's arm words, in arm order (a tie names the first). SR799's
 /// `cli_usage_lists_every_flag` pins it equal to the arms its source scan finds, so a new arm without its word here reds.
-const FLAGS: [&str; 27] = [
+const FLAGS: [&str; 28] = [
     "--fps", "--out", "--video", "--audio", "--aac", "--png", "--qp", "--gop", "--bitrate", "--mkv", "--crf", "--scenecut",
-    "--min-keyint", "--two-pass", "--pass", "--stats", "--aq", "--hrd", "--qcomp", "--cplxblur", "--qblur", "--qpstep", "--pass2", "--preset", "--scale", "--src", "--all",
+    "--min-keyint", "--two-pass", "--pass", "--stats", "--aq", "--hrd", "--qcomp", "--cplxblur", "--qblur", "--qpstep", "--pass2", "--preset", "--scale", "--src", "--all", "--range",
 ];
 
 /// NLECLIDIDYOUMEAN (SR816): the words `main` reads as its first argument, in the usage's order (NLECLIPASS2VALUE SR821: `completions`).
@@ -549,9 +550,26 @@ fn frame_verb(args: &[String]) {
 /// (`Timeline::export_range`), named on stderr as `nle: export ticks <in>..<out>`; `whole` (`0..end`) with `--all` or no
 /// marks. A marked range holding no tick is refused by name through `Timeline::range_check` (`nle: export: the marks
 /// <in>..<out> are past the timeline's end <end>`, exit 1) before the output dir is made. SR9136's chapters follow it.
-fn export_span(tl: &Timeline, whole: std::ops::Range<i64>, all: bool) -> std::ops::Range<i64> {
+/// STRIACLIRANGE (SR9172): the same range for `schedule` and `render` (`nle: <verb> ticks ..`, `nle: <verb>: the marks ..`,
+/// before render's files are made), and an explicit `--range IN..OUT` in ticks (`explicit`) that wins over the marks and
+/// `--all`: through `Timeline::set_marks` (empty / negative refused by `EditError`'s words), then the SAME `export_range`
+/// (an out past the end clipped) and `range_check` (no tick left refused), each refusal `nle: --range <v>: <why>`, exit 1.
+/// Any other verb takes `whole` (an unknown verb still reaches `usage()`).
+fn export_span(verb: &str, tl: &Timeline, whole: std::ops::Range<i64>, all: bool, explicit: Option<&str>) -> std::ops::Range<i64> {
+    if !matches!(verb, "schedule" | "render" | "export") {
+        return whole;
+    }
+    if let Some(v) = explicit {
+        let ticks = v.split_once("..").and_then(|(a, b)| Some((a.parse::<i64>().ok()?, b.parse::<i64>().ok()?)));
+        let Some((a, b)) = ticks else { bad("--range", v, "IN..OUT in ticks expected") };
+        let doc = tl.set_marks((Some(a), Some(b))).unwrap_or_else(|e| bad("--range", v, &e.to_string()));
+        let r = doc.export_range().unwrap_or(a..b);
+        doc.range_check(&Some(r.clone())).unwrap_or_else(|e| bad("--range", v, &e));
+        eprintln!("nle: {verb} ticks {}..{}", r.start, r.end);
+        return r;
+    }
     let Some(r) = tl.export_range().filter(|_| !all) else { return whole };
-    tl.range_check(&Some(r.clone())).unwrap_or_else(|e| die(format!("export: {e}")));
-    eprintln!("nle: export ticks {}..{}", r.start, r.end);
+    tl.range_check(&Some(r.clone())).unwrap_or_else(|e| die(format!("{verb}: {e}")));
+    eprintln!("nle: {verb} ticks {}..{}", r.start, r.end);
     r
 }

@@ -14,7 +14,7 @@ use stria::nle::SYNTH_RATE;
 use stria::nle_export::{AUDIO_NAMES, VIDEO_NAMES};
 
 /// The first line `usage()` prints (main.rs `usage`), byte-exact.
-const USAGE_FIRST: &str = "usage: nle schedule <edl|media> [--fps N] --src REEL=<media> ...";
+const USAGE_FIRST: &str = "usage: nle schedule <edl|media> [--fps N] --src REEL=<media> ... [--all] [--range IN..OUT]"; // STRIACLIRANGE (SR9172): schedule takes the range flags
 
 /// SR718's table timeline (stria tests/common `timeline()`: A[13,23)@0, B[0,10)@10, gap 20..25, A[23,33)@25 on V1 and A1)
 /// as CMX 3600 text; reels A (ordinals 0..) and B (1000..), 50 frames at 25 fps each.
@@ -579,4 +579,94 @@ fn striachaptersclirange_empty_marked_range_refused() {
     let (code, stdout, err) = export(&marked, &srcs, &all, &["--video", "raw", "--fps", "25", "--all"]);
     assert_eq!(code, 0, "{err}");
     assert!(stdout.starts_with(&format!("{{\"codec\":\"raw\",\"frames\":{TICKS},")), "{stdout}");
+}
+
+// ---- STRIACLIRANGE (LEDGER SR9172): schedule / render take the marked range; an explicit --range wins (named tail block) ----
+
+/// `nle <verb> <edl> <srcs> <extra>`.
+fn run(verb: &str, edl: &str, srcs: &[String], extra: &[&str]) -> (i32, String, String) {
+    let mut args: Vec<&str> = vec![verb, edl];
+    args.extend(srcs.iter().map(String::as_str));
+    args.extend_from_slice(extra);
+    nle(&args)
+}
+
+/// The `kind=V` step lines of a schedule's stdout.
+fn v_lines(stdout: &str) -> Vec<&str> {
+    stdout.lines().filter(|l| l.contains(" kind=V ")).collect()
+}
+
+/// A document marked 10..30: `schedule` prints 20 video steps from `out=10` and `render` writes 20 frames, each naming
+/// `nle: <verb> ticks 10..30` on stderr; `--all` is the whole 35 ticks with no ticks line.
+#[test]
+fn striaclirange_schedule_and_render_take_the_marked_range() {
+    let (dir, _, srcs) = fixture("striaclirange-marked");
+    let marked = marked_edl(&dir, "marked.edl", "10 30");
+    let (code, stdout, err) = run("schedule", &marked, &srcs, &[]);
+    assert_eq!(code, 0, "{err}");
+    let v = v_lines(&stdout);
+    assert_eq!(v.len(), 20, "{stdout}");
+    assert!(v[0].starts_with("out=10 "), "{stdout}");
+    assert!(err.lines().any(|l| l == "nle: schedule ticks 10..30"), "{err}");
+    let (code, stdout, err) = run("schedule", &marked, &srcs, &["--all"]);
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(v_lines(&stdout).len(), TICKS, "{stdout}");
+    assert!(!err.contains("nle: schedule ticks"), "{err}");
+
+    let stem = s(&dir.join("r"));
+    let (code, stdout, err) = run("render", &marked, &srcs, &["--out", &stem]);
+    assert_eq!(code, 0, "{err}");
+    assert!(stdout.starts_with("{\"frames\":20,"), "{stdout}");
+    assert!(err.lines().any(|l| l == "nle: render ticks 10..30"), "{err}");
+    assert_eq!(std::fs::read(format!("{stem}.rgba")).unwrap().len(), 20 * W * H * 4);
+    let (code, stdout, err) = run("render", &marked, &srcs, &["--out", &stem, "--all"]);
+    assert_eq!(code, 0, "{err}");
+    assert!(stdout.starts_with(&format!("{{\"frames\":{TICKS},")), "{stdout}");
+    assert!(!err.contains("nle: render ticks"), "{err}");
+    println!("striaclirange: marked schedule 20 steps, render 20 frames; --all {TICKS}");
+}
+
+/// `--range` wins over the document's marks and over `--all`; an out past the end is clipped as the marks' is.
+#[test]
+fn striaclirange_explicit_range_wins() {
+    let (dir, edl, srcs) = fixture("striaclirange-explicit");
+    let marked = marked_edl(&dir, "marked.edl", "10 30");
+    let out = dir.join("out");
+    let (code, stdout, err) = export(&marked, &srcs, &out, &["--video", "raw", "--range", "0..5"]);
+    assert_eq!(code, 0, "{err}");
+    assert!(stdout.starts_with("{\"codec\":\"raw\",\"frames\":5,"), "{stdout}");
+    assert!(err.lines().any(|l| l == "nle: export ticks 0..5"), "{err}");
+    let (code, stdout, err) = run("schedule", &marked, &srcs, &["--range", "5..8", "--all"]);
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(v_lines(&stdout).len(), 3, "{stdout}");
+    assert!(err.lines().any(|l| l == "nle: schedule ticks 5..8"), "{err}");
+    let (code, stdout, err) = run("schedule", &edl, &srcs, &["--range", "30..90"]);
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(v_lines(&stdout).len(), 5, "{stdout}");
+    assert!(err.lines().any(|l| l == "nle: schedule ticks 30..35"), "{err}");
+}
+
+/// Every bad range is refused by name, exit 1, before render's files or export's dir are made.
+#[test]
+fn striaclirange_range_refused_by_name() {
+    let (dir, edl, srcs) = fixture("striaclirange-refused");
+    let refusals: [(&str, &str); 5] = [
+        ("40..50", "nle: --range 40..50: the marks 40..50 are past the timeline's end 35"),
+        ("30..10", "nle: --range 30..10: the in mark is not before the out mark"),
+        ("10..10", "nle: --range 10..10: the in mark is not before the out mark"),
+        ("-5..10", "nle: --range -5..10: negative time"),
+        ("x", "nle: --range x: IN..OUT in ticks expected"),
+    ];
+    for (i, (v, want)) in refusals.into_iter().enumerate() {
+        let out = dir.join(format!("out{i}"));
+        let (code, stdout, err) = export(&edl, &srcs, &out, &["--video", "raw", "--range", v]);
+        assert_eq!((code, err.as_str(), stdout.as_str()), (1, format!("{want}\n").as_str(), ""), "{v}");
+        assert!(!out.exists(), "{v}: refused before the output dir is made");
+    }
+    let past = marked_edl(&dir, "past.edl", "40 50");
+    let stem = dir.join("r");
+    let st = s(&stem);
+    let (code, stdout, err) = run("render", &past, &srcs, &["--out", &st]);
+    assert_eq!((code, err.as_str(), stdout.as_str()), (1, "nle: render: the marks 40..50 are past the timeline's end 35\n", ""));
+    assert!(!dir.join("r.rgba").exists(), "refused before the files are made");
 }
