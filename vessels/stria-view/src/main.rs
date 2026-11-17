@@ -253,7 +253,7 @@ fn witness(c: &Cli, mut face: Face) -> i32 {
     let clip = st.selected().map(|c| format!("\"{}:{}:{}\"", c.at, c.src_in, c.src_out)).unwrap_or_else(|| "null".into());
     let err = errors.join("; ").replace('"', "'");
     let meters = meters_json(c, &face) + &help_json(&face); // NLE5DKEYSHELP (SR744): `"help":true` while the keys help shows (file tail)
-    let presses = presses_json(c, &presses); let export = export_json(&face) + &range_json(&face) + &reel_json(&face) + &proxy_json(&face); // STRIAPROXYBUTTONS (SR930): the reels with an attached proxy (file tail); NLEFACEEXPORT (SR694): the running export's reading (file tail); NLE5DEXPORTRANGE (SR717): the marks' range (file tail); STRIAINFOREEL (SR743): the selected reel (file tail)
+    let presses = presses_json(c, &presses); let export = export_json(&face) + &range_json(&face) + &reel_json(&face) + &proxy_json(&face) + &scan_json(&face); // STRIASTALEWITNESS (SR9209): the last ended scan's stale verdict (file tail); STRIAPROXYBUTTONS (SR930): the reels with an attached proxy (file tail); NLEFACEEXPORT (SR694): the running export's reading (file tail); NLE5DEXPORTRANGE (SR717): the marks' range (file tail); STRIAINFOREEL (SR743): the selected reel (file tail)
     println!(
         "{{\"playhead\":{},\"tracks\":{},\"clips\":{},\"selection\":{sel},\"clip\":{clip},\"playing\":{},\"rate\":{},\"undo\":{},\"zoom\":{},\"w\":{width},\"h\":{height},\"fnv\":\"{:016x}\",\"errors\":\"{err}\",\"set\":{},\"transition\":{},\"dirty\":{}{meters}{presses}{fnvs}{export}{}}}",
         st.playhead,
@@ -981,5 +981,41 @@ mod striaproxybuttons_tests {
         assert_eq!(drive(&mut f, "proxy:purge"), vec!["proxy: no clip selected".to_string()]);
         assert_eq!(proxy_json(&f), "");
         println!("striaproxybuttons witness: no proxy -> no field; proxy:purge -> no clip selected");
+    }
+}
+
+// ---- STRIASTALEWITNESS (LEDGER SR9209): the witness's scan object (named tail block) ----
+/// The witness's `"scan"` object, only once a normalize or loudness scan has been joined (`Face::scan_seen`): its kind
+/// and whether its reading was stale (`stale_reels`, the reels reloaded after its clone, when it was). The default line
+/// is unchanged; `export_json` is untouched.
+fn scan_json(face: &Face) -> String {
+    let Some((kind, reels)) = face.scan_seen() else { return String::new() };
+    let stale = if reels.is_empty() {
+        "false".to_string()
+    } else {
+        let list: Vec<String> = reels.iter().map(|r| format!("\"{}\"", r.replace('"', "'"))).collect();
+        format!("true,\"stale_reels\":[{}]", list.join(","))
+    };
+    format!(",\"scan\":{{\"kind\":\"{kind}\",\"stale\":{stale}}}")
+}
+
+#[cfg(test)]
+mod striastalewitness_tests {
+    use super::*;
+
+    /// STRIASTALEWITNESS M3: no field before a scan is joined (an unrelated word joins nothing); a joined loudness
+    /// measure with no reload prints `{"kind":"loudness","stale":false}`.
+    #[test]
+    fn striastalewitness_scan_field_only_after_a_joined_scan() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        assert_eq!(scan_json(&f), "");
+        let _ = drive(&mut f, "zoom+");
+        assert_eq!(scan_json(&f), "");
+        assert!(f.verb("loudness"));
+        assert!(f.wait_loudness());
+        let _ = f.last_error.take();
+        assert_eq!(scan_json(&f), r#","scan":{"kind":"loudness","stale":false}"#);
+        println!("striastalewitness witness: {}", scan_json(&f));
     }
 }
