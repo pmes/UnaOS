@@ -3362,37 +3362,37 @@ impl Face {
         if !(rest.is_empty() || rest.starts_with(char::is_whitespace)) {
             return None;
         }
-        let Some((filter, order)) = source_list_args(rest.trim()) else {
-            self.last_error = Some(format!("source-list: '{}' is not used, unused, by-clips or by-name", rest.trim()));
+        let Some((filter, order, time)) = source_list_args(rest.trim()) else {
+            self.last_error = Some(format!("source-list: '{}' is not used, unused, by-clips, by-name or time", rest.trim()));
             return Some(true);
         };
         self.last_error = None;
         let counts = source_list_sorted(self.source_clip_counts(filter), order);
         let n = counts.len();
         if n == 0 {
-            self.note = Some(format!("{}: no source", source_list_head_by(filter, 0, order)));
+            self.note = Some(format!("{}: no source", source_list_head_time(filter, 0, order, time)));
             return Some(true);
         }
         let mut list = counts
             .iter()
             .take(6)
-            .map(|(reel, c)| match c {
+            .map(|(reel, c, len)| match c {
                 0 => format!("{reel} unused"),
-                1 => format!("{reel} 1 clip"),
-                _ => format!("{reel} {c} clips"),
+                1 => format!("{reel} 1 clip{}", self.source_list_time_words(*len, time)),
+                _ => format!("{reel} {c} clips{}", self.source_list_time_words(*len, time)),
             })
             .collect::<Vec<_>>()
             .join(", ");
         if n > 6 {
             list.push_str(&format!(" ..; {n} sources"));
         }
-        self.note = Some(format!("{}: {list}", source_list_head_by(filter, n, order)));
+        self.note = Some(format!("{}: {list}", source_list_head_time(filter, n, order, time)));
         Some(true)
     }
     /// STRIASOURCELIST: each source's reel and the number of clips on every track that play it, in bin order (STRIASOURCELISTUSED: `filter` Some(true) keeps the played, Some(false) the unplayed).
-    fn source_clip_counts(&self, filter: Option<bool>) -> Vec<(String, usize)> {
+    fn source_clip_counts(&self, filter: Option<bool>) -> Vec<(String, usize, i64)> {
         let tl = &self.state.timeline;
-        tl.sources.iter().map(|s| (s.reel.clone(), tl.tracks.iter().map(|tr| tr.clips.iter().filter(|c| c.src == s.id).count()).sum::<usize>())).filter(|(_, c)| filter.is_none_or(|u| (*c > 0) == u)).collect()
+        tl.sources.iter().map(|s| { let (c, len) = tl.tracks.iter().flat_map(|tr| tr.clips.iter()).filter(|c| c.src == s.id).fold((0usize, 0i64), |(n, l), c| (n + 1, l + c.len())); (s.reel.clone(), c, len) }).filter(|(_, c, _)| filter.is_none_or(|u| (*c > 0) == u)).collect()
     }
 }
 
@@ -3431,18 +3431,18 @@ fn source_list_head(filter: Option<bool>, n: usize) -> String {
 
 /// STRIASOURCELISTSORT: the `source-list` argument as (filter, by-clips): at most one `by-clips` token is lifted out and
 /// the remaining text is read by `source_list_filter`; `None` refuses.
-fn source_list_args(arg: &str) -> Option<(Option<bool>, SourceOrder)> {
+fn source_list_args(arg: &str) -> Option<(Option<bool>, SourceOrder, bool)> {
     let words: Vec<&str> = arg.split_whitespace().collect();
     let sorts = words.iter().filter(|w| source_list_order(w).is_some()).count();
     if sorts > 1 {
         return None;
     }
-    let rest = words.iter().copied().filter(|w| source_list_order(w).is_none()).collect::<Vec<_>>().join(" ");
-    Some((source_list_filter(&rest)?, words.iter().find_map(|w| source_list_order(w)).unwrap_or(SourceOrder::Bin)))
+    let rest = words.iter().copied().filter(|w| source_list_order(w).is_none() && !source_list_is_time(w)).collect::<Vec<_>>().join(" ");
+    Some((source_list_filter(&rest)?, words.iter().find_map(|w| source_list_order(w)).unwrap_or(SourceOrder::Bin), source_list_time(&words)?))
 }
 
 /// STRIASOURCELISTSORT: the walk's (reel, count) list, most clips first when `by_clips` (stable: ties keep bin order).
-fn source_list_sorted(mut v: Vec<(String, usize)>, order: SourceOrder) -> Vec<(String, usize)> {
+fn source_list_sorted(mut v: Vec<(String, usize, i64)>, order: SourceOrder) -> Vec<(String, usize, i64)> {
     if order == SourceOrder::ByClips {
         v.sort_by(|a, b| b.1.cmp(&a.1));
     }
@@ -3494,9 +3494,48 @@ fn source_order_word(o: SourceOrder) -> &'static str {
 
 /// STRIASOURCELISTNAME: the walk's (reel, count) list in reel-name order when `order` is `ByName`, case-insensitive,
 /// stable (ties keep bin order).
-fn source_list_by_name(mut v: Vec<(String, usize)>, order: SourceOrder) -> Vec<(String, usize)> {
+fn source_list_by_name(mut v: Vec<(String, usize, i64)>, order: SourceOrder) -> Vec<(String, usize, i64)> {
     if order == SourceOrder::ByName {
-        v.sort_by_key(|(r, _)| r.to_lowercase());
+        v.sort_by_key(|(r, _, _)| r.to_lowercase());
     }
     v
+}
+
+// ---- STRIASOURCELISTTIME (LEDGER SR9649): `source-list time`, each listed source's timeline length (named tail block) ----
+// `time` is one more token of the `source-list` argument (at most one; any order beside the filter and one order token):
+// each played item gains the summed `Clip::len` of its clips, written by the face's one timecode-or-tick writer
+// (`Face::sources_len_words`, whose fold swap is `timeline_core::editor::jump_tc`); an unused source shows no time. The
+// sum comes from the parent's ONE walk (`Face::source_clip_counts`); the head names `time` last.
+
+/// STRIASOURCELISTTIME: whether a `source-list` argument word is the `time` token.
+fn source_list_is_time(w: &str) -> bool {
+    w == "time"
+}
+
+/// STRIASOURCELISTTIME: whether the argument asks for the time (`Some(false)` none, `Some(true)` one); a second `time` refuses.
+fn source_list_time(words: &[&str]) -> Option<bool> {
+    match words.iter().filter(|w| source_list_is_time(w)).count() {
+        0 => Some(false),
+        1 => Some(true),
+        _ => None,
+    }
+}
+
+/// STRIASOURCELISTTIME: `source_list_head_by`, with ` time` after the form (before its first `:`) when `time`, so it is named last.
+fn source_list_head_time(filter: Option<bool>, n: usize, order: SourceOrder, time: bool) -> String {
+    let h = source_list_head_by(filter, n, order);
+    if !time {
+        return h;
+    }
+    match h.find(':') {
+        Some(i) => format!("{} time{}", &h[..i], &h[i..]),
+        None => format!("{h} time"),
+    }
+}
+
+impl Face {
+    /// STRIASOURCELISTTIME: an item's time suffix: ` <len>` through `sources_len_words` when `time`, else empty.
+    fn source_list_time_words(&self, len: i64, time: bool) -> String {
+        if time { format!(" {}", self.sources_len_words(len)) } else { String::new() }
+    }
 }

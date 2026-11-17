@@ -187,6 +187,7 @@ fn token(face: &Face, tok: &str) -> Option<Vec<SMessage>> {
         [v] if nle_face::VERBS.contains(v) => SMessage::Input { target: SURFACE.into(), text: v.to_string() },
         [w @ ("kind" | "ease" | "opacity" | "opacity-key" | "used" | "source-list"), arg] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {arg}") }, // STRIASOURCELISTUSED (SR9604): `source-list:used` / `source-list:unused`; STRIASOURCEUSED (SR9316): `used:all`; STRIAOPACITYKEYSFACE (SR9085): `opacity-key:40`; STRIAOPACITYFACE (SR898): `opacity:50`; NLETRANSITIONFACE (SR691): `kind:W007`, `ease:in`
         ["source-list", a, b] => SMessage::Input { target: SURFACE.into(), text: format!("source-list {a} {b}") }, // STRIASOURCELISTSORT (SR9615): `source-list:used:by-clips` / `source-list:by-clips:unused`
+        ["source-list", a, b, c] => SMessage::Input { target: SURFACE.into(), text: format!("source-list {a} {b} {c}") }, // STRIASOURCELISTTIME (SR9649): `source-list:used:by-clips:time`
         ["help"] => SMessage::Input { target: SURFACE.into(), text: "help".into() }, // NLE5DKEYSHELP (SR744) / NLE5DKEYSHELPBUTTON (SR765): the keys help word and button
         _ => return None,
     };
@@ -1177,5 +1178,33 @@ mod striasourcelistname_tests {
         assert_eq!(face.message_text().as_deref(), Some("source-list unused by-name: 1 source: aa unused"));
         assert_eq!((face.state.undo_depth(), &face.state.timeline), (0, &tl));
         println!("striasourcelistname: --do source-list:by-name / :unused:by-name -> {:?}", face.message_text());
+    }
+}
+
+// ---- STRIASOURCELISTTIME (LEDGER SR9649): `--do source-list:time` and the four-part form (named tail block) ----
+#[cfg(test)]
+mod striasourcelisttime_tests {
+    use super::*;
+
+    /// On the synthetic cut (A on 4 clips of 10 ticks, B on 2, 25 fps) plus an unplayed C, `--do source-list:time` notes
+    /// `source-list time: A 4 clips 00:00:01:15, B 2 clips 00:00:00:20, C unused`, `--do source-list:used:time` notes
+    /// `source-list used time: 2 sources: ...` and `--do source-list:used:by-clips:time` (the four-part arm) notes
+    /// `source-list used by-clips time: 2 sources: ...`; none meets an error, pushes an undo step or changes the timeline.
+    #[test]
+    fn striasourcelisttime_do_time() {
+        let (mut tl, src) = nle_face::synth_fixture();
+        tl.add_source("C", 50);
+        let mut face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
+        let errors = drive(&mut face, "source-list:time");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.message_text().as_deref(), Some("source-list time: A 4 clips 00:00:01:15, B 2 clips 00:00:00:20, C unused"));
+        let errors = drive(&mut face, "source-list:used:time");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.message_text().as_deref(), Some("source-list used time: 2 sources: A 4 clips 00:00:01:15, B 2 clips 00:00:00:20"));
+        let errors = drive(&mut face, "source-list:used:by-clips:time");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.message_text().as_deref(), Some("source-list used by-clips time: 2 sources: A 4 clips 00:00:01:15, B 2 clips 00:00:00:20"));
+        assert_eq!((face.state.undo_depth(), &face.state.timeline), (0, &tl));
+        println!("striasourcelisttime: --do source-list:time / :used:time / :used:by-clips:time -> {:?}", face.message_text());
     }
 }
