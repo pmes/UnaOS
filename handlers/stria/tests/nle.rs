@@ -3862,3 +3862,35 @@ fn striatrackinfo_no_track_refuses() {
     assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl, 0));
     println!("striatrackinfo: no track -> track-info: no such track");
 }
+
+// ---- STRIATRACKINFOHOVER (LEDGER SR9467): `track-info` describes the row under the pointer (named tail block) ----
+/// Rest the pointer at `(x, y)` (a bare move: no drag) and read the word's note through SR9423's view-word helper.
+fn striatrackinfohover_at(face: &mut Face, x: f64, y: f64) -> Option<String> {
+    face.on(&bandy::SMessage::BrowserMouseMove(x, y, 0));
+    striatrackinfo_note(face)
+}
+
+#[test]
+fn striatrackinfohover_face_hover() {
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl, src);
+    let (x, y) = face.layout().point(0, 22);
+    assert_eq!(striatrackinfohover_at(&mut face, x, y).as_deref(), Some("track-info (hover): V1, 3 clips, 00:00:00:00 .. 00:00:01:10"), "an empty spot of V1");
+    let (x, y) = face.layout().point(1, 5);
+    assert_eq!(striatrackinfohover_at(&mut face, x, y).as_deref(), Some("track-info (hover): A1, 3 clips, 00:00:00:00 .. 00:00:01:10"), "a clip on A1");
+    face.state.select(0, 0).unwrap();
+    assert_eq!(striatrackinfohover_at(&mut face, x, y).as_deref(), Some("track-info: V1, 3 clips, 00:00:00:00 .. 00:00:01:10"), "a selection wins");
+    println!("striatrackinfohover: V1 gap / A1 clip hover notes; the selection wins");
+}
+
+#[test]
+fn striatrackinfohover_falls_back() {
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl, src);
+    let (x, y) = face.layout().point(1, 5);
+    assert_eq!(striatrackinfohover_at(&mut face, x, y).as_deref(), Some("track-info (hover): A1, 3 clips, 00:00:00:00 .. 00:00:01:10"));
+    let ruler = face.layout().ruler_y as f64 + 1.0;
+    assert_eq!(striatrackinfohover_at(&mut face, x, ruler).as_deref(), Some("track-info: V1, 3 clips, 00:00:00:00 .. 00:00:01:10"), "the ruler");
+    assert_eq!(striatrackinfohover_at(&mut face, x, 10.0).as_deref(), Some("track-info: V1, 3 clips, 00:00:00:00 .. 00:00:01:10"), "the preview band");
+    println!("striatrackinfohover: ruler / preview band fall back to V1");
+}

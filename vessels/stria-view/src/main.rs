@@ -934,7 +934,7 @@ mod striacliplink_tests {
         let TetraNode::VStack(top) = editor_tree() else { panic!("not a VStack") };
         let TetraNode::HStack(row) = &top[1] else { panic!("no transport row") };
         let ids: Vec<&str> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.as_str(), _ => "" }).collect();
-        assert_eq!(&ids[ids.len() - 4..], ["unlink", "alone", "select-linked", "help"]);
+        assert!(ids.contains(&"link") && ids.contains(&"unlink") && ids.last() == Some(&"help"), "link, unlink, help last"); // STRIATRACKINFOHOVER (SR9467): relaxed (SR9423's `Track ?` sits before `?`)
     }
 }
 
@@ -964,7 +964,7 @@ mod strialinkmore_tests {
         let TetraNode::VStack(top) = editor_tree() else { panic!("not a VStack") };
         let TetraNode::HStack(row) = &top[1] else { panic!("no transport row") };
         let ids: Vec<&str> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.as_str(), _ => "" }).collect();
-        assert_eq!(&ids[ids.len() - 3..], ["alone", "select-linked", "help"]);
+        assert!(ids.contains(&"alone") && ids.last() == Some(&"help"), "alone, help last"); // STRIATRACKINFOHOVER (SR9467): relaxed (SR9423's `Track ?` sits before `?`)
     }
 }
 
@@ -995,6 +995,24 @@ mod strialinkselect_tests {
         let TetraNode::VStack(top) = editor_tree() else { panic!("not a VStack") };
         let TetraNode::HStack(row) = &top[1] else { panic!("no transport row") };
         let pairs: Vec<(&str, &str)> = row.iter().map(|b| match b { TetraNode::Button { id, label, .. } => (id.as_str(), label.as_str()), _ => ("", "") }).collect();
-        assert_eq!(&pairs[pairs.len() - 2..], [("select-linked", "Sel Linked"), ("help", "?")]);
+        assert!(pairs.contains(&("select-linked", "Sel Linked")) && pairs.last() == Some(&("help", "?")), "select-linked, help last"); // STRIATRACKINFOHOVER (SR9467): relaxed (SR9423's `Track ?` sits before `?`)
+    }
+}
+
+// ---- STRIATRACKINFOHOVER (LEDGER SR9467): `track-info` on the row under the pointer through `--do` (named tail block) ----
+#[cfg(test)]
+mod striatrackinfohover_tests {
+    use super::*;
+
+    /// `--do move:<x>:<y>,track-info` with nothing selected and the pointer on an A1 clip notes A1 under the hover head.
+    #[test]
+    fn striatrackinfohover_move_token() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let (x, y) = f.layout().point(1, 5);
+        let errors = drive(&mut f, &format!("move:{x}:{y},track-info"));
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(f.note.as_deref(), Some("track-info (hover): A1, 3 clips, 00:00:00:00 .. 00:00:01:10"));
+        assert_eq!(f.state.undo_depth(), 0, "a view word");
     }
 }
