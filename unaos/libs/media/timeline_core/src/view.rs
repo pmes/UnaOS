@@ -8684,5 +8684,75 @@ mod striaxformalignmore_tests {
         assert_eq!(at(x1, y1), Some((Some(3), "nwse-resize")), "bottom-right");
         assert_eq!(at((x0 + x1) / 2.0, (y0 + y1) / 2.0), Some((None, "move")), "the body");
         assert_eq!(at(10.0, 10.0), None, "off the rect: no drag, the face's `default`");
+
+// ---- STRIAKOPACITYNOTE (LEDGER SR9157): the finished opacity point drag's note, one fn both faces call (named tail block) ----
+// The host face wrote `opacity key: <pct> % at <tick>` after an opacity point drag's commit from the landing read before it
+// and the selected clip read after it; the commit (`finish_opacity_key`) changes only the clip's opacity keys, so the clip at
+// `(track, idx)` read BEFORE the commit has the same `at` / `src_in`. [`Drag::opacity_key_note`] is that note as ONE fn of
+// the Drag and the pre-commit EditorState: the host's `release` and the kernel Player's `edit_drag_end` (`[nle] note`) call it.
+
+impl Drag {
+    /// STRIAKOPACITYNOTE (SR9157): the note an opacity point drag says after an Ok finish, read BEFORE the commit:
+    /// `opacity key: <pct> % at <timeline tick>` of the point it lands; `None` for any other drag or a refused landing.
+    pub fn opacity_key_note(&self, st: &EditorState) -> Option<alloc::string::String> {
+        if self.kind != DragKind::OpacityKey {
+            return None;
+        }
+        let (_, s, p) = self.opacity_key_landing(st).ok()?;
+        let c = st.timeline.tracks.get(self.track)?.clips.get(self.idx)?;
+        Some(alloc::format!("opacity key: {p} % at {}", c.at + (s - c.src_in)))
+    }
+}
+
+#[cfg(test)]
+mod striakopacitynote_tests {
+    extern crate std;
+    use super::*;
+    use crate::{Clip, OpacityKeys};
+
+    /// One video track holding `c` (selected), the tracks band of a 320x56 canvas.
+    fn st(c: Clip) -> (EditorState, Layout) {
+        let mut tl = Timeline::new(25);
+        tl.add_source("A", 50);
+        tl.add_track(Kind::Video);
+        tl.tracks[0].clips = alloc::vec![c];
+        let mut st = EditorState::new(tl);
+        st.select(0, 0).unwrap();
+        let l = Layout::of_role(Role::Tracks, 320, 56, &st);
+        (st, l)
+    }
+
+    /// The press point over timeline tick `t` of `c`'s curve (row 0).
+    fn on_curve(l: &Layout, c: &Clip, t: i64) -> (f64, f64) {
+        let (y0, y1) = (l.row_y(0), l.row_y(0) + ROW_H as i64);
+        (l.x_of(t) as f64 + 0.5, key_y(y0, y1, c.opacity_at(t)) as f64 + 0.5)
+    }
+
+    /// M3: the note read before the commit names the landed point (percent, timeline tick); a click on a point names the
+    /// point itself; a clip later on the timeline shifts the tick; a move drag says nothing.
+    #[test]
+    fn striakopacitynote_note() {
+        let k = OpacityKeys::NONE.with(4, 20).unwrap().with(16, 80).unwrap();
+        let c = Clip::new(crate::SourceId(0), 0, 20, 0).with_opacity_keys(k);
+        let (mut s, l) = st(c);
+        let z = l.zoom as f64;
+        let (x, y) = on_curve(&l, &c, 4);
+        let mut d = Drag::begin_opacity_key(&s, l, x, y).unwrap();
+        assert_eq!(d.opacity_key_note(&s).as_deref(), Some("opacity key: 20 % at 4"), "a click on a point");
+        d.update(&s, x + 2.0 * z, y - 4.0);
+        let note = d.opacity_key_note(&s);
+        assert_eq!(note.as_deref(), Some("opacity key: 30 % at 6"));
+        d.finish(&mut s).unwrap();
+        assert_eq!(s.timeline.tracks[0].clips[0].opacity_keys.iter().collect::<Vec<_>>(), alloc::vec![(6, 30), (16, 80)]);
+        let c10 = Clip::new(crate::SourceId(0), 0, 20, 10).with_opacity_keys(k);
+        let (s10, l10) = st(c10);
+        let (x, y) = on_curve(&l10, &c10, 14);
+        let d = Drag::begin_opacity_key(&s10, l10, x, y).unwrap();
+        assert_eq!(d.opacity_key_note(&s10).as_deref(), Some("opacity key: 20 % at 14"), "the clip's timeline place");
+        let (mut m, lm) = st(c);
+        let (bx, by) = on_curve(&lm, &c, 10);
+        let mv = Drag::begin_with(&mut m, lm, bx, by - 6.0, false, false, false).unwrap();
+        assert_ne!(mv.kind, DragKind::OpacityKey);
+        assert_eq!(mv.opacity_key_note(&m), None);
     }
 }

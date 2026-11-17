@@ -537,7 +537,7 @@ impl Face {
             self.state.seek(d.origin_tick + d.delta);
             return true;
         }
-        let land = self.gain_env_land(&d); let oland = self.opacity_key_land(&d); let r = self.finish_drag(d).inspect(|_| self.gain_env_drag_note(land)).inspect(|_| self.opacity_key_drag_note(oland)); self.pan_drag_note(d.kind, &r); if let Err(e) = r { // STRIAGAINENVDRAG (SR9082): an envelope drag's note (file tail); STRIAOPACITYDRAGPT (SR9113): an opacity point drag's note (file tail); STRIAPANNEXT (SR994): a committed pan drag reads its pan on the note (file tail); STRIATRANSITIONKERNEL (SR9057): an edge drag's commit sets the length note (file tail)
+        let land = d.opacity_key_note(&self.gain_env_land(&d); let oland = self.state); let r = self.finish_drag(d).inspect(|_| self.gain_env_drag_note(land)).inspect(|_| self.opacity_key_drag_note(oland)); self.pan_drag_note(d.kind, &r); if let Err(e) = r{ if let Some(n) = land { note = Somen; } } { // STRIAGAINENVDRAG (SR9082): an envelope drag's note (file tail); STRIAOPACITYDRAGPT (SR9113): an opacity point drag's note (file tail); STRIAPANNEXT (SR994): a committed pan drag reads its pan on the note (file tail); STRIATRANSITIONKERNEL (SR9057): an edge drag's commit sets the length note (file tail); STRIAKOPACITYNOTE (SR9157): the finished opacity point drag's note, timeline_core's one fn (file tail)
             self.last_error = Some(format!("drag: {e}"));
         }
         true
@@ -11901,18 +11901,6 @@ impl Face {
         let mut d = Drag::begin_opacity_key(&self.state, self.layout(), x, y)?; d.snap = mods & bandy::MOD_ALT == 0; // STRIAOPACITYDRAGDEL (SR9138): the one press rule: Alt turns the point snap off
         self.drag = Some(d);
         Some(true)
-    }
-    /// Where an opacity point drag's point lands `(source tick, percent)`, read before its commit; `None` for any other drag.
-    fn opacity_key_land(&self, d: &Drag) -> Option<(i64, u8)> {
-        if d.kind != DragKind::OpacityKey {
-            return None;
-        }
-        d.opacity_key_landing(&self.state).ok().map(|(_, s, p)| (s, p))
-    }
-    /// The note after an opacity point drag's commit.
-    fn opacity_key_drag_note(&mut self, land: Option<(i64, u8)>) {
-        let (Some((s, p)), Some(c)) = (land, self.state.selected()) else { return };
-        self.note = Some(format!("opacity key: {p} % at {}", c.at + (s - c.src_in)));
     }
 }
 // ---- STRIAXFORMALIGNED (LEDGER SR9126): the split preview Surface's own pointer for the placement hover (named tail block) ----
