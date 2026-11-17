@@ -390,6 +390,7 @@ pub const KEYS: &[(&str, &str)] = &[
     ("Meta+Shift+greater", "slide+10"),
     ("8", "opacity-"), ("9", "opacity+"), // STRIAOPACITYMORE (SR958): 8 / 9 (text keys) step the selection's opacity through the VERBS words
     ("Ctrl+Alt+Shift+U", "used"), ("Ctrl+Alt+Shift+N", "unused"), ("Ctrl+Alt+Shift+X", "purge-unused"), // STRIASOURCEUSEDKEYS (SR9373): GTK's Ctrl+Alt+Shift chords fire the parent chain's source words through Face::verb
+    ("Ctrl+Alt+4", "used-prev"), ("Ctrl+Alt+5", "used-next"), // STRIAUSEDSTEPKEYS (SR9406): GTK's Ctrl+Alt 4 / 5 step to the previous / next clip of the selection's source through Face::verb
     ("?", "help"), // NLE5DKEYSHELP (SR744): `?` (Shift+/, text) shows the keys help over the timeline band (file tail)
 ];
 /// The wheel delta one zoom step takes (the AppKit surface sends 3 per notch).
@@ -2608,6 +2609,7 @@ pub const HELP: &[(&str, &str)] = &[
     ("slide+10", "slide the clip 10 frames later"),
     ("opacity-", "selection 10 % more transparent"), ("opacity+", "selection 10 % more opaque"), // STRIAOPACITYMORE (SR958)
     ("used", "select the clips that play this clip's source range"), ("unused", "name the reels no clip plays"), ("purge-unused", "remove the reels no clip plays"), // STRIASOURCEUSEDKEYS (SR9373)
+    ("used-prev", "select the previous clip of this clip's source"), ("used-next", "select the next clip of this clip's source"), // STRIAUSEDSTEPKEYS (SR9406)
     ("help", "show / hide this help"),
 ];
 /// NLE5DKEYSHELP (SR744): the help's inset from the band's top and left (px).
