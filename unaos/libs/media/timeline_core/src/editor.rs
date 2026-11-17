@@ -2583,7 +2583,7 @@ impl EditorState {
     }
     /// The jump words of [`EditorState::verb`] (always `Ok`: a view word); `None` for any other word.
     fn jump_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
-        let (j, forward) = jump_word(v)?;
+        if let Some(last) = marker_edge_word(v) { self.marker_edge(last); return Some(Ok(())); } let (j, forward) = jump_word(v)?; // STRIAMARKEREDGE (SR9354): `marker-first` / `marker-last` seek the first / last marker (file tail)
         self.jump(j, forward);
         Some(Ok(()))
     }
@@ -9886,7 +9886,7 @@ impl EditorState {
     /// STRIAJUMPREFUSE (SR9303): why the jump word `v` left the playhead where it is (read after a still jump); `None`
     /// for any other word.
     pub fn jump_refusal(&self, v: &str) -> Option<alloc::string::String> {
-        let (j, forward) = jump_word(v)?;
+        if let Some(s) = self.marker_edge_refusal(v) { return Some(s); } let (j, forward) = jump_word(v)?; // STRIAMARKEREDGE (SR9354): a still edge word says why (file tail)
         let what = match j {
             Jump::Cut => "clip edge",
             Jump::Marker => "marker",
@@ -11033,5 +11033,106 @@ impl EditorState {
     /// STRIAGAPCLOSETRACKS: `(gaps, tracks)`: the number of gaps on all tracks and of tracks with at least one gap.
     pub fn gap_tally(&self) -> (usize, usize) {
         (0..self.timeline.tracks.len()).map(|t| self.timeline.track_gaps(t).len()).filter(|&n| n > 0).fold((0, 0), |(g, m), n| (g + n, m + 1))
+
+// ---- STRIAMARKEREDGE (LEDGER SR9354): marker-first / marker-last seek the first / last marker (named tail block) ----
+// View words (no commit: no undo step, the document is not dirtied), dispatched from SR894's `jump_verb`: the playhead to
+// the first / last marker inside the programme, read from SR894's ONE target list `jump_targets(Jump::Marker)` with the
+// same skip `jump` applies (a marker past `timeline.end()` is not a target), through `seek`. `jump_refusal` words a still
+// edge word here: `<word>: <name> at <tc>` (the playhead is already on it), `<word>: no marker on the timeline`, or
+// `<word>: marker past the end at <tc>` (every marker past the end: the first for -first, the last for -last).
+
+/// STRIAMARKEREDGE (SR9354): `marker-first` (false) / `marker-last` (true), trimmed; `None` for any other word.
+pub fn marker_edge_word(v: &str) -> Option<bool> {
+    match v.trim() {
+        "marker-first" => Some(false),
+        "marker-last" => Some(true),
+        _ => None,
+    }
+}
+
+impl EditorState {
+    /// STRIAMARKEREDGE (SR9354): the first (`last` false) or last marker tick at most `timeline.end()`; `None` when there
+    /// is none.
+    pub fn marker_edge_target(&self, last: bool) -> Option<i64> {
+        let end = self.timeline.end().max(0);
+        let mut t = self.jump_targets(Jump::Marker).into_iter().filter(|&x| x <= end);
+        if last { t.last() } else { t.next() }
+    }
+    /// STRIAMARKEREDGE (SR9354): the playhead to [`EditorState::marker_edge_target`] through `seek`; false when there is
+    /// none (the playhead stays).
+    pub fn marker_edge(&mut self, last: bool) -> bool {
+        match self.marker_edge_target(last) {
+            Some(x) => {
+                self.seek(x);
+                true
+            }
+            None => false,
+        }
+    }
+    /// STRIAMARKEREDGE (SR9354): why the edge word `v` left the playhead where it is (read after a still edge word);
+    /// `None` for any other word.
+    fn marker_edge_refusal(&self, v: &str) -> Option<alloc::string::String> {
+        let last = marker_edge_word(v)?;
+        if let Some(x) = self.marker_edge_target(last) {
+            let name = self.timeline.marker_at(x).map(|m| m.name.clone()).unwrap_or_default();
+            return Some(alloc::format!("{}: {} at {}", v.trim(), name, jump_tc(&self.timeline, x)));
+        }
+        let t = self.jump_targets(Jump::Marker);
+        let past = if last { t.last() } else { t.first() };
+        Some(match past {
+            Some(&x) => alloc::format!("{}: marker past the end at {}", v.trim(), jump_tc(&self.timeline, x)),
+            None => alloc::format!("{}: no marker on the timeline", v.trim()),
+        })
+    }
+}
+
+#[cfg(test)]
+mod striamarkeredge_tests {
+    use super::*;
+    use crate::Kind;
+
+    /// Edges 0..35 on one video track.
+    fn state() -> EditorState {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        tl.add_track(Kind::Video);
+        tl.tracks[0].clips = alloc::vec![Clip::new(a, 0, 10, 0), Clip::new(a, 10, 35, 10)];
+        EditorState::new(tl)
+    }
+
+    #[test]
+    fn striamarkeredge_words_seek_the_first_and_last_marker() {
+        let mut st = state();
+        st.timeline = st.timeline.mark(12, "A").unwrap().mark(20, "B").unwrap().mark(50, "Late").unwrap();
+        let tl0 = st.timeline.clone();
+        assert_eq!(marker_edge_word(" marker-first "), Some(false));
+        assert_eq!(marker_edge_word("marker-last"), Some(true));
+        assert_eq!(marker_edge_word("marker+"), None);
+        assert_eq!(jump_word("marker-first"), None, "SR894's jump words stay four");
+        assert!(marker_word("marker-first").is_none() && marker_style_word("marker-last").is_none(), "no other word parser takes them");
+        st.seek(30);
+        assert_eq!(st.verb("marker-first"), Some(Ok(())));
+        assert_eq!(st.playhead, 12);
+        assert_eq!(st.verb("marker-last"), Some(Ok(())));
+        assert_eq!(st.playhead, 20, "Late at 50 lies past the end (35)");
+        assert_eq!(st.jump_refusal("marker-last").as_deref(), Some("marker-last: B at 00:00:00:20"));
+        assert_eq!(st.timeline, tl0);
+        assert!(!st.undo(), "a seek word is not an undo step");
+    }
+
+    #[test]
+    fn striamarkeredge_refusals_word_why() {
+        let mut st = state();
+        st.seek(5);
+        assert_eq!(st.verb("marker-first"), Some(Ok(())));
+        assert_eq!(st.playhead, 5);
+        assert_eq!(st.jump_refusal("marker-first").as_deref(), Some("marker-first: no marker on the timeline"));
+        assert_eq!(st.jump_refusal("marker-last").as_deref(), Some("marker-last: no marker on the timeline"));
+        st.timeline = st.timeline.mark(40, "X").unwrap().mark(50, "Y").unwrap();
+        assert!(!st.marker_edge(false));
+        assert_eq!(st.playhead, 5);
+        assert_eq!(st.jump_refusal("marker-first").as_deref(), Some("marker-first: marker past the end at 00:00:01:15"));
+        assert_eq!(st.jump_refusal("marker-last").as_deref(), Some("marker-last: marker past the end at 00:00:02:00"));
+        assert_eq!(st.jump_refusal("marker+").as_deref(), Some("marker+: marker past the end at 00:00:01:15"), "SR9319 unchanged");
     }
 }

@@ -23578,4 +23578,47 @@ fn striamarkersnotekey_chord_notes_markers_and_is_helped() {
     assert_eq!(row.1, help_phrase("markers"));
     assert!(!row.1.is_empty() && row.1 != "markers", "a phrase, not the word");
     println!("striamarkersnotekey: Ctrl+Alt+k at 12 -> {:?}; help {:?}", f.note, row);
+
+// ---- STRIAMARKEREDGE (LEDGER SR9354): marker-first / marker-last from the face — view words, no undo step (named tail block) ----
+
+/// `marker-first` / `marker-last` are transport words before `help`; through `Face::verb` (SR894's jump road, widened) they
+/// seek the first / last marker inside the programme and word where they landed; a still word says why through
+/// timeline_core's `EditorState::jump_refusal`; no undo step, not dirty.
+#[test]
+fn striamarkeredge_face_words_seek_the_edges() {
+    let help = VERBS.iter().position(|v| *v == "help").unwrap();
+    for v in ["marker-first", "marker-last"] {
+        let i = VERBS.iter().position(|x| *x == v).unwrap_or_else(|| panic!("{v} is a VERBS word"));
+        assert!(i < help, "{v} before help");
+    }
+    let (tl, src) = synth_fixture();
+    let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+    assert!(f.verb("marker-first"));
+    assert_eq!(f.state.playhead, 0);
+    assert_eq!(f.last_error.take().as_deref(), Some("marker-first: no marker on the timeline"));
+    assert!(f.verb("marker-last"));
+    assert_eq!(f.last_error.take().as_deref(), Some("marker-last: no marker on the timeline"));
+
+    let (tl, src) = synth_fixture();
+    let tl = tl.mark(12, "A").unwrap().mark(20, "B").unwrap().mark(50, "Late").unwrap();
+    let mut f = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    assert!(f.verb("marker-first"));
+    assert_eq!(f.state.playhead, 12);
+    assert_eq!(f.last_error.take().as_deref(), Some("marker-first: A at 00:00:00:12"));
+    assert!(f.verb("marker-first"));
+    assert_eq!(f.state.playhead, 12);
+    assert_eq!(f.last_error.take().as_deref(), Some("marker-first: A at 00:00:00:12"), "already there: the landing text");
+    assert!(f.verb("marker-last"));
+    assert_eq!(f.state.playhead, 20, "Late at 50 lies past the end (35)");
+    assert_eq!(f.last_error.take().as_deref(), Some("marker-last: B at 00:00:00:20"));
+    assert_eq!(f.state.timeline, tl);
+    assert_eq!(f.state.undo_depth(), 0, "a seek word is not an undo step");
+    assert!(!f.dirty(), "a seek word does not dirty the document");
+
+    let (tl, src) = synth_fixture();
+    let mut f = Face::new(EditorState::new(tl.mark(50, "Late").unwrap()), src, (320, 160), PixelOrder::Rgba, false);
+    assert!(f.verb("marker-last"));
+    assert_eq!(f.state.playhead, 0);
+    assert_eq!(f.last_error.take().as_deref(), Some("marker-last: marker past the end at 00:00:02:00"));
+    println!("striamarkeredge: marker-first -> A at 12, marker-last -> B at 20 (Late at 50 past the end); refusals word why");
 }
