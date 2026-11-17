@@ -438,6 +438,7 @@ pub enum EditError {
     Label, // STRIACLIPLABEL (SR9203): a label word that names no `CLIP_LABELS` colour (or a label past them) (file tail)
     Select, // STRIASELECTFWD (SR9216): no clip matches a select-fwd / select-back / select-track word
     NoMarks, // STRIARAZORKEYS (SR9223): `split-marks` with neither the in nor the out mark set
+    NoLabel, // STRIACLIPLABELMORE (SR9227): a bare `select-label` with an unlabelled primary clip (file tail)
 }
 
 impl core::fmt::Display for EditError {
@@ -476,6 +477,7 @@ impl core::fmt::Display for EditError {
             EditError::Label => "no such label (none, orange, red, yellow, green, cyan, blue, purple, pink, or 0..=8)", // STRIACLIPLABEL (SR9203)
             EditError::Select => "no clip to select there (from the playhead on the track, or every track)",
             EditError::NoMarks => "no in or out mark is set", // STRIARAZORKEYS (SR9223)
+            EditError::NoLabel => "the selected clip has no label", // STRIACLIPLABELMORE (SR9227)
         })
     }
 }
@@ -6260,4 +6262,11 @@ impl Timeline {
         tl.validate()?;
         Ok(tl)
     }
+// ---- STRIACLIPLABELMORE (LEDGER SR9227): the name a label index reads as (named tail block) ----
+// The inverse of [`clip_label`]: the editor's note, the host face's reel line and the stria-view witness name a label
+// through this one fn.
+
+/// STRIACLIPLABELMORE: label `label`'s [`CLIP_LABELS`] name; `"none"` for 0 (or a label past the palette).
+pub fn clip_label_name(label: u8) -> &'static str {
+    usize::from(label).checked_sub(1).and_then(|i| CLIP_LABELS.get(i)).copied().unwrap_or("none")
 }

@@ -4745,7 +4745,7 @@ fn striacliplabel_select_label_is_view_only() {
     assert_eq!(st.set, vec![(0, 0)], "the unlabelled clip");
     assert_eq!(st.verb("select-label red"), Some(Err(EditError::NoClip)));
     assert_eq!(st.set, vec![(0, 0)], "unchanged");
-    assert_eq!(st.verb("select-label"), Some(Err(EditError::Label)));
+    assert_eq!(st.verb("select-label"), Some(Err(EditError::NoLabel))); // STRIACLIPLABELMORE (SR9227): bare = the primary's label; (0, 0) has none
     assert_eq!(st.undo_depth(), 0);
     println!("striacliplabel: select-label cyan -> [(0, 1)], no undo step");
 }
@@ -5165,4 +5165,31 @@ fn striaclipswapmore_set_words() {
     assert!(st.undo());
     assert_eq!(st.timeline, g.swap_runs(0, 0, 2, 3).unwrap());
     println!("striaclipswapmore: a run of two, two undo steps");
+// ---- STRIACLIPLABELMORE (LEDGER SR9227): the bare select-label and the label words' note (named tail block) ----
+
+/// A bare `select-label` selects every clip sharing the primary's label with no undo step; an unlabelled primary is
+/// `NoLabel`, no primary `NoClip`; `label_note` names what each word did and is `None` for any other word.
+#[test]
+fn striacliplabelmore_bare_select_label_and_note() {
+    use timeline_core::editor::EditorState;
+    let (tl, _, _) = base();
+    let mut st = EditorState::new(tl.clone());
+    assert_eq!(st.verb("select-label"), Some(Err(EditError::NoClip)), "nothing selected");
+    st.select_all();
+    assert_eq!(st.verb("label red"), Some(Ok(())));
+    assert_eq!(st.label_note("label red").as_deref(), Some("label: red on 2 clips"));
+    let d = st.undo_depth();
+    st.select(0, 1).unwrap();
+    assert_eq!(st.verb("select-label"), Some(Ok(())));
+    assert_eq!((st.set.clone(), st.undo_depth()), (vec![(0, 0), (0, 1)], d), "both red, view-only");
+    assert_eq!(st.label_note("select-label").as_deref(), Some("select-label: 2 clips of red"));
+    st.select(0, 0).unwrap();
+    assert_eq!(st.verb("label none"), Some(Ok(())));
+    assert_eq!(st.label_note("label none").as_deref(), Some("label: none on 1 clip"));
+    assert_eq!(st.verb("select-label"), Some(Err(EditError::NoLabel)));
+    assert_eq!(st.set, vec![(0, 0)], "unchanged");
+    assert_eq!(st.label_note("opacity 50"), None);
+    assert_eq!(EditError::NoLabel.to_string(), "the selected clip has no label");
+    assert_eq!((timeline_core::clip_label_name(0), timeline_core::clip_label_name(2), timeline_core::clip_label_name(9)), ("none", "red", "none"));
+    println!("striacliplabelmore: bare select-label -> 2 clips of red; unlabelled primary -> NoLabel");
 }

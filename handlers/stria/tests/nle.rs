@@ -20253,4 +20253,32 @@ fn striaclipswapmore_face_block_word() {
     assert_eq!(face.state.timeline.tracks[0].clips, vec![Clip::new(a, 23, 33, 0), Clip::new(a, 13, 23, 15), Clip::new(b, 0, 10, 25)]);
     assert_eq!(face.state.set, vec![(0, 1), (0, 2)]);
     println!("striaclipswapmore: run of two -> @15 on V1");
+
+// ---- STRIACLIPLABELMORE (LEDGER SR9227): the label note, the N key and the reel line's label (named tail block) ----
+
+/// `N` (text) fires the bare `label` word (a HELP row names it): the note reads `label: orange on 1 clip` with no error;
+/// the reel line carries ` [orange]`; a bare `select-label` reads `select-label: 1 clip of orange`; on an unlabelled
+/// primary it is the face's `last_error` by name.
+#[test]
+fn striacliplabelmore_face_note_key_and_reel() {
+    use stria::nle_face::{EditorState, Face, KEYS, PixelOrder, help_phrase, help_rows, synth_fixture};
+    assert!(KEYS.contains(&("N", "label")));
+    assert!(help_rows().iter().any(|(k, p)| *p == help_phrase("label") && k.split(" / ").any(|x| x == "N")));
+    assert_ne!(help_phrase("label"), "label", "a phrase, not the word");
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.select(0, 1).unwrap();
+    let plain = face.reel_line();
+    assert!(face.on(&bandy::SMessage::BrowserText("N".into())));
+    assert_eq!(face.last_error.take(), None);
+    assert_eq!(face.state.timeline.tracks[0].clips[1].label, 1);
+    assert_eq!(face.message_text().as_deref(), Some("label: orange on 1 clip"));
+    assert!(face.reel_line().is_some_and(|r| r.contains(" [orange]: ")), "{:?}", face.reel_line());
+    assert_eq!(plain.map(|r| r.contains('[')), face.reel_line().map(|_| false), "unlabelled: no tag");
+    assert!(face.verb("select-label"));
+    assert_eq!((face.last_error.take(), face.note.clone()), (None, Some("select-label: 1 clip of orange".to_string())));
+    face.state.select(0, 0).unwrap();
+    assert!(face.verb("select-label"));
+    assert_eq!(face.last_error.take().as_deref(), Some("select-label: the selected clip has no label"));
+    println!("striacliplabelmore: N -> label: orange on 1 clip; bare select-label -> 1 clip of orange");
 }

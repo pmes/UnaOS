@@ -7467,6 +7467,7 @@ impl EditorState {
             },
             ("label", Some(Some(n)), None) => self.set_label(n),
             ("select-label", Some(Some(n)), None) => self.select_label(n),
+            ("select-label", None, _) => self.select_primary_label(), // STRIACLIPLABELMORE (SR9227): bare = the primary's label (file tail)
             _ => Err(EditError::Label),
         })
     }
@@ -8113,5 +8114,25 @@ impl EditorState {
         let &(t, lo) = self.set.first()?;
         let one = self.set.iter().enumerate().all(|(k, &(tt, ii))| tt == t && ii == lo + k);
         one.then_some((lo, lo + self.set.len() - 1))
+// ---- STRIACLIPLABELMORE (LEDGER SR9227): the bare select-label and the label words' note (named tail block) ----
+// A bare `select-label` selects every clip sharing the PRIMARY selected clip's label (no primary `EditError::NoClip`,
+// an unlabelled primary `EditError::NoLabel`). `label_note` is THE line a successful label word reads as, for any face:
+// `label: <name> on <n> clip(s)` / `select-label: <n> clip(s) of <name>` (the primary's label, the set's size).
+impl EditorState {
+    /// STRIACLIPLABELMORE: select every clip carrying the primary selected clip's label (no commit).
+    fn select_primary_label(&mut self) -> Result<(), EditError> {
+        match self.selected() {
+            None => Err(EditError::NoClip),
+            Some(c) if c.label == 0 => Err(EditError::NoLabel),
+            Some(c) => self.select_label(c.label),
+        }
+    }
+    /// STRIACLIPLABELMORE: what the `label` / `select-label` word `v` just did; `None` for any other word.
+    pub fn label_note(&self, v: &str) -> Option<alloc::string::String> {
+        let word = v.split_ascii_whitespace().next().filter(|&w| w == "label" || w == "select-label")?;
+        let name = crate::clip_label_name(self.selected().map_or(0, |c| c.label));
+        let n = self.set.len();
+        let clips = if n == 1 { "clip" } else { "clips" };
+        Some(if word == "label" { alloc::format!("label: {name} on {n} {clips}") } else { alloc::format!("select-label: {n} {clips} of {name}") })
     }
 }
