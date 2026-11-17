@@ -186,7 +186,7 @@ fn token(face: &Face, tok: &str) -> Option<Vec<SMessage>> {
         ["wheel", n] => SMessage::BrowserScroll(0.0, -nle_face::WHEEL_STEP * px(n)?, 0),
         [v] if nle_face::VERBS.contains(v) => SMessage::Input { target: SURFACE.into(), text: v.to_string() },
         [w @ ("kind" | "ease" | "playhead-snap"), arg] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {arg}") }, // NLETRANSITIONFACE (SR691): `kind:W007`, `ease:in`; STRIAPLAYHEADSNAPKIND (SR9516): `playhead-snap:edge|marker`
-        ["playhead-snap", a, b] => SMessage::Input { target: SURFACE.into(), text: format!("playhead-snap {a} {b}") }, // STRIAPLAYHEADSNAPWAY (SR9579): `playhead-snap:marker:later`, the kind and the way in either order
+        ["playhead-snap", rest @ ..] => SMessage::Input { target: SURFACE.into(), text: format!("playhead-snap {}", rest.join(" ")) }, // STRIAPLAYHEADSNAPINFO (SR9599): three or more parts (`playhead-snap:where:marker:later`); STRIAPLAYHEADSNAPWAY (SR9579): `playhead-snap:marker:later`, the kind and the way in either order
         ["help"] => SMessage::Input { target: SURFACE.into(), text: "help".into() }, // NLE5DKEYSHELP (SR744) / NLE5DKEYSHELPBUTTON (SR765): the keys help word and button
         _ => return None,
     };
@@ -1039,5 +1039,31 @@ mod striaplayheadsnapway_tests {
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(face.state.playhead, 30);
         println!("striaplayheadsnapway witness: 29 -> edge earlier 25 -> marker later 30");
+    }
+}
+
+// ---- STRIAPLAYHEADSNAPINFO (LEDGER SR9599): `--do playhead-snap:where:<kind>:<way>` carries every part (named tail block) ----
+
+#[cfg(test)]
+mod striaplayheadsnapinfo_tests {
+    use super::*;
+
+    /// STRIAPLAYHEADSNAPINFO M3: the four-part `playhead-snap:where:marker:later` reaches THE word through the rest arm:
+    /// from 29 the note names the marker at 30 and the playhead stays; `playhead-snap:where` (two parts) names the same.
+    #[test]
+    fn striaplayheadsnapinfo_token_carries_where() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        face.state.timeline = face.state.timeline.mark(30, "M").unwrap();
+        face.state.seek(29);
+        let errors = drive(&mut face, "playhead-snap:where:marker:later");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.note.take().as_deref(), Some("playhead-snap where: 00:00:01:05 (marker M), 00:00:00:01 later"));
+        assert_eq!(face.state.playhead, 29, "where does not move the playhead");
+        let errors = drive(&mut face, "playhead-snap:where");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.note.take().as_deref(), Some("playhead-snap where: 00:00:01:05 (marker M), 00:00:00:01 later"));
+        assert_eq!(face.state.playhead, 29);
+        println!("striaplayheadsnapinfo witness: 29 -> where marker later names 30, the playhead stays");
     }
 }

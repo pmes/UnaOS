@@ -3378,13 +3378,13 @@ impl Face {
 impl Face {
     /// The `playhead-snap` word through the one dispatch, with its note or refusal; `None` for any other word.
     fn playhead_snap_verb(&mut self, v: &str) -> Option<bool> {
-        let kind = match timeline_core::editor::playhead_snap_word(v) { None => return None, Some(Ok(k)) => k, Some(Err(a)) => { self.last_error = Some(format!("playhead-snap: '{a}' is not edge, marker, marks, selection, earlier or later")); return Some(true); } };
+        let kind = match timeline_core::editor::playhead_snap_parts(v) { None => return None, Some(Ok(k)) => k, Some(Err(a)) => { self.last_error = Some(format!("playhead-snap: '{a}' is not edge, marker, marks, selection, earlier, later or where")); return Some(true); } }; // STRIAPLAYHEADSNAPINFO (SR9599): the triple (kind, way, where) (timeline_core editor.rs tail)
         let ph = self.state.playhead;
         if let Err(e) = self.state.verb(v).unwrap_or(Ok(())) {
             self.last_error = Some(format!("playhead-snap: {e}"));
             return Some(true);
         }
-        let now = self.state.playhead;
+        let now = self.state.playhead; if kind.2 { return Some(self.playhead_snap_where(kind.0, kind.1)); } // STRIAPLAYHEADSNAPINFO (SR9599): `where` words the target, the verb did not seek (file tail)
         if now != ph {
             let tl = &self.state.timeline;
             let dir = if now < ph { "earlier" } else { "later" };
@@ -3414,3 +3414,26 @@ impl Face {
 // the same note, a still playhead is `last_error` naming the side (`playhead-snap: no marker after the playhead`, `no clip
 // edge before the playhead` and the like). A bad argument (an unknown word, two kinds, two ways) names the whole argument
 // and every word it may be: `is not edge, marker, marks, selection, earlier or later`.
+
+// ---- STRIAPLAYHEADSNAPINFO (LEDGER SR9599): playhead-snap where, worded without moving (named tail block) ----
+// `playhead-snap where` (with a kind and a way in any order, `--do playhead-snap:where:marker:later`) runs the parent's
+// `Face::playhead_snap_verb` through THE dispatch (which skips its seek on the flag), then words the target of THE target
+// fn `playhead_snap_toward` as the face `note`: `playhead-snap where: 00:00:00:10 (clip edge), 00:00:00:03 earlier`, the
+// kinds at the tick by `EditorState::playhead_snap_names` (`clip edge, marker M2`, `in mark`, `out mark`); the target fn's
+// refusals stand as `last_error` under `playhead-snap where: ...`. Nothing moves, no undo step, no edit.
+
+impl Face {
+    /// STRIAPLAYHEADSNAPINFO (SR9599): the `where` form's note (the target, what it is, how far and which way) or refusal.
+    fn playhead_snap_where(&mut self, kind: Option<timeline_core::editor::Snap>, way: Option<core::cmp::Ordering>) -> bool {
+        let ph = self.state.playhead;
+        match self.state.playhead_snap_toward(kind, way) {
+            Ok(t) => {
+                let tl = &self.state.timeline;
+                let dir = if t < ph { "earlier" } else { "later" };
+                self.note = Some(format!("playhead-snap where: {} ({}), {} {dir}", timeline_core::editor::jump_tc(tl, t), self.state.playhead_snap_names(t), timeline_core::editor::jump_tc(tl, (t - ph).abs())));
+            }
+            Err(e) => self.last_error = Some(format!("playhead-snap where: {e}")),
+        }
+        true
+    }
+}

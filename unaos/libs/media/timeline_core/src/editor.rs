@@ -1745,23 +1745,7 @@ mod striamarkersnap_tests {
 /// clip edges, `Snap::Edge`) or `marker` (`Snap::Marker`), STRIAPLAYHEADSNAPMARKS (SR9542) `marks` (`Snap::Marks`), bare `Ok(None)` (every list); any other argument `Err(<it>)`. STRIAPLAYHEADSNAPWAY (SR9579): the pair (kind, way), the way `earlier` (`Less`) / `later` (`Greater`) in either order; a second kind / way or an unknown word `Err(<the whole argument>)`.
 /// `None` for any other word.
 pub fn playhead_snap_word(v: &str) -> Option<Result<(Option<Snap>, Option<core::cmp::Ordering>), &str>> {
-    let (w, arg) = v.trim().split_once(char::is_whitespace).map_or((v.trim(), ""), |(w, a)| (w, a.trim()));
-    if w != "playhead-snap" {
-        return None;
-    }
-    let (mut kind, mut way) = (None, None);
-    for p in arg.split_whitespace() {
-        match p {
-            "edge" if kind.is_none() => kind = Some(Snap::Edge),
-            "marker" if kind.is_none() => kind = Some(Snap::Marker),
-            "marks" if kind.is_none() => kind = Some(Snap::Marks),
-            "selection" if kind.is_none() => kind = Some(Snap::Selection),
-            "earlier" if way.is_none() => way = Some(core::cmp::Ordering::Less),
-            "later" if way.is_none() => way = Some(core::cmp::Ordering::Greater),
-            _ => return Some(Err(arg)),
-        }
-    }
-    Some(Ok((kind, way)))
+    playhead_snap_parts(v).map(|r| r.map(|(kind, way, _)| (kind, way))) // STRIAPLAYHEADSNAPINFO (SR9599): the parser is `playhead_snap_parts`, the triple with the where flag (file tail)
 }
 
 impl EditorState {
@@ -1775,8 +1759,8 @@ impl EditorState {
     /// STRIAPLAYHEADSNAP (SR9500): the word of [`EditorState::verb`] (always `Ok`: a view word; the playhead stays when
     /// there is no target, or the argument is no kind: the face words it); `None` for any other word.
     fn playhead_snap_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
-        let Some(Ok((kind, way))) = playhead_snap_word(v) else { return if playhead_snap_word(v).is_some() { Some(Ok(())) } else { None } };
-        if let Ok(x) = self.playhead_snap_toward(kind, way) {
+        let Some(Ok((kind, way, info))) = playhead_snap_parts(v) else { return if playhead_snap_parts(v).is_some() { Some(Ok(())) } else { None } }; // STRIAPLAYHEADSNAPINFO (SR9599): the triple (file tail)
+        if let (Ok(x), false) = (self.playhead_snap_toward(kind, way), info) { // STRIAPLAYHEADSNAPINFO (SR9599): `where` names the target, no seek
             self.seek(x);
         }
         Some(Ok(()))
@@ -2128,5 +2112,104 @@ mod striaplayheadsnapway_tests {
         assert_eq!(playhead_snap_word("playhead-snap later earlier"), Some(Err("later earlier")));
         assert_eq!(playhead_snap_word("playhead-snap edge later edge"), Some(Err("edge later edge")));
         assert_eq!(playhead_snap_word("playhead-snap edge sideways"), Some(Err("edge sideways")));
+    }
+}
+
+// ---- STRIAPLAYHEADSNAPINFO (LEDGER SR9599): playhead-snap where names the target without moving (named tail block) ----
+// `playhead-snap where` (with a kind and a way, any order) says where the bare / kinded / one-sided snap would land and
+// what it would land on, WITHOUT moving: the parser `playhead_snap_parts` gives the triple (kind, way, where), and
+// `playhead_snap_word` is its one-line pair delegate (the parent's callers unchanged). The verb skips its seek on the flag;
+// the tick is THE target fn `playhead_snap_toward`'s, its refusals unchanged. `playhead_snap_names` words the kinds at a
+// tick by asking THE list fn `playhead_snap_list` per kind whether it holds the tick (a selected clip's edge is a clip
+// edge, so the selection kind is not asked); a marker by its name through `Timeline::marker_at`, a mark as `in mark` /
+// `out mark`. The face words the note (`playhead-snap where: <tc> (<kinds>), <tc> earlier|later`).
+
+/// STRIAPLAYHEADSNAPINFO (SR9599): THE `playhead-snap` parser: the triple (kind, way, where), each at most once, in any
+/// order (`edge` / `marker` / `marks` / `selection`, `earlier` (`Less`) / `later` (`Greater`), `where` -> true); a repeat or
+/// an unknown word `Err(<the whole argument>)`; `None` for any other word.
+pub fn playhead_snap_parts(v: &str) -> Option<Result<(Option<Snap>, Option<core::cmp::Ordering>, bool), &str>> {
+    let (w, arg) = v.trim().split_once(char::is_whitespace).map_or((v.trim(), ""), |(w, a)| (w, a.trim()));
+    if w != "playhead-snap" {
+        return None;
+    }
+    let (mut kind, mut way, mut info) = (None, None, false);
+    for p in arg.split_whitespace() {
+        match p {
+            "edge" if kind.is_none() => kind = Some(Snap::Edge),
+            "marker" if kind.is_none() => kind = Some(Snap::Marker),
+            "marks" if kind.is_none() => kind = Some(Snap::Marks),
+            "selection" if kind.is_none() => kind = Some(Snap::Selection),
+            "earlier" if way.is_none() => way = Some(core::cmp::Ordering::Less),
+            "later" if way.is_none() => way = Some(core::cmp::Ordering::Greater),
+            "where" if !info => info = true,
+            _ => return Some(Err(arg)),
+        }
+    }
+    Some(Ok((kind, way, info)))
+}
+
+impl EditorState {
+    /// STRIAPLAYHEADSNAPINFO (SR9599): what tick `t` is, in order `clip edge`, `marker <name>`, `in mark`, `out mark` (the
+    /// ones present, comma-separated), each asked of THE list fn; empty when none holds it.
+    pub fn playhead_snap_names(&self, t: i64) -> alloc::string::String {
+        let mut names: Vec<alloc::string::String> = Vec::new();
+        if self.playhead_snap_list(Some(Snap::Edge)).contains(&t) {
+            names.push("clip edge".into());
+        }
+        if self.playhead_snap_list(Some(Snap::Marker)).contains(&t) {
+            names.push(alloc::format!("marker {}", self.timeline.marker_at(t).map_or("", |m| m.name.as_str())));
+        }
+        if self.playhead_snap_list(Some(Snap::Marks)).contains(&t) {
+            let (a, b) = self.timeline.marks;
+            if a == Some(t) {
+                names.push("in mark".into());
+            }
+            if b == Some(t) {
+                names.push("out mark".into());
+            }
+        }
+        names.join(", ")
+    }
+}
+
+#[cfg(test)]
+mod striaplayheadsnapinfo_tests {
+    use super::*;
+    use crate::{Clip, Kind, Timeline};
+    use core::cmp::Ordering::{Greater, Less};
+
+    /// STRIAPLAYHEADSNAPINFO M3: edges 0 / 10 / 35, marker `M2` at 10, marks (10, 35): the parser's triple in any order and
+    /// its refusals, the pair delegate unchanged, `where` moves nothing (playhead, timeline, undo depth), and the kinds named
+    /// at a tick.
+    #[test]
+    fn striaplayheadsnapinfo_where_names_without_moving() {
+        let (e, m) = (Some(Snap::Edge), Some(Snap::Marker));
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        tl.add_track(Kind::Video);
+        tl.tracks[0].clips = alloc::vec![Clip::new(a, 0, 10, 0), Clip::new(a, 10, 35, 10)];
+        let tl = tl.mark(10, "M2").unwrap().set_marks((Some(10), Some(35))).unwrap();
+        assert_eq!(playhead_snap_parts("playhead-snap where"), Some(Ok((None, None, true))));
+        assert_eq!(playhead_snap_parts("playhead-snap where marker later"), Some(Ok((m, Some(Greater), true))));
+        assert_eq!(playhead_snap_parts("playhead-snap later where"), Some(Ok((None, Some(Greater), true))));
+        assert_eq!(playhead_snap_parts("playhead-snap edge earlier"), Some(Ok((e, Some(Less), false))));
+        assert_eq!(playhead_snap_parts("playhead-snap where where"), Some(Err("where where")));
+        assert_eq!(playhead_snap_parts("playhead-snapper where"), None);
+        assert_eq!(playhead_snap_word("playhead-snap where marker"), Some(Ok((m, None))), "the pair delegate drops the flag");
+        let mut s = EditorState::new(tl.clone());
+        s.seek(7);
+        assert_eq!(s.playhead_snap_target(None), Ok(10));
+        assert_eq!(s.verb("playhead-snap where"), Some(Ok(())));
+        assert_eq!(s.playhead, 7, "where does not move the playhead");
+        assert_eq!(s.verb(" playhead-snap  later  where  edge "), Some(Ok(())));
+        assert_eq!(s.playhead, 7);
+        assert_eq!(s.verb("playhead-snap later"), Some(Ok(())));
+        assert_eq!(s.playhead, 10, "without where the same word moves");
+        assert_eq!(s.timeline, tl);
+        assert_eq!(s.undo_depth(), 0, "a view word is no undo step");
+        assert_eq!(s.playhead_snap_names(10), "clip edge, marker M2, in mark");
+        assert_eq!(s.playhead_snap_names(35), "clip edge, out mark");
+        assert_eq!(s.playhead_snap_names(0), "clip edge");
+        assert_eq!(s.playhead_snap_names(20), "");
     }
 }
