@@ -21371,3 +21371,37 @@ fn striaclipreplace_face_word_swaps_the_selected_source() {
     assert_eq!(face.state.undo_depth(), depth + 1);
     println!("striaclipreplace: nothing loaded -> replace: {}; B at 20 -> V1 clip 0 = B 20..30 at 0", EditError::NoSource);
 }
+
+// ---- STRIAREVERSEKEYS (LEDGER SR9274): the host chord fires `reverse-order` and the help names it (named tail block) ----
+
+/// `Ctrl+Alt+r` (GTK's name, a BrowserKey) on the fixture's V1 run of three mirrors it as the word does, one undo step, no
+/// message; a second press mirrors it back; one selected clip puts the swap error on the message row; the text `r` is not
+/// the chord; the help row for `reverse-order` names the chord with its phrase.
+#[test]
+fn striareversekeys_chord_reverses_the_run_and_help_names_it() {
+    use stria::nle_face::{EditorState, Face, KEYS, PixelOrder, help_phrase, help_rows, synth_fixture};
+    assert!(KEYS.contains(&("Ctrl+Alt+r", "reverse-order")));
+    let (tl0, src) = synth_fixture();
+    let (a, b) = (tl0.tracks[0].clips[0].src, tl0.tracks[0].clips[1].src);
+    let clips0 = tl0.tracks[0].clips.clone();
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.select_many(&[(0, 0), (0, 1), (0, 2)], false);
+    assert!(face.on(&bandy::SMessage::BrowserKey("Ctrl+Alt+r".into())));
+    assert_eq!(face.last_error.take(), None);
+    assert_eq!(face.state.undo_depth(), 1);
+    assert_eq!(face.state.timeline.tracks[0].clips, vec![Clip::new(a, 23, 33, 0), Clip::new(b, 0, 10, 15), Clip::new(a, 13, 23, 25)]);
+    assert!(face.on(&bandy::SMessage::BrowserKey("Ctrl+Alt+r".into())));
+    assert_eq!(face.last_error.take(), None);
+    assert_eq!((face.state.undo_depth(), &face.state.timeline.tracks[0].clips), (2, &clips0));
+    assert!(!face.on(&bandy::SMessage::BrowserText("r".into())), "the text r is not the chord");
+    assert_eq!(face.state.timeline.tracks[0].clips, clips0);
+    face.state.select(0, 0).unwrap();
+    assert!(face.on(&bandy::SMessage::BrowserKey("Ctrl+Alt+r".into())));
+    assert_eq!(face.last_error.take(), Some(format!("reverse-order: {}", EditError::Swap)));
+    assert_eq!(face.state.undo_depth(), 2);
+    let rows = help_rows();
+    let row = rows.iter().find(|(_, p)| *p == help_phrase("reverse-order")).expect("the reverse-order help row");
+    assert!(row.0.split(" / ").any(|k| k == "Ctrl+Alt+r"), "{:?}", row.0);
+    assert_ne!(help_phrase("reverse-order"), "reverse-order", "a phrase, not the word");
+    println!("striareversekeys: Ctrl+Alt+r mirrors V1, again mirrors back, help row {:?}", row.0);
+}
