@@ -185,7 +185,7 @@ fn token(face: &Face, tok: &str) -> Option<Vec<SMessage>> {
         }
         ["wheel", n] => SMessage::BrowserScroll(0.0, -nle_face::WHEEL_STEP * px(n)?, 0),
         [v] if nle_face::VERBS.contains(v) => SMessage::Input { target: SURFACE.into(), text: v.to_string() },
-        [w @ ("kind" | "ease" | "opacity" | "opacity-key"), arg] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {arg}") }, // STRIAOPACITYKEYSFACE (SR9085): `opacity-key:40`; STRIAOPACITYFACE (SR898): `opacity:50`; NLETRANSITIONFACE (SR691): `kind:W007`, `ease:in`
+        [w @ ("kind" | "ease" | "opacity" | "opacity-key" | "align-info"), arg] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {arg}") }, // STRIAALIGNINFOWORD (SR9664): `align-info:butt`; STRIAOPACITYKEYSFACE (SR9085): `opacity-key:40`; STRIAOPACITYFACE (SR898): `opacity:50`; NLETRANSITIONFACE (SR691): `kind:W007`, `ease:in`
         ["help"] => SMessage::Input { target: SURFACE.into(), text: "help".into() }, // NLE5DKEYSHELP (SR744) / NLE5DKEYSHELPBUTTON (SR765): the keys help word and button
         _ => return None,
     };
@@ -1071,5 +1071,26 @@ mod striaaligninfo_tests {
         assert_eq!((face.state.timeline == tl, face.state.undo_depth(), face.dirty()), (true, 0, false));
         assert_eq!(face.message_text().as_deref(), Some("align-info: align-start needs the primary and another track, align-end needs the primary and another track, align-here needs a selection, align-end-here needs a selection, butt needs two on one track"));
         println!("striaaligninfo: align-info at {:?}; {:?}", pos("align-info"), face.message_text());
+    }
+}
+
+// ---- STRIAALIGNINFOWORD (LEDGER SR9664): `--do align-info:<word>` (named tail block) ----
+#[cfg(test)]
+mod striaaligninfoword_tests {
+    use super::*;
+
+    /// `--do align-info:lift` refuses in the error list (not an align word, the const's five named); `--do
+    /// align-info:butt` with nothing selected is no error, changes nothing, and notes butt's refusal.
+    #[test]
+    fn striaaligninfoword_do_one_word() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
+        let errors = drive(&mut face, "align-info:lift");
+        assert_eq!(errors, vec!["align-info: 'lift' is not an align word (align-start, align-end, align-here, align-end-here, butt)".to_string()]);
+        let errors = drive(&mut face, "align-info:butt");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!((face.state.timeline == tl, face.state.undo_depth(), face.dirty()), (true, 0, false));
+        assert!(face.message_text().is_some_and(|m| m.starts_with("align-info: butt: ")), "{:?}", face.message_text());
+        println!("striaaligninfoword: {:?}", face.message_text());
     }
 }

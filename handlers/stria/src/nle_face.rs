@@ -3210,23 +3210,8 @@ impl Face {
             return Some(true);
         }
         let after = self.butt_starts();
-        let (mut moved, mut closed, mut tracks) = (0usize, 0i64, Vec::<usize>::new());
-        for (&(t, a), &(_, b)) in before.iter().zip(after.iter()) {
-            if a != b {
-                moved += 1;
-                closed += a - b;
-                if !tracks.contains(&t) {
-                    tracks.push(t);
-                }
-            }
-        }
-        let tl = &self.state.timeline;
-        let names: Vec<String> = tracks.iter().map(|&t| butt_label(tl, t)).collect();
-        let on = match names.split_last() {
-            Some((last, [])) => last.clone(),
-            Some((last, rest)) => format!("{} and {last}", rest.join(", ")),
-            None => String::from("-"),
-        };
+        let AlignMove { moved, closed, tracks } = align_moves(&before, &after); // STRIAALIGNINFOWORD (SR9664): the zip lifted into one fn the probe also calls (file tail)
+        let on = align_on(&self.state.timeline, &tracks); // STRIAALIGNINFOWORD (SR9664): the track join lifted (file tail)
         self.last_error = None;
         self.note = Some(self.align_note(word, moved, closed, &on)); // STRIAALIGNNOTE (SR9621): the note per word (file tail)
         Some(true)
@@ -3290,25 +3275,26 @@ fn align_unchanged(word: &str) -> String {
 // changed: no commit, no undo step, not dirty.
 
 impl Face {
-    /// STRIAALIGNINFO: word `v` run on a clone of the state: the clips it would move, `None` for no change, or the refusal.
-    fn align_probe(&self, v: &str) -> Result<Option<usize>, EditError> {
+    /// STRIAALIGNINFO: word `v` run on a clone of the state: the move it would make, `None` for no change, or the refusal.
+    fn align_probe(&self, v: &str) -> Result<Option<AlignMove>, EditError> { // STRIAALIGNINFOWORD (SR9664): the whole move, not only its count
         let mut probe = self.state.clone();
         probe.verb(v).unwrap_or(Err(EditError::NoClip))?;
         if probe.timeline == self.state.timeline {
             return Ok(None);
         }
         let (before, after) = (align_starts(&self.state), align_starts(&probe));
-        Ok(Some(before.iter().zip(after.iter()).filter(|(a, b)| a != b).count()))
+        Ok(Some(align_moves(&before, &after))) // STRIAALIGNINFOWORD (SR9664): the one zip (file tail)
     }
     /// STRIAALIGNINFO: `align-info`: the note naming each align word's outcome; `None` for any other word.
     fn align_info_word(&mut self, v: &str) -> Option<bool> {
-        if v != "align-info" {
+        if v.split_ascii_whitespace().next() != Some("align-info") { // STRIAALIGNINFOWORD (SR9664): `align-info <word>` too
             return None;
         }
+        if v.split_ascii_whitespace().nth(1).is_some() { return Some(self.align_info_one(v)); } // STRIAALIGNINFOWORD (SR9664): one named word (file tail)
         let parts: Vec<String> = timeline_core::editor::ALIGN_WORDS
             .iter()
             .map(|&w| match self.align_probe(w) {
-                Ok(Some(n)) => format!("{w} {n} clip{}", if n == 1 { "" } else { "s" }),
+                Ok(Some(AlignMove { moved: n, .. })) => format!("{w} {n} clip{}", if n == 1 { "" } else { "s" }), // STRIAALIGNINFOWORD (SR9664): the probe returns the whole move
                 Ok(None) => align_unchanged(w).replacen(": ", " ", 1),
                 Err(e) => format!("{w} {}", align_info_short(w, e)),
             })
@@ -3333,5 +3319,74 @@ fn align_info_short(word: &str, e: EditError) -> String {
         EditError::AlignNone if word == "butt" => String::from("needs two on one track"),
         EditError::AlignNone => String::from("needs a selection"),
         e => e.to_string(),
+    }
+}
+
+// ---- STRIAALIGNINFOWORD (LEDGER SR9664): `align-info <word>` says what that one word would do (named tail block) ----
+// NLE-ALIGN-INFO-WORD. `align_probe` returns the whole move (`AlignMove`: the moved count, the summed move butt calls
+// closed, the moved clips' tracks in order) through ONE zip `align_moves`, which `butt_word` also calls, and the tracks'
+// names join through ONE `align_on`. `align-info <word>` (one of `timeline_core::editor::ALIGN_WORDS`) notes
+// `align-info: would <the note the real word writes>` (`align_note` on the unedited face: the anchor is the primary,
+// which never moves, or the playhead), `align-info: <align_unchanged text>` for no change, `align-info: <word>: <the
+// model's text>` for a refusal; a word not in the const, or more than one word, refuses in `last_error`. The real state
+// is never changed: no commit, no undo step, not dirty.
+
+/// STRIAALIGNINFOWORD: what an align word moves: the clips that move, their summed move (butt's closed time, start
+/// before minus start after), the moved clips' tracks in first-moved order.
+struct AlignMove {
+    moved: usize,
+    closed: i64,
+    tracks: Vec<usize>,
+}
+
+/// STRIAALIGNINFOWORD: the set's starts before and after a word, paired by position (the set keeps its count per track
+/// and a track's clip order never changes): the move (the one zip `butt_word` and `align_probe` share).
+fn align_moves(before: &[(usize, i64)], after: &[(usize, i64)]) -> AlignMove {
+    let mut m = AlignMove { moved: 0, closed: 0, tracks: Vec::new() };
+    for (&(t, a), &(_, b)) in before.iter().zip(after.iter()) {
+        if a != b {
+            m.moved += 1;
+            m.closed += a - b;
+            if !m.tracks.contains(&t) {
+                m.tracks.push(t);
+            }
+        }
+    }
+    m
+}
+
+/// STRIAALIGNINFOWORD: the moved tracks' labels joined `V1`, `V1 and A1`, `V1, V2 and A1`; `-` for none.
+fn align_on(tl: &Timeline, tracks: &[usize]) -> String {
+    let names: Vec<String> = tracks.iter().map(|&t| butt_label(tl, t)).collect();
+    match names.split_last() {
+        Some((last, [])) => last.clone(),
+        Some((last, rest)) => format!("{} and {last}", rest.join(", ")),
+        None => String::from("-"),
+    }
+}
+
+impl Face {
+    /// STRIAALIGNINFOWORD: `align-info <word>` (`v` the whole text): the one word's would-be note, its unchanged text or
+    /// its refusal as a note; a word not in `ALIGN_WORDS` or extra words refuse in `last_error`. Always true.
+    fn align_info_one(&mut self, v: &str) -> bool {
+        let words = timeline_core::editor::ALIGN_WORDS;
+        let args: Vec<&str> = v.split_ascii_whitespace().skip(1).collect();
+        let w = args.first().copied().unwrap_or("");
+        if args.len() > 1 {
+            self.last_error = Some(format!("align-info: takes one align word, not '{}'", args.join(" ")));
+            return true;
+        }
+        if !words.contains(&w) {
+            self.last_error = Some(format!("align-info: '{w}' is not an align word ({})", words.join(", ")));
+            return true;
+        }
+        let text = match self.align_probe(w) {
+            Ok(Some(m)) => format!("would {}", self.align_note(w, m.moved, m.closed, &align_on(&self.state.timeline, &m.tracks))),
+            Ok(None) => align_unchanged(w),
+            Err(e) => format!("{w}: {e}"),
+        };
+        self.last_error = None;
+        self.note = Some(format!("align-info: {text}"));
+        true
     }
 }

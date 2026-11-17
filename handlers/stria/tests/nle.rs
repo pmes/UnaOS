@@ -4250,3 +4250,61 @@ fn striaaligninfo_note_without_edit() {
     assert_eq!(face.state.undo_depth(), d0 + 1);
     println!("striaaligninfo: three notes, no step, no dirty");
 }
+
+// ---- STRIAALIGNINFOWORD (LEDGER SR9664): `align-info <word>` says what that one word would do (named tail block) ----
+
+/// On the butt-note fixture (V1's middle clip lifted; V1 0, V1 1, A1 1, A1 2 selected) `align-info butt` notes `align-info:
+/// would butt: 2 clips moved, 00:00:00:20 closed on V1 and A1` (the real word's own text) and the timeline, undo depth,
+/// dirty flag and set stay as they were; after the real `butt` it notes butt's unchanged text; with nothing selected
+/// `align-info align-start` notes the model's full `Align` text; `align-info lift` and `align-info butt butt` refuse in
+/// `last_error`. On the align-note fixture (A1's middle lifted; A1 0 then the primary V1 1) `align-info align-start`
+/// notes `would align-start: 1 clip moved, start at 00:00:00:10 on A1` and bare `align-info` keeps the SR9644 note.
+#[test]
+fn striaaligninfoword_one_word_without_edit() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    use timeline_core::EditError;
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.select(0, 1).unwrap();
+    assert!(face.verb("lift"));
+    assert_eq!(face.last_error.take(), None);
+    face.state.select(0, 0).unwrap();
+    for (t, i) in [(0, 1), (1, 1), (1, 2)] {
+        face.state.select_add(t, i).unwrap();
+    }
+    let (tl1, d0, dirty0, set0) = (face.state.timeline.clone(), face.state.undo_depth(), face.dirty(), face.state.set.clone());
+    assert!(face.verb("align-info butt"));
+    assert_eq!(face.last_error.take(), None);
+    assert_eq!(face.message_text().as_deref(), Some("align-info: would butt: 2 clips moved, 00:00:00:20 closed on V1 and A1"));
+    assert_eq!((face.state.timeline == tl1, face.state.undo_depth(), face.dirty(), face.state.set.clone()), (true, d0, dirty0, set0), "a view word: nothing changes");
+    assert!(face.verb("butt"));
+    assert_eq!((face.last_error.take(), face.state.undo_depth()), (None, d0 + 1));
+    assert!(face.verb("align-info butt"));
+    assert_eq!((face.last_error.take(), face.state.undo_depth()), (None, d0 + 1));
+    assert_eq!(face.message_text().as_deref(), Some("align-info: butt: no gap between the selected clips"));
+    face.state.deselect();
+    assert!(face.verb("align-info align-start"));
+    assert_eq!(face.last_error.take(), None);
+    assert_eq!(face.message_text(), Some(format!("align-info: align-start: {}", EditError::Align)));
+    assert!(face.verb("align-info lift"));
+    assert_eq!(face.last_error.take().as_deref(), Some("align-info: 'lift' is not an align word (align-start, align-end, align-here, align-end-here, butt)"));
+    assert!(face.verb("align-info butt butt"));
+    assert_eq!(face.last_error.take().as_deref(), Some("align-info: takes one align word, not 'butt butt'"));
+    assert_eq!(face.state.undo_depth(), d0 + 1);
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.select(1, 1).unwrap();
+    assert!(face.verb("lift"));
+    assert_eq!(face.last_error.take(), None);
+    face.state.select(1, 0).unwrap();
+    face.state.select_add(0, 1).unwrap();
+    face.state.seek(20);
+    let d1 = face.state.undo_depth();
+    assert!(face.verb("align-info align-start"));
+    assert_eq!((face.last_error.take(), face.state.undo_depth()), (None, d1));
+    assert_eq!(face.message_text().as_deref(), Some("align-info: would align-start: 1 clip moved, start at 00:00:00:10 on A1"));
+    assert!(face.verb("align-info"));
+    assert_eq!(face.message_text().as_deref(), Some("align-info: align-start 1 clip, align-end 1 clip, align-here clips overlap, align-end-here 1 clip, butt needs two on one track"));
+    assert_eq!(face.state.undo_depth(), d1);
+    println!("striaaligninfoword: would butt, unchanged butt, refused align-start, two refusals, would align-start");
+}
