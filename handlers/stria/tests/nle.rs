@@ -4343,3 +4343,47 @@ fn striamarkerinfo_no_marker_and_tick_form() {
     assert_eq!(f.state.undo_depth(), 0);
     println!("striamarkerinfo: no marker / tick form noted");
 }
+
+// ---- STRIASELECTMARKERCLIPS (LEDGER SR9463): select-at-markers on the face, the note and the refusals (named tail block) ----
+
+/// `select-at-markers` sits before `help`; every clip starting on a marker, on every track, is selected and counted on the
+/// note (pluralised); nothing moves, nothing is committed, nothing is dirtied.
+#[test]
+fn striaselectmarkerclips_face_word_selects_clips_on_markers() {
+    let help = VERBS.iter().position(|v| *v == "help").unwrap();
+    assert!(VERBS.iter().position(|v| *v == "select-at-markers").is_some_and(|i| i < help), "select-at-markers before help");
+    let mut f = striamarkerjumpkeys_face();
+    f.state.timeline = f.state.timeline.mark(10, "M1").unwrap().mark(25, "M2").unwrap();
+    f.state.seek(7);
+    let (tl, depth, dirty) = (f.state.timeline.clone(), f.state.undo_depth(), f.dirty());
+    f.last_error = Some("stale".into());
+    assert!(f.verb("select-at-markers"));
+    assert_eq!(f.last_error, None, "a success clears the stale error");
+    assert_eq!(f.note.take().as_deref(), Some("select-at-markers: 4 clips selected"));
+    assert_eq!(f.state.set, vec![(0, 1), (0, 2), (1, 1), (1, 2)]);
+    assert_eq!(f.state.selection, Some((0, 1)));
+    assert_eq!((f.state.playhead, f.state.undo_depth(), f.dirty()), (7, depth, dirty));
+    assert_eq!(f.state.timeline, tl);
+    f.state.timeline = f.state.timeline.unmark(10).unwrap().unmark(25).unwrap().mark(0, "M0").unwrap();
+    assert!(f.verb("select-at-markers"));
+    assert_eq!(f.note.take().as_deref(), Some("select-at-markers: 2 clips selected"));
+    f.state.timeline.tracks.truncate(1);
+    f.state.deselect();
+    assert!(f.verb("select-at-markers"));
+    assert_eq!(f.note.take().as_deref(), Some("select-at-markers: 1 clip selected"));
+    println!("striaselectmarkerclips: 4 / 2 / 1 clip(s) selected, nothing committed");
+}
+
+/// No marker, or a marker no clip starts on, refuses by name on the message row and keeps the selection.
+#[test]
+fn striaselectmarkerclips_refusals_keep_the_selection() {
+    let mut f = striamarkerjumpkeys_face();
+    f.state.select(1, 2).unwrap();
+    assert!(f.verb("select-at-markers"));
+    assert_eq!(f.last_error.take().as_deref(), Some("select-at-markers: no marker"));
+    f.state.timeline = f.state.timeline.mark(12, "M1").unwrap();
+    assert!(f.verb("select-at-markers"));
+    assert_eq!(f.last_error.take().as_deref(), Some("select-at-markers: no clip starts on a marker"));
+    assert_eq!((f.state.selection, f.state.set.clone(), f.note.clone(), f.state.undo_depth()), (Some((1, 2)), vec![(1, 2)], None, 0));
+    println!("striaselectmarkerclips: no marker / no clip on a marker refused, selection kept");
+}

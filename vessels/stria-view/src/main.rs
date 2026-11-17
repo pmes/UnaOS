@@ -523,6 +523,7 @@ fn transport() -> TetraNode {
         button("marker colour", "Marker Colour"), button("marker range", "Marker Range"), // STRIAMARKERJUMPKEYSNEXT (SR984): the playhead's marker's next colour / its range to the playhead
         button("marker-left", "Move Marker <"), button("marker-right", "Move Marker >"), // STRIAMARKERSTEP (SR9343): the playhead's marker one tick earlier / later, the playhead with it (ONE commit)
         button("marker-info", "Marker ?"), // STRIAMARKERINFO (SR9440): a note naming the playhead's or the nearest marker (a view word)
+        button("select-at-markers", "Select At Markers"), // STRIASELECTMARKERCLIPS (SR9463): every clip starting on a marker selected (a view word)
         button("help", "?"), // NLE5DKEYSHELPBUTTON (SR765): the keys help overlay on / off (THE `help` verb, like `?`)
     ])
 }
@@ -1065,5 +1066,38 @@ mod striamarkerinfo_tests {
         assert_eq!(face.message_text().as_deref(), Some("marker-info: M1 at 00:00:00:00, 1 of 1"));
         assert_eq!(face.state.undo_depth(), depth);
         println!("striamarkerinfo witness: {}", face.message_text().unwrap_or_default());
+    }
+}
+
+// ---- STRIASELECTMARKERCLIPS (LEDGER SR9463): the Select At Markers button and the `select-at-markers` token (named tail block) ----
+
+#[cfg(test)]
+mod striaselectmarkerclips_tests {
+    use super::*;
+
+    /// STRIASELECTMARKERCLIPS M3: the row carries `select-at-markers` labelled `Select At Markers` before the help button;
+    /// the token is the face's word; driven after `mark` (M1 at 0), the message row counts the clips and nothing is committed.
+    #[test]
+    fn striaselectmarkerclips_button_and_token() {
+        let TetraNode::VStack(top) = editor_tree() else { panic!("not a VStack") };
+        let TetraNode::HStack(row) = &top[1] else { panic!("no transport row") };
+        let pos = |want: &str| row.iter().position(|b| matches!(b, TetraNode::Button { action: SMessage::Input { text, .. }, .. } if text == want));
+        let (sel, help) = (pos("select-at-markers").expect("a select-at-markers button"), pos("help").expect("a help button"));
+        assert!(sel < help);
+        assert!(matches!(&row[sel], TetraNode::Button { label, .. } if label == "Select At Markers"));
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        assert!(matches!(token(&face, "select-at-markers").as_deref(), Some([SMessage::Input { text, .. }]) if text == "select-at-markers"));
+        assert!(face.verb("select-at-markers"));
+        assert_eq!(face.last_error.take().as_deref(), Some("select-at-markers: no marker"));
+        assert!(face.verb("mark"));
+        let _ = face.last_error.take();
+        let depth = face.state.undo_depth();
+        let errors = drive(&mut face, "select-at-markers");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.message_text().as_deref(), Some("select-at-markers: 2 clips selected"));
+        assert_eq!(face.state.set, vec![(0, 0), (1, 0)]);
+        assert_eq!(face.state.undo_depth(), depth);
+        println!("striaselectmarkerclips witness: {}", face.message_text().unwrap_or_default());
     }
 }
