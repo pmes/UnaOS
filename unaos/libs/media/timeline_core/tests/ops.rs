@@ -571,3 +571,26 @@ fn striasnapshot_keep_restore_bound() {
     assert_eq!((names.len(), names[0], names[SNAPSHOT_MAX - 1]), (SNAPSHOT_MAX, "n0", "n15"), "b and first cut dropped, oldest first");
     println!("striasnapshot: keep (no undo), restore (one undo), same-name replace, bound {SNAPSHOT_MAX}");
 }
+
+// ---- STRIASNAPSHOTFACE (LEDGER SR9258): drop one kept version; the name rule (named tail block) ----
+
+/// `snapshot-drop` removes one kept name with no undo step and the timeline unchanged; an unknown or empty name is refused
+/// by `EditError::Snapshot`; a name holding ':' or ',' is refused at the keep word by `EditError::SnapshotName` and nothing
+/// is kept.
+#[test]
+fn striasnapshotface_drop_and_name_rule() {
+    use timeline_core::editor::EditorState;
+    let (tl, _, _) = base();
+    let mut st = EditorState::new(tl.clone());
+    assert_eq!(st.verb("snapshot a"), Some(Ok(())));
+    assert_eq!(st.verb("snapshot b"), Some(Ok(())));
+    assert_eq!(st.verb("snapshot-drop a"), Some(Ok(())));
+    assert_eq!((st.snapshot_names(), st.undo_depth(), st.timeline == tl), (vec!["b"], 0, true), "no commit");
+    assert_eq!(st.verb("snapshot-drop a"), Some(Err(EditError::Snapshot)), "already dropped");
+    assert_eq!(st.verb("snapshot-drop"), Some(Err(EditError::Snapshot)), "no name");
+    assert_eq!(st.verb("snapshot-restore a"), Some(Err(EditError::Snapshot)), "a dropped name does not restore");
+    assert_eq!(st.verb("snapshot a:b"), Some(Err(EditError::SnapshotName)));
+    assert_eq!(st.verb("snapshot a,b"), Some(Err(EditError::SnapshotName)));
+    assert_eq!((st.snapshot_names(), st.undo_depth()), (vec!["b"], 0), "a refusal keeps nothing");
+    println!("striasnapshotface: drop (no undo), unknown / empty refused, ':' and ',' refused by name");
+}

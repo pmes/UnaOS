@@ -386,6 +386,8 @@ pub enum EditError {
     OpacityKey,
     /// STRIASNAPSHOT (SR9239): `snapshot-restore` named no kept snapshot (or `snapshot` / `snapshot-restore` named none).
     Snapshot,
+    /// STRIASNAPSHOTFACE (SR9258): a snapshot name holding ':' or ',' (the stria-view witness splits its tokens on them).
+    SnapshotName,
 }
 
 impl core::fmt::Display for EditError {
@@ -409,6 +411,7 @@ impl core::fmt::Display for EditError {
             EditError::Opacity => "opacity is a percent 0..=100, and video only",
             EditError::OpacityKey => "no opacity key here: a selected video clip under the playhead, at most 8 keys",
             EditError::Snapshot => "no such snapshot (snapshot <name> keeps one)",
+            EditError::SnapshotName => "a snapshot name holds no ':' or ',' (the witness splits on them)",
         })
     }
 }
