@@ -185,7 +185,7 @@ fn token(face: &Face, tok: &str) -> Option<Vec<SMessage>> {
         }
         ["wheel", n] => SMessage::BrowserScroll(0.0, -nle_face::WHEEL_STEP * px(n)?, 0),
         [v] if nle_face::VERBS.contains(v) => SMessage::Input { target: SURFACE.into(), text: v.to_string() },
-        [w @ ("kind" | "ease"), arg] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {arg}") }, // NLETRANSITIONFACE (SR691): `kind:W007`, `ease:in`
+        [w @ ("kind" | "ease" | "transition-pick"), arg] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {arg}") }, // NLETRANSITIONFACE (SR691): `kind:W007`, `ease:in`
         ["help"] => SMessage::Input { target: SURFACE.into(), text: "help".into() }, // NLE5DKEYSHELP (SR744) / NLE5DKEYSHELPBUTTON (SR765): the keys help word and button
         _ => return None,
     };
@@ -520,6 +520,7 @@ fn transport() -> TetraNode {
         button("link", "Link"), button("unlink", "Unlink"), button("alone", "Alone"), button("select-linked", "Sel Linked"), // STRIACLIPLINK (SR863): link / unlink the selected clips' group; STRIALINKMORE (SR967): `alone` keeps the primary without its mates; STRIALINKSELECT (SR9355): `select-linked` brings them back
         button("transition-info", "Transition ?"), // STRIATRANSITIONINFO (SR9439): the selected transition's note (THE `transition-info` word)
         button("transition-list", "Transitions ?"), // STRIATRANSITIONLIST (SR9478): a track's transitions on the note (THE `transition-list` word)
+        TetraNode::Button { id: "transition-pick".into(), label: "Pick Transition".into(), action: SMessage::Input { target: SURFACE.into(), text: "transition-pick 1".into() } }, // STRIATRANSITIONPICK (SR9497): select the listed track's first transition (THE `transition-pick <n>` word)
         button("help", "?"), // NLE5DKEYSHELPBUTTON (SR765): the keys help overlay on / off (THE `help` verb, like `?`)
     ])
 }
@@ -935,7 +936,7 @@ mod striacliplink_tests {
         let TetraNode::VStack(top) = editor_tree() else { panic!("not a VStack") };
         let TetraNode::HStack(row) = &top[1] else { panic!("no transport row") };
         let ids: Vec<&str> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.as_str(), _ => "" }).collect();
-        assert_eq!(&ids[ids.len() - 4..], ["unlink", "alone", "select-linked", "help"]);
+        let at = |w: &str| ids.iter().position(|i| *i == w); assert!(at("unlink") < at("alone") && at("alone") < at("select-linked") && at("unlink").is_some() && ids.last() == Some(&"help"), "{ids:?}"); // STRIATRANSITIONPICK (SR9497): a position check, not the tail
     }
 }
 
@@ -965,7 +966,7 @@ mod strialinkmore_tests {
         let TetraNode::VStack(top) = editor_tree() else { panic!("not a VStack") };
         let TetraNode::HStack(row) = &top[1] else { panic!("no transport row") };
         let ids: Vec<&str> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.as_str(), _ => "" }).collect();
-        assert_eq!(&ids[ids.len() - 3..], ["alone", "select-linked", "help"]);
+        let at = |w: &str| ids.iter().position(|i| *i == w); assert!(at("alone").is_some() && at("alone") < at("select-linked") && ids.last() == Some(&"help"), "{ids:?}"); // STRIATRANSITIONPICK (SR9497): a position check, not the tail
     }
 }
 
@@ -996,6 +997,33 @@ mod strialinkselect_tests {
         let TetraNode::VStack(top) = editor_tree() else { panic!("not a VStack") };
         let TetraNode::HStack(row) = &top[1] else { panic!("no transport row") };
         let pairs: Vec<(&str, &str)> = row.iter().map(|b| match b { TetraNode::Button { id, label, .. } => (id.as_str(), label.as_str()), _ => ("", "") }).collect();
-        assert_eq!(&pairs[pairs.len() - 2..], [("select-linked", "Sel Linked"), ("help", "?")]);
+        assert!(pairs.contains(&("select-linked", "Sel Linked")) && pairs.last() == Some(&("help", "?")), "{pairs:?}"); // STRIATRANSITIONPICK (SR9497): a position check, not the tail
+    }
+}
+
+// ---- STRIATRANSITIONPICK (LEDGER SR9497): the `transition-pick` word and its button through `--do` (named tail block) ----
+#[cfg(test)]
+mod striatransitionpick_tests {
+    use super::*;
+    use timeline_core::TransitionKind;
+
+    /// `--do transition-pick:3` selects the third transition of the listed track; the bare word is one refusal naming the
+    /// count; the `Pick Transition` button sends `transition-pick 1` and sits before `help`.
+    #[test]
+    fn striatransitionpick_button() {
+        let (tl, src) = nle_face::synth_fixture();
+        let three = tl.add_transition_from_black(0, 0, TransitionKind::Dissolve, 4).unwrap().add_transition(0, 10, TransitionKind::Dissolve, 4).unwrap().add_transition_to_black(0, 35, TransitionKind::Dissolve, 4).unwrap();
+        let mut f = Face::new(EditorState::new(three), src, (320, 160), PixelOrder::Rgba, false);
+        let errors = drive(&mut f, "transition-pick");
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert!(errors[0].contains("V1 has 3 transitions"), "{errors:?}");
+        let errors = drive(&mut f, "transition-pick:3");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!((f.state.transition, f.state.selection, f.state.undo_depth()), (Some((0, 2)), None, 0));
+        let TetraNode::VStack(top) = editor_tree() else { panic!("not a VStack") };
+        let TetraNode::HStack(row) = &top[1] else { panic!("no transport row") };
+        let at = row.iter().position(|b| matches!(b, TetraNode::Button { id, label, action: SMessage::Input { text, .. } } if id == "transition-pick" && label == "Pick Transition" && text == "transition-pick 1")).expect("the Pick Transition button");
+        let help = row.iter().position(|b| matches!(b, TetraNode::Button { id, .. } if id == "help")).expect("the help button");
+        assert!(at < help, "before help");
     }
 }

@@ -154,7 +154,7 @@ pub fn synth_fixture() -> (Timeline, Sources) {
 /// The transport verbs a button (or the headless witness) fires as `SMessage::Input { target: SURFACE, text }`.
 /// NLESIZEPOLICYUI (SR402): `size` cycles the selected clip's reel's size policy (timeline_core's `EditorState::verb`).
 /// NLEHOSTSAVE (SR677): `save` writes the timeline to the document's path through timeline_core's ONE writer.
-pub const VERBS: [&str; 32] = ["play", "prev", "next", "split", "delete", "undo", "redo", "zoom-", "zoom+", "[", "]", "{", "}", "lift", "size", "save", "export", "in", "out", "kind", "ease", "slip-", "slip+", "slide-", "slide+", "link", "unlink", "alone", "select-linked", "transition-info", "transition-list", "help"]; // NLEFACEEXPORT (SR694): `export [<dir>] [h264|png|i420|y4m|raw]` off the face's thread (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` cycle the selected transition (file tail); NLE5DEXPORTRANGE (SR717): `in` / `out` mark the export range (file tail); NLE3ESLIPFACE (SR737): one-frame slip / slide (file tail); NLE5DKEYSHELPBUTTON (SR765): help (file tail); STRIACLIPLINK (SR863): `link` / `unlink` the selection's clip group (timeline_core editor.rs tail); STRIALINKSELECT (SR9355): `select-linked` (timeline_core editor.rs tail); STRIATRANSITIONINFO (SR9439): `transition-info` notes the selected transition (file tail); STRIATRANSITIONLIST (SR9478): `transition-list` lists a track's transitions (file tail)
+pub const VERBS: [&str; 33] = ["play", "prev", "next", "split", "delete", "undo", "redo", "zoom-", "zoom+", "[", "]", "{", "}", "lift", "size", "save", "export", "in", "out", "kind", "ease", "slip-", "slip+", "slide-", "slide+", "link", "unlink", "alone", "select-linked", "transition-info", "transition-list", "transition-pick", "help"]; // NLEFACEEXPORT (SR694): `export [<dir>] [h264|png|i420|y4m|raw]` off the face's thread (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` cycle the selected transition (file tail); NLE5DEXPORTRANGE (SR717): `in` / `out` mark the export range (file tail); NLE3ESLIPFACE (SR737): one-frame slip / slide (file tail); NLE5DKEYSHELPBUTTON (SR765): help (file tail); STRIACLIPLINK (SR863): `link` / `unlink` the selection's clip group (timeline_core editor.rs tail); STRIALINKSELECT (SR9355): `select-linked` (timeline_core editor.rs tail); STRIATRANSITIONINFO (SR9439): `transition-info` notes the selected transition (file tail); STRIATRANSITIONLIST (SR9478): `transition-list` lists a track's transitions (file tail); STRIATRANSITIONPICK (SR9497): `transition-pick <n>` selects the n-th listed transition (file tail)
 
 /// One editor window's model: the state, the media, the canvas size and pixel order, the transport.
 pub struct Face {
@@ -236,7 +236,7 @@ impl Face {
     }
     /// A transport verb ([`VERBS`]); false for any other word.
     pub fn verb(&mut self, v: &str) -> bool {
-        if let Some(r) = self.transition_list_word(v) { return r; } if let Some(r) = self.transition_info_word(v) { return r; } if let Some(r) = self.link_note_word(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } // STRIATRANSITIONLIST (SR9478): a track's transitions on the note (file tail); STRIATRANSITIONINFO (SR9439): the selected transition's note (file tail); STRIALINKNOTE (SR9394): the link words' selection note (file tail); NLEHOSTSAVE (SR677): the save verb (file tail)
+        if let Some(r) = self.transition_pick_word(v) { return r; } if let Some(r) = self.transition_list_word(v) { return r; } if let Some(r) = self.transition_info_word(v) { return r; } if let Some(r) = self.link_note_word(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } // STRIATRANSITIONPICK (SR9497): the n-th listed transition (file tail); STRIATRANSITIONLIST (SR9478): a track's transitions on the note (file tail); STRIATRANSITIONINFO (SR9439): the selected transition's note (file tail); STRIALINKNOTE (SR9394): the link words' selection note (file tail); NLEHOSTSAVE (SR677): the save verb (file tail)
         let r = match v {
             "play" => {
                 self.playing = !self.playing;
@@ -3224,8 +3224,7 @@ impl Face {
 /// STRIATRANSITIONLIST: the list of the chosen track's transitions, at most five, centred on the selected one.
 fn transition_list_line(st: &EditorState) -> Result<String, EditError> {
     let tl = &st.timeline;
-    let last_video = tl.tracks.iter().rposition(|tr| tr.kind == Kind::Video);
-    let t = st.transition.map(|(t, _)| t).or(st.selection.map(|(t, _)| t)).or(last_video).ok_or(EditError::NoTrack)?;
+    let t = transition_list_track(st)?;
     let tr = tl.tracks.get(t).ok_or(EditError::NoTrack)?;
     let label = transition_info_label(tl, t);
     let n = tr.transitions.len();
@@ -3245,4 +3244,58 @@ fn transition_list_line(st: &EditorState) -> Result<String, EditError> {
     let (pre, post) = (if start > 0 { ".. " } else { "" }, if end < n { " .." } else { "" });
     let count = if n > 5 { format!("; {n} transition{}", if n == 1 { "" } else { "s" }) } else { String::new() };
     Ok(format!("transition-list: {label}: {pre}{}{post}{count}", items.join(", ")))
+}
+
+/// STRIATRANSITIONLIST: the track `transition-list` lists (and `transition-pick` picks on): the selected transition's,
+/// else the selected clip's, else the last video track.
+fn transition_list_track(st: &EditorState) -> Result<usize, EditError> {
+    let last_video = st.timeline.tracks.iter().rposition(|tr| tr.kind == Kind::Video);
+    st.transition.map(|(t, _)| t).or(st.selection.map(|(t, _)| t)).or(last_video).ok_or(EditError::NoTrack)
+}
+
+// ---- STRIATRANSITIONPICK (LEDGER SR9497): pick the n-th transition of the listed track (named tail block) ----
+// `transition-pick <n>` selects the n-th transition (1-based, in time order) of the track `transition-list` lists
+// (`transition_list_track`), through THE select-transition road `EditorState::select_transition` (it drops the clip
+// selection), and writes `transition_info_line` (THE one info wording) as the note. A VIEW word: no undo step, not dirty,
+// the playhead untouched (the step words `transition-next` .. seek; this does not). Refusals in `last_error`, each naming
+// the count. Owed NLE-TRANSITION-PICK-KERNEL, NLE-TRANSITION-PICK-KEY, NLE-TRANSITION-PICK-SEEK.
+
+impl Face {
+    /// STRIATRANSITIONPICK: the `transition-pick <n>` word (or its refusal); `None` for any other word.
+    fn transition_pick_word(&mut self, v: &str) -> Option<bool> {
+        let rest = v.strip_prefix("transition-pick")?;
+        if !(rest.is_empty() || rest.starts_with(char::is_whitespace)) {
+            return None;
+        }
+        let rest = rest.trim();
+        let t = match transition_list_track(&self.state) {
+            Ok(t) => t,
+            Err(e) => {
+                self.last_error = Some(format!("transition-pick: {e}"));
+                return Some(true);
+            }
+        };
+        let label = transition_info_label(&self.state.timeline, t);
+        let n = self.state.timeline.tracks.get(t).map_or(0, |tr| tr.transitions.len());
+        let count = format!("{n} transition{}", if n == 1 { "" } else { "s" });
+        let k = rest.parse::<usize>().ok().filter(|k| (1..=n).contains(k));
+        let refusal = match k {
+            _ if n == 0 => Some(format!("transition-pick: no transition on {label}, {count}")),
+            None if rest.is_empty() => Some(format!("transition-pick: give a number 1 to {n}, {label} has {count}")),
+            None => Some(format!("transition-pick: {rest} is not 1 to {n}, {label} has {count}")),
+            Some(_) => None,
+        };
+        if let Some(r) = refusal {
+            self.last_error = Some(r);
+            return Some(true);
+        }
+        match self.state.select_transition(t, k.unwrap_or(1) - 1) {
+            Ok(()) => {
+                self.last_error = None;
+                self.note = Some(transition_info_line(&self.state));
+            }
+            Err(e) => self.last_error = Some(format!("transition-pick: {e}")),
+        }
+        Some(true)
+    }
 }
