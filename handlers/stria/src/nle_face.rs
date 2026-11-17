@@ -3519,7 +3519,7 @@ impl Face {
         } else {
             "unsaved edits would be dropped".to_string()
         };
-        self.note = Some(format!("revert info: {} on disk holds {holds}, {dropped}", self.doc_info_name()));
+        self.note = Some(format!("revert info: {} on disk holds {holds}, {dropped}{}", self.doc_info_name(), revert_info_diff(&tl, &self.state.timeline))); // STRIAREVERTINFODIFF (SR9636): the per-track difference tail (file tail)
         Some(true)
     }
     /// STRIAREVERTINFO: the parent's read-and-judge (lifted from `revert_word`): the timeline the document path holds,
@@ -3549,4 +3549,50 @@ fn doc_info_holds_of(tl: &Timeline) -> String {
     let k = tl.tracks.len();
     let (cs, ts) = (if n == 1 { "clip" } else { "clips" }, if k == 1 { "track" } else { "tracks" });
     format!(", {n} {cs} on {k} {ts}, ends at {}", doc_info_tc(tl.end(), tl.fps().unwrap_or(25).max(1)))
+}
+
+// ---- STRIAREVERTINFODIFF (LEDGER SR9636): revert info names what differs per track (named tail block) ----
+// NLE-REVERT-INFO-DIFF. STRIAREVERTINFO's differing note gains a tail naming how the timeline on disk (the parent's ONE
+// `revert_judge`) differs from the open one: `; <n> track(s) more|fewer on disk` when the track counts differ; else the
+// clip count delta (disk minus open) per track in track order, equal-count tracks left out (`; V1 +1 clip, A1 -2 clips`);
+// every count equal but some track's clips differ: `; clips changed`; every track's clips equal (only transitions,
+// crossfades or marks differ): no tail. A view word: no undo step, not dirty. Owed: NLE-REVERT-INFO-DIFF-CLIPS (which
+// clips changed), NLE-REVERT-INFO-DIFF-OTHER (a transition / crossfade / marks-only difference).
+
+/// STRIAREVERTINFODIFF: the tail `revert info`'s differing note ends with, `disk` against `open` (empty when every
+/// track's clips are equal).
+fn revert_info_diff(disk: &Timeline, open: &Timeline) -> String {
+    let (nd, no) = (disk.tracks.len(), open.tracks.len());
+    if nd != no {
+        let n = nd.abs_diff(no);
+        return format!("; {n} {} {} on disk", if n == 1 { "track" } else { "tracks" }, if nd > no { "more" } else { "fewer" });
+    }
+    let deltas: Vec<String> = disk
+        .tracks
+        .iter()
+        .zip(open.tracks.iter())
+        .enumerate()
+        .filter(|(_, (d, o))| d.clips.len() != o.clips.len())
+        .map(|(ti, (d, o))| {
+            let n = d.clips.len().abs_diff(o.clips.len());
+            format!("{} {}{n} {}", revert_info_label(disk, ti), if d.clips.len() > o.clips.len() { "+" } else { "-" }, if n == 1 { "clip" } else { "clips" })
+        })
+        .collect();
+    if !deltas.is_empty() {
+        format!("; {}", deltas.join(", "))
+    } else if disk.tracks.iter().zip(open.tracks.iter()).any(|(d, o)| d.clips != o.clips) {
+        "; clips changed".to_string()
+    } else {
+        String::new()
+    }
+}
+
+/// STRIAREVERTINFODIFF: a track's label, its kind letter and its number within its kind (`V1`, `A2`); `-` for no such
+/// track. A private stand-in for STRIATRACKLABEL's `Timeline::track_label` (SR9248, not on this cut): the fold swaps
+/// every call to `tl.track_label(ti)` and drops this fn.
+fn revert_info_label(tl: &Timeline, ti: usize) -> String {
+    match (tl.tracks.get(ti), tl.track_number(ti)) {
+        (Some(t), Some(n)) => format!("{}{n}", if t.kind == Kind::Video { "V" } else { "A" }),
+        _ => "-".to_string(),
+    }
 }

@@ -4778,7 +4778,7 @@ fn striarevertinfo_dirty_note_changes_nothing() {
     let (edited, depth, playhead) = (face.state.timeline.clone(), face.state.undo_depth(), face.state.playhead);
     assert!(face.verb("revert info"));
     assert_eq!(face.last_error.take(), None);
-    assert_eq!(face.note.as_deref(), Some("revert info: a.edl on disk holds 6 clips on 2 tracks, ends at 00:00:01:10, 1 unsaved edit would be dropped"));
+    assert_eq!(face.note.as_deref(), Some("revert info: a.edl on disk holds 6 clips on 2 tracks, ends at 00:00:01:10, 1 unsaved edit would be dropped; V1 -1 clip"));
     assert_eq!((face.state.timeline == edited, face.state.undo_depth(), face.state.playhead, face.dirty()), (true, depth, playhead, true), "a view word");
     assert!(face.verb("undo"));
     assert!(!face.dirty());
@@ -4800,14 +4800,14 @@ fn striarevertinfo_counts_edits() {
     }
     std::fs::write(&a, edl::write(&tl1, "a").unwrap()).unwrap();
     assert!(face.verb("revert info"));
-    assert_eq!(face.note.as_deref(), Some("revert info: a.edl on disk holds 4 clips on 2 tracks, ends at 00:00:00:20, no unsaved edits would be dropped"));
+    assert_eq!(face.note.as_deref(), Some("revert info: a.edl on disk holds 4 clips on 2 tracks, ends at 00:00:00:20, no unsaved edits would be dropped; V1 -1 clip, A1 -1 clip"));
     face.state.select(0, 1).unwrap();
     face.state.seek(15);
     assert!(face.verb("split"));
     face.state.seek(5);
     assert!(face.verb("split"));
     assert!(face.verb("revert info"));
-    assert_eq!(face.note.as_deref(), Some("revert info: a.edl on disk holds 4 clips on 2 tracks, ends at 00:00:00:20, 2 unsaved edits would be dropped"));
+    assert_eq!(face.note.as_deref(), Some("revert info: a.edl on disk holds 4 clips on 2 tracks, ends at 00:00:00:20, 2 unsaved edits would be dropped; V1 -3 clips, A1 -1 clip"));
     std::fs::remove_dir_all(&dir).unwrap();
     println!("striarevertinfo: 0 then 2 unsaved edits");
 }
@@ -4843,4 +4843,62 @@ fn striarevertinfo_refusals() {
     assert_eq!((face.state.timeline == tl0, face.state.undo_depth(), face.dirty()), (true, 0, false));
     std::fs::remove_dir_all(&dir).unwrap();
     println!("striarevertinfo: four refusals changed nothing");
+}
+
+// ---- STRIAREVERTINFODIFF (LEDGER SR9636): revert info names what differs per track (named tail block) ----
+
+/// A clean face over `<dir>/a.edl` whose file then holds `edit` applied to the synth fixture; `revert info`'s note,
+/// asserted to change nothing (same timeline, no undo step, not dirty).
+fn striarevertinfodiff_note(name: &str, edit: impl FnOnce(&mut Timeline)) -> String {
+    let dir = nlehostsave_dir(name);
+    let a = dir.join("a.edl");
+    let mut face = striarevert_face(&a, true);
+    let tl0 = face.state.timeline.clone();
+    let mut tl1 = tl0.clone();
+    edit(&mut tl1);
+    std::fs::write(&a, edl::write(&tl1, "a").unwrap()).unwrap();
+    assert!(face.verb("revert info"));
+    assert_eq!(face.last_error.take(), None);
+    assert_eq!((face.state.timeline == tl0, face.state.undo_depth(), face.dirty()), (true, 0, false), "a view word");
+    std::fs::remove_dir_all(&dir).unwrap();
+    face.note.take().unwrap_or_default()
+}
+
+/// Per-track clip count deltas, disk minus open, in track order with plurals: one clip more on V1, two fewer on A1.
+#[test]
+fn striarevertinfodiff_counts_per_track() {
+    let note = striarevertinfodiff_note("revertinfodiffcount", |tl| {
+        let b = tl.tracks[0].clips[1].src;
+        tl.tracks[0].clips.push(Clip::new(b, 20, 30, 40));
+        tl.tracks[1].clips.truncate(1);
+    });
+    assert!(note.ends_with(", no unsaved edits would be dropped; V1 +1 clip, A1 -2 clips"), "{note}");
+    println!("striarevertinfodiff: {note}");
+}
+
+/// A track count difference says how many tracks more or fewer the file holds, instead of the per-track deltas.
+#[test]
+fn striarevertinfodiff_track_count() {
+    let more = striarevertinfodiff_note("revertinfodifftrackmore", |tl| {
+        let v2 = tl.add_track(Kind::Video);
+        let c = tl.tracks[0].clips[0];
+        tl.tracks[v2].clips.push(c);
+    });
+    assert!(more.ends_with(", no unsaved edits would be dropped; 1 track more on disk"), "{more}");
+    let fewer = striarevertinfodiff_note("revertinfodifftrackfewer", |tl| tl.tracks.truncate(1));
+    assert!(fewer.ends_with(", no unsaved edits would be dropped; 1 track fewer on disk"), "{fewer}");
+    println!("striarevertinfodiff: {more} / {fewer}");
+}
+
+/// Every count equal but a clip trimmed: `; clips changed`. Only the marks differ: no tail.
+#[test]
+fn striarevertinfodiff_changed_and_none() {
+    let trimmed = striarevertinfodiff_note("revertinfodifftrim", |tl| {
+        let a = tl.tracks[0].clips[2].src;
+        tl.tracks[0].clips[2] = Clip::new(a, 23, 30, 25);
+    });
+    assert!(trimmed.ends_with(", no unsaved edits would be dropped; clips changed"), "{trimmed}");
+    let marks = striarevertinfodiff_note("revertinfodiffmarks", |tl| tl.marks = (Some(5), Some(30)));
+    assert!(marks.ends_with(", no unsaved edits would be dropped"), "{marks}");
+    println!("striarevertinfodiff: {trimmed} / {marks}");
 }
