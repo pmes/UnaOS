@@ -20087,4 +20087,33 @@ fn striatracklockall_key_help_and_note() {
     assert_eq!(face.last_error.take().as_deref(), Some("track-lock: no such track"));
     assert_eq!(face.note, None);
     println!("striatracklockall: Ctrl+Shift+L locks, the note names the locked tracks");
+
+// ---- STRIAFINDNEXT (LEDGER SR9225): `find-next` / `find-prev` on the face, the position note and Escape (named tail block) ----
+
+/// On the synth fixture `find-next` before any find-clip is refused by name; after `find-clip b` (the two B clips, both
+/// at 10) `find-next` steps to A1's B with `find-clip: 2 of 2 clips of b`, `find-prev` back with `1 of 2`; Escape clears
+/// the text (taken, the selection kept) and the next step is refused again; never dirtied, no undo step.
+#[test]
+fn striafindnext_face_steps_and_escape() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, SURFACE, synth_fixture};
+    let typed = |f: &mut Face, w: &str| f.on(&bandy::SMessage::Input { target: SURFACE.into(), text: w.into() });
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    let d0 = face.state.undo_depth();
+    assert!(typed(&mut face, "find-next"));
+    assert_eq!(face.last_error.take().as_deref(), Some("find-next: find-clip <text> first"));
+    assert!(typed(&mut face, "find-clip b"));
+    assert_eq!((face.state.selection, face.state.playhead), (Some((0, 1)), 10));
+    assert!(typed(&mut face, "find-next"));
+    assert_eq!((face.last_error.take(), face.message_text().as_deref()), (None, Some("find-clip: 2 of 2 clips of b")));
+    assert_eq!((face.state.selection, face.state.playhead), (Some((1, 1)), 10));
+    assert!(typed(&mut face, "find-prev"));
+    assert_eq!(face.note.as_deref(), Some("find-clip: 1 of 2 clips of b"));
+    assert_eq!((face.state.selection, face.state.playhead), (Some((0, 1)), 10));
+    assert!(face.on(&bandy::SMessage::BrowserKey("Escape".into())), "Escape clears the stored text");
+    assert_eq!((face.state.selection, face.state.playhead), (Some((0, 1)), 10), "the selection as it was");
+    assert!(typed(&mut face, "find-prev"));
+    assert_eq!(face.last_error.take().as_deref(), Some("find-prev: find-clip <text> first"));
+    assert_eq!((face.dirty(), face.state.undo_depth()), (false, d0), "view-only: not dirtied, no undo step");
+    println!("striafindnext: find-next 2 of 2, find-prev 1 of 2, Escape clears");
 }

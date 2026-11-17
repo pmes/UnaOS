@@ -7362,15 +7362,15 @@ mod striamatchframe_tests {
 // `select_add`), then `select_add` makes the target the primary, and `seek` moves the playhead to its `at`. The target
 // is the first match at or after the playhead (wrapping to the first). A REPEAT is stateless: when the matches are
 // exactly the current set, the primary is one of them and the playhead stands at its `at`, the target is the match
-// after the primary (wrapping). No match: nothing changes and 0 is returned.
+// after the primary (wrapping). No match: nothing changes and (0, 0) is returned. STRIAFINDNEXT (SR9225): `back` walks the same matches backward (the fresh target the last at or before the playhead, the repeat the one before the primary, wrapping); the answer is (the target's 1-based ordinal, the count).
 
 impl EditorState {
     /// STRIACLIPFIND: select every clip whose reel contains `text` and move to the next one; the match count (0: no
     /// change).
-    pub fn find(&mut self, text: &str) -> usize {
+    pub fn find(&mut self, text: &str, back: bool) -> (usize, usize) {
         let hits = self.timeline.find_reel(text);
         if hits.is_empty() {
-            return 0;
+            return (0, 0);
         }
         let at = |st: &EditorState, (t, i): (usize, usize)| st.timeline.tracks[t].clips[i].at;
         let mut sorted = hits.clone();
@@ -7378,15 +7378,15 @@ impl EditorState {
         let ph = self.playhead;
         let cur = self.selection.and_then(|p| hits.iter().position(|&h| h == p));
         let k = match cur {
-            Some(k) if self.set == sorted && at(self, hits[k]) == ph => (k + 1) % hits.len(),
-            _ => hits.iter().position(|&h| at(self, h) >= ph).unwrap_or(0),
+            Some(k) if self.set == sorted && at(self, hits[k]) == ph => (k + if back { hits.len() - 1 } else { 1 }) % hits.len(),
+            _ => if back { hits.iter().rposition(|&h| at(self, h) <= ph).unwrap_or(hits.len() - 1) } else { hits.iter().position(|&h| at(self, h) >= ph).unwrap_or(0) },
         };
         let target = hits[k];
         self.select_many(&hits, false);
         let _ = self.select_add(target.0, target.1);
         let to = at(self, target);
         self.seek(to);
-        hits.len()
+        (k + 1, hits.len())
     }
 }
 // ---- STRIATRACKLOCK (LEDGER SR9200): `track-lock [<label>]` through the one commit (named tail block) ----

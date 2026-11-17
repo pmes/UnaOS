@@ -601,6 +601,7 @@ fn transport() -> TetraNode {
         button("track-lock", "Lock"), // STRIATRACKLOCK (SR9200): lock / unlock the selected clip's track (help stays the last button)
         button("select-fwd", "Select >"), button("select-back", "Select <"), button("select-track", "Select Track"), // STRIASELECTFWD (SR9216): the clips from the playhead on / up to it / on the track (THE `select-fwd` / `select-back` / `select-track` verbs)
         button("bin-sort", "Sort"), button("bin-filter", "All"), // STRIABINSORT (SR9214): the bin's next order; the filter cleared
+        button("find-prev", "Find <"), button("find-next", "Find >"), // STRIAFINDNEXT (SR9225): step the last find-clip text back / forward (THE `find-prev` / `find-next` verbs)
         TetraNode::TextField { id: nle_face::HELP_FIELD.into(), placeholder: "find a key".into(), action: quartzite::tetra::TextAction::ConsoleInput, secret: false }, button("headers", "Hdr"), button("label", "Label"), button("help", "?"), // STRIAUNDOHISTORY (SR876): the undo history on the message line; NLE5DKEYSHELPBUTTON (SR765): the keys help overlay on / off (THE `help` verb, like `?`); STRIAAUDIOCROSSFADE (SR860): Xfade puts / takes the selected audio clip's head crossfade; STRIAXFADECURVEBUTTON (SR925): Curve swaps its curve linear / equal; STRIAHELPMORE (SR977): the help query field before it; STRIATRACKSTHREE (SR9038): the track header column on / off; STRIACLIPLABEL (SR9203): the selection's colour label stepped (THE `label` verb)
     ])
 }
@@ -1662,7 +1663,7 @@ mod striaopacityface_tests {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
         let n = ids.len();
-        assert_eq!(&ids[n - 9..n - 6], &["opacity-".to_string(), "opacity+".to_string(), "opacity-key".to_string()]); // STRIAOPACITYKEYSFACE (SR9085): the two key buttons now sit between these and help; STRIARAZORALL (SR9205): the two razor buttons sit before help too; STRIAOPACITYEASEFACE (SR9212): `opacity-ease` sits before help too
+        assert_eq!(&ids[n - 11..n - 8], &["opacity-".to_string(), "opacity+".to_string(), "opacity-key".to_string()]); // STRIAOPACITYKEYSFACE (SR9085): the two key buttons now sit between these and help; STRIARAZORALL (SR9205): the two razor buttons sit before help too; STRIAOPACITYEASEFACE (SR9212): `opacity-ease` sits before help too; STRIAFINDNEXT (SR9225): the two find buttons now sit before help
         let errors = drive(&mut face, "opacity+");
         assert!(errors.is_empty(), "{errors:?}"); assert_eq!(face.message_text().as_deref(), Some("opacity: 60 %")); // STRIAOPACITYNEXT (SR993): the step's percent is a note, not an error
         assert_eq!(face.state.selected().map(|c| c.opacity), Some(60));
@@ -3568,7 +3569,7 @@ mod striaopacitykeysface_tests {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
         let n = ids.len();
-        assert_eq!(&ids[n - 4..n - 1], &["opacity-key".to_string(), "opacity-unkey".to_string(), "opacity-ease".to_string()]); // STRIACLIPDISABLE (SR9199): the clip-off button now sits between these and help; STRIARAZORALL (SR9205): the two razor buttons sit between these and help; STRIAOPACITYEASEFACE (SR9212): the ease button between unkey and help
+        assert_eq!([&ids[n - 45..n - ], &ids[n - 1..n - 1]].concat(), &["opacity-key".to_string(), "opacity-unkey".to_string(), "opacity-ease".to_string()]); // STRIACLIPDISABLE (SR9199): the clip-off button now sits between these and help; STRIARAZORALL (SR9205): the two razor buttons sit between these and help; STRIAOPACITYEASEFACE (SR9212): the ease button between unkey and help; STRIAFINDNEXT (SR9225): the two find buttons sit between these and help
         let errors = drive(&mut face, "opacity-unkey");
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(face.message_text().as_deref(), Some("opacity key cleared at 12"));
@@ -4397,5 +4398,25 @@ mod striabinsort_tests {
         drive(&mut face, "bin-filter,bin-sort:doc");
         assert_eq!(bin_json(&c, &face), r#","bin":[{"reel":"A","dur":"00:00:02:00","kind":"AV"},{"reel":"B","dur":"00:00:02:00","kind":"AV"}]"#);
         println!("striabinsort witness: bin-sort:name,bin-filter:b -> bin [B] binview `sort: name  filter: b`; bin:0 inserts B");
+// ---- STRIAFINDNEXT (LEDGER SR9225): the `Find <` / `Find >` buttons and `--do find-next` (named tail block) ----
+#[cfg(test)]
+mod striafindnext_tests {
+    use super::*;
+
+    /// The transport's last three buttons are `find-prev`, `find-next`, `help`; `--do find-clip:B,find-next` steps with
+    /// no error and the note names the position.
+    #[test]
+    fn striafindnext_buttons_and_do() {
+        let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
+        let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
+        let n = ids.len();
+        assert_eq!(&ids[n - 3..], &["find-prev".to_string(), "find-next".to_string(), "help".to_string()]);
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let errors = drive(&mut face, "find-clip:B,find-next");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.message_text().as_deref(), Some("find-clip: 2 of 2 clips of B"));
+        assert_eq!((face.state.selection, face.state.playhead), (Some((1, 1)), 10));
+        println!("striafindnext: buttons {:?}; find-next -> {:?}", &ids[n - 3..], face.message_text());
     }
 }

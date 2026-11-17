@@ -4672,21 +4672,21 @@ fn striaclipfind_selects_and_steps() {
     assert_eq!(tl.find_reel(""), vec![]);
     let mut st = EditorState::new(tl.clone());
     let d0 = st.undo_depth();
-    assert_eq!(st.find("a"), 4);
+    assert_eq!(st.find("a", false).1, 4);
     assert_eq!(st.set, vec![(0, 0), (0, 2), (1, 0), (1, 2)]);
     assert_eq!((st.selection, st.playhead), (Some((0, 0)), 0));
     for want in [((1, 0), 0), ((0, 2), 25), ((1, 2), 25), ((0, 0), 0)] {
-        assert_eq!(st.find("a"), 4);
+        assert_eq!(st.find("a", false).1, 4);
         assert_eq!((st.selection, st.playhead), (Some(want.0), want.1), "a repeat steps to the next match");
     }
     st.seek(12);
-    assert_eq!(st.find("A"), 4);
+    assert_eq!(st.find("A", false).1, 4);
     assert_eq!((st.selection, st.playhead), (Some((0, 2)), 25), "a fresh playhead: the first match at or after it");
     st.select(0, 1).unwrap();
     st.seek(3);
-    assert_eq!(st.find("zz"), 0);
+    assert_eq!(st.find("zz", false).1, 0);
     assert_eq!((st.selection, st.set.clone(), st.playhead), (Some((0, 1)), vec![(0, 1)], 3), "no match: nothing moves");
-    assert_eq!(st.find("b"), 2);
+    assert_eq!(st.find("b", false).1, 2);
     assert_eq!((st.selection, st.playhead), (Some((0, 1)), 10));
     assert_eq!((st.timeline == tl, st.undo_depth()), (true, d0), "view-only: no edit, no undo step");
     println!("striaclipfind: find a -> 4, steps (1,0)@0 (0,2)@25 (1,2)@25 wrap; zz -> 0");
@@ -4965,4 +4965,38 @@ fn striatoptail_refusals_change_nothing() {
         }
     }
     println!("striatoptail: at 10 (a cut), 22 (a gap), 13 with A selected -> {}", EditError::NoClip);
+
+// ---- STRIAFINDNEXT (LEDGER SR9225): find walks the same matches backward and names the target's ordinal (named tail block) ----
+
+/// On the STRIACLIPFIND fixture (V1 + A1 holding A[13,23)@0, B[0,10)@10, A[23,33)@25) the walk order of `a` is
+/// (0,0)@0 (1,0)@0 (0,2)@25 (1,2)@25: forward the first is ordinal 1; a backward repeat wraps to the fourth, then the
+/// third; from tick 12 a fresh backward target is the last at or before it, (1,0)@0, ordinal 2; no match is (0, 0).
+#[test]
+fn striafindnext_back_steps_and_ordinals() {
+    use timeline_core::editor::EditorState;
+    let mut tl = Timeline::new(25);
+    let a = tl.add_source("A", 50);
+    let b = tl.add_source("B", 50);
+    tl.add_track(Kind::Video);
+    tl.add_track(Kind::Audio);
+    for t in 0..2 {
+        tl.tracks[t].clips = vec![Clip::new(a, 13, 23, 0), Clip::new(b, 0, 10, 10), Clip::new(a, 23, 33, 25)];
+    }
+    let mut st = EditorState::new(tl.clone());
+    let d0 = st.undo_depth();
+    assert_eq!(st.find("a", false), (1, 4));
+    assert_eq!((st.selection, st.playhead), (Some((0, 0)), 0));
+    assert_eq!(st.find("a", true), (4, 4));
+    assert_eq!((st.selection, st.playhead), (Some((1, 2)), 25), "back from the first wraps to the last");
+    assert_eq!(st.find("a", true), (3, 4));
+    assert_eq!((st.selection, st.playhead), (Some((0, 2)), 25));
+    assert_eq!(st.find("a", false), (4, 4));
+    assert_eq!(st.selection, Some((1, 2)));
+    st.seek(12);
+    assert_eq!(st.find("a", true), (2, 4));
+    assert_eq!((st.selection, st.playhead), (Some((1, 0)), 0), "a fresh playhead: the last match at or before it");
+    assert_eq!(st.find("zz", true), (0, 0));
+    assert_eq!((st.selection, st.playhead), (Some((1, 0)), 0), "no match: nothing moves");
+    assert_eq!((st.timeline == tl, st.undo_depth()), (true, d0), "view-only: no edit, no undo step");
+    println!("striafindnext: a fwd 1/4, back 4/4 3/4, fwd 4/4, back from 12 -> 2/4; zz -> (0, 0)");
 }
