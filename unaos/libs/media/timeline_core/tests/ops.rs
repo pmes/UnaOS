@@ -4571,4 +4571,81 @@ fn striaclipswap_words_are_one_undo_step() {
     assert!(st.undo());
     assert_eq!(st.timeline, tl.swap_clips(0, 0).unwrap());
     println!("striaclipswap: swap-next then swap-prev, two undo steps");
+// ---- STRIARAZORALL (LEDGER SR9205): `split-all` / `split-sel` cut several tracks at the playhead in one commit (named tail block) ----
+
+/// stria's synth cut list on V1 and A1 alike: A[13,23)@0, B[0,10)@10, A[23,33)@25 (a gap at 20..25).
+fn striarazorall_base() -> Timeline {
+    let mut tl = Timeline::new(25);
+    let a = tl.add_source("A", 50);
+    let b = tl.add_source("B", 50);
+    tl.add_track(Kind::Video);
+    tl.add_track(Kind::Audio);
+    for t in 0..2 {
+        tl.tracks[t].clips = vec![Clip::new(a, 13, 23, 0), Clip::new(b, 0, 10, 10), Clip::new(a, 23, 33, 25)];
+    }
+    tl.validate().unwrap();
+    tl
+}
+
+/// `split-all` at 12 cuts both tracks through the one split op as ONE undo step; the right halves are the selection;
+/// undo puts the cut list back. `split_many` is `split` per track on the running value.
+#[test]
+fn striarazorall_split_all_cuts_every_track() {
+    use timeline_core::editor::EditorState;
+    let tl = striarazorall_base();
+    assert_eq!(tl.split_many(&[1, 0, 1], 12).unwrap(), tl.split(0, 12).unwrap().split(1, 12).unwrap());
+    assert_eq!(tl.split_many(&[], 12), Err(EditError::NoClip));
+    let mut st = EditorState::new(tl.clone());
+    st.seek(12);
+    assert_eq!(st.verb("split-all"), Some(Ok(())));
+    assert_eq!(st.undo_depth(), 1);
+    let b = SourceId(1);
+    for k in 0..2 {
+        assert_eq!(st.timeline.tracks[k].clips.len(), 4);
+        assert_eq!(st.timeline.tracks[k].clips[1..3], [Clip::new(b, 0, 2, 10), Clip::new(b, 2, 10, 12)]);
+    }
+    assert_eq!((st.selection, st.set.clone()), (Some((0, 2)), vec![(0, 2), (1, 2)]));
+    assert!(st.undo());
+    assert_eq!(st.timeline, tl);
+    println!("striarazorall: split-all at 12 -> 4 clips on each track, selection {:?}", st.set);
+}
+
+/// Nothing strictly under the playhead (a gap at 22, a cut at 10) is `NoClip` with nothing changed and no undo step;
+/// a dissolve on V1's cut at 10 (dur 4) makes the cut at 12 refuse (`Handle`: the incoming would be 2 ticks), and the
+/// whole word refuses with nothing changed.
+#[test]
+fn striarazorall_refusals_change_nothing() {
+    use timeline_core::editor::EditorState;
+    use timeline_core::TransitionKind;
+    let tl = striarazorall_base();
+    let mut st = EditorState::new(tl.clone());
+    for ph in [22, 10] {
+        st.seek(ph);
+        assert_eq!(st.verb("split-all"), Some(Err(EditError::NoClip)), "at {ph}");
+        assert_eq!((st.undo_depth(), &st.timeline), (0, &tl));
+    }
+    let x = tl.add_transition(0, 10, TransitionKind::Dissolve, 4).unwrap();
+    let mut st = EditorState::new(x.clone());
+    st.seek(12);
+    assert_eq!(st.verb("split-all"), Some(Err(EditError::Handle)));
+    assert_eq!((st.undo_depth(), &st.timeline), (0, &x));
+    println!("striarazorall: gap / cut -> NoClip; inside a dissolve -> Handle, unchanged");
+}
+
+/// `split-sel` cuts only the selected clips under the playhead: (1,1) selected at 12 cuts A1 alone and selects its right
+/// half; a selected clip not under the playhead (or no selection) is `NoClip`.
+#[test]
+fn striarazorall_split_sel_cuts_the_selection() {
+    use timeline_core::editor::EditorState;
+    let tl = striarazorall_base();
+    let mut st = EditorState::new(tl.clone());
+    st.seek(12);
+    assert_eq!(st.verb("split-sel"), Some(Err(EditError::NoClip)), "no selection");
+    st.select(0, 0).unwrap();
+    assert_eq!(st.verb("split-sel"), Some(Err(EditError::NoClip)), "A[13,23)@0 is not under 12");
+    st.select(1, 1).unwrap();
+    assert_eq!(st.verb("split-sel"), Some(Ok(())));
+    assert_eq!((st.timeline.tracks[0].clips.len(), st.timeline.tracks[1].clips.len()), (3, 4));
+    assert_eq!((st.selection, st.set.clone(), st.undo_depth()), (Some((1, 2)), vec![(1, 2)], 1));
+    println!("striarazorall: split-sel on (1,1) at 12 cuts A1 only");
 }

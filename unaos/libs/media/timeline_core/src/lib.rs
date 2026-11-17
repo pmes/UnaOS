@@ -5993,3 +5993,23 @@ impl Timeline {
         }
     }
 }
+
+// ---- STRIARAZORALL (LEDGER SR9205): one cut across several tracks (named tail block) ----
+impl Timeline {
+    /// STRIARAZORALL: [`Timeline::split`] at `t` on each of `tracks` (sorted, deduped) as ONE edit, on the running value.
+    /// None named -> `NoClip`; any refusal (a named track with no clip strictly spanning `t`, or a cut `validate`
+    /// refuses, e.g. inside a transition's span) refuses the whole set.
+    pub fn split_many(&self, tracks: &[usize], t: i64) -> Result<Timeline, EditError> {
+        if tracks.is_empty() {
+            return Err(EditError::NoClip);
+        }
+        let mut ks = tracks.to_vec();
+        ks.sort_unstable();
+        ks.dedup();
+        let mut tl = self.clone();
+        for k in ks {
+            tl = tl.split(k, t)?;
+        }
+        Ok(tl)
+    }
+}

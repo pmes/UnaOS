@@ -19527,4 +19527,26 @@ fn striastalewitness_export_rule_unchanged() {
     assert_eq!(face.scan_seen(), None, "an export is not a scan");
     let _ = std::fs::remove_dir_all(&dir);
     println!("striastalewitness export: B silent, A named");
+
+// ---- STRIARAZORALL (LEDGER SR9205): `split-all` / `split-sel` on the face's transport (named tail block) ----
+
+/// The two razor words are VERBS words right before `help`; on the face `split-all` at 12 cuts both of the synth
+/// fixture's tracks in one undo step, and at 22 (the gap) it is refused by name on the message line, nothing changed.
+#[test]
+fn striarazorall_face_words() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, VERBS, synth_fixture};
+    let pos = |w: &str| VERBS.iter().position(|v| *v == w);
+    assert_eq!((pos("split-all"), pos("split-sel")), (Some(VERBS.len() - 3), Some(VERBS.len() - 2)));
+    let (tl, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.seek(22);
+    assert!(face.verb("split-all"));
+    assert_eq!(face.last_error.take(), Some(format!("split-all: {}", timeline_core::EditError::NoClip)));
+    assert_eq!((face.state.undo_depth(), &face.state.timeline), (0, &tl));
+    face.state.seek(12);
+    assert!(face.verb("split-all"));
+    assert_eq!(face.last_error.take(), None);
+    assert_eq!((face.state.timeline.tracks[0].clips.len(), face.state.timeline.tracks[1].clips.len(), face.state.undo_depth()), (4, 4, 1));
+    assert_eq!(face.state.set, vec![(0, 2), (1, 2)]);
+    println!("striarazorall: VERBS[{}..{}] = split-all, split-sel; split-all at 12 cuts both tracks", VERBS.len() - 3, VERBS.len() - 1);
 }
