@@ -187,7 +187,7 @@ fn token(face: &Face, tok: &str) -> Option<Vec<SMessage>> {
         }
         ["wheel", n] => SMessage::BrowserScroll(0.0, -nle_face::WHEEL_STEP * px(n)?, 0),
         [v] if nle_face::VERBS.contains(v) => SMessage::Input { target: SURFACE.into(), text: v.to_string() },
-        [w @ ("kind" | "ease" | "opacity" | "opacity-key"), arg] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {arg}") }, // STRIAOPACITYKEYSFACE (SR9085): `opacity-key:40`; STRIAOPACITYFACE (SR898): `opacity:50`; NLETRANSITIONFACE (SR691): `kind:W007`, `ease:in`
+        [w @ ("kind" | "ease" | "opacity" | "opacity-key" | "replace"), arg] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {arg}") }, // STRIAREPLACELINKED (SR9298): `replace:all`; STRIAOPACITYKEYSFACE (SR9085): `opacity-key:40`; STRIAOPACITYFACE (SR898): `opacity:50`; NLETRANSITIONFACE (SR691): `kind:W007`, `ease:in`
         [w @ ("insert" | "overwrite"), reel, a, b] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {reel} {a} {b}") }, // STRIAINSERTOVERWRITE (SR852): `insert:A:13:23` (frames: `:` is the token separator)
         ["help"] => SMessage::Input { target: SURFACE.into(), text: "help".into() }, // NLE5DKEYSHELP (SR744) / NLE5DKEYSHELPBUTTON (SR765): the keys help word and button
         _ => return None,
@@ -1213,5 +1213,29 @@ mod striasourceviewer_tests {
         assert!(drive(&mut plain, "source:B,src-next").is_empty());
         assert_eq!(source_json(&plain), r#","source":{"reel":"B","at":1,"in":null,"out":null}"#);
         println!("striasourceviewer witness: --split --bin --do binload:1,src-next,src-in,src-next,src-next,src-out,ruler:15,insert -> B 1..3 at 15 on V1 + A1, undo 1");
+    }
+}
+
+// ---- STRIAREPLACELINKED (LEDGER SR9298): `--do replace:all` is the face's word `replace all` (named tail block) ----
+
+#[cfg(test)]
+mod striareplacelinked_tests {
+    use super::*;
+    use timeline_core::SourceId;
+
+    /// `--do at:5:0,source:B,replace:all` selects V1's clip 0 (A 13..23 at 0), loads B at its tick 0 and replaces that
+    /// clip AND its A1 mirror: both B 0..10 at 0, no error, ONE undo step.
+    #[test]
+    fn striareplacelinked_witness_replace_all() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let errors = drive(&mut face, "at:5:0,source:B,replace:all");
+        assert!(errors.is_empty(), "{errors:?}");
+        for t in 0..2 {
+            let c = face.state.timeline.tracks[t].clips[0];
+            assert_eq!((c.src, c.src_in, c.src_out, c.at), (SourceId(1), 0, 10, 0), "track {t}");
+        }
+        assert_eq!(face.state.undo_depth(), 1);
+        println!("striareplacelinked witness: --split --do at:5:0,source:B,replace:all -> V1 and A1 clip 0 = B 0..10 at 0");
     }
 }

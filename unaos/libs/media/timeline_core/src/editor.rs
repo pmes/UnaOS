@@ -306,7 +306,7 @@ impl EditorState {
 /// NLE6KEYSLABELS (rmbp-ledger B968): `zoom0` puts the zoom back to [`ZOOM_DEFAULT`] (the kernel's `0` key).
 impl EditorState {
     pub fn verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
-        let ph = self.playhead; if let Some(r) = self.replace_verb(v) { return Some(r); } if let Some(r) = self.opacity_key_verb(v) { return Some(r); } if let Some(r) = self.opacity_verb(v) { return Some(r); } if let Some(r) = self.source_verb(v) { return Some(r); } if let Some(r) = self.size_verb(v) { return Some(r); } if let Some(r) = self.look_verb(v) { return Some(r); } if let Some(r) = self.insert_verb(v) { return Some(r); } // STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` (file tail); STRIAOPACITY (SR868): `opacity <pct>` (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` (file tail); NLESIZEPOLICYUI (SR402): the `size` words (file tail); STRIAINSERTOVERWRITE (SR852): insert / overwrite (file tail); STRIASOURCEVIEWER (SR9045): the source monitor's words (file tail); STRIACLIPREPLACE (SR9257): `replace` (file tail)
+        let ph = self.playhead; if let Some(r) = self.replace_linked_verb(v) { return Some(r); } if let Some(r) = self.replace_verb(v) { return Some(r); } if let Some(r) = self.opacity_key_verb(v) { return Some(r); } if let Some(r) = self.opacity_verb(v) { return Some(r); } if let Some(r) = self.source_verb(v) { return Some(r); } if let Some(r) = self.size_verb(v) { return Some(r); } if let Some(r) = self.look_verb(v) { return Some(r); } if let Some(r) = self.insert_verb(v) { return Some(r); } // STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` (file tail); STRIAOPACITY (SR868): `opacity <pct>` (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` (file tail); NLESIZEPOLICYUI (SR402): the `size` words (file tail); STRIAINSERTOVERWRITE (SR852): insert / overwrite (file tail); STRIASOURCEVIEWER (SR9045): the source monitor's words (file tail); STRIACLIPREPLACE (SR9257): `replace` (file tail); STRIAREPLACELINKED (SR9298): `replace all` (file tail)
         Some(match v {
             "prev" => {
                 self.nudge(-1);
@@ -1747,7 +1747,7 @@ impl EditorState {
         }
         let a = m.marks.0.unwrap_or(m.at);
         let mut tl = self.timeline.clone();
-        tl.tracks[track].clips[idx] = Clip { src: m.src, src_in: a, src_out: a + (c.src_out - c.src_in), opacity_keys: replace_keys(&c, a)?, ..c }; // STRIAREPLACEKEYS (SR9285): the points shifted to keep their timeline ticks (file tail)
+        replace_pick(&mut tl, (track, idx), &c, m.src, a)?; // STRIAREPLACEKEYS (SR9285): the points shifted to keep their timeline ticks (file tail); STRIAREPLACELINKED (SR9298): the one body lifted to replace_pick (file tail)
         tl.validate()?;
         self.commit(tl);
         Ok(())
@@ -1946,5 +1946,148 @@ mod striareplacekeys_tests {
         st.source_seek(4).unwrap();
         assert_eq!(st.verb("replace"), Some(Ok(())));
         assert_eq!(st.timeline.tracks[0].clips[0].opacity_keys, OpacityKeys::NONE);
+    }
+}
+
+// ---- STRIAREPLACELINKED (LEDGER SR9298): `replace all` — the selected clip and its mirrors (named tail block) ----
+// `replace all` replaces the selected clip as `replace` does AND, on every other track whose kind the loaded source
+// monitor lays (`SourceMon::kinds`), the clip that mirrors it: the same OLD source, the same start and end ticks. Each
+// mirror keeps its own offset from the selected clip (read from `a + (o.src_in - c.src_in)`), so the pair stays in
+// sync on the new reel. Every clip is built by the ONE body `replace_pick` (the parent's literal, lifted), on one working
+// value, ONE `validate`, ONE commit (one undo step); any refusal refuses the whole word, nothing committed. A mirror on a
+// kind the source does not lay is left alone. The bare word `replace` is unchanged. Owed: NLE-CLIP-REPLACE-LINK-SR863
+// (follow clip links when SR863 lands), NLE-CLIP-REPLACE-LINKED-KEY (no chord / button).
+
+/// STRIACLIPREPLACE / STRIAREPLACELINKED: the clip `c` at `(track, idx)` in `tl` shows source `src` from source tick `a`,
+/// its length and every other field kept, its opacity points shifted to keep their timeline ticks (`replace_keys`).
+fn replace_pick(tl: &mut Timeline, (track, idx): (usize, usize), c: &Clip, src: crate::SourceId, a: i64) -> Result<(), EditError> {
+    let slot = tl.tracks.get_mut(track).and_then(|t| t.clips.get_mut(idx)).ok_or(EditError::NoClip)?;
+    *slot = Clip { src, src_in: a, src_out: a + (c.src_out - c.src_in), opacity_keys: replace_keys(c, a)?, ..*c };
+    Ok(())
+}
+
+/// STRIAREPLACELINKED: on every track but `track` whose kind is in `kinds`, the clip with `c`'s source, start and end
+/// (at most one per track: clips on a track do not overlap), with its pick.
+fn replace_mirrors(tl: &Timeline, track: usize, c: &Clip, kinds: &[crate::Kind]) -> Vec<((usize, usize), Clip)> {
+    tl.tracks
+        .iter()
+        .enumerate()
+        .filter(|(t, tr)| *t != track && kinds.contains(&tr.kind))
+        .filter_map(|(t, tr)| tr.clips.iter().position(|o| o.src == c.src && o.at == c.at && o.end() == c.end()).map(|i| ((t, i), tr.clips[i])))
+        .collect()
+}
+
+impl EditorState {
+    /// STRIAREPLACELINKED: `replace` on the selected clip and on each mirror on a track the source lays, ONE commit.
+    pub fn replace_linked(&mut self) -> Result<(), EditError> {
+        let (track, idx) = self.selection.ok_or(EditError::NoClip)?;
+        let c = self.selected().ok_or(EditError::NoClip)?;
+        let m = self.source.clone().ok_or(EditError::NoSource)?;
+        let kind = self.timeline.tracks.get(track).ok_or(EditError::NoTrack)?.kind;
+        if !m.kinds.contains(&kind) {
+            return Err(EditError::NoTrack);
+        }
+        let a = m.marks.0.unwrap_or(m.at);
+        let mut tl = self.timeline.clone();
+        replace_pick(&mut tl, (track, idx), &c, m.src, a)?;
+        for (pick, o) in replace_mirrors(&self.timeline, track, &c, &m.kinds) {
+            replace_pick(&mut tl, pick, &o, m.src, a + (o.src_in - c.src_in))?;
+        }
+        tl.validate()?;
+        self.commit(tl);
+        Ok(())
+    }
+    /// STRIAREPLACELINKED: exactly the two words `replace all`; any other word is not this verb.
+    fn replace_linked_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
+        let mut w = v.split_whitespace();
+        (w.next() == Some("replace") && w.next() == Some("all") && w.next().is_none()).then(|| self.replace_linked())
+    }
+}
+
+#[cfg(test)]
+mod striareplacelinked_tests {
+    use super::*;
+    use crate::{Kind, SourceId};
+
+    /// V1: A 13..23 at 0, B 0..10 at 10; A1: A 3..13 at 0 (the mirror, its in 10 ticks earlier), B 0..10 at 10; A2: A
+    /// 15..25 at 1 (another start: no mirror). A, B, C 50 ticks; C on no track yet.
+    fn state() -> EditorState {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        let b = tl.add_source("B", 50);
+        tl.add_source("C", 50);
+        tl.add_track(Kind::Video);
+        tl.add_track(Kind::Audio);
+        tl.add_track(Kind::Audio);
+        tl.tracks[0].clips = alloc::vec![Clip::new(a, 13, 23, 0).gained(-600).faded(2, 3), Clip::new(b, 0, 10, 10)];
+        tl.tracks[1].clips = alloc::vec![Clip::new(a, 3, 13, 0).gained(-300), Clip::new(b, 0, 10, 10)];
+        tl.tracks[2].clips = alloc::vec![Clip::new(a, 15, 25, 1)];
+        EditorState::new(tl)
+    }
+
+    /// B (on V1 and A1: lays video and audio) at 30: V1's clip becomes B 30..40 and its A1 mirror B 20..30 (its own
+    /// offset kept), each keeping its gain / fades; A2's clip at another start untouched; ONE undo step, undo restores.
+    #[test]
+    fn striareplacelinked_replaces_the_clip_and_its_mirror() {
+        let mut st = state();
+        let tl0 = st.timeline.clone();
+        st.select(0, 0).unwrap();
+        assert_eq!(st.verb("source B"), Some(Ok(())));
+        st.source_seek(30).unwrap();
+        let depth = st.undo_depth();
+        assert_eq!(st.verb("replace all"), Some(Ok(())));
+        assert_eq!(st.timeline.tracks[0].clips[0], Clip { src: SourceId(1), src_in: 30, src_out: 40, ..tl0.tracks[0].clips[0] });
+        assert_eq!(st.timeline.tracks[1].clips[0], Clip { src: SourceId(1), src_in: 20, src_out: 30, ..tl0.tracks[1].clips[0] });
+        assert_eq!(st.timeline.tracks[0].clips[1], tl0.tracks[0].clips[1]);
+        assert_eq!(st.timeline.tracks[1].clips[1], tl0.tracks[1].clips[1]);
+        assert_eq!(st.timeline.tracks[2], tl0.tracks[2], "A2: another start, no mirror");
+        assert_eq!(st.undo_depth(), depth + 1);
+        assert!(st.undo());
+        assert_eq!(st.timeline.tracks, tl0.tracks);
+    }
+
+    /// C laid on V1 only (kinds [Video]): V1's clip is replaced, the A1 mirror left alone.
+    #[test]
+    fn striareplacelinked_mirror_on_an_unlaid_kind_is_left_alone() {
+        let mut st = state();
+        st.timeline.tracks[0].clips.push(Clip::new(SourceId(2), 0, 10, 30));
+        let tl0 = st.timeline.clone();
+        st.select(0, 0).unwrap();
+        assert_eq!(st.verb("source C"), Some(Ok(())));
+        st.source_seek(30).unwrap();
+        assert_eq!(st.verb("replace all"), Some(Ok(())));
+        let c = st.timeline.tracks[0].clips[0];
+        assert_eq!((c.src, c.src_in, c.src_out, c.at), (SourceId(2), 30, 40, 0));
+        assert_eq!(st.timeline.tracks[1], tl0.tracks[1], "audio: C lays no audio");
+    }
+
+    /// B at 5: V1's clip fits (5..15) but the mirror would start at 5 - 10 = -5: the whole word is refused by name,
+    /// nothing committed (V1 unchanged too).
+    #[test]
+    fn striareplacelinked_a_refused_mirror_refuses_the_word() {
+        let mut st = state();
+        let tl0 = st.timeline.clone();
+        st.select(0, 0).unwrap();
+        assert_eq!(st.verb("source B"), Some(Ok(())));
+        st.source_seek(5).unwrap();
+        let depth = st.undo_depth();
+        assert_eq!(st.verb("replace all"), Some(Err(EditError::Negative)));
+        assert_eq!((st.timeline.tracks.clone(), st.undo_depth()), (tl0.tracks.clone(), depth));
+        assert_eq!(st.verb("replace"), Some(Ok(())), "the bare word replaces V1 alone");
+    }
+
+    /// The bare word still replaces the selected clip only; `replace all x` is not the word.
+    #[test]
+    fn striareplacelinked_bare_word_unchanged() {
+        let mut st = state();
+        let tl0 = st.timeline.clone();
+        st.select(0, 0).unwrap();
+        assert_eq!(st.verb("source B"), Some(Ok(())));
+        st.source_seek(30).unwrap();
+        assert!(!matches!(st.verb("replace all x"), Some(Ok(()))));
+        assert_eq!(st.timeline, tl0);
+        assert_eq!(st.verb("replace"), Some(Ok(())));
+        assert_eq!(st.timeline.tracks[0].clips[0].src, SourceId(1));
+        assert_eq!(st.timeline.tracks[1], tl0.tracks[1], "the bare word leaves the mirror alone");
     }
 }
