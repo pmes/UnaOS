@@ -7659,7 +7659,7 @@ impl EditorState {
     }
     /// STRIASELECTFWD: the `(track, clip index)` picks of a select word, in track then clip order.
     fn select_picks(&self, v: &str) -> Option<Result<Vec<(usize, usize)>, EditError>> {
-        let ph = self.playhead;
+        let ph = self.playhead; if let Some(r) = self.select_more_picks(v) { return Some(r); } // STRIASELECTMORE (SR9231): `select-invert` / `select-under` / `select-same` pick here too (file tail)
         let take: fn(&Clip, i64) -> bool = match v {
             "select-fwd" => |c: &Clip, ph: i64| c.at >= ph,
             "select-back" => |c: &Clip, ph: i64| c.end() <= ph,
@@ -8134,5 +8134,54 @@ impl EditorState {
         let n = self.set.len();
         let clips = if n == 1 { "clip" } else { "clips" };
         Some(if word == "label" { alloc::format!("label: {name} on {n} {clips}") } else { alloc::format!("select-label: {n} {clips} of {name}") })
+
+// ---- STRIASELECTMORE (LEDGER SR9231): select-invert / -under / -same and the select note (named tail block) ----
+// Three more view words gather their picks for SR9216's one road (`select_fwd_verb`: nothing matching is
+// `EditError::Select` before the selection is touched, else `select_many(picks, false)`, no commit): `select-invert` every
+// clip in the parent's scope (the primary's track, else every track) not in the set; `select-under` every clip the
+// playhead falls inside, on every track; `select-same` every clip, on every track, of the primary's reel (compared by
+// reel NAME: `add_source` does not dedup reels; nothing selected is `EditError::NoClip`). `select_note` is THE message
+// line for all six select words, read from the set after the word.
+impl EditorState {
+    /// STRIASELECTMORE: the picks of `select-invert` / `select-under` / `select-same`; `None` for any other word.
+    fn select_more_picks(&self, v: &str) -> Option<Result<Vec<(usize, usize)>, EditError>> {
+        let tl = &self.timeline;
+        let (ph, only) = (self.playhead, self.selection.map(|(t, _)| t));
+        let reel: Option<&str> = self.selected().and_then(|c| tl.source(c.src)).map(|s| s.reel.as_str());
+        match v {
+            "select-invert" | "select-under" => {}
+            "select-same" if reel.is_none() => return Some(Err(EditError::NoClip)),
+            "select-same" => {}
+            _ => return None,
+        }
+        let mut picks = Vec::new();
+        for (t, tr) in tl.tracks.iter().enumerate() {
+            for (i, c) in tr.clips.iter().enumerate() {
+                let take = match v {
+                    "select-invert" => only.map_or(true, |o| o == t) && !self.set.contains(&(t, i)),
+                    "select-under" => c.covers(ph),
+                    _ => tl.source(c.src).map(|s| s.reel.as_str()) == reel,
+                };
+                if take {
+                    picks.push((t, i));
+                }
+            }
+        }
+        Some(Ok(picks))
+    }
+    /// STRIASELECTMORE: the message line after select word `v`: `<v>: <n> clip(s) on V1` when the set is on one track,
+    /// else `<v>: <n> clips on <k> tracks`.
+    pub fn select_note(&self, v: &str) -> alloc::string::String {
+        let n = self.set.len();
+        let mut tracks: Vec<usize> = self.set.iter().map(|&(t, _)| t).collect();
+        tracks.dedup();
+        let clips = if n == 1 { "clip" } else { "clips" };
+        match tracks.as_slice() {
+            [t] => {
+                let k = if self.timeline.tracks.get(*t).is_some_and(|tr| tr.kind == crate::Kind::Video) { "V" } else { "A" };
+                alloc::format!("{v}: {n} {clips} on {k}{}", self.timeline.track_number(*t).unwrap_or(t + 1))
+            }
+            ts => alloc::format!("{v}: {n} {clips} on {} tracks", ts.len()),
+        }
     }
 }

@@ -5192,4 +5192,56 @@ fn striacliplabelmore_bare_select_label_and_note() {
     assert_eq!(EditError::NoLabel.to_string(), "the selected clip has no label");
     assert_eq!((timeline_core::clip_label_name(0), timeline_core::clip_label_name(2), timeline_core::clip_label_name(9)), ("none", "red", "none"));
     println!("striacliplabelmore: bare select-label -> 2 clips of red; unlabelled primary -> NoLabel");
+
+// ---- STRIASELECTMORE (LEDGER SR9231): select-invert / -under / -same and the select note (named tail block) ----
+
+/// On SR9216's two video tracks (V1 A[0,10)@0, A[10,20)@10, A[20,30)@20; V2 B[0,10)@5, B[10,20)@20): `select-invert` in
+/// the parent's scope, `select-under` on every track, `select-same` the primary's reel on every track, each through
+/// `select_many` (the primary its first pick); no undo step, the timeline untouched; the note names the count.
+#[test]
+fn striaselectmore_words_invert_under_same() {
+    let mut st = striaselectfwd_state();
+    let tl = st.timeline.clone();
+    let d0 = st.undo_depth();
+    st.select(0, 1).unwrap();
+    assert_eq!(st.verb("select-invert"), Some(Ok(())), "V1's clips not selected");
+    assert_eq!((st.set.clone(), st.selection), (vec![(0, 0), (0, 2)], Some((0, 0))));
+    assert_eq!(st.select_note("select-invert"), "select-invert: 2 clips on V1");
+    st.deselect();
+    assert_eq!(st.verb("select-invert"), Some(Ok(())), "nothing selected: every clip");
+    assert_eq!(st.set, vec![(0, 0), (0, 1), (0, 2), (1, 0), (1, 1)]);
+    st.seek(7);
+    assert_eq!(st.verb("select-under"), Some(Ok(())), "A@0 and B@5 show tick 7");
+    assert_eq!((st.set.clone(), st.selection), (vec![(0, 0), (1, 0)], Some((0, 0))));
+    assert_eq!(st.select_note("select-under"), "select-under: 2 clips on 2 tracks");
+    st.select(1, 1).unwrap();
+    assert_eq!(st.verb("select-same"), Some(Ok(())), "every B clip");
+    assert_eq!((st.set.clone(), st.selection), (vec![(1, 0), (1, 1)], Some((1, 0))));
+    assert_eq!(st.select_note("select-same"), "select-same: 2 clips on V2");
+    assert_eq!((st.timeline.clone(), st.undo_depth()), (tl, d0), "view words: no commit");
+    println!("striaselectmore: invert / under / same through select_many, no undo step");
+}
+
+/// Nothing matching is `EditError::Select` with the selection kept; `select-same` with nothing selected is `NoClip`; a
+/// word with an extra argument is not one of these words; one clip reads `1 clip`.
+#[test]
+fn striaselectmore_refusals_and_note() {
+    let mut st = striaselectfwd_state();
+    st.select(0, 0).unwrap();
+    assert_eq!(st.verb("select-track"), Some(Ok(())));
+    assert_eq!(st.verb("select-invert"), Some(Err(EditError::Select)), "the whole of V1 is selected");
+    assert_eq!((st.set.clone(), st.selection), (vec![(0, 0), (0, 1), (0, 2)], Some((0, 0))));
+    st.deselect();
+    assert_eq!(st.verb("select-same"), Some(Err(EditError::NoClip)));
+    assert!(st.set.is_empty() && st.selection.is_none());
+    assert_eq!(st.verb("select-same x"), None);
+    st.select(0, 0).unwrap();
+    st.seek(10);
+    assert_eq!(st.verb("select-fwd"), Some(Ok(())));
+    assert_eq!(st.select_note("select-fwd"), "select-fwd: 2 clips on V1");
+    st.deselect();
+    st.seek(17);
+    assert_eq!(st.verb("select-under"), Some(Ok(())), "B@5 ended at 15");
+    assert_eq!(st.select_note("select-under"), "select-under: 1 clip on V1");
+    println!("striaselectmore: refusals by name; notes name the count and the track");
 }

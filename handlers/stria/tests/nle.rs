@@ -19738,7 +19738,7 @@ fn striaclipdup_face_refusals_name_the_error() {
 #[test]
 fn striaselectfwd_face_words_are_verbs_before_help_and_never_dirty() {
     let pos = |w: &str| VERBS.iter().position(|v| *v == w);
-    assert!(pos("select-fwd").is_some_and(|i| pos("select-back") == Some(i + 1) && pos("select-track") == Some(i + 2) && Some(i + 3) == pos("help")));
+    assert!(pos("select-fwd").is_some_and(|i| pos("select-back") == Some(i + 1) && pos("select-track") == Some(i + 2) && pos("select-invert") == Some(i + 3))); // STRIASELECTMORE (SR9231): three more select words sit between these and help
     let (tl, src) = synth_fixture();
     let mut face = nlefaceexport_face(tl.clone(), src);
     face.state.select(0, 0).unwrap();
@@ -20281,4 +20281,35 @@ fn striacliplabelmore_face_note_key_and_reel() {
     assert!(face.verb("select-label"));
     assert_eq!(face.last_error.take().as_deref(), Some("select-label: the selected clip has no label"));
     println!("striacliplabelmore: N -> label: orange on 1 clip; bare select-label -> 1 clip of orange");
+
+// ---- STRIASELECTMORE (LEDGER SR9231): the select words' note and three more transport words (named tail block) ----
+
+/// `select-invert` / `select-under` / `select-same` are VERBS words right before `help`; every select word names what it
+/// selected on the message row (`EditorState::select_note` through `Face.note`), without dirtying the document (the synth
+/// fixture's V1 and A1 each A[13,23)@0, B[0,10)@10, A[23,33)@25); nothing matching is refused by name, the set kept.
+#[test]
+fn striaselectmore_face_words_note_and_never_dirty() {
+    let pos = |w: &str| VERBS.iter().position(|v| *v == w);
+    assert!(pos("select-invert").is_some_and(|i| pos("select-under") == Some(i + 1) && pos("select-same") == Some(i + 2) && Some(i + 3) == pos("help")));
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl.clone(), src);
+    face.state.select(0, 0).unwrap();
+    face.state.seek(10);
+    assert!(face.verb("select-fwd"));
+    assert_eq!(face.message_text().as_deref(), Some("select-fwd: 2 clips on V1"));
+    assert!(face.last_error.is_none(), "{:?}", face.last_error);
+    assert!(face.verb("select-invert"));
+    assert_eq!((face.state.set.clone(), face.message_text().as_deref()), (vec![(0, 0)], Some("select-invert: 1 clip on V1")));
+    assert!(face.verb("select-same"));
+    assert_eq!((face.state.set.clone(), face.message_text().as_deref()), (vec![(0, 0), (0, 2), (1, 0), (1, 2)], Some("select-same: 4 clips on 2 tracks")));
+    face.state.seek(12);
+    assert!(face.verb("select-under"));
+    assert_eq!((face.state.set.clone(), face.message_text().as_deref()), (vec![(0, 1), (1, 1)], Some("select-under: 2 clips on 2 tracks")));
+    assert!(!face.dirty() && face.state.timeline == tl, "view words: the document is not dirtied");
+    face.state.select(0, 0).unwrap();
+    assert!(face.verb("select-track"));
+    assert!(face.verb("select-invert"));
+    assert_eq!(face.last_error.take(), Some(format!("select-invert: {}", EditError::Select)));
+    assert_eq!(face.state.set, vec![(0, 0), (0, 1), (0, 2)], "the set kept");
+    println!("striaselectmore: VERBS[{}..{}] select words; note road {}", pos("select-invert").unwrap(), pos("help").unwrap(), "select-under: 2 clips on 2 tracks");
 }
