@@ -3291,9 +3291,9 @@ impl Face {
         let n = tl.tracks[t].clips.len();
         let label = clip_info_track(tl, t);
         let count = format!("{n} clip{} on {label}", if n == 1 { "" } else { "s" });
-        let range = if n == 1 { "1, first, last, next, prev, here, reel <name>, up or down".to_string() } else { format!("1 to {n}, first, last, next, prev, here, reel <name>, up or down") }; // STRIACLIPPICKLAST (SR9526): every range refusal names first and last (file tail); STRIACLIPPICKSTEP (SR9541): and next and prev (file tail); STRIACLIPPICKROW (SR9555): and up and down (file tail); STRIACLIPPICKHERE (SR9572): and here (file tail); STRIACLIPPICKREEL (SR9592): and reel <name> (file tail)
+        let range = if n == 1 { "1, first, last, next, prev, here, reel <name>, reel-prev <name>, up or down".to_string() } else { format!("1 to {n}, first, last, next, prev, here, reel <name>, reel-prev <name>, up or down") }; // STRIACLIPPICKLAST (SR9526): every range refusal names first and last (file tail); STRIACLIPPICKSTEP (SR9541): and next and prev (file tail); STRIACLIPPICKROW (SR9555): and up and down (file tail); STRIACLIPPICKHERE (SR9572): and here (file tail); STRIACLIPPICKREEL (SR9592): and reel <name> (file tail); STRIACLIPPICKREELPREV (SR9630): and reel-prev <name> (file tail)
         let pick = match arg.as_slice() {
-            _ if n == 0 => Err(format!("clip-pick: no clip on {label} (0 clips)")), ["reel", ..] => self.clip_pick_reel(v, t, n, &label).map(|k| k - 1), // STRIACLIPPICKREEL (SR9592): the next clip of the named reel on the listed track (file tail)
+            _ if n == 0 => Err(format!("clip-pick: no clip on {label} (0 clips)")), [w @ ("reel" | "reel-prev"), ..] => self.clip_pick_reel(v, t, n, &label, *w == "reel-prev").map(|k| k - 1), // STRIACLIPPICKREEL (SR9592): the next clip of the named reel on the listed track (file tail); STRIACLIPPICKREELPREV (SR9630): reel-prev the previous one (file tail)
             [] => Err(format!("clip-pick: needs a clip number, {range} ({count})")),
             [w] => match self.clip_pick_number(w, t, n, &label) { // STRIACLIPPICKLAST (SR9526): first / last name the first and last clip (file tail); STRIACLIPPICKSTEP (SR9541): the word read by `clip_pick_number`, next / prev step from the selection (file tail)
                 Ok(k) if (1..=n).contains(&k) => Ok(k - 1),
@@ -3403,7 +3403,7 @@ impl Face {
 }
 
 // ---- STRIACLIPPICKREEL (LEDGER SR9592): `clip-pick reel <name>` (named tail block) ----
-// The parent's pick match hands the form `reel <name>` here (after the empty-track refusal): on the listed track (the
+// The parent's pick match hands the form `reel <name>` (or STRIACLIPPICKREELPREV SR9630 `reel-prev <name>`: the previous, before, else the last) here (after the empty-track refusal): on the listed track (the
 // parent's ONE rule, `Face::clip_list_track`) the first clip after the primary selection (the number fn's selection rule),
 // else the first on the track, whose reel is exactly the name by THE reel fn `clip_info_reel`, as its 1-based place, so the
 // parent's select road (`EditorState::select`) and note (`clip_info_note`) run unchanged. The name is the raw text after
@@ -3412,10 +3412,10 @@ impl Face {
 // stria-view `--do` token (tokens split on `:`).
 impl Face {
     /// STRIACLIPPICKREEL: the 1-based place on track `t` (of `n >= 1` clips) of the next clip of the reel named in `v`.
-    fn clip_pick_reel(&self, v: &str, t: usize, n: usize, label: &str) -> Result<usize, String> {
-        let name = v.trim_ascii().strip_prefix("clip-pick").and_then(|r| r.trim_ascii_start().strip_prefix("reel")).map_or("", |r| r.trim_ascii());
+    fn clip_pick_reel(&self, v: &str, t: usize, n: usize, label: &str, prev: bool) -> Result<usize, String> {
+        let name = v.trim_ascii().strip_prefix("clip-pick").and_then(|r| r.trim_ascii_start().strip_prefix(if prev { "reel-prev" } else { "reel" })).map_or("", |r| r.trim_ascii());
         if name.is_empty() {
-            return Err("clip-pick: reel needs a name".into());
+            return Err(format!("clip-pick: {} needs a name", if prev { "reel-prev" } else { "reel" }));
         }
         let tl = &self.state.timeline;
         let clips = &tl.tracks[t].clips;
@@ -3423,7 +3423,7 @@ impl Face {
         if !(0..n).any(|i| of(&i)) {
             return Err(format!("clip-pick: no clip of {name} on {label}"));
         }
-        let at = self.state.selection.filter(|&(st, c)| st == t && c < n).map(|(_, c)| c);
+        let at = self.state.selection.filter(|&(st, c)| st == t && c < n).map(|(_, c)| c); if prev { return (0..at.unwrap_or(n)).rev().find(of).map(|i| i + 1).ok_or_else(|| format!("clip-pick: no clip of {name} before {} of {n} on {label}", at.map_or(n, |c| c + 1))); }
         (at.map_or(0, |c| c + 1)..n).find(of).map(|i| i + 1).ok_or_else(|| format!("clip-pick: no clip of {name} after {} of {n} on {label}", at.map_or(0, |c| c + 1)))
     }
 }

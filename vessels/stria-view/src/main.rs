@@ -185,7 +185,7 @@ fn token(face: &Face, tok: &str) -> Option<Vec<SMessage>> {
         }
         ["wheel", n] => SMessage::BrowserScroll(0.0, -nle_face::WHEEL_STEP * px(n)?, 0),
         [v] if nle_face::VERBS.contains(v) => SMessage::Input { target: SURFACE.into(), text: v.to_string() },
-        [w @ ("kind" | "ease" | "clip-pick"), arg] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {arg}") }, ["clip-pick", "reel", name] => SMessage::Input { target: SURFACE.into(), text: format!("clip-pick reel {name}") }, // NLETRANSITIONFACE (SR691): `kind:W007`, `ease:in`; STRIACLIPPICK (SR9509): `clip-pick:<n>`; STRIACLIPPICKREEL (SR9592): `clip-pick:reel:<name>` (a name holding a colon cannot ride a token)
+        [w @ ("kind" | "ease" | "clip-pick"), arg] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {arg}") }, ["clip-pick", w @ ("reel" | "reel-prev"), name] => SMessage::Input { target: SURFACE.into(), text: format!("clip-pick {w} {name}") }, // NLETRANSITIONFACE (SR691): `kind:W007`, `ease:in`; STRIACLIPPICK (SR9509): `clip-pick:<n>`; STRIACLIPPICKREEL (SR9592): `clip-pick:reel:<name>` (a name holding a colon cannot ride a token); STRIACLIPPICKREELPREV (SR9630): and `clip-pick:reel-prev:<name>`
         ["help"] => SMessage::Input { target: SURFACE.into(), text: "help".into() }, // NLE5DKEYSHELP (SR744) / NLE5DKEYSHELPBUTTON (SR765): the keys help word and button
         _ => return None,
     };
@@ -1179,5 +1179,22 @@ mod striaclippickreel_tests {
         let errors = drive(&mut f, "clip-pick:reel:B");
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!((f.state.selection, f.state.undo_depth(), f.dirty()), (Some((0, 1)), 0, false), "a view word");
+    }
+}
+
+// ---- STRIACLIPPICKREELPREV (LEDGER SR9630): `clip-pick:reel-prev:<name>` through `--do` (named tail block) ----
+#[cfg(test)]
+mod striaclippickreelprev_tests {
+    use super::*;
+
+    /// `--do clip-pick:reel-prev:A` (three parts) reaches the word as `clip-pick reel-prev A`: nothing selected, so V1's
+    /// last A clip, with no error and no undo step.
+    #[test]
+    fn striaclippickreelprev_do_reel_prev() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let errors = drive(&mut f, "clip-pick:reel-prev:A");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!((f.state.selection, f.state.undo_depth(), f.dirty()), (Some((0, 2)), 0, false), "a view word");
     }
 }
