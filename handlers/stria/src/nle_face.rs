@@ -154,7 +154,7 @@ pub fn synth_fixture() -> (Timeline, Sources) {
 /// The transport verbs a button (or the headless witness) fires as `SMessage::Input { target: SURFACE, text }`.
 /// NLESIZEPOLICYUI (SR402): `size` cycles the selected clip's reel's size policy (timeline_core's `EditorState::verb`).
 /// NLEHOSTSAVE (SR677): `save` writes the timeline to the document's path through timeline_core's ONE writer.
-pub const VERBS: [&str; 33] = ["play", "prev", "next", "split", "delete", "undo", "redo", "zoom-", "zoom+", "[", "]", "{", "}", "lift", "size", "save", "export", "in", "out", "kind", "ease", "slip-", "slip+", "slide-", "slide+", "opacity-", "opacity+", "opacity-key", "opacity-unkey", "transition-prev", "transition-next", "transitions", "help"]; // STRIATRANSITIONSTEPMORE (SR9310): `transitions` notes the count and the kinds (file tail); STRIASELECTTRANSITIONS (SR9291): `transition-prev` / `transition-next` step the transition selection, the note names it (file tail); STRIAOPACITYKEYSFACE (SR9085): `opacity-key` / `opacity-unkey` are transport buttons (the point at the playhead); STRIAOPACITYFACE (SR898): `opacity-` / `opacity+` step the selection's opacity 10 % (file tail); NLEFACEEXPORT (SR694): `export [<dir>] [h264|png|i420|y4m|raw]` off the face's thread (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` cycle the selected transition (file tail); NLE5DEXPORTRANGE (SR717): `in` / `out` mark the export range (file tail); NLE3ESLIPFACE (SR737): one-frame slip / slide (file tail); NLE5DKEYSHELPBUTTON (SR765): help (file tail)
+pub const VERBS: [&str; 35] = ["play", "prev", "next", "split", "delete", "undo", "redo", "zoom-", "zoom+", "[", "]", "{", "}", "lift", "size", "save", "export", "in", "out", "kind", "ease", "slip-", "slip+", "slide-", "slide+", "opacity-", "opacity+", "opacity-key", "opacity-unkey", "transition-prev", "transition-next", "transitions", "transition-first", "transition-last", "help"]; // STRIATRANSITIONEDGEKEYS (SR9335): `transition-first` / `transition-last` are transport buttons (Alt+Home / Alt+End), the parent's edge words; STRIATRANSITIONSTEPMORE (SR9310): `transitions` notes the count and the kinds (file tail); STRIASELECTTRANSITIONS (SR9291): `transition-prev` / `transition-next` step the transition selection, the note names it (file tail); STRIAOPACITYKEYSFACE (SR9085): `opacity-key` / `opacity-unkey` are transport buttons (the point at the playhead); STRIAOPACITYFACE (SR898): `opacity-` / `opacity+` step the selection's opacity 10 % (file tail); NLEFACEEXPORT (SR694): `export [<dir>] [h264|png|i420|y4m|raw]` off the face's thread (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` cycle the selected transition (file tail); NLE5DEXPORTRANGE (SR717): `in` / `out` mark the export range (file tail); NLE3ESLIPFACE (SR737): one-frame slip / slide (file tail); NLE5DKEYSHELPBUTTON (SR765): help (file tail)
 
 /// One editor window's model: the state, the media, the canvas size and pixel order, the transport.
 pub struct Face {
@@ -390,6 +390,7 @@ pub const KEYS: &[(&str, &str)] = &[
     ("Meta+Shift+greater", "slide+10"),
     ("8", "opacity-"), ("9", "opacity+"), // STRIAOPACITYMORE (SR958): 8 / 9 (text keys) step the selection's opacity through the VERBS words
     ("Alt+Page_Down", "transition-next"), ("Alt+Page_Up", "transition-prev"), // STRIATRANSITIONSTEPMORE (SR9310): GTK's Alt+Page chords step the transition selection through the VERBS words
+    ("Alt+Home", "transition-first"), ("Alt+End", "transition-last"), // STRIATRANSITIONEDGEKEYS (SR9335): GTK's Alt+Home / Alt+End select the first / last transition through the VERBS words
     ("?", "help"), // NLE5DKEYSHELP (SR744): `?` (Shift+/, text) shows the keys help over the timeline band (file tail)
 ];
 /// The wheel delta one zoom step takes (the AppKit surface sends 3 per notch).
@@ -2608,6 +2609,7 @@ pub const HELP: &[(&str, &str)] = &[
     ("slide+10", "slide the clip 10 frames later"),
     ("opacity-", "selection 10 % more transparent"), ("opacity+", "selection 10 % more opaque"), // STRIAOPACITYMORE (SR958)
     ("transition-next", "select the next transition"), ("transition-prev", "select the previous transition"), // STRIATRANSITIONSTEPMORE (SR9310)
+    ("transition-first", "select the first transition"), ("transition-last", "select the last transition"), // STRIATRANSITIONEDGEKEYS (SR9335)
     ("help", "show / hide this help"),
 ];
 /// NLE5DKEYSHELP (SR744): the help's inset from the band's top and left (px).

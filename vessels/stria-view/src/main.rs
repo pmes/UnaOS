@@ -520,6 +520,7 @@ fn transport() -> TetraNode {
         button("opacity-", "Opacity -"), button("opacity+", "Opacity +"), button("opacity-key", "Key"), button("opacity-unkey", "Unkey"), // STRIAOPACITYKEYSFACE (SR9085): the opacity point at the playhead set / cleared (THE `opacity-key` / `opacity-unkey` verbs); STRIAOPACITYFACE (SR898): the selected clips' opacity 10 % down / up (THE `opacity-` / `opacity+` verbs)
         button("transition-prev", "Trans <"), button("transition-next", "Trans >"), // STRIASELECTTRANSITIONS (SR9291): step the transition selection in (tick, track) order, the playhead at its cut
         button("transitions", "Trans ?"), // STRIATRANSITIONSTEPMORE (SR9310): the note counts the transitions and their kinds (THE `transitions` verb)
+        button("transition-first", "Trans |<"), button("transition-last", "Trans >|"), // STRIATRANSITIONEDGEKEYS (SR9335): select the first / last transition, the playhead at its cut (THE `transition-first` / `transition-last` verbs)
         button("help", "?"), // NLE5DKEYSHELPBUTTON (SR765): the keys help overlay on / off (THE `help` verb, like `?`)
     ])
 }
@@ -925,7 +926,7 @@ mod striaopacityface_tests {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
         let n = ids.len();
-        assert_eq!(&ids[n - 8..n - 5], &["opacity-".to_string(), "opacity+".to_string(), "opacity-key".to_string()]); // STRIAOPACITYKEYSFACE (SR9085): the two key buttons now sit between these and help
+        assert_eq!(&ids[n - 10..n - 7], &["opacity-".to_string(), "opacity+".to_string(), "opacity-key".to_string()]); // STRIAOPACITYKEYSFACE (SR9085): the two key buttons now sit between these and help
         let errors = drive(&mut face, "opacity+");
         assert!(errors.is_empty(), "{errors:?}"); assert_eq!(face.message_text().as_deref(), Some("opacity: 60 %")); // STRIAOPACITYNEXT (SR993): the step's percent is a note, not an error
         assert_eq!(face.state.selected().map(|c| c.opacity), Some(60));
@@ -951,7 +952,7 @@ mod striaopacitykeysface_tests {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
         let n = ids.len();
-        assert_eq!((&ids[n - 6..n - 4], ids[n - 1].as_str()), (&["opacity-key".to_string(), "opacity-unkey".to_string()][..], "help")); // STRIASELECTTRANSITIONS (SR9291): the two transition step buttons now sit before help
+        assert_eq!((&ids[n - 8..n - 6], ids[n - 1].as_str()), (&["opacity-key".to_string(), "opacity-unkey".to_string()][..], "help")); // STRIASELECTTRANSITIONS (SR9291): the two transition step buttons now sit before help
         let errors = drive(&mut face, "opacity-unkey");
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(face.message_text().as_deref(), Some("opacity key cleared at 12"));
@@ -975,7 +976,7 @@ mod striaselecttransitions_tests {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
         let n = ids.len();
-        assert_eq!(&ids[n - 4..n - 1], &["transition-prev".to_string(), "transition-next".to_string(), "transitions".to_string()]); // STRIATRANSITIONSTEPMORE (SR9310): the `transitions` button now sits between these and help
+        assert_eq!(&ids[n - 6..n - 3], &["transition-prev".to_string(), "transition-next".to_string(), "transitions".to_string()]); // STRIATRANSITIONSTEPMORE (SR9310): the `transitions` button now sits between these and help
         let errors = drive(&mut face, "transition-next");
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!((face.state.transition, face.state.playhead), (Some((0, 0)), 10));
@@ -1000,12 +1001,40 @@ mod striatransitionstepmore_tests {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
         let n = ids.len();
-        assert_eq!(&ids[n - 4..], &["transition-prev".to_string(), "transition-next".to_string(), "transitions".to_string(), "help".to_string()]);
+        assert_eq!(&ids[n - 6..n - 3], &["transition-prev".to_string(), "transition-next".to_string(), "transitions".to_string()]); // STRIATRANSITIONEDGEKEYS (SR9335): the two edge buttons now sit between these and help
         let errors = drive(&mut face, "transitions");
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(face.message_text().as_deref(), Some("transitions: 1 (1 D)"));
         assert_eq!(face.state.transition, None);
         assert!(!face.dirty());
         println!("striatransitionstepmore: buttons {:?}", &ids[n - 4..]);
+    }
+}
+
+// ---- STRIATRANSITIONEDGEKEYS (LEDGER SR9335): the `Trans |<` / `Trans >|` buttons and `--do transition-last,transition-first` (named tail block) ----
+#[cfg(test)]
+mod striatransitionedgekeys_tests {
+    use super::*;
+
+    /// The transport's two edge buttons sit right before help, after `transitions`; `--do transition-last` then
+    /// `transition-first` on a fixture with a dissolve at 10 and a W001 from black at 25 selects the last then the first, no error, not dirty.
+    #[test]
+    fn striatransitionedgekeys_buttons_and_do_edges() {
+        let (tl, src) = nle_face::synth_fixture();
+        let tl = tl.add_transition(0, 10, timeline_core::TransitionKind::Dissolve, 5).unwrap();
+        let tl = tl.add_transition_from_black(0, 25, timeline_core::TransitionKind::Wipe(timeline_core::WipeDir::LeftToRight), 5).unwrap();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
+        let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
+        let n = ids.len();
+        assert_eq!(&ids[n - 4..], &["transitions".to_string(), "transition-first".to_string(), "transition-last".to_string(), "help".to_string()]);
+        let errors = drive(&mut face, "transition-last");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!((face.state.transition, face.state.playhead), (Some((0, 1)), 25));
+        let errors = drive(&mut face, "transition-first");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!((face.state.transition, face.state.playhead), (Some((0, 0)), 10));
+        assert!(!face.dirty());
+        println!("striatransitionedgekeys: buttons {:?}", &ids[n - 4..]);
     }
 }
