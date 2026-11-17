@@ -23666,7 +23666,7 @@ fn striaclipfillgap_face_word() {
     use stria::nle_face::{EditorState, Face, PixelOrder, VERBS, synth_fixture};
     use timeline_core::EditError;
     let pos = |w: &str| VERBS.iter().position(|v| *v == w);
-    assert!(pos("fill-gap").is_some_and(|i| Some(i + 2) == pos("help"))); // STRIACLIPFILLGAPMORE (SR9379): fill-gap-before sits between
+    assert!(pos("fill-gap").is_some_and(|i| Some(i + 3) == pos("help"))); // STRIAFILLGAPSALL (SR9420): fill-gaps sits there too; STRIACLIPFILLGAPMORE (SR9379): fill-gap-before sits between
     let (tl0, src) = synth_fixture();
     let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
     face.state.select(0, 1).unwrap();
@@ -24380,7 +24380,7 @@ fn striaclipfillgapmore_face_word() {
     use stria::nle_face::{EditorState, Face, PixelOrder, VERBS, synth_fixture};
     use timeline_core::EditError;
     let pos = |w: &str| VERBS.iter().position(|v| *v == w);
-    assert!(pos("fill-gap-before").is_some_and(|i| Some(i + 1) == pos("help") && Some(i - 1) == pos("fill-gap")));
+    assert!(pos("fill-gap-before").is_some_and(|i| Some(i + 2) == pos("help") && Some(i - 1) == pos("fill-gap"))); // STRIAFILLGAPSALL (SR9420): fill-gaps sits between it and help
     let (tl0, src) = synth_fixture();
     let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
     face.state.select(0, 2).unwrap();
@@ -25864,4 +25864,31 @@ fn striaattrsshowset_face_set_note() {
     assert!(!face.dirty(), "a view word is not an edit");
     assert_eq!(face.state.undo_depth(), 0);
     println!("striaattrsshowset: the face's set head");
+// ---- STRIAFILLGAPSALL (LEDGER SR9420): the `fill-gaps` word and its note on the transport (named tail block) ----
+
+/// `fill-gaps` is a VERBS word right before `help` (after `fill-gap-before`); on the synth fixture with B selected the
+/// face fills V1's one gap (B to 25, A1 untouched) as ONE undo step and notes `fill-gaps: 1 gap filled`; again, the track
+/// has no gap and the message names `NoGap`; with nothing selected it names `NoClip`; nothing moves on a refusal.
+#[test]
+fn striafillgapsall_face_word() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, VERBS, synth_fixture};
+    use timeline_core::EditError;
+    let pos = |w: &str| VERBS.iter().position(|v| *v == w);
+    assert!(pos("fill-gaps").is_some_and(|i| Some(i + 1) == pos("help") && Some(i - 1) == pos("fill-gap-before")));
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    assert!(face.verb("fill-gaps"));
+    assert_eq!(face.last_error.take(), Some(format!("fill-gaps: {}", EditError::NoClip)));
+    assert_eq!(face.state.timeline, tl0);
+    face.state.select(0, 1).unwrap();
+    assert!(face.verb("fill-gaps"));
+    assert_eq!(face.last_error.take(), None);
+    assert_eq!(face.note.as_deref(), Some("fill-gaps: 1 gap filled"));
+    assert_eq!(face.state.timeline, tl0.trim_out(0, 1, 15).unwrap());
+    assert_eq!(face.state.undo_depth(), 1);
+    let tl1 = face.state.timeline.clone();
+    assert!(face.verb("fill-gaps"));
+    assert_eq!(face.last_error.take(), Some(format!("fill-gaps: {}", EditError::NoGap)));
+    assert_eq!((face.state.timeline.clone(), face.state.undo_depth()), (tl1, 1));
+    println!("striafillgapsall: face fill-gaps V1 -> B end 25, 1 gap filled; again -> {}", EditError::NoGap);
 }

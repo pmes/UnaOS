@@ -11258,7 +11258,7 @@ impl EditorState {
     }
     /// STRIACLIPFILLGAP: the `fill-gap` word of [`EditorState::verb`]; `None` for any other word.
     fn fill_gap_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
-        match v { "fill-gap" => Some(self.fill_set(Edge::Out)), "fill-gap-before" => Some(self.fill_set(Edge::In)), _ => None }
+        match v { "fill-gap" => Some(self.fill_set(Edge::Out)), "fill-gap-before" => Some(self.fill_set(Edge::In)), "fill-gaps" => Some(self.fill_gaps().map(|_| ())), _ => None } // STRIAFILLGAPSALL (SR9420): `fill-gaps` over the selection's track (file tail)
     }
 }
 
@@ -11937,4 +11937,45 @@ impl EditorState {
             _ => alloc::format!("attrs: {n} clips, {k} differ from the primary: {head}"),
         }
     }
+
+// ---- STRIAFILLGAPSALL (LEDGER SR9420): `fill-gaps` fills every gap on the selection's track (named tail block) ----
+// `fill-gaps` extends the END of every clip on the primary selection's track out to the next clip, each through the
+// parent's one gap rule and trim (`fill_step` with `Edge::Out`: `Timeline::trim_out` owns every refusal), on one working
+// value, last clip first, then ONE `commit` (one undo step). A clip with no gap after it is passed over uncounted; a clip
+// whose fill refuses (a source too short for the whole gap `OutOfSource`, a transition, a handle) is SKIPPED and counted
+// (the parent fills nothing partway). No gap on the track refuses `EditError::NoGap`; every gap skipped refuses with the
+// first refusal and nothing moves; no selection `EditError::NoClip`. A trim_out moves no other clip's start, so the walk's
+// indices hold and each gap is measured against the next clip's unchanged start.
+impl EditorState {
+    /// STRIAFILLGAPSALL: fill every gap on the primary selection's track, one commit; `(filled, skipped)`.
+    pub fn fill_gaps(&mut self) -> Result<(usize, usize), EditError> {
+        let (t, _) = self.selection.ok_or(EditError::NoClip)?;
+        let n = self.timeline.tracks.get(t).ok_or(EditError::NoTrack)?.clips.len();
+        let mut tl = self.timeline.clone();
+        let (mut filled, mut skipped, mut first) = (0usize, 0usize, None);
+        for i in (0..n.saturating_sub(1)).rev() {
+            match fill_step(&tl, (t, i), Edge::Out) {
+                Ok(next) => {
+                    tl = next;
+                    filled += 1;
+                }
+                Err(EditError::NoGap) => {}
+                Err(e) => {
+                    skipped += 1;
+                    first = Some(e);
+                }
+            }
+        }
+        if filled == 0 {
+            return Err(first.unwrap_or(EditError::NoGap));
+        }
+        self.commit(tl);
+        Ok((filled, skipped))
+    }
+}
+
+/// STRIAFILLGAPSALL: the note for a `fill-gaps` that filled `filled` gaps and skipped `skipped`.
+pub fn fill_gaps_note(filled: usize, skipped: usize) -> alloc::string::String {
+    let skip = if skipped > 0 { alloc::format!(", {skipped} skipped") } else { alloc::string::String::new() };
+    alloc::format!("fill-gaps: {filled} gap{} filled{skip}", if filled == 1 { "" } else { "s" })
 }

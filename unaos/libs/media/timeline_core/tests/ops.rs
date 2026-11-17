@@ -8562,4 +8562,67 @@ fn striaattrsshowset_note_over_the_set() {
     assert_eq!(mx.attrs_clip_note("attrs").as_deref(), Some("attrs: gain -6.0 dB, fades 2/3 · slot: gain 0.0 dB, fades 0/0, opacity 100%"));
     assert_eq!(mx.undo_depth(), 0);
     println!("striaattrsshowset: set head, same and differing counts, audio on the shared parts, slot suffix");
+
+// ---- STRIAFILLGAPSALL (LEDGER SR9420): `fill-gaps` fills every gap on the selection's track (named tail block) ----
+
+/// `fill-gaps` on SR9379's X / Y / Z track (Y selected) fills both gaps, Y then X, exactly as the two trims, as ONE undo
+/// step; the note counts two; undo restores the track.
+#[test]
+fn striafillgapsall_fills_every_gap_one_commit() {
+    let mut st = striaclipfillgapmore_state();
+    let tl0 = st.timeline.clone();
+    st.select(0, 1).unwrap();
+    assert_eq!(st.fill_gaps(), Ok((2, 0)));
+    assert_eq!(st.timeline, tl0.trim_out(0, 1, 30).unwrap().trim_out(0, 0, 25).unwrap());
+    assert_eq!((st.timeline.tracks[0].clips[0].end(), st.timeline.tracks[0].clips[1].end(), st.undo_depth()), (20, 40, 1));
+    assert!(st.undo());
+    assert_eq!(st.timeline, tl0);
+    assert_eq!(st.verb("fill-gaps"), Some(Ok(())));
+    assert_eq!((st.timeline.clone(), st.undo_depth()), (tl0.trim_out(0, 1, 30).unwrap().trim_out(0, 0, 25).unwrap(), 1));
+    assert_eq!(timeline_core::editor::fill_gaps_note(2, 0), "fill-gaps: 2 gaps filled");
+    assert_eq!(timeline_core::editor::fill_gaps_note(1, 0), "fill-gaps: 1 gap filled");
+    println!("striafillgapsall: X,Y,Z -> ends 20,40; {}", timeline_core::editor::fill_gaps_note(2, 0));
+}
+
+/// A clip whose source is too short for its whole gap is skipped and counted (the parent fills nothing partway); the
+/// other gap still fills in the one commit and the note says `, 1 skipped`.
+#[test]
+fn striafillgapsall_short_source_skipped_and_counted() {
+    let mut tl = Timeline::new(25);
+    let a = tl.add_source("A", 100);
+    let b = tl.add_source("B", 12);
+    tl.add_track(Kind::Video);
+    tl.tracks[0].clips = vec![Clip::new(a, 10, 20, 5), Clip::new(b, 0, 10, 20), Clip::new(a, 10, 20, 40)];
+    tl.validate().unwrap();
+    let mut st = timeline_core::editor::EditorState::new(tl.clone());
+    st.select(0, 2).unwrap();
+    assert_eq!(st.fill_gaps(), Ok((1, 1)));
+    assert_eq!((st.timeline.clone(), st.undo_depth()), (tl.trim_out(0, 0, 25).unwrap(), 1));
+    assert_eq!(timeline_core::editor::fill_gaps_note(1, 1), "fill-gaps: 1 gap filled, 1 skipped");
+    println!("striafillgapsall: X filled, short Y skipped -> {}", timeline_core::editor::fill_gaps_note(1, 1));
+}
+
+/// No selection refuses `NoClip`; a track with no gap `NoGap`; a track whose every gap is skipped refuses with that
+/// refusal (`OutOfSource`); the timeline and the undo depth do not move.
+#[test]
+fn striafillgapsall_refusals_change_nothing() {
+    let mut st = striaclipfillgap_state(50);
+    let tl0 = st.timeline.clone();
+    assert_eq!(st.fill_gaps(), Err(EditError::NoClip));
+    assert_eq!(st.verb("fill-gaps"), Some(Err(EditError::NoClip)));
+    let mut tl = Timeline::new(25);
+    let a = tl.add_source("A", 100);
+    tl.add_track(Kind::Video);
+    tl.tracks[0].clips = vec![Clip::new(a, 0, 10, 0), Clip::new(a, 10, 20, 10)];
+    let mut butted = timeline_core::editor::EditorState::new(tl.clone());
+    butted.select(0, 0).unwrap();
+    assert_eq!(butted.fill_gaps(), Err(EditError::NoGap));
+    assert_eq!((butted.timeline.clone(), butted.undo_depth()), (tl, 0));
+    let mut short = striaclipfillgap_state(12);
+    let tl1 = short.timeline.clone();
+    short.select(0, 0).unwrap();
+    assert_eq!(short.fill_gaps(), Err(EditError::OutOfSource));
+    assert_eq!((short.timeline.clone(), short.undo_depth()), (tl1, 0));
+    assert_eq!((st.timeline.clone(), st.undo_depth()), (tl0, 0));
+    println!("striafillgapsall: none {}, butted {}, all skipped {}", EditError::NoClip, EditError::NoGap, EditError::OutOfSource);
 }
