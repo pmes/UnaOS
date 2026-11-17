@@ -319,11 +319,11 @@ impl Face {
             return false;
         }
         if let Some(r) = self.source_tick() { return r; } let ph = self.state.playhead; // STRIASOURCEPLAY (SR9080): a loaded source plays through this same body over its reel (file tail)
-        if (self.rate > 0 && ph >= self.state.timeline.end_playing() && !self.looping) || (self.rate <= 0 && ph <= 0) { // STRIACLIPOFFMORE (SR9219): play stops at the programme's end; STRIAPLAYLOOP (SR9253): a looping forward play at the end falls through to `play_tick`, which wraps
+        if self.rate <= 0 && ph <= self.loop_range().0 && self.loop_wrap() { return true; } if (self.rate > 0 && ph >= self.state.timeline.end_playing() && !self.looping) || (self.rate <= 0 && ph <= 0) { // STRIACLIPOFFMORE (SR9219): play stops at the programme's end; STRIAPLAYLOOP (SR9253): a looping forward play at the end falls through to `play_tick`, which wraps; STRIAPLAYLOOPMORE (SR9266): a reverse loop wraps at the in mark to the out mark - 1 (file tail)
             self.playing = false; self.sync_audio(); // NLEPLAYAUDIO (SR676)
             return true;
         }
-        if !self.play_tick(ph) { self.feed_meters(ph, self.rate); self.state.nudge(self.rate); } self.meter_hold_tick(); // NLEPLAYAUDIO (SR676): a forward played tick is ONE render, shown at its own playhead
+        if !self.play_tick(ph) { self.feed_meters(ph, self.rate); self.state.nudge(self.rate.max(self.play_stop() - ph)); } self.meter_hold_tick(); // NLEPLAYAUDIO (SR676): a forward played tick is ONE render, shown at its own playhead; STRIAPLAYLOOPMORE (SR9266): a reverse step lands on the loop start, never below it (file tail)
         !std::mem::take(&mut self.play.pace.held) // STRIAPLAYSYNCPACE (SR9055): a held tick (the still waits for the AudioClock) asks no repaint (file tail)
     }
     /// The canvas as painted now (the preview at the playhead rendered first). While a drag is live the drag's
@@ -500,6 +500,7 @@ pub const KEYS: &[(&str, &str)] = &[
     ("Ctrl+Alt+y", "extend-in-ripple"), ("Ctrl+Alt+Shift+Y", "extend-out-ripple"), // STRIAEXTENDKEYS (SR9270): Ctrl+Alt chords (named keys, GTK spelling) fire the ripple extend words through Face::verb (file tail)
     ("Ctrl+Alt+r", "reverse-order"), // STRIAREVERSEKEYS (SR9274): Ctrl+Alt+r (GTK's name) reverses the selected run through the VERBS word
     ("Ctrl+Alt+m", "select-marks"), // STRIASELECTMARKSMORE (SR9276): Ctrl+Alt+m (GTK's spelling) fires the bare select-marks word
+    ("Alt+p", "loop"), // STRIAPLAYLOOPMORE (SR9266): Alt+p toggles the play loop through the VERBS word (file tail)
     ("?", "help"), // NLE5DKEYSHELP (SR744): `?` (Shift+/, text) shows the keys help over the timeline band (file tail)
     ("E", "export-skip"), // STRIAEXPORTQUEUELIST (SR932): Shift+e (text, both faces) skips the running export through the `export-skip` word; STRIAUNDOJUMP (SR934): `h` lists the undo history
     ("Shift+Escape", "export-skip"), // STRIAEXPORTQUEUETHREE (SR9042): GTK's Shift+Esc skips the running export (AppKit drops Escape; `E` is its key)
@@ -2620,6 +2621,7 @@ fn slipslide_word(v: &str) -> Option<String> { timeline_core::editor::slipslide_
     ("extend-in-ripple", "extend the selection's start to the playhead, push the rest on"), ("extend-out-ripple", "extend the selection's end to the playhead, push the rest on"), // STRIAEXTENDKEYS (SR9270)
     ("reverse-order", "reverse the order of the selected run"), // STRIAREVERSEKEYS (SR9274)
     ("select-marks", "select the clips inside the in / out marks"), // STRIASELECTMARKSMORE (SR9276)
+    ("loop", "loop play between the marks on / off"), // STRIAPLAYLOOPMORE (SR9266)
 pub use timeline_core::editor::{HELP, help_phrase}; // STRIAKHELP (SR9128): the phrases and their lookup live in timeline_core, the one table the kernel Player reads too (file tail)
 /// NLE5DKEYSHELP (SR744): the help's inset from the band's top and left (px).
 const HELP_PAD: f32 = 4.0;
@@ -15666,6 +15668,7 @@ impl Face {
     }
     /// STRIAPLAYLOOP: where a forward played render stops: the loop's stop while looping, else the timeline's end.
     fn play_stop(&self) -> i64 {
+        if self.rate <= 0 { return if self.looping && self.loop_range().0 < self.loop_range().1 { self.loop_range().0.min(self.state.playhead) } else { 0 }; } // STRIAPLAYLOOPMORE (SR9266): the reverse clamp: the loop start (min the playhead) while looping over a non-empty range, else 0
         if self.looping { self.loop_range().1 } else { self.state.timeline.end() }
     }
     /// STRIAPLAYLOOP: at the play stop line: when looping over a non-empty range, seek to its start and say so (the caller
@@ -15678,7 +15681,7 @@ impl Face {
         if start >= stop {
             return false;
         }
-        self.state.seek(start);
+        self.state.seek(if self.rate > 0 { start } else { stop - 1 }); // STRIAPLAYLOOPMORE (SR9266): reverse wraps to the loop's last frame
         true
     }
 }
@@ -15727,3 +15730,13 @@ impl Face {
 // Ctrl+ Alt+ Shift+ Meta+ then the keyval name). `toptail_key` names both words, so `Face::key` hands them to `Face::verb`
 // and on to timeline_core's ONE dispatch (`EditorState::verb` -> `extend_verb` -> `extend(edge, true)`): one commit, a
 // refusal reads `<word>: <EditError>`. AppKit sends these chords as plain text (owed: NLE-EXTEND-RIPPLE-KEYS-MAC).
+// ---- STRIAPLAYLOOPMORE (LEDGER SR9266): the loop chord and the reverse wrap (named tail block) ----
+// `Alt+p` (a KEYS row, its HELP phrase "loop play between the marks on / off") fires the VERBS word `loop` through
+// `Face::verb` (the parent's `loop_word`). A reverse / shuttle-back play (rate <= 0) never enters `play_tick`: `tick` asks
+// the parent's `loop_wrap` before the reverse stop line, which for rate <= 0 seeks to the loop's last frame (the out mark
+// - 1; the out mark is exclusive, a forward loop never shows it); the reverse nudge is clamped by the parent's `play_stop`
+// (its reverse branch: the loop start, min the playhead) so a shuttle-back lands ON the in mark, never below it. Reverse is
+// silent (`sync_audio` keeps the device paused unless rate == 1), so its seek road is `EditorState::seek` alone. Rule: a
+// reverse play started at or below the in mark wraps at once to the out mark - 1; one started past the out mark plays back
+// into the range. Loop off or an empty range: every reverse line behaves as before. No new fn: both are branches of the
+// parent's fns. Owed: NLE-PLAY-LOOP-KERNEL, -PAINT, -GAPLESS, NLE-PLAY-LOOP-KEY-MAC (whether AppKit sends `Alt+p` as a key).

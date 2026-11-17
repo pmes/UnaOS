@@ -21429,3 +21429,89 @@ fn striaselectmarksmore_chord_help_and_track_note() {
     assert_eq!((face.state.timeline.clone(), face.state.undo_depth()), (marked, d0), "a view word: no commit");
     println!("striaselectmarksmore: Ctrl+Alt+m -> select-marks; select-marks track: 1 clip on V1");
 }
+
+// ---- STRIAPLAYLOOPMORE (LEDGER SR9266): the loop chord `Alt+p` and the reverse loop wrap (named tail block) ----
+
+/// The face's reverse play: `j` (text) shuttles back (-1, again -2).
+fn striaplayloopmore_back(face: &mut stria::nle_face::Face) {
+    assert!(face.on(&bandy::SMessage::BrowserText("j".into())));
+}
+
+/// `Alt+p` (a named key) fires `loop`: on with the note `loop: on`, no undo step, clean; again off. Its help row shows
+/// `Alt+p` with a phrase, not the bare word.
+#[test]
+fn striaplayloopmore_chord_fires_loop() {
+    use stria::nle_face::{KEYS, help_phrase, help_rows};
+    let mut face = striaplayloop_face();
+    assert!(KEYS.contains(&("Alt+p", "loop")));
+    assert!(face.on(&bandy::SMessage::BrowserKey("Alt+p".into())));
+    assert_eq!((face.looping(), face.last_error.take(), face.message_text().as_deref()), (true, None, Some("loop: on")));
+    assert_eq!((face.state.undo_depth(), face.dirty()), (0, false));
+    assert!(face.on(&bandy::SMessage::BrowserKey("Alt+p".into())));
+    assert_eq!((face.looping(), face.last_error.take(), face.message_text().as_deref()), (false, None, Some("loop: off")));
+    let rows = help_rows();
+    let row = rows.iter().find(|r| r.0.split(" / ").any(|k| k == "Alt+p")).expect("the loop help row");
+    assert_eq!(row.1, help_phrase("loop"));
+    assert_ne!(help_phrase("loop"), "loop");
+    println!("striaplayloopmore: Alt+p -> loop: on / off; help row {row:?}");
+}
+
+/// Marks 5..15, loop on, reverse play from 7: thirty ticks all playing, every playhead inside 5..15, the tick after 5
+/// shows 14 (the out mark - 1). With the loop off the same reverse stops at 0.
+#[test]
+fn striaplayloopmore_reverse_wraps_at_the_in_mark() {
+    let mut face = striaplayloop_face();
+    face.state.set_marks((Some(5), Some(15))).unwrap();
+    face.state.seek(7);
+    assert!(face.verb("loop"));
+    striaplayloopmore_back(&mut face);
+    assert_eq!(face.rate, -1);
+    let mut shown = Vec::new();
+    for _ in 0..30 {
+        assert!(face.tick());
+        assert!(face.playing);
+        shown.push(face.state.playhead);
+    }
+    assert!(shown.iter().all(|t| (5..15).contains(t)), "{shown:?}");
+    assert_eq!(&shown[..4], &[6, 5, 14, 13]);
+    assert!(face.last_error.is_none(), "{:?}", face.last_error);
+    let mut off = striaplayloop_face();
+    off.state.set_marks((Some(5), Some(15))).unwrap();
+    off.state.seek(7);
+    striaplayloopmore_back(&mut off);
+    for _ in 0..20 {
+        off.tick();
+    }
+    assert_eq!((off.playing, off.state.playhead), (false, 0));
+    println!("striaplayloopmore: reverse marks 5..15 from 7 -> {:?}", &shown[..4]);
+}
+
+/// Marks 5..15, loop on, a shuttle back at -2 from 8: 6, then 5 (the step lands ON the in mark, never 4), then 14, 12.
+#[test]
+fn striaplayloopmore_shuttle_back_lands_on_the_in_mark() {
+    let mut face = striaplayloop_face();
+    face.state.set_marks((Some(5), Some(15))).unwrap();
+    face.state.seek(8);
+    assert!(face.verb("loop"));
+    striaplayloopmore_back(&mut face);
+    striaplayloopmore_back(&mut face);
+    assert_eq!(face.rate, -2);
+    let shown: Vec<i64> = (0..4).map(|_| { assert!(face.tick()); face.state.playhead }).collect();
+    assert_eq!(shown, vec![6, 5, 14, 12]);
+    assert!(face.playing);
+    println!("striaplayloopmore: shuttle -2 from 8 -> {shown:?}");
+}
+
+/// No marks, loop on, reverse from 2: 1, 0, then 34 (the end 35 - 1), 33, still playing.
+#[test]
+fn striaplayloopmore_reverse_no_marks_wraps_zero_to_end() {
+    let mut face = striaplayloop_face();
+    assert_eq!(face.state.timeline.end(), 35);
+    face.state.seek(2);
+    assert!(face.verb("loop"));
+    striaplayloopmore_back(&mut face);
+    let shown: Vec<i64> = (0..4).map(|_| { assert!(face.tick()); face.state.playhead }).collect();
+    assert_eq!(shown, vec![1, 0, 34, 33]);
+    assert!(face.playing);
+    println!("striaplayloopmore: reverse no marks from 2 -> {shown:?}");
+}
