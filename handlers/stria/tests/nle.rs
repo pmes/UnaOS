@@ -4566,3 +4566,42 @@ fn striamarkerspans_face_note_is_a_view_word() {
     assert_eq!(f.state.timeline, tl0);
     println!("striamarkerspans: no marker / one marker / three spans with longest and shortest noted, nothing moved");
 }
+
+// ---- STRIAMARKERSPANSEEK (LEDGER SR9596): marker-span-longest / -shortest seek the extreme span's starting marker (named tail block) ----
+
+/// `marker-span-longest` / `marker-span-shortest` are VERBS words before `help`; through `Face::verb` they move the playhead
+/// to the marker starting the longest / shortest span and put timeline_core's note on the row; `no span` and a start past
+/// the end are refusals on `last_error` (the playhead stays). No undo step, not dirty, the selection and timeline unchanged.
+#[test]
+fn striamarkerspanseek_face_seeks_without_an_undo_step() {
+    let help = VERBS.iter().position(|v| *v == "help").unwrap();
+    for w in ["marker-span-longest", "marker-span-shortest"] {
+        let i = VERBS.iter().position(|v| *v == w).unwrap_or_else(|| panic!("{w} is a VERBS word"));
+        assert!(i < help, "{w} before help");
+    }
+    let (tl, src) = synth_fixture();
+    let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+    f.state.select(0, 1).unwrap();
+    f.state.seek(12);
+    assert!(f.verb("marker-span-longest"));
+    assert_eq!(f.last_error.take().as_deref(), Some("marker-span-longest: no span"));
+    assert_eq!((f.note.take(), f.state.playhead), (None, 12));
+    // the timeline ends at 35: the shortest span 36 .. 37 starts past it
+    f.state.timeline = f.state.timeline.mark(5, "M1").unwrap().mark(36, "M2").unwrap().mark(37, "M3").unwrap();
+    assert!(f.verb("marker-span-shortest"));
+    assert_eq!(f.last_error.take().as_deref(), Some("marker-span-shortest: marker past the end at 00:00:01:11"));
+    assert_eq!(f.state.playhead, 12, "the playhead stays");
+    f.state.timeline = f.state.timeline.unmark(36).unwrap().unmark(37).unwrap().mark(30, "M2").unwrap().mark(32, "M3").unwrap().mark(40, "M4").unwrap();
+    let (tl0, dirty, depth, sel) = (f.state.timeline.clone(), f.dirty(), f.state.undo_depth(), f.state.selection);
+    assert!(f.verb("marker-span-longest"));
+    assert_eq!(f.last_error.take(), None);
+    assert_eq!(f.note.take().as_deref(), Some("marker-span-longest: M1 .. M2 00:00:01:00, at 00:00:00:05"));
+    assert_eq!(f.state.playhead, 5);
+    assert!(f.verb("marker-span-shortest"));
+    assert_eq!(f.last_error.take(), None);
+    assert_eq!(f.note.take().as_deref(), Some("marker-span-shortest: M2 .. M3 00:00:00:02, at 00:00:01:05"));
+    assert_eq!(f.state.playhead, 30);
+    assert_eq!((f.state.undo_depth(), f.dirty(), f.state.selection), (depth, dirty, sel), "a view word");
+    assert_eq!(f.state.timeline, tl0);
+    println!("striamarkerspanseek: no span / past the end refused, longest and shortest seeked, nothing else moved");
+}

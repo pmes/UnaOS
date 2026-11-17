@@ -305,7 +305,7 @@ impl EditorState {
 /// NLE6KEYSLABELS (rmbp-ledger B968): `zoom0` puts the zoom back to [`ZOOM_DEFAULT`] (the kernel's `0` key).
 impl EditorState {
     pub fn verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
-        let ph = self.playhead; if let Some(r) = self.size_verb(v) { return Some(r); } if let Some(r) = self.look_verb(v) { return Some(r); } if let Some(r) = self.marker_verb(v) { return Some(r); } if let Some(r) = self.jump_verb(v) { return Some(r); } if let Some(r) = self.marker_style_verb(v) { return Some(r); } if let Some(r) = self.marker_clips_verb(v) { return Some(r); } if let Some(r) = self.marker_selection_verb(v) { return Some(r); } if let Some(r) = self.marker_every_verb(v) { return Some(r); } if let Some(r) = self.marker_renumber_verb(v) { return Some(r); } // STRIAMARKERRENUMBER (SR9494): `marker-renumber` (file tail); STRIAMARKEREVERY (SR9459): `marker-every <seconds>` (file tail); STRIAMARKERSELECTION (SR9418): `marker-selection` (file tail); STRIAMARKERCLIPS (SR9396): `marker-clips` (file tail); STRIAMARKERJUMPKEYSNEXT (SR984): `marker colour` / `marker range` (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` (file tail); NLESIZEPOLICYUI (SR402): the `size` words (file tail)
+        let ph = self.playhead; if let Some(l) = marker_span_seek_word(v) { self.marker_span_seek(l); return Some(Ok(())); } if let Some(r) = self.size_verb(v) { return Some(r); } if let Some(r) = self.look_verb(v) { return Some(r); } if let Some(r) = self.marker_verb(v) { return Some(r); } if let Some(r) = self.jump_verb(v) { return Some(r); } if let Some(r) = self.marker_style_verb(v) { return Some(r); } if let Some(r) = self.marker_clips_verb(v) { return Some(r); } if let Some(r) = self.marker_selection_verb(v) { return Some(r); } if let Some(r) = self.marker_every_verb(v) { return Some(r); } if let Some(r) = self.marker_renumber_verb(v) { return Some(r); } // STRIAMARKERSPANSEEK (SR9596): `marker-span-longest` / `marker-span-shortest` seek, no commit (file tail); STRIAMARKERRENUMBER (SR9494): `marker-renumber` (file tail); STRIAMARKEREVERY (SR9459): `marker-every <seconds>` (file tail); STRIAMARKERSELECTION (SR9418): `marker-selection` (file tail); STRIAMARKERCLIPS (SR9396): `marker-clips` (file tail); STRIAMARKERJUMPKEYSNEXT (SR984): `marker colour` / `marker range` (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` (file tail); NLESIZEPOLICYUI (SR402): the `size` words (file tail)
         Some(match v {
             "prev" => {
                 self.nudge(-1);
@@ -2121,7 +2121,6 @@ impl EditorState {
         let w = "marker-spans";
         let mut list = alloc::string::String::new();
         let (mut n, mut prev) = (0usize, None::<&crate::Marker>);
-        let (mut longest, mut shortest) = (None::<(i64, &crate::Marker, &crate::Marker)>, None::<(i64, &crate::Marker, &crate::Marker)>);
         for m in tl.markers.iter() {
             if let Some(p) = prev {
                 let d = m.at - p.at;
@@ -2132,12 +2131,6 @@ impl EditorState {
                     list.push_str(&alloc::format!("{} .. {} {}", p.name, m.name, jump_tc(tl, d)));
                 }
                 n += 1;
-                if longest.is_none_or(|(l, _, _)| d > l) {
-                    longest = Some((d, p, m));
-                }
-                if shortest.is_none_or(|(s, _, _)| d < s) {
-                    shortest = Some((d, p, m));
-                }
             }
             prev = Some(m);
         }
@@ -2148,10 +2141,32 @@ impl EditorState {
         if n > 6 {
             s.push_str(&alloc::format!(", and {} more", n - 6));
         }
-        if let (true, Some((_, la, lb)), Some((_, sa, sb))) = (n >= 3, longest, shortest) {
+        if let (true, Some([(la, lb), (sa, sb)])) = (n >= 3, self.marker_span_pick()) { // STRIAMARKERSPANSEEK (SR9596): the one pick, lifted (marker_span_pick below)
             s.push_str(&alloc::format!(" (longest {} .. {}, shortest {} .. {})", la.name, lb.name, sa.name, sb.name));
         }
         s
+    }
+}
+
+impl EditorState {
+    /// STRIAMARKERSPANSEEK (SR9596): the longest and shortest marker-to-marker spans `[longest, shortest]`, each as its
+    /// `(start, end)` markers, off ONE walk of `Timeline.markers` (strictly ascending, so every span is above zero); the
+    /// first strictly longer (shorter) span wins, so a tie keeps the earlier. `None` under two markers. The
+    /// `marker-spans` note and the `marker-span-longest` / `marker-span-shortest` words both call it.
+    fn marker_span_pick(&self) -> Option<[(&crate::Marker, &crate::Marker); 2]> {
+        let mut pick: Option<[(&crate::Marker, &crate::Marker); 2]> = None;
+        for w in self.timeline.markers.windows(2) {
+            let (a, b) = (&w[0], &w[1]);
+            let d = b.at - a.at;
+            let p = pick.get_or_insert([(a, b), (a, b)]);
+            if d > p[0].1.at - p[0].0.at {
+                p[0] = (a, b);
+            }
+            if d < p[1].1.at - p[1].0.at {
+                p[1] = (a, b);
+            }
+        }
+        pick
     }
 }
 
@@ -2229,6 +2244,148 @@ mod striamarkerspans_tests {
         assert!(marker_spans_word("marker-spans") && marker_spans_word(" marker-spans "));
         for v in ["marker-span", "marker spans", "markers-spans", "marker-between", ""] {
             assert!(!marker_spans_word(v), "{v}");
+        }
+    }
+}
+
+// ---- STRIAMARKERSPANSEEK (LEDGER SR9596): marker-span-longest / -shortest seek the extreme span's starting marker (named tail block) ----
+// View words (no commit: no undo step, the document is not dirtied, the selection untouched), taken on
+// `EditorState::verb`'s first line: the playhead to the marker that STARTS the longest (shortest) marker-to-marker span,
+// the span found by SR9585's lifted pick `marker_span_pick` (one walk; a tie keeps the earlier), through `seek` (THE
+// clamped playhead road). A starting marker past the jump limit (`timeline.end().max(0)`, as `jump` and
+// `marker_edge_target` write it) is not landed on. `marker_span_seek_say` words the result after the word, every tick
+// through SR9303's `jump_tc`: `marker-span-longest: A .. B <length>, at <tc>`; refusals `marker-span-longest: no span`
+// (no marker or one) and the chain's `marker-span-longest: marker past the end at <tc>` (SR9319 / SR9354's text).
+// Owed: NLE-MARKER-SPAN-SEEK-KEYS, NLE-MARKER-SPAN-SEEK-KERNEL.
+
+/// STRIAMARKERSPANSEEK (SR9596): `marker-span-longest` (true) / `marker-span-shortest` (false), trimmed; `None` for any
+/// other word.
+pub fn marker_span_seek_word(v: &str) -> Option<bool> {
+    match v.trim() {
+        "marker-span-longest" => Some(true),
+        "marker-span-shortest" => Some(false),
+        _ => None,
+    }
+}
+
+impl EditorState {
+    /// STRIAMARKERSPANSEEK (SR9596): the longest (`longest`) or shortest marker-to-marker span as its `(start, end)`
+    /// markers, off SR9585's lifted pick `marker_span_pick`; `None` under two markers.
+    pub fn marker_span_seek_target(&self, longest: bool) -> Option<(&crate::Marker, &crate::Marker)> {
+        self.marker_span_pick().map(|p| if longest { p[0] } else { p[1] })
+    }
+    /// STRIAMARKERSPANSEEK (SR9596): the playhead to the starting marker of the longest (shortest) span through `seek`;
+    /// false when there is no span or the starting marker lies past `timeline.end()` (the playhead stays). No commit.
+    pub fn marker_span_seek(&mut self, longest: bool) -> bool {
+        let end = self.timeline.end().max(0);
+        match self.marker_span_seek_target(longest).map(|(a, _)| a.at) {
+            Some(x) if x <= end => {
+                self.seek(x);
+                true
+            }
+            _ => false,
+        }
+    }
+    /// STRIAMARKERSPANSEEK (SR9596): what the span word `v` did, read after it: `Ok` the note
+    /// `marker-span-longest: A .. B <length>, at <tc>`, `Err` the refusal `marker-span-longest: no span` or
+    /// `marker-span-longest: marker past the end at <tc>`; `None` for any other word.
+    pub fn marker_span_seek_say(&self, v: &str) -> Option<Result<alloc::string::String, alloc::string::String>> {
+        let longest = marker_span_seek_word(v)?;
+        let (w, tl) = (v.trim(), &self.timeline);
+        Some(match self.marker_span_seek_target(longest) {
+            None => Err(alloc::format!("{w}: no span")),
+            Some((a, _)) if a.at > tl.end().max(0) => Err(alloc::format!("{w}: marker past the end at {}", jump_tc(tl, a.at))),
+            Some((a, b)) => Ok(alloc::format!("{w}: {} .. {} {}, at {}", a.name, b.name, jump_tc(tl, b.at - a.at), jump_tc(tl, a.at))),
+        })
+    }
+}
+
+#[cfg(test)]
+mod striamarkerspanseek_tests {
+    use super::*;
+    use crate::{Clip, Kind, Timeline};
+
+    /// One video clip 0..400 at 25 fps, the first clip selected.
+    fn st() -> EditorState {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 500);
+        tl.add_track(Kind::Video);
+        tl.tracks[0].clips = alloc::vec![Clip::new(a, 0, 400, 0)];
+        let mut s = EditorState::new(tl);
+        s.select(0, 0).unwrap();
+        s
+    }
+
+    /// STRIAMARKERSPANSEEK M3: both words seek through the dispatch to the extreme span's start and word it; no undo
+    /// step, the timeline and selection unchanged; the note's longest / shortest still come from the same pick.
+    #[test]
+    fn striamarkerspanseek_seeks_both_extremes() {
+        let mut s = st();
+        s.timeline = s.timeline.mark(25, "M1").unwrap().mark(150, "M2").unwrap().mark(212, "M3").unwrap().mark(375, "M4").unwrap();
+        s.seek(10);
+        let (tl0, sel0) = (s.timeline.clone(), s.selection);
+        assert_eq!(s.verb("marker-span-longest"), Some(Ok(())));
+        assert_eq!(s.playhead, 212, "M3 .. M4 is 163 ticks");
+        assert_eq!(s.marker_span_seek_say("marker-span-longest"), Some(Ok("marker-span-longest: M3 .. M4 00:00:06:13, at 00:00:08:12".into())));
+        assert_eq!(s.verb(" marker-span-shortest "), Some(Ok(())));
+        assert_eq!(s.playhead, 150, "M2 .. M3 is 62 ticks");
+        assert_eq!(s.marker_span_seek_say("marker-span-shortest"), Some(Ok("marker-span-shortest: M2 .. M3 00:00:02:12, at 00:00:06:00".into())));
+        assert_eq!((s.undo_depth(), s.selection), (0, sel0));
+        assert!(!s.undo(), "a seek is not an undo step");
+        assert_eq!(s.timeline, tl0);
+        assert!(s.marker_spans().ends_with("(longest M3 .. M4, shortest M2 .. M3)"), "the note reads the same pick");
+    }
+
+    /// STRIAMARKERSPANSEEK M3: a tie keeps the earlier span for both words.
+    #[test]
+    fn striamarkerspanseek_tie_keeps_the_earlier() {
+        let mut s = st();
+        s.timeline = s.timeline.mark(0, "A").unwrap().mark(25, "B").unwrap().mark(50, "C").unwrap().mark(75, "D").unwrap();
+        s.seek(60);
+        assert!(s.marker_span_seek(true));
+        assert_eq!(s.playhead, 0);
+        s.seek(60);
+        assert!(s.marker_span_seek(false));
+        assert_eq!(s.playhead, 0);
+        assert_eq!(s.marker_span_seek_target(true).map(|(a, b)| (a.name.as_str(), b.name.as_str())), Some(("A", "B")));
+    }
+
+    /// STRIAMARKERSPANSEEK M3: no marker and one marker refuse `no span`; a starting marker past the end refuses with the
+    /// chain's text and the playhead stays.
+    #[test]
+    fn striamarkerspanseek_refusals() {
+        let mut s = st();
+        s.seek(30);
+        assert_eq!(s.verb("marker-span-longest"), Some(Ok(())));
+        assert_eq!(s.playhead, 30);
+        assert_eq!(s.marker_span_seek_say("marker-span-longest"), Some(Err("marker-span-longest: no span".into())));
+        s.timeline = s.timeline.mark(100, "M1").unwrap();
+        assert!(!s.marker_span_seek(false));
+        assert_eq!(s.marker_span_seek_say("marker-span-shortest"), Some(Err("marker-span-shortest: no span".into())));
+        // 100 .. 425 is the longest span, 425 .. 450 the shortest: only the shortest starts past the end (400)
+        s.timeline = s.timeline.mark(425, "M2").unwrap().mark(450, "M3").unwrap();
+        assert!(!s.marker_span_seek(false));
+        assert_eq!(s.playhead, 30, "the playhead stays");
+        assert_eq!(s.marker_span_seek_say("marker-span-shortest"), Some(Err("marker-span-shortest: marker past the end at 00:00:17:00".into())));
+        assert!(s.marker_span_seek(true));
+        assert_eq!(s.playhead, 100);
+        assert_eq!(s.undo_depth(), 0);
+    }
+
+    /// STRIAMARKERSPANSEEK M3: a non-integer time base words the ticks; the word parser, trimmed; other words are `None`.
+    #[test]
+    fn striamarkerspanseek_ticks_and_word() {
+        let mut s = st();
+        s.timeline = s.timeline.mark(25, "R").unwrap().mark(150, "M2").unwrap();
+        s.timeline.tb = crate::Timebase { num: 1001, den: 30000 };
+        assert_eq!(s.timeline.fps(), None);
+        assert!(s.marker_span_seek(true));
+        assert_eq!(s.marker_span_seek_say("marker-span-longest"), Some(Ok("marker-span-longest: R .. M2 125, at 25".into())));
+        assert_eq!(marker_span_seek_word(" marker-span-longest "), Some(true));
+        assert_eq!(marker_span_seek_word("marker-span-shortest"), Some(false));
+        for v in ["marker-spans", "marker-span", "marker-span-long", "gap-longest", ""] {
+            assert_eq!(marker_span_seek_word(v), None, "{v}");
+            assert_eq!(s.marker_span_seek_say(v), None, "{v}");
         }
     }
 }

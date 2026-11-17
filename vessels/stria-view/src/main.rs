@@ -529,6 +529,8 @@ fn transport() -> TetraNode {
         button("marker-renumber", "Renumber Markers"), // STRIAMARKERRENUMBER (SR9494): the auto-named markers renamed M1, M2, .. in time order (THE `marker-renumber` verb)
         button("marker-between", "Between Markers"), // STRIAMARKERBETWEEN (SR9562): a note naming the markers around the playhead (a view word: THE `marker-between` verb)
         button("marker-spans", "Marker Spans"), // STRIAMARKERSPANS (SR9585): a note listing the time between each marker and the next (a view word: THE `marker-spans` verb)
+        button("marker-span-longest", "Longest Span"), // STRIAMARKERSPANSEEK (SR9596): the playhead to the marker starting the longest marker-to-marker span (THE `marker-span-longest` verb)
+        button("marker-span-shortest", "Shortest Span"), // STRIAMARKERSPANSEEK (SR9596): the playhead to the marker starting the shortest marker-to-marker span (THE `marker-span-shortest` verb)
         button("help", "?"), // NLE5DKEYSHELPBUTTON (SR765): the keys help overlay on / off (THE `help` verb, like `?`)
     ])
 }
@@ -1142,5 +1144,37 @@ mod striamarkerspans_tests {
         assert_eq!(face.note.take().as_deref(), Some("marker-spans: 1 span: M1 .. M2 00:00:01:00"));
         assert_eq!(face.state.playhead, 10, "the playhead stays");
         println!("striamarkerspans witness: {}", markers_json(&face));
+    }
+}
+
+// ---- STRIAMARKERSPANSEEK (LEDGER SR9596): the Longest Span / Shortest Span buttons and their tokens (named tail block) ----
+
+#[cfg(test)]
+mod striamarkerspanseek_tests {
+    use super::*;
+
+    /// STRIAMARKERSPANSEEK M3: the Longest Span and Shortest Span buttons sit before `?` and fire their words; the bare
+    /// tokens seek the playhead and leave the note, never an error line; with no span the refusal is the error line.
+    #[test]
+    fn striamarkerspanseek_buttons_and_tokens() {
+        let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
+        let help = row.iter().position(|b| matches!(b, TetraNode::Button { id, .. } if id == "help")).expect("a help button");
+        for (w, l) in [("marker-span-longest", "Longest Span"), ("marker-span-shortest", "Shortest Span")] {
+            let at = row.iter().position(|b| matches!(b, TetraNode::Button { id, .. } if id == w)).unwrap_or_else(|| panic!("a {w} button"));
+            assert!(at < help, "{l} before help");
+            assert!(matches!(&row[at], TetraNode::Button { label, .. } if label == l), "{l}");
+        }
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        assert_eq!(drive(&mut face, "marker-span-longest"), vec!["marker-span-longest: no span".to_string()]);
+        face.state.timeline = face.state.timeline.mark(5, "M1").unwrap().mark(30, "M2").unwrap().mark(32, "M3").unwrap();
+        face.state.seek(10);
+        assert_eq!(drive(&mut face, "marker-span-longest"), Vec::<String>::new());
+        assert_eq!(face.note.take().as_deref(), Some("marker-span-longest: M1 .. M2 00:00:01:00, at 00:00:00:05"));
+        assert_eq!(face.state.playhead, 5);
+        assert_eq!(drive(&mut face, "marker-span-shortest"), Vec::<String>::new());
+        assert_eq!(face.note.take().as_deref(), Some("marker-span-shortest: M2 .. M3 00:00:00:02, at 00:00:01:05"));
+        assert_eq!(face.state.playhead, 30);
+        println!("striamarkerspanseek witness: {}", markers_json(&face));
     }
 }
