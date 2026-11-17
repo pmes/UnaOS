@@ -689,7 +689,7 @@ fn vid_frame(
     r: &mut RenderReport,
     proxy: bool, // STRIAPROXYMEDIA (SR882): open on the source's attached proxy when one is (the preview's render)
 ) -> Result<Frame, RenderError> {
-    if let Some(f) = title_frame(tl, sources, run, src, src_t, r) { return Ok(f); } if let Some(f) = seq_frame(tl, sources, run, src, src_t)? { return Ok(f); } let target = tl.tb.to_ns(src_t); // STRIATITLECLIP (SR828): a title's frame is its cached still (file tail); STRIAIMPORTIMAGESEQUENCE (SR888): a sequence's frame is one file read and decoded (file tail)
+    if let Some(f) = title_frame(tl, sources, run, src, src_t, r) { return Ok(f); } if let Some(f) = seq_frame_hold(tl, sources, run, src, src_t)? { return Ok(f); } let target = tl.tb.to_ns(src_t); // STRIASEQHOLESMORE (SR9159): under hold an unreadable file is a hole, picked past (file tail); STRIATITLECLIP (SR828): a title's frame is its cached still (file tail); STRIAIMPORTIMAGESEQUENCE (SR888): a sequence's frame is one file read and decoded (file tail)
     if let Some(f) = vid_back(tl, sources, run, src, src_t, seek, tol, r)? { return Ok(f); } if seek.is_some() || run.as_ref().map(|v| v.src) != Some(src) { // STRIASPEEDREVERSE (SR9067): a run stepping backwards is served from its back cache (file tail)
         let key = match seek {
             Some(k) => k,
@@ -1395,7 +1395,7 @@ struct Seq {
     first: u64,
     last: u64,
     w: u32,
-    h: u32, held: SeqHeld, rate: SeqRate, files: u64, orient: u8, // STRIASEQFACE (SR9088): the files found and the first JPEG's EXIF orientation (file tail); STRIASEQREPORT (SR943): its own frames a second (file tail); STRIASEQINFO (SR940): the last decoded frame (file tail)
+    h: u32, held: SeqHeld, rate: SeqRate, files: u64, orient: u8, skipped: SeqSkipped, // STRIASEQHOLESMORE (SR9159): the files a hold found unreadable (file tail); STRIASEQFACE (SR9088): the files found and the first JPEG's EXIF orientation (file tail); STRIASEQREPORT (SR943): its own frames a second (file tail); STRIASEQINFO (SR940): the last decoded frame (file tail)
 }
 
 impl Seq {
@@ -1453,7 +1453,7 @@ impl Sources {
         if first == u64::MAX {
             return Err(refuse(String::from("no file matches")));
         }
-        let seq = Seq { prefix: String::from(prefix), width, suffix: String::from(suffix), first, last, w: 0, h: 0, files: 0, orient: 1, held: Default::default(), rate: seq_rate_tick(rate, self.tb).map_err(refuse)? }; // STRIASEQINFO (SR940): nothing kept yet; STRIASEQREPORT (SR943): the rate against the timeline's tick; STRIASEQMORE (SR978): a fractional rate folds into it (file tail)
+        let seq = Seq { prefix: String::from(prefix), width, suffix: String::from(suffix), first, last, w: 0, h: 0, files: 0, orient: 1, held: Default::default(), skipped: Default::default(), rate: seq_rate_tick(rate, self.tb).map_err(refuse)? }; // STRIASEQHOLESMORE (SR9159): nothing skipped yet; STRIASEQINFO (SR940): nothing kept yet; STRIASEQREPORT (SR943): the rate against the timeline's tick; STRIASEQMORE (SR978): a fractional rate folds into it (file tail)
         let p = seq.path(first);
         let mut head = Vec::new();
         std::fs::File::open(&p).and_then(|f| f.take(SEQ_HEAD).read_to_end(&mut head)).map_err(|e| refuse(format!("{p}: {e}")))?; // STRIASEQMORE (SR978): a head long enough for a JPEG's APP segments (file tail)
@@ -1491,7 +1491,7 @@ fn seq_size(sources: &Sources, src: SourceId, kind: Kind, r: &mut RenderReport) 
 fn seq_frame(tl: &Timeline, sources: &Sources, run: &mut Option<Vid>, src: SourceId, src_t: i64) -> Result<Option<Frame>, RenderError> {
     let Some(q) = sources.seq(src) else { return Ok(None) };
     *run = None;
-    let r = sources.seq_rate_in(tl, src); let n = u64::try_from(src_t).ok().and_then(|k| q.file_at(k, r)).filter(|&n| n <= q.last).ok_or(RenderError::Short(src))?; let n = q.present(n, tl.source(src).is_some_and(|s| s.seq_holes)); // STRIASEQHOLES (SR9137): under hold a missing file is the nearest present one below it (file tail); STRIASEQREPORT (SR943): tick to file at the reel's rate (file tail)
+    let r = sources.seq_rate_in(tl, src); let n = seq_file(tl, sources, q, src, src_t)?; // STRIASEQHOLESMORE (SR9159): the pick is ONE fn the hold walk re-reads (file tail); STRIASEQHOLES (SR9137): under hold a missing file is the nearest present one below it (file tail); STRIASEQREPORT (SR943): tick to file at the reel's rate (file tail)
     if let Some(f) = q.held_frame(n, q.frame_in(src_t, n, r), tl.tb.to_ns(src_t)) { return Ok(Some(f)); } let path = q.path(n); let stamp = seq_stamp(&path); // STRIASEQRATEEDL (SR9053): the frame of an animated file at this tick (file tail); STRIASEQTHREE (SR9022): the file's stamp before its read (file tail); STRIASEQINFO (SR940): a repaint of the kept frame reads no file (file tail)
     let bytes = std::fs::read(&path).map_err(|e| match e.kind() {
         std::io::ErrorKind::NotFound => RenderError::Demux(format!("image sequence reel={} frame {n} missing ({path})", src.0)),
@@ -2266,7 +2266,7 @@ impl Sources {
     /// STRIASEQFACE: [`Sources::summary`] with a sequence reel's rate the effective one against `tl` (the face's message row).
     pub fn summary_in(&self, tl: &Timeline, id: SourceId) -> Option<String> {
         if tl.source(id).is_some_and(|s| s.title.is_some()) { return None; } match self.seq(id) { // STRIASEQIMPORT (SR9122): a title has no reel line, even on an undone import's id
-            Some(q) => Some(format!("{}{}", q.summary(self.seq_rate_in(tl, id)), seq_holes_fact(tl, id))), // STRIASEQHOLES (SR9137): ` holes hold` under hold (file tail)
+            Some(q) => Some(format!("{}{}{}", q.summary(self.seq_rate_in(tl, id)), seq_holes_fact(tl, id), seq_skipped_fact(tl, id, q))), // STRIASEQHOLESMORE (SR9159): ` skipped <n>,...` under hold (file tail); STRIASEQHOLES (SR9137): ` holes hold` under hold (file tail)
             None => self.summary(id),
         }
     }
@@ -2438,12 +2438,12 @@ impl Sources {
 
 impl Seq {
     /// STRIASEQHOLES (SR9137): file number `n` as the pick shows it: `n` itself under refuse; under hold the nearest number
-    /// at or below `n` (down to `first`) whose file exists, else `n` (its read then refuses it by name).
+    /// at or below `n` (down to `first`) whose file is usable, else the nearest above it (up to `last`; STRIASEQHOLESMORE SR9159), else `n` (its read then refuses it by name).
     fn present(&self, n: u64, hold: bool) -> u64 {
         if !hold {
             return n;
         }
-        (self.first..=n).rev().find(|&m| std::fs::metadata(self.path(m)).is_ok()).unwrap_or(n)
+        (self.first..=n).rev().chain(n.saturating_add(1)..=self.last).find(|&m| self.usable(m)).unwrap_or(n) // STRIASEQHOLESMORE (SR9159): down, then up, over usable files (file tail)
     }
 }
 
@@ -2506,4 +2506,95 @@ impl Sources {
     pub fn seq_lost(&self) -> Option<String> {
         (!self.seq_lost.is_empty()).then(|| self.seq_lost.join("; "))
     }
+}
+
+// ---- STRIASEQHOLESMORE (LEDGER SR9159): a hold walks past a head hole and an unreadable file (named tail block) ----
+// Under hold, [`Seq::present`] walks down from a missing number and then UP (a hole at the reel's head shows the next present
+// file), over USABLE files only: a file that would not read or decode is recorded on its [`Seq`] (`skipped`, with its stamp)
+// by [`seq_frame_hold`], which picks again, bounded by [`SEQ_HOLD_TRIES`]. The reel line names the skipped numbers once
+// (` skipped <n>,...`); one log line per file. Refuse (the default) is [`seq_frame`] as it was: both refused by name. A
+// skipped file whose stamp changes is tried again. Kernel: no line (the Player opens no sequence).
+
+/// STRIASEQHOLESMORE (LEDGER SR9159): a sequence reel's files a hold found unreadable `(file number, stamp at the failure)`,
+/// owned by its [`Seq`] (dropped with it on a re-add), at most [`SEQ_SKIPPED`], oldest dropped. Locked for one lookup or one
+/// insert, never across a stat, read or decode.
+type SeqSkipped = std::sync::Mutex<Vec<(u64, SeqStamp)>>;
+
+/// STRIASEQHOLESMORE: at most this many skipped files recorded per sequence reel.
+const SEQ_SKIPPED: usize = 16;
+/// STRIASEQHOLESMORE: at most this many unreadable files one frame pick walks past before it refuses.
+const SEQ_HOLD_TRIES: usize = 8;
+
+/// STRIASEQHOLESMORE: the file number sequence reel `q` (source `src`) shows at source tick `src_t`: the tick at the reel's
+/// effective rate, [`RenderError::Short`] past the last file, then [`Seq::present`] under the model's hole policy. THE pick
+/// [`seq_frame`] and [`seq_frame_hold`] both read.
+fn seq_file(tl: &Timeline, sources: &Sources, q: &Seq, src: SourceId, src_t: i64) -> Result<u64, RenderError> {
+    let r = sources.seq_rate_in(tl, src);
+    let n = u64::try_from(src_t).ok().and_then(|k| q.file_at(k, r)).filter(|&n| n <= q.last).ok_or(RenderError::Short(src))?;
+    Ok(q.present(n, tl.source(src).is_some_and(|s| s.seq_holes)))
+}
+
+/// STRIASEQHOLESMORE: [`seq_frame`] under the reel's hole policy: refuse (or not a sequence) is `seq_frame` itself; under hold a
+/// read or decode failure records the picked file as skipped and picks again, until a frame, no new file to record (nothing
+/// usable is left), or [`SEQ_HOLD_TRIES`]; then the last failure, by name.
+fn seq_frame_hold(tl: &Timeline, sources: &Sources, run: &mut Option<Vid>, src: SourceId, src_t: i64) -> Result<Option<Frame>, RenderError> {
+    let Some(q) = sources.seq(src).filter(|_| tl.source(src).is_some_and(|s| s.seq_holes)) else { return seq_frame(tl, sources, run, src, src_t) };
+    let mut tries = 0;
+    loop {
+        match seq_frame(tl, sources, run, src, src_t) {
+            Err(e @ (RenderError::Decode(_) | RenderError::Demux(_))) if tries < SEQ_HOLD_TRIES => {
+                let n = seq_file(tl, sources, q, src, src_t)?;
+                if !q.skip(src, n, &e) {
+                    return Err(e);
+                }
+                tries += 1;
+            }
+            r => return r,
+        }
+    }
+}
+
+impl Seq {
+    /// STRIASEQHOLESMORE: file number `m` exists and is not recorded skipped at its current stamp.
+    fn usable(&self, m: u64) -> bool {
+        let p = self.path(m);
+        if std::fs::metadata(&p).is_err() {
+            return false;
+        }
+        let st = seq_stamp(&p);
+        !self.skipped.lock().is_ok_and(|g| g.contains(&(m, st)))
+    }
+    /// STRIASEQHOLESMORE: record file number `n` (reel `src`) as skipped at its current stamp after failure `e`; `true` when newly
+    /// recorded (logged once), `false` when it already was (no progress).
+    fn skip(&self, src: SourceId, n: u64, e: &RenderError) -> bool {
+        let path = self.path(n);
+        let st = seq_stamp(&path);
+        let Ok(mut g) = self.skipped.lock() else { return false };
+        if g.contains(&(n, st)) {
+            return false;
+        }
+        g.retain(|x| x.0 != n);
+        if g.len() >= SEQ_SKIPPED {
+            g.remove(0);
+        }
+        g.push((n, st));
+        drop(g);
+        log::warn!("[STRIA] :: nle seq reel={} frame {n} skipped under hold ({path}): {e}", src.0);
+        true
+    }
+}
+
+/// STRIASEQHOLESMORE: the reel line's skipped token: ` skipped <n>[,<n>...]` (ascending, each once) when `tl` holds source `id`'s
+/// holes and reel `q` has skipped a file, else empty (the default).
+fn seq_skipped_fact(tl: &Timeline, id: SourceId, q: &Seq) -> String {
+    if !tl.source(id).is_some_and(|s| s.seq_holes) {
+        return String::new();
+    }
+    let mut v: Vec<u64> = q.skipped.lock().map(|g| g.iter().map(|x| x.0).collect()).unwrap_or_default();
+    v.sort_unstable();
+    v.dedup();
+    if v.is_empty() {
+        return String::new();
+    }
+    format!(" skipped {}", v.iter().map(u64::to_string).collect::<Vec<_>>().join(","))
 }

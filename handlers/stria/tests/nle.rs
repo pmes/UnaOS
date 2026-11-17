@@ -17508,4 +17508,94 @@ fn striapanset_side_words_read_back_as_typed() {
     assert_eq!(face.last_error.take(), None);
     assert_eq!(face.state.selected().unwrap().pan_keys.points().to_vec(), vec![(c.src_in, -64i8)]);
     println!("striapanset face: pan R 0..=100 read back as typed; pan-key L 50 -> -64");
+
+// ---- STRIASEQHOLESMORE (LEDGER SR9159): a hold walks past a head hole and an unreadable file (named tail block) ----
+// Under hold the frame pick walks down from a missing number and then up, so a hole at the reel's head shows the next present
+// file; a file that will not read or decode is a hole too (recorded once, named on the reel line as ` skipped <n>`), the walk
+// bounded; refuse still refuses both by name.
+
+const STRIASEQHOLESMORE_COLS: [[u8; 3]; 3] = [[200, 10, 10], [10, 200, 10], [10, 10, 200]];
+
+/// Files 7, 8, 9 (red, green, blue) opened as the 3-tick sequence timeline's source, the policy `hold`.
+fn striaseqholesmore_open(name: &str, hold: bool) -> (String, Timeline, SourceId, Sources) {
+    let c = STRIASEQHOLESMORE_COLS;
+    let pat = striaimportimagesequence_dir(name, 4, 4, &[(7, c[0]), (8, c[1]), (9, c[2])]);
+    let (mut tl, s) = striaimportimagesequence_tl(3);
+    tl.sources[0].seq_holes = hold;
+    let mut src = Sources::new(&tl);
+    src.add_sequence(s, &pat).unwrap();
+    (pat, tl, s, src)
+}
+
+/// File number `n`'s path under the pattern `pat` (`frame_%04d.png`).
+fn striaseqholesmore_file(pat: &str, n: u64) -> String {
+    pat.replace("%04d", &format!("{n:04}"))
+}
+
+/// Renders ticks 0..3 and checks each shows the colour of file `files[t]` (7, 8 or 9).
+fn striaseqholesmore_shows(tl: &Timeline, src: &Sources, files: [usize; 3]) {
+    let mut sink = StriaTitleFrames::default();
+    render(tl, 0..3, src, &mut sink).unwrap();
+    assert_eq!(sink.0.len(), 3, "no refusal under hold");
+    for (t, f) in files.into_iter().enumerate() {
+        assert!(sink.0[t].3 == striaimportimagesequence_px(4, 4, STRIASEQHOLESMORE_COLS[f - 7]), "tick {t}: file {f}");
+    }
+}
+
+#[test]
+fn striaseqholesmore_head_hole_shows_next() {
+    let (pat, tl, s, src) = striaseqholesmore_open("seqholesmore-head", true);
+    std::fs::remove_file(striaseqholesmore_file(&pat, 7)).unwrap();
+    striaseqholesmore_shows(&tl, &src, [8, 8, 9]);
+    let mut refuse = tl.clone();
+    refuse.sources[0].seq_holes = false;
+    let e = render(&refuse, 0..3, &src, &mut StriaTitleFrames::default()).unwrap_err().to_string();
+    assert!(e.contains("image sequence reel=0 frame 7 missing") && e.contains("frame_0007.png"), "{e}");
+    assert_eq!(src.summary_in(&tl, s).as_deref(), Some("seq 7..=9 4x4 holes hold"), "a missing file is no skipped one");
+    println!("striaseqholesmore: file 7 removed under hold -> 8, 8, 9; refuse -> {e}");
+}
+
+#[test]
+fn striaseqholesmore_bad_file_is_a_hole() {
+    let (pat, tl, s, src) = striaseqholesmore_open("seqholesmore-bad", true);
+    std::fs::write(striaseqholesmore_file(&pat, 8), b"not an image at all").unwrap();
+    striaseqholesmore_shows(&tl, &src, [7, 7, 9]);
+    assert_eq!(src.summary_in(&tl, s).as_deref(), Some("seq 7..=9 4x4 holes hold skipped 8"));
+    striaseqholesmore_shows(&tl, &src, [7, 7, 9]);
+    assert_eq!(src.summary_in(&tl, s).as_deref(), Some("seq 7..=9 4x4 holes hold skipped 8"), "named once");
+    let mut refuse = tl.clone();
+    refuse.sources[0].seq_holes = false;
+    assert_eq!(src.summary_in(&refuse, s).as_deref(), Some("seq 7..=9 4x4"), "no token under refuse");
+    println!("striaseqholesmore: file 8 undecodable under hold -> 7, 7, 9, reel line `skipped 8`");
+}
+
+#[test]
+fn striaseqholesmore_refuse_refuses_bad_by_name() {
+    let (pat, tl, s, src) = striaseqholesmore_open("seqholesmore-bad-refuse", false);
+    std::fs::write(striaseqholesmore_file(&pat, 8), b"not an image at all").unwrap();
+    let e = render(&tl, 0..3, &src, &mut StriaTitleFrames::default()).unwrap_err().to_string();
+    assert!(e.contains("decode:") && e.contains("frame 8") && e.contains("frame_0008.png"), "{e}");
+    assert_eq!(src.summary_in(&tl, s).as_deref(), Some("seq 7..=9 4x4"));
+    println!("striaseqholesmore: file 8 undecodable under refuse -> {e}");
+}
+
+#[test]
+fn striaseqholesmore_bad_head_walks_on() {
+    let (pat, tl, s, src) = striaseqholesmore_open("seqholesmore-bad-head", true);
+    std::fs::write(striaseqholesmore_file(&pat, 7), b"not an image at all").unwrap();
+    striaseqholesmore_shows(&tl, &src, [8, 8, 9]);
+    assert_eq!(src.summary_in(&tl, s).as_deref(), Some("seq 7..=9 4x4 holes hold skipped 7"));
+    println!("striaseqholesmore: file 7 undecodable under hold -> 8, 8, 9");
+}
+
+#[test]
+fn striaseqholesmore_all_bad_is_bounded() {
+    let (pat, tl, s, src) = striaseqholesmore_open("seqholesmore-all-bad", true);
+    for n in 7..=9 {
+        std::fs::write(striaseqholesmore_file(&pat, n), b"not an image at all").unwrap();
+    }
+    let e = render(&tl, 0..3, &src, &mut StriaTitleFrames::default()).unwrap_err().to_string();
+    assert!(e.contains("decode:") && e.contains("frame_0007.png"), "{e}");
+    assert_eq!(src.summary_in(&tl, s).as_deref(), Some("seq 7..=9 4x4 holes hold skipped 7,8,9"));
+    println!("striaseqholesmore: every file undecodable under hold -> refused, {e}");
 }
