@@ -534,6 +534,7 @@ pub const KEYS: &[(&str, &str)] = &[
     ("Ctrl+Alt+Shift+R", "play-around"), // STRIAPLAYAROUNDKEY (SR9383): GTK chord for the parent word (VERBS: the one verb road); AppKit owed
     ("Ctrl+Alt+Shift+D", "copy-here"), // STRIACOPYHEREKEYS (SR9374): GTK's Ctrl+Alt+Shift+D fires the copy-here word through the VERBS road (the argument forms keep no key: owed)
     ("Ctrl+Alt+1", "attrs-copy"), ("Ctrl+Alt+2", "attrs-paste"), // STRIAATTRSCLIPKEYS (SR9384): GTK chords send the attrs clipboard VERBS words (Ctrl with c / v is GTK's copy / paste, so digits)
+    ("Ctrl+Alt+Shift+W", "changed"), // STRIACHANGEDKEY (SR9378): the GTK chord (BrowserKey spelling) sends the parent word changed through Face::verb
     ("?", "help"), // NLE5DKEYSHELP (SR744): `?` (Shift+/, text) shows the keys help over the timeline band (file tail)
     ("E", "export-skip"), // STRIAEXPORTQUEUELIST (SR932): Shift+e (text, both faces) skips the running export through the `export-skip` word; STRIAUNDOJUMP (SR934): `h` lists the undo history
     ("Shift+Escape", "export-skip"), // STRIAEXPORTQUEUETHREE (SR9042): GTK's Shift+Esc skips the running export (AppKit drops Escape; `E` is its key)
@@ -2652,6 +2653,7 @@ fn slipslide_word(v: &str) -> Option<String> { timeline_core::editor::slipslide_
     ("play-around", "play around the playhead and come back"), // STRIAPLAYAROUNDKEY (SR9383)
     ("copy-here", "copy the selection to the playhead"), // STRIACOPYHEREKEYS (SR9374): the copy-here chord's phrase
     ("attrs-copy", "copy the clip's gain / fades / opacity"), ("attrs-paste", "paste gain / fades / opacity onto the selection"), // STRIAATTRSCLIPKEYS (SR9384)
+    ("changed", "say how it differs from the save"), // STRIACHANGEDKEY (SR9378)
 pub use timeline_core::editor::{HELP, help_phrase}; // STRIAKHELP (SR9128): the phrases and their lookup live in timeline_core, the one table the kernel Player reads too (file tail)
 /// NLE5DKEYSHELP (SR744): the help's inset from the band's top and left (px).
 const HELP_PAD: f32 = 4.0;

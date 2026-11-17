@@ -24537,4 +24537,35 @@ fn striaattrsclipkeys_chords_copy_and_paste() {
         assert_ne!(help_phrase(w), w, "{w} has a phrase");
     }
     println!("striaattrsclipkeys: Ctrl+Alt+1 copies, Ctrl+Alt+2 pastes, help names both");
+
+// ---- STRIACHANGEDKEY (LEDGER SR9378): the GTK chord Ctrl+Alt+Shift+W sends `changed` through the face's KEYS (named tail block) ----
+/// `Ctrl+Alt+Shift+W` (GTK's BrowserKey spelling) is a KEYS row for the VERBS word `changed`, with a help phrase; `?`
+/// stays the last KEYS row. On a fresh face the chord notes `changed: nothing since the save`; after a split at 16 and
+/// a seek to 0 it notes `changed: 1 track differs, first at 00:00:00:16 (tick 16)`, moving neither the playhead, the
+/// dirty reading nor the undo depth; the chord as `BrowserText` is not taken.
+#[test]
+fn striachangedkey_chord_sends_changed() {
+    let (c, w) = ("Ctrl+Alt+Shift+W", "changed");
+    assert!(KEYS.contains(&(c, w)), "{c}");
+    assert!(VERBS.contains(&w), "{w}: a VERBS word");
+    let rows = help_rows();
+    let row = rows.iter().find(|r| r.0.split(" / ").any(|k| k == c)).expect("a help row");
+    assert_eq!(row.1, help_phrase(w));
+    assert!(!row.1.is_empty() && row.1 != w, "{w}: a phrase, not the word");
+    assert_eq!(KEYS.last(), Some(&("?", "help")));
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    assert!(!face.on(&bandy::SMessage::BrowserText(c.into())), "a chord as text is not taken");
+    assert!(face.on(&bandy::SMessage::BrowserKey(c.into())));
+    assert_eq!((face.last_error.take(), face.message_text().as_deref()), (None, Some("changed: nothing since the save")));
+    face.state.select(0, 1).unwrap();
+    face.state.seek(16);
+    assert!(face.verb("split"));
+    assert_eq!(face.last_error.take(), None);
+    face.state.seek(0);
+    let (dirty, depth) = (face.dirty(), face.state.undo_depth());
+    assert!(face.on(&bandy::SMessage::BrowserKey(c.into())));
+    assert_eq!((face.last_error.take(), face.message_text().as_deref()), (None, Some("changed: 1 track differs, first at 00:00:00:16 (tick 16)")));
+    assert_eq!((face.state.playhead, face.dirty(), face.state.undo_depth()), (0, dirty, depth));
+    println!("striachangedkey: {c} -> {:?}", face.note);
 }
