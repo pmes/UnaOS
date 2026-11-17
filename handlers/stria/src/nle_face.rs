@@ -1603,7 +1603,7 @@ impl Face {
             };
         }
         let still = if role == Role::Tracks { None } else { self.still.as_ref() };
-        let px = self.paint_message(paint_in(st, l, self.order, self.labels.as_ref(), still), l, role); // STRIAINFOREEL (SR743): the message line at the preview band's foot (file tail)
+        let px = self.paint_message(self.paint_stack(paint_in(st, l, self.order, self.labels.as_ref(), still), l, st, role), l, role); // STRIASTACKPAINT (SR9119): the lower layers' badges (file tail). STRIAINFOREEL (SR743): the message line at the preview band's foot (file tail)
         if role == Role::Preview {
             return paint_meters(px, l, self.order, &self.meter_levels());
         }
@@ -3160,5 +3160,24 @@ impl Face {
         let steps = timeline_core::schedule::schedule(&self.state.timeline, ph..ph + 1, &*self.sources).ok()?;
         let n = steps.iter().find(|s| s.kind == Kind::Video)?.layers();
         (n > 2).then(|| format!("stack: {n} layers"))
+    }
+}
+
+// ---- STRIASTACKPAINT (LEDGER SR9119): the lower layers of the playhead's stack carry their layer number (named tail block) ----
+// NLE-STACK-FACE-PAINT. `paint_role` passes the painted bytes through [`Face::paint_stack`]: one one-tick
+// `schedule::schedule` of the shown state at its playhead, its video step handed to timeline_core's
+// [`view::paint_stack`] (a numbered box at each lower layer's body top, beside the playhead). View-only: no commit, no
+// dirty, no undo; the Preview Surface, a negative playhead, a timeline that does not schedule and a step of two layers or
+// fewer paint nothing, so every golden is unchanged.
+
+impl Face {
+    /// STRIASTACKPAINT: `px` with the stack badges of `st`'s playhead step (`px` itself on the Preview Surface).
+    fn paint_stack(&self, px: Vec<u8>, l: Layout, st: &EditorState, role: Role) -> Vec<u8> {
+        let ph = st.playhead;
+        if role == Role::Preview || ph < 0 {
+            return px;
+        }
+        let step = timeline_core::schedule::schedule(&st.timeline, ph..ph + 1, &*self.sources).ok().and_then(|v| v.into_iter().find(|s| s.kind == Kind::Video));
+        view::paint_stack(px, l, vo(self.order), &st.timeline, step.as_ref())
     }
 }
