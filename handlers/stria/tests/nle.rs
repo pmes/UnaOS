@@ -28705,4 +28705,67 @@ fn striamarkertrimmarks_face_trims_and_notes() {
     assert!(f.verb("marker-trim-marks"));
     assert_eq!(f.last_error.take().as_deref(), Some("marker-trim-marks: no marker trimmed, 1 left (its start is taken)"));
     println!("striamarkertrimmarks: no marks refused, 10..30 -> 2 trimmed, again refused; taken start -> 1 trimmed 1 left, again refused");
+// ---- STRIAMARKERPICK (LEDGER SR9511): marker-pick on the face, the landing and the refusals (named tail block) ----
+
+/// `marker-pick` sits before `help`; `marker-pick <n>` moves the playhead to the n-th marker in time order through the
+/// one seek and leaves the `marker-info` note; nothing is committed, nothing is dirtied, the selection and marks stay.
+#[test]
+fn striamarkerpick_face_word_lands_on_the_nth_marker() {
+    let help = VERBS.iter().position(|v| *v == "help").unwrap();
+    assert!(VERBS.iter().position(|v| *v == "marker-pick").is_some_and(|i| i < help), "marker-pick before help");
+    let mut f = striamarkerjumpkeys_face();
+    f.state.timeline = f.state.timeline.mark(20, "M2").unwrap().mark(12, "M1").unwrap().mark(30, "M3").unwrap();
+    assert!(f.verb("in"));
+    let (tl, depth, marks, sel, dirty) = (f.state.timeline.clone(), f.state.undo_depth(), f.marks(), f.state.selection, f.dirty());
+    for (n, ph, want) in [
+        (3, 30, "marker-info: M3 at 00:00:01:05, 3 of 3"),
+        (1, 12, "marker-info: M1 at 00:00:00:12, 1 of 3"),
+        (2, 20, "marker-info: M2 at 00:00:00:20, 2 of 3"),
+    ] {
+        let _ = f.last_error.take();
+        assert!(f.verb(&format!("marker-pick {n}")), "{n}");
+        assert_eq!(f.state.playhead, ph, "{n}");
+        assert_eq!(f.note.take().as_deref(), Some(want), "{n}");
+        assert_eq!(f.last_error, None, "{n}");
+        assert_eq!((f.state.undo_depth(), f.marks(), f.state.selection, f.dirty()), (depth, marks, sel, dirty), "{n}");
+        assert_eq!(f.state.timeline, tl, "{n}");
+    }
+    println!("striamarkerpick: picks 3 / 1 / 2 landed, nothing committed");
+}
+
+/// No marker, a bare word, a non-number, 0 / 7 (the count pluralised), a marker past the end: refused on the message
+/// row, the playhead where it was; the tick form under a non-integral time base.
+#[test]
+fn striamarkerpick_refusals() {
+    let mut f = striamarkerjumpkeys_face();
+    assert!(f.verb("marker-pick"));
+    assert_eq!(f.last_error.take().as_deref(), Some("marker-pick: no marker"));
+    assert!(f.verb("marker-pick 1"));
+    assert_eq!(f.last_error.take().as_deref(), Some("marker-pick: no marker"));
+    f.state.timeline = f.state.timeline.mark(12, "M1").unwrap();
+    f.state.seek(5);
+    assert!(f.verb("marker-pick 2"));
+    assert_eq!(f.last_error.take().as_deref(), Some("marker-pick: 2 is not 1 to 1, 1 marker"));
+    f.state.timeline = f.state.timeline.mark(20, "M2").unwrap().mark(40, "M3").unwrap();
+    for (v, want) in [
+        ("marker-pick", "marker-pick: no number, 1 to 3, 3 markers"),
+        ("marker-pick x", "marker-pick: 'x' is not 1 to 3, 3 markers"),
+        ("marker-pick 0", "marker-pick: 0 is not 1 to 3, 3 markers"),
+        ("marker-pick 7", "marker-pick: 7 is not 1 to 3, 3 markers"),
+        ("marker-pick 3", "marker-pick: marker past the end at 00:00:01:15"),
+    ] {
+        assert!(f.verb(v), "{v}");
+        assert_eq!(f.last_error.take().as_deref(), Some(want), "{v}");
+        assert_eq!(f.note, None, "{v}");
+        assert_eq!(f.state.playhead, 5, "{v}");
+    }
+    assert!(!f.verb("marker-picks 1"), "only the word itself");
+    f.state.timeline.tb = timeline_core::Timebase { num: 1001, den: 30000 };
+    assert!(f.verb("marker-pick 3"));
+    assert_eq!(f.last_error.take().as_deref(), Some("marker-pick: marker past the end at 40"));
+    assert!(f.verb("marker-pick 2"));
+    assert_eq!(f.state.playhead, 20);
+    assert_eq!(f.note.take().as_deref(), Some("marker-info: M2 at 20, 2 of 3"));
+    assert_eq!(f.state.undo_depth(), 0);
+    println!("striamarkerpick: refusals worded, the playhead kept");
 }

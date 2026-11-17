@@ -2571,7 +2571,7 @@ impl EditorState {
     /// The playhead to the first target after it (`forward`, at most `timeline.end()`) or the last target before it,
     /// through `seek`. False when there is none (the playhead stays).
     pub fn jump(&mut self, j: Jump, forward: bool) -> bool {
-        let (ph, end) = (self.playhead, self.timeline.end().max(0));
+        let (ph, end) = (self.playhead, self.jump_end()); // STRIAMARKERPICK (SR9511): the jump's ONE landing limit (file tail)
         let t = self.jump_targets(j);
         let to = if forward { t.iter().copied().find(|&x| x > ph && x <= end) } else { t.iter().rev().copied().find(|&x| x < ph) };
         match to {
@@ -13417,5 +13417,37 @@ mod striamarkertrimmarks_tests {
         assert_eq!(spans(&s), alloc::vec![(6, 10), (8, 6), (10, 0), (25, 0)]);
         assert_eq!((s.undo_depth(), s.marker_straddles()), (depth + 1, 1));
         assert!(!marker_trim_marks_word("marker-trim") && marker_trim_marks_word(" marker-trim-marks "));
+
+// ---- STRIAMARKERPICK (LEDGER SR9511): the jump's landing limit, named (named tail block) ----
+// `EditorState::jump` lands only on a target at most `jump_end()` (a marker past the end is skipped, never landed clamped
+// by `seek`); the host face's `marker-pick <n>` reads the same limit to refuse a marker past the end.
+
+impl EditorState {
+    /// STRIAMARKERPICK (SR9511): the last tick a jump lands on, `timeline.end()` (0 for an empty timeline).
+    pub fn jump_end(&self) -> i64 {
+        self.timeline.end().max(0)
+    }
+}
+
+#[cfg(test)]
+mod striamarkerpick_tests {
+    use super::*;
+    use crate::Kind;
+
+    /// STRIAMARKERPICK M3: the limit is the timeline's end (0 when empty); a forward marker jump stops at it.
+    #[test]
+    fn striamarkerpick_jump_end_is_the_jump_limit() {
+        let st = EditorState::new(Timeline::new(25));
+        assert_eq!(st.jump_end(), 0);
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        tl.add_track(Kind::Video);
+        tl.tracks[0].clips = alloc::vec![Clip::new(a, 0, 35, 0)];
+        let mut st = EditorState::new(tl);
+        assert_eq!(st.jump_end(), st.timeline.end().max(0));
+        assert_eq!(st.jump_end(), 35);
+        st.timeline = st.timeline.mark(40, "M1").unwrap();
+        assert!(!st.jump(Jump::Marker, true), "a marker past jump_end is not landed");
+        assert_eq!(st.playhead, 0);
     }
 }
