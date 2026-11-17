@@ -25190,4 +25190,34 @@ fn striamarkermovetc_face_refusals_name_both_forms() {
     assert!(f.verb("marker-move 20"));
     assert_eq!(f.state.playhead, 20, "the tick form is kept");
     println!("striamarkermovetc: bad timecode / drop frame / no integer fps refused by name");
+// ---- STRIABUTTKEY (LEDGER SR9409): the GTK chord sends butt (named tail block) ----
+
+/// `Ctrl+Alt+Shift+O` (GTK's `BrowserKey` name) reaches the parent's `butt` through `Face::key`'s VERBS road: on the synth
+/// fixture with V1's middle clip lifted and V1's two clips selected, V1 clip 1 lands at 10 in ONE undo step and stays the
+/// primary; a second press is taken with no step; `Shift+O` is not taken; the keys help names the chord with its phrase.
+#[test]
+fn striabuttkey_chord_sends_butt() {
+    use stria::nle_face::{EditorState, Face, KEYS, PixelOrder, VERBS, help_phrase, help_rows, synth_fixture};
+    assert!(KEYS.contains(&("Ctrl+Alt+Shift+O", "butt")) && VERBS.contains(&"butt"));
+    assert_ne!(help_phrase("butt"), "butt", "butt has a phrase");
+    let rows = help_rows();
+    assert!(rows.iter().any(|(keys, p)| *p == help_phrase("butt") && keys.split(" / ").any(|x| x == "Ctrl+Alt+Shift+O")));
+    let key = |f: &mut Face, k: &str| f.on(&bandy::SMessage::BrowserKey(k.to_string()));
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.select(0, 1).unwrap();
+    assert!(face.verb("lift"));
+    assert_eq!(face.last_error.take(), None);
+    face.state.select(0, 0).unwrap();
+    face.state.select_add(0, 1).unwrap();
+    let d0 = face.state.undo_depth();
+    assert!(!key(&mut face, "Shift+O"), "Shift+O is no key");
+    assert_eq!(face.state.undo_depth(), d0);
+    assert!(key(&mut face, "Ctrl+Alt+Shift+O"));
+    assert_eq!((face.last_error.take(), face.state.undo_depth()), (None, d0 + 1));
+    assert_eq!(face.state.timeline.tracks[0].clips[1].at, 10);
+    assert_eq!(face.state.selection, Some((0, 1)));
+    assert!(key(&mut face, "Ctrl+Alt+Shift+O"));
+    assert_eq!((face.last_error.take(), face.state.undo_depth()), (None, d0 + 1), "already butted: no step");
+    println!("striabuttkey: Ctrl+Alt+Shift+O -> V1 clip 1 at 10; second press no step; help rows {}", rows.len());
 }
