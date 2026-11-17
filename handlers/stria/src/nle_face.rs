@@ -2437,7 +2437,7 @@ impl Face {
     }
     /// The face's message line: the last error while one stands, else [`Face::reel_line`].
     pub fn message_text(&self) -> Option<String> {
-        self.entry_line().or_else(|| self.last_error.clone().or_else(|| self.info_text()).or_else(|| self.xform_note.clone()).or_else(|| self.preset_note.clone()).or_else(|| self.note.clone()).or_else(|| self.note.clone()).or_else(|| self.note.clone()).or_else(|| self.note.clone()).or_else(|| self.note.clone()).or_else(|| self.note.clone()).or_else(|| self.note.clone()).or_else(|| self.note.clone()).or_else(|| self.note.clone()).or_else(|| self.note.clone()).or_else(|| self.note.clone()).or_else(|| self.note.clone()).or_else(|| self.note.clone())).or_else(|| self.export.as_ref().map(|j| job_line(j) + &self.running_note() + &self.waiting_note())).or_else(|| self.shuttle_line()).or_else(|| self.roll_tool_note()).or_else(|| self.ripple_all_note()).or_else(|| self.state.source_line()).or_else(|| self.stack_note()).or_else(|| self.reel_line()).or_else(|| self.picked_line()) // STRIAXFORMPRESETS (SR938): the placement line after a pip / scale word (file tail) // STRIAJKLMORE (SR945): the shuttle rate after the export line (file tail); STRIAEXPORTQUEUEMORE (SR971): the running row names the waiting count (file tail); STRIAEXPORTPRESETSNEXT (SR989): the picked preset as the last fallback (file tail); STRIAOPACITYNEXT (SR993): a standing note after the error (file tail); STRIAGAPSTHREE (SR9028): the face note after the error (file tail); STRIARIPPLETHREE (SR9034): the tool's line while it is on; STRIASOURCEVIEWER (SR9045): the loaded source's standing line (timeline_core editor.rs tail); STRIASTACKTOOL (SR9093): the layer count under the playhead (file tail).; STRIAGOTOMORE (SR9097): the open entry line wins the row (file tail); STRIAEXPORTRANGEBAND (SR9099): the running entry's name (file tail)
+        self.entry_line().or_else(|| self.last_error.clone().or_else(|| self.info_text()).or_else(|| self.xform_note.clone()).or_else(|| self.preset_note.clone()).or_else(|| self.note.clone()).or_else(|| self.note.clone()).or_else(|| self.note.clone()).or_else(|| self.note.clone()).or_else(|| self.note.clone()).or_else(|| self.note.clone()).or_else(|| self.note.clone()).or_else(|| self.note.clone()).or_else(|| self.note.clone()).or_else(|| self.note.clone()).or_else(|| self.note.clone()).or_else(|| self.note.clone()).or_else(|| self.note.clone())).or_else(|| self.export.as_ref().map(|j| job_line(j) + &self.running_note() + &self.waiting_note())).or_else(|| self.shuttle_line()).or_else(|| self.roll_tool_note()).or_else(|| self.ripple_all_note()).or_else(|| self.state.source_line()).or_else(|| self.stack_note()).or_else(|| self.marks_loop_line()).or_else(|| self.reel_line()).or_else(|| self.picked_line()) // STRIAXFORMPRESETS (SR938): the placement line after a pip / scale word (file tail) // STRIAJKLMORE (SR945): the shuttle rate after the export line (file tail); STRIAEXPORTQUEUEMORE (SR971): the running row names the waiting count (file tail); STRIAEXPORTPRESETSNEXT (SR989): the picked preset as the last fallback (file tail); STRIAOPACITYNEXT (SR993): a standing note after the error (file tail); STRIAGAPSTHREE (SR9028): the face note after the error (file tail); STRIARIPPLETHREE (SR9034): the tool's line while it is on; STRIASOURCEVIEWER (SR9045): the loaded source's standing line (timeline_core editor.rs tail); STRIASTACKTOOL (SR9093): the layer count under the playhead (file tail).; STRIAGOTOMORE (SR9097): the open entry line wins the row (file tail); STRIAEXPORTRANGEBAND (SR9099): the running entry's name (file tail); STRIALOOPMARKSPAINT (SR9349): a running loop-marks names its range before the reel line (file tail)
     }
     /// The message over a painted canvas: one line at x 4, baseline the message row's foot - 4, clipped to the canvas width, through
     /// [`Labels`]; unchanged with labels off, on the tracks Surface, or a band under [`MESSAGE_H`].
@@ -16625,5 +16625,20 @@ impl Face {
         }
         self.note = Some(self.state.markers_note());
         Some(true)
+// ---- STRIALOOPMARKSPAINT (LEDGER SR9349): the loop on the message row (named tail block) ----
+// While `loop-marks` repeats (the parent's `Around.loop_from` set), the message row's idle text reads `loop: <in tc> .. <out tc>`:
+// one link of `message_text`'s ONE chain, after the error, the note and the export line, before the reel line. The start
+// note is dropped on the next taken input; this line stays until play, stop, a seek or a rate change ends the loop. `None`
+// when not looping, so every message line outside a loop (and every labels-off golden) is byte-identical.
+// Owed: NLE-PLAY-MARKS-LOOP-RULER (a loop badge on the ruler's marked span).
+
+impl Face {
+    /// STRIALOOPMARKSPAINT: `loop: <in tc> .. <out tc>` while `loop-marks` repeats; `None` otherwise.
+    pub fn marks_loop_line(&self) -> Option<String> {
+        let a = self.around?;
+        let from = a.loop_from?;
+        let fps = self.state.timeline.fps().unwrap_or(25).max(1);
+        let to = a.stop_at.min(self.state.timeline.end());
+        Some(format!("loop: {} .. {}", timeline_core::edl::timecode(from, fps), timeline_core::edl::timecode(to, fps)))
     }
 }

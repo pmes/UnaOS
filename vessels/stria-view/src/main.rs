@@ -285,7 +285,7 @@ fn witness(c: &Cli, mut face: Face) -> i32 {
     let sel = st.selection.map(|(t, i)| format!("\"{t}:{i}\"")).unwrap_or_else(|| "null".into());
     let clip = st.selected().map(|c| format!("\"{}:{}:{}{}\"", c.at, c.src_in, c.src_out, if c.rate_q16 == 0x1_0000 { String::new() } else { format!(":{}", c.rate_q16) })).unwrap_or_else(|| "null".into()); // STRIACLIPSPEED (SR829): `:<rate_q16>` only at a rate other than 1x
     let err = json_str(&errors.join("; ")); // STRIAWITNESSESCAPE (SR9283): JSON-escaped through the one escape fn (file tail)
-    let meters = meters_json(c, &face) + &help_json(&face) + &snap_json(&face) + &tc_json(&face) + &help_search_json(&face) + &info_json(&face) + &clipped_json(&face) + &autosaved_json(&face) + &held_json(&face) + &slip_json(&face) + &note_json(&face) + &reverse_json(&face) + &stats_json(&face) + &loop_json(&face) + &snapshots_json(&face) + &rows_json(&face); // STRIAAUTOSAVECAP (SR913): `"autosaved":true` while this session's autosave stands (file tail); NLE5DKEYSHELP (SR744): `"help":true` while the keys help shows (file tail); STRIASNAPMORE (SR952): `"snap":false` while the drag snap default is off (file tail); STRIASLIPVIEWMORE (SR946): `"slip":"WxH"` while a slip / slide pair shows (file tail); STRIAPANNEXT (SR994): `"note":"<text>"` while a note stands (file tail); STRIASPEEDREVERSE (SR9067): `"reverse":true` only for a reversed selected clip (file tail); STRIASTATSMORE (SR9252): the `"stats"` object, always (file tail); STRIAPLAYLOOP (SR9253): `"loop":true` while the loop is on (file tail); STRIASNAPSHOTFACE (SR9258): `"snapshots":[...]` while the store is not empty (file tail); STRIATRACKHEIGHT (SR9290): `"rows":<px>` off the default row height (file tail)
+    let meters = meters_json(c, &face) + &help_json(&face) + &snap_json(&face) + &tc_json(&face) + &help_search_json(&face) + &info_json(&face) + &clipped_json(&face) + &autosaved_json(&face) + &held_json(&face) + &slip_json(&face) + &note_json(&face) + &reverse_json(&face) + &stats_json(&face) + &loop_json(&face) + &snapshots_json(&face) + &rows_json(&face) + &loop_json(&face); // STRIAAUTOSAVECAP (SR913): `"autosaved":true` while this session's autosave stands (file tail); NLE5DKEYSHELP (SR744): `"help":true` while the keys help shows (file tail); STRIASNAPMORE (SR952): `"snap":false` while the drag snap default is off (file tail); STRIASLIPVIEWMORE (SR946): `"slip":"WxH"` while a slip / slide pair shows (file tail); STRIAPANNEXT (SR994): `"note":"<text>"` while a note stands (file tail); STRIASPEEDREVERSE (SR9067): `"reverse":true` only for a reversed selected clip (file tail); STRIASTATSMORE (SR9252): the `"stats"` object, always (file tail); STRIAPLAYLOOP (SR9253): `"loop":true` while the loop is on (file tail); STRIASNAPSHOTFACE (SR9258): `"snapshots":[...]` while the store is not empty (file tail); STRIATRACKHEIGHT (SR9290): `"rows":<px>` off the default row height (file tail); STRIALOOPMARKSPAINT (SR9349): `"loop":true` while loop-marks repeats (file tail)
     let presses = presses_json(c, &presses); let export = export_json(&face) + &range_json(&face) + &reel_json(&face) + &bin_json(c, &face) + &recent_json(c) + &frame_json(&face) + &markers_json(&face) + &color_json(&face) + &paint + &proxy_json(&face) + &queued_json(&face) + &bin_top_json(c, &face) + &source_json(&face) + &watch_json(&face) + &scan_json(&face) + &presets_json(&face) + &label_json(&face) + &note_json(&face) + &bin_header_json(c, &face) + &clips_json(c.clips, &face); // STRIACOLORLIFT (SR869): the selected clip's grade (file tail); STRIAPROXYBUTTONS (SR930): the reels with an attached proxy (file tail); NLEFACEEXPORT (SR694): the running export's reading (file tail); NLE5DEXPORTRANGE (SR717): the marks' range (file tail); STRIAINFOREEL (SR743): the selected reel (file tail); STRIAEXPORTFRAME (SR830): the saved frame (file tail); STRIAMARKERS (SR835): the markers (file tail); STRIAPROJECTBIN (SR885): the bin's rows with --bin (file tail); STRIAEXPORTQUEUEMORE (SR971): the waiting count (file tail); STRIASOURCEVIEWER (SR9045): the loaded source (file tail); STRIASTALEWITNESS (SR9209): the last ended scan's stale verdict (file tail); STRIAEXPORTPRESETDIR (SR9218): the document's export presets (file tail); STRIACLIPLABELMORE (SR9227): the primary clip's label (file tail); STRIAWITNESSNOTE (SR9268): the face note while one stands (file tail); STRIABINHEADERTOKEN (SR9269): `"header":true` while the bin's header shows (file tail); STRIAWITNESSTIMELINE (SR9292): the timeline object under `--clips` (file tail)
     println!(
         "{{\"playhead\":{},\"tracks\":{},\"clips\":{},\"selection\":{sel},\"clip\":{clip},\"playing\":{},\"rate\":{},\"undo\":{},\"redo\":{},\"zoom\":{},\"w\":{width},\"h\":{height},\"fnv\":\"{:016x}\",\"errors\":\"{err}\",\"set\":{},\"transition\":{},\"dirty\":{}{meters}{presses}{fnvs}{export}{}}}",
@@ -6264,5 +6264,28 @@ mod striagotosaved_tests {
         assert_eq!(face.state.playhead, 16);
         assert_eq!(face.message_text().as_deref(), Some("goto-saved: 00:00:00:16 (tick 16)"));
         println!("striagotosaved: buttons {:?}", &ids[n - 2..]);
+// ---- STRIALOOPMARKSPAINT (LEDGER SR9349): the witness's loop reading (named tail block) ----
+/// The witness's `"loop"` field, only while `loop-marks` repeats (`Face::marks_looping`); the default line is unchanged.
+fn loop_json(face: &Face) -> String {
+    if face.marks_looping() { ",\"loop\":true".into() } else { String::new() }
+}
+
+#[cfg(test)]
+mod strialoopmarkspaint_tests {
+    use super::*;
+
+    /// No key at rest; `--do ruler:30,loop-marks,tick:40` (marks 5..15) carries `,"loop":true`; `play` ends the loop and the key.
+    #[test]
+    fn strialoopmarkspaint_witness_loop_key() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        assert_eq!(face.state.set_marks((Some(5), Some(15))), Ok(()));
+        assert_eq!(loop_json(&face), "");
+        let errors = drive(&mut face, "ruler:30,loop-marks,tick:40");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(loop_json(&face), ",\"loop\":true");
+        assert!(drive(&mut face, "play").is_empty());
+        assert_eq!(loop_json(&face), "");
+        println!("strialoopmarkspaint witness: loop-marks -> ,\"loop\":true; play -> cleared");
     }
 }

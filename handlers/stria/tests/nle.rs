@@ -23185,4 +23185,33 @@ fn striamarkersnote_face_note_counts_and_names_nearest() {
     assert!(f.on(&bandy::SMessage::Input { target: stria::nle_face::SURFACE.into(), text: "cut+".into() }));
     assert_eq!(f.note, None, "the next acting input clears the note");
     println!("striamarkersnote: markers at 0 / 12 / 20 note the count and the nearest markers");
+// ---- STRIALOOPMARKSPAINT (LEDGER SR9349): the loop on the message row (named tail block) ----
+
+/// `loop-marks` with the marks 5..15: the start note first; with the note gone the idle row reads the loop's range, through
+/// 40 ticks; play ends the loop and the row is the reel line again.
+#[test]
+fn strialoopmarkspaint_message_row() {
+    let mut f = striaplaymarks_face((Some(5), Some(15)), 30);
+    assert!(f.verb("loop-marks"));
+    assert_eq!(f.message_text().as_deref(), Some("loop-marks: 00:00:00:05 .. 00:00:00:15"));
+    f.note = None;
+    assert_eq!(f.message_text().as_deref(), Some("loop: 00:00:00:05 .. 00:00:00:15"));
+    assert_eq!(f.marks_loop_line().as_deref(), Some("loop: 00:00:00:05 .. 00:00:00:15"));
+    striaplaymarksloop_ticks(&mut f, 40);
+    assert_eq!(f.message_text().as_deref(), Some("loop: 00:00:00:05 .. 00:00:00:15"));
+    assert!(f.verb("play"));
+    assert_eq!(f.marks_loop_line(), None);
+    assert_eq!(f.message_text(), f.reel_line());
+    println!("strialoopmarkspaint: idle row while looping reads loop: 00:00:00:05 .. 00:00:00:15");
+}
+
+/// `play-marks` is one-shot: no loop line on the row.
+#[test]
+fn strialoopmarkspaint_one_shot_shows_no_loop() {
+    let mut f = striaplaymarks_face((Some(5), Some(15)), 30);
+    assert!(f.verb("play-marks"));
+    f.note = None;
+    assert_eq!(f.marks_loop_line(), None);
+    assert_eq!(f.message_text(), f.reel_line());
+    println!("strialoopmarkspaint: play-marks shows no loop line");
 }
