@@ -7815,3 +7815,56 @@ impl Timeline {
         self.attrs_note("attrs-copy", "from", &[from], MatchAttrs::ALL)
     }
 }
+
+// ---- STRIAGAPCLOSESYNC (LEDGER SR9375): the spans empty on every track closed (named tail block) ----
+// `common_gaps` intersects every track's empty spans, read off STRIAGAPWORDS' one scan `track_gaps` plus the track's open
+// tail past its last clip (a shorter track is empty there too); a track with no clip constrains nothing, and the span past
+// every track's last clip is no gap. `close_common_gaps` closes each common span LAST first on one working value: every
+// clip on every track at or after the span's end moves earlier by the span's length in ONE `move_riding` (the one riding
+// recipe, picks across tracks), so sync holds; STRIAGAPCLOSETRACKS' `pairs_kept` guards the result. No common span is
+// `Gap`; the first refusal refuses the whole op (nothing changes).
+impl Timeline {
+    /// STRIAGAPCLOSESYNC: the spans `(start, end)` no clip covers on ANY track (each ends where some track's clip starts),
+    /// ascending; none when no track holds a clip.
+    pub fn common_gaps(&self) -> Vec<(i64, i64)> {
+        let mut common: Option<Vec<(i64, i64)>> = None;
+        for t in 0..self.tracks.len() {
+            let Some(end) = self.tracks[t].clips.iter().map(|c| c.end()).max() else { continue };
+            let mut empty = self.track_gaps(t);
+            empty.push((end, i64::MAX));
+            common = Some(match common {
+                None => empty,
+                Some(run) => {
+                    let mut out = Vec::new();
+                    for &(a, b) in &run {
+                        for &(c, d) in &empty {
+                            let (lo, hi) = (a.max(c), b.min(d));
+                            if lo < hi {
+                                out.push((lo, hi));
+                            }
+                        }
+                    }
+                    out
+                }
+            });
+        }
+        common.unwrap_or_default().into_iter().filter(|&(_, b)| b != i64::MAX).collect()
+    }
+
+    /// STRIAGAPCLOSESYNC: every span empty on every track ([`Timeline::common_gaps`]) closed, every later clip on every
+    /// track moving earlier by the same amount. Refused: no common span (`Gap`), a black edge or a cut that cannot ride
+    /// (`Transition`), a paired audio fade that would come apart (`Pairing`), and whatever `validate` refuses.
+    pub fn close_common_gaps(&self) -> Result<Timeline, EditError> {
+        let spans = self.common_gaps();
+        if spans.is_empty() {
+            return Err(EditError::Gap);
+        }
+        let mut tl = self.clone();
+        for &(a, b) in spans.iter().rev() {
+            let picks: Vec<(usize, usize)> = tl.tracks.iter().enumerate().flat_map(|(t, tr)| tr.clips.iter().enumerate().filter(|(_, c)| c.at >= b).map(move |(i, _)| (t, i))).collect();
+            tl = tl.move_riding(&picks, a - b)?;
+        }
+        self.pairs_kept(&tl)?;
+        Ok(tl)
+    }
+}

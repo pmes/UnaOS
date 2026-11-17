@@ -9549,6 +9549,7 @@ impl EditorState {
             "gap-close" => self.gap_close(),
             "gap-close-all" => self.gap_close_all(),
             "gap-close-tracks" => self.gap_close_tracks(),
+            "gap-close-sync" => self.gap_close_sync(),
             "gap-next" => self.gap_seek(true),
             "gap-prev" => self.gap_seek(false),
             _ => return None,
@@ -11230,5 +11231,17 @@ impl EditorState {
             }
             _ => None,
         }
+    }
+}
+
+// ---- STRIAGAPCLOSESYNC (LEDGER SR9375): gap-close-sync, the spans empty on every track in one undo step (named tail block) ----
+// `gap-close-sync` (an arm of SR9289's `gap_word_verb`) closes every span empty on every track through
+// [`crate::Timeline::close_common_gaps`] and ONE commit; a refusal (`Gap`, `Transition`, `Pairing`, ...) commits nothing.
+impl EditorState {
+    /// STRIAGAPCLOSESYNC: every span empty on every track closed, sync kept (one commit).
+    pub fn gap_close_sync(&mut self) -> Result<(), EditError> {
+        let tl = self.timeline.close_common_gaps()?;
+        self.commit(tl);
+        Ok(())
     }
 }

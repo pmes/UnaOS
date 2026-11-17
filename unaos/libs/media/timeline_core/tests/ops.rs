@@ -8029,3 +8029,65 @@ fn striaattrsclip_family_and_refusals() {
     assert_eq!(st.attrs_clip_note("attrs-paste").as_deref(), Some("attrs-paste: gain, fades onto 1 clip"));
     println!("striaattrsclip: one family alone; the refusals by name; opacity skipped on audio");
 }
+
+// ---- STRIAGAPCLOSESYNC (LEDGER SR9375): the spans empty on every track closed, sync kept (named tail block) ----
+
+/// V1 empty 10..15 and A1 empty 8..13: the one common span is 10..13; `close_common_gaps` moves every later clip on both
+/// tracks 3 earlier (C at 22 on both), V1 keeps 10..12 and A1 keeps 8..10, the dissolve on B|C rides and A1's paired
+/// crossfade stays on it, an empty track is skipped, the original is untouched; a shorter A1 (open tail) leaves 10..15
+/// common and only V1 moves; A1 covering 10..35 leaves no common span (`Gap`); a to-black at a gap closed whole refuses
+/// the whole op (`Transition`).
+#[test]
+fn striagapclosesync_common_spans() {
+    use timeline_core::{Crossfade, Curve, Partner};
+    let (tl, a, b, c) = striagapwords_tl();
+    let d = timeline_core::TransitionKind::Dissolve;
+    let mut tl = tl;
+    tl.tracks[1].clips = vec![Clip::new(a, 0, 8, 0), Clip::new(b, 20, 32, 13), Clip::new(c, 0, 10, 25)];
+    tl.validate().unwrap();
+    tl.add_track(Kind::Audio);
+    assert_eq!(tl.common_gaps(), vec![(10, 13)]);
+    let paired = tl.add_transition(0, 25, d, 5).unwrap();
+    assert!(paired.crossfade_at(1, 2).is_some(), "A1's B|C cut pairs with the dissolve");
+    let closed = paired.close_common_gaps().unwrap();
+    assert_eq!(closed.tracks[0].clips, vec![Clip::new(a, 0, 10, 0), Clip::new(b, 20, 30, 12), Clip::new(c, 0, 10, 22)]);
+    assert_eq!(closed.tracks[1].clips, vec![Clip::new(a, 0, 8, 0), Clip::new(b, 20, 32, 10), Clip::new(c, 0, 10, 22)]);
+    assert_eq!((closed.track_gaps(0), closed.track_gaps(1)), (vec![(10, 12)], vec![(8, 10)]));
+    assert_eq!(closed.tracks[0].transitions[0].at, 22, "the dissolve rides");
+    assert_eq!(closed.crossfade_at(1, 2), Some(Crossfade { at: 22, dur: 5, curve: Curve::Linear, partner: Partner::Clip }));
+    assert_eq!((closed.tracks[2].clips.len(), paired.tracks[1].clips[1].at), (0, 13), "the empty track skipped; pure");
+    assert_eq!(closed.close_common_gaps(), Err(EditError::Gap));
+    let mut short = tl.clone();
+    short.tracks[1].clips = vec![Clip::new(a, 0, 10, 0)];
+    assert_eq!(short.common_gaps(), vec![(10, 15)]);
+    let shut = short.close_common_gaps().unwrap();
+    assert_eq!((shut.track_gaps(0), shut.tracks[1].clips.clone()), (vec![], vec![Clip::new(a, 0, 10, 0)]), "only V1 moves");
+    let mut covered = tl.clone();
+    covered.tracks[1].clips = vec![Clip::new(a, 0, 10, 0), Clip::new(b, 0, 25, 10)];
+    assert_eq!((covered.common_gaps(), covered.close_common_gaps()), (vec![], Err(EditError::Gap)));
+    let mut same = tl.clone();
+    same.tracks[1].clips = same.tracks[0].clips.clone();
+    let black = same.add_transition_to_black(0, 10, d, 5).unwrap();
+    assert_eq!(black.close_common_gaps(), Err(EditError::Transition));
+    println!("striagapclosesync: common 10..13 closed on V1 + A1, C@22 on both, crossfade kept; short A1 -> 10..15");
+}
+
+/// `gap-close-sync` through `EditorState::verb`: ONE undo step closes the common span 10..13, `undo` restores; again: no
+/// common span left (`Gap`), no commit.
+#[test]
+fn striagapclosesync_verb_one_undo_step() {
+    use timeline_core::editor::EditorState;
+    let (tl, a, b, c) = striagapwords_tl();
+    let mut tl = tl;
+    tl.tracks[1].clips = vec![Clip::new(a, 0, 8, 0), Clip::new(b, 20, 32, 13), Clip::new(c, 0, 10, 25)];
+    tl.validate().unwrap();
+    let mut st = EditorState::new(tl.clone());
+    assert_eq!(st.verb("gap-close-sync"), Some(Ok(())));
+    assert_eq!(st.undo_depth(), 1);
+    assert_eq!(st.timeline, tl.close_common_gaps().unwrap());
+    assert_eq!(st.verb("gap-close-sync"), Some(Err(EditError::Gap)));
+    assert_eq!(st.undo_depth(), 1, "a refusal commits nothing");
+    assert!(st.undo());
+    assert_eq!((st.timeline.clone(), st.undo_depth()), (tl, 0));
+    println!("striagapclosesync: gap-close-sync one undo step, undo restores");
+}
