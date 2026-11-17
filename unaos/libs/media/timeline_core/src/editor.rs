@@ -11258,11 +11258,11 @@ mod striamarkeredge_tests {
 impl EditorState {
     /// STRIACLIPFILLGAP: every selected clip's out edge on the next clip's start (SR9379 `fill_set`), one commit.
     pub fn fill_gap(&mut self) -> Result<(), EditError> {
-        self.fill_set(Edge::Out)
+        self.fill_set(Edge::Out, false) // STRIAFILLGAPPARTIAL (SR9498): the bare word fills whole gaps only
     }
     /// STRIACLIPFILLGAP: the `fill-gap` word of [`EditorState::verb`]; `None` for any other word.
     fn fill_gap_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
-        if let Some((_, e, true)) = fill_gaps_args(v) { return Some(self.fill_gaps_with(e, true).map(|_| ())); } match v { "fill-gap" => Some(self.fill_set(Edge::Out)), "fill-gap-before" => Some(self.fill_set(Edge::In)), "fill-gaps" => Some(self.fill_gaps().map(|_| ())), "fill-gaps-before" => Some(self.fill_gaps_on(Edge::In).map(|_| ())), _ => None } // STRIAFILLGAPSPARTIAL (SR9470): `fill-gaps partial` / `fill-gaps-before partial` the clamped walk (file tail); STRIAFILLGAPSBEFORE (SR9446): `fill-gaps-before` the in-edge walk; STRIAFILLGAPSALL (SR9420): `fill-gaps` over the selection's track (file tail)
+        if let Some((w, e, true)) = fill_gaps_args(v) { return Some(if w.starts_with("fill-gaps") { self.fill_gaps_with(e, true).map(|_| ()) } else { self.fill_set(e, true) }); } match v { "fill-gap" => Some(self.fill_set(Edge::Out, false)), "fill-gap-before" => Some(self.fill_set(Edge::In, false)), "fill-gaps" => Some(self.fill_gaps().map(|_| ())), "fill-gaps-before" => Some(self.fill_gaps_on(Edge::In).map(|_| ())), _ => None } // STRIAFILLGAPPARTIAL (SR9498): `fill-gap partial` / `fill-gap-before partial` through `fill_set`'s partial mode (file tail); STRIAFILLGAPSPARTIAL (SR9470): `fill-gaps partial` / `fill-gaps-before partial` the clamped walk (file tail); STRIAFILLGAPSBEFORE (SR9446): `fill-gaps-before` the in-edge walk; STRIAFILLGAPSALL (SR9420): `fill-gaps` over the selection's track (file tail)
     }
 }
 
@@ -11276,11 +11276,11 @@ impl EditorState {
 // clips, so the later picks' indices hold across the loop and the selection needs no re-pick.
 impl EditorState {
     /// STRIACLIPFILLGAPMORE: fill the gap on `edge`'s side of every selected clip, last clip first, one commit.
-    pub fn fill_set(&mut self, edge: Edge) -> Result<(), EditError> {
+    pub fn fill_set(&mut self, edge: Edge, partial: bool) -> Result<(), EditError> { // STRIAFILLGAPPARTIAL (SR9498): `partial` passed to the ONE `fill_step` (file tail)
         self.selection.ok_or(EditError::NoClip)?;
         let mut tl = self.timeline.clone();
         for pick in crate::picks_desc(&self.timeline, &self.set)? {
-            tl = fill_step(&tl, pick, edge, false)?; // STRIAFILLGAPSPARTIAL (SR9470): the single-clip words fill whole gaps only
+            tl = fill_step(&tl, pick, edge, partial)?; // STRIAFILLGAPPARTIAL (SR9498): the single-clip words pass their mode; STRIAFILLGAPSPARTIAL (SR9470)
         }
         self.commit(tl);
         Ok(())
@@ -12704,8 +12704,8 @@ fn fill_gap_left(tl: &Timeline, (t, i): (usize, usize), edge: Edge) -> i64 {
 fn fill_gaps_split(v: &str) -> Option<(&str, Edge, &str)> {
     let (word, rest) = v.split_once(' ').unwrap_or((v, ""));
     let edge = match word {
-        "fill-gaps" => Edge::Out,
-        "fill-gaps-before" => Edge::In,
+        "fill-gaps" | "fill-gap" => Edge::Out, // STRIAFILLGAPPARTIAL (SR9498): the single-clip word too
+        "fill-gaps-before" | "fill-gap-before" => Edge::In, // STRIAFILLGAPPARTIAL (SR9498): the single-clip word too
         _ => return None,
     };
     Some((word, edge, rest.trim()))
@@ -13147,3 +13147,11 @@ mod striamarkerrenumber_tests {
         assert_eq!(names(&s), alloc::vec![(3, "Intro"), (9, "m2"), (12, "M1"), (15, "M2")]);
     }
 }
+
+// ---- STRIAFILLGAPPARTIAL (LEDGER SR9498): `fill-gap partial` / `fill-gap-before partial` (named tail block) ----
+// The single-clip words take SR9470's argument too: `fill_gaps_split` (THE args fn) knows all four fill words, so
+// `fill_gaps_args` and `fill_gaps_bad_arg` serve them; the word tells the walk (`fill-gaps*`) from the set (`fill-gap*`).
+// `fill-gap partial` runs `fill_set(edge, true)`: every selected clip through the ONE `fill_step` in its partial mode
+// (the gap clamped to the source's room), ONE commit. A selected clip with no room at all still refuses the whole word,
+// nothing moved (SR9379's set rule; owed NLE-FILL-GAP-PARTIAL-SKIP). Without the argument both words read as before.
+// No new fn: the parser, the refusal text, the clamp and the commit are the parents'.

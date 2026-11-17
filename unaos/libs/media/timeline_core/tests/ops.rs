@@ -8994,10 +8994,10 @@ fn striafillgapspartial_args() {
     assert_eq!(fill_gaps_args("fill-gaps-before"), Some(("fill-gaps-before", Edge::In, false)));
     assert_eq!(fill_gaps_args("fill-gaps-before partial"), Some(("fill-gaps-before", Edge::In, true)));
     assert_eq!(fill_gaps_args("fill-gaps bogus"), None);
-    assert_eq!(fill_gaps_args("fill-gap partial"), None);
+    assert_eq!(fill_gaps_args("fill-gap partial"), Some(("fill-gap", Edge::Out, true))); // STRIAFILLGAPPARTIAL (SR9498): the args fn knows the single-clip words
     assert_eq!(fill_gaps_bad_arg("fill-gaps bogus").as_deref(), Some("fill-gaps: 'bogus' is not partial"));
     assert_eq!(fill_gaps_bad_arg("fill-gaps-before 3").as_deref(), Some("fill-gaps-before: '3' is not partial"));
-    assert_eq!((fill_gaps_bad_arg("fill-gaps"), fill_gaps_bad_arg("fill-gaps partial"), fill_gaps_bad_arg("fill-gap x")), (None, None, None));
+    assert_eq!((fill_gaps_bad_arg("fill-gaps"), fill_gaps_bad_arg("fill-gaps partial"), fill_gaps_bad_arg("fill-gap x").as_deref()), (None, None, Some("fill-gap: 'x' is not partial"))); // STRIAFILLGAPPARTIAL (SR9498): refused by name
     println!("striafillgapspartial: args ok; {}", fill_gaps_bad_arg("fill-gaps bogus").unwrap());
 
 // ---- STRIASELECTSAMEATTRS (LEDGER SR9480): select every clip whose values equal the primary's (named tail block) ----
@@ -9058,4 +9058,61 @@ fn striaselectherekind_filters_by_track_kind() {
     assert_eq!(st.verb("select-here"), Some(Ok(())), "the bare word as before");
     assert_eq!(st.set.clone(), vec![(0, 1)]);
     assert_eq!((&st.timeline, st.undo_depth()), (&doc, 0), "a selection word: no edit, no step");
+}
+
+// ---- STRIAFILLGAPPARTIAL (LEDGER SR9498): `fill-gap partial` / `fill-gap-before partial` (named tail block) ----
+
+/// SR9470's short-B track (B 0..10 of a 12-tick source, a 10-tick gap after it): `fill-gap partial` on B trims it out to
+/// its source's end (B ends at 32) in ONE undo step, where the bare word refuses trim_out's own way and nothing moves;
+/// X and B selected together fill in ONE commit, X whole and B as far as its source allows.
+#[test]
+fn striafillgappartial_out_edge_set() {
+    use timeline_core::editor::{Edge, EditorState, fill_gaps_args};
+    let mut tl = Timeline::new(25);
+    let a = tl.add_source("A", 100);
+    let b = tl.add_source("B", 12);
+    tl.add_track(Kind::Video);
+    tl.tracks[0].clips = vec![Clip::new(a, 10, 20, 5), Clip::new(b, 0, 10, 20), Clip::new(a, 10, 20, 40)];
+    tl.validate().unwrap();
+    assert_eq!(fill_gaps_args("fill-gap partial"), Some(("fill-gap", Edge::Out, true)));
+    assert_eq!(fill_gaps_args("fill-gap-before"), Some(("fill-gap-before", Edge::In, false)));
+    let mut st = EditorState::new(tl.clone());
+    st.select(0, 1).unwrap();
+    let refusal = tl.trim_out(0, 1, 20).unwrap_err();
+    assert_eq!(st.verb("fill-gap"), Some(Err(refusal)));
+    assert_eq!((st.timeline.clone(), st.undo_depth()), (tl.clone(), 0));
+    assert_eq!(st.verb("fill-gap partial"), Some(Ok(())));
+    assert_eq!((st.timeline.clone(), st.undo_depth()), (tl.trim_out(0, 1, 12).unwrap(), 1));
+    assert_eq!(st.timeline.tracks[0].clips[1].end(), 32);
+    assert!(st.undo());
+    assert_eq!(st.timeline, tl);
+    st.select_many(&[(0, 0), (0, 1)], false);
+    assert_eq!(st.verb("fill-gap partial"), Some(Ok(())));
+    assert_eq!((st.timeline.clone(), st.undo_depth()), (tl.trim_out(0, 1, 12).unwrap().trim_out(0, 0, 25).unwrap(), 1));
+    println!("striafillgappartial: fill-gap partial B -> end 32; bare {refusal}; X+B one commit");
+}
+
+/// `fill-gap-before partial`: a clip with 3 source ticks before its in point and a 15-tick gap moves its start back 3; a
+/// clip with no room (`src_in` 0) refuses trim_in's own way, alone or in the selection set, and nothing moves.
+#[test]
+fn striafillgappartial_in_edge_and_no_room() {
+    use timeline_core::editor::EditorState;
+    let mut tl = Timeline::new(25);
+    let a = tl.add_source("A", 100);
+    tl.add_track(Kind::Video);
+    tl.tracks[0].clips = vec![Clip::new(a, 0, 10, 5), Clip::new(a, 3, 13, 30)];
+    tl.validate().unwrap();
+    let mut st = EditorState::new(tl.clone());
+    st.select(0, 1).unwrap();
+    assert_eq!(st.verb("fill-gap-before partial"), Some(Ok(())));
+    assert_eq!((st.timeline.clone(), st.undo_depth()), (tl.trim_in(0, 1, 0).unwrap(), 1));
+    assert_eq!(st.timeline.tracks[0].clips[1].at, 27);
+    assert!(st.undo());
+    let refusal = tl.trim_in(0, 0, -5).unwrap_err();
+    st.select(0, 0).unwrap();
+    assert_eq!(st.verb("fill-gap-before partial"), Some(Err(refusal)));
+    st.select_many(&[(0, 0), (0, 1)], false);
+    assert_eq!(st.verb("fill-gap-before partial"), Some(Err(refusal)));
+    assert_eq!((st.timeline.clone(), st.undo_depth()), (tl, 0));
+    println!("striafillgappartial: fill-gap-before partial -> at 27; no room {refusal}");
 }

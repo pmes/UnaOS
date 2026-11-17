@@ -17598,7 +17598,7 @@ impl Face {
     fn fill_gaps_word(&mut self, v: &str) -> Option<bool> {
         let Some((w, edge, partial)) = timeline_core::editor::fill_gaps_args(v) else { // STRIAFILLGAPSPARTIAL (SR9470): the word and `partial` (timeline_core editor.rs tail); STRIAFILLGAPSBEFORE (SR9446): the in-edge twin rides this fn
             return timeline_core::editor::fill_gaps_bad_arg(v).map(|e| { self.last_error = Some(e); true }); // STRIAFILLGAPSPARTIAL (SR9470): another argument is refused by name, nothing changed
-        }; // STRIAFILLGAPSPARTIAL (SR9470): the let-else
+        }; if !w.starts_with("fill-gaps") { return None; } // STRIAFILLGAPPARTIAL (SR9498): `fill-gap[-before] [partial]` rides THE verb dispatch (`state.verb`); STRIAFILLGAPSPARTIAL (SR9470): the let-else
         match self.state.fill_gaps_with(edge, partial) { // STRIAFILLGAPSPARTIAL (SR9470): the walk with its mode
             Ok((filled, parts, skipped)) => { // STRIAFILLGAPSPARTIAL (SR9470): part fills counted apart
                 self.last_error = None;

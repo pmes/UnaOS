@@ -28190,3 +28190,24 @@ fn striagapshortest_verb() {
     assert_eq!((face.state.timeline.clone(), face.state.undo_depth(), face.dirty()), (tl0, 0, false));
     println!("striagapshortest: VERBS[{}] = gap-shortest", pos("gap-shortest").unwrap_or(0));
 }
+
+// ---- STRIAFILLGAPPARTIAL (LEDGER SR9498): the face's `fill-gap partial` / `fill-gap <other>` (named tail block) ----
+
+/// The face refuses `fill-gap bogus` by name with nothing changed; `fill-gap partial` on synth B (room enough) is the
+/// bare word's edit through THE verb dispatch, no error and no note (the single-clip words leave none).
+#[test]
+fn striafillgappartial_face_word() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.select(0, 1).unwrap();
+    let note0 = face.note.clone();
+    assert!(face.verb("fill-gap bogus"));
+    assert_eq!(face.last_error.take().as_deref(), Some("fill-gap: 'bogus' is not partial"));
+    assert_eq!((face.state.timeline.clone(), face.state.undo_depth()), (tl0.clone(), 0));
+    assert!(face.verb("fill-gap partial"));
+    assert_eq!(face.last_error.take(), None);
+    assert_eq!(face.note, note0);
+    assert_eq!((face.state.timeline.clone(), face.state.undo_depth()), (tl0.trim_out(0, 1, 15).unwrap(), 1));
+    println!("striafillgappartial: face fill-gap partial -> B end 25; bogus refused by name");
+}
