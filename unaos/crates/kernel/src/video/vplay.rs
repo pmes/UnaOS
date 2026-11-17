@@ -1054,7 +1054,7 @@ fn edl_run(jid: u32, path: &str, seek_ms: u64, rep: &mut EdlReport) -> Result<()
         );
         reels.reels.push(Reel { id: s.id, d, v, a });
     }
-    let steps = timeline_core::schedule::schedule(tl, 0..tl.end(), &reels).map_err(|e| ("schedule-refused", Some(alloc::format!("schedule: {}", e))))?;
+    let steps = timeline_core::schedule::schedule(tl, 0..tl.end_playing(), &reels).map_err(|e| ("schedule-refused", Some(alloc::format!("schedule: {}", e))))?; // STRIACLIPOFFMORE (SR9219): the programme's end
     rep.reels = reels.reels.len(); super::export::set_reels(jid, tl.reels_colour(|id| reels.get(id).and_then(|r| r.v.as_ref()).and_then(|v| v.1.colour))); // EXPORTCOLOURPRIM (rmbp-ledger B979): the reels' one primaries / transfer pair, the export file's (video/export.rs)
     rep.clips = tl.tracks.iter().map(|t| t.clips.len()).sum();
     rep.steps = steps.len();
@@ -1070,7 +1070,7 @@ fn edl_run(jid: u32, path: &str, seek_ms: u64, rep: &mut EdlReport) -> Result<()
     };
     let out_ms = |t: i64| (tl.tb.to_ns(t).max(0) as u64) / 1_000_000;
     let vcount = steps.iter().filter(|s| s.kind == Kind::Video).count() as u64;
-    let facts = Facts { codec, w: fw, h: fh, fps_x100: (tl.tb.den * 100 / tl.tb.num.max(1)) as u32, dur_ms: out_ms(tl.end()), frames: vcount, audio: "none", audio_ok: false };
+    let facts = Facts { codec, w: fw, h: fh, fps_x100: (tl.tb.den * 100 / tl.tb.num.max(1)) as u32, dur_ms: out_ms(tl.end_playing()), frames: vcount, audio: "none", audio_ok: false }; // STRIACLIPOFFMORE (SR9219): the programme's end
     match JOB.lock().as_mut().filter(|j| j.jid == jid) {
         Some(j) => j.facts = Some(facts),
         None => return Err(("superseded", None)),
@@ -1430,7 +1430,7 @@ mod snd {
     /// The EDL's sound (see the section head); a refusal leaves the pictures playing silent.
     pub fn open(reels: &Reels, tl: &timeline_core::Timeline, seek_ms: u64) {
         *SND.lock() = None;
-        let runs = match timeline_core::schedule::audio_runs(tl, 0..tl.end(), reels) {
+        let runs = match timeline_core::schedule::audio_runs(tl, 0..tl.end_playing(), reels) { // STRIACLIPOFFMORE (SR9219): the programme's end
             Ok(r) => r,
             Err(e) => {
                 serial_println!("[nle] audio refused (schedule: {})", e);

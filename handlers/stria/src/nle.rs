@@ -483,7 +483,7 @@ impl Aud {
 
 /// Render output ticks `range` of `tl` (see the module docs).
 pub fn render(tl: &Timeline, range: std::ops::Range<i64>, sources: &Sources, sink: &mut dyn RenderSink) -> Result<RenderReport, RenderError> {
-    let steps = schedule(tl, range.clone(), sources).map_err(RenderError::Schedule)?;
+    let on = tl.playing(); let tl: &Timeline = &on; let steps = schedule(tl, range.clone(), sources).map_err(RenderError::Schedule)?; // STRIACLIPOFFMORE (SR9219): ONE playing view per render (timeline_core `Timeline::playing`): the schedule, the audio runs and the render's own reads
     let runs = audio_runs(tl, range, sources).map_err(RenderError::Schedule)?;
     let mut r = RenderReport::default();
     let mut afmt: Option<(u32, u16)> = None;

@@ -333,7 +333,7 @@ pub fn paint_in(st: &EditorState, l: Layout, order: Order, mut labels: Option<&m
             c.rect(x0 + 1, y0 + 2, x1 - 1, y1 - 2, off_colour(opacity_colour(clip_colour(clip.src.0, track.kind), ROW[row % 2], clip.opacity_at(st.playhead)), ROW[row % 2], clip.off)); // STRIACLIPDISABLE (SR9199): an off clip's body dimmed (file tail); STRIAOPACITYKEYSFACE (SR9085): a keyed clip's shade is its curve at the playhead; STRIAOPACITYFACE (SR898): the body at its opacity (file tail)
             if let (Some(text), Some(src)) = (labels.as_mut(), tl.source(clip.src)) {
                 let label = if src.size_policy == crate::SizePolicy::Letterbox { src.reel.clone() } else { alloc::format!("{} {}", src.reel, src.size_policy.name()) }; // NLESIZEPOLICYUI (SR402): the reel's policy as a token
-                text.text(&mut c, &opacity_label(label, clip.opacity_at(st.playhead)), x0 as f32 + 4.0, y0 as f32 + 15.0, ((x0 + 1) as i32, (x1 - 1) as i32)); // STRIAOPACITYKEYSFACE (SR9085): a keyed clip's label reads its curve at the playhead; STRIAOPACITYMORE (SR958): the label names a non-opaque clip's percent (file tail)
+                text.text(&mut c, &off_label(opacity_label(label, clip.opacity_at(st.playhead)), clip.off), x0 as f32 + 4.0, y0 as f32 + 15.0, ((x0 + 1) as i32, (x1 - 1) as i32)); // STRIACLIPOFFMORE (SR9219): an off clip's label says `off` (file tail); STRIAOPACITYKEYSFACE (SR9085): a keyed clip's label reads its curve at the playhead; STRIAOPACITYMORE (SR958): the label names a non-opaque clip's percent (file tail)
             }
         }
     }
@@ -1260,4 +1260,13 @@ pub const OFF_SHADE: u8 = 35;
 /// STRIACLIPDISABLE: `c` dimmed toward `row` when `off`; `c` itself otherwise.
 pub fn off_colour(c: [u8; 4], row: [u8; 4], off: bool) -> [u8; 4] {
     if off { opacity_colour(c, row, OFF_SHADE) } else { c }
+}
+
+// ---- STRIACLIPOFFMORE (LEDGER SR9219): an off clip's label says off (named tail block) ----
+// An off clip is labelled `<label> off` (after SR958's percent token); a clip that is on keeps its label, so every
+// labelled golden records the same strings. Both faces label through `paint_in`'s `Text` hook.
+
+/// STRIACLIPOFFMORE: `label` with ` off` appended when `off`; `label` itself otherwise.
+pub fn off_label(label: alloc::string::String, off: bool) -> alloc::string::String {
+    if off { alloc::format!("{label} off") } else { label }
 }

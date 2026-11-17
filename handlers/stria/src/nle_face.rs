@@ -115,7 +115,7 @@ impl RenderSink for OneFrame {
 /// The frame tick `t` shows: `stria::nle::render` of `t..t+1` over the video tracks (the audio is not this face's).
 /// `None` when nothing on the timeline sizes a frame there.
 pub fn preview(tl: &Timeline, sources: &Sources, t: i64) -> Result<Option<Still>, RenderError> {
-    let mut video = tl.clone();
+    let mut video = tl.playing().into_owned(); // STRIACLIPOFFMORE (SR9219): the preview's one copy is the playing view (timeline_core `Timeline::playing`)
     video.tracks.retain(|tr| tr.kind == Kind::Video);
     if video.tracks.is_empty() {
         return Ok(None);
@@ -283,7 +283,7 @@ impl Face {
             return false;
         }
         let ph = self.state.playhead;
-        if (self.rate > 0 && ph >= self.state.timeline.end()) || (self.rate <= 0 && ph <= 0) {
+        if (self.rate > 0 && ph >= self.state.timeline.end_playing()) || (self.rate <= 0 && ph <= 0) { // STRIACLIPOFFMORE (SR9219): play stops at the programme's end
             self.playing = false; self.sync_audio(); // NLEPLAYAUDIO (SR676)
             return true;
         }
@@ -388,7 +388,7 @@ pub const KEYS: &[(&str, &str)] = &[
     ("Meta+Shift+less", "slide-10"),
     ("Ctrl+Shift+greater", "slide+10"),
     ("Meta+Shift+greater", "slide+10"),
-    ("8", "opacity-"), ("9", "opacity+"), // STRIAOPACITYMORE (SR958): 8 / 9 (text keys) step the selection's opacity through the VERBS words
+    ("8", "opacity-"), ("9", "opacity+"), ("E", "clip-off"), // STRIACLIPOFFMORE (SR9219): E (Shift+e, text) switches the selection off / on through the VERBS word; STRIAOPACITYMORE (SR958): 8 / 9 (text keys) step the selection's opacity through the VERBS words
     ("?", "help"), // NLE5DKEYSHELP (SR744): `?` (Shift+/, text) shows the keys help over the timeline band (file tail)
 ];
 /// The wheel delta one zoom step takes (the AppKit surface sends 3 per notch).
@@ -1327,7 +1327,7 @@ impl Face {
     /// there, so a track's meter reads its share of what is sent and the master the sum). A reverse shuttle (`n <= 0`)
     /// renders no audio: the meters fall to nothing. An error is the face's `last_error` and resets them.
     pub fn feed_meters(&mut self, from: i64, n: i64) {
-        let end = (from + n).min(self.state.timeline.end());
+        let end = (from + n).min(self.state.timeline.end_playing()); // STRIACLIPOFFMORE (SR9219): the programme's end
         if n <= 0 || end <= from {
             self.meters.reset();
             return;
@@ -1877,7 +1877,7 @@ impl Face {
             }
         }
         let ph = self.state.playhead;
-        let end = (ph + self.rate).min(self.state.timeline.end());
+        let end = (ph + self.rate).min(self.state.timeline.end_playing()); // STRIACLIPOFFMORE (SR9219): the programme's end
         self.play.shown = None;
         if end <= ph {
             self.playing = false;
@@ -2145,7 +2145,7 @@ impl Face {
             return Err(format!("unknown format {fmt} ({})", VIDEO_NAMES.join("|")));
         }
         self.range_check(&range)?; std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-        let span = range.clone().unwrap_or(0..self.state.timeline.end()); let (done, total, cancel) = (Arc::new(AtomicU64::new(0)), Arc::new(AtomicU64::new(crate::nle_export::export_total(&self.state.timeline, &span))), Arc::new(AtomicBool::new(false))); // NLE5DEXPORTMESSAGEETATOTAL (SR820): the range resolved once, the total seeded before the spawn
+        let span = range.clone().unwrap_or(0..self.state.timeline.end_playing()); let (done, total, cancel) = (Arc::new(AtomicU64::new(0)), Arc::new(AtomicU64::new(crate::nle_export::export_total(&self.state.timeline, &span))), Arc::new(AtomicBool::new(false))); // STRIACLIPOFFMORE (SR9219): the whole span ends at the programme's end; NLE5DEXPORTMESSAGEETATOTAL (SR820): the range resolved once, the total seeded before the spawn
         let (d, t, c) = (Arc::clone(&done), Arc::clone(&total), Arc::clone(&cancel));
         let video = fmt.to_string(); let (tl, sources, path, fmt, span) = (self.state.timeline.clone(), Arc::clone(&self.sources), dir.to_path_buf(), fmt.to_string(), span);
         let handle = std::thread::Builder::new()
@@ -2290,15 +2290,15 @@ impl Face {
     /// The range is empty when an edit shortened the timeline to the in mark or before it ([`Face::range_check`] refuses).
     pub fn export_range(&self) -> Option<std::ops::Range<i64>> {
         match self.state.timeline.marks { // NLE5DRANGESAVE (SR723)
-            (Some(a), Some(b)) => Some(a..b.min(self.state.timeline.end()).max(a)),
+            (Some(a), Some(b)) => Some(a..b.min(self.state.timeline.end_playing()).max(a)), // STRIACLIPOFFMORE (SR9219): clamped to the programme's end
             _ => None,
         }
     }
     /// A marked range holding no tick of the timeline is refused by name (no directory made, no thread).
     fn range_check(&self, range: &Option<std::ops::Range<i64>>) -> Result<(), String> {
         match (range, self.state.timeline.marks.0, self.state.timeline.marks.1) { // NLE5DRANGESAVE (SR723)
-            (Some(r), Some(a), Some(b)) if r.is_empty() => Err(format!("the marks {a}..{b} are past the timeline's end {}", self.state.timeline.end())),
-            _ => Ok(()),
+            (Some(r), Some(a), Some(b)) if r.is_empty() => Err(format!("the marks {a}..{b} are past the timeline's end {}", self.state.timeline.end_playing())), // STRIACLIPOFFMORE (SR9219): the programme's end
+            (None, _, _) if self.state.timeline.end() > 0 && self.state.timeline.end_playing() == 0 => Err("nothing plays: every clip is off".to_string()), _ => Ok(()), // STRIACLIPOFFMORE (SR9219): an empty programme refused by name
         }
     }
 }
@@ -2605,7 +2605,7 @@ pub const HELP: &[(&str, &str)] = &[
     ("slip+10", "slip the clip 10 frames on"),
     ("slide-10", "slide the clip 10 frames earlier"),
     ("slide+10", "slide the clip 10 frames later"),
-    ("opacity-", "selection 10 % more transparent"), ("opacity+", "selection 10 % more opaque"), // STRIAOPACITYMORE (SR958)
+    ("opacity-", "selection 10 % more transparent"), ("opacity+", "selection 10 % more opaque"), ("clip-off", "switch the selection off / on"), // STRIACLIPOFFMORE (SR9219); STRIAOPACITYMORE (SR958)
     ("help", "show / hide this help"),
 ];
 /// NLE5DKEYSHELP (SR744): the help's inset from the band's top and left (px).
