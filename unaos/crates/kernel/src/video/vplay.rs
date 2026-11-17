@@ -2248,7 +2248,7 @@ fn drag_word(k: timeline_core::view::DragKind) -> &'static str {
         DragKind::TrimOut => "trim-out",
         DragKind::Move => "move",
         DragKind::Marquee => "marquee",
-        DragKind::Scrub => "scrub", DragKind::TransitionIn => "transition-in", DragKind::TransitionOut => "transition-out", DragKind::Slip => "slip", DragKind::Slide => "slide", DragKind::OpacityKey => "opacity-key", // STRIAOPACITYDRAGPT (SR9113): the arm only; the Player never begins one (edit_press calls begin_with)
+        DragKind::Scrub => "scrub", DragKind::TransitionIn => "transition-in", DragKind::TransitionOut => "transition-out", DragKind::Slip => "slip", DragKind::Slide => "slide", DragKind::OpacityKey => "opacity-key", // STRIAOPACITYDRAGPT (SR9113) / STRIAKOPACITYDRAG (SR9139): begun by edit_press (edit_begin_opacity)
     }
 }
 
@@ -2262,7 +2262,7 @@ pub fn edit_press(path: &str, x: usize, y: usize) -> bool {
     let d = {
         let Some(mut g) = EDIT.try_lock() else { return false };
         let Some(e) = g.as_mut().filter(|e| e.path == path) else { return false };
-        let Some(d) = timeline_core::view::Drag::begin_with(&mut e.st, l, x as f64, (y - y0) as f64, false, false, false) else { return false };
+        let Some(d) = edit_begin_opacity(&mut e.st, l, x as f64, (y - y0) as f64) else { return false }; // STRIAKOPACITYDRAG (SR9139): the selected video clip's opacity point before begin_with (file tail)
         d
     };
     *DRAG.lock() = Some((y0, d)); BAND_DIRTY.store(true, Ordering::Release); // NLE6DRAGSNAP (rmbp-ledger B977): the selection shows (file tail)
@@ -2686,4 +2686,21 @@ fn mix_what(tl: &timeline_core::Timeline, s: &timeline_core::schedule::Step) -> 
 /// STRIAOPACITYNEXT: the refusal line's subject and tail for [`EdlReport::mix_what`].
 fn refuse_words(what: &str) -> (&'static str, &'static str) {
     if what == "opacity" { ("opacity", "; the top clip shows opaque") } else { ("transition", "") }
+}
+
+// ---- STRIAKOPACITYDRAG (LEDGER SR9139): the Player's press begins the opacity point drag (named tail block) ----
+// handlers.md §5 NLE5b's NLE-OPACITY-KEYS-DRAG-KERNEL. [`edit_press`] called only `Drag::begin_with`, so a press on the
+// selected video clip's painted opacity curve began a move and its points could not be reached. [`edit_begin_opacity`] tries
+// timeline_core's `view::Drag::begin_opacity_key` first (the host face's order; the Player passes no modifiers, so the host's
+// Shift / Ctrl / Cmd gate has nothing to read here), then `begin_with`; the motion, the band's `Drag::shown` preview, the
+// release ([`edit_drag_end`]: `Drag::finish` -> `set_selected_opacity_keys`, ONE undo step) and [`edit_save`] (`* UNA
+// ALPHAKEYS`) are the existing road. Wire: `[nle] drag press opacity-key at=<tick> track=<n> clip=<n>`, then `[nle] drag
+// opacity-key from=<t> to=<t> snapped=none clips=<n> undo=<n> saved=<bytes>` | `unchanged` (a click on a point) | `refused
+// (<why>)` (a full clip). At the fold with STRIAKGAINENV (SR9111) this fn goes: its first call moves into `Drag::begin_grab`.
+
+/// STRIAKOPACITYDRAG (SR9139): the press's begin on the Player's editor state: the selected video clip's opacity point or
+/// curve, else `begin_with` (no modifiers).
+fn edit_begin_opacity(st: &mut timeline_core::editor::EditorState, l: timeline_core::view::Layout, x: f64, y: f64) -> Option<timeline_core::view::Drag> {
+    use timeline_core::view::Drag;
+    Drag::begin_opacity_key(st, l, x, y).or_else(|| Drag::begin_with(st, l, x, y, false, false, false))
 }
