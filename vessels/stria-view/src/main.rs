@@ -522,6 +522,7 @@ fn transport() -> TetraNode {
         button("rows-up", "Rows Up"), button("rows-down", "Rows Down"), // STRIATRACKHEIGHTSCROLL (SR9356): the tracks band's first shown row one up / down (THE `rows-up` / `rows-down` verbs, view only)
         button("view-info", "View ?"), // STRIAVIEWINFO (SR9449): the shown time span and rows on the note (THE `view-info` verb, view only)
         button("select-view", "Select View"), // STRIASELECTVIEW (SR9473): the clips wholly in view selected (THE `select-view` verb, view only)
+        button("view-selection", "View Selection"), // STRIAVIEWSELECTION (SR9490): the selection brought into view, playhead kept (THE `view-selection` verb, view only)
         button("help", "?"), // NLE5DKEYSHELPBUTTON (SR765): the keys help overlay on / off (THE `help` verb, like `?`)
     ])
 }
@@ -1141,5 +1142,31 @@ mod striaselectview_tests {
         assert_eq!(face.note.as_deref(), Some("select-view: 6 clips selected"));
         assert_eq!((face.state.set.len(), face.state.undo_depth(), face.dirty()), (6, 0, false));
         println!("striaselectview: button -> {:?}", face.note);
+    }
+}
+
+// ---- STRIAVIEWSELECTION (LEDGER SR9490): the `View Selection` button (named tail block) ----
+
+#[cfg(test)]
+mod striaviewselection_tests {
+    use super::*;
+
+    /// `View Selection` sits before help and fires `view-selection`: at 32 px per tick with (1,2) [25,35) selected the
+    /// page starts at 25, the playhead stays at 0, no error.
+    #[test]
+    fn striaviewselection_button() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
+        let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
+        let pos = |w: &str| ids.iter().position(|i| i == w);
+        assert!(pos("view-selection").is_some_and(|i| Some(i) < pos("help")));
+        face.state.zoom = 32;
+        face.state.select(1, 2).unwrap();
+        let errors = drive(&mut face, "view-selection");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.note.as_deref(), Some("view-selection: showing 00:00:01:00 .. 00:00:01:09, row 2"));
+        assert_eq!((face.layout().t0, face.state.playhead, face.state.undo_depth(), face.dirty()), (25, 0, 0, false));
+        println!("striaviewselection: button -> {:?}", face.note);
     }
 }
