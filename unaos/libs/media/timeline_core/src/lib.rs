@@ -386,6 +386,8 @@ pub enum EditError {
     OpacityKey,
     /// STRIATRACKCLEAR (SR9321): `track-clear` with no selected clip and no row index, a row word that is not a number, or an extra word.
     TrackClear,
+    /// STRIATRACKCLEARMARKS (SR9380): `track-clear-marks` with the in or the out mark unset.
+    NoMarks,
 }
 
 impl core::fmt::Display for EditError {
@@ -409,6 +411,7 @@ impl core::fmt::Display for EditError {
             EditError::Opacity => "opacity is a percent 0..=100, and video only",
             EditError::OpacityKey => "no opacity key here: a selected video clip under the playhead, at most 8 keys",
             EditError::TrackClear => "no track to clear: select a clip on it, or name its row",
+            EditError::NoMarks => "no in or out mark is set",
         })
     }
 }

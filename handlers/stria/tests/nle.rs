@@ -3931,7 +3931,7 @@ fn striakopacityrunline_adopt_keeps_its_size_on_the_kept_ticks() {
 fn striatrackclear_face_clears_the_selected_track() {
     use stria::nle_face::{EditorState, Face, PixelOrder, VERBS, synth_fixture};
     let pos = |w: &str| VERBS.iter().position(|v| *v == w);
-    assert_eq!(pos("track-clear").map(|i| i + 3), pos("help")); // STRIATRACKCLEARSIDE (SR9359): `track-clear-after` / `track-clear-before` now sit between it and help
+    assert_eq!(pos("track-clear").map(|i| i + 4), pos("help")); // STRIATRACKCLEARMARKS (SR9380): `track-clear-marks` sits before help too; STRIATRACKCLEARSIDE (SR9359): `track-clear-after` / `track-clear-before` now sit between it and help
     let (tl0, src) = synth_fixture();
     let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
     assert!(face.verb("track-clear"));
@@ -3956,7 +3956,7 @@ fn striatrackclearside_face_words() {
     use stria::nle_face::{EditorState, Face, PixelOrder, VERBS, synth_fixture};
     let pos = |w: &str| VERBS.iter().position(|v| *v == w);
     assert_eq!(pos("track-clear-after").map(|i| i + 1), pos("track-clear-before"));
-    assert_eq!(pos("track-clear-before").map(|i| i + 1), pos("help"));
+    assert_eq!(pos("track-clear-before").map(|i| i + 2), pos("help")); // STRIATRACKCLEARMARKS (SR9380): `track-clear-marks` sits between it and help
     let (tl0, src) = synth_fixture();
     let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
     face.state.select(0, 1).unwrap();
@@ -3972,4 +3972,30 @@ fn striatrackclearside_face_words() {
     assert!(face.verb("track-clear-before"));
     assert_eq!(face.last_error.take(), Some(format!("track-clear-before: {}", timeline_core::EditError::TrackClear)));
     println!("striatrackclearside: after 12 drops V1's clip at 25, before 12 drops A1's clip at 0");
+}
+
+// ---- STRIATRACKCLEARMARKS (LEDGER SR9380): the track-clear-marks word on the face (named tail block) ----
+
+/// `track-clear-marks` is the VERBS word right before `help`; on `synth_fixture` with V1's B[10,20) selected it is refused
+/// by name with no marks, and with the marks at 10..35 it drops V1's B and its clip at 25 (A at 0 kept), A1 untouched,
+/// one undo step past the marks' own.
+#[test]
+fn striatrackclearmarks_face_word() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, VERBS, synth_fixture};
+    let pos = |w: &str| VERBS.iter().position(|v| *v == w);
+    assert_eq!(pos("track-clear-before").map(|i| i + 1), pos("track-clear-marks"));
+    assert_eq!(pos("track-clear-marks").map(|i| i + 1), pos("help"));
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.select(0, 1).unwrap();
+    assert!(face.verb("track-clear-marks"));
+    assert_eq!(face.last_error.take(), Some(format!("track-clear-marks: {}", timeline_core::EditError::NoMarks)));
+    assert_eq!(face.state.timeline, tl0);
+    face.state.set_marks((Some(10), Some(35))).unwrap();
+    assert!(face.verb("track-clear-marks"));
+    assert_eq!(face.last_error.take(), None);
+    assert_eq!(face.state.timeline.tracks[0].clips, tl0.tracks[0].clips[..1].to_vec());
+    assert_eq!(face.state.timeline.tracks[1], tl0.tracks[1]);
+    assert_eq!(face.state.undo_depth(), 2);
+    println!("striatrackclearmarks: marks 10..35 drop V1's B and its clip at 25, A at 0 kept");
 }
