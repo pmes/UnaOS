@@ -24449,4 +24449,63 @@ fn striacopyherekeys_chord_copies_here_one_undo() {
     assert!(!face.help_shown());
     assert_eq!(face.state.timeline, tl);
     println!("striacopyherekeys: Ctrl+Alt+Shift+D copy-here of B at 30 one undo; none selected -> {}", EditError::NoClip);
+// ---- STRIACLIPSTOTRACK (LEDGER SR9381): `clips-to <label>` (named tail block) ----
+
+/// The V1 / V2 / V3 / A1 / A2 timeline for the `clips-to` tests: one clip on V1 at 0, one on A1 at 0, primary V1.
+fn striaclipstotrack_face(set: &[(usize, usize)]) -> (stria::nle_face::Face, Timeline, SourceId) {
+    use stria::nle_face::{EditorState, Face, PixelOrder};
+    let mut tl = Timeline::new(25);
+    let a = tl.add_source("A", 50);
+    for k in [Kind::Video, Kind::Video, Kind::Video, Kind::Audio, Kind::Audio] {
+        tl.add_track(k);
+    }
+    tl.tracks[0].clips = vec![Clip::new(a, 0, 10, 0)];
+    tl.tracks[3].clips = vec![Clip::new(a, 0, 10, 0)];
+    let mut src = Sources::new(&tl);
+    src.add(a, synth_source(0, 50, 25)).unwrap();
+    let mut face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.select_many(set, false);
+    (face, tl, a)
+}
+
+/// `clips-to V3` lands the one selected V1 clip on V3 (two tracks up) as ONE undo step, and undo puts it back; with a
+/// V1 + A1 set, `clips-to V2` moves the V1 clip to V2 and the A1 clip the same one track of its own kind, to A2.
+#[test]
+fn striaclipstotrack_lands_the_primary_on_the_named_track() {
+    let (mut face, tl, a) = striaclipstotrack_face(&[(0, 0)]);
+    assert!(face.verb("clips-to V3"));
+    assert!(face.last_error.take().is_none());
+    assert!(face.state.timeline.tracks[0].clips.is_empty());
+    assert_eq!(face.state.timeline.tracks[2].clips, vec![Clip::new(a, 0, 10, 0)]);
+    assert_eq!((face.state.undo_depth(), face.state.selection), (1, Some((2, 0))));
+    assert!(face.state.undo());
+    assert_eq!(face.state.timeline, tl);
+    let (mut face, _, a) = striaclipstotrack_face(&[(0, 0), (3, 0)]);
+    assert!(face.verb("clips-to V2"));
+    assert!(face.last_error.take().is_none());
+    let t = &face.state.timeline.tracks;
+    assert!(t[0].clips.is_empty() && t[3].clips.is_empty());
+    assert_eq!((t[1].clips.clone(), t[4].clips.clone()), (vec![Clip::new(a, 0, 10, 0)], vec![Clip::new(a, 0, 10, 0)]));
+    assert_eq!((face.state.undo_depth(), face.state.set.clone()), (1, vec![(1, 0), (4, 0)]));
+    println!("striaclipstotrack: clips-to V3 -> V3 depth 1; V1+A1 set clips-to V2 -> V2 + A2");
+}
+
+/// Every refusal names itself on the message row and leaves the timeline and the undo stack as they were: the other
+/// kind `A1`, a track that is not there `V9`, a label the EDL grammar refuses `X2`, a bare `clips-to`, an extra word,
+/// the primary's own track (`SameTrack`), and nothing selected (`NoClip`).
+#[test]
+fn striaclipstotrack_refusals_by_name() {
+    use timeline_core::EditError;
+    let (mut face, tl, _) = striaclipstotrack_face(&[(0, 0)]);
+    for (w, e) in [("clips-to A1", EditError::NoTrack), ("clips-to V9", EditError::NoTrack), ("clips-to X2", EditError::NoTrack), ("clips-to", EditError::NoTrack), ("clips-to V2 V3", EditError::NoTrack), ("clips-to V1", EditError::SameTrack), ("clips-to V", EditError::SameTrack)] {
+        assert!(face.verb(w), "{w}");
+        assert_eq!(face.last_error.take(), Some(format!("{w}: {e}")));
+        assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl, 0), "{w}");
+    }
+    assert_eq!(EditError::SameTrack.to_string(), "the selection is already on that track");
+    face.state.deselect();
+    assert!(face.verb("clips-to V2"));
+    assert_eq!(face.last_error.take(), Some(format!("clips-to V2: {}", EditError::NoClip)));
+    assert_eq!(face.state.timeline, tl);
+    println!("striaclipstotrack: A1 V9 X2 bare extra -> {}; V1 V -> {}; none selected -> {}", EditError::NoTrack, EditError::SameTrack, EditError::NoClip);
 }

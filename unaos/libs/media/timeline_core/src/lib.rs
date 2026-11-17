@@ -429,7 +429,6 @@ pub enum EditError {
     /// STRIAXFORMKEYS (SR9049): a placement key word with the playhead off the selected clip, a ninth point, or no point to remove.
     XKey,
     /// STRIAOPACITYKEYS (SR9048): no selected video clip under the playhead, a clip already at the most opacity points, or no point to clear there.
-    OpacityKey,
     /// STRIAPANAUTOMATION (SR9050): a clip's pan points are full ([`PAN_KEYS_MAX`]), or there is no point to clear.
     PanKey,
     NoPoint, // STRIAPOINTNAVALL (SR9150): no point of any kind that way (point_nav)
@@ -488,6 +487,7 @@ pub enum EditError {
     /// STRIACLIPFILLGAP (SR9361): no next clip on the selected clip's track, or it butts the selected clip (no gap to fill).
     NoGap,
     Attrs, // STRIAATTRSCLIP (SR9358): `attrs-copy` with nothing selected or an extra word; `attrs-paste` with an empty slot, nothing selected, an unknown family word, or `opacity` named with only audio targets
+    OpacityKey, SameTrack, // STRIACLIPSTOTRACK (SR9381): `clips-to <label>` named the primary's own track (editor.rs tail)
 }
 
 impl core::fmt::Display for EditError {
@@ -518,7 +518,7 @@ impl core::fmt::Display for EditError {
             EditError::InsertForm => "insert / overwrite take nothing or <reel> <in> <out>", // STRIAINSERTMARKS (SR905)
             EditError::Crossfade => "the reorder changes an audio crossfade a video transition implies", EditError::Hold => "no exact one-frame hold of that length", // STRIAFREEZELEN (SR916)
             EditError::XKey => "a placement key needs the playhead on the selected clip, at most 8 points, and a point there to remove, and a keyed clip for an ease (linear|in|out|inout)",
-            EditError::OpacityKey => "no opacity key here: a selected video clip under the playhead, at most 8 keys, an ease linear|hold|in|out|inout",
+            EditError::OpacityKey => "no opacity key here: a selected video clip under the playhead, at most 8 keys, an ease linear|hold|in|out|inout", EditError::SameTrack => "the selection is already on that track", // STRIACLIPSTOTRACK (SR9381)
             EditError::PanKey => "pan points full, or no pan point there",
             EditError::NoPoint => "no point that way",
             EditError::Swap => "no clip beside it to swap with, a transition or fade on its edges, or a selection that is not one run on one track",
