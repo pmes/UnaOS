@@ -305,7 +305,7 @@ impl EditorState {
 /// NLE6KEYSLABELS (rmbp-ledger B968): `zoom0` puts the zoom back to [`ZOOM_DEFAULT`] (the kernel's `0` key).
 impl EditorState {
     pub fn verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
-        let ph = self.playhead; if let Some(r) = self.size_verb(v) { return Some(r); } if let Some(r) = self.look_verb(v) { return Some(r); } if let Some(r) = self.marker_verb(v) { return Some(r); } if let Some(r) = self.jump_verb(v) { return Some(r); } if let Some(r) = self.marker_style_verb(v) { return Some(r); } if let Some(r) = self.marker_clips_verb(v) { return Some(r); } if let Some(r) = self.marker_selection_verb(v) { return Some(r); } if let Some(r) = self.marker_clear_marks_verb(v) { return Some(r); } if let Some(r) = self.marker_keep_marks_verb(v) { return Some(r); } if let Some(r) = self.marker_trim_marks_verb(v) { return Some(r); } // STRIAMARKERTRIMMARKS (SR9512): `marker-trim-marks` (file tail); STRIAMARKERKEEPMARKS (SR9479): `marker-keep-marks` (file tail); STRIAMARKERCLEARMARKS (SR9457): `marker-clear-marks` (file tail); STRIAMARKERSELECTION (SR9418): `marker-selection` (file tail); STRIAMARKERCLIPS (SR9396): `marker-clips` (file tail); STRIAMARKERJUMPKEYSNEXT (SR984): `marker colour` / `marker range` (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` (file tail); NLESIZEPOLICYUI (SR402): the `size` words (file tail)
+        let ph = self.playhead; if let Some(r) = self.marker_trim_here_verb(v) { return Some(r); } if let Some(r) = self.size_verb(v) { return Some(r); } if let Some(r) = self.look_verb(v) { return Some(r); } if let Some(r) = self.marker_verb(v) { return Some(r); } if let Some(r) = self.jump_verb(v) { return Some(r); } if let Some(r) = self.marker_style_verb(v) { return Some(r); } if let Some(r) = self.marker_clips_verb(v) { return Some(r); } if let Some(r) = self.marker_selection_verb(v) { return Some(r); } if let Some(r) = self.marker_clear_marks_verb(v) { return Some(r); } if let Some(r) = self.marker_keep_marks_verb(v) { return Some(r); } if let Some(r) = self.marker_trim_marks_verb(v) { return Some(r); } // STRIAMARKERTRIMMARKS (SR9512): `marker-trim-marks` (file tail); STRIAMARKERKEEPMARKS (SR9479): `marker-keep-marks` (file tail); STRIAMARKERCLEARMARKS (SR9457): `marker-clear-marks` (file tail); STRIAMARKERSELECTION (SR9418): `marker-selection` (file tail); STRIAMARKERCLIPS (SR9396): `marker-clips` (file tail); STRIAMARKERJUMPKEYSNEXT (SR984): `marker colour` / `marker range` (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` (file tail); NLESIZEPOLICYUI (SR402): the `size` words (file tail)
         Some(match v {
             "prev" => {
                 self.nudge(-1);
@@ -1916,5 +1916,108 @@ mod striamarkertrimmarks_tests {
         assert_eq!(spans(&s), alloc::vec![(6, 10), (8, 6), (10, 0), (25, 0)]);
         assert_eq!((s.undo_depth(), s.marker_straddles()), (depth + 1, 1));
         assert!(!marker_trim_marks_word("marker-trim") && marker_trim_marks_word(" marker-trim-marks "));
+    }
+}
+
+// ---- STRIAMARKERTRIMHERE (LEDGER SR9529): marker-trim-here ends the covering range marker at the playhead (named tail block) ----
+// `marker-trim-here` ends the range marker that covers the playhead AT the playhead: covering is `len > 0 && at <= ph
+// && ph < at + len` (the span end exclusive, the parent chain's [`marker_side`] rule). Of several covering markers the
+// one that starts latest is chosen ([`EditorState::marker_covering`], THE one selection rule the face's note reads too).
+// Only `Timeline::range_marker(at, ph - at)` changes it (start, name and colour kept), then ONE `commit`. Refused by
+// `EditError::Marker`, neither commits: no range marker covers the playhead; the chosen marker starts AT the playhead (a
+// zero-length result would turn it into a point marker).
+
+/// STRIAMARKERTRIMHERE (SR9529): `marker-trim-here` (trimmed).
+pub fn marker_trim_here_word(v: &str) -> bool {
+    v.trim() == "marker-trim-here"
+}
+
+impl EditorState {
+    /// STRIAMARKERTRIMHERE (SR9529): the range marker covering the playhead that starts latest (cloned) and how many
+    /// range markers cover the playhead; `None` when none does. Read-only.
+    pub fn marker_covering(&self) -> Option<(crate::Marker, usize)> {
+        let ph = self.playhead;
+        let (last, n) = self.timeline.markers.iter().filter(|m| m.len > 0 && m.at <= ph && ph < m.at + m.len).fold((None, 0usize), |(_, n), m| (Some(m), n + 1));
+        last.map(|m: &crate::Marker| (m.clone(), n))
+    }
+    /// STRIAMARKERTRIMHERE (SR9529): the covering range marker ([`EditorState::marker_covering`]) ended at the playhead
+    /// (ONE commit). Refused `EditError::Marker`: none covers, or it starts at the playhead.
+    pub fn marker_trim_here(&mut self) -> Result<(), EditError> {
+        let (m, _) = self.marker_covering().ok_or(EditError::Marker)?;
+        let ph = self.playhead;
+        if m.at == ph {
+            return Err(EditError::Marker);
+        }
+        let tl = self.timeline.range_marker(m.at, ph - m.at).ok_or(EditError::Marker)?;
+        self.commit(tl);
+        Ok(())
+    }
+    /// STRIAMARKERTRIMHERE (SR9529): the word of [`EditorState::verb`]; `None` for any other word.
+    fn marker_trim_here_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
+        if !marker_trim_here_word(v) {
+            return None;
+        }
+        Some(self.marker_trim_here())
+    }
+}
+
+#[cfg(test)]
+mod striamarkertrimhere_tests {
+    use super::*;
+    use crate::{Kind, Timeline};
+
+    fn spans(s: &EditorState) -> alloc::vec::Vec<(i64, i64)> {
+        s.timeline.markers.iter().map(|m| (m.at, m.len)).collect()
+    }
+
+    /// STRIAMARKERTRIMHERE M3: B 5..15 coloured, playhead 8 -> B 5..8, name and colour kept, ONE undo step, undo
+    /// restores; with B 5..15 and C 7..17 both covering 9, C (the latest start) is trimmed to 7..9 and B is kept.
+    #[test]
+    fn striamarkertrimhere_ends_at_playhead_once() {
+        let mut tl = Timeline::new(25);
+        tl.add_track(Kind::Video);
+        let tl = tl.mark(0, "A").unwrap().mark(5, "B").unwrap().range_marker(5, 10).unwrap().colour_marker(5, 3).unwrap();
+        let mut s = EditorState::new(tl);
+        s.playhead = 8;
+        let tl0 = s.timeline.clone();
+        let depth = s.undo_depth();
+        assert_eq!(s.marker_covering().map(|(m, n)| (m.at, n)), Some((5, 1)));
+        assert_eq!(s.verb("marker-trim-here"), Some(Ok(())));
+        assert_eq!(spans(&s), alloc::vec![(0, 0), (5, 3)]);
+        let b = s.timeline.marker_at(5).unwrap();
+        assert_eq!((b.name.as_str(), b.colour), ("B", 3), "name and colour kept");
+        assert_eq!(s.undo_depth(), depth + 1);
+        assert!(s.undo());
+        assert_eq!(s.timeline, tl0);
+        let mut tl = Timeline::new(25);
+        tl.add_track(Kind::Video);
+        let tl = tl.mark(5, "B").unwrap().mark(7, "C").unwrap().range_marker(5, 10).unwrap().range_marker(7, 10).unwrap();
+        let mut s = EditorState::new(tl);
+        s.playhead = 9;
+        assert_eq!(s.marker_covering().map(|(m, n)| (m.name, n)), Some((alloc::string::String::from("C"), 2)));
+        assert_eq!(s.marker_trim_here(), Ok(()));
+        assert_eq!(spans(&s), alloc::vec![(5, 10), (7, 2)], "the latest start trimmed");
+    }
+
+    /// STRIAMARKERTRIMHERE M3: a point marker only, a playhead at a range marker's end (exclusive), past it, and ON its
+    /// start all refuse `Marker`; no refusal commits; the word is trimmed and exact.
+    #[test]
+    fn striamarkertrimhere_refusals() {
+        let mut tl = Timeline::new(25);
+        tl.add_track(Kind::Video);
+        let tl = tl.mark(2, "P").unwrap().mark(5, "B").unwrap().range_marker(5, 10).unwrap();
+        let mut s = EditorState::new(tl);
+        let depth = s.undo_depth();
+        for ph in [2, 15, 20, 0] {
+            s.playhead = ph;
+            assert_eq!(s.marker_covering(), None, "{ph}");
+            assert_eq!(s.marker_trim_here(), Err(EditError::Marker), "{ph}");
+        }
+        s.playhead = 5;
+        assert_eq!(s.marker_covering().map(|(m, n)| (m.at, n)), Some((5, 1)));
+        assert_eq!(s.verb("marker-trim-here"), Some(Err(EditError::Marker)), "on the start");
+        assert_eq!(s.undo_depth(), depth, "no refusal commits");
+        assert_eq!(spans(&s), alloc::vec![(2, 0), (5, 10)]);
+        assert!(!marker_trim_here_word("marker-trim") && marker_trim_here_word(" marker-trim-here "));
     }
 }

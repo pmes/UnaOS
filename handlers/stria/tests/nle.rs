@@ -4434,3 +4434,46 @@ fn striamarkertrimmarks_face_trims_and_notes() {
     assert_eq!(f.last_error.take().as_deref(), Some("marker-trim-marks: no marker trimmed, 1 left (its start is taken)"));
     println!("striamarkertrimmarks: no marks refused, 10..30 -> 2 trimmed, again refused; taken start -> 1 trimmed 1 left, again refused");
 }
+
+// ---- STRIAMARKERTRIMHERE (LEDGER SR9529): marker-trim-here ends the covering range marker at the playhead (named tail block) ----
+
+/// `marker-trim-here` through `Face::verb` ends the range marker covering the playhead at the playhead in ONE undo step
+/// and words its new length by the tc rule; with two covering, the latest start is trimmed and the note says so; no
+/// cover and the playhead on the start are refused by name. The word sits before `help` in VERBS.
+#[test]
+fn striamarkertrimhere_face_trims_and_notes() {
+    let help = VERBS.iter().position(|v| *v == "help").unwrap();
+    let i = VERBS.iter().position(|x| *x == "marker-trim-here").expect("marker-trim-here is a VERBS word");
+    assert!(i < help, "marker-trim-here before help");
+    let (tl, src) = synth_fixture();
+    let tl = tl.mark(5, "B").unwrap().range_marker(5, 10).unwrap();
+    let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+    assert!(f.verb("marker-trim-here"), "bare at 0: taken and refused");
+    assert_eq!(f.last_error.take().as_deref(), Some("marker-trim-here: no range marker covers the playhead"));
+    f.state.seek(5);
+    assert!(f.verb("marker-trim-here"));
+    assert_eq!(f.last_error.take().as_deref(), Some("marker-trim-here: the playhead is on the marker's start"));
+    f.state.seek(15);
+    assert!(f.verb("marker-trim-here"));
+    assert_eq!(f.last_error.take().as_deref(), Some("marker-trim-here: no range marker covers the playhead"), "the end is exclusive");
+    f.state.seek(8);
+    let tl0 = f.state.timeline.clone();
+    let depth = f.state.undo_depth();
+    assert!(f.verb("marker-trim-here"));
+    assert_eq!(f.last_error.take(), None);
+    assert_eq!(f.note.take().as_deref(), Some("marker-trim-here: B now 00:00:00:03"));
+    let b = f.state.timeline.marker_at(5).unwrap();
+    assert_eq!((b.name.as_str(), b.len), ("B", 3));
+    assert_eq!(f.state.undo_depth(), depth + 1);
+    assert!(f.verb("undo"));
+    assert_eq!(f.state.timeline, tl0);
+    let (tl, src) = synth_fixture();
+    let tl = tl.mark(5, "B").unwrap().mark(7, "C").unwrap().range_marker(5, 10).unwrap().range_marker(7, 10).unwrap();
+    let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+    f.state.seek(9);
+    assert!(f.verb("marker-trim-here"));
+    assert_eq!(f.note.take().as_deref(), Some("marker-trim-here: C now 00:00:00:02 (the latest of 2 covering markers)"));
+    let got: Vec<(i64, i64)> = f.state.timeline.markers.iter().map(|m| (m.at, m.len)).collect();
+    assert_eq!(got, vec![(5, 10), (7, 2)]);
+    println!("striamarkertrimhere: bare refused, on start refused, end refused, 8 -> B now 3 ticks, undo; two covering 9 -> C trimmed");
+}

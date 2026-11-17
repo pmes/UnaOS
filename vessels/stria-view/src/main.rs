@@ -527,6 +527,7 @@ fn transport() -> TetraNode {
         button("marker-clear-marks", "Clear Markers In Marks"), // STRIAMARKERCLEARMARKS (SR9457): every marker inside the export marks removed (THE `marker-clear-marks` verb)
         button("marker-keep-marks", "Keep Markers In Marks"), // STRIAMARKERKEEPMARKS (SR9479): every marker outside the export marks removed (THE `marker-keep-marks` verb)
         button("marker-trim-marks", "Trim Markers To Marks"), // STRIAMARKERTRIMMARKS (SR9512): every straddling range marker shortened to the export marks (THE `marker-trim-marks` verb)
+        button("marker-trim-here", "Trim Marker Here"), // STRIAMARKERTRIMHERE (SR9529): the range marker covering the playhead ended at the playhead (THE `marker-trim-here` verb)
         button("help", "?"), // NLE5DKEYSHELPBUTTON (SR765): the keys help overlay on / off (THE `help` verb, like `?`)
     ])
 }
