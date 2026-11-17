@@ -476,6 +476,7 @@ pub const KEYS: &[(&str, &str)] = &[
     ("Ctrl+Return", "enter"),
     ("Meta+Return", "enter"),
     ("a", "reverse"), // STRIAKREVERSE (SR9095): `a` (text) is the word `reverse` (VERBS), the kernel Player's `a` too (vplay.rs EDIT_KEYS)
+    ("Alt+k", "opacity-key"), ("Alt+Shift+K", "opacity-unkey"), // STRIAOPACITYDRAGPT (SR9113): chords for the opacity point words (GTK order Ctrl, Alt, Shift, Meta; Face::verb: SR9048's note)
     ("?", "help"), // NLE5DKEYSHELP (SR744): `?` (Shift+/, text) shows the keys help over the timeline band (file tail)
     ("E", "export-skip"), // STRIAEXPORTQUEUELIST (SR932): Shift+e (text, both faces) skips the running export through the `export-skip` word; STRIAUNDOJUMP (SR934): `h` lists the undo history
     ("Shift+Escape", "export-skip"), // STRIAEXPORTQUEUETHREE (SR9042): GTK's Shift+Esc skips the running export (AppKit drops Escape; `E` is its key)
@@ -505,7 +506,7 @@ impl Face {
     fn press(&mut self, x: f64, y: f64, mods: u8) -> bool {
         self.buttons = true;
         self.pointer = Some((x, y)); if self.snap_off && view::snap_badge_hit(&self.layout(), x, y) { self.drag = None; return self.verb("snap"); } // STRIAKSNAPSHOW (SR9104): a press on the snap-off badge turns snap on, no scrub (timeline_core view.rs tail)
-        if self.meter_clip_at(x, y).is_some() { return false; } if let Some(r) = self.press_source(x, y, mods) { return r; } if let Some(r) = self.press_transition_edge(x, y, mods) { return r; } if let Some(r) = self.pick_transition(x, y) { return r; } if let Some(r) = self.press_gain_env(x, y, mods) { return r; } // STRIASOURCEDRAG (SR9081): a press on the loaded source's preview band begins the source drag (file tail); STRIAGAINENVDRAG (SR9082): the selected audio clip's envelope point or line (file tail)
+        if self.meter_clip_at(x, y).is_some() { return false; } if let Some(r) = self.press_source(x, y, mods) { return r; } if let Some(r) = self.press_transition_edge(x, y, mods) { return r; } if let Some(r) = self.pick_transition(x, y) { return r; } if let Some(r) = self.press_gain_env(x, y, mods) { return r; } if let Some(r) = self.press_opacity_key(x, y, mods) { return r; } // STRIASOURCEDRAG (SR9081): a press on the loaded source's preview band begins the source drag (file tail); STRIAGAINENVDRAG (SR9082): the selected audio clip's envelope point or line (file tail); STRIAOPACITYDRAGPT (SR9113): the selected video clip's opacity point or curve (file tail)
         if let Some(r) = self.press_grab(x, y, mods) { return r; } // STRIAKGAINENV (SR9111): timeline_core's ONE press order before begin_with: the transition edge, the widget pick, the envelope (file tail)
         let l = self.layout();
         let dropped = self.drag.take().is_some();
@@ -542,6 +543,7 @@ impl Face {
         d.update(&self.state, x, y);
         let changed = match d.kind {
             DragKind::Marquee | DragKind::GainEnv | DragKind::PanPoint => d.at != before.2, // STRIAGAINENVDRAG (SR9082): a vertical envelope drag repaints; STRIAPANDRAGPT (SR9112): a point drag's pan follows the pointer's y
+            DragKind::OpacityKey => d.at != before.2, // STRIAOPACITYDRAGPT (SR9113): a vertical opacity point drag repaints
             _ => (d.delta, d.to_track, d.guide) != (before.0, before.1, before.3),
         };
         if let Some(t) = d.scrub_tick() { // STRIAKSCRUB (SR9060): the scrub step's tick is timeline_core's `Drag::scrub_tick`, the one the kernel Player reads
@@ -2674,6 +2676,7 @@ pub const HELP: &[(&str, &str)] = &[
     ("enter goto", "go to a typed timecode (Return: go, Escape: cancel)"), // STRIAGOTOMORE (SR9097)
     ("enter", "type a face word (Return: do it, Escape: cancel)"),
     ("reverse", "play the clip backwards (again: forwards)"), // STRIAKREVERSE (SR9095)
+    ("opacity-key", "opacity point at the playhead"), ("opacity-unkey", "remove the opacity point at the playhead"), // STRIAOPACITYDRAGPT (SR9113)
     ("help", "show / hide this help"),
     ("export-skip", "skip the running export (the next waiting one starts)"), // STRIAEXPORTQUEUELIST (SR932): the `E` row // STRIAUNDOJUMP (SR934)
 ];
@@ -11979,3 +11982,31 @@ impl Face {
     }
 }
 
+// ---- STRIAOPACITYDRAGPT (LEDGER SR9113): the opacity point drag's press and its note (named tail block) ----
+// A press with no Shift / Ctrl / Cmd on the selected video clip's painted opacity curve begins timeline_core's opacity point
+// drag (`Drag::begin_opacity_key`, before `begin_with`, as the transition edge); the release's generic `Drag::finish` is its
+// ONE `set_selected_opacity_keys`, `Drag::shown` its preview. After the commit the NOTE reads `opacity key: <pct> % at
+// <tick>` (SR9048's words: the landed point's percent and timeline tick); a refusal stays `drag: <EditError>` on `last_error`.
+impl Face {
+    /// The press began an opacity point drag (`Some(true)`); `None`: a modifier held, or not on the curve.
+    fn press_opacity_key(&mut self, x: f64, y: f64, mods: u8) -> Option<bool> {
+        if mods & (bandy::MOD_SHIFT | bandy::MOD_CONTROL | bandy::MOD_SUPER) != 0 {
+            return None;
+        }
+        let d = Drag::begin_opacity_key(&self.state, self.layout(), x, y)?;
+        self.drag = Some(d);
+        Some(true)
+    }
+    /// Where an opacity point drag's point lands `(source tick, percent)`, read before its commit; `None` for any other drag.
+    fn opacity_key_land(&self, d: &Drag) -> Option<(i64, u8)> {
+        if d.kind != DragKind::OpacityKey {
+            return None;
+        }
+        d.opacity_key_landing(&self.state).ok().map(|(_, s, p)| (s, p))
+    }
+    /// The note after an opacity point drag's commit.
+    fn opacity_key_drag_note(&mut self, land: Option<(i64, u8)>) {
+        let (Some((s, p)), Some(c)) = (land, self.state.selected()) else { return };
+        self.note = Some(format!("opacity key: {p} % at {}", c.at + (s - c.src_in)));
+    }
+}

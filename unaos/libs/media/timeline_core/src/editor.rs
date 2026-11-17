@@ -6217,5 +6217,21 @@ impl EditorState {
             return Ok(Some(None));
         }
         Ok(Some(Some(tl.set_pan_key(t, i, c.src_in + (self.playhead - c.at), pan)?)))
+
+// ---- STRIAOPACITYDRAGPT (LEDGER SR9113): the selected clip's opacity points replaced as one commit (named tail block) ----
+// The opacity point drag (view.rs `Drag::finish_opacity_key`) moves or adds ONE point; SR9048's playhead words only add or
+// remove at one tick, so the drag's commit replaces the PRIMARY selected clip's whole point set through `commit` (one undo
+// step; the same points commit nothing). `validate` refuses points on an audio clip or out of order.
+impl EditorState {
+    /// STRIAOPACITYDRAGPT: the primary selected clip's opacity points become `keys`, as ONE edit.
+    pub fn set_selected_opacity_keys(&mut self, keys: crate::OpacityKeys) -> Result<(), EditError> {
+        let (track, idx) = self.selection.ok_or(EditError::NoClip)?;
+        let mut tl = self.timeline.clone();
+        crate::clip_mut(&mut tl, track, idx)?.opacity_keys = keys;
+        tl.validate()?;
+        if tl != self.timeline {
+            self.commit(tl);
+        }
+        Ok(())
     }
 }

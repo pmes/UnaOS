@@ -15939,3 +15939,77 @@ fn striawavecacheprune_hit_touches_the_dir_file() {
     println!("striawavecacheprune: dir hit touched {}", alt.display());
 }
 
+// ---- STRIAOPACITYDRAGPT (LEDGER SR9113): the opacity point drag on the face, a click on the curve, the key chords (named tail block) ----
+
+/// The press point over timeline tick `t` of the selected clip's opacity curve on row `row` (SR9085's `key_y` rows).
+fn striaopacitydragpt_point(face: &Face, row: usize, t: i64) -> (f64, f64) {
+    let l = face.layout();
+    let c = face.state.selected().unwrap();
+    let y1 = l.row_y(row) + stria::nle_face::ROW_H as i64;
+    let y = y1 - 3 - (stria::nle_face::ROW_H as i64 - 6) * c.opacity_at(t) as i64 / timeline_core::OPAQUE as i64;
+    (l.x_of(t) as f64 + 0.5, y as f64 + 0.5)
+}
+
+/// M3: on V1's B[0,10)@10 with points (src 2, 40 %) and (src 8, 80 %): a press on the first point dragged 2 ticks right (y
+/// unchanged) is ONE commit landing at source tick 4 with the note `opacity key: 40 % at 14`; a click on the curve at tick 16
+/// adds a point at the curve's 60 %; Alt+k / Alt+Shift+K each one commit with SR9048's notes; a Shift press on the curve is
+/// not the opacity drag; undo restores.
+#[test]
+fn striaopacitydragpt_face_drag_and_keys() {
+    let (tl, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.select(0, 1).unwrap();
+    face.state.seek(12);
+    assert!(face.verb("opacity-key 40"));
+    face.state.seek(18);
+    assert!(face.verb("opacity-key 80"));
+    let pts = |f: &Face| f.state.selected().unwrap().opacity_keys.iter().collect::<Vec<_>>();
+    assert_eq!((pts(&face), face.state.undo_depth()), (vec![(2, 40), (8, 80)], 2));
+    let z = face.layout().zoom as f64;
+    let (x, y) = striaopacitydragpt_point(&face, 0, 12);
+    face.on(&nle3eslipdrag_btn(true, x, y, 0));
+    assert_eq!(face.dragging().map(|d| d.kind), Some(DragKind::OpacityKey));
+    face.on(&bandy::SMessage::BrowserMouseMove(x + 2.0 * z, y, 0));
+    assert_eq!(face.state.undo_depth(), 2, "nothing committed during the drag");
+    face.on(&nle3eslipdrag_btn(false, x + 2.0 * z, y, 0));
+    assert_eq!(pts(&face), vec![(4, 40), (8, 80)]);
+    assert_eq!((face.state.undo_depth(), face.last_error.as_deref(), face.note.as_deref()), (3, None, Some("opacity key: 40 % at 14")));
+    let (cx, cy) = striaopacitydragpt_point(&face, 0, 16);
+    face.on(&nle3eslipdrag_btn(true, cx, cy, 0));
+    face.on(&nle3eslipdrag_btn(false, cx, cy, 0));
+    assert_eq!(pts(&face), vec![(4, 40), (6, 60), (8, 80)]);
+    assert_eq!((face.state.undo_depth(), face.note.as_deref()), (4, Some("opacity key: 60 % at 16")));
+    face.state.seek(15);
+    for (k, note) in [("Alt+k", "opacity key: 50 % at 15"), ("Alt+Shift+K", "opacity key cleared at 15")] {
+        assert!(face.on(&bandy::SMessage::BrowserKey(k.into())), "{k}");
+        assert_eq!((face.last_error.as_deref(), face.note.as_deref()), (None, Some(note)), "{k}");
+    }
+    assert_eq!(face.state.undo_depth(), 6);
+    let (cx, cy) = striaopacitydragpt_point(&face, 0, 16);
+    face.on(&nle3eslipdrag_btn(true, cx, cy, bandy::MOD_SHIFT));
+    assert_ne!(face.dragging().map(|d| d.kind), Some(DragKind::OpacityKey), "Shift keeps its meaning");
+    face.on(&bandy::SMessage::BrowserKey("Escape".into()));
+    for _ in 0..6 {
+        assert!(face.verb("undo"));
+    }
+    assert_eq!(face.state.timeline, tl);
+    println!("striaopacitydragpt face: point (src 2) +2 ticks -> src 4, note; curve click at 16 -> (6, 60); Alt+k / Alt+Shift+K one commit each");
+}
+
+/// The two chords: KEYS rows bound once, each a VERBS word with a HELP phrase named on its help row, none a single
+/// character and none a sibling's chord.
+#[test]
+fn striaopacitydragpt_keys_free() {
+    let chords = [("Alt+k", "opacity-key"), ("Alt+Shift+K", "opacity-unkey")];
+    let siblings = ["Alt+m", "Alt+s", "Alt+u", "Alt+i", "Alt+o", "Alt+e", "Alt+Shift+E", "Alt+Left", "Alt+Right", "Alt+Up", "Alt+Down"];
+    let rows = help_rows();
+    for (k, w) in chords {
+        assert!(KEYS.contains(&(k, w)), "{k} -> {w}");
+        assert_eq!(KEYS.iter().filter(|(n, _)| *n == k).count(), 1, "{k} bound once");
+        assert!(VERBS.contains(&w), "{w}: a VERBS word");
+        assert!(HELP.iter().any(|(a, p)| *a == w && !p.is_empty()), "{w}: a phrase");
+        assert!(rows.iter().any(|(keys, _)| keys.split(" / ").any(|x| x == k)), "{k} on its help row");
+        assert!(k.chars().count() > 1 && !siblings.contains(&k), "{k}");
+    }
+    println!("striaopacitydragpt: Alt+k / Alt+Shift+K free and helped");
+}

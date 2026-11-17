@@ -342,7 +342,7 @@ pub fn paint_in(st: &EditorState, l: Layout, order: Order, mut labels: Option<&m
     // The selection (NLE2c: every clip of the set outlined), and the primary's two trim handles.
     for &(row, i) in &st.set {
         if let Some(clip) = tl.tracks.get(row).and_then(|tr| tr.clips.get(i)) {
-            c.frame(l.x_of(clip.at), l.row_y(row), l.x_of(clip.end()), l.row_y(row) + ROW_H as i64, SELECT);
+            c.frame(l.x_of(clip.at), l.row_y(row), l.x_of(clip.end()), l.row_y(row) + ROW_H as i64, SELECT); paint_opacity_keys(&mut c, l, clip, l.row_y(row), l.row_y(row) + ROW_H as i64); // STRIAOPACITYDRAGPT (SR9113): every selected keyed clip's curve (file tail)
         }
     }
     if let (Some((row, _)), Some(clip)) = (st.selection, st.selected()) {
@@ -598,6 +598,7 @@ pub enum DragKind {
     Source, // STRIASOURCEDRAG (SR9081): a press on the loaded source's preview dropped on a track (`Drag::begin_source`, file tail)
     GainEnv, // STRIAGAINENVDRAG (SR9082): a point of the selected audio clip's gain envelope (Drag::begin_gain_env, file tail)
     Pan, PanPoint, // STRIAPANDRAGPT (SR9112): a pan point of the selected keyed AUDIO clip (`EditorState::move_pan_key`; `delta` is the source-tick change, the pan change is the pointer's y travel) (file tail); STRIAPANNEXT (SR994): the selected AUDIO clip's pan grip (`EditorState::set_selected_pan`; `delta` is the pan change in cq8, not ticks) (file tail)
+    OpacityKey, // STRIAOPACITYDRAGPT (SR9113): a point (or the curve) of the selected video clip's opacity keys (Drag::begin_opacity_key, file tail)
 }
 
 /// One pointer drag: begun by a press, updated by moves, committed ONCE on release ([`Drag::finish`]). It reads the
@@ -711,7 +712,7 @@ impl Drag {
             DragKind::Marquee => {
                 (self.at.0 - self.origin.0).abs() >= MARQUEE_MIN || (self.at.1 - self.origin.1).abs() >= MARQUEE_MIN
             }
-            DragKind::GainEnv => true, DragKind::PanPoint => self.delta != 0 || self.at.1 != self.origin.1, _ => self.delta != 0 || self.to_track != self.track, // STRIAGAINENVDRAG (SR9082): an envelope press always changes or is the same-envelope no-op (file tail); STRIAPANDRAGPT (SR9112): a point drag moved in tick or in pan
+            DragKind::GainEnv => true, DragKind::PanPoint => self.delta != 0 || self.at.1 != self.origin.1, DragKind::OpacityKey => true, _ => self.delta != 0 || self.to_track != self.track, // STRIAGAINENVDRAG (SR9082): an envelope press always changes or is the same-envelope no-op (file tail); STRIAPANDRAGPT (SR9112): a point drag moved in tick or in pan; STRIAOPACITYDRAGPT (SR9113): a point press always moves it or is the same-keys no-op (file tail)
         }
     }
     /// THE commit of the gesture: one `trim`, `move_selected` / `move_set` or marquee selection (a scrub commits nothing).
@@ -722,7 +723,7 @@ impl Drag {
                 st.select_many(&self.layout.crossing(&st.timeline, x0, y0, x1, y1), self.additive);
                 return Ok(());
             }
-            DragKind::Scrub => return Ok(()), DragKind::TransitionIn | DragKind::TransitionOut => return self.finish_transition(st), DragKind::XfadeIn | DragKind::XfadeOut => return self.finish_xfade(st), DragKind::Source => return self.finish_source(st), DragKind::GainEnv => return self.finish_gain_env(st), // STRIASOURCEDRAG (SR9081): the drop is one place (file tail); STRIAGAINENVDRAG (SR9082): the envelope's ONE commit (file tail)
+            DragKind::Scrub => return Ok(()), DragKind::TransitionIn | DragKind::TransitionOut => return self.finish_transition(st), DragKind::XfadeIn | DragKind::XfadeOut => return self.finish_xfade(st), DragKind::Source => return self.finish_source(st), DragKind::GainEnv => return self.finish_gain_env(st), DragKind::OpacityKey => return self.finish_opacity_key(st), // STRIASOURCEDRAG (SR9081): the drop is one place (file tail); STRIAGAINENVDRAG (SR9082): the envelope's ONE commit (file tail); STRIAOPACITYDRAGPT (SR9113): the opacity points' ONE commit (file tail)
             _ => {}
         }
         if self.toggle { st.select_add(self.track, self.idx)?; } else if st.selection != Some((self.track, self.idx)) { // STRIAMULTISELECTNEXT (SR998): a shift-pressed member becomes primary only now, the set kept
@@ -805,7 +806,7 @@ impl Drag {
         let one = [(self.track, self.idx)];
         let slide_ex: Vec<(usize, usize)>;
         let (edges, exclude, playhead): (Vec<i64>, &[(usize, usize)], bool) = match self.kind {
-            DragKind::Marquee | DragKind::Slip | DragKind::Pan | DragKind::PanPoint => return, DragKind::GainEnv => return self.snap_gain_env(st, x), DragKind::TransitionIn | DragKind::TransitionOut => return self.snap_transition(st, x), DragKind::TrimIn | DragKind::TrimOut if self.ripple => return self.snap_ripple(st, x), DragKind::XfadeIn | DragKind::XfadeOut => return self.snap_xfade(st, x), // STRIARIPPLEMORE (SR953): a ripple snaps the edge that moves (file tail); STRIAGAINENVDEL (SR9110): an envelope point snaps to the playhead (file tail); STRIAPANDRAGPT (SR9112): pan and pan-point drags never snap (`update` returns before this; the match is exhaustive)
+            DragKind::Marquee | DragKind::Slip | DragKind::OpacityKey | DragKind::Pan | DragKind::PanPoint => return, DragKind::GainEnv => return self.snap_gain_env(st, x), DragKind::TransitionIn | DragKind::TransitionOut => return self.snap_transition(st, x), DragKind::TrimIn | DragKind::TrimOut if self.ripple => return self.snap_ripple(st, x), DragKind::XfadeIn | DragKind::XfadeOut => return self.snap_xfade(st, x), // STRIARIPPLEMORE (SR953): a ripple snaps the edge that moves (file tail); STRIAGAINENVDEL (SR9110): an envelope point snaps to the playhead (file tail); STRIAPANDRAGPT (SR9112): pan and pan-point drags never snap (`update` returns before this; the match is exhaustive)
             DragKind::Scrub | DragKind::Source => { // STRIASOURCEDRAG (SR9081): the drop tick snaps as the scrub's pointer does
                 if let Some(t) = snap_to(&l, &snap_targets(st, &[], false), x) {
                     self.delta = t - self.origin_tick;
@@ -8031,5 +8032,255 @@ impl Drag {
     fn finish_pan_point(&self, st: &mut EditorState) -> Result<(), EditError> {
         let (s0, s1, p1) = self.pan_point_target(st).ok_or(EditError::PanKey)?;
         st.move_pan_key(s0, s1, p1)
+// ---- STRIAOPACITYDRAGPT (LEDGER SR9113): drag an opacity point, a press on the curve adds one (named tail block) ----
+// A press (the host face's, no Shift / Ctrl / Cmd; begun BEFORE `begin_with`, the `begin_transition_edge` shape, so the
+// kernel Player, which calls only `begin_with`, never begins one) on the SELECTED video clip's painted opacity curve
+// (SR9085's `paint_opacity_keys`) begins `DragKind::OpacityKey`: within [`KEY_GRAB`] px (in x and in y) of a point's square
+// that point (the nearest in x), elsewhere within [`KEY_GRAB`] px of the curve (outside the two trim-handle zones) the curve
+// at the pressed source tick ([`key_grab`]). The release is ONE `EditorState::set_selected_opacity_keys`: the point (or a
+// new one) lands at the grabbed source tick + the raw tick delta (never snapped), clamped into the clip's source window and
+// strictly between its neighbours, at the grabbed percent while the pointer's y is unchanged, else at the percent of the
+// moved row ([`key_pct_at`], `key_y`'s inverse). So a click on the curve adds a point at the curve's own value (the picture
+// unchanged) and a click on a point commits nothing. The preview is `Drag::shown` (no new paint).
+
+/// STRIAOPACITYDRAGPT (SR9113): how near (px, in x and in y) a press must come to a point or the curve to grab it.
+pub const KEY_GRAB: f64 = 3.0;
+
+/// STRIAOPACITYDRAGPT (SR9113): `key_y`'s inverse: the percent of row `y` on a clip row `y0..y1` (clamped to the curve's
+/// rows; rounded up, so `key_y(y0, y1, key_pct_at(y, y0, y1)) == y` on every curve row).
+pub fn key_pct_at(y: i64, y0: i64, y1: i64) -> u8 {
+    let (b, span) = (y1 - 3, y1 - y0 - 6);
+    if span <= 0 {
+        return crate::OPAQUE;
+    }
+    let d = (b - y).max(0).min(span);
+    ((crate::OPAQUE as i64 * d + span - 1) / span).min(crate::OPAQUE as i64) as u8
+}
+
+/// STRIAOPACITYDRAGPT (SR9113): what a press at `(x, y)` grabs of `clip`'s opacity curve on row `row`: `(source tick, an
+/// existing point)`; `None` for an unkeyed clip or a press off the points and the curve (or on the curve inside a
+/// trim-handle zone).
+pub fn key_grab(l: &Layout, row: usize, clip: &crate::Clip, x: f64, y: f64) -> Option<(i64, bool)> {
+    if clip.opacity_keys.is_empty() {
+        return None;
+    }
+    let (y0, y1) = (l.row_y(row), l.row_y(row) + ROW_H as i64);
+    let mut best: Option<(f64, i64)> = None;
+    for (kt, pct) in clip.opacity_keys.iter() {
+        let t = clip.at + (kt - clip.src_in);
+        if !clip.covers(t) {
+            continue;
+        }
+        let dx = (l.x_of(t) as f64 - x).abs();
+        if dx <= KEY_GRAB && (key_y(y0, y1, pct) as f64 - y).abs() <= KEY_GRAB && best.is_none_or(|(bd, _)| dx < bd) {
+            best = Some((dx, kt));
+        }
+    }
+    if let Some((_, kt)) = best {
+        return Some((kt, true));
+    }
+    let (x0, x1, hw) = (l.x_of(clip.at) as f64, l.x_of(clip.end()) as f64, HANDLE_W as f64);
+    if x < x0 + hw || x >= x1 - hw {
+        return None;
+    }
+    let t = l.tick_at(x);
+    if (key_y(y0, y1, clip.opacity_at(t)) as f64 - y).abs() > KEY_GRAB {
+        return None;
+    }
+    let s = clip.key_tick(t);
+    Some((s, clip.opacity_keys.iter().any(|(k, _)| k == s)))
+}
+
+impl Drag {
+    /// STRIAOPACITYDRAGPT (SR9113): a press on the selected video clip's painted opacity curve: the opacity point drag (no
+    /// snap); `None` anywhere else (see the block comment).
+    pub fn begin_opacity_key(st: &EditorState, l: Layout, x: f64, y: f64) -> Option<Drag> {
+        let (row, idx) = st.selection?;
+        let clip = st.selected()?;
+        if st.timeline.tracks.get(row)?.kind != Kind::Video {
+            return None;
+        }
+        let y0 = l.row_y(row) as f64;
+        if y < y0 || y >= y0 + ROW_H as f64 {
+            return None;
+        }
+        key_grab(&l, row, &clip, x, y)?;
+        Some(Drag {
+            kind: DragKind::OpacityKey,
+            track: row,
+            idx,
+            origin_tick: l.tick_at(x),
+            layout: l,
+            delta: 0,
+            to_track: row,
+            origin: (x, y),
+            at: (x, y),
+            snap: false,
+            additive: false,
+            guide: None,
+        })
+    }
+    /// STRIAOPACITYDRAGPT (SR9113): the points the release commits and where the point lands: `(points, source tick,
+    /// percent)` (read before the commit; the face's note names the point).
+    pub fn opacity_key_landing(&self, st: &EditorState) -> Result<(crate::OpacityKeys, i64, u8), EditError> {
+        let c = *st.timeline.tracks.get(self.track).and_then(|t| t.clips.get(self.idx)).ok_or(EditError::NoClip)?;
+        let l = self.layout;
+        let (s0, existing) = key_grab(&l, self.track, &c, self.origin.0, self.origin.1).ok_or(EditError::OpacityKey)?;
+        let cur = c.opacity_keys.at(s0).unwrap_or(c.opacity);
+        let dy = (self.at.1 - self.origin.1) as i64;
+        let (y0, y1) = (l.row_y(self.track), l.row_y(self.track) + ROW_H as i64);
+        let pct = if dy == 0 { cur } else { key_pct_at(key_y(y0, y1, cur) + dy, y0, y1) };
+        let base = if existing { c.opacity_keys.without(s0).ok_or(EditError::OpacityKey)? } else { c.opacity_keys };
+        let lo = base.iter().map(|p| p.0).filter(|&t| t < s0).max().map_or(c.src_in, |t| (t + 1).max(c.src_in));
+        let hi = base.iter().map(|p| p.0).filter(|&t| t > s0).min().map_or(c.src_out - 1, |t| (t - 1).min(c.src_out - 1));
+        let s1 = (s0 + self.delta).max(lo).min(hi);
+        Ok((base.with(s1, pct).ok_or(EditError::OpacityKey)?, s1, pct))
+    }
+    /// STRIAOPACITYDRAGPT (SR9113): the opacity point drag's ONE commit: the clip `(track, idx)` selected, then
+    /// `set_selected_opacity_keys` of [`Drag::opacity_key_landing`] (the same points commit nothing).
+    fn finish_opacity_key(&self, st: &mut EditorState) -> Result<(), EditError> {
+        if st.selection != Some((self.track, self.idx)) {
+            st.select(self.track, self.idx)?;
+        }
+        let (keys, _, _) = self.opacity_key_landing(st)?;
+        st.set_selected_opacity_keys(keys)
+    }
+}
+
+#[cfg(test)]
+mod striaopacitydragpt_tests {
+    extern crate std;
+    use super::*;
+    use crate::{Clip, OpacityKeys};
+
+    /// One track of `kind`, `clips` on it (the first selected when `select`), the tracks band of a 320x56 canvas.
+    fn st(kind: Kind, clips: &[Clip], select: bool) -> (EditorState, Layout) {
+        let mut tl = Timeline::new(25);
+        tl.add_source("A", 50);
+        tl.add_track(kind);
+        tl.tracks[0].clips = clips.to_vec();
+        let mut st = EditorState::new(tl);
+        if select {
+            st.select(0, 0).unwrap();
+        }
+        let l = Layout::of_role(Role::Tracks, 320, 56, &st);
+        (st, l)
+    }
+
+    /// A 0..20 at 0 with points (4, 20 %) and (16, 80 %).
+    fn ramp() -> Clip {
+        let k = OpacityKeys::NONE.with(4, 20).unwrap().with(16, 80).unwrap();
+        Clip::new(crate::SourceId(0), 0, 20, 0).with_opacity_keys(k)
+    }
+
+    /// The press point over timeline tick `t` of `clip`'s curve (row 0).
+    fn on_curve(l: &Layout, clip: &Clip, t: i64) -> (f64, f64) {
+        let (y0, y1) = (l.row_y(0), l.row_y(0) + ROW_H as i64);
+        (l.x_of(t) as f64 + 0.5, key_y(y0, y1, clip.opacity_at(t)) as f64 + 0.5)
+    }
+
+    /// M3: key_pct_at is key_y's inverse on every curve row; the top row 100, the foot 0, clamped outside.
+    #[test]
+    fn striaopacitydragpt_y_round_trip() {
+        for (y0, y1) in [(16i64, 56i64), (0, 40), (100, 140)] {
+            for y in (y0 + 3)..=(y1 - 3) {
+                assert_eq!(key_y(y0, y1, key_pct_at(y, y0, y1)), y, "row {y} of {y0}..{y1}");
+            }
+            assert_eq!((key_pct_at(y0 + 3, y0, y1), key_pct_at(y1 - 3, y0, y1)), (crate::OPAQUE, 0));
+            assert_eq!((key_pct_at(y0 - 9, y0, y1), key_pct_at(y1 + 9, y0, y1)), (crate::OPAQUE, 0));
+        }
+    }
+
+    /// M3: a point dragged +2 ticks and 4 px up lands at source tick 6 at the row's percent, ONE undo step; dragged far
+    /// right it stops one tick short of its neighbour; a click on the curve adds a point at the curve's value; a click on
+    /// a point commits nothing; a full clip refuses the add by name; undo restores.
+    #[test]
+    fn striaopacitydragpt_point_and_curve() {
+        let c = ramp();
+        let (mut s, l) = st(Kind::Video, &[c], true);
+        let tl0 = s.timeline.clone();
+        let z = l.zoom as f64;
+        let (x, y) = on_curve(&l, &c, 4);
+        let mut d = Drag::begin_opacity_key(&s, l, x, y).unwrap();
+        assert_eq!((d.kind, d.track, d.idx, d.snap), (DragKind::OpacityKey, 0, 0, false));
+        d.update(&s, x + 2.0 * z, y - 4.0);
+        assert_eq!(d.delta, 2);
+        let (y0, y1) = (l.row_y(0), l.row_y(0) + ROW_H as i64);
+        let p = key_pct_at(key_y(y0, y1, 20) - 4, y0, y1);
+        assert_eq!(p, 30);
+        assert!(d.moved() && d.shown(&s).is_some(), "the preview");
+        d.finish(&mut s).unwrap();
+        let pts = |s: &EditorState| s.timeline.tracks[0].clips[0].opacity_keys.iter().collect::<Vec<_>>();
+        assert_eq!((pts(&s), s.undo_depth()), (alloc::vec![(6, 30), (16, 80)], 1));
+        s.undo();
+        assert_eq!(s.timeline, tl0);
+        let mut d = Drag::begin_opacity_key(&s, l, x, y).unwrap();
+        d.update(&s, x + 20.0 * z, y);
+        d.finish(&mut s).unwrap();
+        assert_eq!(pts(&s), alloc::vec![(15, 20), (16, 80)], "clamped short of the neighbour");
+        s.undo();
+        let (cx, cy) = on_curve(&l, &c, 10);
+        let mut d = Drag::begin_opacity_key(&s, l, cx, cy).unwrap();
+        d.update(&s, cx, cy);
+        assert!(d.moved(), "an unmoved curve press is still the add");
+        d.finish(&mut s).unwrap();
+        assert_eq!((pts(&s), s.undo_depth()), (alloc::vec![(4, 20), (10, 50), (16, 80)], 1));
+        s.undo();
+        let mut d = Drag::begin_opacity_key(&s, l, x, y).unwrap();
+        d.update(&s, x, y);
+        d.finish(&mut s).unwrap();
+        assert_eq!((&s.timeline, s.undo_depth()), (&tl0, 0), "an unmoved point commits nothing");
+        let full = (0..8).fold(OpacityKeys::NONE, |k, i| k.with(i * 2, 50).unwrap());
+        let f = Clip::new(crate::SourceId(0), 0, 20, 0).with_opacity_keys(full);
+        let (mut s, l) = st(Kind::Video, &[f], true);
+        let tl1 = s.timeline.clone();
+        let (fx, fy) = on_curve(&l, &f, 17);
+        let mut d = Drag::begin_opacity_key(&s, l, fx, fy).unwrap();
+        d.update(&s, fx, fy);
+        assert_eq!(d.finish(&mut s), Err(EditError::OpacityKey));
+        assert_eq!((&s.timeline, s.undo_depth()), (&tl1, 0));
+        std::println!("striaopacitydragpt: point (4, 20) -> (6, {p}); clamp -> 15; curve click at 10 -> 50; full -> refused");
+    }
+
+    /// M3: no opacity point drag for an unselected clip, an audio track, an unkeyed clip, a press off the curve, or the
+    /// curve inside a trim-handle zone; begin_with on the same off-curve spot is still the Move.
+    #[test]
+    fn striaopacitydragpt_no_grab() {
+        let c = ramp();
+        let (s, l) = st(Kind::Video, &[c], false);
+        let (x, y) = on_curve(&l, &c, 10);
+        assert!(Drag::begin_opacity_key(&s, l, x, y).is_none(), "unselected");
+        let (s, l) = st(Kind::Audio, &[c], true);
+        assert!(Drag::begin_opacity_key(&s, l, x, y).is_none(), "audio");
+        let plain = Clip::new(crate::SourceId(0), 0, 20, 0);
+        let (s, l) = st(Kind::Video, &[plain], true);
+        assert!(Drag::begin_opacity_key(&s, l, x, y).is_none(), "unkeyed");
+        let (mut s, l) = st(Kind::Video, &[c], true);
+        assert!(Drag::begin_opacity_key(&s, l, x, y + 10.0).is_none(), "off the curve");
+        let (_, hy) = on_curve(&l, &c, 19);
+        assert!(Drag::begin_opacity_key(&s, l, l.x_of(20) as f64 - 2.0, hy).is_none(), "the out handle's zone");
+        assert_eq!(Drag::begin_with(&mut s, l, x, y + 10.0, false, false, false).map(|d| d.kind), Some(DragKind::Move));
+    }
+
+    /// M3 (NLE-OPACITY-KEYS-SET): every selected keyed clip paints its points in `KEY_INK`, not the primary alone.
+    #[test]
+    fn striaopacitydragpt_set_paints_every_keyed_clip() {
+        let a = ramp();
+        let k = OpacityKeys::NONE.with(2, 50).unwrap();
+        let b = Clip::new(crate::SourceId(0), 0, 10, 24).with_opacity_keys(k);
+        let (mut s, l) = st(Kind::Video, &[a, b], true);
+        let (y0, y1) = (l.row_y(0), l.row_y(0) + ROW_H as i64);
+        let at = |px: &[u8], x: i64, y: i64| {
+            let i = ((y * l.w as i64 + x) * 4) as usize;
+            [px[i], px[i + 1], px[i + 2], px[i + 3]]
+        };
+        let (bx, by) = (l.x_of(26), key_y(y0, y1, 50));
+        let px = paint_in(&s, l, Order::Rgba, None, None);
+        assert_eq!(at(&px, l.x_of(4), key_y(y0, y1, 20)), KEY_INK, "the primary");
+        assert_ne!(at(&px, bx, by), KEY_INK, "unselected: no curve");
+        s.select_add(0, 1).unwrap();
+        let px = paint_in(&s, l, Order::Rgba, None, None);
+        assert_eq!(at(&px, bx, by), KEY_INK, "the second selected clip");
+        assert_eq!(at(&px, l.x_of(4), key_y(y0, y1, 20)), KEY_INK, "the first still");
     }
 }
