@@ -519,6 +519,7 @@ fn transport() -> TetraNode {
         button("slip-", "Slip -"), button("slip+", "Slip +"), button("slide-", "Slide -"), button("slide+", "Slide +"), // NLE3ESLIPFACE (SR737): one-frame slip / slide of the selected clip
         button("opacity-", "Opacity -"), button("opacity+", "Opacity +"), button("opacity-key", "Key"), button("opacity-unkey", "Unkey"), // STRIAOPACITYKEYSFACE (SR9085): the opacity point at the playhead set / cleared (THE `opacity-key` / `opacity-unkey` verbs); STRIAOPACITYFACE (SR898): the selected clips' opacity 10 % down / up (THE `opacity-` / `opacity+` verbs)
         button("move-here", "Move Here"), // STRIAMOVETOPLAYHEAD (SR9287): the selection onto the playhead (THE `move-here` verb)
+        button("clips-up", "Clips Up"), button("clips-down", "Clips Down"), // STRIAMOVETRACKS (SR9317): the selection one track of its kind up / down (THE `clips-up` / `clips-down` verbs)
         button("help", "?"), // NLE5DKEYSHELPBUTTON (SR765): the keys help overlay on / off (THE `help` verb, like `?`)
     ])
 }
@@ -924,7 +925,7 @@ mod striaopacityface_tests {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
         let n = ids.len();
-        assert_eq!(&ids[n - 6..n - 3], &["opacity-".to_string(), "opacity+".to_string(), "opacity-key".to_string()]); // STRIAOPACITYKEYSFACE (SR9085): the two key buttons now sit between these and help
+        assert_eq!(&ids[n - 8..n - 5], &["opacity-".to_string(), "opacity+".to_string(), "opacity-key".to_string()]); // STRIAOPACITYKEYSFACE (SR9085): the two key buttons now sit between these and help
         let errors = drive(&mut face, "opacity+");
         assert!(errors.is_empty(), "{errors:?}"); assert_eq!(face.message_text().as_deref(), Some("opacity: 60 %")); // STRIAOPACITYNEXT (SR993): the step's percent is a note, not an error
         assert_eq!(face.state.selected().map(|c| c.opacity), Some(60));
@@ -950,7 +951,7 @@ mod striaopacitykeysface_tests {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
         let n = ids.len();
-        assert_eq!(&ids[n - 4..n - 1], &["opacity-key".to_string(), "opacity-unkey".to_string(), "move-here".to_string()]); // STRIAMOVETOPLAYHEAD (SR9287): `move-here` now sits between these and help
+        assert_eq!(&ids[n - 6..n - 3], &["opacity-key".to_string(), "opacity-unkey".to_string(), "move-here".to_string()]); // STRIAMOVETOPLAYHEAD (SR9287): `move-here` now sits between these and help
         let errors = drive(&mut face, "opacity-unkey");
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(face.message_text().as_deref(), Some("opacity key cleared at 12"));
@@ -972,7 +973,7 @@ mod striamovetoplayhead_tests {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
         let n = ids.len();
-        assert_eq!(&ids[n - 2..], &["move-here".to_string(), "help".to_string()]);
+        assert_eq!(&ids[n - 4..n - 2], &["move-here".to_string(), "clips-up".to_string()]); // STRIAMOVETRACKS (SR9317): `clips-up` / `clips-down` now sit between move-here and help
         let (tl, src) = nle_face::synth_fixture();
         let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
         let errors = drive(&mut face, "at:30:0,move-here");
@@ -982,5 +983,27 @@ mod striamovetoplayhead_tests {
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(face.state.selected().map(|c| (c.at, c.end())), Some((20, 30)));
         println!("striamovetoplayhead: buttons {:?}; at:30:0,move-here -> 30; move-here:end -> 20", &ids[n - 2..]);
+    }
+}
+
+// ---- STRIAMOVETRACKS (LEDGER SR9317): the `Clips Up` / `Clips Down` buttons (named tail block) ----
+#[cfg(test)]
+mod striamovetracks_tests {
+    use super::*;
+
+    /// The transport's last three buttons are `clips-up`, `clips-down`, `help`; on the fixture (V1 and A1 only) the
+    /// clicked V1 clip has no video track above or below it, so `--do at:12:0,clips-up` names `NoTrack` and moves nothing.
+    #[test]
+    fn striamovetracks_buttons_and_do() {
+        let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
+        let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
+        let n = ids.len();
+        assert_eq!(&ids[n - 3..], &["clips-up".to_string(), "clips-down".to_string(), "help".to_string()]);
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
+        let errors = drive(&mut face, "at:12:0,clips-up");
+        assert_eq!(errors, vec![format!("clips-up: {}", timeline_core::EditError::NoTrack)]);
+        assert_eq!(face.state.timeline, tl);
+        println!("striamovetracks: buttons {:?}; at:12:0,clips-up -> {errors:?}", &ids[n - 3..]);
     }
 }

@@ -3930,11 +3930,30 @@ fn striakopacityrunline_adopt_keeps_its_size_on_the_kept_ticks() {
 #[test]
 fn striamovetoplayhead_word_before_help() {
     use stria::nle_face::{EditorState, Face, PixelOrder, VERBS, synth_fixture};
-    assert_eq!(VERBS.iter().position(|v| *v == "move-here"), Some(VERBS.len() - 2));
+    assert_eq!(VERBS.iter().position(|v| *v == "move-here"), Some(VERBS.len() - 4)); // STRIAMOVETRACKS (SR9317): `clips-up` / `clips-down` sit between it and help
     let (tl, src) = synth_fixture();
     let mut face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
     assert!(face.verb("move-here"));
     assert_eq!(face.last_error.take(), Some(format!("move-here: {}", timeline_core::EditError::NoClip)));
     assert_eq!(face.state.timeline, tl);
     println!("striamovetoplayhead: no selection -> move-here: {}", timeline_core::EditError::NoClip);
+}
+
+// ---- STRIAMOVETRACKS (LEDGER SR9317): `clips-up` / `clips-down` on the transport (named tail block) ----
+
+/// `clips-up` / `clips-down` are the VERBS words right before `help`; with nothing selected the face takes each and names
+/// the editor's refusal on the message line, and the timeline does not move.
+#[test]
+fn striamovetracks_words_before_help() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, VERBS, synth_fixture};
+    let n = VERBS.len();
+    assert_eq!((VERBS[n - 3], VERBS[n - 2], VERBS[n - 1]), ("clips-up", "clips-down", "help"));
+    let (tl, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    for v in ["clips-up", "clips-down"] {
+        assert!(face.verb(v), "{v}");
+        assert_eq!(face.last_error.take(), Some(format!("{v}: {}", timeline_core::EditError::NoClip)));
+    }
+    assert_eq!(face.state.timeline, tl);
+    println!("striamovetracks: VERBS[{}..{}] = clips-up clips-down; no selection -> NoClip", n - 3, n - 1);
 }

@@ -305,7 +305,7 @@ impl EditorState {
 /// NLE6KEYSLABELS (rmbp-ledger B968): `zoom0` puts the zoom back to [`ZOOM_DEFAULT`] (the kernel's `0` key).
 impl EditorState {
     pub fn verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
-        let ph = self.playhead; if let Some(r) = self.move_here_verb(v) { return Some(r); } if let Some(r) = self.opacity_key_verb(v) { return Some(r); } if let Some(r) = self.opacity_verb(v) { return Some(r); } if let Some(r) = self.size_verb(v) { return Some(r); } if let Some(r) = self.look_verb(v) { return Some(r); } // STRIAMOVETOPLAYHEAD (SR9287): `move-here` / `move-here end` (file tail); STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` (file tail); STRIAOPACITY (SR868): `opacity <pct>` (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` (file tail); NLESIZEPOLICYUI (SR402): the `size` words (file tail)
+        let ph = self.playhead; if let Some(r) = self.move_tracks_verb(v) { return Some(r); } if let Some(r) = self.move_here_verb(v) { return Some(r); } if let Some(r) = self.opacity_key_verb(v) { return Some(r); } if let Some(r) = self.opacity_verb(v) { return Some(r); } if let Some(r) = self.size_verb(v) { return Some(r); } if let Some(r) = self.look_verb(v) { return Some(r); } // STRIAMOVETRACKS (SR9317): `clips-up` / `clips-down` (file tail); STRIAMOVETOPLAYHEAD (SR9287): `move-here` / `move-here end` (file tail); STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` (file tail); STRIAOPACITY (SR868): `opacity <pct>` (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` (file tail); NLESIZEPOLICYUI (SR402): the `size` words (file tail)
         Some(match v {
             "prev" => {
                 self.nudge(-1);
@@ -826,6 +826,43 @@ impl EditorState {
         match (w.next(), w.next()) {
             (None, _) => Some(self.move_here(false)),
             (Some("end"), None) => Some(self.move_here(true)),
+            _ => None,
+        }
+    }
+}
+
+// ---- STRIAMOVETRACKS (LEDGER SR9317): the selection one track of its kind up / down (named tail block) ----
+// `clips-up` / `clips-down` move every selected clip to the next track of its own kind (up: the higher number, V1 -> V2,
+// the schedule's upper layer) keeping its ticks, through `Timeline::move_tracks` and the ONE `commit` (one undo step); the
+// joins whose clips all moved go with them. Refused whole by the op's own name: no such track `NoTrack`, a landing spot
+// taken `Overlap`, a join split by the move `Transition`, nothing selected `NoClip`. The set and the primary follow their
+// clips (the rebuild is `move_set`'s; owed NLE-MOVE-RESELECT-ONE). Owed: NLE-MOVE-TRACKS-KEY (a KEYS binding, the kernel's
+// `EDIT_KEYS` byte), NLE-MOVE-TRACKS-DRAG (a set drag across tracks).
+impl EditorState {
+    /// Move the selection one track of its kind up (`up`) or down; see the block comment.
+    pub fn move_tracks(&mut self, up: bool) -> Result<(), EditError> {
+        let primary = self.selection.ok_or(EditError::NoClip)?;
+        let tl = self.timeline.move_tracks(&self.set, up)?;
+        let land = |st: &EditorState, (t, i): (usize, usize)| (st.timeline.next_track(t, up).unwrap_or(t), st.timeline.tracks[t].clips[i].at);
+        let landed: Vec<(usize, i64)> = self.set.iter().map(|&p| land(self, p)).collect();
+        let p_at = land(self, primary);
+        self.commit(tl);
+        self.set.clear();
+        for &(t, a) in &landed {
+            if let Some(i) = self.timeline.clip_at(t, a) {
+                self.set.push((t, i));
+            }
+        }
+        self.set.sort_unstable();
+        self.selection = self.timeline.clip_at(p_at.0, p_at.1).map(|i| (p_at.0, i));
+        self.settle();
+        Ok(())
+    }
+    /// STRIAMOVETRACKS: the `clips-up` / `clips-down` words of [`EditorState::verb`]; `None` for any other word.
+    fn move_tracks_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
+        match v {
+            "clips-up" => Some(self.move_tracks(true)),
+            "clips-down" => Some(self.move_tracks(false)),
             _ => None,
         }
     }
