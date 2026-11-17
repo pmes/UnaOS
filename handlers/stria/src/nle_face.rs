@@ -3291,7 +3291,7 @@ impl Face {
         let n = tl.tracks[t].clips.len();
         let label = clip_info_track(tl, t);
         let count = format!("{n} clip{} on {label}", if n == 1 { "" } else { "s" });
-        let range = if n == 1 { "1, first, last, next, prev, up or down".to_string() } else { format!("1 to {n}, first, last, next, prev, up or down") }; // STRIACLIPPICKLAST (SR9526): every range refusal names first and last (file tail); STRIACLIPPICKSTEP (SR9541): and next and prev (file tail); STRIACLIPPICKROW (SR9555): and up and down (file tail)
+        let range = if n == 1 { "1, first, last, next, prev, here, up or down".to_string() } else { format!("1 to {n}, first, last, next, prev, here, up or down") }; // STRIACLIPPICKLAST (SR9526): every range refusal names first and last (file tail); STRIACLIPPICKSTEP (SR9541): and next and prev (file tail); STRIACLIPPICKROW (SR9555): and up and down (file tail); STRIACLIPPICKHERE (SR9572): and here (file tail)
         let pick = match arg.as_slice() {
             _ if n == 0 => Err(format!("clip-pick: no clip on {label} (0 clips)")),
             [] => Err(format!("clip-pick: needs a clip number, {range} ({count})")),
@@ -3338,7 +3338,7 @@ impl Face {
     /// `Err(Some(refusal))` for a step past either end, `Err(None)` for any other word (the parent's range refusal).
     fn clip_pick_number(&self, w: &str, t: usize, n: usize, label: &str) -> Result<usize, Option<String>> {
         let at = self.state.selection.filter(|&(st, c)| st == t && c < n).map(|(_, c)| c);
-        match (w, at) {
+        match (w, at) { ("here", _) => self.clip_pick_here(t, label), // STRIACLIPPICKHERE (SR9572): the playhead's clip on the listed track (file tail)
             ("first", _) | ("next", None) => Ok(1),
             ("last", _) | ("prev", None) => Ok(n),
             ("next", Some(c)) if c + 1 < n => Ok(c + 2),
@@ -3385,5 +3385,19 @@ impl Face {
         self.last_error = None;
         self.note = Some(note);
         true
+    }
+}
+
+// ---- STRIACLIPPICKHERE (LEDGER SR9572): `clip-pick here` (named tail block) ----
+// The parent's number fn `Face::clip_pick_number` hands the word `here` here: on the listed track (the parent's ONE rule,
+// `Face::clip_list_track`) the clip the playhead is in, by THE search `Timeline::clip_at`, as its 1-based place, so the
+// parent's range check, select road (`EditorState::select`) and note (`clip_info_note`) run unchanged. The playhead in a
+// gap refuses `clip-pick: no clip on <label> at <time>` (the row word's text, `clip_info_time`); an empty track refuses
+// first as before. A view word, no commit.
+impl Face {
+    /// STRIACLIPPICKHERE: the 1-based place of the clip on track `t` under the playhead; `Err(Some(refusal))` in a gap.
+    fn clip_pick_here(&self, t: usize, label: &str) -> Result<usize, Option<String>> {
+        let (tl, ph) = (&self.state.timeline, self.state.playhead);
+        tl.clip_at(t, ph).map(|i| i + 1).ok_or_else(|| Some(format!("clip-pick: no clip on {label} at {}", clip_info_time(tl, ph))))
     }
 }

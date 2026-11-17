@@ -3970,11 +3970,11 @@ fn striaclippick_refusals() {
     let (tl, src) = synth_fixture();
     let mut face = nlefaceexport_face(tl, src);
     for (word, want) in [
-        ("clip-pick", "clip-pick: needs a clip number, 1 to 3, first, last, next, prev, up or down (3 clips on V1)"),
-        ("clip-pick 0", "clip-pick: 0 is not 1 to 3, first, last, next, prev, up or down (3 clips on V1)"),
-        ("clip-pick 4", "clip-pick: 4 is not 1 to 3, first, last, next, prev, up or down (3 clips on V1)"),
-        ("clip-pick x", "clip-pick: x is not 1 to 3, first, last, next, prev, up or down (3 clips on V1)"),
-        ("clip-pick 1 2", "clip-pick: 1 2 is not 1 to 3, first, last, next, prev, up or down (3 clips on V1)"),
+        ("clip-pick", "clip-pick: needs a clip number, 1 to 3, first, last, next, prev, here, up or down (3 clips on V1)"),
+        ("clip-pick 0", "clip-pick: 0 is not 1 to 3, first, last, next, prev, here, up or down (3 clips on V1)"),
+        ("clip-pick 4", "clip-pick: 4 is not 1 to 3, first, last, next, prev, here, up or down (3 clips on V1)"),
+        ("clip-pick x", "clip-pick: x is not 1 to 3, first, last, next, prev, here, up or down (3 clips on V1)"),
+        ("clip-pick 1 2", "clip-pick: 1 2 is not 1 to 3, first, last, next, prev, here, up or down (3 clips on V1)"),
     ] {
         assert!(face.verb(word), "{word}");
         assert_eq!((face.last_error.take().as_deref(), face.note.as_deref(), face.state.selection), (Some(want), None, None), "{word}");
@@ -3983,7 +3983,7 @@ fn striaclippick_refusals() {
     tl.tracks[0].clips.truncate(1);
     let mut face = nlefaceexport_face(tl, src);
     assert!(face.verb("clip-pick 2"));
-    assert_eq!(face.last_error.take().as_deref(), Some("clip-pick: 2 is not 1, first, last, next, prev, up or down (1 clip on V1)"));
+    assert_eq!(face.last_error.take().as_deref(), Some("clip-pick: 2 is not 1, first, last, next, prev, here, up or down (1 clip on V1)"));
     let (mut tl, src) = synth_fixture();
     tl.tracks[0].clips.clear();
     let mut face = nlefaceexport_face(tl, src);
@@ -4029,8 +4029,8 @@ fn striaclippicklast_refusals() {
     let (tl, src) = synth_fixture();
     let mut face = nlefaceexport_face(tl, src);
     for (word, want) in [
-        ("clip-pick LAST", "clip-pick: LAST is not 1 to 3, first, last, next, prev, up or down (3 clips on V1)"),
-        ("clip-pick last 1", "clip-pick: last 1 is not 1 to 3, first, last, next, prev, up or down (3 clips on V1)"),
+        ("clip-pick LAST", "clip-pick: LAST is not 1 to 3, first, last, next, prev, here, up or down (3 clips on V1)"),
+        ("clip-pick last 1", "clip-pick: last 1 is not 1 to 3, first, last, next, prev, here, up or down (3 clips on V1)"),
     ] {
         assert!(face.verb(word), "{word}");
         assert_eq!((face.last_error.take().as_deref(), face.note.as_deref(), face.state.selection), (Some(want), None, None), "{word}");
@@ -4093,8 +4093,8 @@ fn striaclippickstep_refusals() {
     let (tl, src) = synth_fixture();
     let mut face = nlefaceexport_face(tl, src);
     for (word, want) in [
-        ("clip-pick NEXT", "clip-pick: NEXT is not 1 to 3, first, last, next, prev, up or down (3 clips on V1)"),
-        ("clip-pick next 1", "clip-pick: next 1 is not 1 to 3, first, last, next, prev, up or down (3 clips on V1)"),
+        ("clip-pick NEXT", "clip-pick: NEXT is not 1 to 3, first, last, next, prev, here, up or down (3 clips on V1)"),
+        ("clip-pick next 1", "clip-pick: next 1 is not 1 to 3, first, last, next, prev, here, up or down (3 clips on V1)"),
     ] {
         assert!(face.verb(word), "{word}");
         assert_eq!((face.last_error.take().as_deref(), face.note.as_deref(), face.state.selection), (Some(want), None, None), "{word}");
@@ -4142,7 +4142,7 @@ fn striaclippickrow_refusals() {
         assert_eq!((face.last_error.take(), face.note.as_deref(), face.state.selection), (Some(format!("clip-pick: {word} needs a selected clip")), None, None), "{word}");
     }
     assert!(face.verb("clip-pick up 1"));
-    assert_eq!(face.last_error.take().as_deref(), Some("clip-pick: up 1 is not 1 to 3, first, last, next, prev, up or down (3 clips on V1)"));
+    assert_eq!(face.last_error.take().as_deref(), Some("clip-pick: up 1 is not 1 to 3, first, last, next, prev, here, up or down (3 clips on V1)"));
     let (mut tl, src) = synth_fixture();
     tl.tracks[1].clips.remove(1);
     let mut face = nlefaceexport_face(tl, src);
@@ -4150,4 +4150,46 @@ fn striaclippickrow_refusals() {
     assert!(face.verb("clip-pick down"));
     assert_eq!((face.last_error.take().as_deref(), face.state.selection), (Some("clip-pick: no clip on A1 at 00:00:00:10"), Some((0, 1))), "the selection kept");
     println!("striaclippickrow: refusals name the direction, the track and the time");
+}
+
+// ---- STRIACLIPPICKHERE (LEDGER SR9572): `clip-pick here` (named tail block) ----
+
+#[test]
+fn striaclippickhere_playhead() {
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl.clone(), src);
+    let (depth, dirty) = (face.state.undo_depth(), face.dirty());
+    face.state.playhead = 12;
+    assert!(face.verb("clip-pick here"));
+    assert_eq!((face.last_error.take(), face.state.selection), (None, Some((0, 1))), "nothing selected: V1's clip under the playhead");
+    assert!(face.note.as_deref().is_some_and(|n| n.starts_with("clip-pick: B on V1 at 00:00:00:10, ")), "{:?}", face.note);
+    face.state.select(1, 0).unwrap();
+    face.state.playhead = 27;
+    assert!(face.verb("clip-pick here"));
+    assert_eq!((face.last_error.take(), face.state.selection), (None, Some((1, 2))), "the primary selection's track");
+    assert_eq!((&face.state.timeline, face.state.undo_depth(), face.dirty(), face.state.playhead), (&tl, depth, dirty, 27), "a view word: no edit, no step, the playhead untouched");
+    println!("striaclippickhere: {:?}", face.note);
+}
+
+#[test]
+fn striaclippickhere_refusals() {
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl, src);
+    face.state.select(0, 0).unwrap();
+    face.state.playhead = 22;
+    assert!(face.verb("clip-pick here"));
+    assert_eq!((face.last_error.take().as_deref(), face.state.selection), (Some("clip-pick: no clip on V1 at 00:00:00:22"), Some((0, 0))), "a gap: the selection kept");
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl, src);
+    for word in ["clip-pick HERE", "clip-pick here 1"] {
+        assert!(face.verb(word), "{word}");
+        let want = format!("clip-pick: {} is not 1 to 3, first, last, next, prev, here, up or down (3 clips on V1)", &word["clip-pick ".len()..]);
+        assert_eq!((face.last_error.take(), face.note.as_deref(), face.state.selection), (Some(want), None, None), "{word}");
+    }
+    let (mut tl, src) = synth_fixture();
+    tl.tracks[0].clips.clear();
+    let mut face = nlefaceexport_face(tl, src);
+    assert!(face.verb("clip-pick here"));
+    assert_eq!((face.last_error.take().as_deref(), face.state.selection), (Some("clip-pick: no clip on V1 (0 clips)"), None));
+    println!("striaclippickhere: refusals name the track and the time");
 }

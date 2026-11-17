@@ -1146,3 +1146,21 @@ mod striaclippickrow_tests {
         assert_eq!((f.state.selection, f.state.undo_depth(), f.dirty()), (Some((1, 1)), 0, false), "a view word");
     }
 }
+
+// ---- STRIACLIPPICKHERE (LEDGER SR9572): `clip-pick:here` through `--do` (named tail block) ----
+#[cfg(test)]
+mod striaclippickhere_tests {
+    use super::*;
+
+    /// `--do clip-pick:here` reaches the word through the parent's arm (no arm change): with the playhead at 27, V1's
+    /// third clip, with no error and no undo step.
+    #[test]
+    fn striaclippickhere_do_here() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        f.state.playhead = 27;
+        let errors = drive(&mut f, "clip-pick:here");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!((f.state.selection, f.state.undo_depth(), f.dirty()), (Some((0, 2)), 0, false), "a view word");
+    }
+}
