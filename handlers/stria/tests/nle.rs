@@ -22382,7 +22382,7 @@ fn striaplaymarks_nothing_to_play_is_refused() {
 #[test]
 fn striagapwordskeys_verbs_keys_and_help() {
     use stria::nle_face::{HELP, KEYS, VERBS, help_phrase};
-    assert_eq!(&VERBS[VERBS.len() - 8..], &["gap-prev", "gap-next", "gap-select", "gap-close", "gap-close-all", "gap-close-tracks", "gap-close-sync", "help"]); // STRIAGAPCLOSESYNC (SR9375): `gap-close-sync` sits before help; STRIAGAPCLOSETRACKS (SR9351): `gap-close-tracks` sits before help; STRIAGAPCLOSEALL (SR9329): `gap-close-all` sits before help
+    assert_eq!(&VERBS[VERBS.len() - 9..], &["gap-prev", "gap-next", "gap-select", "gap-close", "gap-close-all", "gap-close-tracks", "gap-close-sync", "gaps", "help"]); // STRIAGAPCLOSESYNC (SR9375): `gap-close-sync` sits before help; STRIAGAPCLOSETRACKS (SR9351): `gap-close-tracks` sits before help; STRIAGAPCLOSEALL (SR9329): `gap-close-all` sits before help
     for (k, w) in [("Alt+g", "gap-next"), ("Alt+Shift+G", "gap-prev"), ("Ctrl+Alt+g", "gap-close")] {
         assert!(KEYS.contains(&(k, w)), "{k}");
         assert!(HELP.iter().any(|(a, _)| *a == w) && help_phrase(w) != w, "{w}: a phrase");
@@ -22965,7 +22965,7 @@ fn striamarksnudgeten_words_note() {
 #[test]
 fn striagapcloseall_verbs_before_help() {
     use stria::nle_face::{KEYS, VERBS};
-    assert_eq!(&VERBS[VERBS.len() - 5..], &["gap-close", "gap-close-all", "gap-close-tracks", "gap-close-sync", "help"]); // STRIAGAPCLOSESYNC (SR9375): `gap-close-sync` sits before help; STRIAGAPCLOSETRACKS (SR9351): `gap-close-tracks` sits before help
+    assert_eq!(&VERBS[VERBS.len() - 6..], &["gap-close", "gap-close-all", "gap-close-tracks", "gap-close-sync", "gaps", "help"]); // STRIAGAPCLOSESYNC (SR9375): `gap-close-sync` sits before help; STRIAGAPCLOSETRACKS (SR9351): `gap-close-tracks` sits before help
     assert!(KEYS.contains(&("Ctrl+Alt+7", "gap-close-all"))); // STRIAGAPCLOSEKEYS (SR9391): the chord
     println!("striagapcloseall: VERBS {:?}", &VERBS[VERBS.len() - 3..]);
 }
@@ -23531,7 +23531,7 @@ fn striacopyheretrack_face_copy_here_track() {
 #[test]
 fn striagapclosetracks_verbs_before_help() {
     use stria::nle_face::{KEYS, VERBS};
-    assert_eq!(&VERBS[VERBS.len() - 4..], &["gap-close-all", "gap-close-tracks", "gap-close-sync", "help"]); // STRIAGAPCLOSESYNC (SR9375): `gap-close-sync` sits before help
+    assert_eq!(&VERBS[VERBS.len() - 5..], &["gap-close-all", "gap-close-tracks", "gap-close-sync", "gaps", "help"]); // STRIAGAPCLOSESYNC (SR9375): `gap-close-sync` sits before help
     assert!(KEYS.contains(&("Ctrl+Alt+8", "gap-close-tracks"))); // STRIAGAPCLOSEKEYS (SR9391): the chord
     println!("striagapclosetracks: VERBS {:?}", &VERBS[VERBS.len() - 3..]);
 }
@@ -24162,7 +24162,7 @@ fn strialinkselectkey_chords_drive_the_link_selection_words() {
 #[test]
 fn striagapclosesync_verbs_before_help() {
     use stria::nle_face::{KEYS, VERBS};
-    assert_eq!(&VERBS[VERBS.len() - 3..], &["gap-close-tracks", "gap-close-sync", "help"]);
+    assert_eq!(&VERBS[VERBS.len() - 4..], &["gap-close-tracks", "gap-close-sync", "gaps", "help"]);
     assert!(KEYS.contains(&("Ctrl+Alt+9", "gap-close-sync"))); // STRIAGAPCLOSEKEYS (SR9391): the chord
     println!("striagapclosesync: VERBS {:?}", &VERBS[VERBS.len() - 3..]);
 }
@@ -25593,4 +25593,59 @@ fn striatrackcutmarks_face_word() {
     assert_eq!(face.state.timeline.tracks[1], tl0.tracks[1]);
     assert_eq!(face.state.undo_depth(), 3);
     println!("striatrackcutmarks: marks 10..20 drop V1's B and close the span, the clip at 25 now at 15");
+// ---- STRIAGAPSNOTE (LEDGER SR9416): the `gaps` note (named tail block) ----
+
+/// `gaps` sits right before `help` in VERBS. On the synth fixture (V1 and A1 each empty 20..25) it notes V1's gap and the
+/// common span and changes nothing: no undo step, not dirty, the timeline and the playhead as before.
+#[test]
+fn striagapsnote_verbs_and_note() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, VERBS, synth_fixture};
+    assert_eq!(&VERBS[VERBS.len() - 2..], &["gaps", "help"]);
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.seek(12);
+    assert!(face.verb("gaps"));
+    assert_eq!(face.last_error.take(), None);
+    assert_eq!(face.note.as_deref(), Some("gaps: 1 gap on V1, 5 ticks; 1 common, 5 ticks"));
+    assert_eq!((face.state.undo_depth(), face.dirty(), face.state.playhead), (0, false, 12));
+    assert_eq!(face.state.timeline, tl0);
+    println!("striagapsnote: {:?}", face.note);
+}
+
+/// The gap words' track: a selected A1 clip names A1; after `gap-close-all` closes V1's gap the note reads `none on V1`
+/// (V1 now covers A1's 20..25: no common span) and `gaps` adds no undo step.
+#[test]
+fn striagapsnote_selection_and_none() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.select(1, 0).unwrap();
+    assert!(face.verb("gaps"));
+    assert_eq!(face.note.as_deref(), Some("gaps: 1 gap on A1, 5 ticks; 1 common, 5 ticks"));
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    assert!(face.verb("gap-close-all"));
+    assert_eq!((face.last_error.take(), face.state.undo_depth()), (None, 1));
+    assert!(face.verb("gaps"));
+    assert_eq!((face.last_error.take(), face.note.as_deref(), face.state.undo_depth()), (None, Some("gaps: none on V1"), 1));
+    println!("striagapsnote: A1 then none on V1");
+}
+
+/// A gap track with no gap of its own still reports the common span (one lying in its open tail); an audio-only timeline
+/// has no gap words' track and `gaps` is refused by name with no note.
+#[test]
+fn striagapsnote_common_only_and_no_track() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (mut tl0, src) = synth_fixture();
+    tl0.tracks[0].clips.truncate(2);
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    assert!(face.verb("gaps"));
+    assert_eq!(face.note.as_deref(), Some("gaps: none on V1; 1 common, 5 ticks"));
+    let (mut tl0, src) = synth_fixture();
+    tl0.tracks.remove(0);
+    let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    assert!(face.verb("gaps"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (Some(format!("gaps: {}", timeline_core::EditError::NoTrack)), None));
+    assert_eq!((face.state.timeline.clone(), face.state.undo_depth()), (tl0, 0));
+    println!("striagapsnote: common only on V1; audio only refused");
 }

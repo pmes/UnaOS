@@ -11799,5 +11799,13 @@ impl EditorState {
         } else {
             self.clear_track_span(track, lo, hi)
         }
+
+// ---- STRIAGAPSNOTE (LEDGER SR9416): the gap words' track, read-only (named tail block) ----
+// The face's `gaps` note names the track the gap words work on: `gap_words_track` exposes SR9289's private `gap_track`
+// (the primary selected clip's track, else the top video track; none: `EditError::NoTrack`). No commit, nothing changes.
+impl EditorState {
+    /// STRIAGAPSNOTE: the track the gap words work on (SR9289's `gap_track`), read-only.
+    pub fn gap_words_track(&self) -> Result<usize, EditError> {
+        self.gap_track()
     }
 }
