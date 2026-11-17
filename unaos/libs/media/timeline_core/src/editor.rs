@@ -7262,7 +7262,7 @@ impl EditorState {
     }
     /// The `match` word of [`EditorState::verb`] (no argument); `None` for any other word.
     fn match_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
-        (v.trim() == "match").then(|| self.match_frame())
+        (v.trim() == "match").then(|| self.match_frame()).or_else(|| self.match_back_verb(v)) // STRIAMATCHREVERSE (SR9224): and `match-back` (file tail)
     }
 }
 
@@ -7776,5 +7776,127 @@ mod striaentryusage_tests {
         for (w, u) in [("size", SIZE_USAGE), ("kind", KIND_USAGE), ("ease", EASE_USAGE), ("mark", MARK_USAGE), ("rtrim", RTRIM_USAGE), ("slip", SLIP_USAGE), ("slide", SLIDE_USAGE)] {
             assert!(u.starts_with(&alloc::format!("{w} ")), "{u}");
         }
+
+// ---- STRIAMATCHREVERSE (LEDGER SR9224): match back from the source playhead to the timeline (named tail block) ----
+// NLE-MATCH-FRAME-REVERSE: the word `match-back` is the way back from `match`: it moves the TIMELINE playhead to where the
+// loaded source frame is used. The stops are the clips of the loaded reel, on every track, whose source range holds the
+// source playhead tick, each landing on the timeline tick that shows that tick ([`clip_tick_at`], the inverse of
+// [`clip_src_tick`]); one stop per landing tick (the lowest track index wins), ordered by landing. The next stop is the
+// first at or after the playhead, or after it when the selected clip is already the stop at the playhead (repeated
+// presses cycle), wrapping to the first. The stop's clip is selected through `select`, the playhead moved through
+// `seek`. Session state: no commit, no undo step, no dirty, the monitor untouched. Refused by name: nothing loaded
+// (`EditError::NoSource`), no clip uses that frame (`EditError::NoClip`); a refusal changes nothing.
+
+/// The first timeline tick clip `c` shows source tick `k` at: THE inverse of [`clip_src_tick`], its pair (the speed-chain
+/// fold swaps the two bodies together; the opacity fold keeps ONE of this and `Clip::key_at`, the same body).
+fn clip_tick_at(c: Clip, k: i64) -> i64 {
+    c.at + (k - c.src_in)
+}
+
+impl EditorState {
+    /// Select the next clip of the loaded reel that uses the source playhead tick and seek to the timeline tick that
+    /// shows it (the rule in the block comment). Pushes nothing.
+    pub fn match_back(&mut self) -> Result<(), EditError> {
+        let m = self.source.as_ref().ok_or(EditError::NoSource)?;
+        let (src, k) = (m.src, m.at);
+        let mut stops: Vec<(i64, usize, usize)> = Vec::new();
+        for (t, tr) in self.timeline.tracks.iter().enumerate() {
+            for (i, c) in tr.clips.iter().enumerate() {
+                if c.src == src && c.src_in <= k && k < c.src_out {
+                    stops.push((clip_tick_at(*c, k), t, i));
+                }
+            }
+        }
+        stops.sort_unstable();
+        stops.dedup_by_key(|s| s.0);
+        let ph = self.playhead;
+        let here = stops.iter().any(|&(l, t, i)| l == ph && self.selection == Some((t, i)));
+        let &(l, t, i) = stops.iter().find(|s| if here { s.0 > ph } else { s.0 >= ph }).or(stops.first()).ok_or(EditError::NoClip)?;
+        self.select(t, i)?;
+        self.seek(l);
+        Ok(())
+    }
+    /// The `match-back` word of [`EditorState::verb`] (no argument); `None` for any other word.
+    fn match_back_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
+        (v.trim() == "match-back").then(|| self.match_back())
+    }
+}
+
+#[cfg(test)]
+mod striamatchreverse_tests {
+    use super::*;
+    use crate::{Kind, SourceId};
+
+    /// A (50) and B (50); V1 and A1 each A 13..23 at 0, B 0..10 at 10, A 23..33 at 25 (a gap 20..25).
+    fn state() -> EditorState {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        let b = tl.add_source("B", 50);
+        tl.add_track(Kind::Video);
+        tl.add_track(Kind::Audio);
+        for t in 0..2 {
+            tl.tracks[t].clips = alloc::vec![Clip::new(a, 13, 23, 0), Clip::new(b, 0, 10, 10), Clip::new(a, 23, 33, 25)];
+        }
+        EditorState::new(tl)
+    }
+
+    /// `match` at 15 then `match-back` from 0 lands back on 15 with B on V1 selected; the timeline, monitor and undo
+    /// stacks untouched; the pair `clip_tick_at` / `clip_src_tick` round-trips.
+    #[test]
+    fn striamatchreverse_round_trip() {
+        let mut st = state();
+        st.seek(15);
+        assert_eq!(st.verb("match"), Some(Ok(())));
+        let (tl0, mon) = (st.timeline.clone(), st.source.clone());
+        st.seek(0);
+        assert_eq!(st.verb("match-back"), Some(Ok(())));
+        assert_eq!((st.playhead, st.selection, st.undo_depth(), st.redo_depth()), (15, Some((0, 1)), 0, 0));
+        assert_eq!((st.timeline.clone(), st.source.clone()), (tl0, mon));
+        let c = Clip::new(SourceId(1), 0, 10, 10);
+        assert_eq!(clip_src_tick(c, clip_tick_at(c, 5)), 5);
+    }
+
+    /// Two uses of A 25 (V1 A 23..33 at 25 lands 27, V2 A 20..30 at 40 lands 45): from 30 the next is 45 on V2, a second
+    /// press wraps to 27 on V1 (V1 wins over A1 at the same tick), a third goes on to 45.
+    #[test]
+    fn striamatchreverse_next_and_wrap() {
+        let mut st = state();
+        let v2 = st.timeline.add_track(Kind::Video);
+        st.timeline.tracks[v2].clips = alloc::vec![Clip::new(SourceId(0), 20, 30, 40)];
+        assert_eq!(st.verb("source A"), Some(Ok(())));
+        assert_eq!(st.source_seek(25), Ok(()));
+        st.seek(30);
+        assert_eq!(st.verb("match-back"), Some(Ok(())));
+        assert_eq!((st.playhead, st.selection), (45, Some((v2, 0))));
+        assert_eq!(st.verb("match-back"), Some(Ok(())));
+        assert_eq!((st.playhead, st.selection), (27, Some((0, 2))));
+        assert_eq!(st.verb("match-back"), Some(Ok(())));
+        assert_eq!((st.playhead, st.selection), (45, Some((v2, 0))));
+        assert_eq!(st.undo_depth(), 0);
+    }
+
+    /// Nothing loaded is `NoSource`; a source tick no clip uses (B 20) is `NoClip`; both leave the playhead, selection and
+    /// monitor as they were.
+    #[test]
+    fn striamatchreverse_refused_by_name() {
+        let mut st = state();
+        st.seek(7);
+        assert_eq!(st.verb("match-back"), Some(Err(EditError::NoSource)));
+        assert_eq!(st.verb("source B"), Some(Ok(())));
+        assert_eq!(st.source_seek(20), Ok(()));
+        st.select(0, 0).unwrap();
+        let mon = st.source.clone();
+        assert_eq!(st.verb("match-back"), Some(Err(EditError::NoClip)));
+        assert_eq!((st.playhead, st.selection, st.source.clone(), st.undo_depth()), (7, Some((0, 0)), mon, 0));
+    }
+
+    /// The word takes no argument, and `match` is still its own word.
+    #[test]
+    fn striamatchreverse_word_shape() {
+        let mut st = state();
+        assert_eq!(st.verb("match-back B"), None);
+        st.seek(15);
+        assert_eq!(st.verb(" match-back "), Some(Err(EditError::NoSource)));
+        assert_eq!(st.verb("match"), Some(Ok(())));
     }
 }
