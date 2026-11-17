@@ -18699,11 +18699,11 @@ impl Face {
         }
         let text = w.collect::<Vec<_>>().join(" ");
         if text.is_empty() {
-            self.note = Some(format!("words: {} words, try words <text>", VERBS.len()));
+            self.note = Some(format!("words: {} words, {} key actions, try words <text>", VERBS.len(), key_actions().len()));
             return Some(true);
         }
         let low = text.to_ascii_lowercase();
-        let hits: Vec<&'static str> = VERBS.iter().copied().filter(|x| x.to_ascii_lowercase().contains(low.as_str())).collect();
+        let hits: Vec<&'static str> = VERBS.iter().copied().chain(key_actions()).filter(|x| x.to_ascii_lowercase().contains(low.as_str())).collect();
         if hits.is_empty() {
             self.last_error = Some(format!("words: nothing matches '{text}'"));
             return Some(true);
@@ -18716,7 +18716,7 @@ impl Face {
                 None => x.to_string(),
             })
             .collect();
-        let more = if hits.len() > WORDS_SHOWN { format!("; {} words", hits.len()) } else { String::new() };
+        let more = if hits.len() > WORDS_SHOWN { format!("; {} {}", hits.len(), words_noun(&hits)) } else { String::new() };
         self.note = Some(format!("words {text}: {}{more}", shown.join(", ")));
         Some(true)
     }
@@ -19119,4 +19119,25 @@ impl Face {
         }
         Some(true)
     }
+
+// ---- STRIAWORDSARGS (LEDGER SR9484): words lists the KEYS-only actions too (named tail block) ----
+// `words <text>` walks the KEYS actions that are not VERBS words after the words (one walk, one filter, one lookup
+// [`keys_for`], one cap [`WORDS_SHOWN`]): each reads `<action> (<first key>)`. The actions come from the parent's ONE
+// table accessor [`key_table`], deduped, in table order. The count suffix says `words and actions` when an action is
+// among the hits; the bare note counts both kinds. Owed: NLE-WORDS-SYNTAX (the argument forms of words).
+
+/// The distinct [`key_table`] actions that are not [`VERBS`] words, in table order.
+fn key_actions() -> Vec<&'static str> {
+    let mut out: Vec<&'static str> = Vec::new();
+    for &(_, a) in key_table() {
+        if !VERBS.contains(&a) && !out.contains(&a) {
+            out.push(a);
+        }
+    }
+    out
+}
+
+/// What a `words` count names: `words and actions` when any hit is not a [`VERBS`] word, else `words`.
+fn words_noun(hits: &[&'static str]) -> &'static str {
+    if hits.iter().any(|h| !VERBS.contains(h)) { "words and actions" } else { "words" }
 }

@@ -7971,7 +7971,7 @@ mod striawords_tests {
         drive(&mut face, "words:zoom");
         assert_eq!(face.note.as_deref(), Some("words zoom: zoom- (-), zoom+ (+)"));
         drive(&mut face, "words");
-        assert_eq!(face.note.as_deref(), Some(format!("words: {} words, try words <text>", nle_face::VERBS.len()).as_str()));
+        assert_eq!(face.note.as_deref(), Some(format!("words: {} words, {} key actions, try words <text>", nle_face::VERBS.len(), nle_face::KEYS.iter().map(|k| k.1).enumerate().filter(|&(i, a)| !nle_face::VERBS.contains(&a) && !nle_face::KEYS[..i].iter().any(|k| k.1 == a)).count()).as_str()));
         assert!(!face.dirty());
         println!("striawords witness: words:zoom -> zoom- (-), zoom+ (+)");
     }
