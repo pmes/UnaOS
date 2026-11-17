@@ -21670,7 +21670,7 @@ fn striaplayaround_run(f: &mut stria::nle_face::Face) -> usize {
 fn striaplayaround_plays_the_bound_and_returns() {
     use stria::nle_face::VERBS;
     assert_eq!(VERBS.last(), Some(&"help"));
-    assert_eq!(VERBS[VERBS.len() - 3], "play-around"); // STRIAPLAYMARKS (SR9313): play-marks sits between it and help
+    assert_eq!(VERBS[VERBS.len() - 4], "play-around"); // STRIAPLAYMARKSLOOP (SR9328): loop-marks follows play-marks // STRIAPLAYMARKS (SR9313): play-marks sits between it and help
     for at in [20, 0] {
         let mut f = striaplayaround_face(at);
         let (tl, depth) = (f.state.timeline.clone(), f.state.undo_depth());
@@ -22307,7 +22307,7 @@ fn striaplaymarks_face(m: (Option<i64>, Option<i64>), at: i64) -> stria::nle_fac
 fn striaplaymarks_plays_the_marked_range_once() {
     use stria::nle_face::VERBS;
     assert_eq!(VERBS.last(), Some(&"help"));
-    assert_eq!(VERBS[VERBS.len() - 2], "play-marks");
+    assert_eq!(VERBS[VERBS.len() - 3], "play-marks"); // STRIAPLAYMARKSLOOP (SR9328): loop-marks sits between it and help
     let mut f = striaplaymarks_face((Some(5), Some(15)), 30);
     let (tl, depth, dirty) = (f.state.timeline.clone(), f.state.undo_depth(), f.dirty());
     assert!(f.verb("play-marks"));
@@ -22813,3 +22813,89 @@ fn striaalignmore_face_word() {
     println!("striaalignmore: A1 clip at 10 after align-here; one step");
 }
 
+// ---- STRIAPLAYMARKSLOOP (LEDGER SR9328): loop the marked range on the one play-around bound (named tail block) ----
+
+/// Tick `n` times (the loop never stops by itself); every playhead seen after each tick.
+fn striaplaymarksloop_ticks(f: &mut stria::nle_face::Face, n: usize) -> Vec<i64> {
+    (0..n).map(|_| { f.tick(); f.state.playhead }).collect()
+}
+
+/// `loop-marks` with the marks 5..15 and the playhead at 30 names the range, plays it, and at the out mark goes back to the
+/// in mark and plays again: after 40 ticks still playing inside 5..15 on the same bound, a drop back to 5 seen; no undo step,
+/// the dirty state and the timeline as they were.
+#[test]
+fn striaplaymarksloop_repeats_the_marked_range() {
+    use stria::nle_face::VERBS;
+    assert_eq!(VERBS.last(), Some(&"help"));
+    assert_eq!(VERBS[VERBS.len() - 2], "loop-marks");
+    let mut f = striaplaymarks_face((Some(5), Some(15)), 30);
+    let (tl, depth, dirty) = (f.state.timeline.clone(), f.state.undo_depth(), f.dirty());
+    assert!(f.verb("loop-marks"));
+    assert_eq!(f.last_error, None);
+    assert_eq!(f.message_text().as_deref(), Some("loop-marks: 00:00:00:05 .. 00:00:00:15"));
+    assert_eq!((f.playing, f.rate, f.state.playhead, f.around(), f.marks_looping()), (true, 1, 5, Some((15, 15)), true));
+    let seen = striaplaymarksloop_ticks(&mut f, 40);
+    assert!(seen.iter().all(|&t| (5..=15).contains(&t)), "{seen:?}");
+    assert!(seen.windows(2).any(|w| w[1] < w[0] && w[1] == 5), "went back to the in mark: {seen:?}");
+    assert_eq!((f.playing, f.around(), f.marks_looping()), (true, Some((15, 15)), true));
+    assert_eq!((f.state.undo_depth(), f.dirty(), &f.state.timeline), (depth, dirty, &tl));
+    println!("striaplaymarksloop: 5..15 looped over 40 ticks, at {}", f.state.playhead);
+}
+
+/// Play pauses a loop where it is; the stop key (`k`) stops it; a seek drops the bound and play runs on to the end; a rate
+/// change (`l`, shuttle) drops it too.
+#[test]
+fn striaplaymarksloop_cancels() {
+    let mut f = striaplaymarks_face((Some(5), Some(15)), 0);
+    assert!(f.verb("loop-marks"));
+    striaplaymarksloop_ticks(&mut f, 14);
+    let at = f.state.playhead;
+    assert!(f.verb("play"));
+    assert_eq!((f.playing, f.around(), f.marks_looping()), (false, None, false));
+    assert!(!f.tick());
+    assert_eq!(f.state.playhead, at, "paused where it was");
+    let mut f = striaplaymarks_face((Some(5), Some(15)), 0);
+    assert!(f.verb("loop-marks"));
+    striaplaymarksloop_ticks(&mut f, 3);
+    assert!(f.on(&bandy::SMessage::BrowserText("k".into())));
+    assert_eq!((f.playing, f.around()), (false, None));
+    let mut f = striaplaymarks_face((Some(5), Some(15)), 0);
+    assert!(f.verb("loop-marks"));
+    striaplaymarksloop_ticks(&mut f, 3);
+    f.state.seek(25);
+    f.tick();
+    assert_eq!((f.around(), f.marks_looping()), (None, false));
+    striaplayaround_run(&mut f);
+    assert_eq!(f.state.playhead, 35, "played on to the end");
+    let mut f = striaplaymarks_face((Some(5), Some(15)), 0);
+    assert!(f.verb("loop-marks"));
+    striaplaymarksloop_ticks(&mut f, 3);
+    assert!(f.on(&bandy::SMessage::BrowserText("l".into())));
+    f.tick();
+    assert_eq!((f.around(), f.marks_looping()), (None, false));
+    println!("striaplaymarksloop: play pauses at {at}; k stops; a seek plays on to 35; shuttle drops the loop");
+}
+
+/// `play-marks` pressed during a loop is the parent's one-shot again: it stops at the out mark.
+#[test]
+fn striaplaymarksloop_play_marks_stays_once() {
+    let mut f = striaplaymarks_face((Some(5), Some(15)), 0);
+    assert!(f.verb("loop-marks"));
+    striaplaymarksloop_ticks(&mut f, 14);
+    assert!(f.verb("play-marks"));
+    assert!(!f.marks_looping());
+    assert_eq!(f.message_text().as_deref(), Some("play-marks: 00:00:00:05 .. 00:00:00:15"));
+    striaplayaround_run(&mut f);
+    assert_eq!((f.state.playhead, f.around()), (15, None));
+    println!("striaplaymarksloop: play-marks mid-loop stopped at 15");
+}
+
+/// An in mark at or past the programme end holds nothing to loop: refused by name, not playing, the playhead unmoved.
+#[test]
+fn striaplaymarksloop_nothing_to_play_is_refused() {
+    let mut f = striaplaymarks_face((Some(40), None), 12);
+    assert!(f.verb("loop-marks"));
+    assert_eq!(f.last_error.as_deref(), Some("loop-marks: nothing to play in 00:00:01:15 .. 00:00:01:10"));
+    assert_eq!((f.playing, f.state.playhead, f.around(), f.marks_looping()), (false, 12, None, false));
+    println!("striaplaymarksloop: in 40 past end 35 refused");
+}

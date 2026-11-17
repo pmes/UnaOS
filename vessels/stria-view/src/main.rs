@@ -629,6 +629,7 @@ fn transport() -> TetraNode {
         button("clip-center", "Clip Center"), // STRIACLIPCENTER (SR9323): the selected clip's middle to the playhead (THE `clip-center` verb)
         button("undo-all", "Undo All"), button("redo-all", "Redo All"), // STRIAUNDOALL (SR9330): the whole undo / redo stack walked (THE `undo-all` / `redo-all` verbs)
         button("align-here", "Align Here"), // STRIAALIGNMORE (SR9325): every selected clip's start to the playhead
+        button("loop-marks", "Loop Marks"), // STRIAPLAYMARKSLOOP (SR9328): the marked range again and again until play / stop / a seek (THE `loop-marks` verb)
         TetraNode::TextField { id: nle_face::HELP_FIELD.into(), placeholder: "find a key".into(), action: quartzite::tetra::TextAction::ConsoleInput, secret: false }, button("headers", "Hdr"), button("label", "Label"), button("loop", "Loop"), button("heal", "Heal"), button("through", "Through"), button("goto-sel", "Go Sel"), button("through-marks", "Thru Marks"), button("goto-edit", "Go Edit"), button("goto-redo", "Go Redo"), button("help", "?"), // STRIAUNDOHISTORY (SR876): the undo history on the message line; NLE5DKEYSHELPBUTTON (SR765): the keys help overlay on / off (THE `help` verb, like `?`); STRIAAUDIOCROSSFADE (SR860): Xfade puts / takes the selected audio clip's head crossfade; STRIAXFADECURVEBUTTON (SR925): Curve swaps its curve linear / equal; STRIAHELPMORE (SR977): the help query field before it; STRIATRACKSTHREE (SR9038): the track header column on / off; STRIACLIPLABEL (SR9203): the selection's colour label stepped (THE `label` verb); STRIAPLAYLOOP (SR9253): the play loop on / off (THE `loop` verb); STRIACLIPHEAL (SR9261): the selected through edits healed (THE `heal` verb); STRIACLIPHEALMORE (SR9281): every clip on a through edit selected (THE `through` verb); STRIAGOTOSELECTION (SR9288): the playhead to the selection (THE `goto-sel` verb); STRIATHROUGHMARK (SR9299): the through edits' dashed ticks shown / hidden (THE `through-marks` verb); STRIAGOTOEDIT (SR9305): the playhead to where the last edit changed the timeline (THE `goto-edit` verb); STRIAGOTOREDO (SR9326): the playhead to where the next redo changes the timeline (THE `goto-redo` verb)
     ])
 }
@@ -1690,7 +1691,7 @@ mod striaopacityface_tests {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
         let n = ids.len();
-        let p = ids.iter().position(|i| i == "opacity-").expect("opacity-"); assert_eq!(&ids[p7968108678..p + 21], &["opacity-".to_string(), "opacity+".to_string(), "opacity-key".to_string()]); // fold: the position-free form (sibling pins went stale); STRIAGAPWORDSKEYS (SR9307): the four gap buttons sit before help; STRIASOURCEUSED (SR9316): `used` sits before help; STRIAMARKSNUDGE (SR9312): the five marks buttons sit between these and help; STRIAUNDOALL (SR9330): Undo All / Redo All sit before help too
+        let p = ids.iter().position(|i| i == "opacity-").expect("opacity-"); assert_eq!(&ids[p79681086788..p + 22], &["opacity-".to_string(), "opacity+".to_string(), "opacity-key".to_string()]); // fold: the position-free form (sibling pins went stale); STRIAGAPWORDSKEYS (SR9307): the four gap buttons sit before help; STRIASOURCEUSED (SR9316): `used` sits before help; STRIAMARKSNUDGE (SR9312): the five marks buttons sit between these and help; STRIAUNDOALL (SR9330): Undo All / Redo All sit before help too
         let errors = drive(&mut face, "opacity+");
         assert!(errors.is_empty(), "{errors:?}"); assert_eq!(face.message_text().as_deref(), Some("opacity: 60 %")); // STRIAOPACITYNEXT (SR993): the step's percent is a note, not an error
         assert_eq!(face.state.selected().map(|c| c.opacity), Some(60));
@@ -5259,7 +5260,7 @@ mod striaplayaround_tests {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
         let n = ids.len();
-        assert_eq!(&ids[n - 3..n - 1], &["play-around".to_string(), "play-marks".to_string()]); // STRIAPLAYMARKS (SR9313): Play Marks sits between Around and help
+        assert_eq!(&ids[n - 4..n - 2], &["play-around".to_string(), "play-marks".to_string()]); // STRIAPLAYMARKSLOOP (SR9328): Loop Marks sits after these // STRIAPLAYMARKS (SR9313): Play Marks sits between Around and help
         println!("striaplayaround: buttons {:?}; back at {}", &ids[n - 2..], face.state.playhead);
     }
 }
@@ -5823,7 +5824,7 @@ mod striaplaymarks_tests {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
         let n = ids.len();
-        assert_eq!(&ids[n - 2..], &["play-marks".to_string(), "help".to_string()]);
+        assert_eq!(&ids[n - 3..n - 1], &["play-marks".to_string(), "loop-marks".to_string()]); // STRIAPLAYMARKSLOOP (SR9328): Loop Marks sits between Play Marks and help
         println!("striaplaymarks: buttons {:?}; stopped at {}", &ids[n - 2..], face.state.playhead);
 // ---- STRIAGAPWORDSKEYS (LEDGER SR9307): the four gap buttons (named tail block) ----
 #[cfg(test)]
@@ -6089,3 +6090,29 @@ mod striaalignmore_tests {
     }
 }
 
+// ---- STRIAPLAYMARKSLOOP (LEDGER SR9328): `--do loop-marks` and its Loop Marks button (named tail block) ----
+#[cfg(test)]
+mod striaplaymarksloop_tests {
+    use super::*;
+
+    /// With the marks 5..15 set, `--do ruler:30,loop-marks` names the range on the note with no error; `tick:40` is still
+    /// looping inside the range; `play` stops it; the transport's last two buttons are `loop-marks`, `help`.
+    #[test]
+    fn striaplaymarksloop_do_word_and_button() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        assert_eq!(face.state.set_marks((Some(5), Some(15))), Ok(()));
+        let errors = drive(&mut face, "ruler:30,loop-marks");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.message_text().as_deref(), Some("loop-marks: 00:00:00:05 .. 00:00:00:15"));
+        assert!(drive(&mut face, "tick:40").is_empty());
+        assert!(face.playing && face.marks_looping() && (5..=15).contains(&face.state.playhead));
+        assert!(drive(&mut face, "play").is_empty());
+        assert_eq!((face.playing, face.marks_looping()), (false, false));
+        let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
+        let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
+        let n = ids.len();
+        assert_eq!(&ids[n - 2..], &["loop-marks".to_string(), "help".to_string()]);
+        println!("striaplaymarksloop: buttons {:?}; paused at {}", &ids[n - 2..], face.state.playhead);
+    }
+}
