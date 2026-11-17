@@ -22048,3 +22048,30 @@ fn striareplacelinked_face_replace_all_swaps_the_pair() {
     assert_eq!(face.state.undo_depth(), depth + 1);
     println!("striareplacelinked: nothing loaded -> replace all: {}; B at 20 -> V1 and A1 clip 0 = B 20..30 at 0", EditError::NoSource);
 }
+
+// ---- STRIASELECTTRANSITIONS (LEDGER SR9291): the transition step words' note (named tail block) ----
+
+/// With a 5-tick dissolve at 10 on V1, `transition-next` from the playhead selects it, seeks to 10, writes the note naming
+/// its kind, length and track (not an error), and neither pushes undo nor dirties; with none, the refusal is named.
+#[test]
+fn striaselecttransitions_note_names_kind_length_track() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, VERBS, synth_fixture};
+    let pos = |w: &str| VERBS.iter().position(|v| *v == w);
+    assert!(pos("transition-prev").is_some_and(|i| pos("transition-next").is_some_and(|j| i < j && Some(j) < pos("help"))));
+    let (tl0, src) = synth_fixture();
+    let tl = tl0.add_transition(0, 10, timeline_core::TransitionKind::Dissolve, 5).unwrap();
+    let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+    let d0 = face.state.undo_depth();
+    assert!(face.verb("transition-next"));
+    assert_eq!(face.last_error.take(), None);
+    assert_eq!((face.state.transition, face.state.playhead), (Some((0, 0)), 10));
+    assert_eq!(face.note.as_deref(), Some("transition: D 00:00:00:05 (5 ticks) on V1"));
+    assert_eq!(face.state.undo_depth(), d0);
+    assert!(!face.dirty());
+    let (tl1, src1) = synth_fixture();
+    let mut bare = Face::new(EditorState::new(tl1), src1, (320, 160), PixelOrder::Rgba, false);
+    assert!(bare.verb("transition-prev"));
+    assert_eq!(bare.last_error.take().as_deref(), Some("transition-prev: no transition on the timeline"));
+    println!("striaselecttransitions: transition-next -> D 5 ticks on V1 at 10");
+}
+

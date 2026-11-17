@@ -455,6 +455,7 @@ pub enum EditError {
     Duration,
     /// STRIAGAPWORDS (SR9289): no gap on the track there (a tick a clip covers, or past the track's last clip).
     Gap,
+    NoTransition, // STRIASELECTTRANSITIONS (SR9291): no transition on the timeline to step to
 }
 
 impl core::fmt::Display for EditError {
@@ -501,6 +502,7 @@ impl core::fmt::Display for EditError {
             EditError::Heal => "not a through edit: one source continuing on the next tick, every other field equal, no transition on the cut",
             EditError::Duration => "a clip length is 1 or more ticks (or HH:MM:SS:FF)",
             EditError::Gap => "no gap on the track here",
+            EditError::NoTransition => "no transition on the timeline", // STRIASELECTTRANSITIONS (SR9291)
         })
     }
 }

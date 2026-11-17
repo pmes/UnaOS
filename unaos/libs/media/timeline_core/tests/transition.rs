@@ -1247,3 +1247,48 @@ fn striasplitcount_cut_inside_a_transition_refuses_the_word() {
     assert_eq!(st.undo_depth(), 1);
     println!("striasplitcount: inside the dissolve -> Handle; halves -> {} clips", st.timeline.tracks[0].clips.len());
 }
+// ---- STRIASELECTTRANSITIONS (LEDGER SR9291): transition-next / transition-prev step the one selection (named tail block) ----
+
+/// `three()` (V1: D 9 at 20, W001 9 at 40) plus a second video track with a dissolve at 20: the steps run in (tick, track)
+/// order from the playhead, then from the selected one, wrap at both ends, put the playhead on the cut, clear the clip
+/// selection, and push no undo step nor change the timeline.
+#[test]
+fn striaselecttransitions_steps_in_tick_track_order() {
+    use timeline_core::editor::EditorState;
+    let mut tl = three();
+    tl.add_track(Kind::Video);
+    tl.tracks[1].clips = vec![Clip::new(SourceId(0), 0, 20, 0), Clip::new(SourceId(1), 0, 20, 20)];
+    let tl = tl.add_transition(1, 20, TransitionKind::Dissolve, 5).unwrap();
+    let mut st = EditorState::new(tl.clone());
+    st.select(0, 0).unwrap();
+    let mut seen = Vec::new();
+    for _ in 0..4 {
+        assert_eq!(st.verb("transition-next"), Some(Ok(())));
+        seen.push((st.transition, st.playhead));
+    }
+    assert_eq!(seen, vec![(Some((0, 0)), 20), (Some((1, 0)), 20), (Some((0, 1)), 40), (Some((0, 0)), 20)], "the last wraps");
+    assert_eq!((st.selection, st.set.len()), (None, 0), "the clips are deselected");
+    assert_eq!(st.verb("transition-prev"), Some(Ok(())));
+    assert_eq!((st.transition, st.playhead), (Some((0, 1)), 40), "prev from the first wraps to the last");
+    assert_eq!(st.verb("transition-prev"), Some(Ok(())));
+    assert_eq!((st.transition, st.playhead), (Some((1, 0)), 20));
+    st.transition = None;
+    st.seek(30);
+    assert_eq!(st.verb("transition-prev"), Some(Ok(())));
+    assert_eq!((st.transition, st.playhead), (Some((1, 0)), 20), "from the playhead: the last cut before it, the higher track");
+    assert_eq!((st.undo_depth(), &st.timeline), (0, &tl));
+}
+
+/// A timeline with no transition refuses both words by name; nothing is selected and the playhead stays.
+#[test]
+fn striaselecttransitions_none_is_refused_by_name() {
+    use timeline_core::editor::EditorState;
+    let mut st = EditorState::new(cuts());
+    st.seek(7);
+    for w in ["transition-next", "transition-prev"] {
+        assert_eq!(st.verb(w), Some(Err(EditError::NoTransition)), "{w}");
+    }
+    assert_eq!((st.transition, st.playhead, st.undo_depth()), (None, 7, 0));
+    assert_eq!(EditError::NoTransition.to_string(), "no transition on the timeline");
+}
+
