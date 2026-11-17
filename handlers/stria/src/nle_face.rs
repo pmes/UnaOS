@@ -154,7 +154,7 @@ pub fn synth_fixture() -> (Timeline, Sources) {
 /// The transport verbs a button (or the headless witness) fires as `SMessage::Input { target: SURFACE, text }`.
 /// NLESIZEPOLICYUI (SR402): `size` cycles the selected clip's reel's size policy (timeline_core's `EditorState::verb`).
 /// NLEHOSTSAVE (SR677): `save` writes the timeline to the document's path through timeline_core's ONE writer.
-pub const VERBS: [&str; 32] = ["play", "prev", "next", "split", "delete", "undo", "redo", "zoom-", "zoom+", "[", "]", "{", "}", "lift", "size", "save", "export", "in", "out", "kind", "ease", "slip-", "slip+", "slide-", "slide+", "opacity-", "opacity+", "opacity-key", "opacity-unkey", "play-around", "play-marks", "help"]; // STRIAPLAYMARKS (SR9313): `play-marks` plays the marked range once and stops at the out mark (file tail); STRIAPLAYAROUND (SR9278): `play-around` plays two seconds either side of the playhead and puts it back (file tail); STRIAOPACITYKEYSFACE (SR9085): `opacity-key` / `opacity-unkey` are transport buttons (the point at the playhead); STRIAOPACITYFACE (SR898): `opacity-` / `opacity+` step the selection's opacity 10 % (file tail); NLEFACEEXPORT (SR694): `export [<dir>] [h264|png|i420|y4m|raw]` off the face's thread (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` cycle the selected transition (file tail); NLE5DEXPORTRANGE (SR717): `in` / `out` mark the export range (file tail); NLE3ESLIPFACE (SR737): one-frame slip / slide (file tail); NLE5DKEYSHELPBUTTON (SR765): help (file tail)
+pub const VERBS: [&str; 33] = ["play", "prev", "next", "split", "delete", "undo", "redo", "zoom-", "zoom+", "[", "]", "{", "}", "lift", "size", "save", "export", "in", "out", "kind", "ease", "slip-", "slip+", "slide-", "slide+", "opacity-", "opacity+", "opacity-key", "opacity-unkey", "play-around", "play-marks", "loop-marks", "help"]; // STRIAPLAYMARKSLOOP (SR9328): `loop-marks` plays the marked range again and again until play, stop, a seek or a rate change (file tail); STRIAPLAYMARKS (SR9313): `play-marks` plays the marked range once and stops at the out mark (file tail); STRIAPLAYAROUND (SR9278): `play-around` plays two seconds either side of the playhead and puts it back (file tail); STRIAOPACITYKEYSFACE (SR9085): `opacity-key` / `opacity-unkey` are transport buttons (the point at the playhead); STRIAOPACITYFACE (SR898): `opacity-` / `opacity+` step the selection's opacity 10 % (file tail); NLEFACEEXPORT (SR694): `export [<dir>] [h264|png|i420|y4m|raw]` off the face's thread (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` cycle the selected transition (file tail); NLE5DEXPORTRANGE (SR717): `in` / `out` mark the export range (file tail); NLE3ESLIPFACE (SR737): one-frame slip / slide (file tail); NLE5DKEYSHELPBUTTON (SR765): help (file tail)
 
 /// One editor window's model: the state, the media, the canvas size and pixel order, the transport.
 pub struct Face {
@@ -3193,7 +3193,7 @@ pub const AROUND_SECS: i64 = 2;
 struct Around {
     stop_at: i64,
     return_to: i64,
-    expect: i64,
+    expect: i64, loop_from: Option<i64>, // STRIAPLAYMARKSLOOP (SR9328): Some(the range start) while `loop-marks` repeats; the settle restarts there (file tail)
 }
 
 impl Face {
@@ -3229,7 +3229,7 @@ impl Face {
             a.expect = self.state.playhead;
             return;
         }
-        let back = a.return_to;
+        let back = a.return_to; if self.marks_loop_again() { return; } // STRIAPLAYMARKSLOOP (SR9328): a looping bound restarts at its start instead of returning (file tail)
         self.around = None;
         self.state.seek(back);
     }
@@ -3257,7 +3257,7 @@ impl Face {
     /// set to stop at `to` and go back to `back`, play forward at rate 1 with the device following.
     fn around_start(&mut self, from: i64, to: i64, back: i64) {
         self.state.seek(from);
-        self.around = Some(Around { stop_at: to, return_to: back, expect: self.state.playhead });
+        self.around = Some(Around { stop_at: to, return_to: back, expect: self.state.playhead, loop_from: None });
         self.playing = true;
         self.rate = 1;
         self.play.shown = None;
@@ -3265,7 +3265,7 @@ impl Face {
     }
     /// STRIAPLAYMARKS: the `play-marks` word; `None` for any other word.
     fn marks_play_word(&mut self, v: &str) -> Option<bool> {
-        if v != "play-marks" {
+        if v != "play-marks" && v != "loop-marks" {
             return None;
         }
         let fps = self.state.timeline.fps().unwrap_or(25).max(1);
@@ -3274,12 +3274,47 @@ impl Face {
         let (from, to) = (a.unwrap_or(0), b.unwrap_or(end).min(end));
         let tc = |t: i64| timeline_core::edl::timecode(t, fps);
         if from >= to {
-            self.last_error = Some(format!("play-marks: nothing to play in {} .. {}", tc(from), tc(to)));
+            self.last_error = Some(format!("{v}: nothing to play in {} .. {}", tc(from), tc(to)));
             return Some(true);
         }
-        self.around_start(from, to, to);
+        self.around_start(from, to, to); self.marks_loop_arm(v, from); // STRIAPLAYMARKSLOOP (SR9328): `loop-marks` arms the repeat on the same bound (file tail)
         let whole = if (a, b) == (None, None) { " (no marks: the whole programme)" } else { "" };
-        self.note = Some(format!("play-marks: {} .. {}{whole}", tc(from), tc(to)));
+        self.note = Some(format!("{v}: {} .. {}{whole}", tc(from), tc(to)));
         Some(true)
+    }
+}
+
+// ---- STRIAPLAYMARKSLOOP (LEDGER SR9328): loop the marked range on the one play-around bound (named tail block) ----
+// `loop-marks` (VERBS, the transport's Loop Marks button) is the parent's `marks_play_word` (the same range: the in mark or 0
+// to the out mark or the end; the same refusal and note, worded `loop-marks: <tc> .. <tc>`) with ONE field armed on the
+// parent's ONE bound: `Around.loop_from`. Every stop of a bounded play passes through `around_settle`; with the field set it
+// restarts through the parent's `around_start` instead of the return. Play, the stop key, a seek or a rate change cancel it
+// through the parent's lines (`around = None` / `around_watch`); `play-around` and `play-marks` build the bound with the
+// field `None`, so they stay one-shot. A view word: no undo step, the document not dirtied.
+// Owed: NLE-PLAY-MARKS-LOOP-KEY, NLE-PLAY-MARKS-LOOP-KERNEL, NLE-PLAY-MARKS-LOOP-PAINT.
+
+impl Face {
+    /// STRIAPLAYMARKSLOOP: after `marks_play_word` started the bound: the word `loop-marks` arms the repeat from `from`.
+    fn marks_loop_arm(&mut self, v: &str, from: i64) {
+        if v != "loop-marks" {
+            return;
+        }
+        if let Some(a) = self.around.as_mut() {
+            a.loop_from = Some(from);
+        }
+    }
+    /// STRIAPLAYMARKSLOOP: at a stop of the bound (from `around_settle`): a looping bound whose start is still before its stop
+    /// restarts there through `around_start` and is re-armed (true); anything else is the parent's return (false).
+    fn marks_loop_again(&mut self) -> bool {
+        let end = self.state.timeline.end();
+        let Some(a) = self.around else { return false };
+        let Some(from) = a.loop_from.filter(|&f| f < a.stop_at.min(end)) else { return false };
+        self.around_start(from, a.stop_at, a.return_to);
+        self.marks_loop_arm("loop-marks", from);
+        true
+    }
+    /// STRIAPLAYMARKSLOOP: true while `loop-marks` repeats the marked range.
+    pub fn marks_looping(&self) -> bool {
+        self.around.is_some_and(|a| a.loop_from.is_some())
     }
 }
