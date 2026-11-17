@@ -3956,3 +3956,31 @@ fn striatransitionpick_face_picks() {
     assert_eq!(face.note.as_deref(), Some("transition-info: D to black on V1 at 00:00:01:10, 00:00:00:04, linear"), "the same track: the picked transition's");
     println!("striatransitionpick: {:?}", face.note);
 }
+
+// ---- STRIATRANSITIONSEEK (LEDGER SR9521): the playhead to the selected transition (named tail block) ----
+#[test]
+fn striatransitionseek_face_seeks() {
+    use timeline_core::TransitionKind;
+    let pos = |w: &str| VERBS.iter().position(|v| *v == w);
+    assert!(pos("transition-seek").is_some() && pos("transition-seek") < pos("help"), "the word, before help");
+    let (tl, src) = synth_fixture();
+    let three = tl.add_transition_from_black(0, 0, TransitionKind::Dissolve, 4).unwrap().add_transition(0, 10, TransitionKind::Dissolve, 4).unwrap().add_transition_to_black(0, 35, TransitionKind::Dissolve, 4).unwrap();
+    let mut face = nlefaceexport_face(three, src);
+    face.state.seek(7);
+    assert!(face.verb("transition-seek"));
+    assert_eq!((face.last_error.take().as_deref(), face.note.as_deref(), face.state.playhead), (Some("transition-seek: no transition is selected"), None, 7), "none selected: refused, nothing moves");
+    face.state.select_transition(0, 1).unwrap();
+    let before = (face.state.timeline.clone(), face.state.undo_depth(), face.dirty(), face.state.selection, face.state.set.clone(), face.state.transition);
+    assert!(face.verb("transition-seek"));
+    assert_eq!(face.last_error.take(), None);
+    assert_eq!(face.state.playhead, 10, "the selected transition's start");
+    assert_eq!(face.note.as_deref(), Some("transition-info: D on V1 at 00:00:00:10, 00:00:00:04, linear, A to B"), "the parent's info line");
+    assert_eq!((face.state.timeline.clone(), face.state.undo_depth(), face.dirty(), face.state.selection, face.state.set.clone(), face.state.transition), before, "a view word: no edit, no undo step, not dirty, the selection untouched");
+    face.note = None;
+    assert!(face.verb("transition-seek"));
+    assert_eq!((face.state.playhead, face.note.as_deref()), (10, Some("transition-info: D on V1 at 00:00:00:10, 00:00:00:04, linear, A to B")), "already there: the note, no move");
+    face.state.select_transition(0, 2).unwrap();
+    assert!(face.verb("transition-seek"));
+    assert_eq!((face.state.playhead, face.note.as_deref()), (35, Some("transition-info: D to black on V1 at 00:00:01:10, 00:00:00:04, linear")), "the to-black transition's start");
+    println!("striatransitionseek: {:?}", face.note);
+}
