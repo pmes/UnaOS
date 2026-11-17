@@ -10,6 +10,7 @@
 //! nle export   <edl|media> [--fps N] --src REEL=<media> ... --out <dir> [--video png|raw|h264|i420|y4m] [--qp N] [--gop N] [--bitrate KBPS | --crf N] [--scenecut [K]] [--min-keyint N] [--aq [K]] [--two-pass | --pass 1|2 --stats <file>] [--qcomp F] [--cplxblur N] [--qblur F] [--qpstep N] [--pass2 k=v,...] [--hrd] [--audio wav|aac[:KBPS]|mp4|none] [--aac] [--mkv] [--png] [--all] [--range IN..OUT]
 //! nle --make-src <out.mp4> <base> [frames] [fps]
 //! nle size <edl> <reel> <letterbox|fill|stretch|adopt> [--fps N]
+//! nle stats <edl> [--fps N]
 //! nle completions bash|zsh|fish
 //! nle marks <edl> [--fps N]
 //! ```
@@ -111,7 +112,7 @@ fn main() {
         std::fs::write(out, synth_source(base, frames, fps)).unwrap_or_else(|e| die(format!("{out}: {e}")));
         return;
     }
-    if args.first().map(String::as_str) == Some("size") { size_verb(&args[1..]); return; } if args.first().map(String::as_str) == Some("marks") { marks_verb(&args[1..]); return; } // STRIACLIRANGETC (SR9186): `nle marks <edl>` prints the marks, range and markers as one JSON line (file tail); NLESIZEPOLICYUI (SR402): the reel's size policy into the EDL (file tail)
+    if args.first().map(String::as_str) == Some("stats") { stats_verb(&args[1..]); return; } if args.first().map(String::as_str) == Some("size") { size_verb(&args[1..]); return; } if args.first().map(String::as_str) == Some("marks") { marks_verb(&args[1..]); return; } // STRIACLIRANGETC (SR9186): `nle marks <edl>` prints the marks, range and markers as one JSON line (file tail); NLESIZEPOLICYUI (SR402): the reel's size policy into the EDL (file tail); STRIATIMELINEINFO (SR9228): the document's facts as one JSON line (file tail)
     if args.first().map(String::as_str) == Some("completions") { let sh = value(&mut args[1..].iter(), "completions"); print!("{}", completions(&sh).unwrap_or_else(|| bad("completions", &sh, "one of bash|zsh|fish"))); return; } if args.first().map(String::as_str) == Some("frame") { frame_verb(&args[1..]); return; } // STRIAEXPORTFRAME (SR830): the frame at a tick as a PNG (file tail)
     if help_asked(&args) { usage_to(&mut std::io::stdout(), 0) } verb_hint(&args); let (Some(verb), Some(edl_path)) = (args.first(), args.get(1)) else { usage() }; // NLECLIREFUSALSBYNAME (SR801): `nle help` / `--help` / `<verb> --help` print the usage on stdout, exit 0 (file tail); NLECLIPASS2VALUE (SR821): `nle completions <shell>` prints the script on stdout, exit 0 (file tail)
     let (mut fps, mut out, mut srcs) = (25u32, None::<String>, Vec::new());
@@ -407,6 +408,7 @@ fn usage_to(w: &mut dyn Write, code: i32) -> ! {
     let _ = writeln!(w, "       nle export <edl|media> [--fps N] --src REEL=<media> ... --out <dir> [--video {}] [--qp N] [--gop N] [--bitrate KBPS | --crf N] [--scenecut [K]] [--min-keyint N] [--aq [K]] [--two-pass | --pass 1|2 --stats <file>] [--qcomp F] [--cplxblur N] [--qblur F] [--qpstep N] [--pass2 k=v,...] [--hrd] [--audio {}|aac:KBPS] [--aac] [--mkv] [--png] [--preset {}] [--scale N] [--all] [--range IN..OUT]", VIDEO_NAMES.join("|"), stria::nle_export::AUDIO_NAMES.join("|"), preset_words()); // STRIAEXPORTPRESETS (SR871): the preset words
     let _ = writeln!(w, "       nle --make-src <out.mp4> <base> [frames] [fps]");
     let _ = writeln!(w, "       nle size <edl> <reel> <letterbox|fill|stretch|adopt> [--fps N]");
+    let _ = writeln!(w, "       nle stats <edl> [--fps N]"); // STRIATIMELINEINFO (SR9228)
     let _ = writeln!(w, "       nle completions bash|zsh|fish");
     let _ = writeln!(w, "       nle marks <edl> [--fps N]"); // STRIACLIRANGETC (SR9186): the marks print
     let _ = w.flush();
@@ -422,7 +424,7 @@ const FLAGS: [&str; 28] = [
 ];
 
 /// NLECLIDIDYOUMEAN (SR816): the words `main` reads as its first argument, in the usage's order (NLECLIPASS2VALUE SR821: `completions`).
-const VERBS: [&str; 9] = ["schedule", "render", "export", "size", "--make-src", "completions", "marks", "help", "--help"]; // STRIACLIRANGETC (SR9186): `marks`
+const VERBS: [&str; 9] = ["schedule", "render", "export", "size", "stats", "--make-src", "completions", "marks", "help", "--help"]; // STRIACLIRANGETC (SR9186): `marks`
 
 /// NLECLIDIDYOUMEAN (SR816): the farthest a word may be from a candidate and still be named (git's autocorrect suggests
 /// within a bound too; ours is plain distance, ONE candidate).
@@ -643,4 +645,35 @@ fn marks_verb(args: &[String]) {
         })
         .collect();
     println!("{{\"fps\":{},\"end\":{},\"marks\":{marks},\"range\":{range},\"markers\":[{}]}}", rate.map_or_else(|| "null".to_string(), |f| f.to_string()), tl.end(), markers.join(","));
+// ---- STRIATIMELINEINFO (LEDGER SR9228): `nle stats <edl>`, the document's facts as one JSON line (named tail block) ----
+/// STRIATIMELINEINFO (SR9228, NLE-TIMELINE-INFO): `nle stats <edl> [--fps N]` — plumbing only: the EDL parsed by the ONE
+/// reader (no `--src`, no media), timeline_core's ONE count (`Timeline::info`) printed as one JSON line:
+/// `{"tracks":2,"video":1,"audio":1,"clips":6,"end":35,"timecode":"00:00:01:10","transitions":0,"xfades":0,
+/// "reels":[{"reel":"A","clips":4},...],"unused":[]}`. A refusal is printed through `die` / `bad`, exit 1.
+fn stats_verb(args: &[String]) {
+    let Some(path) = args.first() else { usage() };
+    let fps = match &args[1..] {
+        [] => 25,
+        [f, n] if f == "--fps" => n.parse().unwrap_or_else(|_| bad("--fps", n, &what("--fps"))),
+        _ => usage(),
+    };
+    let text = std::fs::read_to_string(path).unwrap_or_else(|e| die(format!("{path}: {e}")));
+    let tl = edl::parse(&text, fps).unwrap_or_else(|e| die(format!("{path}: {e}")));
+    let i = tl.info();
+    let q = |s: &str| s.replace('\\', "\\\\").replace('"', "\\\"");
+    let reels: Vec<String> = tl.sources.iter().zip(&i.uses).map(|(s, n)| format!("{{\"reel\":\"{}\",\"clips\":{n}}}", q(&s.reel))).collect();
+    let unused: Vec<String> = tl.sources.iter().zip(&i.uses).filter(|(_, n)| **n == 0).map(|(s, _)| format!("\"{}\"", q(&s.reel))).collect();
+    println!(
+        "{{\"tracks\":{},\"video\":{},\"audio\":{},\"clips\":{},\"end\":{},\"timecode\":\"{}\",\"transitions\":{},\"xfades\":{},\"reels\":[{}],\"unused\":[{}]}}",
+        i.video + i.audio,
+        i.video,
+        i.audio,
+        i.clips,
+        i.end,
+        edl::timecode(i.end, tl.fps().unwrap_or(fps)),
+        i.transitions,
+        i.xfades,
+        reels.join(","),
+        unused.join(",")
+    );
 }

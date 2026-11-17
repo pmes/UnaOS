@@ -6331,5 +6331,54 @@ impl Timeline {
         clip_mut(&mut tl, track, idx)?.name = name;
         tl.validate()?;
         Ok(tl)
+
+// ---- STRIATIMELINEINFO (LEDGER SR9228): the document's facts, one pure fn pair (named tail block) ----
+// NLE-TIMELINE-INFO. [`Timeline::info`] counts the document (tracks by kind, clips, the programme length = [`Timeline::end`],
+// the video transitions, the audio crossfades, and per source how many clips use it); [`Timeline::reel_places`] lists where
+// one source is used. Both read only: the faces word them (stria's `stats` word, `nle stats`), timecodes through
+// `edl::timecode`; no undo step, nothing written.
+
+/// STRIATIMELINEINFO: the facts of one timeline ([`Timeline::info`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TimelineInfo {
+    /// Video tracks.
+    pub video: usize,
+    /// Audio tracks.
+    pub audio: usize,
+    /// Clips on every track.
+    pub clips: usize,
+    /// The first tick after the last clip ([`Timeline::end`]).
+    pub end: i64,
+    /// Transitions on every track's cuts.
+    pub transitions: usize,
+    /// Explicit audio crossfades ([`Timeline::audio_xfades`]).
+    pub xfades: usize,
+    /// `uses[i]`: the clips on any track whose source is `sources[i]`.
+    pub uses: Vec<usize>,
+}
+
+impl Timeline {
+    /// STRIATIMELINEINFO: THE count of the document (see the block comment).
+    pub fn info(&self) -> TimelineInfo {
+        let clips = || self.tracks.iter().flat_map(|t| t.clips.iter());
+        TimelineInfo {
+            video: self.tracks.iter().filter(|t| t.kind == Kind::Video).count(),
+            audio: self.tracks.iter().filter(|t| t.kind == Kind::Audio).count(),
+            clips: clips().count(),
+            end: self.end(),
+            transitions: self.tracks.iter().map(|t| t.transitions.len()).sum(),
+            xfades: self.audio_xfades.len(),
+            uses: self.sources.iter().map(|s| clips().filter(|c| c.src == s.id).count()).collect(),
+        }
+    }
+    /// STRIATIMELINEINFO: every clip of source `src` as `(track index, at)`, in track order then `at` order.
+    pub fn reel_places(&self, src: SourceId) -> Vec<(usize, i64)> {
+        let mut v: Vec<(usize, i64)> = Vec::new();
+        for (ti, t) in self.tracks.iter().enumerate() {
+            let mut ats: Vec<i64> = t.clips.iter().filter(|c| c.src == src).map(|c| c.at).collect();
+            ats.sort_unstable();
+            v.extend(ats.into_iter().map(|a| (ti, a)));
+        }
+        v
     }
 }

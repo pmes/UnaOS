@@ -114,9 +114,9 @@ fn cli_no_verb_prints_usage() {
         assert_eq!(code, 2, "{road:?}: usage exits 2");
         assert_eq!(out, "", "{road:?}: nothing on stdout");
         let lines: Vec<&str> = err.lines().collect();
-        assert_eq!(lines.len(), 7, "{road:?}: seven usage lines: {err}"); // STRIACLIRANGETC (SR9186): + `nle marks`; NLECLIPASS2VALUE (SR821): + `nle completions`
+        assert_eq!(lines.len(), 7, "{road:?}: seven usage lines: {err}"); // STRIACLIRANGETC (SR9186): + `nle marks`; NLECLIPASS2VALUE (SR821): + `nle completions`; STRIATIMELINEINFO (SR9228): + `nle stats`
         assert_eq!(lines[0], USAGE_FIRST, "{road:?}");
-        for (l, head) in lines[1..].iter().zip(["       nle render ", "       nle export ", "       nle --make-src ", "       nle size ", "       nle completions "]) {
+        for (l, head) in lines[1..].iter().zip(["       nle render ", "       nle export ", "       nle --make-src ", "       nle size ", "       nle stats ", "       nle completions "]) { // STRIATIMELINEINFO (SR9228): `nle stats`
             assert!(l.starts_with(head), "{road:?}: {l:?} starts {head:?}");
         }
     }
@@ -246,7 +246,7 @@ fn cli_help_exits_zero_on_stdout() {
         let (code, out, err) = nle(road);
         assert_eq!(code, 0, "{road:?}: a person asked for it, exit 0");
         assert_eq!(err, "", "{road:?}: nothing on stderr");
-        assert_eq!(out.lines().count(), 7, "{road:?}: seven usage lines: {out}"); // STRIACLIRANGETC (SR9186): + `nle marks`; NLECLIPASS2VALUE (SR821): + `nle completions`
+        assert_eq!(out.lines().count(), 7, "{road:?}: seven usage lines: {out}"); // STRIACLIRANGETC (SR9186): + `nle marks`; NLECLIPASS2VALUE (SR821): + `nle completions`; STRIATIMELINEINFO (SR9228): + `nle stats`
         assert_eq!(out.lines().next(), Some(USAGE_FIRST), "{road:?}");
         assert_eq!(out, usage, "{road:?}: stdout carries the same usage `nle` prints on stderr");
     }
@@ -308,7 +308,7 @@ fn cli_unknown_word_did_you_mean() {
         let (code, stdout, err) = nle(road);
         assert_eq!((code, stdout.as_str()), (2, ""), "{road:?}");
         let lines: Vec<&str> = err.lines().collect();
-        assert_eq!(lines.len(), 8, "{road:?}: the hint and seven usage lines: {err}"); // STRIACLIRANGETC (SR9186): + `nle marks`; NLECLIPASS2VALUE (SR821): + `nle completions`
+        assert_eq!(lines.len(), 8, "{road:?}: the hint and seven usage lines: {err}"); // STRIACLIRANGETC (SR9186): + `nle marks`; NLECLIPASS2VALUE (SR821): + `nle completions`; STRIATIMELINEINFO (SR9228): + `nle stats`
         assert_eq!(lines[0], "nle: exprot: unknown verb; did you mean export?", "{road:?}");
         assert_eq!(lines[1], USAGE_FIRST, "{road:?}");
         assert!(!out.exists(), "{road:?}: nothing written");
@@ -368,10 +368,37 @@ fn cli_completions_scripts() {
     let (code, out, err) = nle(&["completoins", "bash"]);
     assert_eq!((code, out.as_str()), (2, ""));
     let lines: Vec<&str> = err.lines().collect();
-    assert_eq!(lines.len(), 8, "the hint and seven usage lines: {err}"); // STRIACLIRANGETC (SR9186): + `nle marks`
+    assert_eq!(lines.len(), 8, "the hint and seven usage lines: {err}"); // STRIACLIRANGETC (SR9186): + `nle marks`; STRIATIMELINEINFO (SR9228): + `nle stats`
     assert_eq!(lines[0], "nle: completoins: unknown verb; did you mean completions?");
     assert_eq!(lines[1], USAGE_FIRST);
-    assert_eq!(lines[6], "       nle completions bash|zsh|fish");
+    assert_eq!(lines[7], "       nle completions bash|zsh|fish"); // STRIATIMELINEINFO (SR9228): `nle stats` sits before it
+}
+
+// ---- STRIATIMELINEINFO (LEDGER SR9228): `nle stats <edl>`, the document's facts as one JSON line (named tail block) ----
+/// `nle stats` over [`EDL`] (no `--src`: no media is read) prints ONE JSON line: V1 + A1, six clips, end 35 =
+/// 00:00:01:10 at 25 fps, no transitions, A in four clips, B in two, nothing unused; rc 0, nothing on stderr. A missing
+/// file is refused by name (rc 1); a misspelt `stsats` names `stats`; the completions carry the word.
+#[test]
+fn cli_stats_prints_the_facts() {
+    let dir = scratch("stats");
+    let edl = dir.join("cut.edl");
+    std::fs::write(&edl, EDL).unwrap();
+    let (code, line, err) = nle(&["stats", &s(&edl)]);
+    assert_eq!((code, err.as_str()), (0, ""), "{line}");
+    assert_eq!(
+        line,
+        "{\"tracks\":2,\"video\":1,\"audio\":1,\"clips\":6,\"end\":35,\"timecode\":\"00:00:01:10\",\"transitions\":0,\"xfades\":0,\"reels\":[{\"reel\":\"A\",\"clips\":4},{\"reel\":\"B\",\"clips\":2}],\"unused\":[]}\n"
+    );
+    let (code, _, err) = nle(&["stats", &s(&dir.join("missing.edl"))]);
+    assert_eq!(code, 1, "{err}");
+    assert!(err.starts_with("nle: ") && err.contains("missing.edl"), "{err}");
+    let (code, _, err) = nle(&["stsats", &s(&edl)]);
+    assert_eq!(code, 2, "{err}");
+    assert_eq!(err.lines().next(), Some("nle: stsats: unknown verb; did you mean stats?"));
+    let (code, out, _) = nle(&["completions", "bash"]);
+    assert_eq!(code, 0);
+    assert!(out.split(|c: char| c == ' ' || c == '"').any(|w| w == "stats"), "{out}");
+    println!("striatimelineinfo: nle stats -> {}", line.trim());
 }
 
 // ---- STRIAEXPORTPRESETS (LEDGER SR871): `nle export --preset web|archive|proxy` through stria's ONE preset table (named tail block) ----

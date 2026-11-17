@@ -198,7 +198,7 @@ fn token(face: &Face, tok: &str) -> Option<Vec<SMessage>> {
         ["wheel", n] => SMessage::BrowserScroll(0.0, -nle_face::WHEEL_STEP * px(n)?, 0),
         [v] if nle_face::VERBS.contains(v) => SMessage::Input { target: SURFACE.into(), text: v.to_string() },
         [v @ ("top" | "tail" | "top-ripple" | "tail-ripple" | "extend-in" | "extend-out")] => SMessage::Input { target: SURFACE.into(), text: v.to_string() }, // STRIATOPTAILKEYS (SR9232): and the extend words; STRIATOPTAIL (SR9213): the trim-to-playhead words (timeline_core editor.rs file tail), typed words with no button
-        [w @ ("kind" | "ease" | "dur" | "gap" | "track+" | "track-" | "pan" | "help" | "opacity" | "tc" | "history" | "close-gaps" | "proxy" | "recover" | "undo" | "redo" | "target" | "pan-key" | "opacity-key" | "seqrate" | "export-up" | "export-down" | "seq-holes" | "export-drop" | "opacity-ease" | "keys-save" | "keys-save!" | "keys-load" | "seq-retry" | "find-clip" | "label" | "select-label" | "clip-name"), arg] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {arg}") }, ["color", b, c, s] => SMessage::Input { target: SURFACE.into(), text: format!("color {b} {c} {s}") }, ["export-preset-run", name] => SMessage::Input { target: SURFACE.into(), text: format!("export-preset run {name}") }, // STRIACOLORLIFT (SR869): `color:<b>:<c>:<s>` (file tail); STRIATRANSITIONLENGTH (SR870): `dur:7`; STRIAOPACITYFACE (SR898): `opacity:50`; STRIAAUTOSAVEKEEPREAD (SR933): `recover:1` (file tail); NLETRANSITIONFACE (SR691): `kind:W007`, `ease:in`; STRIAINSERTMARKSKEYSNEXT (SR985): `target:V2`; STRIAOPACITYKEYSFACE (SR9085): `opacity-key:40`; STRIASEQFACE (SR9088): `seqrate:12`, `seqrate:25/2`; STRIAEXPORTNAMES (SR9124): `export-up:2` / `export-down:1`; STRIAEXPORTREORDERKEY (SR9142): `export-drop:2`; STRIAOPACITYEASE (SR9192): `opacity-ease:hold`; STRIAKEYSLIVE (SR9195): `keys-save:<path>` / `keys-load:<path>`; STRIASEQHOLESALL (SR9194): `seq-retry:all`; STRIACLIPFIND (SR9211): `find-clip:B`; STRIACLIPLABEL (SR9203): `label:red`, `select-label:red`; STRIAEXPORTPRESETDIR (SR9218): `export-preset-run:<name>` runs a preset by name; STRIACLIPNAME (SR9221): `clip-name:Intro` (`clip-name:` clears)
+        [w @ ("kind" | "ease" | "dur" | "gap" | "track+" | "track-" | "pan" | "help" | "opacity" | "tc" | "history" | "close-gaps" | "proxy" | "recover" | "undo" | "redo" | "target" | "pan-key" | "opacity-key" | "seqrate" | "export-up" | "export-down" | "seq-holes" | "export-drop" | "opacity-ease" | "keys-save" | "keys-save!" | "keys-load" | "seq-retry" | "find-clip" | "label" | "select-label" | "clip-name" | "stats"), arg] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {arg}") }, ["color", b, c, s] => SMessage::Input { target: SURFACE.into(), text: format!("color {b} {c} {s}") }, ["export-preset-run", name] => SMessage::Input { target: SURFACE.into(), text: format!("export-preset run {name}") }, // STRIACOLORLIFT (SR869): `color:<b>:<c>:<s>` (file tail); STRIATRANSITIONLENGTH (SR870): `dur:7`; STRIAOPACITYFACE (SR898): `opacity:50`; STRIAAUTOSAVEKEEPREAD (SR933): `recover:1` (file tail); NLETRANSITIONFACE (SR691): `kind:W007`, `ease:in`; STRIAINSERTMARKSKEYSNEXT (SR985): `target:V2`; STRIAOPACITYKEYSFACE (SR9085): `opacity-key:40`; STRIASEQFACE (SR9088): `seqrate:12`, `seqrate:25/2`; STRIAEXPORTNAMES (SR9124): `export-up:2` / `export-down:1`; STRIAEXPORTREORDERKEY (SR9142): `export-drop:2`; STRIAOPACITYEASE (SR9192): `opacity-ease:hold`; STRIAKEYSLIVE (SR9195): `keys-save:<path>` / `keys-load:<path>`; STRIASEQHOLESALL (SR9194): `seq-retry:all`; STRIACLIPFIND (SR9211): `find-clip:B`; STRIACLIPLABEL (SR9203): `label:red`, `select-label:red`; STRIAEXPORTPRESETDIR (SR9218): `export-preset-run:<name>` runs a preset by name; STRIACLIPNAME (SR9221): `clip-name:Intro` (`clip-name:` clears); STRIATIMELINEINFO (SR9228): `stats:B`
         [w @ ("insert" | "overwrite" | "insert-all"), reel, a, b] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {reel} {a} {b}") }, // STRIAINSERTOVERWRITE (SR852): `insert:A:13:23` (frames: `:` is the token separator); STRIAGAPCLOSE (SR857): `gap:5`; STRIATRACKADDREMOVE (SR856): `track+:audio`, `track-:V2`
         ["track-gain", db] => SMessage::Input { target: SURFACE.into(), text: format!("track-gain {db}") }, // STRIATRACKGAIN (SR864): `track-gain:-6`
         ["crop", l, t, r, b] => SMessage::Input { target: SURFACE.into(), text: format!("crop {l} {t} {r} {b}") }, // STRIACROP (SR867): `crop:250:0:250:0`, the selected clip's crop
@@ -602,6 +602,7 @@ fn transport() -> TetraNode {
         button("select-fwd", "Select >"), button("select-back", "Select <"), button("select-track", "Select Track"), button("select-invert", "Invert"), button("select-under", "Under"), button("select-same", "Same Reel"), // STRIASELECTMORE (SR9231): the set inverted / the clips under the playhead / the primary's reel; STRIASELECTFWD (SR9216): the clips from the playhead on / up to it / on the track (THE `select-fwd` / `select-back` / `select-track` verbs)
         button("bin-sort", "Sort"), button("bin-filter", "All"), // STRIABINSORT (SR9214): the bin's next order; the filter cleared
         button("find-prev", "Find <"), button("find-next", "Find >"), // STRIAFINDNEXT (SR9225): step the last find-clip text back / forward (THE `find-prev` / `find-next` verbs)
+        button("stats", "Stats"), // STRIATIMELINEINFO (SR9228): the document's facts on the note (THE `stats` verb)
         TetraNode::TextField { id: nle_face::HELP_FIELD.into(), placeholder: "find a key".into(), action: quartzite::tetra::TextAction::ConsoleInput, secret: false }, button("headers", "Hdr"), button("label", "Label"), button("help", "?"), // STRIAUNDOHISTORY (SR876): the undo history on the message line; NLE5DKEYSHELPBUTTON (SR765): the keys help overlay on / off (THE `help` verb, like `?`); STRIAAUDIOCROSSFADE (SR860): Xfade puts / takes the selected audio clip's head crossfade; STRIAXFADECURVEBUTTON (SR925): Curve swaps its curve linear / equal; STRIAHELPMORE (SR977): the help query field before it; STRIATRACKSTHREE (SR9038): the track header column on / off; STRIACLIPLABEL (SR9203): the selection's colour label stepped (THE `label` verb)
     ])
 }
@@ -1663,7 +1664,7 @@ mod striaopacityface_tests {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
         let n = ids.len();
-        assert_eq!({ let o = ids.iter().position(|i| i == "opacity-").unwrap(); &ids[o12..o + 10] }, &["opacity-".to_string(), "opacity+".to_string(), "opacity-key".to_string()]); // STRIAOPACITYKEYSFACE (SR9085): the two key buttons now sit between these and help; STRIARAZORALL (SR9205): the two razor buttons sit before help too; STRIAOPACITYEASEFACE (SR9212): `opacity-ease` sits before help too; STRIAFINDNEXT (SR9225): the two find buttons now sit before help; STRIARAZORKEYS (SR9223): the split-marks button too; STRIASELECTMORE (SR9231): indexed by position, not from the end
+        assert_eq!({ let o = ids.iter().position(|i| i == "opacity-").unwrap(); &ids[o126..o + 11] }, &["opacity-".to_string(), "opacity+".to_string(), "opacity-key".to_string()]); // STRIAOPACITYKEYSFACE (SR9085): the two key buttons now sit between these and help; STRIARAZORALL (SR9205): the two razor buttons sit before help too; STRIAOPACITYEASEFACE (SR9212): `opacity-ease` sits before help too; STRIAFINDNEXT (SR9225): the two find buttons now sit before help; STRIARAZORKEYS (SR9223): the split-marks button too; STRIASELECTMORE (SR9231): indexed by position, not from the end; STRIATIMELINEINFO (SR9228): `stats` sits before help
         let errors = drive(&mut face, "opacity+");
         assert!(errors.is_empty(), "{errors:?}"); assert_eq!(face.message_text().as_deref(), Some("opacity: 60 %")); // STRIAOPACITYNEXT (SR993): the step's percent is a note, not an error
         assert_eq!(face.state.selected().map(|c| c.opacity), Some(60));
@@ -3569,7 +3570,7 @@ mod striaopacitykeysface_tests {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
         let n = ids.len();
-        { let k = ids.iter().position(|i| i == "opacity-key").unwrap(); assert_eq!([&ids[k46..n - 4k + 2], &ids[n - 1..n - 1]].concat(), &["opacity-key".to_string(), "opacity-unkey".to_string()]); assert_eq!(ids[n - 1], "opacity-ease"); } // STRIACLIPDISABLE (SR9199): the clip-off button now sits between these and help; STRIARAZORALL (SR9205): the two razor buttons sit between these and help; STRIAOPACITYEASEFACE (SR9212): the ease button between unkey and help; STRIAFINDNEXT (SR9225): the two find buttons sit between these and help; STRIARAZORKEYS (SR9223): the split-marks button too; STRIASELECTMORE (SR9231): indexed by position, not from the end
+        { let k = ids.iter().position(|i| i == "opacity-key").unwrap(); assert_eq!([&ids[k46..n - 4k + 2], &ids[n - 2..n - 1]].concat(), &["opacity-key".to_string(), "opacity-unkey".to_string()]); assert_eq!(ids[n - 1], "opacity-easestats".to_string(), ""); } // STRIACLIPDISABLE (SR9199): the clip-off button now sits between these and help; STRIARAZORALL (SR9205): the two razor buttons sit between these and help; STRIAOPACITYEASEFACE (SR9212): the ease button between unkey and help; STRIAFINDNEXT (SR9225): the two find buttons sit between these and help; STRIARAZORKEYS (SR9223): the split-marks button too; STRIASELECTMORE (SR9231): indexed by position, not from the end; STRIATIMELINEINFO (SR9228): `stats` before `help`
         let errors = drive(&mut face, "opacity-unkey");
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(face.message_text().as_deref(), Some("opacity key cleared at 12"));
@@ -4473,5 +4474,29 @@ mod striatoptailkeys_tests {
         assert_eq!(drive(&mut face, "extend-out"), vec![format!("extend-out: {}", timeline_core::EditError::NoClip)]);
         assert_eq!(face.state.timeline, tl1);
         println!("striatoptailkeys: --do extend-in at 22 -> A src_in {} at {}", c.src_in, c.at);
+
+// ---- STRIATIMELINEINFO (LEDGER SR9228): the `Stats` button and `--do stats` / `stats:<reel>` (named tail block) ----
+#[cfg(test)]
+mod striatimelineinfo_tests {
+    use super::*;
+
+    /// The `Stats` button sits right before `?` and fires `stats`; `--do stats` and `--do stats:B` read their note with no
+    /// error, no undo step, the document not dirtied.
+    #[test]
+    fn striatimelineinfo_button_and_do() {
+        let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
+        let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
+        assert_eq!(&ids[ids.len() - 2..], &["stats".to_string(), "help".to_string()]);
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let d0 = face.state.undo_depth();
+        let errors = drive(&mut face, "stats");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.message_text().as_deref(), Some("stats: 2 tracks (1 V, 1 A), 6 clips, 00:00:01:10, 0 transitions, reels 2 used 0 unused"));
+        let errors = drive(&mut face, "stats:B");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.message_text().as_deref(), Some("stats: B on V1 at 00:00:00:10; A1 at 00:00:00:10"));
+        assert_eq!((face.state.undo_depth(), face.dirty()), (d0, false));
+        println!("striatimelineinfo: {:?}", face.message_text());
     }
 }

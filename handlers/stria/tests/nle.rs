@@ -20414,4 +20414,59 @@ fn striaclipname_face_word_reel_line() {
     assert!(face.verb(&format!("clip-name {}", "x".repeat(33))));
     assert!(face.last_error.as_deref().is_some_and(|e| e.ends_with("a clip name is at most 32 bytes of text, no control characters")));
     println!("striaclipname: face clip-name, reel line {:?}", face.reel_line());
+
+// ---- STRIATIMELINEINFO (LEDGER SR9228): the `stats` word, the document's facts on the note (named tail block) ----
+
+/// `stats` is a VERBS word right before `help`; over `synth_fixture` (V1 + A1, A[13,23)@0 B[0,10)@10 A[23,33)@25 on each)
+/// it names 2 tracks, 6 clips, the end 00:00:01:10 at 25 fps, no transitions, both reels used, on the note with no error,
+/// no undo step and the document not dirtied.
+#[test]
+fn striatimelineinfo_stats_names_the_document() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, VERBS, synth_fixture};
+    let pos = |w: &str| VERBS.iter().position(|v| *v == w);
+    assert!(pos("stats").is_some_and(|i| Some(i + 1) == pos("help")));
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    let d0 = face.state.undo_depth();
+    assert!(face.verb("stats"));
+    assert_eq!(face.last_error.take(), None);
+    assert_eq!(face.note.as_deref(), Some("stats: 2 tracks (1 V, 1 A), 6 clips, 00:00:01:10, 0 transitions, reels 2 used 0 unused"));
+    assert_eq!(face.message_text(), face.note.clone());
+    assert_eq!((face.state.undo_depth(), face.dirty()), (d0, false));
+    assert_eq!(face.state.timeline, tl0);
+    println!("striatimelineinfo: {}", face.note.as_deref().unwrap_or(""));
+}
+
+/// `stats <reel>` names every place the reel is used, grouped by track; an unused reel says so; the facts line names an
+/// unused reel; the place list is capped at `INFO_CAP` then `+N more`.
+#[test]
+fn striatimelineinfo_stats_reel_places_and_cap() {
+    use stria::nle_face::{INFO_CAP, info_line, reel_places_line, synth_fixture};
+    use timeline_core::Clip;
+    let (mut tl, _) = synth_fixture();
+    assert_eq!(reel_places_line(&tl, tl.source_by_reel("A").unwrap()), "stats: A on V1 at 00:00:00:00, 00:00:01:00; A1 at 00:00:00:00, 00:00:01:00");
+    assert_eq!(reel_places_line(&tl, tl.source_by_reel("B").unwrap()), "stats: B on V1 at 00:00:00:10; A1 at 00:00:00:10");
+    let c = tl.add_source("C", 50);
+    assert_eq!(reel_places_line(&tl, tl.source_by_reel("C").unwrap()), "stats: C unused");
+    assert!(info_line(&tl).ends_with("reels 2 used 1 unused (C)"), "{}", info_line(&tl));
+    let n = INFO_CAP + 2;
+    tl.tracks[0].clips = (0..n as i64).map(|k| Clip::new(c, 0, 1, 40 + k)).collect();
+    let line = reel_places_line(&tl, tl.source_by_reel("C").unwrap());
+    assert!(line.starts_with("stats: C on V1 at 00:00:01:15, 00:00:01:16"), "{line}");
+    assert!(line.ends_with(", +2 more"), "{line}");
+    assert_eq!(line.matches(", ").count(), INFO_CAP, "{line}");
+    println!("striatimelineinfo: {line}");
+}
+
+/// The refusals by name, in `last_error` with no note: an unknown reel, and a third word.
+#[test]
+fn striatimelineinfo_stats_refusals_by_name() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    assert!(face.verb("stats Z"));
+    assert_eq!((face.last_error.take().as_deref(), face.note.as_deref()), (Some("stats: Z: no such reel"), None));
+    assert!(face.verb("stats A B"));
+    assert_eq!((face.last_error.take().as_deref(), face.note.as_deref()), (Some("stats: usage: stats [<reel>]"), None));
+    println!("striatimelineinfo: stats Z -> no such reel");
 }
