@@ -18260,16 +18260,16 @@ mod striaviewinfo_tests {
 // ---- STRIATRACKINFOMORE (LEDGER SR9452): the track note's crossfades, gaps and selected (named tail block) ----
 // The `track-info` note's tail after the transitions, in order: `, <k> crossfade(s)` (an audio track's explicit
 // `Timeline::audio_xfades` records, each naming its track by index; the paired crossfades a video transition implies are
-// no record and are not counted), `, <g> gap(s)` (a later clip starting after the previous clip ends; the span before
+// counted too by SR9474's `track_info_paired`, `, <p> paired` after), `, <g> gap(s)` (a later clip starting after the previous clip ends; the span before
 // the first clip is no gap here), `, <s> selected` (the selected set's members on the track, the primary included); each
-// part left out at zero. Read-only. Owed NLE-TRACK-INFO-PAIRED (the implied crossfades).
+// part left out at zero. Read-only. NLE-TRACK-INFO-PAIRED (the implied crossfades) BUILT by SR9474.
 
 /// STRIATRACKINFOMORE: the crossfades, gaps and selected parts of track `t`'s note (empty when all three are zero).
 fn track_info_more(tl: &Timeline, set: &[(usize, usize)], t: usize, tr: &timeline_core::Track) -> String {
     let mut s = String::new();
-    let k = if tr.kind == Kind::Audio { tl.audio_xfades.iter().filter(|x| x.track == t).count() } else { 0 };
+    let (k, p) = track_info_paired(tl, t, tr);
     if k > 0 {
-        s.push_str(&format!(", {}", track_info_count(k, "crossfade")));
+        s.push_str(&format!(", {}{}", track_info_count(k, "crossfade"), if p > 0 { format!(", {p} paired") } else { String::new() }));
     }
     let g = track_info_gaps(tr);
     if g > 0 {
@@ -18557,4 +18557,23 @@ impl Face {
             _ => None,
         }
     }
+}
+
+// ---- STRIATRACKINFOPAIRED (LEDGER SR9474): the paired crossfades in the track note (named tail block) ----
+// An audio track's crossfade count is its explicit `Timeline::audio_xfades` records plus the crossfades a video transition
+// implies on its cuts (`Timeline::audio_crossfade`, THE pairing rule, called per cut). A cut carrying both is ONE
+// crossfade, the explicit one (`Timeline::crossfade_at` takes the record first; the record overrides the implied one).
+// Read-only. Owed NLE-TRACK-INFO-BLACK (the fades from / to silence a BL transition implies are not counted).
+
+/// STRIATRACKINFOPAIRED: `(total, paired)` crossfades of track `t`: the explicit records plus the implied crossfades on
+/// cuts with no record, and those implied ones alone; `(0, 0)` on a video track.
+fn track_info_paired(tl: &Timeline, t: usize, tr: &timeline_core::Track) -> (usize, usize) {
+    if tr.kind != Kind::Audio {
+        return (0, 0);
+    }
+    let e = tl.audio_xfades.iter().filter(|x| x.track == t).count();
+    let p = (1..tr.clips.len())
+        .filter(|&ci| tl.audio_crossfade(t, ci).is_some() && !tl.audio_xfades.iter().any(|x| x.track == t && x.at == tr.clips[ci].at))
+        .count();
+    (e + p, p)
 }

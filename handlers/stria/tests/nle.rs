@@ -27165,3 +27165,26 @@ fn striatrackinfohover_falls_back() {
     assert_eq!(striatrackinfohover_at(&mut face, x, 10.0).as_deref(), Some("track-info: V1, 3 clips, 00:00:00:00 .. 00:00:01:10"), "the preview band");
     println!("striatrackinfohover: ruler / preview band fall back to V1");
 }
+
+// ---- STRIATRACKINFOPAIRED (LEDGER SR9474): the paired crossfades in the track note (named tail block) ----
+#[test]
+fn striatrackinfopaired_face_counts() {
+    use timeline_core::TransitionKind;
+    let (tl, src) = synth_fixture();
+    let x = tl.add_transition(0, 10, TransitionKind::Dissolve, 4).unwrap();
+    let mut face = nlefaceexport_face(x.clone(), src);
+    assert_eq!(striatrackinfo_note(&mut face).as_deref(), Some("track-info: V1, 3 clips, 00:00:00:00 .. 00:00:01:10, 1 transition, 1 gap"), "no crossfade part on a video track");
+    face.state.select(1, 0).unwrap();
+    assert_eq!(striatrackinfo_note(&mut face).as_deref(), Some("track-info: A1, 3 clips, 00:00:00:00 .. 00:00:01:10, 1 crossfade, 1 paired, 1 gap, 1 selected"), "the dissolve implies A1's crossfade at 10");
+    let (_, src) = synth_fixture();
+    let y = x.add_audio_xfade(1, 10, 4, timeline_core::Curve::Linear).unwrap();
+    let mut face = nlefaceexport_face(y, src);
+    face.state.select(1, 0).unwrap();
+    assert_eq!(striatrackinfo_note(&mut face).as_deref(), Some("track-info: A1, 3 clips, 00:00:00:00 .. 00:00:01:10, 1 crossfade, 1 gap, 1 selected"), "an explicit record on the paired cut counts once, as explicit");
+    let (_, src) = synth_fixture();
+    let z = tl.add_transition_from_black(0, 25, TransitionKind::Dissolve, 4).unwrap();
+    let mut face = nlefaceexport_face(z, src);
+    face.state.select(1, 0).unwrap();
+    assert_eq!(striatrackinfo_note(&mut face).as_deref(), Some("track-info: A1, 3 clips, 00:00:00:00 .. 00:00:01:10, 1 gap, 1 selected"), "a from-black transition pairs no crossfade");
+    println!("striatrackinfopaired: paired / explicit-over-paired / from-black notes");
+}
