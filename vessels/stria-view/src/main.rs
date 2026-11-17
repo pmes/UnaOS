@@ -187,6 +187,7 @@ fn token(face: &Face, tok: &str) -> Option<Vec<SMessage>> {
         [v] if nle_face::VERBS.contains(v) => SMessage::Input { target: SURFACE.into(), text: v.to_string() },
         [w @ ("kind" | "ease" | "opacity" | "opacity-key" | "undo-list"), arg] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {arg}") }, // STRIAUNDOLISTREDO (SR9546): `undo-list:redo`; STRIAOPACITYKEYSFACE (SR9085): `opacity-key:40`; STRIAOPACITYFACE (SR898): `opacity:50`; NLETRANSITIONFACE (SR691): `kind:W007`, `ease:in`
         ["undo-list", a, b] => SMessage::Input { target: SURFACE.into(), text: format!("undo-list {a} {b}") }, // STRIAUNDOLISTCOUNT (SR9600): `undo-list:redo:3` / `undo-list:3:redo`
+        ["undo-list", a, b, c] => SMessage::Input { target: SURFACE.into(), text: format!("undo-list {a} {b} {c}") }, // STRIAUNDOLISTFIND (SR9626): `undo-list:redo:find:clip` / `undo-list:3:find:clip`
         ["help"] => SMessage::Input { target: SURFACE.into(), text: "help".into() }, // NLE5DKEYSHELP (SR744) / NLE5DKEYSHELPBUTTON (SR765): the keys help word and button
         _ => return None,
     };
@@ -1129,7 +1130,7 @@ mod striaundolistredo_tests {
         assert!(drive(&mut face, "at:12:0,split,undo,undo-list:redo").is_empty());
         assert_eq!(face.message_text().as_deref(), Some("undo-list redo: 1 step: +1 clip"));
         assert_eq!((face.state.undo_depth(), face.state.redo_depth()), (0, 1));
-        assert_eq!(drive(&mut face, "undo-list:foo"), vec!["undo-list: 'foo' is not redo or a number of steps".to_string()]);
+        assert_eq!(drive(&mut face, "undo-list:foo"), vec!["undo-list: 'foo' is not redo, a number of steps or find <text>".to_string()]);
         println!("striaundolistredo: undo-list:redo worded the one redo step");
     }
 }
@@ -1154,5 +1155,28 @@ mod striaundolistcount_tests {
         assert_eq!((face.state.undo_depth(), face.state.redo_depth()), (1, 0));
         assert_eq!(drive(&mut face, "undo-list:redo:0"), vec!["undo-list: 0 is not 1 to 24".to_string()]);
         println!("striaundolistcount: undo-list:redo:3 carried the third part");
+    }
+}
+
+// ---- STRIAUNDOLISTFIND (LEDGER SR9626): the `undo-list:find:<text>` tokens (named tail block) ----
+#[cfg(test)]
+mod striaundolistfind_tests {
+    use super::*;
+
+    /// `--do undo-list:find:clip` rides the three-part arm, `undo-list:redo:find:clip` the four-part one; nothing moves.
+    #[test]
+    fn striaundolistfind_token() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
+        assert!(drive(&mut face, "undo-list:find:clip").is_empty());
+        assert_eq!(face.message_text().as_deref(), Some("undo-list find clip: nothing to undo"));
+        assert!(drive(&mut face, "at:12:0,split,undo-list:find:clip").is_empty());
+        assert_eq!(face.message_text().as_deref(), Some("undo-list find clip: 1 step: 1 back +1 clip"));
+        assert!(drive(&mut face, "undo,undo-list:redo:find:clip").is_empty());
+        assert_eq!(face.message_text().as_deref(), Some("undo-list redo find clip: 1 step: 1 ahead +1 clip"));
+        assert!(drive(&mut face, "undo-list:3:find:track").is_empty());
+        assert_eq!(face.message_text().as_deref(), Some("undo-list find track: nothing to undo"));
+        assert_eq!((face.state.undo_depth(), face.state.redo_depth()), (0, 1));
+        println!("striaundolistfind: undo-list:redo:find:clip carried the fourth part");
     }
 }

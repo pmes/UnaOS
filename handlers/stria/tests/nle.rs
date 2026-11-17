@@ -4426,8 +4426,8 @@ fn striaundolistredo_refuses_other_args() {
     let (tl0, src) = synth_fixture();
     let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
     striaundolistredo_check(&mut face, "undo-list", Some("undo-list: nothing to undo"), None);
-    striaundolistredo_check(&mut face, "undo-list foo", None, Some("undo-list: 'foo' is not redo or a number of steps"));
-    striaundolistredo_check(&mut face, "undo-list redo now", None, Some("undo-list: 'redo now' is not redo or a number of steps"));
+    striaundolistredo_check(&mut face, "undo-list foo", None, Some("undo-list: 'foo' is not redo, a number of steps or find <text>"));
+    striaundolistredo_check(&mut face, "undo-list redo now", None, Some("undo-list: 'redo now' is not redo, a number of steps or find <text>"));
     println!("striaundolistredo: other arguments refused by name");
 }
 
@@ -4464,8 +4464,56 @@ fn striaundolistcount_refuses() {
     let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
     striaundolistredo_check(&mut face, "undo-list 0", None, Some("undo-list: 0 is not 1 to 24"));
     striaundolistredo_check(&mut face, "undo-list redo 25", None, Some("undo-list: 25 is not 1 to 24"));
-    striaundolistredo_check(&mut face, "undo-list foo", None, Some("undo-list: 'foo' is not redo or a number of steps"));
-    striaundolistredo_check(&mut face, "undo-list redo redo", None, Some("undo-list: 'redo redo' is not redo or a number of steps"));
-    striaundolistredo_check(&mut face, "undo-list 3 4", None, Some("undo-list: '3 4' is not redo or a number of steps"));
+    striaundolistredo_check(&mut face, "undo-list foo", None, Some("undo-list: 'foo' is not redo, a number of steps or find <text>"));
+    striaundolistredo_check(&mut face, "undo-list redo redo", None, Some("undo-list: 'redo redo' is not redo, a number of steps or find <text>"));
+    striaundolistredo_check(&mut face, "undo-list 3 4", None, Some("undo-list: '3 4' is not redo, a number of steps or find <text>"));
     println!("striaundolistcount: out of range and other words refused by name");
+}
+
+// ---- STRIAUNDOLISTFIND (LEDGER SR9626): undo-list find <text> lists only the steps whose label holds the text (named tail block) ----
+// NLE-UNDO-LIST-FIND. The find text rides the parent's one walk as a predicate; each hit carries its distance from the
+// top; case-insensitive; the raw text keeps its inner spaces. Nothing moves.
+
+/// A split, a two-clip ripple delete, a split: `find clip` words all three with their distances, `find end` only the
+/// delete, `find CLIP` matches case-insensitively, `2 find clip` caps at two, an absent text notes no step; all undone,
+/// `redo find end` counts ahead; an empty stack notes nothing to undo with the find head.
+#[test]
+fn striaundolistfind_finds() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    striaundolistredo_check(&mut face, "undo-list find clip", Some("undo-list find clip: nothing to undo"), None);
+    face.state.select(0, 1).unwrap();
+    face.state.seek(15);
+    assert!(face.verb("split"));
+    face.state.select_many(&[(0, 3), (1, 2)], false);
+    assert!(face.verb("delete"));
+    assert_eq!(face.last_error.take(), None);
+    face.state.select_at(0, 2).unwrap();
+    face.state.seek(2);
+    assert!(face.verb("split"));
+    assert_eq!(face.state.undo_depth(), 3);
+    striaundolistredo_check(&mut face, "undo-list find clip", Some("undo-list find clip: 3 steps: 1 back +1 clip, 2 back -2 clips and end 00:00:01:10 to 00:00:00:20, 3 back +1 clip"), None);
+    striaundolistredo_check(&mut face, "undo-list find end", Some("undo-list find end: 1 step: 2 back -2 clips and end 00:00:01:10 to 00:00:00:20"), None);
+    striaundolistredo_check(&mut face, "undo-list find CLIP", Some("undo-list find CLIP: 3 steps: 1 back +1 clip, 2 back -2 clips and end 00:00:01:10 to 00:00:00:20, 3 back +1 clip"), None);
+    striaundolistredo_check(&mut face, "undo-list 2 find +1 clip", Some("undo-list find +1 clip: 2 steps: 1 back +1 clip, 3 back +1 clip"), None);
+    striaundolistredo_check(&mut face, "undo-list 1 find clip", Some("undo-list find clip: 3 steps: 1 back +1 clip, and 2 older"), None);
+    striaundolistredo_check(&mut face, "undo-list find clips  and", Some("undo-list find clips  and: no step"), None);
+    striaundolistredo_check(&mut face, "undo-list find track", Some("undo-list find track: no step"), None);
+    striaundolistredo_check(&mut face, "undo-list", Some("undo-list: 3 steps: +1 clip, -2 clips and end 00:00:01:10 to 00:00:00:20, +1 clip"), None);
+    while face.state.undo() {}
+    striaundolistredo_check(&mut face, "undo-list redo find end", Some("undo-list redo find end: 1 step: 2 ahead -2 clips and end 00:00:01:10 to 00:00:00:20"), None);
+    println!("striaundolistfind: each hit with its distance, case-insensitive, capped, no step, redo ahead");
+}
+
+/// `find` with no text refuses by name; any other word refuses naming the find form.
+#[test]
+fn striaundolistfind_refuses() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    striaundolistredo_check(&mut face, "undo-list find", None, Some("undo-list find: name the text to find"));
+    striaundolistredo_check(&mut face, "undo-list redo find  ", None, Some("undo-list find: name the text to find"));
+    striaundolistredo_check(&mut face, "undo-list seek clip", None, Some("undo-list: 'seek clip' is not redo, a number of steps or find <text>"));
+    println!("striaundolistfind: empty text and other words refused by name");
 }

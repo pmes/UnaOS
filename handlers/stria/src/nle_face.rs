@@ -3312,10 +3312,10 @@ impl Face {
         if w.next() != Some("undo-list") {
             return None;
         }
-        let rest = w.collect::<Vec<&str>>().join(" "); // STRIAUNDOLISTREDO (SR9546): empty = undo, `redo` = redo
+        let rest = v.trim().strip_prefix("undo-list").unwrap_or("").trim().to_string(); // STRIAUNDOLISTFIND (SR9626): the raw rest, inner spaces kept; STRIAUNDOLISTREDO (SR9546): empty = undo, `redo` = redo
         let note = match undo_list_args(&rest) { // STRIAUNDOLISTCOUNT (SR9600): redo and a count in either order
-            Ok((false, max)) => undo_list_note(&self.state.timeline, self.state.undo_entries(), false, max),
-            Ok((true, max)) => undo_list_note(&self.state.timeline, self.state.redo_entries(), true, max),
+            Ok((false, max, find)) => undo_list_note(&self.state.timeline, self.state.undo_entries(), false, max, find.as_deref()), // STRIAUNDOLISTFIND (SR9626): the find text
+            Ok((true, max, find)) => undo_list_note(&self.state.timeline, self.state.redo_entries(), true, max, find.as_deref()), // STRIAUNDOLISTFIND (SR9626): the find text
             Err(e) => {
                 self.last_error = Some(e);
                 return Some(true);
@@ -3361,18 +3361,18 @@ fn undo_list_time(tl: &Timeline, t: i64) -> String {
 /// steps of `stack` from its top (the last entry), each worded by [`undo_list_step`] from its two neighbouring timelines
 /// (`cur` beside the top). An undo step reads from the older entry to the newer one; a redo step from the timeline the
 /// redo starts at to the one it restores, so each reads as what that undo or redo did / would do.
-fn undo_list_note(cur: &Timeline, stack: &[Timeline], redo: bool, max: usize) -> String {
-    let (head, verb, more) = if redo { ("undo-list redo", "redo", "later") } else { ("undo-list", "undo", "older") };
+fn undo_list_note(cur: &Timeline, stack: &[Timeline], redo: bool, max: usize, find: Option<&str>) -> String { // STRIAUNDOLISTFIND (SR9626): `find` keeps only the steps whose label holds it
+    let (head, verb, more) = if redo { ("undo-list redo", "redo", "later") } else { ("undo-list", "undo", "older") }; let head = undo_list_find_head(head, find); // STRIAUNDOLISTFIND (SR9626): `undo-list [redo] find <text>`
     let n = stack.len();
     if n == 0 {
         return format!("{head}: nothing to {verb}");
     }
-    let steps: Vec<String> = (1..=n.min(max))
-        .map(|k| {
+    let steps: Vec<String> = (1..=if find.is_some() { n } else { n.min(max) }) // STRIAUNDOLISTFIND (SR9626): find walks the whole stack
+        .filter_map(|k| { // STRIAUNDOLISTFIND (SR9626): a find drops the steps that miss
             let (far, near) = (&stack[n - k], if k == 1 { cur } else { &stack[n - k + 1] });
-            if redo { undo_list_step(near, far) } else { undo_list_step(far, near) }
+            undo_list_hit(k, redo, find, if redo { undo_list_step(near, far) } else { undo_list_step(far, near) }) // STRIAUNDOLISTFIND (SR9626): the hit with its distance
         })
-        .collect();
+        .collect(); let n = if find.is_some() { steps.len() } else { n }; if n == 0 { return format!("{head}: no step"); } let steps: Vec<String> = steps.into_iter().take(max).collect(); // STRIAUNDOLISTFIND (SR9626): hits counted, at most max worded
     let tail = if n > max { format!(", and {} {more}", n - max) } else { String::new() };
     format!("{head}: {n} {}: {}{tail}", if n == 1 { "step" } else { "steps" }, steps.join(", "))
 }
@@ -3387,9 +3387,9 @@ const UNDO_LIST_MAX: usize = 24;
 
 /// STRIAUNDOLISTCOUNT (SR9600): `undo-list`'s argument text as (redo, how many steps): one `redo` and one number in
 /// either order, each optional (no number = [`UNDO_LIST_N`]); `Err` is the refusal the message row shows.
-fn undo_list_args(rest: &str) -> Result<(bool, usize), String> {
+fn undo_list_args(rest: &str) -> Result<(bool, usize, Option<String>), String> { // STRIAUNDOLISTFIND (SR9626): and the find text
     let (mut redo, mut max) = (false, None);
-    for t in rest.split_whitespace() {
+    for t in rest.split_whitespace() { if t == "find" { return undo_list_find_args(rest, redo, max); } // STRIAUNDOLISTFIND (SR9626): find takes the raw rest
         if t == "redo" && !redo {
             redo = true;
         } else if let (None, Ok(k)) = (max, t.parse::<i64>()) {
@@ -3398,8 +3398,43 @@ fn undo_list_args(rest: &str) -> Result<(bool, usize), String> {
             }
             max = Some(k as usize);
         } else {
-            return Err(format!("undo-list: '{rest}' is not redo or a number of steps"));
+            return Err(format!("undo-list: '{}' is not redo, a number of steps or find <text>", rest.split_whitespace().collect::<Vec<&str>>().join(" "))); // STRIAUNDOLISTFIND (SR9626): names the find form
         }
     }
-    Ok((redo, max.unwrap_or(UNDO_LIST_N)))
+    Ok((redo, max.unwrap_or(UNDO_LIST_N), None)) // STRIAUNDOLISTFIND (SR9626): no find
+}
+
+// ---- STRIAUNDOLISTFIND (LEDGER SR9626): undo-list find <text> lists only the steps whose label holds the text (named tail block) ----
+// NLE-UNDO-LIST-FIND. `undo-list [redo] [<n>] find <text>` walks the whole stack through the ONE walk `undo_list_note`
+// and words only the steps whose label holds `<text>` (case-insensitive), each with its distance from the top (`2 back`,
+// redo `2 ahead`); the hits are counted, at most n (default six) worded, the rest as the tail. No hit notes
+// `undo-list find <text>: no step`. The text is the raw rest after `find`, inner spaces kept.
+// Limit: the stria-view `--do` token splits on `:` and `,`, so a find text holding either cannot ride a token.
+
+/// STRIAUNDOLISTFIND (SR9626): the listing's head, `<head> find <text>` when finding.
+fn undo_list_find_head(head: &str, find: Option<&str>) -> String {
+    match find {
+        Some(t) => format!("{head} find {t}"),
+        None => head.to_string(),
+    }
+}
+
+/// STRIAUNDOLISTFIND (SR9626): step `k`'s label as listed: unchanged without a find; with one, `<k> back <label>`
+/// (redo `<k> ahead <label>`) when the label holds the text case-insensitively, else `None`.
+fn undo_list_hit(k: usize, redo: bool, find: Option<&str>, label: String) -> Option<String> {
+    match find {
+        None => Some(label),
+        Some(t) if label.to_lowercase().contains(&t.to_lowercase()) => Some(format!("{k} {} {label}", if redo { "ahead" } else { "back" })),
+        Some(_) => None,
+    }
+}
+
+/// STRIAUNDOLISTFIND (SR9626): the find form of [`undo_list_args`]: the text is the raw rest after the first `find`
+/// (the tokens before it are only `redo` and a number), trimmed; an empty text refuses.
+fn undo_list_find_args(rest: &str, redo: bool, max: Option<usize>) -> Result<(bool, usize, Option<String>), String> {
+    let text = rest.split_once("find").map_or("", |(_, t)| t).trim();
+    if text.is_empty() {
+        return Err("undo-list find: name the text to find".to_string());
+    }
+    Ok((redo, max.unwrap_or(UNDO_LIST_N), Some(text.to_string())))
 }
