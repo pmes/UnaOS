@@ -1130,7 +1130,7 @@ mod striaundolistredo_tests {
         assert!(drive(&mut face, "at:12:0,split,undo,undo-list:redo").is_empty());
         assert_eq!(face.message_text().as_deref(), Some("undo-list redo: 1 step: +1 clip"));
         assert_eq!((face.state.undo_depth(), face.state.redo_depth()), (0, 1));
-        assert_eq!(drive(&mut face, "undo-list:foo"), vec!["undo-list: 'foo' is not redo, a number of steps or find <text>".to_string()]);
+        assert_eq!(drive(&mut face, "undo-list:foo"), vec!["undo-list: 'foo' is not redo, a number of steps, unsaved or find <text>".to_string()]);
         println!("striaundolistredo: undo-list:redo worded the one redo step");
     }
 }
@@ -1178,5 +1178,29 @@ mod striaundolistfind_tests {
         assert_eq!(face.message_text().as_deref(), Some("undo-list find track: nothing to undo"));
         assert_eq!((face.state.undo_depth(), face.state.redo_depth()), (0, 1));
         println!("striaundolistfind: undo-list:redo:find:clip carried the fourth part");
+    }
+}
+
+// ---- STRIAUNDOLISTSAVE (LEDGER SR9639): the `undo-list:unsaved` tokens (named tail block) ----
+#[cfg(test)]
+mod striaundolistsave_tests {
+    use super::*;
+
+    /// `--do undo-list:unsaved` rides the two-part arm, `undo-list:unsaved:1` / `undo-list:3:unsaved` the three-part one;
+    /// nothing moves.
+    #[test]
+    fn striaundolistsave_token() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
+        assert!(drive(&mut face, "undo-list:unsaved").is_empty());
+        assert_eq!(face.message_text().as_deref(), Some("undo-list unsaved: nothing unsaved"));
+        assert!(drive(&mut face, "at:12:0,split,undo-list:unsaved").is_empty());
+        assert_eq!(face.message_text().as_deref(), Some("undo-list unsaved: 1 step: +1 clip"));
+        assert!(drive(&mut face, "undo-list:unsaved:1").is_empty());
+        assert_eq!(face.message_text().as_deref(), Some("undo-list unsaved: 1 step: +1 clip"));
+        assert!(drive(&mut face, "undo,undo-list:3:unsaved").is_empty());
+        assert_eq!(face.message_text().as_deref(), Some("undo-list unsaved: nothing unsaved"));
+        assert_eq!((face.state.undo_depth(), face.state.redo_depth()), (0, 1));
+        println!("striaundolistsave: undo-list:unsaved and undo-list:3:unsaved carried");
     }
 }

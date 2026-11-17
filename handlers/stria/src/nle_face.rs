@@ -3313,9 +3313,9 @@ impl Face {
             return None;
         }
         let rest = v.trim().strip_prefix("undo-list").unwrap_or("").trim().to_string(); // STRIAUNDOLISTFIND (SR9626): the raw rest, inner spaces kept; STRIAUNDOLISTREDO (SR9546): empty = undo, `redo` = redo
-        let note = match undo_list_args(&rest) { // STRIAUNDOLISTCOUNT (SR9600): redo and a count in either order
-            Ok((false, max, find)) => undo_list_note(&self.state.timeline, self.state.undo_entries(), false, max, find.as_deref()), // STRIAUNDOLISTFIND (SR9626): the find text
-            Ok((true, max, find)) => undo_list_note(&self.state.timeline, self.state.redo_entries(), true, max, find.as_deref()), // STRIAUNDOLISTFIND (SR9626): the find text
+        let note = match undo_list_args(&rest) { Ok((_, max, _, true)) => self.undo_list_unsaved(max), // STRIAUNDOLISTSAVE (SR9639): the steps since the save; STRIAUNDOLISTCOUNT (SR9600): redo and a count in either order
+            Ok((false, max, find, _)) => undo_list_note(&self.state.timeline, self.state.undo_entries(), false, max, find.as_deref()), // STRIAUNDOLISTFIND (SR9626): the find text
+            Ok((true, max, find, _)) => undo_list_note(&self.state.timeline, self.state.redo_entries(), true, max, find.as_deref()), // STRIAUNDOLISTFIND (SR9626): the find text
             Err(e) => {
                 self.last_error = Some(e);
                 return Some(true);
@@ -3387,10 +3387,10 @@ const UNDO_LIST_MAX: usize = 24;
 
 /// STRIAUNDOLISTCOUNT (SR9600): `undo-list`'s argument text as (redo, how many steps): one `redo` and one number in
 /// either order, each optional (no number = [`UNDO_LIST_N`]); `Err` is the refusal the message row shows.
-fn undo_list_args(rest: &str) -> Result<(bool, usize, Option<String>), String> { // STRIAUNDOLISTFIND (SR9626): and the find text
-    let (mut redo, mut max) = (false, None);
-    for t in rest.split_whitespace() { if t == "find" { return undo_list_find_args(rest, redo, max); } // STRIAUNDOLISTFIND (SR9626): find takes the raw rest
-        if t == "redo" && !redo {
+fn undo_list_args(rest: &str) -> Result<(bool, usize, Option<String>, bool), String> { // STRIAUNDOLISTSAVE (SR9639): and the unsaved flag; STRIAUNDOLISTFIND (SR9626): and the find text
+    let (mut redo, mut max, mut unsaved) = (false, None, false); // STRIAUNDOLISTSAVE (SR9639): unsaved beside a count
+    for t in rest.split_whitespace() { if t == "find" && !unsaved { return undo_list_find_args(rest, redo, max); } if t == "unsaved" && !unsaved && !redo { unsaved = true; continue; } // STRIAUNDOLISTSAVE (SR9639): unsaved, refused beside redo and find; STRIAUNDOLISTFIND (SR9626): find takes the raw rest
+        if t == "redo" && !redo && !unsaved { // STRIAUNDOLISTSAVE (SR9639): not beside unsaved
             redo = true;
         } else if let (None, Ok(k)) = (max, t.parse::<i64>()) {
             if !(1..=UNDO_LIST_MAX as i64).contains(&k) {
@@ -3398,10 +3398,10 @@ fn undo_list_args(rest: &str) -> Result<(bool, usize, Option<String>), String> {
             }
             max = Some(k as usize);
         } else {
-            return Err(format!("undo-list: '{}' is not redo, a number of steps or find <text>", rest.split_whitespace().collect::<Vec<&str>>().join(" "))); // STRIAUNDOLISTFIND (SR9626): names the find form
+            return Err(format!("undo-list: '{}' is not redo, a number of steps, unsaved or find <text>", rest.split_whitespace().collect::<Vec<&str>>().join(" "))); // STRIAUNDOLISTSAVE (SR9639): names the unsaved form; STRIAUNDOLISTFIND (SR9626): names the find form
         }
     }
-    Ok((redo, max.unwrap_or(UNDO_LIST_N), None)) // STRIAUNDOLISTFIND (SR9626): no find
+    Ok((redo, max.unwrap_or(UNDO_LIST_N), None, unsaved)) // STRIAUNDOLISTSAVE (SR9639): the unsaved flag; STRIAUNDOLISTFIND (SR9626): no find
 }
 
 // ---- STRIAUNDOLISTFIND (LEDGER SR9626): undo-list find <text> lists only the steps whose label holds the text (named tail block) ----
@@ -3431,10 +3431,32 @@ fn undo_list_hit(k: usize, redo: bool, find: Option<&str>, label: String) -> Opt
 
 /// STRIAUNDOLISTFIND (SR9626): the find form of [`undo_list_args`]: the text is the raw rest after the first `find`
 /// (the tokens before it are only `redo` and a number), trimmed; an empty text refuses.
-fn undo_list_find_args(rest: &str, redo: bool, max: Option<usize>) -> Result<(bool, usize, Option<String>), String> {
+fn undo_list_find_args(rest: &str, redo: bool, max: Option<usize>) -> Result<(bool, usize, Option<String>, bool), String> { // STRIAUNDOLISTSAVE (SR9639): never unsaved
     let text = rest.split_once("find").map_or("", |(_, t)| t).trim();
     if text.is_empty() {
         return Err("undo-list find: name the text to find".to_string());
     }
-    Ok((redo, max.unwrap_or(UNDO_LIST_N), Some(text.to_string())))
+    Ok((redo, max.unwrap_or(UNDO_LIST_N), Some(text.to_string()), false)) // STRIAUNDOLISTSAVE (SR9639): never unsaved
+}
+
+// ---- STRIAUNDOLISTSAVE (LEDGER SR9639): undo-list unsaved lists the steps since the save (named tail block) ----
+// NLE-UNDO-LIST-UNSAVED. `undo-list unsaved [<n>]` (or `<n> unsaved`) lists only the undo steps made since the save
+// point: the ONE walk `undo_list_note` runs on the slice of the undo stack above the saved timeline (`clean`), whose
+// length is `EditorState::undo_holds(&clean)`; the count, cap and tail are the walk's. A clean document notes
+// `undo-list unsaved: nothing unsaved`; a save that is not on the undo stack (undone past onto the redo side, or gone)
+// notes `undo-list unsaved: the saved state is not on the undo stack`. `unsaved` beside `redo` or before `find` refuses
+// by the bad-argument text. A view word: nothing walks, nothing commits, no undo step, not dirty.
+
+impl Face {
+    /// STRIAUNDOLISTSAVE: the `undo-list unsaved` note, at most `max` steps worded.
+    fn undo_list_unsaved(&self, max: usize) -> String {
+        if !self.dirty() {
+            return "undo-list unsaved: nothing unsaved".to_string();
+        }
+        let e = self.state.undo_entries();
+        match self.state.undo_holds(&self.clean) {
+            Some(k) => undo_list_note(&self.state.timeline, &e[e.len() - k..], false, max, None).replacen("undo-list", "undo-list unsaved", 1),
+            None => "undo-list unsaved: the saved state is not on the undo stack".to_string(),
+        }
+    }
 }
