@@ -13615,10 +13615,10 @@ pub fn parse_keys(text: &str) -> Result<Vec<(String, &'static str)>, String> {
         let bad = || format!("keys: line {}: not \"chord = action\": \"{t}\"", n + 1);
         let Some((c, a)) = t.rsplit_once('=') else { return Err(bad()) };
         let (c, a) = (c.trim(), a.trim());
-        if c.is_empty() || a.is_empty() || c.chars().any(char::is_whitespace) {
+        if c.is_empty() || c.chars().any(char::is_whitespace) {
             return Err(bad());
         }
-        let chord = if c == "Space" { " " } else { c };
+        let chord = if c == "Space" { " " } else { c }; if a.is_empty() { keys_unbind(&mut keys, &mut seen, chord, c, n)?; continue; } // STRIAKEYSUNBIND (SR9185): `chord =` removes the chord (file tail)
         let Some(act) = keys_action(a) else { return Err(format!("keys: line {}: unknown action \"{a}\"", n + 1)) };
         if seen.contains(&chord) {
             return Err(format!("keys: line {}: chord \"{c}\" named twice", n + 1));
@@ -13787,4 +13787,50 @@ impl Face {
         self.seq_hole_cache = None;
         Ok(())
     }
+}
+
+// ---- STRIAKEYSUNBIND (LEDGER SR9185): unbind a chord and dump the table as a keys file (named tail block) ----
+// A keys file line `chord =` (an empty action) removes that chord from the table [`parse_keys`] builds; a chord not bound
+// at that line (not built in, not added above, or already removed) is refused by name, and a chord named twice keeps
+// SR9161's refusal. [`keys_dump`] writes a key table as a keys file: in table order one `# <phrase>` line (THE `HELP`
+// table's, via `help_phrase`) before each action's first chord, then `chord = action` lines (`Space` for " ", every other
+// chord verbatim); then, after one `# unbound` line, `chord =` for each built-in chord the table lacks, so
+// `parse_keys(&keys_dump(&t)) == Ok(t)` for every table parse_keys makes. stria-view `--keys-dump` prints it.
+// View-only: no undo step, nothing dirtied, no paint change. Owed: NLE5D-KEYS-DUMP-FACE (a face word writing the live
+// table to a file), NLE5D-KEYS-CONFIG-RESET (a line form clearing the whole built-in map).
+
+/// STRIAKEYSUNBIND (SR9185): line `n`'s `chord =` (the chord as written `c`, read as `chord`): the chord's row removed
+/// from `keys`; refused by name when the chord was named above or is not bound.
+fn keys_unbind<'a>(keys: &mut Vec<(String, &'static str)>, seen: &mut Vec<&'a str>, chord: &'a str, c: &str, n: usize) -> Result<(), String> {
+    if seen.contains(&chord) {
+        return Err(format!("keys: line {}: chord \"{c}\" named twice", n + 1));
+    }
+    seen.push(chord);
+    let Some(i) = keys.iter().position(|(k, _)| k.as_str() == chord) else {
+        return Err(format!("keys: line {}: chord \"{c}\" is not bound", n + 1));
+    };
+    keys.remove(i);
+    Ok(())
+}
+
+/// STRIAKEYSUNBIND (SR9185): a key table as a keys file that [`parse_keys`] reads back to the same table.
+pub fn keys_dump(keys: &[(String, &'static str)]) -> String {
+    let chord = |k: &str| if k == " " { "Space".to_string() } else { k.to_string() };
+    let mut out = String::new();
+    let mut named: Vec<&'static str> = Vec::new();
+    for (k, act) in keys {
+        if !named.contains(act) {
+            named.push(*act);
+            out.push_str(&format!("# {}\n", help_phrase(*act)));
+        }
+        out.push_str(&format!("{} = {act}\n", chord(k.as_str())));
+    }
+    let unbound: Vec<&str> = KEYS.iter().map(|&(k, _)| k).filter(|k| !keys.iter().any(|(x, _)| x.as_str() == *k)).collect();
+    if !unbound.is_empty() {
+        out.push_str("# unbound\n");
+        for k in unbound {
+            out.push_str(&format!("{} =\n", chord(k)));
+        }
+    }
+    out
 }

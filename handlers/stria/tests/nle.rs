@@ -17942,7 +17942,7 @@ fn striakeysconfig_refusals_keep_the_builtin_map() {
         ("# c\nq play\n", "keys: line 2: not \"chord = action\": \"q play\""),
         ("q = play\nq = stop\n", "keys: line 2: chord \"q\" named twice"),
         ("a b = play\n", "keys: line 1: not \"chord = action\": \"a b = play\""),
-        ("q =\n", "keys: line 1: not \"chord = action\": \"q =\""),
+        ("q =\n", "keys: line 1: chord \"q\" is not bound"), // STRIAKEYSUNBIND (SR9185): an empty action is the unbind form; q is not bound
     ] {
         let f = striakeysconfig_face().with_keys(text);
         assert_eq!(f.last_error.as_deref(), Some(want), "{text:?}");
@@ -18183,4 +18183,56 @@ fn striaseqskipface_face_marks_only_the_hole() {
     }
     assert!(changed > 0);
     println!("striaseqskipface: file 8 missing -> {changed} px of SEQ_HOLE at tick 1's foot, nothing else");
+}
+
+// ---- STRIAKEYSUNBIND (LEDGER SR9185): unbind a chord and dump the table as a keys file (named tail block) ----
+
+/// `j =` removes j from the face's table (its text no longer taken) and the help rows; `= =` unbinds `=`; an unbound
+/// chord and a chord named twice are refused by name and the built-in map kept.
+#[test]
+fn striakeysunbind_unbind_removes_a_chord_and_refuses_an_unbound_one() {
+    let mut f = striakeysconfig_face().with_keys("j =\n");
+    assert!(f.last_error.is_none(), "{:?}", f.last_error);
+    assert_eq!(f.keys().len(), stria::nle_face::KEYS.len() - 1);
+    assert!(f.keys().iter().all(|(k, _)| k != "j"));
+    assert!(f.help_rows_shown().iter().all(|(_, p)| *p != help_phrase("shuttle-")), "j was shuttle-'s only chord");
+    assert!(!f.on(&bandy::SMessage::BrowserText("j".into())), "an unbound chord is not taken");
+    let f = striakeysconfig_face().with_keys("= =\n");
+    assert!(f.last_error.is_none(), "{:?}", f.last_error);
+    assert!(f.keys().iter().all(|(k, _)| k != "="));
+    assert!(f.keys().iter().any(|(k, a)| k == "+" && *a == "zoom+"));
+    for (text, want) in [
+        ("q =\n", "keys: line 1: chord \"q\" is not bound"),
+        ("j =\nj = stop\n", "keys: line 2: chord \"j\" named twice"),
+        ("j = stop\nj =\n", "keys: line 2: chord \"j\" named twice"),
+        ("# c\nSpace =\nSpace =\n", "keys: line 3: chord \"Space\" named twice"),
+    ] {
+        let f = striakeysconfig_face().with_keys(text);
+        assert_eq!(f.last_error.as_deref(), Some(want), "{text:?}");
+        assert!(striakeysconfig_is_builtin(&f), "{text:?}: the built-in map kept");
+    }
+    println!("striakeysunbind: j = and = = unbind; unbound / twice refused, built-in kept");
+}
+
+/// `keys_dump` writes a table as a keys file: HELP's phrase before each action's first chord, `Space` for " ", the
+/// unbound built-in chords as `chord =`; `parse_keys` reads it back to the same table (the built-in one and a rebound one).
+#[test]
+fn striakeysunbind_dump_loads_back_to_the_same_table() {
+    let builtin = stria::nle_face::parse_keys("").expect("the built-in map");
+    let text = stria::nle_face::keys_dump(&builtin);
+    assert!(!text.contains("# unbound"), "{text}");
+    assert_eq!(stria::nle_face::parse_keys(&text), Ok(builtin));
+    let f = striakeysconfig_face().with_keys("q = play\nj =\nSpace = help\n");
+    assert!(f.last_error.is_none(), "{:?}", f.last_error);
+    let text = stria::nle_face::keys_dump(f.keys());
+    assert!(text.contains("Space = help\n"), "{text}");
+    assert!(text.contains("q = play\n"), "{text}");
+    assert!(text.contains(&format!("# {}\n", help_phrase("play"))), "{text}");
+    assert!(text.contains("# unbound\nj =\n"), "{text}");
+    assert_eq!(text.lines().filter(|l| *l == format!("# {}", help_phrase("delete"))).count(), 1, "one phrase line per action");
+    assert_eq!(stria::nle_face::parse_keys(&text).as_deref(), Ok(f.keys()));
+    let g = striakeysconfig_face().with_keys(&text);
+    assert!(g.last_error.is_none(), "{:?}", g.last_error);
+    assert_eq!(g.keys(), f.keys());
+    println!("striakeysunbind: dump of {} rows -> {} lines, loads back", f.keys().len(), text.lines().count());
 }

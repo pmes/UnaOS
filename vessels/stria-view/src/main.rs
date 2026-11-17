@@ -68,7 +68,7 @@ struct Cli {
 /// SURFACEID (SR332): the second Surface of `--two-surfaces` (no painter: a press on it must not reach the editor).
 const AUX_SURFACE: &str = "stria.nle.aux";
 
-const USAGE: &str = "usage: stria-view <edl> [--fps N] --src REEL=<media|dir/frame_%04d.png> ... | --synth  [--size WxH] [--do SCRIPT] [--out shot.rgba] [--labels] [--two-surfaces | --split [--bin]] [--mute] [--presets] [--keys MAP] [--peak-cache | --no-peak-cache] [--keys FILE]  (SCRIPT: verbs, at:T:ROW, ruler:T, press:X:Y, move:X:Y, release, key:NAME, wheel:N, marquee:X0:Y0:X1:Y1, shift:TOKEN, alt:TOKEN, transition:T:I, meters, tick:N, aux:TOKEN, bin:ROW, freeze:LEN, freeze-all:LEN, title:TEXT, retitle:TEXT, binsize:W:H, binwheel:N, source:REEL, binload:ROW)";
+const USAGE: &str = "usage: stria-view <edl> [--fps N] --src REEL=<media|dir/frame_%04d.png> ... | --synth  [--size WxH] [--do SCRIPT] [--out shot.rgba] [--labels] [--two-surfaces | --split [--bin]] [--mute] [--presets] [--keys MAP] [--peak-cache | --no-peak-cache] [--keys FILE] [--keys-dump]  (SCRIPT: verbs, at:T:ROW, ruler:T, press:X:Y, move:X:Y, release, key:NAME, wheel:N, marquee:X0:Y0:X1:Y1, shift:TOKEN, alt:TOKEN, transition:T:I, meters, tick:N, aux:TOKEN, bin:ROW, freeze:LEN, freeze-all:LEN, title:TEXT, retitle:TEXT, binsize:W:H, binwheel:N, source:REEL, binload:ROW)";
 
 fn die(msg: String) -> ! {
     eprintln!("stria-view: {msg}");
@@ -312,7 +312,7 @@ fn meters_json(c: &Cli, face: &Face) -> String {
 }
 
 fn main() {
-    let c = cli();
+    keys_dump_main(); let c = cli(); // STRIAKEYSUNBIND (SR9185): `--keys-dump` prints the key table and exits (file tail)
     let (tl, sources) = load(&c);
     let windowed = cfg!(any(target_os = "macos", all(target_os = "linux", feature = "gtk")));
     if c.script.is_some() || c.out.is_some() || c.two || !windowed {
@@ -3764,5 +3764,60 @@ mod striakeysconfig_tests {
         assert!(plain.last_error.is_none());
         assert_eq!(plain.keys().len(), nle_face::KEYS.len());
         println!("striakeysconfig witness: --keys {path} -> {e}");
+    }
+}
+
+// ---- STRIAKEYSUNBIND (LEDGER SR9185): `--keys-dump` prints the effective key table as a keys file (named tail block) ----
+
+/// STRIAKEYSUNBIND (SR9185): `--keys-dump`'s text: `None` without the flag; else the table `parse_keys` makes of the
+/// `--keys` file's text (of "" without `--keys`: the built-in map) written by `keys_dump`, or the refusal by name
+/// (`keys: <path>: <why>` for a file that cannot be read, `parse_keys`'s message for a refused one).
+fn keys_dump_text(args: &[String]) -> Option<Result<String, String>> {
+    if !args.iter().any(|a| a == "--keys-dump") {
+        return None;
+    }
+    let text = match args.iter().position(|a| a == "--keys").and_then(|i| args.get(i + 1)) {
+        Some(path) => match std::fs::read_to_string(path) {
+            Ok(text) => text,
+            Err(e) => return Some(Err(format!("keys: {path}: {e}"))),
+        },
+        None => String::new(),
+    };
+    Some(nle_face::parse_keys(&text).map(|keys| nle_face::keys_dump(&keys)))
+}
+
+/// STRIAKEYSUNBIND (SR9185): with `--keys-dump`, print the table to stdout and exit 0 (a refusal: `die`, exit 1); runs
+/// before `cli()`, so the dump needs no `<edl>`. Without the flag: returns.
+fn keys_dump_main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    match keys_dump_text(&args) {
+        None => {}
+        Some(Ok(text)) => {
+            print!("{text}");
+            std::process::exit(0);
+        }
+        Some(Err(e)) => die(e),
+    }
+}
+
+#[cfg(test)]
+mod striakeysunbind_tests {
+    use super::*;
+
+    /// STRIAKEYSUNBIND M3: no `--keys-dump` is no dump; the flag alone dumps the built-in map; a `--keys` path that cannot
+    /// be read is refused by name (writes no file).
+    #[test]
+    fn striakeysunbind_dump_args() {
+        let args = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<String>>();
+        assert!(keys_dump_text(&args(&["--synth"])).is_none());
+        let builtin = nle_face::parse_keys("").expect("the built-in map");
+        let text = keys_dump_text(&args(&["--keys-dump"])).expect("a dump").expect("no refusal");
+        assert_eq!(text, nle_face::keys_dump(&builtin));
+        assert!(text.contains("Space = play\n"), "{text}");
+        assert_eq!(nle_face::parse_keys(&text), Ok(builtin));
+        let path = "striakeysunbind-no-such-keys-file.txt";
+        let e = keys_dump_text(&args(&["--keys", path, "--keys-dump"])).expect("a dump").expect_err("a refusal");
+        assert!(e.starts_with(&format!("keys: {path}: ")), "{e}");
+        println!("striakeysunbind witness: --keys-dump -> {} lines; --keys {path} -> {e}", text.lines().count());
     }
 }
