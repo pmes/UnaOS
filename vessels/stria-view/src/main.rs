@@ -1079,7 +1079,7 @@ mod striamarksinfo_tests {
         let errors = drive(&mut face, "marks-info");
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!((face.state.undo_depth(), face.state.playhead), (d0, ph0));
-        assert_eq!(face.message_text().as_deref(), Some("marks-info: 00:00:00:05 .. 00:00:00:15, 00:00:00:10"));
+        assert_eq!(face.message_text().as_deref(), Some("marks-info: 00:00:00:05 .. 00:00:00:15, 00:00:00:10, playhead 00:00:00:05 before the in mark")); // STRIAMARKSINFOMORE (SR9453): the playhead suffix
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
         let labels: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { label, .. } => label.clone(), _ => panic!("not a button") }).collect();
@@ -1087,5 +1087,27 @@ mod striamarksinfo_tests {
         assert_eq!(&ids[n - 2..], &["marks-info", "help"].map(String::from));
         assert_eq!(labels[n - 2], "Marks ?");
         println!("striamarksinfo: button {:?}; marks-info -> {:?}", &ids[n - 2], face.message_text());
+    }
+}
+
+// ---- STRIAMARKSINFOMORE (LEDGER SR9453): `--do marks-info` says where the playhead stands against the marks (named tail block) ----
+#[cfg(test)]
+mod striamarksinfomore_tests {
+    use super::*;
+
+    /// `--do marks-info` with marks (5,15) and the playhead on the out mark (15) leaves the note ending
+    /// `, playhead at the out mark` (out exclusive), no error, no undo step, the playhead kept.
+    #[test]
+    fn striamarksinfomore_do_playhead() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        face.state.set_marks((Some(5), Some(15))).unwrap();
+        face.state.seek(15);
+        let (d0, ph0) = (face.state.undo_depth(), face.state.playhead);
+        let errors = drive(&mut face, "marks-info");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!((face.state.undo_depth(), face.state.playhead), (d0, ph0));
+        assert_eq!(face.message_text().as_deref(), Some("marks-info: 00:00:00:05 .. 00:00:00:15, 00:00:00:10, playhead at the out mark"));
+        println!("striamarksinfomore: marks-info at 15 -> {:?}", face.message_text());
     }
 }
