@@ -385,6 +385,7 @@ pub enum EditError {
     /// STRIAOPACITYKEYS (SR9048): no selected video clip under the playhead, a clip already at the most opacity points, or no point to clear there.
     OpacityKey,
     MarkUnset, MarkEnd, // STRIAMARKSNUDGE (SR9312): a stepped mark that is not set; `marks-here` past the timeline's end
+    EmptyProgramme, // STRIAMARKSALL (SR9352): `marks-all` on a programme with no clips (its end is 0)
 }
 
 impl core::fmt::Display for EditError {
@@ -408,6 +409,7 @@ impl core::fmt::Display for EditError {
             EditError::Opacity => "opacity is a percent 0..=100, and video only",
             EditError::OpacityKey => "no opacity key here: a selected video clip under the playhead, at most 8 keys",
             EditError::MarkUnset => "that mark is not set", EditError::MarkEnd => "the marks would pass the timeline's end", // STRIAMARKSNUDGE (SR9312)
+            EditError::EmptyProgramme => "the programme is empty", // STRIAMARKSALL (SR9352)
         })
     }
 }

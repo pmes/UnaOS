@@ -3931,7 +3931,7 @@ fn striakopacityrunline_adopt_keeps_its_size_on_the_kept_ticks() {
 fn striamarksnudge_words_note_timecode() {
     use stria::nle_face::{EditorState, Face, PixelOrder, VERBS, synth_fixture};
     let n = VERBS.len();
-    assert_eq!(&VERBS[n - 10..n - 4], &["in-", "in+", "out-", "out+", "marks-here", "in--"]); // STRIAMARKSNUDGETEN (SR9338): the four ten-frame words now sit between these and help
+    assert_eq!(&VERBS[n - 11..n - 5], &["in-", "in+", "out-", "out+", "marks-here", "in--"]); // STRIAMARKSALL (SR9352): one more word before help; STRIAMARKSNUDGETEN (SR9338): the four ten-frame words now sit between these and help
     let (tl0, src) = synth_fixture();
     let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
     face.state.set_marks((Some(5), Some(15))).unwrap();
@@ -3955,7 +3955,7 @@ fn striamarksnudge_words_note_timecode() {
 fn striamarksnudgeten_words_note() {
     use stria::nle_face::{EditorState, Face, PixelOrder, VERBS, synth_fixture};
     let n = VERBS.len();
-    assert_eq!(&VERBS[n - 5..], &["in--", "in++", "out--", "out++", "help"]);
+    assert_eq!(&VERBS[n - 6..n - 1], &["in--", "in++", "out--", "out++", "marks-all"]); // STRIAMARKSALL (SR9352): marks-all now sits between these and help
     let (tl0, src) = synth_fixture();
     let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
     face.state.set_marks((Some(5), Some(15))).unwrap();
@@ -3966,4 +3966,27 @@ fn striamarksnudgeten_words_note() {
     assert_eq!(face.last_error.take(), Some(format!("in++: {}", timeline_core::EditError::Marks)));
     assert_eq!(face.state.timeline.marks, (Some(10), Some(15)), "a refused step leaves the marks");
     println!("striamarksnudgeten: out++ (5,15) -> 00:00:00:05 .. 00:00:01:00; in++ (10,15) refused");
+}
+
+// ---- STRIAMARKSALL (LEDGER SR9352): the whole-programme marks word on the transport (named tail block) ----
+
+/// `marks-all` is the VERBS word directly before `help`; a success is the parent's face note `marks: <in> .. <out>` in
+/// timecode (25 fps), 0 .. the programme end; an empty programme names the word and `EditError::EmptyProgramme`.
+#[test]
+fn striamarksall_word_note() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, VERBS, synth_fixture};
+    let n = VERBS.len();
+    assert_eq!(&VERBS[n - 2..], &["marks-all", "help"]);
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.set_marks((Some(5), Some(15))).unwrap();
+    assert!(face.verb("marks-all"));
+    assert_eq!((face.last_error.take(), face.message_text().as_deref()), (None, Some("marks: 00:00:00:00 .. 00:00:01:10")));
+    assert_eq!(face.state.timeline.marks, (Some(0), Some(35)));
+    let (_, src) = synth_fixture();
+    let mut empty = Face::new(EditorState::new(timeline_core::Timeline::new(25)), src, (320, 160), PixelOrder::Rgba, false);
+    assert!(empty.verb("marks-all"));
+    assert_eq!(empty.last_error.take(), Some(format!("marks-all: {}", timeline_core::EditError::EmptyProgramme)));
+    assert_eq!(empty.state.timeline.marks, (None, None), "a refused word leaves the marks");
+    println!("striamarksall: (5,15) -> 00:00:00:00 .. 00:00:01:10; empty programme refused");
 }
