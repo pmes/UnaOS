@@ -237,7 +237,7 @@ impl Face {
     }
     /// A transport verb ([`VERBS`]); false for any other word.
     pub fn verb(&mut self, v: &str) -> bool {
-        if let Some(r) = self.opacity_key_word(v) { return r; } if let Some(r) = self.opacity_word(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } // STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` and their note (file tail); STRIAOPACITYFACE (SR898): the opacity step words name the percent (file tail); NLEHOSTSAVE (SR677): the save verb (file tail)
+        if let Some(r) = self.transition_all_word(v) { return r; } if let Some(r) = self.opacity_key_word(v) { return r; } if let Some(r) = self.opacity_word(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } // STRIATRANSITIONALL (SR9217): a refused `transition-all` names its first refused cut (file tail); STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` and their note (file tail); STRIAOPACITYFACE (SR898): the opacity step words name the percent (file tail); NLEHOSTSAVE (SR677): the save verb (file tail)
         let r = match v {
             "play" => {
                 self.playing = !self.playing;
@@ -3169,6 +3169,28 @@ impl Face {
                 self.note = Some(format!("opacity key cleared at {ph}"));
             }
             Err(e) => self.last_error = Some(format!("{word}: {e}")),
+        }
+        Some(true)
+    }
+}
+
+// ---- STRIATRANSITIONALL (LEDGER SR9217): a refused `transition-all` names its first refused cut (named tail block) ----
+// `transition-all [<kind>] [<ticks>]` goes through timeline_core's ONE verb dispatch (one commit); when the add op refuses
+// a cut, the message row reads `transition-all: cut at V<n> <tick>: <EditError>` (the fold's first refused cut, nothing
+// changed); any other refusal reads `<word>: <EditError>`. `transition-none` keeps `Face::verb`'s generic road.
+
+impl Face {
+    /// STRIATRANSITIONALL: the `transition-all` word through the one dispatch; `None` for any other word.
+    fn transition_all_word(&mut self, v: &str) -> Option<bool> {
+        if v.split_ascii_whitespace().next() != Some("transition-all") {
+            return None;
+        }
+        if let Err(e) = self.state.verb(v).unwrap_or(Err(EditError::Transition)) {
+            let cut = self.state.transition_all_args(v).and_then(|(kind, dur)| self.state.transition_all_fold(kind, dur).err());
+            self.last_error = Some(match cut {
+                Some((t, at, why)) => format!("transition-all: cut at V{} {at}: {why}", t + 1),
+                None => format!("transition-all: {e}"),
+            });
         }
         Some(true)
     }

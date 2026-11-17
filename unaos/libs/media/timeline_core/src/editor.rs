@@ -305,7 +305,7 @@ impl EditorState {
 /// NLE6KEYSLABELS (rmbp-ledger B968): `zoom0` puts the zoom back to [`ZOOM_DEFAULT`] (the kernel's `0` key).
 impl EditorState {
     pub fn verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
-        let ph = self.playhead; if let Some(r) = self.opacity_key_verb(v) { return Some(r); } if let Some(r) = self.opacity_verb(v) { return Some(r); } if let Some(r) = self.size_verb(v) { return Some(r); } if let Some(r) = self.look_verb(v) { return Some(r); } // STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` (file tail); STRIAOPACITY (SR868): `opacity <pct>` (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` (file tail); NLESIZEPOLICYUI (SR402): the `size` words (file tail)
+        let ph = self.playhead; if let Some(r) = self.transition_all_verb(v) { return Some(r); } if let Some(r) = self.opacity_key_verb(v) { return Some(r); } if let Some(r) = self.opacity_verb(v) { return Some(r); } if let Some(r) = self.size_verb(v) { return Some(r); } if let Some(r) = self.look_verb(v) { return Some(r); } // STRIATRANSITIONALL (SR9217): `transition-all` / `transition-none` (file tail); STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` (file tail); STRIAOPACITY (SR868): `opacity <pct>` (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` (file tail); NLESIZEPOLICYUI (SR402): the `size` words (file tail)
         Some(match v {
             "prev" => {
                 self.nudge(-1);
@@ -802,4 +802,122 @@ fn key_step(tl: &crate::Timeline, pick: (usize, usize), ph: i64, d: i16) -> Opti
     }
     let pct = (c.opacity_at(ph) as i16 + d).clamp(0, crate::OPAQUE as i16) as u8;
     Some(tl.set_opacity_key(&[pick], ph, Some(pct)))
+}
+
+// ---- STRIATRANSITIONALL (LEDGER SR9217): every selected cut's transition, on and off (named tail block) ----
+// `transition-all [<kind>] [<ticks>]` rides THE verb dispatch both faces call: every cut between two butted selected
+// clips of a VIDEO track gets `Timeline::add_transition` (the one op, which validates each cut), folded over one value
+// and ONE commit; a cut already carrying a transition is skipped; the first cut the op refuses makes the whole word
+// refuse with nothing changed (`transition_all_fold` names it: the host face's message row). Defaults: Dissolve
+// ([`TRANSITION_ALL_KIND`]) for one second of the timebase. `transition-none` folds `Timeline::remove_transition` over
+// every selected cut that carries one, ONE commit. Audio tracks' pairs are skipped (their crossfade follows the video
+// transition by the pairing rule). Refused by name: no selection `EditError::NoClip`; no butted selected pair on a video
+// track, a `C` / unknown kind, a tick count below 1 or not digits, an extra word `EditError::Transition`.
+
+/// STRIATRANSITIONALL: the kind `transition-all` gives a cut when no kind is named (CMX `D`).
+pub const TRANSITION_ALL_KIND: crate::TransitionKind = crate::TransitionKind::Dissolve;
+
+impl EditorState {
+    /// STRIATRANSITIONALL: the default length of `transition-all`: one second of the timebase, at least one tick.
+    pub fn transition_all_dur(&self) -> i64 {
+        let tb = self.timeline.tb;
+        (tb.den / tb.num.max(1)).max(1) as i64
+    }
+    /// STRIATRANSITIONALL: every `(video track, cut tick)` between two butted selected clips, in set order.
+    pub fn selected_cuts(&self) -> Vec<(usize, i64)> {
+        let mut cuts = Vec::new();
+        for &(t, i) in &self.set {
+            let Some(tr) = self.timeline.tracks.get(t) else { continue };
+            if tr.kind != crate::Kind::Video || !self.set.contains(&(t, i + 1)) {
+                continue;
+            }
+            if let (Some(o), Some(n)) = (tr.clips.get(i), tr.clips.get(i + 1)) {
+                if o.end() == n.at {
+                    cuts.push((t, n.at));
+                }
+            }
+        }
+        cuts
+    }
+    /// STRIATRANSITIONALL: `add_transition(kind, dur)` folded over every selected cut without one; the first refused
+    /// cut as `(track, at, why)`.
+    pub fn transition_all_fold(&self, kind: crate::TransitionKind, dur: i64) -> Result<Timeline, (usize, i64, EditError)> {
+        let mut tl = self.timeline.clone();
+        for (t, at) in self.selected_cuts() {
+            if tl.tracks[t].transitions.iter().any(|x| x.at == at) {
+                continue;
+            }
+            tl = tl.add_transition(t, at, kind, dur).map_err(|e| (t, at, e))?;
+        }
+        Ok(tl)
+    }
+    /// STRIATRANSITIONALL: a transition of `kind` / `dur` on every selected cut without one, ONE commit.
+    pub fn transition_all(&mut self, kind: crate::TransitionKind, dur: i64) -> Result<(), EditError> {
+        if self.set.is_empty() {
+            return Err(EditError::NoClip);
+        }
+        if self.selected_cuts().is_empty() {
+            return Err(EditError::Transition);
+        }
+        let tl = self.transition_all_fold(kind, dur).map_err(|(_, _, e)| e)?;
+        if tl != self.timeline {
+            self.commit(tl);
+            self.transition = None;
+        }
+        Ok(())
+    }
+    /// STRIATRANSITIONALL: every transition on a selected cut removed, ONE commit.
+    pub fn transition_none(&mut self) -> Result<(), EditError> {
+        if self.set.is_empty() {
+            return Err(EditError::NoClip);
+        }
+        let cuts = self.selected_cuts();
+        if cuts.is_empty() {
+            return Err(EditError::Transition);
+        }
+        let mut tl = self.timeline.clone();
+        for (t, at) in cuts {
+            if tl.tracks[t].transitions.iter().any(|x| x.at == at) {
+                tl = tl.remove_transition(t, at)?;
+            }
+        }
+        if tl != self.timeline {
+            self.commit(tl);
+            self.transition = None;
+        }
+        Ok(())
+    }
+    /// STRIATRANSITIONALL: the `[<kind>] [<ticks>]` of a `transition-all` word (`None`: refused).
+    pub fn transition_all_args(&self, v: &str) -> Option<(crate::TransitionKind, i64)> {
+        let mut w = v.split_ascii_whitespace();
+        if w.next() != Some("transition-all") {
+            return None;
+        }
+        let ticks = |s: &str| s.bytes().all(|b| b.is_ascii_digit()).then(|| s.parse::<i64>().ok()).flatten().filter(|&n| n >= 1);
+        let (mut kind, mut dur) = (TRANSITION_ALL_KIND, self.transition_all_dur());
+        let mut next = w.next();
+        if let Some(code) = next.filter(|s| !s.bytes().all(|b| b.is_ascii_digit())) {
+            kind = edl::transition_kind(code).flatten()?;
+            next = w.next();
+        }
+        if let Some(n) = next {
+            dur = ticks(n)?;
+        }
+        w.next().is_none().then_some((kind, dur))
+    }
+    /// STRIATRANSITIONALL: the `transition-all` / `transition-none` words of [`EditorState::verb`]; `None` otherwise.
+    fn transition_all_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
+        let mut w = v.split_ascii_whitespace();
+        match w.next() {
+            Some("transition-all") => Some(match self.transition_all_args(v) {
+                Some((kind, dur)) => self.transition_all(kind, dur),
+                None => Err(EditError::Transition),
+            }),
+            Some("transition-none") => Some(match w.next() {
+                None => self.transition_none(),
+                Some(_) => Err(EditError::Transition),
+            }),
+            _ => None,
+        }
+    }
 }

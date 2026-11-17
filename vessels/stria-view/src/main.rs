@@ -186,6 +186,7 @@ fn token(face: &Face, tok: &str) -> Option<Vec<SMessage>> {
         ["wheel", n] => SMessage::BrowserScroll(0.0, -nle_face::WHEEL_STEP * px(n)?, 0),
         [v] if nle_face::VERBS.contains(v) => SMessage::Input { target: SURFACE.into(), text: v.to_string() },
         [w @ ("kind" | "ease" | "opacity" | "opacity-key"), arg] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {arg}") }, // STRIAOPACITYKEYSFACE (SR9085): `opacity-key:40`; STRIAOPACITYFACE (SR898): `opacity:50`; NLETRANSITIONFACE (SR691): `kind:W007`, `ease:in`
+        [w @ ("transition-all" | "transition-none"), args @ ..] => SMessage::Input { target: SURFACE.into(), text: std::iter::once(*w).chain(args.iter().copied()).collect::<Vec<&str>>().join(" ") }, // STRIATRANSITIONALL (SR9217): `transition-all:W001:6`, `transition-none`
         ["help"] => SMessage::Input { target: SURFACE.into(), text: "help".into() }, // NLE5DKEYSHELP (SR744) / NLE5DKEYSHELPBUTTON (SR765): the keys help word and button
         _ => return None,
     };
@@ -955,5 +956,32 @@ mod striaopacitykeysface_tests {
         assert_eq!(face.message_text().as_deref(), Some("opacity key cleared at 12"));
         assert_eq!(face.state.selected().map(|c| c.opacity_keys.is_empty()), Some(true));
         println!("striaopacitykeysface: buttons {:?}", &ids[n - 3..]);
+    }
+}
+
+// ---- STRIATRANSITIONALL (LEDGER SR9217): `--do transition-all[:<kind>][:<ticks>]` / `transition-none` (named tail block) ----
+#[cfg(test)]
+mod striatransitionall_tests {
+    use super::*;
+
+    /// Over the synthetic cut list (A@0, B@10 butted, a gap, A@25), Ctrl+A then `transition-all:4` puts a 4-tick
+    /// Dissolve on the one butted cut (V1 10) as one undo step; `transition-none` takes it off as one more; a bare
+    /// `transition-all` (one second = 25 ticks, past B's 10) refuses whole and names the cut, nothing changed.
+    #[test]
+    fn striatransitionall_do_words() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
+        let errors = drive(&mut face, "key:Ctrl+a,transition-all:4");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.state.timeline, tl.add_transition(0, 10, timeline_core::TransitionKind::Dissolve, 4).unwrap());
+        assert_eq!(face.state.undo_depth(), 1);
+        let errors = drive(&mut face, "transition-none");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.state.timeline, tl);
+        assert_eq!(face.state.undo_depth(), 2);
+        let errors = drive(&mut face, "transition-all");
+        assert_eq!(errors, vec!["transition-all: cut at V1 10: transition is longer than a clip's handle".to_string()]);
+        assert_eq!((face.state.timeline == tl, face.state.undo_depth()), (true, 2));
+        println!("striatransitionall: do words -> {errors:?}");
     }
 }
