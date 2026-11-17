@@ -28659,4 +28659,50 @@ fn striasourceselect_face_note() {
     assert_eq!((face.state.selection, face.state.set.clone()), (Some((0, 1)), vec![(0, 1)]));
     assert_eq!((face.state.undo_depth(), face.dirty(), &face.state.timeline), (0, false, &tl1));
     println!("striasourceselect: A 4 clips primary (0,0); a / Z / C refused; first of two A reels 1 clip");
+
+// ---- STRIAMARKERTRIMMARKS (LEDGER SR9512): marker-trim-marks shortens the straddling range markers to the marks (named tail block) ----
+
+/// `marker-trim-marks` through `Face::verb` shortens every range marker that straddles a mark to lie inside the marks in
+/// ONE undo step and words the count; a marker whose new start is taken is left and counted apart; refusals name a
+/// missing mark, no straddler, and nothing trimmed. The word sits before `help` in VERBS.
+#[test]
+fn striamarkertrimmarks_face_trims_and_notes() {
+    let help = VERBS.iter().position(|v| *v == "help").unwrap();
+    let i = VERBS.iter().position(|x| *x == "marker-trim-marks").expect("marker-trim-marks is a VERBS word");
+    assert!(i < help, "marker-trim-marks before help");
+    let (mut tl, src) = synth_fixture();
+    for (at, name) in [(0, "A"), (5, "B"), (12, "C"), (25, "D")] {
+        tl = tl.mark(at, name).unwrap();
+    }
+    let tl = tl.range_marker(5, 10).unwrap().range_marker(25, 10).unwrap();
+    let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+    assert!(f.verb("marker-trim-marks"));
+    assert_eq!(f.last_error.take().as_deref(), Some("marker-trim-marks: no in or out mark is set"));
+    f.state.set_marks((Some(10), Some(30))).unwrap();
+    let tl0 = f.state.timeline.clone();
+    let depth = f.state.undo_depth();
+    assert!(f.verb("marker-trim-marks"));
+    assert_eq!(f.last_error.take(), None);
+    assert_eq!(f.note.take().as_deref(), Some("marker-trim-marks: 2 markers trimmed"), "B 5..15 -> 10..15, D 25..35 -> 25..30");
+    let got: Vec<(i64, i64)> = f.state.timeline.markers.iter().map(|m| (m.at, m.len)).collect();
+    assert_eq!(got, vec![(0, 0), (10, 5), (12, 0), (25, 5)]);
+    assert_eq!(f.state.timeline.marker_at(10).map(|m| m.name.as_str()), Some("B"), "name kept");
+    assert_eq!(f.state.undo_depth(), depth + 1);
+    assert!(f.verb("marker-trim-marks"));
+    assert_eq!(f.last_error.take().as_deref(), Some("marker-trim-marks: no marker straddles a mark"));
+    assert_eq!(f.state.undo_depth(), depth + 1, "a refusal commits nothing");
+    assert!(f.verb("undo"));
+    assert_eq!(f.state.timeline, tl0);
+    let (mut tl, src) = synth_fixture();
+    for (at, name) in [(5, "B"), (10, "C"), (25, "D")] {
+        tl = tl.mark(at, name).unwrap();
+    }
+    let tl = tl.range_marker(5, 10).unwrap().range_marker(25, 10).unwrap();
+    let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+    f.state.set_marks((Some(10), Some(30))).unwrap();
+    assert!(f.verb("marker-trim-marks"));
+    assert_eq!(f.note.take().as_deref(), Some("marker-trim-marks: 1 marker trimmed, 1 left (its start is taken)"), "B wants 10, C holds it");
+    assert!(f.verb("marker-trim-marks"));
+    assert_eq!(f.last_error.take().as_deref(), Some("marker-trim-marks: no marker trimmed, 1 left (its start is taken)"));
+    println!("striamarkertrimmarks: no marks refused, 10..30 -> 2 trimmed, again refused; taken start -> 1 trimmed 1 left, again refused");
 }
