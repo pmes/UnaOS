@@ -537,7 +537,7 @@ pub fn render(tl: &Timeline, range: std::ops::Range<i64>, sources: &Sources, sin
             (Kind::Video, Some(src)) => {
                 vmix_take(s, &mut vid, &mut vmix_run);
                 let f = vid_frame(tl, sources, &mut vid, src, s.src_t, s.seek, tol, &mut r)?;
-                let (rgba, fw, fh) = reel_rgba(sources, src, &f, &mut vid, w, h, reel_fit(tl, src, s.vmix.is_none()))?; // NLESIZESWITCH (SR384): a switched frame letterboxed into its reel's first size; NLESIZEPOLICY (SR394): by the reel's size policy
+                let (rgba, fw, fh) = reel_rgba(sources, src, &f, &mut vid, w, h, reel_fit(tl, src, shows_alone(tl, s)))?; // STRIAKOPACITYRUNLINE (SR9155): a kept opaque tick is alone (file tail). NLESIZESWITCH (SR384): a switched frame letterboxed into its reel's first size; NLESIZEPOLICY (SR394): by the reel's size policy
                 sink.frame(s.out_t, fw, fh, &vmix_frame(tl, sources, s, &mut vmix_run, &rgba, w, h, tol, &mut r)?);
                 r.frames += 1;
             }
@@ -726,7 +726,7 @@ fn vmix_frame(
         // NLE3c: from black: the outgoing is opaque black (the gap's black).
         None => [0u8, 0, 0, 255].repeat(w as usize * h as usize),
     };
-    Ok(vmix_rgba(m.kind, m.t, &a, b, w, h))
+    Ok(if shows_alone(tl, s) { b.to_vec() } else { vmix_rgba(m.kind, m.t, &a, b, w, h) }) // STRIAKOPACITYRUNLINE (SR9155): a kept opaque tick hands its own frame on, at its own size (file tail)
 }
 
 /// NLE3: the outgoing frame `a` and the incoming frame `b` (RGBA, `w x h`) mixed at the incoming's weight `t`.
@@ -987,4 +987,14 @@ impl Sources {
         let (adec, arate) = a.map_or(("", String::new()), |t| (crate::media::track_audio_decoder(t, &m.demux), crate::media::track_audio_bitrate(t, Some(&m.demux))));
         Some(crate::media::summary_parts(codec, w, h, &profile, &rate, adec, &arate)).filter(|s| !s.is_empty())
     }
+}
+
+// ---- STRIAKOPACITYRUNLINE (LEDGER SR9155): a kept opaque tick shows the top reel alone (named tail block) ----
+// NLE-OPACITY-RUN-FIT. SR9135 keeps the lower run open through a keyed clip's opaque stretch with a full-weight mix whose
+// picture is the top clip's own; `reel_fit` read any mix as "not alone", so an Adopt reel letterboxed there. The step's
+// mix is named by timeline_core's ONE `schedule::mix_for` (the kernel Player's `mix_what` reads it too).
+
+/// STRIAKOPACITYRUNLINE: step `s` shows its own frame alone: no mix, or SR9135's kept opaque tick (the lower run still decodes).
+fn shows_alone(tl: &Timeline, s: &timeline_core::schedule::Step) -> bool {
+    s.vmix.is_none() || timeline_core::schedule::mix_for(tl, s) == Some(timeline_core::schedule::MixFor::OpacityRun)
 }

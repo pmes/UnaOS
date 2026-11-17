@@ -614,3 +614,38 @@ fn keep_lower(tl: &Timeline, ti: usize, ci: usize, t: i64, mixing: bool) -> bool
         && !tl.tracks[li].transitions.iter().any(|x| x.at == lc.at && t < lc.at + x.dur)
         && !black_over(tl, t, Some(li)).is_some_and(|(i, _)| i < ti)
 }
+
+// ---- STRIAKOPACITYRUNLINE (LEDGER SR9155): what a VideoMix is for (named tail block) ----
+// NLE-OPACITY-RUN-KERNEL-LINE and NLE-OPACITY-RUN-FIT. A `VideoMix` carries a transition, an opacity dip, or (SR9135) a
+// kept opaque tick that mixes the lower run at full weight. No transition reaches full weight (`Ease::apply` stays below
+// 1 for k + 1 < dur + 1) and `opacity_mix` reaches 100/100 only on a kept tick, so the weight names it. Both faces read
+// it: the kernel Player's refusal line (vplay.rs `mix_what`) and Stria's render fit (nle.rs `shows_alone`).
+
+/// STRIAKOPACITYRUNLINE: what a step's [`VideoMix`] is for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MixFor {
+    /// A transition (or a transition from / to black).
+    Transition,
+    /// The step's own clip is below [`crate::OPAQUE`]: it mixes the track below.
+    Opacity,
+    /// SR9135: an opaque tick between two dips keeps the lower run at full weight; the picture is the step's own.
+    OpacityRun,
+}
+
+impl MixFor {
+    /// STRIAKOPACITYRUNLINE: an opacity mix, dipped or kept.
+    pub fn is_opacity(self) -> bool {
+        self != MixFor::Transition
+    }
+}
+
+/// STRIAKOPACITYRUNLINE: what step `s`'s mix is for on `tl`; `None` when it mixes nothing.
+pub fn mix_for(tl: &Timeline, s: &Step) -> Option<MixFor> {
+    let m = s.vmix?;
+    let pct = s.track.and_then(|ti| tl.clip_at(ti, s.out_t).map(|ci| tl.tracks[ti].clips[ci].opacity_at(s.out_t)));
+    Some(match pct {
+        Some(p) if p < crate::OPAQUE => MixFor::Opacity,
+        Some(_) if m.t.num >= m.t.den.max(1) => MixFor::OpacityRun,
+        _ => MixFor::Transition,
+    })
+}
