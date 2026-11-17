@@ -4438,7 +4438,7 @@ mod striaviewends_tests {
 // kinds list) DROPS it (a same-kind reorder is not seen without a track identity; no op on this cut reorders a track).
 
 /// STRIATRACKHEIGHTPERTRACK: the word's usage.
-const TRACK_HEIGHT_USAGE: &str = "track-height <track> <24|40|64|0>";
+const TRACK_HEIGHT_USAGE: &str = "track-height <track|video|audio> <24|40|64|0>, or track-height alone for the table"; // STRIATRACKHEIGHTKIND (SR9647): the usage names the kind and bare forms
 
 impl Face {
     /// STRIATRACKHEIGHTPERTRACK: `track-height <track> <n>` sets (or with `0` drops) one track's own row height (true:
@@ -4449,7 +4449,7 @@ impl Face {
             return None;
         }
         let args: Vec<&str> = words.collect();
-        let [w, n] = args.as_slice() else {
+        if args.is_empty() { return Some(self.track_height_note()); } let [w, n] = args.as_slice() else { // STRIATRACKHEIGHTKIND (SR9647): bare `track-height` notes the table (file tail)
             self.last_error = Some(format!("track-height: usage: {TRACK_HEIGHT_USAGE}"));
             return Some(true);
         };
@@ -4460,7 +4460,7 @@ impl Face {
                 return Some(true);
             }
         };
-        let Some(row) = self.track_height_track(w) else {
+        if let Some(k) = track_height_kind(w) { return Some(self.track_height_kind_word(k, px)); } let Some(row) = self.track_height_track(w) else { // STRIATRACKHEIGHTKIND (SR9647): `video` / `audio` set every track of the kind, read before the label (file tail)
             self.last_error = Some(format!("track-height: no track {w}"));
             return Some(true);
         };
@@ -4468,15 +4468,7 @@ impl Face {
             self.last_error = Some(format!("track-height: {w} is past the per-track rows ({})", view::ROW_TABLE));
             return Some(true);
         }
-        let kinds = self.track_kinds();
-        if self.track_hs.0 != kinds {
-            self.track_hs = (kinds, Vec::new());
-        }
-        self.track_hs.1.retain(|&(r, _)| r != row);
-        if px != 0 {
-            self.track_hs.1.push((row, px));
-            self.track_hs.1.sort_unstable();
-        }
+        self.track_height_set(row, px); // STRIATRACKHEIGHTKIND (SR9647): the one setter, lifted (file tail)
         Some(true)
     }
     /// STRIATRACKHEIGHTPERTRACK: the track a label names (`V` / `V1`..`V9`, `A` / `A1`..`A9`): the track whose kind and
@@ -4550,8 +4542,8 @@ mod striatrackheightpertrack_tests {
     fn striatrackheightpertrack_refusals() {
         let mut f = face();
         for (w, text) in [
-            ("track-height", "track-height: usage: track-height <track> <24|40|64|0>"),
-            ("track-height V1", "track-height: usage: track-height <track> <24|40|64|0>"),
+            ("track-height V1 64 40", "track-height: usage: track-height <track|video|audio> <24|40|64|0>, or track-height alone for the table"),
+            ("track-height V1", "track-height: usage: track-height <track|video|audio> <24|40|64|0>, or track-height alone for the table"),
             ("track-height V1 50", "track-height: 50 is not a row height (24, 40, 64, or 0 for the default)"),
             ("track-height V1 x", "track-height: x is not a row height (24, 40, 64, or 0 for the default)"),
             ("track-height V2 64", "track-height: no track V2"),
@@ -4575,5 +4567,159 @@ mod striatrackheightpertrack_tests {
         assert!(f.verb("track-height V2 64"));
         assert_eq!(f.track_heights(), vec![(2, 64)], "a fresh table on the new kinds");
         println!("striatrackheightpertrack: dropped on the added track, then V2 at 64");
+    }
+}
+
+// ---- STRIATRACKHEIGHTKIND (LEDGER SR9647): every track of a kind, and the table note (named tail block) ----
+// NLE-TRACK-HEIGHT-KIND. `track-height video <n>` / `track-height audio <n>` set every track of that kind through the
+// one setter `Face::track_height_set` (`0` drops them back to the ladder); bare `track-height` notes the table. View
+// only: no undo step, not dirty; the success line is `Face.note`, refusals `last_error`. Tracks past the per-track
+// table (`view::ROW_TABLE`) are skipped and said.
+
+/// STRIATRACKHEIGHTKIND: the kind word (`video` / `audio`) the word takes in place of a track label.
+fn track_height_kind(w: &str) -> Option<Kind> {
+    match w {
+        "video" => Some(Kind::Video),
+        "audio" => Some(Kind::Audio),
+        _ => None,
+    }
+}
+
+impl Face {
+    /// STRIATRACKHEIGHTKIND: THE setter of one track row's own height (`0` drops it); the table is renewed when the
+    /// track kinds differ from the ones it was set on (STRIATRACKHEIGHTPERTRACK's body, lifted unchanged).
+    fn track_height_set(&mut self, row: usize, px: u32) {
+        let kinds = self.track_kinds();
+        if self.track_hs.0 != kinds {
+            self.track_hs = (kinds, Vec::new());
+        }
+        self.track_hs.1.retain(|&(r, _)| r != row);
+        if px != 0 {
+            self.track_hs.1.push((row, px));
+            self.track_hs.1.sort_unstable();
+        }
+    }
+    /// STRIATRACKHEIGHTKIND: `track-height video|audio <n>`: every track of kind `k` takes `px` through the one setter
+    /// (rows past the table skipped and counted); the note names the count (true: taken).
+    fn track_height_kind_word(&mut self, k: Kind, px: u32) -> bool {
+        let name = if k == Kind::Video { "video" } else { "audio" };
+        let rows: Vec<usize> = (0..self.state.timeline.tracks.len()).filter(|&t| self.state.timeline.tracks[t].kind == k).collect();
+        if rows.is_empty() {
+            self.last_error = Some(format!("track-height: no {name} track"));
+            return true;
+        }
+        let (mut set, mut past) = (0usize, 0usize);
+        for row in rows {
+            if row >= view::ROW_TABLE {
+                past += 1;
+                continue;
+            }
+            self.track_height_set(row, px);
+            set += 1;
+        }
+        let at = if px == 0 { format!("the default {}", self.row_h()) } else { px.to_string() };
+        let mut note = format!("track-height: {set} {name} track{} at {at}", if set == 1 { "" } else { "s" });
+        if past > 0 {
+            note.push_str(&format!(", {past} track{} past the table", if past == 1 { "" } else { "s" }));
+        }
+        self.note = Some(note);
+        true
+    }
+    /// STRIATRACKHEIGHTKIND: a track row's label (`V1`, `A2`: kind and `Timeline::track_number`). Fold swap: timeline_core
+    /// `Timeline::track_label` (SR9248), the one label writer.
+    fn track_height_label(&self, row: usize) -> String {
+        let tl = &self.state.timeline;
+        let k = if tl.tracks.get(row).map(|t| t.kind) == Some(Kind::Video) { "V" } else { "A" };
+        format!("{k}{}", tl.track_number(row).unwrap_or(1))
+    }
+    /// STRIATRACKHEIGHTKIND: bare `track-height` notes the tracks with their own height (track order) or the default
+    /// every track takes (true: taken).
+    fn track_height_note(&mut self) -> bool {
+        let hs = self.track_heights();
+        self.note = Some(if hs.is_empty() {
+            format!("track-height: every track at the default {}", self.row_h())
+        } else {
+            let parts: Vec<String> = hs.iter().map(|&(r, px)| format!("{} {px}", self.track_height_label(r))).collect();
+            format!("track-height: {}", parts.join(", "))
+        });
+        true
+    }
+}
+
+#[cfg(test)]
+mod striatrackheightkind_tests {
+    use super::*;
+
+    /// A timeline of `kinds` with no clips (the kind and bare forms read only the track list).
+    fn bare(kinds: &[Kind]) -> Face {
+        let mut tl = Timeline::new(25);
+        for &k in kinds {
+            tl.add_track(k);
+        }
+        let src = Sources::new(&tl);
+        Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false)
+    }
+
+    /// `track-height video 64` sets V1 and V2 (A1 stays on the ladder), `audio 24` sets A1, `video 0` drops V1 and V2;
+    /// each names its count; view only (no undo step, not dirty, no error).
+    #[test]
+    fn striatrackheightkind_kind_sets_every_track() {
+        let (mut tl, src) = synth_fixture();
+        tl.add_track(Kind::Video);
+        let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        assert!(f.verb("track-height video 64"));
+        assert_eq!(f.track_heights(), vec![(0, 64), (2, 64)]);
+        assert_eq!(f.track_height(1), ROW_H);
+        assert_eq!(f.note.take().as_deref(), Some("track-height: 2 video tracks at 64"));
+        assert!(f.verb("track-height audio 24"));
+        assert_eq!(f.note.take().as_deref(), Some("track-height: 1 audio track at 24"));
+        assert_eq!(f.track_heights(), vec![(0, 64), (1, 24), (2, 64)]);
+        assert!(f.verb("track-height video 0"));
+        assert_eq!(f.note.take().as_deref(), Some("track-height: 2 video tracks at the default 40"));
+        assert_eq!(f.track_heights(), vec![(1, 24)]);
+        assert!(f.verb("track-height"));
+        assert_eq!(f.note.take().as_deref(), Some("track-height: A1 24"));
+        assert_eq!((f.state.undo_depth(), f.dirty(), f.last_error.take()), (0, false, None));
+        println!("striatrackheightkind: video 64, audio 24, video 0, bare A1 24");
+    }
+
+    /// Bare `track-height` notes the default (and follows `rows+`) or the own heights; the kind form's refusals name
+    /// themselves.
+    #[test]
+    fn striatrackheightkind_bare_note_and_refusals() {
+        let (tl, src) = synth_fixture();
+        let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        assert!(f.verb("track-height"));
+        assert_eq!(f.note.take().as_deref(), Some("track-height: every track at the default 40"));
+        assert!(f.verb("rows+"));
+        assert!(f.verb("track-height"));
+        assert_eq!(f.note.take().as_deref(), Some("track-height: every track at the default 64"));
+        assert!(f.verb("rows0"));
+        assert!(f.verb("track-height V1 64"));
+        assert!(f.verb("track-height"));
+        assert_eq!(f.note.take().as_deref(), Some("track-height: V1 64"));
+        for (w, text) in [
+            ("track-height video", "track-height: usage: track-height <track|video|audio> <24|40|64|0>, or track-height alone for the table"),
+            ("track-height audio 50", "track-height: 50 is not a row height (24, 40, 64, or 0 for the default)"),
+        ] {
+            assert!(f.verb(w), "{w}");
+            assert_eq!(f.last_error.take().as_deref(), Some(text), "{w}");
+        }
+        let mut v = bare(&[Kind::Video]);
+        assert!(v.verb("track-height audio 64"));
+        assert_eq!(v.last_error.take().as_deref(), Some("track-height: no audio track"));
+        assert_eq!(v.track_heights(), Vec::new());
+        println!("striatrackheightkind: bare notes and three refusals named");
+    }
+
+    /// Nineteen video tracks: eighteen take the height, the one past the table is skipped and said.
+    #[test]
+    fn striatrackheightkind_past_table() {
+        let mut f = bare(&[Kind::Video; 19]);
+        assert!(f.verb("track-height video 64"));
+        assert_eq!(f.note.take().as_deref(), Some("track-height: 18 video tracks at 64, 1 track past the table"));
+        assert_eq!(f.track_heights().len(), 18);
+        assert_eq!(f.last_error.take(), None);
+        println!("striatrackheightkind: 18 set, 1 past the table");
     }
 }
