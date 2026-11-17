@@ -12328,18 +12328,14 @@ mod striaselectmarkerclips_tests {
 }
 // ---- STRIASELECTHERE (LEDGER SR9461): the select-here word, every clip under the playhead selected (named tail block) ----
 // NLE-SELECT-HERE. `select-here` selects the clip under the playhead on every track: ONE `Timeline::clip_at` per track,
-// video tracks from the top down then audio from A1 (the order of the host face's `playhead_info_line`; owed
-// NLE-SELECT-HERE-ONE-WALK lifts it into one core fn), set through THE select-set road `select_many` (which brings each
+// video tracks from the top down then audio from A1 (through `Timeline::clips_at` (SR9481), the one walk the host
+// face's `playhead_info_line` also calls), set through THE select-set road `select_many` (which brings each
 // pick's link mates); the primary is the top video track's clip, else the first found. A selection word: no commit, no
 // undo step, the document untouched. Refused `NoClip` with no clip under the playhead, the selection kept.
 impl EditorState {
     /// STRIASELECTHERE: every clip under the playhead selected; refused `NoClip` (selection kept) when there is none.
     pub fn select_here(&mut self) -> Result<(), EditError> {
-        let tl = &self.timeline;
-        let ph = self.playhead;
-        let video = (0..tl.tracks.len()).rev().filter(|&t| tl.tracks[t].kind == crate::Kind::Video);
-        let audio = (0..tl.tracks.len()).filter(|&t| tl.tracks[t].kind == crate::Kind::Audio);
-        let picks: Vec<(usize, usize)> = video.chain(audio).filter_map(|t| Some((t, tl.clip_at(t, ph)?))).collect();
+        let picks: Vec<(usize, usize)> = self.timeline.clips_at(self.playhead);
         let first = *picks.first().ok_or(EditError::NoClip)?;
         self.select_many(&picks, false);
         self.selection = Some(first);

@@ -8051,5 +8051,17 @@ impl Track {
     /// there (`None`: black, a transition from / to black).
     pub fn transition_clips(&self, at: i64) -> (Option<&Clip>, Option<&Clip>) {
         (self.clips.iter().find(|c| c.end() == at), self.clips.iter().find(|c| c.at == at))
+// ---- STRIACLIPSATWALK (LEDGER SR9481): the clips under one tick, in the walk order (named tail block) ----
+// NLE-SELECT-HERE-ONE-WALK. THE track walk the words that ask "what is under the playhead" share: video tracks from the
+// top down, then audio from A1, ONE `Timeline::clip_at` per track; the picks `(track, clip)` in that order. Its callers:
+// editor.rs `EditorState::select_here` (SR9461) and the host face's `playhead_info_line` (SR9438). The schedule's own
+// `top` (and the kernel Player's `shown_clip`) pick only the top video clip and walk audio from the top: owed
+// NLE-CLIPS-AT-TOP.
+impl Timeline {
+    /// STRIACLIPSATWALK: every clip showing tick `t`, video tracks from the top down then audio from A1.
+    pub fn clips_at(&self, t: i64) -> Vec<(usize, usize)> {
+        let video = (0..self.tracks.len()).rev().filter(|&i| self.tracks[i].kind == Kind::Video);
+        let audio = (0..self.tracks.len()).filter(|&i| self.tracks[i].kind == Kind::Audio);
+        video.chain(audio).filter_map(|i| Some((i, self.clip_at(i, t)?))).collect()
     }
 }

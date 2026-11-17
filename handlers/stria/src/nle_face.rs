@@ -17995,8 +17995,8 @@ impl Face {
 // ---- STRIAPLAYHEADINFO (LEDGER SR9438): the playhead-info note (named tail block) ----
 // NLE-PLAYHEAD-INFO. `playhead-info` (VERBS, the `Playhead ?` button) words what lies under the playhead on the face note:
 // `playhead-info: <time>, <n> clip(s): <reel> on <label>, ..` (at most three, then `..`), each clip found through
-// timeline_core's ONE clip-at-tick lookup `Timeline::clip_at`, one call per track in the schedule's order (video tracks
-// from the top down, then audio from A1); `playhead-info: <time>, no clip` between clips; `, at the end` at the end of a
+// timeline_core's ONE clip-at-tick lookup `Timeline::clip_at`, one call per track through `Timeline::clips_at` (SR9481: video
+// tracks from the top down, then audio from A1); `playhead-info: <time>, no clip` between clips; `, at the end` at the end of a
 // timeline that holds clips; `, empty timeline` with no clip at all. A view word: no undo step, the document not
 // dirtied, the playhead, the selection and the marks untouched.
 
@@ -18022,13 +18022,12 @@ pub fn playhead_info_line(tl: &Timeline, ph: i64) -> String {
     if ph >= end {
         return format!("playhead-info: {time}, at the end");
     }
-    let video = (0..tl.tracks.len()).rev().filter(|&i| tl.tracks[i].kind == Kind::Video);
-    let audio = (0..tl.tracks.len()).filter(|&i| tl.tracks[i].kind == Kind::Audio);
-    let hits: Vec<String> = video
-        .chain(audio)
-        .filter_map(|i| {
-            let c = tl.tracks[i].clips[tl.clip_at(i, ph)?];
-            Some(format!("{} on {}", tl.source(c.src).map_or("?", |s| s.reel.as_str()), playhead_info_track(tl, i)))
+    let hits: Vec<String> = tl
+        .clips_at(ph)
+        .into_iter()
+        .map(|(i, ci)| {
+            let c = tl.tracks[i].clips[ci];
+            format!("{} on {}", tl.source(c.src).map_or("?", |s| s.reel.as_str()), playhead_info_track(tl, i))
         })
         .collect();
     if hits.is_empty() {

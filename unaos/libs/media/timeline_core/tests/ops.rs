@@ -8897,3 +8897,22 @@ fn striaselecthere_selects_every_clip_under_the_playhead() {
     assert_eq!((st.selection, st.set.clone()), (Some((1, 1)), vec![(1, 1)]), "the selection kept");
     assert_eq!((&st.timeline, st.undo_depth()), (&doc, 0), "a selection word: no edit, no step");
 }
+
+// ---- STRIACLIPSATWALK (LEDGER SR9481): `Timeline::clips_at`, the one track walk under a tick (named tail block) ----
+
+#[test]
+fn striaclipsatwalk_order_on_three_tracks() {
+    let (mut tl, a, b) = base();
+    let v2 = tl.add_track(Kind::Video);
+    tl.tracks[1].clips = vec![Clip::new(b, 0, 5, 0), Clip::new(b, 0, 5, 30)];
+    tl.tracks[v2].clips = vec![Clip::new(a, 0, 5, 0)];
+    tl.validate().unwrap();
+    assert_eq!(tl.clips_at(2), vec![(v2, 0), (0, 0), (1, 0)], "V2, V1, then A1");
+    assert_eq!(tl.clips_at(12), vec![(0, 1)], "V1 only");
+    assert_eq!(tl.clips_at(32), vec![(1, 1)], "A1 only");
+    assert_eq!(tl.clips_at(25), Vec::<(usize, usize)>::new(), "a gap on every track");
+    let mut st = EditorState::new(tl.clone());
+    st.seek(2);
+    assert_eq!(st.select_here(), Ok(()));
+    assert_eq!(st.selection, tl.clips_at(2).first().copied(), "select-here's primary is the walk's first pick");
+}
