@@ -154,7 +154,7 @@ pub fn synth_fixture() -> (Timeline, Sources) {
 /// The transport verbs a button (or the headless witness) fires as `SMessage::Input { target: SURFACE, text }`.
 /// NLESIZEPOLICYUI (SR402): `size` cycles the selected clip's reel's size policy (timeline_core's `EditorState::verb`).
 /// NLEHOSTSAVE (SR677): `save` writes the timeline to the document's path through timeline_core's ONE writer.
-pub const VERBS: [&str; 42] = ["play", "prev", "next", "split", "delete", "undo", "redo", "zoom-", "zoom+", "[", "]", "{", "}", "lift", "size", "save", "export", "in", "out", "kind", "ease", "slip-", "slip+", "slide-", "slide+", "mark", "unmark", "title", "marker-", "marker+", "cut-", "cut+", "marker colour", "marker range", "marker-first", "marker-last", "marker-clips", "marker-selection", "marker-every", "marker-renumber", "marker-between", "help"]; // STRIAMARKERBETWEEN (SR9562): `marker-between` notes the markers around the playhead (a view word; file tail); STRIAMARKERRENUMBER (SR9494): `marker-renumber` renames the auto-named markers M1, M2, .. in time order (file tail); STRIAMARKEREVERY (SR9459): `marker-every <seconds>` marks every N seconds over the range or timeline (file tail); STRIAMARKERSELECTION (SR9418): `marker-selection` marks every selected clip start (file tail); STRIAMARKERCLIPS (SR9396): `marker-clips` marks every clip start on the target track (file tail); STRIAMARKEREDGE (SR9354): `marker-first` / `marker-last` seek the first / last marker (timeline_core editor.rs tail); STRIAMARKERJUMPKEYSNEXT (SR984): `marker colour [<name>]` / `marker range` style the playhead's marker (file tail); NLEFACEEXPORT (SR694): `export [<dir>] [h264|png|i420|y4m|raw]` off the face's thread (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` cycle the selected transition (file tail); NLE5DEXPORTRANGE (SR717): `in` / `out` mark the export range (file tail); NLE3ESLIPFACE (SR737): one-frame slip / slide (file tail); NLE5DKEYSHELPBUTTON (SR765): help (file tail); STRIATITLECLIP (SR828): title (file tail); STRIAMARKERS (SR835): `mark [<name>]` / `unmark` at the playhead (file tail); STRIAMARKERJUMP (SR894): `marker-` / `marker+` / `cut-` / `cut+` jump the playhead to the previous / next marker / clip edge (timeline_core editor.rs tail)
+pub const VERBS: [&str; 43] = ["play", "prev", "next", "split", "delete", "undo", "redo", "zoom-", "zoom+", "[", "]", "{", "}", "lift", "size", "save", "export", "in", "out", "kind", "ease", "slip-", "slip+", "slide-", "slide+", "mark", "unmark", "title", "marker-", "marker+", "cut-", "cut+", "marker colour", "marker range", "marker-first", "marker-last", "marker-clips", "marker-selection", "marker-every", "marker-renumber", "marker-between", "marker-spans", "help"]; // STRIAMARKERSPANS (SR9585): `marker-spans` notes the time between each marker and the next (a view word; file tail); STRIAMARKERBETWEEN (SR9562): `marker-between` notes the markers around the playhead (a view word; file tail); STRIAMARKERRENUMBER (SR9494): `marker-renumber` renames the auto-named markers M1, M2, .. in time order (file tail); STRIAMARKEREVERY (SR9459): `marker-every <seconds>` marks every N seconds over the range or timeline (file tail); STRIAMARKERSELECTION (SR9418): `marker-selection` marks every selected clip start (file tail); STRIAMARKERCLIPS (SR9396): `marker-clips` marks every clip start on the target track (file tail); STRIAMARKEREDGE (SR9354): `marker-first` / `marker-last` seek the first / last marker (timeline_core editor.rs tail); STRIAMARKERJUMPKEYSNEXT (SR984): `marker colour [<name>]` / `marker range` style the playhead's marker (file tail); NLEFACEEXPORT (SR694): `export [<dir>] [h264|png|i420|y4m|raw]` off the face's thread (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` cycle the selected transition (file tail); NLE5DEXPORTRANGE (SR717): `in` / `out` mark the export range (file tail); NLE3ESLIPFACE (SR737): one-frame slip / slide (file tail); NLE5DKEYSHELPBUTTON (SR765): help (file tail); STRIATITLECLIP (SR828): title (file tail); STRIAMARKERS (SR835): `mark [<name>]` / `unmark` at the playhead (file tail); STRIAMARKERJUMP (SR894): `marker-` / `marker+` / `cut-` / `cut+` jump the playhead to the previous / next marker / clip edge (timeline_core editor.rs tail)
 
 /// One editor window's model: the state, the media, the canvas size and pixel order, the transport.
 pub struct Face {
@@ -236,7 +236,7 @@ impl Face {
     }
     /// A transport verb ([`VERBS`]); false for any other word.
     pub fn verb(&mut self, v: &str) -> bool {
-        if let Some(r) = self.marker_between_verb(v) { return r; } if let Some(r) = self.marker_renumber_verb(v) { return r; } if let Some(r) = self.marker_every_verb(v) { return r; } if let Some(r) = self.marker_selection_verb(v) { return r; } if let Some(r) = self.marker_clips_verb(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } if let Some(r) = self.marker_verb(v) { return r; } if let Some(r) = self.jump_verb(v) { return r; } if let Some(r) = self.marker_style_verb(v) { return r; } // STRIAMARKERBETWEEN (SR9562): `marker-between`, a note (file tail); STRIAMARKERRENUMBER (SR9494): `marker-renumber`, first (file tail); STRIAMARKEREVERY (SR9459): `marker-every <seconds>` (file tail); STRIAMARKERSELECTION (SR9418): `marker-selection` (file tail); STRIAMARKERCLIPS (SR9396): `marker-clips` (file tail); STRIAMARKERJUMPKEYSNEXT (SR984): `marker colour` / `marker range` (file tail); NLEHOSTSAVE (SR677): the save verb (file tail)
+        if let Some(r) = self.marker_spans_verb(v) { return r; } if let Some(r) = self.marker_between_verb(v) { return r; } if let Some(r) = self.marker_renumber_verb(v) { return r; } if let Some(r) = self.marker_every_verb(v) { return r; } if let Some(r) = self.marker_selection_verb(v) { return r; } if let Some(r) = self.marker_clips_verb(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } if let Some(r) = self.marker_verb(v) { return r; } if let Some(r) = self.jump_verb(v) { return r; } if let Some(r) = self.marker_style_verb(v) { return r; } // STRIAMARKERSPANS (SR9585): `marker-spans`, a note (file tail); STRIAMARKERBETWEEN (SR9562): `marker-between`, a note (file tail); STRIAMARKERRENUMBER (SR9494): `marker-renumber`, first (file tail); STRIAMARKEREVERY (SR9459): `marker-every <seconds>` (file tail); STRIAMARKERSELECTION (SR9418): `marker-selection` (file tail); STRIAMARKERCLIPS (SR9396): `marker-clips` (file tail); STRIAMARKERJUMPKEYSNEXT (SR984): `marker colour` / `marker range` (file tail); NLEHOSTSAVE (SR677): the save verb (file tail)
         let r = match v {
             "play" => {
                 self.playing = !self.playing;
@@ -3423,6 +3423,22 @@ impl Face {
             return None;
         }
         self.note = Some(self.state.marker_between());
+        Some(true)
+    }
+}
+
+// ---- STRIAMARKERSPANS (LEDGER SR9585): the marker-spans word's note (named tail block) ----
+// `marker-spans` (the Marker Spans button) is a view word: the face puts timeline_core's `EditorState::marker_spans`
+// (worded once there) on the message row as the `note`. No undo step, not dirty, the playhead untouched; `no marker` and
+// `one marker, no span` are notes, not refusals. Not routed through `EditorState::verb` (it edits nothing).
+
+impl Face {
+    /// The `marker-spans` word: its note; `None` for any other word.
+    fn marker_spans_verb(&mut self, v: &str) -> Option<bool> {
+        if !timeline_core::editor::marker_spans_word(v) {
+            return None;
+        }
+        self.note = Some(self.state.marker_spans());
         Some(true)
     }
 }

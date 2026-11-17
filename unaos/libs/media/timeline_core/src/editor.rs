@@ -2098,3 +2098,137 @@ mod striamarkerbetween_tests {
         }
     }
 }
+
+// ---- STRIAMARKERSPANS (LEDGER SR9585): marker-spans notes the time between each marker and the next (named tail block) ----
+// `marker-spans` (the Marker Spans button) is a view word of the host face: it moves nothing, pushes no undo step and
+// dirties nothing. The note is worded HERE once, beside SR9562's `marker_between`, from the same marker list
+// (`Timeline.markers`, sorted strictly ascending by `at`, so every span is above zero) in ONE pass, each marker named by
+// its `Marker.name`, every span through SR9303's `jump_tc`. A range marker counts by its start (`at`). The first six
+// spans are listed, then `, and <k> more`; three spans or more add the longest and shortest over ALL spans (a tie keeps
+// the earlier).
+
+/// STRIAMARKERSPANS (SR9585): true for the word `marker-spans` (trimmed).
+pub fn marker_spans_word(v: &str) -> bool {
+    v.trim() == "marker-spans"
+}
+
+impl EditorState {
+    /// STRIAMARKERSPANS (SR9585): the time between each marker and the next, as the face's note:
+    /// `marker-spans: 3 spans: M1 .. M2 <tc>, M2 .. M3 <tc>, M3 .. M4 <tc> (longest M3 .. M4, shortest M2 .. M3)`,
+    /// `marker-spans: one marker, no span` or `marker-spans: no marker`. Reads only; a range marker counts by its start.
+    pub fn marker_spans(&self) -> alloc::string::String {
+        let tl = &self.timeline;
+        let w = "marker-spans";
+        let mut list = alloc::string::String::new();
+        let (mut n, mut prev) = (0usize, None::<&crate::Marker>);
+        let (mut longest, mut shortest) = (None::<(i64, &crate::Marker, &crate::Marker)>, None::<(i64, &crate::Marker, &crate::Marker)>);
+        for m in tl.markers.iter() {
+            if let Some(p) = prev {
+                let d = m.at - p.at;
+                if n < 6 {
+                    if n > 0 {
+                        list.push_str(", ");
+                    }
+                    list.push_str(&alloc::format!("{} .. {} {}", p.name, m.name, jump_tc(tl, d)));
+                }
+                n += 1;
+                if longest.is_none_or(|(l, _, _)| d > l) {
+                    longest = Some((d, p, m));
+                }
+                if shortest.is_none_or(|(s, _, _)| d < s) {
+                    shortest = Some((d, p, m));
+                }
+            }
+            prev = Some(m);
+        }
+        if n == 0 {
+            return if prev.is_some() { alloc::format!("{w}: one marker, no span") } else { alloc::format!("{w}: no marker") };
+        }
+        let mut s = alloc::format!("{w}: {n} {}: {list}", if n == 1 { "span" } else { "spans" });
+        if n > 6 {
+            s.push_str(&alloc::format!(", and {} more", n - 6));
+        }
+        if let (true, Some((_, la, lb)), Some((_, sa, sb))) = (n >= 3, longest, shortest) {
+            s.push_str(&alloc::format!(" (longest {} .. {}, shortest {} .. {})", la.name, lb.name, sa.name, sb.name));
+        }
+        s
+    }
+}
+
+#[cfg(test)]
+mod striamarkerspans_tests {
+    use super::*;
+    use crate::{Clip, Kind, Timeline};
+
+    fn st() -> EditorState {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 500);
+        tl.add_track(Kind::Video);
+        tl.tracks[0].clips = alloc::vec![Clip::new(a, 0, 400, 0)];
+        EditorState::new(tl)
+    }
+
+    /// STRIAMARKERSPANS M3: every case of the note; the timeline, playhead and undo depth stay as they were.
+    #[test]
+    fn striamarkerspans_notes_every_case() {
+        let mut s = st();
+        assert_eq!(s.marker_spans(), "marker-spans: no marker");
+        s.timeline = s.timeline.mark(25, "M1").unwrap();
+        assert_eq!(s.marker_spans(), "marker-spans: one marker, no span");
+        s.timeline = s.timeline.mark(150, "M2").unwrap();
+        assert_eq!(s.marker_spans(), "marker-spans: 1 span: M1 .. M2 00:00:05:00");
+        s.timeline = s.timeline.mark(212, "M3").unwrap();
+        assert_eq!(s.marker_spans(), "marker-spans: 2 spans: M1 .. M2 00:00:05:00, M2 .. M3 00:00:02:12");
+        s.timeline = s.timeline.mark(462, "M4").unwrap();
+        s.seek(100);
+        let tl0 = s.timeline.clone();
+        assert_eq!(
+            s.marker_spans(),
+            "marker-spans: 3 spans: M1 .. M2 00:00:05:00, M2 .. M3 00:00:02:12, M3 .. M4 00:00:10:00 (longest M3 .. M4, shortest M2 .. M3)"
+        );
+        assert_eq!((s.playhead, s.undo_depth()), (100, 0));
+        assert_eq!(s.timeline, tl0);
+        // a tie keeps the earlier span
+        let mut t = st();
+        t.timeline = t.timeline.mark(0, "A").unwrap().mark(25, "B").unwrap().mark(50, "C").unwrap().mark(75, "D").unwrap();
+        assert_eq!(
+            t.marker_spans(),
+            "marker-spans: 3 spans: A .. B 00:00:01:00, B .. C 00:00:01:00, C .. D 00:00:01:00 (longest A .. B, shortest A .. B)"
+        );
+        // more than six: the first six, then `and <k> more`; longest / shortest over all spans
+        let mut e = st();
+        for (i, at) in [0i64, 25, 50, 75, 100, 125, 150, 175, 300].iter().enumerate() {
+            e.timeline = e.timeline.mark(*at, &alloc::format!("M{}", i + 1)).unwrap();
+        }
+        let mut want = alloc::string::String::from("marker-spans: 8 spans: ");
+        for i in 1..=6 {
+            if i > 1 {
+                want.push_str(", ");
+            }
+            want.push_str(&alloc::format!("M{} .. M{} 00:00:01:00", i, i + 1));
+        }
+        want.push_str(", and 2 more (longest M8 .. M9, shortest M1 .. M2)");
+        assert_eq!(e.marker_spans(), want);
+    }
+
+    /// STRIAMARKERSPANS M3: a range marker counts by its start; a non-integer time base words the ticks.
+    #[test]
+    fn striamarkerspans_range_by_start_and_ticks() {
+        let mut s = st();
+        s.timeline = s.timeline.mark(25, "R").unwrap().mark(150, "M2").unwrap();
+        s.timeline.markers[0].len = 100;
+        assert_eq!(s.marker_spans(), "marker-spans: 1 span: R .. M2 00:00:05:00");
+        s.timeline.tb = crate::Timebase { num: 1001, den: 30000 };
+        assert_eq!(s.timeline.fps(), None);
+        assert_eq!(s.marker_spans(), "marker-spans: 1 span: R .. M2 125");
+    }
+
+    /// STRIAMARKERSPANS M3: the word, trimmed; near words are not it.
+    #[test]
+    fn striamarkerspans_word() {
+        assert!(marker_spans_word("marker-spans") && marker_spans_word(" marker-spans "));
+        for v in ["marker-span", "marker spans", "markers-spans", "marker-between", ""] {
+            assert!(!marker_spans_word(v), "{v}");
+        }
+    }
+}

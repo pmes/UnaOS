@@ -528,6 +528,7 @@ fn transport() -> TetraNode {
         button("marker-every 10", "Mark /10s"), // STRIAMARKEREVERY (SR9459): a marker every 10 s over the range or timeline (THE `marker-every` verb; `--do marker-every:<n>` for other counts)
         button("marker-renumber", "Renumber Markers"), // STRIAMARKERRENUMBER (SR9494): the auto-named markers renamed M1, M2, .. in time order (THE `marker-renumber` verb)
         button("marker-between", "Between Markers"), // STRIAMARKERBETWEEN (SR9562): a note naming the markers around the playhead (a view word: THE `marker-between` verb)
+        button("marker-spans", "Marker Spans"), // STRIAMARKERSPANS (SR9585): a note listing the time between each marker and the next (a view word: THE `marker-spans` verb)
         button("help", "?"), // NLE5DKEYSHELPBUTTON (SR765): the keys help overlay on / off (THE `help` verb, like `?`)
     ])
 }
@@ -1113,5 +1114,33 @@ mod striamarkerbetween_tests {
         assert_eq!(face.note.take().as_deref(), Some("marker-between: M1 .. M2, 00:00:01:00 apart, playhead 00:00:00:05 after M1"));
         assert_eq!(face.state.playhead, 10, "the playhead stays");
         println!("striamarkerbetween witness: {}", markers_json(&face));
+    }
+}
+
+// ---- STRIAMARKERSPANS (LEDGER SR9585): the Marker Spans button and the marker-spans token (named tail block) ----
+
+#[cfg(test)]
+mod striamarkerspans_tests {
+    use super::*;
+
+    /// STRIAMARKERSPANS M3: the Marker Spans button sits before `?` and fires `marker-spans`; the bare token is a note,
+    /// never an error line: `no marker` on a fresh witness, the one span after two markers are set.
+    #[test]
+    fn striamarkerspans_button_and_token() {
+        let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
+        let help = row.iter().position(|b| matches!(b, TetraNode::Button { id, .. } if id == "help")).expect("a help button");
+        let at = row.iter().position(|b| matches!(b, TetraNode::Button { id, .. } if id == "marker-spans")).expect("a marker-spans button");
+        assert!(at < help, "Marker Spans before help");
+        assert!(matches!(&row[at], TetraNode::Button { label, .. } if label == "Marker Spans"));
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        assert_eq!(drive(&mut face, "marker-spans"), Vec::<String>::new());
+        assert_eq!(face.note.take().as_deref(), Some("marker-spans: no marker"));
+        face.state.timeline = face.state.timeline.mark(5, "M1").unwrap().mark(30, "M2").unwrap();
+        face.state.seek(10);
+        assert_eq!(drive(&mut face, "marker-spans"), Vec::<String>::new());
+        assert_eq!(face.note.take().as_deref(), Some("marker-spans: 1 span: M1 .. M2 00:00:01:00"));
+        assert_eq!(face.state.playhead, 10, "the playhead stays");
+        println!("striamarkerspans witness: {}", markers_json(&face));
     }
 }

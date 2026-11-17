@@ -4533,3 +4533,36 @@ fn striamarkerbetween_face_note_is_a_view_word() {
     }
     println!("striamarkerbetween: no marker / between / on / before / after noted, nothing moved");
 }
+
+// ---- STRIAMARKERSPANS (LEDGER SR9585): marker-spans notes the time between each marker and the next (named tail block) ----
+
+/// `marker-spans` is a VERBS word before `help`; through `Face::verb` it leaves timeline_core's note on the message row
+/// (`no marker` and `one marker, no span` are notes, not refusals) and moves nothing: no undo step, the document's
+/// dirtiness and the timeline and playhead unchanged, no `last_error`.
+#[test]
+fn striamarkerspans_face_note_is_a_view_word() {
+    let help = VERBS.iter().position(|v| *v == "help").unwrap();
+    let i = VERBS.iter().position(|v| *v == "marker-spans").expect("marker-spans is a VERBS word");
+    assert!(i < help, "marker-spans before help");
+    let (tl, src) = synth_fixture();
+    let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+    assert!(f.verb("marker-spans"));
+    assert_eq!(f.last_error.take(), None, "no marker is a note");
+    assert_eq!(f.note.take().as_deref(), Some("marker-spans: no marker"));
+    f.state.timeline = f.state.timeline.mark(5, "M1").unwrap();
+    assert!(f.verb("marker-spans"));
+    assert_eq!(f.last_error.take(), None, "one marker is a note");
+    assert_eq!(f.note.take().as_deref(), Some("marker-spans: one marker, no span"));
+    f.state.timeline = f.state.timeline.mark(30, "M2").unwrap().mark(40, "M3").unwrap().mark(80, "M4").unwrap();
+    f.state.seek(12);
+    let (tl0, dirty, depth) = (f.state.timeline.clone(), f.dirty(), f.state.undo_depth());
+    assert!(f.verb("marker-spans"));
+    assert_eq!(f.last_error.take(), None);
+    assert_eq!(
+        f.note.take().as_deref(),
+        Some("marker-spans: 3 spans: M1 .. M2 00:00:01:00, M2 .. M3 00:00:00:10, M3 .. M4 00:00:01:15 (longest M3 .. M4, shortest M2 .. M3)")
+    );
+    assert_eq!((f.state.playhead, f.state.undo_depth(), f.dirty()), (12, depth, dirty), "a view word");
+    assert_eq!(f.state.timeline, tl0);
+    println!("striamarkerspans: no marker / one marker / three spans with longest and shortest noted, nothing moved");
+}
