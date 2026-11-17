@@ -8398,7 +8398,7 @@ fn striaattrsshow_note_clip_slot_refusal() {
     let tl0 = st.timeline.clone();
     assert_eq!(st.verb("attrs"), Some(Ok(())));
     assert_eq!((st.undo_depth(), &st.timeline), (0, &tl0), "a view word is not an edit");
-    assert_eq!(st.attrs_clip_note("attrs").as_deref(), Some("attrs: 2 clips, 1 differs from the primary: gain -6.0 dB, fades 2/3, opacity 50%, 2 points")); // STRIAATTRSSHOWSET (SR9430): the fixture selects two clips
+    assert_eq!(st.attrs_clip_note("attrs").as_deref(), Some("attrs: 2 clips, 1 differs from the primary in gain, fades, opacity and points: gain -6.0 dB, fades 2/3, opacity 50%, 2 points")); // STRIAATTRSSHOWSET (SR9430): the fixture selects two clips; STRIAATTRSSHOWWHICH (SR9447): the families named
     assert_eq!(st.verb("attrs-copy"), Some(Ok(())));
     st.select(0, 1).unwrap();
     assert_eq!(st.verb("attrs"), Some(Ok(())));
@@ -8538,7 +8538,7 @@ fn striaattrsshowset_note_over_the_set() {
     let v = "gain -6.0 dB, fades 2/3, opacity 50%, 2 points";
     let mut st = striamatchattrs_state();
     assert_eq!(st.verb("attrs"), Some(Ok(())));
-    assert_eq!(st.attrs_clip_note("attrs"), Some(format!("attrs: 2 clips, 1 differs from the primary: {v}")));
+    assert_eq!(st.attrs_clip_note("attrs"), Some(format!("attrs: 2 clips, 1 differs from the primary in gain, fades, opacity and points: {v}"))); // STRIAATTRSSHOWWHICH (SR9447): the families named
     assert_eq!(st.verb("match-attrs"), Some(Ok(())));
     assert_eq!(st.verb("attrs"), Some(Ok(())));
     assert_eq!(st.undo_depth(), 1, "attrs adds no undo step");
@@ -8553,11 +8553,11 @@ fn striaattrsshowset_note_over_the_set() {
     assert_eq!(mx.selection, Some((0, 0)));
     assert_eq!(mx.attrs_clip_note("attrs").as_deref(), Some("attrs: 2 clips, gain -6.0 dB, fades 2/3, opacity 50%"), "audio compares on gain and fades");
     mx.select_add(0, 1).unwrap();
-    assert_eq!(mx.attrs_clip_note("attrs").as_deref(), Some("attrs: 3 clips, 2 differ from the primary: gain 0.0 dB, fades 0/0, opacity 100%"));
+    assert_eq!(mx.attrs_clip_note("attrs").as_deref(), Some("attrs: 3 clips, 2 differ from the primary in gain, fades and opacity: gain 0.0 dB, fades 0/0, opacity 100%")); // STRIAATTRSSHOWWHICH (SR9447): the families named
     assert_eq!(mx.verb("attrs-copy"), Some(Ok(())));
     assert_eq!(
         mx.attrs_clip_note("attrs").as_deref(),
-        Some("attrs: 3 clips, 2 differ from the primary: gain 0.0 dB, fades 0/0, opacity 100% · slot: gain 0.0 dB, fades 0/0, opacity 100%")
+        Some("attrs: 3 clips, 2 differ from the primary in gain, fades and opacity: gain 0.0 dB, fades 0/0, opacity 100% · slot: gain 0.0 dB, fades 0/0, opacity 100%")
     );
     mx.select(1, 0).unwrap();
     assert_eq!(mx.attrs_clip_note("attrs").as_deref(), Some("attrs: gain -6.0 dB, fades 2/3 · slot: gain 0.0 dB, fades 0/0, opacity 100%"));
@@ -8729,4 +8729,36 @@ fn striatransitioninfo_kind_code() {
     }
     assert!(n > 0, "the built wipes");
     println!("striatransitioninfo: {n} wipe words");
+
+// ---- STRIAATTRSSHOWWHICH (LEDGER SR9447): which families differ in the attrs note (named tail block) ----
+
+/// The differing head names the families in the fixed order: gain alone; gain and fades; a gain that reads the same
+/// rounded text (-6.0 dB) but holds other centi-dB values; points at other ticks with the same count; a video primary
+/// and an audio member with equal gain and fades do not differ; no undo step.
+#[test]
+fn striaattrsshowwhich_families_named() {
+    use timeline_core::editor::EditorState;
+    let note = |tl: Timeline, picks: &[(usize, usize)]| {
+        let mut st = EditorState::new(tl);
+        st.select(picks[0].0, picks[0].1).unwrap();
+        for &(t, i) in &picks[1..] {
+            st.select_add(t, i).unwrap();
+        }
+        assert_eq!(st.undo_depth(), 0);
+        st.attrs_clip_note("attrs").unwrap()
+    };
+    let (tl, a, _) = base();
+    let g = tl.set_gain(0, 0, -600).unwrap();
+    assert_eq!(note(g.clone(), &[(0, 1), (0, 0)]), "attrs: 2 clips, 1 differs from the primary in gain: gain -6.0 dB, fades 0/0, opacity 100%");
+    let gf = g.set_fades(0, 0, 2, 3).unwrap();
+    assert_eq!(note(gf, &[(0, 1), (0, 0)]), "attrs: 2 clips, 1 differs from the primary in gain and fades: gain -6.0 dB, fades 2/3, opacity 100%");
+    let near = g.set_gain(0, 1, -604).unwrap();
+    assert_eq!(note(near, &[(0, 1), (0, 0)]), "attrs: 2 clips, 1 differs from the primary in gain: gain -6.0 dB, fades 0/0, opacity 100%");
+    let k1 = tl.set_opacity_key(&[(0, 0)], 2, Some(20)).unwrap().set_opacity_key(&[(0, 1)], 15, Some(20)).unwrap();
+    assert_eq!(note(k1, &[(0, 1), (0, 0)]), "attrs: 2 clips, 1 differs from the primary in points: gain 0.0 dB, fades 0/0, opacity 100%, 1 point");
+    let mut mx = tl.clone();
+    mx.tracks[1].clips = vec![Clip::new(a, 0, 10, 0)];
+    let mx = mx.set_opacity(&[(0, 0)], 50).unwrap();
+    assert_eq!(note(mx, &[(1, 0), (0, 0)]), "attrs: 2 clips, gain 0.0 dB, fades 0/0, opacity 50%");
+    println!("striaattrsshowwhich: gain, gain and fades, values not the rounded text, points, audio on the shared parts");
 }

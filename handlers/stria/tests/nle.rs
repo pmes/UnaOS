@@ -26521,4 +26521,23 @@ fn striaplayaroundframes_limit_follows_fps() {
     assert!(f.verb("play-around 60f"));
     assert_eq!((f.last_error, f.playing, f.state.playhead, f.around()), (None, true, 0, Some((35, 20))));
     println!("striaplayaroundframes: at 2 fps 61f refused; 60f played 0..35");
+
+// ---- STRIAATTRSSHOWWHICH (LEDGER SR9447): the face's `attrs` note names the differing family (named tail block) ----
+
+/// One video clip stepped 10 % more transparent, then selected with a second video clip as the primary: the face's
+/// `attrs` note names `opacity` as the one family that differs, with no error and no further undo step.
+#[test]
+fn striaattrsshowwhich_face_names_family() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.select(0, 1).unwrap();
+    assert!(face.verb("opacity-"));
+    assert_eq!(face.last_error.take(), None);
+    let depth = face.state.undo_depth();
+    face.state.select_add(0, 0).unwrap();
+    assert!(face.verb("attrs"));
+    assert_eq!((face.last_error.take(), face.note.take().as_deref()), (None, Some("attrs: 2 clips, 1 differs from the primary in opacity: gain 0.0 dB, fades 0/0, opacity 100%")));
+    assert_eq!(face.state.undo_depth(), depth, "a view word is not an edit");
+    println!("striaattrsshowwhich: the face names the differing family");
 }

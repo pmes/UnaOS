@@ -11953,21 +11953,11 @@ impl EditorState {
         if n < 2 {
             return alloc::format!("attrs: {head}");
         }
-        let k = self
-            .set
-            .iter()
-            .filter(|&&q| Some(q) != self.selection)
-            .filter(|&&(t, i)| {
-                let Some(tr) = self.timeline.tracks.get(t) else { return true };
-                let Some(c) = tr.clips.get(i) else { return true };
-                let both = video && tr.kind == crate::Kind::Video;
-                c.attrs().text(both) != p.text(both)
-            })
-            .count();
+        let (k, fam) = self.attrs_show_which(p, video); // STRIAATTRSSHOWWHICH (SR9447): values field by field (file tail)
         match k {
             0 => alloc::format!("attrs: {n} clips, {head}"),
-            1 => alloc::format!("attrs: {n} clips, 1 differs from the primary: {head}"),
-            _ => alloc::format!("attrs: {n} clips, {k} differ from the primary: {head}"),
+            1 => alloc::format!("attrs: {n} clips, 1 differs from the primary{fam}: {head}"),
+            _ => alloc::format!("attrs: {n} clips, {k} differ from the primary{fam}: {head}"),
         }
     }
 }
@@ -12011,4 +12001,48 @@ impl EditorState {
 pub fn fill_gaps_note(filled: usize, skipped: usize) -> alloc::string::String {
     let skip = if skipped > 0 { alloc::format!(", {skipped} skipped") } else { alloc::string::String::new() };
     alloc::format!("fill-gaps: {filled} gap{} filled{skip}", if filled == 1 { "" } else { "s" })
+
+// ---- STRIAATTRSSHOWWHICH (LEDGER SR9447): which families differ in the attrs note (named tail block) ----
+// NLE-ATTRS-SHOW-SET-WHICH. The parent's `attrs_show_set` counts the members that differ from the primary through
+// [`EditorState::attrs_show_which`]: each member's VALUES (through the one reader `Clip::attrs`) compared field by field
+// with the primary's, gain and fades always, opacity and points only when both sit on video tracks. The families named
+// in the fixed order gain, fades, opacity, points (`x`, `x and y`, `x, y and z`) follow `the primary` as ` in <list>`; a
+// member that names no clip counts and names no family; nothing named leaves the ` in ...` out.
+impl EditorState {
+    /// STRIAATTRSSHOWWHICH: (the members differing from primary values `p`, ` in <families>` or "").
+    fn attrs_show_which(&self, p: crate::ClipAttrs, video: bool) -> (usize, alloc::string::String) {
+        let mut k = 0;
+        let mut fam = [false; 4];
+        for &(t, i) in self.set.iter().filter(|&&q| Some(q) != self.selection) {
+            let Some(tr) = self.timeline.tracks.get(t) else {
+                k += 1;
+                continue;
+            };
+            let Some(c) = tr.clips.get(i) else {
+                k += 1;
+                continue;
+            };
+            let a = c.attrs();
+            let both = video && tr.kind == crate::Kind::Video;
+            let d = [
+                a.gain_cdb != p.gain_cdb,
+                (a.fade_in, a.fade_out) != (p.fade_in, p.fade_out),
+                both && a.opacity != p.opacity,
+                both && a.keys != p.keys,
+            ];
+            if d.iter().any(|&x| x) {
+                k += 1;
+            }
+            for (f, x) in fam.iter_mut().zip(d) {
+                *f |= x;
+            }
+        }
+        let names: alloc::vec::Vec<&str> = ["gain", "fades", "opacity", "points"].into_iter().zip(fam).filter(|&(_, x)| x).map(|(n, _)| n).collect();
+        let list = match names.len() {
+            0 => return (k, alloc::string::String::new()),
+            1 => alloc::string::String::from(names[0]),
+            m => alloc::format!("{} and {}", names[..m - 1].join(", "), names[m - 1]),
+        };
+        (k, alloc::format!(" in {list}"))
+    }
 }
