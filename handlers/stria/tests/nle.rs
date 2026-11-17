@@ -9224,7 +9224,7 @@ fn striaexportqueuelist_key_skips() {
 
 #[test]
 fn striaexportqueuelist_word_is_before_help() {
-    assert_eq!(&VERBS[VERBS.len() - 2..], &["export-list", "help"]);
+    assert!(VERBS.iter().position(|v| *v == "export-list") < VERBS.iter().position(|v| *v == "help")); // STRIAEXPORTREORDERKEY (SR9142): export-list precedes help (SR9124 / SR9142 words sit between)
     println!("striaexportqueuelist: VERBS ends {:?}", &VERBS[VERBS.len() - 2..]);
 }
 
@@ -16998,4 +16998,91 @@ fn striapointnavall_face_refusal() {
     assert_eq!(face.last_error.take(), Some("point prev: no point that way".to_string()));
     assert_eq!(face.state.playhead, c.at, "the playhead stays");
     assert_eq!((face.state.undo_depth(), &face.state.timeline), (d0, &before), "view-only");
+
+// ---- STRIAEXPORTREORDERKEY (LEDGER SR9142): export-drop and the queue order chords (named tail block) ----
+
+/// `export-drop [<n>]` removes one waiting entry (bare: the newest) and shows the renumbered list; refusals by name; the
+/// running job is untouched; no undo step, no dirty document.
+#[test]
+fn striaexportreorderkey_drop_removes_one_entry() {
+    let (a, b, c, d, e) = (nlefaceexport_dir("drop-a"), nlefaceexport_dir("drop-b"), nlefaceexport_dir("drop-c"), nlefaceexport_dir("drop-d"), nlefaceexport_dir("drop-e"));
+    let mut face = striaexportqueue_paused(&a);
+    for x in [&b, &c, &d, &e] {
+        assert!(face.verb(&format!("export {} png", x.display())));
+    }
+    let _ = face.last_error.take();
+    let (nb, nd) = (striaexportrangeband_name(&b), striaexportrangeband_name(&d));
+    let (depth, tl, dirty) = (face.state.undo_depth(), face.state.timeline.clone(), face.dirty());
+    assert!(face.verb("export-drop 2"));
+    assert_eq!(face.last_error.take(), Some(format!("export: 3 waiting: #1 {nb} png, #2 {nd} png, #3 {} png", striaexportrangeband_name(&e))));
+    assert!(face.verb("export-drop"));
+    assert_eq!(face.last_error.take(), Some(format!("export: 2 waiting: #1 {nb} png, #2 {nd} png")));
+    assert!(face.verb("export-drop 1"));
+    assert_eq!(face.last_error.take(), Some(format!("export: 1 waiting: #1 {nd} png")));
+    for (w, want) in [
+        ("export-drop 3", "export-drop: no entry 3 (1 waiting)"),
+        ("export-drop 0", "export-drop: no entry 0 (1 waiting)"),
+        ("export-drop x", "export-drop: x is not an entry number"),
+        ("export-drop 1 2", "export-drop: usage: export-drop [<n>]"),
+    ] {
+        assert!(face.verb(w), "{w}");
+        assert_eq!(face.last_error.take().as_deref(), Some(want), "{w}");
+    }
+    assert!(face.verb("export-drop"));
+    assert_eq!(face.last_error.take().as_deref(), Some("export: nothing waiting"));
+    assert!(face.verb("export-drop"));
+    assert_eq!(face.last_error.take().as_deref(), Some("export-drop: nothing waiting"));
+    assert_eq!(face.export_queued(), 0);
+    assert!(face.exporting(), "the running job is untouched");
+    assert_eq!((face.state.undo_depth(), &face.state.timeline, face.dirty()), (depth, &tl, dirty), "a view word: no undo step, not dirty");
+    assert_eq!(face.export_drop(1), Err("no entry 1 (0 waiting)".to_string()));
+    assert!(face.cancel_export() && face.wait_export());
+    for x in [&a, &b, &c, &d, &e] {
+        let _ = std::fs::remove_dir_all(x);
+    }
+    println!("striaexportreorderkey: dropped #2, the newest, #1; then nothing waiting");
+}
+
+/// GTK's `Alt+bracketleft` / `Alt+bracketright` fire the bare `export-up` / `export-down` (the last entry up, entry 1
+/// down); never as text; each help row names its chord with its phrase.
+#[test]
+fn striaexportreorderkey_chords_move_and_help_rows() {
+    assert!(KEYS.contains(&("Alt+bracketleft", "export-up")) && KEYS.contains(&("Alt+bracketright", "export-down")));
+    let rows = help_rows();
+    for (k, w) in [("Alt+bracketleft", "export-up"), ("Alt+bracketright", "export-down")] {
+        let row = rows.iter().find(|r| r.0.split(" / ").any(|x| x == k)).expect("a help row");
+        assert_eq!(row.1, help_phrase(w));
+        assert!(row.1 != w, "{w}: a phrase, not the word");
+    }
+    let (a, b, c, d) = (nlefaceexport_dir("chord-a"), nlefaceexport_dir("chord-b"), nlefaceexport_dir("chord-c"), nlefaceexport_dir("chord-d"));
+    let mut face = striaexportqueue_paused(&a);
+    for x in [&b, &c, &d] {
+        assert!(face.verb(&format!("export {} png", x.display())));
+    }
+    let _ = face.last_error.take();
+    let (nb, nc, nd) = (striaexportrangeband_name(&b), striaexportrangeband_name(&c), striaexportrangeband_name(&d));
+    assert!(!face.on(&bandy::SMessage::BrowserText("Alt+bracketleft".into())), "a multi-char name is never text");
+    assert!(face.on(&bandy::SMessage::BrowserKey("Alt+bracketleft".into())));
+    assert_eq!(face.last_error.take(), Some(format!("export: 3 waiting: #1 {nb} png, #2 {nd} png, #3 {nc} png")));
+    assert!(face.on(&bandy::SMessage::BrowserKey("Alt+bracketright".into())));
+    assert_eq!(face.last_error.take(), Some(format!("export: 3 waiting: #1 {nd} png, #2 {nb} png, #3 {nc} png")));
+    assert!(face.cancel_export() && face.wait_export());
+    for x in [&a, &b, &c, &d] {
+        let _ = std::fs::remove_dir_all(x);
+    }
+    println!("striaexportreorderkey: Alt+[ then Alt+] -> {nd}, {nb}, {nc}");
+}
+
+/// `export-drop` sits after the order words and before `help`; with nothing waiting it refuses by name.
+#[test]
+fn striaexportreorderkey_drop_sits_before_help() {
+    let help = VERBS.iter().position(|v| *v == "help").unwrap();
+    let down = VERBS.iter().position(|v| *v == "export-down").unwrap();
+    let drop = VERBS.iter().position(|v| *v == "export-drop").expect("export-drop is a VERBS word");
+    assert!(down < drop && drop + 1 == help);
+    let (tl, src) = synth_fixture();
+    let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+    assert!(f.verb("export-drop 2"));
+    assert_eq!(f.last_error.take().as_deref(), Some("export-drop: nothing waiting"));
+    println!("striaexportreorderkey: VERBS[{drop}] export-drop, help {help}");
 }
