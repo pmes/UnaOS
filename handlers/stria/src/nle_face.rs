@@ -214,7 +214,7 @@ impl Face {
     /// One message from the surface or the buttons; true when the canvas must be repainted.
     pub fn on(&mut self, msg: &SMessage) -> bool {
         if !self.takes(msg) { return false; } self.clear_note(msg); if let Some(r) = self.on_preview_resize(msg) { return r; } if let Some(r) = self.help_input(msg) { return r; } // NLE2-SPLIT (SR339): the preview Surface's resize; SURFACEID (SR332): another Surface's pointer is not this face's
-        match msg {
+        let primary = self.state.selection; let taken = match msg { // STRIATRACKSCROLLFOLLOW (SR9382): the primary before the input (file tail)
             SMessage::Input { target, text } if target == SURFACE => self.verb(text),
             SMessage::BrowserClick(x, y, _) if !self.buttons => self.click(*x, *y),
             SMessage::BrowserResize(w, h, _) if *w > 0 && *h > 0 && (*w, *h) != self.canvas => {
@@ -236,7 +236,7 @@ impl Face {
             SMessage::BrowserKey(k) => self.key(k, false),
             SMessage::BrowserText(t) => self.key(t, true),
             _ => false,
-        }
+        }; self.follow_primary(primary) | taken // STRIATRACKSCROLLFOLLOW (SR9382): a primary moved to a row out of view brings that row in (file tail)
     }
     /// A transport verb ([`VERBS`]); false for any other word.
     pub fn verb(&mut self, v: &str) -> bool {
@@ -3338,5 +3338,95 @@ mod striatrackheightscroll_tests {
     fn striatrackheightscroll_verbs_before_help() {
         let n = VERBS.len();
         assert_eq!(&VERBS[n - 3..], &["rows-up", "rows-down", "help"]);
+    }
+}
+
+// ---- STRIATRACKSCROLLFOLLOW (LEDGER SR9382): the band follows the primary selection (named tail block) ----
+// NLE-TRACK-HEIGHT-SCROLL-FOLLOW. `Face::on` keeps the primary selection from before the input and, after the input,
+// calls [`Face::follow_primary`] once: when the primary moved to a row that is not wholly in the tracks band, `Face.row0`
+// becomes the nearest first row that shows it (timeline_core view's `Layout::row0_showing`, clamped by the parent's
+// `row0_max`). Nothing moves while a drag is live, when the primary is unchanged or gone, or when its row is shown; with the
+// rows fitting `row0_showing` is the identity, so `on` returns what it returned and every golden is unchanged. View state
+// only: no undo step, not dirty, no message.
+
+impl Face {
+    /// STRIATRACKSCROLLFOLLOW: after a taken input, bring a moved primary's row into view (true: the band moved).
+    fn follow_primary(&mut self, before: Option<(usize, usize)>) -> bool {
+        if self.drag.is_some() || self.state.selection == before {
+            return false;
+        }
+        let Some((row, _)) = self.state.selection else { return false };
+        let l = self.layout();
+        let r = l.row0_showing(row);
+        if r == l.row0 {
+            return false;
+        }
+        self.row0 = r;
+        true
+    }
+}
+
+#[cfg(test)]
+mod striatrackscrollfollow_tests {
+    use super::*;
+
+    fn word(f: &mut Face, w: &str) -> bool {
+        f.on(&SMessage::Input { target: SURFACE.into(), text: w.into() })
+    }
+
+    /// 320x100 at 64 px shows one row: scrolled to row 1, select-all puts the primary on row 0 and the band follows it;
+    /// `rows-down` then scrolls away again with no snap back (the primary did not change); a click on the shown row 1
+    /// moves the primary without moving the band; no undo step, not dirty.
+    #[test]
+    fn striatrackscrollfollow_select_all_brings_row_in() {
+        let (tl, src) = synth_fixture();
+        let mut f = Face::new(EditorState::new(tl), src, (320, 100), PixelOrder::Rgba, false);
+        assert!(word(&mut f, "rows+"));
+        assert!(word(&mut f, "rows-down"));
+        assert_eq!(f.row0(), 1);
+        assert!(f.on(&SMessage::BrowserSelectAll));
+        assert_eq!((f.state.selection, f.row0()), (Some((0, 0)), 0));
+        assert!(word(&mut f, "rows-down"));
+        assert_eq!((f.row0(), f.last_error.take()), (1, None));
+        let (x, y) = f.layout().point(1, 12);
+        assert!(f.on(&SMessage::BrowserClick(x, y, 0)));
+        assert_eq!((f.state.selection, f.row0()), (Some((1, 1)), 1));
+        assert_eq!((f.state.undo_depth(), f.dirty()), (0, false));
+        println!("striatrackscrollfollow: select-all at row0 1 -> row0 0; rows-down holds; a shown click keeps row0 1");
+    }
+
+    /// With the rows fitting (the default face) a moved primary leaves the first row 0 and the paint equals a face whose
+    /// selection was set by hand.
+    #[test]
+    fn striatrackscrollfollow_fitting_rows_are_identity() {
+        let (tl, src) = synth_fixture();
+        let mut f = Face::new(EditorState::new(tl), src, (320, 240), PixelOrder::Rgba, false);
+        let (tl2, src2) = synth_fixture();
+        let mut hand = Face::new(EditorState::new(tl2), src2, (320, 240), PixelOrder::Rgba, false);
+        assert_eq!(f.layout().row0_max(), 0);
+        assert!(f.on(&SMessage::BrowserSelectAll));
+        hand.state.select_all();
+        assert_eq!(f.row0(), 0);
+        assert_eq!(f.paint(), hand.paint());
+        let (x, y) = f.layout().point(1, 12);
+        assert!(f.on(&SMessage::BrowserClick(x, y, 0)));
+        hand.state.seek(12);
+        hand.state.select(1, 1).unwrap();
+        assert_eq!((f.state.selection, f.row0()), (Some((1, 1)), 0));
+        assert_eq!(f.paint(), hand.paint());
+    }
+
+    /// While a drag is live the band does not follow: a press on row 1's clip at row0 1, then select-all, keeps row0 1.
+    #[test]
+    fn striatrackscrollfollow_not_while_dragging() {
+        let (tl, src) = synth_fixture();
+        let mut f = Face::new(EditorState::new(tl), src, (320, 100), PixelOrder::Rgba, false);
+        assert!(word(&mut f, "rows+"));
+        assert!(word(&mut f, "rows-down"));
+        let (x, y) = f.layout().point(1, 14);
+        f.on(&SMessage::BrowserButton { down: true, x, y, mods: 0, surface: 0 });
+        assert!(f.dragging().is_some());
+        f.on(&SMessage::BrowserSelectAll);
+        assert_eq!((f.state.selection, f.row0()), (Some((0, 0)), 1));
     }
 }
