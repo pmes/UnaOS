@@ -4500,3 +4500,36 @@ fn striamarkerrenumberstep_face_step_and_refusals() {
     println!("striamarkerrenumberstep: bad steps / too many / bad start refused, M1 M2 M3 -> M10 M20 M30 (3 renamed), again refused by 10, step 1 -> 2 renamed, refusal without by");
 }
 
+
+// ---- STRIAMARKERBETWEEN (LEDGER SR9562): marker-between notes the markers around the playhead (named tail block) ----
+
+/// `marker-between` is a VERBS word before `help`; through `Face::verb` it leaves timeline_core's note on the message row
+/// (`no marker` is a note, not a refusal) and moves nothing: no undo step, the document's dirtiness and the timeline and
+/// playhead unchanged, no `last_error`.
+#[test]
+fn striamarkerbetween_face_note_is_a_view_word() {
+    let help = VERBS.iter().position(|v| *v == "help").unwrap();
+    let i = VERBS.iter().position(|v| *v == "marker-between").expect("marker-between is a VERBS word");
+    assert!(i < help, "marker-between before help");
+    let (tl, src) = synth_fixture();
+    let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+    assert!(f.verb("marker-between"));
+    assert_eq!(f.last_error.take(), None, "no marker is a note");
+    assert_eq!(f.note.take().as_deref(), Some("marker-between: no marker"));
+    f.state.timeline = f.state.timeline.mark(5, "M1").unwrap().mark(30, "M2").unwrap();
+    for (ph, want) in [
+        (10, "marker-between: M1 .. M2, 00:00:01:00 apart, playhead 00:00:00:05 after M1"),
+        (30, "marker-between: on M2, 00:00:01:00 after M1"),
+        (2, "marker-between: before M1 by 00:00:00:03"),
+        (34, "marker-between: after M2 by 00:00:00:04"),
+    ] {
+        f.state.seek(ph);
+        let (tl0, dirty, depth) = (f.state.timeline.clone(), f.dirty(), f.state.undo_depth());
+        assert!(f.verb("marker-between"));
+        assert_eq!(f.last_error.take(), None, "{ph}");
+        assert_eq!(f.note.take().as_deref(), Some(want), "{ph}");
+        assert_eq!((f.state.playhead, f.state.undo_depth(), f.dirty()), (ph, depth, dirty), "{ph}: a view word");
+        assert_eq!(f.state.timeline, tl0, "{ph}");
+    }
+    println!("striamarkerbetween: no marker / between / on / before / after noted, nothing moved");
+}

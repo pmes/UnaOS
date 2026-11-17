@@ -1986,3 +1986,115 @@ mod striamarkerrenumberstep_tests {
         assert_eq!(names(&s), alloc::vec![(0, "M4")]);
     }
 }
+
+// ---- STRIAMARKERBETWEEN (LEDGER SR9562): marker-between notes where the playhead sits among the markers (named tail block) ----
+// `marker-between` (the Between Markers button) is a view word of the host face: it moves nothing, pushes no undo step and
+// dirties nothing. The note is worded HERE once from SR894's marker list (`Timeline.markers`, the list `jump_targets(
+// Jump::Marker)` maps; sorted strictly ascending by `at`) in ONE pass, each marker named by its `Marker.name`, every
+// span through SR9303's `jump_tc`. A range marker counts by its start (`at`); markers past `timeline.end()` count too.
+
+/// STRIAMARKERBETWEEN (SR9562): true for the word `marker-between` (trimmed).
+pub fn marker_between_word(v: &str) -> bool {
+    v.trim() == "marker-between"
+}
+
+impl EditorState {
+    /// STRIAMARKERBETWEEN (SR9562): where the playhead sits among the markers, as the face's note:
+    /// `marker-between: M1 .. M2, <tc> apart, playhead <tc> after M1`, `marker-between: on M2, <tc> after M1, <tc> before
+    /// M3` (a missing side left out), `marker-between: before M1 by <tc>`, `marker-between: after M3 by <tc>`, or
+    /// `marker-between: no marker`. Reads only; a range marker counts by its start.
+    pub fn marker_between(&self) -> alloc::string::String {
+        let (tl, ph) = (&self.timeline, self.playhead);
+        let (mut prev, mut on, mut next) = (None, None, None);
+        for m in tl.markers.iter() {
+            if m.at < ph {
+                prev = Some(m);
+            } else if m.at == ph {
+                on = Some(m);
+            } else {
+                next = Some(m);
+                break;
+            }
+        }
+        let w = "marker-between";
+        if let Some(o) = on {
+            let mut s = alloc::format!("{w}: on {}", o.name);
+            if let Some(p) = prev {
+                s.push_str(&alloc::format!(", {} after {}", jump_tc(tl, ph - p.at), p.name));
+            }
+            if let Some(n) = next {
+                s.push_str(&alloc::format!(", {} before {}", jump_tc(tl, n.at - ph), n.name));
+            }
+            return s;
+        }
+        match (prev, next) {
+            (Some(p), Some(n)) => alloc::format!("{w}: {} .. {}, {} apart, playhead {} after {}", p.name, n.name, jump_tc(tl, n.at - p.at), jump_tc(tl, ph - p.at), p.name),
+            (None, Some(n)) => alloc::format!("{w}: before {} by {}", n.name, jump_tc(tl, n.at - ph)),
+            (Some(p), None) => alloc::format!("{w}: after {} by {}", p.name, jump_tc(tl, ph - p.at)),
+            (None, None) => alloc::format!("{w}: no marker"),
+        }
+    }
+}
+
+#[cfg(test)]
+mod striamarkerbetween_tests {
+    use super::*;
+    use crate::{Clip, Kind, Timeline};
+
+    fn st() -> EditorState {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 500);
+        tl.add_track(Kind::Video);
+        tl.tracks[0].clips = alloc::vec![Clip::new(a, 0, 400, 0)];
+        EditorState::new(tl)
+    }
+
+    /// STRIAMARKERBETWEEN M3: every case of the note; the timeline, playhead and undo depth stay as they were.
+    #[test]
+    fn striamarkerbetween_notes_every_case() {
+        let mut s = st();
+        assert_eq!(s.marker_between(), "marker-between: no marker");
+        s.timeline = s.timeline.mark(25, "M1").unwrap().mark(150, "M2").unwrap().mark(225, "M3").unwrap();
+        let tl0 = s.timeline.clone();
+        s.seek(0);
+        assert_eq!(s.marker_between(), "marker-between: before M1 by 00:00:01:00");
+        s.seek(75);
+        assert_eq!(s.marker_between(), "marker-between: M1 .. M2, 00:00:05:00 apart, playhead 00:00:02:00 after M1");
+        s.seek(150);
+        assert_eq!(s.marker_between(), "marker-between: on M2, 00:00:05:00 after M1, 00:00:03:00 before M3");
+        s.seek(25);
+        assert_eq!(s.marker_between(), "marker-between: on M1, 00:00:05:00 before M2");
+        s.seek(225);
+        assert_eq!(s.marker_between(), "marker-between: on M3, 00:00:03:00 after M2");
+        s.seek(285);
+        assert_eq!(s.marker_between(), "marker-between: after M3 by 00:00:02:10");
+        assert_eq!((s.playhead, s.undo_depth()), (285, 0));
+        assert_eq!(s.timeline, tl0);
+        let mut one = st();
+        one.timeline = one.timeline.mark(50, "Only").unwrap();
+        one.seek(50);
+        assert_eq!(one.marker_between(), "marker-between: on Only");
+    }
+
+    /// STRIAMARKERBETWEEN M3: a range marker counts by its start; a non-integer time base words the ticks.
+    #[test]
+    fn striamarkerbetween_range_by_start_and_ticks() {
+        let mut s = st();
+        s.timeline = s.timeline.mark(25, "R").unwrap().mark(150, "M2").unwrap();
+        s.timeline.markers[0].len = 100;
+        s.seek(75);
+        assert_eq!(s.marker_between(), "marker-between: R .. M2, 00:00:05:00 apart, playhead 00:00:02:00 after R");
+        s.timeline.tb = crate::Timebase { num: 1001, den: 30000 };
+        assert_eq!(s.timeline.fps(), None);
+        assert_eq!(s.marker_between(), "marker-between: R .. M2, 125 apart, playhead 50 after R");
+    }
+
+    /// STRIAMARKERBETWEEN M3: the word, trimmed; near words are not it.
+    #[test]
+    fn striamarkerbetween_word() {
+        assert!(marker_between_word("marker-between") && marker_between_word(" marker-between "));
+        for v in ["marker-betwee", "marker between", "markers-between", "mark-markers", ""] {
+            assert!(!marker_between_word(v), "{v}");
+        }
+    }
+}

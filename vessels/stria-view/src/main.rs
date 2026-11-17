@@ -527,6 +527,7 @@ fn transport() -> TetraNode {
         button("marker-selection", "Mark Selected"), // STRIAMARKERSELECTION (SR9418): a marker at every unmarked selected clip start (THE `marker-selection` verb)
         button("marker-every 10", "Mark /10s"), // STRIAMARKEREVERY (SR9459): a marker every 10 s over the range or timeline (THE `marker-every` verb; `--do marker-every:<n>` for other counts)
         button("marker-renumber", "Renumber Markers"), // STRIAMARKERRENUMBER (SR9494): the auto-named markers renamed M1, M2, .. in time order (THE `marker-renumber` verb)
+        button("marker-between", "Between Markers"), // STRIAMARKERBETWEEN (SR9562): a note naming the markers around the playhead (a view word: THE `marker-between` verb)
         button("help", "?"), // NLE5DKEYSHELPBUTTON (SR765): the keys help overlay on / off (THE `help` verb, like `?`)
     ])
 }
@@ -1084,5 +1085,33 @@ mod striamarkerrenumberstep_tests {
         assert_eq!(drive(&mut face, "marker-renumber:1:0"), vec!["marker-renumber: '0' is not a step (1 and up)".to_string()]);
         assert_eq!(drive(&mut face, "marker-renumber:1:2:3"), vec!["marker-renumber: too many numbers".to_string()]);
         println!("striamarkerrenumberstep witness: {}", markers_json(&face));
+    }
+}
+
+// ---- STRIAMARKERBETWEEN (LEDGER SR9562): the Between Markers button and the marker-between token (named tail block) ----
+
+#[cfg(test)]
+mod striamarkerbetween_tests {
+    use super::*;
+
+    /// STRIAMARKERBETWEEN M3: the Between Markers button sits before `?` and fires `marker-between`; the bare token is a
+    /// note, never an error line: `no marker` on a fresh witness, the two markers around the playhead after two are set.
+    #[test]
+    fn striamarkerbetween_button_and_token() {
+        let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
+        let help = row.iter().position(|b| matches!(b, TetraNode::Button { id, .. } if id == "help")).expect("a help button");
+        let at = row.iter().position(|b| matches!(b, TetraNode::Button { id, .. } if id == "marker-between")).expect("a marker-between button");
+        assert!(at < help, "Between Markers before help");
+        assert!(matches!(&row[at], TetraNode::Button { label, .. } if label == "Between Markers"));
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        assert_eq!(drive(&mut face, "marker-between"), Vec::<String>::new());
+        assert_eq!(face.note.take().as_deref(), Some("marker-between: no marker"));
+        face.state.timeline = face.state.timeline.mark(5, "M1").unwrap().mark(30, "M2").unwrap();
+        face.state.seek(10);
+        assert_eq!(drive(&mut face, "marker-between"), Vec::<String>::new());
+        assert_eq!(face.note.take().as_deref(), Some("marker-between: M1 .. M2, 00:00:01:00 apart, playhead 00:00:00:05 after M1"));
+        assert_eq!(face.state.playhead, 10, "the playhead stays");
+        println!("striamarkerbetween witness: {}", markers_json(&face));
     }
 }
