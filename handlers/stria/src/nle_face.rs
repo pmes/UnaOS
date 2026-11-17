@@ -3352,25 +3352,25 @@ impl Face {
 // ---- STRIASOURCELIST (LEDGER SR9486): `source-list`, each source's clip count in bin order (named tail block) ----
 // A view word (no undo step, not dirty, the playhead, the selection and the marks untouched): the face note
 // `source-list: A 3 clips, B 1 clip, C unused` (each source's reel and its clip count over every track, in bin order; a
-// zero count reads `unused`), at most six then ` ..; <n> sources`; no source is `source-list: no source`; any
-// `source-list <x>` is the usage line. The counts come from ONE private pass (`source_clip_counts`): timeline_core's
+// zero count reads `unused`), at most six then ` ..; <n> sources`; no source is `source-list: no source`;
+// `source-list used` / `source-list unused` keep only the played / unplayed (STRIASOURCELISTUSED, SR9604). The counts come from ONE private pass (`source_clip_counts`): timeline_core's
 // `Timeline::unused_sources` lists only the unused ids and gives no count, so it is not called (a zero count IS unused).
 impl Face {
-    /// STRIASOURCELIST: the `source-list` word; `None` for any other word.
+    /// STRIASOURCELIST: the `source-list [used|unused]` word (STRIASOURCELISTUSED: the filter); `None` for any other word.
     fn source_list_word(&mut self, v: &str) -> Option<bool> {
         let rest = v.strip_prefix("source-list")?;
         if !(rest.is_empty() || rest.starts_with(char::is_whitespace)) {
             return None;
         }
-        if !rest.trim().is_empty() {
-            self.last_error = Some("source-list: usage: source-list".into());
+        let Some(filter) = source_list_filter(rest.trim()) else {
+            self.last_error = Some(format!("source-list: '{}' is not used or unused", rest.trim()));
             return Some(true);
-        }
+        };
         self.last_error = None;
-        let counts = self.source_clip_counts();
+        let counts = self.source_clip_counts(filter);
         let n = counts.len();
         if n == 0 {
-            self.note = Some("source-list: no source".to_string());
+            self.note = Some(format!("{}: no source", source_list_head(filter, 0)));
             return Some(true);
         }
         let mut list = counts
@@ -3386,12 +3386,39 @@ impl Face {
         if n > 6 {
             list.push_str(&format!(" ..; {n} sources"));
         }
-        self.note = Some(format!("source-list: {list}"));
+        self.note = Some(format!("{}: {list}", source_list_head(filter, n)));
         Some(true)
     }
-    /// STRIASOURCELIST: each source's reel and the number of clips on every track that play it, in bin order.
-    fn source_clip_counts(&self) -> Vec<(String, usize)> {
+    /// STRIASOURCELIST: each source's reel and the number of clips on every track that play it, in bin order (STRIASOURCELISTUSED: `filter` Some(true) keeps the played, Some(false) the unplayed).
+    fn source_clip_counts(&self, filter: Option<bool>) -> Vec<(String, usize)> {
         let tl = &self.state.timeline;
-        tl.sources.iter().map(|s| (s.reel.clone(), tl.tracks.iter().map(|tr| tr.clips.iter().filter(|c| c.src == s.id).count()).sum::<usize>())).collect()
+        tl.sources.iter().map(|s| (s.reel.clone(), tl.tracks.iter().map(|tr| tr.clips.iter().filter(|c| c.src == s.id).count()).sum::<usize>())).filter(|(_, c)| filter.is_none_or(|u| (*c > 0) == u)).collect()
+    }
+}
+
+// ---- STRIASOURCELISTUSED (LEDGER SR9604): `source-list used|unused`, the filter and its head (named tail block) ----
+// The argument of `source-list` (empty: every source; `used`: those at least one clip plays; `unused`: those none plays;
+// anything else is refused by the word) and the note's head: the bare word keeps `source-list`, a filter names itself
+// and counts what passed (`source-list used: 2 sources`). The filter is applied in the parent's ONE walk
+// (`Face::source_clip_counts`), on its count: count 0 is the same predicate as `Timeline::unused_sources`.
+
+/// STRIASOURCELISTUSED: the `source-list` argument as a filter (`None` all, `Some(true)` used, `Some(false)` unused); `None` refuses.
+fn source_list_filter(arg: &str) -> Option<Option<bool>> {
+    match arg {
+        "" => Some(None),
+        "used" => Some(Some(true)),
+        "unused" => Some(Some(false)),
+        _ => None,
+    }
+}
+
+/// STRIASOURCELISTUSED: the note's head: `source-list` bare, else `source-list used|unused` and, past zero, `: <n> source(s)`.
+fn source_list_head(filter: Option<bool>, n: usize) -> String {
+    let Some(used) = filter else { return "source-list".to_string() };
+    let word = if used { "used" } else { "unused" };
+    match n {
+        0 => format!("source-list {word}"),
+        1 => format!("source-list {word}: 1 source"),
+        _ => format!("source-list {word}: {n} sources"),
     }
 }

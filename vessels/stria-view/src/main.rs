@@ -185,7 +185,7 @@ fn token(face: &Face, tok: &str) -> Option<Vec<SMessage>> {
         }
         ["wheel", n] => SMessage::BrowserScroll(0.0, -nle_face::WHEEL_STEP * px(n)?, 0),
         [v] if nle_face::VERBS.contains(v) => SMessage::Input { target: SURFACE.into(), text: v.to_string() },
-        [w @ ("kind" | "ease" | "opacity" | "opacity-key" | "used"), arg] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {arg}") }, // STRIASOURCEUSED (SR9316): `used:all`; STRIAOPACITYKEYSFACE (SR9085): `opacity-key:40`; STRIAOPACITYFACE (SR898): `opacity:50`; NLETRANSITIONFACE (SR691): `kind:W007`, `ease:in`
+        [w @ ("kind" | "ease" | "opacity" | "opacity-key" | "used" | "source-list"), arg] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {arg}") }, // STRIASOURCELISTUSED (SR9604): `source-list:used` / `source-list:unused`; STRIASOURCEUSED (SR9316): `used:all`; STRIAOPACITYKEYSFACE (SR9085): `opacity-key:40`; STRIAOPACITYFACE (SR898): `opacity:50`; NLETRANSITIONFACE (SR691): `kind:W007`, `ease:in`
         ["help"] => SMessage::Input { target: SURFACE.into(), text: "help".into() }, // NLE5DKEYSHELP (SR744) / NLE5DKEYSHELPBUTTON (SR765): the keys help word and button
         _ => return None,
     };
@@ -1101,5 +1101,28 @@ mod striasourcelist_tests {
         let at = |w: &str| ids.iter().position(|x| x == w);
         assert!(at("sources-info") < at("source-list") && at("source-list") < at("help") && at("sources-info").is_some());
         println!("striasourcelist: --do source-list -> {:?}", face.message_text());
+    }
+}
+
+// ---- STRIASOURCELISTUSED (LEDGER SR9604): `--do source-list:used` / `--do source-list:unused` (named tail block) ----
+#[cfg(test)]
+mod striasourcelistused_tests {
+    use super::*;
+
+    /// `--do source-list:used` on the synthetic cut (A on 4 clips, B on 2, both played) leaves the note
+    /// `source-list used: 2 sources: A 4 clips, B 2 clips`; `--do source-list:unused` leaves `source-list unused: no source`;
+    /// neither meets an error, pushes an undo step or changes the timeline.
+    #[test]
+    fn striasourcelistused_do_filter() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
+        let errors = drive(&mut face, "source-list:used");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.message_text().as_deref(), Some("source-list used: 2 sources: A 4 clips, B 2 clips"));
+        let errors = drive(&mut face, "source-list:unused");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.message_text().as_deref(), Some("source-list unused: no source"));
+        assert_eq!((face.state.undo_depth(), &face.state.timeline), (0, &tl));
+        println!("striasourcelistused: --do source-list:used / :unused -> {:?}", face.message_text());
     }
 }

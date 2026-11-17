@@ -4177,7 +4177,7 @@ fn striasourcelist_face_note() {
     assert_eq!((face.state.selection, face.state.set.clone(), face.state.playhead), (Some((0, 1)), vec![(0, 1)], 12));
     assert_eq!((face.state.undo_depth(), face.dirty(), &face.state.timeline), (0, false, &tl1));
     assert!(face.verb("source-list now"));
-    assert_eq!(face.last_error.take().as_deref(), Some("source-list: usage: source-list"));
+    assert_eq!(face.last_error.take().as_deref(), Some("source-list: 'now' is not used or unused")); // STRIASOURCELISTUSED (SR9604): any argument but used / unused is refused by name
     let mut tl2 = Timeline::new(25);
     let d = tl2.add_source("D", 30);
     tl2.add_track(timeline_core::Kind::Video);
@@ -4195,4 +4195,55 @@ fn striasourcelist_face_note() {
     assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("source-list: no source")));
     assert_eq!((face.state.undo_depth(), face.dirty()), (0, false));
     println!("striasourcelist: A 4 clips, B 2 clips; +C unused; D 1 clip .. 8 sources; no source");
+}
+
+// ---- STRIASOURCELISTUSED (LEDGER SR9604): `source-list used|unused`, the filter and its head (named tail block) ----
+
+/// `source-list used` keeps the sources at least one clip plays and `source-list unused` those none plays, the head naming
+/// the filter and counting what passed (`1 source` singular), the parent's item wording, cap six and ` ..; <n> sources`
+/// tail; nothing passing notes `source-list <filter>: no source`; any other argument is refused by name; the bare word's
+/// note is unchanged; none pushes an undo step, dirties the document or moves the playhead or the selection.
+#[test]
+fn striasourcelistused_face_filter() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    assert!(face.verb("source-list used"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("source-list used: 2 sources: A 4 clips, B 2 clips")));
+    assert!(face.verb("source-list unused"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("source-list unused: no source")));
+    let (mut tl1, src) = synth_fixture();
+    tl1.add_source("C", 50);
+    let mut face = Face::new(EditorState::new(tl1.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.select(0, 1).unwrap();
+    face.state.seek(12);
+    assert!(face.verb("source-list used"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("source-list used: 2 sources: A 4 clips, B 2 clips")));
+    assert!(face.verb("source-list unused"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("source-list unused: 1 source: C unused")));
+    assert!(face.verb("source-list"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("source-list: A 4 clips, B 2 clips, C unused")));
+    assert!(face.verb("source-list all"));
+    assert_eq!(face.last_error.take().as_deref(), Some("source-list: 'all' is not used or unused"));
+    assert_eq!((face.state.selection, face.state.playhead), (Some((0, 1)), 12));
+    assert_eq!((face.state.undo_depth(), face.dirty(), &face.state.timeline), (0, false, &tl1));
+    let mut tl2 = Timeline::new(25);
+    let d = tl2.add_source("D", 30);
+    tl2.add_track(timeline_core::Kind::Video);
+    tl2.tracks[0].clips = vec![timeline_core::Clip::new(d, 0, 10, 0)];
+    for r in ["E", "F", "G", "H", "I", "J", "K"] {
+        tl2.add_source(r, 30);
+    }
+    let mut face = Face::new(EditorState::new(tl2.clone()), Sources::new(&tl2), (320, 160), PixelOrder::Rgba, false);
+    assert!(face.verb("source-list unused"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("source-list unused: 7 sources: E unused, F unused, G unused, H unused, I unused, J unused ..; 7 sources")));
+    assert!(face.verb("source-list used"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("source-list used: 1 source: D 1 clip")));
+    assert_eq!((face.state.undo_depth(), face.dirty(), &face.state.timeline), (0, false, &tl2));
+    let tl3 = Timeline::new(25);
+    let mut face = Face::new(EditorState::new(tl3.clone()), Sources::new(&tl3), (320, 160), PixelOrder::Rgba, false);
+    assert!(face.verb("source-list used"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("source-list used: no source")));
+    assert_eq!((face.state.undo_depth(), face.dirty()), (0, false));
+    println!("striasourcelistused: used 2 sources; +C unused 1 source; 7 unused .. 7 sources, used D 1 clip; empty: no source");
 }
