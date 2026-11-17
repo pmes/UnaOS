@@ -10551,3 +10551,61 @@ impl EditorState {
         })
     }
 }
+
+// ---- STRIAMARKERSNOTE (LEDGER SR9342): the markers note (named tail block) ----
+// The face word `markers` (a view word: no commit) words the timeline's markers once, here: `markers: <n>, previous <tc>,
+// next <tc>` (previous the last marker strictly before the playhead through `Timeline::marker_before`, next the first
+// strictly after through SR894's one target list `jump_targets`, past the end included; each part left out when there is
+// none), `markers: none`; every tc through `jump_tc`.
+
+impl EditorState {
+    /// STRIAMARKERSNOTE (SR9342): the markers' count and the nearest previous / next marker around the playhead.
+    pub fn markers_note(&self) -> alloc::string::String {
+        let n = self.timeline.markers.len();
+        if n == 0 {
+            return alloc::string::String::from("markers: none");
+        }
+        let ph = self.playhead;
+        let mut s = alloc::format!("markers: {n}");
+        if let Some(m) = self.timeline.marker_before(ph.saturating_sub(1)) {
+            s.push_str(&alloc::format!(", previous {}", jump_tc(&self.timeline, m.at)));
+        }
+        if let Some(x) = self.jump_targets(Jump::Marker).into_iter().find(|&x| x > ph) {
+            s.push_str(&alloc::format!(", next {}", jump_tc(&self.timeline, x)));
+        }
+        s
+    }
+}
+
+#[cfg(test)]
+mod striamarkersnote_tests {
+    use super::*;
+    use crate::Kind;
+
+    fn state() -> EditorState {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        tl.add_track(Kind::Video);
+        tl.tracks[0].clips = alloc::vec![Clip::new(a, 0, 10, 0), Clip::new(a, 10, 35, 10)];
+        EditorState::new(tl)
+    }
+
+    #[test]
+    fn striamarkersnote_note() {
+        let mut st = state();
+        assert_eq!(st.markers_note(), "markers: none");
+        st.timeline = st.timeline.mark(0, "A").unwrap();
+        assert_eq!(st.markers_note(), "markers: 1", "a marker at the playhead is neither previous nor next");
+        st.timeline = st.timeline.mark(5, "B").unwrap().mark(20, "C").unwrap().mark(50, "Late").unwrap();
+        assert_eq!(st.markers_note(), "markers: 4, next 00:00:00:05");
+        st.seek(12);
+        assert_eq!(st.markers_note(), "markers: 4, previous 00:00:00:05, next 00:00:00:20");
+        st.seek(20);
+        assert_eq!(st.markers_note(), "markers: 4, previous 00:00:00:05, next 00:00:02:00", "a marker past the end is named as next");
+        st.timeline = st.timeline.unmark(50).unwrap();
+        assert_eq!(st.markers_note(), "markers: 3, previous 00:00:00:05");
+        st.timeline.tb = crate::Timebase { num: 1001, den: 30000 };
+        assert_eq!(st.markers_note(), "markers: 3, previous 5");
+        assert!(!st.undo(), "a note is not an undo step");
+    }
+}

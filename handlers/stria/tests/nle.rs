@@ -23152,3 +23152,37 @@ fn striagotosaved_face_note_and_refusal() {
     assert_eq!(face.last_error.take(), refusal);
     println!("striagotosaved: split at 16, goto-saved -> {:?}", face.note);
 }
+
+// ---- STRIAMARKERSNOTE (LEDGER SR9342): the `markers` word's note (named tail block) ----
+
+/// `markers` (a VERBS word before `help`, the Markers ? button) notes the count and the nearest markers through
+/// timeline_core's `EditorState::markers_note`: `markers: none`, then with marks at 5 / 20 on `synth_fixture` the playhead
+/// at 12 / 20 / 0 words the previous / next; no undo step, not dirty, no refusal; the next acting input clears the note.
+#[test]
+fn striamarkersnote_face_note_counts_and_names_nearest() {
+    let help = VERBS.iter().position(|v| *v == "help").unwrap();
+    let i = VERBS.iter().position(|v| *v == "markers").expect("markers is a VERBS word");
+    assert!(i < help, "markers before help");
+    let (tl, src) = synth_fixture();
+    let tl = tl.mark(5, "A").unwrap().mark(20, "B").unwrap();
+    let (tl0, src0) = synth_fixture();
+    let mut f = Face::new(EditorState::new(tl0), src0, (320, 160), PixelOrder::Rgba, false);
+    assert!(f.verb("markers"));
+    assert_eq!(f.note.as_deref(), Some("markers: none"));
+    let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+    f.state.seek(12);
+    assert!(f.verb("markers"));
+    assert_eq!(f.note.as_deref(), Some("markers: 2, previous 00:00:00:05, next 00:00:00:20"));
+    f.state.seek(20);
+    assert!(f.verb("markers"));
+    assert_eq!(f.note.as_deref(), Some("markers: 2, previous 00:00:00:05"));
+    f.state.seek(0);
+    assert!(f.on(&bandy::SMessage::Input { target: stria::nle_face::SURFACE.into(), text: "markers".into() }));
+    assert_eq!(f.note.as_deref(), Some("markers: 2, next 00:00:00:05"));
+    assert!(f.last_error.is_none(), "{:?}", f.last_error);
+    assert_eq!(f.state.undo_depth(), 0, "a note is not an undo step");
+    assert!(!f.dirty(), "a note does not dirty the document");
+    assert!(f.on(&bandy::SMessage::Input { target: stria::nle_face::SURFACE.into(), text: "cut+".into() }));
+    assert_eq!(f.note, None, "the next acting input clears the note");
+    println!("striamarkersnote: markers at 0 / 12 / 20 note the count and the nearest markers");
+}
