@@ -305,7 +305,7 @@ impl EditorState {
 /// NLE6KEYSLABELS (rmbp-ledger B968): `zoom0` puts the zoom back to [`ZOOM_DEFAULT`] (the kernel's `0` key).
 impl EditorState {
     pub fn verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
-        if let Some(r) = self.top_tail_verb(v) { return Some(r); } let ph = self.playhead; if let Some(r) = self.opacity_key_verb(v) { return Some(r); } if let Some(r) = self.opacity_verb(v) { return Some(r); } if let Some(r) = self.size_verb(v) { return Some(r); } if let Some(r) = self.look_verb(v) { return Some(r); } // STRIATOPTAIL (SR9213): `top` / `tail` / `top-ripple` / `tail-ripple` (file tail); STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` (file tail); STRIAOPACITY (SR868): `opacity <pct>` (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` (file tail); NLESIZEPOLICYUI (SR402): the `size` words (file tail)
+        if let Some(r) = self.extend_verb(v) { return Some(r); } if let Some(r) = self.top_tail_verb(v) { return Some(r); } let ph = self.playhead; if let Some(r) = self.opacity_key_verb(v) { return Some(r); } if let Some(r) = self.opacity_verb(v) { return Some(r); } if let Some(r) = self.size_verb(v) { return Some(r); } if let Some(r) = self.look_verb(v) { return Some(r); } // STRIATOPTAILKEYS (SR9232): `extend-in` / `extend-out` (file tail); STRIATOPTAIL (SR9213): `top` / `tail` / `top-ripple` / `tail-ripple` (file tail); STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` (file tail); STRIAOPACITY (SR868): `opacity <pct>` (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` (file tail); NLESIZEPOLICYUI (SR402): the `size` words (file tail)
         Some(match v {
             "prev" => {
                 self.nudge(-1);
@@ -856,5 +856,52 @@ impl EditorState {
             _ => return None,
         };
         Some(self.top_tail(edge, ripple))
+    }
+}
+
+// ---- STRIATOPTAILKEYS (LEDGER SR9232): extend-in / extend-out to the playhead through the trim ops (named tail block) ----
+// The opposite edit of `top` / `tail`: `extend-in` moves each selected clip's in edge back TO the playhead when the playhead
+// lies BEFORE the clip, `extend-out` its out edge on TO the playhead when it lies AFTER it, growing the clip into its source
+// handle. The source tick is `Clip::key_tick(playhead)` (linear: outside the clip it names the handle tick), the ops are the
+// model's own `Timeline::trim_in` / `trim_out` (a ripple trim keeps `at`, so it cannot put the in edge at the playhead), on
+// one working value in DESCENDING (track, idx) order, then ONE `commit`. The picks are the selected set's clips the playhead
+// lies outside of on that side (others skipped); none, or nothing selected, is `EditError::NoClip`. A refusal is the op's
+// own named error (`Negative`: the source has no more at the head; `OutOfSource`: none past the tail; `Overlap`: a
+// neighbour is in the way), returned whole with nothing committed. The selection and the playhead stay.
+impl EditorState {
+    /// Extend every selected clip's `edge` out to the playhead (when the playhead lies outside it on that side), ONE commit.
+    pub fn extend(&mut self, edge: Edge) -> Result<(), EditError> {
+        let ph = self.playhead;
+        let outside = |tl: &Timeline, (t, i): (usize, usize)| {
+            tl.tracks.get(t).and_then(|tr| tr.clips.get(i)).is_some_and(|c| match edge {
+                Edge::In => ph < c.at,
+                Edge::Out => ph > c.end(),
+            })
+        };
+        let mut picks = self.set.clone();
+        picks.retain(|&p| outside(&self.timeline, p));
+        if picks.is_empty() {
+            return Err(EditError::NoClip);
+        }
+        picks.sort_unstable();
+        let mut tl = self.timeline.clone();
+        for &(t, i) in picks.iter().rev() {
+            let k = tl.tracks[t].clips[i].key_tick(ph);
+            tl = match edge {
+                Edge::In => tl.trim_in(t, i, k)?,
+                Edge::Out => tl.trim_out(t, i, k)?,
+            };
+        }
+        self.commit(tl);
+        Ok(())
+    }
+    /// The extend words of [`EditorState::verb`]; `None` for any other word.
+    fn extend_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
+        let edge = match v {
+            "extend-in" => Edge::In,
+            "extend-out" => Edge::Out,
+            _ => return None,
+        };
+        Some(self.extend(edge))
     }
 }

@@ -389,6 +389,7 @@ pub const KEYS: &[(&str, &str)] = &[
     ("Ctrl+Shift+greater", "slide+10"),
     ("Meta+Shift+greater", "slide+10"),
     ("8", "opacity-"), ("9", "opacity+"), // STRIAOPACITYMORE (SR958): 8 / 9 (text keys) step the selection's opacity through the VERBS words
+    ("Alt+q", "top"), ("Alt+w", "tail"), ("Alt+Shift+Q", "top-ripple"), ("Alt+Shift+W", "tail-ripple"), ("Alt+y", "extend-in"), ("Alt+Shift+Y", "extend-out"), // STRIATOPTAILKEYS (SR9232): Alt chords (named keys) fire the trim-to-playhead words and the extend words through Face::verb (file tail)
     ("?", "help"), // NLE5DKEYSHELP (SR744): `?` (Shift+/, text) shows the keys help over the timeline band (file tail)
 ];
 /// The wheel delta one zoom step takes (the AppKit surface sends 3 per notch).
@@ -498,7 +499,7 @@ impl Face {
         }
         let Some(&(_, act)) = KEYS.iter().find(|(name, _)| *name == k) else { return false };
         if self.help { self.help = false; return true; } if act == "help" { return self.verb(act); } // NLE5DKEYSHELP (SR744): a taken key while the help shows only dismisses it (not applied); `?` shows it through the one verb
-        if VERBS.contains(&act) || slipslide_word(act).is_some() { // NLE3ESLIPSTEP (SR752): the 10-frame words are keys, not VERBS: the same road
+        if VERBS.contains(&act) || slipslide_word(act).is_some() || toptail_key(act) { // STRIATOPTAILKEYS (SR9232): the top / tail / extend words, the same road; NLE3ESLIPSTEP (SR752): the 10-frame words are keys, not VERBS: the same road
             return self.verb(act);
         }
         let r = match act {
@@ -2606,6 +2607,7 @@ pub const HELP: &[(&str, &str)] = &[
     ("slide-10", "slide the clip 10 frames earlier"),
     ("slide+10", "slide the clip 10 frames later"),
     ("opacity-", "selection 10 % more transparent"), ("opacity+", "selection 10 % more opaque"), // STRIAOPACITYMORE (SR958)
+    ("top", "cut each clip under the playhead before it"), ("tail", "cut each clip under the playhead after it"), ("top-ripple", "cut before the playhead and close the gap"), ("tail-ripple", "cut after the playhead and close the gap"), ("extend-in", "extend the selection's start to the playhead"), ("extend-out", "extend the selection's end to the playhead"), // STRIATOPTAILKEYS (SR9232)
     ("help", "show / hide this help"),
 ];
 /// NLE5DKEYSHELP (SR744): the help's inset from the band's top and left (px).
@@ -3172,4 +3174,13 @@ impl Face {
         }
         Some(true)
     }
+}
+
+// ---- STRIATOPTAILKEYS (LEDGER SR9232): the KEYS actions that are the editor's top / tail / extend words (named tail block) ----
+// The Alt chords' actions are typed words, not VERBS (no button): `Face::key` hands them to `Face::verb`, whose fallthrough is
+// timeline_core's ONE dispatch (`EditorState::verb`: `top_tail` / `extend`), so a refusal reads `<word>: <EditError>`.
+
+/// STRIATOPTAILKEYS: a KEYS action that is one of the editor's trim-to-playhead or extend words.
+fn toptail_key(act: &str) -> bool {
+    matches!(act, "top" | "tail" | "top-ripple" | "tail-ripple" | "extend-in" | "extend-out")
 }

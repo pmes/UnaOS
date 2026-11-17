@@ -185,7 +185,7 @@ fn token(face: &Face, tok: &str) -> Option<Vec<SMessage>> {
         }
         ["wheel", n] => SMessage::BrowserScroll(0.0, -nle_face::WHEEL_STEP * px(n)?, 0),
         [v] if nle_face::VERBS.contains(v) => SMessage::Input { target: SURFACE.into(), text: v.to_string() },
-        [v @ ("top" | "tail" | "top-ripple" | "tail-ripple")] => SMessage::Input { target: SURFACE.into(), text: v.to_string() }, // STRIATOPTAIL (SR9213): the trim-to-playhead words (timeline_core editor.rs file tail), typed words with no button
+        [v @ ("top" | "tail" | "top-ripple" | "tail-ripple" | "extend-in" | "extend-out")] => SMessage::Input { target: SURFACE.into(), text: v.to_string() }, // STRIATOPTAILKEYS (SR9232): and the extend words; STRIATOPTAIL (SR9213): the trim-to-playhead words (timeline_core editor.rs file tail), typed words with no button
         [w @ ("kind" | "ease" | "opacity" | "opacity-key"), arg] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {arg}") }, // STRIAOPACITYKEYSFACE (SR9085): `opacity-key:40`; STRIAOPACITYFACE (SR898): `opacity:50`; NLETRANSITIONFACE (SR691): `kind:W007`, `ease:in`
         ["help"] => SMessage::Input { target: SURFACE.into(), text: "help".into() }, // NLE5DKEYSHELP (SR744) / NLE5DKEYSHELPBUTTON (SR765): the keys help word and button
         _ => return None,
@@ -982,5 +982,32 @@ mod striatoptail_tests {
         assert_eq!(face.state.timeline, tl1);
         assert_eq!(drive(&mut face, "toptail"), vec!["bad token toptail".to_string()]);
         println!("striatoptail: --do top -> B src_in {} at {}", c.src_in, c.at);
+    }
+}
+
+// ---- STRIATOPTAILKEYS (LEDGER SR9232): `--do extend-in` / `extend-out` reach the editor's extend to the playhead (named tail block) ----
+#[cfg(test)]
+mod striatoptailkeys_tests {
+    use super::*;
+
+    /// `at:27:0` selects A[23,33)@25; at 22 `extend-in` grows its head back to the playhead (src_in 20, at 22) in one undo
+    /// step; `extend-out` at 22 is refused by name (the playhead is not after the clip) and nothing moves.
+    #[test]
+    fn striatoptailkeys_do_extend() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let errors = drive(&mut face, "at:27:0");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.state.selection, Some((0, 2)));
+        face.state.seek(22);
+        let d0 = face.state.undo_depth();
+        let errors = drive(&mut face, "extend-in");
+        assert!(errors.is_empty(), "{errors:?}");
+        let c = face.state.timeline.tracks[0].clips[2];
+        assert_eq!((c.src_in, c.at, c.src_out, face.state.undo_depth()), (20, 22, 33, d0 + 1));
+        let tl1 = face.state.timeline.clone();
+        assert_eq!(drive(&mut face, "extend-out"), vec![format!("extend-out: {}", timeline_core::EditError::NoClip)]);
+        assert_eq!(face.state.timeline, tl1);
+        println!("striatoptailkeys: --do extend-in at 22 -> A src_in {} at {}", c.src_in, c.at);
     }
 }
