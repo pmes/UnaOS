@@ -154,7 +154,7 @@ pub fn synth_fixture() -> (Timeline, Sources) {
 /// The transport verbs a button (or the headless witness) fires as `SMessage::Input { target: SURFACE, text }`.
 /// NLESIZEPOLICYUI (SR402): `size` cycles the selected clip's reel's size policy (timeline_core's `EditorState::verb`).
 /// NLEHOSTSAVE (SR677): `save` writes the timeline to the document's path through timeline_core's ONE writer.
-pub const VERBS: [&str; 35] = ["play", "prev", "next", "split", "delete", "undo", "redo", "zoom-", "zoom+", "[", "]", "{", "}", "lift", "size", "save", "export", "in", "out", "kind", "ease", "slip-", "slip+", "slide-", "slide+", "link", "unlink", "alone", "select-linked", "transition-info", "transition-list", "transition-pick", "transition-seek", "transition-here", "help"]; // NLEFACEEXPORT (SR694): `export [<dir>] [h264|png|i420|y4m|raw]` off the face's thread (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` cycle the selected transition (file tail); NLE5DEXPORTRANGE (SR717): `in` / `out` mark the export range (file tail); NLE3ESLIPFACE (SR737): one-frame slip / slide (file tail); NLE5DKEYSHELPBUTTON (SR765): help (file tail); STRIACLIPLINK (SR863): `link` / `unlink` the selection's clip group (timeline_core editor.rs tail); STRIALINKSELECT (SR9355): `select-linked` (timeline_core editor.rs tail); STRIATRANSITIONINFO (SR9439): `transition-info` notes the selected transition (file tail); STRIATRANSITIONLIST (SR9478): `transition-list` lists a track's transitions (file tail); STRIATRANSITIONPICK (SR9497): `transition-pick <n>` selects the n-th listed transition (file tail); STRIATRANSITIONSEEK (SR9521): `transition-seek` moves the playhead to the selected transition (file tail); STRIATRANSITIONHERE (SR9552): `transition-here` selects the transition under the playhead (file tail)
+pub const VERBS: [&str; 37] = ["play", "prev", "next", "split", "delete", "undo", "redo", "zoom-", "zoom+", "[", "]", "{", "}", "lift", "size", "save", "export", "in", "out", "kind", "ease", "slip-", "slip+", "slide-", "slide+", "link", "unlink", "alone", "select-linked", "transition-info", "transition-list", "transition-pick", "transition-seek", "transition-here", "transition-longest", "transition-shortest", "help"]; // NLEFACEEXPORT (SR694): `export [<dir>] [h264|png|i420|y4m|raw]` off the face's thread (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` cycle the selected transition (file tail); NLE5DEXPORTRANGE (SR717): `in` / `out` mark the export range (file tail); NLE3ESLIPFACE (SR737): one-frame slip / slide (file tail); NLE5DKEYSHELPBUTTON (SR765): help (file tail); STRIACLIPLINK (SR863): `link` / `unlink` the selection's clip group (timeline_core editor.rs tail); STRIALINKSELECT (SR9355): `select-linked` (timeline_core editor.rs tail); STRIATRANSITIONINFO (SR9439): `transition-info` notes the selected transition (file tail); STRIATRANSITIONLIST (SR9478): `transition-list` lists a track's transitions (file tail); STRIATRANSITIONPICK (SR9497): `transition-pick <n>` selects the n-th listed transition (file tail); STRIATRANSITIONSEEK (SR9521): `transition-seek` moves the playhead to the selected transition (file tail); STRIATRANSITIONHERE (SR9552): `transition-here` selects the transition under the playhead (file tail); STRIATRANSITIONLONGEST (SR9597): `transition-longest` / `transition-shortest` select the longest (shortest) transition on the whole timeline (file tail)
 
 /// One editor window's model: the state, the media, the canvas size and pixel order, the transport.
 pub struct Face {
@@ -236,7 +236,7 @@ impl Face {
     }
     /// A transport verb ([`VERBS`]); false for any other word.
     pub fn verb(&mut self, v: &str) -> bool {
-        if let Some(r) = self.transition_here_word(v) { return r; } if let Some(r) = self.transition_seek_selected_word(v) { return r; } if let Some(r) = self.transition_pick_word(v) { return r; } if let Some(r) = self.transition_list_word(v) { return r; } if let Some(r) = self.transition_info_word(v) { return r; } if let Some(r) = self.link_note_word(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } // STRIATRANSITIONHERE (SR9552): the transition under the playhead (file tail); STRIATRANSITIONSEEK (SR9521): the playhead to the selected transition (file tail); STRIATRANSITIONPICK (SR9497): the n-th listed transition (file tail); STRIATRANSITIONLIST (SR9478): a track's transitions on the note (file tail); STRIATRANSITIONINFO (SR9439): the selected transition's note (file tail); STRIALINKNOTE (SR9394): the link words' selection note (file tail); NLEHOSTSAVE (SR677): the save verb (file tail)
+        if let Some(r) = self.transition_longest_word(v) { return r; } if let Some(r) = self.transition_here_word(v) { return r; } if let Some(r) = self.transition_seek_selected_word(v) { return r; } if let Some(r) = self.transition_pick_word(v) { return r; } if let Some(r) = self.transition_list_word(v) { return r; } if let Some(r) = self.transition_info_word(v) { return r; } if let Some(r) = self.link_note_word(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } // STRIATRANSITIONLONGEST (SR9597): the longest / shortest transition (file tail); STRIATRANSITIONHERE (SR9552): the transition under the playhead (file tail); STRIATRANSITIONSEEK (SR9521): the playhead to the selected transition (file tail); STRIATRANSITIONPICK (SR9497): the n-th listed transition (file tail); STRIATRANSITIONLIST (SR9478): a track's transitions on the note (file tail); STRIATRANSITIONINFO (SR9439): the selected transition's note (file tail); STRIALINKNOTE (SR9394): the link words' selection note (file tail); NLEHOSTSAVE (SR677): the save verb (file tail)
         let r = match v {
             "play" => {
                 self.playing = !self.playing;
@@ -3446,4 +3446,58 @@ fn transition_list_all_line(st: &EditorState) -> String {
     }
     let more = if TRANSITION_LIST_CAP - left < total { " .." } else { "" };
     format!("transition-list all: {total} transition{}: {}{more}", if total == 1 { "" } else { "s" }, parts.join("; "))
+}
+
+// ---- STRIATRANSITIONLONGEST (LEDGER SR9597): select the longest / shortest transition (named tail block) ----
+// `transition-longest` / `transition-shortest` select the transition with the greatest (least) `dur` on the WHOLE timeline
+// (every track, video and audio; a tie takes the earliest in track then time order) through THE select-transition road
+// `EditorState::select_transition` (it drops the clip selection) and write `transition_info_line` (THE one info wording,
+// its time through `transition_info_tc`) as the note, ending ` (1 of <n> that long)` when several tie. No transition on
+// the timeline: `<word>: no transition` in `last_error`, both selections and the note kept. A VIEW word: no undo step, not
+// dirty, the playhead untouched (the step words `transition-next` / `-first` .. walk `(at, track)` order and seek; these
+// pick by length and do not). A word with an argument is not this word. Owed NLE-TRANSITION-LONGEST-KERNEL (the Player has
+// no face words or note line), NLE-TRANSITION-LONGEST-KEY (no key or chord).
+
+impl Face {
+    /// STRIATRANSITIONLONGEST: the `transition-longest` / `transition-shortest` words (or their refusal); `None` for any
+    /// other word.
+    fn transition_longest_word(&mut self, v: &str) -> Option<bool> {
+        let ord = match v {
+            "transition-longest" => core::cmp::Ordering::Greater,
+            "transition-shortest" => core::cmp::Ordering::Less,
+            _ => return None,
+        };
+        let Some(((t, i), n)) = transition_extreme(&self.state.timeline, ord) else {
+            self.last_error = Some(format!("{v}: no transition"));
+            return Some(true);
+        };
+        match self.state.select_transition(t, i) {
+            Ok(()) => {
+                self.last_error = None;
+                let more = if n > 1 { format!(" (1 of {n} that long)") } else { String::new() };
+                self.note = Some(format!("{}{more}", transition_info_line(&self.state)));
+            }
+            Err(e) => self.last_error = Some(format!("{v}: {e}")),
+        }
+        Some(true)
+    }
+}
+
+/// STRIATRANSITIONLONGEST: ONE walk over every track's transitions in track then time order: the `(track, index)` whose
+/// `dur` is the extreme by `ord` (Greater: longest, Less: shortest; the earliest of a tie) and how many share that `dur`.
+fn transition_extreme(tl: &Timeline, ord: core::cmp::Ordering) -> Option<((usize, usize), usize)> {
+    let mut best: Option<((usize, usize), i64, usize)> = None;
+    for (t, tr) in tl.tracks.iter().enumerate() {
+        for (i, x) in tr.transitions.iter().enumerate() {
+            best = match best {
+                None => Some(((t, i), x.dur, 1)),
+                Some((k, d, n)) => match x.dur.cmp(&d) {
+                    core::cmp::Ordering::Equal => Some((k, d, n + 1)),
+                    c if c == ord => Some(((t, i), x.dur, 1)),
+                    _ => Some((k, d, n)),
+                },
+            };
+        }
+    }
+    best.map(|(k, _, n)| (k, n))
 }
