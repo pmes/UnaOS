@@ -154,7 +154,7 @@ pub fn synth_fixture() -> (Timeline, Sources) {
 /// The transport verbs a button (or the headless witness) fires as `SMessage::Input { target: SURFACE, text }`.
 /// NLESIZEPOLICYUI (SR402): `size` cycles the selected clip's reel's size policy (timeline_core's `EditorState::verb`).
 /// NLEHOSTSAVE (SR677): `save` writes the timeline to the document's path through timeline_core's ONE writer.
-pub const VERBS: [&str; 40] = ["play", "prev", "next", "split", "delete", "undo", "redo", "zoom-", "zoom+", "[", "]", "{", "}", "lift", "size", "save", "export", "in", "out", "kind", "ease", "slip-", "slip+", "slide-", "slide+", "mark", "unmark", "title", "marker-", "marker+", "cut-", "cut+", "marker colour", "marker range", "marker-left", "marker-right", "marker-info", "marker-list", "marker-pick", "help"]; // STRIAMARKERPICK (SR9511): `marker-pick <n>` moves the playhead to the n-th marker (file tail); STRIAMARKERLIST (SR9468): `marker-list` lists up to five markers around the playhead (file tail); STRIAMARKERINFO (SR9440): `marker-info` notes the playhead's or the nearest marker (file tail); STRIAMARKERSTEP (SR9343): `marker-left` / `marker-right` move the playhead's marker one tick (file tail); STRIAMARKERJUMPKEYSNEXT (SR984): `marker colour [<name>]` / `marker range` style the playhead's marker (file tail); NLEFACEEXPORT (SR694): `export [<dir>] [h264|png|i420|y4m|raw]` off the face's thread (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` cycle the selected transition (file tail); NLE5DEXPORTRANGE (SR717): `in` / `out` mark the export range (file tail); NLE3ESLIPFACE (SR737): one-frame slip / slide (file tail); NLE5DKEYSHELPBUTTON (SR765): help (file tail); STRIATITLECLIP (SR828): title (file tail); STRIAMARKERS (SR835): `mark [<name>]` / `unmark` at the playhead (file tail); STRIAMARKERJUMP (SR894): `marker-` / `marker+` / `cut-` / `cut+` jump the playhead to the previous / next marker / clip edge (timeline_core editor.rs tail)
+pub const VERBS: [&str; 41] = ["play", "prev", "next", "split", "delete", "undo", "redo", "zoom-", "zoom+", "[", "]", "{", "}", "lift", "size", "save", "export", "in", "out", "kind", "ease", "slip-", "slip+", "slide-", "slide+", "mark", "unmark", "title", "marker-", "marker+", "cut-", "cut+", "marker colour", "marker range", "marker-left", "marker-right", "marker-info", "marker-list", "marker-pick", "marker-find", "help"]; // STRIAMARKERFIND (SR9557): `marker-find <text>` notes the markers whose name holds the text (file tail); STRIAMARKERPICK (SR9511): `marker-pick <n>` moves the playhead to the n-th marker (file tail); STRIAMARKERLIST (SR9468): `marker-list` lists up to five markers around the playhead (file tail); STRIAMARKERINFO (SR9440): `marker-info` notes the playhead's or the nearest marker (file tail); STRIAMARKERSTEP (SR9343): `marker-left` / `marker-right` move the playhead's marker one tick (file tail); STRIAMARKERJUMPKEYSNEXT (SR984): `marker colour [<name>]` / `marker range` style the playhead's marker (file tail); NLEFACEEXPORT (SR694): `export [<dir>] [h264|png|i420|y4m|raw]` off the face's thread (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` cycle the selected transition (file tail); NLE5DEXPORTRANGE (SR717): `in` / `out` mark the export range (file tail); NLE3ESLIPFACE (SR737): one-frame slip / slide (file tail); NLE5DKEYSHELPBUTTON (SR765): help (file tail); STRIATITLECLIP (SR828): title (file tail); STRIAMARKERS (SR835): `mark [<name>]` / `unmark` at the playhead (file tail); STRIAMARKERJUMP (SR894): `marker-` / `marker+` / `cut-` / `cut+` jump the playhead to the previous / next marker / clip edge (timeline_core editor.rs tail)
 
 /// One editor window's model: the state, the media, the canvas size and pixel order, the transport.
 pub struct Face {
@@ -236,7 +236,7 @@ impl Face {
     }
     /// A transport verb ([`VERBS`]); false for any other word.
     pub fn verb(&mut self, v: &str) -> bool {
-        if let Some(r) = self.marker_pick_verb(v) { return r; } if let Some(r) = self.marker_list_verb(v) { return r; } if let Some(r) = self.marker_info_verb(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } if let Some(r) = self.marker_verb(v) { return r; } if let Some(r) = self.jump_verb(v) { return r; } if let Some(r) = self.marker_style_verb(v) { return r; } if let Some(r) = self.marker_step_verb(v) { return r; } // STRIAMARKERPICK (SR9511): `marker-pick <n>` (file tail); STRIAMARKERLIST (SR9468): `marker-list` (file tail); STRIAMARKERINFO (SR9440): `marker-info` (file tail); STRIAMARKERSTEP (SR9343): `marker-left` / `marker-right` (file tail); STRIAMARKERJUMPKEYSNEXT (SR984): `marker colour` / `marker range` (file tail); NLEHOSTSAVE (SR677): the save verb (file tail)
+        if let Some(r) = self.marker_find_verb(v) { return r; } if let Some(r) = self.marker_pick_verb(v) { return r; } if let Some(r) = self.marker_list_verb(v) { return r; } if let Some(r) = self.marker_info_verb(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } if let Some(r) = self.marker_verb(v) { return r; } if let Some(r) = self.jump_verb(v) { return r; } if let Some(r) = self.marker_style_verb(v) { return r; } if let Some(r) = self.marker_step_verb(v) { return r; } // STRIAMARKERFIND (SR9557): `marker-find <text>` (file tail); STRIAMARKERPICK (SR9511): `marker-pick <n>` (file tail); STRIAMARKERLIST (SR9468): `marker-list` (file tail); STRIAMARKERINFO (SR9440): `marker-info` (file tail); STRIAMARKERSTEP (SR9343): `marker-left` / `marker-right` (file tail); STRIAMARKERJUMPKEYSNEXT (SR984): `marker colour` / `marker range` (file tail); NLEHOSTSAVE (SR677): the save verb (file tail)
         let r = match v {
             "play" => {
                 self.playing = !self.playing;
@@ -3338,8 +3338,7 @@ impl Face {
             return Some(true);
         };
         let at = t[k];
-        let name = self.state.timeline.marker_at(at).map(|m| m.name.clone()).unwrap_or_default();
-        let mut line = format!("marker-info: {name} at {}, {} of {}", self.marker_tc(at), k + 1, t.len());
+        let mut line = format!("marker-info: {}, {} of {}", self.marker_named(at), k + 1, t.len()); // STRIAMARKERFIND (SR9557): the one `<name> at <tc>` wording (file tail)
         if at != ph {
             let d = (at - ph).abs();
             let len = if self.state.timeline.fps().is_some() { self.marker_tc(d) } else { format!("{d} tick{}", if d == 1 { "" } else { "s" }) };
@@ -3486,3 +3485,54 @@ impl Face {
 // before a name. No marker of that name refuses `marker-pick: 'x' is not a marker name, 1 to 3, first or last, 3 markers`;
 // a named marker past the end gets the parent's `marker past the end` refusal. No new fn: the landing, the seek and the
 // note stay `marker_pick_verb`'s.
+
+// ---- STRIAMARKERFIND (LEDGER SR9557): marker-find <text> notes the markers whose name holds the text (named tail block) ----
+// `marker-find <text>` (the Find Marker button sends `marker-find M`) is a face view word: no `EditorState::verb` call, no
+// commit (no undo step, not dirty), the playhead, the selection and the marks untouched. It moves NOTHING: `marker-pick`
+// lands, this only finds. The text is the trimmed rest of the word with inner spaces kept (`marker_pick_verb`'s reading).
+// Over SR894's ONE marker list `EditorState::jump_targets(Jump::Marker)` (time order; markers past the end count, as
+// `marker-list` counts them) it keeps the markers whose name, read by THE `Timeline::marker_at`, holds the text with ASCII
+// case ignored, and notes `marker-find <text>: <n> marker[s]: <name> at <tc>, ...`, the first six then `, and <k> more`;
+// none notes `marker-find <text>: no marker name holds '<text>'` (a note, not a refusal); the bare word refuses
+// `marker-find: usage: marker-find <text>` on `last_error`. Each marker is worded by `marker_named`, SR9440's inline
+// `<name> at <tc>` lifted here so marker-info and marker-find say it ONE way; times through `marker_tc` (THE
+// `editor::jump_tc` rule).
+
+impl Face {
+    /// STRIAMARKERFIND (SR9557): the marker at tick `at` worded `<name> at <tc>` (marker-info's and marker-find's one wording).
+    fn marker_named(&self, at: i64) -> String {
+        let name = self.state.timeline.marker_at(at).map(|m| m.name.clone()).unwrap_or_default();
+        format!("{name} at {}", self.marker_tc(at))
+    }
+    /// STRIAMARKERFIND (SR9557): the `marker-find <text>` word's note; `None` for any other word.
+    fn marker_find_verb(&mut self, v: &str) -> Option<bool> {
+        let rest = v.trim().strip_prefix("marker-find")?;
+        if !rest.is_empty() && !rest.starts_with(char::is_whitespace) {
+            return None;
+        }
+        let text = rest.trim();
+        if text.is_empty() {
+            self.last_error = Some("marker-find: usage: marker-find <text>".to_string());
+            return Some(true);
+        }
+        let want = text.to_ascii_lowercase();
+        let hits: Vec<i64> = self
+            .state
+            .jump_targets(timeline_core::editor::Jump::Marker)
+            .into_iter()
+            .filter(|&x| self.state.timeline.marker_at(x).is_some_and(|m| m.name.to_ascii_lowercase().contains(&want)))
+            .collect();
+        let n = hits.len();
+        if n == 0 {
+            self.note = Some(format!("marker-find {text}: no marker name holds '{text}'"));
+            return Some(true);
+        }
+        let items: Vec<String> = hits.iter().take(6).map(|&x| self.marker_named(x)).collect();
+        let mut line = format!("marker-find {text}: {n} marker{}: {}", if n == 1 { "" } else { "s" }, items.join(", "));
+        if n > 6 {
+            line.push_str(&format!(", and {} more", n - 6));
+        }
+        self.note = Some(line);
+        Some(true)
+    }
+}

@@ -4560,3 +4560,69 @@ fn striamarkerpickname_name_refusals() {
     assert_eq!(f.state.undo_depth(), 0);
     println!("striamarkerpickname: refusals worded, the playhead kept");
 }
+
+// ---- STRIAMARKERFIND (LEDGER SR9557): marker-find <text> on the face (named tail block) ----
+
+/// `marker-find` sits before `help`; `marker-find <text>` notes the markers whose name holds the text (ASCII case ignored,
+/// inner spaces kept) in time order, each `<name> at <tc>`; one is `1 marker`; nothing moves, nothing is committed.
+#[test]
+fn striamarkerfind_lists_matches() {
+    let help = VERBS.iter().position(|v| *v == "help").unwrap();
+    assert!(VERBS.iter().position(|v| *v == "marker-find").is_some_and(|i| i < help), "marker-find before help");
+    let mut f = striamarkerjumpkeys_face();
+    f.state.timeline = f.state.timeline.mark(55, "Last scene").unwrap().mark(12, "Scene A").unwrap().mark(30, "Other").unwrap().mark(25, "Scene B").unwrap();
+    f.state.seek(7);
+    let (tl, depth, marks, sel, dirty) = (f.state.timeline.clone(), f.state.undo_depth(), f.marks(), f.state.selection, f.dirty());
+    for (v, want) in [
+        ("marker-find scene", "marker-find scene: 3 markers: Scene A at 00:00:00:12, Scene B at 00:00:01:00, Last scene at 00:00:02:05"),
+        ("marker-find SCENE b", "marker-find SCENE b: 1 marker: Scene B at 00:00:01:00"),
+        ("  marker-find   oth  ", "marker-find oth: 1 marker: Other at 00:00:01:05"),
+    ] {
+        let _ = f.last_error.take();
+        assert!(f.verb(v), "{v}");
+        assert_eq!(f.note.take().as_deref(), Some(want), "{v}");
+        assert_eq!(f.last_error, None, "{v}");
+        assert_eq!(f.state.playhead, 7, "{v}");
+        assert_eq!((f.state.undo_depth(), f.dirty(), f.marks(), f.state.selection), (depth, dirty, marks, sel), "{v}");
+        assert_eq!(f.state.timeline, tl, "{v}");
+    }
+    println!("striamarkerfind: matches listed, nothing moved");
+}
+
+/// More than six matches list the first six in time order then `, and <k> more`.
+#[test]
+fn striamarkerfind_more_than_six() {
+    let mut f = striamarkerjumpkeys_face();
+    for i in 0..8 {
+        f.state.timeline = f.state.timeline.mark(i * 2, &format!("Take {i}")).unwrap();
+    }
+    assert!(f.verb("marker-find take"));
+    let want = "marker-find take: 8 markers: Take 0 at 00:00:00:00, Take 1 at 00:00:00:02, Take 2 at 00:00:00:04, Take 3 at 00:00:00:06, Take 4 at 00:00:00:08, Take 5 at 00:00:00:10, and 2 more";
+    assert_eq!(f.note.take().as_deref(), Some(want));
+    assert_eq!(f.state.undo_depth(), 0);
+    println!("striamarkerfind: six then the rest counted");
+}
+
+/// No match is a note; the bare or blank word is refused by name; `marker-findx` is not the word; marker-info keeps its
+/// wording through the lifted fn.
+#[test]
+fn striamarkerfind_none_and_usage() {
+    let mut f = striamarkerjumpkeys_face();
+    assert!(f.verb("marker-find scene"));
+    assert_eq!(f.note.take().as_deref(), Some("marker-find scene: no marker name holds 'scene'"));
+    f.state.timeline = f.state.timeline.mark(12, "M1").unwrap();
+    assert!(f.verb("marker-find scene"));
+    assert_eq!(f.note.take().as_deref(), Some("marker-find scene: no marker name holds 'scene'"));
+    assert_eq!(f.last_error, None);
+    for v in ["marker-find", "marker-find   "] {
+        assert!(f.verb(v), "{v}");
+        assert_eq!(f.last_error.take().as_deref(), Some("marker-find: usage: marker-find <text>"), "{v}");
+        assert_eq!(f.note, None, "{v}");
+    }
+    assert!(!f.verb("marker-findx"));
+    f.state.seek(12);
+    assert!(f.verb("marker-info"));
+    assert_eq!(f.note.take().as_deref(), Some("marker-info: M1 at 00:00:00:12, 1 of 1"));
+    assert_eq!(f.state.undo_depth(), 0);
+    println!("striamarkerfind: none noted, bare refused");
+}
