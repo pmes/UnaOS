@@ -197,7 +197,7 @@ fn token(face: &Face, tok: &str) -> Option<Vec<SMessage>> {
         }
         ["wheel", n] => SMessage::BrowserScroll(0.0, -nle_face::WHEEL_STEP * px(n)?, 0),
         [v] if nle_face::VERBS.contains(v) => SMessage::Input { target: SURFACE.into(), text: v.to_string() },
-        [w @ ("kind" | "ease" | "dur" | "gap" | "track+" | "track-" | "pan" | "help" | "opacity" | "tc" | "history" | "close-gaps" | "proxy" | "recover" | "undo" | "redo" | "target" | "pan-key" | "opacity-key" | "seqrate" | "export-up" | "export-down" | "seq-holes" | "export-drop" | "opacity-ease"), arg] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {arg}") }, ["color", b, c, s] => SMessage::Input { target: SURFACE.into(), text: format!("color {b} {c} {s}") }, // STRIACOLORLIFT (SR869): `color:<b>:<c>:<s>` (file tail); STRIATRANSITIONLENGTH (SR870): `dur:7`; STRIAOPACITYFACE (SR898): `opacity:50`; STRIAAUTOSAVEKEEPREAD (SR933): `recover:1` (file tail); NLETRANSITIONFACE (SR691): `kind:W007`, `ease:in`; STRIAINSERTMARKSKEYSNEXT (SR985): `target:V2`; STRIAOPACITYKEYSFACE (SR9085): `opacity-key:40`; STRIASEQFACE (SR9088): `seqrate:12`, `seqrate:25/2`; STRIAEXPORTNAMES (SR9124): `export-up:2` / `export-down:1`; STRIAEXPORTREORDERKEY (SR9142): `export-drop:2`; STRIAOPACITYEASE (SR9192): `opacity-ease:hold`
+        [w @ ("kind" | "ease" | "dur" | "gap" | "track+" | "track-" | "pan" | "help" | "opacity" | "tc" | "history" | "close-gaps" | "proxy" | "recover" | "undo" | "redo" | "target" | "pan-key" | "opacity-key" | "seqrate" | "export-up" | "export-down" | "seq-holes" | "export-drop" | "opacity-ease" | "keys-save" | "keys-save!" | "keys-load"), arg] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {arg}") }, ["color", b, c, s] => SMessage::Input { target: SURFACE.into(), text: format!("color {b} {c} {s}") }, // STRIACOLORLIFT (SR869): `color:<b>:<c>:<s>` (file tail); STRIATRANSITIONLENGTH (SR870): `dur:7`; STRIAOPACITYFACE (SR898): `opacity:50`; STRIAAUTOSAVEKEEPREAD (SR933): `recover:1` (file tail); NLETRANSITIONFACE (SR691): `kind:W007`, `ease:in`; STRIAINSERTMARKSKEYSNEXT (SR985): `target:V2`; STRIAOPACITYKEYSFACE (SR9085): `opacity-key:40`; STRIASEQFACE (SR9088): `seqrate:12`, `seqrate:25/2`; STRIAEXPORTNAMES (SR9124): `export-up:2` / `export-down:1`; STRIAEXPORTREORDERKEY (SR9142): `export-drop:2`; STRIAOPACITYEASE (SR9192): `opacity-ease:hold`; STRIAKEYSLIVE (SR9195): `keys-save:<path>` / `keys-load:<path>`
         [w @ ("insert" | "overwrite" | "insert-all"), reel, a, b] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {reel} {a} {b}") }, // STRIAINSERTOVERWRITE (SR852): `insert:A:13:23` (frames: `:` is the token separator); STRIAGAPCLOSE (SR857): `gap:5`; STRIATRACKADDREMOVE (SR856): `track+:audio`, `track-:V2`
         ["track-gain", db] => SMessage::Input { target: SURFACE.into(), text: format!("track-gain {db}") }, // STRIATRACKGAIN (SR864): `track-gain:-6`
         ["crop", l, t, r, b] => SMessage::Input { target: SURFACE.into(), text: format!("crop {l} {t} {r} {b}") }, // STRIACROP (SR867): `crop:250:0:250:0`, the selected clip's crop
@@ -3931,5 +3931,22 @@ mod striaopacityease_tests {
         let errors = drive(&mut face, "opacity-ease:fast");
         assert!(!errors.is_empty(), "an unknown leave is refused");
         println!("striaopacityease: --do opacity-ease:hold, opacity-ease:fast -> {errors:?}");
+// ---- STRIAKEYSLIVE (LEDGER SR9195): `--do keys-save:<path>` / `keys-load:<path>` reach the face's typed words (named tail block) ----
+
+#[cfg(test)]
+mod striakeyslive_tests {
+    use super::*;
+
+    /// STRIAKEYSLIVE M3: a `keys-save:<p>` / `keys-save!:<p>` / `keys-load:<p>` token is the one typed word the window sends
+    /// (`Input { SURFACE, "<word> <p>" }`); no file is written.
+    #[test]
+    fn striakeyslive_do_keys_save_token() {
+        let (tl, src) = nle_face::synth_fixture();
+        let face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        for w in ["keys-save", "keys-save!", "keys-load"] {
+            let msgs = token(&face, &format!("{w}:mine.keys")).expect("a token");
+            assert!(matches!(msgs.as_slice(), [SMessage::Input { target, text }] if target == SURFACE && *text == format!("{w} mine.keys")), "{w}: {msgs:?}");
+        }
+        println!("striakeyslive witness: keys-save / keys-save! / keys-load tokens");
     }
 }

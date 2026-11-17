@@ -18895,4 +18895,86 @@ fn striaentryhint_hint_paints_dim_after_the_entry() {
     assert!(off.entry_hint().is_some());
     assert_eq!(off.paint(), blank, "labels off: byte-identical");
     println!("striaentryhint: empty -> none, `tc ` -> 4 candidates (kept while cycling), `goto ` -> its usage, labels off identical");
+// ---- STRIAKEYSLIVE (LEDGER SR9195): keys-save / keys-load from the window, `reset` in a keys file (named tail block) ----
+
+/// A first line `reset` (comments may precede it) clears the built-in map: the file defines the whole table. `reset`
+/// after a chord line or twice, and a table no chord of which reaches `help`, are refused by name; the built-in map kept.
+#[test]
+fn striakeyslive_reset_defines_the_whole_table() {
+    let mut f = striakeysconfig_face().with_keys("# mine\n\nreset\nq = play\nSpace = help\n");
+    assert!(f.last_error.is_none(), "{:?}", f.last_error);
+    assert_eq!(f.keys(), &[("q".to_string(), "play"), (" ".to_string(), "help")][..]);
+    assert!(!f.on(&bandy::SMessage::BrowserText("j".into())), "j is not in the table");
+    assert!(f.on(&bandy::SMessage::BrowserText("q".into())));
+    assert!(f.playing);
+    for (text, want) in [
+        ("q = play\nreset\n", "keys: line 2: \"reset\" must be the first line"),
+        ("reset\nreset\n? = help\n", "keys: line 2: \"reset\" must be the first line"),
+        ("j =\nreset\n", "keys: line 2: \"reset\" must be the first line"),
+        ("reset\nq = play\n", "keys: no chord reaches \"help\""),
+        ("? =\n", "keys: no chord reaches \"help\""),
+    ] {
+        let f = striakeysconfig_face().with_keys(text);
+        assert_eq!(f.last_error.as_deref(), Some(want), "{text:?}");
+        assert!(striakeysconfig_is_builtin(&f), "{text:?}: the built-in map kept");
+    }
+    let f = striakeysconfig_face().with_keys("? =\nh = help\n");
+    assert!(f.last_error.is_none(), "{:?}", f.last_error);
+    println!("striakeyslive: reset -> {} rows; misplaced reset / no help refused", 2);
+}
+
+/// A table made after `reset` dumps as `reset` + its rows (no `# unbound`) and reads back to the same table in the same
+/// order; the built-in table's dump stays the plain one.
+#[test]
+fn striakeyslive_dump_of_a_reset_table_starts_with_reset() {
+    let builtin = stria::nle_face::parse_keys("").expect("the built-in map");
+    assert!(!stria::nle_face::keys_dump(&builtin).contains("reset"));
+    let t = stria::nle_face::parse_keys("reset\nq = play\nSpace = help\nj = stop\n").expect("a reset table");
+    let text = stria::nle_face::keys_dump(&t);
+    assert!(text.starts_with("reset\n"), "{text}");
+    assert!(!text.contains("# unbound"), "{text}");
+    assert!(text.contains("Space = help\n"), "{text}");
+    assert_eq!(stria::nle_face::parse_keys(&text), Ok(t));
+    println!("striakeyslive: reset dump -> {} lines, loads back", text.lines().count());
+}
+
+/// `keys-save <p>` writes THE dump of the face's table and never overwrites (refused by name; `keys-save! <p>` does);
+/// `keys-load <p>` replaces the table through THE parser; a refusal keeps the table in use. View-only: not dirty.
+#[test]
+fn striakeyslive_keys_save_and_load_from_the_window() {
+    let dir = common::fresh_dir("striakeyslive", "save");
+    let p = dir.join("mine.keys");
+    let ps = p.display().to_string();
+    let say = |f: &mut stria::nle_face::Face, w: &str| f.on(&bandy::SMessage::Input { target: stria::nle_face::SURFACE.into(), text: w.into() });
+    let mut f = striakeysconfig_face();
+    let tl0 = f.state.timeline.clone();
+    assert!(say(&mut f, &format!("keys-save {ps}")));
+    assert!(f.last_error.is_none(), "{:?}", f.last_error);
+    assert_eq!(std::fs::read_to_string(&p).unwrap(), stria::nle_face::keys_dump(f.keys()));
+    std::fs::write(&p, "mine").unwrap();
+    assert!(say(&mut f, &format!("keys-save {ps}")));
+    assert_eq!(f.last_error.take().as_deref(), Some(format!("keys-save: {ps}: exists (keys-save! {ps} overwrites)").as_str()));
+    assert_eq!(std::fs::read_to_string(&p).unwrap(), "mine", "never overwritten silently");
+    assert!(say(&mut f, &format!("keys-save! {ps}")));
+    assert!(f.last_error.is_none(), "{:?}", f.last_error);
+    assert_eq!(std::fs::read_to_string(&p).unwrap(), stria::nle_face::keys_dump(f.keys()));
+    let q = dir.join("two.keys");
+    std::fs::write(&q, "reset\n? = help\nq = play\n").unwrap();
+    assert!(say(&mut f, &format!("keys-load {}", q.display())));
+    assert!(f.last_error.is_none(), "{:?}", f.last_error);
+    assert_eq!(f.keys().len(), 2);
+    assert!(!f.dirty(), "the document is not the table");
+    assert_eq!(f.state.timeline, tl0);
+    let bad = dir.join("bad.keys");
+    std::fs::write(&bad, "q = fly\n").unwrap();
+    assert!(say(&mut f, &format!("keys-load {}", bad.display())));
+    assert_eq!(f.last_error.take(), Some(format!("keys-load: {}: keys: line 1: unknown action \"fly\"", bad.display())));
+    assert_eq!(f.keys().len(), 2, "the table in use kept");
+    let none = dir.join("none.keys");
+    assert!(say(&mut f, &format!("keys-load {}", none.display())));
+    assert!(f.last_error.take().is_some_and(|e| e.starts_with(&format!("keys-load: {}: ", none.display()))));
+    assert_eq!(f.keys().len(), 2);
+    assert!(say(&mut f, "keys-save"));
+    assert_eq!(f.last_error.take().as_deref(), Some("keys-save: no path"));
+    println!("striakeyslive: keys-save / keys-save! / keys-load through Face::verb");
 }
