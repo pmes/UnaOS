@@ -88,6 +88,7 @@ impl view::Text for Labels<'_> { fn width(&self, s: &str) -> Option<f32> { Some(
         let (w, h, order) = (c.w, c.h, po(c.order));
         shaped(self.0, self.1, s).paint(&mut c.px, w, h, w as usize * 4, order, x, baseline, LABEL, clip); // STRIAPERFLABELSHAPE (SR935): a cached line by text (file tail)
     }
+    fn width(&mut self, s: &str) -> Option<f32> { Some(self.0.width(s)) } // STRIATRACKHEIGHTFIT (SR9332): the label shaper's advance, the one measure the view's label fit reads (timeline_core view tail)
 }
 
 /// Paint the editor on a `w` x `h` canvas in `order` (see the module docs). `labels` names the clips (and the
@@ -16323,6 +16324,7 @@ impl Face {
 // `Ctrl+Alt+minus` / `Ctrl+Alt+equal` / `Ctrl+Alt+0` (KEYS, GTK's chord names) send SR9290's `rows-` / `rows+` / `rows0`: VERBS
 // words, so `Face::key` hands them to `Face::verb` (view state only: no undo step, not dirty). The help names them (HELP).
 // The clip label's place on a short row is timeline_core view's `Layout::label_baseline`.
+// STRIATRACKHEIGHTFIT (LEDGER SR9332): `Labels::width` hands the view `TextStyle::width`, so a label a widget rises into moves to the columns it leaves.
 
 #[cfg(test)]
 mod striatrackheightmore_tests {

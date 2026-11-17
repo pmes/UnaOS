@@ -286,6 +286,7 @@ impl Canvas {
 /// with no font passes none and the paint is the rects alone).
 pub trait Text {
     fn text(&mut self, c: &mut Canvas, s: &str, x: f32, baseline: f32, clip: (i32, i32)); fn width(&self, _s: &str) -> Option<f32> { None } // STRIACLIPNAMESET (SR9251): the advance of `s` in px; none (the default): labels are not fitted (file tail)
+    fn width(&mut self, _s: &str) -> Option<f32> { None } // STRIATRACKHEIGHTFIT (SR9332): the face's advance of `s`, none with no measure (file tail)
 }
 
 /// Paint the editor on a `w` x `h` canvas in `order`. `labels` names the clips (and the seconds on the ruler); `preview`
@@ -333,9 +334,10 @@ pub fn paint_in(st: &EditorState, l: Layout, order: Order, mut labels: Option<&m
             c.rect(x0 + 1, y0 + 2, x1 - 1, y1 - 2, off_colour(opacity_colour(clip_colour(clip.src.0, track.kind), ROW[row % 2], clip.opacity_at(st.playhead)), ROW[row % 2], clip.off)); paint_label(&mut c, clip, x0, x1, y0); // STRIAOPACITYKEYSFACE (SR9085): a keyed clip's shade is its curve at the playhead; STRIACLIPDISABLE (SR9199): an off clip's body dimmed (file tail); STRIACLIPLABEL (SR9203): a labelled body's stripe (file tail)
             if let Some(p) = peaks.filter(|_| track.kind == Kind::Audio) { paint_peaks(&mut c, &l, (x0 + 1, y0 + 2, x1 - 1, y1 - 2), clip, tl.tb, p); } // STRIAWAVEFORM (SR827): the clip's peaks over its body (file tail)
             if let Some(p) = peaks.filter(|_| track.kind == Kind::Video) { paint_strip(&mut c, &l, (x0 + 1, y0 + 2, x1 - 1, y1 - 2), clip, p); } // STRIATHUMBNAILS (SR839): the clip's src_in frame at its body's left (file tail) // STRIAOPACITYFACE (SR898): the body at its opacity (file tail) pan_tick(&mut c, track.kind, clip, x0, x1, y0); // STRIAPANFACE (SR897): the audio clip's pan tick, nothing at centre (file tail) paint_crop_badge(&mut c, clip.crop, x0, x1, y0); // STRIACROPFACE (SR900): a cropped clip's badge (file tail); STRIATHUMBNAILS (SR839): the clip's src_in frame at its body's left; STRIATHUMBNAILSMORE (SR949): a wide body's filmstrip and tail (file tail)
-            if let (Some(text), Some(src), Some(by)) = (labels.as_mut(), tl.source(clip.src), l.label_baseline(tl, row, x0, x1)) { // STRIATRACKHEIGHTMORE (SR9308): the label's place reads the row, dropped where a widget rises into it (file tail)
+            if let (Some((lx, by, lclip)), Some(text), Some(src)) = (l.label_baseline(tl, row, x0, x1, labels.as_mut().and_then(|t| t.width(LABEL_FIT_PROBE))), labels.as_mut(), tl.source(clip.src)) { // STRIATRACKHEIGHTFIT (SR9332): a label a widget rises into takes the columns it leaves; STRIATRACKHEIGHTMORE (SR9308): the label's place reads the row, dropped where a widget rises into it (file tail)
                 let label = if src.size_policy == crate::SizePolicy::Letterbox { alloc::string::String::from(clip.shown(&src.reel)) } else { alloc::format!("{} {}", clip.shown(&src.reel), src.size_policy.name()) }; // NLESIZEPOLICYUI (SR402): the reel's policy as a token; STRIACLIPNAME (SR9221): a named clip shows its name in place of the reel (timeline_core lib.rs tail)
                 let shown = fit_name(&**text, clip.shown(&src.reel), leave_label(off_label(opacity_label(label, clip.opacity_at(st.playhead)), clip.off), clip.opacity_keys.leave_at(clip.key_tick(st.playhead))), (x1 - 1 - (x0 + 4)) as f32); text.text(&mut c, &shown, x0 as f32 + 4.0, by, ((x0 + 1) as i32, (x1 - 1) as i32)); // STRIAOPACITYEASEFACE (SR9212): a leave that is not linear under the playhead joins the label; STRIAOPACITYKEYSFACE (SR9085): a keyed clip's label reads its curve at the playhead; STRIAOPACITYMORE (SR958): the label names a non-opaque clip's percent (file tail); STRIACLIPOFFMORE (SR9219): an off clip's label says `off` (file tail); STRIACLIPNAMESET (SR9251): a named clip's label that does not fit ends in an ellipsis (file tail); STRIALABELELIDE (SR9271): every label fitted, tokens kept whole (file tail)
+                text.text(&mut c, &opacity_label(label, clip.opacity_at(st.playhead)), lx, by, lclip); // STRIAOPACITYKEYSFACE (SR9085): a keyed clip's label reads its curve at the playhead; STRIAOPACITYMORE (SR958): the label names a non-opaque clip's percent (file tail)
             }
             paint_gain_fades(&mut c, &l, (x0 + 1, y0 + 2, x1 - 1, y1 - 2), clip); // STRIACLIPGAINFACE (SR838): the gain line and fade ramps over the body (file tail)
         }
@@ -10447,24 +10449,36 @@ pub const LABEL_BASELINE: i64 = 15;
 pub const LABEL_DESCENT: i64 = 4;
 
 impl Layout {
-    /// STRIATRACKHEIGHTMORE: the baseline of the label of a clip at columns `x0..x1` on row `row`: `row_y + LABEL_BASELINE`,
-    /// or `None` when the row's body cannot hold it, or when a transition widget of the row ([`Layout::transition_rect`])
-    /// meets the label's columns (`x0 + 1 .. x1 - 1`, its clip) with its top above the label's foot.
-    pub fn label_baseline(&self, tl: &Timeline, row: usize, x0: i64, x1: i64) -> Option<f32> {
+    /// STRIATRACKHEIGHTMORE: the place of the label of a clip at columns `x0..x1` on row `row`, `(x, baseline, clip
+    /// columns)`: `(x0 + 4, row_y + LABEL_BASELINE, (x0 + 1, x1 - 1))`, or `None` when the row's body cannot hold it.
+    /// STRIATRACKHEIGHTFIT (SR9332): where transition widgets of the row ([`Layout::transition_rect`]) meet the label's
+    /// columns with their top above the label's foot, the label takes the widest column run they leave (`free_run`) when
+    /// it holds `fit` (the face's width of [`LABEL_FIT_PROBE`]) past the 3 px inset; `None` with no room or no measure.
+    pub fn label_baseline(&self, tl: &Timeline, row: usize, x0: i64, x1: i64, fit: Option<f32>) -> Option<(f32, f32, (i32, i32))> {
         let b = self.row_y(row) + LABEL_BASELINE;
         let foot = b + LABEL_DESCENT;
         if foot > self.row_y(row) + self.row_h as i64 - 2 {
             return None;
         }
+        let (lo, hi) = (x0 + 1, x1 - 1);
+        let mut blocks: Vec<(i64, i64)> = Vec::new();
         if let Some(tr) = tl.tracks.get(row).filter(|_| row < self.rows) {
             for t in &tr.transitions {
                 let (wx0, wy0, wx1, _) = self.transition_rect(row, t);
-                if wy0 < foot && wx0 < x1 - 1 && wx1 > x0 + 1 {
-                    return None;
+                if wy0 < foot && wx0 < hi && wx1 > lo {
+                    blocks.push((wx0, wx1));
                 }
             }
         }
-        Some(b as f32)
+        if blocks.is_empty() {
+            return Some((x0 as f32 + 4.0, b as f32, (lo as i32, hi as i32)));
+        }
+        let (rlo, rhi) = free_run(lo, hi, &mut blocks);
+        let fit = fit?;
+        if ((rhi - rlo - 3) as f32) < fit {
+            return None;
+        }
+        Some(((rlo + 3) as f32, b as f32, (rlo as i32, rhi as i32)))
     }
 }
 
@@ -10511,7 +10525,7 @@ mod striatrackheightmore_tests {
             for (row, tr) in st.timeline.tracks.iter().enumerate() {
                 for c in &tr.clips {
                     let want = (m.row_y(row) + LABEL_BASELINE) as f32;
-                    assert_eq!(m.label_baseline(&st.timeline, row, m.x_of(c.at), m.x_of(c.end())), Some(want), "row {row} at {} row_h {}", c.at, m.row_h);
+                    assert_eq!(m.label_baseline(&st.timeline, row, m.x_of(c.at), m.x_of(c.end()), None), Some((m.x_of(c.at) as f32 + 4.0, want, ((m.x_of(c.at) + 1) as i32, (m.x_of(c.end()) - 1) as i32))), "row {row} at {} row_h {}", c.at, m.row_h);
                 }
             }
         }
@@ -10528,13 +10542,137 @@ mod striatrackheightmore_tests {
         let s = Layout::of_role(Role::Tracks, 320, 96, &st).with_rows(Role::Tracks, 24);
         let v1 = &st.timeline.tracks[0].clips;
         let (a, b) = (&v1[0], &v1[1]);
-        assert_eq!(s.label_baseline(&st.timeline, 0, s.x_of(b.at), s.x_of(b.end())), None, "B lies under the widget");
-        assert_eq!(s.label_baseline(&st.timeline, 0, s.x_of(a.at), s.x_of(a.end())), Some((s.row_y(0) + LABEL_BASELINE) as f32));
+        assert_eq!(s.label_baseline(&st.timeline, 0, s.x_of(b.at), s.x_of(b.end()), None), None, "B lies under the widget");
+        assert_eq!(s.label_baseline(&st.timeline, 0, s.x_of(a.at), s.x_of(a.end()), None).map(|p| p.1), Some((s.row_y(0) + LABEL_BASELINE) as f32));
         let c = &st.timeline.tracks[1].clips[0];
-        assert_eq!(s.label_baseline(&st.timeline, 1, s.x_of(c.at), s.x_of(c.end())), Some((s.row_y(1) + LABEL_BASELINE) as f32));
+        assert_eq!(s.label_baseline(&st.timeline, 1, s.x_of(c.at), s.x_of(c.end()), None).map(|p| p.1), Some((s.row_y(1) + LABEL_BASELINE) as f32));
         let got = labels(&st, s);
         assert_eq!(got.iter().filter(|(t, _)| t == "B").count(), 0, "no label call for B");
         assert_eq!(got.iter().filter(|(t, _)| t == "A").count(), 2);
         std::println!("striatrackheightmore: 24 px labels {got:?}");
+    }
+}
+
+// ---- STRIATRACKHEIGHTFIT (LEDGER SR9332): a dropped label takes the columns the widget leaves (named tail block) ----
+// SR9308 dropped the label of a clip a transition widget rises into on a short row. The painter elides nothing and the core
+// measures no text: the one width measure is the face's (stria's `TextStyle::width`, behind the label hook's defaulted
+// [`Text::width`]). [`Layout::label_baseline`] now places such a label in the widest column run the widgets leave inside its
+// clip when that run holds three characters ([`LABEL_FIT_PROBE`]) at the face's measure; with no measure (the kernel's
+// `ViewLabels`, the recorders) or no room the drop stays. With no widget in the way the place is today's, so at 40 and 64 px
+// every golden is byte-identical.
+
+/// STRIATRACKHEIGHTFIT: the three characters a free column run must hold for a label to move into it.
+pub const LABEL_FIT_PROBE: &str = "000";
+
+/// STRIATRACKHEIGHTFIT: the widest run of `lo..hi` the intervals `blocks` (`[b0, b1)`) leave free, the leftmost on a tie
+/// (`(lo, lo)` when none is free).
+fn free_run(lo: i64, hi: i64, blocks: &mut [(i64, i64)]) -> (i64, i64) {
+    blocks.sort_unstable();
+    let (mut best, mut at) = ((lo, lo), lo);
+    for &(b0, b1) in blocks.iter() {
+        let end = b0.min(hi);
+        if end - at > best.1 - best.0 {
+            best = (at, end);
+        }
+        at = at.max(b1);
+    }
+    if hi - at > best.1 - best.0 {
+        best = (at, hi);
+    }
+    best
+}
+
+#[cfg(test)]
+mod striatrackheightfit_tests {
+    extern crate std;
+    use super::*;
+    use crate::{Clip, Timeline};
+
+    /// Every clip label call `paint_in` makes, `(text, x, baseline, clip)`; measures `per` px a char (none at `None`).
+    struct Rec(Vec<(alloc::string::String, f32, f32, (i32, i32))>, Option<f32>);
+    impl Text for Rec {
+        fn text(&mut self, _: &mut Canvas, s: &str, x: f32, baseline: f32, clip: (i32, i32)) {
+            self.0.push((alloc::string::String::from(s), x, baseline, clip));
+        }
+        fn width(&mut self, s: &str) -> Option<f32> {
+            self.1.map(|per| per * s.chars().count() as f32)
+        }
+    }
+
+    /// V1 A[13,23)@0 -> B[0,10)@10 with a dissolve of 4 on the cut at 10; V2 A[0,20)@0, no transition.
+    fn fixture() -> EditorState {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        let b = tl.add_source("B", 50);
+        tl.add_track(Kind::Video);
+        tl.add_track(Kind::Video);
+        tl.tracks[0].clips = alloc::vec![Clip::new(a, 13, 23, 0), Clip::new(b, 0, 10, 10)];
+        tl.tracks[1].clips = alloc::vec![Clip::new(a, 0, 20, 0)];
+        let tl = tl.add_transition(0, 10, TransitionKind::Dissolve, 4).unwrap();
+        EditorState::new(tl)
+    }
+
+    fn labels(st: &EditorState, l: Layout, per: Option<f32>) -> Vec<(alloc::string::String, f32, f32, (i32, i32))> {
+        let mut rec = Rec(Vec::new(), per);
+        paint_in(st, l, Order::Rgba, Some(&mut rec), None);
+        rec.0.into_iter().filter(|(s, ..)| s == "A" || s == "B").collect()
+    }
+
+    /// At 40 and 64 px a measuring face and a face with no measure make the same label calls, each at today's place.
+    #[test]
+    fn striatrackheightfit_default_place_unchanged() {
+        let st = fixture();
+        let l = Layout::of(320, 160, &st);
+        for m in [l, l.with_rows(Role::Whole, 64)] {
+            for (row, tr) in st.timeline.tracks.iter().enumerate() {
+                for c in &tr.clips {
+                    let (x0, x1) = (m.x_of(c.at), m.x_of(c.end()));
+                    let want = Some((x0 as f32 + 4.0, (m.row_y(row) + LABEL_BASELINE) as f32, ((x0 + 1) as i32, (x1 - 1) as i32)));
+                    assert_eq!(m.label_baseline(&st.timeline, row, x0, x1, Some(18.0)), want, "row {row} at {} row_h {}", c.at, m.row_h);
+                    assert_eq!(m.label_baseline(&st.timeline, row, x0, x1, None), want);
+                }
+            }
+            let got = labels(&st, m, Some(6.0));
+            assert_eq!(got.len(), 3);
+            assert_eq!(got, labels(&st, m, None));
+        }
+    }
+
+    /// At 24 px, zoom 8, the widget spans x 80..112 over B (x 80..160): B's label moves to x 115, clip (112, 159), at
+    /// today's baseline; A beside it and V2's A keep today's place.
+    #[test]
+    fn striatrackheightfit_label_moves_right_of_widget() {
+        let st = fixture();
+        let s = Layout::of_role(Role::Tracks, 320, 96, &st).with_rows(Role::Tracks, 24);
+        let (wx0, _, wx1, _) = s.transition_rect(0, &st.timeline.tracks[0].transitions[0]);
+        assert_eq!((wx0, wx1), (80, 112));
+        let v1 = &st.timeline.tracks[0].clips;
+        let (a, b) = (&v1[0], &v1[1]);
+        let by = (s.row_y(0) + LABEL_BASELINE) as f32;
+        assert_eq!(s.label_baseline(&st.timeline, 0, s.x_of(b.at), s.x_of(b.end()), Some(18.0)), Some((115.0, by, (112, 159))));
+        assert_eq!(s.label_baseline(&st.timeline, 0, s.x_of(a.at), s.x_of(a.end()), Some(18.0)), Some((4.0, by, (1, 79))));
+        let got = labels(&st, s, Some(6.0));
+        let bs: Vec<_> = got.iter().filter(|(t, ..)| t == "B").collect();
+        assert_eq!(bs.len(), 1, "one label call for B");
+        assert_eq!((bs[0].1, bs[0].2, bs[0].3), (115.0, by, (112, 159)));
+        assert_eq!(got.iter().filter(|(t, ..)| t == "A").count(), 2);
+        std::println!("striatrackheightfit: 24 px labels {got:?}");
+    }
+
+    /// With no measure (the kernel's hook) or a run too narrow for three characters, B keeps SR9308's drop.
+    #[test]
+    fn striatrackheightfit_no_measure_or_no_room_drops() {
+        let st = fixture();
+        let s = Layout::of_role(Role::Tracks, 320, 96, &st).with_rows(Role::Tracks, 24);
+        let b = &st.timeline.tracks[0].clips[1];
+        assert_eq!(s.label_baseline(&st.timeline, 0, s.x_of(b.at), s.x_of(b.end()), None), None);
+        assert_eq!(s.label_baseline(&st.timeline, 0, s.x_of(b.at), s.x_of(b.end()), Some(300.0)), None);
+        for per in [None, Some(100.0)] {
+            let got = labels(&st, s, per);
+            assert_eq!(got.iter().filter(|(t, ..)| t == "B").count(), 0, "no label call for B at {per:?}");
+            assert_eq!(got.iter().filter(|(t, ..)| t == "A").count(), 2);
+        }
+        assert_eq!(free_run(0, 10, &mut [(2, 4), (6, 8)]), (0, 2));
+        assert_eq!(free_run(0, 10, &mut [(0, 10)]), (0, 0));
     }
 }
