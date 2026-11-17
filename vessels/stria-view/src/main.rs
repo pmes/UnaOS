@@ -654,6 +654,7 @@ fn transport() -> TetraNode {
         button("fill-gaps", "Fill Gaps"), // STRIAFILLGAPSALL (SR9420): every gap on the selection's track filled, one undo step (THE `fill-gaps` verb)
         button("clip-info", "Clip ?"), // STRIACLIPINFO (SR9422): notes the primary selected clip (reel, track, place, length, source range)
         button("track-info", "Track ?"), // STRIATRACKINFO (SR9423): the selection's track (or the highest video track) on the note
+        button("marks-info", "Marks ?"), // STRIAMARKSINFO (SR9425): the export marks described on the note (THE `marks-info` verb)
         TetraNode::TextField { id: nle_face::HELP_FIELD.into(), placeholder: "find a key".into(), action: quartzite::tetra::TextAction::ConsoleInput, secret: false }, button("headers", "Hdr"), button("label", "Label"), button("loop", "Loop"), button("heal", "Heal"), button("through", "Through"), button("goto-sel", "Go Sel"), button("through-marks", "Thru Marks"), button("goto-edit", "Go Edit"), button("goto-redo", "Go Redo"), button("track-clear", "Clear Track"), button("goto-saved", "Go Saved"), button("changed", "Changed ?"), button("track-clear-after", "Clear After"), button("track-clear-before", "Clear Before"), button("track-clear-marks", "Clear Marks Span"), button("track-cut-marks", "Cut Marks Span"), button("help", "?"), // STRIAUNDOHISTORY (SR876): the undo history on the message line; NLE5DKEYSHELPBUTTON (SR765): the keys help overlay on / off (THE `help` verb, like `?`); STRIAAUDIOCROSSFADE (SR860): Xfade puts / takes the selected audio clip's head crossfade; STRIAXFADECURVEBUTTON (SR925): Curve swaps its curve linear / equal; STRIAHELPMORE (SR977): the help query field before it; STRIATRACKSTHREE (SR9038): the track header column on / off; STRIACLIPLABEL (SR9203): the selection's colour label stepped (THE `label` verb); STRIAPLAYLOOP (SR9253): the play loop on / off (THE `loop` verb); STRIACLIPHEAL (SR9261): the selected through edits healed (THE `heal` verb); STRIACLIPHEALMORE (SR9281): every clip on a through edit selected (THE `through` verb); STRIAGOTOSELECTION (SR9288): the playhead to the selection (THE `goto-sel` verb); STRIATHROUGHMARK (SR9299): the through edits' dashed ticks shown / hidden (THE `through-marks` verb); STRIAGOTOEDIT (SR9305): the playhead to where the last edit changed the timeline (THE `goto-edit` verb); STRIAGOTOREDO (SR9326): the playhead to where the next redo changes the timeline (THE `goto-redo` verb); STRIATRACKCLEAR (SR9321): the selected clip's track emptied (THE `track-clear` verb); STRIAGOTOSAVED (SR9344): the playhead to where the timeline differs from the saved one (THE `goto-saved` verb); STRIACHANGEDNOTE (SR9360): a note of how the timeline differs from the saved one (THE `changed` verb); STRIATRACKCLEARSIDE (SR9359): the selected clip's track cleared after / before the playhead (THE `track-clear-after` / `track-clear-before` verbs); STRIATRACKCLEARMARKS (SR9380): the selected clip's track cleared between the export marks (THE `track-clear-marks` verb); STRIATRACKCUTMARKS (SR9407): the selected clip's track cut between the export marks, the span closed (THE `track-cut-marks` verb)
     ])
 }
@@ -1715,7 +1716,7 @@ mod striaopacityface_tests {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
         let n = ids.len();
-        let p = ids.iter().position(|i| i == "opacity-").expect("opacity-"); assert_eq!(&ids[p1013..p + 5], &["opacity-".to_string(), "opacity+".to_string(), "opacity-key".to_string()]); // fold: the position-free form (sibling pins went stale); STRIATRACKCUTMARKS (SR9407): `track-cut-marks` now sits before help too
+        let p = ids.iter().position(|i| i == "opacity-").expect("opacity-"); assert_eq!(&ids[p101318..p + 6], &["opacity-".to_string(), "opacity+".to_string(), "opacity-key".to_string()]); // fold: the position-free form (sibling pins went stale); STRIATRACKCUTMARKS (SR9407): `track-cut-marks` now sits before help too; STRIAMARKSINFO (SR9425): one more button before help
         let errors = drive(&mut face, "opacity+");
         assert!(errors.is_empty(), "{errors:?}"); assert_eq!(face.message_text().as_deref(), Some("opacity: 60 %")); // STRIAOPACITYNEXT (SR993): the step's percent is a note, not an error
         assert_eq!(face.state.selected().map(|c| c.opacity), Some(60));
@@ -3678,7 +3679,7 @@ mod striaopacitykeysface_tests {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
         let n = ids.len();
-        let p = ids.iter().position(|i| i == "opacity-key").expect("opacity-key"); assert_eq!((&ids[p..p + 2], ids[n - 1]8.as_str())5, (&["opacity-key".to_string(), "opacity-unkey".to_string()][..], "help")); // fold: the position-free form (sibling pins went stale); STRIATRACKCUTMARKS (SR9407): the cut button sits before help too
+        let p = ids.iter().position(|i| i == "opacity-key").expect("opacity-key"); assert_eq!((&ids[p..p + 2], ids[n - 1]816.as_str())513, (&["opacity-key".to_string(), "opacity-unkey".to_string()][..], "help")); // fold: the position-free form (sibling pins went stale); STRIATRACKCUTMARKS (SR9407): the cut button sits before help too; STRIAMARKSINFO (SR9425): one more button before help
         let errors = drive(&mut face, "opacity-unkey");
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(face.message_text().as_deref(), Some("opacity key cleared at 12"));
@@ -6025,8 +6026,8 @@ mod striamarksnudge_tests {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
         let n = ids.len();
-        assert_eq!(&ids[n - 13..n - 7], &["in-", "in+", "out-", "out+", "marks-here", "in--"].map(String::from)); // STRIAMARKSGOTO (SR9388): two more buttons before help; STRIAMARKSALL (SR9352): one more button before help; STRIAMARKSNUDGETEN (SR9338): the four ten-frame buttons now sit between these and help
-        println!("striamarksnudge: buttons {:?}; in- -> {:?}", &ids[n - 13..n - 8], face.message_text()); // STRIAMARKSGOTO (SR9388): re-anchored; STRIAMARKSALL (SR9352): re-anchored; STRIAMARKSNUDGETEN (SR9338): re-anchored
+        assert_eq!(&ids[n - 14..n - 8], &["in-", "in+", "out-", "out+", "marks-here", "in--"].map(String::from)); // STRIAMARKSINFO (SR9425): one more button before help; STRIAMARKSGOTO (SR9388): two more buttons before help; STRIAMARKSALL (SR9352): one more button before help; STRIAMARKSNUDGETEN (SR9338): the four ten-frame buttons now sit between these and help
+        println!("striamarksnudge: buttons {:?}; in- -> {:?}", &ids[n - 14..n - 9], face.message_text()); // STRIAMARKSINFO (SR9425): re-anchored; STRIAMARKSGOTO (SR9388): re-anchored; STRIAMARKSALL (SR9352): re-anchored; STRIAMARKSNUDGETEN (SR9338): re-anchored
     }
 }
 // ---- STRIAMOVETRACKS (LEDGER SR9317): the `Clips Up` / `Clips Down` buttons (named tail block) ----
@@ -6246,8 +6247,8 @@ mod striamarksnudgeten_tests {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
         let n = ids.len();
-        assert_eq!(&ids[n - 8..n - 3], &["in--", "in++", "out--", "out++", "marks-all"].map(String::from)); // STRIAMARKSGOTO (SR9388): two more buttons before help; STRIAMARKSALL (SR9352): the marks-all button now sits between these and help
-        println!("striamarksnudgeten: buttons {:?}; in-- -> {:?}", &ids[n - 8..n - 4], face.message_text()); // STRIAMARKSGOTO (SR9388): re-anchored; STRIAMARKSALL (SR9352): re-anchored
+        assert_eq!(&ids[n - 9..n - 4], &["in--", "in++", "out--", "out++", "marks-all"].map(String::from)); // STRIAMARKSINFO (SR9425): one more button before help; STRIAMARKSGOTO (SR9388): two more buttons before help; STRIAMARKSALL (SR9352): the marks-all button now sits between these and help
+        println!("striamarksnudgeten: buttons {:?}; in-- -> {:?}", &ids[n - 9..n - 5], face.message_text()); // STRIAMARKSINFO (SR9425): re-anchored; STRIAMARKSGOTO (SR9388): re-anchored; STRIAMARKSALL (SR9352): re-anchored
     }
 }
 
@@ -6269,8 +6270,8 @@ mod striamarksall_tests {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
         let n = ids.len();
-        assert_eq!(&ids[n - 4..n - 2], &["marks-all", "goto-in"].map(String::from)); // STRIAMARKSGOTO (SR9388): the Go In / Go Out buttons now sit between marks-all and help
-        println!("striamarksall: button {:?}; marks-all -> {:?}", &ids[n - 4], face.message_text()); // STRIAMARKSGOTO (SR9388): re-anchored
+        assert_eq!(&ids[n - 5..n - 3], &["marks-all", "goto-in"].map(String::from)); // STRIAMARKSINFO (SR9425): one more button before help; STRIAMARKSGOTO (SR9388): the Go In / Go Out buttons now sit between marks-all and help
+        println!("striamarksall: button {:?}; marks-all -> {:?}", &ids[n - 5], face.message_text()); // STRIAMARKSINFO (SR9425): re-anchored; STRIAMARKSGOTO (SR9388): re-anchored
     }
 }
 
@@ -6298,9 +6299,37 @@ mod striamarksgoto_tests {
         let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
         let labels: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { label, .. } => label.clone(), _ => panic!("not a button") }).collect();
         let n = ids.len();
-        assert_eq!(&ids[n - 3..], &["goto-in", "goto-out", "help"].map(String::from));
-        assert_eq!(&labels[n - 3..n - 1], &["Go In", "Go Out"].map(String::from));
-        println!("striamarksgoto: buttons {:?}; goto-out -> {:?}", &ids[n - 3..n - 1], face.message_text());
+        assert_eq!(&ids[n - 4..n - 1], &["goto-in", "goto-out", "marks-info"].map(String::from)); // STRIAMARKSINFO (SR9425): the Marks ? button now sits between these and help
+        assert_eq!(&labels[n - 4..n - 2], &["Go In", "Go Out"].map(String::from)); // STRIAMARKSINFO (SR9425): re-anchored
+        println!("striamarksgoto: buttons {:?}; goto-out -> {:?}", &ids[n - 4..n - 2], face.message_text()); // STRIAMARKSINFO (SR9425): re-anchored
+    }
+}
+
+// ---- STRIAMARKSINFO (LEDGER SR9425): `--do marks-info` and the Marks ? button (named tail block) ----
+#[cfg(test)]
+mod striamarksinfo_tests {
+    use super::*;
+
+    /// `--do marks-info` with marks (5,15) on the synthetic fixture leaves the note naming both marks and the length as
+    /// timecode (no clip lies wholly inside), no error, no undo step, the playhead kept; the Marks ? button sits right before
+    /// the help button.
+    #[test]
+    fn striamarksinfo_do_and_button() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        face.state.set_marks((Some(5), Some(15))).unwrap();
+        let (d0, ph0) = (face.state.undo_depth(), face.state.playhead);
+        let errors = drive(&mut face, "marks-info");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!((face.state.undo_depth(), face.state.playhead), (d0, ph0));
+        assert_eq!(face.message_text().as_deref(), Some("marks-info: 00:00:00:05 .. 00:00:00:15, 00:00:00:10"));
+        let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
+        let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
+        let labels: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { label, .. } => label.clone(), _ => panic!("not a button") }).collect();
+        let n = ids.len();
+        assert_eq!(&ids[n - 2..], &["marks-info", "help"].map(String::from));
+        assert_eq!(labels[n - 2], "Marks ?");
+        println!("striamarksinfo: button {:?}; marks-info -> {:?}", &ids[n - 2], face.message_text());
     }
 }
 // ---- STRIAGAPCLOSEALL (LEDGER SR9329): the Close Gaps button (named tail block) ----

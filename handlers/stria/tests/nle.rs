@@ -22616,7 +22616,7 @@ fn striatransitionstepmore_alt_page_chords_step() {
 fn striamarksnudge_words_note_timecode() {
     use stria::nle_face::{EditorState, Face, PixelOrder, VERBS, synth_fixture};
     let n = VERBS.len();
-    assert_eq!(&VERBS[n - 13..n - 7], &["in-", "in+", "out-", "out+", "marks-here", "in--"]); // STRIAMARKSGOTO (SR9388): two more words before help; STRIAMARKSALL (SR9352): one more word before help; STRIAMARKSNUDGETEN (SR9338): the four ten-frame words now sit between these and help
+    assert_eq!(&VERBS[n - 14..n - 8], &["in-", "in+", "out-", "out+", "marks-here", "in--"]); // STRIAMARKSINFO (SR9425): one more word before help; STRIAMARKSGOTO (SR9388): two more words before help; STRIAMARKSALL (SR9352): one more word before help; STRIAMARKSNUDGETEN (SR9338): the four ten-frame words now sit between these and help
     let (tl0, src) = synth_fixture();
     let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
     face.state.set_marks((Some(5), Some(15))).unwrap();
@@ -22947,7 +22947,7 @@ fn striasourceunused_face_note() {
 fn striamarksnudgeten_words_note() {
     use stria::nle_face::{EditorState, Face, PixelOrder, VERBS, synth_fixture};
     let n = VERBS.len();
-    assert_eq!(&VERBS[n - 8..n - 3], &["in--", "in++", "out--", "out++", "marks-all"]); // STRIAMARKSGOTO (SR9388): two more words before help; STRIAMARKSALL (SR9352): marks-all now sits between these and help
+    assert_eq!(&VERBS[n - 9..n - 4], &["in--", "in++", "out--", "out++", "marks-all"]); // STRIAMARKSINFO (SR9425): one more word before help; STRIAMARKSGOTO (SR9388): two more words before help; STRIAMARKSALL (SR9352): marks-all now sits between these and help
     let (tl0, src) = synth_fixture();
     let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
     face.state.set_marks((Some(5), Some(15))).unwrap();
@@ -23253,7 +23253,7 @@ fn striaalignendhere_face_word() {
 fn striamarksall_word_note() {
     use stria::nle_face::{EditorState, Face, PixelOrder, VERBS, synth_fixture};
     let n = VERBS.len();
-    assert_eq!(&VERBS[n - 4..n - 2], &["marks-all", "goto-in"]); // STRIAMARKSGOTO (SR9388): goto-in / goto-out now sit between marks-all and help
+    assert_eq!(&VERBS[n - 5..n - 3], &["marks-all", "goto-in"]); // STRIAMARKSINFO (SR9425): one more word before help; STRIAMARKSGOTO (SR9388): goto-in / goto-out now sit between marks-all and help
     let (tl0, src) = synth_fixture();
     let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
     face.state.set_marks((Some(5), Some(15))).unwrap();
@@ -24835,7 +24835,7 @@ fn striaclipcentermarks_face_word_note_and_refusal() {
 fn striamarksgoto_words_note() {
     use stria::nle_face::{EditorState, Face, PixelOrder, VERBS, synth_fixture};
     let n = VERBS.len();
-    assert_eq!(&VERBS[n - 3..], &["goto-in", "goto-out", "help"]);
+    assert_eq!(&VERBS[n - 4..n - 1], &["goto-in", "goto-out", "marks-info"]); // STRIAMARKSINFO (SR9425): marks-info now sits between these and help
     let (tl0, src) = synth_fixture();
     let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
     face.state.set_marks((Some(5), Some(15))).unwrap();
@@ -26005,4 +26005,37 @@ fn striatrackinfo_no_track_refuses() {
     assert_eq!((face.last_error.take().as_deref(), face.note.as_deref()), (Some("track-info: no such track"), None));
     assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl, 0));
     println!("striatrackinfo: no track -> track-info: no such track");
+
+// ---- STRIAMARKSINFO (LEDGER SR9425): the marks-info view word describes the export marks on the note (named tail block) ----
+
+/// `marks-info` is the VERBS word directly before `help`; on the fixture with A1's clips cleared (V1: [0,10) [10,20) [25,35),
+/// 25 fps) it notes both marks and the length, the clips wholly inside (out exclusive; left out when none; `1 clip` /
+/// `<n> clips`), one mark alone, or none; every call leaves the undo depth, the dirty flag, the playhead, the selection and
+/// the marks as they were, with no error.
+#[test]
+fn striamarksinfo_word_notes() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, VERBS, synth_fixture};
+    let n = VERBS.len();
+    assert_eq!(&VERBS[n - 2..], &["marks-info", "help"]);
+    let (mut tl0, src) = synth_fixture();
+    tl0.tracks[1].clips.clear();
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.seek(12);
+    let cases: [((Option<i64>, Option<i64>), &str); 6] = [
+        ((Some(5), Some(15)), "marks-info: 00:00:00:05 .. 00:00:00:15, 00:00:00:10"),
+        ((Some(0), Some(20)), "marks-info: 00:00:00:00 .. 00:00:00:20, 00:00:00:20, 2 clips inside"),
+        ((Some(10), Some(20)), "marks-info: 00:00:00:10 .. 00:00:00:20, 00:00:00:10, 1 clip inside"),
+        ((Some(5), None), "marks-info: in 00:00:00:05, no out"),
+        ((None, Some(15)), "marks-info: out 00:00:00:15, no in"),
+        ((None, None), "marks-info: none"),
+    ];
+    for (m, want) in cases {
+        face.state.set_marks(m).unwrap();
+        let (d0, dirty0, ph0, sel0) = (face.state.undo_depth(), face.dirty(), face.state.playhead, face.state.selected());
+        assert!(face.verb("marks-info"));
+        assert_eq!((face.last_error.take(), face.message_text().as_deref()), (None, Some(want)));
+        assert_eq!((face.state.undo_depth(), face.dirty(), face.state.playhead, face.state.selected()), (d0, dirty0, ph0, sel0));
+        assert_eq!(face.state.timeline.marks, m);
+    }
+    println!("striamarksinfo: (5,15) no clips; (0,20) 2 clips inside; (10,20) 1 clip inside; in only, out only, none");
 }
