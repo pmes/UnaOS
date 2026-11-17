@@ -197,13 +197,14 @@ pub struct Face {
     /// STRIAOPACITYNEXT (SR993): a success line for the message row ([`Face::message_text`] after `last_error`), cleared by the next taken input ([`Face::clear_note`]).
     pub note: Option<String>,
     drag_noted: bool, // STRIADRAGNOTE (SR9466): a drag note was just written; the click that trails its release spares it (file tail)
+    marquee_had: usize, // STRIAMARQUEEADD (SR9553): the set's size at the press; an additive marquee's note counts what its release adds (file tail)
 }
 
 impl Face {
     /// `labels`: name the clips through the host font stack (off for a golden).
     pub fn new(state: EditorState, sources: Sources, canvas: (u32, u32), order: PixelOrder, labels: bool) -> Face {
         let labels = labels.then(|| TextStyle::new(&["sans"], 11.0));
-        Face { clean: state.timeline.clone(), doc_path: None, state, sources: std::sync::Arc::new(sources), export: None, canvas, order, playing: false, labels, still: None, last_error: None, rate: 1, drag: None, pointer: None, buttons: false, wheel: 0.0, view: None, trans_still: None, meters: MixMeters::default(), surface: None, split: None, play: PlayAudio::default(), help: false, hover_ticks: None, note: None, drag_noted: false }
+        Face { clean: state.timeline.clone(), doc_path: None, state, sources: std::sync::Arc::new(sources), export: None, canvas, order, playing: false, labels, still: None, last_error: None, rate: 1, drag: None, pointer: None, buttons: false, wheel: 0.0, view: None, trans_still: None, meters: MixMeters::default(), surface: None, split: None, play: PlayAudio::default(), help: false, hover_ticks: None, note: None, drag_noted: false, marquee_had: 0 }
     }
     /// The preview frame of the last [`Face::frame`].
     pub fn still(&self) -> Option<&Still> {
@@ -429,7 +430,7 @@ impl Face {
         if let Some(r) = self.press_transition_edge(x, y, mods) { return r; } if let Some(r) = self.pick_transition(x, y) { return r; }
         let l = self.layout();
         let dropped = self.drag.take().is_some();
-        let (sel, set, ph) = (self.state.selection, self.state.set.clone(), self.state.playhead);
+        let (sel, set, ph) = (self.state.selection, self.state.set.clone(), self.state.playhead); self.marquee_had = set.len(); // STRIAMARQUEEADD (SR9553): the set's size before an additive marquee's release (file tail)
         let (shift, nosnap) = (mods & bandy::MOD_SHIFT != 0, mods & bandy::MOD_ALT != 0);
         self.drag = Drag::begin_with(&mut self.state, l, x, y, shift, nosnap, mods & (bandy::MOD_CONTROL | bandy::MOD_SUPER) != 0);
         if let Some(d) = self.drag.filter(|d| d.kind == DragKind::Scrub) {
@@ -3372,7 +3373,7 @@ impl Face {
 // on the layout frozen at the press). `drag_note_text`'s marquee arm hands it here, so the live line (`drag_live`, on
 // `Drag::shown`'s scratch state) reads `select: 3 clips ..` and the finished note (`drag_note`) `select: 3 clips`; the
 // count is that same `crossing` call (a marquee never changes the timeline). An empty marquee says nothing. A Shift marquee
-// counts what its rectangle holds, not the set it adds to (owed NLE-MARQUEE-NOTE-ADDITIVE).
+// says what its release adds (STRIAMARQUEEADD SR9553).
 
 impl Face {
     /// STRIADRAGLIVEMARQUEE: `select: <n> clip(s)` for marquee `d` over `st`'s timeline; `None` when it crosses no clip.
@@ -3381,6 +3382,25 @@ impl Face {
         if n == 0 {
             return None;
         }
-        Some(format!("select: {n} clip{}", if n == 1 { "" } else { "s" }))
+        if d.additive { return Some(self.marquee_add_note(st)); } Some(format!("select: {n} clip{}", if n == 1 { "" } else { "s" })) // STRIAMARQUEEADD (SR9553): an additive marquee says what its release adds (file tail)
+    }
+}
+
+// ---- STRIAMARQUEEADD (LEDGER SR9553): an additive marquee's note says what its release adds (named tail block) ----
+// NLE-MARQUEE-NOTE-ADDITIVE. A Shift marquee's release is a union (`select_many(.., true)`), so the clips it newly selects
+// are the set after it less the set before it. Both roads hand `drag_marquee_note` only the state AFTER the release (the
+// scratch `Drag::shown` live, the committed state finished), so `press` keeps the set's size in `marquee_had`. Live
+// `select: 3 clips added, 5 selected ..`, finished without ` ..`; one that adds nothing but crosses clips
+// `select: nothing added, <m> selected`; one that crosses nothing says nothing (the parent's `None`).
+
+impl Face {
+    /// STRIAMARQUEEADD: `select: <a> clip(s) added, <m> selected` / `select: nothing added, <m> selected` over `st`, the
+    /// state after an additive marquee's release.
+    fn marquee_add_note(&self, st: &EditorState) -> String {
+        let m = st.set.len();
+        match m.saturating_sub(self.marquee_had) {
+            0 => format!("select: nothing added, {m} selected"),
+            a => format!("select: {a} clip{} added, {m} selected", if a == 1 { "" } else { "s" }),
+        }
     }
 }

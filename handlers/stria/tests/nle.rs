@@ -4387,3 +4387,47 @@ fn striadraglivemarquee_marquee_counts_live_and_released() {
     assert_eq!((face.note.clone(), face.last_error.clone()), (None, None), "and leaves nothing");
     println!("striadraglivemarquee: sweep 316:85 -> 1:155 -> select: 6 clips .. then select: 6 clips; one clip -> select: 1 clip ..; empty -> none");
 }
+
+// ---- STRIAMARQUEEADD (LEDGER SR9553): an additive marquee's note says what its release adds (named tail block) ----
+
+/// A Shift marquee (the witness's `shift:marquee:` bits: MOD_SHIFT on the press) says what its release adds and the set
+/// after it: on SR737's pair (V1's clip 1 selected) a sweep onto V1's third clip reads `select: 1 clip added, 2 selected ..`
+/// with the real set untouched, then the same note without ` ..`; the same sweep again `select: nothing added, 2 selected`;
+/// 316:85 -> 1:155 `select: 5 clips added, 6 selected` (the trailing click keeps it); a sweep that crosses nothing, nothing.
+#[test]
+fn striamarqueeadd_shift_marquee_says_added_and_selected() {
+    let shift = bandy::MOD_SHIFT;
+    let (mut face, _, tl) = nle3eslipface_pair();
+    let l = face.layout();
+    let ((x0, y0), (x1, y1)) = (l.point(0, 22), l.point(0, 27));
+    face.on(&bandy::SMessage::BrowserButton { down: true, x: x0, y: y0, mods: shift, surface: 0 });
+    face.on(&bandy::SMessage::BrowserMouseMove(x1, y1, 0));
+    assert_eq!(face.note.as_deref(), Some("select: 1 clip added, 2 selected .."));
+    assert_eq!(face.state.set, vec![(0, 1)], "nothing selected while the marquee is live");
+    face.on(&bandy::SMessage::BrowserButton { down: false, x: x1, y: y1, mods: 0, surface: 0 });
+    assert_eq!((face.last_error.clone(), face.note.as_deref()), (None, Some("select: 1 clip added, 2 selected")));
+    assert_eq!((face.state.set.clone(), face.state.selection), (vec![(0, 1), (0, 2)], Some((0, 1))));
+    assert_eq!((face.state.undo_depth(), &face.state.timeline), (0, &tl));
+    face.on(&bandy::SMessage::BrowserButton { down: true, x: x0, y: y0, mods: shift, surface: 0 });
+    face.on(&bandy::SMessage::BrowserMouseMove(x1, y1, 0));
+    assert_eq!(face.note.as_deref(), Some("select: nothing added, 2 selected .."));
+    face.on(&bandy::SMessage::BrowserButton { down: false, x: x1, y: y1, mods: 0, surface: 0 });
+    assert_eq!((face.note.as_deref(), face.state.set.len()), (Some("select: nothing added, 2 selected"), 2));
+    let (mut face, _, _) = nle3eslipface_pair();
+    face.on(&bandy::SMessage::BrowserButton { down: true, x: 316.0, y: 85.0, mods: shift, surface: 0 });
+    face.on(&bandy::SMessage::BrowserMouseMove(1.0, 155.0, 0));
+    assert_eq!(face.note.as_deref(), Some("select: 5 clips added, 6 selected .."));
+    face.on(&bandy::SMessage::BrowserButton { down: false, x: 1.0, y: 155.0, mods: 0, surface: 0 });
+    assert_eq!((face.note.as_deref(), face.state.set.len(), face.state.selection), (Some("select: 5 clips added, 6 selected"), 6, Some((0, 1))));
+    face.on(&bandy::SMessage::BrowserClick(1.0, 155.0, 0));
+    assert_eq!(face.note.as_deref(), Some("select: 5 clips added, 6 selected"), "the trailing click keeps it");
+    let (mut face, _, _) = nle3eslipface_pair();
+    let ((x0, y0), (x1, y1)) = (l.point(0, 21), l.point(0, 24));
+    face.on(&bandy::SMessage::BrowserButton { down: true, x: x0, y: y0, mods: shift, surface: 0 });
+    face.on(&bandy::SMessage::BrowserMouseMove(x1, y1, 0));
+    assert_eq!(face.note, None, "an additive marquee that crosses nothing shows nothing");
+    face.on(&bandy::SMessage::BrowserButton { down: false, x: x1, y: y1, mods: 0, surface: 0 });
+    assert_eq!((face.note.clone(), face.last_error.clone(), face.state.set.clone()), (None, None, vec![(0, 1)]));
+    println!("striamarqueeadd: +1 -> select: 1 clip added, 2 selected; again -> nothing added, 2 selected; sweep -> 5 clips added, 6 selected; empty -> none");
+}
+
