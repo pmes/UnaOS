@@ -26844,4 +26844,45 @@ fn striagapsnotelen_all_lengths() {
     assert_eq!(face.note.as_deref(), Some("gaps: V1 2 gaps 00:00:00:10, A1 1 gap 00:00:00:05"));
     assert_eq!((face.state.timeline.clone(), face.state.undo_depth(), face.dirty()), (tl0, 0, false));
     println!("striagapsnotelen: {:?}", face.note);
+
+// ---- STRIAMARKERMARKS (LEDGER SR9458): marker-at-marks drops a marker at the in / out marks (named tail block) ----
+
+/// `marker-at-marks` is a transport word before `help`; through `Face::verb` it drops a marker (THE `M<n>` names) at each
+/// set export mark with none yet as ONE undo step, notes the count, and words a refusal true.
+#[test]
+fn striamarkermarks_face_marks_in_and_out_once() {
+    let help = VERBS.iter().position(|v| *v == "help").unwrap();
+    let i = VERBS.iter().position(|x| *x == "marker-at-marks").expect("marker-at-marks is a VERBS word");
+    assert!(i < help, "marker-at-marks before help");
+    let (tl, src) = synth_fixture();
+    let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+    assert!(f.verb("marker-at-marks"));
+    assert_eq!(f.last_error.take().as_deref(), Some("marker-at-marks: no in or out mark is set"));
+    assert_eq!(f.state.undo_depth(), 0, "a refusal is no undo step");
+    f.state.seek(5);
+    assert!(f.verb("in"));
+    f.state.seek(20);
+    assert!(f.verb("out"));
+    assert_eq!(f.last_error.take(), None);
+    let d = f.state.undo_depth();
+    assert!(f.verb("marker-at-marks"));
+    assert_eq!(f.last_error.take(), None);
+    assert_eq!(f.note.take().as_deref(), Some("marker-at-marks: 2 markers added"));
+    let got: Vec<(i64, String)> = f.state.timeline.markers.iter().map(|m| (m.at, m.name.clone())).collect();
+    assert_eq!(got, vec![(5, "M1".to_string()), (20, "M2".to_string())]);
+    assert_eq!(f.state.undo_depth(), d + 1);
+    assert!(f.dirty(), "marker-at-marks edits the document");
+    assert!(f.verb("marker-at-marks"));
+    assert_eq!(f.last_error.take().as_deref(), Some("marker-at-marks: every set mark already has a marker"));
+    assert_eq!(f.note.take(), None);
+    assert_eq!(f.state.undo_depth(), d + 1);
+    f.state.seek(20);
+    assert!(f.verb("unmark"));
+    assert_eq!(f.state.timeline.markers.len(), 1);
+    assert!(f.verb("marker-at-marks"));
+    assert_eq!(f.note.take().as_deref(), Some("marker-at-marks: 1 marker added"));
+    assert_eq!(f.state.timeline.marker_at(20).map(|m| m.name.as_str()), Some("M2"));
+    assert!(f.verb("undo"));
+    assert_eq!(f.state.timeline.markers.len(), 1);
+    println!("striamarkermarks: none refused, in 5 / out 20 -> 2 markers (M1 M2), again refused, unmark 20 -> 1");
 }
