@@ -3971,3 +3971,107 @@ fn striaktarget_face_a_steps_the_target_and_notes() {
     assert_eq!((face.state.undo_depth(), &face.state.timeline), (0, &tl), "the target is not the document");
     println!("striaktarget: A A A -> target V1 / A1 / off (message row == editor::edit_note)");
 }
+
+// ---- STRIATRACKADDREMOVE (LEDGER SR856): the V+ / A+ / Track - words on the face, the message line, the save (named tail block) ----
+
+/// The face's words are timeline_core's: `track+ audio` adds an empty A2 (one undo step, dirty), `save` writes
+/// `* UNA TRACKS 1 2` and the reopened document holds the empty track; bare `track-` removes the selected clip's track
+/// WITH its clips and the message line names it (`track-: removed V (3 clips)`); one undo brings all of it back; with
+/// nothing selected the word is refused by name.
+#[test]
+fn striatrackaddremove_face_buttons_add_and_remove() {
+    let (tl0, src) = synth_fixture();
+    let path = common::fresh_dir("striatrackaddremove", "face").join("cut.edl");
+    std::fs::write(&path, edl::write(&tl0, "cut").unwrap()).unwrap();
+    let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false).with_doc(Some(path.as_path()));
+    for w in ["track+ video", "track+ audio", "track-"] {
+        assert!(VERBS.contains(&w), "{w}");
+    }
+    assert!(face.verb("track+ audio"));
+    assert!(face.last_error.is_none(), "{:?}", face.last_error);
+    assert_eq!((face.state.timeline.tracks.len(), face.state.undo_depth(), face.dirty()), (3, 1, true));
+    assert!(face.verb("save"));
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert!(text.contains("* UNA TRACKS 1 2\n"), "{text}");
+    assert_eq!(edl::parse(&text, 25).unwrap(), face.state.timeline, "the empty A2 survives the save");
+    face.state.select(0, 1).unwrap();
+    assert!(face.verb("track-"));
+    assert_eq!((face.last_error.take(), face.note.take().as_deref()), (None, Some("track-: removed V (3 clips)")));
+    assert_eq!((face.state.timeline.tracks.len(), face.state.selection), (2, None));
+    assert!(face.verb("undo"));
+    assert_eq!(face.state.timeline, tl0.insert_track(Kind::Audio).unwrap(), "one undo restores the track and its clips");
+    face.state.deselect();
+    assert!(face.verb("track-"));
+    assert_eq!(face.last_error.take(), Some(format!("track-: {}", EditError::NoTrack)));
+    assert!(face.verb("track- A2"));
+    assert_eq!((face.last_error.take(), face.note.take().as_deref()), (None, Some("track-: removed A2 (0 clips)")));
+    assert_eq!(face.state.timeline, tl0);
+    println!("striatrackaddremove: A+ -> 3 tracks, saved with * UNA TRACKS 1 2; track- -> removed V (3 clips); undo; A2 removed");
+}
+
+// ---- STRIATRACKSMORE (LEDGER SR955): the `track-` success line is the face's note, not an error (named tail block) ----
+
+/// `track- A2` through `Face::on` names the removal in `note` (no `last_error`: the witness counts that as an error);
+/// `message_text` reads it, an error still wins over it, and the next taken input clears it. Undo then puts the A2
+/// selection back on its own track (SR955's track map).
+#[test]
+fn striatracksmore_track_remove_note_cleared_by_next_input() {
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    let input = |w: &str| bandy::SMessage::Input { target: stria::nle_face::SURFACE.into(), text: w.into() };
+    assert!(face.on(&input("track+ audio")));
+    assert!(face.on(&input("track- A2")));
+    let line = "track-: removed A2 (0 clips)";
+    assert_eq!((face.last_error.clone(), face.note.as_deref(), face.message_text().as_deref()), (None, Some(line), Some(line)));
+    face.last_error = Some("x: y".into());
+    assert_eq!(face.message_text().as_deref(), Some("x: y"), "an error wins over the note");
+    face.last_error = None;
+    assert!(face.on(&input("zoom+")));
+    assert_eq!(face.note, None, "the next taken input clears it");
+    assert_eq!(face.state.timeline, tl0);
+    face.state.select(1, 0).unwrap();
+    let a = face.state.selected();
+    assert!(face.on(&input("track- V")));
+    assert_eq!((face.state.selection, face.note.as_deref()), (Some((0, 0)), Some("track-: removed V (3 clips)")));
+    assert!(face.on(&input("undo")));
+    assert_eq!((face.state.timeline.clone(), face.state.selection, face.state.selected(), face.note.clone()), (tl0.clone(), Some((1, 0)), a, None));
+    println!("striatracksmore: track- A2 -> note {line:?}, cleared by zoom+; track- V then undo -> the A1 selection back on track 1");
+}
+
+// ---- STRIATRACKSTHREE (LEDGER SR9038): the `headers` word, the header column and bare `track-`'s target (named tail block) ----
+
+/// `headers` shows the column through THE layout (view-only: no undo step, the timeline unchanged); a click on A2's header
+/// names it on the note and bare `track-` then removes that empty track; any other click drops the target (bare `track-`
+/// with nothing selected is refused as before); a second `headers` takes the column away. `headers` sits before `help`.
+#[test]
+fn striatracksthree_headers_toggle_target_track_minus() {
+    use timeline_core::view::HEADER_W;
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    let input = |w: &str| bandy::SMessage::Input { target: stria::nle_face::SURFACE.into(), text: w.into() };
+    let click = |x: f64, y: f64| bandy::SMessage::BrowserClick(x, y, 0);
+    assert_eq!((VERBS.len(), VERBS[VERBS.len() - 2], VERBS.last()), (30, "headers", Some(&"help")));
+    assert_eq!(face.layout().left, 0, "off by default");
+    let undo0 = face.state.undo_depth();
+    assert!(face.on(&input("headers")));
+    assert_eq!((face.layout().left, face.state.undo_depth(), face.state.timeline.clone()), (HEADER_W, undo0, tl0.clone()));
+    assert!(face.on(&input("track+ audio")));
+    let l = face.layout();
+    assert!(face.on(&click(5.0, l.row_y(2) as f64 + 1.0)));
+    assert_eq!(face.note.as_deref(), Some("headers: track- targets A2"));
+    face.state.deselect();
+    assert!(face.on(&input("track-")));
+    assert_eq!((face.last_error.clone(), face.note.as_deref()), (None, Some("track-: removed A2 (0 clips)")));
+    assert_eq!(face.state.timeline, tl0);
+    let l = face.layout();
+    assert!(face.on(&click(5.0, l.row_y(1) as f64 + 1.0)));
+    assert_eq!(face.note.as_deref(), Some("headers: track- targets A"));
+    face.on(&click(100.0, l.ruler_y as f64 + 1.0));
+    face.state.deselect();
+    assert!(face.on(&input("track-")));
+    assert!(face.last_error.take().is_some(), "the target went with the other click: nothing selected, refused");
+    assert_eq!(face.state.timeline, tl0);
+    assert!(face.on(&input("headers")));
+    assert_eq!(face.layout().left, 0);
+    println!("striatracksthree: headers on (left {HEADER_W}), A2's header -> bare track- removed A2; a ruler click drops the target");
+}
