@@ -185,7 +185,7 @@ fn token(face: &Face, tok: &str) -> Option<Vec<SMessage>> {
         }
         ["wheel", n] => SMessage::BrowserScroll(0.0, -nle_face::WHEEL_STEP * px(n)?, 0),
         [v] if nle_face::VERBS.contains(v) => SMessage::Input { target: SURFACE.into(), text: v.to_string() },
-        [w @ ("kind" | "ease"), arg] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {arg}") }, // NLETRANSITIONFACE (SR691): `kind:W007`, `ease:in`
+        [w @ ("kind" | "ease" | "playhead-snap"), arg] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {arg}") }, // NLETRANSITIONFACE (SR691): `kind:W007`, `ease:in`; STRIAPLAYHEADSNAPKIND (SR9516): `playhead-snap:edge|marker`
         ["help"] => SMessage::Input { target: SURFACE.into(), text: "help".into() }, // NLE5DKEYSHELP (SR744) / NLE5DKEYSHELPBUTTON (SR765): the keys help word and button
         _ => return None,
     };
@@ -990,5 +990,29 @@ mod striamarkerjumpkeysnext_tests {
         assert!(face.verb("marker range"));
         assert_eq!(markers_json(&face), r#","markers":[{"t":12,"name":"M1","colour":"red","len":8}]"#);
         println!("striamarkerjumpkeysnext witness: {}", markers_json(&face));
+    }
+}
+
+// ---- STRIAPLAYHEADSNAPKIND (LEDGER SR9516): `--do playhead-snap:edge|marker` carries the kind (named tail block) ----
+
+#[cfg(test)]
+mod striaplayheadsnapkind_tests {
+    use super::*;
+
+    /// STRIAPLAYHEADSNAPKIND M3: `playhead-snap:marker` is THE word with its kind through the arg arm: from 29 the playhead
+    /// lands on the marker at 30 (the edge at 25 is not taken), then `playhead-snap:edge` lands on the edge at 25.
+    #[test]
+    fn striaplayheadsnapkind_token_carries_the_kind() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        face.state.timeline = face.state.timeline.mark(30, "M").unwrap();
+        face.state.seek(29);
+        let errors = drive(&mut face, "playhead-snap:marker");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.state.playhead, 30);
+        let errors = drive(&mut face, "playhead-snap:edge");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.state.playhead, 25);
+        println!("striaplayheadsnapkind witness: 29 -> marker 30 -> edge 25");
     }
 }

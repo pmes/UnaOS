@@ -4385,3 +4385,43 @@ fn striaplayheadsnap_face_snaps_the_playhead() {
     assert_eq!(f.last_error.take().as_deref(), Some("playhead-snap: no clip edge or marker to snap to"));
     println!("striaplayheadsnap: 13 -> 10 (3 earlier), again refused, 29 -> marker 30 (1 later), empty refused");
 }
+
+// ---- STRIAPLAYHEADSNAPKIND (LEDGER SR9516): playhead-snap edge / marker snaps to one list (named tail block) ----
+
+/// `playhead-snap edge` / `playhead-snap marker` through `Face::verb` snap to the one list with the parent's note, word a
+/// still playhead by kind, refuse any other argument by name with nothing moved, and are no undo step and no edit.
+#[test]
+fn striaplayheadsnapkind_face_snaps_by_kind() {
+    let (tl, src) = synth_fixture();
+    let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+    f.state.timeline = f.state.timeline.mark(30, "M").unwrap();
+    let (d, dirty) = (f.state.undo_depth(), f.dirty());
+    f.state.seek(29);
+    assert!(f.verb("playhead-snap edge"));
+    assert_eq!(f.last_error.take(), None);
+    assert_eq!(f.note.take().as_deref(), Some("playhead-snap: 00:00:01:00, 00:00:00:04 earlier"));
+    assert_eq!(f.state.playhead, 25);
+    assert!(f.verb("playhead-snap edge"));
+    assert_eq!(f.last_error.take().as_deref(), Some("playhead-snap: already on an edge"));
+    assert_eq!(f.note.take(), None);
+    assert!(f.verb("playhead-snap marker"));
+    assert_eq!(f.note.take().as_deref(), Some("playhead-snap: 00:00:01:05, 00:00:00:05 later"));
+    assert_eq!(f.state.playhead, 30);
+    assert!(f.verb("playhead-snap marker"));
+    assert_eq!(f.last_error.take().as_deref(), Some("playhead-snap: already on a marker"));
+    assert!(f.verb("playhead-snap sideways"));
+    assert_eq!(f.last_error.take().as_deref(), Some("playhead-snap: 'sideways' is not edge or marker"));
+    assert_eq!(f.note.take(), None);
+    assert_eq!(f.state.playhead, 30, "a bad argument moves nothing");
+    assert_eq!((f.state.undo_depth(), f.dirty()), (d, dirty), "a view word: no undo step, no edit");
+    for t in f.state.timeline.tracks.iter_mut() {
+        t.clips.clear();
+    }
+    f.state.timeline.markers.clear();
+    f.state.seek(0);
+    assert!(f.verb("playhead-snap edge"));
+    assert_eq!(f.last_error.take().as_deref(), Some("playhead-snap: no clip edge to snap to"));
+    assert!(f.verb("playhead-snap marker"));
+    assert_eq!(f.last_error.take().as_deref(), Some("playhead-snap: no marker to snap to"));
+    println!("striaplayheadsnapkind: 29 -> edge 25 (4 earlier), again refused, -> marker 30 (5 later), again refused, bad arg refused, empty refused by kind");
+}

@@ -3371,14 +3371,14 @@ impl Face {
 // the result: a move is the face `note` (`playhead-snap: <tc>, <length> earlier` / `later`, both by THE tc rule
 // `timeline_core::editor::jump_tc`, the length on the distance moved), a still playhead is `last_error` from
 // `EditorState::playhead_snap_target` (`playhead-snap: already on an edge or a marker`, `playhead-snap: no clip edge or
-// marker to snap to`).
+// marker to snap to`). STRIAPLAYHEADSNAPKIND (SR9516): `playhead-snap edge` / `playhead-snap marker` snap to the one list,
+// the still playhead worded by kind (`already on an edge`, `no clip edge to snap to`, `already on a marker`, `no marker to
+// snap to`); any other argument `playhead-snap: '<arg>' is not edge or marker`, nothing moved.
 
 impl Face {
     /// The `playhead-snap` word through the one dispatch, with its note or refusal; `None` for any other word.
     fn playhead_snap_verb(&mut self, v: &str) -> Option<bool> {
-        if !timeline_core::editor::playhead_snap_word(v) {
-            return None;
-        }
+        let kind = match timeline_core::editor::playhead_snap_word(v) { None => return None, Some(Ok(k)) => k, Some(Err(a)) => { self.last_error = Some(format!("playhead-snap: '{a}' is not edge or marker")); return Some(true); } };
         let ph = self.state.playhead;
         if let Err(e) = self.state.verb(v).unwrap_or(Ok(())) {
             self.last_error = Some(format!("playhead-snap: {e}"));
@@ -3390,7 +3390,7 @@ impl Face {
             let dir = if now < ph { "earlier" } else { "later" };
             self.note = Some(format!("playhead-snap: {}, {} {dir}", timeline_core::editor::jump_tc(tl, now), timeline_core::editor::jump_tc(tl, (now - ph).abs())));
         } else {
-            self.last_error = self.state.playhead_snap_target().err().map(|e| format!("playhead-snap: {e}"));
+            self.last_error = self.state.playhead_snap_target(kind).err().map(|e| format!("playhead-snap: {e}"));
         }
         Some(true)
     }

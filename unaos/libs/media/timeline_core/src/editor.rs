@@ -1741,29 +1741,41 @@ mod striamarkersnap_tests {
 // earlier, through `seek`. The jump words step in one direction from one list; this picks by distance from both. A still
 // playhead is worded by the face from `playhead_snap_target`'s Err: already on a target, or no target at all.
 
-/// STRIAPLAYHEADSNAP (SR9500): `playhead-snap` (trimmed).
-pub fn playhead_snap_word(v: &str) -> bool {
-    v.trim() == "playhead-snap"
+/// STRIAPLAYHEADSNAP (SR9500): `playhead-snap` (trimmed); STRIAPLAYHEADSNAPKIND (SR9516): its optional kind, `edge` (the
+/// clip edges, `Jump::Cut`) or `marker` (`Jump::Marker`), bare `Ok(None)` (both lists); any other argument `Err(<it>)`.
+/// `None` for any other word.
+pub fn playhead_snap_word(v: &str) -> Option<Result<Option<Jump>, &str>> {
+    let (w, arg) = v.trim().split_once(char::is_whitespace).map_or((v.trim(), ""), |(w, a)| (w, a.trim()));
+    if w != "playhead-snap" {
+        return None;
+    }
+    Some(match arg {
+        "" => Ok(None),
+        "edge" => Ok(Some(Jump::Cut)),
+        "marker" => Ok(Some(Jump::Marker)),
+        other => Err(other),
+    })
 }
 
 impl EditorState {
     /// STRIAPLAYHEADSNAP (SR9500): the clip edge or marker (at most `timeline.end()`) nearest the playhead, a tie the
-    /// earlier. Err: `already on an edge or a marker`, or `no clip edge or marker to snap to`.
-    pub fn playhead_snap_target(&self) -> Result<i64, &'static str> {
+    /// earlier. Err: `already on an edge or a marker`, or `no clip edge or marker to snap to`. STRIAPLAYHEADSNAPKIND
+    /// (SR9516): `kind` `Some(j)` takes only the one list `jump_targets(j)`, its refusals named by it (`already on an
+    /// edge` / `no clip edge to snap to`, `already on a marker` / `no marker to snap to`); `None` both, as above.
+    pub fn playhead_snap_target(&self, kind: Option<Jump>) -> Result<i64, &'static str> {
         let (ph, end) = (self.playhead, self.timeline.end().max(0));
-        let t: Vec<i64> = self.jump_targets(Jump::Cut).into_iter().chain(self.jump_targets(Jump::Marker)).filter(|&x| x <= end).collect();
+        let t: Vec<i64> = match kind { Some(j) => self.jump_targets(j), None => self.jump_targets(Jump::Cut).into_iter().chain(self.jump_targets(Jump::Marker)).collect::<Vec<i64>>() }.into_iter().filter(|&x| x <= end).collect();
+        let (on, none) = match kind { None => ("already on an edge or a marker", "no clip edge or marker to snap to"), Some(Jump::Cut) => ("already on an edge", "no clip edge to snap to"), Some(Jump::Marker) => ("already on a marker", "no marker to snap to") };
         if t.contains(&ph) {
-            return Err("already on an edge or a marker");
+            return Err(on);
         }
-        t.into_iter().min_by_key(|&x| ((x - ph).abs(), x)).ok_or("no clip edge or marker to snap to")
+        t.into_iter().min_by_key(|&x| ((x - ph).abs(), x)).ok_or(none)
     }
     /// STRIAPLAYHEADSNAP (SR9500): the word of [`EditorState::verb`] (always `Ok`: a view word; the playhead stays when
-    /// there is no target); `None` for any other word.
+    /// there is no target, or the argument is no kind: the face words it); `None` for any other word.
     fn playhead_snap_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
-        if !playhead_snap_word(v) {
-            return None;
-        }
-        if let Ok(x) = self.playhead_snap_target() {
+        let Some(Ok(kind)) = playhead_snap_word(v) else { return if playhead_snap_word(v).is_some() { Some(Ok(())) } else { None } };
+        if let Ok(x) = self.playhead_snap_target(kind) {
             self.seek(x);
         }
         Some(Ok(()))
@@ -1790,13 +1802,13 @@ mod striaplayheadsnap_tests {
         let tl0 = s.timeline.clone();
         for (from, to) in [(4i64, 0i64), (16, 10), (20, 22), (34, 35)] {
             s.seek(from);
-            assert_eq!(s.playhead_snap_target(), Ok(to), "{from}");
+            assert_eq!(s.playhead_snap_target(None), Ok(to), "{from}");
             assert_eq!(s.verb("playhead-snap"), Some(Ok(())));
             assert_eq!(s.playhead, to, "{from}");
         }
         for on in [10i64, 22] {
             s.seek(on);
-            assert_eq!(s.playhead_snap_target(), Err("already on an edge or a marker"));
+            assert_eq!(s.playhead_snap_target(None), Err("already on an edge or a marker"));
             assert_eq!(s.verb(" playhead-snap "), Some(Ok(())));
             assert_eq!(s.playhead, on);
         }
@@ -1804,9 +1816,63 @@ mod striaplayheadsnap_tests {
         assert_eq!(s.selection, Some((0, 1)));
         assert_eq!(s.undo_depth(), 0, "a view word is no undo step");
         let mut e = EditorState::new(Timeline::new(25));
-        assert_eq!(e.playhead_snap_target(), Err("no clip edge or marker to snap to"));
+        assert_eq!(e.playhead_snap_target(None), Err("no clip edge or marker to snap to"));
         assert_eq!(e.verb("playhead-snap"), Some(Ok(())));
         assert_eq!(e.playhead, 0);
-        assert!(!playhead_snap_word("playhead snap") && playhead_snap_word(" playhead-snap "));
+        assert!(playhead_snap_word("playhead snap").is_none() && playhead_snap_word(" playhead-snap ") == Some(Ok(None)));
+    }
+}
+
+// ---- STRIAPLAYHEADSNAPKIND (LEDGER SR9516): playhead-snap edge / marker snaps to one list (named tail block) ----
+
+#[cfg(test)]
+mod striaplayheadsnapkind_tests {
+    use super::*;
+    use crate::{Clip, Kind, Timeline};
+
+    /// STRIAPLAYHEADSNAPKIND M3: the parent's fixture (edges 0 / 10 / 35, marker 22, marker 50 past the end): each kind
+    /// picks from its one list and words its refusals by kind; the bare word keeps both; a bad argument moves nothing.
+    #[test]
+    fn striaplayheadsnapkind_kind_filters_and_refusals() {
+        let (e, m) = (Some(Jump::Cut), Some(Jump::Marker));
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        tl.add_track(Kind::Video);
+        tl.tracks[0].clips = alloc::vec![Clip::new(a, 0, 10, 0), Clip::new(a, 10, 35, 10)];
+        let bare = tl.clone();
+        let tl = tl.mark(22, "M").unwrap().mark(50, "Late").unwrap();
+        let mut s = EditorState::new(tl);
+        s.select(0, 1).unwrap();
+        let tl0 = s.timeline.clone();
+        s.seek(16);
+        assert_eq!((s.playhead_snap_target(e), s.playhead_snap_target(m)), (Ok(10), Ok(22)));
+        s.seek(20);
+        assert_eq!((s.playhead_snap_target(e), s.playhead_snap_target(None)), (Ok(10), Ok(22)));
+        assert_eq!(s.verb("playhead-snap edge"), Some(Ok(())));
+        assert_eq!(s.playhead, 10);
+        assert_eq!(s.playhead_snap_target(e), Err("already on an edge"));
+        assert_eq!(s.playhead_snap_target(m), Ok(22), "not the marker past the end");
+        assert_eq!(s.verb(" playhead-snap  marker "), Some(Ok(())));
+        assert_eq!(s.playhead, 22);
+        assert_eq!(s.playhead_snap_target(m), Err("already on a marker"));
+        assert_eq!(s.playhead_snap_target(e), Ok(10));
+        assert_eq!(s.verb("playhead-snap sideways"), Some(Ok(())));
+        assert_eq!(s.playhead, 22, "a bad argument moves nothing");
+        assert_eq!(s.timeline, tl0);
+        assert_eq!(s.selection, Some((0, 1)));
+        assert_eq!(s.undo_depth(), 0, "a view word is no undo step");
+        let empty = EditorState::new(Timeline::new(25));
+        assert_eq!(empty.playhead_snap_target(e), Err("no clip edge to snap to"));
+        assert_eq!(empty.playhead_snap_target(m), Err("no marker to snap to"));
+        assert_eq!(empty.playhead_snap_target(None), Err("no clip edge or marker to snap to"));
+        let mut clips = EditorState::new(bare);
+        clips.seek(4);
+        assert_eq!(clips.playhead_snap_target(m), Err("no marker to snap to"));
+        assert_eq!(clips.playhead_snap_target(e), Ok(0));
+        assert_eq!(playhead_snap_word("playhead-snap"), Some(Ok(None)));
+        assert_eq!(playhead_snap_word("playhead-snap edge"), Some(Ok(e)));
+        assert_eq!(playhead_snap_word("playhead-snap marker"), Some(Ok(m)));
+        assert_eq!(playhead_snap_word("playhead-snap sideways"), Some(Err("sideways")));
+        assert_eq!(playhead_snap_word("playhead-snapper edge"), None);
     }
 }
