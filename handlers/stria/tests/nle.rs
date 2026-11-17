@@ -21883,4 +21883,19 @@ fn striagotoselection_word_note_and_refusals() {
     assert!(face.verb("goto-sel up"));
     assert_eq!(face.last_error.take().as_deref(), Some(GOTO_SEL_USAGE));
     println!("striagotoselection: goto-sel end -> 00:00:01:10 (tick 35)");
+
+// ---- STRIAMOVETOPLAYHEAD (LEDGER SR9287): `move-here` on the transport (named tail block) ----
+
+/// `move-here` is the VERBS word right before `help`; with nothing selected the face takes it and names the editor's
+/// refusal on the message line, and the timeline does not move.
+#[test]
+fn striamovetoplayhead_word_before_help() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, VERBS, synth_fixture};
+    assert_eq!(VERBS.iter().position(|v| *v == "move-here"), Some(VERBS.len() - 2));
+    let (tl, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    assert!(face.verb("move-here"));
+    assert_eq!(face.last_error.take(), Some(format!("move-here: {}", timeline_core::EditError::NoClip)));
+    assert_eq!(face.state.timeline, tl);
+    println!("striamovetoplayhead: no selection -> move-here: {}", timeline_core::EditError::NoClip);
 }

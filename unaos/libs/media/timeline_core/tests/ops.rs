@@ -6626,4 +6626,43 @@ fn striagotoselection_seeks_through_the_selection() {
     assert_eq!(st.verb("goto-sel"), Some(Err(EditError::NoClip)));
     assert_eq!(st.playhead, 3);
     println!("striagotoselection: start 10, end 35, next 10 25 10, prev 10 25");
+// ---- STRIAMOVETOPLAYHEAD (LEDGER SR9287): the selection to the playhead (named tail block) ----
+
+/// `move-here` lands the set's earliest start on the playhead as ONE `move_many` (every track, one undo step, the set
+/// following); again at the same playhead it commits nothing; `move-here end` lands the latest end there and is refused
+/// whole by the op's name when a clip would overlap (`Overlap`) or start below 0 (`Negative`); a single clip goes the
+/// drag's single road (`move_clip`); nothing selected is `NoClip`; a malformed form is not the verb.
+#[test]
+fn striamovetoplayhead_set_lands_on_the_playhead() {
+    use timeline_core::editor::EditorState;
+    let (mut tl, a, _) = base();
+    tl.tracks[1].clips = vec![Clip::new(a, 0, 5, 12)];
+    tl.validate().unwrap();
+    let mut st = EditorState::new(tl.clone());
+    st.select(0, 1).unwrap();
+    st.select_add(1, 0).unwrap();
+    st.seek(15);
+    assert_eq!(st.verb("move-here"), Some(Ok(())));
+    let moved = tl.move_many(&[(0, 1), (1, 0)], 5).unwrap();
+    assert_eq!(st.timeline, moved);
+    assert_eq!((st.undo_depth(), st.set.clone()), (1, vec![(0, 1), (1, 0)]));
+    assert_eq!(st.verb("move-here"), Some(Ok(())), "a delta of 0");
+    assert_eq!((st.undo_depth(), &st.timeline), (1, &moved));
+    assert_eq!(st.verb("move-here end"), Some(Err(EditError::Overlap)), "B's end 25 to 15 puts B on A");
+    assert_eq!((st.undo_depth(), &st.timeline), (1, &moved));
+    st.select(1, 0).unwrap();
+    st.seek(3);
+    assert_eq!(st.verb("move-here end"), Some(Err(EditError::Negative)), "A1's end 22 to 3 starts it at -2");
+    assert_eq!((st.undo_depth(), &st.timeline), (1, &moved));
+    let mut one = EditorState::new(tl.clone());
+    one.select(0, 1).unwrap();
+    one.seek(20);
+    assert_eq!(one.verb("move-here"), Some(Ok(())));
+    assert_eq!(one.timeline, tl.move_clip(0, 1, 0, 20).unwrap());
+    assert_eq!((one.undo_depth(), one.selected().map(|c| c.at)), (1, Some(20)));
+    one.deselect();
+    assert_eq!(one.verb("move-here"), Some(Err(EditError::NoClip)));
+    assert_eq!(one.verb("move-here x"), None);
+    assert_eq!(one.undo_depth(), 1);
+    println!("striamovetoplayhead: set +5 in one step; end refused Overlap / Negative; single via move_clip");
 }
