@@ -23811,3 +23811,53 @@ fn striaattrsclip_buttons_and_notes() {
     assert_eq!((face.last_error.take(), face.note.take().as_deref()), (None, Some("attrs-paste: gain onto 1 clip")));
     println!("striaattrsclip: copy note, paste note, empty-slot refusal by name");
 }
+
+// ---- STRIAMARKERSTEPKEYS (LEDGER SR9370): Ctrl+Alt+j / Ctrl+Alt+Shift+J send marker-left / marker-right (named tail block) ----
+
+/// The two GTK chords are KEYS rows right before `("?", "help")`, each sending a VERBS word placed before `help`; their
+/// HELP rows sit right before `("help", ..)`, and the help row naming each chord carries its phrase (not the word).
+#[test]
+fn striamarkerstepkeys_chords_are_keys_of_verbs_words_with_help() {
+    let chords = [("Ctrl+Alt+j", "marker-left"), ("Ctrl+Alt+Shift+J", "marker-right")];
+    let q = KEYS.iter().position(|r| *r == ("?", "help")).expect("the ? row");
+    assert_eq!(&KEYS[q - 2..q], &chords[..], "the chords sit right before ?");
+    let h = HELP.iter().position(|r| r.0 == "help").expect("the help phrase");
+    assert_eq!((HELP[h - 2].0, HELP[h - 1].0), ("marker-left", "marker-right"));
+    let help = VERBS.iter().position(|v| *v == "help").unwrap();
+    let rows = help_rows();
+    for (k, w) in chords {
+        let i = VERBS.iter().position(|v| *v == w).unwrap_or_else(|| panic!("{w} is a VERBS word"));
+        assert!(i < help, "{w} before help");
+        let p = help_phrase(w);
+        assert!(!p.is_empty() && p != w, "{w}: a phrase, not the word");
+        let row = rows.iter().find(|r| r.0.split(" / ").any(|x| x == k)).expect("a help row");
+        assert_eq!(row.1, p);
+    }
+    println!("striamarkerstepkeys: KEYS[{}..{}] = the chords; help rows={}", q - 2, q, rows.len());
+}
+
+/// `Ctrl+Alt+Shift+J` (`BrowserKey`) moves the playhead's marker and the playhead one tick later in ONE undo step with
+/// the parent's note; `Ctrl+Alt+j` moves it back; the chord name as text is not taken; with no marker at the playhead
+/// the chord names the refusal and commits nothing.
+#[test]
+fn striamarkerstepkeys_chords_move_marker_and_playhead() {
+    let mut f = striamarkerjumpkeys_face();
+    f.state.seek(12);
+    assert!(f.verb("mark"));
+    let _ = f.last_error.take();
+    let depth = f.state.undo_depth();
+    assert!(f.on(&bandy::SMessage::BrowserKey("Ctrl+Alt+Shift+J".into())));
+    assert_eq!((f.state.playhead, f.state.undo_depth()), (13, depth + 1));
+    assert_eq!(f.state.timeline.marker_at(13).map(|m| m.name.as_str()), Some("M1"));
+    assert_eq!(f.note.as_deref(), Some("marker-right: M1 at 00:00:00:13"));
+    assert!(f.on(&bandy::SMessage::BrowserKey("Ctrl+Alt+j".into())));
+    assert_eq!((f.state.playhead, f.note.as_deref()), (12, Some("marker-left: M1 at 00:00:00:12")));
+    assert!(!f.on(&bandy::SMessage::BrowserText("Ctrl+Alt+j".into())), "a chord name as text is not taken");
+    assert_eq!(f.state.playhead, 12);
+    f.state.seek(5);
+    let (tl, depth) = (f.state.timeline.clone(), f.state.undo_depth());
+    assert!(f.on(&bandy::SMessage::BrowserKey("Ctrl+Alt+j".into())));
+    assert_eq!(f.last_error.take().as_deref(), Some("marker-left: no marker at 00:00:00:05"));
+    assert_eq!((f.state.timeline.clone(), f.state.undo_depth()), (tl, depth));
+    println!("striamarkerstepkeys: Ctrl+Alt+Shift+J M1 12 -> 13, Ctrl+Alt+j back, no marker at 5 refused");
+}
