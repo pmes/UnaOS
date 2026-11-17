@@ -7482,3 +7482,24 @@ mod striawitnesscliptext_tests {
         println!("striawitnesscliptext witness: clip:empty key:Ctrl+v -> nothing; clip:text -> paste");
     }
 }
+
+// ---- STRIATRACKCUTSPLIT (LEDGER SR9435): `--do track-cut-marks:split` through the existing arg arm (named tail block) ----
+#[cfg(test)]
+mod striatrackcutsplit_tests {
+    use super::*;
+
+    /// With the marks at 5..20, `--do at:12:0,track-cut-marks:split` cuts V1's A at 5, drops its tail and B, and moves the
+    /// clip at 25 to 10 with no error; A1 untouched.
+    #[test]
+    fn striatrackcutsplit_do_split() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
+        face.state.set_marks((Some(5), Some(20))).unwrap();
+        let errors = drive(&mut face, "at:12:0,track-cut-marks:split");
+        assert!(errors.is_empty(), "{errors:?}");
+        let v = &tl.tracks[0].clips;
+        assert_eq!(face.state.timeline.tracks[0].clips, vec![timeline_core::Clip { src_out: 18, ..v[0] }, timeline_core::Clip { at: 10, ..v[2] }]);
+        assert_eq!(face.state.timeline.tracks[1], tl.tracks[1]);
+        println!("striatrackcutsplit: --do track-cut-marks:split closes 5..20 on V1");
+    }
+}

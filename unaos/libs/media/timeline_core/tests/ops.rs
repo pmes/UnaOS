@@ -8649,4 +8649,66 @@ fn striachangedall_off_track_differences() {
         assert_eq!(tl.off_track_difference(other), want.first().copied(), "case {i} first");
     }
     println!("striachangedall: off_track_differences marks / sources + marks / crossfades + marks");
+// ---- STRIATRACKCUTSPLIT (LEDGER SR9435): `track-cut-marks split [<row>]` cuts a straddler at the mark first (named tail block) ----
+
+/// On SR9407's timeline: no straddler is the parent's result; marks 5..20 split V1's A at 5 and close the span (the later
+/// two at 5 and 15, the Dissolve 30 -> 15); 12..18 split B at both marks and drop its middle; 11..30 refuses as the split
+/// op does (B's head would be 1 tick under the 2-tick Dissolve); a row past the tracks is `NoTrack`.
+#[test]
+fn striatrackcutsplit_op_cuts_at_the_marks() {
+    let tl = striatrackcutmarks_tl();
+    let c = tl.tracks[0].clips.clone();
+    let x = tl.tracks[0].transitions.clone();
+    assert_eq!(tl.cut_track_span_split(0, 10, 20), tl.cut_track_span(0, 10, 20));
+    let v = tl.cut_track_span_split(0, 5, 20).unwrap();
+    assert_eq!(v.tracks[0].clips, vec![Clip { src_out: 5, ..c[0] }, Clip { at: 5, ..c[2] }, Clip { at: 15, ..c[3] }]);
+    assert_eq!(v.tracks[0].transitions, vec![timeline_core::Transition { at: 15, ..x[1] }]);
+    assert_eq!((&v.tracks[1], &v.audio_xfades), (&tl.tracks[1], &tl.audio_xfades));
+    let v = tl.cut_track_span_split(0, 12, 18).unwrap();
+    assert_eq!(
+        v.tracks[0].clips,
+        vec![c[0], Clip { src_out: 22, ..c[1] }, Clip { src_in: 28, at: 12, ..c[1] }, Clip { at: 14, ..c[2] }, Clip { at: 24, ..c[3] }]
+    );
+    assert_eq!(v.tracks[0].transitions, vec![x[0], timeline_core::Transition { at: 24, ..x[1] }]);
+    assert_eq!(tl.cut_track_span_split(0, 11, 30), Err(EditError::Handle));
+    assert_eq!(tl.split(0, 11).map(|_| ()), Err(EditError::Handle));
+    assert_eq!(tl.cut_track_span_split(2, 10, 20), Err(EditError::NoTrack));
+    println!("striatrackcutsplit: 5..20 splits A at 5 and closes; 12..18 drops B's middle; 11..30 {}", EditError::Handle);
+}
+
+/// The word: marks 5..20, bare is SR9407's Straddle; `track-cut-marks split` is one undo step equal to the op, the
+/// selection cleared, undo restores; `split 1` and `1 split` cut A1 the same way; `split x` / `split 0 1` and
+/// `track-clear-marks split` keep the row refusal; 11..30 `split` refuses as the split op does, unchanged.
+#[test]
+fn striatrackcutsplit_word_one_commit() {
+    use timeline_core::editor::EditorState;
+    let tl = striatrackcutmarks_tl();
+    let mut st = EditorState::new(tl.clone());
+    st.select(0, 1).unwrap();
+    st.set_marks((Some(5), Some(20))).unwrap();
+    let marked = st.timeline.clone();
+    let d = st.undo_depth();
+    assert_eq!(st.verb("track-cut-marks"), Some(Err(EditError::Straddle)));
+    assert_eq!(st.timeline, marked);
+    assert_eq!(st.verb("track-cut-marks split"), Some(Ok(())));
+    assert_eq!((st.undo_depth(), st.selection, st.set.is_empty()), (d + 1, None, true));
+    assert_eq!(st.timeline, marked.cut_track_span_split(0, 5, 20).unwrap());
+    assert!(st.undo());
+    assert_eq!(st.timeline, marked);
+    let want = marked.cut_track_span_split(1, 5, 20).unwrap();
+    assert_eq!(want.tracks[1].clips, vec![Clip { src_out: 5, ..tl.tracks[1].clips[0] }]);
+    assert_eq!(st.verb("track-cut-marks split 1"), Some(Ok(())));
+    assert_eq!(st.timeline, want);
+    assert!(st.undo());
+    assert_eq!(st.verb("track-cut-marks 1 split"), Some(Ok(())));
+    assert_eq!(st.timeline, want);
+    assert!(st.undo());
+    assert_eq!(st.verb("track-cut-marks split x"), Some(Err(EditError::TrackClear)));
+    assert_eq!(st.verb("track-cut-marks split 0 1"), Some(Err(EditError::TrackClear)));
+    assert_eq!(st.verb("track-clear-marks split"), Some(Err(EditError::TrackClear)));
+    st.set_marks((Some(11), Some(30))).unwrap();
+    let before = st.timeline.clone();
+    assert_eq!(st.verb("track-cut-marks split 0"), Some(Err(EditError::Handle)));
+    assert_eq!(st.timeline, before);
+    println!("striatrackcutsplit: one undo step; `split` before or after the row");
 }

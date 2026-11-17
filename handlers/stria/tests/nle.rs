@@ -26163,3 +26163,27 @@ fn striaundoinfo_verbs_before_help() {
     assert_eq!(&VERBS[n - 3..], &["redo-saved", "undo-info", "help"]);
     println!("striaundoinfo: VERBS tail {:?}", &VERBS[n - 3..]);
 }
+
+// ---- STRIATRACKCUTSPLIT (LEDGER SR9435): `track-cut-marks split` on the face (named tail block) ----
+
+/// On `synth_fixture` with V1's B[10,20) selected and the marks at 5..20, bare `track-cut-marks` is refused by name
+/// (A straddles 5); `track-cut-marks split` cuts A at 5, drops its tail and B, and moves the clip at 25 to 10, A1
+/// untouched, one undo step past the marks' own.
+#[test]
+fn striatrackcutsplit_face_word() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.select(0, 1).unwrap();
+    face.state.set_marks((Some(5), Some(20))).unwrap();
+    assert!(face.verb("track-cut-marks"));
+    assert_eq!(face.last_error.take(), Some(format!("track-cut-marks: {}", timeline_core::EditError::Straddle)));
+    assert_eq!(face.state.timeline.tracks, tl0.tracks);
+    assert!(face.verb("track-cut-marks split"));
+    assert_eq!(face.last_error.take(), None);
+    let c = &tl0.tracks[0].clips;
+    assert_eq!(face.state.timeline.tracks[0].clips, vec![timeline_core::Clip { src_out: 18, ..c[0] }, timeline_core::Clip { at: 10, ..c[2] }]);
+    assert_eq!(face.state.timeline.tracks[1], tl0.tracks[1]);
+    assert_eq!(face.state.undo_depth(), 2);
+    println!("striatrackcutsplit: marks 5..20 split A at 5, drop B, the clip at 25 now at 10");
+}

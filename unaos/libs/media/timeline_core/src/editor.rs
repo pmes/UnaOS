@@ -10644,7 +10644,7 @@ impl EditorState {
             Some("track-cut-marks") => match self.timeline.marks { (Some(a), Some(b)) => (a, b), _ => return Some(Err(EditError::NoMarks)) }, // STRIATRACKCUTMARKS (SR9407): the marked span removed and closed on the one track (file tail); a missing mark refused by name
             _ => return None,
         };
-        Some(match (w.next(), w.next()) {
+        let cut_split = split_arg(v); let mut w = w.filter(move |a| !(cut_split && *a == "split")); Some(match (w.next(), w.next()) { // STRIATRACKCUTSPLIT (SR9435): `split` is not a row for `track-cut-marks` (file tail)
             (None, _) => self.track_span_word(v, None, lo, hi), // STRIATRACKCUTMARKS (SR9407): `track-cut-marks` cuts, the rest clear (file tail)
             (Some(n), None) => match n.parse::<usize>() {
                 Ok(t) => self.track_span_word(v, Some(t), lo, hi), // STRIATRACKCUTMARKS (SR9407): `track-cut-marks` cuts, the rest clear (file tail)
@@ -11767,24 +11767,48 @@ impl EditorState {
     /// STRIATRACKCUTMARKS: on track `track` (or the primary selection's track) the clips wholly inside `lo..=hi` removed and
     /// the span closed, one commit; none when nothing changes.
     pub fn cut_track_span(&mut self, track: Option<usize>, lo: i64, hi: i64) -> Result<(), EditError> {
+        self.track_span_with(track, |tl, t| tl.cut_track_span(t, lo, hi)) // STRIATRACKCUTSPLIT (SR9435): the one target + commit shape (file tail)
+    }
+    /// STRIATRACKCUTMARKS: the span op of SR9359's word fn: `track-cut-marks` cuts, every other track-clear word clears.
+    fn track_span_word(&mut self, v: &str, track: Option<usize>, lo: i64, hi: i64) -> Result<(), EditError> {
+        if v.split_ascii_whitespace().next() == Some("track-cut-marks") {
+            if split_arg(v) { self.cut_track_span_split(track, lo, hi) } else { self.cut_track_span(track, lo, hi) } // STRIATRACKCUTSPLIT (SR9435): `split` cuts a straddler at the mark first (file tail)
+        } else {
+            self.clear_track_span(track, lo, hi)
+        }
+    }
+}
+
+// ---- STRIATRACKCUTSPLIT (LEDGER SR9435): track-cut-marks split through the one commit (named tail block) ----
+// `track-cut-marks split [<row>]` (or `<row> split`) cuts a clip straddling the in or out mark at the mark through THE split
+// op, then removes and closes the span (`Timeline::cut_track_span_split`), as ONE commit. Without `split` the word is
+// SR9407's (Straddle refusal kept). `track_span_with` is THE target + commit + deselect shape both cut words call: bare =
+// the primary selection's track (none: `EditError::TrackClear`), `<n>` = row n; no commit when nothing changes.
+impl EditorState {
+    /// STRIATRACKCUTSPLIT: on track `track` (or the primary selection's track) the straddlers split at `lo` / `hi`, the
+    /// clips wholly inside removed and the span closed, one commit; none when nothing changes.
+    pub fn cut_track_span_split(&mut self, track: Option<usize>, lo: i64, hi: i64) -> Result<(), EditError> {
+        self.track_span_with(track, |tl, t| tl.cut_track_span_split(t, lo, hi))
+    }
+    /// STRIATRACKCUTSPLIT: the target rule, `op` on the timeline, one `commit` when it changed, then the selection cleared.
+    fn track_span_with(&mut self, track: Option<usize>, op: impl FnOnce(&Timeline, usize) -> Result<Timeline, EditError>) -> Result<(), EditError> {
         let track = match track {
             Some(t) => t,
             None => self.selection.ok_or(EditError::TrackClear)?.0,
         };
-        let tl = self.timeline.cut_track_span(track, lo, hi)?;
+        let tl = op(&self.timeline, track)?;
         if tl != self.timeline {
             self.commit(tl);
             self.deselect();
         }
         Ok(())
     }
-    /// STRIATRACKCUTMARKS: the span op of SR9359's word fn: `track-cut-marks` cuts, every other track-clear word clears.
-    fn track_span_word(&mut self, v: &str, track: Option<usize>, lo: i64, hi: i64) -> Result<(), EditError> {
-        if v.split_ascii_whitespace().next() == Some("track-cut-marks") {
-            self.cut_track_span(track, lo, hi)
-        } else {
-            self.clear_track_span(track, lo, hi)
-        }
+}
+
+/// STRIATRACKCUTSPLIT: the first word is `track-cut-marks` and a later word is `split` (before or after the row).
+fn split_arg(v: &str) -> bool {
+    let mut w = v.split_ascii_whitespace();
+    w.next() == Some("track-cut-marks") && w.any(|a| a == "split")
 
 // ---- STRIAGAPSNOTE (LEDGER SR9416): the gap words' track, read-only (named tail block) ----
 // The face's `gaps` note names the track the gap words work on: `gap_words_track` exposes SR9289's private `gap_track`
@@ -11826,7 +11850,6 @@ impl EditorState {
         }
         self.commit(tl);
         Ok(n)
-    }
     /// STRIAMARKERSELECTION (SR9418): the start tick of every selected clip (picks that no longer resolve skipped),
     /// ascending and deduped.
     pub fn marker_selection_starts(&self) -> Vec<i64> {

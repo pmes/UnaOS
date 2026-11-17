@@ -8018,3 +8018,23 @@ impl Timeline {
         Ok(tl)
     }
 }
+
+// ---- STRIATRACKCUTSPLIT (LEDGER SR9435): one track's marked span cut at the marks and closed (named tail block) ----
+// `cut_track_span_split(track, lo, hi)` splits, on `track`, the clip strictly spanning `lo` and then the one strictly spanning
+// `hi` through THE split op `Timeline::split` (its own `validate` is the refusal: a split leaving a transition or crossfade
+// without its handle fails as a split does), then runs SR9407's `cut_track_span` on the result, unchanged. A clip spanning
+// both marks is split twice and its middle goes. With no straddler the result is `cut_track_span`'s exactly.
+impl Timeline {
+    /// STRIATRACKCUTSPLIT: `track` cut at `lo` and `hi`, the clips wholly inside removed and the span closed;
+    /// `EditError::NoTrack` past the end, the split's own refusal when a cut would break a join.
+    pub fn cut_track_span_split(&self, track: usize, lo: i64, hi: i64) -> Result<Timeline, EditError> {
+        self.tracks.get(track).ok_or(EditError::NoTrack)?;
+        let mut tl = self.clone();
+        for t in [lo, hi] {
+            if tl.tracks[track].clips.iter().any(|c| c.at < t && t < c.end()) {
+                tl = tl.split(track, t)?;
+            }
+        }
+        tl.cut_track_span(track, lo, hi)
+    }
+}
