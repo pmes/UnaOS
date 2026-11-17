@@ -26266,14 +26266,14 @@ fn striatransitioninfo_face_notes() {
     face.state.select_transition(0, 0).unwrap();
     let before = (face.state.timeline.clone(), face.state.undo_depth(), face.dirty(), face.state.playhead, face.state.set.clone(), face.state.selection, face.state.transition);
     assert!(face.verb("transition-info"));
-    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("transition-info: D on V1 at 00:00:00:10, 00:00:00:04, linear")));
-    assert_eq!(face.message_text().as_deref(), Some("transition-info: D on V1 at 00:00:00:10, 00:00:00:04, linear"), "the note on the message row");
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("transition-info: D on V1 at 00:00:00:10, 00:00:00:04, linear, A to B")));
+    assert_eq!(face.message_text().as_deref(), Some("transition-info: D on V1 at 00:00:00:10, 00:00:00:04, linear, A to B"), "the note on the message row");
     let after = (face.state.timeline.clone(), face.state.undo_depth(), face.dirty(), face.state.playhead, face.state.set.clone(), face.state.selection, face.state.transition);
     assert_eq!(after, before, "a view word: no edit, no undo step, not dirty, playhead / selection / marks untouched");
     face.state.set_transition_kind(TransitionKind::Wipe(WipeDir::LeftToRight)).unwrap();
     face.state.set_transition_ease(Ease::InOut).unwrap();
     assert!(face.verb("transition-info"));
-    assert_eq!(face.note.as_deref(), Some("transition-info: W001 on V1 at 00:00:00:10, 00:00:00:04, inout"));
+    assert_eq!(face.note.as_deref(), Some("transition-info: W001 on V1 at 00:00:00:10, 00:00:00:04, inout, A to B"));
     println!("striatransitioninfo: {:?}", face.note);
 
 // ---- STRIAMARKERINFO (LEDGER SR9440): marker-info on the face, the note (named tail block) ----
@@ -26885,4 +26885,25 @@ fn striamarkermarks_face_marks_in_and_out_once() {
     assert!(f.verb("undo"));
     assert_eq!(f.state.timeline.markers.len(), 1);
     println!("striamarkermarks: none refused, in 5 / out 20 -> 2 markers (M1 M2), again refused, unmark 20 -> 1");
+}
+
+// ---- STRIATRANSITIONINFOMORE (LEDGER SR9460): from / to black and the joined clips on the note (named tail block) ----
+#[test]
+fn striatransitioninfomore_face_black_and_names() {
+    use timeline_core::TransitionKind;
+    let (tl, src) = synth_fixture();
+    let tl = tl.add_transition_from_black(0, 0, TransitionKind::Dissolve, 4).unwrap().add_transition(0, 10, TransitionKind::Dissolve, 4).unwrap().add_transition_to_black(0, 35, TransitionKind::Dissolve, 4).unwrap();
+    let mut face = nlefaceexport_face(tl, src);
+    face.state.select_transition(0, 0).unwrap();
+    assert!(face.verb("transition-info"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("transition-info: D from black on V1 at 00:00:00:00, 00:00:00:04, linear")), "from black: no clip names");
+    face.state.select_transition(0, 1).unwrap();
+    assert!(face.verb("transition-info"));
+    assert_eq!(face.note.as_deref(), Some("transition-info: D on V1 at 00:00:00:10, 00:00:00:04, linear, A to B"), "a plain transition names its two reels");
+    face.state.select_transition(0, 2).unwrap();
+    let depth = face.state.undo_depth();
+    assert!(face.verb("transition-info"));
+    assert_eq!(face.note.as_deref(), Some("transition-info: D to black on V1 at 00:00:01:10, 00:00:00:04, linear"), "to black: no clip names");
+    assert_eq!((face.state.undo_depth(), face.dirty()), (depth, false), "a view word");
+    println!("striatransitioninfomore: {:?}", face.note);
 }

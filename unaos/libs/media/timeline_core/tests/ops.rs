@@ -8826,3 +8826,18 @@ fn striafillgapsbefore_skips_and_refuses() {
     assert_eq!(out.timeline, tl1);
     println!("striafillgapsbefore: short X skipped, Y filled; alone {refusal}; flush {}", EditError::NoGap);
 }
+
+// ---- STRIATRANSITIONINFOMORE (LEDGER SR9460): a transition's two clips (named tail block) ----
+#[test]
+fn striatransitioninfomore_transition_clips() {
+    let mut tl = Timeline::new(25);
+    let a = tl.add_source("A", 50);
+    let b = tl.add_source("B", 50);
+    tl.add_track(Kind::Video);
+    tl.tracks[0].clips = vec![Clip::new(a, 13, 23, 0), Clip::new(b, 0, 10, 10)];
+    let tr = &tl.tracks[0];
+    assert_eq!(tr.transition_clips(10), (Some(&tr.clips[0]), Some(&tr.clips[1])), "a cut: the outgoing ends there, the incoming starts there");
+    assert_eq!(tr.transition_clips(0), (None, Some(&tr.clips[0])), "from black: no outgoing");
+    assert_eq!(tr.transition_clips(20), (Some(&tr.clips[1]), None), "to black: no incoming");
+    assert_eq!(tr.transition_clips(5), (None, None), "inside a clip: neither");
+}

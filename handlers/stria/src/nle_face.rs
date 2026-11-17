@@ -17929,9 +17929,9 @@ impl Face {
 fn transition_info_line(st: &EditorState) -> String {
     let tl = &st.timeline;
     if let (Some((t, _)), Some(x)) = (st.transition, st.selected_transition()) {
-        let kind = timeline_core::edl::kind_code(x.kind);
+        let kind = timeline_core::edl::kind_code(x.kind); let (black, names) = transition_info_more(tl, t, &x); // STRIATRANSITIONINFOMORE (SR9460): from / to black and the joined clips (file tail)
         let (label, at, len) = (transition_info_label(tl, t), transition_info_tc(tl, x.at), transition_info_tc(tl, x.dur));
-        return format!("transition-info: {kind} on {label} at {at}, {len}, {}", x.ease.name());
+        return format!("transition-info: {kind}{black} on {label} at {at}, {len}, {}{names}", x.ease.name());
     }
     match tl.tracks.iter().map(|tr| tr.transitions.len()).sum::<usize>() {
         0 => "transition-info: no transition".to_string(),
@@ -18374,4 +18374,27 @@ impl Face {
         }
         Some(true)
     }
+}
+
+// ---- STRIATRANSITIONINFOMORE (LEDGER SR9460): from / to black and the joined clips (named tail block) ----
+// The `transition-info` note says a fade from / to black after the kind (`D from black on V1 ..`, `D to black on V1 ..`;
+// the model's two flags) and, for a plain transition, names the clips it joins after the ease (`, <outgoing reel> to
+// <incoming reel>`), found by THE lookup `Track::transition_clips`.
+
+/// STRIATRANSITIONINFOMORE: the note's black words and its clip names for transition `x` on track `t`.
+fn transition_info_more(tl: &Timeline, t: usize, x: &timeline_core::Transition) -> (&'static str, String) {
+    if x.from_black {
+        return (" from black", String::new());
+    }
+    if x.to_black {
+        return (" to black", String::new());
+    }
+    let (out, inc) = tl.tracks.get(t).map_or((None, None), |tr| tr.transition_clips(x.at));
+    ("", format!(", {} to {}", transition_info_reel(tl, out), transition_info_reel(tl, inc)))
+}
+
+/// STRIATRANSITIONINFOMORE: a clip's source name, its reel (`Face::reel_line`'s rule: the source id when the source is
+/// missing; `?` with no clip).
+fn transition_info_reel(tl: &Timeline, c: Option<&Clip>) -> String {
+    c.map_or_else(|| "?".to_string(), |c| tl.source(c.src).map_or_else(|| c.src.0.to_string(), |s| s.reel.clone()))
 }

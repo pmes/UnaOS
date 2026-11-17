@@ -8039,5 +8039,15 @@ impl Timeline {
             }
         }
         tl.cut_track_span(track, lo, hi)
+// ---- STRIATRANSITIONINFOMORE (LEDGER SR9460): a transition's two clips (named tail block) ----
+// The predicate pair the transition ops inline (`validate_transitions`: the clip ENDING at the cut is the outgoing, the clip
+// STARTING at it the incoming), lifted by name; the face's `transition-info` note reads it. Owed NLE-TRANSITION-CLIPS-LIFT:
+// the inlined copies (lib.rs `validate_transitions` / `validate_audio_xfades` / `black_cut` / `moved_cut`, schedule.rs,
+// edl.rs) onto this fn.
+impl Track {
+    /// STRIATRANSITIONINFOMORE: the cut at tick `at`'s (outgoing, incoming) clips: the clip ending at `at`, the clip starting
+    /// there (`None`: black, a transition from / to black).
+    pub fn transition_clips(&self, at: i64) -> (Option<&Clip>, Option<&Clip>) {
+        (self.clips.iter().find(|c| c.end() == at), self.clips.iter().find(|c| c.at == at))
     }
 }
