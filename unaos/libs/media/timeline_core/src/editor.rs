@@ -10762,23 +10762,28 @@ impl EditorState {
 // Refused with no commit: no marker at the playhead, a marker already at the new tick (`EditError::Marker`), below 0
 // (`EditError::Negative`), past `timeline.end()` where the playhead cannot follow (`EditError::Marker`). Neither word is
 // SR835's `marker_word` (no whitespace after `mark`), SR984's `marker_style_word` (first word not `marker`) or SR894's
-// `jump_word`.
+// `jump_word`. STRIAMARKERMOVE (SR9385): `marker-move <tick>` moves it to the named tick (a plain non-negative integer;
+// anything else `EditError::Marker`), the two step words being the targets `playhead - 1` / `playhead + 1`.
 
-/// STRIAMARKERSTEP (SR9343): `marker-left` (-1) / `marker-right` (+1), trimmed; `None` for any other word.
-pub fn marker_step_word(v: &str) -> Option<i64> {
-    match v.trim() {
-        "marker-left" => Some(-1),
-        "marker-right" => Some(1),
+/// STRIAMARKERSTEP (SR9343): the target tick of a marker step word with the playhead at `ph`: `marker-left` `ph - 1`,
+/// `marker-right` `ph + 1`; STRIAMARKERMOVE (SR9385): `marker-move <tick>` the tick (ASCII digits), `Some(None)` for a
+/// missing / extra / malformed tick; `None` for any other word.
+pub fn marker_step_word(v: &str, ph: i64) -> Option<Option<i64>> {
+    let mut w = v.split_ascii_whitespace();
+    match (w.next()?, w.next(), w.next()) {
+        ("marker-left", None, _) => Some(Some(ph.saturating_sub(1))),
+        ("marker-right", None, _) => Some(Some(ph.saturating_add(1))),
+        ("marker-move", Some(t), None) if !t.is_empty() && t.bytes().all(|b| b.is_ascii_digit()) => Some(t.parse::<i64>().ok()),
+        ("marker-move", _, _) => Some(None),
         _ => None,
     }
 }
 
 impl EditorState {
-    /// STRIAMARKERSTEP (SR9343): the marker at the playhead moved `dt` ticks and the playhead with it: ONE commit.
+    /// STRIAMARKERSTEP (SR9343): the marker at the playhead moved to tick `to` and the playhead with it: ONE commit.
     /// Refused (no commit): no marker there or one already at the new tick (`Marker`), below 0 (`Negative`), past
     /// `timeline.end()` (`Marker`).
-    pub fn step_marker(&mut self, dt: i64) -> Result<(), EditError> {
-        let to = self.playhead.saturating_add(dt);
+    pub fn step_marker(&mut self, to: i64) -> Result<(), EditError> {
         let tl = self.timeline.move_marker(self.playhead, to)?;
         if to > self.timeline.end().max(0) {
             return Err(EditError::Marker);
@@ -10789,8 +10794,8 @@ impl EditorState {
     }
     /// STRIAMARKERSTEP (SR9343): the marker step words of [`EditorState::verb`]; `None` for any other word.
     fn marker_step_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
-        let dt = marker_step_word(v)?;
-        Some(self.step_marker(dt))
+        let to = marker_step_word(v, self.playhead)?;
+        Some(to.ok_or(EditError::Marker).and_then(|to| self.step_marker(to)))
     }
 }
 
@@ -10810,9 +10815,9 @@ mod striamarkerstep_tests {
     /// STRIAMARKERSTEP M3: the words parse; no other parser takes them.
     #[test]
     fn striamarkerstep_words() {
-        assert_eq!((marker_step_word(" marker-left "), marker_step_word("marker-right")), (Some(-1), Some(1)));
+        assert_eq!((marker_step_word(" marker-left ", 12), marker_step_word("marker-right", 12)), (Some(Some(11)), Some(Some(13))));
         for v in ["marker-", "marker+", "marker left", "marker-up", "mark"] {
-            assert_eq!(marker_step_word(v), None, "{v}");
+            assert_eq!(marker_step_word(v, 12), None, "{v}");
         }
         for v in ["marker-left", "marker-right"] {
             assert_eq!(marker_word(v), None, "{v}");
@@ -11403,5 +11408,68 @@ impl EditorState {
             (Some(l), None) => self.clips_to(l),
             _ => Err(EditError::NoTrack),
         })
+
+// ---- STRIAMARKERMOVE (LEDGER SR9385): marker-move <tick> (named tail block) ----
+// `marker-move <tick>` is a case of SR9343's `marker_step_word` / `step_marker` (above): the tests only.
+
+#[cfg(test)]
+mod striamarkermove_tests {
+    use super::*;
+    use crate::Kind;
+
+    fn state() -> EditorState {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        tl.add_track(Kind::Video);
+        tl.tracks[0].clips = alloc::vec![Clip::new(a, 0, 35, 0)];
+        EditorState::new(tl.mark(12, "M1").unwrap().mark(14, "M2").unwrap())
+    }
+
+    /// STRIAMARKERMOVE M3: the tick parses as plain digits; anything else after the word is taken as malformed; no other
+    /// parser takes the word.
+    #[test]
+    fn striamarkermove_word_parses_the_tick() {
+        assert_eq!(marker_step_word(" marker-move 20 ", 12), Some(Some(20)));
+        assert_eq!(marker_step_word("marker-move 0", 12), Some(Some(0)));
+        for v in ["marker-move", "marker-move x", "marker-move -3", "marker-move 1.5", "marker-move 2 3", "marker-move 99999999999999999999"] {
+            assert_eq!(marker_step_word(v, 12), Some(None), "{v}");
+        }
+        assert_eq!(marker_step_word("marker-left 3", 12), None);
+        for v in ["marker-move 20", "marker-move x"] {
+            assert_eq!(marker_word(v), None, "{v}");
+            assert_eq!(marker_style_word(v), None, "{v}");
+            assert_eq!(jump_word(v), None, "{v}");
+        }
+    }
+
+    /// STRIAMARKERMOVE M3: the move is ONE commit, keeps the marker's fields, the playhead follows; one undo puts it back.
+    #[test]
+    fn striamarkermove_moves_marker_and_playhead_one_commit() {
+        let mut st = state();
+        st.seek(12);
+        let d = st.undo_depth();
+        assert_eq!(st.verb("marker-move 20"), Some(Ok(())));
+        assert_eq!((st.playhead, st.undo_depth()), (20, d + 1));
+        assert_eq!(st.timeline.marker_at(20).map(|m| m.name.as_str()), Some("M1"));
+        assert!(st.timeline.marker_at(12).is_none());
+        assert_eq!(st.timeline.markers.iter().map(|m| m.at).collect::<Vec<_>>(), alloc::vec![14, 20]);
+        assert!(st.undo());
+        assert_eq!(st.timeline.marker_at(12).map(|m| m.name.as_str()), Some("M1"), "one undo step");
+    }
+
+    /// STRIAMARKERMOVE M3: a malformed tick, no marker at the playhead, a taken tick, the same tick and past the end refuse
+    /// with `Marker`; nothing changes.
+    #[test]
+    fn striamarkermove_refusals_change_nothing() {
+        let mut st = state();
+        st.seek(12);
+        let (tl, depth) = (st.timeline.clone(), st.undo_depth());
+        for v in ["marker-move x", "marker-move", "marker-move 14", "marker-move 12", "marker-move 36"] {
+            assert_eq!(st.verb(v), Some(Err(EditError::Marker)), "{v}");
+            assert_eq!((st.timeline.clone(), st.playhead, st.undo_depth()), (tl.clone(), 12, depth), "{v}");
+        }
+        st.seek(13);
+        assert_eq!(st.verb("marker-move 20"), Some(Err(EditError::Marker)), "no marker at 13");
+        assert_eq!(st.undo_depth(), depth);
     }
 }

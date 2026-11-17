@@ -16761,15 +16761,23 @@ impl Face {
 // (`EditorState::step_marker`, ONE commit); the face words the result: a success is the face `note`
 // (`marker-right: M1 at <tc>`, tc the new playhead through `marker_tc`, THE `editor::jump_tc` rule), a refusal is
 // `last_error`: `marker-right: no marker at <tc>`, `marker-right: M2 is already at <tc>`, `marker-left: M1 is at the start
-// <tc>`, `marker-right: M1 is at the end <tc>`.
+// <tc>`, `marker-right: M1 is at the end <tc>`. STRIAMARKERMOVE (SR9385): `marker-move <tick>` (no button; the witness's
+// `marker-move:<tick>` token) moves it to the tick: note `marker-move: M1 at <tc>`, refusals as above plus
+// `marker-move: 'x' is not a tick` and `marker-move: <tc> is past the end <tc>`.
 
 impl Face {
     /// The marker step words (`timeline_core::editor::marker_step_word`) through the one dispatch, with their note or
     /// refusal; `None` for any other word.
     fn marker_step_verb(&mut self, v: &str) -> Option<bool> {
-        let dt = timeline_core::editor::marker_step_word(v)?;
-        let (w, ph) = (v.trim(), self.state.playhead);
-        let to = ph.saturating_add(dt);
+        let ph = self.state.playhead;
+        let to = timeline_core::editor::marker_step_word(v, ph)?;
+        let w = v.split_ascii_whitespace().next().unwrap_or("");
+        let Some(to) = to else {
+            let _ = self.state.verb(v);
+            let rest = v.trim().strip_prefix(w).unwrap_or("").trim();
+            self.last_error = Some(format!("{w}: '{rest}' is not a tick"));
+            return Some(true);
+        };
         let before = self.state.timeline.marker_at(ph).map(|m| m.name.clone());
         let r = self.state.verb(v).unwrap_or(Err(EditError::Marker));
         let other = self.state.timeline.marker_at(to).map(|m| m.name.clone());
@@ -16777,6 +16785,7 @@ impl Face {
             (Ok(()), Some(name)) => self.note = Some(format!("{w}: {name} at {}", self.marker_tc(self.state.playhead))),
             (Err(EditError::Marker), None) => self.last_error = Some(format!("{w}: no marker at {}", self.marker_tc(ph))),
             (Err(EditError::Negative), Some(name)) => self.last_error = Some(format!("{w}: {name} is at the start {}", self.marker_tc(ph))),
+            (Err(EditError::Marker), Some(_)) if w == "marker-move" && other.is_none() && to > self.state.timeline.end().max(0) => self.last_error = Some(format!("{w}: {} is past the end {}", self.marker_tc(to), self.marker_tc(self.state.timeline.end().max(0)))),
             (Err(EditError::Marker), Some(_)) if other.is_some() => self.last_error = Some(format!("{w}: {} is already at {}", other.unwrap_or_default(), self.marker_tc(to))),
             (Err(EditError::Marker), Some(name)) => self.last_error = Some(format!("{w}: {name} is at the end {}", self.marker_tc(ph))),
             (r, _) => self.last_error = Some(format!("{w}: {}", r.err().map_or_else(String::new, |e| e.to_string()))),

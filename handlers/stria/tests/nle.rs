@@ -24568,4 +24568,47 @@ fn striachangedkey_chord_sends_changed() {
     assert_eq!((face.last_error.take(), face.message_text().as_deref()), (None, Some("changed: 1 track differs, first at 00:00:00:16 (tick 16)")));
     assert_eq!((face.state.playhead, face.dirty(), face.state.undo_depth()), (0, dirty, depth));
     println!("striachangedkey: {c} -> {:?}", face.note);
+// ---- STRIAMARKERMOVE (LEDGER SR9385): marker-move <tick> on the face, the note and the refusals (named tail block) ----
+
+/// `marker-move 20` moves the playhead's marker and the playhead to 20 in ONE undo step that dirties the document, with
+/// the note through the core tc rule; it is not a VERBS word (no button).
+#[test]
+fn striamarkermove_face_moves_marker_with_note() {
+    assert!(!VERBS.contains(&"marker-move"), "an argument word, no button");
+    let mut f = striamarkerjumpkeys_face();
+    f.state.seek(12);
+    assert!(f.verb("mark"));
+    let _ = f.last_error.take();
+    let depth = f.state.undo_depth();
+    assert!(f.verb("marker-move 20"));
+    assert_eq!((f.state.playhead, f.state.undo_depth()), (20, depth + 1));
+    assert_eq!(f.state.timeline.marker_at(20).map(|m| m.name.as_str()), Some("M1"));
+    assert_eq!(f.note.as_deref(), Some("marker-move: M1 at 00:00:00:20"));
+    assert!(f.dirty(), "a marker move dirties the document");
+    assert!(f.verb("undo"));
+    assert_eq!(f.state.timeline.marker_at(12).map(|m| m.name.as_str()), Some("M1"), "one undo step");
+    println!("striamarkermove: marker-move 20 M1 12 -> 20, undo back");
+}
+
+/// A malformed tick, no marker at the playhead, a taken tick and a tick past the end are refused on `last_error` by
+/// name; nothing is committed.
+#[test]
+fn striamarkermove_face_refusals_name_why() {
+    let mut f = striamarkerjumpkeys_face();
+    f.state.timeline = f.state.timeline.mark(12, "M1").unwrap().mark(14, "M2").unwrap();
+    let (tl, depth) = (f.state.timeline.clone(), f.state.undo_depth());
+    f.state.seek(12);
+    assert!(f.verb("marker-move x"));
+    assert_eq!(f.last_error.take().as_deref(), Some("marker-move: 'x' is not a tick"));
+    assert!(f.verb("marker-move -3"));
+    assert_eq!(f.last_error.take().as_deref(), Some("marker-move: '-3' is not a tick"));
+    assert!(f.verb("marker-move 14"));
+    assert_eq!(f.last_error.take().as_deref(), Some("marker-move: M2 is already at 00:00:00:14"));
+    assert!(f.verb("marker-move 999"));
+    assert_eq!(f.last_error.take().as_deref(), Some("marker-move: 00:00:39:24 is past the end 00:00:01:10"));
+    f.state.seek(5);
+    assert!(f.verb("marker-move 20"));
+    assert_eq!(f.last_error.take().as_deref(), Some("marker-move: no marker at 00:00:00:05"));
+    assert_eq!((f.state.timeline.clone(), f.state.undo_depth(), f.note.as_deref()), (tl, depth, None));
+    println!("striamarkermove: not a tick / taken / past the end / no marker refused by name");
 }
