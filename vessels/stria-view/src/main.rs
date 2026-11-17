@@ -186,6 +186,7 @@ fn token(face: &Face, tok: &str) -> Option<Vec<SMessage>> {
         ["wheel", n] => SMessage::BrowserScroll(0.0, -nle_face::WHEEL_STEP * px(n)?, 0),
         [v] if nle_face::VERBS.contains(v) => SMessage::Input { target: SURFACE.into(), text: v.to_string() },
         [w @ ("kind" | "ease" | "playhead-snap"), arg] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {arg}") }, // NLETRANSITIONFACE (SR691): `kind:W007`, `ease:in`; STRIAPLAYHEADSNAPKIND (SR9516): `playhead-snap:edge|marker`
+        ["playhead-snap", a, b] => SMessage::Input { target: SURFACE.into(), text: format!("playhead-snap {a} {b}") }, // STRIAPLAYHEADSNAPWAY (SR9579): `playhead-snap:marker:later`, the kind and the way in either order
         ["help"] => SMessage::Input { target: SURFACE.into(), text: "help".into() }, // NLE5DKEYSHELP (SR744) / NLE5DKEYSHELPBUTTON (SR765): the keys help word and button
         _ => return None,
     };
@@ -1014,5 +1015,29 @@ mod striaplayheadsnapkind_tests {
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(face.state.playhead, 25);
         println!("striaplayheadsnapkind witness: 29 -> marker 30 -> edge 25");
+    }
+}
+
+// ---- STRIAPLAYHEADSNAPWAY (LEDGER SR9579): `--do playhead-snap:<a>:<b>` carries the kind and the way (named tail block) ----
+
+#[cfg(test)]
+mod striaplayheadsnapway_tests {
+    use super::*;
+
+    /// STRIAPLAYHEADSNAPWAY M3: `playhead-snap:edge:earlier` is THE word with both parts through the three-part arm: from
+    /// 29 the playhead lands on the edge at 25 (not the marker at 30), then `playhead-snap:later:marker` lands on 30.
+    #[test]
+    fn striaplayheadsnapway_token_carries_kind_and_way() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        face.state.timeline = face.state.timeline.mark(30, "M").unwrap();
+        face.state.seek(29);
+        let errors = drive(&mut face, "playhead-snap:edge:earlier");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.state.playhead, 25);
+        let errors = drive(&mut face, "playhead-snap:later:marker");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.state.playhead, 30);
+        println!("striaplayheadsnapway witness: 29 -> edge earlier 25 -> marker later 30");
     }
 }

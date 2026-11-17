@@ -3378,7 +3378,7 @@ impl Face {
 impl Face {
     /// The `playhead-snap` word through the one dispatch, with its note or refusal; `None` for any other word.
     fn playhead_snap_verb(&mut self, v: &str) -> Option<bool> {
-        let kind = match timeline_core::editor::playhead_snap_word(v) { None => return None, Some(Ok(k)) => k, Some(Err(a)) => { self.last_error = Some(format!("playhead-snap: '{a}' is not edge, marker, marks or selection")); return Some(true); } };
+        let kind = match timeline_core::editor::playhead_snap_word(v) { None => return None, Some(Ok(k)) => k, Some(Err(a)) => { self.last_error = Some(format!("playhead-snap: '{a}' is not edge, marker, marks, selection, earlier or later")); return Some(true); } };
         let ph = self.state.playhead;
         if let Err(e) = self.state.verb(v).unwrap_or(Ok(())) {
             self.last_error = Some(format!("playhead-snap: {e}"));
@@ -3390,7 +3390,7 @@ impl Face {
             let dir = if now < ph { "earlier" } else { "later" };
             self.note = Some(format!("playhead-snap: {}, {} {dir}", timeline_core::editor::jump_tc(tl, now), timeline_core::editor::jump_tc(tl, (now - ph).abs())));
         } else {
-            self.last_error = self.state.playhead_snap_target(kind).err().map(|e| format!("playhead-snap: {e}"));
+            self.last_error = self.state.playhead_snap_toward(kind.0, kind.1).err().map(|e| format!("playhead-snap: {e}"));
         }
         Some(true)
     }
@@ -3407,3 +3407,10 @@ impl Face {
 // is the same note, a still playhead is `last_error` from `playhead_snap_target(Some(Snap::Selection))` (`playhead-snap:
 // already on a selected clip's edge`, `playhead-snap: no clip is selected`). A bad argument names all four kinds
 // (`is not edge, marker, marks or selection`). No new fn here: the kind passes through.
+
+// ---- STRIAPLAYHEADSNAPWAY (LEDGER SR9579): playhead-snap earlier / later, worded by the parent's face fn (named tail block) ----
+// `playhead-snap earlier` / `later`, alone or with a kind in either order (`--do playhead-snap:marker:later`), is the
+// parent's `Face::playhead_snap_verb`: the word's pair (kind, way) goes to `EditorState::playhead_snap_toward`; a move is
+// the same note, a still playhead is `last_error` naming the side (`playhead-snap: no marker after the playhead`, `no clip
+// edge before the playhead` and the like). A bad argument (an unknown word, two kinds, two ways) names the whole argument
+// and every word it may be: `is not edge, marker, marks, selection, earlier or later`.
