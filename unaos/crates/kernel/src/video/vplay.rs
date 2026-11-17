@@ -2285,7 +2285,7 @@ pub fn edit_drag_move(x: usize, y: usize) {
 pub fn edit_drag_end(path: &str) -> Option<u64> {
     use timeline_core::view::DragKind;
     let (_, d) = DRAG.lock().take()?; BAND_DIRTY.store(true, Ordering::Release); // NLE6DRAGSNAP (rmbp-ledger B977): the guide and preview go (file tail)
-    let word = drag_word(d.kind);
+    let word = drag_word(d.kind); let mut note = None; // STRIAKOPACITYNOTE (SR9157): an opacity point drag's note, read before the commit (file tail)
     let (from, to) = (d.origin_tick, d.origin_tick + d.delta);
     let (tl, clips, undo, back, snapped) = {
         let mut g = EDIT.lock();
@@ -2310,12 +2310,12 @@ pub fn edit_drag_end(path: &str) -> Option<u64> {
             return None;
         }
         let snapped = snap_word(&d, st.playhead);
-        let before = st.timeline.clone();
+        let before = st.timeline.clone(); note = d.opacity_key_note(st); // STRIAKOPACITYNOTE (SR9157): the landing read before the commit (file tail)
         match d.finish(st) {
             Ok(()) if st.timeline != before => {}
             Ok(()) => {
                 serial_println!("[nle] drag {} from={} to={} unchanged", word, from, to);
-                return None;
+                drag_note_say(note); return None; // STRIAKOPACITYNOTE (SR9157): a click on a point says its note as the host does (file tail)
             }
             Err(why) => {
                 serial_println!("[nle] drag {} from={} to={} refused ({})", word, from, to, why);
@@ -2327,7 +2327,7 @@ pub fn edit_drag_end(path: &str) -> Option<u64> {
     };
     let saved = edit_save(path, &tl);
     serial_println!("[nle] drag {} from={} to={} snapped={} clips={} undo={} saved={}", word, from, to, snapped, clips, undo, saved);
-    Some(back)
+    drag_note_say(note); Some(back) // STRIAKOPACITYNOTE (SR9157): the note beside the drag line (file tail)
 }
 
 /// Drop a live drag (the Player closed); `true` when one was live (the caller cancels its pointer capture).
@@ -2703,4 +2703,18 @@ fn refuse_words(what: &str) -> (&'static str, &'static str) {
 fn edit_begin_opacity(st: &mut timeline_core::editor::EditorState, l: timeline_core::view::Layout, x: f64, y: f64) -> Option<timeline_core::view::Drag> {
     use timeline_core::view::Drag;
     Drag::begin_opacity_key(st, l, x, y).or_else(|| Drag::begin_with(st, l, x, y, false, false, false))
+}
+
+// ---- STRIAKOPACITYNOTE (LEDGER SR9157): a finished opacity point drag says its note on serial (named tail block) ----
+// handlers.md §5 NLE5b's NLE-OPACITY-KEYS-DRAG-KERNEL-NOTE. [`edit_drag_end`] reads timeline_core's `view::Drag::opacity_key_note`
+// (the ONE fn the host face's `release` calls too) from the editor state BEFORE `Drag::finish`, and after an Ok finish (the
+// changed commit, and the same-keys click on a point, as the host shows it) prints it beside the drag line. A refusal says
+// nothing. Wire: `[nle] note opacity key: <pct> % at <tick>`. At the fold with STRIAKBANDNOTES / SR9090 the body becomes ONE
+// call `band_note_set(n)` (the same serial text, the note painted on the band): owed NLE-OPACITY-KEYS-DRAG-KERNEL-NOTE-BAND.
+
+/// STRIAKOPACITYNOTE (SR9157): an opacity point drag's note on serial; nothing for `None` (any other drag).
+fn drag_note_say(note: Option<String>) {
+    if let Some(n) = note {
+        serial_println!("[nle] note {}", n);
+    }
 }

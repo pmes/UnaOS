@@ -448,7 +448,7 @@ impl Face {
             self.state.seek(d.origin_tick + d.delta);
             return true;
         }
-        let land = self.opacity_key_land(&d); if let Err(e) = d.finish(&mut self.state).inspect(|_| self.opacity_key_drag_note(land)) { // STRIAOPACITYDRAGPT (SR9113): an opacity point drag's note (file tail)
+        let land = d.opacity_key_note(&self.state); if let Err(e) = d.finish(&mut self.state).inspect(|_| { if let Some(n) = land { self.note = Some(n); } }) { // STRIAKOPACITYNOTE (SR9157): the finished opacity point drag's note, timeline_core's one fn (file tail)
             self.last_error = Some(format!("drag: {e}"));
         }
         true
@@ -3191,17 +3191,5 @@ impl Face {
         let d = Drag::begin_opacity_key(&self.state, self.layout(), x, y)?;
         self.drag = Some(d);
         Some(true)
-    }
-    /// Where an opacity point drag's point lands `(source tick, percent)`, read before its commit; `None` for any other drag.
-    fn opacity_key_land(&self, d: &Drag) -> Option<(i64, u8)> {
-        if d.kind != DragKind::OpacityKey {
-            return None;
-        }
-        d.opacity_key_landing(&self.state).ok().map(|(_, s, p)| (s, p))
-    }
-    /// The note after an opacity point drag's commit.
-    fn opacity_key_drag_note(&mut self, land: Option<(i64, u8)>) {
-        let (Some((s, p)), Some(c)) = (land, self.state.selected()) else { return };
-        self.note = Some(format!("opacity key: {p} % at {}", c.at + (s - c.src_in)));
     }
 }
