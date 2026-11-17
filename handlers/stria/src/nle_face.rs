@@ -154,7 +154,7 @@ pub fn synth_fixture() -> (Timeline, Sources) {
 /// The transport verbs a button (or the headless witness) fires as `SMessage::Input { target: SURFACE, text }`.
 /// NLESIZEPOLICYUI (SR402): `size` cycles the selected clip's reel's size policy (timeline_core's `EditorState::verb`).
 /// NLEHOSTSAVE (SR677): `save` writes the timeline to the document's path through timeline_core's ONE writer.
-pub const VERBS: [&str; 33] = ["play", "prev", "next", "split", "delete", "undo", "redo", "zoom-", "zoom+", "[", "]", "{", "}", "lift", "size", "save", "export", "in", "out", "kind", "ease", "slip-", "slip+", "slide-", "slide+", "opacity-", "opacity+", "opacity-key", "opacity-unkey", "goto-edit", "goto-redo", "goto-saved", "help"]; // STRIAGOTOSAVED (SR9344): `goto-saved` seeks to where the timeline differs from the saved one (file tail); STRIAGOTOREDO (SR9326): `goto-redo` seeks to where the next redo changes the timeline (file tail); STRIAGOTOEDIT (SR9305): `goto-edit` seeks to where the last edit changed the timeline (file tail); STRIAOPACITYKEYSFACE (SR9085): `opacity-key` / `opacity-unkey` are transport buttons (the point at the playhead); STRIAOPACITYFACE (SR898): `opacity-` / `opacity+` step the selection's opacity 10 % (file tail); NLEFACEEXPORT (SR694): `export [<dir>] [h264|png|i420|y4m|raw]` off the face's thread (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` cycle the selected transition (file tail); NLE5DEXPORTRANGE (SR717): `in` / `out` mark the export range (file tail); NLE3ESLIPFACE (SR737): one-frame slip / slide (file tail); NLE5DKEYSHELPBUTTON (SR765): help (file tail)
+pub const VERBS: [&str; 34] = ["play", "prev", "next", "split", "delete", "undo", "redo", "zoom-", "zoom+", "[", "]", "{", "}", "lift", "size", "save", "export", "in", "out", "kind", "ease", "slip-", "slip+", "slide-", "slide+", "opacity-", "opacity+", "opacity-key", "opacity-unkey", "goto-edit", "goto-redo", "goto-saved", "changed", "help"]; // STRIACHANGEDNOTE (SR9360): `changed` notes how the timeline differs from the saved one; STRIAGOTOSAVED (SR9344): `goto-saved` seeks to where the timeline differs from the saved one (file tail); STRIAGOTOREDO (SR9326): `goto-redo` seeks to where the next redo changes the timeline (file tail); STRIAGOTOEDIT (SR9305): `goto-edit` seeks to where the last edit changed the timeline (file tail); STRIAOPACITYKEYSFACE (SR9085): `opacity-key` / `opacity-unkey` are transport buttons (the point at the playhead); STRIAOPACITYFACE (SR898): `opacity-` / `opacity+` step the selection's opacity 10 % (file tail); NLEFACEEXPORT (SR694): `export [<dir>] [h264|png|i420|y4m|raw]` off the face's thread (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` cycle the selected transition (file tail); NLE5DEXPORTRANGE (SR717): `in` / `out` mark the export range (file tail); NLE3ESLIPFACE (SR737): one-frame slip / slide (file tail); NLE5DKEYSHELPBUTTON (SR765): help (file tail)
 
 /// One editor window's model: the state, the media, the canvas size and pixel order, the transport.
 pub struct Face {
@@ -237,7 +237,7 @@ impl Face {
     }
     /// A transport verb ([`VERBS`]); false for any other word.
     pub fn verb(&mut self, v: &str) -> bool {
-        if let Some(r) = self.goto_saved_word(v) { return r; } if let Some(r) = self.goto_redo_word(v) { return r; } if let Some(r) = self.goto_edit_word(v) { return r; } if let Some(r) = self.opacity_key_word(v) { return r; } if let Some(r) = self.opacity_word(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } // STRIAGOTOSAVED (SR9344): `goto-saved` and its note (file tail); STRIAGOTOREDO (SR9326): `goto-redo` and its note (file tail); STRIAGOTOEDIT (SR9305): `goto-edit` and its note (file tail); STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` and their note (file tail); STRIAOPACITYFACE (SR898): the opacity step words name the percent (file tail); NLEHOSTSAVE (SR677): the save verb (file tail)
+        if let Some(r) = self.changed_word(v) { return r; } if let Some(r) = self.goto_saved_word(v) { return r; } if let Some(r) = self.goto_redo_word(v) { return r; } if let Some(r) = self.goto_edit_word(v) { return r; } if let Some(r) = self.opacity_key_word(v) { return r; } if let Some(r) = self.opacity_word(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } // STRIACHANGEDNOTE (SR9360): `changed` and its note (file tail); STRIAGOTOSAVED (SR9344): `goto-saved` and its note (file tail); STRIAGOTOREDO (SR9326): `goto-redo` and its note (file tail); STRIAGOTOEDIT (SR9305): `goto-edit` and its note (file tail); STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` and their note (file tail); STRIAOPACITYFACE (SR898): the opacity step words name the percent (file tail); NLEHOSTSAVE (SR677): the save verb (file tail)
         let r = match v {
             "play" => {
                 self.playing = !self.playing;
@@ -3194,14 +3194,19 @@ impl Face {
         match r {
             Ok(t) => {
                 self.last_error = None;
-                self.note = Some(match self.state.timeline.fps() {
-                    Some(fps) => format!("{word}: {} (tick {t})", timeline_core::edl::timecode(t, fps)),
-                    None => format!("{word}: tick {t}"),
-                });
+                self.note = Some(format!("{word}: {}", self.tick_words(t)));
             }
             Err(e) => self.last_error = Some(format!("{word}: {e}")),
         }
         Some(true)
+    }
+    /// STRIAGOTOEDIT / STRIACHANGEDNOTE (SR9360 lift): THE tick as the notes word it: `<HH:MM:SS:FF> (tick <t>)`
+    /// (`tick <t>` without a frame rate).
+    fn tick_words(&self, t: i64) -> String {
+        match self.state.timeline.fps() {
+            Some(fps) => format!("{} (tick {t})", timeline_core::edl::timecode(t, fps)),
+            None => format!("tick {t}"),
+        }
     }
 }
 
@@ -3244,5 +3249,36 @@ impl Face {
             None => Err(EditError::UnchangedSinceSave),
         };
         self.goto_note("goto-saved", r)
+    }
+}
+
+// ---- STRIACHANGEDNOTE (LEDGER SR9360): how the timeline differs from the saved one, as a note (named tail block) ----
+// `changed` (a VERBS word, the transport's `Changed ?` button) reads the saved timeline through the parent's ONE accessor
+// `saved_timeline` and notes `changed: <n> tracks differ, first at <tick words>` (`1 track differs`, `no track
+// differs` when only sources / time base / marks / crossfades differ) or `changed: nothing since the save`; the tick
+// through the lifted `tick_words`. A view word: no seek, no undo step, not dirty.
+
+impl Face {
+    /// STRIACHANGEDNOTE: the `changed` word's note; `None` for any other word.
+    fn changed_word(&mut self, v: &str) -> Option<bool> {
+        if v != "changed" {
+            return None;
+        }
+        let saved = self.saved_timeline();
+        let first = self.state.timeline.first_difference(saved);
+        let n = self.state.timeline.tracks_differing(saved);
+        self.last_error = None;
+        self.note = Some(match first {
+            None => "changed: nothing since the save".to_string(),
+            Some(t) => {
+                let tracks = match n {
+                    0 => "no track differs".to_string(),
+                    1 => "1 track differs".to_string(),
+                    n => format!("{n} tracks differ"),
+                };
+                format!("changed: {tracks}, first at {}", self.tick_words(t))
+            }
+        });
+        Some(true)
     }
 }
