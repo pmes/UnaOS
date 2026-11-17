@@ -237,7 +237,7 @@ impl Face {
     }
     /// A transport verb ([`VERBS`]); false for any other word.
     pub fn verb(&mut self, v: &str) -> bool {
-        if let Some(r) = self.opacity_key_word(v) { return r; } if let Some(r) = self.opacity_word(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } // STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` and their note (file tail); STRIAOPACITYFACE (SR898): the opacity step words name the percent (file tail); NLEHOSTSAVE (SR677): the save verb (file tail)
+        if let Some(r) = self.mark_span_note(v) { return r; } if let Some(r) = self.opacity_key_word(v) { return r; } if let Some(r) = self.opacity_word(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } // STRIAMARKSELECTIONNOTE (SR9333): the mark words name the span they set (file tail); STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` and their note (file tail); STRIAOPACITYFACE (SR898): the opacity step words name the percent (file tail); NLEHOSTSAVE (SR677): the save verb (file tail)
         let r = match v {
             "play" => {
                 self.playing = !self.playing;
@@ -3172,4 +3172,38 @@ impl Face {
         }
         Some(true)
     }
+}
+
+// ---- STRIAMARKSELECTIONNOTE (LEDGER SR9333): the mark words' span note (named tail block) ----
+// NLE-MARK-SELECTION-NOTE. `mark-selection` / `mark-clip` still run through timeline_core's ONE verb dispatch
+// (`EditorState::mark_selection` / `mark_clip`, one `set_marks` commit); a success, also one that left the marks as they
+// were, is the face note `<word>: <in> .. <out>` naming the span the marks now hold; a refusal stays `<word>: <EditError>`
+// in `last_error`, byte-identical to the fall-through.
+
+impl Face {
+    /// STRIAMARKSELECTIONNOTE: a mark span word through the one dispatch, the marks' span on the note; `None` for any
+    /// other word.
+    fn mark_span_note(&mut self, v: &str) -> Option<bool> {
+        if !matches!(v, "mark-selection" | "mark-clip") {
+            return None;
+        }
+        match self.state.verb(v).unwrap_or(Err(EditError::NoClip)) {
+            Ok(()) => {
+                let tl = &self.state.timeline;
+                let (a, b) = tl.marks;
+                let (a, b) = (a.map_or_else(String::new, |t| span_tc(tl, t)), b.map_or_else(String::new, |t| span_tc(tl, t)));
+                self.last_error = None;
+                self.note = Some(format!("{v}: {a} .. {b}"));
+            }
+            Err(e) => self.last_error = Some(format!("{v}: {e}")),
+        }
+        Some(true)
+    }
+}
+
+/// STRIAMARKSELECTIONNOTE: tick `t` as the message row words it: `HH:MM:SS:FF` when the time base is an integer fps, the
+/// bare tick otherwise. The same rule as `timeline_core::editor::jump_tc` (SR9303, a sibling branch): the fold replaces
+/// this body with `timeline_core::editor::jump_tc(tl, t)` once that lands.
+fn span_tc(tl: &Timeline, t: i64) -> String {
+    tl.fps().map_or_else(|| t.to_string(), |f| timeline_core::edl::timecode(t, f))
 }
