@@ -7238,4 +7238,49 @@ fn striamatchattrsnote_reset_refusals() {
     assert_eq!(st.verb("reset-attrs"), Some(Ok(())));
     assert_eq!(st.timeline.tracks[1].clips[0].gain_cdb, 0, "the opacity family skipped on audio, the rest reset");
     assert_eq!(st.undo_depth(), 1);
+// ---- STRIASOURCEUSED (LEDGER SR9316): the clips that play a clip's source range (named tail block) ----
+
+/// V1: A[0,10)@0, A[5,15)@10, A[10,20)@25, B[0,10)@40; A1: A[8,9)@0. Clip A[0,10) overlaps A[5,15) and A1's A[8,9), not
+/// A[10,20) (half-open: it only touches); `all` adds A[10,20); B is never listed; an out-of-range clip gives none.
+fn striasourceused_tl() -> Timeline {
+    let mut tl = Timeline::new(25);
+    let a = tl.add_source("A", 100);
+    let b = tl.add_source("B", 60);
+    tl.add_track(Kind::Video);
+    tl.add_track(Kind::Audio);
+    tl.tracks[0].clips = vec![Clip::new(a, 0, 10, 0), Clip::new(a, 5, 15, 10), Clip::new(a, 10, 20, 25), Clip::new(b, 0, 10, 40)];
+    tl.tracks[1].clips = vec![Clip::new(a, 8, 9, 0)];
+    tl.validate().unwrap();
+    tl
+}
+
+#[test]
+fn striasourceused_uses_of() {
+    let tl = striasourceused_tl();
+    assert_eq!(tl.uses_of(0, 0, false), vec![(0, 0), (0, 1), (1, 0)]);
+    assert_eq!(tl.uses_of(0, 0, true), vec![(0, 0), (0, 1), (0, 2), (1, 0)]);
+    assert_eq!(tl.uses_of(0, 2, false), vec![(0, 1), (0, 2)]);
+    assert_eq!(tl.uses_of(0, 3, false), vec![(0, 3)]);
+    assert_eq!(tl.uses_of(0, 9, false), vec![]);
+    assert_eq!(tl.uses_of(5, 0, true), vec![]);
+}
+
+/// `used` selects through the one selection road and keeps the primary, with no undo step and the timeline untouched; a
+/// clip alone in its use keeps the selection as it was; nothing selected is `NoClip`.
+#[test]
+fn striasourceused_used_selects_and_keeps_primary() {
+    use timeline_core::editor::EditorState;
+    let tl = striasourceused_tl();
+    let mut st = EditorState::new(tl.clone());
+    assert_eq!(st.used(false), Err(EditError::NoClip));
+    st.select(0, 1).unwrap();
+    assert_eq!(st.used(false), Ok(4));
+    assert_eq!((st.selection, st.set.clone()), (Some((0, 1)), vec![(0, 0), (0, 1), (0, 2), (1, 0)]));
+    assert_eq!((st.undo_depth(), &st.timeline), (0, &tl));
+    st.select(0, 3).unwrap();
+    st.select_add(1, 0).unwrap();
+    st.select_add(0, 3).unwrap();
+    assert_eq!(st.used(true), Ok(1));
+    assert_eq!((st.selection, st.set.clone()), (Some((0, 3)), vec![(0, 3), (1, 0)]));
+    assert_eq!(st.undo_depth(), 0);
 }

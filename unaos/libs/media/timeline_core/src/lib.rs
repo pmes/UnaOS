@@ -7302,5 +7302,23 @@ impl Timeline {
             return Err(EditError::Reset);
         }
         Ok(tl)
+
+// ---- STRIASOURCEUSED (LEDGER SR9316): the clips that play a clip's source range, or every clip of its source (named tail block) ----
+// A pure query for the face's `used` word: every `(track, index)` (sorted, the given clip included) whose clip plays the
+// SAME source as clip `idx` of `track` and, unless `all`, a source range that overlaps its `src_in..src_out` (half-open:
+// clips that only touch end to end do not overlap). An out-of-range `(track, idx)` gives none.
+impl Timeline {
+    /// STRIASOURCEUSED: the clips using the source range clip `(track, idx)` plays (every clip of its source when `all`).
+    pub fn uses_of(&self, track: usize, idx: usize, all: bool) -> Vec<(usize, usize)> {
+        let Some(p) = self.tracks.get(track).and_then(|tr| tr.clips.get(idx)).copied() else { return Vec::new() };
+        let mut out = Vec::new();
+        for (t, tr) in self.tracks.iter().enumerate() {
+            for (i, c) in tr.clips.iter().enumerate() {
+                if c.src == p.src && (all || (c.src_in < p.src_out && p.src_in < c.src_out)) {
+                    out.push((t, i));
+                }
+            }
+        }
+        out
     }
 }

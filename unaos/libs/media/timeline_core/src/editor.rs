@@ -10120,5 +10120,21 @@ mod striajumptcone_tests {
         st.timeline.tb = crate::Timebase { num: 1001, den: 30000 };
         assert_eq!(st.jump_refusal("marker+").as_deref(), Some("marker+: marker past the end at 50"));
         assert!(!st.undo(), "a refusal is not an undo step");
+
+// ---- STRIASOURCEUSED (LEDGER SR9316): select the clips that use the primary's source range (named tail block) ----
+// View-only (no `commit`: no undo step, the document is not dirtied). [`Timeline::uses_of`] lists the clips of the
+// primary's source that overlap its source range (every clip of the source when `all`); more than one is selected
+// through the ONE selection road (`select_many`, then `select_add` puts the primary back as the primary). A clip alone in
+// its use changes nothing. Nothing selected: `EditError::NoClip`.
+impl EditorState {
+    /// STRIASOURCEUSED: select the clips using the primary's source range (its whole source when `all`); the count.
+    pub fn used(&mut self, all: bool) -> Result<usize, EditError> {
+        let (t, i) = self.selection.ok_or(EditError::NoClip)?;
+        let hits = self.timeline.uses_of(t, i, all);
+        if hits.len() > 1 {
+            self.select_many(&hits, false);
+            self.select_add(t, i)?;
+        }
+        Ok(hits.len())
     }
 }
