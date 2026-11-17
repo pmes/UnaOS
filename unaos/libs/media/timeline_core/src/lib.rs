@@ -386,6 +386,8 @@ pub enum EditError {
     OpacityKey,
     /// STRIACLIPCENTER (SR9323): `clip-center` with no selected clip.
     Center,
+    /// STRIACLIPCENTERMARKS (SR9390): `clip-center-marks` with the in or out mark unset.
+    CenterMarks,
 }
 
 impl core::fmt::Display for EditError {
@@ -409,6 +411,7 @@ impl core::fmt::Display for EditError {
             EditError::Opacity => "opacity is a percent 0..=100, and video only",
             EditError::OpacityKey => "no opacity key here: a selected video clip under the playhead, at most 8 keys",
             EditError::Center => "clip-center needs a selected clip",
+            EditError::CenterMarks => "clip-center-marks needs the in and out marks",
         })
     }
 }

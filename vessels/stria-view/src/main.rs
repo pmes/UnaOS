@@ -518,7 +518,7 @@ fn transport() -> TetraNode {
         button("kind", "Kind"), button("ease", "Ease"), // NLETRANSITIONFACE (SR691): the selected transition's kind / ease cycle
         button("slip-", "Slip -"), button("slip+", "Slip +"), button("slide-", "Slide -"), button("slide+", "Slide +"), // NLE3ESLIPFACE (SR737): one-frame slip / slide of the selected clip
         button("opacity-", "Opacity -"), button("opacity+", "Opacity +"), button("opacity-key", "Key"), button("opacity-unkey", "Unkey"), // STRIAOPACITYKEYSFACE (SR9085): the opacity point at the playhead set / cleared (THE `opacity-key` / `opacity-unkey` verbs); STRIAOPACITYFACE (SR898): the selected clips' opacity 10 % down / up (THE `opacity-` / `opacity+` verbs)
-        button("clip-center", "Clip Center"), // STRIACLIPCENTER (SR9323): the selected clip's middle to the playhead (THE `clip-center` verb)
+        button("clip-center", "Clip Center"), button("clip-center-marks", "Center Marks"), // STRIACLIPCENTERMARKS (SR9390): the selection's middle to the marks' middle (THE `clip-center-marks` verb); STRIACLIPCENTER (SR9323): the selected clip's middle to the playhead (THE `clip-center` verb)
         button("help", "?"), // NLE5DKEYSHELPBUTTON (SR765): the keys help overlay on / off (THE `help` verb, like `?`)
     ])
 }
@@ -924,7 +924,7 @@ mod striaopacityface_tests {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
         let n = ids.len();
-        assert_eq!(&ids[n - 6..n - 3], &["opacity-".to_string(), "opacity+".to_string(), "opacity-key".to_string()]); // STRIAOPACITYKEYSFACE (SR9085): the two key buttons now sit between these and help
+        assert_eq!(&ids[n - 7..n - 4], &["opacity-".to_string(), "opacity+".to_string(), "opacity-key".to_string()]); // STRIAOPACITYKEYSFACE (SR9085): the two key buttons now sit between these and help
         let errors = drive(&mut face, "opacity+");
         assert!(errors.is_empty(), "{errors:?}"); assert_eq!(face.message_text().as_deref(), Some("opacity: 60 %")); // STRIAOPACITYNEXT (SR993): the step's percent is a note, not an error
         assert_eq!(face.state.selected().map(|c| c.opacity), Some(60));
@@ -950,7 +950,7 @@ mod striaopacitykeysface_tests {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
         let n = ids.len();
-        assert_eq!((&ids[n - 4..n - 2], ids[n - 1].as_str()), (&["opacity-key".to_string(), "opacity-unkey".to_string()][..], "help")); // STRIACLIPCENTER (SR9323): the clip-center button sits between unkey and help
+        assert_eq!((&ids[n - 5..n - 3], ids[n - 1].as_str()), (&["opacity-key".to_string(), "opacity-unkey".to_string()][..], "help")); // STRIACLIPCENTER (SR9323): the clip-center button sits between unkey and help
         let errors = drive(&mut face, "opacity-unkey");
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(face.message_text().as_deref(), Some("opacity key cleared at 12"));
@@ -971,7 +971,7 @@ mod striaclipcenter_tests {
     fn striaclipcenter_do_and_button() {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let n = row.len();
-        let TetraNode::Button { id, label, action } = &row[n - 2] else { panic!("not a button") };
+        let TetraNode::Button { id, label, action } = &row[n - 3] else { panic!("not a button") };
         assert_eq!((id.as_str(), label.as_str()), ("clip-center", "Clip Center"));
         let SMessage::Input { target, text } = action else { panic!("not an Input") };
         assert_eq!((target.as_str(), text.as_str()), (SURFACE, "clip-center"));
@@ -984,5 +984,30 @@ mod striaclipcenter_tests {
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(face.state.timeline, tl);
         println!("striaclipcenter: button {id}/{label}; no selection -> {:?}", "clip-center needs a selected clip");
+    }
+}
+
+// ---- STRIACLIPCENTERMARKS (LEDGER SR9390): the `Center Marks` button and `--do clip-center-marks` (named tail block) ----
+#[cfg(test)]
+mod striaclipcentermarks_tests {
+    use super::*;
+
+    /// The transport's second-last button is `clip-center-marks` / `Center Marks` firing the VERBS word; `--do
+    /// clip-center-marks` on a fresh face (no marks) is the one named refusal and moves nothing.
+    #[test]
+    fn striaclipcentermarks_do_and_button() {
+        let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
+        let n = row.len();
+        let TetraNode::Button { id, label, action } = &row[n - 2] else { panic!("not a button") };
+        assert_eq!((id.as_str(), label.as_str()), ("clip-center-marks", "Center Marks"));
+        let SMessage::Input { target, text } = action else { panic!("not an Input") };
+        assert_eq!((target.as_str(), text.as_str()), (SURFACE, "clip-center-marks"));
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
+        let errors = drive(&mut face, "clip-center-marks");
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert!(errors[0].contains("clip-center-marks needs the in and out marks"), "{errors:?}");
+        assert_eq!(face.state.timeline, tl);
+        println!("striaclipcentermarks: button {id}/{label}; no marks -> {:?}", errors[0]);
     }
 }
