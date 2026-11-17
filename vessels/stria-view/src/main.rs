@@ -612,7 +612,7 @@ fn transport() -> TetraNode {
         button("lift-marks", "Lift Range"), button("extract-marks", "Extract Range"), // STRIAEXTRACTMARKS (SR9263): the marked range lifted / extracted on every track (THE `lift-marks` / `extract-marks` verbs)
         button("replace", "Replace"), // STRIACLIPREPLACE (SR9257): the selected clip shows the loaded source from its in mark / playhead (THE `replace` verb)
         button("snapshot", "Snapshot"), button("snapshot-restore", "Restore"), // STRIASNAPSHOTPICK (SR9273): keep under the next snap-N / put back the newest (THE bare `snapshot` / `snapshot-restore` verbs)
-        button("mark-selection", "Mark Sel"), button("mark-clip", "Mark Clip"), // STRIAMARKSELECTION (SR9272): the export marks to the selection's / the shown clip's span (THE `mark-selection` / `mark-clip` verbs)
+        button("mark-selection", "Mark Sel"), button("mark-clip", "Mark Clip"), button("mark-track", "Mark Track"), // STRIAMARKTRACK (SR9353): the export marks to one track's span (THE `mark-track` verb); STRIAMARKSELECTION (SR9272): the export marks to the selection's / the shown clip's span (THE `mark-selection` / `mark-clip` verbs)
         button("play-around", "Around"), // STRIAPLAYAROUND (SR9278): two seconds either side of the playhead, then back (THE `play-around` verb)
         button("move-here", "Move Here"), // STRIAMOVETOPLAYHEAD (SR9287): the selection onto the playhead (THE `move-here` verb)
         button("rows-", "Rows -"), button("rows+", "Rows +"), button("rows0", "Rows"), // STRIATRACKHEIGHT (SR9290): the face's row height smaller / larger / default (THE `rows-` / `rows+` / `rows0` verbs, view only)
@@ -1698,7 +1698,7 @@ mod striaopacityface_tests {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
         let n = ids.len();
-        let p = ids.iter().position(|i| i == "opacity-").expect("opacity-"); assert_eq!(&ids[p9158..p + 5], &["opacity-".to_string(), "opacity+".to_string(), "opacity-key".to_string()]); // fold: the position-free form (sibling pins went stale); STRIAMARKSALL (SR9352): one more button before help; STRIAUNDOSAVED (SR9347): Undo Saved too
+        let p = ids.iter().position(|i| i == "opacity-").expect("opacity-"); assert_eq!(&ids[p91588..p + 5], &["opacity-".to_string(), "opacity+".to_string(), "opacity-key".to_string()]); // fold: the position-free form (sibling pins went stale); STRIAMARKSALL (SR9352): one more button before help; STRIAUNDOSAVED (SR9347): Undo Saved too
         let errors = drive(&mut face, "opacity+");
         assert!(errors.is_empty(), "{errors:?}"); assert_eq!(face.message_text().as_deref(), Some("opacity: 60 %")); // STRIAOPACITYNEXT (SR993): the step's percent is a note, not an error
         assert_eq!(face.state.selected().map(|c| c.opacity), Some(60));
@@ -3604,7 +3604,7 @@ mod striaopacitykeysface_tests {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
         let n = ids.len();
-        let p = ids.iter().position(|i| i == "opacity-key").expect("opacity-key"); assert_eq!((&ids[p..p + 2], ids[n - 1]7136.as_str())5103, (&["opacity-key".to_string(), "opacity-unkey".to_string()][..], "help")); // fold: the position-free form (sibling pins went stale); STRIAMARKSALL (SR9352): one more button before help; STRIAUNDOSAVED (SR9347): and Undo Saved
+        let p = ids.iter().position(|i| i == "opacity-key").expect("opacity-key"); assert_eq!((&ids[p..p + 2], ids[n - 1]71366.as_str())51033, (&["opacity-key".to_string(), "opacity-unkey".to_string()][..], "help")); // fold: the position-free form (sibling pins went stale); STRIAMARKSALL (SR9352): one more button before help; STRIAUNDOSAVED (SR9347): and Undo Saved
         let errors = drive(&mut face, "opacity-unkey");
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(face.message_text().as_deref(), Some("opacity key cleared at 12"));
@@ -5189,7 +5189,7 @@ mod striamarkselection_tests {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
         let n = ids.len();
-        assert_eq!(&ids[n - 3..], &["mark-selection".to_string(), "mark-clip".to_string(), "help".to_string()]);
+        assert_eq!(&ids[n - 4..n - 1], &["mark-selection".to_string(), "mark-clip".to_string(), "mark-track".to_string()]); // STRIAMARKTRACK (SR9353): Mark Track now sits between these and help
         let (tl, src) = nle_face::synth_fixture();
         let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
         let errors = drive(&mut face, "mark-selection");
@@ -6382,5 +6382,35 @@ mod striaundosaved_tests {
         assert_eq!(face.state.timeline, tl);
         assert!(!face.dirty());
         println!("striaundosaved: buttons {:?}", &ids[n - 3..]);
+
+// ---- STRIAMARKTRACK (LEDGER SR9353): `--do mark-track` and its button (named tail block) ----
+#[cfg(test)]
+mod striamarktrack_tests {
+    use super::*;
+
+    /// The Mark Track button sits right before the help button; with nothing selected `mark-track` marks V1's span
+    /// (0, 35); with A1's first clip selected the same span (A1 carries the same clips); a cleared V1 with nothing selected
+    /// is refused by name and the marks stay.
+    #[test]
+    fn striamarktrack_do_word_and_button() {
+        let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
+        let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
+        let n = ids.len();
+        assert_eq!(&ids[n - 2..], &["mark-track".to_string(), "help".to_string()]);
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let errors = drive(&mut face, "mark-track");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.state.timeline.marks, (Some(0), Some(35)));
+        face.state.select(1, 0).unwrap();
+        let errors = drive(&mut face, "mark-track");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.state.timeline.marks, (Some(0), Some(35)));
+        face.state.deselect();
+        face.state.timeline.tracks[0].clips.clear();
+        let errors = drive(&mut face, "mark-track");
+        assert_eq!(errors, vec!["mark-track: no such clip".to_string()]);
+        assert_eq!(face.state.timeline.marks, (Some(0), Some(35)));
+        println!("striamarktrack: buttons {:?}; marks {:?}", &ids[n - 2..], face.state.timeline.marks);
     }
 }

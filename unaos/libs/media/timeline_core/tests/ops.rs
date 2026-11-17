@@ -7684,4 +7684,43 @@ fn striaundosaved_walk_until_stops_at_target() {
     assert_eq!(st.walk_until("redo", None), 2);
     assert_eq!((&st.timeline, st.undo_depth(), st.redo_depth()), (&seen[2], 3, 0));
     println!("striaundosaved: walk_until stops 2 back at the target");
+
+// ---- STRIAMARKTRACK (LEDGER SR9353): the export marks set to one track's span (named tail block) ----
+
+/// V1 A[0,10)@0 and A[10,20)@15, V2 A[20,26)@30: `mark-track` with V1's second clip selected marks V1's span (0, 25) in
+/// ONE undo step (the same again commits nothing); with nothing selected it marks the HIGHEST video track's, V2's (30, 36);
+/// an empty V2 with nothing selected is refused as `NoClip` and nothing moves; an audio-only timeline is refused too.
+#[test]
+fn striamarktrack_marks_track_span() {
+    use timeline_core::editor::EditorState;
+    let mut tl = Timeline::new(25);
+    let a = tl.add_source("A", 50);
+    tl.add_track(Kind::Video);
+    tl.add_track(Kind::Video);
+    tl.tracks[0].clips = vec![Clip::new(a, 0, 10, 0), Clip::new(a, 10, 20, 15)];
+    tl.tracks[1].clips = vec![Clip::new(a, 20, 26, 30)];
+    let mut st = EditorState::new(tl.clone());
+    st.select(0, 1).unwrap();
+    let d0 = st.undo_depth();
+    assert_eq!(st.verb("mark-track"), Some(Ok(())));
+    assert_eq!((st.timeline.marks, st.undo_depth()), ((Some(0), Some(25)), d0 + 1));
+    assert_eq!(st.verb("mark-track"), Some(Ok(())));
+    assert_eq!(st.undo_depth(), d0 + 1, "the same marks again commit nothing");
+    st.deselect();
+    assert_eq!(st.verb("mark-track"), Some(Ok(())));
+    assert_eq!(st.timeline.marks, (Some(30), Some(36)), "nothing selected: the highest video track");
+    let mut empty = tl.clone();
+    empty.tracks[1].clips.clear();
+    let mut st2 = EditorState::new(empty);
+    let (tl2, d2) = (st2.timeline.clone(), st2.undo_depth());
+    assert_eq!(st2.verb("mark-track"), Some(Err(EditError::NoClip)));
+    assert_eq!((&st2.timeline, st2.undo_depth()), (&tl2, d2));
+    let mut audio = Timeline::new(25);
+    let b = audio.add_source("B", 50);
+    audio.add_track(Kind::Audio);
+    audio.tracks[0].clips = vec![Clip::new(b, 0, 10, 0)];
+    let mut st3 = EditorState::new(audio);
+    assert_eq!(st3.verb("mark-track"), Some(Err(EditError::NoClip)));
+    assert_eq!(st3.timeline.marks, (None, None));
+    println!("striamarktrack: selected V1 -> (0, 25); none -> V2 (30, 36); empty top / audio-only -> NoClip");
 }

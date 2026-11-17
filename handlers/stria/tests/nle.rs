@@ -23410,4 +23410,30 @@ fn striamarkerstep_face_refusals_name_why() {
     assert_eq!(f.last_error.take().as_deref(), Some("marker-right: E is at the end 00:00:01:10"));
     assert_eq!((f.state.timeline.clone(), f.state.undo_depth(), f.note.as_deref()), (tl, depth, None));
     println!("striamarkerstep: no marker / taken / start / end refused by name");
+// ---- STRIAMARKTRACK (LEDGER SR9353): `mark-track` names the track span it sets (named tail block) ----
+
+/// `mark-track` with A1's last clip selected marks A1's span and leaves the face note `mark-track: <in> .. <out>`; with
+/// nothing selected V1's (the highest video track); a cleared V1 is refused as `mark-track: no such clip`, no note.
+#[test]
+fn striamarktrack_face_notes_the_track_span() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, VERBS, synth_fixture};
+    let pos = |w: &str| VERBS.iter().position(|v| *v == w);
+    assert_eq!(pos("mark-track").map(|i| i + 1), pos("help"));
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.select(1, 2).unwrap();
+    let d0 = face.state.undo_depth();
+    assert!(face.verb("mark-track"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("mark-track: 00:00:00:00 .. 00:00:01:10")));
+    assert_eq!((face.state.timeline.marks, face.state.undo_depth()), ((Some(0), Some(35)), d0 + 1));
+    face.note = None;
+    face.state.deselect();
+    assert!(face.verb("mark-track"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("mark-track: 00:00:00:00 .. 00:00:01:10")));
+    face.note = None;
+    face.state.timeline.tracks[0].clips.clear();
+    assert!(face.verb("mark-track"));
+    assert_eq!((face.last_error.take().as_deref(), face.note.as_deref()), (Some("mark-track: no such clip"), None));
+    assert_eq!(face.state.timeline.marks, (Some(0), Some(35)));
+    println!("striamarktrack: mark-track -> note naming the track span; refusal unchanged");
 }

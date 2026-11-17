@@ -9191,6 +9191,7 @@ impl EditorState {
         match v {
             "mark-selection" => Some(self.mark_selection()),
             "mark-clip" => Some(self.mark_clip()),
+            "mark-track" => Some(self.mark_track()), // STRIAMARKTRACK (SR9353): the primary's track / the highest video track (file tail)
             _ => None,
         }
     }
@@ -10808,5 +10809,22 @@ mod striamarkerstep_tests {
         st.seek(35);
         assert_eq!(st.verb("marker-right"), Some(Err(EditError::Marker)), "past the end (35)");
         assert_eq!((st.timeline.clone(), st.playhead, st.undo_depth()), (tl1, 35, depth));
+
+// ---- STRIAMARKTRACK (LEDGER SR9353): the export marks set to one track's span through the one marks commit (named tail block) ----
+// `mark-track` sets the in / out marks to the span of every clip on ONE track (the first start, the last end): the primary
+// selection's track, or with nothing selected the HIGHEST video track (the precedence `schedule::top` gives the picture).
+// ONE [`EditorState::set_marks`] (one undo step; the same marks again commit nothing). Refused by name
+// (`EditError::NoClip`, the parent words' error): no video track, or an empty track.
+impl EditorState {
+    /// The export marks set to the span of the primary selection's track, else the highest video track (one commit).
+    pub fn mark_track(&mut self) -> Result<(), EditError> {
+        let t = match self.selection {
+            Some((t, _)) => t,
+            None => self.timeline.tracks.iter().rposition(|tr| tr.kind == crate::Kind::Video).ok_or(EditError::NoClip)?,
+        };
+        let n = self.timeline.tracks.get(t).map_or(0, |tr| tr.clips.len());
+        let picks: Vec<(usize, usize)> = (0..n).map(|i| (t, i)).collect();
+        let (a, b) = span(&self.timeline, &picks).ok_or(EditError::NoClip)?;
+        self.set_marks((Some(a), Some(b)))
     }
 }
