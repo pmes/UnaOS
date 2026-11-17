@@ -10782,3 +10782,75 @@ mod striatrackheightscroll_tests {
         assert_eq!(row0_step(&s, "rows+"), None);
     }
 }
+
+// ---- STRIATRACKSCROLLFOLLOW (LEDGER SR9382): the first row that shows a given row (named tail block) ----
+// NLE-TRACK-HEIGHT-SCROLL-FOLLOW. The face brings a moved primary selection's row into view: [`Layout::row0_showing`] is the
+// nearest first row (to this layout's) that shows `row` wholly, clamped by the parent's `row0_max`. The number of wholly
+// shown rows is read off `row0_max` (the one fit formula); with the rows fitting it returns `row0` (0): the identity.
+
+impl Layout {
+    /// STRIATRACKSCROLLFOLLOW: the first row nearest to `self.row0` that shows `row` wholly (`row0` when it is shown or every
+    /// row fits), clamped to [`Layout::row0_max`].
+    pub fn row0_showing(&self, row: usize) -> usize {
+        let max = self.row0_max();
+        if max == 0 {
+            return self.row0;
+        }
+        let fit = self.rows - max;
+        let r = if row < self.row0 {
+            row
+        } else if row >= self.row0 + fit {
+            row + 1 - fit
+        } else {
+            self.row0
+        };
+        r.min(max)
+    }
+}
+
+#[cfg(test)]
+mod striatrackscrollfollow_tests {
+    extern crate std;
+    use super::*;
+    use crate::{Clip, Timeline};
+
+    fn two_tracks() -> EditorState {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        tl.add_track(crate::Kind::Video);
+        tl.add_track(crate::Kind::Video);
+        tl.tracks[0].clips = alloc::vec![Clip::new(a, 0, 10, 0)];
+        tl.tracks[1].clips = alloc::vec![Clip::new(a, 0, 10, 2)];
+        EditorState::new(tl)
+    }
+
+    /// With every row fitting, the first row that shows any row is 0 on every role.
+    #[test]
+    fn striatrackscrollfollow_fitting_rows_keep_zero() {
+        let st = two_tracks();
+        for (role, h) in [(Role::Whole, 160), (Role::Tracks, 160), (Role::Preview, 90)] {
+            for row_h in [ROW_H, 64] {
+                let l = Layout::of_role(role, 320, h, &st).with_rows(role, row_h);
+                for row in 0..4 {
+                    assert_eq!(l.row0_showing(row), 0, "{role:?} at {row_h}, row {row}");
+                }
+            }
+        }
+    }
+
+    /// Tracks 320x56 at 64 px shows one row: the first row follows the asked row both ways, a shown row keeps it, and a
+    /// row past the last clamps to `row0_max`.
+    #[test]
+    fn striatrackscrollfollow_offset_follows_row() {
+        let st = two_tracks();
+        let l = Layout::of_role(Role::Tracks, 320, 56, &st).with_rows(Role::Tracks, 64);
+        assert_eq!(l.row0_max(), 1);
+        assert_eq!(l.row0_showing(0), 0);
+        assert_eq!(l.row0_showing(1), 1);
+        let s = l.with_row0(1);
+        assert_eq!(s.row0_showing(0), 0);
+        assert_eq!(s.row0_showing(1), 1);
+        assert_eq!(s.row0_showing(9), 1, "clamped");
+        std::println!("striatrackscrollfollow: one row shown -> row0_showing(1) = {}", l.row0_showing(1));
+    }
+}
