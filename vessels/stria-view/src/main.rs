@@ -520,6 +520,8 @@ fn transport() -> TetraNode {
         button("link", "Link"), button("unlink", "Unlink"), button("alone", "Alone"), button("select-linked", "Sel Linked"), // STRIACLIPLINK (SR863): link / unlink the selected clips' group; STRIALINKMORE (SR967): `alone` keeps the primary without its mates; STRIALINKSELECT (SR9355): `select-linked` brings them back
         button("track-info", "Track ?"), // STRIATRACKINFO (SR9423): the selection's track (or the highest video track) on the note
         button("track-list", "Tracks ?"), // STRIATRACKLIST (SR9487): every track's clip count on the note
+        button("select-video", "Select Video"), // STRIASELECTKIND (SR9505): every clip on the video tracks
+        button("select-audio", "Select Audio"), // STRIASELECTKIND (SR9505): every clip on the audio tracks
         button("help", "?"), // NLE5DKEYSHELPBUTTON (SR765): the keys help overlay on / off (THE `help` verb, like `?`)
     ])
 }
@@ -1032,5 +1034,26 @@ mod striatracklist_tests {
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(f.note.as_deref(), Some("track-list: V1 3 clips, A1 3 clips"));
         assert_eq!(f.state.undo_depth(), 0, "a view word");
+    }
+}
+
+// ---- STRIASELECTKIND (LEDGER SR9505): `select-video` / `select-audio` through `--do` (named tail block) ----
+#[cfg(test)]
+mod striaselectkind_tests {
+    use super::*;
+
+    /// `--do select-video` selects V1's three clips (the audio track untouched); a view word, no undo step.
+    #[test]
+    fn striaselectkind_do_token() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let errors = drive(&mut f, "select-video");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(f.note.as_deref(), Some("select-video: 3 clips selected on 1 track"));
+        assert_eq!(f.state.set, vec![(0, 0), (0, 1), (0, 2)]);
+        assert_eq!(f.state.undo_depth(), 0, "a view word");
+        let errors = drive(&mut f, "select-audio");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(f.state.set, vec![(1, 0), (1, 1), (1, 2)]);
     }
 }

@@ -305,7 +305,7 @@ impl EditorState {
 /// NLE6KEYSLABELS (rmbp-ledger B968): `zoom0` puts the zoom back to [`ZOOM_DEFAULT`] (the kernel's `0` key).
 impl EditorState {
     pub fn verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
-        let ph = self.playhead; if let Some(r) = self.link_verb(v) { return Some(r); } if let Some(r) = self.alone_verb(v) { return Some(r); } if let Some(r) = self.select_linked_verb(v) { return Some(r); } if let Some(r) = self.size_verb(v) { return Some(r); } if let Some(r) = self.look_verb(v) { return Some(r); } // STRIACLIPLINK (SR863): `link` / `unlink` (file tail); STRIALINKMORE (SR967): `alone` (file tail); STRIALINKSELECT (SR9355): `select-linked` (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` (file tail); NLESIZEPOLICYUI (SR402): the `size` words (file tail)
+        let ph = self.playhead; if let Some(r) = self.select_kind_verb(v) { return Some(r); } if let Some(r) = self.link_verb(v) { return Some(r); } if let Some(r) = self.alone_verb(v) { return Some(r); } if let Some(r) = self.select_linked_verb(v) { return Some(r); } if let Some(r) = self.size_verb(v) { return Some(r); } if let Some(r) = self.look_verb(v) { return Some(r); } // STRIACLIPLINK (SR863): `link` / `unlink` (file tail); STRIALINKMORE (SR967): `alone` (file tail); STRIALINKSELECT (SR9355): `select-linked` (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` (file tail); NLESIZEPOLICYUI (SR402): the `size` words (file tail); STRIASELECTKIND (SR9505): `select-video` / `select-audio` (file tail)
         Some(match v {
             "prev" => {
                 self.nudge(-1);
@@ -754,5 +754,42 @@ impl EditorState {
     /// STRIALINKNOTE: how many clips of the set belong to a link group (0 with nothing selected).
     pub fn linked_count(&self) -> usize {
         self.set.iter().filter(|&&(t, i)| self.timeline.tracks.get(t).and_then(|tr| tr.clips.get(i)).is_some_and(|c| c.group != 0)).count()
+    }
+}
+
+// ---- STRIASELECTKIND (LEDGER SR9505): select every clip of one track kind (named tail block) ----
+// `select-video` / `select-audio` select every clip on every video (audio) track through THE select-set road
+// (`select_many(picks, false)`); the primary is the first pick in track then time order (`set.first()`). `select_add`
+// re-adds each pick's link mates (`add_mates`), which may sit on a track of the OTHER kind: the word names a kind, so
+// the set is narrowed back to it (the narrowing `alone` does) and the primary re-read. A selection word: no commit, no
+// undo step, the document untouched. No clip of the kind refuses `NoClip` before the selection is touched (the face
+// words it `no video clip` / `no audio clip`). Fold swap: SR9216's `select_picks` (striaselectfwd) when it lands.
+impl EditorState {
+    /// STRIASELECTKIND: every clip on every track of `kind` selected; refused `NoClip` (selection kept) with none.
+    pub fn select_kind(&mut self, kind: crate::Kind) -> Result<(), EditError> {
+        let picks: Vec<(usize, usize)> = self
+            .timeline
+            .tracks
+            .iter()
+            .enumerate()
+            .filter(|(_, tr)| tr.kind == kind)
+            .flat_map(|(t, tr)| (0..tr.clips.len()).map(move |i| (t, i)))
+            .collect();
+        if picks.is_empty() {
+            return Err(EditError::NoClip);
+        }
+        self.select_many(&picks, false);
+        let tl = &self.timeline;
+        self.set.retain(|&(t, _)| tl.tracks.get(t).is_some_and(|tr| tr.kind == kind));
+        self.selection = self.set.first().copied();
+        Ok(())
+    }
+    /// The `select-video` / `select-audio` words of [`EditorState::verb`]; `None` for any other word.
+    fn select_kind_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
+        match v {
+            "select-video" => Some(self.select_kind(crate::Kind::Video)),
+            "select-audio" => Some(self.select_kind(crate::Kind::Audio)),
+            _ => None,
+        }
     }
 }
