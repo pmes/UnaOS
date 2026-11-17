@@ -524,6 +524,7 @@ pub const KEYS: &[(&str, &str)] = &[
     ("Ctrl+Alt+Shift+J", "marker-right"),
     ("Ctrl+Alt+comma", "align-start"), ("Ctrl+Alt+period", "align-end"), ("Ctrl+Alt+h", "align-here"), ("Ctrl+Alt+Shift+H", "align-end-here"), // STRIAALIGNKEYS (SR9365): GTK chords send the four align VERBS words (Ctrl+Alt+a is GTK's select-all, so comma / period)
     ("Ctrl+Alt+Shift+U", "used"), ("Ctrl+Alt+Shift+N", "unused"), ("Ctrl+Alt+Shift+X", "purge-unused"), // STRIASOURCEUSEDKEYS (SR9373): GTK's Ctrl+Alt+Shift chords fire the parent chain's source words through Face::verb
+    ("Ctrl+Alt+bracketleft", "in-"), ("Ctrl+Alt+bracketright", "in+"), ("Ctrl+Alt+semicolon", "out-"), ("Ctrl+Alt+apostrophe", "out+"), ("Ctrl+Alt+o", "marks-here"), ("Ctrl+Alt+w", "marks-all"), // STRIAMARKSKEYS (SR9367): GTK's Ctrl+Alt chords fire the export-mark words through the VERBS road (AppKit Meta twins owed: NLE-MARKS-KEYS-MAC)
     ("?", "help"), // NLE5DKEYSHELP (SR744): `?` (Shift+/, text) shows the keys help over the timeline band (file tail)
     ("E", "export-skip"), // STRIAEXPORTQUEUELIST (SR932): Shift+e (text, both faces) skips the running export through the `export-skip` word; STRIAUNDOJUMP (SR934): `h` lists the undo history
     ("Shift+Escape", "export-skip"), // STRIAEXPORTQUEUETHREE (SR9042): GTK's Shift+Esc skips the running export (AppKit drops Escape; `E` is its key)
@@ -2645,6 +2646,7 @@ fn slipslide_word(v: &str) -> Option<String> { timeline_core::editor::slipslide_
     ("marker-right", "move the marker one frame later"),
     ("align-start", "align the selection's starts to the primary clip"), ("align-end", "align the selection's ends to the primary clip"), ("align-here", "move the selection's starts to the playhead"), ("align-end-here", "move the selection's ends to the playhead"), // STRIAALIGNKEYS (SR9365)
     ("used", "select the clips that play this clip's source range"), ("unused", "name the reels no clip plays"), ("purge-unused", "remove the reels no clip plays"), // STRIASOURCEUSEDKEYS (SR9373)
+    ("in-", "export in one frame earlier"), ("in+", "export in one frame later"), ("out-", "export out one frame earlier"), ("out+", "export out one frame later"), ("marks-here", "export marks to the playhead, length kept"), ("marks-all", "export marks over the whole programme"), // STRIAMARKSKEYS (SR9367)
 pub use timeline_core::editor::{HELP, help_phrase}; // STRIAKHELP (SR9128): the phrases and their lookup live in timeline_core, the one table the kernel Player reads too (file tail)
 /// NLE5DKEYSHELP (SR744): the help's inset from the band's top and left (px).
 const HELP_PAD: f32 = 4.0;

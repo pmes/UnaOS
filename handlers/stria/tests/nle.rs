@@ -23940,3 +23940,58 @@ fn striasourceusedkeys_chords_fire_the_source_words() {
     }
     println!("striasourceusedkeys: U used, N unused: 1 reel: C, X purge-unused: 1 reel removed");
 }
+
+// ---- STRIAMARKSKEYS (LEDGER SR9367): GTK's Ctrl+Alt chords fire the export-mark words (named tail block) ----
+
+/// The six chords are KEYS rows whose actions are VERBS words: each, as GTK's `BrowserKey`, reaches the parent's face note
+/// `marks: <in> .. <out>` (25 fps) as one undo step; the chord as `BrowserText` is not taken; the keys help names each
+/// chord with its phrase; while the help shows a chord only dismisses it (the marks unchanged).
+#[test]
+fn striamarkskeys_chords_fire_the_marks_words() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, VERBS, synth_fixture};
+    let chords = [
+        ("Ctrl+Alt+bracketleft", "in-"),
+        ("Ctrl+Alt+bracketright", "in+"),
+        ("Ctrl+Alt+semicolon", "out-"),
+        ("Ctrl+Alt+apostrophe", "out+"),
+        ("Ctrl+Alt+o", "marks-here"),
+        ("Ctrl+Alt+w", "marks-all"),
+    ];
+    let rows = stria::nle_face::help_rows();
+    for (k, w) in chords {
+        assert!(stria::nle_face::KEYS.contains(&(k, w)), "{k}");
+        assert!(VERBS.contains(&w), "{w}");
+        let phrase = stria::nle_face::help_phrase(w);
+        assert_ne!(phrase, w, "{w} has a phrase");
+        assert!(rows.iter().any(|(keys, p)| *p == phrase && keys.split(" / ").any(|x| x == k)), "{k} {w}");
+    }
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.set_marks((Some(5), Some(15))).unwrap();
+    assert!(!face.on(&bandy::SMessage::BrowserText("Ctrl+Alt+w".into())), "a chord is a named key only");
+    assert_eq!(face.state.timeline.marks, (Some(5), Some(15)));
+    let want = [
+        "marks: 00:00:00:04 .. 00:00:00:15",
+        "marks: 00:00:00:05 .. 00:00:00:15",
+        "marks: 00:00:00:05 .. 00:00:00:14",
+        "marks: 00:00:00:05 .. 00:00:00:15",
+        "marks: 00:00:00:10 .. 00:00:00:20",
+        "marks: 00:00:00:00 .. 00:00:01:10",
+    ];
+    for ((k, _), note) in chords.into_iter().zip(want) {
+        if k == "Ctrl+Alt+o" {
+            face.state.seek(10);
+        }
+        let depth = face.state.undo_depth();
+        assert!(face.on(&bandy::SMessage::BrowserKey(k.into())), "{k}");
+        assert_eq!((face.last_error.take(), face.message_text().as_deref()), (None, Some(note)), "{k}");
+        assert_eq!(face.state.undo_depth(), depth + 1, "{k}: one undo step");
+    }
+    assert_eq!(face.state.timeline.marks, (Some(0), Some(35)));
+    face.state.set_marks((Some(5), Some(15))).unwrap();
+    assert!(face.verb("help") && face.help_shown());
+    assert!(face.on(&bandy::SMessage::BrowserKey("Ctrl+Alt+w".into())));
+    assert!(!face.help_shown());
+    assert_eq!(face.state.timeline.marks, (Some(5), Some(15)), "the dismissing chord is not applied");
+    println!("striamarkskeys: [ ] ; ' from (5,15), o at 10 -> 00:00:00:10 .. 00:00:00:20, w -> 00:00:00:00 .. 00:00:01:10; help rows name all six");
+}
