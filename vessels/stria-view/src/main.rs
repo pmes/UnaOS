@@ -185,7 +185,7 @@ fn token(face: &Face, tok: &str) -> Option<Vec<SMessage>> {
         }
         ["wheel", n] => SMessage::BrowserScroll(0.0, -nle_face::WHEEL_STEP * px(n)?, 0),
         [v] if nle_face::VERBS.contains(v) => SMessage::Input { target: SURFACE.into(), text: v.to_string() },
-        [w @ ("kind" | "ease" | "key-for"), arg] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {arg}") }, // NLETRANSITIONFACE (SR691): `kind:W007`, `ease:in`
+        [w @ ("kind" | "ease" | "key-for" | "words"), arg] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {arg}") }, // NLETRANSITIONFACE (SR691): `kind:W007`, `ease:in`
         ["help"] => SMessage::Input { target: SURFACE.into(), text: "help".into() }, // NLE5DKEYSHELP (SR744) / NLE5DKEYSHELPBUTTON (SR765): the keys help word and button
         _ => return None,
     };
@@ -524,6 +524,7 @@ fn transport() -> TetraNode {
         button("marker-first", "Marker |<"), button("marker-last", "Marker >|"), // STRIAMARKEREDGE (SR9354): the playhead to the first / last marker (view words)
         button("marker-clips", "Mark Clips"), // STRIAMARKERCLIPS (SR9396): a marker at every unmarked clip start on the target track (THE `marker-clips` verb)
         button("key-for", "Key ?"), // STRIAKEYFOR (SR9450): the bare `key-for` word (a refusal that says how to name a word); `--do key-for:<word>` notes its keys
+        button("words", "Words ?"), // STRIAWORDS (SR9471): the bare `words` notes the count; `--do words:<text>` lists the words containing it
         button("help", "?"), // NLE5DKEYSHELPBUTTON (SR765): the keys help overlay on / off (THE `help` verb, like `?`)
     ])
 }
@@ -1014,5 +1015,32 @@ mod striakeyfor_tests {
         assert_eq!(face.last_error.take().as_deref(), Some("key-for: name a word (key-for <word>)"));
         assert!(!face.dirty());
         println!("striakeyfor witness: key-for:marker-clips -> {:?}", face.note);
+    }
+}
+
+// ---- STRIAWORDS (LEDGER SR9471): the Words ? button and `words:<text>` on the witness (named tail block) ----
+#[cfg(test)]
+mod striawords_tests {
+    use super::*;
+
+    /// STRIAWORDS M3: the `words` button sits before `?` and sends the bare word (the count note); `--do words:zoom`
+    /// lists the zoom words with their first keys through the arg arm.
+    #[test]
+    fn striawords_button_and_arg_arm() {
+        let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
+        let pos = |w: &str| row.iter().position(|b| matches!(b, TetraNode::Button { id, .. } if id == w)).unwrap_or_else(|| panic!("{w} button"));
+        assert!(pos("words") < pos("help"));
+        let TetraNode::Button { label, action, .. } = &row[pos("words")] else { panic!("not a button") };
+        assert_eq!(label, "Words ?");
+        let SMessage::Input { target, text } = action else { panic!("not an Input") };
+        assert_eq!((target.as_str(), text.as_str()), (SURFACE, "words"));
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        drive(&mut face, "words:zoom");
+        assert_eq!(face.note.as_deref(), Some("words zoom: zoom- (-), zoom+ (+)"));
+        drive(&mut face, "words");
+        assert_eq!(face.note.as_deref(), Some(format!("words: {} words, try words <text>", nle_face::VERBS.len()).as_str()));
+        assert!(!face.dirty());
+        println!("striawords witness: words:zoom -> zoom- (-), zoom+ (+)");
     }
 }

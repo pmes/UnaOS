@@ -154,7 +154,7 @@ pub fn synth_fixture() -> (Timeline, Sources) {
 /// The transport verbs a button (or the headless witness) fires as `SMessage::Input { target: SURFACE, text }`.
 /// NLESIZEPOLICYUI (SR402): `size` cycles the selected clip's reel's size policy (timeline_core's `EditorState::verb`).
 /// NLEHOSTSAVE (SR677): `save` writes the timeline to the document's path through timeline_core's ONE writer.
-pub const VERBS: [&str; 39] = ["play", "prev", "next", "split", "delete", "undo", "redo", "zoom-", "zoom+", "[", "]", "{", "}", "lift", "size", "save", "export", "in", "out", "kind", "ease", "slip-", "slip+", "slide-", "slide+", "mark", "unmark", "title", "marker-", "marker+", "cut-", "cut+", "marker colour", "marker range", "marker-first", "marker-last", "marker-clips", "key-for", "help"]; // STRIAKEYFOR (SR9450): `key-for <word>` notes the keys bound to a word (file tail); STRIAMARKERCLIPS (SR9396): `marker-clips` marks every clip start on the target track (file tail); STRIAMARKEREDGE (SR9354): `marker-first` / `marker-last` seek the first / last marker (timeline_core editor.rs tail); STRIAMARKERJUMPKEYSNEXT (SR984): `marker colour [<name>]` / `marker range` style the playhead's marker (file tail); NLEFACEEXPORT (SR694): `export [<dir>] [h264|png|i420|y4m|raw]` off the face's thread (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` cycle the selected transition (file tail); NLE5DEXPORTRANGE (SR717): `in` / `out` mark the export range (file tail); NLE3ESLIPFACE (SR737): one-frame slip / slide (file tail); NLE5DKEYSHELPBUTTON (SR765): help (file tail); STRIATITLECLIP (SR828): title (file tail); STRIAMARKERS (SR835): `mark [<name>]` / `unmark` at the playhead (file tail); STRIAMARKERJUMP (SR894): `marker-` / `marker+` / `cut-` / `cut+` jump the playhead to the previous / next marker / clip edge (timeline_core editor.rs tail)
+pub const VERBS: [&str; 40] = ["play", "prev", "next", "split", "delete", "undo", "redo", "zoom-", "zoom+", "[", "]", "{", "}", "lift", "size", "save", "export", "in", "out", "kind", "ease", "slip-", "slip+", "slide-", "slide+", "mark", "unmark", "title", "marker-", "marker+", "cut-", "cut+", "marker colour", "marker range", "marker-first", "marker-last", "marker-clips", "key-for", "words", "help"]; // STRIAWORDS (SR9471): `words [<text>]` lists the VERBS words containing the text (file tail); STRIAKEYFOR (SR9450): `key-for <word>` notes the keys bound to a word (file tail); STRIAMARKERCLIPS (SR9396): `marker-clips` marks every clip start on the target track (file tail); STRIAMARKEREDGE (SR9354): `marker-first` / `marker-last` seek the first / last marker (timeline_core editor.rs tail); STRIAMARKERJUMPKEYSNEXT (SR984): `marker colour [<name>]` / `marker range` style the playhead's marker (file tail); NLEFACEEXPORT (SR694): `export [<dir>] [h264|png|i420|y4m|raw]` off the face's thread (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` cycle the selected transition (file tail); NLE5DEXPORTRANGE (SR717): `in` / `out` mark the export range (file tail); NLE3ESLIPFACE (SR737): one-frame slip / slide (file tail); NLE5DKEYSHELPBUTTON (SR765): help (file tail); STRIATITLECLIP (SR828): title (file tail); STRIAMARKERS (SR835): `mark [<name>]` / `unmark` at the playhead (file tail); STRIAMARKERJUMP (SR894): `marker-` / `marker+` / `cut-` / `cut+` jump the playhead to the previous / next marker / clip edge (timeline_core editor.rs tail)
 
 /// One editor window's model: the state, the media, the canvas size and pixel order, the transport.
 pub struct Face {
@@ -236,7 +236,7 @@ impl Face {
     }
     /// A transport verb ([`VERBS`]); false for any other word.
     pub fn verb(&mut self, v: &str) -> bool {
-        if let Some(r) = self.key_for_verb(v) { return r; } if let Some(r) = self.marker_clips_verb(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } if let Some(r) = self.marker_verb(v) { return r; } if let Some(r) = self.jump_verb(v) { return r; } if let Some(r) = self.marker_style_verb(v) { return r; } // STRIAMARKERCLIPS (SR9396): `marker-clips`, first (file tail); STRIAMARKERJUMPKEYSNEXT (SR984): `marker colour` / `marker range` (file tail); NLEHOSTSAVE (SR677): the save verb (file tail)
+        if let Some(r) = self.words_verb(v) { return r; } if let Some(r) = self.key_for_verb(v) { return r; } if let Some(r) = self.marker_clips_verb(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } if let Some(r) = self.marker_verb(v) { return r; } if let Some(r) = self.jump_verb(v) { return r; } if let Some(r) = self.marker_style_verb(v) { return r; } // STRIAMARKERCLIPS (SR9396): `marker-clips`, first (file tail); STRIAMARKERJUMPKEYSNEXT (SR984): `marker colour` / `marker range` (file tail); NLEHOSTSAVE (SR677): the save verb (file tail)
         let r = match v {
             "play" => {
                 self.playing = !self.playing;
@@ -3327,6 +3327,49 @@ impl Face {
         } else {
             self.last_error = Some(format!("key-for: '{arg}' is not a word"));
         }
+        Some(true)
+    }
+}
+
+// ---- STRIAWORDS (LEDGER SR9471): the words word lists the VERBS words a text names (named tail block) ----
+// `words <text>` (the Words ? button sends the bare word) is a view word: it touches no state, so no undo step and the
+// document is not dirty. It walks the ONE word list ([`VERBS`], in its order) for the words containing the text (ASCII
+// case-insensitive) and names each word's first key through the parent's ONE lookup [`keys_for`]: a success is the face
+// `note` (`words zoom: zoom- (-), zoom+ (+)`, at most [`WORDS_SHOWN`] then `; <n> words`; a bare `words` notes the
+// count), a refusal `last_error` (`words: nothing matches '<text>'`).
+// Owed: NLE-WORDS-KERNEL (the kernel Player's words), NLE-WORDS-ARGS (KEYS-only actions and argument words).
+
+/// The most words one `words` note lists.
+const WORDS_SHOWN: usize = 8;
+
+impl Face {
+    /// The `words` word: its note or refusal; `None` for any other word.
+    fn words_verb(&mut self, v: &str) -> Option<bool> {
+        let mut w = v.split_ascii_whitespace();
+        if w.next() != Some("words") {
+            return None;
+        }
+        let text = w.collect::<Vec<_>>().join(" ");
+        if text.is_empty() {
+            self.note = Some(format!("words: {} words, try words <text>", VERBS.len()));
+            return Some(true);
+        }
+        let low = text.to_ascii_lowercase();
+        let hits: Vec<&'static str> = VERBS.iter().copied().filter(|x| x.to_ascii_lowercase().contains(low.as_str())).collect();
+        if hits.is_empty() {
+            self.last_error = Some(format!("words: nothing matches '{text}'"));
+            return Some(true);
+        }
+        let shown: Vec<String> = hits
+            .iter()
+            .take(WORDS_SHOWN)
+            .map(|x| match keys_for(x).first() {
+                Some(k) => format!("{x} ({k})"),
+                None => x.to_string(),
+            })
+            .collect();
+        let more = if hits.len() > WORDS_SHOWN { format!("; {} words", hits.len()) } else { String::new() };
+        self.note = Some(format!("words {text}: {}{more}", shown.join(", ")));
         Some(true)
     }
 }
