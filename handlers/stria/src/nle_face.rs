@@ -237,7 +237,7 @@ impl Face {
     }
     /// A transport verb ([`VERBS`]); false for any other word.
     pub fn verb(&mut self, v: &str) -> bool {
-        if let Some(r) = self.target_verb(v) { return r; } if let Some(r) = self.laid_verb(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } if let Some(r) = self.help_search_verb(v) { return r; } // NLEHOSTSAVE (SR677): the save verb (file tail); STRIAINSERTMARKSKEYSNEXT (SR985): `target` (file tail)
+        if let Some(r) = self.keys_verb(v) { return r; } if let Some(r) = self.target_verb(v) { return r; } if let Some(r) = self.laid_verb(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } if let Some(r) = self.help_search_verb(v) { return r; } // NLEHOSTSAVE (SR677): the save verb (file tail); STRIAINSERTMARKSKEYSNEXT (SR985): `target` (file tail); STRIAKEYSLIVE (SR9195): `keys-save` / `keys-load` (file tail)
         let r = match v {
             "play" => {
                 self.playing = !self.playing;
@@ -3288,7 +3288,7 @@ pub fn parse_keys(text: &str) -> Result<Vec<(String, &'static str)>, String> {
         if t.is_empty() || t.starts_with('#') {
             continue;
         }
-        let bad = || format!("keys: line {}: not \"chord = action\": \"{t}\"", n + 1);
+        let bad = || format!("keys: line {}: not \"chord = action\": \"{t}\"", n + 1); if t == "reset" { keys_reset(&mut keys, &seen, n)?; continue; } // STRIAKEYSLIVE (SR9195): a first line `reset` clears the built-in map (file tail)
         let Some((c, a)) = t.rsplit_once('=') else { return Err(bad()) };
         let (c, a) = (c.trim(), a.trim());
         if c.is_empty() || c.chars().any(char::is_whitespace) {
@@ -3305,7 +3305,7 @@ pub fn parse_keys(text: &str) -> Result<Vec<(String, &'static str)>, String> {
             None => keys.push((chord.to_string(), act)),
         }
     }
-    Ok(keys)
+    keys_reach_help(keys) // STRIAKEYSLIVE (SR9195): a table with no `help` chord is refused by name (file tail)
 }
 
 impl Face {
@@ -3367,5 +3367,72 @@ pub fn keys_dump(keys: &[(String, &'static str)]) -> String {
             out.push_str(&format!("{} =\n", chord(k)));
         }
     }
-    out
+    if parse_keys(&out).as_deref() == Ok(keys) { out } else { format!("reset\n{}", out.split("# unbound\n").next().unwrap_or("")) } // STRIAKEYSLIVE (SR9195): a table made after `reset` dumps as `reset` + its rows (file tail)
+}
+
+// ---- STRIAKEYSLIVE (LEDGER SR9195): keys-save / keys-load from the window, `reset` in a keys file (named tail block) ----
+// Two typed view words reach the face's key table from the window (`SMessage::Input` into `Face::verb`; not VERBS words, so
+// no button: each takes a path): `keys-save <path>` writes THE dump ([`keys_dump`] of [`Face::keys`]) and never overwrites
+// (an existing file is refused by name; `keys-save! <path>` overwrites), `keys-load <path>` reads a keys file through THE
+// one parser [`parse_keys`] and replaces the table (a refusal keeps the table in use). Every refusal is `last_error` by
+// name. A keys file whose first line (after blanks and `#` comments) is `reset` clears the built-in map, so the file
+// defines the whole table; `reset` anywhere else, or twice, is refused by name. Every table parse_keys makes must keep a
+// chord whose action is `help`, else it is refused by name. `keys_dump` writes `reset` + the rows for a table that its
+// plain form would not read back to (one made after `reset`). View-only: no undo step, nothing dirtied, no paint change.
+// Owed: NLE5D-KEYS-SAVE-PATH (a default per-person keys path or a file dialog), NLE5D-KEYS-LOAD-FIELD (the bar's field
+// takes only help queries).
+
+/// STRIAKEYSLIVE (SR9195): line `n`'s `reset`: the table cleared; refused by name after any chord line or a second time.
+fn keys_reset(keys: &mut Vec<(String, &'static str)>, seen: &[&str], n: usize) -> Result<(), String> {
+    if !seen.is_empty() || keys.is_empty() {
+        return Err(format!("keys: line {}: \"reset\" must be the first line", n + 1));
+    }
+    keys.clear();
+    Ok(())
+}
+
+/// STRIAKEYSLIVE (SR9195): the table when a chord reaches `help`; refused by name otherwise.
+fn keys_reach_help(keys: Vec<(String, &'static str)>) -> Result<Vec<(String, &'static str)>, String> {
+    if keys.iter().any(|(_, a)| *a == "help") {
+        Ok(keys)
+    } else {
+        Err("keys: no chord reaches \"help\"".to_string())
+    }
+}
+
+impl Face {
+    /// STRIAKEYSLIVE (SR9195): `keys-save <path>` / `keys-save! <path>` / `keys-load <path>`; `None` for any other word.
+    fn keys_verb(&mut self, v: &str) -> Option<bool> {
+        let (word, path) = v.split_once(' ').map_or((v, ""), |(w, p)| (w, p.trim()));
+        if !matches!(word, "keys-save" | "keys-save!" | "keys-load") {
+            return None;
+        }
+        if path.is_empty() {
+            self.last_error = Some(format!("{word}: no path"));
+            return Some(true);
+        }
+        let r = match word {
+            "keys-save" => {
+                use std::io::Write;
+                let text = keys_dump(self.keys());
+                match std::fs::OpenOptions::new().write(true).create_new(true).open(path) {
+                    Ok(mut f) => f.write_all(text.as_bytes()).map_err(|e| e.to_string()),
+                    Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Err(format!("exists (keys-save! {path} overwrites)")),
+                    Err(e) => Err(e.to_string()),
+                }
+            }
+            "keys-save!" => std::fs::write(path, keys_dump(self.keys()).as_bytes()).map_err(|e| e.to_string()),
+            _ => match std::fs::read_to_string(path).map_err(|e| e.to_string()).and_then(|text| parse_keys(&text)) {
+                Ok(keys) => {
+                    self.keys = keys;
+                    Ok(())
+                }
+                Err(e) => Err(e),
+            },
+        };
+        if let Err(e) = r {
+            self.last_error = Some(format!("{word}: {path}: {e}"));
+        }
+        Some(true)
+    }
 }

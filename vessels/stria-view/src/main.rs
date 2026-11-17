@@ -185,7 +185,7 @@ fn token(face: &Face, tok: &str) -> Option<Vec<SMessage>> {
         }
         ["wheel", n] => SMessage::BrowserScroll(0.0, -nle_face::WHEEL_STEP * px(n)?, 0),
         [v] if nle_face::VERBS.contains(v) => SMessage::Input { target: SURFACE.into(), text: v.to_string() },
-        [w @ ("kind" | "ease" | "target" | "help"), arg] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {arg}") }, // NLETRANSITIONFACE (SR691): `kind:W007`, `ease:in`; STRIAINSERTMARKSKEYSNEXT (SR985): `target:V2`
+        [w @ ("kind" | "ease" | "target" | "help" | "keys-save" | "keys-save!" | "keys-load"), arg] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {arg}") }, // NLETRANSITIONFACE (SR691): `kind:W007`, `ease:in`; STRIAINSERTMARKSKEYSNEXT (SR985): `target:V2`; STRIAKEYSLIVE (SR9195): `keys-save:<path>` / `keys-load:<path>`
         [w @ ("insert" | "overwrite" | "insert-all"), reel, a, b] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {reel} {a} {b}") }, // STRIAINSERTOVERWRITE (SR852): `insert:A:13:23` (frames: `:` is the token separator)
         ["help"] => SMessage::Input { target: SURFACE.into(), text: "help".into() }, ["find", q] => SMessage::ConsoleInput(q.to_string()), // NLE5DKEYSHELP (SR744) / NLE5DKEYSHELPBUTTON (SR765): the keys help word and button; STRIAHELPMORE (SR977): `find:<q>` the bar field's Enter
         _ => return None,
@@ -1185,5 +1185,25 @@ mod striakeysunbind_tests {
         let e = keys_dump_text(&args(&["--keys", path, "--keys-dump"])).expect("a dump").expect_err("a refusal");
         assert!(e.starts_with(&format!("keys: {path}: ")), "{e}");
         println!("striakeysunbind witness: --keys-dump -> {} lines; --keys {path} -> {e}", text.lines().count());
+    }
+}
+
+// ---- STRIAKEYSLIVE (LEDGER SR9195): `--do keys-save:<path>` / `keys-load:<path>` reach the face's typed words (named tail block) ----
+
+#[cfg(test)]
+mod striakeyslive_tests {
+    use super::*;
+
+    /// STRIAKEYSLIVE M3: a `keys-save:<p>` / `keys-save!:<p>` / `keys-load:<p>` token is the one typed word the window sends
+    /// (`Input { SURFACE, "<word> <p>" }`); no file is written.
+    #[test]
+    fn striakeyslive_do_keys_save_token() {
+        let (tl, src) = nle_face::synth_fixture();
+        let face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        for w in ["keys-save", "keys-save!", "keys-load"] {
+            let msgs = token(&face, &format!("{w}:mine.keys")).expect("a token");
+            assert!(matches!(msgs.as_slice(), [SMessage::Input { target, text }] if target == SURFACE && *text == format!("{w} mine.keys")), "{w}: {msgs:?}");
+        }
+        println!("striakeyslive witness: keys-save / keys-save! / keys-load tokens");
     }
 }
