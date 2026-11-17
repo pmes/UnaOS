@@ -530,3 +530,24 @@ fn striaopacityrate_key_at_inverts_key_tick() {
     assert_eq!((c.key_at(23), c.opacity_at(13)), (13, 40), "the point lands under the playhead");
     println!("striaopacityrate: key_at(key_tick(t)) == t over B[20,30)@10");
 }
+
+// ---- STRIATIMELINEINFO (LEDGER SR9228): the document's facts (named tail block) ----
+
+/// `Timeline::info` over `base()` plus an unused reel C and a second clip of A on A1: two tracks (one of each kind), three
+/// clips, the end tick, no transitions, A used twice, B once, C never; `reel_places` lists A's clips in track then `at` order.
+#[test]
+fn striatimelineinfo_counts_and_places() {
+    let (mut tl, a, b) = base();
+    let c = tl.add_source("C", 40);
+    tl.tracks[1].clips = vec![Clip::new(a, 0, 20, 0)];
+    tl.validate().unwrap();
+    let i = tl.info();
+    assert_eq!((i.video, i.audio, i.clips, i.end, i.transitions, i.xfades), (1, 1, 3, 20, 0, 0));
+    assert_eq!(i.uses, vec![2, 1, 0]);
+    assert_eq!(tl.reel_places(a), vec![(0, 0), (1, 0)]);
+    assert_eq!(tl.reel_places(b), vec![(0, 10)]);
+    assert!(tl.reel_places(c).is_empty());
+    let e = Timeline::new(25).info();
+    assert_eq!((e.video, e.audio, e.clips, e.end, e.uses.len()), (0, 0, 0, 0, 0));
+    println!("striatimelineinfo: 1 V, 1 A, 3 clips, end 20, uses {:?}", i.uses);
+}

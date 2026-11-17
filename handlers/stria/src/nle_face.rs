@@ -154,7 +154,7 @@ pub fn synth_fixture() -> (Timeline, Sources) {
 /// The transport verbs a button (or the headless witness) fires as `SMessage::Input { target: SURFACE, text }`.
 /// NLESIZEPOLICYUI (SR402): `size` cycles the selected clip's reel's size policy (timeline_core's `EditorState::verb`).
 /// NLEHOSTSAVE (SR677): `save` writes the timeline to the document's path through timeline_core's ONE writer.
-pub const VERBS: [&str; 30] = ["play", "prev", "next", "split", "delete", "undo", "redo", "zoom-", "zoom+", "[", "]", "{", "}", "lift", "size", "save", "export", "in", "out", "kind", "ease", "slip-", "slip+", "slide-", "slide+", "opacity-", "opacity+", "opacity-key", "opacity-unkey", "help"]; // STRIAOPACITYKEYSFACE (SR9085): `opacity-key` / `opacity-unkey` are transport buttons (the point at the playhead); STRIAOPACITYFACE (SR898): `opacity-` / `opacity+` step the selection's opacity 10 % (file tail); NLEFACEEXPORT (SR694): `export [<dir>] [h264|png|i420|y4m|raw]` off the face's thread (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` cycle the selected transition (file tail); NLE5DEXPORTRANGE (SR717): `in` / `out` mark the export range (file tail); NLE3ESLIPFACE (SR737): one-frame slip / slide (file tail); NLE5DKEYSHELPBUTTON (SR765): help (file tail)
+pub const VERBS: [&str; 31] = ["play", "prev", "next", "split", "delete", "undo", "redo", "zoom-", "zoom+", "[", "]", "{", "}", "lift", "size", "save", "export", "in", "out", "kind", "ease", "slip-", "slip+", "slide-", "slide+", "opacity-", "opacity+", "opacity-key", "opacity-unkey", "stats", "help"]; // STRIATIMELINEINFO (SR9228): `stats [<reel>]` names the document's facts on the note (file tail); STRIAOPACITYKEYSFACE (SR9085): `opacity-key` / `opacity-unkey` are transport buttons (the point at the playhead); STRIAOPACITYFACE (SR898): `opacity-` / `opacity+` step the selection's opacity 10 % (file tail); NLEFACEEXPORT (SR694): `export [<dir>] [h264|png|i420|y4m|raw]` off the face's thread (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` cycle the selected transition (file tail); NLE5DEXPORTRANGE (SR717): `in` / `out` mark the export range (file tail); NLE3ESLIPFACE (SR737): one-frame slip / slide (file tail); NLE5DKEYSHELPBUTTON (SR765): help (file tail)
 
 /// One editor window's model: the state, the media, the canvas size and pixel order, the transport.
 pub struct Face {
@@ -237,7 +237,7 @@ impl Face {
     }
     /// A transport verb ([`VERBS`]); false for any other word.
     pub fn verb(&mut self, v: &str) -> bool {
-        if let Some(r) = self.opacity_key_word(v) { return r; } if let Some(r) = self.opacity_word(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } // STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` and their note (file tail); STRIAOPACITYFACE (SR898): the opacity step words name the percent (file tail); NLEHOSTSAVE (SR677): the save verb (file tail)
+        if let Some(r) = self.timeline_info_word(v) { return r; } if let Some(r) = self.opacity_key_word(v) { return r; } if let Some(r) = self.opacity_word(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } // STRIATIMELINEINFO (SR9228): `stats [<reel>]` on the note, no commit (file tail); STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` and their note (file tail); STRIAOPACITYFACE (SR898): the opacity step words name the percent (file tail); NLEHOSTSAVE (SR677): the save verb (file tail)
         let r = match v {
             "play" => {
                 self.playing = !self.playing;
@@ -3169,6 +3169,92 @@ impl Face {
                 self.note = Some(format!("opacity key cleared at {ph}"));
             }
             Err(e) => self.last_error = Some(format!("{word}: {e}")),
+        }
+        Some(true)
+    }
+}
+
+// ---- STRIATIMELINEINFO (LEDGER SR9228): the `stats` word, the document's facts on the note (named tail block) ----
+// NLE-TIMELINE-INFO. `stats` (VERBS, the `Stats` button) words timeline_core's ONE count (`Timeline::info`) on the face note
+// (SR993's success road): `stats: 3 tracks (2 V, 1 A), 12 clips, 00:00:41:10, 2 transitions, reels 4 used 1 unused (C)`;
+// `stats <reel>` words `Timeline::reel_places`: `stats: B on V1 at 00:00:00:10, 00:00:12:00; A1 at 00:00:00:10`, or
+// `stats: C unused`. Timecodes through `edl::timecode` (ticks when the time base is no `1/fps`); lists capped at
+// [`INFO_CAP`] then `+N`. Refusals in `last_error` by name: `stats: <reel>: no such reel`, `stats: usage: stats [<reel>]`.
+// Reads only: no undo step, the document not dirtied, nothing painted.
+
+/// STRIATIMELINEINFO: the most names / places one `stats` line lists before `+N`.
+pub const INFO_CAP: usize = 8;
+
+/// STRIATIMELINEINFO: tick `t` as the line writes it (the timeline's timecode, or `<t> ticks` without a frame rate).
+fn info_time(tl: &Timeline, t: i64) -> String {
+    match tl.fps() {
+        Some(fps) => timeline_core::edl::timecode(t, fps),
+        None => format!("{t} ticks"),
+    }
+}
+
+/// STRIATIMELINEINFO: THE `stats` line of the whole document (see the block comment).
+pub fn info_line(tl: &Timeline) -> String {
+    let i = tl.info();
+    let unused: Vec<&str> = tl.sources.iter().zip(&i.uses).filter(|(_, n)| **n == 0).map(|(s, _)| s.reel.as_str()).collect();
+    let mut s = format!("stats: {} tracks ({} V, {} A), {} clips, {}, {} transitions", i.video + i.audio, i.video, i.audio, i.clips, info_time(tl, i.end), i.transitions);
+    if i.xfades > 0 {
+        s.push_str(&format!(", {} crossfades", i.xfades));
+    }
+    s.push_str(&format!(", reels {} used {} unused", tl.sources.len() - unused.len(), unused.len()));
+    if !unused.is_empty() {
+        let more = unused.len().saturating_sub(INFO_CAP);
+        s.push_str(&format!(" ({}{})", unused[..unused.len().min(INFO_CAP)].join(", "), if more > 0 { format!(", +{more}") } else { String::new() }));
+    }
+    s
+}
+
+/// STRIATIMELINEINFO: THE `stats <reel>` line: every place `src` is used, grouped by track (see the block comment).
+pub fn reel_places_line(tl: &Timeline, src: &timeline_core::Source) -> String {
+    let places = tl.reel_places(src.id);
+    if places.is_empty() {
+        return format!("stats: {} unused", src.reel);
+    }
+    let mut s = format!("stats: {} on ", src.reel);
+    let mut cur: Option<usize> = None;
+    for &(t, at) in places.iter().take(INFO_CAP) {
+        if cur != Some(t) {
+            if cur.is_some() {
+                s.push_str("; ");
+            }
+            let k = if tl.tracks[t].kind == Kind::Video { 'V' } else { 'A' };
+            s.push_str(&format!("{k}{} at ", tl.track_number(t).unwrap_or(t + 1)));
+            cur = Some(t);
+        } else {
+            s.push_str(", ");
+        }
+        s.push_str(&info_time(tl, at));
+    }
+    if places.len() > INFO_CAP {
+        s.push_str(&format!(", +{} more", places.len() - INFO_CAP));
+    }
+    s
+}
+
+impl Face {
+    /// STRIATIMELINEINFO: `stats` / `stats <reel>` on the note; `None` for any other word.
+    fn timeline_info_word(&mut self, v: &str) -> Option<bool> {
+        let mut w = v.split_ascii_whitespace();
+        if w.next()? != "stats" {
+            return None;
+        }
+        let tl = &self.state.timeline;
+        let line = match (w.next(), w.next()) {
+            (None, _) => Ok(info_line(tl)),
+            (Some(reel), None) => tl.source_by_reel(reel).map(|s| reel_places_line(tl, s)).ok_or_else(|| format!("stats: {reel}: no such reel")),
+            _ => Err("stats: usage: stats [<reel>]".to_string()),
+        };
+        match line {
+            Ok(l) => {
+                self.last_error = None;
+                self.note = Some(l);
+            }
+            Err(e) => self.last_error = Some(e),
         }
         Some(true)
     }
