@@ -84,6 +84,7 @@ pub struct Source {
     pub duration: i64,
     /// NLESIZEPOLICY (SR394): how a frame of another size than the reel's first fills it ([`SizePolicy::Letterbox`] by default).
     pub size_policy: SizePolicy,
+    pub marks: (Option<i64>, Option<i64>), // STRIASOURCEMARKSDOC (SR9180): the reel's own source in / out, the document's (`* UNA SRCMARK`; file tail)
 }
 
 /// One event: source ticks `src_in..src_out` (exclusive end) shown from timeline tick `at`.
@@ -422,7 +423,7 @@ impl Timeline {
     /// Add a source (builder); its id is its index.
     pub fn add_source(&mut self, reel: &str, duration: i64) -> SourceId {
         let id = SourceId(self.sources.len() as u32);
-        self.sources.push(Source { id, reel: String::from(reel), duration, size_policy: SizePolicy::Letterbox });
+        self.sources.push(Source { id, reel: String::from(reel), duration, size_policy: SizePolicy::Letterbox, marks: (None, None) });
         id
     }
     /// Add an empty track (builder); returns its index.
@@ -1525,6 +1526,33 @@ impl Timeline {
         }
         let mut tl = self.clone();
         tl.marks = m;
+        Ok(tl)
+    }
+}
+
+// ---- STRIASOURCEMARKSDOC (LEDGER SR9180): a reel's own source in / out on the document (named tail block) ----
+// Each [`Source`] keeps its own source in / out marks (`Source::marks`, out exclusive like the timeline's): the editor's
+// loaded monitor mirrors its reel's, and the EDL keeps them on a `* UNA SRCMARK` line. Setting one makes no undo step.
+
+impl Timeline {
+    /// The timeline with source `src`'s own marks `(in, out)` set (either may be `None`). Refused: an unknown source
+    /// (`EditError::NoSource`); a negative mark (`EditError::Negative`); in at or past the reel's end, out past it, or both
+    /// set with `in >= out` (`EditError::Marks`). The EDL reader and the editor both call it.
+    pub fn set_source_marks(&self, src: SourceId, m: (Option<i64>, Option<i64>)) -> Result<Timeline, EditError> {
+        let dur = self.source(src).ok_or(EditError::NoSource)?.duration;
+        if m.0.is_some_and(|t| t < 0) || m.1.is_some_and(|t| t < 0) {
+            return Err(EditError::Negative);
+        }
+        if m.0.is_some_and(|t| t >= dur) || m.1.is_some_and(|t| t > dur) {
+            return Err(EditError::Marks);
+        }
+        if let (Some(a), Some(b)) = m {
+            if a >= b {
+                return Err(EditError::Marks);
+            }
+        }
+        let mut tl = self.clone();
+        tl.sources.iter_mut().find(|s| s.id == src).ok_or(EditError::NoSource)?.marks = m;
         Ok(tl)
     }
 }
