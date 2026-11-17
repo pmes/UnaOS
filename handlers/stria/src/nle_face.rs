@@ -3362,15 +3362,15 @@ impl Face {
         if !(rest.is_empty() || rest.starts_with(char::is_whitespace)) {
             return None;
         }
-        let Some(filter) = source_list_filter(rest.trim()) else {
-            self.last_error = Some(format!("source-list: '{}' is not used or unused", rest.trim()));
+        let Some((filter, by_clips)) = source_list_args(rest.trim()) else {
+            self.last_error = Some(format!("source-list: '{}' is not used, unused or by-clips", rest.trim()));
             return Some(true);
         };
         self.last_error = None;
-        let counts = self.source_clip_counts(filter);
+        let counts = source_list_sorted(self.source_clip_counts(filter), by_clips);
         let n = counts.len();
         if n == 0 {
-            self.note = Some(format!("{}: no source", source_list_head(filter, 0)));
+            self.note = Some(format!("{}: no source", source_list_head_by(filter, 0, by_clips)));
             return Some(true);
         }
         let mut list = counts
@@ -3386,7 +3386,7 @@ impl Face {
         if n > 6 {
             list.push_str(&format!(" ..; {n} sources"));
         }
-        self.note = Some(format!("{}: {list}", source_list_head(filter, n)));
+        self.note = Some(format!("{}: {list}", source_list_head_by(filter, n, by_clips)));
         Some(true)
     }
     /// STRIASOURCELIST: each source's reel and the number of clips on every track that play it, in bin order (STRIASOURCELISTUSED: `filter` Some(true) keeps the played, Some(false) the unplayed).
@@ -3420,5 +3420,43 @@ fn source_list_head(filter: Option<bool>, n: usize) -> String {
         0 => format!("source-list {word}"),
         1 => format!("source-list {word}: 1 source"),
         _ => format!("source-list {word}: {n} sources"),
+    }
+}
+
+// ---- STRIASOURCELISTSORT (LEDGER SR9615): `source-list by-clips`, most clips first (named tail block) ----
+// `by-clips` sorts the parent's ONE walk's output (`Face::source_clip_counts`) most clips first, ties in bin order (a
+// stable sort), alone or beside `used` / `unused` in either order; the rest of the argument goes through the parent's
+// one filter reader (`source_list_filter`), so anything else is refused there; the head names the form in a fixed order
+// (`source-list unused by-clips: 1 source`).
+
+/// STRIASOURCELISTSORT: the `source-list` argument as (filter, by-clips): at most one `by-clips` token is lifted out and
+/// the remaining text is read by `source_list_filter`; `None` refuses.
+fn source_list_args(arg: &str) -> Option<(Option<bool>, bool)> {
+    let words: Vec<&str> = arg.split_whitespace().collect();
+    let sorts = words.iter().filter(|w| **w == "by-clips").count();
+    if sorts > 1 {
+        return None;
+    }
+    let rest = words.iter().copied().filter(|w| *w != "by-clips").collect::<Vec<_>>().join(" ");
+    Some((source_list_filter(&rest)?, sorts == 1))
+}
+
+/// STRIASOURCELISTSORT: the walk's (reel, count) list, most clips first when `by_clips` (stable: ties keep bin order).
+fn source_list_sorted(mut v: Vec<(String, usize)>, by_clips: bool) -> Vec<(String, usize)> {
+    if by_clips {
+        v.sort_by(|a, b| b.1.cmp(&a.1));
+    }
+    v
+}
+
+/// STRIASOURCELISTSORT: `source_list_head`, with ` by-clips` after the form (before its first `:`) when `by_clips`.
+fn source_list_head_by(filter: Option<bool>, n: usize, by_clips: bool) -> String {
+    let h = source_list_head(filter, n);
+    if !by_clips {
+        return h;
+    }
+    match h.find(':') {
+        Some(i) => format!("{} by-clips{}", &h[..i], &h[i..]),
+        None => format!("{h} by-clips"),
     }
 }

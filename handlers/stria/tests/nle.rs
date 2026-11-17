@@ -4177,7 +4177,7 @@ fn striasourcelist_face_note() {
     assert_eq!((face.state.selection, face.state.set.clone(), face.state.playhead), (Some((0, 1)), vec![(0, 1)], 12));
     assert_eq!((face.state.undo_depth(), face.dirty(), &face.state.timeline), (0, false, &tl1));
     assert!(face.verb("source-list now"));
-    assert_eq!(face.last_error.take().as_deref(), Some("source-list: 'now' is not used or unused")); // STRIASOURCELISTUSED (SR9604): any argument but used / unused is refused by name
+    assert_eq!(face.last_error.take().as_deref(), Some("source-list: 'now' is not used, unused or by-clips")); // STRIASOURCELISTUSED (SR9604): any argument but used / unused is refused by name
     let mut tl2 = Timeline::new(25);
     let d = tl2.add_source("D", 30);
     tl2.add_track(timeline_core::Kind::Video);
@@ -4224,7 +4224,7 @@ fn striasourcelistused_face_filter() {
     assert!(face.verb("source-list"));
     assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("source-list: A 4 clips, B 2 clips, C unused")));
     assert!(face.verb("source-list all"));
-    assert_eq!(face.last_error.take().as_deref(), Some("source-list: 'all' is not used or unused"));
+    assert_eq!(face.last_error.take().as_deref(), Some("source-list: 'all' is not used, unused or by-clips"));
     assert_eq!((face.state.selection, face.state.playhead), (Some((0, 1)), 12));
     assert_eq!((face.state.undo_depth(), face.dirty(), &face.state.timeline), (0, false, &tl1));
     let mut tl2 = Timeline::new(25);
@@ -4246,4 +4246,54 @@ fn striasourcelistused_face_filter() {
     assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("source-list used: no source")));
     assert_eq!((face.state.undo_depth(), face.dirty()), (0, false));
     println!("striasourcelistused: used 2 sources; +C unused 1 source; 7 unused .. 7 sources, used D 1 clip; empty: no source");
+}
+
+// ---- STRIASOURCELISTSORT (LEDGER SR9615): `source-list by-clips`, most clips first (named tail block) ----
+
+/// With D on 1 clip, E on none, F and G on 2 in bin order, `source-list by-clips` lists most clips first, ties in bin
+/// order (F before G), the unused last; beside `used` / `unused` in either order it filters too, the head naming the
+/// form (filter then `by-clips`); the bare word is unchanged; nothing passing notes `source-list by-clips: no source`;
+/// a second `by-clips`, two filters or any other word is refused by name; none pushes an undo step, dirties the
+/// document or moves the playhead or the selection.
+#[test]
+fn striasourcelistsort_face_by_clips() {
+    use stria::nle_face::{EditorState, Face, PixelOrder};
+    let mut tl = Timeline::new(25);
+    let d = tl.add_source("D", 30);
+    tl.add_source("E", 30);
+    let f = tl.add_source("F", 30);
+    let g = tl.add_source("G", 30);
+    tl.add_track(timeline_core::Kind::Video);
+    tl.tracks[0].clips = vec![
+        timeline_core::Clip::new(d, 0, 10, 0),
+        timeline_core::Clip::new(f, 0, 10, 10),
+        timeline_core::Clip::new(g, 0, 10, 20),
+        timeline_core::Clip::new(f, 10, 20, 30),
+        timeline_core::Clip::new(g, 10, 20, 40),
+    ];
+    let mut face = Face::new(EditorState::new(tl.clone()), Sources::new(&tl), (320, 160), PixelOrder::Rgba, false);
+    face.state.select(0, 1).unwrap();
+    face.state.seek(12);
+    assert!(face.verb("source-list"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("source-list: D 1 clip, E unused, F 2 clips, G 2 clips")));
+    assert!(face.verb("source-list by-clips"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("source-list by-clips: F 2 clips, G 2 clips, D 1 clip, E unused")));
+    for w in ["source-list used by-clips", "source-list by-clips used"] {
+        assert!(face.verb(w));
+        assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("source-list used by-clips: 3 sources: F 2 clips, G 2 clips, D 1 clip")), "{w}");
+    }
+    assert!(face.verb("source-list by-clips unused"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("source-list unused by-clips: 1 source: E unused")));
+    for (w, arg) in [("source-list by-clips by-clips", "by-clips by-clips"), ("source-list used unused", "used unused"), ("source-list by-clips now", "by-clips now")] {
+        assert!(face.verb(w));
+        assert_eq!(face.last_error.take(), Some(format!("source-list: '{arg}' is not used, unused or by-clips")), "{w}");
+    }
+    assert_eq!((face.state.selection, face.state.playhead), (Some((0, 1)), 12));
+    assert_eq!((face.state.undo_depth(), face.dirty(), &face.state.timeline), (0, false, &tl));
+    let tl0 = Timeline::new(25);
+    let mut face = Face::new(EditorState::new(tl0.clone()), Sources::new(&tl0), (320, 160), PixelOrder::Rgba, false);
+    assert!(face.verb("source-list by-clips"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("source-list by-clips: no source")));
+    assert_eq!((face.state.undo_depth(), face.dirty()), (0, false));
+    println!("striasourcelistsort: by-clips F G D E; used by-clips 3 sources; unused by-clips 1 source; refusals; empty: no source");
 }
