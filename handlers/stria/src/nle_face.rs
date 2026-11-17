@@ -154,7 +154,7 @@ pub fn synth_fixture() -> (Timeline, Sources) {
 /// The transport verbs a button (or the headless witness) fires as `SMessage::Input { target: SURFACE, text }`.
 /// NLESIZEPOLICYUI (SR402): `size` cycles the selected clip's reel's size policy (timeline_core's `EditorState::verb`).
 /// NLEHOSTSAVE (SR677): `save` writes the timeline to the document's path through timeline_core's ONE writer.
-pub const VERBS: [&str; 29] = ["play", "prev", "next", "split", "delete", "undo", "redo", "zoom-", "zoom+", "[", "]", "{", "}", "lift", "size", "save", "export", "in", "out", "kind", "ease", "slip-", "slip+", "slide-", "slide+", "title", "seqrate", "seq-holes", "help"]; // STRIASEQHOLES (SR9137): seq-holes (file tail); STRIASEQFACE (SR9088): seqrate (file tail); NLEFACEEXPORT (SR694): `export [<dir>] [h264|png|i420|y4m|raw]` off the face's thread (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` cycle the selected transition (file tail); NLE5DEXPORTRANGE (SR717): `in` / `out` mark the export range (file tail); NLE3ESLIPFACE (SR737): one-frame slip / slide (file tail); NLE5DKEYSHELPBUTTON (SR765): help (file tail); STRIATITLECLIP (SR828): title (file tail)
+pub const VERBS: [&str; 30] = ["play", "prev", "next", "split", "delete", "undo", "redo", "zoom-", "zoom+", "[", "]", "{", "}", "lift", "size", "save", "export", "in", "out", "kind", "ease", "slip-", "slip+", "slide-", "slide+", "title", "seqrate", "seq-holes", "seq-retry", "help"]; // STRIASEQSKIPFACE (SR9178): seq-retry (file tail); STRIASEQHOLES (SR9137): seq-holes (file tail); STRIASEQFACE (SR9088): seqrate (file tail); NLEFACEEXPORT (SR694): `export [<dir>] [h264|png|i420|y4m|raw]` off the face's thread (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` cycle the selected transition (file tail); NLE5DEXPORTRANGE (SR717): `in` / `out` mark the export range (file tail); NLE3ESLIPFACE (SR737): one-frame slip / slide (file tail); NLE5DKEYSHELPBUTTON (SR765): help (file tail); STRIATITLECLIP (SR828): title (file tail)
 
 /// One editor window's model: the state, the media, the canvas size and pixel order, the transport.
 pub struct Face {
@@ -193,14 +193,14 @@ pub struct Face {
     export: Option<ExportJob>,
     /// NLE5DKEYSHELP (SR744): the keys help overlay is shown over the timeline band ([`Face::paint_help`]).
     help: bool,
-    hover_ticks: Option<((usize, usize), u16)>, // STRIAINFOREELHOVERDELAY (SR789): the hovered clip and the face ticks it has stood (file tail)
+    hover_ticks: Option<((usize, usize), u16)>, seq_hole_cache: SeqHoleCache, // STRIASEQSKIPFACE (SR9178): the strip's hole ticks as last computed (file tail); STRIAINFOREELHOVERDELAY (SR789): the hovered clip and the face ticks it has stood (file tail)
 }
 
 impl Face {
     /// `labels`: name the clips through the host font stack (off for a golden).
     pub fn new(state: EditorState, sources: Sources, canvas: (u32, u32), order: PixelOrder, labels: bool) -> Face {
         let labels = labels.then(|| TextStyle::new(&["sans"], 11.0));
-        Face { clean: state.timeline.clone(), doc_path: None, state, sources: std::sync::Arc::new(sources), export: None, canvas, order, playing: false, labels, still: None, last_error: None, rate: 1, drag: None, pointer: None, buttons: false, wheel: 0.0, view: None, trans_still: None, meters: MixMeters::default(), surface: None, split: None, play: PlayAudio::default(), help: false, hover_ticks: None }
+        Face { clean: state.timeline.clone(), doc_path: None, state, sources: std::sync::Arc::new(sources), export: None, canvas, order, playing: false, labels, still: None, last_error: None, rate: 1, drag: None, pointer: None, buttons: false, wheel: 0.0, view: None, trans_still: None, meters: MixMeters::default(), surface: None, split: None, play: PlayAudio::default(), help: false, hover_ticks: None, seq_hole_cache: None }
     }
     /// The preview frame of the last [`Face::frame`].
     pub fn still(&self) -> Option<&Still> {
@@ -235,7 +235,7 @@ impl Face {
     }
     /// A transport verb ([`VERBS`]); false for any other word.
     pub fn verb(&mut self, v: &str) -> bool {
-        if let Some(r) = self.seqholes_verb(v) { return r; } if let Some(r) = self.seqrate_verb(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } // STRIASEQFACE (SR9088): the `seqrate` word (file tail); NLEHOSTSAVE (SR677): the save verb (file tail)
+        if let Some(r) = self.seqretry_verb(v) { return r; } if let Some(r) = self.seqholes_verb(v) { return r; } if let Some(r) = self.seqrate_verb(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } // STRIASEQSKIPFACE (SR9178): the `seq-retry` word (file tail); STRIASEQFACE (SR9088): the `seqrate` word (file tail); NLEHOSTSAVE (SR677): the save verb (file tail)
         let r = match v {
             "play" => {
                 self.playing = !self.playing;
@@ -1605,7 +1605,7 @@ impl Face {
         if role == Role::Preview {
             return paint_meters(px, l, self.order, &self.meter_levels());
         }
-        { let px = paint_marks(paint_export(paint_meters(view::paint_drag(self.paint_transition_still(px, l), l, vo(self.order), self.drag.as_ref()), l, self.order, &self.meter_levels()), l, self.order, self.export_frac()), l, self.order, self.marks()); self.paint_help(px, l) } // NLEFACEEXPORT (SR694): the progress band over the ruler's foot; NLE5DEXPORTRANGE (SR717): the in / out marks over the ruler; NLE5DKEYSHELP (SR744): the keys help over the timeline band, last (file tail)
+        { let holes = seq_holes_cached(&mut self.seq_hole_cache, &self.sources, &st.timeline, l.t0..l.tick_at(l.w as f64) + 1, self.playing); let px = paint_marks(paint_export(paint_meters(view::paint_drag(self.paint_transition_still(view::paint_tick_marks(px, l, vo(self.order), &holes), l), l, vo(self.order), self.drag.as_ref()), l, self.order, &self.meter_levels()), l, self.order, self.export_frac()), l, self.order, self.marks()); self.paint_help(px, l) } // NLEFACEEXPORT (SR694): the progress band over the ruler's foot; NLE5DEXPORTRANGE (SR717): the in / out marks over the ruler; NLE5DKEYSHELP (SR744): the keys help over the timeline band, last (file tail); STRIASEQSKIPFACE (SR9178): the hole ticks over the clip bodies, a playing face's list kept up to a second (file tail)
     }
     /// Every Surface's blit: [`Face::frame`] alone on one Surface; split, the preview's then the tracks'.
     pub fn frames(&mut self) -> Vec<SMessage> {
@@ -3191,5 +3191,61 @@ impl Face {
             Some(a) => return Err(format!("{name}: \"{a}\" is not hold or refuse")),
         };
         self.state.set_seq_holes(c.src, hold).map_err(|e| format!("{name}: {e}"))
+    }
+}
+
+// ---- STRIASEQSKIPFACE (LEDGER SR9178): the `seq-retry` word and the strip's hole marks (named tail block) ----
+// `seq-retry` clears the selected clip's image-sequence reel skipped record (nle.rs `Sources::seq_retry`, SR9159's record) so
+// a hold tries its files again: a view word, no undo step, not dirty; refusals ride `last_error` as `seq-retry: <why>`. The
+// strip marks each visible tick of a sequence clip under hold whose own file is missing or skipped (nle.rs
+// `Sources::seq_hole_ticks`, painted by timeline_core's `view::paint_tick_marks`). The list is kept on the face with the
+// instant it was computed: a stopped face recomputes on every paint, a playing one at most once a second (a playing face does
+// not stat every visible file each tick); `seq-retry` drops it. No hold reel: an empty list, nothing painted (goldens
+// unchanged). Not an `EditorState::verb` word: the kernel Player opens no sequence.
+
+/// STRIASEQSKIPFACE (LEDGER SR9178): the strip's hole ticks `(track row, tick)` and the instant they were computed.
+type SeqHoleCache = Option<(std::time::Instant, Vec<(usize, i64)>)>;
+
+/// STRIASEQSKIPFACE: a playing face recomputes its hole ticks at most this often.
+const SEQ_HOLE_EVERY: Duration = Duration::from_secs(1);
+
+/// STRIASEQSKIPFACE: the hole ticks of `tl` over `ticks`: recomputed (and kept in `cache`) when the face is not `playing`, the
+/// cache is empty or older than [`SEQ_HOLE_EVERY`]; else the kept list. Fields, not `&mut Face`: the painted state may borrow
+/// the face's own `state`.
+fn seq_holes_cached(cache: &mut SeqHoleCache, sources: &Sources, tl: &Timeline, ticks: std::ops::Range<i64>, playing: bool) -> Vec<(usize, i64)> {
+    if let Some((_, v)) = cache.as_ref().filter(|(at, _)| playing && at.elapsed() < SEQ_HOLE_EVERY) {
+        return v.clone();
+    }
+    let v = sources.seq_hole_ticks(tl, ticks);
+    *cache = Some((std::time::Instant::now(), v.clone()));
+    v
+}
+
+impl Face {
+    /// STRIASEQSKIPFACE (SR9178): the `seq-retry` word (taken, refused or not, as `Some(true)`); `None` for any other word.
+    fn seqretry_verb(&mut self, v: &str) -> Option<bool> {
+        let mut w = v.split_ascii_whitespace();
+        if w.next() != Some("seq-retry") {
+            return None;
+        }
+        if let Err(e) = self.seqretry(w.next().is_some()) {
+            self.last_error = Some(format!("seq-retry: {e}"));
+        }
+        Some(true)
+    }
+    /// STRIASEQSKIPFACE: the word's work: nothing selected `EditError::NoClip`'s text; else `<reel>: <why>` for an argument or a
+    /// reel that is no sequence. Clears the reel's skipped record and drops the kept hole ticks (the next paint recomputes).
+    fn seqretry(&mut self, extra: bool) -> Result<(), String> {
+        let c = self.state.selected().ok_or_else(|| EditError::NoClip.to_string())?;
+        let name = self.state.timeline.source(c.src).map_or_else(|| c.src.0.to_string(), |s| s.reel.clone());
+        if extra {
+            return Err(format!("{name}: no argument"));
+        }
+        if !self.sources.is_seq(c.src) {
+            return Err(format!("{name}: not an image sequence"));
+        }
+        self.sources.seq_retry(c.src);
+        self.seq_hole_cache = None;
+        Ok(())
     }
 }

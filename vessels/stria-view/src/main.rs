@@ -517,7 +517,7 @@ fn transport() -> TetraNode {
         button("in", "Range In"), button("out", "Range Out"), // NLE5DEXPORTRANGE (SR717): the export range's marks at the playhead
         button("kind", "Kind"), button("ease", "Ease"), // NLETRANSITIONFACE (SR691): the selected transition's kind / ease cycle
         button("slip-", "Slip -"), button("slip+", "Slip +"), button("slide-", "Slide -"), button("slide+", "Slide +"), // NLE3ESLIPFACE (SR737): one-frame slip / slide of the selected clip
-        button("title", "Title"), button("seqrate", "Rate"), button("seq-holes", "Holes"), // STRIASEQHOLES (SR9137): the selected sequence reel's hole policy toggled (THE `seq-holes` word); STRIASEQFACE (SR9088): the selected sequence reel's next rate (THE `seqrate` word); STRIATITLECLIP (SR828): a 5 s title card at the playhead (THE `title` verb)
+        button("title", "Title"), button("seqrate", "Rate"), button("seq-holes", "Holes"), button("seq-retry", "Retry"), // STRIASEQSKIPFACE (SR9178): the selected sequence reel's skipped files tried again (THE `seq-retry` word); STRIASEQHOLES (SR9137): the selected sequence reel's hole policy toggled (THE `seq-holes` word); STRIASEQFACE (SR9088): the selected sequence reel's next rate (THE `seqrate` word); STRIATITLECLIP (SR828): a 5 s title card at the playhead (THE `title` verb)
         button("help", "?"), // NLE5DKEYSHELPBUTTON (SR765): the keys help overlay on / off (THE `help` verb, like `?`)
     ])
 }
