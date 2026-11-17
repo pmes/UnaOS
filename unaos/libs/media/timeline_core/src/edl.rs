@@ -418,7 +418,7 @@ pub fn write(tl: &Timeline, title: &str) -> Result<String, EdlError> {
         if num > 9 {
             return Err(EdlError::Channel { line: 0 });
         }
-        let ch = if num == 1 { String::from(k) } else { format!("{k}{num}") };
+        let ch = if num == 1 { String::from(k) } else { tl.track_label(*ti) }; // STRIATRACKLABEL (SR9248): the numbered channel is the one track label (lib.rs tail); track one keeps CMX's bare letter
         let c = match e {
             Ok(c) => c,
             Err(x) => {

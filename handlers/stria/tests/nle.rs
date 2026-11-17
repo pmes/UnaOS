@@ -20796,4 +20796,35 @@ fn striabinsortmore_field_filter_on_the_face() {
     assert!(face.verb("bin-filter a"));
     assert_eq!(striabinsort_reels(&face), ["A"], "bare text keeps the reel-or-facts meaning");
     assert_eq!((&face.state.timeline, face.state.undo_depth(), face.dirty()), (&tl, 0, false));
+
+// ---- STRIATRACKLABEL (LEDGER SR9248): the Ctrl+Alt chords fire the six select words (named tail block) ----
+
+/// Each Ctrl+Alt chord (GTK's spelling, a `BrowserKey`) fires its select word through the VERBS road: the note is
+/// `select_note`'s text, no undo step, the document not dirtied; the text `f` is not the chord; the keys help names each
+/// chord with its phrase (the synth fixture's V1 and A1 each A[13,23)@0, B[0,10)@10, A[23,33)@25).
+#[test]
+fn striatracklabel_keys_fire_the_select_words() {
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl.clone(), src);
+    let d0 = face.state.undo_depth();
+    let chords = [("Ctrl+Alt+f", "select-fwd"), ("Ctrl+Alt+b", "select-back"), ("Ctrl+Alt+t", "select-track"), ("Ctrl+Alt+n", "select-invert"), ("Ctrl+Alt+u", "select-under"), ("Ctrl+Alt+s", "select-same")];
+    for (k, w) in chords {
+        face.state.select(0, 0).unwrap();
+        face.state.seek(12);
+        face.last_error = None;
+        assert!(face.on(&bandy::SMessage::BrowserKey(k.into())), "{k}");
+        match face.last_error.take() {
+            None => assert_eq!(face.message_text(), Some(face.state.select_note(w)), "{k}"),
+            Some(e) => assert!(e.starts_with(&format!("{w}: ")), "{k}: {e}"),
+        }
+    }
+    assert_eq!(face.state.undo_depth(), d0, "view words: no undo step");
+    assert!(!face.dirty() && face.state.timeline == tl, "view words: the document is not dirtied");
+    let rows = help_rows();
+    for (k, w) in chords {
+        assert!(KEYS.contains(&(k, w)), "{k}");
+        assert!(rows.iter().any(|(keys, p)| *p == help_phrase(w) && keys.split(" / ").any(|x| x == k)), "{k} {w}");
+        assert_ne!(help_phrase(w), w, "{w} has a phrase");
+    }
+    println!("striatracklabel: {} chords fire the select words; help rows name them", chords.len());
 }

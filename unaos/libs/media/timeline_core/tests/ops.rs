@@ -5512,4 +5512,24 @@ fn striaextendripple_refusals_change_nothing() {
         assert_eq!((&st.timeline, st.undo_depth()), (&tl0, 0), "{w} at {ph}");
     }
     println!("striaextendripple: NoClip / OutOfSource / Negative refused whole");
+// ---- STRIATRACKLABEL (LEDGER SR9248): the one track label (named tail block) ----
+
+/// A V / A / V / A timeline labels its tracks V1 A1 V2 A2 (the number within the kind), `-` past the end; the EDL writer's
+/// channel column reads `V` / `A` for track one (CMX's bare letter) and `V2` / `A2` through the same label.
+#[test]
+fn striatracklabel_track_label_names_kind_and_number() {
+    let mut tl = Timeline::new(25);
+    let a = tl.add_source("A", 100);
+    for k in [Kind::Video, Kind::Audio, Kind::Video, Kind::Audio] {
+        tl.add_track(k);
+    }
+    for t in 0..4 {
+        tl.tracks[t].clips = vec![Clip::new(a, 0, 10, 10 * t as i64)];
+    }
+    let labels: Vec<String> = (0..5).map(|t| tl.track_label(t)).collect();
+    assert_eq!(labels, ["V1", "A1", "V2", "A2", "-"]);
+    let text = timeline_core::edl::write(&tl, "label").expect("write");
+    let chans: Vec<&str> = text.lines().filter(|l| l.as_bytes().first().is_some_and(|b| b.is_ascii_digit())).filter_map(|l| l.split_whitespace().nth(2)).collect();
+    assert_eq!(chans, ["V", "A", "V2", "A2"]);
+    println!("striatracklabel: labels {labels:?}; EDL channels {chans:?}");
 }

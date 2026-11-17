@@ -8194,10 +8194,7 @@ impl EditorState {
         tracks.dedup();
         let clips = if n == 1 { "clip" } else { "clips" };
         match tracks.as_slice() {
-            [t] => {
-                let k = if self.timeline.tracks.get(*t).is_some_and(|tr| tr.kind == crate::Kind::Video) { "V" } else { "A" };
-                alloc::format!("{v}: {n} {clips} on {k}{}", self.timeline.track_number(*t).unwrap_or(t + 1))
-            }
+            [t] => alloc::format!("{v}: {n} {clips} on {}", self.timeline.track_label(*t)), // STRIATRACKLABEL (SR9248): the one track label (lib.rs tail)
             ts => alloc::format!("{v}: {n} {clips} on {} tracks", ts.len()),
         }
     }
