@@ -3184,7 +3184,7 @@ impl Face {
 impl Face {
     /// STRIAMATCHATTRSNOTE: the `match-attrs` word through the one dispatch, its note on the note road; `None` for any other word.
     fn match_attrs_word(&mut self, v: &str) -> Option<bool> {
-        if !matches!(v.split_ascii_whitespace().next(), Some("match-attrs" | "reset-attrs" | "attrs-copy" | "attrs-paste" | "attrs" | "select-same-attrs")) && !matches!(v, "select-same-length" | "select-longer" | "select-shorter" | "select-longest" | "select-shortest") { // STRIASELECTLONGEST (SR9551): the bare longest / shortest words too; STRIASELECTLENGTHCMP (SR9531): the bare longer / shorter words too; STRIASELECTSAMELENGTH (SR9504): the bare length word too (an extra word is not a face word); STRIASELECTSAMEATTRS (SR9480): the select word too; STRIAATTRSSHOW (SR9403): the values view word too; STRIAATTRSCLIP (SR9358): the attrs clipboard words too; STRIARESETATTRSNOTE (SR9331): `reset-attrs` too
+        if !matches!(v.split_ascii_whitespace().next(), Some("match-attrs" | "reset-attrs" | "attrs-copy" | "attrs-paste" | "attrs" | "select-same-attrs" | "select-longest" | "select-shortest")) && !matches!(v, "select-same-length" | "select-longer" | "select-shorter") { // STRIASELECTLONGESTKIND (SR9569): the longest / shortest words with any argument (a bad one refused by name, file tail); STRIASELECTLONGEST (SR9551): the bare longest / shortest words too; STRIASELECTLENGTHCMP (SR9531): the bare longer / shorter words too; STRIASELECTSAMELENGTH (SR9504): the bare length word too (an extra word is not a face word); STRIASELECTSAMEATTRS (SR9480): the select word too; STRIAATTRSSHOW (SR9403): the values view word too; STRIAATTRSCLIP (SR9358): the attrs clipboard words too; STRIARESETATTRSNOTE (SR9331): `reset-attrs` too
             return None;
         }
         match self.state.verb(v).unwrap_or(Err(EditError::Match)) {
@@ -3224,13 +3224,13 @@ impl Face {
     /// STRIASELECTLENGTHCMP (SR9531): and of `select-longer` / `select-shorter` (`e` `Longer` / `Shorter`);
     /// `None` for any other word or error (the generic `<word>: <EditError>` stands).
     fn select_same_length_text(&self, v: &str, e: Option<EditError>) -> Option<String> {
-        if !matches!(v, "select-same-length" | "select-longer" | "select-shorter" | "select-longest" | "select-shortest") { // STRIASELECTLONGEST (SR9551): the bare longest / shortest words too; STRIASELECTLENGTHCMP (SR9531): the bare longer / shorter words too
+        if let Some(t) = self.select_longest_kind_refusal(v, e) { return Some(t); } if !matches!(v, "select-same-length" | "select-longer" | "select-shorter") && !matches!(v.split_ascii_whitespace().next(), Some("select-longest" | "select-shortest")) { // STRIASELECTLONGESTKIND (SR9569): the kind refusals first (file tail), the longest / shortest words with their kind; STRIASELECTLONGEST (SR9551): the bare longest / shortest words too; STRIASELECTLENGTHCMP (SR9531): the bare longer / shorter words too
             return None;
         }
         let len = self.same_length_tc(self.state.selected()?.len());
         match e {
             // STRIASELECTLENGTHCMP (SR9531): `&v[7..]` is the comparative of the bare word (`longer` / `shorter`); n counts the matches, not the primary.
-            None if matches!(v, "select-longest" | "select-shortest") => { let n = self.state.set.len(); Some(if n == 1 { format!("{v}: 1 clip selected, {len} long") } else { format!("{v}: {n} clips selected, each {len} long") }) } // STRIASELECTLONGEST (SR9551): n counts every clip of the extreme length, the primary included
+            None if matches!(v.split_ascii_whitespace().next(), Some("select-longest" | "select-shortest")) => { let n = self.state.set.len(); Some(if n == 1 { format!("{v}: 1 clip selected, {len} long") } else { format!("{v}: {n} clips selected, each {len} long") }) } // STRIASELECTLONGESTKIND (SR9569): `{v}` carries the kind (`select-longest video: ...`); STRIASELECTLONGEST (SR9551): n counts every clip of the extreme length, the primary included
             None if v != "select-same-length" => { let n = self.state.set.len() - 1; Some(format!("{v}: {n} clip{} selected, each {} than {len}", if n == 1 { "" } else { "s" }, &v[7..])) }
             Some(EditError::Longer | EditError::Shorter) => Some(format!("{v}: no clip is {} than {len}", &v[7..])), // STRIASELECTLENGTHCMP (SR9531)
             // A success holds the primary and at least one other clip (no match is refused), so the count is never 1: plural only.
@@ -3242,5 +3242,27 @@ impl Face {
     /// STRIASELECTSAMELENGTH: `t` ticks as `HH:MM:SS:FF`, bare ticks off an integer fps (fold swap: `timeline_core::editor::jump_tc`).
     fn same_length_tc(&self, t: i64) -> String {
         self.state.timeline.fps().map_or_else(|| format!("{t}"), |f| timeline_core::edl::timecode(t, f))
+    }
+}
+
+// ---- STRIASELECTLONGESTKIND (LEDGER SR9569): the kind refusals of select-longest / select-shortest (named tail block) ----
+// `select-longest <arg>` / `select-shortest <arg>`: an argument that is not `video` or `audio` falls through timeline_core's
+// dispatch (`EditError::Match` from `match_attrs_word`) and reads `select-longest: '<arg>' is not video or audio`; no clip
+// of the kind (`EditError::NoClip`) reads `select-longest video: no video clip`. The note is the parent's text fn's.
+
+impl Face {
+    /// STRIASELECTLONGESTKIND: the refusal of a longest / shortest word with an argument; `None` for the bare words,
+    /// any other word, a success or any other error.
+    fn select_longest_kind_refusal(&self, v: &str, e: Option<EditError>) -> Option<String> {
+        let (word, arg) = v.trim().split_once(|c: char| c.is_ascii_whitespace())?;
+        if !matches!(word, "select-longest" | "select-shortest") {
+            return None;
+        }
+        let arg = arg.trim();
+        match e {
+            Some(EditError::Match) => Some(format!("{word}: '{arg}' is not video or audio")),
+            Some(EditError::NoClip) => Some(format!("{word} {arg}: no {arg} clip")),
+            _ => None,
+        }
     }
 }

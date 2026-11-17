@@ -923,7 +923,7 @@ impl EditorState {
             Some("select-same-attrs") => Some(if w.next().is_none() { self.select_same_attrs() } else { Err(EditError::Attrs) }), // STRIASELECTSAMEATTRS (SR9480): the primary and every clip with its values, no edit (file tail)
             Some("select-same-length") if v.split_ascii_whitespace().nth(1).is_none() => Some(self.select_same_length(core::cmp::Ordering::Equal)), // STRIASELECTLENGTHCMP (SR9531): the bare word passes Equal; STRIASELECTSAMELENGTH (SR9504): the primary and every clip as long as it, no edit; an extra word is not this word (file tail)
             Some(word @ ("select-longer" | "select-shorter")) if v.split_ascii_whitespace().nth(1).is_none() => Some(self.select_same_length(if word == "select-longer" { core::cmp::Ordering::Greater } else { core::cmp::Ordering::Less })), // STRIASELECTLENGTHCMP (SR9531): the primary and every clip longer (shorter) than it, no edit; an extra word is not this word (file tail)
-            Some(word @ ("select-longest" | "select-shortest")) if v.split_ascii_whitespace().nth(1).is_none() => Some(self.select_longest(if word == "select-longest" { core::cmp::Ordering::Greater } else { core::cmp::Ordering::Less })), // STRIASELECTLONGEST (SR9551): every clip of the longest (shortest) length, the earliest the primary; no selection needed, no edit; an extra word is not this word (file tail)
+            Some(word @ ("select-longest" | "select-shortest")) if longest_kind(v).is_some() => Some(self.select_longest(if word == "select-longest" { core::cmp::Ordering::Greater } else { core::cmp::Ordering::Less }, longest_kind(v).flatten())), // STRIASELECTLONGESTKIND (SR9569): an optional `video` / `audio` argument (file tail); any other argument is not this word; STRIASELECTLONGEST (SR9551): every clip of the longest (shortest) length, the earliest the primary; no selection needed, no edit; an extra word is not this word (file tail)
             Some("attrs-paste") => Some(match crate::MatchAttrs::word(w.next(), w.next()) {
                 Some(f) => self.attrs_paste(f),
                 None => Err(EditError::Attrs),
@@ -1152,10 +1152,10 @@ impl EditorState {
 // No commit: no undo step, not dirty. A timeline with no clip refuses `EditError::NoClip`, the selection left as it is.
 impl EditorState {
     /// STRIASELECTLONGEST: select every clip of the longest (`ord` `Greater`) or shortest (`Less`) length (see the block comment).
-    pub fn select_longest(&mut self, ord: core::cmp::Ordering) -> Result<(), EditError> {
+    pub fn select_longest(&mut self, ord: core::cmp::Ordering, kind: Option<crate::Kind>) -> Result<(), EditError> { // STRIASELECTLONGESTKIND (SR9569): `kind` Some looks only at tracks of that kind
         let mut best: Option<i64> = None;
         let mut picks: Vec<(usize, usize)> = Vec::new();
-        for (t, tr) in self.timeline.tracks.iter().enumerate() {
+        for (t, tr) in self.timeline.tracks.iter().enumerate().filter(|(_, tr)| kind.map_or(true, |k| tr.kind == k)) { // STRIASELECTLONGESTKIND (SR9569): a track of the other kind is skipped (indices kept)
             for (i, c) in tr.clips.iter().enumerate() {
                 let len = c.len();
                 match best.map(|b| len.cmp(&b)) {
@@ -1172,4 +1172,22 @@ impl EditorState {
         let (&first, rest) = picks.split_first().ok_or(EditError::NoClip)?;
         self.select_keep(first, rest)
     }
+}
+
+// ---- STRIASELECTLONGESTKIND (LEDGER SR9569): the kind argument of select-longest / select-shortest (named tail block) ----
+// `select-longest [video|audio]` / `select-shortest [video|audio]`: the bare word keeps every track (`Some(None)`), `video` /
+// `audio` only tracks of that kind (`Some(Some(kind))`); any other argument or a third word is not the word (`None`: the
+// verb falls through as unknown and the face refuses it by name).
+pub(crate) fn longest_kind(v: &str) -> Option<Option<crate::Kind>> {
+    let mut w = v.split_ascii_whitespace().skip(1);
+    let kind = match w.next() {
+        None => None,
+        Some("video") => Some(crate::Kind::Video),
+        Some("audio") => Some(crate::Kind::Audio),
+        Some(_) => return None,
+    };
+    if w.next().is_some() {
+        return None;
+    }
+    Some(kind)
 }

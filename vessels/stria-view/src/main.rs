@@ -185,7 +185,7 @@ fn token(face: &Face, tok: &str) -> Option<Vec<SMessage>> {
         }
         ["wheel", n] => SMessage::BrowserScroll(0.0, -nle_face::WHEEL_STEP * px(n)?, 0),
         [v] if nle_face::VERBS.contains(v) => SMessage::Input { target: SURFACE.into(), text: v.to_string() },
-        [w @ ("kind" | "ease" | "opacity" | "opacity-key" | "attrs-paste"), arg] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {arg}") }, // STRIAATTRSCLIPKEYS (SR9384): `attrs-paste:gain`; STRIAOPACITYKEYSFACE (SR9085): `opacity-key:40`; STRIAOPACITYFACE (SR898): `opacity:50`; NLETRANSITIONFACE (SR691): `kind:W007`, `ease:in`
+        [w @ ("kind" | "ease" | "opacity" | "opacity-key" | "attrs-paste" | "select-longest" | "select-shortest"), arg] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {arg}") }, // STRIASELECTLONGESTKIND (SR9569): `select-longest:video`; STRIAATTRSCLIPKEYS (SR9384): `attrs-paste:gain`; STRIAOPACITYKEYSFACE (SR9085): `opacity-key:40`; STRIAOPACITYFACE (SR898): `opacity:50`; NLETRANSITIONFACE (SR691): `kind:W007`, `ease:in`
         ["help"] => SMessage::Input { target: SURFACE.into(), text: "help".into() }, // NLE5DKEYSHELP (SR744) / NLE5DKEYSHELPBUTTON (SR765): the keys help word and button
         _ => return None,
     };
@@ -1006,5 +1006,28 @@ mod striaattrsshow_tests {
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(face.message_text().as_deref(), Some("attrs: gain 0.0 dB, fades 0/0, opacity 100% · slot: gain 0.0 dB, fades 0/0, opacity 100%"));
         println!("striaattrsshow: --do attrs -> {:?}", face.message_text());
+    }
+}
+
+// ---- STRIASELECTLONGESTKIND (LEDGER SR9569): `--do select-longest:<kind>` (named tail block) ----
+#[cfg(test)]
+mod striaselectlongestkind_tests {
+    use super::*;
+
+    /// `--do select-longest:audio` selects the three 10-tick audio clips with no error, the note naming the kind;
+    /// `--do select-shortest:video` the three video clips.
+    #[test]
+    fn striaselectlongestkind_do_kind() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let errors = drive(&mut face, "select-longest:audio");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.message_text().as_deref(), Some("select-longest audio: 3 clips selected, each 00:00:00:10 long"));
+        assert_eq!((face.state.selection, face.state.set.len()), (Some((1, 0)), 3));
+        let errors = drive(&mut face, "select-shortest:video");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.message_text().as_deref(), Some("select-shortest video: 3 clips selected, each 00:00:00:10 long"));
+        assert_eq!((face.state.selection, face.state.set.len()), (Some((0, 0)), 3));
+        println!("striaselectlongestkind: --do select-longest:audio / select-shortest:video -> 3 clips each");
     }
 }

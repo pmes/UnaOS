@@ -4231,7 +4231,7 @@ fn striaselectlongest_face_words() {
     tl1.tracks[1].clips[2] = Clip { src_out: c.src_out - 5, ..c };
     let (_, src) = synth_fixture();
     let mut face = Face::new(EditorState::new(tl1), src, (320, 160), PixelOrder::Rgba, false);
-    assert!(!face.verb("select-longest x"));
+    assert!(face.verb("select-longest x")); let _ = face.last_error.take(); // STRIASELECTLONGESTKIND (SR9569): the face takes a bad argument and refuses it by name
     assert!(face.verb("select-shortest"));
     assert_eq!((face.last_error.take(), face.note.take().as_deref()), (None, Some("select-shortest: 1 clip selected, 00:00:00:05 long")));
     assert_eq!((face.state.selection, face.state.set.len(), face.state.undo_depth(), face.dirty()), (Some((1, 2)), 1, 0, false));
@@ -4248,4 +4248,41 @@ fn striaselectlongest_face_words() {
     assert!(face.verb("select-shortest"));
     assert_eq!(face.last_error.take().as_deref(), Some("select-shortest: no such clip"));
     println!("striaselectlongest: 6 clips each 10 ticks; shortest 1 clip 5 ticks; longest then 5; no clip refused");
+}
+
+// ---- STRIASELECTLONGESTKIND (LEDGER SR9569): select-longest / select-shortest with a kind on the face (named tail block) ----
+
+/// With clip (1, 2) at 5 ticks: `select-shortest video` selects the three 10-tick video clips, `select-shortest audio`
+/// the one 5-tick audio clip, `select-longest audio` the other two audio clips; the note carries the kind in the head.
+/// An argument that is not `video` / `audio` is taken and refused by name; `select-longer x` still falls through. No
+/// clip of the kind reads `select-longest video: no video clip`. No undo step, a clean document.
+#[test]
+fn striaselectlongestkind_face_words() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (mut tl, src) = synth_fixture();
+    let c = tl.tracks[1].clips[2];
+    tl.tracks[1].clips[2] = Clip { src_out: c.src_out - 5, ..c };
+    let mut face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    assert!(face.verb("select-shortest video"));
+    assert_eq!((face.last_error.take(), face.note.take().as_deref()), (None, Some("select-shortest video: 3 clips selected, each 00:00:00:10 long")));
+    assert_eq!((face.state.selection, face.state.set.len()), (Some((0, 0)), 3));
+    assert!(face.verb("select-shortest audio"));
+    assert_eq!((face.last_error.take(), face.note.take().as_deref()), (None, Some("select-shortest audio: 1 clip selected, 00:00:00:05 long")));
+    assert_eq!((face.state.selection, face.state.set.len()), (Some((1, 2)), 1));
+    assert!(face.verb("select-longest audio"));
+    assert_eq!((face.last_error.take(), face.note.take().as_deref()), (None, Some("select-longest audio: 2 clips selected, each 00:00:00:10 long")));
+    assert_eq!((face.state.selection, face.state.set.len()), (Some((1, 0)), 2));
+    assert!(!face.state.set.contains(&(1, 2)));
+    assert!(face.verb("select-longest x"));
+    assert_eq!(face.last_error.take().as_deref(), Some("select-longest: 'x' is not video or audio"));
+    assert_eq!((face.state.selection, face.state.set.len()), (Some((1, 0)), 2));
+    assert!(!face.verb("select-longer x"));
+    assert_eq!((face.state.undo_depth(), face.dirty()), (0, false));
+    tl.tracks[0].clips.clear();
+    let (_, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+    assert!(face.verb("select-longest video"));
+    assert_eq!(face.last_error.take().as_deref(), Some("select-longest video: no video clip"));
+    assert_eq!((face.state.selection, face.state.set.len()), (None, 0));
+    println!("striaselectlongestkind: shortest video 3 clips, shortest audio 1, longest audio 2; bad kind and no video clip refused by name");
 }

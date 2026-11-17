@@ -1040,3 +1040,31 @@ fn striaselectlongest_selects_longest_shortest() {
     assert_eq!((st.undo_depth(), &st.timeline), (0, &tl));
     println!("striaselectlongest: longest selects the three 10-tick clips (primary 0,0), shortest the 5-tick clip; no clip refused");
 }
+
+// ---- STRIASELECTLONGESTKIND (LEDGER SR9569): select-longest / select-shortest with a kind (named tail block) ----
+
+/// `select-longest video` / `select-longest audio` / `select-shortest audio` look only at tracks of that kind in the
+/// parent's one walk; the bare word keeps every track. No clip of the kind is refused `NoClip`; an argument that is not
+/// `video` / `audio`, or a third word, is not the word (`None`). No undo step, the timeline untouched.
+#[test]
+fn striaselectlongestkind_selects_by_kind() {
+    use timeline_core::editor::EditorState;
+    let (mut tl, a, b) = base();
+    let mut st = EditorState::new(tl.clone());
+    assert_eq!(st.verb("select-longest audio"), Some(Err(EditError::NoClip)));
+    assert_eq!((st.selection, st.set.len()), (None, 0));
+    tl.tracks[1].clips = vec![Clip::new(a, 0, 20, 0), Clip::new(b, 30, 35, 20)];
+    let mut st = EditorState::new(tl.clone());
+    assert_eq!(st.verb("select-longest x"), None);
+    assert_eq!(st.verb("select-longest video x"), None);
+    assert_eq!(st.verb("select-longest"), Some(Ok(())));
+    assert_eq!((st.selection, st.set.clone()), (Some((1, 0)), vec![(1, 0)]));
+    assert_eq!(st.verb("select-longest video"), Some(Ok(())));
+    assert_eq!((st.selection, st.set.clone()), (Some((0, 0)), vec![(0, 0), (0, 1)]));
+    assert_eq!(st.verb("select-shortest audio"), Some(Ok(())));
+    assert_eq!((st.selection, st.set.clone()), (Some((1, 1)), vec![(1, 1)]));
+    assert_eq!(st.verb("select-shortest video"), Some(Ok(())));
+    assert_eq!((st.selection, st.set.clone()), (Some((0, 0)), vec![(0, 0), (0, 1)]));
+    assert_eq!((st.undo_depth(), &st.timeline), (0, &tl));
+    println!("striaselectlongestkind: longest 1 clip, longest video 2, shortest audio 1, shortest video 2; no audio clip refused");
+}
