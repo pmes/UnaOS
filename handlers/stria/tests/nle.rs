@@ -16548,4 +16548,46 @@ fn striaseqimport_undone_id_is_no_title_reel() {
     let text = std::fs::read_to_string(&path).unwrap();
     assert!(!text.contains("SEQRATE"), "the save writes no SEQRATE for the title: {text}");
     println!("striaseqimport: seq + undo + title -> T1 on id 0 reads no stale sequence");
+
+// ---- STRIAPANSEEKPT (LEDGER SR9131): Alt+comma / Alt+period seek the playhead to the selected clip's points (named tail block) ----
+
+/// On an audio clip with pan points at its start and its middle, `Alt+period` / `Alt+comma` (GTK's names) seek the playhead
+/// between them with no undo step; past the last the refusal reads `point next: <PanKey>`; the text form is not taken; the
+/// help names both keys with a phrase.
+#[test]
+fn striapanseekpt_alt_keys_seek_between_points() {
+    let (tl, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+    let input = |f: &mut Face, v: &str| f.on(&bandy::SMessage::Input { target: stria::nle_face::SURFACE.into(), text: v.into() });
+    let key = |f: &mut Face, k: &str| f.on(&bandy::SMessage::BrowserKey(k.into()));
+    face.state.select(1, 1).unwrap();
+    let c = *face.state.selected().unwrap();
+    let mid = c.at + (c.end() - c.at) / 2;
+    assert!(mid > c.at, "the fixture clip spans more than one tick");
+    face.state.seek(c.at);
+    assert!(input(&mut face, "pan-key 1"));
+    face.state.seek(mid);
+    assert!(input(&mut face, "pan-key -1"));
+    assert_eq!(face.last_error.take(), None);
+    face.state.seek(c.at);
+    let (d0, before) = (face.state.undo_depth(), face.state.timeline.clone());
+    assert!(key(&mut face, "Alt+period"));
+    assert_eq!((face.state.playhead, face.last_error.take()), (mid, None));
+    assert!(key(&mut face, "Alt+period"));
+    assert_eq!(face.last_error.take(), Some(format!("point next: {}", EditError::PanKey)), "past the last");
+    assert_eq!(face.state.playhead, mid);
+    assert!(key(&mut face, "Alt+comma"));
+    assert_eq!((face.state.playhead, face.last_error.take()), (c.at, None));
+    assert_eq!((face.state.undo_depth(), &face.state.timeline), (d0, &before), "view-only");
+    assert!(input(&mut face, "pan next"));
+    assert_eq!(face.state.playhead, mid, "the pan-only word through the face's verb fallback");
+    assert!(!face.on(&bandy::SMessage::BrowserText("Alt+comma".into())), "a named key is read from BrowserKey only");
+    let rows = help_rows();
+    for (k, w) in [("Alt+comma", "point prev"), ("Alt+period", "point next")] {
+        assert!(KEYS.contains(&(k, w)), "{k}");
+        let row = rows.iter().find(|r| r.0.split(" / ").any(|x| x == k)).expect("a help row");
+        assert_eq!(row.1, help_phrase(w));
+        assert!(row.1 != w, "{w}: a phrase, not the word");
+    }
+    println!("striapanseekpt face: Alt+period -> {mid}, Alt+comma -> {}", c.at);
 }

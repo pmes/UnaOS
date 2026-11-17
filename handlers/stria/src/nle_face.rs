@@ -480,6 +480,7 @@ pub const KEYS: &[(&str, &str)] = &[
     ("Meta+Return", "enter"),
     ("a", "reverse"), // STRIAKREVERSE (SR9095): `a` (text) is the word `reverse` (VERBS), the kernel Player's `a` too (vplay.rs EDIT_KEYS)
     ("Alt+k", "opacity-key"), ("Alt+Shift+K", "opacity-unkey"), // STRIAOPACITYDRAGPT (SR9113): chords for the opacity point words (GTK order Ctrl, Alt, Shift, Meta; Face::verb: SR9048's note)
+    ("Alt+comma", "point prev"), ("Alt+period", "point next"), // STRIAPANSEEKPT (SR9131): Alt with , / . seek the playhead to the selected clip's previous / next point (timeline_core editor.rs tail; GTK names, AppKit owed)
     ("?", "help"), // NLE5DKEYSHELP (SR744): `?` (Shift+/, text) shows the keys help over the timeline band (file tail)
     ("E", "export-skip"), // STRIAEXPORTQUEUELIST (SR932): Shift+e (text, both faces) skips the running export through the `export-skip` word; STRIAUNDOJUMP (SR934): `h` lists the undo history
     ("Shift+Escape", "export-skip"), // STRIAEXPORTQUEUETHREE (SR9042): GTK's Shift+Esc skips the running export (AppKit drops Escape; `E` is its key)
@@ -603,7 +604,7 @@ impl Face {
                 self.rate = 1; self.sync_audio(); // NLEPLAYAUDIO (SR676): the device follows the transport
                 Ok(())
             }
-            "mark-in" | "mark-out" | "home" | "end" | "nudge-" | "nudge+" | "mark in" | "mark out" | "mark clear" => self.state.verb(act).unwrap_or(Err(EditError::NoClip)), // NLE6KEYS: the ONE dispatch; NLE5DRANGEKEYS (SR735): the export marks
+            "mark-in" | "mark-out" | "home" | "end" | "nudge-" | "nudge+" | "mark in" | "mark out" | "mark clear" | "point prev" | "point next" => self.state.verb(act).unwrap_or(Err(EditError::NoClip)), // NLE6KEYS: the ONE dispatch; NLE5DRANGEKEYS (SR735): the export marks; STRIAPANSEEKPT (SR9131): the point seek
             "cancel" => return self.drag.take().is_some() || self.cancel_export() || self.cancel_loudness() || self.cancel_proxy() || self.cancel_normalize(), // STRIAPROXYOFF (SR915): then a running proxy job (file tail); NLEFACEEXPORT (SR694): a live drag first, else the running export; STRIANORMALIZELUFSMORE (SR9086): else the running clip measure (file tail)
             _ => return false,
         };
@@ -2599,6 +2600,7 @@ fn slipslide_word(v: &str) -> Option<String> { timeline_core::editor::slipslide_
 // its release (or click) dismisses; a key the face does not bind (a bare modifier, GTK's `Shift+question`) leaves it shown.
 // Owed: NLE5D-KEYS-HELP-KERNEL (the kernel Player paints the same table from EDIT_KEYS), NLE5D-KEYS-HELP-BUTTON (a `?` button).
 
+    ("point prev", "playhead to the clip's previous point"), ("point next", "playhead to the clip's next point"), // STRIAPANSEEKPT (SR9131): the Alt , / . keys' phrases
 pub use timeline_core::editor::{HELP, help_phrase}; // STRIAKHELP (SR9128): the phrases and their lookup live in timeline_core, the one table the kernel Player reads too (file tail)
 /// NLE5DKEYSHELP (SR744): the help's inset from the band's top and left (px).
 const HELP_PAD: f32 = 4.0;

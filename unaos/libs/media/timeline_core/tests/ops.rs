@@ -4197,4 +4197,68 @@ fn striaseqimport_add_reel_one_commit() {
     let mut st = timeline_core::editor::EditorState::new(audio.clone());
     assert_eq!(st.add_reel("SHOT", 7, None, None), Err(EditError::NoTrack));
     assert_eq!((st.timeline.clone(), st.undo_depth()), (audio, 0), "refused: nothing committed");
+// ---- STRIAPANSEEKPT (LEDGER SR9131): the nearest point tick and the pan point seek (named tail block) ----
+use timeline_core::editor::EditorState;
+use timeline_core::key_nav;
+
+/// `key_nav`: the nearest tick strictly after / before the playhead, in any order, repeats fine; none that way `None`.
+#[test]
+fn striapanseekpt_key_nav_nearest_either_way() {
+    assert_eq!(key_nav([0i64; 0], 5, true), None);
+    assert_eq!(key_nav([0i64; 0], 5, false), None);
+    let pts = [20i64, 7, 15, 7, 3];
+    assert_eq!(key_nav(pts, 5, true), Some(7));
+    assert_eq!(key_nav(pts, 5, false), Some(3));
+    assert_eq!(key_nav(pts, 7, true), Some(15), "a point at the playhead is skipped");
+    assert_eq!(key_nav(pts, 7, false), Some(3));
+    assert_eq!(key_nav(pts, 20, true), None, "past the last");
+    assert_eq!(key_nav(pts, 3, false), None, "before the first");
+    assert_eq!(key_nav(pts, 0, true), Some(3));
+    assert_eq!(key_nav(pts, 99, false), Some(20));
+}
+
+/// An audio clip B[20,40)@5 with pan points at source 18 (timeline 3, off the clip), 22 (7), 30 (15) and 35 (20).
+fn striapanseekpt_keyed() -> Timeline {
+    let (mut tl, _, b) = base();
+    tl.tracks[1].clips = vec![Clip::new(b, 20, 40, 5)];
+    tl.validate().unwrap();
+    for s in [18, 22, 30, 35] {
+        tl = tl.set_pan_key(1, 0, s, 64).unwrap();
+    }
+    tl
+}
+
+/// `pan next` / `pan prev` walk the SHOWN pan points (the one before the clip skipped); past the last / before the first
+/// `PanKey`; nothing selected `NoClip`; no undo step and the document unchanged throughout. `point next|prev` (every point
+/// kind: pan only today) walk the same ticks.
+#[test]
+fn striapanseekpt_pan_prev_next_seek_view_only() {
+    let tl = striapanseekpt_keyed();
+    assert_eq!(tl.tracks[1].clips[0].pan_point_ticks().collect::<Vec<_>>(), vec![7, 15, 20]);
+    let mut st = EditorState::new(tl.clone());
+    assert_eq!(st.verb("pan next"), Some(Err(EditError::NoClip)));
+    st.select(1, 0).unwrap();
+    st.seek(0);
+    let d0 = st.undo_depth();
+    let mut seen = Vec::new();
+    while st.verb("pan next") == Some(Ok(())) {
+        seen.push(st.playhead);
+    }
+    assert_eq!(seen, vec![7, 15, 20]);
+    assert_eq!(st.verb("pan next"), Some(Err(EditError::PanKey)), "past the last");
+    assert_eq!(st.verb("pan prev"), Some(Ok(())));
+    assert_eq!(st.playhead, 15);
+    assert_eq!(st.verb("pan prev"), Some(Ok(())));
+    assert_eq!(st.verb("pan prev"), Some(Err(EditError::PanKey)), "the point before the clip is not shown");
+    assert_eq!(st.playhead, 7);
+    assert_eq!(st.verb("point next"), Some(Ok(())));
+    assert_eq!(st.playhead, 15);
+    assert_eq!(st.verb("point prev"), Some(Ok(())));
+    assert_eq!(st.playhead, 7);
+    assert_eq!((st.undo_depth(), &st.timeline), (d0, &tl), "view-only");
+    st.select(0, 0).unwrap();
+    assert_eq!(st.verb("point next"), Some(Err(EditError::PanKey)), "an unkeyed clip");
+    for bad in ["pan  next", "pan prev 1", "point", "points next"] {
+        assert_ne!(st.verb(bad).map(|r| r.is_ok()), Some(true), "{bad}");
+    }
 }
