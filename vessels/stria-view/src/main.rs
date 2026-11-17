@@ -522,6 +522,7 @@ fn transport() -> TetraNode {
         button("gap-prev", "Gap <"), button("gap-next", "Gap >"), button("gap-select", "Gap Sel"), button("gap-close", "Close Gap"), button("gap-close-all", "Close Gaps"), button("gap-close-tracks", "Close All Gaps"), button("gap-close-sync", "Close Sync Gaps"), button("gaps", "Gaps ?"), // STRIAGAPSNOTE (SR9416): the gaps note, read-only (THE `gaps` verb); STRIAGAPCLOSETRACKS (SR9351): every gap on every track (THE `gap-close-tracks` verb); STRIAGAPCLOSEALL (SR9329): every gap of the track (THE `gap-close-all` verb); STRIAGAPWORDSKEYS (SR9307): the gap words (THE `gap-prev` / `gap-next` / `gap-select` / `gap-close` verbs)
         button("gap-longest", "Longest Gap"), // STRIAGAPLONGEST (SR9476): the playhead to the longest gap's start (THE `gap-longest` verb)
         button("gap-shortest", "Shortest Gap"), // STRIAGAPSHORTEST (SR9499): the playhead to the shortest gap's start (THE `gap-shortest` verb)
+        button("gap-list", "Gaps List"), // STRIAGAPLIST (SR9515): notes the gap words' track's gaps in time order (THE `gap-list` verb)
         button("help", "?"), // NLE5DKEYSHELPBUTTON (SR765): the keys help overlay on / off (THE `help` verb, like `?`)
     ])
 }
@@ -1180,5 +1181,26 @@ mod striagapshortest_tests {
         assert_eq!(face.message_text().as_deref(), Some("gap-shortest: gap 00:00:00:10 - 00:00:00:15"));
         assert_eq!((face.state.playhead, face.state.undo_depth(), face.state.timeline == tl), (10, 0, true));
         println!("striagapshortest: {:?}", face.message_text());
+    }
+}
+// ---- STRIAGAPLIST (LEDGER SR9515): the Gaps List button (named tail block) ----
+#[cfg(test)]
+mod striagaplist_tests {
+    use super::*;
+
+    /// The transport carries a `Gaps List` button firing `gap-list`; on the synth fixture (V1 empty 20..25) the message
+    /// lists V1's one gap, with the playhead, the undo depth and the timeline unchanged.
+    #[test]
+    fn striagaplist_button() {
+        let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
+        let hit = row.iter().find_map(|b| match b { TetraNode::Button { id, label, action: SMessage::Input { target, text } } if id == "gap-list" => Some((label.as_str(), target.as_str(), text.as_str())), _ => None });
+        assert_eq!(hit, Some(("Gaps List", SURFACE, "gap-list")));
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
+        let errors = drive(&mut face, "gap-list");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.message_text().as_deref(), Some("gap-list V1: 1 gap: 00:00:00:20 for 00:00:00:05"));
+        assert_eq!((face.state.playhead, face.state.undo_depth(), face.state.timeline == tl), (0, 0, true));
+        println!("striagaplist: {:?}", face.message_text());
     }
 }

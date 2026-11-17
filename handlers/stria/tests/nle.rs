@@ -4477,3 +4477,84 @@ fn striagapshortest_verb() {
     assert_eq!((face.state.timeline.clone(), face.state.undo_depth(), face.dirty()), (tl0, 0, false));
     println!("striagapshortest: VERBS[{}] = gap-shortest", pos("gap-shortest").unwrap_or(0));
 }
+
+// ---- STRIAGAPLIST (LEDGER SR9515): gap-list, the gaps in time order (named tail block) ----
+
+/// With V1's gaps 10..15 and 25..32 (synth fixture, clip 1 at 15, clip 2 at 32, fps 25) `gap-list` lists both in time
+/// order, start and length as timecode; no undo step, not dirty, the playhead, selection and timeline unchanged. The
+/// default fixture lists one gap; with A1's clip selected it lists A1's.
+#[test]
+fn striagaplist_notes() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (mut tl0, src) = synth_fixture();
+    tl0.tracks[0].clips[1].at = 15;
+    tl0.tracks[0].clips[2].at = 32;
+    let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.seek(28);
+    assert!(face.verb("gap-list"));
+    assert_eq!(face.last_error.take(), None);
+    assert_eq!(face.note.as_deref(), Some("gap-list V1: 2 gaps: 00:00:00:10 for 00:00:00:05, 00:00:01:00 for 00:00:00:07"));
+    assert_eq!((face.state.playhead, face.state.undo_depth(), face.dirty(), face.state.selection), (28, 0, false, None));
+    assert_eq!(face.state.timeline, tl0);
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    assert!(face.verb("gap-list"));
+    assert_eq!(face.note.as_deref(), Some("gap-list V1: 1 gap: 00:00:00:20 for 00:00:00:05"));
+    face.state.select(1, 0).unwrap();
+    assert!(face.verb("gap-list"));
+    assert_eq!((face.note.as_deref(), face.state.selection), (Some("gap-list A1: 1 gap: 00:00:00:20 for 00:00:00:05"), Some((1, 0))));
+    println!("striagaplist: two gaps, one gap, A1");
+}
+
+/// Seven gaps (V1 rebuilt as eight copies of clip 0, ten frames each, every 15) list the first six then `, and 1 more`.
+#[test]
+fn striagaplist_more() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (mut tl0, src) = synth_fixture();
+    let c0 = tl0.tracks[0].clips[0].clone();
+    tl0.tracks[0].clips = (0..8).map(|i| { let mut c = c0.clone(); c.at = i * 15; c }).collect();
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    assert!(face.verb("gap-list"));
+    assert_eq!(face.last_error.take(), None);
+    assert_eq!(face.note.as_deref(), Some("gap-list V1: 7 gaps: 00:00:00:10 for 00:00:00:05, 00:00:01:00 for 00:00:00:05, 00:00:01:15 for 00:00:00:05, 00:00:02:05 for 00:00:00:05, 00:00:02:20 for 00:00:00:05, 00:00:03:10 for 00:00:00:05, and 1 more"));
+    println!("striagaplist: {:?}", face.note);
+}
+
+/// No gap is a note, not a refusal; an audio-only timeline refuses as the gap words do (the variant's Display text); at
+/// a time base that is not `1/fps` the note writes ticks.
+#[test]
+fn striagaplist_refusals() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (mut tl0, src) = synth_fixture();
+    tl0.tracks[0].clips.truncate(2);
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.seek(7);
+    assert!(face.verb("gap-list"));
+    assert_eq!((face.last_error.take(), face.note.as_deref(), face.state.playhead), (None, Some("gap-list V1: no gap"), 7));
+    let (mut tl0, src) = synth_fixture();
+    tl0.tracks.remove(0);
+    let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    assert!(face.verb("gap-list"));
+    assert_eq!(face.last_error.take(), Some(format!("gap-list: {}", timeline_core::EditError::NoTrack)));
+    assert_eq!((face.state.timeline.clone(), face.state.undo_depth(), face.state.playhead), (tl0, 0, 0));
+    let (mut tl0, src) = synth_fixture();
+    tl0.tb.num = 1001;
+    tl0.tb.den = 30000;
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    assert!(face.verb("gap-list"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("gap-list V1: 1 gap: 20 for 5 ticks")));
+    println!("striagaplist: no gap, no track, ticks");
+}
+
+/// `gap-list` is a transport word before `help`, which stays last; the bare word is taken.
+#[test]
+fn striagaplist_verb() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, VERBS, synth_fixture};
+    let pos = |w: &str| VERBS.iter().position(|v| *v == w);
+    assert!(pos("gap-list").is_some_and(|i| Some(i) < pos("help")) && VERBS.last() == Some(&"help"));
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    assert!(face.verb("gap-list"));
+    assert_eq!((face.state.timeline.clone(), face.state.undo_depth(), face.dirty()), (tl0, 0, false));
+    println!("striagaplist: VERBS[{}] = gap-list", pos("gap-list").unwrap_or(0));
+}
