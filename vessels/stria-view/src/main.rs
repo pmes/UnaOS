@@ -112,7 +112,7 @@ fn load(c: &Cli) -> (Timeline, Sources) {
     let tl = edl::parse(&text, c.fps).unwrap_or_else(|e| die(format!("{path}: {e}")));
     let mut sources = Sources::new(&tl);
     for s in tl.sources.iter().filter(|s| s.title.is_none()) { // STRIATITLECLIP (SR828): a title source has no file
-        let Some((_, p)) = c.srcs.iter().find(|(r, _)| *r == s.reel) else { die(format!("no --src for reel {}", s.reel)) };
+        let Some((_, p)) = c.srcs.iter().find(|(r, _)| *r == s.reel) else { if sources.add_doc_sequence(s).is_some() { continue; } die(format!("no --src for reel {}", s.reel)) }; // STRIASEQPATH (SR9144): no --src: the document's `* UNA SEQPATH` (a failure is the face's named refusal, the document still loads)
         if stria::nle::seq_pattern(p).is_some() { sources.add_sequence(s.id, p).unwrap_or_else(|e| die(format!("{p}: {e}"))); continue; } let bytes = std::fs::read(p).unwrap_or_else(|e| die(format!("{p}: {e}"))); // STRIAIMPORTIMAGESEQUENCE (SR888): a `%04d` path is a PNG sequence reel
         sources.add(s.id, bytes).unwrap_or_else(|e| die(format!("{p}: {e}")));
     }
@@ -949,5 +949,34 @@ mod striaseqimport_tests {
         let errs = drive(&mut face, "seq:SHOT:/nonexistent-striaseqimport/f_%04d.png");
         assert!(errs.len() == 1 && errs[0].starts_with("seq: SHOT: "), "{errs:?}");
         assert_eq!(face.state.timeline, tl);
+    }
+}
+
+// ---- STRIASEQPATH (LEDGER SR9144): `load` opens a sequence reel from the document's `* UNA SEQPATH` (named tail block) ----
+#[cfg(test)]
+mod striaseqpath_tests {
+    use super::*;
+
+    /// An EDL whose sequence reel names its pattern loads with NO `--src` for it (the loader no longer dies); the pattern
+    /// here points at a missing directory, so the reel stays empty and the face's message row names the refusal.
+    #[test]
+    fn striaseqpath_load_needs_no_src() {
+        let dir = std::env::current_exe().unwrap().parent().unwrap().join(format!("striaseqpath-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let gone = format!("{}/gone/f_%04d.png", dir.display());
+        let mut tl = Timeline::new(25);
+        let s = tl.add_source("SHOT", 3);
+        tl.add_track(timeline_core::Kind::Video);
+        tl.tracks[0].clips = vec![timeline_core::Clip::new(s, 0, 3, 0)];
+        tl.sources[0].seq_path = Some(gone.clone());
+        let edl_path = dir.join("shot.edl");
+        std::fs::write(&edl_path, edl::write(&tl, "shot").unwrap()).unwrap();
+        let c = Cli { edl: Some(edl_path.display().to_string()), synth: false, fps: 25, srcs: Vec::new(), size: (320, 160), script: None, out: None, labels: false, two: false, split: false, mute: false };
+        let (opened, sources) = load(&c);
+        assert_eq!(opened, tl, "the document loaded whole");
+        let mut face = Face::new(EditorState::new(opened), sources, (320, 160), PixelOrder::Rgba, false);
+        let err = face.last_error.take().expect("the refusal on the message row");
+        assert!(err.starts_with("SHOT: ") && err.contains(&gone), "{err}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
