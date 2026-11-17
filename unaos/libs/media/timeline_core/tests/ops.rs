@@ -6131,7 +6131,7 @@ fn striaclipheal_word_heals_the_selection_in_one_commit() {
     let (tl, _, _) = base();
     let pieces = tl.split(0, 3).unwrap().split(0, 6).unwrap();
     let mut st = EditorState::new(pieces.clone());
-    assert_eq!(st.verb("heal"), Some(Err(EditError::NoClip)));
+    assert_eq!(EditorState::new(tl.clone()).verb("heal"), Some(Err(EditError::Heal))); // STRIACLIPHEALMORE (SR9281): a bare heal walks every track; base() has no through edit
     st.select(0, 0).unwrap();
     st.select_add(0, 2).unwrap();
     assert_eq!(st.verb("heal"), Some(Err(EditError::Heal)), "not neighbours");
@@ -6518,4 +6518,77 @@ fn striaclipswapsync_refusals_and_partial() {
     assert_eq!(tl.swap_runs_sync(5, 0, 1, 2), Err(EditError::NoTrack));
     assert_eq!(tl.swap_runs_sync(0, 1, 2, 3), tl.swap_runs(0, 1, 2, 3), "no neighbour: the bare op's refusal");
     println!("striaclipswapsync: partial mirror alone, mirror edge refused");
+
+// ---- STRIACLIPHEALMORE (LEDGER SR9281): the one through-edit test, the bare heal and the `through` word (named tail block) ----
+
+/// `Timeline::through` is true on V1's A split at 5 and false where `heal` refuses: A then B, no clip after the last, track
+/// 9, a gap, a dissolve on the cut, an audio crossfade on A1's cut; `heal` refuses `Heal` exactly where `through` is false.
+#[test]
+fn striacliphealmore_through_is_what_heal_joins() {
+    use timeline_core::{Curve, TransitionKind};
+    let (mut tl, a, _) = base();
+    tl.tracks[1].clips = vec![Clip::new(a, 0, 10, 0)];
+    let cut = tl.split(0, 5).unwrap();
+    assert!(cut.through(0, 0));
+    assert!(!cut.through(0, 1), "A then B");
+    assert!(!cut.through(0, 2), "no clip after the last");
+    assert!(!cut.through(9, 0), "no track 9");
+    let gap = cut.trim_out(0, 0, 4).unwrap();
+    let dissolved = cut.add_transition(0, 5, TransitionKind::Dissolve, 2).unwrap();
+    let audio = cut.split(1, 5).unwrap();
+    let xf = audio.add_audio_xfade(1, 5, 2, Curve::Linear).unwrap();
+    assert!(!gap.through(0, 0) && !dissolved.through(0, 0) && audio.through(1, 0) && !xf.through(1, 0));
+    for (t, tr, i) in [(&cut, 0, 0), (&cut, 0, 1), (&gap, 0, 0), (&dissolved, 0, 0), (&audio, 1, 0), (&xf, 1, 0)] {
+        assert_eq!(t.heal(tr, i).is_ok(), t.through(tr, i), "track {tr} cut {i}");
+        if !t.through(tr, i) {
+            assert_eq!(t.heal(tr, i), Err(EditError::Heal));
+        }
+    }
+    println!("striacliphealmore: through(0, 0) on the split; five falses; heal agrees on six cuts");
+}
+
+/// A bare `heal` (nothing selected) over V1's A cut in three and A1's A cut in two heals every through edit on every track
+/// in ONE commit (B stays its own clip); undo restores the pieces; on `base()` (no through edit) it refuses `Heal` with
+/// nothing changed and no undo step.
+#[test]
+fn striacliphealmore_bare_heal_heals_every_track_in_one_commit() {
+    use timeline_core::editor::EditorState;
+    let (mut tl, a, _) = base();
+    tl.tracks[1].clips = vec![Clip::new(a, 0, 10, 0)];
+    let pieces = tl.split(0, 3).unwrap().split(0, 6).unwrap().split(1, 5).unwrap();
+    assert_eq!((pieces.tracks[0].clips.len(), pieces.tracks[1].clips.len()), (4, 2));
+    let mut st = EditorState::new(pieces.clone());
+    assert_eq!(st.verb("heal"), Some(Ok(())));
+    assert_eq!(st.timeline, tl);
+    assert_eq!((st.undo_depth(), st.selection), (1, None));
+    assert!(st.undo());
+    assert_eq!(st.timeline, pieces);
+    let (plain, _, _) = base();
+    let mut none = EditorState::new(plain.clone());
+    assert_eq!(none.verb("heal"), Some(Err(EditError::Heal)));
+    assert_eq!((none.timeline == plain, none.undo_depth()), (true, 0));
+    println!("striacliphealmore: bare heal 4+2 clips -> 2+1 in one commit; base() refused");
+}
+
+/// The `through` word selects every clip on a through edit (V1's three A pieces, A1's two halves; not B) through the one
+/// selection road: no undo step, the timeline unchanged; with none found nothing is selected.
+#[test]
+fn striacliphealmore_through_word_selects_without_a_commit() {
+    use timeline_core::editor::EditorState;
+    let (mut tl, a, _) = base();
+    tl.tracks[1].clips = vec![Clip::new(a, 0, 10, 0)];
+    let pieces = tl.split(0, 3).unwrap().split(0, 6).unwrap().split(1, 5).unwrap();
+    let mut st = EditorState::new(pieces.clone());
+    st.select(0, 3).unwrap();
+    assert_eq!(st.verb("through"), Some(Ok(())));
+    assert_eq!(st.set, vec![(0, 0), (0, 1), (0, 2), (1, 0), (1, 1)]);
+    assert_eq!(st.selection, Some((0, 0)));
+    assert_eq!((st.timeline == pieces, st.undo_depth()), (true, 0));
+    assert_eq!(st.select_through(), 5);
+    let (plain, _, _) = base();
+    let mut none = EditorState::new(plain);
+    none.select(0, 0).unwrap();
+    assert_eq!(none.select_through(), 0);
+    assert_eq!((none.selection, none.set.is_empty()), (None, true));
+    println!("striacliphealmore: through selects 5 clips, no undo step; none found -> nothing selected");
 }

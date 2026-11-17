@@ -6762,13 +6762,7 @@ impl Timeline {
             (Some(a), Some(b)) => (*a, *b),
             _ => return Err(EditError::NoClip),
         };
-        let cut = a.end();
-        let rest = Clip { src_in: a.src_in, src_out: a.src_out, at: a.at, fade_in: a.fade_in, fade_out: a.fade_out, ..b } == a;
-        let through = b.at == cut && b.src_in == a.src_out && a.fade_out == 0 && b.fade_in == 0 && rest;
-        let carried = tr.transitions.iter().any(|x| x.at == cut) || self.crossfade_at(track, idx + 1).is_some();
-        if !through || carried {
-            return Err(EditError::Heal);
-        }
+        if !self.through(track, idx) { return Err(EditError::Heal); } // STRIACLIPHEALMORE (SR9281): the one through-edit test (file tail)
         let mut tl = self.clone();
         let t = &mut tl.tracks[track];
         t.clips[idx] = Clip { src_out: b.src_out, fade_out: b.fade_out, ..a };
@@ -6870,5 +6864,25 @@ impl Timeline {
             tl = if k == track { r? } else { r.map_err(|_| EditError::Swap)? };
         }
         Ok(tl)
+    }
+}
+
+// ---- STRIACLIPHEALMORE (LEDGER SR9281): the one through-edit test (named tail block) ----
+// `Timeline::through(track, idx)` is THE fn that decides whether the cut between clip `idx` and clip `idx + 1` of `track` is a
+// through edit a heal joins (lifted from SR9261's `heal`, which now calls it): they butt (`b.at == a.end()`), the second
+// continues the first in the source (`b.src_in == a.src_out`), no fade sits at the join, every other field is equal (`b`
+// with `a`'s five positional fields IS `a`), and the cut carries no video transition and no audio crossfade
+// (`Timeline::crossfade_at`). False for no such track or no clip `idx + 1`. Pure: the editor's bare `heal` and its
+// `through` view word walk it.
+impl Timeline {
+    /// STRIACLIPHEALMORE: the cut after clip `idx` of `track` is a through edit [`Timeline::heal`] joins.
+    pub fn through(&self, track: usize, idx: usize) -> bool {
+        let Some(tr) = self.tracks.get(track) else { return false };
+        let (Some(&a), Some(&b)) = (tr.clips.get(idx), tr.clips.get(idx.saturating_add(1))) else { return false };
+        let cut = a.end();
+        let rest = Clip { src_in: a.src_in, src_out: a.src_out, at: a.at, fade_in: a.fade_in, fade_out: a.fade_out, ..b } == a;
+        let through = b.at == cut && b.src_in == a.src_out && a.fade_out == 0 && b.fade_in == 0 && rest;
+        let carried = tr.transitions.iter().any(|x| x.at == cut) || self.crossfade_at(track, idx + 1).is_some();
+        through && !carried
     }
 }

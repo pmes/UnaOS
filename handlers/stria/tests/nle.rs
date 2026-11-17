@@ -21827,4 +21827,37 @@ fn striareplacekeys_face_keyed_clip_keeps_its_curve() {
     assert_eq!(face.last_error.as_deref(), Some(format!("replace: {}", EditError::OpacityKey).as_str()));
     assert_eq!(face.state.timeline, tl1);
     println!("striareplacekeys: B at 30 -> points 32:0 / 37:100, curve kept; a point at -8 -> {}", EditError::OpacityKey);
+// ---- STRIACLIPHEALMORE (LEDGER SR9281): the heal chord, its help row and the `through` view word (named tail block) ----
+
+/// `Alt+h` (GTK's `BrowserKey`, no text) heals a selected split pair through the `heal` word; a bare `h` is not taken; the
+/// keys help names `Alt+h` with heal's phrase; VERBS runs `heal`, `through`, `help`. `through` on the split fixture selects
+/// B's two halves (A@0 and A@25 are not neighbours) with the note `through edits: 2 clips`, no undo step, not dirty.
+#[test]
+fn striacliphealmore_face_key_and_through() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, VERBS, help_phrase, help_rows, synth_fixture};
+    let pos = |w: &str| VERBS.iter().position(|v| *v == w);
+    assert!(pos("heal") < pos("through") && pos("through") < pos("help") && pos("heal").is_some());
+    assert_eq!(VERBS.last(), Some(&"help"));
+    let rows = help_rows();
+    assert!(rows.iter().any(|(k, p)| *p == help_phrase("heal") && k.split(" / ").any(|x| x == "Alt+h")));
+    assert_ne!(help_phrase("heal"), "heal");
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.select(0, 1).unwrap();
+    face.state.seek(15);
+    assert!(face.verb("split"));
+    let cut = face.state.timeline.clone();
+    let depth = face.state.undo_depth();
+    assert!(face.verb("through"));
+    assert_eq!(face.last_error.take(), None);
+    assert_eq!(face.state.set, vec![(0, 1), (0, 2)]);
+    assert_eq!(face.message_text().as_deref(), Some("through edits: 2 clips"));
+    assert_eq!((face.state.timeline == cut, face.state.undo_depth(), face.dirty()), (true, depth, true), "split dirtied it; through added nothing");
+    assert!(!face.on(&bandy::SMessage::BrowserText("h".into())), "a bare h is not a key");
+    assert!(face.on(&bandy::SMessage::BrowserKey("Alt+h".into())));
+    assert_eq!(face.last_error.take(), None);
+    assert_eq!((face.state.timeline == tl0, face.state.undo_depth()), (true, depth + 1));
+    assert!(face.verb("through"));
+    assert_eq!((face.message_text().as_deref(), face.state.selection), (Some("through edits: 0 clips"), None));
+    println!("striacliphealmore: through -> 2 clips, Alt+h heals them, then through -> 0 clips");
 }
