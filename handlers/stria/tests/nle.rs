@@ -17350,4 +17350,37 @@ fn striakstackpaint_one_step_serves_note_and_badges() {
     assert_eq!(face.stack_note(), None, "two layers say nothing after a paint");
     assert_eq!((face.state.undo_depth(), &face.state.timeline), (0, &tl), "view-only");
     println!("striakstackpaint: one step per paint at tick 12, note and badge both read it");
+
+// ---- STRIAKOPACITYRUNLINE (LEDGER SR9155): an Adopt top reel keeps its size on the kept opaque ticks (named tail block) ----
+
+/// SR384's two-size reel as A (V1) and B (V2, Adopt, keyed 50 -> 100 -> 100 -> 50): ticks 1-2 lie between two dips, so
+/// SR9135 keeps A's run under them at full weight, and `schedule::mix_for` names them OpacityRun: B shows alone there,
+/// at its own size (tick 2 is a 1280x720 frame), byte for byte the decoder's picture; the dips still letterbox.
+#[test]
+fn striakopacityrunline_adopt_keeps_its_size_on_the_kept_ticks() {
+    use timeline_core::schedule::{MixFor, mix_for};
+    let _ = nlesizeswitch_lines("");
+    let Some(file) = nlesizeswitch_reel() else { return };
+    let mut tl = Timeline::new(25);
+    let a = tl.add_source("A", 4);
+    let b = tl.add_source("B", 4);
+    tl.add_track(Kind::Video);
+    tl.add_track(Kind::Video);
+    let keys = [(0, 50), (1, 100), (2, 100), (3, 50)].iter().fold(timeline_core::OpacityKeys::NONE, |k, &(t, p)| k.with(t, p).unwrap());
+    tl.tracks[0].clips = vec![Clip::new(a, 0, 4, 0)];
+    tl.tracks[1].clips = vec![Clip::new(b, 0, 4, 0).with_opacity_keys(keys)];
+    tl.validate().unwrap();
+    let tl = tl.set_size_policy(b, SizePolicy::Adopt).unwrap();
+    let mut src = Sources::new(&tl);
+    src.add(a, file.clone()).unwrap();
+    src.add(b, file.clone()).unwrap();
+    let native = nlesizepolicy_native(&file, &src);
+    let steps = schedule(&tl, 0..4, &src).unwrap();
+    let what: Vec<_> = steps.iter().filter(|s| s.kind == Kind::Video).map(|s| mix_for(&tl, s)).collect();
+    assert_eq!(what, vec![Some(MixFor::Opacity), Some(MixFor::OpacityRun), Some(MixFor::OpacityRun), Some(MixFor::Opacity)]);
+    let mut sink = NleSizeSwitchSink::default();
+    render(&tl, 0..4, &src, &mut sink).unwrap();
+    assert_eq!(sink.frames.iter().map(|f| (f.0, f.1)).collect::<Vec<_>>(), vec![(768, 512), (768, 512), (1280, 720), (768, 512)]);
+    assert!(sink.frames[1].2 == native[1].2 && sink.frames[2].2 == native[2].2, "kept ticks: B alone, as decoded");
+    println!("striakopacityrunline: adopt kept ticks 1-2 at their own size");
 }

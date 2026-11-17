@@ -545,7 +545,7 @@ pub fn render(tl: &Timeline, range: std::ops::Range<i64>, sources: &Sources, sin
             (Kind::Video, Some(src)) => {
                 timeline_core::vmix::hand_stack(s, &mut vid, &mut vmix_run, &mut stack_runs, |v| v.src); vmix_take(s, &mut vid, &mut vmix_run); // STRIASTACKKERNEL (SR9092): a layer that changes slot keeps its run; STRIASTACK (SR9066): a stack index the step leaves empty drops its run
                 let f = vid_frame(tl, sources, &mut vid, src, s.src_t, s.seek, tol, &mut r, proxy)?;
-                let (rgba, fw, fh) = reel_rgba(sources, src, &f, &mut vid, w, h, reel_fit(tl, src, s.vmix.is_none()), tl.grade_at(s.track, s.out_t, false))?; let rgba = cropped(tl, s.track, s.out_t, false, rgba, fw, fh, reel_fit(tl, src, s.vmix.is_none())); // STRIAGRADEMORE (SR957): the clip's grade inside reel_rgba, on the source frame before the fit, so the bars stay FIELD (file tail); STRIACOLORLIFT (SR869): the clip's grade on the frame it holds; NLESIZESWITCH (SR384): a switched frame letterboxed into its reel's first size; NLESIZEPOLICY (SR394): by the reel's size policy
+                let (rgba, fw, fh) = reel_rgba(sources, src, &f, &mut vid, w, h, reel_fit(tl, src, shows_alone(tl, s)), tl.grade_at(s.track, s.out_t, false))?; let rgba = cropped(tl, s.track, s.out_t, false, rgba, fw, fh, reel_fit(tl, src, s.vmix.is_none())); // STRIAGRADEMORE (SR957): the clip's grade inside reel_rgba, on the source frame before the fit, so the bars stay FIELD (file tail); STRIACOLORLIFT (SR869): the clip's grade on the frame it holds; NLESIZESWITCH (SR384): a switched frame letterboxed into its reel's first size; NLESIZEPOLICY (SR394): by the reel's size policy; STRIAKOPACITYRUNLINE (SR9155): a kept opaque tick is alone (file tail).
                 sink.frame(s.out_t, fw, fh, &vmix_frame(tl, sources, s, &mut vmix_run, &mut stack_runs, &rgba, w, h, tol, &mut r, proxy)?);
                 r.frames += 1;
             }
@@ -737,7 +737,7 @@ fn vmix_frame(
         // NLE3c: from black: the outgoing is opaque black (the gap's black).
         None => [0u8, 0, 0, 255].repeat(w as usize * h as usize),
     };
-    Ok(xformed(tl, s, &a, b, w, h).unwrap_or_else(|| vmix_rgba(m.kind, m.t, &a, b, w, h))) // STRIAPOSITIONSCALE (SR879): a placed clip over the track below (file tail)
+    Ok(xformed(tl, s, &a, b, w, h).unwrap_or_else(|| if shows_alone(tl, s) { b.to_vec() } else { vmix_rgba(m.kind, m.t, &a, b, w, h) })) // STRIAPOSITIONSCALE (SR879): a placed clip over the track below (file tail); STRIAKOPACITYRUNLINE (SR9155): a kept opaque tick hands its own frame on, at its own size (file tail)
 }
 
 /// NLE3: the outgoing frame `a` and the incoming frame `b` (RGBA, `w x h`) mixed at the incoming's weight `t`.
@@ -2461,4 +2461,12 @@ impl Sources {
     pub(crate) fn is_seq(&self, id: SourceId) -> bool {
         self.seq(id).is_some()
     }
+// ---- STRIAKOPACITYRUNLINE (LEDGER SR9155): a kept opaque tick shows the top reel alone (named tail block) ----
+// NLE-OPACITY-RUN-FIT. SR9135 keeps the lower run open through a keyed clip's opaque stretch with a full-weight mix whose
+// picture is the top clip's own; `reel_fit` read any mix as "not alone", so an Adopt reel letterboxed there. The step's
+// mix is named by timeline_core's ONE `schedule::mix_for` (the kernel Player's `mix_what` reads it too).
+
+/// STRIAKOPACITYRUNLINE: step `s` shows its own frame alone: no mix, or SR9135's kept opaque tick (the lower run still decodes).
+fn shows_alone(tl: &Timeline, s: &timeline_core::schedule::Step) -> bool {
+    s.vmix.is_none() || timeline_core::schedule::mix_for(tl, s) == Some(timeline_core::schedule::MixFor::OpacityRun)
 }

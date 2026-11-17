@@ -2940,11 +2940,11 @@ fn drag_name(d: &timeline_core::view::Drag) -> &'static str {
 // (`mix_what`) and `edl_refuse` prints `[vplay] opacity: second decoder slot refused (<why>); the top clip shows opaque`
 // for an opacity tick; every transition line is byte-identical.
 
-/// STRIAOPACITYNEXT: `opacity` when step `s` mixes and its own clip is below `timeline_core::OPAQUE`, else `transition`.
+/// STRIAOPACITYNEXT: `opacity` when step `s` mixes and its own clip is below `timeline_core::OPAQUE`, else `transition`. STRIAKOPACITYRUNLINE (SR9155): by `timeline_core::schedule::mix_for`, so a SR9135 kept opaque tick is `opacity` too.
 fn mix_what(tl: &timeline_core::Timeline, s: &timeline_core::schedule::Step) -> &'static str {
-    let pct = s.track.and_then(|ti| tl.clip_at(ti, s.out_t).map(|ci| tl.tracks[ti].clips[ci].opacity_at(s.out_t))); // STRIAOPACITYKEYS (SR9048): the percent at this tick (`Clip::opacity_at`)
-    match pct {
-        Some(p) if s.vmix.is_some() && p < timeline_core::OPAQUE => "opacity",
+    let what = timeline_core::schedule::mix_for(tl, s); // STRIAKOPACITYRUNLINE (SR9155): the ONE core fn names the mix (was the clip's percent here)
+    match what {
+        Some(f) if f.is_opacity() => "opacity",
         _ => "transition",
     }
 }

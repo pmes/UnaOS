@@ -739,4 +739,30 @@ fn striakstackpaint_vmix_on_stack_and_video_step() {
     assert_eq!(video_step(&tl, -1, &AnyFrame), None);
     assert_eq!(video_step(&tl, 5, &AnyFrame).map(|s| s.layers()), Some(2));
     println!("striakstackpaint: {}", stack_line(&tl, &steps[12]).unwrap_or_default());
+
+// ---- STRIAKOPACITYRUNLINE (LEDGER SR9155): what a VideoMix is for (named tail block) ----
+
+/// `schedule::mix_for` over SR9135's 50 -> 100 -> 100 -> 50 stack: the dips are Opacity, the kept opaque stretch
+/// 13..=16 OpacityRun, plain ticks None; a dissolve between two clips is a Transition, never at full weight.
+#[test]
+fn striakopacityrunline_mix_for_names_each_mix() {
+    use timeline_core::TransitionKind;
+    use timeline_core::schedule::{MixFor, mix_for};
+    let g = Gop { dur: 50 };
+    let tl = striaopacitykeys_stack(&[(0, 50), (3, 100), (6, 100), (9, 50)]);
+    let steps = schedule(&tl, 0..30, &g).unwrap();
+    for (t, s) in steps.iter().enumerate() {
+        let want = match t {
+            13..=16 => Some(MixFor::OpacityRun),
+            10..=19 => Some(MixFor::Opacity),
+            _ => None,
+        };
+        assert_eq!(mix_for(&tl, s), want, "tick {t}");
+    }
+    assert!(MixFor::OpacityRun.is_opacity() && MixFor::Opacity.is_opacity() && !MixFor::Transition.is_opacity());
+    let x = three_clips().add_transition(0, 10, TransitionKind::Dissolve, 5).unwrap();
+    let steps = schedule(&x, 0..35, &g).unwrap();
+    let mixed: Vec<_> = steps.iter().filter(|s| s.kind == Kind::Video && s.vmix.is_some()).map(|s| mix_for(&x, s)).collect();
+    assert!(!mixed.is_empty() && mixed.iter().all(|m| *m == Some(MixFor::Transition)), "{mixed:?}");
+    println!("striakopacityrunline: opacity {{10..13, 17..20}}, run 13..=16, transition x{}", mixed.len());
 }
