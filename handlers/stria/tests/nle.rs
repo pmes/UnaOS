@@ -24113,3 +24113,36 @@ fn striamarkspankeys_chords_send_the_mark_span_words() {
     assert!(!key(&mut face, "Ctrl+Alt+Shift+C"), "C is the surface's copy chord: not a KEYS row");
     println!("striamarkspankeys: Ctrl+Alt+Shift+T / S / K -> mark-track / mark-selection / mark-clip; C not taken");
 }
+
+// ---- STRIALINKSELECTKEY (LEDGER SR9372): GTK's Ctrl+Alt chords for `select-linked` / `alone` (named tail block) ----
+#[test]
+fn strialinkselectkey_chords_drive_the_link_selection_words() {
+    let help_at = KEYS.iter().position(|r| *r == ("?", "help")).expect("the ? row");
+    for (chord, word) in [("Ctrl+Alt+q", "select-linked"), ("Ctrl+Alt+Shift+Q", "alone")] {
+        let at = KEYS.iter().position(|r| *r == (chord, word)).expect(chord);
+        assert!(at < help_at, "{chord} before ?");
+        assert!(VERBS.contains(&word), "{word} is a VERBS word");
+        let row = help_rows().into_iter().find(|(_, p)| *p == help_phrase(word)).expect(word);
+        assert!(row.0.split(" / ").any(|k| k == chord), "{chord} not in {:?}", row.0);
+        assert_ne!(help_phrase(word), word, "{word} has its own phrase");
+    }
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl, src);
+    face.state.select(0, 2).unwrap();
+    face.state.select_add(1, 2).unwrap();
+    assert!(face.verb("link"));
+    face.state.select(0, 2).unwrap();
+    let linked = face.state.timeline.clone();
+    let depth = face.state.undo_depth();
+    assert!(face.on(&bandy::SMessage::BrowserKey("Ctrl+Alt+Shift+Q".into())));
+    assert_eq!((face.state.set.clone(), face.last_error.take()), (vec![(0, 2)], None));
+    face.on(&bandy::SMessage::BrowserText("q".into()));
+    assert_eq!(face.state.set, vec![(0, 2)], "a bare q is no chord");
+    assert!(face.on(&bandy::SMessage::BrowserKey("Ctrl+Alt+q".into())));
+    assert_eq!(face.last_error.take(), None);
+    assert_eq!((face.state.selection, face.state.set.clone()), (Some((0, 2)), vec![(0, 2), (1, 2)]));
+    assert!(face.on(&bandy::SMessage::BrowserKey("Ctrl+Alt+q".into())));
+    assert_eq!(face.last_error.take().as_deref(), Some("select-linked: nothing linked to the selection to add"));
+    assert_eq!((&face.state.timeline, face.state.undo_depth()), (&linked, depth), "selection keys: no edit, no undo step");
+    println!("strialinkselectkey: Ctrl+Alt+Shift+Q alone, Ctrl+Alt+q select-linked; set {:?}", face.state.set);
+}
