@@ -485,6 +485,8 @@ pub enum EditError {
     NothingUnused,
     /// STRIAGAPCLOSETRACKS (SR9351): closing every track's gaps would move an audio fade apart from the video transition it pairs with (or pair a new one).
     Pairing,
+    /// STRIACLIPFILLGAP (SR9361): no next clip on the selected clip's track, or it butts the selected clip (no gap to fill).
+    NoGap,
 }
 
 impl core::fmt::Display for EditError {
@@ -549,6 +551,7 @@ impl core::fmt::Display for EditError {
             EditError::NoLink => "nothing linked to the selection to add",
             EditError::NothingUnused => "every reel is used",
             EditError::Pairing => "a paired audio fade would come apart: the tracks close by different amounts",
+            EditError::NoGap => "no gap after the selected clip to fill",
         })
     }
 }

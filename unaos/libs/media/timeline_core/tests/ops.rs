@@ -7859,4 +7859,50 @@ fn striachangednote_tracks_differing() {
     }
     assert_eq!(tl.first_difference(&marked), Some(7));
     println!("striachangednote: tracks_differing equal 0, split 1, split + A1 2, track 1, mark 0");
+// ---- STRIACLIPFILLGAP (LEDGER SR9361): `fill-gap` puts the selected clip's out edge on the next clip's start (named tail block) ----
+
+/// A[0,10)@0, B[0,10)@10, A[20,30)@25 on V1 (A 100 long, B `b_len` long): a 5-tick gap after B, none after the first A.
+fn striaclipfillgap_state(b_len: i64) -> timeline_core::editor::EditorState {
+    let mut tl = Timeline::new(25);
+    let a = tl.add_source("A", 100);
+    let b = tl.add_source("B", b_len);
+    tl.add_track(Kind::Video);
+    tl.tracks[0].clips = vec![Clip::new(a, 0, 10, 0), Clip::new(b, 0, 10, 10), Clip::new(a, 20, 30, 25)];
+    tl.validate().unwrap();
+    timeline_core::editor::EditorState::new(tl)
+}
+
+/// `fill-gap` on B is exactly `trim_out(0, 1, 15)`: B ends on the next clip's start, one undo step, and undo restores it.
+#[test]
+fn striaclipfillgap_fills_through_trim_out() {
+    let mut st = striaclipfillgap_state(50);
+    let tl0 = st.timeline.clone();
+    st.select(0, 1).unwrap();
+    assert_eq!(st.verb("fill-gap"), Some(Ok(())));
+    assert_eq!(st.timeline, tl0.trim_out(0, 1, 15).unwrap());
+    assert_eq!((st.timeline.tracks[0].clips[1].end(), st.timeline.tracks[0].clips[2].at), (25, 25));
+    assert_eq!(st.undo_depth(), 1);
+    assert!(st.undo());
+    assert_eq!(st.timeline, tl0);
+    println!("striaclipfillgap: B [0,10)@10 -> [0,15)@10, ends at 25");
+}
+
+/// A butted clip, the last clip, a source too short for the whole gap and no selection each refuse by name; the timeline
+/// and the undo depth do not move (a short source fills nothing, not part of the gap).
+#[test]
+fn striaclipfillgap_refusals_change_nothing() {
+    let mut st = striaclipfillgap_state(50);
+    let tl0 = st.timeline.clone();
+    assert_eq!(st.verb("fill-gap"), Some(Err(EditError::NoClip)));
+    st.select(0, 0).unwrap();
+    assert_eq!(st.verb("fill-gap"), Some(Err(EditError::NoGap)));
+    st.select(0, 2).unwrap();
+    assert_eq!(st.verb("fill-gap"), Some(Err(EditError::NoGap)));
+    assert_eq!((st.timeline.clone(), st.undo_depth()), (tl0, 0));
+    let mut short = striaclipfillgap_state(12);
+    let tl1 = short.timeline.clone();
+    short.select(0, 1).unwrap();
+    assert_eq!(short.verb("fill-gap"), Some(Err(EditError::OutOfSource)));
+    assert_eq!((short.timeline.clone(), short.undo_depth()), (tl1, 0));
+    println!("striaclipfillgap: butted / last {}, short source {}", EditError::NoGap, EditError::OutOfSource);
 }
