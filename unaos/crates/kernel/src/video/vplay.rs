@@ -1842,7 +1842,7 @@ static EDIT: crate::sync::Mutex<Option<Edit>> = crate::sync::Mutex::new(None);
 /// to the playhead (the host face's meanings; Space and the arrows stay the Player's transport); NLE6KEYSLABELS (B968):
 /// `+` / `=` zoom in, `-` zoom out, `0` the default zoom (the host's `KEYS` + / = / -); KERNELSIZEKEY (rmbp-ledger B994):
 /// `f` the selected clip's reel's size policy (its fit), cycled (`size`: letterbox -> fill -> stretch -> adopt).
-const EDIT_KEYS: [(u8, &str); 18] = [
+const EDIT_KEYS: [(u8, &str); 22] = [
     (b's', "split"),
     (b'x', "delete"),
     (0x7F, "delete"),
@@ -1861,6 +1861,7 @@ const EDIT_KEYS: [(u8, &str); 18] = [
     (b'-', "zoom-"),
     (b'0', "zoom0"),
     (b'f', "size"),
+    (b'$', "pan-"), (b'%', "pan+"), (b'^', "pan-key"), (b'&', "pan-unkey"), // STRIAKPANKEYS (LEDGER SR9189): the host KEYS' characters for the pan words, on the heard audio clip (file tail)
 ];
 
 /// The EDL job's open: a fresh EDL (or another path) seeds the Player's editor state; the same path keeps it (a restart
@@ -1906,7 +1907,7 @@ pub fn edit_key(path: &str, b: u8, ms: u64) -> Option<u64> {
         st.seek(tick_of(tb, ms));
         let at = st.playhead;
         if verb.starts_with("zoom") { return edit_zoom(st, verb, at); } if verb != "undo" && verb != "redo" { // NLE6KEYSLABELS (rmbp-ledger B968): a zoom key neither reselects nor saves (section tail)
-            let top = shown_clip(&st.timeline, at); // KERNELPRESENTPOLICY (rmbp-ledger B997): the ONE shown-clip rule, the present's too (file tail)
+            let top = edit_pan_target(&st.timeline, verb, at).unwrap_or_else(|| shown_clip(&st.timeline, at)); // STRIAKPANKEYS (SR9189): a pan word takes the heard audio clip (file tail); KERNELPRESENTPOLICY (rmbp-ledger B997): the ONE shown-clip rule, the present's too (file tail)
             match top {
                 Some((t, i)) => {
                     let _ = st.select(t, i);
@@ -1916,8 +1917,8 @@ pub fn edit_key(path: &str, b: u8, ms: u64) -> Option<u64> {
         }
         let before = st.timeline.clone();
         match st.verb(verb) {
-            Some(Ok(())) if st.timeline != before => edit_size_note(st, verb, at), // KERNELSIZEKEY (rmbp-ledger B994): the reel and its new size policy (file tail)
-            Some(Ok(())) => {
+            Some(Ok(())) if st.timeline != before => { edit_size_note(st, verb, at); edit_pan_note(st, verb) } // STRIAKPANKEYS (SR9189): the pan reading (file tail); KERNELSIZEKEY (rmbp-ledger B994): the reel and its new size policy (file tail)
+            Some(Ok(())) => { edit_pan_note(st, verb); // STRIAKPANKEYS (SR9189): an unchanged pan word still says the reading (file tail)
                 serial_println!("[nle] edit {} at={} unchanged", verb, at);
                 return None;
             }
@@ -2703,5 +2704,29 @@ fn snd_pan_ramp(buf: &mut [i32], w: [[i64; 2]; 2], off: u64, n: u64, ch: usize) 
         let c = (j % ch).min(1);
         let f = audio_core::ramp::at(w[0][c], w[1][c], off as i64 + (j / ch) as i64, n as i64);
         *v = ((*v as i64 * f) >> 16).clamp(i32::MIN as i64, i32::MAX as i64) as i32;
+    }
+}
+
+// ---- STRIAKPANKEYS (LEDGER SR9189): the Player's pan keys and the pan note (named tail block) ----
+// `$` / `%` / `^` / `&` in [`EDIT_KEYS`] name timeline_core's `pan-` / `pan+` (SR897) and `pan-key` / `pan-unkey` (SR9050),
+// the host KEYS' characters for the same words. Those words act on the SELECTED clip, and the Player's sound is
+// `schedule::audio_runs` over the AUDIO tracks only, so [`edit_key`] selects for them the heard clip: the winner on the
+// audio tracks at the playhead (`schedule::top`, the ONE winner rule, made public); no audio clip there is the verb's own
+// `NoClip` on the refused line. After an Ok pan word (changed or not) the Player prints timeline_core's ONE pan reading
+// (`EditorState::pan_note`, SR9177): `[nle] note pan: L 13 keys 1`, before the save line. A refusal prints no note.
+// At the fold these words may join SR9016's `AUDIO_WORDS` (the same top-audio target) and [`edit_pan_target`] go.
+
+/// The clip [`edit_key`] selects for a pan word: `Some(the top audio clip at at)`; `None` for any other word.
+fn edit_pan_target(tl: &timeline_core::Timeline, verb: &str, at: i64) -> Option<Option<(usize, usize)>> {
+    if !timeline_core::editor::pan_note_word(verb) {
+        return None;
+    }
+    Some(timeline_core::schedule::top(tl, timeline_core::Kind::Audio, at))
+}
+
+/// After an Ok pan word: the pan reading of the selected clip at the playhead. Any other verb: nothing.
+fn edit_pan_note(st: &timeline_core::editor::EditorState, verb: &str) {
+    if timeline_core::editor::pan_note_word(verb) {
+        serial_println!("[nle] note {}", st.pan_note());
     }
 }
