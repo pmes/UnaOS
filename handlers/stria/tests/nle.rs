@@ -18648,4 +18648,84 @@ fn striabandcursorcost_face_widget_middle_is_pointer() {
     assert!(face.on(&SMessage::BrowserButton { down: true, x: mx, y: my, mods: 0, surface: 0 }));
     assert_eq!(face.state.transition, Some((0, 0)), "a press on the middle still picks the transition");
     assert!(face.dragging().is_none(), "and begins no drag");
+
+// ---- STRIASTACKINDEX (LEDGER SR9173): runs handed on as a stack grows and shrinks; a refused stack named (named tail block) ----
+
+/// V1 A[0,30)@0 (counter 0) opaque, V2 B (counter 1000) at 40 %, V3 C (counter 2000) at 50 %, both [0,30)@0, V4 D[0,10)@10
+/// (counter 3000) at 60 %, with their sources.
+fn striastackindex_four() -> (Timeline, Sources) {
+    let mut tl = Timeline::new(25);
+    let (a, b, c, d) = (tl.add_source("A", 50), tl.add_source("B", 50), tl.add_source("C", 50), tl.add_source("D", 50));
+    for _ in 0..4 {
+        tl.add_track(Kind::Video);
+    }
+    tl.tracks[0].clips = vec![Clip::new(a, 0, 30, 0)];
+    tl.tracks[1].clips = vec![Clip::new(b, 0, 30, 0)];
+    tl.tracks[2].clips = vec![Clip::new(c, 0, 30, 0)];
+    tl.tracks[3].clips = vec![Clip::new(d, 0, 10, 10)];
+    let mut src = Sources::new(&tl);
+    for (id, base) in [(a, 0u32), (b, 1000), (c, 2000), (d, 3000)] {
+        src.add(id, synth_source(base, 50, 25)).unwrap();
+    }
+    let tl = tl.set_opacity(&[(1, 0)], 40).unwrap().set_opacity(&[(2, 0)], 50).unwrap().set_opacity(&[(3, 0)], 60).unwrap();
+    (tl, src)
+}
+
+/// The four-layer render: every frame is A, B on at 40/100, C at 50/100 (and D at 60/100 over ticks 10..20), each through
+/// the ONE `vmix::mix_step`, byte for byte; the stack growing at 10 and shrinking at 20 moves the runs (`vmix::hand_on`)
+/// instead of reopening them: FOUR runs open (A, B, C at 0, D at 10), seven before.
+#[test]
+fn striastackindex_render_hands_on_without_a_reseek() {
+    use timeline_core::TransitionKind::Dissolve;
+    use timeline_core::schedule::Frac;
+    let (tl, src) = striastackindex_four();
+    let mut sink = Collect::default();
+    let r = render(&tl, 0..30, &src, &mut sink).unwrap();
+    assert_eq!(sink.frames.len(), 30);
+    for t in 0..30usize {
+        let mut model = TestPattern::render(64, 48, t as u32);
+        timeline_core::vmix::mix_step(Dissolve, Frac { num: 40, den: 100 }, &mut model, &TestPattern::render(64, 48, 1000 + t as u32), 64, 48);
+        timeline_core::vmix::mix_step(Dissolve, Frac { num: 50, den: 100 }, &mut model, &TestPattern::render(64, 48, 2000 + t as u32), 64, 48);
+        if (10..20).contains(&t) {
+            timeline_core::vmix::mix_step(Dissolve, Frac { num: 60, den: 100 }, &mut model, &TestPattern::render(64, 48, 3000 + t as u32 - 10), 64, 48);
+        }
+        assert_eq!(sink.frames[t].1, model, "tick {t}");
+    }
+    assert_eq!(r.seeks, 4, "A, B, C at 0, D at 10; every other move is handed on");
+    println!("striastackindex: frames={} seeks={} runup={}", r.frames, r.seeks, r.runup_frames);
+}
+
+/// The STRIASTACK three-layer timeline with C's file only 5 frames long (the clip runs to 10): the real index refuses the
+/// schedule, so at playhead 12 the note names the refusal and no badge is painted; at 5 (two layers in shape) it says
+/// nothing; nothing is committed.
+#[test]
+fn striastackindex_note_names_the_refusal() {
+    use stria::nle_face::Role;
+    use timeline_core::view::BADGE;
+    let mut tl = Timeline::new(25);
+    let (a, b, c) = (tl.add_source("A", 50), tl.add_source("B", 50), tl.add_source("C", 50));
+    for _ in 0..3 {
+        tl.add_track(Kind::Video);
+    }
+    tl.tracks[0].clips = vec![Clip::new(a, 0, 30, 0)];
+    tl.tracks[1].clips = vec![Clip::new(b, 0, 30, 0)];
+    tl.tracks[2].clips = vec![Clip::new(c, 0, 10, 10)];
+    let mut src = Sources::new(&tl);
+    src.add(a, synth_source(0, 50, 25)).unwrap();
+    src.add(b, synth_source(1000, 50, 25)).unwrap();
+    src.add(c, synth_source(2000, 5, 25)).unwrap();
+    let tl = tl.set_opacity(&[(1, 0)], 40).unwrap().set_opacity(&[(2, 0)], 50).unwrap();
+    let mut face = Face::new(EditorState::new(tl.clone()), src, (320, 400), PixelOrder::Rgba, true);
+    face.state.playhead = 12;
+    assert_eq!(face.stack_note().as_deref(), Some("stack: refused (clip past the end of source 2)"));
+    let l = face.layout_for(Role::Whole).with_message(true);
+    let px = face.paint_role(Role::Whole);
+    let i = (((l.row_y(1) + 3) as usize) * l.w as usize + (l.x_of(12) + 2) as usize) * 4;
+    assert_ne!([px[i], px[i + 1], px[i + 2], px[i + 3]], BADGE, "a step that will not play carries no badge");
+    assert!(face.last_error.take().is_some(), "the paint's preview names the refusal too");
+    assert_eq!(face.message_text().as_deref(), Some("stack: refused (clip past the end of source 2)"));
+    face.state.playhead = 5;
+    assert_eq!(face.stack_note(), None, "two layers in shape say nothing");
+    assert_eq!((face.state.undo_depth(), &face.state.timeline), (0, &tl), "view-only");
+    println!("striastackindex: stack: refused (clip past the end of source 2)");
 }

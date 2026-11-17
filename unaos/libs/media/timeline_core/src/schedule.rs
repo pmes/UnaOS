@@ -152,7 +152,7 @@ pub fn schedule(tl: &Timeline, range: Range<i64>, idx: &dyn SourceIndex) -> Resu
                     let m0 = m_next; let vmix = vmix_for(tl, idx, ti, ci, t, v_next, &mut m_next)?; let vmix = opacity_mix(tl, idx, ti, ci, t, vmix, (v_next, m0), &mut m_next)?; let stack = stack_under(tl, idx, ti, ci, t, &mut s_next)?; // STRIASTACK (SR9066): the layers under the mixed one (file tail). STRIAOPACITY (SR868): a non-opaque winner mixes the track below (file tail)
                     let seek = seek_for(tl, idx, Kind::Video, c.src, src_t, hand_back_prev(vmix.is_some(), m0, v_next, (c.src, src_t)))?; // STRIAOPACITYNEXT (SR993): the lower run positioned by the overlay continues without a seek (file tail)
                     v_next = Some((c.src, c.src_at(t + 1))); // STRIACLIPSPEED (SR829): a rated clip continues its run (1x: src_t + 1)
-                    Step { kind: Kind::Video, track: Some(ti), src: Some(c.src), src_t, out_t: t, len: 1, seek, vmix, stack }
+                    hand_on_prev(out.iter().rev().find(|p| p.kind == Kind::Video), Step { kind: Kind::Video, track: Some(ti), src: Some(c.src), src_t, out_t: t, len: 1, seek, vmix, stack }) // STRIASTACKINDEX (SR9173): a layer the previous step's slot continues carries no seek (file tail)
                 }
                 (None, None) => {
                     (v_next, m_next) = (None, None);
@@ -1387,4 +1387,67 @@ fn dip_at(c: &crate::Clip, k: i64, a: i64, b: i64) -> bool {
 /// `t`); `None` when there is none or no such track.
 pub fn handle_owner(tl: &Timeline, track: usize, t: i64, src: SourceId) -> Option<crate::Clip> {
     tl.tracks.get(track)?.clips.iter().rfind(|c| c.end() <= t && c.src == src).copied()
+
+// ---- STRIASTACKINDEX (LEDGER SR9173): a layer's run handed on between slots, and the stack a real index refuses (named tail block) ----
+// NLE-STACK-HANDOFF: when a stack forms, grows or shrinks, a layer's run moves between the winner, `vmix` and the top
+// stack slot ([`Step::stack`] is bottom-anchored, so only the top moves). [`hand_on_prev`] clears the seek of a layer whose
+// source the previous video step held in exactly ONE slot, continuing at exactly its tick, and which this step names in
+// exactly one slot; the renderers move that run into its new slot ([`crate::vmix::hand_on`]) before the outgoing is taken.
+// Only across a stack step (this one or the previous): every two-layer schedule is byte-identical. The continuations
+// (`v_next` / `m_next` / `s_next`) already hold the source positions and are untouched.
+// NLE-STACK-KERNEL-INDEX: [`stack_step`] is THE read of "would this playhead stack play" under a real index: a refusal is
+// named when the schedule's shape ([`AnyFrame`]) is a stack, so a face says it instead of badging a step that will not play.
+
+/// STRIASTACKINDEX: the layer slots of a video step, `(source, source tick)`: the winner, `vmix`, then `stack[0..]`.
+fn layer_slots(s: &Step) -> [Option<(SourceId, i64)>; 2 + STACK_UNDER] {
+    let mut out = [None; 2 + STACK_UNDER];
+    out[0] = s.src.map(|x| (x, s.src_t));
+    out[1] = s.vmix.and_then(|m| m.src.map(|x| (x, m.src_t)));
+    for (k, m) in s.stack.iter().enumerate() {
+        out[2 + k] = m.and_then(|m| m.src.map(|x| (x, m.src_t)));
+    }
+    out
+}
+
+/// STRIASTACKINDEX: slot `i`'s seek in [`layer_slots`]' order (`None` for an empty slot).
+fn slot_seek(s: &mut Step, i: usize) -> Option<&mut Option<i64>> {
+    match i {
+        0 => Some(&mut s.seek),
+        1 => s.vmix.as_mut().map(|m| &mut m.seek),
+        k => s.stack.get_mut(k - 2).and_then(|m| m.as_mut()).map(|m| &mut m.seek),
+    }
+}
+
+/// STRIASTACKINDEX: `s` with the seek cleared of every layer `prev` (the previous video step) hands on: its source in one
+/// slot of each step and `prev`'s slot continuing at exactly its tick. Unchanged unless one of the two is a stack step.
+fn hand_on_prev(prev: Option<&Step>, mut s: Step) -> Step {
+    let Some(p) = prev else { return s };
+    if s.stack == NO_STACK && p.stack == NO_STACK {
+        return s;
+    }
+    let (was, now) = (layer_slots(p), layer_slots(&s));
+    for (i, slot) in now.iter().enumerate() {
+        let Some((x, t)) = *slot else { continue };
+        let once = |v: &[Option<(SourceId, i64)>]| v.iter().filter(|e| matches!(e, Some((y, _)) if *y == x)).count() == 1;
+        if once(&was[..]) && once(&now[..]) && was.contains(&Some((x, t - 1))) {
+            if let Some(seek) = slot_seek(&mut s, i) {
+                *seek = None;
+            }
+        }
+    }
+    s
+}
+
+/// STRIASTACKINDEX: the video step at tick `t` under the real index `idx`: `Ok` of [`video_step`] when `idx` schedules;
+/// `Err` of its refusal when the schedule's shape ([`video_step`] over [`AnyFrame`]) is a stack of more than two layers;
+/// else `Ok(None)` (a negative tick, or a refusal of no stack).
+pub fn stack_step(tl: &Timeline, t: i64, idx: &dyn SourceIndex) -> Result<Option<Step>, ScheduleError> {
+    if t < 0 {
+        return Ok(None);
+    }
+    match schedule(tl, t..t + 1, idx) {
+        Ok(v) => Ok(v.into_iter().find(|s| s.kind == Kind::Video)),
+        Err(e) if video_step(tl, t, &AnyFrame).is_some_and(|s| s.layers() > 2) => Err(e),
+        Err(_) => Ok(None),
+    }
 }

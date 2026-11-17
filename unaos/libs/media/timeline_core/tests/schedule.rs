@@ -498,7 +498,7 @@ fn striastack_three() -> Timeline {
 }
 
 /// Ticks 10..20: C's own step, vmix B at C's 50/100 continuing B's run, stack[0] A at its own tick at B's 40/100 (its
-/// run handed over from the mix slot: no seek, STRIASTACKKERNEL SR9092), stack[1] empty; outside the overlay no stack; the SR868 two-layer
+/// run handedhanded on from the mix slot at tick 10, STRIASTACKINDEX SR9173 overno fromon anymix slot: no seekSTRIASTACKKERNELSR9092), stack[1] empty; outside the overlay no stack; the SR868 two-layer
 /// stack carries NO_STACK on every step.
 #[test]
 fn striastack_three_layers_bottom_to_top() {
@@ -513,6 +513,7 @@ fn striastack_three_layers_bottom_to_top() {
         let u = s.stack[0].expect("A under B");
         assert_eq!((u.kind, u.src, u.src_t, u.t), (TransitionKind::Dissolve, Some(SourceId(0)), t as i64, Frac { num: 40, den: 100 }));
         assert_eq!(u.seek, None, "tick {t}"); // STRIASTACKKERNEL (SR9092): A continues the mix run it left (was: Some(10 * NS) at tick 10)
+        assert_eq!(u.seek, None, "tick {t}"); // STRIASTACKINDEX (SR9173): A at tick 10 continues the mix run it held at tick 9
         assert_eq!(s.stack[1], None);
     }
     assert!(steps[..10].iter().chain(&steps[20..]).all(|s| s.stack == NO_STACK));
@@ -846,4 +847,84 @@ fn striakrated_video_handle_owner_names_the_rated_outgoing() {
     let (tl, m) = mix(slow);
     assert_eq!(m[0].1, m[1].1, "0.5x: the handle repeats its source tick (the Player's picture holds)");
     assert!(handle_owner(&tl, 0, 10, SourceId(0)).is_some_and(|c| c.rate_q16 < 0x1_0000), "the Player's edl_out_slow reads a slow outgoing");
+
+// ---- STRIASTACKINDEX (LEDGER SR9173): runs handed on between slots; the stack a real index refuses (named tail block) ----
+
+/// V1 A[0,30)@0 opaque, V2 B[0,30)@0 at 40 %, V3 C[0,30)@0 at 50 %, V4 D[0,10)@10 at 60 %.
+fn striastackindex_four() -> Timeline {
+    let mut tl = Timeline::new(25);
+    let (a, b, c, d) = (tl.add_source("A", 50), tl.add_source("B", 50), tl.add_source("C", 50), tl.add_source("D", 50));
+    for _ in 0..4 {
+        tl.add_track(Kind::Video);
+    }
+    tl.tracks[0].clips = vec![Clip::new(a, 0, 30, 0)];
+    tl.tracks[1].clips = vec![Clip::new(b, 0, 30, 0).with_opacity(40)];
+    tl.tracks[2].clips = vec![Clip::new(c, 0, 30, 0).with_opacity(50)];
+    tl.tracks[3].clips = vec![Clip::new(d, 0, 10, 10).with_opacity(60)];
+    tl
+}
+
+/// A stack growing at tick 10 (B mix -> stack[1], C live -> mix) and shrinking at tick 20 (C mix -> live, B stack[1] ->
+/// mix) moves every run without a seek; only D opens at 10; A never reseeks. On `striastack_three` the stack forming
+/// (A mix -> stack[0]) and ending (B mix -> live, A stack[0] -> mix) seeks nothing. One reel on two layers keeps its seek.
+#[test]
+fn striastackindex_stack_runs_hand_on() {
+    let g = Gop { dur: 50 };
+    let steps = schedule(&striastackindex_four(), 0..30, &g).unwrap();
+    let s10 = steps[10];
+    assert_eq!((s10.src, s10.seek), (Some(SourceId(3)), Some(10 * NS)), "D opens");
+    assert_eq!(s10.vmix.map(|m| (m.src, m.seek)), Some((Some(SourceId(2)), None)));
+    assert_eq!(s10.stack.map(|m| m.map(|m| (m.src, m.src_t, m.seek))), [Some((Some(SourceId(0)), 10, None)), Some((Some(SourceId(1)), 10, None))]);
+    let s20 = steps[20];
+    assert_eq!((s20.src, s20.src_t, s20.seek), (Some(SourceId(2)), 20, None), "C from the mix slot");
+    assert_eq!(s20.vmix.map(|m| (m.src, m.seek)), Some((Some(SourceId(1)), None)), "B from stack[1]");
+    assert_eq!(s20.stack[0].map(|m| (m.src, m.seek)), Some((Some(SourceId(0)), None)));
+    let seeks = |s: &Step| [s.seek, s.vmix.and_then(|m| m.seek), s.stack[0].and_then(|m| m.seek), s.stack[1].and_then(|m| m.seek)].iter().flatten().count();
+    assert_eq!(steps.iter().map(seeks).sum::<usize>(), 4, "A B C at 0, D at 10");
+    let three = schedule(&striastack_three(), 0..30, &g).unwrap();
+    assert_eq!(three[10].stack[0].and_then(|m| m.seek), None);
+    assert_eq!((three[20].seek, three[20].vmix.and_then(|m| m.seek)), (None, None));
+    let mut one = striastack_three();
+    one.tracks[2].clips = vec![Clip::new(SourceId(1), 0, 10, 10).with_opacity(50)];
+    let steps = schedule(&one, 0..30, &g).unwrap();
+    assert_eq!(steps[20].seek, Some(20 * NS), "B on two layers: which run is which is unknown, so it seeks");
+    println!("striastackindex: four layers, {} seeks", 4);
+}
+
+/// `vmix::hand_on` over plain runs: the grow and the shrink of `striastackindex_four` move each run to its new slot; a
+/// slot with a seek takes nothing; a two-layer transition tick moves the live run to the mix slot as take_outgoing does.
+#[test]
+fn striastackindex_hand_on_moves_runs() {
+    use timeline_core::vmix::hand_on;
+    let (a, b, c, d) = (SourceId(0), SourceId(1), SourceId(2), SourceId(3));
+    let steps = schedule(&striastackindex_four(), 0..30, &Gop { dur: 50 }).unwrap();
+    let (mut live, mut mix, mut stack) = (Some(c), Some(b), [Some(a), None]);
+    hand_on(&steps[10], &mut live, &mut mix, &mut stack, |r| *r);
+    assert_eq!((live, mix, stack), (None, Some(c), [Some(a), Some(b)]));
+    let (mut live, mut mix, mut stack) = (Some(d), Some(c), [Some(a), Some(b)]);
+    hand_on(&steps[20], &mut live, &mut mix, &mut stack, |r| *r);
+    assert_eq!((live, mix, stack), (Some(c), Some(b), [Some(a), None]));
+    let mut seeking = steps[20];
+    seeking.seek = Some(0);
+    let (mut live, mut mix, mut stack) = (Some(d), Some(c), [Some(a), Some(b)]);
+    hand_on(&seeking, &mut live, &mut mix, &mut stack, |r| *r);
+    assert_eq!((live, mix, stack), (Some(d), Some(b), [Some(a), None]), "a seeking winner takes no run");
+    let tr = schedule(&striaopacity_stack(50), 0..30, &Gop { dur: 50 }).unwrap();
+    let (mut live, mut mix) = (Some(a), None::<SourceId>);
+    hand_on(&tr[10], &mut live, &mut mix, &mut [], |r| *r);
+    assert_eq!((live, mix), (None, Some(a)), "the overlay's first tick: the lower run to the mix slot");
+    println!("striastackindex: hand_on moved the runs");
+}
+
+/// `stack_step`: with C's source 5 ticks long the real index refuses the whole timeline; tick 12 (a stack in shape) names
+/// the refusal, tick 5 (two layers in shape) says nothing; with long sources it is tick 12's three-layer step.
+#[test]
+fn striastackindex_stack_step_names_a_refusal() {
+    use timeline_core::schedule::stack_step;
+    let tl = striastack_three();
+    assert_eq!(stack_step(&tl, 12, &Gop { dur: 5 }), Err(ScheduleError::OutOfSource(SourceId(0))));
+    assert_eq!(stack_step(&tl, 5, &Gop { dur: 5 }), Ok(None));
+    assert_eq!(stack_step(&tl, 12, &Gop { dur: 50 }).map(|s| s.map(|s| s.layers())), Ok(Some(3)));
+    assert_eq!(stack_step(&tl, -1, &Gop { dur: 50 }), Ok(None));
+    println!("striastackindex: {}", ScheduleError::OutOfSource(SourceId(0)));
 }

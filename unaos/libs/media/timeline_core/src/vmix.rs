@@ -410,5 +410,55 @@ mod striaopacityrun_tests {
         let mut out = a.clone();
         mix_step(TransitionKind::Dissolve, Frac { num: 99, den: 100 }, &mut out, &b, 64, 48);
         assert_ne!(out, b, "below full weight still blends");
+// ---- STRIASTACKINDEX (LEDGER SR9173): a layer's run moved to its new slot when a stack forms, grows or shrinks (named tail block) ----
+// NLE-STACK-HANDOFF: the schedule clears the seek of a layer whose run the previous step held in another slot
+// (`schedule::hand_on_prev`); [`hand_on`] moves that run there. Called BEFORE [`take_outgoing`] (which would otherwise
+// overwrite the mix run a growing stack needs); for every schedule without a stack its moves are take_outgoing's own.
+
+/// STRIASTACKINDEX: every run kept in place when it is its slot's source (slots: `live` the winner, `mix` the `vmix`
+/// layer, `stack[j]` the step's `stack[j]`); then a slot whose source has no seek and is named by no other slot takes the
+/// ONE run of that source held in another slot; any other run goes back to its own slot if that is still empty (else it
+/// drops, as a reopen drops it).
+pub fn hand_on<R>(s: &Step, live: &mut Option<R>, mix: &mut Option<R>, stack: &mut [Option<R>], src_of: impl Fn(&R) -> SourceId) {
+    let n = 2 + stack.len();
+    let want = |i: usize| -> Option<(SourceId, bool)> {
+        match i {
+            0 => s.src.map(|x| (x, s.seek.is_none())),
+            1 => s.vmix.and_then(|m| m.src.map(|x| (x, m.seek.is_none()))),
+            k => s.stack.get(k - 2).copied().flatten().and_then(|m| m.src.map(|x| (x, m.seek.is_none()))),
+        }
+    };
+    let mut pool: alloc::vec::Vec<Option<R>> = alloc::vec::Vec::with_capacity(n);
+    pool.push(live.take());
+    pool.push(mix.take());
+    for r in stack.iter_mut() {
+        pool.push(r.take());
+    }
+    let mut out: alloc::vec::Vec<Option<R>> = (0..n).map(|_| None).collect();
+    for i in 0..n {
+        if pool[i].as_ref().map(&src_of).is_some_and(|x| want(i).is_some_and(|w| w.0 == x)) {
+            out[i] = pool[i].take();
+        }
+    }
+    for i in 0..n {
+        let Some((x, cont)) = want(i) else { continue };
+        if out[i].is_some() || !cont || (0..n).filter(|&k| want(k).is_some_and(|w| w.0 == x)).count() != 1 {
+            continue;
+        }
+        let held: alloc::vec::Vec<usize> = (0..n).filter(|&j| pool[j].as_ref().map(&src_of) == Some(x)).collect();
+        if held.len() == 1 {
+            out[i] = pool[held[0]].take();
+        }
+    }
+    for i in 0..n {
+        if out[i].is_none() {
+            out[i] = pool[i].take();
+        }
+    }
+    let mut it = out.into_iter();
+    *live = it.next().flatten();
+    *mix = it.next().flatten();
+    for r in stack.iter_mut() {
+        *r = it.next().flatten();
     }
 }
