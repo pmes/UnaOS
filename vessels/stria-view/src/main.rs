@@ -523,6 +523,7 @@ fn transport() -> TetraNode {
         button("marker colour", "Marker Colour"), button("marker range", "Marker Range"), // STRIAMARKERJUMPKEYSNEXT (SR984): the playhead's marker's next colour / its range to the playhead
         button("marker-left", "Move Marker <"), button("marker-right", "Move Marker >"), // STRIAMARKERSTEP (SR9343): the playhead's marker one tick earlier / later, the playhead with it (ONE commit)
         button("marker-info", "Marker ?"), // STRIAMARKERINFO (SR9440): a note naming the playhead's or the nearest marker (a view word)
+        button("marker-list", "Markers ?"), // STRIAMARKERLIST (SR9468): a note listing up to five markers around the playhead (a view word)
         button("help", "?"), // NLE5DKEYSHELPBUTTON (SR765): the keys help overlay on / off (THE `help` verb, like `?`)
     ])
 }
@@ -1065,5 +1066,35 @@ mod striamarkerinfo_tests {
         assert_eq!(face.message_text().as_deref(), Some("marker-info: M1 at 00:00:00:00, 1 of 1"));
         assert_eq!(face.state.undo_depth(), depth);
         println!("striamarkerinfo witness: {}", face.message_text().unwrap_or_default());
+    }
+}
+
+// ---- STRIAMARKERLIST (LEDGER SR9468): the Markers ? button and the `marker-list` token (named tail block) ----
+
+#[cfg(test)]
+mod striamarkerlist_tests {
+    use super::*;
+
+    /// STRIAMARKERLIST M3: the row carries `marker-list` labelled `Markers ?` before the help button; the token is the
+    /// face's word; driven, the message row is the note and nothing is committed.
+    #[test]
+    fn striamarkerlist_button_and_token() {
+        let TetraNode::VStack(top) = editor_tree() else { panic!("not a VStack") };
+        let TetraNode::HStack(row) = &top[1] else { panic!("no transport row") };
+        let pos = |want: &str| row.iter().position(|b| matches!(b, TetraNode::Button { action: SMessage::Input { text, .. }, .. } if text == want));
+        let (list, help) = (pos("marker-list").expect("a marker-list button"), pos("help").expect("a help button"));
+        assert!(list < help);
+        assert!(matches!(&row[list], TetraNode::Button { label, .. } if label == "Markers ?"));
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        assert!(matches!(token(&face, "marker-list").as_deref(), Some([SMessage::Input { text, .. }]) if text == "marker-list"));
+        assert!(face.verb("mark"));
+        let _ = face.last_error.take();
+        let depth = face.state.undo_depth();
+        let errors = drive(&mut face, "marker-list");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.message_text().as_deref(), Some("marker-list: [M1 00:00:00:00]"));
+        assert_eq!(face.state.undo_depth(), depth);
+        println!("striamarkerlist witness: {}", face.message_text().unwrap_or_default());
     }
 }
