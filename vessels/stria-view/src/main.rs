@@ -185,7 +185,7 @@ fn token(face: &Face, tok: &str) -> Option<Vec<SMessage>> {
         }
         ["wheel", n] => SMessage::BrowserScroll(0.0, -nle_face::WHEEL_STEP * px(n)?, 0),
         [v] if nle_face::VERBS.contains(v) => SMessage::Input { target: SURFACE.into(), text: v.to_string() },
-        [w @ ("kind" | "ease" | "marker-move"), arg @ ..] if arg.len() == 1 || (*w == "marker-move" && arg.len() == 4) => SMessage::Input { target: SURFACE.into(), text: format!("{w} {}", arg.join(":")) }, // STRIAMARKERMOVETC (SR9401): `marker-move:00:00:00:20`; STRIAMARKERMOVE (SR9385): `marker-move:20`; NLETRANSITIONFACE (SR691): `kind:W007`, `ease:in`
+        [w @ ("kind" | "ease" | "marker-move" | "marker-pick"), arg @ ..] if arg.len() == 1 || (*w == "marker-move" && arg.len() == 4) => SMessage::Input { target: SURFACE.into(), text: format!("{w} {}", arg.join(":")) }, // STRIAMARKERPICK (SR9511): `marker-pick:2`; STRIAMARKERMOVETC (SR9401): `marker-move:00:00:00:20`; STRIAMARKERMOVE (SR9385): `marker-move:20`; NLETRANSITIONFACE (SR691): `kind:W007`, `ease:in`
         ["help"] => SMessage::Input { target: SURFACE.into(), text: "help".into() }, // NLE5DKEYSHELP (SR744) / NLE5DKEYSHELPBUTTON (SR765): the keys help word and button
         _ => return None,
     };
@@ -524,6 +524,7 @@ fn transport() -> TetraNode {
         button("marker-left", "Move Marker <"), button("marker-right", "Move Marker >"), // STRIAMARKERSTEP (SR9343): the playhead's marker one tick earlier / later, the playhead with it (ONE commit)
         button("marker-info", "Marker ?"), // STRIAMARKERINFO (SR9440): a note naming the playhead's or the nearest marker (a view word)
         button("marker-list", "Markers ?"), // STRIAMARKERLIST (SR9468): a note listing up to five markers around the playhead (a view word)
+        TetraNode::Button { id: "marker-pick".into(), label: "Pick Marker".into(), action: SMessage::Input { target: SURFACE.into(), text: "marker-pick 1".into() } }, // STRIAMARKERPICK (SR9511): the playhead to the first marker, the marker-info note (a view word; a literal: the helper would make the id `marker-pick 1`)
         button("help", "?"), // NLE5DKEYSHELPBUTTON (SR765): the keys help overlay on / off (THE `help` verb, like `?`)
     ])
 }
@@ -1096,5 +1097,37 @@ mod striamarkerlist_tests {
         assert_eq!(face.message_text().as_deref(), Some("marker-list: [M1 00:00:00:00]"));
         assert_eq!(face.state.undo_depth(), depth);
         println!("striamarkerlist witness: {}", face.message_text().unwrap_or_default());
+    }
+}
+
+// ---- STRIAMARKERPICK (LEDGER SR9511): the Pick Marker button and the `marker-pick:<n>` token (named tail block) ----
+
+#[cfg(test)]
+mod striamarkerpick_tests {
+    use super::*;
+
+    /// STRIAMARKERPICK M3: the row carries id `marker-pick` labelled `Pick Marker`, sending `marker-pick 1`, before the help
+    /// button; `marker-pick:2` is the face's `marker-pick 2`; driven, the playhead lands on the marker and the message row
+    /// is the marker-info note, nothing committed.
+    #[test]
+    fn striamarkerpick_button_and_token() {
+        let TetraNode::VStack(top) = editor_tree() else { panic!("not a VStack") };
+        let TetraNode::HStack(row) = &top[1] else { panic!("no transport row") };
+        let pos = |want: &str| row.iter().position(|b| matches!(b, TetraNode::Button { action: SMessage::Input { text, .. }, .. } if text == want));
+        let (pick, help) = (pos("marker-pick 1").expect("a marker-pick button"), pos("help").expect("a help button"));
+        assert!(pick < help);
+        assert!(matches!(&row[pick], TetraNode::Button { id, label, .. } if id == "marker-pick" && label == "Pick Marker"));
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        assert!(matches!(token(&face, "marker-pick:2").as_deref(), Some([SMessage::Input { text, .. }]) if text == "marker-pick 2"));
+        assert!(matches!(token(&face, "marker-pick").as_deref(), Some([SMessage::Input { text, .. }]) if text == "marker-pick"));
+        face.state.timeline = face.state.timeline.mark(10, "M1").unwrap().mark(20, "M2").unwrap();
+        let depth = face.state.undo_depth();
+        let errors = drive(&mut face, "marker-pick:2");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.state.playhead, 20);
+        assert_eq!(face.message_text().as_deref(), Some("marker-info: M2 at 00:00:00:20, 2 of 2"));
+        assert_eq!(face.state.undo_depth(), depth);
+        println!("striamarkerpick witness: {}", face.message_text().unwrap_or_default());
     }
 }

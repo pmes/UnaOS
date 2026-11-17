@@ -154,7 +154,7 @@ pub fn synth_fixture() -> (Timeline, Sources) {
 /// The transport verbs a button (or the headless witness) fires as `SMessage::Input { target: SURFACE, text }`.
 /// NLESIZEPOLICYUI (SR402): `size` cycles the selected clip's reel's size policy (timeline_core's `EditorState::verb`).
 /// NLEHOSTSAVE (SR677): `save` writes the timeline to the document's path through timeline_core's ONE writer.
-pub const VERBS: [&str; 39] = ["play", "prev", "next", "split", "delete", "undo", "redo", "zoom-", "zoom+", "[", "]", "{", "}", "lift", "size", "save", "export", "in", "out", "kind", "ease", "slip-", "slip+", "slide-", "slide+", "mark", "unmark", "title", "marker-", "marker+", "cut-", "cut+", "marker colour", "marker range", "marker-left", "marker-right", "marker-info", "marker-list", "help"]; // STRIAMARKERLIST (SR9468): `marker-list` lists up to five markers around the playhead (file tail); STRIAMARKERINFO (SR9440): `marker-info` notes the playhead's or the nearest marker (file tail); STRIAMARKERSTEP (SR9343): `marker-left` / `marker-right` move the playhead's marker one tick (file tail); STRIAMARKERJUMPKEYSNEXT (SR984): `marker colour [<name>]` / `marker range` style the playhead's marker (file tail); NLEFACEEXPORT (SR694): `export [<dir>] [h264|png|i420|y4m|raw]` off the face's thread (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` cycle the selected transition (file tail); NLE5DEXPORTRANGE (SR717): `in` / `out` mark the export range (file tail); NLE3ESLIPFACE (SR737): one-frame slip / slide (file tail); NLE5DKEYSHELPBUTTON (SR765): help (file tail); STRIATITLECLIP (SR828): title (file tail); STRIAMARKERS (SR835): `mark [<name>]` / `unmark` at the playhead (file tail); STRIAMARKERJUMP (SR894): `marker-` / `marker+` / `cut-` / `cut+` jump the playhead to the previous / next marker / clip edge (timeline_core editor.rs tail)
+pub const VERBS: [&str; 40] = ["play", "prev", "next", "split", "delete", "undo", "redo", "zoom-", "zoom+", "[", "]", "{", "}", "lift", "size", "save", "export", "in", "out", "kind", "ease", "slip-", "slip+", "slide-", "slide+", "mark", "unmark", "title", "marker-", "marker+", "cut-", "cut+", "marker colour", "marker range", "marker-left", "marker-right", "marker-info", "marker-list", "marker-pick", "help"]; // STRIAMARKERPICK (SR9511): `marker-pick <n>` moves the playhead to the n-th marker (file tail); STRIAMARKERLIST (SR9468): `marker-list` lists up to five markers around the playhead (file tail); STRIAMARKERINFO (SR9440): `marker-info` notes the playhead's or the nearest marker (file tail); STRIAMARKERSTEP (SR9343): `marker-left` / `marker-right` move the playhead's marker one tick (file tail); STRIAMARKERJUMPKEYSNEXT (SR984): `marker colour [<name>]` / `marker range` style the playhead's marker (file tail); NLEFACEEXPORT (SR694): `export [<dir>] [h264|png|i420|y4m|raw]` off the face's thread (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` cycle the selected transition (file tail); NLE5DEXPORTRANGE (SR717): `in` / `out` mark the export range (file tail); NLE3ESLIPFACE (SR737): one-frame slip / slide (file tail); NLE5DKEYSHELPBUTTON (SR765): help (file tail); STRIATITLECLIP (SR828): title (file tail); STRIAMARKERS (SR835): `mark [<name>]` / `unmark` at the playhead (file tail); STRIAMARKERJUMP (SR894): `marker-` / `marker+` / `cut-` / `cut+` jump the playhead to the previous / next marker / clip edge (timeline_core editor.rs tail)
 
 /// One editor window's model: the state, the media, the canvas size and pixel order, the transport.
 pub struct Face {
@@ -236,7 +236,7 @@ impl Face {
     }
     /// A transport verb ([`VERBS`]); false for any other word.
     pub fn verb(&mut self, v: &str) -> bool {
-        if let Some(r) = self.marker_list_verb(v) { return r; } if let Some(r) = self.marker_info_verb(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } if let Some(r) = self.marker_verb(v) { return r; } if let Some(r) = self.jump_verb(v) { return r; } if let Some(r) = self.marker_style_verb(v) { return r; } if let Some(r) = self.marker_step_verb(v) { return r; } // STRIAMARKERLIST (SR9468): `marker-list` (file tail); STRIAMARKERINFO (SR9440): `marker-info` (file tail); STRIAMARKERSTEP (SR9343): `marker-left` / `marker-right` (file tail); STRIAMARKERJUMPKEYSNEXT (SR984): `marker colour` / `marker range` (file tail); NLEHOSTSAVE (SR677): the save verb (file tail)
+        if let Some(r) = self.marker_pick_verb(v) { return r; } if let Some(r) = self.marker_list_verb(v) { return r; } if let Some(r) = self.marker_info_verb(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } if let Some(r) = self.marker_verb(v) { return r; } if let Some(r) = self.jump_verb(v) { return r; } if let Some(r) = self.marker_style_verb(v) { return r; } if let Some(r) = self.marker_step_verb(v) { return r; } // STRIAMARKERPICK (SR9511): `marker-pick <n>` (file tail); STRIAMARKERLIST (SR9468): `marker-list` (file tail); STRIAMARKERINFO (SR9440): `marker-info` (file tail); STRIAMARKERSTEP (SR9343): `marker-left` / `marker-right` (file tail); STRIAMARKERJUMPKEYSNEXT (SR984): `marker colour` / `marker range` (file tail); NLEHOSTSAVE (SR677): the save verb (file tail)
         let r = match v {
             "play" => {
                 self.playing = !self.playing;
@@ -3400,5 +3400,55 @@ impl Face {
         }
         self.note = Some(line);
         Some(true)
+    }
+}
+
+// ---- STRIAMARKERPICK (LEDGER SR9511): the marker-pick view word lands on the n-th marker (named tail block) ----
+// `marker-pick <n>` (the Pick Marker button sends `marker-pick 1`) is a face view word: no `EditorState::verb` call, no
+// commit (no undo step, not dirty), the selection and the marks untouched. It counts SR894's ONE marker list
+// `EditorState::jump_targets(Jump::Marker)` (time order, as `marker-list` / `marker-info` count), refuses a marker past
+// `EditorState::jump_end()` (the marker jump's ONE landing limit: the jump skips it), else moves the playhead there through
+// THE `EditorState::seek` and leaves the `marker-info` note (`marker_info_verb`, the ONE note road). Refusals on
+// `last_error`: `marker-pick: no marker`, `marker-pick: no number, 1 to 3, 3 markers`, `marker-pick: 'x' is not 1 to 3,
+// 3 markers`, `marker-pick: 7 is not 1 to 3, 3 markers`, `marker-pick: marker past the end at <tc>`.
+
+impl Face {
+    /// STRIAMARKERPICK (SR9511): the `marker-pick [<n>]` word; `None` for any other word.
+    fn marker_pick_verb(&mut self, v: &str) -> Option<bool> {
+        let v = v.trim();
+        let rest = v.strip_prefix("marker-pick")?;
+        if !rest.is_empty() && !rest.starts_with(char::is_whitespace) {
+            return None;
+        }
+        let rest = rest.trim();
+        let t = self.state.jump_targets(timeline_core::editor::Jump::Marker);
+        let n = t.len();
+        if n == 0 {
+            self.last_error = Some("marker-pick: no marker".to_string());
+            return Some(true);
+        }
+        let range = format!("1 to {n}, {n} marker{}", if n == 1 { "" } else { "s" });
+        let k = match rest.parse::<i64>() {
+            Ok(k) if k >= 1 && k <= n as i64 => k as usize,
+            Ok(k) => {
+                self.last_error = Some(format!("marker-pick: {k} is not {range}"));
+                return Some(true);
+            }
+            Err(_) if rest.is_empty() => {
+                self.last_error = Some(format!("marker-pick: no number, {range}"));
+                return Some(true);
+            }
+            Err(_) => {
+                self.last_error = Some(format!("marker-pick: '{rest}' is not {range}"));
+                return Some(true);
+            }
+        };
+        let x = t[k - 1];
+        if x > self.state.jump_end() {
+            self.last_error = Some(format!("marker-pick: marker past the end at {}", self.marker_tc(x)));
+            return Some(true);
+        }
+        self.state.seek(x);
+        self.marker_info_verb("marker-info")
     }
 }
