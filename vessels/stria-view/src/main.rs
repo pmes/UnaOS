@@ -185,7 +185,7 @@ fn token(face: &Face, tok: &str) -> Option<Vec<SMessage>> {
         }
         ["wheel", n] => SMessage::BrowserScroll(0.0, -nle_face::WHEEL_STEP * px(n)?, 0),
         [v] if nle_face::VERBS.contains(v) => SMessage::Input { target: SURFACE.into(), text: v.to_string() },
-        [w @ ("kind" | "ease"), arg] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {arg}") }, // NLETRANSITIONFACE (SR691): `kind:W007`, `ease:in`
+        [w @ ("kind" | "ease" | "clip-pick"), arg] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {arg}") }, // NLETRANSITIONFACE (SR691): `kind:W007`, `ease:in`; STRIACLIPPICK (SR9509): `clip-pick:<n>`
         ["help"] => SMessage::Input { target: SURFACE.into(), text: "help".into() }, // NLE5DKEYSHELP (SR744) / NLE5DKEYSHELPBUTTON (SR765): the keys help word and button
         _ => return None,
     };
@@ -520,6 +520,7 @@ fn transport() -> TetraNode {
         button("link", "Link"), button("unlink", "Unlink"), button("alone", "Alone"), button("select-linked", "Sel Linked"), // STRIACLIPLINK (SR863): link / unlink the selected clips' group; STRIALINKMORE (SR967): `alone` keeps the primary without its mates; STRIALINKSELECT (SR9355): `select-linked` brings them back
         button("clip-info", "Clip ?"), // STRIACLIPINFO (SR9422): notes the primary selected clip (reel, track, place, length, source range)
         button("clip-list", "Clips ?"), // STRIACLIPLIST (SR9485): notes up to five clips around the playhead on the selection's track
+        TetraNode::Button { id: "clip-pick".into(), label: "Pick Clip".into(), action: SMessage::Input { target: SURFACE.into(), text: "clip-pick 1".into() } }, // STRIACLIPPICK (SR9509): selects the first clip of clip-list's track (id `clip-pick`, text `clip-pick 1`)
         button("help", "?"), // NLE5DKEYSHELPBUTTON (SR765): the keys help overlay on / off (THE `help` verb, like `?`)
     ])
 }
@@ -1066,5 +1067,31 @@ mod striacliplist_tests {
         let pairs: Vec<(&str, &str)> = row.iter().map(|b| match b { TetraNode::Button { id, label, .. } => (id.as_str(), label.as_str()), _ => ("", "") }).collect();
         let at = |p: (&str, &str)| pairs.iter().position(|q| *q == p);
         assert!(at(("clip-info", "Clip ?")).is_some() && at(("clip-info", "Clip ?")) < at(("clip-list", "Clips ?")) && at(("clip-list", "Clips ?")) < at(("help", "?")), "{pairs:?}");
+    }
+}
+
+// ---- STRIACLIPPICK (LEDGER SR9509): the `Pick Clip` button and `clip-pick:<n>` through `--do` (named tail block) ----
+#[cfg(test)]
+mod striaclippick_tests {
+    use super::*;
+
+    /// `--do clip-pick:2` selects V1's second clip with no error and no undo step; the `Pick Clip` button (id
+    /// `clip-pick`, text `clip-pick 1`) sits after `Clips ?` and before `help`, and its text is taken.
+    #[test]
+    fn striaclippick_button() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let errors = drive(&mut f, "clip-pick:2");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert!(f.note.as_deref().is_some_and(|n| n.starts_with("clip-pick: B on V1")), "{:?}", f.note);
+        assert_eq!((f.state.selection, f.state.undo_depth(), f.dirty()), (Some((0, 1)), 0, false), "a view word");
+        let TetraNode::VStack(top) = editor_tree() else { panic!("not a VStack") };
+        let TetraNode::HStack(row) = &top[1] else { panic!("no transport row") };
+        let pairs: Vec<(&str, &str)> = row.iter().map(|b| match b { TetraNode::Button { id, label, .. } => (id.as_str(), label.as_str()), _ => ("", "") }).collect();
+        let at = |p: (&str, &str)| pairs.iter().position(|q| *q == p);
+        assert!(at(("clip-list", "Clips ?")).is_some() && at(("clip-list", "Clips ?")) < at(("clip-pick", "Pick Clip")) && at(("clip-pick", "Pick Clip")) < at(("help", "?")), "{pairs:?}");
+        let text = row.iter().find_map(|b| match b { TetraNode::Button { id, action: SMessage::Input { text, .. }, .. } if id == "clip-pick" => Some(text.clone()), _ => None });
+        assert_eq!(text.as_deref(), Some("clip-pick 1"));
+        assert!(f.verb("clip-pick 1") && f.last_error.is_none() && f.state.selection == Some((0, 0)));
     }
 }

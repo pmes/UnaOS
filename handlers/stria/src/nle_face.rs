@@ -154,7 +154,7 @@ pub fn synth_fixture() -> (Timeline, Sources) {
 /// The transport verbs a button (or the headless witness) fires as `SMessage::Input { target: SURFACE, text }`.
 /// NLESIZEPOLICYUI (SR402): `size` cycles the selected clip's reel's size policy (timeline_core's `EditorState::verb`).
 /// NLEHOSTSAVE (SR677): `save` writes the timeline to the document's path through timeline_core's ONE writer.
-pub const VERBS: [&str; 32] = ["play", "prev", "next", "split", "delete", "undo", "redo", "zoom-", "zoom+", "[", "]", "{", "}", "lift", "size", "save", "export", "in", "out", "kind", "ease", "slip-", "slip+", "slide-", "slide+", "link", "unlink", "alone", "select-linked", "clip-info", "clip-list", "help"]; // NLEFACEEXPORT (SR694): `export [<dir>] [h264|png|i420|y4m|raw]` off the face's thread (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` cycle the selected transition (file tail); NLE5DEXPORTRANGE (SR717): `in` / `out` mark the export range (file tail); NLE3ESLIPFACE (SR737): one-frame slip / slide (file tail); NLE5DKEYSHELPBUTTON (SR765): help (file tail); STRIACLIPLINK (SR863): `link` / `unlink` the selection's clip group (timeline_core editor.rs tail); STRIALINKSELECT (SR9355): `select-linked` (timeline_core editor.rs tail); STRIACLIPINFO (SR9422): `clip-info` notes the primary selected clip (file tail); STRIACLIPLIST (SR9485): `clip-list` lists the clips around the playhead (file tail)
+pub const VERBS: [&str; 33] = ["play", "prev", "next", "split", "delete", "undo", "redo", "zoom-", "zoom+", "[", "]", "{", "}", "lift", "size", "save", "export", "in", "out", "kind", "ease", "slip-", "slip+", "slide-", "slide+", "link", "unlink", "alone", "select-linked", "clip-info", "clip-list", "clip-pick", "help"]; // NLEFACEEXPORT (SR694): `export [<dir>] [h264|png|i420|y4m|raw]` off the face's thread (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` cycle the selected transition (file tail); NLE5DEXPORTRANGE (SR717): `in` / `out` mark the export range (file tail); NLE3ESLIPFACE (SR737): one-frame slip / slide (file tail); NLE5DKEYSHELPBUTTON (SR765): help (file tail); STRIACLIPLINK (SR863): `link` / `unlink` the selection's clip group (timeline_core editor.rs tail); STRIALINKSELECT (SR9355): `select-linked` (timeline_core editor.rs tail); STRIACLIPINFO (SR9422): `clip-info` notes the primary selected clip (file tail); STRIACLIPLIST (SR9485): `clip-list` lists the clips around the playhead (file tail); STRIACLIPPICK (SR9509): `clip-pick <n>` selects the n-th clip of clip-list's track (file tail)
 
 /// One editor window's model: the state, the media, the canvas size and pixel order, the transport.
 pub struct Face {
@@ -236,7 +236,7 @@ impl Face {
     }
     /// A transport verb ([`VERBS`]); false for any other word.
     pub fn verb(&mut self, v: &str) -> bool {
-        if let Some(r) = self.clip_list_word(v) { return r; } if let Some(r) = self.clip_info_word(v) { return r; } if let Some(r) = self.link_note_word(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } // STRIACLIPLIST (SR9485): the clip-list note (file tail); STRIACLIPINFO (SR9422): the clip-info note (file tail); STRIALINKNOTE (SR9394): the link words' selection note (file tail); NLEHOSTSAVE (SR677): the save verb (file tail)
+        if let Some(r) = self.clip_pick_word(v) { return r; } if let Some(r) = self.clip_list_word(v) { return r; } if let Some(r) = self.clip_info_word(v) { return r; } if let Some(r) = self.link_note_word(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } // STRIACLIPPICK (SR9509): the clip-pick word (file tail); STRIACLIPLIST (SR9485): the clip-list note (file tail); STRIACLIPINFO (SR9422): the clip-info note (file tail); STRIALINKNOTE (SR9394): the link words' selection note (file tail); NLEHOSTSAVE (SR677): the save verb (file tail)
         let r = match v {
             "play" => {
                 self.playing = !self.playing;
@@ -3222,10 +3222,7 @@ impl Face {
             return None;
         }
         let tl = &self.state.timeline;
-        let track = match self.state.selection {
-            Some((t, _)) if t < tl.tracks.len() => Some(t),
-            _ => tl.tracks.iter().rposition(|tr| tr.kind == Kind::Video),
-        };
+        let track = self.clip_list_track(); // STRIACLIPPICK (SR9509): the track rule lifted into one fn both words call (file tail)
         let Some(t) = track else {
             self.last_error = Some("clip-list: no such track".into());
             return Some(true);
@@ -3252,6 +3249,72 @@ impl Face {
             let count = if n > 5 { format!("; {n} clip{}", if n == 1 { "" } else { "s" }) } else { String::new() };
             format!("clip-list: {label}: {before}{}{after}{count}", items.join(", "))
         };
+        self.last_error = None;
+        self.note = Some(note);
+        Some(true)
+    }
+}
+
+// ---- STRIACLIPPICK (LEDGER SR9509): the clip-pick word selects the n-th clip of clip-list's track (named tail block) ----
+// `clip-pick <n>` selects the n-th clip (1-based, in time order) of the track `clip-list` lists (the ONE track rule,
+// `Face::clip_list_track`, lifted out of the parent's word) through THE select road `EditorState::select` (the linked
+// mates come along), after clearing a selected transition as the face's click does, and notes the clip through the one
+// note wording `clip_info_note` under the head `clip-pick`. A bare word, a number that is not 1 to the count, extra
+// words, or a track with no clip refuse on `last_error` naming the count; no track refuses `clip-pick: no such track`.
+// A view word: no commit, so undo, dirty, timeline, marks and playhead are untouched. Owed NLE-CLIP-PICK-KEY,
+// NLE-CLIP-PICK-KERNEL.
+
+impl Face {
+    /// STRIACLIPPICK: the track `clip-list` and `clip-pick` work on: the primary selection's track, else the highest
+    /// video track; `None` when there is neither.
+    fn clip_list_track(&self) -> Option<usize> {
+        let tl = &self.state.timeline;
+        match self.state.selection {
+            Some((t, _)) if t < tl.tracks.len() => Some(t),
+            _ => tl.tracks.iter().rposition(|tr| tr.kind == Kind::Video),
+        }
+    }
+
+    /// STRIACLIPPICK: the `clip-pick <n>` word, the n-th clip of the listed track selected and noted; `None` for any
+    /// other word.
+    fn clip_pick_word(&mut self, v: &str) -> Option<bool> {
+        let mut words = v.split_ascii_whitespace();
+        if words.next() != Some("clip-pick") {
+            return None;
+        }
+        let arg: Vec<&str> = words.collect();
+        let Some(t) = self.clip_list_track() else {
+            self.last_error = Some("clip-pick: no such track".into());
+            return Some(true);
+        };
+        let tl = &self.state.timeline;
+        let n = tl.tracks[t].clips.len();
+        let label = clip_info_track(tl, t);
+        let count = format!("{n} clip{} on {label}", if n == 1 { "" } else { "s" });
+        let range = if n == 1 { "1".to_string() } else { format!("1 to {n}") };
+        let pick = match arg.as_slice() {
+            _ if n == 0 => Err(format!("clip-pick: no clip on {label} (0 clips)")),
+            [] => Err(format!("clip-pick: needs a clip number, {range} ({count})")),
+            [w] => match w.parse::<usize>() {
+                Ok(k) if (1..=n).contains(&k) => Ok(k - 1),
+                _ => Err(format!("clip-pick: {w} is not {range} ({count})")),
+            },
+            _ => Err(format!("clip-pick: {} is not {range} ({count})", arg.join(" "))),
+        };
+        let i = match pick {
+            Ok(i) => i,
+            Err(e) => {
+                self.last_error = Some(e);
+                return Some(true);
+            }
+        };
+        self.state.transition = None;
+        if let Err(e) = self.state.select(t, i) {
+            self.last_error = Some(format!("clip-pick: {e}"));
+            return Some(true);
+        }
+        let tl = &self.state.timeline;
+        let note = clip_info_note(tl, "clip-pick", t, tl.tracks[t].clips[i]);
         self.last_error = None;
         self.note = Some(note);
         Some(true)
