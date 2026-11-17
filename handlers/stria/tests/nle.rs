@@ -23905,3 +23905,38 @@ fn striaalignkeys_chords_send_the_align_words() {
     assert_eq!((face.last_error.take(), face.state.undo_depth()), (None, d0 + 3), "already aligned: no step");
     println!("striaalignkeys: H -> 10, h -> 0, comma -> 10, period no step; help rows {}", rows.len());
 }
+
+// ---- STRIASOURCEUSEDKEYS (LEDGER SR9373): GTK's Ctrl+Alt+Shift U / N / X chords fire `used` / `unused` / `purge-unused` (named tail block) ----
+
+/// On the synthetic cut with reel C added (no clip plays it) and clip (0,1) selected: `Ctrl+Alt+Shift+U` (BrowserKey)
+/// does what `used` does (a `used: ` note, no undo step), `Ctrl+Alt+Shift+N` what `unused` does (`unused: 1 reel: C`, no
+/// undo step), `Ctrl+Alt+Shift+X` what `purge-unused` does (`1 reel removed`, one undo step, dirty); `BrowserText("U")`
+/// is not taken; each action is a VERBS word and the keys help names its chord with a phrase.
+#[test]
+fn striasourceusedkeys_chords_fire_the_source_words() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, VERBS, help_phrase, help_rows, synth_fixture};
+    let (tl0, src) = synth_fixture();
+    let mut tl1 = tl0.clone();
+    tl1.add_source("C", 50);
+    let mut face = Face::new(EditorState::new(tl1), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.select(0, 1).unwrap();
+    assert!(face.on(&bandy::SMessage::BrowserKey("Ctrl+Alt+Shift+U".into())));
+    assert!(face.last_error.take().is_none());
+    assert!(face.note.as_deref().is_some_and(|n| n.starts_with("used: ")), "{:?}", face.note);
+    assert_eq!(face.state.undo_depth(), 0);
+    assert!(face.on(&bandy::SMessage::BrowserKey("Ctrl+Alt+Shift+N".into())));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("unused: 1 reel: C")));
+    assert_eq!(face.state.undo_depth(), 0);
+    assert!(face.on(&bandy::SMessage::BrowserKey("Ctrl+Alt+Shift+X".into())));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("purge-unused: 1 reel removed")));
+    assert_eq!((face.state.undo_depth(), face.dirty()), (1, true));
+    assert_eq!(face.state.timeline, tl0);
+    assert!(!face.on(&bandy::SMessage::BrowserText("U".into())), "U is not a text key");
+    let rows = help_rows();
+    for (k, a) in [("Ctrl+Alt+Shift+U", "used"), ("Ctrl+Alt+Shift+N", "unused"), ("Ctrl+Alt+Shift+X", "purge-unused")] {
+        assert!(VERBS.contains(&a), "{a} is a VERBS word");
+        assert_ne!(help_phrase(a), a, "{a} has a phrase");
+        assert!(rows.iter().any(|(keys, p)| *p == help_phrase(a) && keys.split(" / ").any(|x| x == k)), "{k} {a}");
+    }
+    println!("striasourceusedkeys: U used, N unused: 1 reel: C, X purge-unused: 1 reel removed");
+}
