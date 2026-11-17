@@ -4323,3 +4323,36 @@ fn striaclipboardnote_face_note() {
     assert_eq!(face.note.as_deref(), Some("clipboard-info: 2 clips from V1 and ?, 00:00:01:10"));
     println!("striaclipboardnote: empty, 1 clip from V1, 2 clips from V1 and A1, then V1 and ?");
 }
+
+// ---- STRIACLIPBOARDLIST (LEDGER SR9520): the clipboard-list word's note (named tail block) ----
+
+/// `clipboard-list` is a VERBS word before `help` (by position); through `Face::verb` it notes `empty`, then each copied
+/// clip as reel, recorded track and length in stored order, more than six as the first six and `, and <k> more`; it edits
+/// nothing.
+#[test]
+fn striaclipboardlist_face_note() {
+    let c = VERBS.iter().position(|w| *w == "clipboard-list").expect("clipboard-list");
+    assert!(c < VERBS.iter().position(|w| *w == "help").expect("help"));
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl.clone(), src);
+    assert!(face.verb("clipboard-list"));
+    assert_eq!((face.note.clone(), face.last_error.clone()), (Some("clipboard-list: empty".to_string()), None));
+    face.state.select(0, 0).unwrap();
+    assert!(face.verb("copy"));
+    assert!(face.verb("clipboard-list"));
+    assert_eq!(face.note.as_deref(), Some("clipboard-list: 1 clip: A on V1 00:00:00:10"));
+    face.state.select_add(1, 2).unwrap();
+    assert!(face.verb("copy"));
+    face.state.seek(30);
+    let before = (face.state.timeline.clone(), face.state.playhead, face.state.set.clone(), face.state.timeline.marks, face.state.undo_depth());
+    assert!(face.verb("clipboard-list"));
+    assert_eq!(face.note.as_deref(), Some("clipboard-list: 2 clips: A on V1 00:00:00:10, A on A1 00:00:00:10"));
+    assert_eq!((face.state.timeline.clone(), face.state.playhead, face.state.set.clone(), face.state.timeline.marks, face.state.undo_depth()), before);
+    assert!(!face.dirty(), "a view word");
+    let e = face.state.clipboard[0];
+    face.state.clipboard = vec![e; 8];
+    assert!(face.verb("clipboard-list"));
+    let six = vec!["A on V1 00:00:00:10"; 6].join(", ");
+    assert_eq!(face.note, Some(format!("clipboard-list: 8 clips: {six}, and 2 more")));
+    println!("striaclipboardlist: empty, 1 clip, 2 clips, 8 clips listing six and 2 more");
+}
