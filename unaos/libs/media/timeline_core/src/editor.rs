@@ -305,7 +305,7 @@ impl EditorState {
 /// NLE6KEYSLABELS (rmbp-ledger B968): `zoom0` puts the zoom back to [`ZOOM_DEFAULT`] (the kernel's `0` key).
 impl EditorState {
     pub fn verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
-        let ph = self.playhead; if let Some(r) = self.marker_trim_here_verb(v) { return Some(r); } if let Some(r) = self.size_verb(v) { return Some(r); } if let Some(r) = self.look_verb(v) { return Some(r); } if let Some(r) = self.marker_verb(v) { return Some(r); } if let Some(r) = self.jump_verb(v) { return Some(r); } if let Some(r) = self.marker_style_verb(v) { return Some(r); } if let Some(r) = self.marker_clips_verb(v) { return Some(r); } if let Some(r) = self.marker_selection_verb(v) { return Some(r); } if let Some(r) = self.marker_clear_marks_verb(v) { return Some(r); } if let Some(r) = self.marker_keep_marks_verb(v) { return Some(r); } if let Some(r) = self.marker_trim_marks_verb(v) { return Some(r); } // STRIAMARKERTRIMMARKS (SR9512): `marker-trim-marks` (file tail); STRIAMARKERKEEPMARKS (SR9479): `marker-keep-marks` (file tail); STRIAMARKERCLEARMARKS (SR9457): `marker-clear-marks` (file tail); STRIAMARKERSELECTION (SR9418): `marker-selection` (file tail); STRIAMARKERCLIPS (SR9396): `marker-clips` (file tail); STRIAMARKERJUMPKEYSNEXT (SR984): `marker colour` / `marker range` (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` (file tail); NLESIZEPOLICYUI (SR402): the `size` words (file tail)
+        let ph = self.playhead; if let Some(r) = self.marker_split_here_verb(v) { return Some(r); } if let Some(r) = self.marker_trim_here_verb(v) { return Some(r); } if let Some(r) = self.size_verb(v) { return Some(r); } if let Some(r) = self.look_verb(v) { return Some(r); } if let Some(r) = self.marker_verb(v) { return Some(r); } if let Some(r) = self.jump_verb(v) { return Some(r); } if let Some(r) = self.marker_style_verb(v) { return Some(r); } if let Some(r) = self.marker_clips_verb(v) { return Some(r); } if let Some(r) = self.marker_selection_verb(v) { return Some(r); } if let Some(r) = self.marker_clear_marks_verb(v) { return Some(r); } if let Some(r) = self.marker_keep_marks_verb(v) { return Some(r); } if let Some(r) = self.marker_trim_marks_verb(v) { return Some(r); } // STRIAMARKERSPLITHERE (SR9568): `marker-split-here` (file tail); STRIAMARKERTRIMMARKS (SR9512): `marker-trim-marks` (file tail); STRIAMARKERKEEPMARKS (SR9479): `marker-keep-marks` (file tail); STRIAMARKERCLEARMARKS (SR9457): `marker-clear-marks` (file tail); STRIAMARKERSELECTION (SR9418): `marker-selection` (file tail); STRIAMARKERCLIPS (SR9396): `marker-clips` (file tail); STRIAMARKERJUMPKEYSNEXT (SR984): `marker colour` / `marker range` (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` (file tail); NLESIZEPOLICYUI (SR402): the `size` words (file tail)
         Some(match v {
             "prev" => {
                 self.nudge(-1);
@@ -1808,9 +1808,15 @@ pub fn marker_trim_marks_word(v: &str) -> bool {
 /// with length `len`, through `Timeline::unmark` / `mark` / `colour_marker` / `range_marker` on `tl`. The caller checks
 /// `at` is free.
 fn marker_move(tl: &Timeline, m: &crate::Marker, at: i64, len: i64) -> Result<Timeline, EditError> {
-    let tl = tl.unmark(m.at).ok_or(EditError::Marker)?;
-    let tl = tl.mark(at, &m.name)?;
-    let tl = if m.colour != 0 { tl.colour_marker(at, m.colour).ok_or(EditError::Marker)? } else { tl };
+    marker_place(&tl.unmark(m.at).ok_or(EditError::Marker)?, at, &m.name, m.colour, len) // STRIAMARKERSPLITHERE (SR9568): the placing lines lifted into `marker_place`
+}
+
+/// STRIAMARKERSPLITHERE (SR9568): THE marker placing, lifted from `marker_move` (both it and
+/// `EditorState::marker_split_here` call it): a marker `name` set at the free tick `at`, coloured `colour` when not 0,
+/// spanning `len`, through `Timeline::mark` / `colour_marker` / `range_marker` on `tl`. The caller checks `at` is free.
+fn marker_place(tl: &Timeline, at: i64, name: &str, colour: u8, len: i64) -> Result<Timeline, EditError> {
+    let tl = tl.mark(at, name)?;
+    let tl = if colour != 0 { tl.colour_marker(at, colour).ok_or(EditError::Marker)? } else { tl };
     tl.range_marker(at, len).ok_or(EditError::Marker)
 }
 
@@ -2101,5 +2107,107 @@ mod striamarkertrimherestart_tests {
         assert_eq!(spans(&s), alloc::vec![(10, 20)]);
         let e = s.timeline.marker_at(10).unwrap();
         assert_eq!((e.name.as_str(), e.colour), ("E", 5));
+    }
+}
+
+// ---- STRIAMARKERSPLITHERE (LEDGER SR9568): marker-split-here cuts the covering range marker in two at the playhead (named tail block) ----
+// `marker-split-here` cuts the range marker that covers the playhead (THE read fn `EditorState::marker_covering`) into
+// two at the playhead: the first keeps its start, name and colour and ends at the playhead (THE range op
+// `Timeline::range_marker`); the second begins at the playhead, runs to the old end, keeps the colour and is named by THE
+// auto-name rule `Timeline::marker_name` (read on the working value), placed through SR9547's lifted `marker_place`;
+// all on one working value, then ONE `commit`. Refused `EditError::Marker`, nothing committed: none covers, the playhead
+// on the marker's start, another marker already at the playhead.
+
+/// STRIAMARKERSPLITHERE (SR9568): `marker-split-here` (trimmed).
+pub fn marker_split_here_word(v: &str) -> bool {
+    v.trim() == "marker-split-here"
+}
+
+impl EditorState {
+    /// STRIAMARKERSPLITHERE (SR9568): the covering range marker cut in two at the playhead (ONE commit). Refused
+    /// `EditError::Marker`: none covers, it starts at the playhead, or a marker already sits at the playhead.
+    pub fn marker_split_here(&mut self) -> Result<(), EditError> {
+        let (m, _) = self.marker_covering().ok_or(EditError::Marker)?;
+        let ph = self.playhead;
+        if m.at == ph || self.timeline.marker_at(ph).is_some() {
+            return Err(EditError::Marker);
+        }
+        let tl = self.timeline.range_marker(m.at, ph - m.at).ok_or(EditError::Marker)?;
+        let name = tl.marker_name();
+        let tl = marker_place(&tl, ph, &name, m.colour, m.at + m.len - ph)?;
+        self.commit(tl);
+        Ok(())
+    }
+    /// STRIAMARKERSPLITHERE (SR9568): the word of [`EditorState::verb`]; `None` for any other word.
+    fn marker_split_here_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
+        if !marker_split_here_word(v) {
+            return None;
+        }
+        Some(self.marker_split_here())
+    }
+}
+
+#[cfg(test)]
+mod striamarkersplithere_tests {
+    use super::*;
+    use crate::{Kind, Timeline};
+
+    fn cells(s: &EditorState) -> Vec<(i64, i64, alloc::string::String, u8)> {
+        s.timeline.markers.iter().map(|m| (m.at, m.len, m.name.clone(), m.colour)).collect()
+    }
+
+    /// STRIAMARKERSPLITHERE M3: A at 0, B 5..15 colour 3, playhead 8 -> B 5..8 and M1 8..15, both colour 3, ONE undo
+    /// step, undo restores; with a marker named M1 already, the new half is M2 (THE naming rule).
+    #[test]
+    fn striamarkersplithere_splits_once() {
+        let mut tl = Timeline::new(25);
+        tl.add_track(Kind::Video);
+        let tl = tl.mark(0, "A").unwrap().mark(5, "B").unwrap().range_marker(5, 10).unwrap().colour_marker(5, 3).unwrap();
+        let mut s = EditorState::new(tl);
+        s.playhead = 8;
+        let tl0 = s.timeline.clone();
+        let depth = s.undo_depth();
+        assert_eq!(s.verb("marker-split-here"), Some(Ok(())));
+        assert_eq!(cells(&s), alloc::vec![(0, 0, alloc::string::String::from("A"), 0), (5, 3, alloc::string::String::from("B"), 3), (8, 7, alloc::string::String::from("M1"), 3)]);
+        assert_eq!(s.undo_depth(), depth + 1);
+        assert!(s.undo());
+        assert_eq!(s.timeline, tl0);
+        let mut tl = Timeline::new(25);
+        tl.add_track(Kind::Video);
+        let tl = tl.mark(0, "M1").unwrap().mark(5, "B").unwrap().range_marker(5, 10).unwrap();
+        let mut s = EditorState::new(tl);
+        s.playhead = 12;
+        assert_eq!(s.marker_split_here(), Ok(()));
+        assert_eq!(cells(&s), alloc::vec![(0, 0, alloc::string::String::from("M1"), 0), (5, 7, alloc::string::String::from("B"), 0), (12, 3, alloc::string::String::from("M2"), 0)]);
+    }
+
+    /// STRIAMARKERSPLITHERE M3: no cover (point marker, the exclusive end, past it), on the start, and a point marker at
+    /// the playhead inside B all refuse `Marker` and commit nothing; the word is exact and trimmed; the lifted
+    /// `marker_place` leaves `marker-trim-here start` and `marker_trim_marks` as they were.
+    #[test]
+    fn striamarkersplithere_refusals() {
+        let mut tl = Timeline::new(25);
+        tl.add_track(Kind::Video);
+        let tl = tl.mark(2, "P").unwrap().mark(5, "B").unwrap().range_marker(5, 10).unwrap().mark(9, "Q").unwrap();
+        let mut s = EditorState::new(tl);
+        let depth = s.undo_depth();
+        for ph in [2, 15, 20, 5, 9] {
+            s.playhead = ph;
+            assert_eq!(s.marker_split_here(), Err(EditError::Marker), "{ph}");
+        }
+        assert_eq!(s.verb("marker-split-here"), Some(Err(EditError::Marker)));
+        assert_eq!(s.undo_depth(), depth, "no refusal commits");
+        assert!(marker_split_here_word(" marker-split-here ") && !marker_split_here_word("marker-split-here x") && !marker_split_here_word("marker-split"));
+        assert_eq!(s.verb("marker-split"), None, "not an editor word");
+        s.playhead = 7;
+        assert_eq!(s.verb("marker-trim-here start"), Some(Ok(())));
+        assert_eq!(s.timeline.marker_at(7).map(|m| (m.name.as_str(), m.len)), Some(("B", 8)), "the move after the lift");
+        let mut tl = Timeline::new(25);
+        tl.add_track(Kind::Video);
+        let mut tl = tl.mark(2, "E").unwrap().range_marker(2, 38).unwrap().colour_marker(2, 5).unwrap();
+        tl.marks = (Some(10), Some(30));
+        let mut s = EditorState::new(tl);
+        assert_eq!(s.marker_trim_marks(), Ok((1, 0)));
+        assert_eq!(cells(&s), alloc::vec![(10, 20, alloc::string::String::from("E"), 5)]);
     }
 }
