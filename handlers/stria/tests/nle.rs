@@ -4071,7 +4071,7 @@ fn striasourceusedkeys_chords_fire_the_source_words() {
 fn striasourceusednext_face_note() {
     use stria::nle_face::{EditorState, Face, PixelOrder, VERBS, synth_fixture};
     let pos = |w: &str| VERBS.iter().position(|v| *v == w);
-    assert!(pos("purge-unused").is_some_and(|i| Some(i + 1) == pos("used-prev") && Some(i + 2) == pos("used-next") && Some(i + 3) == pos("help")));
+    assert!(pos("purge-unused").is_some_and(|i| Some(i + 1) == pos("used-prev") && Some(i + 2) == pos("used-next") && Some(i + 3) == pos("sources-info") && Some(i + 4) == pos("help"))); // STRIASOURCESINFO (SR9441): `sources-info` sits between `used-next` and `help`
     let (tl0, src) = synth_fixture();
     let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
     face.state.select(0, 0).unwrap();
@@ -4105,4 +4105,48 @@ fn striasourceusednext_face_note() {
     assert_eq!(face.last_error.take().as_deref(), Some("used-prev: no clip selected"));
     assert_eq!((face.state.undo_depth(), face.dirty(), &face.state.timeline), (0, false, &tl0));
     println!("striasourceusednext: A (0,0) -> (1,0) @0 -> (0,2) @25 -> (1,2) @25 -> refused; B refused both ways");
+}
+
+// ---- STRIASOURCESINFO (LEDGER SR9441): `sources-info`, the source bin's count, unused count and length (named tail block) ----
+
+/// On the synthetic cut (A and B, 50 ticks each, both played, 25 fps) `sources-info` notes `2 sources, 00:00:04:00`; with
+/// an unplayed C of 50 ticks it notes `3 sources, 1 unused, 00:00:06:00`; neither pushes an undo step, dirties the
+/// document or moves the playhead, the selection or the marks; `sources-info <x>` is the usage line; one source is
+/// singular; no source is `sources-info: no source`; off a `1/n` time base the length is in ticks; the word sits
+/// immediately before `help`.
+#[test]
+fn striasourcesinfo_face_note() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, VERBS, synth_fixture};
+    let pos = |w: &str| VERBS.iter().position(|v| *v == w);
+    assert!(pos("sources-info").is_some_and(|i| Some(i + 1) == pos("help")));
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    assert!(face.verb("sources-info"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("sources-info: 2 sources, 00:00:04:00")));
+    let (mut tl1, src) = synth_fixture();
+    tl1.add_source("C", 50);
+    tl1.marks = (Some(5), Some(40));
+    let mut face = Face::new(EditorState::new(tl1.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.select(0, 1).unwrap();
+    face.state.seek(12);
+    assert!(face.verb("sources-info"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("sources-info: 3 sources, 1 unused, 00:00:06:00")));
+    assert_eq!((face.state.selection, face.state.set.clone(), face.state.playhead), (Some((0, 1)), vec![(0, 1)], 12));
+    assert_eq!((face.state.undo_depth(), face.dirty(), &face.state.timeline), (0, false, &tl1));
+    assert!(face.verb("sources-info now"));
+    assert_eq!(face.last_error.take().as_deref(), Some("sources-info: usage: sources-info"));
+    let mut tl2 = Timeline::new(25);
+    tl2.add_source("C", 30);
+    let mut face = Face::new(EditorState::new(tl2.clone()), Sources::new(&tl2), (320, 160), PixelOrder::Rgba, false);
+    assert!(face.verb("sources-info"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("sources-info: 1 source, 1 unused, 00:00:01:05")));
+    face.state.timeline.tb = timeline_core::Timebase { num: 2, den: 25 };
+    assert!(face.verb("sources-info"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("sources-info: 1 source, 1 unused, 30 ticks")));
+    let tl3 = Timeline::new(25);
+    let mut face = Face::new(EditorState::new(tl3.clone()), Sources::new(&tl3), (320, 160), PixelOrder::Rgba, false);
+    assert!(face.verb("sources-info"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("sources-info: no source")));
+    assert_eq!((face.state.undo_depth(), face.dirty()), (0, false));
+    println!("striasourcesinfo: 2 sources 00:00:04:00; +C 3 sources, 1 unused, 00:00:06:00; 1 source 00:00:01:05 / 30 ticks; no source");
 }
