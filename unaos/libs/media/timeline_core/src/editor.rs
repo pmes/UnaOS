@@ -2143,6 +2143,7 @@ pub fn playhead_snap_parts(v: &str) -> Option<Result<(Option<Snap>, Option<core:
             "later" if way.is_none() => way = Some(core::cmp::Ordering::Greater),
             "where" if info.is_none() => info = Some(Look::Where), // STRIAPLAYHEADSNAPCOUNT (SR9624): `where` and `count` refuse each other
             "count" if info.is_none() => info = Some(Look::Count), // STRIAPLAYHEADSNAPCOUNT (SR9624): how many targets lie each way (file tail)
+            "list" if info.is_none() => info = Some(Look::List), // STRIAPLAYHEADSNAPLIST (SR9642): the nearest targets each way (file tail)
             _ => return Some(Err(arg)),
         }
     }
@@ -2231,6 +2232,7 @@ pub enum Look {
     Where,
     /// `count`: how many targets lie each way.
     Count,
+    List, // STRIAPLAYHEADSNAPLIST (SR9642): `list`: the nearest targets each way (file tail)
 }
 
 impl EditorState {
@@ -2244,21 +2246,13 @@ impl EditorState {
     /// playhead; a tick in several lists is one target.
     pub fn playhead_snap_count(&self, kind: Option<Snap>) -> (usize, usize, bool) {
         let ph = self.playhead;
-        let mut t = self.playhead_snap_within(kind);
-        t.sort_unstable();
-        t.dedup();
+        let t = self.playhead_snap_distinct(kind); // STRIAPLAYHEADSNAPLIST (SR9642): the sort-dedup is `playhead_snap_distinct` (file tail)
         (t.iter().filter(|&&x| x < ph).count(), t.iter().filter(|&&x| x > ph).count(), t.contains(&ph))
     }
     /// STRIAPLAYHEADSNAPCOUNT (SR9624): THE `playhead-snap count` note: `playhead-snap count[ <kind>]: <n>|no <noun>
     /// earlier, <n>|no <noun> later[, on <names>]`, a way keeping its one side.
     pub fn playhead_snap_count_text(&self, kind: Option<Snap>, way: Option<core::cmp::Ordering>) -> alloc::string::String {
-        let (word, noun) = match kind {
-            None => ("", "target"),
-            Some(Snap::Edge) => (" edge", "clip edge"),
-            Some(Snap::Marker) => (" marker", "marker"),
-            Some(Snap::Marks) => (" marks", "mark"),
-            Some(Snap::Selection) => (" selection", "selected clip edge"),
-        };
+        let (word, noun) = Self::playhead_snap_kind_words(kind); // STRIAPLAYHEADSNAPLIST (SR9642): the kind word / noun table (file tail)
         let (before, after, on) = self.playhead_snap_count(kind);
         let side = |n: usize, dir: &str| if n == 0 { alloc::format!("no {noun} {dir}") } else { alloc::format!("{n} {dir}") };
         let mut parts: Vec<alloc::string::String> = Vec::new();
@@ -2316,6 +2310,114 @@ mod striaplayheadsnapcount_tests {
         assert_eq!(s.playhead_snap_count_text(None, None), "playhead-snap count: 1 earlier, 1 later, on clip edge, marker M2, in mark");
         assert_eq!(s.playhead_snap_count_text(Some(Snap::Edge), Some(Less)), "playhead-snap count edge: 1 earlier, on clip edge, marker M2, in mark");
         assert_eq!(s.playhead_snap_count_text(Some(Snap::Marks), None), "playhead-snap count marks: no mark earlier, 1 later, on clip edge, marker M2, in mark");
+        assert_eq!(s.playhead, 10);
+        assert_eq!(s.timeline, tl);
+        assert_eq!(s.undo_depth(), 0, "a view word is no undo step");
+    }
+}
+
+// ---- STRIAPLAYHEADSNAPLIST (LEDGER SR9642): playhead-snap list notes the nearest targets each way (named tail block) ----
+// `playhead-snap list` (with a kind and a way, any order; `list`, `where` and `count` refuse each other by the whole-argument
+// text) notes the nearest targets without moving: up to three earlier and three later, nearest first on each side, each as
+// `<tc> <names>` (THE tc rule `jump_tc`, the kinds at the tick by `playhead_snap_names`). The ticks are the parent's
+// distinct within-list ticks, the sort-dedup lifted out of `playhead_snap_count` into `playhead_snap_distinct` (both read
+// it); the kind word / noun table lifted out of `playhead_snap_count_text` into `playhead_snap_kind_words` (both read it).
+// A side with none says `no <noun> earlier|later` (the count's wording); more than three says `, and <k> more`; a way keeps
+// one side; a target ON the playhead is in neither side and is said `; on <names>`. Never a refusal.
+
+impl EditorState {
+    /// STRIAPLAYHEADSNAPLIST (SR9642): THE distinct targets of `kind` within the timeline (`playhead_snap_within`), sorted
+    /// ascending, a tick in several lists once; the count and the list both read it.
+    pub fn playhead_snap_distinct(&self, kind: Option<Snap>) -> Vec<i64> {
+        let mut t = self.playhead_snap_within(kind);
+        t.sort_unstable();
+        t.dedup();
+        t
+    }
+    /// STRIAPLAYHEADSNAPLIST (SR9642): THE kind word of a `playhead-snap` look note (`""`, `" edge"`, ...) and the noun of its
+    /// zero (`target`, `clip edge`, ...); the count and the list both read it.
+    pub fn playhead_snap_kind_words(kind: Option<Snap>) -> (&'static str, &'static str) {
+        match kind {
+            None => ("", "target"),
+            Some(Snap::Edge) => (" edge", "clip edge"),
+            Some(Snap::Marker) => (" marker", "marker"),
+            Some(Snap::Marks) => (" marks", "mark"),
+            Some(Snap::Selection) => (" selection", "selected clip edge"),
+        }
+    }
+    /// STRIAPLAYHEADSNAPLIST (SR9642): THE `playhead-snap list` note: `playhead-snap list[ <kind>]: earlier <tc> <names>, ...
+    /// [, and <k> more]|no <noun> earlier; later ...|no <noun> later[; on <names>]`, up to three a side, nearest first, a way
+    /// keeping its one side.
+    pub fn playhead_snap_list_text(&self, kind: Option<Snap>, way: Option<core::cmp::Ordering>) -> alloc::string::String {
+        let (word, noun) = Self::playhead_snap_kind_words(kind);
+        let ph = self.playhead;
+        let t = self.playhead_snap_distinct(kind);
+        let earlier: Vec<i64> = t.iter().rev().copied().filter(|&x| x < ph).collect();
+        let later: Vec<i64> = t.iter().copied().filter(|&x| x > ph).collect();
+        let side = |ticks: &[i64], dir: &str| {
+            if ticks.is_empty() {
+                return alloc::format!("no {noun} {dir}");
+            }
+            let shown: Vec<alloc::string::String> = ticks.iter().take(3).map(|&x| alloc::format!("{} {}", jump_tc(&self.timeline, x), self.playhead_snap_names(x))).collect();
+            let more = ticks.len().saturating_sub(3);
+            let tail = if more > 0 { alloc::format!(", and {more} more") } else { alloc::string::String::new() };
+            alloc::format!("{dir} {}{tail}", shown.join(", "))
+        };
+        let mut parts: Vec<alloc::string::String> = Vec::new();
+        if way != Some(core::cmp::Ordering::Greater) {
+            parts.push(side(&earlier, "earlier"));
+        }
+        if way != Some(core::cmp::Ordering::Less) {
+            parts.push(side(&later, "later"));
+        }
+        if t.contains(&ph) {
+            parts.push(alloc::format!("on {}", self.playhead_snap_names(ph)));
+        }
+        alloc::format!("playhead-snap list{word}: {}", parts.join("; "))
+    }
+}
+
+#[cfg(test)]
+mod striaplayheadsnaplist_tests {
+    use super::*;
+    use crate::{Clip, Kind, Timeline};
+    use core::cmp::Ordering::{Greater, Less};
+
+    /// STRIAPLAYHEADSNAPLIST M3: edges 0 / 10 / 35, marker `M2` at 10, markers `A` 12 / `B` 14 / `C` 16 / `D` 18, marker
+    /// `Late` at 50 past the end, marks (10, 35): the look in the parser and `list` / `where` / `count` refusing each other,
+    /// the lifted distinct fn and word table, up to three a side nearest first with `and <k> more`, an empty side, a way,
+    /// an on-target named; a view word (no move, no undo step, the timeline unchanged).
+    #[test]
+    fn striaplayheadsnaplist_lists_each_way() {
+        let m = Some(Snap::Marker);
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        tl.add_track(Kind::Video);
+        tl.tracks[0].clips = alloc::vec![Clip::new(a, 0, 10, 0), Clip::new(a, 10, 35, 10)];
+        let tl = tl.mark(10, "M2").unwrap().mark(12, "A").unwrap().mark(14, "B").unwrap().mark(16, "C").unwrap().mark(18, "D").unwrap();
+        let tl = tl.mark(50, "Late").unwrap().set_marks((Some(10), Some(35))).unwrap();
+        assert_eq!(playhead_snap_parts("playhead-snap list"), Some(Ok((None, None, Some(Look::List)))));
+        assert_eq!(playhead_snap_parts("playhead-snap later list marker"), Some(Ok((m, Some(Greater), Some(Look::List)))));
+        assert_eq!(playhead_snap_parts("playhead-snap where list"), Some(Err("where list")));
+        assert_eq!(playhead_snap_parts("playhead-snap list count"), Some(Err("list count")));
+        assert_eq!(playhead_snap_parts("playhead-snap list list"), Some(Err("list list")));
+        assert_eq!(playhead_snap_word("playhead-snap list edge"), Some(Ok((Some(Snap::Edge), None))), "the pair delegate drops the look");
+        assert_eq!(EditorState::playhead_snap_kind_words(m), (" marker", "marker"));
+        let mut s = EditorState::new(tl.clone());
+        assert_eq!(s.playhead_snap_distinct(None), alloc::vec![0, 10, 12, 14, 16, 18, 35], "10 once, 50 past the end");
+        s.seek(20);
+        assert_eq!(s.playhead_snap_count(None), (6, 1, false), "the count reads the distinct fn");
+        assert_eq!(s.playhead_snap_list_text(None, None), "playhead-snap list: earlier 00:00:00:18 marker D, 00:00:00:16 marker C, 00:00:00:14 marker B, and 3 more; later 00:00:01:10 clip edge, out mark");
+        assert_eq!(s.playhead_snap_list_text(m, Some(Greater)), "playhead-snap list marker: no marker later");
+        assert_eq!(s.playhead_snap_list_text(Some(Snap::Edge), Some(Less)), "playhead-snap list edge: earlier 00:00:00:10 clip edge, marker M2, in mark, 00:00:00:00 clip edge");
+        assert_eq!(s.playhead_snap_list_text(Some(Snap::Selection), None), "playhead-snap list selection: no selected clip edge earlier; no selected clip edge later");
+        assert_eq!(s.verb("playhead-snap list"), Some(Ok(())));
+        assert_eq!(s.playhead, 20, "list does not move the playhead");
+        assert_eq!(s.verb(" playhead-snap  marker  list  later "), Some(Ok(())));
+        assert_eq!(s.playhead, 20);
+        s.seek(10);
+        assert_eq!(s.playhead_snap_list_text(Some(Snap::Marks), None), "playhead-snap list marks: no mark earlier; later 00:00:01:10 clip edge, out mark; on clip edge, marker M2, in mark");
+        assert_eq!(s.playhead_snap_count_text(Some(Snap::Marks), None), "playhead-snap count marks: no mark earlier, 1 later, on clip edge, marker M2, in mark", "the count's wording unchanged");
         assert_eq!(s.playhead, 10);
         assert_eq!(s.timeline, tl);
         assert_eq!(s.undo_depth(), 0, "a view word is no undo step");

@@ -1093,3 +1093,29 @@ mod striaplayheadsnapcount_tests {
         println!("striaplayheadsnapcount witness: 29 -> count marker no marker earlier, 1 later; count 4 earlier, 2 later");
     }
 }
+
+// ---- STRIAPLAYHEADSNAPLIST (LEDGER SR9642): `--do playhead-snap:list:<kind>` reaches the list (named tail block) ----
+
+#[cfg(test)]
+mod striaplayheadsnaplist_tests {
+    use super::*;
+
+    /// STRIAPLAYHEADSNAPLIST M3: `playhead-snap:list:marker` (the rest arm) and `playhead-snap:list` (the two-part arm)
+    /// reach THE word: from 29 the notes list the nearest targets each way and the playhead stays.
+    #[test]
+    fn striaplayheadsnaplist_token_lists() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        face.state.timeline = face.state.timeline.mark(30, "M").unwrap();
+        face.state.seek(29);
+        let errors = drive(&mut face, "playhead-snap:list:marker");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.note.take().as_deref(), Some("playhead-snap list marker: no marker earlier; later 00:00:01:05 marker M"));
+        assert_eq!(face.state.playhead, 29, "list does not move the playhead");
+        let errors = drive(&mut face, "playhead-snap:list");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.note.take().as_deref(), Some("playhead-snap list: earlier 00:00:01:00 clip edge, 00:00:00:20 clip edge, 00:00:00:10 clip edge, and 1 more; later 00:00:01:05 marker M, 00:00:01:10 clip edge"));
+        assert_eq!(face.state.playhead, 29);
+        println!("striaplayheadsnaplist witness: 29 -> list marker no marker earlier, 30 later; list 25, 20, 10 and 1 more earlier, 30, 35 later");
+    }
+}
