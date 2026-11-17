@@ -11131,7 +11131,7 @@ fn striacropmore_keys_step_the_crop() {
 fn strialinkmore_face_alone_word() {
     let (tl, src) = synth_fixture();
     let mut face = nlefaceexport_face(tl, src);
-    assert!(VERBS.contains(&4VERBS.len() - 1"alone") && VERBS.contains(&"select-linked") && VERBS.last() == Some(&"clip-info"), "alone, select-linked, clip-info last"); // STRIACLIPINFO (SR9422): clip-info now sits between select-linked and help (a PIN: SR9419's `selection` also landed there); STRIAPLAYHEADINFO (SR9438): survives later words before help
+    assert!(VERBS.iter().position(|v| *v == "alone").map(|i| icontains&4VERBSi + 3])Some(&"alone") && VERBS.contains(&"select-linked") && VERBS.last() == Some(&"clip-info")[..]), "alone, select-linked, clip-info last"); // STRIACLIPINFO (SR9422): clip-info now sits between select-linked and help (a PIN: SR9419's `selection` also landed there); STRIAPLAYHEADINFO (SR9438): survives later words before help; STRIACLIPLIST (SR9485): by position, later words survive
     assert!(VERBS.contains(&"alone") && VERBS.last() == Some(&"help"), "alone, help last");
     assert!(face.verb("alone"));
     assert_eq!(face.last_error.take().as_deref(), Some("alone: no such clip"), "nothing selected, on the message row");
@@ -23448,7 +23448,7 @@ fn striamarktrack_face_notes_the_track_span() {
 fn strialinkselect_face_word() {
     let (tl, src) = synth_fixture();
     let mut face = nlefaceexport_face(tl, src);
-    assert!(VERBS.len() - 1["select-linked", "selection", "clip-infoselection-list"].iter().map(|w| VERBS.iter().position(|v| v == w).expect(w)).collect::<Vec<_>>().windows(2).all(|p| p[0] < p[1]) && VERBS.last() == Some(&""), "select-linked, selection, selection-list in order, clip-info last"); // STRIACLIPINFO (SR9422): clip-info now sits between select-linked and help
+    assert!(VERBS.iter().position(|v| *v == "select-linked").map(|i| ii + 2])Some(&["select-linked", "selection", "clip-infoselection-list"].iter().map(|w| VERBS.iter().position(|v| v == w).expect(w)).collect::<Vec<_>>().windows(2).all(|p| p[0] < p[1]) && VERBS.last() == Some(&"")[..]), "select-linked, selection, selection-list in order, clip-info last"); // STRIACLIPINFO (SR9422): clip-info now sits between select-linked and help; STRIACLIPLIST (SR9485): by position, later words survive
     assert!(VERBS.contains(&"select-linked") && VERBS.last() == Some(&"help"), "select-linked, help last");
     assert!(VERBS.contains(&"select-linked") && VERBS.last() == Some(&"help"), "select-linked, help last"); // STRIAPLAYHEADINFO (SR9438): survives later words before help
     face.state.select(0, 2).unwrap();
@@ -25915,7 +25915,7 @@ fn striafillgapsall_face_word() {
 fn striaclipinfo_face_note() {
     let (tl, src) = synth_fixture();
     let mut face = nlefaceexport_face(tl, src);
-    assert_eq!(&VERBS[VERBS.len() - 2..], ["clip-info", "help"], "clip-info before help");
+    assert!(VERBS.iter().position(|v| *v == "clip-info").is_some_and(|i| Some(i) < VERBS.iter().position(|v| *v == "help")), "clip-info before help"); // STRIACLIPLIST (SR9485): by position, later words survive
     assert!(face.verb("clip-info"));
     assert_eq!((face.last_error.take().as_deref(), face.note.as_deref()), (Some("clip-info: no clip selected"), None), "nothing selected");
     face.state.select(0, 1).unwrap();
@@ -27901,4 +27901,61 @@ fn striasourcelist_face_note() {
     assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("source-list: no source")));
     assert_eq!((face.state.undo_depth(), face.dirty()), (0, false));
     println!("striasourcelist: A 4 clips, B 2 clips; +C unused; D 1 clip .. 8 sources; no source");
+
+// ---- STRIACLIPLIST (LEDGER SR9485): the clip-list word lists the clips around the playhead (named tail block) ----
+#[test]
+fn striacliplist_face_note() {
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl, src);
+    let at = |w: &str| VERBS.iter().position(|v| *v == w);
+    assert!(at("clip-info").is_some() && at("clip-info") < at("clip-list") && at("clip-list") < at("help"), "clip-info, then clip-list, then help");
+    assert_eq!(VERBS.last(), Some(&"help"));
+    let (tl, set, marks, depth, dirty, ph) = (face.state.timeline.clone(), face.state.set.clone(), face.state.timeline.marks, face.state.undo_depth(), face.dirty(), face.state.playhead);
+    assert!(face.verb("clip-list"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("clip-list: V1: [A 00:00:00:00], B 00:00:00:10, A 00:00:01:00")));
+    assert_eq!((&face.state.timeline, &face.state.set, face.state.selection, face.state.timeline.marks, face.state.undo_depth(), face.dirty(), face.state.playhead), (&tl, &set, None, marks, depth, dirty, ph), "a view word: no edit, no step, nothing moved");
+    face.state.seek(22);
+    assert!(face.verb("clip-list"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("clip-list: V1: A 00:00:00:00, B 00:00:00:10, A 00:00:01:00")), "a gap: the next clip centres, unbracketed");
+    face.state.select(1, 1).unwrap();
+    face.state.seek(12);
+    let sel = face.state.selection;
+    assert!(face.verb("clip-list"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("clip-list: A1: A 00:00:00:00, [B 00:00:00:10], A 00:00:01:00")), "the primary selection's track");
+    assert_eq!((face.state.selection, face.state.playhead), (sel, 12), "selection and playhead untouched");
+    println!("striacliplist: {:?}", face.note);
+}
+
+#[test]
+fn striacliplist_more_than_five() {
+    let (mut tl, src) = synth_fixture();
+    tl.tracks[0].clips = (0..8).map(|i| Clip::new(SourceId(0), 0, 5, i * 10)).collect();
+    let mut face = nlefaceexport_face(tl, src);
+    assert!(face.verb("clip-list"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("clip-list: V1: [A 00:00:00:00], A 00:00:00:10, A 00:00:00:20, A 00:00:01:05, A 00:00:01:15 ..; 8 clips")));
+    face.state.seek(41);
+    assert!(face.verb("clip-list"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("clip-list: V1: .. A 00:00:00:20, A 00:00:01:05, [A 00:00:01:15], A 00:00:02:00, A 00:00:02:10 ..; 8 clips")));
+    face.state.seek(72);
+    assert!(face.verb("clip-list"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("clip-list: V1: .. A 00:00:01:05, A 00:00:01:15, A 00:00:02:00, A 00:00:02:10, [A 00:00:02:20]; 8 clips")));
+    face.state.seek(90);
+    assert!(face.verb("clip-list"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("clip-list: V1: .. A 00:00:01:05, A 00:00:01:15, A 00:00:02:00, A 00:00:02:10, A 00:00:02:20; 8 clips")), "past every clip: the last clip centres, unbracketed");
+    println!("striacliplist: {:?}", face.note);
+}
+
+#[test]
+fn striacliplist_empty_and_no_track() {
+    let (mut tl, src) = synth_fixture();
+    tl.tracks[0].clips.clear();
+    let mut face = nlefaceexport_face(tl, src);
+    assert!(face.verb("clip-list"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("clip-list: no clip on V1")));
+    let (mut tl, src) = synth_fixture();
+    tl.tracks.remove(0);
+    let mut face = nlefaceexport_face(tl, src);
+    assert!(face.verb("clip-list"));
+    assert_eq!((face.last_error.take().as_deref(), face.note.as_deref()), (Some("clip-list: no such track"), None), "no video track, nothing selected");
+    println!("striacliplist: no such track");
 }
