@@ -28353,3 +28353,40 @@ fn striakeyof_names_the_action_of_a_key() {
     assert_eq!(f.state.timeline, tl0, "key-of pushed no undo step");
     println!("striakeyof: key-of Ctrl+Alt+Shift+I -> marker-clips; Space -> play; F5 -> no action");
 }
+
+// ---- STRIAPLAYHEADSNAP (LEDGER SR9500): playhead-snap seeks the nearest clip edge or marker (named tail block) ----
+
+/// `playhead-snap` is a transport word before `help`; through `Face::verb` it moves the playhead to the nearest clip edge
+/// or marker with a note, words a still playhead true, and is no undo step and no edit of the document.
+#[test]
+fn striaplayheadsnap_face_snaps_the_playhead() {
+    let help = VERBS.iter().position(|v| *v == "help").unwrap();
+    let i = VERBS.iter().position(|x| *x == "playhead-snap").expect("playhead-snap is a VERBS word");
+    assert!(i < help, "playhead-snap before help");
+    let (tl, src) = synth_fixture();
+    let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+    f.state.seek(13);
+    assert!(f.verb("playhead-snap"));
+    assert_eq!(f.last_error.take(), None);
+    assert_eq!(f.note.take().as_deref(), Some("playhead-snap: 00:00:00:10, 00:00:00:03 earlier"));
+    assert_eq!(f.state.playhead, 10);
+    assert!(f.verb("playhead-snap"));
+    assert_eq!(f.last_error.take().as_deref(), Some("playhead-snap: already on an edge or a marker"));
+    assert_eq!(f.note.take(), None);
+    assert_eq!(f.state.playhead, 10);
+    f.state.timeline = f.state.timeline.mark(30, "M").unwrap();
+    let (d, dirty) = (f.state.undo_depth(), f.dirty());
+    f.state.seek(29);
+    assert!(f.verb("playhead-snap"));
+    assert_eq!(f.note.take().as_deref(), Some("playhead-snap: 00:00:01:05, 00:00:00:01 later"));
+    assert_eq!(f.state.playhead, 30);
+    assert_eq!((f.state.undo_depth(), f.dirty()), (d, dirty), "a view word: no undo step, no edit");
+    for t in f.state.timeline.tracks.iter_mut() {
+        t.clips.clear();
+    }
+    f.state.timeline.markers.clear();
+    f.state.seek(0);
+    assert!(f.verb("playhead-snap"));
+    assert_eq!(f.last_error.take().as_deref(), Some("playhead-snap: no clip edge or marker to snap to"));
+    println!("striaplayheadsnap: 13 -> 10 (3 earlier), again refused, 29 -> marker 30 (1 later), empty refused");
+}
