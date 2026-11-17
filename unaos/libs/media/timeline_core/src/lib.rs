@@ -6018,7 +6018,7 @@ impl Timeline {
         match t.kind {
             Kind::Video => t.transitions.iter().any(|x| edges.contains(&x.at) && Some(x.at) != self.swap_mid_cut(track, mid)), // STRIACLIPSWAPKEYS (SR9246): the butted run-neighbour cut is carried, not a pin (file tail)
             Kind::Audio => {
-                [lo, mid, hi].iter().any(|&ci| self.crossfade_at(track, ci).is_some())
+                [lo, mid, hi].iter().any(|&ci| self.crossfade_at(track, ci).is_some() && !(ci == mid && self.swap_mid_xfade(track, mid).is_some())) // STRIACLIPSWAPAUDIO (SR9265): an explicit record on the butted run-neighbour cut is carried, not a pin (file tail)
                     || (lo..hi).any(|ci| self.fade_to_silence(track, ci).is_some())
                     || (lo + 1..hi).filter(|&ci| ci != mid).any(|ci| {
                         self.crossfade_at(track, ci).is_some() && !self.audio_xfades.iter().any(|x| x.track == track && x.at == t.clips[ci].at)
@@ -6446,7 +6446,7 @@ impl Timeline {
 // two runs (the gap there is 0 and stays 0) with its kind, length, ease and ask kept. The model's handle check
 // (`validate_transitions`) runs against the new outgoing / incoming clips; a refusal is named `EditError::Swap`.
 // A transition on the outer run edges stays refused (`swap_pinned`). The cut's derived audio crossfade on another track
-// is not followed (owed NLE-CLIP-SWAP-AUDIOPAIR); an explicit audio crossfade there stays a pin (owed NLE-CLIP-SWAP-EDGE-AUDIO).
+// is not followed (owed NLE-CLIP-SWAP-AUDIOPAIR); an explicit audio crossfade there is carried by STRIACLIPSWAPAUDIO (SR9265).
 impl Timeline {
     /// STRIACLIPSWAPKEYS: the tick of the cut between clips `mid - 1` and `mid` of a VIDEO `track` when they butt.
     fn swap_mid_cut(&self, track: usize, mid: usize) -> Option<i64> {
@@ -6459,7 +6459,7 @@ impl Timeline {
     fn swap_retarget(&self, tl: &mut Timeline, track: usize, lo: usize, mid: usize, hi: usize) -> Result<(), EditError> {
         let cut = self.swap_mid_cut(track, mid);
         let Some(x) = self.tracks[track].transitions.iter().find(|x| Some(x.at) == cut).copied() else {
-            return tl.retarget_transitions(self);
+            return self.swap_retarget_audio(tl, track, lo, mid, hi); // STRIACLIPSWAPAUDIO (SR9265): the audio twin, carrying the run-neighbour cut's explicit crossfade (file tail)
         };
         let mut before = self.clone();
         before.tracks[track].transitions.retain(|y| y.at != x.at);
@@ -6630,5 +6630,40 @@ impl Timeline {
             }
         }
         Ok(tl)
+    }
+}
+
+// ---- STRIACLIPSWAPAUDIO (LEDGER SR9265): the run-neighbour cut's explicit audio crossfade is carried (named tail block) ----
+// An explicit audio crossfade (`audio_xfades` record) on the BUTTED cut between runs `lo..mid` and `mid..hi` of an audio
+// track is carried instead of refused: `retarget_audio_xfades` cannot match it by source edges after the swap (its two
+// clips no longer butt), so it is taken out of the retarget's `before` and set on the NEW cut between the two runs (the
+// gap there is 0 and stays 0) with its length and curve kept; the model's crossfade check (`validate_audio_xfades`) runs
+// against the new outgoing / incoming clips, a refusal named `EditError::Swap`. A DERIVED crossfade on that cut stays a
+// pin (its video partner does not move). Where a record and a derived pairing share the cut, the record (what played)
+// is carried and the video transition stays behind with no audio partner. Another track's derived crossfade follows a
+// carried video transition by derivation only when its runs are swapped after the video (owed one-op: NLE-CLIP-SWAP-LINK).
+impl Timeline {
+    /// STRIACLIPSWAPAUDIO: the explicit crossfade on the cut between clips `mid - 1` and `mid` of an AUDIO `track` when they butt.
+    fn swap_mid_xfade(&self, track: usize, mid: usize) -> Option<AudioXfade> {
+        let t = self.tracks.get(track)?;
+        let (o, i) = (t.clips.get(mid.checked_sub(1)?)?, t.clips.get(mid)?);
+        if t.kind != Kind::Audio || o.end() != i.at {
+            return None;
+        }
+        self.audio_xfades.iter().find(|x| x.track == track && x.at == i.at).copied()
+    }
+
+    /// STRIACLIPSWAPAUDIO: `swap_runs`' retarget of `tl` from `self`, carrying the run-neighbour cut's explicit crossfade (see the block).
+    fn swap_retarget_audio(&self, tl: &mut Timeline, track: usize, lo: usize, mid: usize, hi: usize) -> Result<(), EditError> {
+        let Some(x) = self.swap_mid_xfade(track, mid) else {
+            return tl.retarget_transitions(self);
+        };
+        let mut before = self.clone();
+        before.audio_xfades.retain(|y| *y != x);
+        tl.retarget_transitions(&before)?;
+        let at = tl.tracks[track].clips.get(lo + (hi - mid)).ok_or(EditError::Swap)?.at;
+        tl.audio_xfades.push(AudioXfade { at, ..x });
+        tl.audio_xfades.sort_by_key(|y| (y.track, y.at));
+        tl.validate_audio_xfades().map_err(|_| EditError::Swap)
     }
 }

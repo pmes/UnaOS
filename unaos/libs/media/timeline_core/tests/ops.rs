@@ -5931,3 +5931,84 @@ fn striasplitevery_word_is_one_undo_step() {
     }
     println!("striasplitevery: set after the word {:?}", st.set);
 }
+
+// ---- STRIACLIPSWAPAUDIO (LEDGER SR9265): the run-neighbour cut's explicit audio crossfade is carried (named tail block) ----
+
+/// A1 holding A[0,10)@0 | B[20,26)@10 with an explicit equal-power crossfade 4 on their cut: the swap puts B@0, A@6 and
+/// the record on the new cut 6 (length and curve kept); swapping back is the original; `swap-next` is the same, one undo step.
+#[test]
+fn striaclipswapaudio_pair_cut_xfade_is_carried() {
+    use timeline_core::editor::EditorState;
+    use timeline_core::{AudioXfade, Curve};
+    let (mut tl, a, b) = base();
+    tl.tracks[1].clips = vec![Clip::new(a, 0, 10, 0), Clip::new(b, 20, 26, 10)];
+    let g = tl.add_audio_xfade(1, 10, 4, Curve::EqualPower).unwrap();
+    let s = g.swap_clips(1, 0).unwrap();
+    assert_eq!(s.tracks[1].clips, vec![Clip::new(b, 20, 26, 0), Clip::new(a, 0, 10, 6)]);
+    assert_eq!(s.audio_xfades, vec![AudioXfade { track: 1, at: 6, dur: 4, curve: Curve::EqualPower }]);
+    assert_eq!(s.swap_clips(1, 0).unwrap(), g, "swapping back is the original");
+    let mut st = EditorState::new(g.clone());
+    st.select(1, 0).unwrap();
+    let d0 = st.undo_depth();
+    assert_eq!(st.verb("swap-next"), Some(Ok(())));
+    assert_eq!((st.undo_depth(), &st.timeline), (d0 + 1, &s));
+    println!("striaclipswapaudio: equal-power 4 carried 10 -> 6");
+}
+
+/// The run A,B passes C on A1 with records on A|B (10) and B|C (20): C@0, A@5, B@15; the run-neighbour record is
+/// carried to the new cut 5, the inner one rides to 15.
+#[test]
+fn striaclipswapaudio_run_carries_and_inner_rides() {
+    use timeline_core::{AudioXfade, Curve};
+    let (mut tl, a, b) = base();
+    tl.tracks[1].clips = vec![Clip::new(a, 0, 10, 0), Clip::new(b, 20, 30, 10), Clip::new(a, 40, 45, 20)];
+    let g = tl.add_audio_xfade(1, 10, 3, Curve::Linear).unwrap().add_audio_xfade(1, 20, 3, Curve::EqualPower).unwrap();
+    let s = g.swap_runs(1, 0, 2, 3).unwrap();
+    assert_eq!(s.tracks[1].clips, vec![Clip::new(a, 40, 45, 0), Clip::new(a, 0, 10, 5), Clip::new(b, 20, 30, 15)]);
+    assert_eq!(
+        s.audio_xfades,
+        vec![AudioXfade { track: 1, at: 5, dur: 3, curve: Curve::EqualPower }, AudioXfade { track: 1, at: 15, dur: 3, curve: Curve::Linear }]
+    );
+    println!("striaclipswapaudio: run next 20 -> 5 carried, 10 -> 15 rode");
+}
+
+/// Refusals named `Swap`: the new outgoing B[50,60) has no handle; a DERIVED crossfade on the cut (its video partner
+/// does not move). A gapped cut holds no record at all, and its plain swap goes through.
+#[test]
+fn striaclipswapaudio_refusals() {
+    use timeline_core::Curve;
+    let (tl, a, b) = base();
+    let mut h = tl.clone();
+    h.tracks[1].clips = vec![Clip::new(a, 0, 10, 0), Clip::new(b, 50, 60, 10)];
+    let h = h.add_audio_xfade(1, 10, 4, Curve::Linear).unwrap();
+    assert_eq!(h.swap_clips(1, 0), Err(EditError::Swap), "B as the outgoing has no handle past 60");
+    let mut d = tl.clone();
+    d.tracks[1].clips = d.tracks[0].clips.clone();
+    let d = d.add_transition(0, 10, timeline_core::TransitionKind::Dissolve, 5).unwrap();
+    assert!(d.crossfade_at(1, 1).is_some(), "a derived crossfade on the audio cut");
+    assert_eq!(d.swap_clips(1, 0), Err(EditError::Swap), "a derived crossfade stays a pin");
+    let mut q = tl.clone();
+    q.tracks[1].clips = vec![Clip::new(a, 0, 10, 0), Clip::new(b, 20, 26, 11)];
+    assert_eq!(q.add_audio_xfade(1, 11, 4, Curve::Linear), Err(EditError::Transition), "no record on a gapped cut");
+    assert!(q.swap_clips(1, 0).is_ok());
+    println!("striaclipswapaudio: handle and derived refused, gapped cut plain");
+}
+
+/// A derived crossfade follows a carried video transition only in two swaps: V1 and A1 both A[0,10)@0 | B[20,26)@10
+/// under a dissolve 5 at 10; the video swap carries it to 6 and the audio cut is plain (the one-op gap, owed
+/// NLE-CLIP-SWAP-LINK); the audio swap after it pairs again at 6 with the transition's length.
+#[test]
+fn striaclipswapaudio_derived_follows_in_two_swaps() {
+    use timeline_core::{Crossfade, Curve, Partner};
+    let (mut tl, a, b) = base();
+    tl.tracks[0].clips = vec![Clip::new(a, 0, 10, 0), Clip::new(b, 20, 26, 10)];
+    tl.tracks[1].clips = tl.tracks[0].clips.clone();
+    let g = tl.add_transition(0, 10, timeline_core::TransitionKind::Dissolve, 5).unwrap();
+    assert_eq!(g.crossfade_at(1, 1), Some(Crossfade { at: 10, dur: 5, curve: Curve::Linear, partner: Partner::Clip }));
+    let v = g.swap_clips(0, 0).unwrap();
+    assert_eq!(v.tracks[0].transitions[0].at, 6);
+    assert_eq!(v.crossfade_at(1, 1), None, "one video swap: the audio cut is plain");
+    let s = v.swap_clips(1, 0).unwrap();
+    assert_eq!(s.crossfade_at(1, 1), Some(Crossfade { at: 6, dur: 5, curve: Curve::Linear, partner: Partner::Clip }));
+    println!("striaclipswapaudio: derived crossfade back at 6 after the audio swap");
+}
