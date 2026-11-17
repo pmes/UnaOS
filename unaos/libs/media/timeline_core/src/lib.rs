@@ -1840,3 +1840,28 @@ impl Timeline {
         self.paste_as(items, Some(Mode::Insert))?.sync_gaps(items)
     }
 }
+
+// ---- STRIAPASTEINSERTSPAN (LEDGER SR9635): one gap of the clipboard's span for paste-insert span (named tail block) ----
+// NLE-PASTE-INSERT-SPAN. SR896's insert walk places each item at ITS OWN tick, so content the first item pushed on lands
+// in the copied set's own hole. `paste-insert span` opens ONE gap at the paste's tick `a` (its earliest item) as long as
+// the set's span (latest item end minus `a`) on every track an item lands on (every track with `sync`) through SR9610's
+// [`open_gap`], then THE retarget and THE gate, then lays the items with SR854's plain lay (`paste_as(items, None)`)
+// into the empty gap, so the set's holes stay holes. A cut exactly at `a` is refused `EditError::Transition`, whole.
+
+impl Timeline {
+    /// The span form of `paste_as(items, Some(Mode::Insert))` (see the block comment): ONE edit, all-or-nothing. None
+    /// `EditError::NoClip`; a missing track `NoTrack`; a track of the other kind `Kind`; a cut at the tick `Transition`.
+    pub fn paste_insert_span(&self, items: &[(usize, Kind, Clip)], sync: bool) -> Result<Timeline, EditError> {
+        let at = items.iter().map(|e| e.2.at).min().ok_or(EditError::NoClip)?;
+        let len = items.iter().map(|e| e.2.end()).max().unwrap_or(at) - at;
+        let mut tl = self.clone();
+        for (k, t) in tl.tracks.iter_mut().enumerate() {
+            if sync || items.iter().any(|e| e.0 == k) {
+                open_gap(t, at, len);
+            }
+        }
+        tl.retarget_transitions(self)?;
+        tl.validate()?;
+        tl.paste_as(items, None)
+    }
+}

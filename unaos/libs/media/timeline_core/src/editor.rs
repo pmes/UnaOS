@@ -307,7 +307,7 @@ impl EditorState {
 /// NLE6KEYSLABELS (rmbp-ledger B968): `zoom0` puts the zoom back to [`ZOOM_DEFAULT`] (the kernel's `0` key).
 impl EditorState {
     pub fn verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
-        let ph = self.playhead; if let Some(r) = self.opacity_key_verb(v) { return Some(r); } if let Some(r) = self.opacity_verb(v) { return Some(r); } if let Some(r) = self.size_verb(v) { return Some(r); } if let Some(r) = self.look_verb(v) { return Some(r); } if let Some(r) = self.clipboard_verb(v) { return Some(r); } if let Some(r) = self.paste_mode_verb(v) { return Some(r); } if let Some(r) = self.dup_verb(v) { return Some(r); } if let Some(r) = self.copy_here_verb(v) { return Some(r); } if let Some(r) = self.copy_here_track_verb(v) { return Some(r); } if let Some(r) = self.paste_spare_verb(v) { return Some(r); } if let Some(r) = self.paste_sync_verb(v) { return Some(r); } // STRIAPASTEINSERTSYNC (SR9610): paste-insert sync (file tail); STRIAPASTESPARE (SR9588): paste-spare [insert|over] (file tail); STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` (file tail); STRIAOPACITY (SR868): `opacity <pct>` (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` (file tail); NLESIZEPOLICYUI (SR402): the `size` words (file tail); STRIACOPYPASTE (SR854): copy / cut / paste (file tail); STRIAPASTEINSERT (SR896): paste-insert / paste-over (file tail); STRIACLIPDUP (SR9202): dup / dup-ripple (file tail); STRIAPASTEHERE (SR9318): copy-here / copy-here insert (file tail); STRIACOPYHERETRACK (SR9340): copy-here track [<label>] [insert] (file tail)
+        let ph = self.playhead; if let Some(r) = self.opacity_key_verb(v) { return Some(r); } if let Some(r) = self.opacity_verb(v) { return Some(r); } if let Some(r) = self.size_verb(v) { return Some(r); } if let Some(r) = self.look_verb(v) { return Some(r); } if let Some(r) = self.clipboard_verb(v) { return Some(r); } if let Some(r) = self.paste_mode_verb(v) { return Some(r); } if let Some(r) = self.dup_verb(v) { return Some(r); } if let Some(r) = self.copy_here_verb(v) { return Some(r); } if let Some(r) = self.copy_here_track_verb(v) { return Some(r); } if let Some(r) = self.paste_spare_verb(v) { return Some(r); } if let Some(r) = self.paste_sync_verb(v) { return Some(r); } if let Some(r) = self.paste_span_verb(v) { return Some(r); } // STRIAPASTEINSERTSPAN (SR9635): paste-insert span [sync] (file tail); STRIAPASTEINSERTSYNC (SR9610): paste-insert sync (file tail); STRIAPASTESPARE (SR9588): paste-spare [insert|over] (file tail); STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` (file tail); STRIAOPACITY (SR868): `opacity <pct>` (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` (file tail); NLESIZEPOLICYUI (SR402): the `size` words (file tail); STRIACOPYPASTE (SR854): copy / cut / paste (file tail); STRIAPASTEINSERT (SR896): paste-insert / paste-over (file tail); STRIACLIPDUP (SR9202): dup / dup-ripple (file tail); STRIAPASTEHERE (SR9318): copy-here / copy-here insert (file tail); STRIACOPYHERETRACK (SR9340): copy-here track [<label>] [insert] (file tail)
         Some(match v {
             "prev" => {
                 self.nudge(-1);
@@ -837,12 +837,12 @@ impl EditorState {
         Ok(())
     }
     /// The clipboard laid at the playhead on the selected track (see the block comment; ONE commit). STRIAPASTEINSERT (SR896): `mode` as `Timeline::paste_as` (None never overwrites, Insert ripples, Overwrite carves).
-    pub fn paste_with(&mut self, mode: Option<crate::Mode>, sync: bool) -> Result<(), EditError> { // STRIAPASTEINSERTSYNC (SR9610): `sync` opens the same gap on every other track; `paste_as` is its no-sync wrapper (file tail)
+    pub fn paste_how(&mut self, mode: Option<crate::Mode>, sync: bool, span: bool) -> Result<(), EditError> { // STRIAPASTEINSERTSPAN (SR9635): `span` lays the set into ONE gap of its span; `paste_with` is its no-span wrapper (file tail); STRIAPASTEINSERTSYNC (SR9610): `sync` opens the same gap on every other track; `paste_as` is its no-sync wrapper (file tail)
         let t0 = self.clipboard.iter().map(|e| e.0).min().ok_or(EditError::NoClip)?;
         let a0 = self.clipboard.iter().map(|e| e.2.at).min().ok_or(EditError::NoClip)?;
         let base = self.selection.map_or(t0, |p| p.0);
         let items: Vec<(usize, crate::Kind, Clip)> = self.clipboard.iter().map(|&(t, k, c)| (t - t0 + base, k, Clip { at: c.at - a0 + self.playhead, ..c })).collect();
-        let tl = if sync { self.timeline.paste_insert_sync(&items)? } else { self.timeline.paste_as(&items, mode)? }; // STRIAPASTEINSERTSYNC (SR9610): the sync form (timeline_core lib.rs tail)
+        let tl = if span { self.timeline.paste_insert_span(&items, sync)? } else if sync { self.timeline.paste_insert_sync(&items)? } else { self.timeline.paste_as(&items, mode)? }; // STRIAPASTEINSERTSYNC (SR9610): the sync form (timeline_core lib.rs tail)
         self.commit(tl);
         self.set.clear();
         for &(t, _, c) in &items {
@@ -1851,6 +1851,7 @@ pub fn paste_spare_mode(v: &str) -> Option<Result<Option<crate::Mode>, alloc::st
         ["insert"] => Ok(Some(crate::Mode::Insert)),
         ["over"] => Ok(Some(crate::Mode::Overwrite)),
         ["insert", "sync"] => Ok(Some(crate::Mode::Insert)), // STRIAPASTEINSERTSYNC (SR9610): the sync form; `sync_arg` reads the flag (file tail)
+        ["insert", "span"] | ["insert", "span", "sync"] => Ok(Some(crate::Mode::Insert)), // STRIAPASTEINSERTSPAN (SR9635): the span form; `span_arg` reads the flag (file tail)
         _ => Err(rest.join(" ")),
     })
 }
@@ -1858,16 +1859,16 @@ pub fn paste_spare_mode(v: &str) -> Option<Result<Option<crate::Mode>, alloc::st
 impl EditorState {
     /// The spare laid at the playhead through [`EditorState::paste_as`] with `mode`; the clipboard and the spare are
     /// left as they were on Ok AND on Err (the swap-back is unconditional: skipping it would leave the two exchanged).
-    pub fn paste_spare_with(&mut self, mode: Option<crate::Mode>, sync: bool) -> Result<(), EditError> { // STRIAPASTEINSERTSYNC (SR9610): `paste_spare` is its no-sync wrapper (file tail)
+    pub fn paste_spare_how(&mut self, mode: Option<crate::Mode>, sync: bool, span: bool) -> Result<(), EditError> { // STRIAPASTEINSERTSPAN (SR9635): `paste_spare_with` is its no-span wrapper (file tail); STRIAPASTEINSERTSYNC (SR9610): `paste_spare` is its no-sync wrapper (file tail)
         self.swap_clipboard();
-        let r = self.paste_with(mode, sync); // STRIAPASTEINSERTSYNC (SR9610): the sync flag rides THE one paste fn
+        let r = self.paste_how(mode, sync, span); // STRIAPASTEINSERTSPAN (SR9635): the span flag too; STRIAPASTEINSERTSYNC (SR9610): the sync flag rides THE one paste fn
         self.swap_clipboard();
         r
     }
     /// The `paste-spare [insert|over]` word of [`EditorState::verb`]; `None` for any other word or argument.
     fn paste_spare_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
         match paste_spare_mode(v)? {
-            Ok(m) => Some(self.paste_spare_with(m, sync_arg(v))), // STRIAPASTEINSERTSYNC (SR9610): `paste-spare insert sync` (file tail)
+            Ok(m) => Some(self.paste_spare_how(m, sync_arg(v), span_arg(v))), // STRIAPASTEINSERTSPAN (SR9635): `paste-spare insert span [sync]`; STRIAPASTEINSERTSYNC (SR9610): `paste-spare insert sync` (file tail)
             Err(_) => None,
         }
     }
@@ -2011,5 +2012,111 @@ mod striapasteinsertsync_tests {
         assert_eq!(st.verb("paste sync"), None);
         assert_eq!(paste_spare_mode("paste-spare over sync"), Some(Err(alloc::string::String::from("over sync"))));
         assert!(!sync_arg("paste-insert") && sync_arg("paste-insert sync") && !sync_arg("sync"));
+    }
+}
+
+// ---- STRIAPASTEINSERTSPAN (LEDGER SR9635): paste-insert span and paste-spare insert span (named tail block) ----
+// NLE-PASTE-INSERT-SPAN. `paste-insert span [sync]` is `paste-insert` whose model value is `Timeline::paste_insert_span`
+// (ONE gap of the set's span at the paste's tick, the items laid into it, the set's holes kept; `sync` opens the same
+// gap on every track), through THE one paste fn `paste_how` (anchor, ONE commit, set, playhead) with `span` set;
+// `paste-spare insert span [sync]` carries the same flag through `paste_spare_how`. `paste_with` / `paste_spare_with`
+// are the no-span wrappers, so every caller and every other word is unchanged. `sync span` is no word. The kernel
+// Player sends no paste word.
+
+impl EditorState {
+    /// SR9610's paste: [`EditorState::paste_how`] without the span gap.
+    pub fn paste_with(&mut self, mode: Option<crate::Mode>, sync: bool) -> Result<(), EditError> {
+        self.paste_how(mode, sync, false)
+    }
+    /// SR9610's paste-spare: [`EditorState::paste_spare_how`] without the span gap.
+    pub fn paste_spare_with(&mut self, mode: Option<crate::Mode>, sync: bool) -> Result<(), EditError> {
+        self.paste_spare_how(mode, sync, false)
+    }
+    /// The `paste-insert span [sync]` word of [`EditorState::verb`]; `None` for any other word.
+    fn paste_span_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
+        let w: Vec<&str> = v.split_whitespace().collect();
+        match w.as_slice() {
+            ["paste-insert", "span"] => Some(self.paste_how(Some(crate::Mode::Insert), false, true)),
+            ["paste-insert", "span", "sync"] => Some(self.paste_how(Some(crate::Mode::Insert), true, true)),
+            _ => None,
+        }
+    }
+}
+
+/// STRIAPASTEINSERTSPAN: whether an argument after a paste word is `span` (`paste-spare insert span`).
+fn span_arg(v: &str) -> bool {
+    v.split_whitespace().skip(1).any(|w| w == "span")
+}
+
+#[cfg(test)]
+mod striapasteinsertspan_tests {
+    use super::*;
+    use crate::{Kind, SourceId};
+
+    /// SR854's fixture: A 13..23 at 0, B 0..10 at 10, A 23..33 at 25 on V1 and on A1.
+    fn state() -> EditorState {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        let b = tl.add_source("B", 50);
+        tl.add_track(Kind::Video);
+        tl.add_track(Kind::Audio);
+        for t in 0..2 {
+            tl.tracks[t].clips = alloc::vec![Clip::new(a, 13, 23, 0), Clip::new(b, 0, 10, 10), Clip::new(a, 23, 33, 25)];
+        }
+        EditorState::new(tl)
+    }
+
+    /// B and the last A (a 5-tick hole between them) copied off V1 and laid at 12: plain `paste-insert` fills the hole
+    /// with B's rippled 2..7; `paste-insert span` opens ONE 25-tick gap at 12 and keeps the hole; `span sync` opens it
+    /// on A1 too; one undo step each; the set and the playhead as `paste-insert`.
+    #[test]
+    fn striapasteinsertspan_one_gap_keeps_the_hole_one_undo() {
+        let mut st = state();
+        let tl0 = st.timeline.clone();
+        let (a, b) = (SourceId(0), SourceId(1));
+        st.select(0, 1).unwrap();
+        st.select_add(0, 2).unwrap();
+        st.verb("copy").unwrap().unwrap();
+        st.seek(12);
+        assert_eq!(st.verb("paste-insert"), Some(Ok(())));
+        assert_eq!(st.timeline.tracks[0].clips[3], Clip::new(b, 2, 7, 22), "the plain form fills the hole");
+        assert!(st.undo());
+        st.seek(12);
+        assert_eq!(st.verb("paste-insert span"), Some(Ok(())));
+        assert_eq!(st.timeline.tracks[0].clips, alloc::vec![Clip::new(a, 13, 23, 0), Clip::new(b, 0, 2, 10), Clip::new(b, 0, 10, 12), Clip::new(a, 23, 33, 27), Clip::new(b, 2, 10, 37), Clip::new(a, 23, 33, 50)]);
+        assert_eq!(st.timeline.tracks[1], tl0.tracks[1], "the plain span form ripples only the pasted track");
+        assert_eq!((st.selection, st.set.clone(), st.playhead, st.undo_depth()), (Some((0, 2)), alloc::vec![(0, 2), (0, 3)], 37, 1));
+        assert_eq!(st.verb("undo"), Some(Ok(())));
+        assert_eq!(st.timeline, tl0, "one undo per paste-insert span");
+        st.seek(12);
+        assert_eq!(st.verb("paste-insert span sync"), Some(Ok(())));
+        assert_eq!(st.timeline.tracks[1].clips, alloc::vec![Clip::new(a, 13, 23, 0), Clip::new(b, 0, 2, 10), Clip::new(b, 2, 10, 37), Clip::new(a, 23, 33, 50)], "sync opens the same span gap");
+        assert_eq!(st.undo_depth(), 1);
+    }
+
+    /// The spare laid with `paste-spare insert span [sync]` keeps the hole and both slots; `sync span` is no word.
+    #[test]
+    fn striapasteinsertspan_spare_form_and_words() {
+        let mut st = state();
+        let (a, b) = (SourceId(0), SourceId(1));
+        st.select(0, 1).unwrap();
+        st.select_add(0, 2).unwrap();
+        st.verb("copy").unwrap().unwrap();
+        let _ = st.swap_clipboard();
+        st.seek(12);
+        assert_eq!(paste_spare_mode("paste-spare insert span"), Some(Ok(Some(crate::Mode::Insert))));
+        assert_eq!(paste_spare_mode("paste-spare insert span sync"), Some(Ok(Some(crate::Mode::Insert))));
+        assert_eq!(st.verb("paste-spare insert span"), Some(Ok(())));
+        assert_eq!(st.timeline.tracks[0].clips[3], Clip::new(a, 23, 33, 27));
+        assert_eq!(st.timeline.tracks[1].clips.len(), 3);
+        assert_eq!((st.clipboard.len(), st.clipboard_spare.len(), st.undo_depth()), (0, 2, 1));
+        assert!(st.undo());
+        st.seek(12);
+        assert_eq!(st.verb("paste-spare insert span sync"), Some(Ok(())));
+        assert_eq!(st.timeline.tracks[1].clips[2], Clip::new(b, 2, 10, 37));
+        assert_eq!(st.verb("paste-insert sync span"), None);
+        assert_eq!(paste_spare_mode("paste-spare over span"), Some(Err(alloc::string::String::from("over span"))));
+        assert!(!span_arg("paste-insert") && span_arg("paste-insert span sync") && !span_arg("span"));
+        assert!(!sync_arg("paste-spare insert span"));
     }
 }

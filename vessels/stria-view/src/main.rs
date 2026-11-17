@@ -1490,3 +1490,26 @@ mod striapasteinsertsync_tests {
         println!("striapasteinsertsync witness: V1 and A1 both pushed on by 10 at 12");
     }
 }
+// ---- STRIAPASTEINSERTSPAN (LEDGER SR9635): the `paste-insert:span` `--do` word (named tail block) ----
+
+#[cfg(test)]
+mod striapasteinsertspan_tests {
+    use super::*;
+
+    /// `paste-insert:span sync` is the word `paste-insert span sync`; `at:12:0,copy,ruler:12,paste-insert:span` lays B
+    /// at 12 on V1 (one item: the plain insert) and leaves A1 alone (one undo step, no error).
+    #[test]
+    fn striapasteinsertspan_witness_token() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let msgs = token(&face, "paste-insert:span sync").expect("paste-insert:span sync is a token");
+        assert!(matches!(msgs.as_slice(), [SMessage::Input { text, .. }] if text == "paste-insert span sync"));
+        let errors = drive(&mut face, "at:12:0,copy,ruler:12,paste-insert:span");
+        assert!(errors.is_empty(), "{errors:?}");
+        let v1: Vec<(i64, i64, i64)> = face.state.timeline.tracks[0].clips.iter().map(|c| (c.src_in, c.src_out, c.at)).collect();
+        assert_eq!(v1, vec![(13, 23, 0), (0, 2, 10), (0, 10, 12), (2, 10, 22), (23, 33, 35)]);
+        assert_eq!(face.state.timeline.tracks[1].clips.len(), 3);
+        assert_eq!(face.state.undo_depth(), 1);
+        println!("striapasteinsertspan witness: B laid at 12 on V1 into its own gap, A1 alone");
+    }
+}

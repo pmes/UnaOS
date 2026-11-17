@@ -4501,3 +4501,26 @@ fn striapasteinsertsync_face_paste_insert_sync() {
     assert_eq!(face.state.timeline, tl);
     println!("striapasteinsertsync: V1 and A1 both pushed on by 10 at 12, one undo step");
 }
+// ---- STRIAPASTEINSERTSPAN (LEDGER SR9635): paste-insert span sync through the face (named tail block) ----
+
+/// B and the last A (a 5-tick hole between them) copied off V1 and laid at 12 with `paste-insert span sync` through
+/// `Face::verb` (it falls through to THE editor dispatch): V1 and A1 open ONE 25-tick gap at 12, the hole stays a hole;
+/// one undo step, dirty.
+#[test]
+fn striapasteinsertspan_face_paste_insert_span_sync() {
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl.clone(), src);
+    face.state.select(0, 1).unwrap();
+    face.state.select_add(0, 2).unwrap();
+    assert!(face.verb("copy"));
+    face.state.seek(12);
+    assert!(face.verb("paste-insert span sync"));
+    assert_eq!(face.last_error.clone(), None);
+    let spans = |t: usize, face: &Face| face.state.timeline.tracks[t].clips.iter().map(|c| (c.src_in, c.src_out, c.at)).collect::<Vec<_>>();
+    assert_eq!(spans(0, &face), vec![(13, 23, 0), (0, 2, 10), (0, 10, 12), (23, 33, 27), (2, 10, 37), (23, 33, 50)]);
+    assert_eq!(spans(1, &face), vec![(13, 23, 0), (0, 2, 10), (2, 10, 37), (23, 33, 50)], "the other track opens the same gap");
+    assert_eq!((face.state.undo_depth(), face.dirty()), (1, true));
+    assert!(face.verb("undo"));
+    assert_eq!(face.state.timeline, tl);
+    println!("striapasteinsertspan: one 25-tick gap at 12 on V1 and A1, the hole kept, one undo step");
+}

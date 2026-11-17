@@ -620,3 +620,32 @@ fn striapasteinsertsync_refuses_a_transition_at_the_tick_whole() {
     let later = (1, Kind::Audio, Clip::new(a, 0, 5, 2));
     assert_eq!(tl.paste_insert_sync(&[later]).unwrap().tracks[0].transitions[0].at, 15, "a later cut moves with its clips");
 }
+
+// ---- STRIAPASTEINSERTSPAN (LEDGER SR9635): paste_insert_span opens ONE gap of the set's span (named tail block) ----
+#[test]
+fn striapasteinsertspan_one_gap_keeps_the_hole() {
+    let (mut tl, a, b) = base(); // V1: A[0,10)@0 B[20,30)@10
+    let x = (0, Kind::Video, Clip::new(b, 40, 43, 5));
+    let y = (0, Kind::Video, Clip::new(b, 44, 46, 10)); // a hole 8..10 between x and y
+    let plain = tl.paste_as(&[x, y], Some(Mode::Insert)).unwrap();
+    assert_eq!(plain.tracks[0].clips[2], Clip::new(a, 5, 7, 8), "the plain insert fills the hole with rippled content");
+    let p = tl.paste_insert_span(&[x, y], false).unwrap();
+    assert_eq!(p.tracks[0].clips, vec![Clip::new(a, 0, 5, 0), x.2, y.2, Clip::new(a, 5, 10, 12), Clip::new(b, 20, 30, 17)]);
+    assert_eq!(p.tracks[1], tl.tracks[1], "only the pasted track opens the gap");
+    assert_eq!(tl.paste_insert_span(&[x], false), tl.paste_as(&[x], Some(Mode::Insert)), "one item: the plain insert");
+    assert_eq!(tl.paste_insert_span(&[], false), Err(EditError::NoClip));
+    tl.tracks[1].clips = vec![Clip::new(a, 0, 20, 0)];
+    let q = tl.paste_insert_span(&[x, y], true).unwrap();
+    assert_eq!(q.tracks[1].clips, vec![Clip::new(a, 0, 5, 0), Clip::new(a, 5, 20, 12)], "sync: the same 7-tick gap at 5");
+}
+
+#[test]
+fn striapasteinsertspan_refuses_a_transition_at_the_tick_whole() {
+    let (tl, a, _) = base();
+    let tl = tl.add_transition(0, 10, timeline_core::TransitionKind::Dissolve, 4).unwrap();
+    let item = (1, Kind::Audio, Clip::new(a, 0, 5, 10));
+    assert!(tl.paste_insert_span(&[item], false).is_ok(), "the plain span form leaves V1's cut alone");
+    assert_eq!(tl.paste_insert_span(&[item], true), Err(EditError::Transition), "the gap would break V1's cut at 10");
+    let later = (1, Kind::Audio, Clip::new(a, 0, 5, 2));
+    assert_eq!(tl.paste_insert_span(&[later], true).unwrap().tracks[0].transitions[0].at, 15, "a later cut moves with its clips");
+}
