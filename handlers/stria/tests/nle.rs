@@ -4894,3 +4894,80 @@ fn striagapinfoextreme_none() {
     assert_eq!(face.last_error.take(), Some(format!("gap-info longest: {}", timeline_core::EditError::NoTrack)));
     println!("striagapinfoextreme: no gap, padded, ticks, other forms, no tracks");
 }
+
+// ---- STRIAGAPINFOEXTREMETRACK (LEDGER SR9667): gap-info longest|shortest <label>|all (named tail block) ----
+
+/// With V1's gaps 10..15 and 25..32 and A1's gap 10..25 (synth fixture, fps 25) `gap-info longest|shortest <label>`
+/// words the named track's extreme gap and `... all` the single extreme across every track, counted over all of them;
+/// a padded label is trimmed; nothing moves. On the plain fixture (V1 and A1 both 20..25) a tie takes the lower track.
+#[test]
+fn striagapinfoextremetrack_words() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (mut tl0, src) = synth_fixture();
+    tl0.tracks[0].clips[1].at = 15;
+    tl0.tracks[0].clips[2].at = 32;
+    tl0.tracks[1].clips.remove(1);
+    let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.seek(28);
+    assert!(face.verb("gap-info longest A1"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("gap-info longest: A1 gap 00:00:00:10 .. 00:00:01:00, 00:00:00:15, 1 of 1 gap")));
+    assert!(face.verb("gap-info shortest V1"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("gap-info shortest: V1 gap 00:00:00:10 .. 00:00:00:15, 00:00:00:05, 1 of 2 gaps")));
+    assert!(face.verb("gap-info longest V1"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("gap-info longest: V1 gap 00:00:01:00 .. 00:00:01:07, 00:00:00:07, 2 of 2 gaps")));
+    assert!(face.verb("gap-info longest all"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("gap-info longest all: A1 gap 00:00:00:10 .. 00:00:01:00, 00:00:00:15, 3 of 3 gaps")));
+    assert!(face.verb("gap-info shortest all"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("gap-info shortest all: V1 gap 00:00:00:10 .. 00:00:00:15, 00:00:00:05, 1 of 3 gaps")));
+    assert!(face.verb("gap-info longest  A1 "));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("gap-info longest: A1 gap 00:00:00:10 .. 00:00:01:00, 00:00:00:15, 1 of 1 gap")));
+    assert_eq!((face.state.playhead, face.state.undo_depth(), face.dirty(), face.state.selection), (28, 0, false, None));
+    assert_eq!(face.state.timeline, tl0);
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    assert!(face.verb("gap-info longest all"));
+    assert_eq!(face.note.as_deref(), Some("gap-info longest all: V1 gap 00:00:00:20 .. 00:00:01:00, 00:00:00:05, 1 of 2 gaps"));
+    assert!(face.verb("gap-info shortest all"));
+    assert_eq!(face.note.as_deref(), Some("gap-info shortest all: V1 gap 00:00:00:20 .. 00:00:01:00, 00:00:00:05, 1 of 2 gaps"));
+    println!("striagapinfoextremetrack: {:?}", face.note);
+}
+
+/// A label naming no track refuses with the label reader's own text; a named track with no gap notes `no gap on V1`;
+/// `all` with no gap anywhere notes `no gap`, with one gap reads `1 of 1 gap`, and with no tracks refuses; the bare form
+/// keeps its wording.
+#[test]
+fn striagapinfoextremetrack_refused() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    assert!(face.verb("gap-info longest V9"));
+    assert_eq!(face.last_error.take().as_deref(), Some("gap-info longest: no such track V9"));
+    assert!(face.verb("gap-info shortest v1"));
+    assert_eq!(face.last_error.take().as_deref(), Some("gap-info shortest: no such track v1"));
+    assert!(face.verb("gap-info longest"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("gap-info longest: V1 gap 00:00:00:20 .. 00:00:01:00, 00:00:00:05, 1 of 1 gap")));
+    let (mut tl0, src) = synth_fixture();
+    tl0.tracks[1].clips.truncate(2);
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    assert!(face.verb("gap-info longest all"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("gap-info longest all: V1 gap 00:00:00:20 .. 00:00:01:00, 00:00:00:05, 1 of 1 gap")));
+    let (mut tl0, src) = synth_fixture();
+    tl0.tracks[0].clips.truncate(2);
+    let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    assert!(face.verb("gap-info longest V1"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("gap-info longest: no gap on V1")));
+    tl0.tracks[1].clips.truncate(2);
+    let (_, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    assert!(face.verb("gap-info longest all"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("gap-info longest all: no gap")));
+    let (mut tl0, src) = synth_fixture();
+    tl0.tracks.clear();
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    assert!(face.verb("gap-info longest all"));
+    assert_eq!(face.last_error.take(), Some(format!("gap-info longest all: {}", timeline_core::EditError::NoTrack)));
+    assert!(face.verb("gap-info longest V1"));
+    assert_eq!(face.last_error.take(), Some(format!("gap-info longest: {} V1", timeline_core::EditError::NoTrack)));
+    println!("striagapinfoextremetrack: refused, no gap, one gap");
+}
+
