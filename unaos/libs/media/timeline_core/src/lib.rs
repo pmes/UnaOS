@@ -7110,6 +7110,26 @@ impl Timeline {
         if f.opacity && !f.gain && !f.fades && !video {
             return Err(EditError::Match);
         }
+
+// ---- STRIAMOVESETCARRY (LEDGER SR9301): a moved set rides the joins between its own clips (named tail block) ----
+// `move_pair`'s recipe over any pick list: a bare copy (every transition and explicit audio crossfade cleared), ONE
+// `move_many` transaction, ONE `retarget_transitions` against the original (source edges), then `validate`. A join whose
+// two clips both moved (two-clip, from / to black, explicit audio crossfade) rides to its new tick; a join with one clip
+// moved and one left matches nowhere and is refused by name (`Transition`); `Overlap` / `Negative` / `NoClip` stay
+// `move_many`'s. `EditorState::move_set` calls it for every set. A sibling arc (the gap words) writes the same fn with this
+// name and body: the fold keeps ONE. Owed NLE-GAP-RIDE-ONE: `move_pair`'s own copy of the recipe collapses to a call here.
+impl Timeline {
+    /// Move every clip in `picks` by `delta` ticks on its own track as ONE transaction, carrying the joins between moved
+    /// clips; see the block comment.
+    fn move_riding(&self, picks: &[(usize, usize)], delta: i64) -> Result<Timeline, EditError> {
+        let mut bare = self.clone();
+        for tr in &mut bare.tracks {
+            tr.transitions.clear();
+        }
+        bare.audio_xfades.clear();
+        let mut tl = bare.move_many(picks, delta)?;
+        tl.retarget_transitions(self)?;
+        tl.validate()?;
         Ok(tl)
     }
 }

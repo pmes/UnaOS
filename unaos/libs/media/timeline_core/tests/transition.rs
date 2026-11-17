@@ -1292,3 +1292,65 @@ fn striaselecttransitions_none_is_refused_by_name() {
     assert_eq!(EditError::NoTransition.to_string(), "no transition on the timeline");
 }
 
+// ---- STRIAMOVESETCARRY (LEDGER SR9301): a moved set rides the joins between its own clips (named tail block) ----
+
+/// `three()` plus an audio track A1: A[0,20)@60 -> B[0,20)@80 under a 5-tick explicit linear crossfade.
+fn striamovesetcarry_av() -> Timeline {
+    use timeline_core::Curve;
+    let mut tl = three();
+    let a1 = tl.add_track(Kind::Audio);
+    tl.tracks[a1].clips = vec![Clip::new(SourceId(0), 0, 20, 60), Clip::new(SourceId(1), 0, 20, 80)];
+    tl.add_audio_xfade(a1, 80, 5, Curve::Linear).unwrap()
+}
+
+/// A set of five (V1's three clips, A1's two) moved +5 carries the dissolve, the wipe and the explicit crossfade as ONE
+/// step; a join with one clip moved and one left (V1 {B, C}: A stays at the dissolve; A1's B alone) is refused
+/// `Transition` and changes nothing; `move_many` alone still pins them (unchanged).
+#[test]
+fn striamovesetcarry_a_set_carries_its_joins() {
+    use timeline_core::editor::EditorState;
+    let tl = striamovesetcarry_av();
+    let all = [(0, 0), (0, 1), (0, 2), (1, 0), (1, 1)];
+    let mut st = EditorState::new(tl.clone());
+    st.select_many(&all, false);
+    assert_eq!(st.move_set(5), Ok(()));
+    assert_eq!(ats(&st.timeline), vec![(25, 9, TransitionKind::Dissolve), (45, 9, WIPE)]);
+    assert_eq!(st.timeline.tracks[0].clips.iter().map(|c| c.at).collect::<Vec<_>>(), vec![5, 25, 45]);
+    assert_eq!(st.timeline.tracks[1].clips.iter().map(|c| c.at).collect::<Vec<_>>(), vec![65, 85]);
+    assert_eq!(st.timeline.audio_xfades.iter().map(|x| (x.track, x.at, x.dur)).collect::<Vec<_>>(), vec![(1, 85, 5)]);
+    assert_eq!((st.undo_depth(), st.set.clone()), (1, all.to_vec()));
+    let mut half = EditorState::new(tl.clone());
+    half.select_many(&[(0, 1), (0, 2)], false);
+    assert_eq!(half.move_set(10), Err(EditError::Transition), "B and C moved, A left at the dissolve");
+    assert_eq!((&half.timeline, half.undo_depth()), (&tl, 0));
+    half.select_many(&[(1, 1)], false);
+    assert_eq!(half.move_set(1), Err(EditError::Transition), "A1's B moved, A1's A left at the crossfade");
+    assert_eq!((&half.timeline, half.undo_depth()), (&tl, 0));
+    assert_eq!(three().move_many(&[(0, 0), (0, 1), (0, 2)], 5), Err(EditError::Transition));
+    println!("striamovesetcarry: set +5 carries 25/45 + xfade 85; half-moved join Transition");
+}
+
+/// The words ride it with no change of their own: `nudge+` on V1's three clips is one step with both transitions; on
+/// {B, C} it is refused `Transition`; `move-here` at playhead 10 lands the three-clip set (and its transitions) at 10.
+#[test]
+fn striamovesetcarry_the_editor_moves_a_transitioned_set() {
+    use timeline_core::editor::EditorState;
+    let three_clips = [(0, 0), (0, 1), (0, 2)];
+    let mut st = EditorState::new(three());
+    st.select_many(&three_clips, false);
+    assert_eq!(st.verb("nudge+"), Some(Ok(())));
+    assert_eq!(ats(&st.timeline), vec![(21, 9, TransitionKind::Dissolve), (41, 9, WIPE)]);
+    assert_eq!((st.undo_depth(), st.set.clone()), (1, three_clips.to_vec()));
+    let mut bc = EditorState::new(three());
+    bc.select_many(&[(0, 1), (0, 2)], false);
+    assert_eq!(bc.verb("nudge+"), Some(Err(EditError::Transition)));
+    assert_eq!((&bc.timeline, bc.undo_depth()), (&three(), 0));
+    let mut here = EditorState::new(three());
+    here.select_many(&three_clips, false);
+    here.seek(10);
+    assert_eq!(here.verb("move-here"), Some(Ok(())));
+    assert_eq!(ats(&here.timeline), vec![(30, 9, TransitionKind::Dissolve), (50, 9, WIPE)]);
+    assert_eq!(here.timeline.tracks[0].clips.iter().map(|c| c.at).collect::<Vec<_>>(), vec![10, 30, 50]);
+    assert_eq!(here.undo_depth(), 1);
+    println!("striamovesetcarry: nudge+ on three clips one step; {{B,C}} refused Transition; move-here lands at 10");
+}

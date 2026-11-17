@@ -240,11 +240,11 @@ impl EditorState {
         self.deselect();
         Ok(())
     }
-    /// Move every selected clip by `delta` ticks on its own track (`Timeline::move_many`, ONE edit; refused whole if any
+    /// Move every selected clip by `delta` ticks on its own track (`Timeline::move_riding`, ONE edit; refused whole if any
     /// would overlap). The set and the primary follow their clips.
     pub fn move_set(&mut self, delta: i64) -> Result<(), EditError> {
         let primary = self.selection.ok_or(EditError::NoClip)?;
-        let tl = match self.pair_pick() { Some((t, i)) => self.timeline.move_pair(t, i, delta)?, None => self.timeline.move_many(&self.set, delta)? };
+        let tl = self.timeline.move_riding(&self.set, delta)?; // STRIAMOVESETCARRY (SR9301): every set rides the joins between its own clips
         let at = |st: &EditorState, (t, i): (usize, usize)| st.timeline.tracks[t].clips[i].at + delta;
         let landed: Vec<(usize, i64)> = self.set.iter().map(|&p| (p.0, at(self, p))).collect();
         let p_at = (primary.0, at(self, primary));
@@ -464,9 +464,8 @@ impl EditorState {
 
 // ---- NLE3ETRIMSTRETCH (LEDGER SR692): the ripple trim and the transitioned pair's move from the editor (named tail block) ----
 // `rtrim <in|out> <delta>` rides THE verb dispatch both faces call: the selected clip's edge moves by `delta` source ticks
-// through `Timeline::ripple_trim_in` / `ripple_trim_out` (later clips of its track follow; ONE commit). `move_set` moves a
-// set that is exactly a transitioned pair (two butted clips of one track with a two-clip transition on their cut) through
-// `Timeline::move_pair`, so the transition goes with them; any other set is `move_many` as before.
+// through `Timeline::ripple_trim_in` / `ripple_trim_out` (later clips of its track follow; ONE commit). `move_set` moves
+// every set through `Timeline::move_riding` (STRIAMOVESETCARRY SR9301), so a transitioned pair's transition goes with them.
 impl EditorState {
     /// The ripple twin of [`EditorState::trim`]: the selected clip's in or out point by `delta` source ticks, keeping its
     /// start; the rest of its track follows.
@@ -479,16 +478,6 @@ impl EditorState {
         };
         let tl = tl.linked(track, idx, |t, k, i, m| match edge { Edge::In => t.ripple_trim_in(k, i, m.src_in + delta), Edge::Out => t.ripple_trim_out(k, i, m.src_out + delta) })?; self.commit(tl)?; // STRIALINKTRIM (SR910): every link mate ripple-trims by the same source delta, all-or-nothing (lib.rs tail)
         Ok(())
-    }
-    /// The set as a transitioned pair: `(track, outgoing index)` when it is exactly clips `i` and `i + 1` of one track,
-    /// butted, with a two-clip (not BL) transition on their cut.
-    fn pair_pick(&self) -> Option<(usize, usize)> {
-        let [(t, i), (u, j)] = self.set[..] else { return None };
-        let tr = self.timeline.tracks.get(t)?;
-        let (o, n) = (tr.clips.get(i)?, tr.clips.get(j)?);
-        let cut = o.end();
-        let ok = t == u && j == i + 1 && n.at == cut && tr.transitions.iter().any(|x| x.at == cut && !x.from_black && !x.to_black);
-        ok.then_some((t, i))
     }
     /// The `rtrim` words of [`EditorState::verb`].
     fn rtrim_verb(&mut self, v: &str) -> Result<(), EditError> {
@@ -9428,7 +9417,7 @@ impl EditorState {
 // ---- STRIAMOVETOPLAYHEAD (LEDGER SR9287): the selection to the playhead (named tail block) ----
 // `move-here` moves the whole selection as one block so its earliest start lands on the playhead, `move-here end` so its
 // latest end lands there. The move is the drag's own ([`crate::view::Drag::finish`]'s split): a set of more than one
-// through [`EditorState::move_set`] (one `move_many` / `move_pair` transaction, every track), a single clip through
+// through [`EditorState::move_set`] (one `move_riding` transaction, every track), a single clip through
 // [`EditorState::move_selected`] (`move_clip`, its transitions retargeted); ONE commit. Refused by the op's own name: an
 // overlap `Overlap`, a start below 0 `Negative`, a pinned transition `Transition`, nothing selected `NoClip`. A delta of
 // 0 commits nothing. Owed: NLE-MOVE-TO-PLAYHEAD-KEY (a KEYS binding and the kernel Player's `EDIT_KEYS` byte).
