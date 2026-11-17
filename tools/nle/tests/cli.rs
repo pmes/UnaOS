@@ -114,7 +114,7 @@ fn cli_no_verb_prints_usage() {
         assert_eq!(code, 2, "{road:?}: usage exits 2");
         assert_eq!(out, "", "{road:?}: nothing on stdout");
         let lines: Vec<&str> = err.lines().collect();
-        assert_eq!(lines.len(), 6, "{road:?}: six usage lines: {err}"); // NLECLIPASS2VALUE (SR821): + `nle completions`
+        assert_eq!(lines.len(), 7, "{road:?}: seven usage lines: {err}"); // STRIACLIRANGETC (SR9186): + `nle marks`; NLECLIPASS2VALUE (SR821): + `nle completions`
         assert_eq!(lines[0], USAGE_FIRST, "{road:?}");
         for (l, head) in lines[1..].iter().zip(["       nle render ", "       nle export ", "       nle --make-src ", "       nle size ", "       nle completions "]) {
             assert!(l.starts_with(head), "{road:?}: {l:?} starts {head:?}");
@@ -246,7 +246,7 @@ fn cli_help_exits_zero_on_stdout() {
         let (code, out, err) = nle(road);
         assert_eq!(code, 0, "{road:?}: a person asked for it, exit 0");
         assert_eq!(err, "", "{road:?}: nothing on stderr");
-        assert_eq!(out.lines().count(), 6, "{road:?}: six usage lines: {out}"); // NLECLIPASS2VALUE (SR821): + `nle completions`
+        assert_eq!(out.lines().count(), 7, "{road:?}: seven usage lines: {out}"); // STRIACLIRANGETC (SR9186): + `nle marks`; NLECLIPASS2VALUE (SR821): + `nle completions`
         assert_eq!(out.lines().next(), Some(USAGE_FIRST), "{road:?}");
         assert_eq!(out, usage, "{road:?}: stdout carries the same usage `nle` prints on stderr");
     }
@@ -308,7 +308,7 @@ fn cli_unknown_word_did_you_mean() {
         let (code, stdout, err) = nle(road);
         assert_eq!((code, stdout.as_str()), (2, ""), "{road:?}");
         let lines: Vec<&str> = err.lines().collect();
-        assert_eq!(lines.len(), 7, "{road:?}: the hint and six usage lines: {err}"); // NLECLIPASS2VALUE (SR821): + `nle completions`
+        assert_eq!(lines.len(), 8, "{road:?}: the hint and seven usage lines: {err}"); // STRIACLIRANGETC (SR9186): + `nle marks`; NLECLIPASS2VALUE (SR821): + `nle completions`
         assert_eq!(lines[0], "nle: exprot: unknown verb; did you mean export?", "{road:?}");
         assert_eq!(lines[1], USAGE_FIRST, "{road:?}");
         assert!(!out.exists(), "{road:?}: nothing written");
@@ -368,7 +368,7 @@ fn cli_completions_scripts() {
     let (code, out, err) = nle(&["completoins", "bash"]);
     assert_eq!((code, out.as_str()), (2, ""));
     let lines: Vec<&str> = err.lines().collect();
-    assert_eq!(lines.len(), 7, "the hint and six usage lines: {err}");
+    assert_eq!(lines.len(), 8, "the hint and seven usage lines: {err}"); // STRIACLIRANGETC (SR9186): + `nle marks`
     assert_eq!(lines[0], "nle: completoins: unknown verb; did you mean completions?");
     assert_eq!(lines[1], USAGE_FIRST);
     assert_eq!(lines[6], "       nle completions bash|zsh|fish");
@@ -657,7 +657,7 @@ fn striaclirange_range_refused_by_name() {
         ("30..10", "nle: --range 30..10: the in mark is not before the out mark"),
         ("10..10", "nle: --range 10..10: the in mark is not before the out mark"),
         ("-5..10", "nle: --range -5..10: negative time"),
-        ("x", "nle: --range x: IN..OUT in ticks expected"),
+        ("x", "nle: --range x: IN..OUT in ticks or HH:MM:SS:FF expected"), // STRIACLIRANGETC (SR9186): the timecode form named
     ];
     for (i, (v, want)) in refusals.into_iter().enumerate() {
         let out = dir.join(format!("out{i}"));
@@ -671,4 +671,73 @@ fn striaclirange_range_refused_by_name() {
     let (code, stdout, err) = run("render", &past, &srcs, &["--out", &st]);
     assert_eq!((code, err.as_str(), stdout.as_str()), (1, "nle: render: the marks 40..50 are past the timeline's end 35\n", ""));
     assert!(!dir.join("r.rgba").exists(), "refused before the files are made");
+}
+
+// ---- STRIACLIRANGETC (LEDGER SR9186): --range timecodes and `nle marks` (named tail block) ----
+
+/// `--range` takes a pair of `HH:MM:SS:FF` timecodes at the timeline's 25 fps: `00:00:00:10..00:00:01:05` is ticks 10..30
+/// (20 frames, `nle: export ticks 10..30`), `00:00:00:05..00:00:00:08` schedules 3 video steps, as the tick pairs do.
+#[test]
+fn striaclirangetc_range_takes_timecodes() {
+    let (dir, edl, srcs) = fixture("striaclirangetc-tc");
+    let out = dir.join("out");
+    let (code, stdout, err) = export(&edl, &srcs, &out, &["--video", "raw", "--range", "00:00:00:10..00:00:01:05"]);
+    assert_eq!(code, 0, "{err}");
+    assert!(stdout.starts_with("{\"codec\":\"raw\",\"frames\":20,"), "{stdout}");
+    assert!(err.lines().any(|l| l == "nle: export ticks 10..30"), "{err}");
+    let (code, stdout, err) = run("schedule", &edl, &srcs, &["--range", "00:00:00:05..00:00:00:08"]);
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(v_lines(&stdout).len(), 3, "{stdout}");
+    assert!(err.lines().any(|l| l == "nle: schedule ticks 5..8"), "{err}");
+}
+
+/// A mixed pair, a frame field at or past the fps, and a drop-frame side are each refused by name, exit 1, before the
+/// output dir is made.
+#[test]
+fn striaclirangetc_tc_refused_by_name() {
+    let (dir, edl, srcs) = fixture("striaclirangetc-refused");
+    let refusals: [(&str, &str); 4] = [
+        ("10..00:00:01:05", "nle: --range 10..00:00:01:05: a mixed pair: both ticks or both HH:MM:SS:FF"),
+        ("00:00:00:10..30", "nle: --range 00:00:00:10..30: a mixed pair: both ticks or both HH:MM:SS:FF"),
+        ("00:00:00:30..00:00:01:00", "nle: --range 00:00:00:30..00:00:01:00: 00:00:00:30: not HH:MM:SS:FF at 25 fps"),
+        ("00:00:00;10..00:00:01:00", "nle: --range 00:00:00;10..00:00:01:00: 00:00:00;10: drop-frame timecode is not supported"),
+    ];
+    for (i, (v, want)) in refusals.into_iter().enumerate() {
+        let out = dir.join(format!("out{i}"));
+        let (code, stdout, err) = export(&edl, &srcs, &out, &["--video", "raw", "--range", v]);
+        assert_eq!((code, err.as_str(), stdout.as_str()), (1, format!("{want}\n").as_str(), ""), "{v}");
+        assert!(!out.exists(), "{v}: refused before the output dir is made");
+    }
+}
+
+/// `nle marks` prints ONE JSON line, exit 0, nothing on stderr: a document marked 10..30 with markers at 5 and 25; an
+/// unmarked one (null marks, the whole 0..35); marks past the end (the range refused by the face's words, still exit 0).
+/// The verb is in the usage, and a near miss names it.
+#[test]
+fn striaclirangetc_marks_prints_json() {
+    let (dir, edl, _) = fixture("striaclirangetc-marks");
+    let marked = marked_edl(&dir, "marked.edl", "10 30");
+    let (code, stdout, err) = nle(&["marks", &marked]);
+    assert_eq!((code, err.as_str()), (0, ""), "{stdout}");
+    assert_eq!(
+        stdout,
+        "{\"fps\":25,\"end\":35,\"marks\":{\"in\":10,\"out\":30,\"in_tc\":\"00:00:00:10\",\"out_tc\":\"00:00:01:05\"},\"range\":{\"in\":10,\"out\":30,\"in_tc\":\"00:00:00:10\",\"out_tc\":\"00:00:01:05\",\"whole\":false},\"markers\":[{\"t\":5,\"tc\":\"00:00:00:05\",\"name\":\"Intro\"},{\"t\":25,\"tc\":\"00:00:01:00\",\"name\":\"End\"}]}\n"
+    );
+    let (code, stdout, err) = nle(&["marks", &edl]);
+    assert_eq!((code, err.as_str()), (0, ""), "{stdout}");
+    assert_eq!(
+        stdout,
+        "{\"fps\":25,\"end\":35,\"marks\":{\"in\":null,\"out\":null,\"in_tc\":null,\"out_tc\":null},\"range\":{\"in\":0,\"out\":35,\"in_tc\":\"00:00:00:00\",\"out_tc\":\"00:00:01:10\",\"whole\":true},\"markers\":[]}\n"
+    );
+    let past = marked_edl(&dir, "past.edl", "40 50");
+    let (code, stdout, err) = nle(&["marks", &past]);
+    assert_eq!((code, err.as_str()), (0, ""), "{stdout}");
+    assert!(stdout.contains("\"range\":{\"in\":40,\"out\":40,\"in_tc\":\"00:00:01:15\",\"out_tc\":\"00:00:01:15\",\"whole\":false,\"refused\":\"the marks 40..50 are past the timeline's end 35\"}"), "{stdout}");
+    let (code, out, err) = nle(&["marks", &edl, "--fps", "x"]);
+    assert_eq!((code, err.as_str(), out.as_str()), (1, "nle: --fps x: not a whole number within 0..=4294967295\n", ""));
+    assert_eq!(usage_text().lines().last(), Some("       nle marks <edl> [--fps N]"));
+    let (code, _, err) = nle(&["mark", &edl]);
+    assert_eq!(code, 2);
+    assert_eq!(err.lines().next(), Some("nle: mark: unknown verb; did you mean marks?"), "{err}");
+    println!("striaclirangetc: marks marked / unmarked / past printed");
 }

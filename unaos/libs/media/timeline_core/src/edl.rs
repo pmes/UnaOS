@@ -2147,5 +2147,27 @@ mod striaentrywords_tests {
         let built = (1..=999u16).filter_map(WipeDir::from_code).count();
         assert_eq!(codes.len(), 1 + built);
         assert!(codes.contains(&String::from("W001")) && !codes.contains(&String::from("C")));
+// ---- STRIACLIRANGETC (LEDGER SR9186): THE timecode parser for a caller outside the document text (named tail block) ----
+/// STRIACLIRANGETC (SR9186): ticks for `HH:MM:SS:FF` at `fps` through the ONE parser [`parse_tc`] (line 0: no document
+/// line); `nle --range` reads its timecode pairs here. Refused: drop-frame `;` ([`EdlError::DropFrame`]), anything else
+/// that is not a non-drop timecode at `fps` ([`EdlError::Timecode`]).
+pub fn tc_ticks(s: &str, fps: u32) -> Result<i64, EdlError> {
+    parse_tc(s, fps, 0)
+}
+
+#[cfg(test)]
+mod striaclirangetc_tests {
+    use super::*;
+
+    /// STRIACLIRANGETC M3: `tc_ticks` inverts `timecode`; a drop-frame or out-of-range field is refused by name.
+    #[test]
+    fn striaclirangetc_tc_ticks_round_trips() {
+        for t in [0, 1, 24, 25, 30, 1499, 90_000] {
+            assert_eq!(tc_ticks(&timecode(t, 25), 25), Ok(t), "{t}");
+        }
+        assert_eq!(tc_ticks("00:00:01:05", 25), Ok(30));
+        assert_eq!(tc_ticks("00:00:00;10", 25), Err(EdlError::DropFrame { line: 0 }));
+        assert_eq!(tc_ticks("00:00:00:25", 25), Err(EdlError::Timecode { line: 0 }));
+        assert_eq!(tc_ticks("00:00:10", 25), Err(EdlError::Timecode { line: 0 }));
     }
 }

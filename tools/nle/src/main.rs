@@ -11,7 +11,12 @@
 //! nle --make-src <out.mp4> <base> [frames] [fps]
 //! nle size <edl> <reel> <letterbox|fill|stretch|adopt> [--fps N]
 //! nle completions bash|zsh|fish
+//! nle marks <edl> [--fps N]
 //! ```
+//!
+//! STRIACLIRANGETC (SR9186): `--range IN..OUT` takes ticks or a pair of `HH:MM:SS:FF` timecodes at the timeline's rate
+//! (`edl::tc_ticks`, the ONE parser; a mixed pair is refused by name). `marks` prints the document's `* UNA MARK` marks,
+//! the range `export` would render and every marker as one JSON line (ticks and timecodes), exit 0.
 //!
 //! `size` (NLESIZEPOLICYUI, LEDGER SR402) sets a reel's size policy through the editor's ONE verb dispatch
 //! (`timeline_core::editor::EditorState::verb`, `size <reel> <policy>`) and writes the EDL back through the ONE writer
@@ -106,7 +111,7 @@ fn main() {
         std::fs::write(out, synth_source(base, frames, fps)).unwrap_or_else(|e| die(format!("{out}: {e}")));
         return;
     }
-    if args.first().map(String::as_str) == Some("size") { size_verb(&args[1..]); return; } // NLESIZEPOLICYUI (SR402): the reel's size policy into the EDL (file tail)
+    if args.first().map(String::as_str) == Some("size") { size_verb(&args[1..]); return; } if args.first().map(String::as_str) == Some("marks") { marks_verb(&args[1..]); return; } // STRIACLIRANGETC (SR9186): `nle marks <edl>` prints the marks, range and markers as one JSON line (file tail); NLESIZEPOLICYUI (SR402): the reel's size policy into the EDL (file tail)
     if args.first().map(String::as_str) == Some("completions") { let sh = value(&mut args[1..].iter(), "completions"); print!("{}", completions(&sh).unwrap_or_else(|| bad("completions", &sh, "one of bash|zsh|fish"))); return; } if args.first().map(String::as_str) == Some("frame") { frame_verb(&args[1..]); return; } // STRIAEXPORTFRAME (SR830): the frame at a tick as a PNG (file tail)
     if help_asked(&args) { usage_to(&mut std::io::stdout(), 0) } verb_hint(&args); let (Some(verb), Some(edl_path)) = (args.first(), args.get(1)) else { usage() }; // NLECLIREFUSALSBYNAME (SR801): `nle help` / `--help` / `<verb> --help` print the usage on stdout, exit 0 (file tail); NLECLIPASS2VALUE (SR821): `nle completions <shell>` prints the script on stdout, exit 0 (file tail)
     let (mut fps, mut out, mut srcs) = (25u32, None::<String>, Vec::new());
@@ -403,6 +408,7 @@ fn usage_to(w: &mut dyn Write, code: i32) -> ! {
     let _ = writeln!(w, "       nle --make-src <out.mp4> <base> [frames] [fps]");
     let _ = writeln!(w, "       nle size <edl> <reel> <letterbox|fill|stretch|adopt> [--fps N]");
     let _ = writeln!(w, "       nle completions bash|zsh|fish");
+    let _ = writeln!(w, "       nle marks <edl> [--fps N]"); // STRIACLIRANGETC (SR9186): the marks print
     let _ = w.flush();
     std::process::exit(code)
 }
@@ -416,7 +422,7 @@ const FLAGS: [&str; 28] = [
 ];
 
 /// NLECLIDIDYOUMEAN (SR816): the words `main` reads as its first argument, in the usage's order (NLECLIPASS2VALUE SR821: `completions`).
-const VERBS: [&str; 8] = ["schedule", "render", "export", "size", "--make-src", "completions", "help", "--help"];
+const VERBS: [&str; 9] = ["schedule", "render", "export", "size", "--make-src", "completions", "marks", "help", "--help"]; // STRIACLIRANGETC (SR9186): `marks`
 
 /// NLECLIDIDYOUMEAN (SR816): the farthest a word may be from a candidate and still be named (git's autocorrect suggests
 /// within a bound too; ours is plain distance, ONE candidate).
@@ -560,8 +566,8 @@ fn export_span(verb: &str, tl: &Timeline, whole: std::ops::Range<i64>, all: bool
         return whole;
     }
     if let Some(v) = explicit {
-        let ticks = v.split_once("..").and_then(|(a, b)| Some((a.parse::<i64>().ok()?, b.parse::<i64>().ok()?)));
-        let Some((a, b)) = ticks else { bad("--range", v, "IN..OUT in ticks expected") };
+        let ticks = range_ticks(tl, v); // STRIACLIRANGETC (SR9186): ticks or a timecode pair through edl::tc_ticks, a mixed pair refused by name (file tail)
+        let Some((a, b)) = ticks else { bad("--range", v, "IN..OUT in ticks or HH:MM:SS:FF expected") };
         let doc = tl.set_marks((Some(a), Some(b))).unwrap_or_else(|e| bad("--range", v, &e.to_string()));
         let r = doc.export_range().unwrap_or(a..b);
         doc.range_check(&Some(r.clone())).unwrap_or_else(|e| bad("--range", v, &e));
@@ -572,4 +578,69 @@ fn export_span(verb: &str, tl: &Timeline, whole: std::ops::Range<i64>, all: bool
     tl.range_check(&Some(r.clone())).unwrap_or_else(|e| die(format!("{verb}: {e}")));
     eprintln!("nle: {verb} ticks {}..{}", r.start, r.end);
     r
+}
+
+// ---- STRIACLIRANGETC (LEDGER SR9186): --range timecodes and the `marks` print (named tail block) ----
+/// STRIACLIRANGETC (SR9186): `--range`'s pair in ticks — both sides ticks (`None` when either does not parse: the caller's
+/// refusal), or both `HH:MM:SS:FF` at the timeline's fps through `edl::tc_ticks` (the ONE parser). Refused by name, exit 1:
+/// a mixed pair, a timecode on a timeline with no integer fps, a drop-frame or malformed side.
+fn range_ticks(tl: &Timeline, v: &str) -> Option<(i64, i64)> {
+    let (a, b) = v.split_once("..")?;
+    match (a.contains(':'), b.contains(':')) {
+        (false, false) => Some((a.parse::<i64>().ok()?, b.parse::<i64>().ok()?)),
+        (true, true) => {
+            let Some(fps) = tl.fps() else { bad("--range", v, "a timecode needs an integer-fps timeline") };
+            let side = |t: &str| match edl::tc_ticks(t, fps) {
+                Ok(n) => n,
+                Err(edl::EdlError::DropFrame { .. }) => bad("--range", v, &format!("{t}: drop-frame timecode is not supported")),
+                Err(_) => bad("--range", v, &format!("{t}: not HH:MM:SS:FF at {fps} fps")),
+            };
+            Some((side(a), side(b)))
+        }
+        _ => bad("--range", v, "a mixed pair: both ticks or both HH:MM:SS:FF"),
+    }
+}
+
+/// STRIACLIRANGETC (SR9186): `nle marks <edl> [--fps N]` — plumbing only: the EDL parsed by the ONE reader, then ONE JSON
+/// line on stdout, exit 0: `fps`, `end`, the `* UNA MARK` marks (`in` / `out`, `null` unset, with `*_tc`), the range
+/// `export` renders (`Timeline::export_range`, else `0..end` with `whole`; a `range_check` refusal as `refused`) and every
+/// marker in tick order (stria-view's `{"t","name"}` shape and `"` shown `'` rule, `colour` / `len` when not the default).
+/// Every timecode is `null` when the timeline has no integer fps. A bad file or EDL: `nle: <path>: <e>`, exit 1.
+fn marks_verb(args: &[String]) {
+    let Some(path) = args.first() else { usage() };
+    let fps = match &args[1..] {
+        [] => 25,
+        [f, n] if f == "--fps" => n.parse().unwrap_or_else(|_| bad("--fps", n, &what("--fps"))),
+        _ => usage(),
+    };
+    let text = std::fs::read_to_string(path).unwrap_or_else(|e| die(format!("{path}: {e}")));
+    let tl = edl::parse(&text, fps).unwrap_or_else(|e| die(format!("{path}: {e}")));
+    let rate = tl.fps();
+    let tc = |t: i64| rate.map_or_else(|| "null".to_string(), |f| format!("\"{}\"", edl::timecode(t, f)));
+    let opt = |m: Option<i64>| m.map_or_else(|| "null".to_string(), |t| t.to_string());
+    let opt_tc = |m: Option<i64>| m.map_or_else(|| "null".to_string(), tc);
+    let (a, b) = tl.marks;
+    let marks = format!("{{\"in\":{},\"out\":{},\"in_tc\":{},\"out_tc\":{}}}", opt(a), opt(b), opt_tc(a), opt_tc(b));
+    let ranged = tl.export_range();
+    let refused = match tl.range_check(&ranged) {
+        Ok(()) => String::new(),
+        Err(e) => format!(",\"refused\":\"{}\"", e.replace('"', "'")),
+    };
+    let r = ranged.clone().unwrap_or(0..tl.end());
+    let range = format!("{{\"in\":{},\"out\":{},\"in_tc\":{},\"out_tc\":{},\"whole\":{}{refused}}}", r.start, r.end, tc(r.start), tc(r.end), ranged.is_none());
+    let markers: Vec<String> = tl
+        .markers
+        .iter()
+        .map(|m| {
+            let mut s = format!("{{\"t\":{},\"tc\":{},\"name\":\"{}\"", m.at, tc(m.at), m.name.replace('"', "'"));
+            if m.colour != 0 {
+                s += &format!(",\"colour\":\"{}\"", timeline_core::MARKER_COLOURS.get(usize::from(m.colour)).copied().unwrap_or("?"));
+            }
+            if m.len != 0 {
+                s += &format!(",\"len\":{}", m.len);
+            }
+            s + "}"
+        })
+        .collect();
+    println!("{{\"fps\":{},\"end\":{},\"marks\":{marks},\"range\":{range},\"markers\":[{}]}}", rate.map_or_else(|| "null".to_string(), |f| f.to_string()), tl.end(), markers.join(","));
 }
