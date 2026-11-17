@@ -305,7 +305,7 @@ impl EditorState {
 /// NLE6KEYSLABELS (rmbp-ledger B968): `zoom0` puts the zoom back to [`ZOOM_DEFAULT`] (the kernel's `0` key).
 impl EditorState {
     pub fn verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
-        let ph = self.playhead; if let Some(r) = self.size_verb(v) { return Some(r); } if let Some(r) = self.look_verb(v) { return Some(r); } if let Some(r) = self.marker_verb(v) { return Some(r); } if let Some(r) = self.jump_verb(v) { return Some(r); } if let Some(r) = self.marker_style_verb(v) { return Some(r); } if let Some(r) = self.marker_clips_verb(v) { return Some(r); } if let Some(r) = self.marker_selection_verb(v) { return Some(r); } // STRIAMARKERSELECTION (SR9418): `marker-selection` (file tail); STRIAMARKERCLIPS (SR9396): `marker-clips` (file tail); STRIAMARKERJUMPKEYSNEXT (SR984): `marker colour` / `marker range` (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` (file tail); NLESIZEPOLICYUI (SR402): the `size` words (file tail)
+        let ph = self.playhead; if let Some(r) = self.size_verb(v) { return Some(r); } if let Some(r) = self.look_verb(v) { return Some(r); } if let Some(r) = self.marker_verb(v) { return Some(r); } if let Some(r) = self.jump_verb(v) { return Some(r); } if let Some(r) = self.marker_style_verb(v) { return Some(r); } if let Some(r) = self.marker_clips_verb(v) { return Some(r); } if let Some(r) = self.marker_selection_verb(v) { return Some(r); } if let Some(r) = self.marker_every_verb(v) { return Some(r); } // STRIAMARKEREVERY (SR9459): `marker-every <seconds>` (file tail); STRIAMARKERSELECTION (SR9418): `marker-selection` (file tail); STRIAMARKERCLIPS (SR9396): `marker-clips` (file tail); STRIAMARKERJUMPKEYSNEXT (SR984): `marker colour` / `marker range` (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` (file tail); NLESIZEPOLICYUI (SR402): the `size` words (file tail)
         Some(match v {
             "prev" => {
                 self.nudge(-1);
@@ -1531,5 +1531,147 @@ mod striamarkerselection_tests {
         assert_eq!(s.marker_clips(), Ok(2), "marker-clips marks the rest of the selection's track through mark_starts");
         assert_eq!(s.undo_depth(), 2);
         assert!(!marker_selection_word("marker-select") && marker_selection_word(" marker-selection "));
+    }
+}
+
+// ---- STRIAMARKEREVERY (LEDGER SR9459): marker-every drops a marker every N seconds (named tail block) ----
+// `marker-every <seconds>` (whole seconds, 1 to 600) plans a grid of ticks every `seconds * fps` from the in mark to the
+// out mark when both are set, else from tick 0 to the timeline's end (the first at the start tick, none at or past the
+// end tick), and hands the WHOLE grid to SR9418's ONE mark loop `EditorState::mark_starts` (it skips marked ticks, names
+// `M<n>` by THE naming rule, ONE commit, nothing to add `EditError::Marker`). The plan refuses by name (`MarkerEvery`):
+// a bare word or a bad number, no whole frame rate, an empty timeline with no range, more than `MARKER_EVERY_MAX`
+// markers to add; through `EditorState::verb` each plan refusal is `EditError::Marker` with no commit (the host face words
+// them from `marker_every_ticks` first). The kernel Player binds no byte to this word.
+
+/// STRIAMARKEREVERY (SR9459): the most markers one `marker-every` adds.
+pub const MARKER_EVERY_MAX: usize = 500;
+/// STRIAMARKEREVERY (SR9459): the whole seconds `marker-every` takes.
+pub const MARKER_EVERY_SECS: core::ops::RangeInclusive<u32> = 1..=600;
+
+/// STRIAMARKEREVERY (SR9459): why [`EditorState::marker_every_ticks`] plans no grid.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MarkerEvery {
+    /// A bare word or a number outside [`MARKER_EVERY_SECS`].
+    Seconds,
+    /// The time base is not `1/fps`: seconds do not map to whole ticks.
+    NoRate,
+    /// No range marked and nothing on the timeline.
+    Empty,
+    /// More than [`MARKER_EVERY_MAX`] markers would be added (the count).
+    TooMany(usize),
+}
+
+/// STRIAMARKEREVERY (SR9459): `marker-every [<seconds>]`: `None` for any other word; `Some(Some(n))` for exactly one
+/// argument in [`MARKER_EVERY_SECS`]; `Some(None)` for a bare word or a bad argument.
+pub fn marker_every_word(v: &str) -> Option<Option<u32>> {
+    let mut w = v.split_ascii_whitespace();
+    if w.next() != Some("marker-every") {
+        return None;
+    }
+    Some(match (w.next(), w.next()) {
+        (Some(n), None) => n.parse::<u32>().ok().filter(|n| MARKER_EVERY_SECS.contains(n)),
+        _ => None,
+    })
+}
+
+impl EditorState {
+    /// STRIAMARKEREVERY (SR9459): the grid of `marker-every <secs>`: every `secs * fps` ticks over the export range when
+    /// both marks are set, else over `0..end`, ascending (ticks already marked included: [`Self::mark_starts`] skips
+    /// them). Refused: `None` seconds, no whole frame rate, an empty range, more than [`MARKER_EVERY_MAX`] to add.
+    pub fn marker_every_ticks(&self, secs: Option<u32>) -> Result<Vec<i64>, MarkerEvery> {
+        let secs = secs.ok_or(MarkerEvery::Seconds)?;
+        let fps = self.timeline.fps().ok_or(MarkerEvery::NoRate)?;
+        let (start, end) = match self.timeline.marks {
+            (Some(i), Some(o)) => (i, o),
+            _ => (0, self.timeline.end()),
+        };
+        if end <= start {
+            return Err(MarkerEvery::Empty);
+        }
+        let step = i64::from(secs) * i64::from(fps);
+        let grid = ((end - start + step - 1) / step) as usize;
+        let marked = self.timeline.markers.iter().filter(|m| m.at >= start && m.at < end && (m.at - start) % step == 0).count();
+        let add = grid.saturating_sub(marked);
+        if add > MARKER_EVERY_MAX {
+            return Err(MarkerEvery::TooMany(add));
+        }
+        Ok((0..grid as i64).map(|k| start + k * step).collect())
+    }
+    /// STRIAMARKEREVERY (SR9459): a marker every `secs` seconds through [`Self::marker_every_ticks`] and THE mark loop
+    /// [`Self::mark_starts`]: ONE commit, the count added. A plan refusal or nothing to add is `Marker`, no commit.
+    pub fn marker_every(&mut self, secs: Option<u32>) -> Result<usize, EditError> {
+        let grid = self.marker_every_ticks(secs).map_err(|_| EditError::Marker)?;
+        self.mark_starts(&grid)
+    }
+    /// STRIAMARKEREVERY (SR9459): the word of [`EditorState::verb`]; `None` for any other word.
+    fn marker_every_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
+        let secs = marker_every_word(v)?;
+        Some(self.marker_every(secs).map(|_| ()))
+    }
+}
+
+#[cfg(test)]
+mod striamarkerevery_tests {
+    use super::*;
+    use crate::{Clip, Kind, Timebase, Timeline};
+
+    fn st(len: i64) -> EditorState {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", len + 10);
+        tl.add_track(Kind::Video);
+        tl.tracks[0].clips = alloc::vec![Clip::new(a, 0, len, 0)];
+        EditorState::new(tl)
+    }
+
+    /// STRIAMARKEREVERY M3: over the whole timeline (end 50) the 1 s grid is 0 and 25 (none at the end tick); a marked
+    /// tick is skipped and the rest named by the one rule in one undo step; again refuses with no commit; over the
+    /// marks 5..50 the grid is 5 and 30; undo takes the last go away.
+    #[test]
+    fn striamarkerevery_grid_whole_and_range_once() {
+        let mut s = st(50);
+        assert_eq!(s.marker_every_ticks(Some(1)), Ok(alloc::vec![0, 25]));
+        s.timeline = s.timeline.mark(25, "Keep").unwrap();
+        assert_eq!(s.verb("marker-every 1"), Some(Ok(())));
+        let got: Vec<(i64, &str)> = s.timeline.markers.iter().map(|m| (m.at, m.name.as_str())).collect();
+        assert_eq!(got, alloc::vec![(0, "M1"), (25, "Keep")]);
+        assert_eq!(s.undo_depth(), 1);
+        assert_eq!(s.verb("marker-every 1"), Some(Err(EditError::Marker)));
+        assert_eq!(s.undo_depth(), 1, "a refusal commits nothing");
+        s.timeline.marks = (Some(5), Some(50));
+        assert_eq!(s.marker_every_ticks(Some(1)), Ok(alloc::vec![5, 30]));
+        assert_eq!(s.marker_every(Some(1)), Ok(2));
+        let got: Vec<(i64, &str)> = s.timeline.markers.iter().map(|m| (m.at, m.name.as_str())).collect();
+        assert_eq!(got, alloc::vec![(0, "M1"), (5, "M2"), (25, "Keep"), (30, "M3")]);
+        assert_eq!(s.undo_depth(), 2);
+        s.undo();
+        assert_eq!(s.timeline.markers.len(), 2);
+    }
+
+    /// STRIAMARKEREVERY M3: the word table; each plan refusal by name, none commits; the cap counts what would be added.
+    #[test]
+    fn striamarkerevery_refusals_and_word() {
+        assert_eq!(marker_every_word("marker-every"), Some(None));
+        assert_eq!(marker_every_word(" marker-every 10 "), Some(Some(10)));
+        assert_eq!(marker_every_word("marker-every 600"), Some(Some(600)));
+        for bad in ["marker-every 0", "marker-every 601", "marker-every x", "marker-every 5 6", "marker-every -1"] {
+            assert_eq!(marker_every_word(bad), Some(None), "{bad}");
+        }
+        assert_eq!(marker_every_word("marker-everyone"), None);
+        assert_eq!(marker_every_word("marker-every5"), None);
+        let mut s = st(50);
+        assert_eq!(s.marker_every_ticks(None), Err(MarkerEvery::Seconds));
+        assert_eq!(s.verb("marker-every"), Some(Err(EditError::Marker)));
+        let mut e = EditorState::new(Timeline::new(25));
+        assert_eq!(e.marker_every_ticks(Some(1)), Err(MarkerEvery::Empty));
+        assert_eq!(e.marker_every(Some(1)), Err(EditError::Marker));
+        assert_eq!(e.undo_depth(), 0);
+        s.timeline.tb = Timebase { num: 1001, den: 30000 };
+        assert_eq!(s.marker_every_ticks(Some(1)), Err(MarkerEvery::NoRate));
+        assert_eq!(s.undo_depth(), 0);
+        let mut big = st(12550);
+        assert_eq!(big.marker_every_ticks(Some(1)), Err(MarkerEvery::TooMany(502)));
+        big.timeline = big.timeline.mark(0, "A").unwrap().mark(25, "B").unwrap();
+        assert_eq!(big.marker_every_ticks(Some(1)).map(|g| g.len()), Ok(502), "500 to add passes the cap");
+        assert_eq!(big.marker_every_ticks(Some(600)), Ok(alloc::vec![0]));
     }
 }

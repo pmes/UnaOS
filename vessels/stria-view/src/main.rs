@@ -185,7 +185,7 @@ fn token(face: &Face, tok: &str) -> Option<Vec<SMessage>> {
         }
         ["wheel", n] => SMessage::BrowserScroll(0.0, -nle_face::WHEEL_STEP * px(n)?, 0),
         [v] if nle_face::VERBS.contains(v) => SMessage::Input { target: SURFACE.into(), text: v.to_string() },
-        [w @ ("kind" | "ease"), arg] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {arg}") }, // NLETRANSITIONFACE (SR691): `kind:W007`, `ease:in`
+        [w @ ("kind" | "ease" | "marker-every"), arg] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {arg}") }, // STRIAMARKEREVERY (SR9459): `marker-every:<n>`; NLETRANSITIONFACE (SR691): `kind:W007`, `ease:in`
         ["help"] => SMessage::Input { target: SURFACE.into(), text: "help".into() }, // NLE5DKEYSHELP (SR744) / NLE5DKEYSHELPBUTTON (SR765): the keys help word and button
         _ => return None,
     };
@@ -524,6 +524,7 @@ fn transport() -> TetraNode {
         button("marker-first", "Marker |<"), button("marker-last", "Marker >|"), // STRIAMARKEREDGE (SR9354): the playhead to the first / last marker (view words)
         button("marker-clips", "Mark Clips"), // STRIAMARKERCLIPS (SR9396): a marker at every unmarked clip start on the target track (THE `marker-clips` verb)
         button("marker-selection", "Mark Selected"), // STRIAMARKERSELECTION (SR9418): a marker at every unmarked selected clip start (THE `marker-selection` verb)
+        button("marker-every 10", "Mark /10s"), // STRIAMARKEREVERY (SR9459): a marker every 10 s over the range or timeline (THE `marker-every` verb; `--do marker-every:<n>` for other counts)
         button("help", "?"), // NLE5DKEYSHELPBUTTON (SR765): the keys help overlay on / off (THE `help` verb, like `?`)
     ])
 }
@@ -974,8 +975,8 @@ mod striamarkerjumpkeysnext_tests {
     fn striamarkerjumpkeysnext_buttons_and_marker_style_json() {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let n = row.len();
-        assert!(matches!(&row[n - 3], TetraNode::Button { id, .. } if id == "marker colour"));
-        assert!(matches!(&row[n - 2], TetraNode::Button { id, .. } if id == "marker range"));
+        assert!(row.iter().position(|b| matches!(b, TetraNode::Button { id, .. } if id == "marker colour")).is_some_and(|i| i + 1 < n - 1), "marker colour before help"); // STRIAMARKEREVERY (SR9459): position-based, later buttons sit between it and help
+        assert!(row.iter().position(|b| matches!(b, TetraNode::Button { id, .. } if id == "marker range")).is_some_and(|i| i < n - 1 && matches!(&row[i - 1], TetraNode::Button { id, .. } if id == "marker colour")), "marker range right after marker colour, before help");
         assert!(matches!(row.last(), Some(TetraNode::Button { id, .. }) if id == "help"));
         let (tl, src) = nle_face::synth_fixture();
         let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
@@ -987,5 +988,29 @@ mod striamarkerjumpkeysnext_tests {
         assert!(face.verb("marker range"));
         assert_eq!(markers_json(&face), r#","markers":[{"t":12,"name":"M1","colour":"red","len":8}]"#);
         println!("striamarkerjumpkeysnext witness: {}", markers_json(&face));
+    }
+}
+
+// ---- STRIAMARKEREVERY (LEDGER SR9459): the Mark /10s button and the marker-every:<n> token (named tail block) ----
+
+#[cfg(test)]
+mod striamarkerevery_tests {
+    use super::*;
+
+    /// STRIAMARKEREVERY M3: the Mark /10s button sits before `?` and fires `marker-every 10`; `marker-every:1` on the
+    /// witness marks 0 and 25 (end 35) with no error; the bare word is refused naming the range.
+    #[test]
+    fn striamarkerevery_button_and_token() {
+        let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
+        let help = row.iter().position(|b| matches!(b, TetraNode::Button { id, .. } if id == "help")).expect("a help button");
+        let at = row.iter().position(|b| matches!(b, TetraNode::Button { id, .. } if id == "marker-every 10")).expect("a marker-every button");
+        assert!(at < help, "Mark /10s before help");
+        assert!(matches!(&row[at], TetraNode::Button { label, .. } if label == "Mark /10s"));
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        assert_eq!(drive(&mut face, "marker-every:1"), Vec::<String>::new());
+        assert_eq!(markers_json(&face), r#","markers":[{"t":0,"name":"M1"},{"t":25,"name":"M2"}]"#);
+        assert_eq!(drive(&mut face, "marker-every"), vec!["marker-every: give whole seconds from 1 to 600".to_string()]);
+        println!("striamarkerevery witness: {}", markers_json(&face));
     }
 }
