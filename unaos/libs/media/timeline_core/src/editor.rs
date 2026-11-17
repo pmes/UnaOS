@@ -11262,7 +11262,7 @@ impl EditorState {
     }
     /// STRIACLIPFILLGAP: the `fill-gap` word of [`EditorState::verb`]; `None` for any other word.
     fn fill_gap_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
-        match v { "fill-gap" => Some(self.fill_set(Edge::Out)), "fill-gap-before" => Some(self.fill_set(Edge::In)), "fill-gaps" => Some(self.fill_gaps().map(|_| ())), _ => None } // STRIAFILLGAPSALL (SR9420): `fill-gaps` over the selection's track (file tail)
+        match v { "fill-gap" => Some(self.fill_set(Edge::Out)), "fill-gap-before" => Some(self.fill_set(Edge::In)), "fill-gaps" => Some(self.fill_gaps().map(|_| ())), "fill-gaps-before" => Some(self.fill_gaps_on(Edge::In).map(|_| ())), _ => None } // STRIAFILLGAPSBEFORE (SR9446): `fill-gaps-before` the in-edge walk; STRIAFILLGAPSALL (SR9420): `fill-gaps` over the selection's track (file tail)
     }
 }
 
@@ -11971,13 +11971,13 @@ impl EditorState {
 // indices hold and each gap is measured against the next clip's unchanged start.
 impl EditorState {
     /// STRIAFILLGAPSALL: fill every gap on the primary selection's track, one commit; `(filled, skipped)`.
-    pub fn fill_gaps(&mut self) -> Result<(usize, usize), EditError> {
+    pub fn fill_gaps_on(&mut self, edge: Edge) -> Result<(usize, usize), EditError> { // STRIAFILLGAPSBEFORE (SR9446): the edge is a parameter, `fill_gaps` wraps it (file tail)
         let (t, _) = self.selection.ok_or(EditError::NoClip)?;
         let n = self.timeline.tracks.get(t).ok_or(EditError::NoTrack)?.clips.len();
         let mut tl = self.timeline.clone();
         let (mut filled, mut skipped, mut first) = (0usize, 0usize, None);
-        for i in (0..n.saturating_sub(1)).rev() {
-            match fill_step(&tl, (t, i), Edge::Out) {
+        for i in (0..n).rev() { // STRIAFILLGAPSBEFORE (SR9446): every clip; the out edge's last clip is NoGap in `fill_step`
+            match fill_step(&tl, (t, i), edge) {
                 Ok(next) => {
                     tl = next;
                     filled += 1;
@@ -11998,9 +11998,9 @@ impl EditorState {
 }
 
 /// STRIAFILLGAPSALL: the note for a `fill-gaps` that filled `filled` gaps and skipped `skipped`.
-pub fn fill_gaps_note(filled: usize, skipped: usize) -> alloc::string::String {
+pub fn fill_gaps_note(word: &str, filled: usize, skipped: usize) -> alloc::string::String { // STRIAFILLGAPSBEFORE (SR9446): the note names its word
     let skip = if skipped > 0 { alloc::format!(", {skipped} skipped") } else { alloc::string::String::new() };
-    alloc::format!("fill-gaps: {filled} gap{} filled{skip}", if filled == 1 { "" } else { "s" })
+    alloc::format!("{word}: {filled} gap{} filled{skip}", if filled == 1 { "" } else { "s" })
 
 // ---- STRIAATTRSSHOWWHICH (LEDGER SR9447): which families differ in the attrs note (named tail block) ----
 // NLE-ATTRS-SHOW-SET-WHICH. The parent's `attrs_show_set` counts the members that differ from the primary through
@@ -12044,5 +12044,15 @@ impl EditorState {
             m => alloc::format!("{} and {}", names[..m - 1].join(", "), names[m - 1]),
         };
         (k, alloc::format!(" in {list}"))
+}
+// ---- STRIAFILLGAPSBEFORE (LEDGER SR9446): `fill-gaps-before`, the in-edge twin of `fill-gaps` (named tail block) ----
+// `fill-gaps-before` extends the START of every clip on the primary selection's track back to the previous clip's end
+// (the first clip back to tick 0, as SR9379's `fill-gap-before`), each through `fill_step` with `Edge::In`
+// (`Timeline::trim_in` owns every refusal), in SR9420's ONE walk (`fill_gaps_on`, now taking the edge) and ONE commit.
+// A trim_in moves no clip's end, so last clip first every gap is measured against an unchanged end. `fill_gaps` keeps
+// its name for the out edge.
+    /// STRIAFILLGAPSBEFORE: SR9420's `fill-gaps` (the out edge) over [`EditorState::fill_gaps_on`]; `(filled, skipped)`.
+    pub fn fill_gaps(&mut self) -> Result<(usize, usize), EditError> {
+        self.fill_gaps_on(Edge::Out)
     }
 }
