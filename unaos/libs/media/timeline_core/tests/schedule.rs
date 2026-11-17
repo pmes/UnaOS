@@ -716,7 +716,7 @@ fn striaopacityrun_falls_back_without_a_lower_run() {
     let steps = schedule(&striaopacitykeys_stack(&[(0, 50), (5, 100)]), 0..30, &g).unwrap();
     assert!(steps[15..20].iter().all(|s| s.vmix.is_none()), "no later dip: no kept run");
     println!("striaopacityrun: no lower run, no later dip: as before");
-
+}
 // ---- STRIAKSTACKPAINT (LEDGER SR9143): a stack step's vmix text and the one one-tick video step (named tail block) ----
 
 /// On `striastack_three`: tick 12's line ends with B's vmix layer; `video_step` over `Gop` is the schedule's own tick-12

@@ -4278,6 +4278,7 @@ fn striaseqholes_set_seq_holes_one_commit() {
     assert_eq!(st.undo_depth(), 1, "a refusal commits nothing");
     st.undo();
     assert_eq!(st.timeline, tl, "undo restores the policy");
+}
 // ---- STRIAPOINTNAVALL (LEDGER SR9150): one refusal for every point word, and the one source-to-timeline map (named tail block) ----
 
 /// All four point words refuse "no point that way" with the ONE `EditError::NoPoint` at either end and on an unkeyed clip;

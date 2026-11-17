@@ -365,8 +365,8 @@ pub async fn serve(bus: Synapse, mut rx: tokio::sync::broadcast::Receiver<SMessa
                 Err(RecvError::Lagged(_)) => continue,
                 Err(RecvError::Closed) => break,
             },
-            _ = clock.tick(), if face.playing || face.exporting() || face.hover_pending() || face.autosave_pending() || face.info_pending() || face.meter_hold_pending() || face.loudness_pending() || face.slip_due() || face.thumbs_pending() proxying() || face.scrub_pending() || face.normalizing() || face.=> { // STRIATHUMBNAILS (SR839): and heads left undecoded; STRIAPROXYMEDIA (SR882): and a running proxy job; STRIAINFOREELHOVERDELAY (SR789): and a counting hover dwell; NLEFACEEXPORT (SR694): the clock also paints a running export's band; STRIAAUDIOSCRUBNEXT (SR988): and a refused scrub step owed its sound; STRIAPROXYWORKERSCAN (SR9132): and watched reel paths (the idle watch); STRIAPROXYIDLEWAKE (SR9153): watched reels wake on their own 1 s arm, not this clock; STRIATHUMBNAILS (SR839): and heads left undecoded; STRIAPROXYMEDIA (SR882): and a running proxy job; STRIAINFOREELHOVERDELAY (SR789): and a counting hover dwell; NLEFACEEXPORT (SR694): the clock also paints a running export's band
-                if face.tick() | face.export_tick() | face.thumbs_pending() | face.slip_tick() | face.loudness_tick() | face.autosave_tick() | face.proxy_tick() | face.normalize_tick() | face.normalize_progress() { // STRIATHUMBNAILS (SR839): an idle face paints its remaining heads on the clock // STRIAPROXYMEDIA (SR882): a finished proxy attaches and repaints; STRIANORMALIZELUFSMORE (SR9086): a running clip measure's progress line (file tail); STRIAPROXYWORKERSCAN (SR9132): an idle reload repaints, a quiet scan does not; STRIAPROXYIDLEWAKE (SR9153): the idle watch moved to its own arm; STRIAPROXYMEDIA (SR882): a finished proxy attaches and repaints; STRIATHUMBNAILS (SR839): an idle face paints its remaining heads on the clock
+            _ = clock.tick(), if face.playing || face.exporting() || face.hover_pending() || face.autosave_pending() || face.info_pending() || face.meter_hold_pending() || face.loudness_pending() || face.slip_due() || face.thumbs_pending() || face.proxying() || face.scrub_pending() || face.normalizing() => { // STRIAPROXYIDLEWAKE (SR9153): watched reels wake on their own 1 s arm, not this clock; STRIATHUMBNAILS (SR839): and heads left undecoded; STRIAPROXYMEDIA (SR882): and a running proxy job; STRIAINFOREELHOVERDELAY (SR789): and a counting hover dwell; NLEFACEEXPORT (SR694): the clock also paints a running export's band; STRIAAUDIOSCRUBNEXT (SR988): and a refused scrub step owed its sound; STRIAPROXYWORKERSCAN (SR9132): and watched reel paths (the idle watch)
+                if face.tick() | face.export_tick() | face.thumbs_pending() | face.slip_tick() | face.loudness_tick() | face.autosave_tick() | face.proxy_tick() | face.normalize_tick() | face.normalize_progress() { // STRIAPROXYIDLEWAKE (SR9153): the idle watch moved to its own arm; STRIATHUMBNAILS (SR839): an idle face paints its remaining heads on the clock // STRIAPROXYMEDIA (SR882): a finished proxy attaches and repaints; STRIANORMALIZELUFSMORE (SR9086): a running clip measure's progress line (file tail); STRIAPROXYWORKERSCAN (SR9132): an idle reload repaints, a quiet scan does not
                     for m in face.frames() { bus.fire(m); }
                 }
             }
@@ -540,7 +540,7 @@ impl Face {
             self.state.seek(d.origin_tick + d.delta);
             return true;
         }
-        let land = d.opacity_key_note(&self.gain_env_land(&d); let oland = self.state); let r = self.finish_drag(d).inspect(|_| self.gain_env_drag_note(land)).inspect(|_| self.opacity_key_drag_note(oland)); self.pan_drag_note(d.kind, &r); if let Err(e) = r{ if let Some(n) = land { note = Somen; } } { // STRIAGAINENVDRAG (SR9082): an envelope drag's note (file tail); STRIAOPACITYDRAGPT (SR9113): an opacity point drag's note (file tail); STRIAPANNEXT (SR994): a committed pan drag reads its pan on the note (file tail); STRIATRANSITIONKERNEL (SR9057): an edge drag's commit sets the length note (file tail); STRIAKOPACITYNOTE (SR9157): the finished opacity point drag's note, timeline_core's one fn (file tail)
+        let land = self.gain_env_land(&d); let oland = d.opacity_key_note(&self.state); let r = self.finish_drag(d).inspect(|_| self.gain_env_drag_note(land)).inspect(|_| { if let Some(n) = oland { self.note = Some(n); } }); self.pan_drag_note(d.kind, &r); if let Err(e) = r { // STRIAGAINENVDRAG (SR9082): an envelope drag's note (file tail); STRIAOPACITYDRAGPT (SR9113): an opacity point drag's note (file tail); STRIAPANNEXT (SR994): a committed pan drag reads its pan on the note (file tail); STRIATRANSITIONKERNEL (SR9057): an edge drag's commit sets the length note (file tail); STRIAKOPACITYNOTE (SR9157): the finished opacity point drag's note, timeline_core's one fn (file tail)
             self.last_error = Some(format!("drag: {e}"));
         }
         true
@@ -1666,8 +1666,8 @@ impl Face {
                 }
             };
         }
-        let still = if role == Role::Tracks { None } else { self.slip_view().or(self.still.as_ref()) }; // STRIASLIPVIEW (SR858): the pair replaces the playhead frame while it shows
-        self.stack_paint = self.stack_cache(st, role); let px = self.paint_message(self.paint_stack(paint_source_labels(view::paint_xform_hover(paint_source_ruler(view::paint_xform_handles(view::paint_xform_drag(self.slipthree_paint_tc(view::paint_crop_drag(self.pcache.band(l, vo(self.order), still, self.playing || self.drag.is_some(), |s| paint_labelled(st, l, self.order, self.labels.as_ref().map(|s| Labels(s, Some(&self.lcache))), s, Some(&self.peaks as &dyn view::PeakSource))), l, vo(self.order), self.crop_drag.as_ref().filter(|_| role != Role::Tracks)), l, role), l, vo(self.order), self.xform_drag.as_ref().filter(|_| role != Role::Tracks)), l, vo(self.order), self.xform_handles(st, l, role).as_ref()), l, self.order, st), l, vo(self.order), self.xform_hover(st, l, role).as_ref()), l, self.order, st, self.labels.as_ref()), l, st, role), l, role); self.stack_paint = None; // STRIAINFOREEL (SR743): the message line at the preview band's foot (file tail); STRIAPERFLABELSHAPE (SR935): labels through the face's cache (file tail); STRIACROPMORE (SR960): the dragged crop rect over the preview picture; STRIASLIPVIEWTHREE (SR9036): each cell's source timecode over the pair (file tail); STRIAPERFTHREE (SR9037): the band's pixels kept by still (file tail); STRIAXFORMTHREE (SR9033): the dragged placement rect over the preview picture; STRIAXFORMHANDLES (SR9068): the placed clip's corner handles (file tail); STRIASOURCEPLAY (SR9080): the source ruler strip while loaded (file tail); STRIAXFORMHOVER (SR9107): the hovered (or held) handle in SELECT (file tail); STRIASOURCESCRUB (SR9114): its timecodes above it with labels on (file tail); STRIASTACKPAINT (SR9119): the lower layers' badges (file tail).; STRIAKSTACKPAINT (SR9143): one schedule for the note and the badges (file tail).
+        self.stack_paint = self.stack_cache(st, role); let still = if role == Role::Tracks { None } else { self.slip_view().or(self.still.as_ref()) }; // STRIASLIPVIEW (SR858): the pair replaces the playhead frame while it shows
+        let px = self.paint_message(self.paint_stack(paint_source_labels(view::paint_xform_hover(paint_source_ruler(view::paint_xform_handles(view::paint_xform_drag(self.slipthree_paint_tc(view::paint_crop_drag(self.pcache.band(l, vo(self.order), still, self.playing || self.drag.is_some(), |s| paint_labelled(st, l, self.order, self.labels.as_ref().map(|s| Labels(s, Some(&self.lcache))), s, Some(&self.peaks as &dyn view::PeakSource))), l, vo(self.order), self.crop_drag.as_ref().filter(|_| role != Role::Tracks)), l, role), l, vo(self.order), self.xform_drag.as_ref().filter(|_| role != Role::Tracks)), l, vo(self.order), self.xform_handles(st, l, role).as_ref()), l, self.order, st), l, vo(self.order), self.xform_hover(st, l, role).as_ref()), l, self.order, st, self.labels.as_ref()), l, st, role), l, role); self.stack_paint = None; // STRIAINFOREEL (SR743): the message line at the preview band's foot (file tail); STRIAPERFLABELSHAPE (SR935): labels through the face's cache (file tail); STRIACROPMORE (SR960): the dragged crop rect over the preview picture; STRIASLIPVIEWTHREE (SR9036): each cell's source timecode over the pair (file tail); STRIAPERFTHREE (SR9037): the band's pixels kept by still (file tail); STRIAXFORMTHREE (SR9033): the dragged placement rect over the preview picture; STRIAXFORMHANDLES (SR9068): the placed clip's corner handles (file tail); STRIASOURCEPLAY (SR9080): the source ruler strip while loaded (file tail); STRIAXFORMHOVER (SR9107): the hovered (or held) handle in SELECT (file tail); STRIASOURCESCRUB (SR9114): its timecodes above it with labels on (file tail); STRIASTACKPAINT (SR9119): the lower layers' badges (file tail).; STRIAKSTACKPAINT (SR9143): one schedule for the note and the badges (file tail).
         if role == Role::Preview {
             return paint_meter_clips(paint_meters(px, l, self.order, &self.meter_levels()), l, self.order, self.meter_hold.clipped());
         }
@@ -2601,7 +2601,6 @@ fn slipslide_word(v: &str) -> Option<String> { timeline_core::editor::slipslide_
 // its release (or click) dismisses; a key the face does not bind (a bare modifier, GTK's `Shift+question`) leaves it shown.
 // Owed: NLE5D-KEYS-HELP-KERNEL (the kernel Player paints the same table from EDIT_KEYS), NLE5D-KEYS-HELP-BUTTON (a `?` button).
 
-    ("export-up", "move the last waiting export up"), ("export-down", "move the first waiting export down"), // STRIAEXPORTREORDERKEY (SR9142): the Alt+[ / Alt+] rows
 pub use timeline_core::editor::{HELP, help_phrase}; // STRIAKHELP (SR9128): the phrases and their lookup live in timeline_core, the one table the kernel Player reads too (file tail)
 /// NLE5DKEYSHELP (SR744): the help's inset from the band's top and left (px).
 const HELP_PAD: f32 = 4.0;
@@ -12871,7 +12870,8 @@ impl Face {
             Err(e) => self.last_error = Some(format!("drag: {e}")),
         }
         Some(true)
-
+    }
+}
 // ---- STRIASOURCESCRUBMORE (LEDGER SR9149): a refused source scrub step is retried over the reel; the meter strip shows a source scrub (named tail block) ----
 // A source scrub step SR947's gate refused is recorded in `PlayAudio::src_retry` (the source tick; never compared with the
 // timeline playhead) by STRIASOURCESCRUB's `source_scrub_burst`. On the face clock, with no timeline record pending,
@@ -13004,7 +13004,8 @@ mod striasourcescrubmore_tests {
         assert!(mute.verb("source B"));
         mute.on(&btn(true, 32.0, y0 as f64 + 1.0));
         assert!(mute.meter_levels().is_empty());
-
+    }
+}
 // ---- STRIASOURCEMARKS (LEDGER SR9145): the face's in / out toggle the source marks; a load starts its play memory fresh (named tail block) ----
 // With a source loaded the face's `in` / `out` ([`Face::source_in_out`]) pressed again at the source tick its mark already
 // sits on clear that source mark, as they toggle the timeline's marks unloaded ([`Face::source_mark_toggle`]; session
@@ -13113,7 +13114,8 @@ mod striasourcemarks_tests {
         let m = &f.play.source_mem;
         assert!(m.src.is_none() && m.shown.is_none() && m.next.is_none() && m.pending.is_none());
         assert_eq!(f.state.source.as_ref().map(|m| m.at), Some(0));
-
+    }
+}
 // ---- STRIAPROXYIDLEWAKE (LEDGER SR9153): the idle watch on its own 1 s arm (named tail block) ----
 // SR9132 ran the idle watch from `serve`'s fps clock, whose guard ORed `watching()`: with reels watched an idle served face
 // woke at the timeline rate for a scan that runs once a second. RULES:
@@ -13132,7 +13134,8 @@ impl Face {
     pub fn watch_wake(&mut self) -> bool {
         self.watch_at = None;
         self.watch_idle()
-
+    }
+}
 // ---- STRIAEXPORTREORDERKEY (LEDGER SR9142): export-drop and the queue order chords (named tail block) ----
 // `export-drop [<n>]` removes waiting entry n (export-list's numbers; bare: the newest entry) through SR9124's one parser
 // (`export_move_verb`'s third word: the same usage / nothing-waiting / not-a-number refusals, the renumbered list on
@@ -13150,6 +13153,8 @@ impl Face {
         }
         self.export_queue.remove(n - 1);
         Ok(())
+    }
+}
 // ---- STRIAXFORMALIGNMORE (LEDGER SR9148): the placement drag's pointer cursor on the bus (named tail block) ----
 // NLE-XFORM-HOVER-CURSOR on the face: the bus already carries `SMessage::BrowserCursorChanged` (a css-ui-4 keyword), and the
 // Surface widget on both backends applies it (quartzite image_view: GTK `set_cursor_from_name`, AppKit `set_page_cursor`).
@@ -13188,7 +13193,8 @@ impl Face {
         }
         self.xform_cursor = now;
         Some(SMessage::BrowserCursorChanged(now.into()))
-
+    }
+}
 // ---- STRIANORMALIZEGATE (LEDGER SR9146): the second pass near the gate counts as its own pass (named tail block) ----
 // SR9120's second measure near the -70 LUFS gate was handed the SAME watch as the first, so SR903's `seen`
 // (`fetch_max(out_t - start)`) could not raise `done` past pass one and the line sat full. The second pass now gets
@@ -13222,7 +13228,8 @@ impl LufsRun {
         let done: Vec<u64> = self.watches.iter().map(|w| w.done.load(Relaxed)).collect();
         let spans: Vec<u64> = self.clips.iter().map(|(_, c)| (c.end() - c.at).max(0) as u64).collect();
         normalize_second_pass(&done, &spans).map_or_else(|| normalize_progress_line(self.done(), self.total), |(d, s)| normalize_progress_line_second(d, s))
-
+    }
+}
 // ---- STRIAENTRYARGS (LEDGER SR9141): Tab completes an argument through one verb table (named tail block) ----
 // The parent's Tab (STRIAENTRYMORE, `Face::entry_complete`) completes the first word over VERBS. ONE fold on its first line
 // hands a Tab whose caret is past the first word to `entry_arg_complete`: the word under the caret completes through
@@ -13318,7 +13325,8 @@ mod striaentryargs_tests {
         assert_eq!(word_at("size B fill", 6), (5, 6, vec!["size"]));
         assert_eq!(word_at("size  fill", 5), (5, 5, vec!["size"]));
         assert_eq!(word_at("size A f", 8), (7, 8, vec!["size", "A"]));
-
+    }
+}
 // ---- STRIAKSTACKPAINT (LEDGER SR9143): one one-tick schedule per paint for the stack note and the badges (named tail block) ----
 // NLE-STACK-FACE-CACHE. `paint_role` sets [`Face::stack_paint`] from [`Face::stack_cache`] before its paint line and
 // clears it after: [`Face::paint_stack`] (the badges) and [`Face::stack_note`] (through `message_text`, the note) read

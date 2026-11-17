@@ -1271,6 +1271,7 @@ fn keep_lower(tl: &Timeline, ti: usize, ci: usize, t: i64, mixing: bool) -> bool
 /// curve. Equal without pan points.
 pub fn pan_edges_q16(l: &Layer, ch: usize) -> [[i64; 2]; 2] {
     [pan_mix_q16(l.pan_cq8, ch), pan_mix_q16(l.pan_to, ch)]
+}
 // ---- STRIAKSTACKPAINT (LEDGER SR9143): the one one-tick video step both faces read, and an index of shape only (named tail block) ----
 // NLE-STACK-VMIX-ON-STACK: [`stack_line`] closes a stack step's line with ` vmix=<e>` (bottom to top: the stack, then
 // `vmix`'s layer right under the winner). NLE-STACK-FACE-CACHE / NLE-STACK-PAINT-KERNEL: [`video_step`] is the ONE

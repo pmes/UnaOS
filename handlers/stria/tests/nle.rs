@@ -16952,7 +16952,7 @@ fn striakhelptransport_host_help_shows_no_player_transport_word() {
     let face: &[(&str, &str)] = stria::nle_face::HELP;
     assert_eq!(face, timeline_core::editor::HELP);
     println!("striakhelptransport: host help shows no seek phrase; HELP is timeline_core's");
-
+}
 // ---- STRIAPROXYIDLEWAKE (LEDGER SR9153): the idle watch on its own 1 s arm (named tail block) ----
 
 /// `serve`'s 1 s arm calls `watch_wake`: a change `watch_idle` skips inside its second is reloaded by `watch_wake` at once
@@ -16979,6 +16979,7 @@ fn striaproxyidlewake_wake_scans_on_every_arm_tick() {
     assert!(!face.dirty(), "an idle reload leaves the document clean");
     let _ = std::fs::remove_dir_all(&dir);
     println!("striaproxyidlewake: the arm's wake scans on every tick, a quiet wake paints nothing");
+}
 // ---- STRIAPOINTNAVALL (LEDGER SR9150): the one point refusal through the face's Alt keys (named tail block) ----
 
 /// On a clip with no point, `Alt+period` / `Alt+comma` leave the playhead and read the ONE refusal `point next|prev: no point
@@ -16998,7 +16999,7 @@ fn striapointnavall_face_refusal() {
     assert_eq!(face.last_error.take(), Some("point prev: no point that way".to_string()));
     assert_eq!(face.state.playhead, c.at, "the playhead stays");
     assert_eq!((face.state.undo_depth(), &face.state.timeline), (d0, &before), "view-only");
-
+}
 // ---- STRIAEXPORTREORDERKEY (LEDGER SR9142): export-drop and the queue order chords (named tail block) ----
 
 /// `export-drop [<n>]` removes one waiting entry (bare: the newest) and shows the renumbered list; refusals by name; the
@@ -17085,6 +17086,7 @@ fn striaexportreorderkey_drop_sits_before_help() {
     assert!(f.verb("export-drop 2"));
     assert_eq!(f.last_error.take().as_deref(), Some("export-drop: nothing waiting"));
     println!("striaexportreorderkey: VERBS[{drop}] export-drop, help {help}");
+}
 // ---- STRIAXFORMALIGNMORE (LEDGER SR9148): the placement drag's pointer cursor on the bus (named tail block) ----
 
 /// The cursor keyword follows the press rule at the pointer: nothing to fire at rest; onto the top-left handle
@@ -17142,7 +17144,7 @@ fn striaxformalignmore_cursor_follows_the_handle() {
     assert_eq!(cur(face.cursor_changed()).as_deref(), Some("nwse-resize"), "the preview Surface's own pointer on the handle");
     face.on(&SMessage::BrowserMouseMove(10.0, 10.0, 1));
     assert_eq!(cur(face.cursor_changed()).as_deref(), Some("default"), "the pointer on the tracks Surface");
-
+}
 // ---- STRIANORMALIZEGATE (LEDGER SR9146): the gate's second pass counts as pass 2 of 2; other tracks never reach the measure (named tail block) ----
 
 /// Rule: the pass-2 line clamps; a clip counted above its span is in its second pass (the newest clip with a count
@@ -17210,7 +17212,7 @@ fn strianormalizegate_other_tracks_do_not_reach_the_measure() {
     assert_eq!(busy.last_error, None, "a success is not an error");
     assert_eq!(busy.state.selected().unwrap().gain_cdb, face.state.selected().unwrap().gain_cdb, "the same gain");
     assert_eq!(busy.state.timeline.tracks[k].clips[0].gain_cdb, 0, "the other track's clip untouched");
-
+}
 // ---- STRIAENTRYARGS (LEDGER SR9141): Tab completes an argument through one verb table (named tail block) ----
 
 /// `size ` + Tab completes the reels A, B and wraps; a prefix no reel starts is not completed; Return on the completed line
@@ -17291,7 +17293,7 @@ fn striaentryargs_tab_completes_policy_and_ease() {
     assert_eq!(face.entry(), Some("goto"));
     assert_eq!(face.state.undo_depth(), 0, "completion commits nothing");
     println!("striaentryargs: {} policies cycle, {} `i` eases cycle, first word still over VERBS", pol.len(), ease.len());
-
+}
 // ---- STRIAKBANDREFUSAL (LEDGER SR9156): the face's refusal text is timeline_core's refusal_note (named tail block) ----
 
 /// With nothing selected, `size` and `delete` are refused and the face's message row reads
@@ -17307,7 +17309,7 @@ fn striakbandrefusal_face_refusal_is_refusal_note() {
     assert!(face.verb("size"));
     assert_eq!(face.last_error.take().as_deref(), Some("size: no such clip"));
     println!("striakbandrefusal: size / delete refused -> message row == editor::refusal_note");
-
+}
 // ---- STRIAKSTACKPAINT (LEDGER SR9143): one one-tick schedule per paint for the note and the badges (named tail block) ----
 
 /// The STRIASTACK three-layer timeline on the face: with the paint reading ONE cached step, a Whole paint at playhead 12

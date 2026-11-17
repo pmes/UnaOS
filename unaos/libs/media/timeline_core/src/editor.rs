@@ -6352,6 +6352,7 @@ pub const HELP: &[(&str, &str)] = &[
     ("zoom0", "zoom to the default"),
     ("size", "cycle the clip's size policy"),
     ("point prev", "playhead to the clip's previous point"), ("point next", "playhead to the clip's next point"), // STRIAPANSEEKPT (SR9131): the Alt , / . keys' phrases
+    ("export-up", "move the last waiting export up"), ("export-down", "move the first waiting export down"), // STRIAEXPORTREORDERKEY (SR9142): the Alt+[ / Alt+] rows
     ("help", "show / hide this help"),
     ("seek-", "seek back a step"), ("seek+", "seek forward a step"), // STRIAKHELPTRANSPORT (SR9147): the Player's Left / Right, its transport route's seek (file tail)
 ];
@@ -6600,7 +6601,8 @@ mod striakhelptransport_tests {
         assert_eq!(help_phrase("play"), "play / pause");
         assert_eq!(help_phrase("seek-"), "seek back a step");
         assert_eq!(help_phrase("seek+"), "seek forward a step");
-
+    }
+}
 // ---- STRIAKBANDREFUSAL (LEDGER SR9156): the refused word's note both faces show (named tail block) ----
 // [`refusal_note`] is the ONE text of a refused word, `<word>: <EditError>`: the host face's message row (stria nle_face.rs
 // `verb`, `key`, `transition_verb`, `mark_verb`, `laid_verb`, `target_verb`) and the kernel Player's band note (vplay.rs

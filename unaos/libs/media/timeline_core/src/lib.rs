@@ -5577,6 +5577,8 @@ mod striareversehandle_tests {
         assert_eq!(lay(0x1_0000), Ok(alloc::vec![a(5, 15, 0)]), "forward unchanged");
         assert_eq!(lay(0), Err(EditError::Rate), "a dwell stays refused");
         std::println!("striareversehandle: elst rate -1 -> reversed 5..15; rate 0 -> {}", EditError::Rate);
+    }
+}
 // ---- STRIACHAPTERSCLIRANGE (LEDGER SR9154): the export range of the marks, lifted from the face (named tail block) ----
 // THE export-range rule of the document's `* UNA MARK` marks, read by the host face (`nle_face::Face::export_range` /
 // `range_check` delegate here) and by `nle export` (tools/nle `export_span`): both marks set -> `in..min(out, end)`

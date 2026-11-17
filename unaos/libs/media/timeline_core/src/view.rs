@@ -8631,7 +8631,8 @@ mod striaopacitydragdel_tests {
         let mut d = Drag::begin_with(&mut a, l, x, y, true, false, false).unwrap();
         d.update(&a, x, y);
         assert!(d.opacity_key_removal(&a).is_none(), "audio");
-
+    }
+}
 // ---- STRIAXFORMALIGNMORE (LEDGER SR9148): the placement drag's pointer cursor (named tail block) ----
 // NLE-XFORM-HOVER-CURSOR: the cursor a placement drag (live, or the press rule's at the pointer: [`XformDrag::begin`]) asks
 // for, as the css-ui-4 keyword bandy's `BrowserCursorChanged` carries (also the freedesktop / GTK cursor name): a corner
@@ -8684,7 +8685,8 @@ mod striaxformalignmore_tests {
         assert_eq!(at(x1, y1), Some((Some(3), "nwse-resize")), "bottom-right");
         assert_eq!(at((x0 + x1) / 2.0, (y0 + y1) / 2.0), Some((None, "move")), "the body");
         assert_eq!(at(10.0, 10.0), None, "off the rect: no drag, the face's `default`");
-
+    }
+}
 // ---- STRIAKOPACITYNOTE (LEDGER SR9157): the finished opacity point drag's note, one fn both faces call (named tail block) ----
 // The host face wrote `opacity key: <pct> % at <tick>` after an opacity point drag's commit from the landing read before it
 // and the selected clip read after it; the commit (`finish_opacity_key`) changes only the clip's opacity keys, so the clip at

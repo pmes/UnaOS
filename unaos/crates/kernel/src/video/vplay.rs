@@ -4965,7 +4965,7 @@ fn help_transport() -> Vec<(String, &'static str)> {
         k.push_str(label);
     }
     rows
-
+}
 // ---- STRIAKOPACITYNOTE (LEDGER SR9157): a finished opacity point drag says its note on serial (named tail block) ----
 // handlers.md §5 NLE5b's NLE-OPACITY-KEYS-DRAG-KERNEL-NOTE. [`edit_drag_end`] reads timeline_core's `view::Drag::opacity_key_note`
 // (the ONE fn the host face's `release` calls too) from the editor state BEFORE `Drag::finish`, and after an Ok finish (the
@@ -4978,6 +4978,7 @@ fn drag_note_say(note: Option<String>) {
     if let Some(n) = note {
         serial_println!("[nle] note {}", n);
     }
+}
 // ---- STRIAKBANDREFUSAL (LEDGER SR9156): a refused key's band note is timeline_core's refusal_note (named tail block) ----
 // [`edit_key`]'s refused arm calls [`edit_refused`]: the serial line keeps its shape (`[nle] edit <verb> at=<tick> refused
 // (<why>)`, byte for byte), and the band's note is timeline_core `editor::refusal_note(verb, &why)`, the host face's message
@@ -4993,6 +4994,7 @@ fn edit_refused(verb: &str, at: i64, why: timeline_core::EditError) {
     serial_println!("[nle] edit {} at={} refused ({})", verb, at, why);
     band_note_store(timeline_core::editor::refusal_note(verb, &why));
     BAND_DIRTY.store(true, Ordering::Release);
+}
 // ---- STRIAKSTACKPAINT (LEDGER SR9143): the view band badges the playhead's lower stack layers (named tail block) ----
 // NLE-STACK-PAINT-KERNEL. [`view_band`] passes the painted track view through [`view_stack`]: timeline_core's ONE
 // one-tick step (`schedule::video_step`) of the shown state at its playhead, over `schedule::AnyFrame` (the band holds
