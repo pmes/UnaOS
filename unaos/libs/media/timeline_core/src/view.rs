@@ -696,6 +696,7 @@ impl Drag {
             self.snap_delta(st, x); self.pct_guide = self.opacity_pct_guide(st); // STRIAOPACITYDRAGFRESH (SR9160): the opacity point's percent snap row (file tail)
         }
         if self.kind != DragKind::Move { // STRIAMULTISELECTMORE (SR950): a set follows the row too (`move_set_track`)
+        if self.kind != DragKind::Move {
             return;
         }
         if let Hit::Clip(row, ..) | Hit::Track(row, _) = self.layout.hit(&st.timeline, x, y) {
@@ -735,7 +736,7 @@ impl Drag {
             DragKind::TrimOut => st.trim_by_ticks(Edge::Out, self.delta), // STRIACLIPSPEEDMORE (SR951): the timeline delta through src_at (1x: the same source delta)
             DragKind::Slip => st.slip_selected(self.delta),
             DragKind::Slide => st.slide_selected(self.delta), DragKind::Pan => self.finish_pan(st), DragKind::PanPoint => self.finish_pan_point(st), // STRIAPANDRAGPT (SR9112): the one point move (file tail); STRIAPANNEXT (SR994): the one pan road (file tail)
-            DragKind::Move if st.set.len() > 1 => st.move_set_track(self.to_track as isize - self.track as isize, self.delta), // STRIAMULTISELECTMORE (SR950)
+            DragKind::Move if st.set.len() > 1 => st.move_set_trackmove_set_rows(self.to_track as isize - self.track as isize, self.track, self.to_track, self.delta), // STRIAMULTISELECTMORE (SR950); STRIAMOVETRACKSDRAG (SR9339): a set released N rows of its kind away steps N tracks, then the tick delta (editor.rs tail)
             _ => {
                 let at = st.selected().ok_or(EditError::NoClip)?.at;
                 st.move_selected(self.to_track, at + self.delta)

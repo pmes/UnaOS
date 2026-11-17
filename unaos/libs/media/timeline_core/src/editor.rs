@@ -10219,9 +10219,16 @@ impl EditorState {
     pub fn move_tracks(&mut self, up: bool) -> Result<(), EditError> {
         let primary = self.selection.ok_or(EditError::NoClip)?;
         let tl = self.timeline.move_tracks(&self.set, up)?;
-        let land = |st: &EditorState, (t, i): (usize, usize)| (st.timeline.next_track(t, up).unwrap_or(t), st.timeline.tracks[t].clips[i].at);
-        let landed: Vec<(usize, i64)> = self.set.iter().map(|&p| land(self, p)).collect();
-        let p_at = land(self, primary);
+        self.commit_moved(primary, tl, |st, (t, i)| (st.timeline.next_track(t, up).unwrap_or(t), st.timeline.tracks[t].clips[i].at));
+        Ok(())
+    }
+    /// Commit `tl` (ONE undo step) and rebuild the set and the primary on their clips' landing spots: `to` maps a pick of
+    /// the OLD timeline to (its landing track, its landing tick); a landing spot `clip_at` no longer finds drops the pick.
+    /// Called by `move_tracks` and STRIAMOVETRACKSDRAG's `move_set_rows` (`move_set` keeps its own copy: owed
+    /// NLE-MOVE-RESELECT-ONE).
+    fn commit_moved(&mut self, primary: (usize, usize), tl: Timeline, to: impl Fn(&EditorState, (usize, usize)) -> (usize, i64)) {
+        let landed: Vec<(usize, i64)> = self.set.iter().map(|&p| to(self, p)).collect();
+        let p_at = to(self, primary);
         self.commit(tl);
         self.set.clear();
         for &(t, a) in &landed {
@@ -10232,7 +10239,6 @@ impl EditorState {
         self.set.sort_unstable();
         self.selection = self.timeline.clip_at(p_at.0, p_at.1).map(|i| (p_at.0, i));
         self.settle();
-        Ok(())
     }
     /// STRIAMOVETRACKS: the `clips-up` / `clips-down` words of [`EditorState::verb`]; `None` for any other word.
     fn move_tracks_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
@@ -10607,5 +10613,33 @@ mod striamarkersnote_tests {
         st.timeline.tb = crate::Timebase { num: 1001, den: 30000 };
         assert_eq!(st.markers_note(), "markers: 3, previous 5");
         assert!(!st.undo(), "a note is not an undo step");
+    }
+}
+
+// ---- STRIAMOVETRACKSDRAG (LEDGER SR9339): a set drag across tracks (named tail block) ----
+// [`crate::view::Drag::finish`] hands a set drag here with the press row `from` and the release row `to` (a row of the
+// primary's kind, [`crate::view::Drag::update`]). Same row: [`EditorState::move_set`], unchanged. Else every pick steps
+// |track_number(to) - track_number(from)| tracks of its OWN kind (up: the higher number) through the parent's
+// `Timeline::move_tracks`, once per row step on one working value, then the tick delta through `move_riding`
+// (`Timeline::move_rows`), ONE `commit`; the set and the primary follow (`commit_moved`). The preview
+// ([`crate::view::Drag::shown`]) is this same result. Refused whole by the op's name (`NoTrack`, `Overlap`, `Transition`,
+// `Negative`); the faces put it on the message row as every drag refusal. Owed: NLE-MOVE-TRACKS-HOP (each step validates
+// alone: a taken spot on an in-between row, or a landing spot freed only by the delta, refuses the drag).
+impl EditorState {
+    /// Move the set from row `from` to row `to` (tracks of one kind) and by `delta` ticks; see the block comment.
+    pub fn move_set_rows(&mut self, from: usize, to: usize, delta: i64) -> Result<(), EditError> {
+        if from == to {
+            return self.move_set(delta);
+        }
+        let primary = self.selection.ok_or(EditError::NoClip)?;
+        let tl0 = &self.timeline;
+        if tl0.tracks.get(from).map(|t| t.kind) != tl0.tracks.get(to).map(|t| t.kind) {
+            return Err(EditError::NoTrack);
+        }
+        let (a, b) = (tl0.track_number(from).ok_or(EditError::NoTrack)?, tl0.track_number(to).ok_or(EditError::NoTrack)?);
+        let (up, steps) = (b > a, a.abs_diff(b));
+        let tl = self.timeline.move_rows(&self.set, steps, up, delta)?;
+        self.commit_moved(primary, tl, |st, (t, i)| (st.timeline.nth_track(t, steps, up).unwrap_or(t), st.timeline.tracks[t].clips[i].at + delta));
+        Ok(())
     }
 }

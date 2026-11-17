@@ -7526,6 +7526,38 @@ impl Timeline {
         tr.transitions.clear();
         tl.audio_xfades.retain(|x| x.track != track);
         tl.validate()?;
+// ---- STRIAMOVETRACKSDRAG (LEDGER SR9339): a set drag across tracks (named tail block) ----
+// The parent's `move_tracks` once per row step on ONE working value (the picks re-found by `clip_at` on their landing
+// track at their own `at` between steps), then the tick delta through `move_riding` (SR9301): what
+// `EditorState::move_set_rows` commits once. Each step validates alone (owed NLE-MOVE-TRACKS-HOP).
+impl Timeline {
+    /// The track `steps` tracks of `track`'s kind away (higher numbers when `up`); `None` when there is none.
+    fn nth_track(&self, track: usize, steps: usize, up: bool) -> Option<usize> {
+        let mut t = track;
+        for _ in 0..steps {
+            t = self.next_track(t, up)?;
+        }
+        Some(t)
+    }
+
+    /// Move every clip in `picks` `steps` tracks of its own kind up (`up`) or down, then by `delta` ticks; see the block
+    /// comment.
+    fn move_rows(&self, picks: &[(usize, usize)], steps: usize, up: bool, delta: i64) -> Result<Timeline, EditError> {
+        let mut tl = self.clone();
+        let mut p = picks_desc(self, picks)?;
+        for _ in 0..steps {
+            let next = tl.move_tracks(&p, up)?;
+            let mut q = Vec::with_capacity(p.len());
+            for &(t, i) in &p {
+                let d = tl.next_track(t, up).ok_or(EditError::NoTrack)?;
+                q.push((d, next.clip_at(d, tl.tracks[t].clips[i].at).ok_or(EditError::NoClip)?));
+            }
+            p = q;
+            tl = next;
+        }
+        if delta != 0 {
+            tl = tl.move_riding(&p, delta)?;
+        }
         Ok(tl)
     }
 }

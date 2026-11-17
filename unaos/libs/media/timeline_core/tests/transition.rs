@@ -1444,3 +1444,72 @@ fn striamovetracks_refusals_by_name() {
     assert_eq!((&st.timeline, st.undo_depth()), (&taken, 0));
     println!("striamovetracks: {{B}} Transition, taken Overlap, V1 down NoTrack, none NoClip");
 }
+
+// ---- STRIAMOVETRACKSDRAG (LEDGER SR9339): a set drag across tracks (named tail block) ----
+
+/// `striamovetracks_av()` plus V3 4 and A3 5, all five clips selected; a press on V1's B (no snap) dragged +5 ticks onto
+/// row V3 is two `clips-up` then `move_set(5)` by hand, in the preview and on release, as ONE undo step; the set and the
+/// primary land on V3 / A3; one undo restores the timeline.
+#[test]
+fn striamovetracksdrag_a_set_drag_changes_tracks() {
+    use timeline_core::editor::EditorState;
+    use timeline_core::view::{Drag, DragKind, Layout};
+    let mut tl = striamovetracks_av();
+    assert_eq!((tl.add_track(Kind::Video), tl.add_track(Kind::Audio)), (4, 5));
+    let all = [(0, 0), (0, 1), (0, 2), (1, 0), (1, 1)];
+    let mut hand = EditorState::new(tl.clone());
+    hand.select_many(&all, false);
+    assert_eq!(hand.verb("clips-up"), Some(Ok(())));
+    assert_eq!(hand.verb("clips-up"), Some(Ok(())));
+    assert_eq!(hand.move_set(5), Ok(()));
+    let want = hand.timeline.clone();
+    let mut st = EditorState::new(tl.clone());
+    st.select_many(&all, false);
+    let l = Layout::of(1024, 400, &st);
+    let (x, y) = l.point(0, 25);
+    let mut d = Drag::begin_with(&mut st, l, x, y, false, true, false).unwrap();
+    assert_eq!((d.kind, d.track, d.idx), (DragKind::Move, 0, 1));
+    d.update(&st, x + 5.0 * l.zoom as f64, l.point(4, 25).1);
+    assert_eq!((d.delta, d.to_track), (5, 4));
+    assert_eq!(d.shown(&st).map(|s| s.timeline), Some(want.clone()), "the preview is the cross-track move");
+    assert_eq!(d.finish(&mut st), Ok(()));
+    assert_eq!((&st.timeline, st.undo_depth()), (&want, 1));
+    assert!(st.timeline.tracks[0].clips.is_empty() && st.timeline.tracks[1].clips.is_empty());
+    assert_eq!(st.timeline.tracks[4].clips.iter().map(|c| c.at).collect::<Vec<_>>(), vec![5, 25, 45]);
+    assert_eq!((st.selection, st.set.clone()), (Some((4, 1)), vec![(4, 0), (4, 1), (4, 2), (5, 0), (5, 1)]));
+    assert!(st.undo());
+    assert_eq!(st.timeline, tl);
+    println!("striamovetracksdrag: 5 clips dragged V1 -> V3 / A1 -> A3 +5, one step, preview == release");
+}
+
+/// A set drag onto a row whose landing spot is taken is refused `Overlap` and changes nothing (timeline, undo, set,
+/// primary), with no preview; a pointer on a row of the OTHER kind keeps the press track, the release is `move_set`.
+#[test]
+fn striamovetracksdrag_refusals_and_own_row() {
+    use timeline_core::editor::EditorState;
+    use timeline_core::view::{Drag, Layout};
+    let mut taken = striamovetracks_av();
+    taken.tracks[2].clips = vec![Clip::new(SourceId(0), 0, 10, 30)];
+    taken.validate().unwrap();
+    let three = [(0, 0), (0, 1), (0, 2)];
+    let mut st = EditorState::new(taken.clone());
+    st.select_many(&three, false);
+    let l = Layout::of(1024, 400, &st);
+    let (x, y) = l.point(0, 25);
+    let mut d = Drag::begin_with(&mut st, l, x, y, false, true, false).unwrap();
+    d.update(&st, x, l.point(2, 25).1);
+    assert_eq!((d.delta, d.to_track), (0, 2));
+    assert!(d.shown(&st).is_none());
+    assert_eq!(d.finish(&mut st), Err(EditError::Overlap));
+    assert_eq!((&st.timeline, st.undo_depth()), (&taken, 0));
+    assert_eq!((st.selection, st.set.clone()), (Some((0, 1)), three.to_vec()));
+    let mut hand = EditorState::new(taken.clone());
+    hand.select_many(&three, false);
+    assert_eq!(hand.move_set(5), Ok(()));
+    let mut d = Drag::begin_with(&mut st, l, x, y, false, true, false).unwrap();
+    d.update(&st, x + 5.0 * l.zoom as f64, l.point(1, 25).1);
+    assert_eq!((d.delta, d.to_track), (5, 0), "an audio row is not a landing row for V1");
+    assert_eq!(d.finish(&mut st), Ok(()));
+    assert_eq!((&st.timeline, st.undo_depth()), (&hand.timeline, 1));
+    println!("striamovetracksdrag: taken V2 spot Overlap, nothing changed; an audio row keeps V1 (move_set)");
+}
