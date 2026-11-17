@@ -546,6 +546,7 @@ pub const KEYS: &[(&str, &str)] = &[
     ("Ctrl+Alt+backslash", "redo-saved"), // STRIAREDOSAVEDKEY (SR9413): the GTK chord sends the parent's forward-to-the-save VERBS word
     ("Ctrl+Alt+Shift+Home", "goto-in"), ("Ctrl+Alt+Shift+End", "goto-out"), // STRIAMARKSGOTOKEYS (SR9412): GTK's Ctrl+Alt+Shift Home / End seek to an export mark through the VERBS road (AppKit Meta twins owed: NLE-MARKS-GOTO-KEYS-MAC)
     ("Ctrl+Alt+Shift+question", "clip-center-marks"), // STRIACENTERMARKSKEY (SR9410): GTK's Ctrl+Alt+? (Shift+/, keysym `question`) sends the VERBS word clip-center-marks
+    ("Ctrl+Alt+Shift+I", "marker-clips"), // STRIAMARKCLIPSKEY (SR9417): GTK's Ctrl+Alt+Shift+I sends the parent's VERBS word marker-clips (SR9396; Ctrl with a / c / v is quartzite's: never bound)
     ("?", "help"), // NLE5DKEYSHELP (SR744): `?` (Shift+/, text) shows the keys help over the timeline band (file tail)
     ("E", "export-skip"), // STRIAEXPORTQUEUELIST (SR932): Shift+e (text, both faces) skips the running export through the `export-skip` word; STRIAUNDOJUMP (SR934): `h` lists the undo history
     ("Shift+Escape", "export-skip"), // STRIAEXPORTQUEUETHREE (SR9042): GTK's Shift+Esc skips the running export (AppKit drops Escape; `E` is its key)
@@ -2662,6 +2663,7 @@ fn slipslide_word(v: &str) -> Option<String> { timeline_core::editor::slipslide_
 
     ("goto-in", "go to the export in mark"), ("goto-out", "go to the export out mark"), // STRIAMARKSGOTOKEYS (SR9412)
     ("clip-center-marks", "center the selection on the marks' middle"), // STRIACENTERMARKSKEY (SR9410)
+    ("marker-clips", "drop a marker at every clip start"), // STRIAMARKCLIPSKEY (SR9417)
 pub use timeline_core::editor::{HELP, help_phrase}; // STRIAKHELP (SR9128): the phrases and their lookup live in timeline_core, the one table the kernel Player reads too (file tail)
 /// NLE5DKEYSHELP (SR744): the help's inset from the band's top and left (px).
 const HELP_PAD: f32 = 4.0;

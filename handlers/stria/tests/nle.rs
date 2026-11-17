@@ -25648,4 +25648,39 @@ fn striagapsnote_common_only_and_no_track() {
     assert_eq!((face.last_error.take(), face.note.as_deref()), (Some(format!("gaps: {}", timeline_core::EditError::NoTrack)), None));
     assert_eq!((face.state.timeline.clone(), face.state.undo_depth()), (tl0, 0));
     println!("striagapsnote: common only on V1; audio only refused");
+
+// ---- STRIAMARKCLIPSKEY (LEDGER SR9417): GTK's Ctrl+Alt+Shift+I sends marker-clips (named tail block) ----
+
+/// GTK's `Ctrl+Alt+Shift+I` (a `BrowserKey`, never text) sends SR9396's `marker-clips` through the VERBS road: a marker
+/// at every unmarked clip start on the target track as ONE undo step, the note names the count; again, the refusal; the
+/// chord's help row carries the word's phrase; while the help shows the chord only dismisses it.
+#[test]
+fn striamarkclipskey_chord_marks_every_clip_start() {
+    let (tl, src) = synth_fixture();
+    let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+    let chord = "Ctrl+Alt+Shift+I";
+    assert!(!f.on(&bandy::SMessage::BrowserText(chord.into())), "a chord is a key name, not text");
+    assert!(f.state.timeline.markers.is_empty());
+    assert!(f.verb("help") && f.help_shown());
+    assert!(f.on(&bandy::SMessage::BrowserKey(chord.into())));
+    assert!(!f.help_shown(), "the chord only dismisses the help");
+    assert!(f.state.timeline.markers.is_empty(), "a dismissing key is not applied");
+    assert!(f.on(&bandy::SMessage::BrowserKey(chord.into())));
+    assert_eq!(f.last_error.take(), None);
+    assert_eq!(f.note.take().as_deref(), Some("marker-clips: 3 markers added"));
+    let got: Vec<(i64, String)> = f.state.timeline.markers.iter().map(|m| (m.at, m.name.clone())).collect();
+    assert_eq!(got, vec![(0, "M1".to_string()), (10, "M2".to_string()), (25, "M3".to_string())]);
+    assert_eq!(f.state.undo_depth(), 1);
+    assert!(f.dirty(), "the chord's word edits the document");
+    assert!(f.on(&bandy::SMessage::BrowserKey(chord.into())));
+    assert_eq!(f.last_error.take().as_deref(), Some("marker-clips: every clip start is marked"));
+    assert_eq!(f.state.undo_depth(), 1, "a refusal is no undo step");
+    assert!(KEYS.contains(&(chord, "marker-clips")));
+    assert!(VERBS.contains(&"marker-clips"));
+    let p = help_phrase("marker-clips");
+    assert!(!p.is_empty() && p != "marker-clips", "a phrase, not the word");
+    let rows = help_rows();
+    let row = rows.iter().find(|r| r.0.split(" / ").any(|x| x == chord)).expect("a help row");
+    assert_eq!(row.1, p);
+    println!("striamarkclipskey: Ctrl+Alt+Shift+I -> 3 markers (M1 M2 M3), again refused; help rows={}", rows.len());
 }
