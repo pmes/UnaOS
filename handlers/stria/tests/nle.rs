@@ -18482,3 +18482,25 @@ fn striaexportagain_queues_behind_a_running_job() {
     let _ = (std::fs::remove_dir_all(&a), std::fs::remove_dir_all(&b));
     println!("striaexportagain: queued behind the running job, then \"{line}\"");
 }
+
+// ---- STRIAKTARGET (LEDGER SR9182): the host's `A` key fires the bare `target` step (named tail block) ----
+
+/// `A` (Shift+a, text) is a KEYS row naming `target`, the word the kernel Player's `A` byte names: each press steps the
+/// insert target off -> V1 -> A1 -> off through `EditorState::verb`, the message row reads timeline_core's `edit_note`,
+/// no undo step, the document untouched; `A` as `BrowserKey` alone is not taken.
+#[test]
+fn striaktarget_face_a_steps_the_target_and_notes() {
+    assert!(KEYS.contains(&("A", "target")));
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl.clone(), src);
+    assert!(!face.on(&bandy::SMessage::BrowserKey("A".to_string())), "a one-char BrowserKey alone");
+    assert_eq!(face.state.target, None);
+    for (want, note) in [(Some(0), "target: V1"), (Some(1), "target: A1"), (None, "target: off")] {
+        assert!(nle5drangekeys_press(&mut face, "A"));
+        assert_eq!(face.state.target, want);
+        assert_eq!(face.message_text().as_deref(), Some(note));
+        assert_eq!(face.message_text(), timeline_core::editor::edit_note(&face.state, "target"));
+    }
+    assert_eq!((face.state.undo_depth(), &face.state.timeline), (0, &tl), "the target is not the document");
+    println!("striaktarget: A A A -> target V1 / A1 / off (message row == editor::edit_note)");
+}

@@ -3690,7 +3690,7 @@ impl crate::Curve {
 // a track by its `Timeline::track_number` label; `target off` clears it; an unknown label (or more words) is
 // `EditError::NoTrack`. Every insert road (`insert_selected`, `insert_reel`, `place_marked`: all six insert words) lays on
 // the target when one is set; a target of another kind than the road's own track is `EditError::Kind` (`move_clip`'s rule).
-// Owed: NLE-INSERT-TARGET-PAINT (the band marks the target's header), NLE-INSERT-KERNEL (no key).
+// Owed: NLE-INSERT-TARGET-PAINT (the band marks the target's header). NLE-INSERT-KERNEL: the Player's `A` steps the target (STRIAKTARGET SR9182).
 impl EditorState {
     /// The track an insert road lays on: the target when one is set (another kind than `track`'s: `Kind`; gone:
     /// `NoTrack`), else `track`.
@@ -6850,5 +6850,49 @@ impl EditorState {
         s.seq_path = Some(path);
         self.commit(tl);
         Ok(())
+// ---- STRIAKTARGET (LEDGER SR9182): the bare `target` step both faces' `A` fires (named tail block) ----
+// No code: the bare `target` word ([`EditorState::verb`] -> `target_verb`) IS the step the host KEYS `A` and the kernel
+// Player's `A` byte both fire; the note is [`edit_note`]'s. This test pins the step and the insert roads' aim on it.
+
+#[cfg(test)]
+mod striaktarget_tests {
+    use super::*;
+    use crate::Kind;
+
+    /// The bare `target` steps off -> V1 -> V2 -> A1 -> off with no undo step and the timeline untouched, its note naming
+    /// each; `insert` with the shown clip on V2 lays on the stepped target V1 (V2 untouched); on A1 a video clip is `Kind`.
+    #[test]
+    fn striaktarget_bare_target_steps_and_steers() {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        let b = tl.add_source("B", 50);
+        tl.add_track(Kind::Video);
+        tl.add_track(Kind::Video);
+        tl.add_track(Kind::Audio);
+        for t in [0, 1] {
+            tl.tracks[t].clips = alloc::vec![Clip::new(a, 13, 23, 0), Clip::new(b, 0, 10, 10)];
+        }
+        let tl0 = tl.clone();
+        let mut st = EditorState::new(tl);
+        st.select(1, 1).unwrap();
+        st.seek(5);
+        assert_eq!(st.verb("target"), Some(Ok(())));
+        assert_eq!((st.target, st.undo_depth()), (Some(0), 0));
+        assert_eq!(st.timeline, tl0, "the target is not the document");
+        assert_eq!(edit_note(&st, "target").as_deref(), Some("target: V1"));
+        assert_eq!(st.verb("insert"), Some(Ok(())));
+        assert_eq!(st.timeline.tracks[1], tl0.tracks[1], "the shown clip's own track is untouched");
+        assert_ne!(st.timeline.tracks[0], tl0.tracks[0], "laid on the target V1");
+        assert_eq!(st.undo_depth(), 1);
+        assert_eq!(st.verb("target"), Some(Ok(())));
+        assert_eq!(edit_note(&st, "target").as_deref(), Some("target: V2"));
+        assert_eq!(st.verb("target"), Some(Ok(())));
+        assert_eq!(edit_note(&st, "target").as_deref(), Some("target: A1"));
+        let before = st.timeline.clone();
+        assert_eq!(st.verb("insert"), Some(Err(EditError::Kind)));
+        assert_eq!(st.timeline, before);
+        assert_eq!(st.verb("target"), Some(Ok(())));
+        assert_eq!((st.target, edit_note(&st, "target").as_deref()), (None, Some("target: off")));
+        assert_eq!(st.undo_depth(), 1, "the steps take no undo step");
     }
 }

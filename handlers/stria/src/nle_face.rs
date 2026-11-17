@@ -488,6 +488,7 @@ pub const KEYS: &[(&str, &str)] = &[
     ("Alt+comma", "point prev"), ("Alt+period", "point next"), // STRIAPANSEEKPT (SR9131): Alt with , / . seek the playhead to the selected clip's previous / next point (timeline_core editor.rs tail; GTK names, AppKit owed)
     ("@", "seqrate"), // STRIAKSEQRATEFACE (SR9151): `@` (text) steps the selected clip's sequence rate, the kernel Player's `@` too
     ("K", "point prev"), ("L", "point next"), // STRIAKPOINTNAV (SR9165): K / L (Shift+k / Shift+l, text) the same point words, the kernel Player's K / L bytes too (one character, one word)
+    ("A", "target"), // STRIAKTARGET (SR9182): Shift+a (text) steps the insert target track, the kernel Player's `A` byte the same word
     ("?", "help"), // NLE5DKEYSHELP (SR744): `?` (Shift+/, text) shows the keys help over the timeline band (file tail)
     ("E", "export-skip"), // STRIAEXPORTQUEUELIST (SR932): Shift+e (text, both faces) skips the running export through the `export-skip` word; STRIAUNDOJUMP (SR934): `h` lists the undo history
     ("Shift+Escape", "export-skip"), // STRIAEXPORTQUEUETHREE (SR9042): GTK's Shift+Esc skips the running export (AppKit drops Escape; `E` is its key)
@@ -2603,6 +2604,7 @@ fn slipslide_word(v: &str) -> Option<String> { timeline_core::editor::slipslide_
 // Owed: NLE5D-KEYS-HELP-KERNEL (the kernel Player paints the same table from EDIT_KEYS), NLE5D-KEYS-HELP-BUTTON (a `?` button).
 
     ("seqrate", "the clip's image sequence: next frame rate"), // STRIAKSEQRATEFACE (SR9151): the `@` key's row
+    ("target", "step the insert target track (off, V1, ... , off)"), // STRIAKTARGET (SR9182): moves to timeline_core editor::HELP with SR9128 at the fold
 pub use timeline_core::editor::{HELP, help_phrase}; // STRIAKHELP (SR9128): the phrases and their lookup live in timeline_core, the one table the kernel Player reads too (file tail)
 /// NLE5DKEYSHELP (SR744): the help's inset from the band's top and left (px).
 const HELP_PAD: f32 = 4.0;

@@ -1991,7 +1991,7 @@ static EDIT: crate::sync::Mutex<Option<Edit>> = crate::sync::Mutex::new(None);
 /// to the playhead (the host face's meanings; Space and the arrows stay the Player's transport); NLE6KEYSLABELS (B968):
 /// `+` / `=` zoom in, `-` zoom out, `0` the default zoom (the host's `KEYS` + / = / -); KERNELSIZEKEY (rmbp-ledger B994):
 /// `f` the selected clip's reel's size policy (its fit), cycled (`size`: letterbox -> fill -> stretch -> adopt).
-const EDIT_KEYS: [(u8, &str); 58] = [ // STRIAXFADETHREE (SR9023): 18 -> 20, `c` / `C` the crossfade words (the host's own keys); STRIAKSHUTTLE (SR9061): + j / k / l, the host KEYS words; STRIAKXFORMKEYS (LEDGER SR9073): 18 -> 20, `p` / `P`; STRIAKSEQRATEFACE (LEDGER SR9151): `@` the sequence rate word (file tail)
+const EDIT_KEYS: [(u8, &str); 59] = [ // STRIAXFADETHREE (SR9023): 18 -> 20, `c` / `C` the crossfade words (the host's own keys); STRIAKSHUTTLE (SR9061): + j / k / l, the host KEYS words; STRIAKXFORMKEYS (LEDGER SR9073): 18 -> 20, `p` / `P`; STRIAKSEQRATEFACE (LEDGER SR9151): `@` the sequence rate word (file tail)
     (b's', "split"),
     (b'x', "delete"),
     (0x7F, "delete"),
@@ -2035,6 +2035,7 @@ const EDIT_KEYS: [(u8, &str); 58] = [ // STRIAXFADETHREE (SR9023): 18 -> 20, `c`
     (b'a', "reverse"), // STRIAKREVERSE (SR9095): the selected clip played backwards / forwards (timeline_core's `reverse`, the host's `a`)
     (b'K', "point prev"), // STRIAKPOINTNAV (SR9165): K / L seek the playhead to the shown clip's previous / next point (the host's K / L; file tail)
     (b'L', "point next"),
+    (b'A', "target"), // STRIAKTARGET (LEDGER SR9182): the host KEYS' `A`, the bare `target` step (file tail)
 ];
 
 /// The EDL job's open: a fresh EDL (or another path) seeds the Player's editor state; the same path keeps it (a restart
@@ -2071,7 +2072,7 @@ fn tick_of(tb: timeline_core::Timebase, ms: u64) -> i64 {
 /// saved back when the timeline changed. `Some(ms)`: the playhead to restart the job at (the seek door); `None`: refused,
 /// unchanged, or no EDL open at `path`.
 pub fn edit_key(path: &str, b: u8, ms: u64) -> Option<u64> {
-    let verb = edit_verb(b)?; if verb == "roll-tool" { return edit_roll_tool(path); } HIST_ARMED.store(false, Ordering::Release); if help_key(verb) { return None; } if verb.starts_with("shuttle") || verb == "stop" { return shuttle_key(path, verb, ms); } band_note_clear(); // STRIAKROLL (LEDGER SR9003): the roll tool is face state, not an editor word (file tail); STRIAHELPTHREE (LEDGER SR9043): the help's toggle, and a key that only hides it (file tail); STRIAKSHUTTLE (SR9061): J / K / L are transport, not an edit (file tail); STRIAKINSERTALL (SR9090): any editing key ends the band's note, the host's taken input (file tail)
+    let verb = edit_verb(b)?; if verb == "roll-tool" { return edit_roll_tool(path); } HIST_ARMED.store(false, Ordering::Release); if help_key(verb) { return None; } if verb.starts_with("shuttle") || verb == "stop" { return shuttle_key(path, verb, ms); } band_note_clear(); if verb == "target" { return edit_target(path); } // STRIAKROLL (LEDGER SR9003): the roll tool is face state, not an editor word (file tail); STRIAHELPTHREE (LEDGER SR9043): the help's toggle, and a key that only hides it (file tail); STRIAKSHUTTLE (SR9061): J / K / L are transport, not an edit (file tail); STRIAKINSERTALL (SR9090): any editing key ends the band's note, the host's taken input (file tail); STRIAKTARGET (SR9182): `target` is session state: no reselect, no save, no restart (file tail)
     let (at, tl, clips, undo, back) = {
         let mut g = EDIT.lock();
         let e = g.as_mut().filter(|e| e.path == path)?;
@@ -3637,7 +3638,7 @@ fn edit_jump(st: &mut timeline_core::editor::EditorState, verb: &str, at: i64) -
 // SR852 `place_at_playhead` / SR905 `place_marked`, `Timeline::place`, the one `commit`: one undo step), the save through
 // `edl::write`. W / D read the export marks the EDL carries (`* UNA MARK`). The restart: for a laying word
 // (timeline_core `editor::lays`, the list held once) the seek door goes to the editor's playhead, the laid clip's end, as
-// the host's does; every other key keeps the pre-verb playhead. The all-tracks words and `target` take no byte. Wire:
+// the host's does; every other key keeps the pre-verb playhead. The all-tracks words take no byte (`target`: `A`, STRIAKTARGET SR9182). Wire:
 // `[nle] edit insert at=<tick> clips=<n> undo=<n> saved=<bytes>`, `[nle] edit overwrite-marked at=<tick> refused (no in /
 // out marks set)`. Host check: timeline_core editor.rs `striakinsert_tests`; the Player side is unexercised (owed
 // NLE-INSERT-KERNEL-WITNESS).
@@ -5128,4 +5129,31 @@ fn edit_seekpt(st: &mut timeline_core::editor::EditorState, verb: &str, at: i64)
             None
         }
     }
+// ---- STRIAKTARGET (LEDGER SR9182): the Player's target key (named tail block) ----
+// `A` in [`EDIT_KEYS`] names timeline_core's bare `target` word, the host KEYS' `A` too (one character, one word on both
+// faces): `EditorState::verb` -> `target_verb` steps the insert target off -> V1 -> ... -> the last track -> off, session
+// state on the Player's editor state (kept across job restarts by `edit_seed`), so SR9062's `w` / `d` / `W` / `D` lay on it
+// through the editor's `aim`. [`edit_key`] hands it to [`edit_target`] before the reselect: the band's note is timeline_core
+// `editor::edit_note` (`target: <V1|A1|off>`, the host row's text) through `band_note_set`, `BAND_DIRTY` repaints a paused
+// band; the document is unchanged, so nothing is saved and the job is not restarted. Lock order `EDIT` then `BAND_NOTE`.
+// Wire: `[nle] note target: <label|off>`; a refusal `[nle] edit target at=<tick> refused (<why>)`. Owed:
+// NLE-KERNEL-TARGET-WITNESS, NLE-INSERT-TARGET-PAINT, NLE-KERNEL-TARGET-NAMED.
+
+/// The Player's `A` key: the bare `target` step on the editor state at `path`, its note on the band. `None` always (no save,
+/// no restart: the seek door is not taken).
+fn edit_target(path: &str) -> Option<u64> {
+    let mut g = EDIT.lock();
+    let e = g.as_mut().filter(|e| e.path == path)?;
+    let st = &mut e.st;
+    match st.verb("target") {
+        Some(Ok(())) => {
+            if let Some(line) = timeline_core::editor::edit_note(st, "target") {
+                band_note_set(line);
+            }
+            BAND_DIRTY.store(true, Ordering::Release);
+        }
+        Some(Err(why)) => edit_refused("target", st.playhead, why),
+        None => {}
+    }
+    None
 }
