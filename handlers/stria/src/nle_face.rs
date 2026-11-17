@@ -3191,7 +3191,7 @@ impl Face {
         if let Some(a) = v.strip_prefix("gap-list ") { return Some(self.gap_list_arg_word(a.trim())); } if v == "gap-list" { return Some(self.gap_list_word(v)); } if matches!(v, "gap-longest" | "gap-shortest") { return Some(self.gap_longest_word(v)); } if !matches!(v, "gap-prev" | "gap-next" | "gap-select" | "gap-close" | "gap-close-all" | "gap-close-tracks" | "gap-close-sync") { // STRIAGAPLISTALL (SR9536): `gap-list all` and a refused argument (file tail); STRIAGAPLIST (SR9515): `gap-list` through the gap words' one dispatch (file tail); STRIAGAPSHORTEST (SR9499): `gap-shortest` too, the word as the parameter; STRIAGAPLONGEST (SR9476): `gap-longest` through the gap words' one dispatch (file tail)
             return None;
         }
-        let before = self.state.gap_here(); let n = self.state.gap_count(); let (gn, gm) = self.state.gap_tally(); let sync = self.state.timeline.common_gaps(); let (sn, st) = (sync.len(), sync.iter().map(|(a, b)| b - a).sum::<i64>()); // STRIAGAPCLOSESYNC (SR9375): the spans and ticks `gap-close-sync` will close (file tail); STRIAGAPCLOSETRACKS (SR9351): the gaps and tracks `gap-close-tracks` will close (file tail); STRIAGAPCLOSEALL (SR9329): the gaps `gap-close-all` will close (file tail)
+        if matches!(v, "gap-next" | "gap-prev") { let ph = self.state.playhead; match self.state.verb(v).unwrap_or(Err(EditError::Gap)) { Ok(()) => { self.last_error = None; self.note = self.gap_step_note(v); } Err(e) => self.last_error = Some(self.gap_step_refusal(v, ph, &e)), } return Some(true); } let before = self.state.gap_here(); let n = self.state.gap_count(); let (gn, gm) = self.state.gap_tally(); let sync = self.state.timeline.common_gaps(); let (sn, st) = (sync.len(), sync.iter().map(|(a, b)| b - a).sum::<i64>()); // STRIAGAPSTEP (SR9558): the gap step words' note and refusal (file tail); STRIAGAPCLOSESYNC (SR9375): the spans and ticks `gap-close-sync` will close (file tail); STRIAGAPCLOSETRACKS (SR9351): the gaps and tracks `gap-close-tracks` will close (file tail); STRIAGAPCLOSEALL (SR9329): the gaps `gap-close-all` will close (file tail)
         match self.state.verb(v).unwrap_or(Err(EditError::Gap)) {
             Ok(()) => {
                 let span = if v == "gap-close" { before } else { self.state.gap_here() };
@@ -3485,5 +3485,32 @@ impl Face {
         self.last_error = None;
         self.note = Some(note);
         true
+    }
+}
+
+// ---- STRIAGAPSTEP (LEDGER SR9558): the gap step words' note and refusal (named tail block) ----
+// `gap-next` / `gap-prev` (SR9289's `EditorState::gap_seek` through `EditorState::verb`, the gap dispatch `gap_word` taking
+// them on its first line) keep their stepping rule; the face's wording names the gap's length and track and the refusal
+// the direction and the time: `gap-next: 00:00:00:20 for 00:00:00:05 on V1`, `gap-next: no gap after 00:00:00:20 on V1`
+// / `gap-prev: no gap before 00:00:00:20 on V1`, through the chain's `gaps_at` (time), `gaps_len` (length) and
+// `gaps_note_label` (track). No track keeps `<v>: <EditError::NoTrack>`. View words: no undo step, not dirty.
+
+impl Face {
+    /// STRIAGAPSTEP: the note after a step: the gap now under the playhead on the gap words' track, `<v>: <start> for
+    /// <length> on <label>`; `None` when there is none.
+    fn gap_step_note(&self, v: &str) -> Option<String> {
+        let tl = &self.state.timeline;
+        let t = self.state.gap_words_track().ok()?;
+        let (a, b) = self.state.gap_here()?;
+        Some(format!("{v}: {} for {} on {}", gaps_at(tl.fps(), a), gaps_len(tl, b - a), gaps_note_label(tl, t)))
+    }
+    /// STRIAGAPSTEP: a refused step: no gap that way from `ph` reads `<v>: no gap after|before <tc> on <label>`; any
+    /// other refusal (no track) keeps `<v>: <e>`.
+    fn gap_step_refusal(&self, v: &str, ph: i64, e: &EditError) -> String {
+        let tl = &self.state.timeline;
+        match (e, self.state.gap_words_track()) {
+            (EditError::Gap, Ok(t)) => format!("{v}: no gap {} {} on {}", if v == "gap-next" { "after" } else { "before" }, gaps_at(tl.fps(), ph), gaps_note_label(tl, t)),
+            _ => format!("{v}: {e}"),
+        }
     }
 }

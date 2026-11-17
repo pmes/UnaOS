@@ -979,7 +979,7 @@ mod striagapwords_tests {
         assert_eq!((face.state.playhead, face.marks()), (20, (Some(20), Some(25))));
         assert_eq!((face.state.timeline.tracks[0].clips[2].at, face.state.undo_depth()), (20, 2));
         let errors = drive(&mut face, "gap-prev");
-        assert_eq!(errors, vec![format!("gap-prev: {}", timeline_core::EditError::Gap)]);
+        assert_eq!(errors, vec![String::from("gap-prev: no gap before 00:00:00:20 on V1")]); // STRIAGAPSTEP (SR9558): the refusal names the direction, the time and the track
         println!("striagapwords: --do gap-next,gap-select,gap-close");
     }
 }
@@ -1001,7 +1001,7 @@ mod striagapwordskeys_tests {
         let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
         assert!(face.on(&SMessage::Input { target: SURFACE.into(), text: "gap-next".into() }));
         assert_eq!((face.last_error.take(), face.state.playhead), (None, 20));
-        assert_eq!(face.message_text().as_deref(), Some("gap-next: gap 00:00:00:20 - 00:00:01:00"));
+        assert_eq!(face.message_text().as_deref(), Some("gap-next: 00:00:00:20 for 00:00:00:05 on V1")); // STRIAGAPSTEP (SR9558): the step note names the length and the track
         println!("striagapwordskeys: buttons {:?}", &ids[n - 5..]);
     }
 }

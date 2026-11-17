@@ -3937,7 +3937,7 @@ fn striagapwords_face_words() {
     assert!(face.verb("gap-select"));
     assert_eq!((face.last_error.take(), face.marks(), face.state.undo_depth()), (None, (Some(20), Some(25)), 1));
     assert!(face.verb("gap-next"));
-    assert_eq!(face.last_error.take(), Some(format!("gap-next: {}", timeline_core::EditError::Gap)));
+    assert_eq!(face.last_error.take().as_deref(), Some("gap-next: no gap after 00:00:00:20 on V1")); // STRIAGAPSTEP (SR9558): the refusal names the direction, the time and the track
     println!("striagapwords: face gap-next 20, gap-select 20..25");
 }
 
@@ -3968,7 +3968,7 @@ fn striagapwordskeys_chords_and_note() {
     let key = |f: &mut Face, k: &str| f.on(&bandy::SMessage::BrowserKey(k.to_string()));
     assert!(key(&mut face, "Alt+g"));
     assert_eq!((face.last_error.take(), face.state.playhead, face.state.undo_depth()), (None, 20, 0));
-    assert_eq!(face.note.as_deref(), Some("gap-next: gap 00:00:00:20 - 00:00:01:00"));
+    assert_eq!(face.note.as_deref(), Some("gap-next: 00:00:00:20 for 00:00:00:05 on V1")); // STRIAGAPSTEP (SR9558): the step note names the length and the track
     assert!(face.verb("gap-select"));
     assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("gap-select: gap 00:00:00:20 - 00:00:01:00")));
     let d0 = face.state.undo_depth();
@@ -3977,7 +3977,7 @@ fn striagapwordskeys_chords_and_note() {
     assert_eq!(face.note.as_deref(), Some("gap-close: gap 00:00:00:20 - 00:00:01:00"));
     assert_eq!(face.state.timeline.tracks[0].clips[2].at, 20);
     assert!(key(&mut face, "Alt+Shift+G"));
-    assert_eq!((face.last_error.take(), face.note.as_deref()), (Some(format!("gap-prev: {}", timeline_core::EditError::Gap)), None));
+    assert_eq!((face.last_error.take().as_deref(), face.note.as_deref()), (Some("gap-prev: no gap before 00:00:00:20 on V1"), None)); // STRIAGAPSTEP (SR9558): the refusal names the direction, the time and the track
     println!("striagapwordskeys: Alt+g 20, gap-select, Ctrl+Alt+g closed 20..25, Alt+Shift+G refused");
 }
 
