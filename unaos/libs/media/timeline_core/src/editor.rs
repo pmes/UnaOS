@@ -45,11 +45,12 @@ pub struct EditorState {
     redo: Vec<Timeline>,
     /// NLE3d (SR302): the selected transition, `(track, index into tracks[track].transitions)`; the face's widget.
     pub transition: Option<(usize, usize)>,
+    snapshots: Vec<(alloc::string::String, Timeline)>, // STRIASNAPSHOT (SR9239): the named versions kept this session, oldest first (file tail)
 }
 
 impl EditorState {
     pub fn new(timeline: Timeline) -> EditorState {
-        EditorState { timeline, selection: None, set: Vec::new(), playhead: 0, zoom: ZOOM_DEFAULT, undo: Vec::new(), redo: Vec::new(), transition: None }
+        EditorState { timeline, selection: None, set: Vec::new(), playhead: 0, zoom: ZOOM_DEFAULT, undo: Vec::new(), redo: Vec::new(), transition: None, snapshots: Vec::new() }
     }
     /// Open a CMX 3600 EDL (`fps` when it carries no `* UNA FPS` line).
     pub fn open(text: &str, fps: u32) -> Result<EditorState, edl::EdlError> {
@@ -305,7 +306,7 @@ impl EditorState {
 /// NLE6KEYSLABELS (rmbp-ledger B968): `zoom0` puts the zoom back to [`ZOOM_DEFAULT`] (the kernel's `0` key).
 impl EditorState {
     pub fn verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
-        let ph = self.playhead; if let Some(r) = self.opacity_key_verb(v) { return Some(r); } if let Some(r) = self.opacity_verb(v) { return Some(r); } if let Some(r) = self.size_verb(v) { return Some(r); } if let Some(r) = self.look_verb(v) { return Some(r); } // STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` (file tail); STRIAOPACITY (SR868): `opacity <pct>` (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` (file tail); NLESIZEPOLICYUI (SR402): the `size` words (file tail)
+        let ph = self.playhead; if let Some(r) = self.snapshot_verb(v) { return Some(r); } if let Some(r) = self.opacity_key_verb(v) { return Some(r); } if let Some(r) = self.opacity_verb(v) { return Some(r); } if let Some(r) = self.size_verb(v) { return Some(r); } if let Some(r) = self.look_verb(v) { return Some(r); } // STRIASNAPSHOT (SR9239): `snapshot <name>` / `snapshot-restore <name>` / `snapshots` (file tail); STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` (file tail); STRIAOPACITY (SR868): `opacity <pct>` (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` (file tail); NLESIZEPOLICYUI (SR402): the `size` words (file tail)
         Some(match v {
             "prev" => {
                 self.nudge(-1);
@@ -802,4 +803,54 @@ fn key_step(tl: &crate::Timeline, pick: (usize, usize), ph: i64, d: i16) -> Opti
     }
     let pct = (c.opacity_at(ph) as i16 + d).clamp(0, crate::OPAQUE as i16) as u8;
     Some(tl.set_opacity_key(&[pick], ph, Some(pct)))
+}
+
+// ---- STRIASNAPSHOT (LEDGER SR9239): named versions of the timeline inside one session (named tail block) ----
+// `snapshot <name>` keeps the current timeline under a name: a view word, no commit (undo, redo and the timeline unchanged);
+// a second snapshot of one name replaces it and becomes the newest; a full store drops the oldest. `snapshot-restore <name>`
+// puts a kept timeline back through the ONE `commit` (one undo step; none when it equals the current timeline); an unknown or
+// empty name is refused by name (`EditError::Snapshot`). `snapshots` changes nothing (the face lists the names on its note).
+// The store lives on the editor state, so both faces share it; it is not written to the EDL (NLE-SNAPSHOT-EDL owed).
+
+/// STRIASNAPSHOT: the most named versions kept; the oldest is dropped past it.
+pub const SNAPSHOT_MAX: usize = 16;
+
+impl EditorState {
+    /// STRIASNAPSHOT: keep the current timeline under `name` (trimmed; empty refused). No commit.
+    pub fn snapshot(&mut self, name: &str) -> Result<(), EditError> {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err(EditError::Snapshot);
+        }
+        self.snapshots.retain(|(n, _)| n != name);
+        if self.snapshots.len() >= SNAPSHOT_MAX {
+            self.snapshots.remove(0);
+        }
+        self.snapshots.push((alloc::string::String::from(name), self.timeline.clone()));
+        Ok(())
+    }
+    /// STRIASNAPSHOT: put the timeline kept under `name` back as ONE commit (none when it equals the current one).
+    pub fn snapshot_restore(&mut self, name: &str) -> Result<(), EditError> {
+        let name = name.trim();
+        let tl = self.snapshots.iter().find(|(n, _)| n == name).map(|(_, t)| t.clone()).ok_or(EditError::Snapshot)?;
+        if tl != self.timeline {
+            self.commit(tl);
+        }
+        Ok(())
+    }
+    /// STRIASNAPSHOT: the kept names, oldest first.
+    pub fn snapshot_names(&self) -> Vec<&str> {
+        self.snapshots.iter().map(|(n, _)| n.as_str()).collect()
+    }
+    /// STRIASNAPSHOT: the three words; `None` for any other word.
+    fn snapshot_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
+        let word = v.split_ascii_whitespace().next()?;
+        let rest = v.trim_start()[word.len()..].trim();
+        match word {
+            "snapshot" => Some(self.snapshot(rest)),
+            "snapshot-restore" => Some(self.snapshot_restore(rest)),
+            "snapshots" if rest.is_empty() => Some(Ok(())),
+            _ => None,
+        }
+    }
 }

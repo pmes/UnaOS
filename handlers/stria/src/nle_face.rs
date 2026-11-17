@@ -237,7 +237,7 @@ impl Face {
     }
     /// A transport verb ([`VERBS`]); false for any other word.
     pub fn verb(&mut self, v: &str) -> bool {
-        if let Some(r) = self.opacity_key_word(v) { return r; } if let Some(r) = self.opacity_word(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } // STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` and their note (file tail); STRIAOPACITYFACE (SR898): the opacity step words name the percent (file tail); NLEHOSTSAVE (SR677): the save verb (file tail)
+        if let Some(r) = self.snapshot_word(v) { return r; } if let Some(r) = self.opacity_key_word(v) { return r; } if let Some(r) = self.opacity_word(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } // STRIASNAPSHOT (SR9239): the snapshot words and their note (file tail); STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` and their note (file tail); STRIAOPACITYFACE (SR898): the opacity step words name the percent (file tail); NLEHOSTSAVE (SR677): the save verb (file tail)
         let r = match v {
             "play" => {
                 self.playing = !self.playing;
@@ -3169,6 +3169,36 @@ impl Face {
                 self.note = Some(format!("opacity key cleared at {ph}"));
             }
             Err(e) => self.last_error = Some(format!("{word}: {e}")),
+        }
+        Some(true)
+    }
+}
+
+// ---- STRIASNAPSHOT (LEDGER SR9239): the snapshot words and their note (named tail block) ----
+// `snapshot <name>` / `snapshot-restore <name>` / `snapshots` (typed words) go through timeline_core's ONE verb dispatch
+// (`EditorState::snapshot` keeps, no commit; `snapshot_restore` puts back, one commit); a success is the face note
+// `snapshot kept: <name>`, `snapshot restored: <name>` or `snapshots: <a, b, ...>` (`snapshots: none`); a refusal reads
+// `<the typed word>: <EditError>` in `last_error` (`snapshot-restore nope: no such snapshot`).
+
+impl Face {
+    /// STRIASNAPSHOT: a snapshot word through the one dispatch, its result on the note; `None` for any other word.
+    fn snapshot_word(&mut self, v: &str) -> Option<bool> {
+        let word = v.split_ascii_whitespace().next()?;
+        if !matches!(word, "snapshot" | "snapshot-restore" | "snapshots") {
+            return None;
+        }
+        let name = v.trim_start()[word.len()..].trim().to_string();
+        match self.state.verb(v).unwrap_or(Err(EditError::Snapshot)) {
+            Ok(()) => {
+                self.last_error = None;
+                self.note = Some(match word {
+                    "snapshot" => format!("snapshot kept: {name}"),
+                    "snapshot-restore" => format!("snapshot restored: {name}"),
+                    _ if self.state.snapshot_names().is_empty() => "snapshots: none".to_string(),
+                    _ => format!("snapshots: {}", self.state.snapshot_names().join(", ")),
+                });
+            }
+            Err(e) => self.last_error = Some(format!("{}: {e}", v.trim())),
         }
         Some(true)
     }
