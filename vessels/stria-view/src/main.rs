@@ -652,6 +652,7 @@ fn transport() -> TetraNode {
         button("selection", "Selection ?"), // STRIASELECTIONNOTE (SR9421): the selection note on the message row (a view word)
         button("marker-selection", "Mark Selected"), // STRIAMARKERSELECTION (SR9418): a marker at every unmarked selected clip start (THE `marker-selection` verb)
         button("fill-gaps", "Fill Gaps"), // STRIAFILLGAPSALL (SR9420): every gap on the selection's track filled, one undo step (THE `fill-gaps` verb)
+        button("clip-info", "Clip ?"), // STRIACLIPINFO (SR9422): notes the primary selected clip (reel, track, place, length, source range)
         TetraNode::TextField { id: nle_face::HELP_FIELD.into(), placeholder: "find a key".into(), action: quartzite::tetra::TextAction::ConsoleInput, secret: false }, button("headers", "Hdr"), button("label", "Label"), button("loop", "Loop"), button("heal", "Heal"), button("through", "Through"), button("goto-sel", "Go Sel"), button("through-marks", "Thru Marks"), button("goto-edit", "Go Edit"), button("goto-redo", "Go Redo"), button("track-clear", "Clear Track"), button("goto-saved", "Go Saved"), button("changed", "Changed ?"), button("track-clear-after", "Clear After"), button("track-clear-before", "Clear Before"), button("track-clear-marks", "Clear Marks Span"), button("track-cut-marks", "Cut Marks Span"), button("help", "?"), // STRIAUNDOHISTORY (SR876): the undo history on the message line; NLE5DKEYSHELPBUTTON (SR765): the keys help overlay on / off (THE `help` verb, like `?`); STRIAAUDIOCROSSFADE (SR860): Xfade puts / takes the selected audio clip's head crossfade; STRIAXFADECURVEBUTTON (SR925): Curve swaps its curve linear / equal; STRIAHELPMORE (SR977): the help query field before it; STRIATRACKSTHREE (SR9038): the track header column on / off; STRIACLIPLABEL (SR9203): the selection's colour label stepped (THE `label` verb); STRIAPLAYLOOP (SR9253): the play loop on / off (THE `loop` verb); STRIACLIPHEAL (SR9261): the selected through edits healed (THE `heal` verb); STRIACLIPHEALMORE (SR9281): every clip on a through edit selected (THE `through` verb); STRIAGOTOSELECTION (SR9288): the playhead to the selection (THE `goto-sel` verb); STRIATHROUGHMARK (SR9299): the through edits' dashed ticks shown / hidden (THE `through-marks` verb); STRIAGOTOEDIT (SR9305): the playhead to where the last edit changed the timeline (THE `goto-edit` verb); STRIAGOTOREDO (SR9326): the playhead to where the next redo changes the timeline (THE `goto-redo` verb); STRIATRACKCLEAR (SR9321): the selected clip's track emptied (THE `track-clear` verb); STRIAGOTOSAVED (SR9344): the playhead to where the timeline differs from the saved one (THE `goto-saved` verb); STRIACHANGEDNOTE (SR9360): a note of how the timeline differs from the saved one (THE `changed` verb); STRIATRACKCLEARSIDE (SR9359): the selected clip's track cleared after / before the playhead (THE `track-clear-after` / `track-clear-before` verbs); STRIATRACKCLEARMARKS (SR9380): the selected clip's track cleared between the export marks (THE `track-clear-marks` verb); STRIATRACKCUTMARKS (SR9407): the selected clip's track cut between the export marks, the span closed (THE `track-cut-marks` verb)
     ])
 }
@@ -2871,7 +2872,33 @@ mod strialinkselect_tests {
         let TetraNode::VStack(top) = editor_tree() else { panic!("not a VStack") };
         let TetraNode::HStack(row) = &top[1] else { panic!("no transport row") };
         let pairs: Vec<(&str, &str)> = row.iter().map(|b| match b { TetraNode::Button { id, label, .. } => (id.as_str(), label.as_str()), _ => ("", "") }).collect();
-        assert_eq!(&pairs[pairs.len() - 2..], [("select-linked", "Sel Linked"), ("help", "?")]);
+        assert_eq!(&pairs[pairs.len() - 3..pairs.len() - 1], [("select-linked", "Sel Linked"), ("clip-info", "Clip ?")]); // STRIACLIPINFO (SR9422): `Clip ?` now sits between Sel Linked and help
+    }
+}
+
+// ---- STRIACLIPINFO (LEDGER SR9422): the `clip-info` button through `--do` (named tail block) ----
+#[cfg(test)]
+mod striaclipinfo_tests {
+    use super::*;
+
+    /// `--do clip-info` with nothing selected names its refusal; with a clip selected it is taken with no error and no
+    /// undo step; the `Clip ?` button sits before `help`.
+    #[test]
+    fn striaclipinfo_button() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let errors = drive(&mut f, "clip-info");
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert!(errors[0].contains("no clip selected"), "{errors:?}");
+        f.state.select(0, 1).unwrap();
+        let errors = drive(&mut f, "clip-info");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(f.note.as_deref(), Some("clip-info: B on V1 at 00:00:00:10, 00:00:00:10, source 00:00:00:00 .. 00:00:00:10"));
+        assert_eq!((f.state.undo_depth(), f.dirty()), (0, false), "a view word");
+        let TetraNode::VStack(top) = editor_tree() else { panic!("not a VStack") };
+        let TetraNode::HStack(row) = &top[1] else { panic!("no transport row") };
+        let pairs: Vec<(&str, &str)> = row.iter().map(|b| match b { TetraNode::Button { id, label, .. } => (id.as_str(), label.as_str()), _ => ("", "") }).collect();
+        assert_eq!(&pairs[pairs.len() - 2..], [("clip-info", "Clip ?"), ("help", "?")]);
     }
 }
 // ---- STRIAGAPSMORE (LEDGER SR969): the witness's Close All button and `close-gaps:sync` token (named tail block) ----

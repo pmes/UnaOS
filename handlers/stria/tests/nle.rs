@@ -11131,7 +11131,7 @@ fn striacropmore_keys_step_the_crop() {
 fn strialinkmore_face_alone_word() {
     let (tl, src) = synth_fixture();
     let mut face = nlefaceexport_face(tl, src);
-    assert_eq!(&VERBS[VERBS.len() - 4..], ["alone", "select-linked", "selection", "help"], "alone, select-linked, selection, help");
+    assert_eq!(&VERBS[VERBS.len() - 4..VERBS.len() - 1], ["alone", "select-linked", "selection", "clip-info"], "alone, select-linked, selection, clip-info"); // STRIACLIPINFO (SR9422): clip-info now sits between select-linked and help
     assert!(face.verb("alone"));
     assert_eq!(face.last_error.take().as_deref(), Some("alone: no such clip"), "nothing selected, on the message row");
     face.state.select(0, 2).unwrap();
@@ -23447,7 +23447,7 @@ fn striamarktrack_face_notes_the_track_span() {
 fn strialinkselect_face_word() {
     let (tl, src) = synth_fixture();
     let mut face = nlefaceexport_face(tl, src);
-    assert_eq!(&VERBS[VERBS.len() - 3..], ["select-linked", "selection", "help"], "select-linked, selection before help");
+    assert_eq!(&VERBS[VERBS.len() - 3..VERBS.len() - 1], ["select-linked", "selection", "clip-info"], "select-linked, selection before clip-info"); // STRIACLIPINFO (SR9422): clip-info now sits between select-linked and help
     face.state.select(0, 2).unwrap();
     assert!(face.verb("select-linked"));
     assert_eq!(face.last_error.take().as_deref(), Some("select-linked: nothing linked to the selection to add"), "unlinked, on the message row");
@@ -25891,4 +25891,40 @@ fn striafillgapsall_face_word() {
     assert_eq!(face.last_error.take(), Some(format!("fill-gaps: {}", EditError::NoGap)));
     assert_eq!((face.state.timeline.clone(), face.state.undo_depth()), (tl1, 1));
     println!("striafillgapsall: face fill-gaps V1 -> B end 25, 1 gap filled; again -> {}", EditError::NoGap);
+// ---- STRIACLIPINFO (LEDGER SR9422): the clip-info word's note on the primary selected clip (named tail block) ----
+#[test]
+fn striaclipinfo_face_note() {
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl, src);
+    assert_eq!(&VERBS[VERBS.len() - 2..], ["clip-info", "help"], "clip-info before help");
+    assert!(face.verb("clip-info"));
+    assert_eq!((face.last_error.take().as_deref(), face.note.as_deref()), (Some("clip-info: no clip selected"), None), "nothing selected");
+    face.state.select(0, 1).unwrap();
+    assert!(face.verb("clip-info"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("clip-info: B on V1 at 00:00:00:10, 00:00:00:10, source 00:00:00:00 .. 00:00:00:10")));
+    face.state.select(0, 2).unwrap();
+    face.state.select_add(1, 2).unwrap();
+    assert!(face.verb("link"));
+    face.state.select(1, 2).unwrap();
+    face.state.seek(7);
+    let (tl, set, marks, depth) = (face.state.timeline.clone(), face.state.set.clone(), face.state.timeline.marks, face.state.undo_depth());
+    let dirty = face.dirty();
+    assert!(face.verb("clip-info"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("clip-info: A on A1 at 00:00:01:00, 00:00:00:10, source 00:00:00:23 .. 00:00:01:08, linked")));
+    assert_eq!(face.message_text().as_deref(), Some("clip-info: A on A1 at 00:00:01:00, 00:00:00:10, source 00:00:00:23 .. 00:00:01:08, linked"), "the note on the message row");
+    assert_eq!((&face.state.timeline, &face.state.set, face.state.timeline.marks, face.state.undo_depth(), face.dirty(), face.state.playhead), (&tl, &set, marks, depth, dirty, 7), "a view word: no edit, no step, nothing moved");
+    println!("striaclipinfo: {:?}", face.note);
+}
+
+#[test]
+fn striaclipinfo_ticks_without_a_frame_rate() {
+    let (mut tl, src) = synth_fixture();
+    tl.tb.num = 1001;
+    tl.tb.den = 30000;
+    assert_eq!(tl.fps(), None);
+    let mut face = nlefaceexport_face(tl, src);
+    face.state.select(0, 1).unwrap();
+    assert!(face.verb("clip-info"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("clip-info: B on V1 at 10, 10 ticks, source 0 .. 10")));
+    println!("striaclipinfo: {:?}", face.note);
 }
