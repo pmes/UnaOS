@@ -395,6 +395,7 @@ pub const KEYS: &[(&str, &str)] = &[
     ("Alt+Right", "src-next"),
     ("Alt+i", "src-in"),
     ("Alt+o", "src-out"),
+    ("Alt+c", "replace"), // STRIAREPLACEKEYS (SR9285): Alt+c fires THE `replace` verb (the selected clip shows the loaded source)
     ("?", "help"), // NLE5DKEYSHELP (SR744): `?` (Shift+/, text) shows the keys help over the timeline band (file tail)
 ];
 /// The wheel delta one zoom step takes (the AppKit surface sends 3 per notch).
@@ -2620,6 +2621,7 @@ pub const HELP: &[(&str, &str)] = &[
     ("src-next", "source one frame on"),
     ("src-in", "source in at its playhead"),
     ("src-out", "source out at its playhead"),
+    ("replace", "replace the clip's reel with the source from its in"), // STRIAREPLACEKEYS (SR9285)
     ("help", "show / hide this help"),
 ];
 /// NLE5DKEYSHELP (SR744): the help's inset from the band's top and left (px).
@@ -4299,5 +4301,33 @@ mod striasourcekept_tests {
         assert_eq!(f.state.source, None);
         assert_eq!(f.last_error.as_deref(), Some("sourcemon: no such source"));
         assert_eq!((f.state.timeline.clone(), f.dirty()), (tl, false));
+    }
+}
+
+// ---- STRIAREPLACEKEYS (LEDGER SR9285): Alt+c fires `replace`, with its help row (named tail block) ----
+#[cfg(test)]
+mod striareplacekeys_tests {
+    use super::*;
+
+    /// B loaded at 3 by Alt+s (match frame on V1's B clip), then V1's A clip selected: Alt+c makes it B 3..13 at 0, ONE
+    /// undo step, no message; the help row for `replace` lists Alt+c.
+    #[test]
+    fn striareplacekeys_alt_c_fires_replace() {
+        let (tl, src) = synth_fixture();
+        let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        assert!(f.state.select(0, 1).is_ok());
+        f.state.seek(13);
+        assert!(f.on(&SMessage::BrowserKey("Alt+s".into())));
+        assert_eq!(f.state.source.as_ref().map(|m| (m.src, m.at)), Some((timeline_core::SourceId(1), 3)));
+        assert!(f.state.select(0, 0).is_ok());
+        let depth = f.state.undo_depth();
+        assert!(f.on(&SMessage::BrowserKey("Alt+c".into())));
+        assert!(f.last_error.is_none(), "{:?}", f.last_error);
+        let c = f.state.timeline.tracks[0].clips[0];
+        assert_eq!((c.src, c.src_in, c.src_out, c.at), (timeline_core::SourceId(1), 3, 13, 0));
+        assert_eq!(f.state.undo_depth(), depth + 1);
+        let rows = help_rows();
+        assert!(rows.iter().any(|(keys, p)| *p == help_phrase("replace") && keys.split(" / ").any(|x| x == "Alt+c")));
+        assert_ne!(help_phrase("replace"), "replace", "a phrase, not the word");
     }
 }
