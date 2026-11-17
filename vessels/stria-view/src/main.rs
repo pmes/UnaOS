@@ -521,7 +521,7 @@ fn transport() -> TetraNode {
         button("kind", "Kind"), button("ease", "Ease"), // NLETRANSITIONFACE (SR691): the selected transition's kind / ease cycle
         button("slip-", "Slip -"), button("slip+", "Slip +"), button("slide-", "Slide -"), button("slide+", "Slide +"), // NLE3ESLIPFACE (SR737): one-frame slip / slide of the selected clip
         button("insert", "Insert"), button("overwrite", "Overwrite"), // STRIAINSERTOVERWRITE (SR852): the selected clip's source range at the playhead, rippling / over its track
-        button("source", "Source"), button("src-prev", "Src <"), button("src-next", "Src >"), button("src-in", "Src In"), button("src-out", "Src Out"), button("unload", "Unload"), button("match", "Match"), // STRIASOURCEVIEWER (SR9045): the source monitor (load the selected clip's reel, step, mark, unload); STRIAMATCHFRAME (SR9201): match frame from the timeline playhead
+        button("source", "Source"), button("src-prev", "Src <"), button("src-next", "Src >"), button("src-in", "Src In"), button("src-out", "Src Out"), button("unload", "Unload"), button("match", "Match"), button("match-back", "Match <"), // STRIASOURCEVIEWER (SR9045): the source monitor (load the selected clip's reel, step, mark, unload); STRIAMATCHFRAME (SR9201): match frame from the timeline playhead; STRIAMATCHREVERSE (SR9224): back to where the source frame is used
         button("help", "?"), // NLE5DKEYSHELPBUTTON (SR765): the keys help overlay on / off (THE `help` verb, like `?`)
     ])
 }
@@ -928,7 +928,7 @@ mod striainsertoverwrite_tests {
     fn striainsertoverwrite_buttons_and_token() {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
-        assert_eq!(ids[ids.len() - 10..], ["insert", "overwrite", "source", "src-prev", "src-next", "src-in", "src-out", "unload", "match", "help"]); // STRIASOURCEVIEWER (SR9045): the source monitor's six buttons before help; STRIAMATCHFRAME (SR9201): match before help
+        assert_eq!(ids[ids.len() - 11..], ["insert", "overwrite", "source", "src-prev", "src-next", "src-in", "src-out", "unload", "match", "match-back", "help"]); // STRIASOURCEVIEWER (SR9045): the source monitor's six buttons before help; STRIAMATCHFRAME (SR9201): match before help; STRIAMATCHREVERSE (SR9224): match-back before help
         let mut f = face();
         let a1 = f.state.timeline.tracks[1].clone();
         let errors = drive(&mut f, "at:12:0,ruler:15,insert");
@@ -1122,7 +1122,7 @@ fn source_json(face: &Face) -> String {
     let tl = &face.state.timeline;
     let reel = tl.source(m.src).map_or_else(|| m.src.0.to_string(), |s| s.reel.replace('"', "'"));
     let mark = |t: Option<i64>| t.map_or_else(|| "null".to_string(), |t| t.to_string());
-    format!(",\"source\":{{\"reel\":\"{reel}\",\"at\":{},\"in\":{},\"out\":{}}}", m.at, mark(m.marks.0), mark(m.marks.1))
+    format!(",\"source\":{{\"reel\":\"{reel}\",\"at\":{},\"in\":{},\"out\":{}{}}}", m.at, mark(m.marks.0), mark(m.marks.1), matched_json(m)) // STRIAMATCHREVERSE (SR9224): the matched tick only when set (file tail)
 }
 
 #[cfg(test)]
@@ -1177,12 +1177,42 @@ mod striamatchframe_tests {
         let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
         let errors = drive(&mut face, "ruler:15,match");
         assert!(errors.is_empty(), "{errors:?}");
-        assert_eq!(source_json(&face), r#","source":{"reel":"B","at":5,"in":0,"out":10}"#);
+        assert_eq!(source_json(&face), r#","source":{"reel":"B","at":5,"in":0,"out":10,"matched":5}"#); // STRIAMATCHREVERSE (SR9224): the matched tick named
         assert_eq!((face.state.timeline.clone(), face.state.undo_depth()), (tl0, 0));
         let (tl, src) = nle_face::synth_fixture();
         let mut gap = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
         assert_eq!(drive(&mut gap, "ruler:22,match"), vec!["match: no such clip".to_string()]);
         assert_eq!(source_json(&gap), "");
         println!("striamatchframe witness: --do ruler:15,match -> source B at 5 in 0 out 10; ruler:22,match -> match: no such clip");
+    }
+}
+
+// ---- STRIAMATCHREVERSE (LEDGER SR9224): the matched tick in the source JSON and `match-back` on the witness (named tail block) ----
+// SR9201 owed NLE-MATCH-FRAME-JSON: `source_json` names the tick `match` loaded at (`SourceMon::matched`) only when one is
+// set, so every other load reads as before.
+
+/// `,"matched":<tick>` when the monitor was loaded by `match`, else nothing.
+fn matched_json(m: &timeline_core::editor::SourceMon) -> String {
+    m.matched.map_or_else(String::new, |t| format!(",\"matched\":{t}"))
+}
+
+#[cfg(test)]
+mod striamatchreverse_tests {
+    use super::*;
+
+    /// `source:B` names no matched tick; `ruler:15,match` names 5; `ruler:0,match-back` puts the timeline playhead back on
+    /// 15 with no undo step; with nothing loaded `match-back` is refused by name.
+    #[test]
+    fn striamatchreverse_json_and_token() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        assert_eq!(drive(&mut face, "match-back"), vec!["match-back: no such source".to_string()]);
+        assert!(drive(&mut face, "source:B").is_empty());
+        assert!(!source_json(&face).contains("matched"));
+        let errors = drive(&mut face, "ruler:15,match,ruler:0,match-back");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(source_json(&face), r#","source":{"reel":"B","at":5,"in":0,"out":10,"matched":5}"#);
+        assert_eq!((face.state.playhead, face.state.undo_depth()), (15, 0));
+        println!("striamatchreverse witness: --do ruler:15,match,ruler:0,match-back -> source B at 5 matched 5, playhead 15");
     }
 }

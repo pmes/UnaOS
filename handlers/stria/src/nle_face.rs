@@ -157,7 +157,7 @@ pub fn synth_fixture() -> (Timeline, Sources) {
 /// The transport verbs a button (or the headless witness) fires as `SMessage::Input { target: SURFACE, text }`.
 /// NLESIZEPOLICYUI (SR402): `size` cycles the selected clip's reel's size policy (timeline_core's `EditorState::verb`).
 /// NLEHOSTSAVE (SR677): `save` writes the timeline to the document's path through timeline_core's ONE writer.
-pub const VERBS: [&str; 35] = ["play", "prev", "next", "split", "delete", "undo", "redo", "zoom-", "zoom+", "[", "]", "{", "}", "lift", "size", "save", "export", "in", "out", "kind", "ease", "slip-", "slip+", "slide-", "slide+", "insert", "overwrite", "source", "src-prev", "src-next", "src-in", "src-out", "unload", "match", "help"]; // NLEFACEEXPORT (SR694): `export [<dir>] [h264|png|i420|y4m|raw]` off the face's thread (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` cycle the selected transition (file tail); NLE5DEXPORTRANGE (SR717): `in` / `out` mark the export range (file tail); NLE3ESLIPFACE (SR737): one-frame slip / slide (file tail); NLE5DKEYSHELPBUTTON (SR765): help (file tail); STRIAINSERTOVERWRITE (SR852): insert / overwrite at the playhead (timeline_core); STRIASOURCEVIEWER (SR9045): the source monitor's words (timeline_core); STRIAMATCHFRAME (SR9201): match (timeline_core)
+pub const VERBS: [&str; 36] = ["play", "prev", "next", "split", "delete", "undo", "redo", "zoom-", "zoom+", "[", "]", "{", "}", "lift", "size", "save", "export", "in", "out", "kind", "ease", "slip-", "slip+", "slide-", "slide+", "insert", "overwrite", "source", "src-prev", "src-next", "src-in", "src-out", "unload", "match", "match-back", "help"]; // NLEFACEEXPORT (SR694): `export [<dir>] [h264|png|i420|y4m|raw]` off the face's thread (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` cycle the selected transition (file tail); NLE5DEXPORTRANGE (SR717): `in` / `out` mark the export range (file tail); NLE3ESLIPFACE (SR737): one-frame slip / slide (file tail); NLE5DKEYSHELPBUTTON (SR765): help (file tail); STRIAINSERTOVERWRITE (SR852): insert / overwrite at the playhead (timeline_core); STRIASOURCEVIEWER (SR9045): the source monitor's words (timeline_core); STRIAMATCHFRAME (SR9201): match (timeline_core); STRIAMATCHREVERSE (SR9224): match-back (timeline_core)
 
 /// One editor window's model: the state, the media, the canvas size and pixel order, the transport.
 pub struct Face {
@@ -4872,7 +4872,7 @@ mod striamatchframe_tests {
     /// the message line by name.
     #[test]
     fn striamatchframe_match_is_a_view_word() {
-        assert_eq!(VERBS[VERBS.len() - 2..], ["match", "help"]);
+        assert_eq!(VERBS[VERBS.len() - 3..], ["match", "match-back", "help"]); // STRIAMATCHREVERSE (SR9224): match-back before help
         let mut f = plain();
         f.state.seek(15);
         assert!(f.verb("match"));
@@ -4882,5 +4882,39 @@ mod striamatchframe_tests {
         assert!(g.verb("match"));
         assert_eq!(g.last_error.as_deref(), Some("match: no such clip"));
         assert_eq!(g.state.source, None);
+    }
+}
+
+// ---- STRIAMATCHREVERSE (LEDGER SR9224): `match-back` on the face (named tail block) ----
+// SR9201 owed NLE-MATCH-FRAME-REVERSE. `match-back` (timeline_core's word, VERBS before `help`) selects the next clip of
+// the loaded reel that uses the source playhead tick and seeks the timeline playhead to where it shows it. No new face
+// fn: the word rides `Face::verb` into `EditorState::verb`; a refusal lands on the message line by name.
+
+#[cfg(test)]
+mod striamatchreverse_tests {
+    use super::*;
+
+    fn plain() -> Face {
+        let (tl, src) = synth_fixture();
+        Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false)
+    }
+
+    /// `match` at 15 then `match-back` from 0: the playhead back on 15, B 0..10 at 10 selected, a view word (no undo
+    /// step, not dirty); after `unload` the word is refused on the message line by name.
+    #[test]
+    fn striamatchreverse_face_round_trip_and_refusal() {
+        let mut f = plain();
+        f.state.seek(15);
+        assert!(f.verb("match"));
+        f.state.seek(0);
+        assert!(f.verb("match-back"));
+        assert_eq!(f.last_error, None);
+        assert_eq!(f.state.playhead, 15);
+        assert_eq!(f.state.selected().map(|c| (c.src_in, c.src_out, c.at)), Some((0, 10, 10)));
+        assert_eq!((f.state.undo_depth(), f.dirty()), (0, false));
+        assert!(f.verb("unload"));
+        assert!(f.verb("match-back"));
+        assert_eq!(f.last_error.as_deref(), Some("match-back: no such source"));
+        assert_eq!(f.state.playhead, 15);
     }
 }
