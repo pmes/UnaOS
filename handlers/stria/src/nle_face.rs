@@ -391,6 +391,7 @@ pub const KEYS: &[(&str, &str)] = &[
     ("8", "opacity-"), ("9", "opacity+"), // STRIAOPACITYMORE (SR958): 8 / 9 (text keys) step the selection's opacity through the VERBS words
     ("Ctrl+c", "copy"), ("Meta+c", "copy"), ("Ctrl+x", "cut"), ("Meta+x", "cut"), ("Ctrl+v", "paste"), ("Meta+v", "paste"), ("Ctrl+Shift+V", "paste-insert"), ("Meta+Shift+V", "paste-insert"), // STRIAPASTEKEYS (SR921): the clipboard words as chords (GTK / AppKit send Ctrl / Cmd+c as BrowserCopy and Ctrl / Cmd+v as BrowserPaste: Face::on routes them here, file tail)
     ("Ctrl+d", "dup"), ("Meta+d", "dup"), ("Ctrl+Shift+D", "dup-ripple"), ("Meta+Shift+D", "dup-ripple"), // STRIACLIPDUPMORE (SR9230): the dup words as chords (VERBS words: Face::key's one road to Face::verb)
+    ("J", "dup"), // STRIACLIPDUPKERNEL (SR9250): J (text) fires dup, the kernel Player's EDIT_KEYS byte
     ("?", "help"), // NLE5DKEYSHELP (SR744): `?` (Shift+/, text) shows the keys help over the timeline band (file tail)
 ];
 /// The wheel delta one zoom step takes (the AppKit surface sends 3 per notch).
