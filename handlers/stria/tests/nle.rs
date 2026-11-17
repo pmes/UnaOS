@@ -4531,7 +4531,7 @@ fn striatrackpick_face() {
     assert_eq!(face.state.track_pick, None, "the same label again clears it");
     assert_eq!(face.paint(), plain, "cleared: byte-identical");
     assert!(face.verb("track-pick V7"));
-    assert_eq!(face.last_error.take().as_deref(), Some("track-pick: no such track"));
+    assert_eq!(face.last_error.take().as_deref(), Some("track-pick V7: no such track")); // STRIATRACKPICKNOTE (SR9653): the generic arm names the whole word
     assert_eq!((face.state.timeline == tl0, face.state.undo_depth(), face.dirty()), (true, 0, false), "view state");
     face.state.select(0, 1).unwrap();
     face.state.seek(40);
@@ -4544,4 +4544,40 @@ fn striatrackpick_face() {
     assert_eq!(face.last_error.clone(), None);
     assert_eq!(face.state.timeline.tracks[0].clips.last().map(|c| (c.at, c.src)), Some((40, SourceId(1))), "no pick: the primary's V1");
     println!("striatrackpick: VERBS[{p}] = track-pick; empty-lane click picks A1; word toggles / clears / refuses; mark only when set");
+}
+
+// ---- STRIATRACKPICKNOTE (LEDGER SR9653): the track-pick word's note on the message row (named tail block) ----
+
+/// `track-pick <label>` notes the label it set, `track-pick: none` when the word clears the pick (the same label again,
+/// or the bare word); a refusal is the generic arm's text with the note untouched; a form the dispatch does not take is
+/// not a face word; an empty-lane click picks with no note (the row then shows nothing); a view word.
+#[test]
+fn striatrackpicknote_face_note() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    use timeline_core::view::Hit;
+    let (tl, src) = synth_fixture();
+    let tl0 = tl.clone();
+    let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+    assert!(face.verb("track-pick A1"));
+    assert_eq!((face.state.track_pick, face.note.as_deref(), face.last_error.clone()), (Some(1), Some("track-pick: A1"), None));
+    assert!(face.verb("track-pick A1"));
+    assert_eq!((face.state.track_pick, face.note.as_deref()), (None, Some("track-pick: none")), "the same label again clears it");
+    assert!(face.verb("track-pick V1"));
+    assert_eq!((face.state.track_pick, face.note.as_deref()), (Some(0), Some("track-pick: V1")));
+    assert!(face.verb("track-pick"));
+    assert_eq!((face.state.track_pick, face.note.as_deref()), (None, Some("track-pick: none")), "the bare word clears it");
+    assert!(face.verb("track-pick A1"));
+    assert!(face.verb("track-pick V7"));
+    assert_eq!(face.last_error.take().as_deref(), Some("track-pick V7: no such track"), "the generic arm's text");
+    assert_eq!((face.state.track_pick, face.note.as_deref()), (Some(1), Some("track-pick: A1")), "a refusal leaves the pick and the note");
+    assert!(!face.verb("track-pick V1 V2"), "a form the dispatch does not take");
+    assert_eq!((face.note.as_deref(), face.last_error.clone()), (Some("track-pick: A1"), None));
+    assert!(face.verb("track-pick"));
+    let (x, y) = face.layout().point(1, 22);
+    assert!(matches!(face.layout().hit(&face.state.timeline, x, y), Hit::Track(1, 22)), "A1's gap 20..25");
+    assert!(face.on(&bandy::SMessage::BrowserClick(x, y, 0)));
+    assert_eq!((face.state.track_pick, face.note.clone(), face.last_error.clone()), (Some(1), None, None), "the click picks with no note");
+    assert_eq!(face.message_text(), None, "nothing selected, nothing hovered, no export: the row is empty");
+    assert_eq!((face.state.timeline == tl0, face.state.undo_depth(), face.dirty()), (true, 0, false), "view words");
+    println!("striatrackpicknote: notes track-pick: A1 / none / V1 / none; refusal generic; empty-lane click no note");
 }

@@ -237,7 +237,7 @@ impl Face {
     }
     /// A transport verb ([`VERBS`]); false for any other word.
     pub fn verb(&mut self, v: &str) -> bool {
-        if let Some(r) = self.paste_info_word(v) { return r; } if let Some(r) = self.clipboard_list_word(v) { return r; } if let Some(r) = self.clipboard_note_word(v) { return r; } if let Some(r) = self.opacity_key_word(v) { return r; } if let Some(r) = self.opacity_word(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } // STRIAPASTEINFO (SR9535): the paste-info note (file tail); STRIACLIPBOARDLIST (SR9520): the clipboard-list note (file tail); STRIACLIPBOARDNOTE (SR9501): the clipboard-info note (file tail); STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` and their note (file tail); STRIAOPACITYFACE (SR898): the opacity step words name the percent (file tail); NLEHOSTSAVE (SR677): the save verb (file tail)
+        if let Some(r) = self.track_pick_word(v) { return r; } if let Some(r) = self.paste_info_word(v) { return r; } if let Some(r) = self.clipboard_list_word(v) { return r; } if let Some(r) = self.clipboard_note_word(v) { return r; } if let Some(r) = self.opacity_key_word(v) { return r; } if let Some(r) = self.opacity_word(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } // STRIATRACKPICKNOTE (SR9653): the track-pick word's note (file tail); STRIAPASTEINFO (SR9535): the paste-info note (file tail); STRIACLIPBOARDLIST (SR9520): the clipboard-list note (file tail); STRIACLIPBOARDNOTE (SR9501): the clipboard-info note (file tail); STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` and their note (file tail); STRIAOPACITYFACE (SR898): the opacity step words name the percent (file tail); NLEHOSTSAVE (SR677): the save verb (file tail)
         let r = match v {
             "play" => {
                 self.playing = !self.playing;
@@ -3403,5 +3403,33 @@ fn paste_info_cuts(real: &Timeline, clone: &Timeline, set: &[(usize, usize)]) ->
         0 => String::new(),
         1 => String::from(", 1 clip cut or covered"),
         k => format!(", {k} clips cut or covered"),
+    }
+}
+
+// ---- STRIATRACKPICKNOTE (LEDGER SR9653): the track-pick word's note (named tail block) ----
+// NLE-TRACK-PICK-NOTE. The `track-pick [<label>]` words (SR9627) run through THE dispatch `EditorState::verb` once, and
+// the face note then names the pick read from `state.track_pick` after it: `track-pick: V2` (SR9501's ONE label writer
+// `clipboard_track`) when set, `track-pick: none` when cleared (the bare word, or the same label again). A refusal is the
+// generic arm's text byte-identical (`<the whole word>: <EditError>` in `last_error`); a form the dispatch does not take
+// falls through to the unchanged chain. The empty-lane click writes no note (it leaves the row to a running export's job
+// line or nothing). A view word: no undo step, not dirty. Owed: NLE-TRACK-PICK-NOTE-KERNEL.
+
+impl Face {
+    /// STRIATRACKPICKNOTE: the `track-pick [<label>]` words through THE dispatch, the pick after it on the note; `None`
+    /// for any other word (and for a form the dispatch does not take).
+    fn track_pick_word(&mut self, v: &str) -> Option<bool> {
+        if v.split_ascii_whitespace().next() != Some("track-pick") {
+            return None;
+        }
+        match self.state.verb(v)? {
+            Ok(()) => {
+                let tl = &self.state.timeline;
+                let on = self.state.track_pick.and_then(|t| tl.tracks.get(t).map(|tr| clipboard_track(tl, t, tr.kind)));
+                self.last_error = None;
+                self.note = Some(format!("track-pick: {}", on.as_deref().unwrap_or("none")));
+            }
+            Err(e) => self.last_error = Some(format!("{v}: {e}")),
+        }
+        Some(true)
     }
 }
