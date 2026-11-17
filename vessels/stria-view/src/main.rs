@@ -185,7 +185,7 @@ fn token(face: &Face, tok: &str) -> Option<Vec<SMessage>> {
         }
         ["wheel", n] => SMessage::BrowserScroll(0.0, -nle_face::WHEEL_STEP * px(n)?, 0),
         [v] if nle_face::VERBS.contains(v) => SMessage::Input { target: SURFACE.into(), text: v.to_string() },
-        [w @ ("kind" | "ease" | "opacity" | "opacity-key" | "copy-here"), arg] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {arg}") }, // STRIAPASTEHERE (SR9318): `copy-here:insert`; STRIAOPACITYKEYSFACE (SR9085): `opacity-key:40`; STRIAOPACITYFACE (SR898): `opacity:50`; NLETRANSITIONFACE (SR691): `kind:W007`, `ease:in`
+        [w @ ("kind" | "ease" | "opacity" | "opacity-key" | "copy-here" | "paste-info"), arg] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {arg}") }, // STRIAPASTEINFOMODES (SR9559): `paste-info:insert`; STRIAPASTEHERE (SR9318): `copy-here:insert`; STRIAOPACITYKEYSFACE (SR9085): `opacity-key:40`; STRIAOPACITYFACE (SR898): `opacity:50`; NLETRANSITIONFACE (SR691): `kind:W007`, `ease:in`
         ["help"] => SMessage::Input { target: SURFACE.into(), text: "help".into() }, // NLE5DKEYSHELP (SR744) / NLE5DKEYSHELPBUTTON (SR765): the keys help word and button
         _ => return None,
     };
@@ -1399,5 +1399,33 @@ mod striapasteinfo_tests {
         let c = words.iter().position(|w| w == "paste-info").expect("paste-info");
         assert!(c < words.iter().position(|w| w == "help").expect("help"));
         println!("striapasteinfo witness: {:?}", face.note);
+    }
+}
+
+// ---- STRIAPASTEINFOMODES (LEDGER SR9559): the `paste-info:<mode>` `--do` word (named tail block) ----
+
+#[cfg(test)]
+mod striapasteinfomodes_tests {
+    use super::*;
+
+    /// B copied and the playhead on 12: `paste-info:insert` / `paste-info:over` note where that paste word would land,
+    /// the bare word still refuses on the overlap, a word that is not a mode is one error; nothing is edited.
+    #[test]
+    fn striapasteinfomodes_witness() {
+        let (tl, src) = nle_face::synth_fixture();
+        let tl0 = tl.clone();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let errors = drive(&mut face, "at:12:0,copy,ruler:12,paste-info:insert");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.note.as_deref(), Some("paste-info insert: 1 clip would land at 00:00:00:12 on V1"));
+        let errors = drive(&mut face, "paste-info:over");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.note.as_deref(), Some("paste-info over: 1 clip would land at 00:00:00:12 on V1"));
+        let errors = drive(&mut face, "paste-info");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.note.as_deref(), Some("paste-info: paste would refuse: clips overlap"));
+        assert_eq!(drive(&mut face, "paste-info:sideways"), vec!["paste-info: 'sideways' is not insert or over".to_string()]);
+        assert_eq!((face.state.timeline.clone(), face.state.undo_depth(), face.last_error.clone(), face.state.clipboard.len()), (tl0, 0, None, 1));
+        println!("striapasteinfomodes witness: insert, over, bare overlap, sideways refused");
     }
 }

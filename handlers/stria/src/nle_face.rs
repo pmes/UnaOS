@@ -3298,14 +3298,12 @@ impl Face {
 impl Face {
     /// STRIAPASTEINFO: the `paste-info` word's note; `None` for any other word.
     fn paste_info_word(&mut self, v: &str) -> Option<bool> {
-        if v != "paste-info" {
-            return None;
-        }
+        let (mode, word) = match paste_info_mode(v)? { Ok(m) => m, Err(e) => { self.last_error = Some(e); return Some(true); } }; // STRIAPASTEINFOMODES (SR9559): `paste-info [insert|over]` (file tail)
         let note = if self.state.clipboard.is_empty() {
-            String::from("paste-info: the clipboard is empty")
+            format!("{v}: the clipboard is empty")
         } else {
             let mut s = self.state.clone();
-            match s.paste() {
+            match s.paste_as(mode) {
                 Ok(()) => {
                     let tl = &s.timeline;
                     let n = s.set.len();
@@ -3314,9 +3312,9 @@ impl Face {
                     idx.sort_unstable();
                     idx.dedup();
                     let labels: Vec<String> = idx.iter().map(|&t| tl.tracks.get(t).map_or_else(|| String::from("?"), |tr| clipboard_track(tl, t, tr.kind))).collect();
-                    format!("paste-info: {n} {} would land at {} on {}", if n == 1 { "clip" } else { "clips" }, clipboard_len(tl, first), and_join(&labels))
+                    format!("{v}: {n} {} would land at {} on {}", if n == 1 { "clip" } else { "clips" }, clipboard_len(tl, first), and_join(&labels))
                 }
-                Err(e) => format!("paste-info: paste would refuse: {e}"),
+                Err(e) => format!("{v}: {word} would refuse: {e}"),
             }
         };
         self.last_error = None;
@@ -3333,4 +3331,25 @@ fn and_join(v: &[String]) -> String {
         Some((last, rest)) => format!("{} and {last}", rest.join(", ")),
         None => String::new(),
     }
+}
+
+// ---- STRIAPASTEINFOMODES (LEDGER SR9559): paste-info <mode> (named tail block) ----
+// NLE-PASTE-INFO-MODES. `paste-info insert` / `paste-info over` say what `paste-insert` / `paste-over` would do now: the
+// parent's ONE fn `paste_info_word` runs THE paste fn `EditorState::paste_as` in that word's mode on its clone and words
+// the note from the typed word (`paste-info insert: ...`, `paste-insert would refuse: ...`); the bare word's notes are
+// byte-identical. Any other argument is refused by name. Owed: NLE-PASTE-INFO-MOVES (`, <k> clips move later`).
+
+/// STRIAPASTEINFOMODES: the paste-info word's mode and the paste word it previews; `Err` the refusal for an argument
+/// that is not a mode; `None` for any other word.
+fn paste_info_mode(v: &str) -> Option<Result<(Option<timeline_core::Mode>, &'static str), String>> {
+    let rest = v.strip_prefix("paste-info")?;
+    Some(match rest {
+        "" => Ok((None, "paste")),
+        " insert" => Ok((Some(timeline_core::Mode::Insert), "paste-insert")),
+        " over" => Ok((Some(timeline_core::Mode::Overwrite), "paste-over")),
+        _ => match rest.strip_prefix(' ') {
+            Some(arg) => Err(format!("paste-info: '{arg}' is not insert or over")),
+            None => return None,
+        },
+    })
 }

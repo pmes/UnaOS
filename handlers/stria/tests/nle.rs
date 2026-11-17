@@ -4400,3 +4400,49 @@ fn striapasteinfo_face_note() {
     assert!(!face.dirty(), "a view word");
     println!("striapasteinfo: empty, refuse clips overlap, refuse no such track, 2 clips on V1 and A1, 1 clip on V1");
 }
+
+// ---- STRIAPASTEINFOMODES (LEDGER SR9559): paste-info <mode> (named tail block) ----
+
+/// `paste-info insert` / `paste-info over` run that paste word's mode on the clone and name the mode in the note; the
+/// bare word's notes stay; a word that is not a mode is refused by name; nothing is edited each time.
+#[test]
+fn striapasteinfomodes_face_note() {
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl.clone(), src);
+    let snap = |f: &Face| (f.state.timeline.clone(), f.state.playhead, f.state.set.clone(), f.state.selection, f.state.clipboard.clone(), f.state.undo_depth());
+    let mut before = snap(&face);
+    assert!(face.verb("paste-info over"));
+    assert_eq!((face.note.clone(), face.last_error.clone()), (Some("paste-info over: the clipboard is empty".to_string()), None));
+    assert_eq!(snap(&face), before);
+    face.state.select(0, 0).unwrap();
+    assert!(face.verb("copy"));
+    face.state.seek(12);
+    before = snap(&face);
+    assert!(face.verb("paste-info"));
+    assert_eq!(face.note.as_deref(), Some("paste-info: paste would refuse: clips overlap"));
+    assert!(face.verb("paste-info insert"));
+    assert_eq!(face.note.as_deref(), Some("paste-info insert: 1 clip would land at 00:00:00:12 on V1"));
+    assert!(face.verb("paste-info over"));
+    assert_eq!(face.note.as_deref(), Some("paste-info over: 1 clip would land at 00:00:00:12 on V1"));
+    assert_eq!((snap(&face), face.last_error.clone()), (before.clone(), None));
+    face.state.select_add(1, 0).unwrap();
+    assert!(face.verb("copy"));
+    face.state.select(0, 0).unwrap();
+    face.state.seek(12);
+    before = snap(&face);
+    assert!(face.verb("paste-info insert"));
+    assert_eq!(face.note.as_deref(), Some("paste-info insert: 2 clips would land at 00:00:00:12 on V1 and A1"));
+    assert_eq!((snap(&face), face.last_error.clone()), (before.clone(), None));
+    face.state.select(1, 0).unwrap();
+    face.state.seek(12);
+    before = snap(&face);
+    assert!(face.verb("paste-info insert"));
+    assert_eq!(face.note.as_deref(), Some("paste-info insert: paste-insert would refuse: video and audio tracks do not mix"), "the primary on A1 anchors V1's copy there (Timeline::paste_as walks track 1 first)");
+    assert_eq!((snap(&face), face.last_error.clone()), (before.clone(), None));
+    assert!(face.verb("paste-info sideways"));
+    assert_eq!(face.last_error.take().as_deref(), Some("paste-info: 'sideways' is not insert or over"));
+    assert_eq!(snap(&face), before);
+    assert!(!face.verb("paste-infos"));
+    assert!(!face.dirty(), "a view word");
+    println!("striapasteinfomodes: over empty, bare overlap, insert and over 1 clip, insert 2 clips, refuse kind, sideways refused");
+}
