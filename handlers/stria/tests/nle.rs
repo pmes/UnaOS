@@ -3853,3 +3853,22 @@ fn striaplayheadinfo_face_note() {
     assert_eq!(playhead_info_line(&Timeline::new(25), 0), "playhead-info: 00:00:00:00, empty timeline");
     println!("striaplayheadinfo: VERBS[{}] playhead-info; notes at 0 / 22 / 35 / four tracks", VERBS.len() - 2);
 }
+
+// ---- STRIASELECTHERE (LEDGER SR9461): the face's `select-here` word and note (named tail block) ----
+#[test]
+fn striaselecthere_face_word() {
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl, src);
+    assert!(VERBS.contains(&"select-here") && VERBS.last() == Some(&"help"), "select-here, help last");
+    face.state.select(0, 2).unwrap();
+    face.state.seek(22);
+    assert!(face.verb("select-here"));
+    assert_eq!(face.last_error.take().as_deref(), Some("select-here: no clip under the playhead"), "between clips, on the message row");
+    assert_eq!((face.state.selection, face.state.set.clone()), (Some((0, 2)), vec![(0, 2)]), "the selection kept");
+    face.state.seek(12);
+    assert!(face.on(&bandy::SMessage::Input { target: stria::nle_face::SURFACE.into(), text: "select-here".into() }));
+    assert_eq!((face.last_error.as_deref(), face.note.as_deref()), (None, Some("select-here: 2 clips selected")));
+    assert_eq!((face.state.selection, face.state.set.clone()), (Some((0, 1)), vec![(0, 1), (1, 1)]), "both tracks, V1 primary");
+    assert_eq!((face.state.playhead, face.state.undo_depth(), face.dirty()), (12, 0, false), "a view word: no step, not dirty");
+    println!("striaselecthere: VERBS[{}] select-here; set {:?}", VERBS.len() - 2, face.state.set);
+}

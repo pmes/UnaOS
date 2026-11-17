@@ -305,7 +305,7 @@ impl EditorState {
 /// NLE6KEYSLABELS (rmbp-ledger B968): `zoom0` puts the zoom back to [`ZOOM_DEFAULT`] (the kernel's `0` key).
 impl EditorState {
     pub fn verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
-        let ph = self.playhead; if let Some(r) = self.link_verb(v) { return Some(r); } if let Some(r) = self.alone_verb(v) { return Some(r); } if let Some(r) = self.select_linked_verb(v) { return Some(r); } if let Some(r) = self.size_verb(v) { return Some(r); } if let Some(r) = self.look_verb(v) { return Some(r); } // STRIACLIPLINK (SR863): `link` / `unlink` (file tail); STRIALINKMORE (SR967): `alone` (file tail); STRIALINKSELECT (SR9355): `select-linked` (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` (file tail); NLESIZEPOLICYUI (SR402): the `size` words (file tail)
+        let ph = self.playhead; if let Some(r) = self.select_here_verb(v) { return Some(r); } if let Some(r) = self.link_verb(v) { return Some(r); } if let Some(r) = self.alone_verb(v) { return Some(r); } if let Some(r) = self.select_linked_verb(v) { return Some(r); } if let Some(r) = self.size_verb(v) { return Some(r); } if let Some(r) = self.look_verb(v) { return Some(r); } // STRIASELECTHERE (SR9461): `select-here` (file tail); STRIACLIPLINK (SR863): `link` / `unlink` (file tail); STRIALINKMORE (SR967): `alone` (file tail); STRIALINKSELECT (SR9355): `select-linked` (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` (file tail); NLESIZEPOLICYUI (SR402): the `size` words (file tail)
         Some(match v {
             "prev" => {
                 self.nudge(-1);
@@ -754,5 +754,30 @@ impl EditorState {
     /// STRIALINKNOTE: how many clips of the set belong to a link group (0 with nothing selected).
     pub fn linked_count(&self) -> usize {
         self.set.iter().filter(|&&(t, i)| self.timeline.tracks.get(t).and_then(|tr| tr.clips.get(i)).is_some_and(|c| c.group != 0)).count()
+    }
+}
+
+// ---- STRIASELECTHERE (LEDGER SR9461): the select-here word, every clip under the playhead selected (named tail block) ----
+// NLE-SELECT-HERE. `select-here` selects the clip under the playhead on every track: ONE `Timeline::clip_at` per track,
+// video tracks from the top down then audio from A1 (the order of the host face's `playhead_info_line`; owed
+// NLE-SELECT-HERE-ONE-WALK lifts it into one core fn), set through THE select-set road `select_many` (which brings each
+// pick's link mates); the primary is the top video track's clip, else the first found. A selection word: no commit, no
+// undo step, the document untouched. Refused `NoClip` with no clip under the playhead, the selection kept.
+impl EditorState {
+    /// STRIASELECTHERE: every clip under the playhead selected; refused `NoClip` (selection kept) when there is none.
+    pub fn select_here(&mut self) -> Result<(), EditError> {
+        let tl = &self.timeline;
+        let ph = self.playhead;
+        let video = (0..tl.tracks.len()).rev().filter(|&t| tl.tracks[t].kind == crate::Kind::Video);
+        let audio = (0..tl.tracks.len()).filter(|&t| tl.tracks[t].kind == crate::Kind::Audio);
+        let picks: Vec<(usize, usize)> = video.chain(audio).filter_map(|t| Some((t, tl.clip_at(t, ph)?))).collect();
+        let first = *picks.first().ok_or(EditError::NoClip)?;
+        self.select_many(&picks, false);
+        self.selection = Some(first);
+        Ok(())
+    }
+    /// The `select-here` word of [`EditorState::verb`]; `None` for any other word.
+    fn select_here_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
+        (v == "select-here").then(|| self.select_here())
     }
 }
