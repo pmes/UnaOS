@@ -154,7 +154,7 @@ pub fn synth_fixture() -> (Timeline, Sources) {
 /// The transport verbs a button (or the headless witness) fires as `SMessage::Input { target: SURFACE, text }`.
 /// NLESIZEPOLICYUI (SR402): `size` cycles the selected clip's reel's size policy (timeline_core's `EditorState::verb`).
 /// NLEHOSTSAVE (SR677): `save` writes the timeline to the document's path through timeline_core's ONE writer.
-pub const VERBS: [&str; 30] = ["play", "prev", "next", "split", "delete", "undo", "redo", "zoom-", "zoom+", "[", "]", "{", "}", "lift", "size", "save", "export", "in", "out", "kind", "ease", "slip-", "slip+", "slide-", "slide+", "opacity-", "opacity+", "opacity-key", "opacity-unkey", "help"]; // STRIAOPACITYKEYSFACE (SR9085): `opacity-key` / `opacity-unkey` are transport buttons (the point at the playhead); STRIAOPACITYFACE (SR898): `opacity-` / `opacity+` step the selection's opacity 10 % (file tail); NLEFACEEXPORT (SR694): `export [<dir>] [h264|png|i420|y4m|raw]` off the face's thread (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` cycle the selected transition (file tail); NLE5DEXPORTRANGE (SR717): `in` / `out` mark the export range (file tail); NLE3ESLIPFACE (SR737): one-frame slip / slide (file tail); NLE5DKEYSHELPBUTTON (SR765): help (file tail)
+pub const VERBS: [&str; 33] = ["play", "prev", "next", "split", "delete", "undo", "redo", "zoom-", "zoom+", "[", "]", "{", "}", "lift", "size", "save", "export", "in", "out", "kind", "ease", "slip-", "slip+", "slide-", "slide+", "opacity-", "opacity+", "opacity-key", "opacity-unkey", "rows-", "rows+", "rows0", "help"]; // STRIATRACKHEIGHT (SR9290): `rows-` / `rows+` / `rows0` step the face's row height ladder (view only, file tail); STRIAOPACITYKEYSFACE (SR9085): `opacity-key` / `opacity-unkey` are transport buttons (the point at the playhead); STRIAOPACITYFACE (SR898): `opacity-` / `opacity+` step the selection's opacity 10 % (file tail); NLEFACEEXPORT (SR694): `export [<dir>] [h264|png|i420|y4m|raw]` off the face's thread (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` cycle the selected transition (file tail); NLE5DEXPORTRANGE (SR717): `in` / `out` mark the export range (file tail); NLE3ESLIPFACE (SR737): one-frame slip / slide (file tail); NLE5DKEYSHELPBUTTON (SR765): help (file tail)
 
 /// One editor window's model: the state, the media, the canvas size and pixel order, the transport.
 pub struct Face {
@@ -196,13 +196,14 @@ pub struct Face {
     hover_ticks: Option<((usize, usize), u16)>, // STRIAINFOREELHOVERDELAY (SR789): the hovered clip and the face ticks it has stood (file tail)
     /// STRIAOPACITYNEXT (SR993): a success line for the message row ([`Face::message_text`] after `last_error`), cleared by the next taken input ([`Face::clear_note`]).
     pub note: Option<String>,
+    row_step: usize, // STRIATRACKHEIGHT (SR9290): the face's step on timeline_core view's `ROW_LADDER` (view state: not the document, no undo step)
 }
 
 impl Face {
     /// `labels`: name the clips through the host font stack (off for a golden).
     pub fn new(state: EditorState, sources: Sources, canvas: (u32, u32), order: PixelOrder, labels: bool) -> Face {
         let labels = labels.then(|| TextStyle::new(&["sans"], 11.0));
-        Face { clean: state.timeline.clone(), doc_path: None, state, sources: std::sync::Arc::new(sources), export: None, canvas, order, playing: false, labels, still: None, last_error: None, rate: 1, drag: None, pointer: None, buttons: false, wheel: 0.0, view: None, trans_still: None, meters: MixMeters::default(), surface: None, split: None, play: PlayAudio::default(), help: false, hover_ticks: None, note: None }
+        Face { clean: state.timeline.clone(), doc_path: None, state, sources: std::sync::Arc::new(sources), export: None, canvas, order, playing: false, labels, still: None, last_error: None, rate: 1, drag: None, pointer: None, buttons: false, wheel: 0.0, view: None, trans_still: None, meters: MixMeters::default(), surface: None, split: None, play: PlayAudio::default(), help: false, hover_ticks: None, note: None, row_step: view::ROW_DEFAULT }
     }
     /// The preview frame of the last [`Face::frame`].
     pub fn still(&self) -> Option<&Still> {
@@ -237,7 +238,7 @@ impl Face {
     }
     /// A transport verb ([`VERBS`]); false for any other word.
     pub fn verb(&mut self, v: &str) -> bool {
-        if let Some(r) = self.opacity_key_word(v) { return r; } if let Some(r) = self.opacity_word(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } // STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` and their note (file tail); STRIAOPACITYFACE (SR898): the opacity step words name the percent (file tail); NLEHOSTSAVE (SR677): the save verb (file tail)
+        if let Some(r) = self.rows_word(v) { return r; } if let Some(r) = self.opacity_key_word(v) { return r; } if let Some(r) = self.opacity_word(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } // STRIATRACKHEIGHT (SR9290): the row height view words, no undo step (file tail); STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` and their note (file tail); STRIAOPACITYFACE (SR898): the opacity step words name the percent (file tail); NLEHOSTSAVE (SR677): the save verb (file tail)
         let r = match v {
             "play" => {
                 self.playing = !self.playing;
@@ -401,7 +402,7 @@ impl Face {
     /// was anchored or inside that view (else the page holding the playhead).
     pub fn layout(&self) -> Layout {
         let (w, h) = self.canvas;
-        let mut l = Layout::of_role(self.pointer_role(), w, h, &self.state);
+        let mut l = Layout::of_role(self.pointer_role(), w, h, &self.state).with_rows(self.pointer_role(), self.row_h()); // STRIATRACKHEIGHT (SR9290): the face's row height step (file tail)
         if let Some((t0, at)) = self.view {
             let per = (w / l.zoom).max(1) as i64;
             let ph = self.state.playhead;
@@ -1359,7 +1360,7 @@ fn paint_meters(px: Vec<u8>, l: Layout, order: PixelOrder, levels: &[MeterLevel]
     let frac = |db: f64| ((db - METER_VIEW_DB) / -METER_VIEW_DB).clamp(0.0, 1.0);
     for lv in levels {
         let (y0, y1) = match lv.track {
-            Some(t) if t < l.rows => (l.row_y(t) + 2, l.row_y(t) + ROW_H as i64 - 2),
+            Some(t) if t < l.rows => (l.row_y(t) + 2, l.row_y(t) + l.row_h as i64 - 2),
             Some(_) => continue,
             None => (1, l.preview_h as i64 - 1),
         };
@@ -3171,5 +3172,68 @@ impl Face {
             Err(e) => self.last_error = Some(format!("{word}: {e}")),
         }
         Some(true)
+    }
+}
+
+// ---- STRIATRACKHEIGHT (LEDGER SR9290): the row height view words (named tail block) ----
+// `rows-` / `rows+` / `rows0` (VERBS, three transport buttons before help) step the face's `row_step` on timeline_core view's
+// `ROW_LADDER` (24 / 40 / 64 px; clamped at the ends, no error). View state only: no `EditorState::verb`, no commit, the
+// timeline untouched (not dirty). `Face::layout` applies it through `Layout::with_rows`, so every click, press, hover, drag
+// and paint reads the same row height; at the default the layout and every golden are unchanged.
+
+impl Face {
+    /// STRIATRACKHEIGHT: a row height word steps the ladder (true: repaint); `None` for any other word.
+    fn rows_word(&mut self, v: &str) -> Option<bool> {
+        self.row_step = view::row_step(self.row_step, v)?;
+        Some(true)
+    }
+    /// STRIATRACKHEIGHT: the row height this face shows (px).
+    pub fn row_h(&self) -> u32 {
+        view::ROW_LADDER[self.row_step.min(view::ROW_LADDER.len() - 1)]
+    }
+}
+
+#[cfg(test)]
+mod striatrackheight_tests {
+    use super::*;
+
+    fn face() -> Face {
+        let (tl, src) = synth_fixture();
+        Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false)
+    }
+
+    /// The three words step 40 -> 64 (clamped) -> 24 (clamped) -> 40 with no undo step, no dirt and no error; a click reads
+    /// the tall layout; the default paint is byte-identical after a round trip.
+    #[test]
+    fn striatrackheight_words_are_view_only() {
+        let mut f = face();
+        let before = f.paint();
+        assert_eq!(f.row_h(), ROW_H);
+        assert!(f.verb("rows+"));
+        assert!(f.verb("rows+"));
+        assert_eq!(f.row_h(), 64);
+        assert_eq!((f.layout().row_h, f.layout().tracks_y), (64, 32));
+        let (x, y) = f.layout().point(0, 12);
+        assert_eq!(Layout::of(320, 160, &f.state).hit(&f.state.timeline, x, y), Hit::Ruler(12), "the default layout has the ruler there");
+        assert!(f.on(&SMessage::BrowserClick(x, y, 0)));
+        assert_eq!((f.state.selection, f.state.playhead), (Some((0, 1)), 12));
+        for _ in 0..3 {
+            assert!(f.verb("rows-"));
+        }
+        assert_eq!(f.row_h(), 24);
+        assert!(f.verb("rows0"));
+        assert_eq!(f.row_h(), ROW_H);
+        assert_eq!((f.state.undo_depth(), f.dirty(), f.last_error.take()), (0, false, None));
+        f.state.deselect();
+        f.state.seek(0);
+        assert_eq!(f.paint(), before, "the default paint is unchanged");
+        println!("striatrackheight: rows+ x2 -> 64, rows- x3 -> 24, rows0 -> {}", f.row_h());
+    }
+
+    /// The three words are VERBS, in order, immediately before `help` (the last).
+    #[test]
+    fn striatrackheight_verbs_before_help() {
+        let n = VERBS.len();
+        assert_eq!(&VERBS[n - 4..], &["rows-", "rows+", "rows0", "help"]);
     }
 }

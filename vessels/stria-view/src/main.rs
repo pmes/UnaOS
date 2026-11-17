@@ -252,7 +252,7 @@ fn witness(c: &Cli, mut face: Face) -> i32 {
     let sel = st.selection.map(|(t, i)| format!("\"{t}:{i}\"")).unwrap_or_else(|| "null".into());
     let clip = st.selected().map(|c| format!("\"{}:{}:{}\"", c.at, c.src_in, c.src_out)).unwrap_or_else(|| "null".into());
     let err = errors.join("; ").replace('"', "'");
-    let meters = meters_json(c, &face) + &help_json(&face); // NLE5DKEYSHELP (SR744): `"help":true` while the keys help shows (file tail)
+    let meters = meters_json(c, &face) + &help_json(&face) + &rows_json(&face); // STRIATRACKHEIGHT (SR9290): `"rows":<px>` off the default row height (file tail); NLE5DKEYSHELP (SR744): `"help":true` while the keys help shows (file tail)
     let presses = presses_json(c, &presses); let export = export_json(&face) + &range_json(&face) + &reel_json(&face); // NLEFACEEXPORT (SR694): the running export's reading (file tail); NLE5DEXPORTRANGE (SR717): the marks' range (file tail); STRIAINFOREEL (SR743): the selected reel (file tail)
     println!(
         "{{\"playhead\":{},\"tracks\":{},\"clips\":{},\"selection\":{sel},\"clip\":{clip},\"playing\":{},\"rate\":{},\"undo\":{},\"zoom\":{},\"w\":{width},\"h\":{height},\"fnv\":\"{:016x}\",\"errors\":\"{err}\",\"set\":{},\"transition\":{},\"dirty\":{}{meters}{presses}{fnvs}{export}{}}}",
@@ -518,6 +518,7 @@ fn transport() -> TetraNode {
         button("kind", "Kind"), button("ease", "Ease"), // NLETRANSITIONFACE (SR691): the selected transition's kind / ease cycle
         button("slip-", "Slip -"), button("slip+", "Slip +"), button("slide-", "Slide -"), button("slide+", "Slide +"), // NLE3ESLIPFACE (SR737): one-frame slip / slide of the selected clip
         button("opacity-", "Opacity -"), button("opacity+", "Opacity +"), button("opacity-key", "Key"), button("opacity-unkey", "Unkey"), // STRIAOPACITYKEYSFACE (SR9085): the opacity point at the playhead set / cleared (THE `opacity-key` / `opacity-unkey` verbs); STRIAOPACITYFACE (SR898): the selected clips' opacity 10 % down / up (THE `opacity-` / `opacity+` verbs)
+        button("rows-", "Rows -"), button("rows+", "Rows +"), button("rows0", "Rows"), // STRIATRACKHEIGHT (SR9290): the face's row height smaller / larger / default (THE `rows-` / `rows+` / `rows0` verbs, view only)
         button("help", "?"), // NLE5DKEYSHELPBUTTON (SR765): the keys help overlay on / off (THE `help` verb, like `?`)
     ])
 }
@@ -923,7 +924,7 @@ mod striaopacityface_tests {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
         let n = ids.len();
-        assert_eq!(&ids[n - 5..n - 2], &["opacity-".to_string(), "opacity+".to_string(), "opacity-key".to_string()]); // STRIAOPACITYKEYSFACE (SR9085): the two key buttons now sit between these and help
+        assert_eq!(ids.iter().position(|i| i == "opacity-").map(|k| &ids[k..k + 3]), Some(&["opacity-".to_string(), "opacity+".to_string(), "opacity-key".to_string()][..])); // STRIATRACKHEIGHT (SR9290): found by position (the rows buttons now sit before help); STRIAOPACITYKEYSFACE (SR9085): the two key buttons now sit between these and help
         let errors = drive(&mut face, "opacity+");
         assert!(errors.is_empty(), "{errors:?}"); assert_eq!(face.message_text().as_deref(), Some("opacity: 60 %")); // STRIAOPACITYNEXT (SR993): the step's percent is a note, not an error
         assert_eq!(face.state.selected().map(|c| c.opacity), Some(60));
@@ -949,11 +950,45 @@ mod striaopacitykeysface_tests {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
         let n = ids.len();
-        assert_eq!(&ids[n - 3..], &["opacity-key".to_string(), "opacity-unkey".to_string(), "help".to_string()]);
+        assert_eq!(ids.iter().position(|i| i == "opacity-key").map(|k| &ids[k..k + 2]), Some(&["opacity-key".to_string(), "opacity-unkey".to_string()][..])); assert_eq!(ids[n - 1], "help"); // STRIATRACKHEIGHT (SR9290): found by position (the rows buttons now sit before help)
         let errors = drive(&mut face, "opacity-unkey");
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(face.message_text().as_deref(), Some("opacity key cleared at 12"));
         assert_eq!(face.state.selected().map(|c| c.opacity_keys.is_empty()), Some(true));
         println!("striaopacitykeysface: buttons {:?}", &ids[n - 3..]);
+    }
+}
+
+// ---- STRIATRACKHEIGHT (LEDGER SR9290): the row height buttons and the witness's `"rows"` field (named tail block) ----
+/// The witness's `"rows"` field (the face's row height in px), only off the default (the default line is unchanged).
+fn rows_json(face: &Face) -> String {
+    if face.row_h() == nle_face::ROW_H { String::new() } else { format!(",\"rows\":{}", face.row_h()) }
+}
+
+#[cfg(test)]
+mod striatrackheight_tests {
+    use super::*;
+
+    /// The three rows buttons sit right before help and fire their VERBS words; `--do rows+` gives `"rows":64`, `rows0`
+    /// takes the field away again with no error.
+    #[test]
+    fn striatrackheight_buttons_and_witness() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
+        let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
+        let n = ids.len();
+        assert_eq!(&ids[n - 4..], &["rows-".to_string(), "rows+".to_string(), "rows0".to_string(), "help".to_string()]);
+        assert_eq!(rows_json(&face), "");
+        let errors = drive(&mut face, "rows+");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(rows_json(&face), ",\"rows\":64");
+        let errors = drive(&mut face, "rows-,rows-");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(rows_json(&face), ",\"rows\":24");
+        let errors = drive(&mut face, "rows0");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!((rows_json(&face), face.state.undo_depth(), face.dirty()), (String::new(), 0, false));
+        println!("striatrackheight: buttons {:?}", &ids[n - 4..]);
     }
 }
