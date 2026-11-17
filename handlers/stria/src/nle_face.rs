@@ -3218,7 +3218,7 @@ fn clip_info_reel(tl: &Timeline, c: Clip) -> &str {
 impl Face {
     /// STRIACLIPLIST: the `clip-list` word, the clips around the playhead on the note; `None` for any other word.
     fn clip_list_word(&mut self, v: &str) -> Option<bool> {
-        let arg: Vec<&str> = v.split_ascii_whitespace().collect(); if arg.len() > 1 && arg[0] == "clip-list" { return Some(match (clip_list_reel_name(v), arg[1]) { (Some(name), _) => self.clip_list_reel(name), (None, "track") => self.clip_list_track_word(&arg[2..]), (None, "here") if arg.len() == 2 => self.clip_list_all(&[], None, None, Some(self.state.playhead)), (None, _) => self.clip_list_all(&arg[1..], None, None, None) }); } if v != "clip-list" { // STRIACLIPLISTALL (SR9582): `clip-list <arg>` to the all note (file tail); STRIACLIPLISTREEL (SR9595): `clip-list reel <name>` to the reel filter (file tail); STRIACLIPLISTTRACK (SR9622): `clip-list track <label>` to the track filter (file tail); STRIACLIPLISTHERE (SR9638): `clip-list here` to the playhead filter (file tail)
+        let arg: Vec<&str> = v.split_ascii_whitespace().collect(); if arg.len() > 1 && arg[0] == "clip-list" { return Some(match (clip_list_reel_name(v), arg[1]) { (Some(name), _) => self.clip_list_reel(name), (None, "track") => self.clip_list_track_word(&arg[2..]), (None, "here") if arg.len() == 2 => self.clip_list_all(&[], None, None, Some(self.state.playhead), None), (None, "marks") if arg.len() == 2 => self.clip_list_marks_word(), (None, _) => self.clip_list_all(&arg[1..], None, None, None, None) }); } if v != "clip-list" { // STRIACLIPLISTALL (SR9582): `clip-list <arg>` to the all note (file tail); STRIACLIPLISTREEL (SR9595): `clip-list reel <name>` to the reel filter (file tail); STRIACLIPLISTTRACK (SR9622): `clip-list track <label>` to the track filter (file tail); STRIACLIPLISTHERE (SR9638): `clip-list here` to the playhead filter (file tail); STRIACLIPLISTMARKS (SR9654): `clip-list marks` to the marks span filter (file tail)
             return None;
         }
         let tl = &self.state.timeline;
@@ -3394,7 +3394,7 @@ impl Face {
 // item fn `clip_list_item` the bare word's window also calls (`<reel> <time>`, in square brackets when under the
 // playhead, `Timeline::clip_at`). ONE cap, `CLIP_LIST_CAP` (the bare word's window reads it too), across all tracks;
 // clips left out end the note with the parent's ` ..`. No clip on any track notes `clip-list all: no clip`; no track
-// refuses `clip-list: no such track`; any other argument refuses `clip-list: '<arg>' is not all, here, reel <name> or track <label>`. The bare word's notes // STRIACLIPLISTREEL (SR9595): the form named; STRIACLIPLISTTRACK (SR9622): the three forms named; STRIACLIPLISTHERE (SR9638): the four forms named
+// refuses `clip-list: no such track`; any other argument refuses `clip-list: '<arg>' is not all, here, marks, reel <name> or track <label>`. The bare word's notes // STRIACLIPLISTREEL (SR9595): the form named; STRIACLIPLISTTRACK (SR9622): the three forms named; STRIACLIPLISTHERE (SR9638): the four forms named; STRIACLIPLISTMARKS (SR9654): the five forms named
 // are unchanged. A view word: no commit, undo, dirty, playhead, selection and marks untouched. Owed NLE-CLIP-LIST-ALL-KERNEL.
 
 /// STRIACLIPLISTALL: the most clips one `clip-list` note names (the bare window and the all note).
@@ -3408,17 +3408,17 @@ fn clip_list_item(tl: &Timeline, c: Clip, under: bool) -> String {
 
 impl Face {
     /// STRIACLIPLISTALL: `clip-list <arg>`: `all` notes every track's clips under the one cap; always handled (true).
-    fn clip_list_all(&mut self, arg: &[&str], reel: Option<&str>, track: Option<usize>, here: Option<i64>) -> bool { // STRIACLIPLISTREEL (SR9595): the optional reel filter (file tail); STRIACLIPLISTTRACK (SR9622): the optional track filter (file tail); STRIACLIPLISTHERE (SR9638): the optional playhead filter (file tail)
-        if reel.is_none() && track.is_none() && here.is_none() && !matches!(arg, ["all"]) { // STRIACLIPLISTREEL (SR9595): a reel skips the argument check (file tail); STRIACLIPLISTTRACK (SR9622): so does a track; STRIACLIPLISTHERE (SR9638): so does the playhead
-            self.last_error = Some(format!("clip-list: '{}' is not all, here, reel <name> or track <label>", arg.join(" "))); // STRIACLIPLISTREEL (SR9595): the refusal names the form; STRIACLIPLISTTRACK (SR9622): the three forms; STRIACLIPLISTHERE (SR9638): the four forms
+    fn clip_list_all(&mut self, arg: &[&str], reel: Option<&str>, track: Option<usize>, here: Option<i64>, marks: Option<(i64, i64)>) -> bool { // STRIACLIPLISTREEL (SR9595): the optional reel filter (file tail); STRIACLIPLISTTRACK (SR9622): the optional track filter (file tail); STRIACLIPLISTHERE (SR9638): the optional playhead filter (file tail); STRIACLIPLISTMARKS (SR9654): the optional marks span (file tail)
+        if reel.is_none() && track.is_none() && here.is_none() && marks.is_none() && !matches!(arg, ["all"]) { // STRIACLIPLISTREEL (SR9595): a reel skips the argument check (file tail); STRIACLIPLISTTRACK (SR9622): so does a track; STRIACLIPLISTHERE (SR9638): so does the playhead; STRIACLIPLISTMARKS (SR9654): so does the marks span
+            self.last_error = Some(format!("clip-list: '{}' is not all, here, marks, reel <name> or track <label>", arg.join(" "))); // STRIACLIPLISTREEL (SR9595): the refusal names the form; STRIACLIPLISTTRACK (SR9622): the three forms; STRIACLIPLISTHERE (SR9638): the four forms; STRIACLIPLISTMARKS (SR9654): the five forms
             return true;
         }
-        let tl = &self.state.timeline; let head = match (reel, track, here) { (Some(r), _, _) => format!("clip-list reel {r}"), (None, Some(t), _) => format!("clip-list track {}", clip_info_track(tl, t)), (None, None, Some(_)) => "clip-list here".to_string(), (None, None, None) => "clip-list all".to_string() }; // STRIACLIPLISTREEL (SR9595): the head names the form; STRIACLIPLISTTRACK (SR9622): the track form too; STRIACLIPLISTHERE (SR9638): the here form too
+        let tl = &self.state.timeline; let head = match (reel, track, here) { (Some(r), _, _) => format!("clip-list reel {r}"), (None, Some(t), _) => format!("clip-list track {}", clip_info_track(tl, t)), (None, None, Some(_)) => "clip-list here".to_string(), (None, None, None) if marks.is_some() => "clip-list marks".to_string(), (None, None, None) => "clip-list all".to_string() }; // STRIACLIPLISTREEL (SR9595): the head names the form; STRIACLIPLISTTRACK (SR9622): the track form too; STRIACLIPLISTHERE (SR9638): the here form too; STRIACLIPLISTMARKS (SR9654): the marks form too
         if tl.tracks.is_empty() {
             self.last_error = Some("clip-list: no such track".into());
             return true;
         }
-        let total: usize = tl.tracks.iter().enumerate().filter(|&(t, _)| clip_list_on(track, t)).map(|(t, tr)| (0..tr.clips.len()).filter(|&i| clip_list_keeps(tl, tr.clips[i], reel) && clip_list_covers(tl, t, i, here)).count()).sum(); // STRIACLIPLISTREEL (SR9595): only the kept clips (file tail); STRIACLIPLISTTRACK (SR9622): only the kept track (file tail); STRIACLIPLISTHERE (SR9638): only the clip under the tick (file tail)
+        let total: usize = tl.tracks.iter().enumerate().filter(|&(t, _)| clip_list_on(track, t)).map(|(t, tr)| (0..tr.clips.len()).filter(|&i| clip_list_keeps(tl, tr.clips[i], reel) && clip_list_covers(tl, t, i, here) && clip_list_within(tr.clips[i], marks)).count()).sum(); // STRIACLIPLISTREEL (SR9595): only the kept clips (file tail); STRIACLIPLISTTRACK (SR9622): only the kept track (file tail); STRIACLIPLISTHERE (SR9638): only the clip under the tick (file tail); STRIACLIPLISTMARKS (SR9654): only the clips wholly inside the marks (file tail)
         let note = if total == 0 {
             format!("{head}: no clip") // STRIACLIPLISTREEL (SR9595): the head names the form
         } else {
@@ -3426,7 +3426,7 @@ impl Face {
             let mut left = CLIP_LIST_CAP;
             let mut parts: Vec<String> = Vec::new();
             for (t, tr) in tl.tracks.iter().enumerate() {
-                let kept: Vec<usize> = if clip_list_on(track, t) { (0..tr.clips.len()).filter(|&i| clip_list_keeps(tl, tr.clips[i], reel) && clip_list_covers(tl, t, i, here)).collect() } else { Vec::new() }; if kept.is_empty() { // STRIACLIPLISTREEL (SR9595): a track with no kept clip is skipped (file tail); STRIACLIPLISTTRACK (SR9622): so is a track the filter leaves out (file tail); STRIACLIPLISTHERE (SR9638): only the clip under the tick is kept (file tail)
+                let kept: Vec<usize> = if clip_list_on(track, t) { (0..tr.clips.len()).filter(|&i| clip_list_keeps(tl, tr.clips[i], reel) && clip_list_covers(tl, t, i, here) && clip_list_within(tr.clips[i], marks)).collect() } else { Vec::new() }; if kept.is_empty() { // STRIACLIPLISTREEL (SR9595): a track with no kept clip is skipped (file tail); STRIACLIPLISTTRACK (SR9622): so is a track the filter leaves out (file tail); STRIACLIPLISTHERE (SR9638): only the clip under the tick is kept (file tail); STRIACLIPLISTMARKS (SR9654): only the clips wholly inside the marks (file tail)
                     continue;
                 }
                 if left == 0 {
@@ -3483,7 +3483,7 @@ impl Face {
             self.last_error = Some(format!("clip-list: no source named {name}"));
             return true;
         }
-        self.clip_list_all(&[], Some(name), None, None) // STRIACLIPLISTTRACK (SR9622): no track filter; STRIACLIPLISTHERE (SR9638): no playhead filter
+        self.clip_list_all(&[], Some(name), None, None, None) // STRIACLIPLISTTRACK (SR9622): no track filter; STRIACLIPLISTHERE (SR9638): no playhead filter; STRIACLIPLISTMARKS (SR9654): no marks span
     }
 }
 
@@ -3518,7 +3518,7 @@ impl Face {
             self.last_error = Some(format!("clip-list: no such track {label}"));
             return true;
         };
-        self.clip_list_all(&[], None, Some(t), None) // STRIACLIPLISTHERE (SR9638): no playhead filter
+        self.clip_list_all(&[], None, Some(t), None, None) // STRIACLIPLISTHERE (SR9638): no playhead filter; STRIACLIPLISTMARKS (SR9654): no marks span
     }
 }
 
@@ -3534,4 +3534,32 @@ impl Face {
 /// model's `Timeline::clip_at` names at that tick.
 fn clip_list_covers(tl: &Timeline, t: usize, i: usize, here: Option<i64>) -> bool {
     here.map_or(true, |p| tl.clip_at(t, p) == Some(i))
+}
+
+// ---- STRIACLIPLISTMARKS (LEDGER SR9654): clip-list marks lists the clips wholly inside the marks (named tail block) ----
+// `clip-list marks` notes, across every track in track order, only the clips that lie wholly inside the in / out marks
+// (`at >= in && end <= out`, the out mark exclusive like `Clip::end`), through THE all walk `Face::clip_list_all` with
+// its one optional span filter (same item fn, so the clip under the playhead is in square brackets; same cap, same
+// ` ..`): `clip-list marks: 4 clips: V1: B 00:00:00:10, A 00:00:01:00; A1: B 00:00:00:10, A 00:00:01:00`. No clip
+// inside notes `clip-list marks: no clip`; either mark unset refuses `clip-list marks: set both marks first` (checked
+// before the walk); no track refuses `clip-list: no such track`; `clip-list marks <more>` refuses through the all path
+// naming the five forms. A view word: no commit, undo, dirty, playhead, selection and marks untouched. stria-view
+// forwards `clip-list:marks` through its existing arg arm.
+
+/// STRIACLIPLISTMARKS: whether the all walk keeps clip `c`: every clip with no span, else only a clip wholly inside the
+/// marks `in..out`. Fold swap: this is SR9561's `MarksRule::Inside` (timeline_core editor.rs, on
+/// exec-rmbp-striaselectmarksrule); call `!MarksRule::Inside.drops(c.at, c.end(), a, b)` once both ride one tip.
+fn clip_list_within(c: Clip, marks: Option<(i64, i64)>) -> bool {
+    marks.map_or(true, |(a, b)| c.at >= a && c.end() <= b)
+}
+
+impl Face {
+    /// STRIACLIPLISTMARKS: `clip-list marks`: refuses unless both marks are set, else the span-filtered all walk; handled (true).
+    fn clip_list_marks_word(&mut self) -> bool {
+        let (Some(a), Some(b)) = self.marks() else {
+            self.last_error = Some("clip-list marks: set both marks first".into());
+            return true;
+        };
+        self.clip_list_all(&[], None, None, None, Some((a, b)))
+    }
 }

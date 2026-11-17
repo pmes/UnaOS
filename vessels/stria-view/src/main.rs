@@ -1223,3 +1223,24 @@ mod striacliplisthere_tests {
         assert_eq!((f.state.undo_depth(), f.dirty(), f.state.selection), (0, false, None), "a view word");
     }
 }
+
+// ---- STRIACLIPLISTMARKS (LEDGER SR9654): `clip-list:marks` through `--do` (named tail block) ----
+#[cfg(test)]
+mod striacliplistmarks_tests {
+    use super::*;
+
+    /// `--do clip-list:marks` rides the existing arg arm: unset marks refuse by name (drive collects `last_error`); set
+    /// marks reach the marks note with no undo step.
+    #[test]
+    fn striacliplistmarks_do_marks() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let errors = drive(&mut f, "clip-list:marks");
+        assert_eq!(errors, vec!["clip-list marks: set both marks first".to_string()], "drive takes the refusal");
+        f.state.timeline.marks = (Some(5), Some(20));
+        let errors = drive(&mut f, "clip-list:marks");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!((f.last_error.take(), f.note.as_deref()), (None, Some("clip-list marks: 2 clips: V1: B 00:00:00:10; A1: B 00:00:00:10")));
+        assert_eq!((f.state.undo_depth(), f.dirty(), f.state.selection), (0, false, None), "a view word");
+    }
+}
