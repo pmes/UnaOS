@@ -17775,4 +17775,72 @@ fn striakbanddragrefusal_face_drag_refusal_is_drag_refusal_note() {
     assert_eq!(got, Some(timeline_core::editor::drag_refusal_note(&EditError::OutOfSource)));
     assert_eq!(got.as_deref(), Some("drag: past the source's end"));
     println!("striakbanddragrefusal: refused slip drag -> message row == editor::drag_refusal_note");
+
+// ---- STRIAEXPORTCLEAR (LEDGER SR9166): Alt+BackSpace keys export-drop, Alt+Shift+BackSpace keys export-clear (named tail block) ----
+
+/// GTK's `Alt+BackSpace` fires the bare `export-drop` (the newest waiting entry goes, the renumbered list shows); never
+/// as text; its help row names the chord with its phrase; bare BackSpace still deletes.
+#[test]
+fn striaexportclear_chord_drops_newest() {
+    assert!(KEYS.contains(&("Alt+BackSpace", "export-drop")) && KEYS.contains(&("BackSpace", "delete")));
+    let rows = help_rows();
+    for (k, w) in [("Alt+BackSpace", "export-drop"), ("Alt+Shift+BackSpace", "export-clear")] {
+        let row = rows.iter().find(|r| r.0.split(" / ").any(|x| x == k)).expect("a help row");
+        assert_eq!(row.1, help_phrase(w));
+        assert!(row.1 != w, "{w}: a phrase, not the word");
+    }
+    let (a, b, c, d) = (nlefaceexport_dir("xclear-a"), nlefaceexport_dir("xclear-b"), nlefaceexport_dir("xclear-c"), nlefaceexport_dir("xclear-d"));
+    let mut face = striaexportqueue_paused(&a);
+    for x in [&b, &c, &d] {
+        assert!(face.verb(&format!("export {} png", x.display())));
+    }
+    let _ = face.last_error.take();
+    let (nb, nc) = (striaexportrangeband_name(&b), striaexportrangeband_name(&c));
+    assert!(!face.on(&bandy::SMessage::BrowserText("Alt+BackSpace".into())), "a multi-char name is never text");
+    assert!(face.on(&bandy::SMessage::BrowserKey("Alt+BackSpace".into())));
+    assert_eq!(face.last_error.take(), Some(format!("export: 2 waiting: #1 {nb} png, #2 {nc} png")));
+    assert!(face.on(&bandy::SMessage::BrowserKey("Alt+BackSpace".into())));
+    assert!(face.on(&bandy::SMessage::BrowserKey("Alt+BackSpace".into())));
+    assert_eq!(face.last_error.take().as_deref(), Some("export: nothing waiting"));
+    assert!(face.on(&bandy::SMessage::BrowserKey("Alt+BackSpace".into())));
+    assert_eq!(face.last_error.take().as_deref(), Some("export-drop: nothing waiting"));
+    assert!(face.exporting(), "the running job is untouched");
+    assert!(face.cancel_export() && face.wait_export());
+    for x in [&a, &b, &c, &d] {
+        let _ = std::fs::remove_dir_all(x);
+    }
+    println!("striaexportclear: Alt+BackSpace dropped the newest, then the rest, then nothing waiting");
+}
+
+/// `export-clear` and GTK's `Alt+Shift+BackSpace` drop every waiting entry and leave the running job; neither pushes an
+/// undo step or dirties the document; the drop chord then has nothing to drop.
+#[test]
+fn striaexportclear_clear_leaves_running_job() {
+    assert!(KEYS.contains(&("Alt+Shift+BackSpace", "export-clear")));
+    let (a, b, c, d, e) = (nlefaceexport_dir("xclr-a"), nlefaceexport_dir("xclr-b"), nlefaceexport_dir("xclr-c"), nlefaceexport_dir("xclr-d"), nlefaceexport_dir("xclr-e"));
+    let mut face = striaexportqueue_paused(&a);
+    for x in [&b, &c] {
+        assert!(face.verb(&format!("export {} png", x.display())));
+    }
+    let _ = face.last_error.take();
+    let (depth, tl, dirty) = (face.state.undo_depth(), face.state.timeline.clone(), face.dirty());
+    assert!(face.verb("export-clear"));
+    assert_eq!(face.last_error.take().as_deref(), Some("export: dropped 2 waiting"));
+    for x in [&d, &e] {
+        assert!(face.verb(&format!("export {} png", x.display())));
+    }
+    let _ = face.last_error.take();
+    assert!(!face.on(&bandy::SMessage::BrowserText("Alt+Shift+BackSpace".into())), "a multi-char name is never text");
+    assert!(face.on(&bandy::SMessage::BrowserKey("Alt+Shift+BackSpace".into())));
+    assert_eq!(face.last_error.take().as_deref(), Some("export: dropped 2 waiting"));
+    assert_eq!(face.export_queued(), 0);
+    assert!(face.on(&bandy::SMessage::BrowserKey("Alt+BackSpace".into())));
+    assert_eq!(face.last_error.take().as_deref(), Some("export-drop: nothing waiting"));
+    assert!(face.exporting(), "the running job is left running");
+    assert_eq!((face.state.undo_depth(), &face.state.timeline, face.dirty()), (depth, &tl, dirty), "view words: no undo step, not dirty");
+    assert!(face.cancel_export() && face.wait_export());
+    for x in [&a, &b, &c, &d, &e] {
+        let _ = std::fs::remove_dir_all(x);
+    }
+    println!("striaexportclear: export-clear and Alt+Shift+BackSpace each dropped 2, the running job kept");
 }

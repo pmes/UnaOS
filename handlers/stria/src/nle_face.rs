@@ -490,7 +490,7 @@ pub const KEYS: &[(&str, &str)] = &[
     ("?", "help"), // NLE5DKEYSHELP (SR744): `?` (Shift+/, text) shows the keys help over the timeline band (file tail)
     ("E", "export-skip"), // STRIAEXPORTQUEUELIST (SR932): Shift+e (text, both faces) skips the running export through the `export-skip` word; STRIAUNDOJUMP (SR934): `h` lists the undo history
     ("Shift+Escape", "export-skip"), // STRIAEXPORTQUEUETHREE (SR9042): GTK's Shift+Esc skips the running export (AppKit drops Escape; `E` is its key)
-    ("Alt+bracketleft", "export-up"), ("Alt+bracketright", "export-down"), // STRIAEXPORTREORDERKEY (SR9142): GTK's Alt+[ / Alt+] fire the bare queue order words (the last waiting entry up / entry 1 down)
+    ("Alt+bracketleft", "export-up"), ("Alt+bracketright", "export-down"), ("Alt+BackSpace", "export-drop"), ("Alt+Shift+BackSpace", "export-clear"), // STRIAEXPORTCLEAR (SR9166): GTK's Alt+BackSpace drops the newest waiting export, Alt+Shift+BackSpace drops them all; STRIAEXPORTREORDERKEY (SR9142): GTK's Alt+[ / Alt+] fire the bare queue order words (the last waiting entry up / entry 1 down)
 ];
 /// The wheel delta one zoom step takes (the AppKit surface sends 3 per notch).
 pub const WHEEL_STEP: f64 = 3.0;
@@ -13430,3 +13430,12 @@ impl Face {
         self.watch_seen.export.as_deref()
     }
 }
+
+// ---- STRIAEXPORTCLEAR (LEDGER SR9166): Alt+BackSpace keys export-drop, Alt+Shift+BackSpace keys export-clear (named tail block) ----
+// Two KEYS tuples on SR9142's chord line: GTK's `Alt+BackSpace` fires the bare `export-drop` (SR9142's third word of
+// `export_move_verb`: the newest waiting entry goes, the renumbered list on the message row) and `Alt+Shift+BackSpace`
+// fires SR914's `export-clear` (`export_queue_verb` -> `export_clear`: every waiting entry goes, the running job stays).
+// Both are VERBS words, so `Face::key` hands them to `Face::verb`: no new fn, no second drop or clear, no commit, no undo
+// step, no dirty document. Two HELP tuples on SR9142's HELP line phrase them (they move to timeline_core `editor::HELP`
+// with SR9128 at the fold). AppKit sends no Alt chords. Face thread only, no lock.
+// Owed: NLE-EXPORT-QUEUE-CHORDS-APPKIT (carried), NLE-EXPORT-QUEUE-REORDER-WITNESS (carried).
