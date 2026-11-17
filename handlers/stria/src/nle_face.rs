@@ -3427,8 +3427,8 @@ impl Face {
             self.last_error = Some("marker-pick: no marker".to_string());
             return Some(true);
         }
-        let range = format!("1 to {n}, {n} marker{}", if n == 1 { "" } else { "s" });
-        let k = match rest.parse::<i64>() {
+        let range = format!("1 to {n}, first or last, {n} marker{}", if n == 1 { "" } else { "s" }); // STRIAMARKERPICKLAST (SR9527): the refusals name the two words
+        let k = match self.marker_pick_word(rest, &t).map_or_else(|| rest.parse::<i64>(), Ok) { // STRIAMARKERPICKLAST (SR9527): `first` / `last` as an index (file tail)
             Ok(k) if k >= 1 && k <= n as i64 => k as usize,
             Ok(k) => {
                 self.last_error = Some(format!("marker-pick: {k} is not {range}"));
@@ -3450,5 +3450,27 @@ impl Face {
         }
         self.state.seek(x);
         self.marker_info_verb("marker-info")
+    }
+}
+
+// ---- STRIAMARKERPICKLAST (LEDGER SR9527): marker-pick first / last (named tail block) ----
+// `marker-pick first` is the first marker (index 1) and `marker-pick last` the last marker at or before
+// `EditorState::jump_end()`, the marker jump's ONE landing limit: a marker past the end is never `last` (the jump never
+// lands on it). When EVERY marker is past the end `last` is 1, so the parent's line refuses with `marker-pick: marker past
+// the end at <the first marker's tc>`; `first` on a first marker past the end refuses the same way. The landing, the seek,
+// the refusals and the note stay `marker_pick_verb`'s; `t` is non-empty there (`no marker` is refused first).
+
+impl Face {
+    /// STRIAMARKERPICKLAST (SR9527): `first` / `last` as a 1-based index into the time-ordered marker list `t`; `None`
+    /// for any other argument (the parent's number parse takes it).
+    fn marker_pick_word(&self, rest: &str, t: &[i64]) -> Option<i64> {
+        match rest {
+            "first" => Some(1),
+            "last" => {
+                let end = self.state.jump_end();
+                Some(t.iter().rposition(|&x| x <= end).map_or(1, |i| i + 1) as i64)
+            }
+            _ => None,
+        }
     }
 }

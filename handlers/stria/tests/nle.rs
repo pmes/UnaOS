@@ -4436,13 +4436,13 @@ fn striamarkerpick_refusals() {
     f.state.timeline = f.state.timeline.mark(12, "M1").unwrap();
     f.state.seek(5);
     assert!(f.verb("marker-pick 2"));
-    assert_eq!(f.last_error.take().as_deref(), Some("marker-pick: 2 is not 1 to 1, 1 marker"));
+    assert_eq!(f.last_error.take().as_deref(), Some("marker-pick: 2 is not 1 to 1, first or last, 1 marker"));
     f.state.timeline = f.state.timeline.mark(20, "M2").unwrap().mark(40, "M3").unwrap();
     for (v, want) in [
-        ("marker-pick", "marker-pick: no number, 1 to 3, 3 markers"),
-        ("marker-pick x", "marker-pick: 'x' is not 1 to 3, 3 markers"),
-        ("marker-pick 0", "marker-pick: 0 is not 1 to 3, 3 markers"),
-        ("marker-pick 7", "marker-pick: 7 is not 1 to 3, 3 markers"),
+        ("marker-pick", "marker-pick: no number, 1 to 3, first or last, 3 markers"),
+        ("marker-pick x", "marker-pick: 'x' is not 1 to 3, first or last, 3 markers"),
+        ("marker-pick 0", "marker-pick: 0 is not 1 to 3, first or last, 3 markers"),
+        ("marker-pick 7", "marker-pick: 7 is not 1 to 3, first or last, 3 markers"),
         ("marker-pick 3", "marker-pick: marker past the end at 00:00:01:15"),
     ] {
         assert!(f.verb(v), "{v}");
@@ -4459,4 +4459,53 @@ fn striamarkerpick_refusals() {
     assert_eq!(f.note.take().as_deref(), Some("marker-info: M2 at 20, 2 of 3"));
     assert_eq!(f.state.undo_depth(), 0);
     println!("striamarkerpick: refusals worded, the playhead kept");
+}
+
+// ---- STRIAMARKERPICKLAST (LEDGER SR9527): marker-pick first / last on the face (named tail block) ----
+
+/// `marker-pick last` lands on the last marker at or before the jump limit (a marker past the end is never `last`) and
+/// `marker-pick first` on the first, through the parent's one seek and the `marker-info` note; nothing is committed.
+#[test]
+fn striamarkerpicklast_first_and_last_land() {
+    let mut f = striamarkerjumpkeys_face();
+    f.state.timeline = f.state.timeline.mark(12, "M1").unwrap().mark(20, "M2").unwrap().mark(40, "M3").unwrap();
+    assert!(f.state.jump_end() >= 20 && f.state.jump_end() < 40, "M3 past the end");
+    let (tl, depth, dirty) = (f.state.timeline.clone(), f.state.undo_depth(), f.dirty());
+    for (w, ph, want) in [
+        ("last", 20, "marker-info: M2 at 00:00:00:20, 2 of 3"),
+        ("first", 12, "marker-info: M1 at 00:00:00:12, 1 of 3"),
+    ] {
+        let _ = f.last_error.take();
+        assert!(f.verb(&format!("marker-pick {w}")), "{w}");
+        assert_eq!(f.state.playhead, ph, "{w}");
+        assert_eq!(f.note.take().as_deref(), Some(want), "{w}");
+        assert_eq!(f.last_error, None, "{w}");
+        assert_eq!((f.state.undo_depth(), f.dirty()), (depth, dirty), "{w}");
+        assert_eq!(f.state.timeline, tl, "{w}");
+    }
+    println!("striamarkerpicklast: last / first landed, nothing committed");
+}
+
+/// No marker; every marker past the end (`last` refuses with the first marker's past-the-end text); `Last` / `lastx`
+/// are not the words. The playhead stays.
+#[test]
+fn striamarkerpicklast_last_refusals() {
+    let mut f = striamarkerjumpkeys_face();
+    assert!(f.verb("marker-pick last"));
+    assert_eq!(f.last_error.take().as_deref(), Some("marker-pick: no marker"));
+    f.state.timeline = f.state.timeline.mark(40, "M1").unwrap();
+    f.state.seek(5);
+    for (v, want) in [
+        ("marker-pick last", "marker-pick: marker past the end at 00:00:01:15"),
+        ("marker-pick first", "marker-pick: marker past the end at 00:00:01:15"),
+        ("marker-pick Last", "marker-pick: 'Last' is not 1 to 1, first or last, 1 marker"),
+        ("marker-pick lastx", "marker-pick: 'lastx' is not 1 to 1, first or last, 1 marker"),
+    ] {
+        assert!(f.verb(v), "{v}");
+        assert_eq!(f.last_error.take().as_deref(), Some(want), "{v}");
+        assert_eq!(f.note, None, "{v}");
+        assert_eq!(f.state.playhead, 5, "{v}");
+    }
+    assert_eq!(f.state.undo_depth(), 0);
+    println!("striamarkerpicklast: refusals worded, the playhead kept");
 }
