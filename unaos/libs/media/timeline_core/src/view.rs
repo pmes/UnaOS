@@ -333,7 +333,7 @@ pub fn paint_in(st: &EditorState, l: Layout, order: Order, mut labels: Option<&m
             c.rect(x0 + 1, y0 + 2, x1 - 1, y1 - 2, opacity_colour(clip_colour(clip.src.0, track.kind), ROW[row % 2], clip.opacity_at(st.playhead))); // STRIAOPACITYKEYSFACE (SR9085): a keyed clip's shade is its curve at the playhead; STRIAOPACITYFACE (SR898): the body at its opacity (file tail)
             if let (Some(text), Some(src)) = (labels.as_mut(), tl.source(clip.src)) {
                 let label = if src.size_policy == crate::SizePolicy::Letterbox { alloc::string::String::from(clip.shown(&src.reel)) } else { alloc::format!("{} {}", clip.shown(&src.reel), src.size_policy.name()) }; // NLESIZEPOLICYUI (SR402): the reel's policy as a token; STRIACLIPNAME (SR9221): a named clip shows its name in place of the reel (timeline_core lib.rs tail)
-                let shown = fit_name(&**text, clip, opacity_label(label, clip.opacity_at(st.playhead)), (x1 - 1 - (x0 + 4)) as f32); text.text(&mut c, &shown, x0 as f32 + 4.0, y0 as f32 + 15.0, ((x0 + 1) as i32, (x1 - 1) as i32)); // STRIACLIPNAMESET (SR9251): a named clip's label that does not fit ends in an ellipsis (file tail); STRIAOPACITYKEYSFACE (SR9085): a keyed clip's label reads its curve at the playhead; STRIAOPACITYMORE (SR958): the label names a non-opaque clip's percent (file tail)
+                let shown = fit_name(&**text, clip.shown(&src.reel), opacity_label(label, clip.opacity_at(st.playhead)), (x1 - 1 - (x0 + 4)) as f32); text.text(&mut c, &shown, x0 as f32 + 4.0, y0 as f32 + 15.0, ((x0 + 1) as i32, (x1 - 1) as i32)); // STRIALABELELIDE (SR9271): every label fitted, tokens kept whole (file tail); STRIACLIPNAMESET (SR9251): a named clip's label that does not fit ends in an ellipsis (file tail); STRIAOPACITYKEYSFACE (SR9085): a keyed clip's label reads its curve at the playhead; STRIAOPACITYMORE (SR958): the label names a non-opaque clip's percent (file tail)
             }
         }
     }
@@ -1274,10 +1274,31 @@ pub fn elide(s: &str, w: f32, width: impl Fn(&str) -> f32) -> alloc::string::Str
     }
 }
 
-/// STRIACLIPNAMESET: the label `s` of `clip` fitted to `w` px: elided only when the clip is named and the hook measures.
-fn fit_name(t: &dyn Text, clip: &crate::Clip, s: alloc::string::String, w: f32) -> alloc::string::String {
-    if clip.name.is_empty() || t.width(&s).is_none() {
-        return s;
+/// STRIACLIPNAMESET: the label `s` fitted to `w` px when the hook measures. STRIALABELELIDE (SR9271): every clip label,
+/// named or not; `head` (the shown reel text) is a prefix of `s` and the space-free tokens after it (size policy,
+/// percent) are kept whole, dropped last-first only when the elided head would keep no char before the ellipsis.
+fn fit_name(t: &dyn Text, head: &str, s: alloc::string::String, w: f32) -> alloc::string::String {
+    match t.width(&s) {
+        Some(sw) if sw > w => {}
+        _ => return s,
     }
-    elide(&s, w, |x| t.width(x).unwrap_or(0.0))
+    let tokens: Vec<&str> = s.get(head.len()..).unwrap_or("").split_whitespace().collect();
+    for k in (1..=tokens.len()).rev() {
+        let tail: alloc::string::String = tokens[..k].iter().map(|tok| alloc::format!(" {tok}")).collect();
+        if let Some(h) = head_keeps(t, head, w - t.width(&tail).unwrap_or(0.0)) {
+            return alloc::format!("{h}{tail}");
+        }
+    }
+    elide(head, w, |x| t.width(x).unwrap_or(0.0))
+}
+
+// ---- STRIALABELELIDE (LEDGER SR9271): every clip label fitted, tokens kept whole (named tail block) ----
+// [`fit_name`] keeps a label's tokens only while the reel text before them still shows at least one char; the kernel
+// Player's hook answers the width too (vplay.rs `ViewLabels::width`), so both faces elide through this one road.
+
+/// STRIALABELELIDE: `head` elided to `w` px when it keeps the whole head or at least one char before [`ELLIPSIS`].
+fn head_keeps(t: &dyn Text, head: &str, w: f32) -> Option<alloc::string::String> {
+    let h = elide(head, w, |x| t.width(x).unwrap_or(0.0));
+    let kept = h.strip_suffix(ELLIPSIS).map_or(true, |b| !b.is_empty() || head.is_empty());
+    (kept && t.width(&h).unwrap_or(0.0) <= w).then_some(h)
 }
