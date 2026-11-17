@@ -305,7 +305,7 @@ impl EditorState {
 /// NLE6KEYSLABELS (rmbp-ledger B968): `zoom0` puts the zoom back to [`ZOOM_DEFAULT`] (the kernel's `0` key).
 impl EditorState {
     pub fn verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
-        if let Some(r) = self.match_attrs_verb(v) { return Some(r); } let ph = self.playhead; if let Some(r) = self.opacity_key_verb(v) { return Some(r); } if let Some(r) = self.opacity_verb(v) { return Some(r); } if let Some(r) = self.size_verb(v) { return Some(r); } if let Some(r) = self.look_verb(v) { return Some(r); } // STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` (file tail); STRIAOPACITY (SR868): `opacity <pct>` (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` (file tail); NLESIZEPOLICYUI (SR402): the `size` words (file tail); STRIAMATCHATTRS (SR9295): `match-attrs [gain|fades|opacity]` (file tail)
+        if let Some(r) = self.reset_attrs_verb(v) { return Some(r); } if let Some(r) = self.match_attrs_verb(v) { return Some(r); } let ph = self.playhead; if let Some(r) = self.opacity_key_verb(v) { return Some(r); } if let Some(r) = self.opacity_verb(v) { return Some(r); } if let Some(r) = self.size_verb(v) { return Some(r); } if let Some(r) = self.look_verb(v) { return Some(r); } // STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` (file tail); STRIAOPACITY (SR868): `opacity <pct>` (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` (file tail); NLESIZEPOLICYUI (SR402): the `size` words (file tail); STRIAMATCHATTRS (SR9295): `match-attrs [gain|fades|opacity]` (file tail)
         Some(match v {
             "prev" => {
                 self.nudge(-1);
@@ -825,17 +825,51 @@ impl EditorState {
         if w.next() != Some("match-attrs") {
             return None;
         }
-        let none = crate::MatchAttrs { gain: false, fades: false, opacity: false };
-        let f = match (w.next(), w.next()) {
-            (None, _) => Some(crate::MatchAttrs::ALL),
-            (Some("gain"), None) => Some(crate::MatchAttrs { gain: true, ..none }),
-            (Some("fades"), None) => Some(crate::MatchAttrs { fades: true, ..none }),
-            (Some("opacity"), None) => Some(crate::MatchAttrs { opacity: true, ..none }),
-            _ => None,
-        };
+        let f = crate::MatchAttrs::word(w.next(), w.next()); // STRIAMATCHATTRSNOTE (SR9314): THE one family-word parse (lib.rs tail)
         Some(match f {
             Some(f) => self.match_attrs(f),
             None => Err(EditError::Match),
         })
+    }
+}
+
+// ---- STRIAMATCHATTRSNOTE (LEDGER SR9314): reset-attrs through the one commit, and the match note (named tail block) ----
+// `reset-attrs` puts every selected clip back to the defaults (unity gain, no fades, opaque, no points) through
+// `Timeline::reset_attrs` as ONE commit (nothing commits when nothing changes); `reset-attrs gain` / `fades` / `opacity`
+// resets one family. Refused by name: nothing selected, an unknown or extra word, or `opacity` with only audio clips
+// `EditError::Reset`. [`EditorState::match_attrs_note`] hands the face the text `Timeline::match_attrs_note` writes.
+impl EditorState {
+    /// STRIAMATCHATTRSNOTE: the families `f` of every selected clip back to the defaults, one commit.
+    pub fn reset_attrs(&mut self, f: crate::MatchAttrs) -> Result<(), EditError> {
+        if self.set.is_empty() {
+            return Err(EditError::Reset);
+        }
+        let tl = self.timeline.reset_attrs(&self.set, f)?;
+        if tl != self.timeline {
+            self.commit(tl);
+        }
+        Ok(())
+    }
+    /// STRIAMATCHATTRSNOTE: the `reset-attrs` word of [`EditorState::verb`]; `None` for any other word.
+    fn reset_attrs_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
+        let mut w = v.split_ascii_whitespace();
+        if w.next() != Some("reset-attrs") {
+            return None;
+        }
+        Some(match crate::MatchAttrs::word(w.next(), w.next()) {
+            Some(f) => self.reset_attrs(f),
+            None => Err(EditError::Reset),
+        })
+    }
+    /// STRIAMATCHATTRSNOTE: the success note of the `match-attrs` word `v` over the current selection (the primary and
+    /// the set); `None` for any other word, a bad family word, or fewer than two selected.
+    pub fn match_attrs_note(&self, v: &str) -> Option<alloc::string::String> {
+        let mut w = v.split_ascii_whitespace();
+        if w.next() != Some("match-attrs") {
+            return None;
+        }
+        let f = crate::MatchAttrs::word(w.next(), w.next())?;
+        let from = self.selection.filter(|_| self.set.len() >= 2)?;
+        Some(self.timeline.match_attrs_note(from, &self.set, f))
     }
 }

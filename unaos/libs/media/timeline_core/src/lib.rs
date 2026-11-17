@@ -385,6 +385,7 @@ pub enum EditError {
     /// STRIAOPACITYKEYS (SR9048): no selected video clip under the playhead, a clip already at the most opacity points, or no point to clear there.
     OpacityKey,
     Match, // STRIAMATCHATTRS (SR9295): `match-attrs` with fewer than two selected clips, an unknown family word, or `opacity` named with only audio targets
+    Reset, // STRIAMATCHATTRSNOTE (SR9314): `reset-attrs` with nothing selected, an unknown family word, or `opacity` named with only audio clips
 }
 
 impl core::fmt::Display for EditError {
@@ -408,6 +409,7 @@ impl core::fmt::Display for EditError {
             EditError::Opacity => "opacity is a percent 0..=100, and video only",
             EditError::OpacityKey => "no opacity key here: a selected video clip under the playhead, at most 8 keys",
             EditError::Match => "match-attrs: select the clip to match and at least one more (gain, fades, opacity)",
+            EditError::Reset => "reset-attrs: select at least one clip (gain, fades, opacity)",
         })
     }
 }
@@ -1819,6 +1821,68 @@ impl Timeline {
         }
         if f.opacity && !f.gain && !f.fades && !video {
             return Err(EditError::Match);
+        }
+        Ok(tl)
+    }
+}
+
+// ---- STRIAMATCHATTRSNOTE (LEDGER SR9314): the match note, the one family-word parse and reset-attrs (named tail block) ----
+// [`MatchAttrs::word`] is THE parse of the family word both `match-attrs` and `reset-attrs` take. [`Timeline::match_attrs_note`]
+// is THE ONE writer of the face's success note after `match-attrs` (`match-attrs: gain, fades, opacity onto 3 clips`; the
+// opacity family, skipped on an audio target, is left out when every target is audio). [`Timeline::reset_attrs`] puts
+// clips back to [`Clip::new`]'s defaults (unity gain, no fades, opaque, no points) through the same family ops on ONE
+// working value; the opacity family is skipped on an audio clip, and `opacity` alone with only audio clips is refused
+// `EditError::Reset`. The first refusal refuses the whole word.
+
+impl MatchAttrs {
+    /// STRIAMATCHATTRSNOTE: the family word after `match-attrs` / `reset-attrs`: none is [`MatchAttrs::ALL`], `gain` /
+    /// `fades` / `opacity` one family; anything else, or a second word, `None`.
+    pub fn word(rest: Option<&str>, extra: Option<&str>) -> Option<MatchAttrs> {
+        let none = MatchAttrs { gain: false, fades: false, opacity: false };
+        match (rest, extra) {
+            (None, _) => Some(MatchAttrs::ALL),
+            (Some("gain"), None) => Some(MatchAttrs { gain: true, ..none }),
+            (Some("fades"), None) => Some(MatchAttrs { fades: true, ..none }),
+            (Some("opacity"), None) => Some(MatchAttrs { opacity: true, ..none }),
+            _ => None,
+        }
+    }
+}
+
+impl Timeline {
+    /// STRIAMATCHATTRSNOTE: the success note of `match-attrs` copying families `f` of `from` onto `to` (but `from`):
+    /// `match-attrs: <families> onto <n> clip(s)`, families in the order gain, fades, opacity; opacity left out when no
+    /// target sits on a video track.
+    pub fn match_attrs_note(&self, from: (usize, usize), to: &[(usize, usize)], f: MatchAttrs) -> String {
+        let targets = || to.iter().filter(move |&&q| q != from);
+        let video = targets().any(|&(t, _)| self.tracks.get(t).is_some_and(|tr| tr.kind == Kind::Video));
+        let fams: Vec<&str> = [(f.gain, "gain"), (f.fades, "fades"), (f.opacity && video, "opacity")].iter().filter(|(on, _)| *on).map(|(_, w)| *w).collect();
+        let n = targets().count();
+        alloc::format!("match-attrs: {} onto {} clip{}", fams.join(", "), n, if n == 1 { "" } else { "s" })
+    }
+
+    /// STRIAMATCHATTRSNOTE: the families `f` of every clip of `to` put back to [`Clip::new`]'s defaults as ONE edit (the
+    /// family ops chained on one working value); refused whole by the first op's named error, and `EditError::Reset`
+    /// when `opacity` alone finds no video clip.
+    pub fn reset_attrs(&self, to: &[(usize, usize)], f: MatchAttrs) -> Result<Timeline, EditError> {
+        let mut tl = self.clone();
+        let mut video = false;
+        for &(track, idx) in to {
+            if f.gain {
+                tl = tl.set_gain(track, idx, 0)?;
+            }
+            if f.fades {
+                tl = tl.set_fades(track, idx, 0, 0)?;
+            }
+            if f.opacity && tl.tracks.get(track).ok_or(EditError::NoTrack)?.kind == Kind::Video {
+                video = true;
+                tl = tl.set_opacity(&[(track, idx)], OPAQUE)?;
+                clip_mut(&mut tl, track, idx)?.opacity_keys = OpacityKeys::NONE;
+                tl.validate()?;
+            }
+        }
+        if f.opacity && !f.gain && !f.fades && !video {
+            return Err(EditError::Reset);
         }
         Ok(tl)
     }
