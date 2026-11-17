@@ -2085,7 +2085,7 @@ pub fn edit_key(path: &str, b: u8, ms: u64) -> Option<u64> {
         st.seek(tick_of(tb, ms));
         let at = st.playhead; if timeline_core::editor::seek_word(verb) { return edit_jump(st, verb, at); } // STRIAKMARKERJUMP (LEDGER SR9064): a jump key neither reselects nor saves (file tail); STRIAKCUTJUMPMORE (LEDGER SR9108): Home / End too, timeline_core `seek_word` (file tail)
         if let Some(r) = edit_fit(&mut e.view, st, path, verb, at) { edit_fit_mark(&mut e.fit, r.is_some(), verb, st.scale(), e.view); return r; } if verb == "snap" { return edit_snap(&mut e.snap_off, at); } if verb == "meters-reset" { return meter_reset(at); } if verb.starts_with("zoom") { return edit_zoom(st, verb, at); } if let Some(r) = edit_history(st, verb) { return r; } if !edit_undo_word(verb) { // NLE6KEYSLABELS (rmbp-ledger B968): a zoom key neither reselects nor saves (section tail)
-            let top = edit_pan_target(&st.timeline, verb, at).unwrap_or_else(|| flag_targetedit_target(&st.timeline, verb, at, verb)); // STRIAKMUTE (SR9017): mute / solo first undo the flag they set, else shown_clip (file tail); KERNELPRESENTPOLICY (rmbp-ledger B997): the ONE shown-clip rule, the present's too (file tail); STRIAKTRACKGAIN (LEDGER SR9016): the gain words take the top audio clip (file tail); STRIAKPANKEYS (SR9189): a pan word takes the heard audio clip (file tail)
+            let top = edit_pan_target(&st.timeline, verb, at).unwrap_or_else(|| flag_targetedit_target(&st.timeline, verb, at, verb)).or_else(|| (verb == "clip-off").then(|| off_clip(&st.timeline, at)).flatten()); // STRIAKMUTE (SR9017): mute / solo first undo the flag they set, else shown_clip (file tail); KERNELPRESENTPOLICY (rmbp-ledger B997): the ONE shown-clip rule, the present's too (file tail); STRIAKTRACKGAIN (LEDGER SR9016): the gain words take the top audio clip (file tail); STRIAKPANKEYS (SR9189): a pan word takes the heard audio clip (file tail); STRIACLIPONKERNEL (SR9264): `clip-off` with no shown clip takes the off one (file tail)
             match top {
                 Some((t, i)) => {
                     let _ = st.select(t, i);
@@ -5326,4 +5326,15 @@ fn edit_lock_note(st: &timeline_core::editor::EditorState, verb: &str, at: i64) 
 fn edit_label_note(st: &timeline_core::editor::EditorState, verb: &str, at: i64) {
     let Some(note) = st.label_note(verb) else { return };
     serial_println!("[nle] edit {} at={}", note, at);
+
+// ---- STRIACLIPONKERNEL (LEDGER SR9264): the off clip E switches back on (named tail block) ----
+// `edit_key` selects through `shown_clip` (THE shown rule, which skips off clips) before every word; for `clip-off` alone,
+// when no clip is shown at the playhead, it selects the clip this fn finds, so `toggle_off` switches it back ON (one undo
+// step). The shown rule itself is unchanged (the present's fit reads it too). With an ON clip under the off one the shown
+// rule wins (handlers.md NLE-CLIP-ON-KERNEL-STACK, owed).
+
+/// STRIACLIPONKERNEL: the clip tick `at` would show were off clips shown: `(track, clip)` on the highest-numbered video
+/// track whose clip at `at` is switched off.
+fn off_clip(tl: &timeline_core::Timeline, at: i64) -> Option<(usize, usize)> {
+    (0..tl.tracks.len()).rev().filter(|&i| tl.tracks[i].kind == timeline_core::Kind::Video).find_map(|i| tl.clip_at(i, at).filter(|&c| tl.tracks[i].clips[c].off).map(|c| (i, c)))
 }

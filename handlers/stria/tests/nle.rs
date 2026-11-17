@@ -21246,3 +21246,34 @@ fn striaclipheal_face_word() {
     assert_eq!(face.state.timeline, tl0);
     println!("striaclipheal: split at 15 then heal -> the fixture; A@0 + A@25 refused");
 }
+
+// ---- STRIACLIPONKERNEL (LEDGER SR9264): the paint's preview reads the one playing view (named tail block) ----
+
+/// synth_fixture: the paint's preview equals `preview` over the timeline at 5 / 12 / 27, and rebuilds its video-only
+/// playing view once per edit (none, a clip off, an undo); a seek alone does not rebuild it.
+#[test]
+fn striacliponkernel_paint_preview_one_view_per_edit() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, Role, preview, synth_fixture};
+    let (tl, src) = synth_fixture();
+    let (_, fresh) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+    let paint_all = |face: &mut Face, n: u64| {
+        for t in [5, 12, 27] {
+            face.state.seek(t);
+            face.paint_role(Role::Whole);
+            let want = preview(&face.state.timeline, &fresh, t).unwrap();
+            assert_eq!(face.still(), want.as_ref(), "tick {t}");
+            assert_eq!(face.preview_views(), n, "tick {t}: one view per edit");
+        }
+    };
+    paint_all(&mut face, 1);
+    face.state.select(0, 1).unwrap();
+    assert!(face.verb("clip-off"));
+    assert_eq!(face.last_error.take(), None);
+    paint_all(&mut face, 2);
+    assert!(face.verb("undo"));
+    paint_all(&mut face, 3);
+    assert_eq!(face.last_error.take(), None);
+    println!("striacliponkernel: preview views 1 (none off) -> 2 (clip off) -> 3 (undo), stills equal preview");
+}
+

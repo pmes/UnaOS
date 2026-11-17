@@ -121,15 +121,7 @@ impl RenderSink for OneFrame {
 /// `None` when nothing on the timeline sizes a frame there.
 pub fn preview(tl: &Timeline, sources: &Sources, t: i64) -> Result<Option<Still>, RenderError> {
     let video = video_of(&tl.playing()); // STRIAPERFMORE (SR974): the one video projection the still depends on (file tail); STRIACLIPOFFMORE (SR9219): the preview's one copy is the playing view (timeline_core `Timeline::playing`)
-    if video.tracks.is_empty() {
-        return Ok(None);
-    }
-    let mut sink = OneFrame(None);
-    match render(&video, t..t + 1, sources, &mut sink) {
-        Ok(_) => Ok(sink.0),
-        Err(RenderError::NoSize) => Ok(None),
-        Err(e) => Err(e),
-    }
+    preview_in(&video, sources, t) // STRIACLIPONKERNEL (SR9264): the one render-a-tick body (file tail)
 }
 
 /// NLE1's two-source fixture (`tests/nle.rs`): 25 fps, V1 + A1, A[13,23)@0, B[0,10)@10, A[23,33)@25 on both tracks,
@@ -1677,7 +1669,7 @@ impl Face {
         let shown = self.drag_shown.get(self.drag.as_ref(), &self.state).or_else(|| self.crop_drag.as_ref().and_then(|d| d.shown(&self.state)).map(Arc::new)).or_else(|| self.xform_drag.as_ref().and_then(|d| d.shown(&self.state)).map(Arc::new)); self.slip_refresh(role, shown.as_deref()); // STRIAPERFDRAGSHOWN (SR936): the drag preview replayed only when the drag or the state it reads changes (timeline_core view.rs tail); STRIACROPMORE (SR960): a live crop drag shows its clip uncropped (timeline_core view.rs tail); STRIAXFORMTHREE (SR9033): a live placement drag shows its clip at the dragged rect (timeline_core view.rs tail); STRIASLIPVIEW (SR858): a Slip drag's first / last frame pair (file tail)
         let st = shown.as_deref().unwrap_or(&self.state); self.peaks.thumbs.fill(&st.timeline, &self.sources, l); // STRIATHUMBNAILS (SR839): the visible video heads decoded before the paint, THUMBS_PER_PAINT / THUMB_BUDGET_MS at most (file tail)
         if role != Role::Tracks && !self.pcache.taken(self.play.take_still_of(st.source.as_ref().map(|m| m.src), &mut self.still, st.shown_tick(), shown.is_none() || scrubbing(&self.drag)) && self.slip_view().is_none()) && !self.pcache.hit(&st.timeline, st.playhead) { // NLEPLAYAUDIO (SR676): a played tick's paint shows its own render; STRIAAUDIOSCRUB (SR865): and a scrub step's, under its live Scrub drag; STRIAPERFPREVIEWCACHE (SR918): an unchanged (timeline, playhead) keeps the still (file tail); STRIASOURCEPLAY (SR9080): keyed on the source playhead while loaded; STRIASOURCEMEMORY (SR9129): the still of the memory it shows (file tail)
-            self.still = match preview_shown(st, &self.sources) { // STRIASOURCEVIEWER (SR9045): a loaded source shows through the same frame road (file tail)
+            self.still = match if shown.is_none() { preview_in(preview_programme(&mut self.play.view, &mut self.play.views, &mut self.play.video, &mut self.play.video_views, &self.state), &self.sources, st.playhead) } else { preview_shown(st, &self.sources) } { // STRIASOURCEVIEWER (SR9045): a loaded source shows through the same frame road (file tail); STRIACLIPONKERNEL (SR9264): no drag: the one cached video-only playing view (file tail)
                 Ok(s) => s,
                 Err(e) => {
                     self.pcache.miss(); self.last_error = Some(format!("preview: {e}")); // STRIAPERFPREVIEWCACHE (SR918): an error is never cached (file tail)
@@ -1852,7 +1844,7 @@ struct PlayAudio {
     pushed: u64,
     run_base: u64,
     run_pushed: u64,
-    rate: u32, stretch: Option<ShuttleStretch>, rev_next: Option<i64>, sync: PlaySync, pace: PlayPace, view: Option<(u64, Timeline)>, views: u64, // STRIAPLAYSYNCPACE (SR9055): the shown still paced to the AudioClock (file tail); STRIAJKLNEXT (SR987): the A/V offset against consumed (file tail); STRIAJKLTRANSPORT (SR873): the shuttle's ONE stretch (file tail); STRIAJKLMORE (SR945): two stages past 4x, and where the last reverse render began (file tail); STRIACLIPOFFKERNEL (SR9245): the one cached playing view and its rebuild count (file tail `programme`)
+    rate: u32, stretch: Option<ShuttleStretch>, rev_next: Option<i64>, sync: PlaySync, pace: PlayPace, view: Option<(u64, Timeline)>, views: u64, video: Option<(u64, Timeline)>, video_views: u64, // STRIAPLAYSYNCPACE (SR9055): the shown still paced to the AudioClock (file tail); STRIAJKLNEXT (SR987): the A/V offset against consumed (file tail); STRIAJKLTRANSPORT (SR873): the shuttle's ONE stretch (file tail); STRIAJKLMORE (SR945): two stages past 4x, and where the last reverse render began (file tail); STRIACLIPOFFKERNEL (SR9245): the one cached playing view and its rebuild count (file tail `programme`); STRIACLIPONKERNEL (SR9264): the paint's video-only view and its rebuild count (file tail `preview_programme`)
     scrub: Option<(u64, u64)>, // STRIAAUDIOSCRUBMORE (SR947): the last scrub burst (device consumed before it, frames it pushed)
     scrub_retry: Option<(i64, ScrubHead)>, // STRIASOURCESCRUBORDER (SR9162): ONE record tagged with its playhead, the newest step's (file tail); STRIAAUDIOSCRUBNEXT (SR988): the tick a refused scrub step owes
 }
@@ -15651,5 +15643,44 @@ impl Face {
         }
         self.state.seek(start);
         true
+    }
+}
+
+// ---- STRIACLIPONKERNEL (LEDGER SR9264): the paint's preview reads the one playing view (named tail block) ----
+// The paint (no live drag) previews from a video-only copy of `programme` (THE cached playing view), rebuilt only when
+// `EditorState::edits` moves, instead of copying the whole timeline on every paint; a live drag's state is a fresh
+// `EditorState` whose count collides with the face's, so it keeps `preview`. Same bytes: `programme` is `playing()` of the
+// timeline in both of its branches, then the same video retain and the same render. A direct write to the pub
+// `timeline` after a paint shows a stale preview until the next edit (edit through the undo road, as `programme`).
+
+/// STRIACLIPONKERNEL: the frame tick `t` shows over `video`, a timeline holding only video tracks and no clip off (the
+/// body `preview` calls after its copy). `None` when it has no track or nothing sizes a frame there.
+pub fn preview_in(video: &Timeline, sources: &Sources, t: i64) -> Result<Option<Still>, RenderError> {
+    if video.tracks.is_empty() {
+        return Ok(None);
+    }
+    let mut sink = OneFrame(None);
+    match render(video, t..t + 1, sources, &mut sink) {
+        Ok(_) => Ok(sink.0),
+        Err(RenderError::NoSize) => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+/// STRIACLIPONKERNEL: the video-only playing view the paint previews (see the block head); `video_views` counts rebuilds.
+fn preview_programme<'a>(cache: &mut Option<(u64, Timeline)>, views: &mut u64, video: &'a mut Option<(u64, Timeline)>, video_views: &mut u64, st: &EditorState) -> &'a Timeline {
+    if video.as_ref().map(|c| c.0) != Some(st.edits()) {
+        let mut v = programme(cache, views, st).clone();
+        v.tracks.retain(|tr| tr.kind == Kind::Video);
+        *video = Some((st.edits(), v));
+        *video_views += 1;
+    }
+    &video.as_ref().expect("set above").1
+}
+
+impl Face {
+    /// STRIACLIPONKERNEL: how many times the paint rebuilt its cached video-only playing view.
+    pub fn preview_views(&self) -> u64 {
+        self.play.video_views
     }
 }
