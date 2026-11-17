@@ -283,7 +283,7 @@ fn witness(c: &Cli, mut face: Face) -> i32 {
     let clip = st.selected().map(|c| format!("\"{}:{}:{}{}\"", c.at, c.src_in, c.src_out, if c.rate_q16 == 0x1_0000 { String::new() } else { format!(":{}", c.rate_q16) })).unwrap_or_else(|| "null".into()); // STRIACLIPSPEED (SR829): `:<rate_q16>` only at a rate other than 1x
     let err = errors.join("; ").replace('"', "'");
     let meters = meters_json(c, &face) + &help_json(&face) + &snap_json(&face) + &tc_json(&face) + &help_search_json(&face) + &info_json(&face) + &clipped_json(&face) + &autosaved_json(&face) + &held_json(&face) + &slip_json(&face) + &note_json(&face) + &reverse_json(&face) + &stats_json(&face) + &loop_json(&face) + &snapshots_json(&face); // STRIAAUTOSAVECAP (SR913): `"autosaved":true` while this session's autosave stands (file tail); NLE5DKEYSHELP (SR744): `"help":true` while the keys help shows (file tail); STRIASNAPMORE (SR952): `"snap":false` while the drag snap default is off (file tail); STRIASLIPVIEWMORE (SR946): `"slip":"WxH"` while a slip / slide pair shows (file tail); STRIAPANNEXT (SR994): `"note":"<text>"` while a note stands (file tail); STRIASPEEDREVERSE (SR9067): `"reverse":true` only for a reversed selected clip (file tail); STRIASTATSMORE (SR9252): the `"stats"` object, always (file tail); STRIAPLAYLOOP (SR9253): `"loop":true` while the loop is on (file tail); STRIASNAPSHOTFACE (SR9258): `"snapshots":[...]` while the store is not empty (file tail)
-    let presses = presses_json(c, &presses); let export = export_json(&face) + &range_json(&face) + &reel_json(&face) + &bin_json(c, &face) + &recent_json(c) + &frame_json(&face) + &markers_json(&face) + &color_json(&face) + &paint + &proxy_json(&face) + &queued_json(&face) + &bin_top_json(c, &face) + &source_json(&face) + &watch_json(&face) + &scan_json(&face) + &presets_json(&face) + &label_json(&face) + &note_json(&face); // STRIACOLORLIFT (SR869): the selected clip's grade (file tail); STRIAPROXYBUTTONS (SR930): the reels with an attached proxy (file tail); NLEFACEEXPORT (SR694): the running export's reading (file tail); NLE5DEXPORTRANGE (SR717): the marks' range (file tail); STRIAINFOREEL (SR743): the selected reel (file tail); STRIAEXPORTFRAME (SR830): the saved frame (file tail); STRIAMARKERS (SR835): the markers (file tail); STRIAPROJECTBIN (SR885): the bin's rows with --bin (file tail); STRIAEXPORTQUEUEMORE (SR971): the waiting count (file tail); STRIASOURCEVIEWER (SR9045): the loaded source (file tail); STRIASTALEWITNESS (SR9209): the last ended scan's stale verdict (file tail); STRIAEXPORTPRESETDIR (SR9218): the document's export presets (file tail); STRIACLIPLABELMORE (SR9227): the primary clip's label (file tail); STRIAWITNESSNOTE (SR9268): the face note while one stands (file tail)
+    let presses = presses_json(c, &presses); let export = export_json(&face) + &range_json(&face) + &reel_json(&face) + &bin_json(c, &face) + &recent_json(c) + &frame_json(&face) + &markers_json(&face) + &color_json(&face) + &paint + &proxy_json(&face) + &queued_json(&face) + &bin_top_json(c, &face) + &source_json(&face) + &watch_json(&face) + &scan_json(&face) + &presets_json(&face) + &label_json(&face) + &note_json(&face) + &bin_header_json(c, &face); // STRIACOLORLIFT (SR869): the selected clip's grade (file tail); STRIAPROXYBUTTONS (SR930): the reels with an attached proxy (file tail); NLEFACEEXPORT (SR694): the running export's reading (file tail); NLE5DEXPORTRANGE (SR717): the marks' range (file tail); STRIAINFOREEL (SR743): the selected reel (file tail); STRIAEXPORTFRAME (SR830): the saved frame (file tail); STRIAMARKERS (SR835): the markers (file tail); STRIAPROJECTBIN (SR885): the bin's rows with --bin (file tail); STRIAEXPORTQUEUEMORE (SR971): the waiting count (file tail); STRIASOURCEVIEWER (SR9045): the loaded source (file tail); STRIASTALEWITNESS (SR9209): the last ended scan's stale verdict (file tail); STRIAEXPORTPRESETDIR (SR9218): the document's export presets (file tail); STRIACLIPLABELMORE (SR9227): the primary clip's label (file tail); STRIAWITNESSNOTE (SR9268): the face note while one stands (file tail); STRIABINHEADERTOKEN (SR9269): `"header":true` while the bin's header shows (file tail)
     println!(
         "{{\"playhead\":{},\"tracks\":{},\"clips\":{},\"selection\":{sel},\"clip\":{clip},\"playing\":{},\"rate\":{},\"undo\":{},\"zoom\":{},\"w\":{width},\"h\":{height},\"fnv\":\"{:016x}\",\"errors\":\"{err}\",\"set\":{},\"transition\":{},\"dirty\":{}{meters}{presses}{fnvs}{export}{}}}",
         st.playhead,
@@ -1957,7 +1957,7 @@ fn bin_route(c: &Cli, map: &SurfaceMap, face: Face) -> Face {
 /// `bin:<row>`: a click on that bin row, stamped with the bin's Surface number and sent through `Face::on` here (so
 /// `drive_on`'s stamping does not move it to the tracks Surface). `None` with no bin (a bad token).
 fn bin_token(face: &mut Face, tok: &str) -> Option<Vec<SMessage>> {
-    let row = tok.strip_prefix("bin:")?.parse::<usize>().ok()?;
+    if tok == "bin:header" { return bin_header_token(face); } let row = tok.strip_prefix("bin:")?.parse::<usize>().ok()?; // STRIABINHEADERTOKEN (SR9269): the header slot's click (file tail)
     let b = face.bin()?;
     let (x, y) = timeline_core::view::bin_point(row + face.bin_top()); // STRIABINSORT (SR9214): the SHOWN row, under the header when it shows (file tail)
     face.on(&SMessage::BrowserClick(x, y, b.n));
@@ -5008,5 +5008,87 @@ mod striawitnessnote_tests {
         assert_eq!(note_json(&f), "");
         let _ = std::fs::remove_dir_all(&dir);
         println!("striawitnessnote watch: {j}");
+    }
+}
+
+// ---- STRIABINHEADERTOKEN (LEDGER SR9269): the bin:header token and the witness's "header" (named tail block) ----
+
+/// `bin:header`: a click on the bin header's slot (`view::bin_point(0)`), stamped with the bin's Surface number and sent
+/// through `Face::on`, so the face's one bin click road (`bin_click` -> `bin_header_click`) takes it. `None` (a bad token)
+/// with no bin or while no header shows (`Face::bin_top` is 0).
+fn bin_header_token(face: &mut Face) -> Option<Vec<SMessage>> {
+    let b = face.bin()?;
+    if face.bin_top() == 0 {
+        return None;
+    }
+    let (x, y) = timeline_core::view::bin_point(0);
+    face.on(&SMessage::BrowserClick(x, y, b.n));
+    Some(Vec::new())
+}
+
+/// `,"header":true` with `--bin` while the bin's header takes its slot (`Face::bin_top` > 0); empty otherwise (the line
+/// unchanged).
+fn bin_header_json(c: &Cli, face: &Face) -> String {
+    if c.bin && face.bin_top() > 0 { ",\"header\":true".to_string() } else { String::new() }
+}
+
+#[cfg(test)]
+mod striabinheadertoken_tests {
+    use super::*;
+
+    fn bin_cli() -> Cli {
+        Cli { edl: None, synth: true, fps: 25, srcs: Vec::new(), size: (320, 160), script: None, out: None, labels: false, two: false, split: true, mute: false, bin: true }
+    }
+
+    fn clips(face: &Face) -> usize {
+        face.state.timeline.tracks.iter().map(|t| t.clips.len()).sum()
+    }
+
+    /// `bin:header` is a bad token on the default view; once `bin-filter:b` leaves a free slot the header shows, the
+    /// witness names `"header":true`, and each `bin:header` cycles the order through the face's click (name, then dur):
+    /// no undo step, not dirty, no insert.
+    #[test]
+    fn striabinheadertoken_header_token_clicks_the_header_slot() {
+        let c = bin_cli();
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = route(&c, Face::new(EditorState::new(tl), src, c.size, PixelOrder::Rgba, false));
+        let n = clips(&face);
+        assert_eq!(drive(&mut face, "bin:header"), vec!["bad token bin:header".to_string()]);
+        assert_eq!(bin_header_json(&c, &face), "");
+        assert_eq!(face.bin_view().sort, timeline_core::view::BinSort::Doc);
+        let errors = drive(&mut face, "bin-filter:b");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.bin_top(), 1, "one row on a two-row bin: the header shows");
+        assert_eq!(bin_header_json(&c, &face), ",\"header\":true");
+        let errors = drive(&mut face, "bin:header");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.bin_view().header().as_deref(), Some("sort: name  filter: b"));
+        let errors = drive(&mut face, "bin:header");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.bin_view().header().as_deref(), Some("sort: dur  filter: b"));
+        assert_eq!(face.state.undo_depth(), 0, "a view, not an edit");
+        assert!(!face.dirty());
+        assert_eq!(clips(&face), n, "the header inserts nothing");
+        println!("striabinheadertoken witness: bin-filter:b,bin:header -> binview `sort: name  filter: b` \"header\":true; again -> dur");
+    }
+
+    /// While the shown rows fill every slot (`bin-sort:name`, two rows on a two-row bin) no header shows: `bin:header` is
+    /// a bad token and the witness names no header; a face without `--bin` refuses it too.
+    #[test]
+    fn striabinheadertoken_no_header_no_token() {
+        let c = bin_cli();
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = route(&c, Face::new(EditorState::new(tl), src, c.size, PixelOrder::Rgba, false));
+        let errors = drive(&mut face, "bin-sort:name");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.bin_top(), 0);
+        assert_eq!(drive(&mut face, "bin:header"), vec!["bad token bin:header".to_string()]);
+        assert_eq!(bin_header_json(&c, &face), "");
+        assert_eq!(face.bin_view().header().as_deref(), Some("sort: name"));
+        let plain_c = Cli { bin: false, ..bin_cli() };
+        let (tl, src) = nle_face::synth_fixture();
+        let mut plain = route(&plain_c, Face::new(EditorState::new(tl), src, plain_c.size, PixelOrder::Rgba, false));
+        assert_eq!(drive(&mut plain, "bin:header"), vec!["bad token bin:header".to_string()]);
+        assert_eq!(bin_header_json(&plain_c, &plain), "");
     }
 }
