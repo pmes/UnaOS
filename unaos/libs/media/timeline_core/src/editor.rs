@@ -305,7 +305,7 @@ impl EditorState {
 /// NLE6KEYSLABELS (rmbp-ledger B968): `zoom0` puts the zoom back to [`ZOOM_DEFAULT`] (the kernel's `0` key).
 impl EditorState {
     pub fn verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
-        let ph = self.playhead; if let Some(r) = self.size_verb(v) { return Some(r); } if let Some(r) = self.look_verb(v) { return Some(r); } if let Some(r) = self.marker_verb(v) { return Some(r); } if let Some(r) = self.jump_verb(v) { return Some(r); } if let Some(r) = self.marker_style_verb(v) { return Some(r); } if let Some(r) = self.marker_clips_verb(v) { return Some(r); } if let Some(r) = self.marker_selection_verb(v) { return Some(r); } if let Some(r) = self.marker_clear_marks_verb(v) { return Some(r); } if let Some(r) = self.marker_keep_marks_verb(v) { return Some(r); } // STRIAMARKERKEEPMARKS (SR9479): `marker-keep-marks` (file tail); STRIAMARKERCLEARMARKS (SR9457): `marker-clear-marks` (file tail); STRIAMARKERSELECTION (SR9418): `marker-selection` (file tail); STRIAMARKERCLIPS (SR9396): `marker-clips` (file tail); STRIAMARKERJUMPKEYSNEXT (SR984): `marker colour` / `marker range` (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` (file tail); NLESIZEPOLICYUI (SR402): the `size` words (file tail)
+        let ph = self.playhead; if let Some(r) = self.size_verb(v) { return Some(r); } if let Some(r) = self.look_verb(v) { return Some(r); } if let Some(r) = self.marker_verb(v) { return Some(r); } if let Some(r) = self.jump_verb(v) { return Some(r); } if let Some(r) = self.marker_style_verb(v) { return Some(r); } if let Some(r) = self.marker_clips_verb(v) { return Some(r); } if let Some(r) = self.marker_selection_verb(v) { return Some(r); } if let Some(r) = self.marker_clear_marks_verb(v) { return Some(r); } if let Some(r) = self.marker_keep_marks_verb(v) { return Some(r); } if let Some(r) = self.marker_trim_marks_verb(v) { return Some(r); } // STRIAMARKERTRIMMARKS (SR9512): `marker-trim-marks` (file tail); STRIAMARKERKEEPMARKS (SR9479): `marker-keep-marks` (file tail); STRIAMARKERCLEARMARKS (SR9457): `marker-clear-marks` (file tail); STRIAMARKERSELECTION (SR9418): `marker-selection` (file tail); STRIAMARKERCLIPS (SR9396): `marker-clips` (file tail); STRIAMARKERJUMPKEYSNEXT (SR984): `marker colour` / `marker range` (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` (file tail); NLESIZEPOLICYUI (SR402): the `size` words (file tail)
         Some(match v {
             "prev" => {
                 self.nudge(-1);
@@ -1785,5 +1785,136 @@ mod striamarkermarksranges_tests {
         assert_eq!(s.marker_clear_marks(), Err(EditError::Marker));
         assert_eq!(s.marker_keep_marks(), Err(EditError::Marker));
         assert_eq!((s.undo_depth(), s.marker_straddles()), (depth + 2, 1));
+    }
+}
+
+// ---- STRIAMARKERTRIMMARKS (LEDGER SR9512): marker-trim-marks shortens the straddling range markers to the marks (named tail block) ----
+// `marker-trim-marks` shortens every range marker that straddles an export mark (the parent's ONE rule [`marker_side`]
+// `None`) so it lies inside the marks `in..out`: a marker starting before `in` is moved to start at `in` with its length
+// cut by the same amount, one reaching past `out` has its length cut to end at `out` (one straddling both gets both).
+// Only the existing marker ops change it: `Timeline::range_marker` where the start does not move; `Timeline::unmark`,
+// `Timeline::mark` (name kept), `Timeline::colour_marker` (colour kept, called only when not 0) and
+// `Timeline::range_marker` where it moves; all on one working value, then ONE `commit`. A moved marker whose new start
+// already holds a marker (on the working value, tick order) is left alone and counted apart. Refused by name, neither
+// commits: a mark unset `EditError::NoMarks`; no straddler, or every straddler left, `EditError::Marker`.
+
+/// STRIAMARKERTRIMMARKS (SR9512): `marker-trim-marks` (trimmed).
+pub fn marker_trim_marks_word(v: &str) -> bool {
+    v.trim() == "marker-trim-marks"
+}
+
+impl EditorState {
+    /// STRIAMARKERTRIMMARKS (SR9512): every straddling range marker shortened to the marks (one commit); `(trimmed,
+    /// left)`, `left` counting the markers whose new start is taken. Refused: `NoMarks`; nothing trimmed `Marker`.
+    pub fn marker_trim_marks(&mut self) -> Result<(usize, usize), EditError> {
+        let (Some(a), Some(b)) = self.timeline.marks else {
+            return Err(EditError::NoMarks);
+        };
+        let straddlers: Vec<crate::Marker> = self.timeline.markers.iter().filter(|m| marker_side(m, a, b).is_none()).cloned().collect();
+        if straddlers.is_empty() {
+            return Err(EditError::Marker);
+        }
+        let mut tl = self.timeline.clone();
+        let (mut trimmed, mut left) = (0usize, 0usize);
+        for m in &straddlers {
+            let at = m.at.max(a);
+            let len = (m.at + m.len).min(b) - at;
+            if at == m.at {
+                tl = tl.range_marker(at, len).ok_or(EditError::Marker)?;
+            } else {
+                if tl.marker_at(at).is_some() {
+                    left += 1;
+                    continue;
+                }
+                tl = tl.unmark(m.at).ok_or(EditError::Marker)?;
+                tl = tl.mark(at, &m.name)?;
+                if m.colour != 0 {
+                    tl = tl.colour_marker(at, m.colour).ok_or(EditError::Marker)?;
+                }
+                tl = tl.range_marker(at, len).ok_or(EditError::Marker)?;
+            }
+            trimmed += 1;
+        }
+        if trimmed == 0 {
+            return Err(EditError::Marker);
+        }
+        self.commit(tl);
+        Ok((trimmed, left))
+    }
+    /// STRIAMARKERTRIMMARKS (SR9512): the word of [`EditorState::verb`]; `None` for any other word.
+    fn marker_trim_marks_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
+        if !marker_trim_marks_word(v) {
+            return None;
+        }
+        Some(self.marker_trim_marks().map(|_| ()))
+    }
+}
+
+#[cfg(test)]
+mod striamarkertrimmarks_tests {
+    use super::*;
+    use crate::{Kind, Timeline};
+
+    fn spans(s: &EditorState) -> Vec<(i64, i64)> {
+        s.timeline.markers.iter().map(|m| (m.at, m.len)).collect()
+    }
+
+    /// STRIAMARKERTRIMMARKS M3: marks 10..30: B 5..15 crosses in -> 10..15, D 25..35 crosses out -> 25..30, E 2..40
+    /// (moved below) crosses both -> 10..30 only when 10 is free; name and colour kept; ONE undo step; undo restores.
+    #[test]
+    fn striamarkertrimmarks_trims_both_sides_once() {
+        let mut tl = Timeline::new(25);
+        tl.add_track(Kind::Video);
+        for (at, name) in [(0, "A"), (5, "B"), (12, "C"), (25, "D")] {
+            tl = tl.mark(at, name).unwrap();
+        }
+        let tl = tl.range_marker(5, 10).unwrap().colour_marker(5, 3).unwrap().range_marker(12, 4).unwrap().range_marker(25, 10).unwrap();
+        let mut s = EditorState::new(tl);
+        s.set_marks((Some(10), Some(30))).unwrap();
+        let tl0 = s.timeline.clone();
+        let depth = s.undo_depth();
+        assert_eq!(s.marker_trim_marks(), Ok((2, 0)));
+        assert_eq!(spans(&s), alloc::vec![(0, 0), (10, 5), (12, 4), (25, 5)]);
+        let b = s.timeline.marker_at(10).unwrap();
+        assert_eq!((b.name.as_str(), b.colour), ("B", 3), "name and colour kept");
+        assert_eq!(s.undo_depth(), depth + 1);
+        assert_eq!(s.marker_straddles(), 0);
+        s.undo();
+        assert_eq!(s.timeline, tl0);
+        let mut tl = Timeline::new(25);
+        tl.add_track(Kind::Video);
+        let tl = tl.mark(2, "E").unwrap().range_marker(2, 38).unwrap();
+        let mut s = EditorState::new(tl);
+        s.set_marks((Some(10), Some(30))).unwrap();
+        assert_eq!(s.verb("marker-trim-marks"), Some(Ok(())));
+        assert_eq!(spans(&s), alloc::vec![(10, 20)], "both sides cut");
+    }
+
+    /// STRIAMARKERTRIMMARKS M3: no marks `NoMarks`; no straddler `Marker`; a moved marker whose new start is taken is
+    /// left and counted; every straddler left refuses `Marker`; no refusal commits; the word trims.
+    #[test]
+    fn striamarkertrimmarks_taken_start_and_refusals() {
+        let mut tl = Timeline::new(25);
+        tl.add_track(Kind::Video);
+        for (at, name) in [(4, "A"), (6, "B"), (10, "C"), (25, "D")] {
+            tl = tl.mark(at, name).unwrap();
+        }
+        let tl = tl.range_marker(4, 10).unwrap().range_marker(6, 10).unwrap();
+        let mut s = EditorState::new(tl);
+        assert_eq!(s.marker_trim_marks(), Err(EditError::NoMarks));
+        s.set_marks((Some(20), Some(40))).unwrap();
+        let depth = s.undo_depth();
+        assert_eq!(s.marker_trim_marks(), Err(EditError::Marker), "no straddler");
+        assert_eq!(s.undo_depth(), depth);
+        s.set_marks((Some(10), Some(40))).unwrap();
+        let depth = s.undo_depth();
+        assert_eq!(s.marker_trim_marks(), Err(EditError::Marker), "10 holds C: both straddlers left");
+        assert_eq!((s.undo_depth(), s.marker_straddles()), (depth, 2));
+        s.set_marks((Some(8), Some(40))).unwrap();
+        let depth = s.undo_depth();
+        assert_eq!(s.marker_trim_marks(), Ok((1, 1)), "A 4..14 -> 8..14; B 6..16 wants 8, now taken");
+        assert_eq!(spans(&s), alloc::vec![(6, 10), (8, 6), (10, 0), (25, 0)]);
+        assert_eq!((s.undo_depth(), s.marker_straddles()), (depth + 1, 1));
+        assert!(!marker_trim_marks_word("marker-trim") && marker_trim_marks_word(" marker-trim-marks "));
     }
 }
