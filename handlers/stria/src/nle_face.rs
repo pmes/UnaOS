@@ -154,7 +154,7 @@ pub fn synth_fixture() -> (Timeline, Sources) {
 /// The transport verbs a button (or the headless witness) fires as `SMessage::Input { target: SURFACE, text }`.
 /// NLESIZEPOLICYUI (SR402): `size` cycles the selected clip's reel's size policy (timeline_core's `EditorState::verb`).
 /// NLEHOSTSAVE (SR677): `save` writes the timeline to the document's path through timeline_core's ONE writer.
-pub const VERBS: [&str; 45] = ["play", "prev", "next", "split", "delete", "undo", "redo", "zoom-", "zoom+", "[", "]", "{", "}", "lift", "size", "save", "export", "in", "out", "kind", "ease", "slip-", "slip+", "slide-", "slide+", "mark", "unmark", "title", "marker-", "marker+", "cut-", "cut+", "marker colour", "marker range", "marker marks", "export marker", "export markers", "export-skip", "export-clear", "export-list", "export-up", "export-down", "export-drop", "export-again", "help"]; // STRIAEXPORTAGAIN (SR9183): `export-again` replays the last ended export request (file tail); STRIAEXPORTREORDERKEY (SR9142): `export-drop [<n>]` removes a waiting export entry (file tail); STRIAEXPORTNAMES (SR9124): `export-up [<n>]` / `export-down [<n>]` move a waiting export entry (file tail); STRIAEXPORTRANGE (SR9075): `export marker` / `export markers` queue the marker ranges as export-queue entries (file tail); STRIAMARKERRANGES (SR9052): `marker marks` sets the export marks to the playhead's marker's range (file tail); STRIAMARKERJUMPKEYSNEXT (SR984): `marker colour [<name>]` / `marker range` style the playhead's marker (file tail); NLEFACEEXPORT (SR694): `export [<dir>] [h264|png|i420|y4m|raw]` off the face's thread (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` cycle the selected transition (file tail); NLE5DEXPORTRANGE (SR717): `in` / `out` mark the export range (file tail); NLE3ESLIPFACE (SR737): one-frame slip / slide (file tail); NLE5DKEYSHELPBUTTON (SR765): help (file tail); STRIATITLECLIP (SR828): title (file tail); STRIAMARKERS (SR835): `mark [<name>]` / `unmark` at the playhead (file tail); STRIAMARKERJUMP (SR894): `marker-` / `marker+` / `cut-` / `cut+` jump the playhead to the previous / next marker / clip edge (timeline_core editor.rs tail); STRIAEXPORTQUEUESKIP (SR914): export-skip / export-clear (file tail); STRIAEXPORTQUEUELIST (SR932): export-list (file tail)
+pub const VERBS: [&str; 46] = ["play", "prev", "next", "split", "delete", "undo", "redo", "zoom-", "zoom+", "[", "]", "{", "}", "lift", "size", "save", "export", "in", "out", "kind", "ease", "slip-", "slip+", "slide-", "slide+", "mark", "unmark", "title", "marker-", "marker+", "cut-", "cut+", "marker colour", "marker range", "marker marks", "export marker", "export markers", "export-skip", "export-clear", "export-list", "export-up", "export-down", "export-drop", "export-again", "export-presets", "help"]; // STRIAEXPORTPRESET (SR9198): `export-presets` lists the document's export presets; `export-preset save|run|drop <name>` are typed words (file tail); STRIAEXPORTAGAIN (SR9183): `export-again` replays the last ended export request (file tail); STRIAEXPORTREORDERKEY (SR9142): `export-drop [<n>]` removes a waiting export entry (file tail); STRIAEXPORTNAMES (SR9124): `export-up [<n>]` / `export-down [<n>]` move a waiting export entry (file tail); STRIAEXPORTRANGE (SR9075): `export marker` / `export markers` queue the marker ranges as export-queue entries (file tail); STRIAMARKERRANGES (SR9052): `marker marks` sets the export marks to the playhead's marker's range (file tail); STRIAMARKERJUMPKEYSNEXT (SR984): `marker colour [<name>]` / `marker range` style the playhead's marker (file tail); NLEFACEEXPORT (SR694): `export [<dir>] [h264|png|i420|y4m|raw]` off the face's thread (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` cycle the selected transition (file tail); NLE5DEXPORTRANGE (SR717): `in` / `out` mark the export range (file tail); NLE3ESLIPFACE (SR737): one-frame slip / slide (file tail); NLE5DKEYSHELPBUTTON (SR765): help (file tail); STRIATITLECLIP (SR828): title (file tail); STRIAMARKERS (SR835): `mark [<name>]` / `unmark` at the playhead (file tail); STRIAMARKERJUMP (SR894): `marker-` / `marker+` / `cut-` / `cut+` jump the playhead to the previous / next marker / clip edge (timeline_core editor.rs tail); STRIAEXPORTQUEUESKIP (SR914): export-skip / export-clear (file tail); STRIAEXPORTQUEUELIST (SR932): export-list (file tail)
 
 /// One editor window's model: the state, the media, the canvas size and pixel order, the transport.
 pub struct Face {
@@ -237,7 +237,7 @@ impl Face {
     }
     /// A transport verb ([`VERBS`]); false for any other word.
     pub fn verb(&mut self, v: &str) -> bool {
-        if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_marker_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } if let Some(r) = self.marker_verb(v) { return r; } if let Some(r) = self.jump_verb(v) { return r; } if let Some(r) = self.marker_style_verb(v) { return r; } if let Some(r) = self.marker_marks_verb(v) { return r; } if let Some(r) = self.export_queue_verb(v) { return r; } if let Some(r) = self.export_again_verb(v) { return r; } // STRIAEXPORTAGAIN (SR9183): export-again (file tail); STRIAEXPORTRANGE (SR9075): `export marker(s)` before `export` takes the words (file tail); STRIAMARKERRANGES (SR9052): `marker marks` (file tail); STRIAMARKERJUMPKEYSNEXT (SR984): `marker colour` / `marker range` (file tail); NLEHOSTSAVE (SR677): the save verb (file tail)
+        if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_marker_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } if let Some(r) = self.marker_verb(v) { return r; } if let Some(r) = self.jump_verb(v) { return r; } if let Some(r) = self.marker_style_verb(v) { return r; } if let Some(r) = self.marker_marks_verb(v) { return r; } if let Some(r) = self.export_queue_verb(v) { return r; } if let Some(r) = self.export_again_verb(v) { return r; } if let Some(r) = self.export_preset_verb(v) { return r; } // STRIAEXPORTPRESET (SR9198): export-presets / export-preset save|run|drop <name> (file tail); STRIAEXPORTAGAIN (SR9183): export-again (file tail); STRIAEXPORTRANGE (SR9075): `export marker(s)` before `export` takes the words (file tail); STRIAMARKERRANGES (SR9052): `marker marks` (file tail); STRIAMARKERJUMPKEYSNEXT (SR984): `marker colour` / `marker range` (file tail); NLEHOSTSAVE (SR677): the save verb (file tail)
         let r = match v {
             "play" => {
                 self.playing = !self.playing;
@@ -3831,31 +3831,36 @@ impl Face {
             self.last_error = Some("export-again: nothing finished yet".to_string());
             return Some(true);
         };
+        Some(self.replay_export("export-again", a))
+    }
+    /// STRIAEXPORTPRESET (SR9198): THE replay both `export-again` and `export-preset run` call: `a` back on SR881's one
+    /// queue road, its range re-read now; every outcome is the message row, each refusal prefixed `<word>: `. True always.
+    fn replay_export(&mut self, word: &str, a: ExportAgain) -> bool {
         if let Some((d, t)) = self.export_progress().filter(|_| self.export_queue.len() >= EXPORT_QUEUE_MAX) {
-            self.last_error = Some(format!("export-again: busy ({d}/{t})"));
-            return Some(true);
+            self.last_error = Some(format!("{word}: busy ({d}/{t})"));
+            return true;
         }
         let range = match &a.range {
             AgainRange::Whole => None,
             AgainRange::Marks(old) => match self.export_range() {
                 Some(r) => Some(r),
                 None => {
-                    self.last_error = Some(format!("export-again: no marks (the last export took ticks {}..{})", old.start, old.end));
-                    return Some(true);
+                    self.last_error = Some(format!("{word}: no marks (the last export took ticks {}..{})", old.start, old.end));
+                    return true;
                 }
             },
             AgainRange::Marker(name) => match self.export_marker_ranges().0.into_iter().find(|e| e.0 == *name) {
                 Some((_, _, r)) => Some(r),
                 None => {
-                    self.last_error = Some(format!("export-again: no ranged marker named {name}"));
-                    return Some(true);
+                    self.last_error = Some(format!("{word}: no ranged marker named {name}"));
+                    return true;
                 }
             },
         };
         let idle = self.export.is_none();
         if let Err(e) = self.export_or_queue(&a.dir, &a.fmt, range, a.audio) {
-            self.last_error = Some(format!("export-again: {e}"));
-            return Some(true);
+            self.last_error = Some(format!("{word}: {e}"));
+            return true;
         }
         if let AgainRange::Marker(name) = &a.range {
             self.tag_marker(idle, name);
@@ -3863,6 +3868,104 @@ impl Face {
                 self.mark_named(&Ok(()));
             }
         }
+        true
+    }
+}
+
+// ---- STRIAEXPORTPRESET (LEDGER SR9198): named export presets kept in the document (named tail block) ----
+// `export-preset save <name>` stores SR9183's last ended export request (`Face.last_export`: directory, format word, audio
+// word, and whether it took the whole timeline, the marks, or a named marker) as a timeline_core `ExportPreset` on the
+// document (`Timeline.export_presets`, `* UNA EXPORT` in the EDL) through `EditorState::save_export_preset`: ONE commit (a
+// same-named preset replaced in place; an identical one refused). `export-preset drop <name>` removes one (ONE commit).
+// `export-preset run <name>` turns the preset back into an `ExportAgain` and replays it through `replay_export`, THE replay
+// `export-again` calls (SR881's one queue road, the marks re-read, a marker looked up by name). `export-presets` (the VERBS
+// word, with its button) names them on the message row. run / export-presets are view words (no commit, no undo step, no
+// dirty document); save / drop dirty the document. Every refusal by name. Face thread only, no lock.
+// Owed: NLE-EXPORT-PRESET-KEY, NLE-EXPORT-PRESET-WITNESS, NLE-EXPORT-PRESET-KERNEL, NLE-EXPORT-PRESET-RELDIR.
+
+/// STRIAEXPORTPRESET (SR9198): the typed words' usage, the message for a malformed `export-preset` word.
+const EXPORT_PRESET_USAGE: &str = "export-preset: usage: export-preset save|run|drop <name> (export-presets lists them)";
+
+impl Face {
+    /// The document's presets as one message line: `export-presets: none saved`, else `export-presets: <n> saved: <name>, ...`.
+    pub fn export_presets_line(&self) -> String {
+        let p = &self.state.timeline.export_presets;
+        if p.is_empty() {
+            return "export-presets: none saved".to_string();
+        }
+        let names: Vec<&str> = p.iter().map(|q| q.name.as_str()).collect();
+        format!("export-presets: {} saved: {}", p.len(), names.join(", "))
+    }
+    /// `export-presets` and `export-preset save|run|drop <name>`; `None` for any other word.
+    fn export_preset_verb(&mut self, v: &str) -> Option<bool> {
+        let v = v.trim();
+        if v == "export-presets" {
+            self.last_error = Some(self.export_presets_line());
+            return Some(true);
+        }
+        let rest = v.strip_prefix("export-preset")?;
+        if !rest.is_empty() && !rest.starts_with(char::is_whitespace) {
+            return None;
+        }
+        let rest = rest.trim();
+        let (sub, name) = rest.split_once(char::is_whitespace).map_or((rest, ""), |(a, b)| (a, b.trim()));
+        match sub {
+            _ if name.is_empty() => self.last_error = Some(EXPORT_PRESET_USAGE.to_string()),
+            "save" => self.save_preset(name),
+            "run" => self.run_preset(name),
+            "drop" => {
+                if self.state.drop_export_preset(name) {
+                    self.note = Some(format!("export-preset: dropped {name}"));
+                } else {
+                    self.last_error = Some(format!("export-preset drop: no preset named {name}"));
+                }
+            }
+            _ => self.last_error = Some(EXPORT_PRESET_USAGE.to_string()),
+        }
         Some(true)
+    }
+    /// `export-preset save <name>`: the last ended export request onto the document as ONE commit.
+    fn save_preset(&mut self, name: &str) {
+        let Some(a) = self.last_export.clone() else {
+            self.last_error = Some("export-preset save: nothing finished yet".to_string());
+            return;
+        };
+        let Some(dir) = a.dir.to_str() else {
+            self.last_error = Some(format!("export-preset save: {} is not UTF-8", a.dir.display()));
+            return;
+        };
+        let range = match &a.range {
+            AgainRange::Whole => timeline_core::PresetRange::Whole,
+            AgainRange::Marks(r) if r.start >= 0 && r.start < r.end => timeline_core::PresetRange::Marks(r.start, r.end),
+            AgainRange::Marks(r) => {
+                self.last_error = Some(format!("export-preset save: the last export's range {}..{} is empty", r.start, r.end));
+                return;
+            }
+            AgainRange::Marker(m) => timeline_core::PresetRange::Marker(m.clone()),
+        };
+        let p = timeline_core::ExportPreset { name: name.to_string(), dir: dir.to_string(), fmt: a.fmt.clone(), audio: crate::nle_export::audio_word(&a.audio), range };
+        if self.state.save_export_preset(p) {
+            self.note = Some(format!("export-preset: saved {name}"));
+        } else {
+            self.last_error = Some(format!("export-preset save: {name} is already saved"));
+        }
+    }
+    /// `export-preset run <name>`: the preset replayed through [`Face::replay_export`] (idle starts, running queues).
+    fn run_preset(&mut self, name: &str) {
+        let word = format!("export-preset run {name}");
+        let Some(p) = self.state.timeline.export_preset(name).cloned() else {
+            self.last_error = Some(format!("export-preset run: no preset named {name}"));
+            return;
+        };
+        let Some(audio) = crate::nle_export::audio_named(&p.audio) else {
+            self.last_error = Some(format!("{word}: unknown audio {}", p.audio));
+            return;
+        };
+        let range = match p.range {
+            timeline_core::PresetRange::Whole => AgainRange::Whole,
+            timeline_core::PresetRange::Marks(a, b) => AgainRange::Marks(a..b),
+            timeline_core::PresetRange::Marker(m) => AgainRange::Marker(m),
+        };
+        self.replay_export(&word, ExportAgain { dir: std::path::PathBuf::from(p.dir), fmt: p.fmt, range, audio });
     }
 }
