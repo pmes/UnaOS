@@ -530,3 +530,63 @@ fn striaopacityrate_key_at_inverts_key_tick() {
     assert_eq!((c.key_at(23), c.opacity_at(13)), (13, 40), "the point lands under the playhead");
     println!("striaopacityrate: key_at(key_tick(t)) == t over B[20,30)@10");
 }
+
+// ---- STRIACOPYPASTE (LEDGER SR854): paste through place, refused by name, never overwriting (named tail block) ----
+#[test]
+fn striacopypaste_paste_lays_through_place_and_round_trips() {
+    let (tl, a, b) = base(); // V1: A[0,10)@0 B[20,30)@10
+    let items = [(0, Kind::Video, Clip::new(b, 20, 30, 30)), (1, Kind::Audio, Clip::new(a, 0, 10, 5).gained(-600))];
+    let p = tl.paste(&items).unwrap();
+    assert_eq!(p, tl.place(0, items[0].2, Mode::Overwrite).unwrap().place(1, items[1].2, Mode::Overwrite).unwrap());
+    assert_eq!(p.tracks[0].clips, vec![Clip::new(a, 0, 10, 0), Clip::new(b, 20, 30, 10), Clip::new(b, 20, 30, 30)]);
+    assert_eq!(p.tracks[1].clips, vec![Clip::new(a, 0, 10, 5).gained(-600)], "gain rides the clip");
+    let text = timeline_core::edl::write(&p, "PASTE").unwrap();
+    let back = timeline_core::edl::parse(&text, 25).unwrap();
+    let video = |t: &Timeline| t.tracks.iter().find(|k| k.kind == Kind::Video).map(|k| k.clips.clone());
+    assert_eq!((video(&back), timeline_core::edl::write(&back, "PASTE").unwrap()), (video(&p), text));
+}
+
+#[test]
+fn striacopypaste_paste_refusals_by_name() {
+    let (tl, a, b) = base();
+    let before = tl.clone();
+    assert_eq!(tl.paste(&[]), Err(EditError::NoClip));
+    assert_eq!(tl.paste(&[(2, Kind::Video, Clip::new(a, 0, 10, 40))]), Err(EditError::NoTrack));
+    assert_eq!(tl.paste(&[(1, Kind::Video, Clip::new(a, 0, 10, 40))]), Err(EditError::Kind));
+    // meeting a clip by one tick is an overlap; butting is not; the whole paste is refused together
+    assert_eq!(tl.paste(&[(0, Kind::Video, Clip::new(a, 0, 10, 19))]), Err(EditError::Overlap));
+    assert!(tl.paste(&[(0, Kind::Video, Clip::new(a, 0, 10, 20))]).is_ok());
+    assert_eq!(tl.paste(&[(0, Kind::Video, Clip::new(a, 0, 10, 40)), (0, Kind::Video, Clip::new(b, 0, 10, 45))]), Err(EditError::Overlap));
+    assert_eq!(tl.paste(&[(0, Kind::Video, Clip::new(b, 50, 70, 40))]), Err(EditError::OutOfSource), "place's own validate");
+    assert_eq!(tl, before);
+}
+
+// ---- STRIAPASTEINSERT (LEDGER SR896): paste_as — SR854's one walk in a mode (named tail block) ----
+#[test]
+fn striapasteinsert_paste_as_insert_and_overwrite_through_place() {
+    let (tl, a, b) = base(); // V1: A[0,10)@0 B[20,30)@10
+    let one = Clip::new(b, 40, 45, 5);
+    assert_eq!(tl.paste_as(&[(0, Kind::Video, one)], Some(Mode::Insert)).unwrap(), tl.place(0, one, Mode::Insert).unwrap());
+    assert_eq!(tl.paste_as(&[(0, Kind::Video, one)], Some(Mode::Overwrite)).unwrap(), tl.place(0, one, Mode::Overwrite).unwrap(), "it carves");
+    assert_eq!(tl.paste_as(&[(0, Kind::Video, one)], None), Err(EditError::Overlap), "None is SR854's never-overwrite paste");
+    assert_eq!(tl.paste(&[(0, Kind::Video, one)]), Err(EditError::Overlap));
+    // two items given out of order walk ascending: the later one never pushes the earlier
+    let (x, y) = (Clip::new(a, 50, 55, 5), Clip::new(b, 0, 5, 12));
+    let p = tl.paste_as(&[(0, Kind::Video, y), (0, Kind::Video, x)], Some(Mode::Insert)).unwrap();
+    assert_eq!(p, tl.place(0, x, Mode::Insert).unwrap().place(0, y, Mode::Insert).unwrap());
+    assert_eq!(p, tl.paste_as(&[(0, Kind::Video, x), (0, Kind::Video, y)], Some(Mode::Insert)).unwrap());
+    assert_eq!((p.tracks[0].clips.iter().any(|c| *c == x), p.tracks[0].clips.iter().any(|c| *c == y)), (true, true), "each lands on its own tick");
+}
+
+#[test]
+fn striapasteinsert_paste_as_refusals_by_name() {
+    let (tl, a, _) = base();
+    let before = tl.clone();
+    for m in [Some(Mode::Insert), Some(Mode::Overwrite)] {
+        assert_eq!(tl.paste_as(&[], m), Err(EditError::NoClip));
+        assert_eq!(tl.paste_as(&[(2, Kind::Video, Clip::new(a, 0, 10, 40))], m), Err(EditError::NoTrack));
+        assert_eq!(tl.paste_as(&[(1, Kind::Video, Clip::new(a, 0, 10, 40))], m), Err(EditError::Kind));
+        assert_eq!(tl.paste_as(&[(0, Kind::Video, Clip::new(a, 90, 110, 40))], m), Err(EditError::OutOfSource), "place's own validate");
+    }
+    assert_eq!(tl, before);
+}

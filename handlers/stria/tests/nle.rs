@@ -3922,3 +3922,258 @@ fn striakopacityrunline_adopt_keeps_its_size_on_the_kept_ticks() {
     assert!(sink.frames[1].2 == native[1].2 && sink.frames[2].2 == native[2].2, "kept ticks: B alone, as decoded");
     println!("striakopacityrunline: adopt kept ticks 1-2 at their own size");
 }
+
+// ---- STRIACOPYPASTE (LEDGER SR854): copy / cut / paste through the face's words (named tail block) ----
+
+/// The three words are VERBS before `help`; through `Face::verb` (its fall-through onto timeline_core's ONE dispatch)
+/// copy + paste lays the selected clip at the playhead on its track as ONE undo step, and cut lifts it (the hole stays)
+/// with a paste back into the hole restoring the timeline.
+#[test]
+fn striacopypaste_face_copy_cut_paste() {
+    assert!(["copy", "cut", "paste"].iter().all(|w| VERBS.contains(w)) && VERBS.last() == Some(&"help"));
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl.clone(), src);
+    face.state.select(0, 1).unwrap();
+    assert!(face.verb("copy"));
+    assert!(!face.dirty(), "copy is no edit");
+    face.state.seek(35);
+    assert!(face.verb("paste"));
+    assert_eq!(face.state.timeline.tracks[0].clips[3], Clip::new(SourceId(1), 0, 10, 35));
+    assert_eq!((face.state.undo_depth(), face.dirty(), face.last_error.clone()), (1, true, None));
+    assert!(face.verb("undo"));
+    assert_eq!(face.state.timeline, tl);
+    face.state.select(0, 1).unwrap();
+    assert!(face.verb("cut"));
+    assert_eq!(face.state.timeline, tl.lift(0, 1).unwrap());
+    face.state.seek(10);
+    assert!(face.verb("paste"));
+    assert_eq!(face.state.timeline, tl, "pasted back into its hole");
+    println!("striacopypaste: copy / paste at 35, cut / paste back at 10; undo depth {}", face.state.undo_depth());
+}
+
+/// Each refusal lands on the message line by the editor's name (`{v}: {e}`); the timeline does not move.
+#[test]
+fn striacopypaste_face_refusals_name_the_error() {
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl.clone(), src);
+    assert!(face.verb("paste"));
+    assert_eq!(face.last_error.take(), Some(format!("paste: {}", EditError::NoClip)));
+    assert!(face.verb("copy"));
+    assert_eq!(face.last_error.take(), Some(format!("copy: {}", EditError::NoClip)));
+    face.state.select(0, 1).unwrap();
+    assert!(face.verb("copy"));
+    face.state.seek(12);
+    assert!(face.verb("paste"));
+    assert_eq!(face.last_error.take(), Some(format!("paste: {}", EditError::Overlap)));
+    face.state.seek(35);
+    face.state.select(1, 0).unwrap();
+    assert!(face.verb("paste"));
+    assert_eq!(face.last_error.take(), Some(format!("paste: {}", EditError::Kind)));
+    assert_eq!(face.state.timeline, tl);
+    println!("striacopypaste: paste over a clip -> paste: {}", EditError::Overlap);
+}
+
+// ---- STRIAPASTEINSERT (LEDGER SR896): paste-insert / paste-over through the face's words (named tail block) ----
+
+/// The two words are VERBS before `help`; through `Face::verb` a copied clip lands at the playhead rippling its track
+/// (`paste-insert`) or carving what is there (`paste-over`), ONE undo step each.
+#[test]
+fn striapasteinsert_face_insert_and_over() {
+    let p = VERBS.iter().position(|w| *w == "paste-insert").expect("paste-insert"); assert!(VERBS[p..p + 2] == ["paste-insert", "paste-over"] && VERBS.last() == Some(&"help")); // STRIACLIPDUP (SR9202): `dup` / `dup-ripple` now sit between these and help
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl.clone(), src);
+    let (a, b) = (SourceId(0), SourceId(1));
+    face.state.select(0, 1).unwrap();
+    assert!(face.verb("copy"));
+    face.state.seek(12);
+    assert!(face.verb("paste-insert"));
+    assert_eq!(face.state.timeline.tracks[0].clips, vec![Clip::new(a, 13, 23, 0), Clip::new(b, 0, 2, 10), Clip::new(b, 0, 10, 12), Clip::new(b, 2, 10, 22), Clip::new(a, 23, 33, 35)]);
+    assert_eq!((face.state.undo_depth(), face.dirty(), face.last_error.clone()), (1, true, None));
+    assert!(face.verb("undo"));
+    assert_eq!(face.state.timeline, tl);
+    face.state.seek(12);
+    assert!(face.verb("paste-over"));
+    assert_eq!(face.state.timeline.tracks[0].clips, vec![Clip::new(a, 13, 23, 0), Clip::new(b, 0, 2, 10), Clip::new(b, 0, 10, 12), Clip::new(a, 23, 33, 25)]);
+    assert_eq!((face.state.undo_depth(), face.last_error.clone()), (1, None));
+    println!("striapasteinsert: paste-over at 12 carves V1 to {:?}", face.state.timeline.tracks[0].clips.iter().map(|c| c.at).collect::<Vec<_>>());
+}
+
+/// Each refusal lands on the message line by the editor's name; the timeline does not move.
+#[test]
+fn striapasteinsert_face_refusals_name_the_error() {
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl.clone(), src);
+    assert!(face.verb("paste-insert"));
+    assert_eq!(face.last_error.take(), Some(format!("paste-insert: {}", EditError::NoClip)));
+    face.state.select(0, 1).unwrap();
+    assert!(face.verb("copy"));
+    face.state.seek(35);
+    face.state.select(1, 0).unwrap();
+    assert!(face.verb("paste-over"));
+    assert_eq!(face.last_error.take(), Some(format!("paste-over: {}", EditError::Kind)));
+    assert_eq!(face.state.timeline, tl);
+}
+
+// ---- STRIAPASTEKEYS (LEDGER SR921): the clipboard chords through KEYS (named tail block) ----
+
+/// The eight chord rows: each name bound once, each action a VERBS word with a HELP phrase that is not the word, and the
+/// help row of each action lists its Ctrl and Meta chords.
+#[test]
+fn striapastekeys_rows_and_help() {
+    let chords = [("Ctrl+c", "Meta+c", "copy"), ("Ctrl+x", "Meta+x", "cut"), ("Ctrl+v", "Meta+v", "paste"), ("Ctrl+Shift+V", "Meta+Shift+V", "paste-insert")];
+    let rows = help_rows();
+    for (c, m, w) in chords {
+        assert!(KEYS.contains(&(c, w)) && KEYS.contains(&(m, w)), "{w}");
+        assert_eq!(KEYS.iter().filter(|(k, _)| *k == c || *k == m).count(), 2, "{w}: a chord bound twice");
+        assert!(VERBS.contains(&w), "{w}");
+        assert!(HELP.iter().any(|(a, p)| *a == w && *p != w), "{w}: a phrase, not the word");
+        let row = rows.iter().find(|r| r.1 == help_phrase(w)).expect("a help row");
+        assert!(row.0.split(" / ").any(|k| k == c) && row.0.split(" / ").any(|k| k == m), "{:?}", row.0);
+    }
+    println!("striapastekeys: help rows={} keys={}", rows.len(), KEYS.len());
+}
+
+/// What the surfaces send: `BrowserCopy` copies (no edit), `BrowserPaste` (its text ignored) pastes at the playhead as
+/// ONE undo step, `Ctrl+x` lifts, `Ctrl+Shift+V` pastes rippling the track (SR896's numbers).
+#[test]
+fn striapastekeys_surface_messages_reach_the_words() {
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl.clone(), src);
+    let (a, b) = (SourceId(0), SourceId(1));
+    face.state.select(0, 1).unwrap();
+    assert!(face.on(&bandy::SMessage::BrowserCopy));
+    assert_eq!((face.dirty(), face.state.clipboard.len()), (false, 1));
+    face.state.seek(35);
+    assert!(face.on(&bandy::SMessage::BrowserPaste("anything".into())));
+    assert_eq!(face.state.timeline.tracks[0].clips[3], Clip::new(b, 0, 10, 35));
+    assert_eq!((face.state.undo_depth(), face.last_error.clone()), (1, None));
+    assert!(face.verb("undo"));
+    assert_eq!(face.state.timeline, tl);
+    face.state.select(0, 1).unwrap();
+    assert!(face.on(&bandy::SMessage::BrowserKey("Ctrl+x".into())));
+    assert_eq!(face.state.timeline, tl.lift(0, 1).unwrap());
+    assert!(face.verb("undo"));
+    assert_eq!(face.state.timeline, tl);
+    face.state.select(0, 1).unwrap();
+    assert!(face.on(&bandy::SMessage::BrowserCopy));
+    face.state.seek(12);
+    assert!(face.on(&bandy::SMessage::BrowserKey("Ctrl+Shift+V".into())));
+    assert_eq!(face.state.timeline.tracks[0].clips, vec![Clip::new(a, 13, 23, 0), Clip::new(b, 0, 2, 10), Clip::new(b, 0, 10, 12), Clip::new(b, 2, 10, 22), Clip::new(a, 23, 33, 35)]);
+    assert!(face.last_error.is_none(), "{:?}", face.last_error);
+    println!("striapastekeys: copy / paste at 35, cut, paste-insert at 12 through the surface messages");
+}
+
+/// While the help shows, `BrowserCopy` / `BrowserPaste` only dismiss it (nothing copied, nothing pasted); with an empty
+/// clipboard `BrowserPaste` lands `paste: <NoClip>` on the message line and the timeline stays.
+#[test]
+fn striapastekeys_help_dismiss_and_refusal() {
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl.clone(), src);
+    face.state.select(0, 1).unwrap();
+    assert!(face.verb("help") && face.help_shown());
+    assert!(face.on(&bandy::SMessage::BrowserCopy));
+    assert!(!face.help_shown());
+    assert!(face.state.clipboard.is_empty(), "the dismiss is not applied");
+    assert!(face.verb("help"));
+    assert!(face.on(&bandy::SMessage::BrowserPaste(String::new())));
+    assert!(!face.help_shown());
+    assert!(face.last_error.is_none(), "{:?}", face.last_error);
+    assert!(face.on(&bandy::SMessage::BrowserPaste(String::new())));
+    assert_eq!(face.last_error.take(), Some(format!("paste: {}", EditError::NoClip)));
+    assert_eq!(face.state.timeline, tl);
+}
+
+// ---- STRIACLIPDUP (LEDGER SR9202): dup / dup-ripple through the face's words (named tail block) ----
+
+/// The two words are VERBS before `help`; through `Face::verb` (its fall-through onto timeline_core's ONE dispatch) `dup`
+/// lays a copy of the selected clip right after it on its track as ONE undo step and the copy becomes the selection.
+#[test]
+fn striaclipdup_face_dup_one_undo() {
+    let p = VERBS.iter().position(|w| *w == "dup").expect("dup");
+    assert!(VERBS[p..p + 3] == ["dup", "dup-ripple", "help"]);
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl.clone(), src);
+    face.state.select(0, 2).unwrap();
+    assert!(face.verb("dup"));
+    assert_eq!(face.state.timeline.tracks[0].clips[3], Clip::new(SourceId(0), 23, 33, 35));
+    assert_eq!((face.state.selection, face.state.undo_depth(), face.dirty(), face.last_error.clone()), (Some((0, 3)), 1, true, None));
+    assert!(face.verb("undo"));
+    assert_eq!(face.state.timeline, tl);
+    println!("striaclipdup: dup of A 23..33 at 25 -> at 35, one undo");
+}
+
+/// A refusal lands on the message line by the editor's name (`{v}: {e}`); the timeline does not move.
+#[test]
+fn striaclipdup_face_refusals_name_the_error() {
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl.clone(), src);
+    assert!(face.verb("dup"));
+    assert_eq!(face.last_error.take(), Some(format!("dup: {}", EditError::NoClip)));
+    face.state.select(0, 0).unwrap();
+    assert!(face.verb("dup"));
+    assert_eq!(face.last_error.take(), Some(format!("dup: {}", EditError::Overlap)));
+    assert_eq!((face.state.timeline == tl, face.state.undo_depth()), (true, 0));
+    println!("striaclipdup: dup onto B -> dup: {}", EditError::Overlap);
+}
+
+// ---- STRIACLIPDUPMORE (LEDGER SR9230): the dup words as chords (named tail block) ----
+
+/// The four chord rows: each name bound once, each action a VERBS word with a HELP phrase that is not the word, and the
+/// help row of each action lists its Ctrl and Meta chords.
+#[test]
+fn striaclipdupmore_keys_rows_and_help() {
+    let chords = [("Ctrl+d", "Meta+d", "dup"), ("Ctrl+Shift+D", "Meta+Shift+D", "dup-ripple")];
+    let rows = help_rows();
+    for (c, m, w) in chords {
+        assert!(KEYS.contains(&(c, w)) && KEYS.contains(&(m, w)), "{w}");
+        assert_eq!(KEYS.iter().filter(|(k, _)| *k == c || *k == m).count(), 2, "{w}: a chord bound twice");
+        assert!(VERBS.contains(&w), "{w}");
+        assert!(HELP.iter().any(|(a, p)| *a == w && *p != w), "{w}: a phrase, not the word");
+        let row = rows.iter().find(|r| r.1 == help_phrase(w)).expect("a help row");
+        assert!(row.0.split(" / ").any(|k| k == c) && row.0.split(" / ").any(|k| k == m), "{:?}", row.0);
+    }
+    println!("striaclipdupmore: help rows={} keys={}", rows.len(), KEYS.len());
+}
+
+/// `Ctrl+d` (a `BrowserKey`) duplicates the selected clip right after it as ONE undo step, no error on the message line.
+#[test]
+fn striaclipdupmore_ctrl_d_dups_one_undo() {
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl.clone(), src);
+    face.state.select(0, 2).unwrap();
+    assert!(face.on(&bandy::SMessage::BrowserKey("Ctrl+d".into())));
+    assert_eq!(face.state.timeline.tracks[0].clips[3], Clip::new(SourceId(0), 23, 33, 35));
+    assert_eq!((face.state.undo_depth(), face.last_error.clone()), (1, None));
+    assert!(face.verb("undo"));
+    assert_eq!(face.state.timeline, tl);
+    println!("striaclipdupmore: Ctrl+d dup of A 23..33 at 25 -> at 35, one undo");
+}
+
+// ---- STRIACLIPDUPKERNEL (LEDGER SR9250): `J` fires dup, the kernel Player's EDIT_KEYS byte (named tail block) ----
+
+/// `J` is bound once, to `dup`, and joins the dup help row beside its chords.
+#[test]
+fn striaclipdupkernel_j_key_in_dup_row() {
+    assert_eq!(KEYS.iter().filter(|(k, _)| *k == "J").count(), 1, "J bound once");
+    assert!(KEYS.contains(&("J", "dup")));
+    let rows = help_rows();
+    let row = rows.iter().find(|r| r.1 == help_phrase("dup")).expect("a dup help row");
+    for k in ["Ctrl+d", "Meta+d", "J"] {
+        assert!(row.0.split(" / ").any(|x| x == k), "{k} in {:?}", row.0);
+    }
+    println!("striaclipdupkernel: dup row keys {:?}", row.0);
+}
+
+/// `J` (a `BrowserText`) duplicates the selected clip right after it as ONE undo step, no error on the message line.
+#[test]
+fn striaclipdupkernel_j_text_dups_one_undo() {
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl.clone(), src);
+    face.state.select(0, 2).unwrap();
+    assert!(face.on(&bandy::SMessage::BrowserText("J".into())));
+    assert_eq!(face.state.timeline.tracks[0].clips[3], Clip::new(SourceId(0), 23, 33, 35));
+    assert_eq!((face.state.undo_depth(), face.last_error.clone()), (1, None));
+    assert!(face.verb("undo"));
+    assert_eq!(face.state.timeline, tl);
+    println!("striaclipdupkernel: J dup of A 23..33 at 25 -> at 35, one undo");
+}

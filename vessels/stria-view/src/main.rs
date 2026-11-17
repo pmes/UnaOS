@@ -150,7 +150,7 @@ fn token(face: &Face, tok: &str) -> Option<Vec<SMessage>> {
     }
     if matches!(tok, "key:Ctrl+a" | "key:Meta+a") {
         return Some(vec![SMessage::BrowserSelectAll]);
-    }
+    } if let Some(m) = striapastekeys_token(tok) { return Some(m); } // STRIAPASTEKEYS (SR921): `key:Ctrl+c` / `key:Ctrl+v` (and Meta) are the BrowserCopy / BrowserPaste the surfaces send (file tail)
     if let Some(name) = tok.strip_prefix("key:") {
         let (key, text) = if name == "space" { (name, " ") } else { (name, name) };
         let mut out = vec![SMessage::BrowserKey(key.to_string())];
@@ -518,6 +518,8 @@ fn transport() -> TetraNode {
         button("kind", "Kind"), button("ease", "Ease"), // NLETRANSITIONFACE (SR691): the selected transition's kind / ease cycle
         button("slip-", "Slip -"), button("slip+", "Slip +"), button("slide-", "Slide -"), button("slide+", "Slide +"), // NLE3ESLIPFACE (SR737): one-frame slip / slide of the selected clip
         button("opacity-", "Opacity -"), button("opacity+", "Opacity +"), button("opacity-key", "Key"), button("opacity-unkey", "Unkey"), // STRIAOPACITYKEYSFACE (SR9085): the opacity point at the playhead set / cleared (THE `opacity-key` / `opacity-unkey` verbs); STRIAOPACITYFACE (SR898): the selected clips' opacity 10 % down / up (THE `opacity-` / `opacity+` verbs)
+        button("copy", "Copy"), button("cut", "Cut"), button("paste", "Paste"), // STRIACOPYPASTE (SR854): the selection onto the clipboard / lifted onto it / laid at the playhead on the selected track
+        button("paste-insert", "Paste Insert"), button("paste-over", "Paste Over"), button("dup", "Dup"), button("dup-ripple", "Dup Ripple"), // STRIACLIPDUP (SR9202): a copy of each selected clip after the set's last clip, refused on overlap / rippling (THE `dup` / `dup-ripple` verbs); STRIAPASTEINSERT (SR896): the clipboard laid at the playhead rippling the track / carving what is there
         button("help", "?"), // NLE5DKEYSHELPBUTTON (SR765): the keys help overlay on / off (THE `help` verb, like `?`)
     ])
 }
@@ -923,7 +925,7 @@ mod striaopacityface_tests {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
         let n = ids.len();
-        assert_eq!(&ids[n - 5..n - 2], &["opacity-".to_string(), "opacity+".to_string(), "opacity-key".to_string()]); // STRIAOPACITYKEYSFACE (SR9085): the two key buttons now sit between these and help
+        let o = ids.iter().position(|i| i == "opacity-").expect("opacity-"); assert!(ids[o..o + 3] == ["opacity-", "opacity+", "opacity-key"] && ids.last().map(String::as_str) == Some("help")); // STRIACOPYPASTE / STRIAPASTEINSERT (SR854 / SR896, merged): the paste buttons sit between these and help; STRIAOPACITYKEYSFACE (SR9085): the two key buttons now sit between these and help
         let errors = drive(&mut face, "opacity+");
         assert!(errors.is_empty(), "{errors:?}"); assert_eq!(face.message_text().as_deref(), Some("opacity: 60 %")); // STRIAOPACITYNEXT (SR993): the step's percent is a note, not an error
         assert_eq!(face.state.selected().map(|c| c.opacity), Some(60));
@@ -949,11 +951,135 @@ mod striaopacitykeysface_tests {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
         let n = ids.len();
-        assert_eq!(&ids[n - 3..], &["opacity-key".to_string(), "opacity-unkey".to_string(), "help".to_string()]);
+        let o = ids.iter().position(|i| i == "opacity-key").expect("opacity-key"); assert!(ids[o..o + 2] == ["opacity-key", "opacity-unkey"] && ids.last().map(String::as_str) == Some("help")); // STRIACOPYPASTE / STRIAPASTEINSERT (SR854 / SR896, merged): the paste buttons sit between these and help
         let errors = drive(&mut face, "opacity-unkey");
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(face.message_text().as_deref(), Some("opacity key cleared at 12"));
         assert_eq!(face.state.selected().map(|c| c.opacity_keys.is_empty()), Some(true));
         println!("striaopacitykeysface: buttons {:?}", &ids[n - 3..]);
+    }
+}
+
+// ---- STRIACOPYPASTE (LEDGER SR854): the copy / cut / paste buttons and `--do` words (named tail block) ----
+
+#[cfg(test)]
+mod striacopypaste_tests {
+    use super::*;
+
+    /// `--do at:12:0,copy,ruler:35,paste`: B copied off V1, laid at the ruler's tick on V1 (the selected track), one undo
+    /// step; the three buttons sit before the help button.
+    #[test]
+    fn striacopypaste_witness_copy_paste_tokens() {
+        let (tl, src) = nle_face::synth_fixture();
+        let tl0 = tl.clone();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let errors = drive(&mut face, "at:12:0,copy,ruler:35,paste");
+        assert!(errors.is_empty(), "{errors:?}");
+        let v1 = &face.state.timeline.tracks[0].clips;
+        assert_eq!(v1.last().map(|c| (c.src_in, c.src_out, c.at)), Some((0, 10, 35)));
+        assert_eq!(face.state.timeline.tracks[1], tl0.tracks[1]);
+        assert_eq!((face.state.undo_depth(), face.last_error.clone()), (1, None));
+        let TetraNode::VStack(top) = editor_tree() else { panic!("not a VStack") };
+        let TetraNode::HStack(row) = &top[1] else { panic!("no transport row") };
+        let words: Vec<String> = row.iter().filter_map(|b| match b { TetraNode::Button { action: SMessage::Input { text, .. }, .. } => Some(text.clone()), _ => None }).collect();
+        assert!(["copy", "cut", "paste"].iter().all(|w| words.iter().any(|x| x == w)) && words.last().map(String::as_str) == Some("help"));
+        println!("striacopypaste witness: V1 {:?}", v1.last());
+    }
+}
+
+// ---- STRIAPASTEINSERT (LEDGER SR896): the paste-insert / paste-over buttons and `--do` words (named tail block) ----
+
+#[cfg(test)]
+mod striapasteinsert_tests {
+    use super::*;
+
+    /// `--do at:12:0,copy,ruler:12,paste-insert`: B copied off V1, laid at tick 12 on V1 rippling the rest; the two
+    /// buttons sit before the help button.
+    #[test]
+    fn striapasteinsert_witness_paste_insert_tokens() {
+        let (tl, src) = nle_face::synth_fixture();
+        let tl0 = tl.clone();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let errors = drive(&mut face, "at:12:0,copy,ruler:12,paste-insert");
+        assert!(errors.is_empty(), "{errors:?}");
+        let v1: Vec<(i64, i64, i64)> = face.state.timeline.tracks[0].clips.iter().map(|c| (c.src_in, c.src_out, c.at)).collect();
+        assert!(v1.contains(&(0, 10, 12)) && v1.contains(&(2, 10, 22)), "{v1:?}");
+        assert_eq!(face.state.timeline.tracks[1], tl0.tracks[1]);
+        assert_eq!((face.state.undo_depth(), face.last_error.clone()), (1, None));
+        let TetraNode::VStack(top) = editor_tree() else { panic!("not a VStack") };
+        let TetraNode::HStack(row) = &top[1] else { panic!("no transport row") };
+        let words: Vec<String> = row.iter().filter_map(|b| match b { TetraNode::Button { action: SMessage::Input { text, .. }, .. } => Some(text.clone()), _ => None }).collect();
+        let p = words.iter().position(|w| w == "paste-insert").expect("paste-insert"); assert!(words[p..p + 2] == ["paste-insert", "paste-over"] && words.last().map(String::as_str) == Some("help")); // STRIACLIPDUP (SR9202): the dup buttons now sit between these and help
+        println!("striapasteinsert witness: V1 {v1:?}");
+    }
+}
+
+// ---- STRIAPASTEKEYS (LEDGER SR921): the clipboard chords as the surfaces send them (named tail block) ----
+
+/// `key:Ctrl+c` / `key:Meta+c` is the `BrowserCopy` and `key:Ctrl+v` / `key:Meta+v` the `BrowserPaste` (an empty text:
+/// the face ignores it) both surfaces send for the chord; `None` for any other token (`key:Ctrl+x` and
+/// `key:Ctrl+Shift+V` go on as `BrowserKey`).
+fn striapastekeys_token(tok: &str) -> Option<Vec<SMessage>> {
+    match tok {
+        "key:Ctrl+c" | "key:Meta+c" => Some(vec![SMessage::BrowserCopy]),
+        "key:Ctrl+v" | "key:Meta+v" => Some(vec![SMessage::BrowserPaste(String::new())]),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod striapastekeys_tests {
+    use super::*;
+
+    /// `--do at:12:0,key:Ctrl+c,ruler:35,key:Ctrl+v`: B copied off V1 through the copy chord, laid at tick 35 through the
+    /// paste chord (one undo step); then `ruler:12,key:Ctrl+Shift+V` pastes rippling V1.
+    #[test]
+    fn striapastekeys_witness_chord_tokens() {
+        let (tl, src) = nle_face::synth_fixture();
+        let tl0 = tl.clone();
+        assert!(matches!(striapastekeys_token("key:Meta+c").as_deref(), Some([SMessage::BrowserCopy])));
+        assert!(striapastekeys_token("key:Ctrl+x").is_none());
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let errors = drive(&mut face, "at:12:0,key:Ctrl+c,ruler:35,key:Ctrl+v");
+        assert!(errors.is_empty(), "{errors:?}");
+        let v1 = &face.state.timeline.tracks[0].clips;
+        assert_eq!(v1.last().map(|c| (c.src_in, c.src_out, c.at)), Some((0, 10, 35)));
+        assert_eq!(face.state.timeline.tracks[1], tl0.tracks[1]);
+        assert_eq!((face.state.undo_depth(), face.last_error.clone()), (1, None));
+        let mut face = Face::new(EditorState::new(tl0.clone()), nle_face::synth_fixture().1, (320, 160), PixelOrder::Rgba, false);
+        let errors = drive(&mut face, "at:12:0,key:Ctrl+c,ruler:12,key:Ctrl+Shift+V");
+        assert!(errors.is_empty(), "{errors:?}");
+        let v1: Vec<(i64, i64, i64)> = face.state.timeline.tracks[0].clips.iter().map(|c| (c.src_in, c.src_out, c.at)).collect();
+        assert!(v1.contains(&(0, 10, 12)) && v1.contains(&(2, 10, 22)), "{v1:?}");
+        println!("striapastekeys witness: V1 {v1:?}");
+    }
+}
+
+// ---- STRIACLIPDUP (LEDGER SR9202): the dup / dup-ripple buttons and `--do` words (named tail block) ----
+
+#[cfg(test)]
+mod striaclipdup_tests {
+    use super::*;
+
+    /// `--do at:12:0,dup`: B (V1, 0..10 at 10) gets a copy at 20, no error, ONE undo step; `dup-ripple` then ripples
+    /// V1; the two buttons sit before the help button.
+    #[test]
+    fn striaclipdup_witness_dup_tokens() {
+        let (tl, src) = nle_face::synth_fixture();
+        let tl0 = tl.clone();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let errors = drive(&mut face, "at:12:0,dup");
+        assert_eq!(errors, vec!["dup: clips overlap".to_string()], "A 23..33 sits at 25");
+        let errors = drive(&mut face, "dup-ripple");
+        assert!(errors.is_empty(), "{errors:?}");
+        let v1: Vec<(i64, i64, i64)> = face.state.timeline.tracks[0].clips.iter().map(|c| (c.src_in, c.src_out, c.at)).collect();
+        assert_eq!(v1, vec![(13, 23, 0), (0, 10, 10), (0, 10, 20), (23, 33, 35)]);
+        assert_eq!(face.state.timeline.tracks[1], tl0.tracks[1]);
+        assert_eq!((face.state.undo_depth(), face.state.selection), (1, Some((0, 2))));
+        let TetraNode::VStack(top) = editor_tree() else { panic!("not a VStack") };
+        let TetraNode::HStack(row) = &top[1] else { panic!("no transport row") };
+        let words: Vec<String> = row.iter().filter_map(|b| match b { TetraNode::Button { action: SMessage::Input { text, .. }, .. } => Some(text.clone()), _ => None }).collect();
+        assert_eq!(words[words.len() - 3..], ["dup", "dup-ripple", "help"]);
+        println!("striaclipdup witness: V1 {v1:?}");
     }
 }

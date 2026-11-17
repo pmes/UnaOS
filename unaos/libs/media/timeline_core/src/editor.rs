@@ -45,11 +45,12 @@ pub struct EditorState {
     redo: Vec<Timeline>,
     /// NLE3d (SR302): the selected transition, `(track, index into tracks[track].transitions)`; the face's widget.
     pub transition: Option<(usize, usize)>,
+    pub clipboard: Vec<(usize, crate::Kind, Clip)>, // STRIACOPYPASTE (SR854): the copied clips as (track, its kind, clip), replaced whole by `copy` / `cut` (file tail)
 }
 
 impl EditorState {
     pub fn new(timeline: Timeline) -> EditorState {
-        EditorState { timeline, selection: None, set: Vec::new(), playhead: 0, zoom: ZOOM_DEFAULT, undo: Vec::new(), redo: Vec::new(), transition: None }
+        EditorState { timeline, selection: None, set: Vec::new(), playhead: 0, zoom: ZOOM_DEFAULT, undo: Vec::new(), redo: Vec::new(), transition: None, clipboard: Vec::new() }
     }
     /// Open a CMX 3600 EDL (`fps` when it carries no `* UNA FPS` line).
     pub fn open(text: &str, fps: u32) -> Result<EditorState, edl::EdlError> {
@@ -305,7 +306,7 @@ impl EditorState {
 /// NLE6KEYSLABELS (rmbp-ledger B968): `zoom0` puts the zoom back to [`ZOOM_DEFAULT`] (the kernel's `0` key).
 impl EditorState {
     pub fn verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
-        let ph = self.playhead; if let Some(r) = self.opacity_key_verb(v) { return Some(r); } if let Some(r) = self.opacity_verb(v) { return Some(r); } if let Some(r) = self.size_verb(v) { return Some(r); } if let Some(r) = self.look_verb(v) { return Some(r); } // STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` (file tail); STRIAOPACITY (SR868): `opacity <pct>` (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` (file tail); NLESIZEPOLICYUI (SR402): the `size` words (file tail)
+        let ph = self.playhead; if let Some(r) = self.opacity_key_verb(v) { return Some(r); } if let Some(r) = self.opacity_verb(v) { return Some(r); } if let Some(r) = self.size_verb(v) { return Some(r); } if let Some(r) = self.look_verb(v) { return Some(r); } if let Some(r) = self.clipboard_verb(v) { return Some(r); } if let Some(r) = self.paste_mode_verb(v) { return Some(r); } if let Some(r) = self.dup_verb(v) { return Some(r); } // STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` (file tail); STRIAOPACITY (SR868): `opacity <pct>` (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` (file tail); NLESIZEPOLICYUI (SR402): the `size` words (file tail); STRIACOPYPASTE (SR854): copy / cut / paste (file tail); STRIAPASTEINSERT (SR896): paste-insert / paste-over (file tail); STRIACLIPDUP (SR9202): dup / dup-ripple (file tail)
         Some(match v {
             "prev" => {
                 self.nudge(-1);
@@ -802,4 +803,632 @@ fn key_step(tl: &crate::Timeline, pick: (usize, usize), ph: i64, d: i16) -> Opti
     }
     let pct = (c.opacity_at(ph) as i16 + d).clamp(0, crate::OPAQUE as i16) as u8;
     Some(tl.set_opacity_key(&[pick], ph, Some(pct)))
+}
+
+// ---- STRIACOPYPASTE (LEDGER SR854): copy / cut / paste of the selection at the playhead (named tail block) ----
+// `copy` / `cut` / `paste` ride THE verb dispatch both faces call. The clipboard is a value on the state beside the
+// selection, outside the Timeline: not undone, not in the EDL, not dirtying the document, replaced WHOLE by each `copy` /
+// `cut` (so it holds at most the set's clips; `view::Drag::shown` builds its scratch state through `EditorState::new`,
+// so the clipboard never rides a drag preview). `copy` takes the set's clips (no commit); `cut` takes them then lifts them
+// through `lift_selected` (ONE commit, the holes stay). `paste` keeps the copied layout, its lowest track on the
+// selected clip's track (none selected: where it was copied from) and its earliest clip at the playhead, through
+// `Timeline::paste` (THE `place` road, a paste never overwrites: `EditError::Overlap`) and ONE commit; the pasted clips
+// become the set and the playhead moves to their end, so a repeat appends. Refused by name: nothing selected / an empty
+// clipboard `EditError::NoClip`, `NoTrack`, `Kind`, `Overlap`.
+impl EditorState {
+    /// The set's clips as clipboard entries `(track, its kind, clip)`, in set order.
+    fn copied(&self) -> Result<Vec<(usize, crate::Kind, Clip)>, EditError> {
+        self.selection.ok_or(EditError::NoClip)?;
+        let tl = &self.timeline;
+        self.set.iter().map(|&(t, i)| tl.tracks.get(t).and_then(|tr| Some((t, tr.kind, *tr.clips.get(i)?))).ok_or(EditError::NoClip)).collect()
+    }
+    /// The selected clips onto the clipboard (no edit).
+    pub fn copy_selected(&mut self) -> Result<(), EditError> {
+        self.clipboard = self.copied()?;
+        Ok(())
+    }
+    /// The selected clips onto the clipboard, then lifted (`lift_selected`, ONE commit); the clipboard changes only
+    /// when the lift lands.
+    pub fn cut_selected(&mut self) -> Result<(), EditError> {
+        let c = self.copied()?;
+        self.lift_selected()?;
+        self.clipboard = c;
+        Ok(())
+    }
+    /// The clipboard laid at the playhead on the selected track (see the block comment; ONE commit). STRIAPASTEINSERT (SR896): `mode` as `Timeline::paste_as` (None never overwrites, Insert ripples, Overwrite carves).
+    pub fn paste_as(&mut self, mode: Option<crate::Mode>) -> Result<(), EditError> {
+        let t0 = self.clipboard.iter().map(|e| e.0).min().ok_or(EditError::NoClip)?;
+        let a0 = self.clipboard.iter().map(|e| e.2.at).min().ok_or(EditError::NoClip)?;
+        let base = self.selection.map_or(t0, |p| p.0);
+        let items: Vec<(usize, crate::Kind, Clip)> = self.clipboard.iter().map(|&(t, k, c)| (t - t0 + base, k, Clip { at: c.at - a0 + self.playhead, ..c })).collect();
+        let tl = self.timeline.paste_as(&items, mode)?;
+        self.commit(tl);
+        self.set.clear();
+        for &(t, _, c) in &items {
+            if let Some(i) = self.timeline.clip_at(t, c.at) {
+                self.set.push((t, i));
+            }
+        }
+        let first = items.first().and_then(|&(t, _, c)| self.timeline.clip_at(t, c.at).map(|i| (t, i)));
+        self.set.sort_unstable();
+        self.selection = first;
+        self.settle();
+        let end = items.iter().map(|e| e.2.end()).max().unwrap_or(self.playhead);
+        self.seek(end);
+        Ok(())
+    }
+    /// The `copy` / `cut` / `paste` words of [`EditorState::verb`]; `None` for any other word.
+    fn clipboard_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
+        Some(match v {
+            "copy" => self.copy_selected(),
+            "cut" => self.cut_selected(),
+            "paste" => self.paste(),
+            _ => return None,
+        })
+    }
+}
+
+#[cfg(test)]
+mod striacopypaste_tests {
+    use super::*;
+    use crate::{Kind, SourceId};
+
+    /// `verb_tests`' cut list (A 13..23 at 0, B 0..10 at 10, A 23..33 at 25) on V1 and on A1.
+    fn state() -> EditorState {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        let b = tl.add_source("B", 50);
+        tl.add_track(Kind::Video);
+        tl.add_track(Kind::Audio);
+        for t in 0..2 {
+            tl.tracks[t].clips = alloc::vec![Clip::new(a, 13, 23, 0), Clip::new(b, 0, 10, 10), Clip::new(a, 23, 33, 25)];
+        }
+        EditorState::new(tl)
+    }
+
+    #[test]
+    fn striacopypaste_copy_paste_at_the_playhead_one_undo() {
+        let mut st = state();
+        let tl0 = st.timeline.clone();
+        st.select(0, 1).unwrap();
+        assert_eq!(st.verb("copy"), Some(Ok(())));
+        assert_eq!((st.timeline == tl0, st.undo_depth()), (true, 0), "copy is no edit");
+        assert_eq!(st.clipboard, alloc::vec![(0, Kind::Video, Clip::new(SourceId(1), 0, 10, 10))]);
+        st.seek(35);
+        assert_eq!(st.verb("paste"), Some(Ok(())));
+        assert_eq!(st.timeline.tracks[0].clips[3], Clip::new(SourceId(1), 0, 10, 35));
+        assert_eq!(st.timeline.tracks[1], tl0.tracks[1], "only the selected track");
+        assert_eq!((st.selection, st.set.clone(), st.playhead), (Some((0, 3)), alloc::vec![(0, 3)], 45));
+        assert_eq!(st.verb("paste"), Some(Ok(())), "a repeat appends");
+        assert_eq!(st.timeline.tracks[0].clips[4], Clip::new(SourceId(1), 0, 10, 45));
+        assert_eq!(st.undo_depth(), 2);
+        assert_eq!(st.verb("undo"), Some(Ok(())));
+        assert_eq!(st.verb("undo"), Some(Ok(())));
+        assert_eq!(st.timeline, tl0, "one undo per paste");
+        assert_eq!(st.clipboard.len(), 1, "the clipboard is not undone");
+    }
+
+    #[test]
+    fn striacopypaste_cut_lifts_and_paste_puts_it_back() {
+        let mut st = state();
+        let tl0 = st.timeline.clone();
+        st.select(0, 1).unwrap();
+        assert_eq!(st.verb("cut"), Some(Ok(())));
+        assert_eq!(st.timeline, tl0.lift(0, 1).unwrap(), "the hole stays");
+        assert_eq!((st.selection, st.undo_depth()), (None, 1));
+        st.seek(10);
+        assert_eq!(st.verb("paste"), Some(Ok(())), "no selection: the track it was copied from");
+        assert_eq!(st.timeline, tl0);
+        assert_eq!(st.undo_depth(), 2);
+    }
+
+    #[test]
+    fn striacopypaste_set_keeps_its_layout_across_tracks() {
+        let mut st = state();
+        st.select_many(&[(0, 0), (1, 1)], false);
+        assert_eq!(st.verb("copy"), Some(Ok(())));
+        st.seek(35);
+        st.select(0, 2).unwrap();
+        assert_eq!(st.verb("paste"), Some(Ok(())));
+        assert_eq!(st.timeline.tracks[0].clips[3], Clip::new(SourceId(0), 13, 23, 35));
+        assert_eq!(st.timeline.tracks[1].clips[3], Clip::new(SourceId(1), 0, 10, 45));
+        assert_eq!((st.set.clone(), st.playhead), (alloc::vec![(0, 3), (1, 3)], 55));
+    }
+
+    #[test]
+    fn striacopypaste_refusals_by_name_leave_the_state() {
+        let mut st = state();
+        assert_eq!(st.verb("copy"), Some(Err(EditError::NoClip)));
+        assert_eq!(st.verb("cut"), Some(Err(EditError::NoClip)));
+        assert_eq!(st.verb("paste"), Some(Err(EditError::NoClip)), "empty clipboard");
+        st.select(0, 1).unwrap();
+        st.verb("copy").unwrap().unwrap();
+        let tl0 = st.timeline.clone();
+        st.seek(12);
+        assert_eq!(st.verb("paste"), Some(Err(EditError::Overlap)), "a paste never overwrites");
+        st.seek(35);
+        st.select(1, 0).unwrap();
+        assert_eq!(st.verb("paste"), Some(Err(EditError::Kind)));
+        assert_eq!((st.timeline == tl0, st.undo_depth()), (true, 0));
+        assert_eq!(st.verb("copyx"), None);
+    }
+}
+
+// ---- STRIAPASTEINSERT (LEDGER SR896): paste-insert / paste-over through the one paste walk (named tail block) ----
+// `paste-insert` lays the clipboard through `Timeline::place(.., Mode::Insert)` (each target track ripples) and `paste-over`
+// through `Mode::Overwrite` WITHOUT SR854's overlap refusal (it carves): the same anchor rule as `paste` (lowest copied
+// track on the selected clip's track, earliest clip at the playhead), the same walk (`paste_as`), ONE commit each,
+// all-or-nothing; the pasted clips become the set and the playhead moves to their end.
+impl EditorState {
+    /// SR854's paste: the clipboard laid at the playhead, never overwriting (`paste_as(None)`).
+    pub fn paste(&mut self) -> Result<(), EditError> {
+        self.paste_as(None)
+    }
+    /// The `paste-insert` / `paste-over` words of [`EditorState::verb`]; `None` for any other word.
+    fn paste_mode_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
+        Some(match v {
+            "paste-insert" => self.paste_as(Some(crate::Mode::Insert)),
+            "paste-over" => self.paste_as(Some(crate::Mode::Overwrite)),
+            _ => return None,
+        })
+    }
+}
+
+#[cfg(test)]
+mod striapasteinsert_tests {
+    use super::*;
+    use crate::{Kind, SourceId};
+
+    /// SR854's fixture: A 13..23 at 0, B 0..10 at 10, A 23..33 at 25 on V1 and on A1.
+    fn state() -> EditorState {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        let b = tl.add_source("B", 50);
+        tl.add_track(Kind::Video);
+        tl.add_track(Kind::Audio);
+        for t in 0..2 {
+            tl.tracks[t].clips = alloc::vec![Clip::new(a, 13, 23, 0), Clip::new(b, 0, 10, 10), Clip::new(a, 23, 33, 25)];
+        }
+        EditorState::new(tl)
+    }
+
+    #[test]
+    fn striapasteinsert_paste_insert_ripples_the_track_one_undo() {
+        let mut st = state();
+        let tl0 = st.timeline.clone();
+        let (a, b) = (SourceId(0), SourceId(1));
+        st.select(0, 1).unwrap();
+        st.verb("copy").unwrap().unwrap();
+        st.seek(12);
+        assert_eq!(st.verb("paste-insert"), Some(Ok(())));
+        assert_eq!(st.timeline.tracks[0].clips, alloc::vec![Clip::new(a, 13, 23, 0), Clip::new(b, 0, 2, 10), Clip::new(b, 0, 10, 12), Clip::new(b, 2, 10, 22), Clip::new(a, 23, 33, 35)]);
+        assert_eq!(st.timeline.tracks[1], tl0.tracks[1], "only the selected track ripples");
+        assert_eq!((st.selection, st.set.clone(), st.playhead, st.undo_depth()), (Some((0, 2)), alloc::vec![(0, 2)], 22, 1));
+        assert_eq!(st.verb("undo"), Some(Ok(())));
+        assert_eq!(st.timeline, tl0, "one undo per paste-insert");
+    }
+
+    #[test]
+    fn striapasteinsert_paste_over_carves_one_undo() {
+        let mut st = state();
+        let tl0 = st.timeline.clone();
+        let (a, b) = (SourceId(0), SourceId(1));
+        st.select(0, 1).unwrap();
+        st.verb("copy").unwrap().unwrap();
+        st.seek(12);
+        assert_eq!(st.verb("paste"), Some(Err(EditError::Overlap)), "the plain paste still never overwrites");
+        assert_eq!(st.verb("paste-over"), Some(Ok(())));
+        assert_eq!(st.timeline.tracks[0].clips, alloc::vec![Clip::new(a, 13, 23, 0), Clip::new(b, 0, 2, 10), Clip::new(b, 0, 10, 12), Clip::new(a, 23, 33, 25)]);
+        assert_eq!(st.timeline.tracks[1], tl0.tracks[1]);
+        assert_eq!((st.selection, st.playhead, st.undo_depth()), (Some((0, 2)), 22, 1));
+        assert_eq!(st.verb("undo"), Some(Ok(())));
+        assert_eq!(st.timeline, tl0);
+    }
+
+    #[test]
+    fn striapasteinsert_contiguous_set_inserts_contiguously() {
+        let mut st = state();
+        let (a, b) = (SourceId(0), SourceId(1));
+        st.select_many(&[(0, 1), (0, 0)], false);
+        st.verb("copy").unwrap().unwrap();
+        st.seek(25);
+        st.select(0, 2).unwrap();
+        assert_eq!(st.verb("paste-insert"), Some(Ok(())));
+        assert_eq!(st.timeline.tracks[0].clips, alloc::vec![Clip::new(a, 13, 23, 0), Clip::new(b, 0, 10, 10), Clip::new(a, 13, 23, 25), Clip::new(b, 0, 10, 35), Clip::new(a, 23, 33, 45)]);
+        assert_eq!((st.set.clone(), st.playhead, st.undo_depth()), (alloc::vec![(0, 2), (0, 3)], 45, 1));
+    }
+
+    #[test]
+    fn striapasteinsert_refusals_by_name_leave_the_state() {
+        let mut st = state();
+        assert_eq!(st.verb("paste-insert"), Some(Err(EditError::NoClip)), "empty clipboard");
+        assert_eq!(st.verb("paste-over"), Some(Err(EditError::NoClip)));
+        st.select(0, 1).unwrap();
+        st.verb("copy").unwrap().unwrap();
+        let tl0 = st.timeline.clone();
+        st.seek(35);
+        st.select(1, 0).unwrap();
+        assert_eq!(st.verb("paste-insert"), Some(Err(EditError::Kind)));
+        assert_eq!(st.verb("paste-over"), Some(Err(EditError::Kind)));
+        assert_eq!((st.timeline == tl0, st.undo_depth()), (true, 0));
+        assert_eq!(st.verb("paste-under"), None);
+    }
+}
+
+// ---- STRIACLIPDUP (LEDGER SR9202): dup / dup-ripple lay the set's copies after its last clip (named tail block) ----
+// `dup` / `dup-ripple` ride THE verb dispatch both faces call. The set's clips (SR854's `copied`, the one reader of the
+// selection as items) move by ONE delta, the set's last end minus its first start, each on its own track, so the copies
+// keep the set's layout across tracks (an A/V pair stays in sync) and all land after the last selected clip. Each copy
+// is the clip itself with a new `at` (`Clip { at, ..c }`: gain, fades, opacity and its keys, every field carried, none
+// listed). They are laid through SR896's ONE walk `Timeline::paste_as` (THE `place` road): `dup` never overwrites
+// (`EditError::Overlap` when anything sits there), `dup-ripple` inserts (each target track ripples); ONE commit, all or
+// nothing. Outer-edge transitions are not copied (STRIACLIPDUPMORE SR9230 copies the inner joins). The copies become the set, the copy of the primary
+// the primary; the playhead and the clipboard do not move. Refused by name, the state unchanged: nothing selected
+// `EditError::NoClip`, and whatever the walk refuses.
+impl EditorState {
+    /// Lay a copy of each selected clip after the set's last clip, `mode` as `Timeline::paste_as` (None never
+    /// overwrites, Insert ripples); ONE commit.
+    pub fn dup_as(&mut self, mode: Option<crate::Mode>) -> Result<(), EditError> {
+        let primary = self.selection.ok_or(EditError::NoClip)?;
+        let picks = self.set.clone();
+        let items = self.copied()?;
+        let first = items.iter().map(|e| e.2.at).min().ok_or(EditError::NoClip)?;
+        let last = items.iter().map(|e| e.2.end()).max().ok_or(EditError::NoClip)?;
+        let delta = last - first;
+        let items: Vec<(usize, crate::Kind, Clip)> = items.iter().map(|&(t, k, c)| (t, k, Clip { at: c.at + delta, ..c })).collect();
+        let tl = self.dup_joins(self.timeline.paste_as(&items, mode)?, &picks, delta)?; // STRIACLIPDUPMORE (SR9230): the joins between copied neighbours ride along (file tail)
+        self.commit(tl);
+        self.set.clear();
+        let mut lead = None;
+        for (&(t, _, c), &pick) in items.iter().zip(picks.iter()) {
+            if let Some(i) = self.timeline.clip_at(t, c.at) {
+                self.set.push((t, i));
+                if pick == primary {
+                    lead = Some((t, i));
+                }
+            }
+        }
+        self.set.sort_unstable();
+        self.set.dedup();
+        self.selection = lead.or_else(|| self.set.first().copied());
+        self.settle();
+        Ok(())
+    }
+    /// The `dup` / `dup-ripple` words of [`EditorState::verb`]; `None` for any other word.
+    fn dup_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
+        Some(match v {
+            "dup" => self.dup_as(None),
+            "dup-ripple" => self.dup_as(Some(crate::Mode::Insert)),
+            _ => return None,
+        })
+    }
+}
+
+#[cfg(test)]
+mod striaclipdup_tests {
+    use super::*;
+    use crate::{Kind, OpacityKeys, SourceId, TransitionKind};
+
+    /// SR854's fixture: A 13..23 at 0, B 0..10 at 10, A 23..33 at 25 on V1 and on A1.
+    fn state() -> EditorState {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        let b = tl.add_source("B", 50);
+        tl.add_track(Kind::Video);
+        tl.add_track(Kind::Audio);
+        for t in 0..2 {
+            tl.tracks[t].clips = alloc::vec![Clip::new(a, 13, 23, 0), Clip::new(b, 0, 10, 10), Clip::new(a, 23, 33, 25)];
+        }
+        EditorState::new(tl)
+    }
+
+    #[test]
+    fn striaclipdup_dup_lays_after_the_last_one_undo() {
+        let mut st = state();
+        {
+            let c = &mut st.timeline.tracks[0].clips[2];
+            c.gain_cdb = -600;
+            c.fade_in = 2;
+            c.fade_out = 3;
+            c.opacity = 50;
+            c.opacity_keys = OpacityKeys::NONE.with(28, 40).unwrap();
+        }
+        let tl0 = st.timeline.clone();
+        st.select(0, 2).unwrap();
+        st.seek(5);
+        assert_eq!(st.verb("dup"), Some(Ok(())));
+        let orig = tl0.tracks[0].clips[2];
+        assert_eq!(st.timeline.tracks[0].clips[3], Clip { at: 35, ..orig }, "every field carried");
+        assert_eq!(st.timeline.tracks[0].clips[..3], tl0.tracks[0].clips[..], "the originals stay");
+        assert_eq!(st.timeline.tracks[1], tl0.tracks[1], "only the set's tracks");
+        assert_eq!((st.selection, st.set.clone(), st.playhead, st.undo_depth()), (Some((0, 3)), alloc::vec![(0, 3)], 5, 1));
+        assert!(st.clipboard.is_empty(), "the clipboard is not touched");
+        assert_eq!(st.verb("dup"), Some(Ok(())), "a repeat appends after the copy");
+        assert_eq!(st.timeline.tracks[0].clips[4], Clip { at: 45, ..orig });
+        assert_eq!(st.verb("undo"), Some(Ok(())));
+        assert_eq!(st.verb("undo"), Some(Ok(())));
+        assert_eq!(st.timeline, tl0, "one undo per dup");
+    }
+
+    #[test]
+    fn striaclipdup_set_keeps_its_layout_across_tracks() {
+        let mut st = state();
+        let (a, b) = (SourceId(0), SourceId(1));
+        st.select_many(&[(0, 1), (1, 2)], false);
+        assert_eq!(st.verb("dup"), Some(Ok(())));
+        assert_eq!(st.timeline.tracks[0].clips[3], Clip::new(b, 0, 10, 35), "one delta: 35 - 10");
+        assert_eq!(st.timeline.tracks[1].clips[3], Clip::new(a, 23, 33, 50));
+        assert_eq!((st.selection, st.set.clone(), st.undo_depth()), (Some((0, 3)), alloc::vec![(0, 3), (1, 3)], 1));
+    }
+
+    #[test]
+    fn striaclipdup_dup_ripple_ripples_and_copies_no_transition() {
+        let mut st = state();
+        let (a, b) = (SourceId(0), SourceId(1));
+        st.timeline = st.timeline.add_transition(0, 10, TransitionKind::Dissolve, 2).unwrap();
+        let tl0 = st.timeline.clone();
+        st.select_many(&[(0, 0), (0, 1)], false);
+        assert_eq!(st.verb("dup"), Some(Err(EditError::Overlap)), "A 23..33 sits at 25");
+        assert_eq!(st.verb("dup-ripple"), Some(Ok(())));
+        assert_eq!(st.timeline.tracks[0].clips, alloc::vec![Clip::new(a, 13, 23, 0), Clip::new(b, 0, 10, 10), Clip::new(a, 13, 23, 20), Clip::new(b, 0, 10, 30), Clip::new(a, 23, 33, 45)]);
+        assert_eq!(st.timeline.tracks[0].transitions, alloc::vec![tl0.tracks[0].transitions[0], Transition { at: 30, ..tl0.tracks[0].transitions[0] }], "the joining transition is copied");
+        assert_eq!(st.timeline.tracks[1], tl0.tracks[1], "only the set's track ripples");
+        assert_eq!((st.selection, st.set.clone(), st.undo_depth()), (Some((0, 2)), alloc::vec![(0, 2), (0, 3)], 1));
+        assert_eq!(st.verb("undo"), Some(Ok(())));
+        assert_eq!(st.timeline, tl0);
+    }
+
+    #[test]
+    fn striaclipdup_refusals_by_name_leave_the_state() {
+        let mut st = state();
+        assert_eq!(st.verb("dup"), Some(Err(EditError::NoClip)));
+        assert_eq!(st.verb("dup-ripple"), Some(Err(EditError::NoClip)));
+        let tl0 = st.timeline.clone();
+        st.select(0, 0).unwrap();
+        assert_eq!(st.verb("dup"), Some(Err(EditError::Overlap)), "B sits right after A");
+        assert_eq!((st.timeline == tl0, st.undo_depth(), st.selection), (true, 0, Some((0, 0))));
+        assert_eq!(st.verb("dupx"), None);
+    }
+}
+
+// ---- STRIACLIPDUPMORE (LEDGER SR9230): a dup carries the joins between its copied neighbours (named tail block) ----
+// A transition or an explicit audio crossfade on a cut BETWEEN two set neighbours (butted on one track, both in the set)
+// is laid again on the copies' cut, `cut + delta` (the copies keep the set's layout, so that cut is a cut again), through
+// the model's own add ops on the pasted value before the ONE commit: `put_transition` (THE body of both add ops, every
+// field carried: kind, dur, ease, want) and `add_audio_xfade` (track, dur, curve). The implied crossfade (NLE3b's
+// pairing) re-derives itself from the copies. A join on the set's outer edge (from / to black, or a cut whose other clip
+// is not in the set) is not copied. A join the model refuses on the copy refuses the whole word by name, nothing changed.
+impl EditorState {
+    /// The pasted value `tl` with each join between two copied neighbours of `picks` (indices into `self.timeline`, the
+    /// value before the paste) laid again on the copies' cut, `delta` later.
+    fn dup_joins(&self, mut tl: Timeline, picks: &[(usize, usize)], delta: i64) -> Result<Timeline, EditError> {
+        for &(t, i) in picks {
+            if !picks.contains(&(t, i + 1)) {
+                continue;
+            }
+            let Some(tr) = self.timeline.tracks.get(t) else { continue };
+            let (Some(o), Some(n)) = (tr.clips.get(i), tr.clips.get(i + 1)) else { continue };
+            if o.end() != n.at {
+                continue;
+            }
+            let cut = n.at;
+            if let Some(x) = tr.transitions.iter().find(|x| x.at == cut && !x.from_black && !x.to_black) {
+                tl = tl.put_transition(t, Transition { at: cut + delta, ..*x })?;
+            }
+            if let Some(x) = self.timeline.audio_xfades.iter().find(|x| x.track == t && x.at == cut) {
+                tl = tl.add_audio_xfade(t, cut + delta, x.dur, x.curve)?;
+            }
+        }
+        self.dup_edges(tl, picks, delta) // STRIACLIPDUPKERNEL (SR9250): the run's from / to black edges ride along (file tail)
+    }
+}
+
+#[cfg(test)]
+mod striaclipdupmore_tests {
+    use super::*;
+    use crate::{Curve, Ease, Kind, SourceId, TransitionKind};
+
+    /// SR854's fixture: A 13..23 at 0, B 0..10 at 10, A 23..33 at 25 on V1 and on A1.
+    fn state() -> EditorState {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        let b = tl.add_source("B", 50);
+        tl.add_track(Kind::Video);
+        tl.add_track(Kind::Audio);
+        for t in 0..2 {
+            tl.tracks[t].clips = alloc::vec![Clip::new(a, 13, 23, 0), Clip::new(b, 0, 10, 10), Clip::new(a, 23, 33, 25)];
+        }
+        EditorState::new(tl)
+    }
+
+    /// The same with each track cut to A 13..23 at 0, B 0..10 at 10 (nothing after the pair).
+    fn pair() -> EditorState {
+        let mut st = state();
+        for t in 0..2 {
+            st.timeline.tracks[t].clips.truncate(2);
+        }
+        st
+    }
+
+    #[test]
+    fn striaclipdupmore_dup_copies_the_joining_transition() {
+        let mut st = pair();
+        st.timeline = st.timeline.add_transition(0, 10, TransitionKind::Dissolve, 2).unwrap();
+        st.timeline.tracks[0].transitions[0].ease = Ease::In;
+        st.timeline.tracks[0].transitions[0].want = Some(4);
+        let tl0 = st.timeline.clone();
+        let x = tl0.tracks[0].transitions[0];
+        st.select_many(&[(0, 0), (0, 1)], false);
+        assert_eq!(st.verb("dup"), Some(Ok(())));
+        assert_eq!(st.timeline.tracks[0].clips[2..], [Clip::new(SourceId(0), 13, 23, 20), Clip::new(SourceId(1), 0, 10, 30)]);
+        assert_eq!(st.timeline.tracks[0].transitions, alloc::vec![x, Transition { at: 30, ..x }], "every field carried");
+        assert_eq!(st.undo_depth(), 1);
+        assert_eq!(st.verb("undo"), Some(Ok(())));
+        assert_eq!(st.timeline, tl0, "one undo");
+    }
+
+    #[test]
+    fn striaclipdupmore_outer_edge_not_copied() {
+        let mut st = pair();
+        st.timeline = st.timeline.add_transition(0, 10, TransitionKind::Dissolve, 2).unwrap();
+        let tl0 = st.timeline.clone();
+        st.select(0, 1).unwrap();
+        assert_eq!(st.verb("dup"), Some(Ok(())));
+        assert_eq!(st.timeline.tracks[0].clips[2], Clip::new(SourceId(1), 0, 10, 20));
+        assert_eq!(st.timeline.tracks[0].transitions, tl0.tracks[0].transitions, "a join to a clip outside the set stays alone");
+    }
+
+    #[test]
+    fn striaclipdupmore_audio_xfade_copied() {
+        let mut st = pair();
+        st.timeline = st.timeline.add_audio_xfade(1, 10, 2, Curve::EqualPower).unwrap();
+        st.select_many(&[(1, 0), (1, 1)], false);
+        assert_eq!(st.verb("dup"), Some(Ok(())));
+        let at: Vec<(usize, i64, i64, Curve)> = st.timeline.audio_xfades.iter().map(|x| (x.track, x.at, x.dur, x.curve)).collect();
+        assert_eq!(at, alloc::vec![(1, 10, 2, Curve::EqualPower), (1, 30, 2, Curve::EqualPower)]);
+        assert_eq!(st.undo_depth(), 1);
+    }
+
+    #[test]
+    fn striaclipdupmore_dup_ripple_copies_the_join() {
+        let mut st = state();
+        st.timeline = st.timeline.add_audio_xfade(1, 10, 2, Curve::EqualPower).unwrap();
+        let tl0 = st.timeline.clone();
+        st.select_many(&[(1, 0), (1, 1)], false);
+        assert_eq!(st.verb("dup-ripple"), Some(Ok(())));
+        assert_eq!(st.timeline.tracks[1].clips[4], Clip::new(SourceId(0), 23, 33, 45), "the track ripples");
+        let at: Vec<(usize, i64)> = st.timeline.audio_xfades.iter().map(|x| (x.track, x.at)).collect();
+        assert_eq!(at, alloc::vec![(1, 10), (1, 30)]);
+        assert_eq!(st.verb("undo"), Some(Ok(())));
+        assert_eq!(st.timeline, tl0);
+    }
+
+    /// A1 holds A 39..49 ending at 30 (a handle of 1) and B starting at 30: the copied V1 dissolve at 30 pairs with that
+    /// audio cut (NLE3b) and its 2 ticks do not fit the handle, so the model refuses the join and the word with it.
+    #[test]
+    fn striaclipdupmore_refused_copy_refuses_the_word() {
+        let mut st = pair();
+        let (a, b) = (SourceId(0), SourceId(1));
+        st.timeline.tracks[1].clips = alloc::vec![Clip::new(a, 39, 49, 20), Clip::new(b, 0, 10, 30)];
+        st.timeline = st.timeline.add_transition(0, 10, TransitionKind::Dissolve, 2).unwrap();
+        let tl0 = st.timeline.clone();
+        st.select_many(&[(0, 0), (0, 1)], false);
+        assert_eq!(st.verb("dup"), Some(Err(EditError::Handle)));
+        assert_eq!((st.timeline == tl0, st.undo_depth()), (true, 0));
+    }
+}
+
+// ---- STRIACLIPDUPKERNEL (LEDGER SR9250): a dup carries its run's from / to black edges (named tail block) ----
+// A from-black transition on a selected clip's head, or a to-black one on its tail, is laid again on the copy's head /
+// tail (`delta` later) through THE transition body `put_transition` (every field carried), when that edge of the copy is
+// still an outer edge: no clip of the pasted track ends at the copy's head (from black) or starts at its tail (to black).
+// A copy keeps its length and handle, so only a clip starting inside the copy's black can refuse it: the model's refusal
+// refuses the whole word by name, nothing changed (the parent's ONE commit has not run yet).
+impl EditorState {
+    /// The pasted value `tl` with each from / to black edge of `picks` (indices into `self.timeline`, the value before
+    /// the paste) laid again on its copy, `delta` later, where the copy's edge is still open.
+    fn dup_edges(&self, mut tl: Timeline, picks: &[(usize, usize)], delta: i64) -> Result<Timeline, EditError> {
+        for &(t, i) in picks {
+            let Some(tr) = self.timeline.tracks.get(t) else { continue };
+            let Some(c) = tr.clips.get(i) else { continue };
+            let (head, tail) = (c.at + delta, c.end() + delta);
+            if let Some(x) = tr.transitions.iter().find(|x| x.from_black && x.at == c.at) {
+                let butted = tl.tracks.get(t).is_some_and(|ct| ct.clips.iter().any(|d| d.end() == head));
+                if !butted {
+                    tl = tl.put_transition(t, Transition { at: head, ..*x })?;
+                }
+            }
+            if let Some(x) = tr.transitions.iter().find(|x| x.to_black && x.at == c.end()) {
+                let butted = tl.tracks.get(t).is_some_and(|ct| ct.clips.iter().any(|d| d.at == tail));
+                if !butted {
+                    tl = tl.put_transition(t, Transition { at: tail, ..*x })?;
+                }
+            }
+        }
+        Ok(tl)
+    }
+}
+
+#[cfg(test)]
+mod striaclipdupkernel_tests {
+    use super::*;
+    use crate::{Kind, SourceId, TransitionKind};
+
+    /// V1 holds `v1`, A1 holds A 13..28 at `a1_at` (sources A and B, 50 ticks each).
+    fn state(v1: Vec<Clip>, a1_at: i64) -> EditorState {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        let _b = tl.add_source("B", 50);
+        tl.add_track(Kind::Video);
+        tl.add_track(Kind::Audio);
+        tl.tracks[0].clips = v1;
+        tl.tracks[1].clips = alloc::vec![Clip::new(a, 13, 28, a1_at)];
+        EditorState::new(tl)
+    }
+
+    #[test]
+    fn striaclipdupkernel_from_black_copied() {
+        let (a, b) = (SourceId(0), SourceId(1));
+        let mut st = state(alloc::vec![Clip::new(b, 0, 10, 10)], 10);
+        st.timeline = st.timeline.add_transition_from_black(0, 10, TransitionKind::Dissolve, 2).unwrap();
+        let tl0 = st.timeline.clone();
+        let x = tl0.tracks[0].transitions[0];
+        st.select_many(&[(0, 0), (1, 0)], false);
+        assert_eq!(st.verb("dup"), Some(Ok(())));
+        assert_eq!(st.timeline.tracks[0].clips, alloc::vec![Clip::new(b, 0, 10, 10), Clip::new(b, 0, 10, 25)]);
+        assert_eq!(st.timeline.tracks[1].clips[1], Clip::new(a, 13, 28, 25));
+        assert_eq!(st.timeline.tracks[0].transitions, alloc::vec![x, Transition { at: 25, ..x }], "every field carried");
+        assert_eq!(st.undo_depth(), 1);
+        assert_eq!(st.verb("undo"), Some(Ok(())));
+        assert_eq!(st.timeline, tl0, "one undo");
+    }
+
+    #[test]
+    fn striaclipdupkernel_from_black_butted_not_copied() {
+        let b = SourceId(1);
+        let mut st = state(alloc::vec![Clip::new(b, 0, 10, 10)], 40);
+        st.timeline = st.timeline.add_transition_from_black(0, 10, TransitionKind::Dissolve, 2).unwrap();
+        let tl0 = st.timeline.clone();
+        st.select(0, 0).unwrap();
+        assert_eq!(st.verb("dup"), Some(Ok(())));
+        assert_eq!(st.timeline.tracks[0].clips[1], Clip::new(b, 0, 10, 20), "the copy butts the original");
+        assert_eq!(st.timeline.tracks[0].transitions, tl0.tracks[0].transitions, "a butted head is no edge");
+    }
+
+    #[test]
+    fn striaclipdupkernel_to_black_copied() {
+        let b = SourceId(1);
+        let mut st = state(alloc::vec![Clip::new(b, 0, 10, 0)], 0);
+        st.timeline = st.timeline.add_transition_to_black(0, 10, TransitionKind::Dissolve, 2).unwrap();
+        let x = st.timeline.tracks[0].transitions[0];
+        st.select_many(&[(0, 0), (1, 0)], false);
+        assert_eq!(st.verb("dup"), Some(Ok(())));
+        assert_eq!(st.timeline.tracks[0].clips[1], Clip::new(b, 0, 10, 15));
+        assert_eq!(st.timeline.tracks[0].transitions, alloc::vec![x, Transition { at: 25, ..x }]);
+        assert_eq!(st.undo_depth(), 1);
+    }
+
+    #[test]
+    fn striaclipdupkernel_to_black_butted_not_copied() {
+        let (a, b) = (SourceId(0), SourceId(1));
+        let mut st = state(alloc::vec![Clip::new(b, 0, 10, 0), Clip::new(a, 0, 5, 25)], 0);
+        st.timeline = st.timeline.add_transition_to_black(0, 10, TransitionKind::Dissolve, 2).unwrap();
+        let tl0 = st.timeline.clone();
+        st.select_many(&[(0, 0), (1, 0)], false);
+        assert_eq!(st.verb("dup"), Some(Ok(())));
+        assert_eq!(st.timeline.tracks[0].clips[1], Clip::new(b, 0, 10, 15));
+        assert_eq!(st.timeline.tracks[0].transitions, tl0.tracks[0].transitions, "a clip starts at the copy's tail");
+    }
+
+    /// V1 A 0..5 starts at 26, inside the copy's black 25..27: the model refuses the edge (`Handle`) and the word with it.
+    #[test]
+    fn striaclipdupkernel_to_black_refused_refuses_the_word() {
+        let (a, b) = (SourceId(0), SourceId(1));
+        let mut st = state(alloc::vec![Clip::new(b, 0, 10, 0), Clip::new(a, 0, 5, 26)], 0);
+        st.timeline = st.timeline.add_transition_to_black(0, 10, TransitionKind::Dissolve, 2).unwrap();
+        let tl0 = st.timeline.clone();
+        st.select_many(&[(0, 0), (1, 0)], false);
+        assert_eq!(st.verb("dup"), Some(Err(EditError::Handle)));
+        assert_eq!((st.timeline == tl0, st.undo_depth()), (true, 0));
+    }
 }
