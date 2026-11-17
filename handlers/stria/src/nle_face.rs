@@ -237,7 +237,7 @@ impl Face {
     }
     /// A transport verb ([`VERBS`]); false for any other word.
     pub fn verb(&mut self, v: &str) -> bool {
-        if let Some(r) = self.opacity_key_word(v) { return r; } if let Some(r) = self.opacity_word(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } // STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` and their note (file tail); STRIAOPACITYFACE (SR898): the opacity step words name the percent (file tail); NLEHOSTSAVE (SR677): the save verb (file tail)
+        if let Some(r) = self.razor_note_word(v) { return r; } if let Some(r) = self.opacity_key_word(v) { return r; } if let Some(r) = self.opacity_word(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } // STRIARAZORNOTE (SR9469): split-all / split-sel name what they cut (file tail); STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` and their note (file tail); STRIAOPACITYFACE (SR898): the opacity step words name the percent (file tail); NLEHOSTSAVE (SR677): the save verb (file tail)
         let r = match v {
             "play" => {
                 self.playing = !self.playing;
@@ -3173,6 +3173,33 @@ impl Face {
                 self.note = Some(format!("opacity key cleared at {ph}"));
             }
             Err(e) => self.last_error = Some(format!("{word}: {e}")),
+        }
+        Some(true)
+    }
+}
+
+// ---- STRIARAZORNOTE (LEDGER SR9469): split-all / split-sel name what they cut on the face note (named tail block) ----
+// NLE-SPLIT-ALL-NOTE. The two razor words go through timeline_core's ONE verb dispatch (one commit). After an accepted
+// cut the editor's set holds exactly one pick per cut track (the right halves, `split_tracks`), so its length is the count:
+// the note reads `<word>: 1 clip split` / `<word>: <n> clips split`. Nothing to cut (`NoClip`) reads true on the message
+// line: `split-all: no clip under the playhead` / `split-sel: no selected clip under the playhead`; any other refusal
+// (a cut inside a transition) reads `<word>: <EditError>` as every verb's does.
+impl Face {
+    /// STRIARAZORNOTE: `split-all` / `split-sel` through the one dispatch, the count on the note; `None` for any other word.
+    fn razor_note_word(&mut self, v: &str) -> Option<bool> {
+        if !matches!(v, "split-all" | "split-sel") {
+            return None;
+        }
+        match self.state.verb(v).unwrap_or(Err(EditError::NoClip)) {
+            Ok(()) => {
+                let n = self.state.set.len();
+                self.last_error = None;
+                self.note = Some(format!("{v}: {n} clip{} split", if n == 1 { "" } else { "s" }));
+            }
+            Err(EditError::NoClip) => {
+                self.last_error = Some(if v == "split-all" { "split-all: no clip under the playhead" } else { "split-sel: no selected clip under the playhead" }.to_string());
+            }
+            Err(e) => self.last_error = Some(format!("{v}: {e}")),
         }
         Some(true)
     }

@@ -3936,7 +3936,7 @@ fn striarazorall_face_words() {
     let mut face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
     face.state.seek(22);
     assert!(face.verb("split-all"));
-    assert_eq!(face.last_error.take(), Some(format!("split-all: {}", timeline_core::EditError::NoClip)));
+    assert_eq!(face.last_error.take(), Some("split-all: no clip under the playhead".to_string())); // STRIARAZORNOTE (SR9469): the nothing-to-cut refusal reads true on the face
     assert_eq!((face.state.undo_depth(), &face.state.timeline), (0, &tl));
     face.state.seek(12);
     assert!(face.verb("split-all"));
@@ -4015,4 +4015,43 @@ fn striarazorkernel_keys_and_help() {
     assert_eq!(marks.0, "Ctrl+Shift+M / Meta+Shift+M / `");
     assert_ne!(marks.1, "split-marks", "a phrase, not the word");
     println!("striarazorkernel: # split-all, Ctrl/Meta+Shift+M and ` split-marks; help rows {:?} {:?}", all, marks);
+}
+
+// ---- STRIARAZORNOTE (LEDGER SR9469): split-all / split-sel name what they cut on the face note (named tail block) ----
+
+/// `split-all` / `split-sel` leave a face note with the count they cut (not an error), and their nothing-to-cut refusal
+/// reads true on the message line; the chord and the `#` text key reach the same word and the same note.
+#[test]
+fn striarazornote_face_notes() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (tl, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.seek(22);
+    assert!(face.verb("split-all"));
+    assert_eq!((face.last_error.take().as_deref(), face.note.as_deref()), (Some("split-all: no clip under the playhead"), None));
+    assert_eq!((face.state.undo_depth(), &face.state.timeline), (0, &tl));
+    assert!(face.verb("split-sel"));
+    assert_eq!(face.last_error.take().as_deref(), Some("split-sel: no selected clip under the playhead"));
+    face.state.seek(12);
+    assert!(face.verb("split-all"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("split-all: 2 clips split")));
+    assert_eq!(face.message_text().as_deref(), Some("split-all: 2 clips split"));
+    assert_eq!(face.state.undo_depth(), 1);
+
+    let (tl, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.seek(12);
+    assert_eq!(face.state.select(0, 1), Ok(()));
+    assert!(face.verb("split-sel"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("split-sel: 1 clip split")));
+    assert_eq!((face.state.timeline.tracks[0].clips.len(), face.state.timeline.tracks[1].clips.len()), (4, 3));
+
+    for msg in [bandy::SMessage::BrowserKey("Ctrl+Shift+K".into()), bandy::SMessage::BrowserText("#".into())] {
+        let (tl, src) = synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        face.state.seek(12);
+        assert!(face.on(&msg));
+        assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("split-all: 2 clips split")), "{msg:?}");
+    }
+    println!("striarazornote: split-all at 12 -> note 'split-all: 2 clips split'; split-sel -> '1 clip split'; refusals read true");
 }
