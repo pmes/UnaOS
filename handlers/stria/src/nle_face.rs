@@ -3304,7 +3304,7 @@ pub fn db_words(cdb: i32) -> String {
 
 /// The message line after a gain / fade word: `gain <db_words>` or `fade-in <n>, fade-out <m>` (ticks).
 fn audio_line(word: &str, c: &Clip, set: &[Clip]) -> String { // STRIAFADESLINE (SR9254): the selection's clips (file tail)
-    if word.starts_with("gain") { format!("gain {}", db_words(c.gain_cdb)) } else { fades_words(c, set) } // STRIAFADESLINE (SR9254): ` on <n> clips` / `fades differ on <n> clips` (file tail)
+    if word.starts_with("gain") { set_words(format!("gain {}", db_words(c.gain_cdb)), "gain differs", set.len(), set.iter().all(|k| k.gain_cdb == c.gain_cdb)) } else { fades_words(c, set) } // STRIAGAINSLINE (SR9267): the gain line names the set; STRIAFADESLINE (SR9254): ` on <n> clips` / `fades differ on <n> clips` (file tail)
 }
 
 // ---- STRIAFADESLINE (LEDGER SR9254): the set's fades on the message line and the fade-both chord (named tail block) ----
@@ -3322,15 +3322,7 @@ impl Face {
 /// The fade half of [`audio_line`]: `fade-in <n>, fade-out <m>` for the primary `c`, plus ` on <k> clips` when the set
 /// holds k >= 2 clips all with those fades, or `fades differ on <k> clips` when they differ.
 fn fades_words(c: &Clip, set: &[Clip]) -> String {
-    let line = format!("fade-in {}, fade-out {}", c.fade_in, c.fade_out);
-    if set.len() <= 1 {
-        return line;
-    }
-    if set.iter().all(|k| (k.fade_in, k.fade_out) == (c.fade_in, c.fade_out)) {
-        format!("{line} on {} clips", set.len())
-    } else {
-        format!("fades differ on {} clips", set.len())
-    }
+    set_words(format!("fade-in {}, fade-out {}", c.fade_in, c.fade_out), "fades differ", set.len(), set.iter().all(|k| (k.fade_in, k.fade_out) == (c.fade_in, c.fade_out))) // STRIAGAINSLINE (SR9267): the three cases live in `set_words`
 }
 
 #[cfg(test)]
@@ -3347,7 +3339,46 @@ mod striafadesline_tests {
         assert_eq!(fades_words(&a, &[a, a]), "fade-in 2, fade-out 3 on 2 clips");
         assert_eq!(fades_words(&a, &[a, b, a]), "fades differ on 3 clips");
         assert_eq!(audio_line("fade-both", &a, &[a, a]), "fade-in 2, fade-out 3 on 2 clips");
-        assert_eq!(audio_line("gain", &a, &[a, b]), "gain 0.0 dB", "the gain line is unchanged");
+        assert_eq!(audio_line("gain", &a, &[a, b]), "gain 0.0 dB on 2 clips", "the gain line names the set"); // STRIAGAINSLINE (SR9267)
+    }
+}
+
+// ---- STRIAGAINSLINE (LEDGER SR9267): the set's gains on the message line (named tail block) ----
+// `audio_line` (THE one writer) names the selection's set after a gain word as STRIAFADESLINE does after a fade word: the
+// three cases (one clip / all equal / differing) live in ONE helper, `set_words`, which both the gain branch and
+// `fades_words` call. `gain+` / `gain-` step every clip by its own gain (`EditorState::gain_set`), so a set whose gains
+// differed reads `gain differs on <n> clips`; an absolute `gain [<dB>]` reads `gain <dB> on <n> clips`.
+
+/// A set's message line: `line` (the primary's) for a set of at most one clip, `<line> on <n> clips` when every clip of
+/// the set shares the primary's value (`same`), else `<differ> on <n> clips`.
+fn set_words(line: String, differ: &str, n: usize, same: bool) -> String {
+    if n <= 1 {
+        line
+    } else if same {
+        format!("{line} on {n} clips")
+    } else {
+        format!("{differ} on {n} clips")
+    }
+}
+
+#[cfg(test)]
+mod striagainsline_tests {
+    use super::*;
+    use timeline_core::SourceId;
+
+    #[test]
+    fn striagainsline_set_words_and_gain_line() {
+        let clip = |g: i32, fi: i64| Clip { gain_cdb: g, fade_in: fi, ..Clip::new(SourceId(0), 0, 10, 0) };
+        let (a, b) = (clip(100, 2), clip(-300, 2));
+        assert_eq!(set_words("x".into(), "y", 0, false), "x");
+        assert_eq!(set_words("x".into(), "y", 1, false), "x", "a one-clip set reads as today");
+        assert_eq!(set_words("x".into(), "y", 2, true), "x on 2 clips");
+        assert_eq!(set_words("x".into(), "y", 3, false), "y on 3 clips");
+        assert_eq!(audio_line("gain+", &a, &[]), "gain +1.0 dB");
+        assert_eq!(audio_line("gain+", &a, &[a]), "gain +1.0 dB", "one clip unchanged");
+        assert_eq!(audio_line("gain+", &a, &[a, a]), "gain +1.0 dB on 2 clips");
+        assert_eq!(audio_line("gain-", &a, &[a, b, a]), "gain differs on 3 clips");
+        assert_eq!(audio_line("fade-in", &a, &[a, b]), "fade-in 2, fade-out 0 on 2 clips", "equal fades, differing gains");
     }
 }
 

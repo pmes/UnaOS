@@ -4777,7 +4777,7 @@ fn striamultiselect_shift_click_two_clips_gain_steps_both_one_undo() {
     assert!(face.verb("gain+"));
     let g = |f: &stria::nle_face::Face| f.state.timeline.tracks.iter().map(|t| t.clips.iter().map(|c| c.gain_cdb).collect::<Vec<_>>()).collect::<Vec<_>>();
     assert_eq!(g(&face), vec![vec![0, 100, 0], vec![0, 0, 100]], "both selected clips stepped, the rest unity");
-    assert_eq!(face.last_error.take().as_deref(), Some("gain +1.0 dB"));
+    assert_eq!(face.last_error.take().as_deref(), Some("gain +1.0 dB on 2 clips")); // STRIAGAINSLINE (SR9267): the line names the set
     assert_eq!(face.state.undo_depth(), 1, "ONE commit for the set");
     assert!(face.verb("gain -2"));
     assert_eq!(g(&face), vec![vec![0, -200, 0], vec![0, 0, -200]]);
@@ -21277,3 +21277,31 @@ fn striacliponkernel_paint_preview_one_view_per_edit() {
     println!("striacliponkernel: preview views 1 (none off) -> 2 (clip off) -> 3 (undo), stills equal preview");
 }
 
+// ---- STRIAGAINSLINE (LEDGER SR9267): the set's gains on the message line (named tail block) ----
+// A click gains V1's B alone (a one-clip line, unchanged); a shift-click adds A1's A to NLE2c's set; `gain+` steps both by
+// their own gains (`gain differs on 2 clips`), an absolute `gain -2` evens them (`gain -2.0 dB on 2 clips`).
+
+#[test]
+fn striagainsline_set_gain_line() {
+    let (tl, src) = stria::nle_face::synth_fixture();
+    let mut face = stria::nle_face::Face::new(stria::nle_face::EditorState::new(tl), src, (320, 160), stria::nle_face::PixelOrder::Rgba, false);
+    let g = |f: &stria::nle_face::Face| f.state.timeline.tracks.iter().map(|t| t.clips.iter().map(|c| c.gain_cdb).collect::<Vec<_>>()).collect::<Vec<_>>();
+    let (x, y) = face.layout().point(0, 15); // V1's B[0,10)@10
+    face.on(&nle3eslipdrag_btn(true, x, y, 0));
+    face.on(&nle3eslipdrag_btn(false, x, y, 0));
+    assert!(face.verb("gain -3"));
+    assert_eq!(face.last_error.take().as_deref(), Some("gain -3.0 dB"), "a one-clip line reads as today");
+    let (x, y) = face.layout().point(1, 30); // A1's A[23,33)@25
+    face.on(&nle3eslipdrag_btn(true, x, y, bandy::MOD_SHIFT));
+    face.on(&nle3eslipdrag_btn(false, x, y, bandy::MOD_SHIFT));
+    assert_eq!((face.state.selection, face.state.set.clone()), (Some((1, 2)), vec![(0, 1), (1, 2)]));
+    assert!(face.verb("gain+"));
+    assert_eq!(g(&face), vec![vec![0, -200, 0], vec![0, 0, 100]], "each clip stepped by its own gain");
+    assert_eq!(face.last_error.take().as_deref(), Some("gain differs on 2 clips"));
+    assert!(face.verb("gain -2"));
+    assert_eq!(g(&face), vec![vec![0, -200, 0], vec![0, 0, -200]]);
+    assert_eq!(face.last_error.take().as_deref(), Some("gain -2.0 dB on 2 clips"));
+    assert_eq!(face.state.undo_depth(), 3, "one undo step per word");
+    assert!(face.verb("undo"));
+    assert_eq!(g(&face), vec![vec![0, -200, 0], vec![0, 0, 100]]);
+}
