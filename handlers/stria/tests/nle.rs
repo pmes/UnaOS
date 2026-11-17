@@ -20050,7 +20050,7 @@ fn striabinsort_click_reads_the_shown_order() {
     assert_eq!(face.last_error.take(), Some(format!("insert C 0 25: {}", EditError::NoTrack)), "slot 0 is C, shortest");
     assert!(face.verb("bin-filter B"));
     assert_eq!(face.bin_top(), 1, "one shown row leaves a slot: the header shows");
-    assert!(!striabinsort_click(&mut face, 0), "the header slot is no row");
+    assert!(striabinsort_click(&mut face, 0), "the header slot cycles the order (SR9240)"); // STRIABINSORTMORE (SR9240): a header click is bare `bin-sort` (file tail)
     face.state.deselect();
     face.state.seek(15);
     assert!(striabinsort_click(&mut face, 1));
@@ -20739,4 +20739,58 @@ fn striarazorkernel_keys_and_help() {
     assert_eq!(marks.0, "Ctrl+Shift+M / Meta+Shift+M / `");
     assert_ne!(marks.1, "split-marks", "a phrase, not the word");
     println!("striarazorkernel: # split-all, Ctrl/Meta+Shift+M and ` split-marks; help rows {:?} {:?}", all, marks);
+}
+
+// ---- STRIABINSORTMORE (LEDGER SR9240): the bin's direction, field filter and header click on the face (named tail block) ----
+// `bin-sort <order> desc` and a repeated order reverse THE shown order, `bin-filter reel:` / `kind:` narrow by one field,
+// and a click on the header's free slot cycles the order: all view words, no undo step, not dirty. Written, not run here.
+
+#[test]
+fn striabinsortmore_desc_word_and_repeat_toggle() {
+    let (mut face, tl) = striabinsort_face();
+    assert!(face.verb("bin-sort dur"));
+    assert_eq!(striabinsort_reels(&face), ["C", "A", "B"]);
+    assert!(face.verb("bin-sort dur"));
+    assert_eq!(striabinsort_reels(&face), ["A", "B", "C"], "a repeat reverses; the tie A, B keeps document order");
+    assert_eq!(face.bin_view().header().as_deref(), Some("sort: dur desc"));
+    assert!(face.verb("bin-sort name desc"));
+    assert_eq!(striabinsort_reels(&face), ["C", "B", "A"]);
+    assert!(face.verb("bin-sort doc"));
+    assert!(face.bin_view().is_default(), "doc resets to the document order, ascending");
+    assert!(face.verb("bin-sort dur up"));
+    assert_eq!(face.last_error.take().as_deref(), Some("bin-sort: unknown order dur up (doc|name|dur|kind)"));
+    assert_eq!((&face.state.timeline, face.state.undo_depth(), face.dirty()), (&tl, 0, false), "a view, not an edit");
+    println!("striabinsortmore: bin-sort dur twice -> A B C (desc); name desc -> C B A; doc resets");
+}
+
+#[test]
+fn striabinsortmore_header_click_cycles_and_inserts_nothing() {
+    let (mut face, tl) = striabinsort_face();
+    assert!(face.verb("bin-filter b"));
+    assert_eq!(face.bin_top(), 1, "one shown row leaves a slot: the header shows");
+    assert!(striabinsort_click(&mut face, 0), "the header slot");
+    assert_eq!(face.bin_view().header().as_deref(), Some("sort: name  filter: b"), "doc -> name");
+    assert!(face.verb("bin-sort name desc"));
+    assert!(striabinsort_click(&mut face, 0));
+    assert_eq!((face.bin_view().sort.name(), face.bin_view().desc), ("dur", false), "the cycle is ascending");
+    assert!(face.verb("bin-filter"));
+    assert_eq!(face.bin_top(), 0, "three rows on three slots: no header, so no header click");
+    assert!(face.last_error.is_none(), "{:?}", face.last_error);
+    assert_eq!((&face.state.timeline, face.state.undo_depth(), face.dirty()), (&tl, 0, false), "the header click inserted nothing");
+    println!("striabinsortmore: header click cycles doc -> name, name desc -> dur ascending; no undo step");
+}
+
+#[test]
+fn striabinsortmore_field_filter_on_the_face() {
+    let (mut face, tl) = striabinsort_face();
+    assert!(face.verb("bin-filter reel:c"));
+    assert_eq!(striabinsort_reels(&face), ["C"]);
+    assert!(face.verb("bin-filter kind:av"));
+    assert_eq!(striabinsort_reels(&face), ["A", "B"]);
+    assert!(face.verb("bin-filter kind:-"));
+    assert_eq!(striabinsort_reels(&face), ["C"], "the unused reel");
+    assert_eq!(face.bin_view().header().as_deref(), Some("filter: kind:-"), "the header names the field");
+    assert!(face.verb("bin-filter a"));
+    assert_eq!(striabinsort_reels(&face), ["A"], "bare text keeps the reel-or-facts meaning");
+    assert_eq!((&face.state.timeline, face.state.undo_depth(), face.dirty()), (&tl, 0, false));
 }

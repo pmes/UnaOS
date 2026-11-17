@@ -9546,20 +9546,20 @@ impl BinSort {
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct BinView {
     pub sort: BinSort,
-    pub filter: alloc::string::String,
+    pub filter: alloc::string::String, pub desc: bool, // STRIABINSORTMORE (SR9240): the direction, descending when set (file tail)
 }
 
 impl BinView {
     /// Document order, no filter.
     pub fn is_default(&self) -> bool {
-        self.sort == BinSort::Doc && self.filter.is_empty()
+        self.sort == BinSort::Doc && self.filter.is_empty() && !self.desc // STRIABINSORTMORE (SR9240): ascending too (file tail)
     }
     /// The header's text: `sort: <order>` and / or `filter: <text>` (the parts not default, two spaces apart); `None`
     /// for the default view.
     pub fn header(&self) -> Option<alloc::string::String> {
         let mut parts: Vec<alloc::string::String> = Vec::new();
-        if self.sort != BinSort::Doc {
-            parts.push(alloc::format!("sort: {}", self.sort.name()));
+        if self.sort != BinSort::Doc || self.desc { // STRIABINSORTMORE (SR9240): a reversed document order is named too (file tail)
+            parts.push(alloc::format!("sort: {}{}", self.sort.name(), if self.desc { " desc" } else { "" })); // STRIABINSORTMORE (SR9240): the direction (file tail)
         }
         if !self.filter.is_empty() {
             parts.push(alloc::format!("filter: {}", self.filter));
@@ -9584,16 +9584,16 @@ fn bin_kind_rank(k: BinKind) -> u8 {
 pub fn bin_shown(tl: &Timeline, bv: Option<&BinView>, facts: Option<&dyn Fn(crate::SourceId) -> Option<alloc::string::String>>) -> Vec<(usize, BinRow)> {
     let mut rows: Vec<(usize, BinRow)> = bin_rows(tl).into_iter().enumerate().collect();
     let Some(v) = bv else { return rows };
-    let needle = v.filter.to_ascii_lowercase();
+    let (field, needle) = bin_filter_field(v.filter.as_str()); // STRIABINSORTMORE (SR9240): a `reel:` / `kind:` field prefix (file tail)
     if !needle.is_empty() {
         let has = |s: &str| s.to_ascii_lowercase().contains(needle.as_str());
-        rows.retain(|(_, r)| has(r.reel.as_str()) || facts.and_then(|f| f(r.src)).is_some_and(|t| has(t.as_str())));
+        rows.retain(|(_, r)| field.keeps(r, &has, facts)); // STRIABINSORTMORE (SR9240): the field's rows; no prefix is the reel or its facts (file tail)
     }
     match v.sort {
-        BinSort::Doc => {}
-        BinSort::Name => rows.sort_by(|a, b| a.1.reel.cmp(&b.1.reel)),
-        BinSort::Dur => rows.sort_by_key(|r| r.1.duration),
-        BinSort::Kind => rows.sort_by_key(|r| bin_kind_rank(r.1.kind)),
+        BinSort::Doc => if v.desc { rows.reverse() }, // STRIABINSORTMORE (SR9240): the reversed document order (file tail)
+        BinSort::Name => rows.sort_by(|a, b| bin_dir(v, a.1.reel.cmp(&b.1.reel))), // STRIABINSORTMORE (SR9240): stable both ways (file tail)
+        BinSort::Dur => rows.sort_by(|a, b| bin_dir(v, a.1.duration.cmp(&b.1.duration))), // STRIABINSORTMORE (SR9240): stable both ways (file tail)
+        BinSort::Kind => rows.sort_by(|a, b| bin_dir(v, bin_kind_rank(a.1.kind).cmp(&bin_kind_rank(b.1.kind)))), // STRIABINSORTMORE (SR9240): stable both ways (file tail)
     }
     rows
 }
@@ -9654,7 +9654,7 @@ mod striabinsort_tests {
     }
 
     fn view(sort: BinSort, filter: &str) -> BinView {
-        BinView { sort, filter: alloc::string::String::from(filter) }
+        BinView { sort, filter: alloc::string::String::from(filter), desc: false } // STRIABINSORTMORE (SR9240): ascending (file tail)
     }
 
     fn reels(rows: &[(usize, BinRow)]) -> Vec<&str> {
@@ -9990,4 +9990,193 @@ mod striatargetheader_tests {
 /// STRIACLIPOFFMORE: `label` with ` off` appended when `off`; `label` itself otherwise.
 pub fn off_label(label: alloc::string::String, off: bool) -> alloc::string::String {
     if off { alloc::format!("{label} off") } else { label }
+// ---- STRIABINSORTMORE (LEDGER SR9240): the bin's direction, field filter and header click (named tail block) ----
+// SR9214's one shown order gains a direction ([`BinView::desc`]: every order's comparator reversed through [`bin_dir`], the
+// sort still stable so ties keep document order; `doc` desc is the reversed document order), the order word takes `desc`
+// and a repeat of the current order toggles it ([`BinView::sort_word`]; `doc` never toggles: it is the reset word), the
+// filter text may name ONE field (`reel:<text>`, `kind:<text>`; bare text keeps the reel-or-facts meaning), and a click
+// on the header's own slot ([`bin_header_hit`]; the header only takes a FREE slot) cycles the order on the face.
+
+/// `o` in the view's direction: reversed when descending.
+pub fn bin_dir(v: &BinView, o: core::cmp::Ordering) -> core::cmp::Ordering {
+    if v.desc { o.reverse() } else { o }
+}
+
+impl BinView {
+    /// The order word's rest (`<order> [desc]`, split on spaces or `:`) under this view: `Some((order, desc))`. Without
+    /// `desc`, the current order repeated (not `doc`) toggles the direction; any other order, or `doc`, is ascending.
+    /// `None` for an unknown order, a second word other than `desc`, or a third word.
+    pub fn sort_word(&self, rest: &str) -> Option<(BinSort, bool)> {
+        let mut w = rest.split(|c: char| c == ' ' || c == ':').filter(|s| !s.is_empty());
+        let s = BinSort::named(w.next()?)?;
+        let desc = match w.next() {
+            None => s != BinSort::Doc && s == self.sort && !self.desc,
+            Some("desc") => true,
+            Some(_) => return None,
+        };
+        if w.next().is_some() {
+            return None;
+        }
+        Some((s, desc))
+    }
+}
+
+/// The field a bin filter text names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BinField {
+    /// No prefix: the reel or its facts (SR9214's meaning).
+    Any,
+    /// `reel:`: the reel name only.
+    Reel,
+    /// `kind:`: the kind's name (V / A / AV / -), so `kind:v` is every row with video and `kind:a` every row with audio.
+    Kind,
+}
+
+impl BinField {
+    /// Whether row `r` is kept, `has` the needle's case-insensitive substring test.
+    pub fn keeps(self, r: &BinRow, has: &dyn Fn(&str) -> bool, facts: Option<&dyn Fn(crate::SourceId) -> Option<alloc::string::String>>) -> bool {
+        match self {
+            BinField::Any => has(r.reel.as_str()) || facts.and_then(|f| f(r.src)).is_some_and(|t| has(t.as_str())),
+            BinField::Reel => has(r.reel.as_str()),
+            BinField::Kind => has(r.kind.name()),
+        }
+    }
+}
+
+/// A filter text's field and its lowercased needle: a `reel:` / `kind:` prefix (ASCII case-insensitive) names the field
+/// and the rest, trimmed, is the needle; any other text is [`BinField::Any`] with the whole text.
+pub fn bin_filter_field(f: &str) -> (BinField, alloc::string::String) {
+    let low = f.to_ascii_lowercase();
+    for (p, field) in [("reel:", BinField::Reel), ("kind:", BinField::Kind)] {
+        if let Some(n) = low.strip_prefix(p) {
+            return (field, alloc::string::String::from(n.trim()));
+        }
+    }
+    (BinField::Any, low)
+}
+
+/// Whether `(x, y)` on a `w` x `h` bin is the header's slot: the header shows (`top` > 0, [`bin_top`]) and the point is on
+/// the canvas inside slot 0.
+pub fn bin_header_hit(w: u32, h: u32, x: f64, y: f64, top: usize) -> bool {
+    top > 0 && x >= 0.0 && y >= 0.0 && x < w as f64 && y < h as f64 && y < BIN_ROW_H as f64
+}
+
+#[cfg(test)]
+mod striabinsortmore_tests {
+    use super::*;
+    use crate::{Clip, SourceId, Timeline};
+
+    /// Records every label the painter draws.
+    struct Rec(Vec<alloc::string::String>);
+
+    impl Text for Rec {
+        fn text(&mut self, _c: &mut Canvas, s: &str, _x: f32, _baseline: f32, _clip: (i32, i32)) {
+            self.0.push(alloc::string::String::from(s));
+        }
+    }
+
+    /// C (50, on V1), a (10, on A1), B (30, on no track), SHOT (20, on V1) at 25 fps.
+    fn tl() -> Timeline {
+        let mut tl = Timeline::new(25);
+        let c = tl.add_source("C", 50);
+        let a = tl.add_source("a", 10);
+        tl.add_source("B", 30);
+        let s = tl.add_source("SHOT", 20);
+        tl.add_track(Kind::Video);
+        tl.add_track(Kind::Audio);
+        tl.tracks[0].clips = alloc::vec![Clip::new(c, 0, 10, 0), Clip::new(s, 0, 10, 10)];
+        tl.tracks[1].clips = alloc::vec![Clip::new(a, 0, 10, 0)];
+        tl
+    }
+
+    type Facts<'a> = &'a dyn Fn(SourceId) -> Option<alloc::string::String>;
+
+    fn facts(id: SourceId) -> Option<alloc::string::String> {
+        (id == SourceId(2)).then(|| alloc::string::String::from("seq 1..=30 4x4 @25"))
+    }
+
+    fn view(sort: BinSort, filter: &str, desc: bool) -> BinView {
+        BinView { sort, filter: alloc::string::String::from(filter), desc }
+    }
+
+    fn reels(tl: &Timeline, v: &BinView, f: Option<Facts>) -> alloc::string::String {
+        bin_shown(tl, Some(v), f).iter().map(|r| r.1.reel.as_str()).collect::<Vec<_>>().join(" ")
+    }
+
+    #[test]
+    fn striabinsortmore_desc_reverses_stably() {
+        let tl = tl();
+        assert_eq!(reels(&tl, &view(BinSort::Doc, "", true), None), "SHOT B a C");
+        assert_eq!(reels(&tl, &view(BinSort::Name, "", true), None), "a SHOT C B");
+        assert_eq!(reels(&tl, &view(BinSort::Dur, "", true), None), "C B SHOT a");
+        assert_eq!(reels(&tl, &view(BinSort::Kind, "", true), None), "B a C SHOT", "unused, A, then V with C, SHOT in document order");
+        assert_eq!(reels(&tl, &view(BinSort::Dur, "", false), None), "a SHOT B C", "ascending is SR9214's order");
+        let rows = bin_shown(&tl, Some(&view(BinSort::Dur, "", true)), None);
+        assert_eq!(rows[0].0, 0, "the row keeps its source index");
+    }
+
+    #[test]
+    fn striabinsortmore_sort_word_repeat_toggles() {
+        let d = BinView::default();
+        assert_eq!(d.sort_word("dur"), Some((BinSort::Dur, false)));
+        let dur = view(BinSort::Dur, "", false);
+        assert_eq!(dur.sort_word("dur"), Some((BinSort::Dur, true)), "a repeat reverses");
+        assert_eq!(view(BinSort::Dur, "", true).sort_word("dur"), Some((BinSort::Dur, false)), "and back");
+        assert_eq!(dur.sort_word("name"), Some((BinSort::Name, false)));
+        assert_eq!(d.sort_word("dur desc"), Some((BinSort::Dur, true)));
+        assert_eq!(d.sort_word("dur:desc"), Some((BinSort::Dur, true)), "the witness's token joins with ':'");
+        assert_eq!(d.sort_word("doc"), Some((BinSort::Doc, false)), "doc never toggles");
+        assert_eq!(view(BinSort::Doc, "", true).sort_word("doc"), Some((BinSort::Doc, false)), "doc resets");
+        assert_eq!(d.sort_word("doc desc"), Some((BinSort::Doc, true)));
+        assert_eq!(d.sort_word("dur up"), None);
+        assert_eq!(d.sort_word("dur desc x"), None);
+        assert_eq!(d.sort_word("size"), None);
+    }
+
+    #[test]
+    fn striabinsortmore_field_filter_reel_kind() {
+        let tl = tl();
+        let f = Some(&facts as Facts);
+        assert_eq!(reels(&tl, &view(BinSort::Doc, "reel:sh", false), f), "SHOT");
+        assert_eq!(reels(&tl, &view(BinSort::Doc, "REEL:a", false), f), "a");
+        assert_eq!(reels(&tl, &view(BinSort::Doc, "reel:seq", false), f), "", "reel: reads no facts");
+        assert_eq!(reels(&tl, &view(BinSort::Doc, "seq", false), f), "B", "bare text keeps the reel or its facts");
+        assert_eq!(reels(&tl, &view(BinSort::Doc, "kind:v", false), f), "C SHOT");
+        assert_eq!(reels(&tl, &view(BinSort::Doc, "kind:a", false), f), "a");
+        assert_eq!(reels(&tl, &view(BinSort::Doc, "kind:-", false), f), "B");
+        assert_eq!(reels(&tl, &view(BinSort::Doc, "kind:av", false), f), "");
+        assert_eq!(reels(&tl, &view(BinSort::Doc, "reel:", false), f), "C a B SHOT", "an empty needle keeps every row");
+        assert_eq!(bin_filter_field("Kind: V "), (BinField::Kind, alloc::string::String::from("v")));
+        assert_eq!(bin_filter_field("Shot"), (BinField::Any, alloc::string::String::from("shot")));
+    }
+
+    #[test]
+    fn striabinsortmore_header_names_direction_and_field() {
+        assert_eq!(view(BinSort::Name, "reel:b", true).header().as_deref(), Some("sort: name desc  filter: reel:b"));
+        assert_eq!(view(BinSort::Doc, "", true).header().as_deref(), Some("sort: doc desc"));
+        assert!(!view(BinSort::Doc, "", true).is_default());
+        assert_eq!(view(BinSort::Dur, "", false).header().as_deref(), Some("sort: dur"));
+        assert!(view(BinSort::Doc, "", false).is_default());
+    }
+
+    #[test]
+    fn striabinsortmore_header_hit_only_on_its_slot() {
+        assert!(bin_header_hit(120, 100, 5.0, 1.0, 1));
+        assert!(!bin_header_hit(120, 100, 5.0, 1.0, 0), "no header shown");
+        assert!(!bin_header_hit(120, 100, 5.0, BIN_ROW_H as f64 + 1.0, 1), "slot 1 is a row");
+        assert!(!bin_header_hit(120, 100, -1.0, 1.0, 1));
+        assert!(!bin_header_hit(120, 100, 120.0, 1.0, 1));
+    }
+
+    #[test]
+    fn striabinsortmore_paint_default_unchanged() {
+        let tl = tl();
+        let want = paint_bin(&tl, 200, 100, Order::Rgba, None, None, None);
+        assert_eq!(paint_bin(&tl, 200, 100, Order::Rgba, None, None, Some(&view(BinSort::Doc, "", false))), want);
+        let mut rec = Rec(Vec::new());
+        paint_bin(&tl, 200, 100, Order::Rgba, Some(&mut rec as &mut dyn Text), None, Some(&view(BinSort::Dur, "", true)));
+        assert_eq!(rec.0[0], "sort: dur desc", "a free slot: the header names the direction");
+        assert_eq!(rec.0[1], "C  00:00:02:00  V");
+        assert_eq!(rec.0.len(), 5);
+    }
 }

@@ -4685,3 +4685,29 @@ mod striatransitionallmore_tests {
         println!("striatransitionallmore: buttons {:?}; notes gained / lost 1", &ids[n - 3..]);
     }
 }
+
+// ---- STRIABINSORTMORE (LEDGER SR9240): the witness's binview names the direction and the field (named tail block) ----
+#[cfg(test)]
+mod striabinsortmore_tests {
+    use super::*;
+
+    fn bin_cli() -> Cli {
+        Cli { edl: None, synth: true, fps: 25, srcs: Vec::new(), size: (320, 160), script: None, out: None, labels: false, two: false, split: true, mute: false, bin: true }
+    }
+
+    /// `bin-sort:name:desc` + `bin-filter:reel:b` (the token joins its rest with ':', the order word splits on it) narrow the
+    /// witness's bin to B and name the view `sort: name desc  filter: reel:b`; a repeated `bin-sort:name` turns ascending.
+    #[test]
+    fn striabinsortmore_binview_names_direction_and_field() {
+        let c = bin_cli();
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = route(&c, Face::new(EditorState::new(tl), src, c.size, PixelOrder::Rgba, false));
+        let errors = drive(&mut face, "bin-sort:name:desc,bin-filter:reel:b");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(bin_json(&c, &face), r#","bin":[{"reel":"B","dur":"00:00:02:00","kind":"AV"}],"binview":"sort: name desc  filter: reel:b""#);
+        drive(&mut face, "bin-filter,bin-sort:name");
+        assert_eq!(bin_json(&c, &face), r#","bin":[{"reel":"A","dur":"00:00:02:00","kind":"AV"},{"reel":"B","dur":"00:00:02:00","kind":"AV"}],"binview":"sort: name""#);
+        assert_eq!(face.state.undo_depth(), 0, "a view, not an edit");
+        println!("striabinsortmore witness: bin-sort:name:desc,bin-filter:reel:b -> bin [B] binview `sort: name desc  filter: reel:b`");
+    }
+}
