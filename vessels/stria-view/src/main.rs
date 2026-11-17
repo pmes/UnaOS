@@ -1095,3 +1095,20 @@ mod striaclippick_tests {
         assert!(f.verb("clip-pick 1") && f.last_error.is_none() && f.state.selection == Some((0, 0)));
     }
 }
+
+// ---- STRIACLIPPICKLAST (LEDGER SR9526): `clip-pick:last` through `--do` (named tail block) ----
+#[cfg(test)]
+mod striaclippicklast_tests {
+    use super::*;
+
+    /// `--do clip-pick:last` reaches the word through the parent's arm (no arm change) and selects V1's last clip
+    /// with no error and no undo step.
+    #[test]
+    fn striaclippicklast_do_last() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let errors = drive(&mut f, "clip-pick:last");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!((f.state.selection, f.state.undo_depth(), f.dirty()), (Some((0, 2)), 0, false), "a view word");
+    }
+}

@@ -3291,11 +3291,11 @@ impl Face {
         let n = tl.tracks[t].clips.len();
         let label = clip_info_track(tl, t);
         let count = format!("{n} clip{} on {label}", if n == 1 { "" } else { "s" });
-        let range = if n == 1 { "1".to_string() } else { format!("1 to {n}") };
+        let range = if n == 1 { "1, first or last".to_string() } else { format!("1 to {n}, first or last") }; // STRIACLIPPICKLAST (SR9526): every range refusal names first and last (file tail)
         let pick = match arg.as_slice() {
             _ if n == 0 => Err(format!("clip-pick: no clip on {label} (0 clips)")),
             [] => Err(format!("clip-pick: needs a clip number, {range} ({count})")),
-            [w] => match w.parse::<usize>() {
+            [w] => match match *w { "first" => Ok(1), "last" => Ok(n), _ => w.parse::<usize>() } { // STRIACLIPPICKLAST (SR9526): first / last name the first and last clip (file tail)
                 Ok(k) if (1..=n).contains(&k) => Ok(k - 1),
                 _ => Err(format!("clip-pick: {w} is not {range} ({count})")),
             },
@@ -3320,3 +3320,10 @@ impl Face {
         Some(true)
     }
 }
+
+// ---- STRIACLIPPICKLAST (LEDGER SR9526): `clip-pick first` / `clip-pick last` (named tail block) ----
+// No new fn: the parent's `Face::clip_pick_word` gains the two words on its parse line (`first` is 1, `last` is the
+// listed track's clip count, then the parent's range check, select through `EditorState::select` and note through
+// `clip_info_note`), and its range line names them, so every range refusal reads `<w> is not 1 to <n>, first or last
+// (<n> clips on <label>)`. An empty track refuses as before (`no clip on <label> (0 clips)`); a view word, no commit.
+// Owed NLE-CLIP-PICK-KEY, NLE-CLIP-PICK-KERNEL (the parent's).
