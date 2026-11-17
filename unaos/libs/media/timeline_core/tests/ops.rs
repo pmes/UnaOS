@@ -6820,4 +6820,48 @@ fn striagapwords_editor_words() {
     st.select(0, 0).unwrap();
     assert_eq!(st.verb("gap-close"), Some(Err(EditError::Gap)), "V1 is covered at 2");
     println!("striagapwords: gap-next 10, gap-select 10..15, gap-close one undo step, the top video track");
+// ---- STRIASELECTSHORT (LEDGER SR9296): the short clips and the next short gap (named tail block) ----
+
+/// V1 A[0,10)@0, B[0,2)@12, A[20,23)@16 (gaps 10..12 len 2, 14..16 len 2); A1 B[0,1)@0, A[0,10)@4 (gap 1..4 len 3).
+/// `select-short 3` selects V1's 2- and A1's 1-tick clips (a timecode of 3 frames agrees) with no undo step and the
+/// timeline unchanged; `select-gaps-short 4` steps 10 (V1) -> 14 (V1) -> wraps to 1 (A1) strictly after the playhead;
+/// nothing shorter and a bad / missing / extra length are refused by name with the selection and the playhead untouched.
+#[test]
+fn striaselectshort_select_short_and_gap_seek() {
+    use timeline_core::editor::EditorState;
+    let mut tl = Timeline::new(25);
+    let a = tl.add_source("A", 100);
+    let b = tl.add_source("B", 60);
+    tl.add_track(Kind::Video);
+    tl.add_track(Kind::Audio);
+    tl.tracks[0].clips = vec![Clip::new(a, 0, 10, 0), Clip::new(b, 0, 2, 12), Clip::new(a, 20, 23, 16)];
+    tl.tracks[1].clips = vec![Clip::new(b, 0, 1, 0), Clip::new(a, 0, 10, 4)];
+    tl.validate().unwrap();
+    assert_eq!(tl.clips_shorter(3), vec![(0, 1), (1, 0)]);
+    assert_eq!((tl.track_label(0), tl.track_label(1), tl.track_label(2)), ("V1".to_string(), "A1".to_string(), "-".to_string()));
+    let mut st = EditorState::new(tl.clone());
+    let d0 = st.undo_depth();
+    assert_eq!(st.verb("select-short 3"), Some(Ok(())));
+    assert_eq!((st.set.clone(), st.selection), (vec![(0, 1), (1, 0)], Some((0, 1))));
+    st.deselect();
+    assert_eq!(st.verb("select-short 00:00:00:03"), Some(Ok(())));
+    assert_eq!(st.set, vec![(0, 1), (1, 0)], "the timecode length is the same 3 ticks");
+    assert_eq!((st.undo_depth(), &st.timeline), (d0, &tl), "a view word: no undo step, the timeline untouched");
+    assert_eq!(st.verb("select-short 1"), Some(Err(EditError::NoShort)));
+    assert_eq!(st.set, vec![(0, 1), (1, 0)], "nothing found leaves the selection");
+    for bad in ["select-short", "select-short 0", "select-short x", "select-short 3 4", "select-gaps-short -2", "select-short 00:00:00:30"] {
+        assert_eq!(st.verb(bad), Some(Err(EditError::ShortLength)), "{bad}");
+    }
+    st.seek(5);
+    assert_eq!(st.verb("select-gaps-short 4"), Some(Ok(())));
+    assert_eq!(st.playhead, 10);
+    assert_eq!(st.verb("select-gaps-short 4"), Some(Ok(())));
+    assert_eq!(st.playhead, 14, "strictly after: a repeat steps on");
+    assert_eq!(st.verb("select-gaps-short 4"), Some(Ok(())));
+    assert_eq!(st.playhead, 1, "wraps to A1's gap");
+    assert_eq!(st.seek_short_gap(4), Ok((0, 10, 2)));
+    assert_eq!(st.verb("select-gaps-short 2"), Some(Err(EditError::NoShort)));
+    assert_eq!(st.playhead, 10, "nothing found leaves the playhead");
+    assert_eq!(st.set, vec![(0, 1), (1, 0)], "the gap word keeps the selection");
+    println!("striaselectshort: select-short 3 -> 2 picks; gaps under 4: 10 -> 14 -> 1");
 }

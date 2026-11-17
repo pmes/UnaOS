@@ -22104,4 +22104,31 @@ fn striathroughmark_face_word() {
     assert_eq!(face.message_text().as_deref(), Some("through marks: off"));
     assert_eq!(face.paint_role(Role::Whole), before, "off: the first paint byte for byte");
     println!("striathroughmark: through-marks on -> paint differs, off -> the same bytes; undo depth {depth}");
+
+// ---- STRIASELECTSHORT (LEDGER SR9296): the flash-frame words on the face, their note (named tail block) ----
+
+/// On the synth fixture (V1 and A1: three 10-tick clips, the gap 20..25): a typed `select-gaps-short 6` moves the playhead
+/// to 20 and the note names `5-tick gap at 20 on V1`; `select-short 11` selects all six clips with its count note; neither
+/// is an undo step or dirties the document; `select-short 10` and `select-short` are named refusals in `last_error`.
+#[test]
+fn striaselectshort_face_notes() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, SURFACE, synth_fixture};
+    use timeline_core::EditError;
+    let typed = |f: &mut Face, w: &str| f.on(&bandy::SMessage::Input { target: SURFACE.into(), text: w.into() });
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    let d0 = face.state.undo_depth();
+    assert!(typed(&mut face, "select-gaps-short 6"));
+    assert_eq!((face.last_error.take(), face.state.playhead), (None, 20));
+    assert_eq!(face.note.as_deref(), Some("select-gaps-short: 5-tick gap at 20 on V1"));
+    assert!(typed(&mut face, "select-short 11"));
+    assert_eq!((face.last_error.take(), face.state.set.len()), (None, 6));
+    assert_eq!(face.note.as_deref(), Some("select-short: 6 clips shorter than 11"));
+    assert_eq!((face.state.undo_depth(), &face.state.timeline), (d0, &tl0), "view words: no undo step, not dirty");
+    assert!(typed(&mut face, "select-short 10"));
+    assert_eq!(face.last_error.take(), Some(format!("select-short: {}", EditError::NoShort)));
+    assert_eq!(face.state.set.len(), 6, "nothing found leaves the selection");
+    assert!(typed(&mut face, "select-short"));
+    assert_eq!(face.last_error.take(), Some(format!("select-short: {}", EditError::ShortLength)));
+    println!("striaselectshort: gap note at 20 on V1, select-short 11 -> 6 clips");
 }
