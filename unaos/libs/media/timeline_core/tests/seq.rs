@@ -189,3 +189,44 @@ fn striakseqrateface_rerate_same_rate_is_none() {
 fn striakseqrateface_rerate_too_fine_is_err() {
     assert!(rerate(None, Some((1, 2)), 3, Timebase { num: 1, den: u64::MAX }).is_err());
 }
+
+// ---- STRIAKSEQHOLD (LEDGER SR9176): the hole pick (named tail block) ----
+// `seq::hold_pick`: the file a reel shows for a number under refuse / hold, over a present probe (the Player's stat).
+
+use timeline_core::seq::hold_pick;
+
+#[test]
+fn striakseqhold_refuse_is_the_number_and_probes_nothing() {
+    let mut probes = 0;
+    assert_eq!(hold_pick(5, 1, 9, false, |_| { probes += 1; false }), 5);
+    assert_eq!(probes, 0, "refuse never probes");
+}
+
+#[test]
+fn striakseqhold_present_is_itself() {
+    assert_eq!(hold_pick(5, 1, 9, true, |_| true), 5);
+}
+
+#[test]
+fn striakseqhold_nearest_below() {
+    assert_eq!(hold_pick(5, 1, 9, true, |m| m == 3 || m == 7), 3, "below before above");
+    assert_eq!(hold_pick(5, 1, 9, true, |m| m != 5), 4);
+}
+
+#[test]
+fn striakseqhold_head_hole_is_next_above() {
+    assert_eq!(hold_pick(2, 1, 9, true, |m| m >= 6), 6);
+}
+
+#[test]
+fn striakseqhold_none_present_is_the_number() {
+    assert_eq!(hold_pick(5, 1, 9, true, |_| false), 5);
+}
+
+#[test]
+fn striakseqhold_bounded_to_first_last() {
+    let mut seen = Vec::new();
+    assert_eq!(hold_pick(5, 3, 7, true, |m| { seen.push(m); false }), 5);
+    assert_eq!(seen, vec![5, 4, 3, 6, 7], "down to first, then up to last, nothing outside");
+    assert_eq!(hold_pick(u64::MAX, u64::MAX - 1, u64::MAX, true, |m| m == u64::MAX - 1), u64::MAX - 1, "no overflow at the top");
+}

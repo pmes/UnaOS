@@ -4208,7 +4208,7 @@ struct SeqReel {
     first: u64,
     last: u64,
     w: u32,
-    h: u32, rate: timeline_core::seq::Rate, // STRIAKSEQRATE (LEDGER SR9125): the reel's rate on the tick, the source's `* UNA SEQRATE` (file tail)
+    h: u32, rate: timeline_core::seq::Rate, hold: bool, // STRIAKSEQHOLD (LEDGER SR9176): the reel's hole policy, read from the model at open (file tail); STRIAKSEQRATE (LEDGER SR9125): the reel's rate on the tick, the source's `* UNA SEQRATE` (file tail)
 }
 
 impl SeqReel {
@@ -4253,7 +4253,7 @@ fn seq_open(reels: &mut Reels, dir: &str, s: &timeline_core::Source) -> Result<b
     if first == u64::MAX {
         return Err(("seq-refused", Some(alloc::format!("reel {}: no frame file in {}/", s.reel, sd))));
     }
-    let mut q = SeqReel { id: s.id, dir: sd, width, suffix, first, last, w: 0, h: 0, rate: timeline_core::seq::rate_tick(timeline_core::seq::source_rate(s), reels.tb).map_err(|()| ("seq-rate", Some(alloc::format!("reel {}: its rate is too fine for the timeline's tick", s.reel))))? }; // STRIAKSEQRATE (LEDGER SR9125): the source's rate folded on the tick (file tail)
+    let mut q = SeqReel { id: s.id, dir: sd, width, suffix, first, last, w: 0, h: 0, hold: false, rate: timeline_core::seq::rate_tick(timeline_core::seq::source_rate(s), reels.tb).map_err(|()| ("seq-rate", Some(alloc::format!("reel {}: its rate is too fine for the timeline's tick", s.reel))))? }; // STRIAKSEQHOLD (LEDGER SR9176): hold off until the model's `seq_holes` folds (NLE-SEQ-KERNEL-HOLDFIELD) (file tail); STRIAKSEQRATE (LEDGER SR9125): the source's rate folded on the tick (file tail)
     if s.duration > q.ticks() { // STRIAKSEQRATE (LEDGER SR9125): ticks at the reel's rate (file tail)
         return Err(("seq-length", Some(alloc::format!("reel {}: the EDL says {} ticks, {}/ holds files {}..={} ({}; a sequence plays one file a tick{})", s.reel, s.duration, q.dir, first, last, q.len(), q.rate.map(|_| alloc::format!(", at{} {} ticks", seq_rate_note(&q), q.ticks())).unwrap_or_default())))); // STRIAKSEQRATE (LEDGER SR9125): the rate it plays at, when set (file tail)
     }
@@ -4285,7 +4285,7 @@ fn seq_frame(reels: &Reels, id: timeline_core::SourceId, src_t: i64, slot: &mut 
     let Some(n) = u64::try_from(src_t).ok().and_then(|k| q.file_at(k)).filter(|&n| n <= q.last) else {
         return Some(Err(("reel-short", Some(alloc::format!("reel {} ran out at source tick {}", id.0, src_t)))));
     };
-    let p = q.path(n);
+    let n = seq_hold_pick(q, n); let p = q.path(n); // STRIAKSEQHOLD (LEDGER SR9176): under hold a missing number shows the nearest present file (file tail)
     let (here, stamp) = seq_stamp(&p); if let Some(f) = seq_kept_get(&q.dir, n, stamp) { return Some(Ok(f)); } if !here { // STRIAKSEQSOUND (LEDGER SR9103): a kept frame of an unchanged file is served without a read or a decode (file tail)
         return Some(Err(("seq-frame-missing", Some(alloc::format!("reel {} frame {} missing ({})", id.0, n, p)))));
     }
@@ -5090,4 +5090,21 @@ fn edit_unchanged(line: String) {
     serial_println!("[nle] {}", line);
     band_note_clear();
     BAND_DIRTY.store(true, Ordering::Release);
+}
+
+// ---- STRIAKSEQHOLD (LEDGER SR9176): the Player's hole pick (named tail block) ----
+// A sequence reel's missing file number under hold shows the nearest present file at or below it, else the nearest above
+// it, else the number itself (its read then refuses it by name, `seq-frame-missing`): timeline_core's `seq::hold_pick`, ONE
+// pure rule, probed here by `seq_stamp`'s one stat per number (no lock held; at most `last - first + 1` stats a held
+// frame). The kept set, read and decode serve the picked file as any file. `SeqReel::hold` is `false` at `seq_open` until
+// the model's `Source::seq_holes` (STRIASEQHOLES SR9137) folds (NLE-SEQ-KERNEL-HOLDFIELD), so today every number is shown
+// as itself and no line changes. Wire: `[nle] seq hold reel <id> frame <n> -> <m>` when a hold moves the pick.
+
+/// File number `n` of reel `q` as the Player shows it: `n` under refuse, else timeline_core's hold pick over present files.
+fn seq_hold_pick(q: &SeqReel, n: u64) -> u64 {
+    let m = timeline_core::seq::hold_pick(n, q.first, q.last, q.hold, |m| seq_stamp(&q.path(m)).0);
+    if m != n {
+        serial_println!("[nle] seq hold reel {} frame {} -> {}", q.id.0, n, m);
+    }
+    m
 }
