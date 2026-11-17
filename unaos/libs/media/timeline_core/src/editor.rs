@@ -6560,5 +6560,20 @@ mod striakbandsave_tests {
             let _ = st.verb(w);
             assert_eq!(edit_note(&st, w), None, "{w}");
         }
+
+// ---- STRIASEQHOLES (LEDGER SR9137): a sequence reel's hole policy as ONE commit (named tail block) ----
+impl EditorState {
+    /// Source `src`'s image-sequence hole policy (`true`: a missing file shows the last present one; `false`: refused by name,
+    /// the default; `edl`'s `* UNA SEQHOLES`), set in ONE commit: undo restores it. The same policy again commits nothing.
+    /// Refused by name: no such source `EditError::NoSource`.
+    pub fn set_seq_holes(&mut self, src: crate::SourceId, hold: bool) -> Result<(), EditError> {
+        let mut tl = self.timeline.clone();
+        let s = tl.sources.iter_mut().find(|s| s.id == src).ok_or(EditError::NoSource)?;
+        if s.seq_holes == hold {
+            return Ok(());
+        }
+        s.seq_holes = hold;
+        self.commit(tl);
+        Ok(())
     }
 }

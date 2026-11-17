@@ -778,4 +778,28 @@ fn striahandlefit_reel_fit_is_the_policy_and_adopt_mixes_letterbox() {
         let mixed = if p == SizePolicy::Adopt { SizePolicy::Letterbox } else { p };
         assert_eq!(tl.reel_fit(SourceId(1), false), mixed, "in a mix: Adopt places as Letterbox");
     }
+// ---- STRIASEQHOLES (LEDGER SR9137): the `* UNA SEQHOLES` line (named tail block) ----
+#[test]
+fn striaseqholes_line_round_trips() {
+    let text = striaseqrateedl_at("* UNA SEQHOLES A hold");
+    let tl = edl::parse(&text, 25).unwrap();
+    let mut want = cut();
+    want.sources[0].seq_holes = true;
+    assert_eq!(tl, want);
+    assert_eq!(edl::write(&tl, "CUT ONE").unwrap(), text, "written right after its SOURCE line, byte exact");
+    let both = striaseqrateedl_at("* UNA SEQRATE A 12\n* UNA SEQHOLES A hold");
+    assert_eq!(edl::write(&edl::parse(&both, 25).unwrap(), "CUT ONE").unwrap(), both, "after the SEQRATE line");
+    assert_eq!(edl::write(&cut(), "CUT ONE").unwrap(), CUT, "holes refused: no SEQHOLES line");
+    println!("striaseqholes: `* UNA SEQHOLES A hold` round-trips byte exact, after SEQRATE");
+}
+
+#[test]
+fn striaseqholes_line_refusals() {
+    for bad in ["* UNA SEQHOLES A", "* UNA SEQHOLES A refuse", "* UNA SEQHOLES A hold x", "* UNA SEQHOLES A Hold", "* UNA SEQHOLES B hold"] {
+        assert_eq!(edl::parse(&striaseqrateedl_at(bad), 25), Err(EdlError::Syntax { line: 5 }), "{bad}");
+    }
+    let twice = striaseqrateedl_at("* UNA SEQHOLES A hold\n* UNA SEQHOLES A hold");
+    assert_eq!(edl::parse(&twice, 25), Err(EdlError::Syntax { line: 6 }), "a second SEQHOLES for one reel");
+    let titled = striaseqrateedl_at("* UNA TITLE A \"Hi\"\n* UNA SEQHOLES A hold");
+    assert_eq!(edl::parse(&titled, 25), Err(EdlError::Syntax { line: 6 }), "a title has no files");
 }

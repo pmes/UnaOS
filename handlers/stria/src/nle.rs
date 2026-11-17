@@ -1491,7 +1491,7 @@ fn seq_size(sources: &Sources, src: SourceId, kind: Kind, r: &mut RenderReport) 
 fn seq_frame(tl: &Timeline, sources: &Sources, run: &mut Option<Vid>, src: SourceId, src_t: i64) -> Result<Option<Frame>, RenderError> {
     let Some(q) = sources.seq(src) else { return Ok(None) };
     *run = None;
-    let r = sources.seq_rate_in(tl, src); let n = u64::try_from(src_t).ok().and_then(|k| q.file_at(k, r)).filter(|&n| n <= q.last).ok_or(RenderError::Short(src))?; // STRIASEQREPORT (SR943): tick to file at the reel's rate (file tail)
+    let r = sources.seq_rate_in(tl, src); let n = u64::try_from(src_t).ok().and_then(|k| q.file_at(k, r)).filter(|&n| n <= q.last).ok_or(RenderError::Short(src))?; let n = q.present(n, tl.source(src).is_some_and(|s| s.seq_holes)); // STRIASEQHOLES (SR9137): under hold a missing file is the nearest present one below it (file tail); STRIASEQREPORT (SR943): tick to file at the reel's rate (file tail)
     if let Some(f) = q.held_frame(n, q.frame_in(src_t, n, r), tl.tb.to_ns(src_t)) { return Ok(Some(f)); } let path = q.path(n); let stamp = seq_stamp(&path); // STRIASEQRATEEDL (SR9053): the frame of an animated file at this tick (file tail); STRIASEQTHREE (SR9022): the file's stamp before its read (file tail); STRIASEQINFO (SR940): a repaint of the kept frame reads no file (file tail)
     let bytes = std::fs::read(&path).map_err(|e| match e.kind() {
         std::io::ErrorKind::NotFound => RenderError::Demux(format!("image sequence reel={} frame {n} missing ({path})", src.0)),
@@ -2267,7 +2267,7 @@ impl Sources {
     /// STRIASEQFACE: [`Sources::summary`] with a sequence reel's rate the effective one against `tl` (the face's message row).
     pub fn summary_in(&self, tl: &Timeline, id: SourceId) -> Option<String> {
         if tl.source(id).is_some_and(|s| s.title.is_some()) { return None; } match self.seq(id) { // STRIASEQIMPORT (SR9122): a title has no reel line, even on an undone import's id
-            Some(q) => Some(q.summary(self.seq_rate_in(tl, id))),
+            Some(q) => Some(format!("{}{}", q.summary(self.seq_rate_in(tl, id)), seq_holes_fact(tl, id))), // STRIASEQHOLES (SR9137): ` holes hold` under hold (file tail)
             None => self.summary(id),
         }
     }
@@ -2432,5 +2432,33 @@ impl Sources {
     pub fn seq_added(&self, id: SourceId) -> Option<(Option<(u64, u64)>, i64)> {
         let q = self.seq(id)?;
         Some((q.rate.map(|r| (r.0, r.3)), q.len()))
+
+// ---- STRIASEQHOLES (LEDGER SR9137): a sequence reel plays through its holes under hold (named tail block) ----
+// A sequence reel's hole policy is the MODEL's (`Source::seq_holes`, `* UNA SEQHOLES`), since `Sources` is shared and
+// immutable. Under hold, [`seq_frame`]'s pick shows the nearest present file at or below a missing number (a stat walk at
+// the pick: a file removed after open counts as missing); the kept-frame cache, `frame_in` and `seq_pick` serve it as they
+// serve any file, so an animated file holds its last canvas. Refuse (the default) leaves the pick as it was: the read names
+// the missing file.
+
+impl Seq {
+    /// STRIASEQHOLES (SR9137): file number `n` as the pick shows it: `n` itself under refuse; under hold the nearest number
+    /// at or below `n` (down to `first`) whose file exists, else `n` (its read then refuses it by name).
+    fn present(&self, n: u64, hold: bool) -> u64 {
+        if !hold {
+            return n;
+        }
+        (self.first..=n).rev().find(|&m| std::fs::metadata(self.path(m)).is_ok()).unwrap_or(n)
+    }
+}
+
+/// STRIASEQHOLES: the reel line's policy token: ` holes hold` when `tl` holds source `id`'s holes, else empty (the default).
+fn seq_holes_fact(tl: &Timeline, id: SourceId) -> &'static str {
+    if tl.source(id).is_some_and(|s| s.seq_holes) { " holes hold" } else { "" }
+}
+
+impl Sources {
+    /// STRIASEQHOLES: `true` when source `id` is an image sequence (the face's `seq-holes` word refuses any other reel).
+    pub(crate) fn is_seq(&self, id: SourceId) -> bool {
+        self.seq(id).is_some()
     }
 }

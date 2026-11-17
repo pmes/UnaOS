@@ -4262,3 +4262,20 @@ fn striapanseekpt_pan_prev_next_seek_view_only() {
         assert_ne!(st.verb(bad).map(|r| r.is_ok()), Some(true), "{bad}");
     }
 }
+
+// ---- STRIASEQHOLES (LEDGER SR9137): a sequence reel's hole policy as one commit (named tail block) ----
+#[test]
+fn striaseqholes_set_seq_holes_one_commit() {
+    let (tl, a, _) = base();
+    assert!(!tl.sources[0].seq_holes, "holes refused by default");
+    let mut st = timeline_core::editor::EditorState::new(tl.clone());
+    st.set_seq_holes(a, true).unwrap();
+    assert!(st.timeline.sources[0].seq_holes);
+    assert_eq!(st.undo_depth(), 1, "one step");
+    st.set_seq_holes(a, true).unwrap();
+    assert_eq!(st.undo_depth(), 1, "the same policy: no step");
+    assert_eq!(st.set_seq_holes(SourceId(9), true), Err(EditError::NoSource));
+    assert_eq!(st.undo_depth(), 1, "a refusal commits nothing");
+    st.undo();
+    assert_eq!(st.timeline, tl, "undo restores the policy");
+}

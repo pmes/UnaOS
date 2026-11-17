@@ -16755,4 +16755,140 @@ fn striakbandsave_face_note_is_edit_note() {
     }
     assert_eq!(timeline_core::editor::edit_note(&face.state, "split"), None);
     println!("striakbandsave: insert / target V2 / target off -> message row == editor::edit_note; split -> no note");
+
+// ---- STRIASEQHOLES (LEDGER SR9137): a sequence reel plays through its holes under hold (named tail block) ----
+// `seq-holes [hold|refuse]` (bare: toggles) commits the selected sequence reel's `Source::seq_holes` in one step; under hold the
+// render's frame pick shows the nearest present file at or below a missing one (an animated file its last canvas), under
+// refuse (the default) the missing file is refused by name as before. The save writes `* UNA SEQHOLES`; the reel line names
+// ` holes hold`.
+
+/// Files 7 (red) and 9 (blue), 8 missing; a face over the 3-tick sequence timeline with its clip selected.
+fn striaseqholes_face(name: &str) -> (Face, Timeline) {
+    let pat = striaimportimagesequence_dir(name, 4, 4, &[(7, [200, 10, 10]), (9, [10, 10, 200])]);
+    let (tl, s) = striaimportimagesequence_tl(3);
+    let mut src = Sources::new(&tl);
+    src.add_sequence(s, &pat).unwrap();
+    let mut face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.select(0, 0).unwrap();
+    (face, tl)
+}
+
+#[test]
+fn striaseqholes_hold_plays_through_the_hole() {
+    let cols = [[200, 10, 10], [10, 10, 200]];
+    let pat = striaimportimagesequence_dir("seqholes-hold", 4, 4, &[(7, cols[0]), (9, cols[1])]);
+    let (mut tl, s) = striaimportimagesequence_tl(3);
+    tl.sources[0].seq_holes = true;
+    let mut src = Sources::new(&tl);
+    src.add_sequence(s, &pat).unwrap();
+    let mut sink = StriaTitleFrames::default();
+    render(&tl, 0..3, &src, &mut sink).unwrap();
+    assert_eq!(sink.0.len(), 3, "no refusal at the hole");
+    for (t, file) in [0usize, 0, 1].into_iter().enumerate() {
+        assert!(sink.0[t].3 == striaimportimagesequence_px(4, 4, cols[file]), "tick {t}: file {}", if file == 0 { 7 } else { 9 });
+    }
+    assert_eq!(src.summary_in(&tl, s).as_deref(), Some("seq 7..=9 4x4 2 of 3 files holes hold"));
+    println!("striaseqholes: files 7, 9 under hold -> ticks 0..3 show 7, 7, 9");
+}
+
+#[test]
+fn striaseqholes_refuse_is_today() {
+    let pat = striaimportimagesequence_dir("seqholes-refuse", 4, 4, &[(7, [1, 2, 3]), (9, [4, 5, 6])]);
+    let (tl, s) = striaimportimagesequence_tl(3);
+    assert!(!tl.sources[0].seq_holes, "refuse is the default");
+    let mut src = Sources::new(&tl);
+    src.add_sequence(s, &pat).unwrap();
+    let e = render(&tl, 0..3, &src, &mut StriaTitleFrames::default()).unwrap_err().to_string();
+    assert!(e.contains("image sequence reel=0 frame 8 missing") && e.contains("frame_0008.png"), "{e}");
+    assert_eq!(src.summary_in(&tl, s).as_deref(), Some("seq 7..=9 4x4 2 of 3 files"), "no policy token by default");
+    println!("striaseqholes: default refuse -> {e}");
+}
+
+#[test]
+fn striaseqholes_word_one_commit_and_undo() {
+    let (mut face, tl) = striaseqholes_face("seqholes-word");
+    assert!(VERBS.contains(&"seq-holes") && VERBS.last() == Some(&"help"), "seq-holes is a transport word, help stays last");
+    assert!(face.verb("seq-holes hold"));
+    assert_eq!(face.last_error, None);
+    assert!(face.state.timeline.sources[0].seq_holes);
+    assert_eq!(face.state.undo_depth(), 1, "one commit");
+    assert!(face.dirty());
+    assert_eq!(face.reel_line().as_deref(), Some("SEQ: seq 7..=9 4x4 2 of 3 files holes hold"));
+    assert!(face.verb("seq-holes hold"));
+    assert_eq!(face.state.undo_depth(), 1, "the same policy again commits nothing");
+    assert!(face.verb("undo"));
+    assert_eq!(face.state.timeline, tl, "undo restores refuse");
+    assert!(!face.dirty());
+    assert_eq!(face.reel_line().as_deref(), Some("SEQ: seq 7..=9 4x4 2 of 3 files"));
+    println!("striaseqholes: seq-holes hold -> one commit, `holes hold`; undo -> clean");
+}
+
+#[test]
+fn striaseqholes_bare_word_toggles() {
+    let (mut face, _) = striaseqholes_face("seqholes-toggle");
+    for want in [true, false, true] {
+        assert!(face.verb("seq-holes"));
+        assert_eq!(face.last_error.take(), None);
+        assert_eq!(face.state.timeline.sources[0].seq_holes, want);
+    }
+    assert!(face.verb("seq-holes refuse"));
+    assert!(!face.state.timeline.sources[0].seq_holes);
+    assert_eq!(face.state.undo_depth(), 4);
+    println!("striaseqholes: bare seq-holes toggles hold / refuse");
+}
+
+#[test]
+fn striaseqholes_refusals_by_name() {
+    let (mut face, tl) = striaseqholes_face("seqholes-refuse-word");
+    for (word, why) in [("seq-holes keep", "seq-holes: SEQ: \"keep\" is not hold or refuse"), ("seq-holes hold x", "seq-holes: SEQ: one policy word")] {
+        assert!(face.verb(word), "{word}");
+        assert_eq!(face.last_error.take().as_deref(), Some(why), "{word}");
+        assert_eq!(face.state.timeline, tl, "{word}: the timeline unchanged");
+    }
+    face.state.deselect();
+    assert!(face.verb("seq-holes hold"));
+    assert_eq!(face.last_error.take(), Some(format!("seq-holes: {}", timeline_core::EditError::NoClip)));
+    let (stl, ssrc) = synth_fixture();
+    let mut movie = Face::new(EditorState::new(stl.clone()), ssrc, (320, 160), PixelOrder::Rgba, false);
+    movie.state.select(0, 0).unwrap();
+    let c = movie.state.selected().unwrap();
+    let reel = stl.source(c.src).unwrap().reel.clone();
+    assert!(movie.verb("seq-holes hold"));
+    assert_eq!(movie.last_error.take(), Some(format!("seq-holes: {reel}: not an image sequence")));
+    assert_eq!(movie.state.timeline, stl);
+    println!("striaseqholes: refusals named: bad word, two words, no clip, a movie reel");
+}
+
+#[test]
+fn striaseqholes_save_writes_hold() {
+    let (face, tl) = striaseqholes_face("seqholes-save");
+    let path = common::fresh_dir("striaseqholes", "save").join("seq.edl");
+    std::fs::write(&path, edl::write(&tl, "seq").unwrap()).unwrap();
+    let mut face = face.with_doc(Some(path.as_path()));
+    assert!(face.verb("seq-holes hold"));
+    face.save().unwrap();
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert!(text.contains("* UNA SEQHOLES SEQ hold\n"), "{text}");
+    assert!(edl::parse(&text, 25).unwrap().sources[0].seq_holes);
+    assert!(!face.dirty(), "clean after the save");
+    println!("striaseqholes: seq-holes hold + save -> `* UNA SEQHOLES SEQ hold`");
+}
+
+#[test]
+fn striaseqholes_animated_hold_shows_last_canvas() {
+    let d = common::fresh_dir("striaseqholes", "anim");
+    for n in [1, 3] {
+        std::fs::write(d.join(format!("a_{n:04}.gif")), striaseqrateedl_gif()).unwrap();
+    }
+    let (mut tl, s) = striaimportimagesequence_tl(3);
+    tl.sources[0].seq_holes = true;
+    let mut src = Sources::new(&tl);
+    src.add_sequence(s, &format!("{}/a_%04d.gif", d.display())).unwrap();
+    let mut sink = StriaTitleFrames::default();
+    render(&tl, 0..3, &src, &mut sink).unwrap();
+    let (w, b) = ([255u8, 255, 255, 255].to_vec(), [0u8, 0, 0, 255].to_vec());
+    for (t, want) in [&w, &b, &w].into_iter().enumerate() {
+        assert!(&sink.0[t].3 == want, "tick {t}: {:?}", sink.0[t].3);
+    }
+    println!("striaseqholes: GIFs 1, 3 under hold -> ticks W B W (the hole holds file 1's last canvas)");
 }

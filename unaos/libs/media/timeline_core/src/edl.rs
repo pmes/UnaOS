@@ -204,7 +204,7 @@ pub fn parse(text: &str, fps_if_absent: u32) -> Result<Timeline, EdlError> {
                     tl.add_source(w[0], d);
                 }
             }
-            title_comment(l, line, &mut tl)?; titlestyle_comment(l, line, &mut tl)?; seqrate_comment(l, line, &mut tl)?; mark_comment(l, line, &mut tl)?; if let Some(r) = l.strip_prefix("* UNA SIZE ") {
+            title_comment(l, line, &mut tl)?; titlestyle_comment(l, line, &mut tl)?; seqrate_comment(l, line, &mut tl)?; seqholes_comment(l, line, &mut tl)?; mark_comment(l, line, &mut tl)?; if let Some(r) = l.strip_prefix("* UNA SIZE ") {
                 sizes.push(size_comment(r, line)?);
             }
             want_comment(l, line, last_trans.and_then(|i| trans.get_mut(i)).filter(|x| x.0 == Kind::Video).map(|x| &mut x.2))?; if let Some(r) = l.strip_prefix("* UNA EASE ") {
@@ -395,7 +395,7 @@ pub fn write(tl: &Timeline, title: &str) -> Result<String, EdlError> {
         if src.size_policy != SizePolicy::Letterbox {
             s.push_str(&format!("* UNA SIZE {} {}\n", src.reel, src.size_policy.name())); // NLESIZEPOLICY (SR394)
         }
-        s.push_str(&title_line(src)); s.push_str(&titlestyle_line(src)); s.push_str(&seqrate_line(src)); // STRIATITLECLIP (SR828): a title source's `* UNA TITLE` line, right after its SOURCE (file tail); STRIAFREEZETHREE (SR9029): its `* UNA TITLESTYLE` line after it (file tail); STRIASEQRATEEDL (SR9053): a sequence reel's `* UNA SEQRATE` line after its TITLE line
+        s.push_str(&title_line(src)); s.push_str(&titlestyle_line(src)); s.push_str(&seqrate_line(src)); s.push_str(&seqholes_line(src)); // STRIATITLECLIP (SR828): a title source's `* UNA TITLE` line, right after its SOURCE (file tail); STRIAFREEZETHREE (SR9029): its `* UNA TITLESTYLE` line after it (file tail); STRIASEQRATEEDL (SR9053): a sequence reel's `* UNA SEQRATE` line after its TITLE line; STRIASEQHOLES (SR9137): a sequence reel's `* UNA SEQHOLES` line after its SEQRATE line
     }
     s.push_str(&mark_line(tl)); s.push_str(&marker_lines(tl, fps)); s.push_str(&marker_style_lines(tl, fps)); s.push('\n'); s.insert_str(s.len() - 1, &tracks_line(tl)); // NLE5DRANGESAVE (SR723): the document's `* UNA MARK` line, last in the header (file tail)
     s.insert_str(s.len() - 1, &flag_lines(tl, "MUTE", |t| t.muted)); // STRIATRACKMUTESOLO (SR837): the muted tracks' `* UNA MUTE` lines, before the header's blank line (file tail)
@@ -2068,4 +2068,26 @@ pub(crate) fn kind_code(k: TransitionKind) -> String {
         TransitionKind::Dissolve => String::from("D"),
         TransitionKind::Wipe(d) => format!("W{:03}", d.code()),
     }
+
+// ---- STRIASEQHOLES (LEDGER SR9137): the `* UNA SEQHOLES` line (named tail block) ----
+// `* UNA SEQHOLES <reel> hold` says an image-sequence reel plays through a missing file by holding the last present one
+// ([`crate::Source::seq_holes`]), written right after that reel's SEQRATE line and only when set, so an EDL whose reels refuse
+// their holes (the default) writes as before. A word other than `hold`, a wrong word count, a reel no SOURCE line above it
+// declared, a second SEQHOLES for one reel, or a titled reel (a title has no files) is a syntax error.
+
+/// STRIASEQHOLES: a `* UNA SEQHOLES` line applied to its (already declared) source; any other line is left alone.
+fn seqholes_comment(l: &str, line: usize, tl: &mut Timeline) -> Result<(), EdlError> {
+    let Some(r) = l.strip_prefix("* UNA SEQHOLES ") else { return Ok(()) };
+    let w: Vec<&str> = r.split_whitespace().collect();
+    if w.len() != 2 || w[1] != "hold" {
+        return Err(EdlError::Syntax { line });
+    }
+    let src = tl.sources.iter_mut().find(|s| s.reel == w[0]).filter(|s| !s.seq_holes && s.title.is_none()).ok_or(EdlError::Syntax { line })?;
+    src.seq_holes = true;
+    Ok(())
+}
+
+/// STRIASEQHOLES: a source's `* UNA SEQHOLES` line (empty while its holes are refused).
+fn seqholes_line(src: &crate::Source) -> String {
+    if src.seq_holes { format!("* UNA SEQHOLES {} hold\n", src.reel) } else { String::new() }
 }
