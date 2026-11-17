@@ -4526,4 +4526,49 @@ fn striaclipdisable_off_body_is_dimmed() {
     assert_ne!(off_colour(reel, ROW[0], true), reel);
     assert_eq!(off_colour(reel, ROW[0], false), reel);
     assert_eq!(paint(&off.set_off(&[(0, 0)], false).unwrap()), before, "back on: byte-identical");
+// ---- STRIACLIPSWAP (LEDGER SR9204): the neighbour swap op and its words through the one commit (named tail block) ----
+
+/// A[0,10)@0 at -6 dB and B[20,26)@12 trade order inside their span 0..18: B starts at 0, the 2-tick gap stays between
+/// them, A keeps its gain; swapping back is the original; no neighbour and a transitioned pair are refused by name.
+#[test]
+fn striaclipswap_swap_keeps_span_gap_and_fields() {
+    let (tl, a, b) = base();
+    let mut g = tl.clone();
+    g.tracks[0].clips = vec![Clip::new(a, 0, 10, 0).gained(-600), Clip::new(b, 20, 26, 12)];
+    g.validate().unwrap();
+    let s = g.swap_clips(0, 0).unwrap();
+    assert_eq!(s.tracks[0].clips, vec![Clip::new(b, 20, 26, 0), Clip::new(a, 0, 10, 8).gained(-600)]);
+    assert_eq!(s.end(), g.end(), "the pair keeps its span");
+    assert_eq!(s.swap_clips(0, 0).unwrap(), g, "swapping back is the original");
+    assert_eq!(g.swap_clips(0, 1), Err(EditError::Swap), "no clip after the last");
+    assert_eq!(g.swap_clips(0, 2), Err(EditError::NoClip));
+    assert_eq!(g.swap_clips(5, 0), Err(EditError::NoTrack));
+    let x = tl.add_transition(0, 10, timeline_core::TransitionKind::Dissolve, 5).unwrap();
+    assert_eq!(x.swap_clips(0, 0), Err(EditError::Swap), "a transition on the pair's cut");
+    println!("striaclipswap: B[20,26)@0, A[0,10)@8 over span 0..18");
+}
+
+/// `swap-next` / `swap-prev` are ONE undo step each and the selection follows the moved clip; nothing selected is
+/// `NoClip`, no neighbour and a set of two are `Swap`.
+#[test]
+fn striaclipswap_words_are_one_undo_step() {
+    use timeline_core::editor::EditorState;
+    let (tl, _, _) = base();
+    let mut st = EditorState::new(tl.clone());
+    assert_eq!(st.verb("swap-next"), Some(Err(EditError::NoClip)), "nothing selected");
+    st.select(0, 0).unwrap();
+    let d0 = st.undo_depth();
+    assert_eq!(st.verb("swap-next"), Some(Ok(())));
+    assert_eq!((st.undo_depth(), st.selection), (d0 + 1, Some((0, 1))));
+    assert_eq!(st.timeline, tl.swap_clips(0, 0).unwrap());
+    assert_eq!(st.verb("swap-next"), Some(Err(EditError::Swap)), "the moved clip is last now");
+    assert_eq!(st.verb("swap-prev"), Some(Ok(())));
+    assert_eq!((st.undo_depth(), st.selection), (d0 + 2, Some((0, 0))));
+    assert_eq!(st.timeline, tl);
+    assert_eq!(st.verb("swap-prev"), Some(Err(EditError::Swap)), "no clip before the first");
+    st.select_add(0, 1).unwrap();
+    assert_eq!(st.verb("swap-next"), Some(Err(EditError::Swap)), "two clips selected");
+    assert!(st.undo());
+    assert_eq!(st.timeline, tl.swap_clips(0, 0).unwrap());
+    println!("striaclipswap: swap-next then swap-prev, two undo steps");
 }

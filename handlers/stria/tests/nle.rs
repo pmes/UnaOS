@@ -19411,4 +19411,26 @@ fn striaclipdisable_face_word() {
     assert!(face.verb("clip-off"));
     assert_eq!(face.state.timeline, tl0, "back on");
     println!("striaclipdisable: VERBS[{}] = clip-off; off then on", n - 2);
+
+// ---- STRIACLIPSWAP (LEDGER SR9204): the swap words on the transport and through the face (named tail block) ----
+
+/// `swap-prev` / `swap-next` are VERBS words before `help`; on the fixture's V1 the selected B[0,10)@10 trades places
+/// with A[23,33)@25 (the 5-tick gap stays between them), the selection follows it, and a second `swap-next` at the
+/// track's end names the refusal on the message row.
+#[test]
+fn striaclipswap_buttons_and_face_word() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, VERBS, synth_fixture};
+    let pos = |w: &str| VERBS.iter().position(|v| *v == w);
+    assert!(pos("swap-prev").is_some_and(|i| pos("swap-next").is_some_and(|j| i < j && Some(j) < pos("help"))));
+    let (tl0, src) = synth_fixture();
+    let (a, b) = (tl0.tracks[0].clips[0].src, tl0.tracks[0].clips[1].src);
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.select(0, 1).unwrap();
+    assert!(face.verb("swap-next"));
+    assert_eq!(face.last_error.take(), None);
+    assert_eq!(face.state.timeline.tracks[0].clips, vec![Clip::new(a, 13, 23, 0), Clip::new(a, 23, 33, 10), Clip::new(b, 0, 10, 25)]);
+    assert_eq!(face.state.selection, Some((0, 2)));
+    assert!(face.verb("swap-next"));
+    assert_eq!(face.last_error.take(), Some(format!("swap-next: {}", EditError::Swap)));
+    println!("striaclipswap: B[0,10)@10 -> @25 on V1");
 }

@@ -427,6 +427,8 @@ pub enum EditError {
     /// STRIAPANAUTOMATION (SR9050): a clip's pan points are full ([`PAN_KEYS_MAX`]), or there is no point to clear.
     PanKey,
     NoPoint, // STRIAPOINTNAVALL (SR9150): no point of any kind that way (point_nav)
+    /// STRIACLIPSWAP (SR9204): no clip beside the selected one on its track, a transition or audio fade touching the pair, or more than one clip selected.
+    Swap,
 }
 
 impl core::fmt::Display for EditError {
@@ -460,6 +462,7 @@ impl core::fmt::Display for EditError {
             EditError::OpacityKey => "no opacity key here: a selected video clip under the playhead, at most 8 keys, an ease linear|hold|in|out|inout",
             EditError::PanKey => "pan points full, or no pan point there",
             EditError::NoPoint => "no point that way",
+            EditError::Swap => "no clip beside it to swap with, a transition or fade on the pair, or more than one clip selected",
         })
     }
 }
@@ -5952,5 +5955,40 @@ impl Timeline {
         }
         tl.audio_xfades.retain(|x| !on_cut(x.track, x.at));
         alloc::borrow::Cow::Owned(tl)
+    }
+}
+
+// ---- STRIACLIPSWAP (LEDGER SR9204): the neighbour swap (named tail block) ----
+// Clip `idx` of a track and the clip after it trade order and the pair still fills the same span `a.at .. b.end()`:
+// the later clip starts where the earlier one did, the gap between them stays between them, and every per-clip field
+// rides with its clip (`Clip { at, ..c }`). The op is a composition of the model's own ops, no second overlap check:
+// `lift_many` takes both out (the holes stay), two `place` Overwrites lay them back in the emptied span (nothing left
+// to carve), and `place`'s `validate` is the one gate. A pair touched by a transition or an audio fade is refused by
+// name (`EditError::Swap`; carrying it is owed NLE-CLIP-SWAP-TRANSITION), as is a missing neighbour.
+
+impl Timeline {
+    /// STRIACLIPSWAP: clip `idx` of `track` and clip `idx + 1` trade order inside the span they fill (see the block).
+    pub fn swap_clips(&self, track: usize, idx: usize) -> Result<Timeline, EditError> {
+        let t = self.tracks.get(track).ok_or(EditError::NoTrack)?;
+        let a = *t.clips.get(idx).ok_or(EditError::NoClip)?;
+        let b = *t.clips.get(idx + 1).ok_or(EditError::Swap)?;
+        if self.swap_pinned(track, idx) {
+            return Err(EditError::Swap);
+        }
+        let gap = b.at - a.end();
+        self.lift_many(&[(track, idx), (track, idx + 1)])?
+            .place(track, Clip { at: a.at, ..b }, Mode::Overwrite)?
+            .place(track, Clip { at: a.at + b.len() + gap, ..a }, Mode::Overwrite)
+    }
+
+    /// STRIACLIPSWAP: true when a transition (video track) or an audio fade (audio track) touches clips `i` / `i + 1`.
+    fn swap_pinned(&self, track: usize, i: usize) -> bool {
+        let Some(t) = self.tracks.get(track) else { return false };
+        let (Some(a), Some(b)) = (t.clips.get(i), t.clips.get(i + 1)) else { return false };
+        let edges = [a.at, a.end(), b.at, b.end()];
+        match t.kind {
+            Kind::Video => t.transitions.iter().any(|x| edges.contains(&x.at)),
+            Kind::Audio => (i..=i + 2).any(|ci| self.crossfade_at(track, ci).is_some()) || (i..=i + 1).any(|ci| self.fade_to_silence(track, ci).is_some()),
+        }
     }
 }
