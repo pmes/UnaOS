@@ -22961,12 +22961,12 @@ fn striamarksnudgeten_words_note() {
 
 // ---- STRIAGAPCLOSEALL (LEDGER SR9329): `gap-close-all` in VERBS and its count note (named tail block) ----
 
-/// `gap-close-all` sits right before `help` in VERBS, after `gap-close`; it has no key (the chord table is full).
+/// `gap-close-all` sits right before `help` in VERBS, after `gap-close`; its GTK chord is `Ctrl+Alt+7` (STRIAGAPCLOSEKEYS SR9391).
 #[test]
 fn striagapcloseall_verbs_before_help() {
     use stria::nle_face::{KEYS, VERBS};
     assert_eq!(&VERBS[VERBS.len() - 5..], &["gap-close", "gap-close-all", "gap-close-tracks", "gap-close-sync", "help"]); // STRIAGAPCLOSESYNC (SR9375): `gap-close-sync` sits before help; STRIAGAPCLOSETRACKS (SR9351): `gap-close-tracks` sits before help
-    assert!(!KEYS.iter().any(|(_, a)| *a == "gap-close-all"));
+    assert!(KEYS.contains(&("Ctrl+Alt+7", "gap-close-all"))); // STRIAGAPCLOSEKEYS (SR9391): the chord
     println!("striagapcloseall: VERBS {:?}", &VERBS[VERBS.len() - 3..]);
 }
 
@@ -23527,12 +23527,12 @@ fn striacopyheretrack_face_copy_here_track() {
 }
 // ---- STRIAGAPCLOSETRACKS (LEDGER SR9351): `gap-close-tracks` in VERBS and its gaps-and-tracks note (named tail block) ----
 
-/// `gap-close-tracks` sits right before `help` in VERBS, after `gap-close-all`; it has no key (the chord table is full).
+/// `gap-close-tracks` sits right before `help` in VERBS, after `gap-close-all`; its GTK chord is `Ctrl+Alt+8` (STRIAGAPCLOSEKEYS SR9391).
 #[test]
 fn striagapclosetracks_verbs_before_help() {
     use stria::nle_face::{KEYS, VERBS};
     assert_eq!(&VERBS[VERBS.len() - 4..], &["gap-close-all", "gap-close-tracks", "gap-close-sync", "help"]); // STRIAGAPCLOSESYNC (SR9375): `gap-close-sync` sits before help
-    assert!(!KEYS.iter().any(|(_, a)| *a == "gap-close-tracks"));
+    assert!(KEYS.contains(&("Ctrl+Alt+8", "gap-close-tracks"))); // STRIAGAPCLOSEKEYS (SR9391): the chord
     println!("striagapclosetracks: VERBS {:?}", &VERBS[VERBS.len() - 3..]);
 }
 
@@ -24158,12 +24158,12 @@ fn strialinkselectkey_chords_drive_the_link_selection_words() {
 
 // ---- STRIAGAPCLOSESYNC (LEDGER SR9375): `gap-close-sync` in VERBS and its spans-and-ticks note (named tail block) ----
 
-/// `gap-close-sync` sits right before `help` in VERBS, after `gap-close-tracks`; it has no key (the chord table is full).
+/// `gap-close-sync` sits right before `help` in VERBS, after `gap-close-tracks`; its GTK chord is `Ctrl+Alt+9` (STRIAGAPCLOSEKEYS SR9391).
 #[test]
 fn striagapclosesync_verbs_before_help() {
     use stria::nle_face::{KEYS, VERBS};
     assert_eq!(&VERBS[VERBS.len() - 3..], &["gap-close-tracks", "gap-close-sync", "help"]);
-    assert!(!KEYS.iter().any(|(_, a)| *a == "gap-close-sync"));
+    assert!(KEYS.contains(&("Ctrl+Alt+9", "gap-close-sync"))); // STRIAGAPCLOSEKEYS (SR9391): the chord
     println!("striagapclosesync: VERBS {:?}", &VERBS[VERBS.len() - 3..]);
 }
 
@@ -24964,4 +24964,56 @@ fn striaplayaroundlen_refuses_a_bad_length() {
         assert_eq!(f.message_text().filter(|t| t.starts_with("play-around")), None, "no note");
     }
     println!("striaplayaroundlen: 0, 31, -1, +5, 2.5, abc and `3 4` refused");
+// ---- STRIAGAPCLOSEKEYS (LEDGER SR9391): the gap close chords — KEYS rows, HELP phrases, the button's road (named tail block) ----
+
+/// Each chord is a KEYS row to a VERBS word, has a HELP phrase that is not the bare word, and its keys help row names the
+/// chord; no chord uses a letter GTK swallows under Ctrl (a, c, v).
+#[test]
+fn striagapclosekeys_keys_help_and_verbs() {
+    use stria::nle_face::{HELP, KEYS, VERBS, help_phrase, help_rows};
+    let rows = help_rows();
+    for (k, w) in [("Ctrl+Alt+7", "gap-close-all"), ("Ctrl+Alt+8", "gap-close-tracks"), ("Ctrl+Alt+9", "gap-close-sync")] {
+        assert!(KEYS.contains(&(k, w)), "{k}");
+        assert!(VERBS.contains(&w), "{w} is a VERBS word");
+        assert!(HELP.iter().any(|(a, _)| *a == w) && help_phrase(w) != w, "{w}: a phrase");
+        assert!(rows.iter().any(|(keys, p)| *p == help_phrase(w) && keys.split(" / ").any(|x| x == k)), "{k} in the help");
+        let last = k.rsplit('+').next().unwrap();
+        assert!(!matches!(last, "a" | "A" | "c" | "C" | "v" | "V"), "{k}");
+    }
+    println!("striagapclosekeys: Ctrl+Alt+7 / 8 / 9 -> gap-close-all / gap-close-tracks / gap-close-sync");
+}
+
+/// On the synth fixture (V1 and A1 each empty 20..25), a fresh face per chord: `Ctrl+Alt+7` closes V1's gap (one undo
+/// step, A1 unmoved), `Ctrl+Alt+8` closes both tracks' gaps, `Ctrl+Alt+9` closes the common span; each note is its
+/// button's; `Ctrl+Alt+9` again is refused by name with no commit.
+#[test]
+fn striagapclosekeys_chords_close_and_note() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let key = |f: &mut Face, k: &str| f.on(&bandy::SMessage::BrowserKey(k.to_string()));
+    let fresh = || {
+        let (tl0, src) = synth_fixture();
+        Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false)
+    };
+    let mut face = fresh();
+    let a1 = face.state.timeline.tracks[1].clone();
+    assert!(key(&mut face, "Ctrl+Alt+7"));
+    assert_eq!((face.last_error.take(), face.state.undo_depth()), (None, 1));
+    assert_eq!(face.note.as_deref(), Some("gap-close-all: 1 gap closed"));
+    assert_eq!(face.state.timeline.tracks[1], a1, "A1 never moves");
+    let mut face = fresh();
+    assert!(key(&mut face, "Ctrl+Alt+8"));
+    assert_eq!((face.last_error.take(), face.state.undo_depth()), (None, 1));
+    assert_eq!(face.note.as_deref(), Some("gap-close-tracks: 2 gaps closed on 2 tracks"));
+    let mut face = fresh();
+    assert!(key(&mut face, "Ctrl+Alt+9"));
+    assert_eq!((face.last_error.take(), face.state.undo_depth()), (None, 1));
+    assert_eq!(face.note.as_deref(), Some("gap-close-sync: 1 span closed, 5 ticks"));
+    for t in 0..2 {
+        let at: Vec<i64> = face.state.timeline.tracks[t].clips.iter().map(|c| c.at).collect();
+        assert_eq!(at, vec![0, 10, 20], "track {t}");
+    }
+    face.note = None;
+    assert!(key(&mut face, "Ctrl+Alt+9"));
+    assert_eq!((face.last_error.take(), face.note.as_deref(), face.state.undo_depth()), (Some(format!("gap-close-sync: {}", timeline_core::EditError::Gap)), None, 1));
+    println!("striagapclosekeys: chords 7 / 8 / 9 closed with their buttons' notes, 9 again refused");
 }

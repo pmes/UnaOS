@@ -538,6 +538,7 @@ pub const KEYS: &[(&str, &str)] = &[
     ("Ctrl+Alt+3", "paste-insert"), ("Shift+Insert", "paste"), // STRIAPASTEKEYSGTK (SR9389): GTK swallows every Ctrl / Meta chord on v as BrowserPaste (Shift dropped, none for an empty OS clipboard); these BrowserKey chords reach paste-insert and the editor's paste
     ("Ctrl+Alt+Shift+M", "mark-markers"), // STRIAMARKMARKERSKEY (SR9397): Ctrl+Alt+Shift+M marks the span between markers (GTK order Ctrl, Alt, Shift, Meta; Shift's keysym is M; a VERBS word: Face::verb)
     ("Alt+Shift+Page_Up", "rows-up"), ("Alt+Shift+Page_Down", "rows-down"), // STRIAROWSKEYS (SR9399): GTK's Alt+Shift+Page chords step the first shown track row through the VERBS words
+    ("Ctrl+Alt+7", "gap-close-all"), ("Ctrl+Alt+8", "gap-close-tracks"), ("Ctrl+Alt+9", "gap-close-sync"), // STRIAGAPCLOSEKEYS (SR9391): GTK chords for the gap close words (file tail)
     ("?", "help"), // NLE5DKEYSHELP (SR744): `?` (Shift+/, text) shows the keys help over the timeline band (file tail)
     ("E", "export-skip"), // STRIAEXPORTQUEUELIST (SR932): Shift+e (text, both faces) skips the running export through the `export-skip` word; STRIAUNDOJUMP (SR934): `h` lists the undo history
     ("Shift+Escape", "export-skip"), // STRIAEXPORTQUEUETHREE (SR9042): GTK's Shift+Esc skips the running export (AppKit drops Escape; `E` is its key)
@@ -2659,6 +2660,7 @@ fn slipslide_word(v: &str) -> Option<String> { timeline_core::editor::slipslide_
     ("changed", "say how it differs from the save"), // STRIACHANGEDKEY (SR9378)
     ("mark-markers", "mark the export range between the markers around the playhead"), // STRIAMARKMARKERSKEY (SR9397)
     ("rows-up", "show the track row above"), ("rows-down", "show the track row below"), // STRIAROWSKEYS (SR9399)
+    ("gap-close-all", "close every gap on the track"), ("gap-close-tracks", "close every gap on every track"), ("gap-close-sync", "close the gaps empty on every track"), // STRIAGAPCLOSEKEYS (SR9391)
 pub use timeline_core::editor::{HELP, help_phrase}; // STRIAKHELP (SR9128): the phrases and their lookup live in timeline_core, the one table the kernel Player reads too (file tail)
 /// NLE5DKEYSHELP (SR744): the help's inset from the band's top and left (px).
 const HELP_PAD: f32 = 4.0;
@@ -16631,7 +16633,7 @@ impl Face {
 }
 
 // ---- STRIAGAPCLOSEALL (LEDGER SR9329): gap-close-all on the transport (named tail block) ----
-// `gap-close-all` (VERBS, the transport's `Close Gaps` button; no key: the chord table is full) goes through the parent
+// `gap-close-all` (VERBS, the transport's `Close Gaps` button; `Ctrl+Alt+7` on GTK, STRIAGAPCLOSEKEYS SR9391) goes through the parent
 // `gap_word` (one word list, the one dispatch): every gap of the gap words' track closed in ONE undo step, the note
 // `gap-close-all: <n> gaps closed` (`1 gap closed`), the count read before the close; a refusal reads
 // `gap-close-all: <EditError>` in `last_error`. No new fn.
@@ -16850,7 +16852,7 @@ impl Face {
 }
 
 // ---- STRIAGAPCLOSETRACKS (LEDGER SR9351): gap-close-tracks on the transport (named tail block) ----
-// `gap-close-tracks` (VERBS, the transport's `Close All Gaps` button; no key: the chord table is full) goes through the
+// `gap-close-tracks` (VERBS, the transport's `Close All Gaps` button; `Ctrl+Alt+8` on GTK, STRIAGAPCLOSEKEYS SR9391) goes through the
 // parent `gap_word` (one word list, the one dispatch): every gap on every track closed in ONE undo step, the note
 // `gap-close-tracks: <n> gaps closed on <m> tracks` (`1 gap`, `1 track`), the tally read before the close; a refusal reads
 // `gap-close-tracks: <EditError>` in `last_error` (a paired audio fade that would come apart: `EditError::Pairing`). No new fn.
@@ -16945,7 +16947,7 @@ mod striatrackheightscroll_tests {
     }
 }
 // ---- STRIAGAPCLOSESYNC (LEDGER SR9375): gap-close-sync on the transport (named tail block) ----
-// `gap-close-sync` (VERBS, the transport's `Close Sync Gaps` button; no key: the chord table is full) goes through the
+// `gap-close-sync` (VERBS, the transport's `Close Sync Gaps` button; `Ctrl+Alt+9` on GTK, STRIAGAPCLOSEKEYS SR9391) goes through the
 // parent `gap_word` (one word list, the one dispatch): every span empty on every track closed in ONE undo step, every later
 // clip on every track moving by the same amount, the note `gap-close-sync: <n> spans closed, <t> ticks` (`1 span`), the
 // spans read before the close; a refusal reads `gap-close-sync: <EditError>` in `last_error`. No new fn.
@@ -17175,3 +17177,9 @@ mod striarowskeys_tests {
         println!("striarowskeys: Page_Down -> row0 1, both ends refused by name, help rows named");
     }
 }
+// ---- STRIAGAPCLOSEKEYS (LEDGER SR9391): the gap close chords (named tail block) ----
+// `Ctrl+Alt+7` / `Ctrl+Alt+8` / `Ctrl+Alt+9` (GTK `BrowserKey` spellings: quartzite's image_view swallows Ctrl only with
+// a, c or v and names a digit key by its digit) are KEYS rows sending `gap-close-all` / `gap-close-tracks` /
+// `gap-close-sync`. Each is a VERBS word, so `Face::key` hands it to `Face::verb` and the parent `gap_word`: the same
+// road, undo step and note as its transport button. Each has a HELP phrase, so the keys help names the chord. No new fn.
+// Owed: NLE-GAP-CLOSE-KEYS-MAC (AppKit spellings), NLE-GAP-CLOSE-KEYS-ALTGR (layouts where Ctrl+Alt is AltGr).
