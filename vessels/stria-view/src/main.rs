@@ -1284,3 +1284,23 @@ mod striagapinfoall_tests {
         println!("striagapinfoall: {:?}", face.message_text());
     }
 }
+
+// ---- STRIAGAPINFOEXTREME (LEDGER SR9655): the gap-info:longest token (named tail block) ----
+#[cfg(test)]
+mod striagapinfoextreme_tests {
+    use super::*;
+
+    /// `gap-info:longest` rides the arg arm to `gap-info longest`: on the synth fixture (V1 empty 20..25) the message words
+    /// V1's one gap and its place, the playhead, the undo depth and the timeline unchanged.
+    #[test]
+    fn striagapinfoextreme_token() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
+        face.state.seek(7);
+        let errors = drive(&mut face, "gap-info:longest");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.message_text().as_deref(), Some("gap-info longest: V1 gap 00:00:00:20 .. 00:00:01:00, 00:00:00:05, 1 of 1 gap"));
+        assert_eq!((face.state.playhead, face.state.undo_depth(), face.state.timeline == tl), (7, 0, true));
+        println!("striagapinfoextreme: {:?}", face.message_text());
+    }
+}

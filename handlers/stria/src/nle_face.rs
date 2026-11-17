@@ -3536,7 +3536,7 @@ fn gap_info_reel(tl: &Timeline, track: usize, t: i64) -> Option<String> {
 impl Face {
     /// STRIAGAPINFO: `gap-info`: the gap under the playhead and the reels either side, or what the playhead is on;
     /// read-only. No track refuses as the gap words do.
-    fn gap_info_word(&mut self, v: &str, arg: Option<&str>) -> bool { if arg == Some("all") { return self.gap_info_all_word(); } // STRIAGAPINFOALL (SR9637): `gap-info all`, read before the label lookup (file tail); STRIAGAPINFOTRACK (SR9619): the optional track label (file tail)
+    fn gap_info_word(&mut self, v: &str, arg: Option<&str>) -> bool { if arg == Some("all") { return self.gap_info_all_word(); } if let Some(e @ ("longest" | "shortest")) = arg { return self.gap_info_extreme_word(e); } // STRIAGAPINFOEXTREME (SR9655): `gap-info longest|shortest`, read before the label lookup (file tail); STRIAGAPINFOALL (SR9637): `gap-info all`, read before the label lookup (file tail); STRIAGAPINFOTRACK (SR9619): the optional track label (file tail)
         match self.gap_info_track(arg) { // STRIAGAPINFOTRACK (SR9619): the named track, else the gap words' track (file tail)
             Ok(t) => {
                 let tl = &self.state.timeline;
@@ -3622,6 +3622,43 @@ impl Face {
         let note = if parts.is_empty() { format!("gap-info all: no gap at {}", gaps_at(tl.fps(), ph)) } else { format!("gap-info all: {}", parts.join("; ")) };
         self.last_error = None;
         self.note = Some(note);
+        true
+    }
+}
+
+// ---- STRIAGAPINFOEXTREME (LEDGER SR9655): gap-info longest / shortest, the extreme gap worded without moving (named tail block) ----
+// `gap-info longest` / `gap-info shortest` (taken by the parent's `gap_info_word` on its first line, beside `all` and
+// before the label lookup `gap_info_track`) word the longest / shortest gap of the gap words' track
+// (`EditorState::gap_words_track`) WITHOUT moving the playhead: the gap is the seek words' ONE pick `gaps_extreme` (a tie
+// takes the earlier), its head the parent's ONE head fn `gap_info_span` called at the gap's own start (`gap_at` of a gap's
+// start is that gap), its place from the one gap list `Timeline::track_gaps`: `gap-info longest: V1 gap 00:00:01:00 ..
+// 00:00:01:07, 00:00:00:07, 2 of 2 gaps`. No gap: the note `gap-info longest: no gap on V1`; no track: `gap-info
+// longest: <EditError>`. A view word: no commit, no undo step, not dirty, the playhead and selection untouched.
+// Owed: NLE-GAP-INFO-EXTREME-TRACK (`gap-info longest <label>` stays refused as a label).
+
+impl Face {
+    /// STRIAGAPINFOEXTREME: `gap-info longest` / `gap-info shortest` (`end`): that end's gap of the gap words' track, its
+    /// head and its place among the track's gaps; read-only.
+    fn gap_info_extreme_word(&mut self, end: &str) -> bool {
+        let v = format!("gap-info {end}");
+        match self.state.gap_words_track() {
+            Ok(t) => {
+                let tl = &self.state.timeline;
+                let note = match gaps_extreme(tl, t, end == "shortest") {
+                    None => format!("{v}: no gap on {}", gaps_note_label(tl, t)),
+                    Some((a, b)) => {
+                        let gaps = tl.track_gaps(t);
+                        let i = gaps.iter().position(|&g| g == (a, b)).map_or(0, |p| p + 1);
+                        let n = gaps.len();
+                        let head = gap_info_span(tl, t, a).map(|(_, _, h)| h).unwrap_or_default();
+                        format!("{v}: {head}, {i} of {n} gap{}", if n == 1 { "" } else { "s" })
+                    }
+                };
+                self.last_error = None;
+                self.note = Some(note);
+            }
+            Err(e) => self.last_error = Some(format!("{v}: {e}")),
+        }
         true
     }
 }
