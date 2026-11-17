@@ -384,6 +384,8 @@ pub enum EditError {
     Opacity,
     /// STRIAOPACITYKEYS (SR9048): no selected video clip under the playhead, a clip already at the most opacity points, or no point to clear there.
     OpacityKey,
+    /// STRIATRACKCLEAR (SR9321): `track-clear` with no selected clip and no row index, a row word that is not a number, or an extra word.
+    TrackClear,
 }
 
 impl core::fmt::Display for EditError {
@@ -406,6 +408,7 @@ impl core::fmt::Display for EditError {
             EditError::Marks => "the in mark is not before the out mark",
             EditError::Opacity => "opacity is a percent 0..=100, and video only",
             EditError::OpacityKey => "no opacity key here: a selected video clip under the playhead, at most 8 keys",
+            EditError::TrackClear => "no track to clear: select a clip on it, or name its row",
         })
     }
 }
@@ -1758,5 +1761,25 @@ impl Clip {
     /// STRIAOPACITYRATE: THE first timeline tick that shows source tick `k` (the inverse of [`Clip::key_tick`]).
     pub fn key_at(&self, k: i64) -> i64 {
         self.at + (k - self.src_in)
+    }
+}
+
+// ---- STRIATRACKCLEAR (LEDGER SR9321): one track emptied, the rest untouched (named tail block) ----
+// `clear_track` removes every clip and transition of one track and every explicit audio crossfade record on it, as ONE
+// value (no ripple: every other track's clips, transitions and records stay byte-identical; the track and its kind stay).
+// It does not go through `lift_many`: `retarget_transitions` refuses there when a transition's cut disappears, which on a
+// cleared track is every cut. A derived audio crossfade a cleared video transition implied ends with it, as
+// `remove_transition` already does. `validate` stays the one gate. Owed: NLE-TRACK-CLEAR-LOCK (no track lock on this
+// cut), NLE-TRACK-CLEAR-LINK (no clip link on this cut).
+impl Timeline {
+    /// STRIATRACKCLEAR: `track` with no clips, no transitions and no audio crossfade records; `EditError::NoTrack` past the end.
+    pub fn clear_track(&self, track: usize) -> Result<Timeline, EditError> {
+        let mut tl = self.clone();
+        let tr = tl.tracks.get_mut(track).ok_or(EditError::NoTrack)?;
+        tr.clips.clear();
+        tr.transitions.clear();
+        tl.audio_xfades.retain(|x| x.track != track);
+        tl.validate()?;
+        Ok(tl)
     }
 }

@@ -305,7 +305,7 @@ impl EditorState {
 /// NLE6KEYSLABELS (rmbp-ledger B968): `zoom0` puts the zoom back to [`ZOOM_DEFAULT`] (the kernel's `0` key).
 impl EditorState {
     pub fn verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
-        let ph = self.playhead; if let Some(r) = self.opacity_key_verb(v) { return Some(r); } if let Some(r) = self.opacity_verb(v) { return Some(r); } if let Some(r) = self.size_verb(v) { return Some(r); } if let Some(r) = self.look_verb(v) { return Some(r); } // STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` (file tail); STRIAOPACITY (SR868): `opacity <pct>` (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` (file tail); NLESIZEPOLICYUI (SR402): the `size` words (file tail)
+        let ph = self.playhead; if let Some(r) = self.track_clear_verb(v) { return Some(r); } if let Some(r) = self.opacity_key_verb(v) { return Some(r); } if let Some(r) = self.opacity_verb(v) { return Some(r); } if let Some(r) = self.size_verb(v) { return Some(r); } if let Some(r) = self.look_verb(v) { return Some(r); } // STRIATRACKCLEAR (SR9321): `track-clear [<row>]` (file tail); STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` (file tail); STRIAOPACITY (SR868): `opacity <pct>` (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` (file tail); NLESIZEPOLICYUI (SR402): the `size` words (file tail)
         Some(match v {
             "prev" => {
                 self.nudge(-1);
@@ -802,4 +802,41 @@ fn key_step(tl: &crate::Timeline, pick: (usize, usize), ph: i64, d: i16) -> Opti
     }
     let pct = (c.opacity_at(ph) as i16 + d).clamp(0, crate::OPAQUE as i16) as u8;
     Some(tl.set_opacity_key(&[pick], ph, Some(pct)))
+}
+
+// ---- STRIATRACKCLEAR (LEDGER SR9321): one track emptied through the one commit (named tail block) ----
+// `track-clear` empties the primary selected clip's track, `track-clear <n>` the track at row `n` (0-based), through
+// `Timeline::clear_track` as ONE commit (one undo step; nothing commits when the track is already empty). The selection is
+// cleared after a commit (as `lift_selected`), so `settle` cannot hand the primary to a clip on another track and a second
+// press cannot clear a different one. Refused by name: no selection and no row, a row word that is not a number, or an
+// extra word `EditError::TrackClear`; a row past the tracks `EditError::NoTrack`.
+impl EditorState {
+    /// STRIATRACKCLEAR: track `track` (or the primary selection's track) emptied, one commit; none when nothing changes.
+    pub fn clear_track(&mut self, track: Option<usize>) -> Result<(), EditError> {
+        let track = match track {
+            Some(t) => t,
+            None => self.selection.ok_or(EditError::TrackClear)?.0,
+        };
+        let tl = self.timeline.clear_track(track)?;
+        if tl != self.timeline {
+            self.commit(tl);
+            self.deselect();
+        }
+        Ok(())
+    }
+    /// STRIATRACKCLEAR: the `track-clear [<row>]` word of [`EditorState::verb`]; `None` for any other word.
+    fn track_clear_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
+        let mut w = v.split_ascii_whitespace();
+        if w.next() != Some("track-clear") {
+            return None;
+        }
+        Some(match (w.next(), w.next()) {
+            (None, _) => self.clear_track(None),
+            (Some(n), None) => match n.parse::<usize>() {
+                Ok(t) => self.clear_track(Some(t)),
+                Err(_) => Err(EditError::TrackClear),
+            },
+            _ => Err(EditError::TrackClear),
+        })
+    }
 }

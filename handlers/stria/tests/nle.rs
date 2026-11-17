@@ -3922,3 +3922,26 @@ fn striakopacityrunline_adopt_keeps_its_size_on_the_kept_ticks() {
     assert!(sink.frames[1].2 == native[1].2 && sink.frames[2].2 == native[2].2, "kept ticks: B alone, as decoded");
     println!("striakopacityrunline: adopt kept ticks 1-2 at their own size");
 }
+
+// ---- STRIATRACKCLEAR (LEDGER SR9321): the track-clear word on the face (named tail block) ----
+
+/// `track-clear` is the VERBS word just before `help`; on `synth_fixture` with an A1 clip selected it empties A1 and leaves
+/// V1 as it was, with no error; with nothing selected it is refused by name on the message line.
+#[test]
+fn striatrackclear_face_clears_the_selected_track() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, VERBS, synth_fixture};
+    let pos = |w: &str| VERBS.iter().position(|v| *v == w);
+    assert_eq!(pos("track-clear").map(|i| i + 1), pos("help"));
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    assert!(face.verb("track-clear"));
+    assert_eq!(face.last_error.take(), Some(format!("track-clear: {}", timeline_core::EditError::TrackClear)));
+    assert_eq!(face.state.timeline, tl0);
+    face.state.select(1, 0).unwrap();
+    assert!(face.verb("track-clear"));
+    assert_eq!(face.last_error.take(), None);
+    assert!(face.state.timeline.tracks[1].clips.is_empty());
+    assert_eq!(face.state.timeline.tracks[0], tl0.tracks[0]);
+    assert_eq!(face.state.undo_depth(), 1);
+    println!("striatrackclear: A1 cleared, V1 kept");
+}
