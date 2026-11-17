@@ -448,7 +448,7 @@ impl Face {
             self.state.seek(d.origin_tick + d.delta);
             return true;
         }
-        let land = d.opacity_key_note(&self.state); if let Err(e) = d.finish(&mut self.state).inspect(|_| { if let Some(n) = land { self.note = Some(n); } }) { // STRIAKOPACITYNOTE (SR9157): the finished opacity point drag's note, timeline_core's one fn (file tail)
+        let land = d.finish_note(&self.state); if let Err(e) = d.finish(&mut self.state).inspect(|_| { if let Some(n) = land { self.note = Some(n); } }) { // STRIAKDRAGNOTES (SR9170): every finished drag's note, timeline_core's one dispatch (STRIAKOPACITYNOTE SR9157's arm; file tail)
             self.last_error = Some(format!("drag: {e}"));
         }
         true

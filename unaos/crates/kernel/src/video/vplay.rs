@@ -2242,14 +2242,7 @@ fn edit_save(path: &str, tl: &timeline_core::Timeline) -> String {
 }
 
 fn drag_word(k: timeline_core::view::DragKind) -> &'static str {
-    use timeline_core::view::DragKind;
-    match k {
-        DragKind::TrimIn => "trim-in",
-        DragKind::TrimOut => "trim-out",
-        DragKind::Move => "move",
-        DragKind::Marquee => "marquee",
-        DragKind::Scrub => "scrub", DragKind::TransitionIn => "transition-in", DragKind::TransitionOut => "transition-out", DragKind::Slip => "slip", DragKind::Slide => "slide", DragKind::OpacityKey => "opacity-key", // STRIAOPACITYDRAGPT (SR9113) / STRIAKOPACITYDRAG (SR9139): begun by edit_press (edit_begin_opacity)
-    }
+    k.word() // STRIAKDRAGNOTES (SR9170): the kind's word lifted into timeline_core view.rs `DragKind::word` (file tail)
 }
 
 /// **A press at surface px `(x, y)`** on the Player's EDL at `path`: on the painted band a drag begins (`Drag::begin_with`,
@@ -2310,7 +2303,7 @@ pub fn edit_drag_end(path: &str) -> Option<u64> {
             return None;
         }
         let snapped = snap_word(&d, st.playhead);
-        let before = st.timeline.clone(); note = d.opacity_key_note(st); // STRIAKOPACITYNOTE (SR9157): the landing read before the commit (file tail)
+        let before = st.timeline.clone(); note = d.finish_note(st); // STRIAKDRAGNOTES (SR9170): every finished drag's note, timeline_core's one dispatch, read before the commit (STRIAKOPACITYNOTE SR9157; file tail)
         match d.finish(st) {
             Ok(()) if st.timeline != before => {}
             Ok(()) => {
