@@ -3218,7 +3218,7 @@ fn clip_info_reel(tl: &Timeline, c: Clip) -> &str {
 impl Face {
     /// STRIACLIPLIST: the `clip-list` word, the clips around the playhead on the note; `None` for any other word.
     fn clip_list_word(&mut self, v: &str) -> Option<bool> {
-        let arg: Vec<&str> = v.split_ascii_whitespace().collect(); if arg.len() > 1 && arg[0] == "clip-list" { return Some(match clip_list_reel_name(v) { Some(name) => self.clip_list_reel(name), None => self.clip_list_all(&arg[1..], None) }); } if v != "clip-list" { // STRIACLIPLISTALL (SR9582): `clip-list <arg>` to the all note (file tail); STRIACLIPLISTREEL (SR9595): `clip-list reel <name>` to the reel filter (file tail)
+        let arg: Vec<&str> = v.split_ascii_whitespace().collect(); if arg.len() > 1 && arg[0] == "clip-list" { return Some(match (clip_list_reel_name(v), arg[1]) { (Some(name), _) => self.clip_list_reel(name), (None, "track") => self.clip_list_track_word(&arg[2..]), (None, _) => self.clip_list_all(&arg[1..], None, None) }); } if v != "clip-list" { // STRIACLIPLISTALL (SR9582): `clip-list <arg>` to the all note (file tail); STRIACLIPLISTREEL (SR9595): `clip-list reel <name>` to the reel filter (file tail); STRIACLIPLISTTRACK (SR9622): `clip-list track <label>` to the track filter (file tail)
             return None;
         }
         let tl = &self.state.timeline;
@@ -3394,7 +3394,7 @@ impl Face {
 // item fn `clip_list_item` the bare word's window also calls (`<reel> <time>`, in square brackets when under the
 // playhead, `Timeline::clip_at`). ONE cap, `CLIP_LIST_CAP` (the bare word's window reads it too), across all tracks;
 // clips left out end the note with the parent's ` ..`. No clip on any track notes `clip-list all: no clip`; no track
-// refuses `clip-list: no such track`; any other argument refuses `clip-list: '<arg>' is not all or reel <name>`. The bare word's notes // STRIACLIPLISTREEL (SR9595): the form named
+// refuses `clip-list: no such track`; any other argument refuses `clip-list: '<arg>' is not all, reel <name> or track <label>`. The bare word's notes // STRIACLIPLISTREEL (SR9595): the form named; STRIACLIPLISTTRACK (SR9622): the three forms named
 // are unchanged. A view word: no commit, undo, dirty, playhead, selection and marks untouched. Owed NLE-CLIP-LIST-ALL-KERNEL.
 
 /// STRIACLIPLISTALL: the most clips one `clip-list` note names (the bare window and the all note).
@@ -3408,17 +3408,17 @@ fn clip_list_item(tl: &Timeline, c: Clip, under: bool) -> String {
 
 impl Face {
     /// STRIACLIPLISTALL: `clip-list <arg>`: `all` notes every track's clips under the one cap; always handled (true).
-    fn clip_list_all(&mut self, arg: &[&str], reel: Option<&str>) -> bool { // STRIACLIPLISTREEL (SR9595): the optional reel filter (file tail)
-        if reel.is_none() && !matches!(arg, ["all"]) { // STRIACLIPLISTREEL (SR9595): a reel skips the argument check (file tail)
-            self.last_error = Some(format!("clip-list: '{}' is not all or reel <name>", arg.join(" "))); // STRIACLIPLISTREEL (SR9595): the refusal names the form
+    fn clip_list_all(&mut self, arg: &[&str], reel: Option<&str>, track: Option<usize>) -> bool { // STRIACLIPLISTREEL (SR9595): the optional reel filter (file tail); STRIACLIPLISTTRACK (SR9622): the optional track filter (file tail)
+        if reel.is_none() && track.is_none() && !matches!(arg, ["all"]) { // STRIACLIPLISTREEL (SR9595): a reel skips the argument check (file tail); STRIACLIPLISTTRACK (SR9622): so does a track
+            self.last_error = Some(format!("clip-list: '{}' is not all, reel <name> or track <label>", arg.join(" "))); // STRIACLIPLISTREEL (SR9595): the refusal names the form; STRIACLIPLISTTRACK (SR9622): the three forms
             return true;
         }
-        let tl = &self.state.timeline; let head = reel.map_or_else(|| "clip-list all".to_string(), |r| format!("clip-list reel {r}")); // STRIACLIPLISTREEL (SR9595): the head names the form
+        let tl = &self.state.timeline; let head = match (reel, track) { (Some(r), _) => format!("clip-list reel {r}"), (None, Some(t)) => format!("clip-list track {}", clip_info_track(tl, t)), (None, None) => "clip-list all".to_string() }; // STRIACLIPLISTREEL (SR9595): the head names the form; STRIACLIPLISTTRACK (SR9622): the track form too
         if tl.tracks.is_empty() {
             self.last_error = Some("clip-list: no such track".into());
             return true;
         }
-        let total: usize = tl.tracks.iter().map(|tr| tr.clips.iter().filter(|c| clip_list_keeps(tl, **c, reel)).count()).sum(); // STRIACLIPLISTREEL (SR9595): only the kept clips (file tail)
+        let total: usize = tl.tracks.iter().enumerate().filter(|&(t, _)| clip_list_on(track, t)).map(|(_, tr)| tr.clips.iter().filter(|c| clip_list_keeps(tl, **c, reel)).count()).sum(); // STRIACLIPLISTREEL (SR9595): only the kept clips (file tail); STRIACLIPLISTTRACK (SR9622): only the kept track (file tail)
         let note = if total == 0 {
             format!("{head}: no clip") // STRIACLIPLISTREEL (SR9595): the head names the form
         } else {
@@ -3426,7 +3426,7 @@ impl Face {
             let mut left = CLIP_LIST_CAP;
             let mut parts: Vec<String> = Vec::new();
             for (t, tr) in tl.tracks.iter().enumerate() {
-                let kept: Vec<usize> = (0..tr.clips.len()).filter(|&i| clip_list_keeps(tl, tr.clips[i], reel)).collect(); if kept.is_empty() { // STRIACLIPLISTREEL (SR9595): a track with no kept clip is skipped (file tail)
+                let kept: Vec<usize> = if clip_list_on(track, t) { (0..tr.clips.len()).filter(|&i| clip_list_keeps(tl, tr.clips[i], reel)).collect() } else { Vec::new() }; if kept.is_empty() { // STRIACLIPLISTREEL (SR9595): a track with no kept clip is skipped (file tail); STRIACLIPLISTTRACK (SR9622): so is a track the filter leaves out (file tail)
                     continue;
                 }
                 if left == 0 {
@@ -3483,6 +3483,41 @@ impl Face {
             self.last_error = Some(format!("clip-list: no source named {name}"));
             return true;
         }
-        self.clip_list_all(&[], Some(name))
+        self.clip_list_all(&[], Some(name), None) // STRIACLIPLISTTRACK (SR9622): no track filter
+    }
+}
+
+// ---- STRIACLIPLISTTRACK (LEDGER SR9622): clip-list track <label> filters the all walk by track (named tail block) ----
+// `clip-list track <label>` notes only the clips of the one track whose label (THE label fn `clip_info_track`, `V1` /
+// `A2`) is exactly the label (case-sensitive), through THE all walk `Face::clip_list_all` with its one optional track
+// filter (same item fn, same cap, same ` ..`, the part still named `<label>: `):
+// `clip-list track V1: 3 clips: V1: [A 00:00:00:00], B 00:00:00:10, A 00:00:01:00`. A track with no clip notes
+// `clip-list track <label>: no clip`; a label no track has refuses `clip-list: no such track <label>`; no label refuses
+// `clip-list: track needs a label`. A view word: no commit. stria-view forwards `clip-list:track:<label>`.
+
+/// STRIACLIPLISTTRACK: whether the all walk visits track `t`: every track with no filter, else only the filtered one.
+fn clip_list_on(track: Option<usize>, t: usize) -> bool {
+    track.map_or(true, |k| k == t)
+}
+
+/// STRIACLIPLISTTRACK: the track whose label (THE label fn `clip_info_track`) is exactly `label`; the inverse of that fn by
+/// construction. Fold swap: `Timeline::track_label` / editor.rs `EditorState::track_labelled` when those land.
+fn clip_list_track_of(tl: &Timeline, label: &str) -> Option<usize> {
+    (0..tl.tracks.len()).find(|&t| clip_info_track(tl, t) == label)
+}
+
+impl Face {
+    /// STRIACLIPLISTTRACK: `clip-list track <label>`: refuses no label or an unknown track, else the filtered all walk; handled (true).
+    fn clip_list_track_word(&mut self, arg: &[&str]) -> bool {
+        let label = arg.join(" ");
+        if label.is_empty() {
+            self.last_error = Some("clip-list: track needs a label".into());
+            return true;
+        }
+        let Some(t) = clip_list_track_of(&self.state.timeline, &label) else {
+            self.last_error = Some(format!("clip-list: no such track {label}"));
+            return true;
+        };
+        self.clip_list_all(&[], None, Some(t))
     }
 }

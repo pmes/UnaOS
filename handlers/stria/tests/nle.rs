@@ -4194,9 +4194,9 @@ fn striacliplistall_empty_and_refusals() {
     let (tl, src) = synth_fixture();
     let mut face = nlefaceexport_face(tl, src);
     assert!(face.verb("clip-list foo"));
-    assert_eq!((face.last_error.take().as_deref(), face.note.as_deref()), (Some("clip-list: 'foo' is not all or reel <name>"), None)); // STRIACLIPLISTREEL (SR9595): the refusal names the form
+    assert_eq!((face.last_error.take().as_deref(), face.note.as_deref()), (Some("clip-list: 'foo' is not all, reel <name> or track <label>"), None)); // STRIACLIPLISTREEL (SR9595): the refusal names the form; STRIACLIPLISTTRACK (SR9622): the three forms
     assert!(face.verb("clip-list all x"));
-    assert_eq!((face.last_error.take().as_deref(), face.note.as_deref()), (Some("clip-list: 'all x' is not all or reel <name>"), None)); // STRIACLIPLISTREEL (SR9595): the refusal names the form
+    assert_eq!((face.last_error.take().as_deref(), face.note.as_deref()), (Some("clip-list: 'all x' is not all, reel <name> or track <label>"), None)); // STRIACLIPLISTREEL (SR9595): the refusal names the form; STRIACLIPLISTTRACK (SR9622): the three forms
     println!("striacliplistall: refusals name the argument");
 }
 
@@ -4244,6 +4244,57 @@ fn striacliplistreel_refusals() {
     assert!(face.verb("clip-list reel b"));
     assert_eq!((face.last_error.take().as_deref(), face.note.as_deref()), (Some("clip-list: no source named b"), None), "case-sensitive");
     assert!(face.verb("clip-list reelx"));
-    assert_eq!((face.last_error.take().as_deref(), face.note.as_deref()), (Some("clip-list: 'reelx' is not all or reel <name>"), None));
+    assert_eq!((face.last_error.take().as_deref(), face.note.as_deref()), (Some("clip-list: 'reelx' is not all, reel <name> or track <label>"), None)); // STRIACLIPLISTTRACK (SR9622): the three forms
     println!("striacliplistreel: refusals name the reel");
+}
+
+// ---- STRIACLIPLISTTRACK (LEDGER SR9622): clip-list track <label> filters the all walk by track (named tail block) ----
+
+#[test]
+fn striacliplisttrack_track() {
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl, src);
+    let (tl, set, marks, depth, dirty, ph) = (face.state.timeline.clone(), face.state.set.clone(), face.state.timeline.marks, face.state.undo_depth(), face.dirty(), face.state.playhead);
+    assert!(face.verb("clip-list track V1"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("clip-list track V1: 3 clips: V1: [A 00:00:00:00], B 00:00:00:10, A 00:00:01:00")), "only V1's clips");
+    assert_eq!((&face.state.timeline, &face.state.set, face.state.selection, face.state.timeline.marks, face.state.undo_depth(), face.dirty(), face.state.playhead), (&tl, &set, None, marks, depth, dirty, ph), "a view word");
+    assert!(face.verb("clip-list track A1"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("clip-list track A1: 3 clips: A1: [A 00:00:00:00], B 00:00:00:10, A 00:00:01:00")), "only A1's clips");
+    assert!(face.verb("clip-list all"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("clip-list all: 6 clips: V1: [A 00:00:00:00], B 00:00:00:10, A 00:00:01:00; A1: [A 00:00:00:00], B 00:00:00:10 ..")), "the all note unchanged");
+    assert!(face.verb("clip-list reel B"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("clip-list reel B: 2 clips: V1: B 00:00:00:10; A1: B 00:00:00:10")), "the reel note unchanged");
+    assert!(face.verb("clip-list"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("clip-list: V1: [A 00:00:00:00], B 00:00:00:10, A 00:00:01:00")), "the bare word unchanged");
+    let (mut tl, src) = synth_fixture();
+    tl.tracks[0].clips = (0..8).map(|i| Clip::new(SourceId(0), 0, 5, i * 10)).collect();
+    let mut face = nlefaceexport_face(tl, src);
+    assert!(face.verb("clip-list track V1"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("clip-list track V1: 8 clips: V1: [A 00:00:00:00], A 00:00:00:10, A 00:00:00:20, A 00:00:01:05, A 00:00:01:15 ..")), "the all walk's one cap");
+    let (mut tl, src) = synth_fixture();
+    tl.tracks[1].clips.clear();
+    let mut face = nlefaceexport_face(tl, src);
+    assert!(face.verb("clip-list track A1"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("clip-list track A1: no clip")), "a track with no clip");
+    println!("striacliplisttrack: {:?}", face.note);
+}
+
+#[test]
+fn striacliplisttrack_refusals() {
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl, src);
+    assert!(face.verb("clip-list track"));
+    assert_eq!((face.last_error.take().as_deref(), face.note.as_deref()), (Some("clip-list: track needs a label"), None));
+    assert!(face.verb("clip-list track V9"));
+    assert_eq!((face.last_error.take().as_deref(), face.note.as_deref()), (Some("clip-list: no such track V9"), None));
+    assert!(face.verb("clip-list track v1"));
+    assert_eq!((face.last_error.take().as_deref(), face.note.as_deref()), (Some("clip-list: no such track v1"), None), "case-sensitive");
+    assert!(face.verb("clip-list track V1 x"));
+    assert_eq!((face.last_error.take().as_deref(), face.note.as_deref()), (Some("clip-list: no such track V1 x"), None), "the whole rest is the label");
+    let (mut tl, src) = synth_fixture();
+    tl.tracks.clear();
+    let mut face = nlefaceexport_face(tl, src);
+    assert!(face.verb("clip-list track V1"));
+    assert_eq!((face.last_error.take().as_deref(), face.note.as_deref()), (Some("clip-list: no such track V1"), None), "no track at all");
+    println!("striacliplisttrack: refusals name the track");
 }
