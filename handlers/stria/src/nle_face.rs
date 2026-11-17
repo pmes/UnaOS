@@ -164,7 +164,6 @@ pub struct Face {
     pub last_error: Option<String>,
     pub note: Option<String>, // STRIATRACKSMORE (SR955): a success line, read by `message_text` after `last_error`; STRIANOTEONE (SR9243): THE one success line, written by `set_note`, cleared by `laid_clear` (file tail)
     headers: bool, // STRIATRACKSTHREE (SR9038): the header column on / off; its target is the editor's insert target (STRIATARGETHEADER SR9215; file tail)
-    pub note: Option<String>, // STRIATRACKSMORE (SR955): a success line, read by `message_text` after `last_error`, cleared by the next taken input (`Face::on`)
     /// The shuttle rate in frames per clock tick (J/K/L; 1 for play).
     pub rate: i64,
     drag: Option<Drag>,
@@ -240,7 +239,7 @@ impl Face {
     /// `labels`: name the clips through the host font stack (off for a golden).
     pub fn new(state: EditorState, sources: Sources, canvas: (u32, u32), order: PixelOrder, labels: bool) -> Face {
         let labels = labels.then(|| TextStyle::new(&["sans"], 11.0));
-        let lost = sources.seq_lost(); Face { clean: state.timeline.clone(), doc_path: None, state, sources: std::sync::Arc::new(sources), export: None, canvas, order, playing: false, labels, still: None, last_error: lost, note: None, note: None, rate: 1, drag: None, pointer: None, buttons: false, wheel: 0.0, view: None, trans_still: None, meters: MixMeters::default(), surface: None, split: None, play: PlayAudio::default(), help: false, hover_ticks: None, frame_saved: None, peaks: WavePeaks::default(), tc: None, slip_view: None, loudness: None, meter_hold: MeterHold::default(), help_query: None, info: None, export_queue: std::collections::VecDeque::new(), snap_off: false, autosave: Autosave::default(), keymap: Keymap::default(), proxy: None, reel_paths: Vec::new(), zoom_fit: None, pcache: PreviewCache::default(), proxy_queue: Vec::new(), proxy_hold: None, lcache: LabelCache::default(), xform_note: None, export_preset: None, preset_note: None, roll_tool: false, slip_hold: None, crop_drag: None, watched: Vec::new(), scan: NormalizeScan::default(), ripple_all: false, headers: false, xform_drag: None, sources_gen: 0, reloaded: Vec::new(), entry: None, xform_at: None, src_scrub: None, entry_ed: EntryEd::default(), watch_at: None, xform_cursor: "default", stack_paint: None, watch_seen: WatchSeen::default(), laid: None, keys: keys_builtin(), seq_hole_cache: None, last_export: None, src_snap: SrcSnap::default(), bin_view: Default::default(), find_text: None, looping: false, around: None, drag_shown: DragShown::default(), row_step: view::ROW_DEFAULT, through_marks: false, row0: 0 }.source_mon_opened() // STRIASEQPATH (SR9144): a document sequence pattern that failed to open is on the message row (nle.rs `Sources::seq_lost`); STRIASOURCEKEPT (SR9206): the document's saved source monitor loaded (file tail)
+        let lost = sources.seq_lost(); Face { clean: state.timeline.clone(), doc_path: None, state, sources: std::sync::Arc::new(sources), export: None, canvas, order, playing: false, labels, still: None, last_error: lost, note: None, rate: 1, drag: None, pointer: None, buttons: false, wheel: 0.0, view: None, trans_still: None, meters: MixMeters::default(), surface: None, split: None, play: PlayAudio::default(), help: false, hover_ticks: None, frame_saved: None, peaks: WavePeaks::default(), tc: None, slip_view: None, loudness: None, meter_hold: MeterHold::default(), help_query: None, info: None, export_queue: std::collections::VecDeque::new(), snap_off: false, autosave: Autosave::default(), keymap: Keymap::default(), proxy: None, reel_paths: Vec::new(), zoom_fit: None, pcache: PreviewCache::default(), proxy_queue: Vec::new(), proxy_hold: None, lcache: LabelCache::default(), xform_note: None, export_preset: None, preset_note: None, roll_tool: false, slip_hold: None, crop_drag: None, watched: Vec::new(), scan: NormalizeScan::default(), ripple_all: false, headers: false, xform_drag: None, sources_gen: 0, reloaded: Vec::new(), entry: None, xform_at: None, src_scrub: None, entry_ed: EntryEd::default(), watch_at: None, xform_cursor: "default", stack_paint: None, watch_seen: WatchSeen::default(), laid: None, keys: keys_builtin(), seq_hole_cache: None, last_export: None, src_snap: SrcSnap::default(), bin_view: Default::default(), find_text: None, looping: false, around: None, drag_shown: DragShown::default(), row_step: view::ROW_DEFAULT, through_marks: false, row0: 0 }.source_mon_opened() // STRIASEQPATH (SR9144): a document sequence pattern that failed to open is on the message row (nle.rs `Sources::seq_lost`); STRIASOURCEKEPT (SR9206): the document's saved source monitor loaded (file tail)
     }
     /// The preview frame of the last [`Face::frame`].
     pub fn still(&self) -> Option<&Still> {
@@ -2465,7 +2464,7 @@ impl Face {
     }
     /// The face's message line: the last error while one stands, else [`Face::reel_line`].
     pub fn message_text(&self) -> Option<String> {
-        self.entry_line().or_else(|| self.last_error.clone().or_else(|| self.info_text()).or_else(|| self.xform_note.clone()).or_else(|| self.preset_note.clone()).or_else(|| self.note.clone()).or_else(|| self.note.clone()).or_else(|| self.note.clone()).or_else(|| self.note.clone()).or_else(|| self.note.clone()).or_else(|| self.note.clone()).or_else(|| self.note.clone()).or_else(|| self.note.clone()).or_else(|| self.note.clone()).or_else(|| self.note.clone()).or_else(|| self.note.clone()).or_else(|| self.note.clone()).or_else(|| self.note.clone())).or_else(|| self.note.clone()).or_else(|| self.export.as_ref().map(|j| job_line(j) + &self.running_note() + &self.waiting_note())).or_else(|| self.shuttle_line()).or_else(|| self.roll_tool_note()).or_else(|| self.ripple_all_note()).or_else(|| self.state.source_line()).or_else(|| self.stack_note()).or_else(|| self.marks_loop_line()).or_else(|| self.reel_line()).or_else(|| self.picked_line()) // STRIAXFORMPRESETS (SR938): the placement line after a pip / scale word (file tail) // STRIAJKLMORE (SR945): the shuttle rate after the export line (file tail); STRIAEXPORTQUEUEMORE (SR971): the running row names the waiting count (file tail); STRIAEXPORTPRESETSNEXT (SR989): the picked preset as the last fallback (file tail); STRIAOPACITYNEXT (SR993): a standing note after the error (file tail); STRIAGAPSTHREE (SR9028): the face note after the error (file tail); STRIARIPPLETHREE (SR9034): the tool's line while it is on; STRIASOURCEVIEWER (SR9045): the loaded source's standing line (timeline_core editor.rs tail); STRIASTACKTOOL (SR9093): the layer count under the playhead (file tail).; STRIAGOTOMORE (SR9097): the open entry line wins the row (file tail); STRIAEXPORTRANGEBAND (SR9099): the running entry's name (file tail); STRIALOOPMARKSPAINT (SR9349): a running loop-marks names its range before the reel line (file tail)
+        self.entry_line().or_else(|| self.last_error.clone().or_else(|| self.info_text()).or_else(|| self.xform_note.clone()).or_else(|| self.preset_note.clone()).or_else(|| self.note.clone())).or_else(|| self.export.as_ref().map(|j| job_line(j) + &self.running_note() + &self.waiting_note())).or_else(|| self.shuttle_line()).or_else(|| self.roll_tool_note()).or_else(|| self.ripple_all_note()).or_else(|| self.state.source_line()).or_else(|| self.stack_note()).or_else(|| self.marks_loop_line()).or_else(|| self.reel_line()).or_else(|| self.picked_line()) // STRIAXFORMPRESETS (SR938): the placement line after a pip / scale word (file tail) // STRIAJKLMORE (SR945): the shuttle rate after the export line (file tail); STRIAEXPORTQUEUEMORE (SR971): the running row names the waiting count (file tail); STRIAEXPORTPRESETSNEXT (SR989): the picked preset as the last fallback (file tail); STRIAOPACITYNEXT (SR993): a standing note after the error (file tail); STRIAGAPSTHREE (SR9028): the face note after the error (file tail); STRIARIPPLETHREE (SR9034): the tool's line while it is on; STRIASOURCEVIEWER (SR9045): the loaded source's standing line (timeline_core editor.rs tail); STRIASTACKTOOL (SR9093): the layer count under the playhead (file tail).; STRIAGOTOMORE (SR9097): the open entry line wins the row (file tail); STRIAEXPORTRANGEBAND (SR9099): the running entry's name (file tail); STRIALOOPMARKSPAINT (SR9349): a running loop-marks names its range before the reel line (file tail)
     }
     /// The message over a painted canvas: one line at x 4, baseline the message row's foot - 4, clipped to the canvas width, through
     /// [`Labels`]; unchanged with labels off, on the tracks Surface, or a band under [`MESSAGE_H`].
@@ -2659,19 +2658,6 @@ fn slipslide_word(v: &str) -> Option<String> { timeline_core::editor::slipslide_
 // its release (or click) dismisses; a key the face does not bind (a bare modifier, GTK's `Shift+question`) leaves it shown.
 // Owed: NLE5D-KEYS-HELP-KERNEL (the kernel Player paints the same table from EDIT_KEYS), NLE5D-KEYS-HELP-BUTTON (a `?` button).
 
-    ("marker-first", "go to the first marker"), ("marker-last", "go to the last marker"), // STRIAMARKEREDGEKEYS (SR9377)
-    ("play-around", "play around the playhead and come back"), // STRIAPLAYAROUNDKEY (SR9383)
-    ("copy-here", "copy the selection to the playhead"), // STRIACOPYHEREKEYS (SR9374): the copy-here chord's phrase
-    ("attrs-copy", "copy the clip's gain / fades / opacity"), ("attrs-paste", "paste gain / fades / opacity onto the selection"), // STRIAATTRSCLIPKEYS (SR9384)
-    ("changed", "say how it differs from the save"), // STRIACHANGEDKEY (SR9378)
-    ("mark-markers", "mark the export range between the markers around the playhead"), // STRIAMARKMARKERSKEY (SR9397)
-    ("rows-up", "show the track row above"), ("rows-down", "show the track row below"), // STRIAROWSKEYS (SR9399)
-    ("gap-close-all", "close every gap on the track"), ("gap-close-tracks", "close every gap on every track"), ("gap-close-sync", "close the gaps empty on every track"), // STRIAGAPCLOSEKEYS (SR9391)
-    ("fill-gap", "clip end out to the next clip"), ("fill-gap-before", "clip start back to the previous clip"), // STRIAFILLGAPKEYS (SR9398)
-    ("butt", "close the gaps between the selected clips on each track"), // STRIABUTTKEY (SR9409)
-    ("track-dup", "copy the selected clip's track right after it"), // STRIATRACKDUPKEY (SR9408)
-    ("used-prev", "select the previous clip of this clip's source"), ("used-next", "select the next clip of this clip's source"), // STRIAUSEDSTEPKEYS (SR9406)
-    ("redo-saved", "redo forward to the last save"), // STRIAREDOSAVEDKEY (SR9413)
 pub use timeline_core::editor::{HELP, help_phrase}; // STRIAKHELP (SR9128): the phrases and their lookup live in timeline_core, the one table the kernel Player reads too (file tail)
 /// NLE5DKEYSHELP (SR744): the help's inset from the band's top and left (px).
 const HELP_PAD: f32 = 4.0;
@@ -15848,10 +15834,9 @@ struct Around {
 impl Face {
     /// STRIAPLAYAROUND: the `play-around` word; `None` for any other word.
     fn around_word(&mut self, v: &str) -> Option<bool> {
-        if around_len(v).is_none() { // STRIAPLAYAROUNDLEN (SR9395): the bare word or `play-around <secs>` (file tail)
         let secs = match around_len(v) { None => return None, Some(Err(e)) => { self.last_error = Some(e); return Some(true); } Some(Ok(s)) => s }; // STRIAPLAYAROUNDMORE (SR9294): the optional length, a bad one refused by name (file tail)
         let fps = self.state.timeline.fps().unwrap_or(25).max(1);
-        let secs = match around_len(v) { Some(Ok(s)) => s, Some(Err(e)) => { self.last_error = Some(e); return Some(true); } None => return None }; let span = secs * fps as i64; // STRIAPLAYAROUNDMORE (SR9294): the word's length, AROUND_SECS when bare; STRIAPLAYAROUNDLEN (SR9395): the length from the word; a bad one refuses and starts nothing (file tail)
+        let span = secs * fps as i64; // STRIAPLAYAROUNDMORE (SR9294): the word's length, AROUND_SECS when bare
         let at = self.around.map_or(self.state.playhead, |a| a.return_to);
         let (from, to) = ((at - span).max(0), (at + span).min(self.state.timeline.end()));
         if from >= to {
@@ -16030,27 +16015,8 @@ impl Face {
 // the playhead as they are. KEYS `Alt+a` (GTK's name: Alt held fires no text) fires the bare word through `Face::key`'s
 // VERBS road; HELP carries its phrase. Owed: NLE-PLAY-AROUND-KEY-APPKIT (AppKit sends no Option chord to the face).
 
-/// STRIAPLAYAROUNDMORE (SR9294): the longest pre / post-roll `play-around <seconds>` takes.
-pub const AROUND_MAX_SECS: i64 = 30;
-
-/// STRIAPLAYAROUNDMORE (SR9294): the seconds a `play-around` word plays each side: `None` when the word is not
-/// `play-around`; `AROUND_SECS` when bare; the one whole-number argument in `1..=AROUND_MAX_SECS`; else the refusal line.
-fn around_len(v: &str) -> Option<Result<i64, String>> {
-    let mut words = v.split_whitespace();
-    if words.next() != Some("play-around") {
-        return None;
-    }
-    let rest: Vec<&str> = words.collect();
-    let n = match rest.as_slice() {
-        [] => return Some(Ok(AROUND_SECS)),
-        [w] if w.bytes().all(|b| b.is_ascii_digit()) => w.parse::<i64>().ok(),
-        _ => None,
-    };
-    Some(match n {
-        Some(n) if (1..=AROUND_MAX_SECS).contains(&n) => Ok(n),
-        _ => Err(format!("play-around: length '{}' is not whole seconds 1 to {AROUND_MAX_SECS}", rest.join(" "))),
-    })
-}
+// fold: AROUND_MAX_SECS / around_len are STRIAPLAYAROUNDLEN's (SR9395, the later copy of the same rule; its refusal
+// text), kept ONCE.
 // ---- STRIATRACKHEIGHT (LEDGER SR9290): the row height view words (named tail block) ----
 // `rows-` / `rows+` / `rows0` (VERBS, three transport buttons before help) step the face's `row_step` on timeline_core view's
 // `ROW_LADDER` (24 / 40 / 64 px; clamped at the ends, no error). View state only: no `EditorState::verb`, no commit, the
@@ -16983,7 +16949,8 @@ impl Face {
             Err(e) => self.last_error = Some(format!("mark-markers: {e}")),
         }
         Some(true)
-
+    }
+}
 // ---- STRIATRACKSCROLLFOLLOW (LEDGER SR9382): the band follows the primary selection (named tail block) ----
 // NLE-TRACK-HEIGHT-SCROLL-FOLLOW. `Face::on` keeps the primary selection from before the input and, after the input,
 // calls [`Face::follow_primary`] once: when the primary moved to a row that is not wholly in the tracks band, `Face.row0`
@@ -17075,6 +17042,8 @@ mod striatrackscrollfollow_tests {
         assert!(f.dragging().is_some());
         f.on(&SMessage::BrowserSelectAll);
         assert_eq!((f.state.selection, f.row0()), (Some((0, 0)), 1));
+    }
+}
 // ---- STRIASOURCEUSEDNEXT (LEDGER SR9387): `used-next` / `used-prev`, step to the next / previous clip of the source (named tail block) ----
 // A view word (no undo step, not dirty): timeline_core's `EditorState::used_step` selects the next / previous clip that
 // plays the primary's source (start tick, then track; no wrap) and seeks the playhead to its start. A success is the face
@@ -17102,7 +17071,9 @@ impl Face {
                 self.note = Some(format!("{word}: {reel} at {}", self.state.playhead));
             }
         }
-
+        Some(true)
+    }
+}
 // ---- STRIAUNDOSAVEDREDO (LEDGER SR9392): redo-saved walks the redo stack forward to the saved timeline (named tail block) ----
 // NLE-UNDO-SAVED-REDO. The mirror of `undo-saved` for a save that lies AHEAD (undone past): a clean document is refused
 // (`redo-saved: nothing changed since the save`), so is one whose redo stack does not hold the saved timeline
@@ -17129,7 +17100,7 @@ impl Face {
         self.note = Some(format!("redo-saved: {} back, {} forward", self.state.undo_depth(), self.state.redo_depth()));
         Some(true)
     }
-
+}
 // ---- STRIAPLAYAROUNDLEN (LEDGER SR9395): play-around <seconds> (named tail block) ----
 // `play-around <seconds>` plays that many seconds either side of the playhead (1 to AROUND_MAX_SECS, a plain integer) on the
 // parent's ONE bound and ONE start: the parent `around_word` reads the length here; the bare word keeps `AROUND_SECS`. Any
@@ -17154,7 +17125,7 @@ fn around_len(v: &str) -> Option<Result<i64, String>> {
         _ => None,
     };
     Some(ok.ok_or_else(|| format!("play-around: {} is not 1 to {AROUND_MAX_SECS} seconds", rest.join(" "))))
-
+}
 // ---- STRIAROWSKEYS (LEDGER SR9399): the first-shown-row chords (named tail block) ----
 // GTK's `Alt+Shift+Page_Up` / `Alt+Shift+Page_Down` (KEYS; GDK names the Page keys the same under Shift) send SR9356's
 // `rows-up` / `rows-down`: VERBS words, so `Face::key` hands them to `Face::verb` and the parent's `rows_scroll_word` (view
@@ -17220,6 +17191,10 @@ impl Face {
             Err(EditError::Marker) if empty => self.last_error = Some(String::from("marker-clips: no clip on the track")),
             Err(EditError::Marker) => self.last_error = Some(String::from("marker-clips: every clip start is marked")),
             Err(e) => self.last_error = Some(format!("marker-clips: {e}")),
+        }
+        Some(true)
+    }
+}
 // ---- STRIALINKNOTE (LEDGER SR9394): the link words' selection note (named tail block) ----
 // `link`, `unlink`, `alone` and `select-linked` run through timeline_core's ONE verb dispatch; a success is the face note
 // `<word>: <n> clip(s) selected, <g> linked` (`1 clip` / `<n> clips`), g the selected clips in a link group
@@ -17241,7 +17216,8 @@ impl Face {
             Err(e) => self.last_error = Some(format!("{v}: {e}")),
         }
         Some(true)
-
+    }
+}
 // ---- STRIAMARKERMOVETC (LEDGER SR9401): marker-move's malformed-argument refusal names both forms (named tail block) ----
 // `marker-move` takes a tick or `HH:MM:SS:FF` (timeline_core `editor::marker_move_tick`, through `edl::parse_tc`); a
 // malformed argument is refused on `last_error` naming both forms, and a timecode under a non-integral time base (no

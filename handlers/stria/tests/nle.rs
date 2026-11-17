@@ -24297,7 +24297,7 @@ fn striamarkbetweenmarkers_face_marks_span_and_notes() {
     assert!(f.verb("mark-markers"));
     assert_eq!(f.note.as_deref(), Some("mark-markers: 00:00:00:20 .. 00:00:01:10"), "no next marker: the programme end");
     println!("striamarkbetweenmarkers: 12 -> 5 .. 20, 25 -> 20 .. 35; no marker refused");
-
+}
 // ---- STRIAMARKEREDGEKEYS (LEDGER SR9377): GTK's Ctrl+Alt+Home / End send the marker edge words (named tail block) ----
 
 /// GTK's `Ctrl+Alt+Home` / `Ctrl+Alt+End` (a `BrowserKey`, never text) send SR9354's `marker-first` / `marker-last`
@@ -24331,7 +24331,7 @@ fn striamarkeredgekeys_chords_seek_the_marker_edges() {
         assert_eq!(row.1, p);
     }
     println!("striamarkeredgekeys: Ctrl+Alt+Home 30 -> 12 (A), Ctrl+Alt+End -> 20 (B); help rows={}", rows.len());
-
+}
 // ---- STRIAPLAYAROUNDKEY (LEDGER SR9383): the play-around chord (named tail block) ----
 
 /// GTK's `Ctrl+Alt+Shift+R` is `play-around`, a VERBS word through the one verb road: at 20 it plays 0 .. 35 and puts the
@@ -24369,7 +24369,7 @@ fn striaplayaroundkey_help_row_names_the_chord() {
     assert!(f.on(&bandy::SMessage::BrowserKey("Ctrl+Alt+Shift+R".into())));
     assert_eq!((f.help_shown(), f.playing, f.state.playhead), (false, false, 20));
     println!("striaplayaroundkey: the help row names Ctrl+Alt+Shift+R; the chord over the help only dismisses");
-
+}
 // ---- STRIACLIPFILLGAPMORE (LEDGER SR9379): `fill-gap-before` and the set fill on the transport (named tail block) ----
 
 /// `fill-gap-before` is a VERBS word right before `help`; on the synth fixture's third clip (a 5-tick gap before it) the
@@ -24401,7 +24401,7 @@ fn striaclipfillgapmore_face_word() {
     assert_eq!(set.state.timeline, tl2.trim_out(1, 1, 15).unwrap().trim_out(0, 1, 15).unwrap());
     assert_eq!(set.state.undo_depth(), 1);
     println!("striaclipfillgapmore: face fill-gap-before clip 2 -> at 20; B -> {}; V1+A1 B fill-gap -> end 25", EditError::NoGap);
-
+}
 // ---- STRIACOPYHEREKEYS (LEDGER SR9374): Ctrl+Alt+Shift+D fires the bare copy-here word; the help names it (named tail block) ----
 
 /// The chord is bound once, to `copy-here` (a VERBS word), with a HELP phrase that is not the word; the copy-here help
@@ -24449,6 +24449,7 @@ fn striacopyherekeys_chord_copies_here_one_undo() {
     assert!(!face.help_shown());
     assert_eq!(face.state.timeline, tl);
     println!("striacopyherekeys: Ctrl+Alt+Shift+D copy-here of B at 30 one undo; none selected -> {}", EditError::NoClip);
+}
 // ---- STRIACLIPSTOTRACK (LEDGER SR9381): `clips-to <label>` (named tail block) ----
 
 /// The V1 / V2 / V3 / A1 / A2 timeline for the `clips-to` tests: one clip on V1 at 0, one on A1 at 0, primary V1.
@@ -24508,6 +24509,7 @@ fn striaclipstotrack_refusals_by_name() {
     assert_eq!(face.last_error.take(), Some(format!("clips-to V2: {}", EditError::NoClip)));
     assert_eq!(face.state.timeline, tl);
     println!("striaclipstotrack: A1 V9 X2 bare extra -> {}; V1 V -> {}; none selected -> {}", EditError::NoTrack, EditError::SameTrack, EditError::NoClip);
+}
 // ---- STRIAATTRSCLIPKEYS (LEDGER SR9384): the GTK chords for the attrs clipboard words (named tail block) ----
 
 /// `Ctrl+Alt+1` / `Ctrl+Alt+2` are KEYS rows whose actions are the VERBS words `attrs-copy` / `attrs-paste`; the copy chord
@@ -24537,7 +24539,7 @@ fn striaattrsclipkeys_chords_copy_and_paste() {
         assert_ne!(help_phrase(w), w, "{w} has a phrase");
     }
     println!("striaattrsclipkeys: Ctrl+Alt+1 copies, Ctrl+Alt+2 pastes, help names both");
-
+}
 // ---- STRIACHANGEDKEY (LEDGER SR9378): the GTK chord Ctrl+Alt+Shift+W sends `changed` through the face's KEYS (named tail block) ----
 /// `Ctrl+Alt+Shift+W` (GTK's BrowserKey spelling) is a KEYS row for the VERBS word `changed`, with a help phrase; `?`
 /// stays the last KEYS row. On a fresh face the chord notes `changed: nothing since the save`; after a split at 16 and
@@ -24568,6 +24570,7 @@ fn striachangedkey_chord_sends_changed() {
     assert_eq!((face.last_error.take(), face.message_text().as_deref()), (None, Some("changed: 1 track differs, first at 00:00:00:16 (tick 16)")));
     assert_eq!((face.state.playhead, face.dirty(), face.state.undo_depth()), (0, dirty, depth));
     println!("striachangedkey: {c} -> {:?}", face.note);
+}
 // ---- STRIAMARKERMOVE (LEDGER SR9385): marker-move <tick> on the face, the note and the refusals (named tail block) ----
 
 /// `marker-move 20` moves the playhead's marker and the playhead to 20 in ONE undo step that dirties the document, with
@@ -24611,7 +24614,7 @@ fn striamarkermove_face_refusals_name_why() {
     assert_eq!(f.last_error.take().as_deref(), Some("marker-move: no marker at 00:00:00:05"));
     assert_eq!((f.state.timeline.clone(), f.state.undo_depth(), f.note.as_deref()), (tl, depth, None));
     println!("striamarkermove: not a tick / taken / past the end / no marker refused by name");
-
+}
 // ---- STRIAPASTEKEYSGTK (LEDGER SR9389): the GTK-reachable paste chords (named tail block) ----
 
 /// The two rows: each chord bound once, on its word, and listed in that word's existing help row (phrases unchanged).
@@ -24668,7 +24671,7 @@ fn striapastekeysgtk_shift_insert_pastes_without_the_os_clipboard() {
     assert_eq!(face.state.timeline.tracks[0].clips[3], Clip::new(SourceId(1), 0, 10, 35));
     assert_eq!((face.state.undo_depth(), face.last_error.clone()), (1, None));
     println!("striapastekeysgtk: Shift+Insert pastes B at 35 with no BrowserPaste");
-
+}
 // ---- STRIATRACKCLEARMARKS (LEDGER SR9380): the track-clear-marks word on the face (named tail block) ----
 
 /// `track-clear-marks` is the VERBS word right before `help`; on `synth_fixture` with V1's B[10,20) selected it is refused
@@ -24693,6 +24696,7 @@ fn striatrackclearmarks_face_word() {
     assert_eq!(face.state.timeline.tracks[1], tl0.tracks[1]);
     assert_eq!(face.state.undo_depth(), 2);
     println!("striatrackclearmarks: marks 10..35 drop V1's B and its clip at 25, A at 0 kept");
+}
 // ---- STRIASOURCEUSEDNEXT (LEDGER SR9387): `used-next` / `used-prev` step to the next / previous clip of the source (named tail block) ----
 
 /// On the synthetic cut (V and A: A 13..23 at 0, B 0..10 at 10, A 23..33 at 25) the A clips in start-then-track order are
@@ -24738,6 +24742,7 @@ fn striasourceusednext_face_note() {
     assert_eq!(face.last_error.take().as_deref(), Some("used-prev: no clip selected"));
     assert_eq!((face.state.undo_depth(), face.dirty(), &face.state.timeline), (0, false, &tl0));
     println!("striasourceusednext: A (0,0) -> (1,0) @0 -> (0,2) @25 -> (1,2) @25 -> refused; B refused both ways");
+}
 // ---- STRIACLIPSBUTT (LEDGER SR9386): `butt` on the face (named tail block) ----
 
 /// `butt` is a VERBS word after `align-end-here` and before `help`; on the synth fixture with V1's middle clip lifted,
@@ -24794,6 +24799,7 @@ fn striamarkmarkerskey_chord_marks_span_and_is_helped() {
     assert_eq!(row.1, help_phrase("mark-markers"));
     assert!(!row.1.is_empty() && row.1 != "mark-markers", "a phrase, not the word");
     println!("striamarkmarkerskey: Ctrl+Alt+Shift+M at 12 -> {:?}; help {:?}", f.note, row);
+}
 // ---- STRIACLIPCENTERMARKS (LEDGER SR9390): `clip-center-marks` on the face, its note and its refusal (named tail block) ----
 
 /// `clip-center-marks` is the VERBS word between `clip-center` and `help`; synth_fixture's V1 A[23,33)@25 selected at
@@ -24817,7 +24823,7 @@ fn striaclipcentermarks_face_word_note_and_refusal() {
     assert_eq!((face.state.timeline.tracks[0].clips[2].at, face.state.undo_depth()), (45, d0 + 1));
     assert_eq!(face.message_text().as_deref(), Some("clip-center-marks: 00:00:01:20"));
     println!("striaclipcentermarks: A@25 -> 45 on marks (40, 60); note clip-center-marks: 00:00:01:20");
-
+}
 // ---- STRIAMARKSGOTO (LEDGER SR9388): the goto-mark words on the transport, the note names the tick (named tail block) ----
 
 /// `goto-in` / `goto-out` are the VERBS words directly before `help`; each seeks the playhead to its export mark with the
@@ -24851,6 +24857,7 @@ fn striamarksgoto_words_note() {
     assert_eq!(face.last_error.take(), Some(format!("goto-in: {}", timeline_core::EditError::MarkUnset)));
     assert_eq!(face.state.playhead, 35, "a refused goto keeps the playhead");
     println!("striamarksgoto: (5,15) goto-in -> 00:00:00:05, goto-out -> 00:00:00:15; out 50 clamps to 35; unset refused");
+}
 // ---- STRIAUNDOSAVEDREDO (LEDGER SR9392): redo-saved walks the redo stack forward to the saved timeline (named tail block) ----
 
 /// Split, split, save, undo, undo: the save lies ahead, so `undo-saved` is refused by naming `redo-saved` and nothing
@@ -24964,6 +24971,7 @@ fn striaplayaroundlen_refuses_a_bad_length() {
         assert_eq!(f.message_text().filter(|t| t.starts_with("play-around")), None, "no note");
     }
     println!("striaplayaroundlen: 0, 31, -1, +5, 2.5, abc and `3 4` refused");
+}
 // ---- STRIAGAPCLOSEKEYS (LEDGER SR9391): the gap close chords — KEYS rows, HELP phrases, the button's road (named tail block) ----
 
 /// Each chord is a KEYS row to a VERBS word, has a HELP phrase that is not the bare word, and its keys help row names the
@@ -25061,6 +25069,7 @@ fn striamarkerclips_face_marks_every_clip_start_once() {
     assert!(f.verb("marker-clips"));
     assert_eq!(f.last_error.take().as_deref(), Some("marker-clips: no clip on the track"));
     println!("striamarkerclips: V1 -> 3 markers (M1 M2 M3), again refused, A1 -> 2 then 1, empty track refused");
+}
 // ---- STRIALINKNOTE (LEDGER SR9394): the link words leave the selection on the face note (named tail block) ----
 #[test]
 fn strialinknote_face_notes() {
@@ -25190,6 +25199,7 @@ fn striamarkermovetc_face_refusals_name_both_forms() {
     assert!(f.verb("marker-move 20"));
     assert_eq!(f.state.playhead, 20, "the tick form is kept");
     println!("striamarkermovetc: bad timecode / drop frame / no integer fps refused by name");
+}
 // ---- STRIABUTTKEY (LEDGER SR9409): the GTK chord sends butt (named tail block) ----
 
 /// `Ctrl+Alt+Shift+O` (GTK's `BrowserKey` name) reaches the parent's `butt` through `Face::key`'s VERBS road: on the synth
@@ -25220,7 +25230,7 @@ fn striabuttkey_chord_sends_butt() {
     assert!(key(&mut face, "Ctrl+Alt+Shift+O"));
     assert_eq!((face.last_error.take(), face.state.undo_depth()), (None, d0 + 1), "already butted: no step");
     println!("striabuttkey: Ctrl+Alt+Shift+O -> V1 clip 1 at 10; second press no step; help rows {}", rows.len());
-
+}
 // ---- STRIATRACKDUPKEY (LEDGER SR9408): Ctrl+Alt+6 sends track-dup (named tail block) ----
 
 /// GTK's `Ctrl+Alt+6` (BrowserKey spelling) is a KEYS row for the VERBS word `track-dup`: on the synth fixture it copies A1
@@ -25289,6 +25299,7 @@ fn striausedstepkeys_chords_fire_the_step_words() {
         assert!(rows.iter().any(|(keys, p)| *p == help_phrase(a) && keys.split(" / ").any(|x| x == k)), "{k} {a}");
     }
     println!("striausedstepkeys: Ctrl+Alt+5 used-next: A at 0, Ctrl+Alt+4 used-prev: A at 0, refused at the first");
+}
 // ---- STRIAREDOSAVEDKEY (LEDGER SR9413): the GTK chord Ctrl+Alt+backslash sends redo-saved (named tail block) ----
 
 /// The chord is a KEYS row onto `redo-saved`, a VERBS word (the key road is the button road); the help row that names the

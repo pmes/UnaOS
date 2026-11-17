@@ -488,8 +488,6 @@ pub enum EditError {
     NoGap,
     Attrs, // STRIAATTRSCLIP (SR9358): `attrs-copy` with nothing selected or an extra word; `attrs-paste` with an empty slot, nothing selected, an unknown family word, or `opacity` named with only audio targets
     OpacityKey, SameTrack, // STRIACLIPSTOTRACK (SR9381): `clips-to <label>` named the primary's own track (editor.rs tail)
-    /// STRIATRACKCLEARMARKS (SR9380): `track-clear-marks` with the in or the out mark unset.
-    NoMarks,
     /// STRIACLIPCENTERMARKS (SR9390): `clip-center-marks` with the in or out mark unset.
     CenterMarks,
 }
@@ -558,7 +556,6 @@ impl core::fmt::Display for EditError {
             EditError::Pairing => "a paired audio fade would come apart: the tracks close by different amounts",
             EditError::NoGap => "no gap beside the selected clip to fill",
             EditError::Attrs => "attrs: attrs-copy one selected clip, then attrs-paste onto selected clips (gain, fades, opacity)", // STRIAATTRSCLIP (SR9358)
-            EditError::NoMarks => "no in or out mark is set",
             EditError::CenterMarks => "clip-center-marks needs the in and out marks",
         })
     }
@@ -7877,7 +7874,8 @@ impl Timeline {
         }
         self.pairs_kept(&tl)?;
         Ok(tl)
-
+    }
+}
 // ---- STRIACLIPSBUTT (LEDGER SR9386): butt the selected clips on each track (named tail block) ----
 // `butt` (editor.rs tail): on every track holding two or more picks, the first pick stays and each later pick moves so
 // its start meets the end of the pick before it (the anchor computed per clip in track order from the running end),
@@ -7909,7 +7907,7 @@ impl Timeline {
                 _ => c.at,
             };
             cursor = Some((t, at + c.len()));
-            let (next, one) = tl.align_each(vec![(t, i)], |_| at)?;
+            let (next, one) = tl.align_each(alloc::vec![(t, i)], |_| at)?;
             tl = next;
             for l in one {
                 if primary == Some((t, i)) { landed.insert(0, l) } else { landed.push(l) }

@@ -8094,6 +8094,7 @@ fn striagapclosesync_verb_one_undo_step() {
     assert!(st.undo());
     assert_eq!((st.timeline.clone(), st.undo_depth()), (tl, 0));
     println!("striagapclosesync: gap-close-sync one undo step, undo restores");
+}
 // ---- STRIACLIPFILLGAPMORE (LEDGER SR9379): fill-gap-before and both fill words over the selection set (named tail block) ----
 
 /// X[10,20)@5, Y[10,20)@20, Z[10,20)@40 on V1 over one 100-tick source: a 5-tick gap before X (from tick 0) and before Y,
@@ -8170,7 +8171,7 @@ fn striaclipfillgapmore_set_one_commit() {
     assert_eq!(st.verb("fill-gap"), Some(Err(EditError::NoGap)));
     assert_eq!((st.timeline.clone(), st.undo_depth()), (tl0, 0));
     println!("striaclipfillgapmore: set X,Y before -> @0,@15; after -> end 20,40; with Z {}", EditError::NoGap);
-
+}
 // ---- STRIATRACKCLEARMARKS (LEDGER SR9380): `track-clear-marks [<row>]` clears one track between the export marks (named tail block) ----
 
 /// On SR9321's timeline (V1 and A1 each A[0,10)@0 + B[20,30)@10, a Dissolve on V1's cut at 10, A1's explicit crossfade
@@ -8218,7 +8219,7 @@ fn striatrackclearmarks_word_one_commit() {
     assert_eq!(st.verb("track-clear-marks 0 1"), Some(Err(EditError::TrackClear)));
     assert_eq!(st.verb("track-clear-marksx"), None);
     println!("striatrackclearmarks: 10..20 drops B + Dissolve, 5..20 keeps A whole, 0..10 on A1 drops A + record; {}", EditError::NoMarks);
-
+}
 // ---- STRIASOURCEUSEDNEXT (LEDGER SR9387): step to the next / previous clip of the primary's source (named tail block) ----
 
 /// On `striasourceused_tl` the A clips in start-then-track order are (0,0)@0 (1,0)@0 (0,1)@10 (0,2)@25: `used_step`
@@ -8246,7 +8247,7 @@ fn striasourceusednext_used_step() {
     st.select(0, 3).unwrap();
     assert_eq!((st.used_step(true), st.used_step(false)), (Ok(None), Ok(None)));
     assert_eq!((st.undo_depth(), &st.timeline), (0, &tl));
-
+}
 // ---- STRIACLIPSBUTT (LEDGER SR9386): butt the selected clips on each track (named tail block) ----
 
 /// V1 three clips at 0 / 30 / 60, V2 two at 5 / 40, V3 one at 0, all selected, V1's middle clip the primary.
@@ -8310,7 +8311,7 @@ fn striaclipsbutt_refusals() {
     assert_eq!((st2.timeline.clone(), st2.undo_depth()), (gap, 0), "a refused butt changes nothing");
     assert_eq!((st.timeline.clone(), st.undo_depth()), (tl, 0));
     println!("striaclipsbutt: AlignNone x3, Overlap (an unselected clip between) refused whole");
-
+}
 // ---- STRIACLIPCENTERMARKS (LEDGER SR9390): `clip-center-marks` centers on the marked range's middle (named tail block) ----
 
 /// base()'s V1 B[20,30)@10 selected with the playhead at 0: no marks refuses `EditError::CenterMarks` and commits
@@ -8343,7 +8344,7 @@ fn striaclipcentermarks_word_centers_on_the_marks_middle() {
     while st.undo() {}
     assert_eq!(st.timeline, tl);
     println!("striaclipcentermarks: B@10 -> 25 on marks (20, 40) at playhead 0; unset mark -> {}", EditError::CenterMarks);
-
+}
 // ---- STRIAUNDOSAVEDREDO (LEDGER SR9392): the redo stack's holding read over the one stack scan (named tail block) ----
 
 /// An empty redo stack holds nothing; three splits walked all the way back put them on the redo stack: the one-split
@@ -8369,7 +8370,7 @@ fn striaundosavedredo_redo_holds_reads_the_redo_stack() {
     assert_eq!(st.walk_until("redo", Some(&seen[1])), 2);
     assert_eq!((&st.timeline, st.undo_depth(), st.redo_depth()), (&seen[1], 2, 1));
     println!("striaundosavedredo: redo_holds 1 / 3 forward, walk_until redo stops 2 on");
-
+}
 // ---- STRIALINKNOTE (LEDGER SR9394): `linked_count` counts the selected clips in a link group (named tail block) ----
 
 #[test]
