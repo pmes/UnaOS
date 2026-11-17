@@ -408,7 +408,7 @@ impl core::fmt::Display for EditError {
             EditError::Marks => "the in mark is not before the out mark",
             EditError::Opacity => "opacity is a percent 0..=100, and video only",
             EditError::OpacityKey => "no opacity key here: a selected video clip under the playhead, at most 8 keys",
-            EditError::NoGap => "no gap after the selected clip to fill",
+            EditError::NoGap => "no gap beside the selected clip to fill",
         })
     }
 }
