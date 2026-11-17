@@ -103,6 +103,8 @@ pub struct Clip {
     pub opacity: u8,
     /// STRIAOPACITYKEYS (SR9048): the opacity points on the clip's source ticks (none, the default: `opacity` holds).
     pub opacity_keys: OpacityKeys,
+    /// STRIACLIPNAME (SR9221): the clip's own short name, apart from its reel (none, the default: the label shows the reel).
+    pub name: ClipName,
 }
 
 /// NLE4: the gain range a clip may carry, centi-dB (-144 dB .. +24 dB).
@@ -111,7 +113,7 @@ pub const GAIN_MAX_CDB: i32 = 2_400;
 
 impl Clip {
     pub fn new(src: SourceId, src_in: i64, src_out: i64, at: i64) -> Clip {
-        Clip { src, src_in, src_out, at, gain_cdb: 0, fade_in: 0, fade_out: 0, opacity: OPAQUE, opacity_keys: OpacityKeys::NONE }
+        Clip { src, src_in, src_out, at, gain_cdb: 0, fade_in: 0, fade_out: 0, opacity: OPAQUE, opacity_keys: OpacityKeys::NONE, name: ClipName::NONE }
     }
     /// The same clip at gain `cdb` (centi-dB).
     pub fn gained(self, cdb: i32) -> Clip {
@@ -384,6 +386,8 @@ pub enum EditError {
     Opacity,
     /// STRIAOPACITYKEYS (SR9048): no selected video clip under the playhead, a clip already at the most opacity points, or no point to clear there.
     OpacityKey,
+    /// STRIACLIPNAME (SR9221): a clip name longer than [`CLIP_NAME_MAX`] bytes or holding a control character.
+    Name,
 }
 
 impl core::fmt::Display for EditError {
@@ -406,6 +410,7 @@ impl core::fmt::Display for EditError {
             EditError::Marks => "the in mark is not before the out mark",
             EditError::Opacity => "opacity is a percent 0..=100, and video only",
             EditError::OpacityKey => "no opacity key here: a selected video clip under the playhead, at most 8 keys",
+            EditError::Name => "a clip name is at most 32 bytes of text, no control characters",
         })
     }
 }
@@ -1758,5 +1763,64 @@ impl Clip {
     /// STRIAOPACITYRATE: THE first timeline tick that shows source tick `k` (the inverse of [`Clip::key_tick`]).
     pub fn key_at(&self, k: i64) -> i64 {
         self.at + (k - self.src_in)
+    }
+}
+
+// ---- STRIACLIPNAME (LEDGER SR9221): a clip's own name, the model and its one op (named tail block) ----
+// A clip may carry a short name of its own ([`Clip::name`], a fixed byte array like [`OpacityKeys`]: `Clip` stays `Copy`),
+// so place, lift, split (both halves), ripple, moves and trims carry it by update syntax and no op edits it. The label
+// shows it in place of the reel ([`Clip::shown`]); `* UNA NAME "<text>"` in the EDL; the editor's `clip-name [<text>]` word.
+
+/// STRIACLIPNAME: the most bytes (UTF-8) a clip name holds.
+pub const CLIP_NAME_MAX: usize = 32;
+
+/// STRIACLIPNAME: a clip's name, UTF-8 in a fixed array (empty: unnamed, every clip's default).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ClipName {
+    n: u8,
+    b: [u8; CLIP_NAME_MAX],
+}
+
+impl ClipName {
+    /// STRIACLIPNAME: no name.
+    pub const NONE: ClipName = ClipName { n: 0, b: [0; CLIP_NAME_MAX] };
+    /// STRIACLIPNAME: `text` as a name (`""` is [`ClipName::NONE`]); `None` past [`CLIP_NAME_MAX`] bytes or with a control character.
+    pub fn new(text: &str) -> Option<ClipName> {
+        if text.len() > CLIP_NAME_MAX || text.chars().any(char::is_control) {
+            return None;
+        }
+        let mut name = ClipName::NONE;
+        name.b[..text.len()].copy_from_slice(text.as_bytes());
+        name.n = text.len() as u8;
+        Some(name)
+    }
+    /// STRIACLIPNAME: the name's text (`""` when unnamed).
+    pub fn as_str(&self) -> &str {
+        core::str::from_utf8(&self.b[..self.n as usize]).unwrap_or("")
+    }
+    /// STRIACLIPNAME: unnamed.
+    pub fn is_empty(&self) -> bool {
+        self.n == 0
+    }
+}
+
+impl Clip {
+    /// STRIACLIPNAME: the same clip named `name`.
+    pub fn with_name(self, name: ClipName) -> Clip {
+        Clip { name, ..self }
+    }
+    /// STRIACLIPNAME: what the clip's label shows: its name, else `reel`.
+    pub fn shown<'a>(&'a self, reel: &'a str) -> &'a str {
+        if self.name.is_empty() { reel } else { self.name.as_str() }
+    }
+}
+
+impl Timeline {
+    /// STRIACLIPNAME: clip `idx` on `track` named `name` (unnamed with [`ClipName::NONE`]) as ONE edit.
+    pub fn set_name(&self, track: usize, idx: usize, name: ClipName) -> Result<Timeline, EditError> {
+        let mut tl = self.clone();
+        clip_mut(&mut tl, track, idx)?.name = name;
+        tl.validate()?;
+        Ok(tl)
     }
 }

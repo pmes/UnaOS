@@ -3922,3 +3922,27 @@ fn striakopacityrunline_adopt_keeps_its_size_on_the_kept_ticks() {
     assert!(sink.frames[1].2 == native[1].2 && sink.frames[2].2 == native[2].2, "kept ticks: B alone, as decoded");
     println!("striakopacityrunline: adopt kept ticks 1-2 at their own size");
 }
+
+// ---- STRIACLIPNAME (LEDGER SR9221): the face's clip-name word and the reel line (named tail block) ----
+/// The face's `clip-name Intro` (stria-view's `clip-name:Intro`) reaches timeline_core's one dispatch: one undo step, the
+/// reel line reads `Intro (A): <summary>`, the saved EDL keeps `* UNA NAME "Intro"`; bare `clip-name` clears it; a name
+/// past 32 bytes lands in `last_error`.
+#[test]
+fn striaclipname_face_word_reel_line() {
+    use stria::nle_face::{EditorState, Face, PixelOrder};
+    let (tl, src) = stria::nle_face::synth_fixture();
+    let line = src.summary(SourceId(0)).unwrap();
+    let mut face = Face::new(EditorState::new(tl), src, (320, 144), PixelOrder::Rgba, false);
+    face.state.select(0, 0).unwrap();
+    assert_eq!(face.reel_line(), Some(format!("A: {line}")), "unnamed: as before");
+    let d0 = face.state.undo_depth();
+    assert!(face.verb("clip-name Intro"));
+    assert_eq!((face.state.undo_depth(), face.last_error.clone()), (d0 + 1, None));
+    assert_eq!(face.reel_line(), Some(format!("Intro (A): {line}")));
+    assert!(edl::write(&face.state.timeline, "X").unwrap().contains("* UNA NAME \"Intro\"\n"));
+    assert!(face.verb("clip-name"));
+    assert_eq!(face.reel_line(), Some(format!("A: {line}")), "cleared");
+    assert!(face.verb(&format!("clip-name {}", "x".repeat(33))));
+    assert!(face.last_error.as_deref().is_some_and(|e| e.ends_with("a clip name is at most 32 bytes of text, no control characters")));
+    println!("striaclipname: face clip-name, reel line {:?}", face.reel_line());
+}

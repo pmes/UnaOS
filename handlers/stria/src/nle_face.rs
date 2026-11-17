@@ -2359,7 +2359,7 @@ impl Face {
         let c = self.hover_dwelt().and_then(|(t, i)| self.state.timeline.tracks.get(t)?.clips.get(i).copied()).or_else(|| self.state.selected())?;
         let s = self.sources.summary(c.src)?;
         let name = self.state.timeline.source(c.src).map_or_else(|| c.src.0.to_string(), |x| x.reel.clone());
-        Some(format!("{name}: {s}"))
+        Some(format!("{}: {s}", reel_named(&c, name))) // STRIACLIPNAME (SR9221): a named clip reads `<name> (<reel>)` (file tail)
     }
     /// The face's message line: the last error while one stands, else [`Face::reel_line`].
     pub fn message_text(&self) -> Option<String> {
@@ -3172,4 +3172,11 @@ impl Face {
         }
         Some(true)
     }
+}
+
+// ---- STRIACLIPNAME (LEDGER SR9221): the reel line names a named clip (named tail block) ----
+/// STRIACLIPNAME (SR9221): the reel line's head for clip `c` of reel `reel`: `<name> (<reel>)` when the clip is named
+/// (timeline_core's `Clip::name`), else `<reel>` as before.
+fn reel_named(c: &timeline_core::Clip, reel: String) -> String {
+    if c.name.is_empty() { reel } else { format!("{} ({reel})", c.name.as_str()) }
 }

@@ -305,7 +305,7 @@ impl EditorState {
 /// NLE6KEYSLABELS (rmbp-ledger B968): `zoom0` puts the zoom back to [`ZOOM_DEFAULT`] (the kernel's `0` key).
 impl EditorState {
     pub fn verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
-        let ph = self.playhead; if let Some(r) = self.opacity_key_verb(v) { return Some(r); } if let Some(r) = self.opacity_verb(v) { return Some(r); } if let Some(r) = self.size_verb(v) { return Some(r); } if let Some(r) = self.look_verb(v) { return Some(r); } // STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` (file tail); STRIAOPACITY (SR868): `opacity <pct>` (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` (file tail); NLESIZEPOLICYUI (SR402): the `size` words (file tail)
+        let ph = self.playhead; if let Some(r) = self.clip_name_verb(v) { return Some(r); } if let Some(r) = self.opacity_key_verb(v) { return Some(r); } if let Some(r) = self.opacity_verb(v) { return Some(r); } if let Some(r) = self.size_verb(v) { return Some(r); } if let Some(r) = self.look_verb(v) { return Some(r); } // STRIACLIPNAME (SR9221): `clip-name [<text>]` (file tail); STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` (file tail); STRIAOPACITY (SR868): `opacity <pct>` (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` (file tail); NLESIZEPOLICYUI (SR402): the `size` words (file tail)
         Some(match v {
             "prev" => {
                 self.nudge(-1);
@@ -802,4 +802,31 @@ fn key_step(tl: &crate::Timeline, pick: (usize, usize), ph: i64, d: i16) -> Opti
     }
     let pct = (c.opacity_at(ph) as i16 + d).clamp(0, crate::OPAQUE as i16) as u8;
     Some(tl.set_opacity_key(&[pick], ph, Some(pct)))
+}
+
+// ---- STRIACLIPNAME (LEDGER SR9221): the selected clip's name from the editor through the one commit (named tail block) ----
+// `clip-name <text>` (bare `clip-name` clears) rides THE verb dispatch both faces call: the primary selected clip named
+// through `Timeline::set_name` as ONE commit (one undo step; `edl::write` keeps it as `* UNA NAME`). Refused by name: no
+// selection `EditError::NoClip`; a name past `crate::CLIP_NAME_MAX` bytes or with a control character `EditError::Name`.
+impl EditorState {
+    /// STRIACLIPNAME: the primary selected clip named `name`, one commit; nothing commits when it already has it.
+    pub fn set_name(&mut self, name: crate::ClipName) -> Result<(), EditError> {
+        let (track, idx) = self.selection.ok_or(EditError::NoClip)?;
+        let tl = self.timeline.set_name(track, idx, name)?;
+        if tl != self.timeline {
+            self.commit(tl);
+        }
+        Ok(())
+    }
+    /// STRIACLIPNAME: the `clip-name` word of [`EditorState::verb`]; `None` when `v` is not one.
+    fn clip_name_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
+        let rest = v.strip_prefix("clip-name")?;
+        if !(rest.is_empty() || rest.starts_with(|c: char| c.is_ascii_whitespace())) {
+            return None;
+        }
+        Some(match crate::ClipName::new(rest.trim()) {
+            Some(n) => self.set_name(n),
+            None => Err(EditError::Name),
+        })
+    }
 }
