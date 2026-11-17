@@ -3951,7 +3951,7 @@ fn striakdragnotes_face_trim_note() {
     face.on(&SMessage::BrowserMouseMove(142.0, 100.0, 0));
     let d = *face.dragging().expect("the out handle drag");
     assert_eq!(d.kind, DragKind::TrimOut);
-    let want = d.finish_note(&face.state).expect("a moved trim says its note");
+    let want = d.finish_note(&face.state, &timeline_core::view::note_ticks).expect("a moved trim says its note");
     assert_eq!(want, format!("trim-out: 20 -> {}", 20 + d.delta));
     face.on(&btn(false, 142.0));
     assert_eq!((face.last_error.as_deref(), face.state.undo_depth()), (None, 1));
@@ -3963,4 +3963,29 @@ fn striakdragnotes_face_trim_note() {
     assert!(face.on(&SMessage::BrowserSelectAll));
     assert_eq!(face.note, None, "the next taken input clears it");
     println!("striakdragnotes face: {want}");
+}
+
+// ---- STRIADRAGNOTETC (LEDGER SR9190): a finished transition edge drag says its length change on the face's message row (named tail block) ----
+
+/// M3: NLE1's fixture with a 4-tick dissolve on V1's cut at 10 (the widget x 80..112 at zoom 8): the right edge pressed at
+/// 110 and moved +24 px (3 ticks, no snap target, the NLETRANSITIONFACE gesture) commits ONE `set_transition_dur(7)`; the
+/// face note is timeline_core's `Drag::finish_note` in plain ticks (`transition-out: 4 -> 7`) and `message_text` reads it.
+#[test]
+fn striadragnotetc_face_transition_note() {
+    use bandy::SMessage;
+    use timeline_core::TransitionKind;
+    let (tl, src) = synth_fixture();
+    let tl = tl.add_transition(0, 10, TransitionKind::Dissolve, 4).unwrap();
+    let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+    let btn = |down, x| SMessage::BrowserButton { down, x, y: 113.0, mods: 0, surface: 0 };
+    face.on(&btn(true, 110.0));
+    face.on(&SMessage::BrowserMouseMove(134.0, 113.0, 0));
+    let d = *face.dragging().expect("the right edge drag");
+    assert_eq!((d.kind, d.delta), (DragKind::TransitionOut, 3));
+    face.on(&btn(false, 134.0));
+    assert_eq!((face.last_error.as_deref(), face.state.undo_depth()), (None, 1));
+    assert_eq!(face.state.timeline.tracks[0].transitions[0].dur, 7);
+    let want = "transition-out: 4 -> 7";
+    assert_eq!((face.note.as_deref(), face.message_text().as_deref()), (Some(want), Some(want)));
+    println!("striadragnotetc face: {want}");
 }
