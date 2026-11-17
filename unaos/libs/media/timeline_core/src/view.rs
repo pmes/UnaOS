@@ -1020,7 +1020,7 @@ impl Drag {
     fn finish_transition(&self, st: &mut EditorState) -> Result<(), EditError> {
         let x = st.timeline.tracks.get(self.track).and_then(|t| t.transitions.get(self.idx)).copied().ok_or(EditError::Transition)?;
         st.select_transition(self.track, self.idx)?;
-        let dur = if self.kind == DragKind::TransitionIn { x.dur - self.delta } else { x.dur + self.delta };
+        let dur = self.transition_dur(&x); // STRIADRAGNOTETC (SR9190): the landing lifted into one fn the note reads too (file tail)
         st.set_transition_dur(dur.max(1))
     }
     /// Snap the moving edge (`at` for the left, `at + dur` for the right) to the nearest clip edge or the playhead within
@@ -8698,13 +8698,13 @@ mod striaxformalignmore_tests {
 impl Drag {
     /// STRIAKOPACITYNOTE (SR9157): the note an opacity point drag says after an Ok finish, read BEFORE the commit:
     /// `opacity key: <pct> % at <timeline tick>` of the point it lands; `None` for any other drag or a refused landing.
-    pub fn opacity_key_note(&self, st: &EditorState) -> Option<alloc::string::String> {
+    pub fn opacity_key_note(&self, st: &EditorState, fmt: &dyn Fn(i64) -> alloc::string::String) -> Option<alloc::string::String> { // STRIADRAGNOTETC (SR9190): the tick through the face's formatter (file tail)
         if self.kind != DragKind::OpacityKey {
             return None;
         }
         let (_, s, p) = self.opacity_key_landing(st).ok()?;
         let c = st.timeline.tracks.get(self.track)?.clips.get(self.idx)?;
-        Some(alloc::format!("opacity key: {p} % at {}", c.at + (s - c.src_in)))
+        Some(alloc::format!("opacity key: {p} % at {}", fmt(c.at + (s - c.src_in))))
     }
 }
 
@@ -8742,9 +8742,9 @@ mod striakopacitynote_tests {
         let z = l.zoom as f64;
         let (x, y) = on_curve(&l, &c, 4);
         let mut d = Drag::begin_opacity_key(&s, l, x, y).unwrap();
-        assert_eq!(d.opacity_key_note(&s).as_deref(), Some("opacity key: 20 % at 4"), "a click on a point");
+        assert_eq!(d.opacity_key_note(&s, &note_ticks).as_deref(), Some("opacity key: 20 % at 4"), "a click on a point");
         d.update(&s, x + 2.0 * z, y - 4.0);
-        let note = d.opacity_key_note(&s);
+        let note = d.opacity_key_note(&s, &note_ticks);
         assert_eq!(note.as_deref(), Some("opacity key: 30 % at 6"));
         d.finish(&mut s).unwrap();
         assert_eq!(s.timeline.tracks[0].clips[0].opacity_keys.iter().collect::<Vec<_>>(), alloc::vec![(6, 30), (16, 80)]);
@@ -8752,12 +8752,12 @@ mod striakopacitynote_tests {
         let (s10, l10) = st(c10);
         let (x, y) = on_curve(&l10, &c10, 14);
         let d = Drag::begin_opacity_key(&s10, l10, x, y).unwrap();
-        assert_eq!(d.opacity_key_note(&s10).as_deref(), Some("opacity key: 20 % at 14"), "the clip's timeline place");
+        assert_eq!(d.opacity_key_note(&s10, &note_ticks).as_deref(), Some("opacity key: 20 % at 14"), "the clip's timeline place");
         let (mut m, lm) = st(c);
         let (bx, by) = on_curve(&lm, &c, 10);
         let mv = Drag::begin_with(&mut m, lm, bx, by - 6.0, false, false, false).unwrap();
         assert_ne!(mv.kind, DragKind::OpacityKey);
-        assert_eq!(mv.opacity_key_note(&m), None);
+        assert_eq!(mv.opacity_key_note(&m, &note_ticks), None);
     }
 }
 // ---- STRIAOPACITYDRAGFRESH (LEDGER SR9160): the percent snap's guide, a Shift-click on a point of an unselected clip (named tail block) ----
@@ -8918,10 +8918,10 @@ impl Drag {
     /// `(track, idx)`: `<word>: <from> -> <to>` for a trim (the dragged edge), a move / slide (the clip start) or a slip (the
     /// source in point); the opacity point drag's own note; `None` when the drag changes nothing, and for a transition edge,
     /// a marquee or a scrub.
-    pub fn finish_note(&self, st: &EditorState) -> Option<alloc::string::String> {
+    pub fn finish_note(&self, st: &EditorState, fmt: &dyn Fn(i64) -> alloc::string::String) -> Option<alloc::string::String> { // STRIADRAGNOTETC (SR9190): every tick through the face's formatter (file tail)
         let from = match self.kind {
-            DragKind::OpacityKey => return self.opacity_key_note(st),
-            DragKind::TransitionIn | DragKind::TransitionOut | DragKind::Marquee | DragKind::Scrub => return None,
+            DragKind::OpacityKey => return self.opacity_key_note(st, fmt),
+            DragKind::TransitionIn | DragKind::TransitionOut => return self.transition_note(st, fmt), DragKind::Marquee | DragKind::Scrub => return None, // STRIADRAGNOTETC (SR9190): a transition edge says its length change (file tail)
             DragKind::XfadeIn | DragKind::XfadeOut | DragKind::Source | DragKind::GainEnv | DragKind::Pan | DragKind::PanPoint => return None, // fold: the kinds siblings added (their faces say their own notes)
             DragKind::TrimIn | DragKind::TrimOut | DragKind::Move | DragKind::Slip | DragKind::Slide => {
                 if !self.moved() {
@@ -8935,7 +8935,7 @@ impl Drag {
                 }
             }
         };
-        Some(alloc::format!("{}: {} -> {}", self.kind.drag_word(), from, from + self.delta))
+        Some(alloc::format!("{}: {} -> {}", self.kind.drag_word(), fmt(from), fmt(from + self.delta)))
     }
 }
 
@@ -8959,21 +8959,21 @@ mod striakdragnotes_tests {
         let l = Layout::of(320, 160, &s);
         let mv = Drag::begin_with(&mut s, l, l.x_of(15) as f64 + 0.5, l.row_y(0) as f64 + ROW_H as f64 / 2.0, false, false, false).unwrap();
         assert_eq!((mv.kind, mv.track, mv.idx), (DragKind::Move, 0, 0));
-        assert_eq!(mv.finish_note(&s), None, "no delta: nothing changes");
+        assert_eq!(mv.finish_note(&s, &note_ticks), None, "no delta: nothing changes");
         let as_kind = |kind, delta| Drag { kind, delta, ..mv };
-        assert_eq!(as_kind(DragKind::Move, 3).finish_note(&s).as_deref(), Some("move: 10 -> 13"));
-        assert_eq!(as_kind(DragKind::TrimIn, 3).finish_note(&s).as_deref(), Some("trim-in: 10 -> 13"));
-        assert_eq!(as_kind(DragKind::TrimOut, -2).finish_note(&s).as_deref(), Some("trim-out: 20 -> 18"));
-        assert_eq!(as_kind(DragKind::Slip, 2).finish_note(&s).as_deref(), Some("slip: 5 -> 7"));
-        assert_eq!(as_kind(DragKind::Slide, -4).finish_note(&s).as_deref(), Some("slide: 10 -> 6"));
+        assert_eq!(as_kind(DragKind::Move, 3).finish_note(&s, &note_ticks).as_deref(), Some("move: 10 -> 13"));
+        assert_eq!(as_kind(DragKind::TrimIn, 3).finish_note(&s, &note_ticks).as_deref(), Some("trim-in: 10 -> 13"));
+        assert_eq!(as_kind(DragKind::TrimOut, -2).finish_note(&s, &note_ticks).as_deref(), Some("trim-out: 20 -> 18"));
+        assert_eq!(as_kind(DragKind::Slip, 2).finish_note(&s, &note_ticks).as_deref(), Some("slip: 5 -> 7"));
+        assert_eq!(as_kind(DragKind::Slide, -4).finish_note(&s, &note_ticks).as_deref(), Some("slide: 10 -> 6"));
         for k in [DragKind::TransitionIn, DragKind::TransitionOut, DragKind::Marquee, DragKind::Scrub] {
-            assert_eq!(as_kind(k, 3).finish_note(&s), None, "{}", k.drag_word());
+            assert_eq!(as_kind(k, 3).finish_note(&s, &note_ticks), None, "{}", k.drag_word());
         }
         let op = as_kind(DragKind::OpacityKey, 0);
-        assert_eq!(op.finish_note(&s), op.opacity_key_note(&s));
+        assert_eq!(op.finish_note(&s, &note_ticks), op.opacity_key_note(&s, &note_ticks));
         let sc = Drag::begin_with(&mut s, l, l.x_of(15) as f64 + 0.5, l.ruler_y as f64 + 1.0, false, false, false).unwrap();
         assert_eq!(sc.kind, DragKind::Scrub);
-        assert_eq!(Drag { delta: 3, ..sc }.finish_note(&s), None, "a scrub commits nothing");
+        assert_eq!(Drag { delta: 3, ..sc }.finish_note(&s, &note_ticks), None, "a scrub commits nothing");
         let words: Vec<&str> = [DragKind::TrimIn, DragKind::Move, DragKind::Slip, DragKind::OpacityKey].iter().map(|k| k.drag_word()).collect();
         assert_eq!(words, alloc::vec!["trim-in", "move", "slip", "opacity-key"]);
         let mut done = s.clone();
@@ -9117,5 +9117,106 @@ mod tick_mark_tests {
                 assert_eq!([px[i], px[i + 1], px[i + 2], px[i + 3]], want, "({x}, {y})");
             }
         }
+
+// ---- STRIADRAGNOTETC (LEDGER SR9190): the transition edge drag's note and the note's tick formatter (named tail block) ----
+// SR9170's `Drag::finish_note` said nothing for a transition edge drag (owed NLE-DRAG-NOTES-TRANSITION) and printed its ticks
+// bare. It now takes ONE tick formatter (timeline_core holds no face state: the face passes the unit it shows; the kernel
+// Player, and the host face until the `tc` unit of SR872 / SR908 / SR9018 folds, pass [`note_ticks`]), and a transition edge
+// says `transition-in|out: <len> -> <len>` read before the commit. The landed length is ONE fn, [`Drag::transition_dur`],
+// that `finish_transition` commits and the note names.
+
+/// STRIADRAGNOTETC (SR9190): plain ticks, the drag note's formatter where no face time unit is set.
+pub fn note_ticks(t: i64) -> alloc::string::String {
+    alloc::format!("{t}")
+}
+
+impl Drag {
+    /// STRIADRAGNOTETC (SR9190): the length a transition edge drag lands: the left edge `dur - delta`, the right `dur + delta`,
+    /// at least 1 (what `finish_transition` hands `set_transition_dur`).
+    fn transition_dur(&self, x: &Transition) -> i64 {
+        (if self.kind == DragKind::TransitionIn { x.dur - self.delta } else { x.dur + self.delta }).max(1)
+    }
+    /// STRIADRAGNOTETC (SR9190): the transition `(track, idx)`'s note, read BEFORE the commit: `<word>: <len> -> <len>`;
+    /// `None` when the length does not change or there is no such transition.
+    fn transition_note(&self, st: &EditorState, fmt: &dyn Fn(i64) -> alloc::string::String) -> Option<alloc::string::String> {
+        let x = st.timeline.tracks.get(self.track)?.transitions.get(self.idx)?;
+        let to = self.transition_dur(x);
+        if to == x.dur {
+            return None;
+        }
+        Some(alloc::format!("{}: {} -> {}", self.kind.word(), fmt(x.dur), fmt(to)))
+    }
+}
+
+#[cfg(test)]
+mod striadragnotetc_tests {
+    extern crate std;
+    use super::*;
+    use crate::{Clip, OpacityKeys};
+
+    /// M3: A[0,10)@0 and B[0,10)@10 on V1 with a 4-tick dissolve on the cut at 10: an edge drag of each side names the length
+    /// before and at the landing `finish` commits; a landing on the same length says nothing; a trim and an opacity point read
+    /// their ticks through the formatter (timecode here), plain under `note_ticks`.
+    #[test]
+    fn striadragnotetc_transition_and_unit_notes() {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        tl.add_track(Kind::Video);
+        tl.tracks[0].clips = alloc::vec![Clip::new(a, 0, 10, 0), Clip::new(a, 20, 30, 10)];
+        let tl = tl.add_transition(0, 10, TransitionKind::Dissolve, 4).unwrap();
+        let mut s = EditorState::new(tl);
+        s.select_transition(0, 0).unwrap();
+        let l = Layout::of(320, 160, &s);
+        let base = Drag {
+            kind: DragKind::TransitionOut,
+            track: 0,
+            idx: 0,
+            origin_tick: 14,
+            layout: l,
+            delta: 0,
+            to_track: 0,
+            origin: (0.0, 0.0),
+            at: (0.0, 0.0),
+            snap: false,
+            additive: false,
+            guide: None,
+        };
+        let tr = |kind, delta| Drag { kind, delta, ..base };
+        assert_eq!(tr(DragKind::TransitionOut, 3).finish_note(&s, &note_ticks).as_deref(), Some("transition-out: 4 -> 7"));
+        assert_eq!(tr(DragKind::TransitionIn, 3).finish_note(&s, &note_ticks).as_deref(), Some("transition-in: 4 -> 1"));
+        assert_eq!(tr(DragKind::TransitionIn, -2).finish_note(&s, &note_ticks).as_deref(), Some("transition-in: 4 -> 6"));
+        assert_eq!(tr(DragKind::TransitionOut, 0).finish_note(&s, &note_ticks), None, "the same length says nothing");
+        let tc = |t: i64| edl::timecode(t, 25);
+        assert_eq!(tr(DragKind::TransitionOut, 3).finish_note(&s, &tc).as_deref(), Some("transition-out: 00:00:00:04 -> 00:00:00:07"));
+        let mut done = s.clone();
+        tr(DragKind::TransitionOut, 3).finish(&mut done).unwrap();
+        assert_eq!(done.timeline.tracks[0].transitions[0].dur, 7, "the note names the length finish commits");
+        let mut one = s.clone();
+        tr(DragKind::TransitionIn, 3).finish(&mut one).unwrap();
+        assert_eq!(one.timeline.tracks[0].transitions[0].dur, 1);
+        let mut t = Timeline::new(25);
+        let b = t.add_source("B", 50);
+        t.add_track(Kind::Video);
+        t.tracks[0].clips = alloc::vec![Clip::new(b, 5, 15, 10)];
+        let mut m = EditorState::new(t);
+        m.select(0, 0).unwrap();
+        let trim = Drag { kind: DragKind::TrimOut, delta: -2, ..base };
+        assert_eq!(trim.finish_note(&m, &tc).as_deref(), Some("trim-out: 00:00:00:20 -> 00:00:00:18"));
+        assert_eq!(trim.finish_note(&m, &note_ticks).as_deref(), Some("trim-out: 20 -> 18"));
+        let k = OpacityKeys::NONE.with(4, 20).unwrap().with(16, 80).unwrap();
+        let c = Clip::new(b, 0, 20, 0).with_opacity_keys(k);
+        let mut ot = Timeline::new(25);
+        ot.add_source("A", 50);
+        ot.add_track(Kind::Video);
+        ot.tracks[0].clips = alloc::vec![c];
+        let mut os = EditorState::new(ot);
+        os.select(0, 0).unwrap();
+        let ol = Layout::of_role(Role::Tracks, 320, 56, &os);
+        let (y0, y1) = (ol.row_y(0), ol.row_y(0) + ROW_H as i64);
+        let (x, y) = (ol.x_of(4) as f64 + 0.5, key_y(y0, y1, c.opacity_at(4)) as f64 + 0.5);
+        let d = Drag::begin_opacity_key(&os, ol, x, y).unwrap();
+        assert_eq!(d.finish_note(&os, &tc).as_deref(), Some("opacity key: 20 % at 00:00:00:04"));
+        assert_eq!(d.finish_note(&os, &note_ticks).as_deref(), Some("opacity key: 20 % at 4"));
+        std::println!("striadragnotetc: transition-out: 4 -> 7; trim-out under timecode 00:00:00:20 -> 00:00:00:18");
     }
 }

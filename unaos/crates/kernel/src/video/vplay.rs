@@ -2476,7 +2476,7 @@ pub fn edit_drag_end(path: &str) -> Option<u64> {
             return None;
         }
         let snapped = snap_word(&d, st.playhead);
-        let before = st.timeline.clone(); note = d.finish_note(st); // STRIAKDRAGNOTES (SR9170): every finished drag's note, timeline_core's one dispatch, read before the commit (STRIAKOPACITYNOTE SR9157; file tail)
+        let before = st.timeline.clone(); note = d.finish_note(st, &timeline_core::view::note_ticks); // STRIAKDRAGNOTES (SR9170): every finished drag's note, timeline_core's one dispatch, read before the commit (STRIAKOPACITYNOTE SR9157; file tail)
         match d.finish(st) {
             Ok(()) if st.timeline != before => {}
             Ok(()) => {
