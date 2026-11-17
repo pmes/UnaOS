@@ -17969,4 +17969,33 @@ fn striapankeynote_face_pan_key_words_leave_the_note() {
     assert!(input(&mut face, "pan-unkey"));
     assert_eq!((face.note.clone(), face.last_error.take()), (None, Some(format!("pan: {}", EditError::NoClip))), "a refusal: no note");
     println!("striapankeynote face: pan-key L 50 / R 25 / centre -> keys 3; pan-unkey -> keys 2");
+
+// ---- STRIAKDRAGNOTES (LEDGER SR9170): a finished trim drag says what it did on the face's message row (named tail block) ----
+
+/// M3: B[0,10)@10 on V1 selected, its out handle dragged back: the release commits once and the face note is timeline_core's
+/// `Drag::finish_note` read before the commit (`trim-out: 20 -> <landing>`, the drag's own delta); `message_text` reads it,
+/// an error still wins over it, and the next taken input clears it.
+#[test]
+fn striakdragnotes_face_trim_note() {
+    use bandy::SMessage;
+    let (tl, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.select(0, 1).unwrap();
+    let btn = |down, x| SMessage::BrowserButton { down, x, y: 100.0, mods: 0, surface: 0 };
+    face.on(&btn(true, 158.0));
+    face.on(&SMessage::BrowserMouseMove(142.0, 100.0, 0));
+    let d = *face.dragging().expect("the out handle drag");
+    assert_eq!(d.kind, DragKind::TrimOut);
+    let want = d.finish_note(&face.state).expect("a moved trim says its note");
+    assert_eq!(want, format!("trim-out: 20 -> {}", 20 + d.delta));
+    face.on(&btn(false, 142.0));
+    assert_eq!((face.last_error.as_deref(), face.state.undo_depth()), (None, 1));
+    assert_eq!(face.state.timeline.tracks[0].clips[1].end(), 20 + d.delta, "the note names the landing");
+    assert_eq!((face.note.as_deref(), face.message_text().as_deref()), (Some(want.as_str()), Some(want.as_str())));
+    face.last_error = Some("split: no such clip".into());
+    assert_eq!(face.message_text().as_deref(), Some("split: no such clip"), "an error wins over the note");
+    face.last_error = None;
+    assert!(face.on(&SMessage::BrowserSelectAll));
+    assert_eq!(face.note, None, "the next taken input clears it");
+    println!("striakdragnotes face: {want}");
 }

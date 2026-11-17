@@ -8881,3 +8881,98 @@ mod striaopacitydragfresh_tests {
         assert!(d.opacity_key_removal(&a).is_none(), "audio");
     }
 }
+
+// ---- STRIAKDRAGNOTES (LEDGER SR9170): the finished drag's note, one dispatch over every kind (named tail block) ----
+// Every finished band drag that commits says what it did, in ONE fn of the Drag and the pre-commit EditorState both faces
+// call (the host's `release` sets it as the face note after an Ok finish; the kernel Player's `edit_drag_end` prints it as
+// `[nle] note <line>`): [`Drag::finish_note`]. A trim / move / slip / slide reads `<word>: <from> -> <to>` in ticks of the
+// dragged edge or clip start (a slip: the source in point) before and at the landing the drag's own `finish` commits
+// (`delta` as the drag snapped it, never re-derived); an opacity point drag is SR9157's `opacity_key_note`; a drag that
+// changes nothing, a transition edge (owed NLE-DRAG-NOTES-TRANSITION), a marquee and a scrub say nothing.
+// [`DragKind::word`] is the kind's word, lifted from the kernel Player's `drag_word`.
+
+impl DragKind {
+    /// STRIAKDRAGNOTES (SR9170): the kind's word (`trim-in`, `move`, ...): the drag notes' and the Player's `[nle] drag` word.
+    pub fn word(self) -> &'static str {
+        match self {
+            DragKind::TrimIn => "trim-in",
+            DragKind::TrimOut => "trim-out",
+            DragKind::TransitionIn => "transition-in",
+            DragKind::TransitionOut => "transition-out",
+            DragKind::Move => "move",
+            DragKind::Marquee => "marquee",
+            DragKind::Scrub => "scrub",
+            DragKind::Slip => "slip",
+            DragKind::Slide => "slide",
+            DragKind::OpacityKey => "opacity-key",
+        }
+    }
+}
+
+impl Drag {
+    /// STRIAKDRAGNOTES (SR9170): the note a drag says after an Ok [`Drag::finish`], read BEFORE the commit from the clip at
+    /// `(track, idx)`: `<word>: <from> -> <to>` for a trim (the dragged edge), a move / slide (the clip start) or a slip (the
+    /// source in point); the opacity point drag's own note; `None` when the drag changes nothing, and for a transition edge,
+    /// a marquee or a scrub.
+    pub fn finish_note(&self, st: &EditorState) -> Option<alloc::string::String> {
+        let from = match self.kind {
+            DragKind::OpacityKey => return self.opacity_key_note(st),
+            DragKind::TransitionIn | DragKind::TransitionOut | DragKind::Marquee | DragKind::Scrub => return None,
+            DragKind::TrimIn | DragKind::TrimOut | DragKind::Move | DragKind::Slip | DragKind::Slide => {
+                if !self.moved() {
+                    return None;
+                }
+                let c = st.timeline.tracks.get(self.track)?.clips.get(self.idx)?;
+                match self.kind {
+                    DragKind::TrimOut => c.end(),
+                    DragKind::Slip => c.src_in,
+                    _ => c.at,
+                }
+            }
+        };
+        Some(alloc::format!("{}: {} -> {}", self.kind.word(), from, from + self.delta))
+    }
+}
+
+#[cfg(test)]
+mod striakdragnotes_tests {
+    extern crate std;
+    use super::*;
+    use crate::Clip;
+
+    /// M3: on one video track holding src [5,15)@10 (selected), a body press is a move; the same drag as each kind with its
+    /// delta names the edge / start / source in point before and at the landing; no delta says nothing; a scrub, a marquee
+    /// and a transition edge say nothing; an opacity drag is `opacity_key_note`; the words are the Player's.
+    #[test]
+    fn striakdragnotes_finish_note() {
+        let mut tl = Timeline::new(25);
+        tl.add_source("A", 50);
+        tl.add_track(Kind::Video);
+        tl.tracks[0].clips = alloc::vec![Clip::new(crate::SourceId(0), 5, 15, 10)];
+        let mut s = EditorState::new(tl);
+        s.select(0, 0).unwrap();
+        let l = Layout::of(320, 160, &s);
+        let mv = Drag::begin_with(&mut s, l, l.x_of(15) as f64 + 0.5, l.row_y(0) as f64 + ROW_H as f64 / 2.0, false, false, false).unwrap();
+        assert_eq!((mv.kind, mv.track, mv.idx), (DragKind::Move, 0, 0));
+        assert_eq!(mv.finish_note(&s), None, "no delta: nothing changes");
+        let as_kind = |kind, delta| Drag { kind, delta, ..mv };
+        assert_eq!(as_kind(DragKind::Move, 3).finish_note(&s).as_deref(), Some("move: 10 -> 13"));
+        assert_eq!(as_kind(DragKind::TrimIn, 3).finish_note(&s).as_deref(), Some("trim-in: 10 -> 13"));
+        assert_eq!(as_kind(DragKind::TrimOut, -2).finish_note(&s).as_deref(), Some("trim-out: 20 -> 18"));
+        assert_eq!(as_kind(DragKind::Slip, 2).finish_note(&s).as_deref(), Some("slip: 5 -> 7"));
+        assert_eq!(as_kind(DragKind::Slide, -4).finish_note(&s).as_deref(), Some("slide: 10 -> 6"));
+        for k in [DragKind::TransitionIn, DragKind::TransitionOut, DragKind::Marquee, DragKind::Scrub] {
+            assert_eq!(as_kind(k, 3).finish_note(&s), None, "{}", k.word());
+        }
+        let op = as_kind(DragKind::OpacityKey, 0);
+        assert_eq!(op.finish_note(&s), op.opacity_key_note(&s));
+        let sc = Drag::begin_with(&mut s, l, l.x_of(15) as f64 + 0.5, l.ruler_y as f64 + 1.0, false, false, false).unwrap();
+        assert_eq!(sc.kind, DragKind::Scrub);
+        assert_eq!(Drag { delta: 3, ..sc }.finish_note(&s), None, "a scrub commits nothing");
+        let words: Vec<&str> = [DragKind::TrimIn, DragKind::Move, DragKind::Slip, DragKind::OpacityKey].iter().map(|k| k.word()).collect();
+        assert_eq!(words, alloc::vec!["trim-in", "move", "slip", "opacity-key"]);
+        let mut done = s.clone();
+        as_kind(DragKind::Move, 3).finish(&mut done).unwrap();
+        assert_eq!(done.timeline.tracks[0].clips[0].at, 13, "the note names the landing finish commits");
+    }
+}
