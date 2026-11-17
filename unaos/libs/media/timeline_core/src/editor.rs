@@ -8380,3 +8380,41 @@ impl EditorState {
         })
     }
 }
+
+// ---- STRIAENTRYUSAGEKERNEL (LEDGER SR9238): the dispatch's one usage lookup (named tail block) ----
+// THE word -> usage map of [`EditorState::verb`]'s argument words (SR9210's consts): the host face's usage table
+// (`stria::nle_face` `entry_usage`) falls back to it, so a core word's row lives here only. The kernel Player's keys send
+// bare words (`f` a bare `size`), so no argument refusal reaches its `[nle] edit` line at this cut: owed
+// NLE-ENTRY-USAGE-KERNEL-LINE.
+
+/// STRIAENTRYUSAGEKERNEL (SR9238): the usage line of the dispatch word `word` (a first word, already split), `None` for a
+/// word that takes no argument or is not the dispatch's.
+pub fn usage_of(word: &str) -> Option<&'static str> {
+    match word {
+        "size" => Some(SIZE_USAGE),
+        "kind" => Some(KIND_USAGE),
+        "ease" => Some(EASE_USAGE),
+        "mark" => Some(MARK_USAGE),
+        "rtrim" => Some(RTRIM_USAGE),
+        "slip" => Some(SLIP_USAGE),
+        "slide" => Some(SLIDE_USAGE),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod striaentryusagekernel_tests {
+    use super::*;
+
+    /// Each argument word reads its const; any other word has no row; every row starts with its word.
+    #[test]
+    fn striaentryusagekernel_usage_of_reads_the_consts() {
+        for (w, u) in [("size", SIZE_USAGE), ("kind", KIND_USAGE), ("ease", EASE_USAGE), ("mark", MARK_USAGE), ("rtrim", RTRIM_USAGE), ("slip", SLIP_USAGE), ("slide", SLIDE_USAGE)] {
+            assert_eq!(usage_of(w), Some(u), "{w}");
+            assert!(u.starts_with(&alloc::format!("{w} ")), "{u}");
+        }
+        for w in ["split", "size+", "goto", "in", ""] {
+            assert_eq!(usage_of(w), None, "{w}");
+        }
+    }
+}

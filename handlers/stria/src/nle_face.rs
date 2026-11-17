@@ -14533,7 +14533,7 @@ fn tc_usage() -> String {
 }
 
 /// STRIAENTRYHINT (SR9193): THE table of usage lines, one row per verb that prints one.
-const ENTRY_USAGE: [(&str, fn() -> String); 12] = [("goto", goto_usage), ("export", export_usage), ("tc", tc_usage), ("size", || String::from(timeline_core::editor::SIZE_USAGE)), ("kind", || String::from(timeline_core::editor::KIND_USAGE)), ("ease", || String::from(timeline_core::editor::EASE_USAGE)), ("mark", || String::from(timeline_core::editor::MARK_USAGE)), ("rtrim", || String::from(timeline_core::editor::RTRIM_USAGE)), ("slip", || String::from(timeline_core::editor::SLIP_USAGE)), ("slide", || String::from(timeline_core::editor::SLIDE_USAGE)), ("in", || String::from(IN_USAGE)), ("out", || String::from(OUT_USAGE))]; // STRIAENTRYUSAGE (SR9210): a row per argument word, each reading its one usage const (file tail)
+const ENTRY_USAGE: [(&str, fn() -> String); 5] = [("goto", goto_usage), ("export", export_usage), ("tc", tc_usage), ("in", || String::from(IN_USAGE)), ("out", || String::from(OUT_USAGE))]; // STRIAENTRYUSAGE (SR9210): a row per argument word, each reading its one usage const (file tail); STRIAENTRYUSAGEKERNEL (SR9238): the core words' rows are timeline_core's usage_of (file tail)
 
 /// STRIAENTRYHINT (SR9193): how many candidates the hint names after their count.
 pub const ENTRY_HINT_SHOWN: usize = 3;
@@ -14543,7 +14543,7 @@ const ENTRY_HINT_GAP: f32 = 8.0;
 
 /// The usage line of `verb` from [`ENTRY_USAGE`]; `None` for a verb without a row.
 fn entry_usage(verb: &str) -> Option<String> {
-    ENTRY_USAGE.iter().find(|(v, _)| *v == verb).map(|(_, f)| f())
+    ENTRY_USAGE.iter().find(|(v, _)| *v == verb).map(|(_, f)| f()).or_else(|| timeline_core::editor::usage_of(verb).map(String::from)) // STRIAENTRYUSAGEKERNEL (SR9238): the core words' rows are timeline_core's usage_of (file tail)
 }
 
 /// `<count>: <the first ENTRY_HINT_SHOWN, space-separated>`; `None` when there are none.
@@ -14907,7 +14907,7 @@ impl Face {
 
 // ---- STRIAENTRYUSAGE (LEDGER SR9210): every argument word's usage — its refusal and the hint read one row (named tail block) ----
 // SR9193's `ENTRY_USAGE` holds ONE row per word that takes an argument (goto, export, tc, size, kind, ease, mark, rtrim, slip,
-// slide, in, out); timeline_core's words read their const in `timeline_core::editor` (`SIZE_USAGE` ...), the face's `in` / `out`
+// slide, in, out); timeline_core's words read their const through `timeline_core::editor::usage_of` (SR9238), the face's `in` / `out`
 // read `IN_USAGE` / `OUT_USAGE` here. The refusals read the same row: a word the dispatch could not parse at all (bare or
 // malformed `mark`, `rtrim`, `slip`, `slide`, which the editor answers `None`) is `<word>: usage: <row>` (`Face::usage_refusal`;
 // a word with no row stays no face word); an argument the dispatch refused (`size` Policy / NoSource, `kind` / `ease` on a
@@ -15390,5 +15390,38 @@ mod striamatchkeys_tests {
             assert_ne!(row.1, w, "{w}: a phrase, not the word");
         }
         assert_eq!(KEYS.last(), Some(&("?", "help")));
+    }
+}
+
+// ---- STRIAENTRYUSAGEKERNEL (LEDGER SR9238): the core words' usage rows are timeline_core's one lookup (named tail block) ----
+// `ENTRY_USAGE` holds ONLY the face's own words (goto, export, tc, in, out); a word of timeline_core's dispatch (size, kind,
+// ease, mark, rtrim, slip, slide) has its row in ONE place, `timeline_core::editor::usage_of`, which `entry_usage` falls back
+// to, so the hint, `usage_tail` and `usage_refusal` read it through the one host lookup. The strings are SR9210's consts,
+// unchanged. Owed: NLE-ENTRY-USAGE-KERNEL-LINE (no argument word reaches the kernel Player's keys at this cut).
+
+#[cfg(test)]
+mod striaentryusagekernel_tests {
+    use super::*;
+    use timeline_core::editor::usage_of;
+
+    /// No word has a row in both tables; the core words answer through `usage_of`, the face words through `ENTRY_USAGE`;
+    /// the refusals read the same rows as before; nothing commits.
+    #[test]
+    fn striaentryusagekernel_one_table() {
+        assert!(ENTRY_USAGE.iter().all(|(v, _)| usage_of(v).is_none()));
+        for w in ["size", "kind", "ease", "mark", "rtrim", "slip", "slide"] {
+            assert!(usage_of(w).is_some(), "{w}");
+            assert_eq!(entry_usage(w).as_deref(), usage_of(w), "{w}");
+        }
+        for w in ["goto", "export", "tc", "in", "out"] {
+            assert!(entry_usage(w).is_some_and(|u| u.starts_with(w)), "{w}");
+        }
+        let (tl, src) = synth_fixture();
+        let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        assert!(f.verb("size Z fill"));
+        assert_eq!(f.last_error.take(), Some(format!("size Z fill: {}; usage: {}", EditError::NoSource, timeline_core::editor::SIZE_USAGE)));
+        assert!(f.verb("mark"));
+        assert_eq!(f.last_error.take(), Some(format!("mark: usage: {}", timeline_core::editor::MARK_USAGE)));
+        assert_eq!(f.state.undo_depth(), 0);
     }
 }
