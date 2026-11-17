@@ -154,7 +154,7 @@ pub fn synth_fixture() -> (Timeline, Sources) {
 /// The transport verbs a button (or the headless witness) fires as `SMessage::Input { target: SURFACE, text }`.
 /// NLESIZEPOLICYUI (SR402): `size` cycles the selected clip's reel's size policy (timeline_core's `EditorState::verb`).
 /// NLEHOSTSAVE (SR677): `save` writes the timeline to the document's path through timeline_core's ONE writer.
-pub const VERBS: [&str; 30] = ["play", "prev", "next", "split", "delete", "undo", "redo", "zoom-", "zoom+", "[", "]", "{", "}", "lift", "size", "save", "export", "in", "out", "kind", "ease", "slip-", "slip+", "slide-", "slide+", "opacity-", "opacity+", "opacity-key", "opacity-unkey", "help"]; // STRIAOPACITYKEYSFACE (SR9085): `opacity-key` / `opacity-unkey` are transport buttons (the point at the playhead); STRIAOPACITYFACE (SR898): `opacity-` / `opacity+` step the selection's opacity 10 % (file tail); NLEFACEEXPORT (SR694): `export [<dir>] [h264|png|i420|y4m|raw]` off the face's thread (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` cycle the selected transition (file tail); NLE5DEXPORTRANGE (SR717): `in` / `out` mark the export range (file tail); NLE3ESLIPFACE (SR737): one-frame slip / slide (file tail); NLE5DKEYSHELPBUTTON (SR765): help (file tail)
+pub const VERBS: [&str; 32] = ["play", "prev", "next", "split", "delete", "undo", "redo", "zoom-", "zoom+", "[", "]", "{", "}", "lift", "size", "save", "export", "in", "out", "kind", "ease", "slip-", "slip+", "slide-", "slide+", "opacity-", "opacity+", "opacity-key", "opacity-unkey", "transition-prev", "transition-next", "help"]; // STRIASELECTTRANSITIONS (SR9291): `transition-prev` / `transition-next` step the transition selection, the note names it (file tail); STRIAOPACITYKEYSFACE (SR9085): `opacity-key` / `opacity-unkey` are transport buttons (the point at the playhead); STRIAOPACITYFACE (SR898): `opacity-` / `opacity+` step the selection's opacity 10 % (file tail); NLEFACEEXPORT (SR694): `export [<dir>] [h264|png|i420|y4m|raw]` off the face's thread (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` cycle the selected transition (file tail); NLE5DEXPORTRANGE (SR717): `in` / `out` mark the export range (file tail); NLE3ESLIPFACE (SR737): one-frame slip / slide (file tail); NLE5DKEYSHELPBUTTON (SR765): help (file tail)
 
 /// One editor window's model: the state, the media, the canvas size and pixel order, the transport.
 pub struct Face {
@@ -237,7 +237,7 @@ impl Face {
     }
     /// A transport verb ([`VERBS`]); false for any other word.
     pub fn verb(&mut self, v: &str) -> bool {
-        if let Some(r) = self.opacity_key_word(v) { return r; } if let Some(r) = self.opacity_word(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } // STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` and their note (file tail); STRIAOPACITYFACE (SR898): the opacity step words name the percent (file tail); NLEHOSTSAVE (SR677): the save verb (file tail)
+        if let Some(r) = self.transition_seek_word(v) { return r; } if let Some(r) = self.opacity_key_word(v) { return r; } if let Some(r) = self.opacity_word(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } // STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` and their note (file tail); STRIAOPACITYFACE (SR898): the opacity step words name the percent (file tail); NLEHOSTSAVE (SR677): the save verb (file tail)
         let r = match v {
             "play" => {
                 self.playing = !self.playing;
@@ -3171,5 +3171,45 @@ impl Face {
             Err(e) => self.last_error = Some(format!("{word}: {e}")),
         }
         Some(true)
+    }
+}
+
+// ---- STRIASELECTTRANSITIONS (LEDGER SR9291): the transition step words and their note (named tail block) ----
+// `transition-next` / `transition-prev` (VERBS, two transport buttons) go through timeline_core's ONE verb dispatch
+// (`EditorState::step_transition`: the one transition selection, the playhead at its cut, no undo step, not dirty); a
+// success is the face note `transition: <D|Wnnn>[ from black| to black] <timecode> (<n> ticks) on <V|A><n>`, a refusal
+// `<word>: <EditError>` in `last_error` (none on the timeline: `no transition on the timeline`).
+
+impl Face {
+    /// STRIASELECTTRANSITIONS: a transition step word through the one dispatch, the pick on the note; `None` for any other word.
+    fn transition_seek_word(&mut self, v: &str) -> Option<bool> {
+        if !matches!(v, "transition-next" | "transition-prev") {
+            return None;
+        }
+        match self.state.verb(v).unwrap_or(Err(EditError::NoTransition)) {
+            Ok(()) => {
+                self.last_error = None;
+                self.note = self.transition_seek_line();
+            }
+            Err(e) => self.last_error = Some(format!("{v}: {e}")),
+        }
+        Some(true)
+    }
+    /// The selected transition's kind, length and track as the note's text; `None` with none selected.
+    fn transition_seek_line(&self) -> Option<String> {
+        let (t, _) = self.state.transition?;
+        let x = self.state.selected_transition()?;
+        let tl = &self.state.timeline;
+        let kind = match x.kind {
+            timeline_core::TransitionKind::Dissolve => String::from("D"),
+            timeline_core::TransitionKind::Wipe(d) => format!("W{:03}", d.code()),
+        };
+        let black = if x.from_black { " from black" } else if x.to_black { " to black" } else { "" };
+        let len = match tl.fps() {
+            Some(f) => format!("{} ({} ticks)", timeline_core::edl::timecode(x.dur, f), x.dur),
+            None => format!("{} ticks", x.dur),
+        };
+        let ch = if tl.tracks.get(t)?.kind == timeline_core::Kind::Video { "V" } else { "A" };
+        Some(format!("transition: {kind}{black} {len} on {ch}{}", tl.track_number(t)?))
     }
 }

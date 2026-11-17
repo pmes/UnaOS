@@ -305,7 +305,7 @@ impl EditorState {
 /// NLE6KEYSLABELS (rmbp-ledger B968): `zoom0` puts the zoom back to [`ZOOM_DEFAULT`] (the kernel's `0` key).
 impl EditorState {
     pub fn verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
-        let ph = self.playhead; if let Some(r) = self.opacity_key_verb(v) { return Some(r); } if let Some(r) = self.opacity_verb(v) { return Some(r); } if let Some(r) = self.size_verb(v) { return Some(r); } if let Some(r) = self.look_verb(v) { return Some(r); } // STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` (file tail); STRIAOPACITY (SR868): `opacity <pct>` (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` (file tail); NLESIZEPOLICYUI (SR402): the `size` words (file tail)
+        let ph = self.playhead; if let Some(r) = self.transition_seek_verb(v) { return Some(r); } if let Some(r) = self.opacity_key_verb(v) { return Some(r); } if let Some(r) = self.opacity_verb(v) { return Some(r); } if let Some(r) = self.size_verb(v) { return Some(r); } if let Some(r) = self.look_verb(v) { return Some(r); } // STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` (file tail); STRIAOPACITY (SR868): `opacity <pct>` (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` (file tail); NLESIZEPOLICYUI (SR402): the `size` words (file tail)
         Some(match v {
             "prev" => {
                 self.nudge(-1);
@@ -802,4 +802,56 @@ fn key_step(tl: &crate::Timeline, pick: (usize, usize), ph: i64, d: i16) -> Opti
     }
     let pct = (c.opacity_at(ph) as i16 + d).clamp(0, crate::OPAQUE as i16) as u8;
     Some(tl.set_opacity_key(&[pick], ph, Some(pct)))
+}
+
+// ---- STRIASELECTTRANSITIONS (LEDGER SR9291): transition-next / transition-prev step the one transition selection (named tail block) ----
+// NLE-TRANSITION-STEP. The words ride THE verb dispatch ([`EditorState::verb`]) both faces call. Every transition is keyed
+// `(at, track)`; the anchor is the selected transition's key, else the playhead. `transition-next` takes the first key after
+// the anchor (from the playhead: the first `at > playhead`), `transition-prev` the last before it; past either end the step
+// wraps. The pick is selected through [`EditorState::select_transition`] (the clips are deselected) and the playhead seeks to
+// its cut. No undo step, the timeline unchanged. None on the timeline: `EditError::NoTransition`.
+impl EditorState {
+    /// Every transition as `(at, track, index)` in `(at, track)` order.
+    pub fn transitions_in_order(&self) -> Vec<(i64, usize, usize)> {
+        let mut all: Vec<(i64, usize, usize)> = Vec::new();
+        for (t, tr) in self.timeline.tracks.iter().enumerate() {
+            for (i, x) in tr.transitions.iter().enumerate() {
+                all.push((x.at, t, i));
+            }
+        }
+        all.sort_unstable();
+        all
+    }
+    /// Select the next (`fwd`) or previous transition from the selected one (else from the playhead), wrapping at the
+    /// ends, and seek the playhead to its cut.
+    pub fn step_transition(&mut self, fwd: bool) -> Result<(), EditError> {
+        let all = self.transitions_in_order();
+        let (first, last) = match (all.first(), all.last()) {
+            (Some(&f), Some(&l)) => (f, l),
+            _ => return Err(EditError::NoTransition),
+        };
+        let ph = self.playhead;
+        let anchor = match (self.transition, self.selected_transition()) {
+            (Some((t, _)), Some(x)) => Some((x.at, t)),
+            _ => None,
+        };
+        let pick = match (anchor, fwd) {
+            (Some(k), true) => all.iter().copied().find(|&(a, t, _)| (a, t) > k),
+            (Some(k), false) => all.iter().copied().rev().find(|&(a, t, _)| (a, t) < k),
+            (None, true) => all.iter().copied().find(|&(a, _, _)| a > ph),
+            (None, false) => all.iter().copied().rev().find(|&(a, _, _)| a < ph),
+        }
+        .unwrap_or(if fwd { first } else { last });
+        self.select_transition(pick.1, pick.2)?;
+        self.seek(pick.0);
+        Ok(())
+    }
+    /// The `transition-next` / `transition-prev` words of [`EditorState::verb`]; `None` for any other word.
+    fn transition_seek_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
+        match v {
+            "transition-next" => Some(self.step_transition(true)),
+            "transition-prev" => Some(self.step_transition(false)),
+            _ => None,
+        }
+    }
 }
