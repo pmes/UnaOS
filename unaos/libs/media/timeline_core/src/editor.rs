@@ -305,7 +305,7 @@ impl EditorState {
 /// NLE6KEYSLABELS (rmbp-ledger B968): `zoom0` puts the zoom back to [`ZOOM_DEFAULT`] (the kernel's `0` key).
 impl EditorState {
     pub fn verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
-        let ph = self.playhead; if let Some(r) = self.opacity_key_verb(v) { return Some(r); } if let Some(r) = self.opacity_verb(v) { return Some(r); } if let Some(r) = self.size_verb(v) { return Some(r); } if let Some(r) = self.look_verb(v) { return Some(r); } // STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` (file tail); STRIAOPACITY (SR868): `opacity <pct>` (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` (file tail); NLESIZEPOLICYUI (SR402): the `size` words (file tail)
+        let ph = self.playhead; if let Some(r) = self.gap_word_verb(v) { return Some(r); } if let Some(r) = self.opacity_key_verb(v) { return Some(r); } if let Some(r) = self.opacity_verb(v) { return Some(r); } if let Some(r) = self.size_verb(v) { return Some(r); } if let Some(r) = self.look_verb(v) { return Some(r); } // STRIAGAPWORDS (SR9289): `gap-select` / `gap-close` / `gap-next` / `gap-prev` (file tail); STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` (file tail); STRIAOPACITY (SR868): `opacity <pct>` (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` (file tail); NLESIZEPOLICYUI (SR402): the `size` words (file tail)
         Some(match v {
             "prev" => {
                 self.nudge(-1);
@@ -802,4 +802,47 @@ fn key_step(tl: &crate::Timeline, pick: (usize, usize), ph: i64, d: i16) -> Opti
     }
     let pct = (c.opacity_at(ph) as i16 + d).clamp(0, crate::OPAQUE as i16) as u8;
     Some(tl.set_opacity_key(&[pick], ph, Some(pct)))
+}
+
+// ---- STRIAGAPWORDS (LEDGER SR9289): gap-select / gap-close / gap-next / gap-prev (named tail block) ----
+// The words that work on the EMPTY space of a track ([`Timeline::track_gaps`]): the track is the primary selected clip's,
+// else the top video track (the highest-index one, the schedule's `top` rule); none: `EditError::NoTrack`.
+// `gap-select` puts the gap under the playhead into the export marks `(start, end)` through SR723's `set_marks` (ONE
+// commit, as `mark in` commits; the same marks again commit nothing); `gap-close` closes that gap through
+// [`Timeline::close_gap`] (ONE commit); `gap-next` / `gap-prev` seek the playhead to the next / previous gap start (view
+// words: no commit, no undo step, the document stays clean). No gap there: `EditError::Gap`, refused by name.
+impl EditorState {
+    /// STRIAGAPWORDS: the track the gap words work on.
+    fn gap_track(&self) -> Result<usize, EditError> {
+        let tl = &self.timeline;
+        self.selection.map(|p| p.0).or_else(|| tl.tracks.iter().rposition(|t| t.kind == crate::Kind::Video)).ok_or(EditError::NoTrack)
+    }
+    /// STRIAGAPWORDS: the export marks set to the gap under the playhead (one commit).
+    pub fn gap_select(&mut self) -> Result<(), EditError> {
+        let (a, b) = self.timeline.gap_at(self.gap_track()?, self.playhead).ok_or(EditError::Gap)?;
+        self.set_marks((Some(a), Some(b)))
+    }
+    /// STRIAGAPWORDS: the gap under the playhead closed (one commit).
+    pub fn gap_close(&mut self) -> Result<(), EditError> {
+        let tl = self.timeline.close_gap(self.gap_track()?, self.playhead)?;
+        self.commit(tl);
+        Ok(())
+    }
+    /// STRIAGAPWORDS: the playhead to the first gap start after it (`fwd`) or the last one before it; no commit.
+    pub fn gap_seek(&mut self, fwd: bool) -> Result<(), EditError> {
+        let (gaps, ph) = (self.timeline.track_gaps(self.gap_track()?), self.playhead);
+        let to = if fwd { gaps.iter().map(|g| g.0).find(|&s| s > ph) } else { gaps.iter().map(|g| g.0).filter(|&s| s < ph).last() };
+        self.seek(to.ok_or(EditError::Gap)?);
+        Ok(())
+    }
+    /// STRIAGAPWORDS: the four gap words of [`EditorState::verb`]; `None` for any other word.
+    fn gap_word_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
+        Some(match v {
+            "gap-select" => self.gap_select(),
+            "gap-close" => self.gap_close(),
+            "gap-next" => self.gap_seek(true),
+            "gap-prev" => self.gap_seek(false),
+            _ => return None,
+        })
+    }
 }

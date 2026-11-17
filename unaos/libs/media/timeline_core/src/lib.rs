@@ -384,6 +384,8 @@ pub enum EditError {
     Opacity,
     /// STRIAOPACITYKEYS (SR9048): no selected video clip under the playhead, a clip already at the most opacity points, or no point to clear there.
     OpacityKey,
+    /// STRIAGAPWORDS (SR9289): no gap on the track there (a tick a clip covers, or past the track's last clip).
+    Gap,
 }
 
 impl core::fmt::Display for EditError {
@@ -406,6 +408,7 @@ impl core::fmt::Display for EditError {
             EditError::Marks => "the in mark is not before the out mark",
             EditError::Opacity => "opacity is a percent 0..=100, and video only",
             EditError::OpacityKey => "no opacity key here: a selected video clip under the playhead, at most 8 keys",
+            EditError::Gap => "no gap on the track here",
         })
     }
 }
@@ -1758,5 +1761,61 @@ impl Clip {
     /// STRIAOPACITYRATE: THE first timeline tick that shows source tick `k` (the inverse of [`Clip::key_tick`]).
     pub fn key_at(&self, k: i64) -> i64 {
         self.at + (k - self.src_in)
+    }
+}
+
+// ---- STRIAGAPWORDS (LEDGER SR9289): the gaps of a track and the one-gap close (named tail block) ----
+// A GAP of a track is a span `(a, b)` no clip covers, `b` a clip's start and `a` the end of the clip before it (0 for the
+// leading gap), `a < b`; the ticks past the track's last clip are no gap. `track_gaps` is the one scan, `gap_at` reads it.
+// `close_gap` closes the ONE gap holding a tick: every clip of the track from the gap's end moves earlier by its length
+// through `move_riding`, `move_pair`'s recipe (the value with every transition and explicit audio crossfade set aside, ONE
+// `move_many`, then `retarget_transitions` against the original): a transition or crossfade on a later butted cut rides,
+// a from-black at the gap's end and a to-black at its start cannot (the gap is gone) and refuse the whole op by name
+// (`EditError::Transition`), never dropped. Other tracks never move. Owed at the gap chain's fold (SR857's `shift_from`):
+// NLE-GAP-CLOSE-FOLD; `move_pair`'s own copy of the recipe: NLE-GAP-RIDE-ONE.
+impl Timeline {
+    /// STRIAGAPWORDS: the gaps `(start, end)` of `track` in order, the leading one included. A bad track: none.
+    pub fn track_gaps(&self, track: usize) -> Vec<(i64, i64)> {
+        let mut gaps = Vec::new();
+        let Some(t) = self.tracks.get(track) else { return gaps };
+        let mut end = 0;
+        for c in &t.clips {
+            if c.at > end {
+                gaps.push((end, c.at));
+            }
+            end = end.max(c.end());
+        }
+        gaps
+    }
+
+    /// STRIAGAPWORDS: the gap of `track` holding tick `t` ([`Timeline::track_gaps`]); `None` when a clip covers `t` or no
+    /// clip starts after it.
+    pub fn gap_at(&self, track: usize, t: i64) -> Option<(i64, i64)> {
+        self.track_gaps(track).into_iter().find(|&(a, b)| a <= t && t < b)
+    }
+
+    /// STRIAGAPWORDS: the gap of `track` holding tick `t` closed: every clip of the track at or past its end moves earlier
+    /// by its length, the transitions and audio crossfades riding (see the block comment). Refused: a bad track
+    /// (`NoTrack`), no gap at `t` (`Gap`), a black edge of the gap or a cut that cannot ride (`Transition`), and whatever
+    /// `validate` refuses.
+    pub fn close_gap(&self, track: usize, t: i64) -> Result<Timeline, EditError> {
+        let tr = self.tracks.get(track).ok_or(EditError::NoTrack)?;
+        let (a, b) = self.gap_at(track, t).ok_or(EditError::Gap)?;
+        let picks: Vec<(usize, usize)> = tr.clips.iter().enumerate().filter(|(_, c)| c.at >= b).map(|(i, _)| (track, i)).collect();
+        self.move_riding(&picks, a - b)
+    }
+
+    /// STRIAGAPWORDS: `picks` moved by `delta` as ONE [`Timeline::move_many`] on the value with every transition and
+    /// explicit audio crossfade set aside, then carried back by `retarget_transitions` against `self` and validated.
+    fn move_riding(&self, picks: &[(usize, usize)], delta: i64) -> Result<Timeline, EditError> {
+        let mut bare = self.clone();
+        for tr in &mut bare.tracks {
+            tr.transitions.clear();
+        }
+        bare.audio_xfades.clear();
+        let mut tl = bare.move_many(picks, delta)?;
+        tl.retarget_transitions(self)?;
+        tl.validate()?;
+        Ok(tl)
     }
 }

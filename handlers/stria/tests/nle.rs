@@ -3922,3 +3922,21 @@ fn striakopacityrunline_adopt_keeps_its_size_on_the_kept_ticks() {
     assert!(sink.frames[1].2 == native[1].2 && sink.frames[2].2 == native[2].2, "kept ticks: B alone, as decoded");
     println!("striakopacityrunline: adopt kept ticks 1-2 at their own size");
 }
+
+// ---- STRIAGAPWORDS (LEDGER SR9289): the gap words through the face (named tail block) ----
+
+/// The synth fixture's V1 has a gap 20..25: `gap-next` takes the playhead there with no error and no undo step,
+/// `gap-select` marks it (one undo step, the face's marks), a second `gap-next` is refused by name on the message row.
+#[test]
+fn striagapwords_face_words() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    assert!(face.verb("gap-next"));
+    assert_eq!((face.last_error.take(), face.state.playhead, face.state.undo_depth()), (None, 20, 0));
+    assert!(face.verb("gap-select"));
+    assert_eq!((face.last_error.take(), face.marks(), face.state.undo_depth()), (None, (Some(20), Some(25)), 1));
+    assert!(face.verb("gap-next"));
+    assert_eq!(face.last_error.take(), Some(format!("gap-next: {}", timeline_core::EditError::Gap)));
+    println!("striagapwords: face gap-next 20, gap-select 20..25");
+}
