@@ -4427,7 +4427,7 @@ fn striakeyof_names_the_action_of_a_key() {
         ("key-of k", "key-of k: stop"),
         ("key-of Z", "key-of Z: redo"),
         ("key-of F5", "key-of F5: no action"),
-        ("key-of ctrl+z", "key-of ctrl+z: no action"),
+        ("key-of ctrl+z", "key-of Ctrl+z: undo"),
     ] {
         assert!(f.verb(w), "{w}");
         assert_eq!(f.last_error.take(), None, "{w}");
@@ -4440,4 +4440,45 @@ fn striakeyof_names_the_action_of_a_key() {
     assert!(f.verb("undo"));
     assert_eq!(f.state.timeline, tl0, "key-of pushed no undo step");
     println!("striakeyof: key-of Ctrl+Alt+Shift+I -> marker-clips; Space -> play; F5 -> no action");
+}
+
+// ---- STRIAKEYOFNORMAL (LEDGER SR9522): key-of takes a chord's modifiers in any order and case (named tail block) ----
+
+/// `key-of` (and the public `action_of`) read a chord's modifiers in any order and ASCII case as the one key table
+/// spells them (Ctrl, Meta, Alt, Shift), and the note echoes the table's spelling; the key part stays case-sensitive;
+/// an unknown or repeated modifier word notes the typed text and `no action`; key-for is untouched; a view word: the
+/// timeline, the undo stack and dirty unmoved.
+#[test]
+fn striakeyofnormal_takes_modifiers_in_any_order_and_case() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, action_of, synth_fixture};
+    assert_eq!(action_of("alt+ctrl+Home"), Some("marker-first"));
+    assert_eq!(action_of("META+COMMA"), Some("slip-10"));
+    assert_eq!(action_of("+"), Some("zoom+"));
+    assert_eq!(action_of("k"), Some("stop"));
+    assert_eq!(action_of("K"), None);
+    assert_eq!(action_of("Ctrl++"), None);
+    let (tl, src) = synth_fixture();
+    let tl0 = tl.clone();
+    let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+    for (w, want) in [
+        ("key-of alt+ctrl+Home", "key-of Ctrl+Alt+Home: marker-first (go to the first marker)"),
+        ("key-of shift+ALT+ctrl+I", "key-of Ctrl+Alt+Shift+I: marker-clips (drop a marker at every clip start)"),
+        ("key-of Shift+Ctrl+Z", "key-of Ctrl+Shift+Z: redo"),
+        ("key-of shift+meta+Z", "key-of Meta+Shift+Z: redo"),
+        ("key-of ctrl+shift+z", "key-of Ctrl+Shift+z: no action"),
+        ("key-of hyper+k", "key-of hyper+k: no action"),
+        ("key-of ctrl+Ctrl+z", "key-of ctrl+Ctrl+z: no action"),
+        ("key-of +", "key-of +: zoom+ (zoom in)"),
+    ] {
+        assert!(f.verb(w), "{w}");
+        assert_eq!(f.last_error.take(), None, "{w}");
+        assert_eq!(f.note.take().as_deref(), Some(want), "{w}");
+    }
+    assert!(f.verb("key-for undo"));
+    assert_eq!(f.note.take().as_deref(), Some("key-for undo: Ctrl+z, Meta+z"));
+    assert_eq!(f.state.timeline, tl0);
+    assert!(!f.dirty(), "a view word is not dirty");
+    assert!(f.verb("undo"));
+    assert_eq!(f.state.timeline, tl0, "key-of pushed no undo step");
+    println!("striakeyofnormal: key-of alt+ctrl+Home -> Ctrl+Alt+Home: marker-first; hyper+k -> no action");
 }

@@ -3408,7 +3408,7 @@ fn words_noun(hits: &[&'static str]) -> &'static str {
 /// The action the key named `name` fires: the first [`key_table`] entry whose name is `name`, or whose shown name
 /// ([`key_label`]) is `name`. `None` when no key of that name fires anything.
 pub fn action_of(name: &str) -> Option<&'static str> {
-    key_table().iter().find(|&&(k, _)| k == name || key_label(k) == Some(name)).map(|&(_, a)| a)
+    let name = key_spelling(name); let name = name.as_str(); key_table().iter().find(|&&(k, _)| k == name || key_label(k) == Some(name)).map(|&(_, a)| a) // STRIAKEYOFNORMAL (SR9522): a typed chord in the table's spelling (file tail)
 }
 
 impl Face {
@@ -3418,7 +3418,7 @@ impl Face {
         if w.next() != Some("key-of") {
             return None;
         }
-        let name = w.collect::<Vec<_>>().join(" ");
+        let name = key_spelling(&w.collect::<Vec<_>>().join(" ")); // STRIAKEYOFNORMAL (SR9522): the note echoes the table's spelling (file tail)
         if name.is_empty() {
             self.last_error = Some(String::from("key-of: name a key (key-of <key name>)"));
         } else if let Some(act) = action_of(&name) {
@@ -3430,4 +3430,44 @@ impl Face {
         }
         Some(true)
     }
+}
+
+// ---- STRIAKEYOFNORMAL (LEDGER SR9522): key-of takes a chord's modifiers in any order and case (named tail block) ----
+// `key-of` reads a typed chord through ONE [`key_spelling`]: its modifier words, in any order and any ASCII case, are
+// rebuilt in the ONE key table's order and names (Ctrl, Meta, Alt, Shift), so `alt+ctrl+Home` finds `Ctrl+Alt+Home` and
+// the note echoes the table's spelling. The key part stays case-sensitive, as the table is (`k` / `K`, and GTK's
+// shifted keyval `Ctrl+Shift+Z`: `ctrl+shift+z` reads `Ctrl+Shift+z`, no action). An unknown or repeated modifier word
+// (`hyper+k`, `ctrl+Ctrl+z`) leaves the typed text as it is, so it notes `key-of hyper+k: no action` as before. No
+// modifier alias (`Control`, `Cmd`, `Super`, `Option`) is taken: the table names only its four words. key-for untouched.
+// Owed: NLE-KEY-OF-KERNEL (kept from SR9502).
+
+/// The key-table spelling of a typed key name: a chord's modifier words (ASCII case-insensitive, any order, each once)
+/// rebuilt as `Ctrl`, `Meta`, `Alt`, `Shift` in that order, then the key unchanged (`+` is itself a key: `Ctrl++`). A
+/// name with no modifier (`j`, `+`, `Space`), an empty part, or an unknown or repeated modifier word comes back as typed.
+fn key_spelling(name: &str) -> String {
+    const MODS: [&str; 4] = ["Ctrl", "Meta", "Alt", "Shift"];
+    let (mods, key) = match name.strip_suffix("++") {
+        Some(m) if !m.is_empty() => (m, "+"),
+        _ => match name.rsplit_once('+') {
+            Some((m, k)) if !m.is_empty() && !k.is_empty() => (m, k),
+            _ => return name.to_string(),
+        },
+    };
+    let mut set = [false; 4];
+    for w in mods.split('+') {
+        let Some(i) = MODS.iter().position(|m| m.eq_ignore_ascii_case(w)) else { return name.to_string() };
+        if set[i] {
+            return name.to_string();
+        }
+        set[i] = true;
+    }
+    let mut out = String::new();
+    for (i, m) in MODS.iter().enumerate() {
+        if set[i] {
+            out.push_str(m);
+            out.push('+');
+        }
+    }
+    out.push_str(key);
+    out
 }
