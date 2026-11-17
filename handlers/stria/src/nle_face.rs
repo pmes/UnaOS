@@ -249,7 +249,7 @@ impl Face {
     /// One message from the surface or the buttons; true when the canvas must be repainted.
     pub fn on(&mut self, msg: &SMessage) -> bool {
         if let Some(r) = self.xform_split_pointer(msg) { return r; } if let Some(r) = self.bin_input(msg) { return r; } if let Some(r) = self.preview_meter_input(msg) { return r; } if let Some(r) = self.crop_drag_on(msg) { return r; } if let Some(r) = self.xform_drag_on(msg) { return r; } if let Some(r) = self.preview_history_input(msg) { return r; } if let Some(r) = self.source_scrub_input(msg) { return r; } if let Some(r) = self.source_ruler_input(msg) { return r; } if let Some(r) = self.source_drag_input(msg) { return r; } if !self.takes(msg) { return false; } self.laid_clear(msg); self.xform_note = None; self.preset_note = None; self.clear_note(msg); self.watch_sources(Some(msg)); self.note = None; if let Some(r) = self.on_preview_resize(msg) { return r; } if let Some(r) = self.help_input(msg) { return r; } if let Some(r) = self.clipboard_key(msg) { return r; } if let Some(r) = self.help_type_input(msg) { return r; } if let Some(r) = self.history_pick(msg) { return r; } if let Some(r) = self.entry_input(msg) { return r; } // STRIAPASTEKEYS (SR921): BrowserCopy / BrowserPaste reach Face::key as the Ctrl+c / Ctrl+v chords (file tail); NLE2-SPLIT (SR339): the preview Surface's resize; SURFACEID (SR332): another Surface's pointer is not this face's; STRIAPROJECTBIN (SR885): the bin Surface's pointer first (file tail); STRIATRACKGAINTHREE (SR9024): an acting input clears the note (file tail); STRIATITLESTYLEFACE (SR9077): an input clears the note (file tail); STRIASOURCEDRAG (SR9081): the split preview Surface's source drag (file tail); STRIAXFORMALIGNED (SR9126): the split preview Surface's pointer kept for the hover (file tail)
-        let primary = self.state.selection; let taken = match msg { // STRIATRACKSCROLLFOLLOW (SR9382): the primary before the input (file tail)
+        let primary = (self.state.selection, self.state.transition); let taken = match msg { // STRIATRACKSCROLLFOLLOW (SR9382): the primary before the input (file tail); STRIASCROLLFOLLOWMORE (SR9404): and the selected transition
             SMessage::Input { target, text } if target == SURFACE => self.verb(text), SMessage::ConsoleInput(q) => self.help_field(q), // STRIAHELPMORE (SR977): the bar's help query field, its Enter (file tail)
             SMessage::BrowserClick(x, y, _) if !self.buttons => self.click(*x, *y),
             SMessage::BrowserResize(w, h, _) if *w > 0 && *h > 0 && (*w, *h) != self.canvas => {
@@ -16994,11 +16994,15 @@ impl Face {
 
 impl Face {
     /// STRIATRACKSCROLLFOLLOW: after a taken input, bring a moved primary's row into view (true: the band moved).
-    fn follow_primary(&mut self, before: Option<(usize, usize)>) -> bool {
-        if self.drag.is_some() || self.state.selection == before {
+    /// STRIASCROLLFOLLOWMORE (SR9404): `before` is `(primary, transition)`; the row followed is the primary clip's when the
+    /// primary changed to Some, else the selected transition's when it changed to Some (the primary wins).
+    fn follow_primary(&mut self, before: (Option<(usize, usize)>, Option<(usize, usize)>)) -> bool {
+        if self.drag.is_some() {
             return false;
         }
-        let Some((row, _)) = self.state.selection else { return false };
+        let clip = self.state.selection.filter(|_| self.state.selection != before.0);
+        let trans = self.state.transition.filter(|_| self.state.transition != before.1);
+        let Some((row, _)) = clip.or(trans) else { return false };
         let l = self.layout();
         let r = l.row0_showing(row);
         if r == l.row0 {
@@ -17251,5 +17255,74 @@ impl Face {
         } else {
             format!("{w}: '{rest}' is not a tick or a timecode HH:MM:SS:FF")
         }
+    }
+}
+
+// ---- STRIASCROLLFOLLOWMORE (LEDGER SR9404): the band follows a selected transition (named tail block) ----
+// NLE-TRACK-HEIGHT-SCROLL-FOLLOW-TRANSITION. SR9382's `Face::follow_primary` (above, generalised in place) follows ONE
+// optional row: the primary clip's when it changed to Some, else a newly selected transition's. A transition on a row out
+// of view is selected by a pointer past the canvas bottom (what stria-view's `transition:T:I` token sends). Tests only here.
+
+#[cfg(test)]
+mod striascrollfollowmore_tests {
+    use super::*;
+
+    fn word(f: &mut Face, w: &str) -> bool {
+        f.on(&SMessage::Input { target: SURFACE.into(), text: w.into() })
+    }
+
+    /// `synth_fixture` with track 1 made Video and a 4-tick dissolve on its cut at 10.
+    fn face(size: (u32, u32)) -> Face {
+        let (mut tl, src) = synth_fixture();
+        tl.tracks[1].kind = Kind::Video;
+        let tl = tl.add_transition(1, 10, TransitionKind::Dissolve, 4).unwrap();
+        Face::new(EditorState::new(tl), src, size, PixelOrder::Rgba, false)
+    }
+
+    /// A click at row `row`'s transition `i` widget centre (the witness token's point).
+    fn click_transition(f: &mut Face, row: usize, i: usize) -> bool {
+        let x = f.state.timeline.tracks[row].transitions[i];
+        let (x0, y0, x1, y1) = f.layout().transition_rect(row, &x);
+        f.on(&SMessage::BrowserClick((x0 + x1) as f64 / 2.0, (y0 + y1) as f64 / 2.0, 0))
+    }
+
+    /// 320x100 at the taller row shows one row: a transition selected on row 1 (out of view) brings row 1 in; view state
+    /// only (no undo step, not dirty).
+    #[test]
+    fn striascrollfollowmore_transition_brings_row_in() {
+        let mut f = face((320, 100));
+        assert!(word(&mut f, "rows+"));
+        assert!(f.layout().row0_max() >= 1);
+        assert_eq!(f.row0(), 0);
+        assert!(click_transition(&mut f, 1, 0));
+        assert_eq!((f.state.transition, f.state.selection, f.row0()), (Some((1, 0)), None, 1));
+        assert_eq!((f.state.undo_depth(), f.dirty()), (0, false));
+        println!("striascrollfollowmore: transition (1, 0) selected at row0 0 -> row0 1");
+    }
+
+    /// With the transition unchanged nothing follows: `rows-up` scrolls away and `]` (same tuple) does not snap back.
+    #[test]
+    fn striascrollfollowmore_unchanged_transition_holds() {
+        let mut f = face((320, 100));
+        assert!(word(&mut f, "rows+"));
+        assert!(click_transition(&mut f, 1, 0));
+        assert_eq!(f.row0(), 1);
+        assert!(word(&mut f, "rows-up"));
+        assert_eq!(f.row0(), 0);
+        assert!(word(&mut f, "]"));
+        assert_eq!((f.state.transition, f.state.undo_depth(), f.row0()), (Some((1, 0)), 1, 0));
+    }
+
+    /// With every row fitting the click selects the transition, the first row stays 0 and the paint equals a face given
+    /// the selection by hand.
+    #[test]
+    fn striascrollfollowmore_fitting_rows_are_identity() {
+        let mut f = face((320, 160));
+        let mut hand = face((320, 160));
+        assert_eq!(f.layout().row0_max(), 0);
+        assert!(click_transition(&mut f, 1, 0));
+        hand.state.select_transition(1, 0).unwrap();
+        assert_eq!((f.state.transition, f.row0()), (Some((1, 0)), 0));
+        assert_eq!(f.paint(), hand.paint());
     }
 }
