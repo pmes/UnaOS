@@ -305,7 +305,7 @@ impl EditorState {
 /// NLE6KEYSLABELS (rmbp-ledger B968): `zoom0` puts the zoom back to [`ZOOM_DEFAULT`] (the kernel's `0` key).
 impl EditorState {
     pub fn verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
-        let ph = self.playhead; if v == "trim-marks" { return Some(self.trim_to_marks()); } if let Some(r) = self.opacity_key_verb(v) { return Some(r); } if let Some(r) = self.opacity_verb(v) { return Some(r); } if let Some(r) = self.size_verb(v) { return Some(r); } if let Some(r) = self.look_verb(v) { return Some(r); } // STRIATRIMMARKS (SR9256): `trim-marks` (file tail); STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` (file tail); STRIAOPACITY (SR868): `opacity <pct>` (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` (file tail); NLESIZEPOLICYUI (SR402): the `size` words (file tail)
+        let ph = self.playhead; if v == "crop-marks" { return Some(self.crop_to_marks()); } if v == "trim-marks" { return Some(self.trim_to_marks()); } if let Some(r) = self.opacity_key_verb(v) { return Some(r); } if let Some(r) = self.opacity_verb(v) { return Some(r); } if let Some(r) = self.size_verb(v) { return Some(r); } if let Some(r) = self.look_verb(v) { return Some(r); } // STRIACROPMARKS (SR9275): `crop-marks` (file tail); STRIATRIMMARKS (SR9256): `trim-marks` (file tail); STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` (file tail); STRIAOPACITY (SR868): `opacity <pct>` (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` (file tail); NLESIZEPOLICYUI (SR402): the `size` words (file tail)
         Some(match v {
             "prev" => {
                 self.nudge(-1);
@@ -812,6 +812,20 @@ impl EditorState {
     pub fn trim_to_marks(&mut self) -> Result<(), EditError> {
         let tl = self.timeline.trim_to_marks(&self.set)?;
         self.commit(tl);
+        Ok(())
+    }
+}
+
+// ---- STRIACROPMARKS (LEDGER SR9275): `crop-marks` through the one commit (named tail block) ----
+// Every clip cropped to the export marks by `Timeline::crop_to_marks`, ONE commit (one undo step); the selection is
+// dropped after it, as `lift_selected`, because a lift shifts the clip indices.
+impl EditorState {
+    /// Crop the timeline to the export marks (trim every clip, lift those wholly outside); refused whole by the op's
+    /// named error.
+    pub fn crop_to_marks(&mut self) -> Result<(), EditError> {
+        let tl = self.timeline.crop_to_marks()?;
+        self.commit(tl);
+        self.deselect();
         Ok(())
     }
 }
