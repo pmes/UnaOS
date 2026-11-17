@@ -17721,7 +17721,7 @@ impl Face {
                 (Some(a), Some(z)) => {
                     let k = tr.transitions.len();
                     let xs = if k == 0 { String::new() } else { format!(", {}", track_info_count(k, "transition")) };
-                    format!("{v}: {label}, {}, {} .. {}{xs}", track_info_count(tr.clips.len(), "clip"), track_info_time(tl, a.at), track_info_time(tl, z.end()))
+                    format!("{v}: {label}, {}, {} .. {}{xs}{}", track_info_count(tr.clips.len(), "clip"), track_info_time(tl, a.at), track_info_time(tl, z.end()), track_info_more(tl, &self.state.set, t, tr))
                 }
                 _ => format!("{v}: {label}, empty"),
             }
@@ -18256,4 +18256,34 @@ mod striaviewinfo_tests {
         assert!(pos("view-info").is_some_and(|i| Some(i) < pos("help")));
         assert_eq!(VERBS.last(), Some(&"help"));
     }
+
+// ---- STRIATRACKINFOMORE (LEDGER SR9452): the track note's crossfades, gaps and selected (named tail block) ----
+// The `track-info` note's tail after the transitions, in order: `, <k> crossfade(s)` (an audio track's explicit
+// `Timeline::audio_xfades` records, each naming its track by index; the paired crossfades a video transition implies are
+// no record and are not counted), `, <g> gap(s)` (a later clip starting after the previous clip ends; the span before
+// the first clip is no gap here), `, <s> selected` (the selected set's members on the track, the primary included); each
+// part left out at zero. Read-only. Owed NLE-TRACK-INFO-PAIRED (the implied crossfades).
+
+/// STRIATRACKINFOMORE: the crossfades, gaps and selected parts of track `t`'s note (empty when all three are zero).
+fn track_info_more(tl: &Timeline, set: &[(usize, usize)], t: usize, tr: &timeline_core::Track) -> String {
+    let mut s = String::new();
+    let k = if tr.kind == Kind::Audio { tl.audio_xfades.iter().filter(|x| x.track == t).count() } else { 0 };
+    if k > 0 {
+        s.push_str(&format!(", {}", track_info_count(k, "crossfade")));
+    }
+    let g = track_info_gaps(tr);
+    if g > 0 {
+        s.push_str(&format!(", {}", track_info_count(g, "gap")));
+    }
+    let n = set.iter().filter(|m| m.0 == t).count();
+    if n > 0 {
+        s.push_str(&format!(", {n} selected"));
+    }
+    s
+}
+
+/// STRIATRACKINFOMORE: the gaps BETWEEN a track's clips (ordered, never overlapping): a clip starting after the previous
+/// one ends. Fold swap: `Timeline::track_gaps(t)` (SR9289) filtered to `start > 0` (that scan counts the leading gap).
+fn track_info_gaps(tr: &timeline_core::Track) -> usize {
+    tr.clips.windows(2).filter(|w| w[1].at > w[0].end()).count()
 }
