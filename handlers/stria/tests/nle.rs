@@ -6931,7 +6931,7 @@ fn strianormalize_peak_of_reads_the_audio_road() {
     assert_eq!(stria::nle_face::normalize_gain_cdb(0.0, -100), None);
     assert_eq!(stria::nle_face::normalize_gain_cdb(f32::NAN, -100), None);
     let n = stria::nle_face::VERBS.len();
-    assert_eq!(&stria::nle_face::VERBS[n - 2..], &["normalize", "help"]);
+    assert!(stria::nle_face::VERBS.contains(&"normalize") && stria::nle_face::VERBS[n - 1] == "help"); // STRIANORMALIZESTALE (SR9168): the proxy words now stand between `normalize` and `help` (file tail)
     println!("strianormalize: peak_of whole={got} part={part} table max={top}");
 }
 
@@ -18763,4 +18763,101 @@ fn striakpankeys_text_keys_fire_the_pan_words() {
         assert!(row.1 != w, "{w}: a phrase, not the word");
     }
     println!("striakpankeys face: ^ % $ & -> keys 1, R 13, centre, unkeyed; four undo steps");
+}
+
+// ---- STRIANORMALIZESTALE (LEDGER SR9168): a normalize or loudness scan cloned before a reload says so on its line (named tail block) ----
+
+/// STRIANORMALIZESTALE (SR9168): the clause a scan's line carries when `reels` reloaded after its clone.
+fn strianormalizestale_clause(reels: &str) -> String {
+    format!("; {reels} reloaded after the measure started (the reading is of the old bytes)")
+}
+
+/// A served `normalize` on A's audio clip whose thread ended (its clone dropped) lets A reload before the tick; the tick
+/// still sets the gain a synchronous face sets on the old bytes, in one undo step, and the line names A.
+#[test]
+fn strianormalizestale_normalize_finished_before_a_reload_says_so() {
+    let (dir, pa, _, mut face, tl) = striaproxyoff_face("stale-normalize");
+    let mut sync = Face::new(EditorState::new(tl.clone()), stria::nle_face::synth_fixture().1, (320, 160), PixelOrder::Rgba, false);
+    sync.state.select(1, 0).unwrap();
+    assert!(sync.verb("normalize"));
+    let (want_gain, want_line) = (sync.state.selected().unwrap().gain_cdb, sync.last_error.take().expect("the sync line"));
+    face.scan.thread = true;
+    face.state.select(1, 0).unwrap();
+    let depth = face.state.undo_depth();
+    assert!(face.verb("normalize"));
+    assert_eq!(face.last_error.take(), Some(format!("normalize: {}", stria::nle_face::NORMALIZE_SCANNING)));
+    let new = synth_source(5000, 50, 25);
+    std::fs::write(&pa, &new).unwrap();
+    let note = striaproxywatch_reload(&mut face, "A");
+    assert_eq!(note, format!("watch: A: reloaded {} bytes", new.len()));
+    assert!(face.normalizing(), "the ended scan is not joined yet");
+    face.last_error = None;
+    strianormalizethree_wait(&mut face);
+    assert_eq!(face.state.selected().unwrap().gain_cdb, want_gain, "the gain is still set, from the old bytes");
+    assert_eq!(face.state.undo_depth(), depth + 1, "one undo step");
+    assert_eq!(face.last_error.take(), Some(format!("{want_line}{}", strianormalizestale_clause("A"))));
+    let _ = std::fs::remove_dir_all(&dir);
+    println!("strianormalizestale normalize: {want_line}{}", strianormalizestale_clause("A"));
+}
+
+/// A reload of a reel the scan never read (B, while A's clip is measured) adds nothing to the line.
+#[test]
+fn strianormalizestale_reload_of_an_unread_reel_says_nothing() {
+    let (dir, _, pb, mut face, tl) = striaproxyoff_face("stale-unread");
+    let mut sync = Face::new(EditorState::new(tl.clone()), stria::nle_face::synth_fixture().1, (320, 160), PixelOrder::Rgba, false);
+    sync.state.select(1, 0).unwrap();
+    assert!(sync.verb("normalize"));
+    let want_line = sync.last_error.take().expect("the sync line");
+    face.scan.thread = true;
+    face.state.select(1, 0).unwrap();
+    assert!(face.verb("normalize"));
+    std::fs::write(&pb, synth_source(7000, 50, 25)).unwrap();
+    let _ = striaproxywatch_reload(&mut face, "B");
+    face.last_error = None;
+    strianormalizethree_wait(&mut face);
+    assert_eq!(face.last_error.take(), Some(want_line), "B is not read by A's clip: no clause");
+    let _ = std::fs::remove_dir_all(&dir);
+    println!("strianormalizestale unread: B reloaded, A's reading carries no clause");
+}
+
+/// A served `normalize lufs` cloned before A reloaded: the clause rides the outcome's line (the note on a success, the
+/// error line on a refusal), whichever the message row shows.
+#[test]
+fn strianormalizestale_normalize_lufs_clause_rides_the_message_line() {
+    let (dir, pa, _, mut face, _) = striaproxyoff_face("stale-lufs");
+    face.scan.thread = true;
+    face.state.select(1, 0).unwrap();
+    assert!(face.verb("normalize lufs"));
+    std::fs::write(&pa, synth_source(5000, 50, 25)).unwrap();
+    let _ = striaproxywatch_reload(&mut face, "A");
+    face.last_error = None;
+    strianormalizethree_wait(&mut face);
+    let line = face.message_text().expect("the outcome's line");
+    assert!(line.starts_with("normalize: "), "{line}");
+    assert!(line.ends_with(&strianormalizestale_clause("A")), "{line}");
+    let _ = std::fs::remove_dir_all(&dir);
+    println!("strianormalizestale lufs: {line}");
+}
+
+/// The `loudness` measure cloned before A reloaded names A on its line; a measure started after the reload carries no
+/// clause. View-only: the document stays clean.
+#[test]
+fn strianormalizestale_loudness_started_before_a_reload_says_so() {
+    let (dir, pa, _, mut face, _) = striaproxyoff_face("stale-loudness");
+    assert!(face.verb("loudness"));
+    assert!(face.loudness_pending());
+    std::fs::write(&pa, synth_source(5000, 50, 25)).unwrap();
+    let _ = striaproxywatch_reload(&mut face, "A");
+    face.last_error = None;
+    assert!(face.wait_loudness());
+    let line = face.last_error.take().expect("the measure's line");
+    assert!(line.starts_with("loudness: "), "{line}");
+    assert!(line.ends_with(&strianormalizestale_clause("A")), "{line}");
+    assert!(face.verb("loudness"));
+    assert!(face.wait_loudness());
+    let line2 = face.last_error.take().expect("the second line");
+    assert!(!line2.contains("reloaded after the measure started"), "started after the reload: no clause: {line2}");
+    assert!(!face.dirty());
+    let _ = std::fs::remove_dir_all(&dir);
+    println!("strianormalizestale loudness: {line}");
 }

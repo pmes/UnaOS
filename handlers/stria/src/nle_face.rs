@@ -3921,7 +3921,7 @@ impl Face {
 struct LoudnessJob {
     handle: Option<std::thread::JoinHandle<Result<Option<crate::nle::LoudnessReading>, RenderError>>>, // STRIALOUDNESSNEXT (SR995): all three readings (file tail)
     /// The marked range measured (`None`: the whole timeline), named in the line.
-    range: Option<std::ops::Range<i64>>, watch: crate::nle::LoudnessWatch, total: u64, shown: String, // STRIALOUDNESSCANCEL (SR903): the stop flag and ticks done, the range's ticks, the progress line last put up (file tail)
+    range: Option<std::ops::Range<i64>>, watch: crate::nle::LoudnessWatch, total: u64, shown: String, sgen: u64, used: Option<Vec<timeline_core::SourceId>>, // STRIANORMALIZESTALE (SR9168): the sources generation at the clone and the sources the range's audio reads (file tail); STRIALOUDNESSCANCEL (SR903): the stop flag and ticks done, the range's ticks, the progress line last put up (file tail)
 }
 
 impl Face {
@@ -3942,9 +3942,9 @@ impl Face {
             return Some(true);
         }
         let span = range.clone().unwrap_or(0..self.state.timeline.end());
-        let (tl, sources) = (self.state.timeline.clone(), Arc::clone(&self.sources)); let (watch, total) = (crate::nle::LoudnessWatch::new(&span), (span.end - span.start).max(0) as u64); let w = watch.clone(); // STRIALOUDNESSCANCEL (SR903)
+        let (tl, sources) = (self.state.timeline.clone(), Arc::clone(&self.sources)); let (watch, total) = (crate::nle::LoudnessWatch::new(&span), (span.end - span.start).max(0) as u64); let w = watch.clone(); let used = audio_sources(&tl, &span, &*sources); // STRIANORMALIZESTALE (SR9168): the reels the measure reads, taken at the clone (file tail); STRIALOUDNESSCANCEL (SR903)
         match std::thread::Builder::new().name("nle-loudness".into()).spawn(move || crate::nle::loudness_reading(&tl, span, &sources, Some(w))) { // STRIALOUDNESSNEXT (SR995): the measure with its range and true peak (file tail)
-            Ok(h) => self.loudness = Some(LoudnessJob { handle: Some(h), range, watch, total, shown: String::new() }),
+            Ok(h) => self.loudness = Some(LoudnessJob { handle: Some(h), range, watch, total, shown: String::new(), sgen: self.sources_gen, used }), // STRIANORMALIZESTALE (SR9168): the generation at the clone (file tail)
             Err(e) => self.last_error = Some(format!("loudness: {e}")),
         }
         Some(true)
@@ -3974,7 +3974,7 @@ impl Face {
         self.last_error = Some(match j.handle.take().map(|h| h.join()) {
             Some(Ok(_)) if j.watch.cancel.load(Relaxed) => "loudness: cancelled".to_string(), Some(Ok(r)) => loudness_reading_line(&r, &j.range), // STRIALOUDNESSNEXT (SR995): the range and true peak after the LUFS (file tail); STRIALOUDNESSCANCEL (SR903): the job's own flag names the cancel, as the export's
             _ => "loudness: the measure thread panicked".to_string(),
-        });
+        }); let c = self.loudness_stale(&j); self.stale_say(&c); // STRIANORMALIZESTALE (SR9168): a measure cloned before a reload of a reel it read says so (file tail)
     }
 }
 
@@ -4969,7 +4969,7 @@ impl Face {
     /// counts the tick and writes once AUTOSAVE_EDITS edits or AUTOSAVE_SECS of ticks have passed. True only when a write
     /// failed (`autosave: <path>: <why>` on the message row: repaint) or the keep was named (SR933); each attempt restarts both counts.
     pub fn autosave_tick(&mut self) -> bool {
-        let Some(doc) = self.doc_path.clone() else { return false };
+        let Some(doc) = self.doc_path.clone() else { return false }; let stale = self.scan_stale(j.sgen, &j.reads()); // STRIANORMALIZESTALE (SR9168): a scan cloned before a reload of a reel it read says so (file tail)
         if !self.dirty() {
             if self.autosave.written.is_some() {
                 self.drop_autosave();
@@ -5144,6 +5144,7 @@ pub fn parse_keymap(text: &str) -> Result<Keymap, KeymapError> {
             None => (entry, ""),
         };
         let key = if name == "Space" { " ".to_string() } else { name.to_string() };
+        self.stale_say(&stale); true // STRIANORMALIZESTALE (SR9168): the clause after the outcome (file tail)
         if word.is_empty() {
             return Err(KeymapError::NoAction { line, key: name.to_string() });
         }
@@ -9092,7 +9093,7 @@ struct NormalizeJob {
     index: usize,
     clip: Clip,
     target: i32,
-    os: u32, lufs: Option<LufsRun>, // STRIANORMALIZELUFSMORE (SR9086): the clip measure's watches and the selection it measures (file tail)
+    os: u32, lufs: Option<LufsRun>, sgen: u64, // STRIANORMALIZESTALE (SR9168): the sources generation at the scan's clone (file tail); STRIANORMALIZELUFSMORE (SR9086): the clip measure's watches and the selection it measures (file tail)
     handle: std::thread::JoinHandle<Result<Option<NormalizeRead>, String>>, // STRIANORMALIZELUFS (SR9054): a peak or a loudness reading (file tail)
 }
 
@@ -9109,7 +9110,7 @@ impl Face {
         let index = self.state.selection.map_or(0, |(_, i)| i);
         let sources = self.sources.clone(); let run = LufsRun::new(&[((track, index), c)], true); let (w, span) = (run.watches[0].clone(), (c.end() - c.at).max(0) as u64); // STRIANORMALIZEPEAKCANCEL (SR9120): the peak scan is a watched run (file tail)
         let handle = std::thread::spawn(move || crate::nle::peak_mix_watched(&sources, c.src, ns, os, Some((&w, span))).map(|p| p.map(NormalizeRead::Peak)).map_err(|e| e.to_string())); // STRIANORMALIZEPEAKCANCEL (SR9120): watched (file tail); STRIANORMALIZELUFS (SR9054): the peak as a NormalizeRead (file tail)
-        self.scan.job = Some(NormalizeJob { track, index, clip: c, target, os, lufs: Some(run), handle }); // STRIANORMALIZEPEAKCANCEL (SR9120): the run rides the job, Esc and the progress line reach it (file tail)
+        self.scan.job = Some(NormalizeJob { track, index, clip: c, target, os, lufs: Some(run), handle, sgen: self.sources_gen }); // STRIANORMALIZEPEAKCANCEL (SR9120): the run rides the job, Esc and the progress line reach it (file tail)
         Ok(None)
     }
     /// The gain from a measured `peak` set through SR838's one road, and its line (SR878's rule, moved here).
@@ -9136,7 +9137,7 @@ impl Face {
             _ if j.lufs.as_ref().is_some_and(LufsRun::cancelled) => Err("cancelled".to_string()), Err(e) => Err(e), // STRIANORMALIZELUFSMORE (SR9086): the job's own flag names the cancel, the timeline unmoved (file tail)
             Ok(None) => Err("no audio".to_string()),
             Ok(Some(_)) if !stands => Err("the selection moved".to_string()),
-            Ok(Some(NormalizeRead::Peak(peak))) => self.normalize_finish(peak, j.target, j.os), Ok(Some(NormalizeRead::Lufs(l))) => { let r = self.normalize_lufs_finish(l, j.target); return self.normalize_lufs_say(r); } Ok(Some(NormalizeRead::LufsMany(rs))) => { let r = self.normalize_lufs_many_finish(j.lufs.as_ref(), rs, j.target); return self.normalize_lufs_say(r); } Ok(Some(NormalizeRead::PeakMany(ps))) => self.normalize_peak_many_finish(j.lufs.as_ref(), ps, j.target, j.os), // STRIANORMALIZELUFSMORE (SR9086): a selection's readings set every gain in one commit (file tail); STRIANORMALIZELUFS (SR9054): a loudness reading sets the gain through its own finish (file tail)
+            Ok(Some(NormalizeRead::Peak(peak))) => self.normalize_finish(peak, j.target, j.os), Ok(Some(NormalizeRead::Lufs(l))) => { let r = self.normalize_lufs_finish(l, j.target); return self.normalize_lufs_say(r) | self.stale_say(&stale); } Ok(Some(NormalizeRead::LufsMany(rs))) => { let r = self.normalize_lufs_many_finish(j.lufs.as_ref(), rs, j.target); return self.normalize_lufs_say(r) | self.stale_say(&stale); } Ok(Some(NormalizeRead::PeakMany(ps))) => self.normalize_peak_many_finish(j.lufs.as_ref(), ps, j.target, j.os), // STRIANORMALIZELUFSMORE (SR9086): a selection's readings set every gain in one commit (file tail); STRIANORMALIZELUFS (SR9054): a loudness reading sets the gain through its own finish (file tail)
         };
         self.last_error = Some(match r {
             Ok(line) | Err(line) => format!("normalize: {line}"),
@@ -10007,7 +10008,7 @@ impl Face {
         }
         let (tl, sources) = (self.state.timeline.clone(), self.sources.clone()); let run = LufsRun::new(&[((track, index), c)], true); let w = run.watches[0].clone(); // STRIANORMALIZELUFSMORE (SR9086): the measure's watch, SR903's stop and progress (file tail)
         let handle = std::thread::spawn(move || normalize_lufs_read(&tl, track, index, &sources, Some(w), target).map(|r| r.map(NormalizeRead::Lufs)).map_err(|e| e.to_string())); // STRIANORMALIZEPEAKCANCEL (SR9120): a second pass near the gate (file tail); STRIANORMALIZELUFSMORE (SR9086): watched
-        self.scan.job = Some(NormalizeJob { track, index, clip: c, target, os: 0, lufs: Some(run), handle }); // STRIANORMALIZELUFSMORE (SR9086): the run rides the job
+        self.scan.job = Some(NormalizeJob { track, index, clip: c, target, os: 0, lufs: Some(run), handle, sgen: self.sources_gen }); // STRIANORMALIZELUFSMORE (SR9086): the run rides the job
         Err(NORMALIZE_SCANNING.to_string())
     }
     /// The gain from a loudness reading `r` set through SR838's one road, and its line: `lufs <l> LUFS, true peak <t>
@@ -11171,7 +11172,7 @@ impl Face {
             }
             Ok(Some(NormalizeRead::LufsMany(rs)))
         });
-        self.scan.job = Some(NormalizeJob { track, index, clip: c, target, os: 0, lufs: Some(run), handle });
+        self.scan.job = Some(NormalizeJob { track, index, clip: c, target, os: 0, lufs: Some(run), handle, sgen: self.sources_gen });
         Some(Err(NORMALIZE_SCANNING.to_string()))
     }
     /// The dBFS `normalize` over a selection (NLE-NORMALIZE-PEAK-MULTI): `None` unless two or more audio clips are
@@ -11204,7 +11205,7 @@ impl Face {
             }
             Ok(Some(NormalizeRead::PeakMany(ps)))
         });
-        self.scan.job = Some(NormalizeJob { track, index, clip: c, target, os, lufs: Some(run), handle }); // STRIANORMALIZEPEAKCANCEL (SR9120): the watched run rides the job (file tail)
+        self.scan.job = Some(NormalizeJob { track, index, clip: c, target, os, lufs: Some(run), handle, sgen: self.sources_gen }); // STRIANORMALIZEPEAKCANCEL (SR9120): the watched run rides the job (file tail)
         Some(Ok(NORMALIZE_SCANNING.to_string()))
     }
     /// A selection's loudness readings (the run's order) to gains by [`normalize_lufs_gain_cdb`], set in one commit.
@@ -14247,5 +14248,84 @@ mod striasourcemarksdoc_tests {
         assert!(f.verb("in"), "in again at its mark clears it");
         assert_eq!(f.state.source.as_ref().map(|m| m.marks), Some((None, None)));
         assert_eq!((f.state.undo_depth(), f.dirty()), (0, false));
+
+// ---- STRIANORMALIZESTALE (LEDGER SR9168): a scan cloned before a reload says so on its line (named tail block) ----
+// SR9079's reload goes through `Arc::get_mut`, so it lands only once a scan's thread has dropped its clone of the shared
+// sources: a normalize or loudness scan that ENDED but is not yet joined (the window SR9116's `export_stale` covers for
+// the export) let a reel reload, then reported a reading of the old bytes with no word of it. RULES:
+// * GENERATION: `NormalizeJob.sgen` / `LoudnessJob.sgen` are `Face.sources_gen` at the clone (each literal, one line).
+// * READS: a normalize scan reads its run's clips' sources (`NormalizeJob::reads`: one clip, or the selection);
+//   the loudness measure reads the audio layers of its span (`audio_sources`, the audio half of SR9132's
+//   `range_sources`: the measure decodes no video, SR961), taken at the clone; a schedule refusal reads every source.
+// * THE ONE RULE: `scan_stale` asks SR9079's `sources_stale` per read source; a stale reading names the reels:
+//   `; <A, B> reloaded after the measure started (the reading is of the old bytes)`, appended by `stale_say` to the
+//   outcome's line (`last_error`, else the note a `normalize lufs` success puts up) on every outcome. The gain is still
+//   set: a reload leaves the timeline untouched, so the scan's selection still stands.
+// No lock: face-thread fields, read at the clone and at the join. Owed: NLE-PROXY-WATCH-EXPORT-RULE (`export_stale`
+// inlines the generation compare instead of calling `sources_stale`), NLE-PROXY-WATCH-SCAN-WITNESS (the witness's
+// normalize / loudness lines carry no stale flag).
+
+impl NormalizeJob {
+    /// STRIANORMALIZESTALE (LEDGER SR9168): the sources this scan reads: its run's clips, else the one clip.
+    fn reads(&self) -> Vec<timeline_core::SourceId> {
+        let mut r: Vec<timeline_core::SourceId> = match &self.lufs {
+            Some(run) => run.clips.iter().map(|(_, c)| c.src).collect(),
+            None => vec![self.clip.src],
+        };
+        r.sort();
+        r.dedup();
+        r
+    }
+}
+
+/// STRIANORMALIZESTALE (LEDGER SR9168): the sources the audio of `span` reads (the schedule's audio runs' layers), sorted
+/// and deduplicated; `None` when the schedule refuses.
+fn audio_sources(tl: &Timeline, span: &std::ops::Range<i64>, idx: &dyn timeline_core::SourceIndex) -> Option<Vec<timeline_core::SourceId>> {
+    let mut used = Vec::new();
+    for run in timeline_core::schedule::audio_runs(tl, span.clone(), idx).ok()? {
+        used.extend(run.layers.iter().map(|l| l.src));
+    }
+    used.sort();
+    used.dedup();
+    Some(used)
+}
+
+impl Face {
+    /// STRIANORMALIZESTALE (LEDGER SR9168): the clause for a reading taken at `sgen` over `reads`, when any of them
+    /// reloaded later (SR9079's [`Face::sources_stale`], the one rule); `None` for a fresh reading.
+    fn scan_stale(&self, sgen: u64, reads: &[timeline_core::SourceId]) -> Option<String> {
+        let reels: Vec<String> = reads
+            .iter()
+            .filter(|s| self.sources_stale(Some(**s), sgen))
+            .map(|s| self.state.timeline.source(*s).map(|x| x.reel.clone()).unwrap_or_else(|| format!("{s:?}")))
+            .collect();
+        if reels.is_empty() {
+            return None;
+        }
+        Some(format!("{} reloaded after the measure started (the reading is of the old bytes)", reels.join(", ")))
+    }
+    /// STRIANORMALIZESTALE (LEDGER SR9168): the loudness measure's clause: its range's audio sources, else (a schedule
+    /// refusal at the clone) every source of the timeline.
+    fn loudness_stale(&self, j: &LoudnessJob) -> Option<String> {
+        match &j.used {
+            Some(u) => self.scan_stale(j.sgen, u),
+            None => {
+                let all: Vec<timeline_core::SourceId> = self.state.timeline.sources.iter().map(|s| s.id).collect();
+                self.scan_stale(j.sgen, &all)
+            }
+        }
+    }
+    /// STRIANORMALIZESTALE (LEDGER SR9168): append `; <clause>` to the line the outcome put up (`last_error`, else the
+    /// note); true when a clause was appended.
+    fn stale_say(&mut self, clause: &Option<String>) -> bool {
+        let Some(c) = clause else { return false };
+        if let Some(l) = self.last_error.as_mut() {
+            *l = format!("{l}; {c}");
+        } else if let Some(n) = self.note.as_mut() {
+            *n = format!("{n}; {c}");
+        } else {
+            self.last_error = Some(c.clone());
+        }
+        true
     }
 }
