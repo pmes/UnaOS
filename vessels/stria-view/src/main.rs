@@ -523,6 +523,7 @@ fn transport() -> TetraNode {
         button("marker colour", "Marker Colour"), button("marker range", "Marker Range"), // STRIAMARKERJUMPKEYSNEXT (SR984): the playhead's marker's next colour / its range to the playhead
         button("marker-first", "Marker |<"), button("marker-last", "Marker >|"), // STRIAMARKEREDGE (SR9354): the playhead to the first / last marker (view words)
         button("marker-clips", "Mark Clips"), // STRIAMARKERCLIPS (SR9396): a marker at every unmarked clip start on the target track (THE `marker-clips` verb)
+        button("marker-selection", "Mark Selected"), // STRIAMARKERSELECTION (SR9418): a marker at every unmarked selected clip start (THE `marker-selection` verb)
         button("help", "?"), // NLE5DKEYSHELPBUTTON (SR765): the keys help overlay on / off (THE `help` verb, like `?`)
     ])
 }

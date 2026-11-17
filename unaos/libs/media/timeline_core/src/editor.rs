@@ -305,7 +305,7 @@ impl EditorState {
 /// NLE6KEYSLABELS (rmbp-ledger B968): `zoom0` puts the zoom back to [`ZOOM_DEFAULT`] (the kernel's `0` key).
 impl EditorState {
     pub fn verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
-        let ph = self.playhead; if let Some(r) = self.size_verb(v) { return Some(r); } if let Some(r) = self.look_verb(v) { return Some(r); } if let Some(r) = self.marker_verb(v) { return Some(r); } if let Some(r) = self.jump_verb(v) { return Some(r); } if let Some(r) = self.marker_style_verb(v) { return Some(r); } if let Some(r) = self.marker_clips_verb(v) { return Some(r); } // STRIAMARKERCLIPS (SR9396): `marker-clips` (file tail); STRIAMARKERJUMPKEYSNEXT (SR984): `marker colour` / `marker range` (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` (file tail); NLESIZEPOLICYUI (SR402): the `size` words (file tail)
+        let ph = self.playhead; if let Some(r) = self.size_verb(v) { return Some(r); } if let Some(r) = self.look_verb(v) { return Some(r); } if let Some(r) = self.marker_verb(v) { return Some(r); } if let Some(r) = self.jump_verb(v) { return Some(r); } if let Some(r) = self.marker_style_verb(v) { return Some(r); } if let Some(r) = self.marker_clips_verb(v) { return Some(r); } if let Some(r) = self.marker_selection_verb(v) { return Some(r); } // STRIAMARKERSELECTION (SR9418): `marker-selection` (file tail); STRIAMARKERCLIPS (SR9396): `marker-clips` (file tail); STRIAMARKERJUMPKEYSNEXT (SR984): `marker colour` / `marker range` (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` (file tail); NLESIZEPOLICYUI (SR402): the `size` words (file tail)
         Some(match v {
             "prev" => {
                 self.nudge(-1);
@@ -1364,21 +1364,7 @@ impl EditorState {
     pub fn marker_clips(&mut self) -> Result<usize, EditError> {
         let track = self.marker_clips_track().ok_or(EditError::NoTrack)?;
         let starts: Vec<i64> = self.timeline.tracks.get(track).ok_or(EditError::NoTrack)?.clips.iter().map(|c| c.at).collect();
-        let mut tl = self.timeline.clone();
-        let mut n = 0usize;
-        for at in starts {
-            if tl.marker_at(at).is_some() {
-                continue;
-            }
-            let name = tl.marker_name();
-            tl = tl.mark(at, &name)?;
-            n += 1;
-        }
-        if n == 0 {
-            return Err(EditError::Marker);
-        }
-        self.commit(tl);
-        Ok(n)
+        self.mark_starts(&starts) // STRIAMARKERSELECTION (SR9418): the one mark loop, lifted (file tail)
     }
     /// STRIAMARKERCLIPS (SR9396): the word of [`EditorState::verb`]; `None` for any other word.
     fn marker_clips_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
@@ -1434,5 +1420,116 @@ mod striamarkerclips_tests {
         let mut e = EditorState::new(Timeline::new(25));
         assert_eq!(e.marker_clips(), Err(EditError::NoTrack));
         assert!(!marker_clips_word("marker-clip") && marker_clips_word(" marker-clips "));
+    }
+}
+
+// ---- STRIAMARKERSELECTION (LEDGER SR9418): marker-selection marks every selected clip start (named tail block) ----
+// `marker-selection` drops a marker at the start of every SELECTED clip (every pick of the set, all tracks) that has no
+// marker on that tick yet, through THE one mark loop `EditorState::mark_starts` (lifted unchanged from SR9396's
+// `marker_clips`, which now calls it): THE mark op `Timeline::mark`, THE naming rule `Timeline::marker_name`, ONE working
+// value, ONE `commit`. Refused by name: nothing selected `EditError::NoClip`; every selected start marked `EditError::Marker`;
+// neither commits.
+
+/// STRIAMARKERSELECTION (SR9418): `marker-selection` (trimmed).
+pub fn marker_selection_word(v: &str) -> bool {
+    v.trim() == "marker-selection"
+}
+
+impl EditorState {
+    /// STRIAMARKERSELECTION (SR9418): THE mark loop (lifted from SR9396's `marker_clips`): a marker (THE `M<n>` name) at
+    /// every tick of `starts` with none yet, on ONE working value, then ONE commit; the count added. Nothing to add
+    /// refuses `Marker` with no commit.
+    pub fn mark_starts(&mut self, starts: &[i64]) -> Result<usize, EditError> {
+        let mut tl = self.timeline.clone();
+        let mut n = 0usize;
+        for &at in starts {
+            if tl.marker_at(at).is_some() {
+                continue;
+            }
+            let name = tl.marker_name();
+            tl = tl.mark(at, &name)?;
+            n += 1;
+        }
+        if n == 0 {
+            return Err(EditError::Marker);
+        }
+        self.commit(tl);
+        Ok(n)
+    }
+    /// STRIAMARKERSELECTION (SR9418): the start tick of every selected clip (picks that no longer resolve skipped),
+    /// ascending and deduped.
+    pub fn marker_selection_starts(&self) -> Vec<i64> {
+        let mut v: Vec<i64> = self.set.iter().filter_map(|&(t, i)| self.timeline.tracks.get(t).and_then(|tr| tr.clips.get(i)).map(|c| c.at)).collect();
+        v.sort_unstable();
+        v.dedup();
+        v
+    }
+    /// STRIAMARKERSELECTION (SR9418): a marker at every unmarked selected clip start through [`Self::mark_starts`].
+    /// Refused: nothing selected (`NoClip`); nothing to add (`Marker`); no commit either way.
+    pub fn marker_selection(&mut self) -> Result<usize, EditError> {
+        let starts = self.marker_selection_starts();
+        if starts.is_empty() {
+            return Err(EditError::NoClip);
+        }
+        self.mark_starts(&starts)
+    }
+    /// STRIAMARKERSELECTION (SR9418): the word of [`EditorState::verb`]; `None` for any other word.
+    fn marker_selection_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
+        if !marker_selection_word(v) {
+            return None;
+        }
+        Some(self.marker_selection().map(|_| ()))
+    }
+}
+
+#[cfg(test)]
+mod striamarkerselection_tests {
+    use super::*;
+    use crate::{Clip, Kind, Timeline};
+
+    fn st() -> EditorState {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        tl.add_track(Kind::Video);
+        tl.add_track(Kind::Video);
+        tl.add_track(Kind::Audio);
+        tl.tracks[0].clips = alloc::vec![Clip::new(a, 0, 5, 0), Clip::new(a, 0, 5, 30)];
+        tl.tracks[1].clips = alloc::vec![Clip::new(a, 0, 10, 0), Clip::new(a, 10, 20, 10), Clip::new(a, 20, 30, 25)];
+        tl.tracks[2].clips = alloc::vec![Clip::new(a, 0, 10, 40)];
+        EditorState::new(tl)
+    }
+
+    /// STRIAMARKERSELECTION M3: the set spans three tracks with a shared tick (0) and one start already marked (10):
+    /// the other distinct starts get ascending `M<n>` names in one undo step; again refuses with no commit; undo
+    /// takes them all away.
+    #[test]
+    fn striamarkerselection_marks_set_across_tracks_once() {
+        let mut s = st();
+        s.select_many(&[(0, 0), (1, 0), (1, 1), (0, 1), (2, 0)], false);
+        assert_eq!(s.marker_selection_starts(), alloc::vec![0, 10, 30, 40]);
+        s.timeline = s.timeline.mark(10, "Keep").unwrap();
+        assert_eq!(s.verb("marker-selection"), Some(Ok(())));
+        let got: Vec<(i64, &str)> = s.timeline.markers.iter().map(|m| (m.at, m.name.as_str())).collect();
+        assert_eq!(got, alloc::vec![(0, "M1"), (10, "Keep"), (30, "M2"), (40, "M3")]);
+        assert_eq!(s.undo_depth(), 1);
+        assert_eq!(s.verb("marker-selection"), Some(Err(EditError::Marker)));
+        assert_eq!(s.undo_depth(), 1, "a refusal commits nothing");
+        s.undo();
+        assert_eq!(s.timeline.markers.len(), 1);
+    }
+
+    /// STRIAMARKERSELECTION M3: nothing selected refuses `NoClip` with no commit; one pick marks one; the word trims;
+    /// SR9396's `marker_clips` still marks through the lifted loop.
+    #[test]
+    fn striamarkerselection_refusals_and_word() {
+        let mut s = st();
+        assert_eq!(s.marker_selection(), Err(EditError::NoClip));
+        assert_eq!(s.undo_depth(), 0);
+        s.select(1, 2).unwrap();
+        assert_eq!(s.marker_selection(), Ok(1));
+        assert_eq!(s.timeline.marker_at(25).map(|m| m.name.as_str()), Some("M1"));
+        assert_eq!(s.marker_clips(), Ok(2), "marker-clips marks the rest of the selection's track through mark_starts");
+        assert_eq!(s.undo_depth(), 2);
+        assert!(!marker_selection_word("marker-select") && marker_selection_word(" marker-selection "));
     }
 }
