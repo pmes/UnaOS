@@ -25993,7 +25993,7 @@ fn striatrackinfo_note(face: &mut Face) -> Option<String> {
 
 #[test]
 fn striatrackinfo_face_word() {
-    assert_eq!(&VERBS[VERBS.len() - 2..], ["track-info", "help"], "track-info before help");
+    assert!(VERBS.contains(&"track-info") && VERBS.last() == Some(&"help"), "track-info, help last"); // STRIATRACKLIST (SR9487): relaxed (`track-list` sits before `help`)
     let (tl, src) = synth_fixture();
     let mut face = nlefaceexport_face(tl.clone(), src);
     assert_eq!(striatrackinfo_note(&mut face).as_deref(), Some("track-info: V1, 3 clips, 00:00:00:00 .. 00:00:01:10, 1 gap"));
@@ -27743,4 +27743,50 @@ fn striaselectsameattrs_face_word() {
     assert_eq!(face.last_error.take(), Some(format!("select-same-attrs: {}", EditError::SameAttrs)));
     assert_eq!((face.state.selection, face.state.set.len(), face.state.undo_depth()), (Some((1, 2)), 1, 0));
     println!("striaselectsameattrs: 5 clips selected; the -6 dB clip alone is refused");
+// ---- STRIATRACKLIST (LEDGER SR9487): the `track-list` view word's note (named tail block) ----
+/// The note and what the word leaves alone (no undo step, the timeline, playhead, selection, set and marks).
+fn striatracklist_note(face: &mut Face) -> Option<String> {
+    let (tl, ph, sel, set, depth) = (face.state.timeline.clone(), face.state.playhead, face.state.selection, face.state.set.clone(), face.state.undo_depth());
+    assert!(face.verb("track-list"));
+    assert_eq!((&face.state.timeline, face.state.playhead, face.state.selection, &face.state.set, face.state.undo_depth()), (&tl, ph, sel, &set, depth), "a view word");
+    assert_eq!(face.last_error, None);
+    assert_eq!(face.message_text(), face.note.clone(), "the note on the message row");
+    face.note.clone()
+}
+
+#[test]
+fn striatracklist_face_word() {
+    let at = VERBS.iter().position(|w| *w == "track-list").expect("track-list is a VERBS word");
+    let help_at = VERBS.iter().position(|w| *w == "help").expect("help");
+    assert!(at < help_at && VERBS.last() == Some(&"help"), "track-list before help, help last");
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl, src);
+    assert_eq!(striatracklist_note(&mut face).as_deref(), Some("track-list: V1 3 clips, A1 3 clips"));
+    face.state.select(1, 0).unwrap();
+    assert_eq!(striatracklist_note(&mut face).as_deref(), Some("track-list: V1 3 clips, [A1] 3 clips"), "the selection's track bracketed");
+    let (mut tl2, src) = synth_fixture();
+    tl2.add_track(Kind::Video);
+    let mut face = nlefaceexport_face(tl2, src);
+    assert_eq!(striatracklist_note(&mut face).as_deref(), Some("track-list: V2 empty, V1 3 clips, A1 3 clips"), "top video down, then A1");
+    let (mut tl3, src) = synth_fixture();
+    for _ in 0..8 {
+        tl3.add_track(Kind::Video);
+    }
+    let mut face = nlefaceexport_face(tl3, src);
+    assert_eq!(
+        striatracklist_note(&mut face).as_deref(),
+        Some("track-list: V9 empty, V8 empty, V7 empty, V6 empty, V5 empty, V4 empty, V3 empty, V2 empty ..; 10 tracks"),
+        "eight at most"
+    );
+    println!("striatracklist: V1 / A1, bracketed selection, empty V2, ten-track cap");
+}
+
+#[test]
+fn striatracklist_no_track() {
+    let tl = Timeline::new(25);
+    let src = Sources::new(&tl);
+    let mut face = nlefaceexport_face(tl.clone(), src);
+    assert_eq!(striatracklist_note(&mut face).as_deref(), Some("track-list: no track"));
+    assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl, 0));
+    println!("striatracklist: no track -> track-list: no track");
 }
