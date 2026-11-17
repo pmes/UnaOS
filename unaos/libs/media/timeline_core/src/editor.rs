@@ -7022,5 +7022,23 @@ impl EditorState {
             (Some(leave), None) => self.set_opacity_ease(leave),
             _ => Err(EditError::OpacityKey),
         })
+// ---- STRIAEXPORTPRESET (LEDGER SR9198): save / drop a named export preset through the one commit (named tail block) ----
+// The face (`stria::nle_face` `export-preset save|drop <name>`) builds the preset from its last ended export and stores or
+// drops it here: ONE `commit` each (undo-able, it dirties the document, `edl::write` keeps it as `* UNA EXPORT`). Not a
+// word of `EditorState::verb`: saving needs the face's last export, and the kernel Player exports nothing.
+
+impl EditorState {
+    /// Store `p` (a same-named preset replaced in place): ONE commit. False when an identical preset is already stored
+    /// (no undo step).
+    pub fn save_export_preset(&mut self, p: crate::ExportPreset) -> bool {
+        let Some(tl) = self.timeline.put_export_preset(p) else { return false };
+        self.commit(tl);
+        true
+    }
+    /// Drop the preset named `name`: ONE commit. False when none has that name (no undo step).
+    pub fn drop_export_preset(&mut self, name: &str) -> bool {
+        let Some(tl) = self.timeline.drop_export_preset(name) else { return false };
+        self.commit(tl);
+        true
     }
 }

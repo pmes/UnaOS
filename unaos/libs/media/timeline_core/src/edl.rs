@@ -213,7 +213,7 @@ pub fn parse(text: &str, fps_if_absent: u32) -> Result<Timeline, EdlError> {
             xease_comment(l, line, cur.and_then(|i| events.get_mut(i)).filter(|e| e.1 == Kind::Video).map(|e| &mut e.3))?; xkey_comment(l, line, cur.and_then(|i| events.get_mut(i)).filter(|e| e.1 == Kind::Video).map(|e| &mut e.3))?; xform_comment(l, line, cur.and_then(|i| events.get_mut(i)).filter(|e| e.1 == Kind::Video).map(|e| &mut e.3))?; crop_comment(l, line, cur.and_then(|i| events.get_mut(i)).filter(|e| e.1 == Kind::Video).map(|e| &mut e.3))?; group_comment(l, line, cur.and_then(|i| events.get_mut(i)).map(|e| &mut e.3))?; pan_comment(l, line, cur.and_then(|i| events.get_mut(i)).map(|e| &mut e.3))?; pankeys_comment(l, fps, line, cur.and_then(|i| events.get_mut(i)).map(|e| &mut e.3))?; if l.starts_with("* UNA GAIN ") || l.starts_with("* UNA FADE ") { // STRIACLIPLINK (SR863): `* UNA GROUP` (file tail) // STRIAPAN (SR861): the `* UNA PAN` line (file tail)
                 audio_comment(l, fps, line, cur.and_then(|i| events.get_mut(i)).map(|e| &mut e.3))?;
             }
-            marker_comment(l, fps, line, &mut tl)?; marker_style_comment(l, fps, line, &mut tl)?; alpha_comment(l, line, cur.and_then(|i| events.get_mut(i)).map(|e| &mut e.3))?; grade_comment(l, line, cur.and_then(|i| events.get_mut(i)).map(|e| &mut e.3))?; alpha_keys_comment(l, line, cur.and_then(|i| events.get_mut(i)).map(|e| &mut e.3))?; genv_comment(l, fps, line, cur.and_then(|i| events.get_mut(i)).map(|e| &mut e.3))?; if l.starts_with("* UNA XFADE") { // STRIACOLORLIFT (SR869): `* UNA COLOR` (file tail); STRIAMARKERJUMPKEYSNEXT (SR984): `* UNA MCOLOUR` / `* UNA MRANGE` (file tail)
+            marker_comment(l, fps, line, &mut tl)?; marker_style_comment(l, fps, line, &mut tl)?; alpha_comment(l, line, cur.and_then(|i| events.get_mut(i)).map(|e| &mut e.3))?; grade_comment(l, line, cur.and_then(|i| events.get_mut(i)).map(|e| &mut e.3))?; alpha_keys_comment(l, line, cur.and_then(|i| events.get_mut(i)).map(|e| &mut e.3))?; genv_comment(l, fps, line, cur.and_then(|i| events.get_mut(i)).map(|e| &mut e.3))?; export_comment(l, line, &mut tl)?; if l.starts_with("* UNA XFADE") { // STRIACOLORLIFT (SR869): `* UNA COLOR` (file tail); STRIAMARKERJUMPKEYSNEXT (SR984): `* UNA MCOLOUR` / `* UNA MRANGE` (file tail); STRIAEXPORTPRESET (SR9198): `* UNA EXPORT` (file tail)
                 xfade_comment(l, line, xq.map(|k| trans[k].5), &mut eq)?; // NLEXFADEPOWER (SR678)
             }
             continue;
@@ -397,7 +397,7 @@ pub fn write(tl: &Timeline, title: &str) -> Result<String, EdlError> {
         }
         s.push_str(&title_line(src)); s.push_str(&titlestyle_line(src)); s.push_str(&seqrate_line(src)); s.push_str(&seqholes_line(src)); s.push_str(&seqpath_line(src)); // STRIATITLECLIP (SR828): a title source's `* UNA TITLE` line, right after its SOURCE (file tail); STRIAFREEZETHREE (SR9029): its `* UNA TITLESTYLE` line after it (file tail); STRIASEQRATEEDL (SR9053): a sequence reel's `* UNA SEQRATE` line after its TITLE line; STRIASEQHOLES (SR9137): a sequence reel's `* UNA SEQHOLES` line after its SEQRATE line; STRIASEQPATH (SR9144): a sequence reel's `* UNA SEQPATH` line after SEQRATE (file tail)
     }
-    s.push_str(&mark_line(tl)); s.push_str(&srcmark_lines(tl)); s.push_str(&marker_lines(tl, fps)); s.push_str(&marker_style_lines(tl, fps)); s.push('\n'); s.insert_str(s.len() - 1, &tracks_line(tl)); // NLE5DRANGESAVE (SR723): the document's `* UNA MARK` line, last in the header (file tail); STRIASOURCEMARKSDOC (SR9180): then each marked reel's `* UNA SRCMARK` (file tail)
+    s.push_str(&mark_line(tl)); s.push_str(&srcmark_lines(tl)); s.push_str(&marker_lines(tl, fps)); s.push_str(&marker_style_lines(tl, fps)); s.push_str(&export_lines(tl)); s.push('\n'); s.insert_str(s.len() - 1, &tracks_line(tl)); // NLE5DRANGESAVE (SR723): the document's `* UNA MARK` line, last in the header (file tail); STRIASOURCEMARKSDOC (SR9180): then each marked reel's `* UNA SRCMARK` (file tail); STRIAEXPORTPRESET (SR9198): one `* UNA EXPORT` line per preset after the marker lines (file tail)
     s.insert_str(s.len() - 1, &flag_lines(tl, "MUTE", |t| t.muted)); // STRIATRACKMUTESOLO (SR837): the muted tracks' `* UNA MUTE` lines, before the header's blank line (file tail)
     s.insert_str(s.len() - 1, &flag_lines(tl, "SOLO", |t| t.solo)); // STRIATRACKMUTESOLO (SR837): the soloed tracks' `* UNA SOLO` lines (file tail); STRIAMARKERS (SR835): one `* UNA MARKER` line per marker after it (file tail); STRIATRACKADDREMOVE (SR856): `* UNA TRACKS` when a kind has an empty trailing track (file tail)
     s.insert_str(s.len() - 1, &tgain_lines(tl)); // STRIATRACKGAIN (SR864): the gained tracks' `* UNA TGAIN` lines, last in the header (file tail)
@@ -2265,4 +2265,139 @@ fn leave_split(p: &str, line: usize) -> Result<(&str, Option<Ease>), EdlError> {
 /// STRIAOPACITYEASE: a point's `:<leave>` field, or nothing when it leaves linear.
 fn leave_token(leave: Option<Ease>) -> String {
     if leave == Some(Ease::Linear) { String::new() } else { format!(":{}", crate::leave_name(leave)) }
+// ---- STRIAEXPORTPRESET (LEDGER SR9198): the `* UNA EXPORT` lines (named tail block) ----
+// `* UNA EXPORT "<name>" <fmt> <audio> <range> "<dir>"` is one named export preset ([`crate::Timeline::export_presets`]),
+// one line per preset in stored order, written in the header after the marker lines and only when presets exist, so an
+// EDL with none writes as before and a CMX reader skips them as comments. `<range>` is `all`, `marks <a> <b>` (the ticks
+// the saved export took) or `marker "<marker name>"`. Every quoted field is STRIATITLECLIP's [`quote`] / [`unquote`]
+// grammar ([`unquote_head`] only finds where a leading quoted field ends). A malformed quote, a missing or empty field,
+// marks that are negative or not ascending, an unknown range word, or a second preset of one name is a syntax error.
+// The fmt / audio words are kept as written: the face's tables judge them when the preset runs.
+
+/// STRIAEXPORTPRESET: the leading [`quote`]d field of `q` and the text after its closing quote; `None` when `q` does not
+/// start with a well-formed quoted field.
+fn unquote_head(q: &str) -> Option<(String, &str)> {
+    let mut it = q.strip_prefix('"')?.char_indices();
+    loop {
+        match it.next()? {
+            (_, '\\') => {
+                it.next()?;
+            }
+            (i, '"') => return Some((unquote(&q[..i + 2])?, &q[i + 2..])),
+            _ => {}
+        }
+    }
+}
+
+/// STRIAEXPORTPRESET: a `* UNA EXPORT` line applied to the timeline being read; any other line is left alone.
+fn export_comment(l: &str, line: usize, tl: &mut Timeline) -> Result<(), EdlError> {
+    let Some(r) = l.strip_prefix("* UNA EXPORT ") else { return Ok(()) };
+    let bad = || EdlError::Syntax { line };
+    let (name, rest) = unquote_head(r).ok_or_else(bad)?;
+    let rest = rest.strip_prefix(' ').ok_or_else(bad)?;
+    let (fmt, rest) = rest.split_once(' ').ok_or_else(bad)?;
+    let (audio, rest) = rest.split_once(' ').ok_or_else(bad)?;
+    let (kind, rest) = rest.split_once(' ').ok_or_else(bad)?;
+    let (range, q) = match kind {
+        "all" => (crate::PresetRange::Whole, rest),
+        "marks" => {
+            let (a, rest) = rest.split_once(' ').ok_or_else(bad)?;
+            let (b, rest) = rest.split_once(' ').ok_or_else(bad)?;
+            let (a, b) = (a.parse::<i64>().map_err(|_| bad())?, b.parse::<i64>().map_err(|_| bad())?);
+            if a < 0 || a >= b {
+                return Err(bad());
+            }
+            (crate::PresetRange::Marks(a, b), rest)
+        }
+        "marker" => {
+            let (m, rest) = unquote_head(rest).ok_or_else(bad)?;
+            (crate::PresetRange::Marker(m), rest.strip_prefix(' ').ok_or_else(bad)?)
+        }
+        _ => return Err(bad()),
+    };
+    let dir = unquote(q).ok_or_else(bad)?;
+    if name.is_empty() || fmt.is_empty() || audio.is_empty() || dir.is_empty() || tl.export_preset(&name).is_some() {
+        return Err(bad());
+    }
+    let p = crate::ExportPreset { name, dir, fmt: String::from(fmt), audio: String::from(audio), range };
+    *tl = tl.put_export_preset(p).ok_or_else(bad)?;
+    Ok(())
+}
+
+/// STRIAEXPORTPRESET: the header's `* UNA EXPORT` lines (empty with no preset).
+fn export_lines(tl: &Timeline) -> String {
+    tl.export_presets
+        .iter()
+        .map(|p| {
+            let range = match &p.range {
+                crate::PresetRange::Whole => String::from("all"),
+                crate::PresetRange::Marks(a, b) => format!("marks {a} {b}"),
+                crate::PresetRange::Marker(m) => format!("marker {}", quote(m)),
+            };
+            format!("* UNA EXPORT {} {} {} {range} {}\n", quote(&p.name), p.fmt, p.audio, quote(&p.dir))
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod striaexportpreset_tests {
+    use super::*;
+    use crate::{Clip, ExportPreset, Kind, PresetRange, Timeline};
+
+    fn cut() -> Timeline {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        tl.add_track(Kind::Video);
+        tl.tracks[0].clips = alloc::vec![Clip::new(a, 0, 20, 0)];
+        tl.mark(12, "M1").unwrap()
+    }
+
+    fn preset(name: &str, range: PresetRange) -> ExportPreset {
+        ExportPreset { name: String::from(name), dir: String::from("/out/say \"x\""), fmt: String::from("png"), audio: String::from("aac:96"), range }
+    }
+
+    /// STRIAEXPORTPRESET M3: no preset writes no EXPORT line; three presets (one per range kind, quotes in the names and
+    /// the directory) write after the marker lines in stored order and round-trip byte for byte.
+    #[test]
+    fn striaexportpreset_lines_round_trip() {
+        let plain = write(&cut(), "T").unwrap();
+        assert!(!plain.contains("UNA EXPORT"), "{plain}");
+        let tl = cut()
+            .put_export_preset(preset("Whole \"1\"", PresetRange::Whole)).unwrap()
+            .put_export_preset(preset("Marks", PresetRange::Marks(5, 20))).unwrap()
+            .put_export_preset(preset("Mk", PresetRange::Marker(String::from("M \"1\"")))).unwrap();
+        let s = write(&tl, "T").unwrap();
+        let want = "* UNA MARKER 00:00:00:12 \"M1\"\n* UNA EXPORT \"Whole \\\"1\\\"\" png aac:96 all \"/out/say \\\"x\\\"\"\n* UNA EXPORT \"Marks\" png aac:96 marks 5 20 \"/out/say \\\"x\\\"\"\n* UNA EXPORT \"Mk\" png aac:96 marker \"M \\\"1\\\"\" \"/out/say \\\"x\\\"\"\n\n";
+        assert!(s.contains(want), "{s}");
+        let back = parse(&s, 25).unwrap();
+        assert_eq!(back, tl);
+        assert_eq!(write(&back, "T").unwrap(), s);
+    }
+
+    /// STRIAEXPORTPRESET M3: `unquote_head` takes exactly the leading quoted field.
+    #[test]
+    fn striaexportpreset_unquote_head() {
+        assert_eq!(unquote_head("\"a\\\"b\" rest"), Some((String::from("a\"b"), " rest")));
+        assert_eq!(unquote_head("\"\""), Some((String::new(), "")));
+        assert_eq!(unquote_head("\"open"), None);
+        assert_eq!(unquote_head("plain"), None);
+        assert_eq!(unquote_head("\"bad\\q\" x"), None);
+    }
+
+    /// STRIAEXPORTPRESET M3: a malformed EXPORT line is refused by name.
+    #[test]
+    fn striaexportpreset_malformed_lines_refused() {
+        let head = write(&cut(), "T").unwrap();
+        let with = |l: &str| head.replacen("* UNA FPS 25\n", &format!("* UNA FPS 25\n{l}\n"), 1);
+        for bad in ["* UNA EXPORT A png wav all \"/d\"", "* UNA EXPORT \"A\" png wav all /d", "* UNA EXPORT \"A\" png wav \"/d\"",
+                    "* UNA EXPORT \"A\" png wav some \"/d\"", "* UNA EXPORT \"A\" png wav marks 5 \"/d\"", "* UNA EXPORT \"A\" png wav marks 9 5 \"/d\"",
+                    "* UNA EXPORT \"A\" png wav marks -1 5 \"/d\"", "* UNA EXPORT \"A\" png wav marker M1 \"/d\"", "* UNA EXPORT \"\" png wav all \"/d\"",
+                    "* UNA EXPORT \"A\" png wav all \"\"", "* UNA EXPORT \"A\" png wav all \"/d\" x", "* UNA EXPORT \"A\"  wav all \"/d\""] {
+            assert_eq!(parse(&with(bad), 25), Err(EdlError::Syntax { line: 4 }), "{bad}");
+        }
+        let twice = head.replacen("* UNA FPS 25\n", "* UNA FPS 25\n* UNA EXPORT \"A\" png wav all \"/d\"\n* UNA EXPORT \"A\" h264 wav all \"/e\"\n", 1);
+        assert_eq!(parse(&twice, 25), Err(EdlError::Syntax { line: 5 }));
+        let ok = parse(&with("* UNA EXPORT \"A\" png wav all \"/d\""), 25).unwrap();
+        assert_eq!(ok.export_preset("A").map(|p| (p.dir.as_str(), &p.range)), Some(("/d", &PresetRange::Whole)));
+    }
 }

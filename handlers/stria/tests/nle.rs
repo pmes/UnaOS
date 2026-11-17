@@ -18376,7 +18376,7 @@ fn striaexportagain_refused_before_any_finish() {
     let help = VERBS.iter().position(|v| *v == "help").unwrap();
     let drop = VERBS.iter().position(|v| *v == "export-drop").unwrap();
     let again = VERBS.iter().position(|v| *v == "export-again").expect("export-again is a VERBS word");
-    assert!(drop < again && again + 1 == help);
+    assert!(drop < again && again < help); // STRIAEXPORTPRESET (SR9198): relaxed (export-presets sits between export-again and help)
     let (tl, src) = synth_fixture();
     let mut f = nlefaceexport_face(tl, src);
     let depth = f.state.undo_depth();
@@ -19226,4 +19226,167 @@ fn striaseqrelinkundo_lost_relink_checks_size() {
     assert_eq!(face.last_error, None);
     assert_eq!((face.state.undo_depth(), face.reel_line().as_deref()), (1, Some("SEQ: seq 7..=9 4x4")));
     println!("striaseqrelinkundo: lost SEQ (4x4 in the document) -> 8x8 refused by name, 4x4 relinks");
+// ---- STRIAEXPORTPRESET (LEDGER SR9198): named export presets kept in the document (named tail block) ----
+
+/// `export-presets` sits after `export-again`, last before `help`; save before any export has ended refuses by name; a
+/// malformed word names the usage; the list is a view word.
+#[test]
+fn striaexportpreset_save_needs_a_finish() {
+    let help = VERBS.iter().position(|v| *v == "help").unwrap();
+    let again = VERBS.iter().position(|v| *v == "export-again").unwrap();
+    let presets = VERBS.iter().position(|v| *v == "export-presets").expect("export-presets is a VERBS word");
+    assert!(again < presets && presets + 1 == help);
+    let (tl, src) = synth_fixture();
+    let mut f = nlefaceexport_face(tl, src);
+    assert!(f.verb("export-preset save Daily"));
+    assert_eq!(f.last_error.take().as_deref(), Some("export-preset save: nothing finished yet"));
+    for bad in ["export-preset", "export-preset save", "export-preset rename X"] {
+        assert!(f.verb(bad), "{bad}");
+        assert_eq!(f.last_error.take().as_deref(), Some("export-preset: usage: export-preset save|run|drop <name> (export-presets lists them)"), "{bad}");
+    }
+    assert!(f.verb("export-presets"));
+    assert_eq!(f.last_error.take().as_deref(), Some("export-presets: none saved"));
+    assert_eq!(f.state.undo_depth(), 0);
+    assert!(!f.dirty());
+    println!("striaexportpreset: VERBS[{presets}] export-presets, help {help}; save refused before any finish");
+}
+
+/// A whole-timeline export saved under a name (ONE commit, the document dirty), then run: the same directory and
+/// format once more; run is a view word; a second identical save is refused.
+#[test]
+fn striaexportpreset_save_run_whole() {
+    let a = nlefaceexport_dir("preset-whole");
+    let (tl, src) = synth_fixture();
+    let mut f = nlefaceexport_face(tl, src);
+    assert!(f.verb(&format!("export --all {} png", a.display())));
+    assert_eq!(f.wait_exports(), 1);
+    let _ = f.last_error.take();
+    assert!(f.verb("export-preset save Daily cut"));
+    assert_eq!((f.last_error.take(), f.note.take().as_deref()), (None, Some("export-preset: saved Daily cut")));
+    assert_eq!(f.state.undo_depth(), 1);
+    assert!(f.dirty(), "a preset is document state");
+    let p = f.state.timeline.export_preset("Daily cut").expect("stored").clone();
+    assert_eq!((p.dir.as_str(), p.fmt.as_str(), p.audio.as_str(), &p.range), (a.to_str().unwrap(), "png", "wav", &timeline_core::PresetRange::Whole));
+    assert!(f.verb("export-preset save Daily cut"));
+    assert_eq!(f.last_error.take().as_deref(), Some("export-preset save: Daily cut is already saved"));
+    assert_eq!(f.state.undo_depth(), 1);
+    let _ = std::fs::remove_dir_all(&a);
+    assert!(f.verb("export-preset run Daily cut"));
+    assert!(f.exporting(), "idle: the run starts at once");
+    assert_eq!(f.wait_exports(), 1);
+    let line = f.last_error.take().expect("the run's line");
+    assert!(line.starts_with("export: 35 frames, ") && line.ends_with(&format!(" -> {}", a.display())), "{line}");
+    assert!(a.join("000034.png").is_file());
+    assert_eq!(f.state.undo_depth(), 1, "run is a view word");
+    assert!(f.verb("export-preset run Nightly"));
+    assert_eq!(f.last_error.take().as_deref(), Some("export-preset run: no preset named Nightly"));
+    let _ = std::fs::remove_dir_all(&a);
+    println!("striaexportpreset: ran \"{line}\"");
+}
+
+/// A marked export's preset re-reads the marks at the run; with the marks cleared it refuses by name.
+#[test]
+fn striaexportpreset_save_marks_rerun_and_refusal() {
+    let a = nlefaceexport_dir("preset-marks");
+    let mut f = nle5dexportrange_face(5, 15);
+    assert!(f.verb(&format!("export {} png", a.display())));
+    assert_eq!(f.wait_exports(), 1);
+    let _ = f.last_error.take();
+    assert!(f.verb("export-preset save Range"));
+    assert_eq!(f.state.timeline.export_preset("Range").map(|p| p.range.clone()), Some(timeline_core::PresetRange::Marks(5, 15)));
+    f.state.seek(20);
+    assert!(f.verb("out"));
+    let _ = f.last_error.take();
+    assert!(f.verb("export-preset run Range"));
+    assert_eq!(f.wait_exports(), 1);
+    let line = f.last_error.take().expect("the run's line");
+    assert!(line.contains(" ticks 5..20, "), "{line}");
+    assert!(f.verb("out"), "the same tick again clears the out mark");
+    assert!(f.verb("export-preset run Range"));
+    assert_eq!(f.last_error.take().as_deref(), Some("export-preset run Range: no marks (the last export took ticks 5..15)"));
+    assert!(!f.exporting());
+    let _ = std::fs::remove_dir_all(&a);
+    println!("striaexportpreset: marks re-read \"{line}\"");
+}
+
+/// A marker entry's preset runs by its marker's name; with that marker gone it refuses by name.
+#[test]
+fn striaexportpreset_marker_preset_by_name() {
+    let base = striaexportrange_dir("preset");
+    let mut f = striaexportrange_face("Take");
+    f.state.seek(25);
+    assert!(f.verb(&format!("export marker {} png", base.display())));
+    assert_eq!(f.wait_exports(), 1);
+    let _ = (f.last_error.take(), f.note.take());
+    assert!(f.verb("export-preset save Take only"));
+    assert_eq!(f.state.timeline.export_preset("Take only").map(|p| p.range.clone()), Some(timeline_core::PresetRange::Marker("Take".to_string())));
+    let _ = f.note.take();
+    assert!(f.verb("export-preset run Take only"));
+    assert_eq!(f.wait_exports(), 1);
+    let line = f.last_error.take().expect("the run's line");
+    assert!(line.starts_with("export: Take: 6 frames ticks 24..30, "), "{line}");
+    f.state.seek(24);
+    assert!(f.verb("unmark"));
+    let _ = (f.last_error.take(), f.note.take());
+    assert!(f.verb("export-preset run Take only"));
+    assert_eq!(f.last_error.take().as_deref(), Some("export-preset run Take only: no ranged marker named Take"));
+    let _ = std::fs::remove_dir_all(&base);
+    println!("striaexportpreset: marker preset \"{line}\"");
+}
+
+/// Save, a same-named save replaces in place, drop: each ONE undo step; undo brings a dropped preset back; the list names
+/// them in save order.
+#[test]
+fn striaexportpreset_save_drop_undo_and_list() {
+    let (a, b) = (nlefaceexport_dir("preset-list-a"), nlefaceexport_dir("preset-list-b"));
+    let (tl, src) = synth_fixture();
+    let mut f = nlefaceexport_face(tl, src);
+    assert!(f.verb(&format!("export --all {} png", a.display())));
+    assert_eq!(f.wait_exports(), 1);
+    assert!(f.verb("export-preset save A"));
+    assert!(f.verb("export-preset save B"));
+    assert!(f.verb("export-presets"));
+    assert_eq!(f.last_error.take().as_deref(), Some("export-presets: 2 saved: A, B"));
+    assert!(f.verb(&format!("export --all {} y4m", b.display())));
+    assert_eq!(f.wait_exports(), 1);
+    let _ = f.last_error.take();
+    assert!(f.verb("export-preset save A"));
+    assert_eq!(f.state.undo_depth(), 3);
+    assert_eq!(f.state.timeline.export_presets.iter().map(|p| (p.name.as_str(), p.fmt.as_str())).collect::<Vec<_>>(), vec![("A", "y4m"), ("B", "png")]);
+    assert!(f.verb("export-preset drop B"));
+    assert_eq!(f.note.take().as_deref(), Some("export-preset: dropped B"));
+    assert!(f.verb("export-preset drop B"));
+    assert_eq!(f.last_error.take().as_deref(), Some("export-preset drop: no preset named B"));
+    assert_eq!(f.state.undo_depth(), 4);
+    assert!(f.verb("undo"));
+    assert!(f.state.timeline.export_preset("B").is_some(), "undo brings it back");
+    assert!(f.verb("undo") && f.verb("undo") && f.verb("undo"));
+    assert!(f.state.timeline.export_presets.is_empty());
+    assert!(!f.dirty(), "undone to the opened document");
+    let _ = (std::fs::remove_dir_all(&a), std::fs::remove_dir_all(&b));
+    println!("striaexportpreset: save / replace / drop each one undo step");
+}
+
+/// A saved preset survives the document text: written, read back into a fresh face, and run there.
+#[test]
+fn striaexportpreset_edl_round_trip_then_run() {
+    let a = nlefaceexport_dir("preset-edl");
+    let (tl, src) = synth_fixture();
+    let mut f = nlefaceexport_face(tl, src);
+    assert!(f.verb(&format!("export --all {} png none", a.display())));
+    assert_eq!(f.wait_exports(), 1);
+    assert!(f.verb("export-preset save Silent \"one\""));
+    let text = edl::write(&f.state.timeline, "T").unwrap();
+    assert!(text.contains(&format!("* UNA EXPORT \"Silent \\\"one\\\"\" png none all \"{}\"\n", a.display())), "{text}");
+    let back = edl::parse(&text, 25).unwrap();
+    assert_eq!(back, f.state.timeline);
+    let _ = std::fs::remove_dir_all(&a);
+    let (_, src) = synth_fixture();
+    let mut g = nlefaceexport_face(back, src);
+    assert!(g.verb("export-preset run Silent \"one\""));
+    assert_eq!(g.wait_exports(), 1);
+    let line = g.last_error.take().expect("the run's line");
+    assert!(line.contains("png, no audio in "), "{line}");
+    let _ = std::fs::remove_dir_all(&a);
+    println!("striaexportpreset: EDL round trip then \"{line}\"");
 }

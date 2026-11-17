@@ -357,7 +357,7 @@ pub struct Timeline {
     pub audio_xfades: Vec<AudioXfade>,
     /// NLE5DRANGESAVE (SR723): the export range's in / out marks (ticks; either may be unset), kept in the EDL as `* UNA MARK`.
     pub marks: (Option<i64>, Option<i64>),
-    pub markers: Vec<Marker>, // STRIAMARKERS (SR835): the named markers, sorted by `at`, one per tick; edl keeps them as `* UNA MARKER` (file tail)
+    pub markers: Vec<Marker>, pub export_presets: Vec<ExportPreset>, // STRIAEXPORTPRESET (SR9198): named export requests in save order, names unique; edl keeps them as `* UNA EXPORT` (file tail); STRIAMARKERS (SR835): the named markers, sorted by `at`, one per tick; edl keeps them as `* UNA MARKER` (file tail)
 }
 
 /// How [`Timeline::place`] makes room.
@@ -475,7 +475,7 @@ pub trait SourceIndex {
 impl Timeline {
     /// An empty timeline at an integer frame rate (one tick = one frame).
     pub fn new(fps: u32) -> Timeline {
-        Timeline { tb: Timebase { num: 1, den: fps.max(1) as u64 }, sources: Vec::new(), tracks: Vec::new(), audio_xfades: Vec::new(), marks: (None, None), markers: Vec::new() }
+        Timeline { tb: Timebase { num: 1, den: fps.max(1) as u64 }, sources: Vec::new(), tracks: Vec::new(), audio_xfades: Vec::new(), marks: (None, None), markers: Vec::new(), export_presets: Vec::new() }
     }
     /// The frame rate when the time base is `1/n`.
     pub fn fps(&self) -> Option<u32> {
@@ -5838,5 +5838,83 @@ impl Timeline {
         }
         tl.validate()?;
         Ok(tl)
+// ---- STRIAEXPORTPRESET (LEDGER SR9198): named export requests kept in the document (named tail block) ----
+// A preset is one export request under a name (`Timeline::export_presets`, in save order, names unique): the directory,
+// the video and audio words (kept as words: the face's tables judge them when the preset runs) and where its range came
+// from. Edited only by the pure ops below through the editor's ONE commit (undo / redo / dirty for free) and kept in the
+// EDL as `* UNA EXPORT` (edl.rs tail). The Player reads none of it.
+
+/// STRIAEXPORTPRESET (SR9198): where a preset's range comes from when it runs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PresetRange {
+    /// The whole timeline.
+    Whole,
+    /// The export marks as they stand at the run (the ticks the saved export took, named when the marks are gone).
+    Marks(i64, i64),
+    /// A ranged marker, looked up by its name at the run.
+    Marker(String),
+}
+
+/// STRIAEXPORTPRESET (SR9198): one named export request.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExportPreset {
+    pub name: String,
+    pub dir: String,
+    pub fmt: String,
+    pub audio: String,
+    pub range: PresetRange,
+}
+
+impl Timeline {
+    /// The timeline with `p` stored: a preset of the same name is replaced in place, else `p` is appended. `None` when an
+    /// identical preset is already stored.
+    pub fn put_export_preset(&self, p: ExportPreset) -> Option<Timeline> {
+        let mut tl = self.clone();
+        match tl.export_presets.iter().position(|q| q.name == p.name) {
+            Some(i) if tl.export_presets[i] == p => return None,
+            Some(i) => tl.export_presets[i] = p,
+            None => tl.export_presets.push(p),
+        }
+        Some(tl)
+    }
+    /// The timeline without the preset named `name`; `None` when none has that name.
+    pub fn drop_export_preset(&self, name: &str) -> Option<Timeline> {
+        let i = self.export_presets.iter().position(|q| q.name == name)?;
+        let mut tl = self.clone();
+        tl.export_presets.remove(i);
+        Some(tl)
+    }
+    /// The preset named `name`.
+    pub fn export_preset(&self, name: &str) -> Option<&ExportPreset> {
+        self.export_presets.iter().find(|q| q.name == name)
+    }
+}
+
+#[cfg(test)]
+mod striaexportpreset_tests {
+    use super::*;
+
+    fn p(name: &str, fmt: &str) -> ExportPreset {
+        ExportPreset { name: String::from(name), dir: String::from("/out"), fmt: String::from(fmt), audio: String::from("wav"), range: PresetRange::Whole }
+    }
+
+    /// STRIAEXPORTPRESET M3: put appends in save order, replaces a same-named preset in place, refuses an identical one.
+    #[test]
+    fn striaexportpreset_put_replaces_in_place() {
+        let t = Timeline::new(25).put_export_preset(p("A", "png")).unwrap().put_export_preset(p("B", "h264")).unwrap();
+        assert_eq!(t.export_presets.iter().map(|q| q.name.as_str()).collect::<Vec<_>>(), alloc::vec!["A", "B"]);
+        assert!(t.put_export_preset(p("A", "png")).is_none(), "identical");
+        let r = t.put_export_preset(p("A", "y4m")).expect("replaced");
+        assert_eq!((r.export_presets[0].fmt.as_str(), r.export_presets[1].name.as_str()), ("y4m", "B"));
+        assert_eq!(r.export_preset("A").map(|q| q.fmt.as_str()), Some("y4m"));
+        assert!(Timeline::new(25).export_presets.is_empty(), "a fresh timeline has none");
+    }
+
+    /// STRIAEXPORTPRESET M3: drop removes only the named preset; an unknown name is `None`.
+    #[test]
+    fn striaexportpreset_drop_by_name() {
+        let t = Timeline::new(25).put_export_preset(p("A", "png")).unwrap();
+        assert!(t.drop_export_preset("B").is_none());
+        assert_eq!(t.drop_export_preset("A").expect("dropped"), Timeline::new(25));
     }
 }
