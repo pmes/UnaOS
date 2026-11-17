@@ -19868,4 +19868,85 @@ fn striaexportpresetdir_outside_stays_absolute() {
     assert!(out.join("000034.png").is_file());
     let _ = (std::fs::remove_dir_all(&d), std::fs::remove_dir_all(&out));
     println!("striaexportpresetdir: outside the folder stays {}", out.display());
+
+// ---- STRIAWITNESSWAIT (LEDGER SR9222): the face's background work by kind, the one clock tick, the synchronous verdict (named tail block) ----
+
+/// Drive `Face::clock_tick` (bounded, 5 ms apart) until `busy(kind)` is false; panics past the bound.
+fn striawitnesswait_until_idle(face: &mut Face, kind: &str) {
+    for _ in 0..4000 {
+        if !face.busy(kind) {
+            return;
+        }
+        face.clock_tick();
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    panic!("{kind} still busy");
+}
+
+/// A held export is `busy("export")` and `busy("")`, no other kind; an unknown word is never busy; Esc's cancel is
+/// joined by the clock tick and the export kind goes idle with SR694's cancel line.
+#[test]
+fn striawitnesswait_busy_reads_each_kind() {
+    let dir = nlefaceexport_dir("striawitnesswait-busy");
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl, src);
+    assert!(!face.busy("export") && !face.busy("bogus"));
+    face.export_paused_at(&dir, "png", 3).unwrap();
+    nlefaceexport_until(&face, (3, 35));
+    assert!(face.busy("export") && face.busy(""));
+    for k in ["proxy", "normalize", "loudness", "bogus", "wait"] {
+        assert!(!face.busy(k), "{k}");
+    }
+    assert!(stria::nle_face::BUSY_KINDS.contains(&"export") && stria::nle_face::BUSY_KINDS.len() == 5);
+    assert!(face.cancel_export());
+    striawitnesswait_until_idle(&mut face, "export");
+    let line = face.last_error.take().expect("the export's line");
+    assert!(line.starts_with("export: cancelled at "), "{line}");
+    let _ = std::fs::remove_dir_all(&dir);
+    println!("striawitnesswait busy: export held, then joined by clock_tick: {line}");
+}
+
+/// `clock_tick` joins a loudness measure as `serve` would: the line on the message row, the verdict recorded fresh.
+#[test]
+fn striawitnesswait_clock_tick_joins_loudness() {
+    let (dir, _, _, mut face, _) = striaproxyoff_face("striawitnesswait-loudness");
+    assert!(face.verb("loudness"));
+    striawitnesswait_until_idle(&mut face, "loudness");
+    assert!(!face.busy("loudness"));
+    assert_eq!(face.scan_seen(), Some(("loudness", &[][..])));
+    let line = face.last_error.take().expect("the measure's line");
+    assert!(line.starts_with("loudness: "), "{line}");
+    let _ = std::fs::remove_dir_all(&dir);
+    println!("striawitnesswait loudness: {line}");
+}
+
+/// An unserved (synchronous) normalize records a fresh verdict through SR9209's record; nothing is left running.
+#[test]
+fn striawitnesswait_sync_normalize_records_fresh() {
+    let (dir, _, _, mut face, _) = striaproxyoff_face("striawitnesswait-sync");
+    assert!(!face.scan.thread);
+    face.state.select(1, 0).unwrap();
+    assert_eq!(face.scan_seen(), None);
+    assert!(face.verb("normalize"));
+    assert!(!face.busy("normalize"));
+    assert_eq!(face.scan_seen(), Some(("normalize", &[][..])));
+    let _ = std::fs::remove_dir_all(&dir);
+    println!("striawitnesswait sync: {:?}", face.scan_seen());
+}
+
+/// A served normalize, A rewritten and reloaded while it runs, then the clock driven until the scan is idle: the
+/// verdict names A (the script shape `normalize`, change a file, `wait:normalize`, read the scan object).
+#[test]
+fn striawitnesswait_served_wait_sees_a_reload() {
+    let (dir, pa, _, mut face, _) = striaproxyoff_face("striawitnesswait-served");
+    face.scan.thread = true;
+    face.state.select(1, 0).unwrap();
+    assert!(face.verb("normalize"));
+    std::fs::write(&pa, synth_source(5000, 50, 25)).unwrap();
+    let _ = striaproxywatch_reload(&mut face, "A");
+    face.last_error = None;
+    striawitnesswait_until_idle(&mut face, "normalize");
+    assert_eq!(face.scan_seen(), Some(("normalize", &["A".to_string()][..])));
+    let _ = std::fs::remove_dir_all(&dir);
+    println!("striawitnesswait served: {:?}", face.scan_seen());
 }

@@ -68,7 +68,7 @@ struct Cli {
 /// SURFACEID (SR332): the second Surface of `--two-surfaces` (no painter: a press on it must not reach the editor).
 const AUX_SURFACE: &str = "stria.nle.aux";
 
-const USAGE: &str = "usage: stria-view <edl> [--fps N] --src REEL=<media|dir/frame_%04d.png> ... | --synth  [--size WxH] [--do SCRIPT] [--out shot.rgba] [--labels] [--two-surfaces | --split [--bin]] [--mute] [--presets] [--keys MAP] [--peak-cache | --no-peak-cache] [--keys FILE] [--keys-dump]  (SCRIPT: verbs, at:T:ROW, ruler:T, press:X:Y, move:X:Y, release, key:NAME, wheel:N, marquee:X0:Y0:X1:Y1, shift:TOKEN, alt:TOKEN, transition:T:I, meters, tick:N, aux:TOKEN, bin:ROW, freeze:LEN, freeze-all:LEN, title:TEXT, retitle:TEXT, binsize:W:H, binwheel:N, source:REEL, binload:ROW)";
+const USAGE: &str = "usage: stria-view <edl> [--fps N] --src REEL=<media|dir/frame_%04d.png> ... | --synth  [--size WxH] [--do SCRIPT] [--out shot.rgba] [--labels] [--two-surfaces | --split [--bin]] [--mute] [--presets] [--keys MAP] [--peak-cache | --no-peak-cache] [--keys FILE] [--keys-dump]  (SCRIPT: verbs, at:T:ROW, ruler:T, press:X:Y, move:X:Y, release, key:NAME, wheel:N, marquee:X0:Y0:X1:Y1, shift:TOKEN, alt:TOKEN, transition:T:I, meters, tick:N, wait[:KIND], aux:TOKEN, bin:ROW, freeze:LEN, freeze-all:LEN, title:TEXT, retitle:TEXT, binsize:W:H, binwheel:N, source:REEL, binload:ROW)"; // STRIAWITNESSWAIT (SR9222): wait[:export|proxy|normalize|loudness|thumbs]
 
 fn die(msg: String) -> ! {
     eprintln!("stria-view: {msg}");
@@ -231,7 +231,7 @@ fn drive_on(face: &mut Face, script: &str, surfaces: Option<(u32, u32)>, presses
     let mut errors = Vec::new();
     for tok in script.split(',').filter(|t| !t.is_empty()) {
         let (tok, aux) = match tok.strip_prefix("aux:") { Some(rest) => (rest, true), None => (tok, false) };
-        match if tok == "meters" { face.feed_meters(face.state.playhead, 1); Some(Vec::new()) } else { tick_token(face, tok).or_else(|| recent_token(tok)).or_else(|| bin_token(face, tok)).or_else(|| nudge_token(tok)).or_else(|| binmore_token(face, tok)).or_else(|| binthree_token(face, tok)).or_else(|| source_token(face, tok)).or_else(|| token(face, tok)).or_else(|| word_token(tok)) } { // STRIAINFOREELHOVERDELAY (SR789): `tick:<n>` steps the face clock n times (file tail); STRIAPROJECTBIN (SR885): `bin:<row>` clicks the bin (file tail); STRIANUDGEMORE (SR944): the nudge words (file tail); STRIAFREEZEMORE (SR970): `freeze:<len>` / `title:<text>` ... (file tail); STRIABINMORE (SR976): `binsize:<w>:<h>` / `binwheel:<n>` (file tail); STRIABINTHREE (SR9025): `binpress` / `binmove` / `binrelease` (file tail); STRIASOURCEVIEWER (SR9045): `source:<reel>` / `binload:<row>` (file tail)
+        match if tok == "meters" { face.feed_meters(face.state.playhead, 1); Some(Vec::new()) } else { tick_token(face, tok).or_else(|| recent_token(tok)).or_else(|| bin_token(face, tok)).or_else(|| nudge_token(tok)).or_else(|| binmore_token(face, tok)).or_else(|| binthree_token(face, tok)).or_else(|| source_token(face, tok)).or_else(|| wait_token(face, tok, &mut errors)).or_else(|| token(face, tok)).or_else(|| word_token(tok)) } { // STRIAINFOREELHOVERDELAY (SR789): `tick:<n>` steps the face clock n times (file tail); STRIAPROJECTBIN (SR885): `bin:<row>` clicks the bin (file tail); STRIANUDGEMORE (SR944): the nudge words (file tail); STRIAFREEZEMORE (SR970): `freeze:<len>` / `title:<text>` ... (file tail); STRIABINMORE (SR976): `binsize:<w>:<h>` / `binwheel:<n>` (file tail); STRIABINTHREE (SR9025): `binpress` / `binmove` / `binrelease` (file tail); STRIASOURCEVIEWER (SR9045): `source:<reel>` / `binload:<row>` (file tail); STRIAWITNESSWAIT (SR9222): `wait[:<kind>]` drives the face clock until that work ends (file tail)
             Some(ms) => {
                 for mut m in ms {
                     if let (Some((editor, other)), Some(s)) = (surfaces, m.surface_mut()) {
@@ -4260,5 +4260,68 @@ mod striamatchreverse_tests {
         assert_eq!(source_json(&face), r#","source":{"reel":"B","at":5,"in":0,"out":10,"matched":5}"#);
         assert_eq!((face.state.playhead, face.state.undo_depth()), (15, 0));
         println!("striamatchreverse witness: --do ruler:15,match,ruler:0,match-back -> source B at 5 matched 5, playhead 15");
+
+// ---- STRIAWITNESSWAIT (LEDGER SR9222): the witness's wait token (named tail block) ----
+/// The most face-clock ticks one `wait` token drives before it gives up by name.
+const WAIT_TICKS: u32 = 3000;
+
+/// `wait` / `wait:<kind>` (`kind` one of `nle_face::BUSY_KINDS`; bare `wait`: any of them): drive the face clock
+/// ([`Face::clock_tick`], `serve`'s body, one frame of the timeline's rate apart) until `Face::busy(kind)` is false, a
+/// repaint after each tick that asks for one; each tick's message line goes to `errors`. Still busy after
+/// [`WAIT_TICKS`]: the named error `wait:<kind>: still running after <n> ticks`. Any other token is `None`
+/// (`wait:x` stays a bad token). Playback and a hover dwell are not waited on.
+fn wait_token(face: &mut Face, tok: &str, errors: &mut Vec<String>) -> Option<Vec<SMessage>> {
+    let kind = match tok.strip_prefix("wait") {
+        Some("") => "",
+        Some(rest) => rest.strip_prefix(':').filter(|k| nle_face::BUSY_KINDS.contains(k))?,
+        None => return None,
+    };
+    let frame = std::time::Duration::from_nanos(1_000_000_000 / face.state.timeline.fps().unwrap_or(25).max(1) as u64);
+    for _ in 0..WAIT_TICKS {
+        if !face.busy(kind) {
+            return Some(Vec::new());
+        }
+        std::thread::sleep(frame);
+        if face.clock_tick() {
+            let _ = face.frames();
+        }
+        if let Some(e) = face.last_error.take() {
+            errors.push(e);
+        }
+    }
+    if face.busy(kind) {
+        errors.push(format!("{tok}: still running after {WAIT_TICKS} ticks"));
+    }
+    Some(Vec::new())
+}
+
+#[cfg(test)]
+mod striawitnesswait_tests {
+    use super::*;
+
+    /// STRIAWITNESSWAIT M3: `loudness,wait:loudness` joins the measure inside the script: its line is among the errors,
+    /// no timeout, nothing left running, and the scan object reads fresh.
+    #[test]
+    fn striawitnesswait_wait_joins_loudness() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let errors = drive(&mut f, "loudness,wait:loudness");
+        assert!(!errors.iter().any(|e| e.contains("still running")), "{errors:?}");
+        assert!(errors.iter().any(|e| e.starts_with("loudness: ")), "{errors:?}");
+        assert!(!f.busy(""));
+        assert_eq!(scan_json(&f), r#","scan":{"kind":"loudness","stale":false}"#);
+        println!("striawitnesswait witness: {}", scan_json(&f));
+    }
+
+    /// STRIAWITNESSWAIT M3: `wait` with nothing running returns at once with no error; `wait:bogus` is a bad token.
+    #[test]
+    fn striawitnesswait_wait_idle_and_bad_kind() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let t = std::time::Instant::now();
+        assert!(drive(&mut f, "wait").is_empty());
+        assert!(t.elapsed() < std::time::Duration::from_secs(1));
+        assert_eq!(drive(&mut f, "wait:bogus"), vec!["bad token wait:bogus".to_string()]);
+        assert_eq!(drive(&mut f, "waitx"), vec!["bad token waitx".to_string()]);
     }
 }
