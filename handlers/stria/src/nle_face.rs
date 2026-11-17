@@ -15833,9 +15833,10 @@ struct Around {
 impl Face {
     /// STRIAPLAYAROUND: the `play-around` word; `None` for any other word.
     fn around_word(&mut self, v: &str) -> Option<bool> {
+        if around_len(v).is_none() { // STRIAPLAYAROUNDLEN (SR9395): the bare word or `play-around <secs>` (file tail)
         let secs = match around_len(v) { None => return None, Some(Err(e)) => { self.last_error = Some(e); return Some(true); } Some(Ok(s)) => s }; // STRIAPLAYAROUNDMORE (SR9294): the optional length, a bad one refused by name (file tail)
         let fps = self.state.timeline.fps().unwrap_or(25).max(1);
-        let span = secs * fps as i64; // STRIAPLAYAROUNDMORE (SR9294): the word's length, AROUND_SECS when bare
+        let secs = match around_len(v) { Some(Ok(s)) => s, Some(Err(e)) => { self.last_error = Some(e); return Some(true); } None => return None }; let span = secs * fps as i64; // STRIAPLAYAROUNDMORE (SR9294): the word's length, AROUND_SECS when bare; STRIAPLAYAROUNDLEN (SR9395): the length from the word; a bad one refuses and starts nothing (file tail)
         let at = self.around.map_or(self.state.playhead, |a| a.return_to);
         let (from, to) = ((at - span).max(0), (at + span).min(self.state.timeline.end()));
         if from >= to {
@@ -17109,4 +17110,29 @@ impl Face {
         self.note = Some(format!("redo-saved: {} back, {} forward", self.state.undo_depth(), self.state.redo_depth()));
         Some(true)
     }
+
+// ---- STRIAPLAYAROUNDLEN (LEDGER SR9395): play-around <seconds> (named tail block) ----
+// `play-around <seconds>` plays that many seconds either side of the playhead (1 to AROUND_MAX_SECS, a plain integer) on the
+// parent's ONE bound and ONE start: the parent `around_word` reads the length here; the bare word keeps `AROUND_SECS`. Any
+// other argument refuses by name on the message row (`play-around: <arg> is not 1 to 30 seconds`) and starts (and stops)
+// nothing. The witness token `play-around:<n>` carries the form. Owed: NLE-PLAY-AROUND-LEN-KEY, NLE-PLAY-AROUND-LEN-FRAC,
+// NLE-PLAY-AROUND-LEN-ASYM.
+
+/// STRIAPLAYAROUNDLEN (SR9395): the longest pre-roll / post-roll `play-around <seconds>` takes.
+pub const AROUND_MAX_SECS: i64 = 30;
+
+/// STRIAPLAYAROUNDLEN: `None` when `v` is not the `play-around` word; the seconds either side (the bare word: `AROUND_SECS`);
+/// or the refusal line for a bad length.
+fn around_len(v: &str) -> Option<Result<i64, String>> {
+    let mut words = v.split_whitespace();
+    if words.next() != Some("play-around") {
+        return None;
+    }
+    let rest: Vec<&str> = words.collect();
+    let ok = match rest.as_slice() {
+        [] => return Some(Ok(AROUND_SECS)),
+        [n] if !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) => n.parse::<i64>().ok().filter(|s| (1..=AROUND_MAX_SECS).contains(s)),
+        _ => None,
+    };
+    Some(ok.ok_or_else(|| format!("play-around: {} is not 1 to {AROUND_MAX_SECS} seconds", rest.join(" "))))
 }

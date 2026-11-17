@@ -24923,3 +24923,45 @@ fn striaundosavedredo_verbs_before_help() {
     assert_eq!(&VERBS[n - 3..], &["undo-saved", "redo-saved", "help"]);
     println!("striaundosavedredo: VERBS tail {:?}", &VERBS[n - 3..]);
 }
+
+// ---- STRIAPLAYAROUNDLEN (LEDGER SR9395): play-around <seconds> (named tail block) ----
+
+/// `play-around 1` at 30 plays 5 .. 35 (the post-roll clamped at the programme end) and comes back to 30 with no undo step
+/// and the document clean; the bare word at 30 keeps the parent's two seconds (0 .. 35); `play-around 1` at 5 plays 0 .. 30.
+#[test]
+fn striaplayaroundlen_plays_the_given_seconds() {
+    let mut f = striaplayaround_face(30);
+    let (tl, depth) = (f.state.timeline.clone(), f.state.undo_depth());
+    assert!(f.verb("play-around 1"));
+    assert_eq!(f.last_error, None);
+    assert_eq!(f.message_text().as_deref(), Some("play-around: 00:00:00:05 .. 00:00:01:10"));
+    assert_eq!((f.playing, f.rate, f.state.playhead, f.around()), (true, 1, 5, Some((35, 30))));
+    let n = striaplayaround_run(&mut f);
+    assert_eq!((f.state.playhead, f.around()), (30, None), "back where it was");
+    assert!(!f.dirty());
+    assert_eq!((f.state.undo_depth(), &f.state.timeline), (depth, &tl));
+    let mut f = striaplayaround_face(30);
+    assert!(f.verb("play-around"));
+    assert_eq!((f.state.playhead, f.around()), (0, Some((35, 30))), "the bare word: two seconds");
+    let mut f = striaplayaround_face(5);
+    assert!(f.verb("play-around 1"));
+    assert_eq!(f.message_text().as_deref(), Some("play-around: 00:00:00:00 .. 00:00:01:05"));
+    assert_eq!((f.state.playhead, f.around()), (0, Some((30, 5))));
+    striaplayaround_run(&mut f);
+    assert_eq!(f.state.playhead, 5);
+    println!("striaplayaroundlen: play-around 1 at 30 played 5..35 in {n} ticks; at 5 played 0..30");
+}
+
+/// A length that is not a plain integer from 1 to 30 is refused by name on the message row and starts nothing.
+#[test]
+fn striaplayaroundlen_refuses_a_bad_length() {
+    for arg in ["0", "31", "-1", "+5", "2.5", "abc", "3 4"] {
+        let mut f = striaplayaround_face(20);
+        assert!(f.verb(&format!("play-around {arg}")));
+        assert_eq!(f.last_error.as_deref(), Some(format!("play-around: {arg} is not 1 to 30 seconds").as_str()));
+        assert_eq!((f.playing, f.state.playhead, f.around()), (false, 20, None));
+        f.last_error = None;
+        assert_eq!(f.message_text().filter(|t| t.starts_with("play-around")), None, "no note");
+    }
+    println!("striaplayaroundlen: 0, 31, -1, +5, 2.5, abc and `3 4` refused");
+}
