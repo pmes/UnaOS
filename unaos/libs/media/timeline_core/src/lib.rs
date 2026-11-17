@@ -480,6 +480,7 @@ pub enum EditError {
     /// STRIAGOTOSAVED (SR9344): `goto-saved` when the timeline equals the saved one.
     UnchangedSinceSave,
     EmptyProgramme, // STRIAMARKSALL (SR9352): `marks-all` on a programme with no clips (its end is 0)
+    NoLink, // STRIALINKSELECT (SR9355): select-linked added no clip to the set
 }
 
 impl core::fmt::Display for EditError {
@@ -541,6 +542,7 @@ impl core::fmt::Display for EditError {
             EditError::TrackClear => "no track to clear: select a clip on it, or name its row",
             EditError::UnchangedSinceSave => "nothing changed since the save",
             EditError::EmptyProgramme => "the programme is empty", // STRIAMARKSALL (SR9352)
+            EditError::NoLink => "nothing linked to the selection to add",
         })
     }
 }

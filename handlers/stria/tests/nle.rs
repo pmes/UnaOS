@@ -11131,7 +11131,7 @@ fn striacropmore_keys_step_the_crop() {
 fn strialinkmore_face_alone_word() {
     let (tl, src) = synth_fixture();
     let mut face = nlefaceexport_face(tl, src);
-    assert_eq!(&VERBS[VERBS.len() - 2..], ["alone", "help"], "alone before help");
+    assert_eq!(&VERBS[VERBS.len() - 3..], ["alone", "select-linked", "help"], "alone, select-linked, help");
     assert!(face.verb("alone"));
     assert_eq!(face.last_error.take().as_deref(), Some("alone: no such clip"), "nothing selected, on the message row");
     face.state.select(0, 2).unwrap();
@@ -23436,4 +23436,25 @@ fn striamarktrack_face_notes_the_track_span() {
     assert_eq!((face.last_error.take().as_deref(), face.note.as_deref()), (Some("mark-track: no such clip"), None));
     assert_eq!(face.state.timeline.marks, (Some(0), Some(35)));
     println!("striamarktrack: mark-track -> note naming the track span; refusal unchanged");
+
+// ---- STRIALINKSELECT (LEDGER SR9355): the face's `select-linked` word (named tail block) ----
+#[test]
+fn strialinkselect_face_word() {
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl, src);
+    assert_eq!(&VERBS[VERBS.len() - 2..], ["select-linked", "help"], "select-linked before help");
+    face.state.select(0, 2).unwrap();
+    assert!(face.verb("select-linked"));
+    assert_eq!(face.last_error.take().as_deref(), Some("select-linked: nothing linked to the selection to add"), "unlinked, on the message row");
+    face.state.select_add(1, 2).unwrap();
+    assert!(face.verb("link"));
+    face.state.select(0, 2).unwrap();
+    assert!(face.verb("alone"));
+    assert_eq!(face.state.set, vec![(0, 2)]);
+    let linked = face.state.timeline.clone();
+    assert!(face.verb("select-linked"));
+    assert_eq!(face.last_error.take(), None);
+    assert_eq!((face.state.selection, face.state.set.clone()), (Some((0, 2)), vec![(0, 2), (1, 2)]));
+    assert_eq!((&face.state.timeline, face.state.undo_depth()), (&linked, 1), "link only: select-linked is no edit");
+    println!("strialinkselect: VERBS[{}] select-linked; set {:?}", VERBS.len() - 2, face.state.set);
 }
