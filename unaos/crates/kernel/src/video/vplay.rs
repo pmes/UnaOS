@@ -1043,7 +1043,7 @@ fn edl_run(jid: u32, path: &str, seek_ms: u64, rep: &mut EdlReport) -> Result<()
     let st = timeline_core::editor::EditorState::open(text, 25).map_err(|e| ("edl-refused", Some(alloc::format!("edl: {}", e))))?; let st = edit_seed(jid, path, st); // NLE6KEYS (rmbp-ledger B961): the Player's one editor state survives the job's restarts (file tail)
     let tl = &st.timeline;
     let dir = path.rfind('/').map(|i| &path[..i]).unwrap_or("");
-    let mt = crate::shell::vfs_mount_table();
+    if let Some(c) = tl.tracks.iter().flat_map(|t| t.clips.iter()).find(|c| c.reverse) { return Err(("reverse-unsupported", Some(alloc::format!("a reversed clip of source {} (the Player's EDL mode plays forward only)", c.src.0)))); } let mt = crate::shell::vfs_mount_table(); // NLE-REVERSE-KERNEL (SR9067): a reversed clip is refused by name, never played forward
     if let Some(c) = tl.rated_unheld() { return Err(("rate-unsupported", Some(alloc::format!("a clip at rate {:#x} (the Player's EDL mode plays every clip at 1x but a video hold)", c.rate_q16)))); } let mut reels = Reels { tb: tl.tb, reels: Vec::new(), titles: Vec::new(), seqs: Vec::new() }; // NLE-SPEED-KERNEL (SR829): a rated clip is refused by name, never played at 1x; STRIAKFREEZE (SR9008): but a video hold (timeline_core `rated_unheld`); STRIAKTITLE (LEDGER SR9009): the titles beside the reels; STRIAKSEQ (LEDGER SR9065): none opened yet (file tail)
     speed_note(tl); let mut reels = Reels { tb: tl.tb, reels: Vec::new() }; // STRIAKSPEED (SR9012): a rated clip plays (video through src_at, audio at the effective rate); the SR829 refusal is gone
     for s in &tl.sources {
