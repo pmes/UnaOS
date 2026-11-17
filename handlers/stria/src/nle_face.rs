@@ -3531,7 +3531,7 @@ impl Face {
         if w.next() != Some("key-free") {
             return None;
         }
-        let a: Vec<&str> = w.collect(); let rest = a[a.len().min(1)..].join(" "); let named = rest.eq_ignore_ascii_case("named"); if !rest.is_empty() && !named { self.last_error = Some(format!("key-free: '{rest}' is not named")); return Some(true); } match key_free(a.first().copied().unwrap_or(""), named) { // STRIAKEYFREENAMED (SR9554): the trailing word `named`, any other refused (file tail)
+        match trail_flag("key-free", "named", &w.collect::<Vec<_>>()).and_then(|(arg, named)| key_free(&arg, named)) { // STRIAKEYBOUNDALL (SR9598): the trailing-word read lifted into the ONE `trail_flag` both words call (file tail); STRIAKEYFREENAMED (SR9554): the trailing word `named`, any other refused (file tail)
             Ok(n) => self.note = Some(n),
             Err(e) => self.last_error = Some(e),
         }
@@ -3624,27 +3624,27 @@ fn mod_set(word: &str, arg: &str) -> Result<(bool, String), String> {
 }
 
 /// The `key-bound` note for `arg` (`Ok`), or its refusal (`Err`).
-fn key_bound(arg: &str) -> Result<String, String> {
+fn key_bound(arg: &str, all: bool) -> Result<String, String> { // STRIAKEYBOUNDALL (SR9598): `all` lists every chord containing the set (file tail)
     let (plain, set) = mod_set("key-bound", arg)?;
-    let pre = format!("{set}+");
+    let all_s = if all { " all" } else { "" }; // STRIAKEYBOUNDALL (SR9598): the note echoes `all` (file tail)
     let mut seen: Vec<String> = Vec::new();
-    let mut bound: Vec<String> = Vec::new();
+    let mut bound: Vec<String> = Vec::new(); let mut nexact = 0usize; // STRIAKEYBOUNDALL (SR9598): exact keys go before the wider chords (file tail)
     for &(k, act) in key_table() {
         let spelt = key_spelling(k);
-        let rest: &str = if plain { spelt.as_str() } else { match spelt.strip_prefix(pre.as_str()) { Some(r) => r, None => continue } };
+        let Some((extra, rest)) = chord_rest(&spelt, plain, &set, all) else { continue }; // STRIAKEYBOUNDALL (SR9598): the set's modifiers all in the entry's, none extra unless `all` (file tail)
         if rest.is_empty() || (rest != "+" && rest.contains('+')) || seen.iter().any(|x| x == &spelt) {
             continue;
         }
         seen.push(spelt.clone());
         let Some(lab) = key_label(&k[k.len() - rest.len()..]) else { continue };
-        bound.push(format!("{lab} {act}"));
+        if extra.is_empty() { bound.insert(nexact, format!("{lab} {act}")); nexact += 1; } else { bound.push(format!("{extra}+{lab} {act}")); } // STRIAKEYBOUNDALL (SR9598): a wider chord shown with the modifiers it adds, after the exact keys (file tail)
     }
     if bound.is_empty() {
-        return Ok(format!("key-bound {set}: none"));
+        return Ok(format!("key-bound {set}{all_s}: none")); // STRIAKEYBOUNDALL (SR9598): ` all` echoed (file tail)
     }
     let more = if bound.len() > BOUND_SHOWN { format!(", and {} more", bound.len() - BOUND_SHOWN) } else { String::new() };
     bound.truncate(BOUND_SHOWN);
-    Ok(format!("key-bound {set}: {}{more}", bound.join(", ")))
+    Ok(format!("key-bound {set}{all_s}: {}{more}", bound.join(", "))) // STRIAKEYBOUNDALL (SR9598): ` all` echoed (file tail)
 }
 
 impl Face {
@@ -3654,10 +3654,57 @@ impl Face {
         if w.next() != Some("key-bound") {
             return None;
         }
-        match key_bound(&w.collect::<Vec<_>>().join(" ")) {
+        match trail_flag("key-bound", "all", &w.collect::<Vec<_>>()).and_then(|(a, all)| key_bound(&a, all)) { // STRIAKEYBOUNDALL (SR9598): the trailing word `all`, any other refused (file tail)
             Ok(n) => self.note = Some(n),
             Err(e) => self.last_error = Some(e),
         }
         Some(true)
     }
+}
+
+// ---- STRIAKEYBOUNDALL (LEDGER SR9598): key-bound <set> all lists the chords containing the set (named tail block) ----
+// `key-bound <modifiers> all` (and `key-bound plain all`) lists every key the one key table binds under a chord that
+// CONTAINS the set, through the parent's ONE [`key_bound`] (a flag) and its ONE walk: an entry is listed when the set's
+// modifiers are all among its own ([`chord_rest`]; without `all` none may be extra, the parent's exact rule, notes
+// byte-identical). The exact keys come first, then the wider chords in table order, each shown with the modifiers it
+// adds in the table's Ctrl, Meta, Alt, Shift order (`key-bound Ctrl+Alt all: Home marker-first, End marker-last,
+// Shift+I marker-clips`; under `plain all` a chord shows all its modifiers: `Ctrl+z undo`); the cap and the `, and <k>
+// more` tail are the parent's. The trailing word is read by ONE [`trail_flag`], lifted out of `key_free_verb` (which
+// calls it for `named`, refusals unchanged): any other trailing word refuses `key-bound: '<word>' is not all`. A view
+// word: no undo step, not dirty. Owed: NLE-KEY-BOUND-KERNEL (the parent's).
+
+/// The set argument and whether the trailing word is `flag`, from the words `a` after the word `word`; `Err` is the
+/// word's refusal `<word>: '<rest>' is not <flag>` for any other trailing text.
+fn trail_flag(word: &str, flag: &str, a: &[&str]) -> Result<(String, bool), String> {
+    let rest = a[a.len().min(1)..].join(" ");
+    let on = rest.eq_ignore_ascii_case(flag);
+    if !rest.is_empty() && !on {
+        return Err(format!("{word}: '{rest}' is not {flag}"));
+    }
+    Ok((a.first().copied().unwrap_or("").to_string(), on))
+}
+
+/// The table spelling `spelt` split into (the modifiers it has beyond the set, joined `+`; its key) when every modifier
+/// of the set (`plain`: none) is among its leading modifier words, and, without `all`, it has none beyond; else `None`.
+/// A spelling with an unknown modifier word keeps it in the key (the caller skips a `+`-bearing key, as before).
+fn chord_rest<'a>(spelt: &'a str, plain: bool, set: &str, all: bool) -> Option<(String, &'a str)> {
+    const MODS: [&str; 4] = ["Ctrl", "Meta", "Alt", "Shift"];
+    let mut key = spelt;
+    let mut mods: Vec<&str> = Vec::new();
+    while let Some((m, r)) = key.split_once('+') {
+        if r.is_empty() || !MODS.iter().any(|x| *x == m) {
+            break;
+        }
+        mods.push(m);
+        key = r;
+    }
+    let want: Vec<&str> = if plain { Vec::new() } else { set.split('+').collect() };
+    if !want.iter().all(|m| mods.contains(m)) {
+        return None;
+    }
+    let extra: Vec<&str> = mods.into_iter().filter(|m| !want.contains(m)).collect();
+    if !all && !extra.is_empty() {
+        return None;
+    }
+    Some((extra.join("+"), key))
 }

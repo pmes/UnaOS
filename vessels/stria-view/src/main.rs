@@ -187,6 +187,7 @@ fn token(face: &Face, tok: &str) -> Option<Vec<SMessage>> {
         [v] if nle_face::VERBS.contains(v) => SMessage::Input { target: SURFACE.into(), text: v.to_string() },
         [w @ ("kind" | "ease" | "key-for" | "words" | "key-of" | "key-free" | "key-bound"), arg] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {arg}") }, // STRIAKEYBOUND (SR9574): `key-bound:ctrl+alt`; STRIAKEYFREE (SR9534): `key-free:ctrl+alt` (a modifier set holds no colon); STRIAKEYOF (SR9502): `key-of:<key name>` (a key name holds no colon); NLETRANSITIONFACE (SR691): `kind:W007`, `ease:in`
         ["key-free", set, "named"] => SMessage::Input { target: SURFACE.into(), text: format!("key-free {set} named") }, // STRIAKEYFREENAMED (SR9554): `key-free:<modifiers>:named` lists the unbound named keys (the two-part arm drops a third part)
+        ["key-bound", set, "all"] => SMessage::Input { target: SURFACE.into(), text: format!("key-bound {set} all") }, // STRIAKEYBOUNDALL (SR9598): `key-bound:<modifiers>:all` lists every chord containing the set (the two-part arm drops a third part)
         ["help"] => SMessage::Input { target: SURFACE.into(), text: "help".into() }, // NLE5DKEYSHELP (SR744) / NLE5DKEYSHELPBUTTON (SR765): the keys help word and button
         _ => return None,
     };
@@ -1148,5 +1149,26 @@ mod striakeybound_tests {
         assert_eq!(face.last_error.take().as_deref(), Some("key-bound: name the modifiers (key-bound ctrl+alt) or plain"));
         assert!(!face.dirty());
         println!("striakeybound witness: key-bound:alt+ctrl -> {:?}", face.note);
+    }
+}
+
+// ---- STRIAKEYBOUNDALL (LEDGER SR9598): `key-bound:<modifiers>:all` on the witness (named tail block) ----
+#[cfg(test)]
+mod striakeyboundall_tests {
+    use super::*;
+
+    /// STRIAKEYBOUNDALL M3: `--do key-bound:alt+ctrl:all` reaches the face as `key-bound alt+ctrl all` and lists the
+    /// exact Ctrl+Alt keys then the wider chord with the modifier it adds; the two-part form stays exact; not dirty.
+    #[test]
+    fn striakeyboundall_witness_all() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        drive(&mut face, "key-bound:alt+ctrl:all");
+        assert_eq!(face.last_error.take(), None);
+        assert_eq!(face.note.take().as_deref(), Some("key-bound Ctrl+Alt all: Home marker-first, End marker-last, Shift+I marker-clips"));
+        drive(&mut face, "key-bound:alt+ctrl");
+        assert_eq!(face.note.as_deref(), Some("key-bound Ctrl+Alt: Home marker-first, End marker-last"));
+        assert!(!face.dirty());
+        println!("striakeyboundall witness: key-bound:alt+ctrl:all -> Home, End, Shift+I");
     }
 }

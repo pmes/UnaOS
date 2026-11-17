@@ -4631,3 +4631,57 @@ fn striakeybound_lists_the_bound_keys() {
     assert_eq!(f.state.timeline, tl0, "key-bound pushed no undo step");
     println!("striakeybound: ctrl+alt -> Home marker-first, End marker-last (Ctrl+Alt+Shift+I not listed); plain -> 12 then 21 more");
 }
+
+// ---- STRIAKEYBOUNDALL (LEDGER SR9598): key-bound <set> all lists the chords containing the set (named tail block) ----
+
+/// `key-bound <modifiers> all` / `key-bound plain all` list every key bound under a chord CONTAINING the set: the exact
+/// keys first, then the wider chords in table order, each with the modifiers it adds; the cap and tail are the parent's;
+/// any other trailing word refuses; the parent's exact notes and key-free's refusals are byte-identical; a view word.
+#[test]
+fn striakeyboundall_lists_the_chords_containing_the_set() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (tl, src) = synth_fixture();
+    let tl0 = tl.clone();
+    let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+    for (w, want) in [
+        ("key-bound ctrl bogus", "key-bound: 'bogus' is not all"),
+        ("key-bound ctrl all x", "key-bound: 'all x' is not all"),
+        ("key-bound ctrl alt", "key-bound: 'alt' is not all"),
+        ("key-bound all", "key-bound: 'all' is not a modifier set"),
+        ("key-bound hyper all", "key-bound: 'hyper' is not a modifier set"),
+        ("key-bound", "key-bound: name the modifiers (key-bound ctrl+alt) or plain"),
+        ("key-free ctrl alt", "key-free: 'alt' is not named"),
+        ("key-free ctrl named x", "key-free: 'named x' is not named"),
+        ("key-free named", "key-free: 'named' is not a modifier set"),
+        ("key-free", "key-free: name the modifiers (key-free ctrl+alt) or plain"),
+    ] {
+        assert!(f.verb(w), "{w} is taken");
+        assert_eq!(f.last_error.take().as_deref(), Some(want), "{w}");
+        assert_eq!(f.note, None, "{w}");
+    }
+    for (w, want) in [
+        ("key-bound ctrl+alt all", "key-bound Ctrl+Alt all: Home marker-first, End marker-last, Shift+I marker-clips"),
+        ("key-bound ALT+ctrl ALL", "key-bound Ctrl+Alt all: Home marker-first, End marker-last, Shift+I marker-clips"),
+        ("key-bound ctrl all", "key-bound Ctrl all: z undo, s save, comma slip-10, period slip+10, Shift+Z redo, Shift+less slide-10, Shift+greater slide+10, Alt+Home marker-first, Alt+End marker-last, Alt+Shift+I marker-clips"),
+        ("key-bound shift all", "key-bound Shift all: Ctrl+Z redo, Meta+Z redo, Ctrl+less slide-10, Meta+less slide-10, Ctrl+greater slide+10, Meta+greater slide+10, Ctrl+Alt+I marker-clips"),
+        ("key-bound alt all", "key-bound Alt all: Ctrl+Home marker-first, Ctrl+End marker-last, Ctrl+Shift+I marker-clips"),
+        ("key-bound ctrl+alt+shift all", "key-bound Ctrl+Alt+Shift all: I marker-clips"),
+        ("key-bound meta+alt all", "key-bound Meta+Alt all: none"),
+        ("key-bound plain all", "key-bound plain all: j shuttle-, k stop, l shuttle+, i mark-in, o mark-out, Space play, + zoom+, = zoom+, - zoom-, Z redo, Escape cancel, Delete delete, and 38 more"),
+        ("key-bound ctrl+alt", "key-bound Ctrl+Alt: Home marker-first, End marker-last"),
+        ("key-bound ctrl", "key-bound Ctrl: z undo, s save, comma slip-10, period slip+10"),
+        ("key-bound alt", "key-bound Alt: none"),
+        ("key-bound PLAIN", "key-bound plain: j shuttle-, k stop, l shuttle+, i mark-in, o mark-out, Space play, + zoom+, = zoom+, - zoom-, Z redo, Escape cancel, Delete delete, and 21 more"),
+    ] {
+        assert!(f.verb(w), "{w}");
+        assert_eq!(f.last_error.take(), None, "{w}");
+        assert_eq!(f.note.take().as_deref(), Some(want), "{w}");
+    }
+    assert!(f.verb("key-free alt named"));
+    assert!(f.note.take().is_some_and(|n| n.starts_with("key-free Alt named: Escape ")));
+    assert_eq!(f.state.timeline, tl0);
+    assert!(!f.dirty(), "a view word is not dirty");
+    assert!(f.verb("undo"));
+    assert_eq!(f.state.timeline, tl0, "key-bound all pushed no undo step");
+    println!("striakeyboundall: ctrl+alt all -> Home, End, Shift+I; plain all -> 12 then 38 more");
+}
