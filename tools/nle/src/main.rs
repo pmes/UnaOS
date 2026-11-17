@@ -424,7 +424,7 @@ const FLAGS: [&str; 28] = [
 ];
 
 /// NLECLIDIDYOUMEAN (SR816): the words `main` reads as its first argument, in the usage's order (NLECLIPASS2VALUE SR821: `completions`).
-const VERBS: [&str; 9] = ["schedule", "render", "export", "size", "stats", "--make-src", "completions", "marks", "help", "--help"]; // STRIACLIRANGETC (SR9186): `marks`
+const VERBS: [&str; 10] = ["schedule", "render", "export", "size", "stats", "--make-src", "completions", "marks", "help", "--help"]; // STRIACLIRANGETC (SR9186): `marks`
 
 /// NLECLIDIDYOUMEAN (SR816): the farthest a word may be from a candidate and still be named (git's autocorrect suggests
 /// within a bound too; ours is plain distance, ONE candidate).
@@ -645,6 +645,7 @@ fn marks_verb(args: &[String]) {
         })
         .collect();
     println!("{{\"fps\":{},\"end\":{},\"marks\":{marks},\"range\":{range},\"markers\":[{}]}}", rate.map_or_else(|| "null".to_string(), |f| f.to_string()), tl.end(), markers.join(","));
+}
 // ---- STRIATIMELINEINFO (LEDGER SR9228): `nle stats <edl>`, the document's facts as one JSON line (named tail block) ----
 /// STRIATIMELINEINFO (SR9228, NLE-TIMELINE-INFO): `nle stats <edl> [--fps N]` — plumbing only: the EDL parsed by the ONE
 /// reader (no `--src`, no media), timeline_core's ONE count (`Timeline::info`) printed as one JSON line:

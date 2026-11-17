@@ -1047,7 +1047,7 @@ fn striacliplabel_round_trip_and_refusals() {
         assert_eq!(edl::parse(&format!("{head}{v}* UNA LABEL {bad}\n"), 25), Err(EdlError::Syntax { line: 4 }), "{bad:?}");
     }
     assert_eq!(edl::parse(&format!("{head}{a}* UNA LABEL Pink\n"), 25).unwrap().tracks[0].clips[0].label, 8, "audio clips take labels");
-
+}
 // ---- STRIATRACKLOCKALL (LEDGER SR9226): `track-lock all / none / others` through the parent's one fn and one commit (named tail block) ----
 
 /// `all` locks every track as ONE undo step and a second `all` changes nothing (no step); `none` unlocks every track;
@@ -1084,7 +1084,7 @@ fn striatracklockall_all_none_others() {
     while st.undo() {}
     assert_eq!(st.timeline, tl0, "undo steps back through every word");
     println!("striatracklockall: all / none / others one step each, none when nothing changes");
-
+}
 // ---- STRIACLIPNAME (LEDGER SR9221): the `* UNA NAME` line (named tail block) ----
 
 /// A named clip writes ONE quoted `* UNA NAME` line under its event (after its ALPHA line) and reads back equal, quotes

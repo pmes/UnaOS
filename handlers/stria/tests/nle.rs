@@ -17019,7 +17019,7 @@ fn striapointnavall_face_refusal() {
     let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
     let key = |f: &mut Face, k: &str| f.on(&bandy::SMessage::BrowserKey(k.into()));
     face.state.select(1, 1).unwrap();
-    let c = *face.state.selected().unwrap();
+    let c = face.state.selected().unwrap();
     face.state.seek(c.at);
     let (d0, before) = (face.state.undo_depth(), face.state.timeline.clone());
     assert!(key(&mut face, "Alt+period"));
@@ -17284,7 +17284,7 @@ fn strianormalizegate_other_tracks_do_not_reach_the_measure() {
     let (mut face, _) = strianormalize_face();
     let mut tl = face.state.timeline.clone();
     let k = tl.add_track(Kind::Audio);
-    tl.tracks[k].clips.push(tl.tracks[1].clips[0]);
+    let c0 = tl.tracks[1].clips[0]; tl.tracks[k].clips.push(c0);
     let srcs = stria::nle_face::synth_fixture().1;
     assert_eq!(stria::nle::loudness_clip(&tl, 1, 0, &srcs, None).unwrap(), stria::nle::loudness_clip(&face.state.timeline, 1, 0, &srcs, None).unwrap());
     let mut busy = stria::nle_face::Face::new(stria::nle_face::EditorState::new(tl), srcs, (320, 160), stria::nle_face::PixelOrder::Rgba, false);
@@ -17328,7 +17328,7 @@ fn striaentryargs_tab_completes_a_reel() {
     assert!(striagotomore_key(&mut face, "Tab"));
     assert_eq!((face.entry(), face.entry_caret()), (Some("size B fill"), 6));
     assert!(striagotomore_key(&mut face, "Return"));
-    assert_eq!((face.entry(), face.last_error.take()), (None, None));
+    assert_eq!((face.entry().map(str::to_owned), face.last_error.take()), (None, None));
     assert_eq!(face.state.timeline.source_by_reel("B").map(|s| s.size_policy), Some(timeline_core::SizePolicy::Fill));
     assert_eq!(face.state.undo_depth(), 1);
     println!("striaentryargs: `size ` Tab -> A, B, A; mid-line reel completed in place; Return sets B to fill");
@@ -17401,7 +17401,7 @@ fn striakbandrefusal_face_refusal_is_refusal_note() {
 #[test]
 fn striakstackpaint_one_step_serves_note_and_badges() {
     use stria::nle_face::Role;
-    use timeline_core::view::BADGE;
+    use timeline_core::view::STACK_BADGE;
     let mut tl = Timeline::new(25);
     let (a, b, c) = (tl.add_source("A", 50), tl.add_source("B", 50), tl.add_source("C", 50));
     for _ in 0..3 {
@@ -17421,7 +17421,7 @@ fn striakstackpaint_one_step_serves_note_and_badges() {
     let l = face.layout_for(Role::Whole).with_message(true);
     let px = face.paint_role(Role::Whole);
     let i = (((l.row_y(1) + 3) as usize) * l.w as usize + (l.x_of(12) + 2) as usize) * 4;
-    assert_eq!([px[i], px[i + 1], px[i + 2], px[i + 3]], BADGE, "the badge from the paint's one step");
+    assert_eq!([px[i], px[i + 1], px[i + 2], px[i + 3]], STACK_BADGE, "the badge from the paint's one step");
     assert_eq!(face.stack_note().as_deref(), Some("stack: 3 layers"), "after the paint: the cache is gone, the note stands");
     assert_eq!(face.message_text().as_deref(), Some("stack: 3 layers"));
     assert_eq!(face.paint_role(Role::Whole), px, "a repaint is byte-identical");
@@ -17777,7 +17777,7 @@ fn striaopacitydragfresh_face_unselected_and_guide() {
     for (mods, guide, land) in [(0u8, Some(row80), 80u8), (bandy::MOD_ALT, None, 77)] {
         face.on(&nle3eslipdrag_btn(true, x, y, mods));
         assert_eq!(face.dragging().map(|d| d.kind), Some(DragKind::OpacityKey), "mods {mods}");
-        face.on(&bandy::SMessage::BrowserMouseMove(x, row80 as f64 + 1.5, mods));
+        face.on(&bandy::SMessage::BrowserMouseMove(x, row80 as f64 + 1.5, 0));
         assert_eq!(face.dragging().and_then(|d| d.pct_guide).map(|g| g.0), guide, "mods {mods}");
         face.on(&nle3eslipdrag_btn(false, x, row80 as f64 + 1.5, mods));
         assert_eq!((pts(&face), face.state.undo_depth()), (vec![(2, land), (8, 80)], 3), "mods {mods}");
@@ -17995,7 +17995,7 @@ fn striakpointnav_face_k_l() {
     let input = |f: &mut Face, v: &str| f.on(&bandy::SMessage::Input { target: stria::nle_face::SURFACE.into(), text: v.into() });
     let text = |f: &mut Face, k: &str| f.on(&bandy::SMessage::BrowserText(k.into()));
     face.state.select(1, 1).unwrap();
-    let c = *face.state.selected().unwrap();
+    let c = face.state.selected().unwrap();
     let mid = c.at + (c.end() - c.at) / 2;
     assert!(mid > c.at, "the fixture clip spans more than one tick");
     face.state.seek(c.at);
@@ -18119,7 +18119,7 @@ fn striaentrywords_tab_completes_fixed_words() {
     assert!(striagotomore_key(&mut face, "Tab"));
     assert_eq!(face.entry(), Some("tc frames"));
     assert!(striagotomore_key(&mut face, "Return"));
-    assert_eq!((face.entry(), face.last_error.take()), (None, None));
+    assert_eq!((face.entry().map(str::to_owned), face.last_error.take()), (None, None));
     assert_eq!(face.tc_unit(), Some(stria::nle_face::TcUnit::Frames));
     assert_eq!(face.state.undo_depth(), 0);
     println!("striaentrywords: tc cycles 4 words, kind W00 cycles {} codes, export / mark / rtrim complete", codes.len());
@@ -18730,7 +18730,7 @@ fn striastackindex_render_hands_on_without_a_reseek() {
 #[test]
 fn striastackindex_note_names_the_refusal() {
     use stria::nle_face::Role;
-    use timeline_core::view::BADGE;
+    use timeline_core::view::STACK_BADGE;
     let mut tl = Timeline::new(25);
     let (a, b, c) = (tl.add_source("A", 50), tl.add_source("B", 50), tl.add_source("C", 50));
     for _ in 0..3 {
@@ -18750,7 +18750,7 @@ fn striastackindex_note_names_the_refusal() {
     let l = face.layout_for(Role::Whole).with_message(true);
     let px = face.paint_role(Role::Whole);
     let i = (((l.row_y(1) + 3) as usize) * l.w as usize + (l.x_of(12) + 2) as usize) * 4;
-    assert_ne!([px[i], px[i + 1], px[i + 2], px[i + 3]], BADGE, "a step that will not play carries no badge");
+    assert_ne!([px[i], px[i + 1], px[i + 2], px[i + 3]], STACK_BADGE, "a step that will not play carries no badge");
     assert!(face.last_error.take().is_some(), "the paint's preview names the refusal too");
     assert_eq!(face.message_text().as_deref(), Some("stack: refused (clip past the end of source 2)"));
     face.state.playhead = 5;
@@ -19819,7 +19819,7 @@ fn striaentryusage_bare_word_refused_with_usage() {
         }
     }
     println!("striaentryusage: bare mark -> its usage; a narrow face's hint stays on the message row");
-
+}
 // ---- STRIAEXPORTPRESETDIR (LEDGER SR9218): a preset directory relative to the document (named tail block) ----
 
 /// The one path rule: under the document's folder → the remainder; outside, the folder itself, or already relative →
@@ -19897,7 +19897,7 @@ fn striaexportpresetdir_outside_stays_absolute() {
     assert!(out.join("000034.png").is_file());
     let _ = (std::fs::remove_dir_all(&d), std::fs::remove_dir_all(&out));
     println!("striaexportpresetdir: outside the folder stays {}", out.display());
-
+}
 // ---- STRIAWITNESSWAIT (LEDGER SR9222): the face's background work by kind, the one clock tick, the synchronous verdict (named tail block) ----
 
 /// Drive `Face::clock_tick` (bounded, 5 ms apart) until `busy(kind)` is false; panics past the bound.
@@ -19978,7 +19978,7 @@ fn striawitnesswait_served_wait_sees_a_reload() {
     assert_eq!(face.scan_seen(), Some(("normalize", &["A".to_string()][..])));
     let _ = std::fs::remove_dir_all(&dir);
     println!("striawitnesswait served: {:?}", face.scan_seen());
-
+}
 // ---- STRIATRANSITIONALL (LEDGER SR9217): a refused `transition-all` names its first refused cut on the face (named tail block) ----
 
 /// Over the synthetic cut list, Ctrl+A then a bare `transition-all` (one second = 25 ticks, past B's 10) refuses whole:
@@ -19998,7 +19998,7 @@ fn striatransitionall_face_names_the_refused_cut() {
     assert_eq!(f.state.timeline, tl.add_transition(0, 10, timeline_core::TransitionKind::Dissolve, 4).unwrap());
     assert_eq!(f.state.undo_depth(), 1);
     println!("striatransitionall: face refusal names V1 10; transition-all 4 -> one undo step");
-
+}
 // ---- STRIABINSORT (LEDGER SR9214): the bin's sort and filter words read THE shown order (named tail block) ----
 // `bin-sort` / `bin-filter` set the face's bin view only (no undo step, not dirty, the timeline untouched); the click reads
 // timeline_core view's `bin_shown` through `bin_hit`, so a sorted or narrowed bin inserts the reel it shows. Written, not
@@ -20083,7 +20083,7 @@ fn striabinsort_bare_sort_cycles_bare_filter_clears() {
     assert!(face.verb("bin-filter"));
     assert!(face.bin_view().is_default(), "bare clears");
     assert!(face.last_error.is_none(), "{:?}", face.last_error);
-
+}
 // ---- STRIATRACKLOCKALL (LEDGER SR9226): the lock chord, its help row, the note naming the locked tracks (named tail block) ----
 
 /// Ctrl / Cmd+Shift+L are KEYS rows of the bare `track-lock` with a help phrase; the chord on a selected A1 clip locks A1
@@ -20116,7 +20116,7 @@ fn striatracklockall_key_help_and_note() {
     assert_eq!(face.last_error.take().as_deref(), Some("track-lock: no such track"));
     assert_eq!(face.note, None);
     println!("striatracklockall: Ctrl+Shift+L locks, the note names the locked tracks");
-
+}
 // ---- STRIAFINDNEXT (LEDGER SR9225): `find-next` / `find-prev` on the face, the position note and Escape (named tail block) ----
 
 /// On the synth fixture `find-next` before any find-clip is refused by name; after `find-clip b` (the two B clips, both
@@ -20145,7 +20145,7 @@ fn striafindnext_face_steps_and_escape() {
     assert_eq!(face.last_error.take().as_deref(), Some("find-prev: find-clip <text> first"));
     assert_eq!((face.dirty(), face.state.undo_depth()), (false, d0), "view-only: not dirtied, no undo step");
     println!("striafindnext: find-next 2 of 2, find-prev 1 of 2, Escape clears");
-
+}
 // ---- STRIARAZORKEYS (LEDGER SR9223): the razor chord, its help row and `split-marks` on the face (named tail block) ----
 
 /// Ctrl+Shift+K (and Cmd: Meta+Shift+K) fire `split-all` through the one key road: at 12 both of the synth fixture's
@@ -20175,7 +20175,7 @@ fn striarazorkeys_chord_and_help() {
     assert_eq!(face.last_error.take(), Some(format!("split-marks: {}", timeline_core::EditError::NoMarks)));
     assert_eq!((face.state.undo_depth(), &face.state.timeline), (0, &tl));
     println!("striarazorkeys: Ctrl/Meta+Shift+K -> split-all at 12, help row {:?}; VERBS[{}] = split-marks", row, VERBS.len() - 2);
-
+}
 // ---- STRIACLIPOFFMORE (LEDGER SR9219): the programme's end on the face, the E key, the one playing view (named tail block) ----
 
 /// synth_fixture with the 25..35 clips off on both tracks: play at 20 stops (the programme's end, not 35), marks 5..30
@@ -20237,6 +20237,7 @@ fn striaclipoffmore_preview_as_lifted() {
         assert_eq!(preview(&off, &src, t).unwrap(), preview(&gone, &src, t).unwrap(), "tick {t}");
     }
     println!("striaclipoffmore: preview of off == preview of lifted at 5 / 12 / 27");
+}
 // ---- STRIACLIPSWAPMORE (LEDGER SR9220): a selected run through the face's swap word (named tail block) ----
 
 /// On the fixture's V1 the selected run A[13,23)@0, B[0,10)@10 swaps past A[23,33)@25: the neighbour takes tick 0, the
@@ -20253,7 +20254,7 @@ fn striaclipswapmore_face_block_word() {
     assert_eq!(face.state.timeline.tracks[0].clips, vec![Clip::new(a, 23, 33, 0), Clip::new(a, 13, 23, 15), Clip::new(b, 0, 10, 25)]);
     assert_eq!(face.state.set, vec![(0, 1), (0, 2)]);
     println!("striaclipswapmore: run of two -> @15 on V1");
-
+}
 // ---- STRIACLIPLABELMORE (LEDGER SR9227): the label note, the N key and the reel line's label (named tail block) ----
 
 /// `N` (text) fires the bare `label` word (a HELP row names it): the note reads `label: orange on 1 clip` with no error;
@@ -20281,7 +20282,7 @@ fn striacliplabelmore_face_note_key_and_reel() {
     assert!(face.verb("select-label"));
     assert_eq!(face.last_error.take().as_deref(), Some("select-label: the selected clip has no label"));
     println!("striacliplabelmore: N -> label: orange on 1 clip; bare select-label -> 1 clip of orange");
-
+}
 // ---- STRIASELECTMORE (LEDGER SR9231): the select words' note and three more transport words (named tail block) ----
 
 /// `select-invert` / `select-under` / `select-same` are VERBS words right before `help`; every select word names what it
@@ -20312,6 +20313,7 @@ fn striaselectmore_face_words_note_and_never_dirty() {
     assert_eq!(face.last_error.take(), Some(format!("select-invert: {}", EditError::Select)));
     assert_eq!(face.state.set, vec![(0, 0), (0, 1), (0, 2)], "the set kept");
     println!("striaselectmore: VERBS[{}..{}] select words; note road {}", pos("select-invert").unwrap(), pos("help").unwrap(), "select-under: 2 clips on 2 tracks");
+}
 // ---- STRIATOPTAILKEYS (LEDGER SR9232): the Alt chords fire top / tail / their ripples / extend, the help names them (named tail block) ----
 
 /// Each chord (a named key, BrowserKey only) leaves the face exactly where its typed word does, in one undo step; the same
@@ -20359,7 +20361,7 @@ fn striatoptailkeys_keys_fire_the_words_and_help_names_them() {
     assert_eq!(face.last_error.take(), Some(format!("extend-in: {}", timeline_core::EditError::NoClip)));
     assert_eq!(face.state.timeline, tl0);
     println!("striatoptailkeys: six Alt chords == their words, help rows carry them; Alt+y with nothing selected -> {}", timeline_core::EditError::NoClip);
-
+}
 // ---- STRIACLIPDUPMORE (LEDGER SR9230): the dup words as chords (named tail block) ----
 
 /// The four chord rows: each name bound once, each action a VERBS word with a HELP phrase that is not the word, and the
@@ -20391,7 +20393,7 @@ fn striaclipdupmore_ctrl_d_dups_one_undo() {
     assert!(face.verb("undo"));
     assert_eq!(face.state.timeline, tl);
     println!("striaclipdupmore: Ctrl+d dup of A 23..33 at 25 -> at 35, one undo");
-
+}
 // ---- STRIACLIPNAME (LEDGER SR9221): the face's clip-name word and the reel line (named tail block) ----
 /// The face's `clip-name Intro` (stria-view's `clip-name:Intro`) reaches timeline_core's one dispatch: one undo step, the
 /// reel line reads `Intro (A): <summary>`, the saved EDL keeps `* UNA NAME "Intro"`; bare `clip-name` clears it; a name
@@ -20414,7 +20416,7 @@ fn striaclipname_face_word_reel_line() {
     assert!(face.verb(&format!("clip-name {}", "x".repeat(33))));
     assert!(face.last_error.as_deref().is_some_and(|e| e.ends_with("a clip name is at most 32 bytes of text, no control characters")));
     println!("striaclipname: face clip-name, reel line {:?}", face.reel_line());
-
+}
 // ---- STRIATIMELINEINFO (LEDGER SR9228): the `stats` word, the document's facts on the note (named tail block) ----
 
 /// `stats` is a VERBS word right before `help`; over `synth_fixture` (V1 + A1, A[13,23)@0 B[0,10)@10 A[23,33)@25 on each)
@@ -20512,6 +20514,7 @@ fn striafindkeys_keys_step_and_help_names_them() {
     }
     assert!(help_phrase("cancel").contains("find"), "{}", help_phrase("cancel"));
     println!("striafindkeys: F3 2 of 2, Shift+F3 1 of 2, Ctrl+f / Meta+Shift+F step, Escape clears; help rows {}", rows.len());
+}
 // ---- STRIAFADEBOTH (LEDGER SR9233): both fades of the selection in one word (named tail block) ----
 // A click and a shift-click build NLE2c's set across V1 and A1; `fade-both 2` sets both fades of every clip of it through
 // timeline_core's `EditorState::fades_set` as ONE commit, so one undo restores the whole set.
@@ -20575,7 +20578,7 @@ fn striaexportpresetwitness_colon_comma_refused_by_name() {
     assert_eq!(f.state.undo_depth(), depth + 1);
     let _ = std::fs::remove_dir_all(&a);
     println!("striaexportpresetwitness: ':' and ',' refused by name at the save word");
-
+}
 // ---- STRIANOTEONE (LEDGER SR9243): one success line, one setter, one clear rule (named tail block) ----
 
 /// The laid insert line, `track-`'s removed line and the header click's `target` line all land on ONE field, `note`, which
@@ -20641,7 +20644,7 @@ fn striatransitionallmore_face_note_and_track_label() {
     assert_eq!(g.last_error.as_deref(), Some("transition-all: cut at V1 10: transition is longer than a clip's handle"));
     assert_eq!((g.note.as_deref(), g.state.timeline == tl2, g.state.undo_depth()), (None, true, 0));
     println!("striatransitionallmore: face notes gained / lost 1; audio-first refusal names V1 10");
-
+}
 // ---- STRIASNAPSHOT (LEDGER SR9239): the snapshot words on the face, their note (named tail block) ----
 
 /// Typed `snapshot v1` reads the note `snapshot kept: v1` and leaves the document clean (no undo step); after a split

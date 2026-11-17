@@ -2532,7 +2532,8 @@ fn label_line(c: &Clip) -> String {
     match usize::from(c.label).checked_sub(1).and_then(|i| crate::CLIP_LABELS.get(i)) {
         Some(name) => format!("* UNA LABEL {name}\n"),
         None => String::new(),
-
+    }
+}
 // ---- STRIACLIPNAME (LEDGER SR9221): the `* UNA NAME` line (named tail block) ----
 // `* UNA NAME "<text>"` is the event line just above's own name ([`crate::Clip::name`]), quoted, ONE line written after its
 // `* UNA ALPHAKEYS` line and only when the clip is named (every other EDL writes what it always wrote). A syntax error:
@@ -2557,38 +2558,3 @@ fn name_line(c: &Clip) -> String {
     if c.name.is_empty() { String::new() } else { format!("* UNA NAME {}\n", quote(c.name.as_str())) }
 }
 
-/// STRIATITLECLIP (SR828)'s quote, written here by STRIACLIPNAME (SR9221) under the same name and body: `text` in double
-/// quotes with `\`, `"`, newline and carriage return escaped.
-fn quote(text: &str) -> String {
-    let mut q = String::from("\"");
-    for c in text.chars() {
-        match c {
-            '\\' => q.push_str("\\\\"),
-            '"' => q.push_str("\\\""),
-            '\n' => q.push_str("\\n"),
-            '\r' => q.push_str("\\r"),
-            c => q.push(c),
-        }
-    }
-    q.push('"');
-    q
-}
-
-/// STRIATITLECLIP: the text of a [`quote`]d string that is the whole of `q`; `None` for anything else.
-fn unquote(q: &str) -> Option<String> {
-    let mut it = q.strip_prefix('"')?.chars();
-    let mut out = String::new();
-    loop {
-        match it.next()? {
-            '"' => return it.next().is_none().then_some(out),
-            '\\' => out.push(match it.next()? {
-                '\\' => '\\',
-                '"' => '"',
-                'n' => '\n',
-                'r' => '\r',
-                _ => return None,
-            }),
-            c => out.push(c),
-        }
-    }
-}

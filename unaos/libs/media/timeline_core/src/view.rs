@@ -333,7 +333,7 @@ pub fn paint_in(st: &EditorState, l: Layout, order: Order, mut labels: Option<&m
             if let Some(p) = peaks.filter(|_| track.kind == Kind::Video) { paint_strip(&mut c, &l, (x0 + 1, y0 + 2, x1 - 1, y1 - 2), clip, p); } // STRIATHUMBNAILS (SR839): the clip's src_in frame at its body's left (file tail) // STRIAOPACITYFACE (SR898): the body at its opacity (file tail) pan_tick(&mut c, track.kind, clip, x0, x1, y0); // STRIAPANFACE (SR897): the audio clip's pan tick, nothing at centre (file tail) paint_crop_badge(&mut c, clip.crop, x0, x1, y0); // STRIACROPFACE (SR900): a cropped clip's badge (file tail); STRIATHUMBNAILS (SR839): the clip's src_in frame at its body's left; STRIATHUMBNAILSMORE (SR949): a wide body's filmstrip and tail (file tail)
             if let (Some(text), Some(src)) = (labels.as_mut(), tl.source(clip.src)) {
                 let label = if src.size_policy == crate::SizePolicy::Letterbox { alloc::string::String::from(clip.shown(&src.reel)) } else { alloc::format!("{} {}", clip.shown(&src.reel), src.size_policy.name()) }; // NLESIZEPOLICYUI (SR402): the reel's policy as a token; STRIACLIPNAME (SR9221): a named clip shows its name in place of the reel (timeline_core lib.rs tail)
-                text.text(&mut c, &leave_label(off_label(opacity_label(label, clip.opacity_at(st.playhead)), clip.opacity_keys.leave_at(clip.key_tick(st.playhead))), clip.off), x0 as f32 + 4.0, y0 as f32 + 15.0, ((x0 + 1) as i32, (x1 - 1) as i32)); // STRIAOPACITYEASEFACE (SR9212): a leave that is not linear under the playhead joins the label; STRIAOPACITYKEYSFACE (SR9085): a keyed clip's label reads its curve at the playhead; STRIAOPACITYMORE (SR958): the label names a non-opaque clip's percent (file tail); STRIACLIPOFFMORE (SR9219): an off clip's label says `off` (file tail)
+                text.text(&mut c, &leave_label(off_label(opacity_label(label, clip.opacity_at(st.playhead)), clip.off), clip.opacity_keys.leave_at(clip.key_tick(st.playhead))), x0 as f32 + 4.0, y0 as f32 + 15.0, ((x0 + 1) as i32, (x1 - 1) as i32)); // STRIAOPACITYEASEFACE (SR9212): a leave that is not linear under the playhead joins the label; STRIAOPACITYKEYSFACE (SR9085): a keyed clip's label reads its curve at the playhead; STRIAOPACITYMORE (SR958): the label names a non-opaque clip's percent (file tail); STRIACLIPOFFMORE (SR9219): an off clip's label says `off` (file tail)
             }
             paint_gain_fades(&mut c, &l, (x0 + 1, y0 + 2, x1 - 1, y1 - 2), clip); // STRIACLIPGAINFACE (SR838): the gain line and fade ramps over the body (file tail)
         }
@@ -3004,16 +3004,16 @@ pub fn bin_hit_from(tl: &Timeline, w: u32, h: u32, top: usize, x: f64, y: f64) -
         return None;
     }
     let off = bin_offset(bin_clamp(tl, h, top));
-    bin_hit(tl, w, h.saturating_add(off as u32), x, y + off as f64)
+    bin_hit(tl, w, h.saturating_add(off as u32), x, y + off as f64, None, None) // fold: the scrolled bin reads the stored order (SR9214's view not threaded here: BINVIEW-UNWIRED)
 }
 
 /// [`paint_bin`] with the rows shifted up by `top` (clamped): painted `off` px taller, the first `off` rows dropped.
 pub fn paint_bin_from(tl: &Timeline, w: u32, h: u32, top: usize, order: Order, labels: Option<&mut dyn Text>) -> Vec<u8> {
     let off = bin_offset(bin_clamp(tl, h, top)) as u32;
     if off == 0 {
-        return paint_bin(tl, w, h, order, labels, None); // fold: no reel facts (SR9187's arg)
+        return paint_bin(tl, w, h, order, labels, None, None); // fold: no reel facts (SR9187's arg), no bin view (SR9214's)
     }
-    let mut px = paint_bin(tl, w, h.saturating_add(off), order, labels, None); // fold: no reel facts (SR9187's arg)
+    let mut px = paint_bin(tl, w, h.saturating_add(off), order, labels, None, None); // fold: no reel facts (SR9187's arg), no bin view (SR9214's)
     px.drain(..off as usize * w as usize * 4);
     px
 }
@@ -3058,7 +3058,7 @@ mod striabinscroll_tests {
                 assert_eq!(bin_hit_from(&tl, w, h, top, x, y), Some(i + top));
             }
         }
-        assert_eq!(bin_hit_from(&tl, w, h, 0, 5.0, 5.0), bin_hit(&tl, w, h, 5.0, 5.0), "top 0 is bin_hit");
+        assert_eq!(bin_hit_from(&tl, w, h, 0, 5.0, 5.0), bin_hit(&tl, w, h, 5.0, 5.0, None, None), "top 0 is bin_hit");
         assert_eq!(bin_hit_from(&tl, w, h, 9, 5.0, 5.0), Some(2), "top clamped");
         assert_eq!(bin_hit_from(&tl, w, h, 1, 5.0, -1.0), None);
         assert_eq!(bin_hit_from(&tl, w, h, 1, 5.0, h as f64), None, "past the canvas");
@@ -3069,11 +3069,11 @@ mod striabinscroll_tests {
     fn striabinscroll_paint_crops_the_shifted_rows() {
         let tl = tl();
         let (w, h) = (120u32, 2 * BIN_ROW_H);
-        assert_eq!(paint_bin_from(&tl, w, h, 0, Order::Rgba, None), paint_bin(&tl, w, h, Order::Rgba, None, None), "top 0: byte-identical");
+        assert_eq!(paint_bin_from(&tl, w, h, 0, Order::Rgba, None), paint_bin(&tl, w, h, Order::Rgba, None, None, None), "top 0: byte-identical");
         for top in 1..3 {
             let got = paint_bin_from(&tl, w, h, top, Order::Rgba, None);
             assert_eq!(got.len(), (w * h * 4) as usize);
-            let tall = paint_bin(&tl, w, h + top as u32 * BIN_ROW_H, Order::Rgba, None, None);
+            let tall = paint_bin(&tl, w, h + top as u32 * BIN_ROW_H, Order::Rgba, None, None, None);
             assert_eq!(got.as_slice(), &tall[top * BIN_ROW_H as usize * w as usize * 4..]);
         }
         assert_eq!(paint_bin_from(&tl, w, h, 9, Order::Bgra, None), paint_bin_from(&tl, w, h, 2, Order::Bgra, None));
@@ -9109,7 +9109,7 @@ mod tick_mark_tests {
         tl.tracks[0].clips = alloc::vec![Clip::new(a, 0, 20, 0)];
         let st = EditorState::new(tl);
         let l = Layout::of_role(Role::Tracks, 320, 56, &st);
-        let base = paint_in(&st, l, Order::Rgba, None, None);
+        let base = paint_in(&st, l, Order::Rgba, None, None, None);
         assert_eq!(paint_tick_marks(base.clone(), l, Order::Rgba, &[]), base, "no marks: unchanged");
         assert_eq!(paint_tick_marks(base.clone(), l, Order::Rgba, &[(5, 3, TickMark::default())]), base, "a row past the layout: unchanged");
         let px = paint_tick_marks(base.clone(), l, Order::Rgba, &[(0, 3, TickMark::default())]);
@@ -9187,6 +9187,7 @@ mod striadragnotetc_tests {
             snap: false,
             additive: false,
             guide: None,
+            pct_guide: None, ripple: false, ripple_all: false, roll: false, toggle: false, // fold: fields siblings added
         };
         let tr = |kind, delta| Drag { kind, delta, ..base };
         assert_eq!(tr(DragKind::TransitionOut, 3).finish_note(&s, &note_ticks).as_deref(), Some("transition-out: 4 -> 7"));
@@ -9361,12 +9362,12 @@ mod striatargetpaint_tests {
     fn striatargetpaint_off_paints_nothing() {
         let st = striatargetpaint_state();
         let l = Layout::of_role(Role::Tracks, 320, 136, &st);
-        let base = paint_in(&st, l, Order::Rgba, None, None);
+        let base = paint_in(&st, l, Order::Rgba, None, None, None);
         let mut off = st.clone();
         assert_eq!(off.verb("target V2"), Some(Ok(())));
         assert_eq!(off.verb("target off"), Some(Ok(())));
         assert_eq!(off.target, None);
-        assert_eq!(paint_in(&off, l, Order::Rgba, None, None), base, "no target: not one byte moves");
+        assert_eq!(paint_in(&off, l, Order::Rgba, None, None, None), base, "no target: not one byte moves");
         assert_eq!(paint(&off, 320, 200, Order::Bgra, None, None), paint(&st, 320, 200, Order::Bgra, None, None));
     }
 
@@ -9376,11 +9377,11 @@ mod striatargetpaint_tests {
     fn striatargetpaint_each_target_row_paints_the_bar() {
         let st = striatargetpaint_state();
         let l = Layout::of_role(Role::Tracks, 320, 136, &st);
-        let base = paint_in(&st, l, Order::Rgba, None, None);
+        let base = paint_in(&st, l, Order::Rgba, None, None, None);
         for row in 0..3usize {
             let mut t = st.clone();
             t.set_target(Some(row)).unwrap();
-            let px = paint_in(&t, l, Order::Rgba, None, None);
+            let px = paint_in(&t, l, Order::Rgba, None, None, None);
             let (y0, y1) = (l.row_y(row), l.row_y(row) + ROW_H as i64);
             for y in 0..l.h as i64 {
                 for x in 0..l.w as i64 {
@@ -9396,12 +9397,12 @@ mod striatargetpaint_tests {
     #[test]
     fn striatargetpaint_player_a_then_paint_shows_the_bar() {
         let mut st = striatargetpaint_state();
-        let base = paint_in(&st, Layout::of_role(Role::Tracks, 320, 136, &st), Order::Rgba, None, None);
+        let base = paint_in(&st, Layout::of_role(Role::Tracks, 320, 136, &st), Order::Rgba, None, None, None);
         for want in [Some(0usize), Some(1), Some(2), None] {
             assert_eq!(st.verb("target"), Some(Ok(())));
             assert_eq!(st.target, want);
             let l = Layout::of_role(Role::Tracks, 320, 136, &st);
-            let px = paint_in(&st, l, Order::Rgba, None, None);
+            let px = paint_in(&st, l, Order::Rgba, None, None, None);
             match want {
                 Some(row) => {
                     let mid = l.row_y(row) + ROW_H as i64 / 2;
@@ -9779,7 +9780,7 @@ mod tick_kind_tests {
         tl.tracks[0].clips = alloc::vec![Clip::new(a, 0, 20, 0)];
         let st = EditorState::new(tl);
         let l = Layout::of_role(Role::Tracks, 320, 56, &st);
-        let base = paint_in(&st, l, Order::Rgba, None, None);
+        let base = paint_in(&st, l, Order::Rgba, None, None, None);
         assert_eq!(paint_tick_marks(base.clone(), l, Order::Rgba, &[]), base, "no marks: unchanged");
         let (x0, x1) = (l.x_of(3), l.x_of(3) + (l.zoom as i64).max(1));
         let y1 = l.row_y(0) + ROW_H as i64 - 2;
@@ -9862,10 +9863,10 @@ mod striatracklock_tests {
         }
         let st0 = EditorState::new(tl);
         let l = Layout::of(320, 120, &st0);
-        let px0 = paint_in(&st0, l, Order::Rgba, None, None);
+        let px0 = paint_in(&st0, l, Order::Rgba, None, None, None);
         let mut st = st0.clone();
         st.timeline = st.timeline.set_track_lock(0, true).unwrap();
-        let px = paint_in(&st, l, Order::Rgba, None, None);
+        let px = paint_in(&st, l, Order::Rgba, None, None, None);
         let at = |p: &[u8], x: i64, y: i64| -> [u8; 4] {
             let i = (y as usize * 320 + x as usize) * 4;
             [p[i], p[i + 1], p[i + 2], p[i + 3]]
@@ -9874,7 +9875,7 @@ mod striatracklock_tests {
         assert!(grey(0) > 0, "the padlock on the locked row");
         assert_eq!(grey(1), 0, "none on the unlocked row");
         st.timeline = st.timeline.set_track_lock(0, false).unwrap();
-        assert!(paint_in(&st, l, Order::Rgba, None, None) == px0, "unlocked: byte-equal");
+        assert!(paint_in(&st, l, Order::Rgba, None, None, None) == px0, "unlocked: byte-equal");
     }
 }
 // ---- STRIACLIPLABEL (LEDGER SR9203): the label stripe on a labelled clip body (named tail block) ----
@@ -9914,6 +9915,7 @@ pub fn leave_label(label: alloc::string::String, leave: Option<crate::Ease>) -> 
         return label;
     }
     alloc::format!("{label} {}", crate::leave_name(leave))
+}
 // ---- STRIATARGETHEADER (LEDGER SR9215): the target mark inside the header column (named tail block) ----
 // No new painter: `paint_target` (SR9197) runs AFTER `paint_headers` (SR9038) on `paint_in`'s one line, so with the column
 // shown its `TARGET_W` bar is the target header's left edge (x 0..3, left of the channel word at x 4, inside `HEADER_W`);
@@ -9952,15 +9954,15 @@ mod striatargetheader_tests {
         let l = Layout::of_role(Role::Tracks, 320, 136, &st).with_headers(true, &st);
         assert_eq!(l.left, HEADER_W);
         assert!(TARGET_W < l.left as i64, "the bar is inside the column");
-        let base = paint_in(&st, l, Order::Rgba, None, None);
+        let base = paint_in(&st, l, Order::Rgba, None, None, None);
         let mut off = st.clone();
         assert_eq!(off.verb("target V2"), Some(Ok(())));
         assert_eq!(off.verb("target off"), Some(Ok(())));
-        assert_eq!(paint_in(&off, l, Order::Rgba, None, None), base, "no target: not one byte moves");
+        assert_eq!(paint_in(&off, l, Order::Rgba, None, None, None), base, "no target: not one byte moves");
         for row in 0..3usize {
             let mut t = st.clone();
             t.set_target(Some(row)).unwrap();
-            let px = paint_in(&t, l, Order::Rgba, None, None);
+            let px = paint_in(&t, l, Order::Rgba, None, None, None);
             let (y0, y1) = (l.row_y(row), l.row_y(row) + ROW_H as i64);
             for y in 0..l.h as i64 {
                 for x in 0..l.w as i64 {
@@ -9979,10 +9981,10 @@ mod striatargetheader_tests {
         assert_eq!(st.verb("target A1"), Some(Ok(())));
         let l = Layout::of_role(Role::Tracks, 320, 136, &st);
         assert_eq!(l.left, 0);
-        let px = paint_in(&st, l, Order::Rgba, None, None);
+        let px = paint_in(&st, l, Order::Rgba, None, None, None);
         assert_eq!(striatargetheader_px(&px, l.w, 1, l.row_y(2) + ROW_H as i64 / 2), TARGET);
     }
-
+}
 // ---- STRIACLIPOFFMORE (LEDGER SR9219): an off clip's label says off (named tail block) ----
 // An off clip is labelled `<label> off` (after SR958's percent token); a clip that is on keeps its label, so every
 // labelled golden records the same strings. Both faces label through `paint_in`'s `Text` hook.
@@ -9990,6 +9992,7 @@ mod striatargetheader_tests {
 /// STRIACLIPOFFMORE: `label` with ` off` appended when `off`; `label` itself otherwise.
 pub fn off_label(label: alloc::string::String, off: bool) -> alloc::string::String {
     if off { alloc::format!("{label} off") } else { label }
+}
 // ---- STRIABINSORTMORE (LEDGER SR9240): the bin's direction, field filter and header click (named tail block) ----
 // SR9214's one shown order gains a direction ([`BinView::desc`]: every order's comparator reversed through [`bin_dir`], the
 // sort still stable so ties keep document order; `doc` desc is the reversed document order), the order word takes `desc`

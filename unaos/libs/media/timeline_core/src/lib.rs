@@ -439,7 +439,6 @@ pub enum EditError {
     Locked,
     Label, // STRIACLIPLABEL (SR9203): a label word that names no `CLIP_LABELS` colour (or a label past them) (file tail)
     Select, // STRIASELECTFWD (SR9216): no clip matches a select-fwd / select-back / select-track word
-    NoMarks, // STRIARAZORKEYS (SR9223): `split-marks` with neither the in nor the out mark set
     NoLabel, // STRIACLIPLABELMORE (SR9227): a bare `select-label` with an unlabelled primary clip (file tail)
     /// STRIACLIPNAME (SR9221): a clip name longer than [`CLIP_NAME_MAX`] bytes or holding a control character.
     Name,
@@ -482,7 +481,6 @@ impl core::fmt::Display for EditError {
             EditError::Locked => "the track is locked",
             EditError::Label => "no such label (none, orange, red, yellow, green, cyan, blue, purple, pink, or 0..=8)", // STRIACLIPLABEL (SR9203)
             EditError::Select => "no clip to select there (from the playhead on the track, or every track)",
-            EditError::NoMarks => "no in or out mark is set", // STRIARAZORKEYS (SR9223)
             EditError::NoLabel => "the selected clip has no label", // STRIACLIPLABELMORE (SR9227)
             EditError::Name => "a clip name is at most 32 bytes of text, no control characters",
             EditError::Snapshot => "no such snapshot (snapshot <name> keeps one)",
@@ -3417,6 +3415,7 @@ mod striaclipspeedmore_tests {
             ripple: false,
             ripple_all: false,
             roll: false,
+            pct_guide: None, // fold: fields siblings added
         };
         assert_eq!(d.finish(&mut st), Ok(()));
         assert_eq!(st.selected().unwrap().end(), 3, "the drag's edge is where the pointer left it");
@@ -5605,7 +5604,7 @@ impl Timeline {
     /// The range is empty when an edit shortened the timeline to the in mark or before it ([`Timeline::range_check`] refuses).
     pub fn export_range(&self) -> Option<core::ops::Range<i64>> {
         match self.marks {
-            (Some(a), Some(b)) => Some(a..b.min(self.end()).max(a)),
+            (Some(a), Some(b)) => Some(a..b.min(self.end_playing()).max(a)), // STRIACLIPOFFMORE (SR9219): clamped to the programme's end
             _ => None,
         }
     }
@@ -5614,8 +5613,8 @@ impl Timeline {
     /// timeline's end <end>`; the whole timeline (`None`) or a non-empty range passes.
     pub fn range_check(&self, range: &Option<core::ops::Range<i64>>) -> Result<(), String> {
         match (range, self.marks.0, self.marks.1) {
-            (Some(r), Some(a), Some(b)) if r.is_empty() => Err(alloc::format!("the marks {a}..{b} are past the timeline's end {}", self.end())),
-            _ => Ok(()),
+            (Some(r), Some(a), Some(b)) if r.is_empty() => Err(alloc::format!("the marks {a}..{b} are past the timeline's end {}", self.end_playing())), // STRIACLIPOFFMORE (SR9219): the programme's end
+            (None, _, _) if self.end() > 0 && self.end_playing() == 0 => Err(alloc::string::String::from("nothing plays: every clip is off")), _ => Ok(()), // STRIACLIPOFFMORE (SR9219): an empty programme refused by name
         }
     }
 }
@@ -6198,6 +6197,8 @@ impl OpacityKeys {
     pub fn leave_at(&self, s: i64) -> Option<Ease> {
         let n = self.len();
         (1..n).find(|&j| self.tick[j - 1] <= s && s < self.tick[j]).map_or(Some(Ease::Linear), |j| self.leave[j - 1])
+    }
+}
 // ---- STRIARAZORKEYS (LEDGER SR9223): the strict span test and the cut at the marks (named tail block) ----
 impl Timeline {
     /// STRIARAZORKEYS: the clip on `track` that `t` falls strictly inside (`at < t < end`): the one test a razor cut
@@ -6226,6 +6227,8 @@ impl Timeline {
             return Err(EditError::NoClip);
         }
         Ok(tl)
+    }
+}
 // ---- STRIACLIPOFFMORE (LEDGER SR9219): where the programme ends (named tail block) ----
 // [`Timeline::end`] is the editing reach (the seek clamp, the `end` word: an off clip stays reachable); the readers that
 // mean where the programme ends (the play stop, the export span and its marks clamp, the kernel Player's range) read
@@ -6235,6 +6238,8 @@ impl Timeline {
     /// STRIACLIPOFFMORE: the first tick after the last clip that is on (0 when none); [`Timeline::end`] when no clip is off.
     pub fn end_playing(&self) -> i64 {
         self.tracks.iter().flat_map(|t| t.clips.iter()).filter(|c| !c.off).map(|c| c.end()).max().unwrap_or(0)
+    }
+}
 // ---- STRIACLIPSWAPMORE (LEDGER SR9220): a run of clips swaps past a run (named tail block) ----
 // Runs `lo..mid` (E) and `mid..hi` (L) of one track trade order inside the span they fill: L starts where E did, E ends
 // where L did, each run keeps its inner order, gaps and fields (`Clip { at, ..c }`), and the gap between them stays
@@ -6270,6 +6275,7 @@ impl Timeline {
         tl.validate()?;
         Ok(tl)
     }
+}
 // ---- STRIACLIPLABELMORE (LEDGER SR9227): the name a label index reads as (named tail block) ----
 // The inverse of [`clip_label`]: the editor's note, the host face's reel line and the stria-view witness name a label
 // through this one fn.
@@ -6277,7 +6283,7 @@ impl Timeline {
 /// STRIACLIPLABELMORE: label `label`'s [`CLIP_LABELS`] name; `"none"` for 0 (or a label past the palette).
 pub fn clip_label_name(label: u8) -> &'static str {
     usize::from(label).checked_sub(1).and_then(|i| CLIP_LABELS.get(i)).copied().unwrap_or("none")
-
+}
 // ---- STRIACLIPNAME (LEDGER SR9221): a clip's own name, the model and its one op (named tail block) ----
 // A clip may carry a short name of its own ([`Clip::name`], a fixed byte array like [`OpacityKeys`]: `Clip` stays `Copy`),
 // so place, lift, split (both halves), ripple, moves and trims carry it by update syntax and no op edits it. The label
@@ -6334,7 +6340,8 @@ impl Timeline {
         clip_mut(&mut tl, track, idx)?.name = name;
         tl.validate()?;
         Ok(tl)
-
+    }
+}
 // ---- STRIATIMELINEINFO (LEDGER SR9228): the document's facts, one pure fn pair (named tail block) ----
 // NLE-TIMELINE-INFO. [`Timeline::info`] counts the document (tracks by kind, clips, the programme length = [`Timeline::end`],
 // the video transitions, the audio crossfades, and per source how many clips use it); [`Timeline::reel_places`] lists where
@@ -6383,7 +6390,8 @@ impl Timeline {
             v.extend(ats.into_iter().map(|a| (ti, a)));
         }
         v
-
+    }
+}
 // ---- STRIATRANSITIONALLMORE (LEDGER SR9236): a track's label by kind and number (named tail block) ----
 // `V<n>` / `A<n>`: the kind letter plus [`Timeline::track_number`] (the number within the kind), what a person reads on
 // a message row. A sibling arc builds the same fn with this name and signature: the fold keeps ONE.
@@ -6395,6 +6403,8 @@ impl Timeline {
             (Some(t), Some(n)) => alloc::format!("{}{n}", if t.kind == Kind::Video { "V" } else { "A" }),
             _ => String::from("?"),
         }
+    }
+}
 // ---- STRIATRACKLOCKKERNEL (LEDGER SR9241): the locked-tracks line both faces print (named tail block) ----
 // The ONE wording of the locked tracks (moved from stria's nle_face, SR9226): the host face's note after a `track-lock`
 // word and the kernel Player's `[nle] edit` line after its lock key. Each locked track by its kind (`V` / `A`) and number

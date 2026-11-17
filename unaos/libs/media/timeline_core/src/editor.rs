@@ -6279,7 +6279,7 @@ pub const HELP: &[(&str, &str)] = &[
     ("delete", "delete the clip and close the gap"),
     ("home", "go to the start"),
     ("end", "go to the end"),
-    ("cancel", "cancel the drag, the export or the loudness measure"),
+    ("cancel", "cancel the drag, the export or the loudness measure, clear the find"), // STRIAFINDKEYS (SR9242): Escape also clears the stored find-clip text (SR9225)
     ("undo", "undo"),
     ("save", "save"),
     ("nudge-", "move the selection one frame earlier"),
@@ -6319,7 +6319,7 @@ pub const HELP: &[(&str, &str)] = &[
     ("history", "list the last undo steps"), ("info", "name the selected clip's source for 5 seconds"), // STRIASOURCEINFOKEY (SR942): the Ctrl+i / Meta+i row
     ("snap", "drag snap on / off (Alt: this drag only)"), // STRIASNAPMORE (SR952)
     ("bright-", "brightness down one step"), ("bright+", "brightness up one step"), ("contrast-", "contrast down one step"), ("contrast+", "contrast up one step"), ("sat-", "saturation down one step"), ("sat+", "saturation up one step"), // STRIAGRADEMORE (SR957): the grade keys' phrases
-    ("opacity-", "selection 10 % more transparent"), ("opacity+", "selection 10 % more opaque"), // STRIAOPACITYMORE (SR958)
+    ("opacity-", "selection 10 % more transparent"), ("opacity+", "selection 10 % more opaque"), ("clip-off", "switch the selection off / on"), // STRIACLIPOFFMORE (SR9219); STRIAOPACITYMORE (SR958)
     ("pan-", "pan the clip one eighth left"), ("pan", "centre the clip's pan"), ("pan+", "pan the clip one eighth right"), // STRIAPANMORE (SR959): the Alt pan keys' phrases
     ("meters-reset", "clear the meters' clip caps and peak holds"), // STRIAMETERSMORE (SR962)
     ("roll-tool", "roll tool on / off: drag a clip edge to roll its cut"), // STRIAROLLMORE (SR954)
@@ -6340,7 +6340,7 @@ pub const HELP: &[(&str, &str)] = &[
     ("src-prev", "source one frame back"),
     ("src-next", "source one frame on"),
     ("src-in", "source in at its playhead"),
-    ("src-out", "source out at its playhead"),
+    ("src-out", "source out at its playhead"), ("match", "load the timeline frame into the source (match frame)"), ("match-back", "go to where the source frame is used"), // STRIAMATCHKEYS (SR9235): match / match-back as Alt chords (file tail)
     ("dur-", "the clip's transition (its head, else its fade to black) one frame shorter"), ("dur+", "the clip's transition (its head, else its fade to black) one frame longer"), // STRIAKDUR (SR9089)
     ("env", "gain point at the playhead"), ("env-del", "remove the gain point at the playhead"), ("env-", "gain point down one step"), ("env+", "gain point up one step"), // STRIAGAINENVDRAG (SR9082)
     ("enter goto", "go to a typed timecode (Return: go, Escape: cancel)"), // STRIAGOTOMORE (SR9097)
@@ -6358,6 +6358,13 @@ pub const HELP: &[(&str, &str)] = &[
     ("seqrate", "the clip's image sequence: next frame rate"), // STRIAKSEQRATEFACE (SR9151): the `@` key's row
     ("target", "step the insert target track (off, V1, ... , off)"), // STRIAKTARGET (SR9182): moves to timeline_core editor::HELP with SR9128 at the fold
     ("pan-key", "set a pan point at the playhead"), ("pan-unkey", "clear the pan point at the playhead"), // STRIAKPANKEYS (SR9189): the pan point keys' phrases
+    ("track-lock", "lock / unlock the selected clip's track"), // STRIATRACKLOCKALL (SR9226)
+    ("split-all", "cut every track at the playhead"), // STRIARAZORKEYS (SR9223)
+    ("split-marks", "cut every track at the export marks"), // STRIARAZORKERNEL (SR9244)
+    ("label", "step the selection's colour label"), // STRIACLIPLABELMORE (SR9227)
+    ("top", "cut each clip under the playhead before it"), ("tail", "cut each clip under the playhead after it"), ("top-ripple", "cut before the playhead and close the gap"), ("tail-ripple", "cut after the playhead and close the gap"), ("extend-in", "extend the selection's start to the playhead"), ("extend-out", "extend the selection's end to the playhead"), // STRIATOPTAILKEYS (SR9232)
+    ("dup", "duplicate the selection after its last clip"), ("dup-ripple", "duplicate the selection, pushing later clips on"), // STRIACLIPDUPMORE (SR9230): the dup chords' phrases
+    ("find-next", "next clip of the last find-clip"), ("find-prev", "previous clip of the last find-clip"), // STRIAFINDKEYS (SR9242)
     ("help", "show / hide this help"),
     ("seek-", "seek back a step"), ("seek+", "seek forward a step"), // STRIAKHELPTRANSPORT (SR9147): the Player's Left / Right, its transport route's seek (file tail)
 ];
@@ -7779,7 +7786,8 @@ mod striaentryusage_tests {
         for (w, u) in [("size", SIZE_USAGE), ("kind", KIND_USAGE), ("ease", EASE_USAGE), ("mark", MARK_USAGE), ("rtrim", RTRIM_USAGE), ("slip", SLIP_USAGE), ("slide", SLIDE_USAGE)] {
             assert!(u.starts_with(&alloc::format!("{w} ")), "{u}");
         }
-
+    }
+}
 // ---- STRIAMATCHREVERSE (LEDGER SR9224): match back from the source playhead to the timeline (named tail block) ----
 // NLE-MATCH-FRAME-REVERSE: the word `match-back` is the way back from `match`: it moves the TIMELINE playhead to where the
 // loaded source frame is used. The stops are the clips of the loaded reel, on every track, whose source range holds the
@@ -7901,7 +7909,8 @@ mod striamatchreverse_tests {
         st.seek(15);
         assert_eq!(st.verb(" match-back "), Some(Err(EditError::NoSource)));
         assert_eq!(st.verb("match"), Some(Ok(())));
-
+    }
+}
 // ---- STRIATRANSITIONALL (LEDGER SR9217): every selected cut's transition, on and off (named tail block) ----
 // `transition-all [<kind>] [<ticks>]` rides THE verb dispatch both faces call: every cut between two butted selected
 // clips of a VIDEO track gets `Timeline::add_transition` (the one op, which validates each cut), folded over one value
@@ -8017,7 +8026,8 @@ impl EditorState {
             }),
             _ => None,
         }
-
+    }
+}
 // ---- STRIATRACKLOCKALL (LEDGER SR9226): track-lock all / none / others (named tail block) ----
 // The parent's `track_lock` takes three more labels (none of them a channel word): `all` locks every track, `none` unlocks
 // every track, `others` locks every track but the selected clip's track and unlocks that one (the sync-lock before a ripple;
@@ -8085,7 +8095,8 @@ mod striatargetheader_tests {
         assert_eq!(st.target, Some(2), "redo: down again");
         assert_eq!(st.verb("track- A"), Some(Ok(())));
         assert_eq!(st.target, None, "its track went: no target");
-
+    }
+}
 // ---- STRIARAZORKEYS (LEDGER SR9223): `split-marks` cuts every track at the in and out marks in one commit (named tail block) ----
 // `Timeline::split_marks` (THE `split_many` at each set mark on the running value) through the ONE `commit` (one undo
 // step); then every clip lying wholly between the marks (the in mark, else 0; the out mark, else the end) is the set, so a
@@ -8106,6 +8117,8 @@ impl EditorState {
         }
         self.select_many(&picks, false);
         Ok(())
+    }
+}
 // ---- STRIACLIPSWAPMORE (LEDGER SR9220): the selection as one run (named tail block) ----
 // The swap words move the whole selection when it is ONE run: every pick on one track, the indices consecutive.
 impl EditorState {
@@ -8115,6 +8128,8 @@ impl EditorState {
         let &(t, lo) = self.set.first()?;
         let one = self.set.iter().enumerate().all(|(k, &(tt, ii))| tt == t && ii == lo + k);
         one.then_some((lo, lo + self.set.len() - 1))
+    }
+}
 // ---- STRIACLIPLABELMORE (LEDGER SR9227): the bare select-label and the label words' note (named tail block) ----
 // A bare `select-label` selects every clip sharing the PRIMARY selected clip's label (no primary `EditError::NoClip`,
 // an unlabelled primary `EditError::NoLabel`). `label_note` is THE line a successful label word reads as, for any face:
@@ -8135,7 +8150,8 @@ impl EditorState {
         let n = self.set.len();
         let clips = if n == 1 { "clip" } else { "clips" };
         Some(if word == "label" { alloc::format!("label: {name} on {n} {clips}") } else { alloc::format!("select-label: {n} {clips} of {name}") })
-
+    }
+}
 // ---- STRIASELECTMORE (LEDGER SR9231): select-invert / -under / -same and the select note (named tail block) ----
 // Three more view words gather their picks for SR9216's one road (`select_fwd_verb`: nothing matching is
 // `EditError::Select` before the selection is touched, else `select_many(picks, false)`, no commit): `select-invert` every
@@ -8184,7 +8200,8 @@ impl EditorState {
             }
             ts => alloc::format!("{v}: {n} {clips} on {} tracks", ts.len()),
         }
-
+    }
+}
 // ---- STRIATOPTAILKEYS (LEDGER SR9232): extend-in / extend-out to the playhead through the trim ops (named tail block) ----
 // The opposite edit of `top` / `tail`: `extend-in` moves each selected clip's in edge back TO the playhead when the playhead
 // lies BEFORE the clip, `extend-out` its out edge on TO the playhead when it lies AFTER it, growing the clip into its source
@@ -8229,7 +8246,8 @@ impl EditorState {
             _ => return None,
         };
         Some(self.extend(edge))
-
+    }
+}
 // ---- STRIACLIPDUPMORE (LEDGER SR9230): a dup carries the joins between its copied neighbours (named tail block) ----
 // A transition or an explicit audio crossfade on a cut BETWEEN two set neighbours (butted on one track, both in the set)
 // is laid again on the copies' cut, `cut + delta` (the copies keep the set's layout, so that cut is a cut again), through
@@ -8354,7 +8372,8 @@ mod striaclipdupmore_tests {
         st.select_many(&[(0, 0), (0, 1)], false);
         assert_eq!(st.verb("dup"), Some(Err(EditError::Handle)));
         assert_eq!((st.timeline == tl0, st.undo_depth()), (true, 0));
-
+    }
+}
 // ---- STRIACLIPNAME (LEDGER SR9221): the selected clip's name from the editor through the one commit (named tail block) ----
 // `clip-name <text>` (bare `clip-name` clears) rides THE verb dispatch both faces call: the primary selected clip named
 // through `Timeline::set_name` as ONE commit (one undo step; `edl::write` keeps it as `* UNA NAME`). Refused by name: no
@@ -8417,6 +8436,8 @@ mod striaentryusagekernel_tests {
         for w in ["split", "size+", "goto", "in", ""] {
             assert_eq!(usage_of(w), None, "{w}");
         }
+    }
+}
 // ---- STRIAFADEBOTH (LEDGER SR9233): both fades of the selection in one word (named tail block) ----
 // `fade-both <frames|tc>` sets BOTH fades of every clip of NLE2c's `set` to the same length through SR906's
 // [`EditorState::fades_set`] (ONE commit, refused whole by `Timeline::set_fades`'s `EditError::Fade`); `fade-both 0` and
@@ -8521,7 +8542,9 @@ impl EditorState {
             alloc::format!("transition-none: {n} {cuts} lost a transition")
         } else {
             alloc::format!("transition-all: {n} {cuts} gained a transition")
-
+        }
+    }
+}
 // ---- STRIASNAPSHOT (LEDGER SR9239): named versions of the timeline inside one session (named tail block) ----
 // `snapshot <name>` keeps the current timeline under a name: a view word, no commit (undo, redo and the timeline unchanged);
 // a second snapshot of one name replaces it and becomes the newest; a full store drops the oldest. `snapshot-restore <name>`

@@ -120,7 +120,7 @@ impl RenderSink for OneFrame {
 /// The frame tick `t` shows: `stria::nle::render` of `t..t+1` over the video tracks (the audio is not this face's).
 /// `None` when nothing on the timeline sizes a frame there.
 pub fn preview(tl: &Timeline, sources: &Sources, t: i64) -> Result<Option<Still>, RenderError> {
-    let video = video_of(tlplaying().into_owned); // STRIAPERFMORE (SR974): the one video projection the still depends on (file tail); STRIACLIPOFFMORE (SR9219): the preview's one copy is the playing view (timeline_core `Timeline::playing`)
+    let video = video_of(&tl.playing()); // STRIAPERFMORE (SR974): the one video projection the still depends on (file tail); STRIACLIPOFFMORE (SR9219): the preview's one copy is the playing view (timeline_core `Timeline::playing`)
     if video.tracks.is_empty() {
         return Ok(None);
     }
@@ -243,7 +243,7 @@ impl Face {
     /// `labels`: name the clips through the host font stack (off for a golden).
     pub fn new(state: EditorState, sources: Sources, canvas: (u32, u32), order: PixelOrder, labels: bool) -> Face {
         let labels = labels.then(|| TextStyle::new(&["sans"], 11.0));
-        let lost = sources.seq_lost(); Face { clean: state.timeline.clone(), doc_path: None, state, sources: std::sync::Arc::new(sources), export: None, canvas, order, playing: false, labels, still: None, last_error: lost, note: None, rate: 1, drag: None, drag_shown: DragShown::default(), pointer: None, buttons: false, wheel: 0.0, view: None, trans_still: None, meters: MixMeters::default(), surface: None, split: None, play: PlayAudio::default(), help: false, hover_ticks: None, frame_saved: None, peaks: WavePeaks::default(), tc: None, slip_view: None, loudness: None, meter_hold: MeterHold::default(), help_query: None, info: None, export_queue: std::collections::VecDeque::new(), snap_off: false, autosave: Autosave::default(), keymap: Keymap::default(), proxy: None, reel_paths: Vec::new(), zoom_fit: None, pcache: PreviewCache::default(), proxy_queue: Vec::new(), proxy_hold: None, lcache: LabelCache::default(), xform_note: None, export_preset: None, preset_note: None, roll_tool: false, slip_hold: None, crop_drag: None, watched: Vec::new(), scan: NormalizeScan::default(), ripple_all: false, headers: None, xform_drag: None, sources_gen: 0, reloaded: Vec::new(), entry: None, xform_at: None, src_scrub: None, entry_ed: EntryEd::default(), watch_at: None, xform_cursor: "default", stack_paint: None, watch_seen: WatchSeen::default(), keys: keys_builtin(), seq_hole_cache: None, last_export: None, src_snap: SrcSnap::default(), bin_view: Default::default(), find_text: false }.source_mon_opened() // STRIASEQPATH (SR9144): a document sequence pattern that failed to open is on the message row (nle.rs `Sources::seq_lost`); STRIASOURCEKEPT (SR9206): the document's saved source monitor loaded (file tail)
+        let lost = sources.seq_lost(); Face { clean: state.timeline.clone(), doc_path: None, state, sources: std::sync::Arc::new(sources), export: None, canvas, order, playing: false, labels, still: None, last_error: lost, note: None, rate: 1, drag: None, drag_shown: DragShown::default(), pointer: None, buttons: false, wheel: 0.0, view: None, trans_still: None, meters: MixMeters::default(), surface: None, split: None, play: PlayAudio::default(), help: false, hover_ticks: None, frame_saved: None, peaks: WavePeaks::default(), tc: None, slip_view: None, loudness: None, meter_hold: MeterHold::default(), help_query: None, info: None, export_queue: std::collections::VecDeque::new(), snap_off: false, autosave: Autosave::default(), keymap: Keymap::default(), proxy: None, reel_paths: Vec::new(), zoom_fit: None, pcache: PreviewCache::default(), proxy_queue: Vec::new(), proxy_hold: None, lcache: LabelCache::default(), xform_note: None, export_preset: None, preset_note: None, roll_tool: false, slip_hold: None, crop_drag: None, watched: Vec::new(), scan: NormalizeScan::default(), ripple_all: false, headers: false, xform_drag: None, sources_gen: 0, reloaded: Vec::new(), entry: None, xform_at: None, src_scrub: None, entry_ed: EntryEd::default(), watch_at: None, xform_cursor: "default", stack_paint: None, watch_seen: WatchSeen::default(), laid: None, keys: keys_builtin(), seq_hole_cache: None, last_export: None, src_snap: SrcSnap::default(), bin_view: Default::default(), find_text: None }.source_mon_opened() // STRIASEQPATH (SR9144): a document sequence pattern that failed to open is on the message row (nle.rs `Sources::seq_lost`); STRIASOURCEKEPT (SR9206): the document's saved source monitor loaded (file tail)
     }
     /// The preview frame of the last [`Face::frame`].
     pub fn still(&self) -> Option<&Still> {
@@ -251,7 +251,7 @@ impl Face {
     }
     /// One message from the surface or the buttons; true when the canvas must be repainted.
     pub fn on(&mut self, msg: &SMessage) -> bool {
-        if let Some(r) = self.xform_split_pointer(msg) { return r; } if let Some(r) = self.bin_input(msg) { return r; } if let Some(r) = self.preview_meter_input(msg) { return r; } if let Some(r) = self.crop_drag_on(msg) { return r; } if let Some(r) = self.xform_drag_on(msg) { return r; } if let Some(r) = self.preview_history_input(msg) { return r; } if let Some(r) = self.source_scrub_input(msg) { return r; } if let Some(r) = self.source_ruler_input(msg) { return r; } if let Some(r) = self.source_drag_input(msg) { return r; } if !self.takes(msg) { return false; } self.laid_clear(msg)xform_note = None; self.preset_note = None; self.; self.clear_note(msg); self.watch_sources(Some(msg)); if let Some(r) = self.on_preview_resize(msg) { return r; } if let Some(r) = self.help_input(msg) { return r; } if let Some(r) = self.clipboard_key(msg) { return r; } if let Some(r) = self.help_type_input(msg) { return r; } if let Some(r) = self.history_pick(msg) { return r; } if let Some(r) = self.entry_input(msg) { return r; } // STRIAPASTEKEYS (SR921): BrowserCopy / BrowserPaste reach Face::key as the Ctrl+c / Ctrl+v chords (file tail); NLE2-SPLIT (SR339): the preview Surface's resize; SURFACEID (SR332): another Surface's pointer is not this face's; STRIAPROJECTBIN (SR885): the bin Surface's pointer first (file tail); STRIATRACKGAINTHREE (SR9024): an acting input clears the note (file tail); STRIATITLESTYLEFACE (SR9077): an input clears the note (file tail); STRIASOURCEDRAG (SR9081): the split preview Surface's source drag (file tail); STRIAXFORMALIGNED (SR9126): the split preview Surface's pointer kept for the hover (file tail)
+        if let Some(r) = self.xform_split_pointer(msg) { return r; } if let Some(r) = self.bin_input(msg) { return r; } if let Some(r) = self.preview_meter_input(msg) { return r; } if let Some(r) = self.crop_drag_on(msg) { return r; } if let Some(r) = self.xform_drag_on(msg) { return r; } if let Some(r) = self.preview_history_input(msg) { return r; } if let Some(r) = self.source_scrub_input(msg) { return r; } if let Some(r) = self.source_ruler_input(msg) { return r; } if let Some(r) = self.source_drag_input(msg) { return r; } if !self.takes(msg) { return false; } self.laid_clear(msg); self.xform_note = None; self.preset_note = None; self.clear_note(msg); self.watch_sources(Some(msg)); if let Some(r) = self.on_preview_resize(msg) { return r; } if let Some(r) = self.help_input(msg) { return r; } if let Some(r) = self.clipboard_key(msg) { return r; } if let Some(r) = self.help_type_input(msg) { return r; } if let Some(r) = self.history_pick(msg) { return r; } if let Some(r) = self.entry_input(msg) { return r; } // STRIAPASTEKEYS (SR921): BrowserCopy / BrowserPaste reach Face::key as the Ctrl+c / Ctrl+v chords (file tail); NLE2-SPLIT (SR339): the preview Surface's resize; SURFACEID (SR332): another Surface's pointer is not this face's; STRIAPROJECTBIN (SR885): the bin Surface's pointer first (file tail); STRIATRACKGAINTHREE (SR9024): an acting input clears the note (file tail); STRIATITLESTYLEFACE (SR9077): an input clears the note (file tail); STRIASOURCEDRAG (SR9081): the split preview Surface's source drag (file tail); STRIAXFORMALIGNED (SR9126): the split preview Surface's pointer kept for the hover (file tail)
         match msg {
             SMessage::Input { target, text } if target == SURFACE => self.verb(text), SMessage::ConsoleInput(q) => self.help_field(q), // STRIAHELPMORE (SR977): the bar's help query field, its Enter (file tail)
             SMessage::BrowserClick(x, y, _) if !self.buttons => self.click(*x, *y),
@@ -368,9 +368,7 @@ pub async fn serve(bus: Synapse, mut rx: tokio::sync::broadcast::Receiver<SMessa
                 Err(RecvError::Lagged(_)) => continue,
                 Err(RecvError::Closed) => break,
             },
-            _ = clock.tick(), if face.playing || face.exporting() || face.hover_pending() || face.autosave_pending() || face.info_pending() || face.meter_hold_pending() || face.loudness_pending() || face.slip_due() || face.thumbs_pending() || face.proxying() || face.scrub_pending() || face.normalizing() => { // STRIAPROXYIDLEWAKE (SR9153): watched reels wake on their own 1 s arm, not this clock; STRIATHUMBNAILS (SR839): and heads left undecoded; STRIAPROXYMEDIA (SR882): and a running proxy job; STRIAINFOREELHOVERDELAY (SR789): and a counting hover dwell; NLEFACEEXPORT (SR694): the clock also paints a running export's band; STRIAAUDIOSCRUBNEXT (SR988): and a refused scrub step owed its sound; STRIAPROXYWORKERSCAN (SR9132): and watched reel paths (the idle watch)
-                if face.tick() | face.export_tick() | face.thumbs_pending() | face.slip_tick() | face.loudness_tick() | face.autosave_tick() | face.proxy_tick() | face.normalize_tick() | face.normalize_progress() { // STRIAPROXYIDLEWAKE (SR9153): the idle watch moved to its own arm; STRIATHUMBNAILS (SR839): an idle face paints its remaining heads on the clock // STRIAPROXYMEDIA (SR882): a finished proxy attaches and repaints; STRIANORMALIZELUFSMORE (SR9086): a running clip measure's progress line (file tail); STRIAPROXYWORKERSCAN (SR9132): an idle reload repaints, a quiet scan does not
-            _ = clock.tick(), if face.playing || face.hover_pending() || face.busy("") => { // STRIAWITNESSWAIT (SR9222): the background work is the one list `Face::busy` reads; STRIAPROXYIDLEWAKE (SR9153): watched reels wake on their own 1 s arm, not this clock; STRIATHUMBNAILS (SR839): and heads left undecoded; STRIAPROXYMEDIA (SR882): and a running proxy job; STRIAINFOREELHOVERDELAY (SR789): and a counting hover dwell; NLEFACEEXPORT (SR694): the clock also paints a running export's band; STRIAINFOREELHOVERDELAY (SR789): and a counting hover dwell; NLEFACEEXPORT (SR694): the clock also paints a running export's band
+            _ = clock.tick(), if face.playing || face.hover_pending() || face.busy("") || face.autosave_pending() || face.info_pending() || face.meter_hold_pending() || face.slip_due() || face.scrub_pending() => { // fold: the clock's sibling waits (SR789 .. SR988) beside busy; // STRIAWITNESSWAIT (SR9222): the background work is the one list `Face::busy` reads; STRIAPROXYIDLEWAKE (SR9153): watched reels wake on their own 1 s arm, not this clock; STRIATHUMBNAILS (SR839): and heads left undecoded; STRIAPROXYMEDIA (SR882): and a running proxy job; STRIAINFOREELHOVERDELAY (SR789): and a counting hover dwell; NLEFACEEXPORT (SR694): the clock also paints a running export's band; STRIAINFOREELHOVERDELAY (SR789): and a counting hover dwell; NLEFACEEXPORT (SR694): the clock also paints a running export's band
                 if face.clock_tick() { // STRIAWITNESSWAIT (SR9222): the one clock body, `Face::clock_tick`, the witness's `wait` calls too; STRIAPROXYIDLEWAKE (SR9153): the idle watch moved to its own arm; STRIAPROXYMEDIA (SR882): a finished proxy attaches and repaints; STRIATHUMBNAILS (SR839): an idle face paints its remaining heads on the clock; STRIANORMALIZELUFSMORE (SR9086): a running clip measure's progress line (file tail)
                     for m in face.frames() { bus.fire(m); } if let Some(c) = face.cursor_changed() { bus.fire(c); } // STRIABANDCURSORS (SR9167): a played tick refreshes the cursor without a pointer message (file tail)
                 }
@@ -2617,13 +2615,6 @@ fn slipslide_word(v: &str) -> Option<String> { timeline_core::editor::slipslide_
 // its release (or click) dismisses; a key the face does not bind (a bare modifier, GTK's `Shift+question`) leaves it shown.
 // Owed: NLE5D-KEYS-HELP-KERNEL (the kernel Player paints the same table from EDIT_KEYS), NLE5D-KEYS-HELP-BUTTON (a `?` button).
 
-    ("track-lock", "lock / unlock the selected clip's track"), // STRIATRACKLOCKALL (SR9226)
-    ("split-all", "cut every track at the playhead"), // STRIARAZORKEYS (SR9223)
-    ("split-marks", "cut every track at the export marks"), // STRIARAZORKERNEL (SR9244)
-    ("label", "step the selection's colour label"), // STRIACLIPLABELMORE (SR9227)
-    ("top", "cut each clip under the playhead before it"), ("tail", "cut each clip under the playhead after it"), ("top-ripple", "cut before the playhead and close the gap"), ("tail-ripple", "cut after the playhead and close the gap"), ("extend-in", "extend the selection's start to the playhead"), ("extend-out", "extend the selection's end to the playhead"), // STRIATOPTAILKEYS (SR9232)
-    ("dup", "duplicate the selection after its last clip"), ("dup-ripple", "duplicate the selection, pushing later clips on"), // STRIACLIPDUPMORE (SR9230): the dup chords' phrases
-    ("find-next", "next clip of the last find-clip"), ("find-prev", "previous clip of the last find-clip"), // STRIAFINDKEYS (SR9242)
 pub use timeline_core::editor::{HELP, help_phrase}; // STRIAKHELP (SR9128): the phrases and their lookup live in timeline_core, the one table the kernel Player reads too (file tail)
 /// NLE5DKEYSHELP (SR744): the help's inset from the band's top and left (px).
 const HELP_PAD: f32 = 4.0;
@@ -4416,7 +4407,7 @@ impl Face {
     /// `None` for a reel with nothing to say. THE one formatter `reel_line` and `info` read.
     pub fn clip_reel_line(&self, c: Clip) -> Option<String> {
         let s = self.pcache.summary(&self.sources, c.src); // STRIAPERFPREVIEWCACHE (SR918): read once per reel (file tail)
-        let name = self.state.timeline.source(c.src).map_or_else(|| c.src.0.to_string(), |x| x.reel.clone());
+        let name = self.state.timeline.source(c.src).map_or_else(|| c.src.0.to_string(), |x| x.reel.clone()); let name = format!("{}{}", reel_named(&c, name), label_tag(&c)); // STRIACLIPNAME (SR9221): a named clip reads `<name> (<reel>)`; STRIACLIPLABELMORE (SR9227): a labelled clip names its label (file tail)
         reel_words(name, s, grade_note(c.grade)) // STRIAGRADEMORE (SR957): the summary-less arm (file tail); STRIAGRADEFACE (SR899): the clip's grade while not identity
     }
     /// STRIASOURCEINFO (SR875): the `info` word: the selected clip's reel line as `info: <reel>: <summary>`, standing
@@ -4978,7 +4969,7 @@ impl Face {
     /// STRIAAUTOSAVE (SR883): an autosave is owed (dirty and unwritten) or owed removal (clean with one written): `serve`
     /// runs its clock. Never without a document path.
     pub fn autosave_pending(&self) -> bool {
-        if self.doc_path.is_none() { let _ = self.scan_see("normalize", self.sources_gen, &[]); // STRIAWITNESSWAIT (SR9222): a synchronous measure reads at the current generation: a fresh verdict (file tail)
+        if self.doc_path.is_none() {
             return false;
         }
         if self.dirty() { self.autosave.written.as_ref() != Some(&self.state.timeline) } else { self.autosave.written.is_some() }
@@ -5462,7 +5453,7 @@ impl Face {
     fn bin_click(&mut self, x: f64, y: f64) -> bool {
         let Some(b) = self.bin() else { return false };
         let tl = &self.state.timeline;
-        let Some(i) = view::bin_hit_from(tl, b.canvas.0, b.canvas.1, b.top, x, y, Some(&self.bin_view), Some(&(|id: timeline_core::SourceId| self.bin_facts(id)) as &dyn Fn(timeline_core::SourceId) -> Option<String>)) else { return self.bin_header_click(x, y) }; if let Some(e) = self.bin_lost_at(x, y) { self.last_error = Some(e); return true; } self.bin_lay(i, None) // STRIABINSCROLL (SR939): the hit shifted by the bin's first shown row; a reel on no track laid by its media's kind (file tail); STRIABINTHREE (SR9025): the whole reel through the one lay fn (file tail); STRIABINSORT (SR9214): the slot read through the shown order (file tail); STRIABINSORTMORE (SR9240): the header slot cycles the order (file tail)
+        let Some(i) = view::bin_hit_from(tl, b.canvas.0, b.canvas.1, b.top, x, y) else { return self.bin_header_click(x, y) }; if let Some(e) = self.bin_lost_at(x, y) { self.last_error = Some(e); return true; } self.bin_lay(i, None) // STRIABINSCROLL (SR939): the hit shifted by the bin's first shown row; a reel on no track laid by its media's kind (file tail); STRIABINTHREE (SR9025): the whole reel through the one lay fn (file tail); STRIABINSORT (SR9214): the slot read through the shown order (file tail); STRIABINSORTMORE (SR9240): the header slot cycles the order (file tail)
     }
     /// The bin's pixels (`Role::Bin`): timeline_core view's `paint_bin`, the labels through [`Labels`].
     fn paint_bin(&self) -> Vec<u8> {
@@ -9118,7 +9109,7 @@ impl Face {
     /// The peak of the selected clip `c` (track `track`) over source time `ns` at the mix's rate: `Ok(Some)` measured
     /// here, `Ok(None)` a scan started on its own thread (served face), `Err` a refusal by name (`busy`, `no audio`, the decode error).
     fn normalize_peak(&mut self, track: usize, c: Clip, ns: std::ops::Range<i64>, target: i32, os: u32) -> Result<Option<f32>, String> {
-        if !self.scan.thread {
+        if !self.scan.thread { let _ = self.scan_see("normalize", self.sources_gen, &[]); // STRIAWITNESSWAIT (SR9222): a synchronous measure reads at the current generation: a fresh verdict (file tail)
             return crate::nle::peak_mix(&self.sources, c.src, ns, os).map_err(|e| e.to_string())?.ok_or_else(|| "no audio".to_string()).map(Some);
         }
         if self.scan.job.is_some() {
@@ -10014,7 +10005,7 @@ impl Face {
         if self.state.timeline.tracks.get(track).map(|t| t.kind) != Some(Kind::Audio) {
             return Err("not an audio clip".to_string());
         }
-        if !self.scan.thread {
+        if !self.scan.thread { let _ = self.scan_see("normalize", self.sources_gen, &[]); // STRIAWITNESSWAIT (SR9222): a synchronous measure reads at the current generation: a fresh verdict (file tail)
             let r = normalize_lufs_read(&self.state.timeline, track, index, &self.sources, None, target).map_err(|e| e.to_string())?.ok_or_else(|| "no audio".to_string())?; // STRIANORMALIZEPEAKCANCEL (SR9120): a second pass near the gate (file tail)
             return self.normalize_lufs_finish(r, target);
         }
@@ -11157,7 +11148,7 @@ impl Face {
     /// (unserved) or on one thread clip by clip (served: `measuring`, `busy` while a scan runs).
     fn normalize_lufs_many(&mut self, target: i32) -> Option<Result<String, String>> {
         let clips = self.normalize_set()?;
-        if !self.scan.thread {
+        if !self.scan.thread { let _ = self.scan_see("normalize", self.sources_gen, &[]); // STRIAWITNESSWAIT (SR9222): a synchronous measure reads at the current generation: a fresh verdict (file tail)
             let mut rs = Vec::with_capacity(clips.len());
             for &((t, i), _) in &clips {
                 match normalize_lufs_read(&self.state.timeline, t, i, &self.sources, None, target) { // STRIANORMALIZEPEAKCANCEL (SR9120): a second pass near the gate (file tail)
@@ -11196,7 +11187,7 @@ impl Face {
         let clips = self.normalize_set()?;
         let tb = self.state.timeline.tb;
         let spans: Vec<(timeline_core::SourceId, std::ops::Range<i64>)> = clips.iter().map(|(_, c)| (c.src, tb.to_ns(c.src_in)..tb.to_ns(c.src_out))).collect();
-        if !self.scan.thread {
+        if !self.scan.thread { let _ = self.scan_see("normalize", self.sources_gen, &[]); // STRIAWITNESSWAIT (SR9222): a synchronous measure reads at the current generation: a fresh verdict (file tail)
             let mut ps = Vec::with_capacity(spans.len());
             for (src, ns) in &spans {
                 match crate::nle::peak_mix(&self.sources, *src, ns.clone(), os) {
@@ -15016,7 +15007,8 @@ mod striaentryusage_tests {
         let half = st.width(s) / 2.0;
         let e = elide_hint(&st, s, half);
         assert!(e.ends_with(ENTRY_ELLIPSIS) && st.width(&e) <= half && s.starts_with(e.trim_end_matches(ENTRY_ELLIPSIS)), "{e}");
-
+    }
+}
 // ---- STRIAMATCHREVERSE (LEDGER SR9224): `match-back` on the face (named tail block) ----
 // SR9201 owed NLE-MATCH-FRAME-REVERSE. `match-back` (timeline_core's word, VERBS before `help`) selects the next clip of
 // the loaded reel that uses the source playhead tick and seeks the timeline playhead to where it shows it. No new face
@@ -15048,7 +15040,8 @@ mod striamatchreverse_tests {
         assert!(f.verb("match-back"));
         assert_eq!(f.last_error.as_deref(), Some("match-back: no such source"));
         assert_eq!(f.state.playhead, 15);
-
+    }
+}
 // ---- STRIAWITNESSWAIT (LEDGER SR9222): the face's background work by kind, and the one clock tick (named tail block) ----
 // `serve`'s clock guard listed the pending predicates inline and its body the ticks inline, and the stria-view witness had
 // no token that waits for an export, proxy, normalize, loudness measure or thumbnail decode to end. RULES:
@@ -15079,7 +15072,9 @@ impl Face {
     /// STRIAWITNESSWAIT (SR9222): one tick of the face clock (`serve`'s body): playback / hover, the export, the loudness
     /// measure, the normalize scan and its progress, the proxy job, the thumbnails; true when the face should repaint.
     pub fn clock_tick(&mut self) -> bool {
-        self.tick() | self.export_tick() | self.loudness_tick() | self.normalize_tick() | self.normalize_progress() | self.proxy_tick() | self.thumbs_pending()
+        self.tick() | self.export_tick() | self.loudness_tick() | self.normalize_tick() | self.normalize_progress() | self.proxy_tick() | self.thumbs_pending() | self.slip_tick() | self.autosave_tick() // fold: the clock's sibling ticks (the old serve body)
+    }
+}
 // ---- STRIATRANSITIONALL (LEDGER SR9217): a refused `transition-all` names its first refused cut (named tail block) ----
 // `transition-all [<kind>] [<ticks>]` goes through timeline_core's ONE verb dispatch (one commit); when the add op refuses
 // a cut, the message row reads `transition-all: cut at V<n> <tick>: <EditError>` (the fold's first refused cut, nothing
@@ -15097,7 +15092,10 @@ impl Face {
                 Some((t, at, why)) => format!("transition-all: cut at {} {at}: {why}", self.state.timeline.track_label(t)), // STRIATRANSITIONALLMORE (SR9236): the track by kind and number
                 None => format!("transition-all: {e}"),
             });
-
+        }
+        Some(true)
+    }
+}
 // ---- STRIABINSORT (LEDGER SR9214): the bin's sort and filter words, the face's view of its bin (named tail block) ----
 // `bin-sort <doc|name|dur|kind>` orders the bin's rows (bare: the next order of the cycle, the button) and `bin-filter
 // <text>` narrows them to the reels whose name or facts contain the text (bare: clears). Both set the face's
@@ -15130,6 +15128,7 @@ impl Face {
         }
         Some(true)
     }
+}
 // ---- STRIATRACKLOCKALL (LEDGER SR9226): every lock word names the locked tracks on the note (named tail block) ----
 // `track-lock [<label> | all | none | others]` (the Lock button, the Ctrl / Cmd+Shift+L chord, a typed word) goes through
 // timeline_core's ONE verb dispatch; a success is the face note `track-lock: V1 A1 locked` (each locked track by its kind
@@ -15184,6 +15183,7 @@ impl Face {
     fn find_cancel(&mut self) -> bool {
         self.find_text.take().is_some()
     }
+}
 // ---- STRIACLIPLABELMORE (LEDGER SR9227): the label words' note and the reel line's label tag (named tail block) ----
 // `label [<w>]` / `select-label [<w>]` go through timeline_core's ONE verb dispatch; a success is the face note
 // timeline_core's `EditorState::label_note` writes (`label: red on 2 clips`, `select-label: 3 clips of red`), a refusal
@@ -15205,10 +15205,12 @@ impl Face {
         }
         Some(true)
     }
+}
 
 /// STRIACLIPLABELMORE: the reel line's tag for `c`'s label: ` [<name>]`, empty for an unlabelled clip.
 fn label_tag(c: &timeline_core::Clip) -> String {
     if c.label == 0 { String::new() } else { format!(" [{}]", timeline_core::clip_label_name(c.label)) }
+}
 // ---- STRIASELECTMORE (LEDGER SR9231): the select words name what they selected (named tail block) ----
 // NLE-SELECT-FWD-NOTE. The six `select-...` words (SR9216's three and SR9231's three) go through timeline_core's ONE verb
 // dispatch (view words: no commit, the document not dirtied); a success is the face note
@@ -15229,6 +15231,7 @@ impl Face {
         }
         Some(true)
     }
+}
 // ---- STRIATOPTAILKEYS (LEDGER SR9232): the KEYS actions that are the editor's top / tail / extend words (named tail block) ----
 // The Alt chords' actions are typed words, not VERBS (no button): `Face::key` hands them to `Face::verb`, whose fallthrough is
 // timeline_core's ONE dispatch (`EditorState::verb`: `top_tail` / `extend`), so a refusal reads `<word>: <EditError>`.
@@ -15236,11 +15239,13 @@ impl Face {
 /// STRIATOPTAILKEYS: a KEYS action that is one of the editor's trim-to-playhead or extend words.
 fn toptail_key(act: &str) -> bool {
     matches!(act, "top" | "tail" | "top-ripple" | "tail-ripple" | "extend-in" | "extend-out")
+}
 // ---- STRIACLIPNAME (LEDGER SR9221): the reel line names a named clip (named tail block) ----
 /// STRIACLIPNAME (SR9221): the reel line's head for clip `c` of reel `reel`: `<name> (<reel>)` when the clip is named
 /// (timeline_core's `Clip::name`), else `<reel>` as before.
 fn reel_named(c: &timeline_core::Clip, reel: String) -> String {
     if c.name.is_empty() { reel } else { format!("{} ({reel})", c.name.as_str()) }
+}
 // ---- STRIATIMELINEINFO (LEDGER SR9228): the `stats` word, the document's facts on the note (named tail block) ----
 // NLE-TIMELINE-INFO. `stats` (VERBS, the `Stats` button) words timeline_core's ONE count (`Timeline::info`) on the face note
 // (SR993's success road): `stats: 3 tracks (2 V, 1 A), 12 clips, 00:00:41:10, 2 transitions, reels 4 used 1 unused (C)`;
@@ -15434,6 +15439,7 @@ impl Face {
         self.decode_off_thread();
         self.scan.thread = true;
     }
+}
 // ---- STRIAEXPORTPRESETWITNESS (LEDGER SR9234): a preset name the witness can carry (named tail block) ----
 /// The save word's name check: a name holding `:` or `,` is refused by name (stria-view's `--do` splits its script on `,`
 /// and each token on `:`, so such a preset could never be run or dropped by token); `None` for a name it can carry.
@@ -15442,7 +15448,7 @@ fn preset_name_refusal(name: &str) -> Option<String> {
         return Some(format!("export-preset save: a preset name may not hold ':' or ',' ({name}): the witness's --do splits on them"));
     }
     None
-
+}
 // ---- STRIANOTEONE (LEDGER SR9243): one success line, one setter, one clear rule (named tail block) ----
 // The face's success line is ONE field, `note` (the laid insert / target lines of SR924 / SR985 and `track-`'s removed line
 // of SR856 / SR955): every writer goes through `set_note`, `laid_clear` (the next taken input: a word, a click, a press, a
@@ -15452,6 +15458,8 @@ impl Face {
     /// THE writer of the success line.
     fn set_note(&mut self, line: Option<String>) {
         self.note = line;
+    }
+}
 // ---- STRIATRANSITIONALLMORE (LEDGER SR9236): the transition-all / transition-none count note (named tail block) ----
 // Both words (now VERBS words, the transport's `All Trans` / `No Trans` buttons) count the selected cuts carrying a
 // transition before the word; a success is the face note timeline_core writes (`EditorState::transition_all_note`:
@@ -15474,6 +15482,10 @@ impl Face {
         }
         if self.last_error.is_none() {
             self.note = Some(self.state.transition_all_note(word, before));
+        }
+        Some(true)
+    }
+}
 // ---- STRIASNAPSHOT (LEDGER SR9239): the snapshot words and their note (named tail block) ----
 // `snapshot <name>` / `snapshot-restore <name>` / `snapshots` (typed words) go through timeline_core's ONE verb dispatch
 // (`EditorState::snapshot` keeps, no commit; `snapshot_restore` puts back, one commit); a success is the face note

@@ -4965,7 +4965,7 @@ fn striatoptail_refusals_change_nothing() {
         }
     }
     println!("striatoptail: at 10 (a cut), 22 (a gap), 13 with A selected -> {}", EditError::NoClip);
-
+}
 // ---- STRIAFINDNEXT (LEDGER SR9225): find walks the same matches backward and names the target's ordinal (named tail block) ----
 
 /// On the STRIACLIPFIND fixture (V1 + A1 holding A[13,23)@0, B[0,10)@10, A[23,33)@25) the walk order of `a` is
@@ -4999,7 +4999,7 @@ fn striafindnext_back_steps_and_ordinals() {
     assert_eq!((st.selection, st.playhead), (Some((1, 0)), 0), "no match: nothing moves");
     assert_eq!((st.timeline == tl, st.undo_depth()), (true, d0), "view-only: no edit, no undo step");
     println!("striafindnext: a fwd 1/4, back 4/4 3/4, fwd 4/4, back from 12 -> 2/4; zz -> (0, 0)");
-
+}
 // ---- STRIARAZORKEYS (LEDGER SR9223): `split-marks` cuts every track at the export marks in one commit (named tail block) ----
 
 /// Marks (12, 28) on SR9205's base (A[13,23)@0, B[0,10)@10, A[23,33)@25 on V1 and A1): one undo step cuts both tracks at
@@ -5050,7 +5050,7 @@ fn striarazorkeys_split_marks_refusals() {
         assert_eq!((st.undo_depth(), &st.timeline), (0, &tl));
     }
     println!("striarazorkeys: no marks -> NoMarks; on cuts -> NoClip; inside a dissolve -> Handle, unchanged");
-
+}
 // ---- STRIACLIPOFFMORE (LEDGER SR9219): the programme's end and the off label (named tail block) ----
 
 /// `end_playing` is `end` with no clip off; a trailing off clip pulls it back to the last clip that is on, a middle off
@@ -5092,7 +5092,7 @@ fn striaclipoffmore_label_says_off() {
     assert_eq!(got, ["A", "A off", "A 50% off", "A"]);
     assert_eq!(off_label(String::from("A"), false), "A");
     println!("striaclipoffmore: labels {got:?}");
-
+}
 // ---- STRIACLIPSWAPMORE (LEDGER SR9220): a run of clips swaps past its neighbour, inner transitions ride (named tail block) ----
 
 /// V1 holding A[0,10)@0, B[20,30)@12 (a 2-tick inner gap) and C = A[40,45)@33.
@@ -5165,6 +5165,7 @@ fn striaclipswapmore_set_words() {
     assert!(st.undo());
     assert_eq!(st.timeline, g.swap_runs(0, 0, 2, 3).unwrap());
     println!("striaclipswapmore: a run of two, two undo steps");
+}
 // ---- STRIACLIPLABELMORE (LEDGER SR9227): the bare select-label and the label words' note (named tail block) ----
 
 /// A bare `select-label` selects every clip sharing the primary's label with no undo step; an unlabelled primary is
@@ -5192,7 +5193,7 @@ fn striacliplabelmore_bare_select_label_and_note() {
     assert_eq!(EditError::NoLabel.to_string(), "the selected clip has no label");
     assert_eq!((timeline_core::clip_label_name(0), timeline_core::clip_label_name(2), timeline_core::clip_label_name(9)), ("none", "red", "none"));
     println!("striacliplabelmore: bare select-label -> 2 clips of red; unlabelled primary -> NoLabel");
-
+}
 // ---- STRIASELECTMORE (LEDGER SR9231): select-invert / -under / -same and the select note (named tail block) ----
 
 /// On SR9216's two video tracks (V1 A[0,10)@0, A[10,20)@10, A[20,30)@20; V2 B[0,10)@5, B[10,20)@20): `select-invert` in
@@ -5298,6 +5299,7 @@ fn striatoptailkeys_extend_refusals_change_nothing() {
         assert_eq!((&st.timeline, st.undo_depth()), (&tl0, 0), "{w} at {ph}");
     }
     println!("striatoptailkeys: NoClip / Overlap / OutOfSource / Negative refused whole");
+}
 // ---- STRIACLIPNAME (LEDGER SR9221): a clip's own name (named tail block) ----
 
 /// `clip-name <text>` names the primary selected clip as ONE commit (the same name again commits nothing), bare
@@ -5364,6 +5366,7 @@ fn striaclipname_refusals() {
     assert_eq!(st.verb("clip-name a\u{7}b"), Some(Err(EditError::Name)));
     assert_eq!((st.undo_depth(), &st.timeline), (d0, &tl), "nothing commits");
     println!("striaclipname: refusals named");
+}
 // ---- STRIATIMELINEINFO (LEDGER SR9228): the document's facts (named tail block) ----
 
 /// `Timeline::info` over `base()` plus an unused reel C and a second clip of A on A1: two tracks (one of each kind), three
@@ -5383,6 +5386,7 @@ fn striatimelineinfo_counts_and_places() {
     let e = Timeline::new(25).info();
     assert_eq!((e.video, e.audio, e.clips, e.end, e.uses.len()), (0, 0, 0, 0, 0));
     println!("striatimelineinfo: 1 V, 1 A, 3 clips, end 20, uses {:?}", i.uses);
+}
 // ---- STRIASNAPSHOT (LEDGER SR9239): named versions of the timeline inside one session (named tail block) ----
 
 /// `snapshot` keeps the timeline with no undo step; after an edit `snapshot-restore` is ONE undo step back to it and `undo`

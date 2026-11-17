@@ -1089,6 +1089,7 @@ fn striakdur_tail_black_step() {
     assert_eq!((st.selection, st.transition), (None, None), "another word only deselects");
     st.gap_select("dur+", 25);
     assert_eq!(st.transition, None);
+}
 // ---- STRIATRANSITIONALL (LEDGER SR9217): `transition-all` / `transition-none` over the selected cuts (named tail block) ----
 
 /// V1 A[0,10)@0 B[0,10)@10 A[20,30)@20 butted, a gap, B[20,30)@40; A1 the same cut list (sources 60 ticks, 25 fps).
