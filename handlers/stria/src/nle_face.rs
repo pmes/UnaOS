@@ -3296,19 +3296,20 @@ impl Face {
 impl Face {
     /// STRIASELECTIONREELS: the `selection-reels` word's note; `None` for any other word.
     fn selection_reels_word(&mut self, v: &str) -> Option<bool> {
-        if v != "selection-reels" {
+        let Some(arg) = selection_reels_arg(v) else {
             return None;
-        }
+        };
+        let (by_track, head) = match arg { Ok(b) => (b, if b { "selection-reels tracks" } else { "selection-reels" }), Err(e) => { self.last_error = Some(e); return Some(true); } }; // STRIASELECTIONREELSTRACK (SR9618): the grouping argument (file tail)
         let tl = &self.state.timeline;
         let clips: Vec<(usize, Clip)> = self.state.set.iter().filter_map(|&(t, i)| tl.tracks.get(t)?.clips.get(i).map(|c| (t, *c))).collect();
         if clips.is_empty() {
-            self.last_error = Some(format!("{v}: nothing selected"));
+            self.last_error = Some(format!("{head}: nothing selected"));
             return Some(true);
         }
         self.last_error = None;
-        let mut buckets: Vec<(Option<timeline_core::SourceId>, usize, i64)> = Vec::new();
-        for (_, c) in &clips {
-            let key = tl.source(c.src).map(|s| s.id);
+        let mut buckets: Vec<(Option<u32>, usize, i64)> = Vec::new(); // STRIASELECTIONREELSTRACK (SR9618): the key holds the source id's `.0` (by reel) or the track index (by track), never both in one call
+        for (t, c) in &clips {
+            let key = if by_track { Some(*t as u32) } else { tl.source(c.src).map(|s| s.id.0) };
             match buckets.iter_mut().find(|b| b.0 == key) {
                 Some(b) => {
                     b.1 += 1;
@@ -3319,8 +3320,9 @@ impl Face {
         }
         let word = |reel: &str, n: usize, total: i64| format!("{reel} {n} clip{} {}", if n == 1 { "" } else { "s" }, selection_tc(tl, total));
         let mut entries: Vec<String> = Vec::new();
-        for s in &tl.sources {
-            if let Some(b) = buckets.iter().find(|b| b.0 == Some(s.id)) {
+        entries.extend((0..tl.tracks.len()).filter(|_| by_track).filter_map(|t| buckets.iter().find(|b| b.0 == Some(t as u32)).map(|b| word(&selection_label(tl, t), b.1, b.2)))); // STRIASELECTIONREELSTRACK (SR9618): by track, in track order
+        for s in tl.sources.iter().filter(|_| !by_track) {
+            if let Some(b) = buckets.iter().find(|b| b.0 == Some(s.id.0)) {
                 entries.push(word(&s.reel, b.1, b.2));
             }
         }
@@ -3328,11 +3330,34 @@ impl Face {
             entries.push(word("?", b.1, b.2));
         }
         let note = if entries.len() > 6 {
-            format!("selection-reels: {}, and {} more", entries[..6].join(", "), entries.len() - 6)
+            format!("{head}: {}, and {} more", entries[..6].join(", "), entries.len() - 6)
         } else {
-            format!("selection-reels: {}", entries.join(", "))
+            format!("{head}: {}", entries.join(", "))
         };
         self.note = Some(note);
         Some(true)
     }
+}
+
+// ---- STRIASELECTIONREELSTRACK (LEDGER SR9618): the selection-reels word's grouping argument (named tail block) ----
+// NLE-SELECTION-REELS-TRACKS. `selection-reels tracks` groups the parent's note by TRACK instead of by reel: the same one
+// bucket pass keyed by the track index, entries `<V1> <n> clip(s) <total>` in track order through the chain's
+// `selection_label` / `selection_tc`, the same cap of six and `, and <k> more` tail, the prefix `selection-reels tracks:`.
+// Any other argument refuses `selection-reels: '<arg>' is not tracks` on the message row, the note left as it was; the
+// bare word is byte-identical. A view word: no commit, no undo step, not dirty. Owed NLE-SELECTION-REELS-TRACKS-KEY (no
+// button or key for the argument form).
+
+/// STRIASELECTIONREELSTRACK: `None` when `v` is not the `selection-reels` word; `Ok(false)` bare (by reel), `Ok(true)` for
+/// `tracks` (by track), `Err(<the refusal>)` for any other argument.
+fn selection_reels_arg(v: &str) -> Option<Result<bool, String>> {
+    let mut words = v.split_whitespace();
+    if words.next() != Some("selection-reels") {
+        return None;
+    }
+    let rest: Vec<&str> = words.collect();
+    Some(match rest.as_slice() {
+        [] => Ok(false),
+        ["tracks"] => Ok(true),
+        _ => Err(format!("selection-reels: '{}' is not tracks", rest.join(" "))),
+    })
 }

@@ -186,6 +186,7 @@ fn token(face: &Face, tok: &str) -> Option<Vec<SMessage>> {
         ["wheel", n] => SMessage::BrowserScroll(0.0, -nle_face::WHEEL_STEP * px(n)?, 0),
         [v] if nle_face::VERBS.contains(v) => SMessage::Input { target: SURFACE.into(), text: v.to_string() },
         [w @ ("kind" | "ease"), arg] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {arg}") }, // NLETRANSITIONFACE (SR691): `kind:W007`, `ease:in`
+        [w @ "selection-reels", arg] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {arg}") }, // STRIASELECTIONREELSTRACK (SR9618): `selection-reels:tracks` (the grouping argument)
         ["help"] => SMessage::Input { target: SURFACE.into(), text: "help".into() }, // NLE5DKEYSHELP (SR744) / NLE5DKEYSHELPBUTTON (SR765): the keys help word and button
         _ => return None,
     };
@@ -1070,5 +1071,26 @@ mod striaselectionreels_tests {
         let pairs: Vec<(&str, &str)> = row.iter().map(|b| match b { TetraNode::Button { id, label, .. } => (id.as_str(), label.as_str()), _ => ("", "") }).collect();
         let at = pairs.iter().position(|p| *p == ("selection-reels", "Selection Reels")).expect("the Selection Reels button");
         assert!(at < pairs.len() - 1 && pairs.last() == Some(&("help", "?")), "{pairs:?}");
+    }
+}
+
+// ---- STRIASELECTIONREELSTRACK (LEDGER SR9618): the `selection-reels:<arg>` token (named tail block) ----
+#[cfg(test)]
+mod striaselectionreelstrack_tests {
+    use super::*;
+
+    /// `--do selection-reels:tracks` names no error and changes nothing; any other argument names the refusal.
+    #[test]
+    fn striaselectionreelstrack_arg_token() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        f.state.select(0, 0).unwrap();
+        f.state.select_add(1, 1).unwrap();
+        let before = f.state.clone();
+        let errors = drive(&mut f, "selection-reels:tracks");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(f.state, before, "a view word: no edit, no step");
+        assert_eq!(drive(&mut f, "selection-reels:bogus"), vec![String::from("selection-reels: 'bogus' is not tracks")]);
+        assert_eq!(f.state, before, "a refusal: no edit, no step");
     }
 }

@@ -3953,3 +3953,44 @@ fn striaselectionreels_face_reels() {
     assert_eq!(face.last_error.take(), None);
     println!("striaselectionreels: {:?}", face.note);
 }
+
+// ---- STRIASELECTIONREELSTRACK (LEDGER SR9618): the `selection-reels tracks` note (named tail block) ----
+#[test]
+fn striaselectionreelstrack_face_tracks() {
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl, src);
+    assert!(face.verb("selection-reels tracks"), "the argument form is a face word");
+    assert_eq!((face.last_error.take().as_deref(), face.note.as_deref()), (Some("selection-reels tracks: nothing selected"), None), "nothing selected refuses");
+    face.state.select(0, 0).unwrap();
+    face.state.select_add(0, 2).unwrap();
+    face.state.select_add(1, 1).unwrap();
+    assert!(face.verb("selection-reels reels"));
+    assert_eq!((face.last_error.take().as_deref(), face.note.as_deref()), (Some("selection-reels: 'reels' is not tracks"), None), "any other argument refuses, the note left as it was");
+    let (before, ph, marks, depth, set) = (face.state.timeline.clone(), face.state.playhead, face.marks(), face.state.undo_depth(), face.state.set.clone());
+    assert!(face.verb("selection-reels tracks"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("selection-reels tracks: V1 2 clips 00:00:00:20, A1 1 clip 00:00:00:10")), "by track, in track order");
+    assert_eq!((&face.state.timeline, face.state.playhead, face.marks(), face.state.undo_depth(), &face.state.set), (&before, ph, marks, depth, &set), "a view word: no edit, no step");
+    assert!(face.verb("selection-reels"));
+    assert_eq!(face.note.as_deref(), Some("selection-reels: A 2 clips 00:00:00:20, B 1 clip 00:00:00:10"), "the bare word is byte-identical");
+    face.state.timeline.tracks[1].clips[1].src = SourceId(9);
+    assert!(face.verb("selection-reels tracks"));
+    assert_eq!(face.note.as_deref(), Some("selection-reels tracks: V1 2 clips 00:00:00:20, A1 1 clip 00:00:00:10"), "a clip off the bin still counts under its track");
+    face.state.timeline.tracks[1].clips[1].src = SourceId(1);
+    let a = face.state.timeline.sources[0].id;
+    for kind in [Kind::Video, Kind::Video, Kind::Video, Kind::Audio, Kind::Audio, Kind::Audio] {
+        let t = face.state.timeline.add_track(kind);
+        face.state.timeline.tracks[t].clips.push(Clip::new(a, 0, 5, 0));
+    }
+    for t in 2..8 {
+        face.state.select_add(t, 0).unwrap();
+    }
+    assert!(face.verb("selection-reels tracks"));
+    assert_eq!(
+        face.note.as_deref(),
+        Some("selection-reels tracks: V1 2 clips 00:00:00:20, A1 1 clip 00:00:00:10, V2 1 clip 00:00:00:05, V3 1 clip 00:00:00:05, V4 1 clip 00:00:00:05, A2 1 clip 00:00:00:05, and 2 more"),
+        "more than six tracks: the first six, then the rest counted"
+    );
+    assert_eq!(face.last_error.take(), None);
+    println!("striaselectionreelstrack: {:?}", face.note);
+}
+
