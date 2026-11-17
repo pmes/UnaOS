@@ -22453,4 +22453,25 @@ fn striaundocount_empty_stack_refused_by_name() {
     assert_eq!(face.last_error.take().as_deref(), Some("redo: nothing to redo"));
     assert_eq!((&face.state.timeline, face.state.undo_depth(), face.state.redo_depth(), face.note.as_deref()), (&tl0, 0, 0, None));
     println!("striaundocount: an empty stack is refused by name");
+
+// ---- STRIAMATCHATTRSNOTE (LEDGER SR9314): the match note on the face and the reset-attrs button (named tail block) ----
+
+/// `reset-attrs` is a VERBS word before `help`; a taken `match-attrs` puts timeline_core's note on the face's note road
+/// (not `last_error`); `reset-attrs` with nothing selected names its refusal.
+#[test]
+fn striamatchattrsnote_face_note_and_reset_button() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, VERBS, synth_fixture};
+    let pos = |w: &str| VERBS.iter().position(|v| *v == w);
+    assert!(pos("reset-attrs").is_some_and(|i| Some(i) < pos("help") && Some(i) > pos("match-attrs")));
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.select(0, 1).unwrap();
+    face.state.select_add(0, 0).unwrap();
+    assert!(face.verb("match-attrs"));
+    assert_eq!(face.last_error.take(), None);
+    assert!(face.note.as_deref().is_some_and(|n| n.starts_with("match-attrs: gain, fades") && n.ends_with("onto 1 clip")));
+    face.state.deselect();
+    assert!(face.verb("reset-attrs"));
+    assert!(face.last_error.take().is_some_and(|e| e.starts_with("reset-attrs: reset-attrs:")));
+    println!("striamatchattrsnote: the match note on the note road; reset-attrs refused by name with nothing selected");
 }

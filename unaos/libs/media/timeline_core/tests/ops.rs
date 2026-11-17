@@ -7175,4 +7175,67 @@ fn striagotoedit_goto_edit_seeks_and_refuses() {
     assert_eq!(same.goto_edit(), Err(EditError::Unchanged));
     assert_eq!(same.playhead, 3);
     println!("striagotoedit: goto-edit -> 5; empty stack {:?}; equal top {:?}", EditError::NoUndo, EditError::Unchanged);
+// ---- STRIAMATCHATTRSNOTE (LEDGER SR9314): the match note and reset-attrs (named tail block) ----
+
+/// The match note names the families copied and the target count; the opacity family is left out when every target
+/// is audio; a bad word or another word has no note.
+#[test]
+fn striamatchattrsnote_note_names_families_and_count() {
+    use timeline_core::MatchAttrs;
+    let mut st = striamatchattrs_state();
+    assert_eq!(st.verb("match-attrs"), Some(Ok(())));
+    assert_eq!(st.match_attrs_note("match-attrs").as_deref(), Some("match-attrs: gain, fades, opacity onto 1 clip"));
+    assert_eq!(st.match_attrs_note("match-attrs gain").as_deref(), Some("match-attrs: gain onto 1 clip"));
+    assert_eq!((st.match_attrs_note("match-attrs loud"), st.match_attrs_note("reset-attrs")), (None, None));
+
+    let mut tl = striamatchattrs_state().timeline;
+    let a = tl.tracks[0].clips[0].src;
+    tl.tracks[1].clips = vec![Clip::new(a, 0, 10, 0), Clip::new(a, 10, 20, 10)];
+    tl.validate().unwrap();
+    assert_eq!(tl.match_attrs_note((0, 0), &[(0, 0), (1, 0), (1, 1)], MatchAttrs::ALL), "match-attrs: gain, fades onto 2 clips");
+    assert_eq!(tl.match_attrs_note((0, 0), &[(0, 0), (0, 1), (1, 0), (1, 1)], MatchAttrs::ALL), "match-attrs: gain, fades, opacity onto 3 clips");
+    println!("striamatchattrsnote: the note names the families and the count");
+}
+
+/// `reset-attrs gain` resets the gain alone; the bare word puts the clip back to `Clip::new`'s defaults (points cleared),
+/// one commit each; the same word again commits nothing.
+#[test]
+fn striamatchattrsnote_reset_all_and_one_family() {
+    let mut st = striamatchattrs_state();
+    st.select(0, 0).unwrap();
+    assert_eq!(st.verb("reset-attrs gain"), Some(Ok(())));
+    let a = st.timeline.tracks[0].clips[0];
+    assert_eq!((a.gain_cdb, a.fade_in, a.fade_out, a.opacity), (0, 2, 3, 50));
+    assert_eq!(st.undo_depth(), 1);
+    assert_eq!(st.verb("reset-attrs"), Some(Ok(())));
+    assert_eq!(st.timeline.tracks[0].clips[0], Clip::new(a.src, 0, 10, 0));
+    assert!(st.timeline.tracks[0].clips[0].opacity_keys.is_empty());
+    assert_eq!(st.undo_depth(), 2);
+    assert_eq!(st.verb("reset-attrs"), Some(Ok(())));
+    assert_eq!(st.undo_depth(), 2, "nothing changed: no commit");
+    println!("striamatchattrsnote: reset-attrs back to the defaults, one commit");
+}
+
+/// Refused by name `Reset`: nothing selected, a bad or extra word, `opacity` alone with only audio clips; nothing committed.
+#[test]
+fn striamatchattrsnote_reset_refusals() {
+    use timeline_core::editor::EditorState;
+    let mut st = EditorState::new(striamatchattrs_state().timeline);
+    assert_eq!(st.verb("reset-attrs"), Some(Err(EditError::Reset)), "nothing selected");
+    st.select(0, 0).unwrap();
+    assert_eq!(st.verb("reset-attrs loud"), Some(Err(EditError::Reset)));
+    assert_eq!(st.verb("reset-attrs gain fades"), Some(Err(EditError::Reset)));
+    assert_eq!(st.undo_depth(), 0);
+
+    let mut tl = striamatchattrs_state().timeline;
+    let a = tl.tracks[0].clips[0].src;
+    tl.tracks[1].clips = vec![Clip::new(a, 0, 10, 0)];
+    let tl = tl.set_gain(1, 0, -300).unwrap();
+    let mut st = EditorState::new(tl);
+    st.select(1, 0).unwrap();
+    assert_eq!(st.verb("reset-attrs opacity"), Some(Err(EditError::Reset)), "opacity named, only audio clips");
+    assert_eq!(st.undo_depth(), 0);
+    assert_eq!(st.verb("reset-attrs"), Some(Ok(())));
+    assert_eq!(st.timeline.tracks[1].clips[0].gain_cdb, 0, "the opacity family skipped on audio, the rest reset");
+    assert_eq!(st.undo_depth(), 1);
 }
