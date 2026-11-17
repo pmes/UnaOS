@@ -3789,3 +3789,31 @@ fn strialinkselectkey_chords_drive_the_link_selection_words() {
     assert_eq!((&face.state.timeline, face.state.undo_depth()), (&linked, depth), "selection keys: no edit, no undo step");
     println!("strialinkselectkey: Ctrl+Alt+Shift+Q alone, Ctrl+Alt+q select-linked; set {:?}", face.state.set);
 }
+
+// ---- STRIALINKNOTE (LEDGER SR9394): the link words leave the selection on the face note (named tail block) ----
+#[test]
+fn strialinknote_face_notes() {
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl, src);
+    assert!(face.verb("link"));
+    assert_eq!((face.last_error.take().as_deref(), face.note.as_deref()), (Some("link: no such clip"), None), "a refusal stays the error, no note");
+    face.state.select(0, 2).unwrap();
+    face.state.select_add(1, 2).unwrap();
+    assert!(face.verb("link"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("link: 2 clips selected, 2 linked")));
+    face.state.select(0, 2).unwrap();
+    assert!(face.verb("alone"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("alone: 1 clip selected, 1 linked")));
+    assert!(face.verb("select-linked"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("select-linked: 2 clips selected, 2 linked")));
+    assert_eq!(face.message_text().as_deref(), Some("select-linked: 2 clips selected, 2 linked"), "the note on the message row");
+    assert!(face.verb("select-linked"));
+    assert_eq!(face.message_text().as_deref(), Some("select-linked: nothing linked to the selection to add"), "the error wins");
+    assert_eq!(face.last_error.take().as_deref(), Some("select-linked: nothing linked to the selection to add"), "byte-identical refusal");
+    assert!(face.verb("unlink"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("unlink: 2 clips selected, 0 linked")));
+    assert!(face.on(&bandy::SMessage::BrowserKey("Ctrl+Alt+q".into())));
+    assert_eq!((face.last_error.take().as_deref(), face.note.as_deref()), (Some("select-linked: nothing linked to the selection to add"), None), "a taken input clears the stale note");
+    assert_eq!(face.state.undo_depth(), 2, "link, unlink: the selection words add no step");
+    println!("strialinknote: link / alone / select-linked / unlink notes; set {:?}", face.state.set);
+}
