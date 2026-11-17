@@ -1434,7 +1434,7 @@ impl Face {
             self.meters.reset();
             return;
         }
-        if let Err(e) = self.meters.feed(&self.state.timeline, from..end, &self.sources) {
+        if let Err(e) = self.meters.feed(programme(&mut self.play.view, &mut self.play.views, &self.state), from..end, &self.sources) { // STRIACLIPOFFKERNEL (SR9245): the one cached playing view (file tail)
             self.last_error = Some(format!("meters: {e}"));
             self.meters.reset();
         }
@@ -1848,7 +1848,7 @@ struct PlayAudio {
     pushed: u64,
     run_base: u64,
     run_pushed: u64,
-    rate: u32, stretch: Option<ShuttleStretch>, rev_next: Option<i64>, sync: PlaySync, pace: PlayPace, // STRIAPLAYSYNCPACE (SR9055): the shown still paced to the AudioClock (file tail); STRIAJKLNEXT (SR987): the A/V offset against consumed (file tail); STRIAJKLTRANSPORT (SR873): the shuttle's ONE stretch (file tail); STRIAJKLMORE (SR945): two stages past 4x, and where the last reverse render began (file tail)
+    rate: u32, stretch: Option<ShuttleStretch>, rev_next: Option<i64>, sync: PlaySync, pace: PlayPace, view: Option<(u64, Timeline)>, views: u64, // STRIAPLAYSYNCPACE (SR9055): the shown still paced to the AudioClock (file tail); STRIAJKLNEXT (SR987): the A/V offset against consumed (file tail); STRIAJKLTRANSPORT (SR873): the shuttle's ONE stretch (file tail); STRIAJKLMORE (SR945): two stages past 4x, and where the last reverse render began (file tail); STRIACLIPOFFKERNEL (SR9245): the one cached playing view and its rebuild count (file tail `programme`)
     scrub: Option<(u64, u64)>, // STRIAAUDIOSCRUBMORE (SR947): the last scrub burst (device consumed before it, frames it pushed)
     scrub_retry: Option<(i64, ScrubHead)>, // STRIASOURCESCRUBORDER (SR9162): ONE record tagged with its playhead, the newest step's (file tail); STRIAAUDIOSCRUBNEXT (SR988): the tick a refused scrub step owes
 }
@@ -1975,7 +1975,7 @@ impl Face {
         }
         self.sync_mark(ph); let out = if self.play.live { self.play.out.as_mut() } else { None }; // STRIAJKLNEXT (SR987): the shown tick against the AudioClock, before its push (file tail); STRIAJKLTRANSPORT (SR873): live is 1x / 2x / 4x forward
         let mut sink = PlaySink { meters: &mut self.meters, out, still: None, pushed: 0, stretch: self.play.stretch.as_mut(), rev: None }; // STRIAJKLTRANSPORT (SR873); STRIAJKLMORE (SR945): forward pushes as it renders
-        let r = render(&self.state.timeline, ph..end, &self.sources, &mut sink);
+        let r = render(programme(&mut self.play.view, &mut self.play.views, &self.state), ph..end, &self.sources, &mut sink); // STRIACLIPOFFKERNEL (SR9245): the one cached playing view (file tail)
         let (still, pushed) = (sink.still, sink.pushed);
         self.play.renders += 1; self.pcache.played(&self.state.timeline, ph, end); // STRIAPERFMORE (SR974): a one-tick render may seed the preview key (file tail)
         self.play.pushed += pushed;
@@ -15528,5 +15528,29 @@ impl Face {
             return false;
         }
         self.verb("bin-sort")
+// ---- STRIACLIPOFFKERNEL (LEDGER SR9245): one playing view per edit for the play step and the meters (named tail block) ----
+// While a clip is off, the play step and the meters render `Timeline::playing` (THE one playing view) from a copy the
+// face keeps, rebuilt only when the editor's settled-edit count (`EditorState::edits`) moves; with no clip off they
+// render the timeline itself (no copy). `render`'s own `playing()` then borrows (the cached view has no clip off).
+
+/// STRIACLIPOFFKERNEL: the timeline the play step and the meters render (see the block head); `views` counts rebuilds.
+fn programme<'a>(cache: &'a mut Option<(u64, Timeline)>, views: &mut u64, st: &'a EditorState) -> &'a Timeline {
+    if !st.timeline.tracks.iter().any(|t| t.clips.iter().any(|c| c.off)) {
+        return &st.timeline;
+    }
+    if cache.as_ref().map(|c| c.0) != Some(st.edits()) {
+        *cache = Some((st.edits(), st.timeline.playing().into_owned()));
+        *views += 1;
+    }
+    match cache {
+        Some((_, tl)) => tl,
+        None => &st.timeline,
+    }
+}
+
+impl Face {
+    /// STRIACLIPOFFKERNEL: how many times the play step / meters rebuilt their cached playing view.
+    pub fn playing_views(&self) -> u64 {
+        self.play.views
     }
 }

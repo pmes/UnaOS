@@ -20827,4 +20827,48 @@ fn striatracklabel_keys_fire_the_select_words() {
         assert_ne!(help_phrase(w), w, "{w} has a phrase");
     }
     println!("striatracklabel: {} chords fire the select words; help rows name them", chords.len());
+
+// ---- STRIACLIPOFFKERNEL (LEDGER SR9245): one playing view per edit for the play step and the meters (named tail block) ----
+
+/// synth_fixture: with no clip off the play step and the meters render the timeline itself (no rebuild); with a clip off
+/// they rebuild the playing view once, then reuse it tick after tick; each further edit (another clip off, an undo)
+/// rebuilds it once on the next tick.
+#[test]
+fn striaclipoffkernel_play_builds_one_playing_view_per_edit() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (tl, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+    face.rate = 1;
+    face.playing = true;
+    for _ in 0..3 {
+        assert!(face.tick());
+    }
+    assert_eq!((face.playing_views(), face.last_error.take()), (0, None), "no clip off: no copy");
+    face.state.select(1, 0).unwrap();
+    assert!(face.verb("clip-off"));
+    assert_eq!(face.last_error.take(), None);
+    for _ in 0..5 {
+        assert!(face.tick());
+    }
+    let ph = face.state.playhead;
+    face.feed_meters(ph, 1);
+    assert_eq!((face.playing_views(), face.last_error.take()), (1, None), "one view for five ticks and the meters");
+    face.state.select(0, 2).unwrap();
+    assert!(face.verb("clip-off"));
+    assert!(face.tick());
+    assert!(face.tick());
+    assert_eq!(face.playing_views(), 2, "another clip off: one rebuild");
+    assert!(face.verb("undo"));
+    assert!(face.tick());
+    assert_eq!((face.playing_views(), face.last_error.take()), (3, None), "an undo: one rebuild");
+    assert!(face.playing, "still before the programme's end");
+    println!("striaclipoffkernel: views 0 (none off) -> 1 (5 ticks + meters) -> 2 (edit) -> 3 (undo)");
+}
+
+/// The host's `E` is `clip-off`, the same character the kernel Player's EDIT_KEYS binds (vplay.rs).
+#[test]
+fn striaclipoffkernel_e_is_clip_off_on_the_host_keys() {
+    use stria::nle_face::KEYS;
+    assert_eq!(KEYS.iter().filter(|k| k.0 == "E").map(|k| k.1).collect::<Vec<_>>(), vec!["clip-off"]);
+    println!("striaclipoffkernel: E -> clip-off");
 }

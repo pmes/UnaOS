@@ -5597,4 +5597,29 @@ fn striaclipnameset_elide_pure() {
     assert_eq!(elide("ab cdef", 4.0, w), format!("ab{ELLIPSIS}"), "the space before the cut is trimmed");
     assert_eq!(elide("abcdef", 0.0, w), ELLIPSIS.to_string());
     println!("striaclipnameset: elide fits, cuts, ellipsis alone");
+
+// ---- STRIACLIPOFFKERNEL (LEDGER SR9245): the editor's settled-edit count (named tail block) ----
+
+/// `EditorState::edits` counts every change the undo road settles (commit, undo, redo); seek, select, zoom and a refused
+/// word leave it.
+#[test]
+fn striaclipoffkernel_edits_counts_the_undo_road() {
+    use timeline_core::editor::EditorState;
+    let (tl, _, _) = base();
+    let mut st = EditorState::new(tl);
+    assert_eq!(st.edits(), 0);
+    assert!(matches!(st.verb("clip-off"), Some(Err(EditError::NoClip))), "no selection: refused");
+    st.seek(5);
+    st.select(0, 1).unwrap();
+    assert!(matches!(st.verb("zoom+"), Some(Ok(()))));
+    assert_eq!(st.edits(), 0, "seek / select / zoom / a refused word are not edits");
+    assert!(matches!(st.verb("clip-off"), Some(Ok(()))));
+    assert_eq!(st.edits(), 1);
+    assert!(st.undo());
+    assert_eq!(st.edits(), 2);
+    assert!(st.redo());
+    assert_eq!(st.edits(), 3);
+    assert!(!st.redo(), "nothing to redo");
+    assert_eq!(st.edits(), 3);
+    println!("striaclipoffkernel: edits 0 -> commit 1 -> undo 2 -> redo 3");
 }

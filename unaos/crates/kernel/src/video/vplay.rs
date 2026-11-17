@@ -1990,8 +1990,8 @@ static EDIT: crate::sync::Mutex<Option<Edit>> = crate::sync::Mutex::new(None);
 /// `u` / `z` undo, `Z` redo, `[` / `]` the in point -1 / +1, `{` / `}` the out point -1 / +1, `i` / `o` the in / out point
 /// to the playhead (the host face's meanings; Space and the arrows stay the Player's transport); NLE6KEYSLABELS (B968):
 /// `+` / `=` zoom in, `-` zoom out, `0` the default zoom (the host's `KEYS` + / = / -); KERNELSIZEKEY (rmbp-ledger B994):
-/// `f` the selected clip's reel's size policy (its fit), cycled (`size`: letterbox -> fill -> stretch -> adopt).
-const EDIT_KEYS: [(u8, &str); 67] = [ // STRIAXFADETHREE (SR9023): 18 -> 20, `c` / `C` the crossfade words (the host's own keys); STRIAKSHUTTLE (SR9061): + j / k / l, the host KEYS words; STRIAKXFORMKEYS (LEDGER SR9073): 18 -> 20, `p` / `P`; STRIAKSEQRATEFACE (LEDGER SR9151): `@` the sequence rate word (file tail); STRIARAZORKERNEL (SR9244): `#` split-all, `` ` `` split-marks (`~` stays out: dimidle / lidsleep push it as a synthetic wake key)
+/// `f` the selected clip's reel's size policy (its fit), cycled (`size`: letterbox -> fill -> stretch -> adopt); STRIACLIPOFFKERNEL (SR9245): `E` switches the shown clip off (`clip-off`).
+const EDIT_KEYS: [(u8, &str); 68] = [ // STRIAXFADETHREE (SR9023): 18 -> 20, `c` / `C` the crossfade words (the host's own keys); STRIAKSHUTTLE (SR9061): + j / k / l, the host KEYS words; STRIAKXFORMKEYS (LEDGER SR9073): 18 -> 20, `p` / `P`; STRIAKSEQRATEFACE (LEDGER SR9151): `@` the sequence rate word (file tail); STRIARAZORKERNEL (SR9244): `#` split-all, `` ` `` split-marks (`~` stays out: dimidle / lidsleep push it as a synthetic wake key)
     (b's', "split"),
     (b'x', "delete"),
     (0x7F, "delete"),
@@ -2009,7 +2009,7 @@ const EDIT_KEYS: [(u8, &str); 67] = [ // STRIAXFADETHREE (SR9023): 18 -> 20, `c`
     (b'=', "zoom+"),
     (b'-', "zoom-"),
     (b'0', "zoom0"),
-    (b'f', "size"), (b'!', "meters-reset"), (b'@', "seqrate"), (b'N', "label"), // STRIAKMETERRESET (SR9101): `!` clears every clip latch and peak hold, the host KEYS' `!` too (file tail); STRIAKSEQRATEFACE (LEDGER SR9151): `@` steps the selected clip's sequence reel rate, the host face's `@` / `seqrate` (file tail); STRIACLIPLABELKERNEL (LEDGER SR9247): N the bare label (the host's KEYS N)
+    (b'f', "size"), (b'!', "meters-reset"), (b'@', "seqrate"), (b'N', "label"), (b'E', "clip-off"), // STRIAKMETERRESET (SR9101): `!` clears every clip latch and peak hold, the host KEYS' `!` too (file tail); STRIAKSEQRATEFACE (LEDGER SR9151): `@` steps the selected clip's sequence reel rate, the host face's `@` / `seqrate` (file tail); STRIACLIPLABELKERNEL (LEDGER SR9247): N the bare label (the host's KEYS N); STRIACLIPOFFKERNEL (SR9245): `E` (the host's key) switches the shown clip off (timeline_core `clip-off`)
     (b'\\', "zoom-fit"), (b'|', "zoom-sel"), // STRIAZOOMFITMORE (SR965): the host's `\` / `|` fit the timeline / the selection (file tail)
     (b'(', "nudge-"), (b')', "nudge+"), // STRIANUDGENEXT (LEDGER SR986): `(` / `)` (Shift+9 / Shift+0) nudge the shown clip one frame (STRIANUDGE SR855's words, `EditorState::move_set`, one undo step); `<` / `>` are the host face's slide keys
     (b',', "slip-"), (b'.', "slip+"), // STRIAKSLIP (LEDGER SR9002): `,` / `.` slip the shown clip one frame back / on (timeline_core's step words, the host KEYS' bytes)

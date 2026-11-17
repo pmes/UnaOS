@@ -46,7 +46,7 @@ pub struct EditorState {
     undo: Vec<Timeline>,
     redo: Vec<Timeline>, hist: UndoNames, // STRIAUNDOHISTORY (SR876): each undo / redo entry's word, moved with the stacks (file tail)
     /// NLE3d (SR302): the selected transition, `(track, index into tracks[track].transitions)`; the face's widget.
-    pub transition: Option<(usize, usize)>,
+    pub transition: Option<(usize, usize)>, edits: u64, // STRIACLIPOFFKERNEL (SR9245): the settled edits (file tail `edits`)
     pub clipboard: Vec<(usize, crate::Kind, Clip)>, // STRIACOPYPASTE (SR854): the copied clips as (track, its kind, clip), replaced whole by `copy` / `cut` (file tail)
     commits: usize, // STRIAAUTOSAVECAP (SR913): every timeline change (commit, undo, redo), monotonic past UNDO_MAX; read by `commits()` (file tail)
     track_maps: (Vec<Option<TrackMap>>, Vec<Option<TrackMap>>), // STRIATRACKSMORE (SR955): the undo / redo entries' track maps, in lock-step with `undo` / `redo` (file tail)
@@ -57,7 +57,7 @@ pub struct EditorState {
 
 impl EditorState {
     pub fn new(timeline: Timeline) -> EditorState {
-        EditorState { timeline, selection: None, set: Vec::new(), playhead: 0, zoom: ZOOM_DEFAULT, squeeze: 1, undo: Vec::new(), redo: Vec::new(), transition: None, clipboard: Vec::new(), hist: UndoNames::default(), commits: 0, track_maps: (Vec::new(), Vec::new()), target: None, source: None, snapshots: Vec::new() } // STRIASOURCEVIEWER (SR9045): no source loaded
+        EditorState { timeline, selection: None, set: Vec::new(), playhead: 0, zoom: ZOOM_DEFAULT, squeeze: 1, undo: Vec::new(), redo: Vec::new(), transition: None, clipboard: Vec::new(), hist: UndoNames::default(), commits: 0, track_maps: (Vec::new(), Vec::new()), target: None, source: None, snapshots: Vec::new(), edits: 0 } // STRIASOURCEVIEWER (SR9045): no source loaded
     }
     /// Open a CMX 3600 EDL (`fps` when it carries no `* UNA FPS` line).
     pub fn open(text: &str, fps: u32) -> Result<EditorState, edl::EdlError> {
@@ -175,7 +175,7 @@ impl EditorState {
         self.settle(); Ok(())
     }
     /// Keep the selection and the playhead valid for the current timeline.
-    fn settle(&mut self) {
+    fn settle(&mut self) { self.edits = self.edits.wrapping_add(1); // STRIACLIPOFFKERNEL (SR9245): every undo-road change settles here (file tail `edits`)
         let tl = &self.timeline;
         self.set.retain(|&(t, i)| tl.tracks.get(t).is_some_and(|tr| i < tr.clips.len()));
         self.transition = self.transition.filter(|&(t, i)| tl.tracks.get(t).is_some_and(|tr| i < tr.transitions.len()));
@@ -8610,5 +8610,14 @@ impl EditorState {
     /// STRIACLIPNAMESET: the timeline with every clip of the set named `name`.
     fn name_set(&self, name: crate::ClipName) -> Result<Timeline, EditError> {
         self.set.iter().try_fold(self.timeline.clone(), |tl, &(t, i)| tl.set_name(t, i, name))
+
+// ---- STRIACLIPOFFKERNEL (LEDGER SR9245): the timeline's edit count (named tail block) ----
+// `settle` ends every change on the one undo road (`commit`, `undo`, `redo`) and counts it; seek, select, zoom, view-only
+// words and refused edits leave the count. A face keys a derived view (the playing view) on it instead of comparing
+// timelines. A direct write to the pub `timeline` bypasses the count: edit through the road or such a view is stale.
+impl EditorState {
+    /// STRIACLIPOFFKERNEL: how many changes the undo road has settled (wrapping).
+    pub fn edits(&self) -> u64 {
+        self.edits
     }
 }
