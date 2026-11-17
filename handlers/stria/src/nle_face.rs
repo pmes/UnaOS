@@ -518,6 +518,7 @@ pub const KEYS: &[(&str, &str)] = &[
     ("Alt+Home", "transition-first"), ("Alt+End", "transition-last"), // STRIATRANSITIONEDGEKEYS (SR9335): GTK's Alt+Home / Alt+End select the first / last transition through the VERBS words
     ("Ctrl+Alt+k", "markers"), // STRIAMARKERSNOTEKEY (SR9364): Ctrl+Alt+k notes the markers (GTK order Ctrl, Alt, Shift, Meta; a VERBS word: Face::verb)
     ("Ctrl+Alt+Page_Up", "clips-up"), ("Ctrl+Alt+Page_Down", "clips-down"), // STRIACLIPSUPDOWNKEYS (SR9362): GTK's Ctrl+Alt+Page chords move the selection one track of its kind through the VERBS words
+    ("Ctrl+Alt+p", "play-marks"), ("Ctrl+Alt+Shift+P", "loop-marks"), // STRIAPLAYMARKSKEYS (SR9366): GTK chords for the parent words (VERBS: the one verb road); AppKit owed
     ("?", "help"), // NLE5DKEYSHELP (SR744): `?` (Shift+/, text) shows the keys help over the timeline band (file tail)
     ("E", "export-skip"), // STRIAEXPORTQUEUELIST (SR932): Shift+e (text, both faces) skips the running export through the `export-skip` word; STRIAUNDOJUMP (SR934): `h` lists the undo history
     ("Shift+Escape", "export-skip"), // STRIAEXPORTQUEUETHREE (SR9042): GTK's Shift+Esc skips the running export (AppKit drops Escape; `E` is its key)
@@ -2634,6 +2635,7 @@ fn slipslide_word(v: &str) -> Option<String> { timeline_core::editor::slipslide_
 
     ("markers", "note the marker count and the nearest markers"), // STRIAMARKERSNOTEKEY (SR9364)
     ("clips-up", "selection one track up (V1 to V2)"), ("clips-down", "selection one track down (V2 to V1)"), // STRIACLIPSUPDOWNKEYS (SR9362)
+    ("play-marks", "play the marked range once"), ("loop-marks", "play the marked range again and again"), // STRIAPLAYMARKSKEYS (SR9366)
 pub use timeline_core::editor::{HELP, help_phrase}; // STRIAKHELP (SR9128): the phrases and their lookup live in timeline_core, the one table the kernel Player reads too (file tail)
 /// NLE5DKEYSHELP (SR744): the help's inset from the band's top and left (px).
 const HELP_PAD: f32 = 4.0;

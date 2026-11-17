@@ -23740,3 +23740,49 @@ fn striaclipsupdownkeys_chords_move_the_selection_across_tracks() {
     }
     println!("striaclipsupdownkeys: Ctrl+Alt+Page_Up V1->V2 depth 1; Ctrl+Alt+Page_Down back depth 2; again clips-down: {}", timeline_core::EditError::NoTrack);
 }
+
+// ---- STRIAPLAYMARKSKEYS (LEDGER SR9366): the play-marks / loop-marks chords (named tail block) ----
+
+/// GTK's `Ctrl+Alt+p` is `play-marks` and `Ctrl+Alt+Shift+P` is `loop-marks`, both VERBS words through the one verb road:
+/// the marks 5..15 play once (no loop) or loop; no undo step, the document not dirtied; a bare text `p` is no key.
+#[test]
+fn striaplaymarkskeys_chords_reach_the_words() {
+    use stria::nle_face::{KEYS, VERBS};
+    for (k, w) in [("Ctrl+Alt+p", "play-marks"), ("Ctrl+Alt+Shift+P", "loop-marks")] {
+        assert!(KEYS.contains(&(k, w)), "{k} -> {w}");
+        assert!(VERBS.contains(&w), "{w} is a VERBS word");
+    }
+    let mut f = striaplaymarks_face((Some(5), Some(15)), 30);
+    let (tl, depth, dirty) = (f.state.timeline.clone(), f.state.undo_depth(), f.dirty());
+    assert!(!f.on(&bandy::SMessage::BrowserText("p".into())), "a bare p is no key");
+    assert!(!f.playing);
+    assert!(f.on(&bandy::SMessage::BrowserKey("Ctrl+Alt+p".into())));
+    assert_eq!(f.last_error, None);
+    assert_eq!(f.message_text().as_deref(), Some("play-marks: 00:00:00:05 .. 00:00:00:15"));
+    assert_eq!((f.playing, f.state.playhead, f.around(), f.marks_looping()), (true, 5, Some((15, 15)), false));
+    assert_eq!((f.state.undo_depth(), f.dirty(), &f.state.timeline), (depth, dirty, &tl));
+    let mut g = striaplaymarks_face((Some(5), Some(15)), 30);
+    assert!(g.on(&bandy::SMessage::BrowserKey("Ctrl+Alt+Shift+P".into())));
+    assert_eq!(g.last_error, None);
+    assert_eq!(g.message_text().as_deref(), Some("loop-marks: 00:00:00:05 .. 00:00:00:15"));
+    assert_eq!((g.playing, g.state.playhead, g.marks_looping()), (true, 5, true));
+    assert_eq!((g.state.undo_depth(), g.dirty(), &g.state.timeline), (depth, dirty, &tl));
+    println!("striaplaymarkskeys: Ctrl+Alt+p -> play-marks once, Ctrl+Alt+Shift+P -> loop-marks");
+}
+
+/// The keys help names each chord on its word's row, with a phrase that is not the word; while the help shows a chord only
+/// dismisses it (nothing plays).
+#[test]
+fn striaplaymarkskeys_help_rows_name_the_chords() {
+    use stria::nle_face::{help_phrase, help_rows};
+    let rows = help_rows();
+    for (k, w) in [("Ctrl+Alt+p", "play-marks"), ("Ctrl+Alt+Shift+P", "loop-marks")] {
+        assert_ne!(help_phrase(w), w, "{w} has a phrase");
+        assert!(rows.iter().any(|(keys, p)| *p == help_phrase(w) && keys.split(" / ").any(|x| x == k)), "{k} {w}");
+    }
+    let mut f = striaplaymarks_face((Some(5), Some(15)), 30);
+    assert!(f.verb("help") && f.help_shown());
+    assert!(f.on(&bandy::SMessage::BrowserKey("Ctrl+Alt+p".into())));
+    assert_eq!((f.help_shown(), f.playing, f.state.playhead), (false, false, 30));
+    println!("striaplaymarkskeys: help rows name Ctrl+Alt+p / Ctrl+Alt+Shift+P; a chord over the help only dismisses");
+}
