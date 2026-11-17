@@ -7978,5 +7978,22 @@ mod striaselectview_tests {
         assert_eq!(face.note.as_deref(), Some("select-view: 6 clips selected"));
         assert_eq!((face.state.set.len(), face.state.undo_depth(), face.dirty()), (6, 0, false));
         println!("striaselectview: button -> {:?}", face.note);
+// ---- STRIADRAGNOTE (LEDGER SR9466): a drag's note survives the `release` token's trailing click (named tail block) ----
+#[cfg(test)]
+mod striadragnote_tests {
+    use super::*;
+
+    /// NLE2B's gesture (`at:12:0,press:81:100,move:105:100,release`: B's in handle 3 ticks right) leaves the note
+    /// `trim: B in by +00:00:00:03` past `release`'s BrowserClick, with no error; the next input (`ruler:0`) clears it.
+    #[test]
+    fn striadragnote_release_token_keeps_the_note() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let errors = drive(&mut face, "at:12:0,press:81:100,move:105:100,release");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.note.as_deref(), Some("trim: B in by +00:00:00:03"));
+        assert!(drive(&mut face, "ruler:0").is_empty());
+        assert_eq!(face.note, None, "the next input clears it");
+        println!("striadragnote: release token -> trim: B in by +00:00:00:03 kept; ruler:0 clears it");
     }
 }

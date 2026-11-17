@@ -26455,7 +26455,7 @@ fn striamovenotedrag_same_row_and_refusal_leave_no_note() {
     face.state.select_many(&[(0, 0), (0, 1)], false);
     striamovenotedrag_drag(&mut face, (0, 5), (0, 10));
     assert_eq!(face.state.timeline.tracks[0].clips[0].at, 5);
-    assert_eq!((face.last_error.clone(), face.note.clone(), face.state.undo_depth()), (None, None, 1));
+    assert_eq!((face.last_error.clone(), face.note.as_deref(), face.state.undo_depth()), (None, Some("move: 2 clips by +00:00:00:05"), 1)); // STRIADRAGNOTE (SR9466): a drag along its rows now notes the move
     let (mut face, a) = striamovenotedrag_face(&[(0, 0), (3, 0)]);
     face.state.timeline.tracks[1].clips = vec![Clip::new(a, 0, 10, 0)];
     let before = face.state.timeline.clone();
@@ -27274,4 +27274,66 @@ fn striamarkerevery_face_marks_every_n_seconds_once() {
     assert_eq!(f.last_error.take().as_deref(), Some("marker-every 5: the timeline is empty and no range is marked"));
     assert_eq!(f.state.undo_depth(), 1);
     println!("striamarkerevery: 1 s -> 2 markers (M1 M2), again refused, 10 s -> 1, bare / 601 / 0 refused, empty refused");
+}
+
+// ---- STRIADRAGNOTE (LEDGER SR9466): every finished drag's note (named tail block) ----
+
+/// A move drag along its own row notes its count and signed length: one V1 clip +5 ticks `move: 1 clip by
+/// +00:00:00:05` (the message row too, one undo step); a two-clip set dragged -5 `move: 2 clips by -00:00:00:05`.
+#[test]
+fn striadragnote_move_along_row_notes() {
+    let (mut face, _) = striamovenotedrag_face(&[]);
+    striamovenotedrag_drag(&mut face, (0, 5), (0, 10));
+    assert_eq!(face.state.timeline.tracks[0].clips[0].at, 5);
+    assert_eq!((face.last_error.clone(), face.note.as_deref(), face.state.undo_depth()), (None, Some("move: 1 clip by +00:00:00:05"), 1));
+    assert_eq!(face.message_text().as_deref(), Some("move: 1 clip by +00:00:00:05"));
+    let (mut face, a) = striamovenotedrag_face(&[]);
+    face.state.timeline.tracks[0].clips = vec![Clip::new(a, 0, 10, 10), Clip::new(a, 0, 10, 30)];
+    face.state.select_many(&[(0, 0), (0, 1)], false);
+    striamovenotedrag_drag(&mut face, (0, 15), (0, 10));
+    assert_eq!((face.state.timeline.tracks[0].clips[0].at, face.state.timeline.tracks[0].clips[1].at), (5, 25));
+    assert_eq!((face.last_error.clone(), face.note.as_deref()), (None, Some("move: 2 clips by -00:00:00:05")));
+    println!("striadragnote: one clip +5 -> move: 1 clip by +00:00:00:05; a set -5 -> move: 2 clips by -00:00:00:05");
+}
+
+/// On SR737's pair (B[0,10)@10 selected, 8 px a tick): B's in handle +24 px with Alt `trim: B in by +00:00:00:03`, its
+/// out handle -16 px `trim: B out by -00:00:00:02`, a Ctrl body drag +40 px `slip: B by +00:00:00:05`, a Ctrl in-handle
+/// drag +40 px (snapped to 25) `slide: B by +00:00:00:05`.
+#[test]
+fn striadragnote_trim_slip_slide_notes() {
+    let (mut face, _, _) = nle3eslipface_pair();
+    let l = face.layout();
+    let y = l.point(0, 15).1;
+    nle3eslipdrag_drag(&mut face, l.x_of(10) as f64 + 1.0, y, 24.0, bandy::MOD_ALT);
+    assert_eq!((face.last_error.clone(), face.note.as_deref()), (None, Some("trim: B in by +00:00:00:03")));
+    nle3eslipdrag_drag(&mut face, l.x_of(20) as f64 - 1.0, y, -16.0, bandy::MOD_ALT);
+    assert_eq!((face.last_error.clone(), face.note.as_deref()), (None, Some("trim: B out by -00:00:00:02")));
+    assert_eq!(face.state.undo_depth(), 2);
+    let (mut face, _, _) = nle3eslipface_pair();
+    nle3eslipdrag_drag(&mut face, l.point(0, 15).0, y, 40.0, bandy::MOD_CONTROL);
+    assert_eq!((face.last_error.clone(), face.note.as_deref()), (None, Some("slip: B by +00:00:00:05")));
+    let (mut face, _, _) = nle3eslipface_pair();
+    nle3eslipdrag_drag(&mut face, l.x_of(10) as f64 + 1.0, y, 40.0, bandy::MOD_CONTROL);
+    assert_eq!((face.last_error.clone(), face.note.as_deref()), (None, Some("slide: B by +00:00:00:05")));
+    println!("striadragnote: trim in +3, out -2, slip +5, slide +5 on B");
+}
+
+/// A marquee selects and leaves no note; a slip -5 past B's source (SR760's gesture) refuses on the error row exactly as before (`drag:
+/// <EditError>`), with no note and no undo step.
+#[test]
+fn striadragnote_marquee_and_refusal_leave_no_note() {
+    use timeline_core::EditError;
+    let (mut face, _, tl) = nle3eslipface_pair();
+    let l = face.layout();
+    face.on(&bandy::SMessage::BrowserButton { down: true, x: 316.0, y: 85.0, mods: 0, surface: 0 });
+    face.on(&bandy::SMessage::BrowserMouseMove(1.0, 155.0, 0));
+    face.on(&bandy::SMessage::BrowserButton { down: false, x: 1.0, y: 155.0, mods: 0, surface: 0 });
+    assert_eq!(face.state.set.len(), 6, "the marquee selected (stria-view's `marquee:316:85:1:155`)");
+    assert_eq!((face.note.clone(), face.state.undo_depth(), &face.state.timeline), (None, 0, &tl));
+    let (mut face, _, tl) = nle3eslipface_pair();
+    let (x, y) = l.point(0, 15);
+    nle3eslipdrag_drag(&mut face, x, y, -40.0, bandy::MOD_CONTROL);
+    assert_eq!(face.last_error.take(), Some(format!("drag: {}", EditError::OutOfSource)));
+    assert_eq!((face.note.clone(), face.state.undo_depth(), &face.state.timeline), (None, 0, &tl));
+    println!("striadragnote: marquee -> no note; slip past the source -> drag: {}", EditError::OutOfSource);
 }
