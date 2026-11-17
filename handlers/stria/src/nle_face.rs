@@ -540,6 +540,7 @@ pub const KEYS: &[(&str, &str)] = &[
     ("Ctrl+Alt+Shift+M", "mark-markers"), // STRIAMARKMARKERSKEY (SR9397): Ctrl+Alt+Shift+M marks the span between markers (GTK order Ctrl, Alt, Shift, Meta; Shift's keysym is M; a VERBS word: Face::verb)
     ("Alt+Shift+Page_Up", "rows-up"), ("Alt+Shift+Page_Down", "rows-down"), // STRIAROWSKEYS (SR9399): GTK's Alt+Shift+Page chords step the first shown track row through the VERBS words
     ("Ctrl+Alt+7", "gap-close-all"), ("Ctrl+Alt+8", "gap-close-tracks"), ("Ctrl+Alt+9", "gap-close-sync"), // STRIAGAPCLOSEKEYS (SR9391): GTK chords for the gap close words (file tail)
+    ("Ctrl+Alt+Shift+F", "fill-gap"), ("Ctrl+Alt+Shift+B", "fill-gap-before"), // STRIAFILLGAPKEYS (SR9398): GTK chords for the fill words (Ctrl+a/c/v are swallowed by quartzite)
     ("?", "help"), // NLE5DKEYSHELP (SR744): `?` (Shift+/, text) shows the keys help over the timeline band (file tail)
     ("E", "export-skip"), // STRIAEXPORTQUEUELIST (SR932): Shift+e (text, both faces) skips the running export through the `export-skip` word; STRIAUNDOJUMP (SR934): `h` lists the undo history
     ("Shift+Escape", "export-skip"), // STRIAEXPORTQUEUETHREE (SR9042): GTK's Shift+Esc skips the running export (AppKit drops Escape; `E` is its key)
@@ -2662,6 +2663,7 @@ fn slipslide_word(v: &str) -> Option<String> { timeline_core::editor::slipslide_
     ("mark-markers", "mark the export range between the markers around the playhead"), // STRIAMARKMARKERSKEY (SR9397)
     ("rows-up", "show the track row above"), ("rows-down", "show the track row below"), // STRIAROWSKEYS (SR9399)
     ("gap-close-all", "close every gap on the track"), ("gap-close-tracks", "close every gap on every track"), ("gap-close-sync", "close the gaps empty on every track"), // STRIAGAPCLOSEKEYS (SR9391)
+    ("fill-gap", "clip end out to the next clip"), ("fill-gap-before", "clip start back to the previous clip"), // STRIAFILLGAPKEYS (SR9398)
 pub use timeline_core::editor::{HELP, help_phrase}; // STRIAKHELP (SR9128): the phrases and their lookup live in timeline_core, the one table the kernel Player reads too (file tail)
 /// NLE5DKEYSHELP (SR744): the help's inset from the band's top and left (px).
 const HELP_PAD: f32 = 4.0;

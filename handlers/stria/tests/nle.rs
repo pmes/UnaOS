@@ -25110,3 +25110,43 @@ fn striamovetrackshop_clips_to_hops_a_taken_v2() {
     assert_eq!((face.state.undo_depth(), face.state.selection), (1, Some((2, 0))));
     println!("striamovetrackshop: clips-up onto taken V2 -> {}; clips-to V3 hops it, depth 1", EditError::Overlap);
 }
+
+// ---- STRIAFILLGAPKEYS (LEDGER SR9398): the GTK chords Ctrl+Alt+Shift+F / B fire the fill words (named tail block) ----
+
+/// `Ctrl+Alt+Shift+F` (a named key) on the synth fixture's B fills its out edge to 25 as one undo step; on a fresh fixture
+/// `Ctrl+Alt+Shift+B` on the third clip pulls its start to 20; the chord as text is not taken; on the butted first clip
+/// the message names `NoGap` and nothing moves; both chords are KEYS rows on VERBS words, each with its help phrase.
+#[test]
+fn striafillgapkeys_chords_fire_the_fill_words() {
+    use stria::nle_face::{EditorState, Face, KEYS, PixelOrder, VERBS, help_phrase, help_rows, synth_fixture};
+    use timeline_core::EditError;
+    let key = |f: &mut Face, k: &str| f.on(&bandy::SMessage::BrowserKey(k.into()));
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.select(0, 1).unwrap();
+    assert!(!face.on(&bandy::SMessage::BrowserText("Ctrl+Alt+Shift+F".into())), "a chord is a named key, not text");
+    assert_eq!(face.state.timeline, tl0);
+    assert!(key(&mut face, "Ctrl+Alt+Shift+F"));
+    assert_eq!(face.last_error.take(), None);
+    assert_eq!(face.state.timeline, tl0.trim_out(0, 1, 15).unwrap());
+    assert_eq!(face.state.undo_depth(), 1);
+    let tl1 = face.state.timeline.clone();
+    face.state.select(0, 0).unwrap();
+    assert!(key(&mut face, "Ctrl+Alt+Shift+F"));
+    assert_eq!(face.last_error.take(), Some(format!("fill-gap: {}", EditError::NoGap)));
+    assert_eq!(face.state.timeline, tl1);
+    let (tl2, src2) = synth_fixture();
+    let mut before = Face::new(EditorState::new(tl2.clone()), src2, (320, 160), PixelOrder::Rgba, false);
+    before.state.select(0, 2).unwrap();
+    assert!(key(&mut before, "Ctrl+Alt+Shift+B"));
+    assert_eq!(before.last_error.take(), None);
+    assert_eq!(before.state.timeline, tl2.trim_in(0, 2, 18).unwrap());
+    assert_eq!(before.state.undo_depth(), 1);
+    let rows = help_rows();
+    for (k, w) in [("Ctrl+Alt+Shift+F", "fill-gap"), ("Ctrl+Alt+Shift+B", "fill-gap-before")] {
+        assert!(KEYS.contains(&(k, w)) && VERBS.contains(&w), "{k} {w}");
+        assert!(rows.iter().any(|(keys, p)| *p == help_phrase(w) && keys.split(" / ").any(|x| x == k)), "{k} {w}");
+        assert_ne!(help_phrase(w), w, "{w} has a phrase");
+    }
+    println!("striafillgapkeys: Ctrl+Alt+Shift+F B -> end 25; clip 0 -> {}; Ctrl+Alt+Shift+B clip 2 -> at 20", EditError::NoGap);
+}

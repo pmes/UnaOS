@@ -11232,14 +11232,14 @@ mod striamarkeredge_tests {
     }
 }
 // ---- STRIACLIPFILLGAP (LEDGER SR9361): `fill-gap` puts the selected clip's out edge on the next clip's start (named tail block) ----
-// `fill-gap` rides THE verb dispatch both faces call: the primary selected clip's out point moves by exactly the gap to the
-// next clip on its track, through [`EditorState::trim`] (`Timeline::trim_out` and the ONE commit: one undo step). Every
+// `fill-gap` rides THE verb dispatch both faces call: every selected clip's out point moves by exactly the gap to the
+// next clip on its track, through [`EditorState::fill_set`] (`Timeline::trim_out` and the ONE commit: one undo step). Every
 // refusal past the gap check is trim_out's own (a source too short for the whole gap `OutOfSource`, a to-black at the out
 // edge, a handle): nothing is filled partway. Refused by name: no selection `EditError::NoClip`; no next clip, or a next
 // clip butted to the selected one, `EditError::NoGap`. Every selected clip (SR9379); at 1x a gap of g timeline
 // ticks is g source ticks (owed NLE-FILL-GAP-RATE at the speed chain's fold).
 impl EditorState {
-    /// STRIACLIPFILLGAP: the primary selected clip's out edge on the next clip's start, one commit.
+    /// STRIACLIPFILLGAP: every selected clip's out edge on the next clip's start (SR9379 `fill_set`), one commit.
     pub fn fill_gap(&mut self) -> Result<(), EditError> {
         self.fill_set(Edge::Out)
     }
