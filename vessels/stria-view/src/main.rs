@@ -525,6 +525,8 @@ fn transport() -> TetraNode {
         button("view-selection", "View Selection"), // STRIAVIEWSELECTION (SR9490): the selection brought into view, playhead kept (THE `view-selection` verb, view only)
         button("view-marks", "View Marks"), // STRIAVIEWMARKS (SR9523): the in .. out marks brought into view, playhead kept (THE `view-marks` verb, view only)
         button("view-playhead", "View Playhead"), // STRIAVIEWPLAYHEAD (SR9537): the view paged to the playhead (THE `view-playhead` verb, view only)
+        button("view-prev", "View Prev"), // STRIAVIEWPAGE (SR9556): the view paged back one page, playhead kept (THE `view-prev` verb, view only)
+        button("view-next", "View Next"), // STRIAVIEWPAGE (SR9556): the view paged forward one page, playhead kept (THE `view-next` verb, view only)
         button("help", "?"), // NLE5DKEYSHELPBUTTON (SR765): the keys help overlay on / off (THE `help` verb, like `?`)
     ])
 }
@@ -1227,5 +1229,34 @@ mod striaviewplayhead_tests {
         assert_eq!(face.note.as_deref(), Some("view-playhead: showing 00:00:00:00 .. 00:00:00:09"));
         assert_eq!((face.layout().t0, face.state.playhead, face.state.undo_depth(), face.dirty()), (0, 0, 0, false));
         println!("striaviewplayhead: button -> {:?}", face.note);
+    }
+}
+
+// ---- STRIAVIEWPAGE (LEDGER SR9556): the `View Prev` / `View Next` buttons (named tail block) ----
+
+#[cfg(test)]
+mod striaviewpage_tests {
+    use super::*;
+
+    /// `View Prev` and `View Next` sit before help and fire `view-prev` / `view-next`: at 32 px per tick (10 ticks a
+    /// page) the next button pages 0..9 to 10..19 and the prev button pages back to 0, the playhead kept, no error.
+    #[test]
+    fn striaviewpage_buttons() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
+        let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
+        let pos = |w: &str| ids.iter().position(|i| i == w);
+        assert!(pos("view-prev").is_some_and(|i| Some(i) < pos("help")));
+        assert!(pos("view-next").is_some_and(|i| Some(i) < pos("help")));
+        face.state.zoom = 32;
+        let errors = drive(&mut face, "view-next");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.note.as_deref(), Some("view-next: showing 00:00:00:10 .. 00:00:00:19"));
+        assert_eq!(face.layout().t0, 10);
+        let errors = drive(&mut face, "view-prev");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!((face.layout().t0, face.state.playhead, face.state.undo_depth(), face.dirty()), (0, 0, 0, false));
+        println!("striaviewpage: buttons -> {:?}", face.note);
     }
 }
