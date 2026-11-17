@@ -1928,6 +1928,8 @@ mod snd {
     pub fn close(_: &mut super::EdlReport) {}
 }
 
+    }
+}
 // ── NLE6MIXFACE (rmbp-ledger B957): the face's transition preview — the first frame a Player seek shows ──────────────
 // handlers.md §5 NLE6's NLE6MIX-FACE. The on-UnaOS face is the Player's EDL mode; its scrubber / arrow seek is `vid::seek` ->
 // [`start_at`] -> [`edl_run`], which walks every step from 0 (each transition step mixed by [`edl_mix`] through timeline_core's
@@ -2200,9 +2202,7 @@ impl timeline_core::view::Text for ViewLabels {
             p[bi] = o as u8;
         });
         self.0 += 1;
-    }
 }
-
 // ── KERNELSCALECONVERT (rmbp-ledger B971): the frame's planes, converted where they are used ─────────────────────────────
 // handlers.md §5 NLEPROBE-HDR's KERNEL-SCALE-CONVERT. A decoded VP8 / AV1 picture rides the queue as the decoder's own planes
 // (`vp8_core::Yuv420`, `av1_core::image::Planes`) with the track's colour. A consumer that needs the whole picture (the
@@ -2837,8 +2837,6 @@ fn adopt_rows(dst: &mut [u32], w: usize, vh: usize, f: &Frame) -> Option<(usize,
     }
     Some((dw, dh))
 }
-
-}
 // ---- STRIAZOOMFITMORE (LEDGER SR965): the Player's fit and its keys (named tail block) ----
 // handlers.md §5 NLE5b's NLE-ZOOMFIT-KERNEL and NLE-ZOOMFIT-KEYS-KERNEL. `\` / `|` in [`EDIT_KEYS`] name the host face's
 // `zoom-fit` / `zoom-sel` (SR859 / SR907), which are not `EditorState::verb` words: [`edit_fit`] runs timeline_core's ONE
@@ -2910,10 +2908,8 @@ fn edl_grade(g: timeline_core::Grade, px: Px) -> Px {
 // roll-tool rule), whose `finish` / `shown` / snap already carry a roll. Closing the Player clears the tool.
 // Wire: `[nle] edit roll-tool on|off [dropped=<kind>]`, `[nle] drag press roll ...`, `[nle] drag roll from= to= ...`.
 // Owed: NLE-ROLL-KERNEL-WITNESS (player.rs `tests nle`), NLE-ROLL-STEP-KERNEL (the ten-frame chords), NLE-ROLL-TOOL-PAINT.
-
 /// The kernel face's roll tool: a trim-handle drag rolls its cut (`view::Drag::rolled`).
 static ROLL_TOOL: AtomicBool = AtomicBool::new(false);
-
 /// The `r` key on the Player's EDL at `path`: the roll tool on / off, a live drag dropped uncommitted (its capture ends
 /// at the release: [`edit_drag_move`] / [`edit_drag_end`] find no drag). Always `None`: nothing to save or seek.
 fn edit_roll_tool(path: &str) -> Option<u64> {
@@ -2934,10 +2930,10 @@ fn edit_roll_tool(path: &str) -> Option<u64> {
     }
     None
 }
-
 /// A drag's wire word: `roll` for a trim the roll tool turned into a roll, else its kind's ([`drag_word`]).
 fn drag_name(d: &timeline_core::view::Drag) -> &'static str {
     if d.roll { "roll" } else { drag_word(d.kind) }
+}
 // ── STRIAOPACITYNEXT (LEDGER SR993): the refused second slot names an opacity tick (named tail block) ───────────────────
 // handlers.md NLE-OPACITY-KERNEL-LINE. A non-opaque clip mixes the track below through the same `VideoMix` a transition
 // carries, so a refused second decoder slot printed the transition's words. `edl_run` names each video step's mix
@@ -2956,7 +2952,6 @@ fn mix_what(tl: &timeline_core::Timeline, s: &timeline_core::schedule::Step) -> 
 /// STRIAOPACITYNEXT: the refusal line's subject and tail for [`EdlReport::mix_what`].
 fn refuse_words(what: &str) -> (&'static str, &'static str) {
     if what == "opacity" { ("opacity", "; the top clip shows opaque") } else { ("transition", "") }
-    }
 }
 // ---- STRIAKUNDOHIST (LEDGER SR9004): the Player's history line and its count jump (named tail block) ----
 // `H` ([`EDIT_KEYS`]) prints timeline_core's history line (`EditorState::history_line`, SR876: the top `HISTORY_N` undo
@@ -4030,6 +4025,7 @@ struct KScanRun {
     want: u64,
     n: u64,
     buf: Vec<f32>,
+    p: timeline_core::view::Peaks,
     ms: u64,
     dirty: u64,
 /// STRIAKWAVEFORM (SR9059): the job's scan state for the EDL at `path` and its counters for the wire. STRIAKWAVEPARTIAL
@@ -4049,9 +4045,11 @@ static KSCAN: crate::sync::Mutex<Option<KScan>> = crate::sync::Mutex::new(None);
 /// STRIAKWAVEFORM (SR9059): THE one place a Player table is built (empty, at `PEAKS_PER_SEC`).
 fn kpeaks_new() -> timeline_core::view::Peaks {
     timeline_core::view::Peaks { per_sec: timeline_core::view::PEAKS_PER_SEC, buckets: Vec::new() }
+}
 /// STRIAKWAVEFORM (SR9059): THE one place a Player table grows (the next step's buckets appended).
 fn kpeaks_extend(p: &mut timeline_core::view::Peaks, more: timeline_core::view::Peaks) {
     p.buckets.extend(more.buckets);
+}
 /// STRIAKWAVEFORM (SR9059): one step of the peak scan for the job `jid` of the EDL at `path` (the block's rules). True: a
 /// step was taken (the caller loops); false: nothing to scan (the caller waits). STRIAKWAVEPARTIAL (SR9102): each step's
 /// buckets are appended to the published table under a short THUMBS lock (the decode outside it), the band marked at most
@@ -4060,6 +4058,8 @@ fn peaks_step(jid: u32, path: &str, reels: &Reels, tl: &timeline_core::Timeline)
     use audio_core::AudioDecoder as _;
     use timeline_core::view::{peaks_of, peaks_seen, peaks_want, PEAKS_PER_SEC};
     if GEN.load(Ordering::Acquire) != jid {
+        return false;
+    }
     let mut g = KSCAN.lock();
     if g.as_ref().is_none_or(|k| k.path != path) {
         *g = Some(KScan { path: String::from(path), run: None, scans: 0, refused: 0, ms_max: 0, said: false, stamp: 0, seen: alloc::collections::BTreeMap::new(), deferred: alloc::collections::BTreeSet::new(), evicted: 0 });
@@ -4099,8 +4099,16 @@ fn peaks_step(jid: u32, path: &str, reels: &Reels, tl: &timeline_core::Timeline)
         let Some(r) = k.run.take() else { return true };
         if over {
             k.refused += 1;
+        } else {
             k.scans += 1;
+        }
         k.ms_max = k.ms_max.max(r.ms);
+        if let Some(t) = THUMBS.lock().as_mut().filter(|t| t.path == path) {
+            t.peaks.insert(r.src, if over { None } else { Some(r.p) });
+        }
+        BAND_DIRTY.store(true, Ordering::Release);
+        return true;
+    }
     let mut tg = THUMBS.lock();
     let Some(t) = tg.as_mut().filter(|t| t.path == path) else { return false };
     k.stamp += 1;
@@ -4122,6 +4130,8 @@ fn peaks_step(jid: u32, path: &str, reels: &Reels, tl: &timeline_core::Timeline)
                 serial_println!("[nle] peaks edl={} scans={} held={} refused={} evicted={} deferred={} bytes={} ms_max={}", path, k.scans, held, k.refused, k.evicted, k.deferred.len(), bytes, k.ms_max);
             }
         }
+        return false;
+    };
     k.said = false;
     k.deferred.remove(&src);
     let evictable: u64 = if seen { t.peaks.iter().filter(|(s, _)| k.seen.get(*s) != Some(&stamp)).filter_map(|(_, p)| p.as_ref()).map(kpeaks_bytes).sum() } else { 0 };
@@ -4179,7 +4189,7 @@ fn peaks_open(reels: &Reels, src: timeline_core::SourceId, room: u64) -> Result<
             }
         }
     }
-}
+    Ok(Some(KScanRun { src, dec, rate: info.rate, ch: info.channels.max(1), cap, buf: Vec::new(), p: kpeaks_new(), ms: 0 }))
 // ---- STRIAKSEQ (LEDGER SR9065): the image-sequence reel (named tail block) ----
 // A reel with no movie file beside the EDL is an image sequence when `<dir>/<REEL>/` holds frames named `<digits><ext>`
 // (timeline_core::seq's `dir_shape`, the six pixel_core formats of `seq::format`): one file a timeline tick (the EDL
@@ -4596,6 +4606,7 @@ const KPEAK_PAINT_MS: u64 = 100;
 /// STRIAKWAVEPARTIAL (SR9102): THE one byte term of a held table (SR9074's `view::peaks_bytes` folds here).
 fn kpeaks_bytes(p: &timeline_core::view::Peaks) -> u64 {
     p.buckets.len() as u64
+}
 /// STRIAKWAVEPARTIAL (SR9102): tables not seen in want `stamp` evicted least-recently-seen first until `need` more bytes
 /// fit under KPEAK_BYTES (or none is left to evict).
 fn peaks_evict(t: &mut KThumbs, k: &mut KScan, stamp: u64, need: u64) {
@@ -4603,6 +4614,7 @@ fn peaks_evict(t: &mut KThumbs, k: &mut KScan, stamp: u64, need: u64) {
         let held: u64 = t.peaks.values().flatten().map(kpeaks_bytes).sum();
         if held.saturating_add(need) <= KPEAK_BYTES {
             return;
+        }
         let last = |s: &timeline_core::SourceId| k.seen.get(s).copied().unwrap_or(0);
         let old = t.peaks.iter().filter(|(s, p)| p.is_some() && last(*s) != stamp).min_by_key(|(s, _)| last(*s)).map(|(s, _)| *s);
         let Some(s) = old else { return };
@@ -4828,3 +4840,4 @@ fn slot_room_out(reels: &Reels, o: timeline_core::SourceId, w: usize, h: usize) 
     let (sw, sh) = if own.0 * own.1 > w * h { own } else { (w, h) };
     slot_room(sw, sh)
 }
+

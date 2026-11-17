@@ -3308,8 +3308,7 @@ impl view::PeakSource for WavePeaks {
 impl Face {
     /// STRIAWAVEFORM (SR827): scan every audio-track source not scanned yet (once per source for the face's life).
     fn wave_fill(&mut self) {
-                if !self.peaks.wantc.src) && !want.contains(&c.src { // STRIATHUMBNAILSTHREE (SR9044): marked wanted, then the same keyed test (file tail)
-        self.peaks.drain_bg(false); // STRIATHUMBNAILSNEXT (SR997): the worker's finished heads and tables land first (file tail)
+        self.bg_lease(); self.peaks.drain_bg(false, &self.reloaded); // STRIAPROXYWATCH (SR9079): the worker's lease re-taken at the generation, a stale result dropped; STRIATHUMBNAILSNEXT (SR997): the worker's finished heads and tables land first (file tail)
         loop { let Some(id) = view::peaks_want(&self.state.timeline, &|s| self.peaks.map.contains_key(&s)) else { break }; if self.peaks.thumbs.ask_scan(id) { self.peaks.map.insert(id, None); continue; } // STRIAKWAVEFORM (LEDGER SR9059): the next source by timeline_core's ONE want rule `view::peaks_want` (view.rs tail). STRIATHUMBNAILSNEXT (SR997): a served face queues the scan, the placeholder keeps the body flat (file tail)
             let p = match crate::nle::scan_peaks(&self.sources, id, view::PEAKS_PER_SEC) {
                 Ok(p) => p,
@@ -4623,7 +4622,13 @@ impl Face {
 }
 
 // ---- STRIAMETERCLIPVERB (LEDGER SR902): the meters-reset word (named tail block) ----
-
+impl MeterHold {
+    /// Drop every peak hold and every clip latch (the `meters-reset` word).
+    pub fn clear(&mut self) {
+        self.held.clear();
+        self.clipped.clear();
+    }
+}
 impl Face {
     /// `meters-reset`: clear every clip latch and peak hold (`Some(true)`, a repaint; a view word: no undo step, the
     /// document not dirtied); `None` for any other word.
@@ -4635,17 +4640,14 @@ impl Face {
         Some(true)
     }
 }
-
 #[cfg(test)]
 mod striameterclipverb_tests {
     use super::*;
-
     fn clipping_face() -> Face {
         let (mut tl, src) = synth_fixture();
         tl.tracks[1].clips.iter_mut().for_each(|c| *c = c.gained(2400));
         Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false)
     }
-
     /// M3: +24 dB latches track 1 and the master and sets holds; `meters-reset` clears both, pushes no undo step,
     /// does not dirty the document or move the timeline, and the stopped paint is a never-latched face's.
     #[test]
@@ -4668,7 +4670,6 @@ mod striameterclipverb_tests {
         never.state.seek(ph);
         assert_eq!(face.paint(), never.paint(), "a reset strip paints as one that never latched");
     }
-
     /// M3: the word sits immediately before `help` (help last); with no latch it is taken and changes no pixel.
     #[test]
     fn striameterclipverb_word_sits_before_help() {
@@ -4683,7 +4684,6 @@ mod striameterclipverb_tests {
         assert!(!face.dirty());
     }
 }
-
 // ---- STRIAFACEGOLDENS (LEDGER SR891): the face golden table at three sizes, one text file, the re-pin road (named tail block) ----
 // Seven labels-off RGBA scenes through the ONE painter (`paint` / `paint_in` -> timeline_core `view::paint_in`) at 320x160,
 // 1280x720 and 1920x1200, each hashed with `view::fnv1a`; the expected values live in ONE checked-in text file,
@@ -6295,7 +6295,6 @@ impl Face {
 // message line, read by `message_text` after the export line: `<word>: <reel> <length> at <record in>` (timecode at the
 // timeline's rate, frames for a non-integer timebase), cleared by the next taken input (a word, a click, a press, a bound key).
 // It is not `last_error` (the witness counts that as an error). Owed: NLE-INSERT-LAID-TC (SR872's `tc` mode), NLE-INSERT-KERNEL.
-
 impl Face {
     /// The four insert words: timeline_core's dispatch, then the laid line (`Some(true)`); `None` for any other word.
     fn laid_verb(&mut self, v: &str) -> Option<bool> {
@@ -6312,6 +6311,14 @@ impl Face {
         }
         Some(true)
     }
+    /// The selected (laid) clip as `<word>: <reel> <length> at <record in>`; `None` with no clip selected.
+    fn laid_line(&self, w: &str) -> Option<String> {
+        let c = self.state.selected()?;
+        let fps = self.state.timeline.fps();
+        let tc = |t: i64| fps.map_or_else(|| t.to_string(), |f| timeline_core::edl::timecode(t, f));
+        let name = self.state.timeline.source(c.src).map_or_else(|| c.src.0.to_string(), |x| x.reel.clone());
+        Some(format!("{w}: {name} {} at {}", tc(c.len()), tc(c.at)))
+    }
     /// The laid line stands until the next taken input: a word, a click, a press, or a key the face binds (GTK's
     /// `BrowserKey` twin of a text key is not one).
     fn laid_clear(&mut self, msg: &SMessage) {
@@ -6326,7 +6333,6 @@ impl Face {
         }
     }
 }
-
 // ---- STRIAGAPSALLTRACKS (LEDGER SR929): the `close-gaps all` message row over every track (named tail block) ----
 // `close-gaps all` rides timeline_core's ONE verb dispatch (one commit over every track); this reads the whole timeline before
 // and after to name what went, SR909's rule over all tracks: `close-gaps all: closed 3 gaps, removed 1 fade` only when a fade
@@ -7386,7 +7392,12 @@ impl Face {
 }
 
 // ---- STRIAMETERSMORE (LEDGER SR962): the held peaks for the witness and the split preview's master latch click (named tail block) ----
-
+impl MeterHold {
+    /// The standing holds `(key, held dBFS)`, in hold order (the witness's `"held"`); empty with none.
+    pub fn held(&self) -> Vec<(Option<usize>, f64)> {
+        self.held.iter().map(|h| (h.0, h.1)).collect()
+    }
+}
 impl Face {
     /// The meters' standing peak holds `(key, held dBFS)` (`None` the master), in hold order.
     pub fn meter_held(&self) -> Vec<(Option<usize>, f64)> {
@@ -7416,17 +7427,14 @@ impl Face {
         }
     }
 }
-
 #[cfg(test)]
 mod striametersmore_tests {
     use super::*;
-
     fn clipping_face() -> Face {
         let (mut tl, src) = synth_fixture();
         tl.tracks[1].clips.iter_mut().for_each(|c| *c = c.gained(2400));
         Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false)
     }
-
     fn latch(face: &mut Face) {
         face.verb("play");
         face.tick();
@@ -7435,7 +7443,6 @@ mod striametersmore_tests {
         assert!(!face.playing);
         assert!(face.last_error.is_none(), "{:?}", face.last_error);
     }
-
     /// M3: no hold, nothing held; two played ticks at +24 dB hold track 1 and the master (each at least its reading);
     /// `2 * fps` idle ticks age every hold out.
     #[test]
@@ -7452,7 +7459,6 @@ mod striametersmore_tests {
         }
         assert!(face.meter_held().is_empty());
     }
-
     /// M3: Ctrl+Shift+M and Meta+Shift+M (BrowserKey) clear every latch and hold through `meters-reset`: no undo step,
     /// the document not dirtied; the help names both chords on the meters-reset row.
     #[test]
@@ -7471,7 +7477,6 @@ mod striametersmore_tests {
         let row = rows.iter().find(|r| r.1 == help_phrase("meters-reset")).expect("a meters-reset help row");
         assert!(row.0.split(" / ").any(|k| k == "Ctrl+Shift+M") && row.0.split(" / ").any(|k| k == "Meta+Shift+M"), "{:?}", row.0);
     }
-
     /// M3: split 0 / 1, the master latched: a press on the preview Surface's master bar is taken and begins nothing, its
     /// release clears the master's latch only (track 1 stays), the timeline, playhead and selection unmoved; with no
     /// master latch the same press is the preview Surface's untaken pointer message it always was.
@@ -7571,7 +7576,6 @@ mod striatcmore_tests {
 // playhead or selection differ from the snapshot; zoom, hover, resize, the help and a refused word leave it. Only `slip` /
 // `slide` words hold (a sibling's `roll` words through the same arm hold nothing). The witness reads the pair's size
 // (stria-view `slip_json`). Owed: NLE3E-SLIP-VIEW-ASYNC, NLE3E-SLIP-VIEW-KERNEL, NLE3E-SLIP-VIEW-TIMECODE, NLE3E-SLIDE-VIEW-FOUR.
-
 /// STRIASLIPVIEWMORE (SR946): the state a word slip / slide left, its pair shown while the face still stands there.
 struct SlipHold {
     slide: bool,
@@ -7579,7 +7583,6 @@ struct SlipHold {
     playhead: i64,
     selection: Option<(usize, usize)>,
 }
-
 impl Face {
     /// STRIASLIPVIEWMORE (SR946): a slip / slide word through THE dispatch (`slipslide_word` onto `EditorState::verb`, one
     /// commit); on Ok a `slip` / `slide` word holds its pair (a refused word leaves the state and any hold as they were).
@@ -7604,7 +7607,8 @@ impl Face {
     /// STRIASLIPVIEWMORE (SR946): a word slip / slide's pair is held (until the next action).
     pub fn slip_held(&self) -> bool {
         self.slip_hold.is_some()
-
+    }
+}
 /// STRIASLIPVIEWMORE (SR946): the pair's clip besides SR858's Slip drag: a valid Slide drag's shown clip, or with no drag a
 /// held word's selected clip; a video track only. The key is SR858's `(track, idx, clip)`.
 fn slipmore_target<'a>(drag: Option<Drag>, shown: Option<&'a EditorState>, hold: Option<&SlipHold>, st: &'a EditorState) -> Option<((usize, usize, Clip), &'a Timeline)> {
@@ -7619,12 +7623,10 @@ fn slipmore_target<'a>(drag: Option<Drag>, shown: Option<&'a EditorState>, hold:
     let c = *tl.tracks.get(track).filter(|t| t.kind == Kind::Video)?.clips.get(idx)?;
     Some(((track, idx, c), tl))
 }
-
 /// STRIASLIPVIEWMORE (SR946): the pair shows a slide's cuts (a Slide drag, or a held `slide` word), else a slip's edges.
 fn slipmore_slide(drag: Option<Drag>, hold: Option<&SlipHold>) -> bool {
     drag.map_or(hold.is_some_and(|h| h.slide), |d| d.kind == DragKind::Slide)
 }
-
 /// STRIASLIPVIEWMORE (SR946): the pair's two cells, each a one-clip timeline ([`slip_clip_timeline`]) and the tick to show.
 /// A slip: clip `idx`'s first (`at`) and last (`end - 1`) frame. A slide: the butted previous clip's last frame and the
 /// butted next clip's first; a side with no butted neighbour is `None`; neither: `None` (no pair).
@@ -7639,11 +7641,9 @@ fn slip_cells(tl: &Timeline, track: usize, idx: usize, slide: bool) -> Option<[O
     let next = tr.clips.get(idx + 1).filter(|n| n.at == c.end()).and_then(|_| slip_clip_timeline(tl, track, idx + 1)).map(|(one, n)| (one, n.at));
     (prev.is_some() || next.is_some()).then_some([prev, next])
 }
-
 #[cfg(test)]
 mod striaslipviewmore_tests {
     use super::*;
-
     /// The cell's (clip, tick): the one clip its timeline holds and the tick it shows.
     fn cell(c: &Option<(Timeline, i64)>) -> Option<(Clip, i64)> {
         c.as_ref().map(|(one, t)| {
@@ -7651,7 +7651,6 @@ mod striaslipviewmore_tests {
             (one.tracks[0].clips[0], *t)
         })
     }
-
     /// Rule: a slip's cells are the clip's own first and last frame; a slide's are the butted neighbours' moving edges (a
     /// side with no butted neighbour None, neither None).
     #[test]
@@ -11104,6 +11103,8 @@ impl Face {
 fn export_safe_name(name: &str) -> String {
     let s: String = name.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' }).collect();
     if s.is_empty() { "_".to_string() } else { s }
+}
+impl Face {
     /// The `export` grammar's directory and format words (`--all` and the audio word already taken): none = the default
     /// directory `<document's dir>/<stem>-export` and h264; a lone format word the format; a lone other word the directory;
     /// `<dir> <fmt>`. Refused: more words (`usage: ..`), no directory and no document path.
@@ -11114,11 +11115,14 @@ fn export_safe_name(name: &str) -> String {
             [d] => (Some(*d), "h264"),
             [d, f] => (Some(*d), *f),
             _ => return Err(format!("usage: {}", export_usage())), // NLE5DEXPORTMESSAGEAUDIO (SR756): the one usage
+        };
         let dir = match (dir, &self.doc_path) {
             (Some(d), _) => std::path::PathBuf::from(d),
             (None, Some(p)) => p.with_file_name(format!("{}-export", p.file_stem().and_then(|s| s.to_str()).unwrap_or("untitled"))),
             (None, None) => return Err("no directory (no document path)".into()),
+        };
         Ok((dir, fmt.to_string()))
+    }
     /// The ranged markers' entries in tick order, `(name, safe name, at..min(at + len, end))`, and how many ranged markers
     /// lie past the timeline's end (an empty range: skipped).
     fn export_marker_ranges(&self) -> (Vec<(String, String, std::ops::Range<i64>)>, usize) {
@@ -11130,14 +11134,21 @@ fn export_safe_name(name: &str) -> String {
                 past += 1;
             } else {
                 v.push((m.name.clone(), export_safe_name(&m.name), r));
+            }
+        }
         (v, past)
+    }
     /// The `export marker` / `export markers` words (before `export` takes them); `None` for any other word.
     fn export_marker_verb(&mut self, v: &str) -> Option<bool> {
         let mut words = v.split_whitespace();
         if words.next() != Some("export") {
+            return None;
+        }
         let all = match words.next() {
             Some("marker") => false,
             Some("markers") => true,
+            _ => return None,
+        };
         let word = if all { "export markers" } else { "export marker" };
         let (args, audio) = export_audio_word(words.collect());
         let ph = self.state.playhead;
@@ -11146,9 +11157,11 @@ fn export_safe_name(name: &str) -> String {
             if list.is_empty() {
                 self.last_error = Some(format!("{word}: no ranged marker"));
                 return Some(true);
+            }
             if let Some((_, safe, _)) = list.iter().enumerate().find(|(i, e)| list[..*i].iter().any(|p| p.1 == e.1)).map(|(_, e)| e) {
                 self.last_error = Some(format!("{word}: two markers named {safe}"));
                 return Some(true);
+            }
             (list, past)
         } else {
             let end = self.state.timeline.end();
@@ -11160,28 +11173,37 @@ fn export_safe_name(name: &str) -> String {
             if m.len == 0 {
                 self.last_error = Some(format!("{word}: {} is a point marker (no range)", m.name));
                 return Some(true);
+            }
             if r.is_empty() {
                 self.last_error = Some(format!("{word}: {}'s range {}..{} is past the timeline's end {end}", m.name, m.at, m.at + m.len));
                 return Some(true);
+            }
             (vec![(m.name.clone(), export_safe_name(&m.name), r)], 0)
+        };
         let room = EXPORT_QUEUE_MAX.saturating_sub(self.export_queue.len()) + usize::from(self.export.is_none());
         if list.len() > room {
             let (d, t) = self.export_progress().unwrap_or((0, 0));
             self.last_error = Some(if all { format!("{word}: {} ranges, room for {room}", list.len()) } else { format!("{word}: busy ({d}/{t})") });
             return Some(true);
+        }
         let (base, fmt) = match self.export_args(&args) {
             Ok(x) => x,
             Err(e) => {
                 self.last_error = Some(format!("{word}: {e}"));
                 return Some(true);
+            }
+        };
         let audio = match audio {
             Ok(a) => a,
             Err(e) => {
                 self.last_error = Some(format!("{word}: {e}"));
                 return Some(true);
+            }
+        };
         if !VIDEO_NAMES.contains(&fmt.as_str()) {
             self.last_error = Some(format!("{word}: unknown format {fmt} ({})", VIDEO_NAMES.join("|")));
             return Some(true);
+        }
         let mut started = None;
         for (i, (_, safe, r)) in list.iter().enumerate() {
             let dir = base.join(safe);
@@ -11189,10 +11211,12 @@ fn export_safe_name(name: &str) -> String {
             if let Err(e) = self.export_or_queue(&dir, &fmt, Some(r.clone()), audio) {
                 self.last_error = Some(if all { format!("{word}: {safe}: {e} ({i} queued before it)") } else { format!("{word}: {e}") });
                 return Some(true);
+            }
             if idle {
                 started = Some(dir); self.mark_named(&Ok(())); // STRIAEXPORTRANGEBAND (SR9099): a lone marker entry started idle is named on the running row (file tail)
         if self.last_error.as_deref().is_some_and(|l| l.starts_with("export: queued")) {
             self.last_error = None; // SR881's `export: queued (<n> waiting)`: the note below says it
+        }
         let n = self.export_queue.len();
         self.note = Some(if all {
             let names: Vec<&str> = list.iter().map(|e| e.0.as_str()).collect();
@@ -11203,30 +11227,9 @@ fn export_safe_name(name: &str) -> String {
             match &started {
                 Some(d) => format!("{word}: {name} ticks {}..{} started -> {}", r.start, r.end, d.display()),
                 None => format!("{word}: {name} ticks {}..{} queued ({n} waiting)", r.start, r.end),
+            }
         });
-    }
-}
-
-                                                                                            }
-                                                                                        }
-                                                                                    }
-                                                                                }
-                                                                            }
-                                                                        }
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+        Some(true)
             }
         }
     }
@@ -11318,6 +11321,15 @@ impl Face {
 // `set_selected_gain_env`, `Drag::shown` its preview. After the commit the NOTE reads `env: <db_words> at <tick>, <n> points`
 // (the landed point's offset and timeline tick, the point count); a refusal stays `drag: <EditError>` on `last_error`.
 impl Face {
+    /// The press began an envelope drag (`Some(true)`); `None`: a modifier held, or not on the envelope.
+    fn press_gain_env(&mut self, x: f64, y: f64, mods: u8) -> Option<bool> {
+        if mods & (bandy::MOD_SHIFT | bandy::MOD_CONTROL | bandy::MOD_SUPER) != 0 {
+            return None;
+        }
+        let d = Drag::begin_gain_env(&self.state, self.layout(), x, y)?;
+        self.drag = Some(d);
+        Some(true)
+    }
     /// Where an envelope drag's point lands `(source tick, offset)`, read before its commit; `None` for any other drag.
     fn gain_env_land(&self, d: &Drag) -> Option<(i64, i32)> {
         if d.kind != DragKind::GainEnv {
@@ -12155,3 +12167,4 @@ impl Face {
         Some(true)
     }
 }
+

@@ -938,8 +938,7 @@ fn reel_rgba(sources: &Sources, src: SourceId, f: &Frame, run: &mut Option<Vid>,
 /// NLESIZEPOLICY (LEDGER SR394): source `src`'s size policy on `tl` (absent: Letterbox). `alone` is false inside a
 /// transition: the mix is one size, so Adopt mixes as Letterbox there.
 fn reel_fit(tl: &Timeline, src: SourceId, alone: bool) -> SizePolicy {
-    tl.reel_fit(src, alone) // STRIAKCROP (SR9010): the rule lifted into timeline_core, the kernel Player's crop calls it too
-    tl.reel_fit(src, alone) // STRIAHANDLEFIT (SR9117): the rule lifted into timeline_core, the kernel Player's mix fit calls it too
+    tl.reel_fit(src, alone) // STRIAKCROP (SR9010) and STRIAHANDLEFIT (SR9117): the rule lifted into timeline_core, the kernel Player's mix fit calls it too
 }
 
 /// SWAPBACK-NLECACHE (LEDGER SR388): the editor's runs park their decoder across runs. A run's close (a cut, a seek step, the
@@ -1203,7 +1202,15 @@ impl Sources {
 // crossfade's UNDER layer and a fade-to-silence tail play the outgoing's rate (STRIACLIPSPEEDTHREE SR9031: src_at past its end). The video needs no
 // arm: the schedule names `src_at(t)` and `Vid::show` decodes and drops forward (rate > 1) or holds the last frame (rate < 1).
 // A pitch-preserving stretch is owed (NLE-SPEED-PITCH-PRESERVE).
-
+/// STRIACLIPSPEED: the speed layer `li` of `run` plays at: 1x for an under layer or one no clip of its source covers at the
+/// run's first tick (a handle past the clip's end), else that clip's `rate_q16`.
+fn layer_rate(tl: &Timeline, run: &AudioRun, li: usize) -> u32 {
+    let Some(l) = run.layers.get(li) else { return 0x1_0000 };
+    if run.under(li) {
+        return 0x1_0000;
+    }
+    tl.clip_at(l.track, run.out_t).map(|ci| tl.tracks[l.track].clips[ci]).filter(|c| c.src == l.src).map_or(0x1_0000, |c| c.rate_q16)
+}
 /// STRIACLIPSPEED: layer `li`'s `n` output samples at `rate`: exactly `take_at(start, n, rate)` at 1x, else `take_at` at the
 /// effective rate from the layer's `src_t`.
 #[allow(clippy::too_many_arguments)]
@@ -1216,7 +1223,6 @@ fn take_rated(tl: &Timeline, run: &AudioRun, li: usize, a: &mut Aud, start: i64,
     let l = &run.layers[li];
     a.take_at(samples(tl.tb.to_ns(l.src_t), eff), n, eff)
 }
-
 // ---- STRIACROP (LEDGER SR867): a step's frame through the clip's crop (named tail block) ----
 /// The RGBA `rgba` (`w x h`) a video step on `track` at `out_t` holds, through its clip's crop (`outgoing`: a transition's
 /// outgoing clip, `Timeline::crop_at`) by timeline_core's ONE crop pass `crop_frame`, placed by the reel's policy `fit` over
@@ -1357,10 +1363,8 @@ pub fn peak_of(sources: &Sources, id: SourceId, ns: std::ops::Range<i64>) -> Res
 }
 
 // ---- STRIANORMALIZEMORE (LEDGER SR963): the true (inter-sample) peak through the mix's one resampler (named tail block) ----
-
 /// STRIANORMALIZEMORE (SR963): the oversampling factor of `normalize ... tp` (ITU-R BS.1770 Annex 2's 4x at 48 kHz).
 pub const TRUE_PEAK_OS: u32 = 4;
-
 /// STRIANORMALIZEMORE (SR963): SR878's [`peak_of`] loop (moved here, not copied), with `os` > 1 also streaming the same
 /// chunks through ONE `resample::Sinc` (NLE4B's windowed sinc, the mix's own resampler) at `rate * os` and taking the
 /// larger of the sample peak and the oversampled peak, so the true peak is never below the sample peak. `os` 1 is
@@ -1369,7 +1373,29 @@ pub const TRUE_PEAK_OS: u32 = 4;
 pub fn peak_over(sources: &Sources, id: SourceId, ns: std::ops::Range<i64>, os: u32) -> Result<Option<f32>, RenderError> {
     peak_at(sources, id, ns, os, 0) // STRIANORMALIZETHREE (SR9035): the body moved to `peak_at` (file tail); out rate 0 is the source's own
 }
-
+/// STRIANORMALIZEMORE (SR963): the largest |sample| `s` yields for `pcm` (whole interleaved frames of `ch` channels, the
+/// converter's own count), every output that did not fit one buffer drained by calling again; `end` flushes the stream
+/// instead (`pcm` unused; the window's lookahead is silence). NaN ignored.
+pub fn up_peak(s: &mut resample::Sinc, ch: usize, pcm: &[f32], end: bool) -> f32 {
+    let ch = ch.max(1);
+    let (from, to) = s.rates();
+    let room = (pcm.len() / ch) * (to as usize).div_ceil(from.max(1) as usize) + 64;
+    let mut buf = vec![0.0f32; room * ch];
+    let mut peak = 0.0f32;
+    let mut input = pcm;
+    loop {
+        let made = if end { s.flush(&mut buf) } else { s.process(input, &mut buf).1 };
+        input = &[];
+        peak = buf[..made * ch].iter().fold(peak, |m, &x| {
+            let v = if x < 0.0 { -x } else { x };
+            if v > m { v } else { m }
+        });
+        if made < room {
+            break;
+        }
+    }
+    peak
+}
 // ---- STRIAIMPORTIMAGESEQUENCE (LEDGER SR888): a PNG sequence as a video reel (named tail block) ----
 /// STRIAIMPORTIMAGESEQUENCE (LEDGER SR888): a reel whose `--src` path is a printf pattern (`<dir>/frame_%04d.png`: one `%d`
 /// or `%0Nd`, an image suffix) is a sequence of image files, one per timeline tick: source tick k is file number `first + k`
@@ -2137,10 +2163,8 @@ fn stack_rgba(
 // road re-opens it. AUDIO: a reversed layer's run hears source ticks `lo = src_at(end - 1) ..= src_at(out_t)`; `take_reversed`
 // re-opens the layer's slot at the keyframe at or before `lo`, reads the run's `n` samples FORWARD from `lo` through THE
 // `take_rated` (the 1x copy or the rated Sinc: a clone of the run whose layer starts at `lo`) and reverses the frames.
-
 // STRIAKREVERSE (SR9095): the back-cache rule, its size (`BACK_CACHE`) and the frame reversal are timeline_core's, the Player's too.
 use timeline_core::schedule::{back_keep, back_pick, back_step, reverse_frames, BackStep};
-
 /// STRIASPEEDREVERSE: the frame at `src_t` when run `run` (same `src`, no `seek`) steps backwards; `None`: the normal road.
 #[allow(clippy::too_many_arguments)]
 fn vid_back(tl: &Timeline, sources: &Sources, run: &mut Option<Vid>, src: SourceId, src_t: i64, seek: Option<i64>, tol: i64, r: &mut RenderReport) -> Result<Option<Frame>, RenderError> {
@@ -2198,18 +2222,17 @@ fn vid_back(tl: &Timeline, sources: &Sources, run: &mut Option<Vid>, src: Source
     }
     Ok(Some(f))
 }
-
 /// STRIASPEEDREVERSE: layer `li` of `run` plays a reversed clip (timeline_core's `AudioRun::layer_clip`).
 fn reversed_layer(tl: &Timeline, run: &AudioRun, li: usize) -> bool {
     run.reversed_lo(tl, li).is_some() // STRIAKREVERSE (SR9095): timeline_core's ONE reversed-layer read
 }
-
 /// STRIASPEEDREVERSE: a reversed layer's `n` output samples: its slot re-opened at the keyframe at or before the run's lowest
 /// source tick, read forward from there through THE `take_rated`, the frames reversed; `None`: not a reversed layer.
 #[allow(clippy::too_many_arguments)]
 fn take_reversed(tl: &Timeline, run: &AudioRun, li: usize, sources: &Sources, slot: &mut Option<Aud>, rate: u32, ch: u16, n: i64, seeks: &mut u64) -> Result<Option<Vec<f32>>, RenderError> {
     let Some(lo) = run.reversed_lo(tl, li) else { return Ok(None) }; // STRIAKREVERSE (SR9095): timeline_core's ONE reversed-layer read
     let l = run.layers[li];
+    let lo = c.src_at(run.out_t + run.len - 1);
     let key = sources.keyframe_ns(l.src, Kind::Audio, tl.tb.to_ns(lo)).ok_or(RenderError::NoStream(l.src, Kind::Audio))?;
     *slot = Some(Aud::open(sources.get(l.src)?, l.src, key, ch)?);
     *seeks += 1;
@@ -2219,7 +2242,6 @@ fn take_reversed(tl: &Timeline, run: &AudioRun, li: usize, sources: &Sources, sl
     reverse_frames(&mut pcm, ch.max(1) as usize); // STRIAKREVERSE (SR9095): timeline_core's ONE frame reversal
     Ok(Some(pcm))
 }
-
 // ---- STRIANORMALIZELUFSMORE (LEDGER SR9086): clip_alone measures a clip on a fresh track (named tail block) ----
 // `clip_alone` rebuilds every track through `Timeline::add_track` (the ONE `Track` literal) instead of clearing the clone's,
 // so a per-track flag (SR837's mute / solo, SR864's track gain, when they fold) is at its default: a clip on a muted
@@ -2425,3 +2447,4 @@ impl Sources {
         }
     }
 }
+

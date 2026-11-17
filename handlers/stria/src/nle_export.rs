@@ -1038,19 +1038,21 @@ pub fn export_total(tl: &Timeline, range: &std::ops::Range<i64>) -> u64 {
 /// the same rows); every name is re-exported here. A preset is no second table: both faces hand its words to the two tables
 /// they already read ([`VIDEO_NAMES`] through [`video_named_with`], [`audio_named`]), its knobs through [`PresetOpts::opts`].
 pub use timeline_core::export_presets::{ExportPreset, PRESETS, preset_named, preset_words};
-
 /// The H.264 options a preset sets (the [`H264Opts`] type is this crate's, the table timeline_core's).
 pub trait PresetOpts {
     /// The H.264 options the preset sets, every other field [`H264Opts::default`]'s.
     fn opts(&self) -> H264Opts;
 }
-
 impl PresetOpts for ExportPreset {
     fn opts(&self) -> H264Opts {
         H264Opts { qp: self.qp, crf: self.crf, scenecut: self.scenecut, aq: self.aq, ..H264Opts::default() }
     }
+    /// The preset's one listing line: `<name>: <video> + <audio>` then ` crf=N` / ` aq=N` / ` scenecut=N` for each set knob.
+    pub fn words(&self) -> String {
+        let knobs: String = [("crf", self.crf), ("aq", self.aq), ("scenecut", self.scenecut)].iter().filter_map(|(k, v)| v.map(|v| format!(" {k}={v}"))).collect();
+        format!("{}: {} + {}{knobs}", self.name, self.video, self.audio)
+    }
 }
-
 // ---- STRIAEXPORTPRESETSNEXT (LEDGER SR989): a preset's scale, the export frame through THE one scaler (named tail block) ----
 /// An encoder over a reduced frame ([`ExportPreset::scale`], `proxy` = 2): each handed frame is sampled through THE one
 /// scaler (timeline_core's `Canvas::blit_policy`, yuv_core::scale's `nearest_rows`, `SizePolicy::Stretch`) into

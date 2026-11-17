@@ -15937,3 +15937,4 @@ fn striawavecacheprune_hit_touches_the_dir_file() {
     assert!(!dir.join("st.mp4.una-peaks").exists(), "a hit writes no beside file");
     println!("striawavecacheprune: dir hit touched {}", alt.display());
 }
+

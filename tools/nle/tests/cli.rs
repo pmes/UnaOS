@@ -496,3 +496,4 @@ fn striastacktool_schedule_prints_the_stack() {
     assert!(l5.starts_with("out=5 kind=V track=V2 src=B src_t=5 len=1 seek_ns="), "{l5}");
     assert!(!l5.contains("layers="), "two layers print what they always did: {l5}");
 }
+

@@ -2757,11 +2757,17 @@ mod striacropmore_tests {
     }
 }
 // ---- STRIALINKMORE (LEDGER SR967): the `alone` button through `--do` (named tail block) ----
+#[cfg(test)]
 mod strialinkmore_tests {
+    use super::*;
     /// `--do alone` with nothing selected names its refusal; on a linked pair it keeps the primary alone in the set with
     /// no undo step; the button sits before `help`.
+    #[test]
     fn strialinkmore_alone_button() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
         let errors = drive(&mut f, "alone");
+        assert_eq!(errors.len(), 1, "{errors:?}");
         assert!(errors[0].contains("no such clip"), "{errors:?}");
         f.state.select(0, 0).unwrap();
         f.state.select_add(1, 0).unwrap();
@@ -2769,8 +2775,11 @@ mod strialinkmore_tests {
         f.state.select(0, 0).unwrap();
         assert_eq!(f.state.set, vec![(0, 0), (1, 0)]);
         let errors = drive(&mut f, "alone");
+        assert!(errors.is_empty(), "{errors:?}");
         assert_eq!((f.state.selection, f.state.set.clone()), (Some((0, 0)), vec![(0, 0)]));
         assert_eq!(f.state.undo_depth(), 1, "link only: alone is no edit");
+        let TetraNode::VStack(top) = editor_tree() else { panic!("not a VStack") };
+        let TetraNode::HStack(row) = &top[1] else { panic!("no transport row") };
         let ids: Vec<&str> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.as_str(), _ => "" }).collect();
         assert_eq!(&ids[ids.len() - 2..], ["alone", "help"]);
     }
@@ -3621,3 +3630,4 @@ mod striaseqface_tests {
         assert_eq!(face.state.timeline, tl);
     }
 }
+
