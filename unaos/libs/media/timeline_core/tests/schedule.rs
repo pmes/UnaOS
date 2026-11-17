@@ -847,7 +847,7 @@ fn striakrated_video_handle_owner_names_the_rated_outgoing() {
     let (tl, m) = mix(slow);
     assert_eq!(m[0].1, m[1].1, "0.5x: the handle repeats its source tick (the Player's picture holds)");
     assert!(handle_owner(&tl, 0, 10, SourceId(0)).is_some_and(|c| c.rate_q16 < 0x1_0000), "the Player's edl_out_slow reads a slow outgoing");
-
+}
 // ---- STRIASTACKINDEX (LEDGER SR9173): runs handed on between slots; the stack a real index refuses (named tail block) ----
 
 /// V1 A[0,30)@0 opaque, V2 B[0,30)@0 at 40 %, V3 C[0,30)@0 at 50 %, V4 D[0,10)@10 at 60 %.
@@ -927,7 +927,7 @@ fn striastackindex_stack_step_names_a_refusal() {
     assert_eq!(stack_step(&tl, 12, &Gop { dur: 50 }).map(|s| s.map(|s| s.layers())), Ok(Some(3)));
     assert_eq!(stack_step(&tl, -1, &Gop { dur: 50 }), Ok(None));
     println!("striastackindex: {}", ScheduleError::OutOfSource(SourceId(0)));
-
+}
 // ---- STRIACLIPDISABLE (LEDGER SR9199): an off clip schedules as if it were not there (named tail block) ----
 
 /// V1 / A1's middle clip B@10 switched off schedules (picture and the audio runs) exactly as the same timeline with it

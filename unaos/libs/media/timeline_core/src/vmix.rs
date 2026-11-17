@@ -410,6 +410,8 @@ mod striaopacityrun_tests {
         let mut out = a.clone();
         mix_step(TransitionKind::Dissolve, Frac { num: 99, den: 100 }, &mut out, &b, 64, 48);
         assert_ne!(out, b, "below full weight still blends");
+    }
+}
 // ---- STRIASTACKINDEX (LEDGER SR9173): a layer's run moved to its new slot when a stack forms, grows or shrinks (named tail block) ----
 // NLE-STACK-HANDOFF: the schedule clears the seek of a layer whose run the previous step held in another slot
 // (`schedule::hand_on_prev`); [`hand_on`] moves that run there. Called BEFORE [`take_outgoing`] (which would otherwise

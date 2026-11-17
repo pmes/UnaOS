@@ -674,9 +674,9 @@ impl Drag {
             }
         }
         if let Some((t, i)) = pan_grip(st, &l, x, y, shift, slip) { return Some(mk(DragKind::Pan, t, i)); } match l.hit(&st.timeline, x, y) { // STRIAPANNEXT (SR994): the pan grip over the tick's strip (file tail)
-            Hit::Clip(track, idx, _) => Some(mk(if slip { let toggle = shift && st.set.contains(&(track, idx)); DragKind::Slip } else { DragKind::Move }, track, idx)), // STRIAMULTISELECTMORE (SR950): a shift-press on a member toggles it out if released still (file tail)
-                if toggle {} else if shift || st.set.contains(&(track, idx)) { // STRIAMULTISELECTNEXT (SR998): a member's shift-press keeps the primary until the drag commits (`finish`)
+            Hit::Clip(track, idx, _) => { let toggle = shift && st.set.contains(&(track, idx)); // STRIAMULTISELECTMORE (SR950): a shift-press on a member toggles it out if released still (file tail)
                 Some(Drag { toggle, ..mk(if slip { DragKind::Slip } else { DragKind::Move }, track, idx) })
+            }
             Hit::Track(track, _) => Some(mk(DragKind::Marquee, track, 0)),
             Hit::Ruler(_) => Some(mk(DragKind::Scrub, 0, 0)),
             Hit::None => None,
@@ -3011,9 +3011,9 @@ pub fn bin_hit_from(tl: &Timeline, w: u32, h: u32, top: usize, x: f64, y: f64) -
 pub fn paint_bin_from(tl: &Timeline, w: u32, h: u32, top: usize, order: Order, labels: Option<&mut dyn Text>) -> Vec<u8> {
     let off = bin_offset(bin_clamp(tl, h, top)) as u32;
     if off == 0 {
-        return paint_bin(tl, w, h, order, labels);
+        return paint_bin(tl, w, h, order, labels, None); // fold: no reel facts (SR9187's arg)
     }
-    let mut px = paint_bin(tl, w, h.saturating_add(off), order, labels);
+    let mut px = paint_bin(tl, w, h.saturating_add(off), order, labels, None); // fold: no reel facts (SR9187's arg)
     px.drain(..off as usize * w as usize * 4);
     px
 }
@@ -3069,11 +3069,11 @@ mod striabinscroll_tests {
     fn striabinscroll_paint_crops_the_shifted_rows() {
         let tl = tl();
         let (w, h) = (120u32, 2 * BIN_ROW_H);
-        assert_eq!(paint_bin_from(&tl, w, h, 0, Order::Rgba, None), paint_bin(&tl, w, h, Order::Rgba, None), "top 0: byte-identical");
+        assert_eq!(paint_bin_from(&tl, w, h, 0, Order::Rgba, None), paint_bin(&tl, w, h, Order::Rgba, None, None), "top 0: byte-identical");
         for top in 1..3 {
             let got = paint_bin_from(&tl, w, h, top, Order::Rgba, None);
             assert_eq!(got.len(), (w * h * 4) as usize);
-            let tall = paint_bin(&tl, w, h + top as u32 * BIN_ROW_H, Order::Rgba, None);
+            let tall = paint_bin(&tl, w, h + top as u32 * BIN_ROW_H, Order::Rgba, None, None);
             assert_eq!(got.as_slice(), &tall[top * BIN_ROW_H as usize * w as usize * 4..]);
         }
         assert_eq!(paint_bin_from(&tl, w, h, 9, Order::Bgra, None), paint_bin_from(&tl, w, h, 2, Order::Bgra, None));
@@ -9123,7 +9123,8 @@ mod tick_mark_tests {
                 assert_eq!([px[i], px[i + 1], px[i + 2], px[i + 3]], want, "({x}, {y})");
             }
         }
-
+    }
+}
 // ---- STRIADRAGNOTETC (LEDGER SR9190): the transition edge drag's note and the note's tick formatter (named tail block) ----
 // SR9170's `Drag::finish_note` said nothing for a transition edge drag (owed NLE-DRAG-NOTES-TRANSITION) and printed its ticks
 // bare. It now takes ONE tick formatter (timeline_core holds no face state: the face passes the unit it shows; the kernel
@@ -9150,7 +9151,7 @@ impl Drag {
         if to == x.dur {
             return None;
         }
-        Some(alloc::format!("{}: {} -> {}", self.kind.word(), fmt(x.dur), fmt(to)))
+        Some(alloc::format!("{}: {} -> {}", self.kind.drag_word(), fmt(x.dur), fmt(to))) // fold: SR9170's word is drag_word on the fold
     }
 }
 
@@ -9224,7 +9225,8 @@ mod striadragnotetc_tests {
         assert_eq!(d.finish_note(&os, &tc).as_deref(), Some("opacity key: 20 % at 00:00:00:04"));
         assert_eq!(d.finish_note(&os, &note_ticks).as_deref(), Some("opacity key: 20 % at 4"));
         std::println!("striadragnotetc: transition-out: 4 -> 7; trim-out under timecode 00:00:00:20 -> 00:00:00:18");
-
+    }
+}
 // ---- STRIABANDCURSORCOST (LEDGER SR9191): the press rule's pure half (named tail block) ----
 // NLE-BAND-CURSOR-COST and NLE-BAND-CURSOR-TRANSITION-PICK: each press fn is split into its pure zone test
 // ([`Drag::hit_with`], [`Drag::hit_transition_edge`], in place, reading `&EditorState`) and the begin of the old name here,
@@ -9237,7 +9239,7 @@ impl Drag {
     pub fn begin_with(st: &mut EditorState, l: Layout, x: f64, y: f64, shift: bool, nosnap: bool, slip: bool) -> Option<Drag> {
         let d = Drag::hit_with(st, l, x, y, shift, nosnap, slip)?;
         if matches!(d.kind, DragKind::Move | DragKind::Slip) {
-            if shift || st.set.contains(&(d.track, d.idx)) {
+            if d.toggle {} else if shift || st.set.contains(&(d.track, d.idx)) { // STRIAMULTISELECTMORE (SR950) / STRIAMULTISELECTNEXT (SR998): a member's shift-press toggles on release or keeps the primary until the drag commits (the write moved here, NOTES SR9191)
                 st.select_add(d.track, d.idx).ok()?;
             } else {
                 st.select(d.track, d.idx).ok()?;
@@ -9306,6 +9308,8 @@ mod striabandcursorcost_tests {
         assert_eq!(Drag::cursor_at(&st, l, 140.0, 90.0), "grab", "a body");
         assert_eq!(Drag::cursor_at(&st, l, 10.0, 10.0), "default", "the preview band");
         assert_eq!(st.transition, None, "asking selected nothing");
+    }
+}
 // ---- STRIATARGETPAINT (LEDGER SR9197): the insert target's mark on the band (named tail block) ----
 // The insert words' target track (`EditorState.target`, SR985: set by `target` through `EditorState::verb`, stepped by
 // both faces' `A`, SR9182) is marked by THE painter: a `TARGET_W` px bar in `TARGET` at the target row's left edge (this
@@ -9410,6 +9414,8 @@ mod striatargetpaint_tests {
             }
         }
         assert_eq!(st.undo_depth(), 0, "the target is session state");
+    }
+}
 // ---- STRIASEQBIN (LEDGER SR9187): a bin row's reel facts through the painter's optional lookup (named tail block) ----
 // The bin reads only the model, so what a face knows about a reel beyond `Timeline::sources` (an image sequence's range,
 // size and rate; a document sequence that failed to open) reaches [`paint_bin`] through its `facts` lookup: the row's label
@@ -9559,6 +9565,7 @@ pub const OFF_SHADE: u8 = 35;
 /// STRIACLIPDISABLE: `c` dimmed toward `row` when `off`; `c` itself otherwise.
 pub fn off_colour(c: [u8; 4], row: [u8; 4], off: bool) -> [u8; 4] {
     if off { opacity_colour(c, row, OFF_SHADE) } else { c }
+}
 // ---- STRIATRACKLOCK (LEDGER SR9200): the padlock mark on a locked row (named tail block) ----
 // Every locked row shows a small grey box at its RIGHT edge (the left edge is the mute / solo badges'; there is no header
 // column) with a 7x7 padlock in FIELD. No track locked: nothing is touched (every golden unchanged).
@@ -9620,6 +9627,7 @@ mod striatracklock_tests {
         st.timeline = st.timeline.set_track_lock(0, false).unwrap();
         assert!(paint_in(&st, l, Order::Rgba, None, None) == px0, "unlocked: byte-equal");
     }
+}
 // ---- STRIACLIPLABEL (LEDGER SR9203): the label stripe on a labelled clip body (named tail block) ----
 // A clip with a label paints a 3 px stripe of its colour along the top of its body (`y0 + 2 .. y0 + 5`, inside the
 // body's 1 px side insets), over the body and under the reel text; an unlabelled clip paints NOTHING here, so every
@@ -9645,6 +9653,7 @@ pub const LABEL_STRIPE_H: i64 = 3;
 fn paint_label(c: &mut Canvas, clip: &crate::Clip, x0: i64, x1: i64, y0: i64) {
     let Some(&ink) = usize::from(clip.label).checked_sub(1).and_then(|i| CLIP_LABEL_RGBA.get(i)) else { return };
     c.rect(x0 + 1, y0 + 2, x1 - 1, y0 + 2 + LABEL_STRIPE_H, ink);
+}
 // ---- STRIAOPACITYEASEFACE (LEDGER SR9212): the clip label names a leave that is not linear (named tail block) ----
 // After [`opacity_label`], a clip whose opacity segment under the playhead leaves hold / in / out / inout
 // ([`crate::OpacityKeys::leave_at`]) is labelled `<label> <leave>` (`A 40% hold`); a linear one (every clip's default)

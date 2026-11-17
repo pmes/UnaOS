@@ -4477,6 +4477,7 @@ fn striaopacityease_point_shape() {
     let eased = view::paint(&st, w, h, Order::Rgba, None, None);
     assert!(ink(&eased, x, y - 2) && ink(&eased, x - 2, y), "eased: the plus");
     println!("striaopacityease: linear square, hold bar, eased plus at x {x} y {y}");
+}
 // ---- STRIACLIPDISABLE (LEDGER SR9199): the `clip-off` word and the dimmed body (named tail block) ----
 
 /// `clip-off` switches the selection off as ONE undo step (a mixed set goes all off), again switches it back on; no
@@ -4526,6 +4527,7 @@ fn striaclipdisable_off_body_is_dimmed() {
     assert_ne!(off_colour(reel, ROW[0], true), reel);
     assert_eq!(off_colour(reel, ROW[0], false), reel);
     assert_eq!(paint(&off.set_off(&[(0, 0)], false).unwrap()), before, "back on: byte-identical");
+}
 // ---- STRIACLIPSWAP (LEDGER SR9204): the neighbour swap op and its words through the one commit (named tail block) ----
 
 /// A[0,10)@0 at -6 dB and B[20,26)@12 trade order inside their span 0..18: B starts at 0, the 2-tick gap stays between
@@ -4571,6 +4573,7 @@ fn striaclipswap_words_are_one_undo_step() {
     assert!(st.undo());
     assert_eq!(st.timeline, tl.swap_clips(0, 0).unwrap());
     println!("striaclipswap: swap-next then swap-prev, two undo steps");
+}
 // ---- STRIARAZORALL (LEDGER SR9205): `split-all` / `split-sel` cut several tracks at the playhead in one commit (named tail block) ----
 
 /// stria's synth cut list on V1 and A1 alike: A[13,23)@0, B[0,10)@10, A[23,33)@25 (a gap at 20..25).
@@ -4648,6 +4651,7 @@ fn striarazorall_split_sel_cuts_the_selection() {
     assert_eq!((st.timeline.tracks[0].clips.len(), st.timeline.tracks[1].clips.len()), (3, 4));
     assert_eq!((st.selection, st.set.clone(), st.undo_depth()), (Some((1, 2)), vec![(1, 2)], 1));
     println!("striarazorall: split-sel on (1,1) at 12 cuts A1 only");
+}
 // ---- STRIACLIPFIND (LEDGER SR9211): find selects a reel's clips and steps the playhead through them (named tail block) ----
 
 /// `find a` on V1 + A1 holding A[13,23)@0, B[0,10)@10, A[23,33)@25 selects the four A clips (case-insensitive), the
@@ -4686,6 +4690,7 @@ fn striaclipfind_selects_and_steps() {
     assert_eq!((st.selection, st.playhead), (Some((0, 1)), 10));
     assert_eq!((st.timeline == tl, st.undo_depth()), (true, d0), "view-only: no edit, no undo step");
     println!("striaclipfind: find a -> 4, steps (1,0)@0 (0,2)@25 (1,2)@25 wrap; zz -> 0");
+}
 // ---- STRIACLIPLABEL (LEDGER SR9203): the label words, the select by label and the stripe (named tail block) ----
 
 /// `label red` gives every selected clip label 2 as ONE undo step (the same word again commits nothing); a bare `label`
@@ -4820,6 +4825,7 @@ fn striaopacityeaseface_note_and_label() {
     let walk: Vec<_> = (0..5).map(|_| { l = next_leave(l); l }).collect();
     assert_eq!(walk, vec![None, Some(Ease::In), Some(Ease::Out), Some(Ease::InOut), Some(Ease::Linear)]);
     println!("striaopacityeaseface: note {:?}", st.opacity_key_note());
+}
 // ---- STRIASELECTFWD (LEDGER SR9216): view words that build a selection from the playhead or the track (named tail block) ----
 
 /// Two video tracks: V1 A[0,10)@0, A[10,20)@10, A[20,30)@20; V2 B[0,10)@5, B[10,20)@20.
@@ -4879,6 +4885,7 @@ fn striaselectfwd_refusals_leave_the_selection() {
     assert_eq!(st.verb("select-fwd 3"), None);
     assert_eq!(EditError::Select.to_string(), "no clip to select there (from the playhead on the track, or every track)");
     println!("striaselectfwd: refusals by name, the selection kept");
+}
 // ---- STRIATOPTAIL (LEDGER SR9213): top / tail to the playhead through the four trim ops (named tail block) ----
 
 /// The face fixture's cut list on V1 (A 13..23 at 0, B 0..10 at 10, A 23..33 at 25), and an A1 copy when `audio`.

@@ -2179,6 +2179,8 @@ mod striaentrywords_tests {
         let built = (1..=999u16).filter_map(WipeDir::from_code).count();
         assert_eq!(codes.len(), 1 + built);
         assert!(codes.contains(&String::from("W001")) && !codes.contains(&String::from("C")));
+    }
+}
 // ---- STRIACLIRANGETC (LEDGER SR9186): THE timecode parser for a caller outside the document text (named tail block) ----
 /// STRIACLIRANGETC (SR9186): ticks for `HH:MM:SS:FF` at `fps` through the ONE parser [`parse_tc`] (line 0: no document
 /// line); `nle --range` reads its timecode pairs here. Refused: drop-frame `;` ([`EdlError::DropFrame`]), anything else
@@ -2202,6 +2204,7 @@ mod striaclirangetc_tests {
         assert_eq!(tc_ticks("00:00:00:25", 25), Err(EdlError::Timecode { line: 0 }));
         assert_eq!(tc_ticks("00:00:10", 25), Err(EdlError::Timecode { line: 0 }));
     }
+}
 // ---- STRIASOURCEMARKSDOC (LEDGER SR9180): the `* UNA SRCMARK` line, a reel's own source in / out (named tail block) ----
 // `* UNA SRCMARK <reel> <in> <out>` is that reel's own source marks ([`crate::Source::marks`]): each tick word an integer or
 // `-` for an unset edge, written after the `* UNA MARK` line, one per reel in source order and only for a reel with a mark,
@@ -2247,7 +2250,7 @@ fn srcmark_lines(tl: &Timeline) -> String {
         s.push_str(&format!("* UNA SRCMARK {} {} {}\n", src.reel, word(src.marks.0), word(src.marks.1)));
     }
     s
-
+}
 // ---- STRIAOPACITYEASE (LEDGER SR9192): the `:<leave>` field of an ALPHAKEYS token (named tail block) ----
 // A `* UNA ALPHAKEYS` token is `<tick>:<pct>[:<leave>]`: the third field ([`crate::leave_name`]: hold, in, out, inout) is
 // how the curve leaves that point, written ONLY when it is not linear, so every existing EDL writes and reads as before.
@@ -2265,6 +2268,7 @@ fn leave_split(p: &str, line: usize) -> Result<(&str, Option<Ease>), EdlError> {
 /// STRIAOPACITYEASE: a point's `:<leave>` field, or nothing when it leaves linear.
 fn leave_token(leave: Option<Ease>) -> String {
     if leave == Some(Ease::Linear) { String::new() } else { format!(":{}", crate::leave_name(leave)) }
+}
 // ---- STRIAEXPORTPRESET (LEDGER SR9198): the `* UNA EXPORT` lines (named tail block) ----
 // `* UNA EXPORT "<name>" <fmt> <audio> <range> "<dir>"` is one named export preset ([`crate::Timeline::export_presets`]),
 // one line per preset in stored order, written in the header after the marker lines and only when presets exist, so an
@@ -2400,7 +2404,7 @@ mod striaexportpreset_tests {
         let ok = parse(&with("* UNA EXPORT \"A\" png wav all \"/d\""), 25).unwrap();
         assert_eq!(ok.export_preset("A").map(|p| (p.dir.as_str(), &p.range)), Some(("/d", &PresetRange::Whole)));
     }
-
+}
 // ---- STRIACLIPDISABLE (LEDGER SR9199): the `* UNA OFF` line (named tail block) ----
 // `* UNA OFF` (no words) is the event line just above's switch ([`crate::Clip::off`]), written after its `* UNA ALPHAKEYS`
 // line and only when the clip is off (every other EDL writes what it always wrote). A syntax error: no event above, a
@@ -2454,7 +2458,7 @@ fn sourcemon_line(tl: &Timeline) -> String {
         Some((reel, t)) => format!("* UNA SOURCEMON {reel} {t}\n"),
         None => String::new(),
     }
-
+}
 // ---- STRIATRACKLOCK (LEDGER SR9200): the `* UNA LOCK` lines and the channel word's track (named tail block) ----
 // `* UNA LOCK <ch>` sets a track's [`crate::Track::locked`]; `<ch>` is the event channel word (`V`, `V2`..`V9`, `A`,
 // `A2`..`A9`; `V1` / `A1` read too). One line per locked track, written last in the header (after `* UNA MARK`, before
@@ -2507,7 +2511,7 @@ fn track_locks(text: &str, tl: &mut Timeline) -> Result<(), EdlError> {
         *tl = tl.set_track_lock(ti, true).map_err(|_| EdlError::Syntax { line })?;
     }
     Ok(())
-
+}
 // ---- STRIACLIPLABEL (LEDGER SR9203): the `* UNA LABEL` line (named tail block) ----
 // `* UNA LABEL <name>` is the event line just above's colour label ([`crate::Clip::label`], a [`crate::CLIP_LABELS`] name),
 // written after its `* UNA ALPHAKEYS` line and only when the clip has a label (an unlabelled timeline writes what it

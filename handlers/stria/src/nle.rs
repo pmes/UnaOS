@@ -535,7 +535,7 @@ pub fn render(tl: &Timeline, range: std::ops::Range<i64>, sources: &Sources, sin
         if sink.stop() { r.stopped = Some(s.out_t); break; } if s.kind == Kind::Video && !sink.frame_wanted(s.out_t) { continue; } if s.kind == Kind::Video && w == 0 { return Err(RenderError::NoSize); } // STRIALOUDNESSNEXT (SR995): a wanted frame with nothing sized is refused at its step; STRIALOUDNESSMORE (SR961): a sink that declines the frame costs no decode; NLE5DEXPORTSTOP (SR705): the sink said stop: no decode past this step
         match (s.kind, s.src) {
             (Kind::Video, None) => {
-                timeline_core::vmix::hand_stack(s, &mut vid, &mut vmix_run, &mut stack_runs, |v| v.src); vmix_take(s, &mut vid, &mut vmix_run); // STRIASTACKKERNEL (SR9092): a layer that changes slot keeps its run; STRIASTACK (SR9066). NLE3cBLACK: a to-black tick takes the live outgoing run; a gap drops it
+                timeline_core::vmix::hand_on(s, &mut vid, &mut vmix_run, &mut stack_runs, |v| v.src); vmix_take(s, &mut vid, &mut vmix_run); timeline_core::vmix::take_stack(s, &mut stack_runs); // STRIASTACKINDEX (SR9173): the runs moved between slots first (timeline_core vmix.rs tail, the later handoff over SR9092's hand_stack); STRIASTACKKERNEL (SR9092): a layer that changes slot keeps its run; STRIASTACK (SR9066). NLE3cBLACK: a to-black tick takes the live outgoing run; a gap drops it
                 match s.vmix {
                     Some(_) => sink.frame(s.out_t, w, h, &vmix_frame(tl, sources, s, &mut vmix_run, &mut stack_runs, &black, w, h, tol, &mut r, proxy)?),
                     None => sink.frame(s.out_t, w, h, &black),
@@ -543,7 +543,7 @@ pub fn render(tl: &Timeline, range: std::ops::Range<i64>, sources: &Sources, sin
                 r.frames += 1;
             }
             (Kind::Video, Some(src)) => {
-                timeline_core::vmix::hand_stack(s, &mut vid, &mut vmix_run, &mut stack_runs, |v| v.src); vmix_take(s, &mut vid, &mut vmix_run); // STRIASTACKKERNEL (SR9092): a layer that changes slot keeps its run; STRIASTACK (SR9066): a stack index the step leaves empty drops its run
+                timeline_core::vmix::hand_on(s, &mut vid, &mut vmix_run, &mut stack_runs, |v| v.src); vmix_take(s, &mut vid, &mut vmix_run); timeline_core::vmix::take_stack(s, &mut stack_runs); // STRIASTACKINDEX (SR9173): the runs moved between slots first (timeline_core vmix.rs tail, the later handoff over SR9092's hand_stack); STRIASTACKKERNEL (SR9092): a layer that changes slot keeps its run; STRIASTACK (SR9066): a stack index the step leaves empty drops its run
                 let f = vid_frame(tl, sources, &mut vid, src, s.src_t, s.seek, tol, &mut r, proxy)?;
                 let (rgba, fw, fh) = reel_rgba(sources, src, &f, &mut vid, w, h, reel_fit(tl, src, shows_alone(tl, s)), tl.grade_at(s.track, s.out_t, false))?; let rgba = cropped(tl, s.track, s.out_t, false, rgba, fw, fh, reel_fit(tl, src, s.vmix.is_none())); // STRIAGRADEMORE (SR957): the clip's grade inside reel_rgba, on the source frame before the fit, so the bars stay FIELD (file tail); STRIACOLORLIFT (SR869): the clip's grade on the frame it holds; NLESIZESWITCH (SR384): a switched frame letterboxed into its reel's first size; NLESIZEPOLICY (SR394): by the reel's size policy; STRIAKOPACITYRUNLINE (SR9155): a kept opaque tick is alone (file tail).
                 sink.frame(s.out_t, fw, fh, &vmix_frame(tl, sources, s, &mut vmix_run, &mut stack_runs, &rgba, w, h, tol, &mut r, proxy)?);
@@ -2800,6 +2800,8 @@ impl Sources {
             return Err(RelinkError::Duration { now, reel });
         }
         Ok(())
+    }
+}
 // ---- STRIASEQBIN (LEDGER SR9187): a bin row's reel facts — the sequence reel line and the lost text (named tail block) ----
 // The bin (timeline_core view `paint_bin`) reads only the model; its `facts` lookup is fed from here. A sequence reel's facts
 // are THE reel line (`Sources::summary_in`: range, size, rate, orientation and holes); a document sequence that failed to
@@ -2820,7 +2822,8 @@ impl Sources {
         }
         s.seq_path.as_ref()?;
         self.seq_lost_of(&s.reel).map(|why| format!("lost: {why}"))
-
+    }
+}
 // ---- STRIASEQHOLESALL (LEDGER SR9194): retry every reel; a hole's kind and held-forward (named tail block) ----
 // [`Sources::seq_retry_all`] runs SR9178's one clear ([`Sources::seq_retry`]) over every sequence reel (the face's
 // `seq-retry all`). A marked tick's kind: [`Seq::hole`] tells a MISSING own file from one SKIPPED as unreadable (SR9159's
@@ -2857,6 +2860,8 @@ impl Sources {
             self.seq_retry(*id);
         }
         self.seqs.len()
+    }
+}
 // ---- STRIASEQRELINKUNDO (LEDGER SR9196): the open files follow an undone or redone pattern (named tail block) ----
 // After an undo or redo that changes a sequence reel's `seq_path`, the face reopens the reel from the model's pattern
 // ([`Sources::seq_reopen`]) through THE document open road ([`Sources::add_doc_sequence`]); a reel the model names no

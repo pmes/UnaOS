@@ -18593,7 +18593,7 @@ fn striawatchrelink_relink_through_the_watch_road() {
     assert!(face.last_error.is_none(), "the new path is watched: nothing lost, nothing reloaded");
     let _ = std::fs::remove_dir_all(&dir);
     println!("striawatchrelink relink: refused usage / reel / open / duration, then A -> {} reloaded", copy.display());
-
+}
 // ---- STRIADRAGNOTETC (LEDGER SR9190): a finished transition edge drag says its length change on the face's message row (named tail block) ----
 
 /// M3: NLE1's fixture with a 4-tick dissolve on V1's cut at 10 (the widget x 80..112 at zoom 8): the right edge pressed at
@@ -18617,7 +18617,7 @@ fn striadragnotetc_face_transition_note() {
     let want = "transition-out: 4 -> 7";
     assert_eq!((face.note.as_deref(), face.message_text().as_deref()), (Some(want), Some(want)));
     println!("striadragnotetc face: {want}");
-
+}
 // ---- STRIABANDCURSORCOST (LEDGER SR9191): the band cursor reads the pure press rule (named tail block) ----
 
 /// A transition widget's middle answers `pointer` (a press there picks the transition, as it always did); its edge keeps
@@ -18648,7 +18648,7 @@ fn striabandcursorcost_face_widget_middle_is_pointer() {
     assert!(face.on(&SMessage::BrowserButton { down: true, x: mx, y: my, mods: 0, surface: 0 }));
     assert_eq!(face.state.transition, Some((0, 0)), "a press on the middle still picks the transition");
     assert!(face.dragging().is_none(), "and begins no drag");
-
+}
 // ---- STRIASTACKINDEX (LEDGER SR9173): runs handed on as a stack grows and shrinks; a refused stack named (named tail block) ----
 
 /// V1 A[0,30)@0 (counter 0) opaque, V2 B (counter 1000) at 40 %, V3 C (counter 2000) at 50 %, both [0,30)@0, V4 D[0,10)@10
@@ -18728,7 +18728,7 @@ fn striastackindex_note_names_the_refusal() {
     assert_eq!(face.stack_note(), None, "two layers in shape say nothing");
     assert_eq!((face.state.undo_depth(), &face.state.timeline), (0, &tl), "view-only");
     println!("striastackindex: stack: refused (clip past the end of source 2)");
-
+}
 // ---- STRIAKPANKEYS (LEDGER SR9189): `^` / `$` / `%` / `&` fire the pan words, the same characters as the kernel Player's (named tail block) ----
 
 /// The text keys `^` (pan-key), `%` (pan+), `$` (pan-), `&` (pan-unkey) on the selected audio clip go through the face's
@@ -18860,6 +18860,7 @@ fn strianormalizestale_loudness_started_before_a_reload_says_so() {
     assert!(!face.dirty());
     let _ = std::fs::remove_dir_all(&dir);
     println!("strianormalizestale loudness: {line}");
+}
 // ---- STRIAENTRYHINT (LEDGER SR9193): the entry line's hint (named tail block) ----
 
 /// A labelled face hints nothing for an empty entry, the count and first candidates Tab would cycle (the cycle's own
@@ -18895,6 +18896,7 @@ fn striaentryhint_hint_paints_dim_after_the_entry() {
     assert!(off.entry_hint().is_some());
     assert_eq!(off.paint(), blank, "labels off: byte-identical");
     println!("striaentryhint: empty -> none, `tc ` -> 4 candidates (kept while cycling), `goto ` -> its usage, labels off identical");
+}
 // ---- STRIAKEYSLIVE (LEDGER SR9195): keys-save / keys-load from the window, `reset` in a keys file (named tail block) ----
 
 /// A first line `reset` (comments may precede it) clears the built-in map: the file defines the whole table. `reset`
@@ -19050,6 +19052,7 @@ fn striaseqbin_movie_reel_has_no_facts() {
     let face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
     assert_eq!((face.bin_facts(SourceId(0)), face.bin_facts(SourceId(1))), (None, None), "a movie reel's row is unchanged");
     assert_eq!(face.bin_facts(SourceId(9)), None);
+}
 // ---- STRIASEQHOLESALL (LEDGER SR9194): `seq-retry all`; the marks tell a missing file, a skipped one and a forward hold (named tail block) ----
 // `seq-retry all` clears every sequence reel's skipped record (no selection, no undo step, not dirty); each marked tick
 // carries its kind (`timeline_core::view::TickMark`): skipped or missing, and forward when the hold serves it from above;
@@ -19112,6 +19115,7 @@ fn striaseqholesall_reel_line_counts() {
     assert!(face.verb("seq-retry all"));
     assert_eq!(face.reel_line().as_deref(), Some("SEQ: seq 7..=9 4x4 holes hold"), "a retry drops the kept marks");
     println!("striaseqholesall: file 7 missing under hold -> reel line `marks 1 missing 1 forward`");
+}
 // ---- STRIASEQRELINKUNDO (LEDGER SR9196): undo / redo reopen the reel; the frame size on the SEQPATH line (named tail block) ----
 // An undo or redo that changes a sequence reel's pattern reopens the reel from the model (`Sources::seq_reopen`, THE
 // document open road `add_doc_sequence`); a refusal leaves the reel lost and names it on the message row; a reel the
@@ -19226,6 +19230,7 @@ fn striaseqrelinkundo_lost_relink_checks_size() {
     assert_eq!(face.last_error, None);
     assert_eq!((face.state.undo_depth(), face.reel_line().as_deref()), (1, Some("SEQ: seq 7..=9 4x4")));
     println!("striaseqrelinkundo: lost SEQ (4x4 in the document) -> 8x8 refused by name, 4x4 relinks");
+}
 // ---- STRIAEXPORTPRESET (LEDGER SR9198): named export presets kept in the document (named tail block) ----
 
 /// `export-presets` sits after `export-again`, last before `help`; save before any export has ended refuses by name; a
@@ -19389,7 +19394,7 @@ fn striaexportpreset_edl_round_trip_then_run() {
     assert!(line.contains("png, no audio in "), "{line}");
     let _ = std::fs::remove_dir_all(&a);
     println!("striaexportpreset: EDL round trip then \"{line}\"");
-
+}
 // ---- STRIACLIPDISABLE (LEDGER SR9199): the `clip-off` word on the transport (named tail block) ----
 
 /// `clip-off` is the VERBS word right before `help`; on the face it switches the selected clip off as one undo step
@@ -19411,7 +19416,7 @@ fn striaclipdisable_face_word() {
     assert!(face.verb("clip-off"));
     assert_eq!(face.state.timeline, tl0, "back on");
     println!("striaclipdisable: VERBS[{}] = clip-off; off then on", n - 2);
-
+}
 // ---- STRIACLIPSWAP (LEDGER SR9204): the swap words on the transport and through the face (named tail block) ----
 
 /// `swap-prev` / `swap-next` are VERBS words before `help`; on the fixture's V1 the selected B[0,10)@10 trades places
@@ -19527,7 +19532,7 @@ fn striastalewitness_export_rule_unchanged() {
     assert_eq!(face.scan_seen(), None, "an export is not a scan");
     let _ = std::fs::remove_dir_all(&dir);
     println!("striastalewitness export: B silent, A named");
-
+}
 // ---- STRIARAZORALL (LEDGER SR9205): `split-all` / `split-sel` on the face's transport (named tail block) ----
 
 /// The two razor words are VERBS words right before `help`; on the face `split-all` at 12 cuts both of the synth
@@ -19549,7 +19554,7 @@ fn striarazorall_face_words() {
     assert_eq!((face.state.timeline.tracks[0].clips.len(), face.state.timeline.tracks[1].clips.len(), face.state.undo_depth()), (4, 4, 1));
     assert_eq!(face.state.set, vec![(0, 2), (1, 2)]);
     println!("striarazorall: VERBS[{}..{}] = split-all, split-sel; split-all at 12 cuts both tracks", VERBS.len() - 3, VERBS.len() - 1);
-
+}
 // ---- STRIACLIPFIND (LEDGER SR9211): `find-clip <text>` on the face, its note and refusals (named tail block) ----
 
 /// A typed `find-clip b` on the synth fixture selects the two B clips, moves the playhead to 10 and reads the note
@@ -19578,7 +19583,7 @@ fn striaclipfind_face_note() {
     assert_eq!(face.note.as_deref(), Some("find-clip: 4 clips of A"));
     assert_eq!((face.dirty(), face.state.undo_depth()), (false, d0), "view-only: not dirtied, no undo step");
     println!("striaclipfind: find-clip b -> 2 clips, zz / bare / @ refused");
-
+}
 // ---- STRIATRACKLOCK (LEDGER SR9200): the Lock button, a locked edit's message on the face (named tail block) ----
 
 /// `track-lock` is a VERBS word before `help`; on the face it locks the selected clip's track (dirty, one undo step),
@@ -19603,7 +19608,7 @@ fn striatracklock_face_button_and_refusal() {
     assert_eq!(face.last_error.take(), None);
     assert_eq!(face.state.timeline.tracks[1].clips.len(), 2);
     println!("striatracklock: Lock button before help; a locked delete names the lock");
-
+}
 // ---- STRIACLIPLABEL (LEDGER SR9203): the label word and button on the host face (named tail block) ----
 
 /// `label` is a VERBS word just before `help` (its transport button before `?`); `label red` on the face is ONE undo
@@ -19636,7 +19641,7 @@ fn striacliplabel_face_word_and_button() {
     assert!(face.verb("label mauve"));
     assert!(face.last_error.take().is_some_and(|e| e.starts_with("label mauve: no such label")));
     println!("striacliplabel: VERBS[{}] = label; label red one step, select-label red view-only", VERBS.len() - 2);
-
+}
 // ---- STRIAOPACITYEASEFACE (LEDGER SR9212): the ease word on the transport, the key note with its leave (named tail block) ----
 
 /// `opacity-ease` is the VERBS word right before `help`; after `opacity-key 40` at 12 the bare word holds the point as
@@ -19663,6 +19668,7 @@ fn striaopacityeaseface_face_note() {
     assert!(face.verb("opacity-ease fast"));
     assert!(face.last_error.take().is_some_and(|e| e.starts_with("opacity-ease: ")), "an unknown leave: a refusal");
     println!("striaopacityeaseface: opacity-ease -> hold, in; opacity-key 50 keeps in");
+}
 // ---- STRIACLIPDUP (LEDGER SR9202): dup / dup-ripple through the face's words (named tail block) ----
 
 /// The two words are VERBS before `help`; through `Face::verb` (its fall-through onto timeline_core's ONE dispatch) `dup`
@@ -19694,7 +19700,7 @@ fn striaclipdup_face_refusals_name_the_error() {
     assert_eq!(face.last_error.take(), Some(format!("dup: {}", EditError::Overlap)));
     assert_eq!((face.state.timeline == tl, face.state.undo_depth()), (true, 0));
     println!("striaclipdup: dup onto B -> dup: {}", EditError::Overlap);
-
+}
 // ---- STRIASELECTFWD (LEDGER SR9216): the select words on the face's transport (named tail block) ----
 
 /// `select-fwd` / `select-back` / `select-track` are VERBS words before `help` (the transport's buttons); through
@@ -19724,7 +19730,7 @@ fn striaselectfwd_face_words_are_verbs_before_help_and_never_dirty() {
     assert_eq!(face.last_error.take(), Some(format!("select-fwd: {}", EditError::Select)));
     assert_eq!((face.state.set.clone(), face.state.selection), (vec![(0, 0)], Some((0, 0))), "the selection kept");
     println!("striaselectfwd: VERBS[{}..{}] select words, refusal: {}", pos("select-fwd").unwrap(), pos("help").unwrap(), EditError::Select);
-
+}
 // ---- STRIATOPTAIL (LEDGER SR9213): the trim-to-playhead words reach the editor through the face's fallthrough (named tail block) ----
 
 /// `top` typed on the face with nothing selected at 15 trims B on V1 and A1 in one undo step (no VERBS word, no button);

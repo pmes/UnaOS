@@ -5255,7 +5255,7 @@ fn edit_pan_note(st: &timeline_core::editor::EditorState, verb: &str) {
     if timeline_core::editor::pan_note_word(verb) {
         serial_println!("[nle] note {}", st.pan_note());
     }
-
+}
 // ---- STRIAKSTACKJOB (LEDGER SR9207): the job's schedule verdict and the two-slot hand-on (named tail block) ----
 // NLE-STACK-KERNEL-INDEX-JOB: `edl_run` keeps THE schedule's verdict on the job ([`JobSched`], never a match on the
 // refusal's text); [`view_stack`] paints no badges for a job whose Reels refused it ([`job_schedules`]). The verdict is

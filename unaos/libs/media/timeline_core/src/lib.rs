@@ -5759,6 +5759,8 @@ impl Clip {
     /// STRIAOPACITYRATE: THE first timeline tick that shows source tick `k` (the inverse of [`Clip::key_tick`]).
     pub fn key_at(&self, k: i64) -> i64 {
         self.at + (k - self.src_in)
+    }
+}
 // ---- STRIASOURCEMARKSDOC (LEDGER SR9180): a reel's own source in / out on the document (named tail block) ----
 // Each [`Source`] keeps its own source in / out marks (`Source::marks`, out exclusive like the timeline's): the editor's
 // loaded monitor mirrors its reel's, and the EDL keeps them on a `* UNA SRCMARK` line. Setting one makes no undo step.
@@ -5854,6 +5856,8 @@ impl Timeline {
         }
         tl.validate()?;
         Ok(tl)
+    }
+}
 // ---- STRIAEXPORTPRESET (LEDGER SR9198): named export requests kept in the document (named tail block) ----
 // A preset is one export request under a name (`Timeline::export_presets`, in save order, names unique): the directory,
 // the video and audio words (kept as words: the face's tables judge them when the preset runs) and where its range came

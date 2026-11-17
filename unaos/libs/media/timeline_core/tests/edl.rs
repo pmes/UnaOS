@@ -836,6 +836,7 @@ fn striaseqpath_bad_lines_are_syntax() {
 fn striaseqpath_none_writes_no_line() {
     assert_eq!(edl::write(&cut(), "CUT ONE").unwrap(), CUT, "no pattern: no SEQPATH line");
     assert!(edl::parse(CUT, 25).unwrap().sources.iter().all(|s| s.seq_path.is_none()));
+}
 // ---- STRIASOURCEMARKSDOC (LEDGER SR9180): the `* UNA SRCMARK` line (named tail block) ----
 
 #[test]
@@ -863,7 +864,7 @@ fn striasourcemarksdoc_srcmark_refusals() {
     }
     assert_eq!(edl::parse(&nle5drangesave_at("* UNA SRCMARK A 5 15\n* UNA SRCMARK A 1 2"), 25), Err(EdlError::Syntax { line: 7 }), "a second line for one reel");
     assert_eq!(cut().set_source_marks(timeline_core::SourceId(9), (Some(1), None)), Err(EditError::NoSource));
-
+}
 // ---- STRIAOPACITYEASE (LEDGER SR9192): the `:<leave>` field of an ALPHAKEYS token (named tail block) ----
 
 /// A held or eased point writes `<tick>:<pct>:<leave>` and reads back equal; a linear point writes the old two fields;
@@ -907,7 +908,7 @@ fn striaseqrelinkundo_seqpath_size_round_trips() {
         assert_eq!(edl::parse(&striaseqrateedl_at(&l), 25), Err(EdlError::Syntax { line: 5 }), "{l}");
     }
     println!("striaseqrelinkundo: `* UNA SEQPATH A \"<pat>\" 1920x1080` round-trips; no size reads None; bad sizes are syntax");
-
+}
 // ---- STRIACLIPDISABLE (LEDGER SR9199): the `* UNA OFF` line (named tail block) ----
 
 /// An off clip writes `* UNA OFF` right after its event line and reads back off; a timeline with no off clip writes no
@@ -958,7 +959,7 @@ fn striasourcekept_sourcemon_refusals() {
         assert_eq!(edl::parse(&nle5drangesave_at(bad), 25), Err(EdlError::Syntax { line: 6 }), "{bad}");
     }
     assert_eq!(edl::parse(&nle5drangesave_at("* UNA SOURCEMON B 1\n* UNA SOURCEMON A 2"), 25), Err(EdlError::Syntax { line: 7 }), "a second line");
-
+}
 // ---- STRIATRACKLOCK (LEDGER SR9200): `track-lock` through the one commit, the guard, the `* UNA LOCK` line (named tail block) ----
 
 /// The word toggles the selected clip's track (or the named one) as ONE undo step; an edit of a locked track, alone or in
@@ -1020,7 +1021,7 @@ fn striatracklock_lock_line_round_trip_and_refusals() {
     assert_eq!(with("* UNA LOCK A2"), Err(EdlError::Syntax { line: at }));
     assert_eq!(with("* UNA LOCK V\n* UNA LOCK V1"), Err(EdlError::Syntax { line: at + 1 }));
     println!("striatracklock: * UNA LOCK round trip");
-
+}
 // ---- STRIACLIPLABEL (LEDGER SR9203): the `* UNA LABEL` line (named tail block) ----
 
 /// A labelled clip writes ONE `* UNA LABEL <name>` line under its event and reads back equal; an unlabelled timeline

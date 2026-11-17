@@ -3565,7 +3565,7 @@ mod striaopacitykeysface_tests {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
         let n = ids.len();
-        assert_eq!((&ids[n - 7..n - 2n - 3n - 1], ids[n - 1].as_str()), (&["opacity-key".to_string(), "opacity-unkey".to_string()][opacity-ease..]); // STRIACLIPDISABLE (SR9199): the clip-off button now sits between these and help; STRIARAZORALL (SR9205): the two razor buttons sit between these and help; STRIAOPACITYEASEFACE (SR9212): the ease button between unkey and help
+        assert_eq!(&ids[n - 4..n - 1], &["opacity-key".to_string(), "opacity-unkey".to_string(), "opacity-ease".to_string()]); // STRIACLIPDISABLE (SR9199): the clip-off button now sits between these and help; STRIARAZORALL (SR9205): the two razor buttons sit between these and help; STRIAOPACITYEASEFACE (SR9212): the ease button between unkey and help
         let errors = drive(&mut face, "opacity-unkey");
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(face.message_text().as_deref(), Some("opacity key cleared at 12"));
@@ -3917,7 +3917,8 @@ mod striawatchrelink_tests {
         assert!(watch_json(&f).ends_with(r#""export_stale":null,"lost":["A"]}"#), "{}", watch_json(&f));
         let _ = std::fs::remove_dir_all(&dir);
         println!("striawatchrelink witness: {}", watch_json(&f));
-
+    }
+}
 // ---- STRIAOPACITYEASE (LEDGER SR9192): `--do opacity-ease:<leave>` (named tail block) ----
 #[cfg(test)]
 mod striaopacityease_tests {
@@ -3935,6 +3936,8 @@ mod striaopacityease_tests {
         let errors = drive(&mut face, "opacity-ease:fast");
         assert!(!errors.is_empty(), "an unknown leave is refused");
         println!("striaopacityease: --do opacity-ease:hold, opacity-ease:fast -> {errors:?}");
+    }
+}
 // ---- STRIAKEYSLIVE (LEDGER SR9195): `--do keys-save:<path>` / `keys-load:<path>` reach the face's typed words (named tail block) ----
 
 #[cfg(test)]
@@ -3952,6 +3955,8 @@ mod striakeyslive_tests {
             assert!(matches!(msgs.as_slice(), [SMessage::Input { target, text }] if target == SURFACE && *text == format!("{w} mine.keys")), "{w}: {msgs:?}");
         }
         println!("striakeyslive witness: keys-save / keys-save! / keys-load tokens");
+    }
+}
 // ---- STRIASEQBIN (LEDGER SR9187): the witness's bin rows name a reel's facts (named tail block) ----
 /// STRIASEQBIN: a bin row's `,"facts":"<text>"` (`Face::bin_facts`: a sequence reel's line, a lost reel's `lost: <why>`);
 /// empty when the reel has none, so a movie reel's row is unchanged.
@@ -3994,7 +3999,8 @@ mod striaseqbin_tests {
         assert!(!bin_json(&c, &plain).contains("facts"), "movie reels carry no facts");
         let _ = std::fs::remove_dir_all(&dir);
         println!("striaseqbin witness: a lost SEQPATH reel's bin row reads `lost: ...`; bin:0 refused, no edit");
-
+    }
+}
 // ---- STRIACLIPDISABLE (LEDGER SR9199): `--do clip-off` and its button (named tail block) ----
 #[cfg(test)]
 mod striaclipdisable_tests {
@@ -4014,6 +4020,8 @@ mod striaclipdisable_tests {
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(face.state.selected().map(|c| c.off), Some(true));
         println!("striaclipdisable: buttons {:?}", &ids[n - 2..]);
+    }
+}
 // ---- STRIASTALEWITNESS (LEDGER SR9209): the witness's scan object (named tail block) ----
 /// The witness's `"scan"` object, only once a normalize or loudness scan has been joined (`Face::scan_seen`): its kind
 /// and whether its reading was stale (`stale_reels`, the reels reloaded after its clone, when it was). The default line
@@ -4047,6 +4055,8 @@ mod striastalewitness_tests {
         let _ = f.last_error.take();
         assert_eq!(scan_json(&f), r#","scan":{"kind":"loudness","stale":false}"#);
         println!("striastalewitness witness: {}", scan_json(&f));
+    }
+}
 // ---- STRIAMATCHFRAME (LEDGER SR9201): `match` on the witness (named tail block) ----
 
 #[cfg(test)]
@@ -4069,7 +4079,8 @@ mod striamatchframe_tests {
         assert_eq!(drive(&mut gap, "ruler:22,match"), vec!["match: no such clip".to_string()]);
         assert_eq!(source_json(&gap), "");
         println!("striamatchframe witness: --do ruler:15,match -> source B at 5 in 0 out 10; ruler:22,match -> match: no such clip");
-
+    }
+}
 // ---- STRIACLIPFIND (LEDGER SR9211): `--do find-clip:<text>` (named tail block) ----
 #[cfg(test)]
 mod striaclipfind_tests {
@@ -4107,6 +4118,8 @@ mod striaopacityeaseface_tests {
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(face.message_text().as_deref(), Some("opacity key: 40 % at 12 hold"));
         println!("striaopacityeaseface: buttons {:?}", &ids[n - 2..]);
+    }
+}
 // ---- STRIACLIPDUP (LEDGER SR9202): the dup / dup-ripple buttons and `--do` words (named tail block) ----
 
 #[cfg(test)]
@@ -4133,7 +4146,8 @@ mod striaclipdup_tests {
         let words: Vec<String> = row.iter().filter_map(|b| match b { TetraNode::Button { action: SMessage::Input { text, .. }, .. } => Some(text.clone()), _ => None }).collect();
         assert_eq!(words[words.len() - 3..], ["dup", "dup-ripple", "help"]);
         println!("striaclipdup witness: V1 {v1:?}");
-
+    }
+}
 // ---- STRIATOPTAIL (LEDGER SR9213): `--do top` and its siblings reach the editor's trim to the playhead (named tail block) ----
 #[cfg(test)]
 mod striatoptail_tests {

@@ -124,7 +124,7 @@ impl core::fmt::Display for ScheduleError {
 }
 
 /// The winner at tick `t` for `kind`: (track index, clip index).
-pub pub(crate) fn top(tl: &Timeline, kind: Kind, t: i64) -> Option<(usize, usize)> { // STRIAFREEZEFRAME (SR880): pub(crate), `Timeline::freeze` reads the same winner; STRIAKMUTE (SR9017): pub, the kernel Player's shown clip (vplay.rs `shown_clip`); STRIAKPANKEYS (SR9189): public, the kernel Player aims its pan keys at the heard audio clip through it
+pub fn top(tl: &Timeline, kind: Kind, t: i64) -> Option<(usize, usize)> { // STRIAFREEZEFRAME (SR880): pub(crate), `Timeline::freeze` reads the same winner; STRIAKMUTE (SR9017): pub, the kernel Player's shown clip (vplay.rs `shown_clip`); STRIAKPANKEYS (SR9189): public, the kernel Player aims its pan keys at the heard audio clip through it
     tl.active_tracks().rev().filter(|&i| tl.tracks[i].kind == kind).find_map(|i| tl.clip_at(i, t).map(|c| (i, c))) // STRIATRACKMUTESOLO (SR837): a muted / unsoloed track never wins
 }
 
@@ -134,7 +134,7 @@ pub fn schedule(tl: &Timeline, range: Range<i64>, idx: &dyn SourceIndex) -> Resu
     handles_fit(tl, idx)?;
     let has = |k: Kind| tl.tracks.iter().any(|t| t.kind == k);
     let (video, audio) = (has(Kind::Video), has(Kind::Audio));
-    let mut out = Vec::new();
+    let mut out: Vec<Step> = Vec::new(); // fold: typed (STRIASTACKINDEX's hand_on_prev reads it before the first push)
     let mut m_next: Option<(SourceId, i64)> = None; let mut s_next: [Option<(SourceId, i64)>; STACK_UNDER] = [None; STACK_UNDER]; // STRIASTACK (SR9066): each stack index's continuation. NLE3: the transition's outgoing run
     // The previous video step's (source, the source tick it would continue at).
     let mut v_next: Option<(SourceId, i64)> = None;
@@ -1387,7 +1387,7 @@ fn dip_at(c: &crate::Clip, k: i64, a: i64, b: i64) -> bool {
 /// `t`); `None` when there is none or no such track.
 pub fn handle_owner(tl: &Timeline, track: usize, t: i64, src: SourceId) -> Option<crate::Clip> {
     tl.tracks.get(track)?.clips.iter().rfind(|c| c.end() <= t && c.src == src).copied()
-
+}
 // ---- STRIASTACKINDEX (LEDGER SR9173): a layer's run handed on between slots, and the stack a real index refuses (named tail block) ----
 // NLE-STACK-HANDOFF: when a stack forms, grows or shrinks, a layer's run moves between the winner, `vmix` and the top
 // stack slot ([`Step::stack`] is bottom-anchored, so only the top moves). [`hand_on_prev`] clears the seek of a layer whose

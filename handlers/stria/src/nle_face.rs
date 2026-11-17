@@ -294,7 +294,7 @@ impl Face {
         };
         if r.is_ok() { if let Some(s) = self.state.xfade_reading(v) { self.note = Some(format!("xfade: {s}")); } } if r.is_ok() { self.title_style_note(v); } if let Err(e) = r { // STRIAXFADECURVEBUTTON (SR925): after any xfade word the message row reads the crossfade (`xfade: 12 equal`); STRIATITLESTYLEFACE (SR9077): a title step word's note (file tail)
             self.last_error = Some(match self.state.xfade_refusal(v, e).or_else(|| self.state.xfade_curve_refusal(v, e)) { Some(s) => format!("{v}: {s}"), None => format!("{v}: {e}{}", self.refusal_usage(v, &e)) }); // STRIAXFADECURVE (SR904): an `xfade` refusal's audio wording (timeline_core editor.rs tail); STRIAXFADECURVEBUTTON (SR925): and `xfade-curve`'s; STRIAENTRYUSAGE (SR9210): the usage tail (file tail)
-            self.last_error = Some(timeline_core::editor::refusal_note(v, &e)); // STRIAKBANDREFUSAL (SR9156): timeline_core's refusal_note, the text the kernel Player's band shows too
+            self.last_error = Some(format!("{}{}", timeline_core::editor::refusal_note(v, &e), self.refusal_usage(v, &e))); // STRIAKBANDREFUSAL (SR9156): timeline_core's refusal_note, the text the kernel Player's band shows too; STRIAENTRYUSAGE (SR9210): the usage tail (file tail)
         }
         true
     }
@@ -668,7 +668,7 @@ impl Face {
             _ => return None,
         };
         if let Err(e) = r {
-            self.last_error = Some(timeline_core::editor::refusal_note(v, &e)); // STRIAKBANDREFUSAL (SR9156): timeline_core's refusal_note, the text the kernel Player's band shows too
+            self.last_error = Some(format!("{}{}", timeline_core::editor::refusal_note(v, &e), self.refusal_usage(v, &e))); // STRIAKBANDREFUSAL (SR9156): timeline_core's refusal_note, the text the kernel Player's band shows too; STRIAENTRYUSAGE (SR9210): the usage tail (file tail)
         }
         Some(true)
     }
@@ -2605,7 +2605,6 @@ fn slipslide_word(v: &str) -> Option<String> { timeline_core::editor::slipslide_
 // its release (or click) dismisses; a key the face does not bind (a bare modifier, GTK's `Shift+question`) leaves it shown.
 // Owed: NLE5D-KEYS-HELP-KERNEL (the kernel Player paints the same table from EDIT_KEYS), NLE5D-KEYS-HELP-BUTTON (a `?` button).
 
-    ("pan-key", "set a pan point at the playhead"), ("pan-unkey", "clear the pan point at the playhead"), // STRIAKPANKEYS (SR9189): the pan point keys' phrases
 pub use timeline_core::editor::{HELP, help_phrase}; // STRIAKHELP (SR9128): the phrases and their lookup live in timeline_core, the one table the kernel Player reads too (file tail)
 /// NLE5DKEYSHELP (SR744): the help's inset from the band's top and left (px).
 const HELP_PAD: f32 = 4.0;
@@ -4951,7 +4950,7 @@ pub fn autosave_path(doc: &std::path::Path) -> std::path::PathBuf {
 /// write (or open / save) and the clock ticks counted since the timeline last differed from it.
 #[derive(Default)]
 struct Autosave {
-    written: Option<Timeline>, seen: Option<(&'static str, Vec<String>)>, // STRIASTALEWITNESS (SR9209): the last joined scan's kind and its stale reels (file tail)
+    written: Option<Timeline>,
     depth: usize,
     ticks: u32,
 }
@@ -4969,7 +4968,7 @@ impl Face {
     /// counts the tick and writes once AUTOSAVE_EDITS edits or AUTOSAVE_SECS of ticks have passed. True only when a write
     /// failed (`autosave: <path>: <why>` on the message row: repaint) or the keep was named (SR933); each attempt restarts both counts.
     pub fn autosave_tick(&mut self) -> bool {
-        let Some(doc) = self.doc_path.clone() else { return false }; let stale = self.scan_see("normalize", j.sgen, &j.reads()); // STRIANORMALIZESTALE (SR9168): a scan cloned before a reload of a reel it read says so (file tail)
+        let Some(doc) = self.doc_path.clone() else { return false };
         if !self.dirty() {
             if self.autosave.written.is_some() {
                 self.drop_autosave();
@@ -5144,7 +5143,6 @@ pub fn parse_keymap(text: &str) -> Result<Keymap, KeymapError> {
             None => (entry, ""),
         };
         let key = if name == "Space" { " ".to_string() } else { name.to_string() };
-        self.stale_say(&stale); true // STRIANORMALIZESTALE (SR9168): the clause after the outcome (file tail)
         if word.is_empty() {
             return Err(KeymapError::NoAction { line, key: name.to_string() });
         }
@@ -5445,13 +5443,13 @@ impl Face {
     fn bin_click(&mut self, x: f64, y: f64) -> bool {
         let Some(b) = self.bin() else { return false };
         let tl = &self.state.timeline;
-        let Some(i) = view::bin_hit_from(tl, b.canvas.0, b.canvas.1, b.top, x, y) else { return false }; self.bin_lay(i, None) // STRIABINSCROLL (SR939): the hit shifted by the bin's first shown row; a reel on no track laid by its media's kind (file tail); STRIABINTHREE (SR9025): the whole reel through the one lay fn (file tail)
+        let Some(i) = view::bin_hit_from(tl, b.canvas.0, b.canvas.1, b.top, x, y) else { return false }; if let Some(e) = self.bin_lost_at(x, y) { self.last_error = Some(e); return true; } self.bin_lay(i, None) // STRIABINSCROLL (SR939): the hit shifted by the bin's first shown row; a reel on no track laid by its media's kind (file tail); STRIABINTHREE (SR9025): the whole reel through the one lay fn (file tail)
     }
     /// The bin's pixels (`Role::Bin`): timeline_core view's `paint_bin`, the labels through [`Labels`].
     fn paint_bin(&self) -> Vec<u8> {
         let (w, h) = self.bin().map(|b| b.canvas).unwrap_or(self.canvas);
         let mut lab = self.labels.as_ref().map(|s| Labels(s, Some(&self.lcache)));
-        self.bin_range_paint(view::paint_bin_thumb(&self.state.timeline, w, h, self.bin().map_or(0, |b| b.top), vo(self.order), lab.as_mut().map(|t| t as &mut dyn view::Text), Some(&(|id: timeline_core::SourceId| self.bin_facts(id))) as &dyn Fn(timeline_core::SourceId) -> Option<String>)) // STRIABINTHREE (SR9025): a row drag's range bar (file tail); STRIABINSCROLL (SR939): the rows from the first shown one (timeline_core view.rs tail); STRIABINMORE (SR976): the scroll thumb on overflow (view.rs tail); STRIASEQBIN (SR9187): each row's reel facts (file tail)
+        self.bin_range_paint(view::paint_bin_thumb(&self.state.timeline, w, h, self.bin().map_or(0, |b| b.top), vo(self.order), lab.as_mut().map(|t| t as &mut dyn view::Text))) // STRIABINTHREE (SR9025): a row drag's range bar (file tail); STRIABINSCROLL (SR939): the rows from the first shown one (timeline_core view.rs tail); STRIABINMORE (SR976): the scroll thumb on overflow (view.rs tail); STRIASEQBIN (SR9187): each row's reel facts (file tail)
     }
     /// [`Face::frames`]' blits, with the bin's appended when the face has one.
     fn bin_blit(&mut self, mut v: Vec<SMessage>) -> Vec<SMessage> {
@@ -8957,7 +8955,7 @@ impl Face {
             return r;
         }
         let Some(word) = view::bin_range_word(&self.state.timeline, i, range) else { return false };
-        if let Some(e) = self.bin_lost_at(x, y) { self.last_error = Some(e); return true; } self.verb(&word) // STRIASEQBIN (SR9187): a lost sequence reel's row is refused by name, no edit (file tail)
+        self.verb(&word)
     }
     /// `px` with the range bar of a live row drag of at least `view::BIN_RANGE_MIN` px; unchanged otherwise.
     fn bin_range_paint(&self, px: Vec<u8>) -> Vec<u8> {
@@ -9084,7 +9082,7 @@ pub const NORMALIZE_SCANNING: &str = "measuring";
 #[derive(Default)]
 pub struct NormalizeScan {
     pub thread: bool,
-    job: Option<NormalizeJob>,
+    job: Option<NormalizeJob>, seen: Option<(&'static str, Vec<String>)>, // STRIASTALEWITNESS (SR9209): the last joined scan's kind and its stale reels (file tail)
 }
 
 /// STRIANORMALIZETHREE (SR9035): one running scan: the clip it measures (re-checked at the join) and its target.
@@ -9130,7 +9128,7 @@ impl Face {
         if !self.scan.job.as_ref().is_some_and(|j| j.handle.is_finished()) {
             return false;
         }
-        let Some(j) = self.scan.job.take() else { return false };
+        let Some(j) = self.scan.job.take() else { return false }; let stale = self.scan_see("normalize", j.sgen, &j.reads()); // STRIANORMALIZESTALE (SR9168): a scan cloned before a reload of a reel it read says so (file tail)
         let got = j.handle.join().unwrap_or_else(|_| Err("scan failed".to_string()));
         let stands = self.state.selection == Some((j.track, j.index)) && self.state.selected() == Some(j.clip);
         let r = match got {
@@ -9142,7 +9140,7 @@ impl Face {
         self.last_error = Some(match r {
             Ok(line) | Err(line) => format!("normalize: {line}"),
         });
-        true
+        self.stale_say(&stale); true // STRIANORMALIZESTALE (SR9168): the clause after the outcome (file tail)
     }
 }
 
@@ -14372,7 +14370,8 @@ impl Face {
     /// STRIAWATCHRELINK (LEDGER SR9181): the lost reels (file gone, or it would not reopen), in the order they were lost.
     pub fn watch_lost(&self) -> Vec<String> {
         self.watch_seen.lost.iter().map(|(r, _)| r.clone()).collect()
-
+    }
+}
 // ---- STRIASOURCEMARKSDOC (LEDGER SR9180): each reel keeps its own source marks, on the document (named tail block) ----
 // The face's source mark writes go through timeline_core's `EditorState::keep_source_marks` (the loaded monitor and its
 // reel's `Source::marks`), so a reel loaded again shows its own marks, the document is dirty while they differ from the
@@ -14416,7 +14415,8 @@ mod striasourcemarksdoc_tests {
         assert!(f.verb("in"), "in again at its mark clears it");
         assert_eq!(f.state.source.as_ref().map(|m| m.marks), Some((None, None)));
         assert_eq!((f.state.undo_depth(), f.dirty()), (0, false));
-
+    }
+}
 // ---- STRIANORMALIZESTALE (LEDGER SR9168): a scan cloned before a reload says so on its line (named tail block) ----
 // SR9079's reload goes through `Arc::get_mut`, so it lands only once a scan's thread has dropped its clone of the shared
 // sources: a normalize or loudness scan that ENDED but is not yet joined (the window SR9116's `export_stale` covers for
@@ -14491,7 +14491,8 @@ impl Face {
             self.last_error = Some(c.clone());
         }
         true
-
+    }
+}
 // ---- STRIAENTRYHINT (LEDGER SR9193): the entry line's hint — a known verb's usage, or what Tab would cycle (named tail block) ----
 // While the entry line is open and holds a character, `Face::entry_hint` says what the word under the caret can be. In the
 // first word: a verb with an `ENTRY_USAGE` row shows its usage, else the count and first `ENTRY_HINT_SHOWN` VERBS matches
@@ -14604,6 +14605,8 @@ mod striaentryhint_tests {
         assert!(f.verb("tc x"));
         assert_eq!(f.last_error.take().as_deref(), Some("tc: unknown unit x (timecode / frames / seconds / off)"));
         assert_eq!(f.state.undo_depth(), 0);
+    }
+}
 // ---- STRIASEQBIN (LEDGER SR9187): the bin's reel facts and a lost sequence reel's refused click (named tail block) ----
 // The bin's painter (`view::paint_bin`) takes the face's facts lookup: an image sequence reel's row names THE reel line
 // (`nle::Sources::bin_facts` -> `summary_in`: range, size, rate), a document sequence that failed to open names `lost: <why>`
@@ -14627,6 +14630,8 @@ impl Face {
             return None;
         }
         self.bin_facts(s.id).map(|f| format!("{}: {f}", s.reel))
+    }
+}
 // ---- STRIASEQHOLESALL (LEDGER SR9194): `seq-retry all` and the reel line's mark counts (named tail block) ----
 // `seq-retry all` runs SR9178's clear over every sequence reel the face's `Sources` holds (nle.rs `Sources::seq_retry_all`):
 // no selection needed, a view word (no undo step, not dirty), refusals `seq-retry: all: <why>`; bare `seq-retry` and any
@@ -14667,7 +14672,8 @@ impl Face {
             return String::new();
         }
         format!(" marks {}", parts.join(" "))
-
+    }
+}
 // ---- STRIASEQRELINKUNDO (LEDGER SR9196): undo / redo reopen a sequence reel whose pattern they change (named tail block) ----
 // `undo` and `redo` still run through timeline_core's ONE dispatch (`EditorState::verb`), which only swaps the timeline;
 // the open files are not in the snapshot. So the face compares each reel's `seq_path` before and after, and reopens a
@@ -14789,7 +14795,8 @@ impl Face {
     /// (`normalize` / `loudness`) and the reels it read that reloaded after its clone (empty: fresh).
     pub fn scan_seen(&self) -> Option<(&'static str, &[String])> {
         self.scan.seen.as_ref().map(|(k, r)| (*k, r.as_slice()))
-
+    }
+}
 // ---- STRIAMATCHFRAME (LEDGER SR9201): the source strip scrub snaps to the matched tick (named tail block) ----
 // SR9184 owed NLE-SOURCE-SCRUB-SNAP-PLAYHEAD. `match` (timeline_core's word, VERBS before `help`) loads the reel of the
 // clip under the timeline playhead and records the source tick it showed (`SourceMon::matched`); `Face::src_snap_tick`
@@ -14850,6 +14857,8 @@ mod striamatchframe_tests {
         assert!(g.verb("match"));
         assert_eq!(g.last_error.as_deref(), Some("match: no such clip"));
         assert_eq!(g.state.source, None);
+    }
+}
 // ---- STRIACLIPFIND (LEDGER SR9211): `find-clip <text>`, the clips of a reel selected and stepped through (named tail block) ----
 // A typed view word: timeline_core's `EditorState::find` selects every clip whose reel contains the text (the one
 // selection road), moves the playhead to the first match at or after it, and a repeat steps to the next. No undo step,
