@@ -252,7 +252,7 @@ fn witness(c: &Cli, mut face: Face) -> i32 {
     let sel = st.selection.map(|(t, i)| format!("\"{t}:{i}\"")).unwrap_or_else(|| "null".into());
     let clip = st.selected().map(|c| format!("\"{}:{}:{}\"", c.at, c.src_in, c.src_out)).unwrap_or_else(|| "null".into());
     let err = errors.join("; ").replace('"', "'");
-    let meters = meters_json(c, &face) + &help_json(&face); // NLE5DKEYSHELP (SR744): `"help":true` while the keys help shows (file tail)
+    let meters = meters_json(c, &face) + &help_json(&face) + &loop_json(&face); // STRIALOOPMARKSPAINT (SR9349): `"loop":true` while loop-marks repeats (file tail); NLE5DKEYSHELP (SR744): `"help":true` while the keys help shows (file tail)
     let presses = presses_json(c, &presses); let export = export_json(&face) + &range_json(&face) + &reel_json(&face); // NLEFACEEXPORT (SR694): the running export's reading (file tail); NLE5DEXPORTRANGE (SR717): the marks' range (file tail); STRIAINFOREEL (SR743): the selected reel (file tail)
     println!(
         "{{\"playhead\":{},\"tracks\":{},\"clips\":{},\"selection\":{sel},\"clip\":{clip},\"playing\":{},\"rate\":{},\"undo\":{},\"zoom\":{},\"w\":{width},\"h\":{height},\"fnv\":\"{:016x}\",\"errors\":\"{err}\",\"set\":{},\"transition\":{},\"dirty\":{}{meters}{presses}{fnvs}{export}{}}}",
@@ -1036,5 +1036,31 @@ mod striaplaymarksloop_tests {
         let n = ids.len();
         assert_eq!(&ids[n - 2..], &["loop-marks".to_string(), "help".to_string()]);
         println!("striaplaymarksloop: buttons {:?}; paused at {}", &ids[n - 2..], face.state.playhead);
+    }
+}
+
+// ---- STRIALOOPMARKSPAINT (LEDGER SR9349): the witness's loop reading (named tail block) ----
+/// The witness's `"loop"` field, only while `loop-marks` repeats (`Face::marks_looping`); the default line is unchanged.
+fn loop_json(face: &Face) -> String {
+    if face.marks_looping() { ",\"loop\":true".into() } else { String::new() }
+}
+
+#[cfg(test)]
+mod strialoopmarkspaint_tests {
+    use super::*;
+
+    /// No key at rest; `--do ruler:30,loop-marks,tick:40` (marks 5..15) carries `,"loop":true`; `play` ends the loop and the key.
+    #[test]
+    fn strialoopmarkspaint_witness_loop_key() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        assert_eq!(face.state.set_marks((Some(5), Some(15))), Ok(()));
+        assert_eq!(loop_json(&face), "");
+        let errors = drive(&mut face, "ruler:30,loop-marks,tick:40");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(loop_json(&face), ",\"loop\":true");
+        assert!(drive(&mut face, "play").is_empty());
+        assert_eq!(loop_json(&face), "");
+        println!("strialoopmarkspaint witness: loop-marks -> ,\"loop\":true; play -> cleared");
     }
 }

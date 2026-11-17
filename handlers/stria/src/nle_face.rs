@@ -2364,7 +2364,7 @@ impl Face {
     }
     /// The face's message line: the last error while one stands, else [`Face::reel_line`].
     pub fn message_text(&self) -> Option<String> {
-        self.last_error.clone().or_else(|| self.note.clone()).or_else(|| self.export.as_ref().map(job_line)).or_else(|| self.reel_line()) // STRIAOPACITYNEXT (SR993): a standing note after the error (file tail)
+        self.last_error.clone().or_else(|| self.note.clone()).or_else(|| self.export.as_ref().map(job_line)).or_else(|| self.marks_loop_line()).or_else(|| self.reel_line()) // STRIALOOPMARKSPAINT (SR9349): a running loop-marks names its range before the reel line (file tail); STRIAOPACITYNEXT (SR993): a standing note after the error (file tail)
     }
     /// The message over a painted canvas: one line at x 4, baseline the message row's foot - 4, clipped to the canvas width, through
     /// [`Labels`]; unchanged with labels off, on the tracks Surface, or a band under [`MESSAGE_H`].
@@ -3316,5 +3316,23 @@ impl Face {
     /// STRIAPLAYMARKSLOOP: true while `loop-marks` repeats the marked range.
     pub fn marks_looping(&self) -> bool {
         self.around.is_some_and(|a| a.loop_from.is_some())
+    }
+}
+
+// ---- STRIALOOPMARKSPAINT (LEDGER SR9349): the loop on the message row (named tail block) ----
+// While `loop-marks` repeats (the parent's `Around.loop_from` set), the message row's idle text reads `loop: <in tc> .. <out tc>`:
+// one link of `message_text`'s ONE chain, after the error, the note and the export line, before the reel line. The start
+// note is dropped on the next taken input; this line stays until play, stop, a seek or a rate change ends the loop. `None`
+// when not looping, so every message line outside a loop (and every labels-off golden) is byte-identical.
+// Owed: NLE-PLAY-MARKS-LOOP-RULER (a loop badge on the ruler's marked span).
+
+impl Face {
+    /// STRIALOOPMARKSPAINT: `loop: <in tc> .. <out tc>` while `loop-marks` repeats; `None` otherwise.
+    pub fn marks_loop_line(&self) -> Option<String> {
+        let a = self.around?;
+        let from = a.loop_from?;
+        let fps = self.state.timeline.fps().unwrap_or(25).max(1);
+        let to = a.stop_at.min(self.state.timeline.end());
+        Some(format!("loop: {} .. {}", timeline_core::edl::timecode(from, fps), timeline_core::edl::timecode(to, fps)))
     }
 }
