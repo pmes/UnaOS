@@ -390,6 +390,7 @@ pub const KEYS: &[(&str, &str)] = &[
     ("Meta+Shift+greater", "slide+10"),
     ("8", "opacity-"), ("9", "opacity+"), // STRIAOPACITYMORE (SR958): 8 / 9 (text keys) step the selection's opacity through the VERBS words
     ("Ctrl+Alt+Left", "swap-prev"), ("Ctrl+Alt+Right", "swap-next"), // STRIACLIPSWAPKEYS (SR9246): GTK's Ctrl+Alt arrow chords fire the swap words through the VERBS road (AppKit drops Option on arrows: owed NLE-CLIP-SWAP-KEYS-MAC)
+    ("Ctrl+Alt+Shift+Left", "swap-prev sync"), ("Ctrl+Alt+Shift+Right", "swap-next sync"), // STRIASWAPSYNCKEYS (SR9297): GTK's Ctrl+Alt+Shift arrow chords fire the sync swap words through `Face::verb` (`swap_sync_key`, file tail)
     ("?", "help"), // NLE5DKEYSHELP (SR744): `?` (Shift+/, text) shows the keys help over the timeline band (file tail)
 ];
 /// The wheel delta one zoom step takes (the AppKit surface sends 3 per notch).
@@ -499,7 +500,7 @@ impl Face {
         }
         let Some(&(_, act)) = KEYS.iter().find(|(name, _)| *name == k) else { return false };
         if self.help { self.help = false; return true; } if act == "help" { return self.verb(act); } // NLE5DKEYSHELP (SR744): a taken key while the help shows only dismisses it (not applied); `?` shows it through the one verb
-        if VERBS.contains(&act) || slipslide_word(act).is_some() { // NLE3ESLIPSTEP (SR752): the 10-frame words are keys, not VERBS: the same road
+        if VERBS.contains(&act) || slipslide_word(act).is_some() || swap_sync_key(act) { // STRIASWAPSYNCKEYS (SR9297): the sync swap words (file tail); NLE3ESLIPSTEP (SR752): the 10-frame words are keys, not VERBS: the same road
             return self.verb(act);
         }
         let r = match act {
@@ -2608,6 +2609,7 @@ pub const HELP: &[(&str, &str)] = &[
     ("slide+10", "slide the clip 10 frames later"),
     ("opacity-", "selection 10 % more transparent"), ("opacity+", "selection 10 % more opaque"), // STRIAOPACITYMORE (SR958)
     ("swap-prev", "swap the selection with the clip before it"), ("swap-next", "swap the selection with the clip after it"), // STRIACLIPSWAPKEYS (SR9246)
+    ("swap-prev sync", "swap the selection and its mirrored tracks with the clip before it"), ("swap-next sync", "swap the selection and its mirrored tracks with the clip after it"), // STRIASWAPSYNCKEYS (SR9297)
     ("help", "show / hide this help"),
 ];
 /// NLE5DKEYSHELP (SR744): the help's inset from the band's top and left (px).
@@ -3174,4 +3176,11 @@ impl Face {
         }
         Some(true)
     }
+}
+
+// ---- STRIASWAPSYNCKEYS (LEDGER SR9297): the sync swap chords take the key road to `Face::verb` (named tail block) ----
+/// STRIASWAPSYNCKEYS: the KEYS actions that are the sync swap words (not VERBS words: they carry an argument); `Face::key`
+/// sends them to `Face::verb`, which hands them to timeline_core's one dispatch (`swap-next sync` / `swap-prev sync`).
+fn swap_sync_key(act: &str) -> bool {
+    matches!(act, "swap-prev sync" | "swap-next sync")
 }
