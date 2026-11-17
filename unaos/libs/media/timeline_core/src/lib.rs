@@ -446,6 +446,8 @@ pub enum EditError {
     Snapshot,
     /// STRIASNAPSHOTFACE (SR9258): a snapshot name holding ':' or ',' (the stria-view witness splits its tokens on them).
     SnapshotName,
+    /// STRIATRIMMARKS (SR9256): `trim-marks` with neither export mark set.
+    NoMarks,
 }
 
 impl core::fmt::Display for EditError {
@@ -487,6 +489,7 @@ impl core::fmt::Display for EditError {
             EditError::Name => "a clip name is at most 32 bytes of text, no control characters",
             EditError::Snapshot => "no such snapshot (snapshot <name> keeps one)",
             EditError::SnapshotName => "a snapshot name holds no ':' or ',' (the witness splits on them)",
+            EditError::NoMarks => "no in or out mark is set",
         })
     }
 }
@@ -6491,5 +6494,41 @@ impl Timeline {
             reels.join(","),
             unused.join(",")
         )
+
+// ---- STRIATRIMMARKS (LEDGER SR9256): every picked clip trimmed to the export marks (named tail block) ----
+// NLE-TRIM-MARKS. A picked clip strictly spanning the in mark gets its in edge moved to it (`Timeline::trim_in`), one
+// strictly spanning the out mark its out edge (`Timeline::trim_out`); a clip wholly inside or wholly outside the marks is
+// untouched. The trims run on ONE working value, so any op's refusal refuses the whole edit by its own name. 1x on this
+// cut (source offset == timeline offset, as the editor's `mark-in`); owed NLE-TRIM-MARKS-RATE at the speed chain's fold.
+
+impl Timeline {
+    /// The timeline with every clip of `picks` (none: every clip of every track) trimmed to the export marks.
+    /// Refused: neither mark set (`EditError::NoMarks`); no edge moved (`EditError::NoClip`); a bad pick or any trim
+    /// op's own error.
+    pub fn trim_to_marks(&self, picks: &[(usize, usize)]) -> Result<Timeline, EditError> {
+        let (a, b) = self.marks;
+        if a.is_none() && b.is_none() {
+            return Err(EditError::NoMarks);
+        }
+        let all: Vec<(usize, usize)> = self.tracks.iter().enumerate().flat_map(|(t, tr)| (0..tr.clips.len()).map(move |i| (t, i))).collect();
+        let picks = if picks.is_empty() { &all[..] } else { picks };
+        let mut tl = self.clone();
+        let mut moved = false;
+        for &(t, i) in picks {
+            let c = *tl.tracks.get(t).ok_or(EditError::NoTrack)?.clips.get(i).ok_or(EditError::NoClip)?;
+            if let Some(a) = a.filter(|&a| c.at < a && a < c.end()) {
+                tl = tl.trim_in(t, i, c.src_in + (a - c.at))?;
+                moved = true;
+            }
+            let c = tl.tracks[t].clips[i];
+            if let Some(b) = b.filter(|&b| c.at < b && b < c.end()) {
+                tl = tl.trim_out(t, i, c.src_out - (c.end() - b))?;
+                moved = true;
+            }
+        }
+        if !moved {
+            return Err(EditError::NoClip);
+        }
+        Ok(tl)
     }
 }

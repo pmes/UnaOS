@@ -5721,4 +5721,37 @@ fn striasnapshotface_drop_and_name_rule() {
     assert_eq!(st.verb("snapshot a,b"), Some(Err(EditError::SnapshotName)));
     assert_eq!((st.snapshot_names(), st.undo_depth()), (vec!["b"], 0), "a refusal keeps nothing");
     println!("striasnapshotface: drop (no undo), unknown / empty refused, ':' and ',' refused by name");
+// ---- STRIATRIMMARKS (LEDGER SR9256): every picked clip trimmed to the export marks (named tail block) ----
+
+/// Over `base()` (V1 A[0,10)@0, B[20,30)@10): marks 5..15 trim A's in edge and B's out edge; marks inside one clip trim
+/// both its edges; one mark trims one edge; a clip wholly outside is untouched (nothing moved: `NoClip`); no mark is
+/// `NoMarks`.
+#[test]
+fn striatrimmarks_trims_to_the_marks() {
+    let (tl, a, b) = base();
+    let cut = tl.set_marks((Some(5), Some(15))).unwrap().trim_to_marks(&[]).unwrap();
+    assert_eq!(cut.tracks[0].clips, vec![Clip::new(a, 5, 10, 5), Clip::new(b, 20, 25, 10)]);
+    let inner = tl.set_marks((Some(2), Some(8))).unwrap().trim_to_marks(&[]).unwrap();
+    assert_eq!(inner.tracks[0].clips, vec![Clip::new(a, 2, 8, 2), Clip::new(b, 20, 30, 10)]);
+    let one = tl.set_marks((None, Some(15))).unwrap().trim_to_marks(&[]).unwrap();
+    assert_eq!(one.tracks[0].clips, vec![Clip::new(a, 0, 10, 0), Clip::new(b, 20, 25, 10)]);
+    assert_eq!(tl.set_marks((Some(2), Some(8))).unwrap().trim_to_marks(&[(0, 1)]), Err(EditError::NoClip));
+    assert_eq!(tl.trim_to_marks(&[]), Err(EditError::NoMarks));
+    assert_eq!(EditError::NoMarks.to_string(), "no in or out mark is set");
+    println!("striatrimmarks: marks 5..15 -> A[5,10)@5 B[20,25)@10");
+}
+
+/// The editor word is ONE commit: `trim-marks` pushes one undo step and `undo` restores the timeline.
+#[test]
+fn striatrimmarks_word_is_one_undo_step() {
+    use timeline_core::editor::EditorState;
+    let (tl, _, _) = base();
+    let mut st = EditorState::new(tl.set_marks((Some(5), Some(15))).unwrap());
+    let (before, d0) = (st.timeline.clone(), st.undo_depth());
+    assert_eq!(st.verb("trim-marks"), Some(Ok(())));
+    assert_eq!(st.undo_depth(), d0 + 1);
+    assert_ne!(st.timeline, before);
+    assert!(st.undo());
+    assert_eq!(st.timeline, before);
+    println!("striatrimmarks: one word, one undo step");
 }
