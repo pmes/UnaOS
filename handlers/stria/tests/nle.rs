@@ -17598,4 +17598,67 @@ fn striaseqholesmore_all_bad_is_bounded() {
     assert!(e.contains("decode:") && e.contains("frame_0007.png"), "{e}");
     assert_eq!(src.summary_in(&tl, s).as_deref(), Some("seq 7..=9 4x4 holes hold skipped 7,8,9"));
     println!("striaseqholesmore: every file undecodable under hold -> refused, {e}");
+
+// ---- STRIAREVERSERATE (LEDGER SR9152): a rated outgoing's handle at its rate on the picture and the sound (named tail block) ----
+
+/// V1 = A[0,20)@0 at 2x (then reversed A[20,40)@0 at 2x), a 5-tick dissolve TO black at 10: the handle runs at the clip's
+/// rate (`handle_at(k) == src_at(end + k)`): tick 12 (k = 2, weight 3/6) shows counter 24 (reversed: 15), half under black.
+#[test]
+fn striareverserate_rated_outgoing_to_black_runs_at_rate() {
+    use timeline_core::TransitionKind;
+    for (clip, ticks, at12) in [(Clip::new(SourceId(0), 0, 20, 0).at_rate(0x2_0000), vec![20, 22, 24, 26, 28], 24u32), (Clip::new(SourceId(0), 20, 40, 0).at_rate(0x2_0000).reversed(true), vec![19, 17, 15, 13, 11], 15)] {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        tl.add_track(Kind::Video);
+        tl.tracks[0].clips = vec![clip];
+        let tl = tl.add_transition_to_black(0, 10, TransitionKind::Dissolve, 5).unwrap();
+        let mut src = Sources::new(&tl);
+        src.add(a, synth_source(0, 50, 25)).unwrap();
+        let mix: Vec<_> = schedule(&tl, 10..15, &src).unwrap().iter().map(|s| s.vmix.map(|m| m.src_t)).collect();
+        assert_eq!(mix, ticks.iter().map(|&t| Some(t)).collect::<Vec<_>>(), "reversed {}", clip.reverse);
+        let mut sink = Collect::default();
+        render(&tl, 12..13, &src, &mut sink).unwrap();
+        let f = sink.frames.remove(0).1;
+        let out = TestPattern::render(64, 48, at12);
+        for (i, (g, o)) in f.chunks_exact(4).zip(out.chunks_exact(4)).enumerate() {
+            let want = gneiss_pal::dsp::image::blend_nonpremult([0, 0, 0, 128], [o[0], o[1], o[2], o[3]]);
+            assert_eq!(g, &want[..], "reversed {} pixel {i}", clip.reverse);
+        }
+        let mut all = Collect::default();
+        assert_eq!(render(&tl, 0..15, &src, &mut all).unwrap().frames, 15);
+        println!("striareverserate: 2x to-black outgoing (reversed {}) handle {mix:?}", clip.reverse);
+    }
+}
+
+/// A1 = T[0,10 * rate)@0 at `rate` (a 2 s mono 1 kHz tone), then Z[0,20)@10 (silence), an explicit 5-tick linear audio
+/// crossfade at 10: the first 3 crossfade ticks of the render, where only the UNDER layer (T's handle) sounds.
+fn striareverserate_under(rate: u32) -> Vec<f32> {
+    let n = 2 * SYNTH_RATE as usize;
+    let file = |tone: bool| {
+        let pcm: Vec<i16> = (0..n).map(|i| if tone { (16_000.0 * (2.0 * std::f64::consts::PI * 1000.0 * i as f64 / SYNTH_RATE as f64 + 0.3).sin()) as i16 } else { 0 }).collect();
+        build::mp4(&[build::pcm16_track(2, SYNTH_RATE, 1, &pcm, 960)], &build::Mp4Options::default())
+    };
+    let mut tl = Timeline::new(25);
+    let (t, z) = (tl.add_source("T", 50), tl.add_source("Z", 50));
+    let a = tl.add_track(Kind::Audio);
+    tl.tracks[a].clips = vec![Clip::new(t, 0, (10 * rate as i64) >> 16, 0).at_rate(rate), Clip::new(z, 0, 20, 10)];
+    let tl = tl.add_audio_xfade(a, 10, 5, timeline_core::Curve::Linear).unwrap();
+    let mut src = Sources::new(&tl);
+    src.add(t, file(true)).unwrap();
+    src.add(z, file(false)).unwrap();
+    let mut sink = Pcm::default();
+    render(&tl, 0..15, &src, &mut sink).unwrap();
+    assert_eq!((sink.rate, sink.pcm.len()), (SYNTH_RATE, 15 * PER));
+    sink.pcm[10 * PER..13 * PER].to_vec()
+}
+
+/// The crossfade's under layer of a 2x outgoing sounds at 2x (the tone's handle at 2 kHz: twice the zero crossings of the
+/// 1x outgoing's handle); before SR9152 the host took every handle layer at 1x.
+#[test]
+fn striareverserate_rated_under_layer_sounds_at_rate() {
+    let (one, two) = (striareverserate_under(0x1_0000), striareverserate_under(0x2_0000));
+    let (z1, z2) = (striaclipspeed_crossings(&one, 96), striaclipspeed_crossings(&two, 96));
+    let ratio = z2 as f64 / z1.max(1) as f64;
+    assert!((1.85..2.15).contains(&ratio), "1x handle {z1} crossings, 2x handle {z2}: ratio {ratio}");
+    println!("striareverserate: under layer crossings 1x={z1} 2x={z2} ratio {ratio:.3}");
 }

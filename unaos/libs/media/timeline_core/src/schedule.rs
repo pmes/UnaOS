@@ -1224,7 +1224,7 @@ impl AudioRun {
         if let Some(c) = self.layer_clip(tl, li) {
             return c.reverse.then(|| c.src_at(last));
         }
-        let o = tl.tracks.get(l.track)?.clips.iter().rfind(|c| c.end() <= self.out_t && c.src == l.src)?;
+        let o = self.handle_clip(tl, li)?; // STRIAREVERSERATE (SR9152): the one handle owner (file tail)
         (o.reverse && o.handle_at(self.out_t - o.end()) == l.src_t).then(|| o.handle_at(last - o.end()))
     }
 }
@@ -1346,4 +1346,19 @@ pub fn pan_headroom_q16(e: [[i64; 2]; 2]) -> ([[i64; 2]; 2], i64) {
     }
     let s = |w: i64| w * 65536 / m;
     ([[s(e[0][0]), s(e[0][1])], [s(e[1][0]), s(e[1][1])]], m)
+
+// ---- STRIAREVERSERATE (LEDGER SR9152): the outgoing clip a handle layer plays (named tail block) ----
+// A crossfade's UNDER layer and a fade-to-silence layer play the OUTGOING clip's handle (`Clip::handle_at`, its `src_at`
+// continued at its rate). This names that clip by position (not by `src_t`, so a clone of the run whose layer starts
+// elsewhere, the host's reversed take, still finds it): the host takes the layer at its rate, and `reverse_lo` reads it.
+impl AudioRun {
+    /// STRIAREVERSERATE: the outgoing clip whose handle layer `li` plays: `None` for a clip's own layer (`layer_clip`),
+    /// else the track's last clip of the layer's source ending at or before the run's first tick.
+    pub fn handle_clip(&self, tl: &Timeline, li: usize) -> Option<crate::Clip> {
+        let l = self.layers.get(li)?;
+        if self.layer_clip(tl, li).is_some() {
+            return None;
+        }
+        tl.tracks.get(l.track)?.clips.iter().rfind(|c| c.end() <= self.out_t && c.src == l.src).copied()
+    }
 }
