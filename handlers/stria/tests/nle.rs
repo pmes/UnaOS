@@ -3940,3 +3940,43 @@ fn striagapwords_face_words() {
     assert_eq!(face.last_error.take(), Some(format!("gap-next: {}", timeline_core::EditError::Gap)));
     println!("striagapwords: face gap-next 20, gap-select 20..25");
 }
+
+// ---- STRIAGAPWORDSKEYS (LEDGER SR9307): the gap words' VERBS, chords, HELP rows and note (named tail block) ----
+
+/// The four gap words sit right before `help` in VERBS; each GTK chord is a KEYS row with a HELP phrase; `gap-select`
+/// has no key.
+#[test]
+fn striagapwordskeys_verbs_keys_and_help() {
+    use stria::nle_face::{HELP, KEYS, VERBS, help_phrase};
+    assert_eq!(&VERBS[VERBS.len() - 5..], &["gap-prev", "gap-next", "gap-select", "gap-close", "help"]);
+    for (k, w) in [("Alt+g", "gap-next"), ("Alt+Shift+G", "gap-prev"), ("Ctrl+Alt+g", "gap-close")] {
+        assert!(KEYS.contains(&(k, w)), "{k}");
+        assert!(HELP.iter().any(|(a, _)| *a == w) && help_phrase(w) != w, "{w}: a phrase");
+    }
+    assert!(!KEYS.iter().any(|(_, a)| *a == "gap-select"));
+    println!("striagapwordskeys: VERBS {:?}", &VERBS[VERBS.len() - 5..]);
+}
+
+/// On the synth fixture (25 fps, V1 gap 20..25): `Alt+g` steps the playhead there (no undo step) and the note names
+/// the gap; `gap-select` names the marked span; `Ctrl+Alt+g` closes it (one undo step) and the note names the closed
+/// span; `Alt+Shift+G` then finds no gap before the playhead: refused by name, no note.
+#[test]
+fn striagapwordskeys_chords_and_note() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    let key = |f: &mut Face, k: &str| f.on(&bandy::SMessage::BrowserKey(k.to_string()));
+    assert!(key(&mut face, "Alt+g"));
+    assert_eq!((face.last_error.take(), face.state.playhead, face.state.undo_depth()), (None, 20, 0));
+    assert_eq!(face.note.as_deref(), Some("gap-next: gap 00:00:00:20 - 00:00:01:00"));
+    assert!(face.verb("gap-select"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("gap-select: gap 00:00:00:20 - 00:00:01:00")));
+    let d0 = face.state.undo_depth();
+    assert!(key(&mut face, "Ctrl+Alt+g"));
+    assert_eq!((face.last_error.take(), face.state.undo_depth()), (None, d0 + 1));
+    assert_eq!(face.note.as_deref(), Some("gap-close: gap 00:00:00:20 - 00:00:01:00"));
+    assert_eq!(face.state.timeline.tracks[0].clips[2].at, 20);
+    assert!(key(&mut face, "Alt+Shift+G"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (Some(format!("gap-prev: {}", timeline_core::EditError::Gap)), None));
+    println!("striagapwordskeys: Alt+g 20, gap-select, Ctrl+Alt+g closed 20..25, Alt+Shift+G refused");
+}
