@@ -437,6 +437,7 @@ pub enum EditError {
     Locked,
     Label, // STRIACLIPLABEL (SR9203): a label word that names no `CLIP_LABELS` colour (or a label past them) (file tail)
     Select, // STRIASELECTFWD (SR9216): no clip matches a select-fwd / select-back / select-track word
+    NoMarks, // STRIARAZORKEYS (SR9223): `split-marks` with neither the in nor the out mark set
 }
 
 impl core::fmt::Display for EditError {
@@ -474,6 +475,7 @@ impl core::fmt::Display for EditError {
             EditError::Locked => "the track is locked",
             EditError::Label => "no such label (none, orange, red, yellow, green, cyan, blue, purple, pink, or 0..=8)", // STRIACLIPLABEL (SR9203)
             EditError::Select => "no clip to select there (from the playhead on the track, or every track)",
+            EditError::NoMarks => "no in or out mark is set", // STRIARAZORKEYS (SR9223)
         })
     }
 }
@@ -6186,5 +6188,33 @@ impl OpacityKeys {
     pub fn leave_at(&self, s: i64) -> Option<Ease> {
         let n = self.len();
         (1..n).find(|&j| self.tick[j - 1] <= s && s < self.tick[j]).map_or(Some(Ease::Linear), |j| self.leave[j - 1])
+// ---- STRIARAZORKEYS (LEDGER SR9223): the strict span test and the cut at the marks (named tail block) ----
+impl Timeline {
+    /// STRIARAZORKEYS: the clip on `track` that `t` falls strictly inside (`at < t < end`): the one test a razor cut
+    /// needs (a tick on a cut or in a gap has none).
+    pub fn spanning(&self, track: usize, t: i64) -> Option<usize> {
+        let i = self.clip_at(track, t)?;
+        (self.tracks[track].clips[i].at < t).then_some(i)
+    }
+    /// STRIARAZORKEYS: every track cut at the in mark and at the out mark (each set one), as ONE edit through
+    /// [`Timeline::split_many`] on the running value; a mark on an existing cut or in a gap on a track skips that track.
+    /// Refused: neither mark set (`NoMarks`); nothing to cut (`NoClip`); any `split_many` refusal refuses the whole.
+    pub fn split_marks(&self) -> Result<Timeline, EditError> {
+        let (a, b) = self.marks;
+        if a.is_none() && b.is_none() {
+            return Err(EditError::NoMarks);
+        }
+        let (mut tl, mut cut) = (self.clone(), false);
+        for t in [a, b].into_iter().flatten() {
+            let ks: Vec<usize> = (0..tl.tracks.len()).filter(|&k| tl.spanning(k, t).is_some()).collect();
+            if !ks.is_empty() {
+                tl = tl.split_many(&ks, t)?;
+                cut = true;
+            }
+        }
+        if !cut {
+            return Err(EditError::NoClip);
+        }
+        Ok(tl)
     }
 }

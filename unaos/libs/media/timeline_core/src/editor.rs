@@ -7187,14 +7187,13 @@ impl EditorState {
         match v {
             "split-all" => Some(self.split_all()),
             "split-sel" => Some(self.split_selected()),
+            "split-marks" => Some(self.split_marks()), // STRIARAZORKEYS (SR9223): cut every track at the marks (file tail)
             _ => None,
         }
     }
     /// The clip on `track` the playhead falls strictly inside (`at < playhead < end`).
     fn razor_under(&self, track: usize) -> Option<usize> {
-        let ph = self.playhead;
-        let i = self.timeline.clip_at(track, ph)?;
-        (self.timeline.tracks[track].clips[i].at < ph).then_some(i)
+        self.timeline.spanning(track, self.playhead) // STRIARAZORKEYS (SR9223): the strict test lives in `Timeline::spanning`
     }
     /// Cut every track at the playhead (`split-all`).
     pub fn split_all(&mut self) -> Result<(), EditError> {
@@ -8082,5 +8081,26 @@ mod striatargetheader_tests {
         assert_eq!(st.target, Some(2), "redo: down again");
         assert_eq!(st.verb("track- A"), Some(Ok(())));
         assert_eq!(st.target, None, "its track went: no target");
+
+// ---- STRIARAZORKEYS (LEDGER SR9223): `split-marks` cuts every track at the in and out marks in one commit (named tail block) ----
+// `Timeline::split_marks` (THE `split_many` at each set mark on the running value) through the ONE `commit` (one undo
+// step); then every clip lying wholly between the marks (the in mark, else 0; the out mark, else the end) is the set, so a
+// `lift` or `delete` can follow. Refused by name: neither mark set (`NoMarks`), nothing to cut (`NoClip`), nothing changed.
+impl EditorState {
+    /// Cut every track at the export marks (`split-marks`) and select the clips between them.
+    pub fn split_marks(&mut self) -> Result<(), EditError> {
+        let tl = self.timeline.split_marks()?;
+        self.commit(tl);
+        let (lo, hi) = (self.timeline.marks.0.unwrap_or(0), self.timeline.marks.1.unwrap_or(i64::MAX));
+        let mut picks: Vec<(usize, usize)> = Vec::new();
+        for (k, tr) in self.timeline.tracks.iter().enumerate() {
+            for (i, c) in tr.clips.iter().enumerate() {
+                if lo <= c.at && c.end() <= hi {
+                    picks.push((k, i));
+                }
+            }
+        }
+        self.select_many(&picks, false);
+        Ok(())
     }
 }

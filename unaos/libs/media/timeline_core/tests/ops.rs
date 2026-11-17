@@ -4999,4 +4999,55 @@ fn striafindnext_back_steps_and_ordinals() {
     assert_eq!((st.selection, st.playhead), (Some((1, 0)), 0), "no match: nothing moves");
     assert_eq!((st.timeline == tl, st.undo_depth()), (true, d0), "view-only: no edit, no undo step");
     println!("striafindnext: a fwd 1/4, back 4/4 3/4, fwd 4/4, back from 12 -> 2/4; zz -> (0, 0)");
+
+// ---- STRIARAZORKEYS (LEDGER SR9223): `split-marks` cuts every track at the export marks in one commit (named tail block) ----
+
+/// Marks (12, 28) on SR9205's base (A[13,23)@0, B[0,10)@10, A[23,33)@25 on V1 and A1): one undo step cuts both tracks at
+/// both marks (5 clips each) and selects the clips between; undo puts it back. Marks (5, 22): 22 falls in the gap and is
+/// skipped. The in mark alone cuts there and selects every clip from it on.
+#[test]
+fn striarazorkeys_split_marks_cuts_and_selects() {
+    use timeline_core::editor::EditorState;
+    let base = striarazorall_base();
+    let tl = base.set_marks((Some(12), Some(28))).unwrap();
+    assert_eq!(tl.split_marks().unwrap(), tl.split_many(&[0, 1], 12).unwrap().split_many(&[0, 1], 28).unwrap());
+    let mut st = EditorState::new(tl.clone());
+    assert_eq!(st.verb("split-marks"), Some(Ok(())));
+    assert_eq!(st.undo_depth(), 1);
+    let (a, b) = (SourceId(0), SourceId(1));
+    for k in 0..2 {
+        assert_eq!(st.timeline.tracks[k].clips.len(), 5);
+        assert_eq!(st.timeline.tracks[k].clips[2..4], [Clip::new(b, 2, 10, 12), Clip::new(a, 23, 26, 25)]);
+    }
+    assert_eq!((st.selection, st.set.clone()), (Some((0, 2)), vec![(0, 2), (0, 3), (1, 2), (1, 3)]));
+    assert!(st.undo());
+    assert_eq!(st.timeline, tl);
+    let mut st = EditorState::new(base.set_marks((Some(5), Some(22))).unwrap());
+    assert_eq!(st.verb("split-marks"), Some(Ok(())));
+    assert_eq!((st.timeline.tracks[0].clips.len(), st.timeline.tracks[1].clips.len()), (4, 4));
+    assert_eq!(st.set, vec![(0, 1), (0, 2), (1, 1), (1, 2)]);
+    let mut st = EditorState::new(base.set_marks((Some(12), None)).unwrap());
+    assert_eq!(st.verb("split-marks"), Some(Ok(())));
+    assert_eq!(st.set, vec![(0, 2), (0, 3), (1, 2), (1, 3)]);
+    println!("striarazorkeys: split-marks (12, 28) -> 5 clips on each track, selection {:?}", st.set);
+}
+
+/// No mark is `NoMarks`; marks on a cut (10) and a clip's start after a gap (25) cut nothing (`NoClip`); a dissolve on
+/// V1's cut at 10 makes the cut at 12 refuse (`Handle`) and the whole word with it: nothing changed, no undo step.
+#[test]
+fn striarazorkeys_split_marks_refusals() {
+    use timeline_core::editor::EditorState;
+    use timeline_core::TransitionKind;
+    let base = striarazorall_base();
+    let x = base.add_transition(0, 10, TransitionKind::Dissolve, 4).unwrap().set_marks((Some(12), Some(28))).unwrap();
+    for (tl, e) in [
+        (base.clone(), EditError::NoMarks),
+        (base.set_marks((Some(10), Some(25))).unwrap(), EditError::NoClip),
+        (x, EditError::Handle),
+    ] {
+        let mut st = EditorState::new(tl.clone());
+        assert_eq!(st.verb("split-marks"), Some(Err(e)));
+        assert_eq!((st.undo_depth(), &st.timeline), (0, &tl));
+    }
+    println!("striarazorkeys: no marks -> NoMarks; on cuts -> NoClip; inside a dissolve -> Handle, unchanged");
 }

@@ -597,7 +597,7 @@ fn transport() -> TetraNode {
         button("goto", "Go To"), // STRIADROPFRAMEFACE (SR9078): the bare press names `goto <timecode|frames>` (the witness: `goto=<tc>`)
         button("reverse", "Reverse"), // STRIASPEEDREVERSE (SR9067): the selected clip plays backwards / forwards (THE `reverse` verb)
         button("dur-", "Trans -"), button("dur+", "Trans +"), // STRIAKDUR (SR9089): the clip's transition one frame shorter / longer (THE `dur-` / `dur+` words, like _ / *)
-        button("split-all", "Split All"), button("split-sel", "Split Sel"), // STRIARAZORALL (SR9205): cut every track / the selected clips at the playhead (one undo step)
+        button("split-all", "Split All"), button("split-sel", "Split Sel"), button("split-marks", "Split Marks"), // STRIARAZORKEYS (SR9223): cut every track at the export marks, the clips between selected; STRIARAZORALL (SR9205): cut every track / the selected clips at the playhead (one undo step)
         button("track-lock", "Lock"), // STRIATRACKLOCK (SR9200): lock / unlock the selected clip's track (help stays the last button)
         button("select-fwd", "Select >"), button("select-back", "Select <"), button("select-track", "Select Track"), // STRIASELECTFWD (SR9216): the clips from the playhead on / up to it / on the track (THE `select-fwd` / `select-back` / `select-track` verbs)
         button("bin-sort", "Sort"), button("bin-filter", "All"), // STRIABINSORT (SR9214): the bin's next order; the filter cleared
@@ -1663,7 +1663,7 @@ mod striaopacityface_tests {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
         let n = ids.len();
-        assert_eq!(&ids[n - 11..n - 8], &["opacity-".to_string(), "opacity+".to_string(), "opacity-key".to_string()]); // STRIAOPACITYKEYSFACE (SR9085): the two key buttons now sit between these and help; STRIARAZORALL (SR9205): the two razor buttons sit before help too; STRIAOPACITYEASEFACE (SR9212): `opacity-ease` sits before help too; STRIAFINDNEXT (SR9225): the two find buttons now sit before help
+        assert_eq!(&ids[n - 12..n - 9], &["opacity-".to_string(), "opacity+".to_string(), "opacity-key".to_string()]); // STRIAOPACITYKEYSFACE (SR9085): the two key buttons now sit between these and help; STRIARAZORALL (SR9205): the two razor buttons sit before help too; STRIAOPACITYEASEFACE (SR9212): `opacity-ease` sits before help too; STRIAFINDNEXT (SR9225): the two find buttons now sit before help; STRIARAZORKEYS (SR9223): the split-marks button too
         let errors = drive(&mut face, "opacity+");
         assert!(errors.is_empty(), "{errors:?}"); assert_eq!(face.message_text().as_deref(), Some("opacity: 60 %")); // STRIAOPACITYNEXT (SR993): the step's percent is a note, not an error
         assert_eq!(face.state.selected().map(|c| c.opacity), Some(60));
@@ -3569,7 +3569,7 @@ mod striaopacitykeysface_tests {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
         let n = ids.len();
-        assert_eq!([&ids[n - 45..n - ], &ids[n - 1..n - 1]].concat(), &["opacity-key".to_string(), "opacity-unkey".to_string(), "opacity-ease".to_string()]); // STRIACLIPDISABLE (SR9199): the clip-off button now sits between these and help; STRIARAZORALL (SR9205): the two razor buttons sit between these and help; STRIAOPACITYEASEFACE (SR9212): the ease button between unkey and help; STRIAFINDNEXT (SR9225): the two find buttons sit between these and help
+        assert_eq!([&ids[n - 46..n - 4], &ids[n - 1..n - 1]].concat(), &["opacity-key".to_string(), "opacity-unkey".to_string(), "opacity-ease".to_string()]); // STRIACLIPDISABLE (SR9199): the clip-off button now sits between these and help; STRIARAZORALL (SR9205): the two razor buttons sit between these and help; STRIAOPACITYEASEFACE (SR9212): the ease button between unkey and help; STRIAFINDNEXT (SR9225): the two find buttons sit between these and help; STRIARAZORKEYS (SR9223): the split-marks button too
         let errors = drive(&mut face, "opacity-unkey");
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(face.message_text().as_deref(), Some("opacity key cleared at 12"));

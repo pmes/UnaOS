@@ -19570,7 +19570,7 @@ fn striastalewitness_export_rule_unchanged() {
 fn striarazorall_face_words() {
     use stria::nle_face::{EditorState, Face, PixelOrder, VERBS, synth_fixture};
     let pos = |w: &str| VERBS.iter().position(|v| *v == w);
-    assert_eq!((pos("split-all"), pos("split-sel")), (Some(VERBS.len() - 3), Some(VERBS.len() - 2)));
+    assert_eq!((pos("split-all"), pos("split-sel")), (Some(VERBS.len() - 4), Some(VERBS.len() - 3))); // STRIARAZORKEYS (SR9223): `split-marks` sits between these and help
     let (tl, src) = synth_fixture();
     let mut face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
     face.state.seek(22);
@@ -20145,4 +20145,34 @@ fn striafindnext_face_steps_and_escape() {
     assert_eq!(face.last_error.take().as_deref(), Some("find-prev: find-clip <text> first"));
     assert_eq!((face.dirty(), face.state.undo_depth()), (false, d0), "view-only: not dirtied, no undo step");
     println!("striafindnext: find-next 2 of 2, find-prev 1 of 2, Escape clears");
+
+// ---- STRIARAZORKEYS (LEDGER SR9223): the razor chord, its help row and `split-marks` on the face (named tail block) ----
+
+/// Ctrl+Shift+K (and Cmd: Meta+Shift+K) fire `split-all` through the one key road: at 12 both of the synth fixture's
+/// tracks are cut in one undo step; the help shows both chords on one row with its phrase. `split-marks` is the VERBS
+/// word right before `help`; with no marks it is refused by name on the message line, nothing changed.
+#[test]
+fn striarazorkeys_chord_and_help() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, KEYS, VERBS, help_phrase, help_rows, synth_fixture};
+    assert_eq!(VERBS.iter().position(|v| *v == "split-marks"), Some(VERBS.len() - 2));
+    for k in ["Ctrl+Shift+K", "Meta+Shift+K"] {
+        assert!(KEYS.contains(&(k, "split-all")), "{k}");
+        let (tl, src) = synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        face.state.seek(12);
+        assert!(face.on(&bandy::SMessage::BrowserKey(k.into())), "{k}");
+        assert_eq!(face.last_error.take(), None);
+        assert_eq!((face.state.timeline.tracks[0].clips.len(), face.state.timeline.tracks[1].clips.len(), face.state.undo_depth()), (4, 4, 1));
+        assert!(!face.on(&bandy::SMessage::BrowserText(k.into())), "a chord is a named key, not text");
+    }
+    let rows = help_rows();
+    let row = rows.iter().find(|r| r.1 == help_phrase("split-all")).expect("the split-all help row");
+    assert_eq!(row.0, "Ctrl+Shift+K / Meta+Shift+K");
+    assert_ne!(row.1, "split-all", "a phrase, not the word");
+    let (tl, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    assert!(face.verb("split-marks"));
+    assert_eq!(face.last_error.take(), Some(format!("split-marks: {}", timeline_core::EditError::NoMarks)));
+    assert_eq!((face.state.undo_depth(), &face.state.timeline), (0, &tl));
+    println!("striarazorkeys: Ctrl/Meta+Shift+K -> split-all at 12, help row {:?}; VERBS[{}] = split-marks", row, VERBS.len() - 2);
 }
