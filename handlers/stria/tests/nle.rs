@@ -25928,3 +25928,36 @@ fn striaclipinfo_ticks_without_a_frame_rate() {
     assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("clip-info: B on V1 at 10, 10 ticks, source 0 .. 10")));
     println!("striaclipinfo: {:?}", face.note);
 }
+
+// ---- STRIACHANGEDALL (LEDGER SR9432): the `changed` note names every part that differs (named tail block) ----
+/// On `synth_fixture` (V1, A1) at 25 fps with the export in mark at 7: a split at 16 on V1 notes `changed: V1 and the
+/// marks differ, first at 00:00:00:07 (tick 7)`; the same split on A1 too notes `V1, A1 and the marks differ`; on a fresh
+/// face an added source and the marks note `the sources and the marks differ` at tick 0. No note moves the playhead or
+/// the undo depth.
+#[test]
+fn striachangedall_face_names_every_part() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let fresh = || {
+        let (tl0, src) = synth_fixture();
+        Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false)
+    };
+    let mut face = fresh();
+    face.state.timeline.marks = (Some(7), None);
+    for (track, want) in [(0, "changed: V1 and the marks differ, first at 00:00:00:07 (tick 7)"), (1, "changed: V1, A1 and the marks differ, first at 00:00:00:07 (tick 7)")] {
+        face.state.select(track, 1).unwrap();
+        face.state.seek(16);
+        assert!(face.verb("split"));
+        assert_eq!(face.last_error.take(), None);
+        face.state.seek(0);
+        let depth = face.state.undo_depth();
+        assert!(face.verb("changed"));
+        assert_eq!((face.last_error.take(), face.message_text().as_deref()), (None, Some(want)));
+        assert_eq!((face.state.playhead, face.state.undo_depth()), (0, depth));
+    }
+    let mut face = fresh();
+    face.state.timeline.add_source("C", 40);
+    face.state.timeline.marks = (Some(7), None);
+    assert!(face.verb("changed"));
+    assert_eq!((face.last_error.take(), face.message_text().as_deref()), (None, Some("changed: the sources and the marks differ, first at 00:00:00:00 (tick 0)")));
+    println!("striachangedall: changed -> {:?}", face.note);
+}

@@ -8626,3 +8626,27 @@ fn striafillgapsall_refusals_change_nothing() {
     assert_eq!((st.timeline.clone(), st.undo_depth()), (tl0, 0));
     println!("striafillgapsall: none {}, butted {}, all skipped {}", EditError::NoClip, EditError::NoGap, EditError::OutOfSource);
 }
+
+// ---- STRIACHANGEDALL (LEDGER SR9432): every field off the tracks that differs (named tail block) ----
+
+/// `Timeline::off_track_differences` on `base()`: equal is empty; the marks alone `[marks]`; an added source and the marks
+/// `[sources, marks]`; an added audio crossfade and the marks `[crossfades, marks]`; each the same both ways, and
+/// `Timeline::off_track_difference` is its first element in every case.
+#[test]
+fn striachangedall_off_track_differences() {
+    use timeline_core::{AudioXfade, Curve};
+    let (tl, _, _) = base();
+    assert_eq!(tl.off_track_differences(&tl.clone()), Vec::<&str>::new());
+    let marked = tl.set_marks((Some(7), None)).unwrap();
+    let mut sourced = marked.clone();
+    sourced.add_source("C", 40);
+    let mut faded = marked.clone();
+    faded.audio_xfades.push(AudioXfade { track: 1, at: 4, dur: 2, curve: Curve::Linear });
+    let cases = [(marked, vec!["marks"]), (sourced, vec!["sources", "marks"]), (faded, vec!["crossfades", "marks"])];
+    for (i, (other, want)) in cases.iter().enumerate() {
+        assert_eq!(&tl.off_track_differences(other), want, "case {i}");
+        assert_eq!(&other.off_track_differences(&tl), want, "case {i} reversed");
+        assert_eq!(tl.off_track_difference(other), want.first().copied(), "case {i} first");
+    }
+    println!("striachangedall: off_track_differences marks / sources + marks / crossfades + marks");
+}

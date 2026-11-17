@@ -17372,9 +17372,9 @@ mod striascrollfollowat_tests {
 
 // ---- STRIACHANGEDDETAIL (LEDGER SR9402): the changed note names the tracks or the field (named tail block) ----
 // `changed_what` words the parent `changed` note's middle: the tracks `Timeline::differing_tracks` lists, each labelled
-// by kind and `Timeline::track_number` on the side that has it (at most 4, then `, ..`), `V1 differs` / `V1, A1 differ`;
-// with no track differing, the field `Timeline::off_track_difference` names (`the marks differ`); else the parent's
-// `no track differs`.
+// by kind and `Timeline::track_number` on the side that has it (at most 4, then `, ..`), `V1 differs` / `V1, A1 differ`,
+// then every field `Timeline::off_track_differences` names (STRIACHANGEDALL SR9432: `V1, A1 and the marks differ`,
+// `the sources and the marks differ`); with nothing named, the parent's `no track differs`.
 
 /// STRIACHANGEDDETAIL: a track's label, `V<n>` / `A<n>` by its kind and number within the kind (`?` past the end); the
 /// fold swaps it for `Timeline::track_label`.
@@ -17388,18 +17388,15 @@ fn changed_label(tl: &Timeline, i: usize) -> String {
 /// STRIACHANGEDDETAIL: what differs between the current and the saved timeline, as the `changed` note words it.
 fn changed_what(now: &Timeline, saved: &Timeline) -> String {
     let ix = now.differing_tracks(saved);
-    if ix.is_empty() {
-        return match now.off_track_difference(saved) {
-            Some("time base") => "the time base differs".to_string(),
-            Some(w) => format!("the {w} differ"),
-            None => "no track differs".to_string(),
-        };
+    let fields = now.off_track_differences(saved);
+    let mut parts: Vec<String> = Vec::new();
+    if !ix.is_empty() {
+        let mut labels: Vec<String> = ix.iter().take(4).map(|&i| changed_label(if i < now.tracks.len() { now } else { saved }, i)).collect();
+        if ix.len() > 4 {
+            labels.push("..".to_string());
+        }
+        parts.push(labels.join(", "));
     }
-    let mut labels: Vec<String> = ix.iter().take(4).map(|&i| changed_label(if i < now.tracks.len() { now } else { saved }, i)).collect();
-    if ix.len() > 4 {
-        labels.push("..".to_string());
-    }
-    format!("{} {}", labels.join(", "), if ix.len() == 1 { "differs" } else { "differ" })
 // ---- STRIAGAPSNOTE (LEDGER SR9416): the gaps note (named tail block) ----
 // `gaps` (VERBS, the transport's `Gaps ?` button) counts without changing anything: the note
 // `gaps: <n> gap(s) on <V<n>|A<n>>, <t> tick(s)` (or `gaps: none on <label>`) for the gap words' track (timeline_core
@@ -17677,4 +17674,11 @@ mod striascrollfollowhit_tests {
         assert_eq!((f.state.undo_depth(), f.dirty()), (0, false));
         println!("striascrollfollowhit: a click past the band at row 1's widget picks nothing");
     }
+    parts.extend(fields.iter().map(|w| format!("the {w}")));
+    let one = (ix.len() == 1 && fields.is_empty()) || (ix.is_empty() && fields == ["time base"]);
+    let what = match parts.split_last() {
+        None => return "no track differs".to_string(),
+        Some((last, [])) => last.clone(),
+        Some((last, rest)) => format!("{} and {last}", rest.join(", ")),
+    format!("{what} {}", if one { "differs" } else { "differ" })
 }

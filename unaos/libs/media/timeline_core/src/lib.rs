@@ -7787,17 +7787,33 @@ impl Timeline {
     /// STRIACHANGEDDETAIL: the first field off the tracks that differs (`"time base"`, `"sources"`, `"crossfades"`,
     /// `"marks"`); `None` when all four are equal.
     pub fn off_track_difference(&self, other: &Timeline) -> Option<&'static str> {
+        self.off_track_differences(other).first().copied()
+    }
+}
+
+// ---- STRIACHANGEDALL (LEDGER SR9432): every field off the tracks that differs (named tail block) ----
+// [`Timeline::off_track_differences`] lists EVERY field off the tracks that differs, through the comparisons
+// `first_difference` uses and in its order: the time base, the sources, the audio crossfades (`first_at_difference`),
+// the export marks. [`Timeline::off_track_difference`] is its first element.
+
+impl Timeline {
+    /// STRIACHANGEDALL: every field off the tracks that differs (`"time base"`, `"sources"`, `"crossfades"`, `"marks"`,
+    /// in that order); empty when all four are equal.
+    pub fn off_track_differences(&self, other: &Timeline) -> Vec<&'static str> {
+        let mut v = Vec::new();
         if self.tb != other.tb {
-            Some("time base")
-        } else if self.sources != other.sources {
-            Some("sources")
-        } else if first_at_difference(&self.audio_xfades, &other.audio_xfades, |x| x.at).is_some() {
-            Some("crossfades")
-        } else if self.marks != other.marks {
-            Some("marks")
-        } else {
-            None
+            v.push("time base");
         }
+        if self.sources != other.sources {
+            v.push("sources");
+        }
+        if first_at_difference(&self.audio_xfades, &other.audio_xfades, |x| x.at).is_some() {
+            v.push("crossfades");
+        }
+        if self.marks != other.marks {
+            v.push("marks");
+        }
+        v
     }
 }
 // ---- STRIAATTRSCLIP (LEDGER SR9358): the attrs clipboard values and paste (named tail block) ----
