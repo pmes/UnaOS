@@ -154,7 +154,7 @@ pub fn synth_fixture() -> (Timeline, Sources) {
 /// The transport verbs a button (or the headless witness) fires as `SMessage::Input { target: SURFACE, text }`.
 /// NLESIZEPOLICYUI (SR402): `size` cycles the selected clip's reel's size policy (timeline_core's `EditorState::verb`).
 /// NLEHOSTSAVE (SR677): `save` writes the timeline to the document's path through timeline_core's ONE writer.
-pub const VERBS: [&str; 31] = ["play", "prev", "next", "split", "delete", "undo", "redo", "zoom-", "zoom+", "[", "]", "{", "}", "lift", "size", "save", "export", "in", "out", "kind", "ease", "slip-", "slip+", "slide-", "slide+", "opacity-", "opacity+", "opacity-key", "opacity-unkey", "snapshots", "help"]; // STRIASNAPSHOTFACE (SR9258): `snapshots` lists the kept names on the note (file tail); STRIAOPACITYKEYSFACE (SR9085): `opacity-key` / `opacity-unkey` are transport buttons (the point at the playhead); STRIAOPACITYFACE (SR898): `opacity-` / `opacity+` step the selection's opacity 10 % (file tail); NLEFACEEXPORT (SR694): `export [<dir>] [h264|png|i420|y4m|raw]` off the face's thread (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` cycle the selected transition (file tail); NLE5DEXPORTRANGE (SR717): `in` / `out` mark the export range (file tail); NLE3ESLIPFACE (SR737): one-frame slip / slide (file tail); NLE5DKEYSHELPBUTTON (SR765): help (file tail)
+pub const VERBS: [&str; 33] = ["play", "prev", "next", "split", "delete", "undo", "redo", "zoom-", "zoom+", "[", "]", "{", "}", "lift", "size", "save", "export", "in", "out", "kind", "ease", "slip-", "slip+", "slide-", "slide+", "opacity-", "opacity+", "opacity-key", "opacity-unkey", "snapshots", "snapshot", "snapshot-restore", "help"]; // STRIASNAPSHOTPICK (SR9273): a bare `snapshot` keeps the next `snap-N`, a bare `snapshot-restore` puts back the newest (file tail); STRIASNAPSHOTFACE (SR9258): `snapshots` lists the kept names on the note (file tail); STRIAOPACITYKEYSFACE (SR9085): `opacity-key` / `opacity-unkey` are transport buttons (the point at the playhead); STRIAOPACITYFACE (SR898): `opacity-` / `opacity+` step the selection's opacity 10 % (file tail); NLEFACEEXPORT (SR694): `export [<dir>] [h264|png|i420|y4m|raw]` off the face's thread (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` cycle the selected transition (file tail); NLE5DEXPORTRANGE (SR717): `in` / `out` mark the export range (file tail); NLE3ESLIPFACE (SR737): one-frame slip / slide (file tail); NLE5DKEYSHELPBUTTON (SR765): help (file tail)
 
 /// One editor window's model: the state, the media, the canvas size and pixel order, the transport.
 pub struct Face {
@@ -389,6 +389,7 @@ pub const KEYS: &[(&str, &str)] = &[
     ("Ctrl+Shift+greater", "slide+10"),
     ("Meta+Shift+greater", "slide+10"),
     ("8", "opacity-"), ("9", "opacity+"), // STRIAOPACITYMORE (SR958): 8 / 9 (text keys) step the selection's opacity through the VERBS words
+    ("Ctrl+Shift+S", "snapshot"), ("Meta+Shift+S", "snapshot"), ("Ctrl+Shift+R", "snapshot-restore"), ("Meta+Shift+R", "snapshot-restore"), // STRIASNAPSHOTPICK (SR9273): keep under the next snap-N / put back the newest (VERBS words)
     ("?", "help"), // NLE5DKEYSHELP (SR744): `?` (Shift+/, text) shows the keys help over the timeline band (file tail)
 ];
 /// The wheel delta one zoom step takes (the AppKit surface sends 3 per notch).
@@ -2606,6 +2607,7 @@ pub const HELP: &[(&str, &str)] = &[
     ("slide-10", "slide the clip 10 frames earlier"),
     ("slide+10", "slide the clip 10 frames later"),
     ("opacity-", "selection 10 % more transparent"), ("opacity+", "selection 10 % more opaque"), // STRIAOPACITYMORE (SR958)
+    ("snapshot", "keep the timeline as the next snap-N"), ("snapshot-restore", "put back the newest kept version"), // STRIASNAPSHOTPICK (SR9273)
     ("help", "show / hide this help"),
 ];
 /// NLE5DKEYSHELP (SR744): the help's inset from the band's top and left (px).
@@ -3192,8 +3194,8 @@ impl Face {
             Ok(()) => {
                 self.last_error = None;
                 self.note = Some(match word {
-                    "snapshot" => format!("snapshot kept: {name}"),
-                    "snapshot-restore" => format!("snapshot restored: {name}"),
+                    "snapshot" => format!("snapshot kept: {}", self.snapshot_shown(&name)), // STRIASNAPSHOTPICK (SR9273): a bare keep names its snap-N
+                    "snapshot-restore" => format!("snapshot restored: {}", self.snapshot_shown(&name)), // STRIASNAPSHOTPICK (SR9273): a bare restore names the newest
                     "snapshot-drop" => format!("snapshot dropped: {name}"), // STRIASNAPSHOTFACE (SR9258): the drop's note
                     _ if self.state.snapshot_names().is_empty() => "snapshots: none".to_string(),
                     _ => format!("snapshots: {}", self.state.snapshot_names().join(", ")),
@@ -3202,5 +3204,18 @@ impl Face {
             Err(e) => self.last_error = Some(format!("{}: {e}", v.trim())),
         }
         Some(true)
+    }
+}
+
+// ---- STRIASNAPSHOTPICK (LEDGER SR9273): the note names the version a bare keep / restore chose (named tail block) ----
+
+impl Face {
+    /// STRIASNAPSHOTPICK: the typed name, else the newest kept name (a bare keep pushes its `snap-N` last; a restore keeps
+    /// the store's order, so the newest is the one it put back).
+    fn snapshot_shown(&self, name: &str) -> String {
+        if !name.is_empty() {
+            return name.to_string();
+        }
+        self.state.snapshot_names().last().map(|n| n.to_string()).unwrap_or_default()
     }
 }

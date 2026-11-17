@@ -519,6 +519,7 @@ fn transport() -> TetraNode {
         button("slip-", "Slip -"), button("slip+", "Slip +"), button("slide-", "Slide -"), button("slide+", "Slide +"), // NLE3ESLIPFACE (SR737): one-frame slip / slide of the selected clip
         button("opacity-", "Opacity -"), button("opacity+", "Opacity +"), button("opacity-key", "Key"), button("opacity-unkey", "Unkey"), // STRIAOPACITYKEYSFACE (SR9085): the opacity point at the playhead set / cleared (THE `opacity-key` / `opacity-unkey` verbs); STRIAOPACITYFACE (SR898): the selected clips' opacity 10 % down / up (THE `opacity-` / `opacity+` verbs)
         button("snapshots", "Snapshots"), // STRIASNAPSHOTFACE (SR9258): the kept names on the note (THE `snapshots` verb)
+        button("snapshot", "Snapshot"), button("snapshot-restore", "Restore"), // STRIASNAPSHOTPICK (SR9273): keep under the next snap-N / put back the newest (THE bare `snapshot` / `snapshot-restore` verbs)
         button("help", "?"), // NLE5DKEYSHELPBUTTON (SR765): the keys help overlay on / off (THE `help` verb, like `?`)
     ])
 }
@@ -924,7 +925,7 @@ mod striaopacityface_tests {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
         let n = ids.len();
-        assert_eq!(&ids[n - 6..n - 3], &["opacity-".to_string(), "opacity+".to_string(), "opacity-key".to_string()]); // STRIASNAPSHOTFACE (SR9258): the snapshots button now sits before help; STRIAOPACITYKEYSFACE (SR9085): the two key buttons now sit between these and help
+        assert_eq!(&ids[n - 8..n - 5], &["opacity-".to_string(), "opacity+".to_string(), "opacity-key".to_string()]); // STRIASNAPSHOTPICK (SR9273): the snapshot / restore buttons sit before help too; STRIASNAPSHOTFACE (SR9258): the snapshots button now sits before help; STRIAOPACITYKEYSFACE (SR9085): the two key buttons now sit between these and help
         let errors = drive(&mut face, "opacity+");
         assert!(errors.is_empty(), "{errors:?}"); assert_eq!(face.message_text().as_deref(), Some("opacity: 60 %")); // STRIAOPACITYNEXT (SR993): the step's percent is a note, not an error
         assert_eq!(face.state.selected().map(|c| c.opacity), Some(60));
@@ -950,7 +951,7 @@ mod striaopacitykeysface_tests {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
         let n = ids.len();
-        assert_eq!(&ids[n - 4..n - 1], &["opacity-key".to_string(), "opacity-unkey".to_string(), "snapshots".to_string()]); // STRIASNAPSHOTFACE (SR9258): the snapshots button sits between unkey and help
+        assert_eq!(&ids[n - 6..n - 3], &["opacity-key".to_string(), "opacity-unkey".to_string(), "snapshots".to_string()]); // STRIASNAPSHOTPICK (SR9273): the snapshot / restore buttons follow snapshots; STRIASNAPSHOTFACE (SR9258): the snapshots button sits between unkey and help
         let errors = drive(&mut face, "opacity-unkey");
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(face.message_text().as_deref(), Some("opacity key cleared at 12"));
@@ -982,7 +983,7 @@ mod striasnapshotface_tests {
     fn striasnapshotface_button_tokens_and_field() {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let n = row.len();
-        let TetraNode::Button { id, label, action } = &row[n - 2] else { panic!("not a button") };
+        let TetraNode::Button { id, label, action } = &row[n - 4] else { panic!("not a button") }; // STRIASNAPSHOTPICK (SR9273): snapshot / restore sit between it and help
         assert_eq!((id.as_str(), label.as_str()), ("snapshots", "Snapshots"));
         let SMessage::Input { target, text } = action else { panic!("not an Input") };
         assert_eq!((target.as_str(), text.as_str()), (SURFACE, "snapshots"));
@@ -999,5 +1000,35 @@ mod striasnapshotface_tests {
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(snapshots_json(&face), "");
         println!("striasnapshotface witness: button before help; a, b, drop a -> [\"b\"]; drop b -> no field");
+    }
+}
+
+// ---- STRIASNAPSHOTPICK (LEDGER SR9273): the bare snapshot / restore buttons and the chord in the witness (named tail block) ----
+#[cfg(test)]
+mod striasnapshotpick_tests {
+    use super::*;
+
+    /// The `snapshot` / `snapshot-restore` buttons sit right before help and fire the bare words; `--do snapshot,snapshot`
+    /// keeps `snap-1` then `snap-2`; `key:Ctrl+Shift+R` puts back the newest and the note names it.
+    #[test]
+    fn striasnapshotpick_buttons_and_chord() {
+        let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
+        let n = row.len();
+        for (b, want) in [(&row[n - 3], ("snapshot", "Snapshot")), (&row[n - 2], ("snapshot-restore", "Restore"))] {
+            let TetraNode::Button { id, label, action } = b else { panic!("not a button") };
+            assert_eq!((id.as_str(), label.as_str()), want);
+            let SMessage::Input { target, text } = action else { panic!("not an Input") };
+            assert_eq!((target.as_str(), text.as_str()), (SURFACE, want.0));
+        }
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let errors = drive(&mut face, "snapshot,snapshot");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(snapshots_json(&face), ",\"snapshots\":[\"snap-1\",\"snap-2\"]");
+        assert_eq!(face.message_text().as_deref(), Some("snapshot kept: snap-2"));
+        let errors = drive(&mut face, "key:Ctrl+Shift+R");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.message_text().as_deref(), Some("snapshot restored: snap-2"));
+        println!("striasnapshotpick witness: snapshot x2 -> [snap-1, snap-2]; Ctrl+Shift+R restores snap-2");
     }
 }
