@@ -11131,7 +11131,7 @@ fn striacropmore_keys_step_the_crop() {
 fn strialinkmore_face_alone_word() {
     let (tl, src) = synth_fixture();
     let mut face = nlefaceexport_face(tl, src);
-    assert_eq!(&VERBS[VERBS.len() - 3..], ["alone", "select-linked", "help"], "alone, select-linked, help");
+    assert_eq!(&VERBS[VERBS.len() - 4..], ["alone", "select-linked", "selection", "help"], "alone, select-linked, selection, help");
     assert!(face.verb("alone"));
     assert_eq!(face.last_error.take().as_deref(), Some("alone: no such clip"), "nothing selected, on the message row");
     face.state.select(0, 2).unwrap();
@@ -23447,7 +23447,7 @@ fn striamarktrack_face_notes_the_track_span() {
 fn strialinkselect_face_word() {
     let (tl, src) = synth_fixture();
     let mut face = nlefaceexport_face(tl, src);
-    assert_eq!(&VERBS[VERBS.len() - 2..], ["select-linked", "help"], "select-linked before help");
+    assert_eq!(&VERBS[VERBS.len() - 3..], ["select-linked", "selection", "help"], "select-linked, selection before help");
     face.state.select(0, 2).unwrap();
     assert!(face.verb("select-linked"));
     assert_eq!(face.last_error.take().as_deref(), Some("select-linked: nothing linked to the selection to add"), "unlinked, on the message row");
@@ -25683,4 +25683,26 @@ fn striamarkclipskey_chord_marks_every_clip_start() {
     let row = rows.iter().find(|r| r.0.split(" / ").any(|x| x == chord)).expect("a help row");
     assert_eq!(row.1, p);
     println!("striamarkclipskey: Ctrl+Alt+Shift+I -> 3 markers (M1 M2 M3), again refused; help rows={}", rows.len());
+// ---- STRIASELECTIONNOTE (LEDGER SR9421): the `selection` word's note (named tail block) ----
+#[test]
+fn striaselectionnote_face_note() {
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl, src);
+    assert_eq!(&VERBS[VERBS.len() - 2..], ["selection", "help"], "selection before help");
+    assert!(face.verb("selection"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("selection: none")));
+    face.state.select(0, 0).unwrap();
+    assert!(face.verb("selection"));
+    assert_eq!(face.note.as_deref(), Some("selection: 1 clip on V1, 00:00:00:00 .. 00:00:00:10"));
+    face.state.select_add(1, 2).unwrap();
+    let (before, ph, marks, depth) = (face.state.timeline.clone(), face.state.playhead, face.marks(), face.state.undo_depth());
+    assert!(face.verb("selection"));
+    assert_eq!(face.note.as_deref(), Some("selection: 2 clips on 2 tracks, 00:00:00:00 .. 00:00:01:10"));
+    assert_eq!(face.message_text().as_deref(), Some("selection: 2 clips on 2 tracks, 00:00:00:00 .. 00:00:01:10"), "the note on the message row");
+    assert_eq!((&face.state.timeline, face.state.playhead, face.marks(), face.state.undo_depth()), (&before, ph, marks, depth), "a view word: no edit, no step");
+    assert!(face.verb("link"));
+    assert!(face.verb("selection"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("selection: 2 clips on 2 tracks, 00:00:00:00 .. 00:00:01:10, 2 linked")));
+    assert_eq!(face.state.undo_depth(), depth + 1, "link only");
+    println!("striaselectionnote: {:?}", face.note);
 }
