@@ -390,6 +390,7 @@ pub const KEYS: &[(&str, &str)] = &[
     ("Meta+Shift+greater", "slide+10"),
     ("8", "opacity-"), ("9", "opacity+"), // STRIAOPACITYMORE (SR958): 8 / 9 (text keys) step the selection's opacity through the VERBS words
     ("Alt+q", "top"), ("Alt+w", "tail"), ("Alt+Shift+Q", "top-ripple"), ("Alt+Shift+W", "tail-ripple"), ("Alt+y", "extend-in"), ("Alt+Shift+Y", "extend-out"), // STRIATOPTAILKEYS (SR9232): Alt chords (named keys) fire the trim-to-playhead words and the extend words through Face::verb (file tail)
+    ("Ctrl+Alt+y", "extend-in-ripple"), ("Ctrl+Alt+Shift+Y", "extend-out-ripple"), // STRIAEXTENDKEYS (SR9270): Ctrl+Alt chords (named keys, GTK spelling) fire the ripple extend words through Face::verb (file tail)
     ("?", "help"), // NLE5DKEYSHELP (SR744): `?` (Shift+/, text) shows the keys help over the timeline band (file tail)
 ];
 /// The wheel delta one zoom step takes (the AppKit surface sends 3 per notch).
@@ -2608,6 +2609,7 @@ pub const HELP: &[(&str, &str)] = &[
     ("slide+10", "slide the clip 10 frames later"),
     ("opacity-", "selection 10 % more transparent"), ("opacity+", "selection 10 % more opaque"), // STRIAOPACITYMORE (SR958)
     ("top", "cut each clip under the playhead before it"), ("tail", "cut each clip under the playhead after it"), ("top-ripple", "cut before the playhead and close the gap"), ("tail-ripple", "cut after the playhead and close the gap"), ("extend-in", "extend the selection's start to the playhead"), ("extend-out", "extend the selection's end to the playhead"), // STRIATOPTAILKEYS (SR9232)
+    ("extend-in-ripple", "extend the selection's start to the playhead, push the rest on"), ("extend-out-ripple", "extend the selection's end to the playhead, push the rest on"), // STRIAEXTENDKEYS (SR9270)
     ("help", "show / hide this help"),
 ];
 /// NLE5DKEYSHELP (SR744): the help's inset from the band's top and left (px).
@@ -3182,5 +3184,11 @@ impl Face {
 
 /// STRIATOPTAILKEYS: a KEYS action that is one of the editor's trim-to-playhead or extend words.
 fn toptail_key(act: &str) -> bool {
-    matches!(act, "top" | "tail" | "top-ripple" | "tail-ripple" | "extend-in" | "extend-out")
+    matches!(act, "top" | "tail" | "top-ripple" | "tail-ripple" | "extend-in" | "extend-out" | "extend-in-ripple" | "extend-out-ripple")
 }
+
+// ---- STRIAEXTENDKEYS (LEDGER SR9270): the Ctrl+Alt chords of the ripple extend words (named tail block) ----
+// `Ctrl+Alt+y` fires `extend-in-ripple`, `Ctrl+Alt+Shift+Y` `extend-out-ripple` (the GTK surface's BrowserKey spelling:
+// Ctrl+ Alt+ Shift+ Meta+ then the keyval name). `toptail_key` names both words, so `Face::key` hands them to `Face::verb`
+// and on to timeline_core's ONE dispatch (`EditorState::verb` -> `extend_verb` -> `extend(edge, true)`): one commit, a
+// refusal reads `<word>: <EditError>`. AppKit sends these chords as plain text (owed: NLE-EXTEND-RIPPLE-KEYS-MAC).
