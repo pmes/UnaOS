@@ -1586,7 +1586,7 @@ impl Face {
         let shown = self.drag.as_ref().and_then(|d| d.shown(&self.state));
         let st = shown.as_ref().unwrap_or(&self.state);
         if role != Role::Tracks && !self.play.take_still(&mut self.still, st.playhead, shown.is_none()) { // NLEPLAYAUDIO (SR676): a played tick's paint shows its own render
-            self.still = match if shown.is_none() { preview_in(preview_programme(&mut self.play.view, &mut self.play.views, &mut self.play.video, &mut self.play.video_views, &self.state), &self.sources, st.playhead) } else { preview(&st.timeline, &self.sources, st.playhead) } { // STRIACLIPONKERNEL (SR9264): no drag: the one cached video-only playing view (file tail)
+            self.still = match preview_in(preview_programme(&mut self.play.view, &mut self.play.views, &mut self.play.video, &mut self.play.video_views, &self.state, self.drag.as_ref().zip(shown.as_ref())), &self.sources, st.playhead) { // STRIACLIPONKERNEL (SR9264): no drag: the one cached video-only playing view (file tail); STRIADRAGPREVIEWCOST (SR9282): a live drag too, one view per change of the drag
                 Ok(s) => s,
                 Err(e) => {
                     self.last_error = Some(format!("preview: {e}"));
@@ -1760,7 +1760,7 @@ struct PlayAudio {
     pushed: u64,
     run_base: u64,
     run_pushed: u64,
-    rate: u32, view: Option<(u64, Timeline)>, views: u64, video: Option<(u64, Timeline)>, video_views: u64, // STRIACLIPOFFKERNEL (SR9245): the one cached playing view and its rebuild count (file tail `programme`); STRIACLIPONKERNEL (SR9264): the paint's video-only view and its rebuild count (file tail `preview_programme`)
+    rate: u32, view: Option<(u64, Timeline)>, views: u64, video: Option<(u64, Option<DragKey>, Timeline)>, video_views: u64, // STRIACLIPOFFKERNEL (SR9245): the one cached playing view and its rebuild count (file tail `programme`); STRIACLIPONKERNEL (SR9264): the paint's video-only view and its rebuild count (file tail `preview_programme`); STRIADRAGPREVIEWCOST (SR9282): keyed on the drag too
 }
 
 impl PlayAudio {
@@ -3215,14 +3215,20 @@ pub fn preview_in(video: &Timeline, sources: &Sources, t: i64) -> Result<Option<
 }
 
 /// STRIACLIPONKERNEL: the video-only playing view the paint previews (see the block head); `video_views` counts rebuilds.
-fn preview_programme<'a>(cache: &mut Option<(u64, Timeline)>, views: &mut u64, video: &'a mut Option<(u64, Timeline)>, video_views: &mut u64, st: &EditorState) -> &'a Timeline {
-    if video.as_ref().map(|c| c.0) != Some(st.edits()) {
-        let mut v = programme(cache, views, st).clone();
+/// STRIADRAGPREVIEWCOST (SR9282): `drag` is the live drag and its shown state; the key is `st`'s edits plus the drag's
+/// [`drag_key`], so a drag rebuilds the view once per change of the drag, not per paint.
+fn preview_programme<'a>(cache: &mut Option<(u64, Timeline)>, views: &mut u64, video: &'a mut Option<(u64, Option<DragKey>, Timeline)>, video_views: &mut u64, st: &EditorState, drag: Option<(&Drag, &EditorState)>) -> &'a Timeline {
+    let key = (st.edits(), drag.map(|(d, _)| drag_key(d, st)));
+    if video.as_ref().map(|c| (c.0, &c.1)) != Some((key.0, &key.1)) {
+        let mut v = match drag {
+            Some((_, shown)) => shown.timeline.playing().into_owned(),
+            None => programme(cache, views, st).clone(),
+        };
         v.tracks.retain(|tr| tr.kind == Kind::Video);
-        *video = Some((st.edits(), v));
+        *video = Some((key.0, key.1, v));
         *video_views += 1;
     }
-    &video.as_ref().expect("set above").1
+    &video.as_ref().expect("set above").2
 }
 
 impl Face {
@@ -3230,4 +3236,17 @@ impl Face {
     pub fn preview_views(&self) -> u64 {
         self.play.video_views
     }
+}
+
+// ---- STRIADRAGPREVIEWCOST (LEDGER SR9282): the drag's preview reads the one cached view (named tail block) ----
+// A live drag's shown state is a fresh `EditorState` (its edit count collides with the face's), so the one cached
+// video-only view (`preview_programme`) is keyed on the drag itself too: the `Drag` with its pixel-only fields
+// normalised plus the selection and set `Drag::shown` copies and `Drag::finish` reads. One view per change of the drag.
+
+/// STRIADRAGPREVIEWCOST: the drag's part of the preview key (None in the key: no shown drag).
+type DragKey = (Drag, Option<(usize, usize)>, Vec<(usize, usize)>);
+
+/// STRIADRAGPREVIEWCOST: the key of `d`'s preview over `st`: a pointer move that leaves the delta and the row is the same key.
+fn drag_key(d: &Drag, st: &EditorState) -> DragKey {
+    (Drag { at: d.origin, guide: None, ..*d }, st.selection, st.set.clone())
 }
