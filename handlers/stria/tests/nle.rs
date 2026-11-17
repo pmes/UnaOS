@@ -17484,4 +17484,28 @@ fn striakseqrateface_at_key_is_the_seqrate_word() {
     assert!(face.dirty());
     assert!(help_rows().iter().any(|r| r.0.split(" / ").any(|k| k == "@") && r.1 == help_phrase("seqrate")), "a help row names @");
     println!("striakseqrateface: @ -> seqrate (30,1) 3 ticks, undo=1");
+
+// ---- STRIAPANSET (LEDGER SR9158): the side words read back as typed (named tail block) ----
+
+/// Every percent typed as the face reads it (`pan R <p>` / `pan L <p>`, through timeline_core's one pan value rule) reads
+/// back through `pan_line` as the same text; `p` 0 reads `pan: centre`. `pan-key L 50` through the face sets the point.
+#[test]
+fn striapanset_side_words_read_back_as_typed() {
+    let (tl, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.select(1, 1).unwrap();
+    for p in 0..=100 {
+        for side in ["L", "R"] {
+            assert_eq!(face.state.verb(&format!("pan {side} {p}")), Some(Ok(())), "pan {side} {p}");
+            let want = if p == 0 { "pan: centre".to_string() } else { format!("pan: {side} {p}") };
+            assert_eq!(stria::nle_face::pan_line(face.state.selected().unwrap().pan_cq8), want);
+        }
+    }
+    let input = |f: &mut Face, v: &str| f.on(&bandy::SMessage::Input { target: stria::nle_face::SURFACE.into(), text: v.into() });
+    let c = face.state.selected().unwrap();
+    face.state.seek(c.at);
+    assert!(input(&mut face, "pan-key L 50"));
+    assert_eq!(face.last_error.take(), None);
+    assert_eq!(face.state.selected().unwrap().pan_keys.points().to_vec(), vec![(c.src_in, -64i8)]);
+    println!("striapanset face: pan R 0..=100 read back as typed; pan-key L 50 -> -64");
 }

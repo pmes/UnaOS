@@ -1330,4 +1330,20 @@ pub fn mix_for(tl: &Timeline, s: &Step) -> Option<MixFor> {
         Some(_) if m.t.num >= m.t.den.max(1) => MixFor::OpacityRun,
         _ => MixFor::Transition,
     })
+
+// ---- STRIAPANSET (LEDGER SR9158): the pan's headroom — a run's pan peak moved into the gain (named tail block) ----
+
+/// STRIAPANSET (NLE-PAN-KERNEL-HEADROOM): a run's pan edge pair ([`pan_edges_q16`]) split into factors at most unity and
+/// the peak `m` (Q16) they were divided by, for a road that clamps the panned samples BEFORE its gain (the kernel Player
+/// cuts to PCM16 before the mixer's gain): it scales the samples by the returned factors and its gain by `m`, so factor x
+/// gain is the host's product (Stria's `mix_into` folds gain into the factor in i64 and clamps once at its output) to
+/// rounding, and the one clamp is after the gain. No factor above unity (centre, mono, every pan's quiet side): the pair
+/// unchanged and `m` = 65536, so those bytes are untouched. One `m` for both edges keeps the run's gain ramp's shape.
+pub fn pan_headroom_q16(e: [[i64; 2]; 2]) -> ([[i64; 2]; 2], i64) {
+    let m = e[0][0].max(e[0][1]).max(e[1][0]).max(e[1][1]);
+    if m <= 65536 {
+        return (e, 65536);
+    }
+    let s = |w: i64| w * 65536 / m;
+    ([[s(e[0][0]), s(e[0][1])], [s(e[1][0]), s(e[1][1])]], m)
 }

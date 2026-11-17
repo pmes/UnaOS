@@ -995,3 +995,61 @@ fn striakpanpoint_pan_edges_q16_reads_both_edges() {
     }
     println!("striakpanpoint: run 0 edges {:?}", pan_edges_q16(runs[0].layers.iter().find(|l| l.track == 0).unwrap(), 2));
 }
+
+// ---- STRIAPANSET (LEDGER SR9158): the side words and a percent set a pan point; the pan's headroom (named tail block) ----
+
+/// `pan-key C` / `L` / `R` / `L <p>` / `R <p>` / `<n>%` set the point at the playhead's source tick to the reading's value
+/// (`round(p * 127 / 100)`), one undo step each, the same value commits nothing; malformed side words are not the verb, a
+/// bare integer stays the decimal's; `pan L 50` takes the same rule for the static pan.
+#[test]
+fn striapanset_pan_key_side_words_set_the_point() {
+    let mut st = EditorState::new(two_tracks());
+    st.select(1, 0).unwrap();
+    st.seek(7);
+    let pts = |st: &EditorState| st.timeline.tracks[1].clips[0].pan_keys.points().to_vec();
+    for (w, p) in [("pan-key L", -127i8), ("pan-key R", 127), ("pan-key C", 0), ("pan-key L 50", -64), ("pan-key R 25", 32), ("pan-key -50%", -64), ("pan-key 100%", 127), ("pan-key r 100", 127), ("pan-key l 0", 0), ("pan-key 0%", 0)] {
+        let d0 = st.undo_depth();
+        let had = pts(&st);
+        assert_eq!(st.verb(w), Some(Ok(())), "{w}");
+        assert_eq!(pts(&st), vec![(2i64, p)], "{w}");
+        assert_eq!(st.undo_depth(), d0 + usize::from(had != vec![(2i64, p)]), "{w}: one undo step, none for the same value");
+    }
+    let d0 = st.undo_depth();
+    assert_eq!(st.verb("pan-key 0%"), Some(Ok(())));
+    assert_eq!(st.undo_depth(), d0, "the same point commits nothing");
+    for bad in ["pan-key L 101", "pan-key X", "pan-key 101%", "pan-key -101%", "pan-key L 50 1", "pan-key L -5", "pan-key C 5", "pan-key 50", "pan-key L 0.5", "pan-key %"] {
+        assert_eq!(st.verb(bad), None, "{bad}");
+    }
+    let mut st = EditorState::new(two_tracks());
+    st.select(1, 0).unwrap();
+    assert_eq!(st.verb("pan L 50"), Some(Ok(())));
+    assert_eq!(st.timeline.tracks[1].clips[0].pan_cq8, -64);
+    assert_eq!(st.verb("pan 25%"), Some(Ok(())));
+    assert_eq!(st.timeline.tracks[1].clips[0].pan_cq8, 32);
+    println!("striapanset: pan-key L 50 -> -64, R 25 -> 32, -50% -> -64");
+}
+
+/// `pan_headroom_q16`: factors at most unity come back unchanged with 65536 (centre, mono, a quiet side); a pair above
+/// unity is divided by its peak, which comes back as the gain, and factor x peak is the original to rounding.
+#[test]
+fn striapanset_pan_headroom_q16_keeps_the_product() {
+    use timeline_core::schedule::{pan_headroom_q16, pan_mix_q16};
+    assert_eq!(pan_headroom_q16([[65536; 2]; 2]), ([[65536; 2]; 2], 65536), "centre / mono: untouched");
+    assert_eq!(pan_headroom_q16([[0, 40000], [30000, 65536]]), ([[0, 40000], [30000, 65536]], 65536));
+    let hr = pan_mix_q16(127, 2);
+    assert_eq!(pan_headroom_q16([hr, hr]), ([[0, 65536], [0, 65536]], 92681), "hard right");
+    for a in [-128i8, -100, -64, -1, 0, 1, 32, 64, 100, 127] {
+        for b in [-128i8, -64, 0, 64, 127] {
+            let e = [pan_mix_q16(a, 2), pan_mix_q16(b, 2)];
+            let (f, m) = pan_headroom_q16(e);
+            assert!(m >= 65536);
+            for k in 0..2 {
+                for c in 0..2 {
+                    assert!(f[k][c] <= 65536 && f[k][c] >= 0, "{a} {b}: {f:?}");
+                    assert!((f[k][c] * m >> 16) - e[k][c] <= 0 && e[k][c] - (f[k][c] * m >> 16) <= 2, "{a} {b}: {f:?} x {m} vs {e:?}");
+                }
+            }
+        }
+    }
+    println!("striapanset: hard right {:?}", pan_headroom_q16([hr, hr]));
+}

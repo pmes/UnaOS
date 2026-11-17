@@ -1836,7 +1836,7 @@ impl EditorState {
 
 /// `pan <x>` with `x` a finite decimal in -1..=1 -> `round(x * 127)`; any other shape is not this verb.
 fn pan_words(v: &str) -> Option<i8> {
-    let mut w = v.split_ascii_whitespace();
+    if let Some(p) = pan_side_words(v) { return Some(p); } let mut w = v.split_ascii_whitespace(); // STRIAPANSET (SR9158): `C`, `L [<p>]`, `R [<p>]`, `<n>%` (file tail)
     if w.next() != Some("pan") {
         return None;
     }
@@ -6642,4 +6642,37 @@ mod striakbandrefusal_tests {
             }
         }
     }
+
+// ---- STRIAPANSET (LEDGER SR9158): the pan value as the face reads it — side words and a percent (named tail block) ----
+// SR861's ONE pan value rule (`pan_words`, which `pan-key` re-feeds) also takes the face reading's own text (`pan_line`):
+// `C` centre, `L` / `R` hard left / right, `L <p>` / `R <p>` with `p` an integer 0..=100, and `<n>%` with `n` an integer
+// -100..=100 (negative = left). The percent maps to `round(p * 127 / 100)`, the exact inverse of the reading's
+// `round(|cq8| * 100 / 127)` for every `p`. The side letter is case-insensitive. A bare integer stays the decimal's
+// (`pan-key 1` is hard right). So `pan-key L 50` sets the point at the playhead to -64 in ONE commit, and `pan L 50` the
+// static pan.
+
+/// `pan C` / `pan L [<p>]` / `pan R [<p>]` / `pan <n>%` -> the pan (`cq8`); any other shape is `None` (the decimal's).
+fn pan_side_words(v: &str) -> Option<i8> {
+    let mut w = v.split_ascii_whitespace();
+    if w.next() != Some("pan") {
+        return None;
+    }
+    let t = w.next()?;
+    let pct = |p: i32| (p.abs() * 127 + 50) / 100 * p.signum();
+    let p: i32 = if let Some(n) = t.strip_suffix('%') {
+        pct(n.parse::<i32>().ok().filter(|n| (-100..=100).contains(n))?)
+    } else {
+        let side: i32 = match t {
+            "C" | "c" => 0,
+            "L" | "l" => -1,
+            "R" | "r" => 1,
+            _ => return None,
+        };
+        match w.next() {
+            None => side * 127,
+            Some(_) if side == 0 => return None,
+            Some(n) => side * pct(n.parse::<i32>().ok().filter(|n| (0..=100).contains(n))?),
+        }
+    };
+    w.next().is_none().then_some(p as i8)
 }

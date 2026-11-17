@@ -1687,9 +1687,9 @@ mod snd {
             }
             let mut play = false;
             if let Some(li) = li {
-                let l = run.layers[li]; [self.slots[i].pan_w, self.slots[i].pan_to_w] = timeline_core::schedule::pan_edges_q16(&l, self.slots[i].ch as usize); self.slots[i].cnt = cnt; // STRIAKPANPOINT (SR9134): the pan at both run edges; STRIAKPAN (SR9015): the clip's pan, applied in make (file tail)
+                let l = run.layers[li]; let (pan_e, pan_h) = timeline_core::schedule::pan_headroom_q16(timeline_core::schedule::pan_edges_q16(&l, self.slots[i].ch as usize)); [self.slots[i].pan_w, self.slots[i].pan_to_w] = pan_e; self.slots[i].cnt = cnt; // STRIAPANSET (SR9158): the factors at most unity, their peak into the gain below (schedule.rs tail); STRIAKPANPOINT (SR9134): the pan at both run edges; STRIAKPAN (SR9015): the clip's pan, applied in make (file tail)
                 let env = if self.slots[i].cut { [ENV_ONE, ENV_ONE] } else { l.env };
-                let (e0, e1) = (audio_core::ramp::layer_q8(l.gain_cdb, env[0]) as i64, audio_core::ramp::layer_q8(l.gain_cdb, env[1]) as i64);
+                let (e0, e1) = ((audio_core::ramp::layer_q8(l.gain_cdb, env[0]) as i64 * pan_h >> 16).min(u16::MAX as i64), (audio_core::ramp::layer_q8(l.gain_cdb, env[1]) as i64 * pan_h >> 16).min(u16::MAX as i64)); // STRIAPANSET (SR9158): the pan's peak in the mixer gain, one clamp after it (NLE-PAN-KERNEL-HEADROOM)
                 let from = audio_core::ramp::at(e0, e1, s0 as i64, cnt as i64) as u16;
                 let n48 = ((cnt - s0) * mixer::RATE as u64 / rate.max(1) as u64) as u32;
                 self.slots[i].meter_gain = (e0, e1, cnt); if !mixer::set_gain_ramp(id, from, e1 as u16, n48) { // STRIAKMETER (SR9058): the ramp the level meter applies (file tail)
