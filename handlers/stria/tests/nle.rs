@@ -22232,4 +22232,34 @@ fn striajumprefuse_still_jumps_say_why() {
     assert_eq!(f.state.undo_depth(), 0, "a jump is not an undo step");
     assert!(!f.dirty(), "a jump does not dirty the document");
     println!("striajumprefuse: cut- / marker- / marker+ at 0 and cut+ at 35 word why; success unchanged");
+
+// ---- STRIAALIGNCLIPS (LEDGER SR9306): the align words on the face (named tail block) ----
+
+/// `align-start` / `align-end` are VERBS words before `help`; on the synth fixture with A1's middle clip lifted, A1's
+/// first clip aligned to V1's middle clip (the primary, 10..20) lands at 10 in ONE undo step, `align-end` is then a no-op
+/// (no step), and a single selection's `align-start` is refused by name on the message row.
+#[test]
+fn striaalignclips_face_words() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, VERBS, synth_fixture};
+    let pos = |w: &str| VERBS.iter().position(|v| *v == w);
+    assert!(pos("align-start").is_some_and(|i| pos("align-end").is_some_and(|j| i < j && Some(j) < pos("help"))));
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.select(1, 1).unwrap();
+    assert!(face.verb("lift"));
+    assert_eq!(face.last_error.take(), None);
+    face.state.select(1, 0).unwrap();
+    face.state.select_add(0, 1).unwrap();
+    let d0 = face.state.undo_depth();
+    assert!(face.verb("align-start"));
+    assert_eq!(face.last_error.take(), None);
+    assert_eq!(face.state.undo_depth(), d0 + 1);
+    assert_eq!(face.state.timeline.tracks[1].clips[0].at, 10);
+    assert_eq!(face.state.selection, Some((0, 1)));
+    assert!(face.verb("align-end"));
+    assert_eq!((face.last_error.take(), face.state.undo_depth()), (None, d0 + 1));
+    face.state.select(0, 1).unwrap();
+    assert!(face.verb("align-start"));
+    assert_eq!(face.last_error.take().as_deref(), Some("align-start: align needs the primary clip and a selected clip on another track"));
+    println!("striaalignclips: A1 clip at 10 after align-start; align-end no step; one selected refused");
 }

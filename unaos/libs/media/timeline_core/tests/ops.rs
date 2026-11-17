@@ -7032,4 +7032,87 @@ fn striadurationface_duration_note() {
     assert_eq!(st.duration_note().as_deref(), Some("duration: 4..10 on 2 clips"));
     assert_eq!(st.undo_depth(), d0, "a read");
     println!("striadurationface: notes one / equal set / range set");
+// ---- STRIAALIGNCLIPS (LEDGER SR9306): align the selection to the primary clip (named tail block) ----
+
+/// A (100 ticks); V1, V2, V3 (video): V1 A[0,10)@10 (the primary, end 20) and A[50,60)@40; V2 A[20,25)@0; V3 A[30,40)@30.
+fn striaalignclips_three() -> Timeline {
+    let mut tl = Timeline::new(25);
+    let a = tl.add_source("A", 100);
+    for _ in 0..3 {
+        tl.add_track(Kind::Video);
+    }
+    tl.tracks[0].clips = vec![Clip::new(a, 0, 10, 10), Clip::new(a, 50, 60, 40)];
+    tl.tracks[1].clips = vec![Clip::new(a, 20, 25, 0)];
+    tl.tracks[2].clips = vec![Clip::new(a, 30, 40, 30)];
+    tl.validate().unwrap();
+    tl
+}
+
+/// V2 / V3 picked, then V1's first clip added (the primary).
+fn striaalignclips_state(tl: &Timeline) -> timeline_core::editor::EditorState {
+    let mut st = timeline_core::editor::EditorState::new(tl.clone());
+    st.select(1, 0).unwrap();
+    st.select_add(2, 0).unwrap();
+    st.select_add(0, 0).unwrap();
+    assert_eq!(st.selection, Some((0, 0)));
+    st
+}
+
+/// `align-start` / `align-end` are the hand fold of `move_clip` per pick (each its own delta), ONE undo step, the set
+/// follows and the primary stays; a pick on the primary's own track is left out; a second align is a no-op (no step).
+#[test]
+fn striaalignclips_start_and_end() {
+    let tl = striaalignclips_three();
+    let mut st = striaalignclips_state(&tl);
+    st.select_add(0, 1).unwrap();
+    st.selection = Some((0, 0));
+    assert_eq!(st.verb("align-start"), Some(Ok(())));
+    let want = tl.move_clip(1, 0, 1, 10).unwrap().move_clip(2, 0, 2, 10).unwrap();
+    assert_eq!(st.timeline, want);
+    assert_eq!(st.timeline.tracks[0].clips[1].at, 40, "the primary's own track is left out");
+    assert_eq!(st.undo_depth(), 1);
+    assert_eq!(st.selection, Some((0, 0)));
+    assert_eq!(st.set, vec![(0, 0), (0, 1), (1, 0), (2, 0)]);
+    assert_eq!(st.verb("align-start"), Some(Ok(())));
+    assert_eq!(st.undo_depth(), 1, "already aligned: nothing committed");
+    let mut st = striaalignclips_state(&tl);
+    assert_eq!(st.verb("align-end"), Some(Ok(())));
+    assert_eq!(st.timeline, tl.move_clip(1, 0, 1, 15).unwrap().move_clip(2, 0, 2, 10).unwrap());
+    assert_eq!(st.undo_depth(), 1);
+    assert!(st.undo());
+    assert_eq!(st.timeline, tl);
+    println!("striaalignclips: align-start V2@10 V3@10; align-end V2@15 V3@10");
+}
+
+/// Refused whole by name: one selected or every other pick on the primary's track (`Align`), an extra word (`Align`),
+/// two picks on one track (`Overlap`), a collision with an unselected clip (`Overlap`), below 0 (`Negative`).
+#[test]
+fn striaalignclips_refusals() {
+    let tl = striaalignclips_three();
+    let mut st = timeline_core::editor::EditorState::new(tl.clone());
+    assert_eq!(st.verb("align-start"), Some(Err(EditError::Align)));
+    st.select(0, 0).unwrap();
+    assert_eq!(st.verb("align-end"), Some(Err(EditError::Align)));
+    st.select_add(0, 1).unwrap();
+    st.selection = Some((0, 0));
+    assert_eq!(st.verb("align-start"), Some(Err(EditError::Align)));
+    let mut st = striaalignclips_state(&tl);
+    assert_eq!(st.verb("align-start now"), Some(Err(EditError::Align)));
+    let a = tl.tracks[1].clips[0].src;
+    let mut two = tl.clone();
+    two.tracks[1].clips.push(Clip::new(a, 60, 62, 40));
+    let mut st = striaalignclips_state(&two);
+    st.select_add(1, 1).unwrap();
+    st.selection = Some((0, 0));
+    assert_eq!(st.verb("align-start"), Some(Err(EditError::Overlap)));
+    let mut hit = tl.clone();
+    hit.tracks[1].clips.push(Clip::new(a, 60, 62, 12));
+    let mut st = striaalignclips_state(&hit);
+    assert_eq!(st.verb("align-start"), Some(Err(EditError::Overlap)));
+    let mut long = tl.clone();
+    long.tracks[2].clips = vec![Clip::new(a, 0, 30, 50)];
+    let mut st = striaalignclips_state(&long);
+    assert_eq!(st.verb("align-end"), Some(Err(EditError::Negative)));
+    assert_eq!((st.timeline.clone(), st.undo_depth()), (long, 0), "a refused align changes nothing");
+    println!("striaalignclips: Align, Overlap x2, Negative refused whole");
 }
