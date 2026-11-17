@@ -21114,7 +21114,7 @@ fn striaplayloop_wrap_takes_the_seek_road() {
 #[test]
 fn striasnapshotface_face_button_and_drop() {
     use stria::nle_face::{EditorState, Face, PixelOrder, SURFACE, VERBS, synth_fixture};
-    assert_eq!(VERBS[VERBS.len() - 2], "snapshots");
+    assert_eq!(VERBS[VERBS.len() - 4], "snapshots"); // STRIASNAPSHOTPICK (SR9273): `snapshot` / `snapshot-restore` sit between it and help
     let typed = |f: &mut Face, w: &str| f.on(&bandy::SMessage::Input { target: SURFACE.into(), text: w.into() });
     let (tl0, src) = synth_fixture();
     let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
@@ -21514,4 +21514,42 @@ fn striaplayloopmore_reverse_no_marks_wraps_zero_to_end() {
     assert_eq!(shown, vec![1, 0, 34, 33]);
     assert!(face.playing);
     println!("striaplayloopmore: reverse no marks from 2 -> {shown:?}");
+}
+
+// ---- STRIASNAPSHOTPICK (LEDGER SR9273): bare `snapshot` / `snapshot-restore` words, chords and help rows (named tail block) ----
+
+/// `snapshot` / `snapshot-restore` are the VERBS words right before `help`; the bare words note the version they chose
+/// (`snapshot kept: snap-1`), a keep leaves the document clean; Ctrl+Shift+S keeps `snap-2` and Meta+Shift+R puts it back;
+/// the help names both chords of each word with its phrase.
+#[test]
+fn striasnapshotpick_face_words_keys_help() {
+    use stria::nle_face::{EditorState, Face, KEYS, PixelOrder, SURFACE, VERBS, help_phrase, help_rows, synth_fixture};
+    assert_eq!(&VERBS[VERBS.len() - 3..], &["snapshot", "snapshot-restore", "help"]);
+    let typed = |f: &mut Face, w: &str| f.on(&bandy::SMessage::Input { target: SURFACE.into(), text: w.into() });
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    assert!(typed(&mut face, "snapshot-restore"));
+    assert_eq!(face.last_error.take().as_deref(), Some("snapshot-restore: no such snapshot (snapshot <name> keeps one)"));
+    assert!(typed(&mut face, "snapshot"));
+    assert_eq!((face.last_error.take(), face.message_text().as_deref()), (None, Some("snapshot kept: snap-1")));
+    assert_eq!((face.state.undo_depth(), face.dirty()), (0, false));
+    assert!(face.on(&bandy::SMessage::BrowserKey("Ctrl+Shift+S".into())));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("snapshot kept: snap-2")));
+    assert_eq!(face.state.snapshot_names(), vec!["snap-1", "snap-2"]);
+    face.state.select(0, 1).unwrap();
+    face.state.seek(16);
+    assert!(typed(&mut face, "split"));
+    let d = face.state.undo_depth();
+    assert!(face.on(&bandy::SMessage::BrowserKey("Meta+Shift+R".into())));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("snapshot restored: snap-2")));
+    assert_eq!(face.state.undo_depth(), d + 1, "one commit");
+    let rows = help_rows();
+    for (c, m, w) in [("Ctrl+Shift+S", "Meta+Shift+S", "snapshot"), ("Ctrl+Shift+R", "Meta+Shift+R", "snapshot-restore")] {
+        assert!(KEYS.contains(&(c, w)) && KEYS.contains(&(m, w)), "{w}");
+        let row = rows.iter().find(|r| r.0.split(" / ").any(|k| k == c)).expect("a help row");
+        assert!(row.0.split(" / ").any(|k| k == m), "{:?}", row.0);
+        assert_eq!(row.1, help_phrase(w));
+        assert_ne!(row.1, w, "{w}: a phrase, not the word");
+    }
+    println!("striasnapshotpick: bare keep snap-1, Ctrl+Shift+S snap-2, Meta+Shift+R restores snap-2; help rows for both chords");
 }

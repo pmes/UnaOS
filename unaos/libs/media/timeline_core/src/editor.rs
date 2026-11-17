@@ -8586,8 +8586,8 @@ impl EditorState {
         let word = v.split_ascii_whitespace().next()?;
         let rest = v.trim_start()[word.len()..].trim();
         match word {
-            "snapshot" => Some(self.snapshot(rest)),
-            "snapshot-restore" => Some(self.snapshot_restore(rest)),
+            "snapshot" => Some(if rest.is_empty() { self.snapshot_pick() } else { self.snapshot(rest) }), // STRIASNAPSHOTPICK (SR9273): a bare `snapshot` keeps under the next `snap-N` (file tail)
+            "snapshot-restore" => Some(if rest.is_empty() { self.snapshot_restore_newest() } else { self.snapshot_restore(rest) }), // STRIASNAPSHOTPICK (SR9273): a bare `snapshot-restore` puts back the newest (file tail)
             "snapshot-drop" => Some(self.snapshot_drop(rest)), // STRIASNAPSHOTFACE (SR9258): drop one kept version (file tail)
             "snapshots" if rest.is_empty() => Some(Ok(())),
             _ => None,
@@ -9119,5 +9119,34 @@ impl EditorState {
             picks.retain(|&(t, _)| t == only);
             picks
         }))
+    }
+}
+
+// ---- STRIASNAPSHOTPICK (LEDGER SR9273): keep / restore with no name typed (named tail block) ----
+// A bare `snapshot` keeps the current timeline under `snap-N`, the lowest N >= 1 not in the store (through the parent's
+// `snapshot`: no commit); a bare `snapshot-restore` puts back the newest kept version (through the parent's
+// `snapshot_restore`: one commit); an empty store refuses it by the parent's `EditError::Snapshot`.
+
+impl EditorState {
+    /// STRIASNAPSHOTPICK: the name a bare `snapshot` keeps under: `snap-N`, the lowest N >= 1 not in the store.
+    pub fn snapshot_auto_name(&self) -> alloc::string::String {
+        let mut n = 1usize;
+        loop {
+            let name = alloc::format!("snap-{n}");
+            if !self.snapshots.iter().any(|(k, _)| *k == name) {
+                return name;
+            }
+            n += 1;
+        }
+    }
+    /// STRIASNAPSHOTPICK: keep the current timeline under [`EditorState::snapshot_auto_name`]. No commit.
+    pub fn snapshot_pick(&mut self) -> Result<(), EditError> {
+        let name = self.snapshot_auto_name();
+        self.snapshot(&name)
+    }
+    /// STRIASNAPSHOTPICK: put back the newest kept version (one commit); an empty store is `EditError::Snapshot`.
+    pub fn snapshot_restore_newest(&mut self) -> Result<(), EditError> {
+        let name = self.snapshots.last().map(|(n, _)| n.clone()).ok_or(EditError::Snapshot)?;
+        self.snapshot_restore(&name)
     }
 }

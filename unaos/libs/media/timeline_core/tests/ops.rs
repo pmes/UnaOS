@@ -5412,7 +5412,7 @@ fn striasnapshot_keep_restore_bound() {
     assert!(st.undo());
     assert_eq!(st.timeline, edited);
     assert_eq!(st.verb("snapshot-restore nope"), Some(Err(EditError::Snapshot)));
-    assert_eq!(st.verb("snapshot"), Some(Err(EditError::Snapshot)), "no name");
+    assert_eq!(st.verb("snapshot-drop"), Some(Err(EditError::Snapshot)), "no name"); // STRIASNAPSHOTPICK (SR9273): a bare `snapshot` now keeps `snap-N`
     assert_eq!((st.timeline == edited, st.undo_depth()), (true, 1), "a refusal changes nothing");
     assert_eq!(st.verb("snapshots"), Some(Ok(())));
     assert_eq!(st.verb("snapshot b"), Some(Ok(())));
@@ -6299,4 +6299,36 @@ fn striaselectmarksmore_refusals() {
     assert_eq!(st.verb("select-marks track x"), None);
     assert_eq!(st.verb("select-marks touch touch"), None);
     println!("striaselectmarksmore: refusals by name: {} / {} / {}", EditError::NoClip, EditError::NoMarks, EditError::Select);
+}
+
+// ---- STRIASNAPSHOTPICK (LEDGER SR9273): keep / restore with no name typed (named tail block) ----
+
+/// A bare `snapshot` keeps `snap-1` then `snap-2` with no undo step; after dropping `snap-1` the next bare keep takes
+/// `snap-1` again (the lowest free); a bare `snapshot-restore` puts back the newest as ONE undo step; an empty store
+/// refuses it by `EditError::Snapshot`.
+#[test]
+fn striasnapshotpick_auto_name_and_newest() {
+    use timeline_core::editor::EditorState;
+    let (tl, _, _) = base();
+    let mut st = EditorState::new(tl.clone());
+    assert_eq!(st.verb("snapshot-restore"), Some(Err(EditError::Snapshot)), "an empty store");
+    assert_eq!(st.snapshot_auto_name(), "snap-1");
+    assert_eq!(st.verb("snapshot"), Some(Ok(())));
+    assert_eq!(st.verb("snapshot"), Some(Ok(())));
+    assert_eq!((st.snapshot_names(), st.undo_depth()), (vec!["snap-1", "snap-2"], 0), "no commit");
+    assert_eq!(st.verb("snapshot-drop snap-1"), Some(Ok(())));
+    assert_eq!(st.snapshot_auto_name(), "snap-1", "the lowest free number");
+    st.select(0, 0).unwrap();
+    st.seek(5);
+    assert_eq!(st.verb("split"), Some(Ok(())));
+    assert_ne!(st.timeline, tl);
+    assert_eq!(st.verb("snapshot"), Some(Ok(())));
+    assert_eq!(st.snapshot_names(), vec!["snap-2", "snap-1"], "the new keep is the newest");
+    assert_eq!(st.snapshot_auto_name(), "snap-3");
+    let edited = st.timeline.clone();
+    assert_eq!(st.verb("snapshot-restore snap-2"), Some(Ok(())));
+    assert_eq!((st.timeline == tl, st.undo_depth()), (true, 2));
+    assert_eq!(st.verb("snapshot-restore"), Some(Ok(())));
+    assert_eq!((st.timeline == edited, st.undo_depth()), (true, 3), "the newest (snap-1) back: one commit");
+    println!("striasnapshotpick: bare keep snap-1, snap-2; drop snap-1 -> next snap-1; bare restore -> the newest, one undo step");
 }
