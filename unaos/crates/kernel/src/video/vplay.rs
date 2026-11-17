@@ -1844,7 +1844,7 @@ static EDIT: crate::sync::Mutex<Option<Edit>> = crate::sync::Mutex::new(None);
 /// to the playhead (the host face's meanings; Space and the arrows stay the Player's transport); NLE6KEYSLABELS (B968):
 /// `+` / `=` zoom in, `-` zoom out, `0` the default zoom (the host's `KEYS` + / = / -); KERNELSIZEKEY (rmbp-ledger B994):
 /// `f` the selected clip's reel's size policy (its fit), cycled (`size`: letterbox -> fill -> stretch -> adopt).
-const EDIT_KEYS: [(u8, &str); 18] = [
+const EDIT_KEYS: [(u8, &str); 19] = [
     (b's', "split"),
     (b'x', "delete"),
     (0x7F, "delete"),
@@ -1862,7 +1862,7 @@ const EDIT_KEYS: [(u8, &str); 18] = [
     (b'=', "zoom+"),
     (b'-', "zoom-"),
     (b'0', "zoom0"),
-    (b'f', "size"),
+    (b'f', "size"), (b'N', "label"), // STRIACLIPLABELKERNEL (LEDGER SR9247): N the bare label (the host's KEYS N)
 ];
 
 /// The EDL job's open: a fresh EDL (or another path) seeds the Player's editor state; the same path keeps it (a restart
@@ -1918,7 +1918,7 @@ pub fn edit_key(path: &str, b: u8, ms: u64) -> Option<u64> {
         }
         let before = st.timeline.clone();
         match st.verb(verb) {
-            Some(Ok(())) if st.timeline != before => edit_size_note(st, verb, at), // KERNELSIZEKEY (rmbp-ledger B994): the reel and its new size policy (file tail)
+            Some(Ok(())) if st.timeline != before => { edit_size_note(st, verb, at); edit_label_note(st, verb, at) }, // STRIACLIPLABELKERNEL (LEDGER SR9247): the label note (file tail); KERNELSIZEKEY (rmbp-ledger B994): the reel and its new size policy (file tail)
             Some(Ok(())) => {
                 serial_println!("[nle] edit {} at={} unchanged", verb, at);
                 return None;
@@ -2686,4 +2686,15 @@ fn mix_what(tl: &timeline_core::Timeline, s: &timeline_core::schedule::Step) -> 
 /// STRIAOPACITYNEXT: the refusal line's subject and tail for [`EdlReport::mix_what`].
 fn refuse_words(what: &str) -> (&'static str, &'static str) {
     if what == "opacity" { ("opacity", "; the top clip shows opaque") } else { ("transition", "") }
+}
+
+// ---- STRIACLIPLABELKERNEL (LEDGER SR9247): the label key's note (named tail block) ----
+// handlers.md NLE-CLIP-LABEL-KERNEL-KEY. `N` in [`EDIT_KEYS`] fires timeline_core's bare `label` (the host's KEYS `N`) on
+// the shown clip [`edit_key`] selects; after it changed the timeline, the Player prints timeline_core's ONE note
+// (`EditorState::label_note`): `[nle] edit label: <name> on 1 clip at=<tick>` before the save line. Any other verb: nothing.
+
+/// STRIACLIPLABELKERNEL: the core's label note for `verb`, on its own `[nle] edit` line; nothing for a non-label verb.
+fn edit_label_note(st: &timeline_core::editor::EditorState, verb: &str, at: i64) {
+    let Some(note) = st.label_note(verb) else { return };
+    serial_println!("[nle] edit {} at={}", note, at);
 }

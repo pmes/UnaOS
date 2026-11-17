@@ -642,3 +642,25 @@ fn striacliplabelmore_bare_select_label_and_note() {
     assert_eq!((timeline_core::clip_label_name(0), timeline_core::clip_label_name(2), timeline_core::clip_label_name(9)), ("none", "red", "none"));
     println!("striacliplabelmore: bare select-label -> 2 clips of red; unlabelled primary -> NoLabel");
 }
+
+// ---- STRIACLIPLABELKERNEL (LEDGER SR9247): the bare label as the kernel Player fires it (named tail block) ----
+/// The Player's `N` selects the ONE shown clip and fires the bare `label`: one commit, the timeline changed, and the
+/// core note it prints reads `label: <name> on 1 clip`; a second press steps to `red`; no clip shown refuses `NoClip`.
+#[test]
+fn striacliplabelkernel_bare_label_note_as_the_player_reads_it() {
+    use timeline_core::editor::EditorState;
+    let (tl, _, _) = base();
+    let mut st = EditorState::new(tl.clone());
+    st.select(0, 0).unwrap();
+    let d = st.undo_depth();
+    let before = st.timeline.clone();
+    assert_eq!(st.verb("label"), Some(Ok(())));
+    assert!(st.timeline != before, "a bare label on an unlabelled clip changes the timeline");
+    assert_eq!(st.undo_depth(), d + 1, "one undo step");
+    assert_eq!(st.label_note("label"), Some(format!("label: {} on 1 clip", timeline_core::clip_label_name(1))));
+    assert_eq!(st.verb("label"), Some(Ok(())));
+    assert_eq!(st.label_note("label").as_deref(), Some("label: red on 1 clip"));
+    st.deselect();
+    assert_eq!(st.verb("label"), Some(Err(EditError::NoClip)));
+    println!("striacliplabelkernel: N -> {:?}", st.label_note("label"));
+}
