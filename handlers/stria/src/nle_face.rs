@@ -198,7 +198,7 @@ pub struct Face {
     hover_ticks: Option<((usize, usize), u16)>, // STRIAINFOREELHOVERDELAY (SR789): the hovered clip and the face ticks it has stood (file tail)
     pub note: Option<String>, // STRIAPANNEXT (SR994): a success line, read by message_text after last_error, cleared by the next taken input (file tail)
     watched: Vec<(String, String)>, // STRIAPROXYTHREE (SR9026): each reel's file stamp as last opened (file tail)
-    sources_gen: u64, reloaded: Vec<(timeline_core::SourceId, u64)>, watch_at: Option<std::time::Instant>, // STRIAPROXYWORKERSCAN (SR9132): the idle watch's last scan (file tail); STRIAPROXYWATCH (SR9079): the one sources generation and each source's last reload generation (file tail)
+    sources_gen: u64, reloaded: Vec<(timeline_core::SourceId, u64)>, watch_at: Option<std::time::Instant>, watch_seen: WatchSeen, // STRIAPROXYWORKERSCAN (SR9132): the idle watch's last scan (file tail); STRIAPROXYWATCH (SR9079): the one sources generation and each source's last reload generation (file tail)
     peaks: WavePeaks, // STRIAWAVEFORM (SR827): each audio source's peak table, scanned once at the first paint that shows it (file tail)
 }
 
@@ -206,7 +206,7 @@ impl Face {
     /// `labels`: name the clips through the host font stack (off for a golden).
     pub fn new(state: EditorState, sources: Sources, canvas: (u32, u32), order: PixelOrder, labels: bool) -> Face {
         let labels = labels.then(|| TextStyle::new(&["sans"], 11.0));
-        Face { clean: state.timeline.clone(), doc_path: None, state, sources: std::sync::Arc::new(sources), export: None, canvas, order, playing: false, labels, still: None, last_error: None, rate: 1, drag: None, pointer: None, buttons: false, wheel: 0.0, view: None, trans_still: None, meters: MixMeters::default(), surface: None, split: None, play: PlayAudio::default(), help: false, hover_ticks: None, proxy: None, reel_paths: Vec::new(), proxy_queue: Vec::new(), proxy_hold: None, note: None, watched: Vec::new(), peaks: WavePeaks::default(), sources_gen: 0, reloaded: Vec::new(), watch_at: None }
+        Face { clean: state.timeline.clone(), doc_path: None, state, sources: std::sync::Arc::new(sources), export: None, canvas, order, playing: false, labels, still: None, last_error: None, rate: 1, drag: None, pointer: None, buttons: false, wheel: 0.0, view: None, trans_still: None, meters: MixMeters::default(), surface: None, split: None, play: PlayAudio::default(), help: false, hover_ticks: None, proxy: None, reel_paths: Vec::new(), proxy_queue: Vec::new(), proxy_hold: None, note: None, watched: Vec::new(), peaks: WavePeaks::default(), sources_gen: 0, reloaded: Vec::new(), watch_at: None, watch_seen: WatchSeen::default() }
     }
     /// The preview frame of the last [`Face::frame`].
     pub fn still(&self) -> Option<&Still> {
@@ -2241,7 +2241,7 @@ impl Face {
             Some(Ok(Err(e))) => format!("export: {e}"),
             _ => "export: the export thread panicked".to_string(),
         };
-        self.last_error = Some(line); self.export_stale(j.sgen, j.used.as_deref()); // STRIAPROXYWORKERSCAN (SR9132): only the range's reels; STRIAPROXYSCAN (SR9116): an export cloned before a reload says so (file tail)
+        self.last_error = Some(line); self.watch_seen.export = Some(Vec::new()); self.export_stale(j.sgen, j.used.as_deref()); // STRIAPROXYWORKERSCAN (SR9132): only the range's reels; STRIAPROXYSCAN (SR9116): an export cloned before a reload says so (file tail)
     }
 }
 
@@ -3534,7 +3534,7 @@ impl Face {
         }
         self.bg_release(); let Some(sources) = Arc::get_mut(&mut self.sources) else { // STRIAPROXYWATCH (SR9079): the decode worker's parked lease released first (file tail)
             let reels: Vec<String> = changed.into_iter().map(|(_, r, _, _)| r).collect();
-            self.note = Some(format!("watch: {}: changed on disk; reloads after the running job", reels.join(", ")));
+            self.note = Some(format!("watch: {}: changed on disk; reloads after the running job", reels.join(", "))); self.watch_seen.note = self.note.clone();
             return;
         };
         let (mut parts, mut refused, mut queue) = (Vec::new(), Vec::new(), Vec::new());
@@ -3559,7 +3559,7 @@ impl Face {
         self.trans_still = None; self.cache_sweep(); // STRIAPROXYSCAN (SR9116): heads, tiles and tables of the reloaded reels dropped (file tail)
         self.meters.reset();
         if !parts.is_empty() {
-            self.note = Some(format!("watch: {}", parts.join("; ")));
+            self.note = Some(format!("watch: {}", parts.join("; "))); self.watch_seen.note = self.note.clone();
         }
         if !refused.is_empty() {
             let line = refused.join("; ");
@@ -4117,7 +4117,7 @@ impl Face {
             .filter(|(s, g)| *g > sgen && used.is_none_or(|u| u.contains(s))) // STRIAPROXYWORKERSCAN (SR9132)
             .map(|(s, _)| self.state.timeline.source(*s).map(|x| x.reel.clone()).unwrap_or_else(|| format!("{s:?}")))
             .collect();
-        let clause = format!("{} reloaded after the export started (it holds the old media)", reels.join(", "));
+        let clause = format!("{} reloaded after the export started (it holds the old media)", reels.join(", ")); self.watch_seen.export = Some(reels);
         self.last_error = Some(match self.last_error.take() {
             Some(l) => format!("{l}; {clause}"),
             None => clause,
@@ -4193,5 +4193,43 @@ impl Face {
     pub fn watch_wake(&mut self) -> bool {
         self.watch_at = None;
         self.watch_idle()
+    }
+}
+
+// ---- STRIAPROXYEXPORTWITNESS (LEDGER SR9164): the watch's reading for the witness (named tail block) ----
+// SR9026's reload note lived on `Face::note`, which the next acting input clears, and SR9116 / SR9132's stale verdict of a
+// finished export lived only inside its message line. RULES:
+// * `Face.watch_seen.note` takes the note each time `watch_sources` sets one (reloaded, or waiting on a running job); no
+//   input clears it.
+// * `finish_export` sets `watch_seen.export` to `Some([])` on every outcome before `export_stale`, which records the reels it
+//   already names by the range rule (`Some(reels)`); `None` until an export finishes. Nothing is recomputed.
+// * Read through `watch_reels` / `sources_gen` / `watch_note` / `export_stale_reels`; stria-view's own `"watch"` object
+//   prints them while reels are watched. `job_line` / `export_eta` / `export_json` are untouched.
+// No lock: face-thread fields. Owed: NLE-PROXY-WATCH-WITNESS-REFUSAL, NLE-PROXY-WATCH-WITNESS-KERNEL.
+
+/// STRIAPROXYEXPORTWITNESS (LEDGER SR9164): the last watch note and the last finished export's stale reels.
+#[derive(Default)]
+struct WatchSeen {
+    note: Option<String>,
+    export: Option<Vec<String>>,
+}
+
+impl Face {
+    /// STRIAPROXYEXPORTWITNESS (LEDGER SR9164): the watched reels, in the order their paths were given.
+    pub fn watch_reels(&self) -> Vec<String> {
+        self.reel_paths.iter().map(|(r, _)| r.clone()).collect()
+    }
+    /// STRIAPROXYEXPORTWITNESS (LEDGER SR9164): the one sources generation (moves once per reel reloaded).
+    pub fn sources_gen(&self) -> u64 {
+        self.sources_gen
+    }
+    /// STRIAPROXYEXPORTWITNESS (LEDGER SR9164): the last watch note, kept after the next input clears `note`.
+    pub fn watch_note(&self) -> Option<&str> {
+        self.watch_seen.note.as_deref()
+    }
+    /// STRIAPROXYEXPORTWITNESS (LEDGER SR9164): `None` before any export finished; else the reels the last finished export's
+    /// range read that reloaded after it started (empty: it was fresh).
+    pub fn export_stale_reels(&self) -> Option<&[String]> {
+        self.watch_seen.export.as_deref()
     }
 }

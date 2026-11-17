@@ -253,7 +253,7 @@ fn witness(c: &Cli, mut face: Face) -> i32 {
     let clip = st.selected().map(|c| format!("\"{}:{}:{}\"", c.at, c.src_in, c.src_out)).unwrap_or_else(|| "null".into());
     let err = errors.join("; ").replace('"', "'");
     let meters = meters_json(c, &face) + &help_json(&face); // NLE5DKEYSHELP (SR744): `"help":true` while the keys help shows (file tail)
-    let presses = presses_json(c, &presses); let export = export_json(&face) + &range_json(&face) + &reel_json(&face) + &proxy_json(&face); // STRIAPROXYBUTTONS (SR930): the reels with an attached proxy (file tail); NLEFACEEXPORT (SR694): the running export's reading (file tail); NLE5DEXPORTRANGE (SR717): the marks' range (file tail); STRIAINFOREEL (SR743): the selected reel (file tail)
+    let presses = presses_json(c, &presses); let export = export_json(&face) + &range_json(&face) + &reel_json(&face) + &proxy_json(&face) + &watch_json(&face); // STRIAPROXYBUTTONS (SR930): the reels with an attached proxy (file tail); NLEFACEEXPORT (SR694): the running export's reading (file tail); NLE5DEXPORTRANGE (SR717): the marks' range (file tail); STRIAINFOREEL (SR743): the selected reel (file tail)
     println!(
         "{{\"playhead\":{},\"tracks\":{},\"clips\":{},\"selection\":{sel},\"clip\":{clip},\"playing\":{},\"rate\":{},\"undo\":{},\"zoom\":{},\"w\":{width},\"h\":{height},\"fnv\":\"{:016x}\",\"errors\":\"{err}\",\"set\":{},\"transition\":{},\"dirty\":{}{meters}{presses}{fnvs}{export}{}}}",
         st.playhead,
@@ -952,5 +952,45 @@ mod striaproxybuttons_tests {
         assert_eq!(drive(&mut f, "proxy:purge"), vec!["proxy: no clip selected".to_string()]);
         assert_eq!(proxy_json(&f), "");
         println!("striaproxybuttons witness: no proxy -> no field; proxy:purge -> no clip selected");
+    }
+}
+
+// ---- STRIAPROXYEXPORTWITNESS (LEDGER SR9164): the witness's watch object (named tail block) ----
+/// The witness's `"watch"` object, only while reels are watched (`Face::watching`): the reels, the sources generation, the
+/// last watch note and whether the last finished export was stale by the range rule (`null` before one finished; its
+/// reloaded reels as `stale_reels` when stale). `export_json` is untouched; the default line is unchanged.
+fn watch_json(face: &Face) -> String {
+    if !face.watching() {
+        return String::new();
+    }
+    let q = |s: &str| format!("\"{}\"", s.replace('"', "'"));
+    let reels: Vec<String> = face.watch_reels().iter().map(|r| q(r.as_str())).collect();
+    let note = face.watch_note().map(q).unwrap_or_else(|| "null".into());
+    let stale = match face.export_stale_reels() {
+        None => "null".to_string(),
+        Some([]) => "false".to_string(),
+        Some(rs) => format!("true,\"stale_reels\":[{}]", rs.iter().map(|r| q(r.as_str())).collect::<Vec<_>>().join(",")),
+    };
+    format!(",\"watch\":{{\"reels\":[{}],\"gen\":{},\"note\":{note},\"export_stale\":{stale}}}", reels.join(","), face.sources_gen())
+}
+
+#[cfg(test)]
+mod striaproxyexportwitness_tests {
+    use super::*;
+
+    /// STRIAPROXYEXPORTWITNESS M3: no reel paths -> no `"watch"` field; paths that do not exist (nothing written) -> the
+    /// object with generation 0, no note and no finished export.
+    #[test]
+    fn striaproxyexportwitness_watch_field_only_while_watching() {
+        let (tl, src) = nle_face::synth_fixture();
+        let f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        assert_eq!(watch_json(&f), "");
+        let (tl, src) = nle_face::synth_fixture();
+        let paths = vec![("A".to_string(), "no-such-reel-a.mp4".into()), ("B".to_string(), "no-such-reel-b.mp4".into())];
+        let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false).with_reel_paths(paths);
+        assert_eq!(watch_json(&f), r#","watch":{"reels":["A","B"],"gen":0,"note":null,"export_stale":null}"#);
+        assert!(drive(&mut f, "zoom+").is_empty());
+        assert_eq!(watch_json(&f), r#","watch":{"reels":["A","B"],"gen":0,"note":null,"export_stale":null}"#);
+        println!("striaproxyexportwitness witness: {}", watch_json(&f));
     }
 }
