@@ -4322,3 +4322,30 @@ fn striadraglive_refusal_cancel_marquee_leave_nothing() {
     assert_eq!(face.note, None);
     println!("striadraglive: slip +5 live, release at -5 -> drag: {}; Escape and a marquee leave nothing", EditError::OutOfSource);
 }
+
+// ---- STRIADRAGLIVEDELTA (LEDGER SR9518): the live cross-row move's time distance (named tail block) ----
+
+/// A live move onto another row also says how far it has gone in time, before its ` ..`: V1's clip at 20 pressed on 25
+/// reads `move: 1 clip to V2 (+00:00:00:05) ..` on V2 tick 30 and `(-00:00:00:03)` on tick 22; along V1 the parent's
+/// `by +00:00:00:05` stands alone; a row change with no time delta adds nothing; the finished note is unchanged.
+#[test]
+fn striadraglivedelta_cross_row_move_says_the_distance() {
+    let (mut face, a) = striamovenotedrag_face(&[]);
+    face.state.timeline.tracks[0].clips = vec![Clip::new(a, 0, 10, 20)];
+    striadraglive_at(&mut face, Some(true), (0, 25));
+    assert_eq!(face.note, None, "a drag that has not moved shows nothing");
+    striadraglive_at(&mut face, None, (1, 30));
+    assert_eq!(face.note.as_deref(), Some("move: 1 clip to V2 (+00:00:00:05) .."));
+    striadraglive_at(&mut face, None, (1, 22));
+    assert_eq!(face.note.as_deref(), Some("move: 1 clip to V2 (-00:00:00:03) .."));
+    striadraglive_at(&mut face, None, (0, 30));
+    assert_eq!(face.note.as_deref(), Some("move: 1 clip by +00:00:00:05 .."), "along its own row: no second distance");
+    striadraglive_at(&mut face, None, (1, 25));
+    assert_eq!(face.note.as_deref(), Some("move: 1 clip to V2 .."), "a row change only: no delta");
+    assert_eq!(face.state.undo_depth(), 0, "nothing committed while the drag is live");
+    striadraglive_at(&mut face, None, (1, 22));
+    striadraglive_at(&mut face, Some(false), (1, 22));
+    assert_eq!((face.last_error.clone(), face.note.as_deref(), face.state.undo_depth()), (None, Some("move: 1 clip to V2"), 1));
+    assert_eq!(face.state.timeline.tracks[1].clips, vec![Clip::new(a, 0, 10, 17)]);
+    println!("striadraglivedelta: V2 +5 -> (+00:00:00:05) ..; V2 -3 -> (-00:00:00:03) ..; row only -> none; release -> move: 1 clip to V2");
+}

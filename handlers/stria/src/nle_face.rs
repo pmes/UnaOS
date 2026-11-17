@@ -3324,7 +3324,7 @@ impl Face {
     /// STRIADRAGLIVE: the live line for the live drag; see the block comment.
     fn drag_live(&mut self) {
         let Some(d) = self.drag else { return };
-        self.note = d.shown(&self.state).and_then(|st| self.drag_note_text(&st, &d)).map(|n| format!("{n} .."));
+        self.note = d.shown(&self.state).and_then(|st| self.drag_note_text(&st, &d)).map(|n| format!("{n}{} ..", self.drag_live_delta(&d))); // STRIADRAGLIVEDELTA (SR9518): a live cross-row move also says its time distance (file tail)
     }
 }
 
@@ -3347,5 +3347,22 @@ mod striadraglive_tests {
         assert_eq!((face.state.selected_transition().map(|x| x.dur), face.state.undo_depth()), (Some(4), 0), "nothing committed yet");
         face.on(&SMessage::BrowserButton { down: false, x: 134.0, y: 113.0, mods: 0, surface: 0 });
         assert_eq!(face.note.as_deref(), Some("transition: 00:00:00:07 long"));
+    }
+}
+
+// ---- STRIADRAGLIVEDELTA (LEDGER SR9518): the live cross-row move's time distance (named tail block) ----
+// NLE-DRAG-NOTE-LIVE-DELTA. STRIADRAGLIVE's live line already says the distance for a move along its own rows, a trim,
+// a slip and a slide (`... by +<length>`); a move onto another row reads `move: 1 clip to V2 ..` with none. `drag_live`
+// adds ` (+<length>)` / ` (-<length>)` before its ` ..` for that form: `Drag::delta`, the ticks since the press, which
+// are the ticks the scratch commit applies (`Drag::finish`: `at + delta` / `move_set_rows(.., delta)`), by the face's
+// timecode-or-tick rule. A zero delta (a row change only), every other kind and the finished note add nothing.
+
+impl Face {
+    /// STRIADRAGLIVEDELTA: ` (<signed length>)` for a live move onto another row that has also gone in time; else `""`.
+    fn drag_live_delta(&self, d: &Drag) -> String {
+        if d.kind != DragKind::Move || d.to_track == d.track || d.delta == 0 {
+            return String::new();
+        }
+        format!(" ({})", self.drag_note_len(d.delta, true))
     }
 }
