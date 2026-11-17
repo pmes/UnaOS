@@ -4901,3 +4901,64 @@ fn striamarkerfindnthlast_refusals() {
     }
     println!("striamarkerfindnthlast: signed refusals worded, the playhead kept");
 }
+
+// ---- STRIAMARKERFINDMARKS (LEDGER SR9662): marker-find-marks <text> sets the in / out marks from the first to the last marker whose name holds the text (named tail block) ----
+
+/// `marker-find-marks` sits before `help`; `marker-find-marks <text>` sets the in mark on the first and the out mark on
+/// the last hit (time order, inside the jump limit: a marker past the end is not counted) through THE set_marks road: one
+/// undo step, the playhead and selection kept; the same marks again commit nothing and leave the same note; undo
+/// restores the marks.
+#[test]
+fn striamarkerfindmarks_sets_marks() {
+    let help = VERBS.iter().position(|v| *v == "help").unwrap();
+    assert!(VERBS.iter().position(|v| *v == "marker-find-marks").is_some_and(|i| i < help), "marker-find-marks before help");
+    let mut f = striamarkerjumpkeys_face();
+    f.state.timeline = f.state.timeline.mark(50, "Late scene").unwrap().mark(5, "Scene A").unwrap().mark(20, "scene B").unwrap().mark(15, "Other").unwrap().mark(12, "scene mid").unwrap();
+    f.state.seek(13);
+    let (depth, sel) = (f.state.undo_depth(), f.state.selection);
+    assert_eq!(f.marks(), (None, None));
+    assert!(f.verb("marker-find-marks scene"));
+    assert_eq!(f.last_error.as_deref(), None);
+    assert_eq!(f.note.as_deref(), Some("marker-find-marks scene: Scene A .. scene B, marks 00:00:00:05 .. 00:00:00:20, 3 markers"));
+    assert_eq!(f.marks(), (Some(5), Some(20)));
+    assert_eq!((f.state.undo_depth(), f.state.playhead, f.state.selection), (depth + 1, 13, sel));
+    let (_, _) = (f.note.take(), f.last_error.take());
+    assert!(f.verb("  marker-find-marks   SCENE  "));
+    assert_eq!(f.last_error.as_deref(), None);
+    assert_eq!(f.note.as_deref(), Some("marker-find-marks SCENE: Scene A .. scene B, marks 00:00:00:05 .. 00:00:00:20, 3 markers"));
+    assert_eq!((f.marks(), f.state.undo_depth(), f.state.playhead), ((Some(5), Some(20)), depth + 1, 13));
+    assert!(f.verb("undo"));
+    assert_eq!(f.marks(), (None, None));
+    let (_, _) = (f.note.take(), f.last_error.take());
+    assert!(f.verb("marker-find-marks scene b"));
+    assert_eq!(f.last_error.as_deref(), Some("marker-find-marks scene b: only 1 marker holds 'scene b'"));
+    assert_eq!(f.marks(), (None, None));
+    println!("striamarkerfindmarks: the marks span the first to the last hit in one undo step");
+}
+
+/// Every refusal is on `last_error` with no note and nothing moved or committed: the usage line (bare word, blanks), no
+/// hit, a single hit (a span needs two), and a hit past the end (not counted).
+#[test]
+fn striamarkerfindmarks_refusals() {
+    let mut f = striamarkerjumpkeys_face();
+    f.state.timeline = f.state.timeline.mark(50, "Late scene").unwrap().mark(5, "Scene A").unwrap().mark(20, "scene B").unwrap().mark(15, "Other").unwrap().mark(12, "scene mid").unwrap();
+    f.state.seek(5);
+    let (tl, depth, marks, sel, dirty) = (f.state.timeline.clone(), f.state.undo_depth(), f.marks(), f.state.selection, f.dirty());
+    let usage = "marker-find-marks: usage: marker-find-marks <text>";
+    for (v, err) in [
+        ("marker-find-marks", usage),
+        ("  marker-find-marks    ", usage),
+        ("marker-find-marks zzz", "marker-find-marks zzz: no marker holds 'zzz'"),
+        ("marker-find-marks other", "marker-find-marks other: only 1 marker holds 'other'"),
+        ("marker-find-marks late", "marker-find-marks late: no marker holds 'late'"),
+    ] {
+        let (_, _) = (f.note.take(), f.last_error.take());
+        assert!(f.verb(v), "{v}");
+        assert_eq!(f.last_error.as_deref(), Some(err), "{v}");
+        assert_eq!(f.note.as_deref(), None, "{v}");
+        assert_eq!(f.state.playhead, 5, "{v}");
+        assert_eq!((f.state.undo_depth(), f.dirty(), f.marks(), f.state.selection), (depth, dirty, marks, sel), "{v}");
+        assert_eq!(f.state.timeline, tl, "{v}");
+    }
+    println!("striamarkerfindmarks: refusals worded, the marks kept");
+}
