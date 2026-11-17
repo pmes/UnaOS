@@ -4747,3 +4747,69 @@ fn striagapinfotrack_refused() {
     assert_eq!(face.last_error.take(), Some(String::from("gap-info: no such track V1")));
     println!("striagapinfotrack: V9, v1, V, empty, no tracks");
 }
+
+// ---- STRIAGAPINFOALL (LEDGER SR9637): gap-info all, every track (named tail block) ----
+
+/// On the synth fixture (V1 and A1 each empty 20..25) at 22 `gap-info all` words both tracks' gaps in track order; with
+/// A1's B clip removed (A1 empty 10..25) A1's part grows, and at 15 (V1 on B) only A1 has a gap. The bare word and
+/// `gap-info V1` keep their wording. A view word: no undo step, not dirty, the playhead, selection and timeline untouched.
+#[test]
+fn striagapinfoall_every_track() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.seek(22);
+    assert!(face.verb("gap-info all"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("gap-info all: V1 gap 00:00:00:20 .. 00:00:01:00, 00:00:00:05; A1 gap 00:00:00:20 .. 00:00:01:00, 00:00:00:05")));
+    assert!(face.verb("gap-info"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("gap-info: V1 gap 00:00:00:20 .. 00:00:01:00, 00:00:00:05, between B and A")));
+    assert!(face.verb("gap-info V1"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("gap-info: V1 gap 00:00:00:20 .. 00:00:01:00, 00:00:00:05, between B and A")));
+    assert_eq!((face.state.playhead, face.state.undo_depth(), face.dirty(), face.state.selection), (22, 0, false, None));
+    assert_eq!(face.state.timeline, tl0);
+    let (mut tl0, src) = synth_fixture();
+    tl0.tracks[1].clips.remove(1);
+    let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.seek(22);
+    assert!(face.verb("gap-info all"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("gap-info all: V1 gap 00:00:00:20 .. 00:00:01:00, 00:00:00:05; A1 gap 00:00:00:10 .. 00:00:01:00, 00:00:00:15")));
+    face.state.seek(15);
+    assert!(face.verb("gap-info all"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("gap-info all: A1 gap 00:00:00:10 .. 00:00:01:00, 00:00:00:15")));
+    assert_eq!((face.state.playhead, face.state.undo_depth(), face.dirty(), face.state.timeline == tl0), (15, 0, false, true));
+    println!("striagapinfoall: {:?}", face.note);
+}
+
+/// No track has a gap at 5 (on A) or at 35 (past the last clip): `gap-info all: no gap at <tc>`; a padded argument is
+/// trimmed; a time base that is not `1/fps` writes ticks; no tracks refuses `gap-info all: no such track`.
+#[test]
+fn striagapinfoall_none() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.seek(5);
+    assert!(face.verb("gap-info all"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("gap-info all: no gap at 00:00:00:05")));
+    face.state.seek(35);
+    assert!(face.verb("gap-info all"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("gap-info all: no gap at 00:00:01:10")));
+    face.state.seek(22);
+    assert!(face.verb("gap-info  all "));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("gap-info all: V1 gap 00:00:00:20 .. 00:00:01:00, 00:00:00:05; A1 gap 00:00:00:20 .. 00:00:01:00, 00:00:00:05")));
+    assert_eq!((face.state.timeline.clone(), face.state.undo_depth(), face.dirty()), (tl0, 0, false));
+    let (mut tl0, src) = synth_fixture();
+    tl0.tb.num = 1001;
+    tl0.tb.den = 30000;
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.seek(22);
+    assert!(face.verb("gap-info all"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("gap-info all: V1 gap 20 .. 25, 5 ticks; A1 gap 20 .. 25, 5 ticks")));
+    let (mut tl0, src) = synth_fixture();
+    tl0.tracks.clear();
+    let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    face.note = None;
+    assert!(face.verb("gap-info all"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (Some(String::from("gap-info all: no such track")), None));
+    assert_eq!((face.state.timeline.clone(), face.state.undo_depth()), (tl0, 0));
+    println!("striagapinfoall: on a clip, past the end, padded, ticks, no tracks");
+}

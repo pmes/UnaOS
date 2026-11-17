@@ -3536,21 +3536,21 @@ fn gap_info_reel(tl: &Timeline, track: usize, t: i64) -> Option<String> {
 impl Face {
     /// STRIAGAPINFO: `gap-info`: the gap under the playhead and the reels either side, or what the playhead is on;
     /// read-only. No track refuses as the gap words do.
-    fn gap_info_word(&mut self, v: &str, arg: Option<&str>) -> bool { // STRIAGAPINFOTRACK (SR9619): the optional track label (file tail)
+    fn gap_info_word(&mut self, v: &str, arg: Option<&str>) -> bool { if arg == Some("all") { return self.gap_info_all_word(); } // STRIAGAPINFOALL (SR9637): `gap-info all`, read before the label lookup (file tail); STRIAGAPINFOTRACK (SR9619): the optional track label (file tail)
         match self.gap_info_track(arg) { // STRIAGAPINFOTRACK (SR9619): the named track, else the gap words' track (file tail)
             Ok(t) => {
                 let tl = &self.state.timeline;
                 let (fps, ph) = (tl.fps(), self.state.playhead);
                 let label = gaps_note_label(tl, t);
-                let note = match tl.gap_at(t, ph) { // STRIAGAPINFOTRACK (SR9619): the gap at the playhead on that track; the bare word's `gap_here` (file tail)
-                    Some((a, b)) => {
+                let note = match gap_info_span(tl, t, ph) { // STRIAGAPINFOALL (SR9637): the gap and its head wording through the one span fn (file tail); STRIAGAPINFOTRACK (SR9619): the gap at the playhead on that track; the bare word's `gap_here` (file tail)
+                    Some((a, b, head)) => { // STRIAGAPINFOALL (SR9637): the head `<label> gap <tc> .. <tc>, <len>` (file tail)
                         let after = gap_info_reel(tl, t, b).unwrap_or_default();
                         let before = if a > 0 { gap_info_reel(tl, t, a - 1) } else { None };
                         let side = match before {
                             Some(r) => format!("between {r} and {after}"),
                             None => format!("before {after}"),
                         };
-                        format!("{v}: {label} gap {} .. {}, {}, {side}", gaps_at(fps, a), gaps_at(fps, b), gaps_len(tl, b - a))
+                        format!("{v}: {head}, {side}") // STRIAGAPINFOALL (SR9637): the head through `gap_info_span` (file tail)
                     }
                     None => {
                         let why = match gap_info_reel(tl, t, ph) {
@@ -3589,5 +3589,39 @@ impl Face {
                 (0..tl.tracks.len()).find(|&t| gaps_note_label(tl, t) == l).ok_or_else(|| format!("{} {l}", EditError::NoTrack))
             }
         }
+    }
+}
+
+// ---- STRIAGAPINFOALL (LEDGER SR9637): gap-info all, every track (named tail block) ----
+// `gap-info all` (taken by the parent's `gap_info_word` on its first line, before the label lookup `gap_info_track`, so
+// `all` is never read as a label; labels are `V<n>` / `A<n>`) words the gap under the playhead on EVERY track that has
+// one, in track order: `gap-info all: V1 gap 00:00:00:20 .. 00:00:01:00, 00:00:00:05; A1 gap ...` (each part is the
+// parent's head wording without its `between` / `before` tail, through the ONE span fn `gap_info_span` the single-track
+// form calls too: `Timeline::gap_at` over the one walk `track_gaps`, no second gap search). No track has a gap:
+// `gap-info all: no gap at <tc>`. No tracks: refused `gap-info all: no such track` (as `gap-list all`). A view word: no
+// commit, no undo step, not dirty, the playhead and selection untouched. stria-view's arg arm carries `gap-info:all`.
+
+/// STRIAGAPINFOALL: the gap of `track` holding tick `ph` (`Timeline::gap_at`) and its head wording
+/// `<label> gap <tc> .. <tc>, <len>`; `None` when there is no gap there.
+fn gap_info_span(tl: &Timeline, track: usize, ph: i64) -> Option<(i64, i64, String)> {
+    let (a, b) = tl.gap_at(track, ph)?;
+    let fps = tl.fps();
+    Some((a, b, format!("{} gap {} .. {}, {}", gaps_note_label(tl, track), gaps_at(fps, a), gaps_at(fps, b), gaps_len(tl, b - a))))
+}
+
+impl Face {
+    /// STRIAGAPINFOALL: `gap-info all`: the gap under the playhead on every track that has one, in track order; read-only.
+    fn gap_info_all_word(&mut self) -> bool {
+        let tl = &self.state.timeline;
+        if tl.tracks.is_empty() {
+            self.last_error = Some(format!("gap-info all: {}", EditError::NoTrack));
+            return true;
+        }
+        let ph = self.state.playhead;
+        let parts: Vec<String> = (0..tl.tracks.len()).filter_map(|t| gap_info_span(tl, t, ph).map(|(_, _, head)| head)).collect();
+        let note = if parts.is_empty() { format!("gap-info all: no gap at {}", gaps_at(tl.fps(), ph)) } else { format!("gap-info all: {}", parts.join("; ")) };
+        self.last_error = None;
+        self.note = Some(note);
+        true
     }
 }

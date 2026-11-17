@@ -1265,3 +1265,22 @@ mod striagapinfotrack_tests {
         println!("striagapinfotrack: {:?}", face.message_text());
     }
 }
+// ---- STRIAGAPINFOALL (LEDGER SR9637): the gap-info:all token (named tail block) ----
+#[cfg(test)]
+mod striagapinfoall_tests {
+    use super::*;
+
+    /// `gap-info:all` rides the arg arm to `gap-info all`: on the synth fixture at 22 (V1 and A1 each empty 20..25) the
+    /// message words both tracks' gaps, the playhead, the undo depth and the timeline unchanged.
+    #[test]
+    fn striagapinfoall_token() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
+        face.state.seek(22);
+        let errors = drive(&mut face, "gap-info:all");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.message_text().as_deref(), Some("gap-info all: V1 gap 00:00:00:20 .. 00:00:01:00, 00:00:00:05; A1 gap 00:00:00:20 .. 00:00:01:00, 00:00:00:05"));
+        assert_eq!((face.state.playhead, face.state.undo_depth(), face.state.timeline == tl), (22, 0, true));
+        println!("striagapinfoall: {:?}", face.message_text());
+    }
+}
