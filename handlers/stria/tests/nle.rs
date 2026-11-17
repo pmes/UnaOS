@@ -4208,3 +4208,44 @@ fn striaselectlengthcmp_face_words() {
     assert_eq!((face.state.selection, face.state.set.len(), face.state.undo_depth()), (Some((1, 2)), 6, 0));
     println!("striaselectlengthcmp: shorter than 10 ticks 1 clip, longer than 5 ticks 5 clips; none longer refused with the length");
 }
+
+// ---- STRIASELECTLONGEST (LEDGER SR9551): the select-longest / select-shortest words on the face (named tail block) ----
+
+/// `select-longest` / `select-shortest` are VERBS words before `help`; with nothing selected `select-longest` selects
+/// all six 10-tick clips (plural note, primary the earliest); with one clip 5 ticks `select-shortest` selects it alone
+/// (singular note) and `select-longest` the other five; an extra word is not a face word; no undo step, a clean
+/// document; a timeline with no clip reads `no such clip`.
+#[test]
+fn striaselectlongest_face_words() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, VERBS, synth_fixture};
+    let pos = |w: &str| VERBS.iter().position(|v| *v == w);
+    assert!(pos("select-longest").is_some_and(|i| Some(i) < pos("help")));
+    assert!(pos("select-shortest").is_some_and(|i| Some(i) < pos("help")));
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    assert!(face.verb("select-longest"));
+    assert_eq!((face.last_error.take(), face.note.take().as_deref()), (None, Some("select-longest: 6 clips selected, each 00:00:00:10 long")));
+    assert_eq!((face.state.selection, face.state.set.len(), face.state.undo_depth(), face.dirty()), (Some((0, 0)), 6, 0, false));
+    let mut tl1 = tl0.clone();
+    let c = tl1.tracks[1].clips[2];
+    tl1.tracks[1].clips[2] = Clip { src_out: c.src_out - 5, ..c };
+    let (_, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl1), src, (320, 160), PixelOrder::Rgba, false);
+    assert!(!face.verb("select-longest x"));
+    assert!(face.verb("select-shortest"));
+    assert_eq!((face.last_error.take(), face.note.take().as_deref()), (None, Some("select-shortest: 1 clip selected, 00:00:00:05 long")));
+    assert_eq!((face.state.selection, face.state.set.len(), face.state.undo_depth(), face.dirty()), (Some((1, 2)), 1, 0, false));
+    assert!(face.verb("select-longest"));
+    assert_eq!((face.last_error.take(), face.note.take().as_deref()), (None, Some("select-longest: 5 clips selected, each 00:00:00:10 long")));
+    assert_eq!((face.state.selection, face.state.set.len()), (Some((0, 0)), 5));
+    assert!(!face.state.set.contains(&(1, 2)));
+    let mut tl2 = tl0;
+    for tr in tl2.tracks.iter_mut() {
+        tr.clips.clear();
+    }
+    let (_, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl2), src, (320, 160), PixelOrder::Rgba, false);
+    assert!(face.verb("select-shortest"));
+    assert_eq!(face.last_error.take().as_deref(), Some("select-shortest: no such clip"));
+    println!("striaselectlongest: 6 clips each 10 ticks; shortest 1 clip 5 ticks; longest then 5; no clip refused");
+}

@@ -1014,3 +1014,29 @@ fn striaselectlengthcmp_selects_longer_shorter() {
     assert_eq!((st.selection, st.set.len()), (Some((0, 0)), 3));
     println!("striaselectlengthcmp: longer than 5 ticks selects 3 clips, shorter than 10 selects 1; none refused by name");
 }
+
+// ---- STRIASELECTLONGEST (LEDGER SR9551): select the longest / shortest clips on the timeline (named tail block) ----
+
+/// `select-longest` / `select-shortest` need no selection: they replace the set with every clip of the longest
+/// (shortest) length in one walk, the earliest (track, then time) the primary, through `select_keep`; no undo step, the
+/// timeline untouched. A timeline with no clip is refused `NoClip`; an extra word is not the word (`None`).
+#[test]
+fn striaselectlongest_selects_longest_shortest() {
+    use timeline_core::editor::EditorState;
+    let (mut tl, a, b) = base();
+    let mut empty = tl.clone();
+    empty.tracks[0].clips.clear();
+    let mut st = EditorState::new(empty);
+    assert_eq!(st.verb("select-longest"), Some(Err(EditError::NoClip)));
+    assert_eq!(st.verb("select-shortest"), Some(Err(EditError::NoClip)));
+    assert_eq!((st.selection, st.set.len()), (None, 0));
+    tl.tracks[1].clips = vec![Clip::new(a, 0, 10, 0), Clip::new(b, 20, 25, 10)];
+    let mut st = EditorState::new(tl.clone());
+    assert_eq!(st.verb("select-longest x"), None);
+    assert_eq!(st.verb("select-longest"), Some(Ok(())));
+    assert_eq!((st.selection, st.set.clone()), (Some((0, 0)), vec![(0, 0), (0, 1), (1, 0)]));
+    assert_eq!(st.verb("select-shortest"), Some(Ok(())));
+    assert_eq!((st.selection, st.set.clone()), (Some((1, 1)), vec![(1, 1)]));
+    assert_eq!((st.undo_depth(), &st.timeline), (0, &tl));
+    println!("striaselectlongest: longest selects the three 10-tick clips (primary 0,0), shortest the 5-tick clip; no clip refused");
+}

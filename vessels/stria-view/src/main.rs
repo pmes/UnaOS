@@ -526,6 +526,8 @@ fn transport() -> TetraNode {
         button("select-same-length", "Select Same Length"), // STRIASELECTSAMELENGTH (SR9504): the primary clip and every clip as long as it selected (THE `select-same-length` verb)
         button("select-longer", "Select Longer"), // STRIASELECTLENGTHCMP (SR9531): the primary clip and every clip longer than it selected (THE `select-longer` verb)
         button("select-shorter", "Select Shorter"), // STRIASELECTLENGTHCMP (SR9531): the primary clip and every clip shorter than it selected (THE `select-shorter` verb)
+        button("select-longest", "Select Longest"), // STRIASELECTLONGEST (SR9551): every clip of the longest length selected (THE `select-longest` verb)
+        button("select-shortest", "Select Shortest"), // STRIASELECTLONGEST (SR9551): every clip of the shortest length selected (THE `select-shortest` verb)
         button("help", "?"), // NLE5DKEYSHELPBUTTON (SR765): the keys help overlay on / off (THE `help` verb, like `?`)
     ])
 }
