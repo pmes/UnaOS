@@ -3948,7 +3948,7 @@ fn striagapwords_face_words() {
 #[test]
 fn striagapwordskeys_verbs_keys_and_help() {
     use stria::nle_face::{HELP, KEYS, VERBS, help_phrase};
-    assert_eq!(&VERBS[VERBS.len() - 9..], &["gap-prev", "gap-next", "gap-select", "gap-close", "gap-close-all", "gap-close-tracks", "gap-close-sync", "gaps", "help"]); // STRIAGAPCLOSESYNC (SR9375): `gap-close-sync` sits before help; STRIAGAPCLOSETRACKS (SR9351): `gap-close-tracks` sits before help; STRIAGAPCLOSEALL (SR9329): `gap-close-all` sits before help
+    assert!(VERBS.windows(8).any(|w| w == ["gap-prev", "gap-next", "gap-select", "gap-close", "gap-close-all", "gap-close-tracks", "gap-close-sync", "gaps"]) && VERBS.last() == Some(&"help")); // STRIAGAPCLOSESYNC (SR9375): `gap-close-sync` sits before help; STRIAGAPCLOSETRACKS (SR9351): `gap-close-tracks` sits before help; STRIAGAPCLOSEALL (SR9329): `gap-close-all` sits before help; STRIAGAPLONGEST (SR9476): position-based, survives later words before help
     for (k, w) in [("Alt+g", "gap-next"), ("Alt+Shift+G", "gap-prev"), ("Ctrl+Alt+g", "gap-close")] {
         assert!(KEYS.contains(&(k, w)), "{k}");
         assert!(HELP.iter().any(|(a, _)| *a == w) && help_phrase(w) != w, "{w}: a phrase");
@@ -3987,7 +3987,7 @@ fn striagapwordskeys_chords_and_note() {
 #[test]
 fn striagapcloseall_verbs_before_help() {
     use stria::nle_face::{KEYS, VERBS};
-    assert_eq!(&VERBS[VERBS.len() - 6..], &["gap-close", "gap-close-all", "gap-close-tracks", "gap-close-sync", "gaps", "help"]); // STRIAGAPCLOSESYNC (SR9375): `gap-close-sync` sits before help; STRIAGAPCLOSETRACKS (SR9351): `gap-close-tracks` sits before help
+    assert!(VERBS.windows(5).any(|w| w == ["gap-close", "gap-close-all", "gap-close-tracks", "gap-close-sync", "gaps"]) && VERBS.last() == Some(&"help")); // STRIAGAPCLOSESYNC (SR9375): `gap-close-sync` sits before help; STRIAGAPCLOSETRACKS (SR9351): `gap-close-tracks` sits before help; STRIAGAPLONGEST (SR9476): position-based, survives later words before help
     assert!(KEYS.contains(&("Ctrl+Alt+7", "gap-close-all"))); // STRIAGAPCLOSEKEYS (SR9391): the chord
     println!("striagapcloseall: VERBS {:?}", &VERBS[VERBS.len() - 3..]);
 }
@@ -4023,7 +4023,7 @@ fn striagapcloseall_face_note() {
 #[test]
 fn striagapclosetracks_verbs_before_help() {
     use stria::nle_face::{KEYS, VERBS};
-    assert_eq!(&VERBS[VERBS.len() - 5..], &["gap-close-all", "gap-close-tracks", "gap-close-sync", "gaps", "help"]); // STRIAGAPCLOSESYNC (SR9375): `gap-close-sync` sits before help
+    assert!(VERBS.windows(4).any(|w| w == ["gap-close-all", "gap-close-tracks", "gap-close-sync", "gaps"]) && VERBS.last() == Some(&"help")); // STRIAGAPCLOSESYNC (SR9375): `gap-close-sync` sits before help; STRIAGAPLONGEST (SR9476): position-based, survives later words before help
     assert!(KEYS.contains(&("Ctrl+Alt+8", "gap-close-tracks"))); // STRIAGAPCLOSEKEYS (SR9391): the chord
     println!("striagapclosetracks: VERBS {:?}", &VERBS[VERBS.len() - 3..]);
 }
@@ -4057,7 +4057,7 @@ fn striagapclosetracks_face_note() {
 #[test]
 fn striagapclosesync_verbs_before_help() {
     use stria::nle_face::{KEYS, VERBS};
-    assert_eq!(&VERBS[VERBS.len() - 4..], &["gap-close-tracks", "gap-close-sync", "gaps", "help"]);
+    assert!(VERBS.windows(3).any(|w| w == ["gap-close-tracks", "gap-close-sync", "gaps"]) && VERBS.last() == Some(&"help")); // STRIAGAPLONGEST (SR9476): position-based, survives later words before help
     assert!(KEYS.contains(&("Ctrl+Alt+9", "gap-close-sync"))); // STRIAGAPCLOSEKEYS (SR9391): the chord
     println!("striagapclosesync: VERBS {:?}", &VERBS[VERBS.len() - 3..]);
 }
@@ -4146,7 +4146,7 @@ fn striagapclosekeys_chords_close_and_note() {
 #[test]
 fn striagapsnote_verbs_and_note() {
     use stria::nle_face::{EditorState, Face, PixelOrder, VERBS, synth_fixture};
-    assert_eq!(&VERBS[VERBS.len() - 2..], &["gaps", "help"]);
+    assert!(VERBS.windows(1).any(|w| w == ["gaps"]) && VERBS.last() == Some(&"help")); // STRIAGAPLONGEST (SR9476): position-based, survives later words before help
     let (tl0, src) = synth_fixture();
     let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
     face.state.seek(12);
@@ -4319,3 +4319,82 @@ fn striagapsnotelen_all_lengths() {
     assert_eq!((face.state.timeline.clone(), face.state.undo_depth(), face.dirty()), (tl0, 0, false));
     println!("striagapsnotelen: {:?}", face.note);
 }
+
+// ---- STRIAGAPLONGEST (LEDGER SR9476): gap-longest, the playhead to the longest gap (named tail block) ----
+
+/// `gap-longest` on the synth fixture (V1 and A1 each empty 20..25, fps 25) lands the playhead on V1's gap start and
+/// names the gap as the gap words do; no undo step, not dirty, the selection and the timeline unchanged. A longer later
+/// gap wins; a tie lands on the earlier; with A1's clip selected it lands on A1's gap.
+#[test]
+fn striagaplongest_lands() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.seek(12);
+    assert!(face.verb("gap-longest"));
+    assert_eq!(face.last_error.take(), None);
+    assert_eq!(face.note.as_deref(), Some("gap-longest: gap 00:00:00:20 - 00:00:01:00"));
+    assert_eq!((face.state.playhead, face.state.undo_depth(), face.dirty(), face.state.selection), (20, 0, false, None));
+    assert_eq!(face.state.timeline, tl0);
+    face.state.seek(0);
+    face.state.select(1, 0).unwrap();
+    assert!(face.verb("gap-longest"));
+    assert_eq!((face.state.playhead, face.state.selection, face.state.gap_words_track()), (20, Some((1, 0)), Ok(1)));
+    let (mut tl0, src) = synth_fixture();
+    tl0.tracks[0].clips[1].at = 15;
+    tl0.tracks[0].clips[2].at = 32;
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    assert!(face.verb("gap-longest"));
+    assert_eq!((face.state.playhead, face.note.as_deref()), (25, Some("gap-longest: gap 00:00:01:00 - 00:00:01:07")));
+    let (mut tl0, src) = synth_fixture();
+    tl0.tracks[0].clips[1].at = 15;
+    tl0.tracks[0].clips[2].at = 30;
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.seek(28);
+    assert!(face.verb("gap-longest"));
+    assert_eq!((face.state.playhead, face.note.as_deref()), (10, Some("gap-longest: gap 00:00:00:10 - 00:00:00:15")));
+    println!("striagaplongest: V1 20, A1 20, the longer later gap 25, the tie 10");
+}
+
+/// No gap on the track refuses `gap-longest: no gap on V1` and leaves the playhead; an audio-only timeline refuses as the
+/// gap words do; at a time base that is not `1/fps` the note writes bare ticks.
+#[test]
+fn striagaplongest_refusals() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (mut tl0, src) = synth_fixture();
+    tl0.tracks[0].clips.truncate(2);
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.seek(7);
+    assert!(face.verb("gap-longest"));
+    assert_eq!((face.last_error.take().as_deref(), face.state.playhead, face.state.undo_depth()), (Some("gap-longest: no gap on V1"), 7, 0));
+    let (mut tl0, src) = synth_fixture();
+    tl0.tracks.remove(0);
+    let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    assert!(face.verb("gap-longest"));
+    assert_eq!(face.last_error.take(), Some(format!("gap-longest: {}", timeline_core::EditError::NoTrack)));
+    assert_eq!((face.state.timeline.clone(), face.state.undo_depth(), face.state.playhead), (tl0, 0, 0));
+    let (mut tl0, src) = synth_fixture();
+    tl0.tb.num = 1001;
+    tl0.tb.den = 30000;
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    assert!(face.verb("gap-longest"));
+    assert_eq!((face.last_error.take(), face.note.as_deref(), face.state.playhead), (None, Some("gap-longest: gap 20 - 25"), 20));
+    println!("striagaplongest: no gap, no track, ticks");
+}
+
+/// `gap-longest` is a transport word and lands where `gaps longest` says the longest gap starts.
+#[test]
+fn striagaplongest_verb() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, VERBS, synth_fixture};
+    assert!(VERBS.contains(&"gap-longest") && VERBS.last() == Some(&"help"));
+    let (mut tl0, src) = synth_fixture();
+    tl0.tracks[0].clips[1].at = 15;
+    tl0.tracks[0].clips[2].at = 32;
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    assert!(face.verb("gaps longest"));
+    assert_eq!(face.note.as_deref(), Some("gaps: longest on V1 is 00:00:00:07 at 00:00:01:00"));
+    assert!(face.verb("gap-longest"));
+    assert_eq!((face.state.playhead, face.state.undo_depth()), (25, 0));
+    println!("striagaplongest: {:?}", face.note);
+}
+

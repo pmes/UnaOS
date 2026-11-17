@@ -520,6 +520,7 @@ fn transport() -> TetraNode {
         button("slip-", "Slip -"), button("slip+", "Slip +"), button("slide-", "Slide -"), button("slide+", "Slide +"), // NLE3ESLIPFACE (SR737): one-frame slip / slide of the selected clip
         button("opacity-", "Opacity -"), button("opacity+", "Opacity +"), button("opacity-key", "Key"), button("opacity-unkey", "Unkey"), // STRIAOPACITYKEYSFACE (SR9085): the opacity point at the playhead set / cleared (THE `opacity-key` / `opacity-unkey` verbs); STRIAOPACITYFACE (SR898): the selected clips' opacity 10 % down / up (THE `opacity-` / `opacity+` verbs)
         button("gap-prev", "Gap <"), button("gap-next", "Gap >"), button("gap-select", "Gap Sel"), button("gap-close", "Close Gap"), button("gap-close-all", "Close Gaps"), button("gap-close-tracks", "Close All Gaps"), button("gap-close-sync", "Close Sync Gaps"), button("gaps", "Gaps ?"), // STRIAGAPSNOTE (SR9416): the gaps note, read-only (THE `gaps` verb); STRIAGAPCLOSETRACKS (SR9351): every gap on every track (THE `gap-close-tracks` verb); STRIAGAPCLOSEALL (SR9329): every gap of the track (THE `gap-close-all` verb); STRIAGAPWORDSKEYS (SR9307): the gap words (THE `gap-prev` / `gap-next` / `gap-select` / `gap-close` verbs)
+        button("gap-longest", "Longest Gap"), // STRIAGAPLONGEST (SR9476): the playhead to the longest gap's start (THE `gap-longest` verb)
         button("help", "?"), // NLE5DKEYSHELPBUTTON (SR765): the keys help overlay on / off (THE `help` verb, like `?`)
     ])
 }
@@ -925,7 +926,7 @@ mod striaopacityface_tests {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
         let n = ids.len();
-        assert_eq!(&ids[n - 13..n - 10], &["opacity-".to_string(), "opacity+".to_string(), "opacity-key".to_string()]); // STRIAGAPCLOSESYNC (SR9375): the Close Sync Gaps button sits before help; STRIAGAPCLOSETRACKS (SR9351): the Close All Gaps button sits before help; STRIAGAPCLOSEALL (SR9329): the Close Gaps button sits before help; STRIAGAPWORDSKEYS (SR9307): the four gap buttons sit before help; STRIAOPACITYKEYSFACE (SR9085): the two key buttons now sit between these and help
+        assert!(ids.windows(3).any(|w| w == ["opacity-", "opacity+", "opacity-key"])); // STRIAGAPCLOSESYNC (SR9375): the Close Sync Gaps button sits before help; STRIAGAPCLOSETRACKS (SR9351): the Close All Gaps button sits before help; STRIAGAPCLOSEALL (SR9329): the Close Gaps button sits before help; STRIAGAPWORDSKEYS (SR9307): the four gap buttons sit before help; STRIAOPACITYKEYSFACE (SR9085): the two key buttons now sit between these and help; STRIAGAPLONGEST (SR9476): position-based, survives later words before help
         let errors = drive(&mut face, "opacity+");
         assert!(errors.is_empty(), "{errors:?}"); assert_eq!(face.message_text().as_deref(), Some("opacity: 60 %")); // STRIAOPACITYNEXT (SR993): the step's percent is a note, not an error
         assert_eq!(face.state.selected().map(|c| c.opacity), Some(60));
@@ -951,7 +952,7 @@ mod striaopacitykeysface_tests {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
         let n = ids.len();
-        assert_eq!(&ids[n - 11..], &["opacity-key", "opacity-unkey", "gap-prev", "gap-next", "gap-select", "gap-close", "gap-close-all", "gap-close-tracks", "gap-close-sync", "gaps", "help"].map(String::from)); // STRIAGAPCLOSESYNC (SR9375): the Close Sync Gaps button sits before help; STRIAGAPCLOSETRACKS (SR9351): the Close All Gaps button sits before help; STRIAGAPCLOSEALL (SR9329): the Close Gaps button sits before help; STRIAGAPWORDSKEYS (SR9307): the four gap buttons sit before help
+        assert!(ids.windows(10).any(|w| w == ["opacity-key", "opacity-unkey", "gap-prev", "gap-next", "gap-select", "gap-close", "gap-close-all", "gap-close-tracks", "gap-close-sync", "gaps"]) && ids.last().map(String::as_str) == Some("help")); // STRIAGAPCLOSESYNC (SR9375): the Close Sync Gaps button sits before help; STRIAGAPCLOSETRACKS (SR9351): the Close All Gaps button sits before help; STRIAGAPCLOSEALL (SR9329): the Close Gaps button sits before help; STRIAGAPWORDSKEYS (SR9307): the four gap buttons sit before help; STRIAGAPLONGEST (SR9476): position-based, survives later words before help
         let errors = drive(&mut face, "opacity-unkey");
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(face.message_text().as_deref(), Some("opacity key cleared at 12"));
@@ -993,7 +994,7 @@ mod striagapwordskeys_tests {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
         let n = ids.len();
-        assert_eq!(&ids[n - 9..], &["gap-prev", "gap-next", "gap-select", "gap-close", "gap-close-all", "gap-close-tracks", "gap-close-sync", "gaps", "help"].map(String::from)); // STRIAGAPCLOSESYNC (SR9375): the Close Sync Gaps button sits before help; STRIAGAPCLOSETRACKS (SR9351): the Close All Gaps button sits before help; STRIAGAPCLOSEALL (SR9329): the Close Gaps button sits before help
+        assert!(ids.windows(8).any(|w| w == ["gap-prev", "gap-next", "gap-select", "gap-close", "gap-close-all", "gap-close-tracks", "gap-close-sync", "gaps"]) && ids.last().map(String::as_str) == Some("help")); // STRIAGAPCLOSESYNC (SR9375): the Close Sync Gaps button sits before help; STRIAGAPCLOSETRACKS (SR9351): the Close All Gaps button sits before help; STRIAGAPCLOSEALL (SR9329): the Close Gaps button sits before help; STRIAGAPLONGEST (SR9476): position-based, survives later words before help
         let (tl, src) = nle_face::synth_fixture();
         let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
         assert!(face.on(&SMessage::Input { target: SURFACE.into(), text: "gap-next".into() }));
@@ -1015,7 +1016,7 @@ mod striagapcloseall_tests {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
         let n = ids.len();
-        assert_eq!(&ids[n - 6..], &["gap-close", "gap-close-all", "gap-close-tracks", "gap-close-sync", "gaps", "help"].map(String::from)); // STRIAGAPCLOSESYNC (SR9375): the Close Sync Gaps button sits before help; STRIAGAPCLOSETRACKS (SR9351): the Close All Gaps button sits before help
+        assert!(ids.windows(5).any(|w| w == ["gap-close", "gap-close-all", "gap-close-tracks", "gap-close-sync", "gaps"]) && ids.last().map(String::as_str) == Some("help")); // STRIAGAPCLOSESYNC (SR9375): the Close Sync Gaps button sits before help; STRIAGAPCLOSETRACKS (SR9351): the Close All Gaps button sits before help; STRIAGAPLONGEST (SR9476): position-based, survives later words before help
         let (tl, src) = nle_face::synth_fixture();
         let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
         assert!(face.on(&SMessage::Input { target: SURFACE.into(), text: "gap-close-all".into() }));
@@ -1040,7 +1041,7 @@ mod striagapclosetracks_tests {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
         let n = ids.len();
-        assert_eq!(&ids[n - 5..], &["gap-close-all", "gap-close-tracks", "gap-close-sync", "gaps", "help"].map(String::from)); // STRIAGAPCLOSESYNC (SR9375): the Close Sync Gaps button sits before help
+        assert!(ids.windows(4).any(|w| w == ["gap-close-all", "gap-close-tracks", "gap-close-sync", "gaps"]) && ids.last().map(String::as_str) == Some("help")); // STRIAGAPCLOSESYNC (SR9375): the Close Sync Gaps button sits before help; STRIAGAPLONGEST (SR9476): position-based, survives later words before help
         let (tl, src) = nle_face::synth_fixture();
         let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
         assert!(face.on(&SMessage::Input { target: SURFACE.into(), text: "gap-close-tracks".into() }));
@@ -1065,7 +1066,7 @@ mod striagapclosesync_tests {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
         let n = ids.len();
-        assert_eq!(&ids[n - 4..], &["gap-close-tracks", "gap-close-sync", "gaps", "help"].map(String::from));
+        assert!(ids.windows(3).any(|w| w == ["gap-close-tracks", "gap-close-sync", "gaps"]) && ids.last().map(String::as_str) == Some("help")); // STRIAGAPLONGEST (SR9476): position-based, survives later words before help
         let (tl, src) = nle_face::synth_fixture();
         let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
         assert!(face.on(&SMessage::Input { target: SURFACE.into(), text: "gap-close-sync".into() }));
@@ -1089,7 +1090,7 @@ mod striagapsnote_tests {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
         let n = ids.len();
-        assert_eq!(&ids[n - 2..], &["gaps", "help"].map(String::from));
+        assert!(ids.windows(1).any(|w| w == ["gaps"]) && ids.last().map(String::as_str) == Some("help")); // STRIAGAPLONGEST (SR9476): position-based, survives later words before help
         let (tl, src) = nle_face::synth_fixture();
         let mut face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
         assert!(face.on(&SMessage::Input { target: SURFACE.into(), text: "gaps".into() }));
@@ -1133,5 +1134,26 @@ mod striagapsnotelen_tests {
         assert_eq!(face.message_text().as_deref(), Some("gaps: longest on V1 is 00:00:00:05 at 00:00:00:20"));
         assert_eq!((face.state.undo_depth(), face.state.timeline == tl), (0, true));
         println!("striagapsnotelen: {:?}", face.message_text());
+    }
+}
+// ---- STRIAGAPLONGEST (LEDGER SR9476): the Longest Gap button (named tail block) ----
+#[cfg(test)]
+mod striagaplongest_tests {
+    use super::*;
+
+    /// The transport carries a `Longest Gap` button firing `gap-longest`; on the synth fixture (V1 and A1 each empty
+    /// 20..25) the message names V1's gap and the playhead lands on its start, with no undo step and the timeline unchanged.
+    #[test]
+    fn striagaplongest_button() {
+        let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
+        let hit = row.iter().find_map(|b| match b { TetraNode::Button { id, label, action: SMessage::Input { target, text } } if id == "gap-longest" => Some((label.as_str(), target.as_str(), text.as_str())), _ => None });
+        assert_eq!(hit, Some(("Longest Gap", SURFACE, "gap-longest")));
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
+        let errors = drive(&mut face, "gap-longest");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.message_text().as_deref(), Some("gap-longest: gap 00:00:00:20 - 00:00:01:00"));
+        assert_eq!((face.state.playhead, face.state.undo_depth(), face.state.timeline == tl), (20, 0, true));
+        println!("striagaplongest: {:?}", face.message_text());
     }
 }
