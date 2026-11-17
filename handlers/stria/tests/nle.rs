@@ -26104,7 +26104,7 @@ fn striagapsnoteall_ticks_and_refusal() {
     assert!(face.verb("gaps all"));
     assert_eq!(face.note.as_deref(), Some("gaps: V1 1 gap 5 ticks, A1 1 gap 5 ticks; 1 common, 5 ticks")); // STRIAGAPSNOTELEN (SR9454): each track's length
     assert!(face.verb("gaps foo"));
-    assert_eq!(face.last_error.take().as_deref(), Some("gaps: 'foo' is not all or longest")); // STRIAGAPSNOTELEN (SR9454): the refusal names both
+    assert_eq!(face.last_error.take().as_deref(), Some("gaps: 'foo' is not all, longest or shortest")); // STRIAGAPSHORTEST (SR9499): the refusal names all three; STRIAGAPSNOTELEN (SR9454): the refusal names both
     assert_eq!((face.state.timeline.clone(), face.state.undo_depth(), face.dirty()), (tl0, 0, false));
     println!("striagapsnoteall: ticks and the refusal");
 }
@@ -28111,4 +28111,82 @@ fn striamarkerrenumber_face_renames_and_notes_once() {
     assert_eq!(h.last_error.take().as_deref(), Some("marker-renumber: no marker has an M<n> name"));
     assert_eq!(h.state.undo_depth(), 1);
     println!("striamarkerrenumber: none refused, M9 Intro M1 -> M1 Intro M2 (2 renamed), again refused, M1 + M7 -> 1 renamed, hand-only refused");
+// ---- STRIAGAPSHORTEST (LEDGER SR9499): gaps shortest and gap-shortest (named tail block) ----
+
+/// With V1's gaps 10..15 and 25..32 (synth fixture, clip 1 at 15, clip 2 at 32, fps 25) `gaps shortest` names the
+/// shorter gap and `gap-shortest` lands on its start as the gap words note it; no undo step, not dirty, the selection and
+/// the timeline unchanged. A tie lands on the earlier; with A1's clip selected it lands on A1's one gap.
+#[test]
+fn striagapshortest_lands() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (mut tl0, src) = synth_fixture();
+    tl0.tracks[0].clips[1].at = 15;
+    tl0.tracks[0].clips[2].at = 32;
+    let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.seek(28);
+    assert!(face.verb("gaps shortest"));
+    assert_eq!((face.last_error.take(), face.note.as_deref(), face.state.playhead), (None, Some("gaps: shortest on V1 is 00:00:00:05 at 00:00:00:10"), 28));
+    assert!(face.verb("gap-shortest"));
+    assert_eq!(face.last_error.take(), None);
+    assert_eq!(face.note.as_deref(), Some("gap-shortest: gap 00:00:00:10 - 00:00:00:15"));
+    assert_eq!((face.state.playhead, face.state.undo_depth(), face.dirty(), face.state.selection), (10, 0, false, None));
+    assert_eq!(face.state.timeline, tl0);
+    assert!(face.verb("gap-longest"));
+    assert_eq!(face.state.playhead, 25);
+    let (mut tl0, src) = synth_fixture();
+    tl0.tracks[0].clips[1].at = 15;
+    tl0.tracks[0].clips[2].at = 30;
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.seek(28);
+    assert!(face.verb("gap-shortest"));
+    assert_eq!((face.state.playhead, face.note.as_deref()), (10, Some("gap-shortest: gap 00:00:00:10 - 00:00:00:15")));
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.select(1, 0).unwrap();
+    assert!(face.verb("gap-shortest"));
+    assert_eq!((face.state.playhead, face.state.selection, face.state.gap_words_track()), (20, Some((1, 0)), Ok(1)));
+    println!("striagapshortest: the shorter gap 10, the tie 10, A1 20");
+}
+
+/// No gap on the track refuses `gap-shortest: no gap on V1` and leaves the playhead (`gaps shortest` notes none); an
+/// audio-only timeline refuses as the gap words do; at a time base that is not `1/fps` the notes write bare ticks.
+#[test]
+fn striagapshortest_refusals() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (mut tl0, src) = synth_fixture();
+    tl0.tracks[0].clips.truncate(2);
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.seek(7);
+    assert!(face.verb("gap-shortest"));
+    assert_eq!((face.last_error.take().as_deref(), face.state.playhead, face.state.undo_depth()), (Some("gap-shortest: no gap on V1"), 7, 0));
+    assert!(face.verb("gaps shortest"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("gaps: none on V1")));
+    let (mut tl0, src) = synth_fixture();
+    tl0.tracks.remove(0);
+    let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    assert!(face.verb("gap-shortest"));
+    assert_eq!(face.last_error.take(), Some(format!("gap-shortest: {}", timeline_core::EditError::NoTrack)));
+    assert_eq!((face.state.timeline.clone(), face.state.undo_depth(), face.state.playhead), (tl0, 0, 0));
+    let (mut tl0, src) = synth_fixture();
+    tl0.tb.num = 1001;
+    tl0.tb.den = 30000;
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    assert!(face.verb("gap-shortest"));
+    assert_eq!((face.last_error.take(), face.note.as_deref(), face.state.playhead), (None, Some("gap-shortest: gap 20 - 25"), 20));
+    println!("striagapshortest: no gap, no track, ticks");
+}
+
+/// `gap-shortest` is a transport word (before `help`, which stays last); a `gaps` argument other than all, longest or
+/// shortest is refused naming all three and changes nothing.
+#[test]
+fn striagapshortest_verb() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, VERBS, synth_fixture};
+    let pos = |w: &str| VERBS.iter().position(|v| *v == w);
+    assert!(pos("gap-shortest").is_some_and(|i| Some(i) < pos("help")) && VERBS.last() == Some(&"help"));
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    assert!(face.verb("gaps bar"));
+    assert_eq!(face.last_error.take().as_deref(), Some("gaps: 'bar' is not all, longest or shortest"));
+    assert_eq!((face.state.timeline.clone(), face.state.undo_depth(), face.dirty()), (tl0, 0, false));
+    println!("striagapshortest: VERBS[{}] = gap-shortest", pos("gap-shortest").unwrap_or(0));
 }
