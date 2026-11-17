@@ -3922,3 +3922,28 @@ fn striakopacityrunline_adopt_keeps_its_size_on_the_kept_ticks() {
     assert!(sink.frames[1].2 == native[1].2 && sink.frames[2].2 == native[2].2, "kept ticks: B alone, as decoded");
     println!("striakopacityrunline: adopt kept ticks 1-2 at their own size");
 }
+
+// ---- STRIAGOTOEDIT (LEDGER SR9305): `goto-edit` on the face, its note and its refusal (named tail block) ----
+/// `goto-edit` is a VERBS word before `help`; a fresh face refuses it by name; after a split at 16 and a seek to 0 it
+/// puts the playhead on 16, the note reads `goto-edit: 00:00:00:16 (tick 16)` at 25 fps, and the document's dirty
+/// reading and the undo depth do not move.
+#[test]
+fn striagotoedit_face_note_and_refusal() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, VERBS, synth_fixture};
+    let pos = |w: &str| VERBS.iter().position(|v| *v == w);
+    assert!(pos("goto-edit").is_some_and(|i| Some(i) < pos("help")));
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    assert!(face.verb("goto-edit"));
+    assert_eq!(face.last_error.take(), Some(format!("goto-edit: {}", timeline_core::EditError::NoUndo)));
+    face.state.select(0, 1).unwrap();
+    face.state.seek(16);
+    assert!(face.verb("split"));
+    assert_eq!(face.last_error.take(), None);
+    face.state.seek(0);
+    let (dirty, depth) = (face.dirty(), face.state.undo_depth());
+    assert!(face.verb("goto-edit"));
+    assert_eq!((face.last_error.take(), face.message_text().as_deref()), (None, Some("goto-edit: 00:00:00:16 (tick 16)")));
+    assert_eq!((face.state.playhead, face.dirty(), face.state.undo_depth()), (16, dirty, depth));
+    println!("striagotoedit: split at 16, goto-edit -> {:?}", face.note);
+}

@@ -305,7 +305,7 @@ impl EditorState {
 /// NLE6KEYSLABELS (rmbp-ledger B968): `zoom0` puts the zoom back to [`ZOOM_DEFAULT`] (the kernel's `0` key).
 impl EditorState {
     pub fn verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
-        let ph = self.playhead; if let Some(r) = self.opacity_key_verb(v) { return Some(r); } if let Some(r) = self.opacity_verb(v) { return Some(r); } if let Some(r) = self.size_verb(v) { return Some(r); } if let Some(r) = self.look_verb(v) { return Some(r); } // STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` (file tail); STRIAOPACITY (SR868): `opacity <pct>` (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` (file tail); NLESIZEPOLICYUI (SR402): the `size` words (file tail)
+        let ph = self.playhead; if let Some(r) = self.goto_edit_verb(v) { return Some(r); } if let Some(r) = self.opacity_key_verb(v) { return Some(r); } if let Some(r) = self.opacity_verb(v) { return Some(r); } if let Some(r) = self.size_verb(v) { return Some(r); } if let Some(r) = self.look_verb(v) { return Some(r); } // STRIAGOTOEDIT (SR9305): goto-edit (file tail); STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` (file tail); STRIAOPACITY (SR868): `opacity <pct>` (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` (file tail); NLESIZEPOLICYUI (SR402): the `size` words (file tail)
         Some(match v {
             "prev" => {
                 self.nudge(-1);
@@ -802,4 +802,31 @@ fn key_step(tl: &crate::Timeline, pick: (usize, usize), ph: i64, d: i16) -> Opti
     }
     let pct = (c.opacity_at(ph) as i16 + d).clamp(0, crate::OPAQUE as i16) as u8;
     Some(tl.set_opacity_key(&[pick], ph, Some(pct)))
+}
+
+// ---- STRIAGOTOEDIT (LEDGER SR9305): the playhead to where the last edit changed the timeline (named tail block) ----
+// `goto-edit` seeks to [`crate::Timeline::first_difference`] of the current timeline against the top of the undo stack
+// (the timeline before the last edit), through THE one seek ([`EditorState::seek`]: no commit, no undo step, the
+// document not dirtied). Refused by name: an empty undo stack (`EditError::NoUndo`), or an undo top equal to the current
+// timeline (`EditError::Unchanged`). The undo stack stays private: ONE private accessor reads its top without popping.
+
+impl EditorState {
+    /// STRIAGOTOEDIT: the top of the undo stack (the timeline before the last edit), not popped.
+    fn undo_top(&self) -> Option<&Timeline> {
+        self.undo.last()
+    }
+    /// STRIAGOTOEDIT: the playhead to the first tick the last edit changed, through the one seek; the playhead it lands on.
+    pub fn goto_edit(&mut self) -> Result<i64, EditError> {
+        let top = self.undo_top().ok_or(EditError::NoUndo)?;
+        let t = self.timeline.first_difference(top).ok_or(EditError::Unchanged)?;
+        self.seek(t);
+        Ok(self.playhead)
+    }
+    /// STRIAGOTOEDIT: the `goto-edit` word of [`EditorState::verb`]; `None` for any other word.
+    fn goto_edit_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
+        if v != "goto-edit" {
+            return None;
+        }
+        Some(self.goto_edit().map(drop))
+    }
 }
