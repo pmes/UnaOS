@@ -751,3 +751,52 @@ fn striadeselectkind_editor_refuses_and_empties() {
     assert_eq!((st.selection, st.set.clone()), (None, vec![]), "every pick dropped: the one deselect");
     assert_eq!((&st.timeline, st.undo_depth()), (&tl, 0));
 }
+
+// ---- STRIASELECTSWAPKIND (LEDGER SR9550): `select-mates` swaps the selection for its link mates on the other kind (named tail block) ----
+
+#[test]
+fn striaselectswapkind_editor_swaps_one_clip() {
+    let tl = striacliplink_linked();
+    let mut st = EditorState::new(tl.clone());
+    st.select(0, 0).unwrap();
+    assert_eq!(st.verb("alone"), Some(Ok(())));
+    assert_eq!(st.set, vec![(0, 0)]);
+    assert_eq!(st.verb("select-mates"), Some(Ok(())));
+    assert_eq!((st.selection, st.set.clone()), (Some((1, 0)), vec![(1, 0)]), "V1's clip swapped for its A1 mate");
+    assert_eq!(st.verb("select-mates"), Some(Ok(())));
+    assert_eq!((st.selection, st.set.clone()), (Some((0, 0)), vec![(0, 0)]), "and back");
+    assert_eq!((&st.timeline, st.undo_depth()), (&tl, 0), "a selection word: no edit, no undo step");
+}
+
+#[test]
+fn striaselectswapkind_editor_swaps_each_kind_and_keeps_a_whole_pair() {
+    let tl = striacliplink_linked().set_group(&[(0, 1), (1, 1)], 2).unwrap();
+    let mut st = EditorState::new(tl.clone());
+    st.set = vec![(0, 0), (1, 1)];
+    st.selection = Some((0, 0));
+    assert_eq!(st.verb("select-mates"), Some(Ok(())));
+    assert_eq!((st.selection, st.set.clone()), (Some((0, 1)), vec![(0, 1), (1, 0)]), "each clip swapped, the set's first primary");
+    st.set = vec![(0, 0), (0, 1), (1, 0)];
+    st.selection = Some((0, 0));
+    assert_eq!(st.verb("select-mates"), Some(Ok(())));
+    assert_eq!((st.selection, st.set.clone()), (Some((0, 0)), vec![(0, 0), (1, 0), (1, 1)]), "the whole pair kept, V1's second clip swapped");
+    assert_eq!((&st.timeline, st.undo_depth()), (&tl, 0));
+}
+
+#[test]
+fn striaselectswapkind_editor_refusals_keep_the_selection() {
+    let tl = striacliplink_base();
+    let mut st = EditorState::new(tl.clone());
+    assert_eq!(st.verb("select-mates"), Some(Err(EditError::NoClip)), "nothing selected");
+    st.select(0, 0).unwrap();
+    assert_eq!(st.verb("select-mates"), Some(Err(EditError::NoLink)), "no selected clip is linked");
+    assert_eq!((st.selection, st.set.clone()), (Some((0, 0)), vec![(0, 0)]), "the selection kept");
+    let tl = striacliplink_linked();
+    let mut st = EditorState::new(tl.clone());
+    st.select(0, 0).unwrap();
+    assert_eq!(st.set, vec![(0, 0), (1, 0)]);
+    assert_eq!(st.verb("select-mates"), Some(Err(EditError::MatesHeld)), "a whole pair");
+    assert_eq!((st.selection, st.set.clone()), (Some((0, 0)), vec![(0, 0), (1, 0)]), "both kept");
+    assert_eq!((&st.timeline, st.undo_depth()), (&tl, 0));
+    assert_eq!(EditError::MatesHeld.to_string(), "the selection already holds every mate");
+}

@@ -524,6 +524,7 @@ fn transport() -> TetraNode {
         button("select-audio", "Select Audio"), // STRIASELECTKIND (SR9505): every clip on the audio tracks
         button("deselect-video", "Deselect Video"), // STRIADESELECTKIND (SR9530): drop the video tracks' clips from the selection
         button("deselect-audio", "Deselect Audio"), // STRIADESELECTKIND (SR9530): drop the audio tracks' clips from the selection
+        button("select-mates", "Select Mates"), // STRIASELECTSWAPKIND (SR9550): swap the selection for its link mates on the other kind
         button("help", "?"), // NLE5DKEYSHELPBUTTON (SR765): the keys help overlay on / off (THE `help` verb, like `?`)
     ])
 }
@@ -1076,5 +1077,29 @@ mod striadeselectkind_tests {
         assert_eq!(f.note.as_deref(), Some("deselect-video: 3 clips dropped, 0 kept"));
         assert_eq!((f.state.selection, f.state.set.clone()), (None, vec![]));
         assert_eq!(f.state.undo_depth(), 0, "a view word");
+    }
+}
+
+// ---- STRIASELECTSWAPKIND (LEDGER SR9550): `select-mates` through `--do` (named tail block) ----
+#[cfg(test)]
+mod striaselectswapkind_tests {
+    use super::*;
+
+    /// V1's and A1's third clips linked, V1's alone selected: `--do select-mates` swaps it for A1's mate; a view word,
+    /// the one undo step is the link's.
+    #[test]
+    fn striaselectswapkind_do_token() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        f.state.select(0, 2).unwrap();
+        f.state.select_add(1, 2).unwrap();
+        assert_eq!(f.state.verb("link"), Some(Ok(())));
+        f.state.select(0, 2).unwrap();
+        assert_eq!(f.state.verb("alone"), Some(Ok(())));
+        let errors = drive(&mut f, "select-mates");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(f.note.as_deref(), Some("select-mates: 1 clip selected on 1 track"));
+        assert_eq!((f.state.selection, f.state.set.clone()), (Some((1, 2)), vec![(1, 2)]));
+        assert_eq!(f.state.undo_depth(), 1, "the link only");
     }
 }

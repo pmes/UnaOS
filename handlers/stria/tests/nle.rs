@@ -4028,3 +4028,47 @@ fn striadeselectkind_no_selected_clip_of_the_kind_refuses() {
     assert!(!face.dirty(), "not dirty");
     println!("striadeselectkind: no selected audio clip -> deselect-audio: no selected audio clip");
 }
+
+// ---- STRIASELECTSWAPKIND (LEDGER SR9550): the `select-mates` word's note (named tail block) ----
+/// synth_fixture with V1's and A1's first clips linked (group 1) and their third clips linked (group 2).
+fn striaselectswapkind_face() -> Face {
+    let (tl, src) = synth_fixture();
+    let tl = tl.set_group(&[(0, 0), (1, 0)], 1).unwrap().set_group(&[(0, 2), (1, 2)], 2).unwrap();
+    nlefaceexport_face(tl, src)
+}
+
+#[test]
+fn striaselectswapkind_face_word() {
+    let at = VERBS.iter().position(|x| *x == "select-mates").expect("a VERBS word");
+    let help_at = VERBS.iter().position(|x| *x == "help").expect("help");
+    assert!(at < help_at && VERBS.last() == Some(&"help"), "select-mates before help, help last");
+    let mut face = striaselectswapkind_face();
+    face.state.select(0, 2).unwrap();
+    assert!(face.verb("alone"));
+    assert_eq!(striaselectkind_note(&mut face, "select-mates").as_deref(), Some("select-mates: 1 clip selected on 1 track"));
+    assert_eq!((face.state.selection, face.state.set.clone()), (Some((1, 2)), vec![(1, 2)]));
+    face.state.set = vec![(0, 0), (1, 2)];
+    face.state.selection = Some((0, 0));
+    assert_eq!(striaselectkind_note(&mut face, "select-mates").as_deref(), Some("select-mates: 2 clips selected on 2 tracks"));
+    assert_eq!((face.state.selection, face.state.set.clone()), (Some((0, 2)), vec![(0, 2), (1, 0)]));
+    println!("striaselectswapkind: V1 alone -> its A1 mate; a mixed set swapped on both tracks");
+}
+
+#[test]
+fn striaselectswapkind_refusals() {
+    let mut face = striaselectswapkind_face();
+    let tl = face.state.timeline.clone();
+    assert!(face.verb("select-mates"));
+    assert_eq!(face.last_error.take().as_deref(), Some("select-mates: no such clip"), "nothing selected");
+    face.state.select(0, 1).unwrap();
+    assert!(face.verb("select-mates"));
+    assert_eq!(face.last_error.take().as_deref(), Some("select-mates: no selected clip is linked"));
+    assert_eq!((face.state.selection, face.state.set.clone()), (Some((0, 1)), vec![(0, 1)]), "the selection kept");
+    face.state.select(0, 0).unwrap();
+    assert!(face.verb("select-mates"));
+    assert_eq!(face.last_error.take().as_deref(), Some("select-mates: the selection already holds every mate"));
+    assert_eq!((face.state.selection, face.state.set.clone()), (Some((0, 0)), vec![(0, 0), (1, 0)]), "both kept");
+    assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl, 0));
+    assert!(!face.dirty(), "not dirty");
+    println!("striaselectswapkind: no such clip, no selected clip is linked, the selection already holds every mate");
+}

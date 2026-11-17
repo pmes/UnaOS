@@ -305,7 +305,7 @@ impl EditorState {
 /// NLE6KEYSLABELS (rmbp-ledger B968): `zoom0` puts the zoom back to [`ZOOM_DEFAULT`] (the kernel's `0` key).
 impl EditorState {
     pub fn verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
-        let ph = self.playhead; if let Some(r) = self.deselect_kind_verb(v) { return Some(r); } if let Some(r) = self.select_kind_verb(v) { return Some(r); } if let Some(r) = self.link_verb(v) { return Some(r); } if let Some(r) = self.alone_verb(v) { return Some(r); } if let Some(r) = self.select_linked_verb(v) { return Some(r); } if let Some(r) = self.size_verb(v) { return Some(r); } if let Some(r) = self.look_verb(v) { return Some(r); } // STRIACLIPLINK (SR863): `link` / `unlink` (file tail); STRIALINKMORE (SR967): `alone` (file tail); STRIALINKSELECT (SR9355): `select-linked` (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` (file tail); NLESIZEPOLICYUI (SR402): the `size` words (file tail); STRIASELECTKIND (SR9505): `select-video` / `select-audio` (file tail); STRIADESELECTKIND (SR9530): `deselect-video` / `deselect-audio` (file tail)
+        let ph = self.playhead; if let Some(r) = self.select_mates_verb(v) { return Some(r); } if let Some(r) = self.deselect_kind_verb(v) { return Some(r); } if let Some(r) = self.select_kind_verb(v) { return Some(r); } if let Some(r) = self.link_verb(v) { return Some(r); } if let Some(r) = self.alone_verb(v) { return Some(r); } if let Some(r) = self.select_linked_verb(v) { return Some(r); } if let Some(r) = self.size_verb(v) { return Some(r); } if let Some(r) = self.look_verb(v) { return Some(r); } // STRIACLIPLINK (SR863): `link` / `unlink` (file tail); STRIALINKMORE (SR967): `alone` (file tail); STRIALINKSELECT (SR9355): `select-linked` (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` (file tail); NLESIZEPOLICYUI (SR402): the `size` words (file tail); STRIASELECTKIND (SR9505): `select-video` / `select-audio` (file tail); STRIADESELECTKIND (SR9530): `deselect-video` / `deselect-audio` (file tail)
         Some(match v {
             "prev" => {
                 self.nudge(-1);
@@ -832,5 +832,43 @@ impl EditorState {
             "deselect-audio" => Some(self.deselect_kind(crate::Kind::Audio).map(|_| ())),
             _ => None,
         }
+    }
+}
+
+// ---- STRIASELECTSWAPKIND (LEDGER SR9550): the select-mates word, the selection swapped for its link mates on the other kind (named tail block) ----
+// `select-mates` gathers, through THE mates reader (`Timeline::mates`), every mate of every selected clip that sits on a
+// track of the OTHER kind (an unlinked clip's mates are itself, so it gives none), selects them through THE select-set
+// road (`select_many(picks, false)`, whose `add_mates` brings the originals' groups back), then the parent's ONE narrowing
+// (`narrow_set`) keeps only the picks: an original stays only when it is itself a mate of another selected clip. The
+// primary is the set's first. Refused, the selection kept: nothing selected `NoClip`; no selected clip with a mate of the
+// other kind `NoLink`; every pick already selected (whole linked pairs) `MatesHeld`. A selection word: no commit, no undo
+// step, the document untouched. No key (owed NLE-SELECT-MATES-KEY, NLE-SELECT-MATES-KERNEL).
+impl EditorState {
+    /// STRIASELECTSWAPKIND: the set replaced by its link mates on tracks of the other kind; refused `NoClip` / `NoLink` /
+    /// `MatesHeld` with the selection kept.
+    pub fn select_mates(&mut self) -> Result<(), EditError> {
+        self.selection.ok_or(EditError::NoClip)?;
+        let tl = &self.timeline;
+        let kind = |t: usize| tl.tracks.get(t).map(|tr| tr.kind);
+        let mut picks: Vec<(usize, usize)> = self
+            .set
+            .iter()
+            .flat_map(|&(t, i)| tl.mates(t, i).into_iter().filter(move |&(k, _)| kind(k) != kind(t)))
+            .collect();
+        picks.sort_unstable();
+        picks.dedup();
+        if picks.is_empty() {
+            return Err(EditError::NoLink);
+        }
+        if picks.iter().all(|p| self.set.contains(p)) {
+            return Err(EditError::MatesHeld);
+        }
+        self.select_many(&picks, false);
+        self.narrow_set(|_, p| picks.contains(&p));
+        Ok(())
+    }
+    /// The `select-mates` word of [`EditorState::verb`]; `None` for any other word.
+    fn select_mates_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
+        (v == "select-mates").then(|| self.select_mates())
     }
 }

@@ -154,7 +154,7 @@ pub fn synth_fixture() -> (Timeline, Sources) {
 /// The transport verbs a button (or the headless witness) fires as `SMessage::Input { target: SURFACE, text }`.
 /// NLESIZEPOLICYUI (SR402): `size` cycles the selected clip's reel's size policy (timeline_core's `EditorState::verb`).
 /// NLEHOSTSAVE (SR677): `save` writes the timeline to the document's path through timeline_core's ONE writer.
-pub const VERBS: [&str; 36] = ["play", "prev", "next", "split", "delete", "undo", "redo", "zoom-", "zoom+", "[", "]", "{", "}", "lift", "size", "save", "export", "in", "out", "kind", "ease", "slip-", "slip+", "slide-", "slide+", "link", "unlink", "alone", "select-linked", "track-info", "track-list", "select-video", "select-audio", "deselect-video", "deselect-audio", "help"]; // NLEFACEEXPORT (SR694): `export [<dir>] [h264|png|i420|y4m|raw]` off the face's thread (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` cycle the selected transition (file tail); NLE5DEXPORTRANGE (SR717): `in` / `out` mark the export range (file tail); NLE3ESLIPFACE (SR737): one-frame slip / slide (file tail); NLE5DKEYSHELPBUTTON (SR765): help (file tail); STRIACLIPLINK (SR863): `link` / `unlink` the selection's clip group (timeline_core editor.rs tail); STRIALINKSELECT (SR9355): `select-linked` (timeline_core editor.rs tail); STRIATRACKINFO (SR9423): track-info (file tail); STRIATRACKLIST (SR9487): track-list (file tail); STRIASELECTKIND (SR9505): select-video / select-audio (timeline_core editor.rs tail); STRIADESELECTKIND (SR9530): deselect-video / deselect-audio (timeline_core editor.rs tail)
+pub const VERBS: [&str; 37] = ["play", "prev", "next", "split", "delete", "undo", "redo", "zoom-", "zoom+", "[", "]", "{", "}", "lift", "size", "save", "export", "in", "out", "kind", "ease", "slip-", "slip+", "slide-", "slide+", "link", "unlink", "alone", "select-linked", "track-info", "track-list", "select-video", "select-audio", "deselect-video", "deselect-audio", "select-mates", "help"]; // NLEFACEEXPORT (SR694): `export [<dir>] [h264|png|i420|y4m|raw]` off the face's thread (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` cycle the selected transition (file tail); NLE5DEXPORTRANGE (SR717): `in` / `out` mark the export range (file tail); NLE3ESLIPFACE (SR737): one-frame slip / slide (file tail); NLE5DKEYSHELPBUTTON (SR765): help (file tail); STRIACLIPLINK (SR863): `link` / `unlink` the selection's clip group (timeline_core editor.rs tail); STRIALINKSELECT (SR9355): `select-linked` (timeline_core editor.rs tail); STRIATRACKINFO (SR9423): track-info (file tail); STRIATRACKLIST (SR9487): track-list (file tail); STRIASELECTKIND (SR9505): select-video / select-audio (timeline_core editor.rs tail); STRIADESELECTKIND (SR9530): deselect-video / deselect-audio (timeline_core editor.rs tail); STRIASELECTSWAPKIND (SR9550): select-mates (timeline_core editor.rs tail)
 
 /// One editor window's model: the state, the media, the canvas size and pixel order, the transport.
 pub struct Face {
@@ -236,7 +236,7 @@ impl Face {
     }
     /// A transport verb ([`VERBS`]); false for any other word.
     pub fn verb(&mut self, v: &str) -> bool {
-        if let Some(r) = self.deselect_kind_word(v) { return r; } if let Some(r) = self.select_kind_word(v) { return r; } if let Some(r) = self.track_list_word(v) { return r; } if let Some(r) = self.track_info_word(v) { return r; } if let Some(r) = self.link_note_word(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } // STRIADESELECTKIND (SR9530): the deselect-kind note (file tail); STRIASELECTKIND (SR9505): the select-kind note (file tail); STRIATRACKLIST (SR9487): the track list note (file tail); STRIATRACKINFO (SR9423): the track note (file tail); STRIALINKNOTE (SR9394): the link words' selection note (file tail); NLEHOSTSAVE (SR677): the save verb (file tail)
+        if let Some(r) = self.select_mates_word(v) { return r; } if let Some(r) = self.deselect_kind_word(v) { return r; } if let Some(r) = self.select_kind_word(v) { return r; } if let Some(r) = self.track_list_word(v) { return r; } if let Some(r) = self.track_info_word(v) { return r; } if let Some(r) = self.link_note_word(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } // STRIADESELECTKIND (SR9530): the deselect-kind note (file tail); STRIASELECTKIND (SR9505): the select-kind note (file tail); STRIATRACKLIST (SR9487): the track list note (file tail); STRIATRACKINFO (SR9423): the track note (file tail); STRIALINKNOTE (SR9394): the link words' selection note (file tail); NLEHOSTSAVE (SR677): the save verb (file tail)
         let r = match v {
             "play" => {
                 self.playing = !self.playing;
@@ -3310,6 +3310,33 @@ impl Face {
                 self.note = Some(format!("{v}: {} dropped, {m} kept", track_info_count(n0.saturating_sub(m), "clip")));
             }
             Err(_) => self.last_error = Some(format!("{v}: no selected {kind} clip")),
+        }
+        Some(true)
+    }
+}
+
+// ---- STRIASELECTSWAPKIND (LEDGER SR9550): the select-mates word's note (named tail block) ----
+// `select-mates` runs through timeline_core's ONE verb dispatch (`EditorState::select_mates`); a success is the face note
+// `select-mates: <n> clip(s) selected on <k> track(s)` (SR9423's `track_info_count` pluralises), k the distinct tracks of
+// the sorted set; `NoLink` reads `select-mates: no selected clip is linked` in `last_error`, any other refusal
+// `select-mates: <EditError>` (nothing selected `no such clip`, whole pairs `the selection already holds every mate`),
+// the selection kept. A view word: no undo step, not dirty. Owed NLE-SELECT-MATES-KEY, NLE-SELECT-MATES-KERNEL.
+
+impl Face {
+    /// STRIASELECTSWAPKIND: the select-mates word through the one dispatch, the count on the note; `None` for any other word.
+    fn select_mates_word(&mut self, v: &str) -> Option<bool> {
+        if v != "select-mates" {
+            return None;
+        }
+        match self.state.verb(v).unwrap_or(Err(EditError::NoClip)) {
+            Ok(()) => {
+                self.last_error = None;
+                let mut ts: Vec<usize> = self.state.set.iter().map(|p| p.0).collect();
+                ts.dedup();
+                self.note = Some(format!("{v}: {} selected on {}", track_info_count(self.state.set.len(), "clip"), track_info_count(ts.len(), "track")));
+            }
+            Err(EditError::NoLink) => self.last_error = Some(format!("{v}: no selected clip is linked")),
+            Err(e) => self.last_error = Some(format!("{v}: {e}")),
         }
         Some(true)
     }
