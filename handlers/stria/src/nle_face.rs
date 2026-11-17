@@ -239,7 +239,7 @@ impl Face {
     }
     /// A transport verb ([`VERBS`]); false for any other word.
     pub fn verb(&mut self, v: &str) -> bool {
-        if let Some(r) = self.move_note_word(v) { return r; } if let Some(r) = self.opacity_key_word(v) { return r; } if let Some(r) = self.opacity_word(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } // STRIAMOVEHOPNOTE (SR9419): `clips-up` / `clips-down` / `clips-to` leave a note (file tail); STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` and their note (file tail); STRIAOPACITYFACE (SR898): the opacity step words name the percent (file tail); NLEHOSTSAVE (SR677): the save verb (file tail)
+        if let Some(r) = self.carry_word(v) { return r; } if let Some(r) = self.move_note_word(v) { return r; } if let Some(r) = self.opacity_key_word(v) { return r; } if let Some(r) = self.opacity_word(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } // STRIAMOVECARRYNOTE (SR9641): `move-here` / `nudge-` / `nudge+` note the audio crossfades a move kept (file tail); STRIAMOVEHOPNOTE (SR9419): `clips-up` / `clips-down` / `clips-to` leave a note (file tail); STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` and their note (file tail); STRIAOPACITYFACE (SR898): the opacity step words name the percent (file tail); NLEHOSTSAVE (SR677): the save verb (file tail)
         let r = match v {
             "play" => {
                 self.playing = !self.playing;
@@ -450,7 +450,7 @@ impl Face {
             self.state.seek(d.origin_tick + d.delta);
             return true;
         }
-        if let Err(e) = d.finish(&mut self.state).inspect(|_| self.drag_move_note(&d)) { // STRIAMOVENOTEDRAG (SR9443): a move drag that lands on another row leaves the move note (file tail)
+        if let Err(e) = self.carried("move", |f| d.finish(&mut f.state).inspect(|_| f.drag_move_note(&d))) { // STRIAMOVECARRYNOTE (SR9641): the move note gains the audio crossfades the move kept (file tail); STRIAMOVENOTEDRAG (SR9443): a move drag that lands on another row leaves the move note (file tail)
             self.last_error = Some(format!("drag: {e}"));
         }
         true
@@ -520,7 +520,7 @@ impl Face {
                 self.rate = 1; self.sync_audio(); // NLEPLAYAUDIO (SR676): the device follows the transport
                 Ok(())
             }
-            "mark-in" | "mark-out" | "home" | "end" | "nudge-" | "nudge+" | "mark in" | "mark out" | "mark clear" => self.state.verb(act).unwrap_or(Err(EditError::NoClip)), // NLE6KEYS: the ONE dispatch; NLE5DRANGEKEYS (SR735): the export marks
+            "mark-in" | "mark-out" | "home" | "end" | "nudge-" | "nudge+" | "mark in" | "mark out" | "mark clear" => self.carried(act, |f| f.state.verb(act).unwrap_or(Err(EditError::NoClip))), // STRIAMOVECARRYNOTE (SR9641): a nudge notes the audio crossfades it kept (file tail); NLE6KEYS: the ONE dispatch; NLE5DRANGEKEYS (SR735): the export marks
             "cancel" => return self.drag.take().is_some() || self.cancel_export(), // NLEFACEEXPORT (SR694): a live drag first, else the running export
             _ => return false,
         };
@@ -3432,5 +3432,52 @@ impl Face {
         self.note = Some(note);
         self.drag_noted = self.buttons;
         true
+    }
+}
+
+// ---- STRIAMOVECARRYNOTE (LEDGER SR9641): a move that kept derived audio crossfades says so (named tail block) ----
+// NLE-MOVE-CARRY-DERIVED-NOTE. STRIAMOVECARRYDERIVED (SR9616) writes a derived audio crossfade a set move unpaired as an
+// explicit `AudioXfade` record, so `Timeline::audio_xfades` grows exactly then. The face lands a set move on three roads
+// that share no face fn: the drag release (`Face::release`), the `nudge-` / `nudge+` keys (`Face::key`) and the typed /
+// Input `move-here` / `nudge-` / `nudge+` words (`Face::verb`). Each runs through [`Face::carried`], which counts the
+// records around the road's own call: when the count grew by n the road's note gains `, <n> audio crossfade(s) kept`
+// (the drag's `move: ...` note), else the note is `<word>: <n> audio crossfade(s) kept` (`nudge: ...`, `move-here: ...`).
+// No growth writes nothing: the drag note or the selected clip's reel line stays. Refusals are unchanged. Owed:
+// NLE-MOVE-CARRY-DERIVED-NOTE-PLAYER (the kernel Player's message says nothing).
+
+impl Face {
+    /// STRIAMOVECARRYNOTE: run the move road `f`, then [`Face::carry_note`] on the records it added; see the block comment.
+    fn carried<R>(&mut self, word: &str, f: impl FnOnce(&mut Self) -> R) -> R {
+        let before = self.state.timeline.audio_xfades.len();
+        let r = f(self);
+        self.carry_note(word, before);
+        r
+    }
+    /// STRIAMOVECARRYNOTE: the note for the audio crossfade records added since there were `before`; see the block comment.
+    fn carry_note(&mut self, word: &str, before: usize) {
+        let n = self.state.timeline.audio_xfades.len().saturating_sub(before);
+        if n == 0 {
+            return;
+        }
+        let kept = format!("{n} audio crossfade{} kept", if n == 1 { "" } else { "s" });
+        let word = word.trim_end_matches(['-', '+']);
+        self.last_error = None;
+        self.note = Some(match self.note.take() {
+            Some(m) => format!("{m}, {kept}"),
+            None => format!("{word}: {kept}"),
+        });
+    }
+    /// STRIAMOVECARRYNOTE: `move-here` [`end`], `nudge-`, `nudge+` through the one dispatch inside [`Face::carried`];
+    /// a refusal reads `<word as typed>: <EditError>` as `Face::verb`'s own; `None` for any other word.
+    fn carry_word(&mut self, v: &str) -> Option<bool> {
+        let word = v.split_ascii_whitespace().next()?;
+        if !matches!(word, "move-here" | "nudge-" | "nudge+") {
+            return None;
+        }
+        let Some(r) = self.carried(word, |f| f.state.verb(v)) else { return Some(false) };
+        if let Err(e) = r {
+            self.last_error = Some(format!("{v}: {e}"));
+        }
+        Some(true)
     }
 }

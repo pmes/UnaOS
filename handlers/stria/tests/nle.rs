@@ -4467,3 +4467,48 @@ fn striaclicknote_click_on_a_clip_says_what_it_selected() {
     assert_eq!(face.message_text().as_deref(), Some(a.as_str()));
     println!("striaclicknote: shift A -> select: 1 clip added, 2 selected; again -> nothing added, 2 selected; plain A -> no note, reel {a}");
 }
+
+// ---- STRIAMOVECARRYNOTE (LEDGER SR9641): a move that kept derived audio crossfades says so (named tail block) ----
+
+/// NLE1's synth fixture with a 4-tick dissolve on V1's cut at 10, so A1's cut at 10 crossfades (derived), and the V1
+/// pair (A, B) selected unless `all` (every clip of V1 and A1's first two).
+fn striamovecarrynote_face(all: bool) -> stria::nle_face::Face {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (tl, src) = synth_fixture();
+    let tl = tl.add_transition(0, 10, timeline_core::TransitionKind::Dissolve, 4).unwrap();
+    let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.select(0, 0).unwrap();
+    face.state.select_add(0, 1).unwrap();
+    if all {
+        face.state.select_add(1, 0).unwrap();
+        face.state.select_add(1, 1).unwrap();
+    }
+    face
+}
+
+/// The V1 pair nudged +1 by the Right key keeps A1's derived fade as the record (1, 10, 4) and notes `nudge: 1 audio
+/// crossfade kept` (the message row too); `move-here` onto tick 2 notes `move-here: 1 audio crossfade kept`; an Alt drag
+/// of B +1 tick appends to the drag note; all four nudged together keep the fade derived: no note, the reel line shows.
+#[test]
+fn striamovecarrynote_moves_say_the_crossfades_kept() {
+    let xs = |f: &stria::nle_face::Face| f.state.timeline.audio_xfades.iter().map(|x| (x.track, x.at, x.dur)).collect::<Vec<_>>();
+    let mut face = striamovecarrynote_face(false);
+    assert!(face.on(&bandy::SMessage::BrowserKey("Right".into())));
+    assert_eq!(xs(&face), vec![(1, 10, 4)]);
+    assert_eq!((face.last_error.clone(), face.note.as_deref()), (None, Some("nudge: 1 audio crossfade kept")));
+    assert_eq!(face.message_text().as_deref(), Some("nudge: 1 audio crossfade kept"));
+    let mut face = striamovecarrynote_face(false);
+    face.state.seek(2);
+    assert!(face.verb("move-here"));
+    assert_eq!(xs(&face), vec![(1, 10, 4)]);
+    assert_eq!((face.last_error.clone(), face.note.as_deref()), (None, Some("move-here: 1 audio crossfade kept")));
+    let mut face = striamovecarrynote_face(false);
+    striamovenotedrag_drag(&mut face, (0, 15), (0, 16));
+    assert_eq!(xs(&face), vec![(1, 10, 4)]);
+    assert_eq!((face.last_error.clone(), face.note.as_deref()), (None, Some("move: 2 clips by +00:00:00:01, 1 audio crossfade kept")));
+    let mut face = striamovecarrynote_face(true);
+    assert!(face.on(&bandy::SMessage::BrowserKey("Right".into())));
+    assert_eq!((xs(&face), face.last_error.clone(), face.note.clone()), (vec![], None, None), "still derived: no record, no note");
+    assert_eq!(face.message_text(), face.reel_line(), "the reel line is not hidden");
+    println!("striamovecarrynote: nudge -> 1 audio crossfade kept; move-here -> 1; drag -> appended; all four -> no note");
+}
