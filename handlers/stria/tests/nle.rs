@@ -4426,8 +4426,8 @@ fn striaundolistredo_refuses_other_args() {
     let (tl0, src) = synth_fixture();
     let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
     striaundolistredo_check(&mut face, "undo-list", Some("undo-list: nothing to undo"), None);
-    striaundolistredo_check(&mut face, "undo-list foo", None, Some("undo-list: 'foo' is not redo, a number of steps, unsaved or find <text>"));
-    striaundolistredo_check(&mut face, "undo-list redo now", None, Some("undo-list: 'redo now' is not redo, a number of steps, unsaved or find <text>"));
+    striaundolistredo_check(&mut face, "undo-list foo", None, Some("undo-list: 'foo' is not redo, a number of steps, oldest, unsaved or find <text>"));
+    striaundolistredo_check(&mut face, "undo-list redo now", None, Some("undo-list: 'redo now' is not redo, a number of steps, oldest, unsaved or find <text>"));
     println!("striaundolistredo: other arguments refused by name");
 }
 
@@ -4464,9 +4464,9 @@ fn striaundolistcount_refuses() {
     let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
     striaundolistredo_check(&mut face, "undo-list 0", None, Some("undo-list: 0 is not 1 to 24"));
     striaundolistredo_check(&mut face, "undo-list redo 25", None, Some("undo-list: 25 is not 1 to 24"));
-    striaundolistredo_check(&mut face, "undo-list foo", None, Some("undo-list: 'foo' is not redo, a number of steps, unsaved or find <text>"));
-    striaundolistredo_check(&mut face, "undo-list redo redo", None, Some("undo-list: 'redo redo' is not redo, a number of steps, unsaved or find <text>"));
-    striaundolistredo_check(&mut face, "undo-list 3 4", None, Some("undo-list: '3 4' is not redo, a number of steps, unsaved or find <text>"));
+    striaundolistredo_check(&mut face, "undo-list foo", None, Some("undo-list: 'foo' is not redo, a number of steps, oldest, unsaved or find <text>"));
+    striaundolistredo_check(&mut face, "undo-list redo redo", None, Some("undo-list: 'redo redo' is not redo, a number of steps, oldest, unsaved or find <text>"));
+    striaundolistredo_check(&mut face, "undo-list 3 4", None, Some("undo-list: '3 4' is not redo, a number of steps, oldest, unsaved or find <text>"));
     println!("striaundolistcount: out of range and other words refused by name");
 }
 
@@ -4514,7 +4514,7 @@ fn striaundolistfind_refuses() {
     let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
     striaundolistredo_check(&mut face, "undo-list find", None, Some("undo-list find: name the text to find"));
     striaundolistredo_check(&mut face, "undo-list redo find  ", None, Some("undo-list find: name the text to find"));
-    striaundolistredo_check(&mut face, "undo-list seek clip", None, Some("undo-list: 'seek clip' is not redo, a number of steps, unsaved or find <text>"));
+    striaundolistredo_check(&mut face, "undo-list seek clip", None, Some("undo-list: 'seek clip' is not redo, a number of steps, oldest, unsaved or find <text>"));
     println!("striaundolistfind: empty text and other words refused by name");
 }
 
@@ -4561,11 +4561,60 @@ fn striaundolistsave_refuses() {
     use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
     let (tl0, src) = synth_fixture();
     let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
-    striaundolistredo_check(&mut face, "undo-list unsaved redo", None, Some("undo-list: 'unsaved redo' is not redo, a number of steps, unsaved or find <text>"));
-    striaundolistredo_check(&mut face, "undo-list redo unsaved", None, Some("undo-list: 'redo unsaved' is not redo, a number of steps, unsaved or find <text>"));
-    striaundolistredo_check(&mut face, "undo-list unsaved find clip", None, Some("undo-list: 'unsaved find clip' is not redo, a number of steps, unsaved or find <text>"));
-    striaundolistredo_check(&mut face, "undo-list unsaved unsaved", None, Some("undo-list: 'unsaved unsaved' is not redo, a number of steps, unsaved or find <text>"));
+    striaundolistredo_check(&mut face, "undo-list unsaved redo", None, Some("undo-list: 'unsaved redo' is not redo, a number of steps, oldest, unsaved or find <text>"));
+    striaundolistredo_check(&mut face, "undo-list redo unsaved", None, Some("undo-list: 'redo unsaved' is not redo, a number of steps, oldest, unsaved or find <text>"));
+    striaundolistredo_check(&mut face, "undo-list unsaved find clip", None, Some("undo-list: 'unsaved find clip' is not redo, a number of steps, oldest, unsaved or find <text>"));
+    striaundolistredo_check(&mut face, "undo-list unsaved unsaved", None, Some("undo-list: 'unsaved unsaved' is not redo, a number of steps, oldest, unsaved or find <text>"));
     striaundolistredo_check(&mut face, "undo-list unsaved 25", None, Some("undo-list: 25 is not 1 to 24"));
     striaundolistredo_check(&mut face, "undo-list find unsaved", Some("undo-list find unsaved: nothing to undo"), None);
     println!("striaundolistsave: unsaved beside redo, find or itself refused by name");
+}
+
+// ---- STRIAUNDOLISTOLDEST (LEDGER SR9660): undo-list oldest lists from the first step (named tail block) ----
+// NLE-UNDO-LIST-OLDEST. The undo stack from its oldest step forward, tail `newer`; the redo stack from its far end, tail
+// `earlier`; through the one walk's direction. Every existing form stays byte-identical; nothing moves.
+
+/// A split, then a two-clip ripple delete: `oldest` lists the split first, `oldest 1` / `1 oldest` cap with `and 1
+/// newer`, the bare word stays newest-first; both undone, `redo oldest` lists from the far end, `redo oldest 1` caps with
+/// `and 1 earlier`; an empty stack notes nothing to undo with the oldest head.
+#[test]
+fn striaundolistoldest_lists_from_the_first() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    striaundolistredo_check(&mut face, "undo-list oldest", Some("undo-list oldest: nothing to undo"), None);
+    face.state.select(0, 1).unwrap();
+    face.state.seek(15);
+    assert!(face.verb("split"));
+    face.state.select_many(&[(0, 3), (1, 2)], false);
+    assert!(face.verb("delete"));
+    assert_eq!(face.last_error.take(), None);
+    assert_eq!(face.state.undo_depth(), 2);
+    striaundolistredo_check(&mut face, "undo-list oldest", Some("undo-list oldest: 2 steps: +1 clip, -2 clips and end 00:00:01:10 to 00:00:00:20"), None);
+    striaundolistredo_check(&mut face, "undo-list oldest 1", Some("undo-list oldest: 2 steps: +1 clip, and 1 newer"), None);
+    striaundolistredo_check(&mut face, "undo-list 1 oldest", Some("undo-list oldest: 2 steps: +1 clip, and 1 newer"), None);
+    striaundolistredo_check(&mut face, "undo-list", Some("undo-list: 2 steps: -2 clips and end 00:00:01:10 to 00:00:00:20, +1 clip"), None);
+    striaundolistredo_check(&mut face, "undo-list 1", Some("undo-list: 2 steps: -2 clips and end 00:00:01:10 to 00:00:00:20, and 1 older"), None);
+    while face.state.undo() {}
+    striaundolistredo_check(&mut face, "undo-list oldest", Some("undo-list oldest: nothing to undo"), None);
+    striaundolistredo_check(&mut face, "undo-list redo", Some("undo-list redo: 2 steps: +1 clip, -2 clips and end 00:00:01:10 to 00:00:00:20"), None);
+    striaundolistredo_check(&mut face, "undo-list redo oldest", Some("undo-list redo oldest: 2 steps: -2 clips and end 00:00:01:10 to 00:00:00:20, +1 clip"), None);
+    striaundolistredo_check(&mut face, "undo-list oldest redo 1", Some("undo-list redo oldest: 2 steps: -2 clips and end 00:00:01:10 to 00:00:00:20, and 1 earlier"), None);
+    println!("striaundolistoldest: oldest first, capped newer, redo from the far end capped earlier");
+}
+
+/// `oldest` beside `unsaved` (either order), before `find`, or twice refuses naming the forms; a count out of range
+/// refuses naming it; `find oldest` is a find for that text.
+#[test]
+fn striaundolistoldest_refuses() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    striaundolistredo_check(&mut face, "undo-list oldest unsaved", None, Some("undo-list: 'oldest unsaved' is not redo, a number of steps, oldest, unsaved or find <text>"));
+    striaundolistredo_check(&mut face, "undo-list unsaved oldest", None, Some("undo-list: 'unsaved oldest' is not redo, a number of steps, oldest, unsaved or find <text>"));
+    striaundolistredo_check(&mut face, "undo-list oldest find clip", None, Some("undo-list: 'oldest find clip' is not redo, a number of steps, oldest, unsaved or find <text>"));
+    striaundolistredo_check(&mut face, "undo-list oldest oldest", None, Some("undo-list: 'oldest oldest' is not redo, a number of steps, oldest, unsaved or find <text>"));
+    striaundolistredo_check(&mut face, "undo-list oldest 25", None, Some("undo-list: 25 is not 1 to 24"));
+    striaundolistredo_check(&mut face, "undo-list find oldest", Some("undo-list find oldest: nothing to undo"), None);
+    println!("striaundolistoldest: oldest beside unsaved, find or itself refused by name");
 }
