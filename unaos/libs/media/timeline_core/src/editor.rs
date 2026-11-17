@@ -12237,5 +12237,75 @@ mod striamarkerclearmarks_tests {
     /// STRIAATTRSSHOWWHO: tick `t` as `HH:MM:SS:FF`, bare ticks off an integer fps (fold swap: `timeline_core::editor::jump_tc`).
     fn attrs_who_tc(&self, t: i64) -> alloc::string::String {
         self.timeline.fps().map_or_else(|| alloc::format!("{t}"), |f| edl::timecode(t, f))
+
+// ---- STRIASELECTMARKERCLIPS (LEDGER SR9463): select-at-markers selects every clip starting on a marker (named tail block) ----
+// A view word's editor fn (no commit: no undo step, the document not dirtied; NOT an `EditorState::verb` arm, so the kernel
+// Player is untouched): every clip, on every track, whose `at` is a marker's tick is selected. The markers come from THE
+// one marker list `jump_targets(Jump::Marker)` (ascending, so a binary search), the set from THE one set builder
+// `select_many(picks, false)` (as `select_all`; the primary is the first pick, track then clip order). Refused, the
+// selection kept: no marker `EditError::Marker`, no clip starting on one `EditError::NoClip` (the host face words both).
+
+impl EditorState {
+    /// STRIASELECTMARKERCLIPS (SR9463): select every clip that starts exactly on a marker; the count selected.
+    pub fn select_at_markers(&mut self) -> Result<usize, EditError> {
+        let t = self.jump_targets(Jump::Marker);
+        if t.is_empty() {
+            return Err(EditError::Marker);
+        }
+        let mut picks = Vec::new();
+        for (k, tr) in self.timeline.tracks.iter().enumerate() {
+            for (i, c) in tr.clips.iter().enumerate() {
+                if t.binary_search(&c.at).is_ok() {
+                    picks.push((k, i));
+                }
+            }
+        }
+        if picks.is_empty() {
+            return Err(EditError::NoClip);
+        }
+        self.select_many(&picks, false);
+        Ok(picks.len())
+    }
+}
+
+#[cfg(test)]
+mod striaselectmarkerclips_tests {
+    use super::*;
+    use crate::Kind;
+
+    /// Two tracks of the synth cut list (A 13..23 at 0, B 0..10 at 10, A 23..33 at 25).
+    fn state() -> EditorState {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        let b = tl.add_source("B", 50);
+        tl.add_track(Kind::Video);
+        tl.add_track(Kind::Audio);
+        for t in 0..2 {
+            tl.tracks[t].clips = alloc::vec![Clip::new(a, 13, 23, 0), Clip::new(b, 0, 10, 10), Clip::new(a, 23, 33, 25)];
+        }
+        EditorState::new(tl)
+    }
+
+    /// The clips starting on a marker, on every track, become the set (the primary the first); nothing is committed.
+    #[test]
+    fn striaselectmarkerclips_selects_clips_on_markers() {
+        let mut st = state();
+        st.timeline = st.timeline.mark(10, "M1").unwrap().mark(25, "M2").unwrap();
+        let tl = st.timeline.clone();
+        assert_eq!(st.select_at_markers(), Ok(4));
+        assert_eq!(st.set, alloc::vec![(0, 1), (0, 2), (1, 1), (1, 2)]);
+        assert_eq!(st.selection, Some((0, 1)));
+        assert_eq!((st.timeline.clone(), st.undo_depth(), st.playhead), (tl, 0, 0));
+    }
+
+    /// No marker, or no clip starting on one, refuses by name and keeps the selection.
+    #[test]
+    fn striaselectmarkerclips_refusals_keep_the_selection() {
+        let mut st = state();
+        st.select(1, 0).unwrap();
+        assert_eq!(st.select_at_markers(), Err(EditError::Marker));
+        st.timeline = st.timeline.mark(12, "M1").unwrap();
+        assert_eq!(st.select_at_markers(), Err(EditError::NoClip));
+        assert_eq!((st.selection, st.set.clone(), st.undo_depth()), (Some((1, 0)), alloc::vec![(1, 0)], 0));
     }
 }
