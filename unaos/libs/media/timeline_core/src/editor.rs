@@ -873,3 +873,19 @@ impl EditorState {
         Self::stack_holds(&self.redo, tl)
     }
 }
+
+// ---- STRIAREVERT (LEDGER SR9591): a whole timeline restored through the one commit; SR883 STRIAAUTOSAVE's fn, byte-identical (the fold keeps one) (named tail block) ----
+// The host face's `revert` word applies the document re-read from disk as ONE edit: the current timeline goes on the undo
+// stack, so `undo` brings back the timeline it replaced.
+
+impl EditorState {
+    /// Replace the timeline with `tl` through [`EditorState::commit`] (one undo step); false, and nothing pushed, when
+    /// `tl` is the current timeline.
+    pub fn restore(&mut self, tl: Timeline) -> bool {
+        if tl == self.timeline {
+            return false;
+        }
+        self.commit(tl);
+        true
+    }
+}

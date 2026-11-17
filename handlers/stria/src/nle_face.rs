@@ -154,7 +154,7 @@ pub fn synth_fixture() -> (Timeline, Sources) {
 /// The transport verbs a button (or the headless witness) fires as `SMessage::Input { target: SURFACE, text }`.
 /// NLESIZEPOLICYUI (SR402): `size` cycles the selected clip's reel's size policy (timeline_core's `EditorState::verb`).
 /// NLEHOSTSAVE (SR677): `save` writes the timeline to the document's path through timeline_core's ONE writer.
-pub const VERBS: [&str; 37] = ["play", "prev", "next", "split", "delete", "undo", "redo", "zoom-", "zoom+", "[", "]", "{", "}", "lift", "size", "save", "export", "in", "out", "kind", "ease", "slip-", "slip+", "slide-", "slide+", "opacity-", "opacity+", "opacity-key", "opacity-unkey", "undo-all", "redo-all", "undo-saved", "redo-saved", "undo-info", "doc-info", "save-as", "help"]; // STRIASAVEAS (SR9570): `save-as <path>` moves the document to a new path through the one save (file tail); STRIADOCINFO (SR9455): `doc-info` names the document and where it stands against the save (file tail); STRIAUNDOINFO (SR9434): `undo-info` names both depths and where the save sits (file tail); STRIAUNDOSAVEDREDO (SR9392): `redo-saved` walks the redo stack forward to the saved timeline (file tail); STRIAUNDOSAVED (SR9347): `undo-saved` walks the undo stack back to the saved timeline (file tail); STRIAUNDOALL (SR9330): `undo-all` / `redo-all` walk the whole stack (timeline_core editor.rs tail); STRIAOPACITYKEYSFACE (SR9085): `opacity-key` / `opacity-unkey` are transport buttons (the point at the playhead); STRIAOPACITYFACE (SR898): `opacity-` / `opacity+` step the selection's opacity 10 % (file tail); NLEFACEEXPORT (SR694): `export [<dir>] [h264|png|i420|y4m|raw]` off the face's thread (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` cycle the selected transition (file tail); NLE5DEXPORTRANGE (SR717): `in` / `out` mark the export range (file tail); NLE3ESLIPFACE (SR737): one-frame slip / slide (file tail); NLE5DKEYSHELPBUTTON (SR765): help (file tail)
+pub const VERBS: [&str; 38] = ["play", "prev", "next", "split", "delete", "undo", "redo", "zoom-", "zoom+", "[", "]", "{", "}", "lift", "size", "save", "export", "in", "out", "kind", "ease", "slip-", "slip+", "slide-", "slide+", "opacity-", "opacity+", "opacity-key", "opacity-unkey", "undo-all", "redo-all", "undo-saved", "redo-saved", "undo-info", "doc-info", "save-as", "revert", "help"]; // STRIAREVERT (SR9591): `revert` puts the document back to the file on disk as one undo step (file tail); STRIASAVEAS (SR9570): `save-as <path>` moves the document to a new path through the one save (file tail); STRIADOCINFO (SR9455): `doc-info` names the document and where it stands against the save (file tail); STRIAUNDOINFO (SR9434): `undo-info` names both depths and where the save sits (file tail); STRIAUNDOSAVEDREDO (SR9392): `redo-saved` walks the redo stack forward to the saved timeline (file tail); STRIAUNDOSAVED (SR9347): `undo-saved` walks the undo stack back to the saved timeline (file tail); STRIAUNDOALL (SR9330): `undo-all` / `redo-all` walk the whole stack (timeline_core editor.rs tail); STRIAOPACITYKEYSFACE (SR9085): `opacity-key` / `opacity-unkey` are transport buttons (the point at the playhead); STRIAOPACITYFACE (SR898): `opacity-` / `opacity+` step the selection's opacity 10 % (file tail); NLEFACEEXPORT (SR694): `export [<dir>] [h264|png|i420|y4m|raw]` off the face's thread (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` cycle the selected transition (file tail); NLE5DEXPORTRANGE (SR717): `in` / `out` mark the export range (file tail); NLE3ESLIPFACE (SR737): one-frame slip / slide (file tail); NLE5DKEYSHELPBUTTON (SR765): help (file tail)
 
 /// One editor window's model: the state, the media, the canvas size and pixel order, the transport.
 pub struct Face {
@@ -237,7 +237,7 @@ impl Face {
     }
     /// A transport verb ([`VERBS`]); false for any other word.
     pub fn verb(&mut self, v: &str) -> bool {
-        if let Some(r) = self.save_as_word(v) { return r; } if let Some(r) = self.doc_info_word(v) { return r; } if let Some(r) = self.undo_info_word(v) { return r; } if let Some(r) = self.redo_saved_word(v) { return r; } if let Some(r) = self.undo_saved_word(v) { return r; } if let Some(r) = self.undo_count_word(v) { return r; } if let Some(r) = self.opacity_key_word(v) { return r; } if let Some(r) = self.opacity_word(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } // STRIASAVEAS (SR9570): `save-as [!] <path>` refuses or moves the document (file tail); STRIADOCINFO (SR9455): `doc-info` leaves the document note (file tail); STRIAUNDOINFO (SR9434): `undo-info` leaves the history note (file tail); STRIAUNDOSAVEDREDO (SR9392): `redo-saved` refuses or walks forward to the save (file tail); STRIAUNDOSAVED (SR9347): `undo-saved` refuses or walks back to the save (file tail); STRIAUNDOCOUNT (SR9311): undo / redo name the two depths or refuse by name (file tail); STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` and their note (file tail); STRIAOPACITYFACE (SR898): the opacity step words name the percent (file tail); NLEHOSTSAVE (SR677): the save verb (file tail)
+        if let Some(r) = self.revert_word(v) { return r; } if let Some(r) = self.save_as_word(v) { return r; } if let Some(r) = self.doc_info_word(v) { return r; } if let Some(r) = self.undo_info_word(v) { return r; } if let Some(r) = self.redo_saved_word(v) { return r; } if let Some(r) = self.undo_saved_word(v) { return r; } if let Some(r) = self.undo_count_word(v) { return r; } if let Some(r) = self.opacity_key_word(v) { return r; } if let Some(r) = self.opacity_word(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } // STRIAREVERT (SR9591): `revert` / `revert!` refuses or re-reads the document (file tail); STRIASAVEAS (SR9570): `save-as [!] <path>` refuses or moves the document (file tail); STRIADOCINFO (SR9455): `doc-info` leaves the document note (file tail); STRIAUNDOINFO (SR9434): `undo-info` leaves the history note (file tail); STRIAUNDOSAVEDREDO (SR9392): `redo-saved` refuses or walks forward to the save (file tail); STRIAUNDOSAVED (SR9347): `undo-saved` refuses or walks back to the save (file tail); STRIAUNDOCOUNT (SR9311): undo / redo name the two depths or refuse by name (file tail); STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` and their note (file tail); STRIAOPACITYFACE (SR898): the opacity step words name the percent (file tail); NLEHOSTSAVE (SR677): the save verb (file tail)
         let r = match v {
             "play" => {
                 self.playing = !self.playing;
@@ -3437,6 +3437,60 @@ impl Face {
                 self.last_error = Some(format!("save-as: {e}"));
             }
         }
+        Some(true)
+    }
+}
+
+// ---- STRIAREVERT (LEDGER SR9591): revert re-reads the document from disk as one undo step (named tail block) ----
+// NLE-REVERT. `revert` puts the document back to what the file at the document path holds, through the open road's one
+// file read and its one parser (`timeline_core::edl::parse`, the frame rate the timeline's own, as STRIAAUTOSAVE's
+// recover parses), landed through `EditorState::restore` (THE one commit: ONE undo step, the playhead clamped by the
+// editor's one seek), and the clean copy set to it (the face is not dirty). `undo` brings back the timeline it replaced
+// (the dropped unsaved edits). Unlike `undo-saved` (a walk of the stack) it RE-READS the file, so it also picks up a
+// change another program made on disk. Refusals, nothing changed: `revert: no document path`; `revert: <path>: <why>` (the
+// read's or the parse's own text); `revert: <path>: the reels changed on disk (reopen the document)` (the time base or the
+// reels differ: the face's media is the opened reels'); `revert: nothing to revert` (the file equals the timeline); a
+// dirty face needs `revert!` (`revert: unsaved edits would be dropped (revert! to drop them, undo brings them back)`).
+// The note reads `revert: <name><holds> (undo brings back the timeline it replaced)` through the parent's two fns.
+// Owed: NLE-REVERT-KEY, NLE-REVERT-KERNEL, NLE-REVERT-MEDIA, NLE-REVERT-FPS.
+
+impl Face {
+    /// STRIAREVERT: `revert` / `revert!`; `None` for any other word.
+    fn revert_word(&mut self, v: &str) -> Option<bool> {
+        let force = match v {
+            "revert" => false,
+            "revert!" => true,
+            _ => return None,
+        };
+        let Some(path) = self.doc_path.clone() else {
+            self.last_error = Some("revert: no document path".to_string());
+            return Some(true);
+        };
+        let read = std::fs::read_to_string(&path).map_err(|e| e.to_string()).and_then(|text| timeline_core::edl::parse(&text, self.state.timeline.fps().unwrap_or(25)).map_err(|e| e.to_string()));
+        let tl = match read {
+            Ok(tl) => tl,
+            Err(e) => {
+                self.last_error = Some(format!("revert: {}: {e}", path.display()));
+                return Some(true);
+            }
+        };
+        let reels = |t: &Timeline| t.sources.iter().map(|s| (s.id, s.reel.clone())).collect::<Vec<_>>();
+        if tl.tb != self.state.timeline.tb || reels(&tl) != reels(&self.state.timeline) {
+            self.last_error = Some(format!("revert: {}: the reels changed on disk (reopen the document)", path.display()));
+            return Some(true);
+        }
+        if tl == self.state.timeline {
+            self.last_error = Some("revert: nothing to revert".to_string());
+            return Some(true);
+        }
+        if self.dirty() && !force {
+            self.last_error = Some("revert: unsaved edits would be dropped (revert! to drop them, undo brings them back)".to_string());
+            return Some(true);
+        }
+        self.state.restore(tl);
+        self.clean = self.state.timeline.clone();
+        self.last_error = None;
+        self.note = Some(format!("revert: {}{} (undo brings back the timeline it replaced)", self.doc_info_name(), self.doc_info_holds()));
         Some(true)
     }
 }

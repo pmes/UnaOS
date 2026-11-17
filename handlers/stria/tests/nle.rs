@@ -4641,3 +4641,127 @@ fn striasaveas_is_a_verb() {
     assert!(!VERBS.contains(&"save-as!"), "the overwrite form is typed, not a button");
     println!("striasaveas: VERBS holds save-as ({} words)", VERBS.len());
 }
+
+// ---- STRIAREVERT (LEDGER SR9591): revert re-reads the document from disk as one undo step (named tail block) ----
+
+/// A clean face over `path` holding the synth fixture (written there first when `write`).
+fn striarevert_face(path: &std::path::Path, write: bool) -> stria::nle_face::Face {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (tl0, src) = synth_fixture();
+    if write {
+        std::fs::write(path, edl::write(&tl0, "a").unwrap()).unwrap();
+    }
+    let face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false).with_doc(Some(path));
+    assert!(!face.dirty());
+    face
+}
+
+/// A dirty face refuses plain `revert` and changes nothing; `revert!` puts back what the file holds as ONE undo step, the
+/// face clean after; `undo` brings the dropped edits back and the face reads dirty again.
+#[test]
+fn striarevert_drops_edits_as_one_undo() {
+    let dir = nlehostsave_dir("revertdrop");
+    let a = dir.join("a.edl");
+    let mut face = striasaveas_face(&a, true);
+    let edited = face.state.timeline.clone();
+    let depth = face.state.undo_depth();
+    assert!(face.verb("revert"));
+    assert_eq!(face.last_error.take().as_deref(), Some("revert: unsaved edits would be dropped (revert! to drop them, undo brings them back)"));
+    assert_eq!((face.state.timeline == edited, face.dirty(), face.state.undo_depth()), (true, true, depth), "a refusal changes nothing");
+    assert!(face.verb("revert!"));
+    assert_eq!(face.last_error.take(), None);
+    let on_disk = edl::parse(&std::fs::read_to_string(&a).unwrap(), 25).unwrap();
+    assert_eq!(face.state.timeline, on_disk);
+    assert!(!face.dirty(), "the face is clean after a revert");
+    assert_eq!(face.state.undo_depth(), depth + 1, "one undo step");
+    assert_eq!(face.note.as_deref(), Some("revert: a.edl, 6 clips on 2 tracks, ends at 00:00:01:10 (undo brings back the timeline it replaced)"));
+    assert!(face.verb("undo"));
+    assert_eq!(face.state.timeline, edited, "undo brings the unsaved edits back");
+    assert!(face.dirty());
+    std::fs::remove_dir_all(&dir).unwrap();
+    println!("striarevert: revert! dropped the split in one step; undo brought it back");
+}
+
+/// Every refusal names its cause and changes nothing: no path, an unreadable file, an unparsable file, reels changed on
+/// disk, and a file that already equals the timeline.
+#[test]
+fn striarevert_refusals_change_nothing() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let dir = nlehostsave_dir("revertrefuse");
+    let (tl0, src) = synth_fixture();
+    let mut pathless = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    assert!(pathless.verb("revert!"));
+    assert_eq!(pathless.last_error.take().as_deref(), Some("revert: no document path"));
+    assert_eq!(pathless.state.timeline, tl0);
+    let missing = dir.join("missing.edl");
+    let mut face = striarevert_face(&missing, false);
+    assert!(face.verb("revert"));
+    let e = face.last_error.take().unwrap_or_default();
+    assert!(e.starts_with(&format!("revert: {}: ", missing.display())), "{e}");
+    assert_eq!(face.state.timeline, tl0);
+    let bad = dir.join("bad.edl");
+    std::fs::write(&bad, "not an edl").unwrap();
+    let mut face = striarevert_face(&bad, false);
+    assert!(face.verb("revert"));
+    let e = face.last_error.take().unwrap_or_default();
+    assert!(e.starts_with(&format!("revert: {}: ", bad.display())), "{e}");
+    assert_eq!((face.state.timeline == tl0, face.state.undo_depth()), (true, 0));
+    let reels = dir.join("reels.edl");
+    let mut tl_c = tl0.clone();
+    let c = tl_c.add_source("C", 50);
+    tl_c.tracks[0].clips.push(Clip::new(c, 0, 5, 40));
+    std::fs::write(&reels, edl::write(&tl_c, "reels").unwrap()).unwrap();
+    let mut face = striarevert_face(&reels, false);
+    assert!(face.verb("revert"));
+    assert_eq!(face.last_error.take(), Some(format!("revert: {}: the reels changed on disk (reopen the document)", reels.display())));
+    assert_eq!((face.state.timeline == tl0, face.state.undo_depth()), (true, 0));
+    let a = dir.join("a.edl");
+    let mut face = striarevert_face(&a, true);
+    let bytes = std::fs::read(&a).unwrap();
+    for w in ["revert", "revert!"] {
+        assert!(face.verb(w), "{w}");
+        assert_eq!(face.last_error.take().as_deref(), Some("revert: nothing to revert"), "{w}");
+        assert_eq!((face.state.timeline == tl0, face.state.undo_depth(), face.dirty()), (true, 0, false), "{w}");
+    }
+    assert_eq!(std::fs::read(&a).unwrap(), bytes, "revert never writes");
+    std::fs::remove_dir_all(&dir).unwrap();
+    println!("striarevert: five refusals changed nothing");
+}
+
+/// A clean face whose file another program rewrote takes plain `revert`: the re-read timeline lands as one undo step,
+/// the playhead clamped to its shorter end by the editor's one seek; `undo` brings back the timeline it replaced.
+#[test]
+fn striarevert_picks_up_disk_change() {
+    let dir = nlehostsave_dir("revertdisk");
+    let a = dir.join("a.edl");
+    let mut face = striarevert_face(&a, true);
+    let tl0 = face.state.timeline.clone();
+    face.state.seek(30);
+    let mut tl1 = tl0.clone();
+    for t in 0..2 {
+        tl1.tracks[t].clips.truncate(2);
+    }
+    std::fs::write(&a, edl::write(&tl1, "a").unwrap()).unwrap();
+    assert!(face.verb("revert"));
+    assert_eq!(face.last_error.take(), None);
+    assert_eq!(face.state.timeline, edl::parse(&std::fs::read_to_string(&a).unwrap(), 25).unwrap());
+    assert_eq!(face.state.playhead, face.state.timeline.end(), "clamped to the shorter end");
+    assert_eq!(face.state.playhead, 20);
+    assert!(!face.dirty());
+    assert_eq!(face.note.as_deref(), Some("revert: a.edl, 4 clips on 2 tracks, ends at 00:00:00:20 (undo brings back the timeline it replaced)"));
+    assert!(face.verb("undo"));
+    assert_eq!(face.state.timeline, tl0);
+    assert!(face.dirty(), "the timeline before the revert differs from the file");
+    std::fs::remove_dir_all(&dir).unwrap();
+    println!("striarevert: a disk change picked up, playhead 30 -> 20");
+}
+
+/// `revert` is a VERBS word and `help` stays last (no distance from help pinned); the dropping form is typed only.
+#[test]
+fn striarevert_verbs_holds_revert() {
+    use stria::nle_face::VERBS;
+    assert!(VERBS.contains(&"revert"));
+    assert_eq!(VERBS.last(), Some(&"help"));
+    assert!(!VERBS.contains(&"revert!"), "the dropping form is typed, not a button");
+    println!("striarevert: VERBS holds revert ({} words)", VERBS.len());
+}
