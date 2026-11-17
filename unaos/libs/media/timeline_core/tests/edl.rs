@@ -888,3 +888,23 @@ fn striaopacityease_alphakeys_token() {
     assert_eq!(one.tracks[0].clips[0].opacity_at(12), 48);
     println!("striaopacityease: ALPHAKEYS 0:0:hold 9:90 round trip");
 }
+
+// ---- STRIASEQRELINKUNDO (LEDGER SR9196): the frame size on the `* UNA SEQPATH` line (named tail block) ----
+
+#[test]
+fn striaseqrelinkundo_seqpath_size_round_trips() {
+    let text = striaseqrateedl_at("* UNA SEQPATH A \"/shots/day one/f_%04d.png\" 1920x1080");
+    let tl = edl::parse(&text, 25).unwrap();
+    assert_eq!(tl.sources[0].seq_path.as_deref(), Some("/shots/day one/f_%04d.png"));
+    assert_eq!(tl.sources[0].seq_size, Some((1920, 1080)));
+    assert_eq!(edl::write(&tl, "CUT ONE").unwrap(), text, "the size word after the pattern, byte exact");
+    let old = edl::parse(&striaseqrateedl_at("* UNA SEQPATH A \"/a_%d.png\""), 25).unwrap();
+    assert_eq!((old.sources[0].seq_path.as_deref(), old.sources[0].seq_size), (Some("/a_%d.png"), None), "an older line reads, no size");
+    let inner = edl::parse(&striaseqrateedl_at("* UNA SEQPATH A \"/a 4x4_%d.png\""), 25).unwrap();
+    assert_eq!((inner.sources[0].seq_path.as_deref(), inner.sources[0].seq_size), (Some("/a 4x4_%d.png"), None), "a size-like word inside the quotes is the pattern");
+    for bad in ["0x4", "4x0", "4x", "x4", "4X4", "4x4 5", "+4x4", "4x4x4"] {
+        let l = format!("* UNA SEQPATH A \"/a_%d.png\" {bad}");
+        assert_eq!(edl::parse(&striaseqrateedl_at(&l), 25), Err(EdlError::Syntax { line: 5 }), "{l}");
+    }
+    println!("striaseqrelinkundo: `* UNA SEQPATH A \"<pat>\" 1920x1080` round-trips; no size reads None; bad sizes are syntax");
+}

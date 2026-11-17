@@ -2102,16 +2102,48 @@ fn seqholes_line(src: &crate::Source) -> String {
 fn seqpath_comment(l: &str, line: usize, tl: &mut Timeline) -> Result<(), EdlError> {
     let Some(r) = l.strip_prefix("* UNA SEQPATH ") else { return Ok(()) };
     let (reel, q) = r.split_once(' ').ok_or(EdlError::Syntax { line })?;
-    let pattern = unquote(q.trim()).filter(|p| !p.is_empty()).ok_or(EdlError::Syntax { line })?;
+    let (pattern, size) = seqpath_words(q.trim()).ok_or(EdlError::Syntax { line })?; // STRIASEQRELINKUNDO (SR9196): the quoted pattern and an optional `WxH` (file tail)
     let src = tl.sources.iter_mut().find(|s| s.reel == reel).filter(|s| s.seq_path.is_none() && s.title.is_none()).ok_or(EdlError::Syntax { line })?;
-    src.seq_path = Some(pattern);
+    src.seq_path = Some(pattern); src.seq_size = size; // STRIASEQRELINKUNDO (SR9196): the frame size the line carries, `None` without one
     Ok(())
 }
 
 /// STRIASEQPATH: a source's `* UNA SEQPATH` line (empty when unset).
 fn seqpath_line(src: &crate::Source) -> String {
     match &src.seq_path {
-        Some(p) => format!("* UNA SEQPATH {} {}\n", src.reel, quote(p)),
+        Some(p) => format!("* UNA SEQPATH {} {}{}\n", src.reel, quote(p), seqpath_size(src)), // STRIASEQRELINKUNDO (SR9196): ` WxH` when the size is known (file tail)
+        None => String::new(),
+    }
+}
+
+// ---- STRIASEQRELINKUNDO (LEDGER SR9196): the sequence frame size on the `* UNA SEQPATH` line (named tail block) ----
+// `* UNA SEQPATH <reel> "<pattern>" [<W>x<H>]`: the optional last word is the reel's frame size
+// ([`crate::Source::seq_size`]), written only when known, so a relink of a lost reel can be checked against it. A line
+// without it (an older document) still reads, with no size. A size word that is not digits `x` digits, both above 0, is
+// a syntax error.
+
+/// STRIASEQRELINKUNDO: the rest of a SEQPATH line after the reel as (pattern, size): the whole of it one quoted non-empty
+/// word (no size), else a quoted word, one space and a [`seq_size_word`]; `None` for anything else.
+fn seqpath_words(q: &str) -> Option<(String, Option<(u32, u32)>)> {
+    if let Some(p) = unquote(q) {
+        return (!p.is_empty()).then_some((p, None));
+    }
+    let (head, size) = q.rsplit_once(' ')?;
+    let p = unquote(head).filter(|p| !p.is_empty())?;
+    Some((p, Some(seq_size_word(size)?)))
+}
+
+/// STRIASEQRELINKUNDO: a `WxH` word (ASCII digits, lower-case `x`, both above 0) as `(w, h)`; `None` for anything else.
+fn seq_size_word(w: &str) -> Option<(u32, u32)> {
+    let (a, b) = w.split_once('x')?;
+    let num = |s: &str| (!s.is_empty() && s.bytes().all(|c| c.is_ascii_digit())).then(|| s.parse::<u32>().ok()).flatten().filter(|&n| n > 0);
+    Some((num(a)?, num(b)?))
+}
+
+/// STRIASEQRELINKUNDO: a source's size word on its SEQPATH line, ` WxH` (empty when unknown).
+fn seqpath_size(src: &crate::Source) -> String {
+    match src.seq_size {
+        Some((w, h)) => format!(" {w}x{h}"),
         None => String::new(),
     }
 }

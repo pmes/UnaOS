@@ -197,7 +197,7 @@ pub struct Sources {
     applied: Vec<(SourceId, usize)>,
     /// SWAPBACK (SR329): the sources a render drew stand-in frames for (a mid-reel decoder refusal); locked only for one
     /// push ([`Sources::note_stand_in`]) or one read ([`Sources::open_report`]), never across a decode.
-    stand_in: std::sync::Mutex<Vec<SourceId>>, titles: TitleCache, seqs: Vec<(SourceId, Seq)>, seq_doc: Vec<(SourceId, (u64, u64))>, seq_lost: Vec<String>, // STRIASEQPATH (SR9144): the document's sequence patterns that failed to open (file tail); STRIASEQRATEEDL (SR9053): the document's sequence rates, read at `new` (file tail); STRIATITLECLIP (SR828): the title stills, keyed (text, w, h) (file tail); STRIAIMPORTIMAGESEQUENCE (SR888): the PNG sequence reels (file tail)
+    stand_in: std::sync::Mutex<Vec<SourceId>>, titles: TitleCache, seqs: Vec<(SourceId, Seq)>, seq_doc: Vec<(SourceId, (u64, u64))>, seq_lost: Vec<String>, seq_base: Vec<(SourceId, String)>, // STRIASEQRELINKUNDO (SR9196): a reel's pattern before its first relink while the model named none (file tail); STRIASEQPATH (SR9144): the document's sequence patterns that failed to open (file tail); STRIASEQRATEEDL (SR9053): the document's sequence rates, read at `new` (file tail); STRIATITLECLIP (SR828): the title stills, keyed (text, w, h) (file tail); STRIAIMPORTIMAGESEQUENCE (SR888): the PNG sequence reels (file tail)
     proxy: std::sync::Mutex<Vec<(SourceId, Arc<Media>)>>, // STRIAPROXYMEDIA (SR882): each source's attached preview proxy, locked for one find or one push (file tail)
     peak_paths: Vec<(SourceId, std::path::PathBuf)>, // STRIAWAVEMULTI (SR9071): the media file of each source opened from a path with the peak cache on (file tail)
     peak_dir: Option<std::path::PathBuf>, // STRIAWAVECACHEPREF (SR9098): the per-user peak cache dir a read-only media dir falls back to (file tail)
@@ -205,7 +205,7 @@ pub struct Sources {
 
 impl Sources {
     pub fn new(tl: &Timeline) -> Sources {
-        Sources { tb: tl.tb, media: Vec::new(), audio_rate: 0, applied: Vec::new(), stand_in: Default::default(), titles: Default::default(), seqs: Vec::new(), proxy: Default::default(), seq_doc: seq_doc_rates(tl), peak_paths: Vec::new(), peak_dir: None, seq_lost: Vec::new() } // STRIAIMPORTIMAGESEQUENCE (SR888): no sequence reel yet; STRIASEQRATEEDL (SR9053): the EDL's `* UNA SEQRATE` rates (file tail); STRIASEQPATH (SR9144): nothing lost yet
+        Sources { tb: tl.tb, media: Vec::new(), audio_rate: 0, applied: Vec::new(), stand_in: Default::default(), titles: Default::default(), seqs: Vec::new(), proxy: Default::default(), seq_doc: seq_doc_rates(tl), peak_paths: Vec::new(), peak_dir: None, seq_lost: Vec::new(), seq_base: Vec::new() } // STRIAIMPORTIMAGESEQUENCE (SR888): no sequence reel yet; STRIASEQRATEEDL (SR9053): the EDL's `* UNA SEQRATE` rates (file tail); STRIASEQPATH (SR9144): nothing lost yet; STRIASEQRELINKUNDO (SR9196): no relink yet
     }
     /// NLE4: render audio at `hz` (sources at other rates are resampled); 0 = the first scheduled audio source's rate.
     pub fn set_audio_rate(&mut self, hz: u32) {
@@ -2036,7 +2036,7 @@ impl Sources {
         let mut out = tl.clone();
         for s in out.sources.iter_mut() {
             if self.seq(s.id).is_some() && s.title.is_none() { // STRIASEQIMPORT (SR9122): never a title that took an undone import's id; STRIASEQFACE (SR9088): a sequence reel (its rate read below)
-                s.seq_rate = self.seq_rate_in(tl, s.id).map(|r| (r.0, r.3)); s.seq_path = self.seq(s.id).map(Seq::pattern); // STRIASEQPATH (SR9144): the opened pattern rides the save (file tail); STRIASEQFACE (SR9088): the effective rate (a face word's, else the open rate)
+                s.seq_rate = self.seq_rate_in(tl, s.id).map(|r| (r.0, r.3)); s.seq_path = self.seq(s.id).map(Seq::pattern); s.seq_size = self.seq(s.id).map(|q| (q.w, q.h)); // STRIASEQRELINKUNDO (SR9196): the open frame size rides the SEQPATH line; STRIASEQPATH (SR9144): the opened pattern rides the save (file tail); STRIASEQFACE (SR9088): the effective rate (a face word's, else the open rate)
             }
         }
         out
@@ -2700,14 +2700,14 @@ impl Sources {
     /// absolute pattern ([`Seq::pattern`]) on success, the reel's `seq_lost` entry dropped. Refused by name, the old reel
     /// kept as it was: `no such reel`; `not an image sequence` (a title, or a reel neither opened nor named by the
     /// document's SEQPATH); `add_sequence`'s refusal; `<n> ticks of files, the reel is <d>` (the length at the effective
-    /// rate against the model's `duration`); `<w>x<h> frames, the reel is <ow>x<oh>` (only when an old reel was open: the
-    /// model keeps no frame size).
+    /// rate against the model's `duration`); `<w>x<h> frames, the reel is <ow>x<oh>` (against the old open reel, else the
+    /// model's `seq_size`, STRIASEQRELINKUNDO SR9196).
     pub fn seq_relink(&mut self, tl: &Timeline, id: SourceId, pattern: &str) -> Result<String, String> {
         let s = tl.source(id).ok_or_else(|| String::from("no such reel"))?;
         if s.title.is_some() || (self.seq(id).is_none() && s.seq_path.is_none()) {
             return Err(String::from("not an image sequence"));
         }
-        let old = self.seqs.iter().position(|q| q.0 == id).map(|i| self.seqs.remove(i));
+        let old = self.seqs.iter().position(|q| q.0 == id).map(|i| self.seqs.remove(i)); self.seq_base_keep(id, s.seq_path.is_none(), old.as_ref().map(|o| o.1.pattern())); // STRIASEQRELINKUNDO (SR9196): the pattern an undo returns a model-less reel to (file tail)
         let why = match self.add_sequence(id, pattern) {
             Err(e) => Some(format!("{e}")),
             Ok(()) => {
@@ -2716,7 +2716,7 @@ impl Sources {
                 if len != s.duration {
                     Some(format!("{len} ticks of files, the reel is {}", s.duration))
                 } else {
-                    old.as_ref().filter(|o| (o.1.w, o.1.h) != (q.w, q.h)).map(|o| format!("{}x{} frames, the reel is {}x{}", q.w, q.h, o.1.w, o.1.h))
+                    old.as_ref().map(|o| (o.1.w, o.1.h)).or(s.seq_size).filter(|&o| o != (q.w, q.h)).map(|(ow, oh)| format!("{}x{} frames, the reel is {ow}x{oh}", q.w, q.h)) // STRIASEQRELINKUNDO (SR9196): a lost reel against the document's size
                 }
             }
         };
@@ -2857,5 +2857,44 @@ impl Sources {
             self.seq_retry(*id);
         }
         self.seqs.len()
+// ---- STRIASEQRELINKUNDO (LEDGER SR9196): the open files follow an undone or redone pattern (named tail block) ----
+// After an undo or redo that changes a sequence reel's `seq_path`, the face reopens the reel from the model's pattern
+// ([`Sources::seq_reopen`]) through THE document open road ([`Sources::add_doc_sequence`]); a reel the model names no
+// pattern for (opened by `--src` or the `seq` word) returns to the pattern it was open at before its first relink
+// (`seq_base`, kept by [`Sources::seq_relink`]). A refused reopen leaves the reel lost, as at load, so the picture
+// matches the document. The rate needs no reopen: [`Sources::seq_rate_in`] already follows the model's.
+
+impl Sources {
+    /// STRIASEQRELINKUNDO: keep `pattern` as source `id`'s base when the model names no pattern (`model_none`) and the reel
+    /// has no base yet (the first relink's old pattern wins).
+    fn seq_base_keep(&mut self, id: SourceId, model_none: bool, pattern: Option<String>) {
+        if let Some(p) = pattern.filter(|_| model_none && !self.seq_base.iter().any(|b| b.0 == id)) {
+            self.seq_base.push((id, p));
+        }
+    }
+    /// STRIASEQRELINKUNDO: reopen source `s` (the model after an undo or redo) at its pattern: the model's `seq_path`, read
+    /// against the document `doc`'s folder when there is one ([`seq_doc_resolve`]), else the reel's base; nothing to do
+    /// without either. Through [`Sources::add_doc_sequence`]; the reel's old `seq_lost` entry dropped first. A refusal
+    /// drops the open reel too (the reel reads lost) and is returned as its `seq_lost` entry `<reel>: <why>`.
+    pub fn seq_reopen(&mut self, s: &timeline_core::Source, doc: Option<&std::path::Path>) -> Result<(), String> {
+        let want = match (&s.seq_path, doc) {
+            (Some(_), Some(d)) => seq_doc_resolve(s, d),
+            (Some(_), None) => s.clone(),
+            (None, _) => {
+                let Some(b) = self.seq_base.iter().find(|b| b.0 == s.id).map(|b| b.1.clone()) else { return Ok(()) };
+                let mut c = s.clone();
+                c.seq_path = Some(b);
+                c
+            }
+        };
+        let tag = format!("{}: ", s.reel);
+        self.seq_lost.retain(|l| !l.starts_with(&tag));
+        match self.add_doc_sequence(&want) {
+            Some(false) => {
+                self.seqs.retain(|q| q.0 != s.id);
+                Err(self.seq_lost.iter().find(|l| l.starts_with(&tag)).cloned().unwrap_or_else(|| format!("{}lost", tag)))
+            }
+            _ => Ok(()),
+        }
     }
 }

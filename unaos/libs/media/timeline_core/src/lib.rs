@@ -85,7 +85,7 @@ pub struct Source {
     /// NLESIZEPOLICY (SR394): how a frame of another size than the reel's first fills it ([`SizePolicy::Letterbox`] by default).
     pub size_policy: SizePolicy,
     /// STRIATITLECLIP (SR828): a generated title card's text (`None`: a media reel; an LF is a line break, STRIAFREEZETHREE SR9029); `edl` keeps it as `* UNA TITLE`.
-    pub title: Option<String>, pub title_style: TitleStyle, pub seq_rate: Option<(u64, u64)>, pub seq_holes: bool, pub seq_path: Option<String>, // STRIAFREEZETHREE (SR9029): the title's size / alignment / ink (DEFAULT: today's look; `* UNA TITLESTYLE`); STRIASEQRATEEDL (SR9053): an image-sequence reel's own frames a second as reduced (n, d) (`None`: unset); `edl` keeps it as `* UNA SEQRATE`; STRIASEQHOLES (SR9137): a sequence reel plays through a missing file by holding the last present one (`false`: refused by name, the default); `edl` keeps it as `* UNA SEQHOLES`; STRIASEQPATH (SR9144): an image-sequence reel's pattern, `edl` keeps it as `* UNA SEQPATH`
+    pub title: Option<String>, pub title_style: TitleStyle, pub seq_rate: Option<(u64, u64)>, pub seq_holes: bool, pub seq_path: Option<String>, pub seq_size: Option<(u32, u32)>, // STRIAFREEZETHREE (SR9029): the title's size / alignment / ink (DEFAULT: today's look; `* UNA TITLESTYLE`); STRIASEQRATEEDL (SR9053): an image-sequence reel's own frames a second as reduced (n, d) (`None`: unset); `edl` keeps it as `* UNA SEQRATE`; STRIASEQHOLES (SR9137): a sequence reel plays through a missing file by holding the last present one (`false`: refused by name, the default); `edl` keeps it as `* UNA SEQHOLES`; STRIASEQPATH (SR9144): an image-sequence reel's pattern, `edl` keeps it as `* UNA SEQPATH`; STRIASEQRELINKUNDO (SR9196): a sequence reel's frame size, `edl` keeps it on `* UNA SEQPATH` as `WxH` (`None`: unknown)
     pub marks: (Option<i64>, Option<i64>), // STRIASOURCEMARKSDOC (SR9180): the reel's own source in / out, the document's (`* UNA SRCMARK`; file tail)
 }
 
@@ -484,7 +484,7 @@ impl Timeline {
     /// Add a source (builder); its id is its index.
     pub fn add_source(&mut self, reel: &str, duration: i64) -> SourceId {
         let id = SourceId(self.sources.len() as u32);
-        self.sources.push(Source { id, reel: String::from(reel), duration, size_policy: SizePolicy::Letterbox, title: None, title_style: TitleStyle::DEFAULT, seq_rate: None, seq_holes: false, seq_path: None, marks: (None, None) }); // STRIASEQRATEEDL (SR9053): no sequence rate; STRIASEQHOLES (SR9137): holes refused; STRIASEQPATH (SR9144): no pattern
+        self.sources.push(Source { id, reel: String::from(reel), duration, size_policy: SizePolicy::Letterbox, title: None, title_style: TitleStyle::DEFAULT, seq_rate: None, seq_holes: false, seq_path: None, marks: (None, None), seq_size: None }); // STRIASEQRATEEDL (SR9053): no sequence rate; STRIASEQHOLES (SR9137): holes refused; STRIASEQPATH (SR9144): no pattern; STRIASEQRELINKUNDO (SR9196): no size
         id
     }
     /// Add an empty track (builder); returns its index.
