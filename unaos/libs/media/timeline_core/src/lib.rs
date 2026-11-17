@@ -6531,5 +6531,66 @@ impl Timeline {
             return Err(EditError::NoClip);
         }
         Ok(tl)
+
+// ---- STRIAREVERSEORDER (LEDGER SR9260): a run of clips reverses its order inside its span (named tail block) ----
+// Clips `lo..hi` of one track (at least two) reverse their order inside the span `S..E` they fill: each clip lands at
+// `S + E - end` (a mirror of the run), so the first clip ends last, each gap keeps its place in the mirrored order and
+// the span is kept; fields ride (`Clip { at, ..c }`). Built on `swap_runs`'s shape: `lift_many` + Overwrite `place`s on
+// a BARE copy (no transitions, no explicit audio crossfades), then `retarget_transitions` for every record OUTSIDE the
+// run (the source-edge matcher cannot find an inner cut: its two clips trade sides), and the records strictly INSIDE the
+// run mirror by tick (`S + E - at`, fields kept). A butted pair mirrors to a butted pair, so `validate` (the mirrored
+// cut's handle) is the one gate and any refusal there refuses the word whole as `EditError::Swap`. Refused by name
+// (`reverse_pinned`, `Swap`): a transition or fade on the run edges, an inner black transition, an inner DERIVED audio
+// crossfade (owed NLE-CLIP-REVERSE-EDGE / NLE-CLIP-REVERSE-AUDIOPAIR). A derived audio crossfade on another track paired
+// to a mirrored inner video transition is not followed (as `swap_runs`): owed NLE-CLIP-REVERSE-AUDIOPAIR.
+impl Timeline {
+    /// STRIAREVERSEORDER: clips `lo..hi` of `track` reverse their order inside the span they fill (see the block).
+    pub fn reverse_run(&self, track: usize, lo: usize, hi: usize) -> Result<Timeline, EditError> {
+        let t = self.tracks.get(track).ok_or(EditError::NoTrack)?;
+        t.clips.get(lo).ok_or(EditError::NoClip)?;
+        if hi < lo + 2 || hi > t.clips.len() || self.reverse_pinned(track, lo, hi) {
+            return Err(EditError::Swap);
+        }
+        let (s, e) = (t.clips[lo].at, t.clips[hi - 1].end());
+        let inner = |at: i64| s < at && at < e;
+        let mut before = self.clone();
+        before.tracks[track].transitions.retain(|x| !inner(x.at));
+        before.audio_xfades.retain(|x| !(x.track == track && inner(x.at)));
+        let mut bare = self.clone();
+        for tr in &mut bare.tracks {
+            tr.transitions.clear();
+        }
+        bare.audio_xfades.clear();
+        let picks: Vec<(usize, usize)> = (lo..hi).map(|i| (track, i)).collect();
+        let mut tl = bare.lift_many(&picks)?;
+        for c in &t.clips[lo..hi] {
+            tl = tl.place(track, Clip { at: s + e - c.end(), ..*c }, Mode::Overwrite)?;
+        }
+        tl.retarget_transitions(&before)?;
+        tl.tracks[track].transitions.extend(t.transitions.iter().filter(|x| inner(x.at)).map(|x| Transition { at: s + e - x.at, ..*x }));
+        tl.tracks[track].transitions.sort_by_key(|x| x.at);
+        tl.audio_xfades.extend(self.audio_xfades.iter().filter(|x| x.track == track && inner(x.at)).map(|x| AudioXfade { at: s + e - x.at, ..*x }));
+        tl.audio_xfades.sort_by_key(|x| (x.track, x.at));
+        tl.validate().map_err(|_| EditError::Swap)?;
+        Ok(tl)
+    }
+
+    /// STRIAREVERSEORDER: true when run `lo..hi` of `track` cannot mirror: video, a transition AT the run's start or end
+    /// or a from / to black one inside it; audio, a fade on the edge heads `lo` / `hi`, any fade to silence in the run,
+    /// or a DERIVED crossfade on an inner head (its video partner does not move; an explicit one mirrors).
+    fn reverse_pinned(&self, track: usize, lo: usize, hi: usize) -> bool {
+        let Some(t) = self.tracks.get(track) else { return false };
+        let (Some(first), Some(last)) = (t.clips.get(lo), t.clips.get(hi - 1)) else { return false };
+        let (s, e) = (first.at, last.end());
+        match t.kind {
+            Kind::Video => t.transitions.iter().any(|x| x.at == s || x.at == e || (s < x.at && x.at < e && (x.from_black || x.to_black))),
+            Kind::Audio => {
+                [lo, hi].iter().any(|&ci| self.crossfade_at(track, ci).is_some())
+                    || (lo..hi).any(|ci| self.fade_to_silence(track, ci).is_some())
+                    || (lo + 1..hi).any(|ci| {
+                        self.crossfade_at(track, ci).is_some() && !self.audio_xfades.iter().any(|x| x.track == track && x.at == t.clips[ci].at)
+                    })
+            }
+        }
     }
 }

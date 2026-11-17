@@ -5797,4 +5797,75 @@ fn striaselectmarks_refusals() {
     assert_eq!(st.verb("select-marks touch x"), None);
     assert_eq!(EditError::NoMarks.to_string(), "no in or out mark is set");
     println!("striaselectmarks: refusals by name: {}", EditError::NoMarks);
+
+// ---- STRIAREVERSEORDER (LEDGER SR9260): a run of clips reverses its order inside its span (named tail block) ----
+
+/// The run A[0,10)@0 (-6 dB), B[20,30)@12, C = A[40,45)@33 mirrors inside 0..38: C@0, B@16, A@28 with its gain; the gaps
+/// (11, 2) keep their places in the mirrored order, the span is kept, and reversing again is the original.
+#[test]
+fn striareverseorder_mirrors_run_keeps_span_and_gaps() {
+    let (g, a, b) = swapmore_three();
+    let r = g.reverse_run(0, 0, 3).unwrap();
+    assert_eq!(r.tracks[0].clips, vec![Clip::new(a, 40, 45, 0), Clip::new(b, 20, 30, 16), Clip::new(a, 0, 10, 28).gained(-600)]);
+    assert_eq!(r.end(), g.end(), "the run keeps its span");
+    assert_eq!(r.reverse_run(0, 0, 3).unwrap(), g, "reversing again is the original");
+    let sub = g.reverse_run(0, 1, 3).unwrap();
+    assert_eq!(sub.tracks[0].clips, vec![Clip::new(a, 0, 10, 0).gained(-600), Clip::new(a, 40, 45, 12), Clip::new(b, 20, 30, 28)]);
+    assert_eq!(g.reverse_run(0, 0, 1), Err(EditError::Swap), "one clip");
+    assert_eq!(g.reverse_run(0, 0, 4), Err(EditError::Swap), "past the track");
+    assert_eq!(g.reverse_run(0, 3, 5), Err(EditError::NoClip));
+    assert_eq!(g.reverse_run(5, 0, 2), Err(EditError::NoTrack));
+    println!("striareverseorder: C@0, B@16, A@28 over span 0..38");
+}
+
+/// Butted A|B with a dissolve on their cut: reversed, the dissolve sits on the mirrored cut B|A (28, fields kept) and
+/// rides back; a mirrored cut whose new outgoing source has no handle, or a transition on the run's head, is `Swap`.
+#[test]
+fn striareverseorder_inner_transition_mirrors_or_refuses() {
+    let (tl, a, b) = base();
+    let mut g = tl.clone();
+    g.tracks[0].clips = vec![Clip::new(a, 0, 10, 0), Clip::new(b, 20, 30, 10), Clip::new(a, 40, 45, 33)];
+    let g = g.add_transition(0, 10, timeline_core::TransitionKind::Dissolve, 5).unwrap();
+    let x0 = g.tracks[0].transitions[0];
+    let r = g.reverse_run(0, 0, 3).unwrap();
+    assert_eq!(r.tracks[0].clips, vec![Clip::new(a, 40, 45, 0), Clip::new(b, 20, 30, 18), Clip::new(a, 0, 10, 28)]);
+    assert_eq!(r.tracks[0].transitions, vec![timeline_core::Transition { at: 28, ..x0 }], "the inner cut's transition mirrors");
+    assert_eq!(r.reverse_run(0, 0, 3).unwrap(), g, "and mirrors back");
+    let mut h = tl.clone();
+    h.tracks[0].clips = vec![Clip::new(a, 0, 10, 0), Clip::new(b, 50, 60, 10), Clip::new(a, 40, 45, 33)];
+    let h = h.add_transition(0, 10, timeline_core::TransitionKind::Dissolve, 5).unwrap();
+    assert_eq!(h.reverse_run(0, 0, 3), Err(EditError::Swap), "B[50,60) has no handle as the mirrored outgoing");
+    let head = g.add_transition_from_black(0, 0, timeline_core::TransitionKind::Dissolve, 5).unwrap();
+    assert_eq!(head.reverse_run(0, 0, 3), Err(EditError::Swap), "a transition on the run's head");
+    println!("striareverseorder: dissolve 10 -> 28 on the mirrored cut");
+}
+
+/// `reverse-order` is ONE undo step, the set keeps its indices and the primary follows its clip; nothing selected is
+/// `NoClip`; one clip, a hole and two tracks are `Swap`.
+#[test]
+fn striareverseorder_word_one_undo_step() {
+    use timeline_core::editor::EditorState;
+    let (mut g, a, _) = swapmore_three();
+    g.tracks[1].clips = vec![Clip::new(a, 0, 10, 0)];
+    g.validate().unwrap();
+    let mut st = EditorState::new(g.clone());
+    assert_eq!(st.verb("reverse-order"), Some(Err(EditError::NoClip)), "nothing selected");
+    st.select(0, 0).unwrap();
+    assert_eq!(st.verb("reverse-order"), Some(Err(EditError::Swap)), "one clip");
+    st.select_many(&[(0, 0), (0, 1), (0, 2)], false);
+    let d0 = st.undo_depth();
+    assert_eq!(st.verb("reverse-order"), Some(Ok(())));
+    assert_eq!(st.timeline, g.reverse_run(0, 0, 3).unwrap());
+    assert_eq!((st.undo_depth(), st.set.clone(), st.selection), (d0 + 1, vec![(0, 0), (0, 1), (0, 2)], Some((0, 2))));
+    assert_eq!(st.verb("reverse-order"), Some(Ok(())));
+    assert_eq!(st.timeline, g);
+    assert_eq!((st.undo_depth(), st.selection), (d0 + 2, Some((0, 0))));
+    st.select_many(&[(0, 0), (0, 2)], false);
+    assert_eq!(st.verb("reverse-order"), Some(Err(EditError::Swap)), "a hole in the run");
+    st.select_many(&[(0, 0), (1, 0)], false);
+    assert_eq!(st.verb("reverse-order"), Some(Err(EditError::Swap)), "two tracks");
+    assert_eq!(st.undo_depth(), d0 + 2);
+    assert!(st.undo());
+    assert_eq!(st.timeline, g.reverse_run(0, 0, 3).unwrap());
+    println!("striareverseorder: a run of three, two undo steps");
 }
