@@ -10425,7 +10425,7 @@ impl EditorState {
 // playhead, through `EditorState::move_selected` (`Timeline::move_clip`, ONE commit; a transition retargets or refuses
 // `EditError::Transition`, an overlap `EditError::Overlap`, a negative `at` `EditError::Negative`, as that op does).
 // Already centered: nothing commits. Refused by name: nothing selected `EditError::Center`. A set centers its primary
-// only (owed NLE-CLIP-CENTER-SET).
+// and its set by the same delta through move_set (STRIACLIPCENTERMORE SR9346).
 impl EditorState {
     /// STRIACLIPCENTER: the primary selected clip moved so its middle sits at the playhead, one commit (none when it
     /// already does).
@@ -10436,7 +10436,7 @@ impl EditorState {
         if to == c.at {
             return Ok(());
         }
-        self.move_selected(track, to)
+        if self.set.len() > 1 { self.move_set(to - c.at) } else { self.move_selected(track, to) } // STRIACLIPCENTERMORE (SR9346): a set moves whole by the primary's delta (file tail)
     }
     /// STRIACLIPCENTER: the `clip-center` word of [`EditorState::verb`]; `None` for any other word.
     fn center_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {

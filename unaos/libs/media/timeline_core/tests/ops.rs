@@ -7629,4 +7629,34 @@ fn striaalignendhere_refusals() {
     assert_eq!(st.verb("align-end-here"), Some(Err(EditError::Negative)));
     assert_eq!((st.timeline.clone(), st.undo_depth()), (tl, 0), "a refused align changes nothing");
     println!("striaalignendhere: AlignNone x2, Negative refused whole");
+
+// ---- STRIACLIPCENTERMORE (LEDGER SR9346): a selected set centers whole by its primary's delta (named tail block) ----
+
+/// base()'s V1 B[20,30)@10 (the primary) and an A1 clip @20 selected together: `clip-center` at playhead 20 moves both
+/// by B's delta 5 (B@15, A1@25) as ONE undo step, the set and the primary following; a second word commits nothing; at
+/// playhead 5 B would land on A and the whole set refuses `EditError::Overlap` with the timeline unchanged; undo restores.
+#[test]
+fn striaclipcentermore_set_moves_whole_by_the_primary_delta() {
+    use timeline_core::editor::EditorState;
+    let (mut tl, a, _) = base();
+    tl.tracks[1].clips = vec![Clip::new(a, 0, 10, 20)];
+    tl.validate().unwrap();
+    let mut st = EditorState::new(tl.clone());
+    st.select(1, 0).unwrap();
+    st.select_add(0, 1).unwrap();
+    assert_eq!(st.selection, Some((0, 1)));
+    st.seek(20);
+    assert_eq!(st.verb("clip-center"), Some(Ok(())));
+    assert_eq!(st.undo_depth(), 1);
+    assert_eq!((st.timeline.tracks[0].clips[1].at, st.timeline.tracks[1].clips[0].at), (15, 25));
+    assert_eq!((st.selection, st.set.clone()), (Some((0, 1)), vec![(0, 1), (1, 0)]), "the set and the primary follow");
+    assert_eq!(st.verb("clip-center"), Some(Ok(())));
+    assert_eq!(st.undo_depth(), 1, "already centered: no commit");
+    let before = st.timeline.clone();
+    st.seek(5);
+    assert_eq!(st.verb("clip-center"), Some(Err(EditError::Overlap)));
+    assert_eq!(st.timeline, before);
+    assert!(st.undo());
+    assert_eq!(st.timeline, tl);
+    println!("striaclipcentermore: set B@10 + A1@20 -> 15 + 25 at playhead 20; overlap refused whole");
 }

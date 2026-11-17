@@ -23263,4 +23263,34 @@ fn striamarksall_word_note() {
     assert_eq!(empty.last_error.take(), Some(format!("marks-all: {}", timeline_core::EditError::EmptyProgramme)));
     assert_eq!(empty.state.timeline.marks, (None, None), "a refused word leaves the marks");
     println!("striamarksall: (5,15) -> 00:00:00:00 .. 00:00:01:10; empty programme refused");
+// ---- STRIACLIPCENTERMORE (LEDGER SR9346): `clip-center` on a set and its note (named tail block) ----
+
+/// synth_fixture's two A[23,33)@25 clips (V1 and A1, A1's the primary) at playhead 31 both move to 26 as one undo step
+/// and the message row notes `clip-center: 00:00:01:01`; the V1 one alone at 28 (back to 23) notes `00:00:00:23`; nothing selected keeps
+/// SR9323's refusal in `last_error` and notes nothing.
+#[test]
+fn striaclipcentermore_face_set_and_note() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.select(0, 2).unwrap();
+    face.state.select_add(1, 2).unwrap();
+    face.state.seek(31);
+    let d0 = face.state.undo_depth();
+    assert!(face.verb("clip-center"));
+    assert_eq!(face.last_error, None);
+    assert_eq!((face.state.timeline.tracks[0].clips[2].at, face.state.timeline.tracks[1].clips[2].at, face.state.undo_depth()), (26, 26, d0 + 1));
+    assert_eq!(face.message_text().as_deref(), Some("clip-center: 00:00:01:01"));
+    face.note = None;
+    face.state.select(0, 2).unwrap();
+    face.state.seek(28);
+    assert!(face.verb("clip-center"));
+    assert_eq!(face.state.timeline.tracks[0].clips[2].at, 23);
+    assert_eq!(face.message_text().as_deref(), Some("clip-center: 00:00:00:23"));
+    face.note = None;
+    face.state.deselect();
+    assert!(face.verb("clip-center"));
+    assert_eq!(face.last_error.take().as_deref(), Some("clip-center: clip-center needs a selected clip"));
+    assert_eq!(face.note, None);
+    println!("striaclipcentermore: set A@25 -> 26 note clip-center: 00:00:01:01; one clip A@26 -> 23 note 00:00:00:23");
 }
