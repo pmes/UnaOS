@@ -450,6 +450,10 @@ pub enum EditError {
     NoMarks,
     NoMarks, // STRIASELECTMARKS (SR9262): select-marks with no in or out mark set
     SplitEvery, // STRIASPLITEVERY (SR9259): `split-every` with a length under 1 tick, a bad argument, or past SPLIT_EVERY_MAX pieces
+    /// STRIAEXTRACTMARKS (SR9263): a range edit with nothing between its ticks (or `in >= out`).
+    Range,
+    /// STRIAEXTRACTMARKS (SR9263): a range edit over the marks with the in or the out mark unset.
+    NoMarks,
 }
 
 impl core::fmt::Display for EditError {
@@ -493,6 +497,7 @@ impl core::fmt::Display for EditError {
             EditError::SnapshotName => "a snapshot name holds no ':' or ',' (the witness splits on them)",
             EditError::NoMarks => "no in or out mark is set",
             EditError::SplitEvery => "split-every: a length of 1 tick or more, at most 256 pieces",
+            EditError::Range => "lift / extract needs the in and out marks around some material",
         })
     }
 }
@@ -6665,5 +6670,61 @@ impl Timeline {
         tl.audio_xfades.push(AudioXfade { at, ..x });
         tl.audio_xfades.sort_by_key(|y| (y.track, y.at));
         tl.validate_audio_xfades().map_err(|_| EditError::Swap)
+
+// ---- STRIAEXTRACTMARKS (LEDGER SR9263): lift / extract a tick range on every track (named tail block) ----
+// `lift_range(a, b)` cuts every clip strictly spanning `a` or `b` (`split`, so a cut that eats a transition's room is
+// refused `Handle` by `validate`) and lifts every clip inside `a..b` on every track as ONE `lift_many` (a transition or an
+// explicit audio crossfade on a lifted edge is refused `Transition` by name). `extract_range` then closes the hole on
+// EVERY track by `b - a` (sync kept): `move_pair`'s road, the later clips moved by `move_many` on a bare copy and the
+// transitions / audio crossfades carried by ONE `retarget_transitions`, then `validate`. Every refusal leaves `self` as
+// it was (the ops are pure). Nothing inside `a..b` (or `a >= b`, or a negative `a`) is `EditError::Range`.
+impl Timeline {
+    /// STRIAEXTRACTMARKS: remove ticks `a..b` from every track, leaving the gap (clips spanning `a` or `b` cut there first).
+    pub fn lift_range(&self, a: i64, b: i64) -> Result<Timeline, EditError> {
+        if a < 0 || a >= b {
+            return Err(EditError::Range);
+        }
+        let mut tl = self.clone();
+        for k in 0..tl.tracks.len() {
+            for t in [a, b] {
+                if tl.tracks[k].clips.iter().any(|c| c.at < t && t < c.end()) {
+                    tl = tl.split(k, t)?;
+                }
+            }
+        }
+        let picks: Vec<(usize, usize)> = tl
+            .tracks
+            .iter()
+            .enumerate()
+            .flat_map(|(k, tr)| tr.clips.iter().enumerate().filter(|(_, c)| c.at >= a && c.end() <= b).map(move |(i, _)| (k, i)))
+            .collect();
+        if picks.is_empty() {
+            return Err(EditError::Range);
+        }
+        tl.lift_many(&picks)
+    }
+
+    /// STRIAEXTRACTMARKS: [`Timeline::lift_range`], then every clip at or after `b` on every track moves earlier by `b - a`
+    /// (the gap closed on all tracks at once, so they stay in sync), its transitions and audio crossfades with it.
+    pub fn extract_range(&self, a: i64, b: i64) -> Result<Timeline, EditError> {
+        let lifted = self.lift_range(a, b)?;
+        let later: Vec<(usize, usize)> = lifted
+            .tracks
+            .iter()
+            .enumerate()
+            .flat_map(|(k, tr)| tr.clips.iter().enumerate().filter(|(_, c)| c.at >= b).map(move |(i, _)| (k, i)))
+            .collect();
+        if later.is_empty() {
+            return Ok(lifted);
+        }
+        let mut bare = lifted.clone();
+        for tr in &mut bare.tracks {
+            tr.transitions.clear();
+        }
+        bare.audio_xfades.clear();
+        let mut tl = bare.move_many(&later, a - b)?;
+        tl.retarget_transitions(&lifted)?;
+        tl.validate()?;
+        Ok(tl)
     }
 }

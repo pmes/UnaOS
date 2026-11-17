@@ -21193,4 +21193,29 @@ fn striareverseorder_face_word() {
     assert!(face.verb("reverse-order"));
     assert_eq!(face.last_error.take(), Some(format!("reverse-order: {}", EditError::Swap)));
     println!("striareverseorder: V1 run of three mirrored over 0..35");
+
+// ---- STRIAEXTRACTMARKS (LEDGER SR9263): `lift-marks` / `extract-marks` on the transport (named tail block) ----
+
+/// Both words are VERBS before `help`; with no marks the face names `NoMarks` and nothing moves; with marks 5..15 on the
+/// fixture `lift-marks` is taken without error, dirties the document and equals `Timeline::lift_range(5, 15)`.
+#[test]
+fn striaextractmarks_face_words() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, VERBS, synth_fixture};
+    let pos = |w: &str| VERBS.iter().position(|v| *v == w);
+    assert!(pos("lift-marks").is_some_and(|i| pos("extract-marks").is_some_and(|j| i < j && Some(j) < pos("help"))));
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    assert!(face.verb("extract-marks"));
+    assert_eq!(face.last_error.take(), Some(format!("extract-marks: {}", timeline_core::EditError::NoMarks)));
+    assert_eq!(face.state.timeline, tl0);
+    let marked = tl0.set_marks((Some(5), Some(15))).unwrap();
+    let (_, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(marked.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    assert!(face.verb("lift-marks"));
+    assert_eq!(face.last_error.take(), None);
+    assert!(face.dirty());
+    assert_eq!(face.state.timeline, marked.lift_range(5, 15).unwrap());
+    let (a, b) = (SourceId(0), SourceId(1));
+    assert_eq!(face.state.timeline.tracks[0].clips, vec![Clip::new(a, 13, 18, 0), Clip::new(b, 5, 10, 15), Clip::new(a, 23, 33, 25)]);
+    println!("striaextractmarks: lift-marks 5..15 -> V1 {:?}", face.state.timeline.tracks[0].clips);
 }

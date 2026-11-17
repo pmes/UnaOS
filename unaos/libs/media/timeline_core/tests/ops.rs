@@ -6011,4 +6011,76 @@ fn striaclipswapaudio_derived_follows_in_two_swaps() {
     let s = v.swap_clips(1, 0).unwrap();
     assert_eq!(s.crossfade_at(1, 1), Some(Crossfade { at: 6, dur: 5, curve: Curve::Linear, partner: Partner::Clip }));
     println!("striaclipswapaudio: derived crossfade back at 6 after the audio swap");
+// ---- STRIAEXTRACTMARKS (LEDGER SR9263): lift / extract a tick range on every track (named tail block) ----
+
+/// base() with A1 A[0,20)@0: V1 A[0,10)@0 B[20,30)@10, A1 A[0,20)@0, both tracks crossing ticks 5 and 15.
+fn striaextractmarks_base() -> Timeline {
+    let (mut tl, a, _) = base();
+    tl.tracks[1].clips = vec![Clip::new(a, 0, 20, 0)];
+    tl.validate().unwrap();
+    tl
+}
+
+/// `lift_range(5, 15)` cuts every clip spanning 5 or 15 and removes what lies between on BOTH tracks, leaving the gap.
+#[test]
+fn striaextractmarks_lift_range_cuts_and_leaves_gaps() {
+    let tl = striaextractmarks_base();
+    let (a, b) = (SourceId(0), SourceId(1));
+    let got = tl.lift_range(5, 15).unwrap();
+    assert_eq!(got.tracks[0].clips, vec![Clip::new(a, 0, 5, 0), Clip::new(b, 25, 30, 15)]);
+    assert_eq!(got.tracks[1].clips, vec![Clip::new(a, 0, 5, 0), Clip::new(a, 15, 20, 15)]);
+    assert_eq!(got.end(), 20);
+    println!("striaextractmarks: lift 5..15 -> V1 {:?}", got.tracks[0].clips);
+}
+
+/// `extract_range(5, 15)` also closes the gap by 10 on every track, so V1 and A1 stay in sync.
+#[test]
+fn striaextractmarks_extract_range_closes_every_track() {
+    let tl = striaextractmarks_base();
+    let (a, b) = (SourceId(0), SourceId(1));
+    let got = tl.extract_range(5, 15).unwrap();
+    assert_eq!(got.tracks[0].clips, vec![Clip::new(a, 0, 5, 0), Clip::new(b, 25, 30, 5)]);
+    assert_eq!(got.tracks[1].clips, vec![Clip::new(a, 0, 5, 0), Clip::new(a, 15, 20, 5)]);
+    assert_eq!(got.end(), 10);
+    println!("striaextractmarks: extract 5..15 -> end {}", got.end());
+}
+
+/// Refused by name, nothing changed: an empty or inverted range and a range with nothing in it are `Range`; a lift
+/// across a transitioned cut is the model's `Transition`.
+#[test]
+fn striaextractmarks_refusals() {
+    let tl = striaextractmarks_base();
+    assert_eq!(tl.lift_range(5, 5), Err(EditError::Range));
+    assert_eq!(tl.extract_range(15, 5), Err(EditError::Range));
+    assert_eq!(tl.lift_range(40, 50), Err(EditError::Range));
+    let x = tl.add_transition(0, 10, timeline_core::TransitionKind::Dissolve, 2).unwrap();
+    assert_eq!(x.lift_range(5, 15), Err(EditError::Transition));
+    assert_eq!(x.extract_range(5, 15), Err(EditError::Transition));
+    println!("striaextractmarks: refusals {} / {}", EditError::Range, EditError::Transition);
+}
+
+/// The editor's words: no marks is `NoMarks` and commits nothing; nothing between is `Range`; `extract-marks` over
+/// marks 5..15 is ONE undo step, keeps the in mark and clears the out; undo restores.
+#[test]
+fn striaextractmarks_editor_words() {
+    use timeline_core::editor::EditorState;
+    let tl = striaextractmarks_base();
+    let mut st = EditorState::new(tl.clone());
+    assert_eq!(st.verb("lift-marks"), Some(Err(EditError::NoMarks)));
+    assert_eq!(st.verb("extract-marks"), Some(Err(EditError::NoMarks)));
+    assert_eq!(st.undo_depth(), 0);
+    let mut st = EditorState::new(tl.set_marks((Some(40), Some(50))).unwrap());
+    assert_eq!(st.verb("lift-marks"), Some(Err(EditError::Range)));
+    assert_eq!(st.undo_depth(), 0);
+    let marked = tl.set_marks((Some(5), Some(15))).unwrap();
+    let mut st = EditorState::new(marked.clone());
+    assert_eq!(st.verb("extract-marks"), Some(Ok(())));
+    assert_eq!(st.undo_depth(), 1);
+    assert_eq!(st.timeline, marked.extract_range(5, 15).unwrap().set_marks((Some(5), None)).unwrap());
+    assert_eq!(st.timeline.marks, (Some(5), None));
+    assert!(st.undo());
+    assert_eq!(st.timeline, marked);
+    assert_eq!(st.verb("lift-marks"), Some(Ok(())));
+    assert_eq!((st.timeline.marks, st.undo_depth()), ((Some(5), Some(15)), 1));
+    println!("striaextractmarks: editor words, one undo step each");
 }
