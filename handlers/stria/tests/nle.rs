@@ -4626,3 +4626,60 @@ fn striamarkerfind_none_and_usage() {
     assert_eq!(f.state.undo_depth(), 0);
     println!("striamarkerfind: none noted, bare refused");
 }
+
+// ---- STRIAMARKERFINDNEXT (LEDGER SR9573): marker-find-next / marker-find-prev on the face (named tail block) ----
+
+/// The fixture's markers: 5 `Scene A`, 12 `Other`, 20 `scene B`, 50 `Late scene` (past the end, 35).
+fn striamarkerfindnext_face() -> Face {
+    let mut f = striamarkerjumpkeys_face();
+    f.state.timeline = f.state.timeline.mark(50, "Late scene").unwrap().mark(5, "Scene A").unwrap().mark(20, "scene B").unwrap().mark(12, "Other").unwrap();
+    f
+}
+
+/// next / prev land on the next / previous marker whose name holds the text (ASCII case ignored) through the one seek
+/// and leave the marker-info note; a marker past the end is skipped; no match is refused by name and moves nothing; no
+/// undo step, not dirty, the marks and the selection kept.
+#[test]
+fn striamarkerfindnext_steps_both_ways() {
+    let mut f = striamarkerfindnext_face();
+    f.state.seek(0);
+    let (tl, depth, marks, sel, dirty) = (f.state.timeline.clone(), f.state.undo_depth(), f.marks(), f.state.selection, f.dirty());
+    for (v, ph, note, err) in [
+        ("marker-find-next scene", 5, Some("marker-info: Scene A at 00:00:00:05, 1 of 4"), None),
+        ("marker-find-next scene", 20, Some("marker-info: scene B at 00:00:00:20, 3 of 4"), None),
+        ("marker-find-next scene", 20, None, Some("marker-find-next scene: no marker after 00:00:00:20 holds 'scene'")),
+        ("  marker-find-prev   SCENE  ", 5, Some("marker-info: Scene A at 00:00:00:05, 1 of 4"), None),
+        ("marker-find-prev SCENE", 5, None, Some("marker-find-prev SCENE: no marker before 00:00:00:05 holds 'SCENE'")),
+    ] {
+        let (_, _) = (f.note.take(), f.last_error.take());
+        assert!(f.verb(v), "{v}");
+        assert_eq!(f.state.playhead, ph, "{v}");
+        assert_eq!(f.note.as_deref(), note, "{v}");
+        assert_eq!(f.last_error.as_deref(), err, "{v}");
+        assert_eq!((f.state.undo_depth(), f.dirty(), f.marks(), f.state.selection), (depth, dirty, marks, sel), "{v}");
+        assert_eq!(f.state.timeline, tl, "{v}");
+    }
+    println!("striamarkerfindnext: stepped both ways, past the end skipped, no wrap");
+}
+
+/// Both words sit before `help`; the bare and blank words are refused by name; `marker-find-nextx` is not a word; the
+/// parent `marker-find <text>` keeps its note through the lifted name test.
+#[test]
+fn striamarkerfindnext_usage_and_guard() {
+    let help = VERBS.iter().position(|v| *v == "help").unwrap();
+    for w in ["marker-find-prev", "marker-find-next"] {
+        assert!(VERBS.iter().position(|v| *v == w).is_some_and(|i| i < help), "{w} before help");
+    }
+    let mut f = striamarkerfindnext_face();
+    f.state.seek(7);
+    for (v, w) in [("marker-find-next", "marker-find-next"), ("marker-find-next   ", "marker-find-next"), ("marker-find-prev", "marker-find-prev")] {
+        assert!(f.verb(v), "{v}");
+        assert_eq!(f.last_error.take(), Some(format!("{w}: usage: {w} <text>")), "{v}");
+        assert_eq!(f.state.playhead, 7, "{v}");
+    }
+    assert!(!f.verb("marker-find-nextx"));
+    assert!(f.verb("marker-find scene"));
+    assert_eq!(f.note.take().as_deref(), Some("marker-find scene: 3 markers: Scene A at 00:00:00:05, scene B at 00:00:00:20, Late scene at 00:00:02:00"));
+    assert_eq!((f.state.playhead, f.state.undo_depth()), (7, 0));
+    println!("striamarkerfindnext: bare refused, the parent's word kept");
+}
