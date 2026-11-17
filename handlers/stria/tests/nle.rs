@@ -22557,7 +22557,7 @@ fn striatransitionstepmore_face() -> Face {
 /// write the step note for the edge they select.
 #[test]
 fn striatransitionstepmore_transitions_note_counts_kinds() {
-    assert_eq!(&VERBS[VERBS.len() - 2..], &["transitions", "help"]);
+    assert_eq!(&VERBS[VERBS.len() - 4..VERBS.len() - 2], &["transitions", "transition-first"]); // STRIATRANSITIONEDGEKEYS (SR9335): the edge words now sit between `transitions` and help
     let mut face = striatransitionstepmore_face();
     let (d0, ph0) = (face.state.undo_depth(), face.state.playhead);
     assert!(face.verb("transitions"));
@@ -23022,4 +23022,46 @@ fn striamarkselectionnote_face_names_the_span() {
     assert!(face.verb("mark-selection"));
     assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("mark-selection: 0 .. 35")), "no integer fps: ticks");
     println!("striamarkselectionnote: mark-selection / mark-clip -> note naming the span; refusal unchanged");
+}
+
+// ---- STRIATRANSITIONEDGEKEYS (LEDGER SR9335): GTK's Alt+Home / Alt+End send the edge words; the edge words are VERBS (named tail block) ----
+
+/// GTK's `Alt+End` / `Alt+Home` (BrowserKey) select the last / first transition through the VERBS words, the playhead at its
+/// cut and the step note naming it; no undo step, not dirty; as text they are not taken; the help has a row for each.
+#[test]
+fn striatransitionedgekeys_alt_home_end_select_the_edges() {
+    let mut face = striatransitionstepmore_face();
+    let d0 = face.state.undo_depth();
+    assert!(face.on(&bandy::SMessage::BrowserKey("Alt+End".into())));
+    assert_eq!((face.state.transition, face.state.playhead), (Some((0, 1)), 25));
+    assert_eq!(face.note.as_deref(), Some("transition: W001 from black 00:00:00:05 (5 ticks) on V1"));
+    assert!(face.on(&bandy::SMessage::BrowserKey("Alt+Home".into())));
+    assert_eq!((face.state.transition, face.state.playhead), (Some((0, 0)), 10));
+    assert_eq!(face.last_error.take(), None);
+    assert_eq!(face.state.undo_depth(), d0);
+    assert!(!face.dirty());
+    assert!(!face.on(&bandy::SMessage::BrowserText("Alt+Home".into())), "a named key is BrowserKey only");
+    let rows = help_rows();
+    for (k, a) in [("Alt+Home", "transition-first"), ("Alt+End", "transition-last")] {
+        assert!(KEYS.contains(&(k, a)), "{k}");
+        assert!(VERBS.contains(&a), "{a}");
+        assert!(rows.iter().any(|(keys, p)| *p == help_phrase(a) && keys.split(" / ").any(|x| x == k)), "{k} {a}");
+        assert_ne!(help_phrase(a), a, "{a} has a phrase");
+    }
+    println!("striatransitionedgekeys: Alt+Home / Alt+End select the edge transitions");
+}
+
+/// The edge words are the VERBS words right before `help`; on a bare timeline `transition-first` / `transition-last` are
+/// still verbs (true) and refuse into the message row.
+#[test]
+fn striatransitionedgekeys_verbs_pin_and_bare_refusal() {
+    assert_eq!(&VERBS[VERBS.len() - 3..], &["transition-first", "transition-last", "help"]);
+    let (tl, src) = synth_fixture();
+    let mut bare = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+    for w in ["transition-first", "transition-last"] {
+        assert!(bare.verb(w), "{w} is a verb");
+        assert_eq!(bare.last_error.take(), Some(format!("{w}: no transition on the timeline")));
+        assert_eq!(bare.state.transition, None);
+    }
+    println!("striatransitionedgekeys: VERBS tail {:?}", &VERBS[VERBS.len() - 3..]);
 }

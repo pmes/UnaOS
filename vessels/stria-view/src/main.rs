@@ -631,6 +631,7 @@ fn transport() -> TetraNode {
         button("align-here", "Align Here"), // STRIAALIGNMORE (SR9325): every selected clip's start to the playhead
         button("loop-marks", "Loop Marks"), // STRIAPLAYMARKSLOOP (SR9328): the marked range again and again until play / stop / a seek (THE `loop-marks` verb)
         button("in--", "In --"), button("in++", "In ++"), button("out--", "Out --"), button("out++", "Out ++"), // STRIAMARKSNUDGETEN (SR9338): an export mark ten frames earlier / later (THE `in--` ... `out++` verbs)
+        button("transition-first", "Trans |<"), button("transition-last", "Trans >|"), // STRIATRANSITIONEDGEKEYS (SR9335): select the first / last transition, the playhead at its cut (THE `transition-first` / `transition-last` verbs)
         TetraNode::TextField { id: nle_face::HELP_FIELD.into(), placeholder: "find a key".into(), action: quartzite::tetra::TextAction::ConsoleInput, secret: false }, button("headers", "Hdr"), button("label", "Label"), button("loop", "Loop"), button("heal", "Heal"), button("through", "Through"), button("goto-sel", "Go Sel"), button("through-marks", "Thru Marks"), button("goto-edit", "Go Edit"), button("goto-redo", "Go Redo"), button("help", "?"), // STRIAUNDOHISTORY (SR876): the undo history on the message line; NLE5DKEYSHELPBUTTON (SR765): the keys help overlay on / off (THE `help` verb, like `?`); STRIAAUDIOCROSSFADE (SR860): Xfade puts / takes the selected audio clip's head crossfade; STRIAXFADECURVEBUTTON (SR925): Curve swaps its curve linear / equal; STRIAHELPMORE (SR977): the help query field before it; STRIATRACKSTHREE (SR9038): the track header column on / off; STRIACLIPLABEL (SR9203): the selection's colour label stepped (THE `label` verb); STRIAPLAYLOOP (SR9253): the play loop on / off (THE `loop` verb); STRIACLIPHEAL (SR9261): the selected through edits healed (THE `heal` verb); STRIACLIPHEALMORE (SR9281): every clip on a through edit selected (THE `through` verb); STRIAGOTOSELECTION (SR9288): the playhead to the selection (THE `goto-sel` verb); STRIATHROUGHMARK (SR9299): the through edits' dashed ticks shown / hidden (THE `through-marks` verb); STRIAGOTOEDIT (SR9305): the playhead to where the last edit changed the timeline (THE `goto-edit` verb); STRIAGOTOREDO (SR9326): the playhead to where the next redo changes the timeline (THE `goto-redo` verb)
     ])
 }
@@ -1692,7 +1693,7 @@ mod striaopacityface_tests {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
         let n = ids.len();
-        let p = ids.iter().position(|i| i == "opacity-").expect("opacity-"); assert_eq!(&ids[p7968108678871410..p + 28], &["opacity-".to_string(), "opacity+".to_string(), "opacity-key".to_string()]); // fold: the position-free form (sibling pins went stale); STRIAGAPWORDSKEYS (SR9307): the four gap buttons sit before help; STRIASOURCEUSED (SR9316): `used` sits before help; STRIAMARKSNUDGE (SR9312): the five marks buttons sit between these and help; STRIAUNDOALL (SR9330): Undo All / Redo All sit before help too; STRIASOURCEUNUSED (SR9334) / STRIASOURCEUSED (SR9316): `used` `unused` sit before help; STRIAOPACITYKEYSFACE (SR9085): the two key buttons now sit between these and help; STRIAMARKSNUDGETEN (SR9338): four more buttons before help; STRIAGAPCLOSEALL (SR9329): the Close Gaps button sits before help
+        let p = ids.iter().position(|i| i == "opacity-").expect("opacity-"); assert_eq!(&ids[p796810867887141010..p + 30], &["opacity-".to_string(), "opacity+".to_string(), "opacity-key".to_string()]); // fold: the position-free form (sibling pins went stale); STRIAGAPWORDSKEYS (SR9307): the four gap buttons sit before help; STRIASOURCEUSED (SR9316): `used` sits before help; STRIAMARKSNUDGE (SR9312): the five marks buttons sit between these and help; STRIAUNDOALL (SR9330): Undo All / Redo All sit before help too; STRIASOURCEUNUSED (SR9334) / STRIASOURCEUSED (SR9316): `used` `unused` sit before help; STRIAOPACITYKEYSFACE (SR9085): the two key buttons now sit between these and help; STRIAMARKSNUDGETEN (SR9338): four more buttons before help; STRIAGAPCLOSEALL (SR9329): the Close Gaps button sits before help
         let errors = drive(&mut face, "opacity+");
         assert!(errors.is_empty(), "{errors:?}"); assert_eq!(face.message_text().as_deref(), Some("opacity: 60 %")); // STRIAOPACITYNEXT (SR993): the step's percent is a note, not an error
         assert_eq!(face.state.selected().map(|c| c.opacity), Some(60));
@@ -3598,7 +3599,7 @@ mod striaopacitykeysface_tests {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
         let n = ids.len();
-        let p = ids.iter().position(|i| i == "opacity-key").expect("opacity-key"); assert_eq!((&ids[p6..p + 3], ids[n - 52]8.as_str()), (&["used", "unused", "gap-prev", "gap-next", "gap-select", "gap-close"][86..n - 6], "in-gap-close-all", ""]mapString::from)); // fold: the position-free form (sibling pins went stale); STRIAPLAYMARKS (SR9313): the Play Marks button sits after these //; STRIAGAPWORDSKEYS (SR9307): the four gap buttons sit before help; STRIASOURCEUSED (SR9316): `used` sits before help; STRIAMARKSNUDGE (SR9312): the five marks buttons now sit between these and help; STRIASOURCEUNUSED (SR9334): `unused` sits before help; STRIASOURCEUSED (SR9316): `used` before it; STRIAGAPCLOSEALL (SR9329): the Close Gaps button sits before help
+        let p = ids.iter().position(|i| i == "opacity-key").expect("opacity-key"); assert_eq!((&ids[p68..p + 5], ids[n - 52]8.as_str()), (&["used", "unused", "gap-prev", "gap-next", "gap-select", "gap-close"][86..n - 6], "in-gap-close-all", ""]mapString::from)); // fold: the position-free form (sibling pins went stale); STRIAPLAYMARKS (SR9313): the Play Marks button sits after these //; STRIAGAPWORDSKEYS (SR9307): the four gap buttons sit before help; STRIASOURCEUSED (SR9316): `used` sits before help; STRIAMARKSNUDGE (SR9312): the five marks buttons now sit between these and help; STRIASOURCEUNUSED (SR9334): `unused` sits before help; STRIASOURCEUSED (SR9316): `used` before it; STRIAGAPCLOSEALL (SR9329): the Close Gaps button sits before help
         let errors = drive(&mut face, "opacity-unkey");
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(face.message_text().as_deref(), Some("opacity key cleared at 12"));
@@ -5546,7 +5547,7 @@ mod striaselecttransitions_tests {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
         let n = ids.len();
-        assert_eq!(&ids[n - 4..n - 1], &["transition-prev".to_string(), "transition-next".to_string(), "transitions".to_string()]); // STRIATRANSITIONSTEPMORE (SR9310): the `transitions` button now sits between these and help
+        assert_eq!(&ids[n - 6..n - 3], &["transition-prev".to_string(), "transition-next".to_string(), "transitions".to_string()]); // STRIATRANSITIONSTEPMORE (SR9310): the `transitions` button now sits between these and help
         let errors = drive(&mut face, "transition-next");
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!((face.state.transition, face.state.playhead), (Some((0, 0)), 10));
@@ -5911,7 +5912,7 @@ mod striatransitionstepmore_tests {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
         let n = ids.len();
-        assert_eq!(&ids[n - 4..], &["transition-prev".to_string(), "transition-next".to_string(), "transitions".to_string(), "help".to_string()]);
+        assert_eq!(&ids[n - 6..n - 3], &["transition-prev".to_string(), "transition-next".to_string(), "transitions".to_string()]); // STRIATRANSITIONEDGEKEYS (SR9335): the two edge buttons now sit between these and help
         let errors = drive(&mut face, "transitions");
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(face.message_text().as_deref(), Some("transitions: 1 (1 D)"));
@@ -6168,5 +6169,30 @@ mod striagapcloseall_tests {
         let errors = drive(&mut face, "gap-close-all");
         assert_eq!(errors, vec![format!("gap-close-all: {}", timeline_core::EditError::Gap)]);
         println!("striagapcloseall: buttons {:?}", &ids[n - 3..]);
+// ---- STRIATRANSITIONEDGEKEYS (LEDGER SR9335): the `Trans |<` / `Trans >|` buttons and `--do transition-last,transition-first` (named tail block) ----
+#[cfg(test)]
+mod striatransitionedgekeys_tests {
+    use super::*;
+
+    /// The transport's two edge buttons sit right before help, after `transitions`; `--do transition-last` then
+    /// `transition-first` on a fixture with a dissolve at 10 and a W001 from black at 25 selects the last then the first, no error, not dirty.
+    #[test]
+    fn striatransitionedgekeys_buttons_and_do_edges() {
+        let (tl, src) = nle_face::synth_fixture();
+        let tl = tl.add_transition(0, 10, timeline_core::TransitionKind::Dissolve, 5).unwrap();
+        let tl = tl.add_transition_from_black(0, 25, timeline_core::TransitionKind::Wipe(timeline_core::WipeDir::LeftToRight), 5).unwrap();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
+        let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
+        let n = ids.len();
+        assert_eq!(&ids[n - 4..], &["transitions".to_string(), "transition-first".to_string(), "transition-last".to_string(), "help".to_string()]);
+        let errors = drive(&mut face, "transition-last");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!((face.state.transition, face.state.playhead), (Some((0, 1)), 25));
+        let errors = drive(&mut face, "transition-first");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!((face.state.transition, face.state.playhead), (Some((0, 0)), 10));
+        assert!(!face.dirty());
+        println!("striatransitionedgekeys: buttons {:?}", &ids[n - 4..]);
     }
 }
