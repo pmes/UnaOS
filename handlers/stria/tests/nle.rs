@@ -25220,4 +25220,38 @@ fn striabuttkey_chord_sends_butt() {
     assert!(key(&mut face, "Ctrl+Alt+Shift+O"));
     assert_eq!((face.last_error.take(), face.state.undo_depth()), (None, d0 + 1), "already butted: no step");
     println!("striabuttkey: Ctrl+Alt+Shift+O -> V1 clip 1 at 10; second press no step; help rows {}", rows.len());
+
+// ---- STRIATRACKDUPKEY (LEDGER SR9408): Ctrl+Alt+6 sends track-dup (named tail block) ----
+
+/// GTK's `Ctrl+Alt+6` (BrowserKey spelling) is a KEYS row for the VERBS word `track-dup`: on the synth fixture it copies A1
+/// right after itself as ONE undo step; the same text as `BrowserText` is not taken; while the help shows the chord only
+/// dismisses it; with no selection it is refused by name and commits nothing; the keys help names the chord with a phrase.
+#[test]
+fn striatrackdupkey_chord_sends_track_dup() {
+    use stria::nle_face::{EditorState, Face, KEYS, PixelOrder, VERBS, help_phrase, help_rows, synth_fixture};
+    let chord = "Ctrl+Alt+6";
+    assert!(KEYS.contains(&(chord, "track-dup")));
+    assert!(VERBS.contains(&"track-dup"));
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.select(1, 1).unwrap();
+    let d0 = face.state.undo_depth();
+    assert!(face.on(&bandy::SMessage::BrowserKey(chord.into())));
+    assert_eq!(face.last_error.take(), None);
+    assert_eq!(face.state.timeline.tracks.len(), 3);
+    assert_eq!(face.state.timeline.tracks[2], tl0.tracks[1], "A1 copied right after it");
+    assert_eq!(face.state.undo_depth(), d0 + 1);
+    assert!(!face.on(&bandy::SMessage::BrowserText(chord.into())), "a chord is a named key only");
+    assert_eq!(face.state.timeline.tracks.len(), 3);
+    assert!(face.verb("help"));
+    assert!(face.on(&bandy::SMessage::BrowserKey(chord.into())));
+    assert!(!face.help_shown());
+    assert_eq!((face.state.timeline.tracks.len(), face.state.undo_depth()), (3, d0 + 1), "the dismissing chord is not applied");
+    face.state.deselect();
+    assert!(face.on(&bandy::SMessage::BrowserKey(chord.into())));
+    assert_eq!(face.last_error.take().as_deref(), Some("track-dup: no track to duplicate: select a clip on it, at most 9 tracks of a kind"));
+    assert_eq!((face.state.timeline.tracks.len(), face.state.undo_depth()), (3, d0 + 1));
+    assert_ne!(help_phrase("track-dup"), "track-dup", "track-dup has a phrase");
+    assert!(help_rows().iter().any(|(keys, p)| *p == help_phrase("track-dup") && keys.split(" / ").any(|x| x == chord)));
+    println!("striatrackdupkey: {chord} -> track-dup, one undo step, refused with no selection, help row named");
 }

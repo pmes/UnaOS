@@ -542,6 +542,7 @@ pub const KEYS: &[(&str, &str)] = &[
     ("Ctrl+Alt+7", "gap-close-all"), ("Ctrl+Alt+8", "gap-close-tracks"), ("Ctrl+Alt+9", "gap-close-sync"), // STRIAGAPCLOSEKEYS (SR9391): GTK chords for the gap close words (file tail)
     ("Ctrl+Alt+Shift+F", "fill-gap"), ("Ctrl+Alt+Shift+B", "fill-gap-before"), // STRIAFILLGAPKEYS (SR9398): GTK chords for the fill words (Ctrl+a/c/v are swallowed by quartzite)
     ("Ctrl+Alt+Shift+O", "butt"), // STRIABUTTKEY (SR9409): the GTK chord sends the parent's VERBS word `butt`
+    ("Ctrl+Alt+6", "track-dup"), // STRIATRACKDUPKEY (SR9408): GTK's Ctrl+Alt+6 (BrowserKey spelling) sends the parent word track-dup through Face::verb (Ctrl with a / c / v is GTK's, so a digit)
     ("?", "help"), // NLE5DKEYSHELP (SR744): `?` (Shift+/, text) shows the keys help over the timeline band (file tail)
     ("E", "export-skip"), // STRIAEXPORTQUEUELIST (SR932): Shift+e (text, both faces) skips the running export through the `export-skip` word; STRIAUNDOJUMP (SR934): `h` lists the undo history
     ("Shift+Escape", "export-skip"), // STRIAEXPORTQUEUETHREE (SR9042): GTK's Shift+Esc skips the running export (AppKit drops Escape; `E` is its key)
@@ -2666,6 +2667,7 @@ fn slipslide_word(v: &str) -> Option<String> { timeline_core::editor::slipslide_
     ("gap-close-all", "close every gap on the track"), ("gap-close-tracks", "close every gap on every track"), ("gap-close-sync", "close the gaps empty on every track"), // STRIAGAPCLOSEKEYS (SR9391)
     ("fill-gap", "clip end out to the next clip"), ("fill-gap-before", "clip start back to the previous clip"), // STRIAFILLGAPKEYS (SR9398)
     ("butt", "close the gaps between the selected clips on each track"), // STRIABUTTKEY (SR9409)
+    ("track-dup", "copy the selected clip's track right after it"), // STRIATRACKDUPKEY (SR9408)
 pub use timeline_core::editor::{HELP, help_phrase}; // STRIAKHELP (SR9128): the phrases and their lookup live in timeline_core, the one table the kernel Player reads too (file tail)
 /// NLE5DKEYSHELP (SR744): the help's inset from the band's top and left (px).
 const HELP_PAD: f32 = 4.0;
