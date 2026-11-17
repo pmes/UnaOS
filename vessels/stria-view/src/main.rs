@@ -1198,3 +1198,20 @@ mod striaclippickreelprev_tests {
         assert_eq!((f.state.selection, f.state.undo_depth(), f.dirty()), (Some((0, 2)), 0, false), "a view word");
     }
 }
+
+// ---- STRIACLIPPICKREELCOUNT (LEDGER SR9643): the reel forms' note count through `--do` (named tail block) ----
+#[cfg(test)]
+mod striaclippickreelcount_tests {
+    use super::*;
+
+    /// `--do clip-pick:reel:A` with nothing selected picks V1's first A clip, and the note ends `, 1 of 2 of A`.
+    #[test]
+    fn striaclippickreelcount_do_reel_count() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let errors = drive(&mut f, "clip-pick:reel:A");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(f.state.selection, Some((0, 0)));
+        assert!(f.note.as_deref().is_some_and(|n| n.ends_with(", 1 of 2 of A")), "{:?}", f.note);
+    }
+}

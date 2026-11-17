@@ -4286,3 +4286,53 @@ fn striaclippickreelprev_refusals() {
     assert_eq!((face.last_error.take().as_deref(), face.state.selection), (Some("clip-pick: no clip on V1 (0 clips)"), None));
     println!("striaclippickreelprev: refusals name the reel, the place and the track");
 }
+
+// ---- STRIACLIPPICKREELCOUNT (LEDGER SR9643): the reel forms' note names the place among the reel's clips (named tail block) ----
+
+#[test]
+fn striaclippickreelcount_notes() {
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl.clone(), src);
+    let (depth, dirty, ph) = (face.state.undo_depth(), face.dirty(), face.state.playhead);
+    let ends = |face: &Face, tail: &str| face.note.as_deref().is_some_and(|n| n.starts_with("clip-pick: ") && n.ends_with(tail));
+    assert!(face.verb("clip-pick reel A"));
+    assert_eq!((face.last_error.take(), face.state.selection), (None, Some((0, 0))));
+    assert!(ends(&face, ", 1 of 2 of A"), "{:?}", face.note);
+    assert!(face.verb("clip-pick reel A"));
+    assert_eq!((face.last_error.take(), face.state.selection), (None, Some((0, 2))));
+    assert!(ends(&face, ", 2 of 2 of A"), "{:?}", face.note);
+    face.state.select(0, 0).unwrap();
+    assert!(face.verb("clip-pick reel B"));
+    assert_eq!((face.last_error.take(), face.state.selection), (None, Some((0, 1))));
+    assert!(ends(&face, ", 1 of 1 of B"), "{:?}", face.note);
+    face.state.select(0, 2).unwrap();
+    assert!(face.verb("clip-pick reel-prev A"));
+    assert_eq!((face.last_error.take(), face.state.selection), (None, Some((0, 0))));
+    assert!(ends(&face, ", 1 of 2 of A"), "{:?}", face.note);
+    assert_eq!((&face.state.timeline, face.state.undo_depth(), face.dirty(), face.state.playhead), (&tl, depth, dirty, ph), "a view word: no edit, no step, the playhead untouched");
+    let (mut tl, src) = synth_fixture();
+    tl.sources[0].reel = "My  Reel".into();
+    let mut face = nlefaceexport_face(tl, src);
+    assert!(face.verb("clip-pick reel  My  Reel "));
+    assert_eq!((face.last_error.take(), face.state.selection), (None, Some((0, 0))));
+    assert!(ends(&face, ", 1 of 2 of My  Reel"), "the whole name, inner spaces kept: {:?}", face.note);
+    println!("striaclippickreelcount: {:?}", face.note);
+}
+
+#[test]
+fn striaclippickreelcount_others_unchanged() {
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl, src);
+    for word in ["clip-pick 2", "clip-pick first", "clip-pick next", "clip-pick last", "clip-pick prev", "clip-pick here"] {
+        face.note = None;
+        assert!(face.verb(word), "{word}");
+        if face.last_error.take().is_none() {
+            assert!(face.note.as_deref().is_some_and(|n| n.starts_with("clip-pick: ") && !n.contains(" of ")), "{word}: no count tail: {:?}", face.note);
+        }
+    }
+    face.state.select(0, 2).unwrap();
+    face.note = None;
+    assert!(face.verb("clip-pick reel A"));
+    assert_eq!((face.last_error.take().as_deref(), face.note.as_deref()), (Some("clip-pick: no clip of A after 3 of 3 on V1"), None), "a refusal writes no note");
+    println!("striaclippickreelcount: the other forms' notes carry no count tail");
+}
