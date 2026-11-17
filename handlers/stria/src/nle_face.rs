@@ -283,11 +283,11 @@ impl Face {
             return false;
         }
         let ph = self.state.playhead;
-        if (self.rate > 0 && ph >= self.state.timeline.end() && !self.looping) || (self.rate <= 0 && ph <= 0) { // STRIAPLAYLOOP (SR9253): a looping forward play at the end falls through to `play_tick`, which wraps
+        if self.rate <= 0 && ph <= self.loop_range().0 && self.loop_wrap() { return true; } if (self.rate > 0 && ph >= self.state.timeline.end() && !self.looping) || (self.rate <= 0 && ph <= 0) { // STRIAPLAYLOOPMORE (SR9266): a reverse loop wraps at the in mark to the out mark - 1 (file tail); STRIAPLAYLOOP (SR9253): a looping forward play at the end falls through to `play_tick`, which wraps
             self.playing = false; self.sync_audio(); // NLEPLAYAUDIO (SR676)
             return true;
         }
-        if !self.play_tick(ph) { self.feed_meters(ph, self.rate); self.state.nudge(self.rate); } // NLEPLAYAUDIO (SR676): a forward played tick is ONE render, shown at its own playhead
+        if !self.play_tick(ph) { self.feed_meters(ph, self.rate); self.state.nudge(self.rate.max(self.play_stop() - ph)); } // STRIAPLAYLOOPMORE (SR9266): a reverse step lands on the loop start, never below it (file tail); NLEPLAYAUDIO (SR676): a forward played tick is ONE render, shown at its own playhead
         true
     }
     /// The canvas as painted now (the preview at the playhead rendered first). While a drag is live the drag's
@@ -389,6 +389,7 @@ pub const KEYS: &[(&str, &str)] = &[
     ("Ctrl+Shift+greater", "slide+10"),
     ("Meta+Shift+greater", "slide+10"),
     ("8", "opacity-"), ("9", "opacity+"), // STRIAOPACITYMORE (SR958): 8 / 9 (text keys) step the selection's opacity through the VERBS words
+    ("Alt+p", "loop"), // STRIAPLAYLOOPMORE (SR9266): Alt+p toggles the play loop through the VERBS word (file tail)
     ("?", "help"), // NLE5DKEYSHELP (SR744): `?` (Shift+/, text) shows the keys help over the timeline band (file tail)
 ];
 /// The wheel delta one zoom step takes (the AppKit surface sends 3 per notch).
@@ -2606,6 +2607,7 @@ pub const HELP: &[(&str, &str)] = &[
     ("slide-10", "slide the clip 10 frames earlier"),
     ("slide+10", "slide the clip 10 frames later"),
     ("opacity-", "selection 10 % more transparent"), ("opacity+", "selection 10 % more opaque"), // STRIAOPACITYMORE (SR958)
+    ("loop", "loop play between the marks on / off"), // STRIAPLAYLOOPMORE (SR9266)
     ("help", "show / hide this help"),
 ];
 /// NLE5DKEYSHELP (SR744): the help's inset from the band's top and left (px).
@@ -3207,6 +3209,7 @@ impl Face {
     }
     /// STRIAPLAYLOOP: where a forward played render stops: the loop's stop while looping, else the timeline's end.
     fn play_stop(&self) -> i64 {
+        if self.rate <= 0 { return if self.looping && self.loop_range().0 < self.loop_range().1 { self.loop_range().0.min(self.state.playhead) } else { 0 }; } // STRIAPLAYLOOPMORE (SR9266): the reverse clamp: the loop start (min the playhead) while looping over a non-empty range, else 0
         if self.looping { self.loop_range().1 } else { self.state.timeline.end() }
     }
     /// STRIAPLAYLOOP: at the play stop line: when looping over a non-empty range, seek to its start and say so (the caller
@@ -3219,7 +3222,18 @@ impl Face {
         if start >= stop {
             return false;
         }
-        self.state.seek(start);
+        self.state.seek(if self.rate > 0 { start } else { stop - 1 }); // STRIAPLAYLOOPMORE (SR9266): reverse wraps to the loop's last frame
         true
     }
 }
+
+// ---- STRIAPLAYLOOPMORE (LEDGER SR9266): the loop chord and the reverse wrap (named tail block) ----
+// `Alt+p` (a KEYS row, its HELP phrase "loop play between the marks on / off") fires the VERBS word `loop` through
+// `Face::verb` (the parent's `loop_word`). A reverse / shuttle-back play (rate <= 0) never enters `play_tick`: `tick` asks
+// the parent's `loop_wrap` before the reverse stop line, which for rate <= 0 seeks to the loop's last frame (the out mark
+// - 1; the out mark is exclusive, a forward loop never shows it); the reverse nudge is clamped by the parent's `play_stop`
+// (its reverse branch: the loop start, min the playhead) so a shuttle-back lands ON the in mark, never below it. Reverse is
+// silent (`sync_audio` keeps the device paused unless rate == 1), so its seek road is `EditorState::seek` alone. Rule: a
+// reverse play started at or below the in mark wraps at once to the out mark - 1; one started past the out mark plays back
+// into the range. Loop off or an empty range: every reverse line behaves as before. No new fn: both are branches of the
+// parent's fns. Owed: NLE-PLAY-LOOP-KERNEL, -PAINT, -GAPLESS, NLE-PLAY-LOOP-KEY-MAC (whether AppKit sends `Alt+p` as a key).
