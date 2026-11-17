@@ -185,7 +185,7 @@ fn token(face: &Face, tok: &str) -> Option<Vec<SMessage>> {
         }
         ["wheel", n] => SMessage::BrowserScroll(0.0, -nle_face::WHEEL_STEP * px(n)?, 0),
         [v] if nle_face::VERBS.contains(v) => SMessage::Input { target: SURFACE.into(), text: v.to_string() },
-        [w @ ("kind" | "ease" | "marker-every"), arg] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {arg}") }, // STRIAMARKEREVERY (SR9459): `marker-every:<n>`; NLETRANSITIONFACE (SR691): `kind:W007`, `ease:in`
+        [w @ ("kind" | "ease" | "marker-every" | "marker-renumber"), arg] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {arg}") }, // STRIAMARKERRENUMBERFROM (SR9517): `marker-renumber:<n>`; STRIAMARKEREVERY (SR9459): `marker-every:<n>`; NLETRANSITIONFACE (SR691): `kind:W007`, `ease:in`
         ["help"] => SMessage::Input { target: SURFACE.into(), text: "help".into() }, // NLE5DKEYSHELP (SR744) / NLE5DKEYSHELPBUTTON (SR765): the keys help word and button
         _ => return None,
     };
@@ -1039,5 +1039,26 @@ mod striamarkerrenumber_tests {
         assert_eq!(markers_json(&face), r#","markers":[{"t":0,"name":"M1"},{"t":12,"name":"M2"}]"#);
         assert_eq!(drive(&mut face, "marker-renumber"), vec!["marker-renumber: the 2 auto-named markers already run M1 to M2 in time order".to_string()]);
         println!("striamarkerrenumber witness: {}", markers_json(&face));
+    }
+}
+
+// ---- STRIAMARKERRENUMBERFROM (LEDGER SR9517): the marker-renumber:<n> token (named tail block) ----
+
+#[cfg(test)]
+mod striamarkerrenumberfrom_tests {
+    use super::*;
+
+    /// STRIAMARKERRENUMBERFROM M3: `marker-renumber:3` numbers the auto-named markers from M3 with no error; again is
+    /// refused naming the start; `marker-renumber:x` is refused as not a number.
+    #[test]
+    fn striamarkerrenumberfrom_token() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        face.state.timeline = face.state.timeline.mark(0, "M4").unwrap().mark(12, "M2").unwrap();
+        assert_eq!(drive(&mut face, "marker-renumber:3"), Vec::<String>::new());
+        assert_eq!(markers_json(&face), r#","markers":[{"t":0,"name":"M3"},{"t":12,"name":"M4"}]"#);
+        assert_eq!(drive(&mut face, "marker-renumber:3"), vec!["marker-renumber: the 2 auto-named markers already run M3 to M4 in time order".to_string()]);
+        assert_eq!(drive(&mut face, "marker-renumber:x"), vec!["marker-renumber: 'x' is not a number".to_string()]);
+        println!("striamarkerrenumberfrom witness: {}", markers_json(&face));
     }
 }

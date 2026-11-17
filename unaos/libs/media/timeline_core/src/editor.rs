@@ -1685,15 +1685,31 @@ mod striamarkerevery_tests {
 // owed NLE-MARKER-RENUMBER-RENAMEOP swaps its body to SR895's `Timeline::rename_marker` once both are folded. Refused by
 // name: no marker, or no name to change, `EditError::Marker` with no commit (the host face words them). The kernel Player
 // binds no key to this word.
+// STRIAMARKERRENUMBERFROM (SR9517): `marker-renumber <n>` (n a whole number, ASCII digits only, 0 and up) numbers them
+// from `M<n>` through the SAME plan fn (it takes the start; the bare word is 1). A rename whose new name a marker later in
+// the walk still carries cannot collide: the walk renames in tick order, each marker at its own tick, and the mark op
+// refuses only a taken TICK, never a taken name, so `marker-renumber 2` on M1 M2 M3 holds two `M2` for one step of the
+// working value and ends M2 M3 M4 (no temporary name, no swap). An argument that is not a whole number is `Some(Err(arg))`
+// from the word fn and `EditError::Marker` with no commit from the verb (the face words it `'<arg>' is not a number`).
 
 /// STRIAMARKERRENUMBER (SR9494): `name` is auto-named (`M` then one or more ASCII digits, nothing else).
 pub fn marker_auto(name: &str) -> bool {
     name.strip_prefix('M').is_some_and(|d| !d.is_empty() && d.bytes().all(|b| b.is_ascii_digit()))
 }
 
-/// STRIAMARKERRENUMBER (SR9494): `marker-renumber` (trimmed).
-pub fn marker_renumber_word(v: &str) -> bool {
-    v.trim() == "marker-renumber"
+/// STRIAMARKERRENUMBER (SR9494): `marker-renumber` (trimmed). STRIAMARKERRENUMBERFROM (SR9517): `marker-renumber [<n>]`:
+/// `None` for any other word; `Some(Ok(1))` bare; `Some(Ok(n))` for one argument of ASCII digits that fits a `u32`;
+/// `Some(Err(rest))` otherwise, `rest` the trimmed text after the word.
+pub fn marker_renumber_word(v: &str) -> Option<Result<u32, &str>> {
+    let rest = v.trim().strip_prefix("marker-renumber")?;
+    if !rest.is_empty() && !rest.starts_with(|c: char| c.is_ascii_whitespace()) {
+        return None;
+    }
+    let rest = rest.trim();
+    if rest.is_empty() {
+        return Some(Ok(1));
+    }
+    Some(if rest.bytes().all(|b| b.is_ascii_digit()) { rest.parse::<u32>().map_err(|_| rest) } else { Err(rest) })
 }
 
 /// STRIAMARKERRENUMBER (SR9494): the timeline with the marker at `at` renamed `name`, its tick, colour and length kept;
@@ -1712,13 +1728,13 @@ fn marker_renamed(tl: &Timeline, at: i64, name: &str) -> Option<Timeline> {
 
 impl EditorState {
     /// STRIAMARKERRENUMBER (SR9494): `(tick, new name)` of every auto-named marker whose name `marker-renumber` changes,
-    /// in tick order.
-    pub fn marker_renumber_plan(&self) -> Vec<(i64, alloc::string::String)> {
-        let mut n = 0u32;
+    /// in tick order. STRIAMARKERRENUMBERFROM (SR9517): numbered from `from` (the bare word's 1).
+    pub fn marker_renumber_plan(&self, from: u32) -> Vec<(i64, alloc::string::String)> {
+        let mut n = u64::from(from);
         let mut plan = Vec::new();
         for m in self.timeline.markers.iter().filter(|m| marker_auto(&m.name)) {
-            n += 1;
             let want = alloc::format!("M{n}");
+            n += 1;
             if want != m.name {
                 plan.push((m.at, want));
             }
@@ -1727,8 +1743,9 @@ impl EditorState {
     }
     /// STRIAMARKERRENUMBER (SR9494): every auto-named marker renamed `M1`, `M2`, .. in tick order: ONE commit, the count
     /// renamed. Refused: no marker, nothing to rename (`Marker`); no commit either way.
-    pub fn marker_renumber(&mut self) -> Result<usize, EditError> {
-        let plan = self.marker_renumber_plan();
+    /// STRIAMARKERRENUMBERFROM (SR9517): numbered from `from`.
+    pub fn marker_renumber(&mut self, from: u32) -> Result<usize, EditError> {
+        let plan = self.marker_renumber_plan(from);
         if self.timeline.markers.is_empty() || plan.is_empty() {
             return Err(EditError::Marker);
         }
@@ -1741,10 +1758,10 @@ impl EditorState {
     }
     /// STRIAMARKERRENUMBER (SR9494): the word of [`EditorState::verb`]; `None` for any other word.
     fn marker_renumber_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
-        if !marker_renumber_word(v) {
-            return None;
-        }
-        Some(self.marker_renumber().map(|_| ()))
+        Some(match marker_renumber_word(v)? {
+            Ok(from) => self.marker_renumber(from).map(|_| ()),
+            Err(_) => Err(EditError::Marker),
+        })
     }
 }
 
@@ -1773,7 +1790,7 @@ mod striamarkerrenumber_tests {
         let tl = s.timeline.mark(0, "M3").unwrap().mark(5, "Intro").unwrap().mark(10, "M7").unwrap().mark(20, "M1").unwrap();
         s.timeline = tl.colour_marker(0, 1).unwrap().range_marker(0, 5).unwrap();
         let tl0 = s.timeline.clone();
-        assert_eq!(s.marker_renumber_plan().len(), 3);
+        assert_eq!(s.marker_renumber_plan(1).len(), 3);
         assert_eq!(s.verb("marker-renumber"), Some(Ok(())));
         assert_eq!(names(&s), alloc::vec![(0, "M1"), (5, "Intro"), (10, "M2"), (20, "M3")]);
         assert_eq!((s.timeline.markers[0].colour, s.timeline.markers[0].len), (1, 5));
@@ -1794,17 +1811,81 @@ mod striamarkerrenumber_tests {
         for no in ["M", "m2", "M2a", "Intro", " M1", "M-1", ""] {
             assert!(!marker_auto(no), "{no}");
         }
-        assert!(marker_renumber_word("marker-renumber") && marker_renumber_word(" marker-renumber "));
-        assert!(!marker_renumber_word("marker-renumber 1") && !marker_renumber_word("marker-renumbers"));
+        assert_eq!((marker_renumber_word("marker-renumber"), marker_renumber_word(" marker-renumber ")), (Some(Ok(1)), Some(Ok(1))));
+        assert_eq!((marker_renumber_word("marker-renumber 1"), marker_renumber_word("marker-renumbers")), (Some(Ok(1)), None));
         let mut s = st();
-        assert_eq!(s.marker_renumber(), Err(EditError::Marker));
+        assert_eq!(s.marker_renumber(1), Err(EditError::Marker));
         s.timeline = s.timeline.mark(3, "Intro").unwrap().mark(9, "m2").unwrap();
-        assert_eq!(s.marker_renumber(), Err(EditError::Marker));
+        assert_eq!(s.marker_renumber(1), Err(EditError::Marker));
         assert_eq!(s.undo_depth(), 0);
         s.timeline = s.timeline.mark(12, "M2").unwrap().mark(15, "M5").unwrap();
-        assert_eq!(s.marker_renumber_plan(), alloc::vec![(12, alloc::string::String::from("M1")), (15, alloc::string::String::from("M2"))]);
+        assert_eq!(s.marker_renumber_plan(1), alloc::vec![(12, alloc::string::String::from("M1")), (15, alloc::string::String::from("M2"))]);
         s.timeline = s.timeline.unmark(15).unwrap().unmark(12).unwrap().mark(12, "M1").unwrap().mark(15, "M9").unwrap();
-        assert_eq!(s.marker_renumber(), Ok(1));
+        assert_eq!(s.marker_renumber(1), Ok(1));
         assert_eq!(names(&s), alloc::vec![(3, "Intro"), (9, "m2"), (12, "M1"), (15, "M2")]);
+    }
+}
+
+// ---- STRIAMARKERRENUMBERFROM (LEDGER SR9517): marker-renumber <n> numbers the auto-named markers from M<n> (named tail block) ----
+
+#[cfg(test)]
+mod striamarkerrenumberfrom_tests {
+    use super::*;
+    use crate::{Clip, Kind, Timeline};
+
+    fn st() -> EditorState {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        tl.add_track(Kind::Video);
+        tl.tracks[0].clips = alloc::vec![Clip::new(a, 0, 40, 0)];
+        EditorState::new(tl)
+    }
+
+    fn names(s: &EditorState) -> Vec<(i64, &str)> {
+        s.timeline.markers.iter().map(|m| (m.at, m.name.as_str())).collect()
+    }
+
+    /// STRIAMARKERRENUMBERFROM M3: `marker-renumber 2` on M1 M2 M3 renames all three (M2 M3 M4) with no collision on the
+    /// working value, the hand-named one left alone, ONE undo step, undo restores; `0` starts at M0; a run already from
+    /// the start refuses with no commit.
+    #[test]
+    fn striamarkerrenumberfrom_from_start_no_collision() {
+        let mut s = st();
+        s.timeline = s.timeline.mark(0, "M1").unwrap().mark(5, "Intro").unwrap().mark(10, "M2").unwrap().mark(20, "M3").unwrap();
+        let tl0 = s.timeline.clone();
+        assert_eq!(s.marker_renumber_plan(2).len(), 3);
+        assert_eq!(s.verb("marker-renumber 2"), Some(Ok(())));
+        assert_eq!(names(&s), alloc::vec![(0, "M2"), (5, "Intro"), (10, "M3"), (20, "M4")]);
+        assert_eq!(s.undo_depth(), 1);
+        s.undo();
+        assert_eq!(s.timeline, tl0);
+        assert_eq!(s.verb("marker-renumber 0"), Some(Ok(())));
+        assert_eq!(names(&s), alloc::vec![(0, "M0"), (5, "Intro"), (10, "M1"), (20, "M2")]);
+        let mut r = st();
+        r.timeline = r.timeline.mark(0, "M5").unwrap().mark(10, "M6").unwrap().mark(20, "M7").unwrap();
+        assert!(r.marker_renumber_plan(5).is_empty());
+        assert_eq!(r.verb("marker-renumber 5"), Some(Err(EditError::Marker)));
+        assert_eq!(r.undo_depth(), 0, "already from the start: no commit");
+        assert_eq!(r.marker_renumber(1), Ok(3));
+        assert_eq!(names(&r), alloc::vec![(0, "M1"), (10, "M2"), (20, "M3")]);
+    }
+
+    /// STRIAMARKERRENUMBERFROM M3: the word table: whole numbers parse, anything else is the argument text; a word that
+    /// only starts with `marker-renumber` is no match; a not-a-number verb commits nothing.
+    #[test]
+    fn striamarkerrenumberfrom_word_table() {
+        for (w, n) in [("marker-renumber", 1), ("marker-renumber 7", 7), ("marker-renumber 0", 0), (" marker-renumber  3 ", 3)] {
+            assert_eq!(marker_renumber_word(w), Some(Ok(n)), "{w}");
+        }
+        for (w, rest) in [("marker-renumber x", "x"), ("marker-renumber -1", "-1"), ("marker-renumber +2", "+2"), ("marker-renumber 1.5", "1.5"), ("marker-renumber 2 3", "2 3"), ("marker-renumber 99999999999", "99999999999")] {
+            assert_eq!(marker_renumber_word(w), Some(Err(rest)), "{w}");
+        }
+        assert_eq!(marker_renumber_word("marker-renumbers 2"), None);
+        assert_eq!(marker_renumber_word("marker-every 2"), None);
+        let mut s = st();
+        s.timeline = s.timeline.mark(0, "M4").unwrap();
+        assert_eq!(s.verb("marker-renumber abc"), Some(Err(EditError::Marker)));
+        assert_eq!(s.undo_depth(), 0);
+        assert_eq!(names(&s), alloc::vec![(0, "M4")]);
     }
 }

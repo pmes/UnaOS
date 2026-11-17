@@ -4411,3 +4411,47 @@ fn striamarkerrenumber_face_renames_and_notes_once() {
     assert_eq!(h.state.undo_depth(), 1);
     println!("striamarkerrenumber: none refused, M9 Intro M1 -> M1 Intro M2 (2 renamed), again refused, M1 + M7 -> 1 renamed, hand-only refused");
 }
+
+// ---- STRIAMARKERRENUMBERFROM (LEDGER SR9517): marker-renumber <n> numbers the auto-named markers from M<n> (named tail block) ----
+
+/// `marker-renumber <n>` through `Face::verb` numbers the auto-named markers from M<n> in tick order as ONE undo step with
+/// the parent's note; the already-in-order refusals name the start; a bad argument is refused `'<arg>' is not a number`;
+/// no refusal is an undo step.
+#[test]
+fn striamarkerrenumberfrom_face_start_and_refusals() {
+    let (tl, src) = synth_fixture();
+    let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+    for (t, name) in [(5, "M1"), (10, "M2"), (20, "M3")] {
+        f.state.seek(t);
+        assert!(f.verb(&format!("mark {name}")));
+    }
+    f.last_error = None;
+    f.note = None;
+    let depth = f.state.undo_depth();
+    assert!(f.verb("marker-renumber abc"));
+    assert_eq!(f.last_error.take().as_deref(), Some("marker-renumber: 'abc' is not a number"));
+    assert_eq!(f.state.undo_depth(), depth, "a bad argument is no undo step");
+    assert!(f.verb("marker-renumber 5"));
+    assert_eq!(f.last_error.take(), None);
+    assert_eq!(f.note.take().as_deref(), Some("marker-renumber: 3 markers renamed"));
+    let got: Vec<(i64, String)> = f.state.timeline.markers.iter().map(|m| (m.at, m.name.clone())).collect();
+    assert_eq!(got, vec![(5, "M5".to_string()), (10, "M6".to_string()), (20, "M7".to_string())]);
+    assert_eq!(f.state.undo_depth(), depth + 1);
+    assert!(f.verb("marker-renumber 5"));
+    assert_eq!(f.last_error.take().as_deref(), Some("marker-renumber: the 3 auto-named markers already run M5 to M7 in time order"));
+    assert_eq!(f.note.take(), None);
+    assert_eq!(f.state.undo_depth(), depth + 1, "a refusal is no undo step");
+    assert!(f.verb("marker-renumber 2"));
+    assert_eq!(f.note.take().as_deref(), Some("marker-renumber: 3 markers renamed"));
+    assert_eq!(f.state.timeline.marker_at(5).map(|m| m.name.as_str()), Some("M2"));
+    let (tl, src) = synth_fixture();
+    let mut g = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+    g.state.seek(10);
+    assert!(g.verb("mark M3"));
+    g.last_error = None;
+    g.note = None;
+    assert!(g.verb("marker-renumber 3"));
+    assert_eq!(g.last_error.take().as_deref(), Some("marker-renumber: the one auto-named marker already reads M3"));
+    assert_eq!(g.state.undo_depth(), 1);
+    println!("striamarkerrenumberfrom: abc refused, M1 M2 M3 -> M5 M6 M7 (3 renamed), again refused naming M5 to M7, from 2 -> 3 renamed, lone M3 refused");
+}

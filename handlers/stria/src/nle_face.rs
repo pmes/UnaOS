@@ -3362,18 +3362,23 @@ impl Face {
 impl Face {
     /// The `marker-renumber` word through the one dispatch, with its note or refusal; `None` for any other word.
     fn marker_renumber_verb(&mut self, v: &str) -> Option<bool> {
-        if !timeline_core::editor::marker_renumber_word(v) {
-            return None;
-        }
-        let w = v.trim();
+        let w = "marker-renumber";
+        let from = match timeline_core::editor::marker_renumber_word(v)? {
+            Ok(from) => from,
+            Err(arg) => {
+                self.last_error = Some(format!("{w}: '{arg}' is not a number")); // STRIAMARKERRENUMBERFROM (SR9517)
+                return Some(true);
+            }
+        };
         let auto = self.state.timeline.markers.iter().filter(|m| timeline_core::editor::marker_auto(&m.name)).count();
-        let n = self.state.marker_renumber_plan().len();
+        let n = self.state.marker_renumber_plan(from).len();
+        let last = u64::from(from) + (auto as u64).saturating_sub(1);
         let refusal = if self.state.timeline.markers.is_empty() {
             Some(format!("{w}: no marker"))
         } else if auto == 0 {
             Some(format!("{w}: no marker has an M<n> name"))
         } else if n == 0 {
-            Some(if auto == 1 { format!("{w}: the one auto-named marker already reads M1") } else { format!("{w}: the {auto} auto-named markers already run M1 to M{auto} in time order") })
+            Some(if auto == 1 { format!("{w}: the one auto-named marker already reads M{from}") } else { format!("{w}: the {auto} auto-named markers already run M{from} to M{last} in time order") })
         } else {
             None
         };
@@ -3388,3 +3393,9 @@ impl Face {
         Some(true)
     }
 }
+
+// ---- STRIAMARKERRENUMBERFROM (LEDGER SR9517): marker-renumber <n> numbers from M<n> (named tail block) ----
+// `marker-renumber <n>` rides the parent's fn above: the word fn parses the start (bare is 1), a bad argument is refused
+// `marker-renumber: '<arg>' is not a number` before any state call, and the already-in-order refusals name the start
+// (`the one auto-named marker already reads M<n>` / `the <k> auto-named markers already run M<n> to M<n+k-1> in time
+// order`). The notes keep the parent's wording. No new fn.
