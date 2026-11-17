@@ -4703,8 +4703,8 @@ fn edit_begin(st: &mut timeline_core::editor::EditorState, l: timeline_core::vie
 // run re-seated at the keyframe at or before the target (`samples_from`, its `preroll` marks cleared so every picture comes
 // out), THE `edl_frame` called once per picture up to the target (its nested `edl_back` sees an empty cache: the continue
 // road), the last `BACK_CACHE` kept as 0RGB (`back_keep`; a refill's pictures count as `runup`, not as `stand_in_frames`),
-// one `seeks` per refill: one GOP decode per `BACK_CACHE` backward steps. Entries take the sorted pts of the non-skip reads
-// up to the target (output order taken as presentation order, as the forward road does). The cache's heap is asked first
+// one `seeks` per refill: one GOP decode per `BACK_CACHE` backward steps. Each entry takes the pts of THE read that produced
+// it, up to the last eligible read (`schedule::back_span`, STRIAKREVERSEWITNESS SR9133). The cache's heap is asked first
 // (`heap_room`: free >= twice `w x h x 4 x BACK_CACHE`); a refusal ends the job by name, `why=reverse-heap`. A forward EDL is
 // byte-identical (empty cache: `Forward`). Sound: `snd`'s section tail (`seat_rev` / `rev_take`).
 
@@ -4728,7 +4728,7 @@ fn edl_back(
     seek: bool,
     rep: &mut EdlReport,
 ) -> Result<Option<(usize, usize, Px, Option<u32>)>, (&'static str, Option<String>)> {
-    use timeline_core::schedule::{back_keep, back_step, BackStep, BACK_CACHE};
+    use timeline_core::schedule::{back_keep, back_span, back_step, BackStep, BACK_CACHE};
     let (target, tol) = (tb.to_ns(src_t), tb.to_ns(1) / 2);
     let Some(x) = slot.as_mut().filter(|x| x.src == id && !seek) else { return Ok(None) };
     match back_step(target, tb.to_ns(x.last_t), tol, x.back.front().map(|b| b.ns)) {
@@ -4751,11 +4751,10 @@ fn edl_back(
     let (ti, vt, o) = r.v.as_ref().ok_or_else(|| ("no-video", Some(alloc::format!("reel {} has no video stream", id.0))))?;
     heap_room(vt.width as usize * vt.height as usize * 4 * BACK_CACHE).map_err(|why| ("reverse-heap", Some(why)))?;
     let reads: Vec<demux_core::SampleRead> = r.d.samples_from(*ti, o + target).collect();
-    let mut at: Vec<i64> = reads.iter().filter(|rd| !rd.skip).map(|rd| vt.timebase.to_ns(rd.sample.pts) - o).filter(|&p| p <= target + tol).collect();
-    at.sort_unstable();
-    if at.is_empty() {
+    let span: Vec<(bool, i64)> = reads.iter().map(|rd| (rd.skip, vt.timebase.to_ns(rd.sample.pts) - o)).collect(); // STRIAKREVERSEWITNESS (SR9133)
+    let Some((first, last)) = back_span(&span, target, tol) else {
         return Err(("reel-short", Some(alloc::format!("reel {} has no picture at or before source tick {}", id.0, src_t))));
-    }
+    };
     let pic = Pic::open(vt, target);
     rep.swaps += pic.on_stand_in() as u64;
     x.reads = reads.into_iter().map(|rd| demux_core::SampleRead { preroll: false, ..rd }).collect();
@@ -4765,17 +4764,19 @@ fn edl_back(
     x.last_t = src_t;
     rep.seeks += 1;
     let mut back = VecDeque::new();
-    let n = at.len();
-    for (k, &ns) in at.iter().enumerate() {
+    let mut k: u64 = 0;
+    while slot.as_ref().is_some_and(|x| x.pos <= last) {
         let (w, h, px, ord) = edl_frame(reels, tb, slot, id, src_t, false, rep, false)?;
-        if let Some(x) = slot.as_ref() {
-            rep.stand_in_frames = rep.stand_in_frames.saturating_sub(x.pic.on_stand_in() as u64); // a refill's picture is not shown
-        }
-        if k + BACK_CACHE >= n {
+        k += 1;
+        let Some(x) = slot.as_ref() else { break };
+        rep.stand_in_frames = rep.stand_in_frames.saturating_sub(x.pic.on_stand_in() as u64); // a refill's picture is not shown
+        let p = x.pos - 1; // STRIAKREVERSEWITNESS (SR9133): THE read whose packet produced this picture (edl_frame steps `pos` before its decode)
+        let ns = span[p].1;
+        if p >= first && ns <= target + tol {
             back_keep(&mut back, BackPic { ns, w, h, rgb: px.rgb().to_vec(), ord });
         }
     }
-    rep.runup += n as u64 - 1;
+    rep.runup += k.saturating_sub(1);
     let Some(x) = slot.as_mut() else { return Err(("superseded", None)) };
     x.back = back;
     back_serve(x, target, tol, src_t, rep).map(Some).ok_or_else(|| ("reel-short", Some(alloc::format!("reel {} ran out at source tick {}", id.0, src_t))))

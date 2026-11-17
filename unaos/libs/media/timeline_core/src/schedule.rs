@@ -1166,3 +1166,45 @@ mod striakreverse_tests {
         assert_eq!(whole.reversed_lo(&tl, 0), None, "a forward clip");
     }
 }
+
+// ---- STRIAKREVERSEWITNESS (LEDGER SR9133): which reads a refill decodes (named tail block) ----
+// NLE-REVERSE-BFRAME. The kernel Player's refill (vplay.rs `edl_back`) re-seats a backward run at the keyframe and decodes
+// up to the target. Its decoders (vp8 / av1 / utp1 / the stand-in) never reorder: each packet shows its OWN picture or
+// none (a VP8 altref), so each picture takes the pts of the read that produced it, and the refill stops at the LAST
+// eligible read ([`back_span`]), never past the target. The host decodes with its own pts and peeks (nle.rs `vid_back`).
+
+/// STRIAKREVERSEWITNESS: over a refill's reads in decode order as `(skip, ns)`, the index from which a picture is kept
+/// (the [`BACK_CACHE`]-th eligible read from the end) and the last eligible read (non-skip, `ns <= target + tol`);
+/// `None` when no read qualifies.
+pub fn back_span(reads: &[(bool, i64)], target: i64, tol: i64) -> Option<(usize, usize)> {
+    let eligible: Vec<usize> = reads.iter().enumerate().filter(|(_, r)| !r.0 && r.1 <= target + tol).map(|(i, _)| i).collect();
+    let last = *eligible.last()?;
+    let first = eligible[eligible.len().saturating_sub(BACK_CACHE)];
+    Some((first, last))
+}
+
+#[cfg(test)]
+mod striakreversewitness_tests {
+    extern crate std;
+    use super::*;
+
+    #[test]
+    fn striakreversewitness_back_span_keeps_the_last_cache_of_a_visible_gop() {
+        let reads: Vec<(bool, i64)> = (0..40i64).map(|i| (false, i * 40)).collect();
+        assert_eq!(back_span(&reads, 30 * 40, 20), Some((30 - (BACK_CACHE - 1), 30)));
+        assert_eq!(back_span(&reads, 3 * 40, 20), Some((0, 3)), "fewer eligible reads than the cache");
+    }
+
+    #[test]
+    fn striakreversewitness_back_span_ignores_skips_and_reads_past_the_target() {
+        let reads = [(false, 0), (true, 40), (false, 80), (false, 200), (true, 120), (false, 120)];
+        assert_eq!(back_span(&reads, 120, 20), Some((0, 5)));
+        assert_eq!(back_span(&reads, 90, 20), Some((0, 2)));
+    }
+
+    #[test]
+    fn striakreversewitness_back_span_none_when_no_read_qualifies() {
+        assert_eq!(back_span(&[(false, 400), (true, 0)], 100, 20), None);
+        assert_eq!(back_span(&[], 100, 20), None);
+    }
+}
