@@ -16447,4 +16447,102 @@ fn striastackpaint_badges_paint_the_lower_layers() {
     }
     assert_eq!((face.state.undo_depth(), &face.state.timeline), (0, &tl), "view-only");
     println!("striastackpaint: badges on rows 0 and 1 at tick 12, none at tick 5");
+
+// ---- STRIASEQIMPORT (LEDGER SR9122): the face's `seq` word opens an image sequence as a new reel (named tail block) ----
+// `seq <reel> <pattern>[@rate]` opens the pattern through `Sources::add_sequence` and lays the reel's whole length at the
+// playhead in ONE commit (`EditorState::add_reel`); the new clip is selected, so the reel line names it. Written, not run here.
+
+/// A face over an empty 25 fps timeline with one video track, no sources; and the three-file 4x4 pattern 7..=9.
+fn striaseqimport_face(name: &str) -> (Face, Timeline, String) {
+    let pat = striaimportimagesequence_dir(name, 4, 4, &[(7, [200, 10, 10]), (8, [10, 200, 10]), (9, [10, 10, 200])]);
+    let mut tl = Timeline::new(25);
+    tl.add_track(Kind::Video);
+    let face = Face::new(EditorState::new(tl.clone()), Sources::new(&tl), (320, 160), PixelOrder::Rgba, false);
+    (face, tl, pat)
+}
+
+#[test]
+fn striaseqimport_word_adds_the_reel() {
+    let (mut face, tl, pat) = striaseqimport_face("seqimport-add");
+    assert!(VERBS.contains(&"seq") && VERBS.last() == Some(&"help"), "seq is a transport word, help stays last");
+    assert!(face.verb(&format!("seq SHOT {pat}")));
+    assert_eq!(face.last_error, None);
+    let s = face.state.timeline.source_by_reel("SHOT").expect("the new reel");
+    assert_eq!((s.id, s.duration, s.seq_rate), (SourceId(0), 3, None), "3 files, one per tick");
+    assert_eq!(face.state.timeline.tracks[0].clips, vec![Clip::new(SourceId(0), 0, 3, 0)], "the whole reel at the playhead");
+    assert_eq!(face.state.selection, Some((0, 0)));
+    assert_eq!(face.state.undo_depth(), 1, "one commit");
+    assert!(face.dirty());
+    assert_eq!(face.reel_line().as_deref(), Some("SHOT: seq 7..=9 4x4"), "the message row names the new reel");
+    assert!(face.verb("undo"));
+    assert_eq!(face.state.timeline, tl, "undo removes the reel and its clip");
+    assert!(!face.dirty());
+    println!("striaseqimport: seq SHOT <pat> -> reel SHOT 3 ticks at 0, `SHOT: seq 7..=9 4x4`; undo -> clean");
+}
+
+#[test]
+fn striaseqimport_rate_rides_the_pattern() {
+    let (face, tl, pat) = striaseqimport_face("seqimport-rate");
+    let path = common::fresh_dir("striaseqimport", "save").join("seq.edl");
+    std::fs::write(&path, edl::write(&tl, "seq").unwrap()).unwrap();
+    let mut face = face.with_doc(Some(path.as_path()));
+    assert!(face.verb(&format!("seq SHOT {pat}@12")));
+    assert_eq!(face.last_error, None);
+    let s = face.state.timeline.source_by_reel("SHOT").expect("the new reel");
+    assert_eq!((s.duration, s.seq_rate), (7, Some((12, 1))), "3 files at 12/s: ceil(75/12) ticks");
+    assert_eq!(face.reel_line().as_deref(), Some("SHOT: seq 7..=9 4x4 @12"));
+    face.save().unwrap();
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert!(text.contains("* UNA SEQRATE SHOT 12\n"), "{text}");
+    println!("striaseqimport: seq SHOT <pat>@12 -> (12,1) 7 ticks; save -> `* UNA SEQRATE SHOT 12`");
+}
+
+#[test]
+fn striaseqimport_refusals_by_name() {
+    let (mut face, tl, pat) = striaseqimport_face("seqimport-refuse");
+    let dir = pat.strip_suffix("/frame_%04d.png").unwrap().to_string();
+    for (word, why) in [
+        (String::from("seq"), format!("seq: {}", stria::nle_face::SEQ_USAGE)),
+        (String::from("seq SHOT"), format!("seq: {}", stria::nle_face::SEQ_USAGE)),
+        (format!("seq ABCDEFGHI {pat}"), format!("seq: ABCDEFGHI: {}", edl::EdlError::Reel)),
+        (format!("seq NOPE {dir}/plain.png"), format!("seq: NOPE: demux: image sequence {dir}/plain.png: no %d or %0Nd in the path")),
+        (format!("seq NONE {dir}/zz_%04d.png"), format!("seq: NONE: demux: image sequence {dir}/zz_%04d.png: no file matches")),
+    ] {
+        assert!(face.verb(&word), "{word}");
+        assert_eq!(face.last_error.take(), Some(why), "{word}");
+        assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl, 0), "{word}: nothing committed");
+    }
+    assert!(face.verb(&format!("seq SHOT {pat}")));
+    assert_eq!(face.last_error.take(), None);
+    let once = face.state.timeline.clone();
+    assert!(face.verb(&format!("seq SHOT {pat}")));
+    assert_eq!(face.last_error.take().as_deref(), Some("seq: SHOT: reel taken"));
+    assert_eq!(face.state.timeline, once);
+    let mut atl = Timeline::new(25);
+    atl.add_track(Kind::Audio);
+    let mut audio = Face::new(EditorState::new(atl.clone()), Sources::new(&atl), (320, 160), PixelOrder::Rgba, false);
+    assert!(audio.verb(&format!("seq SHOT {pat}")));
+    assert_eq!(audio.last_error.take(), Some(format!("seq: {}", timeline_core::EditError::NoTrack)));
+    assert_eq!(audio.state.timeline, atl);
+    println!("striaseqimport: refusals named: usage, reel not CMX, no %d, no file matches, reel taken, no video track");
+}
+
+#[test]
+fn striaseqimport_undone_id_is_no_title_reel() {
+    let (face, tl, pat) = striaseqimport_face("seqimport-stale");
+    let path = common::fresh_dir("striaseqimport", "stale").join("stale.edl");
+    std::fs::write(&path, edl::write(&tl, "stale").unwrap()).unwrap();
+    let mut face = face.with_doc(Some(path.as_path()));
+    assert!(face.verb(&format!("seq SHOT {pat}@12")));
+    assert!(face.verb("undo"));
+    assert!(face.verb("title Hello"));
+    assert_eq!(face.last_error.take(), None);
+    let t = face.state.timeline.source_by_reel("T1").expect("the title");
+    assert_eq!(t.id, SourceId(0), "the title took the undone import's id");
+    assert_eq!(face.state.selection, Some((0, 0)), "the title clip selected");
+    assert_eq!(face.reel_line(), None, "a title has no reel line (no stale sequence summary)");
+    face.save().unwrap();
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert!(!text.contains("SEQRATE"), "the save writes no SEQRATE for the title: {text}");
+    println!("striaseqimport: seq + undo + title -> T1 on id 0 reads no stale sequence");
 }

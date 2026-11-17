@@ -4176,3 +4176,25 @@ fn striahistorynames_words_carry_amounts() {
     assert_eq!(w, "drag move -1000 (2 clips)");
     assert!(w.len() <= WORD_MAX);
 }
+
+// ---- STRIASEQIMPORT (LEDGER SR9122): a new source laid whole at the playhead as one commit (named tail block) ----
+#[test]
+fn striaseqimport_add_reel_one_commit() {
+    let (tl, _, _) = base();
+    let mut st = timeline_core::editor::EditorState::new(tl.clone());
+    st.seek(20);
+    let id = st.add_reel("SHOT", 7, None, Some((12, 1))).unwrap();
+    assert_eq!(id, SourceId(2), "the id is the index");
+    let s = st.timeline.source(id).unwrap();
+    assert_eq!((s.reel.as_str(), s.duration, s.seq_rate, s.title.clone()), ("SHOT", 7, Some((12, 1)), None));
+    assert_eq!(st.timeline.tracks[0].clips[2], Clip::new(id, 0, 7, 20), "the whole reel at the playhead");
+    assert_eq!(st.selection, Some((0, 2)), "the new clip selected");
+    assert_eq!(st.undo_depth(), 1, "one step for the source and the clip");
+    st.undo();
+    assert_eq!(st.timeline, tl, "undo removes both");
+    let mut audio = Timeline::new(25);
+    audio.add_track(Kind::Audio);
+    let mut st = timeline_core::editor::EditorState::new(audio.clone());
+    assert_eq!(st.add_reel("SHOT", 7, None, None), Err(EditError::NoTrack));
+    assert_eq!((st.timeline.clone(), st.undo_depth()), (audio, 0), "refused: nothing committed");
+}

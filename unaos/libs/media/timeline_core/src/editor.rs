@@ -675,18 +675,8 @@ impl EditorState {
     /// the first video track through `Timeline::place` (`Mode::Insert`): ONE commit, so undo removes the source and the clip;
     /// the new clip is selected. Refused by name: no video track `EditError::NoTrack`; `dur < 1` `EditError::Empty`.
     pub fn add_title(&mut self, text: &str, dur: i64) -> Result<(), EditError> {
-        let track = self.timeline.tracks.iter().position(|t| t.kind == crate::Kind::Video).ok_or(EditError::NoTrack)?;
         let reel = (1u32..).map(|n| alloc::format!("T{n}")).find(|r| self.timeline.source_by_reel(r).is_none()).expect("a free T<n> reel");
-        let mut tl = self.timeline.clone();
-        let id = tl.add_source(&reel, dur.max(0));
-        if let Some(s) = tl.sources.last_mut() {
-            s.title = Some(alloc::string::String::from(text));
-        }
-        let at = self.playhead;
-        let tl = tl.place(track, crate::Clip::new(id, 0, dur, at), crate::Mode::Insert)?;
-        self.commit(tl);
-        let _ = self.select_at(track, at);
-        Ok(())
+        self.add_reel(&reel, dur, Some(text), None).map(|_| ()) // STRIASEQIMPORT (SR9122): ONE fn places a new source at the playhead (file tail)
     }
 }
 
@@ -6398,5 +6388,26 @@ mod striasourcememory_tests {
         assert_eq!(st.verb("unload"), Some(Ok(())));
         assert_eq!(st.verb("mark in"), Some(Ok(())));
         assert_eq!((st.timeline.marks, st.undo_depth()), ((Some(7), None), 1));
+
+// ---- STRIASEQIMPORT (LEDGER SR9122): a new source laid whole at the playhead as ONE commit (named tail block) ----
+impl EditorState {
+    /// A new source `reel` (`dur` ticks; `title` its title text, `seq_rate` its image-sequence rate, `edl`'s `* UNA TITLE` /
+    /// `* UNA SEQRATE`) inserted whole at the playhead on the first video track through `Timeline::place` (`Mode::Insert`):
+    /// ONE commit, so undo removes the source and the clip; the new clip is selected. Returns the source's id (its index,
+    /// `Timeline::add_source`). The caller names a free reel (the face's `seq` word refuses a taken one; `add_title` picks
+    /// `T<n>`). Refused by name: no video track `EditError::NoTrack`; `dur < 1` `EditError::Empty`.
+    pub fn add_reel(&mut self, reel: &str, dur: i64, title: Option<&str>, seq_rate: Option<(u64, u64)>) -> Result<crate::SourceId, EditError> {
+        let track = self.timeline.tracks.iter().position(|t| t.kind == crate::Kind::Video).ok_or(EditError::NoTrack)?;
+        let mut tl = self.timeline.clone();
+        let id = tl.add_source(reel, dur.max(0));
+        if let Some(s) = tl.sources.last_mut() {
+            s.title = title.map(alloc::string::String::from);
+            s.seq_rate = seq_rate;
+        }
+        let at = self.playhead;
+        let tl = tl.place(track, Clip::new(id, 0, dur, at), crate::Mode::Insert)?;
+        self.commit(tl);
+        let _ = self.select_at(track, at);
+        Ok(id)
     }
 }

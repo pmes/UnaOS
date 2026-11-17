@@ -2035,7 +2035,7 @@ impl Sources {
     pub fn seq_rated(&self, tl: &Timeline) -> Timeline {
         let mut out = tl.clone();
         for s in out.sources.iter_mut() {
-            if self.seq(s.id).is_some() { // STRIASEQFACE (SR9088): a sequence reel (its rate read below)
+            if self.seq(s.id).is_some() && s.title.is_none() { // STRIASEQIMPORT (SR9122): never a title that took an undone import's id; STRIASEQFACE (SR9088): a sequence reel (its rate read below)
                 s.seq_rate = self.seq_rate_in(tl, s.id).map(|r| (r.0, r.3)); // STRIASEQFACE (SR9088): the effective rate (a face word's, else the open rate)
             }
         }
@@ -2265,7 +2265,7 @@ impl Sources {
     }
     /// STRIASEQFACE: [`Sources::summary`] with a sequence reel's rate the effective one against `tl` (the face's message row).
     pub fn summary_in(&self, tl: &Timeline, id: SourceId) -> Option<String> {
-        match self.seq(id) {
+        if tl.source(id).is_some_and(|s| s.title.is_some()) { return None; } match self.seq(id) { // STRIASEQIMPORT (SR9122): a title has no reel line, even on an undone import's id
             Some(q) => Some(q.summary(self.seq_rate_in(tl, id))),
             None => self.summary(id),
         }
@@ -2421,4 +2421,15 @@ pub fn peak_watch(watch: Option<(&LoudnessWatch, u64)>, done: i64, total: i64) -
 /// STRIANORMALIZEPEAKCANCEL (SR9120): SR9035's [`peak_mix`] with the optional watch over `span` ticks ([`peak_watch`]).
 pub fn peak_mix_watched(sources: &Sources, id: SourceId, ns: std::ops::Range<i64>, os: u32, watch: Option<(&LoudnessWatch, u64)>) -> Result<Option<f32>, RenderError> {
     peak_at(sources, id, ns, os, sources.audio_rate, watch)
+
+// ---- STRIASEQIMPORT (LEDGER SR9122): what the face's `seq` word commits for a reel it opened (named tail block) ----
+impl Sources {
+    /// STRIASEQIMPORT: sequence source `id`'s open rate reduced `(n, d)` frames a second (`None`: one file per tick) and its
+    /// length in ticks at it ([`Seq::len`]): the `seq_rate` and `duration` the face's `seq` word commits through
+    /// `EditorState::add_reel`, so the effective rate ([`Sources::seq_rate_in`]) is the open one and the save writes it.
+    /// `None` for a reel that is no sequence.
+    pub fn seq_added(&self, id: SourceId) -> Option<(Option<(u64, u64)>, i64)> {
+        let q = self.seq(id)?;
+        Some((q.rate.map(|r| (r.0, r.3)), q.len()))
+    }
 }
