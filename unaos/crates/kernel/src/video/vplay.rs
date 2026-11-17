@@ -4099,7 +4099,7 @@ fn peaks_step(jid: u32, path: &str, reels: &Reels, tl: &timeline_core::Timeline)
         let Some(r) = k.run.take() else { return true };
         if over {
             k.refused += 1;
-        } else {
+        } else if live {
             k.scans += 1;
         }
         k.ms_max = k.ms_max.max(r.ms);
