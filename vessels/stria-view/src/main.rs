@@ -686,6 +686,7 @@ fn transport() -> TetraNode {
         button("source-list", "Source List"), // STRIASOURCELIST (SR9486): each source's clip count in bin order on the note (THE `source-list` verb)
         button("view-selection", "View Selection"), // STRIAVIEWSELECTION (SR9490): the selection brought into view, playhead kept (THE `view-selection` verb, view only)
         button("clip-list", "Clips ?"), // STRIACLIPLIST (SR9485): notes up to five clips around the playhead on the selection's track
+        button("marker-renumber", "Renumber Markers"), // STRIAMARKERRENUMBER (SR9494): the auto-named markers renamed M1, M2, .. in time order (THE `marker-renumber` verb)
         TetraNode::TextField { id: nle_face::HELP_FIELD.into(), placeholder: "find a key".into(), action: quartzite::tetra::TextAction::ConsoleInput, secret: false }, button("headers", "Hdr"), button("label", "Label"), button("loop", "Loop"), button("heal", "Heal"), button("through", "Through"), button("goto-sel", "Go Sel"), button("through-marks", "Thru Marks"), button("goto-edit", "Go Edit"), button("goto-redo", "Go Redo"), button("track-clear", "Clear Track"), button("goto-saved", "Go Saved"), button("changed", "Changed ?"), button("track-clear-after", "Clear After"), button("track-clear-before", "Clear Before"), button("track-clear-marks", "Clear Marks Span"), button("track-cut-marks", "Cut Marks Span"), button("help", "?"), // STRIAUNDOHISTORY (SR876): the undo history on the message line; NLE5DKEYSHELPBUTTON (SR765): the keys help overlay on / off (THE `help` verb, like `?`); STRIAAUDIOCROSSFADE (SR860): Xfade puts / takes the selected audio clip's head crossfade; STRIAXFADECURVEBUTTON (SR925): Curve swaps its curve linear / equal; STRIAHELPMORE (SR977): the help query field before it; STRIATRACKSTHREE (SR9038): the track header column on / off; STRIACLIPLABEL (SR9203): the selection's colour label stepped (THE `label` verb); STRIAPLAYLOOP (SR9253): the play loop on / off (THE `loop` verb); STRIACLIPHEAL (SR9261): the selected through edits healed (THE `heal` verb); STRIACLIPHEALMORE (SR9281): every clip on a through edit selected (THE `through` verb); STRIAGOTOSELECTION (SR9288): the playhead to the selection (THE `goto-sel` verb); STRIATHROUGHMARK (SR9299): the through edits' dashed ticks shown / hidden (THE `through-marks` verb); STRIAGOTOEDIT (SR9305): the playhead to where the last edit changed the timeline (THE `goto-edit` verb); STRIAGOTOREDO (SR9326): the playhead to where the next redo changes the timeline (THE `goto-redo` verb); STRIATRACKCLEAR (SR9321): the selected clip's track emptied (THE `track-clear` verb); STRIAGOTOSAVED (SR9344): the playhead to where the timeline differs from the saved one (THE `goto-saved` verb); STRIACHANGEDNOTE (SR9360): a note of how the timeline differs from the saved one (THE `changed` verb); STRIATRACKCLEARSIDE (SR9359): the selected clip's track cleared after / before the playhead (THE `track-clear-after` / `track-clear-before` verbs); STRIATRACKCLEARMARKS (SR9380): the selected clip's track cleared between the export marks (THE `track-clear-marks` verb); STRIATRACKCUTMARKS (SR9407): the selected clip's track cut between the export marks, the span closed (THE `track-cut-marks` verb)
     ])
 }
@@ -8230,5 +8231,28 @@ mod striaselectherekind_tests {
         assert_eq!((f.state.selection, f.state.set.clone()), (Some((1, 0)), vec![(1, 0)]));
         assert_eq!((f.state.playhead, f.state.undo_depth(), f.dirty()), (0, 0, false), "a view word");
         assert_eq!(drive(&mut f, "select-here:up"), vec![String::from("select-here: 'up' is not video or audio")]);
+// ---- STRIAMARKERRENUMBER (LEDGER SR9494): the Renumber Markers button and the marker-renumber token (named tail block) ----
+
+#[cfg(test)]
+mod striamarkerrenumber_tests {
+    use super::*;
+
+    /// STRIAMARKERRENUMBER M3: the Renumber Markers button sits before `?` and fires `marker-renumber`; the bare token on a
+    /// fresh witness is refused `no marker`; M4 at 0 and M2 at 12 read M1 and M2 after it with no error; again is refused.
+    #[test]
+    fn striamarkerrenumber_button_and_token() {
+        let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
+        let help = row.iter().position(|b| matches!(b, TetraNode::Button { id, .. } if id == "help")).expect("a help button");
+        let at = row.iter().position(|b| matches!(b, TetraNode::Button { id, .. } if id == "marker-renumber")).expect("a marker-renumber button");
+        assert!(at < help, "Renumber Markers before help");
+        assert!(matches!(&row[at], TetraNode::Button { label, .. } if label == "Renumber Markers"));
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        assert_eq!(drive(&mut face, "marker-renumber"), vec!["marker-renumber: no marker".to_string()]);
+        face.state.timeline = face.state.timeline.mark(0, "M4").unwrap().mark(12, "M2").unwrap();
+        assert_eq!(drive(&mut face, "marker-renumber"), Vec::<String>::new());
+        assert_eq!(markers_json(&face), r#","markers":[{"t":0,"name":"M1"},{"t":12,"name":"M2"}]"#);
+        assert_eq!(drive(&mut face, "marker-renumber"), vec!["marker-renumber: the 2 auto-named markers already run M1 to M2 in time order".to_string()]);
+        println!("striamarkerrenumber witness: {}", markers_json(&face));
     }
 }

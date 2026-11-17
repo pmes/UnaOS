@@ -28053,4 +28053,62 @@ fn striaselectherekind_face_word() {
     assert_eq!(face.last_error.take().as_deref(), Some("select-here: 'up' is not video or audio"));
     assert_eq!((face.state.playhead, face.state.undo_depth(), face.dirty()), (22, 0, false), "a view word: no step, not dirty");
     println!("striaselectherekind: set {:?}", face.state.set);
+// ---- STRIAMARKERRENUMBER (LEDGER SR9494): marker-renumber renames the auto-named markers in time order (named tail block) ----
+
+/// `marker-renumber` is a transport word before `help`; through `Face::verb` it renames the auto-named markers (`M` and
+/// digits) M1, M2, .. in tick order as ONE undo step, hand-named ones left alone, notes the count of changed names
+/// (pluralised), and words each refusal true (no marker, no auto-named marker, already in order).
+#[test]
+fn striamarkerrenumber_face_renames_and_notes_once() {
+    let help = VERBS.iter().position(|v| *v == "help").unwrap();
+    let i = VERBS.iter().position(|x| *x == "marker-renumber").expect("marker-renumber is a VERBS word");
+    assert!(i < help, "marker-renumber before help");
+    let (tl, src) = synth_fixture();
+    let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+    assert!(f.verb("marker-renumber"));
+    assert_eq!(f.last_error.take().as_deref(), Some("marker-renumber: no marker"));
+    for (t, name) in [(20, "M1"), (5, "M9"), (10, "Intro")] {
+        f.state.seek(t);
+        assert!(f.verb(&format!("mark {name}")));
+    }
+    f.last_error = None;
+    f.note = None;
+    let before = f.state.timeline.clone();
+    let depth = f.state.undo_depth();
+    assert!(f.verb("marker-renumber"));
+    assert_eq!(f.last_error.take(), None);
+    assert_eq!(f.note.take().as_deref(), Some("marker-renumber: 2 markers renamed"));
+    let got: Vec<(i64, String)> = f.state.timeline.markers.iter().map(|m| (m.at, m.name.clone())).collect();
+    assert_eq!(got, vec![(5, "M1".to_string()), (10, "Intro".to_string()), (20, "M2".to_string())]);
+    assert_eq!(f.state.undo_depth(), depth + 1);
+    assert!(f.dirty(), "marker-renumber edits the document");
+    assert!(f.verb("marker-renumber"));
+    assert_eq!(f.last_error.take().as_deref(), Some("marker-renumber: the 2 auto-named markers already run M1 to M2 in time order"));
+    assert_eq!(f.note.take(), None);
+    assert_eq!(f.state.undo_depth(), depth + 1, "a refusal is no undo step");
+    assert!(f.verb("undo"));
+    assert_eq!(f.state.timeline, before);
+    f.state.seek(5);
+    assert!(f.verb("unmark"));
+    f.last_error = None;
+    f.note = None;
+    assert!(f.verb("marker-renumber"));
+    assert_eq!(f.last_error.take().as_deref(), Some("marker-renumber: the one auto-named marker already reads M1"));
+    f.state.seek(25);
+    assert!(f.verb("mark M7"));
+    f.last_error = None;
+    f.note = None;
+    assert!(f.verb("marker-renumber"));
+    assert_eq!(f.note.take().as_deref(), Some("marker-renumber: 1 marker renamed"));
+    assert_eq!(f.state.timeline.marker_at(25).map(|m| m.name.as_str()), Some("M2"));
+    let (tl, src) = synth_fixture();
+    let mut h = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+    h.state.seek(10);
+    assert!(h.verb("mark Intro"));
+    h.last_error = None;
+    h.note = None;
+    assert!(h.verb("marker-renumber"));
+    assert_eq!(h.last_error.take().as_deref(), Some("marker-renumber: no marker has an M<n> name"));
+    assert_eq!(h.state.undo_depth(), 1);
+    println!("striamarkerrenumber: none refused, M9 Intro M1 -> M1 Intro M2 (2 renamed), again refused, M1 + M7 -> 1 renamed, hand-only refused");
 }
