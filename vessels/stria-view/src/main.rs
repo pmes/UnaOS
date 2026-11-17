@@ -1970,7 +1970,7 @@ mod striaprojectbin_tests {
     use timeline_core::{Clip, Mode, SourceId};
 
     fn bin_cli() -> Cli {
-        Cli { edl: None, synth: true, fps: 25, srcs: Vec::new(), size: (320, 160), script: None, out: None, labels: false, two: false, split: true, mute: false, keys: None, bin: true }
+        Cli { edl: None, synth: true, fps: 25, srcs: Vec::new(), size: (320, 160), script: None, out: None, labels: false, two: false, split: true, mute: false, keys: None, bin: true, peak_cache: false }
     }
 
     /// `--split --bin` numbers the bin Surface 2 (preview 0, tracks 1); `--split` alone is today's tree; the routed face
@@ -2892,7 +2892,7 @@ mod striabinmore_tests {
     use timeline_core::{Clip, Mode, SourceId};
 
     fn bin_cli() -> Cli {
-        Cli { edl: None, synth: true, fps: 25, srcs: Vec::new(), size: (320, 160), script: None, out: None, labels: false, two: false, split: true, mute: false, bin: true }
+        Cli { edl: None, synth: true, fps: 25, srcs: Vec::new(), size: (320, 160), script: None, out: None, labels: false, two: false, split: true, mute: false, bin: true, keys: None, peak_cache: false }
     }
 
     /// `binsize:320:18,binwheel:1` shows row 1 (B) on a one-row bin, so `bin:0` lays B at 15 on V1; `"bintop":1`; a
@@ -3165,7 +3165,7 @@ mod striabinthree_tests {
     use timeline_core::{Clip, Mode, SourceId};
 
     fn bin_cli() -> Cli {
-        Cli { edl: None, synth: true, fps: 25, srcs: Vec::new(), size: (320, 160), script: None, out: None, labels: false, two: false, split: true, mute: false, bin: true }
+        Cli { edl: None, synth: true, fps: 25, srcs: Vec::new(), size: (320, 160), script: None, out: None, labels: false, two: false, split: true, mute: false, bin: true, keys: None, peak_cache: false }
     }
 
     /// `ruler:15,binpress:20:27,binmove:168:27,binrelease:168:27` drags along row B from the strip's start to its middle:
@@ -3298,7 +3298,7 @@ mod striasourceviewer_tests {
     use timeline_core::{Clip, Mode, SourceId};
 
     fn bin_cli() -> Cli {
-        Cli { edl: None, synth: true, fps: 25, srcs: Vec::new(), size: (320, 160), script: None, out: None, labels: false, two: false, split: true, mute: false, bin: true }
+        Cli { edl: None, synth: true, fps: 25, srcs: Vec::new(), size: (320, 160), script: None, out: None, labels: false, two: false, split: true, mute: false, bin: true, keys: None, peak_cache: false }
     }
 
     /// `binload:1` loads B, the words step and mark it, `ruler:15,insert` lays B 1..3 at 15 on V1 and A1 (one undo step);
@@ -3525,7 +3525,7 @@ mod striasourcedrag_tests {
     /// released lays B 1..3 there on V1 and A1 (Overwrite, one undo step).
     #[test]
     fn striasourcedrag_witness_aux_drag_overwrites() {
-        let c = Cli { edl: None, synth: true, fps: 25, srcs: Vec::new(), size: (320, 160), script: None, out: None, labels: false, two: false, split: true, mute: false, bin: true };
+        let c = Cli { edl: None, synth: true, fps: 25, srcs: Vec::new(), size: (320, 160), script: None, out: None, labels: false, two: false, split: true, mute: false, bin: true, keys: None, peak_cache: false };
         let (tl, src) = nle_face::synth_fixture();
         let tl0 = tl.clone();
         let mut face = route(&c, Face::new(EditorState::new(tl), src, c.size, PixelOrder::Rgba, false));

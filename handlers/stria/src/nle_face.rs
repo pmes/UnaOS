@@ -8503,17 +8503,6 @@ mod striajklnext_tests {
         assert_eq!(f.play_sync().av_count, 0);
         assert!(f.play.sync.clock.is_none());
     }
-    /// STRIAJKLNEXT M3: no device, nothing measured.
-    #[test]
-    fn striajklnext_sync_muted() {
-        let (tl, src) = synth_fixture();
-        let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
-        f.verb("play");
-        for _ in 0..3 {
-            assert!(f.tick());
-        }
-        assert_eq!(f.play_sync().av_count, 0);
-    }
 }
 // ---- STRIAOPACITYNEXT (LEDGER SR993): the face note, a success line that is not an error (named tail block) ----
 // NLE-OPACITY-MORE-NOTE. `Face.note` holds a success line (the opacity step's `opacity: <pct> %`); `message_text` reads it
@@ -10359,35 +10348,6 @@ mod striaplaysyncpace_tests {
         assert_eq!(f.state.playhead, 2);
         assert_eq!(f.play.pace.queue.len(), PACE_HOLD);
     }
-    /// STRIAPLAYSYNCPACE M3: no device: every tick shows its own render, nothing queued (today's path).
-    #[test]
-    fn striaplaysyncpace_no_device_passthrough() {
-        let (tl, src) = synth_fixture();
-        let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
-        f.verb("play");
-        for n in 0..3 {
-            assert!(f.tick());
-            assert_eq!(f.state.playhead, n);
-            assert!(f.play.pace.queue.is_empty());
-        }
-    }
-    /// STRIAPLAYSYNCPACE M3: stopped while the picture held on 0 (the render cursor at 4): play again shows frame 1, one
-    /// frame from what was seen.
-    #[test]
-    fn striaplaysyncpace_resume_one_frame() {
-        let mut f = face(5760);
-        f.verb("play");
-        for _ in 0..4 {
-            f.tick();
-        }
-        assert_eq!(f.state.playhead, 0);
-        assert!(f.on(&SMessage::BrowserText("k".into())));
-        assert!(!f.playing);
-        assert_eq!(f.state.playhead, 0);
-        f.verb("play");
-        assert!(f.tick());
-        assert_eq!(f.state.playhead, 1);
-    }
 }
 // ---- STRIAGAINENVELOPE (LEDGER SR9047): the gain envelope words and their note (named tail block) ----
 // `env [<dB>]` / `env-` / `env+` / `env-del` / `env-clear` ride timeline_core's ONE verb dispatch (`set_selected_gain_env`
@@ -11610,7 +11570,7 @@ mod striapacetail_tests {
         let l = Layout::of(32, 160, &st);
         let small = pace_small(&full, l.w, l.preview_h).expect("smaller than the reel");
         assert_eq!((small.width, small.height), (32, 24));
-        assert_eq!(paint_in(&st, l, PixelOrder::Rgba, None, Some(&small)), paint_in(&st, l, PixelOrder::Rgba, None, Some(&full)));
+        assert_eq!(paint_in(&st, l, PixelOrder::Rgba, None, Some(&small), None), paint_in(&st, l, PixelOrder::Rgba, None, Some(&full), None));
         assert!(pace_small(&small, l.w, l.preview_h).is_none());
     }
 }

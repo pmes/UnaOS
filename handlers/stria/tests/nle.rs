@@ -6428,7 +6428,7 @@ fn striamarkerrename_named_mark_on_a_taken_tick_renames() {
     assert_eq!(f.last_error.take().as_deref(), Some("marked M1 at 00:00:00:12"));
     assert!(f.verb("mark Intro"));
     assert_eq!(f.last_error.take().as_deref(), Some("renamed M1 to Intro at 00:00:00:12"));
-    assert_eq!(f.state.timeline.markers, vec![timeline_core::Marker { at: 12, name: "Intro".into() }]);
+    assert_eq!(f.state.timeline.markers, vec![timeline_core::Marker { at: 12, name: "Intro".into(), colour: 0, len: 0 }]);
     assert_eq!(f.state.undo_depth(), 2);
     let edl = edl::write(&f.state.timeline, "T").unwrap();
     assert!(edl.contains("* UNA MARKER 00:00:00:12 \"Intro\"\n"), "{edl}");
@@ -15227,7 +15227,8 @@ fn striagotomore_chords_open_the_entry_line() {
     assert!(striagotomore_key(&mut face, "BackSpace"));
     assert_eq!(face.entry(), Some("goto 1"));
     assert!(striagotomore_key(&mut face, "Return"));
-    assert_eq!((face.entry(), face.state.playhead, face.state.undo_depth(), face.last_error.take()), (None, 1, 0, None));
+    let err = face.last_error.take();
+    assert_eq!((face.entry(), face.state.playhead, face.state.undo_depth(), err), (None, 1, 0, None));
     assert!(striagotomore_key(&mut face, "Meta+Return"));
     assert_eq!(face.entry(), Some(""));
     assert!(!striagotomore_key(&mut face, "Right"));
