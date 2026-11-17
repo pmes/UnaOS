@@ -21899,3 +21899,51 @@ fn striamovetoplayhead_word_before_help() {
     assert_eq!(face.state.timeline, tl);
     println!("striamovetoplayhead: no selection -> move-here: {}", timeline_core::EditError::NoClip);
 }
+
+// ---- STRIADRAGSHOWNCOST (LEDGER SR9293): the drag's shown state built once per change (named tail block) ----
+
+/// synth_fixture (B[0,10)@10 on V1): an Alt-press (no snap: no guide, so `paint_drag` paints nothing) on B's body, moves
+/// and the release. The face builds the drag's shown state once per CHANGE of the drag (press, delta 2, delta 3), never
+/// per paint and not for a pointer move that leaves the delta; the release drops it with no build. Every paint's bytes
+/// equal a fresh face's that replays the same events, seeks and paints once (the uncached road).
+#[test]
+fn striadragshowncost_shown_built_once_per_change() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, Role, synth_fixture};
+    let face_of = || {
+        let (tl, src) = synth_fixture();
+        Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false)
+    };
+    let mut face = face_of();
+    let l = face.layout();
+    let (x, y) = l.point(0, 15);
+    let (x2, x3) = (l.point(0, 17).0, l.point(0, 18).0);
+    let events = [
+        bandy::SMessage::BrowserButton { down: true, x, y, mods: bandy::MOD_ALT, surface: 0 },
+        bandy::SMessage::BrowserMouseMove(x2, y, 0),
+        bandy::SMessage::BrowserMouseMove(x2, y + 1.0, 0),
+        bandy::SMessage::BrowserMouseMove(x3, y, 0),
+        bandy::SMessage::BrowserButton { down: false, x: x3, y, mods: 0, surface: 0 },
+    ];
+    let check = |face: &mut Face, upto: usize, n: u64| {
+        for t in [5, 12, 27] {
+            face.state.seek(t);
+            let got = face.paint_role(Role::Whole);
+            let mut fresh = face_of();
+            for e in &events[..upto] {
+                fresh.on(e);
+            }
+            fresh.state.seek(t);
+            assert_eq!(got, fresh.paint_role(Role::Whole), "after {upto} events, tick {t}: the fresh shown state's bytes");
+            assert_eq!(face.shown_builds(), n, "after {upto} events, tick {t}: one build per change of the drag");
+        }
+    };
+    check(&mut face, 0, 0);
+    let builds = [1, 2, 2, 3, 3];
+    for (i, e) in events.iter().enumerate() {
+        face.on(e);
+        check(&mut face, i + 1, builds[i]);
+    }
+    assert!(face.dragging().is_none());
+    assert_eq!(face.last_error.take(), None);
+    println!("striadragshowncost: shown builds 0 (no drag) -> 1 (press) -> 2 (delta 2, three paints, a same-delta move) -> 3 (delta 3) -> 3 (release)");
+}

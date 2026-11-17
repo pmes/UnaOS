@@ -166,7 +166,7 @@ pub struct Face {
     headers: bool, // STRIATRACKSTHREE (SR9038): the header column on / off; its target is the editor's insert target (STRIATARGETHEADER SR9215; file tail)
     /// The shuttle rate in frames per clock tick (J/K/L; 1 for play).
     pub rate: i64,
-    drag: Option<Drag>,
+    drag: Option<Drag>, drag_shown: DragShown, // STRIADRAGSHOWNCOST (SR9293): the drag's shown state, built once per change of the drag (file tail)
     drag_shown: DragShown, // STRIAPERFDRAGSHOWN (SR936): the drag preview, replayed only when the drag or its state changes
     pointer: Option<(f64, f64)>,
     /// The surface sends `BrowserButton` (its release then stands for `BrowserClick`).
@@ -236,7 +236,7 @@ impl Face {
     /// `labels`: name the clips through the host font stack (off for a golden).
     pub fn new(state: EditorState, sources: Sources, canvas: (u32, u32), order: PixelOrder, labels: bool) -> Face {
         let labels = labels.then(|| TextStyle::new(&["sans"], 11.0));
-        let lost = sources.seq_lost(); Face { clean: state.timeline.clone(), doc_path: None, state, sources: std::sync::Arc::new(sources), export: None, canvas, order, playing: false, labels, still: None, last_error: lost, note: None, rate: 1, drag: None, drag_shown: DragShown::default(), pointer: None, buttons: false, wheel: 0.0, view: None, trans_still: None, meters: MixMeters::default(), surface: None, split: None, play: PlayAudio::default(), help: false, hover_ticks: None, frame_saved: None, peaks: WavePeaks::default(), tc: None, slip_view: None, loudness: None, meter_hold: MeterHold::default(), help_query: None, info: None, export_queue: std::collections::VecDeque::new(), snap_off: false, autosave: Autosave::default(), keymap: Keymap::default(), proxy: None, reel_paths: Vec::new(), zoom_fit: None, pcache: PreviewCache::default(), proxy_queue: Vec::new(), proxy_hold: None, lcache: LabelCache::default(), xform_note: None, export_preset: None, preset_note: None, roll_tool: false, slip_hold: None, crop_drag: None, watched: Vec::new(), scan: NormalizeScan::default(), ripple_all: false, headers: false, xform_drag: None, sources_gen: 0, reloaded: Vec::new(), entry: None, xform_at: None, src_scrub: None, entry_ed: EntryEd::default(), watch_at: None, xform_cursor: "default", stack_paint: None, watch_seen: WatchSeen::default(), laid: None, keys: keys_builtin(), seq_hole_cache: None, last_export: None, src_snap: SrcSnap::default(), bin_view: Default::default(), find_text: None, looping: false, around: None }.source_mon_opened() // STRIASEQPATH (SR9144): a document sequence pattern that failed to open is on the message row (nle.rs `Sources::seq_lost`); STRIASOURCEKEPT (SR9206): the document's saved source monitor loaded (file tail)
+        let lost = sources.seq_lost(); Face { clean: state.timeline.clone(), doc_path: None, state, sources: std::sync::Arc::new(sources), export: None, canvas, order, playing: false, labels, still: None, last_error: lost, note: None, rate: 1, drag: None, drag_shown: DragShown::default(), pointer: None, buttons: false, wheel: 0.0, view: None, trans_still: None, meters: MixMeters::default(), surface: None, split: None, play: PlayAudio::default(), help: false, hover_ticks: None, frame_saved: None, peaks: WavePeaks::default(), tc: None, slip_view: None, loudness: None, meter_hold: MeterHold::default(), help_query: None, info: None, export_queue: std::collections::VecDeque::new(), snap_off: false, autosave: Autosave::default(), keymap: Keymap::default(), proxy: None, reel_paths: Vec::new(), zoom_fit: None, pcache: PreviewCache::default(), proxy_queue: Vec::new(), proxy_hold: None, lcache: LabelCache::default(), xform_note: None, export_preset: None, preset_note: None, roll_tool: false, slip_hold: None, crop_drag: None, watched: Vec::new(), scan: NormalizeScan::default(), ripple_all: false, headers: false, xform_drag: None, sources_gen: 0, reloaded: Vec::new(), entry: None, xform_at: None, src_scrub: None, entry_ed: EntryEd::default(), watch_at: None, xform_cursor: "default", stack_paint: None, watch_seen: WatchSeen::default(), laid: None, keys: keys_builtin(), seq_hole_cache: None, last_export: None, src_snap: SrcSnap::default(), bin_view: Default::default(), find_text: None, looping: false, around: None, drag_shown: DragShown::default() }.source_mon_opened() // STRIASEQPATH (SR9144): a document sequence pattern that failed to open is on the message row (nle.rs `Sources::seq_lost`); STRIASOURCEKEPT (SR9206): the document's saved source monitor loaded (file tail)
     }
     /// The preview frame of the last [`Face::frame`].
     pub fn still(&self) -> Option<&Still> {
@@ -1678,9 +1678,10 @@ impl Face {
     pub fn paint_role(&mut self, role: Role) -> Vec<u8> {
         if role == Role::Bin { return self.paint_bin(); } let l = self.layout_for(role).with_message(self.labels.is_some()); self.wave_fill(); // STRIAINFOREELSTRIP (SR747): the message row of its own (timeline_core view.rs tail); STRIAPROJECTBIN (SR885): the bin's own painter (file tail)
         let shown = self.drag_shown.get(self.drag.as_ref(), &self.state).or_else(|| self.crop_drag.as_ref().and_then(|d| d.shown(&self.state)).map(Arc::new)).or_else(|| self.xform_drag.as_ref().and_then(|d| d.shown(&self.state)).map(Arc::new)); self.slip_refresh(role, shown.as_deref()); // STRIAPERFDRAGSHOWN (SR936): the drag preview replayed only when the drag or the state it reads changes (timeline_core view.rs tail); STRIACROPMORE (SR960): a live crop drag shows its clip uncropped (timeline_core view.rs tail); STRIAXFORMTHREE (SR9033): a live placement drag shows its clip at the dragged rect (timeline_core view.rs tail); STRIASLIPVIEW (SR858): a Slip drag's first / last frame pair (file tail)
-        let st = shown.as_deref().unwrap_or(&self.state); self.peaks.thumbs.fill(&st.timeline, &self.sources, l); // STRIATHUMBNAILS (SR839): the visible video heads decoded before the paint, THUMBS_PER_PAINT / THUMB_BUDGET_MS at most (file tail)
+        drag_shown(&mut self.drag_shown, self.drag.as_ref(), &self.state); let shown = self.drag_shown.state(); // STRIADRAGSHOWNCOST (SR9293): the one slot, rebuilt once per change of the drag, read shared (file tail)
+        let st = shown.as_derefunwrap_or(&self.state); self.peaks.thumbs.fill(&st.timeline, &self.sources, l); // STRIATHUMBNAILS (SR839): the visible video heads decoded before the paint, THUMBS_PER_PAINT / THUMB_BUDGET_MS at most (file tail)
         if role != Role::Tracks && !self.pcache.taken(self.play.take_still_of(st.source.as_ref().map(|m| m.src), &mut self.still, st.shown_tick(), shown.is_none() || scrubbing(&self.drag)) && self.slip_view().is_none()) && !self.pcache.hit(&st.timeline, st.playhead) { // NLEPLAYAUDIO (SR676): a played tick's paint shows its own render; STRIAAUDIOSCRUB (SR865): and a scrub step's, under its live Scrub drag; STRIAPERFPREVIEWCACHE (SR918): an unchanged (timeline, playhead) keeps the still (file tail); STRIASOURCEPLAY (SR9080): keyed on the source playhead while loaded; STRIASOURCEMEMORY (SR9129): the still of the memory it shows (file tail)
-            self.still = match preview_in(preview_programme(&mut self.play.view, &mut self.play.views, &mut self.play.video, &mut self.play.video_views, &self.state, self.drag.as_ref().zip(shown.as_ref())), &self.sources, st.playhead) {preview_shown // STRIASOURCEVIEWER (SR9045): a loaded source shows through the same frame road (file tail); STRIACLIPONKERNEL (SR9264): no drag: the one cached video-only playing view (file tail); STRIADRAGPREVIEWCOST (SR9282): a live drag too, one view per change of the drag
+            self.still = match preview_in(preview_programme(&mut self.play.view, &mut self.play.views, &mut self.play.video, &mut self.play.video_views, &self.state, self.drag.as_ref().zip(shown)), &self.sources, st.playhead) {preview_shown // STRIASOURCEVIEWER (SR9045): a loaded source shows through the same frame road (file tail); STRIACLIPONKERNEL (SR9264): no drag: the one cached video-only playing view (file tail); STRIADRAGPREVIEWCOST (SR9282): a live drag too, one view per change of the drag
                 Ok(s) => s,
                 Err(e) => {
                     self.pcache.miss(); self.last_error = Some(format!("preview: {e}")); // STRIAPERFPREVIEWCACHE (SR918): an error is never cached (file tail)
@@ -15950,5 +15951,55 @@ impl Face {
             Err(e) => self.last_error = Some(format!("goto-sel: {e}")),
         }
         Some(true)
+    }
+}
+
+// ---- STRIADRAGSHOWNCOST (LEDGER SR9293): the drag's shown state built once per change (named tail block) ----
+// `Drag::shown` clones the whole timeline and re-runs the drag's commit; the paint road called it on every paint of a
+// live drag (twice per split repaint). The face keeps the state it built in ONE slot beside the drag, keyed on the edit
+// count, SR9282's `drag_key` and, for a marquee only, its pointer (its commit reads the rectangle `drag_key` normalises).
+// Playhead and zoom are only copied (then clamped by `settle`'s seek) by `shown`, so each read refreshes them the same
+// way. The slot is dropped at the first paint with no drag. timeline_core `Drag::shown` is unchanged.
+
+/// STRIADRAGSHOWNCOST: the slot's key: the edits, the parent's [`drag_key`], a marquee's pointer.
+type ShownKey = (u64, DragKey, Option<(f64, f64)>);
+
+/// STRIADRAGSHOWNCOST: the cached shown state (`None` inside: the drag shows nothing) and how many times it was built.
+#[derive(Default)]
+struct DragShown {
+    slot: Option<(ShownKey, Option<EditorState>)>,
+    builds: u64,
+}
+
+/// STRIADRAGSHOWNCOST: bring the slot to `drag`'s shown state over `st` (read by [`DragShown::state`]): built only when
+/// the key moves, its playhead and zoom refreshed from `st` on every call; no drag drops the slot. The update and the
+/// read are two calls so the paint holds only a SHARED borrow of the slot (its `&self` painters run while it is held).
+fn drag_shown(c: &mut DragShown, drag: Option<&Drag>, st: &EditorState) {
+    let Some(d) = drag else {
+        c.slot = None;
+        return;
+    };
+    let key: ShownKey = (st.edits(), drag_key(d, st), (d.kind == DragKind::Marquee).then_some(d.at));
+    if c.slot.as_ref().map(|s| &s.0) != Some(&key) {
+        c.slot = Some((key, d.shown(st)));
+        c.builds += 1;
+    }
+    if let Some(s) = c.slot.as_mut().and_then(|s| s.1.as_mut()) {
+        s.zoom = st.zoom;
+        s.seek(st.playhead);
+    }
+}
+
+impl DragShown {
+    /// STRIADRAGSHOWNCOST: the shown state [`drag_shown`] last brought the slot to (`None`: no drag, or it shows nothing).
+    fn state(&self) -> Option<&EditorState> {
+        self.slot.as_ref().and_then(|s| s.1.as_ref())
+    }
+}
+
+impl Face {
+    /// STRIADRAGSHOWNCOST: how many times the paint built the live drag's shown state.
+    pub fn shown_builds(&self) -> u64 {
+        self.drag_shown.builds
     }
 }
