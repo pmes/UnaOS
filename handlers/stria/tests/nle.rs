@@ -27790,3 +27790,40 @@ fn striatracklist_no_track() {
     assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl, 0));
     println!("striatracklist: no track -> track-list: no track");
 }
+
+// ---- STRIASPLITMARKSNOTE (LEDGER SR9493): split-marks names the cuts it made on the face note (named tail block) ----
+
+/// `split-marks` leaves a face note counting the cuts at the in and the out mark together (the growth of the clip total;
+/// its selection is the clips between, not the count); with no mark it keeps the editor's true text, and marks that cut
+/// nothing read true on the message line. The `` ` `` text key reaches the same word and the same note.
+#[test]
+fn striasplitmarksnote_face_notes() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (tl, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    assert!(face.verb("split-marks"));
+    assert_eq!((face.last_error.take().as_deref(), face.note.as_deref()), (Some("split-marks: no in or out mark is set"), None));
+    assert_eq!(face.state.set_marks((Some(22), None)), Ok(()));
+    let before = face.state.timeline.clone();
+    assert!(face.verb("split-marks"));
+    assert_eq!((face.last_error.take().as_deref(), face.note.as_deref()), (Some("split-marks: no clip under the in or out mark"), None));
+    assert_eq!(&face.state.timeline, &before);
+
+    for (marks, want) in [((Some(12), None), "split-marks: 2 clips split"), ((Some(12), Some(28)), "split-marks: 4 clips split"), ((Some(12), Some(18)), "split-marks: 4 clips split")] {
+        let (tl, src) = synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        assert_eq!(face.state.set_marks(marks), Ok(()));
+        let d0 = face.state.undo_depth();
+        assert!(face.verb("split-marks"));
+        assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some(want)), "{marks:?}");
+        assert_eq!(face.message_text().as_deref(), Some(want));
+        assert_eq!(face.state.undo_depth(), d0 + 1);
+    }
+
+    let (tl, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+    assert_eq!(face.state.set_marks((Some(12), Some(28))), Ok(()));
+    assert!(face.on(&bandy::SMessage::BrowserText("`".into())));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("split-marks: 4 clips split")));
+    println!("striasplitmarksnote: marks (12,-) -> 2 clips split, (12,28) / (12,18) -> 4; no mark / a gap refused true");
+}

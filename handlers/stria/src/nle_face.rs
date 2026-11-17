@@ -18944,20 +18944,23 @@ mod striadragnote_tests {
 // the note reads `<word>: 1 clip split` / `<word>: <n> clips split`. Nothing to cut (`NoClip`) reads true on the message
 // line: `split-all: no clip under the playhead` / `split-sel: no selected clip under the playhead`; any other refusal
 // (a cut inside a transition) reads `<word>: <EditError>` as every verb's does.
+// STRIASPLITMARKSNOTE (SR9493, NLE-SPLIT-MARKS-NOTE): `split-marks` too; its set is the clips BETWEEN the marks, so its count is the
+// cuts, read as the growth of the clip total around the one verb call (each split makes one clip two; a refusal commits nothing).
 impl Face {
     /// STRIARAZORNOTE: `split-all` / `split-sel` through the one dispatch, the count on the note; `None` for any other word.
     fn razor_note_word(&mut self, v: &str) -> Option<bool> {
-        if !matches!(v, "split-all" | "split-sel") {
+        if !matches!(v, "split-all" | "split-sel" | "split-marks") {
             return None;
         }
+        let n0: usize = self.state.timeline.tracks.iter().map(|t| t.clips.len()).sum(); // STRIASPLITMARKSNOTE (SR9493): the clip total before the word
         match self.state.verb(v).unwrap_or(Err(EditError::NoClip)) {
             Ok(()) => {
-                let n = self.state.set.len();
+                let n = if v == "split-marks" { self.state.timeline.tracks.iter().map(|t| t.clips.len()).sum::<usize>() - n0 } else { self.state.set.len() }; // STRIASPLITMARKSNOTE (SR9493): split-marks counts its cuts
                 self.last_error = None;
                 self.note = Some(format!("{v}: {n} clip{} split", if n == 1 { "" } else { "s" }));
             }
             Err(EditError::NoClip) => {
-                self.last_error = Some(if v == "split-all" { "split-all: no clip under the playhead" } else { "split-sel: no selected clip under the playhead" }.to_string());
+                self.last_error = Some(match v { "split-all" => "split-all: no clip under the playhead", "split-sel" => "split-sel: no selected clip under the playhead", _ => "split-marks: no clip under the in or out mark" }.to_string()); // STRIASPLITMARKSNOTE (SR9493): the third word
             }
             Err(e) => self.last_error = Some(format!("{v}: {e}")),
         }
