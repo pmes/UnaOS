@@ -17,7 +17,7 @@
 //! `--do`: comma-separated transport verbs (`stria::nle_face::VERBS`), `at:<tick>:<track>` (a click on that track at
 //! that tick) and `ruler:<tick>` (a click on the ruler); STRIAFREEZEMORE (SR970): `freeze:<len>`, `freeze-all:<len>`, `title:<text>`, `retitle:<text>` (the word, a space, everything after the first `:`); STRIAFREEZETHREE (SR9029): `title-style:<key=value ...>`. NLE2B (SR208), the gestures as a face sends them:
 //! `press:<x>:<y>` / `move:<x>:<y>` (surface pixels), `release` (at the last pointer: `BrowserButton` up + `BrowserClick`),
-//! `key:<name>` (as GTK sends it: `BrowserKey`, plus `BrowserText` for a one-character key; `key:space` types a space; a Ctrl / Meta chord on c, v or a is GTK's `BrowserCopy` / `BrowserPaste` / `BrowserSelectAll`, and `rawkey:<name>` is always the `BrowserKey`: STRIAWITNESSGTKKEYS SR9405)
+//! `key:<name>` (as GTK sends it: `BrowserKey`, plus `BrowserText` for a one-character key; `key:space` types a space; a Ctrl / Meta chord on c, v or a is GTK's `BrowserCopy` / `BrowserPaste` / `BrowserSelectAll`, and `rawkey:<name>` is always the `BrowserKey`: STRIAWITNESSGTKKEYS SR9405; `emptykey:<name>` is GTK on an empty OS clipboard: a paste chord sends nothing, any other name as `key:` (STRIAWITNESSEMPTYPASTE SR9428))
 //! and `wheel:<n>` (n notches at the last pointer, n > 0 up = zoom in). The JSON line also carries `playing`, `rate`
 //! and the selected clip as `clip: "<at>:<src_in>:<src_out>"`. NLE2c (SR217): `shift:<token>` / `alt:<token>` set
 //! `MOD_SHIFT` / `MOD_ALT` in the `mods` of every press the token sends (NLE2-MODS SR306, as both faces send them: add to
@@ -69,7 +69,7 @@ struct Cli {
 /// SURFACEID (SR332): the second Surface of `--two-surfaces` (no painter: a press on it must not reach the editor).
 const AUX_SURFACE: &str = "stria.nle.aux";
 
-const USAGE: &str = "usage: stria-view <edl> [--fps N] --src REEL=<media|dir/frame_%04d.png> ... | --synth  [--size WxH] [--do SCRIPT] [--out shot.rgba] [--labels] [--two-surfaces | --split [--bin]] [--mute] [--presets] [--keys MAP] [--peak-cache | --no-peak-cache] [--keys FILE] [--keys-dump] [--served] [--clips]  (SCRIPT: verbs, at:T:ROW, ruler:T, press:X:Y, move:X:Y, release, key:NAME, rawkey:NAME, wheel:N, marquee:X0:Y0:X1:Y1, shift:TOKEN, alt:TOKEN, transition:T:I, meters, tick:N, wait[:KIND[:TICKS]], watch, aux:TOKEN, bin:ROW, freeze:LEN, freeze-all:LEN, title:TEXT, retitle:TEXT, binsize:W:H, binwheel:N, source:REEL, binload:ROW, play-around:PRE:POST)"; // STRIAWITNESSWAIT (SR9222): wait[:export|proxy|normalize|loudness|thumbs]; STRIAWITNESSWAITMORE (SR9237): `--served`, and a wait bound of TICKS (digits, at least 1; default 3000); STRIAWITNESSWATCH (SR9255): `watch`, one idle reel-watch pass
+const USAGE: &str = "usage: stria-view <edl> [--fps N] --src REEL=<media|dir/frame_%04d.png> ... | --synth  [--size WxH] [--do SCRIPT] [--out shot.rgba] [--labels] [--two-surfaces | --split [--bin]] [--mute] [--presets] [--keys MAP] [--peak-cache | --no-peak-cache] [--keys FILE] [--keys-dump] [--served] [--clips]  (SCRIPT: verbs, at:T:ROW, ruler:T, press:X:Y, move:X:Y, release, key:NAME, rawkey:NAME, emptykey:NAME, wheel:N, marquee:X0:Y0:X1:Y1, shift:TOKEN, alt:TOKEN, transition:T:I, meters, tick:N, wait[:KIND[:TICKS]], watch, aux:TOKEN, bin:ROW, freeze:LEN, freeze-all:LEN, title:TEXT, retitle:TEXT, binsize:W:H, binwheel:N, source:REEL, binload:ROW, play-around:PRE:POST)"; // STRIAWITNESSWAIT (SR9222): wait[:export|proxy|normalize|loudness|thumbs]; STRIAWITNESSWAITMORE (SR9237): `--served`, and a wait bound of TICKS (digits, at least 1; default 3000); STRIAWITNESSWATCH (SR9255): `watch`, one idle reel-watch pass
 
 fn die(msg: String) -> ! {
     eprintln!("stria-view: {msg}");
@@ -165,7 +165,7 @@ fn token(face: &mut Face, tok: &str) -> Option<Vec<SMessage>> {
     }
     if matches!(tok, "key:Ctrl+a" | "key:Meta+a") {
         return Some(vec![SMessage::BrowserSelectAll]);
-    } if let Some(m) = striapastekeys_token(tok) { return Some(m); } // STRIAPASTEKEYS (SR921): `key:Ctrl+c` / `key:Ctrl+v` (and Meta) are the BrowserCopy / BrowserPaste the surfaces send (file tail)
+    } if let Some(m) = striapastekeys_token(tok) { return Some(m); } if let Some(m) = striawitnessemptypaste_token(face, tok) { return Some(m); } // STRIAPASTEKEYS (SR921): `key:Ctrl+c` / `key:Ctrl+v` (and Meta) are the BrowserCopy / BrowserPaste the surfaces send (file tail); STRIAWITNESSEMPTYPASTE (SR9428): emptykey:<name> (file tail)
     if let Some(name) = tok.strip_prefix("key:").or_else(|| tok.strip_prefix("rawkey:")) {
         let (key, text) = if name == "space" { (name, " ") } else { (name, name) };
         let mut out = vec![SMessage::BrowserKey(key.to_string())];
@@ -7187,5 +7187,52 @@ mod striaplayaroundtoken_tests {
         assert_eq!(errors, vec!["play-around: 31 0 is not 1 to 30 seconds, or a pre-roll and post-roll of 0 to 30 (not both 0)".to_string()]);
         assert_eq!((face.playing, face.state.playhead, face.around()), (false, 30, None));
         println!("striaplayaroundtoken: play-around:1: and play-around:1:2:3 bad tokens; play-around:31:0 refused by the face");
+    }
+}
+
+// ---- STRIAWITNESSEMPTYPASTE (LEDGER SR9428): emptykey:<name>, GTK on an empty OS clipboard (named tail block) ----
+
+/// `emptykey:<name>`: what GTK sends for `name` when the OS clipboard holds no text. Mirrors
+/// libs/quartzite/src/platforms/gtk/image_view.rs:95-102 (a Ctrl / Meta chord on v fires `BrowserPaste` only when
+/// `read_text_async` yields text, and returns Stop either way): a paste chord is NO message at all; copy and
+/// select-all (fired regardless, :87-94) are the chord fn's message; any other name goes on as `key:` would.
+/// `None` for a token that is not `emptykey:`.
+fn striawitnessemptypaste_token(face: &Face, tok: &str) -> Option<Vec<SMessage>> {
+    let name = tok.strip_prefix("emptykey:")?;
+    match striawitnessgtkkeys_chord(name) {
+        Some(SMessage::BrowserPaste(_)) => Some(Vec::new()),
+        Some(m) => Some(vec![m]),
+        None => token(face, &format!("key:{name}")),
+    }
+}
+
+#[cfg(test)]
+mod striawitnessemptypaste_tests {
+    use super::*;
+
+    /// `--do at:12:0,key:Ctrl+c,ruler:35,emptykey:Ctrl+v` pastes nothing (no error, undo depth 0, tracks unchanged);
+    /// `emptykey:Ctrl+c` still copies (a later `key:Ctrl+v` lays B at 35, one undo step).
+    #[test]
+    fn striawitnessemptypaste_witness_empty_paste() {
+        let (tl, src) = nle_face::synth_fixture();
+        let tl0 = tl.clone();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        for t in ["emptykey:Ctrl+v", "emptykey:Meta+Shift+V"] {
+            assert!(matches!(token(&face, t).as_deref(), Some([])), "{t}");
+        }
+        assert!(matches!(token(&face, "emptykey:Ctrl+a").as_deref(), Some([SMessage::BrowserSelectAll])));
+        assert!(matches!(token(&face, "emptykey:x").as_deref(), Some([SMessage::BrowserKey(k), SMessage::BrowserText(t)]) if k == "x" && t == "x"));
+        let errors = drive(&mut face, "at:12:0,key:Ctrl+c,ruler:35,emptykey:Ctrl+v");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.last_error, None);
+        assert_eq!(face.state.timeline.tracks, tl0.tracks);
+        assert_eq!(face.state.undo_depth(), 0);
+        let mut face = Face::new(EditorState::new(tl0.clone()), nle_face::synth_fixture().1, (320, 160), PixelOrder::Rgba, false);
+        let errors = drive(&mut face, "at:12:0,emptykey:Ctrl+c,ruler:35,key:Ctrl+v");
+        assert!(errors.is_empty(), "{errors:?}");
+        let v1 = &face.state.timeline.tracks[0].clips;
+        assert_eq!(v1.last().map(|c| (c.src_in, c.src_out, c.at)), Some((0, 10, 35)));
+        assert_eq!(face.state.undo_depth(), 1);
+        println!("striawitnessemptypaste witness: emptykey:Ctrl+v -> nothing; emptykey:Ctrl+c copies");
     }
 }
