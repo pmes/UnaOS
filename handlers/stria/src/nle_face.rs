@@ -390,6 +390,7 @@ pub const KEYS: &[(&str, &str)] = &[
     ("Meta+Shift+greater", "slide+10"),
     ("8", "opacity-"), ("9", "opacity+"), // STRIAOPACITYMORE (SR958): 8 / 9 (text keys) step the selection's opacity through the VERBS words
     ("Ctrl+Alt+comma", "align-start"), ("Ctrl+Alt+period", "align-end"), ("Ctrl+Alt+h", "align-here"), ("Ctrl+Alt+Shift+H", "align-end-here"), // STRIAALIGNKEYS (SR9365): GTK chords send the four align VERBS words (Ctrl+Alt+a is GTK's select-all, so comma / period)
+    ("Ctrl+Alt+Shift+O", "butt"), // STRIABUTTKEY (SR9409): the GTK chord sends the parent's VERBS word `butt`
     ("?", "help"), // NLE5DKEYSHELP (SR744): `?` (Shift+/, text) shows the keys help over the timeline band (file tail)
 ];
 /// The wheel delta one zoom step takes (the AppKit surface sends 3 per notch).
@@ -2608,6 +2609,7 @@ pub const HELP: &[(&str, &str)] = &[
     ("slide+10", "slide the clip 10 frames later"),
     ("opacity-", "selection 10 % more transparent"), ("opacity+", "selection 10 % more opaque"), // STRIAOPACITYMORE (SR958)
     ("align-start", "align the selection's starts to the primary clip"), ("align-end", "align the selection's ends to the primary clip"), ("align-here", "move the selection's starts to the playhead"), ("align-end-here", "move the selection's ends to the playhead"), // STRIAALIGNKEYS (SR9365)
+    ("butt", "close the gaps between the selected clips on each track"), // STRIABUTTKEY (SR9409)
     ("help", "show / hide this help"),
 ];
 /// NLE5DKEYSHELP (SR744): the help's inset from the band's top and left (px).
