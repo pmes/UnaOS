@@ -9031,3 +9031,31 @@ fn striaselectsameattrs_selects_matches() {
     assert_eq!(st.undo_depth(), 0);
     println!("striaselectsameattrs: primary kept, the audio match selected, the 50 % and -6 dB clips not; no match refused");
 }
+
+// ---- STRIASELECTHEREKIND (LEDGER SR9496): `select-here video|audio`, the walk filtered by track kind (named tail block) ----
+
+#[test]
+fn striaselectherekind_filters_by_track_kind() {
+    let (mut tl, a, b) = base();
+    let v2 = tl.add_track(Kind::Video);
+    tl.tracks[1].clips = vec![Clip::new(b, 0, 5, 0), Clip::new(b, 0, 5, 30)];
+    tl.tracks[v2].clips = vec![Clip::new(a, 0, 5, 0)];
+    tl.validate().unwrap();
+    let mut st = EditorState::new(tl);
+    let doc = st.timeline.clone();
+    st.seek(2);
+    assert_eq!(st.verb("select-here video"), Some(Ok(())));
+    assert_eq!((st.selection, st.set.clone()), (Some((v2, 0)), vec![(0, 0), (v2, 0)]), "video tracks only, the top primary");
+    assert_eq!(st.verb("select-here audio"), Some(Ok(())));
+    assert_eq!((st.selection, st.set.clone()), (Some((1, 0)), vec![(1, 0)]), "audio tracks only");
+    assert_eq!(st.select_here_kind(None), Ok(()));
+    assert_eq!(st.set.clone(), vec![(0, 0), (1, 0), (v2, 0)], "None is the bare word");
+    st.seek(12);
+    assert_eq!(st.verb("select-here audio"), Some(Err(EditError::NoClip)), "no audio clip at 12");
+    assert_eq!((st.selection, st.set.clone()), (Some((v2, 0)), vec![(0, 0), (1, 0), (v2, 0)]), "the selection kept");
+    assert_eq!(st.verb("select-here up"), Some(Err(EditError::NotKind)));
+    assert_eq!(EditError::NotKind.to_string(), "not video or audio");
+    assert_eq!(st.verb("select-here"), Some(Ok(())), "the bare word as before");
+    assert_eq!(st.set.clone(), vec![(0, 1)]);
+    assert_eq!((&st.timeline, st.undo_depth()), (&doc, 0), "a selection word: no edit, no step");
+}

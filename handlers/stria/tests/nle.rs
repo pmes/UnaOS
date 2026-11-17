@@ -28033,4 +28033,24 @@ fn striamarkermarksranges_face_notes_straddlers() {
     assert_eq!(f.last_error.take().as_deref(), Some("marker-keep-marks: no marker outside the marks, 1 straddles a mark"));
     assert_eq!(f.state.timeline.markers.len(), 3);
     println!("striamarkermarksranges: 10..30 clear 1 (2 straddling), keep 2 (2 straddling); 10..35 keep 2 (1 straddling), again refused");
+// ---- STRIASELECTHEREKIND (LEDGER SR9496): the face's `select-here video|audio` words and notes (named tail block) ----
+#[test]
+fn striaselectherekind_face_word() {
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl, src);
+    face.state.seek(12);
+    assert!(face.verb("select-here video"));
+    assert_eq!((face.last_error.as_deref(), face.note.as_deref()), (None, Some("select-here video: 1 clip selected")));
+    assert_eq!((face.state.selection, face.state.set.clone()), (Some((0, 1)), vec![(0, 1)]), "V1 only");
+    assert!(face.on(&bandy::SMessage::Input { target: stria::nle_face::SURFACE.into(), text: "select-here audio".into() }));
+    assert_eq!((face.last_error.as_deref(), face.note.as_deref()), (None, Some("select-here audio: 1 clip selected")));
+    assert_eq!((face.state.selection, face.state.set.clone()), (Some((1, 1)), vec![(1, 1)]), "A1 only");
+    face.state.seek(22);
+    assert!(face.verb("select-here video"));
+    assert_eq!(face.last_error.take().as_deref(), Some("select-here video: no video clip under the playhead"));
+    assert_eq!((face.state.selection, face.state.set.clone()), (Some((1, 1)), vec![(1, 1)]), "the selection kept");
+    assert!(face.verb("select-here up"));
+    assert_eq!(face.last_error.take().as_deref(), Some("select-here: 'up' is not video or audio"));
+    assert_eq!((face.state.playhead, face.state.undo_depth(), face.dirty()), (22, 0, false), "a view word: no step, not dirty");
+    println!("striaselectherekind: set {:?}", face.state.set);
 }
