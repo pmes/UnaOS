@@ -390,6 +390,8 @@ pub enum EditError {
     Unchanged,
     /// STRIAGOTOREDO (SR9326): `goto-redo` with an empty redo stack.
     NoRedo,
+    /// STRIAGOTOSAVED (SR9344): `goto-saved` when the timeline equals the saved one.
+    UnchangedSinceSave,
 }
 
 impl core::fmt::Display for EditError {
@@ -415,6 +417,7 @@ impl core::fmt::Display for EditError {
             EditError::NoUndo => "no edit to go to: the undo stack is empty",
             EditError::Unchanged => "the last edit changed nothing on the timeline",
             EditError::NoRedo => "no edit to go to: the redo stack is empty",
+            EditError::UnchangedSinceSave => "nothing changed since the save",
         })
     }
 }

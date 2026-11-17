@@ -154,7 +154,7 @@ pub fn synth_fixture() -> (Timeline, Sources) {
 /// The transport verbs a button (or the headless witness) fires as `SMessage::Input { target: SURFACE, text }`.
 /// NLESIZEPOLICYUI (SR402): `size` cycles the selected clip's reel's size policy (timeline_core's `EditorState::verb`).
 /// NLEHOSTSAVE (SR677): `save` writes the timeline to the document's path through timeline_core's ONE writer.
-pub const VERBS: [&str; 32] = ["play", "prev", "next", "split", "delete", "undo", "redo", "zoom-", "zoom+", "[", "]", "{", "}", "lift", "size", "save", "export", "in", "out", "kind", "ease", "slip-", "slip+", "slide-", "slide+", "opacity-", "opacity+", "opacity-key", "opacity-unkey", "goto-edit", "goto-redo", "help"]; // STRIAGOTOREDO (SR9326): `goto-redo` seeks to where the next redo changes the timeline (file tail); STRIAGOTOEDIT (SR9305): `goto-edit` seeks to where the last edit changed the timeline (file tail); STRIAOPACITYKEYSFACE (SR9085): `opacity-key` / `opacity-unkey` are transport buttons (the point at the playhead); STRIAOPACITYFACE (SR898): `opacity-` / `opacity+` step the selection's opacity 10 % (file tail); NLEFACEEXPORT (SR694): `export [<dir>] [h264|png|i420|y4m|raw]` off the face's thread (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` cycle the selected transition (file tail); NLE5DEXPORTRANGE (SR717): `in` / `out` mark the export range (file tail); NLE3ESLIPFACE (SR737): one-frame slip / slide (file tail); NLE5DKEYSHELPBUTTON (SR765): help (file tail)
+pub const VERBS: [&str; 33] = ["play", "prev", "next", "split", "delete", "undo", "redo", "zoom-", "zoom+", "[", "]", "{", "}", "lift", "size", "save", "export", "in", "out", "kind", "ease", "slip-", "slip+", "slide-", "slide+", "opacity-", "opacity+", "opacity-key", "opacity-unkey", "goto-edit", "goto-redo", "goto-saved", "help"]; // STRIAGOTOSAVED (SR9344): `goto-saved` seeks to where the timeline differs from the saved one (file tail); STRIAGOTOREDO (SR9326): `goto-redo` seeks to where the next redo changes the timeline (file tail); STRIAGOTOEDIT (SR9305): `goto-edit` seeks to where the last edit changed the timeline (file tail); STRIAOPACITYKEYSFACE (SR9085): `opacity-key` / `opacity-unkey` are transport buttons (the point at the playhead); STRIAOPACITYFACE (SR898): `opacity-` / `opacity+` step the selection's opacity 10 % (file tail); NLEFACEEXPORT (SR694): `export [<dir>] [h264|png|i420|y4m|raw]` off the face's thread (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` cycle the selected transition (file tail); NLE5DEXPORTRANGE (SR717): `in` / `out` mark the export range (file tail); NLE3ESLIPFACE (SR737): one-frame slip / slide (file tail); NLE5DKEYSHELPBUTTON (SR765): help (file tail)
 
 /// One editor window's model: the state, the media, the canvas size and pixel order, the transport.
 pub struct Face {
@@ -237,7 +237,7 @@ impl Face {
     }
     /// A transport verb ([`VERBS`]); false for any other word.
     pub fn verb(&mut self, v: &str) -> bool {
-        if let Some(r) = self.goto_redo_word(v) { return r; } if let Some(r) = self.goto_edit_word(v) { return r; } if let Some(r) = self.opacity_key_word(v) { return r; } if let Some(r) = self.opacity_word(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } // STRIAGOTOREDO (SR9326): `goto-redo` and its note (file tail); STRIAGOTOEDIT (SR9305): `goto-edit` and its note (file tail); STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` and their note (file tail); STRIAOPACITYFACE (SR898): the opacity step words name the percent (file tail); NLEHOSTSAVE (SR677): the save verb (file tail)
+        if let Some(r) = self.goto_saved_word(v) { return r; } if let Some(r) = self.goto_redo_word(v) { return r; } if let Some(r) = self.goto_edit_word(v) { return r; } if let Some(r) = self.opacity_key_word(v) { return r; } if let Some(r) = self.opacity_word(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } // STRIAGOTOSAVED (SR9344): `goto-saved` and its note (file tail); STRIAGOTOREDO (SR9326): `goto-redo` and its note (file tail); STRIAGOTOEDIT (SR9305): `goto-edit` and its note (file tail); STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` and their note (file tail); STRIAOPACITYFACE (SR898): the opacity step words name the percent (file tail); NLEHOSTSAVE (SR677): the save verb (file tail)
         let r = match v {
             "play" => {
                 self.playing = !self.playing;
@@ -3217,5 +3217,32 @@ impl Face {
         }
         let r = self.state.goto_redo();
         self.goto_note("goto-redo", r)
+    }
+}
+
+// ---- STRIAGOTOSAVED (LEDGER SR9344): the playhead to where the timeline differs from the saved one (named tail block) ----
+// `goto-saved` (a VERBS word, the transport's `Go Saved` button) reads the face's saved timeline (the one `dirty` compares
+// against: as last opened or saved) through ONE accessor, seeks to the parent's `Timeline::first_difference` against it
+// through THE one seek (no undo step, not dirty) and writes the goto note through the parent's `goto_note`; an equal
+// timeline refuses `goto-saved: nothing changed since the save` (`EditError::UnchangedSinceSave`).
+
+impl Face {
+    /// STRIAGOTOSAVED: the timeline as last opened or saved (the one [`Face::dirty`] compares against).
+    fn saved_timeline(&self) -> &Timeline {
+        &self.clean
+    }
+    /// STRIAGOTOSAVED: the `goto-saved` word through the one seek, the tick on the shared goto note; `None` for any other word.
+    fn goto_saved_word(&mut self, v: &str) -> Option<bool> {
+        if v != "goto-saved" {
+            return None;
+        }
+        let r = match self.state.timeline.first_difference(self.saved_timeline()) {
+            Some(t) => {
+                self.state.seek(t);
+                Ok(self.state.playhead)
+            }
+            None => Err(EditError::UnchangedSinceSave),
+        };
+        self.goto_note("goto-saved", r)
     }
 }

@@ -518,7 +518,7 @@ fn transport() -> TetraNode {
         button("kind", "Kind"), button("ease", "Ease"), // NLETRANSITIONFACE (SR691): the selected transition's kind / ease cycle
         button("slip-", "Slip -"), button("slip+", "Slip +"), button("slide-", "Slide -"), button("slide+", "Slide +"), // NLE3ESLIPFACE (SR737): one-frame slip / slide of the selected clip
         button("opacity-", "Opacity -"), button("opacity+", "Opacity +"), button("opacity-key", "Key"), button("opacity-unkey", "Unkey"), // STRIAOPACITYKEYSFACE (SR9085): the opacity point at the playhead set / cleared (THE `opacity-key` / `opacity-unkey` verbs); STRIAOPACITYFACE (SR898): the selected clips' opacity 10 % down / up (THE `opacity-` / `opacity+` verbs)
-        button("goto-edit", "Go Edit"), button("goto-redo", "Go Redo"), button("help", "?"), // STRIAGOTOREDO (SR9326): the playhead to where the next redo changes the timeline (THE `goto-redo` verb); STRIAGOTOEDIT (SR9305): the playhead to where the last edit changed the timeline (THE `goto-edit` verb); NLE5DKEYSHELPBUTTON (SR765): the keys help overlay on / off (THE `help` verb, like `?`)
+        button("goto-edit", "Go Edit"), button("goto-redo", "Go Redo"), button("goto-saved", "Go Saved"), button("help", "?"), // STRIAGOTOSAVED (SR9344): the playhead to where the timeline differs from the saved one (THE `goto-saved` verb); STRIAGOTOREDO (SR9326): the playhead to where the next redo changes the timeline (THE `goto-redo` verb); STRIAGOTOEDIT (SR9305): the playhead to where the last edit changed the timeline (THE `goto-edit` verb); NLE5DKEYSHELPBUTTON (SR765): the keys help overlay on / off (THE `help` verb, like `?`)
     ])
 }
 
@@ -995,11 +995,34 @@ mod striagotoredo_tests {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
         let n = ids.len();
-        assert_eq!(&ids[n - 2..], &["goto-redo".to_string(), "help".to_string()]);
+        let n = ids.iter().position(|i| i == "goto-redo").map_or(n, |i| i + 2); assert_eq!(&ids[n - 2..n], &["goto-redo".to_string(), "goto-saved".to_string()]); assert_eq!(ids.last().map(String::as_str), Some("help")); // STRIAGOTOSAVED (SR9344): anchored on the goto-redo button (Go Saved now sits between it and help)
         let errors = drive(&mut face, "at:16:0,split,prev,undo,goto-redo");
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(face.state.playhead, 16);
         assert_eq!(face.message_text().as_deref(), Some("goto-redo: 00:00:00:16 (tick 16)"));
         println!("striagotoredo: buttons {:?}", &ids[n - 2..]);
+    }
+}
+
+// ---- STRIAGOTOSAVED (LEDGER SR9344): `--do goto-saved` and its button (named tail block) ----
+#[cfg(test)]
+mod striagotosaved_tests {
+    use super::*;
+
+    /// The `Go Saved` button sits right before the help button and fires `goto-saved`; `--do at:16:0,split,prev,goto-saved`
+    /// (the split leaves the timeline differing from the one opened at tick 16) lands on 16 and the note names it.
+    #[test]
+    fn striagotosaved_do_and_button() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
+        let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
+        let n = ids.len();
+        assert_eq!(&ids[n - 2..], &["goto-saved".to_string(), "help".to_string()]);
+        let errors = drive(&mut face, "at:16:0,split,prev,goto-saved");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.state.playhead, 16);
+        assert_eq!(face.message_text().as_deref(), Some("goto-saved: 00:00:00:16 (tick 16)"));
+        println!("striagotosaved: buttons {:?}", &ids[n - 2..]);
     }
 }
