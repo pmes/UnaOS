@@ -587,7 +587,7 @@ fn transport() -> TetraNode {
         button("marker colour", "Marker Colour"), button("marker range", "Marker Range"), button("marker marks", "Marker Marks"), button("export marker", "Export Marker"), button("export markers", "Export Markers"), // STRIAEXPORTRANGE (SR9075): the marker ranges as export-queue entries; STRIAMARKERRANGES (SR9052): the export marks to the playhead's marker's range; STRIAMARKERJUMPKEYSNEXT (SR984): the playhead's marker's next colour / its range to the playhead
         button("ripple-all", "Ripple All"), // STRIARIPPLETHREE (SR9034): the ripple-all tool on / off (a Shift-drag on a clip edge ripples every track)
         button("rspeed", "Ripple Speed"), // STRIACLIPSPEEDTHREE (SR9031): the selected clip 1x -> 2x -> 4x -> 1x with the rest of its track following (THE `rspeed` verb)
-        button("source", "Source"), button("src-prev", "Src <"), button("src-next", "Src >"), button("src-in", "Src In"), button("src-out", "Src Out"), button("unload", "Unload"), // STRIASOURCEVIEWER (SR9045): the source monitor (load the selected clip's reel, step, mark, unload)
+        button("source", "Source"), button("src-prev", "Src <"), button("src-next", "Src >"), button("src-in", "Src In"), button("src-out", "Src Out"), button("unload", "Unload"), button("match", "Match"), // STRIASOURCEVIEWER (SR9045): the source monitor (load the selected clip's reel, step, mark, unload); STRIAMATCHFRAME (SR9201): match frame from the timeline playhead
         button("pan-key", "Pan Key"), button("pan-unkey", "Pan Unkey"), // STRIAPANAUTOMATION (SR9050): set / clear the selected clip's pan point at the playhead
         button("env", "Env"), button("env-", "Env -"), button("env+", "Env +"), button("env-del", "Env Del"), button("env-curve", "Env Curve"), // STRIAGAINENVCURVE (SR9083): the selected clip's envelope curve linear / equal-power; STRIAGAINENVELOPE (SR9047): a gain point at the playhead on the selected clip, one dB a press, removed
         button("title-size-", "Title -"), button("title-size+", "Title +"), button("title-align", "Align"), button("title-ink", "Ink"), // STRIATITLESTYLEFACE (SR9077): the selected title's size step, alignment and ink cycle (the title step words)
@@ -1100,7 +1100,7 @@ mod striainsertoverwrite_tests {
     fn striainsertoverwrite_buttons_and_token() {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
-        assert_eq!(ids[ids.len() - 14..], ["insert", "overwrite", "insert-marked", "overwrite-marked", "insert-all", "insert-marked-all", "target", "source", "src-prev", "src-next", "src-in", "src-out", "unload", "help"]); // STRIAINSERTMARKS (SR905); STRIAINSERTMARKSKEYSNEXT (SR985); STRIASOURCEVIEWER (SR9045): the source monitor's six buttons before help
+        assert_eq!(ids[ids.len() - 15..], ["insert", "overwrite", "insert-marked", "overwrite-marked", "insert-all", "insert-marked-all", "target", "source", "src-prev", "src-next", "src-in", "src-out", "unload", "match", "help"]); // STRIAINSERTMARKS (SR905); STRIAINSERTMARKSKEYSNEXT (SR985); STRIASOURCEVIEWER (SR9045): the source monitor's six buttons before help; STRIAMATCHFRAME (SR9201): match before help
         let mut f = face();
         let a1 = f.state.timeline.tracks[1].clone();
         let errors = drive(&mut f, "at:12:0,ruler:15,insert");
@@ -4044,5 +4044,27 @@ mod striastalewitness_tests {
         let _ = f.last_error.take();
         assert_eq!(scan_json(&f), r#","scan":{"kind":"loudness","stale":false}"#);
         println!("striastalewitness witness: {}", scan_json(&f));
+// ---- STRIAMATCHFRAME (LEDGER SR9201): `match` on the witness (named tail block) ----
+
+#[cfg(test)]
+mod striamatchframe_tests {
+    use super::*;
+
+    /// `--do ruler:15,match` loads B at 5 with the clip's range as marks, the timeline and undo untouched; a gap tick is
+    /// refused on the message line and loads nothing.
+    #[test]
+    fn striamatchframe_token_loads_the_matched_reel() {
+        let (tl, src) = nle_face::synth_fixture();
+        let tl0 = tl.clone();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let errors = drive(&mut face, "ruler:15,match");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(source_json(&face), r#","source":{"reel":"B","at":5,"in":0,"out":10}"#);
+        assert_eq!((face.state.timeline.clone(), face.state.undo_depth()), (tl0, 0));
+        let (tl, src) = nle_face::synth_fixture();
+        let mut gap = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        assert_eq!(drive(&mut gap, "ruler:22,match"), vec!["match: no such clip".to_string()]);
+        assert_eq!(source_json(&gap), "");
+        println!("striamatchframe witness: --do ruler:15,match -> source B at 5 in 0 out 10; ruler:22,match -> match: no such clip");
     }
 }
