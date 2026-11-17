@@ -6353,6 +6353,8 @@ pub const HELP: &[(&str, &str)] = &[
     ("size", "cycle the clip's size policy"),
     ("point prev", "playhead to the clip's previous point"), ("point next", "playhead to the clip's next point"), // STRIAPANSEEKPT (SR9131): the Alt , / . keys' phrases
     ("export-up", "move the last waiting export up"), ("export-down", "move the first waiting export down"), // STRIAEXPORTREORDERKEY (SR9142): the Alt+[ / Alt+] rows
+    ("seqrate", "the clip's image sequence: next frame rate"), // STRIAKSEQRATEFACE (SR9151): the `@` key's row
+    ("target", "step the insert target track (off, V1, ... , off)"), // STRIAKTARGET (SR9182): moves to timeline_core editor::HELP with SR9128 at the fold
     ("help", "show / hide this help"),
     ("seek-", "seek back a step"), ("seek+", "seek forward a step"), // STRIAKHELPTRANSPORT (SR9147): the Player's Left / Right, its transport route's seek (file tail)
 ];
@@ -6642,7 +6644,7 @@ mod striakbandrefusal_tests {
             }
         }
     }
-
+}
 // ---- STRIAPANSET (LEDGER SR9158): the pan value as the face reads it — side words and a percent (named tail block) ----
 // SR861's ONE pan value rule (`pan_words`, which `pan-key` re-feeds) also takes the face reading's own text (`pan_line`):
 // `C` centre, `L` / `R` hard left / right, `L <p>` / `R <p>` with `p` an integer 0..=100, and `<n>%` with `n` an integer
@@ -6675,7 +6677,7 @@ fn pan_side_words(v: &str) -> Option<i8> {
         }
     };
     w.next().is_none().then_some(p as i8)
-
+}
 // ---- STRIAMARKKEYSTOGGLE (LEDGER SR9163): the mark toggle, one pure rule both playheads read (named tail block) ----
 // A mark word at the tick its mark already sits on clears that mark; anywhere else it sets it ([`mark_toggle`]). The host
 // face's `in` / `out` toggles (timeline and loaded source) call it, and its keys `I` / `O` try
@@ -6808,6 +6810,8 @@ impl EditorState {
         let n = c.pan_keys.n;
         let line = pan_line(c.pan_at(self.playhead));
         if n > 0 { alloc::format!("{line} keys {n}") } else { line }
+    }
+}
 // ---- STRIAENTRYWORDS (LEDGER SR9169): the edge and mark argument words as one const each (named tail block) ----
 // `rtrim_words` and `mark_words` match these consts as patterns; the host face's Tab completion (`stria::nle_face`
 // `WordList`) reads the arrays built from the same consts, and its `rtrim <tc>` amount word reads `EDGE_WORDS`.
@@ -6835,7 +6839,8 @@ mod striaentrywords_tests {
         assert_eq!(mark_words("mark x"), None);
         assert_eq!(rtrim_words("rtrim clear 1"), None);
         assert_eq!(EDGE_WORDS, ["in", "out"]);
-
+    }
+}
 // ---- STRIASEQRELINK (LEDGER SR9174): a sequence reel's pattern as ONE commit (named tail block) ----
 impl EditorState {
     /// Source `src`'s image-sequence pattern (`edl`'s `* UNA SEQPATH`) set to `path` in ONE commit, so undo restores it and
@@ -6850,6 +6855,8 @@ impl EditorState {
         s.seq_path = Some(path);
         self.commit(tl);
         Ok(())
+    }
+}
 // ---- STRIAKTARGET (LEDGER SR9182): the bare `target` step both faces' `A` fires (named tail block) ----
 // No code: the bare `target` word ([`EditorState::verb`] -> `target_verb`) IS the step the host KEYS `A` and the kernel
 // Player's `A` byte both fire; the note is [`edit_note`]'s. This test pins the step and the insert roads' aim on it.

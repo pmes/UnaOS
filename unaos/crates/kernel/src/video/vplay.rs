@@ -2414,7 +2414,7 @@ fn edit_save(path: &str, tl: &timeline_core::Timeline) -> String {
 
 fn drag_word(k: timeline_core::view::DragKind) -> &'static str {
         DragKind::Scrub => "scrub", DragKind::TransitionIn => "transition-in", DragKind::TransitionOut => "transition-out", DragKind::Slip => "slip", DragKind::Slide => "slide", DragKind::Pan => "pan", DragKind::XfadeIn => "xfade-in", DragKind::XfadeOut => "xfade-out", DragKind::Source => "source", DragKind::GainEnv => "gain-env", DragKind::PanPoint => "pan-point", DragKind::OpacityKey => "opacity-key", // STRIAPANNEXT (SR994): the pan grip's word (never begun here: edit_press refuses it); STRIAXFADETHREE (SR9023): the audio crossfade bracket's edges (the Player's press never begins them); STRIASOURCEDRAG (SR9081): never begun here (the Player loads no source); named for the exhaustive match; STRIAGAINENVDRAG (SR9082): the arm only; the Player never begins one (edit_press calls begin_with); STRIAGAINENVDRAG (SR9082) / STRIAKGAINENV (SR9111): begun by edit_begin (Drag::begin_grab); STRIAPANDRAGPT (SR9112): the pan point's word (never begun here: edit_press refuses it); STRIAOPACITYDRAGPT (SR9113): the arm only; the Player never begins one (edit_press calls begin_with); STRIAOPACITYDRAGPT (SR9113) / STRIAKOPACITYDRAG (SR9139): begun by edit_press (edit_begin_opacity)
-    k.word() // STRIAKDRAGNOTES (SR9170): the kind's word lifted into timeline_core view.rs `DragKind::word` (file tail)
+    k.drag_word() // STRIAKDRAGNOTES (SR9170): the kind's word lifted into timeline_core view.rs `DragKind::word` (file tail)
 }
 
 /// **A press at surface px `(x, y)`** on the Player's EDL at `path`: on the painted band a drag begins (`Drag::begin_with`,
@@ -5022,6 +5022,7 @@ fn view_stack(px: Vec<u8>, l: timeline_core::view::Layout, st: &timeline_core::e
         serial_println!("[nle] stack at={} layers={} badges={}", st.playhead, step.as_ref().map_or(0, |s| s.layers()), k);
     }
     timeline_core::view::paint_stack(px, l, timeline_core::view::Order::Rgba, &st.timeline, step.as_ref())
+}
 // ---- STRIAKSEQRATEFACE (LEDGER SR9151): the Player's rate key (named tail block) ----
 // `@` in [`EDIT_KEYS`] names the host face's `seqrate` word: the shown clip's sequence reel steps to the next rate of
 // timeline_core's ladder (`seq::rerate`, the rule Stria's `Sources::seq_rerate` calls) above the model's rate (the Player has
@@ -5074,7 +5075,7 @@ fn edit_word(st: &mut timeline_core::editor::EditorState, verb: &str, path: &str
             None
         }
     }
-
+}
 // ---- STRIAKBANDDRAGREFUSAL (LEDGER SR9171): a refused drag's band note and a clear band for an unchanged edit (named tail block) ----
 // [`edit_drag_end`]'s refused arm calls [`drag_refused`]: the serial line keeps its shape (`[nle] drag <kind> from=<tick>
 // to=<tick> refused (<why>)`, byte for byte) and the band's note is timeline_core `editor::drag_refusal_note(&why)`, the
@@ -5116,6 +5117,8 @@ fn seq_hold_pick(q: &SeqReel, n: u64, tries: usize) -> Option<u64> {
     if m != n {
         serial_println!("[nle] seq hold reel {} frame {} -> {}", q.id.0, n, m);
     }
+    Some(m)
+}
 
 // ---- STRIAKPOINTNAV (LEDGER SR9165): point prev / next on the Player (named tail block) ----
 // `K` / `L` in [`EDIT_KEYS`] name timeline_core's `point prev` / `point next` (`EditorState::verb`'s ONE dispatch, SR9131's
@@ -5141,6 +5144,7 @@ fn edit_seekpt(st: &mut timeline_core::editor::EditorState, verb: &str, at: i64)
             None
         }
     }
+}
 // ---- STRIAKTARGET (LEDGER SR9182): the Player's target key (named tail block) ----
 // `A` in [`EDIT_KEYS`] names timeline_core's bare `target` word, the host KEYS' `A` too (one character, one word on both
 // faces): `EditorState::verb` -> `target_verb` steps the insert target off -> V1 -> ... -> the last track -> off, session

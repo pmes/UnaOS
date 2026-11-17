@@ -622,7 +622,7 @@ impl AudioRun {
     /// The speed layer `li` plays at (Q16.16): the outgoing's (`handle_rate`, SR9031) for an under layer or one no clip of its source covers at the run's first
     /// tick (a handle past the clip's end), else that clip's `rate_q16`.
     pub fn layer_rate(&self, tl: &Timeline, li: usize) -> u32 {
-        let Some(l) = self.layers.get(li) else { return 0x1_0000 };
+        let Some(l) = self.layers.get(li) else { return 0x1_0000 }; if let Some(o) = self.handle_clip(tl, li) { return o.rate_q16; } // STRIAKRATED (SR9179) / STRIAREVERSERATE (SR9152): a handle layer at its outgoing's rate (the merge 5d89e05d5 hand line)
         if self.under(li) {
             return handle_rate(tl, l.track, l.src, self.out_t); // STRIACLIPSPEEDTHREE (SR9031): the outgoing's rate, not 1x
         }
@@ -1297,6 +1297,7 @@ impl SourceIndex for AnyFrame {
     fn keyframe_ns(&self, _src: SourceId, _kind: Kind, t_ns: i64) -> Option<i64> {
         Some(t_ns)
     }
+}
 // ---- STRIAKOPACITYRUNLINE (LEDGER SR9155): what a VideoMix is for (named tail block) ----
 // NLE-OPACITY-RUN-KERNEL-LINE and NLE-OPACITY-RUN-FIT. A `VideoMix` carries a transition, an opacity dip, or (SR9135) a
 // kept opaque tick that mixes the lower run at full weight. No transition reaches full weight (`Ease::apply` stays below
@@ -1330,7 +1331,7 @@ pub fn mix_for(tl: &Timeline, s: &Step) -> Option<MixFor> {
         Some(_) if m.t.num >= m.t.den.max(1) => MixFor::OpacityRun,
         _ => MixFor::Transition,
     })
-
+}
 // ---- STRIAPANSET (LEDGER SR9158): the pan's headroom — a run's pan peak moved into the gain (named tail block) ----
 
 /// STRIAPANSET (NLE-PAN-KERNEL-HEADROOM): a run's pan edge pair ([`pan_edges_q16`]) split into factors at most unity and
@@ -1346,7 +1347,7 @@ pub fn pan_headroom_q16(e: [[i64; 2]; 2]) -> ([[i64; 2]; 2], i64) {
     }
     let s = |w: i64| w * 65536 / m;
     ([[s(e[0][0]), s(e[0][1])], [s(e[1][0]), s(e[1][1])]], m)
-
+}
 // ---- STRIAREVERSERATE (LEDGER SR9152): the outgoing clip a handle layer plays (named tail block) ----
 // A crossfade's UNDER layer and a fade-to-silence layer play the OUTGOING clip's handle (`Clip::handle_at`, its `src_at`
 // continued at its rate). This names that clip by position (not by `src_t`, so a clone of the run whose layer starts

@@ -803,6 +803,7 @@ fn striaseqholes_line_refusals() {
     assert_eq!(edl::parse(&twice, 25), Err(EdlError::Syntax { line: 6 }), "a second SEQHOLES for one reel");
     let titled = striaseqrateedl_at("* UNA TITLE A \"Hi\"\n* UNA SEQHOLES A hold");
     assert_eq!(edl::parse(&titled, 25), Err(EdlError::Syntax { line: 6 }), "a title has no files");
+}
 // ---- STRIASEQPATH (LEDGER SR9144): the `* UNA SEQPATH` line (named tail block) ----
 
 #[test]

@@ -4243,6 +4243,8 @@ pub enum TcUnit {
 }
 
 impl TcUnit {
+    /// STRIAENTRYWORDS (SR9169): every unit, in the cycle's order (`tc_unit_of` reads it).
+    pub const ALL: [TcUnit; 3] = [TcUnit::Timecode, TcUnit::Frames, TcUnit::Seconds];
     /// The unit's word (the witness's `"tc"` value).
     pub fn word(self) -> &'static str {
         match self {
@@ -4552,7 +4554,7 @@ impl Drag {
             snap: !nosnap,
             additive: false,
             guide: None,
-            ripple: false, ripple_all: false, roll: false, toggle: false, // fold: fields siblings added
+            ripple: false, ripple_all: false, roll: false, toggle: false, pct_guide: None, // fold: fields siblings added
         })
     }
     /// The record on the head cut of clip `(track, idx)`.
@@ -6440,7 +6442,7 @@ impl Drag {
             snap: !nosnap,
             additive: insert,
             guide: None,
-            ripple: false, ripple_all: false, roll: false, toggle: false, // fold: fields siblings added
+            ripple: false, ripple_all: false, roll: false, toggle: false, pct_guide: None, // fold: fields siblings added
         })
     }
     /// The rest of [`Drag::update`] for a source drag: the drop tick snapped, the row under the pointer when its kind is
@@ -6706,7 +6708,7 @@ impl Drag {
             snap: false,
             additive: false,
             guide: None,
-            ripple: false, ripple_all: false, roll: false, toggle: false, // fold: fields siblings added
+            ripple: false, ripple_all: false, roll: false, toggle: false, pct_guide: None, // fold: fields siblings added
         })
     }
     /// STRIAGAINENVDRAG (SR9082): the envelope the release commits and where its point lands: `(envelope, source tick,
@@ -8756,7 +8758,8 @@ mod striakopacitynote_tests {
         let mv = Drag::begin_with(&mut m, lm, bx, by - 6.0, false, false, false).unwrap();
         assert_ne!(mv.kind, DragKind::OpacityKey);
         assert_eq!(mv.opacity_key_note(&m), None);
-
+    }
+}
 // ---- STRIAOPACITYDRAGFRESH (LEDGER SR9160): the percent snap's guide, a Shift-click on a point of an unselected clip (named tail block) ----
 // SR9138 owed NLE-OPACITY-KEYS-SNAP-GUIDE-PCT and NLE-OPACITY-KEYS-DEL-FRESH. GUIDE: while an opacity point drag snaps
 // (`snap`, the pointer's y moved), `update` stores in `Drag::pct_guide` the row of the percent `opacity_key_landing` (the one
@@ -8889,11 +8892,11 @@ mod striaopacitydragfresh_tests {
 // dragged edge or clip start (a slip: the source in point) before and at the landing the drag's own `finish` commits
 // (`delta` as the drag snapped it, never re-derived); an opacity point drag is SR9157's `opacity_key_note`; a drag that
 // changes nothing, a transition edge (owed NLE-DRAG-NOTES-TRANSITION), a marquee and a scrub say nothing.
-// [`DragKind::word`] is the kind's word, lifted from the kernel Player's `drag_word`.
+// [`DragKind::drag_word`] is the kind's word, lifted from the kernel Player's `drag_word`.
 
 impl DragKind {
     /// STRIAKDRAGNOTES (SR9170): the kind's word (`trim-in`, `move`, ...): the drag notes' and the Player's `[nle] drag` word.
-    pub fn word(self) -> &'static str {
+    pub fn drag_word(self) -> &'static str {
         match self {
             DragKind::TrimIn => "trim-in",
             DragKind::TrimOut => "trim-out",
@@ -8905,6 +8908,7 @@ impl DragKind {
             DragKind::Slip => "slip",
             DragKind::Slide => "slide",
             DragKind::OpacityKey => "opacity-key",
+            DragKind::Pan => "pan", DragKind::XfadeIn => "xfade-in", DragKind::XfadeOut => "xfade-out", DragKind::Source => "source", DragKind::GainEnv => "gain-env", DragKind::PanPoint => "pan-point", // fold: the kinds siblings added (the Player's drag_word arms)
         }
     }
 }
@@ -8918,6 +8922,7 @@ impl Drag {
         let from = match self.kind {
             DragKind::OpacityKey => return self.opacity_key_note(st),
             DragKind::TransitionIn | DragKind::TransitionOut | DragKind::Marquee | DragKind::Scrub => return None,
+            DragKind::XfadeIn | DragKind::XfadeOut | DragKind::Source | DragKind::GainEnv | DragKind::Pan | DragKind::PanPoint => return None, // fold: the kinds siblings added (their faces say their own notes)
             DragKind::TrimIn | DragKind::TrimOut | DragKind::Move | DragKind::Slip | DragKind::Slide => {
                 if !self.moved() {
                     return None;
@@ -8930,7 +8935,7 @@ impl Drag {
                 }
             }
         };
-        Some(alloc::format!("{}: {} -> {}", self.kind.word(), from, from + self.delta))
+        Some(alloc::format!("{}: {} -> {}", self.kind.drag_word(), from, from + self.delta))
     }
 }
 
@@ -8962,19 +8967,20 @@ mod striakdragnotes_tests {
         assert_eq!(as_kind(DragKind::Slip, 2).finish_note(&s).as_deref(), Some("slip: 5 -> 7"));
         assert_eq!(as_kind(DragKind::Slide, -4).finish_note(&s).as_deref(), Some("slide: 10 -> 6"));
         for k in [DragKind::TransitionIn, DragKind::TransitionOut, DragKind::Marquee, DragKind::Scrub] {
-            assert_eq!(as_kind(k, 3).finish_note(&s), None, "{}", k.word());
+            assert_eq!(as_kind(k, 3).finish_note(&s), None, "{}", k.drag_word());
         }
         let op = as_kind(DragKind::OpacityKey, 0);
         assert_eq!(op.finish_note(&s), op.opacity_key_note(&s));
         let sc = Drag::begin_with(&mut s, l, l.x_of(15) as f64 + 0.5, l.ruler_y as f64 + 1.0, false, false, false).unwrap();
         assert_eq!(sc.kind, DragKind::Scrub);
         assert_eq!(Drag { delta: 3, ..sc }.finish_note(&s), None, "a scrub commits nothing");
-        let words: Vec<&str> = [DragKind::TrimIn, DragKind::Move, DragKind::Slip, DragKind::OpacityKey].iter().map(|k| k.word()).collect();
+        let words: Vec<&str> = [DragKind::TrimIn, DragKind::Move, DragKind::Slip, DragKind::OpacityKey].iter().map(|k| k.drag_word()).collect();
         assert_eq!(words, alloc::vec!["trim-in", "move", "slip", "opacity-key"]);
         let mut done = s.clone();
         as_kind(DragKind::Move, 3).finish(&mut done).unwrap();
         assert_eq!(done.timeline.tracks[0].clips[0].at, 13, "the note names the landing finish commits");
-
+    }
+}
 // ---- STRIABANDCURSORS (LEDGER SR9167): the band press rule's cursor (named tail block) ----
 // The cursor a press on the ruler / tracks band would grab: [`Drag::press_at`] runs the face's press order (a transition
 // widget's edge zone, its middle a click, else [`Drag::begin_with`] with no modifier) on a scratch state, because the press
@@ -9008,6 +9014,7 @@ impl Drag {
             DragKind::Slip => "all-scroll",
             DragKind::Marquee => "crosshair",
             DragKind::Scrub => "col-resize",
+            _ => "default", // fold: the kinds siblings added
         }
     }
 }
@@ -9053,6 +9060,8 @@ mod striabandcursors_tests {
         s.select(0, 0).unwrap();
         assert_eq!(Drag::begin_with(&mut s, l, 1.0, 90.0, false, false, true).map(|d| d.cursor()), Some("ew-resize"), "a slide");
         assert_eq!(Drag::begin_with(&mut s, l, 140.0, 90.0, false, false, true).map(|d| d.cursor()), Some("all-scroll"), "a slip");
+    }
+}
 // ---- STRIASEQSKIPFACE (LEDGER SR9178): a post-pass painter marking the ticks it is handed (named tail block) ----
 // The host face computes the marked ticks (stria nle.rs `Sources::seq_hole_ticks`: a sequence clip's ticks whose own file is
 // missing or skipped under hold) and paints them over `paint_in` with [`paint_tick_marks`], as it paints [`paint_drag`]. No

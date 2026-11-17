@@ -60,7 +60,7 @@ struct Cli {
     two: bool,
     split: bool,
     mute: bool, keys: Option<String>, // STRIAKEYSCONFIG (SR9161): `--keys <file>` rebinds the face's key table (file tail)
-    keys: Option<String>, // STRIAKEYBOARDMAP (SR886): `--keys MAP`, the key overlay text handed to `Face::with_keys`
+    keymap: Option<String>, // STRIAKEYBOARDMAP (SR886): `--keys MAP`, the key overlay text handed to `Face::with_keys` // fold: renamed keymap; `--keys` is SR9161's file (KEYMAP-TWO-TABLES)
     bin: bool, // STRIAPROJECTBIN (SR885): `--bin` puts the source bin Surface under the split tree's tracks (file tail)
     peak_cache: bool, // STRIAWAVEMULTI (SR9071): `--peak-cache` keeps each reel's peak table beside its media (file tail)
 }
@@ -76,7 +76,7 @@ fn die(msg: String) -> ! {
 }
 
 fn cli() -> Cli {
-    let mut c = Cli { edl: None, synth: false, fps: 25, srcs: Vec::new(), size: (960, 540), script: None, out: None, labels: false, two: false, split: false, mute: false, keys: None, bin: false, peak_cache: false, keys: None };
+    let mut c = Cli { edl: None, synth: false, fps: 25, srcs: Vec::new(), size: (960, 540), script: None, out: None, labels: false, two: false, split: false, mute: false, keys: None, bin: false, peak_cache: false, keymap: None };
     let mut a = std::env::args().skip(1); let mut peak_off = false; // STRIAWAVECACHEPREF (SR9098): `--no-peak-cache` wins over the preference for one run (file tail)
     while let Some(arg) = a.next() {
         match arg.as_str() {
@@ -101,7 +101,6 @@ fn cli() -> Cli {
             }
             "--presets" => { print!("{}", presets_text()); std::process::exit(0) } // STRIAEXPORTPRESETS (SR871): the export presets, one line each, on stdout (file tail)
             "--do" => c.script = a.next(),
-            "--keys" => c.keys = a.next(), // STRIAKEYBOARDMAP (SR886): the key map as text (entries split on newline or `;`)
             "--out" => c.out = a.next(), "--keys" => c.keys = a.next(), // STRIAKEYSCONFIG (SR9161)
             "--help" | "-h" => {
                 eprintln!("{USAGE}");
@@ -317,7 +316,7 @@ fn main() {
     let (tl, sources) = load(&c);
     let windowed = cfg!(any(target_os = "macos", all(target_os = "linux", feature = "gtk")));
     if c.script.is_some() || c.out.is_some() || c.two || !windowed {
-        let face = route(&c, Face::new(EditorState::new(tl), sources, c.size, PixelOrder::Rgba, c.labels).with_doc(c.edl.as_deref().map(std::path::Path::new)).with_keys(c.keys.as_deref().unwrap_or("")).with_reel_paths(c.srcs.iter().map(|(r, p)| (r.clone(), p.into())).collect()));
+        let face = route(&c, Face::new(EditorState::new(tl), sources, c.size, PixelOrder::Rgba, c.labels).with_doc(c.edl.as_deref().map(std::path::Path::new)).with_keymap(c.keymap.as_deref().unwrap_or("")).with_reel_paths(c.srcs.iter().map(|(r, p)| (r.clone(), p.into())).collect()));
         std::process::exit(witness(&c, face));
     }
 
@@ -327,7 +326,7 @@ fn main() {
     let mut engine: Option<Box<dyn std::any::Any>> = None; // NLEPLAYAUDIO (SR676): the audio engine, held for the process life
     {
         let rx = synapse.subscribe();
-        let face = play_audio(&c, &mut engine, route(&c, Face::new(EditorState::new(tl), sources, c.size, PixelOrder::Rgba, true).with_doc(c.edl.as_deref().map(std::path::Path::new)).with_keys(&window_keys(&c)).with_reel_paths(c.srcs.iter().map(|(r, p)| (r.clone(), p.into())).collect()))); // STRIAKEYMAPSTORE (SR917): `--keys`, else Principia's `stria.keys` (file tail)
+        let face = play_audio(&c, &mut engine, route(&c, Face::new(EditorState::new(tl), sources, c.size, PixelOrder::Rgba, true).with_doc(c.edl.as_deref().map(std::path::Path::new)).with_keymap(&window_keys(&c)).with_reel_paths(c.srcs.iter().map(|(r, p)| (r.clone(), p.into())).collect()))); // STRIAKEYMAPSTORE (SR917): `--keys`, else Principia's `stria.keys` (file tail)
         rt.spawn(nle_face::serve(synapse.clone(), rx, face));
     }
     quartzite::Backend::new_tetra_vessel(
@@ -1839,13 +1838,13 @@ mod striakeyboardmap_tests {
     #[test]
     fn keys_overlay_through_the_script() {
         let (tl, src) = nle_face::synth_fixture();
-        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false).with_keys("p play");
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false).with_keymap("p play");
         assert!(face.last_error.is_none(), "{:?}", face.last_error);
         assert!(!face.playing);
         assert!(drive(&mut face, "key:p").is_empty());
         assert!(face.playing, "p plays through the overlay");
         let (tl, src) = nle_face::synth_fixture();
-        let face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false).with_keys("p spilt");
+        let face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false).with_keymap("p spilt");
         assert_eq!(face.last_error.as_deref(), Some("keys: line 1: unknown action \"spilt\""));
         assert!(face.keymap().is_empty());
         println!("striakeyboardmap witness: --keys \"p play\" + key:p -> playing");
@@ -2118,7 +2117,7 @@ mod striagapsblack_tests {
 /// STRIAKEYMAPSTORE (SR917): a window's key map: `--keys` wins, else Principia's `stria.keys` row through quartzite's host
 /// prefs get (`chrome_rows::stored_str`, read once here at the open), else "" (the built-in KEYS). The witness never calls it.
 fn window_keys(c: &Cli) -> String {
-    nle_face::keys_text(c.keys.as_deref(), || quartzite::widgets::chrome_rows::stored_str(nle_face::KEYS_NS, nle_face::KEYS_KEY))
+    nle_face::keys_text(c.keymap.as_deref(), || quartzite::widgets::chrome_rows::stored_str(nle_face::KEYS_NS, nle_face::KEYS_KEY))
 }
 
 // ---- STRIAPASTEKEYS (LEDGER SR921): the clipboard chords as the surfaces send them (named tail block) ----
@@ -3664,7 +3663,8 @@ mod striaseqholes_tests {
         let mut face = face;
         assert_eq!(drive(&mut face, "seq-holes:hold"), vec![format!("seq-holes: {}", timeline_core::EditError::NoClip)]);
         assert_eq!(face.state.timeline, tl);
-
+    }
+}
 // ---- STRIASEQPATH (LEDGER SR9144): `load` opens a sequence reel from the document's `* UNA SEQPATH` (named tail block) ----
 #[cfg(test)]
 mod striaseqpath_tests {
@@ -3691,6 +3691,8 @@ mod striaseqpath_tests {
         let err = face.last_error.take().expect("the refusal on the message row");
         assert!(err.starts_with("SHOT: ") && err.contains(&gone), "{err}");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
 // ---- STRIAPROXYEXPORTWITNESS (LEDGER SR9164): the witness's watch object (named tail block) ----
 /// The witness's `"watch"` object, only while reels are watched (`Face::watching`): the reels, the sources generation, the
 /// last watch note and whether the last finished export was stale by the range rule (`null` before one finished; its
@@ -3728,7 +3730,8 @@ mod striaproxyexportwitness_tests {
         assert!(drive(&mut f, "zoom+").is_empty());
         assert_eq!(watch_json(&f), r#","watch":{"reels":["A","B"],"gen":0,"note":null,"export_stale":null}"#);
         println!("striaproxyexportwitness witness: {}", watch_json(&f));
-
+    }
+}
 // ---- STRIAKEYSCONFIG (LEDGER SR9161): `--keys <file>` rebinds the face's key table (named tail block) ----
 
 /// STRIAKEYSCONFIG (SR9161): the face with `--keys <file>`'s table (`Face::with_keys`); a file that cannot be read is

@@ -1917,7 +1917,7 @@ impl Face {
         if want == self.play.live {
             return;
         }
-        self.play.live = want; self.play.scrub = None; self.play.scrub_retry = None;sync_run(want); self.pace_run(want); self. // STRIAAUDIOSCRUBNEXT (SR988): and the owed retry; STRIAAUDIOSCRUBMORE (SR947): a transport change ends the scrub gate (file tail); STRIAJKLNEXT (SR987): a heard run starts / ends its A/V measurement (file tail); STRIAPLAYSYNCPACE (SR9055): and its pacing (file tail); STRIASOURCESCRUBMORE (SR9149): and the source's owed retry; STRIASOURCESCRUBORDER (SR9162): the one record, either playhead's; STRIAAUDIOSCRUBNEXT (SR988): and the owed retry; STRIAAUDIOSCRUBMORE (SR947): a transport change ends the scrub gate (file tail)
+        self.play.live = want; self.play.scrub = None; self.play.scrub_retry = None; self.sync_run(want); self.pace_run(want); // STRIASOURCESCRUBORDER (SR9162): the one record, either playhead's; STRIAAUDIOSCRUBNEXT (SR988): and the owed retry; STRIAAUDIOSCRUBMORE (SR947): a transport change ends the scrub gate (file tail); STRIAJKLNEXT (SR987): a heard run starts / ends its A/V measurement (file tail); STRIAPLAYSYNCPACE (SR9055): and its pacing (file tail); STRIASOURCESCRUBMORE (SR9149): and the source's owed retry
         let rate = self.play.rate;
         let Some(o) = self.play.out.as_mut() else { return };
         if want {
@@ -2604,8 +2604,6 @@ fn slipslide_word(v: &str) -> Option<String> { timeline_core::editor::slipslide_
 // its release (or click) dismisses; a key the face does not bind (a bare modifier, GTK's `Shift+question`) leaves it shown.
 // Owed: NLE5D-KEYS-HELP-KERNEL (the kernel Player paints the same table from EDIT_KEYS), NLE5D-KEYS-HELP-BUTTON (a `?` button).
 
-    ("seqrate", "the clip's image sequence: next frame rate"), // STRIAKSEQRATEFACE (SR9151): the `@` key's row
-    ("target", "step the insert target track (off, V1, ... , off)"), // STRIAKTARGET (SR9182): moves to timeline_core editor::HELP with SR9128 at the fold
 pub use timeline_core::editor::{HELP, help_phrase}; // STRIAKHELP (SR9128): the phrases and their lookup live in timeline_core, the one table the kernel Player reads too (file tail)
 /// NLE5DKEYSHELP (SR744): the help's inset from the band's top and left (px).
 const HELP_PAD: f32 = 4.0;
@@ -2627,9 +2625,9 @@ fn key_label(k: &str) -> Option<&str> {
 }
 
 /// The help's rows, one per KEYS action in KEYS order: `(its keys joined " / ", its phrase)`.
-pub fn help_rows() -> Vec<(String, &'static str)> { help_rows_with(&Keymap::default()) } pub fn help_rows_with(map: &Keymap) -> Vec<(String, &'static str)> { help_rows_in(KEYS) } fn help_rows_in<S: AsRef<str>>(keys: &[(S, &'static str)]) -> Vec<(String, &'static str)> { // STRIAKEYBOARDMAP (SR886): the same rows over a key overlay's effective bindings (`Keymap::bindings`, file tail); STRIAKEYSCONFIG (SR9161): the rows of a key table (KEYS, or a face's own through Face::keys)
+pub fn help_rows() -> Vec<(String, &'static str)> { help_rows_in(KEYS) } pub fn help_rows_with(map: &Keymap) -> Vec<(String, &'static str)> { help_rows_in(&map.bindings()) } fn help_rows_in<S: AsRef<str>>(keys: &[(S, &'static str)]) -> Vec<(String, &'static str)> { // STRIAKEYBOARDMAP (SR886): the same rows over a key overlay's effective bindings (`Keymap::bindings`, file tail); STRIAKEYSCONFIG (SR9161): the rows of a key table (KEYS, or a face's own through Face::keys)
     let mut rows: Vec<(&'static str, String, &'static str)> = Vec::new();
-    for (k, act) in map.bindings()keys.iter().map(|(k, a)| (k.as_ref(), *a)) {
+    for (k, act) in keys.iter().map(|(k, a)| (k.as_ref(), *a)) {
         let i = match rows.iter().position(|r| r.0 == act) {
             Some(i) => i,
             None => {
@@ -4334,11 +4332,9 @@ mod striajkltransport_tests {
 // NLE5D-KEYS-HELP-SEARCH-LIVE (type to filter while shown), NLE5D-KEYS-HELP-SEARCH-BUTTON (a query field on the bar).
 
 /// STRIAHELPSEARCH (SR874): [`help_rows`] whose keys or phrase contain `q` (ASCII case-insensitive).
-pub fn help_matching(q: &str) -> Vec<(String, &'static str)> { help_matching_in(help_rows(), q) } help_matching_in(KEYS, q) } fn help_matching_in<S: AsRef<str>>(keys: &[(S, &'static str)], q: &str) -> Vec<(String, &'static str)> { // STRIAKEYSCONFIG (SR9161): a key table's matching rows
-/// The fold of SR874 / SR941 with SR886: the same filter over any row list (the face's key overlay rows).
-pub fn help_matching_in(rows: Vec<(String, &'static str)>, q: &str) -> Vec<(String, &'static str)> {
+pub fn help_matching(q: &str) -> Vec<(String, &'static str)> { help_matching_in(KEYS, q) } fn help_matching_in<S: AsRef<str>>(keys: &[(S, &'static str)], q: &str) -> Vec<(String, &'static str)> { // STRIAKEYSCONFIG (SR9161): a key table's matching rows
     let q = q.to_ascii_lowercase();
-    rowshelp_rows_inkeys.into_iter().filter(|(k, p)| k.to_ascii_lowercase().contains(&q) || p.to_ascii_lowercase().contains(&q)).collect()
+    help_rows_in(keys).into_iter().filter(|(k, p)| k.to_ascii_lowercase().contains(&q) || p.to_ascii_lowercase().contains(&q) || help_action(p).to_ascii_lowercase().contains(&q)).collect()
 }
 
 impl Face {
@@ -4368,8 +4364,8 @@ impl Face {
     /// The rows the help shows: [`help_matching`] the query, or [`help_rows`] verbatim without one.
     pub fn help_rows_shown(&self) -> Vec<(String, &'static str)> {
         match &self.help_query {
-            Some(q) => help_matching_in(help_rows_with(&self.keymap), self.keys(), q),
-            None => help_rows_withhelp_rows_in(self.keys(&self.keymap)),
+            Some(q) => help_matching_in(self.keys(), q),
+            None => help_rows_in(self.keys()),
         }
     }
 }
@@ -5189,7 +5185,7 @@ impl Keymap {
 impl Face {
     /// STRIAKEYBOARDMAP (SR886): the face with a person's key map ([`parse_keymap`]); a refused map leaves the static table
     /// and its reason on the message row (`last_error`). Empty text is the empty map. View-only: no undo step, no dirty.
-    pub fn with_keys(mut self, text: &str) -> Face {
+    pub fn with_keymap(mut self, text: &str) -> Face { // fold: SR886's with_keys renamed; with_keys is SR9161's keys file (KEYMAP-TWO-TABLES)
         match parse_keymap(text) {
             Ok(m) => self.keymap = m,
             Err(e) => self.last_error = Some(e.to_string()),
@@ -5202,7 +5198,7 @@ impl Face {
     }
     /// STRIAKEYBOARDMAP (SR886): the action a key names on this face (the overlay first, then KEYS).
     fn bound(&self, k: &str) -> Option<&'static str> {
-        self.keymap.action(k)
+        match self.keymap.0.iter().find(|(m, _)| m == k) { Some(&(_, a)) => a, None => self.keys().iter().find(|(name, _)| name.as_str() == k).map(|&(_, a)| a) } // fold: SR886's overlay first, then SR9161's face table (KEYMAP-TWO-TABLES)
     }
 }
 
@@ -7597,11 +7593,11 @@ impl Face {
         if !autosave_newer(&doc, 1) {
             return;
         }
-        let name(, mut gone) = (Vec::new(), |p: &std::path::Path| p.file_name().map_or_else(|| p.display().to_string(), |n| n.to_string_lossy().into_owned())); // STRIAWATCHRELINK (SR9181): the reels whose file vanished (file tail)
+        let name = |p: &std::path::Path| p.file_name().map_or_else(|| p.display().to_string(), |n| n.to_string_lossy().into_owned());
         let keep = autosave_keep_path(&doc);
         let line = match self.last_error.take() {
             None => format!("autosave: {} is newer than {}; the word recover 1 loads it", name(&keep), name(&doc)),
-            Some(offer) self.watch_vanished(gone); if offer.starts_with("autosave: ") => format!("{offer}; {} too: the word recover 1 loads it", name(&keep)), // STRIAWATCHRELINK (SR9181): a vanished reel is lost, said once (file tail)
+            Some(offer) if offer.starts_with("autosave: ") => format!("{offer}; {} too: the word recover 1 loads it", name(&keep)),
             Some(other) => other,
         };
         self.last_error = Some(line);
@@ -8052,7 +8048,7 @@ impl Face {
     }
     /// STRIAAUDIOSCRUBNEXT (SR988): a refused scrub step is owed its sound: `serve` runs its clock.
     pub fn scrub_pending(&self) -> bool {
-        self.play.scrub_retry.is_some() || self.play.src_retry.is_some() // STRIASOURCESCRUBMORE (SR9149): and a refused source step (file tail)
+        self.play.scrub_retry.is_some() // STRIASOURCESCRUBORDER (SR9162): the one record, either playhead's (file tail)
     }
     /// STRIAAUDIOSCRUBNEXT (SR988): one face clock tick of the retry: playing or a playhead moved off the recorded tick
     /// drops it; not yet due keeps it; due runs SR865's `scrub_burst` itself (the whole guard re-checked) and drops it.
@@ -8828,7 +8824,7 @@ impl Face {
         if !msg.is_none_or(|m| acting(m)) || self.reel_paths.is_empty() { // STRIAPROXYWORKERSCAN (SR9132): an idle scan passes the gate (file tail)
             return;
         }
-        let mut changed = Vec::new();
+        let (mut changed, mut gone) = (Vec::new(), Vec::new()); // STRIAWATCHRELINK (SR9181): the reels whose file vanished (file tail)
         for (reel, path) in &self.reel_paths {
             let Some(now) = proxy_stamp(path) else { gone.push((reel.clone(), path.clone())); continue }; // STRIAWATCHRELINK (SR9181)
             let Some(src) = self.state.timeline.source_by_reel(reel).map(|s| s.id) else { continue };
@@ -8836,7 +8832,7 @@ impl Face {
                 changed.push((src, reel.clone(), path.clone(), now));
             }
         }
-        if changed.is_empty() {
+        self.watch_vanished(gone); if changed.is_empty() { // STRIAWATCHRELINK (SR9181): a vanished reel is lost, said once (file tail)
             return;
         }
         self.bg_release(); let Some(sources) = Arc::get_mut(&mut self.sources) else { // STRIAPROXYWATCH (SR9079): the decode worker's parked lease released first (file tail)
@@ -10503,7 +10499,7 @@ impl Face {
         if button {
             self.buttons = true;
         }
-        if let Err(e) = self.state.source_seek(self.src_snap_tick(l, dur, x, (x * dur as f64 / l.w as f64) as i64)) { // STRIASOURCESCRUBSNAP (SR9184): the press's tick through the one snap rule (file tail)
+        let t = self.src_snap_tick(l, dur, x, (x * dur as f64 / l.w as f64) as i64); if let Err(e) = self.state.source_seek(t) { // STRIASOURCESCRUBSNAP (SR9184): the press's tick through the one snap rule (file tail)
             self.last_error = Some(format!("source: {e}"));
         }
         self.source_scrub_burst(prev); Some(true) // STRIASOURCESCRUB (SR9114): the press sounds its frame through the one scrub burst (file tail)
@@ -11401,7 +11397,6 @@ mod striapacetail_tests {
         assert!(f.tick());
         assert_eq!(f.state.playhead, 34);
         assert_eq!(f.played().pushed, pushed, "a drain tick renders and pushes nothing");
-        self.play.scrub_retry.is_some() // STRIASOURCESCRUBORDER (SR9162): the one record, either playhead's (file tail)
         assert!(f.playing);
         assert!(f.tick());
         assert!(!f.playing);
@@ -12047,7 +12042,7 @@ impl Face {
         };
         self.pointer = Some((x, y));
         let prev = self.state.shown_tick();
-        let g0 = self.src_snap.guide; let _ = self.state.source_seek(self.src_snap_tick(l, dur, x, src_tick_at(l, dur, x))); // STRIASOURCESCRUBSNAP (SR9184): each step's tick through the one snap rule (file tail)
+        let g0 = self.src_snap.guide; let t = self.src_snap_tick(l, dur, x, src_tick_at(l, dur, x)); let _ = self.state.source_seek(t); // STRIASOURCESCRUBSNAP (SR9184): each step's tick through the one snap rule (file tail)
         if up {
             self.src_scrub = None;
         }
@@ -13334,7 +13329,8 @@ impl Face {
     /// STRIAKSTACKPAINT: the one step this paint of `role` reads (`Some`), or `None` when it reads none.
     fn stack_cache(&self, st: &EditorState, role: Role) -> Option<Option<timeline_core::schedule::Step>> {
         (role != Role::Preview || self.labels.is_some()).then(|| timeline_core::schedule::video_step(&st.timeline, st.playhead, &*self.sources))
-
+    }
+}
 // ---- STRIAMARKKEYSTOGGLE (LEDGER SR9163): keys I / O go through the one mark toggle (named tail block) ----
 // The keys `I` / `O` try timeline_core's `EditorState::mark_toggle_word` before the editor's set road, so pressed again at
 // the tick their mark sits on they clear it: the timeline's (one commit) or, with a source loaded, the source's (session
@@ -13390,7 +13386,8 @@ mod striamarkkeystoggle_tests {
         assert_eq!(f.state.source.as_ref().map(|m| m.marks), Some((None, None)), "O again at 3 clears out");
         assert!(f.last_error.is_none(), "{:?}", f.last_error);
         assert_eq!((f.marks(), f.state.undo_depth(), f.dirty()), ((None, None), 0, false));
-
+    }
+}
 // ---- STRIAPROXYEXPORTWITNESS (LEDGER SR9164): the watch's reading for the witness (named tail block) ----
 // SR9026's reload note lived on `Face::note`, which the next acting input clears, and SR9116 / SR9132's stale verdict of a
 // finished export lived only inside its message line. RULES:
@@ -13580,7 +13577,8 @@ mod striasourcescruborder_tests {
         assert!(f.on(&btn(false, 160.0, 2.0)));
         assert!(f.verb("unload"));
         assert_eq!(f.paint(), off, "unloaded: byte-identical");
-
+    }
+}
 // ---- STRIAKEYSCONFIG (LEDGER SR9161): the face's key map rebound from a keys file (named tail block) ----
 // The const [`KEYS`] is the BUILT-IN map. Each face owns its key table (built from KEYS at `Face::new`) and every face
 // reader takes it through ONE accessor, [`Face::keys`]: `key`, `laid_clear`, and the help (`help_rows_in` /
@@ -13648,7 +13646,8 @@ impl Face {
     /// STRIAKEYSCONFIG (SR9161): THE key table this face reads (key -> action): the built-in [`KEYS`] or a keys file's.
     pub fn keys(&self) -> &[(String, &'static str)] {
         &self.keys
-
+    }
+}
 // ---- STRIABANDCURSORS (LEDGER SR9167): the tracks band's cursor (named tail block) ----
 // NLE-XFORM-CURSOR-TICK and the band cursors: off the preview's placed rect, [`Face::xform_cursor_now`] falls through to the
 // band's press rule at the pointer the hover keeps ([`Drag::press_at`] on the layout `press` uses: the face's press order on a
@@ -13666,7 +13665,8 @@ impl Face {
         }
         let Some((x, y)) = self.pointer else { return "default" };
         Drag::press_at(&self.state, self.layout(), x, y).map_or("default", |d| d.cursor())
-
+    }
+}
 // ---- STRIAENTRYWORDS (LEDGER SR9169): Tab completes the fixed argument words, each row reading its parser's list (named tail block) ----
 // SR9141's table (`ENTRY_ARGS`) gains one row per verb whose argument is one of a fixed set, through ONE `ArgKind::Word`
 // variant: `tc` (`TcUnit::ALL` then `TC_OFF`, the lists `tc_unit_of` reads), `export` (`VIDEO_NAMES`, `AUDIO_NAMES` and
@@ -13675,10 +13675,7 @@ impl Face {
 // (`editor::EDGE_WORDS`, also read by `tc_amount_verb`). No word list is copied: each parser reads the same consts.
 // Owed: NLE-ENTRY-ARG-AAC-RATE (`aac:KBPS` completes only as `aac`), NLE-ENTRY-ARG-TC-MSG (`tc_set`'s refusal spells the units).
 
-impl TcUnit {
-    /// STRIAENTRYWORDS (SR9169): every unit, in the cycle's order (`tc_unit_of` reads it).
-    pub const ALL: [TcUnit; 3] = [TcUnit::Timecode, TcUnit::Frames, TcUnit::Seconds];
-}
+// fold: `TcUnit::ALL` lives with TcUnit in timeline_core view.rs (the type moved there)
 
 /// STRIAENTRYWORDS (SR9169): `tc off`'s word (`tc_unit_of` reads it).
 pub const TC_OFF: &str = "off";
@@ -13735,7 +13732,8 @@ mod striaentrywords_tests {
         assert_eq!(arg_values(&tl, "mark", 0), ["in", "out", "clear"]);
         assert_eq!(arg_values(&tl, "rtrim", 0), ["in", "out"]);
         assert!(arg_values(&tl, "rtrim", 1).is_empty());
-
+    }
+}
 // ---- STRIASEQSKIPFACE (LEDGER SR9178): the `seq-retry` word and the strip's hole marks (named tail block) ----
 // `seq-retry` clears the selected clip's image-sequence reel skipped record (nle.rs `Sources::seq_retry`, SR9159's record) so
 // a hold tries its files again: a view word, no undo step, not dirty; refusals ride `last_error` as `seq-retry: <why>`. The
@@ -13836,7 +13834,7 @@ pub fn keys_dump(keys: &[(String, &'static str)]) -> String {
         }
     }
     out
-
+}
 // ---- STRIASEQRELINK (LEDGER SR9174): the `seq-relink` word — a lost or moved sequence reel pointed at a new pattern (named tail block) ----
 // `seq-relink <reel> <pattern>[@rate]` reopens the reel's files through THE one open road (nle.rs `Sources::seq_relink` ->
 // `add_sequence`), refused by name, the old reel kept, when the new files differ in length or size from the model; then the
@@ -13870,6 +13868,8 @@ impl Face {
             None => abs,
         };
         self.state.set_seq_path(id, want).map_err(|e| format!("{reel}: {e}"))
+    }
+}
 // ---- STRIAEXPORTAGAIN (LEDGER SR9183): export-again replays the last reported export (named tail block) ----
 // Every export job ends in `finish_export` (finished, cancelled, or failed: all three stay replayable), which keeps the
 // ended request in `Face.last_export` (`remember_export`): its directory, format word, audio word and where its range
@@ -13949,7 +13949,7 @@ impl Face {
             },
         };
         let idle = self.export.is_none();
-        if let Err(e) = self.export_or_queue(&a.dir, &a.fmt, range, a.audio) {
+        if let Err(e) = self.export_or_queue(&a.dir, &a.fmt, range, a.audio, (H264Opts::default(), 1)) { // fold: the presets' opts argument (SR871) as the range band's replay passes it
             self.last_error = Some(format!("export-again: {e}"));
             return Some(true);
         }
@@ -14016,7 +14016,7 @@ impl Face {
         let Some((y0, y1)) = src_ruler_band(l) else { return px };
         let x = (t.clamp(0, dur) * l.w as i64 / dur).min(l.w as i64 - 1);
         let mut c = Canvas { w: l.w, h: l.h, order: vo(self.order), px };
-        c.rect(x, (y0 - SRC_RULER_H as i64).max(0), x + 1, y1, GUIDE);
+        c.rect(x, (y0 - SRC_RULER_H as i64).max(0), x + 1, y1, view::GUIDE);
         c.px
     }
 }
@@ -14124,6 +14124,8 @@ mod striasourcescrubsnap_tests {
         let p = f.paint();
         assert_eq!(px(&p, x, y0), PLAYHEAD, "released: the playhead line");
         assert_ne!(px(&p, x, y0 - 1), GUIDE, "released: no guide");
+    }
+}
 // ---- STRIAWATCHRELINK (LEDGER SR9181): lost reels said once, the relink word (named tail block) ----
 // SR9026's watch skipped a vanished reel file silently on every scan and remembered nothing of a reel that would not
 // reopen; both keep their last good frames (the old `Media` stays: `Sources::add` opens before it replaces). RULES:

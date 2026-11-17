@@ -579,8 +579,10 @@ fn striachaptersclirange_empty_marked_range_refused() {
     let (code, stdout, err) = export(&marked, &srcs, &all, &["--video", "raw", "--fps", "25", "--all"]);
     assert_eq!(code, 0, "{err}");
     assert!(stdout.starts_with(&format!("{{\"codec\":\"raw\",\"frames\":{TICKS},")), "{stdout}");
+    assert!(!err.contains("nle: export ticks"), "{err}");
+    assert!(err.lines().any(|l| l == "nle: chapters.txt 2 chapters"), "{err}");
+    println!("striachaptersclirange: marked 20 frames 1 chapter, --all {TICKS} frames 2 chapters");
 }
-
 // ---- STRIACLIRANGE (LEDGER SR9172): schedule / render take the marked range; an explicit --range wins (named tail block) ----
 
 /// `nle <verb> <edl> <srcs> <extra>`.

@@ -540,7 +540,7 @@ impl Timeline {
             }
             self.validate_transitions(t)?;
         }
-        self.validate_audio_xfades()?; self.validate_markers()?; self.validate_reverse()?; // STRIASPEEDREVERSE (SR9067): a reversed clip carries no outgoing handle (file tail)
+        self.validate_audio_xfades()?; self.validate_markers()?; // STRIAREVERSERATE (SR9152): a reversed clip carries its outgoing handle at any rate (Clip::handle_at, file tail)
         self.validate_audio_xfades()?; // STRIAREVERSERATE (SR9152): a reversed clip carries its outgoing handle at any rate (Clip::handle_at, file tail)
         Ok(())
     }
@@ -4046,7 +4046,7 @@ impl Clip {
     /// STRIACLIPSPEEDTHREE: the timeline ticks of handle past `end()` that a source of `duration` ticks holds at this
     /// clip's rate (1x: `duration - src_out`; negative when the clip already runs past it).
     pub fn handle_room(&self, duration: i64) -> i64 {
-        rated_len(if self.reverse { return self.src_out; } rated_len(duration - self.src_in,src_in self.rate_q16) - self.len(), self.rate_q16) - self.len() // STRIAREVERSEHANDLE (SR9130): a reversed clip's room is below src_in (file tail); STRIAREVERSERATE (SR9152): len + k < ceil(span / rate)
+        rated_len(if self.reverse { self.src_out } else { duration - self.src_in }, self.rate_q16) - self.len() // STRIAREVERSEHANDLE (SR9130): a reversed clip's room is below src_in (file tail); STRIAREVERSERATE (SR9152): len + k < ceil(span / rate)
     }
 }
 
@@ -5613,7 +5613,8 @@ mod striachaptersclirange_tests {
         let past = tl.set_marks((Some(50), Some(60))).unwrap();
         assert_eq!(past.export_range(), Some(50..50));
         assert_eq!(past.range_check(&past.export_range()), Err(String::from("the marks 50..60 are past the timeline's end 40")));
-
+    }
+}
 // ---- STRIAREVERSERATE (LEDGER SR9152): the handle at the clip's rate, both directions (named tail block) ----
 // The body lives in STRIAREVERSEHANDLE's `Clip::handle_room` / `handle_at` (one pair, rewritten in place): the handle is the
 // clip's own `src_at` continued past `end()` (`handle_at(k) == src_at(end + k)`), forward or reversed, at any rate (1x: the
@@ -5719,7 +5720,8 @@ mod striareverserate_tests {
         let gap = audio_runs(&b, 0..13, &Every).unwrap().into_iter().find(|r| r.out_t == 10).unwrap();
         assert_eq!((gap.layers[0].src_t, gap.handle_clip(&b, 0)), (out.handle_at(0), Some(out)), "the fade to silence");
         std::println!("striareverserate: under layer and fade to silence both name the 2x outgoing");
-
+    }
+}
 // ---- STRIAOPACITYRATE (LEDGER SR9175): the inverse of key_tick, the one source-tick pair (named tail block) ----
 // An opacity point lives on a SOURCE tick. [`Clip::key_tick`] (SR9048) is the one road from a timeline tick to the source
 // tick it shows; [`Clip::key_at`] is the one road back: the FIRST timeline tick that shows source tick `k`. Every reader

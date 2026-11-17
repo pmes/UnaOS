@@ -4353,7 +4353,7 @@ fn striakpointnav_kernel_road() {
     assert_eq!((st.undo_depth(), &st.timeline), (d0, &tl), "view-only throughout");
     st.deselect();
     assert_eq!(st.verb("point next"), Some(Err(EditError::NoClip)), "no clip shown at the playhead");
-
+}
 // ---- STRIAOPACITYRATE (LEDGER SR9175): the one source-tick pair (named tail block) ----
 
 /// `Clip::key_at` inverts `Clip::key_tick` both ways on V1's B[20,30)@10, and a point set at the playhead is stored on the

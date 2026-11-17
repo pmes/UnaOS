@@ -7167,7 +7167,7 @@ use stria::nle_face::{KEYMAP_UNBIND, Keymap, KeymapError, help_rows_with, parse_
 
 fn striakeyboardmap_face(keys: &str) -> Face {
     let (tl, src) = synth_fixture();
-    Face::new(EditorState::new(tl), src, (640, 480), PixelOrder::Rgba, false).with_keys(keys)
+    Face::new(EditorState::new(tl), src, (640, 480), PixelOrder::Rgba, false).with_keymap(keys)
 }
 
 fn striakeyboardmap_text(f: &mut Face, t: &str) -> bool {
@@ -7264,7 +7264,7 @@ fn striakeyboardmap_help_rows_show_the_remap() {
 fn striakeyboardmap_view_only() {
     let (tl, src) = synth_fixture();
     let before = tl.clone();
-    let mut f = Face::new(EditorState::new(tl), src, (640, 480), PixelOrder::Rgba, false).with_keys("p play\nj stop");
+    let mut f = Face::new(EditorState::new(tl), src, (640, 480), PixelOrder::Rgba, false).with_keymap("p play\nj stop");
     assert!(!f.dirty());
     assert_eq!(f.state.timeline, before);
     assert!(striakeyboardmap_text(&mut f, "p") && striakeyboardmap_text(&mut f, "j"));
@@ -17403,7 +17403,7 @@ fn striakstackpaint_one_step_serves_note_and_badges() {
     assert_eq!(face.stack_note(), None, "two layers say nothing after a paint");
     assert_eq!((face.state.undo_depth(), &face.state.timeline), (0, &tl), "view-only");
     println!("striakstackpaint: one step per paint at tick 12, note and badge both read it");
-
+}
 // ---- STRIAKOPACITYRUNLINE (LEDGER SR9155): an Adopt top reel keeps its size on the kept opaque ticks (named tail block) ----
 
 /// SR384's two-size reel as A (V1) and B (V2, Adopt, keyed 50 -> 100 -> 100 -> 50): ticks 1-2 lie between two dips, so
@@ -17436,7 +17436,7 @@ fn striakopacityrunline_adopt_keeps_its_size_on_the_kept_ticks() {
     assert_eq!(sink.frames.iter().map(|f| (f.0, f.1)).collect::<Vec<_>>(), vec![(768, 512), (768, 512), (1280, 720), (768, 512)]);
     assert!(sink.frames[1].2 == native[1].2 && sink.frames[2].2 == native[2].2, "kept ticks: B alone, as decoded");
     println!("striakopacityrunline: adopt kept ticks 1-2 at their own size");
-
+}
 // ---- STRIASEQPATH (LEDGER SR9144): the sequence pattern in the document, a reopen with no --src (named tail block) ----
 // The save copy (`Sources::seq_rated`) writes `* UNA SEQPATH <reel> "<pattern>"` for every opened sequence reel; a loader
 // with no `--src` opens it through `Sources::add_doc_sequence` (THE open road `add_sequence`); a pattern that fails to open
@@ -17521,7 +17521,7 @@ fn striaseqpath_title_has_no_path() {
     face.save().unwrap();
     let text = std::fs::read_to_string(&path).unwrap();
     assert!(!text.contains("SEQPATH"), "a title on an undone import's id writes no pattern: {text}");
-
+}
 // ---- STRIAKSEQRATEFACE (LEDGER SR9151): `@` is the `seqrate` word on the host face, as on the kernel Player (named tail block) ----
 // `@` (text) fires the bare `seqrate` word (timeline_core `seq::rerate`'s ladder, the rule the Player's `@` calls): one commit,
 // the face dirty, a help row naming `@`. Written, not run here.
@@ -17537,7 +17537,7 @@ fn striakseqrateface_at_key_is_the_seqrate_word() {
     assert!(face.dirty());
     assert!(help_rows().iter().any(|r| r.0.split(" / ").any(|k| k == "@") && r.1 == help_phrase("seqrate")), "a help row names @");
     println!("striakseqrateface: @ -> seqrate (30,1) 3 ticks, undo=1");
-
+}
 // ---- STRIAPANSET (LEDGER SR9158): the side words read back as typed (named tail block) ----
 
 /// Every percent typed as the face reads it (`pan R <p>` / `pan L <p>`, through timeline_core's one pan value rule) reads
@@ -17561,7 +17561,7 @@ fn striapanset_side_words_read_back_as_typed() {
     assert_eq!(face.last_error.take(), None);
     assert_eq!(face.state.selected().unwrap().pan_keys.points().to_vec(), vec![(c.src_in, -64i8)]);
     println!("striapanset face: pan R 0..=100 read back as typed; pan-key L 50 -> -64");
-
+}
 // ---- STRIASEQHOLESMORE (LEDGER SR9159): a hold walks past a head hole and an unreadable file (named tail block) ----
 // Under hold the frame pick walks down from a missing number and then up, so a hole at the reel's head shows the next present
 // file; a file that will not read or decode is a hole too (recorded once, named on the reel line as ` skipped <n>`), the walk
@@ -17651,7 +17651,7 @@ fn striaseqholesmore_all_bad_is_bounded() {
     assert!(e.contains("decode:") && e.contains("frame_0007.png"), "{e}");
     assert_eq!(src.summary_in(&tl, s).as_deref(), Some("seq 7..=9 4x4 holes hold skipped 7,8,9"));
     println!("striaseqholesmore: every file undecodable under hold -> refused, {e}");
-
+}
 // ---- STRIAREVERSERATE (LEDGER SR9152): a rated outgoing's handle at its rate on the picture and the sound (named tail block) ----
 
 /// V1 = A[0,20)@0 at 2x (then reversed A[20,40)@0 at 2x), a 5-tick dissolve TO black at 10: the handle runs at the clip's
@@ -17714,7 +17714,7 @@ fn striareverserate_rated_under_layer_sounds_at_rate() {
     let ratio = z2 as f64 / z1.max(1) as f64;
     assert!((1.85..2.15).contains(&ratio), "1x handle {z1} crossings, 2x handle {z2}: ratio {ratio}");
     println!("striareverserate: under layer crossings 1x={z1} 2x={z2} ratio {ratio:.3}");
-
+}
 // ---- STRIAOPACITYDRAGFRESH (LEDGER SR9160): a Shift-click on a point of an unselected clip, the percent snap's guide (named tail block) ----
 
 /// M3: on V1's B[0,10)@10 with points (src 2, 40 %) and (src 8, 80 %) and A (0,0) selected: a Shift-click on B's first
@@ -17759,7 +17759,7 @@ fn striaopacitydragfresh_face_unselected_and_guide() {
     }
     assert_eq!(face.state.timeline, tl);
     println!("striaopacitydragfresh face: Shift-click on unselected B's point removes it (set {{A, B}}); guide on 80 % row, Alt none (77 %)");
-
+}
 // ---- STRIAPROXYEXPORTWITNESS (LEDGER SR9164): the watch's reading for the witness (named tail block) ----
 
 /// A reload moves the generation and the last watch note; the next acting input clears `note` but `watch_note` keeps it.
@@ -17812,7 +17812,7 @@ fn striaproxyexportwitness_export_verdict_by_the_range_rule() {
     assert_eq!(face.sources_gen(), 2);
     let _ = std::fs::remove_dir_all(&dir);
     println!("striaproxyexportwitness export: [A] then [] then [] (B outside the range)");
-
+}
 // ---- STRIAKBANDDRAGREFUSAL (LEDGER SR9171): the face's refused-drag text is timeline_core's drag_refusal_note (named tail block) ----
 
 /// A slip past the source (nle3eslipdrag's refused slip) reads on the face's message row as
@@ -17828,7 +17828,7 @@ fn striakbanddragrefusal_face_drag_refusal_is_drag_refusal_note() {
     assert_eq!(got, Some(timeline_core::editor::drag_refusal_note(&EditError::OutOfSource)));
     assert_eq!(got.as_deref(), Some("drag: past the source's end"));
     println!("striakbanddragrefusal: refused slip drag -> message row == editor::drag_refusal_note");
-
+}
 // ---- STRIAEXPORTCLEAR (LEDGER SR9166): Alt+BackSpace keys export-drop, Alt+Shift+BackSpace keys export-clear (named tail block) ----
 
 /// GTK's `Alt+BackSpace` fires the bare `export-drop` (the newest waiting entry goes, the renumbered list shows); never
@@ -17896,7 +17896,7 @@ fn striaexportclear_clear_leaves_running_job() {
         let _ = std::fs::remove_dir_all(x);
     }
     println!("striaexportclear: export-clear and Alt+Shift+BackSpace each dropped 2, the running job kept");
-
+}
 // ---- STRIAKEYSCONFIG (LEDGER SR9161): the face's key map rebound from a keys file (named tail block) ----
 
 fn striakeysconfig_face() -> stria::nle_face::Face {
@@ -17953,7 +17953,7 @@ fn striakeysconfig_refusals_keep_the_builtin_map() {
     assert!(f.keys().iter().any(|(k, a)| k == "=" && *a == "zoom-"));
     assert_eq!(stria::nle_face::parse_keys("x = slip-10\n").map(|k| k.len()), Ok(stria::nle_face::KEYS.len() + 1));
     println!("striakeysconfig: unknown / unparsable / twice refused, built-in kept");
-
+}
 // ---- STRIAKPOINTNAV (LEDGER SR9165): K / L, the point words' one-character keys on both faces (named tail block) ----
 
 /// `K` / `L` (text, Shift+k / Shift+l) fire `point prev` / `point next` exactly as Alt+comma / Alt+period do (the kernel
@@ -18022,7 +18022,7 @@ fn striapankeynote_face_pan_key_words_leave_the_note() {
     assert!(input(&mut face, "pan-unkey"));
     assert_eq!((face.note.clone(), face.last_error.take()), (None, Some(format!("pan: {}", EditError::NoClip))), "a refusal: no note");
     println!("striapankeynote face: pan-key L 50 / R 25 / centre -> keys 3; pan-unkey -> keys 2");
-
+}
 // ---- STRIAKDRAGNOTES (LEDGER SR9170): a finished trim drag says what it did on the face's message row (named tail block) ----
 
 /// M3: B[0,10)@10 on V1 selected, its out handle dragged back: the release commits once and the face note is timeline_core's
@@ -18051,7 +18051,7 @@ fn striakdragnotes_face_trim_note() {
     assert!(face.on(&SMessage::BrowserSelectAll));
     assert_eq!(face.note, None, "the next taken input clears it");
     println!("striakdragnotes face: {want}");
-
+}
 // ---- STRIAENTRYWORDS (LEDGER SR9169): Tab completes the fixed argument words (named tail block) ----
 
 /// `tc ` + Tab cycles timecode, frames, seconds, off and wraps; `export p` completes `png`; `kind W00` cycles the built

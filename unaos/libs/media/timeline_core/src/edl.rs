@@ -2066,7 +2066,7 @@ pub fn tc_delta(s: &str, tl: &Timeline) -> Result<i64, String> {
 pub(crate) fn kind_code(k: TransitionKind) -> String {
     match k {
         TransitionKind::Dissolve => String::from("D"),
-        TransitionKind::Wipe(d) => format!("{}{:<5}{:03}", WIPE_PREFIX, dDISSOLVE_CODE, .code()), // STRIAENTRYWORDS (SR9169): the writer reads the parser's code consts (file tail)
+        TransitionKind::Wipe(d) => format!("W{:03}", d.code()),
     }
 }
 // ---- STRIASEQHOLES (LEDGER SR9137): the `* UNA SEQHOLES` line (named tail block) ----
@@ -2090,7 +2090,7 @@ fn seqholes_comment(l: &str, line: usize, tl: &mut Timeline) -> Result<(), EdlEr
 /// STRIASEQHOLES: a source's `* UNA SEQHOLES` line (empty while its holes are refused).
 fn seqholes_line(src: &crate::Source) -> String {
     if src.seq_holes { format!("* UNA SEQHOLES {} hold\n", src.reel) } else { String::new() }
-
+}
 // ---- STRIASEQPATH (LEDGER SR9144): the `* UNA SEQPATH` line (named tail block) ----
 // `* UNA SEQPATH <reel> "<pattern>"` is an image-sequence reel's printf pattern ([`crate::Source::seq_path`], quoted by
 // [`quote`] so a space or a `"` survives), written right after that reel's SOURCE (SIZE, TITLE, SEQRATE) lines and only
@@ -2113,7 +2113,8 @@ fn seqpath_line(src: &crate::Source) -> String {
     match &src.seq_path {
         Some(p) => format!("* UNA SEQPATH {} {}\n", src.reel, quote(p)),
         None => String::new(),
-
+    }
+}
 // ---- STRIAENTRYWORDS (LEDGER SR9169): the transition codes as consts, and every code the parser takes (named tail block) ----
 // `transition_kind` (the parser) and `code_field` (the writer) read `DISSOLVE_CODE` / `WIPE_PREFIX`; `kind_codes` lists every
 // code a `kind <code>` word takes by filtering candidates through `transition_kind` itself (no copied wipe list): `D`, then

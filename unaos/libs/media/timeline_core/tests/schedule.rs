@@ -739,7 +739,7 @@ fn striakstackpaint_vmix_on_stack_and_video_step() {
     assert_eq!(video_step(&tl, -1, &AnyFrame), None);
     assert_eq!(video_step(&tl, 5, &AnyFrame).map(|s| s.layers()), Some(2));
     println!("striakstackpaint: {}", stack_line(&tl, &steps[12]).unwrap_or_default());
-
+}
 // ---- STRIAKOPACITYRUNLINE (LEDGER SR9155): what a VideoMix is for (named tail block) ----
 
 /// `schedule::mix_for` over SR9135's 50 -> 100 -> 100 -> 50 stack: the dips are Opacity, the kept opaque stretch
@@ -792,6 +792,7 @@ fn striaopacityrate_dips_reads_shown_ticks() {
     }
     assert_eq!(steps[15].vmix.map(|m| m.t), Some(Frac { num: 100, den: 100 }), "tick 15 dips only at the points");
     println!("striaopacityrate: the point-only dips at 12 and 18 keep 14..=16");
+}
 // ---- STRIAKRATED (SR9179): a rated outgoing's handle plays at its rate on the sound (`AudioRun::layer_rate`) and names its
 // clip for the Player's picture (`schedule::handle_owner`).
 

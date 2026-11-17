@@ -2457,6 +2457,7 @@ impl Sources {
     pub(crate) fn is_seq(&self, id: SourceId) -> bool {
         self.seq(id).is_some()
     }
+}
 // ---- STRIAKOPACITYRUNLINE (LEDGER SR9155): a kept opaque tick shows the top reel alone (named tail block) ----
 // NLE-OPACITY-RUN-FIT. SR9135 keeps the lower run open through a keyed clip's opaque stretch with a full-weight mix whose
 // picture is the top clip's own; `reel_fit` read any mix as "not alone", so an Adopt reel letterboxed there. The step's
@@ -2465,7 +2466,7 @@ impl Sources {
 /// STRIAKOPACITYRUNLINE: step `s` shows its own frame alone: no mix, or SR9135's kept opaque tick (the lower run still decodes).
 fn shows_alone(tl: &Timeline, s: &timeline_core::schedule::Step) -> bool {
     s.vmix.is_none() || timeline_core::schedule::mix_for(tl, s) == Some(timeline_core::schedule::MixFor::OpacityRun)
-
+}
 // ---- STRIASEQPATH (LEDGER SR9144): the sequence pattern in the document, a reopen with no --src (named tail block) ----
 // A sequence reel's pattern rides the EDL as `* UNA SEQPATH <reel> "<pattern>"` (timeline_core `Source::seq_path`): the
 // save copy ([`Sources::seq_rated`]) writes the pattern the reel was opened at (a `--src` or the face's `seq` word alike),
@@ -2645,6 +2646,8 @@ impl Sources {
             }
         }
         out
+    }
+}
 // ---- STRIASEQRELINK (LEDGER SR9174): repoint a sequence reel, a pattern relative to the document (named tail block) ----
 // `seq-relink` reopens a lost or moved sequence reel at a new pattern through THE one open road ([`Sources::add_sequence`])
 // and keeps the old reel when the new files differ from the model ([`Sources::seq_relink`]). ONE path rule
