@@ -388,7 +388,7 @@ pub const KEYS: &[(&str, &str)] = &[
     ("Meta+Shift+less", "slide-10"),
     ("Ctrl+Shift+greater", "slide+10"),
     ("Meta+Shift+greater", "slide+10"),
-    ("8", "opacity-"), ("9", "opacity+"), // STRIAOPACITYMORE (SR958): 8 / 9 (text keys) step the selection's opacity through the VERBS words
+    ("8", "opacity-"), ("9", "opacity+"), ("Ctrl+Alt+f", "select-fwd"), ("Ctrl+Alt+b", "select-back"), ("Ctrl+Alt+t", "select-track"), ("Ctrl+Alt+n", "select-invert"), ("Ctrl+Alt+u", "select-under"), ("Ctrl+Alt+s", "select-same"), // STRIAOPACITYMORE (SR958): 8 / 9 (text keys) step the selection's opacity through the VERBS words; STRIATRACKLABEL (SR9248): Ctrl+Alt chords (GTK's spelling, BrowserKey) fire the six select words through the VERBS road
     ("?", "help"), // NLE5DKEYSHELP (SR744): `?` (Shift+/, text) shows the keys help over the timeline band (file tail)
 ];
 /// The wheel delta one zoom step takes (the AppKit surface sends 3 per notch).
@@ -2605,7 +2605,7 @@ pub const HELP: &[(&str, &str)] = &[
     ("slip+10", "slip the clip 10 frames on"),
     ("slide-10", "slide the clip 10 frames earlier"),
     ("slide+10", "slide the clip 10 frames later"),
-    ("opacity-", "selection 10 % more transparent"), ("opacity+", "selection 10 % more opaque"), // STRIAOPACITYMORE (SR958)
+    ("opacity-", "selection 10 % more transparent"), ("opacity+", "selection 10 % more opaque"), ("select-fwd", "select every clip from the playhead on"), ("select-back", "select every clip up to the playhead"), ("select-track", "select every clip on the track"), ("select-invert", "select every clip not selected"), ("select-under", "select every clip under the playhead"), ("select-same", "select every clip of the same reel"), // STRIAOPACITYMORE (SR958); STRIATRACKLABEL (SR9248): the select chords' phrases
     ("help", "show / hide this help"),
 ];
 /// NLE5DKEYSHELP (SR744): the help's inset from the band's top and left (px).

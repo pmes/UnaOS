@@ -1762,3 +1762,17 @@ impl Clip {
         self.at + (k - self.src_in)
     }
 }
+
+// ---- STRIATRACKLABEL (LEDGER SR9248): the one track label (named tail block) ----
+// NLE-TRACK-LABEL. THE text a person reads for a track: its kind letter and its number within its kind
+// ([`Timeline::track_number`]): `V1`, `V2`, `A1` ... Every site that names a track calls it (editor.rs `select_note`, edl.rs
+// `write`'s numbered channel, tools/nle's `schedule` lines); the EDL keeps CMX's bare `V` / `A` for track one itself.
+impl Timeline {
+    /// STRIATRACKLABEL: `V<n>` / `A<n>` for `track`; `"-"` for no such track.
+    pub fn track_label(&self, track: usize) -> String {
+        match (self.tracks.get(track), self.track_number(track)) {
+            (Some(t), Some(n)) => alloc::format!("{}{n}", if t.kind == Kind::Video { "V" } else { "A" }),
+            _ => String::from("-"),
+        }
+    }
+}
