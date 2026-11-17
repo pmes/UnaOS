@@ -305,7 +305,7 @@ impl EditorState {
 /// NLE6KEYSLABELS (rmbp-ledger B968): `zoom0` puts the zoom back to [`ZOOM_DEFAULT`] (the kernel's `0` key).
 impl EditorState {
     pub fn verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
-        let ph = self.playhead; if let Some(r) = self.swap_verb(v) { return Some(r); } if let Some(r) = self.opacity_key_verb(v) { return Some(r); } if let Some(r) = self.opacity_verb(v) { return Some(r); } if let Some(r) = self.size_verb(v) { return Some(r); } if let Some(r) = self.look_verb(v) { return Some(r); } // STRIACLIPSWAP (SR9204): `swap-prev` / `swap-next` (file tail); STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` (file tail); STRIAOPACITY (SR868): `opacity <pct>` (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` (file tail); NLESIZEPOLICYUI (SR402): the `size` words (file tail)
+        let ph = self.playhead; if let Some(r) = self.reverse_verb(v) { return Some(r); } if let Some(r) = self.swap_verb(v) { return Some(r); } if let Some(r) = self.opacity_key_verb(v) { return Some(r); } if let Some(r) = self.opacity_verb(v) { return Some(r); } if let Some(r) = self.size_verb(v) { return Some(r); } if let Some(r) = self.look_verb(v) { return Some(r); } // STRIAREVERSEORDER (SR9260): `reverse-order` (file tail); STRIACLIPSWAP (SR9204): `swap-prev` / `swap-next` (file tail); STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` (file tail); STRIAOPACITY (SR868): `opacity <pct>` (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` (file tail); NLESIZEPOLICYUI (SR402): the `size` words (file tail)
         Some(match v {
             "prev" => {
                 self.nudge(-1);
@@ -842,5 +842,25 @@ impl EditorState {
         let &(t, lo) = self.set.first()?;
         let one = self.set.iter().enumerate().all(|(k, &(tt, ii))| tt == t && ii == lo + k);
         one.then_some((lo, lo + self.set.len() - 1))
+    }
+}
+
+// ---- STRIAREVERSEORDER (LEDGER SR9260): the selected run reverses its order through the one commit (named tail block) ----
+// `reverse-order` mirrors the selected run inside its span (`Timeline::reverse_run`), ONE `commit`; the set keeps its
+// indices and the primary follows its clip. Refused by name: nothing selected `EditError::NoClip`; fewer than two clips,
+// a set that is not one run on one track, a pinned edge or a mirrored cut without its handle `EditError::Swap`.
+impl EditorState {
+    /// STRIAREVERSEORDER: the selected run (at least two clips, one track, consecutive) reverses its order.
+    pub fn reverse_selected(&mut self) -> Result<(), EditError> {
+        let (t, i) = self.selection.ok_or(EditError::NoClip)?;
+        let (lo, hi) = self.selected_run().ok_or(EditError::Swap)?;
+        let tl = self.timeline.reverse_run(t, lo, hi + 1)?;
+        self.commit(tl);
+        self.selection = Some((t, if (lo..=hi).contains(&i) { lo + hi - i } else { i }));
+        Ok(())
+    }
+    /// The reverse word of [`EditorState::verb`]; `None` for any other word.
+    fn reverse_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
+        (v == "reverse-order").then(|| self.reverse_selected())
     }
 }

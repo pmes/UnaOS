@@ -3963,3 +3963,24 @@ fn striaclipswapmore_face_block_word() {
     assert_eq!(face.state.set, vec![(0, 1), (0, 2)]);
     println!("striaclipswapmore: run of two -> @15 on V1");
 }
+
+// ---- STRIAREVERSEORDER (LEDGER SR9260): the selected run reverses through the face's word (named tail block) ----
+
+/// `reverse-order` sits just before `help`; on the fixture's V1 the selected run A[13,23)@0, B[0,10)@10, A[23,33)@25
+/// mirrors inside 0..35 with no message; one selected clip puts the swap error on the message row.
+#[test]
+fn striareverseorder_face_word() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, VERBS, synth_fixture};
+    assert_eq!((VERBS[VERBS.len() - 2], VERBS[VERBS.len() - 1]), ("reverse-order", "help"));
+    let (tl0, src) = synth_fixture();
+    let (a, b) = (tl0.tracks[0].clips[0].src, tl0.tracks[0].clips[1].src);
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.select_many(&[(0, 0), (0, 1), (0, 2)], false);
+    assert!(face.verb("reverse-order"));
+    assert_eq!(face.last_error.take(), None);
+    assert_eq!(face.state.timeline.tracks[0].clips, vec![Clip::new(a, 23, 33, 0), Clip::new(b, 0, 10, 15), Clip::new(a, 13, 23, 25)]);
+    face.state.select(0, 0).unwrap();
+    assert!(face.verb("reverse-order"));
+    assert_eq!(face.last_error.take(), Some(format!("reverse-order: {}", EditError::Swap)));
+    println!("striareverseorder: V1 run of three mirrored over 0..35");
+}
