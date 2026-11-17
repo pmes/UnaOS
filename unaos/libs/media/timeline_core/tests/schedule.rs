@@ -792,4 +792,57 @@ fn striaopacityrate_dips_reads_shown_ticks() {
     }
     assert_eq!(steps[15].vmix.map(|m| m.t), Some(Frac { num: 100, den: 100 }), "tick 15 dips only at the points");
     println!("striaopacityrate: the point-only dips at 12 and 18 keep 14..=16");
+// ---- STRIAKRATED (SR9179): a rated outgoing's handle plays at its rate on the sound (`AudioRun::layer_rate`) and names its
+// clip for the Player's picture (`schedule::handle_owner`).
+
+#[test]
+fn striakrated_handle_layers_play_at_the_outgoing_rate() {
+    use timeline_core::schedule::audio_runs;
+    use timeline_core::{Curve, TransitionKind};
+    let mut tl = Timeline::new(25);
+    let a = tl.add_source("A", 50);
+    tl.add_track(Kind::Audio);
+    let out = Clip::new(a, 0, 20, 0).at_rate(0x2_0000);
+    tl.tracks[0].clips = vec![out, Clip::new(a, 40, 50, 10)];
+    let x = tl.add_audio_xfade(0, 10, 3, Curve::Linear).unwrap();
+    let runs = audio_runs(&x, 0..13, &Gop { dur: 50 }).unwrap();
+    let r = runs.iter().find(|r| r.out_t == 10).unwrap();
+    assert!(r.under(0), "layer 0 is the crossfade's under layer");
+    assert_eq!((r.layer_rate(&x, 0), r.layer_rate(&x, 1)), (0x2_0000, 0x1_0000), "the 2x outgoing's under layer at 2x, the incoming 1x");
+    // a fade to silence past a 2x clip's end (a video transition to black over the same clip)
+    let mut b = Timeline::new(25);
+    let a = b.add_source("A", 50);
+    let (v, au) = (b.add_track(Kind::Video), b.add_track(Kind::Audio));
+    let out = Clip::new(a, 0, 20, 0).at_rate(0x2_0000);
+    b.tracks[v].clips = vec![out];
+    b.tracks[au].clips = vec![out];
+    let b = b.add_transition_to_black(v, 10, TransitionKind::Dissolve, 3).unwrap();
+    let gap = audio_runs(&b, 0..13, &Gop { dur: 50 }).unwrap().into_iter().find(|r| r.out_t == 10).unwrap();
+    assert_eq!((gap.layers[0].src_t, gap.layer_rate(&b, 0)), (out.handle_at(0), 0x2_0000), "the fade to silence at 2x");
+}
+
+#[test]
+fn striakrated_video_handle_owner_names_the_rated_outgoing() {
+    use timeline_core::TransitionKind;
+    use timeline_core::schedule::handle_owner;
+    let mix = |out: Clip| -> (Timeline, Vec<(i64, i64, Option<i64>)>) {
+        let mut tl = Timeline::new(25);
+        tl.add_source("A", 50);
+        tl.add_track(Kind::Video);
+        tl.tracks[0].clips = vec![out, Clip::new(SourceId(0), 40, 50, 10)];
+        let tl = tl.add_transition(0, 10, TransitionKind::Dissolve, 3).unwrap();
+        let m = schedule(&tl, 0..13, &Gop { dur: 50 }).unwrap().iter().filter(|s| s.kind == Kind::Video && s.out_t >= 10).map(|s| (s.out_t, s.vmix.unwrap().src_t, s.vmix.unwrap().seek)).collect();
+        (tl, m)
+    };
+    let fast = Clip::new(SourceId(0), 0, 20, 0).at_rate(0x2_0000);
+    let (tl, m) = mix(fast);
+    assert_eq!(m, vec![(10, 20, None), (11, 22, None), (12, 24, None)], "2x: two source ticks a step, no seek");
+    for &(t, _, _) in &m {
+        assert_eq!(handle_owner(&tl, 0, t, SourceId(0)), Some(fast), "tick {t}: the 2x outgoing owns the handle");
+    }
+    assert_eq!(handle_owner(&tl, 0, 9, SourceId(0)), None, "inside the outgoing nothing has ended yet");
+    let slow = Clip::new(SourceId(0), 0, 5, 0).at_rate(0x8000);
+    let (tl, m) = mix(slow);
+    assert_eq!(m[0].1, m[1].1, "0.5x: the handle repeats its source tick (the Player's picture holds)");
+    assert!(handle_owner(&tl, 0, 10, SourceId(0)).is_some_and(|c| c.rate_q16 < 0x1_0000), "the Player's edl_out_slow reads a slow outgoing");
 }

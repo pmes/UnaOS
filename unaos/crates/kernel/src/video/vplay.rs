@@ -1108,7 +1108,7 @@ fn edl_run(jid: u32, path: &str, seek_ms: u64, rep: &mut EdlReport) -> Result<()
         };
         crop_own(&reels, tl, s, &mut frame, &mut seen); match (s.vmix, refused) {
             (Some(_), Some(why)) => edl_refuse(rep, &why),
-            (Some(m), None) => edl_mix(&reels, tl.tb, s.out_t, m, tl.grade_at(s.track, s.out_t, true), &mut frame, &mut mix, (s, &mut stack), rep, (tl, s), out_crop(tl, s, &m), m.src.map_or(timeline_core::SizePolicy::Letterbox, |o| tl.reel_fit(o, false)))?, // STRIAGRADENEXT (SR992): the outgoing clip's grade (file tail); STRIAKXFORM (LEDGER SR9011): the step, for its placement; STRIASTACKKERNEL (SR9092): the stack under the mixed layer; STRIAHANDLEFIT (SR9117): the outgoing reel's fit, by the rule lifted from the host
+            (Some(m), None) => edl_mix(&reels, tl.tb, s.out_t, m, tl.grade_at(s.track, s.out_t, true), edl_out_slow(tl, s, m), &mut frame, &mut mix, (s, &mut stack), rep, (tl, s), out_crop(tl, s, &m), m.src.map_or(timeline_core::SizePolicy::Letterbox, |o| tl.reel_fit(o, false)))?, // STRIAGRADENEXT (SR992): the outgoing clip's grade (file tail); STRIAKXFORM (LEDGER SR9011): the step, for its placement; STRIASTACKKERNEL (SR9092): the stack under the mixed layer; STRIAHANDLEFIT (SR9117): the outgoing reel's fit, by the rule lifted from the host; STRIAKRATED (SR9179): whether the outgoing holds (a clip slower than 1x, file tail)
             (None, _) => {}
         }
         if pts_ms < seek_ms {
@@ -1214,7 +1214,7 @@ fn edl_mix(
     reels: &Reels,
     tb: timeline_core::Timebase,
     out_t: i64,
-    m: timeline_core::schedule::VideoMix, og: timeline_core::Grade, // STRIAGRADENEXT (SR992): the outgoing clip's grade (file tail)
+    m: timeline_core::schedule::VideoMix, og: timeline_core::Grade, slow: bool, // STRIAGRADENEXT (SR992): the outgoing clip's grade (file tail); STRIAKRATED (SR9179): the outgoing is a clip slower than 1x (its picture holds)
     frame: &mut Frame,
     mix: &mut Option<EdlRun>,
     stack: (&timeline_core::schedule::Step, &mut [Option<EdlRun>; timeline_core::schedule::STACK_UNDER]), // STRIASTACKKERNEL (SR9092): the step and its stack slots
@@ -1233,7 +1233,7 @@ fn edl_mix(
                     return Ok(());
                 }
             }
-            match title_card(reels, o, w, h, mix).map(Ok).unwrap_or_else(|| edl_frame(reels, tb, mix, o, m.src_t, m.seek.is_some(), rep, true)) { // STRIAKTITLE (LEDGER SR9009): a title as the outgoing is its card (file tail)
+            match title_card(reels, o, w, h, mix).map(Ok).unwrap_or_else(|| edl_tick(reels, tb, mix, o, m.src_t, m.seek.is_some(), slow, true, rep)) { // STRIAKTITLE (LEDGER SR9009): a title as the outgoing is its card (file tail); STRIAKRATED (SR9179): the outgoing's handle at its rate, held or decoded forward through THE edl_frame (file tail)
                 Ok((ow, oh, px, _)) if (ow, oh) == (w, h) => edl_graded(og, unpack(crop_rgb(px.rgb(), w, h, oc.0, oc.1).as_deref().unwrap_or(px.rgb())), // STRIAGRADENEXT (SR992): the outgoing frame graded, from-black stays black (file tail); STRIAKCROP (SR9010): the outgoing through its clip's crop (file tail)
                 Ok((ow, oh, px, _)) if ow * oh > 0 && px.rgb().len() == ow * oh => mix_fit(rep, o, &px, ow, oh, w, h, fit), // STRIAHANDLEFIT (SR9117): another size fitted, not refused (file tail)
                 Ok((ow, oh, _, _)) => {
@@ -1806,7 +1806,7 @@ mod snd {
     // timeline_core's rule (schedule.rs `AudioRun::layer_rate` / `rated_hz`, lifted from Stria's render): a layer of a clip at
     // speed `q` is converted from the reel's rate to `rated_hz(rate, q)` and played at the reel's rate, so its `k` frames cover
     // `k * q` source frames (pitch follows speed, as the host's). The converter is audio_core's ONE `resample::Sinc`, in the
-    // integer face the mixer's own ingest runs (`process_i16`). Under layers and handles are 1x by the rule.
+    // integer face the mixer's own ingest runs (`process_i16`). Under layers and handles play at their outgoing's rate (`AudioRun::handle_clip`, STRIAKRATED SR9179).
 
     /// Per run, per layer: the speed it plays at.
     fn rated_q(runs: &[AudioRun], tl: &timeline_core::Timeline) -> Vec<Vec<u32>> {
@@ -3257,18 +3257,42 @@ fn edl_rated(
     id: timeline_core::SourceId,
     rep: &mut EdlReport,
 ) -> Result<(usize, usize, Px, Option<u32>), (&'static str, Option<String>)> {
-    let seek = s.seek.is_some();
+    let slow = s.track.and_then(|ti| tl.clip_at(ti, s.out_t).map(|ci| tl.tracks[ti].clips[ci].rate_q16 < 0x1_0000)).unwrap_or(false);
+    edl_tick(reels, tl.tb, run, id, s.src_t, s.seek.is_some(), slow, false, rep) // STRIAKRATED (SR9179): the hold and decode-forward, shared with a transition's outgoing (file tail)
+}
+
+// ---- STRIAKRATED (LEDGER SR9179): a rated outgoing's handle picture (named tail block) ----
+// handlers.md §5 NLE5b's NLE-SPEED-KERNEL-HANDLE. timeline_core's schedule takes a transition's outgoing handle at the clip
+// rate (`Clip::handle_at`, its `src_at` continued, STRIAREVERSERATE SR9152), so a 2x outgoing's `VideoMix::src_t` steps two
+// source ticks and a 0.5x one repeats each. [`edl_tick`] is STRIAKSPEED's hold / decode-forward / one take (moved here from
+// `edl_rated`, which now calls it), for the step's own run and the transition's outgoing run alike; [`edl_out_slow`] names
+// the outgoing by timeline_core's ONE position rule (`schedule::handle_owner`, the sound's `AudioRun::handle_clip` too). At
+// 1x every source tick is `at + 1` and nothing is kept: the one `edl_frame` call as before. No new wire line.
+
+/// Run `run`'s picture at source tick `src_t`: held (the run's last picture, kept only when `slow`), or decoded forward unseen
+/// (each in `runup`), then ONE picture through THE [`edl_frame`]; `outgoing` is a transition's outgoing run.
+#[allow(clippy::too_many_arguments)]
+fn edl_tick(
+    reels: &Reels,
+    tb: timeline_core::Timebase,
+    run: &mut Option<EdlRun>,
+    id: timeline_core::SourceId,
+    src_t: i64,
+    seek: bool,
+    slow: bool,
+    outgoing: bool,
+    rep: &mut EdlReport,
+) -> Result<(usize, usize, Px, Option<u32>), (&'static str, Option<String>)> {
     if !seek && run.as_ref().is_some_and(|x| x.src == id) {
-        if let Some((w, h, px, ord)) = run.as_ref().filter(|x| x.at == s.src_t).and_then(|x| x.last.clone()) {
+        if let Some((w, h, px, ord)) = run.as_ref().filter(|x| x.at == src_t).and_then(|x| x.last.clone()) {
             return Ok((w, h, Px::from(px), ord)); // a slower clip repeats its source tick: the last picture holds
         }
-        while run.as_ref().is_some_and(|x| x.src == id && x.at + 1 < s.src_t) {
-            edl_frame(reels, tl.tb, run, id, s.src_t, false, rep, false)?; // a faster clip: decoded unseen
+        while run.as_ref().is_some_and(|x| x.src == id && x.at + 1 < src_t) {
+            edl_frame(reels, tb, run, id, src_t, false, rep, outgoing)?; // a faster clip: decoded unseen
             rep.runup += 1;
         }
     }
-    let (w, h, px, ord) = edl_frame(reels, tl.tb, run, id, s.src_t, seek, rep, false)?;
-    let slow = s.track.and_then(|ti| tl.clip_at(ti, s.out_t).map(|ci| tl.tracks[ti].clips[ci].rate_q16 < 0x1_0000)).unwrap_or(false);
+    let (w, h, px, ord) = edl_frame(reels, tb, run, id, src_t, seek, rep, outgoing)?;
     if let Some(x) = run.as_mut() {
         x.last = if slow { Some((w, h, px.rgb().to_vec(), ord)) } else { None };
     }
@@ -5198,4 +5222,9 @@ fn seq_hold_bad(q: &SeqReel, n: u64, code: &str, why: &str) -> bool {
         g.push(n);
     serial_println!("[nle] seq hold reel {} frame {} bad ({}: {})", q.id.0, n, code, why);
     true
+
+/// The outgoing of transition step `s` (its mix `m`) is a clip slower than 1x: timeline_core's `schedule::handle_owner` on the
+/// step's track at its tick (none for a transition from black).
+fn edl_out_slow(tl: &timeline_core::Timeline, s: &timeline_core::schedule::Step, m: timeline_core::schedule::VideoMix) -> bool {
+    s.track.zip(m.src).and_then(|(ti, o)| timeline_core::schedule::handle_owner(tl, ti, s.out_t, o)).is_some_and(|c| c.rate_q16 < 0x1_0000)
 }

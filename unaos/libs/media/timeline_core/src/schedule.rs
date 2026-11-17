@@ -1359,7 +1359,7 @@ impl AudioRun {
         if self.layer_clip(tl, li).is_some() {
             return None;
         }
-        tl.tracks.get(l.track)?.clips.iter().rfind(|c| c.end() <= self.out_t && c.src == l.src).copied()
+        handle_owner(tl, l.track, self.out_t, l.src) // STRIAKRATED (SR9179): the one position rule, the Player's transition picture reads it too (file tail)
     }
 }
 
@@ -1374,4 +1374,16 @@ impl AudioRun {
 fn dip_at(c: &crate::Clip, k: i64, a: i64, b: i64) -> bool {
     let t = c.key_at(k);
     [t - 1, t].into_iter().any(|u| (a..b).contains(&u) && c.opacity_at(u) < crate::OPAQUE)
+}
+
+// ---- STRIAKRATED (LEDGER SR9179): the clip a handle belongs to (named tail block) ----
+// A transition's outgoing handle (a video mix's `src_t`, a crossfade's under layer, a fade to silence) continues the
+// OUTGOING clip's `src_at` at its rate (`Clip::handle_at`). This names that clip by position, ONE rule for the sound
+// (`AudioRun::handle_clip`, so `AudioRun::layer_rate`) and the kernel Player's transition picture (vplay.rs `edl_out_slow`):
+// the outgoing ends at the cut and nothing of the track ends between the cut and a tick of its transition.
+
+/// STRIAKRATED: the track `track`'s last clip of source `src` ending at or before tick `t` (the clip whose handle plays at
+/// `t`); `None` when there is none or no such track.
+pub fn handle_owner(tl: &Timeline, track: usize, t: i64, src: SourceId) -> Option<crate::Clip> {
+    tl.tracks.get(track)?.clips.iter().rfind(|c| c.end() <= t && c.src == src).copied()
 }
