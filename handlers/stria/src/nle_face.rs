@@ -171,7 +171,6 @@ pub struct Face {
     still: Option<Still>,
     pub last_error: Option<String>,
     pub note: Option<String>, // STRIATRACKSMORE (SR955): a success line, read by `message_text` after `last_error`, cleared by the next taken input (`Face::on`)
-    pub note: Option<String>, // STRIATRACKGAINTHREE (SR9024): a success line, read by message_text after last_error, cleared by `clear_note` (file tail)
     headers: Option<Option<usize>>, // STRIATRACKSTHREE (SR9038): the header column: None off; Some(the track bare `track-` targets) on (file tail)
     /// The shuttle rate in frames per clock tick (J/K/L; 1 for play).
     pub rate: i64,
@@ -203,10 +202,9 @@ pub struct Face {
     help: bool,
     help_query: Option<String>, // STRIAHELPSEARCH (SR874): `help <word>`'s query, the rows the help shows are THE help_rows filtered by it (file tail)
     proxy: Option<ProxyJob>, reel_paths: Vec<(String, std::path::PathBuf)>, proxy_queue: Vec<(timeline_core::SourceId, String)>, proxy_hold: Option<u64>, // STRIAPROXYOFF (SR915): the `proxy all` queue and the job's hold seam (file tail); STRIAPROXYMEDIA (SR882): the running proxy job and each reel's source file (file tail)
-    pub note: Option<String>, // STRIAGAPSTHREE (SR9028): a success line on the message row, read after last_error, cleared by the next acting input (SR990's shape; file tail)
-    hover_ticks: Option<((usize, usize), u16)>, loudness: Option<LoudnessJob>, note: Option<String>, pub note: Option<String>, // STRIAINFOREELHOVERDELAY (SR789): the hovered clip and the face ticks it has stood (file tail); STRIAUNDOMORE (SR973): the message row's note, read after last_error (file tail); STRIATITLESTYLEFACE (SR9077): the message row's note, cleared by the next input (file tail)
+    hover_ticks: Option<((usize, usize), u16)>, loudness: Option<LoudnessJob>, // STRIAINFOREELHOVERDELAY (SR789): the hovered clip and the face ticks it has stood (file tail); STRIAUNDOMORE (SR973): the message row's note, read after last_error (file tail); STRIATITLESTYLEFACE (SR9077): the message row's note, cleared by the next input (file tail)
     frame_saved: Option<std::path::PathBuf>, // STRIAEXPORTFRAME (SR830): the file the last `frame` wrote (file tail)
-    pub scan: NormalizeScan, pub note: Option<String>, // STRIANORMALIZELUFS (SR9054): a success line on the message row, read after last_error, cleared by the next acting input (file tail); STRIANORMALIZETHREE (SR9035): the normalize scan (synchronous, or off the face's thread under `serve`; file tail)
+    pub scan: NormalizeScan, // STRIANORMALIZELUFS (SR9054): a success line on the message row, read after last_error, cleared by the next acting input (file tail); STRIANORMALIZETHREE (SR9035): the normalize scan (synchronous, or off the face's thread under `serve`; file tail)
     sources_gen: u64, reloaded: Vec<(timeline_core::SourceId, u64)>, // STRIAPROXYWATCH (SR9079): the one sources generation and each source's last reload generation (file tail)
     peaks: WavePeaks, // STRIAWAVEFORM (SR827): each audio source's peak table, scanned once at the first paint that shows it (file tail)
     tc: Option<TcUnit>, // STRIATIMECODEDISPLAY (SR872): the playhead readout's unit on the message row's left half (`None`: off, the default) (file tail)
@@ -226,13 +224,6 @@ pub struct Face {
     roll_tool: bool, // STRIAROLLMORE (SR954): a trim-handle drag rolls its cut (file tail)
     slip_hold: Option<SlipHold>, // STRIASLIPVIEWMORE (SR946): a word slip / slide's pair held until the next action (file tail)
     crop_drag: Option<view::CropDrag>, // STRIACROPMORE (SR960): the live crop drag on the preview picture (file tail)
-    pub note: Option<String>, // STRIASNAPNEXT (SR990): a success line on the message row, read after last_error, cleared by the next acting input (file tail)
-    pub note: Option<String>, // STRIAXFADEMORE (SR980): a success reading on the message row (not an error), cleared by the next acting input (file tail)
-    pub note: Option<String>, // STRIATRANSITIONNEXT (SR991): the message row's success note, after `last_error`; cleared by `clear_note` (file tail)
-    /// STRIAOPACITYNEXT (SR993): a success line for the message row ([`Face::message_text`] after `last_error`), cleared by the next taken input ([`Face::clear_note`]).
-    pub note: Option<String>,
-    pub note: Option<String>, // STRIAPANNEXT (SR994): a success line, read by message_text after last_error, cleared by the next taken input (file tail)
-    pub note: Option<String>, // STRIAMARKERJUMPKEYSNEXT (SR984): a success line on the message row, read after last_error, cleared by the next acting input (file tail)
     watched: Vec<(String, String)>, // STRIAPROXYTHREE (SR9026): each reel's file stamp as last opened (file tail)
     ripple_all: bool, // STRIARIPPLETHREE (SR9034): a ripple drag runs on every track (file tail)
     xform_drag: Option<view::XformDrag>, // STRIAXFORMTHREE (SR9033): the live placement drag on the preview picture (file tail)
@@ -243,7 +234,7 @@ impl Face {
     /// `labels`: name the clips through the host font stack (off for a golden).
     pub fn new(state: EditorState, sources: Sources, canvas: (u32, u32), order: PixelOrder, labels: bool) -> Face {
         let labels = labels.then(|| TextStyle::new(&["sans"], 11.0));
-        Face { clean: state.timeline.clone(), doc_path: None, state, sources: std::sync::Arc::new(sources), export: None, canvas, order, playing: false, labels, still: None, last_error: None, note: None, note: None, rate: 1, drag: None, drag_shown: DragShown::default(), pointer: None, buttons: false, wheel: 0.0, view: None, trans_still: None, meters: MixMeters::default(), surface: None, split: None, play: PlayAudio::default(), help: false, hover_ticks: None, frame_saved: None, peaks: WavePeaks::default(), tc: None, slip_view: None, loudness: None, meter_hold: MeterHold::default(), help_query: None, info: None, export_queue: std::collections::VecDeque::new(), snap_off: false, autosave: Autosave::default(), keymap: Keymap::default(), proxy: None, reel_paths: Vec::new(), zoom_fit: None, pcache: PreviewCache::default(), proxy_queue: Vec::new(), proxy_hold: None, laid: None, lcache: LabelCache::default(), xform_note: None, export_preset: None, preset_note: None, roll_tool: false, slip_hold: None, crop_drag: None, note: None, note: None, note: None, note: None, note: None, note: None, note: None, note: None, watched: Vec::new(), scan: NormalizeScan::default(), note: None, ripple_all: false, headers: None, xform_drag: None, note: None, note: None, sources_gen: 0, reloaded: Vec::new(), entry: None }
+        Face { clean: state.timeline.clone(), doc_path: None, state, sources: std::sync::Arc::new(sources), export: None, canvas, order, playing: false, labels, still: None, last_error: None, note: None, rate: 1, drag: None, drag_shown: DragShown::default(), pointer: None, buttons: false, wheel: 0.0, view: None, trans_still: None, meters: MixMeters::default(), surface: None, split: None, play: PlayAudio::default(), help: false, hover_ticks: None, frame_saved: None, peaks: WavePeaks::default(), tc: None, slip_view: None, loudness: None, meter_hold: MeterHold::default(), help_query: None, info: None, export_queue: std::collections::VecDeque::new(), snap_off: false, autosave: Autosave::default(), keymap: Keymap::default(), proxy: None, reel_paths: Vec::new(), zoom_fit: None, pcache: PreviewCache::default(), proxy_queue: Vec::new(), proxy_hold: None, laid: None, lcache: LabelCache::default(), xform_note: None, export_preset: None, preset_note: None, roll_tool: false, slip_hold: None, crop_drag: None, watched: Vec::new(), scan: NormalizeScan::default(), ripple_all: false, headers: None, xform_drag: None, sources_gen: 0, reloaded: Vec::new(), entry: None }
     }
     /// The preview frame of the last [`Face::frame`].
     pub fn still(&self) -> Option<&Still> {
@@ -251,7 +242,7 @@ impl Face {
     }
     /// One message from the surface or the buttons; true when the canvas must be repainted.
     pub fn on(&mut self, msg: &SMessage) -> bool {
-        if let Some(r) = self.bin_input(msg) { return r; } if let Some(r) = self.preview_meter_input(msg) { return r; } if let Some(r) = self.crop_drag_on(msg) { return r; } if let Some(r) = self.xform_drag_on(msg) { return r; } if let Some(r) = self.preview_history_input(msg) { return r; } if let Some(r) = self.source_ruler_input(msg) { return r; } if let Some(r) = self.source_drag_input(msg) { return r; } if !self.takes(msg) { return false; } self.laid_clear(msg); self.xform_note = None; self.preset_note = None; self.note = None; self.clear_note(msg); self.clear_note(msg); self.clear_note(msg); self.clear_note(msg); self.clear_note(msg); self.clear_note(msg); self.clear_note(msg); self.clear_note(msg); self.watch_sources(msg); self.clear_note(msg); self.clear_note(msg); self.clear_note(msg); if let Some(r) = self.on_preview_resize(msg) { return r; } if let Some(r) = self.help_input(msg) { return r; } if let Some(r) = self.clipboard_key(msg) { return r; } if let Some(r) = self.help_type_input(msg) { return r; } if let Some(r) = self.history_pick(msg) { return r; } if let Some(r) = self.entry_input(msg) { return r; } // STRIAPASTEKEYS (SR921): BrowserCopy / BrowserPaste reach Face::key as the Ctrl+c / Ctrl+v chords (file tail); NLE2-SPLIT (SR339): the preview Surface's resize; SURFACEID (SR332): another Surface's pointer is not this face's; STRIAPROJECTBIN (SR885): the bin Surface's pointer first (file tail); STRIATRACKGAINTHREE (SR9024): an acting input clears the note (file tail); STRIATITLESTYLEFACE (SR9077): an input clears the note (file tail); STRIASOURCEDRAG (SR9081): the split preview Surface's source drag (file tail)
+        if let Some(r) = self.bin_input(msg) { return r; } if let Some(r) = self.preview_meter_input(msg) { return r; } if let Some(r) = self.crop_drag_on(msg) { return r; } if let Some(r) = self.xform_drag_on(msg) { return r; } if let Some(r) = self.preview_history_input(msg) { return r; } if let Some(r) = self.source_ruler_input(msg) { return r; } if let Some(r) = self.source_drag_input(msg) { return r; } if !self.takes(msg) { return false; } self.laid_clear(msg); self.xform_note = None; self.preset_note = None; self.note = None; self.clear_note(msg); self.watch_sources(msg); if let Some(r) = self.on_preview_resize(msg) { return r; } if let Some(r) = self.help_input(msg) { return r; } if let Some(r) = self.clipboard_key(msg) { return r; } if let Some(r) = self.help_type_input(msg) { return r; } if let Some(r) = self.history_pick(msg) { return r; } if let Some(r) = self.entry_input(msg) { return r; } // STRIAPASTEKEYS (SR921): BrowserCopy / BrowserPaste reach Face::key as the Ctrl+c / Ctrl+v chords (file tail); NLE2-SPLIT (SR339): the preview Surface's resize; SURFACEID (SR332): another Surface's pointer is not this face's; STRIAPROJECTBIN (SR885): the bin Surface's pointer first (file tail); STRIATRACKGAINTHREE (SR9024): an acting input clears the note (file tail); STRIATITLESTYLEFACE (SR9077): an input clears the note (file tail); STRIASOURCEDRAG (SR9081): the split preview Surface's source drag (file tail)
         match msg {
             SMessage::Input { target, text } if target == SURFACE => self.verb(text), SMessage::ConsoleInput(q) => self.help_field(q), // STRIAHELPMORE (SR977): the bar's help query field, its Enter (file tail)
             SMessage::BrowserClick(x, y, _) if !self.buttons => self.click(*x, *y),
@@ -538,7 +529,7 @@ impl Face {
             self.state.seek(d.origin_tick + d.delta);
             return true;
         }
-        let r = self.finish_drag(d); self.pan_drag_note(d.kind, &r); if let Err(e) = r { // STRIAPANNEXT (SR994): a committed pan drag reads its pan on the note (file tail); STRIATRANSITIONKERNEL (SR9057): an edge drag's commit sets the length note (file tail)
+        let land = self.gain_env_land(&d); let r = self.finish_drag(d).inspect(|_| self.gain_env_drag_note(land)); self.pan_drag_note(d.kind, &r); if let Err(e) = r { // STRIAGAINENVDRAG (SR9082): an envelope drag's note (file tail); STRIAPANNEXT (SR994): a committed pan drag reads its pan on the note (file tail); STRIATRANSITIONKERNEL (SR9057): an edge drag's commit sets the length note (file tail)
             self.last_error = Some(format!("drag: {e}"));
         }
         true
@@ -1427,8 +1418,7 @@ impl Face {
     }
     /// What the strip paints: the meters while playing, nothing when stopped (never a frozen reading).
     fn meter_levels(&self) -> Vec<MeterLevel> {
-        if self.playing || self.scrub_metered() { self.meter_hold.shown(self.meters.levels()) } else { Vec::new() } // STRIAAUDIOSCRUBMORE (SR947): and the last sounded step while a Scrub drag lives (file tail)
-        self.meter_hold.strip(self.playing, self.meters.levels()) // STRIAKMETER (SR9058): timeline_core's playing-or-nothing rule, both faces (file tail)
+        self.meter_hold.strip(self.playing || self.scrub_metered(), self.meters.levels()) // STRIAKMETER (SR9058): timeline_core's playing-or-nothing rule, both faces (file tail); STRIAAUDIOSCRUBMORE (SR947): and the last sounded step while a Scrub drag lives (file tail)
     }
 }
 
@@ -1653,7 +1643,7 @@ impl Face {
     /// tracks Surface's).
     pub fn paint_role(&mut self, role: Role) -> Vec<u8> {
         if role == Role::Bin { return self.paint_bin(); } let l = self.layout_for(role).with_message(self.labels.is_some()); self.wave_fill(); // STRIAINFOREELSTRIP (SR747): the message row of its own (timeline_core view.rs tail); STRIAPROJECTBIN (SR885): the bin's own painter (file tail)
-        let shown = self.drag_shown.get(self.drag.as_ref(), &self.state); // STRIAPERFDRAGSHOWN (SR936): the drag preview replayed only when the drag or the state it reads changes (timeline_core view.rs tail) self.slip_refresh(role, shown.as_ref()); // STRIASLIPVIEW (SR858): a Slip drag's first / last frame pair (file tail)
+        let shown = self.drag_shown.get(self.drag.as_ref(), &self.state).or_else(|| self.crop_drag.as_ref().and_then(|d| d.shown(&self.state)).map(Arc::new)).or_else(|| self.xform_drag.as_ref().and_then(|d| d.shown(&self.state)).map(Arc::new)); self.slip_refresh(role, shown.as_deref()); // STRIAPERFDRAGSHOWN (SR936): the drag preview replayed only when the drag or the state it reads changes (timeline_core view.rs tail); STRIACROPMORE (SR960): a live crop drag shows its clip uncropped (timeline_core view.rs tail); STRIAXFORMTHREE (SR9033): a live placement drag shows its clip at the dragged rect (timeline_core view.rs tail); STRIASLIPVIEW (SR858): a Slip drag's first / last frame pair (file tail)
         let st = shown.as_deref().unwrap_or(&self.state); self.peaks.thumbs.fill(&st.timeline, &self.sources, l); // STRIATHUMBNAILS (SR839): the visible video heads decoded before the paint, THUMBS_PER_PAINT / THUMB_BUDGET_MS at most (file tail)
         if role != Role::Tracks && !self.pcache.taken(self.play.take_still(&mut self.still, st.shown_tick(), shown.is_none() || scrubbing(&self.drag)) && self.slip_view().is_none()) && !self.pcache.hit(&st.timeline, st.playhead) { // NLEPLAYAUDIO (SR676): a played tick's paint shows its own render; STRIAAUDIOSCRUB (SR865): and a scrub step's, under its live Scrub drag; STRIAPERFPREVIEWCACHE (SR918): an unchanged (timeline, playhead) keeps the still (file tail); STRIASOURCEPLAY (SR9080): keyed on the source playhead while loaded
             self.still = match preview_shown(st, &self.sources) { // STRIASOURCEVIEWER (SR9045): a loaded source shows through the same frame road (file tail)
@@ -1665,11 +1655,11 @@ impl Face {
             };
         }
         let still = if role == Role::Tracks { None } else { self.slip_view().or(self.still.as_ref()) }; // STRIASLIPVIEW (SR858): the pair replaces the playhead frame while it shows
-        let px = self.paint_message(view::paint_xform_hover(paint_source_ruler(view::paint_xform_handles(view::paint_xform_drag(self.slipthree_paint_tc(view::paint_crop_drag(self.pcache.band(l, vo(self.order), still, self.playing || self.drag.is_some(), |s| paint_labelled(st, l, self.order, self.labels.as_ref().map(|s| Labels(s, Some(&self.lcache))), s), Some(&self.peaks as &dyn view::PeakSource)), l, vo(self.order), self.crop_drag.as_ref().filter(|_| role != Role::Tracks)), l, role), l, vo(self.order), self.xform_drag.as_ref().filter(|_| role != Role::Tracks)), l, vo(self.order), self.xform_handles(st, l, role).as_ref()), l, self.order, st), l, vo(self.order), self.xform_hover(st, l, role).as_ref()), l, role); // STRIAINFOREEL (SR743): the message line at the preview band's foot (file tail); STRIAPERFLABELSHAPE (SR935): labels through the face's cache (file tail); STRIACROPMORE (SR960): the dragged crop rect over the preview picture; STRIASLIPVIEWTHREE (SR9036): each cell's source timecode over the pair (file tail); STRIAPERFTHREE (SR9037): the band's pixels kept by still (file tail); STRIAXFORMTHREE (SR9033): the dragged placement rect over the preview picture; STRIAXFORMHANDLES (SR9068): the placed clip's corner handles (file tail); STRIASOURCEPLAY (SR9080): the source ruler strip while loaded (file tail); STRIAXFORMHOVER (SR9107): the hovered (or held) handle in SELECT (file tail)
+        let px = self.paint_message(view::paint_xform_hover(paint_source_ruler(view::paint_xform_handles(view::paint_xform_drag(self.slipthree_paint_tc(view::paint_crop_drag(self.pcache.band(l, vo(self.order), still, self.playing || self.drag.is_some(), |s| paint_labelled(st, l, self.order, self.labels.as_ref().map(|s| Labels(s, Some(&self.lcache))), s, Some(&self.peaks as &dyn view::PeakSource))), l, vo(self.order), self.crop_drag.as_ref().filter(|_| role != Role::Tracks)), l, role), l, vo(self.order), self.xform_drag.as_ref().filter(|_| role != Role::Tracks)), l, vo(self.order), self.xform_handles(st, l, role).as_ref()), l, self.order, st), l, vo(self.order), self.xform_hover(st, l, role).as_ref()), l, role); // STRIAINFOREEL (SR743): the message line at the preview band's foot (file tail); STRIAPERFLABELSHAPE (SR935): labels through the face's cache (file tail); STRIACROPMORE (SR960): the dragged crop rect over the preview picture; STRIASLIPVIEWTHREE (SR9036): each cell's source timecode over the pair (file tail); STRIAPERFTHREE (SR9037): the band's pixels kept by still (file tail); STRIAXFORMTHREE (SR9033): the dragged placement rect over the preview picture; STRIAXFORMHANDLES (SR9068): the placed clip's corner handles (file tail); STRIASOURCEPLAY (SR9080): the source ruler strip while loaded (file tail); STRIAXFORMHOVER (SR9107): the hovered (or held) handle in SELECT (file tail)
         if role == Role::Preview {
             return paint_meter_clips(paint_meters(px, l, self.order, &self.meter_levels()), l, self.order, self.meter_hold.clipped());
         }
-        { let px = paint_marks(paint_queue_depth(paint_export(paint_meter_clips(paint_meters(view::paint_source_ghost(view::paint_snap_badge(view::paint_drag(view::paint_roll_cue(self.paint_transition_still(px, l), l, vo(self.order), &self.state, self.roll_tool && self.drag.is_none()), l, vo(self.order), self.drag.as_ref()), l, vo(self.order), self.drag.as_ref(), self.still.as_ref()), l, vo(self.order), self.snap_off), l, self.order, &self.meter_levels()), l, self.order, self.meter_hold.clipped()), l, self.order, self.export_frac()), l, self.order, self.export_queue.len()), l, self.order, self.marks()); self.paint_help(px, l) } // NLEFACEEXPORT (SR694): the progress band over the ruler's foot; NLE5DEXPORTRANGE (SR717): the in / out marks over the ruler; NLE5DKEYSHELP (SR744): the keys help over the timeline band, last (file tail); STRIAEXPORTRANGEBAND (SR9099): the queue depth's notches on the band (file tail); STRIASOURCEGHOST (SR9115): the source drag's ghost over the guide (view.rs tail)
+        { let px = paint_marks(paint_queue_depth(paint_export(paint_meter_clips(paint_meters(view::paint_snap_badge(view::paint_source_ghost(view::paint_drag(view::paint_roll_cue(self.paint_transition_still(px, l), l, vo(self.order), &self.state, self.roll_tool && self.drag.is_none()), l, vo(self.order), self.drag.as_ref()), l, vo(self.order), self.drag.as_ref(), self.still.as_ref()), l, vo(self.order), self.snap_off), l, self.order, &self.meter_levels()), l, self.order, self.meter_hold.clipped()), l, self.order, self.export_frac()), l, self.order, self.export_queue.len()), l, self.order, self.marks()); self.paint_help(px, l) } // NLEFACEEXPORT (SR694): the progress band over the ruler's foot; NLE5DEXPORTRANGE (SR717): the in / out marks over the ruler; NLE5DKEYSHELP (SR744): the keys help over the timeline band, last (file tail); STRIAEXPORTRANGEBAND (SR9099): the queue depth's notches on the band (file tail); STRIASOURCEGHOST (SR9115): the source drag's ghost over the guide (view.rs tail)
     }
     /// Every Surface's blit: [`Face::frame`] alone on one Surface; split, the preview's then the tracks'.
     pub fn frames(&mut self) -> Vec<SMessage> {
@@ -2178,8 +2168,7 @@ impl Face {
             return Some(true);
         }
         let (dir, fmt) = match self.export_args(&args) { Ok(x) => x, Err(e) => { self.last_error = Some(format!("export: {e}")); return Some(true); } }; // STRIAEXPORTRANGE (SR9075): the dir / format grammar lifted once (file tail)
-        if let Err(e) = audio.and_then(|a| self.export_or_queue(&dir, &fmt, if all { None } else { self.export_range() }, a)) { // STRIAEXPORTQUEUE (SR881): a running job queues the request (file tail)
-        if let Err(e) = audio.and_then(|a| opts.and_then(|o| self.export_or_queue(&dir, fmt, if all { None } else { self.export_range() }, a, o))) { // STRIAEXPORTPRESETS (SR871): a preset's H.264 options (file tail) // STRIAEXPORTQUEUE (SR881): a running job queues the request (file tail)
+        if let Err(e) = audio.and_then(|a| opts.and_then(|o| self.export_or_queue(&dir, &fmt, if all { None } else { self.export_range() }, a, o))) { // STRIAEXPORTPRESETS (SR871): a preset's H.264 options (file tail) // STRIAEXPORTQUEUE (SR881): a running job queues the request (file tail)
             self.last_error = Some(format!("export: {e}"));
         }
         Some(true)
@@ -2301,7 +2290,6 @@ fn paint_export(px: Vec<u8>, l: Layout, order: PixelOrder, frac: Option<f64>) ->
     c.px
 }
 
-}
 // ---- NLE5DEXPORTRANGE (LEDGER SR717): the in / out marks, the range an export takes, their ruler marks (named tail block) ----
 
 impl Face {
@@ -2434,7 +2422,13 @@ impl Face {
 /// `Drag::shown` / `paint_drag` its preview and guide); the `kind` / `ease` words are timeline_core's verbs
 /// (`EditorState::verb`), with the selected transition's thumbnail re-rendered after them.
 impl Face {
-        let d = Drag::begin_transition_edge(&mut self.state, l, x, y, view::press_nosnap(mods & bandy::MOD_ALT != 0, self.snap_off).or_else(|| Drag::begin_xfade_edge(&mut self.state, l, x, y, mods & bandy::MOD_ALT != 0)))?; // STRIAXFADETHREE (SR9023): else an audio crossfade bracket's edge (timeline_core view.rs tail)
+    /// The press began a transition edge drag (`Some(true)`); `None`: not on a widget's edge (Alt / Option: no snap).
+    fn press_transition_edge(&mut self, x: f64, y: f64, mods: u8) -> Option<bool> {
+        let l = self.layout();
+        let d = Drag::begin_transition_edge(&mut self.state, l, x, y, view::press_nosnap(mods & bandy::MOD_ALT != 0, self.snap_off)).or_else(|| Drag::begin_xfade_edge(&mut self.state, l, x, y, mods & bandy::MOD_ALT != 0))?; // STRIAXFADETHREE (SR9023): else an audio crossfade bracket's edge (timeline_core view.rs tail)
+        self.drag = Some(d);
+        Some(true)
+    }
     /// A `kind` / `ease` word on the selected transition: timeline_core's verb; the thumbnail (keyed without the kind
     /// and the ease) is dropped so the next frame renders it again.
     fn look_verb(&mut self, v: &str) -> Result<(), EditError> {
@@ -2586,7 +2580,6 @@ pub use timeline_core::editor::SLIP_STEP; // STRIAKSLIP (LEDGER SR9002): lifted 
 /// `slip-` -> `slip -1`, `slip+` -> `slip 1`, `slide-` -> `slide -1`, `slide+` -> `slide 1` (one frame, in ticks);
 /// `slip-10` -> `slip -10` ... (the count exactly [`SLIP_STEP`]); None for any other word; roll-/roll+/roll-10/roll+10 -> roll <d> (STRIAROLLKEYS SR893).
 fn slipslide_word(v: &str) -> Option<String> { timeline_core::editor::slipslide_word(v) } // STRIAKSLIP (LEDGER SR9002): the rule lives in timeline_core, THE dispatch calls it too
-        None => match v.strip_prefix("slide") { Some(r) => ("slide", r), None => match v.strip_prefix("nudge") { Some(r) => ("nudge", r), None => ("roll", v.strip_prefix("roll")?) } }, // STRIANUDGE (SR855): and `nudge±[10]` -> `nudge <d>`; STRIAROLLKEYS (SR893): the roll words ride the same rewrite onto SR851's `roll <d>`
 
 // ---- NLE5DKEYSHELP (LEDGER SR744): the keys help overlay over the timeline band (named tail block) ----
 // `?` (a KEYS row) or the word `help` (`Face::verb`) toggles it; while shown the face paints `help_rows()` over the timeline
@@ -3288,6 +3281,7 @@ impl Face {
 pub struct WavePeaks {
     map: std::collections::BTreeMap<timeline_core::SourceId, Option<view::Peaks>>,
     scans: u32,
+    swept: u64, // STRIAPROXYSCAN (SR9116): the sources generation of the last cache sweep (file tail)
     thumbs: Thumbs, // STRIATHUMBNAILS (SR839): each video clip head's still, decoded once per (source, src_in) (file tail)
 }
 
@@ -4566,7 +4560,7 @@ pub struct ExportRequest {
     fmt: String,
     range: Option<std::ops::Range<i64>>,
     audio: AudioOut,
-    opts: H264Opts, // STRIAEXPORTPRESETS (SR871) at the fold: a queued request carries its preset's H.264 options
+    opts: (H264Opts, u8), // STRIAEXPORTPRESETS (SR871) at the fold: a queued request carries its preset's H.264 options
     timeline: Timeline, // STRIAEXPORTQUEUESKIP (SR914): the timeline as it stood when queued, swapped in around start_export (file tail)
 }
 
@@ -4574,7 +4568,7 @@ impl Face {
     /// The verb's start: with no job running, [`Face::start_export`] as before; with one running, the request is checked
     /// at once (the format word and [`Face::range_check`], refused by the same words) and queued, the message line
     /// `export: queued (<n> waiting)`.
-    fn export_or_queue(&mut self, dir: &std::path::Path, fmt: &str, range: Option<std::ops::Range<i64>>, audio: AudioOut, opts: H264Opts) -> Result<(), String> {
+    fn export_or_queue(&mut self, dir: &std::path::Path, fmt: &str, range: Option<std::ops::Range<i64>>, audio: AudioOut, opts: (H264Opts, u8)) -> Result<(), String> {
         if self.export.is_none() {
             return self.start_export(dir, fmt, None, range, audio, opts);
         }
@@ -4622,13 +4616,6 @@ impl Face {
 }
 
 // ---- STRIAMETERCLIPVERB (LEDGER SR902): the meters-reset word (named tail block) ----
-impl MeterHold {
-    /// Drop every peak hold and every clip latch (the `meters-reset` word).
-    pub fn clear(&mut self) {
-        self.held.clear();
-        self.clipped.clear();
-    }
-}
 impl Face {
     /// `meters-reset`: clear every clip latch and peak hold (`Some(true)`, a repaint; a view word: no undo step, the
     /// document not dirtied); `None` for any other word.
@@ -6483,7 +6470,7 @@ impl Face {
             return "export: nothing waiting".to_string();
         }
         let names: Vec<String> = self.export_queue.iter().take(EXPORT_LIST_SHOWN).map(|r| {
-            let name = r.dir.file_name().map_or_else(|| r.dir.display().to_string(), |f| f.to_string_lossy().into_owned());
+            let name = entry_name(&r.dir); // STRIAEXPORTRANGEBAND (SR9099): the one name rule, lifted (file tail)
             format!("{name} {}{}", r.fmt, list_entry_note(r)) // STRIAEXPORTQUEUEMORE (SR971): the range / audio word (file tail)
         }).collect();
         let more = if n > EXPORT_LIST_SHOWN { format!(", +{} more", n - EXPORT_LIST_SHOWN) } else { String::new() };
@@ -6702,7 +6689,7 @@ impl Face {
         }
         match self.state.verb(v)? {
             Ok(()) => {
-                self.xform_note = self.state.selected().map(|c| placement_note(&c)); // STRIAXFORMTHREE (SR9033): the one placement line (file tail)
+                self.xform_note = self.state.selected().map(|c| (c.xform_at(self.state.playhead), c.xkeys.len(), c.xkeys.ease())).map(|(xf, n, e)| format!("pip: x {} y {} scale {}{}{}", xf.x, xf.y, xf.s, if n > 0 { format!(" keys {n}") } else { String::new() }, if e != timeline_core::Ease::Linear { format!(" ease {}", e.name()) } else { String::new() })); // STRIAXFORMKEYS (SR9049): the placement shown at the playhead, its key count when keyed; STRIAXFORMKEYSEASE (SR9070): its ease when not linear
             }
             Err(e) => self.last_error = Some(format!("{v}: {e}")),
         }
@@ -7392,12 +7379,6 @@ impl Face {
 }
 
 // ---- STRIAMETERSMORE (LEDGER SR962): the held peaks for the witness and the split preview's master latch click (named tail block) ----
-impl MeterHold {
-    /// The standing holds `(key, held dBFS)`, in hold order (the witness's `"held"`); empty with none.
-    pub fn held(&self) -> Vec<(Option<usize>, f64)> {
-        self.held.iter().map(|h| (h.0, h.1)).collect()
-    }
-}
 impl Face {
     /// The meters' standing peak holds `(key, held dBFS)` (`None` the master), in hold order.
     pub fn meter_held(&self) -> Vec<(Option<usize>, f64)> {
@@ -7912,21 +7893,7 @@ impl Face {
 // timeline_core's ONE verb dispatch (one commit): a refusal is `close-gaps keep: <why>` on last_error, and the note
 // `close-gaps keep: closed 1 gap, kept 1` stands only when a faded gap stayed open.
 impl Face {
-    /// Clear the note on an acting input: a typed word, a click, a press, select-all, a named key, a one-char text
-    /// key. A move, a release, the wheel, a zoom and a resize keep it.
-    fn clear_note(&mut self, msg: &SMessage) {
-        let acts = match msg {
-            SMessage::Input { .. } | SMessage::BrowserClick(..) | SMessage::BrowserButton { down: true, .. } | SMessage::BrowserSelectAll => true,
-            SMessage::BrowserKey(k) => k.chars().count() > 1,
-            SMessage::BrowserText(t) => t.chars().count() == 1,
-            _ => false,
-        };
-        if acts {
-            self.note = None;
-        }
-    }
 
-    swept: u64, // STRIAPROXYSCAN (SR9116): the sources generation of the last cache sweep (file tail)
     /// The `close-sync` / `close-gaps keep` words with their notes; `None` for any other word.
     fn gaps_three_note_verb(&mut self, v: &str) -> Option<bool> {
         if v == "close-sync" {
@@ -8260,19 +8227,6 @@ mod audioscrubnext_tests {
 // `Face.note` is read by `message_text` after `last_error` (an error wins) and before the export line and the reel
 // line; `serve` and the witness never take it, so it stands across repaints until the next acting input clears it.
 impl Face {
-    /// Clear the note on an acting input: a typed word, a click, a press, select-all, a named key, a one-char text
-    /// key. A move, a release, the wheel, a zoom and a resize keep it.
-    fn clear_note(&mut self, msg: &SMessage) {
-        let acts = match msg {
-            SMessage::Input { .. } | SMessage::BrowserClick(..) | SMessage::BrowserButton { down: true, .. } | SMessage::BrowserSelectAll => true,
-            SMessage::BrowserKey(k) => k.chars().count() > 1,
-            SMessage::BrowserText(t) => t.chars().count() == 1,
-            _ => false,
-        };
-        if acts {
-            self.note = None;
-        }
-    }
 }
 // ---- STRIAXFADEMORE (LEDGER SR980): the face's note — a success reading on the message row, not an error (named tail block) ----
 // SR925 owed NLE-XFADE-READING-STATUS: the crossfade reading (`xfade: 10 equal`) rode `last_error`, so `serve` logged a
@@ -8282,18 +8236,6 @@ impl Face {
 // a wheel, a resize or a zoom leaves it. Owed: NLE-FACE-NOTE-USERS (the export's done line still rides `last_error`).
 
 impl Face {
-    /// Clear the note when `msg` is an input that acts (see the block comment).
-    fn clear_note(&mut self, msg: &SMessage) {
-        let acts = match msg {
-            SMessage::Input { .. } | SMessage::BrowserClick(..) | SMessage::BrowserButton { down: true, .. } | SMessage::BrowserSelectAll => true,
-            SMessage::BrowserKey(k) => k.chars().count() != 1,
-            SMessage::BrowserText(t) => t.chars().count() == 1,
-            _ => false,
-        };
-        if acts {
-            self.note = None;
-        }
-    }
 }
 // ---- STRIATRANSITIONNEXT (LEDGER SR991): the new transition length on the message row (named tail block) ----
 // A successful length change of the selected transition (`dur ...`, `[` / `]` by button, witness or key: one road through
@@ -8305,18 +8247,6 @@ impl Face {
 // edge drag's release sets no note), NLE-TRANSITION-LENGTH-KERNEL (the Player selects no transition).
 
 impl Face {
-    /// Drop the note on a taken command input; a move, release, wheel, zoom or resize keeps it.
-    fn clear_note(&mut self, msg: &SMessage) {
-        let clears = match msg {
-            SMessage::Input { .. } | SMessage::BrowserClick(..) | SMessage::BrowserButton { down: true, .. } | SMessage::BrowserSelectAll => true,
-            SMessage::BrowserKey(k) => k.chars().count() != 1,
-            SMessage::BrowserText(t) => t.chars().count() == 1,
-            _ => false,
-        };
-        if clears {
-            self.note = None;
-        }
-    }
     /// `[`, `]` or `dur ...` with a transition selected: the length change through its one road, then the note on success.
     /// `None` with no transition selected or any other verb (the caller's roads, refusals included, as before).
     fn transition_len_verb(&mut self, v: &str) -> Option<bool> {
@@ -8592,19 +8522,6 @@ mod striajklnext_tests {
 // release, the wheel, a zoom or a resize keeps it.
 
 impl Face {
-    /// STRIAOPACITYNEXT: clear [`Face::note`] when `msg` is a taken input (see the block comment).
-    fn clear_note(&mut self, msg: &SMessage) {
-        let input = match msg {
-            SMessage::Input { .. } | SMessage::BrowserClick(..) | SMessage::BrowserSelectAll => true,
-            SMessage::BrowserButton { down, .. } => *down,
-            SMessage::BrowserKey(_) => true,
-            SMessage::BrowserText(t) => t.chars().count() == 1,
-            _ => false,
-        };
-        if input {
-            self.note = None;
-        }
-    }
 }
 
 // ---- STRIAROLLNEXT (LEDGER SR999): the roll tool's cue and GTK's order for the slide-ten chords (named tail block) ----
@@ -8819,18 +8736,6 @@ pub fn loudness_reading_line(r: &Result<Option<crate::nle::LoudnessReading>, Ren
 // the message row until the next taken input clears it: an `Input`, a `BrowserClick`, a button press, `BrowserSelectAll`, a
 // named `BrowserKey` or a one-character `BrowserText` (a pointer move, a button release, a resize keep it).
 impl Face {
-    /// Clear the note on a taken input ([`Face::on`], after the `takes` check).
-    fn clear_note(&mut self, msg: &SMessage) {
-        let input = match msg {
-            SMessage::Input { .. } | SMessage::BrowserClick(..) | SMessage::BrowserButton { down: true, .. } | SMessage::BrowserSelectAll => true,
-            SMessage::BrowserKey(k) => k.chars().count() > 1,
-            SMessage::BrowserText(t) => t.chars().count() == 1,
-            _ => false,
-        };
-        if input {
-            self.note = None;
-        }
-    }
     /// A pan drag ([`DragKind::Pan`], timeline_core's grip) that committed: the note reads the primary's pan ([`pan_line`]).
     fn pan_drag_note(&mut self, kind: DragKind, r: &Result<(), EditError>) {
         if (kind == DragKind::Pan || kind == DragKind::PanPoint) && r.is_ok() { // STRIAPANDRAGPT (SR9112): a committed point drag reads the pan at the playhead too
@@ -8847,19 +8752,6 @@ impl Face {
 // and cleared by `clear_note` on the next acting input (the rule SR980 / SR990 / SR991 wrote).
 
 impl Face {
-    /// Clear the note on an acting input: a typed word, a click, a press, select-all, a named key, a one-char text
-    /// key. A move, a release, the wheel, a zoom and a resize keep it.
-    fn clear_note(&mut self, msg: &SMessage) {
-        let acts = match msg {
-            SMessage::Input { .. } | SMessage::BrowserClick(..) | SMessage::BrowserButton { down: true, .. } | SMessage::BrowserSelectAll => true,
-            SMessage::BrowserKey(k) => k.chars().count() > 1,
-            SMessage::BrowserText(t) => t.chars().count() == 1,
-            _ => false,
-        };
-        if acts {
-            self.note = None;
-        }
-    }
     /// The playhead tick `t` as the message rows word it (`HH:MM:SS:FF`, the tick when the rate is not an integer fps).
     fn marker_tc(&self, t: i64) -> String {
         self.state.timeline.fps().map_or_else(|| t.to_string(), |f| timeline_core::edl::timecode(t, f))
@@ -8912,19 +8804,6 @@ impl Face {
 // `mute: A2 on` / `solo: V1 off` (the track's flag after the toggle); a refusal stays `<the word as typed>: <EditError>` on
 // `last_error`. The track gain words' line names the channel word's track when one is given, else the selection's.
 impl Face {
-    /// Drop the note on an acting input.
-    fn clear_note(&mut self, msg: &SMessage) {
-        let acting = match msg {
-            SMessage::Input { .. } | SMessage::BrowserClick(..) | SMessage::BrowserSelectAll => true,
-            SMessage::BrowserButton { down, .. } => *down,
-            SMessage::BrowserKey(k) => k.chars().count() > 1,
-            SMessage::BrowserText(t) => t.chars().count() == 1,
-            _ => false,
-        };
-        if acting {
-            self.note = None;
-        }
-    }
     /// The track a track word acts on: its second word's named track, else the selected clip's track.
     fn gain_track(&self, v: &str) -> Option<usize> {
         v.split_ascii_whitespace().nth(1).and_then(|ch| self.state.timeline.track_named(ch)).or_else(|| self.state.selection.map(|(t, _)| t))
@@ -9074,7 +8953,7 @@ impl Face {
             self.watched.retain(|(r, _)| *r != reel);
             self.watched.push((reel, now));
         }
-        self.trans_still = None;
+        self.trans_still = None; self.cache_sweep(); // STRIAPROXYSCAN (SR9116): heads, tiles and tables of the reloaded reels dropped (file tail)
         self.meters.reset();
         if !parts.is_empty() {
             self.note = Some(format!("watch: {}", parts.join("; ")));
@@ -9471,7 +9350,7 @@ impl Face {
         let mut c = Canvas { w: l.w, h: l.h, order: vo(self.order), px };
         for (tc, (x, baseline, clip)) in v.tcs.iter().zip(spots) {
             if let Some(tc) = tc {
-                view::Text::text(&mut Labels(style), &mut c, tc, x, baseline, clip);
+                view::Text::text(&mut Labels(style, Some(&self.lcache)), &mut c, tc, x, baseline, clip);
             }
         }
         c.px
@@ -9603,7 +9482,7 @@ impl PreviewCache {
     /// THE paint `paint` (timeline_core's `paint_in` with the face's labels) with the band rows `0..min(preview_h, h)` kept
     /// by `still`: a hit paints with no still and copies the kept rows back; a miss paints with the still and keeps its rows.
     /// No still, `moving` (playing / a drag) or an empty band: `paint(still)` as before.
-    fn band(&self, l: Layout, order: Order, still: Option<&Still>, moving: bool, paint: impl FnOnce(Option<&Still>) -> Vec<u8>) -> Vec<u8> {
+    fn band(&self, l: Layout, order: Order, still: Option<&Still>, moving: bool, paint: impl Fn(Option<&Still>) -> Vec<u8>) -> Vec<u8> {
         let rows = l.preview_h.min(l.h);
         let n = l.w as usize * rows as usize * 4;
         let Some(s) = still.filter(|_| !moving && n > 0) else { return paint(still) };
@@ -10248,19 +10127,6 @@ impl Face {
 // `last_error` (an error wins) and before the export line and the reel line; it stands across repaints until the next
 // acting input clears it.
 impl Face {
-    /// Clear the note on an acting input: a typed word, a click, a press, select-all, a named key, a one-char text
-    /// key. A move, a release, the wheel, a zoom and a resize keep it.
-    fn clear_note(&mut self, msg: &SMessage) {
-        let acts = match msg {
-            SMessage::Input { .. } | SMessage::BrowserClick(..) | SMessage::BrowserButton { down: true, .. } | SMessage::BrowserSelectAll => true,
-            SMessage::BrowserKey(k) => k.chars().count() > 1,
-            SMessage::BrowserText(t) => t.chars().count() == 1,
-            _ => false,
-        };
-        if acts {
-            self.note = None;
-        }
-    }
 }
 
 // ---- STRIAPLAYSYNCPACE (LEDGER SR9055): NLEPLAY-SYNC-PACE, the played still shown at the AudioClock's tick (named tail block) ----
@@ -10554,7 +10420,6 @@ impl Face {
         if matches!(d.kind, DragKind::TransitionIn | DragKind::TransitionOut) {
             self.note = self.transition_note();
         }
-            let name = entry_name(&r.dir); // STRIAEXPORTRANGEBAND (SR9099): the one name rule, lifted (file tail)
         Ok(())
     }
 }
@@ -10598,20 +10463,6 @@ impl Face {
         }
         if let Ok(s) = self.state.selected_title_style() {
             self.note = Some(format!("title style: {}", s.words()));
-        }
-    }
-    /// STRIATITLESTYLEFACE: the note is cleared by the next input (a word, a click, a press, select-all, a named key, a typed
-    /// character); a release, a move, a scroll or a resize keeps it.
-    fn clear_note(&mut self, msg: &SMessage) {
-        let input = match msg {
-            SMessage::Input { .. } | SMessage::BrowserClick(..) | SMessage::BrowserSelectAll => true,
-            SMessage::BrowserButton { down, .. } => *down,
-            SMessage::BrowserKey(k) => !k.is_empty(),
-            SMessage::BrowserText(t) => t.chars().count() == 1,
-            _ => false,
-        };
-        if input {
-            self.note = None;
         }
     }
 }
@@ -10725,10 +10576,10 @@ fn paint_source_ruler(px: Vec<u8>, l: Layout, order: PixelOrder, st: &EditorStat
     }
     for t in [m.marks.0, m.marks.1].into_iter().flatten() {
         let x = x_of(t).min(l.w as i64 - 1);
-        c.rect(x, y0, x + 1, y1, GUIDE);
+        c.rect(x, y0, x + 1, y1, view::GUIDE);
     }
     let x = x_of(m.at);
-    c.rect(x, y0, x + 1, y1, PLAYHEAD);
+    c.rect(x, y0, x + 1, y1, view::PLAYHEAD);
     c.px
 }
 
@@ -11208,12 +11059,14 @@ impl Face {
         for (i, (_, safe, r)) in list.iter().enumerate() {
             let dir = base.join(safe);
             let idle = self.export.is_none();
-            if let Err(e) = self.export_or_queue(&dir, &fmt, Some(r.clone()), audio) {
+            if let Err(e) = self.export_or_queue(&dir, &fmt, Some(r.clone()), audio, (H264Opts::default(), 1)) {
                 self.last_error = Some(if all { format!("{word}: {safe}: {e} ({i} queued before it)") } else { format!("{word}: {e}") });
                 return Some(true);
             }
             if idle {
                 started = Some(dir); self.mark_named(&Ok(())); // STRIAEXPORTRANGEBAND (SR9099): a lone marker entry started idle is named on the running row (file tail)
+            }
+        }
         if self.last_error.as_deref().is_some_and(|l| l.starts_with("export: queued")) {
             self.last_error = None; // SR881's `export: queued (<n> waiting)`: the note below says it
         }
@@ -11230,8 +11083,6 @@ impl Face {
             }
         });
         Some(true)
-            }
-        }
     }
 }
 // ---- STRIAPROXYWATCH (LEDGER SR9079): one sources generation; a reload releases and re-takes the shared sources, a job's result from before it is dropped (named tail block) ----
@@ -11326,7 +11177,7 @@ impl Face {
         if mods & (bandy::MOD_SHIFT | bandy::MOD_CONTROL | bandy::MOD_SUPER) != 0 {
             return None;
         }
-        let d = Drag::begin_gain_env(&self.state, self.layout(), x, y)?;
+        let mut d = Drag::begin_gain_env(&self.state, self.layout(), x, y)?; d.snap = mods & bandy::MOD_ALT == 0; // STRIAGAINENVDEL (SR9110): the one press rule: Alt turns the envelope snap off
         self.drag = Some(d);
         Some(true)
     }

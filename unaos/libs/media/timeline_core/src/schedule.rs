@@ -619,14 +619,14 @@ pub fn pan_mix_q16(pan_cq8: i8, ch: usize) -> [i64; 2] {
 // EFFECTIVE rate `round(out_rate * 0x1_0000 / q)`); a crossfade's under layer and a handle past the clip's end play 1x.
 
 impl AudioRun {
-    /// The speed layer `li` plays at (Q16.16): 1x for an under layer or one no clip of its source covers at the run's first
+    /// The speed layer `li` plays at (Q16.16): the outgoing's (`handle_rate`, SR9031) for an under layer or one no clip of its source covers at the run's first
     /// tick (a handle past the clip's end), else that clip's `rate_q16`.
     pub fn layer_rate(&self, tl: &Timeline, li: usize) -> u32 {
         let Some(l) = self.layers.get(li) else { return 0x1_0000 };
         if self.under(li) {
-            return 0x1_0000;
+            return handle_rate(tl, l.track, l.src, self.out_t); // STRIACLIPSPEEDTHREE (SR9031): the outgoing's rate, not 1x
         }
-        tl.clip_at(l.track, self.out_t).map(|ci| tl.tracks[l.track].clips[ci]).filter(|c| c.src == l.src).map_or(0x1_0000, |c| c.rate_q16)
+        tl.clip_at(l.track, self.out_t).map(|ci| tl.tracks[l.track].clips[ci]).filter(|c| c.src == l.src).map_or_else(|| handle_rate(tl, l.track, l.src, self.out_t), |c| c.rate_q16) // STRIACLIPSPEEDTHREE (SR9031): a handle past the clip's end plays at its rate
     }
 }
 

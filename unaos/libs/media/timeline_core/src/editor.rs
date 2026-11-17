@@ -3872,7 +3872,7 @@ pub const SLIP_STEP: i64 = 10;
 pub fn slipslide_word(v: &str) -> Option<alloc::string::String> {
     let (word, rest) = match v.strip_prefix("slip") {
         Some(r) => ("slip", r),
-        None => ("slide", v.strip_prefix("slide")?),
+        None => match v.strip_prefix("slide") { Some(r) => ("slide", r), None => match v.strip_prefix("nudge") { Some(r) => ("nudge", r), None => ("roll", v.strip_prefix("roll")?) } }, // STRIANUDGE (SR855): and `nudge±[10]` -> `nudge <d>`; STRIAROLLKEYS (SR893): the roll words ride the same rewrite onto SR851's `roll <d>`
     };
     let (sign, count) = match rest.as_bytes().first().copied()? {
         b'-' => (-1i64, &rest[1..]),

@@ -368,7 +368,7 @@ impl ExportSink {
         for &b in rgba {
             self.report.fnv = (self.report.fnv ^ b as u64).wrapping_mul(0x0000_0100_0000_01b3);
         }
-        self.size = self.video.out_sizeself.video.coded_size(w, h); // STRIAPROXYMEDIA (SR882): the encoded size (a scaling encoder's), the track's; STRIAEXPORTPRESETSNEXT (SR989): the coded size, not the handed one (file tail)
+        self.size = self.video.coded_size(w, h); // STRIAPROXYMEDIA (SR882): the encoded size (a scaling encoder's), the track's; STRIAEXPORTPRESETSNEXT (SR989): the coded size, not the handed one (file tail)
         if self.report.frames == 0 { self.colour = self.video.colour(self.reels); } // H264ENCCOLOURHOST (SR377): the file colour, fixed at the first frame
         let units = self.video.encode(w, h, rgba)?;
         self.store(units)?;
@@ -1046,11 +1046,6 @@ pub trait PresetOpts {
 impl PresetOpts for ExportPreset {
     fn opts(&self) -> H264Opts {
         H264Opts { qp: self.qp, crf: self.crf, scenecut: self.scenecut, aq: self.aq, ..H264Opts::default() }
-    }
-    /// The preset's one listing line: `<name>: <video> + <audio>` then ` crf=N` / ` aq=N` / ` scenecut=N` for each set knob.
-    pub fn words(&self) -> String {
-        let knobs: String = [("crf", self.crf), ("aq", self.aq), ("scenecut", self.scenecut)].iter().filter_map(|(k, v)| v.map(|v| format!(" {k}={v}"))).collect();
-        format!("{}: {} + {}{knobs}", self.name, self.video, self.audio)
     }
 }
 // ---- STRIAEXPORTPRESETSNEXT (LEDGER SR989): a preset's scale, the export frame through THE one scaler (named tail block) ----
