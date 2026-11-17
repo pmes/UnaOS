@@ -185,7 +185,7 @@ fn token(face: &Face, tok: &str) -> Option<Vec<SMessage>> {
         }
         ["wheel", n] => SMessage::BrowserScroll(0.0, -nle_face::WHEEL_STEP * px(n)?, 0),
         [v] if nle_face::VERBS.contains(v) => SMessage::Input { target: SURFACE.into(), text: v.to_string() },
-        [w @ ("kind" | "ease" | "opacity" | "opacity-key" | "attrs-paste"), arg] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {arg}") }, // STRIAATTRSCLIPKEYS (SR9384): `attrs-paste:gain`; STRIAOPACITYKEYSFACE (SR9085): `opacity-key:40`; STRIAOPACITYFACE (SR898): `opacity:50`; NLETRANSITIONFACE (SR691): `kind:W007`, `ease:in`
+        [w @ ("kind" | "ease" | "opacity" | "opacity-key" | "attrs-paste" | "select-same-attrs"), arg] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {arg}") }, // STRIASELECTSAMEFAMILY (SR9503): `select-same-attrs:gain`; STRIAATTRSCLIPKEYS (SR9384): `attrs-paste:gain`; STRIAOPACITYKEYSFACE (SR9085): `opacity-key:40`; STRIAOPACITYFACE (SR898): `opacity:50`; NLETRANSITIONFACE (SR691): `kind:W007`, `ease:in`
         ["help"] => SMessage::Input { target: SURFACE.into(), text: "help".into() }, // NLE5DKEYSHELP (SR744) / NLE5DKEYSHELPBUTTON (SR765): the keys help word and button
         _ => return None,
     };
@@ -1001,5 +1001,23 @@ mod striaattrsshow_tests {
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(face.message_text().as_deref(), Some("attrs: gain 0.0 dB, fades 0/0, opacity 100% · slot: gain 0.0 dB, fades 0/0, opacity 100%"));
         println!("striaattrsshow: --do attrs -> {:?}", face.message_text());
+    }
+}
+
+// ---- STRIASELECTSAMEFAMILY (LEDGER SR9503): `--do select-same-attrs:<family>` (named tail block) ----
+#[cfg(test)]
+mod striaselectsamefamily_tests {
+    use super::*;
+
+    /// `--do at:12:0,select-same-attrs:gain` selects the clicked clip and every clip with its gain through the arg arm,
+    /// no error, the note naming the family.
+    #[test]
+    fn striaselectsamefamily_do_family() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let errors = drive(&mut face, "at:12:0,select-same-attrs:gain");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert!(face.message_text().is_some_and(|m| m.starts_with("select-same-attrs gain: ")), "{:?}", face.message_text());
+        println!("striaselectsamefamily: --do select-same-attrs:gain -> {:?}", face.message_text());
     }
 }

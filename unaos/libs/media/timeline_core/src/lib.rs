@@ -388,6 +388,9 @@ pub enum EditError {
     Reset, // STRIAMATCHATTRSNOTE (SR9314): `reset-attrs` with nothing selected, an unknown family word, or `opacity` named with only audio clips
     Attrs, // STRIAATTRSCLIP (SR9358): `attrs-copy` with nothing selected or an extra word; `attrs-paste` with an empty slot, nothing selected, an unknown family word, or `opacity` named with only audio targets
     SameAttrs, // STRIASELECTSAMEATTRS (SR9480): `select-same-attrs` found no other clip whose values equal the primary selected clip's
+    SameGain, // STRIASELECTSAMEFAMILY (SR9503): `select-same-attrs gain` found no other clip with the primary selected clip's gain
+    SameFades, // STRIASELECTSAMEFAMILY (SR9503): `select-same-attrs fades` found no other clip with the primary selected clip's fades
+    SameOpacity, // STRIASELECTSAMEFAMILY (SR9503): `select-same-attrs opacity` found no other video clip with the primary's opacity and points (an audio primary has none)
 }
 
 impl core::fmt::Display for EditError {
@@ -414,6 +417,9 @@ impl core::fmt::Display for EditError {
             EditError::Reset => "reset-attrs: select at least one clip (gain, fades, opacity)",
             EditError::Attrs => "attrs: attrs-copy one selected clip, then attrs-paste onto selected clips (gain, fades, opacity)", // STRIAATTRSCLIP (SR9358)
             EditError::SameAttrs => "no other clip matches the primary clip's values", // STRIASELECTSAMEATTRS (SR9480)
+            EditError::SameGain => "no other clip matches the primary clip's gain", // STRIASELECTSAMEFAMILY (SR9503)
+            EditError::SameFades => "no other clip matches the primary clip's fades", // STRIASELECTSAMEFAMILY (SR9503)
+            EditError::SameOpacity => "no other clip matches the primary clip's opacity", // STRIASELECTSAMEFAMILY (SR9503)
         })
     }
 }
