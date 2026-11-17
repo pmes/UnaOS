@@ -697,6 +697,8 @@ fn transport() -> TetraNode {
         button("source-select", "Select Source"), // STRIASOURCESELECT (SR9510): every clip of the named source selected; the bare word is the usage line (THE `source-select <name>` verb)
         button("marker-trim-marks", "Trim Markers To Marks"), // STRIAMARKERTRIMMARKS (SR9512): every straddling range marker shortened to the export marks (THE `marker-trim-marks` verb)
         TetraNode::Button { id: "marker-pick".into(), label: "Pick Marker".into(), action: SMessage::Input { target: SURFACE.into(), text: "marker-pick 1".into() } }, // STRIAMARKERPICK (SR9511): the playhead to the first marker, the marker-info note (a view word; a literal: the helper would make the id `marker-pick 1`)
+        button("select-video", "Select Video"), // STRIASELECTKIND (SR9505): every clip on the video tracks
+        button("select-audio", "Select Audio"), // STRIASELECTKIND (SR9505): every clip on the audio tracks
         TetraNode::TextField { id: nle_face::HELP_FIELD.into(), placeholder: "find a key".into(), action: quartzite::tetra::TextAction::ConsoleInput, secret: false }, button("headers", "Hdr"), button("label", "Label"), button("loop", "Loop"), button("heal", "Heal"), button("through", "Through"), button("goto-sel", "Go Sel"), button("through-marks", "Thru Marks"), button("goto-edit", "Go Edit"), button("goto-redo", "Go Redo"), button("track-clear", "Clear Track"), button("goto-saved", "Go Saved"), button("changed", "Changed ?"), button("track-clear-after", "Clear After"), button("track-clear-before", "Clear Before"), button("track-clear-marks", "Clear Marks Span"), button("track-cut-marks", "Cut Marks Span"), button("help", "?"), // STRIAUNDOHISTORY (SR876): the undo history on the message line; NLE5DKEYSHELPBUTTON (SR765): the keys help overlay on / off (THE `help` verb, like `?`); STRIAAUDIOCROSSFADE (SR860): Xfade puts / takes the selected audio clip's head crossfade; STRIAXFADECURVEBUTTON (SR925): Curve swaps its curve linear / equal; STRIAHELPMORE (SR977): the help query field before it; STRIATRACKSTHREE (SR9038): the track header column on / off; STRIACLIPLABEL (SR9203): the selection's colour label stepped (THE `label` verb); STRIAPLAYLOOP (SR9253): the play loop on / off (THE `loop` verb); STRIACLIPHEAL (SR9261): the selected through edits healed (THE `heal` verb); STRIACLIPHEALMORE (SR9281): every clip on a through edit selected (THE `through` verb); STRIAGOTOSELECTION (SR9288): the playhead to the selection (THE `goto-sel` verb); STRIATHROUGHMARK (SR9299): the through edits' dashed ticks shown / hidden (THE `through-marks` verb); STRIAGOTOEDIT (SR9305): the playhead to where the last edit changed the timeline (THE `goto-edit` verb); STRIAGOTOREDO (SR9326): the playhead to where the next redo changes the timeline (THE `goto-redo` verb); STRIATRACKCLEAR (SR9321): the selected clip's track emptied (THE `track-clear` verb); STRIAGOTOSAVED (SR9344): the playhead to where the timeline differs from the saved one (THE `goto-saved` verb); STRIACHANGEDNOTE (SR9360): a note of how the timeline differs from the saved one (THE `changed` verb); STRIATRACKCLEARSIDE (SR9359): the selected clip's track cleared after / before the playhead (THE `track-clear-after` / `track-clear-before` verbs); STRIATRACKCLEARMARKS (SR9380): the selected clip's track cleared between the export marks (THE `track-clear-marks` verb); STRIATRACKCUTMARKS (SR9407): the selected clip's track cut between the export marks, the span closed (THE `track-cut-marks` verb)
     ])
 }
@@ -8548,5 +8550,24 @@ mod striamarkerpick_tests {
         assert_eq!(face.message_text().as_deref(), Some("marker-info: M2 at 00:00:00:20, 2 of 2"));
         assert_eq!(face.state.undo_depth(), depth);
         println!("striamarkerpick witness: {}", face.message_text().unwrap_or_default());
+
+// ---- STRIASELECTKIND (LEDGER SR9505): `select-video` / `select-audio` through `--do` (named tail block) ----
+#[cfg(test)]
+mod striaselectkind_tests {
+    use super::*;
+
+    /// `--do select-video` selects V1's three clips (the audio track untouched); a view word, no undo step.
+    #[test]
+    fn striaselectkind_do_token() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let errors = drive(&mut f, "select-video");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(f.note.as_deref(), Some("select-video: 3 clips selected on 1 track"));
+        assert_eq!(f.state.set, vec![(0, 0), (0, 1), (0, 2)]);
+        assert_eq!(f.state.undo_depth(), 0, "a view word");
+        let errors = drive(&mut f, "select-audio");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(f.state.set, vec![(1, 0), (1, 1), (1, 2)]);
     }
 }

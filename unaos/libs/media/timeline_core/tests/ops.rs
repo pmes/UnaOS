@@ -9175,5 +9175,37 @@ fn striadeselecttrack_linked_mate_stays_dropped() {
     assert_eq!(st.set, vec![(0, 0), (1, 0)], "the pair");
     assert_eq!(st.deselect_track(), Ok((1, 1)));
     assert_eq!((st.selection, st.set.clone()), (Some((1, 0)), vec![(1, 0)]), "the V1 mate is not handed back");
+
+// ---- STRIASELECTKIND (LEDGER SR9505): `select-video` / `select-audio` select every clip of one track kind (named tail block) ----
+
+#[test]
+fn striaselectkind_editor_selects_one_kind() {
+    let tl = striacliplink_base();
+    let mut st = EditorState::new(tl.clone());
+    assert_eq!(st.verb("select-video"), Some(Ok(())));
+    assert_eq!((st.selection, st.set.clone()), (Some((0, 0)), vec![(0, 0), (0, 1)]), "V1's clips, the first pick primary");
+    assert_eq!(st.verb("select-audio"), Some(Ok(())));
+    assert_eq!((st.selection, st.set.clone()), (Some((1, 0)), vec![(1, 0), (1, 1)]), "A1's clips replace them");
+    assert_eq!((&st.timeline, st.undo_depth()), (&tl, 0), "a selection word: no edit, no undo step");
+}
+
+#[test]
+fn striaselectkind_editor_drops_mates_of_the_other_kind() {
+    let tl = strialinkmore_linked();
+    let mut st = EditorState::new(tl.clone());
+    assert_eq!(st.verb("select-video"), Some(Ok(())));
+    assert_eq!((st.selection, st.set.clone()), (Some((0, 0)), vec![(0, 0), (0, 1)]), "A1's linked mate is not taken");
+    assert_eq!(st.verb("select-audio"), Some(Ok(())));
+    assert_eq!((st.selection, st.set.clone()), (Some((1, 0)), vec![(1, 0), (1, 1)]), "V1's linked mate is not taken");
+    assert_eq!((&st.timeline, st.undo_depth()), (&tl, 0));
+}
+
+#[test]
+fn striaselectkind_editor_no_clip_of_the_kind_keeps_the_selection() {
+    let (tl, _, _) = base();
+    let mut st = EditorState::new(tl.clone());
+    st.select(0, 1).unwrap();
+    assert_eq!(st.verb("select-audio"), Some(Err(EditError::NoClip)), "A1 is empty");
+    assert_eq!((st.selection, st.set.clone()), (Some((0, 1)), vec![(0, 1)]), "the selection kept");
     assert_eq!((&st.timeline, st.undo_depth()), (&tl, 0));
 }

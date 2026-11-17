@@ -28768,4 +28768,51 @@ fn striamarkerpick_refusals() {
     assert_eq!(f.note.take().as_deref(), Some("marker-info: M2 at 20, 2 of 3"));
     assert_eq!(f.state.undo_depth(), 0);
     println!("striamarkerpick: refusals worded, the playhead kept");
+// ---- STRIASELECTKIND (LEDGER SR9505): the `select-video` / `select-audio` words' note (named tail block) ----
+/// The note and what the word leaves alone (no undo step, not dirty, the timeline and playhead).
+fn striaselectkind_note(face: &mut Face, v: &str) -> Option<String> {
+    let (tl, ph, depth) = (face.state.timeline.clone(), face.state.playhead, face.state.undo_depth());
+    assert!(face.verb(v));
+    assert_eq!((&face.state.timeline, face.state.playhead, face.state.undo_depth()), (&tl, ph, depth), "a view word");
+    assert!(!face.dirty(), "not dirty");
+    assert_eq!(face.last_error, None);
+    face.note.clone()
+}
+
+#[test]
+fn striaselectkind_face_words() {
+    for w in ["select-video", "select-audio"] {
+        let at = VERBS.iter().position(|x| *x == w).expect("a VERBS word");
+        let help_at = VERBS.iter().position(|x| *x == "help").expect("help");
+        assert!(at < help_at && VERBS.last() == Some(&"help"), "{w} before help, help last");
+    }
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl, src);
+    assert_eq!(striaselectkind_note(&mut face, "select-video").as_deref(), Some("select-video: 3 clips selected on 1 track"));
+    assert_eq!((face.state.selection, face.state.set.clone()), (Some((0, 0)), vec![(0, 0), (0, 1), (0, 2)]));
+    assert_eq!(striaselectkind_note(&mut face, "select-audio").as_deref(), Some("select-audio: 3 clips selected on 1 track"));
+    assert_eq!((face.state.selection, face.state.set.clone()), (Some((1, 0)), vec![(1, 0), (1, 1), (1, 2)]));
+    let (mut tl2, src) = synth_fixture();
+    tl2.add_track(Kind::Video);
+    tl2.tracks[2].clips = tl2.tracks[0].clips.clone();
+    let mut face = nlefaceexport_face(tl2, src);
+    assert_eq!(striaselectkind_note(&mut face, "select-video").as_deref(), Some("select-video: 6 clips selected on 2 tracks"));
+    let (mut tl3, src) = synth_fixture();
+    tl3.tracks[1].clips.truncate(1);
+    let mut face = nlefaceexport_face(tl3, src);
+    assert_eq!(striaselectkind_note(&mut face, "select-audio").as_deref(), Some("select-audio: 1 clip selected on 1 track"));
+    println!("striaselectkind: V1 / A1 three clips each, two video tracks, one audio clip");
+}
+
+#[test]
+fn striaselectkind_no_clip_of_the_kind_refuses() {
+    let (mut tl, src) = synth_fixture();
+    tl.tracks[1].clips.clear();
+    let mut face = nlefaceexport_face(tl.clone(), src);
+    face.state.select(0, 1).unwrap();
+    assert!(face.verb("select-audio"));
+    assert_eq!(face.last_error.as_deref(), Some("select-audio: no audio clip"));
+    assert_eq!((face.state.selection, face.state.set.clone()), (Some((0, 1)), vec![(0, 1)]), "the selection kept");
+    assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl, 0));
+    println!("striaselectkind: no audio clip -> select-audio: no audio clip");
 }
