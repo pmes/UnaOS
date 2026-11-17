@@ -154,7 +154,7 @@ pub fn synth_fixture() -> (Timeline, Sources) {
 /// The transport verbs a button (or the headless witness) fires as `SMessage::Input { target: SURFACE, text }`.
 /// NLESIZEPOLICYUI (SR402): `size` cycles the selected clip's reel's size policy (timeline_core's `EditorState::verb`).
 /// NLEHOSTSAVE (SR677): `save` writes the timeline to the document's path through timeline_core's ONE writer.
-pub const VERBS: [&str; 42] = ["play", "prev", "next", "split", "delete", "undo", "redo", "zoom-", "zoom+", "[", "]", "{", "}", "lift", "size", "save", "export", "in", "out", "kind", "ease", "slip-", "slip+", "slide-", "slide+", "mark", "unmark", "title", "marker-", "marker+", "cut-", "cut+", "marker colour", "marker range", "marker-first", "marker-last", "marker-clips", "key-for", "words", "key-of", "key-free", "help"]; // STRIAKEYFREE (SR9534): `key-free <modifiers>|plain` lists the unbound letter and digit keys (file tail); STRIAKEYOF (SR9502): `key-of <key name>` notes the action a key fires (file tail); STRIAWORDS (SR9471): `words [<text>]` lists the VERBS words containing the text (file tail); STRIAKEYFOR (SR9450): `key-for <word>` notes the keys bound to a word (file tail); STRIAMARKERCLIPS (SR9396): `marker-clips` marks every clip start on the target track (file tail); STRIAMARKEREDGE (SR9354): `marker-first` / `marker-last` seek the first / last marker (timeline_core editor.rs tail); STRIAMARKERJUMPKEYSNEXT (SR984): `marker colour [<name>]` / `marker range` style the playhead's marker (file tail); NLEFACEEXPORT (SR694): `export [<dir>] [h264|png|i420|y4m|raw]` off the face's thread (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` cycle the selected transition (file tail); NLE5DEXPORTRANGE (SR717): `in` / `out` mark the export range (file tail); NLE3ESLIPFACE (SR737): one-frame slip / slide (file tail); NLE5DKEYSHELPBUTTON (SR765): help (file tail); STRIATITLECLIP (SR828): title (file tail); STRIAMARKERS (SR835): `mark [<name>]` / `unmark` at the playhead (file tail); STRIAMARKERJUMP (SR894): `marker-` / `marker+` / `cut-` / `cut+` jump the playhead to the previous / next marker / clip edge (timeline_core editor.rs tail)
+pub const VERBS: [&str; 43] = ["play", "prev", "next", "split", "delete", "undo", "redo", "zoom-", "zoom+", "[", "]", "{", "}", "lift", "size", "save", "export", "in", "out", "kind", "ease", "slip-", "slip+", "slide-", "slide+", "mark", "unmark", "title", "marker-", "marker+", "cut-", "cut+", "marker colour", "marker range", "marker-first", "marker-last", "marker-clips", "key-for", "words", "key-of", "key-free", "key-bound", "help"]; // STRIAKEYBOUND (SR9574): `key-bound <modifiers>|plain` lists the keys bound under exactly that set (file tail); STRIAKEYFREE (SR9534): `key-free <modifiers>|plain` lists the unbound letter and digit keys (file tail); STRIAKEYOF (SR9502): `key-of <key name>` notes the action a key fires (file tail); STRIAWORDS (SR9471): `words [<text>]` lists the VERBS words containing the text (file tail); STRIAKEYFOR (SR9450): `key-for <word>` notes the keys bound to a word (file tail); STRIAMARKERCLIPS (SR9396): `marker-clips` marks every clip start on the target track (file tail); STRIAMARKEREDGE (SR9354): `marker-first` / `marker-last` seek the first / last marker (timeline_core editor.rs tail); STRIAMARKERJUMPKEYSNEXT (SR984): `marker colour [<name>]` / `marker range` style the playhead's marker (file tail); NLEFACEEXPORT (SR694): `export [<dir>] [h264|png|i420|y4m|raw]` off the face's thread (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` cycle the selected transition (file tail); NLE5DEXPORTRANGE (SR717): `in` / `out` mark the export range (file tail); NLE3ESLIPFACE (SR737): one-frame slip / slide (file tail); NLE5DKEYSHELPBUTTON (SR765): help (file tail); STRIATITLECLIP (SR828): title (file tail); STRIAMARKERS (SR835): `mark [<name>]` / `unmark` at the playhead (file tail); STRIAMARKERJUMP (SR894): `marker-` / `marker+` / `cut-` / `cut+` jump the playhead to the previous / next marker / clip edge (timeline_core editor.rs tail)
 
 /// One editor window's model: the state, the media, the canvas size and pixel order, the transport.
 pub struct Face {
@@ -236,7 +236,7 @@ impl Face {
     }
     /// A transport verb ([`VERBS`]); false for any other word.
     pub fn verb(&mut self, v: &str) -> bool {
-        if let Some(r) = self.key_free_verb(v) { return r; } if let Some(r) = self.key_of_verb(v) { return r; } if let Some(r) = self.words_verb(v) { return r; } if let Some(r) = self.key_for_verb(v) { return r; } if let Some(r) = self.marker_clips_verb(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } if let Some(r) = self.marker_verb(v) { return r; } if let Some(r) = self.jump_verb(v) { return r; } if let Some(r) = self.marker_style_verb(v) { return r; } // STRIAKEYFREE (SR9534): `key-free`, first (file tail); STRIAMARKERCLIPS (SR9396): `marker-clips`, first (file tail); STRIAMARKERJUMPKEYSNEXT (SR984): `marker colour` / `marker range` (file tail); NLEHOSTSAVE (SR677): the save verb (file tail)
+        if let Some(r) = self.key_bound_verb(v) { return r; } if let Some(r) = self.key_free_verb(v) { return r; } if let Some(r) = self.key_of_verb(v) { return r; } if let Some(r) = self.words_verb(v) { return r; } if let Some(r) = self.key_for_verb(v) { return r; } if let Some(r) = self.marker_clips_verb(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } if let Some(r) = self.marker_verb(v) { return r; } if let Some(r) = self.jump_verb(v) { return r; } if let Some(r) = self.marker_style_verb(v) { return r; } // STRIAKEYBOUND (SR9574): `key-bound`, first (file tail); STRIAKEYFREE (SR9534): `key-free` (file tail); STRIAMARKERCLIPS (SR9396): `marker-clips`, first (file tail); STRIAMARKERJUMPKEYSNEXT (SR984): `marker colour` / `marker range` (file tail); NLEHOSTSAVE (SR677): the save verb (file tail)
         let r = match v {
             "play" => {
                 self.playing = !self.playing;
@@ -3486,20 +3486,7 @@ fn key_spelling(name: &str) -> String {
 
 /// The `key-free` note for `arg` (`Ok`), or its refusal (`Err`).
 fn key_free(arg: &str, named: bool) -> Result<String, String> { // STRIAKEYFREENAMED (SR9554): `named` lists the named keys in place of the letters and digits (file tail)
-    if arg.is_empty() {
-        return Err(String::from("key-free: name the modifiers (key-free ctrl+alt) or plain"));
-    }
-    let plain = arg.eq_ignore_ascii_case("plain");
-    let set = if plain {
-        String::from("plain")
-    } else {
-        let probe = format!("{}+a", arg.to_ascii_lowercase());
-        let s = key_spelling(&probe);
-        match s.strip_suffix("+a") {
-            Some(m) if s != probe => m.to_string(),
-            _ => return Err(format!("key-free: '{arg}' is not a modifier set")),
-        }
-    };
+    let (plain, set) = mod_set("key-free", arg)?; // STRIAKEYBOUND (SR9574): the modifier-set read lifted into the ONE `mod_set` both words call (file tail)
     if set == "Shift" && !named {
         return Err(String::from("key-free: shift alone types the upper-case letters (key-free plain lists them)"));
     }
@@ -3602,4 +3589,75 @@ fn named_keys(plain: bool, shift: bool) -> Vec<&'static str> {
         }
     }
     out
+}
+
+// ---- STRIAKEYBOUND (LEDGER SR9574): key-bound <mods> lists the bound keys (named tail block) ----
+// `key-bound <modifiers>` (the Bound Keys ? button sends `key-bound plain`) is a view word: it touches no state, so no
+// undo step and the document is not dirty. The modifier set is read through the ONE [`mod_set`] (lifted out of
+// [`key_free`], which calls it too: one probe through [`key_spelling`]). The ONE key table is walked once through
+// [`key_table`]: an entry is listed when its table spelling is exactly `<set>+<key>` (under `plain`: no modifier at
+// all); a key bound under MORE modifiers than the set is not listed (`Ctrl+Alt+Shift+I` is under `ctrl+alt+shift`, not
+// `ctrl+alt`). Each key reads through the ONE label fn [`key_label`] with its action (an AppKit private-use alias is
+// neither listed nor counted; a key spelled twice is listed once, first wins as [`action_of`]). Notes: `key-bound
+// Ctrl+Alt: Home marker-first, End marker-last`, more than [`BOUND_SHOWN`] list the first then `, and <k> more`,
+// `key-bound Alt: none`; refusals `key-bound: name the modifiers (key-bound ctrl+alt) or plain`, `key-bound: '<set>' is
+// not a modifier set`. Owed: NLE-KEY-BOUND-KERNEL, NLE-KEY-BOUND-SUPERSET (chords that contain the set).
+
+/// The most keys one `key-bound` note lists.
+const BOUND_SHOWN: usize = 12;
+
+/// The modifier set `arg` names for the word `word`: `(true, "plain")` for `plain`, else `(false, <set>)` in the
+/// table's spelling (Ctrl, Meta, Alt, Shift; any order and ASCII case typed). `Err` is the word's refusal.
+fn mod_set(word: &str, arg: &str) -> Result<(bool, String), String> {
+    if arg.is_empty() {
+        return Err(format!("{word}: name the modifiers ({word} ctrl+alt) or plain"));
+    }
+    if arg.eq_ignore_ascii_case("plain") {
+        return Ok((true, String::from("plain")));
+    }
+    let probe = format!("{}+a", arg.to_ascii_lowercase());
+    let s = key_spelling(&probe);
+    match s.strip_suffix("+a") {
+        Some(m) if s != probe => Ok((false, m.to_string())),
+        _ => Err(format!("{word}: '{arg}' is not a modifier set")),
+    }
+}
+
+/// The `key-bound` note for `arg` (`Ok`), or its refusal (`Err`).
+fn key_bound(arg: &str) -> Result<String, String> {
+    let (plain, set) = mod_set("key-bound", arg)?;
+    let pre = format!("{set}+");
+    let mut seen: Vec<String> = Vec::new();
+    let mut bound: Vec<String> = Vec::new();
+    for &(k, act) in key_table() {
+        let spelt = key_spelling(k);
+        let rest: &str = if plain { spelt.as_str() } else { match spelt.strip_prefix(pre.as_str()) { Some(r) => r, None => continue } };
+        if rest.is_empty() || (rest != "+" && rest.contains('+')) || seen.iter().any(|x| x == &spelt) {
+            continue;
+        }
+        seen.push(spelt.clone());
+        let Some(lab) = key_label(&k[k.len() - rest.len()..]) else { continue };
+        bound.push(format!("{lab} {act}"));
+    }
+    if bound.is_empty() {
+        return Ok(format!("key-bound {set}: none"));
+    }
+    let more = if bound.len() > BOUND_SHOWN { format!(", and {} more", bound.len() - BOUND_SHOWN) } else { String::new() };
+    bound.truncate(BOUND_SHOWN);
+    Ok(format!("key-bound {set}: {}{more}", bound.join(", ")))
+}
+
+impl Face {
+    /// The `key-bound` word: its note or refusal; `None` for any other word.
+    fn key_bound_verb(&mut self, v: &str) -> Option<bool> {
+        let mut w = v.split_ascii_whitespace();
+        if w.next() != Some("key-bound") {
+            return None;
+        }
+        match key_bound(&w.collect::<Vec<_>>().join(" ")) {
+            Ok(n) => self.note = Some(n),
+            Err(e) => self.last_error = Some(e),
+        }
+        Some(true)
+    }
 }

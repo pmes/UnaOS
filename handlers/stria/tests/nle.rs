@@ -4580,3 +4580,54 @@ fn striakeyfreenamed_lists_the_unbound_named_keys() {
     assert_eq!(f.state.timeline, tl0, "key-free named pushed no undo step");
     println!("striakeyfreenamed: ctrl named -> Escape .. Down F1..F12 (comma period bound); shift named -> less greater listed");
 }
+
+// ---- STRIAKEYBOUND (LEDGER SR9574): key-bound <mods> lists the bound keys (named tail block) ----
+
+/// `key-bound <modifiers>` / `key-bound plain` note the keys the one key table binds under EXACTLY that set, each with
+/// its action, in table order (the first twelve, then `, and <k> more`); a chord with more modifiers is not listed; the
+/// set reads in any order and case; the bare word and a bad set refuse by the word's name; `key-free`'s texts are as they
+/// were after the lift; a view word: the undo stack and dirty unmoved.
+#[test]
+fn striakeybound_lists_the_bound_keys() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, VERBS, synth_fixture};
+    assert!(VERBS.contains(&"key-bound"));
+    assert_eq!(VERBS.last(), Some(&"help"));
+    let (tl, src) = synth_fixture();
+    let tl0 = tl.clone();
+    let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+    for (w, want) in [
+        ("key-bound", "key-bound: name the modifiers (key-bound ctrl+alt) or plain"),
+        ("key-bound hyper", "key-bound: 'hyper' is not a modifier set"),
+        ("key-bound ctrl+ctrl", "key-bound: 'ctrl+ctrl' is not a modifier set"),
+        ("key-free", "key-free: name the modifiers (key-free ctrl+alt) or plain"),
+        ("key-free hyper", "key-free: 'hyper' is not a modifier set"),
+        ("key-free shift", "key-free: shift alone types the upper-case letters (key-free plain lists them)"),
+    ] {
+        assert!(f.verb(w), "{w} is taken");
+        assert_eq!(f.last_error.take().as_deref(), Some(want), "{w}");
+        assert_eq!(f.note, None, "{w}");
+    }
+    for (w, want) in [
+        ("key-bound ctrl+alt", "key-bound Ctrl+Alt: Home marker-first, End marker-last"),
+        ("key-bound ALT+ctrl", "key-bound Ctrl+Alt: Home marker-first, End marker-last"),
+        ("key-bound shift+alt+ctrl", "key-bound Ctrl+Alt+Shift: I marker-clips"),
+        ("key-bound ctrl", "key-bound Ctrl: z undo, s save, comma slip-10, period slip+10"),
+        ("key-bound meta", "key-bound Meta: z undo, s save, comma slip-10, period slip+10"),
+        ("key-bound shift+ctrl", "key-bound Ctrl+Shift: Z redo, less slide-10, greater slide+10"),
+        ("key-bound alt", "key-bound Alt: none"),
+        ("key-bound shift", "key-bound Shift: none"),
+        ("key-bound PLAIN", "key-bound plain: j shuttle-, k stop, l shuttle+, i mark-in, o mark-out, Space play, + zoom+, = zoom+, - zoom-, Z redo, Escape cancel, Delete delete, and 21 more"),
+        ("key-free alt", "key-free Alt: a b c d e f g h i j k l m n o p q r s t u v w x y z 0 1 2 3 4 5 6 7 8 9"),
+    ] {
+        assert!(f.verb(w), "{w}");
+        assert_eq!(f.last_error.take(), None, "{w}");
+        assert_eq!(f.note.take().as_deref(), Some(want), "{w}");
+    }
+    assert!(f.on(&bandy::SMessage::Input { target: stria::nle_face::SURFACE.into(), text: "key-bound plain".into() }));
+    assert!(f.note.take().is_some_and(|n| n.starts_with("key-bound plain: j shuttle-, ")));
+    assert_eq!(f.state.timeline, tl0);
+    assert!(!f.dirty(), "a view word is not dirty");
+    assert!(f.verb("undo"));
+    assert_eq!(f.state.timeline, tl0, "key-bound pushed no undo step");
+    println!("striakeybound: ctrl+alt -> Home marker-first, End marker-last (Ctrl+Alt+Shift+I not listed); plain -> 12 then 21 more");
+}

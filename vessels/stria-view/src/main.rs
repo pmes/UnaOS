@@ -185,7 +185,7 @@ fn token(face: &Face, tok: &str) -> Option<Vec<SMessage>> {
         }
         ["wheel", n] => SMessage::BrowserScroll(0.0, -nle_face::WHEEL_STEP * px(n)?, 0),
         [v] if nle_face::VERBS.contains(v) => SMessage::Input { target: SURFACE.into(), text: v.to_string() },
-        [w @ ("kind" | "ease" | "key-for" | "words" | "key-of" | "key-free"), arg] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {arg}") }, // STRIAKEYFREE (SR9534): `key-free:ctrl+alt` (a modifier set holds no colon); STRIAKEYOF (SR9502): `key-of:<key name>` (a key name holds no colon); NLETRANSITIONFACE (SR691): `kind:W007`, `ease:in`
+        [w @ ("kind" | "ease" | "key-for" | "words" | "key-of" | "key-free" | "key-bound"), arg] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {arg}") }, // STRIAKEYBOUND (SR9574): `key-bound:ctrl+alt`; STRIAKEYFREE (SR9534): `key-free:ctrl+alt` (a modifier set holds no colon); STRIAKEYOF (SR9502): `key-of:<key name>` (a key name holds no colon); NLETRANSITIONFACE (SR691): `kind:W007`, `ease:in`
         ["key-free", set, "named"] => SMessage::Input { target: SURFACE.into(), text: format!("key-free {set} named") }, // STRIAKEYFREENAMED (SR9554): `key-free:<modifiers>:named` lists the unbound named keys (the two-part arm drops a third part)
         ["help"] => SMessage::Input { target: SURFACE.into(), text: "help".into() }, // NLE5DKEYSHELP (SR744) / NLE5DKEYSHELPBUTTON (SR765): the keys help word and button
         _ => return None,
@@ -528,6 +528,7 @@ fn transport() -> TetraNode {
         button("words", "Words ?"), // STRIAWORDS (SR9471): the bare `words` notes the count; `--do words:<text>` lists the words containing it
         button("key-of", "Key Of ?"), // STRIAKEYOF (SR9502): the bare `key-of` word (a refusal that says how to name a key); `--do key-of:<key name>` notes the action it fires
         TetraNode::Button { id: "key-free".into(), label: "Free Keys ?".into(), action: SMessage::Input { target: SURFACE.into(), text: "key-free plain".into() } }, // STRIAKEYFREE (SR9534): a literal (id `key-free`, text `key-free plain`): the unbound plain letters and digits; `--do key-free:<modifiers>` lists a chord set
+        TetraNode::Button { id: "key-bound".into(), label: "Bound Keys ?".into(), action: SMessage::Input { target: SURFACE.into(), text: "key-bound plain".into() } }, // STRIAKEYBOUND (SR9574): a literal (id `key-bound`, text `key-bound plain`): the plain keys bound and their actions; `--do key-bound:<modifiers>` lists a chord set
         button("help", "?"), // NLE5DKEYSHELPBUTTON (SR765): the keys help overlay on / off (THE `help` verb, like `?`)
     ])
 }
@@ -1120,5 +1121,32 @@ mod striakeyfreenamed_tests {
         assert!(token(&face, "key-free:ctrl:x").is_none(), "only `named` is a third part");
         assert!(!face.dirty());
         println!("striakeyfreenamed witness: key-free:alt+ctrl:named -> {:?}", face.note);
+    }
+}
+
+// ---- STRIAKEYBOUND (LEDGER SR9574): the Bound Keys ? button and `key-bound:<modifiers>` on the witness (named tail block) ----
+#[cfg(test)]
+mod striakeybound_tests {
+    use super::*;
+
+    /// STRIAKEYBOUND M3: the `key-bound` button sits before `?` and sends `key-bound plain`; `--do key-bound:alt+ctrl`
+    /// lists the keys bound under exactly Ctrl+Alt through the arg arm; the bare word refuses; not dirty.
+    #[test]
+    fn striakeybound_button_and_arg_arm() {
+        let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
+        let pos = |w: &str| row.iter().position(|b| matches!(b, TetraNode::Button { id, .. } if id == w)).unwrap_or_else(|| panic!("{w} button"));
+        assert!(pos("key-bound") < pos("help"));
+        let TetraNode::Button { label, action, .. } = &row[pos("key-bound")] else { panic!("not a button") };
+        assert_eq!(label, "Bound Keys ?");
+        let SMessage::Input { target, text } = action else { panic!("not an Input") };
+        assert_eq!((target.as_str(), text.as_str()), (SURFACE, "key-bound plain"));
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        drive(&mut face, "key-bound:alt+ctrl");
+        assert_eq!(face.note.as_deref(), Some("key-bound Ctrl+Alt: Home marker-first, End marker-last"));
+        drive(&mut face, "key-bound");
+        assert_eq!(face.last_error.take().as_deref(), Some("key-bound: name the modifiers (key-bound ctrl+alt) or plain"));
+        assert!(!face.dirty());
+        println!("striakeybound witness: key-bound:alt+ctrl -> {:?}", face.note);
     }
 }
