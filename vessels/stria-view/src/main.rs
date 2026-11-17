@@ -522,6 +522,8 @@ fn transport() -> TetraNode {
         button("track-list", "Tracks ?"), // STRIATRACKLIST (SR9487): every track's clip count on the note
         button("select-video", "Select Video"), // STRIASELECTKIND (SR9505): every clip on the video tracks
         button("select-audio", "Select Audio"), // STRIASELECTKIND (SR9505): every clip on the audio tracks
+        button("deselect-video", "Deselect Video"), // STRIADESELECTKIND (SR9530): drop the video tracks' clips from the selection
+        button("deselect-audio", "Deselect Audio"), // STRIADESELECTKIND (SR9530): drop the audio tracks' clips from the selection
         button("help", "?"), // NLE5DKEYSHELPBUTTON (SR765): the keys help overlay on / off (THE `help` verb, like `?`)
     ])
 }
@@ -1055,5 +1057,24 @@ mod striaselectkind_tests {
         let errors = drive(&mut f, "select-audio");
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(f.state.set, vec![(1, 0), (1, 1), (1, 2)]);
+    }
+}
+
+// ---- STRIADESELECTKIND (LEDGER SR9530): `deselect-video` / `deselect-audio` through `--do` (named tail block) ----
+#[cfg(test)]
+mod striadeselectkind_tests {
+    use super::*;
+
+    /// `--do select-video,deselect-video` selects V1's three clips then drops them all (the set empty through the one
+    /// `deselect`); a view word, no undo step.
+    #[test]
+    fn striadeselectkind_do_token() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let errors = drive(&mut f, "select-video,deselect-video");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(f.note.as_deref(), Some("deselect-video: 3 clips dropped, 0 kept"));
+        assert_eq!((f.state.selection, f.state.set.clone()), (None, vec![]));
+        assert_eq!(f.state.undo_depth(), 0, "a view word");
     }
 }

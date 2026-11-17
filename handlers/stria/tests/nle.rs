@@ -3991,3 +3991,40 @@ fn striaselectkind_no_clip_of_the_kind_refuses() {
     assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl, 0));
     println!("striaselectkind: no audio clip -> select-audio: no audio clip");
 }
+
+// ---- STRIADESELECTKIND (LEDGER SR9530): the `deselect-video` / `deselect-audio` words' note (named tail block) ----
+#[test]
+fn striadeselectkind_face_words() {
+    for w in ["deselect-video", "deselect-audio"] {
+        let at = VERBS.iter().position(|x| *x == w).expect("a VERBS word");
+        let help_at = VERBS.iter().position(|x| *x == "help").expect("help");
+        assert!(at < help_at && VERBS.last() == Some(&"help"), "{w} before help, help last");
+    }
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl, src);
+    face.state.select_all();
+    assert_eq!(striaselectkind_note(&mut face, "deselect-video").as_deref(), Some("deselect-video: 3 clips dropped, 3 kept"));
+    assert_eq!((face.state.selection, face.state.set.clone()), (Some((1, 0)), vec![(1, 0), (1, 1), (1, 2)]));
+    let (mut tl3, src) = synth_fixture();
+    tl3.tracks[1].clips.truncate(1);
+    let mut face = nlefaceexport_face(tl3, src);
+    assert_eq!(striaselectkind_note(&mut face, "select-audio").as_deref(), Some("select-audio: 1 clip selected on 1 track"));
+    assert_eq!(striaselectkind_note(&mut face, "deselect-audio").as_deref(), Some("deselect-audio: 1 clip dropped, 0 kept"));
+    assert_eq!((face.state.selection, face.state.set.clone()), (None, vec![]), "the set empties through the one deselect");
+    println!("striadeselectkind: select-all then deselect-video keeps A1; one audio clip dropped empties the set");
+}
+
+#[test]
+fn striadeselectkind_no_selected_clip_of_the_kind_refuses() {
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl.clone(), src);
+    assert!(face.verb("deselect-video"));
+    assert_eq!(face.last_error.as_deref(), Some("deselect-video: no selected video clip"), "nothing selected");
+    face.state.select(0, 1).unwrap();
+    assert!(face.verb("deselect-audio"));
+    assert_eq!(face.last_error.as_deref(), Some("deselect-audio: no selected audio clip"));
+    assert_eq!((face.state.selection, face.state.set.clone()), (Some((0, 1)), vec![(0, 1)]), "the selection kept");
+    assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl, 0));
+    assert!(!face.dirty(), "not dirty");
+    println!("striadeselectkind: no selected audio clip -> deselect-audio: no selected audio clip");
+}

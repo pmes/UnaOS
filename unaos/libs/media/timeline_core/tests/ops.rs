@@ -706,3 +706,48 @@ fn striaselectkind_editor_no_clip_of_the_kind_keeps_the_selection() {
     assert_eq!((st.selection, st.set.clone()), (Some((0, 1)), vec![(0, 1)]), "the selection kept");
     assert_eq!((&st.timeline, st.undo_depth()), (&tl, 0));
 }
+
+// ---- STRIADESELECTKIND (LEDGER SR9530): `deselect-video` / `deselect-audio` drop one track kind from the set (named tail block) ----
+
+#[test]
+fn striadeselectkind_editor_drops_one_kind() {
+    let tl = striacliplink_base();
+    let mut st = EditorState::new(tl.clone());
+    st.select_all();
+    assert_eq!(st.set, vec![(0, 0), (0, 1), (1, 0), (1, 1)]);
+    assert_eq!(st.deselect_kind(Kind::Video), Ok((2, 2)));
+    assert_eq!((st.selection, st.set.clone()), (Some((1, 0)), vec![(1, 0), (1, 1)]), "A1's clips kept, the set's first primary");
+    assert_eq!((&st.timeline, st.undo_depth()), (&tl, 0), "a selection word: no edit, no undo step");
+}
+
+#[test]
+fn striadeselectkind_editor_primary_is_the_first_and_mates_stay_out() {
+    let tl = striacliplink_base();
+    let mut st = EditorState::new(tl.clone());
+    st.select(0, 0).unwrap();
+    st.select_add(1, 0).unwrap();
+    st.select_add(1, 1).unwrap();
+    assert_eq!((st.selection, st.set.clone()), (Some((1, 1)), vec![(0, 0), (1, 0), (1, 1)]));
+    assert_eq!(st.verb("deselect-video"), Some(Ok(())));
+    assert_eq!((st.selection, st.set.clone()), (Some((1, 0)), vec![(1, 0), (1, 1)]), "after a narrowing the primary is the set's first");
+    let tl = strialinkmore_linked();
+    let mut st = EditorState::new(tl.clone());
+    st.select(1, 1).unwrap();
+    assert_eq!(st.set, vec![(0, 1), (1, 1)], "the link mate came in with the select");
+    assert_eq!(st.verb("deselect-video"), Some(Ok(())));
+    assert_eq!((st.selection, st.set.clone()), (Some((1, 1)), vec![(1, 1)]), "V1's linked mate is not handed back");
+    assert_eq!((&st.timeline, st.undo_depth()), (&tl, 0));
+}
+
+#[test]
+fn striadeselectkind_editor_refuses_and_empties() {
+    let tl = striacliplink_base();
+    let mut st = EditorState::new(tl.clone());
+    assert_eq!(st.verb("deselect-video"), Some(Err(EditError::NoClip)), "nothing selected");
+    assert_eq!(st.verb("select-video"), Some(Ok(())));
+    assert_eq!(st.verb("deselect-audio"), Some(Err(EditError::NoClip)), "no selected audio clip");
+    assert_eq!((st.selection, st.set.clone()), (Some((0, 0)), vec![(0, 0), (0, 1)]), "the selection kept");
+    assert_eq!(st.deselect_kind(Kind::Video), Ok((2, 0)));
+    assert_eq!((st.selection, st.set.clone()), (None, vec![]), "every pick dropped: the one deselect");
+    assert_eq!((&st.timeline, st.undo_depth()), (&tl, 0));
+}

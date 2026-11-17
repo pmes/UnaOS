@@ -305,7 +305,7 @@ impl EditorState {
 /// NLE6KEYSLABELS (rmbp-ledger B968): `zoom0` puts the zoom back to [`ZOOM_DEFAULT`] (the kernel's `0` key).
 impl EditorState {
     pub fn verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
-        let ph = self.playhead; if let Some(r) = self.select_kind_verb(v) { return Some(r); } if let Some(r) = self.link_verb(v) { return Some(r); } if let Some(r) = self.alone_verb(v) { return Some(r); } if let Some(r) = self.select_linked_verb(v) { return Some(r); } if let Some(r) = self.size_verb(v) { return Some(r); } if let Some(r) = self.look_verb(v) { return Some(r); } // STRIACLIPLINK (SR863): `link` / `unlink` (file tail); STRIALINKMORE (SR967): `alone` (file tail); STRIALINKSELECT (SR9355): `select-linked` (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` (file tail); NLESIZEPOLICYUI (SR402): the `size` words (file tail); STRIASELECTKIND (SR9505): `select-video` / `select-audio` (file tail)
+        let ph = self.playhead; if let Some(r) = self.deselect_kind_verb(v) { return Some(r); } if let Some(r) = self.select_kind_verb(v) { return Some(r); } if let Some(r) = self.link_verb(v) { return Some(r); } if let Some(r) = self.alone_verb(v) { return Some(r); } if let Some(r) = self.select_linked_verb(v) { return Some(r); } if let Some(r) = self.size_verb(v) { return Some(r); } if let Some(r) = self.look_verb(v) { return Some(r); } // STRIACLIPLINK (SR863): `link` / `unlink` (file tail); STRIALINKMORE (SR967): `alone` (file tail); STRIALINKSELECT (SR9355): `select-linked` (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` (file tail); NLESIZEPOLICYUI (SR402): the `size` words (file tail); STRIASELECTKIND (SR9505): `select-video` / `select-audio` (file tail); STRIADESELECTKIND (SR9530): `deselect-video` / `deselect-audio` (file tail)
         Some(match v {
             "prev" => {
                 self.nudge(-1);
@@ -779,9 +779,7 @@ impl EditorState {
             return Err(EditError::NoClip);
         }
         self.select_many(&picks, false);
-        let tl = &self.timeline;
-        self.set.retain(|&(t, _)| tl.tracks.get(t).is_some_and(|tr| tr.kind == kind));
-        self.selection = self.set.first().copied();
+        self.narrow_set(|tl, (t, _)| tl.tracks.get(t).is_some_and(|tr| tr.kind == kind)); // STRIADESELECTKIND (SR9530): the narrowing lifted into `narrow_set` (below)
         Ok(())
     }
     /// The `select-video` / `select-audio` words of [`EditorState::verb`]; `None` for any other word.
@@ -789,6 +787,49 @@ impl EditorState {
         match v {
             "select-video" => Some(self.select_kind(crate::Kind::Video)),
             "select-audio" => Some(self.select_kind(crate::Kind::Audio)),
+            _ => None,
+        }
+    }
+    /// STRIADESELECTKIND (SR9530): THE in-place narrowing the select-kind and deselect-kind words call: the set keeps the
+    /// picks `keep` passes and the primary becomes the set's first; `(dropped, kept)`. When `keep` passes none or all of
+    /// them the set and the primary are left untouched and the caller words the edge (refuse, or the one `deselect`).
+    /// The same name, signature and behaviour as SR9525's (striadeselectmarks): the fold keeps one copy.
+    fn narrow_set(&mut self, keep: impl Fn(&Timeline, (usize, usize)) -> bool) -> (usize, usize) {
+        let n = self.set.len();
+        let kept = self.set.iter().filter(|&&p| keep(&self.timeline, p)).count();
+        if kept == 0 || kept == n {
+            return (n - kept, kept);
+        }
+        let tl = &self.timeline;
+        self.set.retain(|&p| keep(tl, p));
+        self.selection = self.set.first().copied();
+        (n - kept, kept)
+    }
+}
+
+// ---- STRIADESELECTKIND (LEDGER SR9530): drop one track kind from the selected set (named tail block) ----
+// `deselect-video` / `deselect-audio` drop from the set every clip on a track of that kind and keep the rest, through the
+// parent's ONE narrowing fn (`narrow_set`), never the select road (it re-adds link mates); the primary is the set's
+// first. Every pick of the kind: the set empties through THE one `deselect`. No selected clip of the kind (or nothing
+// selected) refuses `NoClip`, the selection kept (the face words it `no selected video clip`). A selection word: no
+// commit, no undo step, the document untouched. No key (owed NLE-DESELECT-KIND-KEY, NLE-DESELECT-KIND-KERNEL).
+impl EditorState {
+    /// STRIADESELECTKIND: drop every selected clip on a track of `kind`; `(dropped, kept)`; refused `NoClip` with none.
+    pub fn deselect_kind(&mut self, kind: crate::Kind) -> Result<(usize, usize), EditError> {
+        let (dropped, kept) = self.narrow_set(|tl, (t, _)| !tl.tracks.get(t).is_some_and(|tr| tr.kind == kind));
+        if dropped == 0 {
+            return Err(EditError::NoClip);
+        }
+        if kept == 0 {
+            self.deselect();
+        }
+        Ok((dropped, kept))
+    }
+    /// The `deselect-video` / `deselect-audio` words of [`EditorState::verb`]; `None` for any other word.
+    fn deselect_kind_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
+        match v {
+            "deselect-video" => Some(self.deselect_kind(crate::Kind::Video).map(|_| ())),
+            "deselect-audio" => Some(self.deselect_kind(crate::Kind::Audio).map(|_| ())),
             _ => None,
         }
     }
