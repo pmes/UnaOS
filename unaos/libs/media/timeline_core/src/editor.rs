@@ -1030,8 +1030,8 @@ fn fill_gap_bad(v: &str, w: &str, arg: &str) -> Option<alloc::string::String> {
 
 /// STRIAFILLGAPSKIP: the face note of a `skip` fill: `fill-gap: 1 clip filled, 2 skipped (no source room)`.
 /// STRIAFILLGAPSKIPWHY (SR9544): `skipped` is the count per reason in `FILL_WHY`'s order; the reasons are grouped (file tail).
-pub fn fill_gap_skip_note(word: &str, filled: usize, skipped: [usize; 4]) -> alloc::string::String {
-    alloc::format!("{word}: {filled} clip{} filled, {} skipped{}", if filled == 1 { "" } else { "s" }, skipped.iter().sum::<usize>(), fill_why_groups(skipped))
+pub fn fill_gap_skip_note(word: &str, filled: usize, skipped: [usize; 4], done: &str, passed: &str) -> alloc::string::String { // STRIAFILLGAPINFO (SR9565): the two verb phrases are parameters (`filled` / `skipped`, `would fill` / `would be skipped`)
+    alloc::format!("{word}: {filled} clip{} {done}, {} {passed}{}", if filled == 1 { "" } else { "s" }, skipped.iter().sum::<usize>(), fill_why_groups(skipped)) // STRIAFILLGAPINFO (SR9565): the phrases in place of the literals
 }
 
 // ---- STRIAFILLGAPSKIPWHY (LEDGER SR9544): `skip` passes over every per-clip refusal, grouped on the note (named tail block) ----
@@ -1065,5 +1065,50 @@ fn fill_why_groups(skipped: [usize; 4]) -> alloc::string::String {
         [] => alloc::string::String::new(),
         [(_, w)] => alloc::format!(" ({w})"),
         _ => alloc::format!(" ({})", groups.iter().map(|(n, w)| alloc::format!("{n} {w}")).collect::<Vec<_>>().join(", ")),
+    }
+}
+
+// ---- STRIAFILLGAPINFO (LEDGER SR9565): fill-gap-info, what fill-gap skip would do now (named tail block) ----
+// `fill-gap-info` (and `before` / `partial`, each at most once, either order) says what `fill-gap skip` would do NOW to
+// the selected clips without doing it: SR9544's ONE set fn `fill_set` with `skip` on runs on a CLONE of the editor state
+// (its commit lands on the clone, which is dropped), so the real timeline, selection, undo stack and dirty reading are
+// untouched; the counts are worded by SR9544's ONE note fn `fill_gap_skip_note` with the phrases `would fill` /
+// `would be skipped`. A refusal of the set fn is a note too (`fill-gap-info: fill-gap would refuse: <e>`): the word
+// itself worked. Nothing selected refuses `EditError::NoClip` as the fill words do. `fill_gap_args` knows neither this
+// word nor `before`, so ONE small parse reads it. The word is the face's (no core `verb` arm, no key: owed -KEY).
+
+/// STRIAFILLGAPINFO: `Ok((edge, partial))` for `fill-gap-info [before] [partial]`; `Err(<refusal>)` for another
+/// argument; `None` for any other word.
+pub fn fill_gap_info_args(v: &str) -> Option<Result<(Edge, bool), alloc::string::String>> {
+    let (word, rest) = v.split_once(' ').unwrap_or((v, ""));
+    if word != "fill-gap-info" {
+        return None;
+    }
+    let (mut before, mut partial) = (false, false);
+    for a in rest.split_whitespace() {
+        match a {
+            "before" if !before => before = true,
+            "partial" if !partial => partial = true,
+            _ => return Some(Err(alloc::format!("fill-gap-info: '{}' is not before or partial", rest.trim()))),
+        }
+    }
+    Some(Ok((if before { Edge::In } else { Edge::Out }, partial)))
+}
+
+impl EditorState {
+    /// STRIAFILLGAPINFO: what `fill_set(edge, partial, true)` would return now, run on a clone; `self` is untouched.
+    /// The outer `Err(NoClip)` is nothing selected; the inner result is the set fn's own (its refusal included).
+    pub fn fill_gap_info(&self, edge: Edge, partial: bool) -> Result<Result<(usize, [usize; 4]), EditError>, EditError> {
+        self.selection.ok_or(EditError::NoClip)?;
+        Ok(self.clone().fill_set(edge, partial, true))
+    }
+}
+
+/// STRIAFILLGAPINFO: the note of a `fill-gap-info` reading: `fill-gap-info: 2 clips would fill, 3 would be skipped
+/// (2 no source room, 1 no gap)`, or `fill-gap-info: fill-gap would refuse: <e>` (`fill-gap-before` for the in edge).
+pub fn fill_gap_info_note(edge: Edge, r: Result<(usize, [usize; 4]), EditError>) -> alloc::string::String {
+    match r {
+        Ok((filled, skipped)) => fill_gap_skip_note("fill-gap-info", filled, skipped, "would fill", "would be skipped"),
+        Err(e) => alloc::format!("fill-gap-info: {} would refuse: {e}", if edge == Edge::In { "fill-gap-before" } else { "fill-gap" }),
     }
 }

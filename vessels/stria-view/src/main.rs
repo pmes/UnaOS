@@ -185,7 +185,7 @@ fn token(face: &Face, tok: &str) -> Option<Vec<SMessage>> {
         }
         ["wheel", n] => SMessage::BrowserScroll(0.0, -nle_face::WHEEL_STEP * px(n)?, 0),
         [v] if nle_face::VERBS.contains(v) => SMessage::Input { target: SURFACE.into(), text: v.to_string() },
-        [w @ ("kind" | "ease" | "opacity" | "opacity-key" | "fill-gaps" | "fill-gaps-before" | "fill-gap" | "fill-gap-before"), arg] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {arg}") }, // STRIAFILLGAPPARTIAL (SR9498): `fill-gap:partial`; STRIAFILLGAPSPARTIAL (SR9470): `fill-gaps:partial`; STRIAOPACITYKEYSFACE (SR9085): `opacity-key:40`; STRIAOPACITYFACE (SR898): `opacity:50`; NLETRANSITIONFACE (SR691): `kind:W007`, `ease:in`
+        [w @ ("kind" | "ease" | "opacity" | "opacity-key" | "fill-gaps" | "fill-gaps-before" | "fill-gap" | "fill-gap-before" | "fill-gap-info"), arg] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {arg}") }, // STRIAFILLGAPINFO (SR9565): `fill-gap-info:before partial`; STRIAFILLGAPPARTIAL (SR9498): `fill-gap:partial`; STRIAFILLGAPSPARTIAL (SR9470): `fill-gaps:partial`; STRIAOPACITYKEYSFACE (SR9085): `opacity-key:40`; STRIAOPACITYFACE (SR898): `opacity:50`; NLETRANSITIONFACE (SR691): `kind:W007`, `ease:in`
         ["help"] => SMessage::Input { target: SURFACE.into(), text: "help".into() }, // NLE5DKEYSHELP (SR744) / NLE5DKEYSHELPBUTTON (SR765): the keys help word and button
         _ => return None,
     };
@@ -522,6 +522,7 @@ fn transport() -> TetraNode {
         button("fill-gap-before", "Fill Before"), // STRIACLIPFILLGAPMORE (SR9379): the selected clips' in edges on the previous clip's end (THE `fill-gap-before` verb)
         button("fill-gaps", "Fill Gaps"), // STRIAFILLGAPSALL (SR9420): every gap on the selection's track filled, one undo step (THE `fill-gaps` verb)
         button("fill-gaps-before", "Fill Gaps <"), // STRIAFILLGAPSBEFORE (SR9446): every in-edge gap on the selection's track filled, one undo step (THE `fill-gaps-before` verb)
+        button("fill-gap-info", "Fill Gap ?"), // STRIAFILLGAPINFO (SR9565): what `fill-gap skip` would do now, on the note, nothing changed (THE `fill-gap-info` verb)
         button("help", "?"), // NLE5DKEYSHELPBUTTON (SR765): the keys help overlay on / off (THE `help` verb, like `?`)
     ])
 }
@@ -977,8 +978,8 @@ mod striaclipfillgap_tests {
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(face.state.selected().map(|c| c.end()), Some(25));
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
-        let n = row.len();
-        let TetraNode::Button { id, label, action } = &row[n - 5] else { panic!("not a button") }; // STRIAFILLGAPSBEFORE (SR9446): Fill Gaps < too; STRIAFILLGAPSALL (SR9420): Fill Gaps too; STRIACLIPFILLGAPMORE (SR9379): Fill Before now sits between it and help
+        let _n = row.len(); // STRIAFILLGAPINFO (SR9565): the button is found by id below
+        let TetraNode::Button { id, label, action } = &row[row.iter().position(|b| matches!(b, TetraNode::Button { id, .. } if id == "fill-gap")).expect("the button")] else { panic!("not a button") }; // STRIAFILLGAPINFO (SR9565): found by id, Fill Gap ? sits before help too; STRIAFILLGAPSBEFORE (SR9446): Fill Gaps < too; STRIAFILLGAPSALL (SR9420): Fill Gaps too; STRIACLIPFILLGAPMORE (SR9379): Fill Before now sits between it and help
         assert_eq!((id.as_str(), label.as_str()), ("fill-gap", "Fill Gap"));
         let SMessage::Input { target, text } = action else { panic!("not an Input") };
         assert_eq!((target.as_str(), text.as_str()), (SURFACE, "fill-gap"));
@@ -1001,8 +1002,8 @@ mod striaclipfillgapmore_tests {
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(face.state.selected().map(|c| c.at), Some(20));
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
-        let n = row.len();
-        let TetraNode::Button { id, label, action } = &row[n - 4] else { panic!("not a button") }; // STRIAFILLGAPSBEFORE (SR9446): Fill Gaps < too; STRIAFILLGAPSALL (SR9420): Fill Gaps now sits between it and help
+        let _n = row.len(); // STRIAFILLGAPINFO (SR9565): the button is found by id below
+        let TetraNode::Button { id, label, action } = &row[row.iter().position(|b| matches!(b, TetraNode::Button { id, .. } if id == "fill-gap-before")).expect("the button")] else { panic!("not a button") }; // STRIAFILLGAPINFO (SR9565): found by id; STRIAFILLGAPSBEFORE (SR9446): Fill Gaps < too; STRIAFILLGAPSALL (SR9420): Fill Gaps now sits between it and help
         assert_eq!((id.as_str(), label.as_str()), ("fill-gap-before", "Fill Before"));
         let SMessage::Input { target, text } = action else { panic!("not an Input") };
         assert_eq!((target.as_str(), text.as_str()), (SURFACE, "fill-gap-before"));
@@ -1026,8 +1027,8 @@ mod striafillgapsall_tests {
         assert_eq!(face.state.timeline.tracks[0].clips[1].end(), 25);
         assert_eq!(face.message_text().as_deref(), Some("fill-gaps: 1 gap filled"));
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
-        let n = row.len();
-        let TetraNode::Button { id, label, action } = &row[n - 3] else { panic!("not a button") }; // STRIAFILLGAPSBEFORE (SR9446): Fill Gaps < now sits between it and help
+        let _n = row.len(); // STRIAFILLGAPINFO (SR9565): the button is found by id below
+        let TetraNode::Button { id, label, action } = &row[row.iter().position(|b| matches!(b, TetraNode::Button { id, .. } if id == "fill-gaps")).expect("the button")] else { panic!("not a button") }; // STRIAFILLGAPINFO (SR9565): found by id; STRIAFILLGAPSBEFORE (SR9446): Fill Gaps < now sits between it and help
         assert_eq!((id.as_str(), label.as_str()), ("fill-gaps", "Fill Gaps"));
         let SMessage::Input { target, text } = action else { panic!("not an Input") };
         assert_eq!((target.as_str(), text.as_str()), (SURFACE, "fill-gaps"));
@@ -1122,5 +1123,35 @@ mod striafillgapskip_tests {
         assert_eq!(face.state.timeline.tracks[0].clips[1].end(), 25);
         assert_eq!(face.message_text().as_deref(), Some("fill-gap: 1 clip filled, 0 skipped")); // STRIAFILLGAPSKIPWHY (SR9544): none skipped names no reason
         println!("striafillgapskip: --do fill-gap:skip -> end 25; bogus names both arguments");
+    }
+}
+
+// ---- STRIAFILLGAPINFO (LEDGER SR9565): `--do fill-gap-info` and the Fill Gap ? button (named tail block) ----
+#[cfg(test)]
+mod striafillgapinfo_tests {
+    use super::*;
+
+    /// `--do at:12:0,fill-gap-info` notes `fill-gap-info: 1 clip would fill, 0 would be skipped` with no error and
+    /// leaves the tracks, the undo stack and the dirty reading as they were; `fill-gap-info:bogus` is refused by name;
+    /// the Fill Gap ? button sits before the help button and fires THE `fill-gap-info` verb.
+    #[test]
+    fn striafillgapinfo_do_and_button() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
+        let errors = drive(&mut face, "at:12:0,fill-gap-info:bogus");
+        assert_eq!(errors, vec!["fill-gap-info: 'bogus' is not before or partial".to_string()]);
+        let errors = drive(&mut face, "fill-gap-info");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.message_text().as_deref(), Some("fill-gap-info: 1 clip would fill, 0 would be skipped"));
+        assert_eq!((face.state.timeline.clone(), face.state.undo_depth(), face.dirty()), (tl, 0, false));
+        let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
+        let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
+        let at = ids.iter().position(|i| i == "fill-gap-info").expect("the Fill Gap ? button");
+        assert!(ids.iter().position(|i| i == "help").is_some_and(|h| at < h));
+        let TetraNode::Button { id, label, action } = &row[at] else { panic!("not a button") };
+        assert_eq!((id.as_str(), label.as_str()), ("fill-gap-info", "Fill Gap ?"));
+        let SMessage::Input { target, text } = action else { panic!("not an Input") };
+        assert_eq!((target.as_str(), text.as_str()), (SURFACE, "fill-gap-info"));
+        println!("striafillgapinfo: --do fill-gap-info -> {}; button {id:?} {label:?}", face.message_text().unwrap_or_default());
     }
 }

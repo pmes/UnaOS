@@ -154,7 +154,7 @@ pub fn synth_fixture() -> (Timeline, Sources) {
 /// The transport verbs a button (or the headless witness) fires as `SMessage::Input { target: SURFACE, text }`.
 /// NLESIZEPOLICYUI (SR402): `size` cycles the selected clip's reel's size policy (timeline_core's `EditorState::verb`).
 /// NLEHOSTSAVE (SR677): `save` writes the timeline to the document's path through timeline_core's ONE writer.
-pub const VERBS: [&str; 34] = ["play", "prev", "next", "split", "delete", "undo", "redo", "zoom-", "zoom+", "[", "]", "{", "}", "lift", "size", "save", "export", "in", "out", "kind", "ease", "slip-", "slip+", "slide-", "slide+", "opacity-", "opacity+", "opacity-key", "opacity-unkey", "fill-gap", "fill-gap-before", "fill-gaps", "fill-gaps-before", "help"]; // STRIAFILLGAPSBEFORE (SR9446): `fill-gaps-before` the in-edge walk over the selection's track; STRIAFILLGAPSALL (SR9420): `fill-gaps` fills every gap on the selection's track, its counts on the note (file tail); STRIACLIPFILLGAPMORE (SR9379): `fill-gap-before` puts the selected clips' in edges on the previous clip's end, and both fill words act on the whole selection (timeline_core editor.rs tail); STRIACLIPFILLGAP (SR9361): `fill-gap` puts the selected clip's out edge on the next clip's start (timeline_core editor.rs tail); STRIAOPACITYKEYSFACE (SR9085): `opacity-key` / `opacity-unkey` are transport buttons (the point at the playhead); STRIAOPACITYFACE (SR898): `opacity-` / `opacity+` step the selection's opacity 10 % (file tail); NLEFACEEXPORT (SR694): `export [<dir>] [h264|png|i420|y4m|raw]` off the face's thread (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` cycle the selected transition (file tail); NLE5DEXPORTRANGE (SR717): `in` / `out` mark the export range (file tail); NLE3ESLIPFACE (SR737): one-frame slip / slide (file tail); NLE5DKEYSHELPBUTTON (SR765): help (file tail)
+pub const VERBS: [&str; 35] = ["play", "prev", "next", "split", "delete", "undo", "redo", "zoom-", "zoom+", "[", "]", "{", "}", "lift", "size", "save", "export", "in", "out", "kind", "ease", "slip-", "slip+", "slide-", "slide+", "opacity-", "opacity+", "opacity-key", "opacity-unkey", "fill-gap", "fill-gap-before", "fill-gaps", "fill-gaps-before", "fill-gap-info", "help"]; // STRIAFILLGAPINFO (SR9565): `fill-gap-info` says what `fill-gap skip` would do now, on the note (file tail); STRIAFILLGAPSBEFORE (SR9446): `fill-gaps-before` the in-edge walk over the selection's track; STRIAFILLGAPSALL (SR9420): `fill-gaps` fills every gap on the selection's track, its counts on the note (file tail); STRIACLIPFILLGAPMORE (SR9379): `fill-gap-before` puts the selected clips' in edges on the previous clip's end, and both fill words act on the whole selection (timeline_core editor.rs tail); STRIACLIPFILLGAP (SR9361): `fill-gap` puts the selected clip's out edge on the next clip's start (timeline_core editor.rs tail); STRIAOPACITYKEYSFACE (SR9085): `opacity-key` / `opacity-unkey` are transport buttons (the point at the playhead); STRIAOPACITYFACE (SR898): `opacity-` / `opacity+` step the selection's opacity 10 % (file tail); NLEFACEEXPORT (SR694): `export [<dir>] [h264|png|i420|y4m|raw]` off the face's thread (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` cycle the selected transition (file tail); NLE5DEXPORTRANGE (SR717): `in` / `out` mark the export range (file tail); NLE3ESLIPFACE (SR737): one-frame slip / slide (file tail); NLE5DKEYSHELPBUTTON (SR765): help (file tail)
 
 /// One editor window's model: the state, the media, the canvas size and pixel order, the transport.
 pub struct Face {
@@ -237,7 +237,7 @@ impl Face {
     }
     /// A transport verb ([`VERBS`]); false for any other word.
     pub fn verb(&mut self, v: &str) -> bool {
-        if let Some(r) = self.fill_gaps_word(v) { return r; } if let Some(r) = self.opacity_key_word(v) { return r; } if let Some(r) = self.opacity_word(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } // STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` and their note (file tail); STRIAOPACITYFACE (SR898): the opacity step words name the percent (file tail); NLEHOSTSAVE (SR677): the save verb (file tail)
+        if let Some(r) = self.fill_gap_info_word(v) { return r; } if let Some(r) = self.fill_gaps_word(v) { return r; } if let Some(r) = self.opacity_key_word(v) { return r; } if let Some(r) = self.opacity_word(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } // STRIAFILLGAPINFO (SR9565): `fill-gap-info` and its note (file tail); STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` and their note (file tail); STRIAOPACITYFACE (SR898): the opacity step words name the percent (file tail); NLEHOSTSAVE (SR677): the save verb (file tail)
         let r = match v {
             "play" => {
                 self.playing = !self.playing;
@@ -3211,7 +3211,33 @@ impl Face {
         match self.state.fill_set(edge, partial, true) {
             Ok((filled, skipped)) => {
                 self.last_error = None;
-                self.note = Some(timeline_core::editor::fill_gap_skip_note(w, filled, skipped));
+                self.note = Some(timeline_core::editor::fill_gap_skip_note(w, filled, skipped, "filled", "skipped")); // STRIAFILLGAPINFO (SR9565): the note fn takes its verb phrases
+            }
+            Err(e) => self.last_error = Some(format!("{v}: {e}")),
+        }
+        Some(true)
+    }
+}
+
+// ---- STRIAFILLGAPINFO (LEDGER SR9565): `fill-gap-info` puts what `fill-gap skip` would do on the note (named tail block) ----
+// `fill-gap-info [before] [partial]` reads `EditorState::fill_gap_info` (SR9544's ONE set fn on a clone of the state:
+// nothing committed, no undo step, not dirty, timeline and selection untouched) and words it through
+// `fill_gap_info_note` on the face's note: `fill-gap-info: 1 clip would fill, 2 would be skipped (1 no source room, 1
+// no gap)`, or `fill-gap-info: fill-gap would refuse: <e>`. Nothing selected and a bad argument refuse on the message row.
+impl Face {
+    /// STRIAFILLGAPINFO: the `fill-gap-info` word, its reading on the note; `None` for any other word.
+    fn fill_gap_info_word(&mut self, v: &str) -> Option<bool> {
+        let (edge, partial) = match timeline_core::editor::fill_gap_info_args(v)? {
+            Ok(a) => a,
+            Err(e) => {
+                self.last_error = Some(e);
+                return Some(true);
+            }
+        };
+        match self.state.fill_gap_info(edge, partial) {
+            Ok(r) => {
+                self.last_error = None;
+                self.note = Some(timeline_core::editor::fill_gap_info_note(edge, r));
             }
             Err(e) => self.last_error = Some(format!("{v}: {e}")),
         }

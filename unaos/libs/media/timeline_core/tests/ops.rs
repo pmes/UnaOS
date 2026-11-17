@@ -952,8 +952,8 @@ fn striafillgapskip_out_edge_set() {
     assert_eq!(fill_gaps_bad_arg("fill-gaps skip").as_deref(), Some("fill-gaps: 'skip' is not partial"));
     assert_eq!(fill_gaps_bad_arg("fill-gap partial x").as_deref(), Some("fill-gap: 'partial x' is not partial or skip"));
     assert_eq!((fill_gaps_bad_arg("fill-gap skip"), fill_gaps_bad_arg("fill-gap-before skip partial")), (None, None));
-    assert_eq!(fill_gap_skip_note("fill-gap", 1, [0; 4]), "fill-gap: 1 clip filled, 0 skipped"); // STRIAFILLGAPSKIPWHY (SR9544): none skipped names no reason
-    assert_eq!(fill_gap_skip_note("fill-gap-before", 2, [1, 0, 0, 0]), "fill-gap-before: 2 clips filled, 1 skipped (no source room)"); // STRIAFILLGAPSKIPWHY (SR9544): the counts by reason
+    assert_eq!(fill_gap_skip_note("fill-gap", 1, [0; 4], "filled", "skipped"), "fill-gap: 1 clip filled, 0 skipped"); // STRIAFILLGAPINFO (SR9565): the parent passes its own phrases; STRIAFILLGAPSKIPWHY (SR9544): none skipped names no reason
+    assert_eq!(fill_gap_skip_note("fill-gap-before", 2, [1, 0, 0, 0], "filled", "skipped"), "fill-gap-before: 2 clips filled, 1 skipped (no source room)"); // STRIAFILLGAPINFO (SR9565): the parent passes its own phrases; STRIAFILLGAPSKIPWHY (SR9544): the counts by reason
     let mut st = EditorState::new(tl.clone());
     st.select_many(&[(0, 0), (0, 1)], false);
     assert_eq!(st.verb("fill-gap skip"), Some(Ok(())));
@@ -1027,10 +1027,54 @@ fn striafillgapskipwhy_groups() {
     st.select_many(&[(0, 1), (0, 2)], false);
     assert_eq!(st.verb("fill-gap skip"), Some(Err(EditError::NoGap)));
     assert_eq!((st.timeline.clone(), st.undo_depth()), (tl, 0));
-    assert_eq!(fill_gap_skip_note("fill-gap", 2, [2, 1, 0, 0]), "fill-gap: 2 clips filled, 3 skipped (2 no source room, 1 no gap)");
-    assert_eq!(fill_gap_skip_note("fill-gap", 1, [0, 2, 0, 0]), "fill-gap: 1 clip filled, 2 skipped (no gaps)");
-    assert_eq!(fill_gap_skip_note("fill-gap-before", 3, [0, 0, 1, 2]), "fill-gap-before: 3 clips filled, 3 skipped (1 transition, 2 handles)");
-    assert_eq!(fill_gap_skip_note("fill-gap", 1, [1, 0, 0, 0]), "fill-gap: 1 clip filled, 1 skipped (no source room)");
-    assert_eq!(fill_gap_skip_note("fill-gap", 1, [0, 0, 2, 0]), "fill-gap: 1 clip filled, 2 skipped (transitions)");
+    assert_eq!(fill_gap_skip_note("fill-gap", 2, [2, 1, 0, 0], "filled", "skipped"), "fill-gap: 2 clips filled, 3 skipped (2 no source room, 1 no gap)"); // STRIAFILLGAPINFO (SR9565): the parent passes its own phrases
+    assert_eq!(fill_gap_skip_note("fill-gap", 1, [0, 2, 0, 0], "filled", "skipped"), "fill-gap: 1 clip filled, 2 skipped (no gaps)"); // STRIAFILLGAPINFO (SR9565): the parent passes its own phrases
+    assert_eq!(fill_gap_skip_note("fill-gap-before", 3, [0, 0, 1, 2], "filled", "skipped"), "fill-gap-before: 3 clips filled, 3 skipped (1 transition, 2 handles)"); // STRIAFILLGAPINFO (SR9565): the parent passes its own phrases
+    assert_eq!(fill_gap_skip_note("fill-gap", 1, [1, 0, 0, 0], "filled", "skipped"), "fill-gap: 1 clip filled, 1 skipped (no source room)"); // STRIAFILLGAPINFO (SR9565): the parent passes its own phrases
+    assert_eq!(fill_gap_skip_note("fill-gap", 1, [0, 0, 2, 0], "filled", "skipped"), "fill-gap: 1 clip filled, 2 skipped (transitions)"); // STRIAFILLGAPINFO (SR9565): the parent passes its own phrases
     println!("striafillgapskipwhy: X filled, B no source room, C no gap; B + C alone refuse NoGap");
 }
+
+// ---- STRIAFILLGAPINFO (LEDGER SR9565): `fill-gap-info`, what `fill-gap skip` would do now (named tail block) ----
+
+/// On SR9544's X/B/C fixture (X fills, B has no source room, C no gap) `fill_gap_info` reads `(1, [1, 1, 0, 0])` and
+/// leaves the timeline, the selection and the undo stack as they were; B + C alone read the set fn's refusal (NoGap);
+/// nothing selected refuses NoClip; the args reader and both notes.
+#[test]
+fn striafillgapinfo_reads_without_doing() {
+    use timeline_core::editor::{Edge, EditorState, fill_gap_info_args, fill_gap_info_note};
+    let mut tl = Timeline::new(25);
+    let a = tl.add_source("A", 100);
+    let b = tl.add_source("B", 12);
+    tl.add_track(Kind::Video);
+    tl.tracks[0].clips = vec![Clip::new(a, 10, 20, 5), Clip::new(b, 0, 10, 20), Clip::new(a, 10, 20, 40)];
+    tl.validate().unwrap();
+    let mut st = EditorState::new(tl.clone());
+    assert_eq!(st.fill_gap_info(Edge::Out, false), Err(EditError::NoClip));
+    st.select_many(&[(0, 0), (0, 1), (0, 2)], false);
+    let before = st.clone();
+    assert_eq!(st.fill_gap_info(Edge::Out, false), Ok(Ok((1, [1, 1, 0, 0]))));
+    assert_eq!(st, before);
+    assert_eq!((st.timeline.clone(), st.undo_depth(), st.selection), (tl.clone(), 0, before.selection));
+    assert_eq!(st.fill_gap_info(Edge::Out, false).unwrap(), st.clone().fill_set(Edge::Out, false, true));
+    st.select_many(&[(0, 1), (0, 2)], false);
+    assert_eq!(st.fill_gap_info(Edge::Out, false), Ok(Err(EditError::NoGap)));
+    assert_eq!((st.timeline.clone(), st.undo_depth()), (tl, 0));
+    assert_eq!(fill_gap_info_args("fill-gap-info"), Some(Ok((Edge::Out, false))));
+    assert_eq!(fill_gap_info_args("fill-gap-info before"), Some(Ok((Edge::In, false))));
+    assert_eq!(fill_gap_info_args("fill-gap-info partial  before"), Some(Ok((Edge::In, true))));
+    assert_eq!(fill_gap_info_args("fill-gap-info before before"), Some(Err("fill-gap-info: 'before before' is not before or partial".into())));
+    assert_eq!(fill_gap_info_args("fill-gap-info skip"), Some(Err("fill-gap-info: 'skip' is not before or partial".into())));
+    assert_eq!((fill_gap_info_args("fill-gap"), fill_gap_info_args("fill-gap-infos")), (None, None));
+    assert_eq!(fill_gap_info_note(Edge::Out, Ok((2, [2, 1, 0, 0]))), "fill-gap-info: 2 clips would fill, 3 would be skipped (2 no source room, 1 no gap)");
+    assert_eq!(fill_gap_info_note(Edge::Out, Ok((1, [0; 4]))), "fill-gap-info: 1 clip would fill, 0 would be skipped");
+    assert_eq!(fill_gap_info_note(Edge::Out, Err(EditError::NoGap)), alloc_note("fill-gap", EditError::NoGap));
+    assert_eq!(fill_gap_info_note(Edge::In, Err(EditError::Negative)), alloc_note("fill-gap-before", EditError::Negative));
+    println!("striafillgapinfo: X would fill, B no source room, C no gap; nothing moved; {}", fill_gap_info_note(Edge::Out, Ok((1, [1, 1, 0, 0]))));
+}
+
+/// STRIAFILLGAPINFO: the refuse note's expected text, from the error's own Display.
+fn alloc_note(word: &str, e: EditError) -> String {
+    format!("fill-gap-info: {word} would refuse: {e}")
+}
+
