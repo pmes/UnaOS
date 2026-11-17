@@ -2090,11 +2090,11 @@ pub fn edit_key(path: &str, b: u8, ms: u64) -> Option<u64> {
         match edit_verb_or_jump(st, verb) {
             Some(Ok(())) if st.timeline != before => { { edit_dur_note(st, verb, at); { edit_size_note(st, verb, at); edit_track_note(st; edit_audio_note(st } verb; edit_opacity_note(st, at, gone) } verb, at) } verb, at) } // KERNELSIZEKEY (rmbp-ledger B994): the reel and its new size policy (file tail); STRIAKTRACKADD (SR9007): the track count and the removal's note (file tail); STRIAKTRACKGAIN (LEDGER SR9016): the clip / track gain line (file tail); STRIAKOPACITY (SR9013): the opacity key's new percent (file tail)
             Some(Ok(())) => {
-                serial_println!("[nle] edit {} at={} unchanged", verb, at);
+                edit_say(alloc::format!("edit {} at={} unchanged", verb, at)); // STRIAKBANDNOTES (SR9127): the line on the band's note too (file tail)
                 return None;
             }
             Some(Err(why)) => {
-                serial_println!("[nle] edit {} at={} refused ({})", verb, at, why);
+                edit_say(alloc::format!("edit {} at={} refused ({})", verb, at, why)); // STRIAKBANDNOTES (SR9127): the line on the band's note too (file tail)
                 return None;
             }
             None => return None,
@@ -2469,13 +2469,13 @@ pub fn edit_drag_end(path: &str) -> Option<u64> {
             }
             DragKind::Marquee => {
                 let _ = d.finish(st);
-                serial_println!("[nle] drag marquee from={} to={} selected={}", from, to, st.set.len());
+                edit_say(alloc::format!("drag marquee from={} to={} selected={}", from, to, st.set.len())); // STRIAKBANDNOTES (SR9127): the line on the band's note too (file tail)
                 return None;
             }
             _ => {}
         }
         if !d.moved() { if still_toggle(&d, st) { return None; } // STRIAKMULTISEL (LEDGER SR9020): a shift still-press on a member takes it out (file tail)
-            serial_println!("[nle] drag {} from={} to={} unchanged", word, from, to);
+            edit_say(alloc::format!("drag {} from={} to={} unchanged", word, from, to)); // STRIAKBANDNOTES (SR9127): the line on the band's note too (file tail)
             return None;
         }
         let snapped = snap_word(&d, st.playhead);
@@ -2483,11 +2483,11 @@ pub fn edit_drag_end(path: &str) -> Option<u64> {
         match d.finish(st) {
             Ok(()) if st.timeline != before => {}
             Ok(()) => {
-                serial_println!("[nle] drag {} from={} to={} unchanged", word, from, to);
+                edit_say(alloc::format!("drag {} from={} to={} unchanged", word, from, to)); // STRIAKBANDNOTES (SR9127): the line on the band's note too (file tail)
                 return None;
             }
             Err(why) => {
-                serial_println!("[nle] drag {} from={} to={} refused ({})", word, from, to, why);
+                edit_say(alloc::format!("drag {} from={} to={} refused ({})", word, from, to, why)); // STRIAKBANDNOTES (SR9127): the line on the band's note too (file tail)
                 return None;
             }
         }
@@ -2495,7 +2495,7 @@ pub fn edit_drag_end(path: &str) -> Option<u64> {
         (st.timeline.clone(), clips, st.undo_depth(), ms(st.playhead), snapped)
     };
     let saved = edit_save(path, &tl);
-    serial_println!("[nle] drag {} from={} to={} snapped={} clips={} undo={} saved={}", word, from, to, snapped, clips, undo, saved);
+    edit_say(alloc::format!("drag {} from={} to={} snapped={} clips={} undo={} saved={}", word, from, to, snapped, clips, undo, saved)); // STRIAKBANDNOTES (SR9127): the line on the band's note too (file tail)
     Some(back)
 }
 
@@ -2744,7 +2744,7 @@ fn edit_size_note(st: &timeline_core::editor::EditorState, verb: &str, at: i64) 
         return;
     }
     let Some(s) = st.selected().and_then(|c| st.timeline.source(c.src)) else { return };
-    serial_println!("[nle] edit size {} -> {} at={}", s.reel, s.size_policy.name(), at);
+    edit_say(alloc::format!("edit size {} -> {} at={}", s.reel, s.size_policy.name(), at)); // STRIAKBANDNOTES (SR9127): the line on the band's note too (file tail)
 }
 
 // ── KERNELPRESENTPOLICY (rmbp-ledger B997): the present by the shown clip's reel's size policy (handlers.md §5 NLEPROBE-HDR's KERNEL-PRESENT-POLICY) ─
@@ -4482,7 +4482,7 @@ static BAND_NOTE: crate::sync::Mutex<Option<String>> = crate::sync::Mutex::new(N
 /// Set the band's note (the next present or band repaint shows it).
 fn band_note_set(line: String) {
     serial_println!("[nle] note {}", line);
-    *BAND_NOTE.lock() = Some(line);
+    band_note_store(line); // STRIAKBANDNOTES (SR9127): the silent store, shared with edit_say (file tail)
 }
 
 /// Clear the band's note.
@@ -4841,3 +4841,29 @@ fn slot_room_out(reels: &Reels, o: timeline_core::SourceId, w: usize, h: usize) 
     slot_room(sw, sh)
 }
 
+// ---- STRIAKBANDNOTES (LEDGER SR9127): the Player's edit lines on the band's note (named tail block) ----
+// Every Player edit line that went to serial only now also shows on the band's note (SR9090's `BAND_NOTE`, painted by
+// `band_note_paint`): `edit_key`'s unchanged and refused lines (the EditError text) and the size note, and
+// `edit_drag_end`'s marquee, unchanged, refused and result lines, each through ONE fn [`edit_say`]. The note's text is the
+// serial line minus `[nle] `; the serial line is byte-identical and printed once (no `[nle] note` echo: the store is
+// [`band_note_store`], split from `band_note_set`, which keeps its echo for the laid line). `edit_say` marks `BAND_DIRTY`, so
+// a paused Player's pass repaints the band (`band_repaint`) and a refused key's note shows without a present. The note
+// clears as SR9090 built it (the next editing key, a band press, the close). Left serial-only: `edit_key`'s save line (it
+// would replace the laid line), the scrub line, `edit_zoom`'s lines, the press line. Lock order: `EDIT` then `BAND_NOTE`
+// (every caller holds at most `EDIT`). Wire: the former `[nle] edit ...` / `[nle] drag ...` lines, unchanged. Owed:
+// NLE-KERNEL-BAND-NOTES-WITNESS (a QEMU keys run reading the ruler pixels after a refused key, `f` and a drag),
+// NLE-KERNEL-BAND-NOTES-SAVE (a non-laying key's save line on the band), NLE-KERNEL-BAND-NOTES-HOSTTEXT (the host message
+// row's `<word>: <EditError>` text, once lifted into timeline_core as one fn both faces call).
+
+/// Store the band's note without a serial line (the one store: [`band_note_set`] and [`edit_say`] both call it).
+fn band_note_store(line: String) {
+    *BAND_NOTE.lock() = Some(line);
+}
+
+/// A Player edit's line: serial `[nle] <line>` (the former text, byte for byte), the band's note, and the band marked for
+/// the pass's repaint (a paused Player shows it).
+fn edit_say(line: String) {
+    serial_println!("[nle] {}", line);
+    band_note_store(line);
+    BAND_DIRTY.store(true, Ordering::Release);
+}
