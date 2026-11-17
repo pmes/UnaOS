@@ -10801,12 +10801,12 @@ impl EditorState {
 /// STRIAMARKERSTEP (SR9343): the target tick of a marker step word with the playhead at `ph`: `marker-left` `ph - 1`,
 /// `marker-right` `ph + 1`; STRIAMARKERMOVE (SR9385): `marker-move <tick>` the tick (ASCII digits), `Some(None)` for a
 /// missing / extra / malformed tick; `None` for any other word.
-pub fn marker_step_word(v: &str, ph: i64) -> Option<Option<i64>> {
+pub fn marker_step_word(v: &str, ph: i64, fps: Option<u32>) -> Option<Option<i64>> {
     let mut w = v.split_ascii_whitespace();
     match (w.next()?, w.next(), w.next()) {
         ("marker-left", None, _) => Some(Some(ph.saturating_sub(1))),
         ("marker-right", None, _) => Some(Some(ph.saturating_add(1))),
-        ("marker-move", Some(t), None) if !t.is_empty() && t.bytes().all(|b| b.is_ascii_digit()) => Some(t.parse::<i64>().ok()),
+        ("marker-move", Some(t), None) => Some(marker_move_tick(t, fps)),
         ("marker-move", _, _) => Some(None),
         _ => None,
     }
@@ -10827,7 +10827,7 @@ impl EditorState {
     }
     /// STRIAMARKERSTEP (SR9343): the marker step words of [`EditorState::verb`]; `None` for any other word.
     fn marker_step_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
-        let to = marker_step_word(v, self.playhead)?;
+        let to = marker_step_word(v, self.playhead, self.timeline.fps())?;
         Some(to.ok_or(EditError::Marker).and_then(|to| self.step_marker(to)))
     }
 }
@@ -10848,9 +10848,9 @@ mod striamarkerstep_tests {
     /// STRIAMARKERSTEP M3: the words parse; no other parser takes them.
     #[test]
     fn striamarkerstep_words() {
-        assert_eq!((marker_step_word(" marker-left ", 12), marker_step_word("marker-right", 12)), (Some(Some(11)), Some(Some(13))));
+        assert_eq!((marker_step_word(" marker-left ", 12, Some(25)), marker_step_word("marker-right", 12, Some(25))), (Some(Some(11)), Some(Some(13))));
         for v in ["marker-", "marker+", "marker left", "marker-up", "mark"] {
-            assert_eq!(marker_step_word(v, 12), None, "{v}");
+            assert_eq!(marker_step_word(v, 12, Some(25)), None, "{v}");
         }
         for v in ["marker-left", "marker-right"] {
             assert_eq!(marker_word(v), None, "{v}");
@@ -11462,12 +11462,12 @@ mod striamarkermove_tests {
     /// parser takes the word.
     #[test]
     fn striamarkermove_word_parses_the_tick() {
-        assert_eq!(marker_step_word(" marker-move 20 ", 12), Some(Some(20)));
-        assert_eq!(marker_step_word("marker-move 0", 12), Some(Some(0)));
+        assert_eq!(marker_step_word(" marker-move 20 ", 12, Some(25)), Some(Some(20)));
+        assert_eq!(marker_step_word("marker-move 0", 12, Some(25)), Some(Some(0)));
         for v in ["marker-move", "marker-move x", "marker-move -3", "marker-move 1.5", "marker-move 2 3", "marker-move 99999999999999999999"] {
-            assert_eq!(marker_step_word(v, 12), Some(None), "{v}");
+            assert_eq!(marker_step_word(v, 12, Some(25)), Some(None), "{v}");
         }
-        assert_eq!(marker_step_word("marker-left 3", 12), None);
+        assert_eq!(marker_step_word("marker-left 3", 12, Some(25)), None);
         for v in ["marker-move 20", "marker-move x"] {
             assert_eq!(marker_word(v), None, "{v}");
             assert_eq!(marker_style_word(v), None, "{v}");
@@ -11654,5 +11654,79 @@ impl EditorState {
     /// STRIALINKNOTE: how many clips of the set belong to a link group (0 with nothing selected).
     pub fn linked_count(&self) -> usize {
         self.set.iter().filter(|&&(t, i)| self.timeline.tracks.get(t).and_then(|tr| tr.clips.get(i)).is_some_and(|c| c.group != 0)).count()
+    }
+}
+
+// ---- STRIAMARKERMOVETC (LEDGER SR9401): marker-move takes a timecode (named tail block) ----
+// `marker-move <arg>` (SR9385's arm of `marker_step_word`, above) reads its argument here: a plain non-negative tick
+// (ASCII digits, the parent's rule moved here), or `HH:MM:SS:FF` through THE one timecode parser `edl::parse_tc` at the
+// timeline's integer fps (`Timeline::fps`, passed in by both callers). A non-integral time base has no timecode: the
+// timecode form is refused there (`None`, `EditError::Marker`) and the tick form kept.
+
+/// STRIAMARKERMOVETC (SR9401): the tick a `marker-move` argument names: digits -> the tick, `HH:MM:SS:FF` -> its ticks
+/// at `fps` (none without an integer fps); `None` for anything else.
+pub(crate) fn marker_move_tick(t: &str, fps: Option<u32>) -> Option<i64> {
+    if !t.is_empty() && t.bytes().all(|b| b.is_ascii_digit()) {
+        t.parse::<i64>().ok()
+    } else if t.contains(':') {
+        fps.and_then(|f| edl::parse_tc(t, f, 0).ok())
+    } else {
+        None
+    }
+}
+
+#[cfg(test)]
+mod striamarkermovetc_tests {
+    use super::*;
+    use crate::Kind;
+
+    fn state(tl: Timeline) -> EditorState {
+        let mut tl = tl;
+        let a = tl.add_source("A", 50);
+        tl.add_track(Kind::Video);
+        tl.tracks[0].clips = alloc::vec![Clip::new(a, 0, 35, 0)];
+        EditorState::new(tl.mark(12, "M1").unwrap().mark(14, "M2").unwrap())
+    }
+
+    /// STRIAMARKERMOVETC M3: a timecode parses at the fps through `edl::parse_tc`; a bad one, drop frame, a short one or
+    /// one with no integer fps is malformed (`Some(None)`); the tick form is kept.
+    #[test]
+    fn striamarkermovetc_word_parses_a_timecode() {
+        assert_eq!(marker_step_word("marker-move 00:00:00:20", 12, Some(25)), Some(Some(20)));
+        assert_eq!(marker_step_word("marker-move 00:00:01:00", 12, Some(25)), Some(Some(25)));
+        for v in ["marker-move 00:00:00:25", "marker-move 00:00:60:00", "marker-move 00;00;00;20", "marker-move 0:0:0", "marker-move 00:00:x:00"] {
+            assert_eq!(marker_step_word(v, 12, Some(25)), Some(None), "{v}");
+        }
+        assert_eq!(marker_step_word("marker-move 00:00:00:20", 12, None), Some(None), "no integer fps, no timecode");
+        assert_eq!(marker_step_word("marker-move 20", 12, None), Some(Some(20)), "the tick form needs no fps");
+    }
+
+    /// STRIAMARKERMOVETC M3: a timecode move is ONE commit, the playhead follows; one undo puts it back.
+    #[test]
+    fn striamarkermovetc_timecode_moves_marker_one_commit() {
+        let mut st = state(Timeline::new(25));
+        st.seek(12);
+        let d = st.undo_depth();
+        assert_eq!(st.verb("marker-move 00:00:00:20"), Some(Ok(())));
+        assert_eq!((st.playhead, st.undo_depth()), (20, d + 1));
+        assert_eq!(st.timeline.marker_at(20).map(|m| m.name.as_str()), Some("M1"));
+        assert!(st.undo());
+        assert_eq!(st.timeline.marker_at(12).map(|m| m.name.as_str()), Some("M1"), "one undo step");
+    }
+
+    /// STRIAMARKERMOVETC M3: with a non-integral time base the timecode form refuses with nothing changed; the tick form
+    /// still moves.
+    #[test]
+    fn striamarkermovetc_no_fps_refuses_tc_keeps_tick() {
+        let mut tl = Timeline::new(25);
+        tl.tb = crate::Timebase { num: 1001, den: 30000 };
+        let mut st = state(tl);
+        assert_eq!(st.timeline.fps(), None);
+        st.seek(12);
+        let (tl, depth) = (st.timeline.clone(), st.undo_depth());
+        assert_eq!(st.verb("marker-move 00:00:00:20"), Some(Err(EditError::Marker)));
+        assert_eq!((st.timeline.clone(), st.playhead, st.undo_depth()), (tl, 12, depth));
+        assert_eq!(st.verb("marker-move 20"), Some(Ok(())));
+        assert_eq!(st.playhead, 20);
     }
 }

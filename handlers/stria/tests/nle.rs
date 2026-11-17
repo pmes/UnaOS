@@ -24599,9 +24599,9 @@ fn striamarkermove_face_refusals_name_why() {
     let (tl, depth) = (f.state.timeline.clone(), f.state.undo_depth());
     f.state.seek(12);
     assert!(f.verb("marker-move x"));
-    assert_eq!(f.last_error.take().as_deref(), Some("marker-move: 'x' is not a tick"));
+    assert_eq!(f.last_error.take().as_deref(), Some("marker-move: 'x' is not a tick or a timecode HH:MM:SS:FF"));
     assert!(f.verb("marker-move -3"));
-    assert_eq!(f.last_error.take().as_deref(), Some("marker-move: '-3' is not a tick"));
+    assert_eq!(f.last_error.take().as_deref(), Some("marker-move: '-3' is not a tick or a timecode HH:MM:SS:FF"));
     assert!(f.verb("marker-move 14"));
     assert_eq!(f.last_error.take().as_deref(), Some("marker-move: M2 is already at 00:00:00:14"));
     assert!(f.verb("marker-move 999"));
@@ -25149,4 +25149,45 @@ fn striafillgapkeys_chords_fire_the_fill_words() {
         assert_ne!(help_phrase(w), w, "{w} has a phrase");
     }
     println!("striafillgapkeys: Ctrl+Alt+Shift+F B -> end 25; clip 0 -> {}; Ctrl+Alt+Shift+B clip 2 -> at 20", EditError::NoGap);
+}
+
+// ---- STRIAMARKERMOVETC (LEDGER SR9401): marker-move <timecode> on the face, the note and the refusals (named tail block) ----
+
+/// `marker-move 00:00:00:20` moves the playhead's marker and the playhead to tick 20 in ONE undo step, with the note.
+#[test]
+fn striamarkermovetc_face_timecode_moves_with_note() {
+    let mut f = striamarkerjumpkeys_face();
+    f.state.seek(12);
+    assert!(f.verb("mark"));
+    let _ = f.last_error.take();
+    let depth = f.state.undo_depth();
+    assert!(f.verb("marker-move 00:00:00:20"));
+    assert_eq!((f.state.playhead, f.state.undo_depth()), (20, depth + 1));
+    assert_eq!(f.state.timeline.marker_at(20).map(|m| m.name.as_str()), Some("M1"));
+    assert_eq!(f.note.as_deref(), Some("marker-move: M1 at 00:00:00:20"));
+    assert!(f.verb("undo"));
+    assert_eq!(f.state.timeline.marker_at(12).map(|m| m.name.as_str()), Some("M1"), "one undo step");
+    println!("striamarkermovetc: marker-move 00:00:00:20 M1 12 -> 20, undo back");
+}
+
+/// A bad timecode is refused naming both forms; a timecode under a non-integral time base is refused by name and the
+/// tick form still moves; nothing is committed by a refusal.
+#[test]
+fn striamarkermovetc_face_refusals_name_both_forms() {
+    let mut f = striamarkerjumpkeys_face();
+    f.state.timeline = f.state.timeline.mark(12, "M1").unwrap();
+    f.state.seek(12);
+    let (tl, depth) = (f.state.timeline.clone(), f.state.undo_depth());
+    assert!(f.verb("marker-move 00:00:00:25"));
+    assert_eq!(f.last_error.take().as_deref(), Some("marker-move: '00:00:00:25' is not a tick or a timecode HH:MM:SS:FF"));
+    assert!(f.verb("marker-move 00;00;00;20"));
+    assert_eq!(f.last_error.take().as_deref(), Some("marker-move: '00;00;00;20' is not a tick or a timecode HH:MM:SS:FF"));
+    assert_eq!((f.state.timeline.clone(), f.state.undo_depth(), f.note.as_deref()), (tl, depth, None));
+    f.state.timeline.tb = timeline_core::Timebase { num: 1001, den: 30000 };
+    assert!(f.verb("marker-move 00:00:00:20"));
+    assert_eq!(f.last_error.take().as_deref(), Some("marker-move: '00:00:00:20' is a timecode and the time base is not an integer fps (use a tick)"));
+    assert_eq!(f.state.undo_depth(), depth);
+    assert!(f.verb("marker-move 20"));
+    assert_eq!(f.state.playhead, 20, "the tick form is kept");
+    println!("striamarkermovetc: bad timecode / drop frame / no integer fps refused by name");
 }

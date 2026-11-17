@@ -16802,12 +16802,12 @@ impl Face {
     /// refusal; `None` for any other word.
     fn marker_step_verb(&mut self, v: &str) -> Option<bool> {
         let ph = self.state.playhead;
-        let to = timeline_core::editor::marker_step_word(v, ph)?;
+        let to = timeline_core::editor::marker_step_word(v, ph, self.state.timeline.fps())?;
         let w = v.split_ascii_whitespace().next().unwrap_or("");
         let Some(to) = to else {
             let _ = self.state.verb(v);
             let rest = v.trim().strip_prefix(w).unwrap_or("").trim();
-            self.last_error = Some(format!("{w}: '{rest}' is not a tick"));
+            self.last_error = Some(self.marker_move_refusal(w, rest));
             return Some(true);
         };
         let before = self.state.timeline.marker_at(ph).map(|m| m.name.clone());
@@ -17229,5 +17229,19 @@ impl Face {
             Err(e) => self.last_error = Some(format!("{v}: {e}")),
         }
         Some(true)
+
+// ---- STRIAMARKERMOVETC (LEDGER SR9401): marker-move's malformed-argument refusal names both forms (named tail block) ----
+// `marker-move` takes a tick or `HH:MM:SS:FF` (timeline_core `editor::marker_move_tick`, through `edl::parse_tc`); a
+// malformed argument is refused on `last_error` naming both forms, and a timecode under a non-integral time base (no
+// timecode there) is refused by name, the tick form kept.
+
+impl Face {
+    /// STRIAMARKERMOVETC (SR9401): the refusal for word `w`'s malformed argument `rest`.
+    fn marker_move_refusal(&self, w: &str, rest: &str) -> String {
+        if rest.contains(':') && self.state.timeline.fps().is_none() {
+            format!("{w}: '{rest}' is a timecode and the time base is not an integer fps (use a tick)")
+        } else {
+            format!("{w}: '{rest}' is not a tick or a timecode HH:MM:SS:FF")
+        }
     }
 }
