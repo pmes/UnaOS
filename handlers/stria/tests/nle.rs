@@ -22990,4 +22990,36 @@ fn striagapcloseall_face_note() {
     assert!(input(&mut face, "gap-close-all"));
     assert_eq!((face.last_error.take(), face.note.as_deref(), face.state.undo_depth()), (Some(format!("gap-close-all: {}", timeline_core::EditError::Gap)), None, 1));
     println!("striagapcloseall: face gap-close-all 2 gaps, then refused");
+
+// ---- STRIAMARKSELECTIONNOTE (LEDGER SR9333): the mark words name the span they set (named tail block) ----
+
+/// `mark-selection` / `mark-clip` leave the face note `<word>: <in> .. <out>` (timecode on an integer fps, the bare tick
+/// otherwise), also when the marks did not change; a refusal stays `<word>: no such clip` in `last_error`.
+#[test]
+fn striamarkselectionnote_face_names_the_span() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.select_many(&[(0, 0), (1, 2)], false);
+    let d0 = face.state.undo_depth();
+    assert!(face.verb("mark-selection"));
+    assert_eq!((face.last_error.take(), face.message_text().as_deref()), (None, Some("mark-selection: 00:00:00:00 .. 00:00:01:10")));
+    assert_eq!(face.state.undo_depth(), d0 + 1);
+    face.note = None;
+    assert!(face.verb("mark-selection"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("mark-selection: 00:00:00:00 .. 00:00:01:10")), "unchanged marks: the note still names them");
+    assert_eq!(face.state.undo_depth(), d0 + 1);
+    face.state.seek(27);
+    assert!(face.verb("mark-clip"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("mark-clip: 00:00:01:00 .. 00:00:01:10")));
+    face.note = None;
+    face.state.seek(22);
+    assert!(face.verb("mark-clip"));
+    assert_eq!((face.last_error.take().as_deref(), face.note.as_deref()), (Some("mark-clip: no such clip"), None));
+    assert_eq!(face.state.timeline.marks, (Some(25), Some(35)));
+    face.state.timeline.tb = timeline_core::Timebase { num: 1001, den: 30000 };
+    face.state.select_many(&[(0, 0), (1, 2)], false);
+    assert!(face.verb("mark-selection"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("mark-selection: 0 .. 35")), "no integer fps: ticks");
+    println!("striamarkselectionnote: mark-selection / mark-clip -> note naming the span; refusal unchanged");
 }
