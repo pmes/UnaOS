@@ -17706,4 +17706,57 @@ fn striaopacitydragfresh_face_unselected_and_guide() {
     }
     assert_eq!(face.state.timeline, tl);
     println!("striaopacitydragfresh face: Shift-click on unselected B's point removes it (set {{A, B}}); guide on 80 % row, Alt none (77 %)");
+
+// ---- STRIAPROXYEXPORTWITNESS (LEDGER SR9164): the watch's reading for the witness (named tail block) ----
+
+/// A reload moves the generation and the last watch note; the next acting input clears `note` but `watch_note` keeps it.
+#[test]
+fn striaproxyexportwitness_reload_note_and_gen_survive_the_next_input() {
+    let (dir, pa, _, mut face, _) = striaproxyoff_face("exportwitness-note");
+    assert_eq!(face.watch_reels(), vec!["A".to_string(), "B".to_string()]);
+    assert_eq!((face.sources_gen(), face.watch_note()), (0, None));
+    let new = synth_source(5000, 50, 25);
+    std::fs::write(&pa, &new).unwrap();
+    let note = striaproxywatch_reload(&mut face, "A");
+    assert_eq!(note, format!("watch: A: reloaded {} bytes", new.len()));
+    assert_eq!(face.sources_gen(), 1);
+    face.on(&striaproxythree_input("zoom+"));
+    face.on(&striaproxythree_input("zoom-"));
+    assert_eq!(face.note, None, "an acting input clears the note");
+    assert_eq!(face.watch_note(), Some(note.as_str()), "the witness's note stays");
+    assert_eq!(face.export_stale_reels(), None, "no export finished");
+    assert!(!face.dirty());
+    let _ = std::fs::remove_dir_all(&dir);
+    println!("striaproxyexportwitness note: {note} kept, gen 1");
+}
+
+/// The last finished export's verdict is the range rule's: A reloaded mid-run -> ["A"]; an export started after -> [];
+/// a marked [0, 10) export with B reloaded mid-run -> [] (B is outside the range).
+#[test]
+fn striaproxyexportwitness_export_verdict_by_the_range_rule() {
+    let (dir, pa, pb, mut face, _) = striaproxyoff_face("exportwitness-export");
+    let out = dir.join("export");
+    assert!(face.verb(&format!("export {} png none", out.display())));
+    assert!(face.last_error.is_none(), "{:?}", face.last_error);
+    std::fs::write(&pa, synth_source(5000, 50, 25)).unwrap();
+    let _ = striaproxywatch_reload(&mut face, "A");
+    face.last_error = None;
+    assert!(face.wait_export());
+    assert_eq!(face.export_stale_reels(), Some(&["A".to_string()][..]));
+    let again = dir.join("again");
+    assert!(face.verb(&format!("export {} png none", again.display())));
+    assert!(face.wait_export());
+    assert_eq!(face.export_stale_reels(), Some(&[] as &[String]), "started after the reload: fresh");
+    face.state.set_marks((Some(0), Some(10))).unwrap();
+    let ranged = dir.join("ranged");
+    assert!(face.verb(&format!("export {} png none", ranged.display())));
+    assert!(face.last_error.is_none(), "{:?}", face.last_error);
+    std::fs::write(&pb, synth_source(6000, 50, 25)).unwrap();
+    let _ = striaproxywatch_reload(&mut face, "B");
+    face.last_error = None;
+    assert!(face.wait_export());
+    assert_eq!(face.export_stale_reels(), Some(&[] as &[String]), "B is outside [0,10): fresh");
+    assert_eq!(face.sources_gen(), 2);
+    let _ = std::fs::remove_dir_all(&dir);
+    println!("striaproxyexportwitness export: [A] then [] then [] (B outside the range)");
 }

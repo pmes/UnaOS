@@ -279,7 +279,7 @@ fn witness(c: &Cli, mut face: Face) -> i32 {
     let clip = st.selected().map(|c| format!("\"{}:{}:{}{}\"", c.at, c.src_in, c.src_out, if c.rate_q16 == 0x1_0000 { String::new() } else { format!(":{}", c.rate_q16) })).unwrap_or_else(|| "null".into()); // STRIACLIPSPEED (SR829): `:<rate_q16>` only at a rate other than 1x
     let err = errors.join("; ").replace('"', "'");
     let meters = meters_json(c, &face) + &help_json(&face) + &snap_json(&face) + &tc_json(&face) + &help_search_json(&face) + &info_json(&face) + &clipped_json(&face) + &autosaved_json(&face) + &held_json(&face) + &slip_json(&face) + &note_json(&face) + &reverse_json(&face); // STRIAAUTOSAVECAP (SR913): `"autosaved":true` while this session's autosave stands (file tail); NLE5DKEYSHELP (SR744): `"help":true` while the keys help shows (file tail); STRIASNAPMORE (SR952): `"snap":false` while the drag snap default is off (file tail); STRIASLIPVIEWMORE (SR946): `"slip":"WxH"` while a slip / slide pair shows (file tail); STRIAPANNEXT (SR994): `"note":"<text>"` while a note stands (file tail); STRIASPEEDREVERSE (SR9067): `"reverse":true` only for a reversed selected clip (file tail)
-    let presses = presses_json(c, &presses); let export = export_json(&face) + &range_json(&face) + &reel_json(&face) + &bin_json(c, &face) + &recent_json(c) + &frame_json(&face) + &markers_json(&face) + &color_json(&face) + &paint + &proxy_json(&face) + &queued_json(&face) + &bin_top_json(c, &face) + &source_json(&face); // STRIACOLORLIFT (SR869): the selected clip's grade (file tail); STRIAPROXYBUTTONS (SR930): the reels with an attached proxy (file tail); NLEFACEEXPORT (SR694): the running export's reading (file tail); NLE5DEXPORTRANGE (SR717): the marks' range (file tail); STRIAINFOREEL (SR743): the selected reel (file tail); STRIAEXPORTFRAME (SR830): the saved frame (file tail); STRIAMARKERS (SR835): the markers (file tail); STRIAPROJECTBIN (SR885): the bin's rows with --bin (file tail); STRIAEXPORTQUEUEMORE (SR971): the waiting count (file tail); STRIASOURCEVIEWER (SR9045): the loaded source (file tail)
+    let presses = presses_json(c, &presses); let export = export_json(&face) + &range_json(&face) + &reel_json(&face) + &bin_json(c, &face) + &recent_json(c) + &frame_json(&face) + &markers_json(&face) + &color_json(&face) + &paint + &proxy_json(&face) + &queued_json(&face) + &bin_top_json(c, &face) + &source_json(&face) + &watch_json(&face); // STRIACOLORLIFT (SR869): the selected clip's grade (file tail); STRIAPROXYBUTTONS (SR930): the reels with an attached proxy (file tail); NLEFACEEXPORT (SR694): the running export's reading (file tail); NLE5DEXPORTRANGE (SR717): the marks' range (file tail); STRIAINFOREEL (SR743): the selected reel (file tail); STRIAEXPORTFRAME (SR830): the saved frame (file tail); STRIAMARKERS (SR835): the markers (file tail); STRIAPROJECTBIN (SR885): the bin's rows with --bin (file tail); STRIAEXPORTQUEUEMORE (SR971): the waiting count (file tail); STRIASOURCEVIEWER (SR9045): the loaded source (file tail)
     println!(
         "{{\"playhead\":{},\"tracks\":{},\"clips\":{},\"selection\":{sel},\"clip\":{clip},\"playing\":{},\"rate\":{},\"undo\":{},\"zoom\":{},\"w\":{width},\"h\":{height},\"fnv\":\"{:016x}\",\"errors\":\"{err}\",\"set\":{},\"transition\":{},\"dirty\":{}{meters}{presses}{fnvs}{export}{}}}",
         st.playhead,
@@ -3690,5 +3690,42 @@ mod striaseqpath_tests {
         let err = face.last_error.take().expect("the refusal on the message row");
         assert!(err.starts_with("SHOT: ") && err.contains(&gone), "{err}");
         let _ = std::fs::remove_dir_all(&dir);
+// ---- STRIAPROXYEXPORTWITNESS (LEDGER SR9164): the witness's watch object (named tail block) ----
+/// The witness's `"watch"` object, only while reels are watched (`Face::watching`): the reels, the sources generation, the
+/// last watch note and whether the last finished export was stale by the range rule (`null` before one finished; its
+/// reloaded reels as `stale_reels` when stale). `export_json` is untouched; the default line is unchanged.
+fn watch_json(face: &Face) -> String {
+    if !face.watching() {
+        return String::new();
+    }
+    let q = |s: &str| format!("\"{}\"", s.replace('"', "'"));
+    let reels: Vec<String> = face.watch_reels().iter().map(|r| q(r.as_str())).collect();
+    let note = face.watch_note().map(q).unwrap_or_else(|| "null".into());
+    let stale = match face.export_stale_reels() {
+        None => "null".to_string(),
+        Some([]) => "false".to_string(),
+        Some(rs) => format!("true,\"stale_reels\":[{}]", rs.iter().map(|r| q(r.as_str())).collect::<Vec<_>>().join(",")),
+    };
+    format!(",\"watch\":{{\"reels\":[{}],\"gen\":{},\"note\":{note},\"export_stale\":{stale}}}", reels.join(","), face.sources_gen())
+}
+
+#[cfg(test)]
+mod striaproxyexportwitness_tests {
+    use super::*;
+
+    /// STRIAPROXYEXPORTWITNESS M3: no reel paths -> no `"watch"` field; paths that do not exist (nothing written) -> the
+    /// object with generation 0, no note and no finished export.
+    #[test]
+    fn striaproxyexportwitness_watch_field_only_while_watching() {
+        let (tl, src) = nle_face::synth_fixture();
+        let f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        assert_eq!(watch_json(&f), "");
+        let (tl, src) = nle_face::synth_fixture();
+        let paths = vec![("A".to_string(), "no-such-reel-a.mp4".into()), ("B".to_string(), "no-such-reel-b.mp4".into())];
+        let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false).with_reel_paths(paths);
+        assert_eq!(watch_json(&f), r#","watch":{"reels":["A","B"],"gen":0,"note":null,"export_stale":null}"#);
+        assert!(drive(&mut f, "zoom+").is_empty());
+        assert_eq!(watch_json(&f), r#","watch":{"reels":["A","B"],"gen":0,"note":null,"export_stale":null}"#);
+        println!("striaproxyexportwitness witness: {}", watch_json(&f));
     }
 }
