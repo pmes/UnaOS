@@ -11472,5 +11472,25 @@ mod striamarkermove_tests {
         st.seek(13);
         assert_eq!(st.verb("marker-move 20"), Some(Err(EditError::Marker)), "no marker at 13");
         assert_eq!(st.undo_depth(), depth);
+
+// ---- STRIASOURCEUSEDNEXT (LEDGER SR9387): step to the next / previous clip of the primary's source (named tail block) ----
+// View-only (no `commit`: no undo step, the document is not dirtied). [`crate::Timeline::uses_of`] with `all` lists every
+// clip of the primary's source; ordered by start tick then track, the entry after (`forward`) or before the primary is
+// selected through the ONE selection road (`select`) and the playhead seeks to its start. No wrap: no such entry is
+// `Ok(None)` and nothing changes. Nothing selected: `EditError::NoClip`.
+impl EditorState {
+    /// STRIASOURCEUSEDNEXT: select the next / previous clip of the primary's source and seek to its start; the clip picked.
+    pub fn used_step(&mut self, forward: bool) -> Result<Option<(usize, usize)>, EditError> {
+        let (t, i) = self.selection.ok_or(EditError::NoClip)?;
+        let mut hits = self.timeline.uses_of(t, i, true);
+        hits.sort_by_key(|&(ht, hi)| (self.timeline.tracks[ht].clips[hi].at, ht));
+        let k = hits.iter().position(|&h| h == (t, i)).ok_or(EditError::NoClip)?;
+        let next = if forward { hits.get(k + 1).copied() } else { k.checked_sub(1).and_then(|j| hits.get(j).copied()) };
+        if let Some((nt, ni)) = next {
+            self.select(nt, ni)?;
+            let at = self.timeline.tracks[nt].clips[ni].at;
+            self.seek(at);
+        }
+        Ok(next)
     }
 }

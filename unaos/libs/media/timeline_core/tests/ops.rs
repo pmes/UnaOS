@@ -8218,4 +8218,32 @@ fn striatrackclearmarks_word_one_commit() {
     assert_eq!(st.verb("track-clear-marks 0 1"), Some(Err(EditError::TrackClear)));
     assert_eq!(st.verb("track-clear-marksx"), None);
     println!("striatrackclearmarks: 10..20 drops B + Dissolve, 5..20 keeps A whole, 0..10 on A1 drops A + record; {}", EditError::NoMarks);
+
+// ---- STRIASOURCEUSEDNEXT (LEDGER SR9387): step to the next / previous clip of the primary's source (named tail block) ----
+
+/// On `striasourceused_tl` the A clips in start-then-track order are (0,0)@0 (1,0)@0 (0,1)@10 (0,2)@25: `used_step`
+/// selects the neighbour (one clip) and seeks to its start, no wrap at either end (`Ok(None)`, nothing changes), no
+/// undo step and the timeline untouched; B alone has no neighbour; nothing selected is `NoClip`.
+#[test]
+fn striasourceusednext_used_step() {
+    use timeline_core::editor::EditorState;
+    let tl = striasourceused_tl();
+    let mut st = EditorState::new(tl.clone());
+    assert_eq!(st.used_step(true), Err(EditError::NoClip));
+    st.select(0, 1).unwrap();
+    assert_eq!(st.used_step(true), Ok(Some((0, 2))));
+    assert_eq!((st.selection, st.set.clone(), st.playhead), (Some((0, 2)), vec![(0, 2)], 25));
+    assert_eq!(st.used_step(true), Ok(None));
+    assert_eq!((st.selection, st.playhead), (Some((0, 2)), 25));
+    assert_eq!(st.used_step(false), Ok(Some((0, 1))));
+    assert_eq!(st.playhead, 10);
+    assert_eq!(st.used_step(false), Ok(Some((1, 0))));
+    assert_eq!(st.playhead, 0);
+    assert_eq!(st.used_step(false), Ok(Some((0, 0))));
+    assert_eq!(st.used_step(false), Ok(None));
+    assert_eq!((st.selection, st.playhead), (Some((0, 0)), 0));
+    assert_eq!(st.used_step(true), Ok(Some((1, 0))));
+    st.select(0, 3).unwrap();
+    assert_eq!((st.used_step(true), st.used_step(false)), (Ok(None), Ok(None)));
+    assert_eq!((st.undo_depth(), &st.timeline), (0, &tl));
 }

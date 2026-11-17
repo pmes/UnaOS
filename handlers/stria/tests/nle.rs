@@ -23473,7 +23473,7 @@ fn strialinkselect_face_word() {
 fn striasourcepurge_face_note() {
     use stria::nle_face::{EditorState, Face, PixelOrder, VERBS, synth_fixture};
     let pos = |w: &str| VERBS.iter().position(|v| *v == w);
-    assert!(pos("purge-unused").is_some_and(|i| Some(i + 1) == pos("help")));
+    assert!(pos("purge-unused").is_some_and(|i| Some(i + 1) == pos("used-prev"))); // STRIASOURCEUSEDNEXT (SR9387): `used-prev` `used-next` sit between `purge-unused` and `help`
     let (tl0, src) = synth_fixture();
     let mut tl1 = tl0.clone();
     tl1.add_source("C", 50);
@@ -24693,4 +24693,49 @@ fn striatrackclearmarks_face_word() {
     assert_eq!(face.state.timeline.tracks[1], tl0.tracks[1]);
     assert_eq!(face.state.undo_depth(), 2);
     println!("striatrackclearmarks: marks 10..35 drop V1's B and its clip at 25, A at 0 kept");
+// ---- STRIASOURCEUSEDNEXT (LEDGER SR9387): `used-next` / `used-prev` step to the next / previous clip of the source (named tail block) ----
+
+/// On the synthetic cut (V and A: A 13..23 at 0, B 0..10 at 10, A 23..33 at 25) the A clips in start-then-track order are
+/// (0,0) (1,0) (0,2) (1,2): `used-next` from (0,0) walks them, selecting one clip and seeking to its start, and past the
+/// last is refused by name with the selection and playhead kept; `used-prev` steps back; B has no other clip either way;
+/// nothing selected is refused by name; `used-next <x>` is the usage line; no step pushes an undo step or dirties the
+/// document; the two words sit between `purge-unused` and `help`.
+#[test]
+fn striasourceusednext_face_note() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, VERBS, synth_fixture};
+    let pos = |w: &str| VERBS.iter().position(|v| *v == w);
+    assert!(pos("purge-unused").is_some_and(|i| Some(i + 1) == pos("used-prev") && Some(i + 2) == pos("used-next") && Some(i + 3) == pos("help")));
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.select(0, 0).unwrap();
+    face.state.select_add(1, 0).unwrap();
+    face.state.select_add(0, 0).unwrap();
+    assert!(face.verb("used-next"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("used-next: A at 0")));
+    assert_eq!((face.state.selection, face.state.set.clone(), face.state.playhead), (Some((1, 0)), vec![(1, 0)], 0));
+    assert!(face.verb("used-next"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("used-next: A at 25")));
+    assert_eq!((face.state.selection, face.state.playhead), (Some((0, 2)), 25));
+    assert!(face.verb("used-next"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("used-next: A at 25")));
+    assert_eq!(face.state.selection, Some((1, 2)));
+    assert!(face.verb("used-next"));
+    assert_eq!(face.last_error.take().as_deref(), Some("used-next: no later clip of A"));
+    assert_eq!((face.state.selection, face.state.playhead), (Some((1, 2)), 25));
+    assert!(face.verb("used-prev"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("used-prev: A at 25")));
+    assert_eq!(face.state.selection, Some((0, 2)));
+    face.state.select(0, 1).unwrap();
+    assert!(face.verb("used-next"));
+    assert_eq!(face.last_error.take().as_deref(), Some("used-next: no later clip of B"));
+    assert!(face.verb("used-prev"));
+    assert_eq!(face.last_error.take().as_deref(), Some("used-prev: no earlier clip of B"));
+    assert_eq!(face.state.selection, Some((0, 1)));
+    assert!(face.verb("used-next twice"));
+    assert_eq!(face.last_error.take().as_deref(), Some("used-next: usage: used-next"));
+    face.state.deselect();
+    assert!(face.verb("used-prev"));
+    assert_eq!(face.last_error.take().as_deref(), Some("used-prev: no clip selected"));
+    assert_eq!((face.state.undo_depth(), face.dirty(), &face.state.timeline), (0, false, &tl0));
+    println!("striasourceusednext: A (0,0) -> (1,0) @0 -> (0,2) @25 -> (1,2) @25 -> refused; B refused both ways");
 }
