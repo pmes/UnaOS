@@ -185,7 +185,7 @@ fn token(face: &Face, tok: &str) -> Option<Vec<SMessage>> {
         }
         ["wheel", n] => SMessage::BrowserScroll(0.0, -nle_face::WHEEL_STEP * px(n)?, 0),
         [v] if nle_face::VERBS.contains(v) => SMessage::Input { target: SURFACE.into(), text: v.to_string() },
-        [w @ ("kind" | "ease" | "opacity" | "opacity-key" | "gaps" | "gap-list"), arg] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {arg}") }, // STRIAGAPLISTALL (SR9536): `gap-list:all`; STRIAGAPSNOTEALL (SR9437): `gaps:all`; STRIAOPACITYKEYSFACE (SR9085): `opacity-key:40`; STRIAOPACITYFACE (SR898): `opacity:50`; NLETRANSITIONFACE (SR691): `kind:W007`, `ease:in`
+        [w @ ("kind" | "ease" | "opacity" | "opacity-key" | "gaps" | "gap-list" | "gap-info"), arg] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {arg}") }, // STRIAGAPINFOTRACK (SR9619): `gap-info:A1`; STRIAGAPLISTALL (SR9536): `gap-list:all`; STRIAGAPSNOTEALL (SR9437): `gaps:all`; STRIAOPACITYKEYSFACE (SR9085): `opacity-key:40`; STRIAOPACITYFACE (SR898): `opacity:50`; NLETRANSITIONFACE (SR691): `kind:W007`, `ease:in`
         [v @ ("gap-select" | "gap-close" | "gap-next" | "gap-prev")] => SMessage::Input { target: SURFACE.into(), text: v.to_string() }, // STRIAGAPWORDS (SR9289): the gap words, no button
         ["help"] => SMessage::Input { target: SURFACE.into(), text: "help".into() }, // NLE5DKEYSHELP (SR744) / NLE5DKEYSHELPBUTTON (SR765): the keys help word and button
         _ => return None,
@@ -1243,5 +1243,25 @@ mod striagapinfo_tests {
         assert_eq!(face.message_text().as_deref(), Some("gap-info: V1 gap 00:00:00:20 .. 00:00:01:00, 00:00:00:05, between B and A"));
         assert_eq!((face.state.playhead, face.state.undo_depth(), face.state.timeline == tl), (22, 0, true));
         println!("striagapinfo: {:?}", face.message_text());
+    }
+}
+// ---- STRIAGAPINFOTRACK (LEDGER SR9619): the gap-info:<track> token (named tail block) ----
+#[cfg(test)]
+mod striagapinfotrack_tests {
+    use super::*;
+
+    /// `gap-info:A1` rides the arg arm to `gap-info A1`: with A1's B clip removed (A1 empty 10..25) and the playhead at
+    /// 22, the message words A1's gap, the undo depth and the timeline unchanged.
+    #[test]
+    fn striagapinfotrack_token() {
+        let (mut tl, src) = nle_face::synth_fixture();
+        tl.tracks[1].clips.remove(1);
+        let mut face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
+        face.state.seek(22);
+        let errors = drive(&mut face, "gap-info:A1");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.message_text().as_deref(), Some("gap-info: A1 gap 00:00:00:10 .. 00:00:01:00, 00:00:00:15, between A and A"));
+        assert_eq!((face.state.playhead, face.state.undo_depth(), face.state.timeline == tl), (22, 0, true));
+        println!("striagapinfotrack: {:?}", face.message_text());
     }
 }

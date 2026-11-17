@@ -3188,7 +3188,7 @@ impl Face {
 impl Face {
     /// STRIAGAPWORDSKEYS: a gap word through the one dispatch, its span on the note; `None` for any other word.
     fn gap_word(&mut self, v: &str) -> Option<bool> {
-        if v == "gap-info" { return Some(self.gap_info_word(v)); } if let Some(a) = v.strip_prefix("gap-list ") { return Some(self.gap_list_arg_word(a.trim())); } if v == "gap-list" { return Some(self.gap_list_word(v)); } if matches!(v, "gap-longest" | "gap-shortest") { return Some(self.gap_longest_word(v)); } if !matches!(v, "gap-prev" | "gap-next" | "gap-select" | "gap-close" | "gap-close-all" | "gap-close-tracks" | "gap-close-sync") { // STRIAGAPINFO (SR9601): `gap-info` through the gap words' one dispatch (file tail); STRIAGAPLISTALL (SR9536): `gap-list all` and a refused argument (file tail); STRIAGAPLIST (SR9515): `gap-list` through the gap words' one dispatch (file tail); STRIAGAPSHORTEST (SR9499): `gap-shortest` too, the word as the parameter; STRIAGAPLONGEST (SR9476): `gap-longest` through the gap words' one dispatch (file tail)
+        if v == "gap-info" { return Some(self.gap_info_word(v, None)); } if let Some(a) = v.strip_prefix("gap-info ") { return Some(self.gap_info_word("gap-info", Some(a.trim()))); } if let Some(a) = v.strip_prefix("gap-list ") { return Some(self.gap_list_arg_word(a.trim())); } if v == "gap-list" { return Some(self.gap_list_word(v)); } if matches!(v, "gap-longest" | "gap-shortest") { return Some(self.gap_longest_word(v)); } if !matches!(v, "gap-prev" | "gap-next" | "gap-select" | "gap-close" | "gap-close-all" | "gap-close-tracks" | "gap-close-sync") { // STRIAGAPINFOTRACK (SR9619): `gap-info <track>` on the named track (file tail); STRIAGAPINFO (SR9601): `gap-info` through the gap words' one dispatch (file tail); STRIAGAPLISTALL (SR9536): `gap-list all` and a refused argument (file tail); STRIAGAPLIST (SR9515): `gap-list` through the gap words' one dispatch (file tail); STRIAGAPSHORTEST (SR9499): `gap-shortest` too, the word as the parameter; STRIAGAPLONGEST (SR9476): `gap-longest` through the gap words' one dispatch (file tail)
             return None;
         }
         if matches!(v, "gap-next" | "gap-prev") { let ph = self.state.playhead; match self.state.verb(v).unwrap_or(Err(EditError::Gap)) { Ok(()) => { self.last_error = None; self.note = self.gap_step_note(v); } Err(e) => self.last_error = Some(self.gap_step_refusal(v, ph, &e)), } return Some(true); } let before = self.state.gap_here(); let n = self.state.gap_count(); let (gn, gm) = self.state.gap_tally(); let sync = self.state.timeline.common_gaps(); let (sn, st) = (sync.len(), sync.iter().map(|(a, b)| b - a).sum::<i64>()); // STRIAGAPSTEP (SR9558): the gap step words' note and refusal (file tail); STRIAGAPCLOSESYNC (SR9375): the spans and ticks `gap-close-sync` will close (file tail); STRIAGAPCLOSETRACKS (SR9351): the gaps and tracks `gap-close-tracks` will close (file tail); STRIAGAPCLOSEALL (SR9329): the gaps `gap-close-all` will close (file tail)
@@ -3536,13 +3536,13 @@ fn gap_info_reel(tl: &Timeline, track: usize, t: i64) -> Option<String> {
 impl Face {
     /// STRIAGAPINFO: `gap-info`: the gap under the playhead and the reels either side, or what the playhead is on;
     /// read-only. No track refuses as the gap words do.
-    fn gap_info_word(&mut self, v: &str) -> bool {
-        match self.state.gap_words_track() {
+    fn gap_info_word(&mut self, v: &str, arg: Option<&str>) -> bool { // STRIAGAPINFOTRACK (SR9619): the optional track label (file tail)
+        match self.gap_info_track(arg) { // STRIAGAPINFOTRACK (SR9619): the named track, else the gap words' track (file tail)
             Ok(t) => {
                 let tl = &self.state.timeline;
                 let (fps, ph) = (tl.fps(), self.state.playhead);
                 let label = gaps_note_label(tl, t);
-                let note = match self.state.gap_here() {
+                let note = match tl.gap_at(t, ph) { // STRIAGAPINFOTRACK (SR9619): the gap at the playhead on that track; the bare word's `gap_here` (file tail)
                     Some((a, b)) => {
                         let after = gap_info_reel(tl, t, b).unwrap_or_default();
                         let before = if a > 0 { gap_info_reel(tl, t, a - 1) } else { None };
@@ -3567,5 +3567,27 @@ impl Face {
             Err(e) => self.last_error = Some(format!("{v}: {e}")),
         }
         true
+    }
+}
+
+// ---- STRIAGAPINFOTRACK (LEDGER SR9619): gap-info <track>, the named track (named tail block) ----
+// `gap-info <label>` (`V1`, `A2`: exactly what the notes write) words the gap under the playhead on the named track
+// instead of the gap words' track; the parent's `gap_info_word` takes the optional label in place. The label is read as
+// the inverse of the chain's one label writer `gaps_note_label` (the track whose written label equals the argument), so
+// no second grammar exists. Refused: a label naming no track, `gap-info: no such track <arg>`. An empty argument is the
+// bare word. Fold swap: when a shared label reader lands in timeline_core (SR856's `Timeline::track_of` over a public
+// `edl::channel`), `gap_info_track`'s label arm becomes that call. A view word: no commit, no undo step, not dirty.
+
+impl Face {
+    /// STRIAGAPINFOTRACK: the track `gap-info` words: the gap words' track for no (or an empty) argument, else the track
+    /// whose `gaps_note_label` equals the argument; `Err` carries the refusal text after `gap-info: `.
+    fn gap_info_track(&self, arg: Option<&str>) -> Result<usize, String> {
+        match arg {
+            None | Some("") => self.state.gap_words_track().map_err(|e| e.to_string()),
+            Some(l) => {
+                let tl = &self.state.timeline;
+                (0..tl.tracks.len()).find(|&t| gaps_note_label(tl, t) == l).ok_or_else(|| format!("{} {l}", EditError::NoTrack))
+            }
+        }
     }
 }
