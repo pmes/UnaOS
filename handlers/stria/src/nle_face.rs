@@ -154,7 +154,7 @@ pub fn synth_fixture() -> (Timeline, Sources) {
 /// The transport verbs a button (or the headless witness) fires as `SMessage::Input { target: SURFACE, text }`.
 /// NLESIZEPOLICYUI (SR402): `size` cycles the selected clip's reel's size policy (timeline_core's `EditorState::verb`).
 /// NLEHOSTSAVE (SR677): `save` writes the timeline to the document's path through timeline_core's ONE writer.
-pub const VERBS: [&str; 29] = ["play", "prev", "next", "split", "delete", "undo", "redo", "zoom-", "zoom+", "[", "]", "{", "}", "lift", "size", "save", "export", "in", "out", "kind", "ease", "slip-", "slip+", "slide-", "slide+", "title", "seqrate", "seq", "help"]; // STRIASEQIMPORT (SR9122): seq (file tail); STRIASEQFACE (SR9088): seqrate (file tail); NLEFACEEXPORT (SR694): `export [<dir>] [h264|png|i420|y4m|raw]` off the face's thread (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` cycle the selected transition (file tail); NLE5DEXPORTRANGE (SR717): `in` / `out` mark the export range (file tail); NLE3ESLIPFACE (SR737): one-frame slip / slide (file tail); NLE5DKEYSHELPBUTTON (SR765): help (file tail); STRIATITLECLIP (SR828): title (file tail)
+pub const VERBS: [&str; 30] = ["play", "prev", "next", "split", "delete", "undo", "redo", "zoom-", "zoom+", "[", "]", "{", "}", "lift", "size", "save", "export", "in", "out", "kind", "ease", "slip-", "slip+", "slide-", "slide+", "title", "seqrate", "seq", "seq-relink", "help"]; // STRIASEQRELINK (SR9174): seq-relink (file tail); STRIASEQIMPORT (SR9122): seq (file tail); STRIASEQFACE (SR9088): seqrate (file tail); NLEFACEEXPORT (SR694): `export [<dir>] [h264|png|i420|y4m|raw]` off the face's thread (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` cycle the selected transition (file tail); NLE5DEXPORTRANGE (SR717): `in` / `out` mark the export range (file tail); NLE3ESLIPFACE (SR737): one-frame slip / slide (file tail); NLE5DKEYSHELPBUTTON (SR765): help (file tail); STRIATITLECLIP (SR828): title (file tail)
 
 /// One editor window's model: the state, the media, the canvas size and pixel order, the transport.
 pub struct Face {
@@ -235,7 +235,7 @@ impl Face {
     }
     /// A transport verb ([`VERBS`]); false for any other word.
     pub fn verb(&mut self, v: &str) -> bool {
-        if let Some(r) = self.seqimport_verb(v) { return r; } if let Some(r) = self.seqrate_verb(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } // STRIASEQIMPORT (SR9122): the `seq` word (file tail); STRIASEQFACE (SR9088): the `seqrate` word (file tail); NLEHOSTSAVE (SR677): the save verb (file tail)
+        if let Some(r) = self.seqrelink_verb(v) { return r; } if let Some(r) = self.seqimport_verb(v) { return r; } if let Some(r) = self.seqrate_verb(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } // STRIASEQIMPORT (SR9122): the `seq` word (file tail); STRIASEQFACE (SR9088): the `seqrate` word (file tail); NLEHOSTSAVE (SR677): the save verb (file tail)
         let r = match v {
             "play" => {
                 self.playing = !self.playing;
@@ -1741,7 +1741,7 @@ impl Face {
     pub fn save(&mut self) -> Result<usize, String> {
         let Some(path) = self.doc_path.clone() else { return Err("no document path".into()) };
         let title = path.file_stem().and_then(|s| s.to_str()).unwrap_or("untitled");
-        let text = timeline_core::edl::write(&self.sources.seq_rated(&self.state.timeline), title).map_err(|e| format!("{}: {e}", path.display()))?; // STRIASEQRATEEDL (SR9053): each sequence reel's open rate rides the document (nle.rs `Sources::seq_rated`)
+        let text = timeline_core::edl::write(&crate::nle::seq_doc_rel(self.sources.seq_rated(&self.state.timeline), &path), title).map_err(|e| format!("{}: {e}", path.display()))?; // STRIASEQRELINK (SR9174): a pattern under the document's folder written relative to it (nle.rs `seq_doc_rel`); STRIASEQRATEEDL (SR9053): each sequence reel's open rate rides the document (nle.rs `Sources::seq_rated`)
         std::fs::write(&path, text.as_bytes()).map_err(|e| format!("{}: {e}", path.display()))?;
         self.clean = self.state.timeline.clone();
         Ok(text.len())
@@ -3196,5 +3196,41 @@ impl Face {
         let got = self.state.add_reel(reel, dur, None, rate).map_err(|e| format!("{reel}: {e}"))?;
         debug_assert_eq!(got, id, "add_source's id is its index");
         Ok(())
+    }
+}
+
+// ---- STRIASEQRELINK (LEDGER SR9174): the `seq-relink` word — a lost or moved sequence reel pointed at a new pattern (named tail block) ----
+// `seq-relink <reel> <pattern>[@rate]` reopens the reel's files through THE one open road (nle.rs `Sources::seq_relink` ->
+// `add_sequence`), refused by name, the old reel kept, when the new files differ in length or size from the model; then the
+// model's `seq_path` takes the new pattern (relative to the document's folder when under it, nle.rs `seq_doc_rel_path`) in
+// ONE commit (`EditorState::set_seq_path`): a relink to where the reel already points commits nothing. Undo restores the
+// model's pattern, not the open files (owed NLE-SEQ-RELINK-UNDO). Refusals ride `last_error` as `seq-relink: <why>`; bare
+// `seq-relink` (the button) prints the usage. Not an `EditorState::verb` word: the kernel Player opens no sequence.
+
+/// STRIASEQRELINK (SR9174): the `seq-relink` word's usage line (bare `seq-relink`, the Relink button).
+pub const SEQ_RELINK_USAGE: &str = "seq-relink <reel> <pattern>[@rate]";
+
+impl Face {
+    /// STRIASEQRELINK (SR9174): the `seq-relink` word (taken, refused or not, as `Some(true)`); `None` for any other word.
+    fn seqrelink_verb(&mut self, v: &str) -> Option<bool> {
+        let rest = if v == "seq-relink" { "" } else { v.strip_prefix("seq-relink ")?.trim() };
+        let (reel, pat) = rest.split_once(char::is_whitespace).map_or((rest, ""), |(r, p)| (r, p.trim()));
+        let r = if reel.is_empty() || pat.is_empty() { Err(String::from(SEQ_RELINK_USAGE)) } else { self.seq_relink(reel, pat) };
+        if let Err(e) = r {
+            self.last_error = Some(format!("seq-relink: {e}"));
+        }
+        Some(true)
+    }
+    /// STRIASEQRELINK: the word's work, refused by name in this order: `<reel>: no such reel`, an export holding the
+    /// sources, `<reel>: <Sources::seq_relink's refusal>`; then at most ONE commit of the model's pattern.
+    fn seq_relink(&mut self, reel: &str, pat: &str) -> Result<(), String> {
+        let id = self.state.timeline.source_by_reel(reel).map(|s| s.id).ok_or_else(|| format!("{reel}: no such reel"))?;
+        let sources = std::sync::Arc::get_mut(&mut self.sources).ok_or_else(|| String::from("an export holds the sources; relink after it ends"))?;
+        let abs = sources.seq_relink(&self.state.timeline, id, pat).map_err(|e| format!("{reel}: {e}"))?;
+        let want = match &self.doc_path {
+            Some(doc) => crate::nle::seq_doc_rel_path(&abs, doc),
+            None => abs,
+        };
+        self.state.set_seq_path(id, want).map_err(|e| format!("{reel}: {e}"))
     }
 }
