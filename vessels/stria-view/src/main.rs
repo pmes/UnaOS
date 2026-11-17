@@ -37,6 +37,7 @@
 //! `"presses":[...],"surfaces":2,"fnvs":["<preview>","<tracks>"]` (`w` / `h` / `fnv` are the tracks blit's).
 //! NLEHOSTSAVE (SR677): the face keeps the `<edl>` path (`Face::with_doc`); `save` (the Save button, `--do save`) writes it back through `edl::write`, and the JSON line carries `"dirty"` after `transition`.
 //! NLEFACEEXPORT (SR694): `export` (the Export button, `--do export`) runs the face's export off its thread; while it runs the JSON line carries `"export":{"done":<n>,"total":<m>}` after the other fields (the default line unchanged).
+//! STRIATRACKCUTSPLITDO (SR9456): `track-cut-marks:split:<row>` / `track-cut-marks:<row>:split` send `track-cut-marks split <row>` (the pair joined, parsed by the face as typed text); an empty part is a bad token.
 
 use bandy::{SMessage, Synapse};
 use quartzite::tetra::{SurfaceMap, TetraNode};
@@ -61,7 +62,7 @@ struct Cli {
 /// SURFACEID (SR332): the second Surface of `--two-surfaces` (no painter: a press on it must not reach the editor).
 const AUX_SURFACE: &str = "stria.nle.aux";
 
-const USAGE: &str = "usage: stria-view <edl> [--fps N] --src REEL=<media> ... | --synth  [--size WxH] [--do SCRIPT] [--out shot.rgba] [--labels] [--two-surfaces | --split] [--mute]  (SCRIPT: verbs, at:T:ROW, ruler:T, press:X:Y, move:X:Y, release, key:NAME, wheel:N, marquee:X0:Y0:X1:Y1, shift:TOKEN, alt:TOKEN, transition:T:I, meters, tick:N, aux:TOKEN)";
+const USAGE: &str = "usage: stria-view <edl> [--fps N] --src REEL=<media> ... | --synth  [--size WxH] [--do SCRIPT] [--out shot.rgba] [--labels] [--two-surfaces | --split] [--mute]  (SCRIPT: verbs, at:T:ROW, ruler:T, press:X:Y, move:X:Y, release, key:NAME, wheel:N, marquee:X0:Y0:X1:Y1, shift:TOKEN, alt:TOKEN, transition:T:I, meters, tick:N, aux:TOKEN, track-cut-marks:split:ROW)";
 
 fn die(msg: String) -> ! {
     eprintln!("stria-view: {msg}");
@@ -186,6 +187,7 @@ fn token(face: &Face, tok: &str) -> Option<Vec<SMessage>> {
         ["wheel", n] => SMessage::BrowserScroll(0.0, -nle_face::WHEEL_STEP * px(n)?, 0),
         [v] if nle_face::VERBS.contains(v) => SMessage::Input { target: SURFACE.into(), text: v.to_string() },
         [w @ ("kind" | "ease" | "opacity" | "opacity-key" | "track-clear" | "track-clear-after" | "track-clear-before" | "track-clear-marks" | "track-cut-marks"), arg] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {arg}") }, // STRIATRACKCUTMARKS (SR9407): `track-cut-marks:1` (a row); STRIATRACKCLEARMARKS (SR9380): `track-clear-marks:1` (a row); STRIATRACKCLEARSIDE (SR9359): `track-clear-after:1`, `track-clear-before:1` (a row); STRIATRACKCLEAR (SR9321): `track-clear:1` (a row); STRIAOPACITYKEYSFACE (SR9085): `opacity-key:40`; STRIAOPACITYFACE (SR898): `opacity:50`; NLETRANSITIONFACE (SR691): `kind:W007`, `ease:in`
+        [w @ "track-cut-marks", a, b] if !a.is_empty() && !b.is_empty() => SMessage::Input { target: SURFACE.into(), text: format!("{w} {a} {b}") }, // STRIATRACKCUTSPLITDO (SR9456): `track-cut-marks:split:1` / `track-cut-marks:1:split` (the face parses the pair; an empty part stays a bad token)
         ["help"] => SMessage::Input { target: SURFACE.into(), text: "help".into() }, // NLE5DKEYSHELP (SR744) / NLE5DKEYSHELPBUTTON (SR765): the keys help word and button
         _ => return None,
     };
@@ -1087,5 +1089,35 @@ mod striatrackcutsplit_tests {
         assert_eq!(face.state.timeline.tracks[0].clips, vec![timeline_core::Clip { src_out: 18, ..v[0] }, timeline_core::Clip { at: 10, ..v[2] }]);
         assert_eq!(face.state.timeline.tracks[1], tl.tracks[1]);
         println!("striatrackcutsplit: --do track-cut-marks:split closes 5..20 on V1");
+    }
+}
+
+// ---- STRIATRACKCUTSPLITDO (LEDGER SR9456): `--do track-cut-marks:split:<row>` / `:<row>:split` (named tail block) ----
+#[cfg(test)]
+mod striatrackcutsplitdo_tests {
+    use super::*;
+
+    /// With the marks at 5..20, `--do track-cut-marks:split:1` and `--do track-cut-marks:1:split` each cut A1's A at 5,
+    /// drop its tail and B, and move the clip at 25 to 10 with no error, V1 untouched; an empty part is a bad token.
+    #[test]
+    fn striatrackcutsplitdo_split_and_row() {
+        let (tl, src) = nle_face::synth_fixture();
+        let a = &tl.tracks[1].clips;
+        let want = vec![timeline_core::Clip { src_out: 18, ..a[0] }, timeline_core::Clip { at: 10, ..a[2] }];
+        for script in ["track-cut-marks:split:1", "track-cut-marks:1:split"] {
+            let (tl2, src2) = nle_face::synth_fixture();
+            let mut face = Face::new(EditorState::new(tl2), src2, (320, 160), PixelOrder::Rgba, false);
+            face.state.set_marks((Some(5), Some(20))).unwrap();
+            let errors = drive(&mut face, script);
+            assert!(errors.is_empty(), "{script}: {errors:?}");
+            assert_eq!(face.state.timeline.tracks[1].clips, want, "{script}");
+            assert_eq!(face.state.timeline.tracks[0], tl.tracks[0], "{script}");
+        }
+        let mut face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
+        face.state.set_marks((Some(5), Some(20))).unwrap();
+        let errors = drive(&mut face, "track-cut-marks::1,track-cut-marks:split:");
+        assert_eq!(errors, vec!["bad token track-cut-marks::1".to_string(), "bad token track-cut-marks:split:".to_string()]);
+        assert_eq!(face.state.timeline.tracks, tl.tracks);
+        println!("striatrackcutsplitdo: --do track-cut-marks:split:1 and :1:split close 5..20 on A1");
     }
 }
