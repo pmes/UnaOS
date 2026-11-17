@@ -522,6 +522,7 @@ fn transport() -> TetraNode {
         button("align-here", "Align Here"), // STRIAALIGNMORE (SR9325): every selected clip's start to the playhead
         button("align-end-here", "Align End Here"), // STRIAALIGNENDHERE (SR9348): every selected clip's end to the playhead
         button("butt", "Butt"), // STRIACLIPSBUTT (SR9386): each track's selected clips butted against the one before
+        button("align-info", "Align Info"), // STRIAALIGNINFO (SR9644): notes what each align word would do, no edit
         button("help", "?"), // NLE5DKEYSHELPBUTTON (SR765): the keys help overlay on / off (THE `help` verb, like `?`)
     ])
 }
@@ -927,7 +928,7 @@ mod striaopacityface_tests {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
         let n = ids.len();
-        assert_eq!(&ids[n - 10..n - 7], &["opacity-".to_string(), "opacity+".to_string(), "opacity-key".to_string()]); // STRIAOPACITYKEYSFACE (SR9085): the two key buttons now sit between these and help; STRIAALIGNCLIPS (SR9306): the two align buttons after them
+        assert!(ids.windows(3).any(|w| w.iter().map(String::as_str).eq(["opacity-", "opacity+", "opacity-key"]))); // STRIAALIGNINFO (SR9644): a position check, no distance from help; STRIAOPACITYKEYSFACE (SR9085): the two key buttons now sit between these and help; STRIAALIGNCLIPS (SR9306): the two align buttons after them
         let errors = drive(&mut face, "opacity+");
         assert!(errors.is_empty(), "{errors:?}"); assert_eq!(face.message_text().as_deref(), Some("opacity: 60 %")); // STRIAOPACITYNEXT (SR993): the step's percent is a note, not an error
         assert_eq!(face.state.selected().map(|c| c.opacity), Some(60));
@@ -953,7 +954,7 @@ mod striaopacitykeysface_tests {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
         let n = ids.len();
-        assert_eq!(&ids[n - 8..n - 6], &["opacity-key".to_string(), "opacity-unkey".to_string()]); // STRIAALIGNCLIPS (SR9306): the two align buttons sit between these and help
+        assert!(ids.windows(2).any(|w| w.iter().map(String::as_str).eq(["opacity-key", "opacity-unkey"]))); // STRIAALIGNINFO (SR9644): a position check, no distance from help; STRIAALIGNCLIPS (SR9306): the two align buttons sit between these and help
         let errors = drive(&mut face, "opacity-unkey");
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(face.message_text().as_deref(), Some("opacity key cleared at 12"));
@@ -974,7 +975,7 @@ mod striaalignclips_tests {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
         let n = ids.len();
-        assert_eq!(&ids[n - 6..], &["align-start".to_string(), "align-end".to_string(), "align-here".to_string(), "align-end-here".to_string(), "butt".to_string(), "help".to_string()]); // STRIACLIPSBUTT (SR9386): `butt` before help; STRIAALIGNENDHERE (SR9348): `align-end-here` before help; STRIAALIGNMORE (SR9325): `align-here` sits between these and help
+        assert!(ids.windows(5).any(|w| w.iter().map(String::as_str).eq(["align-start", "align-end", "align-here", "align-end-here", "butt"])) && ids.last().map(String::as_str) == Some("help")); // STRIAALIGNINFO (SR9644): a position check, `align-info` sits before help; STRIACLIPSBUTT (SR9386): `butt` before help; STRIAALIGNENDHERE (SR9348): `align-end-here` before help; STRIAALIGNMORE (SR9325): `align-here` sits between these and help
         let (tl, src) = nle_face::synth_fixture();
         let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
         let errors = drive(&mut face, "align-start");
@@ -996,7 +997,7 @@ mod striaalignmore_tests {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
         let n = ids.len();
-        assert_eq!(&ids[n - 4..], &["align-here".to_string(), "align-end-here".to_string(), "butt".to_string(), "help".to_string()]); // STRIACLIPSBUTT (SR9386): `butt` before help; STRIAALIGNENDHERE (SR9348): `align-end-here` sits between these
+        assert!(ids.windows(3).any(|w| w.iter().map(String::as_str).eq(["align-here", "align-end-here", "butt"])) && ids.last().map(String::as_str) == Some("help")); // STRIAALIGNINFO (SR9644): a position check, `align-info` sits before help; STRIACLIPSBUTT (SR9386): `butt` before help; STRIAALIGNENDHERE (SR9348): `align-end-here` sits between these
         let (tl, src) = nle_face::synth_fixture();
         let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
         let errors = drive(&mut face, "align-here");
@@ -1018,7 +1019,7 @@ mod striaalignendhere_tests {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
         let n = ids.len();
-        assert_eq!(&ids[n - 3..], &["align-end-here".to_string(), "butt".to_string(), "help".to_string()]); // STRIACLIPSBUTT (SR9386): `butt` before help
+        assert!(ids.windows(2).any(|w| w.iter().map(String::as_str).eq(["align-end-here", "butt"])) && ids.last().map(String::as_str) == Some("help")); // STRIAALIGNINFO (SR9644): a position check, `align-info` sits before help; STRIACLIPSBUTT (SR9386): `butt` before help
         let (tl, src) = nle_face::synth_fixture();
         let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
         let errors = drive(&mut face, "align-end-here");
@@ -1040,12 +1041,35 @@ mod striaclipsbutt_tests {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
         let n = ids.len();
-        assert_eq!(&ids[n - 3..], &["align-end-here".to_string(), "butt".to_string(), "help".to_string()]);
+        assert!(ids.windows(2).any(|w| w.iter().map(String::as_str).eq(["align-end-here", "butt"])) && ids.last().map(String::as_str) == Some("help")); // STRIAALIGNINFO (SR9644): a position check, `align-info` sits before help
         let (tl, src) = nle_face::synth_fixture();
         let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
         let errors = drive(&mut face, "butt");
         assert_eq!(errors.len(), 1, "{errors:?}");
         assert!(errors[0].contains("butt two on one track"), "{errors:?}");
         println!("striaclipsbutt: buttons {:?}; butt -> {errors:?}", &ids[n - 3..]);
+    }
+}
+
+// ---- STRIAALIGNINFO (LEDGER SR9644): the `align-info` button and `--do align-info` (named tail block) ----
+#[cfg(test)]
+mod striaaligninfo_tests {
+    use super::*;
+
+    /// The transport's `align-info` button sits after `butt` and right before `help`; `--do align-info` with nothing
+    /// selected is no error, changes nothing, and its note names every align word's refusal.
+    #[test]
+    fn striaaligninfo_button_and_do() {
+        let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
+        let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
+        let pos = |w: &str| ids.iter().position(|i| i == w);
+        assert!(pos("butt").is_some_and(|i| pos("align-info").is_some_and(|j| i < j && Some(j) < pos("help"))));
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
+        let errors = drive(&mut face, "align-info");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!((face.state.timeline == tl, face.state.undo_depth(), face.dirty()), (true, 0, false));
+        assert_eq!(face.message_text().as_deref(), Some("align-info: align-start needs the primary and another track, align-end needs the primary and another track, align-here needs a selection, align-end-here needs a selection, butt needs two on one track"));
+        println!("striaaligninfo: align-info at {:?}; {:?}", pos("align-info"), face.message_text());
     }
 }

@@ -154,7 +154,7 @@ pub fn synth_fixture() -> (Timeline, Sources) {
 /// The transport verbs a button (or the headless witness) fires as `SMessage::Input { target: SURFACE, text }`.
 /// NLESIZEPOLICYUI (SR402): `size` cycles the selected clip's reel's size policy (timeline_core's `EditorState::verb`).
 /// NLEHOSTSAVE (SR677): `save` writes the timeline to the document's path through timeline_core's ONE writer.
-pub const VERBS: [&str; 35] = ["play", "prev", "next", "split", "delete", "undo", "redo", "zoom-", "zoom+", "[", "]", "{", "}", "lift", "size", "save", "export", "in", "out", "kind", "ease", "slip-", "slip+", "slide-", "slide+", "opacity-", "opacity+", "opacity-key", "opacity-unkey", "align-start", "align-end", "align-here", "align-end-here", "butt", "help"]; // STRIACLIPSBUTT (SR9386): `butt` closes the gaps between each track's selected clips (timeline_core's verb); STRIAALIGNENDHERE (SR9348): `align-end-here` moves the selection's ends to the playhead (timeline_core's verb); STRIAALIGNMORE (SR9325): `align-here` moves the selection to the playhead (timeline_core's verb); STRIAALIGNCLIPS (SR9306): `align-start` / `align-end` align the selection to the primary clip (timeline_core's verb); STRIAOPACITYKEYSFACE (SR9085): `opacity-key` / `opacity-unkey` are transport buttons (the point at the playhead); STRIAOPACITYFACE (SR898): `opacity-` / `opacity+` step the selection's opacity 10 % (file tail); NLEFACEEXPORT (SR694): `export [<dir>] [h264|png|i420|y4m|raw]` off the face's thread (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` cycle the selected transition (file tail); NLE5DEXPORTRANGE (SR717): `in` / `out` mark the export range (file tail); NLE3ESLIPFACE (SR737): one-frame slip / slide (file tail); NLE5DKEYSHELPBUTTON (SR765): help (file tail)
+pub const VERBS: [&str; 36] = ["play", "prev", "next", "split", "delete", "undo", "redo", "zoom-", "zoom+", "[", "]", "{", "}", "lift", "size", "save", "export", "in", "out", "kind", "ease", "slip-", "slip+", "slide-", "slide+", "opacity-", "opacity+", "opacity-key", "opacity-unkey", "align-start", "align-end", "align-here", "align-end-here", "butt", "align-info", "help"]; // STRIAALIGNINFO (SR9644): `align-info` notes what each align word would do, no edit (file tail); STRIACLIPSBUTT (SR9386): `butt` closes the gaps between each track's selected clips (timeline_core's verb); STRIAALIGNENDHERE (SR9348): `align-end-here` moves the selection's ends to the playhead (timeline_core's verb); STRIAALIGNMORE (SR9325): `align-here` moves the selection to the playhead (timeline_core's verb); STRIAALIGNCLIPS (SR9306): `align-start` / `align-end` align the selection to the primary clip (timeline_core's verb); STRIAOPACITYKEYSFACE (SR9085): `opacity-key` / `opacity-unkey` are transport buttons (the point at the playhead); STRIAOPACITYFACE (SR898): `opacity-` / `opacity+` step the selection's opacity 10 % (file tail); NLEFACEEXPORT (SR694): `export [<dir>] [h264|png|i420|y4m|raw]` off the face's thread (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` cycle the selected transition (file tail); NLE5DEXPORTRANGE (SR717): `in` / `out` mark the export range (file tail); NLE3ESLIPFACE (SR737): one-frame slip / slide (file tail); NLE5DKEYSHELPBUTTON (SR765): help (file tail)
 
 /// One editor window's model: the state, the media, the canvas size and pixel order, the transport.
 pub struct Face {
@@ -237,7 +237,7 @@ impl Face {
     }
     /// A transport verb ([`VERBS`]); false for any other word.
     pub fn verb(&mut self, v: &str) -> bool {
-        if let Some(r) = self.butt_word(v) { return r; } if let Some(r) = self.opacity_key_word(v) { return r; } if let Some(r) = self.opacity_word(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } // STRIABUTTNOTE (SR9602): `butt` names what it moved, or refuses an already butted set (file tail); STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` and their note (file tail); STRIAOPACITYFACE (SR898): the opacity step words name the percent (file tail); NLEHOSTSAVE (SR677): the save verb (file tail)
+        if let Some(r) = self.align_info_word(v) { return r; } if let Some(r) = self.butt_word(v) { return r; } if let Some(r) = self.opacity_key_word(v) { return r; } if let Some(r) = self.opacity_word(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } // STRIABUTTNOTE (SR9602): `butt` names what it moved, or refuses an already butted set (file tail); STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` and their note (file tail); STRIAOPACITYFACE (SR898): the opacity step words name the percent (file tail); NLEHOSTSAVE (SR677): the save verb (file tail)
         let r = match v {
             "play" => {
                 self.playing = !self.playing;
@@ -3194,19 +3194,17 @@ impl Face {
             return None;
         }
         let (word, before) = (v.split_ascii_whitespace().next().unwrap_or("butt"), self.butt_starts()); // STRIAALIGNNOTE (SR9621): the word names its own note
-        let mut probe = self.state.clone();
-        match probe.verb(v).unwrap_or(Err(EditError::NoClip)) {
+        match self.align_probe(v) { // STRIAALIGNINFO (SR9644): the probe lifted into one fn (file tail)
             Err(e) => {
                 self.last_error = Some(format!("{word}: {e}"));
                 return Some(true);
             }
-            Ok(()) if probe.timeline == self.state.timeline => {
+            Ok(None) => {
                 self.last_error = Some(align_unchanged(word)); // STRIAALIGNNOTE (SR9621): butt keeps its text, the others `already aligned`
                 return Some(true);
             }
-            Ok(()) => {}
+            Ok(Some(_)) => {}
         }
-        drop(probe);
         if let Err(e) = self.state.verb(v).unwrap_or(Err(EditError::NoClip)) {
             self.last_error = Some(format!("{word}: {e}"));
             return Some(true);
@@ -3235,8 +3233,7 @@ impl Face {
     }
     /// STRIABUTTNOTE: each selected clip's `(track, start)`, in the set's order (one reader for before and after).
     fn butt_starts(&self) -> Vec<(usize, i64)> {
-        let tl = &self.state.timeline;
-        self.state.set.iter().filter_map(|&(t, i)| tl.tracks.get(t)?.clips.get(i).map(|c| (t, c.at))).collect()
+        align_starts(&self.state) // STRIAALIGNINFO (SR9644): the one reader, lifted to take any state (file tail)
     }
 }
 
@@ -3282,4 +3279,59 @@ impl Face {
 /// STRIAALIGNNOTE: the refusal when an align word would move nothing (`butt` keeps the parent's no-gap text).
 fn align_unchanged(word: &str) -> String {
     if word == "butt" { String::from("butt: no gap between the selected clips") } else { format!("{word}: already aligned") }
+}
+
+// ---- STRIAALIGNINFO (LEDGER SR9644): what each align word would do, without doing it (named tail block) ----
+// NLE-ALIGN-INFO. The parent's probe (the word run through THE one `EditorState::verb` on a CLONE of the state) is
+// `align_probe`: `Ok(Some(n))` n selected clips would move (the set's starts paired by position before / after, the one
+// reader `align_starts`), `Ok(None)` nothing would change, `Err` the model's refusal. `butt_word` and `align-info` both
+// call it. `align-info` writes one note over `timeline_core::editor::ALIGN_WORDS` in the const's order: `<word> <n>
+// clip(s)`, `align_unchanged`'s text without its colon, or a short refusal (`align_info_short`). The real state is never
+// changed: no commit, no undo step, not dirty.
+
+impl Face {
+    /// STRIAALIGNINFO: word `v` run on a clone of the state: the clips it would move, `None` for no change, or the refusal.
+    fn align_probe(&self, v: &str) -> Result<Option<usize>, EditError> {
+        let mut probe = self.state.clone();
+        probe.verb(v).unwrap_or(Err(EditError::NoClip))?;
+        if probe.timeline == self.state.timeline {
+            return Ok(None);
+        }
+        let (before, after) = (align_starts(&self.state), align_starts(&probe));
+        Ok(Some(before.iter().zip(after.iter()).filter(|(a, b)| a != b).count()))
+    }
+    /// STRIAALIGNINFO: `align-info`: the note naming each align word's outcome; `None` for any other word.
+    fn align_info_word(&mut self, v: &str) -> Option<bool> {
+        if v != "align-info" {
+            return None;
+        }
+        let parts: Vec<String> = timeline_core::editor::ALIGN_WORDS
+            .iter()
+            .map(|&w| match self.align_probe(w) {
+                Ok(Some(n)) => format!("{w} {n} clip{}", if n == 1 { "" } else { "s" }),
+                Ok(None) => align_unchanged(w).replacen(": ", " ", 1),
+                Err(e) => format!("{w} {}", align_info_short(w, e)),
+            })
+            .collect();
+        self.last_error = None;
+        self.note = Some(format!("align-info: {}", parts.join(", ")));
+        Some(true)
+    }
+}
+
+/// STRIAALIGNINFO: each selected clip's `(track, start)` in `st`, in the set's order (the parent's one reader).
+fn align_starts(st: &EditorState) -> Vec<(usize, i64)> {
+    let tl = &st.timeline;
+    st.set.iter().filter_map(|&(t, i)| tl.tracks.get(t)?.clips.get(i).map(|c| (t, c.at))).collect()
+}
+
+/// STRIAALIGNINFO: a refusal for the one-line note: the two align errors per word (their Display names every word),
+/// any other error its Display.
+fn align_info_short(word: &str, e: EditError) -> String {
+    match e {
+        EditError::Align => String::from("needs the primary and another track"),
+        EditError::AlignNone if word == "butt" => String::from("needs two on one track"),
+        EditError::AlignNone => String::from("needs a selection"),
+        e => e.to_string(),
+    }
 }

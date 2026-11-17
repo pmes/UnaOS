@@ -4213,3 +4213,40 @@ fn striaalignnote_words_note_and_refuse() {
     assert_eq!((face.last_error.take(), face.state.undo_depth()), (Some(format!("align-start: {}", EditError::Align)), d1 + 1));
     println!("striaalignnote: align-start 1 clip at 10; align-end already aligned; end-here 20; here 2 clips at 12; one selected refused");
 }
+
+// ---- STRIAALIGNINFO (LEDGER SR9644): `align-info` notes what each align word would do, without doing it (named tail block) ----
+
+/// `align-info` is a VERBS word after `butt` and before `help`; on the synth fixture with A1's middle clip lifted and
+/// A1's first clip plus V1's middle clip (the primary) selected at the playhead 20, its note names each align word's
+/// outcome in `ALIGN_WORDS` order and the timeline, undo depth, dirty flag and selection stay as they were; after the
+/// real `align-start` the moved words read `already aligned`; with nothing selected every word reads its refusal.
+#[test]
+fn striaaligninfo_note_without_edit() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, VERBS, synth_fixture};
+    let pos = |w: &str| VERBS.iter().position(|v| *v == w);
+    assert!(pos("butt").is_some_and(|i| pos("align-info").is_some_and(|j| i < j && Some(j) < pos("help"))));
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.select(1, 1).unwrap();
+    assert!(face.verb("lift"));
+    assert_eq!(face.last_error.take(), None);
+    face.state.select(1, 0).unwrap();
+    face.state.select_add(0, 1).unwrap();
+    face.state.seek(20);
+    let (tl1, d0, dirty0, sel0, set0) = (face.state.timeline.clone(), face.state.undo_depth(), face.dirty(), face.state.selection, face.state.set.clone());
+    assert!(face.verb("align-info"));
+    assert_eq!(face.last_error.take(), None);
+    assert_eq!(face.message_text().as_deref(), Some("align-info: align-start 1 clip, align-end 1 clip, align-here clips overlap, align-end-here 1 clip, butt needs two on one track"));
+    assert_eq!((face.state.timeline == tl1, face.state.undo_depth(), face.dirty(), face.state.selection, face.state.set.clone()), (true, d0, dirty0, sel0, set0), "a view word: nothing changes");
+    assert!(face.verb("align-start"));
+    assert_eq!((face.last_error.take(), face.state.undo_depth()), (None, d0 + 1));
+    assert!(face.verb("align-info"));
+    assert_eq!((face.last_error.take(), face.state.undo_depth()), (None, d0 + 1));
+    assert_eq!(face.message_text().as_deref(), Some("align-info: align-start already aligned, align-end already aligned, align-here clips overlap, align-end-here already aligned, butt needs two on one track"));
+    face.state.deselect();
+    assert!(face.verb("align-info"));
+    assert_eq!(face.last_error.take(), None);
+    assert_eq!(face.message_text().as_deref(), Some("align-info: align-start needs the primary and another track, align-end needs the primary and another track, align-here needs a selection, align-end-here needs a selection, butt needs two on one track"));
+    assert_eq!(face.state.undo_depth(), d0 + 1);
+    println!("striaaligninfo: three notes, no step, no dirty");
+}
