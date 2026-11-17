@@ -8459,4 +8459,69 @@ fn striachangeddetail_differing_tracks_and_off_track() {
         assert_eq!(other.off_track_difference(&tl), Some(*want), "named {i} reversed");
     }
     println!("striachangeddetail: differing_tracks split [0], split + A1 [0, 1], track [2]; off the tracks marks / sources / time base / crossfades");
+
+// ---- STRIATRACKCUTMARKS (LEDGER SR9407): `track-cut-marks [<row>]` removes and closes one track's marked span (named tail block) ----
+
+/// SR9321's timeline with V1 = A[0,10)@0, B[20,30)@10, A[40,50)@20, B[40,50)@30 and Dissolves at 10 and 30 (A1 and its
+/// explicit crossfade at 10 as there).
+fn striatrackcutmarks_tl() -> Timeline {
+    let mut tl = striatrackclear_tl();
+    let (a, b) = (tl.tracks[0].clips[0].src, tl.tracks[0].clips[1].src);
+    tl.tracks[0].clips.push(Clip::new(a, 40, 50, 20));
+    tl.tracks[0].clips.push(Clip::new(b, 40, 50, 30));
+    tl.add_transition(0, 30, timeline_core::TransitionKind::Dissolve, 2).unwrap()
+}
+
+/// Marks 10..20 on V1: B goes with the Dissolve on its cut, the later two clips move to 10 and 20 and the Dissolve at 30
+/// moves with them to 20; A1 and its record stay byte-identical. A straddler at either mark refuses by name; nothing
+/// inside and nothing later is an equal value; a row past the tracks is `NoTrack`.
+#[test]
+fn striatrackcutmarks_op_closes_one_track() {
+    let tl = striatrackcutmarks_tl();
+    let c = tl.tracks[0].clips.clone();
+    let v = tl.cut_track_span(0, 10, 20).unwrap();
+    assert_eq!(v.tracks[0].clips, vec![c[0], Clip { at: 10, ..c[2] }, Clip { at: 20, ..c[3] }]);
+    assert_eq!(v.tracks[0].transitions, vec![timeline_core::Transition { at: 20, ..tl.tracks[0].transitions[1] }]);
+    assert_eq!((&v.tracks[1], &v.audio_xfades), (&tl.tracks[1], &tl.audio_xfades));
+    assert_eq!(tl.cut_track_span(0, 5, 20), Err(EditError::Straddle));
+    assert_eq!(tl.cut_track_span(0, 15, 30), Err(EditError::Straddle));
+    assert_eq!(tl.cut_track_span(0, 40, 50).unwrap(), tl);
+    assert_eq!(tl.cut_track_span(2, 10, 20), Err(EditError::NoTrack));
+    println!("striatrackcutmarks: 10..20 on V1 drops B, closes the span, carries the Dissolve 30 -> 20; {}", EditError::Straddle);
+}
+
+/// The word: `NoMarks` with no marks; marks 10..20 on the selected V1 is one undo step that undo restores, the selection
+/// cleared; a straddler refuses with the timeline unchanged; `track-cut-marks 1` at 0..10 drops A1's A and its record and
+/// moves B to 0, V1 kept; the parent's row refusals by name.
+#[test]
+fn striatrackcutmarks_word_one_commit() {
+    use timeline_core::editor::EditorState;
+    let tl = striatrackcutmarks_tl();
+    let mut st = EditorState::new(tl.clone());
+    st.select(0, 1).unwrap();
+    assert_eq!(st.verb("track-cut-marks"), Some(Err(EditError::NoMarks)));
+    st.set_marks((Some(10), Some(20))).unwrap();
+    let marked = st.timeline.clone();
+    let d = st.undo_depth();
+    assert_eq!(st.verb("track-cut-marks"), Some(Ok(())));
+    assert_eq!((st.undo_depth(), st.selection, st.set.is_empty()), (d + 1, None, true));
+    assert_eq!(st.timeline, marked.cut_track_span(0, 10, 20).unwrap());
+    assert_eq!(st.timeline.marks, (Some(10), Some(20)));
+    assert!(st.undo());
+    assert_eq!(st.timeline, marked);
+    st.set_marks((Some(5), Some(20))).unwrap();
+    let before = st.timeline.clone();
+    assert_eq!(st.verb("track-cut-marks 0"), Some(Err(EditError::Straddle)));
+    assert_eq!(st.timeline, before);
+    st.set_marks((Some(0), Some(10))).unwrap();
+    let before = st.timeline.clone();
+    assert_eq!(st.verb("track-cut-marks 1"), Some(Ok(())));
+    assert_eq!(st.timeline.tracks[1].clips, vec![Clip { at: 0, ..tl.tracks[1].clips[1] }]);
+    assert!(st.timeline.audio_xfades.is_empty(), "A went: the record on its cut goes");
+    assert_eq!(st.timeline.tracks[0], before.tracks[0]);
+    assert_eq!(st.verb("track-cut-marks 9"), Some(Err(EditError::NoTrack)));
+    assert_eq!(st.verb("track-cut-marks x"), Some(Err(EditError::TrackClear)));
+    assert_eq!(st.verb("track-cut-marks 0 1"), Some(Err(EditError::TrackClear)));
+    assert_eq!(st.verb("track-cut-marksx"), None);
+    println!("striatrackcutmarks: one undo step; A1 at 0..10 drops A + record, B to 0");
 }

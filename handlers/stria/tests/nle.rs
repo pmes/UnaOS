@@ -23111,7 +23111,7 @@ fn striatrackdup_verb_one_undo_step() {
 fn striatrackclear_face_clears_the_selected_track() {
     use stria::nle_face::{EditorState, Face, PixelOrder, VERBS, synth_fixture};
     let pos = |w: &str| VERBS.iter().position(|v| *v == w);
-    assert_eq!(pos("track-clear").map(|i| i + 4), pos("help")); // STRIATRACKCLEARMARKS (SR9380): `track-clear-marks` sits before help too; STRIATRACKCLEARSIDE (SR9359): `track-clear-after` / `track-clear-before` now sit between it and help
+    assert_eq!(pos("track-clear").map(|i| i + 5), pos("help")); // STRIATRACKCUTMARKS (SR9407): `track-cut-marks` sits before help too; STRIATRACKCLEARMARKS (SR9380): `track-clear-marks` sits before help too; STRIATRACKCLEARSIDE (SR9359): `track-clear-after` / `track-clear-before` now sit between it and help
     let (tl0, src) = synth_fixture();
     let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
     assert!(face.verb("track-clear"));
@@ -23690,7 +23690,7 @@ fn striatrackclearside_face_words() {
     use stria::nle_face::{EditorState, Face, PixelOrder, VERBS, synth_fixture};
     let pos = |w: &str| VERBS.iter().position(|v| *v == w);
     assert_eq!(pos("track-clear-after").map(|i| i + 1), pos("track-clear-before"));
-    assert_eq!(pos("track-clear-before").map(|i| i + 2), pos("help")); // STRIATRACKCLEARMARKS (SR9380): `track-clear-marks` sits between it and help
+    assert_eq!(pos("track-clear-before").map(|i| i + 3), pos("help")); // STRIATRACKCUTMARKS (SR9407): `track-cut-marks` sits before help too; STRIATRACKCLEARMARKS (SR9380): `track-clear-marks` sits between it and help
     let (tl0, src) = synth_fixture();
     let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
     face.state.select(0, 1).unwrap();
@@ -24682,7 +24682,7 @@ fn striatrackclearmarks_face_word() {
     use stria::nle_face::{EditorState, Face, PixelOrder, VERBS, synth_fixture};
     let pos = |w: &str| VERBS.iter().position(|v| *v == w);
     assert_eq!(pos("track-clear-before").map(|i| i + 1), pos("track-clear-marks"));
-    assert_eq!(pos("track-clear-marks").map(|i| i + 1), pos("help"));
+    assert_eq!(pos("track-clear-marks").map(|i| i + 2), pos("help")); // STRIATRACKCUTMARKS (SR9407): `track-cut-marks` sits between it and help
     let (tl0, src) = synth_fixture();
     let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
     face.state.select(0, 1).unwrap();
@@ -25564,4 +25564,33 @@ fn striacentermarkskey_chord_centers_on_the_marks_and_helps() {
     assert_eq!((face.state.timeline.tracks[0].clips[2].at, face.state.undo_depth()), (45, d0 + 1));
     assert_eq!(face.message_text().as_deref(), Some("clip-center-marks: 00:00:01:20"));
     println!("striacentermarkskey: Ctrl+Alt+Shift+question -> clip-center-marks: A@25 -> 45 on marks (40, 60); help row {:?}", help_phrase(chord.1));
+
+// ---- STRIATRACKCUTMARKS (LEDGER SR9407): the track-cut-marks word on the face (named tail block) ----
+
+/// `track-cut-marks` is the VERBS word right before `help`; on `synth_fixture` with V1's B[10,20) selected it is refused
+/// by name with no marks, refused by name when a clip straddles a mark, and with the marks at 10..20 it drops V1's B and
+/// moves its clip at 25 to 15, A1 untouched, one undo step past the marks' own.
+#[test]
+fn striatrackcutmarks_face_word() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, VERBS, synth_fixture};
+    let pos = |w: &str| VERBS.iter().position(|v| *v == w);
+    assert_eq!(pos("track-clear-marks").map(|i| i + 1), pos("track-cut-marks"));
+    assert_eq!(pos("track-cut-marks").map(|i| i + 1), pos("help"));
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.select(0, 1).unwrap();
+    assert!(face.verb("track-cut-marks"));
+    assert_eq!(face.last_error.take(), Some(format!("track-cut-marks: {}", timeline_core::EditError::NoMarks)));
+    face.state.set_marks((Some(5), Some(20))).unwrap();
+    assert!(face.verb("track-cut-marks"));
+    assert_eq!(face.last_error.take(), Some(format!("track-cut-marks: {}", timeline_core::EditError::Straddle)));
+    assert_eq!(face.state.timeline.tracks, tl0.tracks);
+    face.state.set_marks((Some(10), Some(20))).unwrap();
+    assert!(face.verb("track-cut-marks"));
+    assert_eq!(face.last_error.take(), None);
+    let c = &tl0.tracks[0].clips;
+    assert_eq!(face.state.timeline.tracks[0].clips, vec![c[0], timeline_core::Clip { at: 15, ..c[2] }]);
+    assert_eq!(face.state.timeline.tracks[1], tl0.tracks[1]);
+    assert_eq!(face.state.undo_depth(), 3);
+    println!("striatrackcutmarks: marks 10..20 drop V1's B and close the span, the clip at 25 now at 15");
 }

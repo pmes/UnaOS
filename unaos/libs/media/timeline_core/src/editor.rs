@@ -10641,12 +10641,13 @@ impl EditorState {
             Some("track-clear-after") => (ph, i64::MAX),
             Some("track-clear-before") => (i64::MIN, ph),
             Some("track-clear-marks") => match self.timeline.marks { (Some(a), Some(b)) => (a, b), _ => return Some(Err(EditError::NoMarks)) }, // STRIATRACKCLEARMARKS (SR9380): the clips wholly between the in and out export marks; a missing mark refused by name
+            Some("track-cut-marks") => match self.timeline.marks { (Some(a), Some(b)) => (a, b), _ => return Some(Err(EditError::NoMarks)) }, // STRIATRACKCUTMARKS (SR9407): the marked span removed and closed on the one track (file tail); a missing mark refused by name
             _ => return None,
         };
         Some(match (w.next(), w.next()) {
-            (None, _) => self.clear_track_span(None, lo, hi),
+            (None, _) => self.track_span_word(v, None, lo, hi), // STRIATRACKCUTMARKS (SR9407): `track-cut-marks` cuts, the rest clear (file tail)
             (Some(n), None) => match n.parse::<usize>() {
-                Ok(t) => self.clear_track_span(Some(t), lo, hi),
+                Ok(t) => self.track_span_word(v, Some(t), lo, hi), // STRIATRACKCUTMARKS (SR9407): `track-cut-marks` cuts, the rest clear (file tail)
                 Err(_) => Err(EditError::TrackClear),
             },
             _ => Err(EditError::TrackClear),
@@ -11770,5 +11771,33 @@ impl EditorState {
             s.push_str(&v.text(true));
         }
         Some(s)
+// ---- STRIATRACKCUTMARKS (LEDGER SR9407): track-cut-marks through the one commit (named tail block) ----
+// `track-cut-marks [<row>]` removes the clips wholly between the in and out export marks on one track AND closes the span
+// (`Timeline::cut_track_span`) as ONE commit (none when nothing changes), then the selection cleared (indices shift). SR9359's
+// word fn owns the row form and SR9380's marks arm the `NoMarks` refusal; it routes this word here by its first word. The
+// target and the refusals are SR9321's: bare = the primary selection's track (none: `EditError::TrackClear`), `<n>` = row n.
+// Other tracks are not moved: sync with them is the user's choice, as the one-track words already are.
+impl EditorState {
+    /// STRIATRACKCUTMARKS: on track `track` (or the primary selection's track) the clips wholly inside `lo..=hi` removed and
+    /// the span closed, one commit; none when nothing changes.
+    pub fn cut_track_span(&mut self, track: Option<usize>, lo: i64, hi: i64) -> Result<(), EditError> {
+        let track = match track {
+            Some(t) => t,
+            None => self.selection.ok_or(EditError::TrackClear)?.0,
+        };
+        let tl = self.timeline.cut_track_span(track, lo, hi)?;
+        if tl != self.timeline {
+            self.commit(tl);
+            self.deselect();
+        }
+        Ok(())
+    }
+    /// STRIATRACKCUTMARKS: the span op of SR9359's word fn: `track-cut-marks` cuts, every other track-clear word clears.
+    fn track_span_word(&mut self, v: &str, track: Option<usize>, lo: i64, hi: i64) -> Result<(), EditError> {
+        if v.split_ascii_whitespace().next() == Some("track-cut-marks") {
+            self.cut_track_span(track, lo, hi)
+        } else {
+            self.clear_track_span(track, lo, hi)
+        }
     }
 }

@@ -490,6 +490,8 @@ pub enum EditError {
     OpacityKey, SameTrack, // STRIACLIPSTOTRACK (SR9381): `clips-to <label>` named the primary's own track (editor.rs tail)
     /// STRIACLIPCENTERMARKS (SR9390): `clip-center-marks` with the in or out mark unset.
     CenterMarks,
+    /// STRIATRACKCUTMARKS (SR9407): `track-cut-marks` with a clip of the track straddling the in or the out mark.
+    Straddle,
 }
 
 impl core::fmt::Display for EditError {
@@ -557,6 +559,7 @@ impl core::fmt::Display for EditError {
             EditError::NoGap => "no gap beside the selected clip to fill",
             EditError::Attrs => "attrs: attrs-copy one selected clip, then attrs-paste onto selected clips (gain, fades, opacity)", // STRIAATTRSCLIP (SR9358)
             EditError::CenterMarks => "clip-center-marks needs the in and out marks",
+            EditError::Straddle => "a clip straddles a mark: closing the span would cut it",
         })
     }
 }
@@ -7964,5 +7967,38 @@ impl ClipAttrs {
             }
         }
         s
+
+// ---- STRIATRACKCUTMARKS (LEDGER SR9407): one track's marked span removed and closed (named tail block) ----
+// `cut_track_span(track, lo, hi)` removes, on `track`, the clips wholly inside `lo..=hi` through SR9359's
+// `clear_track_span` (THE removal rule: the joins on their cuts go with them), then moves every later clip of that track
+// (`at >= hi`) earlier by `hi - lo` on `move_pair`'s road: a bare copy, ONE `move_many`, the transitions and explicit audio
+// crossfades carried by ONE `retarget_transitions`, then `validate`. A clip straddling `lo` or `hi` refuses the whole op
+// (`EditError::Straddle`): closing the span would cut it. After that refusal every remaining clip ends at or before `lo`
+// or starts at or after `hi`, so the shift cannot overlap. Every other track stays byte-identical (its clips do not move;
+// the matcher finds each cut at distance 0). A to-black at `lo` / from-black at `hi` the close would butt is refused
+// `Transition` by the matcher. Owed: NLE-TRACK-CUT-MARKS-SPLIT, NLE-TRACK-CUT-MARKS-SYNC.
+impl Timeline {
+    /// STRIATRACKCUTMARKS: `track` without the clips wholly inside `lo..=hi` and the span closed (the later clips moved
+    /// earlier by `hi - lo`); `EditError::NoTrack` past the end, `EditError::Straddle` when a clip crosses `lo` or `hi`.
+    pub fn cut_track_span(&self, track: usize, lo: i64, hi: i64) -> Result<Timeline, EditError> {
+        let tr = self.tracks.get(track).ok_or(EditError::NoTrack)?;
+        if tr.clips.iter().any(|c| [lo, hi].iter().any(|&t| c.at < t && t < c.end())) {
+            return Err(EditError::Straddle);
+        }
+        let cleared = self.clear_track_span(track, lo, hi)?;
+        let later: Vec<(usize, usize)> =
+            cleared.tracks[track].clips.iter().enumerate().filter(|(_, c)| c.at >= hi).map(|(i, _)| (track, i)).collect();
+        if later.is_empty() {
+            return Ok(cleared);
+        }
+        let mut bare = cleared.clone();
+        for t in &mut bare.tracks {
+            t.transitions.clear();
+        }
+        bare.audio_xfades.clear();
+        let mut tl = bare.move_many(&later, lo.saturating_sub(hi))?;
+        tl.retarget_transitions(&cleared)?;
+        tl.validate()?;
+        Ok(tl)
     }
 }
