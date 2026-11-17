@@ -6381,4 +6381,39 @@ fn striamarkselection_marks_span_and_shown_clip() {
     assert_eq!(st.verb("mark-clip"), Some(Err(EditError::NoClip)));
     assert_eq!(st.timeline.marks, m);
     println!("striamarkselection: mark-selection -> (5, 25); mark-clip at 7 -> (5, 11), at 2 -> (0, 10); gap / end -> NoClip");
+
+// ---- STRIACROPMARKS (LEDGER SR9275): every clip cropped to the export marks (named tail block) ----
+
+/// Over `base()` (V1 A[0,10)@0, B[20,30)@10): marks 12..18 lift A (wholly before) and trim B to both marks; one out mark
+/// at 5 trims A and lifts B; marks 0..20 change nothing (`NoClip`); no mark is `NoMarks`; a dissolve on the A|B cut and
+/// an in mark at 10 refuse the lift of A by the lift's own error (`Transition`).
+#[test]
+fn striacropmarks_crops_to_the_marks() {
+    use timeline_core::TransitionKind;
+    let (tl, a, b) = base();
+    let mid = tl.set_marks((Some(12), Some(18))).unwrap().crop_to_marks().unwrap();
+    assert_eq!(mid.tracks[0].clips, vec![Clip::new(b, 22, 28, 12)]);
+    let head = tl.set_marks((None, Some(5))).unwrap().crop_to_marks().unwrap();
+    assert_eq!(head.tracks[0].clips, vec![Clip::new(a, 0, 5, 0)]);
+    assert_eq!(tl.set_marks((Some(0), Some(20))).unwrap().crop_to_marks(), Err(EditError::NoClip));
+    assert_eq!(tl.crop_to_marks(), Err(EditError::NoMarks));
+    let dec = tl.add_transition(0, 10, TransitionKind::Dissolve, 4).unwrap();
+    assert_eq!(dec.set_marks((Some(10), None)).unwrap().crop_to_marks(), Err(EditError::Transition));
+    println!("striacropmarks: marks 12..18 -> B[22,28)@12; out 5 -> A[0,5)@0");
+}
+
+/// The editor word is ONE commit: `crop-marks` pushes one undo step, drops the selection, and `undo` restores the timeline.
+#[test]
+fn striacropmarks_word_is_one_undo_step() {
+    use timeline_core::editor::EditorState;
+    let (tl, _, _) = base();
+    let mut st = EditorState::new(tl.set_marks((Some(12), Some(18))).unwrap());
+    st.select(0, 1).unwrap();
+    let (before, d0) = (st.timeline.clone(), st.undo_depth());
+    assert_eq!(st.verb("crop-marks"), Some(Ok(())));
+    assert_eq!(st.undo_depth(), d0 + 1);
+    assert_eq!((st.timeline.tracks[0].clips.len(), st.selection), (1, None));
+    assert!(st.undo());
+    assert_eq!(st.timeline, before);
+    println!("striacropmarks: one word, one undo step");
 }

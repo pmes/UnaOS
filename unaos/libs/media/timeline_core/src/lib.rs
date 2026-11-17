@@ -6775,5 +6775,36 @@ impl Timeline {
         t.clips.remove(idx + 1);
         tl.validate()?;
         Ok(tl)
+
+// ---- STRIACROPMARKS (LEDGER SR9275): every clip cropped to the export marks (named tail block) ----
+// NLE-TRIM-MARKS-LIFT. The parent's `Timeline::trim_to_marks` over every clip (its `NoClip`, "no edge moved", is the
+// unchanged value), then on THAT working value every clip lying wholly outside the marks (ending at or before the in
+// mark, or starting at or after the out mark) is lifted by `Timeline::lift_many`: a decorated edge refuses the whole
+// edit by the lift's own error. One mark set: only that side is cropped. Trims keep clip order and count, so the
+// indices read off the trimmed value are the ones `lift_many` takes.
+
+impl Timeline {
+    /// The timeline cropped to the export marks: every clip trimmed to them, every clip wholly outside lifted.
+    /// Refused: neither mark set (`EditError::NoMarks`); nothing trimmed and nothing lifted (`EditError::NoClip`); any
+    /// trim or lift op's own error.
+    pub fn crop_to_marks(&self) -> Result<Timeline, EditError> {
+        let (a, b) = self.marks;
+        let (tl, trimmed) = match self.trim_to_marks(&[]) {
+            Ok(tl) => (tl, true),
+            Err(EditError::NoClip) => (self.clone(), false),
+            Err(e) => return Err(e),
+        };
+        let mut picks: Vec<(usize, usize)> = Vec::new();
+        for (t, tr) in tl.tracks.iter().enumerate() {
+            for (i, c) in tr.clips.iter().enumerate() {
+                if a.is_some_and(|a| c.end() <= a) || b.is_some_and(|b| c.at >= b) {
+                    picks.push((t, i));
+                }
+            }
+        }
+        if picks.is_empty() {
+            return if trimmed { Ok(tl) } else { Err(EditError::NoClip) };
+        }
+        tl.lift_many(&picks)
     }
 }

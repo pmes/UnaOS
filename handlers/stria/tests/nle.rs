@@ -21555,4 +21555,44 @@ fn striasnapshotpick_face_words_keys_help() {
         assert_ne!(row.1, w, "{w}: a phrase, not the word");
     }
     println!("striasnapshotpick: bare keep snap-1, Ctrl+Shift+S snap-2, Meta+Shift+R restores snap-2; help rows for both chords");
+
+// ---- STRIACROPMARKS (LEDGER SR9275): `crop-marks` on the transport and the trim / crop chords (named tail block) ----
+
+/// `crop-marks` is a VERBS word right before `help`; with marks 5..15 the chord `Ctrl+Shift+T` crops every track to
+/// A[18,23)@5 B[0,5)@10 (the A at 25 lifted) as ONE undo step; `Ctrl+t` on a fresh face only trims; the keys help names
+/// both chords of each word with its phrase.
+#[test]
+fn striacropmarks_face_word_and_chords() {
+    use stria::nle_face::{EditorState, Face, KEYS, PixelOrder, VERBS, help_phrase, help_rows, synth_fixture};
+    let pos = |w: &str| VERBS.iter().position(|v| *v == w);
+    assert!(pos("crop-marks").is_some_and(|i| Some(i + 1) == pos("help")));
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    assert!(face.verb("crop-marks"));
+    assert_eq!(face.last_error.take().as_deref(), Some("crop-marks: no in or out mark is set"));
+    face.state.set_marks((Some(5), Some(15))).unwrap();
+    let d0 = face.state.undo_depth();
+    assert!(face.on(&bandy::SMessage::BrowserKey("Ctrl+Shift+T".into())));
+    assert_eq!(face.last_error.take(), None);
+    assert_eq!(face.state.undo_depth(), d0 + 1);
+    for t in 0..2 {
+        let c = &face.state.timeline.tracks[t].clips;
+        assert_eq!(c.len(), 2, "track {t}: the clip wholly after the out mark is lifted");
+        assert_eq!(((c[0].src_in, c[0].at), (c[1].src_out, c[1].end())), ((18, 5), (5, 15)));
+    }
+    let (tl1, src1) = synth_fixture();
+    let mut trim = Face::new(EditorState::new(tl1), src1, (320, 160), PixelOrder::Rgba, false);
+    trim.state.set_marks((Some(5), Some(15))).unwrap();
+    assert!(trim.on(&bandy::SMessage::BrowserKey("Ctrl+t".into())));
+    assert_eq!(trim.last_error.take(), None);
+    assert_eq!((trim.state.timeline.tracks[0].clips.len(), trim.state.timeline.tracks[0].clips[2].at), (3, 25), "trim lifts nothing");
+    let rows = help_rows();
+    for (c, m, w) in [("Ctrl+t", "Meta+t", "trim-marks"), ("Ctrl+Shift+T", "Meta+Shift+T", "crop-marks")] {
+        assert!(KEYS.contains(&(c, w)) && KEYS.contains(&(m, w)), "{w}");
+        let row = rows.iter().find(|r| r.0.split(" / ").any(|k| k == c)).expect("a help row");
+        assert!(row.0.split(" / ").any(|k| k == m), "{:?}", row.0);
+        assert_eq!(row.1, help_phrase(w));
+        assert_ne!(row.1, w, "{w}: a phrase, not the word");
+    }
+    println!("striacropmarks face: marks 5..15 -> A[18,23)@5 B[0,5)@10, A@25 lifted; chords Ctrl+t / Ctrl+Shift+T");
 }
