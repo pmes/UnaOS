@@ -306,7 +306,7 @@ impl EditorState {
 /// NLE6KEYSLABELS (rmbp-ledger B968): `zoom0` puts the zoom back to [`ZOOM_DEFAULT`] (the kernel's `0` key).
 impl EditorState {
     pub fn verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
-        let ph = self.playhead; if let Some(r) = self.opacity_key_verb(v) { return Some(r); } if let Some(r) = self.opacity_verb(v) { return Some(r); } if let Some(r) = self.source_verb(v) { return Some(r); } if let Some(r) = self.size_verb(v) { return Some(r); } if let Some(r) = self.look_verb(v) { return Some(r); } if let Some(r) = self.insert_verb(v) { return Some(r); } // STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` (file tail); STRIAOPACITY (SR868): `opacity <pct>` (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` (file tail); NLESIZEPOLICYUI (SR402): the `size` words (file tail); STRIAINSERTOVERWRITE (SR852): insert / overwrite (file tail); STRIASOURCEVIEWER (SR9045): the source monitor's words (file tail)
+        let ph = self.playhead; if let Some(r) = self.replace_verb(v) { return Some(r); } if let Some(r) = self.opacity_key_verb(v) { return Some(r); } if let Some(r) = self.opacity_verb(v) { return Some(r); } if let Some(r) = self.source_verb(v) { return Some(r); } if let Some(r) = self.size_verb(v) { return Some(r); } if let Some(r) = self.look_verb(v) { return Some(r); } if let Some(r) = self.insert_verb(v) { return Some(r); } // STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` (file tail); STRIAOPACITY (SR868): `opacity <pct>` (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` (file tail); NLESIZEPOLICYUI (SR402): the `size` words (file tail); STRIAINSERTOVERWRITE (SR852): insert / overwrite (file tail); STRIASOURCEVIEWER (SR9045): the source monitor's words (file tail); STRIACLIPREPLACE (SR9257): `replace` (file tail)
         Some(match v {
             "prev" => {
                 self.nudge(-1);
@@ -1723,5 +1723,136 @@ mod striasourcekept_tests {
         let mut none = state();
         assert_eq!(none.open_source_mon(), Ok(()));
         assert_eq!(none.source, None);
+    }
+}
+
+// ---- STRIACLIPREPLACE (LEDGER SR9257): replace the selected clip's source with the loaded one (named tail block) ----
+// `replace` rides THE verb dispatch both faces call: the selected clip's reel becomes the source monitor's
+// ([`EditorState::source`], SR9045), read from the monitor's in mark when set, else its source playhead; the clip keeps
+// its position, length and every other field (gain, fades, opacity, its opacity points as they are: NLE-CLIP-REPLACE-KEYS
+// owed). ONE commit through `commit` (one undo step). Refused by name, nothing committed: no clip selected
+// `EditError::NoClip`; nothing loaded `EditError::NoSource`; the clip's track kind not among the kinds the monitor lays
+// (`SourceMon::kinds`, the rule `drop_source` / `source_tracks` read) `EditError::NoTrack`; too little material after the
+// start `EditError::OutOfSource` (the model's own `Timeline::validate`). The monitor's out mark is not read: the length
+// is the clip's.
+impl EditorState {
+    /// STRIACLIPREPLACE: the selected clip shows the loaded source from its in mark (else its playhead), ONE commit.
+    pub fn replace_clip(&mut self) -> Result<(), EditError> {
+        let (track, idx) = self.selection.ok_or(EditError::NoClip)?;
+        let c = self.selected().ok_or(EditError::NoClip)?;
+        let m = self.source.clone().ok_or(EditError::NoSource)?;
+        let kind = self.timeline.tracks.get(track).ok_or(EditError::NoTrack)?.kind;
+        if !m.kinds.contains(&kind) {
+            return Err(EditError::NoTrack);
+        }
+        let a = m.marks.0.unwrap_or(m.at);
+        let mut tl = self.timeline.clone();
+        tl.tracks[track].clips[idx] = Clip { src: m.src, src_in: a, src_out: a + (c.src_out - c.src_in), ..c };
+        tl.validate()?;
+        self.commit(tl);
+        Ok(())
+    }
+    /// STRIACLIPREPLACE: the bare word `replace`; any other word is not this verb.
+    fn replace_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
+        (v.trim() == "replace").then(|| self.replace_clip())
+    }
+}
+
+#[cfg(test)]
+mod striaclipreplace_tests {
+    use super::*;
+    use crate::{Kind, SourceId};
+
+    /// V1: A 13..23 at 0, B 0..10 at 10; A1: A 13..23 at 0. A and B 50 ticks, C 50 ticks on no track.
+    fn state() -> EditorState {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        let b = tl.add_source("B", 50);
+        tl.add_source("C", 50);
+        tl.add_track(Kind::Video);
+        tl.add_track(Kind::Audio);
+        tl.tracks[0].clips = alloc::vec![Clip::new(a, 13, 23, 0), Clip::new(b, 0, 10, 10)];
+        tl.tracks[1].clips = alloc::vec![Clip::new(a, 13, 23, 0)];
+        EditorState::new(tl)
+    }
+
+    /// B loaded at source tick 30: the selected A clip on V1 becomes B 30..40 at 0, its gain / fades / opacity kept; ONE
+    /// undo step, and undo puts A back.
+    #[test]
+    fn striaclipreplace_swaps_source_keeps_the_rest() {
+        let mut st = state();
+        let c0 = Clip::new(SourceId(0), 13, 23, 0).gained(-600).faded(2, 3).with_opacity(60);
+        st.timeline.tracks[0].clips[0] = c0;
+        let tl0 = st.timeline.clone();
+        st.select(0, 0).unwrap();
+        assert_eq!(st.verb("source B"), Some(Ok(())));
+        st.source_seek(30).unwrap();
+        let depth = st.undo_depth();
+        assert_eq!(st.verb("replace"), Some(Ok(())));
+        let c = st.timeline.tracks[0].clips[0];
+        assert_eq!((c.src, c.src_in, c.src_out, c.at), (SourceId(1), 30, 40, 0));
+        assert_eq!(c, Clip { src: SourceId(1), src_in: 30, src_out: 40, ..c0 });
+        assert_eq!(st.timeline.tracks[0].clips[1], tl0.tracks[0].clips[1], "the neighbour untouched");
+        assert_eq!(st.timeline.tracks[1], tl0.tracks[1], "A1 untouched");
+        assert_eq!(st.undo_depth(), depth + 1);
+        assert!(st.undo());
+        assert_eq!(st.timeline.tracks, tl0.tracks);
+    }
+
+    /// The monitor's in mark beats its playhead; the out mark is not read (the length is the clip's).
+    #[test]
+    fn striaclipreplace_in_mark_beats_playhead() {
+        let mut st = state();
+        st.select(0, 0).unwrap();
+        assert_eq!(st.verb("source B"), Some(Ok(())));
+        st.source_seek(5).unwrap();
+        assert_eq!(st.verb("src-in"), Some(Ok(())));
+        st.source_seek(20).unwrap();
+        assert_eq!(st.verb("src-out"), Some(Ok(())));
+        st.source_seek(40).unwrap();
+        assert_eq!(st.verb("replace"), Some(Ok(())));
+        let c = st.timeline.tracks[0].clips[0];
+        assert_eq!((c.src, c.src_in, c.src_out, c.at), (SourceId(1), 5, 15, 0));
+    }
+
+    /// Refused by name, nothing committed: no selection, nothing loaded, an audio clip under a video-only reel, a reel on
+    /// no track (no kinds), too little material after the start.
+    #[test]
+    fn striaclipreplace_refusals_by_name() {
+        let mut st = state();
+        let tl0 = st.timeline.clone();
+        st.deselect();
+        assert_eq!(st.verb("source B"), Some(Ok(())));
+        assert_eq!(st.verb("replace"), Some(Err(EditError::NoClip)));
+        assert_eq!(st.verb("unload"), Some(Ok(())));
+        st.select(0, 0).unwrap();
+        assert_eq!(st.verb("replace"), Some(Err(EditError::NoSource)));
+        assert_eq!(st.verb("source B"), Some(Ok(())));
+        st.select(1, 0).unwrap();
+        assert_eq!(st.verb("replace"), Some(Err(EditError::NoTrack)), "B lays video only; A1 is audio");
+        assert_eq!(st.verb("source C"), Some(Ok(())));
+        st.select(0, 0).unwrap();
+        assert_eq!(st.verb("replace"), Some(Err(EditError::NoTrack)), "C on no track: no kinds");
+        assert_eq!(st.verb("source B"), Some(Ok(())));
+        st.source_seek(45).unwrap();
+        assert_eq!(st.verb("replace"), Some(Err(EditError::OutOfSource)), "45 + 10 > 50");
+        st.source_seek(40).unwrap();
+        assert_eq!(st.verb("src-in"), Some(Ok(())));
+        assert_eq!(st.verb("replace"), Some(Ok(())), "40 + 10 = 50 fits");
+        assert_eq!(st.timeline.tracks[0].clips[0].src_out, 50);
+        assert_eq!(st.undo_depth(), 1);
+        assert!(st.undo());
+        assert_eq!(st.timeline.tracks, tl0.tracks);
+    }
+
+    /// `replace` with an argument is not this verb: nothing is replaced.
+    #[test]
+    fn striaclipreplace_bare_word_only() {
+        let mut st = state();
+        st.select(0, 0).unwrap();
+        assert_eq!(st.verb("source B"), Some(Ok(())));
+        let tl0 = st.timeline.clone();
+        assert!(!matches!(st.verb("replace B"), Some(Ok(()))));
+        assert_eq!(st.timeline, tl0);
     }
 }

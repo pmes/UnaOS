@@ -523,6 +523,7 @@ fn transport() -> TetraNode {
         button("opacity-", "Opacity -"), button("opacity+", "Opacity +"), button("opacity-key", "Key"), button("opacity-unkey", "Unkey"), // STRIAOPACITYKEYSFACE (SR9085): the opacity point at the playhead set / cleared (THE `opacity-key` / `opacity-unkey` verbs); STRIAOPACITYFACE (SR898): the selected clips' opacity 10 % down / up (THE `opacity-` / `opacity+` verbs)
         button("insert", "Insert"), button("overwrite", "Overwrite"), // STRIAINSERTOVERWRITE (SR852): the selected clip's source range at the playhead, rippling / over its track
         button("source", "Source"), button("src-prev", "Src <"), button("src-next", "Src >"), button("src-in", "Src In"), button("src-out", "Src Out"), button("unload", "Unload"), // STRIASOURCEVIEWER (SR9045): the source monitor (load the selected clip's reel, step, mark, unload)
+        button("replace", "Replace"), // STRIACLIPREPLACE (SR9257): the selected clip shows the loaded source from its in mark / playhead (THE `replace` verb)
         button("help", "?"), // NLE5DKEYSHELPBUTTON (SR765): the keys help overlay on / off (THE `help` verb, like `?`)
     ])
 }
@@ -954,7 +955,7 @@ mod striaopacitykeysface_tests {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
         let n = ids.len();
-        assert_eq!(&ids[n - 11..n - 8], &["opacity-key".to_string(), "opacity-unkey".to_string(), "insert".to_string()]); // merge of exec-rmbp-striasourcekept (SR852 / SR9045): the source words now sit between the opacity pair and help
+        assert_eq!(&ids[n - 12..n - 9], &["opacity-key".to_string(), "opacity-unkey".to_string(), "insert".to_string()]); // merge of exec-rmbp-striasourcekept (SR852 / SR9045): the source words now sit between the opacity pair and help
         let errors = drive(&mut face, "opacity-unkey");
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(face.message_text().as_deref(), Some("opacity key cleared at 12"));
@@ -981,7 +982,7 @@ mod striainsertoverwrite_tests {
     fn striainsertoverwrite_buttons_and_token() {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
-        assert_eq!(ids[ids.len() - 9..], ["insert", "overwrite", "source", "src-prev", "src-next", "src-in", "src-out", "unload", "help"]); // STRIASOURCEVIEWER (SR9045): the source monitor's six buttons before help
+        assert_eq!(ids[ids.len() - 10..], ["insert", "overwrite", "source", "src-prev", "src-next", "src-in", "src-out", "unload", "replace", "help"]); // STRIACLIPREPLACE (SR9257): `replace` before help; STRIASOURCEVIEWER (SR9045): the source monitor's six buttons before help
         let mut f = face();
         let a1 = f.state.timeline.tracks[1].clone();
         let errors = drive(&mut f, "at:12:0,ruler:15,insert");
