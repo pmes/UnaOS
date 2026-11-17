@@ -26187,3 +26187,45 @@ fn striatrackcutsplit_face_word() {
     assert_eq!(face.state.undo_depth(), 2);
     println!("striatrackcutsplit: marks 5..20 split A at 5, drop B, the clip at 25 now at 10");
 }
+
+// ---- STRIAMARKERSELKEY (LEDGER SR9442): GTK's Ctrl+Alt+Shift+L sends marker-selection (named tail block) ----
+
+/// GTK's `Ctrl+Alt+Shift+L` (a `BrowserKey`, never text) sends SR9418's `marker-selection` through the VERBS road: a
+/// marker at every unmarked selected clip start (all tracks) as ONE undo step, the note names the count; nothing selected
+/// and again are refused; the chord's help row carries the word's phrase; while the help shows the chord only dismisses it.
+#[test]
+fn striamarkerselkey_chord_marks_selected_starts() {
+    let (tl, src) = synth_fixture();
+    let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+    let chord = "Ctrl+Alt+Shift+L";
+    assert!(!f.on(&bandy::SMessage::BrowserText(chord.into())), "a chord is a key name, not text");
+    f.state.select(0, 0).unwrap();
+    assert!(f.verb("help") && f.help_shown());
+    assert!(f.on(&bandy::SMessage::BrowserKey(chord.into())));
+    assert!(!f.help_shown(), "the chord only dismisses the help");
+    assert!(f.state.timeline.markers.is_empty(), "a dismissing key is not applied");
+    f.state.deselect();
+    assert!(f.on(&bandy::SMessage::BrowserKey(chord.into())));
+    assert_eq!(f.last_error.take().as_deref(), Some("marker-selection: nothing selected"));
+    assert_eq!(f.state.undo_depth(), 0, "a refusal is no undo step");
+    f.state.select(0, 0).unwrap();
+    f.state.select_add(1, 2).unwrap();
+    assert!(f.on(&bandy::SMessage::BrowserKey(chord.into())));
+    assert_eq!(f.last_error.take(), None);
+    assert_eq!(f.note.take().as_deref(), Some("marker-selection: 2 markers added"));
+    let got: Vec<(i64, String)> = f.state.timeline.markers.iter().map(|m| (m.at, m.name.clone())).collect();
+    assert_eq!(got, vec![(0, "M1".to_string()), (25, "M2".to_string())]);
+    assert_eq!(f.state.undo_depth(), 1);
+    assert!(f.dirty(), "the chord's word edits the document");
+    assert!(f.on(&bandy::SMessage::BrowserKey(chord.into())));
+    assert_eq!(f.last_error.take().as_deref(), Some("marker-selection: every selected clip start is marked"));
+    assert_eq!(f.state.undo_depth(), 1, "a refusal is no undo step");
+    assert!(KEYS.contains(&(chord, "marker-selection")));
+    assert!(VERBS.contains(&"marker-selection"));
+    let p = help_phrase("marker-selection");
+    assert!(!p.is_empty() && p != "marker-selection", "a phrase, not the word");
+    let rows = help_rows();
+    let row = rows.iter().find(|r| r.0.split(" / ").any(|x| x == chord)).expect("a help row");
+    assert_eq!(row.1, p);
+    println!("striamarkerselkey: Ctrl+Alt+Shift+L -> V1#0 + A1#2 -> 2 markers (M1 M2), again refused; help rows={}", rows.len());
+}
