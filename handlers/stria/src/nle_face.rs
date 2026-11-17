@@ -448,7 +448,7 @@ impl Face {
             self.state.seek(d.origin_tick + d.delta);
             return true;
         }
-        if let Err(e) = d.finish(&mut self.state) {
+        if let Err(e) = d.finish(&mut self.state).inspect(|_| self.drag_move_note(&d)) { // STRIAMOVENOTEDRAG (SR9443): a move drag that lands on another row leaves the move note (file tail)
             self.last_error = Some(format!("drag: {e}"));
         }
         true
@@ -3217,4 +3217,22 @@ fn move_note(word: &str, tl: &Timeline, set: &[(usize, usize)]) -> String {
 fn move_note_label(tl: &Timeline, t: usize) -> Option<String> {
     let k = if tl.tracks.get(t)?.kind == Kind::Video { "V" } else { "A" };
     Some(format!("{k}{}", tl.track_number(t)?))
+}
+
+// ---- STRIAMOVENOTEDRAG (LEDGER SR9443): a move drag's note (named tail block) ----
+// NLE-MOVE-TRACKS-NOTE-DRAG. `Face::release` hands a committed drag here (a refusal never arrives: its `drag: <EditError>`
+// line is unchanged). A move drag released on another row (one clip through `move_selected`, a set through
+// `move_set_rows`; both rebuild the selection on the landing spots) leaves STRIAMOVEHOPNOTE's note under the word `move`:
+// `move: 1 clip to V2` / `move: <n> clips to V2` / `move: <n> clips moved`, and clears a stale `last_error`. A drag that
+// stays on its rows, a trim, slip, slide or marquee leaves no note.
+
+impl Face {
+    /// STRIAMOVENOTEDRAG: the note for the committed drag `d`; see the block comment.
+    fn drag_move_note(&mut self, d: &Drag) {
+        if d.kind != DragKind::Move || d.to_track == d.track {
+            return;
+        }
+        self.last_error = None;
+        self.note = Some(move_note("move", &self.state.timeline, &self.state.set));
+    }
 }
