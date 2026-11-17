@@ -517,7 +517,7 @@ fn transport() -> TetraNode {
         button("in", "Range In"), button("out", "Range Out"), // NLE5DEXPORTRANGE (SR717): the export range's marks at the playhead
         button("kind", "Kind"), button("ease", "Ease"), // NLETRANSITIONFACE (SR691): the selected transition's kind / ease cycle
         button("slip-", "Slip -"), button("slip+", "Slip +"), button("slide-", "Slide -"), button("slide+", "Slide +"), // NLE3ESLIPFACE (SR737): one-frame slip / slide of the selected clip
-        button("link", "Link"), button("unlink", "Unlink"), button("alone", "Alone"), // STRIACLIPLINK (SR863): link / unlink the selected clips' group; STRIALINKMORE (SR967): `alone` keeps the primary without its mates
+        button("link", "Link"), button("unlink", "Unlink"), button("alone", "Alone"), button("select-linked", "Sel Linked"), // STRIACLIPLINK (SR863): link / unlink the selected clips' group; STRIALINKMORE (SR967): `alone` keeps the primary without its mates; STRIALINKSELECT (SR9355): `select-linked` brings them back
         button("help", "?"), // NLE5DKEYSHELPBUTTON (SR765): the keys help overlay on / off (THE `help` verb, like `?`)
     ])
 }
@@ -933,7 +933,7 @@ mod striacliplink_tests {
         let TetraNode::VStack(top) = editor_tree() else { panic!("not a VStack") };
         let TetraNode::HStack(row) = &top[1] else { panic!("no transport row") };
         let ids: Vec<&str> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.as_str(), _ => "" }).collect();
-        assert_eq!(&ids[ids.len() - 3..], ["unlink", "alone", "help"]);
+        assert_eq!(&ids[ids.len() - 4..], ["unlink", "alone", "select-linked", "help"]);
     }
 }
 
@@ -963,6 +963,37 @@ mod strialinkmore_tests {
         let TetraNode::VStack(top) = editor_tree() else { panic!("not a VStack") };
         let TetraNode::HStack(row) = &top[1] else { panic!("no transport row") };
         let ids: Vec<&str> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.as_str(), _ => "" }).collect();
-        assert_eq!(&ids[ids.len() - 2..], ["alone", "help"]);
+        assert_eq!(&ids[ids.len() - 3..], ["alone", "select-linked", "help"]);
+    }
+}
+
+// ---- STRIALINKSELECT (LEDGER SR9355): the `select-linked` button through `--do` (named tail block) ----
+#[cfg(test)]
+mod strialinkselect_tests {
+    use super::*;
+
+    /// `--do select-linked` with nothing selected names its refusal; after `alone` on a linked pair it brings the mate
+    /// back with no undo step; the `Sel Linked` button sits before `help`.
+    #[test]
+    fn strialinkselect_button() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let errors = drive(&mut f, "select-linked");
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert!(errors[0].contains("no such clip"), "{errors:?}");
+        f.state.select(0, 0).unwrap();
+        f.state.select_add(1, 0).unwrap();
+        assert!(drive(&mut f, "link").is_empty());
+        f.state.select(0, 0).unwrap();
+        assert!(drive(&mut f, "alone").is_empty());
+        assert_eq!(f.state.set, vec![(0, 0)]);
+        let errors = drive(&mut f, "select-linked");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!((f.state.selection, f.state.set.clone()), (Some((0, 0)), vec![(0, 0), (1, 0)]));
+        assert_eq!(f.state.undo_depth(), 1, "link only: select-linked is no edit");
+        let TetraNode::VStack(top) = editor_tree() else { panic!("not a VStack") };
+        let TetraNode::HStack(row) = &top[1] else { panic!("no transport row") };
+        let pairs: Vec<(&str, &str)> = row.iter().map(|b| match b { TetraNode::Button { id, label, .. } => (id.as_str(), label.as_str()), _ => ("", "") }).collect();
+        assert_eq!(&pairs[pairs.len() - 2..], [("select-linked", "Sel Linked"), ("help", "?")]);
     }
 }

@@ -627,3 +627,31 @@ fn strialinkmore_alone_on_an_unlinked_clip_keeps_it() {
     assert_eq!((st.selection, st.set.clone()), (Some((1, 1)), vec![(1, 1)]), "the primary is the last added");
     assert_eq!((&st.timeline, st.undo_depth()), (&tl, 0));
 }
+
+// ---- STRIALINKSELECT (LEDGER SR9355): `select-linked` grows the set by its link mates, no edit (named tail block) ----
+
+#[test]
+fn strialinkselect_grows_the_set_by_the_mates() {
+    let tl = strialinkmore_linked();
+    let mut st = EditorState::new(tl.clone());
+    assert_eq!(st.verb("select-linked"), Some(Err(EditError::NoClip)), "nothing selected");
+    st.select(0, 1).unwrap();
+    assert_eq!(st.verb("alone"), Some(Ok(())));
+    assert_eq!(st.set, vec![(0, 1)]);
+    assert_eq!(st.verb("select-linked"), Some(Ok(())));
+    assert_eq!((st.selection, st.set.clone()), (Some((0, 1)), vec![(0, 1), (1, 1)]), "the mate is back, the primary kept");
+    assert_eq!((&st.timeline, st.undo_depth()), (&tl, 0), "a selection word: no edit, no undo step");
+    assert_eq!(st.verb("select-linked"), Some(Err(EditError::NoLink)), "a whole group gains nothing");
+    assert_eq!(st.set, vec![(0, 1), (1, 1)]);
+}
+
+#[test]
+fn strialinkselect_unlinked_refuses() {
+    let tl = striacliplink_base();
+    let mut st = EditorState::new(tl.clone());
+    st.select(0, 1).unwrap();
+    assert_eq!(st.verb("select-linked"), Some(Err(EditError::NoLink)));
+    assert_eq!((st.selection, st.set.clone()), (Some((0, 1)), vec![(0, 1)]));
+    assert_eq!((&st.timeline, st.undo_depth()), (&tl, 0));
+    assert_eq!(EditError::NoLink.to_string(), "nothing linked to the selection to add");
+}

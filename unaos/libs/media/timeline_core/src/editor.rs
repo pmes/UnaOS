@@ -305,7 +305,7 @@ impl EditorState {
 /// NLE6KEYSLABELS (rmbp-ledger B968): `zoom0` puts the zoom back to [`ZOOM_DEFAULT`] (the kernel's `0` key).
 impl EditorState {
     pub fn verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
-        let ph = self.playhead; if let Some(r) = self.link_verb(v) { return Some(r); } if let Some(r) = self.alone_verb(v) { return Some(r); } if let Some(r) = self.size_verb(v) { return Some(r); } if let Some(r) = self.look_verb(v) { return Some(r); } // STRIACLIPLINK (SR863): `link` / `unlink` (file tail); STRIALINKMORE (SR967): `alone` (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` (file tail); NLESIZEPOLICYUI (SR402): the `size` words (file tail)
+        let ph = self.playhead; if let Some(r) = self.link_verb(v) { return Some(r); } if let Some(r) = self.alone_verb(v) { return Some(r); } if let Some(r) = self.select_linked_verb(v) { return Some(r); } if let Some(r) = self.size_verb(v) { return Some(r); } if let Some(r) = self.look_verb(v) { return Some(r); } // STRIACLIPLINK (SR863): `link` / `unlink` (file tail); STRIALINKMORE (SR967): `alone` (file tail); STRIALINKSELECT (SR9355): `select-linked` (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` (file tail); NLESIZEPOLICYUI (SR402): the `size` words (file tail)
         Some(match v {
             "prev" => {
                 self.nudge(-1);
@@ -722,5 +722,27 @@ impl EditorState {
     /// The `alone` word of [`EditorState::verb`]; `None` for any other word.
     fn alone_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
         (v == "alone").then(|| self.select_alone())
+    }
+}
+
+// ---- STRIALINKSELECT (LEDGER SR9355): the select-linked word, the selection grown by its link mates (named tail block) ----
+// The inverse of `alone`: the set gains every mate of every clip in it through ONE call of `add_mates` (the road `select`
+// and `select_add` take), so after `alone` the group comes back without a fresh select. A selection word: no commit, no
+// undo step, the document untouched; the primary stays primary. Refused `NoClip` with nothing selected, `NoLink` when the
+// set gains nothing (no clip in it linked, or its groups already whole). No key (owed NLE-SELECT-LINKED-KEY).
+impl EditorState {
+    /// STRIALINKSELECT: the set grown by every member's link mates; refused `NoClip` / `NoLink`.
+    pub fn select_linked(&mut self) -> Result<(), EditError> {
+        self.selection.ok_or(EditError::NoClip)?;
+        let n = self.set.len();
+        self.add_mates();
+        if self.set.len() == n {
+            return Err(EditError::NoLink);
+        }
+        Ok(())
+    }
+    /// The `select-linked` word of [`EditorState::verb`]; `None` for any other word.
+    fn select_linked_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
+        (v == "select-linked").then(|| self.select_linked())
     }
 }
