@@ -1088,3 +1088,29 @@ fn striamovetrackshop_delta_frees_the_spot() {
     }
     println!("striamovetrackshop: V1 -> V2 +60 past the taken 0..50, one step; +10 Overlap, B alone Transition, -70 Negative");
 }
+
+// ---- STRIAGAPRIDEONE (LEDGER SR9611): move_pair is the set ride of its pair (named tail block) ----
+
+/// `move_pair` hands its pair to the one ride recipe: from either clip of the dissolved pair, at five deltas, on the
+/// pair fixture and on `striamovesetcarry_av()` (where C stays at the wipe), it gives exactly what `move_set` gives the
+/// same two clips (the same timeline, or the same refusal with nothing changed); a clip with no two-clip join stays
+/// `Transition`.
+#[test]
+fn striagaprideone_move_pair_is_the_set_ride() {
+    use timeline_core::editor::EditorState;
+    for tl in [nle3etrimstretch_pair(), striamovesetcarry_av()] {
+        for d in [10i64, 0, 1, 25, -1] {
+            let mut st = EditorState::new(tl.clone());
+            st.select_many(&[(0, 0), (0, 1)], false);
+            let want = st.move_set(d).map(|()| st.timeline.clone());
+            if want.is_err() {
+                assert_eq!(st.timeline, tl, "{d}");
+            }
+            for i in [0usize, 1] {
+                assert_eq!(tl.move_pair(0, i, d), want, "clip {i} delta {d}");
+            }
+        }
+        assert_eq!(tl.move_pair(0, 2, 1), Err(EditError::Transition));
+    }
+    println!("striagaprideone: move_pair == move_set of its pair at 5 deltas x 2 fixtures; (0,2) Transition");
+}

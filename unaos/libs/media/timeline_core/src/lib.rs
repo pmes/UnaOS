@@ -1422,15 +1422,7 @@ impl Timeline {
             None
         };
         let partner = partner.ok_or(EditError::Transition)?;
-        let mut bare = self.clone();
-        for tr in &mut bare.tracks {
-            tr.transitions.clear();
-        }
-        bare.audio_xfades.clear();
-        let mut tl = bare.move_many(&[(track, idx), (track, partner)], delta)?;
-        tl.retarget_transitions(self)?;
-        tl.validate()?;
-        Ok(tl)
+        self.move_riding(&[(track, idx), (track, partner)], delta) // STRIAGAPRIDEONE (SR9611): the one ride recipe
     }
 }
 
@@ -1767,7 +1759,7 @@ impl Clip {
 // two clips both moved (two-clip, from / to black, explicit audio crossfade) rides to its new tick; a join with one clip
 // moved and one left matches nowhere and is refused by name (`Transition`); `Overlap` / `Negative` / `NoClip` stay
 // `move_many`'s. `EditorState::move_set` calls it for every set. A sibling arc (the gap words) writes the same fn with this
-// name and body: the fold keeps ONE. Owed NLE-GAP-RIDE-ONE: `move_pair`'s own copy of the recipe collapses to a call here.
+// name and body: the fold keeps ONE. `move_pair` calls it too (NLE-GAP-RIDE-ONE, SR9611).
 impl Timeline {
     /// Move every clip in `picks` by `delta` ticks on its own track as ONE transaction, carrying the joins between moved
     /// clips; see the block comment.
