@@ -185,7 +185,7 @@ fn token(face: &Face, tok: &str) -> Option<Vec<SMessage>> {
         }
         ["wheel", n] => SMessage::BrowserScroll(0.0, -nle_face::WHEEL_STEP * px(n)?, 0),
         [v] if nle_face::VERBS.contains(v) => SMessage::Input { target: SURFACE.into(), text: v.to_string() },
-        [w @ ("kind" | "ease" | "marker-move" | "marker-pick" | "marker-find" | "marker-find-prev" | "marker-find-next"), arg @ ..] if arg.len() == 1 || (*w == "marker-move" && arg.len() == 4) || (matches!(*w, "marker-pick" | "marker-find" | "marker-find-prev" | "marker-find-next") && !arg.is_empty()) => SMessage::Input { target: SURFACE.into(), text: format!("{w} {}", arg.join(if matches!(*w, "marker-pick" | "marker-find" | "marker-find-prev" | "marker-find-next") { " " } else { ":" })) }, // STRIAMARKERFINDNEXT (SR9573): `marker-find-next:Scene:A` is `marker-find-next Scene A` (as marker-find rides it); STRIAMARKERFIND (SR9557): `marker-find:Scene:A` is `marker-find Scene A` (as marker-pick rides it); STRIAMARKERPICKNAME (SR9540): `marker-pick:Scene:A` is `marker-pick Scene A` (the parts joined by a space; a name holding `:` or `,` cannot ride a token); STRIAMARKERPICK (SR9511): `marker-pick:2`; STRIAMARKERMOVETC (SR9401): `marker-move:00:00:00:20`; STRIAMARKERMOVE (SR9385): `marker-move:20`; NLETRANSITIONFACE (SR691): `kind:W007`, `ease:in`
+        [w @ ("kind" | "ease" | "marker-move" | "marker-pick" | "marker-find" | "marker-find-prev" | "marker-find-next" | "marker-find-first" | "marker-find-last"), arg @ ..] if arg.len() == 1 || (*w == "marker-move" && arg.len() == 4) || (matches!(*w, "marker-pick" | "marker-find" | "marker-find-prev" | "marker-find-next" | "marker-find-first" | "marker-find-last") && !arg.is_empty()) => SMessage::Input { target: SURFACE.into(), text: format!("{w} {}", arg.join(if matches!(*w, "marker-pick" | "marker-find" | "marker-find-prev" | "marker-find-next" | "marker-find-first" | "marker-find-last") { " " } else { ":" })) }, // STRIAMARKERFINDENDS (SR9606): `marker-find-first:Scene:A` is `marker-find-first Scene A`, `marker-find-last` the same (as marker-find-next rides it); STRIAMARKERFINDNEXT (SR9573): `marker-find-next:Scene:A` is `marker-find-next Scene A` (as marker-find rides it); STRIAMARKERFIND (SR9557): `marker-find:Scene:A` is `marker-find Scene A` (as marker-pick rides it); STRIAMARKERPICKNAME (SR9540): `marker-pick:Scene:A` is `marker-pick Scene A` (the parts joined by a space; a name holding `:` or `,` cannot ride a token); STRIAMARKERPICK (SR9511): `marker-pick:2`; STRIAMARKERMOVETC (SR9401): `marker-move:00:00:00:20`; STRIAMARKERMOVE (SR9385): `marker-move:20`; NLETRANSITIONFACE (SR691): `kind:W007`, `ease:in`
         ["help"] => SMessage::Input { target: SURFACE.into(), text: "help".into() }, // NLE5DKEYSHELP (SR744) / NLE5DKEYSHELPBUTTON (SR765): the keys help word and button
         _ => return None,
     };
@@ -528,6 +528,8 @@ fn transport() -> TetraNode {
         TetraNode::Button { id: "marker-find".into(), label: "Find Marker".into(), action: SMessage::Input { target: SURFACE.into(), text: "marker-find M".into() } }, // STRIAMARKERFIND (SR9557): a note listing the markers whose name holds `M` (a view word; a literal: the helper would make the id `marker-find M`)
         TetraNode::Button { id: "marker-find-prev".into(), label: "Find Prev Marker".into(), action: SMessage::Input { target: SURFACE.into(), text: "marker-find-prev M".into() } }, // STRIAMARKERFINDNEXT (SR9573): the playhead to the previous marker whose name holds `M` (a view word; a literal)
         TetraNode::Button { id: "marker-find-next".into(), label: "Find Next Marker".into(), action: SMessage::Input { target: SURFACE.into(), text: "marker-find-next M".into() } }, // STRIAMARKERFINDNEXT (SR9573): the playhead to the next marker whose name holds `M` (a view word; a literal)
+        TetraNode::Button { id: "marker-find-first".into(), label: "Find First Marker".into(), action: SMessage::Input { target: SURFACE.into(), text: "marker-find-first M".into() } }, // STRIAMARKERFINDENDS (SR9606): the playhead to the first marker whose name holds `M` (a view word; a literal)
+        TetraNode::Button { id: "marker-find-last".into(), label: "Find Last Marker".into(), action: SMessage::Input { target: SURFACE.into(), text: "marker-find-last M".into() } }, // STRIAMARKERFINDENDS (SR9606): the playhead to the last marker whose name holds `M` (a view word; a literal)
         button("help", "?"), // NLE5DKEYSHELPBUTTON (SR765): the keys help overlay on / off (THE `help` verb, like `?`)
     ])
 }
@@ -1224,5 +1226,40 @@ mod striamarkerfindnext_tests {
         assert_eq!(face.message_text().as_deref(), Some("marker-info: Scene A at 00:00:00:12, 1 of 2"));
         assert_eq!(face.state.undo_depth(), depth);
         println!("striamarkerfindnext witness: {}", face.message_text().unwrap_or_default());
+    }
+}
+
+// ---- STRIAMARKERFINDENDS (LEDGER SR9606): the Find First / Find Last Marker buttons and their tokens (named tail block) ----
+
+#[cfg(test)]
+mod striamarkerfindends_tests {
+    use super::*;
+
+    /// STRIAMARKERFINDENDS M3: the row carries `marker-find-first` (Find First Marker) and `marker-find-last` (Find Last
+    /// Marker) before the help button; `marker-find-first:Scene:A` is the face's `marker-find-first Scene A`; driven, the
+    /// playhead lands on the last match and the message row is the marker-info note, nothing committed.
+    #[test]
+    fn striamarkerfindends_buttons_and_tokens() {
+        let TetraNode::VStack(top) = editor_tree() else { panic!("not a VStack") };
+        let TetraNode::HStack(row) = &top[1] else { panic!("no transport row") };
+        let pos = |want: &str| row.iter().position(|b| matches!(b, TetraNode::Button { action: SMessage::Input { text, .. }, .. } if text == want));
+        let help = pos("help").expect("a help button");
+        let first = pos("marker-find-first M").expect("a marker-find-first button");
+        let last = pos("marker-find-last M").expect("a marker-find-last button");
+        assert!(first < help && last < help);
+        assert!(matches!(&row[first], TetraNode::Button { id, label, .. } if id == "marker-find-first" && label == "Find First Marker"));
+        assert!(matches!(&row[last], TetraNode::Button { id, label, .. } if id == "marker-find-last" && label == "Find Last Marker"));
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        assert!(matches!(token(&face, "marker-find-first:Scene:A").as_deref(), Some([SMessage::Input { text, .. }]) if text == "marker-find-first Scene A"));
+        assert!(matches!(token(&face, "marker-find-last:x").as_deref(), Some([SMessage::Input { text, .. }]) if text == "marker-find-last x"));
+        face.state.timeline = face.state.timeline.mark(5, "Scene A").unwrap().mark(12, "M2").unwrap().mark(20, "scene B").unwrap();
+        let depth = face.state.undo_depth();
+        let errors = drive(&mut face, "marker-find-last:scene");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.state.playhead, 20);
+        assert_eq!(face.message_text().as_deref(), Some("marker-info: scene B at 00:00:00:20, 3 of 3"));
+        assert_eq!(face.state.undo_depth(), depth);
+        println!("striamarkerfindends witness: {}", face.message_text().unwrap_or_default());
     }
 }

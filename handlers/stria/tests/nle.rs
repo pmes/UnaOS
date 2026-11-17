@@ -4683,3 +4683,64 @@ fn striamarkerfindnext_usage_and_guard() {
     assert_eq!((f.state.playhead, f.state.undo_depth()), (7, 0));
     println!("striamarkerfindnext: bare refused, the parent's word kept");
 }
+
+// ---- STRIAMARKERFINDENDS (LEDGER SR9606): marker-find-first / marker-find-last on the face (named tail block) ----
+
+/// first / last land on the first / last marker whose name holds the text (ASCII case ignored), wherever the playhead
+/// is, through the one walk, the one seek and the marker-info note; a marker past the end is skipped; the match under
+/// the playhead and no match are refused by name and move nothing; no undo step, not dirty, the marks and selection kept.
+#[test]
+fn striamarkerfindends_first_and_last() {
+    let mut f = striamarkerfindnext_face();
+    f.state.seek(12);
+    let (tl, depth, marks, sel, dirty) = (f.state.timeline.clone(), f.state.undo_depth(), f.marks(), f.state.selection, f.dirty());
+    for (v, ph, note, err) in [
+        ("marker-find-first scene", 5, Some("marker-info: Scene A at 00:00:00:05, 1 of 4"), None),
+        ("marker-find-first SCENE", 5, None, Some("marker-find-first SCENE: already on Scene A")),
+        ("  marker-find-last   scene  ", 20, Some("marker-info: scene B at 00:00:00:20, 3 of 4"), None),
+        ("marker-find-last scene", 20, None, Some("marker-find-last scene: already on scene B")),
+        ("marker-find-first zzz", 20, None, Some("marker-find-first zzz: no marker holds 'zzz'")),
+        ("marker-find-last late", 20, None, Some("marker-find-last late: no marker holds 'late'")),
+    ] {
+        let (_, _) = (f.note.take(), f.last_error.take());
+        assert!(f.verb(v), "{v}");
+        assert_eq!(f.state.playhead, ph, "{v}");
+        assert_eq!(f.note.as_deref(), note, "{v}");
+        assert_eq!(f.last_error.as_deref(), err, "{v}");
+        assert_eq!((f.state.undo_depth(), f.dirty(), f.marks(), f.state.selection), (depth, dirty, marks, sel), "{v}");
+        assert_eq!(f.state.timeline, tl, "{v}");
+    }
+    println!("striamarkerfindends: first and last landed, past the end skipped, already-on refused");
+}
+
+/// Both words sit before `help`; bare and blank are refused by name; `marker-find-firstx` is not a word; each of the five
+/// find words reaches its own fn (next / prev keep SR9573's wording through the lifted walk).
+#[test]
+fn striamarkerfindends_usage_and_guard() {
+    let help = VERBS.iter().position(|v| *v == "help").unwrap();
+    for w in ["marker-find-first", "marker-find-last"] {
+        assert!(VERBS.iter().position(|v| *v == w).is_some_and(|i| i < help), "{w} before help");
+    }
+    let mut f = striamarkerfindnext_face();
+    f.state.seek(7);
+    for (v, w) in [("marker-find-first", "marker-find-first"), ("marker-find-first   ", "marker-find-first"), ("marker-find-last", "marker-find-last")] {
+        assert!(f.verb(v), "{v}");
+        assert_eq!(f.last_error.take(), Some(format!("{w}: usage: {w} <text>")), "{v}");
+        assert_eq!(f.state.playhead, 7, "{v}");
+    }
+    assert!(!f.verb("marker-find-firstx"));
+    assert!(!f.verb("marker-find-lastx"));
+    assert!(f.verb("marker-find scene"));
+    assert_eq!(f.note.take().as_deref(), Some("marker-find scene: 3 markers: Scene A at 00:00:00:05, scene B at 00:00:00:20, Late scene at 00:00:02:00"));
+    assert!(f.verb("marker-find-prev scene"));
+    assert_eq!((f.state.playhead, f.note.take().as_deref()), (5, Some("marker-info: Scene A at 00:00:00:05, 1 of 4")));
+    assert!(f.verb("marker-find-next scene"));
+    assert_eq!((f.state.playhead, f.note.take().as_deref()), (20, Some("marker-info: scene B at 00:00:00:20, 3 of 4")));
+    assert!(f.verb("marker-find-first scene"));
+    assert_eq!(f.state.playhead, 5);
+    assert!(f.verb("marker-find-last scene"));
+    assert_eq!(f.state.playhead, 20);
+    assert_eq!(f.state.undo_depth(), 0);
+    println!("striamarkerfindends: bare refused, the five words each reach their own fn");
+}
+
