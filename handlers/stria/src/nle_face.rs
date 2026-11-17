@@ -3362,15 +3362,15 @@ impl Face {
         if !(rest.is_empty() || rest.starts_with(char::is_whitespace)) {
             return None;
         }
-        let Some((filter, by_clips)) = source_list_args(rest.trim()) else {
-            self.last_error = Some(format!("source-list: '{}' is not used, unused or by-clips", rest.trim()));
+        let Some((filter, order)) = source_list_args(rest.trim()) else {
+            self.last_error = Some(format!("source-list: '{}' is not used, unused, by-clips or by-name", rest.trim()));
             return Some(true);
         };
         self.last_error = None;
-        let counts = source_list_sorted(self.source_clip_counts(filter), by_clips);
+        let counts = source_list_sorted(self.source_clip_counts(filter), order);
         let n = counts.len();
         if n == 0 {
-            self.note = Some(format!("{}: no source", source_list_head_by(filter, 0, by_clips)));
+            self.note = Some(format!("{}: no source", source_list_head_by(filter, 0, order)));
             return Some(true);
         }
         let mut list = counts
@@ -3386,7 +3386,7 @@ impl Face {
         if n > 6 {
             list.push_str(&format!(" ..; {n} sources"));
         }
-        self.note = Some(format!("{}: {list}", source_list_head_by(filter, n, by_clips)));
+        self.note = Some(format!("{}: {list}", source_list_head_by(filter, n, order)));
         Some(true)
     }
     /// STRIASOURCELIST: each source's reel and the number of clips on every track that play it, in bin order (STRIASOURCELISTUSED: `filter` Some(true) keeps the played, Some(false) the unplayed).
@@ -3431,32 +3431,72 @@ fn source_list_head(filter: Option<bool>, n: usize) -> String {
 
 /// STRIASOURCELISTSORT: the `source-list` argument as (filter, by-clips): at most one `by-clips` token is lifted out and
 /// the remaining text is read by `source_list_filter`; `None` refuses.
-fn source_list_args(arg: &str) -> Option<(Option<bool>, bool)> {
+fn source_list_args(arg: &str) -> Option<(Option<bool>, SourceOrder)> {
     let words: Vec<&str> = arg.split_whitespace().collect();
-    let sorts = words.iter().filter(|w| **w == "by-clips").count();
+    let sorts = words.iter().filter(|w| source_list_order(w).is_some()).count();
     if sorts > 1 {
         return None;
     }
-    let rest = words.iter().copied().filter(|w| *w != "by-clips").collect::<Vec<_>>().join(" ");
-    Some((source_list_filter(&rest)?, sorts == 1))
+    let rest = words.iter().copied().filter(|w| source_list_order(w).is_none()).collect::<Vec<_>>().join(" ");
+    Some((source_list_filter(&rest)?, words.iter().find_map(|w| source_list_order(w)).unwrap_or(SourceOrder::Bin)))
 }
 
 /// STRIASOURCELISTSORT: the walk's (reel, count) list, most clips first when `by_clips` (stable: ties keep bin order).
-fn source_list_sorted(mut v: Vec<(String, usize)>, by_clips: bool) -> Vec<(String, usize)> {
-    if by_clips {
+fn source_list_sorted(mut v: Vec<(String, usize)>, order: SourceOrder) -> Vec<(String, usize)> {
+    if order == SourceOrder::ByClips {
         v.sort_by(|a, b| b.1.cmp(&a.1));
     }
-    v
+    source_list_by_name(v, order)
 }
 
 /// STRIASOURCELISTSORT: `source_list_head`, with ` by-clips` after the form (before its first `:`) when `by_clips`.
-fn source_list_head_by(filter: Option<bool>, n: usize, by_clips: bool) -> String {
+fn source_list_head_by(filter: Option<bool>, n: usize, order: SourceOrder) -> String {
     let h = source_list_head(filter, n);
-    if !by_clips {
+    if order == SourceOrder::Bin {
         return h;
     }
     match h.find(':') {
-        Some(i) => format!("{} by-clips{}", &h[..i], &h[i..]),
-        None => format!("{h} by-clips"),
+        Some(i) => format!("{} {}{}", &h[..i], source_order_word(order), &h[i..]),
+        None => format!("{h} {}", source_order_word(order)),
     }
+}
+
+// ---- STRIASOURCELISTNAME (LEDGER SR9632): `source-list by-name`, reel-name order (named tail block) ----
+// The order of the `source-list` note: the bin (bare), most clips first (`by-clips`, SR9615) or reel name
+// case-insensitively (`by-name`); both sorts are stable (ties keep bin order) and run on the parent's ONE walk's output;
+// at most one order token is read (`source_list_args` refuses a second of either kind).
+
+/// STRIASOURCELISTNAME: the order the `source-list` note lists the bin in.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum SourceOrder {
+    Bin,
+    ByClips,
+    ByName,
+}
+
+/// STRIASOURCELISTNAME: an order token of the `source-list` argument (`by-clips` / `by-name`); `None` for any other word.
+fn source_list_order(w: &str) -> Option<SourceOrder> {
+    match w {
+        "by-clips" => Some(SourceOrder::ByClips),
+        "by-name" => Some(SourceOrder::ByName),
+        _ => None,
+    }
+}
+
+/// STRIASOURCELISTNAME: the word the head names an order by (the bin order is never printed).
+fn source_order_word(o: SourceOrder) -> &'static str {
+    match o {
+        SourceOrder::Bin => "",
+        SourceOrder::ByClips => "by-clips",
+        SourceOrder::ByName => "by-name",
+    }
+}
+
+/// STRIASOURCELISTNAME: the walk's (reel, count) list in reel-name order when `order` is `ByName`, case-insensitive,
+/// stable (ties keep bin order).
+fn source_list_by_name(mut v: Vec<(String, usize)>, order: SourceOrder) -> Vec<(String, usize)> {
+    if order == SourceOrder::ByName {
+        v.sort_by_key(|(r, _)| r.to_lowercase());
+    }
+    v
 }

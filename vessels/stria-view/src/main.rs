@@ -1155,3 +1155,27 @@ mod striasourcelistsort_tests {
         println!("striasourcelistsort: --do source-list:used:by-clips / :by-clips:unused / :by-clips -> {:?}", face.message_text());
     }
 }
+
+// ---- STRIASOURCELISTNAME (LEDGER SR9632): `--do source-list:by-name` (named tail block) ----
+#[cfg(test)]
+mod striasourcelistname_tests {
+    use super::*;
+
+    /// On the synthetic cut plus an unplayed `aa`, `--do source-list:by-name` notes
+    /// `source-list by-name: A 4 clips, aa unused, B 2 clips` (case-insensitive) and `--do source-list:unused:by-name`
+    /// notes `source-list unused by-name: 1 source: aa unused`; none meets an error, pushes an undo step or changes the timeline.
+    #[test]
+    fn striasourcelistname_do_by_name() {
+        let (mut tl, src) = nle_face::synth_fixture();
+        tl.add_source("aa", 50);
+        let mut face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
+        let errors = drive(&mut face, "source-list:by-name");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.message_text().as_deref(), Some("source-list by-name: A 4 clips, aa unused, B 2 clips"));
+        let errors = drive(&mut face, "source-list:unused:by-name");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.message_text().as_deref(), Some("source-list unused by-name: 1 source: aa unused"));
+        assert_eq!((face.state.undo_depth(), &face.state.timeline), (0, &tl));
+        println!("striasourcelistname: --do source-list:by-name / :unused:by-name -> {:?}", face.message_text());
+    }
+}
