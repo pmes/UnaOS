@@ -385,6 +385,7 @@ pub enum EditError {
     /// STRIAOPACITYKEYS (SR9048): no selected video clip under the playhead, a clip already at the most opacity points, or no point to clear there.
     OpacityKey,
     Select, // STRIASELECTFWD (SR9216): no clip matches a select-fwd / select-back / select-track word
+    NoMarks, // STRIASELECTMARKS (SR9262): select-marks with no in or out mark set
 }
 
 impl core::fmt::Display for EditError {
@@ -408,6 +409,7 @@ impl core::fmt::Display for EditError {
             EditError::Opacity => "opacity is a percent 0..=100, and video only",
             EditError::OpacityKey => "no opacity key here: a selected video clip under the playhead, at most 8 keys",
             EditError::Select => "no clip to select there (from the playhead on the track, or every track)",
+            EditError::NoMarks => "no in or out mark is set",
         })
     }
 }

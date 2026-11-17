@@ -3962,7 +3962,7 @@ fn striaselectfwd_face_words_are_verbs_before_help_and_never_dirty() {
 #[test]
 fn striaselectmore_face_words_note_and_never_dirty() {
     let pos = |w: &str| VERBS.iter().position(|v| *v == w);
-    assert!(pos("select-invert").is_some_and(|i| pos("select-under") == Some(i + 1) && pos("select-same") == Some(i + 2) && Some(i + 3) == pos("help")));
+    assert!(pos("select-invert").is_some_and(|i| pos("select-under") == Some(i + 1) && pos("select-same") == Some(i + 2) && pos("select-marks") == Some(i + 3))); // STRIASELECTMARKS (SR9262): select-marks now sits before help
     let (tl, src) = synth_fixture();
     let mut face = nlefaceexport_face(tl.clone(), src);
     face.state.select(0, 0).unwrap();
@@ -3984,4 +3984,28 @@ fn striaselectmore_face_words_note_and_never_dirty() {
     assert_eq!(face.last_error.take(), Some(format!("select-invert: {}", EditError::Select)));
     assert_eq!(face.state.set, vec![(0, 0), (0, 1), (0, 2)], "the set kept");
     println!("striaselectmore: VERBS[{}..{}] select words; note road {}", pos("select-invert").unwrap(), pos("help").unwrap(), "select-under: 2 clips on 2 tracks");
+}
+
+// ---- STRIASELECTMARKS (LEDGER SR9262): the select-marks transport word (named tail block) ----
+
+/// `select-marks` is the VERBS word right before `help`; on the synth fixture (V1 and A1 each [0,10) [10,20) [25,35)) with
+/// marks 5..20 it selects the clips wholly inside and names them on the message row, `select-marks touch` the overlapping
+/// ones; the timeline and the undo depth are untouched; no mark set is refused by name in `last_error`.
+#[test]
+fn striaselectmarks_face_word_note() {
+    let pos = |w: &str| VERBS.iter().position(|v| *v == w);
+    assert!(pos("select-marks").is_some_and(|i| pos("select-same") == Some(i - 1) && pos("help") == Some(i + 1)));
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl, src);
+    assert!(face.verb("select-marks"));
+    assert_eq!(face.last_error.take(), Some(format!("select-marks: {}", EditError::NoMarks)));
+    face.state.set_marks((Some(5), Some(20))).unwrap();
+    let (marked, d0) = (face.state.timeline.clone(), face.state.undo_depth());
+    assert!(face.verb("select-marks"));
+    assert!(face.last_error.is_none(), "{:?}", face.last_error);
+    assert_eq!((face.state.set.clone(), face.message_text().as_deref()), (vec![(0, 1), (1, 1)], Some("select-marks: 2 clips on 2 tracks")));
+    assert!(face.verb("select-marks touch"));
+    assert_eq!((face.state.set.clone(), face.message_text().as_deref()), (vec![(0, 0), (0, 1), (1, 0), (1, 1)], Some("select-marks touch: 4 clips on 2 tracks")));
+    assert_eq!((face.state.timeline.clone(), face.state.undo_depth()), (marked, d0), "a view word: no commit");
+    println!("striaselectmarks: VERBS[{}] = select-marks; note road {}", pos("select-marks").unwrap(), "select-marks touch: 4 clips on 2 tracks");
 }
