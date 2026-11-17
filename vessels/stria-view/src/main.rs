@@ -1129,3 +1129,20 @@ mod striaclippickstep_tests {
         assert_eq!((f.state.selection, f.state.undo_depth(), f.dirty()), (Some((0, 1)), 0, false), "a view word");
     }
 }
+
+// ---- STRIACLIPPICKROW (LEDGER SR9555): `clip-pick:down` through `--do` (named tail block) ----
+#[cfg(test)]
+mod striaclippickrow_tests {
+    use super::*;
+
+    /// `--do clip-pick:2,clip-pick:down` reaches the row word through the parent's arm (no arm change): V1's second
+    /// clip, then the A1 clip at its start, with no error and no undo step.
+    #[test]
+    fn striaclippickrow_do_down() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let errors = drive(&mut f, "clip-pick:2,clip-pick:down");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!((f.state.selection, f.state.undo_depth(), f.dirty()), (Some((1, 1)), 0, false), "a view word");
+    }
+}

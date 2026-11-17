@@ -3282,7 +3282,7 @@ impl Face {
         if words.next() != Some("clip-pick") {
             return None;
         }
-        let arg: Vec<&str> = words.collect();
+        let arg: Vec<&str> = words.collect(); if matches!(arg.as_slice(), ["up"] | ["down"]) { return Some(self.clip_pick_row(arg[0] == "up")); } // STRIACLIPPICKROW (SR9555): up / down pick on the neighbouring track (file tail)
         let Some(t) = self.clip_list_track() else {
             self.last_error = Some("clip-pick: no such track".into());
             return Some(true);
@@ -3291,7 +3291,7 @@ impl Face {
         let n = tl.tracks[t].clips.len();
         let label = clip_info_track(tl, t);
         let count = format!("{n} clip{} on {label}", if n == 1 { "" } else { "s" });
-        let range = if n == 1 { "1, first, last, next or prev".to_string() } else { format!("1 to {n}, first, last, next or prev") }; // STRIACLIPPICKLAST (SR9526): every range refusal names first and last (file tail); STRIACLIPPICKSTEP (SR9541): and next and prev (file tail)
+        let range = if n == 1 { "1, first, last, next, prev, up or down".to_string() } else { format!("1 to {n}, first, last, next, prev, up or down") }; // STRIACLIPPICKLAST (SR9526): every range refusal names first and last (file tail); STRIACLIPPICKSTEP (SR9541): and next and prev (file tail); STRIACLIPPICKROW (SR9555): and up and down (file tail)
         let pick = match arg.as_slice() {
             _ if n == 0 => Err(format!("clip-pick: no clip on {label} (0 clips)")),
             [] => Err(format!("clip-pick: needs a clip number, {range} ({count})")),
@@ -3347,5 +3347,43 @@ impl Face {
             ("prev", Some(_)) => Err(Some(format!("clip-pick: no clip before 1 of {n} on {label}"))),
             _ => w.parse::<usize>().map_err(|_| None),
         }
+    }
+}
+
+// ---- STRIACLIPPICKROW (LEDGER SR9555): `clip-pick up` / `clip-pick down` (named tail block) ----
+// The parent's argument line hands the two row words here: from the primary selection, the clip on the neighbouring
+// track (index - 1 is `up`, the row drawn above, `Layout::row_y`; index + 1 is `down`; whatever its kind) that covers
+// the primary clip's start tick, found by THE search `Timeline::clip_at`, selected through THE select road
+// `EditorState::select` and noted through `clip_info_note`. Refusals keep the selection: `<w> needs a selected clip`,
+// `no track above <V1>` / `no track below <A1>`, `no clip on <label> at <time>` (`clip_info_time`). A view word, no commit.
+impl Face {
+    /// STRIACLIPPICKROW: `clip-pick up` (`up`) / `clip-pick down`; always handled (true).
+    fn clip_pick_row(&mut self, up: bool) -> bool {
+        let dir = if up { "up" } else { "down" };
+        let tl = &self.state.timeline;
+        let Some((t, c)) = self.state.selection.filter(|&(t, c)| tl.tracks.get(t).is_some_and(|tr| c < tr.clips.len())) else {
+            self.last_error = Some(format!("clip-pick: {dir} needs a selected clip"));
+            return true;
+        };
+        let to = if up { t.checked_sub(1) } else { Some(t + 1).filter(|&u| u < tl.tracks.len()) };
+        let Some(u) = to else {
+            self.last_error = Some(format!("clip-pick: no track {} {}", if up { "above" } else { "below" }, clip_info_track(tl, t)));
+            return true;
+        };
+        let at = tl.tracks[t].clips[c].at;
+        let Some(i) = tl.clip_at(u, at) else {
+            self.last_error = Some(format!("clip-pick: no clip on {} at {}", clip_info_track(tl, u), clip_info_time(tl, at)));
+            return true;
+        };
+        self.state.transition = None;
+        if let Err(e) = self.state.select(u, i) {
+            self.last_error = Some(format!("clip-pick: {e}"));
+            return true;
+        }
+        let tl = &self.state.timeline;
+        let note = clip_info_note(tl, "clip-pick", u, tl.tracks[u].clips[i]);
+        self.last_error = None;
+        self.note = Some(note);
+        true
     }
 }
