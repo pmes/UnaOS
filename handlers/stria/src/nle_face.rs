@@ -154,7 +154,7 @@ pub fn synth_fixture() -> (Timeline, Sources) {
 /// The transport verbs a button (or the headless witness) fires as `SMessage::Input { target: SURFACE, text }`.
 /// NLESIZEPOLICYUI (SR402): `size` cycles the selected clip's reel's size policy (timeline_core's `EditorState::verb`).
 /// NLEHOSTSAVE (SR677): `save` writes the timeline to the document's path through timeline_core's ONE writer.
-pub const VERBS: [&str; 30] = ["play", "prev", "next", "split", "delete", "undo", "redo", "zoom-", "zoom+", "[", "]", "{", "}", "lift", "size", "save", "export", "in", "out", "kind", "ease", "slip-", "slip+", "slide-", "slide+", "link", "unlink", "alone", "select-linked", "help"]; // NLEFACEEXPORT (SR694): `export [<dir>] [h264|png|i420|y4m|raw]` off the face's thread (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` cycle the selected transition (file tail); NLE5DEXPORTRANGE (SR717): `in` / `out` mark the export range (file tail); NLE3ESLIPFACE (SR737): one-frame slip / slide (file tail); NLE5DKEYSHELPBUTTON (SR765): help (file tail); STRIACLIPLINK (SR863): `link` / `unlink` the selection's clip group (timeline_core editor.rs tail); STRIALINKSELECT (SR9355): `select-linked` (timeline_core editor.rs tail)
+pub const VERBS: [&str; 31] = ["play", "prev", "next", "split", "delete", "undo", "redo", "zoom-", "zoom+", "[", "]", "{", "}", "lift", "size", "save", "export", "in", "out", "kind", "ease", "slip-", "slip+", "slide-", "slide+", "link", "unlink", "alone", "select-linked", "clip-info", "help"]; // NLEFACEEXPORT (SR694): `export [<dir>] [h264|png|i420|y4m|raw]` off the face's thread (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` cycle the selected transition (file tail); NLE5DEXPORTRANGE (SR717): `in` / `out` mark the export range (file tail); NLE3ESLIPFACE (SR737): one-frame slip / slide (file tail); NLE5DKEYSHELPBUTTON (SR765): help (file tail); STRIACLIPLINK (SR863): `link` / `unlink` the selection's clip group (timeline_core editor.rs tail); STRIALINKSELECT (SR9355): `select-linked` (timeline_core editor.rs tail); STRIACLIPINFO (SR9422): `clip-info` notes the primary selected clip (file tail)
 
 /// One editor window's model: the state, the media, the canvas size and pixel order, the transport.
 pub struct Face {
@@ -236,7 +236,7 @@ impl Face {
     }
     /// A transport verb ([`VERBS`]); false for any other word.
     pub fn verb(&mut self, v: &str) -> bool {
-        if let Some(r) = self.link_note_word(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } // STRIALINKNOTE (SR9394): the link words' selection note (file tail); NLEHOSTSAVE (SR677): the save verb (file tail)
+        if let Some(r) = self.clip_info_word(v) { return r; } if let Some(r) = self.link_note_word(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } // STRIACLIPINFO (SR9422): the clip-info note (file tail); STRIALINKNOTE (SR9394): the link words' selection note (file tail); NLEHOSTSAVE (SR677): the save verb (file tail)
         let r = match v {
             "play" => {
                 self.playing = !self.playing;
@@ -3123,4 +3123,57 @@ impl Face {
         }
         Some(true)
     }
+}
+
+// ---- STRIACLIPINFO (LEDGER SR9422): the clip-info word's note on the primary selected clip (named tail block) ----
+// `clip-info` is a view word: it reads the primary selected clip through timeline_core's pub reads and leaves the face note
+// `clip-info: <reel> on <V1|A1> at <start>, <length>, source <in> .. <out>` (`, linked` when its group is nonzero); times
+// are timecode when the time base is 1/fps, bare ticks (a length in `1 tick` / `<n> ticks`) when not. Nothing selected
+// refuses on `last_error`. No commit: undo, dirty, playhead, selection and marks untouched. Owed NLE-CLIP-INFO-KEY,
+// NLE-CLIP-INFO-KERNEL, NLE-CLIP-INFO-HOVER.
+
+impl Face {
+    /// STRIACLIPINFO: the `clip-info` word, the primary selected clip on the note; `None` for any other word.
+    fn clip_info_word(&mut self, v: &str) -> Option<bool> {
+        if v != "clip-info" {
+            return None;
+        }
+        let tl = &self.state.timeline;
+        let Some((t, c)) = self.state.selection.and_then(|(t, i)| Some((t, *tl.tracks.get(t)?.clips.get(i)?))) else {
+            self.last_error = Some("clip-info: no clip selected".into());
+            return Some(true);
+        };
+        let reel = tl.source(c.src).map_or("?", |s| s.reel.as_str());
+        let linked = if c.group != 0 { ", linked" } else { "" };
+        let note = format!("clip-info: {reel} on {} at {}, {}, source {} .. {}{linked}", clip_info_track(tl, t), clip_info_time(tl, c.at), clip_info_len(tl, c.len()), clip_info_time(tl, c.src_in), clip_info_time(tl, c.src_out));
+        self.last_error = None;
+        self.note = Some(note);
+        Some(true)
+    }
+}
+
+/// STRIACLIPINFO: a tick by the face's timecode-or-tick rule (timecode at 1/fps, the bare tick otherwise). Fold swap:
+/// `timeline_core::editor::jump_tc`.
+fn clip_info_time(tl: &Timeline, t: i64) -> String {
+    match tl.fps() {
+        Some(fps) => timeline_core::edl::timecode(t, fps),
+        None => format!("{t}"),
+    }
+}
+
+/// STRIACLIPINFO: a length in ticks: timecode at 1/fps, else `1 tick` / `<n> ticks`.
+fn clip_info_len(tl: &Timeline, n: i64) -> String {
+    match tl.fps() {
+        Some(fps) => timeline_core::edl::timecode(n, fps),
+        None => format!("{n} tick{}", if n == 1 { "" } else { "s" }),
+    }
+}
+
+/// STRIACLIPINFO: a track's label `V<n>` / `A<n>` through `Timeline::track_number`. Fold swap: `Timeline::track_label`.
+fn clip_info_track(tl: &Timeline, t: usize) -> String {
+    let k = match tl.tracks.get(t).map(|tr| tr.kind) {
+        Some(Kind::Audio) => "A",
+        _ => "V",
+    };
+    format!("{k}{}", tl.track_number(t).unwrap_or(t + 1))
 }
