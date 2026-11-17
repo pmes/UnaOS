@@ -2530,7 +2530,7 @@ const SEQ_HOLD_TRIES: usize = 8;
 /// [`seq_frame`] and [`seq_frame_hold`] both read.
 fn seq_file(tl: &Timeline, sources: &Sources, q: &Seq, src: SourceId, src_t: i64) -> Result<u64, RenderError> {
     let r = sources.seq_rate_in(tl, src);
-    let n = u64::try_from(src_t).ok().and_then(|k| q.file_at(k, r)).filter(|&n| n <= q.last).ok_or(RenderError::Short(src))?;
+    let n = q.own_file(src_t, r).ok_or(RenderError::Short(src))?; // STRIASEQSKIPFACE (SR9178): the own-file pick is ONE Seq fn the strip's marks read too (file tail)
     Ok(q.present(n, tl.source(src).is_some_and(|s| s.seq_holes)))
 }
 
@@ -2597,4 +2597,53 @@ fn seq_skipped_fact(tl: &Timeline, id: SourceId, q: &Seq) -> String {
         return String::new();
     }
     format!(" skipped {}", v.iter().map(u64::to_string).collect::<Vec<_>>().join(","))
+}
+
+// ---- STRIASEQSKIPFACE (LEDGER SR9178): seq-retry clears the skip record; the strip's hole ticks (named tail block) ----
+// [`Sources::seq_retry`] clears a reel's SR9159 skip record so its files are tried again (the face's `seq-retry` word: a view
+// word, no undo step, not dirty). [`Sources::seq_hole_ticks`] lists the visible ticks of every sequence clip under hold whose
+// OWN file ([`Seq::own_file`], the same pick the render reads) is missing or skipped ([`Seq::usable`]); the face hands them to
+// timeline_core's `view::paint_tick_marks`. A refuse reel or no sequence lists nothing (no stat): every golden unchanged.
+// Fold line: the tick-to-source map `c.src_in + (t - c.at)` becomes `Clip::src_at` when SR829 lands. Kernel: no line.
+
+impl Seq {
+    /// STRIASEQSKIPFACE (LEDGER SR9178): the file number source tick `src_t` names at rate `r` before any hole policy
+    /// (`None` before the reel or past its last file). THE own-file pick [`seq_file`] and [`Sources::seq_hole_ticks`] read.
+    fn own_file(&self, src_t: i64, r: SeqRate) -> Option<u64> {
+        u64::try_from(src_t).ok().and_then(|k| self.file_at(k, r)).filter(|&n| n <= self.last)
+    }
+}
+
+impl Sources {
+    /// STRIASEQSKIPFACE (LEDGER SR9178): clear sequence reel `id`'s skipped record (its files are tried again on the next
+    /// pick); how many entries it held (0: none, or not a sequence). The record's own lock, held for the clear only.
+    pub fn seq_retry(&self, id: SourceId) -> usize {
+        let Some(q) = self.seq(id) else { return 0 };
+        q.skipped.lock().map(|mut g| { let n = g.len(); g.clear(); n }).unwrap_or(0)
+    }
+    /// STRIASEQSKIPFACE (LEDGER SR9178): `(track row, timeline tick)` for each tick in `ticks` of a clip whose source is a
+    /// sequence under hold and whose own file is missing or skipped; consecutive ticks of one file stat once. Empty when no
+    /// sequence reel holds (no stat at all).
+    pub fn seq_hole_ticks(&self, tl: &Timeline, ticks: std::ops::Range<i64>) -> Vec<(usize, i64)> {
+        let mut out = Vec::new();
+        for (row, tr) in tl.tracks.iter().enumerate() {
+            for c in &tr.clips {
+                let Some(q) = self.seq(c.src).filter(|_| tl.source(c.src).is_some_and(|s| s.seq_holes)) else { continue };
+                let r = self.seq_rate_in(tl, c.src);
+                let mut last: Option<(u64, bool)> = None;
+                for t in c.at.max(ticks.start)..c.end().min(ticks.end) {
+                    let Some(n) = q.own_file(c.src_in + (t - c.at), r) else { continue };
+                    let hole = match last {
+                        Some((m, h)) if m == n => h,
+                        _ => !q.usable(n),
+                    };
+                    last = Some((n, hole));
+                    if hole {
+                        out.push((row, t));
+                    }
+                }
+            }
+        }
+        out
+    }
 }

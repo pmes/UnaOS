@@ -18095,3 +18095,92 @@ fn striaentrywords_tab_completes_fixed_words() {
     assert_eq!(face.state.undo_depth(), 0);
     println!("striaentrywords: tc cycles 4 words, kind W00 cycles {} codes, export / mark / rtrim complete", codes.len());
 }
+
+// ---- STRIASEQSKIPFACE (LEDGER SR9178): seq-retry clears the skip record; the strip marks the hole ticks (named tail block) ----
+// `seq-retry` (a view word: no undo step, not dirty) clears the selected sequence reel's skipped record so a hold tries its
+// files again; the strip marks each visible tick of a sequence clip under hold whose own file is missing or skipped
+// (`Sources::seq_hole_ticks`, painted by timeline_core's `view::paint_tick_marks`); nothing under refuse or with no hole.
+
+/// A face over the SR9159 fixture (files 7, 8, 9 under `hold`), its clip selected.
+fn striaseqskipface_face(tl: &Timeline, src: Sources) -> Face {
+    let mut face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.select(0, 0).unwrap();
+    face
+}
+
+#[test]
+fn striaseqskipface_retry_clears_skipped() {
+    assert!(VERBS.contains(&"seq-retry") && VERBS.last() == Some(&"help"), "seq-retry is a transport word, help stays last");
+    assert_eq!(VERBS[VERBS.len() - 2], "seq-retry");
+    let (pat, tl, s, src) = striaseqholesmore_open("seqskipface-retry", true);
+    std::fs::write(striaseqholesmore_file(&pat, 8), b"not an image at all").unwrap();
+    striaseqholesmore_shows(&tl, &src, [7, 7, 9]);
+    assert_eq!(src.summary_in(&tl, s).as_deref(), Some("seq 7..=9 4x4 holes hold skipped 8"));
+    assert_eq!(src.seq_hole_ticks(&tl, 0..3), vec![(0, 1)], "the skipped file's tick is marked");
+    let mut face = striaseqskipface_face(&tl, src);
+    assert_eq!(face.reel_line().as_deref(), Some("SEQ: seq 7..=9 4x4 holes hold skipped 8"));
+    assert!(face.verb("seq-retry"));
+    assert_eq!(face.last_error, None);
+    assert_eq!(face.reel_line().as_deref(), Some("SEQ: seq 7..=9 4x4 holes hold"), "the record is cleared");
+    assert_eq!(face.state.undo_depth(), 0, "a view word pushes no undo step");
+    assert!(!face.dirty(), "a view word does not dirty the document");
+    println!("striaseqskipface: seq-retry clears `skipped 8`, no undo step, not dirty");
+}
+
+#[test]
+fn striaseqskipface_retry_refusals() {
+    let (_pat, tl, _s, src) = striaseqholesmore_open("seqskipface-refusals", true);
+    let mut face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    assert!(face.verb("seq-retry"));
+    assert_eq!(face.last_error.take(), Some(format!("seq-retry: {}", timeline_core::EditError::NoClip)));
+    face.state.select(0, 0).unwrap();
+    assert!(face.verb("seq-retry now"));
+    assert_eq!(face.last_error.take().as_deref(), Some("seq-retry: SEQ: no argument"));
+    let (stl, ssrc) = synth_fixture();
+    let mut synth = Face::new(EditorState::new(stl), ssrc, (320, 160), PixelOrder::Rgba, false);
+    synth.state.select(0, 0).unwrap();
+    assert!(synth.verb("seq-retry"));
+    assert_eq!(synth.last_error.as_deref(), Some("seq-retry: A: not an image sequence"));
+    println!("striaseqskipface: seq-retry refuses nothing selected, an argument and a non-sequence by name");
+}
+
+#[test]
+fn striaseqskipface_hole_ticks_hold_only() {
+    let (pat, tl, _s, src) = striaseqholesmore_open("seqskipface-ticks", true);
+    assert_eq!(src.seq_hole_ticks(&tl, 0..3), Vec::<(usize, i64)>::new(), "all present: no mark");
+    std::fs::remove_file(striaseqholesmore_file(&pat, 8)).unwrap();
+    assert_eq!(src.seq_hole_ticks(&tl, 0..3), vec![(0, 1)], "the missing file's tick");
+    assert_eq!(src.seq_hole_ticks(&tl, 2..3), Vec::<(usize, i64)>::new(), "outside the asked ticks: no mark");
+    let mut refuse = tl.clone();
+    refuse.sources[0].seq_holes = false;
+    assert_eq!(src.seq_hole_ticks(&refuse, 0..3), Vec::<(usize, i64)>::new(), "refuse marks nothing");
+    println!("striaseqskipface: file 8 missing under hold -> tick 1 marked; refuse -> none");
+}
+
+#[test]
+fn striaseqskipface_face_marks_only_the_hole() {
+    let (_pa, tl, _sa, full) = striaseqholesmore_open("seqskipface-face-full", true);
+    let (pat_b, _tlb, _sb, holed) = striaseqholesmore_open("seqskipface-face-holed", true);
+    std::fs::remove_file(striaseqholesmore_file(&pat_b, 8)).unwrap();
+    let mut a = striaseqskipface_face(&tl, full);
+    let mut b = striaseqskipface_face(&tl, holed);
+    let (pa, pb) = (a.paint(), b.paint());
+    let l = b.layout_for(timeline_core::view::Role::Whole);
+    let (x0, x1) = (l.x_of(1), l.x_of(1) + (l.zoom as i64).max(1));
+    let y1 = l.row_y(0) + timeline_core::view::ROW_H as i64 - 2;
+    let mut changed = 0;
+    for y in 0..l.h as i64 {
+        for x in 0..l.w as i64 {
+            let i = (y as usize * l.w as usize + x as usize) * 4;
+            let inside = x >= x0 && x < x1 && y >= y1 - 4 && y < y1;
+            if inside {
+                assert_eq!([pb[i], pb[i + 1], pb[i + 2], pb[i + 3]], timeline_core::view::SEQ_HOLE, "({x}, {y}) the bar");
+                changed += 1;
+            } else {
+                assert_eq!(pb[i..i + 4], pa[i..i + 4], "({x}, {y}) outside the bar is unchanged");
+            }
+        }
+    }
+    assert!(changed > 0);
+    println!("striaseqskipface: file 8 missing -> {changed} px of SEQ_HOLE at tick 1's foot, nothing else");
+}

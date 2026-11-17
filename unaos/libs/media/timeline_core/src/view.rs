@@ -9053,5 +9053,60 @@ mod striabandcursors_tests {
         s.select(0, 0).unwrap();
         assert_eq!(Drag::begin_with(&mut s, l, 1.0, 90.0, false, false, true).map(|d| d.cursor()), Some("ew-resize"), "a slide");
         assert_eq!(Drag::begin_with(&mut s, l, 140.0, 90.0, false, false, true).map(|d| d.cursor()), Some("all-scroll"), "a slip");
+// ---- STRIASEQSKIPFACE (LEDGER SR9178): a post-pass painter marking the ticks it is handed (named tail block) ----
+// The host face computes the marked ticks (stria nle.rs `Sources::seq_hole_ticks`: a sequence clip's ticks whose own file is
+// missing or skipped under hold) and paints them over `paint_in` with [`paint_tick_marks`], as it paints [`paint_drag`]. No
+// marks: the buffer is returned untouched (every golden byte-identical). The kernel Player opens no sequence: no caller there.
+
+/// STRIASEQSKIPFACE (LEDGER SR9178): a marked tick's bar colour.
+pub const SEQ_HOLE: [u8; 4] = [0xff, 0x70, 0x20, 255];
+
+/// STRIASEQSKIPFACE (LEDGER SR9178): each `(track row, tick)` of `marks` as a 4 px bar [`SEQ_HOLE`] at the foot of that row's
+/// clip body, one tick wide (at least 1 px); a row past the layout's rows is skipped. Empty `marks`: `px` untouched.
+pub fn paint_tick_marks(px: Vec<u8>, l: Layout, order: Order, marks: &[(usize, i64)]) -> Vec<u8> {
+    if marks.is_empty() {
+        return px;
+    }
+    let mut c = Canvas { w: l.w, h: l.h, order, px };
+    let wide = (l.zoom as i64).max(1);
+    for &(row, t) in marks {
+        if row >= l.rows {
+            continue;
+        }
+        let (x, y1) = (l.x_of(t), l.row_y(row) + ROW_H as i64 - 2);
+        c.rect(x, y1 - 4, x + wide, y1, SEQ_HOLE);
+    }
+    c.px
+}
+
+#[cfg(test)]
+mod tick_mark_tests {
+    use super::*;
+    use crate::{Clip, Timeline};
+
+    /// STRIASEQSKIPFACE (SR9178) M3: no marks is the identity; one mark at (0, 3) paints SEQ_HOLE in tick 3's bar at the clip
+    /// body's foot and changes no pixel outside it; a row past the layout is skipped.
+    #[test]
+    fn striaseqskipface_tick_marks_paint_only_the_bar() {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("NLEFXA", 40);
+        tl.add_track(Kind::Video);
+        tl.tracks[0].clips = alloc::vec![Clip::new(a, 0, 20, 0)];
+        let st = EditorState::new(tl);
+        let l = Layout::of_role(Role::Tracks, 320, 56, &st);
+        let base = paint_in(&st, l, Order::Rgba, None, None);
+        assert_eq!(paint_tick_marks(base.clone(), l, Order::Rgba, &[]), base, "no marks: unchanged");
+        assert_eq!(paint_tick_marks(base.clone(), l, Order::Rgba, &[(5, 3)]), base, "a row past the layout: unchanged");
+        let px = paint_tick_marks(base.clone(), l, Order::Rgba, &[(0, 3)]);
+        let (x0, x1) = (l.x_of(3), l.x_of(3) + (l.zoom as i64).max(1));
+        let y1 = l.row_y(0) + ROW_H as i64 - 2;
+        for y in 0..l.h as i64 {
+            for x in 0..l.w as i64 {
+                let i = (y as usize * l.w as usize + x as usize) * 4;
+                let inside = x >= x0 && x < x1 && y >= y1 - 4 && y < y1;
+                let want = if inside { SEQ_HOLE } else { [base[i], base[i + 1], base[i + 2], base[i + 3]] };
+                assert_eq!([px[i], px[i + 1], px[i + 2], px[i + 3]], want, "({x}, {y})");
+            }
+        }
     }
 }
