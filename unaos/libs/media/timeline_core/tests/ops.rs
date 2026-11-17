@@ -577,3 +577,19 @@ fn striasourceused_used_selects_and_keeps_primary() {
     assert_eq!((st.selection, st.set.clone()), (Some((0, 3)), vec![(0, 3), (1, 0)]));
     assert_eq!(st.undo_depth(), 0);
 }
+
+// ---- STRIASOURCEUNUSED (LEDGER SR9334): the sources no clip plays (named tail block) ----
+
+/// The parent's timeline plays A and B: none unused; C and D added are unused; B's only clip removed puts B first (source
+/// order, not discovery order).
+#[test]
+fn striasourceunused_unused_sources() {
+    let mut tl = striasourceused_tl();
+    assert_eq!(tl.unused_sources(), Vec::<SourceId>::new());
+    let c = tl.add_source("C", 10);
+    let d = tl.add_source("D", 10);
+    assert_eq!(tl.unused_sources(), vec![c, d]);
+    let b = tl.source_by_reel("B").unwrap().id;
+    tl.tracks[0].clips.pop();
+    assert_eq!(tl.unused_sources(), vec![b, c, d]);
+}
