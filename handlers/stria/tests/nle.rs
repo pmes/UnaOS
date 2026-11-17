@@ -20470,3 +20470,46 @@ fn striatimelineinfo_stats_refusals_by_name() {
     assert_eq!((face.last_error.take().as_deref(), face.note.as_deref()), (Some("stats: usage: stats [<reel>]"), None));
     println!("striatimelineinfo: stats Z -> no such reel");
 }
+
+// ---- STRIAFINDKEYS (LEDGER SR9242): F3 / Ctrl+F / Cmd+F step the last find-clip, the help names them (named tail block) ----
+
+/// The six chords are KEYS rows on the parent's VERBS words: before any find-clip `F3` is refused by name; after
+/// `find-clip b` (two clips) `F3` / `Ctrl+f` step forward, `Shift+F3` / `Meta+Shift+F` back, the note naming the
+/// position; Escape clears the text and `F3` is refused again; view-only. The help names every chord with a phrase, and
+/// the `cancel` phrase names the find.
+#[test]
+fn striafindkeys_keys_step_and_help_names_them() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, SURFACE, help_phrase, help_rows, synth_fixture};
+    let key = |f: &mut Face, k: &str| f.on(&bandy::SMessage::BrowserKey(k.into()));
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    let d0 = face.state.undo_depth();
+    assert!(key(&mut face, "F3"));
+    assert_eq!(face.last_error.take().as_deref(), Some("find-next: find-clip <text> first"));
+    assert!(face.on(&bandy::SMessage::Input { target: SURFACE.into(), text: "find-clip b".into() }));
+    assert_eq!((face.state.selection, face.state.playhead), (Some((0, 1)), 10));
+    assert!(key(&mut face, "F3"));
+    assert_eq!((face.last_error.take(), face.message_text().as_deref()), (None, Some("find-clip: 2 of 2 clips of b")));
+    assert_eq!((face.state.selection, face.state.playhead), (Some((1, 1)), 10));
+    assert!(key(&mut face, "Shift+F3"));
+    assert_eq!(face.note.as_deref(), Some("find-clip: 1 of 2 clips of b"));
+    assert_eq!(face.state.selection, Some((0, 1)));
+    assert!(key(&mut face, "Ctrl+f"));
+    assert_eq!((face.state.selection, face.note.as_deref()), (Some((1, 1)), Some("find-clip: 2 of 2 clips of b")));
+    assert!(key(&mut face, "Meta+Shift+F"));
+    assert_eq!((face.state.selection, face.note.as_deref()), (Some((0, 1)), Some("find-clip: 1 of 2 clips of b")));
+    assert!(key(&mut face, "Escape"));
+    assert!(key(&mut face, "F3"));
+    assert_eq!(face.last_error.take().as_deref(), Some("find-next: find-clip <text> first"));
+    assert_eq!((face.dirty(), face.state.undo_depth()), (false, d0), "view-only: not dirtied, no undo step");
+    let rows = help_rows();
+    for (keys, a) in [(["F3", "Ctrl+f", "Meta+f"], "find-next"), (["Shift+F3", "Ctrl+Shift+F", "Meta+Shift+F"], "find-prev")] {
+        let row = rows.iter().find(|(_, p)| *p == help_phrase(a)).expect(a);
+        for k in keys {
+            assert!(row.0.split(" / ").any(|x| x == k), "{k} not in {:?}", row.0);
+        }
+        assert_ne!(help_phrase(a), a, "{a} has a phrase");
+    }
+    assert!(help_phrase("cancel").contains("find"), "{}", help_phrase("cancel"));
+    println!("striafindkeys: F3 2 of 2, Shift+F3 1 of 2, Ctrl+f / Meta+Shift+F step, Escape clears; help rows {}", rows.len());
+}
