@@ -17468,4 +17468,20 @@ fn striaseqpath_title_has_no_path() {
     face.save().unwrap();
     let text = std::fs::read_to_string(&path).unwrap();
     assert!(!text.contains("SEQPATH"), "a title on an undone import's id writes no pattern: {text}");
+
+// ---- STRIAKSEQRATEFACE (LEDGER SR9151): `@` is the `seqrate` word on the host face, as on the kernel Player (named tail block) ----
+// `@` (text) fires the bare `seqrate` word (timeline_core `seq::rerate`'s ladder, the rule the Player's `@` calls): one commit,
+// the face dirty, a help row naming `@`. Written, not run here.
+
+#[test]
+fn striakseqrateface_at_key_is_the_seqrate_word() {
+    let (mut face, _) = striaseqface_face("seqrateface-at", 3);
+    assert!(KEYS.contains(&("@", "seqrate")));
+    assert!(face.on(&bandy::SMessage::BrowserText("@".into())));
+    assert_eq!(face.last_error, None);
+    assert_eq!((face.state.timeline.sources[0].seq_rate, face.state.timeline.sources[0].duration), (Some((30, 1)), 3), "25/s steps to 30: 3 files, ceil(75/30) ticks");
+    assert_eq!(face.state.undo_depth(), 1, "one commit");
+    assert!(face.dirty());
+    assert!(help_rows().iter().any(|r| r.0.split(" / ").any(|k| k == "@") && r.1 == help_phrase("seqrate")), "a help row names @");
+    println!("striakseqrateface: @ -> seqrate (30,1) 3 ticks, undo=1");
 }

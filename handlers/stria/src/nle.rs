@@ -2249,7 +2249,7 @@ pub fn peak_path_hash(bytes: &[u8]) -> u64 {
 
 /// STRIASEQFACE (SR9088): the rates the bare `seqrate` word steps through (frames a second), the next above the reel's
 /// effective rate (one file per tick counts as the timeline's rate), wrapping to the first.
-pub const SEQ_FACE_RATES: [u64; 7] = [12, 15, 24, 25, 30, 50, 60];
+pub const SEQ_FACE_RATES: [u64; 7] = timeline_core::seq::LADDER; // STRIAKSEQRATEFACE (SR9151): timeline_core's ladder, the Player's too
 
 impl Sources {
     /// STRIASEQFACE: sequence source `id`'s effective rate against `tl`: the open rate (`Seq.rate`) while the model's
@@ -2278,24 +2278,20 @@ impl Sources {
     pub fn seq_rerate(&self, tl: &Timeline, id: SourceId, arg: Option<&str>) -> Result<Option<((u64, u64), i64)>, String> {
         let q = self.seq(id).ok_or_else(|| String::from("not an image sequence"))?;
         let now = self.seq_rate_in(tl, id).map(|r| (r.0, r.3));
-        let cur = now.unwrap_or((tl.tb.den.max(1), tl.tb.num.max(1)));
         let want = match arg {
             Some(a) => {
                 let s = format!("@{a}");
                 let (_, r) = seq_rate(&s)?;
-                r.ok_or_else(|| format!("rate \"{a}\" is not a frame rate above 0 (N, N/D or N.F)"))?
+                Some(r.ok_or_else(|| format!("rate \"{a}\" is not a frame rate above 0 (N, N/D or N.F)"))?)
             }
-            None => SEQ_FACE_RATES.iter().find(|&&f| f as u128 * cur.1 as u128 > cur.0 as u128).map_or((SEQ_FACE_RATES[0], 1), |&f| (f, 1)),
+            None => None, // STRIAKSEQRATEFACE (SR9151): the bare word: timeline_core `seq::rerate` steps the ladder
         };
+        let Some((want, dur)) = timeline_core::seq::rerate(now, want, q.last - q.first + 1, tl.tb).map_err(|()| seq_rate_tick(want, tl.tb).err().unwrap_or_default())? else { return Ok(None) }; // STRIAKSEQRATEFACE (SR9151): the rate and the length at it, the rule the kernel Player's `@` calls too
         if self.seq_doc_rate(id) == Some(want) && q.rate.map(|r| (r.0, r.3)) != Some(want) {
             let txt = if want.1 == 1 { format!("{}", want.0) } else { format!("{}/{}", want.0, want.1) };
             return Err(format!("{txt} is the document's rate; the open{} holds", q.rate.map(seq_rate_text).unwrap_or_default()));
         }
-        if now == Some(want) {
-            return Ok(None);
-        }
-        let tick = seq_rate_tick(Some(want), tl.tb)?;
-        Ok(Some((want, q.ticks(q.last - q.first + 1, tick))))
+        Ok(Some((want, dur)))
     }
 }
 

@@ -157,3 +157,35 @@ fn striakseqrate_source_rate_reads_seq_rate() {
     tl.sources[id.0 as usize].seq_rate = Some((12, 1));
     assert_eq!(source_rate(&tl.sources[id.0 as usize]), Some((12, 1)));
 }
+
+// ---- STRIAKSEQRATEFACE (LEDGER SR9151): the rate word's rule (named tail block) ----
+// `seq::next_rate` / `seq::rerate`: the ladder both faces' `seqrate` (host word and `@`, the Player's `@`) step through.
+
+use timeline_core::seq::{LADDER, next_rate, rerate};
+
+#[test]
+fn striakseqrateface_next_rate_ladder_and_wrap() {
+    assert_eq!(LADDER, [12, 15, 24, 25, 30, 50, 60]);
+    assert_eq!(next_rate((25, 1)), (30, 1));
+    assert_eq!(next_rate((11, 1)), (12, 1));
+    assert_eq!(next_rate((24000, 1001)), (24, 1), "23.976 steps to 24");
+    assert_eq!(next_rate((60, 1)), (12, 1), "wraps");
+}
+
+#[test]
+fn striakseqrateface_rerate_bare_steps_from_the_timeline_rate() {
+    let tb = Timebase { num: 1, den: 25 };
+    assert_eq!(rerate(None, None, 3, tb), Ok(Some(((30, 1), 3))), "one file a tick is 25/s: next 30, ceil(75/30) ticks");
+    assert_eq!(rerate(Some((30, 1)), None, 3, tb), Ok(Some(((50, 1), 2))));
+    assert_eq!(rerate(Some((30, 1)), Some((12, 1)), 3, tb), Ok(Some(((12, 1), 7))), "an explicit rate: ceil(75/12)");
+}
+
+#[test]
+fn striakseqrateface_rerate_same_rate_is_none() {
+    assert_eq!(rerate(Some((12, 1)), Some((12, 1)), 3, Timebase { num: 1, den: 25 }), Ok(None));
+}
+
+#[test]
+fn striakseqrateface_rerate_too_fine_is_err() {
+    assert!(rerate(None, Some((1, 2)), 3, Timebase { num: 1, den: u64::MAX }).is_err());
+}

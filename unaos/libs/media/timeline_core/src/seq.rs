@@ -163,3 +163,29 @@ pub fn file_at(first: u64, k: u64, rate: Rate) -> Option<u64> {
     let off = k as u128 * r as u128 * num as u128 / den.max(1) as u128;
     first.checked_add(u64::try_from(off).ok()?)
 }
+
+// ---- STRIAKSEQRATEFACE (LEDGER SR9151): the rate word's rule (named tail block) ----
+// The `seqrate` word's ladder, its next-above pick and the reel's length at the new rate (STRIASEQFACE SR9088's, moved from
+// Stria's `Sources::seq_rerate`): ONE rule the host face's `seqrate` / `@` and the kernel Player's `@` key call; both commit
+// what it returns through `EditorState::set_seq_rate`. The host keeps its parser, its open rate and its doc-rate refusal.
+// Pure: no I/O, no lock.
+
+/// The rates (frames a second) the bare word steps through.
+pub const LADDER: [u64; 7] = [12, 15, 24, 25, 30, 50, 60];
+
+/// The next [`LADDER`] rate above `cur` (`(n, d)` frames a second), wrapping to the first.
+pub fn next_rate(cur: (u64, u64)) -> (u64, u64) {
+    LADDER.iter().find(|&&f| f as u128 * cur.1 as u128 > cur.0 as u128).map_or((LADDER[0], 1), |&f| (f, 1))
+}
+
+/// The word on a reel of `files` files now playing at `now` (`None`: one file a tick, the timeline's rate): `want`, else
+/// [`next_rate`] above it. `Ok(None)` when the reel already plays at that rate, else `Ok(Some((rate, ticks)))` the rate and
+/// the reel's length at it on `tb`; `Err` when the rate is too fine for the tick ([`rate_tick`]).
+pub fn rerate(now: Option<(u64, u64)>, want: Option<(u64, u64)>, files: u64, tb: crate::Timebase) -> Result<Option<((u64, u64), i64)>, ()> {
+    let cur = now.unwrap_or((tb.den.max(1), tb.num.max(1)));
+    let want = want.unwrap_or_else(|| next_rate(cur));
+    if now == Some(want) {
+        return Ok(None);
+    }
+    Ok(Some((want, ticks(files, rate_tick(Some(want), tb)?))))
+}

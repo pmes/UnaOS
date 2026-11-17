@@ -1991,7 +1991,7 @@ static EDIT: crate::sync::Mutex<Option<Edit>> = crate::sync::Mutex::new(None);
 /// to the playhead (the host face's meanings; Space and the arrows stay the Player's transport); NLE6KEYSLABELS (B968):
 /// `+` / `=` zoom in, `-` zoom out, `0` the default zoom (the host's `KEYS` + / = / -); KERNELSIZEKEY (rmbp-ledger B994):
 /// `f` the selected clip's reel's size policy (its fit), cycled (`size`: letterbox -> fill -> stretch -> adopt).
-const EDIT_KEYS: [(u8, &str); 55] = [ // STRIAXFADETHREE (SR9023): 18 -> 20, `c` / `C` the crossfade words (the host's own keys); STRIAKSHUTTLE (SR9061): + j / k / l, the host KEYS words; STRIAKXFORMKEYS (LEDGER SR9073): 18 -> 20, `p` / `P`
+const EDIT_KEYS: [(u8, &str); 56] = [ // STRIAXFADETHREE (SR9023): 18 -> 20, `c` / `C` the crossfade words (the host's own keys); STRIAKSHUTTLE (SR9061): + j / k / l, the host KEYS words; STRIAKXFORMKEYS (LEDGER SR9073): 18 -> 20, `p` / `P`; STRIAKSEQRATEFACE (LEDGER SR9151): `@` the sequence rate word (file tail)
     (b's', "split"),
     (b'x', "delete"),
     (0x7F, "delete"),
@@ -2009,7 +2009,7 @@ const EDIT_KEYS: [(u8, &str); 55] = [ // STRIAXFADETHREE (SR9023): 18 -> 20, `c`
     (b'=', "zoom+"),
     (b'-', "zoom-"),
     (b'0', "zoom0"),
-    (b'f', "size"), (b'!', "meters-reset"), // STRIAKMETERRESET (SR9101): `!` clears every clip latch and peak hold, the host KEYS' `!` too (file tail)
+    (b'f', "size"), (b'!', "meters-reset"), (b'@', "seqrate"), // STRIAKMETERRESET (SR9101): `!` clears every clip latch and peak hold, the host KEYS' `!` too (file tail); STRIAKSEQRATEFACE (LEDGER SR9151): `@` steps the selected clip's sequence reel rate, the host face's `@` / `seqrate` (file tail)
     (b'\\', "zoom-fit"), (b'|', "zoom-sel"), // STRIAZOOMFITMORE (SR965): the host's `\` / `|` fit the timeline / the selection (file tail)
     (b'(', "nudge-"), (b')', "nudge+"), // STRIANUDGENEXT (LEDGER SR986): `(` / `)` (Shift+9 / Shift+0) nudge the shown clip one frame (STRIANUDGE SR855's words, `EditorState::move_set`, one undo step); `<` / `>` are the host face's slide keys
     (b',', "slip-"), (b'.', "slip+"), // STRIAKSLIP (LEDGER SR9002): `,` / `.` slip the shown clip one frame back / on (timeline_core's step words, the host KEYS' bytes)
@@ -2088,7 +2088,7 @@ pub fn edit_key(path: &str, b: u8, ms: u64) -> Option<u64> {
         }
         let before = st.timeline.clone(); let gone = edit_track_gone(st, verb); // STRIAKTRACKADD (SR9007): the removal's note, read before the verb (file tail)
         match edit_verb_or_jump(st, verb) {
-            Some(Ok(())) if st.timeline != before => { { edit_dur_note(st, verb, at); { edit_size_note(st, verb, at); edit_track_note(st; edit_audio_note(st } verb; edit_opacity_note(st, at, gone) } verb, at) } verb, at) } // KERNELSIZEKEY (rmbp-ledger B994): the reel and its new size policy (file tail); STRIAKTRACKADD (SR9007): the track count and the removal's note (file tail); STRIAKTRACKGAIN (LEDGER SR9016): the clip / track gain line (file tail); STRIAKOPACITY (SR9013): the opacity key's new percent (file tail)
+            Some(Ok(())) if edit_word(st, timeline != before => { { edit_dur_note(st, verb, at); { edit_size_note, pathst, , at); edit_track_note(st; edit_audio_note(st } verb; edit_opacity_note(st, at, gone) } verb, at) } verb, at) } // KERNELSIZEKEY (rmbp-ledger B994): the reel and its new size policy (file tail); STRIAKTRACKADD (SR9007): the track count and the removal's note (file tail); STRIAKTRACKGAIN (LEDGER SR9016): the clip / track gain line (file tail); STRIAKOPACITY (SR9013): the opacity key's new percent (file tail); STRIAKSEQRATEFACE (LEDGER SR9151): `seqrate` on the reel's recorded file count, every other word timeline_core's verb (file tail)
             Some(Ok(())) => {
                 edit_say(alloc::format!("edit {} at={} unchanged", verb, at)); // STRIAKBANDNOTES (SR9127): the line on the band's note too (file tail)
                 return None;
@@ -4266,7 +4266,7 @@ fn seq_open(reels: &mut Reels, dir: &str, s: &timeline_core::Source) -> Result<b
     let img = timeline_core::seq::decode(&bytes).map_err(|e| ("decode-refused", Some(alloc::format!("{}: {:?}", p, e))))?;
     (q.w, q.h) = (img.width, img.height);
     serial_println!("[nle] reel {} path={}/ codec=seq frames={} {}x{}{}", s.reel, q.dir, q.len(), q.w, q.h, seq_rate_note(&q)); // STRIAKSEQRATE (LEDGER SR9125): ` @<n>[/<d>]` when rated (file tail)
-    reels.seqs.push(q);
+    seq_files_note(&q.dir, q.last - q.first + 1); reels.seqs.push(q); // STRIAKSEQRATEFACE (LEDGER SR9151): the file count the `@` key reads (file tail)
     Ok(true)
 }
 
@@ -5013,4 +5013,56 @@ fn view_stack(px: Vec<u8>, l: timeline_core::view::Layout, st: &timeline_core::e
         serial_println!("[nle] stack at={} layers={} badges={}", st.playhead, step.as_ref().map_or(0, |s| s.layers()), k);
     }
     timeline_core::view::paint_stack(px, l, timeline_core::view::Order::Rgba, &st.timeline, step.as_ref())
+// ---- STRIAKSEQRATEFACE (LEDGER SR9151): the Player's rate key (named tail block) ----
+// `@` in [`EDIT_KEYS`] names the host face's `seqrate` word: the shown clip's sequence reel steps to the next rate of
+// timeline_core's ladder (`seq::rerate`, the rule Stria's `Sources::seq_rerate` calls) above the model's rate (the Player has
+// no open rate), its length at that rate from the file count its open recorded, committed through the SAME
+// `EditorState::set_seq_rate` (one undo step), saved by [`edit_key`]'s ONE writer (`* UNA SEQRATE`); the seek door's
+// restarted job opens the reel at the new rate. `SEQ_FILES` is written by `seq_open` (no other lock held) and read under
+// `EDIT` (order EDIT -> SEQ_FILES), each for one lookup, no I/O under it. Wire: `[nle] edit seqrate <reel> -> @<n>[/<d>]
+// ticks=<n> at=<tick>` before the save line; refused `[nle] edit seqrate at=<tick> refused (<reel>: <why>)`.
+// NLE-SEQ-KERNEL-RATEARGS (owed): an explicit `seqrate <rate>` (the kernel face has no line editor).
+
+/// Each opened sequence reel's file count (`last - first + 1`), keyed by its directory.
+static SEQ_FILES: crate::sync::Mutex<Vec<(String, u64)>> = crate::sync::Mutex::new(Vec::new());
+
+/// Record the reel in `dir` holding `files` file numbers (replacing an earlier count).
+fn seq_files_note(dir: &str, files: u64) {
+    let mut g = SEQ_FILES.lock();
+    match g.iter_mut().find(|e| e.0 == dir) {
+        Some(e) => e.1 = files,
+        None => g.push((String::from(dir), files)),
+    }
+}
+
+/// [`edit_key`]'s word on the editor state: `seqrate` on the selected clip's sequence reel of the EDL at `path`, every other
+/// word `EditorState::verb`. `None`: refused with its own line printed (no sequence reel, a rate too fine), or no such word.
+fn edit_word(st: &mut timeline_core::editor::EditorState, verb: &str, path: &str) -> Option<Result<(), timeline_core::EditError>> {
+    if verb != "seqrate" {
+        return st.verb(verb);
+    }
+    let Some(c) = st.selected() else { return Some(Err(timeline_core::EditError::NoClip)) };
+    let Some(s) = st.timeline.source(c.src) else { return Some(Err(timeline_core::EditError::NoSource)) };
+    let (reel, now, at, tb) = (s.reel.clone(), timeline_core::seq::source_rate(s), st.playhead, st.timeline.tb);
+    let dir = alloc::format!("{}/{}", path.rfind('/').map(|i| &path[..i]).unwrap_or(""), reel);
+    let files = SEQ_FILES.lock().iter().find(|e| e.0 == dir).map(|e| e.1);
+    let Some(files) = files else {
+        serial_println!("[nle] edit seqrate at={} refused ({}: not an image sequence)", at, reel);
+        return None;
+    };
+    match timeline_core::seq::rerate(now, None, files, tb) {
+        Ok(Some((rate, dur))) => {
+            let r = st.set_seq_rate(c.src, rate, dur);
+            if r.is_ok() {
+                let d = if rate.1 == 1 { String::new() } else { alloc::format!("/{}", rate.1) };
+                serial_println!("[nle] edit seqrate {} -> @{}{} ticks={} at={}", reel, rate.0, d, dur, at);
+            }
+            Some(r)
+        }
+        Ok(None) => Some(Ok(())),
+        Err(()) => {
+            serial_println!("[nle] edit seqrate at={} refused ({}: rate too fine for the timeline's tick)", at, reel);
+            None
+        }
+    }
 }
