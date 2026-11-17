@@ -333,7 +333,7 @@ pub fn paint_in(st: &EditorState, l: Layout, order: Order, mut labels: Option<&m
             c.rect(x0 + 1, y0 + 2, x1 - 1, y1 - 2, opacity_colour(clip_colour(clip.src.0, track.kind), ROW[row % 2], clip.opacity_at(st.playhead))); // STRIAOPACITYKEYSFACE (SR9085): a keyed clip's shade is its curve at the playhead; STRIAOPACITYFACE (SR898): the body at its opacity (file tail)
             if let (Some(text), Some(src)) = (labels.as_mut(), tl.source(clip.src)) {
                 let label = if src.size_policy == crate::SizePolicy::Letterbox { src.reel.clone() } else { alloc::format!("{} {}", src.reel, src.size_policy.name()) }; // NLESIZEPOLICYUI (SR402): the reel's policy as a token
-                text.text(&mut c, &opacity_label(label, clip.opacity_at(st.playhead)), x0 as f32 + 4.0, y0 as f32 + 15.0, ((x0 + 1) as i32, (x1 - 1) as i32)); // STRIAOPACITYKEYSFACE (SR9085): a keyed clip's label reads its curve at the playhead; STRIAOPACITYMORE (SR958): the label names a non-opaque clip's percent (file tail)
+                text.text(&mut c, &leave_label(opacity_label(label, clip.opacity_at(st.playhead)), clip.opacity_keys.leave_at(clip.key_tick(st.playhead))), x0 as f32 + 4.0, y0 as f32 + 15.0, ((x0 + 1) as i32, (x1 - 1) as i32)); // STRIAOPACITYEASEFACE (SR9212): a leave that is not linear under the playhead joins the label; STRIAOPACITYKEYSFACE (SR9085): a keyed clip's label reads its curve at the playhead; STRIAOPACITYMORE (SR958): the label names a non-opaque clip's percent (file tail)
             }
         }
     }
@@ -1265,4 +1265,17 @@ fn paint_leave(c: &mut Canvas, x: i64, y: i64, leave: Option<crate::Ease>) {
             c.rect(x, y - 2, x + 1, y + 3, KEY_INK);
         }
     }
+}
+
+// ---- STRIAOPACITYEASEFACE (LEDGER SR9212): the clip label names a leave that is not linear (named tail block) ----
+// After [`opacity_label`], a clip whose opacity segment under the playhead leaves hold / in / out / inout
+// ([`crate::OpacityKeys::leave_at`]) is labelled `<label> <leave>` (`A 40% hold`); a linear one (every clip's default)
+// keeps its label, so every labelled golden records the same strings. Both faces label through `paint_in`.
+
+/// STRIAOPACITYEASEFACE: `label` with ` <leave>` appended when `leave` is not linear ([`crate::leave_name`]).
+pub fn leave_label(label: alloc::string::String, leave: Option<crate::Ease>) -> alloc::string::String {
+    if leave == Some(crate::Ease::Linear) {
+        return label;
+    }
+    alloc::format!("{label} {}", crate::leave_name(leave))
 }

@@ -3922,3 +3922,31 @@ fn striakopacityrunline_adopt_keeps_its_size_on_the_kept_ticks() {
     assert!(sink.frames[1].2 == native[1].2 && sink.frames[2].2 == native[2].2, "kept ticks: B alone, as decoded");
     println!("striakopacityrunline: adopt kept ticks 1-2 at their own size");
 }
+
+// ---- STRIAOPACITYEASEFACE (LEDGER SR9212): the ease word on the transport, the key note with its leave (named tail block) ----
+
+/// `opacity-ease` is the VERBS word right before `help`; after `opacity-key 40` at 12 the bare word holds the point as
+/// one undo step and the note reads `opacity key: 40 % at 12 hold`; `opacity-ease in` names `in`; `opacity-key 50` keeps
+/// the leave; an unknown leave is a named refusal in `last_error`.
+#[test]
+fn striaopacityeaseface_face_note() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, VERBS, synth_fixture};
+    assert_eq!(&VERBS[VERBS.len() - 2..], &["opacity-ease", "help"]);
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.select(0, 1).unwrap();
+    face.state.seek(12);
+    assert!(face.verb("opacity-key 40"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("opacity key: 40 % at 12")));
+    let d0 = face.state.undo_depth();
+    assert!(face.verb("opacity-ease"));
+    assert_eq!((face.last_error.take(), face.message_text().as_deref()), (None, Some("opacity key: 40 % at 12 hold")));
+    assert_eq!(face.state.undo_depth(), d0 + 1);
+    assert!(face.verb("opacity-ease in"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("opacity key: 40 % at 12 in")));
+    assert!(face.verb("opacity-key 50"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("opacity key: 50 % at 12 in")), "a replaced point keeps its leave");
+    assert!(face.verb("opacity-ease fast"));
+    assert!(face.last_error.take().is_some_and(|e| e.starts_with("opacity-ease: ")), "an unknown leave: a refusal");
+    println!("striaopacityeaseface: opacity-ease -> hold, in; opacity-key 50 keeps in");
+}
