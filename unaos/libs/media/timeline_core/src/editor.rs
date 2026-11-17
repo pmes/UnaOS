@@ -10370,3 +10370,21 @@ impl EditorState {
         Some(self.goto_redo().map(drop))
     }
 }
+
+// ---- STRIARESETATTRSNOTE (LEDGER SR9331): the reset-attrs note over the selection (named tail block) ----
+// [`EditorState::reset_attrs_note`] hands the face the text `Timeline::reset_attrs_note` writes for the selected set.
+impl EditorState {
+    /// STRIARESETATTRSNOTE: the success note of the `reset-attrs` word `v` over the selected set; `None` for any other
+    /// word, a bad family word, or nothing selected.
+    pub fn reset_attrs_note(&self, v: &str) -> Option<alloc::string::String> {
+        let mut w = v.split_ascii_whitespace();
+        if w.next() != Some("reset-attrs") {
+            return None;
+        }
+        let f = crate::MatchAttrs::word(w.next(), w.next())?;
+        if self.set.is_empty() {
+            return None;
+        }
+        Some(self.timeline.reset_attrs_note(&self.set, f))
+    }
+}

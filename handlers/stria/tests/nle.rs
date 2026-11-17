@@ -22703,3 +22703,26 @@ fn striagotoredo_face_note_and_refusal() {
     assert_eq!((face.state.playhead, face.dirty(), face.state.redo_depth()), (16, dirty, depth));
     println!("striagotoredo: split at 16, undo, goto-redo -> {:?}", face.note);
 }
+
+// ---- STRIARESETATTRSNOTE (LEDGER SR9331): the reset-attrs note on the face (named tail block) ----
+
+/// A taken `reset-attrs` puts timeline_core's note on the face's note road (not `last_error`), also when nothing
+/// changed; the refusal with nothing selected reads as before and leaves no note.
+#[test]
+fn striaresetattrsnote_face_note() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.select(0, 1).unwrap();
+    face.state.select_add(0, 0).unwrap();
+    assert!(face.verb("reset-attrs"));
+    assert_eq!(face.last_error.take(), None);
+    assert!(face.note.take().is_some_and(|n| n.starts_with("reset-attrs: gain, fades") && n.ends_with(" on 2 clips")));
+    assert!(face.verb("reset-attrs gain"));
+    assert_eq!((face.last_error.take(), face.note.take().as_deref()), (None, Some("reset-attrs: gain on 2 clips")), "nothing changed: the note still shows");
+    face.state.deselect();
+    assert!(face.verb("reset-attrs"));
+    assert!(face.last_error.take().is_some_and(|e| e.starts_with("reset-attrs: reset-attrs:")));
+    assert_eq!(face.note, None);
+    println!("striaresetattrsnote: the reset note on the note road; the refusal unchanged");
+}

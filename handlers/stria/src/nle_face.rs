@@ -16305,13 +16305,13 @@ impl Face {
 impl Face {
     /// STRIAMATCHATTRSNOTE: the `match-attrs` word through the one dispatch, its note on the note road; `None` for any other word.
     fn match_attrs_word(&mut self, v: &str) -> Option<bool> {
-        if v.split_ascii_whitespace().next() != Some("match-attrs") {
+        if !matches!(v.split_ascii_whitespace().next(), Some("match-attrs" | "reset-attrs")) { // STRIARESETATTRSNOTE (SR9331): `reset-attrs` too
             return None;
         }
         match self.state.verb(v).unwrap_or(Err(EditError::Match)) {
             Ok(()) => {
                 self.last_error = None;
-                self.note = self.state.match_attrs_note(v);
+                self.note = self.state.match_attrs_note(v).or_else(|| self.state.reset_attrs_note(v)); // STRIARESETATTRSNOTE (SR9331): the reset note (timeline_core tail)
             }
             Err(e) => self.last_error = Some(format!("{v}: {e}")),
         }

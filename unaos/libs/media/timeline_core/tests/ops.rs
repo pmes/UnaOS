@@ -7318,3 +7318,29 @@ fn striagotoredo_goto_redo_seeks_and_refuses() {
     assert_eq!(same.playhead, 3);
     println!("striagotoredo: goto-redo -> 5; empty stack {:?}; equal top {:?}", EditError::NoRedo, EditError::Unchanged);
 }
+
+// ---- STRIARESETATTRSNOTE (LEDGER SR9331): the reset-attrs note (named tail block) ----
+
+/// The reset note names the families and the selected count; the opacity family is left out when every clip is audio;
+/// a bad word, another word or nothing selected has no note; the match note is byte for byte the parent's.
+#[test]
+fn striaresetattrsnote_note_names_families_and_count() {
+    use timeline_core::MatchAttrs;
+    use timeline_core::editor::EditorState;
+    let mut st = striamatchattrs_state();
+    assert_eq!(st.reset_attrs_note("reset-attrs").as_deref(), Some("reset-attrs: gain, fades, opacity on 2 clips"));
+    assert_eq!(st.reset_attrs_note("reset-attrs fades").as_deref(), Some("reset-attrs: fades on 2 clips"));
+    assert_eq!(st.match_attrs_note("match-attrs").as_deref(), Some("match-attrs: gain, fades, opacity onto 1 clip"));
+    assert_eq!((st.reset_attrs_note("reset-attrs loud"), st.reset_attrs_note("match-attrs")), (None, None));
+    assert_eq!(st.verb("reset-attrs"), Some(Ok(())));
+    assert_eq!(st.reset_attrs_note("reset-attrs").as_deref(), Some("reset-attrs: gain, fades, opacity on 2 clips"), "shown after the reset too");
+
+    let mut tl = striamatchattrs_state().timeline;
+    let a = tl.tracks[0].clips[0].src;
+    tl.tracks[1].clips = vec![Clip::new(a, 0, 10, 0), Clip::new(a, 10, 20, 10)];
+    tl.validate().unwrap();
+    assert_eq!(tl.reset_attrs_note(&[(1, 0)], MatchAttrs::ALL), "reset-attrs: gain, fades on 1 clip");
+    assert_eq!(tl.reset_attrs_note(&[(0, 0), (1, 0), (1, 1)], MatchAttrs::ALL), "reset-attrs: gain, fades, opacity on 3 clips");
+    assert_eq!(EditorState::new(tl).reset_attrs_note("reset-attrs"), None, "nothing selected");
+    println!("striaresetattrsnote: the reset note names the families and the count");
+}

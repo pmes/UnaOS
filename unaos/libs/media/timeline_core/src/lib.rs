@@ -7276,11 +7276,17 @@ impl Timeline {
     /// `match-attrs: <families> onto <n> clip(s)`, families in the order gain, fades, opacity; opacity left out when no
     /// target sits on a video track.
     pub fn match_attrs_note(&self, from: (usize, usize), to: &[(usize, usize)], f: MatchAttrs) -> String {
-        let targets = || to.iter().filter(move |&&q| q != from);
-        let video = targets().any(|&(t, _)| self.tracks.get(t).is_some_and(|tr| tr.kind == Kind::Video));
+        let targets: Vec<(usize, usize)> = to.iter().copied().filter(|&q| q != from).collect();
+        self.attrs_note("match-attrs", "onto", &targets, f) // STRIARESETATTRSNOTE (SR9331): the wording lifted into `attrs_note`
+    }
+
+    /// STRIARESETATTRSNOTE (SR9331): THE wording of the attrs notes, `<word>: <families> <prep> <n> clip(s)`, families in
+    /// the order gain, fades, opacity; opacity left out when none of `clips` sits on a video track.
+    fn attrs_note(&self, word: &str, prep: &str, clips: &[(usize, usize)], f: MatchAttrs) -> String {
+        let video = clips.iter().any(|&(t, _)| self.tracks.get(t).is_some_and(|tr| tr.kind == Kind::Video));
         let fams: Vec<&str> = [(f.gain, "gain"), (f.fades, "fades"), (f.opacity && video, "opacity")].iter().filter(|(on, _)| *on).map(|(_, w)| *w).collect();
-        let n = targets().count();
-        alloc::format!("match-attrs: {} onto {} clip{}", fams.join(", "), n, if n == 1 { "" } else { "s" })
+        let n = clips.len();
+        alloc::format!("{word}: {} {prep} {} clip{}", fams.join(", "), n, if n == 1 { "" } else { "s" })
     }
 
     /// STRIAMATCHATTRSNOTE: the families `f` of every clip of `to` put back to [`Clip::new`]'s defaults as ONE edit (the
@@ -7408,5 +7414,17 @@ impl Timeline {
         tl.audio_xfades.sort_by_key(|x| (x.track, x.at));
         tl.validate()?;
         Ok(tl)
+    }
+}
+
+// ---- STRIARESETATTRSNOTE (LEDGER SR9331): the reset-attrs note (named tail block) ----
+// NLE-RESET-ATTRS-NOTE. [`Timeline::reset_attrs_note`] is THE ONE writer of the face's success note after `reset-attrs`
+// (`reset-attrs: gain, fades, opacity on 3 clips`), through the parent's private `attrs_note` (the one family list and
+// clip count both notes share); the opacity family is left out when every clip is audio.
+
+impl Timeline {
+    /// STRIARESETATTRSNOTE: the success note of `reset-attrs` putting families `f` of `to` back to the defaults.
+    pub fn reset_attrs_note(&self, to: &[(usize, usize)], f: MatchAttrs) -> String {
+        self.attrs_note("reset-attrs", "on", to, f)
     }
 }
