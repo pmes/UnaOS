@@ -6713,4 +6713,111 @@ fn striaclipduration_duration_word_is_one_undo_step() {
     }
     assert_eq!(st.verb("durations 3"), None);
     println!("striaclipduration: duration word one commit");
+// ---- STRIAGAPWORDS (LEDGER SR9289): a track's gaps, the one-gap close and the four gap words (named tail block) ----
+
+/// A (100), B (60), C (60); V1 holds A[0,10)@0, a gap 10..15, B[20,30)@15 and C[0,10)@25 butted; A1 empty.
+fn striagapwords_tl() -> (Timeline, SourceId, SourceId, SourceId) {
+    let mut tl = Timeline::new(25);
+    let a = tl.add_source("A", 100);
+    let b = tl.add_source("B", 60);
+    let c = tl.add_source("C", 60);
+    tl.add_track(Kind::Video);
+    tl.add_track(Kind::Audio);
+    tl.tracks[0].clips = vec![Clip::new(a, 0, 10, 0), Clip::new(b, 20, 30, 15), Clip::new(c, 0, 10, 25)];
+    tl.validate().unwrap();
+    (tl, a, b, c)
+}
+
+/// The scan: the inner gap, the leading one, none on a covered tick, past the last clip, an empty or a bad track.
+#[test]
+fn striagapwords_track_gaps_and_gap_at() {
+    let (tl, _, _, _) = striagapwords_tl();
+    assert_eq!(tl.track_gaps(0), vec![(10, 15)]);
+    assert_eq!((tl.gap_at(0, 10), tl.gap_at(0, 14)), (Some((10, 15)), Some((10, 15))));
+    assert_eq!((tl.gap_at(0, 9), tl.gap_at(0, 15), tl.gap_at(0, 35), tl.gap_at(0, 99)), (None, None, None, None));
+    assert_eq!((tl.track_gaps(1), tl.track_gaps(9)), (vec![], vec![]));
+    let mut lead = tl.clone();
+    lead.tracks[0].clips[0].at = 3;
+    lead.validate().unwrap();
+    assert_eq!(lead.track_gaps(0), vec![(0, 3), (13, 15)]);
+    assert_eq!(lead.gap_at(0, 0), Some((0, 3)));
+    println!("striagapwords: gaps {:?} and leading {:?}", tl.track_gaps(0), lead.track_gaps(0));
+}
+
+/// `close_gap` moves every later clip of the track earlier by the gap, the butted dissolve on B|C rides, the other
+/// track stays, the original is untouched; no gap at the tick is `Gap`, a bad track `NoTrack`.
+#[test]
+fn striagapwords_close_gap_rides_the_later_cut() {
+    let (tl, a, b, c) = striagapwords_tl();
+    let mut tl = tl.add_transition(0, 25, timeline_core::TransitionKind::Dissolve, 5).unwrap();
+    tl.tracks[1].clips = vec![Clip::new(a, 0, 40, 0)];
+    tl.validate().unwrap();
+    let closed = tl.close_gap(0, 12).unwrap();
+    assert_eq!(closed.tracks[0].clips, vec![Clip::new(a, 0, 10, 0), Clip::new(b, 20, 30, 10), Clip::new(c, 0, 10, 20)]);
+    assert_eq!((closed.tracks[0].transitions.len(), closed.tracks[0].transitions[0].at), (1, 20), "the dissolve rides");
+    assert_eq!(closed.tracks[1], tl.tracks[1], "the other track never moves");
+    assert_eq!(tl.tracks[0].clips[1].at, 15, "pure");
+    assert_eq!(closed.close_gap(0, 12), Err(EditError::Gap));
+    assert_eq!(tl.close_gap(0, 15), Err(EditError::Gap));
+    assert_eq!(tl.close_gap(5, 12), Err(EditError::NoTrack));
+    println!("striagapwords: close_gap(0, 12) -> B@10 C@20, dissolve at 20");
+}
+
+/// A to-black at the gap's start and a from-black at its end cannot ride (the gap is gone): the whole close is refused
+/// `Transition`; a from-black on the first clip rides when the leading gap closes.
+#[test]
+fn striagapwords_close_gap_refuses_a_black_edge() {
+    let (tl, a, _, _) = striagapwords_tl();
+    let d = timeline_core::TransitionKind::Dissolve;
+    let to = tl.add_transition_to_black(0, 10, d, 5).unwrap();
+    assert_eq!(to.close_gap(0, 12), Err(EditError::Transition));
+    let from = tl.add_transition_from_black(0, 15, d, 5).unwrap();
+    assert_eq!(from.close_gap(0, 12), Err(EditError::Transition));
+    let mut lead = tl.clone();
+    lead.tracks[0].clips[0].at = 3;
+    let lead = lead.add_transition_from_black(0, 3, d, 5).unwrap();
+    let closed = lead.close_gap(0, 1).unwrap();
+    assert_eq!(closed.tracks[0].clips[0], Clip::new(a, 0, 10, 0));
+    assert_eq!((closed.tracks[0].transitions[0].at, closed.tracks[0].transitions[0].from_black), (0, true));
+    assert_eq!(closed.track_gaps(0), vec![(10, 12)]);
+    println!("striagapwords: black edges refused, the leading from-black rides to 0");
+}
+
+/// The four words through `EditorState::verb`: the steps move the playhead only (no undo step), `gap-select` marks the
+/// gap (one commit, the same marks again none), `gap-close` is one commit; the track is the primary's, else the top
+/// video track.
+#[test]
+fn striagapwords_editor_words() {
+    use timeline_core::editor::EditorState;
+    let (tl, _, b, c) = striagapwords_tl();
+    let mut st = EditorState::new(tl.clone());
+    assert_eq!(st.verb("gap-next"), Some(Ok(())));
+    assert_eq!((st.playhead, st.undo_depth()), (10, 0));
+    assert_eq!(st.verb("gap-next"), Some(Err(EditError::Gap)));
+    assert_eq!(st.verb("gap-prev"), Some(Err(EditError::Gap)));
+    st.seek(27);
+    assert_eq!(st.verb("gap-prev"), Some(Ok(())));
+    assert_eq!((st.playhead, st.undo_depth(), &st.timeline), (10, 0, &tl), "a view word");
+    assert_eq!(st.verb("gap-select"), Some(Ok(())));
+    assert_eq!((st.timeline.marks, st.undo_depth()), ((Some(10), Some(15)), 1));
+    assert_eq!(st.verb("gap-select"), Some(Ok(())));
+    assert_eq!(st.undo_depth(), 1, "the same marks commit nothing");
+    assert_eq!(st.verb("gap-close"), Some(Ok(())));
+    assert_eq!(st.undo_depth(), 2);
+    assert_eq!(&st.timeline.tracks[0].clips[1..], &[Clip::new(b, 20, 30, 10), Clip::new(c, 0, 10, 20)]);
+    assert_eq!(st.verb("gap-select"), Some(Err(EditError::Gap)));
+    assert_eq!(st.verb("gap-what"), None);
+    assert_eq!(format!("{}", EditError::Gap), "no gap on the track here");
+    // V2 (index 2, the top video track) holds C[0,5)@5: its leading gap is 0..5; selecting a V1 clip moves the words to V1.
+    let mut two = tl.clone();
+    let v2 = two.add_track(Kind::Video);
+    two.tracks[v2].clips = vec![Clip::new(c, 0, 5, 5)];
+    two.validate().unwrap();
+    let mut st = EditorState::new(two);
+    st.seek(2);
+    assert_eq!(st.verb("gap-select"), Some(Ok(())));
+    assert_eq!(st.timeline.marks, (Some(0), Some(5)));
+    st.select(0, 0).unwrap();
+    assert_eq!(st.verb("gap-close"), Some(Err(EditError::Gap)), "V1 is covered at 2");
+    println!("striagapwords: gap-next 10, gap-select 10..15, gap-close one undo step, the top video track");
 }

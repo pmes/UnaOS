@@ -217,6 +217,7 @@ fn token(face: &Face, tok: &str) -> Option<Vec<SMessage>> {
         ["seq-relink", reel, pat @ ..] => SMessage::Input { target: SURFACE.into(), text: format!("seq-relink {reel} {}", pat.join(":")) }, // STRIASEQRELINK (SR9174): `seq-relink:SHOT:<dir>/f_%04d.png` (a `:` in the path survives)
         [w @ ("transition-all" | "transition-none"), args @ ..] => SMessage::Input { target: SURFACE.into(), text: std::iter::once(*w).chain(args.iter().copied()).collect::<Vec<&str>>().join(" ") }, // STRIATRANSITIONALL (SR9217): `transition-all:W001:6`, `transition-none`
         [w @ ("bin-sort" | "bin-filter"), rest @ ..] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {}", rest.join(":")).trim_end().to_string() }, // STRIABINSORT (SR9214): `bin-sort:dur`, `bin-filter:shot` (bare: cycle / clear)
+        [v @ ("gap-select" | "gap-close" | "gap-next" | "gap-prev")] => SMessage::Input { target: SURFACE.into(), text: v.to_string() }, // STRIAGAPWORDS (SR9289): the gap words, no button
         ["help"] => SMessage::Input { target: SURFACE.into(), text: "help".into() }, ["find", q] => SMessage::ConsoleInput(q.to_string()), // NLE5DKEYSHELP (SR744) / NLE5DKEYSHELPBUTTON (SR765): the keys help word and button; STRIAHELPMORE (SR977): `find:<q>` the bar field's Enter
         _ => return None,
     };
@@ -5429,5 +5430,26 @@ mod striaplayaroundmore_tests {
         assert!(drive(&mut face, "key:Alt+a").is_empty());
         assert!(face.playing && face.around().is_some());
         println!("striaplayaroundmore: play-around:3 / :0 refused / key:Alt+a plays, bound {:?}", face.around());
+    }
+}
+
+// ---- STRIAGAPWORDS (LEDGER SR9289): `--do gap-next,gap-select,gap-close` (named tail block) ----
+#[cfg(test)]
+mod striagapwords_tests {
+    use super::*;
+
+    /// The synth fixture's V1 gap 20..25: the three tokens step there, mark it and close it with no error; the third V1
+    /// clip then starts at 20.
+    #[test]
+    fn striagapwords_do_gap_words() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let errors = drive(&mut face, "gap-next,gap-select,gap-close");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!((face.state.playhead, face.marks()), (20, (Some(20), Some(25))));
+        assert_eq!((face.state.timeline.tracks[0].clips[2].at, face.state.undo_depth()), (20, 2));
+        let errors = drive(&mut face, "gap-prev");
+        assert_eq!(errors, vec![format!("gap-prev: {}", timeline_core::EditError::Gap)]);
+        println!("striagapwords: --do gap-next,gap-select,gap-close");
     }
 }
