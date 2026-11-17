@@ -393,6 +393,7 @@ pub const KEYS: &[(&str, &str)] = &[
     ("Meta+Shift+greater", "slide+10"),
     ("8", "opacity-"), ("9", "opacity+"), // STRIAOPACITYMORE (SR958): 8 / 9 (text keys) step the selection's opacity through the VERBS words
     ("Ctrl+Alt+minus", "rows-"), ("Ctrl+Alt+equal", "rows+"), ("Ctrl+Alt+0", "rows0"), // STRIATRACKHEIGHTMORE (SR9308): the row height chords send SR9290's view words through `Face::verb`
+    ("Alt+Shift+Page_Up", "rows-up"), ("Alt+Shift+Page_Down", "rows-down"), // STRIAROWSKEYS (SR9399): GTK's Alt+Shift+Page chords step the first shown track row through the VERBS words
     ("?", "help"), // NLE5DKEYSHELP (SR744): `?` (Shift+/, text) shows the keys help over the timeline band (file tail)
 ];
 /// The wheel delta one zoom step takes (the AppKit surface sends 3 per notch).
@@ -2611,6 +2612,7 @@ pub const HELP: &[(&str, &str)] = &[
     ("slide+10", "slide the clip 10 frames later"),
     ("opacity-", "selection 10 % more transparent"), ("opacity+", "selection 10 % more opaque"), // STRIAOPACITYMORE (SR958)
     ("rows-", "shorter track rows"), ("rows+", "taller track rows"), ("rows0", "track rows at the default height"), // STRIATRACKHEIGHTMORE (SR9308)
+    ("rows-up", "show the track row above"), ("rows-down", "show the track row below"), // STRIAROWSKEYS (SR9399)
     ("help", "show / hide this help"),
 ];
 /// NLE5DKEYSHELP (SR744): the help's inset from the band's top and left (px).
@@ -3338,5 +3340,43 @@ mod striatrackheightscroll_tests {
     fn striatrackheightscroll_verbs_before_help() {
         let n = VERBS.len();
         assert_eq!(&VERBS[n - 3..], &["rows-up", "rows-down", "help"]);
+    }
+}
+
+// ---- STRIAROWSKEYS (LEDGER SR9399): the first-shown-row chords (named tail block) ----
+// GTK's `Alt+Shift+Page_Up` / `Alt+Shift+Page_Down` (KEYS; GDK names the Page keys the same under Shift) send SR9356's
+// `rows-up` / `rows-down`: VERBS words, so `Face::key` hands them to `Face::verb` and the parent's `rows_scroll_word` (view
+// state only: no undo step, not dirty, refused by name at either end). The help names them (HELP).
+
+#[cfg(test)]
+mod striarowskeys_tests {
+    use super::*;
+
+    /// A 320x100 face at 64 px rows: Page_Down reaches the second row and is refused at the last, Page_Up comes back and is
+    /// refused at the first; as text the chords are not taken; no undo step, not dirty; each chord is in its word's help row.
+    #[test]
+    fn striarowskeys_chords_scroll_and_refuse() {
+        let (tl, src) = synth_fixture();
+        let mut f = Face::new(EditorState::new(tl), src, (320, 100), PixelOrder::Rgba, false);
+        let key = |f: &mut Face, k: &str| f.on(&SMessage::BrowserKey(k.into()));
+        assert!(f.verb("rows+"));
+        assert!(key(&mut f, "Alt+Shift+Page_Down"));
+        assert_eq!((f.row0(), f.last_error.take()), (1, None));
+        assert!(key(&mut f, "Alt+Shift+Page_Down"));
+        assert_eq!((f.row0(), f.last_error.take()), (1, Some("rows-down: the last track row is in view".to_string())));
+        assert!(key(&mut f, "Alt+Shift+Page_Up"));
+        assert_eq!((f.row0(), f.last_error.take()), (0, None));
+        assert!(key(&mut f, "Alt+Shift+Page_Up"));
+        assert_eq!((f.row0(), f.last_error.take()), (0, Some("rows-up: the first track row is at the top".to_string())));
+        assert!(!f.on(&SMessage::BrowserText("Alt+Shift+Page_Up".into())), "a named chord is read from BrowserKey only");
+        assert_eq!((f.state.undo_depth(), f.dirty()), (0, false));
+        let rows = help_rows();
+        for (k, w) in [("Alt+Shift+Page_Up", "rows-up"), ("Alt+Shift+Page_Down", "rows-down")] {
+            assert!(KEYS.contains(&(k, w)), "{k}");
+            let row = rows.iter().find(|r| r.0.split(" / ").any(|x| x == k)).expect("a help row");
+            assert_eq!(row.1, help_phrase(w));
+            assert_ne!(row.1, w, "{w}: a phrase, not the word");
+        }
+        println!("striarowskeys: Page_Down -> row0 1, both ends refused by name, help rows named");
     }
 }
