@@ -803,4 +803,36 @@ fn striaseqholes_line_refusals() {
     assert_eq!(edl::parse(&twice, 25), Err(EdlError::Syntax { line: 6 }), "a second SEQHOLES for one reel");
     let titled = striaseqrateedl_at("* UNA TITLE A \"Hi\"\n* UNA SEQHOLES A hold");
     assert_eq!(edl::parse(&titled, 25), Err(EdlError::Syntax { line: 6 }), "a title has no files");
+// ---- STRIASEQPATH (LEDGER SR9144): the `* UNA SEQPATH` line (named tail block) ----
+
+#[test]
+fn striaseqpath_round_trips_quoted() {
+    let pat = "/shots/day one/f \"a\"_%04d.png";
+    let text = striaseqrateedl_at("* UNA SEQRATE A 12\n* UNA SEQPATH A \"/shots/day one/f \\\"a\\\"_%04d.png\"");
+    let tl = edl::parse(&text, 25).unwrap();
+    let mut want = cut();
+    want.sources[0].seq_rate = Some((12, 1));
+    want.sources[0].seq_path = Some(String::from(pat));
+    assert_eq!(tl, want, "the space and the quotes survive");
+    assert_eq!(edl::write(&tl, "CUT ONE").unwrap(), text, "written right after SEQRATE, byte exact");
+    println!("striaseqpath: `* UNA SEQPATH A \"<pat>\"` round-trips byte exact after SEQRATE");
+}
+
+#[test]
+fn striaseqpath_bad_lines_are_syntax() {
+    for bad in ["* UNA SEQPATH A", "* UNA SEQPATH A /f_%04d.png", "* UNA SEQPATH A \"\"", "* UNA SEQPATH A \"/f_%04d.png", "* UNA SEQPATH B \"/f_%04d.png\""] {
+        assert_eq!(edl::parse(&striaseqrateedl_at(bad), 25), Err(EdlError::Syntax { line: 5 }), "{bad}");
+    }
+    let twice = striaseqrateedl_at("* UNA SEQPATH A \"/a_%d.png\"\n* UNA SEQPATH A \"/b_%d.png\"");
+    assert_eq!(edl::parse(&twice, 25), Err(EdlError::Syntax { line: 6 }), "a second SEQPATH for one reel");
+    let titled = striaseqrateedl_at("* UNA TITLE A \"Hi\"\n* UNA SEQPATH A \"/a_%d.png\"");
+    assert_eq!(edl::parse(&titled, 25), Err(EdlError::Syntax { line: 6 }), "a title has no file");
+    let first = CUT.replace("* UNA SOURCE A 00:00:02:00\n", "* UNA SEQPATH A \"/a_%d.png\"\n* UNA SOURCE A 00:00:02:00\n");
+    assert_eq!(edl::parse(&first, 25), Err(EdlError::Syntax { line: 4 }), "before its SOURCE line");
+}
+
+#[test]
+fn striaseqpath_none_writes_no_line() {
+    assert_eq!(edl::write(&cut(), "CUT ONE").unwrap(), CUT, "no pattern: no SEQPATH line");
+    assert!(edl::parse(CUT, 25).unwrap().sources.iter().all(|s| s.seq_path.is_none()));
 }

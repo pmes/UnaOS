@@ -204,7 +204,7 @@ pub fn parse(text: &str, fps_if_absent: u32) -> Result<Timeline, EdlError> {
                     tl.add_source(w[0], d);
                 }
             }
-            title_comment(l, line, &mut tl)?; titlestyle_comment(l, line, &mut tl)?; seqrate_comment(l, line, &mut tl)?; seqholes_comment(l, line, &mut tl)?; mark_comment(l, line, &mut tl)?; if let Some(r) = l.strip_prefix("* UNA SIZE ") {
+            title_comment(l, line, &mut tl)?; titlestyle_comment(l, line, &mut tl)?; seqrate_comment(l, line, &mut tl)?; seqholes_comment(l, line, &mut tl)?; seqpath_comment(l, line, &mut tl)?; mark_comment(l, line, &mut tl)?; if let Some(r) = l.strip_prefix("* UNA SIZE ") {
                 sizes.push(size_comment(r, line)?);
             }
             want_comment(l, line, last_trans.and_then(|i| trans.get_mut(i)).filter(|x| x.0 == Kind::Video).map(|x| &mut x.2))?; if let Some(r) = l.strip_prefix("* UNA EASE ") {
@@ -395,7 +395,7 @@ pub fn write(tl: &Timeline, title: &str) -> Result<String, EdlError> {
         if src.size_policy != SizePolicy::Letterbox {
             s.push_str(&format!("* UNA SIZE {} {}\n", src.reel, src.size_policy.name())); // NLESIZEPOLICY (SR394)
         }
-        s.push_str(&title_line(src)); s.push_str(&titlestyle_line(src)); s.push_str(&seqrate_line(src)); s.push_str(&seqholes_line(src)); // STRIATITLECLIP (SR828): a title source's `* UNA TITLE` line, right after its SOURCE (file tail); STRIAFREEZETHREE (SR9029): its `* UNA TITLESTYLE` line after it (file tail); STRIASEQRATEEDL (SR9053): a sequence reel's `* UNA SEQRATE` line after its TITLE line; STRIASEQHOLES (SR9137): a sequence reel's `* UNA SEQHOLES` line after its SEQRATE line
+        s.push_str(&title_line(src)); s.push_str(&titlestyle_line(src)); s.push_str(&seqrate_line(src)); s.push_str(&seqholes_line(src)); s.push_str(&seqpath_line(src)); // STRIATITLECLIP (SR828): a title source's `* UNA TITLE` line, right after its SOURCE (file tail); STRIAFREEZETHREE (SR9029): its `* UNA TITLESTYLE` line after it (file tail); STRIASEQRATEEDL (SR9053): a sequence reel's `* UNA SEQRATE` line after its TITLE line; STRIASEQHOLES (SR9137): a sequence reel's `* UNA SEQHOLES` line after its SEQRATE line; STRIASEQPATH (SR9144): a sequence reel's `* UNA SEQPATH` line after SEQRATE (file tail)
     }
     s.push_str(&mark_line(tl)); s.push_str(&marker_lines(tl, fps)); s.push_str(&marker_style_lines(tl, fps)); s.push('\n'); s.insert_str(s.len() - 1, &tracks_line(tl)); // NLE5DRANGESAVE (SR723): the document's `* UNA MARK` line, last in the header (file tail)
     s.insert_str(s.len() - 1, &flag_lines(tl, "MUTE", |t| t.muted)); // STRIATRACKMUTESOLO (SR837): the muted tracks' `* UNA MUTE` lines, before the header's blank line (file tail)
@@ -2090,4 +2090,28 @@ fn seqholes_comment(l: &str, line: usize, tl: &mut Timeline) -> Result<(), EdlEr
 /// STRIASEQHOLES: a source's `* UNA SEQHOLES` line (empty while its holes are refused).
 fn seqholes_line(src: &crate::Source) -> String {
     if src.seq_holes { format!("* UNA SEQHOLES {} hold\n", src.reel) } else { String::new() }
+
+// ---- STRIASEQPATH (LEDGER SR9144): the `* UNA SEQPATH` line (named tail block) ----
+// `* UNA SEQPATH <reel> "<pattern>"` is an image-sequence reel's printf pattern ([`crate::Source::seq_path`], quoted by
+// [`quote`] so a space or a `"` survives), written right after that reel's SOURCE (SIZE, TITLE, SEQRATE) lines and only
+// when set, so an EDL with no sequence pattern writes as before; the host opens the reel from it when no `--src` names it.
+// The rate rides SEQRATE, never the pattern. A reel no SOURCE line above it declared, a second SEQPATH for one reel, a
+// titled reel (a title has no file) or a pattern that is not one quoted word is a syntax error.
+
+/// STRIASEQPATH: a `* UNA SEQPATH` line applied to its (already declared) source; any other line is left alone.
+fn seqpath_comment(l: &str, line: usize, tl: &mut Timeline) -> Result<(), EdlError> {
+    let Some(r) = l.strip_prefix("* UNA SEQPATH ") else { return Ok(()) };
+    let (reel, q) = r.split_once(' ').ok_or(EdlError::Syntax { line })?;
+    let pattern = unquote(q.trim()).filter(|p| !p.is_empty()).ok_or(EdlError::Syntax { line })?;
+    let src = tl.sources.iter_mut().find(|s| s.reel == reel).filter(|s| s.seq_path.is_none() && s.title.is_none()).ok_or(EdlError::Syntax { line })?;
+    src.seq_path = Some(pattern);
+    Ok(())
+}
+
+/// STRIASEQPATH: a source's `* UNA SEQPATH` line (empty when unset).
+fn seqpath_line(src: &crate::Source) -> String {
+    match &src.seq_path {
+        Some(p) => format!("* UNA SEQPATH {} {}\n", src.reel, quote(p)),
+        None => String::new(),
+    }
 }

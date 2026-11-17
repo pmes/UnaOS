@@ -197,7 +197,7 @@ pub struct Sources {
     applied: Vec<(SourceId, usize)>,
     /// SWAPBACK (SR329): the sources a render drew stand-in frames for (a mid-reel decoder refusal); locked only for one
     /// push ([`Sources::note_stand_in`]) or one read ([`Sources::open_report`]), never across a decode.
-    stand_in: std::sync::Mutex<Vec<SourceId>>, titles: TitleCache, seqs: Vec<(SourceId, Seq)>, seq_doc: Vec<(SourceId, (u64, u64))>, // STRIASEQRATEEDL (SR9053): the document's sequence rates, read at `new` (file tail); STRIATITLECLIP (SR828): the title stills, keyed (text, w, h) (file tail); STRIAIMPORTIMAGESEQUENCE (SR888): the PNG sequence reels (file tail)
+    stand_in: std::sync::Mutex<Vec<SourceId>>, titles: TitleCache, seqs: Vec<(SourceId, Seq)>, seq_doc: Vec<(SourceId, (u64, u64))>, seq_lost: Vec<String>, // STRIASEQPATH (SR9144): the document's sequence patterns that failed to open (file tail); STRIASEQRATEEDL (SR9053): the document's sequence rates, read at `new` (file tail); STRIATITLECLIP (SR828): the title stills, keyed (text, w, h) (file tail); STRIAIMPORTIMAGESEQUENCE (SR888): the PNG sequence reels (file tail)
     proxy: std::sync::Mutex<Vec<(SourceId, Arc<Media>)>>, // STRIAPROXYMEDIA (SR882): each source's attached preview proxy, locked for one find or one push (file tail)
     peak_paths: Vec<(SourceId, std::path::PathBuf)>, // STRIAWAVEMULTI (SR9071): the media file of each source opened from a path with the peak cache on (file tail)
     peak_dir: Option<std::path::PathBuf>, // STRIAWAVECACHEPREF (SR9098): the per-user peak cache dir a read-only media dir falls back to (file tail)
@@ -205,7 +205,7 @@ pub struct Sources {
 
 impl Sources {
     pub fn new(tl: &Timeline) -> Sources {
-        Sources { tb: tl.tb, media: Vec::new(), audio_rate: 0, applied: Vec::new(), stand_in: Default::default(), titles: Default::default(), seqs: Vec::new(), proxy: Default::default(), seq_doc: seq_doc_rates(tl), peak_paths: Vec::new(), peak_dir: None } // STRIAIMPORTIMAGESEQUENCE (SR888): no sequence reel yet; STRIASEQRATEEDL (SR9053): the EDL's `* UNA SEQRATE` rates (file tail)
+        Sources { tb: tl.tb, media: Vec::new(), audio_rate: 0, applied: Vec::new(), stand_in: Default::default(), titles: Default::default(), seqs: Vec::new(), proxy: Default::default(), seq_doc: seq_doc_rates(tl), peak_paths: Vec::new(), peak_dir: None, seq_lost: Vec::new() } // STRIAIMPORTIMAGESEQUENCE (SR888): no sequence reel yet; STRIASEQRATEEDL (SR9053): the EDL's `* UNA SEQRATE` rates (file tail); STRIASEQPATH (SR9144): nothing lost yet
     }
     /// NLE4: render audio at `hz` (sources at other rates are resampled); 0 = the first scheduled audio source's rate.
     pub fn set_audio_rate(&mut self, hz: u32) {
@@ -2036,7 +2036,7 @@ impl Sources {
         let mut out = tl.clone();
         for s in out.sources.iter_mut() {
             if self.seq(s.id).is_some() && s.title.is_none() { // STRIASEQIMPORT (SR9122): never a title that took an undone import's id; STRIASEQFACE (SR9088): a sequence reel (its rate read below)
-                s.seq_rate = self.seq_rate_in(tl, s.id).map(|r| (r.0, r.3)); // STRIASEQFACE (SR9088): the effective rate (a face word's, else the open rate)
+                s.seq_rate = self.seq_rate_in(tl, s.id).map(|r| (r.0, r.3)); s.seq_path = self.seq(s.id).map(Seq::pattern); // STRIASEQPATH (SR9144): the opened pattern rides the save (file tail); STRIASEQFACE (SR9088): the effective rate (a face word's, else the open rate)
             }
         }
         out
@@ -2469,4 +2469,45 @@ impl Sources {
 /// STRIAKOPACITYRUNLINE: step `s` shows its own frame alone: no mix, or SR9135's kept opaque tick (the lower run still decodes).
 fn shows_alone(tl: &Timeline, s: &timeline_core::schedule::Step) -> bool {
     s.vmix.is_none() || timeline_core::schedule::mix_for(tl, s) == Some(timeline_core::schedule::MixFor::OpacityRun)
+
+// ---- STRIASEQPATH (LEDGER SR9144): the sequence pattern in the document, a reopen with no --src (named tail block) ----
+// A sequence reel's pattern rides the EDL as `* UNA SEQPATH <reel> "<pattern>"` (timeline_core `Source::seq_path`): the
+// save copy ([`Sources::seq_rated`]) writes the pattern the reel was opened at (a `--src` or the face's `seq` word alike),
+// absolute and without its `@R` (SEQRATE carries the rate); a loader with no `--src` for the reel opens it from there
+// through THE one open road ([`Sources::add_sequence`]). A pattern that fails to open is a named refusal kept in
+// `seq_lost` (the face's message row at `Face::new`); the document still loads and the reel stays empty.
+
+impl Seq {
+    /// STRIASEQPATH: the pattern this reel was opened at (`%d` or `%0Nd`, no `@R`), absolute: a relative prefix is joined
+    /// onto the current directory, the one the open read it against.
+    fn pattern(&self) -> String {
+        let spec = if self.width == 0 { String::from("%d") } else { format!("%0{}d", self.width) };
+        let prefix = if self.prefix.starts_with('/') {
+            self.prefix.clone()
+        } else {
+            std::env::current_dir().map(|d| format!("{}/{}", d.display(), self.prefix)).unwrap_or_else(|_| self.prefix.clone())
+        };
+        format!("{prefix}{spec}{}", self.suffix)
+    }
+}
+
+impl Sources {
+    /// STRIASEQPATH: open source `s` from the document's pattern (`* UNA SEQPATH`) through [`Sources::add_sequence`]:
+    /// `None` when the document names none; `Some(true)` opened; `Some(false)` refused, the refusal `<reel>: <why>` kept for
+    /// [`Sources::seq_lost`] and the reel left empty (the document still loads).
+    pub fn add_doc_sequence(&mut self, s: &timeline_core::Source) -> Option<bool> {
+        let p = s.seq_path.clone()?;
+        match self.add_sequence(s.id, &p) {
+            Ok(()) => Some(true),
+            Err(e) => {
+                log::warn!("[STRIA] :: nle seq reel={} lost: {e}", s.reel);
+                self.seq_lost.push(format!("{}: {e}", s.reel));
+                Some(false)
+            }
+        }
+    }
+    /// STRIASEQPATH: the document's sequence patterns that failed to open, joined `; ` (`None`: none).
+    pub fn seq_lost(&self) -> Option<String> {
+        (!self.seq_lost.is_empty()).then(|| self.seq_lost.join("; "))
+    }
 }

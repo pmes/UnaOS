@@ -85,7 +85,7 @@ pub struct Source {
     /// NLESIZEPOLICY (SR394): how a frame of another size than the reel's first fills it ([`SizePolicy::Letterbox`] by default).
     pub size_policy: SizePolicy,
     /// STRIATITLECLIP (SR828): a generated title card's text (`None`: a media reel; an LF is a line break, STRIAFREEZETHREE SR9029); `edl` keeps it as `* UNA TITLE`.
-    pub title: Option<String>, pub title_style: TitleStyle, pub seq_rate: Option<(u64, u64)>, pub seq_holes: bool, // STRIAFREEZETHREE (SR9029): the title's size / alignment / ink (DEFAULT: today's look; `* UNA TITLESTYLE`); STRIASEQRATEEDL (SR9053): an image-sequence reel's own frames a second as reduced (n, d) (`None`: unset); `edl` keeps it as `* UNA SEQRATE`; STRIASEQHOLES (SR9137): a sequence reel plays through a missing file by holding the last present one (`false`: refused by name, the default); `edl` keeps it as `* UNA SEQHOLES`
+    pub title: Option<String>, pub title_style: TitleStyle, pub seq_rate: Option<(u64, u64)>, pub seq_holes: bool, pub seq_path: Option<String>, // STRIAFREEZETHREE (SR9029): the title's size / alignment / ink (DEFAULT: today's look; `* UNA TITLESTYLE`); STRIASEQRATEEDL (SR9053): an image-sequence reel's own frames a second as reduced (n, d) (`None`: unset); `edl` keeps it as `* UNA SEQRATE`; STRIASEQHOLES (SR9137): a sequence reel plays through a missing file by holding the last present one (`false`: refused by name, the default); `edl` keeps it as `* UNA SEQHOLES`; STRIASEQPATH (SR9144): an image-sequence reel's pattern, `edl` keeps it as `* UNA SEQPATH`
 }
 
 /// One event: source ticks `src_in..src_out` (exclusive end) shown from timeline tick `at`.
@@ -483,7 +483,7 @@ impl Timeline {
     /// Add a source (builder); its id is its index.
     pub fn add_source(&mut self, reel: &str, duration: i64) -> SourceId {
         let id = SourceId(self.sources.len() as u32);
-        self.sources.push(Source { id, reel: String::from(reel), duration, size_policy: SizePolicy::Letterbox, title: None, title_style: TitleStyle::DEFAULT, seq_rate: None, seq_holes: false }); // STRIASEQRATEEDL (SR9053): no sequence rate; STRIASEQHOLES (SR9137): holes refused
+        self.sources.push(Source { id, reel: String::from(reel), duration, size_policy: SizePolicy::Letterbox, title: None, title_style: TitleStyle::DEFAULT, seq_rate: None, seq_holes: false, seq_path: None }); // STRIASEQRATEEDL (SR9053): no sequence rate; STRIASEQHOLES (SR9137): holes refused; STRIASEQPATH (SR9144): no pattern
         id
     }
     /// Add an empty track (builder); returns its index.

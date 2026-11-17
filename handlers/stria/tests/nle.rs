@@ -17383,4 +17383,89 @@ fn striakopacityrunline_adopt_keeps_its_size_on_the_kept_ticks() {
     assert_eq!(sink.frames.iter().map(|f| (f.0, f.1)).collect::<Vec<_>>(), vec![(768, 512), (768, 512), (1280, 720), (768, 512)]);
     assert!(sink.frames[1].2 == native[1].2 && sink.frames[2].2 == native[2].2, "kept ticks: B alone, as decoded");
     println!("striakopacityrunline: adopt kept ticks 1-2 at their own size");
+
+// ---- STRIASEQPATH (LEDGER SR9144): the sequence pattern in the document, a reopen with no --src (named tail block) ----
+// The save copy (`Sources::seq_rated`) writes `* UNA SEQPATH <reel> "<pattern>"` for every opened sequence reel; a loader
+// with no `--src` opens it through `Sources::add_doc_sequence` (THE open road `add_sequence`); a pattern that fails to open
+// is a named refusal (`Sources::seq_lost`, the face's message row at `Face::new`) and the document still loads. Written,
+// not run here.
+
+#[test]
+fn striaseqpath_save_reopens_without_src() {
+    let cols = [[200, 10, 10], [10, 200, 10], [10, 10, 200]];
+    let (face, tl, pat) = striaseqimport_face("seqpath-reopen");
+    let path = common::fresh_dir("striaseqpath", "reopen").join("seq.edl");
+    std::fs::write(&path, edl::write(&tl, "seq").unwrap()).unwrap();
+    let mut face = face.with_doc(Some(path.as_path()));
+    assert!(face.verb(&format!("seq SHOT {pat}@12")));
+    assert_eq!(face.last_error, None);
+    face.save().unwrap();
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert!(text.contains(&format!("* UNA SEQRATE SHOT 12\n* UNA SEQPATH SHOT \"{pat}\"\n")), "the pattern without its @12: {text}");
+    let opened = edl::parse(&text, 25).unwrap();
+    let s = opened.source_by_reel("SHOT").expect("the reel").clone();
+    assert_eq!(s.seq_path.as_deref(), Some(pat.as_str()));
+    let mut src = Sources::new(&opened);
+    assert_eq!(src.add_doc_sequence(&s), Some(true), "opened with no --src");
+    assert_eq!(src.seq_lost(), None);
+    assert_eq!(src.summary(s.id).as_deref(), Some("seq 7..=9 4x4 @12"), "the document's rate");
+    let mut sink = StriaTitleFrames::default();
+    render(&opened, 0..7, &src, &mut sink).unwrap();
+    for (t, file) in [0usize, 0, 0, 1, 1, 2, 2].into_iter().enumerate() {
+        assert!(sink.0[t].3 == striaimportimagesequence_px(4, 4, cols[file]), "tick {t}: file {}", 7 + file);
+    }
+    println!("striaseqpath: seq SHOT <pat>@12 + save -> SEQPATH; reparse + add_doc_sequence -> seq 7..=9 4x4 @12, frames 7,7,7,8,8,9,9");
+}
+
+#[test]
+fn striaseqpath_src_reel_saves_its_pattern() {
+    let pat = striaimportimagesequence_dir("seqpath-src", 4, 4, &[(7, [10, 10, 10]), (8, [20, 20, 20])]);
+    let (tl, s) = striaimportimagesequence_tl(2);
+    let mut src = Sources::new(&tl);
+    src.add_sequence(s, &format!("{pat}@25/2")).unwrap();
+    let saved = src.seq_rated(&tl);
+    assert_eq!(saved.sources[0].seq_path.as_deref(), Some(pat.as_str()), "the --src pattern, no @R");
+    assert_eq!(saved.sources[0].seq_rate, Some((25, 2)), "the rate rides SEQRATE");
+    assert!(tl.sources[0].seq_path.is_none(), "the model is not rewritten");
+    let text = edl::write(&saved, "SEQ").unwrap();
+    assert!(text.contains(&format!("* UNA SEQRATE SEQ 25/2\n* UNA SEQPATH SEQ \"{pat}\"\n")), "{text}");
+}
+
+#[test]
+fn striaseqpath_missing_dir_keeps_the_doc() {
+    let d = common::fresh_dir("striaseqpath", "lost");
+    let gone = format!("{}/gone/frame_%04d.png", d.display());
+    let (mut tl, _) = striaimportimagesequence_tl(3);
+    tl.sources[0].seq_path = Some(gone.clone());
+    let path = d.join("lost.edl");
+    let text = edl::write(&tl, "lost").unwrap();
+    std::fs::write(&path, &text).unwrap();
+    let opened = edl::parse(&text, 25).unwrap();
+    let s = opened.sources[0].clone();
+    let mut src = Sources::new(&opened);
+    assert_eq!(src.add_doc_sequence(&s), Some(false), "refused, not a panic or a die");
+    let lost = src.seq_lost().expect("the refusal");
+    assert!(lost.starts_with("SEQ: ") && lost.contains(&gone), "names the reel and the pattern: {lost}");
+    assert_eq!(src.summary(s.id), None, "the reel stays empty");
+    let mut face = Face::new(EditorState::new(opened.clone()), src, (320, 160), PixelOrder::Rgba, false).with_doc(Some(path.as_path()));
+    assert_eq!(face.last_error.take().as_deref(), Some(lost.as_str()), "the message row names it");
+    assert_eq!(face.state.timeline, opened, "the document loaded whole");
+    assert!(!face.dirty());
+    face.save().unwrap();
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), text, "the save writes the lost pattern back unchanged");
+    println!("striaseqpath: SEQPATH to a missing dir -> `{lost}` on the message row, the document loads and saves unchanged");
+}
+
+#[test]
+fn striaseqpath_title_has_no_path() {
+    let (face, tl, pat) = striaseqimport_face("seqpath-title");
+    let path = common::fresh_dir("striaseqpath", "title").join("title.edl");
+    std::fs::write(&path, edl::write(&tl, "title").unwrap()).unwrap();
+    let mut face = face.with_doc(Some(path.as_path()));
+    assert!(face.verb(&format!("seq SHOT {pat}")));
+    assert!(face.verb("undo"));
+    assert!(face.verb("title Hello"));
+    face.save().unwrap();
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert!(!text.contains("SEQPATH"), "a title on an undone import's id writes no pattern: {text}");
 }
