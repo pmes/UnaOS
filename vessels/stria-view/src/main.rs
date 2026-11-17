@@ -59,7 +59,7 @@ struct Cli {
     labels: bool,
     two: bool,
     split: bool,
-    mute: bool,
+    mute: bool, keys: Option<String>, // STRIAKEYSCONFIG (SR9161): `--keys <file>` rebinds the face's key table (file tail)
     keys: Option<String>, // STRIAKEYBOARDMAP (SR886): `--keys MAP`, the key overlay text handed to `Face::with_keys`
     bin: bool, // STRIAPROJECTBIN (SR885): `--bin` puts the source bin Surface under the split tree's tracks (file tail)
     peak_cache: bool, // STRIAWAVEMULTI (SR9071): `--peak-cache` keeps each reel's peak table beside its media (file tail)
@@ -68,7 +68,7 @@ struct Cli {
 /// SURFACEID (SR332): the second Surface of `--two-surfaces` (no painter: a press on it must not reach the editor).
 const AUX_SURFACE: &str = "stria.nle.aux";
 
-const USAGE: &str = "usage: stria-view <edl> [--fps N] --src REEL=<media|dir/frame_%04d.png> ... | --synth  [--size WxH] [--do SCRIPT] [--out shot.rgba] [--labels] [--two-surfaces | --split [--bin]] [--mute] [--presets] [--keys MAP] [--peak-cache | --no-peak-cache]  (SCRIPT: verbs, at:T:ROW, ruler:T, press:X:Y, move:X:Y, release, key:NAME, wheel:N, marquee:X0:Y0:X1:Y1, shift:TOKEN, alt:TOKEN, transition:T:I, meters, tick:N, aux:TOKEN, bin:ROW, freeze:LEN, freeze-all:LEN, title:TEXT, retitle:TEXT, binsize:W:H, binwheel:N, source:REEL, binload:ROW)";
+const USAGE: &str = "usage: stria-view <edl> [--fps N] --src REEL=<media|dir/frame_%04d.png> ... | --synth  [--size WxH] [--do SCRIPT] [--out shot.rgba] [--labels] [--two-surfaces | --split [--bin]] [--mute] [--presets] [--keys MAP] [--peak-cache | --no-peak-cache] [--keys FILE]  (SCRIPT: verbs, at:T:ROW, ruler:T, press:X:Y, move:X:Y, release, key:NAME, wheel:N, marquee:X0:Y0:X1:Y1, shift:TOKEN, alt:TOKEN, transition:T:I, meters, tick:N, aux:TOKEN, bin:ROW, freeze:LEN, freeze-all:LEN, title:TEXT, retitle:TEXT, binsize:W:H, binwheel:N, source:REEL, binload:ROW)";
 
 fn die(msg: String) -> ! {
     eprintln!("stria-view: {msg}");
@@ -76,7 +76,7 @@ fn die(msg: String) -> ! {
 }
 
 fn cli() -> Cli {
-    let mut c = Cli { edl: None, synth: false, fps: 25, srcs: Vec::new(), size: (960, 540), script: None, out: None, labels: false, two: false, split: false, mute: false, keys: None, bin: false, peak_cache: false };
+    let mut c = Cli { edl: None, synth: false, fps: 25, srcs: Vec::new(), size: (960, 540), script: None, out: None, labels: false, two: false, split: false, mute: false, keys: None, bin: false, peak_cache: false, keys: None };
     let mut a = std::env::args().skip(1); let mut peak_off = false; // STRIAWAVECACHEPREF (SR9098): `--no-peak-cache` wins over the preference for one run (file tail)
     while let Some(arg) = a.next() {
         match arg.as_str() {
@@ -102,7 +102,7 @@ fn cli() -> Cli {
             "--presets" => { print!("{}", presets_text()); std::process::exit(0) } // STRIAEXPORTPRESETS (SR871): the export presets, one line each, on stdout (file tail)
             "--do" => c.script = a.next(),
             "--keys" => c.keys = a.next(), // STRIAKEYBOARDMAP (SR886): the key map as text (entries split on newline or `;`)
-            "--out" => c.out = a.next(),
+            "--out" => c.out = a.next(), "--keys" => c.keys = a.next(), // STRIAKEYSCONFIG (SR9161)
             "--help" | "-h" => {
                 eprintln!("{USAGE}");
                 std::process::exit(0);
@@ -448,7 +448,7 @@ mod tests {
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(face.state.timeline, tl0.trim_in(0, 1, 3).unwrap());
         assert_eq!(presses, vec![(0, false), (1, true)]);
-        let c = Cli { edl: None, synth: true, fps: 25, srcs: Vec::new(), size: (320, 160), script: None, out: None, labels: false, two: true, split: false, mute: false, keys: None, bin: false, peak_cache: false };
+        let c = Cli { edl: None, synth: true, fps: 25, srcs: Vec::new(), size: (320, 160), script: None, out: None, labels: false, two: true, split: false, mute: false, keys: None, bin: false, peak_cache: false, keys: None };
         assert_eq!(presses_json(&c, &presses), r#","presses":[[0,false],[1,true]]"#);
         assert_eq!(presses_json(&Cli { two: false, ..c }, &presses), "");
     }
@@ -610,7 +610,7 @@ fn tree(c: &Cli) -> TetraNode {
 
 /// The face routed by the tree's `SurfaceMap`: split over the preview and tracks Surfaces, else on the editor's.
 fn route(c: &Cli, face: Face) -> Face {
-    let map = SurfaceMap::of(&tree(c));
+    let map = SurfaceMap::of(&tree(c)); let face = keys_file(c, face); // STRIAKEYSCONFIG (SR9161): `--keys <file>` (file tail)
     if c.split {
         bin_route(c, &map, face.on_surfaces(map.number(PREVIEW_SURFACE).unwrap_or(0), map.number(TRACKS_SURFACE).unwrap_or(1))) // STRIAPROJECTBIN (SR885): and the bin's Surface with --bin (file tail)
     } else {
@@ -646,7 +646,7 @@ mod split_tests {
         let TetraNode::VStack(top) = split_tree() else { panic!("not a VStack") };
         let TetraNode::VStack(one) = editor_tree() else { panic!("not a VStack") };
         assert_eq!(format!("{:?}", top[1]), format!("{:?}", one[1]), "the one transport row");
-        let c = Cli { edl: None, synth: true, fps: 25, srcs: Vec::new(), size: (320, 160), script: None, out: None, labels: false, two: false, split: true, mute: false, keys: None, bin: false, peak_cache: false };
+        let c = Cli { edl: None, synth: true, fps: 25, srcs: Vec::new(), size: (320, 160), script: None, out: None, labels: false, two: false, split: true, mute: false, keys: None, bin: false, peak_cache: false, keys: None };
         let (tl, src) = nle_face::synth_fixture();
         let tl0 = tl.clone();
         let mut face = route(&c, Face::new(EditorState::new(tl), src, c.size, PixelOrder::Rgba, false));
@@ -3727,5 +3727,42 @@ mod striaproxyexportwitness_tests {
         assert!(drive(&mut f, "zoom+").is_empty());
         assert_eq!(watch_json(&f), r#","watch":{"reels":["A","B"],"gen":0,"note":null,"export_stale":null}"#);
         println!("striaproxyexportwitness witness: {}", watch_json(&f));
+
+// ---- STRIAKEYSCONFIG (LEDGER SR9161): `--keys <file>` rebinds the face's key table (named tail block) ----
+
+/// STRIAKEYSCONFIG (SR9161): the face with `--keys <file>`'s table (`Face::with_keys`); a file that cannot be read is
+/// refused by name on `last_error` (`keys: <path>: <why>`) and the face opens with the built-in map. No `--keys`: as is.
+fn keys_file(c: &Cli, face: Face) -> Face {
+    let Some(path) = c.keys.as_deref() else { return face };
+    match std::fs::read_to_string(path) {
+        Ok(text) => face.with_keys(&text),
+        Err(e) => {
+            let mut face = face;
+            face.last_error = Some(format!("keys: {path}: {e}"));
+            face
+        }
+    }
+}
+
+#[cfg(test)]
+mod striakeysconfig_tests {
+    use super::*;
+
+    /// STRIAKEYSCONFIG M3: a `--keys` path that cannot be read is refused by name in the witness's errors and the face
+    /// keeps the built-in map; with no `--keys` the face is untouched (writes no file).
+    #[test]
+    fn striakeysconfig_witness_missing_file_is_refused() {
+        let path = "striakeysconfig-no-such-keys-file.txt";
+        let c = Cli { edl: None, synth: true, fps: 25, srcs: Vec::new(), size: (320, 160), script: None, out: None, labels: false, two: false, split: false, mute: false, keys: Some(path.into()) };
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = route(&c, Face::new(EditorState::new(tl), src, c.size, PixelOrder::Rgba, false));
+        let e = face.last_error.take().expect("a refusal");
+        assert!(e.starts_with(&format!("keys: {path}: ")), "{e}");
+        assert!(face.keys().iter().map(|(k, a)| (k.as_str(), *a)).eq(nle_face::KEYS.iter().copied()));
+        let (tl, src) = nle_face::synth_fixture();
+        let plain = route(&Cli { keys: None, ..c }, Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false));
+        assert!(plain.last_error.is_none());
+        assert_eq!(plain.keys().len(), nle_face::KEYS.len());
+        println!("striakeysconfig witness: --keys {path} -> {e}");
     }
 }

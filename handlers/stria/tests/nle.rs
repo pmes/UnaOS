@@ -17843,4 +17843,61 @@ fn striaexportclear_clear_leaves_running_job() {
         let _ = std::fs::remove_dir_all(x);
     }
     println!("striaexportclear: export-clear and Alt+Shift+BackSpace each dropped 2, the running job kept");
+
+// ---- STRIAKEYSCONFIG (LEDGER SR9161): the face's key map rebound from a keys file (named tail block) ----
+
+fn striakeysconfig_face() -> stria::nle_face::Face {
+    let (tl, src) = stria::nle_face::synth_fixture();
+    stria::nle_face::Face::new(stria::nle_face::EditorState::new(tl), src, (320, 160), stria::nle_face::PixelOrder::Rgba, false)
+}
+
+fn striakeysconfig_is_builtin(f: &stria::nle_face::Face) -> bool {
+    f.keys().iter().map(|(k, a)| (k.as_str(), *a)).eq(stria::nle_face::KEYS.iter().copied())
+}
+
+/// A keys file adds `q` (play), rebinds `j` (stop, no longer shuttle-) and `Space` (help), comments and blanks skipped;
+/// `q` plays through the face's own table and the help rows read that table (the rebound chords, HELP's phrases); a
+/// default face's table is KEYS and its rows are `help_rows()`.
+#[test]
+fn striakeysconfig_rebinds_keys_and_help_reads_them() {
+    let plain = striakeysconfig_face();
+    assert!(striakeysconfig_is_builtin(&plain));
+    assert_eq!(plain.help_rows_shown(), stria::nle_face::help_rows());
+    let mut f = striakeysconfig_face().with_keys("# a keys file\n\nq = play\n  j = stop  \nSpace = help\n");
+    assert!(f.last_error.is_none(), "{:?}", f.last_error);
+    assert_eq!(f.keys().len(), stria::nle_face::KEYS.len() + 1);
+    assert!(f.keys().iter().any(|(k, a)| k == "q" && *a == "play"));
+    assert!(f.keys().iter().any(|(k, a)| k == "j" && *a == "stop"));
+    assert!(f.keys().iter().any(|(k, a)| k == " " && *a == "help"));
+    let rows = f.help_rows_shown();
+    assert!(rows.contains(&("q".to_string(), help_phrase("play"))), "{rows:?}");
+    assert!(rows.contains(&("j / k".to_string(), help_phrase("stop"))), "{rows:?}");
+    assert!(rows.contains(&("Space / ?".to_string(), help_phrase("help"))), "{rows:?}");
+    assert!(rows.iter().all(|(_, p)| *p != help_phrase("shuttle-")), "j no longer shuttles back");
+    assert!(!f.on(&bandy::SMessage::BrowserKey("q".into())), "a one-char chord is read only from text");
+    assert!(f.on(&bandy::SMessage::BrowserText("q".into())));
+    assert!(f.playing);
+    println!("striakeysconfig: q = play, j = stop, Space = help -> {} rows", rows.len());
+}
+
+/// An unknown action, an unparsable line and a chord named twice each refuse the whole file by name on `last_error`
+/// and keep the built-in map; `= = zoom+` binds `=` (split at the last `=`).
+#[test]
+fn striakeysconfig_refusals_keep_the_builtin_map() {
+    for (text, want) in [
+        ("q = fly\n", "keys: line 1: unknown action \"fly\""),
+        ("# c\nq play\n", "keys: line 2: not \"chord = action\": \"q play\""),
+        ("q = play\nq = stop\n", "keys: line 2: chord \"q\" named twice"),
+        ("a b = play\n", "keys: line 1: not \"chord = action\": \"a b = play\""),
+        ("q =\n", "keys: line 1: not \"chord = action\": \"q =\""),
+    ] {
+        let f = striakeysconfig_face().with_keys(text);
+        assert_eq!(f.last_error.as_deref(), Some(want), "{text:?}");
+        assert!(striakeysconfig_is_builtin(&f), "{text:?}: the built-in map kept");
+    }
+    let f = striakeysconfig_face().with_keys("= = zoom-\n");
+    assert!(f.last_error.is_none(), "{:?}", f.last_error);
+    assert!(f.keys().iter().any(|(k, a)| k == "=" && *a == "zoom-"));
+    assert_eq!(stria::nle_face::parse_keys("x = slip-10\n").map(|k| k.len()), Ok(stria::nle_face::KEYS.len() + 1));
+    println!("striakeysconfig: unknown / unparsable / twice refused, built-in kept");
 }

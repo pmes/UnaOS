@@ -217,7 +217,7 @@ pub struct Face {
     keymap: Keymap, // STRIAKEYBOARDMAP (SR886): the key overlay over KEYS, consulted first ([`Face::with_keys`], file tail)
     zoom_fit: Option<(bool, (u32, u32), Option<(i64, i64)>)>, // STRIAZOOMFITKEYS (SR907): the last fit (sel, zoom, view); STRIAZOOMFITTHREE (SR9040): the zoom is the scale `(zoom, squeeze)`; a resize refits while it still holds (file tail)
     pcache: PreviewCache, // STRIAPERFPREVIEWCACHE (SR918): the preview still's key and the reel summaries (file tail)
-    laid: Option<String>, // STRIAINSERTMARKSKEYS (SR924): the last laid insert's line (file tail)
+    laid: Option<String>, keys: Vec<(String, &'static str)>, // STRIAINSERTMARKSKEYS (SR924): the last laid insert's line (file tail)
     lcache: LabelCache, // STRIAPERFLABELSHAPE (SR935): the shaped label lines by text (file tail)
     xform_note: Option<String>, // STRIAXFORMPRESETS (SR938): the placement line after a pip / scale word, until the next message (file tail)
     export_preset: Option<&'static crate::nle_export::ExportPreset>, preset_note: Option<String>, // STRIAEXPORTPRESETSMORE (SR948): the picked entry of THE preset table a bare `export` takes, and the `preset` word's success note (cleared by the next taken input) (file tail)
@@ -240,7 +240,7 @@ impl Face {
     /// `labels`: name the clips through the host font stack (off for a golden).
     pub fn new(state: EditorState, sources: Sources, canvas: (u32, u32), order: PixelOrder, labels: bool) -> Face {
         let labels = labels.then(|| TextStyle::new(&["sans"], 11.0));
-        let lost = sources.seq_lost(); Face { clean: state.timeline.clone(), doc_path: None, state, sources: std::sync::Arc::new(sources), export: None, canvas, order, playing: false, labels, still: None, last_error: lost, note: None, rate: 1, drag: None, drag_shown: DragShown::default(), pointer: None, buttons: false, wheel: 0.0, view: None, trans_still: None, meters: MixMeters::default(), surface: None, split: None, play: PlayAudio::default(), help: false, hover_ticks: None, frame_saved: None, peaks: WavePeaks::default(), tc: None, slip_view: None, loudness: None, meter_hold: MeterHold::default(), help_query: None, info: None, export_queue: std::collections::VecDeque::new(), snap_off: false, autosave: Autosave::default(), keymap: Keymap::default(), proxy: None, reel_paths: Vec::new(), zoom_fit: None, pcache: PreviewCache::default(), proxy_queue: Vec::new(), proxy_hold: None, laid: None, lcache: LabelCache::default(), xform_note: None, export_preset: None, preset_note: None, roll_tool: false, slip_hold: None, crop_drag: None, watched: Vec::new(), scan: NormalizeScan::default(), ripple_all: false, headers: None, xform_drag: None, sources_gen: 0, reloaded: Vec::new(), entry: None, xform_at: None, src_scrub: None, entry_ed: EntryEd::default(), watch_at: None, xform_cursor: "default", stack_paint: None, watch_seen: WatchSeen::default() } // STRIASEQPATH (SR9144): a document sequence pattern that failed to open is on the message row (nle.rs `Sources::seq_lost`)
+        let lost = sources.seq_lost(); Face { clean: state.timeline.clone(), doc_path: None, state, sources: std::sync::Arc::new(sources), export: None, canvas, order, playing: false, labels, still: None, last_error: lost, note: None, rate: 1, drag: None, drag_shown: DragShown::default(), pointer: None, buttons: false, wheel: 0.0, view: None, trans_still: None, meters: MixMeters::default(), surface: None, split: None, play: PlayAudio::default(), help: false, hover_ticks: None, frame_saved: None, peaks: WavePeaks::default(), tc: None, slip_view: None, loudness: None, meter_hold: MeterHold::default(), help_query: None, info: None, export_queue: std::collections::VecDeque::new(), snap_off: false, autosave: Autosave::default(), keymap: Keymap::default(), proxy: None, reel_paths: Vec::new(), zoom_fit: None, pcache: PreviewCache::default(), proxy_queue: Vec::new(), proxy_hold: None, laid: None, lcache: LabelCache::default(), xform_note: None, export_preset: None, preset_note: None, roll_tool: false, slip_hold: None, crop_drag: None, watched: Vec::new(), scan: NormalizeScan::default(), ripple_all: false, headers: None, xform_drag: None, sources_gen: 0, reloaded: Vec::new(), entry: None, xform_at: None, src_scrub: None, entry_ed: EntryEd::default(), watch_at: None, xform_cursor: "default", stack_paint: None, watch_seen: WatchSeen::default(), keys: keys_builtin() } // STRIASEQPATH (SR9144): a document sequence pattern that failed to open is on the message row (nle.rs `Sources::seq_lost`)
     }
     /// The preview frame of the last [`Face::frame`].
     pub fn still(&self) -> Option<&Still> {
@@ -2623,9 +2623,9 @@ fn key_label(k: &str) -> Option<&str> {
 }
 
 /// The help's rows, one per KEYS action in KEYS order: `(its keys joined " / ", its phrase)`.
-pub fn help_rows() -> Vec<(String, &'static str)> { help_rows_with(&Keymap::default()) } pub fn help_rows_with(map: &Keymap) -> Vec<(String, &'static str)> { // STRIAKEYBOARDMAP (SR886): the same rows over a key overlay's effective bindings (`Keymap::bindings`, file tail)
+pub fn help_rows() -> Vec<(String, &'static str)> { help_rows_with(&Keymap::default()) } pub fn help_rows_with(map: &Keymap) -> Vec<(String, &'static str)> { help_rows_in(KEYS) } fn help_rows_in<S: AsRef<str>>(keys: &[(S, &'static str)]) -> Vec<(String, &'static str)> { // STRIAKEYBOARDMAP (SR886): the same rows over a key overlay's effective bindings (`Keymap::bindings`, file tail); STRIAKEYSCONFIG (SR9161): the rows of a key table (KEYS, or a face's own through Face::keys)
     let mut rows: Vec<(&'static str, String, &'static str)> = Vec::new();
-    for (k, act) in map.bindings() {
+    for (k, act) in map.bindings()keys.iter().map(|(k, a)| (k.as_ref(), *a)) {
         let i = match rows.iter().position(|r| r.0 == act) {
             Some(i) => i,
             None => {
@@ -4330,11 +4330,11 @@ mod striajkltransport_tests {
 // NLE5D-KEYS-HELP-SEARCH-LIVE (type to filter while shown), NLE5D-KEYS-HELP-SEARCH-BUTTON (a query field on the bar).
 
 /// STRIAHELPSEARCH (SR874): [`help_rows`] whose keys or phrase contain `q` (ASCII case-insensitive).
-pub fn help_matching(q: &str) -> Vec<(String, &'static str)> { help_matching_in(help_rows(), q) }
+pub fn help_matching(q: &str) -> Vec<(String, &'static str)> { help_matching_in(help_rows(), q) } help_matching_in(KEYS, q) } fn help_matching_in<S: AsRef<str>>(keys: &[(S, &'static str)], q: &str) -> Vec<(String, &'static str)> { // STRIAKEYSCONFIG (SR9161): a key table's matching rows
 /// The fold of SR874 / SR941 with SR886: the same filter over any row list (the face's key overlay rows).
 pub fn help_matching_in(rows: Vec<(String, &'static str)>, q: &str) -> Vec<(String, &'static str)> {
     let q = q.to_ascii_lowercase();
-    rows.into_iter().filter(|(k, p)| k.to_ascii_lowercase().contains(&q) || p.to_ascii_lowercase().contains(&q)).collect()
+    rowshelp_rows_inkeys.into_iter().filter(|(k, p)| k.to_ascii_lowercase().contains(&q) || p.to_ascii_lowercase().contains(&q)).collect()
 }
 
 impl Face {
@@ -4349,7 +4349,7 @@ impl Face {
         if q.is_empty() {
             return Some(self.verb("help"));
         }
-        if help_matching(&q).is_empty() {
+        if help_matching_in(self.keys(), &q).is_empty() {
             self.last_error = Some(format!("help: no key matches \"{q}\""));
             return Some(true);
         }
@@ -4364,8 +4364,8 @@ impl Face {
     /// The rows the help shows: [`help_matching`] the query, or [`help_rows`] verbatim without one.
     pub fn help_rows_shown(&self) -> Vec<(String, &'static str)> {
         match &self.help_query {
-            Some(q) => help_matching_in(help_rows_with(&self.keymap), q),
-            None => help_rows_with(&self.keymap),
+            Some(q) => help_matching_in(help_rows_with(&self.keymap), self.keys(), q),
+            None => help_rows_withhelp_rows_in(self.keys(&self.keymap)),
         }
     }
 }
@@ -6233,8 +6233,8 @@ impl Face {
     fn laid_clear(&mut self, msg: &SMessage) {
         let taken = match msg {
             SMessage::Input { .. } | SMessage::BrowserClick(..) | SMessage::BrowserButton { down: true, .. } => true,
-            SMessage::BrowserKey(k) => k.chars().count() != 1 && KEYS.iter().any(|(name, _)| *name == k.as_str()),
-            SMessage::BrowserText(t) => t.chars().count() == 1 && KEYS.iter().any(|(name, _)| *name == t.as_str()),
+            SMessage::BrowserKey(k) => k.chars().count() != 1 && self.keys().iter().any(|(name, _)| name == k),
+            SMessage::BrowserText(t) => t.chars().count() == 1 && self.keys().iter().any(|(name, _)| name == t),
             _ => false,
         };
         if taken {
@@ -6782,7 +6782,7 @@ impl Face {
             }
             SMessage::BrowserText(t) if t.as_str() != "?" && t.chars().count() == 1 && t.chars().all(|c| !c.is_control() && !('\u{f700}'..='\u{f8ff}').contains(&c)) => {
                 let q = format!("{}{}", self.help_query.as_deref().unwrap_or(""), t);
-                if help_matching(&q).is_empty() {
+                if help_matching_in(self.keys(), &q).is_empty() {
                     self.last_error = Some(format!("help: no key matches \"{q}\""));
                     return Some(true);
                 }
@@ -13582,5 +13582,73 @@ mod striasourcescruborder_tests {
         assert!(f.on(&btn(false, 160.0, 2.0)));
         assert!(f.verb("unload"));
         assert_eq!(f.paint(), off, "unloaded: byte-identical");
+
+// ---- STRIAKEYSCONFIG (LEDGER SR9161): the face's key map rebound from a keys file (named tail block) ----
+// The const [`KEYS`] is the BUILT-IN map. Each face owns its key table (built from KEYS at `Face::new`) and every face
+// reader takes it through ONE accessor, [`Face::keys`]: `key`, `laid_clear`, and the help (`help_rows_in` /
+// `help_matching_in` under `help_rows_shown`, `help_search_verb`, `help_type_input`), so the help shows the rebound chords,
+// phrased by timeline_core's one HELP table. [`Face::with_keys`] takes a keys file's text (stria-view `--keys <file>`):
+// `chord = action` lines (`#`-first and blank lines skipped; split at the LAST `=`, so `= = zoom+` binds `=`; the chord
+// `Space` is the KEYS name " "); each line replaces a built-in chord's action in place or appends a new chord. The first
+// unparsable line, unknown action (not a KEYS action or a VERBS word) or chord named twice refuses the WHOLE file by name
+// on `last_error` and the face keeps the built-in map. `key`'s rule is unchanged: a one-character chord is read only from
+// BrowserText, a named one only from BrowserKey. View-only: no undo step, nothing dirtied, no paint change by default.
+// Owed: NLE5D-KEYS-CONFIG-PRINCIPIA (a kept per-person map is a Principia preference), NLE5D-KEYS-CONFIG-UNBIND (a line
+// cannot remove a built-in chord), NLE5D-KEYS-CONFIG-KERNEL (the Player's EDIT_KEYS stay fixed).
+
+/// STRIAKEYSCONFIG (SR9161): the built-in map [`KEYS`] as a face's own table.
+fn keys_builtin() -> Vec<(String, &'static str)> {
+    KEYS.iter().map(|&(k, a)| (k.to_string(), a)).collect()
+}
+
+/// STRIAKEYSCONFIG (SR9161): the action word a keys file names, as the tables' own `&'static str` (a KEYS action or a
+/// [`VERBS`] word); `None` for any other word.
+fn keys_action(a: &str) -> Option<&'static str> {
+    KEYS.iter().map(|&(_, x)| x).chain(VERBS.iter().copied()).find(|&x| x == a)
+}
+
+/// STRIAKEYSCONFIG (SR9161): the key table a keys file makes: the built-in map with each `chord = action` line applied
+/// (a known chord's row replaced in place, a new chord appended); the first bad line refuses the whole file by name.
+pub fn parse_keys(text: &str) -> Result<Vec<(String, &'static str)>, String> {
+    let mut keys = keys_builtin();
+    let mut seen: Vec<&str> = Vec::new();
+    for (n, line) in text.lines().enumerate() {
+        let t = line.trim();
+        if t.is_empty() || t.starts_with('#') {
+            continue;
+        }
+        let bad = || format!("keys: line {}: not \"chord = action\": \"{t}\"", n + 1);
+        let Some((c, a)) = t.rsplit_once('=') else { return Err(bad()) };
+        let (c, a) = (c.trim(), a.trim());
+        if c.is_empty() || a.is_empty() || c.chars().any(char::is_whitespace) {
+            return Err(bad());
+        }
+        let chord = if c == "Space" { " " } else { c };
+        let Some(act) = keys_action(a) else { return Err(format!("keys: line {}: unknown action \"{a}\"", n + 1)) };
+        if seen.contains(&chord) {
+            return Err(format!("keys: line {}: chord \"{c}\" named twice", n + 1));
+        }
+        seen.push(chord);
+        match keys.iter_mut().find(|(k, _)| k.as_str() == chord) {
+            Some(row) => row.1 = act,
+            None => keys.push((chord.to_string(), act)),
+        }
+    }
+    Ok(keys)
+}
+
+impl Face {
+    /// STRIAKEYSCONFIG (SR9161): the face with its key table rebound by a keys file's text ([`parse_keys`]); a refusal
+    /// is the face's `last_error` and the built-in map is kept.
+    pub fn with_keys(mut self, text: &str) -> Face {
+        match parse_keys(text) {
+            Ok(keys) => self.keys = keys,
+            Err(e) => self.last_error = Some(e),
+        }
+        self
+    }
+    /// STRIAKEYSCONFIG (SR9161): THE key table this face reads (key -> action): the built-in [`KEYS`] or a keys file's.
+    pub fn keys(&self) -> &[(String, &'static str)] {
+        &self.keys
     }
 }
