@@ -384,6 +384,8 @@ pub enum EditError {
     Opacity,
     /// STRIAOPACITYKEYS (SR9048): no selected video clip under the playhead, a clip already at the most opacity points, or no point to clear there.
     OpacityKey,
+    /// STRIASOURCEPURGE (SR9350): `purge-unused` with every source played by some clip (nothing to remove).
+    NothingUnused,
 }
 
 impl core::fmt::Display for EditError {
@@ -406,6 +408,7 @@ impl core::fmt::Display for EditError {
             EditError::Marks => "the in mark is not before the out mark",
             EditError::Opacity => "opacity is a percent 0..=100, and video only",
             EditError::OpacityKey => "no opacity key here: a selected video clip under the playhead, at most 8 keys",
+            EditError::NothingUnused => "every reel is used",
         })
     }
 }
@@ -431,7 +434,7 @@ impl Timeline {
     }
     /// Add a source (builder); its id is its index.
     pub fn add_source(&mut self, reel: &str, duration: i64) -> SourceId {
-        let id = SourceId(self.sources.len() as u32);
+        let id = SourceId(self.sources.iter().map(|s| s.id.0 + 1).max().unwrap_or(0)); // STRIASOURCEPURGE (SR9350): the highest id plus one (== len on a dense timeline), so a purged timeline never mints a used id
         self.sources.push(Source { id, reel: String::from(reel), duration, size_policy: SizePolicy::Letterbox });
         id
     }
@@ -1787,5 +1790,23 @@ impl Timeline {
     /// STRIASOURCEUNUSED: the sources no clip on any track plays, in source order.
     pub fn unused_sources(&self) -> Vec<SourceId> {
         self.sources.iter().map(|s| s.id).filter(|id| !self.tracks.iter().any(|tr| tr.clips.iter().any(|c| c.src == *id))).collect()
+    }
+}
+
+// ---- STRIASOURCEPURGE (LEDGER SR9350): drop the sources no clip plays, every id kept (named tail block) ----
+// ONE op for the editor's `purge-unused`: the sources [`Timeline::unused_sources`] lists are removed and NO id is
+// renumbered (a face's media table and the kernel's reels are keyed by `SourceId`, so a clip keeps naming its own reel).
+// Nothing unused is refused by name (`EditError::NothingUnused`). The EDL writer names reels, so the text round-trips.
+impl Timeline {
+    /// STRIASOURCEPURGE: the timeline without the sources no clip plays (ids kept); `EditError::NothingUnused` when none.
+    pub fn purge_unused(&self) -> Result<Timeline, EditError> {
+        let gone = self.unused_sources();
+        if gone.is_empty() {
+            return Err(EditError::NothingUnused);
+        }
+        let mut tl = self.clone();
+        tl.sources.retain(|s| !gone.contains(&s.id));
+        tl.validate()?;
+        Ok(tl)
     }
 }

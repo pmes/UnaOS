@@ -154,7 +154,7 @@ pub fn synth_fixture() -> (Timeline, Sources) {
 /// The transport verbs a button (or the headless witness) fires as `SMessage::Input { target: SURFACE, text }`.
 /// NLESIZEPOLICYUI (SR402): `size` cycles the selected clip's reel's size policy (timeline_core's `EditorState::verb`).
 /// NLEHOSTSAVE (SR677): `save` writes the timeline to the document's path through timeline_core's ONE writer.
-pub const VERBS: [&str; 32] = ["play", "prev", "next", "split", "delete", "undo", "redo", "zoom-", "zoom+", "[", "]", "{", "}", "lift", "size", "save", "export", "in", "out", "kind", "ease", "slip-", "slip+", "slide-", "slide+", "opacity-", "opacity+", "opacity-key", "opacity-unkey", "used", "unused", "help"]; // STRIASOURCEUSED (SR9316): `used` selects the clips that play the selection's source range (file tail); STRIAOPACITYKEYSFACE (SR9085): `opacity-key` / `opacity-unkey` are transport buttons (the point at the playhead); STRIAOPACITYFACE (SR898): `opacity-` / `opacity+` step the selection's opacity 10 % (file tail); NLEFACEEXPORT (SR694): `export [<dir>] [h264|png|i420|y4m|raw]` off the face's thread (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` cycle the selected transition (file tail); NLE5DEXPORTRANGE (SR717): `in` / `out` mark the export range (file tail); NLE3ESLIPFACE (SR737): one-frame slip / slide (file tail); NLE5DKEYSHELPBUTTON (SR765): help (file tail)
+pub const VERBS: [&str; 33] = ["play", "prev", "next", "split", "delete", "undo", "redo", "zoom-", "zoom+", "[", "]", "{", "}", "lift", "size", "save", "export", "in", "out", "kind", "ease", "slip-", "slip+", "slide-", "slide+", "opacity-", "opacity+", "opacity-key", "opacity-unkey", "used", "unused", "purge-unused", "help"]; // STRIASOURCEPURGE (SR9350): `purge-unused` removes the reels no clip plays (file tail); STRIASOURCEUSED (SR9316): `used` selects the clips that play the selection's source range (file tail); STRIAOPACITYKEYSFACE (SR9085): `opacity-key` / `opacity-unkey` are transport buttons (the point at the playhead); STRIAOPACITYFACE (SR898): `opacity-` / `opacity+` step the selection's opacity 10 % (file tail); NLEFACEEXPORT (SR694): `export [<dir>] [h264|png|i420|y4m|raw]` off the face's thread (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` cycle the selected transition (file tail); NLE5DEXPORTRANGE (SR717): `in` / `out` mark the export range (file tail); NLE3ESLIPFACE (SR737): one-frame slip / slide (file tail); NLE5DKEYSHELPBUTTON (SR765): help (file tail)
 
 /// One editor window's model: the state, the media, the canvas size and pixel order, the transport.
 pub struct Face {
@@ -237,7 +237,7 @@ impl Face {
     }
     /// A transport verb ([`VERBS`]); false for any other word.
     pub fn verb(&mut self, v: &str) -> bool {
-        if let Some(r) = self.unused_word(v) { return r; } if let Some(r) = self.used_word(v) { return r; } if let Some(r) = self.opacity_key_word(v) { return r; } if let Some(r) = self.opacity_word(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } // STRIASOURCEUSED (SR9316): `used [all]` and its note (file tail); STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` and their note (file tail); STRIAOPACITYFACE (SR898): the opacity step words name the percent (file tail); NLEHOSTSAVE (SR677): the save verb (file tail)
+        if let Some(r) = self.purge_word(v) { return r; } if let Some(r) = self.unused_word(v) { return r; } if let Some(r) = self.used_word(v) { return r; } if let Some(r) = self.opacity_key_word(v) { return r; } if let Some(r) = self.opacity_word(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } // STRIASOURCEUSED (SR9316): `used [all]` and its note (file tail); STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` and their note (file tail); STRIAOPACITYFACE (SR898): the opacity step words name the percent (file tail); NLEHOSTSAVE (SR677): the save verb (file tail)
         let r = match v {
             "play" => {
                 self.playing = !self.playing;
@@ -3242,6 +3242,35 @@ impl Face {
             1 => format!("unused: 1 reel: {list}"),
             _ => format!("unused: {n} reels: {list}"),
         });
+        Some(true)
+    }
+}
+
+// ---- STRIASOURCEPURGE (LEDGER SR9350): `purge-unused`, the reels no clip plays removed (named tail block) ----
+// An editing word through timeline_core's ONE verb dispatch (`EditorState::purge_unused`, one commit, one undo step; the
+// document reads dirty, the selection is kept). A success is the face note `purge-unused: 1 reel removed` /
+// `purge-unused: <n> reels removed`; nothing unused is `last_error` `purge-unused: every reel is used`; any
+// `purge-unused <x>` is the usage line.
+impl Face {
+    /// STRIASOURCEPURGE: the `purge-unused` word; `None` for any other word.
+    fn purge_word(&mut self, v: &str) -> Option<bool> {
+        let rest = v.strip_prefix("purge-unused")?;
+        if !(rest.is_empty() || rest.starts_with(char::is_whitespace)) {
+            return None;
+        }
+        if !rest.trim().is_empty() {
+            self.last_error = Some("purge-unused: usage: purge-unused".into());
+            return Some(true);
+        }
+        let before = self.state.timeline.sources.len();
+        match self.state.verb("purge-unused").unwrap_or(Err(EditError::NothingUnused)) {
+            Ok(()) => {
+                let n = before - self.state.timeline.sources.len();
+                self.last_error = None;
+                self.note = Some(if n == 1 { "purge-unused: 1 reel removed".to_string() } else { format!("purge-unused: {n} reels removed") });
+            }
+            Err(e) => self.last_error = Some(format!("purge-unused: {e}")),
+        }
         Some(true)
     }
 }

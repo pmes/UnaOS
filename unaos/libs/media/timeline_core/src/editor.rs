@@ -305,7 +305,7 @@ impl EditorState {
 /// NLE6KEYSLABELS (rmbp-ledger B968): `zoom0` puts the zoom back to [`ZOOM_DEFAULT`] (the kernel's `0` key).
 impl EditorState {
     pub fn verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
-        let ph = self.playhead; if let Some(r) = self.opacity_key_verb(v) { return Some(r); } if let Some(r) = self.opacity_verb(v) { return Some(r); } if let Some(r) = self.size_verb(v) { return Some(r); } if let Some(r) = self.look_verb(v) { return Some(r); } // STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` (file tail); STRIAOPACITY (SR868): `opacity <pct>` (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` (file tail); NLESIZEPOLICYUI (SR402): the `size` words (file tail)
+        let ph = self.playhead; if let Some(r) = self.purge_verb(v) { return Some(r); } if let Some(r) = self.opacity_key_verb(v) { return Some(r); } if let Some(r) = self.opacity_verb(v) { return Some(r); } if let Some(r) = self.size_verb(v) { return Some(r); } if let Some(r) = self.look_verb(v) { return Some(r); } // STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` (file tail); STRIAOPACITY (SR868): `opacity <pct>` (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` (file tail); NLESIZEPOLICYUI (SR402): the `size` words (file tail)
         Some(match v {
             "prev" => {
                 self.nudge(-1);
@@ -819,5 +819,25 @@ impl EditorState {
             self.select_add(t, i)?;
         }
         Ok(hits.len())
+    }
+}
+
+// ---- STRIASOURCEPURGE (LEDGER SR9350): `purge-unused` through the one commit (named tail block) ----
+// [`crate::Timeline::purge_unused`] drops the sources no clip plays (ids kept) as ONE `commit` (one undo step; no clip
+// moves, so the selection is kept). Nothing unused: `EditError::NothingUnused`, nothing committed.
+impl EditorState {
+    /// STRIASOURCEPURGE: remove the sources no clip plays; the number removed.
+    pub fn purge_unused(&mut self) -> Result<usize, EditError> {
+        let tl = self.timeline.purge_unused()?;
+        let n = self.timeline.sources.len() - tl.sources.len();
+        self.commit(tl);
+        Ok(n)
+    }
+    /// STRIASOURCEPURGE: the `purge-unused` word of [`EditorState::verb`]; `None` for any other word.
+    fn purge_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
+        if v != "purge-unused" {
+            return None;
+        }
+        Some(self.purge_unused().map(|_| ()))
     }
 }

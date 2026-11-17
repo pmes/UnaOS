@@ -3960,7 +3960,7 @@ fn striasourceused_face_note() {
 fn striasourceunused_face_note() {
     use stria::nle_face::{EditorState, Face, PixelOrder, VERBS, synth_fixture};
     let pos = |w: &str| VERBS.iter().position(|v| *v == w);
-    assert!(pos("unused").is_some_and(|i| Some(i + 1) == pos("help")));
+    assert!(pos("unused").is_some_and(|i| Some(i + 1) == pos("purge-unused"))); // STRIASOURCEPURGE (SR9350): `purge-unused` sits between `unused` and `help`
     let (tl0, src) = synth_fixture();
     let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
     assert!(face.verb("unused"));
@@ -3984,4 +3984,43 @@ fn striasourceunused_face_note() {
     assert_eq!((face.state.undo_depth(), face.dirty(), &face.state.timeline), (0, false, &tl1));
     assert_eq!((face.state.selection, face.state.set.clone()), (Some((0, 1)), vec![(0, 1)]));
     println!("striasourceunused: every reel is used, then 1 reel: C, then 5 reels: C, D, E, F, ..");
+}
+
+// ---- STRIASOURCEPURGE (LEDGER SR9350): `purge-unused` removes the reels no clip plays (named tail block) ----
+
+/// On the synthetic cut with reels C and D added (no clip plays them) `purge-unused` removes both in ONE undo step, the
+/// note names the count, the document reads dirty and the selection is kept; `undo` brings them back; one reel reads
+/// `1 reel removed`; nothing unused is refused by name; `purge-unused <x>` is the usage line; the word is the VERBS
+/// word before `help`.
+#[test]
+fn striasourcepurge_face_note() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, VERBS, synth_fixture};
+    let pos = |w: &str| VERBS.iter().position(|v| *v == w);
+    assert!(pos("purge-unused").is_some_and(|i| Some(i + 1) == pos("help")));
+    let (tl0, src) = synth_fixture();
+    let mut tl1 = tl0.clone();
+    tl1.add_source("C", 50);
+    tl1.add_source("D", 50);
+    let mut face = Face::new(EditorState::new(tl1.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.select(0, 1).unwrap();
+    assert!(face.verb("purge-unused"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("purge-unused: 2 reels removed")));
+    assert_eq!(face.state.timeline.sources.iter().map(|s| s.reel.as_str()).collect::<Vec<_>>(), vec!["A", "B"]);
+    assert_eq!((face.state.undo_depth(), face.dirty()), (1, true));
+    assert_eq!((face.state.selection, face.state.set.clone()), (Some((0, 1)), vec![(0, 1)]));
+    assert!(face.verb("purge-unused"));
+    assert_eq!(face.last_error.take().as_deref(), Some("purge-unused: every reel is used"));
+    assert_eq!(face.state.undo_depth(), 1);
+    assert!(face.verb("undo"));
+    assert_eq!((&face.state.timeline, face.dirty()), (&tl1, false));
+    assert!(face.verb("purge-unused now"));
+    assert_eq!(face.last_error.take().as_deref(), Some("purge-unused: usage: purge-unused"));
+    let mut tl2 = tl0.clone();
+    tl2.add_source("C", 50);
+    let (_, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl2), src, (320, 160), PixelOrder::Rgba, false);
+    assert!(face.verb("purge-unused"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("purge-unused: 1 reel removed")));
+    assert_eq!(face.state.timeline, tl0);
+    println!("striasourcepurge: 2 reels removed, undo restores them, then 1 reel removed");
 }
