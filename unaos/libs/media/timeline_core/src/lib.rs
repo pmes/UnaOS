@@ -2546,7 +2546,7 @@ mod striamarkerrename_tests {
     fn striamarkerrename_rename_marker_keeps_the_tick() {
         let t = tl().mark(2, "A").unwrap().mark(5, "B").unwrap();
         let r = t.rename_marker(5, "Intro").expect("the marker at 5");
-        assert_eq!(r.markers, alloc::vec![Marker { at: 2, name: "A".into() }, Marker { at: 5, name: "Intro".into() }]);
+        assert_eq!(r.markers, alloc::vec![Marker { at: 2, name: "A".into(), colour: 0, len: 0 }, Marker { at: 5, name: "Intro".into(), colour: 0, len: 0 }]);
         assert_eq!(r.validate(), Ok(()));
         assert!(t.rename_marker(4, "X").is_none(), "no marker at 4");
         assert!(t.rename_marker(5, "B").is_none(), "already named B");
@@ -3381,6 +3381,10 @@ mod striaclipspeedmore_tests {
             snap: false,
             additive: false,
             guide: None,
+            toggle: false,
+            ripple: false,
+            ripple_all: false,
+            roll: false,
         };
         assert_eq!(d.finish(&mut st), Ok(()));
         assert_eq!(st.selected().unwrap().end(), 3, "the drag's edge is where the pointer left it");
@@ -5355,7 +5359,7 @@ mod striareverseedit_tests {
         assert_eq!(st.verb("]"), Some(Ok(())));
         assert_eq!(st.selected(), Some(r(10, 19, 1)), "`]` moves the start right");
         assert_eq!(st.verb("}"), Some(Ok(())));
-        assert_eq!(st.selected(), Some(r(9, 19, 1)), "`}` moves the end right");
+        assert_eq!(st.selected(), Some(r(9, 19, 1)), "`}}` moves the end right");
         st.seek(3);
         assert_eq!(st.verb("mark-in"), Some(Ok(())));
         assert_eq!(st.selected(), Some(r(9, 17, 3)), "mark-in: the start at the playhead, its frame kept");
@@ -5369,7 +5373,7 @@ mod striareverseedit_tests {
         assert_eq!(st.verb("rtrim in 1"), Some(Ok(())));
         assert_eq!(st.selected(), Some(r(10, 17, 2)), "rtrim in: the head shortens, the start stays");
         assert_eq!(st.undo_depth(), 7, "one undo step each");
-        std::println!("striareverseedit: ] } mark-in mark-out drag drag rtrim on R[10,20)@0 -> {:?}", st.selected());
+        std::println!("striareverseedit: ] }} mark-in mark-out drag drag rtrim on R[10,20)@0 -> {:?}", st.selected());
     }
 }
 // ---- STRIAHANDLEFIT (LEDGER SR9117): a step's reel fit, lifted from stria nle.rs (named tail block) ----

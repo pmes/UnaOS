@@ -3771,7 +3771,7 @@ mod striacropmore_tests {
     #[test]
     fn striacropmore_paint_none_untouched_and_the_frame_inset() {
         let (st, l) = fixture();
-        let px = paint_in(&st, l, Order::Rgba, None, None);
+        let px = paint_in(&st, l, Order::Rgba, None, None, None);
         assert_eq!(paint_crop_drag(px.clone(), l, Order::Rgba, None), px, "no drag: byte-identical");
         let mut d = CropDrag::begin(&st, l, 160, 90, 80.0, 45.0).unwrap();
         d.update(96.0, 45.0);
@@ -3978,7 +3978,7 @@ mod striarollnext_tests {
     #[test]
     fn roll_cue_paints_only_when_on() {
         let (st, l) = cue_fixture(0);
-        let base = paint_in(&st, l, Order::Rgba, None, None);
+        let base = paint_in(&st, l, Order::Rgba, None, None, None);
         assert_eq!(paint_roll_cue(base.clone(), l, Order::Rgba, &st, false), base);
         let px = paint_roll_cue(base.clone(), l, Order::Rgba, &st, true);
         let at = |x: i64, y: i64| px[((y * 320 + x) * 4) as usize..((y * 320 + x) * 4 + 4) as usize].to_vec();
@@ -4863,7 +4863,7 @@ mod striatcthree_tests {
         l.t0 = 1770;
         let labels = |st: &EditorState| {
             let mut r = Rec(Vec::new());
-            paint_in(st, l, Order::Rgba, Some(&mut r as &mut dyn Text), None);
+            paint_in(st, l, Order::Rgba, Some(&mut r as &mut dyn Text), None, None);
             r.0.into_iter().map(|x| x.0).filter(|s| s.len() == 11 && s.as_bytes()[2] == b':').collect::<Vec<_>>()
         };
         let ndf = labels(&st);
@@ -5020,7 +5020,7 @@ mod striathumbnailsthree_tests {
         let mut st = EditorState::new(tl);
         st.zoom = 8;
         let l = Layout::of(400, 160, &st);
-        let full = Full(Peaks { per_sec: PEAKS_PER_SEC, buckets: alloc::vec![255; 200] });
+        let full = Full(Peaks { per_sec: PEAKS_PER_SEC, buckets: alloc::vec![255; 200], chans: Vec::new(), lod: Vec::new() });
         let buf = paint_in(&st, l, Order::Rgba, None, None, Some(&full));
         let b = clip_colour(0, Kind::Audio);
         let ink = [b[0] + WAVE_LIFT, b[1] + WAVE_LIFT, b[2] + WAVE_LIFT, 255];
@@ -5674,14 +5674,14 @@ mod striagainenvelope_tests {
     fn striagainenvelope_band() {
         let c = Clip::new(crate::SourceId(0), 0, 20, 0);
         let (s0, l) = st(c, true);
-        let plain = paint_in(&s0, l, Order::Rgba, None, None);
+        let plain = paint_in(&s0, l, Order::Rgba, None, None, None);
         assert!(!has_ink(&plain));
         let e = GainEnv::EMPTY.with(4, -1200).unwrap().with(16, 0).unwrap();
         let (s1, l1) = st(Clip { gain_env: e, ..c }, false);
         let (s_plain, _) = st(c, false);
-        assert_eq!(paint_in(&s1, l1, Order::Rgba, None, None), paint_in(&s_plain, l1, Order::Rgba, None, None), "unselected: nothing");
+        assert_eq!(paint_in(&s1, l1, Order::Rgba, None, None, None), paint_in(&s_plain, l1, Order::Rgba, None, None, None), "unselected: nothing");
         let (s2, l2) = st(Clip { gain_env: e, ..c }, true);
-        let px = paint_in(&s2, l2, Order::Rgba, None, None);
+        let px = paint_in(&s2, l2, Order::Rgba, None, None, None);
         assert!(has_ink(&px));
         let rows = |x: i64| (0..56i64).filter(|&y| px[((y * 320 + x) * 4) as usize..((y * 320 + x) * 4 + 4) as usize] == ENV_INK).collect::<Vec<i64>>();
         let (lo, hi) = (rows(l2.x_of(2)), rows(l2.x_of(18)));
@@ -6997,7 +6997,7 @@ mod striaksnapshow_tests {
     fn striaksnapshow_badge_paints_nothing_when_snap_is_on() {
         let st = fixture();
         for l in [Layout::of_role(Role::Tracks, 320, 56, &st), Layout::of(320, 160, &st)] {
-            let px = paint_in(&st, l, Order::Rgba, None, None);
+            let px = paint_in(&st, l, Order::Rgba, None, None, None);
             assert_eq!(paint_snap_badge(px.clone(), l, Order::Rgba, false), px);
         }
     }
@@ -7010,7 +7010,7 @@ mod striaksnapshow_tests {
         let l = Layout::of(320, 160, &st);
         let (x0, y0, x1, y1) = snap_badge_rect(&l);
         assert_eq!((x0, y0, x1, y1), (307, l.ruler_y as i64 + 2, 318, l.ruler_y as i64 + 13));
-        let plain = paint_in(&st, l, Order::Rgba, None, None);
+        let plain = paint_in(&st, l, Order::Rgba, None, None, None);
         let px = paint_snap_badge(plain.clone(), l, Order::Rgba, true);
         assert_eq!(at(&px, l.w, x0, y0), GUIDE, "the frame");
         assert_eq!(at(&px, l.w, x0 + 2, y0 + 2), GUIDE, "the glyph's diagonal head");
@@ -7023,7 +7023,7 @@ mod striaksnapshow_tests {
                 }
             }
         }
-        let bgra = paint_snap_badge(paint_in(&st, l, Order::Bgra, None, None), l, Order::Bgra, true);
+        let bgra = paint_snap_badge(paint_in(&st, l, Order::Bgra, None, None, None), l, Order::Bgra, true);
         assert_eq!(at(&bgra, l.w, x0, y0), [GUIDE[2], GUIDE[1], GUIDE[0], GUIDE[3]]);
     }
 
@@ -7032,7 +7032,7 @@ mod striaksnapshow_tests {
     fn striaksnapshow_badge_skips_a_layout_without_a_ruler() {
         let st = fixture();
         let l = Layout::of_role(Role::Preview, 320, 90, &st);
-        let px = paint_in(&st, l, Order::Rgba, None, None);
+        let px = paint_in(&st, l, Order::Rgba, None, None, None);
         assert_eq!(paint_snap_badge(px.clone(), l, Order::Rgba, true), px);
         let (x0, y0, _, _) = snap_badge_rect(&l);
         assert!(!snap_badge_hit(&l, x0 as f64 + 1.0, y0 as f64 + 1.0));
@@ -7151,8 +7151,8 @@ mod striakwavepartial_tests {
         let st = EditorState::new(tl);
         let l = Layout::of(480, 160, &st);
         let buckets: Vec<u8> = (0..200u32).map(|i| (i * 37 % 256) as u8).collect();
-        let full = paint_in(&st, l, Order::Rgba, None, None, Some(&One(Peaks { per_sec: PEAKS_PER_SEC, buckets: buckets.clone() })));
-        let half = paint_in(&st, l, Order::Rgba, None, None, Some(&One(Peaks { per_sec: PEAKS_PER_SEC, buckets: buckets[..100].to_vec() })));
+        let full = paint_in(&st, l, Order::Rgba, None, None, Some(&One(Peaks { per_sec: PEAKS_PER_SEC, buckets: buckets.clone(), chans: Vec::new(), lod: Vec::new() })));
+        let half = paint_in(&st, l, Order::Rgba, None, None, Some(&One(Peaks { per_sec: PEAKS_PER_SEC, buckets: buckets[..100].to_vec(), chans: Vec::new(), lod: Vec::new() })));
         let flat = paint_in(&st, l, Order::Rgba, None, None, None);
         let col = |buf: &[u8], x: i64| -> Vec<u8> { (0..l.h as usize).flat_map(|y| { let i = (y * l.w as usize + x as usize) * 4; buf[i..i + 4].to_vec() }).collect() };
         let edge = l.x_of(25);
@@ -7665,7 +7665,7 @@ mod striasourceghost_tests {
     fn striasourceghost_paints_nothing_by_default() {
         let mut st = state();
         let l = Layout::of_role(Role::Whole, 400, 200, &st);
-        let px = paint_in(&st, l, Order::Rgba, None, None);
+        let px = paint_in(&st, l, Order::Rgba, None, None, None);
         let s = still(RED);
         assert_eq!(paint_source_ghost(px.clone(), l, Order::Rgba, None, Some(&s)), px);
         let d = Drag::begin_source(&st, l, 10.0, 5.0, false, true).unwrap();
@@ -7688,7 +7688,7 @@ mod striasourceghost_tests {
         let mut d = Drag::begin_source(&st, l, 10.0, 5.0, false, true).unwrap();
         let (x, y) = l.point(0, 15);
         d.update(&st, x, y);
-        let px = paint_in(&st, l, Order::Rgba, None, None);
+        let px = paint_in(&st, l, Order::Rgba, None, None, None);
         let got = paint_source_ghost(px.clone(), l, Order::Rgba, Some(&d), Some(&still(RED)));
         let (x0, y0) = ghost_box(&l, (x, y));
         assert_eq!((x0, y0 + THUMB_H + GHOST_GAP), ((x as i64 - THUMB_W / 2).max(0), (y as i64).max(THUMB_H + GHOST_GAP)));
@@ -7715,7 +7715,7 @@ mod striasourceghost_tests {
         let mut d = Drag::begin_source(&st, l, 10.0, 5.0, false, true).unwrap();
         let (x, y) = l.point(0, 15);
         d.update(&st, x, y);
-        let got = paint_source_ghost(paint_in(&st, l, Order::Rgba, None, None), l, Order::Rgba, Some(&d), None);
+        let got = paint_source_ghost(paint_in(&st, l, Order::Rgba, None, None, None), l, Order::Rgba, Some(&d), None);
         let (x0, y0) = ghost_box(&l, (x, y));
         assert_eq!(at(&got, &l, x0, y0), GUIDE);
         assert_eq!(at(&got, &l, x0 + THUMB_W / 2, y0 + THUMB_H / 2), FIELD);

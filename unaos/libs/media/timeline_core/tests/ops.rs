@@ -2949,7 +2949,7 @@ impl timeline_core::view::Text for StriaXfadeMoreLabels {
 fn striaxfademore_names(st: &EditorState, l: timeline_core::view::Layout) -> Vec<(String, (i32, i32))> {
     use timeline_core::view::{Order, Text, paint_in};
     let mut rec = StriaXfadeMoreLabels(Vec::new());
-    let _ = paint_in(st, l, Order::Rgba, Some(&mut rec as &mut dyn Text), None);
+    let _ = paint_in(st, l, Order::Rgba, Some(&mut rec as &mut dyn Text), None, None);
     rec.0.into_iter().filter(|(s, _)| s == "equal" || s == "linear").collect()
 }
 
@@ -3096,11 +3096,11 @@ fn striakundohist_jump_lands_and_returns() {
     assert_eq!(st.verb("]"), Some(Ok(())));
     assert_eq!(st.verb("mark in"), Some(Ok(())));
     let top = st.timeline.clone();
-    assert_eq!(st.jump("undo 2").as_deref(), Some("undo 2: back to before \"]\""));
+    assert_eq!(st.undo_jump_word("undo 2").as_deref(), Some("undo 2: back to before \"]\""));
     assert_eq!((&st.timeline, st.undo_depth(), st.redo_depth()), (&after_split, 1, 2));
-    assert_eq!(st.jump("redo 2").as_deref(), Some("redo 2: forward to after \"mark in\""));
+    assert_eq!(st.undo_jump_word("redo 2").as_deref(), Some("redo 2: forward to after \"mark in\""));
     assert_eq!((&st.timeline, st.undo_depth(), st.redo_depth()), (&top, 3, 0));
-    assert_eq!(st.jump("undo 3").as_deref(), Some("undo 3: back to before \"split\""));
+    assert_eq!(st.undo_jump_word("undo 3").as_deref(), Some("undo 3: back to before \"split\""));
     assert_eq!((&st.timeline, st.undo_depth()), (&tl, 0));
 }
 
@@ -3110,14 +3110,14 @@ fn striakundohist_jump_refuses_by_name() {
     use timeline_core::editor::EditorState;
     let (tl, _, _) = base();
     let mut st = EditorState::new(tl);
-    assert_eq!(st.jump("undo 1").as_deref(), Some("undo: nothing to undo"));
-    assert_eq!(st.jump("redo 1").as_deref(), Some("redo: nothing to redo"));
+    assert_eq!(st.undo_jump_word("undo 1").as_deref(), Some("undo: nothing to undo"));
+    assert_eq!(st.undo_jump_word("redo 1").as_deref(), Some("redo: nothing to redo"));
     st.select(0, 1).unwrap();
     st.seek(15);
     assert_eq!(st.verb("split"), Some(Ok(())));
     let before = st.timeline.clone();
     for (w, line) in [("undo 0", "undo: \"0\" is not a count 1..=1"), ("undo 2", "undo: \"2\" is not a count 1..=1"), ("undo x", "undo: \"x\" is not a count 1..=1")] {
-        assert_eq!(st.jump(w).as_deref(), Some(line), "{w}");
+        assert_eq!(st.undo_jump_word(w).as_deref(), Some(line), "{w}");
         assert_eq!((&st.timeline, st.undo_depth(), st.redo_depth()), (&before, 1, 0), "{w}");
     }
 }
@@ -3129,7 +3129,7 @@ fn striakundohist_jump_ignores_other_words() {
     let (tl, _, _) = base();
     let mut st = EditorState::new(tl.clone());
     for w in ["undo", "redo", "history", "split", "undo3", ""] {
-        assert_eq!(st.jump(w), None, "{w}");
+        assert_eq!(st.undo_jump_word(w), None, "{w}");
     }
     assert_eq!((&st.timeline, st.undo_depth()), (&tl, 0));
 }
@@ -3152,7 +3152,7 @@ mod striakxform {
         tl.tracks[0].clips = vec![Clip::new(a, 0, 20, 0)];
         tl.tracks[1].clips = vec![Clip { xform: xf, ..Clip::new(b, 0, 20, 0) }];
         tl.validate().unwrap();
-        let s = Step { kind: Kind::Video, track: Some(1), src: Some(b), src_t: 5, out_t: 5, len: 1, seek: None, vmix: Some(VideoMix { kind: TransitionKind::Dissolve, src: Some(a), src_t: 5, seek: None, t }) };
+        let s = Step { kind: Kind::Video, track: Some(1), src: Some(b), src_t: 5, out_t: 5, len: 1, seek: None, vmix: Some(VideoMix { kind: TransitionKind::Dissolve, src: Some(a), src_t: 5, seek: None, t }), stack: timeline_core::schedule::NO_STACK };
         (tl, s, b)
     }
 
@@ -3537,9 +3537,9 @@ mod striatracksthree {
         let st = EditorState::new(tl);
         let l = Layout::of(320, 160, &st);
         assert_eq!((l.with_headers(false, &st), l.left), (l, 0));
-        let px = view::paint_in(&st, l, Order::Rgba, None, None);
-        assert_eq!(view::paint_in(&st, l.with_headers(false, &st), Order::Rgba, None, None), px);
-        assert_ne!(view::paint_in(&st, l.with_headers(true, &st), Order::Rgba, None, None), px, "on paints the column");
+        let px = view::paint_in(&st, l, Order::Rgba, None, None, None);
+        assert_eq!(view::paint_in(&st, l.with_headers(false, &st), Order::Rgba, None, None, None), px);
+        assert_ne!(view::paint_in(&st, l.with_headers(true, &st), Order::Rgba, None, None, None), px, "on paints the column");
         let narrow = Layout::of(2 * HEADER_W, 160, &st);
         assert_eq!(narrow.with_headers(true, &st), narrow, "too narrow for a column: unchanged");
     }
@@ -3580,7 +3580,7 @@ mod striatracksthree {
         let col = (0, HEADER_W as i32 - 1);
         let words = |l: Layout| {
             let mut rec = Rec(Vec::new());
-            view::paint_in(&st, l, Order::Rgba, Some(&mut rec as &mut dyn view::Text), None);
+            view::paint_in(&st, l, Order::Rgba, Some(&mut rec as &mut dyn view::Text), None, None);
             rec.0.into_iter().filter(|r| r.2 == col).map(|r| (r.0, r.1)).collect::<Vec<_>>()
         };
         let l = Layout::of(320, 160, &st);
@@ -3981,7 +3981,7 @@ mod striakxformkeys {
 
     /// The schedule's step for V2 at output tick `t` over V1 (STRIAOPACITY's Dissolve of the track below).
     fn step(a: SourceId, b: SourceId, t: i64) -> Step {
-        Step { kind: Kind::Video, track: Some(1), src: Some(b), src_t: t, out_t: t, len: 1, seek: None, vmix: Some(VideoMix { kind: TransitionKind::Dissolve, src: Some(a), src_t: t, seek: None, t: ONE }) }
+        Step { kind: Kind::Video, track: Some(1), src: Some(b), src_t: t, out_t: t, len: 1, seek: None, vmix: Some(VideoMix { kind: TransitionKind::Dissolve, src: Some(a), src_t: t, seek: None, t: ONE }), stack: timeline_core::schedule::NO_STACK }
     }
 
     fn frames() -> (Vec<[u8; 4]>, Vec<[u8; 4]>) {
