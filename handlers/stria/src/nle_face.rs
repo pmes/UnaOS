@@ -350,8 +350,8 @@ impl Face {
 /// Serve one editor face on the bus: the first frame, then every surface / button message through [`Face::on`] and a
 /// fresh blit after each change; while playing, a clock at the timeline's frame rate steps the playhead.
 pub async fn serve(bus: Synapse, mut rx: tokio::sync::broadcast::Receiver<SMessage>, mut face: Face) {
-    use tokio::sync::broadcast::error::RecvError; face.decode_off_thread(); // STRIATHUMBNAILSNEXT (SR997): the served face decodes heads and peak tables off its thread (file tail)
-    face.scan.thread = true; for m in face.frames() { bus.fire(m); }
+    use tokio::sync::broadcast::error::RecvError; face.serve_threads(); // STRIAWITNESSWAITMORE (SR9237): the served pair (decode worker, threaded scans) is one fn the witness's `--served` calls too (file tail); STRIATHUMBNAILSNEXT (SR997): the served face decodes heads and peak tables off its thread (file tail)
+    for m in face.frames() { bus.fire(m); } // STRIAWITNESSWAITMORE (SR9237): `scan.thread` is set inside `Face::serve_threads` (file tail)
     let fps = face.state.timeline.fps().unwrap_or(25).max(1);
     let mut clock = tokio::time::interval(Duration::from_nanos(clock_ns(face.state.timeline.tb, fps))); clock.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip); let mut watch_clock = tokio::time::interval(Duration::from_secs(1)); watch_clock.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip); // STRIAINFOREELHOVERDELAY (SR789): a clock idle under its guard skips the missed ticks (no catch-up burst); STRIATCTHREE (SR9030): `clock_ns` plays an NTSC base at its real rate (file tail); STRIAPROXYIDLEWAKE (SR9153): the idle watch's own 1 s clock
     loop {
@@ -15425,5 +15425,19 @@ mod striaentryusagekernel_tests {
         assert!(f.verb("mark"));
         assert_eq!(f.last_error.take(), Some(format!("mark: usage: {}", timeline_core::editor::MARK_USAGE)));
         assert_eq!(f.state.undo_depth(), 0);
+    }
+}
+
+// ---- STRIAWITNESSWAITMORE (LEDGER SR9237): the served face's threads, one fn (named tail block) ----
+// `serve` made a face served with two statements no fn held (SR997's decode worker, SR9035's threaded scans), so the
+// stria-view witness could not run its face as `serve` does. `serve_threads` is that pair; `serve` and the witness's
+// `--served` both call it. No lock: face-thread fields and the existing worker.
+
+impl Face {
+    /// STRIAWITNESSWAITMORE (SR9237): run this face as `serve` does: heads and peak tables decode on the `Bg` worker
+    /// ([`Face::decode_off_thread`]) and normalize scans run on their own thread (`scan.thread`).
+    pub fn serve_threads(&mut self) {
+        self.decode_off_thread();
+        self.scan.thread = true;
     }
 }

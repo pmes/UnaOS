@@ -20536,3 +20536,17 @@ fn striafadeboth_shift_click_two_clips_fade_both_one_undo() {
     assert!(face.verb("undo"));
     assert_eq!(face.state.timeline, tl0, "one undo restores the whole set");
 }
+
+// ---- STRIAWITNESSWAITMORE (LEDGER SR9237): the served face's threads, one fn (named tail block) ----
+
+/// `Face::serve_threads` (what `serve` and the witness's `--served` call) sets both halves of a served face: the
+/// decode worker runs and normalize scans go to their own thread; a fresh face has neither.
+#[test]
+fn striawitnesswaitmore_serve_threads_sets_both() {
+    let (tl, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+    assert!(!face.bg_running() && !face.scan.thread);
+    face.serve_threads();
+    assert!(face.bg_running() && face.scan.thread);
+    println!("striawitnesswaitmore serve_threads: bg {} scan.thread {}", face.bg_running(), face.scan.thread);
+}
