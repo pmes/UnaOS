@@ -305,7 +305,7 @@ impl EditorState {
 /// NLE6KEYSLABELS (rmbp-ledger B968): `zoom0` puts the zoom back to [`ZOOM_DEFAULT`] (the kernel's `0` key).
 impl EditorState {
     pub fn verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
-        let ph = self.playhead; if let Some(r) = self.opacity_key_verb(v) { return Some(r); } if let Some(r) = self.opacity_verb(v) { return Some(r); } if let Some(r) = self.size_verb(v) { return Some(r); } if let Some(r) = self.look_verb(v) { return Some(r); } // STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` (file tail); STRIAOPACITY (SR868): `opacity <pct>` (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` (file tail); NLESIZEPOLICYUI (SR402): the `size` words (file tail)
+        let ph = self.playhead; if let Some(r) = self.label_verb(v) { return Some(r); } if let Some(r) = self.opacity_key_verb(v) { return Some(r); } if let Some(r) = self.opacity_verb(v) { return Some(r); } if let Some(r) = self.size_verb(v) { return Some(r); } if let Some(r) = self.look_verb(v) { return Some(r); } // STRIACLIPLABEL (SR9203): `label` / `select-label` (file tail); STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` (file tail); STRIAOPACITY (SR868): `opacity <pct>` (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` (file tail); NLESIZEPOLICYUI (SR402): the `size` words (file tail)
         Some(match v {
             "prev" => {
                 self.nudge(-1);
@@ -802,4 +802,56 @@ fn key_step(tl: &crate::Timeline, pick: (usize, usize), ph: i64, d: i16) -> Opti
     }
     let pct = (c.opacity_at(ph) as i16 + d).clamp(0, crate::OPAQUE as i16) as u8;
     Some(tl.set_opacity_key(&[pick], ph, Some(pct)))
+}
+
+// ---- STRIACLIPLABEL (LEDGER SR9203): the label words, the set through the one commit and the select by label (named tail block) ----
+// `label <name|0..8|none>` gives every selected clip that label through `Timeline::set_label` as ONE commit (one undo
+// step; nothing commits when each already has it); a bare `label` (the face's button) steps the primary's label to the
+// next (`none` after the last) and gives it to the whole selection. `select-label <name|0..8|none>` selects every clip
+// with that label through `select_many` (view-only: no commit, no undo step, the document stays clean). Refused by name:
+// no selection `EditError::NoClip`; no clip with the label `EditError::NoClip` (the selection unchanged); a word that
+// names no label, a bare `select-label` or a trailing word `EditError::Label`.
+impl EditorState {
+    /// STRIACLIPLABEL: every selected clip at label `label`, one commit; nothing commits when each already has it.
+    pub fn set_label(&mut self, label: u8) -> Result<(), EditError> {
+        if self.set.is_empty() {
+            return Err(EditError::NoClip);
+        }
+        let picks = self.set.clone();
+        let tl = self.timeline.set_label(&picks, label)?;
+        if tl != self.timeline {
+            self.commit(tl);
+        }
+        Ok(())
+    }
+    /// STRIACLIPLABEL: select every clip carrying `label` (no commit); none carries it -> `EditError::NoClip`.
+    pub fn select_label(&mut self, label: u8) -> Result<(), EditError> {
+        let mut picks = Vec::new();
+        for (t, tr) in self.timeline.tracks.iter().enumerate() {
+            for (i, c) in tr.clips.iter().enumerate() {
+                if c.label == label {
+                    picks.push((t, i));
+                }
+            }
+        }
+        if picks.is_empty() {
+            return Err(EditError::NoClip);
+        }
+        self.select_many(&picks, false);
+        Ok(())
+    }
+    /// STRIACLIPLABEL: the `label` / `select-label` words of [`EditorState::verb`]; `None` for every other word.
+    fn label_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
+        let mut w = v.split_ascii_whitespace();
+        let word = w.next().filter(|&w| w == "label" || w == "select-label")?;
+        Some(match (word, w.next().map(crate::clip_label), w.next()) {
+            ("label", None, _) => match self.selected() {
+                Some(c) => self.set_label((c.label + 1) % (crate::CLIP_LABELS.len() as u8 + 1)),
+                None => Err(EditError::NoClip),
+            },
+            ("label", Some(Some(n)), None) => self.set_label(n),
+            ("select-label", Some(Some(n)), None) => self.select_label(n),
+            _ => Err(EditError::Label),
+        })
+    }
 }

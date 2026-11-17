@@ -216,7 +216,7 @@ pub fn parse(text: &str, fps_if_absent: u32) -> Result<Timeline, EdlError> {
             if l.starts_with("* UNA GAIN ") || l.starts_with("* UNA FADE ") {
                 audio_comment(l, fps, line, cur.and_then(|i| events.get_mut(i)).map(|e| &mut e.3))?;
             }
-            alpha_comment(l, line, cur.and_then(|i| events.get_mut(i)).map(|e| &mut e.3))?; alpha_keys_comment(l, line, cur.and_then(|i| events.get_mut(i)).map(|e| &mut e.3))?; if l.starts_with("* UNA XFADE") {
+            label_comment(l, line, cur.and_then(|i| events.get_mut(i)).map(|e| &mut e.3))?; alpha_comment(l, line, cur.and_then(|i| events.get_mut(i)).map(|e| &mut e.3))?; alpha_keys_comment(l, line, cur.and_then(|i| events.get_mut(i)).map(|e| &mut e.3))?; if l.starts_with("* UNA XFADE") {
                 xfade_comment(l, line, xq.map(|k| trans[k].5), &mut eq)?; // NLEXFADEPOWER (SR678)
             }
             continue;
@@ -444,7 +444,7 @@ pub fn write(tl: &Timeline, title: &str) -> Result<String, EdlError> {
         if c.fade_in != 0 || c.fade_out != 0 {
             s.push_str(&format!("* UNA FADE {} {}\n", timecode(c.fade_in, fps), timecode(c.fade_out, fps)));
         }
-        s.push_str(xfade_line(tl, *ti, c.at)); s.push_str(&alpha_line(c)); s.push_str(&alpha_keys_line(c)); // NLEXFADEPOWER (SR678); STRIAOPACITY (SR868): `* UNA ALPHA` (file tail); STRIAOPACITYKEYS (SR9048): `* UNA ALPHAKEYS` (file tail)
+        s.push_str(xfade_line(tl, *ti, c.at)); s.push_str(&alpha_line(c)); s.push_str(&alpha_keys_line(c)); s.push_str(&label_line(c)); // STRIACLIPLABEL (SR9203): `* UNA LABEL` (file tail); NLEXFADEPOWER (SR678); STRIAOPACITY (SR868): `* UNA ALPHA` (file tail); STRIAOPACITYKEYS (SR9048): `* UNA ALPHAKEYS` (file tail)
     }
     Ok(s)
 }
@@ -682,4 +682,27 @@ fn alpha_keys_line(c: &Clip) -> String {
     }
     let pairs: Vec<String> = c.opacity_keys.iter().map(|(t, p)| format!("{t}:{p}")).collect();
     format!("* UNA ALPHAKEYS {}\n", pairs.join(" "))
+}
+
+// ---- STRIACLIPLABEL (LEDGER SR9203): the `* UNA LABEL` line (named tail block) ----
+// `* UNA LABEL <name>` is the event line just above's colour label ([`crate::Clip::label`], a [`crate::CLIP_LABELS`] name),
+// written after its `* UNA ALPHAKEYS` line and only when the clip has a label (an unlabelled timeline writes what it
+// always wrote). One with no event above it, or a word that names no colour (`none` and digits included), is a syntax
+// error.
+
+/// STRIACLIPLABEL: a `* UNA LABEL <name>` line applied to the event above (`None`: no event); any other line is left alone.
+fn label_comment(l: &str, line: usize, clip: Option<&mut Clip>) -> Result<(), EdlError> {
+    let Some(r) = l.strip_prefix("* UNA LABEL ") else { return Ok(()) };
+    let c = clip.ok_or(EdlError::Syntax { line })?;
+    let name = r.trim();
+    c.label = crate::CLIP_LABELS.iter().position(|n| n.eq_ignore_ascii_case(name)).map(|i| i as u8 + 1).ok_or(EdlError::Syntax { line })?;
+    Ok(())
+}
+
+/// STRIACLIPLABEL: the event's `* UNA LABEL` line (empty for an unlabelled clip).
+fn label_line(c: &Clip) -> String {
+    match usize::from(c.label).checked_sub(1).and_then(|i| crate::CLIP_LABELS.get(i)) {
+        Some(name) => format!("* UNA LABEL {name}\n"),
+        None => String::new(),
+    }
 }

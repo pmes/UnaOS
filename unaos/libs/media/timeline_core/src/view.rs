@@ -330,7 +330,7 @@ pub fn paint_in(st: &EditorState, l: Layout, order: Order, mut labels: Option<&m
             if x1 <= 0 || x0 >= w as i64 {
                 continue;
             }
-            c.rect(x0 + 1, y0 + 2, x1 - 1, y1 - 2, opacity_colour(clip_colour(clip.src.0, track.kind), ROW[row % 2], clip.opacity_at(st.playhead))); // STRIAOPACITYKEYSFACE (SR9085): a keyed clip's shade is its curve at the playhead; STRIAOPACITYFACE (SR898): the body at its opacity (file tail)
+            c.rect(x0 + 1, y0 + 2, x1 - 1, y1 - 2, opacity_colour(clip_colour(clip.src.0, track.kind), ROW[row % 2], clip.opacity_at(st.playhead))); paint_label(&mut c, clip, x0, x1, y0); // STRIACLIPLABEL (SR9203): a labelled body's stripe (file tail); STRIAOPACITYKEYSFACE (SR9085): a keyed clip's shade is its curve at the playhead; STRIAOPACITYFACE (SR898): the body at its opacity (file tail)
             if let (Some(text), Some(src)) = (labels.as_mut(), tl.source(clip.src)) {
                 let label = if src.size_policy == crate::SizePolicy::Letterbox { src.reel.clone() } else { alloc::format!("{} {}", src.reel, src.size_policy.name()) }; // NLESIZEPOLICYUI (SR402): the reel's policy as a token
                 text.text(&mut c, &opacity_label(label, clip.opacity_at(st.playhead)), x0 as f32 + 4.0, y0 as f32 + 15.0, ((x0 + 1) as i32, (x1 - 1) as i32)); // STRIAOPACITYKEYSFACE (SR9085): a keyed clip's label reads its curve at the playhead; STRIAOPACITYMORE (SR958): the label names a non-opaque clip's percent (file tail)
@@ -1248,4 +1248,31 @@ fn paint_opacity_keys(c: &mut Canvas, l: Layout, clip: &crate::Clip, y0: i64, y1
             c.rect(x - 1, y - 1, x + 2, y + 2, KEY_INK);
         }
     }
+}
+
+// ---- STRIACLIPLABEL (LEDGER SR9203): the label stripe on a labelled clip body (named tail block) ----
+// A clip with a label paints a 3 px stripe of its colour along the top of its body (`y0 + 2 .. y0 + 5`, inside the
+// body's 1 px side insets), over the body and under the reel text; an unlabelled clip paints NOTHING here, so every
+// golden stays byte-identical. The pixels are SR984's `MARKER_RGBA` (not on this cut; [0] its `MARKER` orange) for the
+// fold to make one table (owed NLE-CLIP-LABEL-PALETTE). Both faces paint it through `paint_in`.
+
+/// STRIACLIPLABEL: the label colours' pixels, in `crate::CLIP_LABELS` order (label n is `CLIP_LABEL_RGBA[n - 1]`).
+pub const CLIP_LABEL_RGBA: [[u8; 4]; 8] = [
+    [0xff, 0x9a, 0x30, 255],
+    [0xe8, 0x3a, 0x3a, 255],
+    [0xf2, 0xd4, 0x2c, 255],
+    [0x4c, 0xc2, 0x5a, 255],
+    [0x3c, 0xc8, 0xd8, 255],
+    [0x46, 0x7c, 0xf0, 255],
+    [0xa0, 0x5c, 0xe0, 255],
+    [0xf0, 0x6c, 0xb8, 255],
+];
+
+/// STRIACLIPLABEL: the stripe's height (px) from the body's top.
+pub const LABEL_STRIPE_H: i64 = 3;
+
+/// STRIACLIPLABEL: `clip`'s label stripe on the body `x0..x1` of the row at `y0`; nothing for an unlabelled clip.
+fn paint_label(c: &mut Canvas, clip: &crate::Clip, x0: i64, x1: i64, y0: i64) {
+    let Some(&ink) = usize::from(clip.label).checked_sub(1).and_then(|i| CLIP_LABEL_RGBA.get(i)) else { return };
+    c.rect(x0 + 1, y0 + 2, x1 - 1, y0 + 2 + LABEL_STRIPE_H, ink);
 }
