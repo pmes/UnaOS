@@ -305,7 +305,7 @@ impl EditorState {
 /// NLE6KEYSLABELS (rmbp-ledger B968): `zoom0` puts the zoom back to [`ZOOM_DEFAULT`] (the kernel's `0` key).
 impl EditorState {
     pub fn verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
-        let ph = self.playhead; if let Some(r) = self.size_verb(v) { return Some(r); } if let Some(r) = self.look_verb(v) { return Some(r); } if let Some(r) = self.marker_verb(v) { return Some(r); } if let Some(r) = self.jump_verb(v) { return Some(r); } if let Some(r) = self.marker_style_verb(v) { return Some(r); } if let Some(r) = self.marker_clips_verb(v) { return Some(r); } if let Some(r) = self.marker_selection_verb(v) { return Some(r); } // STRIAMARKERSELECTION (SR9418): `marker-selection` (file tail); STRIAMARKERCLIPS (SR9396): `marker-clips` (file tail); STRIAMARKERJUMPKEYSNEXT (SR984): `marker colour` / `marker range` (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` (file tail); NLESIZEPOLICYUI (SR402): the `size` words (file tail)
+        let ph = self.playhead; if let Some(r) = self.size_verb(v) { return Some(r); } if let Some(r) = self.look_verb(v) { return Some(r); } if let Some(r) = self.marker_verb(v) { return Some(r); } if let Some(r) = self.jump_verb(v) { return Some(r); } if let Some(r) = self.marker_style_verb(v) { return Some(r); } if let Some(r) = self.marker_clips_verb(v) { return Some(r); } if let Some(r) = self.marker_selection_verb(v) { return Some(r); } if let Some(r) = self.marker_at_marks_verb(v) { return Some(r); } // STRIAMARKERMARKS (SR9458): `marker-at-marks` (file tail); STRIAMARKERSELECTION (SR9418): `marker-selection` (file tail); STRIAMARKERCLIPS (SR9396): `marker-clips` (file tail); STRIAMARKERJUMPKEYSNEXT (SR984): `marker colour` / `marker range` (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` (file tail); NLESIZEPOLICYUI (SR402): the `size` words (file tail)
         Some(match v {
             "prev" => {
                 self.nudge(-1);
@@ -1531,5 +1531,85 @@ mod striamarkerselection_tests {
         assert_eq!(s.marker_clips(), Ok(2), "marker-clips marks the rest of the selection's track through mark_starts");
         assert_eq!(s.undo_depth(), 2);
         assert!(!marker_selection_word("marker-select") && marker_selection_word(" marker-selection "));
+    }
+}
+
+// ---- STRIAMARKERMARKS (LEDGER SR9458): marker-at-marks drops a marker at the in / out marks (named tail block) ----
+// `marker-at-marks` drops a marker at the export in mark and at the export out mark (`Timeline::marks`) where none stands
+// yet, through THE one mark loop `EditorState::mark_starts` (SR9418): THE mark op, THE naming rule, ONE working value,
+// ONE `commit`. An unset mark is skipped when the other is set. Refused by name: neither mark set `EditError::Marks`
+// (`mark_starts` never yields it, so the face words it true); every set mark already marked `EditError::Marker`; neither
+// commits. Not to be confused with fold2's SR9052 `marker marks` (the export marks FROM a marker).
+
+/// STRIAMARKERMARKS (SR9458): `marker-at-marks` (trimmed).
+pub fn marker_at_marks_word(v: &str) -> bool {
+    v.trim() == "marker-at-marks"
+}
+
+impl EditorState {
+    /// STRIAMARKERMARKS (SR9458): a marker at each set export mark with none yet through [`Self::mark_starts`]; the
+    /// count added. Refused: neither mark set (`Marks`); nothing to add (`Marker`); no commit either way.
+    pub fn marker_at_marks(&mut self) -> Result<usize, EditError> {
+        let (a, b) = self.timeline.marks;
+        let starts: Vec<i64> = [a, b].into_iter().flatten().collect();
+        if starts.is_empty() {
+            return Err(EditError::Marks);
+        }
+        self.mark_starts(&starts)
+    }
+    /// STRIAMARKERMARKS (SR9458): the word of [`EditorState::verb`]; `None` for any other word.
+    fn marker_at_marks_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
+        if !marker_at_marks_word(v) {
+            return None;
+        }
+        Some(self.marker_at_marks().map(|_| ()))
+    }
+}
+
+#[cfg(test)]
+mod striamarkermarks_tests {
+    use super::*;
+    use crate::{Clip, Kind, Timeline};
+
+    fn st() -> EditorState {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        tl.add_track(Kind::Video);
+        tl.tracks[0].clips = alloc::vec![Clip::new(a, 0, 40, 0)];
+        EditorState::new(tl)
+    }
+
+    /// STRIAMARKERMARKS M3: both marks set: `M1` at in, `M2` at out, one undo step; again refuses with no commit; undo
+    /// takes both away.
+    #[test]
+    fn striamarkermarks_marks_in_and_out_once() {
+        let mut s = st();
+        s.set_marks((Some(5), Some(20))).unwrap();
+        let d = s.undo_depth();
+        assert_eq!(s.verb("marker-at-marks"), Some(Ok(())));
+        let got: Vec<(i64, &str)> = s.timeline.markers.iter().map(|m| (m.at, m.name.as_str())).collect();
+        assert_eq!(got, alloc::vec![(5, "M1"), (20, "M2")]);
+        assert_eq!(s.undo_depth(), d + 1);
+        assert_eq!(s.verb("marker-at-marks"), Some(Err(EditError::Marker)));
+        assert_eq!(s.undo_depth(), d + 1, "a refusal commits nothing");
+        s.undo();
+        assert!(s.timeline.markers.is_empty());
+    }
+
+    /// STRIAMARKERMARKS M3: neither mark set refuses `Marks` with no commit; one mark marks one; a mark already marked
+    /// is skipped; the word trims and `marker marks` is not it.
+    #[test]
+    fn striamarkermarks_one_mark_and_refusals() {
+        let mut s = st();
+        assert_eq!(s.marker_at_marks(), Err(EditError::Marks));
+        assert_eq!(s.undo_depth(), 0);
+        s.set_marks((None, Some(20))).unwrap();
+        assert_eq!(s.marker_at_marks(), Ok(1));
+        assert_eq!(s.timeline.marker_at(20).map(|m| m.name.as_str()), Some("M1"));
+        s.set_marks((Some(5), Some(20))).unwrap();
+        assert_eq!(s.marker_at_marks(), Ok(1), "the out mark already has its marker");
+        assert_eq!(s.timeline.marker_at(5).map(|m| m.name.as_str()), Some("M2"));
+        assert_eq!(s.undo_depth(), 4);
+        assert!(!marker_at_marks_word("marker marks") && !marker_at_marks_word("marker-marks") && marker_at_marks_word(" marker-at-marks "));
     }
 }
