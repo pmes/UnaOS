@@ -5719,5 +5719,25 @@ mod striareverserate_tests {
         let gap = audio_runs(&b, 0..13, &Every).unwrap().into_iter().find(|r| r.out_t == 10).unwrap();
         assert_eq!((gap.layers[0].src_t, gap.handle_clip(&b, 0)), (out.handle_at(0), Some(out)), "the fade to silence");
         std::println!("striareverserate: under layer and fade to silence both name the 2x outgoing");
+
+// ---- STRIAOPACITYRATE (LEDGER SR9175): the inverse of key_tick, the one source-tick pair (named tail block) ----
+// An opacity point lives on a SOURCE tick. [`Clip::key_tick`] (SR9048) is the one road from a timeline tick to the source
+// tick it shows; [`Clip::key_at`] is the one road back: the FIRST timeline tick that shows source tick `k`. Every reader
+// of a point's timeline tick calls it (`schedule::dips`, `view::paint_opacity_keys`), so the two bodies are the only
+// place the clock is written. At this cut a clip plays at 1x forward, so both are the identity shift.
+// NLE-OPACITY-RATE-FOLD: when the speed chain (STRIACLIPSPEED SR829 `rate_q16` / `src_at`, STRIASPEEDREVERSE SR9067
+// `reverse`) meets this chain, the fold replaces the two body lines, pasted as they stand:
+//   key_tick's body:
+//         self.src_at(t)
+//   key_at's body:
+//         let n = (if self.reverse { self.src_out - 1 - k } else { k - self.src_in }) as i128;
+//         let (q, r) = ((n << 16).div_euclid(eff_rate(self.rate_q16) as i128), (n << 16).rem_euclid(eff_rate(self.rate_q16) as i128));
+//         self.at + q as i64 + i64::from(r != 0)
+// (`ceil(n * 0x1_0000 / rate)` past `at`: the first tick whose `src_at` reaches `k`, `>= k` forward, `<= k` reversed.)
+
+impl Clip {
+    /// STRIAOPACITYRATE: THE first timeline tick that shows source tick `k` (the inverse of [`Clip::key_tick`]).
+    pub fn key_at(&self, k: i64) -> i64 {
+        self.at + (k - self.src_in)
     }
 }

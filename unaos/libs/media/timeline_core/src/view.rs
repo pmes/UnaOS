@@ -6608,7 +6608,7 @@ fn paint_opacity_keys(c: &mut Canvas, l: Layout, clip: &crate::Clip, y0: i64, y1
         c.rect(x, y, x + 1, y + 1, KEY_INK);
     }
     for (kt, pct) in clip.opacity_keys.iter() {
-        let t = clip.at + (kt - clip.src_in);
+        let t = clip.key_at(kt); // STRIAOPACITYRATE (SR9175): the first tick that shows the point
         if clip.covers(t) {
             let (x, y) = (l.x_of(t), key_y(y0, y1, pct));
             c.rect(x - 1, y - 1, x + 2, y + 2, KEY_INK);

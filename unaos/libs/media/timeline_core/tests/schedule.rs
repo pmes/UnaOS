@@ -766,3 +766,30 @@ fn striakopacityrunline_mix_for_names_each_mix() {
     assert!(!mixed.is_empty() && mixed.iter().all(|m| *m == Some(MixFor::Transition)), "{mixed:?}");
     println!("striakopacityrunline: opacity {{10..13, 17..20}}, run 13..=16, transition x{}", mixed.len());
 }
+
+// ---- STRIAOPACITYRATE (LEDGER SR9175): a point's dip read on the ticks that show it (named tail block) ----
+
+/// 100 -> 40 -> 100 -> 100 -> 40 -> 100 over the top clip (source ticks 0, 2, 4, 6, 8, 9): ticks 15's spans 10..15 and
+/// 16..20 are opaque at both ends and dip only at a point (ticks 12 and 18), so `dips` finds them through `dip_at`; the
+/// opaque stretch 14..=16 keeps the lower run, the ramps mix as opacity, the opaque ends 10 and 19 mix nothing.
+#[test]
+fn striaopacityrate_dips_reads_shown_ticks() {
+    use timeline_core::schedule::{Frac, MixFor, mix_for};
+    let g = Gop { dur: 50 };
+    let tl = striaopacitykeys_stack(&[(0, 100), (2, 40), (4, 100), (6, 100), (8, 40), (9, 100)]);
+    let c = tl.tracks[1].clips[0];
+    let pct: Vec<u8> = (10..20).map(|t| c.opacity_at(t)).collect();
+    assert_eq!(pct, vec![100, 70, 40, 70, 100, 100, 100, 70, 40, 100]);
+    assert_eq!((c.key_at(2), c.key_at(8)), (12, 18));
+    let steps = schedule(&tl, 0..30, &g).unwrap();
+    for (t, s) in steps.iter().enumerate() {
+        let want = match t {
+            14..=16 => Some(MixFor::OpacityRun),
+            11..=13 | 17..=18 => Some(MixFor::Opacity),
+            _ => None,
+        };
+        assert_eq!(mix_for(&tl, s), want, "tick {t}");
+    }
+    assert_eq!(steps[15].vmix.map(|m| m.t), Some(Frac { num: 100, den: 100 }), "tick 15 dips only at the points");
+    println!("striaopacityrate: the point-only dips at 12 and 18 keep 14..=16");
+}

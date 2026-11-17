@@ -1244,7 +1244,7 @@ fn dips(c: &crate::Clip, a: i64, b: i64) -> bool {
     }
     c.opacity_at(a) < crate::OPAQUE
         || c.opacity_at(b - 1) < crate::OPAQUE
-        || c.opacity_keys.iter().any(|(k, p)| p < crate::OPAQUE && (a..b).contains(&(c.at + (k - c.src_in))))
+        || c.opacity_keys.iter().any(|(k, _)| dip_at(c, k, a, b)) // STRIAOPACITYRATE (SR9175): the shown ticks beside the point's first tick (file tail)
 }
 
 /// STRIAOPACITYRUN: the opaque tick `t` of clip `ci` on track `ti` keeps the lower run: the clip is keyed, dips before
@@ -1361,4 +1361,17 @@ impl AudioRun {
         }
         tl.tracks.get(l.track)?.clips.iter().rfind(|c| c.end() <= self.out_t && c.src == l.src).copied()
     }
+}
+
+// ---- STRIAOPACITYRATE (LEDGER SR9175): a point's dip read on the ticks that show it (named tail block) ----
+// `dips` took a point's own percent as a shown value, true only when every source tick is shown (1x). The curve over the
+// timeline is monotone between two points' first showing ticks, so its minimum over a span is at an end or beside a
+// point's first tick ([`crate::Clip::key_at`]): the tick before it and the tick itself. A point no tick shows (a fast
+// clip skips its source tick) is no dip. At 1x `opacity_at(key_at(k))` is the point's percent and the tick before is a
+// shown tick, so the result is the one SR9135 computed.
+
+/// STRIAOPACITYRATE: a tick of `a..b` beside point `k`'s first showing tick of clip `c` is below [`crate::OPAQUE`].
+fn dip_at(c: &crate::Clip, k: i64, a: i64, b: i64) -> bool {
+    let t = c.key_at(k);
+    [t - 1, t].into_iter().any(|u| (a..b).contains(&u) && c.opacity_at(u) < crate::OPAQUE)
 }
