@@ -1409,7 +1409,7 @@ impl Timeline {
     /// NLE3ETRIMSTRETCH: move clip `idx` of `track` and its partner (the clip across the two-clip transition at its out
     /// edge, else at its in edge; none: `Transition`) by `delta` ticks as ONE [`Timeline::move_many`] transaction (an
     /// occupied span or a negative `at` refuses it by name); the transition goes with them (`retarget_transitions`), and a
-    /// third clip's transitioned cut left behind is refused by name.
+    /// third clip's two-clip join parted by the move leaves its two black halves (STRIAMOVEHALFJOIN SR9631).
     pub fn move_pair(&self, track: usize, idx: usize, delta: i64) -> Result<Timeline, EditError> {
         let t = self.tracks.get(track).ok_or(EditError::NoTrack)?;
         let c = t.clips.get(idx).ok_or(EditError::NoClip)?;
@@ -1757,7 +1757,7 @@ impl Clip {
 // `move_pair`'s recipe over any pick list: a bare copy (every transition and explicit audio crossfade cleared), ONE
 // `move_many` transaction, ONE `retarget_transitions` against the original (source edges), then `validate`. A join whose
 // two clips both moved (two-clip, from / to black, explicit audio crossfade) rides to its new tick; a join with one clip
-// moved and one left matches nowhere and is refused by name (`Transition`); `Overlap` / `Negative` / `NoClip` stay
+// moved and one left parts into a to-black and a from-black (STRIAMOVEHALFJOIN SR9631; an explicit audio crossfade stays `Transition`); `Overlap` / `Negative` / `NoClip` stay
 // `move_many`'s. `EditorState::move_set` calls it for every set. A sibling arc (the gap words) writes the same fn with this
 // name and body: the fold keeps ONE. `move_pair` calls it too (NLE-GAP-RIDE-ONE, SR9611).
 impl Timeline {
@@ -1770,7 +1770,7 @@ impl Timeline {
         }
         bare.audio_xfades.clear();
         let mut tl = bare.move_many(picks, delta)?;
-        tl.retarget_transitions(self)?;
+        tl.retarget_halved(self, picks, delta)?; // STRIAMOVEHALFJOIN (SR9631): a join the move parts leaves its two black halves
         tl.validate()?;
         Ok(tl)
     }
@@ -1891,5 +1891,58 @@ impl Timeline {
     /// Move every clip in `picks` one track of its own kind up (`up`) or down, keeping its ticks; see the block comment.
     fn move_tracks(&self, picks: &[(usize, usize)], up: bool) -> Result<Timeline, EditError> {
         self.move_hop(picks, 1, up, 0)
+    }
+}
+
+// ---- STRIAMOVEHALFJOIN (LEDGER SR9631): a move that parts a two-clip join leaves its two black halves (named tail block) ----
+// `move_riding` calls `retarget_halved` in place of `retarget_transitions`. A two-clip join (neither from nor to black)
+// with exactly ONE of its clips in the pick list and a nonzero delta PARTS: `move_many` has already refused an overlap,
+// so the outgoing moved earlier or the incoming moved later and the two no longer meet. Each such join is taken off a
+// copy of the original, the one matcher (`retarget_transitions`) runs on the rest (so an explicit audio crossfade with
+// one clip moved stays refused `Transition`: it has no black form), and the join becomes what the model represents on
+// each side: a to-black on the clip keeping its out edge and a from-black on the clip keeping its in edge, each with the
+// join's kind and ease, asking the join's current `dur` (`want: None`) and cut down by the one fit rule (`fit_want`) to
+// its room. `validate` in `move_riding` stays the one gate (a half landing on a cut is refused `Transition` there).
+impl Timeline {
+    /// `retarget_transitions` against `before` with every join `picks` parts by `delta` replaced by its two black halves;
+    /// see the block comment.
+    fn retarget_halved(&mut self, before: &Timeline, picks: &[(usize, usize)], delta: i64) -> Result<(), EditError> {
+        let mut rest = before.clone();
+        let mut halves: Vec<(usize, Transition, i64)> = Vec::new();
+        for (k, bt) in before.tracks.iter().enumerate() {
+            let mut kept = Vec::with_capacity(bt.transitions.len());
+            for x in &bt.transitions {
+                let o = bt.clips.iter().position(|c| c.end() == x.at);
+                let i = bt.clips.iter().position(|c| c.at == x.at);
+                let (Some(o), Some(i), false, false, true) = (o, i, x.from_black, x.to_black, delta != 0) else {
+                    kept.push(*x);
+                    continue;
+                };
+                let (po, pi) = (picks.contains(&(k, o)), picks.contains(&(k, i)));
+                if po == pi {
+                    kept.push(*x);
+                    continue;
+                }
+                let tick = |p: bool| if p { x.at.saturating_add(delta) } else { x.at };
+                let half = Transition { from_black: false, to_black: false, want: None, ..*x };
+                let (oc, ic) = (bt.clips[o], bt.clips[i]);
+                let handle = before.source(oc.src).ok_or(EditError::NoSource)?.duration - oc.src_out;
+                halves.push((k, Transition { at: tick(po), to_black: true, ..half }, handle));
+                halves.push((k, Transition { at: tick(pi), from_black: true, ..half }, ic.len()));
+            }
+            rest.tracks[k].transitions = kept;
+        }
+        self.retarget_transitions(&rest)?;
+        for (k, mut h, room) in halves {
+            let tr = self.tracks.get_mut(k).ok_or(EditError::NoTrack)?;
+            let room = match tr.clips.iter().map(|c| c.at).filter(|&a| h.to_black && a > h.at).min() {
+                Some(next) => room.min(next - h.at),
+                None => room,
+            };
+            fit_want(&mut h, &[(h.at, Some(room))]);
+            tr.transitions.push(h);
+            tr.transitions.sort_by_key(|y| y.at);
+        }
+        Ok(())
     }
 }

@@ -847,7 +847,7 @@ fn striamovesetcarry_av() -> Timeline {
 
 /// A set of five (V1's three clips, A1's two) moved +5 carries the dissolve, the wipe and the explicit crossfade as ONE
 /// step; a join with one clip moved and one left (V1 {B, C}: A stays at the dissolve; A1's B alone) is refused
-/// `Transition` and changes nothing; `move_many` alone still pins them (unchanged).
+/// `Transition` and changes nothing (V1 {B, C} parts the dissolve into black halves since SR9631); `move_many` alone still pins them.
 #[test]
 fn striamovesetcarry_a_set_carries_its_joins() {
     use timeline_core::editor::EditorState;
@@ -863,7 +863,7 @@ fn striamovesetcarry_a_set_carries_its_joins() {
     assert_eq!((st.undo_depth(), st.set.clone()), (1, all.to_vec()));
     let mut half = EditorState::new(tl.clone());
     half.select_many(&[(0, 1), (0, 2)], false);
-    assert_eq!(half.move_set(10), Err(EditError::Transition), "B and C moved, A left at the dissolve");
+    assert!(half.clone().move_set(10).is_ok(), "B and C moved, A left at the dissolve: the join parts into its black halves (SR9631)");
     assert_eq!((&half.timeline, half.undo_depth()), (&tl, 0));
     half.select_many(&[(1, 1)], false);
     assert_eq!(half.move_set(1), Err(EditError::Transition), "A1's B moved, A1's A left at the crossfade");
@@ -873,7 +873,7 @@ fn striamovesetcarry_a_set_carries_its_joins() {
 }
 
 /// The words ride it with no change of their own: `nudge+` on V1's three clips is one step with both transitions; on
-/// {B, C} it is refused `Transition`; `move-here` at playhead 10 lands the three-clip set (and its transitions) at 10.
+/// {B, C} it parts the dissolve into black halves (SR9631); `move-here` at playhead 10 lands the three-clip set at 10.
 #[test]
 fn striamovesetcarry_the_editor_moves_a_transitioned_set() {
     use timeline_core::editor::EditorState;
@@ -885,8 +885,8 @@ fn striamovesetcarry_the_editor_moves_a_transitioned_set() {
     assert_eq!((st.undo_depth(), st.set.clone()), (1, three_clips.to_vec()));
     let mut bc = EditorState::new(three());
     bc.select_many(&[(0, 1), (0, 2)], false);
-    assert_eq!(bc.verb("nudge+"), Some(Err(EditError::Transition)));
-    assert_eq!((&bc.timeline, bc.undo_depth()), (&three(), 0));
+    assert_eq!(bc.verb("nudge+"), Some(Ok(())));
+    assert_eq!(bc.undo_depth(), 1);
     let mut here = EditorState::new(three());
     here.select_many(&three_clips, false);
     here.seek(10);
@@ -1113,4 +1113,67 @@ fn striagaprideone_move_pair_is_the_set_ride() {
         assert_eq!(tl.move_pair(0, 2, 1), Err(EditError::Transition));
     }
     println!("striagaprideone: move_pair == move_set of its pair at 5 deltas x 2 fixtures; (0,2) Transition");
+}
+
+// ---- STRIAMOVEHALFJOIN (LEDGER SR9631): a move that parts a two-clip join leaves its two black halves (named tail block) ----
+
+/// V1's transitions as `(at, dur, from_black, to_black, want)`.
+fn striamovehalfjoin_xs(tl: &Timeline) -> Vec<(i64, i64, bool, bool, Option<i64>)> {
+    tl.tracks[0].transitions.iter().map(|x| (x.at, x.dur, x.from_black, x.to_black, x.want)).collect()
+}
+
+/// `three()` with B and C moved +10 (A left at the dissolve): A keeps a 9-tick to-black at 20 (room min(handle 30, gap
+/// 10)), B gains a 9-tick from-black at 30, the wipe rides to 50; both halves keep the dissolve's kind and ease; ONE undo
+/// step; the EDL round trip gives the same timeline back.
+#[test]
+fn striamovehalfjoin_a_half_move_leaves_two_black_halves() {
+    use timeline_core::Ease;
+    use timeline_core::editor::EditorState;
+    let mut tl = three();
+    tl.tracks[0].transitions[0].ease = Ease::In;
+    tl.validate().unwrap();
+    let mut st = EditorState::new(tl.clone());
+    st.select_many(&[(0, 1), (0, 2)], false);
+    assert_eq!(st.move_set(10), Ok(()));
+    let t = &st.timeline;
+    assert_eq!(t.tracks[0].clips.iter().map(|c| c.at).collect::<Vec<_>>(), vec![0, 30, 50]);
+    assert_eq!(striamovehalfjoin_xs(t), vec![(20, 9, false, true, None), (30, 9, true, false, None), (50, 9, false, false, None)]);
+    assert_eq!(t.tracks[0].transitions[..2].iter().map(|x| (x.kind, x.ease)).collect::<Vec<_>>(), vec![(TransitionKind::Dissolve, Ease::In); 2]);
+    assert_eq!(st.undo_depth(), 1);
+    let text = edl::write(t, "NLE3").unwrap();
+    let back = edl::parse(&text, 25).unwrap();
+    assert_eq!((striamovehalfjoin_xs(&back), edl::write(&back, "NLE3").unwrap()), (striamovehalfjoin_xs(t), text));
+    assert!(st.undo());
+    assert_eq!(st.timeline, tl);
+    println!("striamovehalfjoin: {{B,C}} +10 -> to-black 20/9, from-black 30/9, wipe 50; ease kept; one step; EDL round trip");
+}
+
+/// `nudge+` on {B, C}: the to-black's room is the 1-tick gap, so it fits to 1 and records the ask 9 (`fit_want`); the
+/// from-black keeps 9 at 21. B alone +10 on the pair fixture parts the same way. Unchanged: delta 0, the both-moved
+/// set, and A1's B alone (an explicit audio crossfade has no black form: `Transition`, nothing changed).
+#[test]
+fn striamovehalfjoin_fit_and_the_unchanged_rules() {
+    use timeline_core::editor::EditorState;
+    let mut bc = EditorState::new(three());
+    bc.select_many(&[(0, 1), (0, 2)], false);
+    assert_eq!(bc.verb("nudge+"), Some(Ok(())));
+    assert_eq!(striamovehalfjoin_xs(&bc.timeline), vec![(20, 1, false, true, Some(9)), (21, 9, true, false, None), (41, 9, false, false, None)]);
+    let mut b = EditorState::new(nle3etrimstretch_pair());
+    b.select_many(&[(0, 1)], false);
+    assert_eq!(b.move_set(10), Ok(()));
+    assert_eq!(striamovehalfjoin_xs(&b.timeline), vec![(20, 9, false, true, None), (30, 9, true, false, None)]);
+    let mut zero = EditorState::new(three());
+    zero.select_many(&[(0, 1), (0, 2)], false);
+    assert_eq!(zero.move_set(0), Ok(()));
+    assert_eq!(striamovehalfjoin_xs(&zero.timeline), striamovehalfjoin_xs(&three()));
+    let mut all = EditorState::new(three());
+    all.select_many(&[(0, 0), (0, 1), (0, 2)], false);
+    assert_eq!(all.move_set(5), Ok(()));
+    assert_eq!(ats(&all.timeline), vec![(25, 9, TransitionKind::Dissolve), (45, 9, WIPE)]);
+    let tl = striamovesetcarry_av();
+    let mut a1 = EditorState::new(tl.clone());
+    a1.select_many(&[(1, 1)], false);
+    assert_eq!(a1.move_set(1), Err(EditError::Transition));
+    assert_eq!((&a1.timeline, a1.undo_depth()), (&tl, 0));
+    println!("striamovehalfjoin: nudge+ fits to-black to 1 (want 9); B alone parts; delta 0 / all moved unchanged; A1 xfade Transition");
 }
