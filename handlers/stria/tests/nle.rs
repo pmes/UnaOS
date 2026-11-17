@@ -24401,4 +24401,52 @@ fn striaclipfillgapmore_face_word() {
     assert_eq!(set.state.timeline, tl2.trim_out(1, 1, 15).unwrap().trim_out(0, 1, 15).unwrap());
     assert_eq!(set.state.undo_depth(), 1);
     println!("striaclipfillgapmore: face fill-gap-before clip 2 -> at 20; B -> {}; V1+A1 B fill-gap -> end 25", EditError::NoGap);
+
+// ---- STRIACOPYHEREKEYS (LEDGER SR9374): Ctrl+Alt+Shift+D fires the bare copy-here word; the help names it (named tail block) ----
+
+/// The chord is bound once, to `copy-here` (a VERBS word), with a HELP phrase that is not the word; the copy-here help
+/// row lists the chord.
+#[test]
+fn striacopyherekeys_row_and_help() {
+    let c = "Ctrl+Alt+Shift+D";
+    assert_eq!(KEYS.iter().filter(|(k, _)| *k == c).count(), 1, "{c} bound once");
+    assert!(KEYS.contains(&(c, "copy-here")));
+    assert!(VERBS.contains(&"copy-here"));
+    assert!(HELP.iter().any(|(a, p)| *a == "copy-here" && *p != "copy-here"), "a phrase, not the word");
+    let rows = help_rows();
+    let row = rows.iter().find(|r| r.1 == help_phrase("copy-here")).expect("a copy-here help row");
+    assert!(row.0.split(" / ").any(|k| k == c), "{:?}", row.0);
+    println!("striacopyherekeys: help rows={} keys={} copy-here row {:?}", rows.len(), KEYS.len(), row.0);
+}
+
+/// `Ctrl+Alt+Shift+D` (a `BrowserKey`) does what the `copy-here` word does (B at playhead 30, ONE undo step, no error);
+/// with nothing selected it lands `copy-here: <NoClip>` and the timeline stays; while the help shows it only dismisses it.
+#[test]
+fn striacopyherekeys_chord_copies_here_one_undo() {
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl.clone(), src);
+    let (tl2, src2) = synth_fixture();
+    let mut twin = nlefaceexport_face(tl2, src2);
+    for f in [&mut face, &mut twin] {
+        f.state.select(0, 1).unwrap();
+        f.state.seek(30);
+    }
+    assert!(face.on(&bandy::SMessage::BrowserKey("Ctrl+Alt+Shift+D".into())));
+    assert!(twin.verb("copy-here"));
+    assert_eq!(face.state.timeline, twin.state.timeline);
+    assert_eq!(face.state.timeline.tracks[0].clips[3], Clip::new(SourceId(1), 0, 10, 30));
+    assert_eq!((face.state.undo_depth(), face.last_error.clone()), (1, None));
+    assert!(face.verb("undo"));
+    assert_eq!(face.state.timeline, tl);
+    let (tl3, src3) = synth_fixture();
+    let mut bare = nlefaceexport_face(tl3.clone(), src3);
+    assert!(bare.on(&bandy::SMessage::BrowserKey("Ctrl+Alt+Shift+D".into())));
+    assert_eq!(bare.last_error.take(), Some(format!("copy-here: {}", EditError::NoClip)));
+    assert_eq!((bare.state.timeline == tl3, bare.state.undo_depth()), (true, 0));
+    face.state.select(0, 1).unwrap();
+    assert!(face.verb("help") && face.help_shown());
+    assert!(face.on(&bandy::SMessage::BrowserKey("Ctrl+Alt+Shift+D".into())));
+    assert!(!face.help_shown());
+    assert_eq!(face.state.timeline, tl);
+    println!("striacopyherekeys: Ctrl+Alt+Shift+D copy-here of B at 30 one undo; none selected -> {}", EditError::NoClip);
 }

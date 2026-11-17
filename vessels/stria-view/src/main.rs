@@ -6663,5 +6663,28 @@ mod striaclipfillgapmore_tests {
         let SMessage::Input { target, text } = action else { panic!("not an Input") };
         assert_eq!((target.as_str(), text.as_str()), (SURFACE, "fill-gap-before"));
         println!("striaclipfillgapmore: --do fill-gap-before -> at 20; button {id:?} {label:?}");
+
+// ---- STRIACOPYHEREKEYS (LEDGER SR9374): `--do key:Ctrl+Alt+Shift+D` fires the bare copy-here word (named tail block) ----
+
+#[cfg(test)]
+mod striacopyherekeys_tests {
+    use super::*;
+
+    /// The generic `key:<name>` token sends `Ctrl+Alt+Shift+D` as the one `BrowserKey` GTK sends; the face's KEYS row
+    /// fires `copy-here`: the same V1 as SR9318's witness, ONE undo step, the copy selected.
+    #[test]
+    fn striacopyherekeys_witness_chord() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        assert!(drive(&mut face, "at:12:0").is_empty());
+        face.state.seek(30);
+        let msgs = token(&face, "key:Ctrl+Alt+Shift+D").expect("key:Ctrl+Alt+Shift+D is a token");
+        assert!(matches!(msgs.as_slice(), [SMessage::BrowserKey(k)] if k == "Ctrl+Alt+Shift+D"));
+        let errors = drive(&mut face, "key:Ctrl+Alt+Shift+D");
+        assert!(errors.is_empty(), "{errors:?}");
+        let v1: Vec<(i64, i64, i64)> = face.state.timeline.tracks[0].clips.iter().map(|c| (c.src_in, c.src_out, c.at)).collect();
+        assert_eq!(v1, vec![(13, 23, 0), (0, 10, 10), (23, 28, 25), (0, 10, 30)]);
+        assert_eq!((face.state.undo_depth(), face.state.selection), (1, Some((0, 3))));
+        println!("striacopyherekeys witness: key:Ctrl+Alt+Shift+D -> V1 {v1:?}");
     }
 }
