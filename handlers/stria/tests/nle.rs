@@ -26254,7 +26254,7 @@ fn striatransitioninfo_face_notes() {
     use timeline_core::{Ease, TransitionKind, WipeDir};
     let (tl, src) = synth_fixture();
     assert!(VERBS.contains(&"transition-info") && VERBS.last() == Some(&"help"), "the word, help last");
-    assert_eq!(&VERBS[VERBS.len() - 2..], ["transition-info", "help"], "transition-info before help");
+    assert!(VERBS.iter().position(|w| *w == "transition-info") < VERBS.iter().position(|w| *w == "help"), "transition-info before help");
     let mut bare = nlefaceexport_face(tl.clone(), src);
     assert!(bare.verb("transition-info"));
     assert_eq!((bare.last_error.take(), bare.note.as_deref()), (None, Some("transition-info: no transition")));
@@ -27465,4 +27465,54 @@ fn striamarkerkeepmarks_face_keeps_markers_inside_marks() {
     assert_eq!(f.note.take().as_deref(), Some("marker-keep-marks: 1 marker removed"));
     assert!(f.state.timeline.marker_at(30).is_none() && f.state.timeline.marker_at(0).is_some());
     println!("striamarkerkeepmarks: no marks refused, marks 10..30 -> 2 markers removed (A D), again refused, 0..30 -> 1");
+
+// ---- STRIATRANSITIONLIST (LEDGER SR9478): a track's transitions on the face note (named tail block) ----
+#[test]
+fn striatransitionlist_face_lists() {
+    use timeline_core::TransitionKind;
+    let pos = |w: &str| VERBS.iter().position(|v| *v == w);
+    assert!(pos("transition-list").is_some() && pos("transition-list") < pos("help"), "the word, before help");
+    let (tl, src) = synth_fixture();
+    let mut bare = nlefaceexport_face(tl.clone(), src);
+    assert!(bare.verb("transition-list"));
+    assert_eq!((bare.last_error.take(), bare.note.as_deref()), (None, Some("transition-list: no transition on V1")));
+    bare.state.timeline.tracks.clear();
+    bare.note = None;
+    assert!(bare.verb("transition-list"));
+    assert_eq!((bare.last_error.take().as_deref(), bare.note.as_deref()), (Some("transition-list: no such track"), None), "no track: refused");
+    let (_, src) = synth_fixture();
+    let three = tl.add_transition_from_black(0, 0, TransitionKind::Dissolve, 4).unwrap().add_transition(0, 10, TransitionKind::Dissolve, 4).unwrap().add_transition_to_black(0, 35, TransitionKind::Dissolve, 4).unwrap();
+    let mut face = nlefaceexport_face(three, src);
+    assert!(face.verb("transition-list"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("transition-list: V1: D from black 00:00:00:00, D 00:00:00:10, D to black 00:00:01:10")));
+    face.state.select_transition(0, 1).unwrap();
+    let before = (face.state.timeline.clone(), face.state.undo_depth(), face.dirty(), face.state.playhead, face.state.set.clone(), face.state.selection, face.state.transition);
+    assert!(face.verb("transition-list"));
+    assert_eq!(face.note.as_deref(), Some("transition-list: V1: D from black 00:00:00:00, [D 00:00:00:10], D to black 00:00:01:10"));
+    assert_eq!(face.message_text().as_deref(), Some("transition-list: V1: D from black 00:00:00:00, [D 00:00:00:10], D to black 00:00:01:10"), "the note on the message row");
+    let after = (face.state.timeline.clone(), face.state.undo_depth(), face.dirty(), face.state.playhead, face.state.set.clone(), face.state.selection, face.state.transition);
+    assert_eq!(after, before, "a view word: no edit, no undo step, not dirty, playhead / selection / marks untouched");
+    face.state.transition = None;
+    face.state.select(1, 0).unwrap();
+    assert!(face.verb("transition-list"));
+    assert_eq!(face.note.as_deref(), Some("transition-list: no transition on A1"), "the selected clip's track");
+    let (mut eight, src) = synth_fixture();
+    let (a, b) = (eight.tracks[0].clips[0].src, eight.tracks[0].clips[1].src);
+    eight.tracks[0].clips = (0..8).map(|k| Clip::new(if k % 2 == 0 { a } else { b }, 0, 5, 5 * k)).collect();
+    assert_eq!(eight.tracks[0].kind, Kind::Video);
+    for k in 1..8 {
+        eight = eight.add_transition(0, 5 * k, TransitionKind::Dissolve, 2).unwrap();
+    }
+    let eight = eight.add_transition_to_black(0, 40, TransitionKind::Dissolve, 2).unwrap();
+    let mut face = nlefaceexport_face(eight, src);
+    assert!(face.verb("transition-list"));
+    assert_eq!(face.note.as_deref(), Some("transition-list: V1: D 00:00:00:05, D 00:00:00:10, D 00:00:00:15, D 00:00:00:20, D 00:00:01:00 ..; 8 transitions"), "from the first");
+    face.state.select_transition(0, 4).unwrap();
+    assert!(face.verb("transition-list"));
+    assert_eq!(face.note.as_deref(), Some("transition-list: V1: .. D 00:00:00:15, D 00:00:00:20, [D 00:00:01:00], D 00:00:01:05, D 00:00:01:10 ..; 8 transitions"), "centred");
+    face.state.select_transition(0, 5).unwrap();
+    assert!(face.verb("transition-list"));
+    assert_eq!(face.note.as_deref(), Some("transition-list: V1: .. D 00:00:00:20, D 00:00:01:00, [D 00:00:01:05], D 00:00:01:10, D to black 00:00:01:15; 8 transitions"), "near the end");
+    assert_eq!((face.last_error.take(), face.dirty()), (None, false), "a view word");
+    println!("striatransitionlist: {:?}", face.note);
 }
