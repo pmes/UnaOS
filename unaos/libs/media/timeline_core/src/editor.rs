@@ -305,7 +305,7 @@ impl EditorState {
 /// NLE6KEYSLABELS (rmbp-ledger B968): `zoom0` puts the zoom back to [`ZOOM_DEFAULT`] (the kernel's `0` key).
 impl EditorState {
     pub fn verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
-        let ph = self.playhead; if let Some(r) = self.opacity_key_verb(v) { return Some(r); } if let Some(r) = self.opacity_verb(v) { return Some(r); } if let Some(r) = self.size_verb(v) { return Some(r); } if let Some(r) = self.look_verb(v) { return Some(r); } // STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` (file tail); STRIAOPACITY (SR868): `opacity <pct>` (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` (file tail); NLESIZEPOLICYUI (SR402): the `size` words (file tail)
+        let ph = self.playhead; if v == "heal" { return Some(self.heal_selected()); } if let Some(r) = self.opacity_key_verb(v) { return Some(r); } if let Some(r) = self.opacity_verb(v) { return Some(r); } if let Some(r) = self.size_verb(v) { return Some(r); } if let Some(r) = self.look_verb(v) { return Some(r); } // STRIACLIPHEAL (SR9261): `heal` (file tail); STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` (file tail); STRIAOPACITY (SR868): `opacity <pct>` (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` (file tail); NLESIZEPOLICYUI (SR402): the `size` words (file tail)
         Some(match v {
             "prev" => {
                 self.nudge(-1);
@@ -802,4 +802,44 @@ fn key_step(tl: &crate::Timeline, pick: (usize, usize), ph: i64, d: i16) -> Opti
     }
     let pct = (c.opacity_at(ph) as i16 + d).clamp(0, crate::OPAQUE as i16) as u8;
     Some(tl.set_opacity_key(&[pick], ph, Some(pct)))
+}
+
+// ---- STRIACLIPHEAL (LEDGER SR9261): the heal word over the selection through the one commit (named tail block) ----
+// `heal` rides THE verb dispatch both faces call: over the selection from last to first, every pick whose left neighbour
+// on its track is also selected heals into it through `Timeline::heal` on the running value (a selected chain heals whole),
+// ONE commit (one undo step). The set and the primary are re-found by each pick's old `at`, so the healed clips stay
+// selected. Refused by name with nothing changed: no selection `EditError::NoClip`; no selected neighbouring pair, or any
+// pair not a through edit or whose cut carries a transition, `EditError::Heal`.
+impl EditorState {
+    /// STRIACLIPHEAL: every selected neighbouring pair healed (the inverse of split), one commit.
+    pub fn heal_selected(&mut self) -> Result<(), EditError> {
+        let primary = self.selection.ok_or(EditError::NoClip)?;
+        let picks = self.set.clone();
+        let mut tl = self.timeline.clone();
+        let mut healed = false;
+        for &(t, i) in picks.iter().rev() {
+            if i > 0 && picks.contains(&(t, i - 1)) {
+                tl = tl.heal(t, i - 1)?;
+                healed = true;
+            }
+        }
+        if !healed {
+            return Err(EditError::Heal);
+        }
+        let at = |st: &EditorState, (t, i): (usize, usize)| st.timeline.tracks[t].clips[i].at;
+        let landed: Vec<(usize, i64)> = picks.iter().map(|&p| (p.0, at(self, p))).collect();
+        let p_at = (primary.0, at(self, primary));
+        self.commit(tl);
+        self.set.clear();
+        for &(t, a) in &landed {
+            if let Some(i) = self.timeline.clip_at(t, a) {
+                self.set.push((t, i));
+            }
+        }
+        self.set.sort_unstable();
+        self.set.dedup();
+        self.selection = self.timeline.clip_at(p_at.0, p_at.1).map(|i| (p_at.0, i));
+        self.settle();
+        Ok(())
+    }
 }
