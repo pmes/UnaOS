@@ -17307,4 +17307,45 @@ fn striakbandrefusal_face_refusal_is_refusal_note() {
     assert!(face.verb("size"));
     assert_eq!(face.last_error.take().as_deref(), Some("size: no such clip"));
     println!("striakbandrefusal: size / delete refused -> message row == editor::refusal_note");
+
+// ---- STRIAKSTACKPAINT (LEDGER SR9143): one one-tick schedule per paint for the note and the badges (named tail block) ----
+
+/// The STRIASTACK three-layer timeline on the face: with the paint reading ONE cached step, a Whole paint at playhead 12
+/// still badges B (row 1) and the message row's note still reads `stack: 3 layers` before and after the paint (the cache
+/// is cleared on the paint line); a repaint is byte-identical; a split Preview paint and two layers (playhead 5) say
+/// nothing of a stack; nothing is committed.
+#[test]
+fn striakstackpaint_one_step_serves_note_and_badges() {
+    use stria::nle_face::Role;
+    use timeline_core::view::BADGE;
+    let mut tl = Timeline::new(25);
+    let (a, b, c) = (tl.add_source("A", 50), tl.add_source("B", 50), tl.add_source("C", 50));
+    for _ in 0..3 {
+        tl.add_track(Kind::Video);
+    }
+    tl.tracks[0].clips = vec![Clip::new(a, 0, 30, 0)];
+    tl.tracks[1].clips = vec![Clip::new(b, 0, 30, 0)];
+    tl.tracks[2].clips = vec![Clip::new(c, 0, 10, 10)];
+    let mut src = Sources::new(&tl);
+    src.add(a, synth_source(0, 50, 25)).unwrap();
+    src.add(b, synth_source(1000, 50, 25)).unwrap();
+    src.add(c, synth_source(2000, 50, 25)).unwrap();
+    let tl = tl.set_opacity(&[(1, 0)], 40).unwrap().set_opacity(&[(2, 0)], 50).unwrap();
+    let mut face = Face::new(EditorState::new(tl.clone()), src, (320, 400), PixelOrder::Rgba, true);
+    face.state.playhead = 12;
+    assert_eq!(face.stack_note().as_deref(), Some("stack: 3 layers"), "outside a paint: its own schedule");
+    let l = face.layout_for(Role::Whole).with_message(true);
+    let px = face.paint_role(Role::Whole);
+    let i = (((l.row_y(1) + 3) as usize) * l.w as usize + (l.x_of(12) + 2) as usize) * 4;
+    assert_eq!([px[i], px[i + 1], px[i + 2], px[i + 3]], BADGE, "the badge from the paint's one step");
+    assert_eq!(face.stack_note().as_deref(), Some("stack: 3 layers"), "after the paint: the cache is gone, the note stands");
+    assert_eq!(face.message_text().as_deref(), Some("stack: 3 layers"));
+    assert_eq!(face.paint_role(Role::Whole), px, "a repaint is byte-identical");
+    let _ = face.paint_role(Role::Preview);
+    assert_eq!(face.stack_note().as_deref(), Some("stack: 3 layers"), "a Preview paint leaves no cache behind");
+    face.state.playhead = 5;
+    let _ = face.paint_role(Role::Whole);
+    assert_eq!(face.stack_note(), None, "two layers say nothing after a paint");
+    assert_eq!((face.state.undo_depth(), &face.state.timeline), (0, &tl), "view-only");
+    println!("striakstackpaint: one step per paint at tick 12, note and badge both read it");
 }

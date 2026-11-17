@@ -469,7 +469,7 @@ FCM: NON-DROP FRAME
 * UNA ALPHA 50
 ";
 
-/// A stack step's line ends ` layers=3 stack=A:<t>@40/100` (bottom to top); a two-layer step's line is unchanged.
+/// A stack step's line ends ` layers=3 stack=A:<t>@40/100 vmix=B:<t>@50/100` (bottom to top); a two-layer step's line ends ` layers=2 vmix=<e>`.
 #[test]
 fn striastacktool_schedule_prints_the_stack() {
     let dir = scratch("stack");
@@ -491,7 +491,7 @@ fn striastacktool_schedule_prints_the_stack() {
     let at = |t: i64| out.lines().find(|l| l.starts_with(&format!("out={t} "))).unwrap_or_else(|| panic!("no step {t}: {out}")).to_string();
     let l12 = at(12);
     assert!(l12.starts_with("out=12 kind=V track=V3 src=C src_t=2 len=1 "), "{l12}");
-    assert!(l12.ends_with(" layers=3 stack=A:12@40/100"), "{l12}");
+    assert!(l12.ends_with(" layers=3 stack=A:12@40/100 vmix=B:12@50/100"), "{l12}"); // STRIAKSTACKPAINT (SR9143): the vmix layer (NLE-STACK-VMIX-ON-STACK)
     let l5 = at(5);
     assert!(l5.starts_with("out=5 kind=V track=V2 src=B src_t=5 len=1 seek_ns="), "{l5}");
     assert!(l5.ends_with(" layers=2 vmix=A:5@40/100"), "a two-layer step names its vmix layer: {l5}"); // STRIASTACKPAINT (SR9119): the vmix layer (NLE-STACK-VMIX-PRINT)
