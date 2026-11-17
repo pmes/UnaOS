@@ -441,7 +441,7 @@ impl Face {
         self.pointer = Some((x, y));
         let Some(mut d) = self.drag.take() else { return self.click(x, y) };
         d.update(&self.state, x, y);
-        if !d.moved() {
+        if !d.moved() { if let Some(r) = self.release_opacity_key_del(&d) { return r; } // STRIAOPACITYDRAGDEL (SR9138): a Shift-click on an opacity point removes it (file tail)
             return if d.additive { true } else { self.click(x, y) };
         }
         if d.kind == DragKind::Scrub {
@@ -3188,7 +3188,7 @@ impl Face {
         if mods & (bandy::MOD_SHIFT | bandy::MOD_CONTROL | bandy::MOD_SUPER) != 0 {
             return None;
         }
-        let d = Drag::begin_opacity_key(&self.state, self.layout(), x, y)?;
+        let mut d = Drag::begin_opacity_key(&self.state, self.layout(), x, y)?; d.snap = mods & bandy::MOD_ALT == 0; // STRIAOPACITYDRAGDEL (SR9138): the one press rule: Alt turns the point snap off
         self.drag = Some(d);
         Some(true)
     }
@@ -3203,5 +3203,23 @@ impl Face {
     fn opacity_key_drag_note(&mut self, land: Option<(i64, u8)>) {
         let (Some((s, p)), Some(c)) = (land, self.state.selected()) else { return };
         self.note = Some(format!("opacity key: {p} % at {}", c.at + (s - c.src_in)));
+    }
+}
+
+// ---- STRIAOPACITYDRAGDEL (LEDGER SR9138): a Shift-click on an opacity point removes it (named tail block) ----
+// The unmoved release of a Shift press on a point of the selected video clip's painted opacity curve (timeline_core's
+// `Drag::opacity_key_removal`) is ONE `set_selected_opacity_keys` of the points without it; the NOTE reads `opacity key
+// cleared at <tick>` (the `opacity-unkey` word's own note, SR9048; the point's timeline tick); a refusal stays `drag:
+// <EditError>` on `last_error`.
+impl Face {
+    /// The release was a Shift-click on an opacity point (`Some(true)`, committed or refused); `None` for any other.
+    fn release_opacity_key_del(&mut self, d: &Drag) -> Option<bool> {
+        let (keys, s) = d.opacity_key_removal(&self.state)?;
+        let c = self.state.selected()?;
+        match self.state.set_selected_opacity_keys(keys) {
+            Ok(()) => self.note = Some(format!("opacity key cleared at {}", c.at + (s - c.src_in))),
+            Err(e) => self.last_error = Some(format!("drag: {e}")),
+        }
+        Some(true)
     }
 }
