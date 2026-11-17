@@ -450,7 +450,7 @@ impl Face {
             return true;
         }
         if let Err(e) = d.finish(&mut self.state) {
-            self.last_error = Some(format!("drag: {e}"));
+            self.last_error = Some(timeline_core::editor::drag_refusal_note(&e)); // STRIAKBANDDRAGREFUSAL (SR9171): timeline_core's drag_refusal_note, the text the kernel Player's band shows too
         }
         true
     }
