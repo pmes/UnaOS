@@ -154,7 +154,7 @@ pub fn synth_fixture() -> (Timeline, Sources) {
 /// The transport verbs a button (or the headless witness) fires as `SMessage::Input { target: SURFACE, text }`.
 /// NLESIZEPOLICYUI (SR402): `size` cycles the selected clip's reel's size policy (timeline_core's `EditorState::verb`).
 /// NLEHOSTSAVE (SR677): `save` writes the timeline to the document's path through timeline_core's ONE writer.
-pub const VERBS: [&str; 30] = ["play", "prev", "next", "split", "delete", "undo", "redo", "zoom-", "zoom+", "[", "]", "{", "}", "lift", "size", "save", "export", "in", "out", "kind", "ease", "slip-", "slip+", "slide-", "slide+", "opacity-", "opacity+", "opacity-key", "opacity-unkey", "help"]; // STRIAOPACITYKEYSFACE (SR9085): `opacity-key` / `opacity-unkey` are transport buttons (the point at the playhead); STRIAOPACITYFACE (SR898): `opacity-` / `opacity+` step the selection's opacity 10 % (file tail); NLEFACEEXPORT (SR694): `export [<dir>] [h264|png|i420|y4m|raw]` off the face's thread (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` cycle the selected transition (file tail); NLE5DEXPORTRANGE (SR717): `in` / `out` mark the export range (file tail); NLE3ESLIPFACE (SR737): one-frame slip / slide (file tail); NLE5DKEYSHELPBUTTON (SR765): help (file tail)
+pub const VERBS: [&str; 31] = ["play", "prev", "next", "split", "delete", "undo", "redo", "zoom-", "zoom+", "[", "]", "{", "}", "lift", "size", "save", "export", "in", "out", "kind", "ease", "slip-", "slip+", "slide-", "slide+", "opacity-", "opacity+", "opacity-key", "opacity-unkey", "play-around", "help"]; // STRIAPLAYAROUND (SR9278): `play-around` plays two seconds either side of the playhead and puts it back (file tail); STRIAOPACITYKEYSFACE (SR9085): `opacity-key` / `opacity-unkey` are transport buttons (the point at the playhead); STRIAOPACITYFACE (SR898): `opacity-` / `opacity+` step the selection's opacity 10 % (file tail); NLEFACEEXPORT (SR694): `export [<dir>] [h264|png|i420|y4m|raw]` off the face's thread (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` cycle the selected transition (file tail); NLE5DEXPORTRANGE (SR717): `in` / `out` mark the export range (file tail); NLE3ESLIPFACE (SR737): one-frame slip / slide (file tail); NLE5DKEYSHELPBUTTON (SR765): help (file tail)
 
 /// One editor window's model: the state, the media, the canvas size and pixel order, the transport.
 pub struct Face {
@@ -196,13 +196,14 @@ pub struct Face {
     hover_ticks: Option<((usize, usize), u16)>, // STRIAINFOREELHOVERDELAY (SR789): the hovered clip and the face ticks it has stood (file tail)
     /// STRIAOPACITYNEXT (SR993): a success line for the message row ([`Face::message_text`] after `last_error`), cleared by the next taken input ([`Face::clear_note`]).
     pub note: Option<String>,
+    around: Option<Around>, // STRIAPLAYAROUND (SR9278): a bounded play-around: where it stops, where the playhead goes back to (file tail)
 }
 
 impl Face {
     /// `labels`: name the clips through the host font stack (off for a golden).
     pub fn new(state: EditorState, sources: Sources, canvas: (u32, u32), order: PixelOrder, labels: bool) -> Face {
         let labels = labels.then(|| TextStyle::new(&["sans"], 11.0));
-        Face { clean: state.timeline.clone(), doc_path: None, state, sources: std::sync::Arc::new(sources), export: None, canvas, order, playing: false, labels, still: None, last_error: None, rate: 1, drag: None, pointer: None, buttons: false, wheel: 0.0, view: None, trans_still: None, meters: MixMeters::default(), surface: None, split: None, play: PlayAudio::default(), help: false, hover_ticks: None, note: None }
+        Face { clean: state.timeline.clone(), doc_path: None, state, sources: std::sync::Arc::new(sources), export: None, canvas, order, playing: false, labels, still: None, last_error: None, rate: 1, drag: None, pointer: None, buttons: false, wheel: 0.0, view: None, trans_still: None, meters: MixMeters::default(), surface: None, split: None, play: PlayAudio::default(), help: false, hover_ticks: None, note: None, around: None }
     }
     /// The preview frame of the last [`Face::frame`].
     pub fn still(&self) -> Option<&Still> {
@@ -237,11 +238,11 @@ impl Face {
     }
     /// A transport verb ([`VERBS`]); false for any other word.
     pub fn verb(&mut self, v: &str) -> bool {
-        if let Some(r) = self.opacity_key_word(v) { return r; } if let Some(r) = self.opacity_word(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } // STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` and their note (file tail); STRIAOPACITYFACE (SR898): the opacity step words name the percent (file tail); NLEHOSTSAVE (SR677): the save verb (file tail)
+        if let Some(r) = self.around_word(v) { return r; } if let Some(r) = self.opacity_key_word(v) { return r; } if let Some(r) = self.opacity_word(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } // STRIAPLAYAROUND (SR9278): the bounded play-around word (file tail); STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` and their note (file tail); STRIAOPACITYFACE (SR898): the opacity step words name the percent (file tail); NLEHOSTSAVE (SR677): the save verb (file tail)
         let r = match v {
             "play" => {
                 self.playing = !self.playing;
-                self.rate = 1; self.sync_audio(); // NLEPLAYAUDIO (SR676): the device follows the transport
+                self.rate = 1; self.around = None; self.sync_audio(); // NLEPLAYAUDIO (SR676): the device follows the transport
                 Ok(())
             }
             "help" => { self.help = !self.help; Ok(()) } // NLE5DKEYSHELP (SR744): the keys help overlay on / off (file tail)
@@ -282,12 +283,12 @@ impl Face {
         if !self.playing {
             return false;
         }
-        let ph = self.state.playhead;
-        if (self.rate > 0 && ph >= self.state.timeline.end()) || (self.rate <= 0 && ph <= 0) {
-            self.playing = false; self.sync_audio(); // NLEPLAYAUDIO (SR676)
+        self.around_watch(); let ph = self.state.playhead; // STRIAPLAYAROUND (SR9278): a moved playhead or a changed rate drops the bound (file tail)
+        if (self.rate > 0 && ph >= self.play_end()) || (self.rate <= 0 && ph <= 0) {
+            self.playing = false; self.sync_audio(); self.around_settle(); // NLEPLAYAUDIO (SR676)
             return true;
         }
-        if !self.play_tick(ph) { self.feed_meters(ph, self.rate); self.state.nudge(self.rate); } // NLEPLAYAUDIO (SR676): a forward played tick is ONE render, shown at its own playhead
+        if !self.play_tick(ph) { self.feed_meters(ph, self.rate); self.state.nudge(self.rate); } self.around_settle(); // NLEPLAYAUDIO (SR676): a forward played tick is ONE render, shown at its own playhead
         true
     }
     /// The canvas as painted now (the preview at the playhead rendered first). While a drag is live the drag's
@@ -514,7 +515,7 @@ impl Face {
             }
             "stop" => {
                 self.playing = false;
-                self.rate = 1; self.sync_audio(); // NLEPLAYAUDIO (SR676): the device follows the transport
+                self.rate = 1; self.around = None; self.sync_audio(); // NLEPLAYAUDIO (SR676): the device follows the transport
                 Ok(())
             }
             "mark-in" | "mark-out" | "home" | "end" | "nudge-" | "nudge+" | "mark in" | "mark out" | "mark clear" => self.state.verb(act).unwrap_or(Err(EditError::NoClip)), // NLE6KEYS: the ONE dispatch; NLE5DRANGEKEYS (SR735): the export marks
@@ -1877,7 +1878,7 @@ impl Face {
             }
         }
         let ph = self.state.playhead;
-        let end = (ph + self.rate).min(self.state.timeline.end());
+        let end = (ph + self.rate).min(self.play_end()); // STRIAPLAYAROUND (SR9278): the render never crosses a play-around bound (file tail)
         self.play.shown = None;
         if end <= ph {
             self.playing = false;
@@ -3171,5 +3172,79 @@ impl Face {
             Err(e) => self.last_error = Some(format!("{word}: {e}")),
         }
         Some(true)
+    }
+}
+
+// ---- STRIAPLAYAROUND (LEDGER SR9278): the bounded play-around and its return (named tail block) ----
+// `play-around` (VERBS, the transport's Around button) plays from AROUND_SECS before the playhead to AROUND_SECS after it
+// (clamped to 0 and the programme end) on THE play road (`Face::tick` / `play_tick`, whose stop lines read `play_end`), then
+// stops with the playhead put back where it was. A view word: no undo step, the document not dirtied. The note reads
+// `play-around: <from tc> .. <to tc>` (`edl::timecode`; the `to` tick is the exclusive bound). Pressing play or the stop key
+// clears the bound (play pauses where it is); a seek (no common hook: seen at the next tick as a playhead other than the one
+// the last bounded tick left) or a rate change drops it and play goes on unbounded. The word again during a run re-centres
+// on the same return tick. Owed: NLE-PLAY-AROUND-KERNEL, NLE-PLAY-AROUND-KEY, NLE-PLAY-AROUND-LEN, NLE-PLAY-AROUND-REVERSE.
+
+/// STRIAPLAYAROUND (SR9278): the pre-roll and the post-roll of `play-around`, in seconds.
+pub const AROUND_SECS: i64 = 2;
+
+/// STRIAPLAYAROUND (SR9278): a running play-around: the exclusive tick play stops at, the tick the playhead goes back to,
+/// and the playhead the last bounded tick left (a different one at the next tick was sought).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Around {
+    stop_at: i64,
+    return_to: i64,
+    expect: i64,
+}
+
+impl Face {
+    /// STRIAPLAYAROUND: the `play-around` word; `None` for any other word.
+    fn around_word(&mut self, v: &str) -> Option<bool> {
+        if v != "play-around" {
+            return None;
+        }
+        let fps = self.state.timeline.fps().unwrap_or(25).max(1);
+        let span = AROUND_SECS * fps as i64;
+        let at = self.around.map_or(self.state.playhead, |a| a.return_to);
+        let (from, to) = ((at - span).max(0), (at + span).min(self.state.timeline.end()));
+        if from >= to {
+            self.last_error = Some(format!("play-around: nothing to play around tick {at}"));
+            return Some(true);
+        }
+        self.state.seek(from);
+        self.around = Some(Around { stop_at: to, return_to: at, expect: self.state.playhead });
+        self.playing = true;
+        self.rate = 1;
+        self.play.shown = None;
+        self.sync_audio();
+        self.note = Some(format!("play-around: {} .. {}", timeline_core::edl::timecode(from, fps), timeline_core::edl::timecode(to, fps)));
+        Some(true)
+    }
+    /// STRIAPLAYAROUND: at a tick, before the play step: a changed rate or a playhead moved since the last bounded tick drops
+    /// the bound (the return is cancelled; play goes on unbounded).
+    fn around_watch(&mut self) {
+        if self.around.is_some_and(|a| self.rate != 1 || self.state.playhead != a.expect) {
+            self.around = None;
+        }
+    }
+    /// STRIAPLAYAROUND: after a tick: still playing, the bound remembers the playhead; stopped, the playhead goes back and the
+    /// bound is cleared.
+    fn around_settle(&mut self) {
+        let Some(a) = self.around.as_mut() else { return };
+        if self.playing {
+            a.expect = self.state.playhead;
+            return;
+        }
+        let back = a.return_to;
+        self.around = None;
+        self.state.seek(back);
+    }
+    /// STRIAPLAYAROUND: the exclusive tick forward play stops at: the bound's (never past the programme end), else the end.
+    fn play_end(&self) -> i64 {
+        let end = self.state.timeline.end();
+        self.around.map_or(end, |a| a.stop_at.min(end))
+    }
+    /// STRIAPLAYAROUND: the running play-around as `(stop_at, return_to)`; `None` when none runs.
+    pub fn around(&self) -> Option<(i64, i64)> {
+        self.around.map(|a| (a.stop_at, a.return_to))
     }
 }
