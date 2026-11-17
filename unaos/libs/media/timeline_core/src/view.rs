@@ -350,7 +350,7 @@ pub fn paint_in(st: &EditorState, l: Layout, order: Order, mut labels: Option<&m
         c.rect(x0, y0 + 2, x0 + HANDLE_W, y1 - 2, HANDLE);
         c.rect(x1 - HANDLE_W, y0 + 2, x1, y1 - 2, HANDLE); paint_opacity_keys(&mut c, l, &clip, y0, y1); // STRIAOPACITYKEYSFACE (SR9085): the primary's opacity curve and points (file tail)
     }
-    paint_transitions(&mut c, l, st);
+    paint_transitions(&mut c, l, st); paint_track_pick(&mut c, l, st); // STRIATRACKPICK (SR9627): the face's track pick marks its lane, nothing when None (file tail)
     // The playhead, through the ruler and the tracks.
     let px = l.x_of(st.playhead);
     c.rect(px, ry, px + 1, h as i64, PLAYHEAD);
@@ -1248,4 +1248,18 @@ fn paint_opacity_keys(c: &mut Canvas, l: Layout, clip: &crate::Clip, y0: i64, y1
             c.rect(x - 1, y - 1, x + 2, y + 2, KEY_INK);
         }
     }
+}
+
+// ---- STRIATRACKPICK (LEDGER SR9627): the track pick's lane mark (named tail block) ----
+// The lanes have no header column, so the pick is a `PICK_W` px [`SELECT`] bar at its lane's left edge, the lane's full
+// height, painted after the transitions and under the playhead. `None` paints nothing: every golden byte-identical.
+
+/// STRIATRACKPICK: the track pick mark's width (px).
+pub const PICK_W: i64 = 3;
+
+/// STRIATRACKPICK: mark `st.track_pick`'s lane (nothing when `None` or past the layout's rows).
+fn paint_track_pick(c: &mut Canvas, l: Layout, st: &EditorState) {
+    let Some(t) = st.track_pick.filter(|&t| t < l.rows) else { return };
+    let y0 = l.row_y(t);
+    c.rect(0, y0, PICK_W, y0 + ROW_H as i64, SELECT);
 }

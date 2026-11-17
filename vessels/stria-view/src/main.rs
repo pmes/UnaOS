@@ -185,7 +185,7 @@ fn token(face: &Face, tok: &str) -> Option<Vec<SMessage>> {
         }
         ["wheel", n] => SMessage::BrowserScroll(0.0, -nle_face::WHEEL_STEP * px(n)?, 0),
         [v] if nle_face::VERBS.contains(v) => SMessage::Input { target: SURFACE.into(), text: v.to_string() },
-        [w @ ("kind" | "ease" | "opacity" | "opacity-key" | "copy-here" | "paste-info"), arg] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {arg}") }, // STRIAPASTEINFOMODES (SR9559): `paste-info:insert`; STRIAPASTEHERE (SR9318): `copy-here:insert`; STRIAOPACITYKEYSFACE (SR9085): `opacity-key:40`; STRIAOPACITYFACE (SR898): `opacity:50`; NLETRANSITIONFACE (SR691): `kind:W007`, `ease:in`
+        [w @ ("kind" | "ease" | "opacity" | "opacity-key" | "copy-here" | "paste-info" | "track-pick"), arg] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {arg}") }, // STRIATRACKPICK (SR9627): `track-pick:V2`; STRIAPASTEINFOMODES (SR9559): `paste-info:insert`; STRIAPASTEHERE (SR9318): `copy-here:insert`; STRIAOPACITYKEYSFACE (SR9085): `opacity-key:40`; STRIAOPACITYFACE (SR898): `opacity:50`; NLETRANSITIONFACE (SR691): `kind:W007`, `ease:in`
         ["help"] => SMessage::Input { target: SURFACE.into(), text: "help".into() }, // NLE5DKEYSHELP (SR744) / NLE5DKEYSHELPBUTTON (SR765): the keys help word and button
         _ => return None,
     };
@@ -523,6 +523,7 @@ fn transport() -> TetraNode {
         button("clipboard-info", "Clipboard ?"), // STRIACLIPBOARDNOTE (SR9501): a note naming what copy / cut put on the clipboard (THE face word `clipboard-info`)
         button("clipboard-list", "Clipboard List"), // STRIACLIPBOARDLIST (SR9520): a note naming each clip on the clipboard by reel, track and length (THE face word `clipboard-list`)
         button("paste-info", "Paste ?"), // STRIAPASTEINFO (SR9535): a note saying what a paste would do now (THE face word `paste-info`, THE paste fn on a clone)
+        button("track-pick", "Track Pick"), // STRIATRACKPICK (SR9627): clears the face's track pick (THE bare `track-pick` word; a click on an empty lane sets it)
         button("help", "?"), // NLE5DKEYSHELPBUTTON (SR765): the keys help overlay on / off (THE `help` verb, like `?`)
     ])
 }

@@ -46,11 +46,12 @@ pub struct EditorState {
     /// NLE3d (SR302): the selected transition, `(track, index into tracks[track].transitions)`; the face's widget.
     pub transition: Option<(usize, usize)>,
     pub clipboard: Vec<(usize, crate::Kind, Clip)>, // STRIACOPYPASTE (SR854): the copied clips as (track, its kind, clip), replaced whole by `copy` / `cut` (file tail)
+    pub track_pick: Option<usize>, // STRIATRACKPICK (SR9627): the face's track pick, one track named independent of the selection; view state (no undo step, not dirty, not saved), set by `track-pick` (file tail) and an empty-lane click
 }
 
 impl EditorState {
     pub fn new(timeline: Timeline) -> EditorState {
-        EditorState { timeline, selection: None, set: Vec::new(), playhead: 0, zoom: ZOOM_DEFAULT, undo: Vec::new(), redo: Vec::new(), transition: None, clipboard: Vec::new() }
+        EditorState { timeline, selection: None, set: Vec::new(), playhead: 0, zoom: ZOOM_DEFAULT, undo: Vec::new(), redo: Vec::new(), transition: None, clipboard: Vec::new(), track_pick: None }
     }
     /// Open a CMX 3600 EDL (`fps` when it carries no `* UNA FPS` line).
     pub fn open(text: &str, fps: u32) -> Result<EditorState, edl::EdlError> {
@@ -171,7 +172,7 @@ impl EditorState {
     fn settle(&mut self) {
         let tl = &self.timeline;
         self.set.retain(|&(t, i)| tl.tracks.get(t).is_some_and(|tr| i < tr.clips.len()));
-        self.transition = self.transition.filter(|&(t, i)| tl.tracks.get(t).is_some_and(|tr| i < tr.transitions.len()));
+        self.transition = self.transition.filter(|&(t, i)| tl.tracks.get(t).is_some_and(|tr| i < tr.transitions.len())); self.track_pick = self.track_pick.filter(|&t| t < tl.tracks.len()); // STRIATRACKPICK (SR9627): a pick whose track is gone (an undo past an append) clears
         if self.selected().is_none() {
             self.selection = self.set.first().copied();
         }
@@ -306,7 +307,7 @@ impl EditorState {
 /// NLE6KEYSLABELS (rmbp-ledger B968): `zoom0` puts the zoom back to [`ZOOM_DEFAULT`] (the kernel's `0` key).
 impl EditorState {
     pub fn verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
-        let ph = self.playhead; if let Some(r) = self.opacity_key_verb(v) { return Some(r); } if let Some(r) = self.opacity_verb(v) { return Some(r); } if let Some(r) = self.size_verb(v) { return Some(r); } if let Some(r) = self.look_verb(v) { return Some(r); } if let Some(r) = self.clipboard_verb(v) { return Some(r); } if let Some(r) = self.paste_mode_verb(v) { return Some(r); } if let Some(r) = self.dup_verb(v) { return Some(r); } if let Some(r) = self.copy_here_verb(v) { return Some(r); } if let Some(r) = self.copy_here_track_verb(v) { return Some(r); } // STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` (file tail); STRIAOPACITY (SR868): `opacity <pct>` (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` (file tail); NLESIZEPOLICYUI (SR402): the `size` words (file tail); STRIACOPYPASTE (SR854): copy / cut / paste (file tail); STRIAPASTEINSERT (SR896): paste-insert / paste-over (file tail); STRIACLIPDUP (SR9202): dup / dup-ripple (file tail); STRIAPASTEHERE (SR9318): copy-here / copy-here insert (file tail); STRIACOPYHERETRACK (SR9340): copy-here track [<label>] [insert] (file tail)
+        let ph = self.playhead; if let Some(r) = self.opacity_key_verb(v) { return Some(r); } if let Some(r) = self.opacity_verb(v) { return Some(r); } if let Some(r) = self.size_verb(v) { return Some(r); } if let Some(r) = self.look_verb(v) { return Some(r); } if let Some(r) = self.clipboard_verb(v) { return Some(r); } if let Some(r) = self.paste_mode_verb(v) { return Some(r); } if let Some(r) = self.dup_verb(v) { return Some(r); } if let Some(r) = self.copy_here_verb(v) { return Some(r); } if let Some(r) = self.copy_here_track_verb(v) { return Some(r); } if let Some(r) = self.track_pick_verb(v) { return Some(r); } // STRIATRACKPICK (SR9627): `track-pick [<label>]` (file tail); STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` (file tail); STRIAOPACITY (SR868): `opacity <pct>` (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` (file tail); NLESIZEPOLICYUI (SR402): the `size` words (file tail); STRIACOPYPASTE (SR854): copy / cut / paste (file tail); STRIAPASTEINSERT (SR896): paste-insert / paste-over (file tail); STRIACLIPDUP (SR9202): dup / dup-ripple (file tail); STRIAPASTEHERE (SR9318): copy-here / copy-here insert (file tail); STRIACOPYHERETRACK (SR9340): copy-here track [<label>] [insert] (file tail)
         Some(match v {
             "prev" => {
                 self.nudge(-1);
@@ -1584,7 +1585,7 @@ impl EditorState {
     pub fn copy_here_track(&mut self, mode: Option<crate::Mode>, label: Option<&str>) -> Result<(), EditError> {
         let on = match label {
             Some(l) => Some(self.track_labelled(l).ok_or(EditError::NoTrack)?),
-            None => self.selection.map(|p| p.0),
+            None => self.track_pick.or(self.selection.map(|p| p.0)), // STRIATRACKPICK (SR9627): the face's track pick first (file tail)
         };
         self.dup_to(mode, Some(self.playhead), on)
     }
@@ -1698,5 +1699,131 @@ mod striacopyheretrack_tests {
         assert_eq!((st.timeline == tl0, st.undo_depth()), (true, 0));
         assert_eq!(st.verb("copy-here tracks"), None);
         assert_eq!(st.verb("copy-here track V2 insert now"), None);
+    }
+}
+
+// ---- STRIATRACKPICK (LEDGER SR9627): the face's track pick, `track-pick [<label>]` (named tail block) ----
+// NLE-TRACK-PICK. `track_pick` names ONE track independent of the selection: view state, never in an undo step, never
+// dirty, never saved. `track-pick <label>` (V2, A1: through `track_labelled`, THE chain's one label reader) sets it, the
+// same label again clears it, bare `track-pick` clears it; an unknown label refuses `EditError::NoTrack` with the pick
+// unchanged. The host face's click on an empty lane sets it too (nle_face.rs `click`). `settle` clears a pick whose
+// track is gone; no op on this cut removes or reorders a track, so it never needs to follow one. `copy_here_track(mode,
+// None)` reads it before the primary's track (NLE-COPY-HERE-TRACK-PICK). view.rs `paint_track_pick` marks the lane only
+// when Some. The kernel Player never sends the word: there the pick stays None, painting and sounding nothing.
+
+impl EditorState {
+    /// The `track-pick [<label>]` words of [`EditorState::verb`]; `None` for any other word.
+    fn track_pick_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
+        let w: Vec<&str> = v.split_ascii_whitespace().collect();
+        Some(match w.as_slice() {
+            ["track-pick"] => {
+                self.track_pick = None;
+                Ok(())
+            }
+            ["track-pick", l] => match self.track_labelled(l) {
+                Some(t) => {
+                    self.track_pick = if self.track_pick == Some(t) { None } else { Some(t) };
+                    Ok(())
+                }
+                None => Err(EditError::NoTrack),
+            },
+            _ => return None,
+        })
+    }
+}
+
+#[cfg(test)]
+mod striatrackpick_tests {
+    use super::*;
+    use crate::{Kind, SourceId};
+
+    /// V1 (0): A 13..23 at 0, B 0..10 at 10; V2 (1): empty; A1 (2): as V1.
+    fn state() -> EditorState {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        let b = tl.add_source("B", 50);
+        tl.add_track(Kind::Video);
+        tl.add_track(Kind::Video);
+        tl.add_track(Kind::Audio);
+        tl.tracks[0].clips = alloc::vec![Clip::new(a, 13, 23, 0), Clip::new(b, 0, 10, 10)];
+        tl.tracks[2].clips = tl.tracks[0].clips.clone();
+        EditorState::new(tl)
+    }
+
+    #[test]
+    fn striatrackpick_word_sets_toggles_clears_and_refuses() {
+        let mut st = state();
+        let tl0 = st.timeline.clone();
+        assert_eq!(st.track_pick, None);
+        assert_eq!(st.verb("track-pick V2"), Some(Ok(())));
+        assert_eq!(st.track_pick, Some(1));
+        assert_eq!(st.verb("track-pick A1"), Some(Ok(())));
+        assert_eq!(st.track_pick, Some(2), "another label moves the pick");
+        assert_eq!(st.verb("track-pick A1"), Some(Ok(())));
+        assert_eq!(st.track_pick, None, "the same label again clears it");
+        assert_eq!(st.verb("track-pick V1"), Some(Ok(())));
+        for bad in ["V9", "A2", "sideways"] {
+            assert_eq!(st.verb(&alloc::format!("track-pick {bad}")), Some(Err(EditError::NoTrack)), "{bad}");
+            assert_eq!(st.track_pick, Some(0), "a refusal leaves the pick");
+        }
+        assert_eq!(st.verb("track-pick"), Some(Ok(())));
+        assert_eq!(st.track_pick, None, "the bare word clears it");
+        assert_eq!(st.verb("track-pick"), Some(Ok(())), "and is taken with nothing picked");
+        assert_eq!(st.verb("track-pick V1 V2"), None);
+        assert_eq!((st.timeline == tl0, st.undo_depth(), st.redo_depth()), (true, 0, 0), "view state: no undo step");
+    }
+
+    #[test]
+    fn striatrackpick_copy_here_track_reads_the_pick_first() {
+        let b = SourceId(1);
+        let mut st = state();
+        st.select(0, 1).unwrap();
+        st.seek(30);
+        let mut twin = st.clone();
+        assert_eq!(st.verb("track-pick V2"), Some(Ok(())));
+        assert_eq!(st.verb("copy-here track"), Some(Ok(())));
+        assert_eq!(twin.verb("copy-here track V2"), Some(Ok(())));
+        assert_eq!(st.timeline, twin.timeline, "bare copy-here track lands on the pick");
+        assert_eq!(st.timeline.tracks[1].clips, alloc::vec![Clip::new(b, 0, 10, 30)]);
+        assert_eq!(st.track_pick, Some(1), "the commit keeps a live pick");
+        assert_eq!(st.verb("undo"), Some(Ok(())));
+        assert_eq!(st.verb("track-pick"), Some(Ok(())));
+        st.select(0, 1).unwrap();
+        let mut twin = st.clone();
+        assert_eq!(st.verb("copy-here track"), Some(Ok(())));
+        assert_eq!(twin.verb("copy-here"), Some(Ok(())));
+        assert_eq!(st.timeline, twin.timeline, "no pick: the primary's track, as before");
+    }
+
+    #[test]
+    fn striatrackpick_settle_clears_a_gone_track() {
+        let mut st = state();
+        st.track_pick = Some(2);
+        let mut tl = st.timeline.clone();
+        tl.tracks.truncate(2);
+        st.commit(tl);
+        assert_eq!(st.track_pick, None, "the picked track is gone");
+        assert_eq!(st.verb("undo"), Some(Ok(())));
+        assert_eq!(st.verb("track-pick V2"), Some(Ok(())));
+        let mut tl = st.timeline.clone();
+        tl.tracks.truncate(2);
+        st.commit(tl);
+        assert_eq!(st.track_pick, Some(1), "a live pick stays");
+    }
+
+    #[test]
+    fn striatrackpick_paint_marks_the_lane_only_when_set() {
+        let mut st = state();
+        let none = crate::view::paint(&st, 320, 240, crate::view::Order::Rgba, None, None);
+        assert_eq!(st.verb("track-pick V2"), Some(Ok(())));
+        let some = crate::view::paint(&st, 320, 240, crate::view::Order::Rgba, None, None);
+        assert_ne!(none, some);
+        assert_eq!(st.verb("track-pick"), Some(Ok(())));
+        assert_eq!(crate::view::paint(&st, 320, 240, crate::view::Order::Rgba, None, None), none, "cleared: byte-identical");
+        let l = crate::view::Layout::of(320, 240, &st);
+        let y = (l.row_y(1) + 20) as usize;
+        let px = |buf: &[u8], x: usize| buf[(y * 320 + x) * 4..(y * 320 + x) * 4 + 4].to_vec();
+        assert_eq!(px(&some, 2), crate::view::SELECT.to_vec(), "the mark at the lane's left edge (x 0 is the playhead)");
+        assert_eq!(px(&some, 10), px(&none, 10), "nothing else on the lane");
     }
 }

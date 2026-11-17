@@ -4499,3 +4499,49 @@ fn striapasteinfomoves_face_note() {
     assert!(!face.dirty(), "a view word");
     println!("striapasteinfomoves: insert no split 2 move, insert split 1 move, over past end 0, two-item insert 1 move, over 2 cut or covered, bare unchanged");
 }
+
+// ---- STRIATRACKPICK (LEDGER SR9627): the face's track pick — an empty-lane click and `track-pick [<label>]` (named tail block) ----
+
+/// A click on an empty lane picks its track (and still scrubs and deselects); `track-pick` is the VERBS word before
+/// `help` that sets, toggles and clears it (an unknown label refused by name on the message line); the pick is view
+/// state (no undo step, not dirty); the paint marks the lane only while it is set; `copy-here track` lands on it.
+#[test]
+fn striatrackpick_face() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, VERBS, synth_fixture};
+    use timeline_core::view::Hit;
+    let p = VERBS.iter().position(|w| *w == "track-pick").expect("track-pick");
+    assert_eq!((VERBS[p + 1], VERBS.last()), ("help", Some(&"help")));
+    let (tl, src) = synth_fixture();
+    let tl0 = tl.clone();
+    let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.select(0, 1).unwrap();
+    let (x, y) = face.layout().point(1, 22);
+    assert!(matches!(face.layout().hit(&face.state.timeline, x, y), Hit::Track(1, 22)), "A1's gap 20..25");
+    assert!(face.on(&bandy::SMessage::BrowserClick(x, y, 0)));
+    assert_eq!((face.state.track_pick, face.state.selection, face.state.playhead), (Some(1), None, 22), "picked; the click still scrubs and deselects");
+    let picked = face.paint();
+    assert!(face.verb("track-pick"));
+    assert_eq!((face.state.track_pick, face.last_error.clone()), (None, None));
+    let plain = face.paint();
+    assert_ne!(picked, plain, "the mark shows only while picked");
+    assert!(face.verb("track-pick A1"));
+    assert_eq!(face.state.track_pick, Some(1));
+    assert_eq!(face.paint(), picked);
+    assert!(face.verb("track-pick A1"));
+    assert_eq!(face.state.track_pick, None, "the same label again clears it");
+    assert_eq!(face.paint(), plain, "cleared: byte-identical");
+    assert!(face.verb("track-pick V7"));
+    assert_eq!(face.last_error.take().as_deref(), Some("track-pick: no such track"));
+    assert_eq!((face.state.timeline == tl0, face.state.undo_depth(), face.dirty()), (true, 0, false), "view state");
+    face.state.select(0, 1).unwrap();
+    face.state.seek(40);
+    assert!(face.verb("track-pick A1"));
+    assert!(face.verb("copy-here track"));
+    assert_eq!(face.last_error.take().as_deref(), Some("copy-here track: video and audio tracks do not mix"), "V1's B aimed at the picked A1, not the primary's V1");
+    assert_eq!(face.state.timeline, tl0);
+    assert!(face.verb("track-pick"));
+    assert!(face.verb("copy-here track"));
+    assert_eq!(face.last_error.clone(), None);
+    assert_eq!(face.state.timeline.tracks[0].clips.last().map(|c| (c.at, c.src)), Some((40, SourceId(1))), "no pick: the primary's V1");
+    println!("striatrackpick: VERBS[{p}] = track-pick; empty-lane click picks A1; word toggles / clears / refuses; mark only when set");
+}
