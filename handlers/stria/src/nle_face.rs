@@ -3685,7 +3685,7 @@ impl Face {
 // `only <n> marker holds` / `only <n> markers hold '<text>'`, and `already on <name>` when the hit is under the playhead.
 
 impl Face {
-    /// STRIAMARKERFINDNTH (SR9633): the `marker-find-nth <k> <text>` word; `None` for any other word.
+    /// STRIAMARKERFINDNTH (SR9633): the `marker-find-nth <k> <text>` word (STRIAMARKERFINDNTHLAST (SR9652): or `-<k>` from the last hit); `None` for any other word.
     fn marker_find_nth_verb(&mut self, v: &str) -> Option<bool> {
         let word = "marker-find-nth";
         let rest = v.trim().strip_prefix(word)?;
@@ -3698,9 +3698,9 @@ impl Face {
             self.last_error = Some(format!("{word}: usage: {word} <k> <text>"));
             return Some(true);
         }
-        let k = if ks.bytes().all(|b| b.is_ascii_digit()) { ks.parse::<usize>().ok().filter(|&k| k >= 1) } else { None };
+        let (neg, ds) = ks.strip_prefix('-').map_or((false, ks), |d| (true, d)); let k = if ds.bytes().all(|b| b.is_ascii_digit()) { ds.parse::<usize>().ok().filter(|&k| k >= 1) } else { None }; // STRIAMARKERFINDNTHLAST (SR9652): one ASCII '-' counts from the last hit
         let Some(k) = k else {
-            self.last_error = Some(format!("{word}: '{ks}' is not a number from 1"));
+            self.last_error = Some(format!("{word}: '{ks}' is not a number from 1 or -1"));
             return Some(true);
         };
         let want = text.to_ascii_lowercase();
@@ -3715,7 +3715,7 @@ impl Face {
             self.last_error = Some(format!("{word} {ks} {text}: only {n} {m} {h} '{text}'"));
             return Some(true);
         }
-        let x = hits[k - 1];
+        let x = if neg { hits[n - k] } else { hits[k - 1] }; // STRIAMARKERFINDNTHLAST (SR9652): -1 the last hit, -2 the one before
         if x == self.state.playhead {
             let name = self.state.timeline.marker_at(x).map(|m| m.name.clone()).unwrap_or_default();
             self.last_error = Some(format!("{word} {ks} {text}: already on {name}"));

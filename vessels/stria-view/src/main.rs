@@ -1297,3 +1297,27 @@ mod striamarkerfindnth_tests {
         println!("striamarkerfindnth witness: {}", face.message_text().unwrap_or_default());
     }
 }
+
+// ---- STRIAMARKERFINDNTHLAST (LEDGER SR9652): the signed marker-find-nth token rides the parent's arm (named tail block) ----
+
+#[cfg(test)]
+mod striamarkerfindnthlast_tests {
+    use super::*;
+
+    /// STRIAMARKERFINDNTHLAST M3: `marker-find-nth:-1:scene` is the face's `marker-find-nth -1 scene` (the parent's find
+    /// arm, nothing added); driven, the playhead lands on the last match, nothing committed.
+    #[test]
+    fn striamarkerfindnthlast_token_rides() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        assert!(matches!(token(&face, "marker-find-nth:-1:scene").as_deref(), Some([SMessage::Input { text, .. }]) if text == "marker-find-nth -1 scene"));
+        face.state.timeline = face.state.timeline.mark(5, "Scene A").unwrap().mark(12, "Other").unwrap().mark(20, "scene B").unwrap();
+        let depth = face.state.undo_depth();
+        let errors = drive(&mut face, "marker-find-nth:-1:scene");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.state.playhead, 20);
+        assert_eq!(face.message_text().as_deref(), Some("marker-info: scene B at 00:00:00:20, 3 of 3, 2 of 2 holding 'scene'"));
+        assert_eq!(face.state.undo_depth(), depth);
+        println!("striamarkerfindnthlast witness: {}", face.message_text().unwrap_or_default());
+    }
+}

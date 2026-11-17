@@ -4824,10 +4824,10 @@ fn striamarkerfindnth_refusals() {
         ("marker-find-nth", usage),
         ("marker-find-nth 2", usage),
         ("  marker-find-nth   x  ", usage),
-        ("marker-find-nth x scene", "marker-find-nth: 'x' is not a number from 1"),
-        ("marker-find-nth 0 scene", "marker-find-nth: '0' is not a number from 1"),
-        ("marker-find-nth -1 scene", "marker-find-nth: '-1' is not a number from 1"),
-        ("marker-find-nth +2 scene", "marker-find-nth: '+2' is not a number from 1"),
+        ("marker-find-nth x scene", "marker-find-nth: 'x' is not a number from 1 or -1"),
+        ("marker-find-nth 0 scene", "marker-find-nth: '0' is not a number from 1 or -1"),
+        ("marker-find-nth -0 scene", "marker-find-nth: '-0' is not a number from 1 or -1"),
+        ("marker-find-nth +2 scene", "marker-find-nth: '+2' is not a number from 1 or -1"),
         ("marker-find-nth 2 zzz", "marker-find-nth 2 zzz: no marker holds 'zzz'"),
         ("marker-find-nth 2 other", "marker-find-nth 2 other: only 1 marker holds 'other'"),
         ("marker-find-nth 4 scene", "marker-find-nth 4 scene: only 3 markers hold 'scene'"),
@@ -4842,4 +4842,62 @@ fn striamarkerfindnth_refusals() {
         assert_eq!(f.state.timeline, tl, "{v}");
     }
     println!("striamarkerfindnth: refusals worded, the playhead kept");
+}
+
+// ---- STRIAMARKERFINDNTHLAST (LEDGER SR9652): marker-find-nth -<k> <text> counts from the last hit (named tail block) ----
+
+/// `marker-find-nth -<k> <text>` lands on the k-th hit counted from the LAST (`-1` the last, `-2` the one before) through
+/// the parent's one word fn and one hit list; the note is the parent's (its place counted from the front); no undo step,
+/// not dirty.
+#[test]
+fn striamarkerfindnthlast_counts_from_last() {
+    let mut f = striamarkerjumpkeys_face();
+    f.state.timeline = f.state.timeline.mark(50, "Late scene").unwrap().mark(5, "Scene A").unwrap().mark(20, "scene B").unwrap().mark(15, "Other").unwrap().mark(12, "scene mid").unwrap();
+    f.state.seek(0);
+    let (tl, depth, marks, sel, dirty) = (f.state.timeline.clone(), f.state.undo_depth(), f.marks(), f.state.selection, f.dirty());
+    for (v, ph, note) in [
+        ("marker-find-nth -1 scene", 20, "marker-info: scene B at 00:00:00:20, 4 of 5, 3 of 3 holding 'scene'"),
+        ("marker-find-nth -2 scene", 12, "marker-info: scene mid at 00:00:00:12, 2 of 5, 2 of 3 holding 'scene'"),
+        ("  marker-find-nth   -3   SCENE  ", 5, "marker-info: Scene A at 00:00:00:05, 1 of 5, 1 of 3 holding 'SCENE'"),
+        ("marker-find-nth -01 other", 15, "marker-info: Other at 00:00:00:15, 3 of 5, 1 of 1 holding 'other'"),
+    ] {
+        let (_, _) = (f.note.take(), f.last_error.take());
+        assert!(f.verb(v), "{v}");
+        assert_eq!(f.state.playhead, ph, "{v}");
+        assert_eq!(f.note.as_deref(), Some(note), "{v}");
+        assert_eq!(f.last_error.as_deref(), None, "{v}");
+        assert_eq!((f.state.undo_depth(), f.dirty(), f.marks(), f.state.selection), (depth, dirty, marks, sel), "{v}");
+        assert_eq!(f.state.timeline, tl, "{v}");
+    }
+    println!("striamarkerfindnthlast: the k-th hit from the last lands with its count");
+}
+
+/// The signed forms' refusals are the parent's texts: usage, not-a-number (`from 1 or -1`), no hit, too few hits
+/// (pluralised), and the hit already under the playhead; nothing moves.
+#[test]
+fn striamarkerfindnthlast_refusals() {
+    let mut f = striamarkerjumpkeys_face();
+    f.state.timeline = f.state.timeline.mark(50, "Late scene").unwrap().mark(5, "Scene A").unwrap().mark(20, "scene B").unwrap().mark(15, "Other").unwrap().mark(12, "scene mid").unwrap();
+    f.state.seek(20);
+    let (tl, depth, marks, sel, dirty) = (f.state.timeline.clone(), f.state.undo_depth(), f.marks(), f.state.selection, f.dirty());
+    for (v, err) in [
+        ("marker-find-nth -1", "marker-find-nth: usage: marker-find-nth <k> <text>"),
+        ("marker-find-nth - scene", "marker-find-nth: '-' is not a number from 1 or -1"),
+        ("marker-find-nth --1 scene", "marker-find-nth: '--1' is not a number from 1 or -1"),
+        ("marker-find-nth -+1 scene", "marker-find-nth: '-+1' is not a number from 1 or -1"),
+        ("marker-find-nth -x scene", "marker-find-nth: '-x' is not a number from 1 or -1"),
+        ("marker-find-nth -1 zzz", "marker-find-nth -1 zzz: no marker holds 'zzz'"),
+        ("marker-find-nth -2 other", "marker-find-nth -2 other: only 1 marker holds 'other'"),
+        ("marker-find-nth -4 scene", "marker-find-nth -4 scene: only 3 markers hold 'scene'"),
+        ("marker-find-nth -1 scene", "marker-find-nth -1 scene: already on scene B"),
+    ] {
+        let (_, _) = (f.note.take(), f.last_error.take());
+        assert!(f.verb(v), "{v}");
+        assert_eq!(f.last_error.as_deref(), Some(err), "{v}");
+        assert_eq!(f.note.as_deref(), None, "{v}");
+        assert_eq!(f.state.playhead, 20, "{v}");
+        assert_eq!((f.state.undo_depth(), f.dirty(), f.marks(), f.state.selection), (depth, dirty, marks, sel), "{v}");
+        assert_eq!(f.state.timeline, tl, "{v}");
+    }
+    println!("striamarkerfindnthlast: signed refusals worded, the playhead kept");
 }
