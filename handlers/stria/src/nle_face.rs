@@ -154,7 +154,7 @@ pub fn synth_fixture() -> (Timeline, Sources) {
 /// The transport verbs a button (or the headless witness) fires as `SMessage::Input { target: SURFACE, text }`.
 /// NLESIZEPOLICYUI (SR402): `size` cycles the selected clip's reel's size policy (timeline_core's `EditorState::verb`).
 /// NLEHOSTSAVE (SR677): `save` writes the timeline to the document's path through timeline_core's ONE writer.
-pub const VERBS: [&str; 37] = ["play", "prev", "next", "split", "delete", "undo", "redo", "zoom-", "zoom+", "[", "]", "{", "}", "lift", "size", "save", "export", "in", "out", "kind", "ease", "slip-", "slip+", "slide-", "slide+", "opacity-", "opacity+", "opacity-key", "opacity-unkey", "gap-prev", "gap-next", "gap-select", "gap-close", "gap-close-all", "gap-close-tracks", "gap-close-sync", "help"]; // STRIAGAPCLOSESYNC (SR9375): `gap-close-sync` closes the spans empty on every track (file tail); STRIAGAPCLOSETRACKS (SR9351): `gap-close-tracks` closes every gap on every track (file tail); STRIAGAPCLOSEALL (SR9329): `gap-close-all` closes every gap of the gap words' track (file tail); STRIAGAPWORDSKEYS (SR9307): the four gap words are transport buttons (file tail); STRIAOPACITYKEYSFACE (SR9085): `opacity-key` / `opacity-unkey` are transport buttons (the point at the playhead); STRIAOPACITYFACE (SR898): `opacity-` / `opacity+` step the selection's opacity 10 % (file tail); NLEFACEEXPORT (SR694): `export [<dir>] [h264|png|i420|y4m|raw]` off the face's thread (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` cycle the selected transition (file tail); NLE5DEXPORTRANGE (SR717): `in` / `out` mark the export range (file tail); NLE3ESLIPFACE (SR737): one-frame slip / slide (file tail); NLE5DKEYSHELPBUTTON (SR765): help (file tail)
+pub const VERBS: [&str; 38] = ["play", "prev", "next", "split", "delete", "undo", "redo", "zoom-", "zoom+", "[", "]", "{", "}", "lift", "size", "save", "export", "in", "out", "kind", "ease", "slip-", "slip+", "slide-", "slide+", "opacity-", "opacity+", "opacity-key", "opacity-unkey", "gap-prev", "gap-next", "gap-select", "gap-close", "gap-close-all", "gap-close-tracks", "gap-close-sync", "gaps", "help"]; // STRIAGAPSNOTE (SR9416): `gaps` notes the gap words' track's gaps and the common spans, read-only (file tail); STRIAGAPCLOSESYNC (SR9375): `gap-close-sync` closes the spans empty on every track (file tail); STRIAGAPCLOSETRACKS (SR9351): `gap-close-tracks` closes every gap on every track (file tail); STRIAGAPCLOSEALL (SR9329): `gap-close-all` closes every gap of the gap words' track (file tail); STRIAGAPWORDSKEYS (SR9307): the four gap words are transport buttons (file tail); STRIAOPACITYKEYSFACE (SR9085): `opacity-key` / `opacity-unkey` are transport buttons (the point at the playhead); STRIAOPACITYFACE (SR898): `opacity-` / `opacity+` step the selection's opacity 10 % (file tail); NLEFACEEXPORT (SR694): `export [<dir>] [h264|png|i420|y4m|raw]` off the face's thread (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` cycle the selected transition (file tail); NLE5DEXPORTRANGE (SR717): `in` / `out` mark the export range (file tail); NLE3ESLIPFACE (SR737): one-frame slip / slide (file tail); NLE5DKEYSHELPBUTTON (SR765): help (file tail)
 
 /// One editor window's model: the state, the media, the canvas size and pixel order, the transport.
 pub struct Face {
@@ -237,7 +237,7 @@ impl Face {
     }
     /// A transport verb ([`VERBS`]); false for any other word.
     pub fn verb(&mut self, v: &str) -> bool {
-        if let Some(r) = self.gap_word(v) { return r; } if let Some(r) = self.opacity_key_word(v) { return r; } if let Some(r) = self.opacity_word(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } // STRIAGAPWORDSKEYS (SR9307): the gap words and their note (file tail); STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` and their note (file tail); STRIAOPACITYFACE (SR898): the opacity step words name the percent (file tail); NLEHOSTSAVE (SR677): the save verb (file tail)
+        if let Some(r) = self.gaps_word(v) { return r; } if let Some(r) = self.gap_word(v) { return r; } if let Some(r) = self.opacity_key_word(v) { return r; } if let Some(r) = self.opacity_word(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } // STRIAGAPSNOTE (SR9416): the `gaps` note, read-only (file tail); STRIAGAPWORDSKEYS (SR9307): the gap words and their note (file tail); STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` and their note (file tail); STRIAOPACITYFACE (SR898): the opacity step words name the percent (file tail); NLEHOSTSAVE (SR677): the save verb (file tail)
         let r = match v {
             "play" => {
                 self.playing = !self.playing;
@@ -3230,3 +3230,46 @@ impl Face {
 // `gap-close-sync`. Each is a VERBS word, so `Face::key` hands it to `Face::verb` and the parent `gap_word`: the same
 // road, undo step and note as its transport button. Each has a HELP phrase, so the keys help names the chord. No new fn.
 // Owed: NLE-GAP-CLOSE-KEYS-MAC (AppKit spellings), NLE-GAP-CLOSE-KEYS-ALTGR (layouts where Ctrl+Alt is AltGr).
+
+// ---- STRIAGAPSNOTE (LEDGER SR9416): the gaps note (named tail block) ----
+// `gaps` (VERBS, the transport's `Gaps ?` button) counts without changing anything: the note
+// `gaps: <n> gap(s) on <V<n>|A<n>>, <t> tick(s)` (or `gaps: none on <label>`) for the gap words' track (timeline_core
+// `EditorState::gap_words_track`, SR9289's rule) read off the ONE scan `Timeline::track_gaps`, then `; <m> common, <u>
+// tick(s)` when `Timeline::common_gaps` holds a span. A view word: no commit, no undo step, not dirty, the playhead and the
+// marks untouched. No track: `gaps: <EditError::NoTrack>` in `last_error`, as the gap words refuse. Owed:
+// NLE-GAPS-NOTE-KEY, NLE-GAPS-NOTE-TC, NLE-GAPS-NOTE-ALL.
+
+/// STRIAGAPSNOTE: a track's label in the note, `V<n>` / `A<n>` (its kind and `Timeline::track_number`). Fold swap: a
+/// shared `Timeline::track_label`, when one lands, replaces this fn.
+fn gaps_note_label(tl: &Timeline, track: usize) -> String {
+    let k = if tl.tracks.get(track).is_some_and(|t| t.kind == Kind::Video) { "V" } else { "A" };
+    format!("{k}{}", tl.track_number(track).unwrap_or(1))
+}
+
+impl Face {
+    /// STRIAGAPSNOTE: the `gaps` word: the note counting the gap words' track's gaps and the common spans; `None` for any
+    /// other word.
+    fn gaps_word(&mut self, v: &str) -> Option<bool> {
+        if v != "gaps" {
+            return None;
+        }
+        match self.state.gap_words_track() {
+            Ok(t) => {
+                let tl = &self.state.timeline;
+                let s = |n: i64| if n == 1 { "" } else { "s" };
+                let (gaps, common) = (tl.track_gaps(t), tl.common_gaps());
+                let (n, ticks) = (gaps.len() as i64, gaps.iter().map(|(a, b)| b - a).sum::<i64>());
+                let (m, u) = (common.len(), common.iter().map(|(a, b)| b - a).sum::<i64>());
+                let label = gaps_note_label(tl, t);
+                let mut note = if n == 0 { format!("{v}: none on {label}") } else { format!("{v}: {n} gap{} on {label}, {ticks} tick{}", s(n), s(ticks)) };
+                if m > 0 {
+                    note.push_str(&format!("; {m} common, {u} tick{}", s(u)));
+                }
+                self.last_error = None;
+                self.note = Some(note);
+            }
+            Err(e) => self.last_error = Some(format!("{v}: {e}")),
+        }
+        Some(true)
+    }
+}
