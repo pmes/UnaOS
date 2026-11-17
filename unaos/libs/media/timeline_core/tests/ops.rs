@@ -5050,4 +5050,46 @@ fn striarazorkeys_split_marks_refusals() {
         assert_eq!((st.undo_depth(), &st.timeline), (0, &tl));
     }
     println!("striarazorkeys: no marks -> NoMarks; on cuts -> NoClip; inside a dissolve -> Handle, unchanged");
+
+// ---- STRIACLIPOFFMORE (LEDGER SR9219): the programme's end and the off label (named tail block) ----
+
+/// `end_playing` is `end` with no clip off; a trailing off clip pulls it back to the last clip that is on, a middle off
+/// clip leaves it, every clip off makes it 0 while `end` (the editing reach) keeps every clip.
+#[test]
+fn striaclipoffmore_end_playing_skips_off_clips() {
+    let (tl, _, _) = base();
+    assert_eq!((tl.end(), tl.end_playing()), (20, 20));
+    let last = tl.set_off(&[(0, 1)], true).unwrap();
+    assert_eq!((last.end(), last.end_playing()), (20, 10));
+    assert_eq!(last.end_playing(), last.playing().end(), "the end of the playing view, without its copy");
+    let first = tl.set_off(&[(0, 0)], true).unwrap();
+    assert_eq!(first.end_playing(), 20, "a clip before the last on clip leaves the end");
+    let all = tl.set_off(&[(0, 0), (0, 1)], true).unwrap();
+    assert_eq!((all.end(), all.end_playing()), (20, 0));
+    println!("striaclipoffmore: end 20, trailing off 10, all off 0");
+}
+
+/// The clip label: on `A`, off `A off`, at 50 % and off `A 50% off`, back on `A`.
+#[test]
+fn striaclipoffmore_label_says_off() {
+    use timeline_core::editor::EditorState;
+    use timeline_core::view::{self, Canvas, Order, Text, off_label};
+    struct Rec(Vec<String>);
+    impl Text for Rec {
+        fn text(&mut self, _: &mut Canvas, s: &str, _: f32, _: f32, _: (i32, i32)) {
+            self.0.push(String::from(s));
+        }
+    }
+    let (tl, _, _) = base();
+    let first = |tl: &Timeline| {
+        let mut rec = Rec(Vec::new());
+        view::paint(&EditorState::new(tl.clone()), 320, 160, Order::Rgba, Some(&mut rec as &mut dyn Text), None);
+        rec.0.into_iter().find(|s| s.starts_with('A')).expect("the A clip's label")
+    };
+    let off = tl.set_off(&[(0, 0)], true).unwrap();
+    let half = off.set_opacity(&[(0, 0)], 50).unwrap();
+    let got = [first(&tl), first(&off), first(&half), first(&off.set_off(&[(0, 0)], false).unwrap())];
+    assert_eq!(got, ["A", "A off", "A 50% off", "A"]);
+    assert_eq!(off_label(String::from("A"), false), "A");
+    println!("striaclipoffmore: labels {got:?}");
 }

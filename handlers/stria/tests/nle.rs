@@ -20175,4 +20175,66 @@ fn striarazorkeys_chord_and_help() {
     assert_eq!(face.last_error.take(), Some(format!("split-marks: {}", timeline_core::EditError::NoMarks)));
     assert_eq!((face.state.undo_depth(), &face.state.timeline), (0, &tl));
     println!("striarazorkeys: Ctrl/Meta+Shift+K -> split-all at 12, help row {:?}; VERBS[{}] = split-marks", row, VERBS.len() - 2);
+
+// ---- STRIACLIPOFFMORE (LEDGER SR9219): the programme's end on the face, the E key, the one playing view (named tail block) ----
+
+/// synth_fixture with the 25..35 clips off on both tracks: play at 20 stops (the programme's end, not 35), marks 5..30
+/// export 5..20, and with every clip off a whole-timeline export is refused by name before any directory is made.
+#[test]
+fn striaclipoffmore_play_and_export_stop_at_the_programme() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (tl0, src) = synth_fixture();
+    let tl = tl0.set_off(&[(0, 2), (1, 2)], true).unwrap();
+    assert_eq!((tl.end(), tl.end_playing()), (35, 20));
+    let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.seek(20);
+    face.rate = 1;
+    face.playing = true;
+    assert!(face.tick());
+    assert!(!face.playing, "play stops at the programme's end");
+    face.state.timeline.marks = (Some(5), Some(30));
+    assert_eq!(face.export_range(), Some(5..20));
+    let (tl1, src1) = synth_fixture();
+    let all = tl1.set_off(&[(0, 0), (0, 1), (0, 2), (1, 0), (1, 1), (1, 2)], true).unwrap();
+    let mut face = Face::new(EditorState::new(all), src1, (320, 160), PixelOrder::Rgba, false);
+    let dir = common::scratch_dir("nle", "striaclipoffmore");
+    assert!(face.verb(&format!("export {} --all", dir.display())));
+    let e = face.last_error.take().unwrap_or_default();
+    assert!(e.contains("nothing plays"), "{e}");
+    assert!(!dir.exists(), "no directory made");
+    println!("striaclipoffmore: stop at 20, marks 5..30 -> 5..20, all off refused: {e}");
+}
+
+/// `E` (Shift+e, text) switches the selected clip off as one undo step and back on; `BrowserKey("E")` is not taken; the
+/// help row for `E` reads the `clip-off` phrase.
+#[test]
+fn striaclipoffmore_key_e_and_help() {
+    use stria::nle_face::{EditorState, Face, KEYS, PixelOrder, help_phrase, help_rows, synth_fixture};
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.select(0, 1).unwrap();
+    assert!(!face.on(&bandy::SMessage::BrowserKey("E".into())), "a one-character key is text only");
+    assert!(face.on(&bandy::SMessage::BrowserText("E".into())));
+    assert_eq!(face.last_error.take(), None);
+    assert_eq!((face.state.timeline.tracks[0].clips[1].off, face.state.undo_depth()), (true, 1));
+    assert!(face.on(&bandy::SMessage::BrowserText("E".into())));
+    assert_eq!(face.state.timeline, tl0, "back on");
+    assert!(KEYS.contains(&("E", "clip-off")));
+    let rows = help_rows();
+    assert!(rows.iter().any(|(keys, p)| *p == help_phrase("clip-off") && keys.split(" / ").any(|x| x == "E")));
+    assert_ne!(help_phrase("clip-off"), "clip-off", "a phrase, not the word");
+    println!("striaclipoffmore: E off then on; help {:?}", help_phrase("clip-off"));
+}
+
+/// The preview of a timeline with B@10 off is the preview of the same timeline with B lifted (the one playing view).
+#[test]
+fn striaclipoffmore_preview_as_lifted() {
+    use stria::nle_face::{preview, synth_fixture};
+    let (tl, src) = synth_fixture();
+    let off = tl.set_off(&[(0, 1), (1, 1)], true).unwrap();
+    let gone = tl.lift_many(&[(0, 1), (1, 1)]).unwrap();
+    for t in [5, 12, 27] {
+        assert_eq!(preview(&off, &src, t).unwrap(), preview(&gone, &src, t).unwrap(), "tick {t}");
+    }
+    println!("striaclipoffmore: preview of off == preview of lifted at 5 / 12 / 27");
 }

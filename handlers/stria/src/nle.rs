@@ -491,7 +491,7 @@ impl Aud {
 
 /// Render output ticks `range` of `tl` (see the module docs).
 pub fn render(tl: &Timeline, range: std::ops::Range<i64>, sources: &Sources, sink: &mut dyn RenderSink) -> Result<RenderReport, RenderError> {
-    let steps = schedule(tl, range.clone(), &SeqRated(sources, tl)).map_err(RenderError::Schedule)?; // STRIASEQFACE (SR9088): the length check reads each sequence reel's effective rate (file tail)
+    let on = tl.playing(); let tl: &Timeline = &on; let steps = schedule(tl, range.clone(), &SeqRated(sources, tl)).map_err(RenderError::Schedule)?; // STRIASEQFACE (SR9088): the length check reads each sequence reel's effective rate (file tail); STRIACLIPOFFMORE (SR9219): ONE playing view per render (timeline_core `Timeline::playing`): the schedule, the audio runs and the render's own reads
     let runs = audio_runs(tl, range, &SeqRated(sources, tl)).map_err(RenderError::Schedule)?; // STRIASEQFACE (SR9088): the same length check (file tail)
     let mut r = RenderReport::default();
     let mut afmt: Option<(u32, u16)> = None;

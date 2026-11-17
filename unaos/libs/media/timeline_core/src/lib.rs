@@ -6216,5 +6216,14 @@ impl Timeline {
             return Err(EditError::NoClip);
         }
         Ok(tl)
+// ---- STRIACLIPOFFMORE (LEDGER SR9219): where the programme ends (named tail block) ----
+// [`Timeline::end`] is the editing reach (the seek clamp, the `end` word: an off clip stays reachable); the readers that
+// mean where the programme ends (the play stop, the export span and its marks clamp, the kernel Player's range) read
+// [`Timeline::end_playing`], the end of [`Timeline::playing`] without its copy.
+
+impl Timeline {
+    /// STRIACLIPOFFMORE: the first tick after the last clip that is on (0 when none); [`Timeline::end`] when no clip is off.
+    pub fn end_playing(&self) -> i64 {
+        self.tracks.iter().flat_map(|t| t.clips.iter()).filter(|c| !c.off).map(|c| c.end()).max().unwrap_or(0)
     }
 }

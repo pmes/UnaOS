@@ -120,7 +120,7 @@ impl RenderSink for OneFrame {
 /// The frame tick `t` shows: `stria::nle::render` of `t..t+1` over the video tracks (the audio is not this face's).
 /// `None` when nothing on the timeline sizes a frame there.
 pub fn preview(tl: &Timeline, sources: &Sources, t: i64) -> Result<Option<Still>, RenderError> {
-    let video = video_of(tl); // STRIAPERFMORE (SR974): the one video projection the still depends on (file tail)
+    let video = video_of(tlplaying().into_owned); // STRIAPERFMORE (SR974): the one video projection the still depends on (file tail); STRIACLIPOFFMORE (SR9219): the preview's one copy is the playing view (timeline_core `Timeline::playing`)
     if video.tracks.is_empty() {
         return Ok(None);
     }
@@ -327,7 +327,7 @@ impl Face {
             return false;
         }
         if let Some(r) = self.source_tick() { return r; } let ph = self.state.playhead; // STRIASOURCEPLAY (SR9080): a loaded source plays through this same body over its reel (file tail)
-        if (self.rate > 0 && ph >= self.state.timeline.end()) || (self.rate <= 0 && ph <= 0) {
+        if (self.rate > 0 && ph >= self.state.timeline.end_playing()) || (self.rate <= 0 && ph <= 0) { // STRIACLIPOFFMORE (SR9219): play stops at the programme's end
             self.playing = false; self.sync_audio(); // NLEPLAYAUDIO (SR676)
             return true;
         }
@@ -460,7 +460,7 @@ pub const KEYS: &[(&str, &str)] = &[
     ("Meta+i", "info"),
     ("n", "snap"), // STRIASNAPMORE (SR952): n flips the drag snap default through the snap word (text key)
     ("1", "bright-"), ("2", "bright+"), ("3", "contrast-"), ("4", "contrast+"), ("5", "sat-"), ("6", "sat+"), // STRIAGRADEMORE (SR957): the digits step the selected clip's grade (SR899's VERBS words, text keys)
-    ("8", "opacity-"), ("9", "opacity+"), // STRIAOPACITYMORE (SR958): 8 / 9 (text keys) step the selection's opacity through the VERBS words
+    ("8", "opacity-"), ("9", "opacity+"), ("E", "clip-off"), // STRIACLIPOFFMORE (SR9219): E (Shift+e, text) switches the selection off / on through the VERBS word; STRIAOPACITYMORE (SR958): 8 / 9 (text keys) step the selection's opacity through the VERBS words
     ("Alt+Left", "pan-"), ("Alt+0", "pan"), ("Alt+Right", "pan+"), // STRIAPANMORE (SR959): Alt with Left / 0 / Right step / centre the selected clips' pan (SR897's face words; GTK names, AppKit owed)
     ("Ctrl+Shift+M", "meters-reset"), ("Meta+Shift+M", "meters-reset"), ("!", "meters-reset"), // STRIAKMETERRESET (SR9101): `!` (text) is the word too, the kernel Player's byte. STRIAMETERSMORE (SR962): Ctrl / Cmd + Shift + M is the meters-reset word (GTK keeps the shifted keyval's Shift+)
     ("r", "roll-tool"), // STRIAROLLMORE (SR954): r (text) turns the roll tool on / off (file tail)
@@ -1425,7 +1425,7 @@ impl Face {
     /// there, so a track's meter reads its share of what is sent and the master the sum). A reverse shuttle (`n <= 0`)
     /// renders no audio: the meters fall to nothing. An error is the face's `last_error` and resets them.
     pub fn feed_meters(&mut self, from: i64, n: i64) {
-        let end = (from + n).min(self.state.timeline.end());
+        let end = (from + n).min(self.state.timeline.end_playing()); // STRIACLIPOFFMORE (SR9219): the programme's end
         if n <= 0 || end <= from {
             self.meters.reset();
             return;
@@ -1956,7 +1956,7 @@ impl Face {
             }
         }
         let ph = self.state.playhead;
-        let end = (ph + self.rate).min(self.state.timeline.end());
+        let end = (ph + self.rate).min(self.state.timeline.end_playing()); // STRIACLIPOFFMORE (SR9219): the programme's end
         self.play.shown = None;
         if end <= ph { if self.pace_tail(ph) { return true; } // STRIAPACETAIL (SR9087): at the end the queued stills drain at the AudioClock before play stops (file tail)
             self.playing = false;
@@ -2208,7 +2208,7 @@ impl Face {
             return Err(format!("unknown format {fmt} ({})", VIDEO_NAMES.join("|")));
         }
         self.range_check(&range)?; std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-        let span = range.clone().unwrap_or(0..self.state.timeline.end()); let (done, total, cancel) = (Arc::new(AtomicU64::new(0)), Arc::new(AtomicU64::new(crate::nle_export::export_total(&self.state.timeline, &span))), Arc::new(AtomicBool::new(false))); let span_used = span.clone(); // STRIAPROXYWORKERSCAN (SR9132): the span the clause's reels are read over; NLE5DEXPORTMESSAGEETATOTAL (SR820): the range resolved once, the total seeded before the spawn
+        let span = range.clone().unwrap_or(0..self.state.timeline.end_playing()); let (done, total, cancel) = (Arc::new(AtomicU64::new(0)), Arc::new(AtomicU64::new(crate::nle_export::export_total(&self.state.timeline, &span))), Arc::new(AtomicBool::new(false))); let span_used = span.clone(); // STRIAPROXYWORKERSCAN (SR9132): the span the clause's reels are read over; NLE5DEXPORTMESSAGEETATOTAL (SR820): the range resolved once, the total seeded before the spawn; STRIACLIPOFFMORE (SR9219): the whole span ends at the programme's end
         let (d, t, c) = (Arc::clone(&done), Arc::clone(&total), Arc::clone(&cancel));
         let video = fmt.to_string(); let (tl, sources, path, fmt, span) = (self.state.timeline.clone(), Arc::clone(&self.sources), dir.to_path_buf(), fmt.to_string(), span);
         let handle = std::thread::Builder::new()

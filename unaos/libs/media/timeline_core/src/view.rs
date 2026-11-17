@@ -333,7 +333,7 @@ pub fn paint_in(st: &EditorState, l: Layout, order: Order, mut labels: Option<&m
             if let Some(p) = peaks.filter(|_| track.kind == Kind::Video) { paint_strip(&mut c, &l, (x0 + 1, y0 + 2, x1 - 1, y1 - 2), clip, p); } // STRIATHUMBNAILS (SR839): the clip's src_in frame at its body's left (file tail) // STRIAOPACITYFACE (SR898): the body at its opacity (file tail) pan_tick(&mut c, track.kind, clip, x0, x1, y0); // STRIAPANFACE (SR897): the audio clip's pan tick, nothing at centre (file tail) paint_crop_badge(&mut c, clip.crop, x0, x1, y0); // STRIACROPFACE (SR900): a cropped clip's badge (file tail); STRIATHUMBNAILS (SR839): the clip's src_in frame at its body's left; STRIATHUMBNAILSMORE (SR949): a wide body's filmstrip and tail (file tail)
             if let (Some(text), Some(src)) = (labels.as_mut(), tl.source(clip.src)) {
                 let label = if src.size_policy == crate::SizePolicy::Letterbox { src.reel.clone() } else { alloc::format!("{} {}", src.reel, src.size_policy.name()) }; // NLESIZEPOLICYUI (SR402): the reel's policy as a token
-                text.text(&mut c, &leave_label(opacity_label(label, clip.opacity_at(st.playhead)), clip.opacity_keys.leave_at(clip.key_tick(st.playhead))), x0 as f32 + 4.0, y0 as f32 + 15.0, ((x0 + 1) as i32, (x1 - 1) as i32)); // STRIAOPACITYEASEFACE (SR9212): a leave that is not linear under the playhead joins the label; STRIAOPACITYKEYSFACE (SR9085): a keyed clip's label reads its curve at the playhead; STRIAOPACITYMORE (SR958): the label names a non-opaque clip's percent (file tail)
+                text.text(&mut c, &leave_label(off_label(opacity_label(label, clip.opacity_at(st.playhead)), clip.opacity_keys.leave_at(clip.key_tick(st.playhead))), clip.off), x0 as f32 + 4.0, y0 as f32 + 15.0, ((x0 + 1) as i32, (x1 - 1) as i32)); // STRIAOPACITYEASEFACE (SR9212): a leave that is not linear under the playhead joins the label; STRIAOPACITYKEYSFACE (SR9085): a keyed clip's label reads its curve at the playhead; STRIAOPACITYMORE (SR958): the label names a non-opaque clip's percent (file tail); STRIACLIPOFFMORE (SR9219): an off clip's label says `off` (file tail)
             }
             paint_gain_fades(&mut c, &l, (x0 + 1, y0 + 2, x1 - 1, y1 - 2), clip); // STRIACLIPGAINFACE (SR838): the gain line and fade ramps over the body (file tail)
         }
@@ -9982,4 +9982,12 @@ mod striatargetheader_tests {
         let px = paint_in(&st, l, Order::Rgba, None, None);
         assert_eq!(striatargetheader_px(&px, l.w, 1, l.row_y(2) + ROW_H as i64 / 2), TARGET);
     }
+
+// ---- STRIACLIPOFFMORE (LEDGER SR9219): an off clip's label says off (named tail block) ----
+// An off clip is labelled `<label> off` (after SR958's percent token); a clip that is on keeps its label, so every
+// labelled golden records the same strings. Both faces label through `paint_in`'s `Text` hook.
+
+/// STRIACLIPOFFMORE: `label` with ` off` appended when `off`; `label` itself otherwise.
+pub fn off_label(label: alloc::string::String, off: bool) -> alloc::string::String {
+    if off { alloc::format!("{label} off") } else { label }
 }
