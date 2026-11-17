@@ -188,6 +188,7 @@ fn token(face: &mut Face, tok: &str) -> Option<Vec<SMessage>> {
         [w @ ("kind" | "ease" | "opacity" | "opacity-key"), arg] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {arg}") }, // STRIAOPACITYKEYSFACE (SR9085): `opacity-key:40`; STRIAOPACITYFACE (SR898): `opacity:50`; NLETRANSITIONFACE (SR691): `kind:W007`, `ease:in`
         ["track-height", t, n] => SMessage::Input { target: SURFACE.into(), text: format!("track-height {t} {n}") }, // STRIATRACKHEIGHTPERTRACK (SR9614): `track-height:V1:64` sets one track's row height (nle_face tail)
         ["track-height"] => SMessage::Input { target: SURFACE.into(), text: "track-height".into() }, // STRIATRACKHEIGHTKIND (SR9647): bare `track-height` notes the per-track table (nle_face tail)
+        ["track-height", "reset"] => SMessage::Input { target: SURFACE.into(), text: "track-height reset".into() }, // STRIATRACKHEIGHTRESET (SR9663): `track-height:reset` drops every per-track row height (nle_face tail)
         ["help"] => SMessage::Input { target: SURFACE.into(), text: "help".into() }, // NLE5DKEYSHELP (SR744) / NLE5DKEYSHELPBUTTON (SR765): the keys help word and button
         _ => return None,
     };
@@ -1347,5 +1348,27 @@ mod striatrackheightkind_tests {
         assert_eq!(face.note.as_deref(), Some("track-height: V1 64"));
         assert_eq!((face.state.undo_depth(), face.dirty()), (0, false));
         println!("striatrackheightkind: kind token and bare note");
+    }
+}
+
+// ---- STRIATRACKHEIGHTRESET (LEDGER SR9663): the reset track-height token (named tail block) ----
+#[cfg(test)]
+mod striatrackheightreset_tests {
+    use super::*;
+
+    /// `--do track-height:V1:64` then `--do track-height:reset` empties `"track_rows"` and names the count, with no error.
+    #[test]
+    fn striatrackheightreset_token() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let errors = drive(&mut face, "track-height:V1:64");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(track_rows_json(&face), ",\"track_rows\":[[0,64]]");
+        let errors = drive(&mut face, "track-height:reset");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(track_rows_json(&face), "");
+        assert_eq!(face.note.as_deref(), Some("track-height reset: 1 track back to the default 40"));
+        assert_eq!((face.state.undo_depth(), face.dirty()), (0, false));
+        println!("striatrackheightreset: reset token empties the rows");
     }
 }

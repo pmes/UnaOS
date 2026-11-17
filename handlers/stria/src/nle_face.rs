@@ -4438,7 +4438,7 @@ mod striaviewends_tests {
 // kinds list) DROPS it (a same-kind reorder is not seen without a track identity; no op on this cut reorders a track).
 
 /// STRIATRACKHEIGHTPERTRACK: the word's usage.
-const TRACK_HEIGHT_USAGE: &str = "track-height <track|video|audio> <24|40|64|0>, or track-height alone for the table"; // STRIATRACKHEIGHTKIND (SR9647): the usage names the kind and bare forms
+const TRACK_HEIGHT_USAGE: &str = "track-height <track|video|audio> <24|40|64|0>, track-height reset, or track-height alone for the table"; // STRIATRACKHEIGHTKIND (SR9647): the usage names the kind and bare forms; STRIATRACKHEIGHTRESET (SR9663): and the reset form
 
 impl Face {
     /// STRIATRACKHEIGHTPERTRACK: `track-height <track> <n>` sets (or with `0` drops) one track's own row height (true:
@@ -4448,7 +4448,7 @@ impl Face {
         if words.next() != Some("track-height") {
             return None;
         }
-        let args: Vec<&str> = words.collect();
+        let args: Vec<&str> = words.collect(); if args.first() == Some(&"reset") { return Some(self.track_height_reset_word(args.len())); } // STRIATRACKHEIGHTRESET (SR9663): `track-height reset` drops every per-track height, read before the bare, kind and label forms (file tail)
         if args.is_empty() { return Some(self.track_height_note()); } let [w, n] = args.as_slice() else { // STRIATRACKHEIGHTKIND (SR9647): bare `track-height` notes the table (file tail)
             self.last_error = Some(format!("track-height: usage: {TRACK_HEIGHT_USAGE}"));
             return Some(true);
@@ -4542,8 +4542,8 @@ mod striatrackheightpertrack_tests {
     fn striatrackheightpertrack_refusals() {
         let mut f = face();
         for (w, text) in [
-            ("track-height V1 64 40", "track-height: usage: track-height <track|video|audio> <24|40|64|0>, or track-height alone for the table"),
-            ("track-height V1", "track-height: usage: track-height <track|video|audio> <24|40|64|0>, or track-height alone for the table"),
+            ("track-height V1 64 40", "track-height: usage: track-height <track|video|audio> <24|40|64|0>, track-height reset, or track-height alone for the table"),
+            ("track-height V1", "track-height: usage: track-height <track|video|audio> <24|40|64|0>, track-height reset, or track-height alone for the table"),
             ("track-height V1 50", "track-height: 50 is not a row height (24, 40, 64, or 0 for the default)"),
             ("track-height V1 x", "track-height: x is not a row height (24, 40, 64, or 0 for the default)"),
             ("track-height V2 64", "track-height: no track V2"),
@@ -4699,7 +4699,7 @@ mod striatrackheightkind_tests {
         assert!(f.verb("track-height"));
         assert_eq!(f.note.take().as_deref(), Some("track-height: V1 64"));
         for (w, text) in [
-            ("track-height video", "track-height: usage: track-height <track|video|audio> <24|40|64|0>, or track-height alone for the table"),
+            ("track-height video", "track-height: usage: track-height <track|video|audio> <24|40|64|0>, track-height reset, or track-height alone for the table"),
             ("track-height audio 50", "track-height: 50 is not a row height (24, 40, 64, or 0 for the default)"),
         ] {
             assert!(f.verb(w), "{w}");
@@ -4721,5 +4721,72 @@ mod striatrackheightkind_tests {
         assert_eq!(f.track_heights().len(), 18);
         assert_eq!(f.last_error.take(), None);
         println!("striatrackheightkind: 18 set, 1 past the table");
+    }
+}
+
+// ---- STRIATRACKHEIGHTRESET (LEDGER SR9663): every per-track height dropped in one word (named tail block) ----
+// NLE-TRACK-HEIGHT-RESET. `track-height reset` drops every live row of the per-track table through the one setter's drop
+// path (`Face::track_height_set(row, 0)`), never a second clear, and notes the count; `track-height reset <x>` refuses by
+// the usage. View only: no undo step, not dirty.
+
+impl Face {
+    /// STRIATRACKHEIGHTRESET: `track-height reset` (`n_args` the word's argument count, `reset` included): each row of
+    /// `track_heights()` dropped through the one setter; the note names the count or the empty table (true: taken).
+    fn track_height_reset_word(&mut self, n_args: usize) -> bool {
+        if n_args != 1 {
+            self.last_error = Some(format!("track-height: usage: {TRACK_HEIGHT_USAGE}"));
+            return true;
+        }
+        let rows = self.track_heights();
+        for &(row, _) in &rows {
+            self.track_height_set(row, 0);
+        }
+        let h = self.row_h();
+        self.note = Some(if rows.is_empty() {
+            format!("track-height reset: every track at the default {h}")
+        } else {
+            format!("track-height reset: {} track{} back to the default {h}", rows.len(), if rows.len() == 1 { "" } else { "s" })
+        });
+        true
+    }
+}
+
+#[cfg(test)]
+mod striatrackheightreset_tests {
+    use super::*;
+
+    /// Two own heights dropped in one word, then the empty table noted; one own height says `1 track`; view only.
+    #[test]
+    fn striatrackheightreset_drops_every_height() {
+        let (tl, src) = synth_fixture();
+        let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        assert!(f.verb("track-height V1 64"));
+        assert!(f.verb("track-height A1 24"));
+        assert_eq!(f.track_heights(), vec![(0, 64), (1, 24)]);
+        assert!(f.verb("track-height reset"));
+        assert_eq!(f.note.take().as_deref(), Some("track-height reset: 2 tracks back to the default 40"));
+        assert_eq!(f.track_heights(), Vec::new());
+        assert_eq!(f.track_height(0), ROW_H);
+        assert!(f.verb("track-height reset"));
+        assert_eq!(f.note.take().as_deref(), Some("track-height reset: every track at the default 40"));
+        assert!(f.verb("track-height A1 64"));
+        assert!(f.verb("track-height reset"));
+        assert_eq!(f.note.take().as_deref(), Some("track-height reset: 1 track back to the default 40"));
+        assert_eq!((f.state.undo_depth(), f.dirty(), f.last_error.take()), (0, false, None));
+        println!("striatrackheightreset: 2 dropped, empty noted, 1 dropped");
+    }
+
+    /// `track-height reset <x>` refuses by the usage and keeps the table.
+    #[test]
+    fn striatrackheightreset_refusals() {
+        let (tl, src) = synth_fixture();
+        let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        assert!(f.verb("track-height V1 64"));
+        for w in ["track-height reset 64", "track-height reset V1"] {
+            assert!(f.verb(w), "{w}");
+            assert_eq!(f.last_error.take().as_deref(), Some("track-height: usage: track-height <track|video|audio> <24|40|64|0>, track-height reset, or track-height alone for the table"), "{w}");
+        }
+        assert_eq!(f.track_heights(), vec![(0, 64)]);
+        println!("striatrackheightreset: two refusals by the usage, table kept");
     }
 }
