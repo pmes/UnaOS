@@ -1778,7 +1778,7 @@ impl Timeline {
         }
         bare.audio_xfades.clear();
         let mut tl = bare.move_many(picks, delta)?;
-        tl.retarget_transitions(self)?; tl.carry_derived(self, picks, delta); // STRIAMOVECARRYDERIVED (SR9616): a surviving audio cut keeps the derived fade the move unpaired
+        tl.retarget_transitions(self)?; tl.carry_derived(self, picks, delta, &[]); // STRIAMOVECARRYDERIVED (SR9616): a surviving audio cut keeps the derived fade the move unpaired
         tl.validate()?;
         Ok(tl)
     }
@@ -1863,7 +1863,7 @@ impl Timeline {
             sort(t);
             t.transitions.sort_by_key(|x| x.at);
         }
-        tl.audio_xfades.sort_by_key(|x| (x.track, x.at));
+        tl.audio_xfades.sort_by_key(|x| (x.track, x.at)); tl.carry_derived(self, picks, delta, &dest); // STRIAMOVECARRYROWS (SR9640): a hop keeps the derived fade it unpaired
         tl.validate()?;
         Ok(tl)
     }
@@ -1913,8 +1913,8 @@ impl Timeline {
 // `validate` stays the one gate. Owed: NLE-MOVE-CARRY-DERIVED-ROWS (`move_hop`'s delta), NLE-MOVE-CARRY-DERIVED-NOTE.
 impl Timeline {
     /// After `move_riding` moved `picks` (indices into `before`) by `delta`: write the derived crossfade of every
-    /// surviving audio cut the move unpaired as an explicit Linear record; see the block comment.
-    fn carry_derived(&mut self, before: &Timeline, picks: &[(usize, usize)], delta: i64) {
+    /// surviving audio cut the move unpaired as an explicit Linear record; see the block comment. `rows`: where each track's picks landed (`move_hop`), empty for `move_riding`.
+    fn carry_derived(&mut self, before: &Timeline, picks: &[(usize, usize)], delta: i64, rows: &[Option<usize>]) {
         for (ti, t) in before.tracks.iter().enumerate().filter(|(_, t)| t.kind == Kind::Audio) {
             for ci in 1..t.clips.len() {
                 let Some(x) = before.crossfade_of(&t.clips, ci) else { continue };
@@ -1926,13 +1926,21 @@ impl Timeline {
                     (true, true) => x.at.saturating_add(delta),
                     _ => continue,
                 };
-                let Some(ni) = self.tracks.get(ti).and_then(|n| n.clips.iter().position(|c| c.at == at)) else { continue };
-                if self.crossfade_of(&self.tracks[ti].clips, ni).is_some() {
+                let nt = if picks.contains(&(ti, ci)) { rows.get(ti).copied().flatten().unwrap_or(ti) } else { ti }; // STRIAMOVECARRYROWS (SR9640)
+                let Some(ni) = self.tracks.get(nt).and_then(|n| n.clips.iter().position(|c| c.at == at)) else { continue };
+                if self.crossfade_of(&self.tracks[nt].clips, ni).is_some() {
                     continue;
                 }
-                self.audio_xfades.push(AudioXfade { track: ti, at, dur: x.dur, curve: Curve::Linear });
+                self.audio_xfades.push(AudioXfade { track: nt, at, dur: x.dur, curve: Curve::Linear });
             }
         }
         self.audio_xfades.sort_by_key(|r| (r.track, r.at));
     }
 }
+
+// ---- STRIAMOVECARRYROWS (LEDGER SR9640): the cross-row move keeps the derived crossfade (named tail block) ----
+// SR9616's `carry_derived` is widened in place by ONE parameter, `rows` (`move_hop`'s track map `dest`: where each
+// track's picks land; empty = every pick stays on its own track). `move_riding` passes `&[]`; `move_hop` (the drag across
+// rows, `clips-to`, `clips-up` / `clips-down`) calls it on its record sort line before its one `validate`, so a hop that
+// unpairs a surviving audio cut's derived fade keeps it as an explicit Linear record on the cut's landing track. A hop
+// with no delta never breaks a pairing (`crossfade_of` reads every video track), so it writes nothing there. No new fn.
