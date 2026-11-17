@@ -360,6 +360,7 @@ pub struct Timeline {
     /// NLE5DRANGESAVE (SR723): the export range's in / out marks (ticks; either may be unset), kept in the EDL as `* UNA MARK`.
     pub marks: (Option<i64>, Option<i64>),
     pub markers: Vec<Marker>, pub export_presets: Vec<ExportPreset>, // STRIAEXPORTPRESET (SR9198): named export requests in save order, names unique; edl keeps them as `* UNA EXPORT` (file tail); STRIAMARKERS (SR835): the named markers, sorted by `at`, one per tick; edl keeps them as `* UNA MARKER` (file tail)
+    pub source_mon: Option<(String, i64)>, // STRIASOURCEKEPT (SR9206): the saved source monitor (reel verbatim, source tick), `* UNA SOURCEMON` (edl.rs / editor.rs tails)
 }
 
 /// How [`Timeline::place`] makes room.
@@ -480,7 +481,7 @@ pub trait SourceIndex {
 impl Timeline {
     /// An empty timeline at an integer frame rate (one tick = one frame).
     pub fn new(fps: u32) -> Timeline {
-        Timeline { tb: Timebase { num: 1, den: fps.max(1) as u64 }, sources: Vec::new(), tracks: Vec::new(), audio_xfades: Vec::new(), marks: (None, None), markers: Vec::new(), export_presets: Vec::new() }
+        Timeline { tb: Timebase { num: 1, den: fps.max(1) as u64 }, sources: Vec::new(), tracks: Vec::new(), audio_xfades: Vec::new(), marks: (None, None), markers: Vec::new(), export_presets: Vec::new(), source_mon: None }
     }
     /// The frame rate when the time base is `1/n`.
     pub fn fps(&self) -> Option<u32> {

@@ -7085,3 +7085,83 @@ impl EditorState {
         }
     }
 }
+
+// ---- STRIASOURCEKEPT (LEDGER SR9206): the source monitor kept on the document (named tail block) ----
+// The loaded monitor (reel and source playhead) rides the document as `Timeline::source_mon` (`* UNA SOURCEMON`, edl.rs
+// tail). The HOST face writes it at save ([`EditorState::keep_source_mon`]) and restores it at its own open
+// ([`EditorState::open_source_mon`], THE load road, so the reel's kept marks come with it). Loading, stepping or playing
+// the monitor does not touch the field, so it does not dirty the document. [`EditorState::open`] restores nothing: the
+// kernel Player opens through it and shows no monitor (it keeps the line verbatim through its own save).
+
+impl EditorState {
+    /// The document's saved monitor set from the loaded one: `(reel, source playhead)`, or none when nothing is loaded.
+    pub fn keep_source_mon(&mut self) {
+        let mon = self.source.as_ref().and_then(|m| self.timeline.source(m.src).map(|s| (s.reel.clone(), m.at)));
+        self.timeline.source_mon = mon;
+    }
+    /// The document's saved monitor loaded (no saved monitor: nothing, `Ok`). An unknown reel: `EditError::NoSource`; a
+    /// tick at or past the reel's end: `EditError::OutOfSource`; on a refusal nothing is loaded. Pushes nothing.
+    pub fn open_source_mon(&mut self) -> Result<(), EditError> {
+        let Some((reel, t)) = self.timeline.source_mon.clone() else { return Ok(()) };
+        let s = self.timeline.source_by_reel(&reel).ok_or(EditError::NoSource)?;
+        if t < 0 || t >= s.duration {
+            return Err(EditError::OutOfSource);
+        }
+        let id = s.id;
+        self.load_source_at(id, t, &[])
+    }
+}
+
+#[cfg(test)]
+mod striasourcekept_tests {
+    use super::*;
+    use crate::{Kind, SourceId};
+
+    /// A 0..20 at 0 on V1; A (50 ticks) and B (40 ticks).
+    fn state() -> EditorState {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        tl.add_source("B", 40);
+        tl.add_track(Kind::Video);
+        tl.tracks[0].clips = alloc::vec![Clip::new(a, 0, 20, 0)];
+        EditorState::new(tl)
+    }
+
+    /// The loaded monitor written as (reel, tick); unloaded: none; loading and stepping alone leave the field alone.
+    #[test]
+    fn striasourcekept_keep_writes_the_loaded_monitor() {
+        let mut st = state();
+        for v in ["source B", "src-next", "src-next", "src-next"] {
+            assert_eq!(st.verb(v), Some(Ok(())), "{v}");
+        }
+        assert_eq!(st.timeline.source_mon, None, "a monitor change does not touch the document");
+        st.keep_source_mon();
+        assert_eq!(st.timeline.source_mon, Some((alloc::string::String::from("B"), 3)));
+        assert_eq!(st.verb("unload"), Some(Ok(())));
+        st.keep_source_mon();
+        assert_eq!(st.timeline.source_mon, None);
+        assert_eq!(st.undo_depth(), 0);
+    }
+
+    /// The saved monitor reopens B at its tick with B's kept marks and pushes nothing; refusals load nothing.
+    #[test]
+    fn striasourcekept_open_restores_or_refuses() {
+        let mut tl = state().timeline.set_source_marks(SourceId(1), (Some(2), None)).unwrap();
+        tl.source_mon = Some((alloc::string::String::from("B"), 7));
+        let mut st = EditorState::new(tl.clone());
+        assert_eq!(st.source, None, "EditorState::new / open restore nothing (the kernel Player's road)");
+        assert_eq!(st.open_source_mon(), Ok(()));
+        assert_eq!(st.source.as_ref().map(|m| (m.src, m.at, m.marks)), Some((SourceId(1), 7, (Some(2), None))));
+        assert_eq!((st.timeline.clone(), st.undo_depth()), (tl.clone(), 0));
+        for (mon, e) in [(("Z", 1), EditError::NoSource), (("B", 40), EditError::OutOfSource)] {
+            let mut tl = tl.clone();
+            tl.source_mon = Some((alloc::string::String::from(mon.0), mon.1));
+            let mut st = EditorState::new(tl.clone());
+            assert_eq!(st.open_source_mon(), Err(e));
+            assert_eq!((st.source.clone(), st.timeline.clone()), (None, tl), "nothing loaded, the document unchanged");
+        }
+        let mut none = state();
+        assert_eq!(none.open_source_mon(), Ok(()));
+        assert_eq!(none.source, None);
+    }
+}
