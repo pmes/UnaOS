@@ -4480,3 +4480,24 @@ fn striapastespare_face_paste_spare() {
     assert!(VERBS.iter().position(|w| *w == "help").is_some_and(|h| p < h));
     println!("striapastespare: empty refused, A laid at 40, overlap refused, over carves, x and empty refused");
 }
+// ---- STRIAPASTEINSERTSYNC (LEDGER SR9610): paste-insert sync through the face (named tail block) ----
+
+/// B copied off V1 and laid at 12 with `paste-insert sync` through `Face::verb` (it falls through to THE editor
+/// dispatch): V1 ripples as `paste-insert`, A1 (not pasted onto) opens the same 10-tick gap at 12; one undo step, dirty.
+#[test]
+fn striapasteinsertsync_face_paste_insert_sync() {
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl.clone(), src);
+    face.state.select(0, 1).unwrap();
+    assert!(face.verb("copy"));
+    face.state.seek(12);
+    assert!(face.verb("paste-insert sync"));
+    assert_eq!(face.last_error.clone(), None);
+    let spans = |t: usize, face: &Face| face.state.timeline.tracks[t].clips.iter().map(|c| (c.src_in, c.src_out, c.at)).collect::<Vec<_>>();
+    assert_eq!(spans(0, &face), vec![(13, 23, 0), (0, 2, 10), (0, 10, 12), (2, 10, 22), (23, 33, 35)]);
+    assert_eq!(spans(1, &face), vec![(13, 23, 0), (0, 2, 10), (2, 10, 22), (23, 33, 35)], "the other track opens the same gap");
+    assert_eq!((face.state.undo_depth(), face.dirty()), (1, true));
+    assert!(face.verb("undo"));
+    assert_eq!(face.state.timeline, tl);
+    println!("striapasteinsertsync: V1 and A1 both pushed on by 10 at 12, one undo step");
+}

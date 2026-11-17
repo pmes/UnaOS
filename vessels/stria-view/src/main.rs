@@ -185,7 +185,7 @@ fn token(face: &Face, tok: &str) -> Option<Vec<SMessage>> {
         }
         ["wheel", n] => SMessage::BrowserScroll(0.0, -nle_face::WHEEL_STEP * px(n)?, 0),
         [v] if nle_face::VERBS.contains(v) => SMessage::Input { target: SURFACE.into(), text: v.to_string() },
-        [w @ ("kind" | "ease" | "opacity" | "opacity-key" | "copy-here" | "clipboard-info" | "clipboard-clear" | "paste-spare"), arg] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {arg}") }, // STRIAPASTESPARE (SR9588): `paste-spare:insert`, `paste-spare:over`; STRIACLIPBOARDSPAREINFO (SR9567): `clipboard-info:spare`, `clipboard-clear:spare`; STRIAPASTEHERE (SR9318): `copy-here:insert`; STRIAOPACITYKEYSFACE (SR9085): `opacity-key:40`; STRIAOPACITYFACE (SR898): `opacity:50`; NLETRANSITIONFACE (SR691): `kind:W007`, `ease:in`
+        [w @ ("kind" | "ease" | "opacity" | "opacity-key" | "copy-here" | "clipboard-info" | "clipboard-clear" | "paste-spare" | "paste-insert"), arg] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {arg}") }, // STRIAPASTEINSERTSYNC (SR9610): `paste-insert:sync`, `paste-spare:insert sync`; STRIAPASTESPARE (SR9588): `paste-spare:insert`, `paste-spare:over`; STRIACLIPBOARDSPAREINFO (SR9567): `clipboard-info:spare`, `clipboard-clear:spare`; STRIAPASTEHERE (SR9318): `copy-here:insert`; STRIAOPACITYKEYSFACE (SR9085): `opacity-key:40`; STRIAOPACITYFACE (SR898): `opacity:50`; NLETRANSITIONFACE (SR691): `kind:W007`, `ease:in`
         ["help"] => SMessage::Input { target: SURFACE.into(), text: "help".into() }, // NLE5DKEYSHELP (SR744) / NLE5DKEYSHELPBUTTON (SR765): the keys help word and button
         _ => return None,
     };
@@ -1466,5 +1466,27 @@ mod striapastespare_tests {
         let p = words.iter().position(|w| w == "paste-spare").expect("paste-spare");
         assert!(p < words.iter().position(|w| w == "help").expect("help"));
         println!("striapastespare witness: B laid at 35 from the spare, overlap / x / empty refused by name");
+    }
+}
+// ---- STRIAPASTEINSERTSYNC (LEDGER SR9610): the `paste-insert:sync` `--do` word (named tail block) ----
+
+#[cfg(test)]
+mod striapasteinsertsync_tests {
+    use super::*;
+
+    /// `paste-insert:sync` is the word `paste-insert sync`; `at:12:0,copy,ruler:12,paste-insert:sync` lays B at 12 on V1
+    /// rippling it and opens the same gap on A1 (one undo step, no error).
+    #[test]
+    fn striapasteinsertsync_witness_paste_insert_sync_token() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let msgs = token(&face, "paste-insert:sync").expect("paste-insert:sync is a token");
+        assert!(matches!(msgs.as_slice(), [SMessage::Input { text, .. }] if text == "paste-insert sync"));
+        let errors = drive(&mut face, "at:12:0,copy,ruler:12,paste-insert:sync");
+        assert!(errors.is_empty(), "{errors:?}");
+        let a1: Vec<(i64, i64, i64)> = face.state.timeline.tracks[1].clips.iter().map(|c| (c.src_in, c.src_out, c.at)).collect();
+        assert_eq!(a1, vec![(13, 23, 0), (0, 2, 10), (2, 10, 22), (23, 33, 35)]);
+        assert_eq!(face.state.undo_depth(), 1);
+        println!("striapasteinsertsync witness: V1 and A1 both pushed on by 10 at 12");
     }
 }

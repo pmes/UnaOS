@@ -1798,3 +1798,45 @@ impl Timeline {
         self.paste_as(items, None)
     }
 }
+
+// ---- STRIAPASTEINSERTSYNC (LEDGER SR9610): the sync gaps of paste-insert (named tail block) ----
+// NLE-PASTE-INSERT-SYNC. `paste-insert sync` lays the clipboard through SR896's ONE walk in `Mode::Insert`, then on every
+// track NOT pasted onto (video and audio alike) opens the same gap at the paste's tick `a` (its earliest item) of length
+// `L` (the largest per-track total of pasted lengths), so later content on every track moves together. The gap is
+// `place`'s Insert arm body ([`open_gap`]: split what spans `a`, push the rest on); then THE retarget
+// (`retarget_transitions`, which runs `retarget_audio_xfades`) and THE gate `validate`: a cut after `a` moves with its
+// clips, a cut exactly at `a` is refused `EditError::Transition` by name and the whole paste with it.
+// Owed NLE-PLACE-OPEN-GAP: `place`'s Insert arm calls `open_gap` (the arm is a trunk line the cloud tip has moved).
+
+/// STRIAPASTEINSERTSYNC: the body of [`Timeline::place`]'s `Mode::Insert` arm: split the clip strictly spanning `at`
+/// (if any) and push every clip from `at` on later by `len`.
+fn open_gap(t: &mut Track, at: i64, len: i64) {
+    split_at(t, at);
+    for c in t.clips.iter_mut().filter(|c| c.at >= at) {
+        c.at += len;
+    }
+}
+
+impl Timeline {
+    /// The pasted value `self` with the same gap opened on every track no item of `items` lands on: at the earliest
+    /// item's tick, as long as the largest per-track total of pasted lengths. None `EditError::NoClip`; a transition
+    /// whose cut the gap breaks `Transition`; anything `validate` refuses.
+    pub fn sync_gaps(&self, items: &[(usize, Kind, Clip)]) -> Result<Timeline, EditError> {
+        let at = items.iter().map(|e| e.2.at).min().ok_or(EditError::NoClip)?;
+        let len = items.iter().map(|e| items.iter().filter(|f| f.0 == e.0).map(|f| f.2.len()).sum::<i64>()).max().unwrap_or(0);
+        let mut tl = self.clone();
+        for (k, t) in tl.tracks.iter_mut().enumerate() {
+            if !items.iter().any(|e| e.0 == k) {
+                open_gap(t, at, len);
+            }
+        }
+        tl.retarget_transitions(self)?;
+        tl.validate()?;
+        Ok(tl)
+    }
+
+    /// `paste_as(items, Some(Mode::Insert))` then [`Timeline::sync_gaps`]: ONE edit, all-or-nothing.
+    pub fn paste_insert_sync(&self, items: &[(usize, Kind, Clip)]) -> Result<Timeline, EditError> {
+        self.paste_as(items, Some(Mode::Insert))?.sync_gaps(items)
+    }
+}

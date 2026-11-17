@@ -590,3 +590,33 @@ fn striapasteinsert_paste_as_refusals_by_name() {
     }
     assert_eq!(tl, before);
 }
+
+// ---- STRIAPASTEINSERTSYNC (LEDGER SR9610): paste_insert_sync opens the same gap on every other track (named tail block) ----
+#[test]
+fn striapasteinsertsync_sync_gaps_open_every_other_track() {
+    let (mut tl, a, b) = base(); // V1: A[0,10)@0 B[20,30)@10
+    tl.tracks[1].clips = vec![Clip::new(a, 0, 20, 0)];
+    let one = (0, Kind::Video, Clip::new(b, 40, 45, 5));
+    let plain = tl.paste_as(&[one], Some(Mode::Insert)).unwrap();
+    assert_eq!(plain.tracks[1], tl.tracks[1], "the plain paste-insert ripples only the pasted track");
+    let p = tl.paste_insert_sync(&[one]).unwrap();
+    assert_eq!(p.tracks[0], plain.tracks[0], "the pasted track exactly as paste-insert");
+    assert_eq!(p.tracks[1].clips, vec![Clip::new(a, 0, 5, 0), Clip::new(a, 5, 20, 10)], "split at 5 and pushed on by 5");
+    // uneven totals: the untouched track moves by the largest pasted total
+    tl.add_track(Kind::Video);
+    tl.tracks[2].clips = vec![Clip::new(b, 0, 20, 0)];
+    let q = tl.paste_insert_sync(&[one, (1, Kind::Audio, Clip::new(a, 50, 53, 5))]).unwrap();
+    assert_eq!(q.tracks[2].clips, vec![Clip::new(b, 0, 5, 0), Clip::new(b, 5, 20, 10)]);
+}
+
+#[test]
+fn striapasteinsertsync_refuses_a_transition_at_the_tick_whole() {
+    let (tl, a, _) = base();
+    let tl = tl.add_transition(0, 10, timeline_core::TransitionKind::Dissolve, 4).unwrap();
+    let item = (1, Kind::Audio, Clip::new(a, 0, 5, 10));
+    assert!(tl.paste_as(&[item], Some(Mode::Insert)).is_ok(), "the plain form leaves V1's cut alone");
+    assert_eq!(tl.paste_insert_sync(&[item]), Err(EditError::Transition), "the gap would break V1's cut at 10");
+    assert_eq!(tl.paste_insert_sync(&[]), Err(EditError::NoClip));
+    let later = (1, Kind::Audio, Clip::new(a, 0, 5, 2));
+    assert_eq!(tl.paste_insert_sync(&[later]).unwrap().tracks[0].transitions[0].at, 15, "a later cut moves with its clips");
+}
