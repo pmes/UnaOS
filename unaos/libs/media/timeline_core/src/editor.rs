@@ -571,7 +571,7 @@ impl EditorState {
     }
     /// The `mark` words of [`EditorState::verb`].
     fn marks_verb(&mut self, v: &str) -> Result<(), EditError> {
-        let (ph, (a, b)) = (self.playhead, self.timeline.marks);
+        if let Some(r) = self.source_marks_verb(v) { return r; } let (ph, (a, b)) = (self.playhead, self.timeline.marks); // STRIASOURCEMEMORY (SR9129): with a source loaded the mark words mark the source (file tail)
         match mark_words(v) {
             Some(Some(Edge::In)) => self.set_marks((Some(ph), b)),
             Some(Some(Edge::Out)) => self.set_marks((a, Some(ph))),
@@ -6348,5 +6348,55 @@ mod striakhelp_tests {
         }
         assert_eq!(help_phrase("split"), "split the clip at the playhead");
         assert_eq!(help_phrase("zoom0"), "zoom to the default");
+// ---- STRIASOURCEMEMORY (LEDGER SR9129): the mark words mark the loaded source (named tail block) ----
+// While a source is loaded, `mark in` / `mark out` set the SOURCE's mark at the source playhead (`source_mark`: keeps the
+// other, in not before out `EditError::Marks`) and `mark clear` clears both source marks: session state, no commit, no undo
+// step, no dirty. Nothing loaded (the kernel Player never loads one): the export marks, as before.
+
+impl EditorState {
+    /// The `mark` words while a source is loaded; `None` with nothing loaded or for any other word.
+    fn source_marks_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
+        self.source.as_ref()?;
+        Some(match mark_words(v)? {
+            Some(edge) => self.source_mark(edge),
+            None => {
+                if let Some(m) = self.source.as_mut() {
+                    m.marks = (None, None);
+                }
+                Ok(())
+            }
+        })
+    }
+}
+
+#[cfg(test)]
+mod striasourcememory_tests {
+    use super::*;
+    use crate::Kind;
+
+    /// With B loaded the mark words mark B at the source playhead (no commit); unloaded they are the export marks again.
+    #[test]
+    fn striasourcememory_mark_words_mark_the_loaded_source() {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        tl.add_source("B", 40);
+        tl.add_track(Kind::Video);
+        tl.tracks[0].clips = alloc::vec![Clip::new(a, 0, 20, 0)];
+        let mut st = EditorState::new(tl);
+        st.seek(7);
+        assert_eq!(st.verb("source B"), Some(Ok(())));
+        assert_eq!(st.source_seek(2), Ok(()));
+        assert_eq!(st.verb("mark in"), Some(Ok(())));
+        assert_eq!(st.source_seek(5), Ok(()));
+        assert_eq!(st.verb("mark out"), Some(Ok(())));
+        assert_eq!(st.source.as_ref().map(|m| m.marks), Some((Some(2), Some(5))));
+        assert_eq!(st.source_seek(6), Ok(()));
+        assert_eq!(st.verb("mark in"), Some(Err(EditError::Marks)));
+        assert_eq!(st.verb("mark clear"), Some(Ok(())));
+        assert_eq!(st.source.as_ref().map(|m| m.marks), Some((None, None)));
+        assert_eq!((st.timeline.marks, st.undo_depth()), ((None, None), 0));
+        assert_eq!(st.verb("unload"), Some(Ok(())));
+        assert_eq!(st.verb("mark in"), Some(Ok(())));
+        assert_eq!((st.timeline.marks, st.undo_depth()), ((Some(7), None), 1));
     }
 }

@@ -1650,7 +1650,7 @@ impl Face {
         if role == Role::Bin { return self.paint_bin(); } let l = self.layout_for(role).with_message(self.labels.is_some()); self.wave_fill(); // STRIAINFOREELSTRIP (SR747): the message row of its own (timeline_core view.rs tail); STRIAPROJECTBIN (SR885): the bin's own painter (file tail)
         let shown = self.drag_shown.get(self.drag.as_ref(), &self.state).or_else(|| self.crop_drag.as_ref().and_then(|d| d.shown(&self.state)).map(Arc::new)).or_else(|| self.xform_drag.as_ref().and_then(|d| d.shown(&self.state)).map(Arc::new)); self.slip_refresh(role, shown.as_deref()); // STRIAPERFDRAGSHOWN (SR936): the drag preview replayed only when the drag or the state it reads changes (timeline_core view.rs tail); STRIACROPMORE (SR960): a live crop drag shows its clip uncropped (timeline_core view.rs tail); STRIAXFORMTHREE (SR9033): a live placement drag shows its clip at the dragged rect (timeline_core view.rs tail); STRIASLIPVIEW (SR858): a Slip drag's first / last frame pair (file tail)
         let st = shown.as_deref().unwrap_or(&self.state); self.peaks.thumbs.fill(&st.timeline, &self.sources, l); // STRIATHUMBNAILS (SR839): the visible video heads decoded before the paint, THUMBS_PER_PAINT / THUMB_BUDGET_MS at most (file tail)
-        if role != Role::Tracks && !self.pcache.taken(self.play.take_still(&mut self.still, st.shown_tick(), shown.is_none() || scrubbing(&self.drag)) && self.slip_view().is_none()) && !self.pcache.hit(&st.timeline, st.playhead) { // NLEPLAYAUDIO (SR676): a played tick's paint shows its own render; STRIAAUDIOSCRUB (SR865): and a scrub step's, under its live Scrub drag; STRIAPERFPREVIEWCACHE (SR918): an unchanged (timeline, playhead) keeps the still (file tail); STRIASOURCEPLAY (SR9080): keyed on the source playhead while loaded
+        if role != Role::Tracks && !self.pcache.taken(self.play.take_still_of(st.source.as_ref().map(|m| m.src), &mut self.still, st.shown_tick(), shown.is_none() || scrubbing(&self.drag)) && self.slip_view().is_none()) && !self.pcache.hit(&st.timeline, st.playhead) { // NLEPLAYAUDIO (SR676): a played tick's paint shows its own render; STRIAAUDIOSCRUB (SR865): and a scrub step's, under its live Scrub drag; STRIAPERFPREVIEWCACHE (SR918): an unchanged (timeline, playhead) keeps the still (file tail); STRIASOURCEPLAY (SR9080): keyed on the source playhead while loaded; STRIASOURCEMEMORY (SR9129): the still of the memory it shows (file tail)
             self.still = match preview_shown(st, &self.sources) { // STRIASOURCEVIEWER (SR9045): a loaded source shows through the same frame road (file tail)
                 Ok(s) => s,
                 Err(e) => {
@@ -1821,6 +1821,7 @@ struct PlayAudio {
     next: Option<i64>,
     shown: Option<i64>,
     pending: Option<(i64, Option<Still>)>,
+    source_mem: PlayMemory, // STRIASOURCEMEMORY (SR9129): the source playhead's play memory, swapped in with the reel (file tail)
     renders: u64,
     pushed: u64,
     run_base: u64,
@@ -2306,7 +2307,7 @@ impl Face {
             "out" => false,
             _ => return None,
         };
-        let ph = match arg.map(|a| timeline_core::edl::tc_entry(a, &self.state.timeline)) { None => self.state.playhead, Some(Ok(t)) => t, Some(Err(m)) => { self.last_error = Some(format!("{v}: {m}")); return Some(true); } }; // STRIADROPFRAMEFACE (SR9078): `in` / `out <timecode|frames>` marks at the typed tick (file tail)
+        if let Some(r) = self.source_in_out(v) { return Some(r); } let ph = match arg.map(|a| timeline_core::edl::tc_entry(a, &self.state.timeline)) { None => self.state.playhead, Some(Ok(t)) => t, Some(Err(m)) => { self.last_error = Some(format!("{v}: {m}")); return Some(true); } }; // STRIADROPFRAMEFACE (SR9078): `in` / `out <timecode|frames>` marks at the typed tick (file tail); STRIASOURCEMEMORY (SR9129): with a source loaded `in` / `out` mark the source (file tail)
         let (a, b) = self.state.timeline.marks; let (mine, other) = if is_in { (a, b) } else { (b, a) }; // NLE5DRANGESAVE (SR723): the marks are the timeline's
         let set = if mine == Some(ph) && arg.is_none() { // STRIADROPFRAMEFACE (SR9078): a typed timecode always sets
             None
@@ -10515,6 +10516,7 @@ impl Face {
     /// playhead (no source loaded in it, so it does not come back here), the hover dwell kept as it was; the editor is
     /// swapped back and the source playhead set to where the tick left the reel. `None` when nothing is loaded.
     fn source_tick(&mut self) -> Option<bool> {
+        let outer = self.swap_reel(inner); // STRIASOURCEMEMORY (SR9129): the editor and the play memory swap together
         let hover = self.hover_ticks;
         let (r, got) = self.on_source_reel(|f| f.tick())?; // STRIASOURCESCRUB (SR9114): the one reel swap (file tail)
         self.hover_ticks = hover;
@@ -12069,7 +12071,7 @@ impl Face {
         let outer = std::mem::replace(&mut self.state, inner);
         let r = f(self);
         let got = self.state.playhead;
-        self.state = outer;
+        let _ = self.swap_reel(outer);
         Some((r, got))
     }
     /// STRIAAUDIOSCRUB's `scrub_burst` for a source step off source tick `prev`, over the reel; a refusal it recorded for
@@ -12608,5 +12610,165 @@ impl Face {
         }
         let step = timeline_core::schedule::schedule(&st.timeline, ph..ph + 1, &*self.sources).ok().and_then(|v| v.into_iter().find(|s| s.kind == Kind::Video));
         view::paint_stack(px, l, vo(self.order), &st.timeline, step.as_ref())
+
+// ---- STRIASOURCEMEMORY (LEDGER SR9129): the play memory per playhead; the mark words mark the loaded source (named tail block) ----
+// The play road's memory (`PlayAudio::next` / `shown` / `pending`) belongs to the playhead it played: `PlayAudio`'s own
+// fields are the TIMELINE playhead's, [`PlayMemory`] in `PlayAudio::source_mem` the SOURCE playhead's. [`Face::swap_reel`]
+// is THE reel swap (the editor AND the memory, always together; `source_tick` calls it for both swaps), so a source play
+// followed by a timeline play at the same tick (or the other way) starts from its own memory: no skipped tick, and a run
+// that does not continue its own resets the meters and flushes the ring. The paint takes the still of the memory it shows
+// ([`PlayAudio::take_still_of`]). A memory is the reel's it was played on: a different reel loaded starts a fresh one.
+// While a source is loaded the face's `in` / `out` ([`Face::source_in_out`]) go through timeline_core's `mark in` /
+// `mark out`, which mark the source (editor.rs tail STRIASOURCEMEMORY): no commit, no undo step, no dirty.
+
+/// One playhead's play memory: the reel it was played on (`None`: never played), and `PlayAudio`'s three fields.
+#[derive(Default)]
+struct PlayMemory {
+    src: Option<timeline_core::SourceId>,
+    next: Option<i64>,
+    shown: Option<i64>,
+    pending: Option<(i64, Option<Still>)>,
+}
+
+impl PlayAudio {
+    /// The play memory in use swapped with `source_mem` (twice: as it was).
+    fn swap_memory(&mut self) {
+        std::mem::swap(&mut self.next, &mut self.source_mem.next);
+        std::mem::swap(&mut self.shown, &mut self.source_mem.shown);
+        std::mem::swap(&mut self.pending, &mut self.source_mem.pending);
+    }
+    /// [`PlayAudio::take_still`] from the memory of the playhead the paint shows: `src` loaded, the source memory's (only
+    /// when it was played on that reel), else the timeline's. The other memory's pending still is dropped (a pending still
+    /// lives until the next paint).
+    fn take_still_of(&mut self, src: Option<timeline_core::SourceId>, into: &mut Option<Still>, playhead: i64, live: bool) -> bool {
+        let Some(s) = src else {
+            self.source_mem.pending = None;
+            return self.take_still(into, playhead, live);
+        };
+        self.pending = None;
+        if self.source_mem.src != Some(s) {
+            self.source_mem.pending = None;
+            return false;
+        }
+        self.swap_memory();
+        let r = self.take_still(into, playhead, live);
+        self.swap_memory();
+        r
+    }
+}
+
+impl Face {
+    /// THE reel swap: `st` becomes the editor and the old one is returned, the play memory swapped with it. Entering (the
+    /// editor going out has a source loaded) a memory played on another reel is reset for the loaded one first.
+    fn swap_reel(&mut self, st: EditorState) -> EditorState {
+        if let Some(src) = self.state.source.as_ref().map(|m| m.src) {
+            if self.play.source_mem.src != Some(src) {
+                self.play.source_mem = PlayMemory { src: Some(src), ..PlayMemory::default() };
+            }
+        }
+        self.play.swap_memory();
+        std::mem::replace(&mut self.state, st)
+    }
+    /// The face's `in` / `out` while a source is loaded: timeline_core's `mark in` / `mark out` (the loaded source's mark
+    /// at the source playhead); a refusal is `last_error` `"<word>: <error>"`. `None` with nothing loaded.
+    fn source_in_out(&mut self, v: &str) -> Option<bool> {
+        self.state.source.as_ref()?;
+        let w = if v == "in" { "mark in" } else { "mark out" };
+        if let Some(Err(e)) = self.state.verb(w) {
+            self.last_error = Some(format!("{v}: {e}"));
+        }
+        Some(true)
+    }
+}
+
+#[cfg(test)]
+mod striasourcememory_tests {
+    use super::*;
+
+    fn plain() -> Face {
+        let (tl, src) = synth_fixture();
+        Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false)
+    }
+
+    fn src_at(f: &Face) -> Option<i64> {
+        f.state.source.as_ref().map(|m| m.at)
+    }
+
+    /// B played to 2 and paused, unloaded, the timeline played from 2: its first tick renders 2 (not 3).
+    #[test]
+    fn striasourcememory_timeline_play_after_source_play_skips_nothing() {
+        let mut f = plain();
+        assert!(f.verb("source B") && f.verb("play"));
+        for _ in 0..3 {
+            assert!(f.tick());
+            f.paint();
+        }
+        assert_eq!(src_at(&f), Some(2));
+        assert!(f.verb("play") && f.verb("unload"));
+        f.state.seek(2);
+        assert!(f.verb("play") && f.tick());
+        assert_eq!((f.state.playhead, f.played().renders), (2, 4), "the timeline's first played tick is shown at 2");
+        f.paint();
+        assert_eq!(f.still().cloned(), preview(&f.state.timeline, &f.sources, 2).unwrap());
+        assert!(f.last_error.is_none(), "{:?}", f.last_error);
+    }
+
+    /// The timeline played to 2 and paused, B loaded at 2 and played: its first tick renders B's 2 (not 3); the timeline's
+    /// memory comes back after unload (a played tick there continues from 2 to 3).
+    #[test]
+    fn striasourcememory_source_play_after_timeline_play_skips_nothing() {
+        let mut f = plain();
+        assert!(f.verb("play"));
+        for _ in 0..3 {
+            assert!(f.tick());
+            f.paint();
+        }
+        assert_eq!(f.state.playhead, 2);
+        assert!(f.verb("play") && f.verb("source B"));
+        assert_eq!(f.state.source_seek(2), Ok(()));
+        assert!(f.verb("play") && f.tick());
+        assert_eq!(src_at(&f), Some(2), "the source's first played tick is shown at 2");
+        f.paint();
+        assert_eq!(f.still().cloned(), preview(&f.state.source_reel().unwrap(), &f.sources, 2).unwrap());
+        assert!(f.verb("play") && f.verb("unload") && f.verb("play") && f.tick());
+        assert_eq!(f.state.playhead, 3, "the timeline's own memory: 2 was shown, so it steps on");
+    }
+
+    /// A source tick's still not yet painted is not the timeline's after unload: the paint renders the timeline's frame and
+    /// both memories' pending stills are gone.
+    #[test]
+    fn striasourcememory_unpainted_source_still_is_not_the_timelines() {
+        let mut f = plain();
+        assert!(f.verb("source B") && f.verb("play") && f.tick());
+        assert!(f.verb("play") && f.verb("unload"));
+        assert_eq!(f.state.playhead, 0);
+        f.paint();
+        assert_eq!(f.still().cloned(), preview(&f.state.timeline, &f.sources, 0).unwrap());
+        assert!(f.play.pending.is_none() && f.play.source_mem.pending.is_none());
+    }
+
+    /// With B loaded, `in` / `out` and the keys `I` / `O` / `X` mark B at the source playhead (the timeline's marks, undo
+    /// and dirty untouched); a refused mark is named; unloaded they are the timeline's again.
+    #[test]
+    fn striasourcememory_mark_words_mark_the_loaded_source() {
+        let mut f = plain();
+        f.state.seek(7);
+        let text = |f: &mut Face, k: &str| assert!(f.on(&SMessage::BrowserText(k.into())), "{k}");
+        assert!(f.verb("source B") && f.verb("src-next") && f.verb("in"));
+        assert!(f.verb("src-next") && f.verb("src-next") && f.verb("out"));
+        assert_eq!(f.state.source.as_ref().map(|m| m.marks), Some((Some(1), Some(3))));
+        assert!(f.verb("src-next"));
+        text(&mut f, "I");
+        assert_eq!(f.last_error.take(), Some(format!("mark in: {}", EditError::Marks)), "in not before out");
+        text(&mut f, "O");
+        assert_eq!(f.state.source.as_ref().map(|m| m.marks), Some((Some(1), Some(4))));
+        text(&mut f, "X");
+        assert_eq!(f.state.source.as_ref().map(|m| m.marks), Some((None, None)));
+        assert!(f.verb("out") && f.verb("src-prev") && f.verb("in"));
+        assert_eq!(f.state.source.as_ref().map(|m| m.marks), Some((Some(3), Some(4))));
+        assert!(f.last_error.is_none(), "{:?}", f.last_error);
+        assert_eq!((f.marks(), f.state.undo_depth(), f.dirty()), ((None, None), 0, false));
+        assert!(f.verb("unload") && f.verb("in"));
+        assert_eq!((f.marks(), f.state.undo_depth()), ((Some(7), None), 1));
     }
 }
