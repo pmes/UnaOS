@@ -4014,3 +4014,34 @@ fn striaattrsclip_buttons_and_notes() {
     assert_eq!((face.last_error.take(), face.note.take().as_deref()), (None, Some("attrs-paste: gain onto 1 clip")));
     println!("striaattrsclip: copy note, paste note, empty-slot refusal by name");
 }
+
+// ---- STRIAATTRSCLIPKEYS (LEDGER SR9384): the GTK chords for the attrs clipboard words (named tail block) ----
+
+/// `Ctrl+Alt+1` / `Ctrl+Alt+2` are KEYS rows whose actions are the VERBS words `attrs-copy` / `attrs-paste`; the copy chord
+/// puts the copy note on the note road with no error, no undo step and a clean document; the paste chord pastes onto the
+/// newly selected clip with its note; the keys help names each chord with its phrase, not the bare word.
+#[test]
+fn striaattrsclipkeys_chords_copy_and_paste() {
+    use stria::nle_face::{EditorState, Face, KEYS, PixelOrder, VERBS, help_phrase, help_rows, synth_fixture};
+    for (k, w) in [("Ctrl+Alt+1", "attrs-copy"), ("Ctrl+Alt+2", "attrs-paste")] {
+        assert!(KEYS.contains(&(k, w)) && VERBS.contains(&w), "{k} {w}");
+    }
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.select(0, 1).unwrap();
+    assert!(face.on(&bandy::SMessage::BrowserKey("Ctrl+Alt+1".into())));
+    assert_eq!(face.last_error.take(), None);
+    assert!(face.note.take().is_some_and(|n| n.starts_with("attrs-copy:")));
+    assert!(!face.dirty(), "copy is not an edit");
+    assert_eq!(face.state.undo_depth(), 0);
+    face.state.select(0, 0).unwrap();
+    assert!(face.on(&bandy::SMessage::BrowserKey("Ctrl+Alt+2".into())));
+    assert_eq!(face.last_error.take(), None);
+    assert!(face.note.take().is_some_and(|n| n.starts_with("attrs-paste:")));
+    let rows = help_rows();
+    for (k, w) in [("Ctrl+Alt+1", "attrs-copy"), ("Ctrl+Alt+2", "attrs-paste")] {
+        assert!(rows.iter().any(|(keys, p)| *p == help_phrase(w) && keys.split(" / ").any(|x| x == k)), "{k} {w}");
+        assert_ne!(help_phrase(w), w, "{w} has a phrase");
+    }
+    println!("striaattrsclipkeys: Ctrl+Alt+1 copies, Ctrl+Alt+2 pastes, help names both");
+}

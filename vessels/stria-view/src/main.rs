@@ -185,7 +185,7 @@ fn token(face: &Face, tok: &str) -> Option<Vec<SMessage>> {
         }
         ["wheel", n] => SMessage::BrowserScroll(0.0, -nle_face::WHEEL_STEP * px(n)?, 0),
         [v] if nle_face::VERBS.contains(v) => SMessage::Input { target: SURFACE.into(), text: v.to_string() },
-        [w @ ("kind" | "ease" | "opacity" | "opacity-key"), arg] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {arg}") }, // STRIAOPACITYKEYSFACE (SR9085): `opacity-key:40`; STRIAOPACITYFACE (SR898): `opacity:50`; NLETRANSITIONFACE (SR691): `kind:W007`, `ease:in`
+        [w @ ("kind" | "ease" | "opacity" | "opacity-key" | "attrs-paste"), arg] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {arg}") }, // STRIAATTRSCLIPKEYS (SR9384): `attrs-paste:gain`; STRIAOPACITYKEYSFACE (SR9085): `opacity-key:40`; STRIAOPACITYFACE (SR898): `opacity:50`; NLETRANSITIONFACE (SR691): `kind:W007`, `ease:in`
         ["help"] => SMessage::Input { target: SURFACE.into(), text: "help".into() }, // NLE5DKEYSHELP (SR744) / NLE5DKEYSHELPBUTTON (SR765): the keys help word and button
         _ => return None,
     };
@@ -958,5 +958,25 @@ mod striaopacitykeysface_tests {
         assert_eq!(face.message_text().as_deref(), Some("opacity key cleared at 12"));
         assert_eq!(face.state.selected().map(|c| c.opacity_keys.is_empty()), Some(true));
         println!("striaopacitykeysface: buttons {:?}", &ids[n - 3..]);
+    }
+}
+
+// ---- STRIAATTRSCLIPKEYS (LEDGER SR9384): `--do attrs-paste:<family>` and the copy chord (named tail block) ----
+#[cfg(test)]
+mod striaattrsclipkeys_tests {
+    use super::*;
+
+    /// `--do at:12:0,attrs-copy,attrs-paste:gain` copies the clicked clip's attributes and pastes the gain family back
+    /// onto it (no change, the note still names it) with no error; `key:Ctrl+Alt+1` is the copy chord, no error.
+    #[test]
+    fn striaattrsclipkeys_do_paste_family() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let errors = drive(&mut face, "at:12:0,attrs-copy,attrs-paste:gain");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.message_text().as_deref(), Some("attrs-paste: gain onto 1 clip"));
+        let errors = drive(&mut face, "key:Ctrl+Alt+1");
+        assert!(errors.is_empty(), "{errors:?}");
+        println!("striaattrsclipkeys: --do attrs-paste:gain and key:Ctrl+Alt+1 -> {errors:?}");
     }
 }
