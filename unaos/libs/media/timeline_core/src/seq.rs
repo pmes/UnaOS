@@ -204,3 +204,24 @@ pub fn hold_pick(n: u64, first: u64, last: u64, hold: bool, mut present: impl Fn
     }
     (first..=n).rev().chain(n.saturating_add(1)..=last).find(|&m| present(m)).unwrap_or(n)
 }
+
+// ---- STRIAKSEQHOLDDECODE (LEDGER SR9188): the walk-on after a bad file (named tail block) ----
+// Under hold a present file that will not read or decode is a hole too (STRIASEQHOLESMORE SR9159's retry, lifted): after
+// each failure the caller records the file in its own `bad` set and asks again; the next try is [`hold_pick`] over files
+// present and not bad, bounded by [`HOLD_TRIES`] failures, then give up (the caller refuses its last failure by name). ONE
+// rule the kernel Player's `seq_frame` loops on and Stria's `seq_frame_hold` calls at the fold (NLE-SEQ-HOLES-LIFT). Pure.
+
+/// At most this many unreadable files one frame pick walks past before it refuses (Stria's `SEQ_HOLD_TRIES`).
+pub const HOLD_TRIES: usize = 8;
+
+/// The file number to try for `n` of a reel holding `first..=last` after `tries` read / decode failures, each recorded by the
+/// caller in its `bad` set: the first try (`tries == 0`) is [`hold_pick`] over files `present` and not `bad` (refuse: `n`);
+/// after a failure `None` (give up, refuse the last failure by name) under refuse, past [`HOLD_TRIES`], or when the pick
+/// lands on a bad number (nothing usable left); else that pick. `Some(n)` of a missing `n` is the caller's missing refusal.
+pub fn hold_next(n: u64, first: u64, last: u64, hold: bool, tries: usize, mut present: impl FnMut(u64) -> bool, mut bad: impl FnMut(u64) -> bool) -> Option<u64> {
+    if tries > 0 && (!hold || tries > HOLD_TRIES) {
+        return None;
+    }
+    let m = hold_pick(n, first, last, hold, |m| !bad(m) && present(m));
+    if tries > 0 && bad(m) { None } else { Some(m) }
+}

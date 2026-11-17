@@ -4205,7 +4205,7 @@ struct SeqReel {
     first: u64,
     last: u64,
     w: u32,
-    h: u32, rate: timeline_core::seq::Rate, hold: bool, // STRIAKSEQHOLD (LEDGER SR9176): the reel's hole policy, read from the model at open (file tail); STRIAKSEQRATE (LEDGER SR9125): the reel's rate on the tick, the source's `* UNA SEQRATE` (file tail)
+    h: u32, rate: timeline_core::seq::Rate, hold: bool, bad: crate::sync::Mutex<Vec<u64>>, // STRIAKSEQHOLDDECODE (LEDGER SR9188): the reel's files found unreadable under hold, per job (file tail); STRIAKSEQHOLD (LEDGER SR9176): the reel's hole policy, read from the model at open (file tail); STRIAKSEQRATE (LEDGER SR9125): the reel's rate on the tick, the source's `* UNA SEQRATE` (file tail)
 }
 
 impl SeqReel {
@@ -4250,7 +4250,7 @@ fn seq_open(reels: &mut Reels, dir: &str, s: &timeline_core::Source) -> Result<b
     if first == u64::MAX {
         return Err(("seq-refused", Some(alloc::format!("reel {}: no frame file in {}/", s.reel, sd))));
     }
-    let mut q = SeqReel { id: s.id, dir: sd, width, suffix, first, last, w: 0, h: 0, hold: false, rate: timeline_core::seq::rate_tick(timeline_core::seq::source_rate(s), reels.tb).map_err(|()| ("seq-rate", Some(alloc::format!("reel {}: its rate is too fine for the timeline's tick", s.reel))))? }; // STRIAKSEQHOLD (LEDGER SR9176): hold off until the model's `seq_holes` folds (NLE-SEQ-KERNEL-HOLDFIELD) (file tail); STRIAKSEQRATE (LEDGER SR9125): the source's rate folded on the tick (file tail)
+    let mut q = SeqReel { id: s.id, dir: sd, width, suffix, first, last, w: 0, h: 0, hold: false, bad: crate::sync::Mutex::new(Vec::new()), rate: timeline_core::seq::rate_tick(timeline_core::seq::source_rate(s), reels.tb).map_err(|()| ("seq-rate", Some(alloc::format!("reel {}: its rate is too fine for the timeline's tick", s.reel))))? }; // STRIAKSEQHOLD (LEDGER SR9176): hold off until the model's `seq_holes` folds (NLE-SEQ-KERNEL-HOLDFIELD) (file tail); STRIAKSEQRATE (LEDGER SR9125): the source's rate folded on the tick (file tail)
     if s.duration > q.ticks() { // STRIAKSEQRATE (LEDGER SR9125): ticks at the reel's rate (file tail)
         return Err(("seq-length", Some(alloc::format!("reel {}: the EDL says {} ticks, {}/ holds files {}..={} ({}; a sequence plays one file a tick{})", s.reel, s.duration, q.dir, first, last, q.len(), q.rate.map(|_| alloc::format!(", at{} {} ticks", seq_rate_note(&q), q.ticks())).unwrap_or_default())))); // STRIAKSEQRATE (LEDGER SR9125): the rate it plays at, when set (file tail)
     }
@@ -4282,19 +4282,7 @@ fn seq_frame(reels: &Reels, id: timeline_core::SourceId, src_t: i64, slot: &mut 
     let Some(n) = u64::try_from(src_t).ok().and_then(|k| q.file_at(k)).filter(|&n| n <= q.last) else {
         return Some(Err(("reel-short", Some(alloc::format!("reel {} ran out at source tick {}", id.0, src_t)))));
     };
-    let n = seq_hold_pick(q, n); let p = q.path(n); // STRIAKSEQHOLD (LEDGER SR9176): under hold a missing number shows the nearest present file (file tail)
-    let (here, stamp) = seq_stamp(&p); if let Some(f) = seq_kept_get(&q.dir, n, stamp) { return Some(Ok(f)); } if !here { // STRIAKSEQSOUND (LEDGER SR9103): a kept frame of an unchanged file is served without a read or a decode (file tail)
-        return Some(Err(("seq-frame-missing", Some(alloc::format!("reel {} frame {} missing ({})", id.0, n, p)))));
-    }
-    let bytes = match read_all(&p) {
-        Ok(b) => b,
-        Err(e) => return Some(Err(("read-refused", Some(alloc::format!("{}: {}", p, e))))),
-    };
-    let img = match timeline_core::seq::decode(&bytes) {
-        Ok(i) => i,
-        Err(e) => return Some(Err(("decode-refused", Some(alloc::format!("reel {} frame {} ({}): {:?}", id.0, n, p, e))))),
-    };
-    Some(Ok(seq_kept_put(&q.dir, n, stamp, img.width, img.height, pack(&img.rgba)))) // STRIAKSEQSOUND (LEDGER SR9103): kept in the Player's set as it is handed on (file tail)
+    Some(seq_hold_frame(q, id, n)) // STRIAKSEQHOLDDECODE (LEDGER SR9188): the pick, read and decode of one file, walked on past a bad file under hold (file tail); STRIAKSEQHOLD (LEDGER SR9176): under hold a missing number shows the nearest present file (file tail)
 }
 
 // ---- STRIAKSEQSOUND (LEDGER SR9103): the Player's kept sequence frames (named tail block) ----
@@ -5097,13 +5085,13 @@ fn edit_unchanged(line: String) {
 // the model's `Source::seq_holes` (STRIASEQHOLES SR9137) folds (NLE-SEQ-KERNEL-HOLDFIELD), so today every number is shown
 // as itself and no line changes. Wire: `[nle] seq hold reel <id> frame <n> -> <m>` when a hold moves the pick.
 
-/// File number `n` of reel `q` as the Player shows it: `n` under refuse, else timeline_core's hold pick over present files.
-fn seq_hold_pick(q: &SeqReel, n: u64) -> u64 {
-    let m = timeline_core::seq::hold_pick(n, q.first, q.last, q.hold, |m| seq_stamp(&q.path(m)).0);
+/// File number `n` of reel `q` as the Player tries it after `tries` failures: `n` under refuse, else timeline_core's hold pick
+/// over present files not in the reel's bad set (`seq::hold_next`, STRIAKSEQHOLDDECODE SR9188); `None`: give up.
+fn seq_hold_pick(q: &SeqReel, n: u64, tries: usize) -> Option<u64> {
+    let m = timeline_core::seq::hold_next(n, q.first, q.last, q.hold, tries, |m| seq_stamp(&q.path(m)).0, |m| q.bad.lock().contains(&m))?;
     if m != n {
         serial_println!("[nle] seq hold reel {} frame {} -> {}", q.id.0, n, m);
     }
-    m
 
 // ---- STRIAKPOINTNAV (LEDGER SR9165): point prev / next on the Player (named tail block) ----
 // `K` / `L` in [`EDIT_KEYS`] name timeline_core's `point prev` / `point next` (`EditorState::verb`'s ONE dispatch, SR9131's
@@ -5156,4 +5144,58 @@ fn edit_target(path: &str) -> Option<u64> {
         None => {}
     }
     None
+    Some(m)
+}
+// ---- STRIAKSEQHOLDDECODE (LEDGER SR9188): the Player's walk-on past a bad file (named tail block) ----
+// Under hold a present file that will not read or decode is a hole too: [`seq_hold_frame`] tries the picked file through
+// [`seq_file_frame`] (the ONE stat, kept set, read and decode of a file number, moved here from `seq_frame`), records a
+// failed file once in the reel's `bad` set ([`seq_hold_bad`]) and asks timeline_core's `seq::hold_next` again, bounded by
+// `seq::HOLD_TRIES`; then the last failure by name. Refuse is one try, refused by name as before. `bad` lives with the
+// job's `Reels` (a seek or edit rebuilds it, so a fixed file is tried again), at most [`SEQ_BAD`] numbers, oldest dropped,
+// locked for one lookup or one insert, never across a stat, read or decode. `SeqReel::hold` is `false` until the model's
+// `seq_holes` folds (NLE-SEQ-KERNEL-HOLDFIELD), so today no picture or line changes.
+// Wire: `[nle] seq hold reel <id> frame <n> bad (<code>: <why>)` once per file, then the hold's `-> <m>` line.
+/// At most this many unreadable file numbers recorded per sequence reel.
+const SEQ_BAD: usize = 16;
+/// The picture reel `q` (source `id`) shows for file number `n0` under its hole policy: refuse one try, refused by name;
+/// hold walks on past a bad file until a picture, nothing usable, or the bound; then the last failure by name.
+fn seq_hold_frame(q: &SeqReel, id: timeline_core::SourceId, n0: u64) -> Result<(usize, usize, Px, Option<u32>), (&'static str, Option<String>)> {
+    let mut tries = 0;
+    let mut last = None;
+    while let Some(n) = seq_hold_pick(q, n0, tries) {
+        let r = seq_file_frame(q, id, n);
+        let walk = matches!(&r, Err((code, why)) if *code != "seq-frame-missing" && seq_hold_bad(q, n, code, why.as_deref().unwrap_or("")));
+        if !walk {
+            return r;
+        last = Some(r);
+        tries += 1;
+    last.unwrap_or_else(|| Err(("seq-frame-missing", Some(alloc::format!("reel {} frame {} missing ({})", id.0, n0, q.path(n0))))))
+}
+/// File number `n` of reel `q` (source `id`) as `edl_frame` returns it: a kept frame of an unchanged file without a read,
+/// else the file read and decoded upright and kept; a file gone `seq-frame-missing`, else `read-refused` / `decode-refused`.
+fn seq_file_frame(q: &SeqReel, id: timeline_core::SourceId, n: u64) -> Result<(usize, usize, Px, Option<u32>), (&'static str, Option<String>)> {
+    let p = q.path(n);
+    let (here, stamp) = seq_stamp(&p);
+    if let Some(f) = seq_kept_get(&q.dir, n, stamp) {
+        return Ok(f);
+    if !here {
+        return Err(("seq-frame-missing", Some(alloc::format!("reel {} frame {} missing ({})", id.0, n, p))));
+    let bytes = read_all(&p).map_err(|e| ("read-refused", Some(alloc::format!("{}: {}", p, e))))?;
+    let img = timeline_core::seq::decode(&bytes).map_err(|e| ("decode-refused", Some(alloc::format!("reel {} frame {} ({}): {:?}", id.0, n, p, e))))?;
+    Ok(seq_kept_put(&q.dir, n, stamp, img.width, img.height, pack(&img.rgba)))
+}
+/// Record reel `q`'s file number `n` as unreadable after failure `code` (`why`): `false` under refuse or when it already
+/// was (no progress: the caller refuses by name), else `true`, the file named once on serial.
+fn seq_hold_bad(q: &SeqReel, n: u64, code: &str, why: &str) -> bool {
+    if !q.hold {
+        return false;
+    {
+        let mut g = q.bad.lock();
+        if g.contains(&n) {
+            return false;
+        if g.len() >= SEQ_BAD {
+            g.remove(0);
+        g.push(n);
+    serial_println!("[nle] seq hold reel {} frame {} bad ({}: {})", q.id.0, n, code, why);
+    true
 }

@@ -230,3 +230,42 @@ fn striakseqhold_bounded_to_first_last() {
     assert_eq!(seen, vec![5, 4, 3, 6, 7], "down to first, then up to last, nothing outside");
     assert_eq!(hold_pick(u64::MAX, u64::MAX - 1, u64::MAX, true, |m| m == u64::MAX - 1), u64::MAX - 1, "no overflow at the top");
 }
+
+// ---- STRIAKSEQHOLDDECODE (LEDGER SR9188): the walk-on after a bad file (named tail block) ----
+// `seq::hold_next`: the next file to try after read / decode failures the caller recorded, bounded by `seq::HOLD_TRIES`.
+
+use timeline_core::seq::{hold_next, HOLD_TRIES};
+
+#[test]
+fn striakseqholddecode_first_try_is_hold_pick() {
+    assert_eq!(hold_next(5, 1, 9, true, 0, |m| m != 5, |_| false), Some(4));
+    assert_eq!(hold_next(5, 1, 9, false, 0, |_| false, |_| false), Some(5), "refuse tries the number itself");
+}
+
+#[test]
+fn striakseqholddecode_refuse_gives_up_after_one_failure() {
+    assert_eq!(hold_next(5, 1, 9, false, 1, |_| true, |m| m == 5), None);
+}
+
+#[test]
+fn striakseqholddecode_walks_past_bad() {
+    assert_eq!(hold_next(5, 1, 9, true, 1, |_| true, |m| m == 5), Some(4), "below first");
+    assert_eq!(hold_next(2, 1, 9, true, 2, |_| true, |m| m <= 2), Some(3), "then above");
+}
+
+#[test]
+fn striakseqholddecode_bound_is_hold_tries() {
+    let bad = |m: u64| m >= 90;
+    assert_eq!(hold_next(99, 1, 99, true, HOLD_TRIES, |_| true, bad), Some(89), "the last try inside the bound");
+    assert_eq!(hold_next(99, 1, 99, true, HOLD_TRIES + 1, |_| true, bad), None, "past the bound");
+}
+
+#[test]
+fn striakseqholddecode_all_bad_gives_up() {
+    assert_eq!(hold_next(5, 3, 7, true, 1, |_| true, |_| true), None);
+}
+
+#[test]
+fn striakseqholddecode_bad_none_is_missing_number() {
+    assert_eq!(hold_next(5, 1, 9, true, 0, |_| false, |_| false), Some(5), "nothing present: the caller's stat refuses it");
+}
