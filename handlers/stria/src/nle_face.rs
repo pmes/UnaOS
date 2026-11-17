@@ -3291,13 +3291,13 @@ impl Face {
         let n = tl.tracks[t].clips.len();
         let label = clip_info_track(tl, t);
         let count = format!("{n} clip{} on {label}", if n == 1 { "" } else { "s" });
-        let range = if n == 1 { "1, first or last".to_string() } else { format!("1 to {n}, first or last") }; // STRIACLIPPICKLAST (SR9526): every range refusal names first and last (file tail)
+        let range = if n == 1 { "1, first, last, next or prev".to_string() } else { format!("1 to {n}, first, last, next or prev") }; // STRIACLIPPICKLAST (SR9526): every range refusal names first and last (file tail); STRIACLIPPICKSTEP (SR9541): and next and prev (file tail)
         let pick = match arg.as_slice() {
             _ if n == 0 => Err(format!("clip-pick: no clip on {label} (0 clips)")),
             [] => Err(format!("clip-pick: needs a clip number, {range} ({count})")),
-            [w] => match match *w { "first" => Ok(1), "last" => Ok(n), _ => w.parse::<usize>() } { // STRIACLIPPICKLAST (SR9526): first / last name the first and last clip (file tail)
+            [w] => match self.clip_pick_number(w, t, n, &label) { // STRIACLIPPICKLAST (SR9526): first / last name the first and last clip (file tail); STRIACLIPPICKSTEP (SR9541): the word read by `clip_pick_number`, next / prev step from the selection (file tail)
                 Ok(k) if (1..=n).contains(&k) => Ok(k - 1),
-                _ => Err(format!("clip-pick: {w} is not {range} ({count})")),
+                r => Err(r.err().flatten().unwrap_or_else(|| format!("clip-pick: {w} is not {range} ({count})"))), // STRIACLIPPICKSTEP (SR9541): a stepping refusal passes through (file tail)
             },
             _ => Err(format!("clip-pick: {} is not {range} ({count})", arg.join(" "))),
         };
@@ -3327,3 +3327,25 @@ impl Face {
 // `clip_info_note`), and its range line names them, so every range refusal reads `<w> is not 1 to <n>, first or last
 // (<n> clips on <label>)`. An empty track refuses as before (`no clip on <label> (0 clips)`); a view word, no commit.
 // Owed NLE-CLIP-PICK-KEY, NLE-CLIP-PICK-KERNEL (the parent's).
+
+// ---- STRIACLIPPICKSTEP (LEDGER SR9541): `clip-pick next` / `clip-pick prev` (named tail block) ----
+// The parent's parse line hands its one word here: a number, `first`, `last`, or `next` / `prev` from the primary
+// selection on the listed track (a selected clip always lists its own track, so "none there" is no selection); the
+// parent's range check, select road (`EditorState::select`) and note (`clip_info_note`) run unchanged. No wrap: past
+// either end the step refuses and the selection is kept. A view word, no commit.
+impl Face {
+    /// STRIACLIPPICKSTEP: the clip-pick argument `w` as a 1-based clip number on track `t` of `n >= 1` clips;
+    /// `Err(Some(refusal))` for a step past either end, `Err(None)` for any other word (the parent's range refusal).
+    fn clip_pick_number(&self, w: &str, t: usize, n: usize, label: &str) -> Result<usize, Option<String>> {
+        let at = self.state.selection.filter(|&(st, c)| st == t && c < n).map(|(_, c)| c);
+        match (w, at) {
+            ("first", _) | ("next", None) => Ok(1),
+            ("last", _) | ("prev", None) => Ok(n),
+            ("next", Some(c)) if c + 1 < n => Ok(c + 2),
+            ("next", Some(c)) => Err(Some(format!("clip-pick: no clip after {} of {n} on {label}", c + 1))),
+            ("prev", Some(c)) if c > 0 => Ok(c),
+            ("prev", Some(_)) => Err(Some(format!("clip-pick: no clip before 1 of {n} on {label}"))),
+            _ => w.parse::<usize>().map_err(|_| None),
+        }
+    }
+}

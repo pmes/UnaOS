@@ -1112,3 +1112,20 @@ mod striaclippicklast_tests {
         assert_eq!((f.state.selection, f.state.undo_depth(), f.dirty()), (Some((0, 2)), 0, false), "a view word");
     }
 }
+
+// ---- STRIACLIPPICKSTEP (LEDGER SR9541): `clip-pick:prev` through `--do` (named tail block) ----
+#[cfg(test)]
+mod striaclippickstep_tests {
+    use super::*;
+
+    /// `--do clip-pick:prev,clip-pick:prev` reaches the word through the parent's arm (no arm change): nothing
+    /// selected, the first prev picks V1's last clip and the second steps back one, with no error and no undo step.
+    #[test]
+    fn striaclippickstep_do_prev() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let errors = drive(&mut f, "clip-pick:prev,clip-pick:prev");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!((f.state.selection, f.state.undo_depth(), f.dirty()), (Some((0, 1)), 0, false), "a view word");
+    }
+}
