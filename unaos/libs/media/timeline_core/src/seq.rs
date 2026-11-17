@@ -126,3 +126,40 @@ impl<P: KeptBytes, S: PartialEq> Kept<P, S> {
         }
     }
 }
+
+// ---- STRIAKSEQRATE (LEDGER SR9125): the sequence rate (named tail block) ----
+// A sequence reel's rate in frames a second `(n, d)` (STRIASEQRATEEDL SR9053's `Source::seq_rate`, `* UNA SEQRATE`) folded on
+// the timeline's tick, and the two rules that read it: how many ticks a run of files lasts, and which file a tick shows.
+// Stria's `Seq::ticks` / `Seq::file_at` / `seq_rate_tick` (STRIASEQREPORT SR943, STRIASEQMORE SR978) moved here, ONE copy the
+// kernel Player's `SeqReel` calls too. Pure: no I/O, no lock.
+
+/// A sequence rate on the timeline's tick: `(n, tick num, tick den * d, d)` for `n / d` frames a second (R = n over a tick of
+/// `num / (den * d)` seconds); `None` = one file per tick (the default).
+pub type Rate = Option<(u64, u64, u64, u64)>;
+
+/// The document's sequence rate of source `s` (`None`: unset, one file per tick).
+pub fn source_rate(s: &crate::Source) -> Option<(u64, u64)> {
+    s.seq_rate
+}
+
+/// The rate `(n, d)` against the timeline's tick `tb` as [`Rate`]; `Err` when `tb.den * d` overflows.
+pub fn rate_tick(rate: Option<(u64, u64)>, tb: crate::Timebase) -> Result<Rate, ()> {
+    let Some((n, d)) = rate else { return Ok(None) };
+    let den = tb.den.max(1).checked_mul(d).ok_or(())?;
+    Ok(Some((n, tb.num.max(1), den, d)))
+}
+
+/// The ticks `count` files last: `count` at one file per tick, else ceil(count * den / (R * num)), exact.
+pub fn ticks(count: u64, rate: Rate) -> i64 {
+    let Some((r, num, den, _)) = rate else { return count as i64 };
+    let per = (r as i128 * num as i128).max(1);
+    ((count as i128 * den as i128 + per - 1) / per) as i64
+}
+
+/// The file number shown at source tick `k` of a run starting at file `first`: `first + k` at one file per tick, else
+/// `first + floor(k * R * num / den)`, exact (`None` on overflow).
+pub fn file_at(first: u64, k: u64, rate: Rate) -> Option<u64> {
+    let Some((r, num, den, _)) = rate else { return first.checked_add(k) };
+    let off = k as u128 * r as u128 * num as u128 / den.max(1) as u128;
+    first.checked_add(u64::try_from(off).ok()?)
+}

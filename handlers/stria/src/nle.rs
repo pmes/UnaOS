@@ -1633,7 +1633,7 @@ impl Sources {
 /// STRIASEQREPORT (LEDGER SR943): a sequence reel's own rate `(frames a second R, tick num, tick den)` (the timeline's tick is
 /// `num / den` seconds, taken from `Sources.tb` at the add); `None` = one file per timeline tick (the default). Set once at the
 /// add, immutable: no lock.
-type SeqRate = Option<(u64, u64, u64, u64)>; // STRIASEQMORE (SR978): (n, tick num, tick den * d, d) for a rate n/d
+type SeqRate = timeline_core::seq::Rate; // STRIAKSEQRATE (SR9125): timeline_core's shape; STRIASEQMORE (SR978): (n, tick num, tick den * d, d) for a rate n/d
 
 /// STRIASEQREPORT: split a trailing `@<rate>` off a sequence pattern's suffix (the part after its `%d` / `%0Nd`, so a `@` in a
 /// directory name is untouched): `(suffix, Some(rate))`, `(suffix, None)` with no `@`. A rate that is not N, N/D or N.F frames
@@ -1654,16 +1654,12 @@ impl Seq {
     }
     /// STRIASEQREPORT: the ticks `count` files last: `count` at one file per tick, else ceil(count * den / (R * num)), exact.
     fn ticks(&self, count: u64, rate: SeqRate) -> i64 { // STRIASEQFACE (SR9088): the rate a parameter (file tail)
-        let Some((r, num, den, _)) = rate else { return count as i64 };
-        let per = r as i128 * num as i128;
-        ((count as i128 * den as i128 + per - 1) / per) as i64
+        timeline_core::seq::ticks(count, rate) // STRIAKSEQRATE (SR9125): timeline_core's rule, the Player's too
     }
     /// STRIASEQREPORT: the file number shown at source tick `k`: `first + k` at one file per tick, else
     /// `first + floor(k * R * num / den)`, exact (`None` on overflow).
     fn file_at(&self, k: u64, rate: SeqRate) -> Option<u64> { // STRIASEQFACE (SR9088): the rate a parameter (file tail)
-        let Some((r, num, den, _)) = rate else { return self.first.checked_add(k) };
-        let off = k as u128 * r as u128 * num as u128 / den as u128;
-        self.first.checked_add(u64::try_from(off).ok()?)
+        timeline_core::seq::file_at(self.first, k, rate) // STRIAKSEQRATE (SR9125): timeline_core's rule, the Player's too
     }
 }
 
@@ -1733,9 +1729,7 @@ fn seq_rate_q(r: &str) -> Option<(u64, u64)> {
 /// STRIASEQMORE: the rate `(n, d)` against the timeline's tick `tb` as [`SeqRate`] `(n, num, den * d, d)`: the tick formulas of
 /// `Seq::ticks` / `Seq::file_at` (R = n over a tick of num / (den * d)) stay SR943's. Refused by name when `den * d` overflows.
 fn seq_rate_tick(rate: Option<(u64, u64)>, tb: Timebase) -> Result<SeqRate, String> {
-    let Some((n, d)) = rate else { return Ok(None) };
-    let den = tb.den.max(1).checked_mul(d).ok_or_else(|| format!("rate {n}/{d} is too fine for the timeline's tick"))?;
-    Ok(Some((n, tb.num.max(1), den, d)))
+    timeline_core::seq::rate_tick(rate, tb).map_err(|()| rate.map(|(n, d)| format!("rate {n}/{d} is too fine for the timeline's tick")).unwrap_or_default()) // STRIAKSEQRATE (SR9125): timeline_core's fold, the Player's too
 }
 
 /// STRIASEQMORE: the summary's rate text: ` @n` for a whole rate (SR943's text), ` @n/d` for a fractional one.

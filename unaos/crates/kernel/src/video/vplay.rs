@@ -936,7 +936,7 @@ impl Reels {
 
 impl timeline_core::SourceIndex for Reels {
     fn duration(&self, src: timeline_core::SourceId) -> Option<i64> {
-        if let Some(q) = self.seq(src) { return Some(q.len()); } let r = self.get(src)?; // STRIAKSEQ (LEDGER SR9065): a sequence lasts one tick a file (file tail)
+        if let Some(q) = self.seq(src) { return Some(q.ticks()); } let r = self.get(src)?; // STRIAKSEQRATE (LEDGER SR9125): its ticks at the reel's rate; STRIAKSEQ (LEDGER SR9065): a sequence lasts one tick a file (file tail)
         let ns = [r.v.as_ref().map(|v| v.0), r.a.map(|a| a.0)].into_iter().flatten().map(|i| r.d.tracks()[i].duration_ns).max()?;
         // whole ticks only (1 µs of slack for a time base's rounding), stria::nle::Sources' arithmetic
         Some(((ns as i128 + 1_000) * self.tb.den as i128 / (self.tb.num.max(1) as i128 * 1_000_000_000)) as i64)
@@ -4193,7 +4193,7 @@ fn peaks_open(reels: &Reels, src: timeline_core::SourceId, room: u64) -> Result<
 // ---- STRIAKSEQ (LEDGER SR9065): the image-sequence reel (named tail block) ----
 // A reel with no movie file beside the EDL is an image sequence when `<dir>/<REEL>/` holds frames named `<digits><ext>`
 // (timeline_core::seq's `dir_shape`, the six pixel_core formats of `seq::format`): one file a timeline tick (the EDL
-// carries no rate yet: `SeqReel::file_at` takes it as an Option, None today), each step reads its ONE file (`read_all`) and
+// rate `* UNA SEQRATE` maps ticks to files through `timeline_core::seq`, STRIAKSEQRATE SR9125), each step reads its ONE file (`read_all`) and
 // decodes it upright through `timeline_core::seq::decode` (Stria's `seq_frame` decode). A sequence has no sound (`snd`
 // builds its sources from `Reels::reels` only). Built once by `edl_run`, owned by the job's `Reels`: no lock. Wire:
 // `[nle] reel <R> path=<dir>/<R>/ codec=seq frames=<n> <w>x<h>`; refusals `seq-refused`, `seq-length`, `seq-frame-missing`.
@@ -4208,7 +4208,7 @@ struct SeqReel {
     first: u64,
     last: u64,
     w: u32,
-    h: u32,
+    h: u32, rate: timeline_core::seq::Rate, // STRIAKSEQRATE (LEDGER SR9125): the reel's rate on the tick, the source's `* UNA SEQRATE` (file tail)
 }
 
 impl SeqReel {
@@ -4223,10 +4223,8 @@ impl SeqReel {
     /// The ONE tick-to-file rule: file `first + k` at one file a tick (`rate` None), else `(R, tick num, tick den)` maps
     /// `first + floor(k * R * num / den)` (Stria's `Seq::file_at`; the EDL's sequence rate arrives with SR9053). `None` on
     /// overflow.
-    fn file_at(&self, k: u64, rate: Option<(u64, u64, u64)>) -> Option<u64> {
-        let Some((r, num, den)) = rate else { return self.first.checked_add(k) };
-        let off = k as u128 * r as u128 * num as u128 / den.max(1) as u128;
-        self.first.checked_add(u64::try_from(off).ok()?)
+    fn file_at(&self, k: u64) -> Option<u64> { // STRIAKSEQRATE (LEDGER SR9125): at the reel's own rate (file tail)
+        timeline_core::seq::file_at(self.first, k, self.rate) // STRIAKSEQRATE (LEDGER SR9125): timeline_core's rule, Stria's too (file tail)
     }
 }
 
@@ -4255,9 +4253,9 @@ fn seq_open(reels: &mut Reels, dir: &str, s: &timeline_core::Source) -> Result<b
     if first == u64::MAX {
         return Err(("seq-refused", Some(alloc::format!("reel {}: no frame file in {}/", s.reel, sd))));
     }
-    let mut q = SeqReel { id: s.id, dir: sd, width, suffix, first, last, w: 0, h: 0 };
-    if s.duration > q.len() {
-        return Err(("seq-length", Some(alloc::format!("reel {}: the EDL says {} ticks, {}/ holds files {}..={} ({}; a sequence plays one file a tick)", s.reel, s.duration, q.dir, first, last, q.len()))));
+    let mut q = SeqReel { id: s.id, dir: sd, width, suffix, first, last, w: 0, h: 0, rate: timeline_core::seq::rate_tick(timeline_core::seq::source_rate(s), reels.tb).map_err(|()| ("seq-rate", Some(alloc::format!("reel {}: its rate is too fine for the timeline's tick", s.reel))))? }; // STRIAKSEQRATE (LEDGER SR9125): the source's rate folded on the tick (file tail)
+    if s.duration > q.ticks() { // STRIAKSEQRATE (LEDGER SR9125): ticks at the reel's rate (file tail)
+        return Err(("seq-length", Some(alloc::format!("reel {}: the EDL says {} ticks, {}/ holds files {}..={} ({}; a sequence plays one file a tick{})", s.reel, s.duration, q.dir, first, last, q.len(), q.rate.map(|_| alloc::format!(", at{} {} ticks", seq_rate_note(&q), q.ticks())).unwrap_or_default())))); // STRIAKSEQRATE (LEDGER SR9125): the rate it plays at, when set (file tail)
     }
     let p = q.path(first);
     let bytes = read_all(&p).map_err(|e| ("read-refused", Some(alloc::format!("{}: {}", p, e))))?;
@@ -4267,7 +4265,7 @@ fn seq_open(reels: &mut Reels, dir: &str, s: &timeline_core::Source) -> Result<b
     }
     let img = timeline_core::seq::decode(&bytes).map_err(|e| ("decode-refused", Some(alloc::format!("{}: {:?}", p, e))))?;
     (q.w, q.h) = (img.width, img.height);
-    serial_println!("[nle] reel {} path={}/ codec=seq frames={} {}x{}", s.reel, q.dir, q.len(), q.w, q.h);
+    serial_println!("[nle] reel {} path={}/ codec=seq frames={} {}x{}{}", s.reel, q.dir, q.len(), q.w, q.h, seq_rate_note(&q)); // STRIAKSEQRATE (LEDGER SR9125): ` @<n>[/<d>]` when rated (file tail)
     reels.seqs.push(q);
     Ok(true)
 }
@@ -4284,7 +4282,7 @@ fn seq_facts(steps: &[timeline_core::schedule::Step], reels: &Reels) -> Option<(
 fn seq_frame(reels: &Reels, id: timeline_core::SourceId, src_t: i64, slot: &mut Option<EdlRun>) -> Option<Result<(usize, usize, Px, Option<u32>), (&'static str, Option<String>)>> {
     let q = reels.seq(id)?;
     *slot = None;
-    let Some(n) = u64::try_from(src_t).ok().and_then(|k| q.file_at(k, None)).filter(|&n| n <= q.last) else {
+    let Some(n) = u64::try_from(src_t).ok().and_then(|k| q.file_at(k)).filter(|&n| n <= q.last) else {
         return Some(Err(("reel-short", Some(alloc::format!("reel {} ran out at source tick {}", id.0, src_t)))));
     };
     let p = q.path(n);
@@ -4866,4 +4864,26 @@ fn edit_say(line: String) {
     serial_println!("[nle] {}", line);
     band_note_store(line);
     BAND_DIRTY.store(true, Ordering::Release);
+// ---- STRIAKSEQRATE (LEDGER SR9125): the Player's sequence rate (named tail block) ----
+// A sequence reel plays at its source's rate (`timeline_core::seq::source_rate`, the EDL's `* UNA SEQRATE`, folded on the
+// timeline's tick by `seq::rate_tick` in `seq_open`), else one file a tick. Its length in ticks (`Reels::duration`, the
+// `seq-length` check) and its tick-to-file pick (`SeqReel::file_at`) are timeline_core's `seq::ticks` / `seq::file_at`, the
+// rules Stria's `Seq` calls. The Player has no open rate (Stria's `Sources::seq_rate_in` keeps a pattern's `@R` while the
+// model still says what the document said): it reads the model's rate alone. Built once per job, owned by `Reels`: no lock.
+// Wire: `[nle] reel <R> path=<dir>/<R>/ codec=seq frames=<n> <w>x<h> @<n>[/<d>]` when rated; refusal `seq-rate`.
+
+impl SeqReel {
+    /// The reel's length in ticks: its file count `first..=last` at its own rate.
+    fn ticks(&self) -> i64 {
+        timeline_core::seq::ticks(self.last - self.first + 1, self.rate)
+    }
+}
+
+/// ` @n` for a whole rate, ` @n/d` for a fractional one, empty at one file a tick (so an unrated reel's lines stay as they were).
+fn seq_rate_note(q: &SeqReel) -> String {
+    match q.rate {
+        Some((n, _, _, 1)) => alloc::format!(" @{}", n),
+        Some((n, _, _, d)) => alloc::format!(" @{}/{}", n, d),
+        None => String::new(),
+    }
 }
