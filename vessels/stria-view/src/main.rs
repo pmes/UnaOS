@@ -186,6 +186,7 @@ fn token(face: &Face, tok: &str) -> Option<Vec<SMessage>> {
         ["wheel", n] => SMessage::BrowserScroll(0.0, -nle_face::WHEEL_STEP * px(n)?, 0),
         [v] if nle_face::VERBS.contains(v) => SMessage::Input { target: SURFACE.into(), text: v.to_string() },
         [w @ ("kind" | "ease" | "marker-every"), arg] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {arg}") }, // STRIAMARKEREVERY (SR9459): `marker-every:<n>`; NLETRANSITIONFACE (SR691): `kind:W007`, `ease:in`
+        ["marker-every", h, m, sec, fr] => SMessage::Input { target: SURFACE.into(), text: format!("marker-every {h}:{m}:{sec}:{fr}") }, // STRIAMARKEREVERYTC (SR9489): `marker-every:00:00:02:12` (the `:` split gives four parts, joined back)
         ["help"] => SMessage::Input { target: SURFACE.into(), text: "help".into() }, // NLE5DKEYSHELP (SR744) / NLE5DKEYSHELPBUTTON (SR765): the keys help word and button
         _ => return None,
     };
@@ -1010,7 +1011,28 @@ mod striamarkerevery_tests {
         let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
         assert_eq!(drive(&mut face, "marker-every:1"), Vec::<String>::new());
         assert_eq!(markers_json(&face), r#","markers":[{"t":0,"name":"M1"},{"t":25,"name":"M2"}]"#);
-        assert_eq!(drive(&mut face, "marker-every"), vec!["marker-every: give whole seconds from 1 to 600".to_string()]);
+        assert_eq!(drive(&mut face, "marker-every"), vec![format!("marker-every: {}", timeline_core::editor::MARKER_EVERY_FORMS)]); // STRIAMARKEREVERYTC (SR9489): the refusal names all three forms
         println!("striamarkerevery witness: {}", markers_json(&face));
+    }
+}
+
+// ---- STRIAMARKEREVERYTC (LEDGER SR9489): the marker-every:<timecode> and marker-every:<n>f tokens (named tail block) ----
+
+#[cfg(test)]
+mod striamarkereverytc_tests {
+    use super::*;
+
+    /// STRIAMARKEREVERYTC M3: `marker-every:00:00:01:00` (five `:` parts joined back) marks 0 and 25 (end 35) with no
+    /// error; `marker-every:12f` (the one-argument arm) adds 12 and 24.
+    #[test]
+    fn striamarkereverytc_timecode_and_frames_tokens() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        assert_eq!(drive(&mut face, "marker-every:00:00:01:00"), Vec::<String>::new());
+        assert_eq!(markers_json(&face), r#","markers":[{"t":0,"name":"M1"},{"t":25,"name":"M2"}]"#);
+        assert_eq!(drive(&mut face, "marker-every:12f"), Vec::<String>::new());
+        let ats: Vec<i64> = face.state.timeline.markers.iter().map(|m| m.at).collect();
+        assert_eq!(ats, vec![0, 12, 24, 25]);
+        println!("striamarkereverytc witness: {}", markers_json(&face));
     }
 }
