@@ -305,7 +305,7 @@ impl EditorState {
 /// NLE6KEYSLABELS (rmbp-ledger B968): `zoom0` puts the zoom back to [`ZOOM_DEFAULT`] (the kernel's `0` key).
 impl EditorState {
     pub fn verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
-        let ph = self.playhead; if let Some(r) = self.size_verb(v) { return Some(r); } if let Some(r) = self.look_verb(v) { return Some(r); } if let Some(r) = self.marker_verb(v) { return Some(r); } if let Some(r) = self.jump_verb(v) { return Some(r); } if let Some(r) = self.marker_style_verb(v) { return Some(r); } if let Some(r) = self.marker_clips_verb(v) { return Some(r); } if let Some(r) = self.marker_selection_verb(v) { return Some(r); } if let Some(r) = self.marker_clear_marks_verb(v) { return Some(r); } // STRIAMARKERCLEARMARKS (SR9457): `marker-clear-marks` (file tail); STRIAMARKERSELECTION (SR9418): `marker-selection` (file tail); STRIAMARKERCLIPS (SR9396): `marker-clips` (file tail); STRIAMARKERJUMPKEYSNEXT (SR984): `marker colour` / `marker range` (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` (file tail); NLESIZEPOLICYUI (SR402): the `size` words (file tail)
+        let ph = self.playhead; if let Some(r) = self.size_verb(v) { return Some(r); } if let Some(r) = self.look_verb(v) { return Some(r); } if let Some(r) = self.marker_verb(v) { return Some(r); } if let Some(r) = self.jump_verb(v) { return Some(r); } if let Some(r) = self.marker_style_verb(v) { return Some(r); } if let Some(r) = self.marker_clips_verb(v) { return Some(r); } if let Some(r) = self.marker_selection_verb(v) { return Some(r); } if let Some(r) = self.marker_clear_marks_verb(v) { return Some(r); } if let Some(r) = self.marker_keep_marks_verb(v) { return Some(r); } // STRIAMARKERKEEPMARKS (SR9479): `marker-keep-marks` (file tail); STRIAMARKERCLEARMARKS (SR9457): `marker-clear-marks` (file tail); STRIAMARKERSELECTION (SR9418): `marker-selection` (file tail); STRIAMARKERCLIPS (SR9396): `marker-clips` (file tail); STRIAMARKERJUMPKEYSNEXT (SR984): `marker colour` / `marker range` (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` (file tail); NLESIZEPOLICYUI (SR402): the `size` words (file tail)
         Some(match v {
             "prev" => {
                 self.nudge(-1);
@@ -1546,13 +1546,13 @@ pub fn marker_clear_marks_word(v: &str) -> bool {
 }
 
 impl EditorState {
-    /// STRIAMARKERCLEARMARKS (SR9457): every marker with `in <= at < out` removed through [`Timeline::unmark`] on one
-    /// working value, then ONE commit; the count removed. Refused: a mark unset (`NoMarks`); none inside (`Marker`).
-    pub fn marker_clear_marks(&mut self) -> Result<usize, EditError> {
+    /// STRIAMARKERCLEARMARKS (SR9457): every marker inside the marks (`in <= at < out`; STRIAMARKERKEEPMARKS (SR9479): or outside them, `inside` false) removed through [`Timeline::unmark`] on one
+    /// working value, then ONE commit; the count removed. Refused: a mark unset (`NoMarks`); none on that side (`Marker`).
+    pub fn marker_remove_marks(&mut self, inside: bool) -> Result<usize, EditError> { // STRIAMARKERKEEPMARKS (SR9479): the side to remove
         let (Some(a), Some(b)) = self.timeline.marks else {
             return Err(EditError::NoMarks);
         };
-        let ats: Vec<i64> = self.timeline.markers.iter().map(|m| m.at).filter(|&at| a <= at && at < b).collect();
+        let ats: Vec<i64> = self.timeline.markers.iter().map(|m| m.at).filter(|&at| (a <= at && at < b) == inside).collect(); // STRIAMARKERKEEPMARKS (SR9479): inside or outside
         if ats.is_empty() {
             return Err(EditError::Marker);
         }
@@ -1617,5 +1617,89 @@ mod striamarkerclearmarks_tests {
         assert_eq!(s.marker_clear_marks(), Ok(1));
         assert!(s.timeline.marker_at(10).is_none() && s.timeline.marker_at(0).is_some());
         assert!(!marker_clear_marks_word("marker-clear") && marker_clear_marks_word(" marker-clear-marks "));
+    }
+}
+
+// ---- STRIAMARKERKEEPMARKS (LEDGER SR9479): marker-keep-marks removes every marker outside the export marks (named tail block) ----
+// `marker-keep-marks` removes every marker whose tick lies OUTSIDE the export marks (before the in mark, or at or after the
+// out mark) and keeps the ones inside, through the parent's ONE removal walk `EditorState::marker_remove_marks` with
+// `inside` false: one working value, `Timeline::unmark` per tick, ONE `commit`. Refused by name, neither commits: a mark
+// unset `EditError::NoMarks`; no marker outside the marks `EditError::Marker`. `marker_clear_marks` keeps its name as the
+// walk with `inside` true.
+
+impl EditorState {
+    /// STRIAMARKERCLEARMARKS (SR9457) under its old name: [`EditorState::marker_remove_marks`] with `inside` true.
+    pub fn marker_clear_marks(&mut self) -> Result<usize, EditError> {
+        self.marker_remove_marks(true)
+    }
+}
+
+/// STRIAMARKERKEEPMARKS (SR9479): `marker-keep-marks` (trimmed).
+pub fn marker_keep_marks_word(v: &str) -> bool {
+    v.trim() == "marker-keep-marks"
+}
+
+impl EditorState {
+    /// STRIAMARKERKEEPMARKS (SR9479): every marker outside the marks (`at < in` or `at >= out`) removed through the one
+    /// walk [`EditorState::marker_remove_marks`] (one commit); the count removed. Refused: `NoMarks`; none outside `Marker`.
+    pub fn marker_keep_marks(&mut self) -> Result<usize, EditError> {
+        self.marker_remove_marks(false)
+    }
+    /// STRIAMARKERKEEPMARKS (SR9479): the word of [`EditorState::verb`]; `None` for any other word.
+    fn marker_keep_marks_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
+        if !marker_keep_marks_word(v) {
+            return None;
+        }
+        Some(self.marker_keep_marks().map(|_| ()))
+    }
+}
+
+#[cfg(test)]
+mod striamarkerkeepmarks_tests {
+    use super::*;
+    use crate::{Kind, Timeline};
+
+    fn st() -> EditorState {
+        let mut tl = Timeline::new(25);
+        tl.add_track(Kind::Video);
+        for (at, name) in [(0, "A"), (10, "B"), (20, "C"), (30, "D")] {
+            tl = tl.mark(at, name).unwrap();
+        }
+        EditorState::new(tl)
+    }
+
+    /// STRIAMARKERKEEPMARKS M3: marks (10, 30) remove the markers at 0 and 30 (out exclusive: 30 is outside) in ONE undo
+    /// step; 10 and 20 stay; again refuses `Marker` with no commit; undo brings both back.
+    #[test]
+    fn striamarkerkeepmarks_removes_outside_once() {
+        let mut s = st();
+        s.set_marks((Some(10), Some(30))).unwrap();
+        let depth = s.undo_depth();
+        assert_eq!(s.verb("marker-keep-marks"), Some(Ok(())));
+        let got: Vec<i64> = s.timeline.markers.iter().map(|m| m.at).collect();
+        assert_eq!(got, alloc::vec![10, 20]);
+        assert_eq!(s.undo_depth(), depth + 1);
+        assert_eq!(s.verb("marker-keep-marks"), Some(Err(EditError::Marker)));
+        assert_eq!(s.undo_depth(), depth + 1, "a refusal commits nothing");
+        s.undo();
+        assert_eq!(s.timeline.markers.len(), 4);
+    }
+
+    /// STRIAMARKERKEEPMARKS M3: a mark unset refuses `NoMarks` with no commit; one marker outside counts 1; the word trims;
+    /// the old name still removes the markers inside through the same walk.
+    #[test]
+    fn striamarkerkeepmarks_refusals_word_and_clear_wrapper() {
+        let mut s = st();
+        assert_eq!(s.marker_keep_marks(), Err(EditError::NoMarks));
+        s.set_marks((None, Some(15))).unwrap();
+        let depth = s.undo_depth();
+        assert_eq!(s.marker_keep_marks(), Err(EditError::NoMarks));
+        assert_eq!(s.undo_depth(), depth);
+        s.set_marks((Some(0), Some(30))).unwrap();
+        assert_eq!(s.marker_keep_marks(), Ok(1));
+        assert!(s.timeline.marker_at(30).is_none() && s.timeline.marker_at(0).is_some());
+        assert_eq!(s.marker_clear_marks(), Ok(3));
+        assert!(s.timeline.markers.is_empty());
+        assert!(!marker_keep_marks_word("marker-keep") && marker_keep_marks_word(" marker-keep-marks "));
     }
 }
