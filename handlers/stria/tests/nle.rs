@@ -3948,3 +3948,32 @@ fn striaextractmarks_face_words() {
     assert_eq!(face.state.timeline.tracks[0].clips, vec![Clip::new(a, 13, 18, 0), Clip::new(b, 5, 10, 15), Clip::new(a, 23, 33, 25)]);
     println!("striaextractmarks: lift-marks 5..15 -> V1 {:?}", face.state.timeline.tracks[0].clips);
 }
+
+// ---- STRIAEXTRACTKEYS (LEDGER SR9280): Alt+; / Alt+' fire `lift-marks` / `extract-marks`, with help rows (named tail block) ----
+
+/// On the fixture marked 5..15, `BrowserKey("Alt+semicolon")` is taken and equals `Timeline::lift_range(5, 15)` as ONE undo
+/// step; after undo `BrowserKey("Alt+apostrophe")` equals `extract_range(5, 15)` with the out mark cleared; the keys help
+/// carries each chord with its phrase, not the bare word.
+#[test]
+fn striaextractkeys_alt_chords_fire_the_range_words() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, help_phrase, help_rows, synth_fixture};
+    let (tl0, src) = synth_fixture();
+    let marked = tl0.set_marks((Some(5), Some(15))).unwrap();
+    let mut face = Face::new(EditorState::new(marked.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    assert_eq!(face.state.timeline, marked);
+    assert!(face.on(&bandy::SMessage::BrowserKey("Alt+semicolon".into())));
+    assert_eq!(face.last_error.take(), None);
+    assert_eq!(face.state.undo_depth(), 1);
+    assert_eq!(face.state.timeline, marked.lift_range(5, 15).unwrap());
+    assert!(face.state.undo());
+    assert_eq!(face.state.timeline, marked);
+    assert!(face.on(&bandy::SMessage::BrowserKey("Alt+apostrophe".into())));
+    assert_eq!(face.last_error.take(), None);
+    assert_eq!(face.state.timeline, marked.extract_range(5, 15).unwrap().set_marks((Some(5), None)).unwrap());
+    let rows = help_rows();
+    for (k, a) in [("Alt+semicolon", "lift-marks"), ("Alt+apostrophe", "extract-marks")] {
+        assert!(rows.iter().any(|(keys, p)| *p == help_phrase(a) && keys.split(" / ").any(|x| x == k)), "{k} {a}");
+        assert_ne!(help_phrase(a), a, "{a} has a phrase");
+    }
+    println!("striaextractkeys: Alt+semicolon -> lift-marks, Alt+apostrophe -> extract-marks, help rows for both");
+}
