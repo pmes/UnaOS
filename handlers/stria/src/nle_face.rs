@@ -16970,13 +16970,7 @@ impl Face {
         let clip = self.state.selection.filter(|_| self.state.selection != before.0);
         let trans = self.state.transition.filter(|_| self.state.transition != before.1);
         let Some((row, _)) = clip.or(trans) else { return false };
-        let l = self.layout();
-        let r = l.row0_showing(row);
-        if r == l.row0 {
-            return false;
-        }
-        self.row0 = r;
-        true
+        self.show_row(row) // STRIASCROLLFOLLOWAT (SR9415): the one band move (file tail)
     }
 }
 
@@ -17311,3 +17305,67 @@ mod striascrollfollowmore_tests {
 // reads both; the one-number form and the bare word are unchanged; the note is the parent note. Anything else refuses as
 // `play-around: <arg> is not 1 to 30 seconds, or a pre-roll and post-roll of 0 to 30 (not both 0)` and starts nothing. The
 // witness spells it `play-around:<pre> <post>` (a space inside the arg). Owed: NLE-PLAY-AROUND-ASYM-TOKEN.
+
+// ---- STRIASCROLLFOLLOWAT (LEDGER SR9415): show a track row on request (named tail block) ----
+// NLE-TRACK-HEIGHT-SCROLL-FOLLOW-AT. [`Face::show_row`] is the face's one band move: `Face.row0` becomes the nearest first
+// row that shows `row` wholly (timeline_core view's `Layout::row0_showing`, the one fit rule). It does nothing for a row
+// past the last, when the rows fit, or when the row is already shown, so a caller on a fitting face sees no change. The
+// parent's `follow_primary` calls it; the stria-view witness's `at:<tick>:<track>` asks it before its click. View state
+// only: no undo step, not dirty, no message.
+
+impl Face {
+    /// STRIASCROLLFOLLOWAT: bring track row `row` wholly into the tracks band (true: the band moved).
+    pub fn show_row(&mut self, row: usize) -> bool {
+        let l = self.layout();
+        if row >= l.rows {
+            return false;
+        }
+        let r = l.row0_showing(row);
+        if r == l.row0 {
+            return false;
+        }
+        self.row0 = r;
+        true
+    }
+}
+
+#[cfg(test)]
+mod striascrollfollowat_tests {
+    use super::*;
+
+    fn word(f: &mut Face, w: &str) -> bool {
+        f.on(&SMessage::Input { target: SURFACE.into(), text: w.into() })
+    }
+
+    /// 320x100 at 64 px shows one row: scrolled to row 1, `show_row(1)` holds, `show_row(0)` moves the band to 0, and a
+    /// row past the last moves nothing; no undo step, not dirty.
+    #[test]
+    fn striascrollfollowat_show_row_moves_and_holds() {
+        let (tl, src) = synth_fixture();
+        let mut f = Face::new(EditorState::new(tl), src, (320, 100), PixelOrder::Rgba, false);
+        assert!(word(&mut f, "rows+"));
+        assert!(word(&mut f, "rows-down"));
+        assert_eq!(f.row0(), 1);
+        assert!(!f.show_row(1));
+        assert_eq!(f.row0(), 1);
+        assert!(f.show_row(0));
+        assert_eq!(f.row0(), 0);
+        assert!(!f.show_row(9));
+        assert_eq!(f.row0(), 0);
+        assert_eq!((f.state.undo_depth(), f.dirty(), f.last_error.take()), (0, false, None));
+        println!("striascrollfollowat: row0 1 -> show_row(0) -> 0; show_row(9) refused");
+    }
+
+    /// With the rows fitting (the default face) `show_row` moves nothing and the paint equals an untouched face's.
+    #[test]
+    fn striascrollfollowat_show_row_fitting_is_noop() {
+        let (tl, src) = synth_fixture();
+        let mut f = Face::new(EditorState::new(tl), src, (320, 240), PixelOrder::Rgba, false);
+        let (tl2, src2) = synth_fixture();
+        let mut hand = Face::new(EditorState::new(tl2), src2, (320, 240), PixelOrder::Rgba, false);
+        assert!(!f.show_row(0));
+        assert!(!f.show_row(1));
+        assert_eq!(f.row0(), 0);
+        assert_eq!(f.paint(), hand.paint());
+    }
+}

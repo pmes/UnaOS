@@ -146,7 +146,7 @@ fn editor_tree_for(two: bool) -> TetraNode {
 }
 
 /// A `--do` token as the messages the window would send.
-fn token(face: &Face, tok: &str) -> Option<Vec<SMessage>> {
+fn token(face: &mut Face, tok: &str) -> Option<Vec<SMessage>> {
     let num = |s: &str| s.parse::<i64>().ok();
     let px = |s: &str| s.parse::<f64>().ok();
     let l: Layout = face.layout();
@@ -176,7 +176,7 @@ fn token(face: &Face, tok: &str) -> Option<Vec<SMessage>> {
     if let Some(tc) = tok.strip_prefix("goto=") { return Some(vec![SMessage::Input { target: SURFACE.into(), text: format!("goto {tc}") }]); } let parts: Vec<&str> = tok.split(':').collect(); // STRIADROPFRAMEFACE (SR9078): `goto=<tc>` carries a timecode's colons verbatim
     let one = match parts.as_slice() {
         ["at", t, row] => {
-            let (x, y) = l.point(row.parse().ok()?, num(t)?);
+            let (row, t) = (row.parse().ok()?, num(t)?); face.show_row(row); let (x, y) = face.layout().point(row, t); // STRIASCROLLFOLLOWAT (SR9415): a row scrolled out of view is shown first (a no-op when it shows or the rows fit)
             SMessage::BrowserClick(x, y, 0)
         }
         ["transition", t, i] => {
@@ -476,8 +476,8 @@ mod tests {
     #[test]
     fn nlehostsave_witness_save_token() {
         let (tl, src) = nle_face::synth_fixture();
-        let face0 = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
-        assert!(matches!(token(&face0, "save").as_deref(), Some([SMessage::Input { text, .. }]) if text == "save"));
+        let mut face0 = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
+        assert!(matches!(token(&mut face0, "save").as_deref(), Some([SMessage::Input { text, .. }]) if text == "save"));
         let mut face = face0;
         assert!(!face.dirty() && face.doc_path().is_none());
         assert_eq!(drive(&mut face, "save"), vec!["save: no document path".to_string()]);
@@ -768,8 +768,8 @@ mod exportrange_tests {
     fn nle5dexportrange_witness_range_field() {
         let (tl, src) = nle_face::synth_fixture();
         let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
-        assert!(matches!(token(&face, "in").as_deref(), Some([SMessage::Input { text, .. }]) if text == "in"));
-        assert!(matches!(token(&face, "out").as_deref(), Some([SMessage::Input { text, .. }]) if text == "out"));
+        assert!(matches!(token(&mut face, "in").as_deref(), Some([SMessage::Input { text, .. }]) if text == "in"));
+        assert!(matches!(token(&mut face, "out").as_deref(), Some([SMessage::Input { text, .. }]) if text == "out"));
         assert_eq!(range_json(&face), "");
         assert!(drive(&mut face, "ruler:5,in").is_empty());
         assert_eq!((face.marks(), range_json(&face)), ((Some(5), None), String::new()));
@@ -7064,5 +7064,32 @@ mod striaattrsshow_tests {
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(face.message_text().as_deref(), Some("attrs: gain 0.0 dB, fades 0/0, opacity 100% · slot: gain 0.0 dB, fades 0/0, opacity 100%"));
         println!("striaattrsshow: --do attrs -> {:?}", face.message_text());
+// ---- STRIASCROLLFOLLOWAT (LEDGER SR9415): `--do at:<tick>:<track>` reaches a row scrolled out of view (named tail block) ----
+#[cfg(test)]
+mod striascrollfollowat_tests {
+    use super::*;
+
+    /// 320x100 at 64 px shows one row: scrolled to row 1, `at:12:0` shows row 0 through `Face::show_row` and its click
+    /// selects row 0's clip under tick 12 (index 1; before this arc the click landed on row 1).
+    #[test]
+    fn striascrollfollowat_at_reaches_scrolled_row() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 100), PixelOrder::Rgba, false);
+        let errors = drive(&mut face, "rows+,rows-down,at:12:0");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!((face.state.selection, face.row0()), (Some((0, 1)), 0));
+        assert_eq!((face.state.undo_depth(), face.dirty()), (0, false));
+        println!("striascrollfollowat: rows+,rows-down,at:12:0 -> selection {:?}, row0 {}", face.state.selection, face.row0());
+    }
+
+    /// On a face whose rows fit, `at:12:1` is the same click it was (at the point read before the token) and row0 stays 0.
+    #[test]
+    fn striascrollfollowat_at_on_fitting_rows_is_unchanged() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let (x, y) = face.layout().point(1, 12);
+        let out = token(&mut face, "at:12:1");
+        assert!(matches!(out.as_deref(), Some([SMessage::BrowserClick(cx, cy, 0)]) if *cx == x && *cy == y), "{out:?}");
+        assert_eq!(face.row0(), 0);
     }
 }
