@@ -519,6 +519,7 @@ fn transport() -> TetraNode {
         button("slip-", "Slip -"), button("slip+", "Slip +"), button("slide-", "Slide -"), button("slide+", "Slide +"), // NLE3ESLIPFACE (SR737): one-frame slip / slide of the selected clip
         button("opacity-", "Opacity -"), button("opacity+", "Opacity +"), button("opacity-key", "Key"), button("opacity-unkey", "Unkey"), // STRIAOPACITYKEYSFACE (SR9085): the opacity point at the playhead set / cleared (THE `opacity-key` / `opacity-unkey` verbs); STRIAOPACITYFACE (SR898): the selected clips' opacity 10 % down / up (THE `opacity-` / `opacity+` verbs)
         button("undo-all", "Undo All"), button("redo-all", "Redo All"), // STRIAUNDOALL (SR9330): the whole undo / redo stack walked (THE `undo-all` / `redo-all` verbs)
+        button("undo-saved", "Undo Saved"), // STRIAUNDOSAVED (SR9347): the undo stack walked back to the saved timeline (THE `undo-saved` verb)
         button("help", "?"), // NLE5DKEYSHELPBUTTON (SR765): the keys help overlay on / off (THE `help` verb, like `?`)
     ])
 }
@@ -924,7 +925,7 @@ mod striaopacityface_tests {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
         let n = ids.len();
-        assert_eq!(&ids[n - 7..n - 4], &["opacity-".to_string(), "opacity+".to_string(), "opacity-key".to_string()]); // STRIAUNDOALL (SR9330): Undo All / Redo All sit before help too; STRIAOPACITYKEYSFACE (SR9085): the two key buttons now sit between these and help
+        assert_eq!(&ids[n - 8..n - 5], &["opacity-".to_string(), "opacity+".to_string(), "opacity-key".to_string()]); // STRIAUNDOSAVED (SR9347): Undo Saved too; STRIAUNDOALL (SR9330): Undo All / Redo All sit before help too; STRIAOPACITYKEYSFACE (SR9085): the two key buttons now sit between these and help
         let errors = drive(&mut face, "opacity+");
         assert!(errors.is_empty(), "{errors:?}"); assert_eq!(face.message_text().as_deref(), Some("opacity: 60 %")); // STRIAOPACITYNEXT (SR993): the step's percent is a note, not an error
         assert_eq!(face.state.selected().map(|c| c.opacity), Some(60));
@@ -950,7 +951,7 @@ mod striaopacitykeysface_tests {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
         let n = ids.len();
-        assert_eq!(&ids[n - 5..n - 2], &["opacity-key".to_string(), "opacity-unkey".to_string(), "undo-all".to_string()]); // STRIAUNDOALL (SR9330): Undo All / Redo All before help
+        assert_eq!(&ids[n - 6..n - 3], &["opacity-key".to_string(), "opacity-unkey".to_string(), "undo-all".to_string()]); // STRIAUNDOSAVED (SR9347): and Undo Saved; STRIAUNDOALL (SR9330): Undo All / Redo All before help
         let errors = drive(&mut face, "opacity-unkey");
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(face.message_text().as_deref(), Some("opacity key cleared at 12"));
@@ -995,7 +996,7 @@ mod striaundoall_tests {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
         let n = ids.len();
-        assert_eq!(&ids[n - 3..], &["undo-all".to_string(), "redo-all".to_string(), "help".to_string()]);
+        assert_eq!(&ids[n - 4..n - 1], &["undo-all".to_string(), "redo-all".to_string(), "undo-saved".to_string()]); // STRIAUNDOSAVED (SR9347): Undo Saved before help
         let (tl, src) = nle_face::synth_fixture();
         let mut face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
         assert_eq!(drive(&mut face, "undo-all"), vec!["undo-all: nothing to undo".to_string()]);
@@ -1008,5 +1009,30 @@ mod striaundoall_tests {
         assert_eq!(face.message_text().as_deref(), Some("redo-all: 2 back, 0 forward"));
         assert_eq!(drive(&mut face, "redo-all"), vec!["redo-all: nothing to redo".to_string()]);
         println!("striaundoall: buttons {:?}", &ids[n - 3..]);
+    }
+}
+
+// ---- STRIAUNDOSAVED (LEDGER SR9347): the Undo Saved button and its `--do` token (named tail block) ----
+#[cfg(test)]
+mod striaundosaved_tests {
+    use super::*;
+
+    /// The transport's last three buttons are `redo-all`, `undo-saved`, `help`; `--do undo-saved` on a fresh face is
+    /// refused (nothing changed); after two splits it walks back to the opened timeline and notes both depths.
+    #[test]
+    fn striaundosaved_button_and_token() {
+        let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
+        let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
+        let n = ids.len();
+        assert_eq!(&ids[n - 3..], &["redo-all".to_string(), "undo-saved".to_string(), "help".to_string()]);
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
+        assert_eq!(drive(&mut face, "undo-saved"), vec!["undo-saved: nothing changed since the save".to_string()]);
+        let errors = drive(&mut face, "at:12:0,split,at:17:0,split,undo-saved");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.message_text().as_deref(), Some("undo-saved: 0 back, 2 forward"));
+        assert_eq!(face.state.timeline, tl);
+        assert!(!face.dirty());
+        println!("striaundosaved: buttons {:?}", &ids[n - 3..]);
     }
 }
