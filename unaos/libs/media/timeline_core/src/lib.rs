@@ -384,6 +384,8 @@ pub enum EditError {
     Opacity,
     /// STRIAOPACITYKEYS (SR9048): no selected video clip under the playhead, a clip already at the most opacity points, or no point to clear there.
     OpacityKey,
+    /// STRIASELECTSHORT (SR9296): a `select-short` / `select-gaps-short` length that is not ticks or `HH:MM:SS:FF` of at least 1; nothing shorter than it found.
+    ShortLength, NoShort,
 }
 
 impl core::fmt::Display for EditError {
@@ -406,6 +408,7 @@ impl core::fmt::Display for EditError {
             EditError::Marks => "the in mark is not before the out mark",
             EditError::Opacity => "opacity is a percent 0..=100, and video only",
             EditError::OpacityKey => "no opacity key here: a selected video clip under the playhead, at most 8 keys",
+            EditError::ShortLength => "a length is ticks or HH:MM:SS:FF, at least 1", EditError::NoShort => "nothing shorter than that length", // STRIASELECTSHORT (SR9296)
         })
     }
 }
@@ -1758,5 +1761,50 @@ impl Clip {
     /// STRIAOPACITYRATE: THE first timeline tick that shows source tick `k` (the inverse of [`Clip::key_tick`]).
     pub fn key_at(&self, k: i64) -> i64 {
         self.at + (k - self.src_in)
+    }
+}
+
+// ---- STRIASELECTSHORT (LEDGER SR9296): the short clips, the short gaps and the track label (named tail block) ----
+// The flash-frame finders the editor's `select-short` / `select-gaps-short` view words read. A clip is short when its
+// `len()` is under `n`; a gap is the span `clips[i].end()..clips[i + 1].at` between two clips of ONE track (not before the
+// first clip, not after the last), of length 1 or more. [`Timeline::track_label`] is the track's channel name; two sibling
+// arcs add the same fn by name and the fold keeps one.
+
+impl Timeline {
+    /// STRIASELECTSHORT: every clip on every track shorter than `n` ticks, `(track, clip index)` in track then index order.
+    pub fn clips_shorter(&self, n: i64) -> Vec<(usize, usize)> {
+        let mut out = Vec::new();
+        for (t, tr) in self.tracks.iter().enumerate() {
+            for (i, c) in tr.clips.iter().enumerate() {
+                if c.len() < n {
+                    out.push((t, i));
+                }
+            }
+        }
+        out
+    }
+    /// STRIASELECTSHORT: the first gap shorter than `n` starting strictly after tick `t` (least start, ties to the lower
+    /// track), else wrapping to the least start overall: `(track, start, len)`; `None` when no gap is that short.
+    pub fn gap_shorter_from(&self, t: i64, n: i64) -> Option<(usize, i64, i64)> {
+        let mut gaps = Vec::new();
+        for (ti, tr) in self.tracks.iter().enumerate() {
+            for w in tr.clips.windows(2) {
+                let (start, len) = (w[0].end(), w[1].at - w[0].end());
+                if len >= 1 && len < n {
+                    gaps.push((start, ti, len));
+                }
+            }
+        }
+        let after = gaps.iter().copied().filter(|g| g.0 > t).min_by_key(|g| (g.0, g.1));
+        let g = after.or_else(|| gaps.iter().copied().min_by_key(|g| (g.0, g.1)))?;
+        Some((g.1, g.0, g.2))
+    }
+    /// STRIASELECTSHORT: the track's channel name, its kind letter and [`Timeline::track_number`] (`V1`, `A2`); `"-"` for
+    /// no such track.
+    pub fn track_label(&self, track: usize) -> String {
+        match (self.tracks.get(track), self.track_number(track)) {
+            (Some(tr), Some(n)) => alloc::format!("{}{n}", if tr.kind == Kind::Video { "V" } else { "A" }),
+            _ => String::from("-"),
+        }
     }
 }

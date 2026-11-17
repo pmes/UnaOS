@@ -185,7 +185,7 @@ fn token(face: &Face, tok: &str) -> Option<Vec<SMessage>> {
         }
         ["wheel", n] => SMessage::BrowserScroll(0.0, -nle_face::WHEEL_STEP * px(n)?, 0),
         [v] if nle_face::VERBS.contains(v) => SMessage::Input { target: SURFACE.into(), text: v.to_string() },
-        [w @ ("kind" | "ease" | "opacity" | "opacity-key"), arg] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {arg}") }, // STRIAOPACITYKEYSFACE (SR9085): `opacity-key:40`; STRIAOPACITYFACE (SR898): `opacity:50`; NLETRANSITIONFACE (SR691): `kind:W007`, `ease:in`
+        [w @ ("kind" | "ease" | "opacity" | "opacity-key" | "select-short" | "select-gaps-short"), arg] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {arg}") }, // STRIASELECTSHORT (SR9296): `select-short:5`, `select-gaps-short:5` (ticks: `:` splits tokens); STRIAOPACITYKEYSFACE (SR9085): `opacity-key:40`; STRIAOPACITYFACE (SR898): `opacity:50`; NLETRANSITIONFACE (SR691): `kind:W007`, `ease:in`
         ["help"] => SMessage::Input { target: SURFACE.into(), text: "help".into() }, // NLE5DKEYSHELP (SR744) / NLE5DKEYSHELPBUTTON (SR765): the keys help word and button
         _ => return None,
     };
@@ -955,5 +955,32 @@ mod striaopacitykeysface_tests {
         assert_eq!(face.message_text().as_deref(), Some("opacity key cleared at 12"));
         assert_eq!(face.state.selected().map(|c| c.opacity_keys.is_empty()), Some(true));
         println!("striaopacitykeysface: buttons {:?}", &ids[n - 3..]);
+    }
+}
+
+// ---- STRIASELECTSHORT (LEDGER SR9296): `--do select-short:<ticks>` / `select-gaps-short:<ticks>` (named tail block) ----
+#[cfg(test)]
+mod striaselectshort_tests {
+    use super::*;
+
+    /// On the synth fixture (V1 and A1 each A[13,23)@0, B[0,10)@10, A[23,33)@25: three 10-tick clips, the gap 20..25),
+    /// `select-short:11` selects all six clips with no error and no undo step; `select-gaps-short:6` moves the playhead to
+    /// 20 and names the gap; `select-short:10` is a named refusal.
+    #[test]
+    fn striaselectshort_witness_token() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let d0 = face.state.undo_depth();
+        let errors = drive(&mut face, "select-short:11");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!((face.state.set.len(), face.state.undo_depth()), (6, d0));
+        assert_eq!(face.message_text().as_deref(), Some("select-short: 6 clips shorter than 11"));
+        let errors = drive(&mut face, "select-gaps-short:6");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.state.playhead, 20);
+        assert_eq!(face.message_text().as_deref(), Some("select-gaps-short: 5-tick gap at 20 on V1"));
+        let errors = drive(&mut face, "select-short:10");
+        assert_eq!(errors, vec![format!("select-short: {}", timeline_core::EditError::NoShort)]);
+        println!("striaselectshort: witness select-short:11 -> 6 picks, select-gaps-short:6 -> 20");
     }
 }

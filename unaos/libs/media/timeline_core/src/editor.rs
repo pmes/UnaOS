@@ -305,7 +305,7 @@ impl EditorState {
 /// NLE6KEYSLABELS (rmbp-ledger B968): `zoom0` puts the zoom back to [`ZOOM_DEFAULT`] (the kernel's `0` key).
 impl EditorState {
     pub fn verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
-        let ph = self.playhead; if let Some(r) = self.opacity_key_verb(v) { return Some(r); } if let Some(r) = self.opacity_verb(v) { return Some(r); } if let Some(r) = self.size_verb(v) { return Some(r); } if let Some(r) = self.look_verb(v) { return Some(r); } // STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` (file tail); STRIAOPACITY (SR868): `opacity <pct>` (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` (file tail); NLESIZEPOLICYUI (SR402): the `size` words (file tail)
+        let ph = self.playhead; if let Some(r) = self.short_verb(v) { return Some(r); } if let Some(r) = self.opacity_key_verb(v) { return Some(r); } if let Some(r) = self.opacity_verb(v) { return Some(r); } if let Some(r) = self.size_verb(v) { return Some(r); } if let Some(r) = self.look_verb(v) { return Some(r); } // STRIASELECTSHORT (SR9296): `select-short` / `select-gaps-short` (file tail); STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` (file tail); STRIAOPACITY (SR868): `opacity <pct>` (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` (file tail); NLESIZEPOLICYUI (SR402): the `size` words (file tail)
         Some(match v {
             "prev" => {
                 self.nudge(-1);
@@ -802,4 +802,54 @@ fn key_step(tl: &crate::Timeline, pick: (usize, usize), ph: i64, d: i16) -> Opti
     }
     let pct = (c.opacity_at(ph) as i16 + d).clamp(0, crate::OPAQUE as i16) as u8;
     Some(tl.set_opacity_key(&[pick], ph, Some(pct)))
+}
+
+// ---- STRIASELECTSHORT (LEDGER SR9296): the flash-frame view words (named tail block) ----
+// `select-short <len>` selects every clip on every track shorter than `len` (`Timeline::clips_shorter`) through THE
+// selection road (`select_many`); `select-gaps-short <len>` moves the playhead through THE seek to the first gap shorter
+// than `len` between two clips of one track starting strictly after the playhead, wrapping (`Timeline::gap_shorter_from`).
+// Both are view words: no commit, no undo step, the document stays clean. `len` is ticks or `HH:MM:SS:FF` at the
+// timeline's fps (`edl::parse_tc`), at least 1. Refused by name: a bad, missing or extra length `EditError::ShortLength`;
+// nothing found `EditError::NoShort`, the selection and the playhead untouched.
+impl EditorState {
+    /// STRIASELECTSHORT: a length word as ticks (`>= 1`): an integer, or a timecode at the timeline's fps.
+    pub fn short_len(&self, s: &str) -> Result<i64, EditError> {
+        let n = match s.parse::<i64>() {
+            Ok(n) => n,
+            Err(_) => {
+                let fps = self.timeline.fps().ok_or(EditError::ShortLength)?;
+                edl::parse_tc(s, fps, 0).map_err(|_| EditError::ShortLength)?
+            }
+        };
+        if n >= 1 { Ok(n) } else { Err(EditError::ShortLength) }
+    }
+    /// STRIASELECTSHORT: select every clip shorter than `n` (replacing the selection); the count selected.
+    pub fn select_short(&mut self, n: i64) -> Result<usize, EditError> {
+        let picks = self.timeline.clips_shorter(n);
+        if picks.is_empty() {
+            return Err(EditError::NoShort);
+        }
+        self.select_many(&picks, false);
+        Ok(picks.len())
+    }
+    /// STRIASELECTSHORT: the playhead to the next gap shorter than `n` (strictly after it, wrapping); `(track, start, len)`.
+    pub fn seek_short_gap(&mut self, n: i64) -> Result<(usize, i64, i64), EditError> {
+        let g = self.timeline.gap_shorter_from(self.playhead, n).ok_or(EditError::NoShort)?;
+        self.seek(g.1);
+        Ok(g)
+    }
+    /// STRIASELECTSHORT: the `select-short` / `select-gaps-short` words of [`EditorState::verb`]; `None` for any other word.
+    fn short_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
+        let mut w = v.split_ascii_whitespace();
+        let gaps = match w.next()? {
+            "select-short" => false,
+            "select-gaps-short" => true,
+            _ => return None,
+        };
+        let n = match (w.next(), w.next()) {
+            (Some(len), None) => self.short_len(len),
+            _ => Err(EditError::ShortLength),
+        };
+        Some(n.and_then(|n| if gaps { self.seek_short_gap(n).map(|_| ()) } else { self.select_short(n).map(|_| ()) }))
+    }
 }

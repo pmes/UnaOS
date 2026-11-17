@@ -237,7 +237,7 @@ impl Face {
     }
     /// A transport verb ([`VERBS`]); false for any other word.
     pub fn verb(&mut self, v: &str) -> bool {
-        if let Some(r) = self.opacity_key_word(v) { return r; } if let Some(r) = self.opacity_word(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } // STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` and their note (file tail); STRIAOPACITYFACE (SR898): the opacity step words name the percent (file tail); NLEHOSTSAVE (SR677): the save verb (file tail)
+        if let Some(r) = self.short_word(v) { return r; } if let Some(r) = self.opacity_key_word(v) { return r; } if let Some(r) = self.opacity_word(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } // STRIASELECTSHORT (SR9296): `select-short` / `select-gaps-short` and their note (file tail); STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` and their note (file tail); STRIAOPACITYFACE (SR898): the opacity step words name the percent (file tail); NLEHOSTSAVE (SR677): the save verb (file tail)
         let r = match v {
             "play" => {
                 self.playing = !self.playing;
@@ -3167,6 +3167,41 @@ impl Face {
             Ok(()) => {
                 self.last_error = None;
                 self.note = Some(format!("opacity key cleared at {ph}"));
+            }
+            Err(e) => self.last_error = Some(format!("{word}: {e}")),
+        }
+        Some(true)
+    }
+}
+
+// ---- STRIASELECTSHORT (LEDGER SR9296): the flash-frame view words and their note (named tail block) ----
+// `select-short <len>` / `select-gaps-short <len>` (typed words) go through timeline_core's ONE verb dispatch (view
+// words: no undo step, not dirty); a success is the face note `select-short: <n> clip(s) shorter than <len>` or
+// `select-gaps-short: <len>-tick gap at <start> on <track>` (the gap at the playhead the word moved to); a refusal reads
+// `<word>: <EditError>` in `last_error`.
+
+impl Face {
+    /// STRIASELECTSHORT: a flash-frame word through the one dispatch, its result on the note; `None` for any other word.
+    fn short_word(&mut self, v: &str) -> Option<bool> {
+        let mut w = v.split_ascii_whitespace();
+        let word = w.next()?;
+        if !matches!(word, "select-short" | "select-gaps-short") {
+            return None;
+        }
+        match self.state.verb(v).unwrap_or(Err(EditError::NoShort)) {
+            Ok(()) => {
+                let n = w.next().and_then(|len| self.state.short_len(len).ok()).unwrap_or(0);
+                let tl = &self.state.timeline;
+                self.last_error = None;
+                self.note = Some(if word == "select-short" {
+                    let k = self.state.set.len();
+                    format!("select-short: {k} clip{} shorter than {n}", if k == 1 { "" } else { "s" })
+                } else {
+                    match tl.gap_shorter_from(self.state.playhead - 1, n) {
+                        Some((t, start, len)) => format!("select-gaps-short: {len}-tick gap at {start} on {}", tl.track_label(t)),
+                        None => format!("select-gaps-short: at {}", self.state.playhead),
+                    }
+                });
             }
             Err(e) => self.last_error = Some(format!("{word}: {e}")),
         }
