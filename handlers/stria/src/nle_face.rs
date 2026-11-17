@@ -3291,9 +3291,9 @@ impl Face {
         let n = tl.tracks[t].clips.len();
         let label = clip_info_track(tl, t);
         let count = format!("{n} clip{} on {label}", if n == 1 { "" } else { "s" });
-        let range = if n == 1 { "1, first, last, next, prev, here, up or down".to_string() } else { format!("1 to {n}, first, last, next, prev, here, up or down") }; // STRIACLIPPICKLAST (SR9526): every range refusal names first and last (file tail); STRIACLIPPICKSTEP (SR9541): and next and prev (file tail); STRIACLIPPICKROW (SR9555): and up and down (file tail); STRIACLIPPICKHERE (SR9572): and here (file tail)
+        let range = if n == 1 { "1, first, last, next, prev, here, reel <name>, up or down".to_string() } else { format!("1 to {n}, first, last, next, prev, here, reel <name>, up or down") }; // STRIACLIPPICKLAST (SR9526): every range refusal names first and last (file tail); STRIACLIPPICKSTEP (SR9541): and next and prev (file tail); STRIACLIPPICKROW (SR9555): and up and down (file tail); STRIACLIPPICKHERE (SR9572): and here (file tail); STRIACLIPPICKREEL (SR9592): and reel <name> (file tail)
         let pick = match arg.as_slice() {
-            _ if n == 0 => Err(format!("clip-pick: no clip on {label} (0 clips)")),
+            _ if n == 0 => Err(format!("clip-pick: no clip on {label} (0 clips)")), ["reel", ..] => self.clip_pick_reel(v, t, n, &label).map(|k| k - 1), // STRIACLIPPICKREEL (SR9592): the next clip of the named reel on the listed track (file tail)
             [] => Err(format!("clip-pick: needs a clip number, {range} ({count})")),
             [w] => match self.clip_pick_number(w, t, n, &label) { // STRIACLIPPICKLAST (SR9526): first / last name the first and last clip (file tail); STRIACLIPPICKSTEP (SR9541): the word read by `clip_pick_number`, next / prev step from the selection (file tail)
                 Ok(k) if (1..=n).contains(&k) => Ok(k - 1),
@@ -3399,5 +3399,31 @@ impl Face {
     fn clip_pick_here(&self, t: usize, label: &str) -> Result<usize, Option<String>> {
         let (tl, ph) = (&self.state.timeline, self.state.playhead);
         tl.clip_at(t, ph).map(|i| i + 1).ok_or_else(|| Some(format!("clip-pick: no clip on {label} at {}", clip_info_time(tl, ph))))
+    }
+}
+
+// ---- STRIACLIPPICKREEL (LEDGER SR9592): `clip-pick reel <name>` (named tail block) ----
+// The parent's pick match hands the form `reel <name>` here (after the empty-track refusal): on the listed track (the
+// parent's ONE rule, `Face::clip_list_track`) the first clip after the primary selection (the number fn's selection rule),
+// else the first on the track, whose reel is exactly the name by THE reel fn `clip_info_reel`, as its 1-based place, so the
+// parent's select road (`EditorState::select`) and note (`clip_info_note`) run unchanged. The name is the raw text after
+// `reel`, trimmed, inner spaces kept. No wrap. Refusals keep the selection: `reel needs a name`, `no clip of <name> on
+// <label>`, `no clip of <name> after <k> of <n> on <label>`. A view word, no commit. A name holding a colon cannot ride a
+// stria-view `--do` token (tokens split on `:`).
+impl Face {
+    /// STRIACLIPPICKREEL: the 1-based place on track `t` (of `n >= 1` clips) of the next clip of the reel named in `v`.
+    fn clip_pick_reel(&self, v: &str, t: usize, n: usize, label: &str) -> Result<usize, String> {
+        let name = v.trim_ascii().strip_prefix("clip-pick").and_then(|r| r.trim_ascii_start().strip_prefix("reel")).map_or("", |r| r.trim_ascii());
+        if name.is_empty() {
+            return Err("clip-pick: reel needs a name".into());
+        }
+        let tl = &self.state.timeline;
+        let clips = &tl.tracks[t].clips;
+        let of = |i: &usize| clip_info_reel(tl, clips[*i]) == name;
+        if !(0..n).any(|i| of(&i)) {
+            return Err(format!("clip-pick: no clip of {name} on {label}"));
+        }
+        let at = self.state.selection.filter(|&(st, c)| st == t && c < n).map(|(_, c)| c);
+        (at.map_or(0, |c| c + 1)..n).find(of).map(|i| i + 1).ok_or_else(|| format!("clip-pick: no clip of {name} after {} of {n} on {label}", at.map_or(0, |c| c + 1)))
     }
 }

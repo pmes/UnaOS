@@ -185,7 +185,7 @@ fn token(face: &Face, tok: &str) -> Option<Vec<SMessage>> {
         }
         ["wheel", n] => SMessage::BrowserScroll(0.0, -nle_face::WHEEL_STEP * px(n)?, 0),
         [v] if nle_face::VERBS.contains(v) => SMessage::Input { target: SURFACE.into(), text: v.to_string() },
-        [w @ ("kind" | "ease" | "clip-pick"), arg] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {arg}") }, // NLETRANSITIONFACE (SR691): `kind:W007`, `ease:in`; STRIACLIPPICK (SR9509): `clip-pick:<n>`
+        [w @ ("kind" | "ease" | "clip-pick"), arg] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {arg}") }, ["clip-pick", "reel", name] => SMessage::Input { target: SURFACE.into(), text: format!("clip-pick reel {name}") }, // NLETRANSITIONFACE (SR691): `kind:W007`, `ease:in`; STRIACLIPPICK (SR9509): `clip-pick:<n>`; STRIACLIPPICKREEL (SR9592): `clip-pick:reel:<name>` (a name holding a colon cannot ride a token)
         ["help"] => SMessage::Input { target: SURFACE.into(), text: "help".into() }, // NLE5DKEYSHELP (SR744) / NLE5DKEYSHELPBUTTON (SR765): the keys help word and button
         _ => return None,
     };
@@ -1162,5 +1162,22 @@ mod striaclippickhere_tests {
         let errors = drive(&mut f, "clip-pick:here");
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!((f.state.selection, f.state.undo_depth(), f.dirty()), (Some((0, 2)), 0, false), "a view word");
+    }
+}
+
+// ---- STRIACLIPPICKREEL (LEDGER SR9592): `clip-pick:reel:<name>` through `--do` (named tail block) ----
+#[cfg(test)]
+mod striaclippickreel_tests {
+    use super::*;
+
+    /// `--do clip-pick:reel:B` (three parts) reaches the word as `clip-pick reel B`: V1's B clip, with no error and no
+    /// undo step.
+    #[test]
+    fn striaclippickreel_do_reel() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let errors = drive(&mut f, "clip-pick:reel:B");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!((f.state.selection, f.state.undo_depth(), f.dirty()), (Some((0, 1)), 0, false), "a view word");
     }
 }
