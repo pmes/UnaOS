@@ -17698,34 +17698,27 @@ mod striascrollfollowhit_tests {
 }
 
 // ---- STRIATRACKINFO (LEDGER SR9423): the track-info view word's track note (named tail block) ----
-// `track-info` describes the primary selection's track (nothing selected: the highest video track, the largest index) on
+// `track-info` describes the primary selection's track (nothing selected: the row under the pointer, else the highest video track) on
 // the face note (SR9394's slot): `track-info: <label>, <n> clip(s), <first start> .. <last end>[, <k> transition(s)]`, or
 // `track-info: <label>, empty` for a track without clips; no track refuses `track-info: no such track` in `last_error`.
 // A view word: read-only calls only, no undo step, the timeline, playhead, selection and marks untouched. Owed
 // NLE-TRACK-INFO-KEY, NLE-TRACK-INFO-KERNEL, NLE-TRACK-INFO-XFADES (an audio track's crossfade count).
 
 impl Face {
-    /// STRIATRACKINFO: the `track-info` word, its track on the note; `None` for any other word.
+    /// STRIATRACKINFO: the `track-info` word, its track (the selection's, the hovered row's, the highest video) on the note; `None` for any other word.
     fn track_info_word(&mut self, v: &str) -> Option<bool> {
         if v != "track-info" {
             return None;
         }
+        let hover = if self.state.selection.is_none() { self.track_info_hover_row() } else { None }; // STRIATRACKINFOHOVER (SR9467): the row under the pointer (file tail)
         let tl = &self.state.timeline;
         let t = match self.state.selection {
             Some((t, _)) => Some(t),
-            None => tl.tracks.iter().rposition(|tr| tr.kind == Kind::Video),
+            None => hover.or_else(|| tl.tracks.iter().rposition(|tr| tr.kind == Kind::Video)),
         };
-        let line = t.and_then(|t| tl.tracks.get(t).map(|tr| (t, tr))).map(|(t, tr)| {
-            let label = track_info_label(tl, t);
-            match (tr.clips.first(), tr.clips.last()) {
-                (Some(a), Some(z)) => {
-                    let k = tr.transitions.len();
-                    let xs = if k == 0 { String::new() } else { format!(", {}", track_info_count(k, "transition")) };
+        let head = if hover.is_some() { format!("{v} (hover)") } else { v.to_string() }; // STRIATRACKINFOHOVER (SR9467): the hovered row's head
+        let line = t.and_then(|t| track_info_line(tl, t, &head));
                     format!("{v}: {label}, {}, {} .. {}{xs}{}", track_info_count(tr.clips.len(), "clip"), track_info_time(tl, a.at), track_info_time(tl, z.end()), track_info_more(tl, &self.state.set, t, tr))
-                }
-                _ => format!("{v}: {label}, empty"),
-            }
-        });
         match line {
             Some(n) => {
                 self.last_error = None;
@@ -17735,6 +17728,21 @@ impl Face {
         }
         Some(true)
     }
+}
+
+/// STRIATRACKINFO: track `t`'s note body under the head `v` (`track-info`, or `track-info (hover)`); `None` with no such track.
+fn track_info_line(tl: &Timeline, t: usize, v: &str) -> Option<String> {
+    tl.tracks.get(t).map(|tr| {
+            let label = track_info_label(tl, t);
+            match (tr.clips.first(), tr.clips.last()) {
+                (Some(a), Some(z)) => {
+                    let k = tr.transitions.len();
+                    let xs = if k == 0 { String::new() } else { format!(", {}", track_info_count(k, "transition")) };
+                    format!("{v}: {label}, {}, {} .. {}{xs}", track_info_count(tr.clips.len(), "clip"), track_info_time(tl, a.at), track_info_time(tl, z.end()))
+                }
+                _ => format!("{v}: {label}, empty"),
+            }
+    })
 }
 
 /// STRIATRACKINFO: a track's label, `V<n>` / `A<n>` through [`Timeline::track_number`]. Fold swap: `Timeline::track_label`.
@@ -18529,4 +18537,24 @@ impl Face {
 fn around_no_tc(v: &str) -> String {
     let arg = v.split_whitespace().skip(1).collect::<Vec<_>>().join(" ");
     format!("play-around: {arg} is a timecode and the time base is not an integer fps")
+
+// ---- STRIATRACKINFOHOVER (LEDGER SR9467): the track row under the pointer (named tail block) ----
+// With nothing selected `track-info` describes the row under the pointer, head `track-info (hover)`: THE layout hit
+// (`Layout::hit` through `Face::layout` at `Face::pointer`, the call `hovered_clip` makes) on a clip or an empty spot of a
+// track. The ruler, off the band, no pointer or a live drag: no row, the parent's fallback. A selection wins. Owed
+// NLE-TRACK-INFO-HOVER-BUTTON (a button press leaves the pointer at its last spot over the canvas).
+
+impl Face {
+    /// STRIATRACKINFOHOVER: the track row under the pointer (a clip or an empty spot); `None` while a drag is live, with no
+    /// pointer, or over the ruler or off the track band.
+    fn track_info_hover_row(&self) -> Option<usize> {
+        if self.drag.is_some() {
+            return None;
+        }
+        let (x, y) = self.pointer?;
+        match self.layout().hit(&self.state.timeline, x, y) {
+            Hit::Clip(t, _, _) | Hit::Track(t, _) => Some(t),
+            _ => None,
+        }
+    }
 }

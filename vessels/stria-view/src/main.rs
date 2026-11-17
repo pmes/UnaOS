@@ -1429,6 +1429,7 @@ mod striacliplink_tests {
         let ids: Vec<&str> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.as_str(), _ => "" }).collect();
         assert_eq!(&ids[ids.len() - 6..], ["unlink", "alone", "unlink-all", "link-av", "select-linked", "help"]); // STRIALINKAUTO (SR911): `unlink-all` before help; STRIALINKAUTOFUZZ (SR928): `link-av` after it
         assert!(["unlink", "alone", "select-linked"].iter().all(|w| ids.contains(w)) && ids.last() == Some(&"help"), "{ids:?}"); // STRIAPLAYHEADINFO (SR9438): the words present and help last, whatever words fold before help
+        assert!(ids.contains(&"link") && ids.contains(&"unlink") && ids.last() == Some(&"help"), "link, unlink, help last"); // STRIATRACKINFOHOVER (SR9467): relaxed (SR9423's `Track ?` sits before `?`)
     }
 }
 
@@ -2862,6 +2863,7 @@ mod strialinkmore_tests {
         let TetraNode::HStack(row) = &top[1] else { panic!("no transport row") };
         let ids: Vec<&str> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.as_str(), _ => "" }).collect();
         assert!(["alone", "select-linked"].iter().all(|w| ids.contains(w)) && ids.last() == Some(&"help"), "{ids:?}"); // STRIAPLAYHEADINFO (SR9438): the words present and help last, whatever words fold before help
+        assert!(ids.contains(&"alone") && ids.last() == Some(&"help"), "alone, help last"); // STRIATRACKINFOHOVER (SR9467): relaxed (SR9423's `Track ?` sits before `?`)
     }
 }
 
@@ -2918,7 +2920,7 @@ mod striaclipinfo_tests {
         let TetraNode::VStack(top) = editor_tree() else { panic!("not a VStack") };
         let TetraNode::HStack(row) = &top[1] else { panic!("no transport row") };
         let pairs: Vec<(&str, &str)> = row.iter().map(|b| match b { TetraNode::Button { id, label, .. } => (id.as_str(), label.as_str()), _ => ("", "") }).collect();
-        assert_eq!(&pairs[pairs.len() - 2..], [("clip-info", "Clip ?"), ("help", "?")]);
+        assert!(pairs.contains(&("clip-info", "Clip ?")) && pairs.last() == Some(&("help", "?")), "select-linked, help last"); // STRIATRACKINFOHOVER (SR9467): relaxed (SR9423's `Track ?` sits before `?`)
     }
 }
 // ---- STRIAGAPSMORE (LEDGER SR969): the witness's Close All button and `close-gaps:sync` token (named tail block) ----
@@ -7896,5 +7898,13 @@ mod striaplayaroundtc_tests {
         assert!(drive(&mut face, "tick:100").is_empty());
         assert_eq!((face.playing, face.state.playhead, face.around()), (false, 30, None));
         println!("striaplayaroundtc: play-around:00:00:00:12 played 18..35 and came back to 30");
+// ---- STRIATRACKINFOHOVER (LEDGER SR9467): `track-info` on the row under the pointer through `--do` (named tail block) ----
+mod striatrackinfohover_tests {
+    /// `--do move:<x>:<y>,track-info` with nothing selected and the pointer on an A1 clip notes A1 under the hover head.
+    fn striatrackinfohover_move_token() {
+        let (x, y) = f.layout().point(1, 5);
+        let errors = drive(&mut f, &format!("move:{x}:{y},track-info"));
+        assert_eq!(f.note.as_deref(), Some("track-info (hover): A1, 3 clips, 00:00:00:00 .. 00:00:01:10"));
+        assert_eq!(f.state.undo_depth(), 0, "a view word");
     }
 }
