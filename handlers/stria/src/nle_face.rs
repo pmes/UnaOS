@@ -195,14 +195,14 @@ pub struct Face {
     help: bool,
     help_query: Option<String>, // STRIAHELPSEARCH (SR874): `help <word>`'s query, the rows the help shows are THE help_rows filtered by it (file tail)
     hover_ticks: Option<((usize, usize), u16)>, // STRIAINFOREELHOVERDELAY (SR789): the hovered clip and the face ticks it has stood (file tail)
-    laid: Option<String>, // STRIAINSERTMARKSKEYS (SR924): the last laid insert's line (file tail)
+    laid: Option<String>, keys: Vec<(String, &'static str)>, // STRIAINSERTMARKSKEYS (SR924): the last laid insert's line (file tail)
 }
 
 impl Face {
     /// `labels`: name the clips through the host font stack (off for a golden).
     pub fn new(state: EditorState, sources: Sources, canvas: (u32, u32), order: PixelOrder, labels: bool) -> Face {
         let labels = labels.then(|| TextStyle::new(&["sans"], 11.0));
-        Face { clean: state.timeline.clone(), doc_path: None, state, sources: std::sync::Arc::new(sources), export: None, canvas, order, playing: false, labels, still: None, last_error: None, rate: 1, drag: None, pointer: None, buttons: false, wheel: 0.0, view: None, trans_still: None, meters: MixMeters::default(), surface: None, split: None, play: PlayAudio::default(), help: false, hover_ticks: None, laid: None, help_query: None }
+        Face { clean: state.timeline.clone(), doc_path: None, state, sources: std::sync::Arc::new(sources), export: None, canvas, order, playing: false, labels, still: None, last_error: None, rate: 1, drag: None, pointer: None, buttons: false, wheel: 0.0, view: None, trans_still: None, meters: MixMeters::default(), surface: None, split: None, play: PlayAudio::default(), help: false, hover_ticks: None, laid: None, help_query: None, keys: keys_builtin() }
     }
     /// The preview frame of the last [`Face::frame`].
     pub fn still(&self) -> Option<&Still> {
@@ -499,7 +499,7 @@ impl Face {
         if (k.chars().count() == 1) != text {
             return false;
         }
-        let Some(&(_, act)) = KEYS.iter().find(|(name, _)| *name == k) else { return false };
+        let Some(&(_, act)) = self.keys().iter().find(|(name, _)| name.as_str() == k) else { return false };
         if self.help { self.help = false; return true; } if act == "help" { return self.verb(act); } // NLE5DKEYSHELP (SR744): a taken key while the help shows only dismisses it (not applied); `?` shows it through the one verb
         if VERBS.contains(&act) || slipslide_word(act).is_some() { // NLE3ESLIPSTEP (SR752): the 10-frame words are keys, not VERBS: the same road
             return self.verb(act);
@@ -2585,7 +2585,7 @@ const HELP_KEY_GAP: f32 = 12.0;
 const HELP_COL_GAP: f32 = 16.0;
 
 /// A KEYS name as the help shows it: `" "` is `Space`; an AppKit private-use key (U+F700..=U+F8FF) is not shown.
-fn key_label(k: &'static str) -> Option<&'static str> {
+fn key_label(k: &str) -> Option<&str> {
     if k == " " {
         return Some("Space");
     }
@@ -2597,9 +2597,9 @@ fn key_label(k: &'static str) -> Option<&'static str> {
 }
 
 /// The help's rows, one per KEYS action in KEYS order: `(its keys joined " / ", its phrase)`.
-pub fn help_rows() -> Vec<(String, &'static str)> {
+pub fn help_rows() -> Vec<(String, &'static str)> { help_rows_in(KEYS) } fn help_rows_in<S: AsRef<str>>(keys: &[(S, &'static str)]) -> Vec<(String, &'static str)> { // STRIAKEYSCONFIG (SR9161): the rows of a key table (KEYS, or a face's own through Face::keys)
     let mut rows: Vec<(&'static str, String, &'static str)> = Vec::new();
-    for &(k, act) in KEYS {
+    for (k, act) in keys.iter().map(|(k, a)| (k.as_ref(), *a)) {
         let i = match rows.iter().position(|r| r.0 == act) {
             Some(i) => i,
             None => {
@@ -3094,8 +3094,8 @@ impl Face {
     fn laid_clear(&mut self, msg: &SMessage) {
         let taken = match msg {
             SMessage::Input { .. } | SMessage::BrowserClick(..) | SMessage::BrowserButton { down: true, .. } => true,
-            SMessage::BrowserKey(k) => k.chars().count() != 1 && KEYS.iter().any(|(name, _)| *name == k.as_str()),
-            SMessage::BrowserText(t) => t.chars().count() == 1 && KEYS.iter().any(|(name, _)| *name == t.as_str()),
+            SMessage::BrowserKey(k) => k.chars().count() != 1 && self.keys().iter().any(|(name, _)| name == k),
+            SMessage::BrowserText(t) => t.chars().count() == 1 && self.keys().iter().any(|(name, _)| name == t),
             _ => false,
         };
         if taken {
@@ -3136,9 +3136,9 @@ impl Face {
 // NLE5D-KEYS-HELP-SEARCH-LIVE (type to filter while shown), NLE5D-KEYS-HELP-SEARCH-BUTTON (a query field on the bar).
 
 /// STRIAHELPSEARCH (SR874): [`help_rows`] whose keys or phrase contain `q` (ASCII case-insensitive).
-pub fn help_matching(q: &str) -> Vec<(String, &'static str)> {
+pub fn help_matching(q: &str) -> Vec<(String, &'static str)> { help_matching_in(KEYS, q) } fn help_matching_in<S: AsRef<str>>(keys: &[(S, &'static str)], q: &str) -> Vec<(String, &'static str)> { // STRIAKEYSCONFIG (SR9161): a key table's matching rows
     let q = q.to_ascii_lowercase();
-    help_rows().into_iter().filter(|(k, p)| k.to_ascii_lowercase().contains(&q) || p.to_ascii_lowercase().contains(&q) || help_action(p).to_ascii_lowercase().contains(&q)).collect()
+    help_rows_in(keys).into_iter().filter(|(k, p)| k.to_ascii_lowercase().contains(&q) || p.to_ascii_lowercase().contains(&q) || help_action(p).to_ascii_lowercase().contains(&q)).collect()
 }
 
 impl Face {
@@ -3153,7 +3153,7 @@ impl Face {
         if q.is_empty() {
             return Some(self.verb("help"));
         }
-        if help_matching(&q).is_empty() {
+        if help_matching_in(self.keys(), &q).is_empty() {
             self.last_error = Some(format!("help: no key matches \"{q}\""));
             return Some(true);
         }
@@ -3168,8 +3168,8 @@ impl Face {
     /// The rows the help shows: [`help_matching`] the query, or [`help_rows`] verbatim without one.
     pub fn help_rows_shown(&self) -> Vec<(String, &'static str)> {
         match &self.help_query {
-            Some(q) => help_matching(q),
-            None => help_rows(),
+            Some(q) => help_matching_in(self.keys(), q),
+            None => help_rows_in(self.keys()),
         }
     }
 }
@@ -3206,7 +3206,7 @@ impl Face {
             }
             SMessage::BrowserText(t) if t.as_str() != "?" && t.chars().count() == 1 && t.chars().all(|c| !c.is_control() && !('\u{f700}'..='\u{f8ff}').contains(&c)) => {
                 let q = format!("{}{}", self.help_query.as_deref().unwrap_or(""), t);
-                if help_matching(&q).is_empty() {
+                if help_matching_in(self.keys(), &q).is_empty() {
                     self.last_error = Some(format!("help: no key matches \"{q}\""));
                     return Some(true);
                 }
@@ -3251,5 +3251,75 @@ impl Face {
     fn paint_help_query(&self, lab: &mut Labels<'_>, c: &mut Canvas, l: Layout, ascent: f32) {
         let Some(s) = self.help_query_text() else { return };
         view::Text::text(lab, c, &s, HELP_PAD, l.ruler_y as f32 + HELP_PAD + ascent, (0, l.w as i32));
+    }
+}
+
+// ---- STRIAKEYSCONFIG (LEDGER SR9161): the face's key map rebound from a keys file (named tail block) ----
+// The const [`KEYS`] is the BUILT-IN map. Each face owns its key table (built from KEYS at `Face::new`) and every face
+// reader takes it through ONE accessor, [`Face::keys`]: `key`, `laid_clear`, and the help (`help_rows_in` /
+// `help_matching_in` under `help_rows_shown`, `help_search_verb`, `help_type_input`), so the help shows the rebound chords,
+// phrased by timeline_core's one HELP table. [`Face::with_keys`] takes a keys file's text (stria-view `--keys <file>`):
+// `chord = action` lines (`#`-first and blank lines skipped; split at the LAST `=`, so `= = zoom+` binds `=`; the chord
+// `Space` is the KEYS name " "); each line replaces a built-in chord's action in place or appends a new chord. The first
+// unparsable line, unknown action (not a KEYS action or a VERBS word) or chord named twice refuses the WHOLE file by name
+// on `last_error` and the face keeps the built-in map. `key`'s rule is unchanged: a one-character chord is read only from
+// BrowserText, a named one only from BrowserKey. View-only: no undo step, nothing dirtied, no paint change by default.
+// Owed: NLE5D-KEYS-CONFIG-PRINCIPIA (a kept per-person map is a Principia preference), NLE5D-KEYS-CONFIG-UNBIND (a line
+// cannot remove a built-in chord), NLE5D-KEYS-CONFIG-KERNEL (the Player's EDIT_KEYS stay fixed).
+
+/// STRIAKEYSCONFIG (SR9161): the built-in map [`KEYS`] as a face's own table.
+fn keys_builtin() -> Vec<(String, &'static str)> {
+    KEYS.iter().map(|&(k, a)| (k.to_string(), a)).collect()
+}
+
+/// STRIAKEYSCONFIG (SR9161): the action word a keys file names, as the tables' own `&'static str` (a KEYS action or a
+/// [`VERBS`] word); `None` for any other word.
+fn keys_action(a: &str) -> Option<&'static str> {
+    KEYS.iter().map(|&(_, x)| x).chain(VERBS.iter().copied()).find(|&x| x == a)
+}
+
+/// STRIAKEYSCONFIG (SR9161): the key table a keys file makes: the built-in map with each `chord = action` line applied
+/// (a known chord's row replaced in place, a new chord appended); the first bad line refuses the whole file by name.
+pub fn parse_keys(text: &str) -> Result<Vec<(String, &'static str)>, String> {
+    let mut keys = keys_builtin();
+    let mut seen: Vec<&str> = Vec::new();
+    for (n, line) in text.lines().enumerate() {
+        let t = line.trim();
+        if t.is_empty() || t.starts_with('#') {
+            continue;
+        }
+        let bad = || format!("keys: line {}: not \"chord = action\": \"{t}\"", n + 1);
+        let Some((c, a)) = t.rsplit_once('=') else { return Err(bad()) };
+        let (c, a) = (c.trim(), a.trim());
+        if c.is_empty() || a.is_empty() || c.chars().any(char::is_whitespace) {
+            return Err(bad());
+        }
+        let chord = if c == "Space" { " " } else { c };
+        let Some(act) = keys_action(a) else { return Err(format!("keys: line {}: unknown action \"{a}\"", n + 1)) };
+        if seen.contains(&chord) {
+            return Err(format!("keys: line {}: chord \"{c}\" named twice", n + 1));
+        }
+        seen.push(chord);
+        match keys.iter_mut().find(|(k, _)| k.as_str() == chord) {
+            Some(row) => row.1 = act,
+            None => keys.push((chord.to_string(), act)),
+        }
+    }
+    Ok(keys)
+}
+
+impl Face {
+    /// STRIAKEYSCONFIG (SR9161): the face with its key table rebound by a keys file's text ([`parse_keys`]); a refusal
+    /// is the face's `last_error` and the built-in map is kept.
+    pub fn with_keys(mut self, text: &str) -> Face {
+        match parse_keys(text) {
+            Ok(keys) => self.keys = keys,
+            Err(e) => self.last_error = Some(e),
+        }
+        self
+    }
+    /// STRIAKEYSCONFIG (SR9161): THE key table this face reads (key -> action): the built-in [`KEYS`] or a keys file's.
+    pub fn keys(&self) -> &[(String, &'static str)] {
+        &self.keys
     }
 }
