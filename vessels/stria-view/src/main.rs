@@ -1327,3 +1327,35 @@ mod striatrackheightpertrack_tests {
         println!("striatrackheightpertrack: witness track_rows round trip");
     }
 }
+
+// ---- STRIATRACKHEIGHTSPLIT (LEDGER SR9661): the split witness's cut follows the row height (named tail block) ----
+
+#[cfg(test)]
+mod striatrackheightsplit_tests {
+    use super::*;
+
+    /// `--split --do rows+`: the face's cut moves where the whole face puts its ruler (16 / 144 of 160), and the two blits
+    /// the witness reads carry the new sizes; no error, no undo step.
+    #[test]
+    fn striatrackheightsplit_split_witness_rows() {
+        let c = Cli { edl: None, synth: true, fps: 25, srcs: Vec::new(), size: (320, 160), script: None, out: None, labels: false, two: false, split: true, mute: false };
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = route(&c, Face::new(EditorState::new(tl), src, c.size, PixelOrder::Rgba, false));
+        assert_eq!((face.split().unwrap().preview_canvas, face.canvas), ((320, 64), (320, 96)));
+        let mut presses = Vec::new();
+        let errors = drive_on(&mut face, "rows+", Some((1, 0)), &mut presses);
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!((face.split().unwrap().preview_canvas, face.canvas), ((320, 16), (320, 144)));
+        let dims: Vec<(u32, u32)> = face
+            .frames()
+            .iter()
+            .filter_map(|m| match m {
+                SMessage::SurfaceBlit { width, height, .. } => Some((*width, *height)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(dims, vec![(320, 16), (320, 144)]);
+        assert_eq!(face.state.undo_depth(), 0);
+        println!("striatrackheightsplit: --split rows+ -> preview 320x16, tracks 320x144");
+    }
+}
