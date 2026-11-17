@@ -6141,4 +6141,58 @@ fn striaclipheal_word_heals_the_selection_in_one_commit() {
     assert!(st.undo());
     assert_eq!(st.timeline, pieces);
     println!("striaclipheal: three pieces -> one clip, one undo step");
+// ---- STRIASPLITCOUNT (LEDGER SR9277): every selected clip cut into n equal pieces (named tail block) ----
+
+/// `Timeline::split_count`: B[20,30)@10 by 3 is 4 + 3 + 3 and A[0,10)@0 by 4 is 3 + 3 + 2 + 2 (the remainder ticks one
+/// each to the first pieces); n under 2, a clip shorter than n (refusing the whole word) and more than
+/// `SPLIT_EVERY_MAX` pieces are `SplitEvery`; no pick is `NoClip`.
+#[test]
+fn striasplitcount_model_equal_pieces() {
+    let (tl, a, b) = base();
+    let t2 = tl.split_count(&[(0, 1)], 3).unwrap();
+    assert_eq!(
+        t2.tracks[0].clips,
+        vec![Clip::new(a, 0, 10, 0), Clip::new(b, 20, 24, 10), Clip::new(b, 24, 27, 14), Clip::new(b, 27, 30, 17)]
+    );
+    let t4 = tl.split_count(&[(0, 0)], 4).unwrap();
+    let lens: Vec<i64> = t4.tracks[0].clips.iter().map(|c| c.len()).collect();
+    assert_eq!(lens, vec![3, 3, 2, 2, 10]);
+    assert_eq!(tl.split_count(&[(0, 0)], 1), Err(EditError::SplitEvery));
+    assert_eq!(tl.split_count(&[(0, 0), (0, 1)], 11), Err(EditError::SplitEvery), "both clips are 10 ticks");
+    assert_eq!(tl.split_count(&[], 2), Err(EditError::NoClip));
+    let mut long = Timeline::new(25);
+    let s = long.add_source("L", 1000);
+    long.add_track(Kind::Video);
+    long.tracks[0].clips = vec![Clip::new(s, 0, 300, 0), Clip::new(s, 300, 600, 300)];
+    assert_eq!(long.split_count(&[(0, 0), (0, 1)], 200), Err(EditError::SplitEvery), "400 pieces > SPLIT_EVERY_MAX");
+    assert_eq!(long.split_count(&[(0, 0), (0, 1)], 128).unwrap().tracks[0].clips.len(), 256);
+    println!("striasplitcount: B by 3 -> {:?}", t2.tracks[0].clips.iter().map(|c| (c.at, c.len())).collect::<Vec<_>>());
+}
+
+/// `split-count <n>` is ONE undo step and selects the pieces (the primary on its clip's head); each refusal is named
+/// and changes nothing.
+#[test]
+fn striasplitcount_word_is_one_undo_step() {
+    use timeline_core::editor::EditorState;
+    let (tl, _, _) = base();
+    let mut st = EditorState::new(tl.clone());
+    assert_eq!(st.verb("split-count 2"), Some(Err(EditError::NoClip)), "nothing selected");
+    st.select(0, 1).unwrap();
+    st.select_add(0, 0).unwrap();
+    st.selection = Some((0, 1));
+    let d0 = st.undo_depth();
+    assert_eq!(st.verb("split-count 2"), Some(Ok(())));
+    assert_eq!(st.timeline, tl.split_count(&[(0, 0), (0, 1)], 2).unwrap());
+    assert_eq!(st.undo_depth(), d0 + 1);
+    assert_eq!(st.set, vec![(0, 0), (0, 1), (0, 2), (0, 3)]);
+    assert_eq!(st.selection, Some((0, 2)), "the primary B's head piece");
+    assert_eq!(st.verb("undo"), Some(Ok(())));
+    assert_eq!(st.timeline, tl);
+    let mut bad = EditorState::new(tl.clone());
+    bad.select(0, 1).unwrap();
+    for w in ["split-count", "split-count x", "split-count 1", "split-count 2 3", "split-count 11"] {
+        assert_eq!(bad.verb(w), Some(Err(EditError::SplitEvery)), "{w}");
+        assert_eq!((bad.undo_depth(), &bad.timeline), (0, &tl), "{w}");
+    }
+    println!("striasplitcount: set after the word {:?}", st.set);
 }

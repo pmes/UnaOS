@@ -1228,3 +1228,21 @@ fn striasplitevery_cut_inside_a_transition_refuses_the_word() {
     assert_eq!(st.undo_depth(), 1);
     println!("striasplitevery: inside the dissolve -> Handle; past it -> {} clips", st.timeline.tracks[0].clips.len());
 }
+
+// ---- STRIASPLITCOUNT (LEDGER SR9277): a cut inside a transition refuses the whole word (named tail block) ----
+
+/// `three()`: B[0,20)@20 is the incoming of a 9-tick dissolve. `split-count 4` would cut at 25, inside the dissolve:
+/// the model's `split` refuses (`Handle`) and nothing changes; `split-count 2` cuts only at 30 and commits.
+#[test]
+fn striasplitcount_cut_inside_a_transition_refuses_the_word() {
+    use timeline_core::editor::EditorState;
+    let tl = three();
+    let mut st = EditorState::new(tl.clone());
+    st.select(0, 1).unwrap();
+    assert_eq!(st.verb("split-count 4"), Some(Err(EditError::Handle)));
+    assert_eq!((st.undo_depth(), &st.timeline), (0, &tl));
+    assert_eq!(st.verb("split-count 2"), Some(Ok(())));
+    assert_eq!(st.timeline, tl.split(0, 30).unwrap());
+    assert_eq!(st.undo_depth(), 1);
+    println!("striasplitcount: inside the dissolve -> Handle; halves -> {} clips", st.timeline.tracks[0].clips.len());
+}

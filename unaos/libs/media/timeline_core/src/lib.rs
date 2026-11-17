@@ -6619,25 +6619,47 @@ impl Timeline {
         if len < 1 {
             return Err(EditError::SplitEvery);
         }
+        self.split_pieces(picks, |l| Some((((l + len - 1) / len).max(1), len, 0)))
+    }
+}
+
+// ---- STRIASPLITCOUNT (LEDGER SR9277): every selected clip cut into n equal pieces (named tail block) ----
+// `split-count <n>` cuts every picked clip into n pieces of equal length; the remainder ticks go one each to the first
+// pieces, so lengths differ by at most one tick. Both piece rules are ONE formula: piece k of n starts at
+// `c.at + k*q + min(k, r)` (split-every: q = len, r = 0; split-count: q = L/n, r = L%n), so THE cut loop lives once in
+// [`Timeline::split_pieces`], through THE model cut [`Timeline::split`], under the one bound [`SPLIT_EVERY_MAX`].
+// n under 2, or a picked clip shorter than n ticks, refuses the whole word with `EditError::SplitEvery`.
+
+impl Timeline {
+    /// STRIASPLITCOUNT: THE cut loop of both split words. `shape(clip len)` gives `(n, q, r)` (`None` refuses the
+    /// word); the picks descending and each clip's cuts from the last to the first on ONE working value through `split`.
+    fn split_pieces(&self, picks: &[(usize, usize)], shape: impl Fn(i64) -> Option<(i64, i64, i64)>) -> Result<Timeline, EditError> {
         let picks = picks_desc(self, picks)?;
+        let mut shapes: Vec<(usize, usize, i64, i64, i64)> = Vec::with_capacity(picks.len());
         let mut pieces: usize = 0;
         for &(t, i) in &picks {
-            let n = (self.tracks[t].clips[i].len() + len - 1) / len;
+            let (n, q, r) = shape(self.tracks[t].clips[i].len()).ok_or(EditError::SplitEvery)?;
             pieces = pieces.saturating_add(n.max(1) as usize);
+            shapes.push((t, i, n, q, r));
         }
         if pieces > SPLIT_EVERY_MAX {
             return Err(EditError::SplitEvery);
         }
         let mut tl = self.clone();
-        for &(t, i) in &picks {
-            let c = self.tracks[t].clips[i];
-            let mut cut = c.at + (c.len() - 1) / len * len;
-            while cut > c.at {
-                tl = tl.split(t, cut)?;
-                cut -= len;
+        for &(t, i, n, q, r) in &shapes {
+            let at = self.tracks[t].clips[i].at;
+            for k in (1..n).rev() {
+                tl = tl.split(t, at + k * q + k.min(r))?;
             }
         }
         Ok(tl)
+    }
+    /// STRIASPLITCOUNT: every clip of `picks` cut into `n` pieces of equal length (see the block comment).
+    pub fn split_count(&self, picks: &[(usize, usize)], n: i64) -> Result<Timeline, EditError> {
+        if n < 2 {
+            return Err(EditError::SplitEvery);
+        }
+        self.split_pieces(picks, |l| (l >= n).then(|| (n, l / n, l % n)))
     }
 }
 
