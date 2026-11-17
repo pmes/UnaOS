@@ -10010,5 +10010,12 @@ impl EditorState {
             return None;
         }
         Some(self.goto_edit().map(drop))
+// ---- STRIAGAPWORDSKEYS (LEDGER SR9307): the gap under the playhead (named tail block) ----
+// The face names the gap a gap word worked on (its note): `gap_here` reads the gap of the gap words' track (SR9289's
+// `gap_track`) holding the playhead through [`crate::Timeline::gap_at`]; no commit, nothing changes.
+impl EditorState {
+    /// STRIAGAPWORDSKEYS: the gap `(start, end)` under the playhead on the gap words' track; `None` when there is none.
+    pub fn gap_here(&self) -> Option<(i64, i64)> {
+        self.timeline.gap_at(self.gap_track().ok()?, self.playhead)
     }
 }
