@@ -313,7 +313,7 @@ impl EditorState {
 /// NLE6KEYSLABELS (rmbp-ledger B968): `zoom0` puts the zoom back to [`ZOOM_DEFAULT`] (the kernel's `0` key).
 impl EditorState {
     fn verb_unnamed(&mut self, v: &str) -> Option<Result<(), EditError>> {
-        if let Some(r) = self.title_step_verb(v) { return Some(r); } if let Some(r) = self.title_style_verb(v) { return Some(r); } if let Some(r) = self.retitle_verb(v) { return Some(r); } if let Some(r) = self.freeze_verb(v) { return Some(r); } if let Some(r) = self.crop_face_verb(v) { return Some(r); } if let Some(r) = self.extend_verb(v) { return Some(r); } if let Some(r) = self.top_tail_verb(v) { return Some(r); } if let Some(r) = self.marks_edit_verb(v) { return Some(r); } if let Some(r) = self.reset_attrs_verb(v) { return Some(r); } if let Some(r) = self.match_attrs_verb(v) { return Some(r); } let ph = self.playhead; if let Some(r) = self.move_tracks_verb(v) { return Some(r); } if let Some(r) = self.transition_edge_verb(v) { return Some(r); } if let Some(r) = self.duration_step_verb(v) { return Some(r); } if let Some(r) = self.replace_linked_verb(v) { return Some(r); } if let Some(r) = self.replace_verb(v) { return Some(r); } if let Some(r) = self.match_verb(v) { return Some(r); } if let Some(r) = self.clip_off_verb(v) { return Some(r); } if let Some(r) = self.reverse_verb(v) { return Some(r); } if let Some(r) = self.swap_verb(v) { return Some(r); } if let Some(r) = self.razor_verb(v) { return Some(r); } if let Some(r) = self.track_lock_verb(v) { return Some(r); } if let Some(r) = self.label_verb(v) { return Some(r); } if let Some(r) = self.select_fwd_verb(v) { return Some(r); } if let Some(r) = self.transition_all_verb(v) { return Some(r); } if let Some(r) = self.clip_name_verb(v) { return Some(r); } if let Some(r) = self.snapshot_verb(v) { return Some(r); } if v == "crop-marks" { return Some(self.crop_to_marks()); } if v == "trim-marks" { return Some(self.trim_to_marks()); } if let Some(r) = self.split_count_verb(v) { return Some(r); } if let Some(r) = self.split_every_verb(v) { return Some(r); } if v == "through" { self.select_through(); return Some(Ok(())); } if v == "heal" { return Some(self.heal_selected()); } if let Some(r) = self.mark_span_verb(v) { return Some(r); } if let Some(r) = self.goto_sel_verb(v) { return Some(r); } if let Some(r) = self.move_here_verb(v) { return Some(r); } if let Some(r) = self.duration_verb(v) { return Some(r); } if let Some(r) = self.gap_word_verb(v) { return Some(r); } if let Some(r) = self.transition_seek_verb(v) { return Some(r); } if let Some(r) = self.short_verb(v) { return Some(r); } if let Some(r) = self.align_verb(v) { return Some(r); } if let Some(r) = self.goto_edit_verb(v) { return Some(r); } if let Some(r) = self.marks_step_verb(v) { return Some(r); } if let Some(r) = self.opacity_key_verb(v) { return Some(r); } if let Some(r) = self.crop_verb(v) { return Some(r); } if let Some(r) = self.opacity_verb(v) { return Some(r); } if let Some(r) = self.xform_verb(v) { return Some(r); } if let Some(r) = self.link_verb(v) { return Some(r); } if let Some(r) = self.grade_step_verb(v) { return Some(r); } if let Some(r) = self.grade_verb(v) { return Some(r); } if let Some(r) = self.alone_verb(v) { return Some(r); } if let Some(r) = self.target_verb(v) { return Some(r); } if let Some(r) = self.source_verb(v) { return Some(r); } if let Some(r) = self.env_curve_verb(v) { return Some(r); } if let Some(r) = self.env_verb(v) { return Some(r); } if let Some(r) = self.point_nav_verb(v) { return Some(r); } if let Some(r) = self.size_verb(v) { return Some(r); } if let Some(r) = self.look_verb(v) { return Some(r); } if let Some(r) = self.gain_verb(v) { return Some(r); } if let Some(r) = self.track_verb(v) { return Some(r); } if let Some(r) = self.marker_verb(v) { return Some(r); } if let Some(r) = self.roll_verb(v) { return Some(r); } if let Some(r) = self.insert_verb(v) { return Some(r); } if let Some(r) = self.transition_dur_verb(v) { return Some(r); } if let Some(r) = self.xfade_verb(v) { return Some(r); } if let Some(r) = self.clipboard_verb(v) { return Some(r); } if let Some(r) = self.gap_verb(v) { return Some(r); } if let Some(r) = self.tracks_verb(v) { return Some(r); } if let Some(r) = self.track_ch_verb(v) { return Some(r); } if let Some(r) = self.track_gain_ch_verb(v) { return Some(r); } if let Some(r) = self.track_gain_verb(v) { return Some(r); } if let Some(r) = self.pan_verb(v) { return Some(r); } if let Some(r) = self.track_order_verb(v) { return Some(r); } if let Some(r) = self.paste_mode_verb(v) { return Some(r); } if let Some(r) = self.jump_verb(v) { return Some(r); } if let Some(r) = self.track_gain_step_verb(v) { return Some(r); } if let Some(r) = self.xfade_cycle_verb(v) { return Some(r); } if let Some(r) = self.rspeed_verb(v) { return Some(r); } if let Some(r) = self.rtrim_all_verb(v) { return Some(r); } if let Some(w) = slipslide_word(v) { return Some(self.slipslide_verb(&w)); } if let Some(r) = self.marker_style_verb(v) { return Some(r); } if let Some(r) = self.marker_marks_verb(v) { return Some(r); } if let Some(r) = self.pankey_verb(v) { return Some(r); } if let Some(r) = self.transition_step_verb(v) { return Some(r); } if let Some(r) = self.reverse_order_verb(v) { return Some(r); } if let Some(r) = self.dup_verb(v) { return Some(r); } // STRIACLIPGAINFACE (SR838): the gain / fade words (file tail); STRIATRANSITIONLENGTH (SR870): `dur <n>` (file tail); STRIAOPACITY (SR868): `opacity <pct>` (file tail); STRIACLIPLINK (SR863): `link` / `unlink` (file tail); STRIAGRADEFACE (SR899): the six grade step words (file tail); STRIACOLORLIFT (SR869): `color` (file tail); STRIAPAN (SR861): `pan <x>` (file tail); STRIATRACKREORDER (SR877): `track-up` / `track-down` (file tail); STRIAPOSITIONSCALE (SR879): `pip` / `scale` (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` (file tail); NLESIZEPOLICYUI (SR402): the `size` words (file tail); STRIATRACKMUTESOLO (SR837): `mute` / `solo` (file tail); STRIAROLLEDIT (SR851): the `roll` words (file tail); STRIAINSERTOVERWRITE (SR852): insert / overwrite (file tail); STRIACOPYPASTE (SR854): copy / cut / paste (file tail); STRIAGAPCLOSE (SR857): `close-gaps` / `gap <n>` (file tail); STRIATRACKADDREMOVE (SR856): `track+` / `track-` (file tail); STRIATRACKGAIN (SR864): `track-gain` (file tail); STRIAPASTEINSERT (SR896): paste-insert / paste-over (file tail); STRIAFREEZEFRAME (SR880): `freeze` (file tail); STRIATRACKGAINSTEP (SR901): `track-gain-` / `track-gain+` (file tail); STRIACLIPSPEEDMORE (SR951): `rspeed <q>` (file tail); STRIARIPPLEMORE (SR953): `rtrim-all` (file tail); STRIAFREEZEMORE (SR970): `retitle` (file tail); STRIACLIPLINK (SR863): `link` / `unlink` (file tail); STRIALINKMORE (SR967): `alone` (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` (file tail); NLESIZEPOLICYUI (SR402): the `size` words (file tail); STRIATRACKGAINKEYSNEXT (SR983): `mute <ch>` / `solo <ch>` (file tail); STRIAINSERTMARKSKEYSNEXT (SR985): `target` (file tail); STRIAKSLIP (SR9002): the faces' slip / slide step words `slip-` .. `slide+10` (file tail); STRIAMARKERJUMPKEYSNEXT (SR984): `marker colour` / `marker range` (file tail); STRIATRACKGAINTHREE (SR9024): `track-gain <ch> [<dB>]` / `track-gain- <ch>` / `track-gain+ <ch>` (file tail); STRIAFREEZETHREE (SR9029): `title-style` (file tail); STRIAMARKERRANGES (SR9052): `marker marks` (file tail); STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` (file tail); STRIASOURCEVIEWER (SR9045): the source monitor's words (file tail); STRIAPANAUTOMATION (SR9050): `pan-key [<x>]` / `pan-unkey` (file tail); STRIAGAINENVELOPE (SR9047): the `env` words (file tail); STRIATITLESTYLEFACE (SR9077): the title step words (file tail); STRIASPEEDREVERSE (SR9067): `reverse` (file tail); STRIAGAINENVCURVE (SR9083): `env-curve` (file tail); STRIAPANSEEKPT (SR9131): `pan prev|next` / `point prev|next` (file tail); STRIACLIPDISABLE (SR9199): `clip-off` (file tail); STRIACLIPSWAP (SR9204): `swap-prev` / `swap-next` (file tail); STRIARAZORALL (SR9205): `split-all` / `split-sel` (file tail); STRIAMATCHFRAME (SR9201): match (file tail); STRIATRACKLOCK (SR9200): `track-lock [<label>]` (file tail); STRIACLIPLABEL (SR9203): `label` / `select-label` (file tail); STRIACLIPDUP (SR9202): dup / dup-ripple (file tail); STRIASELECTFWD (SR9216): `select-fwd` / `select-back` / `select-track` (file tail); STRIATOPTAIL (SR9213): `top` / `tail` / `top-ripple` / `tail-ripple` (file tail); STRIATRANSITIONALL (SR9217): `transition-all` / `transition-none` (file tail); STRIATOPTAILKEYS (SR9232): `extend-in` / `extend-out` (file tail); STRIACLIPNAME (SR9221): `clip-name [<text>]` (file tail); STRIASNAPSHOT (SR9239): `snapshot <name>` / `snapshot-restore <name>` / `snapshots` (file tail); STRIATRIMMARKS (SR9256): `trim-marks` (file tail); STRIAREVERSEORDER (SR9260): `reverse-order` (file tail); STRIASPLITEVERY (SR9259): `split-every <ticks|HH:MM:SS:FF>` (file tail); STRIAEXTRACTMARKS (SR9263): `lift-marks` / `extract-marks` (file tail); STRIACLIPHEAL (SR9261): `heal` (file tail); STRIACLIPREPLACE (SR9257): `replace` (file tail); STRIASPLITCOUNT (SR9277): `split-count <n>` (file tail); STRIAMARKSELECTION (SR9272): `mark-selection` / `mark-clip` (file tail); STRIACROPMARKS (SR9275): `crop-marks` (file tail); STRIACLIPHEALMORE (SR9281): `through` selects every clip on a through edit (file tail); STRIAGOTOSELECTION (SR9288): goto-sel (file tail); STRIAMOVETOPLAYHEAD (SR9287): `move-here` / `move-here end` (file tail); STRIACLIPDURATION (SR9286): `duration <n> [ripple]` (file tail); STRIAGAPWORDS (SR9289): `gap-select` / `gap-close` / `gap-next` / `gap-prev` (file tail); STRIAREPLACELINKED (SR9298): `replace all` (file tail); STRIASELECTSHORT (SR9296): `select-short` / `select-gaps-short` (file tail); STRIAMATCHATTRS (SR9295): `match-attrs [gain|fades|opacity]` (file tail); STRIADURATIONFACE (SR9302): `duration-` / `duration+` (file tail); //; STRIAALIGNCLIPS (SR9306): `align-start` / `align-end` (file tail); STRIAGOTOEDIT (SR9305): goto-edit (file tail); STRIAMARKSNUDGE (SR9312): `in-` / `in+` / `out-` / `out+` / `marks-here` (file tail); STRIAMOVETRACKS (SR9317): `clips-up` / `clips-down` (file tail)
+        if let Some(r) = self.title_step_verb(v) { return Some(r); } if let Some(r) = self.title_style_verb(v) { return Some(r); } if let Some(r) = self.retitle_verb(v) { return Some(r); } if let Some(r) = self.freeze_verb(v) { return Some(r); } if let Some(r) = self.crop_face_verb(v) { return Some(r); } if let Some(r) = self.extend_verb(v) { return Some(r); } if let Some(r) = self.top_tail_verb(v) { return Some(r); } if let Some(r) = self.marks_edit_verb(v) { return Some(r); } if let Some(r) = self.reset_attrs_verb(v) { return Some(r); } if let Some(r) = self.match_attrs_verb(v) { return Some(r); } let ph = self.playhead; if let Some(r) = self.move_tracks_verb(v) { return Some(r); } if let Some(r) = self.transition_edge_verb(v) { return Some(r); } if let Some(r) = self.duration_step_verb(v) { return Some(r); } if let Some(r) = self.replace_linked_verb(v) { return Some(r); } if let Some(r) = self.replace_verb(v) { return Some(r); } if let Some(r) = self.match_verb(v) { return Some(r); } if let Some(r) = self.clip_off_verb(v) { return Some(r); } if let Some(r) = self.reverse_verb(v) { return Some(r); } if let Some(r) = self.swap_verb(v) { return Some(r); } if let Some(r) = self.razor_verb(v) { return Some(r); } if let Some(r) = self.track_lock_verb(v) { return Some(r); } if let Some(r) = self.label_verb(v) { return Some(r); } if let Some(r) = self.select_fwd_verb(v) { return Some(r); } if let Some(r) = self.transition_all_verb(v) { return Some(r); } if let Some(r) = self.clip_name_verb(v) { return Some(r); } if let Some(r) = self.snapshot_verb(v) { return Some(r); } if v == "crop-marks" { return Some(self.crop_to_marks()); } if v == "trim-marks" { return Some(self.trim_to_marks()); } if let Some(r) = self.split_count_verb(v) { return Some(r); } if let Some(r) = self.split_every_verb(v) { return Some(r); } if v == "through" { self.select_through(); return Some(Ok(())); } if v == "heal" { return Some(self.heal_selected()); } if let Some(r) = self.mark_span_verb(v) { return Some(r); } if let Some(r) = self.goto_sel_verb(v) { return Some(r); } if let Some(r) = self.move_here_verb(v) { return Some(r); } if let Some(r) = self.duration_verb(v) { return Some(r); } if let Some(r) = self.gap_word_verb(v) { return Some(r); } if let Some(r) = self.transition_seek_verb(v) { return Some(r); } if let Some(r) = self.short_verb(v) { return Some(r); } if let Some(r) = self.align_verb(v) { return Some(r); } if let Some(r) = self.goto_edit_verb(v) { return Some(r); } if let Some(r) = self.marks_step_verb(v) { return Some(r); } if let Some(r) = self.opacity_key_verb(v) { return Some(r); } if let Some(r) = self.crop_verb(v) { return Some(r); } if let Some(r) = self.opacity_verb(v) { return Some(r); } if let Some(r) = self.xform_verb(v) { return Some(r); } if let Some(r) = self.link_verb(v) { return Some(r); } if let Some(r) = self.grade_step_verb(v) { return Some(r); } if let Some(r) = self.grade_verb(v) { return Some(r); } if let Some(r) = self.alone_verb(v) { return Some(r); } if let Some(r) = self.target_verb(v) { return Some(r); } if let Some(r) = self.source_verb(v) { return Some(r); } if let Some(r) = self.env_curve_verb(v) { return Some(r); } if let Some(r) = self.env_verb(v) { return Some(r); } if let Some(r) = self.point_nav_verb(v) { return Some(r); } if let Some(r) = self.size_verb(v) { return Some(r); } if let Some(r) = self.look_verb(v) { return Some(r); } if let Some(r) = self.gain_verb(v) { return Some(r); } if let Some(r) = self.track_verb(v) { return Some(r); } if let Some(r) = self.marker_verb(v) { return Some(r); } if let Some(r) = self.roll_verb(v) { return Some(r); } if let Some(r) = self.insert_verb(v) { return Some(r); } if let Some(r) = self.transition_dur_verb(v) { return Some(r); } if let Some(r) = self.xfade_verb(v) { return Some(r); } if let Some(r) = self.clipboard_verb(v) { return Some(r); } if let Some(r) = self.gap_verb(v) { return Some(r); } if let Some(r) = self.tracks_verb(v) { return Some(r); } if let Some(r) = self.track_ch_verb(v) { return Some(r); } if let Some(r) = self.track_gain_ch_verb(v) { return Some(r); } if let Some(r) = self.track_gain_verb(v) { return Some(r); } if let Some(r) = self.pan_verb(v) { return Some(r); } if let Some(r) = self.track_order_verb(v) { return Some(r); } if let Some(r) = self.paste_mode_verb(v) { return Some(r); } if let Some(r) = self.jump_verb(v) { return Some(r); } if let Some(r) = self.track_gain_step_verb(v) { return Some(r); } if let Some(r) = self.xfade_cycle_verb(v) { return Some(r); } if let Some(r) = self.rspeed_verb(v) { return Some(r); } if let Some(r) = self.rtrim_all_verb(v) { return Some(r); } if let Some(w) = slipslide_word(v) { return Some(self.slipslide_verb(&w)); } if let Some(r) = self.marker_style_verb(v) { return Some(r); } if let Some(r) = self.marker_marks_verb(v) { return Some(r); } if let Some(r) = self.pankey_verb(v) { return Some(r); } if let Some(r) = self.transition_step_verb(v) { return Some(r); } if let Some(r) = self.reverse_order_verb(v) { return Some(r); } if let Some(r) = self.dup_verb(v) { return Some(r); } if let Some(r) = self.copy_here_verb(v) { return Some(r); } // STRIACLIPGAINFACE (SR838): the gain / fade words (file tail); STRIATRANSITIONLENGTH (SR870): `dur <n>` (file tail); STRIAOPACITY (SR868): `opacity <pct>` (file tail); STRIACLIPLINK (SR863): `link` / `unlink` (file tail); STRIAGRADEFACE (SR899): the six grade step words (file tail); STRIACOLORLIFT (SR869): `color` (file tail); STRIAPAN (SR861): `pan <x>` (file tail); STRIATRACKREORDER (SR877): `track-up` / `track-down` (file tail); STRIAPOSITIONSCALE (SR879): `pip` / `scale` (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` (file tail); NLESIZEPOLICYUI (SR402): the `size` words (file tail); STRIATRACKMUTESOLO (SR837): `mute` / `solo` (file tail); STRIAROLLEDIT (SR851): the `roll` words (file tail); STRIAINSERTOVERWRITE (SR852): insert / overwrite (file tail); STRIACOPYPASTE (SR854): copy / cut / paste (file tail); STRIAGAPCLOSE (SR857): `close-gaps` / `gap <n>` (file tail); STRIATRACKADDREMOVE (SR856): `track+` / `track-` (file tail); STRIATRACKGAIN (SR864): `track-gain` (file tail); STRIAPASTEINSERT (SR896): paste-insert / paste-over (file tail); STRIAFREEZEFRAME (SR880): `freeze` (file tail); STRIATRACKGAINSTEP (SR901): `track-gain-` / `track-gain+` (file tail); STRIACLIPSPEEDMORE (SR951): `rspeed <q>` (file tail); STRIARIPPLEMORE (SR953): `rtrim-all` (file tail); STRIAFREEZEMORE (SR970): `retitle` (file tail); STRIACLIPLINK (SR863): `link` / `unlink` (file tail); STRIALINKMORE (SR967): `alone` (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` (file tail); NLESIZEPOLICYUI (SR402): the `size` words (file tail); STRIATRACKGAINKEYSNEXT (SR983): `mute <ch>` / `solo <ch>` (file tail); STRIAINSERTMARKSKEYSNEXT (SR985): `target` (file tail); STRIAKSLIP (SR9002): the faces' slip / slide step words `slip-` .. `slide+10` (file tail); STRIAMARKERJUMPKEYSNEXT (SR984): `marker colour` / `marker range` (file tail); STRIATRACKGAINTHREE (SR9024): `track-gain <ch> [<dB>]` / `track-gain- <ch>` / `track-gain+ <ch>` (file tail); STRIAFREEZETHREE (SR9029): `title-style` (file tail); STRIAMARKERRANGES (SR9052): `marker marks` (file tail); STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` (file tail); STRIASOURCEVIEWER (SR9045): the source monitor's words (file tail); STRIAPANAUTOMATION (SR9050): `pan-key [<x>]` / `pan-unkey` (file tail); STRIAGAINENVELOPE (SR9047): the `env` words (file tail); STRIATITLESTYLEFACE (SR9077): the title step words (file tail); STRIASPEEDREVERSE (SR9067): `reverse` (file tail); STRIAGAINENVCURVE (SR9083): `env-curve` (file tail); STRIAPANSEEKPT (SR9131): `pan prev|next` / `point prev|next` (file tail); STRIACLIPDISABLE (SR9199): `clip-off` (file tail); STRIACLIPSWAP (SR9204): `swap-prev` / `swap-next` (file tail); STRIARAZORALL (SR9205): `split-all` / `split-sel` (file tail); STRIAMATCHFRAME (SR9201): match (file tail); STRIATRACKLOCK (SR9200): `track-lock [<label>]` (file tail); STRIACLIPLABEL (SR9203): `label` / `select-label` (file tail); STRIACLIPDUP (SR9202): dup / dup-ripple (file tail); STRIASELECTFWD (SR9216): `select-fwd` / `select-back` / `select-track` (file tail); STRIATOPTAIL (SR9213): `top` / `tail` / `top-ripple` / `tail-ripple` (file tail); STRIATRANSITIONALL (SR9217): `transition-all` / `transition-none` (file tail); STRIATOPTAILKEYS (SR9232): `extend-in` / `extend-out` (file tail); STRIACLIPNAME (SR9221): `clip-name [<text>]` (file tail); STRIASNAPSHOT (SR9239): `snapshot <name>` / `snapshot-restore <name>` / `snapshots` (file tail); STRIATRIMMARKS (SR9256): `trim-marks` (file tail); STRIAREVERSEORDER (SR9260): `reverse-order` (file tail); STRIASPLITEVERY (SR9259): `split-every <ticks|HH:MM:SS:FF>` (file tail); STRIAEXTRACTMARKS (SR9263): `lift-marks` / `extract-marks` (file tail); STRIACLIPHEAL (SR9261): `heal` (file tail); STRIACLIPREPLACE (SR9257): `replace` (file tail); STRIASPLITCOUNT (SR9277): `split-count <n>` (file tail); STRIAMARKSELECTION (SR9272): `mark-selection` / `mark-clip` (file tail); STRIACROPMARKS (SR9275): `crop-marks` (file tail); STRIACLIPHEALMORE (SR9281): `through` selects every clip on a through edit (file tail); STRIAGOTOSELECTION (SR9288): goto-sel (file tail); STRIAMOVETOPLAYHEAD (SR9287): `move-here` / `move-here end` (file tail); STRIACLIPDURATION (SR9286): `duration <n> [ripple]` (file tail); STRIAGAPWORDS (SR9289): `gap-select` / `gap-close` / `gap-next` / `gap-prev` (file tail); STRIAREPLACELINKED (SR9298): `replace all` (file tail); STRIASELECTSHORT (SR9296): `select-short` / `select-gaps-short` (file tail); STRIAMATCHATTRS (SR9295): `match-attrs [gain|fades|opacity]` (file tail); STRIADURATIONFACE (SR9302): `duration-` / `duration+` (file tail); //; STRIAALIGNCLIPS (SR9306): `align-start` / `align-end` (file tail); STRIAGOTOEDIT (SR9305): goto-edit (file tail); STRIAMARKSNUDGE (SR9312): `in-` / `in+` / `out-` / `out+` / `marks-here` (file tail); STRIAMOVETRACKS (SR9317): `clips-up` / `clips-down` (file tail); STRIAPASTEHERE (SR9318): copy-here / copy-here insert (file tail)
         Some(match v {
             "prev" => {
                 self.nudge(-1);
@@ -7527,13 +7527,13 @@ impl EditorState {
 impl EditorState {
     /// Lay a copy of each selected clip after the set's last clip, `mode` as `Timeline::paste_as` (None never
     /// overwrites, Insert ripples); ONE commit.
-    pub fn dup_as(&mut self, mode: Option<crate::Mode>) -> Result<(), EditError> {
+    pub fn dup_to(&mut self, mode: Option<crate::Mode>, here: Option<i64>) -> Result<(), EditError> { // STRIAPASTEHERE (SR9318): `here` Some(tick) anchors the set's first start there (copy-here); None is dup's after-the-last-clip (file tail)
         let primary = self.selection.ok_or(EditError::NoClip)?;
         let picks = self.set.clone();
         let items = self.copied()?;
         let first = items.iter().map(|e| e.2.at).min().ok_or(EditError::NoClip)?;
         let last = items.iter().map(|e| e.2.end()).max().ok_or(EditError::NoClip)?;
-        let delta = last - first;
+        let delta = here.map_or(last - first, |h| h - first); // STRIAPASTEHERE (SR9318): copy-here's delta lands the earliest start on the playhead
         let items: Vec<(usize, crate::Kind, Clip)> = items.iter().map(|&(t, k, c)| (t, k, Clip { at: c.at + delta, ..c })).collect();
         let tl = self.dup_joins(self.timeline.paste_as(&items, mode)?, &picks, delta)?; // STRIACLIPDUPMORE (SR9230): the joins between copied neighbours ride along (file tail)
         self.commit(tl)?;
@@ -10231,5 +10231,115 @@ impl EditorState {
             "clips-down" => Some(self.move_tracks(false)),
             _ => None,
         }
+
+// ---- STRIAPASTEHERE (LEDGER SR9318): copy-here lays a copy of the selection at the playhead (named tail block) ----
+// `copy-here` / `copy-here insert` ride THE verb dispatch both faces call. They are SR9202's dup walk with one anchor:
+// `dup_to(mode, Some(playhead))` moves the set's clips by ONE delta, the playhead minus the set's earliest start, each on
+// its own track (the rest keep their offsets), and lays them through SR896's ONE walk `Timeline::paste_as` (THE `place`
+// road): `copy-here` overwrites (carves what is there), `copy-here insert` inserts (each target track ripples). The
+// joins between copied neighbours and the run's black edges ride along (SR9230 / SR9250); ONE commit, all or nothing; the
+// copies become the set, the primary's copy the primary; the playhead and the clipboard do not move. Refused by name, the
+// state unchanged: nothing selected `EditError::NoClip`; a landing that breaks a transition's cut `EditError::Transition`
+// (`place`'s retarget); whatever else the walk refuses. Any other argument is not this verb.
+impl EditorState {
+    /// SR9202's dup: a copy of each selected clip after the set's last clip (`dup_to(mode, None)`).
+    pub fn dup_as(&mut self, mode: Option<crate::Mode>) -> Result<(), EditError> {
+        self.dup_to(mode, None)
+    }
+    /// A copy of each selected clip with the set's earliest start on the playhead, `mode` as `Timeline::paste_as`; ONE
+    /// commit.
+    pub fn copy_here(&mut self, mode: Option<crate::Mode>) -> Result<(), EditError> {
+        self.dup_to(mode, Some(self.playhead))
+    }
+    /// The `copy-here` / `copy-here insert` words of [`EditorState::verb`]; `None` for any other word.
+    fn copy_here_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
+        let mut w = v.split_ascii_whitespace();
+        if w.next() != Some("copy-here") {
+            return None;
+        }
+        Some(match (w.next(), w.next()) {
+            (None, None) => self.copy_here(Some(crate::Mode::Overwrite)),
+            (Some("insert"), None) => self.copy_here(Some(crate::Mode::Insert)),
+            _ => return None,
+        })
+    }
+}
+
+#[cfg(test)]
+mod striapastehere_tests {
+    use super::*;
+    use crate::{Kind, SourceId, TransitionKind};
+
+    /// `verb_tests`' cut list (A 13..23 at 0, B 0..10 at 10, A 23..33 at 25) on V1 and on A1.
+    fn state() -> EditorState {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        let b = tl.add_source("B", 50);
+        tl.add_track(Kind::Video);
+        tl.add_track(Kind::Audio);
+        for t in 0..2 {
+            tl.tracks[t].clips = alloc::vec![Clip::new(a, 13, 23, 0), Clip::new(b, 0, 10, 10), Clip::new(a, 23, 33, 25)];
+        }
+        EditorState::new(tl)
+    }
+
+    fn spans(st: &EditorState, t: usize) -> Vec<(i64, i64, i64)> {
+        st.timeline.tracks[t].clips.iter().map(|c| (c.src_in, c.src_out, c.at)).collect()
+    }
+
+    #[test]
+    fn striapastehere_copy_here_overwrites_at_the_playhead_one_undo() {
+        let mut st = state();
+        let tl0 = st.timeline.clone();
+        st.select(0, 1).unwrap();
+        st.seek(30);
+        assert_eq!(st.verb("copy-here"), Some(Ok(())));
+        assert_eq!(spans(&st, 0), alloc::vec![(13, 23, 0), (0, 10, 10), (23, 28, 25), (0, 10, 30)]);
+        assert_eq!(st.timeline.tracks[0].clips[3].src, SourceId(1));
+        assert_eq!(st.timeline.tracks[1], tl0.tracks[1], "only the copied clip's own track");
+        assert_eq!((st.undo_depth(), st.selection, st.set.clone(), st.playhead), (1, Some((0, 3)), alloc::vec![(0, 3)], 30));
+        assert!(st.clipboard.is_empty(), "the clipboard is not touched");
+        assert_eq!(st.verb("undo"), Some(Ok(())));
+        assert_eq!(st.timeline, tl0);
+    }
+
+    #[test]
+    fn striapastehere_set_keeps_its_offsets_on_its_own_tracks() {
+        let mut st = state();
+        st.select_many(&[(0, 0), (1, 1)], false);
+        st.seek(35);
+        assert_eq!(st.verb("copy-here"), Some(Ok(())));
+        assert_eq!(st.timeline.tracks[0].clips[3], Clip::new(SourceId(0), 13, 23, 35));
+        assert_eq!(st.timeline.tracks[1].clips[3], Clip::new(SourceId(1), 0, 10, 45));
+        assert_eq!((st.set.clone(), st.undo_depth()), (alloc::vec![(0, 3), (1, 3)], 1));
+    }
+
+    #[test]
+    fn striapastehere_insert_pushes_what_is_there_later() {
+        let mut st = state();
+        let tl0 = st.timeline.clone();
+        st.select(0, 1).unwrap();
+        st.seek(30);
+        assert_eq!(st.verb("copy-here insert"), Some(Ok(())));
+        assert_eq!(spans(&st, 0), alloc::vec![(13, 23, 0), (0, 10, 10), (23, 28, 25), (0, 10, 30), (28, 33, 40)]);
+        assert_eq!(st.timeline.tracks[1], tl0.tracks[1]);
+        assert_eq!((st.undo_depth(), st.selection, st.playhead), (1, Some((0, 3)), 30));
+    }
+
+    #[test]
+    fn striapastehere_refusals_by_name_leave_the_state() {
+        let mut st = state();
+        let tl0 = st.timeline.clone();
+        assert_eq!(st.verb("copy-here"), Some(Err(EditError::NoClip)));
+        assert_eq!(st.verb("copy-here insert"), Some(Err(EditError::NoClip)));
+        st.timeline = st.timeline.add_transition(0, 10, TransitionKind::Dissolve, 2).unwrap();
+        let tl1 = st.timeline.clone();
+        st.select(0, 2).unwrap();
+        st.seek(5);
+        assert_eq!(st.verb("copy-here"), Some(Err(EditError::Transition)), "the copy at 5..15 carves the dissolved cut at 10");
+        assert_eq!((st.timeline == tl1, st.undo_depth()), (true, 0));
+        assert_eq!(st.verb("copy-here sideways"), None);
+        assert_eq!(st.verb("copy-heres"), None);
+        assert_ne!(tl0, tl1);
     }
 }

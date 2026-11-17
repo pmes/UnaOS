@@ -19705,7 +19705,7 @@ fn striaopacityeaseface_face_note() {
 #[test]
 fn striaclipdup_face_dup_one_undo() {
     let p = VERBS.iter().position(|w| *w == "dup").expect("dup");
-    assert!(VERBS[p..p + 3] == ["dup", "dup-ripple", "help"]);
+    assert!(VERBS[p..p + 2] == ["dup", "dup-ripple"] && VERBS.last() == Some(&"help")); // STRIAPASTEHERE (SR9318): `copy-here` now sits between these and help
     let (tl, src) = synth_fixture();
     let mut face = nlefaceexport_face(tl.clone(), src);
     face.state.select(0, 2).unwrap();
@@ -22644,4 +22644,36 @@ fn striamovetracks_words_before_help() {
     }
     assert_eq!(face.state.timeline, tl);
     println!("striamovetracks: VERBS[{}..{}] = clips-up clips-down; no selection -> NoClip", n - 3, n - 1);
+
+// ---- STRIAPASTEHERE (LEDGER SR9318): copy-here through the face's words (named tail block) ----
+
+/// `copy-here` is a VERBS word before `help`; through `Face::verb` (its fall-through onto timeline_core's ONE dispatch)
+/// it lays a copy of the selected clip at the playhead as ONE undo step, the copy selected, the document dirty.
+#[test]
+fn striapastehere_face_copy_here_one_undo() {
+    let p = VERBS.iter().position(|w| *w == "copy-here").expect("copy-here");
+    assert_eq!(VERBS.get(p + 1), Some(&"help"));
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl.clone(), src);
+    face.state.select(0, 1).unwrap();
+    face.state.seek(30);
+    assert!(face.verb("copy-here"));
+    assert_eq!(face.state.timeline.tracks[0].clips[3], Clip::new(SourceId(1), 0, 10, 30));
+    assert_eq!(face.state.timeline.tracks[0].clips[2], Clip::new(SourceId(0), 23, 28, 25));
+    assert_eq!((face.state.selection, face.state.playhead, face.state.undo_depth(), face.dirty(), face.last_error.clone()), (Some((0, 3)), 30, 1, true, None));
+    assert!(face.verb("undo"));
+    assert_eq!(face.state.timeline, tl);
+    println!("striapastehere: copy-here of B at playhead 30 carves A to 25..30, one undo");
+}
+
+/// A refusal lands on the message line by the editor's name (`{v}: {e}`); the timeline does not move.
+#[test]
+fn striapastehere_face_refusal_names_the_error() {
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl.clone(), src);
+    assert!(face.verb("copy-here insert"));
+    assert_eq!(face.last_error.take(), Some(format!("copy-here insert: {}", EditError::NoClip)));
+    assert!(!face.verb("copy-here sideways"));
+    assert_eq!((face.state.timeline == tl, face.state.undo_depth()), (true, 0));
+    println!("striapastehere: copy-here insert with nothing selected -> {}", EditError::NoClip);
 }
