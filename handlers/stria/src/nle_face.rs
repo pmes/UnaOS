@@ -154,7 +154,7 @@ pub fn synth_fixture() -> (Timeline, Sources) {
 /// The transport verbs a button (or the headless witness) fires as `SMessage::Input { target: SURFACE, text }`.
 /// NLESIZEPOLICYUI (SR402): `size` cycles the selected clip's reel's size policy (timeline_core's `EditorState::verb`).
 /// NLEHOSTSAVE (SR677): `save` writes the timeline to the document's path through timeline_core's ONE writer.
-pub const VERBS: [&str; 42] = ["play", "prev", "next", "split", "delete", "undo", "redo", "zoom-", "zoom+", "[", "]", "{", "}", "lift", "size", "save", "export", "in", "out", "kind", "ease", "slip-", "slip+", "slide-", "slide+", "opacity-", "opacity+", "opacity-key", "opacity-unkey", "in-", "in+", "out-", "out+", "marks-here", "in--", "in++", "out--", "out++", "marks-all", "goto-in", "goto-out", "help"]; // STRIAMARKSGOTO (SR9388): `goto-in` / `goto-out` seek the playhead to an export mark (editor.rs tail); STRIAMARKSALL (SR9352): `marks-all` sets the export marks to the whole programme (editor.rs tail); STRIAMARKSNUDGETEN (SR9338): `in--` / `in++` / `out--` / `out++` step an export mark ten frames (parent tail); STRIAMARKSNUDGE (SR9312): `in-` / `in+` / `out-` / `out+` step an export mark a frame, `marks-here` moves both to the playhead (file tail); STRIAOPACITYKEYSFACE (SR9085): `opacity-key` / `opacity-unkey` are transport buttons (the point at the playhead); STRIAOPACITYFACE (SR898): `opacity-` / `opacity+` step the selection's opacity 10 % (file tail); NLEFACEEXPORT (SR694): `export [<dir>] [h264|png|i420|y4m|raw]` off the face's thread (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` cycle the selected transition (file tail); NLE5DEXPORTRANGE (SR717): `in` / `out` mark the export range (file tail); NLE3ESLIPFACE (SR737): one-frame slip / slide (file tail); NLE5DKEYSHELPBUTTON (SR765): help (file tail)
+pub const VERBS: [&str; 43] = ["play", "prev", "next", "split", "delete", "undo", "redo", "zoom-", "zoom+", "[", "]", "{", "}", "lift", "size", "save", "export", "in", "out", "kind", "ease", "slip-", "slip+", "slide-", "slide+", "opacity-", "opacity+", "opacity-key", "opacity-unkey", "in-", "in+", "out-", "out+", "marks-here", "in--", "in++", "out--", "out++", "marks-all", "goto-in", "goto-out", "marks-info", "help"]; // STRIAMARKSINFO (SR9425): `marks-info` describes the export marks on the note (file tail); STRIAMARKSGOTO (SR9388): `goto-in` / `goto-out` seek the playhead to an export mark (editor.rs tail); STRIAMARKSALL (SR9352): `marks-all` sets the export marks to the whole programme (editor.rs tail); STRIAMARKSNUDGETEN (SR9338): `in--` / `in++` / `out--` / `out++` step an export mark ten frames (parent tail); STRIAMARKSNUDGE (SR9312): `in-` / `in+` / `out-` / `out+` step an export mark a frame, `marks-here` moves both to the playhead (file tail); STRIAOPACITYKEYSFACE (SR9085): `opacity-key` / `opacity-unkey` are transport buttons (the point at the playhead); STRIAOPACITYFACE (SR898): `opacity-` / `opacity+` step the selection's opacity 10 % (file tail); NLEFACEEXPORT (SR694): `export [<dir>] [h264|png|i420|y4m|raw]` off the face's thread (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` cycle the selected transition (file tail); NLE5DEXPORTRANGE (SR717): `in` / `out` mark the export range (file tail); NLE3ESLIPFACE (SR737): one-frame slip / slide (file tail); NLE5DKEYSHELPBUTTON (SR765): help (file tail)
 
 /// One editor window's model: the state, the media, the canvas size and pixel order, the transport.
 pub struct Face {
@@ -237,7 +237,7 @@ impl Face {
     }
     /// A transport verb ([`VERBS`]); false for any other word.
     pub fn verb(&mut self, v: &str) -> bool {
-        if let Some(r) = self.marks_step_word(v) { return r; } if let Some(r) = self.opacity_key_word(v) { return r; } if let Some(r) = self.opacity_word(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } // STRIAMARKSNUDGE (SR9312): the marks step words and their note (file tail); STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` and their note (file tail); STRIAOPACITYFACE (SR898): the opacity step words name the percent (file tail); NLEHOSTSAVE (SR677): the save verb (file tail)
+        if let Some(r) = self.marks_info_word(v) { return r; } if let Some(r) = self.marks_step_word(v) { return r; } if let Some(r) = self.opacity_key_word(v) { return r; } if let Some(r) = self.opacity_word(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } // STRIAMARKSINFO (SR9425): the marks-info view word (file tail); STRIAMARKSNUDGE (SR9312): the marks step words and their note (file tail); STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` and their note (file tail); STRIAOPACITYFACE (SR898): the opacity step words name the percent (file tail); NLEHOSTSAVE (SR677): the save verb (file tail)
         let r = match v {
             "play" => {
                 self.playing = !self.playing;
@@ -3227,5 +3227,38 @@ fn goto_note(v: &str, marks: (Option<i64>, Option<i64>), ph: i64, fps: Option<u3
     match m {
         Some(t) if t != ph => format!("{v}: {} (the mark {} is past the programme end)", mark_text(Some(ph), fps), mark_text(m, fps)),
         _ => format!("{v}: {}", mark_text(Some(ph), fps)),
+    }
+}
+
+// ---- STRIAMARKSINFO (LEDGER SR9425): the export marks described on the note (named tail block) ----
+// `marks-info` (VERBS, the `Marks ?` button) is a view word of the face: it never reaches `EditorState::verb`, commits
+// nothing, pushes no undo step, leaves the document clean and the playhead, the selection and the marks untouched. The note
+// names the marks by the parent's [`mark_text`] (timecode at `fps`, the bare tick when `None`).
+impl Face {
+    /// STRIAMARKSINFO: `marks-info` writes [`marks_info_note`] on the note; `None` for any other word.
+    fn marks_info_word(&mut self, v: &str) -> Option<bool> {
+        if v != "marks-info" {
+            return None;
+        }
+        self.last_error = None;
+        self.note = Some(marks_info_note(&self.state.timeline));
+        Some(true)
+    }
+}
+
+/// STRIAMARKSINFO: `marks-info: <in> .. <out>, <length>` (plus `, <n> clip(s) inside` counting the clips on all tracks wholly
+/// inside the span, out exclusive, left out when zero) with both marks; `marks-info: in <in>, no out` / `out <out>, no in`
+/// with one; `marks-info: none` with neither.
+fn marks_info_note(tl: &Timeline) -> String {
+    let fps = tl.fps();
+    match tl.marks {
+        (Some(a), Some(b)) => {
+            let n = tl.tracks.iter().flat_map(|t| t.clips.iter()).filter(|c| c.at >= a && c.end() <= b).count();
+            let inside = if n == 0 { String::new() } else { format!(", {n} clip{} inside", if n == 1 { "" } else { "s" }) };
+            format!("marks-info: {} .. {}, {}{inside}", mark_text(Some(a), fps), mark_text(Some(b), fps), mark_text(Some(b - a), fps))
+        }
+        (Some(a), None) => format!("marks-info: in {}, no out", mark_text(Some(a), fps)),
+        (None, Some(b)) => format!("marks-info: out {}, no in", mark_text(Some(b), fps)),
+        (None, None) => String::from("marks-info: none"),
     }
 }
