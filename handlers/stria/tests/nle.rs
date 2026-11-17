@@ -4605,3 +4605,43 @@ fn striamarkerspanseek_face_seeks_without_an_undo_step() {
     assert_eq!(f.state.timeline, tl0);
     println!("striamarkerspanseek: no span / past the end refused, longest and shortest seeked, nothing else moved");
 }
+
+// ---- STRIAMARKERSPANMARKS (LEDGER SR9628): marker-span-longest / -shortest marks set the export marks to the extreme span (named tail block) ----
+
+/// `marker-span-longest marks` / `marker-span-shortest marks` through `Face::verb` set the export marks to the span through
+/// timeline_core's one marks commit (one undo step each) and seek its start, with the note naming the form; `no span` and
+/// an end past the end are refusals on `last_error` naming the form (marks, playhead and undo depth stay); the bare words'
+/// texts are unchanged.
+#[test]
+fn striamarkerspanmarks_face_sets_marks_one_undo_step() {
+    let (tl, src) = synth_fixture();
+    let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+    f.state.select(0, 1).unwrap();
+    f.state.seek(12);
+    assert!(f.verb("marker-span-longest marks"));
+    assert_eq!(f.last_error.take().as_deref(), Some("marker-span-longest marks: no span"));
+    assert!(f.verb("marker-span-longest"));
+    assert_eq!(f.last_error.take().as_deref(), Some("marker-span-longest: no span"), "the bare word's refusal unchanged");
+    // the timeline ends at 35: 5 .. 36 and 36 .. 37 both end past it
+    f.state.timeline = f.state.timeline.mark(5, "M1").unwrap().mark(36, "M2").unwrap().mark(37, "M3").unwrap();
+    assert!(f.verb("marker-span-longest marks"));
+    assert_eq!(f.last_error.take().as_deref(), Some("marker-span-longest marks: marker past the end at 00:00:01:11"));
+    assert!(f.verb("marker-span-shortest marks"));
+    assert_eq!(f.last_error.take().as_deref(), Some("marker-span-shortest marks: marker past the end at 00:00:01:12"));
+    assert_eq!((f.state.timeline.marks, f.state.playhead, f.state.undo_depth()), ((None, None), 12, 0), "nothing moved");
+    f.state.timeline = f.state.timeline.unmark(36).unwrap().unmark(37).unwrap().mark(30, "M2").unwrap().mark(32, "M3").unwrap().mark(40, "M4").unwrap();
+    assert!(f.verb("marker-span-longest marks"));
+    assert_eq!(f.last_error.take(), None);
+    assert_eq!(f.note.take().as_deref(), Some("marker-span-longest marks: M1 .. M2 00:00:01:00, marks 00:00:00:05 .. 00:00:01:05"));
+    assert_eq!((f.state.timeline.marks, f.state.playhead, f.state.undo_depth()), ((Some(5), Some(30)), 5, 1));
+    assert!(f.dirty());
+    assert!(f.verb("marker-span-shortest marks"));
+    assert_eq!(f.last_error.take(), None);
+    assert_eq!(f.note.take().as_deref(), Some("marker-span-shortest marks: M2 .. M3 00:00:00:02, marks 00:00:01:05 .. 00:00:01:07"));
+    assert_eq!((f.state.timeline.marks, f.state.playhead, f.state.undo_depth()), ((Some(30), Some(32)), 30, 2));
+    assert!(f.verb("undo"));
+    assert_eq!(f.state.timeline.marks, (Some(5), Some(30)), "one undo step per form");
+    assert!(f.verb("marker-span-longest"));
+    assert_eq!(f.note.take().as_deref(), Some("marker-span-longest: M1 .. M2 00:00:01:00, at 00:00:00:05"), "the bare word's note unchanged");
+    println!("striamarkerspanmarks: no span / past the end refused by form, longest and shortest marks set in one undo step each");
+}

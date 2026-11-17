@@ -186,6 +186,7 @@ fn token(face: &Face, tok: &str) -> Option<Vec<SMessage>> {
         ["wheel", n] => SMessage::BrowserScroll(0.0, -nle_face::WHEEL_STEP * px(n)?, 0),
         [v] if nle_face::VERBS.contains(v) => SMessage::Input { target: SURFACE.into(), text: v.to_string() },
         [w @ ("kind" | "ease" | "marker-every" | "marker-renumber"), arg] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {arg}") }, // STRIAMARKERRENUMBERFROM (SR9517): `marker-renumber:<n>`; STRIAMARKEREVERY (SR9459): `marker-every:<n>`; NLETRANSITIONFACE (SR691): `kind:W007`, `ease:in`
+        [w @ ("marker-span-longest" | "marker-span-shortest"), "marks"] => SMessage::Input { target: SURFACE.into(), text: format!("{w} marks") }, // STRIAMARKERSPANMARKS (SR9628): `marker-span-longest:marks` / `marker-span-shortest:marks` set the export marks to the span
         [w @ "marker-renumber", n, rest @ ..] if !rest.is_empty() => SMessage::Input { target: SURFACE.into(), text: format!("{w} {n} {}", rest.join(" ")) }, // STRIAMARKERRENUMBERSTEP (SR9539): `marker-renumber:<n>:<step>`; a further part reaches the face's `too many numbers`
         ["help"] => SMessage::Input { target: SURFACE.into(), text: "help".into() }, // NLE5DKEYSHELP (SR744) / NLE5DKEYSHELPBUTTON (SR765): the keys help word and button
         _ => return None,
@@ -1176,5 +1177,30 @@ mod striamarkerspanseek_tests {
         assert_eq!(face.note.take().as_deref(), Some("marker-span-shortest: M2 .. M3 00:00:00:02, at 00:00:01:05"));
         assert_eq!(face.state.playhead, 30);
         println!("striamarkerspanseek witness: {}", markers_json(&face));
+    }
+}
+
+// ---- STRIAMARKERSPANMARKS (LEDGER SR9628): the `marker-span-longest:marks` / `marker-span-shortest:marks` tokens (named tail block) ----
+
+#[cfg(test)]
+mod striamarkerspanmarks_tests {
+    use super::*;
+
+    /// STRIAMARKERSPANMARKS M3: `marker-span-longest:marks` sets the export marks to the longest span and seeks its start
+    /// (the note, no error line); with no span the refusal is the error line; another argument is a bad token.
+    #[test]
+    fn striamarkerspanmarks_token() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        assert_eq!(drive(&mut face, "marker-span-longest:marks"), vec!["marker-span-longest marks: no span".to_string()]);
+        face.state.timeline = face.state.timeline.mark(5, "M1").unwrap().mark(30, "M2").unwrap().mark(32, "M3").unwrap();
+        face.state.seek(10);
+        assert_eq!(drive(&mut face, "marker-span-longest:marks"), Vec::<String>::new());
+        assert_eq!(face.note.take().as_deref(), Some("marker-span-longest marks: M1 .. M2 00:00:01:00, marks 00:00:00:05 .. 00:00:01:05"));
+        assert_eq!((face.state.timeline.marks, face.state.playhead), ((Some(5), Some(30)), 5));
+        assert_eq!(drive(&mut face, "marker-span-shortest:marks"), Vec::<String>::new());
+        assert_eq!((face.state.timeline.marks, face.state.playhead), ((Some(30), Some(32)), 30));
+        assert_eq!(drive(&mut face, "marker-span-longest:x"), vec!["bad token marker-span-longest:x".to_string()]);
+        println!("striamarkerspanmarks witness: {}", markers_json(&face));
     }
 }
