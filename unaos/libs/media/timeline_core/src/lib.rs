@@ -449,6 +449,7 @@ pub enum EditError {
     /// STRIATRIMMARKS (SR9256): `trim-marks` with neither export mark set.
     NoMarks,
     NoMarks, // STRIASELECTMARKS (SR9262): select-marks with no in or out mark set
+    SplitEvery, // STRIASPLITEVERY (SR9259): `split-every` with a length under 1 tick, a bad argument, or past SPLIT_EVERY_MAX pieces
 }
 
 impl core::fmt::Display for EditError {
@@ -491,6 +492,7 @@ impl core::fmt::Display for EditError {
             EditError::Snapshot => "no such snapshot (snapshot <name> keeps one)",
             EditError::SnapshotName => "a snapshot name holds no ':' or ',' (the witness splits on them)",
             EditError::NoMarks => "no in or out mark is set",
+            EditError::SplitEvery => "split-every: a length of 1 tick or more, at most 256 pieces",
         })
     }
 }
@@ -6592,5 +6594,41 @@ impl Timeline {
                     })
             }
         }
+
+// ---- STRIASPLITEVERY (LEDGER SR9259): every selected clip cut into pieces of one length (named tail block) ----
+// `split-every <len>` cuts every picked clip into pieces of `len` ticks measured from its in edge (the last piece keeps
+// the remainder; a clip no longer than `len` is untouched) through THE model cut, [`Timeline::split`], on ONE working
+// value: the picks in descending order ([`picks_desc`]) and each clip's cuts from the last to the first, so every index
+// stays valid. A cut inside a transition is refused by `split`'s own `validate` (`EditError::Handle`) and refuses the
+// whole word; a length under 1 or more than [`SPLIT_EVERY_MAX`] pieces in all is `EditError::SplitEvery`.
+
+/// STRIASPLITEVERY: the most pieces one `split-every` word may leave over the whole selection.
+pub const SPLIT_EVERY_MAX: usize = 256;
+
+impl Timeline {
+    /// STRIASPLITEVERY: every clip of `picks` cut into `len`-tick pieces from its in edge (see the block comment).
+    pub fn split_every(&self, picks: &[(usize, usize)], len: i64) -> Result<Timeline, EditError> {
+        if len < 1 {
+            return Err(EditError::SplitEvery);
+        }
+        let picks = picks_desc(self, picks)?;
+        let mut pieces: usize = 0;
+        for &(t, i) in &picks {
+            let n = (self.tracks[t].clips[i].len() + len - 1) / len;
+            pieces = pieces.saturating_add(n.max(1) as usize);
+        }
+        if pieces > SPLIT_EVERY_MAX {
+            return Err(EditError::SplitEvery);
+        }
+        let mut tl = self.clone();
+        for &(t, i) in &picks {
+            let c = self.tracks[t].clips[i];
+            let mut cut = c.at + (c.len() - 1) / len * len;
+            while cut > c.at {
+                tl = tl.split(t, cut)?;
+                cut -= len;
+            }
+        }
+        Ok(tl)
     }
 }

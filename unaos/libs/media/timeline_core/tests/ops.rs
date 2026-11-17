@@ -5868,4 +5868,66 @@ fn striareverseorder_word_one_undo_step() {
     assert!(st.undo());
     assert_eq!(st.timeline, g.reverse_run(0, 0, 3).unwrap());
     println!("striareverseorder: a run of three, two undo steps");
+// ---- STRIASPLITEVERY (LEDGER SR9259): every selected clip cut into pieces of one length (named tail block) ----
+
+/// `Timeline::split_every`: B[20,30)@10 by 4 is 4 + 4 + 2 (the last keeps the remainder), A by its own length is
+/// untouched, a length under 1 and more than `SPLIT_EVERY_MAX` pieces are `SplitEvery`, no pick is `NoClip`.
+#[test]
+fn striasplitevery_model_cuts_from_the_in_edge() {
+    let (tl, a, b) = base();
+    let t2 = tl.split_every(&[(0, 1)], 4).unwrap();
+    assert_eq!(
+        t2.tracks[0].clips,
+        vec![Clip::new(a, 0, 10, 0), Clip::new(b, 20, 24, 10), Clip::new(b, 24, 28, 14), Clip::new(b, 28, 30, 18)]
+    );
+    let both = tl.split_every(&[(0, 1), (0, 0)], 5).unwrap();
+    assert_eq!(
+        both.tracks[0].clips,
+        vec![Clip::new(a, 0, 5, 0), Clip::new(a, 5, 10, 5), Clip::new(b, 20, 25, 10), Clip::new(b, 25, 30, 15)]
+    );
+    assert_eq!(tl.split_every(&[(0, 0)], 10).unwrap(), tl, "a clip no longer than the length is untouched");
+    assert_eq!(tl.split_every(&[(0, 0)], 0), Err(EditError::SplitEvery));
+    assert_eq!(tl.split_every(&[], 4), Err(EditError::NoClip));
+    let mut long = Timeline::new(25);
+    let s = long.add_source("L", 1000);
+    long.add_track(Kind::Video);
+    long.tracks[0].clips = vec![Clip::new(s, 0, 300, 0)];
+    assert_eq!(long.split_every(&[(0, 0)], 1), Err(EditError::SplitEvery), "300 pieces > SPLIT_EVERY_MAX");
+    assert_eq!(long.split_every(&[(0, 0)], 2).unwrap().tracks[0].clips.len(), 150);
+    assert_eq!(timeline_core::SPLIT_EVERY_MAX, 256);
+    println!("striasplitevery: B by 4 -> {:?}", t2.tracks[0].clips.iter().map(|c| (c.at, c.len())).collect::<Vec<_>>());
+}
+
+/// `split-every <len>` is ONE undo step and selects the pieces (the primary on its clip's head); a timecode is the same
+/// length at the timeline's fps; nothing to cut commits nothing; each refusal is named and changes nothing.
+#[test]
+fn striasplitevery_word_is_one_undo_step() {
+    use timeline_core::editor::EditorState;
+    let (tl, _, _) = base();
+    let mut st = EditorState::new(tl.clone());
+    assert_eq!(st.verb("split-every 4"), Some(Err(EditError::NoClip)), "nothing selected");
+    st.select(0, 1).unwrap();
+    st.select_add(0, 0).unwrap();
+    st.selection = Some((0, 1));
+    let d0 = st.undo_depth();
+    assert_eq!(st.verb("split-every 4"), Some(Ok(())));
+    assert_eq!(st.timeline, tl.split_every(&[(0, 0), (0, 1)], 4).unwrap());
+    assert_eq!(st.undo_depth(), d0 + 1);
+    assert_eq!(st.set, vec![(0, 0), (0, 1), (0, 2), (0, 3), (0, 4), (0, 5)]);
+    assert_eq!(st.selection, Some((0, 3)), "the primary B's head piece");
+    assert_eq!(st.verb("undo"), Some(Ok(())));
+    assert_eq!(st.timeline, tl);
+    let mut tc = EditorState::new(tl.clone());
+    tc.select(0, 1).unwrap();
+    assert_eq!(tc.verb("split-every 00:00:00:04"), Some(Ok(())));
+    assert_eq!(tc.timeline, tl.split_every(&[(0, 1)], 4).unwrap());
+    let mut none = EditorState::new(tl.clone());
+    none.select(0, 1).unwrap();
+    assert_eq!(none.verb("split-every 10"), Some(Ok(())));
+    assert_eq!((none.undo_depth(), &none.timeline), (0, &tl), "nothing to cut commits nothing");
+    for bad in ["split-every", "split-every x", "split-every 0", "split-every 4 5", "split-every 00:00:00:99"] {
+        assert_eq!(none.verb(bad), Some(Err(EditError::SplitEvery)), "{bad}");
+        assert_eq!((none.undo_depth(), &none.timeline), (0, &tl), "{bad}");
+    }
+    println!("striasplitevery: set after the word {:?}", st.set);
 }

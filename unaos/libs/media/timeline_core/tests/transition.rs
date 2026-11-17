@@ -1210,4 +1210,21 @@ fn striatransitionallmore_note_counts_what_changed() {
     assert_eq!(st.verb("transition-none"), Some(Ok(())));
     assert_eq!(st.transition_all_note("transition-none", before), "transition-none: 1 cut lost a transition");
     println!("striatransitionallmore: notes 2 / 0 / 1");
+// ---- STRIASPLITEVERY (LEDGER SR9259): a cut inside a transition refuses the whole word (named tail block) ----
+
+/// `three()`: B[0,20)@20 is the incoming of a 9-tick dissolve. `split-every 5` on it would cut at 25, inside the
+/// dissolve: the model's `split` refuses (`Handle`) and nothing changes (no undo step); `split-every 10` cuts only at
+/// 30, past the dissolve, and commits.
+#[test]
+fn striasplitevery_cut_inside_a_transition_refuses_the_word() {
+    use timeline_core::editor::EditorState;
+    let tl = three();
+    let mut st = EditorState::new(tl.clone());
+    st.select(0, 1).unwrap();
+    assert_eq!(st.verb("split-every 5"), Some(Err(EditError::Handle)));
+    assert_eq!((st.undo_depth(), &st.timeline), (0, &tl));
+    assert_eq!(st.verb("split-every 10"), Some(Ok(())));
+    assert_eq!(st.timeline, tl.split(0, 30).unwrap());
+    assert_eq!(st.undo_depth(), 1);
+    println!("striasplitevery: inside the dissolve -> Handle; past it -> {} clips", st.timeline.tracks[0].clips.len());
 }
