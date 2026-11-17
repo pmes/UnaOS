@@ -16167,3 +16167,142 @@ fn striakhelp_face_help_is_timeline_cores() {
     }
     println!("striakhelp: nle_face::HELP == timeline_core::editor::HELP; {} rows read help_phrase", rows.len());
 }
+
+// ---- STRIAENTRYMORE (LEDGER SR9118): the entry line's caret, history and VERBS completion (named tail block) ----
+
+/// `goto 12`: Left twice puts the caret before `1`, a typed `9` lands there, Delete removes the char at the caret,
+/// BackSpace the one before it; the message row shows `|` inside and the parent's `_` at the end; AppKit's private-use
+/// Left / Home / End move the caret and insert nothing; Return fires the edited line.
+#[test]
+fn striaentrymore_caret_edits_in_place() {
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl, src);
+    assert!(striagotomore_key(&mut face, "Ctrl+g"));
+    assert!(striagotomore_text(&mut face, "12"));
+    assert!(!striagotomore_key(&mut face, "Right"), "the caret is at the end already");
+    assert!(striagotomore_key(&mut face, "Left"));
+    assert!(striagotomore_key(&mut face, "Left"));
+    assert_eq!((face.entry(), face.entry_caret()), (Some("goto 12"), 5));
+    assert_eq!(face.message_text().as_deref(), Some("goto |12"));
+    assert!(striagotomore_text(&mut face, "9"));
+    assert_eq!((face.entry(), face.entry_caret()), (Some("goto 912"), 6));
+    assert!(striagotomore_key(&mut face, "Delete"));
+    assert_eq!((face.entry(), face.entry_caret()), (Some("goto 92"), 6));
+    assert!(striagotomore_key(&mut face, "BackSpace"));
+    assert_eq!((face.entry(), face.entry_caret()), (Some("goto 2"), 5));
+    assert_eq!(face.message_text().as_deref(), Some("goto |2"));
+    assert!(striagotomore_key(&mut face, "End"));
+    assert_eq!(face.message_text().as_deref(), Some("goto 2_"));
+    assert!(!striagotomore_key(&mut face, "Delete"), "nothing at the end to delete");
+    assert!(striagotomore_text(&mut face, "\u{f702}"));
+    assert_eq!((face.entry(), face.entry_caret()), (Some("goto 2"), 5), "AppKit Left moves, inserts nothing");
+    assert!(striagotomore_text(&mut face, "\u{f729}"));
+    assert_eq!(face.entry_caret(), 0);
+    assert!(!striagotomore_key(&mut face, "Home"));
+    assert!(striagotomore_text(&mut face, "\u{f72b}"));
+    assert_eq!((face.entry(), face.entry_caret()), (Some("goto 2"), 6));
+    assert!(striagotomore_key(&mut face, "Return"));
+    assert_eq!((face.entry(), face.state.playhead, face.last_error.take()), (None, 2, None));
+    assert!(striagotomore_key(&mut face, "Ctrl+Return"));
+    assert_eq!((face.entry(), face.entry_caret()), (Some(""), 0), "a reopened line starts with the caret at its end");
+    println!("striaentrymore: caret edits `goto 12` to `goto 2` in place; AppKit keys move the caret");
+}
+
+/// Fired lines come back with Up (the newest first) and go forward with Down; Down past the newest restores the draft;
+/// a recalled line fires; at most ENTRY_HIST lines are kept; a fresh face has no history (nothing is saved).
+#[test]
+fn striaentrymore_history_recalls_fired_lines() {
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl.clone(), src);
+    for n in ["3", "5"] {
+        assert!(striagotomore_key(&mut face, "Ctrl+g"));
+        assert!(striagotomore_text(&mut face, n));
+        assert!(striagotomore_key(&mut face, "Return"));
+    }
+    assert_eq!(face.state.playhead, 5);
+    assert!(striagotomore_key(&mut face, "Ctrl+Return"));
+    assert!(striagotomore_text(&mut face, "go"));
+    assert!(striagotomore_key(&mut face, "Up"));
+    assert_eq!(face.entry(), Some("goto 5"));
+    assert!(striagotomore_key(&mut face, "Up"));
+    assert_eq!(face.entry(), Some("goto 3"));
+    assert!(!striagotomore_key(&mut face, "Up"), "the oldest stays");
+    assert!(striagotomore_key(&mut face, "Down"));
+    assert_eq!(face.entry(), Some("goto 5"));
+    assert!(striagotomore_key(&mut face, "Down"));
+    assert_eq!(face.entry(), Some("go"), "the draft comes back");
+    assert!(!striagotomore_key(&mut face, "Down"));
+    assert!(striagotomore_text(&mut face, "\u{f700}"), "AppKit Up recalls too");
+    assert!(striagotomore_key(&mut face, "Up"));
+    assert_eq!(face.entry(), Some("goto 3"));
+    assert!(striagotomore_key(&mut face, "Return"));
+    assert_eq!((face.state.playhead, face.state.undo_depth()), (3, 0));
+    for n in 0..20 {
+        assert!(striagotomore_key(&mut face, "Ctrl+g"));
+        assert!(striagotomore_text(&mut face, &n.to_string()));
+        assert!(striagotomore_key(&mut face, "Return"));
+    }
+    assert!(striagotomore_key(&mut face, "Ctrl+Return"));
+    let mut ups = 0;
+    while striagotomore_key(&mut face, "Up") {
+        ups += 1;
+    }
+    assert_eq!((ups, face.entry()), (stria::nle_face::ENTRY_HIST, Some("goto 4")));
+    assert!(striagotomore_key(&mut face, "Escape"));
+    let (_, src2) = synth_fixture();
+    let mut fresh = nlefaceexport_face(tl, src2);
+    assert!(striagotomore_key(&mut fresh, "Ctrl+Return"));
+    assert!(!striagotomore_key(&mut fresh, "Up"), "nothing saved across faces");
+    println!("striaentrymore: Up / Down recall fired lines, the draft returns, {} kept", stria::nle_face::ENTRY_HIST);
+}
+
+/// Tab completes the line to the first VERBS word it starts, a repeated Tab cycles the matches in VERBS order and wraps;
+/// no match, or a space in the line, is taken and changes nothing; a completed word fires on Return.
+#[test]
+fn striaentrymore_tab_completes_verbs() {
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl, src);
+    assert!(striagotomore_key(&mut face, "Ctrl+Return"));
+    assert!(striagotomore_text(&mut face, "s"));
+    let want: Vec<&str> = VERBS.iter().copied().filter(|v| v.starts_with('s')).collect();
+    assert!(want.len() > 1);
+    for w in want.iter().chain(want.first()) {
+        assert!(striagotomore_key(&mut face, "Tab"));
+        assert_eq!(face.entry(), Some(*w));
+    }
+    assert!(striagotomore_key(&mut face, "Escape"));
+    assert!(striagotomore_key(&mut face, "Ctrl+Return"));
+    assert!(striagotomore_text(&mut face, "zz"));
+    assert!(!striagotomore_key(&mut face, "Tab"));
+    assert_eq!(face.entry(), Some("zz"));
+    assert!(striagotomore_key(&mut face, "Escape"));
+    assert!(striagotomore_key(&mut face, "Ctrl+g"));
+    assert!(striagotomore_text(&mut face, "1"));
+    assert!(!striagotomore_key(&mut face, "Tab"), "a line with a space is not completed");
+    assert_eq!(face.entry(), Some("goto 1"));
+    assert!(striagotomore_key(&mut face, "Escape"));
+    assert!(striagotomore_key(&mut face, "Ctrl+Return"));
+    assert!(striagotomore_text(&mut face, "got"));
+    assert!(striagotomore_key(&mut face, "Tab"));
+    assert_eq!(face.entry(), Some("goto"));
+    assert!(striagotomore_text(&mut face, " 4"));
+    assert!(striagotomore_key(&mut face, "Return"));
+    assert_eq!((face.entry(), face.state.playhead, face.last_error.take()), (None, 4, None));
+    println!("striaentrymore: Tab completes `got` to `goto`, cycles {} `s` words", want.len());
+}
+
+/// With the entry closed Up / Down / Tab are not taken and the labelled paint is byte-identical.
+#[test]
+fn striaentrymore_closed_entry_takes_nothing() {
+    for k in ["Up", "Down", "Tab"] {
+        assert!(!KEYS.iter().any(|(n, _)| *n == k), "{k} is no KEYS row");
+    }
+    let mut f = nle5dkeyshelp_face(640, 480, true);
+    let before = f.paint();
+    for k in ["Up", "Down", "Tab", "KP_Up"] {
+        assert!(!striagotomore_key(&mut f, k), "{k}");
+    }
+    assert!(!striagotomore_text(&mut f, "\u{f700}"));
+    assert_eq!((f.entry(), f.entry_caret()), (None, 0));
+    assert_eq!(f.paint(), before, "nothing painted while closed");
+}

@@ -230,13 +230,14 @@ pub struct Face {
     entry: Option<String>, // STRIAGOTOMORE (SR9097): the open entry line's text (`None`: closed, the default) (file tail)
     xform_at: Option<(f64, f64)>, // STRIAXFORMALIGNED (SR9126): the split preview Surface's own pointer, for the placement hover (file tail)
     src_scrub: Option<Role>, // STRIASOURCESCRUB (SR9114): the live source ruler scrub, by the role whose layout maps its x (file tail)
+    entry_ed: EntryEd, // STRIAENTRYMORE (SR9118): the entry line's caret, fired-line history and Tab cycle (face-owned, never saved) (file tail)
 }
 
 impl Face {
     /// `labels`: name the clips through the host font stack (off for a golden).
     pub fn new(state: EditorState, sources: Sources, canvas: (u32, u32), order: PixelOrder, labels: bool) -> Face {
         let labels = labels.then(|| TextStyle::new(&["sans"], 11.0));
-        Face { clean: state.timeline.clone(), doc_path: None, state, sources: std::sync::Arc::new(sources), export: None, canvas, order, playing: false, labels, still: None, last_error: None, note: None, rate: 1, drag: None, drag_shown: DragShown::default(), pointer: None, buttons: false, wheel: 0.0, view: None, trans_still: None, meters: MixMeters::default(), surface: None, split: None, play: PlayAudio::default(), help: false, hover_ticks: None, frame_saved: None, peaks: WavePeaks::default(), tc: None, slip_view: None, loudness: None, meter_hold: MeterHold::default(), help_query: None, info: None, export_queue: std::collections::VecDeque::new(), snap_off: false, autosave: Autosave::default(), keymap: Keymap::default(), proxy: None, reel_paths: Vec::new(), zoom_fit: None, pcache: PreviewCache::default(), proxy_queue: Vec::new(), proxy_hold: None, laid: None, lcache: LabelCache::default(), xform_note: None, export_preset: None, preset_note: None, roll_tool: false, slip_hold: None, crop_drag: None, watched: Vec::new(), scan: NormalizeScan::default(), ripple_all: false, headers: None, xform_drag: None, sources_gen: 0, reloaded: Vec::new(), entry: None, xform_at: None, src_scrub: None }
+        Face { clean: state.timeline.clone(), doc_path: None, state, sources: std::sync::Arc::new(sources), export: None, canvas, order, playing: false, labels, still: None, last_error: None, note: None, rate: 1, drag: None, drag_shown: DragShown::default(), pointer: None, buttons: false, wheel: 0.0, view: None, trans_still: None, meters: MixMeters::default(), surface: None, split: None, play: PlayAudio::default(), help: false, hover_ticks: None, frame_saved: None, peaks: WavePeaks::default(), tc: None, slip_view: None, loudness: None, meter_hold: MeterHold::default(), help_query: None, info: None, export_queue: std::collections::VecDeque::new(), snap_off: false, autosave: Autosave::default(), keymap: Keymap::default(), proxy: None, reel_paths: Vec::new(), zoom_fit: None, pcache: PreviewCache::default(), proxy_queue: Vec::new(), proxy_hold: None, laid: None, lcache: LabelCache::default(), xform_note: None, export_preset: None, preset_note: None, roll_tool: false, slip_hold: None, crop_drag: None, watched: Vec::new(), scan: NormalizeScan::default(), ripple_all: false, headers: None, xform_drag: None, sources_gen: 0, reloaded: Vec::new(), entry: None, xform_at: None, src_scrub: None, entry_ed: EntryEd::default() }
     }
     /// The preview frame of the last [`Face::frame`].
     pub fn still(&self) -> Option<&Still> {
@@ -11583,14 +11584,9 @@ impl Face {
     /// While the entry line is open: the typed text, BackSpace, Return (fire), Escape (close); any other key is taken and
     /// ignored (`Some(false)`). `None` with the line closed, and for every message that is not a key.
     fn entry_input(&mut self, msg: &SMessage) -> Option<bool> {
-        self.entry.as_ref()?;
+        self.entry.as_ref()?; if let Some(r) = self.entry_edit(msg) { return r; } // STRIAENTRYMORE (SR9118): caret, history and Tab completion (file tail)
         match msg {
-            SMessage::BrowserText(t) => {
-                if let Some(e) = self.entry.as_mut() {
-                    e.extend(t.chars().filter(|c| !c.is_control()));
-                }
-                Some(true)
-            }
+            SMessage::BrowserText(t) => Some(self.entry_insert(t)), // STRIAENTRYMORE (SR9118): inserted at the caret (file tail)
             SMessage::BrowserKey(k) => match k.as_str() {
                 "Return" | "KP_Enter" => {
                     let owned = self.entry.take().unwrap_or_default();
@@ -11600,12 +11596,7 @@ impl Face {
                     }
                     Some(true)
                 }
-                "BackSpace" => {
-                    if let Some(e) = self.entry.as_mut() {
-                        e.pop();
-                    }
-                    Some(true)
-                }
+                "BackSpace" => Some(self.entry_delete(true)), // STRIAENTRYMORE (SR9118): the char before the caret (file tail)
                 "Escape" => {
                     self.entry = None;
                     Some(true)
@@ -11617,7 +11608,7 @@ impl Face {
     }
     /// The open entry line as the message row shows it (`<text>_`); `None` while closed.
     fn entry_line(&self) -> Option<String> {
-        self.entry.as_ref().map(|e| format!("{e}_"))
+        self.entry.as_ref().map(|e| caret_line(e, self.entry_ed.caret)) // STRIAENTRYMORE (SR9118): `<text>_` at the end, `<before>|<after>` inside (file tail)
     }
     /// The open entry line's text; `None` while closed.
     pub fn entry(&self) -> Option<&str> {
@@ -12289,4 +12280,237 @@ pub fn normalize_lufs_read(tl: &Timeline, track: usize, idx: usize, sources: &So
         return Ok(Some(r));
     }
     Ok(Some(normalize_lufs_at_unity(&r2, g)))
+// ---- STRIAENTRYMORE (LEDGER SR9118): the entry line's caret, history and VERBS completion (named tail block) ----
+// The parent's entry line (STRIAGOTOMORE, `Face::entry_input`) gains, through ONE fold on its first line (`entry_edit`) and its
+// text / BackSpace arms (`entry_insert` / `entry_delete`): a caret (a char index, `None` = at the end) moved by Left / Right /
+// Home / End (and the keypad's), BackSpace / Delete at the caret; Up / Down recall the fired lines (at most `ENTRY_HIST`, on the
+// face, never saved; the first Up keeps the draft, Down past the newest restores it); Tab completes a VERBS word while the line
+// has no whitespace (the first match, a repeated Tab cycles). AppKit's private-use keys (U+F700 Up .. U+F72B End) are mapped
+// before any insert, so no glyph lands in the line. The message row shows `<text>_` with the caret at the end (the parent's
+// line, byte-for-byte) and `<before>|<after>` inside. Nothing here runs while the entry is closed.
+// Owed: NLE-ENTRY-APPKIT-KEYS, NLE-ENTRY-ARG-COMPLETE, NLE-ENTRY-HIST-SAVE.
+
+/// STRIAENTRYMORE (SR9118): the fired entry lines a face keeps (the oldest dropped; never saved).
+pub const ENTRY_HIST: usize = 16;
+
+/// STRIAENTRYMORE (SR9118): the entry line's editing state, face-owned.
+#[derive(Default)]
+struct EntryEd {
+    /// The caret as a char index into the line; `None` at the end.
+    caret: Option<usize>,
+    /// The fired lines, oldest first.
+    hist: Vec<String>,
+    /// While recalling: the recalled index and the draft the first Up kept.
+    back: Option<(usize, String)>,
+    /// While Tab cycles: the typed prefix and the match index shown.
+    tab: Option<(String, usize)>,
+}
+
+/// AppKit's private-use key characters as the GTK key names the entry reads; `None` for any other char.
+fn appkit_key(c: char) -> Option<&'static str> {
+    Some(match c {
+        '\u{f700}' => "Up",
+        '\u{f701}' => "Down",
+        '\u{f702}' => "Left",
+        '\u{f703}' => "Right",
+        '\u{f728}' => "Delete",
+        '\u{f729}' => "Home",
+        '\u{f72b}' => "End",
+        _ => return None,
+    })
+}
+
+/// True for an AppKit private-use key character (U+F700..=U+F8FF).
+fn appkit_private(c: char) -> bool {
+    ('\u{f700}'..='\u{f8ff}').contains(&c)
+}
+
+/// The byte offset of char index `ci` in `s` (`s.len()` past the end).
+fn byte_at(s: &str, ci: usize) -> usize {
+    s.char_indices().nth(ci).map_or(s.len(), |(b, _)| b)
+}
+
+/// The entry line as the message row shows it: `<text>_` with the caret at the end, `<before>|<after>` inside.
+fn caret_line(e: &str, caret: Option<usize>) -> String {
+    match caret {
+        Some(c) if c < e.chars().count() => {
+            let b = byte_at(e, c);
+            format!("{}|{}", &e[..b], &e[b..])
+        }
+        _ => format!("{e}_"),
+    }
+}
+
+/// The VERBS words starting with `prefix`, in VERBS order (an empty prefix: all of them).
+fn verb_matches(prefix: &str) -> Vec<&'static str> {
+    VERBS.iter().copied().filter(|v| v.starts_with(prefix)).collect()
+}
+
+impl Face {
+    /// The entry's caret, history and completion keys (the line is open). `None` hands the message to the parent's arms:
+    /// a plain `BrowserText`, BackSpace, Return / KP_Enter (history pushed first), Escape (state reset first), every other key.
+    fn entry_edit(&mut self, msg: &SMessage) -> Option<bool> {
+        let k: &str = match msg {
+            SMessage::BrowserKey(k) => k.as_str(),
+            SMessage::BrowserText(t) => {
+                self.entry_ed.tab = None;
+                let mut cs = t.chars();
+                return match (cs.next(), cs.next()) {
+                    (Some(c), None) if appkit_private(c) => Some(appkit_key(c).and_then(|k| self.entry_caret_key(k)).unwrap_or(false)),
+                    _ => None,
+                };
+            }
+            _ => return None,
+        };
+        if k != "Tab" {
+            self.entry_ed.tab = None;
+        }
+        match k {
+            "Return" | "KP_Enter" => {
+                let line = self.entry.as_deref().unwrap_or("").trim().to_string();
+                let ed = &mut self.entry_ed;
+                if !line.is_empty() && ed.hist.last() != Some(&line) {
+                    ed.hist.push(line);
+                    if ed.hist.len() > ENTRY_HIST {
+                        ed.hist.remove(0);
+                    }
+                }
+                ed.caret = None;
+                ed.back = None;
+                None
+            }
+            "Escape" => {
+                self.entry_ed.caret = None;
+                self.entry_ed.back = None;
+                None
+            }
+            "Tab" => Some(self.entry_complete()),
+            _ => self.entry_caret_key(k),
+        }
+    }
+    /// Left / Right / Home / End move the caret, Delete removes the char at it, Up / Down recall; true when the line or
+    /// the caret changed. `None` for any other key.
+    fn entry_caret_key(&mut self, k: &str) -> Option<bool> {
+        let n = self.entry.as_deref()?.chars().count();
+        let at = self.entry_ed.caret.unwrap_or(n).min(n);
+        let to = match k {
+            "Left" | "KP_Left" => at.saturating_sub(1),
+            "Right" | "KP_Right" => (at + 1).min(n),
+            "Home" | "KP_Home" => 0,
+            "End" | "KP_End" => n,
+            "Delete" | "KP_Delete" => return Some(self.entry_delete(false)),
+            "Up" | "KP_Up" => return Some(self.entry_recall(true)),
+            "Down" | "KP_Down" => return Some(self.entry_recall(false)),
+            _ => return None,
+        };
+        self.entry_ed.caret = (to < n).then_some(to);
+        Some(to != at)
+    }
+    /// The typed text inserted at the caret (control and AppKit private-use chars dropped); true when the line changed.
+    fn entry_insert(&mut self, t: &str) -> bool {
+        let add: String = t.chars().filter(|&c| !c.is_control() && !appkit_private(c)).collect();
+        let Some(e) = self.entry.as_mut() else { return false };
+        if add.is_empty() {
+            return false;
+        }
+        let n = e.chars().count();
+        match self.entry_ed.caret {
+            Some(c) if c < n => {
+                let b = byte_at(e, c);
+                e.insert_str(b, &add);
+                self.entry_ed.caret = Some(c + add.chars().count());
+            }
+            _ => e.push_str(&add),
+        }
+        self.entry_ed.back = None;
+        true
+    }
+    /// BackSpace (`before`) removes the char before the caret, Delete the char at it; true when one was removed.
+    fn entry_delete(&mut self, before: bool) -> bool {
+        let Some(e) = self.entry.as_mut() else { return false };
+        let n = e.chars().count();
+        let at = self.entry_ed.caret.unwrap_or(n).min(n);
+        let gone = if before { at.checked_sub(1) } else { (at < n).then_some(at) };
+        let Some(g) = gone else { return false };
+        let b = byte_at(e, g);
+        e.remove(b);
+        self.entry_ed.caret = (g + 1 < n).then_some(g);
+        self.entry_ed.back = None;
+        true
+    }
+    /// Up (`older`) / Down through the fired lines; Down past the newest restores the draft. True when the line changed.
+    fn entry_recall(&mut self, older: bool) -> bool {
+        let Some(cur) = self.entry.as_mut() else { return false };
+        let ed = &mut self.entry_ed;
+        let next = match (ed.back.as_ref().map(|b| b.0), older) {
+            (None, true) => ed.hist.len().checked_sub(1),
+            (None, false) => return false,
+            (Some(0), true) => return false,
+            (Some(i), true) => Some(i - 1),
+            (Some(i), false) => (i + 1 < ed.hist.len()).then_some(i + 1),
+        };
+        match next {
+            Some(i) => {
+                let draft = ed.back.take().map_or_else(|| cur.clone(), |b| b.1);
+                *cur = ed.hist[i].clone();
+                ed.back = Some((i, draft));
+            }
+            None => {
+                let Some((_, draft)) = ed.back.take() else { return false };
+                *cur = draft;
+            }
+        }
+        ed.caret = None;
+        true
+    }
+    /// Tab: the line (no whitespace in it) completes to the first VERBS word it starts; a repeated Tab cycles the matches.
+    /// False with a space in the line or no match.
+    fn entry_complete(&mut self) -> bool {
+        let Some(cur) = self.entry.as_mut() else { return false };
+        let ed = &mut self.entry_ed;
+        let (prefix, i) = match ed.tab.take() {
+            Some((p, i)) => (p, i + 1),
+            None if cur.contains(char::is_whitespace) => return false,
+            None => (cur.clone(), 0),
+        };
+        let m = verb_matches(&prefix);
+        if m.is_empty() {
+            return false;
+        }
+        let i = i % m.len();
+        *cur = m[i].to_string();
+        ed.tab = Some((prefix, i));
+        ed.caret = None;
+        ed.back = None;
+        true
+    }
+    /// The entry's caret as a char index (the line's length at the end); 0 while closed.
+    pub fn entry_caret(&self) -> usize {
+        let n = self.entry.as_deref().map_or(0, |e| e.chars().count());
+        self.entry_ed.caret.unwrap_or(n).min(n)
+    }
+}
+
+#[cfg(test)]
+mod striaentrymore_tests {
+    use super::*;
+
+    /// `caret_line` paints the parent's `_` at the end and `|` inside; `byte_at` counts chars, not bytes; `verb_matches`
+    /// keeps VERBS order.
+    #[test]
+    fn striaentrymore_caret_line_and_matches() {
+        assert_eq!(caret_line("goto 1", None), "goto 1_");
+        assert_eq!(caret_line("goto 1", Some(6)), "goto 1_");
+        assert_eq!(caret_line("goto 1", Some(5)), "goto |1");
+        assert_eq!(caret_line("", Some(0)), "_");
+        assert_eq!(byte_at("é1", 1), 2);
+        assert_eq!(byte_at("é1", 5), 3);
+        assert_eq!(verb_matches("go"), vec!["goto"]);
+        let want: Vec<&str> = VERBS.iter().copied().filter(|v| v.starts_with("sl")).collect();
+        assert_eq!(verb_matches("sl"), want);
+        assert_eq!(verb_matches("").len(), VERBS.len());
+        assert!(verb_matches("zz").is_empty());
+        assert_eq!(appkit_key('\u{f702}'), Some("Left"));
+        assert_eq!(appkit_key('a'), None);
+    }
 }
