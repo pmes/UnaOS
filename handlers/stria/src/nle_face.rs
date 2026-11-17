@@ -544,6 +544,7 @@ pub const KEYS: &[(&str, &str)] = &[
     ("Ctrl+Alt+Shift+O", "butt"), // STRIABUTTKEY (SR9409): the GTK chord sends the parent's VERBS word `butt`
     ("Ctrl+Alt+6", "track-dup"), // STRIATRACKDUPKEY (SR9408): GTK's Ctrl+Alt+6 (BrowserKey spelling) sends the parent word track-dup through Face::verb (Ctrl with a / c / v is GTK's, so a digit)
     ("Ctrl+Alt+4", "used-prev"), ("Ctrl+Alt+5", "used-next"), // STRIAUSEDSTEPKEYS (SR9406): GTK's Ctrl+Alt 4 / 5 step to the previous / next clip of the selection's source through Face::verb
+    ("Ctrl+Alt+backslash", "redo-saved"), // STRIAREDOSAVEDKEY (SR9413): the GTK chord sends the parent's forward-to-the-save VERBS word
     ("?", "help"), // NLE5DKEYSHELP (SR744): `?` (Shift+/, text) shows the keys help over the timeline band (file tail)
     ("E", "export-skip"), // STRIAEXPORTQUEUELIST (SR932): Shift+e (text, both faces) skips the running export through the `export-skip` word; STRIAUNDOJUMP (SR934): `h` lists the undo history
     ("Shift+Escape", "export-skip"), // STRIAEXPORTQUEUETHREE (SR9042): GTK's Shift+Esc skips the running export (AppKit drops Escape; `E` is its key)
@@ -2670,6 +2671,7 @@ fn slipslide_word(v: &str) -> Option<String> { timeline_core::editor::slipslide_
     ("butt", "close the gaps between the selected clips on each track"), // STRIABUTTKEY (SR9409)
     ("track-dup", "copy the selected clip's track right after it"), // STRIATRACKDUPKEY (SR9408)
     ("used-prev", "select the previous clip of this clip's source"), ("used-next", "select the next clip of this clip's source"), // STRIAUSEDSTEPKEYS (SR9406)
+    ("redo-saved", "redo forward to the last save"), // STRIAREDOSAVEDKEY (SR9413)
 pub use timeline_core::editor::{HELP, help_phrase}; // STRIAKHELP (SR9128): the phrases and their lookup live in timeline_core, the one table the kernel Player reads too (file tail)
 /// NLE5DKEYSHELP (SR744): the help's inset from the band's top and left (px).
 const HELP_PAD: f32 = 4.0;

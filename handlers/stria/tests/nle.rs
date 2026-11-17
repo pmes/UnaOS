@@ -25289,4 +25289,81 @@ fn striausedstepkeys_chords_fire_the_step_words() {
         assert!(rows.iter().any(|(keys, p)| *p == help_phrase(a) && keys.split(" / ").any(|x| x == k)), "{k} {a}");
     }
     println!("striausedstepkeys: Ctrl+Alt+5 used-next: A at 0, Ctrl+Alt+4 used-prev: A at 0, refused at the first");
+// ---- STRIAREDOSAVEDKEY (LEDGER SR9413): the GTK chord Ctrl+Alt+backslash sends redo-saved (named tail block) ----
+
+/// The chord is a KEYS row onto `redo-saved`, a VERBS word (the key road is the button road); the help row that names the
+/// chord carries the word's own phrase, not the bare word; the shifted spellings are not KEYS rows; `?` stays a KEYS row.
+#[test]
+fn striaredosavedkey_chord_is_a_key_onto_the_verb() {
+    use stria::nle_face::{HELP, KEYS, VERBS, help_phrase, help_rows};
+    let (k, w) = ("Ctrl+Alt+backslash", "redo-saved");
+    assert!(KEYS.contains(&(k, w)), "{k} -> {w}");
+    assert!(VERBS.contains(&w), "{w} is a VERBS word");
+    assert!(HELP.iter().any(|(a, _)| *a == w), "no phrase for {w}");
+    let rows = help_rows();
+    let row = rows.iter().find(|r| r.0.split(" / ").any(|x| x == k)).expect("a help row");
+    assert_eq!(row.1, help_phrase(w));
+    assert_eq!(row.1, "redo forward to the last save");
+    for s in ["Ctrl+Alt+bar", "Ctrl+Alt+Shift+bar"] {
+        assert!(!KEYS.iter().any(|(x, _)| *x == s), "{s} is not a KEYS row");
+    }
+    assert!(KEYS.contains(&("?", "help")));
+    println!("striaredosavedkey: {k} onto {w}, help rows={}", rows.len());
+}
+
+/// Split, split, save, undo, undo (the save lies ahead): `Alt+backslash` and `Ctrl+backslash` are not taken and nothing
+/// moves; `Ctrl+Alt+backslash` walks forward to the saved timeline (`redo-saved: 2 back, 0 forward`, clean); a second
+/// press is refused as nothing changed; a `\` text key is not taken.
+#[test]
+fn striaredosavedkey_chord_walks_forward_to_the_save() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let key = |f: &mut Face, k: &str| f.on(&bandy::SMessage::BrowserKey(k.into()));
+    let (tl0, src) = synth_fixture();
+    let path = nlehostsave_dir("redosavedkey").join("cut.edl");
+    let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false).with_doc(Some(path.as_path()));
+    face.state.select(0, 1).unwrap();
+    face.state.seek(15);
+    assert!(face.verb("split"));
+    face.state.seek(17);
+    assert!(face.verb("split"));
+    assert!(face.verb("save"));
+    assert_eq!(face.last_error.take(), None);
+    let saved = face.state.timeline.clone();
+    assert!(face.verb("undo"));
+    assert!(face.verb("undo"));
+    assert_eq!(face.state.timeline, tl0);
+    assert!(face.dirty());
+    assert!(!key(&mut face, "Alt+backslash"));
+    assert!(!key(&mut face, "Ctrl+backslash"));
+    assert!(!face.on(&bandy::SMessage::BrowserText("\\".into())));
+    assert_eq!((&face.state.timeline, face.state.undo_depth(), face.state.redo_depth()), (&tl0, 0, 2));
+    assert!(key(&mut face, "Ctrl+Alt+backslash"));
+    assert_eq!((face.message_text().as_deref(), face.last_error.as_deref()), (Some("redo-saved: 2 back, 0 forward"), None));
+    assert_eq!(face.state.timeline, saved);
+    assert!(!face.dirty(), "forward at the saved timeline reads clean");
+    assert!(key(&mut face, "Ctrl+Alt+backslash"));
+    assert_eq!(face.last_error.take().as_deref(), Some("redo-saved: nothing changed since the save"));
+    assert_eq!((face.state.undo_depth(), face.state.redo_depth()), (2, 0));
+    println!("striaredosavedkey: Ctrl+Alt+backslash walked forward to the save");
+}
+
+/// Split, save, split (the save lies behind): the chord is refused by name before any step and nothing moves.
+#[test]
+fn striaredosavedkey_chord_refused_when_the_save_is_behind() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (tl0, src) = synth_fixture();
+    let path = nlehostsave_dir("redosavedkeybehind").join("cut.edl");
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false).with_doc(Some(path.as_path()));
+    face.state.select(0, 1).unwrap();
+    face.state.seek(15);
+    assert!(face.verb("split"));
+    assert!(face.verb("save"));
+    assert_eq!(face.last_error.take(), None);
+    face.state.seek(17);
+    assert!(face.verb("split"));
+    let tl2 = face.state.timeline.clone();
+    assert!(face.on(&bandy::SMessage::BrowserKey("Ctrl+Alt+backslash".into())));
+    assert_eq!(face.last_error.take().as_deref(), Some("redo-saved: the saved state is not in the redo history"));
+    assert_eq!((&face.state.timeline, face.state.undo_depth(), face.state.redo_depth()), (&tl2, 2, 0));
+    println!("striaredosavedkey: the chord refused with the save behind");
 }
