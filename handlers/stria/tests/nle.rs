@@ -3974,3 +3974,43 @@ fn striadeselecttrack_face_word() {
     assert_eq!(face.state.set, Vec::<(usize, usize)>::new());
     println!("striadeselecttrack: 3 dropped / 3 kept, one-track refusal, singular, nothing selected");
 }
+
+// ---- STRIADESELECTMARKS (LEDGER SR9525): the `deselect-marks` view word (named tail block) ----
+/// Fire the word; it leaves the timeline, playhead and undo depth alone; returns the message row.
+fn striadeselectmarks_fire(face: &mut Face) -> Option<String> {
+    let (tl, ph, depth) = (face.state.timeline.clone(), face.state.playhead, face.state.undo_depth());
+    assert!(face.verb("deselect-marks"));
+    assert_eq!((&face.state.timeline, face.state.playhead, face.state.undo_depth()), (&tl, ph, depth), "a view word");
+    face.message_text()
+}
+
+#[test]
+fn striadeselectmarks_face_word() {
+    let at = VERBS.iter().position(|w| *w == "deselect-marks").expect("deselect-marks is a VERBS word");
+    let help_at = VERBS.iter().position(|w| *w == "help").expect("help");
+    assert!(at < help_at && VERBS.last() == Some(&"help"), "deselect-marks before help, help last");
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl, src);
+    face.state.select_all();
+    assert_eq!(striadeselectmarks_fire(&mut face).as_deref(), Some("deselect-marks: no in or out mark is set"));
+    face.state.timeline.marks = (Some(10), None);
+    assert_eq!(striadeselectmarks_fire(&mut face).as_deref(), Some("deselect-marks: no in or out mark is set"), "one mark");
+    face.state.timeline.marks = (Some(10), Some(20));
+    face.state.deselect();
+    assert_eq!(striadeselectmarks_fire(&mut face).as_deref(), Some("deselect-marks: nothing selected"));
+    face.state.select_all();
+    assert_eq!(striadeselectmarks_fire(&mut face).as_deref(), Some("deselect-marks: 2 clips dropped, 4 kept"));
+    assert_eq!(face.last_error, None);
+    assert_eq!((face.state.selection, face.state.set.clone()), (Some((0, 0)), vec![(0, 0), (0, 2), (1, 0), (1, 2)]));
+    assert_eq!(striadeselectmarks_fire(&mut face).as_deref(), Some("deselect-marks: no selected clip is inside the marks"));
+    assert_eq!(face.state.set, vec![(0, 0), (0, 2), (1, 0), (1, 2)], "the selection kept");
+    face.state.timeline.marks = (Some(0), Some(10));
+    face.state.select_many(&[(0, 0), (1, 1)], false);
+    face.last_error = None;
+    assert_eq!(striadeselectmarks_fire(&mut face).as_deref(), Some("deselect-marks: 1 clip dropped, 1 kept"), "singular; 10..20 crosses");
+    assert_eq!((face.state.selection, face.state.set.clone()), (Some((1, 1)), vec![(1, 1)]));
+    face.state.timeline.marks = (Some(0), Some(20));
+    assert_eq!(striadeselectmarks_fire(&mut face).as_deref(), Some("deselect-marks: 1 clip dropped, 0 kept"), "every pick inside");
+    assert_eq!((face.state.selection, face.state.set.clone()), (None, Vec::<(usize, usize)>::new()), "the one deselect");
+    println!("striadeselectmarks: unset marks, nothing selected, 2 dropped / 4 kept, none inside, singular, all inside");
+}

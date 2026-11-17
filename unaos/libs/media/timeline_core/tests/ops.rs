@@ -703,3 +703,34 @@ fn striadeselecttrack_linked_mate_stays_dropped() {
     assert_eq!((st.selection, st.set.clone()), (Some((1, 0)), vec![(1, 0)]), "the V1 mate is not handed back");
     assert_eq!((&st.timeline, st.undo_depth()), (&tl, 0));
 }
+
+// ---- STRIADESELECTMARKS (LEDGER SR9525): `deselect_inside` drops the picks wholly inside the marks (named tail block) ----
+
+#[test]
+fn striadeselectmarks_editor() {
+    let tl = striacliplink_base();
+    let mut st = EditorState::new(tl.clone());
+    assert_eq!(st.deselect_inside(5, 20), Err(EditError::NoClip), "nothing selected");
+    st.select_all();
+    let ph = st.playhead;
+    assert_eq!(st.deselect_inside(5, 20), Ok((2, 2)), "the 10..20 clips inside; the 0..10 clips cross the in mark");
+    assert_eq!((st.selection, st.set.clone()), (Some((0, 0)), vec![(0, 0), (1, 0)]));
+    assert_eq!(st.deselect_inside(5, 20), Ok((0, 2)), "none inside");
+    assert_eq!((st.selection, st.set.clone()), (Some((0, 0)), vec![(0, 0), (1, 0)]), "the set untouched");
+    assert_eq!(st.deselect_inside(0, 10), Ok((2, 0)), "every pick inside");
+    assert_eq!((st.selection, st.set.clone()), (None, Vec::new()), "the one deselect");
+    st.select_all();
+    assert_eq!(st.deselect_inside(0, 10), Ok((2, 2)));
+    assert_eq!((st.selection, st.set.clone()), (Some((0, 1)), vec![(0, 1), (1, 1)]), "the set's first the primary");
+    assert_eq!((&st.timeline, st.undo_depth(), st.playhead), (&tl, 0, ph), "a selection word: no edit, no undo step");
+}
+
+#[test]
+fn striadeselectmarks_linked_mate_stays_dropped() {
+    let tl = striacliplink_linked();
+    let mut st = EditorState::new(tl.clone());
+    st.select_all();
+    assert_eq!(st.deselect_inside(0, 10), Ok((2, 2)), "the linked pair inside");
+    assert_eq!((st.selection, st.set.clone()), (Some((0, 1)), vec![(0, 1), (1, 1)]), "no mate handed back");
+    assert_eq!((&st.timeline, st.undo_depth()), (&tl, 0));
+}

@@ -521,6 +521,7 @@ fn transport() -> TetraNode {
         button("track-info", "Track ?"), // STRIATRACKINFO (SR9423): the selection's track (or the highest video track) on the note
         button("track-list", "Tracks ?"), // STRIATRACKLIST (SR9487): every track's clip count on the note
         button("deselect-track", "Deselect Track"), // STRIADESELECTTRACK (SR9506): drop the primary's track from the selection
+        button("deselect-marks", "Desel Marks"), // STRIADESELECTMARKS (SR9525): drop the selected clips wholly inside the marks
         button("help", "?"), // NLE5DKEYSHELPBUTTON (SR765): the keys help overlay on / off (THE `help` verb, like `?`)
     ])
 }
@@ -1051,6 +1052,26 @@ mod striadeselecttrack_tests {
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(f.note.as_deref(), Some("deselect-track: 3 clips on V1 dropped, 3 kept"));
         assert_eq!(f.state.set, vec![(1, 0), (1, 1), (1, 2)]);
+        assert_eq!(f.state.undo_depth(), 0, "a view word");
+    }
+}
+
+// ---- STRIADESELECTMARKS (LEDGER SR9525): `deselect-marks` through `--do` (named tail block) ----
+#[cfg(test)]
+mod striadeselectmarks_tests {
+    use super::*;
+
+    /// `--do deselect-marks` with marks 10..20 after select-all drops the two 10..20 clips; a view word, no undo step.
+    #[test]
+    fn striadeselectmarks_do_token() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        f.state.timeline.marks = (Some(10), Some(20));
+        f.state.select_all();
+        let errors = drive(&mut f, "deselect-marks");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(f.note.as_deref(), Some("deselect-marks: 2 clips dropped, 4 kept"));
+        assert_eq!(f.state.set, vec![(0, 0), (0, 2), (1, 0), (1, 2)]);
         assert_eq!(f.state.undo_depth(), 0, "a view word");
     }
 }

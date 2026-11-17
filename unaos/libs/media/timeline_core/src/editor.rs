@@ -767,13 +767,43 @@ impl EditorState {
     /// STRIADESELECTTRACK: drop the primary's track from the set; `(dropped, kept)`; refused `NoClip` / `OneTrack`.
     pub fn deselect_track(&mut self) -> Result<(usize, usize), EditError> {
         let (t, _) = self.selection.ok_or(EditError::NoClip)?;
-        let n = self.set.len();
-        let kept = self.set.iter().filter(|&&(k, _)| k != t).count();
+        let (dropped, kept) = self.narrow_set(|_, (k, _)| k != t);
         if kept == 0 {
             return Err(EditError::OneTrack);
         }
-        self.set.retain(|&(k, _)| k != t);
+        Ok((dropped, kept))
+    }
+    /// STRIADESELECTMARKS (SR9525): THE in-place narrowing both deselect words call: the set keeps the picks `keep`
+    /// passes and the primary becomes the set's first; `(dropped, kept)`. When `keep` passes none or all of them the set
+    /// and the primary are left untouched and the caller words the edge (refuse, or the one `deselect`).
+    fn narrow_set(&mut self, keep: impl Fn(&Timeline, (usize, usize)) -> bool) -> (usize, usize) {
+        let n = self.set.len();
+        let kept = self.set.iter().filter(|&&p| keep(&self.timeline, p)).count();
+        if kept == 0 || kept == n {
+            return (n - kept, kept);
+        }
+        let tl = &self.timeline;
+        self.set.retain(|&p| keep(tl, p));
         self.selection = self.set.first().copied();
-        Ok((n - kept, kept))
+        (n - kept, kept)
+    }
+}
+
+// ---- STRIADESELECTMARKS (LEDGER SR9525): the deselect-marks narrowing (named tail block) ----
+// `deselect_inside(a, b)` drops from the set every clip lying wholly inside `a..b` (`a <= at && end <= b`, the export
+// range with its out mark exclusive); a clip that only crosses a mark stays. Through the parent's ONE narrowing fn
+// (`narrow_set`), never the select road (it re-adds link mates); the primary is the set's first. Every pick inside: the
+// set empties through THE one `deselect`. None inside: `Ok((0, n))`, the set untouched (the face refuses). The face reads
+// the marks and refuses an unset one (this cut has no no-marks `EditError`; swap to it when one folds). A selection
+// word: no commit, no undo step, the document untouched. Refused `NoClip` with nothing selected.
+impl EditorState {
+    /// STRIADESELECTMARKS: drop the picks wholly inside `a..b`; `(dropped, kept)`; refused `NoClip`.
+    pub fn deselect_inside(&mut self, a: i64, b: i64) -> Result<(usize, usize), EditError> {
+        self.selection.ok_or(EditError::NoClip)?;
+        let (dropped, kept) = self.narrow_set(|tl, (t, i)| !tl.tracks.get(t).and_then(|tr| tr.clips.get(i)).is_some_and(|c| a <= c.at && c.end() <= b));
+        if kept == 0 {
+            self.deselect();
+        }
+        Ok((dropped, kept))
     }
 }
