@@ -122,6 +122,7 @@ struct Exp {
     col: ExpColour,
     /// NLE6EXPORTSTREAMPCM (B976): the streamed sound's track and its held remainder (file tail).
     snd: ExpSound,
+    extras: build::Mp4Extras, // STRIAEXPORTCHAPTERSCLI (SR9136): the job's file extras seeded by `set_extras` (the chapters), taken by `write_inner` (file tail)
 }
 
 static ENC: crate::sync::Mutex<Option<Exp>> = crate::sync::Mutex::new(None);
@@ -148,7 +149,7 @@ pub fn start(edl: &str, out: &str, opts: Opts) -> Result<u32, String> {
     let jid = {
         // armed under the lock across the start, so the job's first `sink` sees its own jid
         let mut g = ENC.lock();
-        *g = Some(Exp { jid: 0, out: String::from(out), opts, rgba: RgbaEncoder::new(cfg), stream: None, vtrack: 0, begun: false, size: (0, 0), tb: Timebase { num: 1, den: 25 }, total: 1, frames: 0, next_pct: 10, t0, col: ExpColour::default(), snd: ExpSound::default() });
+        *g = Some(Exp { jid: 0, out: String::from(out), opts, rgba: RgbaEncoder::new(cfg), stream: None, vtrack: 0, begun: false, size: (0, 0), tb: Timebase { num: 1, den: 25 }, total: 1, frames: 0, next_pct: 10, t0, col: ExpColour::default(), snd: ExpSound::default(), extras: build::Mp4Extras::default() });
         let jid = super::vplay::start(edl);
         if let Some(e) = g.as_mut() {
             e.jid = jid;
@@ -268,7 +269,7 @@ impl Exp {
             return Err(("no-frames", String::from("the EDL encoded no frame")));
         }
         let mut rep = Report { frames: self.frames, bframes: self.opts.bframes, out: self.out.clone(), ..Report::default() };
-        let mut extras = build::Mp4Extras::default(); // NLE6EXPORTAAC (rmbp-ledger B960): the AAC track's priming edit; empty for PCM16
+        let mut extras = core::mem::take(&mut self.extras); // STRIAEXPORTCHAPTERSCLI (SR9136): seeded from the job's timeline by `set_extras` (the chapters, file tail); NLE6EXPORTAAC (rmbp-ledger B960): the AAC track's priming edit; empty for PCM16
         extras.colour.extend(self.colour_entry()); // H264ENCPLANES (rmbp-ledger B973): the file's one colour as the avc1's `colr`, and its wire line (file tail)
         self.sound_close(pcm, &mut rep, &mut extras)?; // NLE6EXPORTSTREAMPCM (rmbp-ledger B976): the held rest, padded to the video's length, the last packet / the AAC flush, the mp4a entry and its priming edit (file tail)
         let Some(st) = self.stream.take() else { return Err(("no-frames", String::from("the EDL encoded no frame"))) };
@@ -846,5 +847,24 @@ impl Exp {
         } else {
             fit
         }
+// ---- STRIAEXPORTCHAPTERSCLI (LEDGER SR9136): the job's MP4 extras from its timeline (named tail block) ----
+// `Exp` holds no Timeline: vplay's `edl_run` (which has it) hands the export a whole `build::Mp4Extras` seeded from it —
+// today its `chapters` (`Timeline::chapter_starts` over the range the job schedules) — as `set_reels` hands the colour pair.
+// `write_inner` takes it as the file's extras before the colour and the sound join them. A Present job stores nothing; no
+// chapter: no `udta`, every file byte-identical. Wire `[nle] export chapters n=<k>` only when k > 0.
+
+/// STRIAEXPORTCHAPTERSCLI (SR9136): EDL job `jid`'s file extras (its chapters), called by vplay's `edl_run` beside
+/// [`set_reels`], before any frame. A Present job (no export armed for `jid`) stores nothing. Takes [`ENC`] for the store only.
+pub fn set_extras(jid: u32, x: build::Mp4Extras) {
+    let n = x.chapters.len();
+    let stored = match ENC.lock().as_mut().filter(|e| e.jid == jid) {
+        Some(e) => {
+            e.extras = x;
+            true
+        }
+        None => false,
+    };
+    if stored && n > 0 {
+        serial_println!("[nle] export chapters n={}", n);
     }
 }

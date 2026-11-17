@@ -497,3 +497,33 @@ fn striastacktool_schedule_prints_the_stack() {
     assert!(l5.ends_with(" layers=2 vmix=A:5@40/100"), "a two-layer step names its vmix layer: {l5}"); // STRIASTACKPAINT (SR9119): the vmix layer (NLE-STACK-VMIX-PRINT)
 }
 
+// ---- STRIAEXPORTCHAPTERSCLI (LEDGER SR9136): `nle export` writes the face's chapters sidecar (named tail block) ----
+
+/// The markers inside the exported range (the whole timeline, 35 ticks) become `<out>/chapters.txt` through the face's ONE
+/// writer (`stria::nle_face::chapters_done`), named on stderr as `nle: chapters.txt <n> chapters`; stdout's one JSON line is
+/// unchanged. No marker: no file, no line.
+#[test]
+fn striaexportchapterscli_export_writes_chapters() {
+    let (dir, edl, srcs) = fixture("striaexportchapterscli");
+    let marked = dir.join("marked.edl");
+    let text = EDL.replacen("* UNA SOURCE B 00:00:02:00\n", "* UNA SOURCE B 00:00:02:00\n* UNA MARKER 00:00:00:05 \"Intro\"\n* UNA MARKER 00:00:01:00 \"End\"\n", 1);
+    assert_ne!(text, EDL, "the marker lines went in");
+    std::fs::write(&marked, text).unwrap();
+    let out = dir.join("out");
+    let (code, stdout, err) = export(&s(&marked), &srcs, &out, &["--video", "raw", "--fps", "25"]);
+    assert_eq!(code, 0, "{err}");
+    assert!(stdout.starts_with("{\"codec\":\"raw\","), "{stdout}");
+    assert!(err.lines().any(|l| l == "nle: chapters.txt 2 chapters"), "{err}");
+    let chapters = std::fs::read_to_string(out.join(stria::nle_face::CHAPTERS_FILE)).unwrap();
+    assert_eq!(
+        chapters,
+        ";FFMETADATA1\n[CHAPTER]\nTIMEBASE=1/1000000000\nSTART=200000000\nEND=1000000000\ntitle=Intro\n[CHAPTER]\nTIMEBASE=1/1000000000\nSTART=1000000000\nEND=1400000000\ntitle=End\n"
+    );
+
+    let none = dir.join("none");
+    let (code, _, err) = export(&edl, &srcs, &none, &["--video", "raw", "--fps", "25"]);
+    assert_eq!(code, 0, "{err}");
+    assert!(!err.contains("chapters.txt"), "{err}");
+    assert!(!none.join(stria::nle_face::CHAPTERS_FILE).exists(), "no markers, no file");
+    println!("striaexportchapterscli: {} bytes, 2 chapters", chapters.len());
+}

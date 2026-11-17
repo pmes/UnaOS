@@ -9507,7 +9507,7 @@ impl Face {
 
 /// Write `text` to `<dir>/chapters.txt` and word the done line's clause: `, chapters.txt <n> chapter(s)`, or
 /// `, chapters.txt: <io error>` (the movie stands); "" (and no file) when `text` is empty.
-fn chapters_done(dir: &std::path::Path, text: &str) -> String {
+pub fn chapters_done(dir: &std::path::Path, text: &str) -> String {
     if text.is_empty() {
         return String::new();
     }
