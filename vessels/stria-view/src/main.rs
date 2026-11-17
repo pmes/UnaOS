@@ -185,7 +185,7 @@ fn token(face: &Face, tok: &str) -> Option<Vec<SMessage>> {
         }
         ["wheel", n] => SMessage::BrowserScroll(0.0, -nle_face::WHEEL_STEP * px(n)?, 0),
         [v] if nle_face::VERBS.contains(v) => SMessage::Input { target: SURFACE.into(), text: v.to_string() },
-        [w @ ("kind" | "ease" | "opacity" | "opacity-key" | "track-clear"), arg] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {arg}") }, // STRIATRACKCLEAR (SR9321): `track-clear:1` (a row); STRIAOPACITYKEYSFACE (SR9085): `opacity-key:40`; STRIAOPACITYFACE (SR898): `opacity:50`; NLETRANSITIONFACE (SR691): `kind:W007`, `ease:in`
+        [w @ ("kind" | "ease" | "opacity" | "opacity-key" | "track-clear" | "track-clear-after" | "track-clear-before"), arg] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {arg}") }, // STRIATRACKCLEARSIDE (SR9359): `track-clear-after:1`, `track-clear-before:1` (a row); STRIATRACKCLEAR (SR9321): `track-clear:1` (a row); STRIAOPACITYKEYSFACE (SR9085): `opacity-key:40`; STRIAOPACITYFACE (SR898): `opacity:50`; NLETRANSITIONFACE (SR691): `kind:W007`, `ease:in`
         ["help"] => SMessage::Input { target: SURFACE.into(), text: "help".into() }, // NLE5DKEYSHELP (SR744) / NLE5DKEYSHELPBUTTON (SR765): the keys help word and button
         _ => return None,
     };
@@ -518,7 +518,7 @@ fn transport() -> TetraNode {
         button("kind", "Kind"), button("ease", "Ease"), // NLETRANSITIONFACE (SR691): the selected transition's kind / ease cycle
         button("slip-", "Slip -"), button("slip+", "Slip +"), button("slide-", "Slide -"), button("slide+", "Slide +"), // NLE3ESLIPFACE (SR737): one-frame slip / slide of the selected clip
         button("opacity-", "Opacity -"), button("opacity+", "Opacity +"), button("opacity-key", "Key"), button("opacity-unkey", "Unkey"), // STRIAOPACITYKEYSFACE (SR9085): the opacity point at the playhead set / cleared (THE `opacity-key` / `opacity-unkey` verbs); STRIAOPACITYFACE (SR898): the selected clips' opacity 10 % down / up (THE `opacity-` / `opacity+` verbs)
-        button("track-clear", "Clear Track"), button("help", "?"), // STRIATRACKCLEAR (SR9321): the selected clip's track emptied (THE `track-clear` verb); NLE5DKEYSHELPBUTTON (SR765): the keys help overlay on / off (THE `help` verb, like `?`)
+        button("track-clear", "Clear Track"), button("track-clear-after", "Clear After"), button("track-clear-before", "Clear Before"), button("help", "?"), // STRIATRACKCLEARSIDE (SR9359): the selected clip's track cleared after / before the playhead (THE `track-clear-after` / `track-clear-before` verbs); STRIATRACKCLEAR (SR9321): the selected clip's track emptied (THE `track-clear` verb); NLE5DKEYSHELPBUTTON (SR765): the keys help overlay on / off (THE `help` verb, like `?`)
     ])
 }
 
@@ -923,7 +923,7 @@ mod striaopacityface_tests {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
         let n = ids.len();
-        assert_eq!(&ids[n - 6..n - 3], &["opacity-".to_string(), "opacity+".to_string(), "opacity-key".to_string()]); // STRIATRACKCLEAR (SR9321): `track-clear` now sits before help; STRIAOPACITYKEYSFACE (SR9085): the two key buttons now sit between these and help
+        assert_eq!(&ids[n - 8..n - 5], &["opacity-".to_string(), "opacity+".to_string(), "opacity-key".to_string()]); // STRIATRACKCLEARSIDE (SR9359): `track-clear-after` / `track-clear-before` now sit before help too; STRIATRACKCLEAR (SR9321): `track-clear` now sits before help; STRIAOPACITYKEYSFACE (SR9085): the two key buttons now sit between these and help
         let errors = drive(&mut face, "opacity+");
         assert!(errors.is_empty(), "{errors:?}"); assert_eq!(face.message_text().as_deref(), Some("opacity: 60 %")); // STRIAOPACITYNEXT (SR993): the step's percent is a note, not an error
         assert_eq!(face.state.selected().map(|c| c.opacity), Some(60));
@@ -949,7 +949,7 @@ mod striaopacitykeysface_tests {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
         let n = ids.len();
-        assert_eq!(&ids[n - 4..n - 1], &["opacity-key".to_string(), "opacity-unkey".to_string(), "track-clear".to_string()]); // STRIATRACKCLEAR (SR9321): `track-clear` now sits between these and help
+        assert_eq!(&ids[n - 6..n - 3], &["opacity-key".to_string(), "opacity-unkey".to_string(), "track-clear".to_string()]); // STRIATRACKCLEARSIDE (SR9359): the two side buttons sit between these and help; STRIATRACKCLEAR (SR9321): `track-clear` now sits between these and help
         let errors = drive(&mut face, "opacity-unkey");
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(face.message_text().as_deref(), Some("opacity key cleared at 12"));
@@ -979,7 +979,33 @@ mod striatrackclear_tests {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
         let n = ids.len();
-        assert_eq!(&ids[n - 2..], &["track-clear".to_string(), "help".to_string()]);
+        assert_eq!(&ids[n - 4..n - 2], &["track-clear".to_string(), "track-clear-after".to_string()]); // STRIATRACKCLEARSIDE (SR9359): the two side buttons sit between `track-clear` and help
         println!("striatrackclear: buttons {:?}", &ids[n - 2..]);
+    }
+}
+
+// ---- STRIATRACKCLEARSIDE (LEDGER SR9359): `--do track-clear-after` / `track-clear-before:<row>` and their buttons (named tail block) ----
+#[cfg(test)]
+mod striatrackclearside_tests {
+    use super::*;
+
+    /// `--do at:12:0,track-clear-after` drops V1's clip at 25 (the clicked B spans 12 and stays) with no error,
+    /// `track-clear-before:1` drops A1's clip ending at 10; the transport's last three buttons are the two side words and help.
+    #[test]
+    fn striatrackclearside_do_and_buttons() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
+        let errors = drive(&mut face, "at:12:0,track-clear-after");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.state.timeline.tracks[0].clips, tl.tracks[0].clips[..2].to_vec());
+        assert_eq!(face.state.timeline.tracks[1], tl.tracks[1]);
+        let errors = drive(&mut face, "track-clear-before:1");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.state.timeline.tracks[1].clips, tl.tracks[1].clips[1..].to_vec());
+        let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
+        let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
+        let n = ids.len();
+        assert_eq!(&ids[n - 3..], &["track-clear-after".to_string(), "track-clear-before".to_string(), "help".to_string()]);
+        println!("striatrackclearside: buttons {:?}", &ids[n - 3..]);
     }
 }
