@@ -199,13 +199,14 @@ pub struct Face {
     pub note: Option<String>,
     row0: usize, // STRIATRACKHEIGHTSCROLL (SR9356): the first track row the face asks to show (view state; the layout clamps it: `Layout::with_row0`)
     row_step: usize, // STRIATRACKHEIGHT (SR9290): the face's step on timeline_core view's `ROW_LADDER` (view state: not the document, no undo step)
+    track_hs: (Vec<Kind>, Vec<(usize, u32)>), // STRIATRACKHEIGHTPERTRACK (SR9614): per-track row heights `(row, px)` and the track kinds they were set on (view state; dropped when the kinds differ: `Face::track_heights`)
 }
 
 impl Face {
     /// `labels`: name the clips through the host font stack (off for a golden).
     pub fn new(state: EditorState, sources: Sources, canvas: (u32, u32), order: PixelOrder, labels: bool) -> Face {
         let labels = labels.then(|| TextStyle::new(&["sans"], 11.0));
-        Face { clean: state.timeline.clone(), doc_path: None, state, sources: std::sync::Arc::new(sources), export: None, canvas, order, playing: false, labels, still: None, last_error: None, rate: 1, drag: None, pointer: None, buttons: false, wheel: 0.0, view: None, trans_still: None, meters: MixMeters::default(), surface: None, split: None, play: PlayAudio::default(), help: false, hover_ticks: None, note: None, row_step: view::ROW_DEFAULT, row0: 0 }
+        Face { clean: state.timeline.clone(), doc_path: None, state, sources: std::sync::Arc::new(sources), export: None, canvas, order, playing: false, labels, still: None, last_error: None, rate: 1, drag: None, pointer: None, buttons: false, wheel: 0.0, view: None, trans_still: None, meters: MixMeters::default(), surface: None, split: None, play: PlayAudio::default(), help: false, hover_ticks: None, note: None, row_step: view::ROW_DEFAULT, row0: 0, track_hs: Default::default() } // STRIATRACKHEIGHTPERTRACK (SR9614): no track has its own height
     }
     /// The preview frame of the last [`Face::frame`].
     pub fn still(&self) -> Option<&Still> {
@@ -240,7 +241,7 @@ impl Face {
     }
     /// A transport verb ([`VERBS`]); false for any other word.
     pub fn verb(&mut self, v: &str) -> bool {
-        if let Some(r) = self.view_ends_word(v) { return r; } if let Some(r) = self.view_page_word(v) { return r; } if let Some(r) = self.view_playhead_word(v) { return r; } if let Some(r) = self.view_marks_word(v) { return r; } if let Some(r) = self.view_selection_word(v) { return r; } if let Some(r) = self.select_view_word(v) { return r; } if let Some(r) = self.view_info_word(v) { return r; } if let Some(r) = self.rows_word(v) { return r; } if let Some(r) = self.opacity_key_word(v) { return r; } if let Some(r) = self.opacity_word(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } // STRIAVIEWPLAYHEAD (SR9537): page the view to the playhead, view only (file tail); STRIAVIEWMARKS (SR9523): page the view to the marks, view only (file tail); STRIAVIEWSELECTION (SR9490): bring the selection into view, view only (file tail); STRIASELECTVIEW (SR9473): select the clips wholly in view, view only (file tail); STRIAVIEWINFO (SR9449): the shown span and rows note, view only (file tail); STRIATRACKHEIGHT (SR9290): the row height view words, no undo step (file tail); STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` and their note (file tail); STRIAOPACITYFACE (SR898): the opacity step words name the percent (file tail); NLEHOSTSAVE (SR677): the save verb (file tail)
+        if let Some(r) = self.track_height_word(v) { return r; } if let Some(r) = self.view_ends_word(v) { return r; } if let Some(r) = self.view_page_word(v) { return r; } if let Some(r) = self.view_playhead_word(v) { return r; } if let Some(r) = self.view_marks_word(v) { return r; } if let Some(r) = self.view_selection_word(v) { return r; } if let Some(r) = self.select_view_word(v) { return r; } if let Some(r) = self.view_info_word(v) { return r; } if let Some(r) = self.rows_word(v) { return r; } if let Some(r) = self.opacity_key_word(v) { return r; } if let Some(r) = self.opacity_word(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } // STRIATRACKHEIGHTPERTRACK (SR9614): `track-height <track> <n>` sets one track's row height, view only (file tail); STRIAVIEWPLAYHEAD (SR9537): page the view to the playhead, view only (file tail); STRIAVIEWMARKS (SR9523): page the view to the marks, view only (file tail); STRIAVIEWSELECTION (SR9490): bring the selection into view, view only (file tail); STRIASELECTVIEW (SR9473): select the clips wholly in view, view only (file tail); STRIAVIEWINFO (SR9449): the shown span and rows note, view only (file tail); STRIATRACKHEIGHT (SR9290): the row height view words, no undo step (file tail); STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` and their note (file tail); STRIAOPACITYFACE (SR898): the opacity step words name the percent (file tail); NLEHOSTSAVE (SR677): the save verb (file tail)
         let r = match v {
             "play" => {
                 self.playing = !self.playing;
@@ -405,7 +406,7 @@ impl Face {
     /// was anchored or inside that view (else the page holding the playhead).
     pub fn layout(&self) -> Layout {
         let (w, h) = self.canvas;
-        let mut l = Layout::of_role(self.pointer_role(), w, h, &self.state).with_rows(self.pointer_role(), self.row_h()).with_row0(self.row0); // STRIATRACKHEIGHTSCROLL (SR9356): the face's first shown row (file tail); STRIATRACKHEIGHT (SR9290): the face's row height step (file tail)
+        let mut l = Layout::of_role(self.pointer_role(), w, h, &self.state).with_rows(self.pointer_role(), self.row_h()).with_track_heights(self.pointer_role(), &self.track_heights()).with_row0(self.row0); // STRIATRACKHEIGHTPERTRACK (SR9614): the face's per-track heights (file tail); STRIATRACKHEIGHTSCROLL (SR9356): the face's first shown row (file tail); STRIATRACKHEIGHT (SR9290): the face's row height step (file tail)
         if let Some((t0, at)) = self.view {
             let per = (w / l.zoom).max(1) as i64;
             let ph = self.state.playhead;
@@ -1363,7 +1364,7 @@ fn paint_meters(px: Vec<u8>, l: Layout, order: PixelOrder, levels: &[MeterLevel]
     let frac = |db: f64| ((db - METER_VIEW_DB) / -METER_VIEW_DB).clamp(0.0, 1.0);
     for lv in levels {
         let (y0, y1) = match lv.track {
-            Some(t) if t < l.rows && t >= l.row0 => (l.row_y(t) + 2, l.row_y(t) + l.row_h as i64 - 2), // STRIATRACKHEIGHTSCROLL (SR9356): no meter for a row above the band
+            Some(t) if t < l.rows && t >= l.row0 => (l.row_y(t) + 2, l.row_y(t) + l.track_height_of(t) as i64 - 2), // STRIATRACKHEIGHTPERTRACK (SR9614): the row's own height (timeline_core view tail); STRIATRACKHEIGHTSCROLL (SR9356): no meter for a row above the band
             Some(_) => continue,
             None => (1, l.preview_h as i64 - 1),
         };
@@ -3519,7 +3520,7 @@ impl Face {
     /// and the wholly shown track rows (`row0 ..` the fit read off `Layout::row0_max`); `view-info` and `select-view` read it.
     fn view_shown(&self) -> (Layout, i64, i64, core::ops::Range<usize>) {
         let l = self.layout();
-        let fit = l.rows - l.row0_max();
+        let fit = l.rows_shown(); // STRIATRACKHEIGHTPERTRACK (SR9614): the rows wholly shown from the first, through the per-row heights (timeline_core view tail)
         (l, l.tick_at(0.0), l.tick_at(l.w.saturating_sub(1) as f64), l.row0..l.row0 + fit)
     }
 }
@@ -4424,5 +4425,155 @@ mod striaviewends_tests {
         assert!(pos("view-start").is_some_and(|i| Some(i) < pos("help")));
         assert!(pos("view-end").is_some_and(|i| Some(i) < pos("help")));
         assert_eq!(VERBS.last(), Some(&"help"));
+    }
+}
+
+// ---- STRIATRACKHEIGHTPERTRACK (LEDGER SR9614): one track's own row height (named tail block) ----
+// NLE-TRACK-HEIGHT-PER-TRACK. `track-height <track> <n>` (an argument word like `opacity <n>`: no VERBS word, no button,
+// no key) gives one track its own row height: `n` on timeline_core view's `ROW_LADDER` (24 / 40 / 64 px), `0` back to
+// the face's ladder height. View state only: no `EditorState::verb`, no commit, not dirty, no undo step; refusals name
+// themselves on the message row. `Face::layout` hands the table to `Layout::with_track_heights`, so every click, press,
+// hover, drag, marquee and paint reads `Layout::track_height_of`. The rows-* words keep setting the default height every
+// unset track takes. The table is kept with the track kinds it was set on: a track added or removed (any change of the
+// kinds list) DROPS it (a same-kind reorder is not seen without a track identity; no op on this cut reorders a track).
+
+/// STRIATRACKHEIGHTPERTRACK: the word's usage.
+const TRACK_HEIGHT_USAGE: &str = "track-height <track> <24|40|64|0>";
+
+impl Face {
+    /// STRIATRACKHEIGHTPERTRACK: `track-height <track> <n>` sets (or with `0` drops) one track's own row height (true:
+    /// taken, a refusal on the message row); `None` for any other word.
+    fn track_height_word(&mut self, v: &str) -> Option<bool> {
+        let mut words = v.split_whitespace();
+        if words.next() != Some("track-height") {
+            return None;
+        }
+        let args: Vec<&str> = words.collect();
+        let [w, n] = args.as_slice() else {
+            self.last_error = Some(format!("track-height: usage: {TRACK_HEIGHT_USAGE}"));
+            return Some(true);
+        };
+        let px = match n.parse::<u32>() {
+            Ok(p) if p == 0 || view::ROW_LADDER.contains(&p) => p,
+            _ => {
+                self.last_error = Some(format!("track-height: {n} is not a row height (24, 40, 64, or 0 for the default)"));
+                return Some(true);
+            }
+        };
+        let Some(row) = self.track_height_track(w) else {
+            self.last_error = Some(format!("track-height: no track {w}"));
+            return Some(true);
+        };
+        if row >= view::ROW_TABLE {
+            self.last_error = Some(format!("track-height: {w} is past the per-track rows ({})", view::ROW_TABLE));
+            return Some(true);
+        }
+        let kinds = self.track_kinds();
+        if self.track_hs.0 != kinds {
+            self.track_hs = (kinds, Vec::new());
+        }
+        self.track_hs.1.retain(|&(r, _)| r != row);
+        if px != 0 {
+            self.track_hs.1.push((row, px));
+            self.track_hs.1.sort_unstable();
+        }
+        Some(true)
+    }
+    /// STRIATRACKHEIGHTPERTRACK: the track a label names (`V` / `V1`..`V9`, `A` / `A1`..`A9`): the track whose kind and
+    /// `Timeline::track_number` match. Fold swap: timeline_core `Timeline::track_named` (SR983), the one label reader.
+    fn track_height_track(&self, w: &str) -> Option<usize> {
+        let tl = &self.state.timeline;
+        let kind = match w.as_bytes().first()? {
+            b'V' => Kind::Video,
+            b'A' => Kind::Audio,
+            _ => return None,
+        };
+        let num = match &w[1..] {
+            "" => 1,
+            r if r.len() == 1 && (b'1'..=b'9').contains(&r.as_bytes()[0]) => (r.as_bytes()[0] - b'0') as usize,
+            _ => return None,
+        };
+        (0..tl.tracks.len()).find(|&t| tl.tracks[t].kind == kind && tl.track_number(t) == Some(num))
+    }
+    /// STRIATRACKHEIGHTPERTRACK: the timeline's track kinds in order (what the table was set on).
+    fn track_kinds(&self) -> Vec<Kind> {
+        self.state.timeline.tracks.iter().map(|t| t.kind).collect()
+    }
+    /// STRIATRACKHEIGHTPERTRACK: the per-track heights `(row, px)` the layout takes: the table while the timeline's track
+    /// kinds are the ones it was set on, else none (dropped).
+    pub fn track_heights(&self) -> Vec<(usize, u32)> {
+        if self.track_hs.0 == self.track_kinds() { self.track_hs.1.clone() } else { Vec::new() }
+    }
+    /// STRIATRACKHEIGHTPERTRACK: the row height track row `row` shows (px; its own, else the face's ladder height).
+    pub fn track_height(&self, row: usize) -> u32 {
+        self.layout().track_height_of(row)
+    }
+}
+
+#[cfg(test)]
+mod striatrackheightpertrack_tests {
+    use super::*;
+
+    fn face() -> Face {
+        let (tl, src) = synth_fixture();
+        Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false)
+    }
+
+    /// `track-height V1 64` gives V1 64 px and leaves A1 on the ladder; `rows+` moves only A1; `0` drops V1 back; the word
+    /// is view only (no undo step, not dirty, no error) and the default paint is byte-identical after the round trip.
+    #[test]
+    fn striatrackheightpertrack_word_sets_and_drops() {
+        let mut f = face();
+        let before = f.paint();
+        assert!(f.verb("track-height V1 64"));
+        assert_eq!((f.track_height(0), f.track_height(1)), (64, ROW_H));
+        assert_eq!(f.track_heights(), vec![(0, 64)]);
+        let l = f.layout();
+        assert_eq!((l.preview_h, l.tracks_y, l.row_y(1)), (40, 56, 120));
+        let (x, y) = l.point(1, 12);
+        assert!(f.on(&SMessage::BrowserClick(x, y, 0)));
+        assert_eq!((f.state.selection, f.state.playhead), (Some((1, 1)), 12));
+        assert!(f.verb("rows+"));
+        assert_eq!((f.track_height(0), f.track_height(1)), (64, 64));
+        assert!(f.verb("rows0"));
+        assert!(f.verb("track-height V 0"));
+        assert_eq!((f.track_heights(), f.track_height(0)), (Vec::new(), ROW_H));
+        assert_eq!((f.state.undo_depth(), f.dirty(), f.last_error.take()), (0, false, None));
+        f.state.deselect();
+        f.state.seek(0);
+        assert_eq!(f.paint(), before, "the default paint is unchanged");
+        println!("striatrackheightpertrack: V1 64 then 0, A1 followed the ladder");
+    }
+
+    /// Each refusal names itself on the message row and changes nothing.
+    #[test]
+    fn striatrackheightpertrack_refusals() {
+        let mut f = face();
+        for (w, text) in [
+            ("track-height", "track-height: usage: track-height <track> <24|40|64|0>"),
+            ("track-height V1", "track-height: usage: track-height <track> <24|40|64|0>"),
+            ("track-height V1 50", "track-height: 50 is not a row height (24, 40, 64, or 0 for the default)"),
+            ("track-height V1 x", "track-height: x is not a row height (24, 40, 64, or 0 for the default)"),
+            ("track-height V2 64", "track-height: no track V2"),
+            ("track-height B1 64", "track-height: no track B1"),
+        ] {
+            assert!(f.verb(w), "{w}");
+            assert_eq!(f.last_error.take().as_deref(), Some(text), "{w}");
+        }
+        assert_eq!((f.track_heights(), f.state.undo_depth(), f.dirty()), (Vec::new(), 0, false));
+        println!("striatrackheightpertrack: six refusals named");
+    }
+
+    /// A track added after the height was set drops the table (the kinds differ): the rows are the ladder's again.
+    #[test]
+    fn striatrackheightpertrack_drops_on_track_change() {
+        let mut f = face();
+        assert!(f.verb("track-height A1 24"));
+        assert_eq!(f.track_height(1), 24);
+        f.state.timeline.add_track(Kind::Video);
+        assert_eq!((f.track_heights(), f.track_height(1)), (Vec::new(), ROW_H));
+        assert!(f.verb("track-height V2 64"));
+        assert_eq!(f.track_heights(), vec![(2, 64)], "a fresh table on the new kinds");
+        println!("striatrackheightpertrack: dropped on the added track, then V2 at 64");
     }
 }

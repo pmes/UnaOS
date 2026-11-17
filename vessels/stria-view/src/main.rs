@@ -186,6 +186,7 @@ fn token(face: &mut Face, tok: &str) -> Option<Vec<SMessage>> {
         ["wheel", n] => SMessage::BrowserScroll(0.0, -nle_face::WHEEL_STEP * px(n)?, 0),
         [v] if nle_face::VERBS.contains(v) => SMessage::Input { target: SURFACE.into(), text: v.to_string() },
         [w @ ("kind" | "ease" | "opacity" | "opacity-key"), arg] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {arg}") }, // STRIAOPACITYKEYSFACE (SR9085): `opacity-key:40`; STRIAOPACITYFACE (SR898): `opacity:50`; NLETRANSITIONFACE (SR691): `kind:W007`, `ease:in`
+        ["track-height", t, n] => SMessage::Input { target: SURFACE.into(), text: format!("track-height {t} {n}") }, // STRIATRACKHEIGHTPERTRACK (SR9614): `track-height:V1:64` sets one track's row height (nle_face tail)
         ["help"] => SMessage::Input { target: SURFACE.into(), text: "help".into() }, // NLE5DKEYSHELP (SR744) / NLE5DKEYSHELPBUTTON (SR765): the keys help word and button
         _ => return None,
     };
@@ -252,7 +253,7 @@ fn witness(c: &Cli, mut face: Face) -> i32 {
     let sel = st.selection.map(|(t, i)| format!("\"{t}:{i}\"")).unwrap_or_else(|| "null".into());
     let clip = st.selected().map(|c| format!("\"{}:{}:{}\"", c.at, c.src_in, c.src_out)).unwrap_or_else(|| "null".into());
     let err = errors.join("; ").replace('"', "'");
-    let meters = meters_json(c, &face) + &help_json(&face) + &rows_json(&face); // STRIATRACKHEIGHT (SR9290): `"rows":<px>` off the default row height (file tail); NLE5DKEYSHELP (SR744): `"help":true` while the keys help shows (file tail)
+    let meters = meters_json(c, &face) + &help_json(&face) + &rows_json(&face) + &track_rows_json(&face); // STRIATRACKHEIGHTPERTRACK (SR9614): `"track_rows":[[row,px],...]` while a track has its own height (file tail); STRIATRACKHEIGHT (SR9290): `"rows":<px>` off the default row height (file tail); NLE5DKEYSHELP (SR744): `"help":true` while the keys help shows (file tail)
     let presses = presses_json(c, &presses); let export = export_json(&face) + &range_json(&face) + &reel_json(&face); // NLEFACEEXPORT (SR694): the running export's reading (file tail); NLE5DEXPORTRANGE (SR717): the marks' range (file tail); STRIAINFOREEL (SR743): the selected reel (file tail)
     println!(
         "{{\"playhead\":{},\"tracks\":{},\"clips\":{},\"selection\":{sel},\"clip\":{clip},\"playing\":{},\"rate\":{},\"undo\":{},\"zoom\":{},\"w\":{width},\"h\":{height},\"fnv\":\"{:016x}\",\"errors\":\"{err}\",\"set\":{},\"transition\":{},\"dirty\":{}{meters}{presses}{fnvs}{export}{}}}",
@@ -1289,5 +1290,40 @@ mod striaviewends_tests {
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!((face.layout().t0, face.state.playhead, face.state.undo_depth(), face.dirty()), (0, 0, 0, false));
         println!("striaviewends: buttons -> {:?}", face.note);
+    }
+}
+
+// ---- STRIATRACKHEIGHTPERTRACK (LEDGER SR9614): the per-track heights in the witness (named tail block) ----
+/// The witness's `"track_rows"` field (`[[row,px],...]`, the face's per-track row heights), only while a track has one
+/// (the default line is unchanged).
+fn track_rows_json(face: &Face) -> String {
+    let hs = face.track_heights();
+    if hs.is_empty() {
+        return String::new();
+    }
+    let rows: Vec<String> = hs.iter().map(|(r, px)| format!("[{r},{px}]")).collect();
+    format!(",\"track_rows\":[{}]", rows.join(","))
+}
+
+#[cfg(test)]
+mod striatrackheightpertrack_tests {
+    use super::*;
+
+    /// `--do track-height:V1:64` gives `"track_rows":[[0,64]]` with no error, no undo step, not dirty; `:0` takes it away.
+    #[test]
+    fn striatrackheightpertrack_token_and_witness() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        assert_eq!(track_rows_json(&face), "");
+        let errors = drive(&mut face, "track-height:V1:64");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(track_rows_json(&face), ",\"track_rows\":[[0,64]]");
+        assert_eq!((face.state.undo_depth(), face.dirty()), (0, false));
+        let errors = drive(&mut face, "track-height:V1:0");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(track_rows_json(&face), "");
+        let errors = drive(&mut face, "track-height:A1:50");
+        assert_eq!(errors, vec!["track-height: 50 is not a row height (24, 40, 64, or 0 for the default)".to_string()]);
+        println!("striatrackheightpertrack: witness track_rows round trip");
     }
 }

@@ -51,6 +51,7 @@ pub struct Layout {
     pub message_h: u32, // STRIAINFOREELSTRIP (SR747): the message row's height (0: no row)
     pub row0: usize, // STRIATRACKHEIGHTSCROLL (SR9356): the first track row the band shows (0: the top; [`Layout::with_row0`], file tail)
     pub row_h: u32, // STRIATRACKHEIGHT (SR9290): one track row's height (px): `ROW_H` from `Layout::of`, the face's ladder step through [`Layout::with_rows`] (file tail)
+    pub row_hs: [u16; ROW_TABLE], // STRIATRACKHEIGHTPERTRACK (SR9614): per-row heights (px; 0: the row takes `row_h`), read only through [`Layout::track_height_of`]; the face's `track-height` word through [`Layout::with_track_heights`] (file tail)
 }
 
 /// What a point on the canvas is.
@@ -72,7 +73,7 @@ impl Layout {
         let zoom = st.zoom.max(1);
         let per_page = (w / zoom).max(1) as i64;
         let t0 = st.playhead.max(0) / per_page * per_page;
-        Layout { w, h, preview_h, ruler_y: preview_h, tracks_y: preview_h + RULER_H, rows, zoom, t0, message_y: 0, message_h: 0, row_h: ROW_H, row0: 0 }
+        Layout { w, h, preview_h, ruler_y: preview_h, tracks_y: preview_h + RULER_H, rows, zoom, t0, message_y: 0, message_h: 0, row_h: ROW_H, row0: 0, row_hs: [0; ROW_TABLE] } // STRIATRACKHEIGHTPERTRACK (SR9614): no row has its own height (file tail)
     }
     /// The x of tick `t`'s left edge.
     pub fn x_of(&self, t: i64) -> i64 {
@@ -84,11 +85,11 @@ impl Layout {
     }
     /// The y of track row `row`'s top.
     pub fn row_y(&self, row: usize) -> i64 {
-        self.tracks_y as i64 + (row as i64 - self.row0 as i64) * self.row_h as i64 // STRIATRACKHEIGHTSCROLL (SR9356): rows above the first shown row sit above the band
+        self.tracks_y as i64 + self.rows_span(self.row0, row) // STRIATRACKHEIGHTPERTRACK (SR9614): the heights of the rows between, through `track_height_of` (file tail); STRIATRACKHEIGHTSCROLL (SR9356): rows above the first shown row sit above the band
     }
     /// The centre of tick `t` on track row `row` (what a click on that clip sends).
     pub fn point(&self, row: usize, t: i64) -> (f64, f64) {
-        (self.x_of(t) as f64 + self.zoom as f64 / 2.0, self.row_y(row) as f64 + self.row_h as f64 / 2.0)
+        (self.x_of(t) as f64 + self.zoom as f64 / 2.0, self.row_y(row) as f64 + self.track_height_of(row) as f64 / 2.0) // STRIATRACKHEIGHTPERTRACK (SR9614): the row's own height (file tail)
     }
     pub fn hit(&self, tl: &Timeline, x: f64, y: f64) -> Hit {
         if x < 0.0 || y < 0.0 || x >= self.w as f64 || y >= self.h as f64 || y < self.ruler_y as f64 {
@@ -98,7 +99,7 @@ impl Layout {
         if y < self.tracks_y as f64 {
             return Hit::Ruler(t);
         }
-        let row = self.row0 + ((y - self.tracks_y as f64) / self.row_h as f64) as usize; // STRIATRACKHEIGHTSCROLL (SR9356): the first shown row is under tracks_y
+        let row = self.row_under(y - self.tracks_y as f64); // STRIATRACKHEIGHTPERTRACK (SR9614): the inverse of `row_y` over the table (file tail); STRIATRACKHEIGHTSCROLL (SR9356): the first shown row is under tracks_y
         if row >= self.rows {
             return Hit::None;
         }
@@ -114,7 +115,7 @@ impl Layout {
         let (ya, yb) = (y0.min(y1), y0.max(y1));
         let mut out = Vec::new();
         for (row, tr) in tl.tracks.iter().enumerate().take(self.rows).skip(self.row0) { // STRIATRACKHEIGHTSCROLL (SR9356): no row above the band
-            let (r0, r1) = (self.row_y(row) as f64, (self.row_y(row) + self.row_h as i64) as f64);
+            let (r0, r1) = (self.row_y(row) as f64, (self.row_y(row) + self.track_height_of(row) as i64) as f64); // STRIATRACKHEIGHTPERTRACK (SR9614): the row's own height (file tail)
             if yb < r0 || ya >= r1 {
                 continue;
             }
@@ -326,7 +327,7 @@ pub fn paint_in(st: &EditorState, l: Layout, order: Order, mut labels: Option<&m
     // The tracks and their clips.
     for (row, track) in tl.tracks.iter().enumerate().skip(l.row0) { // STRIATRACKHEIGHTSCROLL (SR9356): rows above the first shown row are not painted
         let y0 = l.row_y(row);
-        let y1 = y0 + l.row_h as i64;
+        let y1 = y0 + l.track_height_of(row) as i64; // STRIATRACKHEIGHTPERTRACK (SR9614): the row's own height (file tail)
         c.rect(0, y0, w as i64, y1, ROW[row % 2]);
         for clip in &track.clips {
             let (x0, x1) = (l.x_of(clip.at), l.x_of(clip.end()));
@@ -343,12 +344,12 @@ pub fn paint_in(st: &EditorState, l: Layout, order: Order, mut labels: Option<&m
     // The selection (NLE2c: every clip of the set outlined), and the primary's two trim handles.
     for &(row, i) in st.set.iter().filter(|s| s.0 >= l.row0) { // STRIATRACKHEIGHTSCROLL (SR9356): no frame for a row above the band
         if let Some(clip) = tl.tracks.get(row).and_then(|tr| tr.clips.get(i)) {
-            c.frame(l.x_of(clip.at), l.row_y(row), l.x_of(clip.end()), l.row_y(row) + l.row_h as i64, SELECT);
+            c.frame(l.x_of(clip.at), l.row_y(row), l.x_of(clip.end()), l.row_y(row) + l.track_height_of(row) as i64, SELECT); // STRIATRACKHEIGHTPERTRACK (SR9614): the row's own height (file tail)
         }
     }
     if let (Some((row, _)), Some(clip)) = (st.selection.filter(|s| s.0 >= l.row0), st.selected()) { // STRIATRACKHEIGHTSCROLL (SR9356): no handles for a row above the band
         let (x0, x1) = (l.x_of(clip.at), l.x_of(clip.end()));
-        let (y0, y1) = (l.row_y(row), l.row_y(row) + l.row_h as i64);
+        let (y0, y1) = (l.row_y(row), l.row_y(row) + l.track_height_of(row) as i64); // STRIATRACKHEIGHTPERTRACK (SR9614): the row's own height (file tail)
         c.frame(x0, y0, x1, y1, SELECT);
         c.rect(x0, y0 + 2, x0 + HANDLE_W, y1 - 2, HANDLE);
         c.rect(x1 - HANDLE_W, y0 + 2, x1, y1 - 2, HANDLE); paint_opacity_keys(&mut c, l, &clip, y0, y1); // STRIAOPACITYKEYSFACE (SR9085): the primary's opacity curve and points (file tail)
@@ -405,7 +406,7 @@ impl Layout {
     pub fn transition_rect(&self, row: usize, x: &Transition) -> (i64, i64, i64, i64) {
         let x0 = self.x_of(x.at);
         let x1 = self.x_of(x.at + x.dur).max(x0 + TRANS_MIN_W);
-        let y1 = self.row_y(row) + self.row_h as i64 - 2;
+        let y1 = self.row_y(row) + self.track_height_of(row) as i64 - 2; // STRIATRACKHEIGHTPERTRACK (SR9614): the row's own height (file tail)
         (x0, y1 - TRANS_H, x1, y1)
     }
     /// The transition whose widget is under `(x, y)`: `(track, index)` (the last drawn wins).
@@ -651,7 +652,7 @@ impl Drag {
         };
         if let (Some((track, idx)), Some(c), false) = (st.selection, st.selected(), shift) {
             let y0 = l.row_y(track) as f64;
-            if y >= y0 && y < y0 + l.row_h as f64 && track >= l.row0 { // STRIATRACKHEIGHTSCROLL (SR9356): a row above the band has no handle under the ruler
+            if y >= y0 && y < y0 + l.track_height_of(track) as f64 && track >= l.row0 { // STRIATRACKHEIGHTPERTRACK (SR9614): the row's own height (file tail); STRIATRACKHEIGHTSCROLL (SR9356): a row above the band has no handle under the ruler
                 let (x0, x1) = (l.x_of(c.at) as f64, l.x_of(c.end()) as f64);
                 let hw = HANDLE_W as f64;
                 let kind = if x >= x0 && x < x0 + hw {
@@ -1375,7 +1376,7 @@ impl Layout {
     pub fn label_baseline(&self, tl: &Timeline, row: usize, x0: i64, x1: i64, fit: Option<f32>) -> Option<(f32, f32, (i32, i32))> {
         let b = self.row_y(row) + LABEL_BASELINE;
         let foot = b + LABEL_DESCENT;
-        if foot > self.row_y(row) + self.row_h as i64 - 2 {
+        if foot > self.row_y(row) + self.track_height_of(row) as i64 - 2 { // STRIATRACKHEIGHTPERTRACK (SR9614): the row's own height (file tail)
             return None;
         }
         let (lo, hi) = (x0 + 1, x1 - 1);
@@ -1611,7 +1612,7 @@ impl Layout {
         if self.tracks_y >= self.h {
             return 0;
         }
-        let fit = ((self.h - self.tracks_y) / self.row_h.max(1)).max(1) as usize;
+        let fit = self.rows_fit_end(); // STRIATRACKHEIGHTPERTRACK (SR9614): the rows wholly fitting counted from the last, through `track_height_of` (file tail)
         self.rows.saturating_sub(fit)
     }
     /// STRIATRACKHEIGHTSCROLL: this layout showing row `row0` first, clamped to [`Layout::row0_max`] (unchanged at 0).
@@ -1710,7 +1711,7 @@ impl Layout {
     /// STRIATRACKSCROLLFOLLOW: the first row nearest to `self.row0` that shows `row` wholly (`row0` when it is shown or every
     /// row fits), clamped to [`Layout::row0_max`].
     pub fn row0_showing(&self, row: usize) -> usize {
-        let max = self.row0_max();
+        let max = self.row0_max(); if let Some(r) = self.row0_showing_per_track(row, max) { return r; } // STRIATRACKHEIGHTPERTRACK (SR9614): mixed row heights walk the table (file tail)
         if max == 0 {
             return self.row0;
         }
@@ -1770,5 +1771,198 @@ mod striatrackscrollfollow_tests {
         assert_eq!(s.row0_showing(1), 1);
         assert_eq!(s.row0_showing(9), 1, "clamped");
         std::println!("striatrackscrollfollow: one row shown -> row0_showing(1) = {}", l.row0_showing(1));
+    }
+}
+
+// ---- STRIATRACKHEIGHTPERTRACK (LEDGER SR9614): one track's own row height (named tail block) ----
+// NLE-TRACK-HEIGHT-PER-TRACK. The layout carries a fixed per-row table (`Layout.row_hs`, a copied value like the rest of
+// the layout, so a drag's frozen layout reads it too): 0 means the row takes the layout's `row_h` (the face's ladder), any
+// other number is that row's own height. ONE fn reads it, [`Layout::track_height_of`]; `row_y` sums it ([`Layout::rows_span`]),
+// `hit` inverts it ([`Layout::row_under`]), and the painter's rows / frames / handles, `crossing`, `point`, `transition_rect`,
+// the handle press, `label_baseline`, `row0_max` ([`Layout::rows_fit_end`]), `row0_showing` and the face's meters and shown
+// rows ([`Layout::rows_shown`]) read it. With the table empty every helper takes today's formula, so every number, layout
+// and golden is unchanged; `Layout::of` sets it empty and the kernel band never fills it.
+
+/// STRIATRACKHEIGHTPERTRACK: the rows a layout can give their own height: the EDL's channel cap (V1..V9 and A1..A9).
+pub const ROW_TABLE: usize = 18;
+
+impl Layout {
+    /// STRIATRACKHEIGHTPERTRACK: THE height of track row `row` (px): its own from the table, else the layout's `row_h`.
+    pub fn track_height_of(&self, row: usize) -> u32 {
+        match self.row_hs.get(row) {
+            Some(&h) if h != 0 => h as u32,
+            _ => self.row_h,
+        }
+    }
+    /// STRIATRACKHEIGHTPERTRACK: whether any row has its own height.
+    fn per_track(&self) -> bool {
+        self.row_hs.iter().any(|&h| h != 0)
+    }
+    /// STRIATRACKHEIGHTPERTRACK: the heights of rows `a..b` summed (px), negative when `b < a` (the rows `b..a`).
+    pub fn rows_span(&self, a: usize, b: usize) -> i64 {
+        if !self.per_track() {
+            return (b as i64 - a as i64) * self.row_h as i64;
+        }
+        if b >= a {
+            (a..b).map(|r| self.track_height_of(r) as i64).sum()
+        } else {
+            -(b..a).map(|r| self.track_height_of(r) as i64).sum::<i64>()
+        }
+    }
+    /// STRIATRACKHEIGHTPERTRACK: the row `dy` px below the band's top (the first shown row's top): the inverse of `row_y`;
+    /// `rows` (or more) past the last row.
+    pub fn row_under(&self, dy: f64) -> usize {
+        if !self.per_track() {
+            return self.row0 + (dy / self.row_h as f64) as usize;
+        }
+        let (mut r, mut acc) = (self.row0, 0.0);
+        while r < self.rows {
+            let h = self.track_height_of(r) as f64;
+            if dy < acc + h {
+                return r;
+            }
+            acc += h;
+            r += 1;
+        }
+        r
+    }
+    /// STRIATRACKHEIGHTPERTRACK: the rows wholly fitting the track area counted from the last row (at least 1). The caller
+    /// has a track area (`tracks_y < h`).
+    pub fn rows_fit_end(&self) -> usize {
+        let avail = self.h.saturating_sub(self.tracks_y);
+        if !self.per_track() {
+            return (avail / self.row_h.max(1)).max(1) as usize;
+        }
+        let (mut n, mut acc) = (0usize, 0u32);
+        for r in (0..self.rows).rev() {
+            acc += self.track_height_of(r);
+            if acc > avail {
+                break;
+            }
+            n += 1;
+        }
+        n.max(1)
+    }
+    /// STRIATRACKHEIGHTPERTRACK: the rows wholly shown from the first shown row (at least 1 when a row is there).
+    pub fn rows_shown(&self) -> usize {
+        if !self.per_track() || self.tracks_y >= self.h {
+            return self.rows - self.row0_max().min(self.rows);
+        }
+        let avail = self.h - self.tracks_y;
+        let (mut n, mut acc) = (0usize, 0u32);
+        for r in self.row0..self.rows {
+            acc += self.track_height_of(r);
+            if acc > avail {
+                break;
+            }
+            n += 1;
+        }
+        n.max(1).min(self.rows.saturating_sub(self.row0))
+    }
+    /// STRIATRACKHEIGHTPERTRACK: `row0_showing` over mixed heights (the nearest first row to `row0` that shows `row`
+    /// wholly, or `row` itself when it alone is taller than the area), clamped to `max`; `None` with the table empty.
+    pub fn row0_showing_per_track(&self, row: usize, max: usize) -> Option<usize> {
+        if !self.per_track() {
+            return None;
+        }
+        if max == 0 {
+            return Some(self.row0);
+        }
+        if row < self.row0 {
+            return Some(row.min(max));
+        }
+        let avail = self.h.saturating_sub(self.tracks_y) as i64;
+        let r = (self.row0..=row).find(|&r0| self.rows_span(r0, row + 1) <= avail).unwrap_or(row);
+        Some(r.min(max))
+    }
+    /// STRIATRACKHEIGHTPERTRACK: this layout with rows `(row, px)` at their own heights (a row past [`ROW_TABLE`] is
+    /// skipped; px 0 leaves the row at `row_h`). `Role::Whole` re-cuts its band with [`Layout::of`]'s formula over the summed
+    /// heights; an empty list is the identity.
+    pub fn with_track_heights(mut self, role: Role, hs: &[(usize, u32)]) -> Layout {
+        if hs.is_empty() {
+            return self;
+        }
+        for &(r, h) in hs {
+            if let Some(slot) = self.row_hs.get_mut(r) {
+                *slot = h.min(u16::MAX as u32) as u16;
+            }
+        }
+        if role == Role::Whole {
+            let below = RULER_H as i64 + self.rows_span(0, self.rows);
+            self.preview_h = self.h.saturating_sub(below.max(0) as u32);
+            self.ruler_y = self.preview_h;
+            self.tracks_y = self.preview_h + RULER_H;
+        }
+        self
+    }
+}
+
+#[cfg(test)]
+mod striatrackheightpertrack_tests {
+    extern crate std;
+    use super::*;
+    use crate::{Clip, Timeline};
+
+    fn two_tracks() -> EditorState {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        tl.add_track(crate::Kind::Video);
+        tl.add_track(crate::Kind::Audio);
+        tl.tracks[0].clips = alloc::vec![Clip::new(a, 0, 10, 0)];
+        tl.tracks[1].clips = alloc::vec![Clip::new(a, 0, 10, 2)];
+        EditorState::new(tl)
+    }
+
+    /// With no row of its own height every layout, every reader and the paint are today's on every role.
+    #[test]
+    fn striatrackheightpertrack_empty_table_identity() {
+        let st = two_tracks();
+        for role in [Role::Whole, Role::Tracks, Role::Preview] {
+            let l = Layout::of_role(role, 320, 160, &st);
+            assert_eq!(l.row_hs, [0; ROW_TABLE]);
+            assert_eq!(l.with_track_heights(role, &[]), l, "{role:?}");
+            assert_eq!(l.with_track_heights(role, &[(0, 0)]), l, "{role:?} px 0");
+            for row in 0..2 {
+                assert_eq!(l.track_height_of(row), ROW_H);
+                assert_eq!(l.row_y(row), l.tracks_y as i64 + row as i64 * ROW_H as i64);
+            }
+            assert_eq!(paint_in(&st, l.with_track_heights(role, &[(1, 0)]), Order::Rgba, None, None), paint_in(&st, l, Order::Rgba, None, None));
+        }
+        std::println!("striatrackheightpertrack: empty table identity on every role");
+    }
+
+    /// V1 at 64 px on the tracks band: row 1 starts 64 px down, the hit test, the click point, the marquee and the widget
+    /// read the same rows; the unset row keeps the ladder's height.
+    #[test]
+    fn striatrackheightpertrack_readers_agree() {
+        let st = two_tracks();
+        let l = Layout::of_role(Role::Tracks, 320, 160, &st).with_track_heights(Role::Tracks, &[(0, 64)]);
+        assert_eq!((l.track_height_of(0), l.track_height_of(1)), (64, ROW_H));
+        assert_eq!((l.row_y(0), l.row_y(1)), (RULER_H as i64, RULER_H as i64 + 64));
+        let y1 = RULER_H as f64 + 64.0;
+        assert_eq!(l.hit(&st.timeline, l.point(0, 1).0, y1 - 1.0), Hit::Clip(0, 0, 1));
+        assert_eq!(l.hit(&st.timeline, l.point(1, 3).0, y1), Hit::Clip(1, 0, 3));
+        assert_eq!(l.point(1, 3).1, y1 + ROW_H as f64 / 2.0);
+        assert_eq!(l.crossing(&st.timeline, 0.0, y1 - 10.0, 320.0, y1 - 5.0), alloc::vec![(0, 0)]);
+        let x = Transition { at: 2, kind: TransitionKind::Dissolve, dur: 2, from_black: false, to_black: false, ease: crate::Ease::Linear, want: None };
+        assert_eq!(l.transition_rect(1, &x).3, RULER_H as i64 + 64 + ROW_H as i64 - 2);
+        std::println!("striatrackheightpertrack: V1 at 64 -> row 1 at {}", l.row_y(1));
+    }
+
+    /// The whole band gives the taller row its room from the preview; a short area scrolls by the mixed heights.
+    #[test]
+    fn striatrackheightpertrack_whole_and_scroll() {
+        let st = two_tracks();
+        let w = Layout::of_role(Role::Whole, 320, 160, &st).with_track_heights(Role::Whole, &[(0, 64)]);
+        assert_eq!((w.preview_h, w.ruler_y, w.tracks_y), (40, 40, 56));
+        let t = Layout::of_role(Role::Tracks, 320, 96, &st);
+        assert_eq!((t.row0_max(), t.rows_shown()), (0, 2), "both 40 px rows fit 80 px");
+        let m = t.with_track_heights(Role::Tracks, &[(0, 64)]);
+        assert_eq!((m.rows_fit_end(), m.row0_max(), m.rows_shown()), (1, 1, 1));
+        assert_eq!((m.row0_showing(0), m.row0_showing(1)), (0, 1));
+        let s = m.with_row0(1);
+        assert_eq!((s.row_y(1), s.row_y(0)), (RULER_H as i64, RULER_H as i64 - 64));
+        assert_eq!(s.hit(&st.timeline, s.point(1, 3).0, RULER_H as f64 + 1.0), Hit::Clip(1, 0, 3));
+        std::println!("striatrackheightpertrack: whole preview_h {} and scroll row0_max {}", w.preview_h, m.row0_max());
     }
 }
