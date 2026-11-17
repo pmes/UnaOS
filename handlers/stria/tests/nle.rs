@@ -3965,7 +3965,7 @@ fn striaselectionreelstrack_face_tracks() {
     face.state.select_add(0, 2).unwrap();
     face.state.select_add(1, 1).unwrap();
     assert!(face.verb("selection-reels reels"));
-    assert_eq!((face.last_error.take().as_deref(), face.note.as_deref()), (Some("selection-reels: 'reels' is not tracks"), None), "any other argument refuses, the note left as it was");
+    assert_eq!((face.last_error.take().as_deref(), face.note.as_deref()), (Some("selection-reels: 'reels' is not tracks or by-time"), None), "any other argument refuses, the note left as it was");
     let (before, ph, marks, depth, set) = (face.state.timeline.clone(), face.state.playhead, face.marks(), face.state.undo_depth(), face.state.set.clone());
     assert!(face.verb("selection-reels tracks"));
     assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("selection-reels tracks: V1 2 clips 00:00:00:20, A1 1 clip 00:00:00:10")), "by track, in track order");
@@ -3994,3 +3994,42 @@ fn striaselectionreelstrack_face_tracks() {
     println!("striaselectionreelstrack: {:?}", face.note);
 }
 
+
+// ---- STRIASELECTIONREELSTIME (LEDGER SR9659): the `selection-reels by-time` note (named tail block) ----
+#[test]
+fn striaselectionreelstime_face_by_time() {
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl, src);
+    assert!(face.verb("selection-reels by-time"), "the by-time form is a face word");
+    assert_eq!((face.last_error.take().as_deref(), face.note.as_deref()), (Some("selection-reels by-time: nothing selected"), None), "nothing selected refuses");
+    face.state.select(0, 1).unwrap();
+    face.state.select_add(1, 0).unwrap();
+    face.state.select_add(1, 1).unwrap();
+    assert!(face.verb("selection-reels by-time bogus"));
+    assert_eq!((face.last_error.take().as_deref(), face.note.as_deref()), (Some("selection-reels: 'by-time bogus' is not tracks or by-time"), None), "any other argument refuses, the note left as it was");
+    assert!(face.verb("selection-reels"));
+    assert_eq!(face.note.as_deref(), Some("selection-reels: A 1 clip 00:00:00:10, B 2 clips 00:00:00:20"), "the bare word is byte-identical: bin order");
+    let (before, ph, marks, depth, set) = (face.state.timeline.clone(), face.state.playhead, face.marks(), face.state.undo_depth(), face.state.set.clone());
+    assert!(face.verb("selection-reels by-time"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("selection-reels by-time: B 2 clips 00:00:00:20, A 1 clip 00:00:00:10")), "longest first");
+    assert_eq!((&face.state.timeline, face.state.playhead, face.marks(), face.state.undo_depth(), &face.state.set), (&before, ph, marks, depth, &set), "a view word: no edit, no step");
+    assert!(face.verb("selection-reels tracks"));
+    assert_eq!(face.note.as_deref(), Some("selection-reels tracks: V1 1 clip 00:00:00:10, A1 2 clips 00:00:00:20"), "by track is byte-identical: track order");
+    for v in ["selection-reels tracks by-time", "selection-reels by-time tracks"] {
+        assert!(face.verb(v));
+        assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("selection-reels tracks by-time: A1 2 clips 00:00:00:20, V1 1 clip 00:00:00:10")), "{v}: by track, longest first, the head canonical");
+    }
+    face.state.select(0, 1).unwrap();
+    face.state.select_add(1, 0).unwrap();
+    assert!(face.verb("selection-reels by-time"));
+    assert_eq!(face.note.as_deref(), Some("selection-reels by-time: A 1 clip 00:00:00:10, B 1 clip 00:00:00:10"), "a tie keeps bin order");
+    face.state.select(0, 0).unwrap();
+    face.state.select_add(1, 0).unwrap();
+    face.state.select_add(1, 2).unwrap();
+    face.state.timeline.tracks[1].clips[0].src = SourceId(9);
+    face.state.timeline.tracks[1].clips[2].src = SourceId(9);
+    assert!(face.verb("selection-reels by-time"));
+    assert_eq!(face.note.as_deref(), Some("selection-reels by-time: ? 2 clips 00:00:00:20, A 1 clip 00:00:00:10"), "the ? bucket sorts with the rest");
+    assert_eq!(face.last_error.take(), None);
+    println!("striaselectionreelstime: {:?}", face.note);
+}

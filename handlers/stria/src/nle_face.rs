@@ -3299,7 +3299,7 @@ impl Face {
         let Some(arg) = selection_reels_arg(v) else {
             return None;
         };
-        let (by_track, head) = match arg { Ok(b) => (b, if b { "selection-reels tracks" } else { "selection-reels" }), Err(e) => { self.last_error = Some(e); return Some(true); } }; // STRIASELECTIONREELSTRACK (SR9618): the grouping argument (file tail)
+        let ((by_track, by_time), head) = match arg { Ok(f) => (f, selection_reels_head(f)), Err(e) => { self.last_error = Some(e); return Some(true); } }; // STRIASELECTIONREELSTRACK (SR9618): the grouping argument (file tail); STRIASELECTIONREELSTIME (SR9659): the pair and its head (file tail)
         let tl = &self.state.timeline;
         let clips: Vec<(usize, Clip)> = self.state.set.iter().filter_map(|&(t, i)| tl.tracks.get(t)?.clips.get(i).map(|c| (t, *c))).collect();
         if clips.is_empty() {
@@ -3318,8 +3318,8 @@ impl Face {
                 None => buckets.push((key, 1, c.len())),
             }
         }
-        let word = |reel: &str, n: usize, total: i64| format!("{reel} {n} clip{} {}", if n == 1 { "" } else { "s" }, selection_tc(tl, total));
-        let mut entries: Vec<String> = Vec::new();
+        let word = |reel: &str, n: usize, total: i64| (total, format!("{reel} {n} clip{} {}", if n == 1 { "" } else { "s" }, selection_tc(tl, total))); // STRIASELECTIONREELSTIME (SR9659): each entry carries its total
+        let mut entries: Vec<(i64, String)> = Vec::new(); // STRIASELECTIONREELSTIME (SR9659): (total, text)
         entries.extend((0..tl.tracks.len()).filter(|_| by_track).filter_map(|t| buckets.iter().find(|b| b.0 == Some(t as u32)).map(|b| word(&selection_label(tl, t), b.1, b.2)))); // STRIASELECTIONREELSTRACK (SR9618): by track, in track order
         for s in tl.sources.iter().filter(|_| !by_track) {
             if let Some(b) = buckets.iter().find(|b| b.0 == Some(s.id.0)) {
@@ -3329,6 +3329,7 @@ impl Face {
         if let Some(b) = buckets.iter().find(|b| b.0.is_none()) {
             entries.push(word("?", b.1, b.2));
         }
+        let entries = selection_reels_order(entries, by_time); // STRIASELECTIONREELSTIME (SR9659): longest first when by-time, then the text (file tail)
         let note = if entries.len() > 6 {
             format!("{head}: {}, and {} more", entries[..6].join(", "), entries.len() - 6)
         } else {
@@ -3347,17 +3348,38 @@ impl Face {
 // bare word is byte-identical. A view word: no commit, no undo step, not dirty. Owed NLE-SELECTION-REELS-TRACKS-KEY (no
 // button or key for the argument form).
 
-/// STRIASELECTIONREELSTRACK: `None` when `v` is not the `selection-reels` word; `Ok(false)` bare (by reel), `Ok(true)` for
-/// `tracks` (by track), `Err(<the refusal>)` for any other argument.
-fn selection_reels_arg(v: &str) -> Option<Result<bool, String>> {
+/// STRIASELECTIONREELSTRACK: `None` when `v` is not the `selection-reels` word; `Ok((by_track, by_time))` for the bare word,
+/// `tracks`, `by-time` or both in either order (STRIASELECTIONREELSTIME), `Err(<the refusal>)` for any other argument.
+fn selection_reels_arg(v: &str) -> Option<Result<(bool, bool), String>> {
     let mut words = v.split_whitespace();
     if words.next() != Some("selection-reels") {
         return None;
     }
     let rest: Vec<&str> = words.collect();
     Some(match rest.as_slice() {
-        [] => Ok(false),
-        ["tracks"] => Ok(true),
-        _ => Err(format!("selection-reels: '{}' is not tracks", rest.join(" "))),
+        [] => Ok((false, false)),
+        ["tracks"] => Ok((true, false)),
+        ["by-time"] => Ok((false, true)), // STRIASELECTIONREELSTIME (SR9659)
+        ["tracks", "by-time"] | ["by-time", "tracks"] => Ok((true, true)), // STRIASELECTIONREELSTIME (SR9659): either order
+        _ => Err(format!("selection-reels: '{}' is not tracks or by-time", rest.join(" "))),
     })
+}
+
+// ---- STRIASELECTIONREELSTIME (LEDGER SR9659): the selection-reels by-time order (named tail block) ----
+// NLE-SELECTION-REELS-BY-TIME. `selection-reels by-time` orders the parent's entries by their summed length, longest
+// first, alone or with `tracks` in either order; a stable sort, so ties keep the parent's order, and the `?` bucket sorts
+// with the rest; the same cap of six after the sort. The head names the form canonically (`selection-reels tracks
+// by-time`). A view word: no commit, no undo step, not dirty. Owed NLE-SELECTION-REELS-BY-TIME-KEY (no button or key).
+
+/// STRIASELECTIONREELSTIME: the note's head for the pair: `selection-reels`, then ` tracks`, then ` by-time`.
+fn selection_reels_head((by_track, by_time): (bool, bool)) -> String {
+    format!("selection-reels{}{}", if by_track { " tracks" } else { "" }, if by_time { " by-time" } else { "" })
+}
+
+/// STRIASELECTIONREELSTIME: the entries' text, longest summed length first when `by_time` (stable), else as built.
+fn selection_reels_order(mut entries: Vec<(i64, String)>, by_time: bool) -> Vec<String> {
+    if by_time {
+        entries.sort_by_key(|e| std::cmp::Reverse(e.0));
+    }
+    entries.into_iter().map(|e| e.1).collect()
 }
