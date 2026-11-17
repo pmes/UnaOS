@@ -8094,4 +8094,80 @@ fn striagapclosesync_verb_one_undo_step() {
     assert!(st.undo());
     assert_eq!((st.timeline.clone(), st.undo_depth()), (tl, 0));
     println!("striagapclosesync: gap-close-sync one undo step, undo restores");
+// ---- STRIACLIPFILLGAPMORE (LEDGER SR9379): fill-gap-before and both fill words over the selection set (named tail block) ----
+
+/// X[10,20)@5, Y[10,20)@20, Z[10,20)@40 on V1 over one 100-tick source: a 5-tick gap before X (from tick 0) and before Y,
+/// a 10-tick gap after Y, none after Z (the last clip).
+fn striaclipfillgapmore_state() -> timeline_core::editor::EditorState {
+    let mut tl = Timeline::new(25);
+    let a = tl.add_source("A", 100);
+    tl.add_track(Kind::Video);
+    tl.tracks[0].clips = vec![Clip::new(a, 10, 20, 5), Clip::new(a, 10, 20, 20), Clip::new(a, 10, 20, 40)];
+    tl.validate().unwrap();
+    timeline_core::editor::EditorState::new(tl)
+}
+
+/// `fill-gap-before` on the third clip of SR9361's fixture is exactly `trim_in(0, 2, 15)` (its start on B's end, 20), one
+/// undo step; on a first clip it reaches back to tick 0.
+#[test]
+fn striaclipfillgapmore_before_through_trim_in() {
+    let mut st = striaclipfillgap_state(50);
+    let tl0 = st.timeline.clone();
+    st.select(0, 2).unwrap();
+    assert_eq!(st.verb("fill-gap-before"), Some(Ok(())));
+    assert_eq!(st.timeline, tl0.trim_in(0, 2, 15).unwrap());
+    assert_eq!((st.timeline.tracks[0].clips[2].at, st.undo_depth()), (20, 1));
+    assert!(st.undo());
+    assert_eq!(st.timeline, tl0);
+    let mut first = striaclipfillgapmore_state();
+    let tl1 = first.timeline.clone();
+    first.select(0, 0).unwrap();
+    assert_eq!(first.verb("fill-gap-before"), Some(Ok(())));
+    assert_eq!(first.timeline, tl1.trim_in(0, 0, 5).unwrap());
+    assert_eq!(first.timeline.tracks[0].clips[0].at, 0);
+    println!("striaclipfillgapmore: A [20,30)@25 -> [15,30)@20; X [10,20)@5 -> [5,20)@0");
+}
+
+/// A butted clip and a clip at tick 0 refuse `NoGap`; a source too short for the whole gap before refuses `Negative`
+/// (trim_in's own); no selection `NoClip`; the timeline and the undo depth do not move.
+#[test]
+fn striaclipfillgapmore_refusals_change_nothing() {
+    let mut st = striaclipfillgap_state(50);
+    let tl0 = st.timeline.clone();
+    assert_eq!(st.verb("fill-gap-before"), Some(Err(EditError::NoClip)));
+    st.select(0, 0).unwrap();
+    assert_eq!(st.verb("fill-gap-before"), Some(Err(EditError::NoGap)));
+    st.select(0, 1).unwrap();
+    assert_eq!(st.verb("fill-gap-before"), Some(Err(EditError::NoGap)));
+    assert_eq!((st.timeline.clone(), st.undo_depth()), (tl0, 0));
+    let mut tl = Timeline::new(25);
+    let a = tl.add_source("A", 100);
+    tl.add_track(Kind::Video);
+    tl.tracks[0].clips = vec![Clip::new(a, 2, 10, 5)];
+    let mut short = timeline_core::editor::EditorState::new(tl.clone());
+    short.select(0, 0).unwrap();
+    assert_eq!(short.verb("fill-gap-before"), Some(Err(EditError::Negative)));
+    assert_eq!((short.timeline.clone(), short.undo_depth()), (tl, 0));
+    println!("striaclipfillgapmore: butted / at 0 {}, short source {}", EditError::NoGap, EditError::Negative);
+}
+
+/// Both words fill every selected clip, last first, as ONE undo step; one selected clip with no gap on its side refuses
+/// the whole word and nothing moves.
+#[test]
+fn striaclipfillgapmore_set_one_commit() {
+    let mut st = striaclipfillgapmore_state();
+    let tl0 = st.timeline.clone();
+    st.select_many(&[(0, 0), (0, 1)], false);
+    assert_eq!(st.verb("fill-gap-before"), Some(Ok(())));
+    assert_eq!(st.timeline, tl0.trim_in(0, 1, 5).unwrap().trim_in(0, 0, 5).unwrap());
+    assert_eq!((st.timeline.tracks[0].clips[0].at, st.timeline.tracks[0].clips[1].at, st.undo_depth()), (0, 15, 1));
+    assert!(st.undo());
+    assert_eq!(st.verb("fill-gap"), Some(Ok(())));
+    assert_eq!(st.timeline, tl0.trim_out(0, 1, 30).unwrap().trim_out(0, 0, 25).unwrap());
+    assert_eq!((st.timeline.tracks[0].clips[0].end(), st.timeline.tracks[0].clips[1].end(), st.undo_depth()), (20, 40, 1));
+    assert!(st.undo());
+    st.select_many(&[(0, 0), (0, 1), (0, 2)], false);
+    assert_eq!(st.verb("fill-gap"), Some(Err(EditError::NoGap)));
+    assert_eq!((st.timeline.clone(), st.undo_depth()), (tl0, 0));
+    println!("striaclipfillgapmore: set X,Y before -> @0,@15; after -> end 20,40; with Z {}", EditError::NoGap);
 }

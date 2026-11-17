@@ -552,7 +552,7 @@ impl core::fmt::Display for EditError {
             EditError::NoLink => "nothing linked to the selection to add",
             EditError::NothingUnused => "every reel is used",
             EditError::Pairing => "a paired audio fade would come apart: the tracks close by different amounts",
-            EditError::NoGap => "no gap after the selected clip to fill",
+            EditError::NoGap => "no gap beside the selected clip to fill",
             EditError::Attrs => "attrs: attrs-copy one selected clip, then attrs-paste onto selected clips (gain, fades, opacity)", // STRIAATTRSCLIP (SR9358)
         })
     }

@@ -11198,23 +11198,54 @@ mod striamarkeredge_tests {
 // next clip on its track, through [`EditorState::trim`] (`Timeline::trim_out` and the ONE commit: one undo step). Every
 // refusal past the gap check is trim_out's own (a source too short for the whole gap `OutOfSource`, a to-black at the out
 // edge, a handle): nothing is filled partway. Refused by name: no selection `EditError::NoClip`; no next clip, or a next
-// clip butted to the selected one, `EditError::NoGap`. Primary only (owed NLE-FILL-GAP-SET); at 1x a gap of g timeline
+// clip butted to the selected one, `EditError::NoGap`. Every selected clip (SR9379); at 1x a gap of g timeline
 // ticks is g source ticks (owed NLE-FILL-GAP-RATE at the speed chain's fold).
 impl EditorState {
     /// STRIACLIPFILLGAP: the primary selected clip's out edge on the next clip's start, one commit.
     pub fn fill_gap(&mut self) -> Result<(), EditError> {
-        let (track, idx) = self.selection.ok_or(EditError::NoClip)?;
-        let c = self.selected().ok_or(EditError::NoClip)?;
-        let next = self.timeline.tracks.get(track).and_then(|t| t.clips.get(idx + 1)).copied().ok_or(EditError::NoGap)?;
-        let gap = next.at - c.end();
-        if gap <= 0 {
-            return Err(EditError::NoGap);
-        }
-        self.trim(Edge::Out, gap)
+        self.fill_set(Edge::Out)
     }
     /// STRIACLIPFILLGAP: the `fill-gap` word of [`EditorState::verb`]; `None` for any other word.
     fn fill_gap_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
-        (v == "fill-gap").then(|| self.fill_gap())
+        match v { "fill-gap" => Some(self.fill_set(Edge::Out)), "fill-gap-before" => Some(self.fill_set(Edge::In)), _ => None }
+    }
+}
+
+// ---- STRIACLIPFILLGAPMORE (LEDGER SR9379): fill-gap-before and both fill words over the selection set (named tail block) ----
+// `fill-gap` (out edge on the next clip's start) and `fill-gap-before` (in edge back on the previous clip's end, or on tick
+// 0 for the first clip of its track) act on EVERY selected clip: one working value, the picks last first (`picks_desc`, as
+// `Timeline::ripple_delete_many` walks them), each fill through the model trim ops `Timeline::trim_out` / `trim_in` (they
+// take a pick and own every refusal: a source too short for the whole gap refuses `OutOfSource` / `Negative`, a
+// transition, a handle), then ONE `commit` (one undo step). The first refusal refuses the whole word and nothing moves; a
+// selected clip with no gap on its side refuses `EditError::NoGap`; no selection `EditError::NoClip`. A trim never reorders
+// clips, so the later picks' indices hold across the loop and the selection needs no re-pick.
+impl EditorState {
+    /// STRIACLIPFILLGAPMORE: fill the gap on `edge`'s side of every selected clip, last clip first, one commit.
+    pub fn fill_set(&mut self, edge: Edge) -> Result<(), EditError> {
+        self.selection.ok_or(EditError::NoClip)?;
+        let mut tl = self.timeline.clone();
+        for pick in crate::picks_desc(&self.timeline, &self.set)? {
+            tl = fill_step(&tl, pick, edge)?;
+        }
+        self.commit(tl);
+        Ok(())
+    }
+}
+
+/// STRIACLIPFILLGAPMORE: one clip's gap filled on `tl` by its `edge` through `Timeline::trim_out` / `trim_in`.
+fn fill_step(tl: &Timeline, (t, i): (usize, usize), edge: Edge) -> Result<Timeline, EditError> {
+    let clips = &tl.tracks.get(t).ok_or(EditError::NoTrack)?.clips;
+    let c = *clips.get(i).ok_or(EditError::NoClip)?;
+    let gap = match edge {
+        Edge::Out => clips.get(i + 1).ok_or(EditError::NoGap)?.at - c.end(),
+        Edge::In => c.at - if i == 0 { 0 } else { clips[i - 1].end() },
+    };
+    if gap <= 0 {
+        return Err(EditError::NoGap);
+    }
+    match edge {
+        Edge::Out => tl.trim_out(t, i, c.src_out + gap),
+        Edge::In => tl.trim_in(t, i, c.src_in - gap),
     }
 }
 // ---- STRIAATTRSCLIP (LEDGER SR9358): attrs-copy / attrs-paste through the one slot and the one commit (named tail block) ----
