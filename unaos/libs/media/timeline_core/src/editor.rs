@@ -305,7 +305,7 @@ impl EditorState {
 /// NLE6KEYSLABELS (rmbp-ledger B968): `zoom0` puts the zoom back to [`ZOOM_DEFAULT`] (the kernel's `0` key).
 impl EditorState {
     pub fn verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
-        let ph = self.playhead; if let Some(r) = self.split_every_verb(v) { return Some(r); } if let Some(r) = self.opacity_key_verb(v) { return Some(r); } if let Some(r) = self.opacity_verb(v) { return Some(r); } if let Some(r) = self.size_verb(v) { return Some(r); } if let Some(r) = self.look_verb(v) { return Some(r); } // STRIASPLITEVERY (SR9259): `split-every <ticks|HH:MM:SS:FF>` (file tail); STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` (file tail); STRIAOPACITY (SR868): `opacity <pct>` (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` (file tail); NLESIZEPOLICYUI (SR402): the `size` words (file tail)
+        let ph = self.playhead; if let Some(r) = self.split_count_verb(v) { return Some(r); } if let Some(r) = self.split_every_verb(v) { return Some(r); } if let Some(r) = self.opacity_key_verb(v) { return Some(r); } if let Some(r) = self.opacity_verb(v) { return Some(r); } if let Some(r) = self.size_verb(v) { return Some(r); } if let Some(r) = self.look_verb(v) { return Some(r); } // STRIASPLITCOUNT (SR9277): `split-count <n>` (file tail); STRIASPLITEVERY (SR9259): `split-every <ticks|HH:MM:SS:FF>` (file tail); STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` (file tail); STRIAOPACITY (SR868): `opacity <pct>` (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` (file tail); NLESIZEPOLICYUI (SR402): the `size` words (file tail)
         Some(match v {
             "prev" => {
                 self.nudge(-1);
@@ -814,33 +814,9 @@ fn key_step(tl: &crate::Timeline, pick: (usize, usize), ph: i64, d: i16) -> Opti
 impl EditorState {
     /// STRIASPLITEVERY: cut every selected clip into `len`-tick pieces (ONE commit); the pieces become the selection.
     pub fn split_every(&mut self, len: i64) -> Result<(), EditError> {
-        let primary = self.selection.ok_or(EditError::NoClip)?;
+        self.selection.ok_or(EditError::NoClip)?;
         let tl = self.timeline.split_every(&self.set, len)?;
-        if tl == self.timeline {
-            return Ok(());
-        }
-        let mut starts: Vec<(usize, i64)> = Vec::new();
-        for &(t, i) in &self.set {
-            let c = self.timeline.tracks[t].clips[i];
-            let mut a = c.at;
-            while a < c.end() {
-                starts.push((t, a));
-                a += len;
-            }
-        }
-        let head = (primary.0, self.timeline.tracks[primary.0].clips[primary.1].at);
-        self.commit(tl);
-        self.set.clear();
-        for &(t, a) in &starts {
-            if let Some(i) = self.timeline.clip_at(t, a) {
-                self.set.push((t, i));
-            }
-        }
-        self.set.sort_unstable();
-        self.set.dedup();
-        self.selection = self.timeline.clip_at(head.0, head.1).map(|i| (head.0, i));
-        self.settle();
-        Ok(())
+        self.commit_pieces(tl)
     }
     /// STRIASPLITEVERY: the `split-every` word of [`EditorState::verb`]; `None` for any other word.
     fn split_every_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
@@ -855,6 +831,62 @@ impl EditorState {
         Some(match len {
             Some(len) => self.split_every(len),
             None => Err(EditError::SplitEvery),
+        })
+    }
+}
+
+// ---- STRIASPLITCOUNT (LEDGER SR9277): the split-count word (named tail block) ----
+// `split-count <n>` rides THE verb dispatch both faces call (and stria-view's `split-count:<n>`): every selected clip is
+// cut into n pieces of equal length by `Timeline::split_count` and ONE `commit`. `commit_pieces` is the one
+// commit-and-select road both split words share: the pieces are found from the spans the selected clips had before the
+// cut, the primary on its clip's head piece; nothing to cut commits nothing. Refused by name with nothing changed: no
+// selection `EditError::NoClip`; a missing / bad / extra argument, n under 2, a clip shorter than n ticks or more than
+// `SPLIT_EVERY_MAX` pieces `EditError::SplitEvery`; a cut inside a transition the model's `EditError::Handle`.
+impl EditorState {
+    /// STRIASPLITCOUNT: commit `tl` (the selection cut into pieces) as ONE undo step and select every piece.
+    fn commit_pieces(&mut self, tl: Timeline) -> Result<(), EditError> {
+        if tl == self.timeline {
+            return Ok(());
+        }
+        let spans: Vec<(usize, i64, i64)> = self
+            .set
+            .iter()
+            .map(|&(t, i)| {
+                let c = self.timeline.tracks[t].clips[i];
+                (t, c.at, c.end())
+            })
+            .collect();
+        let head = self.selection.map(|(t, i)| (t, self.timeline.tracks[t].clips[i].at));
+        self.commit(tl);
+        self.set.clear();
+        for &(t, a, e) in &spans {
+            for (i, c) in self.timeline.tracks[t].clips.iter().enumerate() {
+                if c.at >= a && c.at < e {
+                    self.set.push((t, i));
+                }
+            }
+        }
+        self.set.sort_unstable();
+        self.set.dedup();
+        self.selection = head.and_then(|(t, a)| self.timeline.clip_at(t, a).map(|i| (t, i)));
+        self.settle();
+        Ok(())
+    }
+    /// STRIASPLITCOUNT: cut every selected clip into `n` pieces of equal length (ONE commit); the pieces become the selection.
+    pub fn split_count(&mut self, n: i64) -> Result<(), EditError> {
+        self.selection.ok_or(EditError::NoClip)?;
+        let tl = self.timeline.split_count(&self.set, n)?;
+        self.commit_pieces(tl)
+    }
+    /// STRIASPLITCOUNT: the `split-count` word of [`EditorState::verb`]; `None` for any other word.
+    fn split_count_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
+        let mut w = v.split_ascii_whitespace();
+        if w.next() != Some("split-count") {
+            return None;
+        }
+        Some(match (w.next().and_then(|a| a.parse::<i64>().ok()), w.next()) {
+            (Some(n), None) => self.split_count(n),
+            _ => Err(EditError::SplitEvery),
         })
     }
 }

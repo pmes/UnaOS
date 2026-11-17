@@ -185,7 +185,7 @@ fn token(face: &Face, tok: &str) -> Option<Vec<SMessage>> {
         }
         ["wheel", n] => SMessage::BrowserScroll(0.0, -nle_face::WHEEL_STEP * px(n)?, 0),
         [v] if nle_face::VERBS.contains(v) => SMessage::Input { target: SURFACE.into(), text: v.to_string() },
-        [w @ ("kind" | "ease" | "opacity" | "opacity-key" | "split-every"), arg] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {arg}") }, // STRIASPLITEVERY (SR9259): `split-every:4` (ticks); STRIAOPACITYKEYSFACE (SR9085): `opacity-key:40`; STRIAOPACITYFACE (SR898): `opacity:50`; NLETRANSITIONFACE (SR691): `kind:W007`, `ease:in`
+        [w @ ("kind" | "ease" | "opacity" | "opacity-key" | "split-every" | "split-count"), arg] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {arg}") }, // STRIASPLITCOUNT (SR9277): `split-count:3`; STRIASPLITEVERY (SR9259): `split-every:4` (ticks); STRIAOPACITYKEYSFACE (SR9085): `opacity-key:40`; STRIAOPACITYFACE (SR898): `opacity:50`; NLETRANSITIONFACE (SR691): `kind:W007`, `ease:in`
         ["help"] => SMessage::Input { target: SURFACE.into(), text: "help".into() }, // NLE5DKEYSHELP (SR744) / NLE5DKEYSHELPBUTTON (SR765): the keys help word and button
         _ => return None,
     };
@@ -977,5 +977,27 @@ mod striasplitevery_tests {
         assert_eq!(face.state.selection, Some((0, 1)));
         assert!(!nle_face::VERBS.contains(&"split-every"));
         println!("striasplitevery: track 0 {ats:?}, set {:?}", face.state.set);
+    }
+}
+
+// ---- STRIASPLITCOUNT (LEDGER SR9277): `--do split-count:<n>` (named tail block) ----
+#[cfg(test)]
+mod striasplitcount_tests {
+    use super::*;
+
+    /// `--do at:12:0,split-count:3` cuts the clicked B[0,10)@10 into 4 + 3 + 3 (the remainder tick to the first piece)
+    /// with no error, the three pieces selected, the primary on the head piece; not a VERBS button.
+    #[test]
+    fn striasplitcount_do_split_count() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let errors = drive(&mut face, "at:12:0,split-count:3");
+        assert!(errors.is_empty(), "{errors:?}");
+        let ats: Vec<(i64, i64)> = face.state.timeline.tracks[0].clips.iter().map(|c| (c.at, c.len())).collect();
+        assert_eq!(ats, vec![(0, 10), (10, 4), (14, 3), (17, 3), (25, 10)]);
+        assert_eq!(face.state.set, vec![(0, 1), (0, 2), (0, 3)]);
+        assert_eq!(face.state.selection, Some((0, 1)));
+        assert!(!nle_face::VERBS.contains(&"split-count"));
+        println!("striasplitcount: track 0 {ats:?}, set {:?}", face.state.set);
     }
 }
