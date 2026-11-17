@@ -305,7 +305,7 @@ impl EditorState {
 /// NLE6KEYSLABELS (rmbp-ledger B968): `zoom0` puts the zoom back to [`ZOOM_DEFAULT`] (the kernel's `0` key).
 impl EditorState {
     pub fn verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
-        let ph = self.playhead; if let Some(r) = self.size_verb(v) { return Some(r); } if let Some(r) = self.look_verb(v) { return Some(r); } if let Some(r) = self.marker_verb(v) { return Some(r); } if let Some(r) = self.jump_verb(v) { return Some(r); } if let Some(r) = self.marker_style_verb(v) { return Some(r); } if let Some(r) = self.marker_clips_verb(v) { return Some(r); } if let Some(r) = self.marker_selection_verb(v) { return Some(r); } if let Some(r) = self.marker_at_marks_verb(v) { return Some(r); } if let Some(r) = self.marker_snap_verb(v) { return Some(r); } // STRIAMARKERSNAP (SR9477): `marker-snap` (file tail); STRIAMARKERMARKS (SR9458): `marker-at-marks` (file tail); STRIAMARKERSELECTION (SR9418): `marker-selection` (file tail); STRIAMARKERCLIPS (SR9396): `marker-clips` (file tail); STRIAMARKERJUMPKEYSNEXT (SR984): `marker colour` / `marker range` (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` (file tail); NLESIZEPOLICYUI (SR402): the `size` words (file tail)
+        let ph = self.playhead; if let Some(r) = self.size_verb(v) { return Some(r); } if let Some(r) = self.look_verb(v) { return Some(r); } if let Some(r) = self.marker_verb(v) { return Some(r); } if let Some(r) = self.jump_verb(v) { return Some(r); } if let Some(r) = self.marker_style_verb(v) { return Some(r); } if let Some(r) = self.marker_clips_verb(v) { return Some(r); } if let Some(r) = self.marker_selection_verb(v) { return Some(r); } if let Some(r) = self.marker_at_marks_verb(v) { return Some(r); } if let Some(r) = self.marker_snap_verb(v) { return Some(r); } if let Some(r) = self.playhead_snap_verb(v) { return Some(r); } // STRIAPLAYHEADSNAP (SR9500): `playhead-snap` (file tail); STRIAMARKERSNAP (SR9477): `marker-snap` (file tail); STRIAMARKERMARKS (SR9458): `marker-at-marks` (file tail); STRIAMARKERSELECTION (SR9418): `marker-selection` (file tail); STRIAMARKERCLIPS (SR9396): `marker-clips` (file tail); STRIAMARKERJUMPKEYSNEXT (SR984): `marker colour` / `marker range` (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` (file tail); NLESIZEPOLICYUI (SR402): the `size` words (file tail)
         Some(match v {
             "prev" => {
                 self.nudge(-1);
@@ -1731,5 +1731,82 @@ mod striamarkersnap_tests {
         assert_eq!(r.marker_snap(), Ok(1));
         assert_eq!(ticks(&r), alloc::vec![40, 66]);
         assert!(!marker_snap_word("marker snap") && marker_snap_word(" marker-snap "));
+    }
+}
+
+// ---- STRIAPLAYHEADSNAP (LEDGER SR9500): playhead-snap seeks the nearest clip edge or marker (named tail block) ----
+// A view word (no commit: no undo step, the document is not dirtied, the selection untouched): `playhead-snap` moves the
+// playhead to the NEAREST target of SR894's two jump lists merged (`jump_targets(Jump::Cut)`, every clip edge, and
+// `jump_targets(Jump::Marker)`, the markers; a marker past `timeline.end()` is skipped as `jump` skips it), a tie the
+// earlier, through `seek`. The jump words step in one direction from one list; this picks by distance from both. A still
+// playhead is worded by the face from `playhead_snap_target`'s Err: already on a target, or no target at all.
+
+/// STRIAPLAYHEADSNAP (SR9500): `playhead-snap` (trimmed).
+pub fn playhead_snap_word(v: &str) -> bool {
+    v.trim() == "playhead-snap"
+}
+
+impl EditorState {
+    /// STRIAPLAYHEADSNAP (SR9500): the clip edge or marker (at most `timeline.end()`) nearest the playhead, a tie the
+    /// earlier. Err: `already on an edge or a marker`, or `no clip edge or marker to snap to`.
+    pub fn playhead_snap_target(&self) -> Result<i64, &'static str> {
+        let (ph, end) = (self.playhead, self.timeline.end().max(0));
+        let t: Vec<i64> = self.jump_targets(Jump::Cut).into_iter().chain(self.jump_targets(Jump::Marker)).filter(|&x| x <= end).collect();
+        if t.contains(&ph) {
+            return Err("already on an edge or a marker");
+        }
+        t.into_iter().min_by_key(|&x| ((x - ph).abs(), x)).ok_or("no clip edge or marker to snap to")
+    }
+    /// STRIAPLAYHEADSNAP (SR9500): the word of [`EditorState::verb`] (always `Ok`: a view word; the playhead stays when
+    /// there is no target); `None` for any other word.
+    fn playhead_snap_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
+        if !playhead_snap_word(v) {
+            return None;
+        }
+        if let Ok(x) = self.playhead_snap_target() {
+            self.seek(x);
+        }
+        Some(Ok(()))
+    }
+}
+
+#[cfg(test)]
+mod striaplayheadsnap_tests {
+    use super::*;
+    use crate::{Clip, Kind, Timeline};
+
+    /// STRIAPLAYHEADSNAP M3: edges 0 / 10 / 35, marker 22, marker 50 past the end (35): 4 -> 0, 16 -> 10 (a tie with 22:
+    /// the earlier), 20 -> 22, 34 -> 35 (not 50); on 10 or 22 refuses; an empty timeline refuses; no commit, the
+    /// selection kept.
+    #[test]
+    fn striaplayheadsnap_nearest_tie_earlier_and_refusals() {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        tl.add_track(Kind::Video);
+        tl.tracks[0].clips = alloc::vec![Clip::new(a, 0, 10, 0), Clip::new(a, 10, 35, 10)];
+        let tl = tl.mark(22, "M").unwrap().mark(50, "Late").unwrap();
+        let mut s = EditorState::new(tl);
+        s.select(0, 1).unwrap();
+        let tl0 = s.timeline.clone();
+        for (from, to) in [(4i64, 0i64), (16, 10), (20, 22), (34, 35)] {
+            s.seek(from);
+            assert_eq!(s.playhead_snap_target(), Ok(to), "{from}");
+            assert_eq!(s.verb("playhead-snap"), Some(Ok(())));
+            assert_eq!(s.playhead, to, "{from}");
+        }
+        for on in [10i64, 22] {
+            s.seek(on);
+            assert_eq!(s.playhead_snap_target(), Err("already on an edge or a marker"));
+            assert_eq!(s.verb(" playhead-snap "), Some(Ok(())));
+            assert_eq!(s.playhead, on);
+        }
+        assert_eq!(s.timeline, tl0);
+        assert_eq!(s.selection, Some((0, 1)));
+        assert_eq!(s.undo_depth(), 0, "a view word is no undo step");
+        let mut e = EditorState::new(Timeline::new(25));
+        assert_eq!(e.playhead_snap_target(), Err("no clip edge or marker to snap to"));
+        assert_eq!(e.verb("playhead-snap"), Some(Ok(())));
+        assert_eq!(e.playhead, 0);
+        assert!(!playhead_snap_word("playhead snap") && playhead_snap_word(" playhead-snap "));
     }
 }
