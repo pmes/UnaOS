@@ -481,6 +481,8 @@ pub enum EditError {
     UnchangedSinceSave,
     EmptyProgramme, // STRIAMARKSALL (SR9352): `marks-all` on a programme with no clips (its end is 0)
     NoLink, // STRIALINKSELECT (SR9355): select-linked added no clip to the set
+    /// STRIASOURCEPURGE (SR9350): `purge-unused` with every source played by some clip (nothing to remove).
+    NothingUnused,
 }
 
 impl core::fmt::Display for EditError {
@@ -543,6 +545,7 @@ impl core::fmt::Display for EditError {
             EditError::UnchangedSinceSave => "nothing changed since the save",
             EditError::EmptyProgramme => "the programme is empty", // STRIAMARKSALL (SR9352)
             EditError::NoLink => "nothing linked to the selection to add",
+            EditError::NothingUnused => "every reel is used",
         })
     }
 }
@@ -568,7 +571,7 @@ impl Timeline {
     }
     /// Add a source (builder); its id is its index.
     pub fn add_source(&mut self, reel: &str, duration: i64) -> SourceId {
-        let id = SourceId(self.sources.len() as u32);
+        let id = SourceId(self.sources.iter().map(|s| s.id.0 + 1).max().unwrap_or(0)); // STRIASOURCEPURGE (SR9350): the highest id plus one (== len on a dense timeline), so a purged timeline never mints a used id
         self.sources.push(Source { id, reel: String::from(reel), duration, size_policy: SizePolicy::Letterbox, title: None, title_style: TitleStyle::DEFAULT, seq_rate: None, seq_holes: false, seq_path: None, marks: (None, None), seq_size: None }); // STRIASEQRATEEDL (SR9053): no sequence rate; STRIASEQHOLES (SR9137): holes refused; STRIASEQPATH (SR9144): no pattern; STRIASEQRELINKUNDO (SR9196): no size
         id
     }
@@ -7647,5 +7650,21 @@ mod striamarkerstep_tests {
         assert_eq!(tl().move_marker(5, 6), Err(EditError::Marker), "B is at 6");
         let z = tl().mark(0, "Z").unwrap();
         assert_eq!(z.move_marker(0, -1), Err(EditError::Negative));
+
+// ---- STRIASOURCEPURGE (LEDGER SR9350): drop the sources no clip plays, every id kept (named tail block) ----
+// ONE op for the editor's `purge-unused`: the sources [`Timeline::unused_sources`] lists are removed and NO id is
+// renumbered (a face's media table and the kernel's reels are keyed by `SourceId`, so a clip keeps naming its own reel).
+// Nothing unused is refused by name (`EditError::NothingUnused`). The EDL writer names reels, so the text round-trips.
+impl Timeline {
+    /// STRIASOURCEPURGE: the timeline without the sources no clip plays (ids kept); `EditError::NothingUnused` when none.
+    pub fn purge_unused(&self) -> Result<Timeline, EditError> {
+        let gone = self.unused_sources();
+        if gone.is_empty() {
+            return Err(EditError::NothingUnused);
+        }
+        let mut tl = self.clone();
+        tl.sources.retain(|s| !gone.contains(&s.id));
+        tl.validate()?;
+        Ok(tl)
     }
 }

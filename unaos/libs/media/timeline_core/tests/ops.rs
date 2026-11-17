@@ -7750,4 +7750,38 @@ fn strialinkselect_unlinked_refuses() {
     assert_eq!((st.selection, st.set.clone()), (Some((0, 1)), vec![(0, 1)]));
     assert_eq!((&st.timeline, st.undo_depth()), (&tl, 0));
     assert_eq!(EditError::NoLink.to_string(), "nothing linked to the selection to add");
+
+// ---- STRIASOURCEPURGE (LEDGER SR9350): drop the sources no clip plays, every id kept (named tail block) ----
+
+/// A0 B1 played, C2 unused, D3 played: the purge drops C and keeps D's id 3 (no renumber), the clips untouched; the EDL
+/// text round-trips byte for byte (the writer names reels) and the parse holds A, B, D; a second purge is refused by
+/// name; a source added after the purge mints id 4; through the editor it is one undo step and undo brings C back.
+#[test]
+fn striasourcepurge_purge_unused() {
+    let mut tl = striasourceused_tl();
+    let c = tl.add_source("C", 10);
+    let d = tl.add_source("D", 30);
+    tl.tracks[0].clips.push(Clip::new(d, 0, 10, 60));
+    tl.validate().unwrap();
+    assert_eq!(tl.unused_sources(), vec![c]);
+    let p = tl.purge_unused().unwrap();
+    assert_eq!(p.sources.iter().map(|s| s.id).collect::<Vec<_>>(), vec![SourceId(0), SourceId(1), SourceId(3)]);
+    assert_eq!(p.tracks, tl.tracks);
+    p.validate().unwrap();
+    let text = timeline_core::edl::write(&p, "PURGE").unwrap();
+    let back = timeline_core::edl::parse(&text, 25).unwrap();
+    assert_eq!(timeline_core::edl::write(&back, "PURGE").unwrap(), text);
+    assert_eq!(back.sources.iter().map(|s| s.reel.as_str()).collect::<Vec<_>>(), vec!["A", "B", "D"]);
+    let reels = |t: &Timeline| t.tracks.iter().flat_map(|tr| tr.clips.iter()).map(|cl| t.source(cl.src).unwrap().reel.clone()).collect::<Vec<_>>();
+    assert_eq!(reels(&back), reels(&p));
+    assert_eq!(p.purge_unused(), Err(EditError::NothingUnused));
+    let mut q = p.clone();
+    assert_eq!(q.add_source("E", 10), SourceId(4));
+    let mut st = timeline_core::editor::EditorState::new(tl.clone());
+    assert_eq!(st.verb("purge-unused"), Some(Ok(())));
+    assert_eq!((&st.timeline, st.undo_depth()), (&p, 1));
+    assert_eq!(st.verb("purge-unused"), Some(Err(EditError::NothingUnused)));
+    assert_eq!(st.undo_depth(), 1);
+    assert!(st.undo());
+    assert_eq!(st.timeline, tl);
 }
