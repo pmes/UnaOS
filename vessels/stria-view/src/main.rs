@@ -185,7 +185,7 @@ fn token(face: &Face, tok: &str) -> Option<Vec<SMessage>> {
         }
         ["wheel", n] => SMessage::BrowserScroll(0.0, -nle_face::WHEEL_STEP * px(n)?, 0),
         [v] if nle_face::VERBS.contains(v) => SMessage::Input { target: SURFACE.into(), text: v.to_string() },
-        [w @ ("kind" | "ease" | "opacity" | "opacity-key"), arg] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {arg}") }, // STRIAOPACITYKEYSFACE (SR9085): `opacity-key:40`; STRIAOPACITYFACE (SR898): `opacity:50`; NLETRANSITIONFACE (SR691): `kind:W007`, `ease:in`
+        [w @ ("kind" | "ease" | "opacity" | "opacity-key" | "fill-gaps" | "fill-gaps-before"), arg] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {arg}") }, // STRIAFILLGAPSPARTIAL (SR9470): `fill-gaps:partial`; STRIAOPACITYKEYSFACE (SR9085): `opacity-key:40`; STRIAOPACITYFACE (SR898): `opacity:50`; NLETRANSITIONFACE (SR691): `kind:W007`, `ease:in`
         ["help"] => SMessage::Input { target: SURFACE.into(), text: "help".into() }, // NLE5DKEYSHELP (SR744) / NLE5DKEYSHELPBUTTON (SR765): the keys help word and button
         _ => return None,
     };
@@ -1060,5 +1060,26 @@ mod striafillgapsbefore_tests {
         let SMessage::Input { target, text } = action else { panic!("not an Input") };
         assert_eq!((target.as_str(), text.as_str()), (SURFACE, "fill-gaps-before"));
         println!("striafillgapsbefore: --do fill-gaps-before -> at 20; button {id:?} {label:?}");
+    }
+}
+
+// ---- STRIAFILLGAPSPARTIAL (LEDGER SR9470): `--do fill-gaps:partial` through the arg arm (named tail block) ----
+#[cfg(test)]
+mod striafillgapspartial_tests {
+    use super::*;
+
+    /// `--do at:12:0,fill-gaps:partial` fills V1's one gap (B's end to 25) with no error and the note `fill-gaps: 1 gap
+    /// filled`; `fill-gaps:bogus` reports `fill-gaps: 'bogus' is not partial`.
+    #[test]
+    fn striafillgapspartial_do_partial() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let errors = drive(&mut face, "at:12:0,fill-gaps:bogus");
+        assert_eq!(errors, vec!["fill-gaps: 'bogus' is not partial".to_string()]);
+        let errors = drive(&mut face, "fill-gaps:partial");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.state.timeline.tracks[0].clips[1].end(), 25);
+        assert_eq!(face.message_text().as_deref(), Some("fill-gaps: 1 gap filled"));
+        println!("striafillgapspartial: --do fill-gaps:partial -> end 25; bogus refused by name");
     }
 }
