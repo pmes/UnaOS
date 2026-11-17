@@ -154,7 +154,7 @@ pub fn synth_fixture() -> (Timeline, Sources) {
 /// The transport verbs a button (or the headless witness) fires as `SMessage::Input { target: SURFACE, text }`.
 /// NLESIZEPOLICYUI (SR402): `size` cycles the selected clip's reel's size policy (timeline_core's `EditorState::verb`).
 /// NLEHOSTSAVE (SR677): `save` writes the timeline to the document's path through timeline_core's ONE writer.
-pub const VERBS: [&str; 33] = ["play", "prev", "next", "split", "delete", "undo", "redo", "zoom-", "zoom+", "[", "]", "{", "}", "lift", "size", "save", "export", "in", "out", "kind", "ease", "slip-", "slip+", "slide-", "slide+", "opacity-", "opacity+", "opacity-key", "opacity-unkey", "used", "unused", "purge-unused", "help"]; // STRIASOURCEPURGE (SR9350): `purge-unused` removes the reels no clip plays (file tail); STRIASOURCEUSED (SR9316): `used` selects the clips that play the selection's source range (file tail); STRIAOPACITYKEYSFACE (SR9085): `opacity-key` / `opacity-unkey` are transport buttons (the point at the playhead); STRIAOPACITYFACE (SR898): `opacity-` / `opacity+` step the selection's opacity 10 % (file tail); NLEFACEEXPORT (SR694): `export [<dir>] [h264|png|i420|y4m|raw]` off the face's thread (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` cycle the selected transition (file tail); NLE5DEXPORTRANGE (SR717): `in` / `out` mark the export range (file tail); NLE3ESLIPFACE (SR737): one-frame slip / slide (file tail); NLE5DKEYSHELPBUTTON (SR765): help (file tail)
+pub const VERBS: [&str; 35] = ["play", "prev", "next", "split", "delete", "undo", "redo", "zoom-", "zoom+", "[", "]", "{", "}", "lift", "size", "save", "export", "in", "out", "kind", "ease", "slip-", "slip+", "slide-", "slide+", "opacity-", "opacity+", "opacity-key", "opacity-unkey", "used", "unused", "purge-unused", "used-prev", "used-next", "help"]; // STRIASOURCEUSEDNEXT (SR9387): `used-prev` / `used-next` step to the previous / next clip of the selection's source (file tail); STRIASOURCEPURGE (SR9350): `purge-unused` removes the reels no clip plays (file tail); STRIASOURCEUSED (SR9316): `used` selects the clips that play the selection's source range (file tail); STRIAOPACITYKEYSFACE (SR9085): `opacity-key` / `opacity-unkey` are transport buttons (the point at the playhead); STRIAOPACITYFACE (SR898): `opacity-` / `opacity+` step the selection's opacity 10 % (file tail); NLEFACEEXPORT (SR694): `export [<dir>] [h264|png|i420|y4m|raw]` off the face's thread (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` cycle the selected transition (file tail); NLE5DEXPORTRANGE (SR717): `in` / `out` mark the export range (file tail); NLE3ESLIPFACE (SR737): one-frame slip / slide (file tail); NLE5DKEYSHELPBUTTON (SR765): help (file tail)
 
 /// One editor window's model: the state, the media, the canvas size and pixel order, the transport.
 pub struct Face {
@@ -237,7 +237,7 @@ impl Face {
     }
     /// A transport verb ([`VERBS`]); false for any other word.
     pub fn verb(&mut self, v: &str) -> bool {
-        if let Some(r) = self.purge_word(v) { return r; } if let Some(r) = self.unused_word(v) { return r; } if let Some(r) = self.used_word(v) { return r; } if let Some(r) = self.opacity_key_word(v) { return r; } if let Some(r) = self.opacity_word(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } // STRIASOURCEUSED (SR9316): `used [all]` and its note (file tail); STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` and their note (file tail); STRIAOPACITYFACE (SR898): the opacity step words name the percent (file tail); NLEHOSTSAVE (SR677): the save verb (file tail)
+        if let Some(r) = self.used_step_word(v) { return r; } if let Some(r) = self.purge_word(v) { return r; } if let Some(r) = self.unused_word(v) { return r; } if let Some(r) = self.used_word(v) { return r; } if let Some(r) = self.opacity_key_word(v) { return r; } if let Some(r) = self.opacity_word(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } // STRIASOURCEUSEDNEXT (SR9387): `used-next` / `used-prev` and their note (file tail); STRIASOURCEUSED (SR9316): `used [all]` and its note (file tail); STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` and their note (file tail); STRIAOPACITYFACE (SR898): the opacity step words name the percent (file tail); NLEHOSTSAVE (SR677): the save verb (file tail)
         let r = match v {
             "play" => {
                 self.playing = !self.playing;
@@ -3272,6 +3272,37 @@ impl Face {
                 self.note = Some(if n == 1 { "purge-unused: 1 reel removed".to_string() } else { format!("purge-unused: {n} reels removed") });
             }
             Err(e) => self.last_error = Some(format!("purge-unused: {e}")),
+        }
+        Some(true)
+    }
+}
+
+// ---- STRIASOURCEUSEDNEXT (LEDGER SR9387): `used-next` / `used-prev`, step to the next / previous clip of the source (named tail block) ----
+// A view word (no undo step, not dirty): timeline_core's `EditorState::used_step` selects the next / previous clip that
+// plays the primary's source (start tick, then track; no wrap) and seeks the playhead to its start. A success is the face
+// note `<word>: <reel> at <tick>`; no clip that way is `last_error` `used-next: no later clip of <reel>` / `used-prev: no
+// earlier clip of <reel>`; nothing selected is `<word>: no clip selected`; any `<word> <x>` is the usage line.
+// The note carries the BARE tick: no face timecode rule is on this cut; `timeline_core::editor::jump_tc` is the fold swap.
+impl Face {
+    /// STRIASOURCEUSEDNEXT: the `used-next` / `used-prev` words; `None` for any other word.
+    fn used_step_word(&mut self, v: &str) -> Option<bool> {
+        let (word, forward) = if v.starts_with("used-next") { ("used-next", true) } else if v.starts_with("used-prev") { ("used-prev", false) } else { return None };
+        let rest = &v[word.len()..];
+        if !(rest.is_empty() || rest.starts_with(char::is_whitespace)) {
+            return None;
+        }
+        if !rest.trim().is_empty() {
+            self.last_error = Some(format!("{word}: usage: {word}"));
+            return Some(true);
+        }
+        let reel = self.state.selected().and_then(|c| self.state.timeline.source(c.src)).map_or(String::new(), |s| s.reel.clone());
+        match self.state.used_step(forward) {
+            Err(_) => self.last_error = Some(format!("{word}: no clip selected")),
+            Ok(None) => self.last_error = Some(format!("{word}: no {} clip of {reel}", if forward { "later" } else { "earlier" })),
+            Ok(Some(_)) => {
+                self.last_error = None;
+                self.note = Some(format!("{word}: {reel} at {}", self.state.playhead));
+            }
         }
         Some(true)
     }
