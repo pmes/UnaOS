@@ -154,7 +154,7 @@ pub fn synth_fixture() -> (Timeline, Sources) {
 /// The transport verbs a button (or the headless witness) fires as `SMessage::Input { target: SURFACE, text }`.
 /// NLESIZEPOLICYUI (SR402): `size` cycles the selected clip's reel's size policy (timeline_core's `EditorState::verb`).
 /// NLEHOSTSAVE (SR677): `save` writes the timeline to the document's path through timeline_core's ONE writer.
-pub const VERBS: [&str; 28] = ["play", "prev", "next", "split", "delete", "undo", "redo", "zoom-", "zoom+", "[", "]", "{", "}", "lift", "size", "save", "export", "in", "out", "kind", "ease", "slip-", "slip+", "slide-", "slide+", "title", "seqrate", "help"]; // STRIASEQFACE (SR9088): seqrate (file tail); NLEFACEEXPORT (SR694): `export [<dir>] [h264|png|i420|y4m|raw]` off the face's thread (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` cycle the selected transition (file tail); NLE5DEXPORTRANGE (SR717): `in` / `out` mark the export range (file tail); NLE3ESLIPFACE (SR737): one-frame slip / slide (file tail); NLE5DKEYSHELPBUTTON (SR765): help (file tail); STRIATITLECLIP (SR828): title (file tail)
+pub const VERBS: [&str; 29] = ["play", "prev", "next", "split", "delete", "undo", "redo", "zoom-", "zoom+", "[", "]", "{", "}", "lift", "size", "save", "export", "in", "out", "kind", "ease", "slip-", "slip+", "slide-", "slide+", "title", "seqrate", "seq-holes", "help"]; // STRIASEQHOLES (SR9137): seq-holes (file tail); STRIASEQFACE (SR9088): seqrate (file tail); NLEFACEEXPORT (SR694): `export [<dir>] [h264|png|i420|y4m|raw]` off the face's thread (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` cycle the selected transition (file tail); NLE5DEXPORTRANGE (SR717): `in` / `out` mark the export range (file tail); NLE3ESLIPFACE (SR737): one-frame slip / slide (file tail); NLE5DKEYSHELPBUTTON (SR765): help (file tail); STRIATITLECLIP (SR828): title (file tail)
 
 /// One editor window's model: the state, the media, the canvas size and pixel order, the transport.
 pub struct Face {
@@ -235,7 +235,7 @@ impl Face {
     }
     /// A transport verb ([`VERBS`]); false for any other word.
     pub fn verb(&mut self, v: &str) -> bool {
-        if let Some(r) = self.seqrate_verb(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } // STRIASEQFACE (SR9088): the `seqrate` word (file tail); NLEHOSTSAVE (SR677): the save verb (file tail)
+        if let Some(r) = self.seqholes_verb(v) { return r; } if let Some(r) = self.seqrate_verb(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } // STRIASEQFACE (SR9088): the `seqrate` word (file tail); NLEHOSTSAVE (SR677): the save verb (file tail)
         let r = match v {
             "play" => {
                 self.playing = !self.playing;
@@ -3150,5 +3150,46 @@ impl Face {
         }
         let Some((rate, dur)) = self.sources.seq_rerate(&self.state.timeline, c.src, arg).map_err(|e| format!("{name}: {e}"))? else { return Ok(()) };
         self.state.set_seq_rate(c.src, rate, dur).map_err(|e| format!("{name}: {e}"))
+    }
+}
+
+// ---- STRIASEQHOLES (LEDGER SR9137): the `seq-holes` word on the selected clip's sequence reel (named tail block) ----
+// `seq-holes [hold|refuse]` sets the selected clip's image-sequence reel hole policy (bare: toggles; the Holes button): under
+// hold the render shows the nearest present file for a missing one (nle.rs `Seq::present`), under refuse (the default) a
+// missing file is refused by name. timeline_core commits it in ONE step (`EditorState::set_seq_holes`), so undo restores it
+// and the face reads dirty; the save writes `* UNA SEQHOLES`; the reel line names ` holes hold`. Refusals ride `last_error`
+// as `seq-holes: <why>`. Not an `EditorState::verb` word: the kernel Player opens no sequence.
+impl Face {
+    /// STRIASEQHOLES (SR9137): the `seq-holes` word (taken, refused or not, as `Some(true)`); `None` for any other word.
+    fn seqholes_verb(&mut self, v: &str) -> Option<bool> {
+        let mut w = v.split_ascii_whitespace();
+        if w.next() != Some("seq-holes") {
+            return None;
+        }
+        let (arg, extra) = (w.next(), w.next());
+        if let Err(e) = self.seqholes(arg, extra.is_some()) {
+            self.last_error = Some(format!("seq-holes: {e}"));
+        }
+        Some(true)
+    }
+    /// STRIASEQHOLES: the word's work: nothing selected `EditError::NoClip`'s text; else `<reel>: <why>` for a second
+    /// argument, a reel that is no sequence, or a word other than `hold` / `refuse`.
+    fn seqholes(&mut self, arg: Option<&str>, extra: bool) -> Result<(), String> {
+        let c = self.state.selected().ok_or_else(|| EditError::NoClip.to_string())?;
+        let name = self.state.timeline.source(c.src).map_or_else(|| c.src.0.to_string(), |s| s.reel.clone());
+        if extra {
+            return Err(format!("{name}: one policy word"));
+        }
+        if !self.sources.is_seq(c.src) {
+            return Err(format!("{name}: not an image sequence"));
+        }
+        let now = self.state.timeline.source(c.src).is_some_and(|s| s.seq_holes);
+        let hold = match arg {
+            None => !now,
+            Some("hold") => true,
+            Some("refuse") => false,
+            Some(a) => return Err(format!("{name}: \"{a}\" is not hold or refuse")),
+        };
+        self.state.set_seq_holes(c.src, hold).map_err(|e| format!("{name}: {e}"))
     }
 }
