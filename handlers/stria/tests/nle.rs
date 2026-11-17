@@ -3834,13 +3834,13 @@ fn striatrackinfo_face_word() {
     assert_eq!(&VERBS[VERBS.len() - 2..], ["track-info", "help"], "track-info before help");
     let (tl, src) = synth_fixture();
     let mut face = nlefaceexport_face(tl.clone(), src);
-    assert_eq!(striatrackinfo_note(&mut face).as_deref(), Some("track-info: V1, 3 clips, 00:00:00:00 .. 00:00:01:10"));
+    assert_eq!(striatrackinfo_note(&mut face).as_deref(), Some("track-info: V1, 3 clips, 00:00:00:00 .. 00:00:01:10, 1 gap"));
     face.state.select(1, 0).unwrap();
-    assert_eq!(striatrackinfo_note(&mut face).as_deref(), Some("track-info: A1, 3 clips, 00:00:00:00 .. 00:00:01:10"));
+    assert_eq!(striatrackinfo_note(&mut face).as_deref(), Some("track-info: A1, 3 clips, 00:00:00:00 .. 00:00:01:10, 1 gap, 1 selected"));
     let (_, src) = synth_fixture();
     let x = tl.add_transition(0, 10, timeline_core::TransitionKind::Dissolve, 4).unwrap();
     let mut face = nlefaceexport_face(x, src);
-    assert_eq!(striatrackinfo_note(&mut face).as_deref(), Some("track-info: V1, 3 clips, 00:00:00:00 .. 00:00:01:10, 1 transition"));
+    assert_eq!(striatrackinfo_note(&mut face).as_deref(), Some("track-info: V1, 3 clips, 00:00:00:00 .. 00:00:01:10, 1 transition, 1 gap"));
     let (mut tl2, src) = synth_fixture();
     tl2.add_track(Kind::Video);
     let mut face = nlefaceexport_face(tl2, src);
@@ -3848,7 +3848,7 @@ fn striatrackinfo_face_word() {
     let (mut tl3, src) = synth_fixture();
     tl3.tb = timeline_core::Timebase { num: 1001, den: 30000 };
     let mut face = nlefaceexport_face(tl3, src);
-    assert_eq!(striatrackinfo_note(&mut face).as_deref(), Some("track-info: V1, 3 clips, 0 .. 35"));
+    assert_eq!(striatrackinfo_note(&mut face).as_deref(), Some("track-info: V1, 3 clips, 0 .. 35, 1 gap"));
     println!("striatrackinfo: V1 / A1 / transition / empty V2 / tick notes");
 }
 
@@ -3861,4 +3861,26 @@ fn striatrackinfo_no_track_refuses() {
     assert_eq!((face.last_error.take().as_deref(), face.note.as_deref()), (Some("track-info: no such track"), None));
     assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl, 0));
     println!("striatrackinfo: no track -> track-info: no such track");
+}
+
+// ---- STRIATRACKINFOMORE (LEDGER SR9452): the track note's crossfades, gaps and selected (named tail block) ----
+#[test]
+fn striatrackinfomore_face_parts() {
+    let (tl, src) = synth_fixture();
+    let x = tl.add_audio_xfade(1, 10, 4, timeline_core::Curve::Linear).unwrap();
+    let mut face = nlefaceexport_face(x.clone(), src);
+    assert_eq!(striatrackinfo_note(&mut face).as_deref(), Some("track-info: V1, 3 clips, 00:00:00:00 .. 00:00:01:10, 1 gap"), "no crossfade part on a video track");
+    face.state.select(1, 0).unwrap();
+    face.state.select_add(1, 2).unwrap();
+    assert_eq!(striatrackinfo_note(&mut face).as_deref(), Some("track-info: A1, 3 clips, 00:00:00:00 .. 00:00:01:10, 1 crossfade, 1 gap, 2 selected"));
+    let (_, src) = synth_fixture();
+    let mut face = nlefaceexport_face(x, src);
+    face.state.select(1, 1).unwrap();
+    face.state.select_add(0, 1).unwrap();
+    assert_eq!(striatrackinfo_note(&mut face).as_deref(), Some("track-info: V1, 3 clips, 00:00:00:00 .. 00:00:01:10, 1 gap, 1 selected"), "only V1's member counted");
+    let (mut tl2, src) = synth_fixture();
+    tl2.tracks[0].clips.truncate(2);
+    let mut face = nlefaceexport_face(tl2, src);
+    assert_eq!(striatrackinfo_note(&mut face).as_deref(), Some("track-info: V1, 2 clips, 00:00:00:00 .. 00:00:00:20"), "butted clips: no gap part");
+    println!("striatrackinfomore: crossfade / gap / selected parts, each left out at zero");
 }
