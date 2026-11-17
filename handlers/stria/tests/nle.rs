@@ -4342,3 +4342,51 @@ fn striasourceselectadd_face_note() {
     assert_eq!((face.state.undo_depth(), face.dirty(), face.state.playhead, face.state.timeline.marks, &face.state.timeline), (0, false, 12, (Some(5), Some(40)), &tl0));
     println!("striasourceselectadd: A 3 added 4 selected; A / a / Z / C / bare refused; B 6; from none B primary (0,1); 1 clip added");
 }
+
+// ---- STRIASOURCESELECTONLY (LEDGER SR9564): `source-keep <name>`, the selected set narrowed to the named source's clips (named tail block) ----
+
+/// On the synthetic cut (A on (0,0) (0,2) (1,0) (1,2), B on (0,1) (1,1)): the word sits after `source-select-add` and
+/// before `help`; `source-keepA` is not a word; with nothing selected `source-keep A` refuses `no selected clip plays A`;
+/// with every clip selected `source-keep A` keeps A's four and drops two (`4 clips kept, 2 dropped`, primary (0,0));
+/// again it refuses `every selected clip already plays A`; B refuses `no selected clip plays B`, `a` (case) and `Z`
+/// refuse `no source named`, an unplayed C refuses `C is unused`, the bare word is the usage line, each keeping the
+/// selection; with (0,0) and (0,1) selected `source-keep B` reads `1 clip kept, 1 dropped` with (0,1) the primary; no
+/// undo step, no dirt, the playhead, the marks and the timeline untouched throughout.
+#[test]
+fn striasourceselectonly_face_note() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, VERBS, synth_fixture};
+    let pos = |w: &str| VERBS.iter().position(|v| *v == w);
+    assert!(pos("source-select-add").is_some_and(|i| Some(i) < pos("source-keep")) && pos("source-keep") < pos("help"));
+    let (mut tl0, src) = synth_fixture();
+    tl0.add_source("C", 50);
+    tl0.marks = (Some(5), Some(40));
+    let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.seek(12);
+    assert!(!face.verb("source-keepA"));
+    assert!(face.verb("source-keep A"));
+    assert_eq!(face.last_error.take().as_deref(), Some("source-keep: no selected clip plays A"));
+    assert_eq!((face.state.selection, face.state.set.clone()), (None, vec![]));
+    face.state.select_all();
+    assert!(face.verb("source-keep A"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("source-keep A: 4 clips kept, 2 dropped")));
+    assert_eq!((face.state.selection, face.state.set.clone()), (Some((0, 0)), vec![(0, 0), (0, 2), (1, 0), (1, 2)]));
+    for (w, e) in [
+        ("source-keep A", "source-keep: every selected clip already plays A"),
+        ("source-keep B", "source-keep: no selected clip plays B"),
+        ("source-keep a", "source-keep: no source named a"),
+        ("source-keep Z", "source-keep: no source named Z"),
+        ("source-keep C", "source-keep: C is unused"),
+        ("source-keep", "source-keep: usage: source-keep <name>"),
+    ] {
+        assert!(face.verb(w), "{w}");
+        assert_eq!(face.last_error.take().as_deref(), Some(e));
+        assert_eq!((face.state.selection, face.state.set.clone()), (Some((0, 0)), vec![(0, 0), (0, 2), (1, 0), (1, 2)]));
+    }
+    face.state.deselect();
+    face.state.select_many(&[(0, 0), (0, 1)], false);
+    assert!(face.verb("source-keep B"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("source-keep B: 1 clip kept, 1 dropped")));
+    assert_eq!((face.state.selection, face.state.set.clone()), (Some((0, 1)), vec![(0, 1)]));
+    assert_eq!((face.state.undo_depth(), face.dirty(), face.state.playhead, face.state.timeline.marks, &face.state.timeline), (0, false, 12, (Some(5), Some(40)), &tl0));
+    println!("striasourceselectonly: none refused; all -> A 4 kept 2 dropped; A / B / a / Z / C / bare refused; B 1 kept 1 dropped");
+}
