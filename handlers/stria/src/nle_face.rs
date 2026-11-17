@@ -3312,7 +3312,7 @@ impl Face {
                     idx.sort_unstable();
                     idx.dedup();
                     let labels: Vec<String> = idx.iter().map(|&t| tl.tracks.get(t).map_or_else(|| String::from("?"), |tr| clipboard_track(tl, t, tr.kind))).collect();
-                    format!("{v}: {n} {} would land at {} on {}", if n == 1 { "clip" } else { "clips" }, clipboard_len(tl, first), and_join(&labels))
+                    format!("{v}: {n} {} would land at {} on {}", if n == 1 { "clip" } else { "clips" }, clipboard_len(tl, first), and_join(&labels)) + &match mode { Some(timeline_core::Mode::Insert) => paste_info_moves(&self.state.timeline, tl, &s.set), Some(timeline_core::Mode::Overwrite) => paste_info_cuts(&self.state.timeline, tl, &s.set), None => String::new() } // STRIAPASTEINFOMOVES (SR9580): `, <k> clips move later` / `, <k> clips cut or covered` (file tail)
                 }
                 Err(e) => format!("{v}: {word} would refuse: {e}"),
             }
@@ -3352,4 +3352,56 @@ fn paste_info_mode(v: &str) -> Option<Result<(Option<timeline_core::Mode>, &'sta
             None => return None,
         },
     })
+}
+
+// ---- STRIAPASTEINFOMOVES (LEDGER SR9580): paste-info moves / cuts (named tail block) ----
+// NLE-PASTE-INFO-MOVES. `paste-info insert` adds `, <k> clips move later` and `paste-info over` `, <k> clips cut or
+// covered` to the parent's landing note (k of 0 adds nothing; the bare word adds nothing). Both counts read the REAL
+// timeline and the clone's pasted clips (`set` after THE paste fn `EditorState::paste_as` ran on the clone).
+// WHY THE MOVED COUNT IS EXACT without matching clips across the two timelines: `Timeline::place` in `Mode::Insert` splits
+// only the ONE clip strictly spanning the landing tick (its head keeps its start) and moves every clip at or after that
+// tick later by the item's length; it never drops, reorders or moves a clip earlier. `Timeline::paste_as` walks the
+// items ascending by (track, at) and clipboard items on one track never overlap, so a track's first pasted clip is never
+// shifted by a later item: its tick on the clone IS that track's first landing tick. A real clip starting at or after it
+// is shifted by at least that item's length (moves later); a real clip starting before it (a split clip's head included)
+// keeps its start. So k = the real clips on each landing track whose start is at or after that track's first landing tick.
+// The cut count: `Mode::Overwrite` never shifts, so the clone's pasted spans ARE the landed spans; k = the real clips on
+// the landing tracks that overlap one (a clip meeting two items counts once).
+
+/// STRIAPASTEINFOMOVES: `, <k> clips move later` for a `paste-info insert` (empty for k = 0; see the block comment).
+fn paste_info_moves(real: &Timeline, clone: &Timeline, set: &[(usize, usize)]) -> String {
+    let mut tracks: Vec<usize> = set.iter().map(|e| e.0).collect();
+    tracks.sort_unstable();
+    tracks.dedup();
+    let k: usize = tracks
+        .iter()
+        .map(|&t| {
+            let first = set.iter().filter(|e| e.0 == t).filter_map(|&(_, i)| clone.tracks.get(t)?.clips.get(i)).map(|c| c.at).min().unwrap_or(i64::MAX);
+            real.tracks.get(t).map_or(0, |tr| tr.clips.iter().filter(|c| c.at >= first).count())
+        })
+        .sum();
+    match k {
+        0 => String::new(),
+        1 => String::from(", 1 clip moves later"),
+        k => format!(", {k} clips move later"),
+    }
+}
+
+/// STRIAPASTEINFOMOVES: `, <k> clips cut or covered` for a `paste-info over` (empty for k = 0; see the block comment).
+fn paste_info_cuts(real: &Timeline, clone: &Timeline, set: &[(usize, usize)]) -> String {
+    let mut tracks: Vec<usize> = set.iter().map(|e| e.0).collect();
+    tracks.sort_unstable();
+    tracks.dedup();
+    let k: usize = tracks
+        .iter()
+        .map(|&t| {
+            let spans: Vec<(i64, i64)> = set.iter().filter(|e| e.0 == t).filter_map(|&(_, i)| clone.tracks.get(t)?.clips.get(i)).map(|c| (c.at, c.end())).collect();
+            real.tracks.get(t).map_or(0, |tr| tr.clips.iter().filter(|c| spans.iter().any(|&(a, b)| c.at < b && a < c.end())).count())
+        })
+        .sum();
+    match k {
+        0 => String::new(),
+        1 => String::from(", 1 clip cut or covered"),
+        k => format!(", {k} clips cut or covered"),
+    }
 }

@@ -4421,9 +4421,9 @@ fn striapasteinfomodes_face_note() {
     assert!(face.verb("paste-info"));
     assert_eq!(face.note.as_deref(), Some("paste-info: paste would refuse: clips overlap"));
     assert!(face.verb("paste-info insert"));
-    assert_eq!(face.note.as_deref(), Some("paste-info insert: 1 clip would land at 00:00:00:12 on V1"));
+    assert_eq!(face.note.as_deref(), Some("paste-info insert: 1 clip would land at 00:00:00:12 on V1, 1 clip moves later"));
     assert!(face.verb("paste-info over"));
-    assert_eq!(face.note.as_deref(), Some("paste-info over: 1 clip would land at 00:00:00:12 on V1"));
+    assert_eq!(face.note.as_deref(), Some("paste-info over: 1 clip would land at 00:00:00:12 on V1, 1 clip cut or covered"));
     assert_eq!((snap(&face), face.last_error.clone()), (before.clone(), None));
     face.state.select_add(1, 0).unwrap();
     assert!(face.verb("copy"));
@@ -4431,7 +4431,7 @@ fn striapasteinfomodes_face_note() {
     face.state.seek(12);
     before = snap(&face);
     assert!(face.verb("paste-info insert"));
-    assert_eq!(face.note.as_deref(), Some("paste-info insert: 2 clips would land at 00:00:00:12 on V1 and A1"));
+    assert_eq!(face.note.as_deref(), Some("paste-info insert: 2 clips would land at 00:00:00:12 on V1 and A1, 2 clips move later"));
     assert_eq!((snap(&face), face.last_error.clone()), (before.clone(), None));
     face.state.select(1, 0).unwrap();
     face.state.seek(12);
@@ -4445,4 +4445,57 @@ fn striapasteinfomodes_face_note() {
     assert!(!face.verb("paste-infos"));
     assert!(!face.dirty(), "a view word");
     println!("striapasteinfomodes: over empty, bare overlap, insert and over 1 clip, insert 2 clips, refuse kind, sideways refused");
+}
+
+// ---- STRIAPASTEINFOMOVES (LEDGER SR9580): paste-info moves / cuts (named tail block) ----
+
+/// `paste-info insert` counts the real clips at or after each landing track's first landing tick (a split clip's head
+/// stays and is not counted), `paste-info over` the real clips a landed span cuts or covers; k of 0 and the bare word add
+/// nothing; nothing is edited each time.
+#[test]
+fn striapasteinfomoves_face_note() {
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl.clone(), src);
+    let snap = |f: &Face| (f.state.timeline.clone(), f.state.playhead, f.state.set.clone(), f.state.selection, f.state.clipboard.clone(), f.state.undo_depth());
+    face.state.select(0, 0).unwrap();
+    assert!(face.verb("copy"));
+    face.state.seek(10);
+    let before = snap(&face);
+    assert!(face.verb("paste-info insert"));
+    assert_eq!(face.note.as_deref(), Some("paste-info insert: 1 clip would land at 00:00:00:10 on V1, 2 clips move later"), "mid-track, no split: B@10 and A@25");
+    assert_eq!((snap(&face), face.last_error.clone()), (before.clone(), None));
+    face.state.seek(12);
+    let before = snap(&face);
+    assert!(face.verb("paste-info insert"));
+    assert_eq!(face.note.as_deref(), Some("paste-info insert: 1 clip would land at 00:00:00:12 on V1, 1 clip moves later"), "B@10 is split, its head stays at 10 (not counted); A@25 moves");
+    assert_eq!((snap(&face), face.last_error.clone()), (before.clone(), None));
+    let mut s = face.state.clone();
+    s.paste_as(Some(timeline_core::Mode::Insert)).unwrap();
+    assert_eq!((s.timeline.tracks[0].clips[1].at, s.timeline.tracks[0].clips[1].src_out), (10, 2), "the split clip's head keeps its start on the clone");
+    assert_eq!((snap(&face), face.last_error.clone()), (before.clone(), None));
+    face.state.seek(35);
+    let before = snap(&face);
+    assert!(face.verb("paste-info over"));
+    assert_eq!(face.note.as_deref(), Some("paste-info over: 1 clip would land at 00:00:01:10 on V1"), "past A's end: k of 0 adds nothing");
+    assert_eq!((snap(&face), face.last_error.clone()), (before.clone(), None));
+    face.state.select_add(0, 1).unwrap();
+    assert!(face.verb("copy"));
+    face.state.select(0, 0).unwrap();
+    face.state.seek(12);
+    let before = snap(&face);
+    assert!(face.verb("paste-info insert"));
+    assert_eq!(face.note.as_deref(), Some("paste-info insert: 2 clips would land at 00:00:00:12 on V1, 1 clip moves later"), "B split once, the second item at 22 splits nothing");
+    assert_eq!((snap(&face), face.last_error.clone()), (before.clone(), None));
+    face.state.seek(10);
+    let before = snap(&face);
+    assert!(face.verb("paste-info over"));
+    assert_eq!(face.note.as_deref(), Some("paste-info over: 2 clips would land at 00:00:00:10 on V1, 2 clips cut or covered"), "10..20 covers B wholly, 20..30 cuts A@25");
+    assert_eq!((snap(&face), face.last_error.clone()), (before.clone(), None));
+    face.state.seek(35);
+    let before = snap(&face);
+    assert!(face.verb("paste-info"));
+    assert_eq!(face.note.as_deref(), Some("paste-info: 2 clips would land at 00:00:01:10 on V1"), "the bare word adds nothing");
+    assert_eq!((snap(&face), face.last_error.clone()), (before, None));
+    assert!(!face.dirty(), "a view word");
+    println!("striapasteinfomoves: insert no split 2 move, insert split 1 move, over past end 0, two-item insert 1 move, over 2 cut or covered, bare unchanged");
 }

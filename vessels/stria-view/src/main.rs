@@ -1417,10 +1417,10 @@ mod striapasteinfomodes_tests {
         let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
         let errors = drive(&mut face, "at:12:0,copy,ruler:12,paste-info:insert");
         assert!(errors.is_empty(), "{errors:?}");
-        assert_eq!(face.note.as_deref(), Some("paste-info insert: 1 clip would land at 00:00:00:12 on V1"));
+        assert_eq!(face.note.as_deref(), Some("paste-info insert: 1 clip would land at 00:00:00:12 on V1, 1 clip moves later"));
         let errors = drive(&mut face, "paste-info:over");
         assert!(errors.is_empty(), "{errors:?}");
-        assert_eq!(face.note.as_deref(), Some("paste-info over: 1 clip would land at 00:00:00:12 on V1"));
+        assert_eq!(face.note.as_deref(), Some("paste-info over: 1 clip would land at 00:00:00:12 on V1, 1 clip cut or covered"));
         let errors = drive(&mut face, "paste-info");
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(face.note.as_deref(), Some("paste-info: paste would refuse: clips overlap"));
