@@ -19316,17 +19316,15 @@ impl Face {
 // state only: no `EditorState::verb`, no undo step, not dirty; the playhead, zoom and selection untouched.
 
 impl Face {
-    /// STRIAVIEWSELECTION: `view-selection` brings the selection into view (true: taken); `None` for any other word.
+    /// STRIAVIEWSELECTION: `view-selection` brings the selection into view (true: taken); `None` for any other word; STRIAVIEWTRANSITION (SR9507): a selected transition when no clip is.
     fn view_selection_word(&mut self, v: &str) -> Option<bool> {
         if v != "view-selection" {
             return None;
         }
-        let Some((row, _)) = self.state.selection else {
+        let Some((row, s, e)) = self.view_selection_span() else {
             self.last_error = Some("view-selection: nothing is selected".to_string());
             return Some(true);
         };
-        let tl = &self.state.timeline;
-        let (s, e) = self.state.set.iter().filter_map(|&(t, i)| tl.tracks.get(t)?.clips.get(i)).fold((i64::MAX, i64::MIN), |(s, e), c| (s.min(c.at), e.max(c.end())));
         let (_, first, last, shown) = self.view_shown();
         let span_in = s >= first && e <= last + 1;
         if span_in && shown.contains(&row) {
@@ -19765,4 +19763,85 @@ fn clipboard_track(tl: &Timeline, track: usize, kind: Kind) -> String {
 /// sibling branch) once it lands.
 fn clipboard_len(tl: &Timeline, t: i64) -> String {
     tl.fps().map_or_else(|| t.to_string(), |f| timeline_core::edl::timecode(t, f))
+// ---- STRIAVIEWTRANSITION (LEDGER SR9507): view-selection shows a selected transition (named tail block) ----
+// NLE-VIEW-SELECTION-TRANSITION. The parent's span-and-row choice, lifted into one fn so `view-selection` keeps one road:
+// a clip selection gives the primary's row and the set's first `at` to its last `end` (exactly the parent's fold); with
+// no clip selected, the selected transition (`EditorState::selected_transition`) gives its track's row and its tick span
+// `at .. at + dur`, the span timeline_core view's `Layout::transition_rect` draws; neither selected is `None` (the
+// parent's refusal). Everything after (the in-view test, `Face::show_row`, the anchor `Face.view`, the note) is shared.
+
+impl Face {
+    /// STRIAVIEWTRANSITION: the row and tick span `[s, e)` `view-selection` brings into view: the clip set, else the
+    /// selected transition; `None` when neither is selected.
+    fn view_selection_span(&self) -> Option<(usize, i64, i64)> {
+        if let Some((row, _)) = self.state.selection {
+            let tl = &self.state.timeline;
+            let (s, e) = self.state.set.iter().filter_map(|&(t, i)| tl.tracks.get(t)?.clips.get(i)).fold((i64::MAX, i64::MIN), |(s, e), c| (s.min(c.at), e.max(c.end())));
+            return Some((row, s, e));
+        }
+        let (track, _) = self.state.transition?;
+        let x = self.state.selected_transition()?;
+        Some((track, x.at, x.at + x.dur))
+    }
+}
+
+#[cfg(test)]
+mod striaviewtransition_tests {
+    use super::*;
+
+    /// The fixture with a 4-tick dissolve on V1's cut at 10, that transition selected (no clip).
+    fn transition_face(size: (u32, u32)) -> Face {
+        let (tl, src) = synth_fixture();
+        let mut st = EditorState::new(tl);
+        st.timeline = st.timeline.add_transition(0, 10, TransitionKind::Dissolve, 4).unwrap();
+        st.select_transition(0, 0).unwrap();
+        Face::new(st, src, size, PixelOrder::Rgba, false)
+    }
+
+    /// At 32 px per tick the page is 10 ticks (0..9): the transition [10,14) moves the page to start at 10, playhead kept.
+    #[test]
+    fn striaviewtransition_moves_page() {
+        let mut f = transition_face((320, 160));
+        f.state.zoom = 32;
+        assert!(f.verb("view-selection"));
+        assert_eq!(f.note.as_deref(), Some("view-selection: showing 00:00:00:10 .. 00:00:00:19, row 1"));
+        assert_eq!((f.layout().t0, f.state.playhead, f.state.zoom, f.state.transition, f.state.selection), (10, 0, 32, Some((0, 0)), None));
+        assert_eq!((f.state.undo_depth(), f.dirty(), f.last_error.take()), (0, false, None));
+        println!("striaviewtransition: {:?}", f.note);
+    }
+
+    /// At the default zoom the face shows ticks 0..39 and both rows: the transition is already in view.
+    #[test]
+    fn striaviewtransition_already_in_view() {
+        let mut f = transition_face((320, 160));
+        assert!(f.verb("view-selection"));
+        assert_eq!(f.note.as_deref(), Some("view-selection: the selection is already in view"));
+        assert_eq!((f.layout().t0, f.row0(), f.state.undo_depth(), f.dirty(), f.last_error.take()), (0, 0, 0, false, None));
+        println!("striaviewtransition: {:?}", f.note);
+    }
+
+    /// A clip selected beside the transition wins: (1,2) [25,35) at 32 px starts the page at 25; the transition stays selected.
+    #[test]
+    fn striaviewtransition_clip_wins() {
+        let mut f = transition_face((320, 160));
+        f.state.zoom = 32;
+        f.state.select(1, 2).unwrap();
+        assert!(f.verb("view-selection"));
+        assert_eq!(f.note.as_deref(), Some("view-selection: showing 00:00:01:00 .. 00:00:01:09, row 2"));
+        assert_eq!((f.layout().t0, f.state.playhead, f.state.transition), (25, 0, Some((0, 0))));
+        println!("striaviewtransition: {:?}", f.note);
+    }
+
+    /// 320x100 after `rows+` shows one row: with the band on row 1, the transition on row 0 moves the band back to 0.
+    #[test]
+    fn striaviewtransition_moves_band() {
+        let mut f = transition_face((320, 100));
+        assert!(f.verb("rows+"));
+        f.show_row(1);
+        assert_eq!(f.row0(), 1);
+        assert!(f.verb("view-selection"));
+        assert_eq!(f.note.as_deref(), Some("view-selection: showing 00:00:00:00 .. 00:00:01:14, row 1"));
+        assert_eq!((f.row0(), f.layout().t0, f.state.playhead, f.state.undo_depth(), f.last_error.take()), (0, 0, 0, 0, None));
+        println!("striaviewtransition: {:?}", f.note);
+    }
 }
