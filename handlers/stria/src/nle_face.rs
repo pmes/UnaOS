@@ -154,7 +154,7 @@ pub fn synth_fixture() -> (Timeline, Sources) {
 /// The transport verbs a button (or the headless witness) fires as `SMessage::Input { target: SURFACE, text }`.
 /// NLESIZEPOLICYUI (SR402): `size` cycles the selected clip's reel's size policy (timeline_core's `EditorState::verb`).
 /// NLEHOSTSAVE (SR677): `save` writes the timeline to the document's path through timeline_core's ONE writer.
-pub const VERBS: [&str; 44] = ["play", "prev", "next", "split", "delete", "undo", "redo", "zoom-", "zoom+", "[", "]", "{", "}", "lift", "size", "save", "export", "in", "out", "kind", "ease", "slip-", "slip+", "slide-", "slide+", "mark", "unmark", "title", "marker-", "marker+", "cut-", "cut+", "marker colour", "marker range", "marker-first", "marker-last", "marker-clips", "marker-selection", "marker-clear-marks", "marker-keep-marks", "marker-trim-marks", "marker-trim-here", "marker-split-here", "help"]; // STRIAMARKERSPLITHERE (SR9568): `marker-split-here` cuts the range marker covering the playhead in two at the playhead (file tail); STRIAMARKERTRIMHERE (SR9529): `marker-trim-here` ends the range marker covering the playhead at the playhead (file tail); STRIAMARKERTRIMMARKS (SR9512): `marker-trim-marks` shortens every straddling range marker to the export marks (file tail); STRIAMARKERKEEPMARKS (SR9479): `marker-keep-marks` removes every marker outside the export marks (file tail); STRIAMARKERCLEARMARKS (SR9457): `marker-clear-marks` removes every marker inside the export marks (file tail); STRIAMARKERSELECTION (SR9418): `marker-selection` marks every selected clip start (file tail); STRIAMARKERCLIPS (SR9396): `marker-clips` marks every clip start on the target track (file tail); STRIAMARKEREDGE (SR9354): `marker-first` / `marker-last` seek the first / last marker (timeline_core editor.rs tail); STRIAMARKERJUMPKEYSNEXT (SR984): `marker colour [<name>]` / `marker range` style the playhead's marker (file tail); NLEFACEEXPORT (SR694): `export [<dir>] [h264|png|i420|y4m|raw]` off the face's thread (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` cycle the selected transition (file tail); NLE5DEXPORTRANGE (SR717): `in` / `out` mark the export range (file tail); NLE3ESLIPFACE (SR737): one-frame slip / slide (file tail); NLE5DKEYSHELPBUTTON (SR765): help (file tail); STRIATITLECLIP (SR828): title (file tail); STRIAMARKERS (SR835): `mark [<name>]` / `unmark` at the playhead (file tail); STRIAMARKERJUMP (SR894): `marker-` / `marker+` / `cut-` / `cut+` jump the playhead to the previous / next marker / clip edge (timeline_core editor.rs tail)
+pub const VERBS: [&str; 45] = ["play", "prev", "next", "split", "delete", "undo", "redo", "zoom-", "zoom+", "[", "]", "{", "}", "lift", "size", "save", "export", "in", "out", "kind", "ease", "slip-", "slip+", "slide-", "slide+", "mark", "unmark", "title", "marker-", "marker+", "cut-", "cut+", "marker colour", "marker range", "marker-first", "marker-last", "marker-clips", "marker-selection", "marker-clear-marks", "marker-keep-marks", "marker-trim-marks", "marker-trim-here", "marker-split-here", "marker-join-here", "help"]; // STRIAMARKERJOINHERE (SR9587): `marker-join-here` joins the range marker covering the playhead with the range marker starting at its end (file tail); STRIAMARKERSPLITHERE (SR9568): `marker-split-here` cuts the range marker covering the playhead in two at the playhead (file tail); STRIAMARKERTRIMHERE (SR9529): `marker-trim-here` ends the range marker covering the playhead at the playhead (file tail); STRIAMARKERTRIMMARKS (SR9512): `marker-trim-marks` shortens every straddling range marker to the export marks (file tail); STRIAMARKERKEEPMARKS (SR9479): `marker-keep-marks` removes every marker outside the export marks (file tail); STRIAMARKERCLEARMARKS (SR9457): `marker-clear-marks` removes every marker inside the export marks (file tail); STRIAMARKERSELECTION (SR9418): `marker-selection` marks every selected clip start (file tail); STRIAMARKERCLIPS (SR9396): `marker-clips` marks every clip start on the target track (file tail); STRIAMARKEREDGE (SR9354): `marker-first` / `marker-last` seek the first / last marker (timeline_core editor.rs tail); STRIAMARKERJUMPKEYSNEXT (SR984): `marker colour [<name>]` / `marker range` style the playhead's marker (file tail); NLEFACEEXPORT (SR694): `export [<dir>] [h264|png|i420|y4m|raw]` off the face's thread (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` cycle the selected transition (file tail); NLE5DEXPORTRANGE (SR717): `in` / `out` mark the export range (file tail); NLE3ESLIPFACE (SR737): one-frame slip / slide (file tail); NLE5DKEYSHELPBUTTON (SR765): help (file tail); STRIATITLECLIP (SR828): title (file tail); STRIAMARKERS (SR835): `mark [<name>]` / `unmark` at the playhead (file tail); STRIAMARKERJUMP (SR894): `marker-` / `marker+` / `cut-` / `cut+` jump the playhead to the previous / next marker / clip edge (timeline_core editor.rs tail)
 
 /// One editor window's model: the state, the media, the canvas size and pixel order, the transport.
 pub struct Face {
@@ -236,7 +236,7 @@ impl Face {
     }
     /// A transport verb ([`VERBS`]); false for any other word.
     pub fn verb(&mut self, v: &str) -> bool {
-        if let Some(r) = self.marker_split_here_verb(v) { return r; } if let Some(r) = self.marker_trim_here_verb(v) { return r; } if let Some(r) = self.marker_trim_marks_verb(v) { return r; } if let Some(r) = self.marker_keep_marks_verb(v) { return r; } if let Some(r) = self.marker_clear_marks_verb(v) { return r; } if let Some(r) = self.marker_selection_verb(v) { return r; } if let Some(r) = self.marker_clips_verb(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } if let Some(r) = self.marker_verb(v) { return r; } if let Some(r) = self.jump_verb(v) { return r; } if let Some(r) = self.marker_style_verb(v) { return r; } // STRIAMARKERSPLITHERE (SR9568): `marker-split-here` (file tail); STRIAMARKERTRIMMARKS (SR9512): `marker-trim-marks`, first (file tail); STRIAMARKERKEEPMARKS (SR9479): `marker-keep-marks` (file tail); STRIAMARKERCLEARMARKS (SR9457): `marker-clear-marks` (file tail); STRIAMARKERSELECTION (SR9418): `marker-selection` (file tail); STRIAMARKERCLIPS (SR9396): `marker-clips` (file tail); STRIAMARKERJUMPKEYSNEXT (SR984): `marker colour` / `marker range` (file tail); NLEHOSTSAVE (SR677): the save verb (file tail)
+        if let Some(r) = self.marker_join_here_verb(v) { return r; } if let Some(r) = self.marker_split_here_verb(v) { return r; } if let Some(r) = self.marker_trim_here_verb(v) { return r; } if let Some(r) = self.marker_trim_marks_verb(v) { return r; } if let Some(r) = self.marker_keep_marks_verb(v) { return r; } if let Some(r) = self.marker_clear_marks_verb(v) { return r; } if let Some(r) = self.marker_selection_verb(v) { return r; } if let Some(r) = self.marker_clips_verb(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } if let Some(r) = self.marker_verb(v) { return r; } if let Some(r) = self.jump_verb(v) { return r; } if let Some(r) = self.marker_style_verb(v) { return r; } // STRIAMARKERJOINHERE (SR9587): `marker-join-here` (file tail); STRIAMARKERSPLITHERE (SR9568): `marker-split-here` (file tail); STRIAMARKERTRIMMARKS (SR9512): `marker-trim-marks`, first (file tail); STRIAMARKERKEEPMARKS (SR9479): `marker-keep-marks` (file tail); STRIAMARKERCLEARMARKS (SR9457): `marker-clear-marks` (file tail); STRIAMARKERSELECTION (SR9418): `marker-selection` (file tail); STRIAMARKERCLIPS (SR9396): `marker-clips` (file tail); STRIAMARKERJUMPKEYSNEXT (SR984): `marker colour` / `marker range` (file tail); NLEHOSTSAVE (SR677): the save verb (file tail)
         let r = match v {
             "play" => {
                 self.playing = !self.playing;
@@ -3497,6 +3497,37 @@ impl Face {
             (Err(EditError::Marker), Some(_)) if taken => self.last_error = Some(String::from("marker-split-here: a marker already sits at the playhead")),
             (Err(e), _) => self.last_error = Some(format!("marker-split-here: {e}")),
             (Ok(()), None) => {}
+        }
+        Some(true)
+    }
+}
+
+// ---- STRIAMARKERJOINHERE (LEDGER SR9587): the marker-join-here word's note and refusals (named tail block) ----
+// `marker-join-here` (the Join Marker Here button) is timeline_core's `EditorState::verb` word (ONE commit); the face
+// reads THE selection rule `EditorState::marker_covering` and the marker at its end before it to word the result: a
+// success is the face `note` (`marker-join-here: <name> now <len>, <next> removed (its name and colour dropped)`, the
+// length by THE tc rule `jump_tc`, with SR9568's ` (the latest of <n> covering markers)` when more than one covers), a
+// refusal is `last_error` (`no range marker covers the playhead`, `no marker starts where <name> ends`, `<next> is a
+// point marker`, `<e>`).
+
+impl Face {
+    /// The `marker-join-here` word through the one dispatch, with its note or refusal; `None` for any other word.
+    fn marker_join_here_verb(&mut self, v: &str) -> Option<bool> {
+        if !timeline_core::editor::marker_join_here_word(v) {
+            return None;
+        }
+        let covering = self.state.marker_covering();
+        let next = covering.as_ref().and_then(|(m, _)| self.state.timeline.marker_at(m.at + m.len).cloned());
+        match (self.state.verb(v).unwrap_or(Err(EditError::Marker)), covering, next) {
+            (Ok(()), Some((m, n)), Some(x)) => {
+                let more = if n > 1 { format!(" (the latest of {n} covering markers)") } else { String::new() };
+                self.note = Some(format!("marker-join-here: {} now {}, {} removed (its name and colour dropped){more}", m.name, self.marker_tc(m.len + x.len), x.name));
+            }
+            (Err(EditError::Marker), None, _) => self.last_error = Some(String::from("marker-join-here: no range marker covers the playhead")),
+            (Err(EditError::Marker), Some((m, _)), None) => self.last_error = Some(format!("marker-join-here: no marker starts where {} ends", m.name)),
+            (Err(EditError::Marker), Some(_), Some(x)) if x.len == 0 => self.last_error = Some(format!("marker-join-here: {} is a point marker", x.name)),
+            (Err(e), _, _) => self.last_error = Some(format!("marker-join-here: {e}")),
+            (Ok(()), _, _) => {}
         }
         Some(true)
     }

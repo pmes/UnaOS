@@ -529,6 +529,7 @@ fn transport() -> TetraNode {
         button("marker-trim-marks", "Trim Markers To Marks"), // STRIAMARKERTRIMMARKS (SR9512): every straddling range marker shortened to the export marks (THE `marker-trim-marks` verb)
         button("marker-trim-here", "Trim Marker Here"), // STRIAMARKERTRIMHERE (SR9529): the range marker covering the playhead ended at the playhead (THE `marker-trim-here` verb)
         button("marker-split-here", "Split Marker Here"), // STRIAMARKERSPLITHERE (SR9568): the range marker covering the playhead cut in two at the playhead (THE `marker-split-here` verb)
+        button("marker-join-here", "Join Marker Here"), // STRIAMARKERJOINHERE (SR9587): the range marker covering the playhead joined with the range marker starting at its end (THE `marker-join-here` verb)
         button("help", "?"), // NLE5DKEYSHELPBUTTON (SR765): the keys help overlay on / off (THE `help` verb, like `?`)
     ])
 }

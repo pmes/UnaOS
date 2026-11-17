@@ -305,7 +305,7 @@ impl EditorState {
 /// NLE6KEYSLABELS (rmbp-ledger B968): `zoom0` puts the zoom back to [`ZOOM_DEFAULT`] (the kernel's `0` key).
 impl EditorState {
     pub fn verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
-        let ph = self.playhead; if let Some(r) = self.marker_split_here_verb(v) { return Some(r); } if let Some(r) = self.marker_trim_here_verb(v) { return Some(r); } if let Some(r) = self.size_verb(v) { return Some(r); } if let Some(r) = self.look_verb(v) { return Some(r); } if let Some(r) = self.marker_verb(v) { return Some(r); } if let Some(r) = self.jump_verb(v) { return Some(r); } if let Some(r) = self.marker_style_verb(v) { return Some(r); } if let Some(r) = self.marker_clips_verb(v) { return Some(r); } if let Some(r) = self.marker_selection_verb(v) { return Some(r); } if let Some(r) = self.marker_clear_marks_verb(v) { return Some(r); } if let Some(r) = self.marker_keep_marks_verb(v) { return Some(r); } if let Some(r) = self.marker_trim_marks_verb(v) { return Some(r); } // STRIAMARKERSPLITHERE (SR9568): `marker-split-here` (file tail); STRIAMARKERTRIMMARKS (SR9512): `marker-trim-marks` (file tail); STRIAMARKERKEEPMARKS (SR9479): `marker-keep-marks` (file tail); STRIAMARKERCLEARMARKS (SR9457): `marker-clear-marks` (file tail); STRIAMARKERSELECTION (SR9418): `marker-selection` (file tail); STRIAMARKERCLIPS (SR9396): `marker-clips` (file tail); STRIAMARKERJUMPKEYSNEXT (SR984): `marker colour` / `marker range` (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` (file tail); NLESIZEPOLICYUI (SR402): the `size` words (file tail)
+        let ph = self.playhead; if let Some(r) = self.marker_join_here_verb(v) { return Some(r); } if let Some(r) = self.marker_split_here_verb(v) { return Some(r); } if let Some(r) = self.marker_trim_here_verb(v) { return Some(r); } if let Some(r) = self.size_verb(v) { return Some(r); } if let Some(r) = self.look_verb(v) { return Some(r); } if let Some(r) = self.marker_verb(v) { return Some(r); } if let Some(r) = self.jump_verb(v) { return Some(r); } if let Some(r) = self.marker_style_verb(v) { return Some(r); } if let Some(r) = self.marker_clips_verb(v) { return Some(r); } if let Some(r) = self.marker_selection_verb(v) { return Some(r); } if let Some(r) = self.marker_clear_marks_verb(v) { return Some(r); } if let Some(r) = self.marker_keep_marks_verb(v) { return Some(r); } if let Some(r) = self.marker_trim_marks_verb(v) { return Some(r); } // STRIAMARKERJOINHERE (SR9587): `marker-join-here` (file tail); STRIAMARKERSPLITHERE (SR9568): `marker-split-here` (file tail); STRIAMARKERTRIMMARKS (SR9512): `marker-trim-marks` (file tail); STRIAMARKERKEEPMARKS (SR9479): `marker-keep-marks` (file tail); STRIAMARKERCLEARMARKS (SR9457): `marker-clear-marks` (file tail); STRIAMARKERSELECTION (SR9418): `marker-selection` (file tail); STRIAMARKERCLIPS (SR9396): `marker-clips` (file tail); STRIAMARKERJUMPKEYSNEXT (SR984): `marker colour` / `marker range` (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` (file tail); NLESIZEPOLICYUI (SR402): the `size` words (file tail)
         Some(match v {
             "prev" => {
                 self.nudge(-1);
@@ -2209,5 +2209,100 @@ mod striamarkersplithere_tests {
         let mut s = EditorState::new(tl);
         assert_eq!(s.marker_trim_marks(), Ok((1, 0)));
         assert_eq!(cells(&s), alloc::vec![(10, 20, alloc::string::String::from("E"), 5)]);
+    }
+}
+
+// ---- STRIAMARKERJOINHERE (LEDGER SR9587): marker-join-here joins the covering range marker with the range marker at its end (named tail block) ----
+// `marker-join-here` is the inverse of SR9568's split: the range marker covering the playhead (THE read fn
+// `EditorState::marker_covering`) and the range marker that starts exactly where it ends become ONE marker keeping the
+// first's start, name and colour and running to the second's end. The second is removed by THE unmark op
+// `Timeline::unmark`, the first lengthened by THE range op `Timeline::range_marker`, on one working value, then ONE
+// `commit`; the second's name and colour are dropped. Refused `EditError::Marker`, nothing committed: none covers, no
+// marker starts at its end, the marker there is a point marker.
+
+/// STRIAMARKERJOINHERE (SR9587): `marker-join-here` (trimmed).
+pub fn marker_join_here_word(v: &str) -> bool {
+    v.trim() == "marker-join-here"
+}
+
+impl EditorState {
+    /// STRIAMARKERJOINHERE (SR9587): the covering range marker joined with the range marker starting at its end (ONE
+    /// commit). Refused `EditError::Marker`: none covers, no marker starts at its end, or that one is a point marker.
+    pub fn marker_join_here(&mut self) -> Result<(), EditError> {
+        let (m, _) = self.marker_covering().ok_or(EditError::Marker)?;
+        let end = m.at + m.len;
+        let next = self.timeline.marker_at(end).cloned().ok_or(EditError::Marker)?;
+        if next.len == 0 {
+            return Err(EditError::Marker);
+        }
+        let tl = self.timeline.unmark(end).ok_or(EditError::Marker)?;
+        let tl = tl.range_marker(m.at, m.len + next.len).ok_or(EditError::Marker)?;
+        self.commit(tl);
+        Ok(())
+    }
+    /// STRIAMARKERJOINHERE (SR9587): the word of [`EditorState::verb`]; `None` for any other word.
+    fn marker_join_here_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
+        if !marker_join_here_word(v) {
+            return None;
+        }
+        Some(self.marker_join_here())
+    }
+}
+
+#[cfg(test)]
+mod striamarkerjoinhere_tests {
+    use super::*;
+    use crate::{Kind, Timeline};
+
+    fn cells(s: &EditorState) -> Vec<(i64, i64, alloc::string::String, u8)> {
+        s.timeline.markers.iter().map(|m| (m.at, m.len, m.name.clone(), m.colour)).collect()
+    }
+
+    /// STRIAMARKERJOINHERE M3: B 5..8 colour 3 and C 8..15 colour 4, playhead 6 -> B 5..15 colour 3, C gone, ONE undo
+    /// step, undo restores; a split at 8 then a join at 6 gives back the original markers (start, length, name, colour).
+    #[test]
+    fn striamarkerjoinhere_joins_once() {
+        let mut tl = Timeline::new(25);
+        tl.add_track(Kind::Video);
+        let tl = tl.mark(0, "A").unwrap().mark(5, "B").unwrap().range_marker(5, 3).unwrap().colour_marker(5, 3).unwrap().mark(8, "C").unwrap().range_marker(8, 7).unwrap().colour_marker(8, 4).unwrap();
+        let mut s = EditorState::new(tl);
+        s.playhead = 6;
+        let tl0 = s.timeline.clone();
+        let depth = s.undo_depth();
+        assert_eq!(s.verb("marker-join-here"), Some(Ok(())));
+        assert_eq!(cells(&s), alloc::vec![(0, 0, alloc::string::String::from("A"), 0), (5, 10, alloc::string::String::from("B"), 3)]);
+        assert_eq!(s.undo_depth(), depth + 1);
+        assert!(s.undo());
+        assert_eq!(s.timeline, tl0);
+        let mut tl = Timeline::new(25);
+        tl.add_track(Kind::Video);
+        let tl = tl.mark(0, "A").unwrap().mark(5, "B").unwrap().range_marker(5, 10).unwrap().colour_marker(5, 2).unwrap();
+        let mut s = EditorState::new(tl);
+        let orig = cells(&s);
+        s.playhead = 8;
+        assert_eq!(s.marker_split_here(), Ok(()));
+        assert_ne!(cells(&s), orig);
+        s.playhead = 6;
+        assert_eq!(s.marker_join_here(), Ok(()));
+        assert_eq!(cells(&s), orig, "split then join gives back the same markers");
+    }
+
+    /// STRIAMARKERJOINHERE M3: no cover, nothing at the covering end (a one-tick gap), and a point marker at the end all
+    /// refuse `Marker` and commit nothing; the word is exact and trimmed.
+    #[test]
+    fn striamarkerjoinhere_refusals() {
+        let mut tl = Timeline::new(25);
+        tl.add_track(Kind::Video);
+        let tl = tl.mark(2, "P").unwrap().mark(5, "B").unwrap().range_marker(5, 5).unwrap().mark(10, "Q").unwrap().mark(20, "D").unwrap().range_marker(20, 5).unwrap().mark(26, "E").unwrap().range_marker(26, 4).unwrap();
+        let mut s = EditorState::new(tl);
+        let depth = s.undo_depth();
+        for ph in [2, 15, 30, 7, 22] {
+            s.playhead = ph;
+            assert_eq!(s.marker_join_here(), Err(EditError::Marker), "{ph}");
+        }
+        assert_eq!(s.verb("marker-join-here"), Some(Err(EditError::Marker)));
+        assert_eq!(s.undo_depth(), depth, "no refusal commits");
+        assert!(marker_join_here_word(" marker-join-here ") && !marker_join_here_word("marker-join-here x") && !marker_join_here_word("marker-join"));
+        assert_eq!(s.verb("marker-join"), None, "not an editor word");
     }
 }

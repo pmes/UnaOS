@@ -4561,3 +4561,49 @@ fn striamarkersplithere_face_splits_and_notes() {
     assert_eq!(got, vec![(5, 10), (7, 2), (9, 8)]);
     println!("striamarkersplithere: three refusals by name, 8 -> B 3 ticks and M1 7 ticks, undo; two covering 9 -> C cut");
 }
+
+// ---- STRIAMARKERJOINHERE (LEDGER SR9587): marker-join-here joins the covering range marker with the range marker at its end (named tail block) ----
+
+/// `marker-join-here` through `Face::verb` joins the range marker covering the playhead with the range marker starting
+/// at its end in ONE undo step and words the joined length by the tc rule; no cover, nothing at the end and a point
+/// marker at the end are refused by name; a split then a join gives back the original markers. The word sits before
+/// `help` in VERBS.
+#[test]
+fn striamarkerjoinhere_face_joins_and_notes() {
+    let help = VERBS.iter().position(|v| *v == "help").unwrap();
+    let i = VERBS.iter().position(|x| *x == "marker-join-here").expect("marker-join-here is a VERBS word");
+    assert!(i < help, "marker-join-here before help");
+    let (tl, src) = synth_fixture();
+    let tl = tl.mark(5, "B").unwrap().range_marker(5, 3).unwrap().colour_marker(5, 2).unwrap().mark(8, "C").unwrap().range_marker(8, 7).unwrap().colour_marker(8, 4).unwrap().mark(15, "P").unwrap().mark(20, "D").unwrap().range_marker(20, 4).unwrap();
+    let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+    assert!(f.verb("marker-join-here"));
+    assert_eq!(f.last_error.take().as_deref(), Some("marker-join-here: no range marker covers the playhead"));
+    f.state.seek(21);
+    assert!(f.verb("marker-join-here"));
+    assert_eq!(f.last_error.take().as_deref(), Some("marker-join-here: no marker starts where D ends"));
+    f.state.seek(10);
+    assert!(f.verb("marker-join-here"));
+    assert_eq!(f.last_error.take().as_deref(), Some("marker-join-here: P is a point marker"));
+    f.state.seek(6);
+    let tl0 = f.state.timeline.clone();
+    let depth = f.state.undo_depth();
+    assert!(f.verb("marker-join-here"));
+    assert_eq!(f.last_error.take(), None);
+    assert_eq!(f.note.take().as_deref(), Some("marker-join-here: B now 00:00:00:10, C removed (its name and colour dropped)"));
+    let got: Vec<(i64, i64, String, u8)> = f.state.timeline.markers.iter().map(|m| (m.at, m.len, m.name.clone(), m.colour)).collect();
+    assert_eq!(got, vec![(5, 10, String::from("B"), 2), (15, 0, String::from("P"), 0), (20, 4, String::from("D"), 0)]);
+    assert_eq!(f.state.undo_depth(), depth + 1);
+    assert!(f.verb("undo"));
+    assert_eq!(f.state.timeline, tl0);
+    let (tl, src) = synth_fixture();
+    let tl = tl.mark(5, "B").unwrap().range_marker(5, 10).unwrap().colour_marker(5, 3).unwrap();
+    let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+    let orig = f.state.timeline.markers.clone();
+    f.state.seek(8);
+    assert!(f.verb("marker-split-here"));
+    f.state.seek(7);
+    assert!(f.verb("marker-join-here"));
+    assert_eq!(f.note.take().as_deref(), Some("marker-join-here: B now 00:00:00:10, M1 removed (its name and colour dropped)"));
+    assert_eq!(f.state.timeline.markers, orig, "split then join: name, colour, start and length all equal");
+    println!("striamarkerjoinhere: three refusals by name, 6 -> B 10 ticks and C removed, undo; split at 8 then join at 7 gives back B 5..15");
+}
