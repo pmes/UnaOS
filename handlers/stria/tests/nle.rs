@@ -4194,8 +4194,56 @@ fn striacliplistall_empty_and_refusals() {
     let (tl, src) = synth_fixture();
     let mut face = nlefaceexport_face(tl, src);
     assert!(face.verb("clip-list foo"));
-    assert_eq!((face.last_error.take().as_deref(), face.note.as_deref()), (Some("clip-list: 'foo' is not all"), None));
+    assert_eq!((face.last_error.take().as_deref(), face.note.as_deref()), (Some("clip-list: 'foo' is not all or reel <name>"), None)); // STRIACLIPLISTREEL (SR9595): the refusal names the form
     assert!(face.verb("clip-list all x"));
-    assert_eq!((face.last_error.take().as_deref(), face.note.as_deref()), (Some("clip-list: 'all x' is not all"), None));
+    assert_eq!((face.last_error.take().as_deref(), face.note.as_deref()), (Some("clip-list: 'all x' is not all or reel <name>"), None)); // STRIACLIPLISTREEL (SR9595): the refusal names the form
     println!("striacliplistall: refusals name the argument");
+}
+
+// ---- STRIACLIPLISTREEL (LEDGER SR9595): clip-list reel <name> filters the all walk by reel (named tail block) ----
+
+#[test]
+fn striacliplistreel_reel() {
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl, src);
+    let (tl, set, marks, depth, dirty, ph) = (face.state.timeline.clone(), face.state.set.clone(), face.state.timeline.marks, face.state.undo_depth(), face.dirty(), face.state.playhead);
+    assert!(face.verb("clip-list reel B"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("clip-list reel B: 2 clips: V1: B 00:00:00:10; A1: B 00:00:00:10")), "only B's clips, every track");
+    assert_eq!((&face.state.timeline, &face.state.set, face.state.selection, face.state.timeline.marks, face.state.undo_depth(), face.dirty(), face.state.playhead), (&tl, &set, None, marks, depth, dirty, ph), "a view word");
+    assert!(face.verb("clip-list reel A"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("clip-list reel A: 4 clips: V1: [A 00:00:00:00], A 00:00:01:00; A1: [A 00:00:00:00], A 00:00:01:00")), "the clip under the playhead bracketed");
+    assert!(face.verb("clip-list all"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("clip-list all: 6 clips: V1: [A 00:00:00:00], B 00:00:00:10, A 00:00:01:00; A1: [A 00:00:00:00], B 00:00:00:10 ..")), "the all note unchanged");
+    let (mut tl, src) = synth_fixture();
+    let b2 = tl.add_source("B 2", 50);
+    tl.tracks[0].clips[2].src = b2;
+    let mut face = nlefaceexport_face(tl, src);
+    assert!(face.verb("clip-list reel   B 2  "));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("clip-list reel B 2: 1 clip: V1: B 2 00:00:01:00")), "trimmed, the inner space kept");
+    assert!(face.verb("clip-list reel B  2"));
+    assert_eq!(face.last_error.take().as_deref(), Some("clip-list: no source named B  2"), "the inner spaces are the name's");
+    println!("striacliplistreel: {:?}", face.note);
+}
+
+#[test]
+fn striacliplistreel_refusals() {
+    let (mut tl, src) = synth_fixture();
+    let b = tl.source_by_reel("B").unwrap().id;
+    for tr in tl.tracks.iter_mut() {
+        tr.clips.retain(|c| c.src != b);
+    }
+    let mut face = nlefaceexport_face(tl, src);
+    assert!(face.verb("clip-list reel B"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("clip-list reel B: no clip")), "a reel with no clip");
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl, src);
+    assert!(face.verb("clip-list reel"));
+    assert_eq!((face.last_error.take().as_deref(), face.note.as_deref()), (Some("clip-list: reel needs a name"), None));
+    assert!(face.verb("clip-list reel C"));
+    assert_eq!((face.last_error.take().as_deref(), face.note.as_deref()), (Some("clip-list: no source named C"), None));
+    assert!(face.verb("clip-list reel b"));
+    assert_eq!((face.last_error.take().as_deref(), face.note.as_deref()), (Some("clip-list: no source named b"), None), "case-sensitive");
+    assert!(face.verb("clip-list reelx"));
+    assert_eq!((face.last_error.take().as_deref(), face.note.as_deref()), (Some("clip-list: 'reelx' is not all or reel <name>"), None));
+    println!("striacliplistreel: refusals name the reel");
 }

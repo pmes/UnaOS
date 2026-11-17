@@ -186,6 +186,7 @@ fn token(face: &Face, tok: &str) -> Option<Vec<SMessage>> {
         ["wheel", n] => SMessage::BrowserScroll(0.0, -nle_face::WHEEL_STEP * px(n)?, 0),
         [v] if nle_face::VERBS.contains(v) => SMessage::Input { target: SURFACE.into(), text: v.to_string() },
         [w @ ("kind" | "ease" | "clip-pick" | "clip-list"), arg] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {arg}") }, // NLETRANSITIONFACE (SR691): `kind:W007`, `ease:in`; STRIACLIPPICK (SR9509): `clip-pick:<n>`; STRIACLIPLISTALL (SR9582): `clip-list:all`
+        ["clip-list", "reel", name] => SMessage::Input { target: SURFACE.into(), text: format!("clip-list reel {name}") }, // STRIACLIPLISTREEL (SR9595): `clip-list:reel:B`, the third part the reel name
         ["help"] => SMessage::Input { target: SURFACE.into(), text: "help".into() }, // NLE5DKEYSHELP (SR744) / NLE5DKEYSHELPBUTTON (SR765): the keys help word and button
         _ => return None,
     };
@@ -1161,5 +1162,26 @@ mod striacliplistall_tests {
         assert!(errors.is_empty(), "{errors:?}");
         assert!(f.note.as_deref().is_some_and(|n| n.starts_with("clip-list all: 6 clips: V1: [A")), "{:?}", f.note);
         assert_eq!((f.state.undo_depth(), f.dirty(), f.state.selection), (0, false, None), "a view word");
+    }
+}
+
+// ---- STRIACLIPLISTREEL (LEDGER SR9595): `clip-list:reel:<name>` through `--do` (named tail block) ----
+#[cfg(test)]
+mod striacliplistreel_tests {
+    use super::*;
+
+    /// `--do clip-list:reel:B` reaches the reel note through the guarded arm with no error and no undo step; a bare
+    /// `clip-list:reel` refuses for the missing name.
+    #[test]
+    fn striacliplistreel_do_reel() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let errors = drive(&mut f, "clip-list:reel:B");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!((f.last_error.take(), f.note.as_deref()), (None, Some("clip-list reel B: 2 clips: V1: B 00:00:00:10; A1: B 00:00:00:10")));
+        assert_eq!((f.state.undo_depth(), f.dirty(), f.state.selection), (0, false, None), "a view word");
+        let errors = drive(&mut f, "clip-list:reel");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(f.last_error.take().as_deref(), Some("clip-list: reel needs a name"));
     }
 }
