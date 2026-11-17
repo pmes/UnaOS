@@ -237,7 +237,7 @@ impl Face {
     }
     /// A transport verb ([`VERBS`]); false for any other word.
     pub fn verb(&mut self, v: &str) -> bool {
-        if let Some(r) = self.opacity_key_word(v) { return r; } if let Some(r) = self.opacity_word(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } // STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` and their note (file tail); STRIAOPACITYFACE (SR898): the opacity step words name the percent (file tail); NLEHOSTSAVE (SR677): the save verb (file tail)
+        if let Some(r) = self.label_word(v) { return r; } if let Some(r) = self.opacity_key_word(v) { return r; } if let Some(r) = self.opacity_word(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } // STRIACLIPLABELMORE (SR9227): the label words and their note (file tail); STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` and their note (file tail); STRIAOPACITYFACE (SR898): the opacity step words name the percent (file tail); NLEHOSTSAVE (SR677): the save verb (file tail)
         let r = match v {
             "play" => {
                 self.playing = !self.playing;
@@ -389,6 +389,7 @@ pub const KEYS: &[(&str, &str)] = &[
     ("Ctrl+Shift+greater", "slide+10"),
     ("Meta+Shift+greater", "slide+10"),
     ("8", "opacity-"), ("9", "opacity+"), // STRIAOPACITYMORE (SR958): 8 / 9 (text keys) step the selection's opacity through the VERBS words
+    ("N", "label"), // STRIACLIPLABELMORE (SR9227): N (Shift+n, text) steps the selection's colour label through the VERBS word
     ("?", "help"), // NLE5DKEYSHELP (SR744): `?` (Shift+/, text) shows the keys help over the timeline band (file tail)
 ];
 /// The wheel delta one zoom step takes (the AppKit surface sends 3 per notch).
@@ -2359,7 +2360,7 @@ impl Face {
         let c = self.hover_dwelt().and_then(|(t, i)| self.state.timeline.tracks.get(t)?.clips.get(i).copied()).or_else(|| self.state.selected())?;
         let s = self.sources.summary(c.src)?;
         let name = self.state.timeline.source(c.src).map_or_else(|| c.src.0.to_string(), |x| x.reel.clone());
-        Some(format!("{name}: {s}"))
+        Some(format!("{name}{}: {s}", label_tag(&c))) // STRIACLIPLABELMORE (SR9227): a labelled clip names its label (file tail)
     }
     /// The face's message line: the last error while one stands, else [`Face::reel_line`].
     pub fn message_text(&self) -> Option<String> {
@@ -2606,6 +2607,7 @@ pub const HELP: &[(&str, &str)] = &[
     ("slide-10", "slide the clip 10 frames earlier"),
     ("slide+10", "slide the clip 10 frames later"),
     ("opacity-", "selection 10 % more transparent"), ("opacity+", "selection 10 % more opaque"), // STRIAOPACITYMORE (SR958)
+    ("label", "step the selection's colour label"), // STRIACLIPLABELMORE (SR9227)
     ("help", "show / hide this help"),
 ];
 /// NLE5DKEYSHELP (SR744): the help's inset from the band's top and left (px).
@@ -3172,4 +3174,32 @@ impl Face {
         }
         Some(true)
     }
+}
+
+// ---- STRIACLIPLABELMORE (LEDGER SR9227): the label words' note and the reel line's label tag (named tail block) ----
+// `label [<w>]` / `select-label [<w>]` go through timeline_core's ONE verb dispatch; a success is the face note
+// timeline_core's `EditorState::label_note` writes (`label: red on 2 clips`, `select-label: 3 clips of red`), a refusal
+// `<word>: <EditError>` in `last_error`. The reel line names a labelled clip's label (` [red]`; nothing when unlabelled).
+
+impl Face {
+    /// STRIACLIPLABELMORE: a label word through the one dispatch, its note on the message line; `None` for any other word.
+    fn label_word(&mut self, v: &str) -> Option<bool> {
+        let word = v.split_ascii_whitespace().next()?;
+        if !matches!(word, "label" | "select-label") {
+            return None;
+        }
+        match self.state.verb(v).unwrap_or(Err(EditError::Label)) {
+            Ok(()) => {
+                self.last_error = None;
+                self.note = self.state.label_note(v);
+            }
+            Err(e) => self.last_error = Some(format!("{v}: {e}")),
+        }
+        Some(true)
+    }
+}
+
+/// STRIACLIPLABELMORE: the reel line's tag for `c`'s label: ` [<name>]`, empty for an unlabelled clip.
+fn label_tag(c: &timeline_core::Clip) -> String {
+    if c.label == 0 { String::new() } else { format!(" [{}]", timeline_core::clip_label_name(c.label)) }
 }

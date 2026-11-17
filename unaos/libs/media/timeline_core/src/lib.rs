@@ -386,6 +386,7 @@ pub enum EditError {
     /// STRIAOPACITYKEYS (SR9048): no selected video clip under the playhead, a clip already at the most opacity points, or no point to clear there.
     OpacityKey,
     Label, // STRIACLIPLABEL (SR9203): a label word that names no `CLIP_LABELS` colour (or a label past them) (file tail)
+    NoLabel, // STRIACLIPLABELMORE (SR9227): a bare `select-label` with an unlabelled primary clip (file tail)
 }
 
 impl core::fmt::Display for EditError {
@@ -409,6 +410,7 @@ impl core::fmt::Display for EditError {
             EditError::Opacity => "opacity is a percent 0..=100, and video only",
             EditError::OpacityKey => "no opacity key here: a selected video clip under the playhead, at most 8 keys",
             EditError::Label => "no such label (none, orange, red, yellow, green, cyan, blue, purple, pink, or 0..=8)", // STRIACLIPLABEL (SR9203)
+            EditError::NoLabel => "the selected clip has no label", // STRIACLIPLABELMORE (SR9227)
         })
     }
 }
@@ -1811,4 +1813,13 @@ impl Timeline {
         tl.validate()?;
         Ok(tl)
     }
+}
+
+// ---- STRIACLIPLABELMORE (LEDGER SR9227): the name a label index reads as (named tail block) ----
+// The inverse of [`clip_label`]: the editor's note, the host face's reel line and the stria-view witness name a label
+// through this one fn.
+
+/// STRIACLIPLABELMORE: label `label`'s [`CLIP_LABELS`] name; `"none"` for 0 (or a label past the palette).
+pub fn clip_label_name(label: u8) -> &'static str {
+    usize::from(label).checked_sub(1).and_then(|i| CLIP_LABELS.get(i)).copied().unwrap_or("none")
 }

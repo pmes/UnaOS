@@ -253,7 +253,7 @@ fn witness(c: &Cli, mut face: Face) -> i32 {
     let clip = st.selected().map(|c| format!("\"{}:{}:{}\"", c.at, c.src_in, c.src_out)).unwrap_or_else(|| "null".into());
     let err = errors.join("; ").replace('"', "'");
     let meters = meters_json(c, &face) + &help_json(&face); // NLE5DKEYSHELP (SR744): `"help":true` while the keys help shows (file tail)
-    let presses = presses_json(c, &presses); let export = export_json(&face) + &range_json(&face) + &reel_json(&face); // NLEFACEEXPORT (SR694): the running export's reading (file tail); NLE5DEXPORTRANGE (SR717): the marks' range (file tail); STRIAINFOREEL (SR743): the selected reel (file tail)
+    let presses = presses_json(c, &presses); let export = export_json(&face) + &range_json(&face) + &reel_json(&face) + &label_json(&face); // STRIACLIPLABELMORE (SR9227): the primary clip's label (file tail); NLEFACEEXPORT (SR694): the running export's reading (file tail); NLE5DEXPORTRANGE (SR717): the marks' range (file tail); STRIAINFOREEL (SR743): the selected reel (file tail)
     println!(
         "{{\"playhead\":{},\"tracks\":{},\"clips\":{},\"selection\":{sel},\"clip\":{clip},\"playing\":{},\"rate\":{},\"undo\":{},\"zoom\":{},\"w\":{width},\"h\":{height},\"fnv\":\"{:016x}\",\"errors\":\"{err}\",\"set\":{},\"transition\":{},\"dirty\":{}{meters}{presses}{fnvs}{export}{}}}",
         st.playhead,
@@ -955,5 +955,38 @@ mod striaopacitykeysface_tests {
         assert_eq!(face.message_text().as_deref(), Some("opacity key cleared at 12"));
         assert_eq!(face.state.selected().map(|c| c.opacity_keys.is_empty()), Some(true));
         println!("striaopacitykeysface: buttons {:?}", &ids[n - 3..]);
+    }
+}
+
+// ---- STRIACLIPLABELMORE (LEDGER SR9227): the witness's `"label"` field (named tail block) ----
+/// The witness's `"label"` field: the PRIMARY selected clip's label name, only while that clip is labelled (the default
+/// line unchanged).
+fn label_json(face: &Face) -> String {
+    face.state.selected().filter(|c| c.label != 0).map(|c| format!(",\"label\":\"{}\"", timeline_core::clip_label_name(c.label))).unwrap_or_default()
+}
+
+#[cfg(test)]
+mod striacliplabelmore_tests {
+    use super::*;
+
+    /// `at:12:0,label:red` labels the clicked clip: the field reads `"label":"red"`, the note names it, the reel line carries
+    /// ` [red]`; `label:none` takes the field away again.
+    #[test]
+    fn striacliplabelmore_witness_label_field() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        assert_eq!(label_json(&face), "");
+        let errors = drive(&mut face, "at:12:0");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(label_json(&face), "", "an unlabelled clip has no field");
+        let errors = drive(&mut face, "label:red");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(label_json(&face), ",\"label\":\"red\"");
+        assert_eq!(face.message_text().as_deref(), Some("label: red on 1 clip"));
+        assert!(reel_json(&face).starts_with(",\"reel\":\"B [red]: "), "{}", reel_json(&face));
+        let errors = drive(&mut face, "label:none");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(label_json(&face), "");
+        println!("striacliplabelmore witness: label:red -> \"label\":\"red\", label:none -> absent");
     }
 }
