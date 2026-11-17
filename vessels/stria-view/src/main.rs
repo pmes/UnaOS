@@ -524,6 +524,7 @@ fn transport() -> TetraNode {
         button("select-view", "Select View"), // STRIASELECTVIEW (SR9473): the clips wholly in view selected (THE `select-view` verb, view only)
         button("view-selection", "View Selection"), // STRIAVIEWSELECTION (SR9490): the selection brought into view, playhead kept (THE `view-selection` verb, view only)
         button("view-marks", "View Marks"), // STRIAVIEWMARKS (SR9523): the in .. out marks brought into view, playhead kept (THE `view-marks` verb, view only)
+        button("view-playhead", "View Playhead"), // STRIAVIEWPLAYHEAD (SR9537): the view paged to the playhead (THE `view-playhead` verb, view only)
         button("help", "?"), // NLE5DKEYSHELPBUTTON (SR765): the keys help overlay on / off (THE `help` verb, like `?`)
     ])
 }
@@ -1196,5 +1197,35 @@ mod striaviewmarks_tests {
         assert_eq!(face.note.as_deref(), Some("view-marks: showing 00:00:01:00 .. 00:00:01:09"));
         assert_eq!((face.layout().t0, face.state.playhead, face.state.undo_depth(), face.dirty()), (25, 0, 0, false));
         println!("striaviewmarks: button -> {:?}", face.note);
+    }
+}
+
+// ---- STRIAVIEWPLAYHEAD (LEDGER SR9537): the `View Playhead` button (named tail block) ----
+
+#[cfg(test)]
+mod striaviewplayhead_tests {
+    use super::*;
+
+    /// `View Playhead` sits before help and fires `view-playhead`: at 32 px per tick with the marks at [25,35),
+    /// `view-marks` pages to 25 and the button pages back to the playhead at 0, no error.
+    #[test]
+    fn striaviewplayhead_button() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut st = EditorState::new(tl);
+        st.timeline.marks = (Some(25), Some(35));
+        let mut face = Face::new(st, src, (320, 160), PixelOrder::Rgba, false);
+        let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
+        let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
+        let pos = |w: &str| ids.iter().position(|i| i == w);
+        assert!(pos("view-playhead").is_some_and(|i| Some(i) < pos("help")));
+        face.state.zoom = 32;
+        let errors = drive(&mut face, "view-marks");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.layout().t0, 25);
+        let errors = drive(&mut face, "view-playhead");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.note.as_deref(), Some("view-playhead: showing 00:00:00:00 .. 00:00:00:09"));
+        assert_eq!((face.layout().t0, face.state.playhead, face.state.undo_depth(), face.dirty()), (0, 0, 0, false));
+        println!("striaviewplayhead: button -> {:?}", face.note);
     }
 }
