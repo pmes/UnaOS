@@ -7398,7 +7398,7 @@ impl EditorState {
 impl EditorState {
     /// Toggle the lock of the selected clip's track (`None`) or of the track `label` names (one commit).
     pub fn track_lock(&mut self, label: Option<&str>) -> Result<(), EditError> {
-        let track = match label {
+        if let Some(r) = self.track_lock_many(label) { return r; } let track = match label { // STRIATRACKLOCKALL (SR9226): `all` / `none` / `others` (file tail)
             None => self.selection.ok_or(EditError::NoTrack)?.0,
             Some(w) => edl::track_of(&self.timeline, w).ok_or(EditError::NoTrack)?,
         };
@@ -8014,5 +8014,39 @@ impl EditorState {
             }),
             _ => None,
         }
+
+// ---- STRIATRACKLOCKALL (LEDGER SR9226): track-lock all / none / others (named tail block) ----
+// The parent's `track_lock` takes three more labels (none of them a channel word): `all` locks every track, `none` unlocks
+// every track, `others` locks every track but the selected clip's track and unlocks that one (the sync-lock before a ripple;
+// nothing selected: `EditError::NoTrack`). Every changed flag goes through `Timeline::set_track_lock` and ONE `commit` (one
+// undo step); when no flag changes there is NO commit (no undo step, nothing dirtied).
+impl EditorState {
+    /// The `all` / `none` / `others` labels of [`EditorState::track_lock`]; `None` for any other label.
+    fn track_lock_many(&mut self, label: Option<&str>) -> Option<Result<(), EditError>> {
+        let keep = match label? {
+            "all" | "none" => None,
+            "others" => match self.selection {
+                Some((t, _)) => Some(t),
+                None => return Some(Err(EditError::NoTrack)),
+            },
+            _ => return None,
+        };
+        let on = label != Some("none");
+        let mut tl = self.timeline.clone();
+        let mut changed = false;
+        for t in 0..self.timeline.tracks.len() {
+            let want = if keep == Some(t) { false } else { on };
+            if self.timeline.tracks[t].locked != want {
+                tl = match tl.set_track_lock(t, want) {
+                    Ok(v) => v,
+                    Err(e) => return Some(Err(e)),
+                };
+                changed = true;
+            }
+        }
+        if !changed {
+            return Some(Ok(()));
+        }
+        Some(self.commit(tl))
     }
 }

@@ -1047,4 +1047,41 @@ fn striacliplabel_round_trip_and_refusals() {
         assert_eq!(edl::parse(&format!("{head}{v}* UNA LABEL {bad}\n"), 25), Err(EdlError::Syntax { line: 4 }), "{bad:?}");
     }
     assert_eq!(edl::parse(&format!("{head}{a}* UNA LABEL Pink\n"), 25).unwrap().tracks[0].clips[0].label, 8, "audio clips take labels");
+
+// ---- STRIATRACKLOCKALL (LEDGER SR9226): `track-lock all / none / others` through the parent's one fn and one commit (named tail block) ----
+
+/// `all` locks every track as ONE undo step and a second `all` changes nothing (no step); `none` unlocks every track;
+/// `others` on A1's clip locks V1 and V2 and leaves A1 open (an edit there runs, one on V1 is refused `Locked`); `others`
+/// with nothing selected is `NoTrack`; undo steps back through each word.
+#[test]
+fn striatracklockall_all_none_others() {
+    use timeline_core::editor::EditorState;
+    let tl0 = cut();
+    let mut st = EditorState::new(tl0.clone());
+    let flags = |st: &EditorState| st.timeline.tracks.iter().map(|t| t.locked).collect::<Vec<_>>();
+    assert_eq!(st.verb("track-lock others"), Some(Err(EditError::NoTrack)), "nothing selected");
+    assert_eq!(st.verb("track-lock none"), Some(Ok(())));
+    assert_eq!(st.undo_depth(), 0, "nothing to unlock: no commit");
+    assert_eq!(st.verb("track-lock all"), Some(Ok(())));
+    assert_eq!((flags(&st), st.undo_depth()), (vec![true, true, true], 1));
+    assert_eq!(st.verb("track-lock all"), Some(Ok(())));
+    assert_eq!(st.undo_depth(), 1, "already all locked: no commit");
+    assert_eq!(st.verb("track-lock none"), Some(Ok(())));
+    assert_eq!((flags(&st), st.undo_depth()), (vec![false, false, false], 2));
+    st.select(2, 1).unwrap();
+    assert_eq!(st.verb("track-lock others"), Some(Ok(())));
+    assert_eq!((flags(&st), st.undo_depth()), (vec![true, true, false], 3));
+    assert_eq!(st.verb("delete"), Some(Ok(())), "the open track edits");
+    st.select(0, 0).unwrap();
+    let before = st.timeline.clone();
+    assert_eq!(st.verb("delete"), Some(Err(EditError::Locked)));
+    assert_eq!(st.timeline, before);
+    st.select(2, 0).unwrap();
+    assert_eq!(st.verb("track-lock all"), Some(Ok(())));
+    assert_eq!(flags(&st), vec![true, true, true]);
+    assert_eq!(st.verb("track-lock others"), Some(Ok(())), "others unlocks the selected track");
+    assert_eq!(flags(&st), vec![true, true, false]);
+    while st.undo() {}
+    assert_eq!(st.timeline, tl0, "undo steps back through every word");
+    println!("striatracklockall: all / none / others one step each, none when nothing changes");
 }

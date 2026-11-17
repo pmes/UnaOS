@@ -20054,4 +20054,37 @@ fn striabinsort_bare_sort_cycles_bare_filter_clears() {
     assert!(face.verb("bin-filter"));
     assert!(face.bin_view().is_default(), "bare clears");
     assert!(face.last_error.is_none(), "{:?}", face.last_error);
+
+// ---- STRIATRACKLOCKALL (LEDGER SR9226): the lock chord, its help row, the note naming the locked tracks (named tail block) ----
+
+/// Ctrl / Cmd+Shift+L are KEYS rows of the bare `track-lock` with a help phrase; the chord on a selected A1 clip locks A1
+/// and the note reads `track-lock: A1 locked` (no error); `all` names V1 A1, `none` reads `no track locked` and a second
+/// `none` adds no undo step; `others` with nothing selected is refused on the error line.
+#[test]
+fn striatracklockall_key_help_and_note() {
+    use stria::nle_face::{EditorState, Face, HELP, KEYS, PixelOrder, help_phrase, synth_fixture};
+    assert!(KEYS.contains(&("Ctrl+Shift+L", "track-lock")) && KEYS.contains(&("Meta+Shift+L", "track-lock")));
+    assert!(HELP.iter().any(|(a, _)| *a == "track-lock"));
+    assert_eq!(help_phrase("track-lock"), "lock / unlock the selected clip's track");
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.select(1, 1).unwrap();
+    assert!(face.on(&bandy::SMessage::BrowserKey("Ctrl+Shift+L".into())));
+    assert_eq!(face.last_error.take(), None);
+    assert!(face.state.timeline.tracks[1].locked && !face.state.timeline.tracks[0].locked);
+    assert_eq!(face.note.as_deref(), Some("track-lock: A1 locked"));
+    assert!(face.verb("track-lock all"));
+    assert_eq!(face.note.as_deref(), Some("track-lock: V1 A1 locked"));
+    assert!(face.verb("track-lock none"));
+    assert_eq!(face.note.as_deref(), Some("track-lock: no track locked"));
+    let depth = face.state.undo_depth();
+    assert!(face.verb("track-lock none"));
+    assert_eq!(face.state.undo_depth(), depth, "nothing to change: no commit");
+    face.state.selection = None;
+    face.state.set.clear();
+    face.note = None;
+    assert!(face.verb("track-lock others"));
+    assert_eq!(face.last_error.take().as_deref(), Some("track-lock: no such track"));
+    assert_eq!(face.note, None);
+    println!("striatracklockall: Ctrl+Shift+L locks, the note names the locked tracks");
 }
