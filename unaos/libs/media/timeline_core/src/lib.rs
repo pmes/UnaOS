@@ -443,6 +443,8 @@ pub enum EditError {
     NoLabel, // STRIACLIPLABELMORE (SR9227): a bare `select-label` with an unlabelled primary clip (file tail)
     /// STRIACLIPNAME (SR9221): a clip name longer than [`CLIP_NAME_MAX`] bytes or holding a control character.
     Name,
+    /// STRIASNAPSHOT (SR9239): `snapshot-restore` named no kept snapshot (or `snapshot` / `snapshot-restore` named none).
+    Snapshot,
 }
 
 impl core::fmt::Display for EditError {
@@ -483,6 +485,7 @@ impl core::fmt::Display for EditError {
             EditError::NoMarks => "no in or out mark is set", // STRIARAZORKEYS (SR9223)
             EditError::NoLabel => "the selected clip has no label", // STRIACLIPLABELMORE (SR9227)
             EditError::Name => "a clip name is at most 32 bytes of text, no control characters",
+            EditError::Snapshot => "no such snapshot (snapshot <name> keeps one)",
         })
     }
 }

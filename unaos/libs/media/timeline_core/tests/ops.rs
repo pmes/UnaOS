@@ -5383,4 +5383,43 @@ fn striatimelineinfo_counts_and_places() {
     let e = Timeline::new(25).info();
     assert_eq!((e.video, e.audio, e.clips, e.end, e.uses.len()), (0, 0, 0, 0, 0));
     println!("striatimelineinfo: 1 V, 1 A, 3 clips, end 20, uses {:?}", i.uses);
+// ---- STRIASNAPSHOT (LEDGER SR9239): named versions of the timeline inside one session (named tail block) ----
+
+/// `snapshot` keeps the timeline with no undo step; after an edit `snapshot-restore` is ONE undo step back to it and `undo`
+/// returns to the edit; restoring the timeline already shown commits nothing; an unknown name is refused and changes
+/// nothing; a second snapshot of one name replaces it and becomes the newest; past `SNAPSHOT_MAX` the oldest is dropped.
+#[test]
+fn striasnapshot_keep_restore_bound() {
+    use timeline_core::editor::{EditorState, SNAPSHOT_MAX};
+    let (tl, _, _) = base();
+    let mut st = EditorState::new(tl.clone());
+    assert_eq!(st.verb("snapshot  first cut "), Some(Ok(())));
+    assert_eq!((st.undo_depth(), st.snapshot_names()), (0, vec!["first cut"]), "a view word: no undo step");
+    assert_eq!(st.timeline, tl);
+    st.select(0, 0).unwrap();
+    st.seek(5);
+    assert_eq!(st.verb("split"), Some(Ok(())));
+    let edited = st.timeline.clone();
+    assert_ne!(edited, tl);
+    assert_eq!(st.verb("snapshot-restore first cut"), Some(Ok(())));
+    assert_eq!((st.timeline == tl, st.undo_depth()), (true, 2), "one commit");
+    assert_eq!(st.verb("snapshot-restore first cut"), Some(Ok(())));
+    assert_eq!(st.undo_depth(), 2, "nothing changed: no undo step");
+    assert!(st.undo());
+    assert_eq!(st.timeline, edited);
+    assert_eq!(st.verb("snapshot-restore nope"), Some(Err(EditError::Snapshot)));
+    assert_eq!(st.verb("snapshot"), Some(Err(EditError::Snapshot)), "no name");
+    assert_eq!((st.timeline == edited, st.undo_depth()), (true, 1), "a refusal changes nothing");
+    assert_eq!(st.verb("snapshots"), Some(Ok(())));
+    assert_eq!(st.verb("snapshot b"), Some(Ok(())));
+    assert_eq!(st.verb("snapshot first cut"), Some(Ok(())));
+    assert_eq!(st.snapshot_names(), vec!["b", "first cut"], "replaced and newest");
+    assert_eq!(st.verb("snapshot-restore first cut"), Some(Ok(())));
+    assert_eq!(st.timeline, edited, "the replaced version");
+    for i in 0..SNAPSHOT_MAX {
+        st.snapshot(&format!("n{i}")).unwrap();
+    }
+    let names = st.snapshot_names();
+    assert_eq!((names.len(), names[0], names[SNAPSHOT_MAX - 1]), (SNAPSHOT_MAX, "n0", "n15"), "b and first cut dropped, oldest first");
+    println!("striasnapshot: keep (no undo), restore (one undo), same-name replace, bound {SNAPSHOT_MAX}");
 }

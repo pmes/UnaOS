@@ -20641,4 +20641,33 @@ fn striatransitionallmore_face_note_and_track_label() {
     assert_eq!(g.last_error.as_deref(), Some("transition-all: cut at V1 10: transition is longer than a clip's handle"));
     assert_eq!((g.note.as_deref(), g.state.timeline == tl2, g.state.undo_depth()), (None, true, 0));
     println!("striatransitionallmore: face notes gained / lost 1; audio-first refusal names V1 10");
+
+// ---- STRIASNAPSHOT (LEDGER SR9239): the snapshot words on the face, their note (named tail block) ----
+
+/// Typed `snapshot v1` reads the note `snapshot kept: v1` and leaves the document clean (no undo step); after a split
+/// `snapshot-restore v1` reads `snapshot restored: v1` and is one undo step; an unknown name is a refusal naming it in
+/// `last_error`; `snapshots` lists the kept names on the note.
+#[test]
+fn striasnapshot_face_note() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, SURFACE, synth_fixture};
+    let typed = |f: &mut Face, w: &str| f.on(&bandy::SMessage::Input { target: SURFACE.into(), text: w.into() });
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    assert!(typed(&mut face, "snapshot v1"));
+    assert_eq!((face.last_error.take(), face.message_text().as_deref()), (None, Some("snapshot kept: v1")));
+    assert_eq!((face.state.undo_depth(), face.dirty()), (0, false));
+    face.state.select(0, 1).unwrap();
+    face.state.seek(16);
+    assert!(typed(&mut face, "split"));
+    assert!(face.dirty());
+    assert!(typed(&mut face, "snapshot-restore v1"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("snapshot restored: v1")));
+    assert_eq!((face.state.timeline == tl0, face.state.undo_depth()), (true, 2));
+    assert!(typed(&mut face, "snapshot-restore nope"));
+    assert_eq!(face.note, None, "the typed word cleared the old note");
+    assert_eq!(face.last_error.take().as_deref(), Some("snapshot-restore nope: no such snapshot (snapshot <name> keeps one)"));
+    assert!(typed(&mut face, "snapshot v2"));
+    assert!(typed(&mut face, "snapshots"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("snapshots: v1, v2")));
+    println!("striasnapshot: kept -> clean, restored -> one undo step, unknown -> refusal, snapshots -> v1, v2");
 }
