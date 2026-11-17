@@ -154,7 +154,7 @@ pub fn synth_fixture() -> (Timeline, Sources) {
 /// The transport verbs a button (or the headless witness) fires as `SMessage::Input { target: SURFACE, text }`.
 /// NLESIZEPOLICYUI (SR402): `size` cycles the selected clip's reel's size policy (timeline_core's `EditorState::verb`).
 /// NLEHOSTSAVE (SR677): `save` writes the timeline to the document's path through timeline_core's ONE writer.
-pub const VERBS: [&str; 30] = ["play", "prev", "next", "split", "delete", "undo", "redo", "zoom-", "zoom+", "[", "]", "{", "}", "lift", "size", "save", "export", "in", "out", "kind", "ease", "slip-", "slip+", "slide-", "slide+", "opacity-", "opacity+", "opacity-key", "opacity-unkey", "help"]; // STRIAOPACITYKEYSFACE (SR9085): `opacity-key` / `opacity-unkey` are transport buttons (the point at the playhead); STRIAOPACITYFACE (SR898): `opacity-` / `opacity+` step the selection's opacity 10 % (file tail); NLEFACEEXPORT (SR694): `export [<dir>] [h264|png|i420|y4m|raw]` off the face's thread (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` cycle the selected transition (file tail); NLE5DEXPORTRANGE (SR717): `in` / `out` mark the export range (file tail); NLE3ESLIPFACE (SR737): one-frame slip / slide (file tail); NLE5DKEYSHELPBUTTON (SR765): help (file tail)
+pub const VERBS: [&str; 31] = ["play", "prev", "next", "split", "delete", "undo", "redo", "zoom-", "zoom+", "[", "]", "{", "}", "lift", "size", "save", "export", "in", "out", "kind", "ease", "slip-", "slip+", "slide-", "slide+", "opacity-", "opacity+", "opacity-key", "opacity-unkey", "loop", "help"]; // STRIAPLAYLOOP (SR9253): `loop` on / off, a play wraps at the out mark (file tail); STRIAOPACITYKEYSFACE (SR9085): `opacity-key` / `opacity-unkey` are transport buttons (the point at the playhead); STRIAOPACITYFACE (SR898): `opacity-` / `opacity+` step the selection's opacity 10 % (file tail); NLEFACEEXPORT (SR694): `export [<dir>] [h264|png|i420|y4m|raw]` off the face's thread (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` cycle the selected transition (file tail); NLE5DEXPORTRANGE (SR717): `in` / `out` mark the export range (file tail); NLE3ESLIPFACE (SR737): one-frame slip / slide (file tail); NLE5DKEYSHELPBUTTON (SR765): help (file tail)
 
 /// One editor window's model: the state, the media, the canvas size and pixel order, the transport.
 pub struct Face {
@@ -195,14 +195,14 @@ pub struct Face {
     help: bool,
     hover_ticks: Option<((usize, usize), u16)>, // STRIAINFOREELHOVERDELAY (SR789): the hovered clip and the face ticks it has stood (file tail)
     /// STRIAOPACITYNEXT (SR993): a success line for the message row ([`Face::message_text`] after `last_error`), cleared by the next taken input ([`Face::clear_note`]).
-    pub note: Option<String>,
+    pub note: Option<String>, looping: bool, // STRIAPLAYLOOP (SR9253): `loop` is on: a forward play wraps at the out mark (or the end) to the in mark (or 0) (file tail)
 }
 
 impl Face {
     /// `labels`: name the clips through the host font stack (off for a golden).
     pub fn new(state: EditorState, sources: Sources, canvas: (u32, u32), order: PixelOrder, labels: bool) -> Face {
         let labels = labels.then(|| TextStyle::new(&["sans"], 11.0));
-        Face { clean: state.timeline.clone(), doc_path: None, state, sources: std::sync::Arc::new(sources), export: None, canvas, order, playing: false, labels, still: None, last_error: None, rate: 1, drag: None, pointer: None, buttons: false, wheel: 0.0, view: None, trans_still: None, meters: MixMeters::default(), surface: None, split: None, play: PlayAudio::default(), help: false, hover_ticks: None, note: None }
+        Face { clean: state.timeline.clone(), doc_path: None, state, sources: std::sync::Arc::new(sources), export: None, canvas, order, playing: false, labels, still: None, last_error: None, rate: 1, drag: None, pointer: None, buttons: false, wheel: 0.0, view: None, trans_still: None, meters: MixMeters::default(), surface: None, split: None, play: PlayAudio::default(), help: false, hover_ticks: None, note: None, looping: false }
     }
     /// The preview frame of the last [`Face::frame`].
     pub fn still(&self) -> Option<&Still> {
@@ -237,7 +237,7 @@ impl Face {
     }
     /// A transport verb ([`VERBS`]); false for any other word.
     pub fn verb(&mut self, v: &str) -> bool {
-        if let Some(r) = self.opacity_key_word(v) { return r; } if let Some(r) = self.opacity_word(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } // STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` and their note (file tail); STRIAOPACITYFACE (SR898): the opacity step words name the percent (file tail); NLEHOSTSAVE (SR677): the save verb (file tail)
+        if let Some(r) = self.loop_word(v) { return r; } if let Some(r) = self.opacity_key_word(v) { return r; } if let Some(r) = self.opacity_word(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } // STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` and their note (file tail); STRIAOPACITYFACE (SR898): the opacity step words name the percent (file tail); NLEHOSTSAVE (SR677): the save verb (file tail)
         let r = match v {
             "play" => {
                 self.playing = !self.playing;
@@ -283,7 +283,7 @@ impl Face {
             return false;
         }
         let ph = self.state.playhead;
-        if (self.rate > 0 && ph >= self.state.timeline.end()) || (self.rate <= 0 && ph <= 0) {
+        if (self.rate > 0 && ph >= self.state.timeline.end() && !self.looping) || (self.rate <= 0 && ph <= 0) { // STRIAPLAYLOOP (SR9253): a looping forward play at the end falls through to `play_tick`, which wraps
             self.playing = false; self.sync_audio(); // NLEPLAYAUDIO (SR676)
             return true;
         }
@@ -1877,9 +1877,9 @@ impl Face {
             }
         }
         let ph = self.state.playhead;
-        let end = (ph + self.rate).min(self.state.timeline.end());
+        let end = (ph + self.rate).min(self.play_stop()); // STRIAPLAYLOOP (SR9253): the out mark while looping (file tail)
         self.play.shown = None;
-        if end <= ph {
+        if end <= ph && self.loop_wrap() { return self.play_tick(self.state.playhead); } if end <= ph { // STRIAPLAYLOOP (SR9253): a looping play wraps to the loop start; the re-entry takes the seek road (file tail)
             self.playing = false;
             self.sync_audio();
             return true;
@@ -3171,5 +3171,55 @@ impl Face {
             Err(e) => self.last_error = Some(format!("{word}: {e}")),
         }
         Some(true)
+    }
+}
+
+// ---- STRIAPLAYLOOP (LEDGER SR9253): the play loop word and its wrap (named tail block) ----
+// `loop` (VERBS, the transport's Loop button) toggles [`Face::looping`]: a view word, no undo step, not dirty, the note
+// `loop: on` / `loop: off`. While on, a forward play (`play_tick`, rate > 0) renders up to the out mark (min the end; the
+// end when unset) and its ONE stop line wraps to the in mark (or 0) instead of stopping; the re-entered tick finds the
+// playhead off where the last render ended and takes the seek-while-playing road (meters reset, ring flush, the same
+// device), never a second feed. Rule: a playhead at or past the out mark when play starts wraps at once to the in mark.
+// A range with start >= stop (an in mark at or past the end) does not loop: play stops as before. Reverse play never
+// loops. Owed: NLE-PLAY-LOOP-KERNEL, -REVERSE, -KEY, -PAINT, -GAPLESS.
+
+impl Face {
+    /// STRIAPLAYLOOP: the `loop` word toggles the loop and names it on the note; `None` for any other word.
+    fn loop_word(&mut self, v: &str) -> Option<bool> {
+        if v != "loop" {
+            return None;
+        }
+        self.looping = !self.looping;
+        self.last_error = None;
+        self.note = Some(if self.looping { "loop: on" } else { "loop: off" }.to_string());
+        Some(true)
+    }
+    /// STRIAPLAYLOOP: the loop is on.
+    pub fn looping(&self) -> bool {
+        self.looping
+    }
+    /// STRIAPLAYLOOP: the loop range `(start, stop)`: the in mark (or 0) and the out mark (min the end; the end when unset),
+    /// each mark read alone.
+    fn loop_range(&self) -> (i64, i64) {
+        let end = self.state.timeline.end();
+        let (a, b) = self.state.timeline.marks;
+        (a.unwrap_or(0).max(0), b.map_or(end, |b| b.min(end)))
+    }
+    /// STRIAPLAYLOOP: where a forward played render stops: the loop's stop while looping, else the timeline's end.
+    fn play_stop(&self) -> i64 {
+        if self.looping { self.loop_range().1 } else { self.state.timeline.end() }
+    }
+    /// STRIAPLAYLOOP: at the play stop line: when looping over a non-empty range, seek to its start and say so (the caller
+    /// re-enters `play_tick` there); false otherwise (play stops as before).
+    fn loop_wrap(&mut self) -> bool {
+        if !self.looping {
+            return false;
+        }
+        let (start, stop) = self.loop_range();
+        if start >= stop {
+            return false;
+        }
+        self.state.seek(start);
+        true
     }
 }
