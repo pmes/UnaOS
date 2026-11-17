@@ -25255,3 +25255,38 @@ fn striatrackdupkey_chord_sends_track_dup() {
     assert!(help_rows().iter().any(|(keys, p)| *p == help_phrase("track-dup") && keys.split(" / ").any(|x| x == chord)));
     println!("striatrackdupkey: {chord} -> track-dup, one undo step, refused with no selection, help row named");
 }
+
+// ---- STRIAUSEDSTEPKEYS (LEDGER SR9406): GTK's Ctrl+Alt 4 / 5 chords fire `used-prev` / `used-next` (named tail block) ----
+
+/// On the synthetic cut with clip (0,0) (reel A) selected: `Ctrl+Alt+5` (BrowserKey) does what `used-next` does (selects
+/// (1,0), note `used-next: A at 0`), `Ctrl+Alt+4` what `used-prev` does (back to (0,0)), and again is refused by name;
+/// no chord pushes an undo step or dirties the document; `BrowserText("4")` is not taken; while the help shows a chord
+/// only dismisses it; each action is a VERBS word and the keys help names its chord with a phrase.
+#[test]
+fn striausedstepkeys_chords_fire_the_step_words() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, VERBS, help_phrase, help_rows, synth_fixture};
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.select(0, 0).unwrap();
+    assert!(face.on(&bandy::SMessage::BrowserKey("Ctrl+Alt+5".into())));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("used-next: A at 0")));
+    assert_eq!(face.state.selection, Some((1, 0)));
+    assert!(face.on(&bandy::SMessage::BrowserKey("Ctrl+Alt+4".into())));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("used-prev: A at 0")));
+    assert_eq!(face.state.selection, Some((0, 0)));
+    assert!(face.on(&bandy::SMessage::BrowserKey("Ctrl+Alt+4".into())));
+    assert_eq!(face.last_error.take().as_deref(), Some("used-prev: no earlier clip of A"));
+    assert_eq!(face.state.selection, Some((0, 0)));
+    assert_eq!((face.state.undo_depth(), face.dirty(), &face.state.timeline), (0, false, &tl0));
+    assert!(!face.on(&bandy::SMessage::BrowserText("4".into())), "4 is not a text key");
+    assert!(face.verb("help") && face.help_shown());
+    assert!(face.on(&bandy::SMessage::BrowserKey("Ctrl+Alt+5".into())));
+    assert_eq!((face.help_shown(), face.state.selection), (false, Some((0, 0))), "a chord while the help shows only dismisses it");
+    let rows = help_rows();
+    for (k, a) in [("Ctrl+Alt+4", "used-prev"), ("Ctrl+Alt+5", "used-next")] {
+        assert!(VERBS.contains(&a), "{a} is a VERBS word");
+        assert_ne!(help_phrase(a), a, "{a} has a phrase");
+        assert!(rows.iter().any(|(keys, p)| *p == help_phrase(a) && keys.split(" / ").any(|x| x == k)), "{k} {a}");
+    }
+    println!("striausedstepkeys: Ctrl+Alt+5 used-next: A at 0, Ctrl+Alt+4 used-prev: A at 0, refused at the first");
+}
