@@ -13747,7 +13747,7 @@ mod striaentrywords_tests {
 // unchanged). Not an `EditorState::verb` word: the kernel Player opens no sequence.
 
 /// STRIASEQSKIPFACE (LEDGER SR9178): the strip's hole ticks `(track row, tick)` and the instant they were computed.
-type SeqHoleCache = Option<(std::time::Instant, Vec<(usize, i64)>)>;
+type SeqHoleCache = Option<(std::time::Instant, Vec<(usize, i64, view::TickMark)>)>; // STRIASEQHOLESALL (SR9194): each tick with its kind (file tail)
 
 /// STRIASEQSKIPFACE: a playing face recomputes its hole ticks at most this often.
 const SEQ_HOLE_EVERY: Duration = Duration::from_secs(1);
@@ -13755,7 +13755,7 @@ const SEQ_HOLE_EVERY: Duration = Duration::from_secs(1);
 /// STRIASEQSKIPFACE: the hole ticks of `tl` over `ticks`: recomputed (and kept in `cache`) when the face is not `playing`, the
 /// cache is empty or older than [`SEQ_HOLE_EVERY`]; else the kept list. Fields, not `&mut Face`: the painted state may borrow
 /// the face's own `state`.
-fn seq_holes_cached(cache: &mut SeqHoleCache, sources: &Sources, tl: &Timeline, ticks: std::ops::Range<i64>, playing: bool) -> Vec<(usize, i64)> {
+fn seq_holes_cached(cache: &mut SeqHoleCache, sources: &Sources, tl: &Timeline, ticks: std::ops::Range<i64>, playing: bool) -> Vec<(usize, i64, view::TickMark)> { // STRIASEQHOLESALL (SR9194): each tick with its kind (file tail)
     if let Some((_, v)) = cache.as_ref().filter(|(at, _)| playing && at.elapsed() < SEQ_HOLE_EVERY) {
         return v.clone();
     }
@@ -13771,7 +13771,7 @@ impl Face {
         if w.next() != Some("seq-retry") {
             return None;
         }
-        if let Err(e) = self.seqretry(w.next().is_some()) {
+        if let Err(e) = match w.next() { Some("all") => self.seqretry_all(w.next().is_some()), a => self.seqretry(a.is_some()) } { // STRIASEQHOLESALL (SR9194): `seq-retry all` clears every sequence reel (file tail)
             self.last_error = Some(format!("seq-retry: {e}"));
         }
         Some(true)
@@ -14530,5 +14530,45 @@ impl Face {
             return None;
         }
         self.bin_facts(s.id).map(|f| format!("{}: {f}", s.reel))
+// ---- STRIASEQHOLESALL (LEDGER SR9194): `seq-retry all` and the reel line's mark counts (named tail block) ----
+// `seq-retry all` runs SR9178's clear over every sequence reel the face's `Sources` holds (nle.rs `Sources::seq_retry_all`):
+// no selection needed, a view word (no undo step, not dirty), refusals `seq-retry: all: <why>`; bare `seq-retry` and any
+// other argument stay SR9178's. The reel line names the count of each kind of the KEPT strip marks on the reel's clips
+// (` marks <m> missing <s> skipped <f> forward`, a zero kind left out): no stat, nothing before the first paint or after a
+// retry. Owed NLE-SEQ-HOLES-COUNT-ALL: every tick of the reel, not the visible ones.
+
+impl Face {
+    /// STRIASEQHOLESALL (SR9194): `seq-retry all`: a second word `all: no argument`; no sequence reel `all: no image sequence`;
+    /// else every reel's skipped record cleared and the kept hole ticks dropped (the next paint recomputes).
+    fn seqretry_all(&mut self, extra: bool) -> Result<(), String> {
+        if extra {
+            return Err(String::from("all: no argument"));
+        }
+        if self.sources.seq_retry_all() == 0 {
+            return Err(String::from("all: no image sequence"));
+        }
+        self.seq_hole_cache = None;
+        Ok(())
+    }
+    /// STRIASEQHOLESALL: the reel line's mark token for source `src`: the kept marks whose tick lies in a clip of `src` on
+    /// their row, counted missing / skipped / forward; empty with none.
+    fn seq_marks_fact(&self, src: timeline_core::SourceId) -> String {
+        let Some((_, marks)) = self.seq_hole_cache.as_ref() else { return String::new() };
+        let tl = &self.state.timeline;
+        let (mut missing, mut skipped, mut forward) = (0usize, 0usize, 0usize);
+        for &(row, t, k) in marks {
+            if !tl.tracks.get(row).is_some_and(|tr| tr.clips.iter().any(|c| c.src == src && c.at <= t && t < c.end())) {
+                continue;
+            }
+            if k.skipped { skipped += 1 } else { missing += 1 }
+            if k.forward {
+                forward += 1;
+            }
+        }
+        let parts: Vec<String> = [(missing, "missing"), (skipped, "skipped"), (forward, "forward")].iter().filter(|p| p.0 > 0).map(|(n, w)| format!("{n} {w}")).collect();
+        if parts.is_empty() {
+            return String::new();
+        }
+        format!(" marks {}", parts.join(" "))
     }
 }

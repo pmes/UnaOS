@@ -2625,22 +2625,22 @@ impl Sources {
     /// STRIASEQSKIPFACE (LEDGER SR9178): `(track row, timeline tick)` for each tick in `ticks` of a clip whose source is a
     /// sequence under hold and whose own file is missing or skipped; consecutive ticks of one file stat once. Empty when no
     /// sequence reel holds (no stat at all).
-    pub fn seq_hole_ticks(&self, tl: &Timeline, ticks: std::ops::Range<i64>) -> Vec<(usize, i64)> {
+    pub fn seq_hole_ticks(&self, tl: &Timeline, ticks: std::ops::Range<i64>) -> Vec<(usize, i64, timeline_core::view::TickMark)> { // STRIASEQHOLESALL (SR9194): each tick with its kind (file tail)
         let mut out = Vec::new();
         for (row, tr) in tl.tracks.iter().enumerate() {
             for c in &tr.clips {
                 let Some(q) = self.seq(c.src).filter(|_| tl.source(c.src).is_some_and(|s| s.seq_holes)) else { continue };
                 let r = self.seq_rate_in(tl, c.src);
-                let mut last: Option<(u64, bool)> = None;
+                let mut last: Option<(u64, Option<timeline_core::view::TickMark>)> = None; let mut serve: Option<u64> = None; // STRIASEQHOLESALL (SR9194): the kind per file and the file the last hold pick showed (file tail)
                 for t in c.at.max(ticks.start)..c.end().min(ticks.end) {
                     let Some(n) = q.own_file(c.src_in + (t - c.at), r) else { continue };
                     let hole = match last {
                         Some((m, h)) if m == n => h,
-                        _ => !q.usable(n),
+                        _ => q.tick_mark(n, &mut serve), // STRIASEQHOLESALL (SR9194): the kind from the one usable test and the one hold pick (file tail)
                     };
                     last = Some((n, hole));
-                    if hole {
-                        out.push((row, t));
+                    if let Some(k) = hole { // STRIASEQHOLESALL (SR9194): a marked tick's kind (file tail)
+                        out.push((row, t, k)); // STRIASEQHOLESALL (SR9194): the tick with its kind (file tail)
                     }
                 }
             }
@@ -2820,5 +2820,42 @@ impl Sources {
         }
         s.seq_path.as_ref()?;
         self.seq_lost_of(&s.reel).map(|why| format!("lost: {why}"))
+
+// ---- STRIASEQHOLESALL (LEDGER SR9194): retry every reel; a hole's kind and held-forward (named tail block) ----
+// [`Sources::seq_retry_all`] runs SR9178's one clear ([`Sources::seq_retry`]) over every sequence reel (the face's
+// `seq-retry all`). A marked tick's kind: [`Seq::hole`] tells a MISSING own file from one SKIPPED as unreadable (SR9159's
+// [`Seq::usable`] first, one more stat for a hole only); held-forward is THE hold pick ([`Seq::present`]) landing ABOVE the
+// tick's own number, memoised per clip by [`Seq::tick_mark`] (own files rise with the tick: one walk per clip). Kernel: no line.
+
+impl Seq {
+    /// STRIASEQHOLESALL (LEDGER SR9194): file `m` as a hole: `None` when usable, `Some(true)` when it exists but is recorded
+    /// skipped, `Some(false)` when it is missing.
+    fn hole(&self, m: u64) -> Option<bool> {
+        if self.usable(m) {
+            return None;
+        }
+        Some(std::fs::metadata(self.path(m)).is_ok())
+    }
+    /// STRIASEQHOLESALL: own file `n`'s mark under hold (`None`: usable, and `serve` becomes `n`). `serve` is the file the clip's
+    /// last pick showed, at a lower own file: above `n`, the tick is served forward; below, a usable file lies under `n`; none
+    /// yet, [`Seq::present`] walks once and `serve` keeps its answer.
+    fn tick_mark(&self, n: u64, serve: &mut Option<u64>) -> Option<timeline_core::view::TickMark> {
+        let Some(skipped) = self.hole(n) else {
+            *serve = Some(n);
+            return None;
+        };
+        let m = *serve.get_or_insert_with(|| self.present(n, true));
+        Some(timeline_core::view::TickMark { skipped, forward: m > n })
+    }
+}
+
+impl Sources {
+    /// STRIASEQHOLESALL (LEDGER SR9194): clear every sequence reel's skipped record through [`Sources::seq_retry`]; how many
+    /// sequence reels it cleared (0: none is a sequence). Each reel's own lock, one at a time.
+    pub fn seq_retry_all(&self) -> usize {
+        for (id, _) in &self.seqs {
+            self.seq_retry(*id);
+        }
+        self.seqs.len()
     }
 }

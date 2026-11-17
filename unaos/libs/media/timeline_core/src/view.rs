@@ -9078,18 +9078,18 @@ pub const SEQ_HOLE: [u8; 4] = [0xff, 0x70, 0x20, 255];
 
 /// STRIASEQSKIPFACE (LEDGER SR9178): each `(track row, tick)` of `marks` as a 4 px bar [`SEQ_HOLE`] at the foot of that row's
 /// clip body, one tick wide (at least 1 px); a row past the layout's rows is skipped. Empty `marks`: `px` untouched.
-pub fn paint_tick_marks(px: Vec<u8>, l: Layout, order: Order, marks: &[(usize, i64)]) -> Vec<u8> {
+pub fn paint_tick_marks(px: Vec<u8>, l: Layout, order: Order, marks: &[(usize, i64, TickMark)]) -> Vec<u8> { // STRIASEQHOLESALL (SR9194): each mark carries its kind (file tail)
     if marks.is_empty() {
         return px;
     }
     let mut c = Canvas { w: l.w, h: l.h, order, px };
     let wide = (l.zoom as i64).max(1);
-    for &(row, t) in marks {
+    for &(row, t, k) in marks { // STRIASEQHOLESALL (SR9194): the mark's kind (file tail)
         if row >= l.rows {
             continue;
         }
         let (x, y1) = (l.x_of(t), l.row_y(row) + ROW_H as i64 - 2);
-        c.rect(x, y1 - 4, x + wide, y1, SEQ_HOLE);
+        tick_mark_rects(&mut c, x, y1, wide, k); // STRIASEQHOLESALL (SR9194): the bar inked by kind, a forward cap over it (file tail)
     }
     c.px
 }
@@ -9111,8 +9111,8 @@ mod tick_mark_tests {
         let l = Layout::of_role(Role::Tracks, 320, 56, &st);
         let base = paint_in(&st, l, Order::Rgba, None, None);
         assert_eq!(paint_tick_marks(base.clone(), l, Order::Rgba, &[]), base, "no marks: unchanged");
-        assert_eq!(paint_tick_marks(base.clone(), l, Order::Rgba, &[(5, 3)]), base, "a row past the layout: unchanged");
-        let px = paint_tick_marks(base.clone(), l, Order::Rgba, &[(0, 3)]);
+        assert_eq!(paint_tick_marks(base.clone(), l, Order::Rgba, &[(5, 3, TickMark::default())]), base, "a row past the layout: unchanged");
+        let px = paint_tick_marks(base.clone(), l, Order::Rgba, &[(0, 3, TickMark::default())]);
         let (x0, x1) = (l.x_of(3), l.x_of(3) + (l.zoom as i64).max(1));
         let y1 = l.row_y(0) + ROW_H as i64 - 2;
         for y in 0..l.h as i64 {
@@ -9479,5 +9479,72 @@ mod striaseqbin_tests {
         let want = paint_bin(&tl, 200, 60, Order::Rgba, None, None);
         assert_eq!(paint_bin(&tl, 200, 60, Order::Rgba, None, Some(&none as Facts)), want);
         assert_eq!(paint_bin(&tl, 200, 60, Order::Rgba, None, Some(&facts as Facts)), want, "facts ride the labels only");
+    }
+}
+
+// ---- STRIASEQHOLESALL (LEDGER SR9194): a marked tick's kind (named tail block) ----
+// Each mark [`paint_tick_marks`] is handed carries its [`TickMark`]: the bar is [`SEQ_HOLE`] for a missing file, [`SEQ_SKIP`]
+// for a file a hold skipped as unreadable; a tick the hold serves from a file ABOVE its number (a head hole) gets a 2 px
+// [`SEQ_FORWARD`] cap over its bar. The default kind (missing, served from below) paints SR9178's bar alone. No marks: no paint.
+
+/// STRIASEQHOLESALL (LEDGER SR9194): a marked tick's kind. Default: its own file is missing and the hold serves it from below.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct TickMark {
+    /// The tick's own file exists but a hold skipped it as unreadable.
+    pub skipped: bool,
+    /// The hold serves the tick from a file above its own number.
+    pub forward: bool,
+}
+
+/// STRIASEQHOLESALL (LEDGER SR9194): the bar colour of a tick whose own file was skipped as unreadable.
+pub const SEQ_SKIP: [u8; 4] = [0xd0, 0x30, 0xd0, 255];
+/// STRIASEQHOLESALL (LEDGER SR9194): the cap colour over the bar of a tick served from a file above its number.
+pub const SEQ_FORWARD: [u8; 4] = [0x30, 0xc0, 0xff, 255];
+
+/// STRIASEQHOLESALL: one mark's paint: the 4 px bar `y1-4..y1` inked by kind, and for a forward tick the 2 px cap `y1-6..y1-4`.
+fn tick_mark_rects(c: &mut Canvas, x: i64, y1: i64, wide: i64, k: TickMark) {
+    c.rect(x, y1 - 4, x + wide, y1, if k.skipped { SEQ_SKIP } else { SEQ_HOLE });
+    if k.forward {
+        c.rect(x, y1 - 6, x + wide, y1 - 4, SEQ_FORWARD);
+    }
+}
+
+#[cfg(test)]
+mod tick_kind_tests {
+    use super::*;
+    use crate::{Clip, Timeline};
+
+    /// STRIASEQHOLESALL (SR9194) M3: a skipped mark paints SEQ_SKIP in the bar; a forward missing mark paints SEQ_HOLE in the
+    /// bar and SEQ_FORWARD in the 2 px cap over it; no pixel outside changes; empty marks are the identity.
+    #[test]
+    fn striaseqholesall_tick_mark_inks() {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("NLEFXA", 40);
+        tl.add_track(Kind::Video);
+        tl.tracks[0].clips = alloc::vec![Clip::new(a, 0, 20, 0)];
+        let st = EditorState::new(tl);
+        let l = Layout::of_role(Role::Tracks, 320, 56, &st);
+        let base = paint_in(&st, l, Order::Rgba, None, None);
+        assert_eq!(paint_tick_marks(base.clone(), l, Order::Rgba, &[]), base, "no marks: unchanged");
+        let (x0, x1) = (l.x_of(3), l.x_of(3) + (l.zoom as i64).max(1));
+        let y1 = l.row_y(0) + ROW_H as i64 - 2;
+        let cases = [(TickMark { skipped: true, forward: false }, SEQ_SKIP, false), (TickMark { skipped: false, forward: true }, SEQ_HOLE, true)];
+        for (k, bar, cap) in cases {
+            let px = paint_tick_marks(base.clone(), l, Order::Rgba, &[(0, 3, k)]);
+            for y in 0..l.h as i64 {
+                for x in 0..l.w as i64 {
+                    let i = (y as usize * l.w as usize + x as usize) * 4;
+                    let col = x >= x0 && x < x1;
+                    let want = if col && y >= y1 - 4 && y < y1 {
+                        bar
+                    } else if cap && col && y >= y1 - 6 && y < y1 - 4 {
+                        SEQ_FORWARD
+                    } else {
+                        [base[i], base[i + 1], base[i + 2], base[i + 3]]
+                    };
+                    assert_eq!([px[i], px[i + 1], px[i + 2], px[i + 3]], want, "{k:?} ({x}, {y})");
+                }
+            }
+        }
     }
 }
