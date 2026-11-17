@@ -1568,7 +1568,7 @@ impl EditorState {
         self.set = self.set.iter().filter_map(|&(t, i)| f(t).map(|t| (t, i))).collect();
         self.set.sort_unstable();
         self.selection = self.selection.and_then(|(t, i)| f(t).map(|t| (t, i)));
-        self.transition = self.transition.and_then(|(t, i)| f(t).map(|t| (t, i)));
+        self.transition = self.transition.and_then(|(t, i)| f(t).map(|t| (t, i))); self.target = self.target.and_then(&f); // STRIATARGETHEADER (SR9215): the insert target moves with its track, gone with it (file tail)
     }
     /// The `track+` / `track-` words of [`EditorState::verb`]; `None` for any other word.
     fn tracks_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
@@ -3690,7 +3690,7 @@ impl crate::Curve {
 // a track by its `Timeline::track_number` label; `target off` clears it; an unknown label (or more words) is
 // `EditError::NoTrack`. Every insert road (`insert_selected`, `insert_reel`, `place_marked`: all six insert words) lays on
 // the target when one is set; a target of another kind than the road's own track is `EditError::Kind` (`move_clip`'s rule).
-// NLE-INSERT-TARGET-PAINT: view.rs `paint_target` marks the target row on both faces (STRIATARGETPAINT SR9197; the header click owed). NLE-INSERT-KERNEL: the Player's `A` steps the target (STRIAKTARGET SR9182).
+// NLE-INSERT-TARGET-PAINT: view.rs `paint_target` marks the target row on both faces (STRIATARGETPAINT SR9197; the header click BUILT by SR9215, `retrack` moves the target). NLE-INSERT-KERNEL: the Player's `A` steps the target (STRIAKTARGET SR9182).
 impl EditorState {
     /// The track an insert road lays on: the target when one is set (another kind than `track`'s: `Kind`; gone:
     /// `NoTrack`), else `track`.
@@ -8048,5 +8048,39 @@ impl EditorState {
             return Some(Ok(()));
         }
         Some(self.commit(tl))
+    }
+}
+
+// ---- STRIATARGETHEADER (LEDGER SR9215): the insert target rides `retrack` (named tail block) ----
+// `retrack` (SR856) is THE remap road of a track add / remove and of their undo / redo (SR955's `map_step`); its one
+// folded line moves `target` with the selection, so the insert words (and the header mark) stay on the same track, and
+// a removed target track leaves no target.
+
+#[cfg(test)]
+mod striatargetheader_tests {
+    use super::*;
+    use crate::{Clip, Kind, Timeline};
+
+    /// V1, A1; target A1; `track+ video` puts V2 at 1 so A1 is 2; undo / redo move it back and forth; `track- A` of the
+    /// target clears it; none of it touches the target through the document.
+    #[test]
+    fn striatargetheader_retrack_moves_target() {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("NLEFXA", 40);
+        tl.add_track(Kind::Video);
+        tl.add_track(Kind::Audio);
+        tl.tracks[0].clips = alloc::vec![Clip::new(a, 0, 20, 0)];
+        tl.tracks[1].clips = alloc::vec![Clip::new(a, 0, 20, 0)];
+        let mut st = EditorState::new(tl);
+        assert_eq!(st.verb("target A1"), Some(Ok(())));
+        assert_eq!(st.target, Some(1));
+        assert_eq!(st.verb("track+ video"), Some(Ok(())));
+        assert_eq!((st.target, st.target_label().as_deref()), (Some(2), Some("A1")), "A1 moved down a row");
+        assert!(st.undo());
+        assert_eq!(st.target, Some(1), "undo: back with its track");
+        assert!(st.redo());
+        assert_eq!(st.target, Some(2), "redo: down again");
+        assert_eq!(st.verb("track- A"), Some(Ok(())));
+        assert_eq!(st.target, None, "its track went: no target");
     }
 }

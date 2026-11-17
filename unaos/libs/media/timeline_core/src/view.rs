@@ -9313,9 +9313,9 @@ mod striabandcursorcost_tests {
 // ---- STRIATARGETPAINT (LEDGER SR9197): the insert target's mark on the band (named tail block) ----
 // The insert words' target track (`EditorState.target`, SR985: set by `target` through `EditorState::verb`, stepped by
 // both faces' `A`, SR9182) is marked by THE painter: a `TARGET_W` px bar in `TARGET` at the target row's left edge (this
-// cut has no header column: rows run from x 0). No target paints NOTHING, so every golden stays byte-identical. The
+// header cell's left edge inside the column when one shows, else the row's: both start at x 0). No target paints NOTHING. The
 // kernel Player's band calls the same `paint_in` on the state its `A` steps, so the bar shows there with no vplay.rs
-// edit. Owed: NLE-INSERT-TARGET-HEADER-CLICK (a click on the header sets the target through `target <label>`; refused on
+// edit. NLE-INSERT-TARGET-HEADER-CLICK BUILT by STRIATARGETHEADER SR9215 (file tail; it was owed: the header click `target <label>`; refused on
 // this cut because a zone at x 0 would take the leftmost pixels from the clip starting there: the click and this mark
 // move to the header column `paint_headers` of exec-rmbp-striatracksthree at the fold).
 
@@ -9914,4 +9914,72 @@ pub fn leave_label(label: alloc::string::String, leave: Option<crate::Ease>) -> 
         return label;
     }
     alloc::format!("{label} {}", crate::leave_name(leave))
+// ---- STRIATARGETHEADER (LEDGER SR9215): the target mark inside the header column (named tail block) ----
+// No new painter: `paint_target` (SR9197) runs AFTER `paint_headers` (SR9038) on `paint_in`'s one line, so with the column
+// shown its `TARGET_W` bar is the target header's left edge (x 0..3, left of the channel word at x 4, inside `HEADER_W`);
+// with no column (headers off, the kernel Player band: `of_role` never sets `left`) it stays the row's left edge.
+
+#[cfg(test)]
+mod striatargetheader_tests {
+    use super::*;
+    use crate::{Clip, Timeline};
+
+    /// V1, V2, A1 with clips, playhead 10.
+    fn striatargetheader_state() -> EditorState {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("NLEFXA", 40);
+        tl.add_track(Kind::Video);
+        tl.add_track(Kind::Video);
+        tl.add_track(Kind::Audio);
+        tl.tracks[0].clips = alloc::vec![Clip::new(a, 0, 20, 0)];
+        tl.tracks[1].clips = alloc::vec![Clip::new(a, 20, 30, 4)];
+        tl.tracks[2].clips = alloc::vec![Clip::new(a, 0, 20, 0)];
+        let mut st = EditorState::new(tl);
+        st.seek(10);
+        st
+    }
+
+    fn striatargetheader_px(px: &[u8], w: u32, x: i64, y: i64) -> [u8; 4] {
+        let i = (y as usize * w as usize + x as usize) * 4;
+        [px[i], px[i + 1], px[i + 2], px[i + 3]]
+    }
+
+    /// With the column shown, each target row's header carries the bar over x 0..TARGET_W (inside the column, painted
+    /// over its fill) and every other pixel is the no-target picture's; no target paints byte-identically.
+    #[test]
+    fn striatargetheader_mark_sits_in_the_header_column() {
+        let st = striatargetheader_state();
+        let l = Layout::of_role(Role::Tracks, 320, 136, &st).with_headers(true, &st);
+        assert_eq!(l.left, HEADER_W);
+        assert!(TARGET_W < l.left as i64, "the bar is inside the column");
+        let base = paint_in(&st, l, Order::Rgba, None, None);
+        let mut off = st.clone();
+        assert_eq!(off.verb("target V2"), Some(Ok(())));
+        assert_eq!(off.verb("target off"), Some(Ok(())));
+        assert_eq!(paint_in(&off, l, Order::Rgba, None, None), base, "no target: not one byte moves");
+        for row in 0..3usize {
+            let mut t = st.clone();
+            t.set_target(Some(row)).unwrap();
+            let px = paint_in(&t, l, Order::Rgba, None, None);
+            let (y0, y1) = (l.row_y(row), l.row_y(row) + ROW_H as i64);
+            for y in 0..l.h as i64 {
+                for x in 0..l.w as i64 {
+                    let want = if x < TARGET_W && y >= y0 && y < y1 { TARGET } else { striatargetheader_px(&base, l.w, x, y) };
+                    assert_eq!(striatargetheader_px(&px, l.w, x, y), want, "row {row} at ({x}, {y})");
+                }
+            }
+            assert_eq!(striatargetheader_px(&px, l.w, TARGET_W, y0 + 1), RULER, "the header's fill right of the bar");
+        }
+    }
+
+    /// The Player's layout (`of_role`, no column) keeps the bar at the row's left edge: the same painter on both faces.
+    #[test]
+    fn striatargetheader_no_column_keeps_the_row_bar() {
+        let mut st = striatargetheader_state();
+        assert_eq!(st.verb("target A1"), Some(Ok(())));
+        let l = Layout::of_role(Role::Tracks, 320, 136, &st);
+        assert_eq!(l.left, 0);
+        let px = paint_in(&st, l, Order::Rgba, None, None);
+        assert_eq!(striatargetheader_px(&px, l.w, 1, l.row_y(2) + ROW_H as i64 / 2), TARGET);
+    }
 }

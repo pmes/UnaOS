@@ -171,7 +171,7 @@ pub struct Face {
     still: Option<Still>,
     pub last_error: Option<String>,
     pub note: Option<String>, // STRIATRACKSMORE (SR955): a success line, read by `message_text` after `last_error`, cleared by the next taken input (`Face::on`)
-    headers: Option<Option<usize>>, // STRIATRACKSTHREE (SR9038): the header column: None off; Some(the track bare `track-` targets) on (file tail)
+    headers: bool, // STRIATRACKSTHREE (SR9038): the header column on / off; its target is the editor's insert target (STRIATARGETHEADER SR9215; file tail)
     /// The shuttle rate in frames per clock tick (J/K/L; 1 for play).
     pub rate: i64,
     drag: Option<Drag>,
@@ -243,7 +243,7 @@ impl Face {
     /// `labels`: name the clips through the host font stack (off for a golden).
     pub fn new(state: EditorState, sources: Sources, canvas: (u32, u32), order: PixelOrder, labels: bool) -> Face {
         let labels = labels.then(|| TextStyle::new(&["sans"], 11.0));
-        let lost = sources.seq_lost(); Face { clean: state.timeline.clone(), doc_path: None, state, sources: std::sync::Arc::new(sources), export: None, canvas, order, playing: false, labels, still: None, last_error: lost, note: None, rate: 1, drag: None, drag_shown: DragShown::default(), pointer: None, buttons: false, wheel: 0.0, view: None, trans_still: None, meters: MixMeters::default(), surface: None, split: None, play: PlayAudio::default(), help: false, hover_ticks: None, frame_saved: None, peaks: WavePeaks::default(), tc: None, slip_view: None, loudness: None, meter_hold: MeterHold::default(), help_query: None, info: None, export_queue: std::collections::VecDeque::new(), snap_off: false, autosave: Autosave::default(), keymap: Keymap::default(), proxy: None, reel_paths: Vec::new(), zoom_fit: None, pcache: PreviewCache::default(), proxy_queue: Vec::new(), proxy_hold: None, laid: None, lcache: LabelCache::default(), xform_note: None, export_preset: None, preset_note: None, roll_tool: false, slip_hold: None, crop_drag: None, watched: Vec::new(), scan: NormalizeScan::default(), ripple_all: false, headers: None, xform_drag: None, sources_gen: 0, reloaded: Vec::new(), entry: None, xform_at: None, src_scrub: None, entry_ed: EntryEd::default(), watch_at: None, xform_cursor: "default", stack_paint: None, watch_seen: WatchSeen::default(), keys: keys_builtin(), seq_hole_cache: None, last_export: None, src_snap: SrcSnap::default(), bin_view: Default::default(), find_text: None }.source_mon_opened() // STRIASEQPATH (SR9144): a document sequence pattern that failed to open is on the message row (nle.rs `Sources::seq_lost`); STRIASOURCEKEPT (SR9206): the document's saved source monitor loaded (file tail)
+        let lost = sources.seq_lost(); Face { clean: state.timeline.clone(), doc_path: None, state, sources: std::sync::Arc::new(sources), export: None, canvas, order, playing: false, labels, still: None, last_error: lost, note: None, rate: 1, drag: None, drag_shown: DragShown::default(), pointer: None, buttons: false, wheel: 0.0, view: None, trans_still: None, meters: MixMeters::default(), surface: None, split: None, play: PlayAudio::default(), help: false, hover_ticks: None, frame_saved: None, peaks: WavePeaks::default(), tc: None, slip_view: None, loudness: None, meter_hold: MeterHold::default(), help_query: None, info: None, export_queue: std::collections::VecDeque::new(), snap_off: false, autosave: Autosave::default(), keymap: Keymap::default(), proxy: None, reel_paths: Vec::new(), zoom_fit: None, pcache: PreviewCache::default(), proxy_queue: Vec::new(), proxy_hold: None, laid: None, lcache: LabelCache::default(), xform_note: None, export_preset: None, preset_note: None, roll_tool: false, slip_hold: None, crop_drag: None, watched: Vec::new(), scan: NormalizeScan::default(), ripple_all: false, headers: None, xform_drag: None, sources_gen: 0, reloaded: Vec::new(), entry: None, xform_at: None, src_scrub: None, entry_ed: EntryEd::default(), watch_at: None, xform_cursor: "default", stack_paint: None, watch_seen: WatchSeen::default(), keys: keys_builtin(), seq_hole_cache: None, last_export: None, src_snap: SrcSnap::default(), bin_view: Default::default(), find_text: false }.source_mon_opened() // STRIASEQPATH (SR9144): a document sequence pattern that failed to open is on the message row (nle.rs `Sources::seq_lost`); STRIASOURCEKEPT (SR9206): the document's saved source monitor loaded (file tail)
     }
     /// The preview frame of the last [`Face::frame`].
     pub fn still(&self) -> Option<&Still> {
@@ -511,7 +511,7 @@ impl Face {
     /// was anchored or inside that view (else the page holding the playhead).
     pub fn layout(&self) -> Layout {
         let (w, h) = self.canvas;
-        Layout::of_role(self.pointer_role(), w, h, &self.state).anchor(self.view, self.state.playhead).with_headers(self.headers.is_some(), &self.state) // STRIAZOOMFITMORE (SR965): THE anchor rule, timeline_core's (the Player's view band reads it too); STRIATRACKSTHREE (SR9038): the header column when on (timeline_core view.rs tail)
+        Layout::of_role(self.pointer_role(), w, h, &self.state).anchor(self.view, self.state.playhead).with_headers(self.headers, &self.state) // STRIAZOOMFITMORE (SR965): THE anchor rule, timeline_core's (the Player's view band reads it too); STRIATRACKSTHREE (SR9038): the header column when on (timeline_core view.rs tail)
     }
     /// The last pointer position the surface reported.
     pub fn pointer(&self) -> Option<(f64, f64)> {
@@ -8246,7 +8246,7 @@ mod striametersnext_tests {
 // `insert-all` / `insert-marked-all` are SR924's laid words too (the laid line names the clip they lay); `target` goes through
 // timeline_core's ONE dispatch (`EditorState::verb`: session state, no undo step, the document stays clean) and leaves
 // `target: V2` / `target: off` in SR924's `laid` note (cleared by the next taken input); a refusal is `<word>: <why>`.
-// NLE-INSERT-TARGET-PAINT: timeline_core view.rs `paint_target` marks the target row, no face code (STRIATARGETPAINT SR9197); owed NLE-INSERT-TARGET-HEADER-CLICK.
+// NLE-INSERT-TARGET-PAINT: timeline_core view.rs `paint_target` marks the target row, no face code (STRIATARGETPAINT SR9197); NLE-INSERT-TARGET-HEADER-CLICK BUILT by SR9215 (`pick_header` fires `target <label>`).
 
 impl Face {
     /// The `target` words: timeline_core's dispatch, then the note (`Some(true)`); `None` for any other word.
@@ -9538,36 +9538,36 @@ pub fn rspeed_cycle(st: &mut EditorState) -> Result<(), EditError> {
 // ---- STRIATRACKSTHREE (LEDGER SR9038): the track header column on the face (named tail block) ----
 // NLE-TRACK-HEADER: the `headers` word toggles timeline_core's header column (`Layout::with_headers`, THE layout the face
 // paints and hits); it is view-only (no commit, the document stays clean). While it shows, a click on a row's header
-// (`Layout::header_at`) makes that track the target of bare `track-` and says so on the face's note; any other click
-// clears the target, and so does any `track…` word (a track add or remove moves the rows). Bare `track-` with a target is
-// the explicit `track- <ch>` THE verb already takes; nothing else reads the target. Off by default: no column, no target.
+// (`Layout::header_at`) fires THE `target <label>` word, the editor's insert target (STRIATARGETHEADER SR9215: `pick_header`);
+// any other click leaves it, and timeline_core's `retrack` moves it with a track add or remove. Bare `track-` with a target is
+// the explicit `track- <ch>` THE verb already takes (only while the column shows). Off by default: no column.
 impl Face {
-    /// The `headers` word: the column on / off (off drops the target); `None` for any other word.
+    /// The `headers` word: the column on / off (the insert target stays: it is the editor's); `None` for any other word.
     fn headers_verb(&mut self, v: &str) -> Option<bool> {
         if v != "headers" {
             return None;
         }
-        self.headers = if self.headers.is_some() { None } else { Some(None) };
+        self.headers = !self.headers;
         Some(true)
     }
-    /// A click on a header while the column shows: that track is bare `track-`'s target (`Some(true)`); any other click
-    /// clears the target and goes on (`None`).
+    /// A click on a header while the column shows: STRIATARGETHEADER (SR9215) fires THE `target <label>` word (`target off`
+    /// on the target's own header) through [`Face::target_verb`] (`Some(true)`); any other click goes on (`None`).
     fn pick_header(&mut self, x: f64, y: f64) -> Option<bool> {
-        let target = self.headers.as_mut()?;
-        *target = None;
-        let row = self.layout().header_at(x, y)?;
-        let word = self.state.timeline.track_word(row)?;
-        self.headers = Some(Some(row));
-        self.note = Some(format!("headers: track- targets {word}"));
-        Some(true)
-    }
-    /// The word the track road runs: any `track…` word takes the header target; bare `track-` with one names its track.
-    fn headed(&mut self, v: &str) -> String {
-        if !v.starts_with("track") {
-            return v.to_string();
+        if !self.headers {
+            return None;
         }
-        let target = self.headers.as_mut().and_then(|t| t.take());
-        match target.and_then(|t| self.state.timeline.track_word(t)) {
+        let row = self.layout().header_at(x, y)?;
+        let tl = &self.state.timeline;
+        let word = match self.state.target == Some(row) {
+            true => String::from("target off"),
+            false => format!("target {}{}", if tl.tracks.get(row)?.kind == Kind::Video { 'V' } else { 'A' }, tl.track_number(row)?),
+        };
+        self.target_verb(&word)
+    }
+    /// The word the track road runs: bare `track-` while the column shows and the editor has an insert target names that
+    /// track (STRIATARGETHEADER SR9215: ONE target, kept right by timeline_core's `retrack`); any other word as it is.
+    fn headed(&self, v: &str) -> String {
+        match self.state.target.filter(|_| self.headers).and_then(|t| self.state.timeline.track_word(t)) {
             Some(word) if v.trim() == "track-" => format!("track- {word}"),
             _ => v.to_string(),
         }
