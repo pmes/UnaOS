@@ -3877,7 +3877,7 @@ fn striamarkerjump_face_words_move_only_the_playhead() {
     assert_eq!(f.state.playhead, 12);
     assert!(f.verb("marker-"));
     assert_eq!(f.state.playhead, 12, "no marker before 12: the playhead stays");
-    assert_eq!(f.last_error.take().as_deref(), Some("marker-: M1 at 00:00:00:12")); // STRIAMARKERJUMPKEYS (SR923): the still jump sets nothing; the earlier move's message remains
+    assert_eq!(f.last_error.take().as_deref(), Some("marker-: no marker before 00:00:00:12")); // STRIAJUMPREFUSE (SR9303): the still jump says why
     assert_eq!(f.state.timeline, tl0);
     assert_eq!(f.state.undo_depth(), 1, "only the mark is an undo step");
     println!("striamarkerjump: cut+ 0 -> 10, 12 -> 20; marker- 20 -> 12");
@@ -3928,7 +3928,7 @@ fn striamarkerjumpkeys_keys_jump_and_help_rows() {
 }
 
 /// The message row names where a jump landed (`marker+: Intro at 00:00:01:05`, `cut+: 00:00:00:10`); a jump with nowhere to
-/// go says nothing; no jump is an undo step or dirties the document.
+/// go says why (STRIAJUMPREFUSE SR9303: `cut-: no clip edge before <tc>`); no jump is an undo step or dirties the document.
 #[test]
 fn striamarkerjumpkeys_message_names_where_it_landed() {
     let mut f = striamarkerjumpkeys_face();
@@ -3945,7 +3945,7 @@ fn striamarkerjumpkeys_message_names_where_it_landed() {
     f.state.seek(0);
     assert!(f.verb("cut-"));
     assert_eq!(f.state.playhead, 0);
-    assert_eq!(f.last_error.take(), None, "nothing when the playhead did not move");
+    assert_eq!(f.last_error.take().as_deref(), Some("cut-: no clip edge before 00:00:00:00"), "a still jump says why"); // STRIAJUMPREFUSE (SR9303)
     assert!(f.on(&bandy::SMessage::BrowserKey("Down".into())));
     assert_eq!(f.last_error.take().as_deref(), Some("cut+: 00:00:00:10"), "the key words the same message");
     assert_eq!(f.state.undo_depth(), depth, "a jump is not an undo step");
@@ -4037,4 +4037,31 @@ fn striakcutjump_host_keys_match_the_shared_cut_jump_keys() {
         assert_eq!(timeline_core::editor::jump_key(b), Some(word), "Player byte {b:#x} names {word}");
     }
     println!("striakcutjump: {} shared cut jump keys bound alike on both faces", timeline_core::editor::CUT_JUMP_KEYS.len());
+}
+
+// ---- STRIAJUMPREFUSE (LEDGER SR9303): a still jump says why on the face's message row (named tail block) ----
+
+/// At either end of `synth_fixture` (edges 0..35, no markers) each of the four jump words, by button word or by key,
+/// leaves the playhead and words why through timeline_core's `EditorState::jump_refusal`; a success line is unchanged; no
+/// jump is an undo step or dirties the document.
+#[test]
+fn striajumprefuse_still_jumps_say_why() {
+    let (tl, src) = synth_fixture();
+    let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+    for (v, want) in [("cut-", "cut-: no clip edge before 00:00:00:00"), ("marker-", "marker-: no marker before 00:00:00:00"), ("marker+", "marker+: no marker after 00:00:00:00")] {
+        assert!(f.verb(v));
+        assert_eq!(f.state.playhead, 0, "{v}");
+        assert_eq!(f.last_error.take().as_deref(), Some(want));
+    }
+    assert!(f.on(&bandy::SMessage::BrowserKey("Up".into())));
+    assert_eq!(f.last_error.take().as_deref(), Some("cut-: no clip edge before 00:00:00:00"), "the key words the same refusal");
+    assert!(f.verb("cut+"));
+    assert_eq!(f.last_error.take().as_deref(), Some("cut+: 00:00:00:10"), "a success line is unchanged");
+    f.state.seek(35);
+    assert!(f.on(&bandy::SMessage::BrowserKey("Down".into())));
+    assert_eq!(f.state.playhead, 35);
+    assert_eq!(f.last_error.take().as_deref(), Some("cut+: no clip edge after 00:00:01:10"));
+    assert_eq!(f.state.undo_depth(), 0, "a jump is not an undo step");
+    assert!(!f.dirty(), "a jump does not dirty the document");
+    println!("striajumprefuse: cut- / marker- / marker+ at 0 and cut+ at 35 word why; success unchanged");
 }
