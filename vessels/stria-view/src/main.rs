@@ -252,7 +252,7 @@ fn witness(c: &Cli, mut face: Face) -> i32 {
     let clips: usize = st.timeline.tracks.iter().map(|t| t.clips.len()).sum();
     let sel = st.selection.map(|(t, i)| format!("\"{t}:{i}\"")).unwrap_or_else(|| "null".into());
     let clip = st.selected().map(|c| format!("\"{}:{}:{}\"", c.at, c.src_in, c.src_out)).unwrap_or_else(|| "null".into());
-    let err = errors.join("; ").replace('"', "'");
+    let err = json_str(&errors.join("; ")); // STRIAWITNESSESCAPE (SR9283): JSON-escaped through the one escape fn (file tail)
     let meters = meters_json(c, &face) + &help_json(&face); // NLE5DKEYSHELP (SR744): `"help":true` while the keys help shows (file tail)
     let presses = presses_json(c, &presses); let export = export_json(&face) + &range_json(&face) + &reel_json(&face) + &proxy_json(&face) + &scan_json(&face) + &note_json(&face); // STRIAWITNESSNOTE (SR9268): the face note while one stands (file tail); STRIASTALEWITNESS (SR9209): the last ended scan's stale verdict (file tail); STRIAPROXYBUTTONS (SR930): the reels with an attached proxy (file tail); NLEFACEEXPORT (SR694): the running export's reading (file tail); NLE5DEXPORTRANGE (SR717): the marks' range (file tail); STRIAINFOREEL (SR743): the selected reel (file tail)
     println!(
@@ -657,7 +657,7 @@ mod exportrange_tests {
 /// The witness's `"reel"` field, only while a clip is selected: the face's message idle text (`Face::reel_line`,
 /// `<reel>: <codec> <W>x<H> <profile> <bit rate>`); the default line is unchanged.
 fn reel_json(face: &Face) -> String {
-    face.reel_line().map(|s| format!(",\"reel\":\"{}\"", s.replace('"', "'"))).unwrap_or_default()
+    face.reel_line().map(|s| format!(",\"reel\":\"{}\"", json_str(&s))).unwrap_or_default() // STRIAWITNESSESCAPE (SR9283): JSON-escaped through the one escape fn (file tail)
 }
 
 #[cfg(test)]
@@ -945,7 +945,7 @@ fn proxy_json(face: &Face) -> String {
     if reels.is_empty() {
         return String::new();
     }
-    let list: Vec<String> = reels.iter().map(|r| format!("\"{}\"", r.replace('"', "'"))).collect();
+    let list: Vec<String> = reels.iter().map(|r| format!("\"{}\"", json_str(r))).collect(); // STRIAWITNESSESCAPE (SR9283): JSON-escaped through the one escape fn (file tail)
     format!(",\"proxy\":[{}]", list.join(","))
 }
 
@@ -994,7 +994,7 @@ fn scan_json(face: &Face) -> String {
     let stale = if reels.is_empty() {
         "false".to_string()
     } else {
-        let list: Vec<String> = reels.iter().map(|r| format!("\"{}\"", r.replace('"', "'"))).collect();
+        let list: Vec<String> = reels.iter().map(|r| format!("\"{}\"", json_str(r))).collect(); // STRIAWITNESSESCAPE (SR9283): JSON-escaped through the one escape fn (file tail)
         format!("true,\"stale_reels\":[{}]", list.join(","))
     };
     format!(",\"scan\":{{\"kind\":\"{kind}\",\"stale\":{stale}}}")
@@ -1240,12 +1240,12 @@ mod striawitnesswatch_tests {
 // ---- STRIAWITNESSNOTE (LEDGER SR9268): the face note on the witness (named tail block) ----
 // The face's success line (`Face.note`: a normalize result, a watch reload verdict, a stale clause appended to either)
 // reached the JSON only where a token copied it into `errors`. `"note"` carries it whenever one stands at the end of the
-// script (an acting input clears it); escaped by the errors field's inline rule (`"` -> `'`). Owed:
+// script (an acting input clears it); escaped by `json_str` (STRIAWITNESSESCAPE SR9283, file tail); was owed as:
 // NLE-WITNESS-JSON-ESCAPE (one escape fn for every witness text field).
 
 /// The witness's `"note"` field, only while the face note stands; the default line is unchanged.
 fn note_json(face: &Face) -> String {
-    face.note.as_ref().map(|n| format!(",\"note\":\"{}\"", n.replace('"', "'"))).unwrap_or_default()
+    face.note.as_ref().map(|n| format!(",\"note\":\"{}\"", json_str(n))).unwrap_or_default() // STRIAWITNESSESCAPE (SR9283): JSON-escaped through the one escape fn (file tail)
 }
 
 #[cfg(test)]
@@ -1260,13 +1260,13 @@ mod striawitnessnote_tests {
         assert_eq!(note_json(&f), "");
     }
 
-    /// STRIAWITNESSNOTE M3: a standing note is the field, its double quotes turned to single ones.
+    /// STRIAWITNESSNOTE M3: a standing note is the field, its double quotes escaped (`json_str`).
     #[test]
     fn striawitnessnote_quotes() {
         let (tl, src) = nle_face::synth_fixture();
         let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
         f.note = Some("a \"b\"".into());
-        assert_eq!(note_json(&f), ",\"note\":\"a 'b'\"");
+        assert_eq!(note_json(&f), r#","note":"a \"b\"""#);
     }
 
     /// STRIAWITNESSNOTE M3: after reel A's file is rewritten, `watch` leaves its reload verdict in `"note"` (and still
@@ -1293,5 +1293,60 @@ mod striawitnessnote_tests {
         assert_eq!(note_json(&f), "");
         let _ = std::fs::remove_dir_all(&dir);
         println!("striawitnessnote watch: {j}");
+    }
+}
+
+// ---- STRIAWITNESSESCAPE (LEDGER SR9283): the witness's one JSON string escape (named tail block) ----
+// Every free-text field the witness prints (`"errors"`, `"reel"`, `"proxy"`, `"stale_reels"`, `"note"`) swapped `"` for
+// `'` inline and passed a backslash or control character raw. They all go through `json_str`, whose name and body are
+// the sibling STRIAEXPORTPRESETWITNESS (SR9234) block's byte for byte: the fold keeps ONE copy. Owed:
+// NLE-WITNESS-JSON-ESCAPE-VOCAB (the fixed-vocabulary fields: transition kind / ease, export audio, scan kind).
+
+/// A string's body for a JSON string literal: `\` as `\\`, `"` as `\"`, newline / return / tab as `\n` `\r` `\t`, any
+/// other control character as `\u00XX`, everything else as is. The `"presets"` and `"markers"` fields route through it.
+fn json_str(s: &str) -> String {
+    let mut o = String::with_capacity(s.len());
+    for c in s.chars() {
+        match c {
+            '\\' => o.push_str("\\\\"),
+            '"' => o.push_str("\\\""),
+            '\n' => o.push_str("\\n"),
+            '\r' => o.push_str("\\r"),
+            '\t' => o.push_str("\\t"),
+            c if (c as u32) < 0x20 => o.push_str(&format!("\\u{:04x}", c as u32)),
+            c => o.push(c),
+        }
+    }
+    o
+}
+
+#[cfg(test)]
+mod striawitnessescape_tests {
+    use super::*;
+
+    /// STRIAWITNESSESCAPE M3: the named characters, a bare control character, and plain text unchanged.
+    #[test]
+    fn striawitnessescape_json_str() {
+        assert_eq!(json_str("a\\b\"c\n\r\t\u{1}"), r#"a\\b\"c\n\r\t\u0001"#);
+        assert_eq!(json_str("B: utp1 64x48"), "B: utp1 64x48");
+    }
+
+    /// STRIAWITNESSESCAPE M3: a standing note with a quote, a backslash and a newline is a valid JSON string.
+    #[test]
+    fn striawitnessescape_note() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        f.note = Some("q \"x\" \\ y\nz".into());
+        assert_eq!(note_json(&f), r#","note":"q \"x\" \\ y\nz""#);
+    }
+
+    /// STRIAWITNESSESCAPE M3: the synth fixture's reel line has nothing to escape, so the field is the line as is.
+    #[test]
+    fn striawitnessescape_reel_plain() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        assert!(drive(&mut f, "at:12:0").is_empty());
+        let line = f.reel_line().expect("a selected clip");
+        assert_eq!(reel_json(&f), format!(",\"reel\":\"{}\"", line));
     }
 }
