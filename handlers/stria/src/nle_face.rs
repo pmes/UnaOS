@@ -3309,13 +3309,13 @@ pub fn db_words(cdb: i32) -> String {
 
 /// The message line after a gain / fade word: `gain <db_words>` or `fade-in <n>, fade-out <m>` (ticks).
 fn audio_line(word: &str, c: &Clip, set: &[Clip]) -> String { // STRIAFADESLINE (SR9254): the selection's clips (file tail)
-    if word.starts_with("gain") { set_words(format!("gain {}", db_words(c.gain_cdb)), "gain differs", set.len(), set.iter().all(|k| k.gain_cdb == c.gain_cdb)) } else { fades_words(c, set) } // STRIAGAINSLINE (SR9267): the gain line names the set; STRIAFADESLINE (SR9254): ` on <n> clips` / `fades differ on <n> clips` (file tail)
+    if word.starts_with("gain") { set_words(format!("gain {}", db_words(c.gain_cdb)), &format!("gain {} dB", range_words(set, |k| k.gain_cdb, |v| db_words(v).replace(" dB", ""))), set.len(), set.iter().all(|k| k.gain_cdb == c.gain_cdb)) } else { fades_words(c, set) } // STRIAGAINRANGE (SR9284): the range; STRIAGAINSLINE (SR9267): the gain line names the set; STRIAFADESLINE (SR9254): ` on <n> clips` / `fades differ on <n> clips` (file tail)
 }
 
 // ---- STRIAFADESLINE (LEDGER SR9254): the set's fades on the message line and the fade-both chord (named tail block) ----
 // `audio_line` (THE one writer of the gain / fade message) reads every clip of NLE2c's `set`: after a fade word on a set of
 // two or more the line is the primary's fades plus ` on <n> clips` when every clip of the set has them, else
-// `fades differ on <n> clips` (a bare fade-in / fade-out skips a clip the playhead is off). A one-clip line is unchanged.
+// `fade-in <lo..hi>, fade-out <lo..hi> on <n> clips` (STRIAGAINRANGE SR9284) (a bare fade-in / fade-out skips a clip the playhead is off). A one-clip line is unchanged.
 // `Ctrl+Shift+B` / `Meta+Shift+B` (KEYS) fire the bare `fade-both` word (clear) through `Face::verb`.
 impl Face {
     /// Every clip of the selection's set, in set order.
@@ -3325,9 +3325,9 @@ impl Face {
 }
 
 /// The fade half of [`audio_line`]: `fade-in <n>, fade-out <m>` for the primary `c`, plus ` on <k> clips` when the set
-/// holds k >= 2 clips all with those fades, or `fades differ on <k> clips` when they differ.
+/// holds k >= 2 clips all with those fades, or each side's range (`fade-in 2..5, fade-out 3 on <k> clips`, STRIAGAINRANGE SR9284) when they differ.
 fn fades_words(c: &Clip, set: &[Clip]) -> String {
-    set_words(format!("fade-in {}, fade-out {}", c.fade_in, c.fade_out), "fades differ", set.len(), set.iter().all(|k| (k.fade_in, k.fade_out) == (c.fade_in, c.fade_out))) // STRIAGAINSLINE (SR9267): the three cases live in `set_words`
+    set_words(format!("fade-in {}, fade-out {}", c.fade_in, c.fade_out), &format!("fade-in {}, fade-out {}", range_words(set, |k| k.fade_in, |v| v.to_string()), range_words(set, |k| k.fade_out, |v| v.to_string())), set.len(), set.iter().all(|k| (k.fade_in, k.fade_out) == (c.fade_in, c.fade_out))) // STRIAGAINRANGE (SR9284): the range; STRIAGAINSLINE (SR9267): the three cases live in `set_words`
 }
 
 #[cfg(test)]
@@ -3342,7 +3342,7 @@ mod striafadesline_tests {
         assert_eq!(fades_words(&a, &[]), "fade-in 2, fade-out 3");
         assert_eq!(fades_words(&a, &[a]), "fade-in 2, fade-out 3", "a one-clip set reads as today");
         assert_eq!(fades_words(&a, &[a, a]), "fade-in 2, fade-out 3 on 2 clips");
-        assert_eq!(fades_words(&a, &[a, b, a]), "fades differ on 3 clips");
+        assert_eq!(fades_words(&a, &[a, b, a]), "fade-in 2..5, fade-out 3 on 3 clips"); // STRIAGAINRANGE (SR9284): the range
         assert_eq!(audio_line("fade-both", &a, &[a, a]), "fade-in 2, fade-out 3 on 2 clips");
         assert_eq!(audio_line("gain", &a, &[a, b]), "gain 0.0 dB on 2 clips", "the gain line names the set"); // STRIAGAINSLINE (SR9267)
     }
@@ -3352,7 +3352,7 @@ mod striafadesline_tests {
 // `audio_line` (THE one writer) names the selection's set after a gain word as STRIAFADESLINE does after a fade word: the
 // three cases (one clip / all equal / differing) live in ONE helper, `set_words`, which both the gain branch and
 // `fades_words` call. `gain+` / `gain-` step every clip by its own gain (`EditorState::gain_set`), so a set whose gains
-// differed reads `gain differs on <n> clips`; an absolute `gain [<dB>]` reads `gain <dB> on <n> clips`.
+// differed reads `gain <lo>..<hi> dB on <n> clips` (STRIAGAINRANGE SR9284); an absolute `gain [<dB>]` reads `gain <dB> on <n> clips`.
 
 /// A set's message line: `line` (the primary's) for a set of at most one clip, `<line> on <n> clips` when every clip of
 /// the set shares the primary's value (`same`), else `<differ> on <n> clips`.
@@ -3382,7 +3382,7 @@ mod striagainsline_tests {
         assert_eq!(audio_line("gain+", &a, &[]), "gain +1.0 dB");
         assert_eq!(audio_line("gain+", &a, &[a]), "gain +1.0 dB", "one clip unchanged");
         assert_eq!(audio_line("gain+", &a, &[a, a]), "gain +1.0 dB on 2 clips");
-        assert_eq!(audio_line("gain-", &a, &[a, b, a]), "gain differs on 3 clips");
+        assert_eq!(audio_line("gain-", &a, &[a, b, a]), "gain -3.0..+1.0 dB on 3 clips"); // STRIAGAINRANGE (SR9284): the range
         assert_eq!(audio_line("fade-in", &a, &[a, b]), "fade-in 2, fade-out 0 on 2 clips", "equal fades, differing gains");
     }
 }
@@ -15840,5 +15840,41 @@ impl Face {
     /// STRIAPLAYAROUND: the running play-around as `(stop_at, return_to)`; `None` when none runs.
     pub fn around(&self) -> Option<(i64, i64)> {
         self.around.map(|a| (a.stop_at, a.return_to))
+// ---- STRIAGAINRANGE (LEDGER SR9284): a differing set names its range (named tail block) ----
+// When the gains (or the fades) of NLE2c's set differ, `set_words`' differ text is computed by its two callers: the gain
+// branch of `audio_line` prints `gain <lo>..<hi> dB on <n> clips`, `fades_words` prints `fade-in <lo..hi>, fade-out <lo..hi>
+// on <n> clips`. `range_words` prints each span; a side whose values print the same prints once (`fade-out 2`), and two
+// gains that round to one tenth print once too (honest at display precision).
+
+/// `lo..hi` of `key` over `set` as `show` prints it, or the one value when lo and hi print the same (empty set: empty).
+fn range_words<T: Ord + Copy>(set: &[Clip], key: impl Fn(&Clip) -> T, show: impl Fn(T) -> String) -> String {
+    match (set.iter().map(&key).min(), set.iter().map(&key).max()) {
+        (Some(lo), Some(hi)) => {
+            let (a, b) = (show(lo), show(hi));
+            if a == b { a } else { format!("{a}..{b}") }
+        }
+        _ => String::new(),
+    }
+}
+
+#[cfg(test)]
+mod striagainrange_tests {
+    use super::*;
+    use timeline_core::SourceId;
+
+    #[test]
+    fn striagainrange_range_words_and_lines() {
+        let clip = |g: i32, fi: i64, fo: i64| Clip { gain_cdb: g, fade_in: fi, fade_out: fo, ..Clip::new(SourceId(0), 0, 10, 0) };
+        let num = |v: i64| v.to_string();
+        let (a, b, c) = (clip(100, 0, 2), clip(-300, 12, 2), clip(-150, 4, 2));
+        assert_eq!(range_words(&[], |k: &Clip| k.fade_in, num), "");
+        assert_eq!(range_words(&[a, b, c], |k| k.fade_in, num), "0..12");
+        assert_eq!(range_words(&[a, b, c], |k| k.fade_out, num), "2", "an equal side prints once");
+        assert_eq!(range_words(&[clip(100, 0, 0), clip(104, 0, 0)], |k| k.gain_cdb, |v| db_words(v).replace(" dB", "")), "+1.0", "rounding to one tenth prints once");
+        assert_eq!(audio_line("gain-", &a, &[a, b, c]), "gain -3.0..+1.0 dB on 3 clips");
+        assert_eq!(audio_line("gain", &b, &[clip(-600, 0, 0), clip(-150, 0, 0)]), "gain -6.0..-1.5 dB on 2 clips", "a negative-only range");
+        assert_eq!(audio_line("fade-in", &a, &[a, b, c]), "fade-in 0..12, fade-out 2 on 3 clips");
+        assert_eq!(audio_line("fade-out", &a, &[a, a]), "fade-in 0, fade-out 2 on 2 clips", "an equal set is unchanged");
+        assert_eq!(audio_line("gain+", &a, &[a]), "gain +1.0 dB", "a one-clip line is unchanged");
     }
 }
