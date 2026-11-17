@@ -436,6 +436,7 @@ pub enum EditError {
     /// STRIATRACKLOCK (SR9200): the edit would change a clip, transition or audio crossfade on a locked track.
     Locked,
     Label, // STRIACLIPLABEL (SR9203): a label word that names no `CLIP_LABELS` colour (or a label past them) (file tail)
+    Select, // STRIASELECTFWD (SR9216): no clip matches a select-fwd / select-back / select-track word
 }
 
 impl core::fmt::Display for EditError {
@@ -472,6 +473,7 @@ impl core::fmt::Display for EditError {
             EditError::Swap => "no clip beside it to swap with, a transition or fade on the pair, or more than one clip selected",
             EditError::Locked => "the track is locked",
             EditError::Label => "no such label (none, orange, red, yellow, green, cyan, blue, purple, pink, or 0..=8)", // STRIACLIPLABEL (SR9203)
+            EditError::Select => "no clip to select there (from the playhead on the track, or every track)",
         })
     }
 }

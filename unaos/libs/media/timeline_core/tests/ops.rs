@@ -4820,4 +4820,63 @@ fn striaopacityeaseface_note_and_label() {
     let walk: Vec<_> = (0..5).map(|_| { l = next_leave(l); l }).collect();
     assert_eq!(walk, vec![None, Some(Ease::In), Some(Ease::Out), Some(Ease::InOut), Some(Ease::Linear)]);
     println!("striaopacityeaseface: note {:?}", st.opacity_key_note());
+// ---- STRIASELECTFWD (LEDGER SR9216): view words that build a selection from the playhead or the track (named tail block) ----
+
+/// Two video tracks: V1 A[0,10)@0, A[10,20)@10, A[20,30)@20; V2 B[0,10)@5, B[10,20)@20.
+fn striaselectfwd_state() -> timeline_core::editor::EditorState {
+    let mut tl = Timeline::new(25);
+    let a = tl.add_source("A", 50);
+    let b = tl.add_source("B", 50);
+    tl.add_track(Kind::Video);
+    tl.add_track(Kind::Video);
+    tl.tracks[0].clips = vec![Clip::new(a, 0, 10, 0), Clip::new(a, 10, 20, 10), Clip::new(a, 20, 30, 20)];
+    tl.tracks[1].clips = vec![Clip::new(b, 0, 10, 5), Clip::new(b, 10, 20, 20)];
+    timeline_core::editor::EditorState::new(tl)
+}
+
+/// `select-fwd` / `select-back` / `select-track` on the primary's track, and on every track with nothing selected; the
+/// picks go through `select_many` (the primary its first pick); no undo step, the timeline untouched.
+#[test]
+fn striaselectfwd_words_select_from_the_playhead_or_the_track() {
+    let mut st = striaselectfwd_state();
+    let tl = st.timeline.clone();
+    let d0 = st.undo_depth();
+    st.seek(10);
+    assert_eq!(st.verb("select-fwd"), Some(Ok(())), "nothing selected: every track");
+    assert_eq!((st.set.clone(), st.selection), (vec![(0, 1), (0, 2), (1, 1)], Some((0, 1))));
+    st.select(1, 0).unwrap();
+    assert_eq!(st.verb("select-fwd"), Some(Ok(())), "V2's clips from 10 on: B@5 started before");
+    assert_eq!((st.set.clone(), st.selection), (vec![(1, 1)], Some((1, 1))));
+    st.select(0, 2).unwrap();
+    st.seek(20);
+    assert_eq!(st.verb("select-back"), Some(Ok(())), "V1's clips ending at or before 20");
+    assert_eq!((st.set.clone(), st.selection), (vec![(0, 0), (0, 1)], Some((0, 0))));
+    assert_eq!(st.verb("select-track"), Some(Ok(())));
+    assert_eq!(st.set, vec![(0, 0), (0, 1), (0, 2)]);
+    st.deselect();
+    assert_eq!(st.verb("select-back"), Some(Ok(())), "every track: B@5 ends at 15");
+    assert_eq!(st.set, vec![(0, 0), (0, 1), (1, 0)]);
+    assert_eq!((st.timeline.clone(), st.undo_depth()), (tl, d0), "a view word: no commit");
+    println!("striaselectfwd: fwd / back / track select through select_many, no undo step");
+}
+
+/// Nothing matching is refused by name with the selection left as it was; `select-track` with nothing selected is
+/// `NoClip`; a word with an extra argument is not one of these words.
+#[test]
+fn striaselectfwd_refusals_leave_the_selection() {
+    let mut st = striaselectfwd_state();
+    st.select(1, 0).unwrap();
+    st.seek(25);
+    assert_eq!(st.verb("select-fwd"), Some(Err(EditError::Select)), "no V2 clip starts at or after 25");
+    assert_eq!((st.set.clone(), st.selection), (vec![(1, 0)], Some((1, 0))));
+    st.seek(0);
+    st.select(0, 1).unwrap();
+    assert_eq!(st.verb("select-back"), Some(Err(EditError::Select)), "no V1 clip ends at or before 0");
+    assert_eq!((st.set.clone(), st.selection), (vec![(0, 1)], Some((0, 1))));
+    st.deselect();
+    assert_eq!(st.verb("select-track"), Some(Err(EditError::NoClip)));
+    assert!(st.set.is_empty() && st.selection.is_none());
+    assert_eq!(st.verb("select-fwd 3"), None);
+    assert_eq!(EditError::Select.to_string(), "no clip to select there (from the playhead on the track, or every track)");
+    println!("striaselectfwd: refusals by name, the selection kept");
 }

@@ -19694,4 +19694,34 @@ fn striaclipdup_face_refusals_name_the_error() {
     assert_eq!(face.last_error.take(), Some(format!("dup: {}", EditError::Overlap)));
     assert_eq!((face.state.timeline == tl, face.state.undo_depth()), (true, 0));
     println!("striaclipdup: dup onto B -> dup: {}", EditError::Overlap);
+
+// ---- STRIASELECTFWD (LEDGER SR9216): the select words on the face's transport (named tail block) ----
+
+/// `select-fwd` / `select-back` / `select-track` are VERBS words before `help` (the transport's buttons); through
+/// `Face::verb` they select (the synth fixture's V1 and A1 each A[13,23)@0, B[0,10)@10, A[23,33)@25) without dirtying
+/// the document; nothing matching is refused by name on the message line, the selection kept.
+#[test]
+fn striaselectfwd_face_words_are_verbs_before_help_and_never_dirty() {
+    let pos = |w: &str| VERBS.iter().position(|v| *v == w);
+    assert!(pos("select-fwd").is_some_and(|i| pos("select-back") == Some(i + 1) && pos("select-track") == Some(i + 2) && Some(i + 3) == pos("help")));
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl.clone(), src);
+    face.state.select(0, 0).unwrap();
+    face.state.seek(10);
+    assert!(face.verb("select-fwd"));
+    assert_eq!((face.state.set.clone(), face.state.selection), (vec![(0, 1), (0, 2)], Some((0, 1))));
+    assert!(face.verb("select-track"));
+    assert_eq!(face.state.set, vec![(0, 0), (0, 1), (0, 2)]);
+    face.state.deselect();
+    face.state.seek(20);
+    assert!(face.verb("select-back"));
+    assert_eq!(face.state.set, vec![(0, 0), (0, 1), (1, 0), (1, 1)], "nothing selected: every track");
+    assert!(face.last_error.take().is_none());
+    assert!(!face.dirty() && face.state.timeline == tl, "a view word: the document is not dirtied");
+    face.state.select(0, 0).unwrap();
+    face.state.seek(30);
+    assert!(face.verb("select-fwd"));
+    assert_eq!(face.last_error.take(), Some(format!("select-fwd: {}", EditError::Select)));
+    assert_eq!((face.state.set.clone(), face.state.selection), (vec![(0, 0)], Some((0, 0))), "the selection kept");
+    println!("striaselectfwd: VERBS[{}..{}] select words, refusal: {}", pos("select-fwd").unwrap(), pos("help").unwrap(), EditError::Select);
 }
