@@ -620,7 +620,7 @@ fn transport() -> TetraNode {
         button("match-attrs", "Match Attrs"), // STRIAMATCHATTRS (SR9295): the primary clip's gain / fades / opacity onto the other selected clips (THE `match-attrs` verb)
         button("duration-", "Dur -"), button("duration+", "Dur +"), // STRIADURATIONFACE (SR9302): every selected clip one frame shorter / longer (THE `duration-` / `duration+` verbs)
         button("align-start", "Align Start"), button("align-end", "Align End"), // STRIAALIGNCLIPS (SR9306): the selection aligned to the primary clip's start / end
-        TetraNode::TextField { id: nle_face::HELP_FIELD.into(), placeholder: "find a key".into(), action: quartzite::tetra::TextAction::ConsoleInput, secret: false }, button("headers", "Hdr"), button("label", "Label"), button("loop", "Loop"), button("heal", "Heal"), button("through", "Through"), button("goto-sel", "Go Sel"), button("through-marks", "Thru Marks"), button("help", "?"), // STRIAUNDOHISTORY (SR876): the undo history on the message line; NLE5DKEYSHELPBUTTON (SR765): the keys help overlay on / off (THE `help` verb, like `?`); STRIAAUDIOCROSSFADE (SR860): Xfade puts / takes the selected audio clip's head crossfade; STRIAXFADECURVEBUTTON (SR925): Curve swaps its curve linear / equal; STRIAHELPMORE (SR977): the help query field before it; STRIATRACKSTHREE (SR9038): the track header column on / off; STRIACLIPLABEL (SR9203): the selection's colour label stepped (THE `label` verb); STRIAPLAYLOOP (SR9253): the play loop on / off (THE `loop` verb); STRIACLIPHEAL (SR9261): the selected through edits healed (THE `heal` verb); STRIACLIPHEALMORE (SR9281): every clip on a through edit selected (THE `through` verb); STRIAGOTOSELECTION (SR9288): the playhead to the selection (THE `goto-sel` verb); STRIATHROUGHMARK (SR9299): the through edits' dashed ticks shown / hidden (THE `through-marks` verb)
+        TetraNode::TextField { id: nle_face::HELP_FIELD.into(), placeholder: "find a key".into(), action: quartzite::tetra::TextAction::ConsoleInput, secret: false }, button("headers", "Hdr"), button("label", "Label"), button("loop", "Loop"), button("heal", "Heal"), button("through", "Through"), button("goto-sel", "Go Sel"), button("through-marks", "Thru Marks"), button("goto-edit", "Go Edit"), button("help", "?"), // STRIAUNDOHISTORY (SR876): the undo history on the message line; NLE5DKEYSHELPBUTTON (SR765): the keys help overlay on / off (THE `help` verb, like `?`); STRIAAUDIOCROSSFADE (SR860): Xfade puts / takes the selected audio clip's head crossfade; STRIAXFADECURVEBUTTON (SR925): Curve swaps its curve linear / equal; STRIAHELPMORE (SR977): the help query field before it; STRIATRACKSTHREE (SR9038): the track header column on / off; STRIACLIPLABEL (SR9203): the selection's colour label stepped (THE `label` verb); STRIAPLAYLOOP (SR9253): the play loop on / off (THE `loop` verb); STRIACLIPHEAL (SR9261): the selected through edits healed (THE `heal` verb); STRIACLIPHEALMORE (SR9281): every clip on a through edit selected (THE `through` verb); STRIAGOTOSELECTION (SR9288): the playhead to the selection (THE `goto-sel` verb); STRIATHROUGHMARK (SR9299): the through edits' dashed ticks shown / hidden (THE `through-marks` verb); STRIAGOTOEDIT (SR9305): the playhead to where the last edit changed the timeline (THE `goto-edit` verb)
     ])
 }
 
@@ -1681,7 +1681,7 @@ mod striaopacityface_tests {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
         let n = ids.len();
-        let p = ids.iter().position(|i| i == "opacity-").expect("opacity-"); assert_eq!(ids.iter().position(|i| i == "opacity-").map(|k| &ids[p66787676k787..pk + 76]), Some(&["opacity-".to_string(), "opacity+".to_string(), "opacity-key".to_string()][..])); // STRIAPLAYLOOP (SR9253): `loop` now sits before help; STRIASNAPSHOTFACE (SR9258): the snapshots button now sits before help; STRIASNAPSHOTPICK (SR9273): the snapshot / restore buttons sit before help too; STRIAMARKSELECTION (SR9272): the two mark buttons now sit before help; //; STRIATRACKHEIGHT (SR9290): found by position (the rows buttons now sit before help); STRIATHROUGHMARK (SR9299): Thru Marks shifts the tail by one; STRIAALIGNCLIPS (SR9306): the two align buttons after them
+        let p = ids.iter().position(|i| i == "opacity-").expect("opacity-"); let n = ids.iter().position(|i| i == "opacity-").map_or(n, |i| i + 5); assert_eq!(ids.iter().position(|i| i == "opacity-").map(|k| &ids[p66787676k787..pk + 76]), Some(&["opacity-".to_string(), "opacity+".to_string(), "opacity-key".to_string()][..])); // STRIAPLAYLOOP (SR9253): `loop` now sits before help; STRIASNAPSHOTFACE (SR9258): the snapshots button now sits before help; STRIASNAPSHOTPICK (SR9273): the snapshot / restore buttons sit before help too; STRIAMARKSELECTION (SR9272): the two mark buttons now sit before help; //; STRIATRACKHEIGHT (SR9290): found by position (the rows buttons now sit before help); STRIATHROUGHMARK (SR9299): Thru Marks shifts the tail by one; STRIAALIGNCLIPS (SR9306): the two align buttons after them
         let errors = drive(&mut face, "opacity+");
         assert!(errors.is_empty(), "{errors:?}"); assert_eq!(face.message_text().as_deref(), Some("opacity: 60 %")); // STRIAOPACITYNEXT (SR993): the step's percent is a note, not an error
         assert_eq!(face.state.selected().map(|c| c.opacity), Some(60));
@@ -3587,7 +3587,7 @@ mod striaopacitykeysface_tests {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
         let n = ids.len();
-        let p = ids.iter().position(|i| i == "opacity-key").expect("opacity-key"); assert_eq!(((ids.iter().position(|i| i == "opacity-key").map(|k| &ids[p..p + 2], ids[k1]5454.as_str())n - 2n - 1n - 1k + 2)5n - 3, (Some(ids[n - 1]65.as_str())n - 3, (&["opacity-key".to_string(), "opacity-unkey".to_string()][..]][..])); assert_eq!(ids[n - 1]][..]mark-selectionplay-around")throughmove-here", "through-marks, "); // fold: the position-free form (SR9253 / SR9255 / SR9259 pins at n - 4.. went stale); STRIAMARKSELECTION (SR9272): the two mark buttons now sit between these and help; STRIAPLAYAROUND (SR9278): the Around button now sits between these and help; STRIACLIPHEALMORE (SR9281): then Through; STRIAMOVETOPLAYHEAD (SR9287): `move-here` now sits between these and help; STRIATRACKHEIGHT (SR9290): found by position (the rows buttons now sit before help); STRIASELECTTRANSITIONS (SR9291): the two transition step buttons now sit before help; STRIATHROUGHMARK (SR9299): then Thru Marks; STRIAALIGNCLIPS (SR9306): the two align buttons sit between these and help
+        let p = ids.iter().position(|i| i == "opacity-key").expect("opacity-key"); let k = ids.iter().position(|i| i == "opacity-key").unwrap_or(n - 3); assert_eq!(((ids.iter().position(|i| i == "opacity-key").map(|k| &ids[p..p + 2], ids[k1]5454.as_str())n - 2n - 1n - 1k + 2)5n - 3, (Some(ids[k1]65.as_str())n - k + 2, (&["opacity-key".to_string(), "opacity-unkey".to_string()][..]][..])); assert_eq!(ids[n - 1]][..]mark-selectionplay-around")throughmove-here"]); assert_eq!(ids.last().map(String::as_str), Some("through-marks, "); // fold: the position-free form (SR9253 / SR9255 / SR9259 pins at n - 4.. went stale); STRIAMARKSELECTION (SR9272): the two mark buttons now sit between these and help; STRIAPLAYAROUND (SR9278): the Around button now sits between these and help; STRIACLIPHEALMORE (SR9281): then Through; STRIAMOVETOPLAYHEAD (SR9287): `move-here` now sits between these and help; STRIATRACKHEIGHT (SR9290): found by position (the rows buttons now sit before help); STRIASELECTTRANSITIONS (SR9291): the two transition step buttons now sit before help; STRIATHROUGHMARK (SR9299): then Thru Marks; STRIAALIGNCLIPS (SR9306): the two align buttons sit between these and help; STRIAGOTOEDIT (SR9305): anchored on the key button, not the row end
         let errors = drive(&mut face, "opacity-unkey");
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(face.message_text().as_deref(), Some("opacity key cleared at 12"));
@@ -5717,5 +5717,28 @@ mod striaalignclips_tests {
         assert_eq!(errors.len(), 1, "{errors:?}");
         assert!(errors[0].contains("align-start"), "{errors:?}");
         println!("striaalignclips: buttons {:?}; align-start -> {errors:?}", &ids[n - 3..]);
+    }
+}
+
+// ---- STRIAGOTOEDIT (LEDGER SR9305): `--do goto-edit` and its button (named tail block) ----
+#[cfg(test)]
+mod striagotoedit_tests {
+    use super::*;
+
+    /// The `Go Edit` button sits right before the help button and fires `goto-edit`; `--do at:16:0,split,prev,goto-edit` (a
+    /// step back after the split) lands on 16 and the note names it.
+    #[test]
+    fn striagotoedit_do_and_button() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
+        let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
+        let n = ids.len();
+        assert_eq!(&ids[n - 2..], &["goto-edit".to_string(), "help".to_string()]);
+        let errors = drive(&mut face, "at:16:0,split,prev,goto-edit");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.state.playhead, 16);
+        assert_eq!(face.message_text().as_deref(), Some("goto-edit: 00:00:00:16 (tick 16)"));
+        println!("striagotoedit: buttons {:?}", &ids[n - 2..]);
     }
 }

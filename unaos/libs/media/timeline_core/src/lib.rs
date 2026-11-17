@@ -461,6 +461,10 @@ pub enum EditError {
     Match, // STRIAMATCHATTRS (SR9295): `match-attrs` with fewer than two selected clips, an unknown family word, or `opacity` named with only audio targets
     /// STRIAALIGNCLIPS (SR9306): an align with no primary clip, fewer than two selected, or every other pick on the primary's own track.
     Align,
+    /// STRIAGOTOEDIT (SR9305): `goto-edit` with an empty undo stack.
+    NoUndo,
+    /// STRIAGOTOEDIT (SR9305): `goto-edit` when the last edit left the timeline equal to the undo top.
+    Unchanged,
 }
 
 impl core::fmt::Display for EditError {
@@ -511,6 +515,8 @@ impl core::fmt::Display for EditError {
             EditError::ShortLength => "a length is ticks or HH:MM:SS:FF, at least 1", EditError::NoShort => "nothing shorter than that length", // STRIASELECTSHORT (SR9296)
             EditError::Match => "match-attrs: select the clip to match and at least one more (gain, fades, opacity)",
             EditError::Align => "align needs the primary clip and a selected clip on another track",
+            EditError::NoUndo => "no edit to go to: the undo stack is empty",
+            EditError::Unchanged => "the last edit changed nothing on the timeline",
         })
     }
 }
@@ -7169,4 +7175,74 @@ impl Timeline {
         }
         Ok((tl, landed))
     }
+
+// ---- STRIAGOTOEDIT (LEDGER SR9305): the first tick two timelines differ (named tail block) ----
+// [`Timeline::first_difference`] is `None` exactly when the two timelines are equal, else the earliest tick at which they
+// differ: a time base or source list that differs, a track on one side only, or a track kind that differs, counts from 0;
+// per track the clips are paired by index in tick order and the FIRST unequal pair decides (a track's clips are sorted
+// and do not overlap, so every later tick is at or after it): a clip on one side only gives its `at`, two `at`s that
+// differ the smaller, two clips that differ only in `src_out` the smaller `end()`, any other field the shared `at`; the
+// transitions and the audio crossfades the same by their `at`; the export marks by the smaller differing mark. Unequal
+// with no candidate (a field this fn does not name) counts from 0. The editor's `goto-edit` seeks there.
+
+impl Timeline {
+    /// STRIAGOTOEDIT: the earliest tick at which `self` and `other` differ; `None` when they are equal.
+    pub fn first_difference(&self, other: &Timeline) -> Option<i64> {
+        if self == other {
+            return None;
+        }
+        if self.tb != other.tb || self.sources != other.sources || self.tracks.len() != other.tracks.len() {
+            return Some(0);
+        }
+        let mut best: Option<i64> = None;
+        let mut take = |t: i64| best = Some(best.map_or(t, |b: i64| b.min(t)));
+        for (x, y) in self.tracks.iter().zip(other.tracks.iter()) {
+            if x.kind != y.kind {
+                return Some(0);
+            }
+            if let Some(t) = first_clip_difference(&x.clips, &y.clips) {
+                take(t);
+            }
+            if let Some(t) = first_at_difference(&x.transitions, &y.transitions, |r| r.at) {
+                take(t);
+            }
+        }
+        if let Some(t) = first_at_difference(&self.audio_xfades, &other.audio_xfades, |x| x.at) {
+            take(t);
+        }
+        if self.marks != other.marks {
+            let pick = |a: Option<i64>, b: Option<i64>| if a == b { None } else { [a, b].into_iter().flatten().min() };
+            let m = [pick(self.marks.0, other.marks.0), pick(self.marks.1, other.marks.1)].into_iter().flatten().min();
+            take(m.unwrap_or(0));
+        }
+        Some(best.unwrap_or(0))
+    }
+}
+
+/// STRIAGOTOEDIT: the first tick two sorted clip lists differ, paired by index (`None` when equal).
+fn first_clip_difference(x: &[Clip], y: &[Clip]) -> Option<i64> {
+    for k in 0..x.len().max(y.len()) {
+        match (x.get(k), y.get(k)) {
+            (Some(a), Some(b)) if a == b => continue,
+            (Some(a), Some(b)) if a.at != b.at => return Some(a.at.min(b.at)),
+            (Some(a), Some(b)) if (Clip { src_out: b.src_out, ..*a }) == *b => return Some(a.end().min(b.end())),
+            (Some(a), Some(_)) => return Some(a.at),
+            (Some(c), None) | (None, Some(c)) => return Some(c.at),
+            (None, None) => return None,
+        }
+    }
+    None
+}
+
+/// STRIAGOTOEDIT: the first tick two ordered lists differ by their items' `at`, paired by index (`None` when equal).
+fn first_at_difference<T: PartialEq>(x: &[T], y: &[T], at: impl Fn(&T) -> i64) -> Option<i64> {
+    for k in 0..x.len().max(y.len()) {
+        match (x.get(k), y.get(k)) {
+            (Some(a), Some(b)) if a == b => continue,
+            (Some(a), Some(b)) => return Some(at(a).min(at(b))),
+            (Some(c), None) | (None, Some(c)) => return Some(at(c)),
+            (None, None) => return None,
+        }
+    }
+    None
 }

@@ -7115,4 +7115,55 @@ fn striaalignclips_refusals() {
     assert_eq!(st.verb("align-end"), Some(Err(EditError::Negative)));
     assert_eq!((st.timeline.clone(), st.undo_depth()), (long, 0), "a refused align changes nothing");
     println!("striaalignclips: Align, Overlap x2, Negative refused whole");
+// ---- STRIAGOTOEDIT (LEDGER SR9305): the first tick two timelines differ, and goto-edit (named tail block) ----
+
+/// `Timeline::first_difference` on `base()` (V1: A[0,10)@0, B[20,30)@10): equal is `None`; a split at 5 is 5 (the left
+/// half differs only in `src_out`: the smaller end); a trim of B's out to 25 is 15; B removed is 10; a moved B is 10;
+/// an added track is 0; a mark at 7 is 7; each one the same both ways.
+#[test]
+fn striagotoedit_first_difference_ticks() {
+    let (tl, _, _) = base();
+    assert_eq!(tl.first_difference(&tl.clone()), None);
+    let mut more = tl.clone();
+    more.add_track(Kind::Video);
+    let cases = [
+        (tl.split(0, 5).unwrap(), 5),
+        (tl.trim_out(0, 1, 25).unwrap(), 15),
+        (tl.ripple_delete(0, 1).unwrap(), 10),
+        (tl.move_clip(0, 1, 0, 12).unwrap(), 10),
+        (more, 0),
+        (tl.set_marks((Some(7), None)).unwrap(), 7),
+    ];
+    for (i, (other, want)) in cases.iter().enumerate() {
+        assert_eq!(tl.first_difference(other), Some(*want), "case {i}");
+        assert_eq!(other.first_difference(&tl), Some(*want), "case {i} reversed");
+    }
+    println!("striagotoedit: first_difference split 5, trim 15, delete 10, move 10, track 0, mark 7");
+}
+
+/// `goto-edit`: refused by name on an empty undo stack; after a split at 5 and a seek to 0 it lands on 5 through the
+/// one seek (no undo step); a move of B onto its own spot commits an equal timeline and is refused as unchanged.
+#[test]
+fn striagotoedit_goto_edit_seeks_and_refuses() {
+    use timeline_core::editor::EditorState;
+    let (tl, _, _) = base();
+    let mut st = EditorState::new(tl.clone());
+    assert_eq!(st.verb("goto-edit"), Some(Err(EditError::NoUndo)));
+    st.select(0, 0).unwrap();
+    st.seek(5);
+    st.split_at_playhead().unwrap();
+    st.seek(0);
+    let (tl1, d1) = (st.timeline.clone(), st.undo_depth());
+    assert_eq!(st.goto_edit(), Ok(5));
+    assert_eq!((st.playhead, st.undo_depth(), &st.timeline), (5, d1, &tl1));
+    st.seek(0);
+    assert_eq!(st.verb("goto-edit"), Some(Ok(())));
+    assert_eq!(st.playhead, 5);
+    let mut same = EditorState::new(tl);
+    same.select(0, 1).unwrap();
+    same.move_selected(0, 10).unwrap();
+    same.seek(3);
+    assert_eq!(same.goto_edit(), Err(EditError::Unchanged));
+    assert_eq!(same.playhead, 3);
+    println!("striagotoedit: goto-edit -> 5; empty stack {:?}; equal top {:?}", EditError::NoUndo, EditError::Unchanged);
 }
