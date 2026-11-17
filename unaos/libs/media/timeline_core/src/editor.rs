@@ -305,7 +305,7 @@ impl EditorState {
 /// NLE6KEYSLABELS (rmbp-ledger B968): `zoom0` puts the zoom back to [`ZOOM_DEFAULT`] (the kernel's `0` key).
 impl EditorState {
     pub fn verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
-        let ph = self.playhead; if let Some(r) = self.size_verb(v) { return Some(r); } if let Some(r) = self.look_verb(v) { return Some(r); } if let Some(r) = self.marker_verb(v) { return Some(r); } if let Some(r) = self.jump_verb(v) { return Some(r); } if let Some(r) = self.marker_style_verb(v) { return Some(r); } // STRIAMARKERJUMPKEYSNEXT (SR984): `marker colour` / `marker range` (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` (file tail); NLESIZEPOLICYUI (SR402): the `size` words (file tail)
+        let ph = self.playhead; if let Some(r) = self.mark_markers_verb(v) { return Some(r); } if let Some(r) = self.size_verb(v) { return Some(r); } if let Some(r) = self.look_verb(v) { return Some(r); } if let Some(r) = self.marker_verb(v) { return Some(r); } if let Some(r) = self.jump_verb(v) { return Some(r); } if let Some(r) = self.marker_style_verb(v) { return Some(r); } // STRIAMARKBETWEENMARKERS (SR9376): `mark-markers` (file tail); STRIAMARKERJUMPKEYSNEXT (SR984): `marker colour` / `marker range` (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` (file tail); NLESIZEPOLICYUI (SR402): the `size` words (file tail)
         Some(match v {
             "prev" => {
                 self.nudge(-1);
@@ -1253,13 +1253,20 @@ impl EditorState {
         }
         let ph = self.playhead;
         let mut s = alloc::format!("markers: {n}");
-        if let Some(m) = self.timeline.marker_before(ph.saturating_sub(1)) {
-            s.push_str(&alloc::format!(", previous {}", jump_tc(&self.timeline, m.at)));
+        let (p, x) = self.markers_around(ph.saturating_sub(1)); // STRIAMARKBETWEENMARKERS (SR9376): the two reads are ONE fn
+        if let Some(p) = p {
+            s.push_str(&alloc::format!(", previous {}", jump_tc(&self.timeline, p)));
         }
-        if let Some(x) = self.jump_targets(Jump::Marker).into_iter().find(|&x| x > ph) {
+        if let Some(x) = x {
             s.push_str(&alloc::format!(", next {}", jump_tc(&self.timeline, x)));
         }
         s
+    }
+    /// STRIAMARKBETWEENMARKERS (SR9376): the tick of the last marker at or before `upto` (the note passes playhead - 1,
+    /// `mark-markers` the playhead) and the first marker strictly after the playhead (past the end included).
+    fn markers_around(&self, upto: i64) -> (Option<i64>, Option<i64>) {
+        let ph = self.playhead;
+        (self.timeline.marker_before(upto).map(|m| m.at), self.jump_targets(Jump::Marker).into_iter().find(|&x| x > ph))
     }
 }
 
@@ -1293,5 +1300,70 @@ mod striamarkersnote_tests {
         st.timeline.tb = crate::Timebase { num: 1001, den: 30000 };
         assert_eq!(st.markers_note(), "markers: 3, previous 5");
         assert!(!st.undo(), "a note is not an undo step");
+    }
+}
+
+// ---- STRIAMARKBETWEENMARKERS (LEDGER SR9376): `mark-markers` sets the export marks to the span between markers (named tail block) ----
+// `mark-markers` sets the in / out export marks to the span from the last marker at or before the playhead to the first
+// marker after it (SR9342's two reads, through `markers_around`); a missing side falls back to 0 / `timeline.end()`. ONE
+// commit through THE marks road `set_marks` (none when unchanged). Refused: no marker at all (`EditError::Marker`), an empty
+// span (`set_marks`' own `EditError::Marks`).
+
+impl EditorState {
+    /// STRIAMARKBETWEENMARKERS (SR9376): the export marks to the span between the markers around the playhead.
+    pub fn mark_markers(&mut self) -> Result<(), EditError> {
+        if self.timeline.markers.is_empty() {
+            return Err(EditError::Marker);
+        }
+        let (p, n) = self.markers_around(self.playhead);
+        let end = self.timeline.end();
+        self.set_marks((Some(p.unwrap_or(0)), Some(n.unwrap_or(end))))
+    }
+    /// The `mark-markers` word of [`EditorState::verb`]; `None` for any other word.
+    fn mark_markers_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
+        (v.trim() == "mark-markers").then(|| self.mark_markers())
+    }
+}
+
+#[cfg(test)]
+mod striamarkbetweenmarkers_tests {
+    use super::*;
+    use crate::Kind;
+
+    fn state() -> EditorState {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        tl.add_track(Kind::Video);
+        tl.tracks[0].clips = alloc::vec![Clip::new(a, 0, 10, 0), Clip::new(a, 10, 35, 10)];
+        EditorState::new(tl)
+    }
+
+    #[test]
+    fn striamarkbetweenmarkers_span() {
+        let mut st = state();
+        assert_eq!(st.verb("mark-markers"), Some(Err(EditError::Marker)), "no marker at all");
+        assert_eq!(st.undo_depth(), 0);
+        st.timeline = st.timeline.mark(5, "A").unwrap().mark(20, "B").unwrap();
+        st.seek(12);
+        assert_eq!(st.verb("mark-markers"), Some(Ok(())));
+        assert_eq!(st.timeline.marks, (Some(5), Some(20)));
+        assert_eq!(st.undo_depth(), 1);
+        assert_eq!(st.verb(" mark-markers "), Some(Ok(())));
+        assert_eq!(st.undo_depth(), 1, "unchanged marks commit nothing");
+        st.seek(20);
+        assert_eq!(st.verb("mark-markers"), Some(Ok(())));
+        assert_eq!(st.timeline.marks, (Some(20), Some(35)), "a marker at the playhead opens the span; no next: the end");
+        st.seek(3);
+        assert_eq!(st.verb("mark-markers"), Some(Ok(())));
+        assert_eq!(st.timeline.marks, (Some(0), Some(5)), "no previous: tick 0");
+        assert!(st.undo());
+        assert_eq!(st.timeline.marks, (Some(20), Some(35)));
+        let mut st = state();
+        st.timeline = st.timeline.mark(35, "End").unwrap();
+        st.seek(35);
+        let before = st.timeline.marks;
+        assert_eq!(st.verb("mark-markers"), Some(Err(EditError::Marks)), "an empty span");
+        assert_eq!(st.timeline.marks, before);
+        assert_eq!(st.undo_depth(), 0);
     }
 }

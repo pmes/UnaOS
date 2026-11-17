@@ -4170,3 +4170,34 @@ fn striamarkersnotekey_chord_notes_markers_and_is_helped() {
     assert!(!row.1.is_empty() && row.1 != "markers", "a phrase, not the word");
     println!("striamarkersnotekey: Ctrl+Alt+k at 12 -> {:?}; help {:?}", f.note, row);
 }
+
+// ---- STRIAMARKBETWEENMARKERS (LEDGER SR9376): `mark-markers` sets the export marks to the span between markers (named tail block) ----
+
+/// `mark-markers` (a VERBS word before `help`, the Mark Markers button) sets the export marks through timeline_core's
+/// `EditorState::mark_markers`: with marks at 5 / 20 on `synth_fixture` the playhead at 12 marks 5 .. 20 (one undo step,
+/// dirty) and notes the span; with no marker the face words the refusal and commits nothing.
+#[test]
+fn striamarkbetweenmarkers_face_marks_span_and_notes() {
+    let help = VERBS.iter().position(|v| *v == "help").unwrap();
+    let i = VERBS.iter().position(|v| *v == "mark-markers").expect("mark-markers is a VERBS word");
+    assert!(i < help, "mark-markers before help");
+    let (tl0, src0) = synth_fixture();
+    let mut f = Face::new(EditorState::new(tl0), src0, (320, 160), PixelOrder::Rgba, false);
+    assert!(f.verb("mark-markers"));
+    assert_eq!(f.last_error.as_deref(), Some("mark-markers: no marker on the timeline"));
+    assert_eq!(f.state.undo_depth(), 0, "a refusal is not an undo step");
+    let (tl, src) = synth_fixture();
+    let tl = tl.mark(5, "A").unwrap().mark(20, "B").unwrap();
+    let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+    f.state.seek(12);
+    assert!(f.on(&bandy::SMessage::Input { target: stria::nle_face::SURFACE.into(), text: "mark-markers".into() }));
+    assert_eq!(f.note.as_deref(), Some("mark-markers: 00:00:00:05 .. 00:00:00:20"));
+    assert!(f.last_error.is_none(), "{:?}", f.last_error);
+    assert_eq!(f.marks(), (Some(5), Some(20)));
+    assert_eq!(f.state.undo_depth(), 1, "one undo step");
+    assert!(f.dirty(), "the marks are the document's");
+    f.state.seek(25);
+    assert!(f.verb("mark-markers"));
+    assert_eq!(f.note.as_deref(), Some("mark-markers: 00:00:00:20 .. 00:00:01:10"), "no next marker: the programme end");
+    println!("striamarkbetweenmarkers: 12 -> 5 .. 20, 25 -> 20 .. 35; no marker refused");
+}
