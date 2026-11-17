@@ -17085,4 +17085,61 @@ fn striaexportreorderkey_drop_sits_before_help() {
     assert!(f.verb("export-drop 2"));
     assert_eq!(f.last_error.take().as_deref(), Some("export-drop: nothing waiting"));
     println!("striaexportreorderkey: VERBS[{drop}] export-drop, help {help}");
+// ---- STRIAXFORMALIGNMORE (LEDGER SR9148): the placement drag's pointer cursor on the bus (named tail block) ----
+
+/// The cursor keyword follows the press rule at the pointer: nothing to fire at rest; onto the top-left handle
+/// `nwse-resize` (once), the top-right `nesw-resize`, the body `move` (a press and a drag there keep it), off the rect
+/// `default`; on a split face the preview Surface's pointer names the handle and a tracks-Surface move resets `default`;
+/// nothing is edited.
+#[test]
+fn striaxformalignmore_cursor_follows_the_handle() {
+    use bandy::SMessage;
+    use stria::nle_face::{EditorState, Face, PixelOrder, Role, synth_fixture};
+    let cur = |m: Option<SMessage>| match m {
+        Some(SMessage::BrowserCursorChanged(k)) => Some(k),
+        None => None,
+        Some(other) => panic!("not a cursor: {other:?}"),
+    };
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.select_at(0, 12).unwrap();
+    face.state.seek(12);
+    assert!(face.verb("pip"));
+    let _ = face.frame();
+    let l = face.layout_for(Role::Whole).with_message(false);
+    let (sw, sh) = face.still().map(|s| (s.width, s.height)).expect("a preview still");
+    let rest = timeline_core::view::XformDrag::rest(&face.state, l, sw, sh).expect("a placed clip selected at the playhead");
+    let (x0, y0, x1, y1) = rest.rect();
+    let (tl, depth) = (face.state.timeline.clone(), face.state.undo_depth());
+    assert_eq!(cur(face.cursor_changed()), None, "at rest: the default stands");
+    face.on(&SMessage::BrowserMouseMove(x0 as f64, y0 as f64, 0));
+    assert_eq!(cur(face.cursor_changed()).as_deref(), Some("nwse-resize"), "the top-left handle");
+    assert_eq!(cur(face.cursor_changed()), None, "fired once");
+    face.on(&SMessage::BrowserMouseMove(x1 as f64, y0 as f64, 0));
+    assert_eq!(cur(face.cursor_changed()).as_deref(), Some("nesw-resize"), "the top-right handle");
+    let (cx, cy) = ((x0 + x1) as f64 / 2.0, (y0 + y1) as f64 / 2.0);
+    face.on(&SMessage::BrowserMouseMove(cx, cy, 0));
+    assert_eq!(cur(face.cursor_changed()).as_deref(), Some("move"), "the body");
+    assert!(face.on(&SMessage::BrowserButton { down: true, x: cx, y: cy, mods: 0, surface: 0 }));
+    assert!(face.xform_dragging().is_some(), "a press on the body begins the placement drag");
+    face.on(&SMessage::BrowserMouseMove(cx + 2.0, cy, 0));
+    assert_eq!(cur(face.cursor_changed()), None, "the live move drag keeps `move`");
+    assert!(face.on(&SMessage::BrowserKey("Escape".into())));
+    face.on(&SMessage::BrowserMouseMove(10.0, 10.0, 0));
+    assert_eq!(cur(face.cursor_changed()).as_deref(), Some("default"), "off the rect");
+    assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl, depth), "the cursor edits nothing");
+
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false).on_surfaces(0, 1);
+    face.state.select_at(0, 12).unwrap();
+    face.state.seek(12);
+    assert!(face.verb("pip"));
+    let _ = face.paint_role(Role::Preview);
+    let l = face.layout_for(Role::Preview).with_message(false);
+    let (sw, sh) = face.still().map(|s| (s.width, s.height)).expect("a preview still");
+    let (x0, y0, ..) = timeline_core::view::XformDrag::rest(&face.state, l, sw, sh).expect("placed").rect();
+    face.on(&SMessage::BrowserMouseMove(x0 as f64, y0 as f64, 0));
+    assert_eq!(cur(face.cursor_changed()).as_deref(), Some("nwse-resize"), "the preview Surface's own pointer on the handle");
+    face.on(&SMessage::BrowserMouseMove(10.0, 10.0, 1));
+    assert_eq!(cur(face.cursor_changed()).as_deref(), Some("default"), "the pointer on the tracks Surface");
 }

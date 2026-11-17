@@ -231,13 +231,14 @@ pub struct Face {
     xform_at: Option<(f64, f64)>, // STRIAXFORMALIGNED (SR9126): the split preview Surface's own pointer, for the placement hover (file tail)
     src_scrub: Option<Role>, // STRIASOURCESCRUB (SR9114): the live source ruler scrub, by the role whose layout maps its x (file tail)
     entry_ed: EntryEd, // STRIAENTRYMORE (SR9118): the entry line's caret, fired-line history and Tab cycle (face-owned, never saved) (file tail)
+    xform_cursor: &'static str, // STRIAXFORMALIGNMORE (SR9148): the pointer cursor keyword last fired on the bus (file tail)
 }
 
 impl Face {
     /// `labels`: name the clips through the host font stack (off for a golden).
     pub fn new(state: EditorState, sources: Sources, canvas: (u32, u32), order: PixelOrder, labels: bool) -> Face {
         let labels = labels.then(|| TextStyle::new(&["sans"], 11.0));
-        Face { clean: state.timeline.clone(), doc_path: None, state, sources: std::sync::Arc::new(sources), export: None, canvas, order, playing: false, labels, still: None, last_error: None, note: None, rate: 1, drag: None, drag_shown: DragShown::default(), pointer: None, buttons: false, wheel: 0.0, view: None, trans_still: None, meters: MixMeters::default(), surface: None, split: None, play: PlayAudio::default(), help: false, hover_ticks: None, frame_saved: None, peaks: WavePeaks::default(), tc: None, slip_view: None, loudness: None, meter_hold: MeterHold::default(), help_query: None, info: None, export_queue: std::collections::VecDeque::new(), snap_off: false, autosave: Autosave::default(), keymap: Keymap::default(), proxy: None, reel_paths: Vec::new(), zoom_fit: None, pcache: PreviewCache::default(), proxy_queue: Vec::new(), proxy_hold: None, laid: None, lcache: LabelCache::default(), xform_note: None, export_preset: None, preset_note: None, roll_tool: false, slip_hold: None, crop_drag: None, watched: Vec::new(), scan: NormalizeScan::default(), ripple_all: false, headers: None, xform_drag: None, sources_gen: 0, reloaded: Vec::new(), entry: None, xform_at: None, src_scrub: None, entry_ed: EntryEd::default(), watch_at: None }
+        Face { clean: state.timeline.clone(), doc_path: None, state, sources: std::sync::Arc::new(sources), export: None, canvas, order, playing: false, labels, still: None, last_error: None, note: None, rate: 1, drag: None, drag_shown: DragShown::default(), pointer: None, buttons: false, wheel: 0.0, view: None, trans_still: None, meters: MixMeters::default(), surface: None, split: None, play: PlayAudio::default(), help: false, hover_ticks: None, frame_saved: None, peaks: WavePeaks::default(), tc: None, slip_view: None, loudness: None, meter_hold: MeterHold::default(), help_query: None, info: None, export_queue: std::collections::VecDeque::new(), snap_off: false, autosave: Autosave::default(), keymap: Keymap::default(), proxy: None, reel_paths: Vec::new(), zoom_fit: None, pcache: PreviewCache::default(), proxy_queue: Vec::new(), proxy_hold: None, laid: None, lcache: LabelCache::default(), xform_note: None, export_preset: None, preset_note: None, roll_tool: false, slip_hold: None, crop_drag: None, watched: Vec::new(), scan: NormalizeScan::default(), ripple_all: false, headers: None, xform_drag: None, sources_gen: 0, reloaded: Vec::new(), entry: None, xform_at: None, src_scrub: None, entry_ed: EntryEd::default(), watch_at: None, xform_cursor: "default" }
     }
     /// The preview frame of the last [`Face::frame`].
     pub fn still(&self) -> Option<&Still> {
@@ -354,7 +355,7 @@ pub async fn serve(bus: Synapse, mut rx: tokio::sync::broadcast::Receiver<SMessa
                     if face.on(&m) {
                         for m in face.frames() { bus.fire(m); }
                     }
-                    if let Some(e) = face.last_error.take() {
+                    if let Some(c) = face.cursor_changed() { bus.fire(c); } if let Some(e) = face.last_error.take() { // STRIAXFORMALIGNMORE (SR9148): the placement cursor fired on a change (file tail)
                         log::warn!("[nle-face] {e}");
                     }
                 }
@@ -13164,5 +13165,43 @@ impl Face {
         }
         self.export_queue.remove(n - 1);
         Ok(())
+// ---- STRIAXFORMALIGNMORE (LEDGER SR9148): the placement drag's pointer cursor on the bus (named tail block) ----
+// NLE-XFORM-HOVER-CURSOR on the face: the bus already carries `SMessage::BrowserCursorChanged` (a css-ui-4 keyword), and the
+// Surface widget on both backends applies it (quartzite image_view: GTK `set_cursor_from_name`, AppKit `set_page_cursor`).
+// [`Face::cursor_changed`] reads the cursor at the pointer the hover already keeps: a live placement drag's grab, else the
+// press rule (`view::XformDrag::begin`) at `xform_at` (the split preview Surface's) or `pointer` (one Surface), named by
+// `view::XformDrag::cursor`; anything else (the help, the tracks Surface, no still, no placed selected clip) is `default`.
+// `serve` fires it after each message only when it changed. Nothing is painted. Owed: NLE-XFORM-HOVER-LEAVE,
+// NLE-XFORM-CURSOR-SCOPE (the message names no Surface: every Surface on the bus applies it), NLE-XFORM-CURSOR-MAC-DIAG
+// (AppKit's map has no diagonal resize), NLE-XFORM-CURSOR-TICK (a played tick does not refresh it).
+
+impl Face {
+    /// STRIAXFORMALIGNMORE (SR9148): the cursor keyword the pointer asks for now.
+    fn xform_cursor_now(&self) -> &'static str {
+        if let Some(d) = self.xform_drag {
+            return d.cursor();
+        }
+        if self.help {
+            return "default";
+        }
+        let role = if self.split.is_some() && self.xform_at.is_some() { Role::Preview } else { self.pointer_role() };
+        let at = match role {
+            Role::Preview => self.xform_at,
+            Role::Whole => self.pointer,
+            _ => None,
+        };
+        let (Some((x, y)), Some(s)) = (at, self.still.as_ref()) else { return "default" };
+        let l = self.layout_for(role).with_message(self.labels.is_some());
+        view::XformDrag::begin(&self.state, l, s.width, s.height, x, y).map_or("default", |d| d.cursor())
+    }
+    /// STRIAXFORMALIGNMORE (SR9148): the `BrowserCursorChanged` to fire when the cursor keyword changed since the last one
+    /// (kept); `None` when it stands.
+    pub fn cursor_changed(&mut self) -> Option<SMessage> {
+        let now = self.xform_cursor_now();
+        if now == self.xform_cursor {
+            return None;
+        }
+        self.xform_cursor = now;
+        Some(SMessage::BrowserCursorChanged(now.into()))
     }
 }

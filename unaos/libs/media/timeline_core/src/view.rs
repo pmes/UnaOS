@@ -8631,5 +8631,58 @@ mod striaopacitydragdel_tests {
         let mut d = Drag::begin_with(&mut a, l, x, y, true, false, false).unwrap();
         d.update(&a, x, y);
         assert!(d.opacity_key_removal(&a).is_none(), "audio");
+
+// ---- STRIAXFORMALIGNMORE (LEDGER SR9148): the placement drag's pointer cursor (named tail block) ----
+// NLE-XFORM-HOVER-CURSOR: the cursor a placement drag (live, or the press rule's at the pointer: [`XformDrag::begin`]) asks
+// for, as the css-ui-4 keyword bandy's `BrowserCursorChanged` carries (also the freedesktop / GTK cursor name): a corner
+// scales along its diagonal (top-left / bottom-right `nwse-resize`, top-right / bottom-left `nesw-resize`), the body moves
+// (`move`). The face reads it at the pointer it already keeps and fires it only on a change; nothing is painted.
+
+impl XformDrag {
+    /// STRIAXFORMALIGNMORE (SR9148): the pointer cursor keyword for this drag's grab: a corner's diagonal resize, else `move`.
+    pub fn cursor(&self) -> &'static str {
+        match self.corner {
+            Some(0) | Some(3) => "nwse-resize",
+            Some(_) => "nesw-resize",
+            None => "move",
+        }
+    }
+}
+
+#[cfg(test)]
+mod striaxformalignmore_tests {
+    use super::*;
+    use crate::{Clip, Timeline, Xform};
+
+    /// SR9068's fixture: V1 A 0..20 placed at [`Xform::PIP`], A1 A 0..20; V1's clip selected, playhead 5; the band 320 x 90
+    /// over a 160 x 90 still: `q` 160 x 90 at (80, 0), the PIP rect (196, 65)..(236, 87).
+    fn fixture() -> (EditorState, Layout) {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        tl.add_track(Kind::Video);
+        tl.add_track(Kind::Audio);
+        tl.tracks[0].clips = alloc::vec![Clip::new(a, 0, 20, 0)];
+        tl.tracks[1].clips = alloc::vec![Clip::new(a, 0, 20, 0)];
+        let tl = tl.set_xform(0, 0, Xform::PIP).unwrap();
+        let mut st = EditorState::new(tl);
+        st.select(0, 0).unwrap();
+        st.playhead = 5;
+        let l = Layout::of_role(Role::Preview, 320, 90, &st);
+        (st, l)
+    }
+
+    /// The press rule at each corner of the placed rect names that corner's diagonal resize; inside the rect, `move`.
+    #[test]
+    fn striaxformalignmore_cursor_per_corner() {
+        let (st, l) = fixture();
+        let (x0, y0, x1, y1) = XformDrag::begin(&st, l, 160, 90, 216.0, 76.0).expect("inside the rect").rect();
+        let (x0, y0, x1, y1) = (x0 as f64, y0 as f64, x1 as f64, y1 as f64);
+        let at = |x: f64, y: f64| XformDrag::begin(&st, l, 160, 90, x, y).map(|d| (d.corner, d.cursor()));
+        assert_eq!(at(x0, y0), Some((Some(0), "nwse-resize")), "top-left");
+        assert_eq!(at(x1, y0), Some((Some(1), "nesw-resize")), "top-right");
+        assert_eq!(at(x0, y1), Some((Some(2), "nesw-resize")), "bottom-left");
+        assert_eq!(at(x1, y1), Some((Some(3), "nwse-resize")), "bottom-right");
+        assert_eq!(at((x0 + x1) / 2.0, (y0 + y1) / 2.0), Some((None, "move")), "the body");
+        assert_eq!(at(10.0, 10.0), None, "off the rect: no drag, the face's `default`");
     }
 }
