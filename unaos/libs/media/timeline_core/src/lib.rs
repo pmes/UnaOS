@@ -168,6 +168,8 @@ pub struct Track {
     pub solo: bool,
     /// STRIATRACKGAIN (SR864): the track's audio gain in centi-dB (0 = unity; the clip range), added to each clip's in the mix.
     pub gain_cdb: i32,
+    /// STRIATRACKLOCK (SR9200): the track is locked against edits ([`Timeline::lock_guard`], read by the editor's one commit).
+    pub locked: bool,
 }
 
 /// An edge wipe's SMPTE pattern (CMX 3600 `W<nnn>`): the incoming source enters behind a moving edge.
@@ -430,6 +432,8 @@ pub enum EditError {
     NoPoint, // STRIAPOINTNAVALL (SR9150): no point of any kind that way (point_nav)
     /// STRIACLIPSWAP (SR9204): no clip beside the selected one on its track, a transition or audio fade touching the pair, or more than one clip selected.
     Swap,
+    /// STRIATRACKLOCK (SR9200): the edit would change a clip, transition or audio crossfade on a locked track.
+    Locked,
 }
 
 impl core::fmt::Display for EditError {
@@ -464,6 +468,7 @@ impl core::fmt::Display for EditError {
             EditError::PanKey => "pan points full, or no pan point there",
             EditError::NoPoint => "no point that way",
             EditError::Swap => "no clip beside it to swap with, a transition or fade on the pair, or more than one clip selected",
+            EditError::Locked => "the track is locked",
         })
     }
 }
@@ -495,7 +500,7 @@ impl Timeline {
     }
     /// Add an empty track (builder); returns its index.
     pub fn add_track(&mut self, kind: Kind) -> usize {
-        self.tracks.push(Track { kind, clips: Vec::new(), transitions: Vec::new(), muted: false, solo: false, gain_cdb: 0 });
+        self.tracks.push(Track { kind, clips: Vec::new(), transitions: Vec::new(), muted: false, solo: false, gain_cdb: 0, locked: false });
         self.tracks.len() - 1
     }
     pub fn source(&self, id: SourceId) -> Option<&Source> {
@@ -6037,5 +6042,67 @@ impl Timeline {
         }
         hits.sort_unstable();
         hits.into_iter().map(|(_, t, i)| (t, i)).collect()
+    }
+}
+
+// ---- STRIATRACKLOCK (LEDGER SR9200): a track locked against edits, the ONE guard the editor's commit reads (named tail block) ----
+// `Track::locked` is a plain field of the Timeline value (undo, `dirty`, save follow; the EDL keeps it as `* UNA LOCK`).
+// No op checks it: the editor's ONE `commit` (editor.rs) calls [`Timeline::lock_guard`] with the value before and after
+// every edit, so an op of either face, a drag or the kernel Player's keys that would change a locked track's clips,
+// transitions or audio crossfades is refused WHOLE by `EditError::Locked` (a multi-track op skips nothing). The toggle
+// changes only the flag and passes. Playback, the schedule, the render and export never read it.
+impl Timeline {
+    /// The timeline with track `track`'s lock set to `on` (`EditError::NoTrack` for no such track).
+    pub fn set_track_lock(&self, track: usize, on: bool) -> Result<Timeline, EditError> {
+        let mut tl = self.clone();
+        tl.tracks.get_mut(track).ok_or(EditError::NoTrack)?.locked = on;
+        Ok(tl)
+    }
+    /// `Ok` when every track locked in `self` keeps its kind, clips, transitions and audio crossfades in `after`.
+    pub fn lock_guard(&self, after: &Timeline) -> Result<(), EditError> {
+        for (i, t) in self.tracks.iter().enumerate().filter(|(_, t)| t.locked) {
+            let same = after.tracks.get(i).is_some_and(|u| u.kind == t.kind && u.clips == t.clips && u.transitions == t.transitions);
+            let xf = |tl: &Timeline| tl.audio_xfades.iter().filter(|x| x.track == i).copied().collect::<Vec<AudioXfade>>();
+            if !same || xf(self) != xf(after) {
+                return Err(EditError::Locked);
+            }
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod striatracklock_tests {
+    use super::*;
+
+    /// V1 + A1, A[13,23)@0, B[0,10)@10, A[23,33)@25 on both (stria's synth fixture).
+    fn two() -> Timeline {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        let b = tl.add_source("B", 50);
+        tl.add_track(Kind::Video);
+        tl.add_track(Kind::Audio);
+        for t in 0..2 {
+            tl.tracks[t].clips = alloc::vec![Clip::new(a, 13, 23, 0), Clip::new(b, 0, 10, 10), Clip::new(a, 23, 33, 25)];
+        }
+        tl
+    }
+
+    /// M3: an edit of a locked track is refused, an edit of the other passes, a multi-track op touching it is refused
+    /// whole, the toggle itself passes, no such track is `NoTrack`.
+    #[test]
+    fn striatracklock_guard_kats() {
+        let tl = two();
+        assert!(tl.tracks.iter().all(|t| !t.locked));
+        let l = tl.set_track_lock(1, true).unwrap();
+        assert!(l.tracks[1].locked && !l.tracks[0].locked);
+        assert_eq!(tl.set_track_lock(9, true), Err(EditError::NoTrack));
+        assert_eq!(tl.lock_guard(&l), Ok(()), "the toggle passes");
+        assert_eq!(l.lock_guard(&l.trim_in(1, 1, 2).unwrap()), Err(EditError::Locked));
+        assert_eq!(l.lock_guard(&l.trim_in(0, 1, 2).unwrap()), Ok(()));
+        assert_eq!(l.lock_guard(&l.ripple_delete_many(&[(0, 1), (1, 1)]).unwrap()), Err(EditError::Locked));
+        assert_eq!(l.lock_guard(&l.move_many(&[(0, 2)], 5).unwrap()), Ok(()));
+        assert_eq!(l.lock_guard(&l.move_many(&[(0, 2), (1, 2)], 5).unwrap()), Err(EditError::Locked));
+        assert_eq!(l.lock_guard(&l.set_track_lock(1, false).unwrap()), Ok(()), "unlocking passes");
     }
 }

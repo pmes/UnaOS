@@ -19578,4 +19578,29 @@ fn striaclipfind_face_note() {
     assert_eq!(face.note.as_deref(), Some("find-clip: 4 clips of A"));
     assert_eq!((face.dirty(), face.state.undo_depth()), (false, d0), "view-only: not dirtied, no undo step");
     println!("striaclipfind: find-clip b -> 2 clips, zz / bare / @ refused");
+
+// ---- STRIATRACKLOCK (LEDGER SR9200): the Lock button, a locked edit's message on the face (named tail block) ----
+
+/// `track-lock` is a VERBS word before `help`; on the face it locks the selected clip's track (dirty, one undo step),
+/// a `delete` there is refused with `delete: the track is locked` and nothing moves; unlocked, the delete runs.
+#[test]
+fn striatracklock_face_button_and_refusal() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, VERBS, synth_fixture};
+    let pos = |w: &str| VERBS.iter().position(|v| *v == w);
+    assert!(pos("track-lock").is_some_and(|i| Some(i + 1) == pos("help")));
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.select(1, 1).unwrap();
+    assert!(face.verb("track-lock"));
+    assert_eq!(face.last_error.take(), None);
+    assert!(face.state.timeline.tracks[1].locked && face.dirty());
+    let locked = face.state.timeline.clone();
+    assert!(face.verb("delete"));
+    assert_eq!(face.last_error.take().as_deref(), Some("delete: the track is locked"));
+    assert_eq!(face.state.timeline, locked);
+    assert!(face.verb("track-lock A"));
+    assert!(face.verb("delete"));
+    assert_eq!(face.last_error.take(), None);
+    assert_eq!(face.state.timeline.tracks[1].clips.len(), 2);
+    println!("striatracklock: Lock button before help; a locked delete names the lock");
 }

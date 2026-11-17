@@ -106,7 +106,7 @@ impl EditorState {
     pub fn split_at_playhead(&mut self) -> Result<(), EditError> {
         let (track, _) = self.selection.ok_or(EditError::NoClip)?;
         let tl = self.timeline.split_linked(track, self.playhead)?; // STRIACLIPLINK (SR863): the linked split, `split` for group 0 (lib.rs tail)
-        self.commit(tl);
+        self.commit(tl)?;
         self.select_at(track, self.playhead).unwrap_or_else(|_| self.deselect());
         Ok(())
     }
@@ -118,7 +118,7 @@ impl EditorState {
             Edge::In => self.timeline.trim_in(track, idx, c.src_in + delta)?,
             Edge::Out => self.timeline.trim_out(track, idx, c.src_out + delta)?,
         };
-        let tl = tl.linked(track, idx, |t, k, i, m| match edge { Edge::In => t.trim_in(k, i, m.src_in + delta), Edge::Out => t.trim_out(k, i, m.src_out + delta) })?; self.commit(tl); // STRIALINKTRIM (SR910): every link mate trims by the same source delta, all-or-nothing (lib.rs tail)
+        let tl = tl.linked(track, idx, |t, k, i, m| match edge { Edge::In => t.trim_in(k, i, m.src_in + delta), Edge::Out => t.trim_out(k, i, m.src_out + delta) })?; self.commit(tl)?; // STRIALINKTRIM (SR910): every link mate trims by the same source delta, all-or-nothing (lib.rs tail)
         Ok(())
     }
     /// Move the selected clip to `to_at` on `to_track` (`Timeline::move_clip`); the selection follows the clip.
@@ -126,7 +126,7 @@ impl EditorState {
     pub fn move_selected(&mut self, to_track: usize, to_at: i64) -> Result<(), EditError> {
         let (track, idx) = self.selection.ok_or(EditError::NoClip)?;
         let tl = self.timeline.move_clip(track, idx, to_track, to_at)?;
-        self.commit(tl);
+        self.commit(tl)?;
         self.select_at(to_track, to_at).unwrap_or_else(|_| self.deselect());
         Ok(())
     }
@@ -135,7 +135,7 @@ impl EditorState {
     pub fn ripple_delete(&mut self) -> Result<(), EditError> {
         self.selection.ok_or(EditError::NoClip)?;
         let tl = self.timeline.ripple_delete_many(&self.set)?;
-        self.commit(tl);
+        self.commit(tl)?;
         self.deselect();
         Ok(())
     }
@@ -164,14 +164,14 @@ impl EditorState {
         self.zoom = z.clamp(ZOOM_MIN, ZOOM_MAX);
     }
     /// THE one edit path: the op's value replaces the timeline, the old one goes on the undo stack.
-    fn commit(&mut self, tl: Timeline) {
-        let old = core::mem::replace(&mut self.timeline, tl);
+    #[must_use] fn commit(&mut self, tl: Timeline) -> Result<(), EditError> { // STRIATRACKLOCK (SR9200): a Result, refused by the lock guard (EVERY sibling `self.commit(tl);` BECOMES `self.commit(tl)?;`)
+        self.timeline.lock_guard(&tl)?; let old = core::mem::replace(&mut self.timeline, tl); // STRIATRACKLOCK (SR9200): a locked track's clips / transitions / crossfades unchanged, else `EditError::Locked` (lib.rs tail)
         self.undo.push(old); self.hist.pushed();
         if self.undo.len() > UNDO_MAX {
             self.undo.remove(0);
         }
         self.redo.clear(); self.commits = self.commits.wrapping_add(1); self.map_commit(); // STRIATRACKSMORE (SR955): a `None` track map for the new entry (file tail)
-        self.settle();
+        self.settle(); Ok(())
     }
     /// Keep the selection and the playhead valid for the current timeline.
     fn settle(&mut self) {
@@ -235,7 +235,7 @@ impl EditorState {
     pub fn lift_selected(&mut self) -> Result<(), EditError> {
         self.selection.ok_or(EditError::NoClip)?;
         let tl = self.timeline.lift_many(&self.set)?;
-        self.commit(tl);
+        self.commit(tl)?;
         self.deselect();
         Ok(())
     }
@@ -247,7 +247,7 @@ impl EditorState {
         let at = |st: &EditorState, (t, i): (usize, usize)| st.timeline.tracks[t].clips[i].at + delta;
         let landed: Vec<(usize, i64)> = self.set.iter().map(|&p| (p.0, at(self, p))).collect();
         let p_at = (primary.0, at(self, primary));
-        self.commit(tl);
+        self.commit(tl)?;
         self.set.clear();
         for &(t, a) in &landed {
             if let Some(i) = self.timeline.clip_at(t, a) {
@@ -285,7 +285,7 @@ impl EditorState {
         let (track, _) = self.transition.ok_or(EditError::Transition)?;
         let x = self.selected_transition().ok_or(EditError::Transition)?;
         let tl = self.timeline.remove_transition(track, x.at)?;
-        self.commit(tl);
+        self.commit(tl)?;
         self.transition = None;
         Ok(())
     }
@@ -299,7 +299,7 @@ impl EditorState {
         } else {
             self.timeline.add_transition(track, x.at, x.kind, dur)?
         };
-        self.commit(tl);
+        self.commit(tl)?;
         self.transition = Some((track, idx));
         Ok(())
     }
@@ -312,7 +312,7 @@ impl EditorState {
 /// NLE6KEYSLABELS (rmbp-ledger B968): `zoom0` puts the zoom back to [`ZOOM_DEFAULT`] (the kernel's `0` key).
 impl EditorState {
     fn verb_unnamed(&mut self, v: &str) -> Option<Result<(), EditError>> {
-        if let Some(r) = self.title_step_verb(v) { return Some(r); } if let Some(r) = self.title_style_verb(v) { return Some(r); } if let Some(r) = self.retitle_verb(v) { return Some(r); } if let Some(r) = self.freeze_verb(v) { return Some(r); } if let Some(r) = self.crop_face_verb(v) { return Some(r); } let ph = self.playhead; if let Some(r) = self.match_verb(v) { return Some(r); } if let Some(r) = self.clip_off_verb(v) { return Some(r); } if let Some(r) = self.swap_verb(v) { return Some(r); } if let Some(r) = self.razor_verb(v) { return Some(r); } if let Some(r) = self.opacity_key_verb(v) { return Some(r); } if let Some(r) = self.crop_verb(v) { return Some(r); } if let Some(r) = self.opacity_verb(v) { return Some(r); } if let Some(r) = self.xform_verb(v) { return Some(r); } if let Some(r) = self.link_verb(v) { return Some(r); } if let Some(r) = self.grade_step_verb(v) { return Some(r); } if let Some(r) = self.grade_verb(v) { return Some(r); } if let Some(r) = self.alone_verb(v) { return Some(r); } if let Some(r) = self.target_verb(v) { return Some(r); } if let Some(r) = self.source_verb(v) { return Some(r); } if let Some(r) = self.env_curve_verb(v) { return Some(r); } if let Some(r) = self.env_verb(v) { return Some(r); } if let Some(r) = self.point_nav_verb(v) { return Some(r); } if let Some(r) = self.size_verb(v) { return Some(r); } if let Some(r) = self.look_verb(v) { return Some(r); } if let Some(r) = self.gain_verb(v) { return Some(r); } if let Some(r) = self.track_verb(v) { return Some(r); } if let Some(r) = self.marker_verb(v) { return Some(r); } if let Some(r) = self.roll_verb(v) { return Some(r); } if let Some(r) = self.insert_verb(v) { return Some(r); } if let Some(r) = self.transition_dur_verb(v) { return Some(r); } if let Some(r) = self.xfade_verb(v) { return Some(r); } if let Some(r) = self.clipboard_verb(v) { return Some(r); } if let Some(r) = self.gap_verb(v) { return Some(r); } if let Some(r) = self.tracks_verb(v) { return Some(r); } if let Some(r) = self.track_ch_verb(v) { return Some(r); } if let Some(r) = self.track_gain_ch_verb(v) { return Some(r); } if let Some(r) = self.track_gain_verb(v) { return Some(r); } if let Some(r) = self.pan_verb(v) { return Some(r); } if let Some(r) = self.track_order_verb(v) { return Some(r); } if let Some(r) = self.paste_mode_verb(v) { return Some(r); } if let Some(r) = self.jump_verb(v) { return Some(r); } if let Some(r) = self.track_gain_step_verb(v) { return Some(r); } if let Some(r) = self.xfade_cycle_verb(v) { return Some(r); } if let Some(r) = self.rspeed_verb(v) { return Some(r); } if let Some(r) = self.rtrim_all_verb(v) { return Some(r); } if let Some(w) = slipslide_word(v) { return Some(self.slipslide_verb(&w)); } if let Some(r) = self.marker_style_verb(v) { return Some(r); } if let Some(r) = self.marker_marks_verb(v) { return Some(r); } if let Some(r) = self.pankey_verb(v) { return Some(r); } if let Some(r) = self.transition_step_verb(v) { return Some(r); } if let Some(r) = self.reverse_verb(v) { return Some(r); } // STRIACLIPGAINFACE (SR838): the gain / fade words (file tail); STRIATRANSITIONLENGTH (SR870): `dur <n>` (file tail); STRIAOPACITY (SR868): `opacity <pct>` (file tail); STRIACLIPLINK (SR863): `link` / `unlink` (file tail); STRIAGRADEFACE (SR899): the six grade step words (file tail); STRIACOLORLIFT (SR869): `color` (file tail); STRIAPAN (SR861): `pan <x>` (file tail); STRIATRACKREORDER (SR877): `track-up` / `track-down` (file tail); STRIAPOSITIONSCALE (SR879): `pip` / `scale` (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` (file tail); NLESIZEPOLICYUI (SR402): the `size` words (file tail); STRIATRACKMUTESOLO (SR837): `mute` / `solo` (file tail); STRIAROLLEDIT (SR851): the `roll` words (file tail); STRIAINSERTOVERWRITE (SR852): insert / overwrite (file tail); STRIACOPYPASTE (SR854): copy / cut / paste (file tail); STRIAGAPCLOSE (SR857): `close-gaps` / `gap <n>` (file tail); STRIATRACKADDREMOVE (SR856): `track+` / `track-` (file tail); STRIATRACKGAIN (SR864): `track-gain` (file tail); STRIAPASTEINSERT (SR896): paste-insert / paste-over (file tail); STRIAFREEZEFRAME (SR880): `freeze` (file tail); STRIATRACKGAINSTEP (SR901): `track-gain-` / `track-gain+` (file tail); STRIACLIPSPEEDMORE (SR951): `rspeed <q>` (file tail); STRIARIPPLEMORE (SR953): `rtrim-all` (file tail); STRIAFREEZEMORE (SR970): `retitle` (file tail); STRIACLIPLINK (SR863): `link` / `unlink` (file tail); STRIALINKMORE (SR967): `alone` (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` (file tail); NLESIZEPOLICYUI (SR402): the `size` words (file tail); STRIATRACKGAINKEYSNEXT (SR983): `mute <ch>` / `solo <ch>` (file tail); STRIAINSERTMARKSKEYSNEXT (SR985): `target` (file tail); STRIAKSLIP (SR9002): the faces' slip / slide step words `slip-` .. `slide+10` (file tail); STRIAMARKERJUMPKEYSNEXT (SR984): `marker colour` / `marker range` (file tail); STRIATRACKGAINTHREE (SR9024): `track-gain <ch> [<dB>]` / `track-gain- <ch>` / `track-gain+ <ch>` (file tail); STRIAFREEZETHREE (SR9029): `title-style` (file tail); STRIAMARKERRANGES (SR9052): `marker marks` (file tail); STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` (file tail); STRIASOURCEVIEWER (SR9045): the source monitor's words (file tail); STRIAPANAUTOMATION (SR9050): `pan-key [<x>]` / `pan-unkey` (file tail); STRIAGAINENVELOPE (SR9047): the `env` words (file tail); STRIATITLESTYLEFACE (SR9077): the title step words (file tail); STRIASPEEDREVERSE (SR9067): `reverse` (file tail); STRIAGAINENVCURVE (SR9083): `env-curve` (file tail); STRIAPANSEEKPT (SR9131): `pan prev|next` / `point prev|next` (file tail); STRIACLIPDISABLE (SR9199): `clip-off` (file tail); STRIACLIPSWAP (SR9204): `swap-prev` / `swap-next` (file tail); STRIARAZORALL (SR9205): `split-all` / `split-sel` (file tail); STRIAMATCHFRAME (SR9201): match (file tail)
+        if let Some(r) = self.title_step_verb(v) { return Some(r); } if let Some(r) = self.title_style_verb(v) { return Some(r); } if let Some(r) = self.retitle_verb(v) { return Some(r); } if let Some(r) = self.freeze_verb(v) { return Some(r); } if let Some(r) = self.crop_face_verb(v) { return Some(r); } let ph = self.playhead; if let Some(r) = self.match_verb(v) { return Some(r); } if let Some(r) = self.clip_off_verb(v) { return Some(r); } if let Some(r) = self.swap_verb(v) { return Some(r); } if let Some(r) = self.razor_verb(v) { return Some(r); } if let Some(r) = self.track_lock_verb(v) { return Some(r); } if let Some(r) = self.opacity_key_verb(v) { return Some(r); } if let Some(r) = self.crop_verb(v) { return Some(r); } if let Some(r) = self.opacity_verb(v) { return Some(r); } if let Some(r) = self.xform_verb(v) { return Some(r); } if let Some(r) = self.link_verb(v) { return Some(r); } if let Some(r) = self.grade_step_verb(v) { return Some(r); } if let Some(r) = self.grade_verb(v) { return Some(r); } if let Some(r) = self.alone_verb(v) { return Some(r); } if let Some(r) = self.target_verb(v) { return Some(r); } if let Some(r) = self.source_verb(v) { return Some(r); } if let Some(r) = self.env_curve_verb(v) { return Some(r); } if let Some(r) = self.env_verb(v) { return Some(r); } if let Some(r) = self.point_nav_verb(v) { return Some(r); } if let Some(r) = self.size_verb(v) { return Some(r); } if let Some(r) = self.look_verb(v) { return Some(r); } if let Some(r) = self.gain_verb(v) { return Some(r); } if let Some(r) = self.track_verb(v) { return Some(r); } if let Some(r) = self.marker_verb(v) { return Some(r); } if let Some(r) = self.roll_verb(v) { return Some(r); } if let Some(r) = self.insert_verb(v) { return Some(r); } if let Some(r) = self.transition_dur_verb(v) { return Some(r); } if let Some(r) = self.xfade_verb(v) { return Some(r); } if let Some(r) = self.clipboard_verb(v) { return Some(r); } if let Some(r) = self.gap_verb(v) { return Some(r); } if let Some(r) = self.tracks_verb(v) { return Some(r); } if let Some(r) = self.track_ch_verb(v) { return Some(r); } if let Some(r) = self.track_gain_ch_verb(v) { return Some(r); } if let Some(r) = self.track_gain_verb(v) { return Some(r); } if let Some(r) = self.pan_verb(v) { return Some(r); } if let Some(r) = self.track_order_verb(v) { return Some(r); } if let Some(r) = self.paste_mode_verb(v) { return Some(r); } if let Some(r) = self.jump_verb(v) { return Some(r); } if let Some(r) = self.track_gain_step_verb(v) { return Some(r); } if let Some(r) = self.xfade_cycle_verb(v) { return Some(r); } if let Some(r) = self.rspeed_verb(v) { return Some(r); } if let Some(r) = self.rtrim_all_verb(v) { return Some(r); } if let Some(w) = slipslide_word(v) { return Some(self.slipslide_verb(&w)); } if let Some(r) = self.marker_style_verb(v) { return Some(r); } if let Some(r) = self.marker_marks_verb(v) { return Some(r); } if let Some(r) = self.pankey_verb(v) { return Some(r); } if let Some(r) = self.transition_step_verb(v) { return Some(r); } if let Some(r) = self.reverse_verb(v) { return Some(r); } // STRIACLIPGAINFACE (SR838): the gain / fade words (file tail); STRIATRANSITIONLENGTH (SR870): `dur <n>` (file tail); STRIAOPACITY (SR868): `opacity <pct>` (file tail); STRIACLIPLINK (SR863): `link` / `unlink` (file tail); STRIAGRADEFACE (SR899): the six grade step words (file tail); STRIACOLORLIFT (SR869): `color` (file tail); STRIAPAN (SR861): `pan <x>` (file tail); STRIATRACKREORDER (SR877): `track-up` / `track-down` (file tail); STRIAPOSITIONSCALE (SR879): `pip` / `scale` (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` (file tail); NLESIZEPOLICYUI (SR402): the `size` words (file tail); STRIATRACKMUTESOLO (SR837): `mute` / `solo` (file tail); STRIAROLLEDIT (SR851): the `roll` words (file tail); STRIAINSERTOVERWRITE (SR852): insert / overwrite (file tail); STRIACOPYPASTE (SR854): copy / cut / paste (file tail); STRIAGAPCLOSE (SR857): `close-gaps` / `gap <n>` (file tail); STRIATRACKADDREMOVE (SR856): `track+` / `track-` (file tail); STRIATRACKGAIN (SR864): `track-gain` (file tail); STRIAPASTEINSERT (SR896): paste-insert / paste-over (file tail); STRIAFREEZEFRAME (SR880): `freeze` (file tail); STRIATRACKGAINSTEP (SR901): `track-gain-` / `track-gain+` (file tail); STRIACLIPSPEEDMORE (SR951): `rspeed <q>` (file tail); STRIARIPPLEMORE (SR953): `rtrim-all` (file tail); STRIAFREEZEMORE (SR970): `retitle` (file tail); STRIACLIPLINK (SR863): `link` / `unlink` (file tail); STRIALINKMORE (SR967): `alone` (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` (file tail); NLESIZEPOLICYUI (SR402): the `size` words (file tail); STRIATRACKGAINKEYSNEXT (SR983): `mute <ch>` / `solo <ch>` (file tail); STRIAINSERTMARKSKEYSNEXT (SR985): `target` (file tail); STRIAKSLIP (SR9002): the faces' slip / slide step words `slip-` .. `slide+10` (file tail); STRIAMARKERJUMPKEYSNEXT (SR984): `marker colour` / `marker range` (file tail); STRIATRACKGAINTHREE (SR9024): `track-gain <ch> [<dB>]` / `track-gain- <ch>` / `track-gain+ <ch>` (file tail); STRIAFREEZETHREE (SR9029): `title-style` (file tail); STRIAMARKERRANGES (SR9052): `marker marks` (file tail); STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` (file tail); STRIASOURCEVIEWER (SR9045): the source monitor's words (file tail); STRIAPANAUTOMATION (SR9050): `pan-key [<x>]` / `pan-unkey` (file tail); STRIAGAINENVELOPE (SR9047): the `env` words (file tail); STRIATITLESTYLEFACE (SR9077): the title step words (file tail); STRIASPEEDREVERSE (SR9067): `reverse` (file tail); STRIAGAINENVCURVE (SR9083): `env-curve` (file tail); STRIAPANSEEKPT (SR9131): `pan prev|next` / `point prev|next` (file tail); STRIACLIPDISABLE (SR9199): `clip-off` (file tail); STRIACLIPSWAP (SR9204): `swap-prev` / `swap-next` (file tail); STRIARAZORALL (SR9205): `split-all` / `split-sel` (file tail); STRIAMATCHFRAME (SR9201): match (file tail); STRIATRACKLOCK (SR9200): `track-lock [<label>]` (file tail)
         Some(match v {
             "prev" => {
                 self.nudge(-1);
@@ -431,7 +431,7 @@ impl EditorState {
             return Ok(());
         }
         let tl = self.timeline.set_size_policy(src.id, p)?;
-        self.commit(tl);
+        self.commit(tl)?;
         Ok(())
     }
     /// The selected clip's reel steps to its next size policy (Letterbox -> Fill -> Stretch -> Adopt -> Letterbox).
@@ -439,7 +439,7 @@ impl EditorState {
         let c = self.selected().ok_or(EditError::NoClip)?;
         let src = self.timeline.source(c.src).ok_or(EditError::NoSource)?;
         let w = alloc::format!("size {} {}", src.reel, src.size_policy.next().name()); let tl = self.timeline.set_size_policy(src.id, src.size_policy.next())?; // STRIAHISTORYNAMES (SR9106): the cycle names its result (file tail)
-        let armed = self.arm_word(&w); self.commit(tl); self.disarm_word(armed);
+        let armed = self.arm_word(&w); self.commit(tl)?; self.disarm_word(armed);
         Ok(())
     }
     /// The `size` words of [`EditorState::verb`]; `None` when `v` is not a `size` verb.
@@ -476,7 +476,7 @@ impl EditorState {
             Edge::In => self.timeline.ripple_trim_in(track, idx, c.src_in + delta)?,
             Edge::Out => self.timeline.ripple_trim_out(track, idx, c.src_out + delta)?,
         };
-        let tl = tl.linked(track, idx, |t, k, i, m| match edge { Edge::In => t.ripple_trim_in(k, i, m.src_in + delta), Edge::Out => t.ripple_trim_out(k, i, m.src_out + delta) })?; self.commit(tl); // STRIALINKTRIM (SR910): every link mate ripple-trims by the same source delta, all-or-nothing (lib.rs tail)
+        let tl = tl.linked(track, idx, |t, k, i, m| match edge { Edge::In => t.ripple_trim_in(k, i, m.src_in + delta), Edge::Out => t.ripple_trim_out(k, i, m.src_out + delta) })?; self.commit(tl)?; // STRIALINKTRIM (SR910): every link mate ripple-trims by the same source delta, all-or-nothing (lib.rs tail)
         Ok(())
     }
     /// The set as a transitioned pair: `(track, outgoing index)` when it is exactly clips `i` and `i + 1` of one track,
@@ -522,14 +522,14 @@ impl EditorState {
     pub fn slip_selected(&mut self, delta: i64) -> Result<(), EditError> {
         let (track, idx) = self.selection.ok_or(EditError::NoClip)?;
         let tl = self.timeline.slip(track, idx, delta)?;
-        let tl = tl.linked(track, idx, |t, k, i, _| t.slip(k, i, delta))?; self.commit(tl); // STRIALINKTRIM (SR910): every link mate slips by the same source delta, all-or-nothing (lib.rs tail)
+        let tl = tl.linked(track, idx, |t, k, i, _| t.slip(k, i, delta))?; self.commit(tl)?; // STRIALINKTRIM (SR910): every link mate slips by the same source delta, all-or-nothing (lib.rs tail)
         Ok(())
     }
     /// Slide the selected clip by `delta` timeline ticks (`Timeline::slide`); the selection stays on it.
     pub fn slide_selected(&mut self, delta: i64) -> Result<(), EditError> {
         let (track, idx) = self.selection.ok_or(EditError::NoClip)?;
         let tl = self.timeline.slide(track, idx, delta)?;
-        let tl = tl.linked(track, idx, |t, k, i, _| t.slide(k, i, delta))?; self.commit(tl); // STRIALINKSLIDE (SR927): every link mate slides by the same timeline delta, all-or-nothing (lib.rs SR910 tail)
+        let tl = tl.linked(track, idx, |t, k, i, _| t.slide(k, i, delta))?; self.commit(tl)?; // STRIALINKSLIDE (SR927): every link mate slides by the same timeline delta, all-or-nothing (lib.rs SR910 tail)
         Ok(())
     }
     /// The `slip` / `slide` words of [`EditorState::verb`].
@@ -566,7 +566,7 @@ impl EditorState {
             return Ok(());
         }
         let tl = self.timeline.set_marks(m)?;
-        self.commit(tl);
+        self.commit(tl)?;
         Ok(())
     }
     /// The `mark` words of [`EditorState::verb`].
@@ -615,7 +615,7 @@ impl EditorState {
             return Ok(());
         }
         let tl = self.timeline.put_transition(track, Transition { kind, ..x })?;
-        self.commit(tl);
+        self.commit(tl)?;
         self.transition = Some((track, idx));
         Ok(())
     }
@@ -638,7 +638,7 @@ impl EditorState {
             return Ok(());
         }
         let tl = self.timeline.remove_transition(track, x.at)?.put_transition(track, Transition { ease, ..x })?;
-        self.commit(tl);
+        self.commit(tl)?;
         self.transition = Some((track, idx));
         Ok(())
     }
@@ -1716,7 +1716,7 @@ impl EditorState {
         let picks = self.set.clone();
         let tl = self.timeline.set_opacity(&picks, pct)?;
         if tl != self.timeline {
-            self.commit(tl);
+            self.commit(tl)?;
         }
         Ok(())
     }
@@ -3126,7 +3126,7 @@ impl EditorState {
             tl = match key_step(&tl, (track, idx), self.playhead, d) { Some(r) => r?, None => tl.set_opacity(&[(track, idx)], pct)? }; // STRIAOPACITYKEYSFACE (SR9085): a keyed clip writes its point at the playhead (file tail)
         }
         if tl != self.timeline {
-            self.commit(tl);
+            self.commit(tl)?;
         }
         Ok(())
     }
@@ -4563,7 +4563,7 @@ impl EditorState {
         }
         let tl = self.timeline.set_opacity_key(&self.set, self.playhead, pct)?;
         if tl != self.timeline {
-            self.commit(tl);
+            self.commit(tl)?;
         }
         Ok(())
     }
@@ -4573,7 +4573,7 @@ impl EditorState {
             return Err(EditError::NoClip);
         }
         let tl = self.timeline.clear_opacity_key(&self.set, self.playhead)?;
-        self.commit(tl);
+        self.commit(tl)?;
         Ok(())
     }
     /// STRIAOPACITYKEYS: the `opacity-key` / `opacity-unkey` words of [`EditorState::verb`]; `None` for any other word.
@@ -7376,5 +7376,34 @@ impl EditorState {
         let to = at(self, target);
         self.seek(to);
         hits.len()
+
+// ---- STRIATRACKLOCK (LEDGER SR9200): `track-lock [<label>]` through the one commit (named tail block) ----
+// The word rides THE verb dispatch both faces call. Bare, it toggles the lock of the SELECTED clip's track (the primary);
+// with a channel word (`V`, `V2`, `A1` ...: the EDL's) it toggles that track. ONE `commit` (undo-able, it dirties the
+// document, `edl::write` keeps it as `* UNA LOCK`); the selection stays. Refused `EditError::NoTrack`: nothing selected on
+// a bare word, an unknown channel or no such track, a third word. Every edit that would change a locked track is refused
+// in `commit` itself (`Timeline::lock_guard`, lib.rs tail).
+impl EditorState {
+    /// Toggle the lock of the selected clip's track (`None`) or of the track `label` names (one commit).
+    pub fn track_lock(&mut self, label: Option<&str>) -> Result<(), EditError> {
+        let track = match label {
+            None => self.selection.ok_or(EditError::NoTrack)?.0,
+            Some(w) => edl::track_of(&self.timeline, w).ok_or(EditError::NoTrack)?,
+        };
+        let on = !self.timeline.tracks.get(track).ok_or(EditError::NoTrack)?.locked;
+        let tl = self.timeline.set_track_lock(track, on)?;
+        self.commit(tl)?;
+        Ok(())
+    }
+    /// The `track-lock` word of [`EditorState::verb`]; `None` for any other word.
+    fn track_lock_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
+        let mut w = v.split_ascii_whitespace();
+        if w.next() != Some("track-lock") {
+            return None;
+        }
+        Some(match (w.next(), w.next()) {
+            (label, None) => self.track_lock(label),
+            _ => Err(EditError::NoTrack),
+        })
     }
 }

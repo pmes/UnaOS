@@ -595,6 +595,7 @@ fn transport() -> TetraNode {
         button("reverse", "Reverse"), // STRIASPEEDREVERSE (SR9067): the selected clip plays backwards / forwards (THE `reverse` verb)
         button("dur-", "Trans -"), button("dur+", "Trans +"), // STRIAKDUR (SR9089): the clip's transition one frame shorter / longer (THE `dur-` / `dur+` words, like _ / *)
         button("split-all", "Split All"), button("split-sel", "Split Sel"), // STRIARAZORALL (SR9205): cut every track / the selected clips at the playhead (one undo step)
+        button("track-lock", "Lock"), // STRIATRACKLOCK (SR9200): lock / unlock the selected clip's track (help stays the last button)
         TetraNode::TextField { id: nle_face::HELP_FIELD.into(), placeholder: "find a key".into(), action: quartzite::tetra::TextAction::ConsoleInput, secret: false }, button("headers", "Hdr"), button("help", "?"), // STRIAUNDOHISTORY (SR876): the undo history on the message line; NLE5DKEYSHELPBUTTON (SR765): the keys help overlay on / off (THE `help` verb, like `?`); STRIAAUDIOCROSSFADE (SR860): Xfade puts / takes the selected audio clip's head crossfade; STRIAXFADECURVEBUTTON (SR925): Curve swaps its curve linear / equal; STRIAHELPMORE (SR977): the help query field before it; STRIATRACKSTHREE (SR9038): the track header column on / off
     ])
 }

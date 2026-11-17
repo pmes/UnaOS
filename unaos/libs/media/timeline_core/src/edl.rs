@@ -338,7 +338,7 @@ pub fn parse(text: &str, fps_if_absent: u32) -> Result<Timeline, EdlError> {
     }
     track_flags(text, &mut tl)?; // STRIATRACKMUTESOLO (SR837): the `* UNA MUTE` / `* UNA SOLO` lines, once the tracks exist (file tail)
     track_gains(text, &mut tl)?; // STRIATRACKGAIN (SR864): the `* UNA TGAIN` lines, once the tracks exist (file tail)
-    if dropped.is_some() { tl.tb = ntsc_tb(fps); } tl = srcmark_apply(tl, &srcmarks)?; tl.validate().map_err(EdlError::Edit)?; // STRIATCTHREE (SR9030): the drop-frame document's NTSC base (file tail); STRIASOURCEMARKSDOC (SR9180): each reel's own marks (file tail)
+    if dropped.is_some() { tl.tb = ntsc_tb(fps); } tl = srcmark_apply(tl, &srcmarks)?; track_locks(text, &mut tl)?; tl.validate().map_err(EdlError::Edit)?; // STRIATCTHREE (SR9030): the drop-frame document's NTSC base (file tail); STRIASOURCEMARKSDOC (SR9180): each reel's own marks (file tail); STRIATRACKLOCK (SR9200): the `* UNA LOCK` lines, once the tracks exist (file tail)
     Ok(tl)
 }
 
@@ -397,7 +397,7 @@ pub fn write(tl: &Timeline, title: &str) -> Result<String, EdlError> {
         }
         s.push_str(&title_line(src)); s.push_str(&titlestyle_line(src)); s.push_str(&seqrate_line(src)); s.push_str(&seqholes_line(src)); s.push_str(&seqpath_line(src)); // STRIATITLECLIP (SR828): a title source's `* UNA TITLE` line, right after its SOURCE (file tail); STRIAFREEZETHREE (SR9029): its `* UNA TITLESTYLE` line after it (file tail); STRIASEQRATEEDL (SR9053): a sequence reel's `* UNA SEQRATE` line after its TITLE line; STRIASEQHOLES (SR9137): a sequence reel's `* UNA SEQHOLES` line after its SEQRATE line; STRIASEQPATH (SR9144): a sequence reel's `* UNA SEQPATH` line after SEQRATE (file tail)
     }
-    s.push_str(&mark_line(tl)); s.push_str(&srcmark_lines(tl)); s.push_str(&marker_lines(tl, fps)); s.push_str(&marker_style_lines(tl, fps)); s.push_str(&export_lines(tl)); s.push_str(&sourcemon_line(tl)); s.push('\n'); s.insert_str(s.len() - 1, &tracks_line(tl)); // NLE5DRANGESAVE (SR723): the document's `* UNA MARK` line, last in the header (file tail); STRIASOURCEMARKSDOC (SR9180): then each marked reel's `* UNA SRCMARK` (file tail); STRIAEXPORTPRESET (SR9198): one `* UNA EXPORT` line per preset after the marker lines (file tail); STRIASOURCEKEPT (SR9206): then the `* UNA SOURCEMON` line (file tail)
+    s.push_str(&mark_line(tl)); s.push_str(&srcmark_lines(tl)); s.push_str(&marker_lines(tl, fps)); s.push_str(&marker_style_lines(tl, fps)); s.push_str(&export_lines(tl)); s.push_str(&sourcemon_line(tl)); s.push('\n'); s.insert_str(s.len() - 1, &tracks_line(tl)); s.insert_str(s.len() - 1, &lock_lines(tl)); // NLE5DRANGESAVE (SR723): the document's `* UNA MARK` line, last in the header (file tail); STRIASOURCEMARKSDOC (SR9180): then each marked reel's `* UNA SRCMARK` (file tail); STRIAEXPORTPRESET (SR9198): one `* UNA EXPORT` line per preset after the marker lines (file tail); STRIASOURCEKEPT (SR9206): then the `* UNA SOURCEMON` line (file tail); STRIATRACKLOCK (SR9200): the locked tracks' `* UNA LOCK` lines before the header's blank line (file tail)
     s.insert_str(s.len() - 1, &flag_lines(tl, "MUTE", |t| t.muted)); // STRIATRACKMUTESOLO (SR837): the muted tracks' `* UNA MUTE` lines, before the header's blank line (file tail)
     s.insert_str(s.len() - 1, &flag_lines(tl, "SOLO", |t| t.solo)); // STRIATRACKMUTESOLO (SR837): the soloed tracks' `* UNA SOLO` lines (file tail); STRIAMARKERS (SR835): one `* UNA MARKER` line per marker after it (file tail); STRIATRACKADDREMOVE (SR856): `* UNA TRACKS` when a kind has an empty trailing track (file tail)
     s.insert_str(s.len() - 1, &tgain_lines(tl)); // STRIATRACKGAIN (SR864): the gained tracks' `* UNA TGAIN` lines, last in the header (file tail)
@@ -2454,4 +2454,57 @@ fn sourcemon_line(tl: &Timeline) -> String {
         Some((reel, t)) => format!("* UNA SOURCEMON {reel} {t}\n"),
         None => String::new(),
     }
+
+// ---- STRIATRACKLOCK (LEDGER SR9200): the `* UNA LOCK` lines and the channel word's track (named tail block) ----
+// `* UNA LOCK <ch>` sets a track's [`crate::Track::locked`]; `<ch>` is the event channel word (`V`, `V2`..`V9`, `A`,
+// `A2`..`A9`; `V1` / `A1` read too). One line per locked track, written last in the header (after `* UNA MARK`, before
+// the blank line) and only when a track is locked, so an EDL with no lock writes as before. A lock is written only for a
+// track the EDL carries (a track of its kind at or after it holds a clip: the reader makes tracks up to the highest channel
+// an event names), so `write(parse(write(tl)))` stays byte-identical. Read once the tracks exist; a syntax error: not
+// exactly one word, an unknown channel, a channel naming no track, the same track twice. [`track_of`] is the editor's
+// `track-lock <label>` resolver too (one channel parser).
+
+/// STRIATRACKLOCK: the track a channel word names (the `n`th track of its kind); `None` for no such word or track.
+pub(crate) fn track_of(tl: &Timeline, word: &str) -> Option<usize> {
+    let (kind, num) = channel(word)?;
+    (0..tl.tracks.len()).filter(|&t| tl.tracks[t].kind == kind).nth(num - 1)
+}
+
+/// STRIATRACKLOCK: the header's `* UNA LOCK <ch>\n` line for every carried locked track (empty when none).
+fn lock_lines(tl: &Timeline) -> String {
+    let mut s = String::new();
+    for (ti, t) in tl.tracks.iter().enumerate() {
+        let carried = tl.tracks[ti..].iter().any(|u| u.kind == t.kind && !u.clips.is_empty());
+        if !t.locked || !carried {
+            continue;
+        }
+        let num = tl.track_number(ti).unwrap_or(1);
+        let k = if t.kind == Kind::Video { "V" } else { "A" };
+        if num == 1 {
+            s.push_str(&format!("* UNA LOCK {k}\n"));
+        } else {
+            s.push_str(&format!("* UNA LOCK {k}{num}\n"));
+        }
+    }
+    s
+}
+
+/// STRIATRACKLOCK: the post-pass over `text` applying every `* UNA LOCK` line to `tl`.
+fn track_locks(text: &str, tl: &mut Timeline) -> Result<(), EdlError> {
+    let mut seen: Vec<usize> = Vec::new();
+    for (i, raw) in text.lines().enumerate() {
+        let line = i + 1;
+        let Some(r) = raw.trim().strip_prefix("* UNA LOCK ") else { continue };
+        let w: Vec<&str> = r.split_whitespace().collect();
+        if w.len() != 1 {
+            return Err(EdlError::Syntax { line });
+        }
+        let ti = track_of(tl, w[0]).ok_or(EdlError::Syntax { line })?;
+        if seen.contains(&ti) {
+            return Err(EdlError::Syntax { line });
+        }
+        seen.push(ti);
+        *tl = tl.set_track_lock(ti, true).map_err(|_| EdlError::Syntax { line })?;
+    }
+    Ok(())
 }

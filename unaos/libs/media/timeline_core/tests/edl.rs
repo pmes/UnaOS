@@ -958,4 +958,66 @@ fn striasourcekept_sourcemon_refusals() {
         assert_eq!(edl::parse(&nle5drangesave_at(bad), 25), Err(EdlError::Syntax { line: 6 }), "{bad}");
     }
     assert_eq!(edl::parse(&nle5drangesave_at("* UNA SOURCEMON B 1\n* UNA SOURCEMON A 2"), 25), Err(EdlError::Syntax { line: 7 }), "a second line");
+
+// ---- STRIATRACKLOCK (LEDGER SR9200): `track-lock` through the one commit, the guard, the `* UNA LOCK` line (named tail block) ----
+
+/// The word toggles the selected clip's track (or the named one) as ONE undo step; an edit of a locked track, alone or in
+/// a set with another track's clip, is refused `Locked` whole (timeline and undo depth unchanged); the other track edits;
+/// undo steps back through the lock; each refusal of the word is `NoTrack`.
+#[test]
+fn striatracklock_word_and_guard() {
+    use timeline_core::editor::EditorState;
+    let tl0 = cut();
+    let mut st = EditorState::new(tl0.clone());
+    assert_eq!(st.verb("track-lock"), Some(Err(EditError::NoTrack)), "nothing selected");
+    st.select(2, 1).unwrap();
+    assert_eq!(st.verb("track-lock"), Some(Ok(())));
+    assert!(st.timeline.tracks[2].locked && !st.timeline.tracks[0].locked);
+    assert_eq!((st.undo_depth(), st.selection), (1, Some((2, 1))), "one step, the selection stays");
+    let locked = st.timeline.clone();
+    assert_eq!(st.verb("delete"), Some(Err(EditError::Locked)));
+    assert_eq!(st.verb("]"), Some(Err(EditError::Locked)));
+    assert_eq!((&st.timeline, st.undo_depth()), (&locked, 1), "refused: nothing moved");
+    st.select(0, 0).unwrap();
+    st.select_add(2, 0).unwrap();
+    assert_eq!(st.verb("delete"), Some(Err(EditError::Locked)), "a set over a locked track is refused whole");
+    assert_eq!((&st.timeline, st.undo_depth()), (&locked, 1));
+    st.select(0, 0).unwrap();
+    assert_eq!(st.verb("delete"), Some(Ok(())), "the unlocked track edits");
+    assert_eq!(st.timeline.tracks[2], locked.tracks[2]);
+    assert!(st.undo() && st.undo());
+    assert_eq!(st.timeline, tl0, "undo steps back through the lock");
+    assert_eq!(st.verb("track-lock A"), Some(Ok(())));
+    assert_eq!(st.verb("track-lock V2"), Some(Ok(())));
+    assert_eq!(st.timeline.tracks.iter().map(|t| t.locked).collect::<Vec<_>>(), vec![false, true, true]);
+    assert_eq!(st.verb("track-lock A1"), Some(Ok(())), "A1 is A");
+    assert!(!st.timeline.tracks[2].locked);
+    for bad in ["track-lock X", "track-lock A3", "track-lock V0", "track-lock A V"] {
+        assert_eq!(st.verb(bad), Some(Err(EditError::NoTrack)), "{bad}");
+    }
+    println!("striatracklock: track-lock toggles one step; a locked edit refuses whole");
+}
+
+/// A locked A1 and V2 write `* UNA LOCK V2` / `* UNA LOCK A` last in the header and read back equal, byte-identical on
+/// rewrite; no lock writes what it wrote; each refusal is a named syntax error.
+#[test]
+fn striatracklock_lock_line_round_trip_and_refusals() {
+    let plain = edl::write(&cut(), "CUT ONE").unwrap();
+    assert!(!plain.contains("UNA LOCK"), "no lock, no line");
+    let tl = cut().set_track_lock(1, true).unwrap().set_track_lock(2, true).unwrap();
+    let text = edl::write(&tl, "CUT ONE").unwrap();
+    assert!(text.contains("* UNA SOURCE B 00:00:02:00\n* UNA LOCK V2\n* UNA LOCK A\n\n001"), "{text}");
+    assert_eq!(plain.replace("\n\n001", "\n* UNA LOCK V2\n* UNA LOCK A\n\n001"), text, "only the two lines differ");
+    let back = edl::parse(&text, 25).unwrap();
+    assert_eq!(back, tl);
+    assert_eq!(edl::write(&back, "CUT ONE").unwrap(), text);
+    let with = |extra: &str| edl::parse(&plain.replace("\n\n001", &format!("\n{extra}\n\n001")), 25);
+    let at = plain.lines().position(|l| l.is_empty()).unwrap() + 1;
+    assert_eq!(with("* UNA LOCK V1").map(|t| t.tracks[0].locked), Ok(true));
+    assert_eq!(with("* UNA LOCK"), Ok(cut()), "no space after the word: a comment");
+    assert_eq!(with("* UNA LOCK A A"), Err(EdlError::Syntax { line: at }));
+    assert_eq!(with("* UNA LOCK X"), Err(EdlError::Syntax { line: at }));
+    assert_eq!(with("* UNA LOCK A2"), Err(EdlError::Syntax { line: at }));
+    assert_eq!(with("* UNA LOCK V\n* UNA LOCK V1"), Err(EdlError::Syntax { line: at + 1 }));
+    println!("striatracklock: * UNA LOCK round trip");
 }
