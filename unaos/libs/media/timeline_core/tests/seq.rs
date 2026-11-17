@@ -111,3 +111,49 @@ fn striakseqsound_u32_pixels_count_four_bytes() {
     assert_eq!(vec![0u32; 3].kept_bytes(), 12);
     assert_eq!(vec![0u8; 3].kept_bytes(), 3);
 }
+
+// ---- STRIAKSEQRATE (LEDGER SR9125): the sequence rate (named tail block) ----
+use timeline_core::seq::{file_at, rate_tick, source_rate, ticks};
+use timeline_core::{Timebase, Timeline};
+
+#[test]
+fn striakseqrate_unrated_is_one_file_a_tick() {
+    let r = rate_tick(None, Timebase { num: 1, den: 25 }).unwrap();
+    assert_eq!(r, None);
+    assert_eq!(ticks(10, r), 10);
+    assert_eq!(file_at(7, 3, r), Some(10));
+    assert_eq!(file_at(u64::MAX, 1, r), None, "overflow is None");
+}
+
+#[test]
+fn striakseqrate_ticks_ceil_and_file_at_floor_at_12_on_25() {
+    let r = rate_tick(Some((12, 1)), Timebase { num: 1, den: 25 }).unwrap();
+    assert_eq!(r, Some((12, 1, 25, 1)));
+    assert_eq!(ticks(10, r), 21, "10 files at 12 fps last ceil(250 / 12) ticks of 1/25");
+    assert_eq!(file_at(1, 0, r), Some(1));
+    assert_eq!(file_at(1, 20, r), Some(10), "the last tick shows the last file");
+    assert_eq!(file_at(1, 21, r), Some(11), "one tick past is past the last file");
+}
+
+#[test]
+fn striakseqrate_fractional_rate() {
+    let r = rate_tick(Some((24000, 1001)), Timebase { num: 1, den: 25 }).unwrap();
+    assert_eq!(r, Some((24000, 1, 25025, 1001)));
+    assert_eq!(ticks(24, r), 26);
+    assert_eq!(file_at(0, 25, r), Some(23));
+    assert_eq!(file_at(0, 26, r), Some(24));
+}
+
+#[test]
+fn striakseqrate_rate_tick_overflow_is_err() {
+    assert!(rate_tick(Some((1, 2)), Timebase { num: 1, den: u64::MAX }).is_err());
+}
+
+#[test]
+fn striakseqrate_source_rate_reads_seq_rate() {
+    let mut tl = Timeline::new(25);
+    let id = tl.add_source("SEQ", 10);
+    assert_eq!(source_rate(&tl.sources[id.0 as usize]), None);
+    tl.sources[id.0 as usize].seq_rate = Some((12, 1));
+    assert_eq!(source_rate(&tl.sources[id.0 as usize]), Some((12, 1)));
+}
