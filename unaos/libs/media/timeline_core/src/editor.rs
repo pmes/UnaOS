@@ -305,7 +305,7 @@ impl EditorState {
 /// NLE6KEYSLABELS (rmbp-ledger B968): `zoom0` puts the zoom back to [`ZOOM_DEFAULT`] (the kernel's `0` key).
 impl EditorState {
     pub fn verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
-        let ph = self.playhead; if let Some(r) = self.opacity_key_verb(v) { return Some(r); } if let Some(r) = self.opacity_verb(v) { return Some(r); } if let Some(r) = self.size_verb(v) { return Some(r); } if let Some(r) = self.look_verb(v) { return Some(r); } // STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` (file tail); STRIAOPACITY (SR868): `opacity <pct>` (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` (file tail); NLESIZEPOLICYUI (SR402): the `size` words (file tail)
+        let ph = self.playhead; if let Some(r) = self.mark_span_verb(v) { return Some(r); } if let Some(r) = self.opacity_key_verb(v) { return Some(r); } if let Some(r) = self.opacity_verb(v) { return Some(r); } if let Some(r) = self.size_verb(v) { return Some(r); } if let Some(r) = self.look_verb(v) { return Some(r); } // STRIAMARKSELECTION (SR9272): `mark-selection` / `mark-clip` (file tail); STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` (file tail); STRIAOPACITY (SR868): `opacity <pct>` (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` (file tail); NLESIZEPOLICYUI (SR402): the `size` words (file tail)
         Some(match v {
             "prev" => {
                 self.nudge(-1);
@@ -802,4 +802,38 @@ fn key_step(tl: &crate::Timeline, pick: (usize, usize), ph: i64, d: i16) -> Opti
     }
     let pct = (c.opacity_at(ph) as i16 + d).clamp(0, crate::OPAQUE as i16) as u8;
     Some(tl.set_opacity_key(&[pick], ph, Some(pct)))
+}
+
+// ---- STRIAMARKSELECTION (LEDGER SR9272): the export marks set to a clip span through the one marks commit (named tail block) ----
+// `mark-selection` sets the in / out marks to the span of the selected clips (the earliest start, the latest end, over the
+// whole set, any tracks); `mark-clip` to the span of the clip the picture shows at the playhead (the top video track's,
+// `schedule::top_at`), nothing selected needed. Each is ONE [`EditorState::set_marks`] (one undo step; the same marks again
+// commit nothing). Refused by name (`EditError::NoClip`): nothing selected, or no video clip under the playhead.
+impl EditorState {
+    /// The export marks set to the selected clips' span (one commit).
+    pub fn mark_selection(&mut self) -> Result<(), EditError> {
+        let (a, b) = span(&self.timeline, &self.set).ok_or(EditError::NoClip)?;
+        self.set_marks((Some(a), Some(b)))
+    }
+    /// The export marks set to the span of the clip the picture shows at the playhead (one commit).
+    pub fn mark_clip(&mut self) -> Result<(), EditError> {
+        let pick = crate::schedule::top_at(&self.timeline, crate::Kind::Video, self.playhead).ok_or(EditError::NoClip)?;
+        let (a, b) = span(&self.timeline, &[pick]).ok_or(EditError::NoClip)?;
+        self.set_marks((Some(a), Some(b)))
+    }
+    /// The `mark-selection` / `mark-clip` words of [`EditorState::verb`]; `None` for any other word.
+    fn mark_span_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
+        match v {
+            "mark-selection" => Some(self.mark_selection()),
+            "mark-clip" => Some(self.mark_clip()),
+            _ => None,
+        }
+    }
+}
+
+/// STRIAMARKSELECTION: the earliest start and the latest end over the clips `picks` names on `tl`; `None` when none exists.
+fn span(tl: &Timeline, picks: &[(usize, usize)]) -> Option<(i64, i64)> {
+    let mut clips = picks.iter().filter_map(|&(t, i)| tl.tracks.get(t)?.clips.get(i));
+    let first = clips.next()?;
+    Some(clips.fold((first.at, first.end()), |(a, b), c| (a.min(c.at), b.max(c.end()))))
 }

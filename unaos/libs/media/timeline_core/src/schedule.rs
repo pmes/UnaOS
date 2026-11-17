@@ -662,3 +662,12 @@ fn dip_at(c: &crate::Clip, k: i64, a: i64, b: i64) -> bool {
     let t = c.key_at(k);
     [t - 1, t].into_iter().any(|u| (a..b).contains(&u) && c.opacity_at(u) < crate::OPAQUE)
 }
+
+// ---- STRIAMARKSELECTION (LEDGER SR9272): the shown clip for the mark words (named tail block) ----
+// The editor's `mark-clip` word marks the clip the picture shows at the playhead: THE one pick ([`top`]), read through this
+// crate-visible door (sibling branches make `top` itself pub: the fold may call it directly and drop this wrapper).
+
+/// The `(track, clip index)` [`top`] picks for `kind` at tick `t`: the highest track of that kind with a clip covering `t`.
+pub(crate) fn top_at(tl: &Timeline, kind: Kind, t: i64) -> Option<(usize, usize)> {
+    top(tl, kind, t)
+}
