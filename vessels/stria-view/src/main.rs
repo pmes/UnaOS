@@ -7750,7 +7750,7 @@ mod striaviewinfo_tests {
         assert!(pos("view-info").is_some_and(|i| Some(i) < pos("help")));
         let errors = drive(&mut face, "view-info");
         assert!(errors.is_empty(), "{errors:?}");
-        assert_eq!(face.note.as_deref(), Some("view-info: 00:00:00:00 .. 00:00:01:14, all rows"));
+        assert_eq!(face.note.as_deref(), Some("view-info: 00:00:00:00 .. 00:00:01:14, all rows, 100% of the timeline, playhead in view"));
         assert_eq!((face.state.undo_depth(), face.dirty()), (0, false));
         println!("striaviewinfo: button -> {:?}", face.note);
 

@@ -18196,7 +18196,7 @@ impl Face {
             (m, n) if n - m == 1 => format!("row {} of {n}", l.row0 + 1),
             (m, n) => format!("rows {} to {} of {n}", l.row0 + 1, l.row0 + n - m),
         };
-        self.note = Some(format!("view-info: {} .. {}, {rows}", view_info_time(tl, first), view_info_time(tl, last)));
+        self.note = Some(format!("view-info: {} .. {}, {rows}{}", view_info_time(tl, first), view_info_time(tl, last), view_info_more(tl, self.state.playhead, first, last)));
         Some(true)
     }
 }
@@ -18222,7 +18222,7 @@ mod striaviewinfo_tests {
         let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
         let before = f.paint();
         assert!(f.verb("view-info"));
-        assert_eq!(f.note.as_deref(), Some("view-info: 00:00:00:00 .. 00:00:01:14, all rows"));
+        assert_eq!(f.note.as_deref(), Some("view-info: 00:00:00:00 .. 00:00:01:14, all rows, 100% of the timeline, playhead in view"));
         assert_eq!((f.state.undo_depth(), f.dirty(), f.last_error.take()), (0, false, None));
         assert_eq!((f.state.playhead, f.state.selection, f.state.zoom, f.row0()), (0, None, timeline_core::editor::ZOOM_DEFAULT, 0));
         assert_eq!(f.paint(), before, "the paint is unchanged");
@@ -18237,14 +18237,14 @@ mod striaviewinfo_tests {
         let mut f = Face::new(EditorState::new(tl), src, (320, 100), PixelOrder::Rgba, false);
         assert!(f.verb("rows+"));
         assert!(f.verb("view-info"));
-        assert_eq!(f.note.as_deref(), Some("view-info: 00:00:00:00 .. 00:00:01:14, row 1 of 2"));
+        assert_eq!(f.note.as_deref(), Some("view-info: 00:00:00:00 .. 00:00:01:14, row 1 of 2, 100% of the timeline, playhead in view"));
         assert!(f.verb("rows-down"));
         assert!(f.verb("view-info"));
-        assert_eq!(f.note.as_deref(), Some("view-info: 00:00:00:00 .. 00:00:01:14, row 2 of 2"));
+        assert_eq!(f.note.as_deref(), Some("view-info: 00:00:00:00 .. 00:00:01:14, row 2 of 2, 100% of the timeline, playhead in view"));
         assert!(f.verb("zoom+"));
         f.state.seek(25);
         assert!(f.verb("view-info"));
-        assert_eq!(f.note.as_deref(), Some("view-info: 00:00:00:20 .. 00:00:01:14, row 2 of 2"));
+        assert_eq!(f.note.as_deref(), Some("view-info: 00:00:00:20 .. 00:00:01:14, row 2 of 2, 42% of the timeline, playhead in view"));
         assert_eq!((f.state.playhead, f.row0(), f.last_error.take()), (25, 1, None));
         println!("striaviewinfo: {:?}", f.note);
     }
@@ -18576,4 +18576,84 @@ fn track_info_paired(tl: &Timeline, t: usize, tr: &timeline_core::Track) -> (usi
         .filter(|&ci| tl.audio_crossfade(t, ci).is_some() && !tl.audio_xfades.iter().any(|x| x.track == t && x.at == tr.clips[ci].at))
         .count();
     (e + p, p)
+}
+
+// ---- STRIAVIEWINFOMORE (LEDGER SR9472): the playhead and coverage clauses (named tail block) ----
+// NLE-VIEW-INFO-PLAYHEAD. The `view-info` note (STRIAVIEWINFO above) gains, after its rows, how much of the timeline
+// the shown span covers (`, <p>% of the timeline`: the shown ticks `first..=last` inside `0..end` over `end`, integer,
+// 100 at most; left out when `Timeline::end` is 0) and, last, where the playhead stands against that span
+// (`, playhead in view` / `, playhead <length> left of view` / `, playhead <length> right of view`). The edges are the
+// parent's two `Layout::tick_at` ticks and the length goes through the parent's one time rule [`view_info_time`].
+
+/// STRIAVIEWINFOMORE: the coverage and playhead clauses of the `view-info` note for the shown span `first..=last`.
+fn view_info_more(tl: &Timeline, ph: i64, first: i64, last: i64) -> String {
+    let end = tl.end();
+    let mut out = String::new();
+    if end > 0 {
+        let shown = ((last + 1).min(end) - first.max(0)).max(0);
+        out.push_str(&format!(", {}% of the timeline", (shown * 100 / end).min(100)));
+    }
+    if ph < first {
+        out.push_str(&format!(", playhead {} left of view", view_info_time(tl, first - ph)));
+    } else if ph > last {
+        out.push_str(&format!(", playhead {} right of view", view_info_time(tl, ph - last)));
+    } else {
+        out.push_str(", playhead in view");
+    }
+    out
+}
+
+#[cfg(test)]
+mod striaviewinfomore_tests {
+    use super::*;
+
+    /// A wheel zoom about x 319 keeps tick 39 there at zoom 16: the view is ticks 20..39 while the playhead stays at 0,
+    /// 20 ticks left of it; 15 of the timeline's 35 ticks are shown. View only: no undo step, not dirty.
+    #[test]
+    fn striaviewinfomore_playhead_left() {
+        let (tl, src) = synth_fixture();
+        let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        assert!(f.zoom_at(1, 319.0));
+        assert!(f.verb("view-info"));
+        assert_eq!(f.note.as_deref(), Some("view-info: 00:00:00:20 .. 00:00:01:14, all rows, 42% of the timeline, playhead 00:00:00:20 left of view"));
+        assert_eq!((f.state.playhead, f.state.undo_depth(), f.dirty(), f.last_error.take()), (0, 0, false, None));
+        println!("striaviewinfomore: {:?}", f.note);
+    }
+
+    /// The playhead at the end (35), then a wheel zoom about x 0: the view is ticks 0..19, the playhead 16 ticks right
+    /// of it; 20 of 35 ticks are shown.
+    #[test]
+    fn striaviewinfomore_playhead_right() {
+        let (tl, src) = synth_fixture();
+        let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        f.state.seek(35);
+        assert!(f.zoom_at(1, 0.0));
+        assert!(f.verb("view-info"));
+        assert_eq!(f.note.as_deref(), Some("view-info: 00:00:00:00 .. 00:00:00:19, all rows, 57% of the timeline, playhead 00:00:00:16 right of view"));
+        assert_eq!((f.state.playhead, f.state.undo_depth(), f.dirty()), (35, 0, false));
+        println!("striaviewinfomore: {:?}", f.note);
+    }
+
+    /// An empty timeline (every clip cleared) has no coverage clause; the playhead at 0 is in view.
+    #[test]
+    fn striaviewinfomore_empty_timeline() {
+        let (mut tl, src) = synth_fixture();
+        for t in &mut tl.tracks {
+            t.clips.clear();
+        }
+        let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        assert!(f.verb("view-info"));
+        let note = f.note.clone().unwrap_or_default();
+        assert!(note.starts_with("view-info: ") && note.ends_with(", playhead in view") && !note.contains("% of the timeline"), "{note}");
+        println!("striaviewinfomore: {note:?}");
+    }
+
+    /// The clauses alone: a span wider than the timeline caps at 100 %; a span past the end shows 0 %.
+    #[test]
+    fn striaviewinfomore_more_unit() {
+        let (tl, _src) = synth_fixture();
+        assert_eq!(view_info_more(&tl, 0, 0, 79), ", 100% of the timeline, playhead in view");
+        assert_eq!(view_info_more(&tl, 0, 40, 79), ", 0% of the timeline, playhead 00:00:01:15 left of view");
+        assert_eq!(view_info_more(&tl, 35, 0, 19), ", 57% of the timeline, playhead 00:00:00:16 right of view");
+    }
 }
