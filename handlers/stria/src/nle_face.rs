@@ -391,6 +391,7 @@ pub const KEYS: &[(&str, &str)] = &[
     ("d", "overwrite"),
     ("W", "insert-marked"),
     ("D", "overwrite-marked"),
+    ("A", "target"), // STRIAKTARGET (SR9182): Shift+a (text) steps the insert target track, the kernel Player's `A` byte the same word
     ("?", "help"), // NLE5DKEYSHELP (SR744): `?` (Shift+/, text) shows the keys help over the timeline band (file tail)
 ];
 /// The wheel delta one zoom step takes (the AppKit surface sends 3 per notch).
@@ -2611,6 +2612,7 @@ pub const HELP: &[(&str, &str)] = &[
     ("overwrite", "overwrite at the playhead with the clip's source"),
     ("insert-marked", "insert the clip's source into the in / out marks"),
     ("overwrite-marked", "overwrite the in / out marks with the clip's source"),
+    ("target", "step the insert target track (off, V1, ... , off)"), // STRIAKTARGET (SR9182): moves to timeline_core editor::HELP with SR9128 at the fold
     ("help", "show / hide this help"),
 ];
 /// NLE5DKEYSHELP (SR744): the help's inset from the band's top and left (px).
