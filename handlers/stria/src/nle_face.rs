@@ -481,7 +481,7 @@ pub const KEYS: &[(&str, &str)] = &[
     ("Alt+Left", "src-prev"),
     ("Alt+Right", "src-next"),
     ("Alt+i", "src-in"),
-    ("Alt+o", "src-out"),
+    ("Alt+o", "src-out"), ("Alt+f", "match"), ("Alt+Shift+F", "match-back"), // STRIAMATCHKEYS (SR9235): match / match-back as Alt chords (file tail)
     ("_", "dur-"), ("*", "dur+"), // STRIAKDUR (SR9089): _ / * (text) the kernel Player's bytes for the transition step
     ("Alt+e", "env"), ("Alt+Shift+E", "env-del"), ("Alt+Down", "env-"), ("Alt+Up", "env+"), // STRIAGAINENVDRAG (SR9082): chords for the env words (GTK order Ctrl, Alt, Shift, Meta; Face::verb: the note)
     ("Ctrl+g", "enter goto"), // STRIAGOTOMORE (SR9097): Ctrl / Cmd+g opens the entry line holding `goto `, Ctrl / Cmd+Return opens it empty (file tail)
@@ -15328,5 +15328,67 @@ impl Face {
             Err(e) => self.last_error = Some(e),
         }
         Some(true)
+    }
+}
+
+// ---- STRIAMATCHKEYS (LEDGER SR9235): Alt+f / Alt+Shift+F fire match / match-back (named tail block) ----
+// SR9201 owed NLE-MATCH-FRAME-KEY, SR9224 owed NLE-MATCH-BACK-KEY. Two KEYS rows on the source words' Alt line name the
+// VERBS words `match` / `match-back`, so `Face::key` sends them down the one `verb` road (no new fn); two HELP phrases
+// on the `src-out` line give the keys help its rows (between the source rows and `?`).
+
+#[cfg(test)]
+mod striamatchkeys_tests {
+    use super::*;
+
+    fn plain() -> Face {
+        let (tl, src) = synth_fixture();
+        Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false)
+    }
+
+    /// `Alt+f` at 15 loads B at its tick 5 (matched); `Alt+Shift+F` from 0 seeks back to 15 with B 0..10 at 10 selected;
+    /// both view words (no undo step, not dirty); a bare `f` / `F` text is not the chord.
+    #[test]
+    fn striamatchkeys_chords_fire_match_and_match_back() {
+        let mut f = plain();
+        f.state.seek(15);
+        assert!(f.on(&SMessage::BrowserKey("Alt+f".into())));
+        assert_eq!(f.last_error, None);
+        assert_eq!(f.state.source.as_ref().map(|m| (m.src, m.matched)), Some((timeline_core::SourceId(1), Some(5))));
+        f.state.seek(0);
+        assert!(f.on(&SMessage::BrowserKey("Alt+Shift+F".into())));
+        assert_eq!(f.last_error, None);
+        assert_eq!(f.state.playhead, 15);
+        assert_eq!(f.state.selected().map(|c| (c.src_in, c.src_out, c.at)), Some((0, 10, 10)));
+        assert_eq!((f.state.undo_depth(), f.dirty()), (0, false));
+        assert!(f.verb("unload"));
+        assert!(!f.on(&SMessage::BrowserText("f".into())));
+        assert!(!f.on(&SMessage::BrowserText("F".into())));
+        assert_eq!(f.state.source, None, "a bare text key does not match");
+    }
+
+    /// Refusals land on the message line by name: nothing loaded `match-back: no such source`; a gap `match: no such clip`.
+    #[test]
+    fn striamatchkeys_refusal_lands_by_name() {
+        let mut f = plain();
+        assert!(f.on(&SMessage::BrowserKey("Alt+Shift+F".into())));
+        assert_eq!(f.last_error.as_deref(), Some("match-back: no such source"));
+        let mut g = plain();
+        g.state.seek(22);
+        assert!(g.on(&SMessage::BrowserKey("Alt+f".into())));
+        assert_eq!(g.last_error.as_deref(), Some("match: no such clip"));
+        assert_eq!(g.state.source, None);
+    }
+
+    /// The keys help names both chords with their phrases (not the bare words); `?` stays the last KEYS row.
+    #[test]
+    fn striamatchkeys_help_rows_name_the_chords() {
+        let rows = help_rows();
+        for (k, w) in [("Alt+f", "match"), ("Alt+Shift+F", "match-back")] {
+            assert!(KEYS.contains(&(k, w)), "{k}");
+            let row = rows.iter().find(|r| r.0.split(" / ").any(|x| x == k)).expect("a help row");
+            assert_eq!(row.1, help_phrase(w));
+            assert_ne!(row.1, w, "{w}: a phrase, not the word");
+        }
+        assert_eq!(KEYS.last(), Some(&("?", "help")));
     }
 }
