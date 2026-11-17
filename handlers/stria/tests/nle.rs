@@ -24711,7 +24711,7 @@ fn striatrackclearmarks_face_word() {
 fn striasourceusednext_face_note() {
     use stria::nle_face::{EditorState, Face, PixelOrder, VERBS, synth_fixture};
     let pos = |w: &str| VERBS.iter().position(|v| *v == w);
-    assert!(pos("purge-unused").is_some_and(|i| Some(i + 1) == pos("used-prev") && Some(i + 2) == pos("used-next") && Some(i + 3) == pos("sources-info") && Some(i + 4) == pos("help"))); // STRIASOURCESINFO (SR9441): `sources-info` sits between `used-next` and `help`
+    assert!(pos("purge-unused").is_some_and(|i| Some(i + 1) == pos("used-prev") && Some(i + 2) == pos("used-next") && Some(i + 3) == pos("sources-info")) && pos("sources-info") < pos("help")); // STRIASOURCELIST (SR9486): anchored on its own first word, so a later word before help does not flip it; STRIASOURCESINFO (SR9441): `sources-info` sits between `used-next` and `help`
     let (tl0, src) = synth_fixture();
     let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
     face.state.select(0, 0).unwrap();
@@ -26371,7 +26371,7 @@ fn striaplayheadinfo_face_note() {
 fn striasourcesinfo_face_note() {
     use stria::nle_face::{EditorState, Face, PixelOrder, VERBS, synth_fixture};
     let pos = |w: &str| VERBS.iter().position(|v| *v == w);
-    assert!(pos("sources-info").is_some_and(|i| Some(i + 1) == pos("help")));
+    assert!(pos("sources-info").is_some_and(|i| Some(i) < pos("help"))); // STRIASOURCELIST (SR9486): a position check, so a later word before help does not flip it
     let (tl0, src) = synth_fixture();
     let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
     assert!(face.verb("sources-info"));
@@ -27856,4 +27856,49 @@ fn striaselectionlist_face_list() {
     assert_eq!(face.last_error.take(), None);
     assert_eq!((&face.state.timeline, face.state.playhead, face.marks(), face.state.undo_depth(), &face.state.set), (&before, ph, marks, depth, &set), "a view word: no edit, no step");
     println!("striaselectionlist: {:?}", face.note);
+
+// ---- STRIASOURCELIST (LEDGER SR9486): `source-list`, each source's clip count in bin order (named tail block) ----
+
+/// On the synthetic cut (A on 4 clips, B on 2, over both tracks) `source-list` notes `A 4 clips, B 2 clips`; with an
+/// unplayed C it notes `C unused`; a source on one clip is singular; eight sources show six then ` ..; 8 sources`; none
+/// pushes an undo step, dirties the document or moves the playhead, the selection or the marks; `source-list <x>` is the
+/// usage line; no source is `source-list: no source`; the word sits after `sources-info` and before `help`.
+#[test]
+fn striasourcelist_face_note() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, VERBS, synth_fixture};
+    let pos = |w: &str| VERBS.iter().position(|v| *v == w);
+    assert!(pos("sources-info").is_some_and(|i| Some(i) < pos("source-list")) && pos("source-list") < pos("help"));
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    assert!(face.verb("source-list"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("source-list: A 4 clips, B 2 clips")));
+    let (mut tl1, src) = synth_fixture();
+    tl1.add_source("C", 50);
+    tl1.marks = (Some(5), Some(40));
+    let mut face = Face::new(EditorState::new(tl1.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.select(0, 1).unwrap();
+    face.state.seek(12);
+    assert!(face.verb("source-list"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("source-list: A 4 clips, B 2 clips, C unused")));
+    assert_eq!((face.state.selection, face.state.set.clone(), face.state.playhead), (Some((0, 1)), vec![(0, 1)], 12));
+    assert_eq!((face.state.undo_depth(), face.dirty(), &face.state.timeline), (0, false, &tl1));
+    assert!(face.verb("source-list now"));
+    assert_eq!(face.last_error.take().as_deref(), Some("source-list: usage: source-list"));
+    let mut tl2 = Timeline::new(25);
+    let d = tl2.add_source("D", 30);
+    tl2.add_track(timeline_core::Kind::Video);
+    tl2.tracks[0].clips = vec![timeline_core::Clip::new(d, 0, 10, 0)];
+    for r in ["E", "F", "G", "H", "I", "J", "K"] {
+        tl2.add_source(r, 30);
+    }
+    let mut face = Face::new(EditorState::new(tl2.clone()), Sources::new(&tl2), (320, 160), PixelOrder::Rgba, false);
+    assert!(face.verb("source-list"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("source-list: D 1 clip, E unused, F unused, G unused, H unused, I unused ..; 8 sources")));
+    assert_eq!((face.state.undo_depth(), face.dirty(), &face.state.timeline), (0, false, &tl2));
+    let tl3 = Timeline::new(25);
+    let mut face = Face::new(EditorState::new(tl3.clone()), Sources::new(&tl3), (320, 160), PixelOrder::Rgba, false);
+    assert!(face.verb("source-list"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("source-list: no source")));
+    assert_eq!((face.state.undo_depth(), face.dirty()), (0, false));
+    println!("striasourcelist: A 4 clips, B 2 clips; +C unused; D 1 clip .. 8 sources; no source");
 }
