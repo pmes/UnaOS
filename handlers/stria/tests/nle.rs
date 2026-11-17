@@ -4120,6 +4120,43 @@ fn striatransitionlongest_face_selects() {
     assert_eq!(face.state.transition, Some((0, 2)));
     assert_eq!(face.note.as_deref(), Some("transition-info: D to black on V1 at 00:00:01:10, 00:00:00:02, linear"), "one that short: no count");
     assert_eq!((face.state.timeline.clone(), face.state.undo_depth(), face.dirty(), face.state.playhead), before, "a view word: no edit, no undo step, not dirty, no seek");
-    assert!(!face.verb("transition-longest x"), "a word with an argument is not this word");
+    assert!(face.verb("transition-longest x") && face.last_error.take().as_deref() == Some("transition-longest: no such track x"), "an argument that names no track is refused by name");
     println!("striatransitionlongest: {:?}", face.note);
+}
+
+// ---- STRIATRANSITIONLONGESTTRACK (LEDGER SR9617): the longest / shortest transition on one track (named tail block) ----
+#[test]
+fn striatransitionlongesttrack_face_selects_on_track() {
+    use timeline_core::TransitionKind;
+    let (mut tl, src) = synth_fixture();
+    let v2 = tl.add_track(Kind::Video);
+    tl.tracks[v2].clips = tl.tracks[0].clips.clone();
+    let four = tl.add_transition_from_black(0, 0, TransitionKind::Dissolve, 4).unwrap().add_transition(0, 10, TransitionKind::Dissolve, 6).unwrap().add_transition_to_black(0, 35, TransitionKind::Dissolve, 2).unwrap().add_transition(v2, 10, TransitionKind::Dissolve, 6).unwrap();
+    let mut face = nlefaceexport_face(four, src);
+    face.state.select(0, 0).unwrap();
+    face.state.seek(3);
+    let before = (face.state.timeline.clone(), face.state.undo_depth(), face.dirty(), face.state.playhead);
+    assert!(face.verb("transition-longest V2"));
+    assert_eq!(face.last_error.take(), None);
+    assert_eq!((face.state.transition, face.state.selection), (Some((v2, 0)), None), "V2's one transition; the one select road drops the clips");
+    assert_eq!(face.note.as_deref(), Some("transition-info: D on V2 at 00:00:00:10, 00:00:00:06, linear, A to B"), "the V1 tie is not counted on V2");
+    assert!(face.verb("transition-shortest v1"));
+    assert_eq!(face.last_error.take(), None);
+    assert_eq!(face.state.transition, Some((0, 2)));
+    assert_eq!(face.note.as_deref(), Some("transition-info: D to black on V1 at 00:00:01:10, 00:00:00:02, linear"));
+    assert!(face.verb("transition-longest V1"));
+    assert_eq!(face.last_error.take(), None);
+    assert_eq!(face.state.transition, Some((0, 1)));
+    assert_eq!(face.note.as_deref(), Some("transition-info: D on V1 at 00:00:00:10, 00:00:00:06, linear, A to B"), "one that long on V1: no count");
+    let kept = (face.state.transition, face.note.clone());
+    for (w, want) in [("transition-longest A1", "transition-longest: no transition on A1"), ("transition-shortest V3", "transition-shortest: no such track V3"), ("transition-longest X1", "transition-longest: no such track X1"), ("transition-shortest V0", "transition-shortest: no such track V0")] {
+        assert!(face.verb(w), "{w}");
+        assert_eq!(face.last_error.take().as_deref(), Some(want), "{w}");
+        assert_eq!((face.state.transition, face.note.clone()), kept, "{w}: a refusal keeps the selection and the note");
+    }
+    assert!(face.verb("transition-longest"));
+    assert_eq!(face.last_error.take(), None);
+    assert_eq!(face.note.as_deref(), Some("transition-info: D on V1 at 00:00:00:10, 00:00:00:06, linear, A to B (1 of 2 that long)"), "the bare word: the whole timeline, its text unchanged");
+    assert_eq!((face.state.timeline.clone(), face.state.undo_depth(), face.dirty(), face.state.playhead), before, "a view word: no edit, no undo step, not dirty, no seek");
+    println!("striatransitionlongesttrack: {:?}", face.note);
 }

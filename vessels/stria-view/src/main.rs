@@ -186,6 +186,7 @@ fn token(face: &Face, tok: &str) -> Option<Vec<SMessage>> {
         ["wheel", n] => SMessage::BrowserScroll(0.0, -nle_face::WHEEL_STEP * px(n)?, 0),
         [v] if nle_face::VERBS.contains(v) => SMessage::Input { target: SURFACE.into(), text: v.to_string() },
         [w @ ("kind" | "ease" | "transition-pick" | "transition-seek" | "transition-list"), arg] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {arg}") }, // NLETRANSITIONFACE (SR691): `kind:W007`, `ease:in`; STRIATRANSITIONSEEKEND (SR9538): `transition-seek:end`; STRIATRANSITIONLISTALL (SR9583): `transition-list:all`
+        [w @ ("transition-longest" | "transition-shortest"), arg] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {arg}") }, // STRIATRANSITIONLONGESTTRACK (SR9617): `transition-longest:V2` picks on one track
         ["help"] => SMessage::Input { target: SURFACE.into(), text: "help".into() }, // NLE5DKEYSHELP (SR744) / NLE5DKEYSHELPBUTTON (SR765): the keys help word and button
         _ => return None,
     };
@@ -1162,5 +1163,27 @@ mod striatransitionlongest_tests {
         let short = row.iter().position(|b| matches!(b, TetraNode::Button { id, label, action: SMessage::Input { text, .. } } if id == "transition-shortest" && label == "Shortest Transition" && text == "transition-shortest")).expect("the Shortest Transition button");
         let help = row.iter().position(|b| matches!(b, TetraNode::Button { id, .. } if id == "help")).expect("the help button");
         assert!(long < short && short < help, "longest, shortest, before help");
+    }
+}
+
+// ---- STRIATRANSITIONLONGESTTRACK (LEDGER SR9617): the longest / shortest transition on one track (named tail block) ----
+#[cfg(test)]
+mod striatransitionlongesttrack_tests {
+    use super::*;
+    use timeline_core::TransitionKind;
+
+    /// `--do transition-longest:V1` picks among V1's transitions through the arg arm (no undo step, the playhead stays);
+    /// `transition-shortest:A1` names the bare audio track and `transition-longest:V9` the missing one.
+    #[test]
+    fn striatransitionlongesttrack_tokens() {
+        let (tl, src) = nle_face::synth_fixture();
+        let three = tl.add_transition_from_black(0, 0, TransitionKind::Dissolve, 4).unwrap().add_transition(0, 10, TransitionKind::Dissolve, 6).unwrap().add_transition_to_black(0, 35, TransitionKind::Dissolve, 2).unwrap();
+        let mut f = Face::new(EditorState::new(three), src, (320, 160), PixelOrder::Rgba, false);
+        let errors = drive(&mut f, "transition-longest:V1");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!((f.state.transition, f.state.undo_depth(), f.state.playhead), (Some((0, 1)), 0, 0));
+        let errors = drive(&mut f, "transition-shortest:A1,transition-longest:V9");
+        assert_eq!(errors, ["transition-shortest: no transition on A1", "transition-longest: no such track V9"]);
+        assert_eq!(f.state.transition, Some((0, 1)), "a refusal keeps the selection");
     }
 }

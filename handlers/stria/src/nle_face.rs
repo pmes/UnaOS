@@ -3462,13 +3462,13 @@ impl Face {
     /// STRIATRANSITIONLONGEST: the `transition-longest` / `transition-shortest` words (or their refusal); `None` for any
     /// other word.
     fn transition_longest_word(&mut self, v: &str) -> Option<bool> {
-        let ord = match v {
+        let (w, arg) = v.split_once(char::is_whitespace).map_or((v, ""), |(w, a)| (w, a.trim())); let ord = match w {
             "transition-longest" => core::cmp::Ordering::Greater,
             "transition-shortest" => core::cmp::Ordering::Less,
             _ => return None,
         };
-        let Some(((t, i), n)) = transition_extreme(&self.state.timeline, ord) else {
-            self.last_error = Some(format!("{v}: no transition"));
+        let Some(only) = self.transition_longest_track(w, arg) else { return Some(true) }; let Some(((t, i), n)) = transition_extreme(&self.state.timeline, ord, only) else {
+            self.last_error = Some(transition_longest_none(&self.state.timeline, w, only));
             return Some(true);
         };
         match self.state.select_transition(t, i) {
@@ -3485,9 +3485,9 @@ impl Face {
 
 /// STRIATRANSITIONLONGEST: ONE walk over every track's transitions in track then time order: the `(track, index)` whose
 /// `dur` is the extreme by `ord` (Greater: longest, Less: shortest; the earliest of a tie) and how many share that `dur`.
-fn transition_extreme(tl: &Timeline, ord: core::cmp::Ordering) -> Option<((usize, usize), usize)> {
+fn transition_extreme(tl: &Timeline, ord: core::cmp::Ordering, only: Option<usize>) -> Option<((usize, usize), usize)> {
     let mut best: Option<((usize, usize), i64, usize)> = None;
-    for (t, tr) in tl.tracks.iter().enumerate() {
+    for (t, tr) in tl.tracks.iter().enumerate().filter(|(t, _)| only.map_or(true, |o| o == *t)) {
         for (i, x) in tr.transitions.iter().enumerate() {
             best = match best {
                 None => Some(((t, i), x.dur, 1)),
@@ -3500,4 +3500,51 @@ fn transition_extreme(tl: &Timeline, ord: core::cmp::Ordering) -> Option<((usize
         }
     }
     best.map(|(k, _, n)| (k, n))
+}
+
+// ---- STRIATRANSITIONLONGESTTRACK (LEDGER SR9617): the longest / shortest transition on one track (named tail block) ----
+// `transition-longest <track>` / `transition-shortest <track>` pick among ONE track's transitions (a label `V2` / `a1`):
+// the parent's one walk `transition_extreme` takes the track, so the tie count in ` (1 of <n> that long)` is counted on
+// that track; the note is the same `transition_info_line`. Refusals in `last_error`, both selections and the note kept:
+// `<word>: no such track <arg>`, `<word>: no transition on <label>`. An empty argument is the bare word (the whole
+// timeline, its texts unchanged). A VIEW word: no undo step, not dirty, the playhead untouched. Owed
+// NLE-TRANSITION-LONGEST-KERNEL, NLE-TRANSITION-LONGEST-KEY (SR9597's).
+
+impl Face {
+    /// STRIATRANSITIONLONGESTTRACK: the track `arg` names (`Some(None)`: no argument, the whole timeline); `None` after
+    /// writing `<w>: no such track <arg>` when the label names no track.
+    fn transition_longest_track(&mut self, w: &str, arg: &str) -> Option<Option<usize>> {
+        if arg.is_empty() {
+            return Some(None);
+        }
+        match transition_longest_label_track(&self.state.timeline, arg) {
+            Some(t) => Some(Some(t)),
+            None => {
+                self.last_error = Some(format!("{w}: no such track {arg}"));
+                None
+            }
+        }
+    }
+}
+
+/// STRIATRANSITIONLONGESTTRACK: the refusal when the walk finds no transition: `<w>: no transition` on the whole timeline
+/// (the parent's text), `<w>: no transition on <label>` on one track.
+fn transition_longest_none(tl: &Timeline, w: &str, only: Option<usize>) -> String {
+    match only {
+        None => format!("{w}: no transition"),
+        Some(t) => format!("{w}: no transition on {}", transition_info_label(tl, t)),
+    }
+}
+
+/// STRIATRANSITIONLONGESTTRACK: `V2` / `a1` -> the index of the second video / first audio track (1-based within its
+/// kind); `None` for any other word or a missing track. A private stand-in: the fold swaps it for editor.rs
+/// `track_by_label` (SR985 STRIAINSERTMARKSKEYSNEXT), the same rule.
+fn transition_longest_label_track(tl: &Timeline, l: &str) -> Option<usize> {
+    let k = match l.as_bytes().first()? {
+        b'V' | b'v' => Kind::Video,
+        b'A' | b'a' => Kind::Audio,
+        _ => return None,
+    };
+    let n = l.get(1..)?.parse::<usize>().ok()?.checked_sub(1)?;
+    tl.tracks.iter().enumerate().filter(|(_, t)| t.kind == k).nth(n).map(|(i, _)| i)
 }
