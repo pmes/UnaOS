@@ -3485,7 +3485,7 @@ fn key_spelling(name: &str) -> String {
 // ` (* taken by the desktop)`. Owed: NLE-KEY-FREE-KERNEL, NLE-KEY-FREE-NAMED (named keys: F-keys, arrows, punctuation).
 
 /// The `key-free` note for `arg` (`Ok`), or its refusal (`Err`).
-fn key_free(arg: &str) -> Result<String, String> {
+fn key_free(arg: &str, named: bool) -> Result<String, String> { // STRIAKEYFREENAMED (SR9554): `named` lists the named keys in place of the letters and digits (file tail)
     if arg.is_empty() {
         return Err(String::from("key-free: name the modifiers (key-free ctrl+alt) or plain"));
     }
@@ -3500,20 +3500,20 @@ fn key_free(arg: &str) -> Result<String, String> {
             _ => return Err(format!("key-free: '{arg}' is not a modifier set")),
         }
     };
-    if set == "Shift" {
+    if set == "Shift" && !named {
         return Err(String::from("key-free: shift alone types the upper-case letters (key-free plain lists them)"));
     }
     let mods: Vec<&str> = if plain { Vec::new() } else { set.split('+').collect() };
     let shift = mods.contains(&"Shift");
     let desk = mods.contains(&"Ctrl") || mods.contains(&"Meta");
     let mut keys: Vec<char> = Vec::new();
-    if plain || !shift {
+    if !named && (plain || !shift) {
         keys.extend('a'..='z');
     }
-    if plain || shift {
+    if !named && (plain || shift) {
         keys.extend('A'..='Z');
     }
-    if !shift {
+    if !named && !shift {
         keys.extend('0'..='9');
     }
     let mut free: Vec<String> = Vec::new();
@@ -3530,11 +3530,11 @@ fn key_free(arg: &str) -> Result<String, String> {
             free.push(c.to_string());
         }
     }
-    if free.is_empty() {
-        return Ok(format!("key-free {set}: none"));
+    if named { free.extend(named_keys(plain, shift).into_iter().filter(|k| action_of(&if plain { k.to_string() } else { format!("{set}+{k}") }).is_none()).map(String::from)); } if free.is_empty() { // STRIAKEYFREENAMED (SR9554): each named candidate asked of the ONE lookup (file tail)
+        return Ok(format!("key-free {set}{}: none", if named { " named" } else { "" }));
     }
     let tail = if starred { " (* taken by the desktop)" } else { "" };
-    Ok(format!("key-free {set}: {}{tail}", free.join(" ")))
+    Ok(format!("key-free {set}{}: {}{tail}", if named { " named" } else { "" }, free.join(" ")))
 }
 
 impl Face {
@@ -3544,10 +3544,62 @@ impl Face {
         if w.next() != Some("key-free") {
             return None;
         }
-        match key_free(&w.collect::<Vec<_>>().join(" ")) {
+        let a: Vec<&str> = w.collect(); let rest = a[a.len().min(1)..].join(" "); let named = rest.eq_ignore_ascii_case("named"); if !rest.is_empty() && !named { self.last_error = Some(format!("key-free: '{rest}' is not named")); return Some(true); } match key_free(a.first().copied().unwrap_or(""), named) { // STRIAKEYFREENAMED (SR9554): the trailing word `named`, any other refused (file tail)
             Ok(n) => self.note = Some(n),
             Err(e) => self.last_error = Some(e),
         }
         Some(true)
     }
+}
+
+// ---- STRIAKEYFREENAMED (LEDGER SR9554): key-free <mods> named lists the unbound named keys (named tail block) ----
+// `key-free <modifiers> named` (and `key-free plain named`) lists the NAMED keys the one key table leaves unbound, in
+// place of the letters and digits, through the parent's ONE [`key_free`] (a flag) and its ONE lookup [`action_of`]. The
+// candidates are built ONLY from key names the table already spells under any modifier (a multi-character ASCII name:
+// Escape, Delete, KP_Delete, BackSpace, Home, End, Left, Right, comma, period, less, greater, Up, Down today), then F1
+// to F12. A name the table never spells (space, the bracket keysym names, ...) is not listed: its spelling (the GTK
+// keysym name) is not known here. A punctuation name is never listed under `plain` (a plain punctuation key is read as
+// its TEXT character, not its name: `comma` would read free while `,` is bound), and is listed only under a modifier
+// set whose Shift state matches how the table spells it: `less` / `greater` are shifted keyvals (the table's
+// `Ctrl+Shift+less`), candidates only when Shift is in the set; `comma` / `period` only when it is not (a shifted
+// punctuation key arrives under another keysym name). `shift named` is taken (Shift+Home, Shift+F1 arrive as named
+// chords). Named keys are never starred (the desktop takes only a / c / v). Notes: `key-free Ctrl+Alt named: Escape
+// ... F12`, `... named: none`; another trailing word refuses `key-free: '<word>' is not named`.
+// Owed: NLE-KEY-FREE-NAMED-SPACE (names the table never spells); NLE-KEY-FREE-KERNEL (the parent's).
+
+/// The function keys `key-free ... named` always lists as candidates.
+const FKEYS: [&str; 12] = ["F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10", "F11", "F12"];
+
+/// The X keysym names of the ASCII punctuation keys (only those the table spells become candidates).
+const PUNCT: [&str; 33] = [
+    "space", "exclam", "quotedbl", "numbersign", "dollar", "percent", "ampersand", "apostrophe", "parenleft", "parenright",
+    "asterisk", "plus", "comma", "minus", "period", "slash", "colon", "semicolon", "less", "equal", "greater", "question",
+    "at", "bracketleft", "backslash", "bracketright", "asciicircum", "underscore", "grave", "braceleft", "bar",
+    "braceright", "asciitilde",
+];
+
+/// The named-key candidates for `key-free ... named`: each multi-character ASCII key name the table spells, in table
+/// order, once (a punctuation name only off `plain` and under a set whose Shift state matches the table's spelling of
+/// it), then F1 to F12.
+fn named_keys(plain: bool, shift: bool) -> Vec<&'static str> {
+    let mut out: Vec<&'static str> = Vec::new();
+    for &(k, _) in key_table() {
+        let (mods, name) = match k.rsplit_once('+') {
+            Some((m, n)) => (m, n),
+            None => ("", k),
+        };
+        if name.chars().count() < 2 || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') || out.contains(&name) {
+            continue;
+        }
+        if PUNCT.contains(&name) && (plain || mods.split('+').any(|m| m == "Shift") != shift) {
+            continue;
+        }
+        out.push(name);
+    }
+    for &f in FKEYS.iter() {
+        if !out.contains(&f) {
+            out.push(f);
+        }
+    }
+    out
 }

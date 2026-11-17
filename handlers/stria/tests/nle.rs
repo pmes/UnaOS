@@ -4532,3 +4532,51 @@ fn striakeyfree_lists_the_unbound_keys() {
     assert_eq!(f.state.timeline, tl0, "key-free pushed no undo step");
     println!("striakeyfree: key-free alt+CTRL -> Ctrl+Alt (a* c* v*); plain -> j k l i m o Z I O X bound; shift alone refused");
 }
+
+// ---- STRIAKEYFREENAMED (LEDGER SR9554): key-free <mods> named lists the unbound named keys (named tail block) ----
+
+/// `key-free <modifiers> named` / `key-free plain named` note the named keys the one key table leaves unbound (names the
+/// table spells, then F1 to F12): punctuation names never under `plain`, `less` / `greater` only with Shift, `comma` /
+/// `period` only without; `shift named` is taken; another trailing word refuses; the parent's one-word notes are as
+/// they were; a view word: the undo stack and dirty unmoved.
+#[test]
+fn striakeyfreenamed_lists_the_unbound_named_keys() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (tl, src) = synth_fixture();
+    let tl0 = tl.clone();
+    let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+    let fk = "F1 F2 F3 F4 F5 F6 F7 F8 F9 F10 F11 F12";
+    for (w, want) in [
+        ("key-free ctrl alt", "key-free: 'alt' is not named"),
+        ("key-free ctrl named x", "key-free: 'named x' is not named"),
+        ("key-free named", "key-free: 'named' is not a modifier set"),
+        ("key-free hyper named", "key-free: 'hyper' is not a modifier set"),
+        ("key-free shift", "key-free: shift alone types the upper-case letters (key-free plain lists them)"),
+    ] {
+        assert!(f.verb(w), "{w} is taken");
+        assert_eq!(f.last_error.take().as_deref(), Some(want), "{w}");
+        assert_eq!(f.note, None, "{w}");
+    }
+    for (w, want) in [
+        ("key-free plain named", format!("key-free plain named: {fk}")),
+        ("key-free PLAIN Named", format!("key-free plain named: {fk}")),
+        ("key-free ctrl named", format!("key-free Ctrl named: Escape Delete KP_Delete BackSpace Home End Left Right Up Down {fk}")),
+        ("key-free ctrl+alt named", format!("key-free Ctrl+Alt named: Escape Delete KP_Delete BackSpace Left Right comma period Up Down {fk}")),
+        ("key-free ALT+ctrl NAMED", format!("key-free Ctrl+Alt named: Escape Delete KP_Delete BackSpace Left Right comma period Up Down {fk}")),
+        ("key-free shift+ctrl named", format!("key-free Ctrl+Shift named: Escape Delete KP_Delete BackSpace Home End Left Right Up Down {fk}")),
+        ("key-free shift named", format!("key-free Shift named: Escape Delete KP_Delete BackSpace Home End Left Right less greater Up Down {fk}")),
+        ("key-free alt named", format!("key-free Alt named: Escape Delete KP_Delete BackSpace Home End Left Right comma period Up Down {fk}")),
+        ("key-free alt", String::from("key-free Alt: a b c d e f g h i j k l m n o p q r s t u v w x y z 0 1 2 3 4 5 6 7 8 9")),
+    ] {
+        assert!(f.verb(w), "{w}");
+        assert_eq!(f.last_error.take(), None, "{w}");
+        assert_eq!(f.note.take().as_deref(), Some(want.as_str()), "{w}");
+    }
+    assert!(f.on(&bandy::SMessage::Input { target: stria::nle_face::SURFACE.into(), text: "key-free ctrl named".into() }));
+    assert!(f.note.take().is_some_and(|n| n.starts_with("key-free Ctrl named: Escape ")));
+    assert_eq!(f.state.timeline, tl0);
+    assert!(!f.dirty(), "a view word is not dirty");
+    assert!(f.verb("undo"));
+    assert_eq!(f.state.timeline, tl0, "key-free named pushed no undo step");
+    println!("striakeyfreenamed: ctrl named -> Escape .. Down F1..F12 (comma period bound); shift named -> less greater listed");
+}

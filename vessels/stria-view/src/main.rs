@@ -186,6 +186,7 @@ fn token(face: &Face, tok: &str) -> Option<Vec<SMessage>> {
         ["wheel", n] => SMessage::BrowserScroll(0.0, -nle_face::WHEEL_STEP * px(n)?, 0),
         [v] if nle_face::VERBS.contains(v) => SMessage::Input { target: SURFACE.into(), text: v.to_string() },
         [w @ ("kind" | "ease" | "key-for" | "words" | "key-of" | "key-free"), arg] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {arg}") }, // STRIAKEYFREE (SR9534): `key-free:ctrl+alt` (a modifier set holds no colon); STRIAKEYOF (SR9502): `key-of:<key name>` (a key name holds no colon); NLETRANSITIONFACE (SR691): `kind:W007`, `ease:in`
+        ["key-free", set, "named"] => SMessage::Input { target: SURFACE.into(), text: format!("key-free {set} named") }, // STRIAKEYFREENAMED (SR9554): `key-free:<modifiers>:named` lists the unbound named keys (the two-part arm drops a third part)
         ["help"] => SMessage::Input { target: SURFACE.into(), text: "help".into() }, // NLE5DKEYSHELP (SR744) / NLE5DKEYSHELPBUTTON (SR765): the keys help word and button
         _ => return None,
     };
@@ -1100,5 +1101,24 @@ mod striakeyfree_tests {
         assert_eq!(face.last_error.take().as_deref(), Some("key-free: name the modifiers (key-free ctrl+alt) or plain"));
         assert!(!face.dirty());
         println!("striakeyfree witness: key-free:alt+ctrl -> {:?}", face.note);
+    }
+}
+
+// ---- STRIAKEYFREENAMED (LEDGER SR9554): `key-free:<modifiers>:named` on the witness (named tail block) ----
+#[cfg(test)]
+mod striakeyfreenamed_tests {
+    use super::*;
+
+    /// STRIAKEYFREENAMED M3: `--do key-free:alt+ctrl:named` reaches the face as `key-free alt+ctrl named` and notes the
+    /// Ctrl+Alt named list (Home / End bound there); a third part other than `named` is not a token; not dirty.
+    #[test]
+    fn striakeyfreenamed_arg_arm() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        drive(&mut face, "key-free:alt+ctrl:named");
+        assert_eq!(face.note.as_deref(), Some("key-free Ctrl+Alt named: Escape Delete KP_Delete BackSpace Left Right comma period Up Down F1 F2 F3 F4 F5 F6 F7 F8 F9 F10 F11 F12"));
+        assert!(token(&face, "key-free:ctrl:x").is_none(), "only `named` is a third part");
+        assert!(!face.dirty());
+        println!("striakeyfreenamed witness: key-free:alt+ctrl:named -> {:?}", face.note);
     }
 }
