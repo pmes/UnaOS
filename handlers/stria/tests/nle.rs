@@ -19724,4 +19724,34 @@ fn striaselectfwd_face_words_are_verbs_before_help_and_never_dirty() {
     assert_eq!(face.last_error.take(), Some(format!("select-fwd: {}", EditError::Select)));
     assert_eq!((face.state.set.clone(), face.state.selection), (vec![(0, 0)], Some((0, 0))), "the selection kept");
     println!("striaselectfwd: VERBS[{}..{}] select words, refusal: {}", pos("select-fwd").unwrap(), pos("help").unwrap(), EditError::Select);
+
+// ---- STRIATOPTAIL (LEDGER SR9213): the trim-to-playhead words reach the editor through the face's fallthrough (named tail block) ----
+
+/// `top` typed on the face with nothing selected at 15 trims B on V1 and A1 in one undo step (no VERBS word, no button);
+/// at the cut 10 every word is refused by the editor's name on the message line and nothing moves.
+#[test]
+fn striatoptail_face_words_and_refusal() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, VERBS, synth_fixture};
+    for w in ["top", "tail", "top-ripple", "tail-ripple"] {
+        assert!(!VERBS.contains(&w), "{w}: a typed word, no button");
+    }
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.seek(15);
+    assert!(face.verb("top"));
+    assert_eq!(face.last_error.take(), None);
+    assert_eq!(face.state.undo_depth(), 1);
+    for t in 0..2 {
+        let c = face.state.timeline.tracks[t].clips[1];
+        assert_eq!((c.src_in, c.at, c.src_out), (5, 15, 10), "track {t}");
+    }
+    assert!(face.verb("undo"));
+    assert_eq!(face.state.timeline, tl0);
+    face.state.seek(10);
+    for w in ["top", "tail", "top-ripple", "tail-ripple"] {
+        assert!(face.verb(w), "{w}");
+        assert_eq!(face.last_error.take(), Some(format!("{w}: {}", timeline_core::EditError::NoClip)));
+    }
+    assert_eq!(face.state.timeline, tl0);
+    println!("striatoptail: face top at 15 -> B[5,10)@15 on both tracks; at 10 -> {}", timeline_core::EditError::NoClip);
 }

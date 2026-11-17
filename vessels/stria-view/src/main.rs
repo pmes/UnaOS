@@ -197,6 +197,7 @@ fn token(face: &Face, tok: &str) -> Option<Vec<SMessage>> {
         }
         ["wheel", n] => SMessage::BrowserScroll(0.0, -nle_face::WHEEL_STEP * px(n)?, 0),
         [v] if nle_face::VERBS.contains(v) => SMessage::Input { target: SURFACE.into(), text: v.to_string() },
+        [v @ ("top" | "tail" | "top-ripple" | "tail-ripple")] => SMessage::Input { target: SURFACE.into(), text: v.to_string() }, // STRIATOPTAIL (SR9213): the trim-to-playhead words (timeline_core editor.rs file tail), typed words with no button
         [w @ ("kind" | "ease" | "dur" | "gap" | "track+" | "track-" | "pan" | "help" | "opacity" | "tc" | "history" | "close-gaps" | "proxy" | "recover" | "undo" | "redo" | "target" | "pan-key" | "opacity-key" | "seqrate" | "export-up" | "export-down" | "seq-holes" | "export-drop" | "opacity-ease" | "keys-save" | "keys-save!" | "keys-load" | "seq-retry" | "find-clip" | "label" | "select-label"), arg] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {arg}") }, ["color", b, c, s] => SMessage::Input { target: SURFACE.into(), text: format!("color {b} {c} {s}") }, // STRIACOLORLIFT (SR869): `color:<b>:<c>:<s>` (file tail); STRIATRANSITIONLENGTH (SR870): `dur:7`; STRIAOPACITYFACE (SR898): `opacity:50`; STRIAAUTOSAVEKEEPREAD (SR933): `recover:1` (file tail); NLETRANSITIONFACE (SR691): `kind:W007`, `ease:in`; STRIAINSERTMARKSKEYSNEXT (SR985): `target:V2`; STRIAOPACITYKEYSFACE (SR9085): `opacity-key:40`; STRIASEQFACE (SR9088): `seqrate:12`, `seqrate:25/2`; STRIAEXPORTNAMES (SR9124): `export-up:2` / `export-down:1`; STRIAEXPORTREORDERKEY (SR9142): `export-drop:2`; STRIAOPACITYEASE (SR9192): `opacity-ease:hold`; STRIAKEYSLIVE (SR9195): `keys-save:<path>` / `keys-load:<path>`; STRIASEQHOLESALL (SR9194): `seq-retry:all`; STRIACLIPFIND (SR9211): `find-clip:B`; STRIACLIPLABEL (SR9203): `label:red`, `select-label:red`
         [w @ ("insert" | "overwrite" | "insert-all"), reel, a, b] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {reel} {a} {b}") }, // STRIAINSERTOVERWRITE (SR852): `insert:A:13:23` (frames: `:` is the token separator); STRIAGAPCLOSE (SR857): `gap:5`; STRIATRACKADDREMOVE (SR856): `track+:audio`, `track-:V2`
         ["track-gain", db] => SMessage::Input { target: SURFACE.into(), text: format!("track-gain {db}") }, // STRIATRACKGAIN (SR864): `track-gain:-6`
@@ -4132,5 +4133,29 @@ mod striaclipdup_tests {
         let words: Vec<String> = row.iter().filter_map(|b| match b { TetraNode::Button { action: SMessage::Input { text, .. }, .. } => Some(text.clone()), _ => None }).collect();
         assert_eq!(words[words.len() - 3..], ["dup", "dup-ripple", "help"]);
         println!("striaclipdup witness: V1 {v1:?}");
+
+// ---- STRIATOPTAIL (LEDGER SR9213): `--do top` and its siblings reach the editor's trim to the playhead (named tail block) ----
+#[cfg(test)]
+mod striatoptail_tests {
+    use super::*;
+
+    /// `at:13:0` selects B[0,10)@10 at 13; `top` trims its head to the playhead (src_in 3, at 13) in one undo step; the
+    /// ripple word is a token too (refused by name at B's new head: not strictly inside); a word that is no token is refused.
+    #[test]
+    fn striatoptail_do_top_and_ripple() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let errors = drive(&mut face, "at:13:0");
+        assert!(errors.is_empty(), "{errors:?}");
+        let d0 = face.state.undo_depth();
+        let errors = drive(&mut face, "top");
+        assert!(errors.is_empty(), "{errors:?}");
+        let c = face.state.timeline.tracks[0].clips[1];
+        assert_eq!((c.src_in, c.at, face.state.undo_depth()), (3, 13, d0 + 1));
+        let tl1 = face.state.timeline.clone();
+        assert_eq!(drive(&mut face, "tail-ripple"), vec![format!("tail-ripple: {}", timeline_core::EditError::NoClip)], "13 is B's head now: not strictly inside");
+        assert_eq!(face.state.timeline, tl1);
+        assert_eq!(drive(&mut face, "toptail"), vec!["bad token toptail".to_string()]);
+        println!("striatoptail: --do top -> B src_in {} at {}", c.src_in, c.at);
     }
 }

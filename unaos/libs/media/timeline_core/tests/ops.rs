@@ -4879,4 +4879,83 @@ fn striaselectfwd_refusals_leave_the_selection() {
     assert_eq!(st.verb("select-fwd 3"), None);
     assert_eq!(EditError::Select.to_string(), "no clip to select there (from the playhead on the track, or every track)");
     println!("striaselectfwd: refusals by name, the selection kept");
+// ---- STRIATOPTAIL (LEDGER SR9213): top / tail to the playhead through the four trim ops (named tail block) ----
+
+/// The face fixture's cut list on V1 (A 13..23 at 0, B 0..10 at 10, A 23..33 at 25), and an A1 copy when `audio`.
+fn striatoptail_state(audio: bool) -> timeline_core::editor::EditorState {
+    let mut tl = Timeline::new(25);
+    let a = tl.add_source("A", 50);
+    let b = tl.add_source("B", 50);
+    tl.add_track(Kind::Video);
+    if audio {
+        tl.add_track(Kind::Audio);
+    }
+    for t in 0..tl.tracks.len() {
+        tl.tracks[t].clips = vec![Clip::new(a, 13, 23, 0), Clip::new(b, 0, 10, 10), Clip::new(a, 23, 33, 25)];
+    }
+    timeline_core::editor::EditorState::new(tl)
+}
+
+/// Each word is its trim op at the source tick under the playhead (13 shows B's 3), one undo step each.
+#[test]
+fn striatoptail_words_are_the_trim_ops() {
+    let tl0 = striatoptail_state(false).timeline;
+    let want = [
+        ("top", tl0.trim_in(0, 1, 3).unwrap()),
+        ("tail", tl0.trim_out(0, 1, 3).unwrap()),
+        ("top-ripple", tl0.ripple_trim_in(0, 1, 3).unwrap()),
+        ("tail-ripple", tl0.ripple_trim_out(0, 1, 3).unwrap()),
+    ];
+    for (w, tl) in want {
+        let mut st = striatoptail_state(false);
+        st.select(0, 1).unwrap();
+        st.seek(13);
+        assert_eq!(st.verb(w), Some(Ok(())), "{w}");
+        assert_eq!(st.timeline, tl, "{w}");
+        assert_eq!((st.undo_depth(), st.playhead, st.selection), (1, 13, Some((0, 1))), "{w}");
+        assert!(st.undo());
+        assert_eq!(st.timeline, tl0, "{w}: one undo step");
+    }
+    let c = |w: &str, i: usize| {
+        let mut st = striatoptail_state(false);
+        st.seek(13);
+        let _ = st.verb(w);
+        st.timeline.tracks[0].clips[i]
+    };
+    assert_eq!((c("top", 1).src_in, c("top", 1).at), (3, 13));
+    assert_eq!((c("tail", 1).src_out, c("tail", 2).at), (3, 25));
+    assert_eq!((c("top-ripple", 1).at, c("top-ripple", 2).at), (10, 22));
+    assert_eq!((c("tail-ripple", 1).src_out, c("tail-ripple", 2).at), (3, 18));
+    println!("striatoptail: at 13 top / tail / top-ripple / tail-ripple are trim_in / trim_out / ripple_trim_in / ripple_trim_out at 3");
+}
+
+/// Nothing selected: every clip the playhead is strictly inside, on every track, in ONE commit.
+#[test]
+fn striatoptail_no_selection_takes_every_track() {
+    let mut st = striatoptail_state(true);
+    st.seek(15);
+    assert_eq!(st.verb("top"), Some(Ok(())));
+    assert_eq!(st.undo_depth(), 1);
+    for t in 0..2 {
+        assert_eq!(st.timeline.tracks[t].clips[1], Clip::new(SourceId(1), 5, 10, 15), "track {t}");
+    }
+    println!("striatoptail: no selection at 15 -> B[5,10)@15 on both tracks, one undo step");
+}
+
+/// Refused by name, nothing changed: the playhead on a cut, in a gap, or under no selected clip.
+#[test]
+fn striatoptail_refusals_change_nothing() {
+    for (pick, ph) in [(None, 10), (None, 22), (Some((0, 0)), 13)] {
+        let mut st = striatoptail_state(true);
+        if let Some((t, i)) = pick {
+            st.select(t, i).unwrap();
+        }
+        st.seek(ph);
+        let tl0 = st.timeline.clone();
+        for w in ["top", "tail", "top-ripple", "tail-ripple"] {
+            assert_eq!(st.verb(w), Some(Err(EditError::NoClip)), "{w} at {ph}");
+            assert_eq!((&st.timeline, st.undo_depth()), (&tl0, 0), "{w} at {ph}");
+        }
+    }
+    println!("striatoptail: at 10 (a cut), 22 (a gap), 13 with A selected -> {}", EditError::NoClip);
 }
