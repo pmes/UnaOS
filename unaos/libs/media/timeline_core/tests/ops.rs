@@ -507,3 +507,26 @@ fn striaopacitykeysface_curve_paints_on_the_selected_clip() {
     let i = (by as usize * w as usize + bx as usize) * 4;
     assert_eq!([px[i], px[i + 1], px[i + 2], px[i + 3]], opacity_colour(clip_colour(a.0, Kind::Video), ROW[0], 50), "the body at its curve at the playhead");
 }
+
+// ---- STRIAOPACITYRATE (LEDGER SR9175): the one source-tick pair (named tail block) ----
+
+/// `Clip::key_at` inverts `Clip::key_tick` both ways on V1's B[20,30)@10, and a point set at the playhead is stored on the
+/// source tick the playhead shows, reads there and paints there (1x at this cut; the rated and reversed cases are owed
+/// with the speed chain's fold, NLE-OPACITY-RATE-FOLD).
+#[test]
+fn striaopacityrate_key_at_inverts_key_tick() {
+    let (tl, _, _) = base();
+    let c = tl.tracks[0].clips[1];
+    assert_eq!((c.src_in, c.src_out, c.at), (20, 30, 10));
+    for k in c.src_in..c.src_out {
+        assert_eq!(c.key_tick(c.key_at(k)), k, "source tick {k}");
+    }
+    for t in c.at..c.end() {
+        assert_eq!(c.key_at(c.key_tick(t)), t, "timeline tick {t}");
+    }
+    let set = tl.set_opacity_key(&[(0, 1)], 13, Some(40)).unwrap();
+    let c = set.tracks[0].clips[1];
+    assert_eq!(c.opacity_keys.iter().collect::<Vec<_>>(), vec![(23, 40)]);
+    assert_eq!((c.key_at(23), c.opacity_at(13)), (13, 40), "the point lands under the playhead");
+    println!("striaopacityrate: key_at(key_tick(t)) == t over B[20,30)@10");
+}
