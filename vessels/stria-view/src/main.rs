@@ -55,13 +55,13 @@ struct Cli {
     labels: bool,
     two: bool,
     split: bool,
-    mute: bool, served: bool, // STRIAWITNESSWAITMORE (SR9237): `--served` runs the face's threads as `serve` does (file tail)
+    mute: bool, served: bool, clips: bool, // STRIAWITNESSTIMELINE (SR9292): `--clips` prints the timeline object (file tail); STRIAWITNESSWAITMORE (SR9237): `--served` runs the face's threads as `serve` does (file tail)
 }
 
 /// SURFACEID (SR332): the second Surface of `--two-surfaces` (no painter: a press on it must not reach the editor).
 const AUX_SURFACE: &str = "stria.nle.aux";
 
-const USAGE: &str = "usage: stria-view <edl> [--fps N] --src REEL=<media> ... | --synth  [--size WxH] [--do SCRIPT] [--out shot.rgba] [--labels] [--two-surfaces | --split] [--mute] [--served]  (SCRIPT: verbs, at:T:ROW, ruler:T, press:X:Y, move:X:Y, release, key:NAME, wheel:N, marquee:X0:Y0:X1:Y1, shift:TOKEN, alt:TOKEN, transition:T:I, meters, tick:N, wait[:KIND[:TICKS]], watch, aux:TOKEN)"; // STRIAWITNESSWATCH (SR9255): `watch`, one idle reel-watch pass; STRIAWITNESSWAITMORE (SR9237): `--served`, and a wait bound of TICKS (digits, at least 1; default 3000); STRIAWITNESSWAIT (SR9222): wait[:export|proxy|normalize|loudness|thumbs]
+const USAGE: &str = "usage: stria-view <edl> [--fps N] --src REEL=<media> ... | --synth  [--size WxH] [--do SCRIPT] [--out shot.rgba] [--labels] [--two-surfaces | --split] [--mute] [--served] [--clips]  (SCRIPT: verbs, at:T:ROW, ruler:T, press:X:Y, move:X:Y, release, key:NAME, wheel:N, marquee:X0:Y0:X1:Y1, shift:TOKEN, alt:TOKEN, transition:T:I, meters, tick:N, wait[:KIND[:TICKS]], watch, aux:TOKEN)"; // STRIAWITNESSWATCH (SR9255): `watch`, one idle reel-watch pass; STRIAWITNESSWAITMORE (SR9237): `--served`, and a wait bound of TICKS (digits, at least 1; default 3000); STRIAWITNESSWAIT (SR9222): wait[:export|proxy|normalize|loudness|thumbs]
 
 fn die(msg: String) -> ! {
     eprintln!("stria-view: {msg}");
@@ -69,7 +69,7 @@ fn die(msg: String) -> ! {
 }
 
 fn cli() -> Cli {
-    let mut c = Cli { edl: None, synth: false, fps: 25, srcs: Vec::new(), size: (960, 540), script: None, out: None, labels: false, two: false, split: false, mute: false, served: false };
+    let mut c = Cli { edl: None, synth: false, fps: 25, srcs: Vec::new(), size: (960, 540), script: None, out: None, labels: false, two: false, split: false, mute: false, served: false, clips: false };
     let mut a = std::env::args().skip(1);
     while let Some(arg) = a.next() {
         match arg.as_str() {
@@ -79,6 +79,7 @@ fn cli() -> Cli {
             "--split" => c.split = true,
             "--mute" => c.mute = true, // NLEPLAYAUDIO (SR676): the window plays no sound
             "--served" => c.served = true, // STRIAWITNESSWAITMORE (SR9237): the witness face runs `Face::serve_threads` (file tail)
+            "--clips" => c.clips = true, // STRIAWITNESSTIMELINE (SR9292): the whole timeline as data (file tail)
             "--fps" => c.fps = a.next().and_then(|s| s.parse().ok()).unwrap_or_else(|| die(USAGE.into())),
             "--size" => {
                 let v = a.next().unwrap_or_default();
@@ -254,7 +255,7 @@ fn witness(c: &Cli, mut face: Face) -> i32 {
     let clip = st.selected().map(|c| format!("\"{}:{}:{}\"", c.at, c.src_in, c.src_out)).unwrap_or_else(|| "null".into());
     let err = json_str(&errors.join("; ")); // STRIAWITNESSESCAPE (SR9283): JSON-escaped through the one escape fn (file tail)
     let meters = meters_json(c, &face) + &help_json(&face); // NLE5DKEYSHELP (SR744): `"help":true` while the keys help shows (file tail)
-    let presses = presses_json(c, &presses); let export = export_json(&face) + &range_json(&face) + &reel_json(&face) + &proxy_json(&face) + &scan_json(&face) + &note_json(&face); // STRIAWITNESSNOTE (SR9268): the face note while one stands (file tail); STRIASTALEWITNESS (SR9209): the last ended scan's stale verdict (file tail); STRIAPROXYBUTTONS (SR930): the reels with an attached proxy (file tail); NLEFACEEXPORT (SR694): the running export's reading (file tail); NLE5DEXPORTRANGE (SR717): the marks' range (file tail); STRIAINFOREEL (SR743): the selected reel (file tail)
+    let presses = presses_json(c, &presses); let export = export_json(&face) + &range_json(&face) + &reel_json(&face) + &proxy_json(&face) + &scan_json(&face) + &note_json(&face) + &clips_json(c.clips, &face); // STRIAWITNESSTIMELINE (SR9292): the timeline object under `--clips` (file tail); STRIAWITNESSNOTE (SR9268): the face note while one stands (file tail); STRIASTALEWITNESS (SR9209): the last ended scan's stale verdict (file tail); STRIAPROXYBUTTONS (SR930): the reels with an attached proxy (file tail); NLEFACEEXPORT (SR694): the running export's reading (file tail); NLE5DEXPORTRANGE (SR717): the marks' range (file tail); STRIAINFOREEL (SR743): the selected reel (file tail)
     println!(
         "{{\"playhead\":{},\"tracks\":{},\"clips\":{},\"selection\":{sel},\"clip\":{clip},\"playing\":{},\"rate\":{},\"undo\":{},\"zoom\":{},\"w\":{width},\"h\":{height},\"fnv\":\"{:016x}\",\"errors\":\"{err}\",\"set\":{},\"transition\":{},\"dirty\":{}{meters}{presses}{fnvs}{export}{}}}",
         st.playhead,
@@ -423,7 +424,7 @@ mod tests {
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(face.state.timeline, tl0.trim_in(0, 1, 3).unwrap());
         assert_eq!(presses, vec![(0, false), (1, true)]);
-        let c = Cli { edl: None, synth: true, fps: 25, srcs: Vec::new(), size: (320, 160), script: None, out: None, labels: false, two: true, split: false, mute: false, served: false };
+        let c = Cli { edl: None, synth: true, fps: 25, srcs: Vec::new(), size: (320, 160), script: None, out: None, labels: false, two: true, split: false, mute: false, served: false, clips: false };
         assert_eq!(presses_json(&c, &presses), r#","presses":[[0,false],[1,true]]"#);
         assert_eq!(presses_json(&Cli { two: false, ..c }, &presses), "");
     }
@@ -574,7 +575,7 @@ mod split_tests {
         let TetraNode::VStack(top) = split_tree() else { panic!("not a VStack") };
         let TetraNode::VStack(one) = editor_tree() else { panic!("not a VStack") };
         assert_eq!(format!("{:?}", top[1]), format!("{:?}", one[1]), "the one transport row");
-        let c = Cli { edl: None, synth: true, fps: 25, srcs: Vec::new(), size: (320, 160), script: None, out: None, labels: false, two: false, split: true, mute: false, served: false };
+        let c = Cli { edl: None, synth: true, fps: 25, srcs: Vec::new(), size: (320, 160), script: None, out: None, labels: false, two: false, split: true, mute: false, served: false, clips: false };
         let (tl, src) = nle_face::synth_fixture();
         let tl0 = tl.clone();
         let mut face = route(&c, Face::new(EditorState::new(tl), src, c.size, PixelOrder::Rgba, false));
@@ -1348,5 +1349,99 @@ mod striawitnessescape_tests {
         assert!(drive(&mut f, "at:12:0").is_empty());
         let line = f.reel_line().expect("a selected clip");
         assert_eq!(reel_json(&f), format!(",\"reel\":\"{}\"", line));
+    }
+}
+
+// ---- STRIAWITNESSTIMELINE (LEDGER SR9292): the witness's timeline object (named tail block) ----
+// A script checking an edit had to parse the EDL. `--clips` adds `"timeline"` (the entry's `"tracks"` is already the
+// track count): each track's kind and its clips' reel (through `json_str`), `at`, `in`, `out`, and only the extras the
+// clip carries off their default (`gain` centi-dB, `fade_in`, `fade_out`). Without the switch the line is unchanged.
+// Owed: NLE-WITNESS-TIMELINE-TRANSITIONS (transitions / audio crossfades / marks), NLE-WITNESS-TIMELINE-SIBLINGS (the
+// fields sibling arcs add print their non-default extra here at the fold).
+
+/// The witness's `"timeline"` field, only with `on` (`--clips`): every track's kind and clips, in model order.
+fn clips_json(on: bool, face: &Face) -> String {
+    if !on {
+        return String::new();
+    }
+    let tl = &face.state.timeline;
+    let clip = |c: &timeline_core::Clip| {
+        let reel = tl.source(c.src).map(|s| json_str(&s.reel)).unwrap_or_default();
+        let mut o = format!("{{\"reel\":\"{reel}\",\"at\":{},\"in\":{},\"out\":{}", c.at, c.src_in, c.src_out);
+        if c.gain_cdb != 0 {
+            o.push_str(&format!(",\"gain\":{}", c.gain_cdb));
+        }
+        if c.fade_in != 0 {
+            o.push_str(&format!(",\"fade_in\":{}", c.fade_in));
+        }
+        if c.fade_out != 0 {
+            o.push_str(&format!(",\"fade_out\":{}", c.fade_out));
+        }
+        o.push('}');
+        o
+    };
+    let tracks: Vec<String> = tl
+        .tracks
+        .iter()
+        .map(|t| {
+            let kind = if t.kind == timeline_core::Kind::Video { "V" } else { "A" };
+            let clips: Vec<String> = t.clips.iter().map(&clip).collect();
+            format!("{{\"kind\":\"{kind}\",\"clips\":[{}]}}", clips.join(","))
+        })
+        .collect();
+    format!(",\"timeline\":[{}]", tracks.join(","))
+}
+
+#[cfg(test)]
+mod striawitnesstimeline_tests {
+    use super::*;
+
+    const FIXTURE_TRACK: &str = r#"[{"reel":"A","at":0,"in":13,"out":23},{"reel":"B","at":10,"in":0,"out":10},{"reel":"A","at":25,"in":23,"out":33}]"#;
+
+    fn fixture_line() -> String {
+        let t = FIXTURE_TRACK;
+        format!(r#","timeline":[{{"kind":"V","clips":{t}}},{{"kind":"A","clips":{t}}}]"#)
+    }
+
+    /// STRIAWITNESSTIMELINE M3: without the switch the field is absent.
+    #[test]
+    fn striawitnesstimeline_off() {
+        let (tl, src) = nle_face::synth_fixture();
+        let f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        assert_eq!(clips_json(false, &f), "");
+    }
+
+    /// STRIAWITNESSTIMELINE M3: the untouched fixture, both tracks, four fields per clip and no extras.
+    #[test]
+    fn striawitnesstimeline_fixture() {
+        let (tl, src) = nle_face::synth_fixture();
+        let f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        assert_eq!(clips_json(true, &f), fixture_line());
+    }
+
+    /// STRIAWITNESSTIMELINE M3: a split at tick 12 on V1 cuts B in two there (A1 untouched); an undo restores the fixture.
+    #[test]
+    fn striawitnesstimeline_split_undo() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let errors = drive(&mut f, "at:12:0,split");
+        assert!(errors.is_empty(), "{errors:?}");
+        let v = r#"[{"reel":"A","at":0,"in":13,"out":23},{"reel":"B","at":10,"in":0,"out":2},{"reel":"B","at":12,"in":2,"out":10},{"reel":"A","at":25,"in":23,"out":33}]"#;
+        let a = FIXTURE_TRACK;
+        let want = format!(r#","timeline":[{{"kind":"V","clips":{v}}},{{"kind":"A","clips":{a}}}]"#);
+        assert_eq!(clips_json(true, &f), want);
+        let errors = drive(&mut f, "undo");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(clips_json(true, &f), fixture_line());
+    }
+
+    /// STRIAWITNESSTIMELINE M3: a clip off its default gain / fades prints those extras after `"out"`, in that order.
+    #[test]
+    fn striawitnesstimeline_extras() {
+        let (mut tl, src) = nle_face::synth_fixture();
+        tl.tracks[1].clips[0] = tl.tracks[1].clips[0].gained(-600).faded(5, 3);
+        let f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let j = clips_json(true, &f);
+        assert!(j.contains(r#"{"kind":"A","clips":[{"reel":"A","at":0,"in":13,"out":23,"gain":-600,"fade_in":5,"fade_out":3},{"reel":"B""#), "{j}");
     }
 }
