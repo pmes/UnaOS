@@ -16012,4 +16012,36 @@ fn striaopacitydragpt_keys_free() {
         assert!(k.chars().count() > 1 && !siblings.contains(&k), "{k}");
     }
     println!("striaopacitydragpt: Alt+k / Alt+Shift+K free and helped");
+// ---- STRIAXFORMALIGNED (LEDGER SR9126): the split preview Surface's own pointer for the placement hover (named tail block) ----
+
+/// On a split face a move on the preview Surface onto a placed, selected clip's top-left handle repaints and the preview
+/// paints that square in SELECT; a move on the tracks Surface unlights it (repaint, HANDLE again); a press inside the rect
+/// on the preview Surface begins the placement drag and Escape drops it; nothing is edited.
+#[test]
+fn striaxformaligned_split_preview_hover() {
+    use bandy::SMessage;
+    use stria::nle_face::{EditorState, Face, PixelOrder, Role, synth_fixture};
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false).on_surfaces(0, 1);
+    face.state.select_at(0, 12).unwrap();
+    face.state.seek(12);
+    assert!(face.verb("pip"));
+    let _ = face.paint_role(Role::Preview);
+    let l = face.layout_for(Role::Preview).with_message(false);
+    let (sw, sh) = face.still().map(|s| (s.width, s.height)).expect("a preview still");
+    let rest = timeline_core::view::XformDrag::rest(&face.state, l, sw, sh).expect("a placed clip selected at the playhead");
+    let (x0, y0, x1, y1) = rest.rect();
+    let o = (y0 as usize * l.w as usize + x0 as usize) * 4;
+    let (tl, depth) = (face.state.timeline.clone(), face.state.undo_depth());
+    assert_eq!(&face.paint_role(Role::Preview)[o..o + 4], &timeline_core::view::HANDLE, "the plain handle");
+    assert!(face.on(&SMessage::BrowserMouseMove(x0 as f64, y0 as f64, 0)), "onto the top-left handle on the preview Surface: repaint");
+    assert_eq!(&face.paint_role(Role::Preview)[o..o + 4], &timeline_core::view::SELECT, "the hovered handle");
+    assert!(face.on(&SMessage::BrowserMouseMove(10.0, 10.0, 1)), "the pointer on the tracks Surface: repaint");
+    assert_eq!(&face.paint_role(Role::Preview)[o..o + 4], &timeline_core::view::HANDLE, "unlit");
+    let (cx, cy) = ((x0 + x1) as f64 / 2.0, (y0 + y1) as f64 / 2.0);
+    assert!(face.on(&SMessage::BrowserButton { down: true, x: cx, y: cy, mods: 0, surface: 0 }));
+    assert!(face.xform_dragging().is_some(), "a press inside the placed rect on the preview Surface");
+    assert!(face.on(&SMessage::BrowserKey("Escape".into())));
+    assert!(face.xform_dragging().is_none());
+    assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl, depth), "hover edits nothing");
 }

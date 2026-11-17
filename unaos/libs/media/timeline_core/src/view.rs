@@ -7376,24 +7376,12 @@ impl XformDrag {
     }
     /// STRIAXFORMHOVER (SR9107): the frame lines (1/1000: 0, 500 or 1000) the snapped rect sits on, `(vertical, horizontal)`:
     /// per axis the snap changed (the result against its no-snap twin), a move's left / centre / right (top / middle /
-    /// bottom) line, a corner's moving edge; `(None, None)` under `nosnap` or when the snap changed nothing.
+    /// bottom) line, a corner's moving edge; `(None, None)` under `nosnap` or with no line on one (STRIAXFORMALIGNED: [`XformDrag::frame_lines`]).
     pub fn guides(&self) -> (Option<i32>, Option<i32>) {
         if self.nosnap {
             return (None, None);
         }
-        let (xf, raw) = (self.xform(), XformDrag { nosnap: true, ..*self }.xform());
-        if xf == raw {
-            return (None, None);
-        }
-        let on = |lines: &[i32]| lines.iter().copied().find(|v| [0, 500, 1000].contains(v));
-        let (s, x, y) = (xf.s as i32, xf.x as i32, xf.y as i32);
-        match self.corner {
-            None => (
-                if xf.x != raw.x { on(&[x, x + s / 2, x + s]) } else { None },
-                if xf.y != raw.y { on(&[y, y + s / 2, y + s]) } else { None },
-            ),
-            Some(c) => (on(&[if c & 1 != 0 { x + s } else { x }]), on(&[if c & 2 != 0 { y + s } else { y }])),
-        }
+        self.frame_lines(self.xform()) // STRIAXFORMALIGNED (SR9126): the one alignment test answers the snapped and the already-aligned rect (file tail)
     }
 }
 
@@ -8282,5 +8270,65 @@ mod striaopacitydragpt_tests {
         let px = paint_in(&s, l, Order::Rgba, None, None);
         assert_eq!(at(&px, bx, by), KEY_INK, "the second selected clip");
         assert_eq!(at(&px, l.x_of(4), key_y(y0, y1, 20)), KEY_INK, "the first still");
+
+// ---- STRIAXFORMALIGNED (LEDGER SR9126): the aligned guide and the split preview's hover (named tail block) ----
+// NLE-XFORM-GUIDES-ALIGNED: the alignment test SR9107's `guides` held behind its delta gates (the no-snap twin compare) is
+// ONE fn, [`XformDrag::frame_lines`]: per axis, a move's left / centre / right (top / middle / bottom) line, a corner's
+// moving edge, when it sits on the frame's 0 / 500 / 1000. A snapped result sits on its line by construction, so the one
+// fn answers both the snapped rect and a rect already on a line with no snap delta; `guides` keeps Alt's "no guide".
+
+impl XformDrag {
+    /// STRIAXFORMALIGNED (SR9126): the frame lines (1/1000: 0, 500 or 1000) placement `xf` sits on, `(vertical, horizontal)`:
+    /// a move's left / centre / right (top / middle / bottom) line, a corner's moving edge; `None` on an axis with no line on one.
+    pub fn frame_lines(&self, xf: crate::Xform) -> (Option<i32>, Option<i32>) {
+        let on = |lines: &[i32]| lines.iter().copied().find(|v| [0, 500, 1000].contains(v));
+        let (s, x, y) = (xf.s as i32, xf.x as i32, xf.y as i32);
+        match self.corner {
+            None => (on(&[x, x + s / 2, x + s]), on(&[y, y + s / 2, y + s])),
+            Some(c) => (on(&[if c & 1 != 0 { x + s } else { x }]), on(&[if c & 2 != 0 { y + s } else { y }])),
+        }
+    }
+}
+
+#[cfg(test)]
+mod striaxformaligned_tests {
+    use super::*;
+    use crate::{Clip, Timeline, Xform};
+
+    /// SR9068's fixture with V1's clip placed at x 375 y 750 s 250 (centre on 500, bottom on 1000): the band 320 x 90 over a
+    /// 160 x 90 still, `q` 160 x 90 at (80, 0), the rect (140, 67)..(180, 89).
+    fn fixture() -> (EditorState, Layout) {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        tl.add_track(Kind::Video);
+        tl.add_track(Kind::Audio);
+        tl.tracks[0].clips = alloc::vec![Clip::new(a, 0, 20, 0)];
+        tl.tracks[1].clips = alloc::vec![Clip::new(a, 0, 20, 0)];
+        let tl = tl.set_xform(0, 0, Xform { x: 375, y: 750, s: 250 }).unwrap();
+        let mut st = EditorState::new(tl);
+        st.select(0, 0).unwrap();
+        st.playhead = 5;
+        let l = Layout::of_role(Role::Preview, 320, 90, &st);
+        (st, l)
+    }
+
+    /// A rect already on the frame's centre and bottom names both lines at the press (no snap delta) and paints the
+    /// guides; moved 40 px right (x 625, no line within the snap) the bottom line still shows; Alt shows none.
+    #[test]
+    fn striaxformaligned_guide_without_snap_delta() {
+        let (st, l) = fixture();
+        let mut d = XformDrag::begin(&st, l, 160, 90, 160.0, 78.0).expect("inside the rect");
+        assert_eq!(d.xform(), Xform { x: 375, y: 750, s: 250 });
+        assert_eq!(d.guides(), (Some(500), Some(1000)), "aligned at the press");
+        let px = alloc::vec![0u8; l.w as usize * l.h as usize * 4];
+        let out = paint_xform_drag(px.clone(), l, Order::Rgba, Some(&d));
+        let at = |out: &[u8], x: usize, y: usize| out[(y * l.w as usize + x) * 4..(y * l.w as usize + x) * 4 + 4].to_vec();
+        assert_eq!(at(&out, 160, 10), GUIDE.to_vec(), "the centre line, q.x + 80");
+        assert_eq!(at(&out, 100, 89), GUIDE.to_vec(), "the frame's bottom on q's last row");
+        d.update(200.0, 78.0);
+        assert_eq!(d.xform(), Xform { x: 625, y: 750, s: 250 });
+        assert_eq!(d.guides(), (None, Some(1000)), "the bottom stays on its line with no vertical travel");
+        let free = XformDrag::begin_nosnap(&st, l, 160, 90, 160.0, 78.0, true).unwrap();
+        assert_eq!(free.guides(), (None, None), "Alt: no guide");
     }
 }
