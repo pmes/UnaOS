@@ -9852,5 +9852,71 @@ impl EditorState {
             (n, _) if lo == hi => alloc::format!("duration: {lo} on {n} clips"),
             (n, _) => alloc::format!("duration: {lo}..{hi} on {n} clips"),
         })
+// ---- STRIAJUMPREFUSE (LEDGER SR9303): the jump words' refusal text (named tail block) ----
+// A jump word with nowhere to go (`EditorState::jump` false, the playhead stays) is worded HERE once, for the host face's
+// message row (`Face::jump_verb`) and the kernel Player's `[nle] edit <verb> at=<tick> unchanged: <text>` line alike:
+// `cut+: no clip edge after <tc>`, `cut-: no clip edge before <tc>`, `marker+: no marker after <tc>`, `marker-: no marker
+// before <tc>`. The text is worded from the jump word alone and is read only after a still jump (no second target walk).
+
+/// STRIAJUMPREFUSE (SR9303): tick `t` as the message rows word it: `HH:MM:SS:FF`, or the tick when the time base is not
+/// an integer fps.
+pub fn jump_tc(tl: &Timeline, t: i64) -> alloc::string::String {
+    use alloc::string::ToString;
+    tl.fps().map_or_else(|| t.to_string(), |f| edl::timecode(t, f))
+}
+
+impl EditorState {
+    /// STRIAJUMPREFUSE (SR9303): why the jump word `v` left the playhead where it is (read after a still jump); `None`
+    /// for any other word.
+    pub fn jump_refusal(&self, v: &str) -> Option<alloc::string::String> {
+        let (j, forward) = jump_word(v)?;
+        let what = match j {
+            Jump::Cut => "clip edge",
+            Jump::Marker => "marker",
+        };
+        Some(alloc::format!("{}: no {} {} {}", v.trim(), what, if forward { "after" } else { "before" }, jump_tc(&self.timeline, self.playhead)))
+    }
+}
+
+#[cfg(test)]
+mod striajumprefuse_tests {
+    use super::*;
+    use crate::Kind;
+
+    fn state() -> EditorState {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        tl.add_track(Kind::Video);
+        tl.tracks[0].clips = alloc::vec![Clip::new(a, 0, 10, 0), Clip::new(a, 10, 35, 10)];
+        EditorState::new(tl)
+    }
+
+    #[test]
+    fn striajumprefuse_still_jumps_word_why() {
+        let mut st = state();
+        let tl0 = st.timeline.clone();
+        assert_eq!(st.verb("cut-"), Some(Ok(())));
+        assert_eq!(st.playhead, 0);
+        assert_eq!(st.jump_refusal("cut-").as_deref(), Some("cut-: no clip edge before 00:00:00:00"));
+        assert_eq!(st.jump_refusal(" marker+ ").as_deref(), Some("marker+: no marker after 00:00:00:00"));
+        st.seek(35);
+        assert_eq!(st.verb("cut+"), Some(Ok(())));
+        assert_eq!(st.playhead, 35);
+        assert_eq!(st.jump_refusal("cut+").as_deref(), Some("cut+: no clip edge after 00:00:01:10"));
+        assert_eq!(st.jump_refusal("marker-").as_deref(), Some("marker-: no marker before 00:00:01:10"));
+        for v in ["mark", "cut", "marker", "next"] {
+            assert_eq!(st.jump_refusal(v), None, "{v}");
+        }
+        assert_eq!(st.timeline, tl0);
+        assert!(!st.undo(), "a refusal is not an undo step");
+    }
+
+    #[test]
+    fn striajumprefuse_non_integer_rate_words_the_tick() {
+        let mut st = state();
+        st.timeline.tb = crate::Timebase { num: 1001, den: 30000 };
+        assert_eq!(st.timeline.fps(), None);
+        st.seek(7);
+        assert_eq!(st.jump_refusal("marker+").as_deref(), Some("marker+: no marker after 7"));
     }
 }

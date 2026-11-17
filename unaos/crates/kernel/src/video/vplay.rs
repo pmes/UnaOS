@@ -3652,7 +3652,7 @@ fn edit_jump(st: &mut timeline_core::editor::EditorState, verb: &str, at: i64) -
     let _ = st.verb(verb);
     let to = st.playhead;
     if to == at {
-        serial_println!("[nle] edit {} at={} unchanged", verb, at);
+        serial_println!("[nle] edit {} at={} unchanged: {}", verb, at, st.jump_refusal(verb).unwrap_or_default()); // STRIAJUMPREFUSE (LEDGER SR9303): the refusal the host face words (timeline_core editor.rs tail)
         return None;
     }
     let name = st.timeline.marker_at(to).map(|m| m.name.clone()).unwrap_or_default();

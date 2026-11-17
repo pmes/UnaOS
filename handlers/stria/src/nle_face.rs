@@ -6270,7 +6270,7 @@ impl Face {
 // `marker-` / `marker+` / `cut-` / `cut+` (the buttons, Up / Down, `;` / `'`) stay SR894's view words through THE dispatch
 // (`EditorState::verb`); the face only words THE message (`last_error`) when the playhead moved: `marker+: <name> at <tc>`,
 // `cut+: <tc>` (tc the new playhead's `HH:MM:SS:FF`, its tick when the rate is not an integer fps). A jump with nowhere to go
-// leaves the message untouched.
+// words why through timeline_core `EditorState::jump_refusal` (STRIAJUMPREFUSE SR9303: `cut-: no clip edge before <tc>`).
 
 impl Face {
     /// The jump words (`timeline_core::editor::jump_word`) through the one dispatch, with their message; `None` for any other
@@ -6292,7 +6292,7 @@ impl Face {
                 }
                 timeline_core::editor::Jump::Cut => format!("{}: {tc}", v.trim()),
             });
-        }
+        } else { self.last_error = self.state.jump_refusal(v); } // STRIAJUMPREFUSE (SR9303): a still jump says why (timeline_core editor.rs tail)
         Some(true)
     }
 }
