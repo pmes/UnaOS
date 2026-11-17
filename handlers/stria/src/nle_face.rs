@@ -3207,27 +3207,8 @@ impl Face {
 impl Face {
     /// STRIACLIPBOARDNOTE: the `clipboard-info` word's note; `None` for any other word.
     fn clipboard_note_word(&mut self, v: &str) -> Option<bool> {
-        if v != "clipboard-info" {
-            return None;
-        }
-        let tl = &self.state.timeline;
-        let clip = &self.state.clipboard;
-        let note = match (clip.iter().map(|e| e.2.at).min(), clip.iter().map(|e| e.2.end()).max()) {
-            (Some(a), Some(b)) => {
-                let mut idx: Vec<(usize, Kind)> = clip.iter().map(|e| (e.0, e.1)).collect();
-                idx.sort_by_key(|e| e.0);
-                idx.dedup_by_key(|e| e.0);
-                let labels: Vec<String> = idx.iter().map(|&(t, k)| clipboard_track(tl, t, k)).collect();
-                let tracks = match labels.split_last() {
-                    Some((last, [])) => last.clone(),
-                    Some((last, rest)) => format!("{} and {last}", rest.join(", ")),
-                    None => String::new(),
-                };
-                let n = clip.len();
-                format!("clipboard-info: {n} {} from {tracks}, {}", if n == 1 { "clip" } else { "clips" }, clipboard_len(tl, b - a))
-            }
-            _ => String::from("clipboard-info: empty"),
-        };
+        let spare = match spare_arg(v, "clipboard-info")? { Ok(s) => s, Err(a) => { self.last_error = Some(format!("clipboard-info: '{a}' is not spare")); return Some(true); } }; // STRIACLIPBOARDSPAREINFO (SR9567): `clipboard-info spare` reads the spare; any other argument refused (file tail)
+        let note = if spare { clipboard_slot_note(&self.state.timeline, &self.state.clipboard_spare, "clipboard-info spare") } else { clipboard_slot_note(&self.state.timeline, &self.state.clipboard, "clipboard-info") }; // STRIACLIPBOARDSPAREINFO (SR9567): the one wording of a slot (file tail)
         self.last_error = None;
         self.note = Some(note);
         Some(true)
@@ -3261,10 +3242,8 @@ fn clipboard_len(tl: &Timeline, t: i64) -> String {
 impl Face {
     /// STRIACLIPBOARDCLEAR: the `clipboard-clear` word; `None` for any other word.
     fn clipboard_clear_word(&mut self, v: &str) -> Option<bool> {
-        if v != "clipboard-clear" {
-            return None;
-        }
-        match self.state.clear_clipboard() {
+        let spare = match spare_arg(v, "clipboard-clear")? { Ok(s) => s, Err(a) => { self.last_error = Some(format!("clipboard-clear: '{a}' is not spare")); return Some(true); } }; // STRIACLIPBOARDSPAREINFO (SR9567): `clipboard-clear spare` empties the spare; any other argument refused (file tail)
+        if spare { return Some(self.clear_spare_word()); } match self.state.clear_clipboard() { // STRIACLIPBOARDSPAREINFO (SR9567): the spare form (file tail)
             0 => self.last_error = Some(String::from("clipboard-clear: the clipboard is empty")),
             n => {
                 self.last_error = None;
@@ -3302,4 +3281,62 @@ impl Face {
 /// STRIACLIPBOARDSWAP: the counted noun, pluralised.
 fn clips(n: usize) -> &'static str {
     if n == 1 { "clip" } else { "clips" }
+}
+
+// ---- STRIACLIPBOARDSPAREINFO (LEDGER SR9567): the spare's info and clear (named tail block) ----
+// NLE-CLIPBOARD-KEEP-INFO. `clipboard-info spare` says what SR9549's spare holds in the SAME words the bare
+// `clipboard-info` uses for the clipboard (ONE wording, `clipboard_slot_note`, lifted from SR9501's body; the bare word's
+// note is byte-identical and says nothing about the spare); `clipboard-clear spare` empties the spare through
+// timeline_core's ONE `EditorState::clear_clipboard_spare`, the clipboard left alone. Any other argument is refused by
+// name (the word is taken). View / state words: no undo step, not dirty. No VERBS word, no button, no key. Owed:
+// NLE-CLIPBOARD-SPAREINFO-KEY.
+
+/// STRIACLIPBOARDSPAREINFO: `word`'s argument: `None` when `v` is not `word`; `Ok(false)` bare, `Ok(true)` for `spare`,
+/// `Err(rest)` for any other argument (the whole rest, space-joined).
+fn spare_arg(v: &str, word: &str) -> Option<Result<bool, String>> {
+    let mut words = v.split_whitespace();
+    if words.next() != Some(word) {
+        return None;
+    }
+    let rest: Vec<&str> = words.collect();
+    Some(match rest.as_slice() {
+        [] => Ok(false),
+        ["spare"] => Ok(true),
+        _ => Err(rest.join(" ")),
+    })
+}
+
+/// STRIACLIPBOARDSPAREINFO: one clipboard slot (the clipboard or the spare) worded after `head`:
+/// `<head>: <n> clip(s) from <tracks>, <length>` or `<head>: empty` (SR9501's wording, lifted).
+fn clipboard_slot_note(tl: &Timeline, slot: &[(usize, Kind, Clip)], head: &str) -> String {
+    match (slot.iter().map(|e| e.2.at).min(), slot.iter().map(|e| e.2.end()).max()) {
+        (Some(a), Some(b)) => {
+            let mut idx: Vec<(usize, Kind)> = slot.iter().map(|e| (e.0, e.1)).collect();
+            idx.sort_by_key(|e| e.0);
+            idx.dedup_by_key(|e| e.0);
+            let labels: Vec<String> = idx.iter().map(|&(t, k)| clipboard_track(tl, t, k)).collect();
+            let tracks = match labels.split_last() {
+                Some((last, [])) => last.clone(),
+                Some((last, rest)) => format!("{} and {last}", rest.join(", ")),
+                None => String::new(),
+            };
+            let n = slot.len();
+            format!("{head}: {n} {} from {tracks}, {}", clips(n), clipboard_len(tl, b - a))
+        }
+        _ => format!("{head}: empty"),
+    }
+}
+
+impl Face {
+    /// STRIACLIPBOARDSPAREINFO: `clipboard-clear spare`: the spare emptied with a note, or an empty spare refused.
+    fn clear_spare_word(&mut self) -> bool {
+        match self.state.clear_clipboard_spare() {
+            0 => self.last_error = Some(String::from("clipboard-clear spare: the spare is empty")),
+            n => {
+                self.last_error = None;
+                self.note = Some(format!("clipboard-clear spare: {n} {} dropped", clips(n)));
+            }
+        }
+        true
+    }
 }

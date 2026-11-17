@@ -1787,3 +1787,44 @@ mod striaclipboardswap_tests {
         assert_eq!((st.timeline == tl0, st.clipboard.clone(), st.clipboard_spare.len()), (true, alloc::vec![(0, Kind::Video, cb)], 0));
     }
 }
+
+// ---- STRIACLIPBOARDSPAREINFO (LEDGER SR9567): the spare emptied (named tail block) ----
+// NLE-CLIPBOARD-KEEP-INFO. The host face's `clipboard-clear spare` empties SR9549's spare through this ONE fn, the same
+// take-and-count shape as `clear_clipboard`: no commit (the spare is outside the Timeline and outside undo), the clipboard,
+// the timeline, the selection, the playhead and the undo stacks untouched.
+impl EditorState {
+    /// The spare emptied; the number of clips dropped (0 when it was already empty).
+    pub fn clear_clipboard_spare(&mut self) -> usize {
+        core::mem::take(&mut self.clipboard_spare).len()
+    }
+}
+
+#[cfg(test)]
+mod striaclipboardspareinfo_tests {
+    use super::*;
+    use crate::Kind;
+
+    /// copy A, set it aside, copy B: clearing the spare drops A only (B stays on the clipboard), a second clear counts 0,
+    /// and nothing is an edit.
+    #[test]
+    fn striaclipboardspareinfo_clear_spare_takes_only_the_spare() {
+        let mut tl = Timeline::new(25);
+        let b = tl.add_source("B", 50);
+        let v = tl.add_track(Kind::Video);
+        let (ca, cb) = (Clip::new(b, 0, 10, 10), Clip::new(b, 20, 30, 30));
+        tl.tracks[v].clips = alloc::vec![ca, cb];
+        let mut st = EditorState::new(tl);
+        let tl0 = st.timeline.clone();
+        assert_eq!(st.clear_clipboard_spare(), 0, "a fresh spare is empty");
+        st.select(0, 0).unwrap();
+        assert_eq!(st.verb("copy"), Some(Ok(())));
+        assert_eq!(st.swap_clipboard(), (0, 1));
+        st.select(0, 1).unwrap();
+        assert_eq!(st.verb("copy"), Some(Ok(())));
+        assert_eq!(st.clear_clipboard_spare(), 1);
+        assert!(st.clipboard_spare.is_empty());
+        assert_eq!(st.clipboard, alloc::vec![(0, Kind::Video, cb)], "the clipboard is left alone");
+        assert_eq!(st.clear_clipboard_spare(), 0);
+        assert_eq!((st.timeline == tl0, st.undo_depth()), (true, 0), "the clear is not an edit");
+    }
+}

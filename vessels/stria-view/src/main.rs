@@ -185,7 +185,7 @@ fn token(face: &Face, tok: &str) -> Option<Vec<SMessage>> {
         }
         ["wheel", n] => SMessage::BrowserScroll(0.0, -nle_face::WHEEL_STEP * px(n)?, 0),
         [v] if nle_face::VERBS.contains(v) => SMessage::Input { target: SURFACE.into(), text: v.to_string() },
-        [w @ ("kind" | "ease" | "opacity" | "opacity-key" | "copy-here"), arg] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {arg}") }, // STRIAPASTEHERE (SR9318): `copy-here:insert`; STRIAOPACITYKEYSFACE (SR9085): `opacity-key:40`; STRIAOPACITYFACE (SR898): `opacity:50`; NLETRANSITIONFACE (SR691): `kind:W007`, `ease:in`
+        [w @ ("kind" | "ease" | "opacity" | "opacity-key" | "copy-here" | "clipboard-info" | "clipboard-clear"), arg] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {arg}") }, // STRIACLIPBOARDSPAREINFO (SR9567): `clipboard-info:spare`, `clipboard-clear:spare`; STRIAPASTEHERE (SR9318): `copy-here:insert`; STRIAOPACITYKEYSFACE (SR9085): `opacity-key:40`; STRIAOPACITYFACE (SR898): `opacity:50`; NLETRANSITIONFACE (SR691): `kind:W007`, `ease:in`
         ["help"] => SMessage::Input { target: SURFACE.into(), text: "help".into() }, // NLE5DKEYSHELP (SR744) / NLE5DKEYSHELPBUTTON (SR765): the keys help word and button
         _ => return None,
     };
@@ -1402,5 +1402,35 @@ mod striaclipboardswap_tests {
         let w = words.iter().position(|w| w == "clipboard-swap").expect("clipboard-swap");
         assert!(w < words.iter().position(|w| w == "help").expect("help"));
         println!("striaclipboardswap witness: empty refused, B set aside, paste refused, B back at 35");
+    }
+}
+// ---- STRIACLIPBOARDSPAREINFO (LEDGER SR9567): the `clipboard-info:spare` and `clipboard-clear:spare` `--do` words (named tail block) ----
+
+#[cfg(test)]
+mod striaclipboardspareinfo_tests {
+    use super::*;
+
+    /// `clipboard-info:spare` is the word `clipboard-info spare` and `clipboard-clear:spare` the word `clipboard-clear
+    /// spare`; `at:12:0,copy,clipboard-swap,clipboard-info:spare` notes B (one clip off V1, 10 ticks) with no error;
+    /// `clipboard-info:x` is refused by name; `clipboard-clear:spare` drops B and a second one is refused; nothing is edited.
+    #[test]
+    fn striaclipboardspareinfo_witness_spare_tokens() {
+        let (tl, src) = nle_face::synth_fixture();
+        let tl0 = tl.clone();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let msgs = token(&face, "clipboard-info:spare").expect("clipboard-info:spare is a token");
+        assert!(matches!(msgs.as_slice(), [SMessage::Input { text, .. }] if text == "clipboard-info spare"));
+        let msgs = token(&face, "clipboard-clear:spare").expect("clipboard-clear:spare is a token");
+        assert!(matches!(msgs.as_slice(), [SMessage::Input { text, .. }] if text == "clipboard-clear spare"));
+        let errors = drive(&mut face, "at:12:0,copy,clipboard-swap,clipboard-info:spare");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.note.as_deref(), Some("clipboard-info spare: 1 clip from V1, 00:00:00:10"));
+        assert_eq!(drive(&mut face, "clipboard-info:x"), vec![String::from("clipboard-info: 'x' is not spare")]);
+        let errors = drive(&mut face, "clipboard-clear:spare");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.note.as_deref(), Some("clipboard-clear spare: 1 clip dropped"));
+        assert_eq!(drive(&mut face, "clipboard-clear:spare"), vec![String::from("clipboard-clear spare: the spare is empty")]);
+        assert_eq!((face.state.timeline.clone(), face.state.undo_depth()), (tl0, 0));
+        println!("striaclipboardspareinfo witness: B noted on the spare, x refused, B dropped, empty refused");
     }
 }

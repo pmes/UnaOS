@@ -4393,3 +4393,47 @@ fn striaclipboardswap_face_set_aside_and_bring_back() {
     assert_eq!((face.state.timeline.clone(), face.state.undo_depth()), (before.0.clone(), 0));
     println!("striaclipboardswap: both empty refused, 1 set aside, 1 and 2 swapped, clear kept the spare, 2 back");
 }
+
+// ---- STRIACLIPBOARDSPAREINFO (LEDGER SR9567): clipboard-info spare and clipboard-clear spare (named tail block) ----
+
+/// `clipboard-info spare` words the spare exactly as the bare word words the clipboard; the bare word's notes are the
+/// same with a spare held (it gains nothing about the spare); `clipboard-clear spare` drops the spare and leaves the
+/// clipboard; any other argument is refused by name; nothing is an edit.
+#[test]
+fn striaclipboardspareinfo_face_info_and_clear_spare() {
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl.clone(), src);
+    assert!(face.verb("clipboard-info spare"));
+    assert_eq!((face.note.clone(), face.last_error.clone()), (Some("clipboard-info spare: empty".to_string()), None));
+    assert!(face.verb("clipboard-clear spare"), "taken");
+    assert_eq!(face.last_error.take(), Some("clipboard-clear spare: the spare is empty".to_string()));
+    face.state.select(0, 0).unwrap();
+    assert!(face.verb("copy"));
+    assert!(face.verb("clipboard-swap"));
+    assert!(face.verb("clipboard-info spare"));
+    assert_eq!(face.note.as_deref(), Some("clipboard-info spare: 1 clip from V1, 00:00:00:10"));
+    assert!(face.verb("clipboard-info"));
+    assert_eq!(face.note.as_deref(), Some("clipboard-info: empty"), "the bare word says nothing about the spare");
+    face.state.select_add(1, 2).unwrap();
+    assert!(face.verb("copy"));
+    assert!(face.verb("clipboard-swap"));
+    face.state.seek(30);
+    let before = (face.state.timeline.clone(), face.state.playhead, face.state.set.clone(), face.state.timeline.marks, face.state.undo_depth());
+    assert!(face.verb("clipboard-info spare"));
+    assert_eq!(face.note.as_deref(), Some("clipboard-info spare: 2 clips from V1 and A1, 00:00:01:10"));
+    assert!(face.verb("clipboard-info"));
+    assert_eq!(face.note.as_deref(), Some("clipboard-info: 1 clip from V1, 00:00:00:10"));
+    assert!(face.verb("clipboard-info x"), "taken");
+    assert_eq!(face.last_error.take(), Some("clipboard-info: 'x' is not spare".to_string()));
+    assert!(face.verb("clipboard-clear x"), "taken");
+    assert_eq!(face.last_error.take(), Some("clipboard-clear: 'x' is not spare".to_string()));
+    assert_eq!(face.state.clipboard_spare.len(), 2, "a refused argument clears nothing");
+    assert!(face.verb("clipboard-clear spare"));
+    assert_eq!((face.note.as_deref(), face.last_error.clone()), (Some("clipboard-clear spare: 2 clips dropped"), None));
+    assert_eq!((face.state.clipboard.len(), face.state.clipboard_spare.len()), (1, 0), "the clipboard is left alone");
+    assert!(face.verb("clipboard-clear spare"));
+    assert_eq!(face.last_error.take(), Some("clipboard-clear spare: the spare is empty".to_string()));
+    assert_eq!((face.state.timeline.clone(), face.state.playhead, face.state.set.clone(), face.state.timeline.marks, face.state.undo_depth()), before);
+    assert!(!face.dirty(), "not a document edit");
+    println!("striaclipboardspareinfo: spare empty, 1 clip from V1, 2 clips from V1 and A1, x refused, 2 dropped, then empty");
+}
