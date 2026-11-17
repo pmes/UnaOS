@@ -305,7 +305,7 @@ impl EditorState {
 /// NLE6KEYSLABELS (rmbp-ledger B968): `zoom0` puts the zoom back to [`ZOOM_DEFAULT`] (the kernel's `0` key).
 impl EditorState {
     pub fn verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
-        let ph = self.playhead; if let Some(r) = self.opacity_key_verb(v) { return Some(r); } if let Some(r) = self.opacity_verb(v) { return Some(r); } if let Some(r) = self.size_verb(v) { return Some(r); } if let Some(r) = self.look_verb(v) { return Some(r); } // STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` (file tail); STRIAOPACITY (SR868): `opacity <pct>` (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` (file tail); NLESIZEPOLICYUI (SR402): the `size` words (file tail)
+        let ph = self.playhead; if let Some(r) = self.align_verb(v) { return Some(r); } if let Some(r) = self.opacity_key_verb(v) { return Some(r); } if let Some(r) = self.opacity_verb(v) { return Some(r); } if let Some(r) = self.size_verb(v) { return Some(r); } if let Some(r) = self.look_verb(v) { return Some(r); } // STRIAALIGNCLIPS (SR9306): `align-start` / `align-end` (file tail); STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` (file tail); STRIAOPACITY (SR868): `opacity <pct>` (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` (file tail); NLESIZEPOLICYUI (SR402): the `size` words (file tail)
         Some(match v {
             "prev" => {
                 self.nudge(-1);
@@ -802,4 +802,54 @@ fn key_step(tl: &crate::Timeline, pick: (usize, usize), ph: i64, d: i16) -> Opti
     }
     let pct = (c.opacity_at(ph) as i16 + d).clamp(0, crate::OPAQUE as i16) as u8;
     Some(tl.set_opacity_key(&[pick], ph, Some(pct)))
+}
+
+// ---- STRIAALIGNCLIPS (LEDGER SR9306): the align words through the one commit (named tail block) ----
+// `align-start` / `align-end` ride THE verb dispatch both faces call: every other selected clip moves so its start
+// (end) equals the PRIMARY clip's (`Timeline::align_to`, the one-clip move folded per pick), ONE `commit`, nothing when
+// every pick is already in place. The set follows its clips; the primary stays. Refused by name: no primary, fewer than
+// two selected, every other pick on the primary's own track, or a word with extra words `EditError::Align`; a move that
+// would overlap / go below 0 / break a transition cut the op's own error, the whole align refused.
+
+/// STRIAALIGNCLIPS: the two align words (the face's VERBS and buttons carry them).
+pub const ALIGN_WORDS: [&str; 2] = ["align-start", "align-end"];
+
+impl EditorState {
+    /// STRIAALIGNCLIPS: the other selected clips aligned to the primary's start (`end`: its end), one commit.
+    pub fn align(&mut self, end: bool) -> Result<(), EditError> {
+        let primary = self.selection.ok_or(EditError::Align)?;
+        if self.set.len() < 2 {
+            return Err(EditError::Align);
+        }
+        let (tl, landed) = self.timeline.align_to(primary, &self.set, end)?;
+        if tl == self.timeline {
+            return Ok(());
+        }
+        let keep: Vec<(usize, usize)> = self.set.iter().copied().filter(|&(t, _)| landed.iter().all(|&(u, _)| u != t)).collect();
+        self.commit(tl);
+        self.set = keep;
+        for &(t, a) in &landed {
+            if let Some(i) = self.timeline.clip_at(t, a) {
+                self.set.push((t, i));
+            }
+        }
+        self.set.sort_unstable();
+        self.set.dedup();
+        self.selection = Some(primary);
+        self.settle();
+        Ok(())
+    }
+    /// STRIAALIGNCLIPS: the align words of [`EditorState::verb`]; `None` for any other word.
+    fn align_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
+        let mut w = v.split_whitespace();
+        let end = match w.next() {
+            Some("align-start") => false,
+            Some("align-end") => true,
+            _ => return None,
+        };
+        Some(match w.next() {
+            None => self.align(end),
+            Some(_) => Err(EditError::Align),
+        })
+    }
 }

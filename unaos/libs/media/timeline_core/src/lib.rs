@@ -384,6 +384,8 @@ pub enum EditError {
     Opacity,
     /// STRIAOPACITYKEYS (SR9048): no selected video clip under the playhead, a clip already at the most opacity points, or no point to clear there.
     OpacityKey,
+    /// STRIAALIGNCLIPS (SR9306): an align with no primary clip, fewer than two selected, or every other pick on the primary's own track.
+    Align,
 }
 
 impl core::fmt::Display for EditError {
@@ -406,6 +408,7 @@ impl core::fmt::Display for EditError {
             EditError::Marks => "the in mark is not before the out mark",
             EditError::Opacity => "opacity is a percent 0..=100, and video only",
             EditError::OpacityKey => "no opacity key here: a selected video clip under the playhead, at most 8 keys",
+            EditError::Align => "align needs the primary clip and a selected clip on another track",
         })
     }
 }
@@ -1758,5 +1761,41 @@ impl Clip {
     /// STRIAOPACITYRATE: THE first timeline tick that shows source tick `k` (the inverse of [`Clip::key_tick`]).
     pub fn key_at(&self, k: i64) -> i64 {
         self.at + (k - self.src_in)
+    }
+}
+
+// ---- STRIAALIGNCLIPS (LEDGER SR9306): align the selection to the primary clip (named tail block) ----
+// `align-start` / `align-end` (editor.rs tail): every other pick moves so its start equals the primary's start (or its
+// end the primary's end), each by its OWN delta, as [`Timeline::move_clip`] folded on ONE working value, so the drag's
+// one-clip move with its transitions is the only mover and the whole align is refused by its named error (`Overlap`,
+// `Negative` below 0, `Transition` a clip on a transition cut). A pick on the primary's own track is left out (it cannot
+// share the primary's tick); two remaining picks on one track would always overlap after the align, so they are refused
+// up front as `Overlap` (and each track is moved at most once, so every original index stays valid). No pick left:
+// `EditError::Align`.
+impl Timeline {
+    /// STRIAALIGNCLIPS: `picks` (minus `primary` and its track) moved to the primary's start (`end`: its end) as one value;
+    /// returns it and each moved pick's landing `(track, at)` (a pick already in place lands where it is).
+    pub fn align_to(&self, primary: (usize, usize), picks: &[(usize, usize)], end: bool) -> Result<(Timeline, Vec<(usize, i64)>), EditError> {
+        let p = *self.tracks.get(primary.0).ok_or(EditError::NoTrack)?.clips.get(primary.1).ok_or(EditError::NoClip)?;
+        let mut others: Vec<(usize, usize)> = picks.iter().copied().filter(|&(t, _)| t != primary.0).collect();
+        others.sort_unstable();
+        others.dedup();
+        if others.is_empty() {
+            return Err(EditError::Align);
+        }
+        if others.windows(2).any(|w| w[0].0 == w[1].0) {
+            return Err(EditError::Overlap);
+        }
+        let mut tl = self.clone();
+        let mut landed = Vec::with_capacity(others.len());
+        for (t, i) in others {
+            let c = *self.tracks.get(t).ok_or(EditError::NoTrack)?.clips.get(i).ok_or(EditError::NoClip)?;
+            let to = if end { p.end() - c.len() } else { p.at };
+            if to != c.at {
+                tl = tl.move_clip(t, i, t, to)?;
+            }
+            landed.push((t, to));
+        }
+        Ok((tl, landed))
     }
 }
