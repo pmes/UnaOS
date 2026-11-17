@@ -189,3 +189,18 @@ pub fn rerate(now: Option<(u64, u64)>, want: Option<(u64, u64)>, files: u64, tb:
     }
     Ok(Some((want, ticks(files, rate_tick(Some(want), tb)?))))
 }
+
+// ---- STRIAKSEQHOLD (LEDGER SR9176): the hole pick (named tail block) ----
+// Which file a sequence reel shows for file number `n` under its hole policy (STRIASEQHOLES SR9137 / STRIASEQHOLESMORE
+// SR9159's walk, lifted): ONE rule the kernel Player's `seq_frame` calls with its stat probe and Stria's `Seq::present` calls
+// at the fold (NLE-SEQ-HOLES-LIFT). Pure: no I/O, no lock; the caller's `present` probes.
+
+/// The file number shown for `n` of a reel holding numbers `first..=last`: refuse (`!hold`) is `n` itself, `present` never
+/// called; hold is `n` when present, else the nearest present at or below `n` (down to `first`), else the nearest present
+/// above it (up to `last`), else `n` (the caller's read refuses it by name).
+pub fn hold_pick(n: u64, first: u64, last: u64, hold: bool, mut present: impl FnMut(u64) -> bool) -> u64 {
+    if !hold {
+        return n;
+    }
+    (first..=n).rev().chain(n.saturating_add(1)..=last).find(|&m| present(m)).unwrap_or(n)
+}
