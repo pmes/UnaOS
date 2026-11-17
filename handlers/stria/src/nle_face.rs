@@ -155,7 +155,7 @@ pub fn synth_fixture() -> (Timeline, Sources) {
 /// The transport verbs a button (or the headless witness) fires as `SMessage::Input { target: SURFACE, text }`.
 /// NLESIZEPOLICYUI (SR402): `size` cycles the selected clip's reel's size policy (timeline_core's `EditorState::verb`).
 /// NLEHOSTSAVE (SR677): `save` writes the timeline to the document's path through timeline_core's ONE writer.
-pub const VERBS: [&str; 42] = ["play", "prev", "next", "split", "delete", "undo", "redo", "zoom-", "zoom+", "[", "]", "{", "}", "lift", "size", "save", "export", "in", "out", "kind", "ease", "slip-", "slip+", "slide-", "slide+", "opacity-", "opacity+", "opacity-key", "opacity-unkey", "rows-", "rows+", "rows0", "rows-up", "rows-down", "view-info", "select-view", "view-selection", "view-marks", "view-playhead", "view-prev", "view-next", "help"]; // STRIAVIEWPAGE (SR9556): `view-prev` / `view-next` page the view back / forward without moving the playhead (view only, file tail); STRIAVIEWPLAYHEAD (SR9537): `view-playhead` pages the view to the playhead (view only, file tail); STRIAVIEWMARKS (SR9523): `view-marks` pages the view to the in .. out marks (view only, file tail); STRIAVIEWSELECTION (SR9490): `view-selection` brings the selection into view (view only, file tail); STRIASELECTVIEW (SR9473): `select-view` selects the clips wholly in view (view only, file tail); STRIAVIEWINFO (SR9449): `view-info` notes the shown time span and rows (view only, file tail); STRIATRACKHEIGHTSCROLL (SR9356): `rows-up` / `rows-down` step the tracks band's first shown row (view only, refused by name at either end, file tail); STRIATRACKHEIGHT (SR9290): `rows-` / `rows+` / `rows0` step the face's row height ladder (view only, file tail); STRIAOPACITYKEYSFACE (SR9085): `opacity-key` / `opacity-unkey` are transport buttons (the point at the playhead); STRIAOPACITYFACE (SR898): `opacity-` / `opacity+` step the selection's opacity 10 % (file tail); NLEFACEEXPORT (SR694): `export [<dir>] [h264|png|i420|y4m|raw]` off the face's thread (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` cycle the selected transition (file tail); NLE5DEXPORTRANGE (SR717): `in` / `out` mark the export range (file tail); NLE3ESLIPFACE (SR737): one-frame slip / slide (file tail); NLE5DKEYSHELPBUTTON (SR765): help (file tail)
+pub const VERBS: [&str; 44] = ["play", "prev", "next", "split", "delete", "undo", "redo", "zoom-", "zoom+", "[", "]", "{", "}", "lift", "size", "save", "export", "in", "out", "kind", "ease", "slip-", "slip+", "slide-", "slide+", "opacity-", "opacity+", "opacity-key", "opacity-unkey", "rows-", "rows+", "rows0", "rows-up", "rows-down", "view-info", "select-view", "view-selection", "view-marks", "view-playhead", "view-prev", "view-next", "view-start", "view-end", "help"]; // STRIAVIEWENDS (SR9578): `view-start` / `view-end` page the view to the timeline's first page / the page ending at its end (view only, file tail); STRIAVIEWPAGE (SR9556): `view-prev` / `view-next` page the view back / forward without moving the playhead (view only, file tail); STRIAVIEWPLAYHEAD (SR9537): `view-playhead` pages the view to the playhead (view only, file tail); STRIAVIEWMARKS (SR9523): `view-marks` pages the view to the in .. out marks (view only, file tail); STRIAVIEWSELECTION (SR9490): `view-selection` brings the selection into view (view only, file tail); STRIASELECTVIEW (SR9473): `select-view` selects the clips wholly in view (view only, file tail); STRIAVIEWINFO (SR9449): `view-info` notes the shown time span and rows (view only, file tail); STRIATRACKHEIGHTSCROLL (SR9356): `rows-up` / `rows-down` step the tracks band's first shown row (view only, refused by name at either end, file tail); STRIATRACKHEIGHT (SR9290): `rows-` / `rows+` / `rows0` step the face's row height ladder (view only, file tail); STRIAOPACITYKEYSFACE (SR9085): `opacity-key` / `opacity-unkey` are transport buttons (the point at the playhead); STRIAOPACITYFACE (SR898): `opacity-` / `opacity+` step the selection's opacity 10 % (file tail); NLEFACEEXPORT (SR694): `export [<dir>] [h264|png|i420|y4m|raw]` off the face's thread (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` cycle the selected transition (file tail); NLE5DEXPORTRANGE (SR717): `in` / `out` mark the export range (file tail); NLE3ESLIPFACE (SR737): one-frame slip / slide (file tail); NLE5DKEYSHELPBUTTON (SR765): help (file tail)
 
 /// One editor window's model: the state, the media, the canvas size and pixel order, the transport.
 pub struct Face {
@@ -240,7 +240,7 @@ impl Face {
     }
     /// A transport verb ([`VERBS`]); false for any other word.
     pub fn verb(&mut self, v: &str) -> bool {
-        if let Some(r) = self.view_page_word(v) { return r; } if let Some(r) = self.view_playhead_word(v) { return r; } if let Some(r) = self.view_marks_word(v) { return r; } if let Some(r) = self.view_selection_word(v) { return r; } if let Some(r) = self.select_view_word(v) { return r; } if let Some(r) = self.view_info_word(v) { return r; } if let Some(r) = self.rows_word(v) { return r; } if let Some(r) = self.opacity_key_word(v) { return r; } if let Some(r) = self.opacity_word(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } // STRIAVIEWPLAYHEAD (SR9537): page the view to the playhead, view only (file tail); STRIAVIEWMARKS (SR9523): page the view to the marks, view only (file tail); STRIAVIEWSELECTION (SR9490): bring the selection into view, view only (file tail); STRIASELECTVIEW (SR9473): select the clips wholly in view, view only (file tail); STRIAVIEWINFO (SR9449): the shown span and rows note, view only (file tail); STRIATRACKHEIGHT (SR9290): the row height view words, no undo step (file tail); STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` and their note (file tail); STRIAOPACITYFACE (SR898): the opacity step words name the percent (file tail); NLEHOSTSAVE (SR677): the save verb (file tail)
+        if let Some(r) = self.view_ends_word(v) { return r; } if let Some(r) = self.view_page_word(v) { return r; } if let Some(r) = self.view_playhead_word(v) { return r; } if let Some(r) = self.view_marks_word(v) { return r; } if let Some(r) = self.view_selection_word(v) { return r; } if let Some(r) = self.select_view_word(v) { return r; } if let Some(r) = self.view_info_word(v) { return r; } if let Some(r) = self.rows_word(v) { return r; } if let Some(r) = self.opacity_key_word(v) { return r; } if let Some(r) = self.opacity_word(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } // STRIAVIEWPLAYHEAD (SR9537): page the view to the playhead, view only (file tail); STRIAVIEWMARKS (SR9523): page the view to the marks, view only (file tail); STRIAVIEWSELECTION (SR9490): bring the selection into view, view only (file tail); STRIASELECTVIEW (SR9473): select the clips wholly in view, view only (file tail); STRIAVIEWINFO (SR9449): the shown span and rows note, view only (file tail); STRIATRACKHEIGHT (SR9290): the row height view words, no undo step (file tail); STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` and their note (file tail); STRIAOPACITYFACE (SR898): the opacity step words name the percent (file tail); NLEHOSTSAVE (SR677): the save verb (file tail)
         let r = match v {
             "play" => {
                 self.playing = !self.playing;
@@ -4122,14 +4122,14 @@ impl Face {
         let (_, first, last, _) = self.view_shown();
         let width = last - first + 1;
         if v == "view-next" {
-            if last + 1 >= self.state.timeline.end() {
-                self.last_error = Some("view-next: the end is already in view".to_string());
+            if view_ends_shown(first, last, self.state.timeline.end()).1 {
+                self.last_error = Some(view_ends_refusal("view-next", true));
                 return Some(true);
             }
             self.view_span_show("view-next", "the page is", None, last + 1, last + 2);
         } else {
-            if first <= 0 {
-                self.last_error = Some("view-prev: the start is already in view".to_string());
+            if view_ends_shown(first, last, self.state.timeline.end()).0 {
+                self.last_error = Some(view_ends_refusal("view-prev", false));
                 return Some(true);
             }
             let s = (first - width).max(0);
@@ -4257,6 +4257,172 @@ mod striaviewpage_tests {
         let pos = |w: &str| VERBS.iter().position(|v| *v == w);
         assert!(pos("view-prev").is_some_and(|i| Some(i) < pos("help")));
         assert!(pos("view-next").is_some_and(|i| Some(i) < pos("help")));
+        assert_eq!(VERBS.last(), Some(&"help"));
+    }
+}
+
+// ---- STRIAVIEWENDS (LEDGER SR9578): view-start / view-end page the view to the ends (named tail block) ----
+// NLE-VIEW-ENDS. `view-start` / `view-end` (VERBS, the `View Start` / `View End` buttons before help) page the view to the
+// timeline's first page / to the page whose right edge is the timeline's last tick, WITHOUT moving the playhead, through
+// the parent chain's ONE page fn [`Face::view_span_show`]: `view-start` shows the span `[0, 1)`; `view-end` shows the span
+// one page wide ending at `Timeline::end` (`[end - width, end)`, width = the shown page's `last - first + 1`, start clamped
+// at 0), which is never read as already shown (its end lies past the shown page), so the page anchors at its start and the
+// end sits at the right edge. "Already in view" is ONE rule, [`view_ends_shown`], and its texts ONE fn,
+// [`view_ends_refusal`]; the parent's `view-prev` / `view-next` read both. An empty timeline refuses `view-end` by name.
+// View state only: no `EditorState::verb`, no undo step, not dirty; the playhead, zoom, selection, marks and the row band
+// untouched.
+
+impl Face {
+    /// STRIAVIEWENDS: `view-start` / `view-end` page the view to the timeline's start / end (true: taken, refusals too);
+    /// `None` for any other word.
+    fn view_ends_word(&mut self, v: &str) -> Option<bool> {
+        if v != "view-start" && v != "view-end" {
+            return None;
+        }
+        let end = self.state.timeline.end();
+        if v == "view-end" && end <= 0 {
+            self.last_error = Some("view-end: the timeline is empty".to_string());
+            return Some(true);
+        }
+        let (_, first, last, _) = self.view_shown();
+        let (start_shown, end_shown) = view_ends_shown(first, last, end);
+        if v == "view-start" {
+            if start_shown {
+                self.last_error = Some(view_ends_refusal("view-start", false));
+                return Some(true);
+            }
+            self.view_span_show("view-start", "the start is", None, 0, 1);
+        } else {
+            if end_shown {
+                self.last_error = Some(view_ends_refusal("view-end", true));
+                return Some(true);
+            }
+            let width = last - first + 1;
+            self.view_span_show("view-end", "the end is", None, (end - width).max(0), end);
+        }
+        Some(true)
+    }
+}
+
+/// STRIAVIEWENDS: whether the shown page `first ..= last` holds the timeline's start (tick 0) and its end (the last tick,
+/// `end - 1`): `(start shown, end shown)`. The one "already in view" rule of the page words.
+fn view_ends_shown(first: i64, last: i64, end: i64) -> (bool, bool) {
+    (first <= 0, last + 1 >= end)
+}
+
+/// STRIAVIEWENDS: the page words' refusal text, `<word>: the start is already in view` / `<word>: the end is already in view`.
+fn view_ends_refusal(word: &str, end: bool) -> String {
+    format!("{word}: the {} is already in view", if end { "end" } else { "start" })
+}
+
+#[cfg(test)]
+mod striaviewends_tests {
+    use super::*;
+
+    /// The fixture (end 35, 25 fps) with the marks set before the face is built (so the face is clean), at 32 px per
+    /// tick: 10 ticks a page on a 320 px canvas.
+    fn ends_face(size: (u32, u32), marks: (Option<i64>, Option<i64>)) -> Face {
+        let (tl, src) = synth_fixture();
+        let mut st = EditorState::new(tl);
+        st.timeline.marks = marks;
+        let mut f = Face::new(st, src, size, PixelOrder::Rgba, false);
+        f.state.zoom = 32;
+        f
+    }
+
+    /// `view-end` pages 0..9 to 25..34 (the end 35 at the right edge); playhead, zoom, selection and marks kept; no undo
+    /// step, not dirty.
+    #[test]
+    fn striaviewends_end_pages_to_end() {
+        let mut f = ends_face((320, 160), (Some(5), Some(10)));
+        assert_eq!(f.layout().t0, 0);
+        assert!(f.verb("view-end"));
+        assert_eq!(f.note.as_deref(), Some("view-end: showing 00:00:01:00 .. 00:00:01:09"));
+        let (_, first, last, _) = f.view_shown();
+        assert_eq!((first, last, f.layout().t0, f.state.playhead, f.state.zoom, f.state.selection), (25, 34, 25, 0, 32, None));
+        assert_eq!((f.marks(), f.state.undo_depth(), f.dirty(), f.last_error.take()), ((Some(5), Some(10)), 0, false, None));
+        println!("striaviewends: {:?}", f.note);
+    }
+
+    /// With the end shown, `view-end` refuses by name and moves nothing.
+    #[test]
+    fn striaviewends_end_refuses_when_shown() {
+        let mut f = ends_face((320, 160), (None, None));
+        assert!(f.verb("view-end"));
+        assert_eq!((f.layout().t0, f.last_error.take()), (25, None));
+        assert!(f.verb("view-end"));
+        assert_eq!(f.last_error.take(), Some("view-end: the end is already in view".to_string()));
+        assert_eq!((f.layout().t0, f.state.playhead, f.state.undo_depth(), f.dirty()), (25, 0, 0, false));
+        println!("striaviewends: view-end refused at 25..34");
+    }
+
+    /// `view-next` to 10..19, then `view-start` pages back to 0..9; a second `view-start` refuses by name.
+    #[test]
+    fn striaviewends_start_pages_and_refuses() {
+        let mut f = ends_face((320, 160), (Some(25), None));
+        assert!(f.verb("view-next"));
+        assert_eq!(f.layout().t0, 10);
+        assert!(f.verb("view-start"));
+        assert_eq!(f.note.as_deref(), Some("view-start: showing 00:00:00:00 .. 00:00:00:09"));
+        assert_eq!((f.layout().t0, f.state.playhead, f.state.zoom, f.last_error.take()), (0, 0, 32, None));
+        assert!(f.verb("view-start"));
+        assert_eq!(f.last_error.take(), Some("view-start: the start is already in view".to_string()));
+        assert_eq!((f.layout().t0, f.marks(), f.state.undo_depth(), f.dirty()), (0, (Some(25), None), 0, false));
+        println!("striaviewends: {:?}", f.note);
+    }
+
+    /// The playhead stays at 30 while `view-start` / `view-end` page the view away from and back toward it.
+    #[test]
+    fn striaviewends_playhead_kept() {
+        let mut f = ends_face((320, 160), (None, None));
+        f.state.seek(30);
+        assert_eq!(f.layout().t0, 30);
+        assert!(f.verb("view-start"));
+        assert_eq!((f.layout().t0, f.state.playhead), (0, 30));
+        assert!(f.verb("view-end"));
+        assert_eq!((f.layout().t0, f.state.playhead, f.state.undo_depth(), f.last_error.take()), (25, 30, 0, None));
+        println!("striaviewends: playhead 30 kept");
+    }
+
+    /// An empty timeline: `view-end` refuses `view-end: the timeline is empty`; `view-start` finds the start shown.
+    #[test]
+    fn striaviewends_empty_timeline() {
+        let (mut tl, src) = synth_fixture();
+        for t in tl.tracks.iter_mut() {
+            t.clips.clear();
+        }
+        let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        assert!(f.verb("view-end"));
+        assert_eq!(f.last_error.take(), Some("view-end: the timeline is empty".to_string()));
+        assert!(f.verb("view-start"));
+        assert_eq!(f.last_error.take(), Some("view-start: the start is already in view".to_string()));
+        assert_eq!((f.layout().t0, f.state.undo_depth(), f.dirty()), (0, 0, false));
+        println!("striaviewends: empty timeline refused");
+    }
+
+    /// The default 320x160 face (zoom 8) shows ticks 0..39, holding the start and the end 35: both words refuse, the
+    /// view and the paint unchanged; the parent's words read the same rule and texts.
+    #[test]
+    fn striaviewends_default_refuses() {
+        let (tl, src) = synth_fixture();
+        let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let before = f.paint();
+        for (w, text) in [("view-start", "view-start: the start is already in view"), ("view-end", "view-end: the end is already in view"), ("view-prev", "view-prev: the start is already in view"), ("view-next", "view-next: the end is already in view")] {
+            assert!(f.verb(w));
+            assert_eq!(f.last_error.take().as_deref(), Some(text));
+        }
+        assert_eq!((f.layout().t0, f.state.playhead, f.state.undo_depth(), f.dirty()), (0, 0, 0, false));
+        assert_eq!(f.paint(), before, "the paint is unchanged");
+        assert_eq!((view_ends_shown(0, 39, 35), view_ends_shown(10, 19, 35)), ((true, true), (false, false)));
+        println!("striaviewends: all four refused at 0..39");
+    }
+
+    /// `view-start` and `view-end` are VERBS words before `help`, and `help` stays last.
+    #[test]
+    fn striaviewends_verbs_before_help() {
+        let pos = |w: &str| VERBS.iter().position(|v| *v == w);
+        assert!(pos("view-start").is_some_and(|i| Some(i) < pos("help")));
+        assert!(pos("view-end").is_some_and(|i| Some(i) < pos("help")));
         assert_eq!(VERBS.last(), Some(&"help"));
     }
 }

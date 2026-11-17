@@ -527,6 +527,8 @@ fn transport() -> TetraNode {
         button("view-playhead", "View Playhead"), // STRIAVIEWPLAYHEAD (SR9537): the view paged to the playhead (THE `view-playhead` verb, view only)
         button("view-prev", "View Prev"), // STRIAVIEWPAGE (SR9556): the view paged back one page, playhead kept (THE `view-prev` verb, view only)
         button("view-next", "View Next"), // STRIAVIEWPAGE (SR9556): the view paged forward one page, playhead kept (THE `view-next` verb, view only)
+        button("view-start", "View Start"), // STRIAVIEWENDS (SR9578): the view paged to the timeline's first page, playhead kept (THE `view-start` verb, view only)
+        button("view-end", "View End"), // STRIAVIEWENDS (SR9578): the view paged to the page ending at the timeline's end, playhead kept (THE `view-end` verb, view only)
         button("help", "?"), // NLE5DKEYSHELPBUTTON (SR765): the keys help overlay on / off (THE `help` verb, like `?`)
     ])
 }
@@ -1258,5 +1260,34 @@ mod striaviewpage_tests {
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!((face.layout().t0, face.state.playhead, face.state.undo_depth(), face.dirty()), (0, 0, 0, false));
         println!("striaviewpage: buttons -> {:?}", face.note);
+    }
+}
+
+// ---- STRIAVIEWENDS (LEDGER SR9578): the `View Start` / `View End` buttons (named tail block) ----
+
+#[cfg(test)]
+mod striaviewends_tests {
+    use super::*;
+
+    /// `View Start` and `View End` sit before help and fire `view-start` / `view-end`: at 32 px per tick (10 ticks a
+    /// page) the end button pages 0..9 to 25..34 and the start button pages back to 0, the playhead kept, no error.
+    #[test]
+    fn striaviewends_buttons() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
+        let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
+        let pos = |w: &str| ids.iter().position(|i| i == w);
+        assert!(pos("view-start").is_some_and(|i| Some(i) < pos("help")));
+        assert!(pos("view-end").is_some_and(|i| Some(i) < pos("help")));
+        face.state.zoom = 32;
+        let errors = drive(&mut face, "view-end");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.note.as_deref(), Some("view-end: showing 00:00:01:00 .. 00:00:01:09"));
+        assert_eq!(face.layout().t0, 25);
+        let errors = drive(&mut face, "view-start");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!((face.layout().t0, face.state.playhead, face.state.undo_depth(), face.dirty()), (0, 0, 0, false));
+        println!("striaviewends: buttons -> {:?}", face.note);
     }
 }
