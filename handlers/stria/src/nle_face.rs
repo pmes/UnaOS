@@ -3226,7 +3226,7 @@ fn move_note_label(tl: &Timeline, t: usize) -> Option<String> {
 // line is unchanged). A move drag released on another row (one clip through `move_selected`, a set through
 // `move_set_rows`; both rebuild the selection on the landing spots) leaves STRIAMOVEHOPNOTE's note under the word `move`:
 // `move: 1 clip to V2` / `move: <n> clips to V2` / `move: <n> clips moved`, and clears a stale `last_error`. A drag that
-// stays on its rows, a trim, slip, slide or marquee leaves no note.
+// stays on its rows, a trim, slip or slide leaves no note (a marquee: STRIADRAGLIVEMARQUEE SR9533).
 
 impl Face {
     /// STRIAMOVENOTEDRAG: the note for the committed drag `d`; see the block comment.
@@ -3239,7 +3239,7 @@ impl Face {
 // NLE-DRAG-NOTE. STRIAMOVENOTEDRAG's `drag_move_note` (the ONE hook on `Face::release`'s commit) hands every drag it does
 // not word here: a move along its own rows `move: 1 clip by +<length>` / `move: <n> clips by -<length>`, a trim
 // `trim: <reel> in by +<length>` / `out by -<length>`, a slip `slip: <reel> by +<length>`, a slide `slide: <reel> by
-// +<length>`, a transition edge `transition: <length> long` (the length it has after the commit); a marquee leaves none.
+// +<length>`, a transition edge `transition: <length> long` (the length it has after the commit); a marquee `select: <n> clips` (SR9533).
 // The sign is `Drag::delta`'s; the refusal line `drag: <EditError>` is untouched (a refusal never arrives). A written
 // note sets `drag_noted`, so the `BrowserClick` a surface sends after the button-up does not clear it; the next taken
 // message resets the flag and an input clears the note as before.
@@ -3269,7 +3269,7 @@ impl Face {
             (DragKind::Slip, Some(r)) => format!("slip: {r} by {}", self.drag_note_len(d.delta, true)),
             (DragKind::Slide, Some(r)) => format!("slide: {r} by {}", self.drag_note_len(d.delta, true)),
             (DragKind::TransitionIn | DragKind::TransitionOut, _) => format!("transition: {} long", self.drag_note_len(st.selected_transition()?.dur, false)),
-            _ => return None,
+            (DragKind::Marquee, _) => return self.drag_marquee_note(st, d), _ => return None, // STRIADRAGLIVEMARQUEE (SR9533): a marquee says how many clips it holds (file tail)
         })
     }
     /// The face's timecode-or-tick rule (`HH:MM:SS:FF`, the tick count when the rate is not an integer fps) on `|t|`,
@@ -3316,7 +3316,7 @@ mod striadragnote_tests {
 // NLE-DRAG-NOTE-LIVE. While a drag is live the message row says what the release would do, in the finished note's words
 // (STRIADRAGNOTE's ONE `drag_note_text`) with ` ..` after them: `Face::hover` calls `drag_live` when the drag changed on
 // that move, and it words the drag from `Drag::shown` (the scratch commit the painter previews), so a move onto another
-// row reads `move: 2 clips to V2 ..`. A drag that has not moved, would refuse, or is a marquee or a scrub shows nothing. A
+// row reads `move: 2 clips to V2 ..`. A drag that has not moved, would refuse, or is a scrub shows nothing (a marquee: SR9533). A
 // pointer move never clears the note (`clear_note`); Escape / cancel / a press clear it as inputs; the release clears it
 // before the commit's note is written, so a refusal leaves only its `drag: <EditError>` line.
 
@@ -3364,5 +3364,23 @@ impl Face {
             return String::new();
         }
         format!(" ({})", self.drag_note_len(d.delta, true))
+    }
+}
+
+// ---- STRIADRAGLIVEMARQUEE (LEDGER SR9533): the marquee's clip count (named tail block) ----
+// NLE-DRAG-NOTE-LIVE-MARQUEE. A marquee selects only at its release (`Drag::finish`: `select_many` of `Layout::crossing`
+// on the layout frozen at the press). `drag_note_text`'s marquee arm hands it here, so the live line (`drag_live`, on
+// `Drag::shown`'s scratch state) reads `select: 3 clips ..` and the finished note (`drag_note`) `select: 3 clips`; the
+// count is that same `crossing` call (a marquee never changes the timeline). An empty marquee says nothing. A Shift marquee
+// counts what its rectangle holds, not the set it adds to (owed NLE-MARQUEE-NOTE-ADDITIVE).
+
+impl Face {
+    /// STRIADRAGLIVEMARQUEE: `select: <n> clip(s)` for marquee `d` over `st`'s timeline; `None` when it crosses no clip.
+    fn drag_marquee_note(&self, st: &EditorState, d: &Drag) -> Option<String> {
+        let n = d.layout.crossing(&st.timeline, d.origin.0, d.origin.1, d.at.0, d.at.1).len();
+        if n == 0 {
+            return None;
+        }
+        Some(format!("select: {n} clip{}", if n == 1 { "" } else { "s" }))
     }
 }

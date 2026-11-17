@@ -4241,7 +4241,7 @@ fn striadragnote_trim_slip_slide_notes() {
     println!("striadragnote: trim in +3, out -2, slip +5, slide +5 on B");
 }
 
-/// A marquee selects and leaves no note; a slip -5 past B's source (SR760's gesture) refuses on the error row exactly as before (`drag:
+/// A marquee selects and leaves `select: 6 clips` (STRIADRAGLIVEMARQUEE SR9533); a slip -5 past B's source (SR760's gesture) refuses on the error row exactly as before (`drag:
 /// <EditError>`), with no note and no undo step.
 #[test]
 fn striadragnote_marquee_and_refusal_leave_no_note() {
@@ -4252,13 +4252,13 @@ fn striadragnote_marquee_and_refusal_leave_no_note() {
     face.on(&bandy::SMessage::BrowserMouseMove(1.0, 155.0, 0));
     face.on(&bandy::SMessage::BrowserButton { down: false, x: 1.0, y: 155.0, mods: 0, surface: 0 });
     assert_eq!(face.state.set.len(), 6, "the marquee selected (stria-view's `marquee:316:85:1:155`)");
-    assert_eq!((face.note.clone(), face.state.undo_depth(), &face.state.timeline), (None, 0, &tl));
+    assert_eq!((face.note.clone(), face.state.undo_depth(), &face.state.timeline), (Some("select: 6 clips".to_string()), 0, &tl)); // STRIADRAGLIVEMARQUEE (SR9533): a marquee notes its count
     let (mut face, _, tl) = nle3eslipface_pair();
     let (x, y) = l.point(0, 15);
     nle3eslipdrag_drag(&mut face, x, y, -40.0, bandy::MOD_CONTROL);
     assert_eq!(face.last_error.take(), Some(format!("drag: {}", EditError::OutOfSource)));
     assert_eq!((face.note.clone(), face.state.undo_depth(), &face.state.timeline), (None, 0, &tl));
-    println!("striadragnote: marquee -> no note; slip past the source -> drag: {}", EditError::OutOfSource);
+    println!("striadragnote: marquee -> select: 6 clips; slip past the source -> drag: {}", EditError::OutOfSource);
 }
 
 // ---- STRIADRAGLIVE (LEDGER SR9491): the live drag line (named tail block) ----
@@ -4297,7 +4297,7 @@ fn striadraglive_move_live_line_then_note() {
 
 /// A refused release, a cancel and a marquee leave no live line: on SR737's pair a Ctrl slip +40 px reads
 /// `slip: B by +00:00:00:05 ..`, released at -40 px it refuses `drag: <OutOfSource>` with no note; Escape mid-drag
-/// clears the line with the drag; a marquee shows nothing.
+/// clears the line with the drag; a marquee shows its count (SR9533).
 #[test]
 fn striadraglive_refusal_cancel_marquee_leave_nothing() {
     use timeline_core::EditError;
@@ -4317,10 +4317,10 @@ fn striadraglive_refusal_cancel_marquee_leave_nothing() {
     assert_eq!((face.dragging().is_none(), face.note.clone()), (true, None), "Escape drops the drag and its line");
     face.on(&bandy::SMessage::BrowserButton { down: true, x: 316.0, y: 85.0, mods: 0, surface: 0 });
     face.on(&bandy::SMessage::BrowserMouseMove(1.0, 155.0, 0));
-    assert_eq!(face.note, None, "a marquee shows nothing");
+    assert_eq!(face.note.as_deref(), Some("select: 6 clips .."), "a marquee shows its count"); // STRIADRAGLIVEMARQUEE (SR9533)
     face.on(&bandy::SMessage::BrowserButton { down: false, x: 1.0, y: 155.0, mods: 0, surface: 0 });
-    assert_eq!(face.note, None);
-    println!("striadraglive: slip +5 live, release at -5 -> drag: {}; Escape and a marquee leave nothing", EditError::OutOfSource);
+    assert_eq!(face.note.as_deref(), Some("select: 6 clips")); // STRIADRAGLIVEMARQUEE (SR9533)
+    println!("striadraglive: slip +5 live, release at -5 -> drag: {}; Escape leaves nothing; a marquee -> select: 6 clips ..", EditError::OutOfSource);
 }
 
 // ---- STRIADRAGLIVEDELTA (LEDGER SR9518): the live cross-row move's time distance (named tail block) ----
@@ -4348,4 +4348,42 @@ fn striadraglivedelta_cross_row_move_says_the_distance() {
     assert_eq!((face.last_error.clone(), face.note.as_deref(), face.state.undo_depth()), (None, Some("move: 1 clip to V2"), 1));
     assert_eq!(face.state.timeline.tracks[1].clips, vec![Clip::new(a, 0, 10, 17)]);
     println!("striadraglivedelta: V2 +5 -> (+00:00:00:05) ..; V2 -3 -> (-00:00:00:03) ..; row only -> none; release -> move: 1 clip to V2");
+}
+
+// ---- STRIADRAGLIVEMARQUEE (LEDGER SR9533): the marquee's clip count (named tail block) ----
+
+/// While a marquee is dragged the message row says how many clips it holds, by the release's own `Layout::crossing`,
+/// and nothing is selected yet: SR737's pair swept 316:85 -> 1:155 reads `select: 6 clips ..`, the release leaves
+/// `select: 6 clips` (no undo step, no error) and the trailing click keeps it; a sweep over V1's gap onto its third clip
+/// reads `select: 1 clip ..`; a sweep inside the gap that crosses no clip says nothing, live or released.
+#[test]
+fn striadraglivemarquee_marquee_counts_live_and_released() {
+    let (mut face, _, tl) = nle3eslipface_pair();
+    let set0 = face.state.set.clone();
+    face.on(&bandy::SMessage::BrowserButton { down: true, x: 316.0, y: 85.0, mods: 0, surface: 0 });
+    face.on(&bandy::SMessage::BrowserMouseMove(1.0, 155.0, 0));
+    assert_eq!(face.note.as_deref(), Some("select: 6 clips .."));
+    assert_eq!(face.message_text().as_deref(), Some("select: 6 clips .."));
+    assert_eq!((&face.state.set, face.state.undo_depth()), (&set0, 0), "nothing selected while the marquee is live");
+    face.on(&bandy::SMessage::BrowserButton { down: false, x: 1.0, y: 155.0, mods: 0, surface: 0 });
+    assert_eq!((face.last_error.clone(), face.note.as_deref(), face.state.set.len()), (None, Some("select: 6 clips"), 6));
+    assert_eq!((face.state.undo_depth(), &face.state.timeline), (0, &tl));
+    face.on(&bandy::SMessage::BrowserClick(1.0, 155.0, 0));
+    assert_eq!(face.note.as_deref(), Some("select: 6 clips"), "the trailing click keeps it");
+    let (mut face, _, _) = nle3eslipface_pair();
+    let l = face.layout();
+    let ((x0, y0), (x1, y1)) = (l.point(0, 22), l.point(0, 27));
+    face.on(&bandy::SMessage::BrowserButton { down: true, x: x0, y: y0, mods: 0, surface: 0 });
+    face.on(&bandy::SMessage::BrowserMouseMove(x1, y1, 0));
+    assert_eq!(face.note.as_deref(), Some("select: 1 clip .."));
+    face.on(&bandy::SMessage::BrowserButton { down: false, x: x1, y: y1, mods: 0, surface: 0 });
+    assert_eq!((face.note.as_deref(), face.state.set.clone()), (Some("select: 1 clip"), vec![(0, 2)]));
+    let (mut face, _, _) = nle3eslipface_pair();
+    let ((x0, y0), (x1, y1)) = (l.point(0, 21), l.point(0, 24));
+    face.on(&bandy::SMessage::BrowserButton { down: true, x: x0, y: y0, mods: 0, surface: 0 });
+    face.on(&bandy::SMessage::BrowserMouseMove(x1, y1, 0));
+    assert_eq!(face.note, None, "an empty marquee shows nothing");
+    face.on(&bandy::SMessage::BrowserButton { down: false, x: x1, y: y1, mods: 0, surface: 0 });
+    assert_eq!((face.note.clone(), face.last_error.clone()), (None, None), "and leaves nothing");
+    println!("striadraglivemarquee: sweep 316:85 -> 1:155 -> select: 6 clips .. then select: 6 clips; one clip -> select: 1 clip ..; empty -> none");
 }
