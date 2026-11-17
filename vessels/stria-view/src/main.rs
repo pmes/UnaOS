@@ -639,6 +639,7 @@ fn transport() -> TetraNode {
         button("marker-left", "Move Marker <"), button("marker-right", "Move Marker >"), // STRIAMARKERSTEP (SR9343): the playhead's marker one tick earlier / later, the playhead with it (ONE commit)
         button("marker-first", "Marker |<"), button("marker-last", "Marker >|"), // STRIAMARKEREDGE (SR9354): the playhead to the first / last marker (view words)
         button("fill-gap", "Fill Gap"), // STRIACLIPFILLGAP (SR9361): the selected clip's out edge on the next clip's start (THE `fill-gap` verb)
+        button("rows-up", "Rows Up"), button("rows-down", "Rows Down"), // STRIATRACKHEIGHTSCROLL (SR9356): the tracks band's first shown row one up / down (THE `rows-up` / `rows-down` verbs, view only)
         TetraNode::TextField { id: nle_face::HELP_FIELD.into(), placeholder: "find a key".into(), action: quartzite::tetra::TextAction::ConsoleInput, secret: false }, button("headers", "Hdr"), button("label", "Label"), button("loop", "Loop"), button("heal", "Heal"), button("through", "Through"), button("goto-sel", "Go Sel"), button("through-marks", "Thru Marks"), button("goto-edit", "Go Edit"), button("goto-redo", "Go Redo"), button("track-clear", "Clear Track"), button("goto-saved", "Go Saved"), button("changed", "Changed ?"), button("track-clear-after", "Clear After"), button("track-clear-before", "Clear Before"), button("help", "?"), // STRIAUNDOHISTORY (SR876): the undo history on the message line; NLE5DKEYSHELPBUTTON (SR765): the keys help overlay on / off (THE `help` verb, like `?`); STRIAAUDIOCROSSFADE (SR860): Xfade puts / takes the selected audio clip's head crossfade; STRIAXFADECURVEBUTTON (SR925): Curve swaps its curve linear / equal; STRIAHELPMORE (SR977): the help query field before it; STRIATRACKSTHREE (SR9038): the track header column on / off; STRIACLIPLABEL (SR9203): the selection's colour label stepped (THE `label` verb); STRIAPLAYLOOP (SR9253): the play loop on / off (THE `loop` verb); STRIACLIPHEAL (SR9261): the selected through edits healed (THE `heal` verb); STRIACLIPHEALMORE (SR9281): every clip on a through edit selected (THE `through` verb); STRIAGOTOSELECTION (SR9288): the playhead to the selection (THE `goto-sel` verb); STRIATHROUGHMARK (SR9299): the through edits' dashed ticks shown / hidden (THE `through-marks` verb); STRIAGOTOEDIT (SR9305): the playhead to where the last edit changed the timeline (THE `goto-edit` verb); STRIAGOTOREDO (SR9326): the playhead to where the next redo changes the timeline (THE `goto-redo` verb); STRIATRACKCLEAR (SR9321): the selected clip's track emptied (THE `track-clear` verb); STRIAGOTOSAVED (SR9344): the playhead to where the timeline differs from the saved one (THE `goto-saved` verb); STRIACHANGEDNOTE (SR9360): a note of how the timeline differs from the saved one (THE `changed` verb); STRIATRACKCLEARSIDE (SR9359): the selected clip's track cleared after / before the playhead (THE `track-clear-after` / `track-clear-before` verbs)
     ])
 }
@@ -5532,7 +5533,7 @@ mod striatrackheight_tests {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
         let n = ids.len();
-        assert_eq!(&ids[n - 4..], &["rows-".to_string(), "rows+".to_string(), "rows0".to_string(), "help".to_string()]);
+        assert_eq!(ids.iter().position(|i| i == "rows-").map(|k| &ids[k..k + 3]), Some(&["rows-".to_string(), "rows+".to_string(), "rows0".to_string()][..])); assert_eq!(ids[n - 1], "help"); // STRIATRACKHEIGHTSCROLL (SR9356): found by position (the scroll buttons now sit before help)
         assert_eq!(rows_json(&face), "");
         let errors = drive(&mut face, "rows+");
         assert!(errors.is_empty(), "{errors:?}");
@@ -6582,5 +6583,25 @@ mod striatrackclearside_tests {
         let n = ids.len();
         assert_eq!(&ids[n - 3..], &["track-clear-after".to_string(), "track-clear-before".to_string(), "help".to_string()]);
         println!("striatrackclearside: buttons {:?}", &ids[n - 3..]);
+
+// ---- STRIATRACKHEIGHTSCROLL (LEDGER SR9356): the two scroll buttons (named tail block) ----
+#[cfg(test)]
+mod striatrackheightscroll_tests {
+    use super::*;
+
+    /// `Rows Up` / `Rows Down` sit right before help and fire their VERBS words; on the default face every row fits, so
+    /// `--do rows-up` is refused by name and the view does not move.
+    #[test]
+    fn striatrackheightscroll_buttons() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
+        let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
+        let n = ids.len();
+        assert_eq!(&ids[n - 3..], &["rows-up".to_string(), "rows-down".to_string(), "help".to_string()]);
+        let errors = drive(&mut face, "rows-up");
+        assert_eq!((errors.len(), face.row0(), face.state.undo_depth(), face.dirty()), (1, 0, 0, false), "{errors:?}");
+        assert!(errors[0].contains("rows-up: the first track row is at the top"), "{errors:?}");
+        println!("striatrackheightscroll: buttons {:?}; rows-up -> {errors:?}", &ids[n - 3..]);
     }
 }
