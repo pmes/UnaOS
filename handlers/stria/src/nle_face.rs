@@ -3580,7 +3580,7 @@ impl Face {
             return Some(true);
         };
         self.state.seek(x);
-        self.marker_info_verb("marker-info")
+        self.marker_find_landed(x, &want, text) // STRIAMARKERFINDCOUNT (SR9623): the note gains the hit count (file tail)
     }
 }
 
@@ -3636,6 +3636,38 @@ impl Face {
             return Some(true);
         }
         self.state.seek(x);
-        self.marker_info_verb("marker-info")
+        self.marker_find_landed(x, &want, text) // STRIAMARKERFINDCOUNT (SR9623): the note gains the hit count (file tail)
+    }
+}
+
+// ---- STRIAMARKERFINDCOUNT (LEDGER SR9623): the find landings note k of n holding the text (named tail block) ----
+// After `marker-find-next` / `-prev` / `-first` / `-last` land (the four find words that move the playhead; the bare
+// `marker-find` moves nothing and already counts its hits), the `marker-info` note gains `, <k> of <n> holding '<text>'`:
+// n the markers inside the jump limit whose name holds the text, k the landed one's place among them. The hits are read
+// by calling SR9606's ONE walk `marker_find_walk` repeatedly from before tick 0 (no second filter, name test or limit).
+// The text is quoted as typed (trimmed), as the refusals quote it. View words: no undo step, not dirty.
+
+impl Face {
+    /// STRIAMARKERFINDCOUNT (SR9623): (k, n): n the hits of `want` (already ASCII lowercased) inside the jump limit, k the
+    /// 1-based place of the last hit at or before tick `at` (the landed marker's place when `at` is a hit).
+    fn marker_find_count(&self, want: &str, at: i64) -> (usize, usize) {
+        let (mut from, mut k, mut n) = (-1i64, 0usize, 0usize);
+        while let Some(x) = self.marker_find_walk(want, from, true) {
+            n += 1;
+            if x <= at {
+                k = n;
+            }
+            from = x;
+        }
+        (k, n)
+    }
+    /// STRIAMARKERFINDCOUNT (SR9623): the find words' landing note: THE `marker-info` note, then `, <k> of <n> holding '<text>'`.
+    fn marker_find_landed(&mut self, at: i64, want: &str, text: &str) -> Option<bool> {
+        let r = self.marker_info_verb("marker-info");
+        let (k, n) = self.marker_find_count(want, at);
+        if let Some(line) = self.note.as_mut() {
+            line.push_str(&format!(", {k} of {n} holding '{text}'"));
+        }
+        r
     }
 }

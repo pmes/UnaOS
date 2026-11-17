@@ -1223,7 +1223,7 @@ mod striamarkerfindnext_tests {
         let errors = drive(&mut face, "marker-find-next:scene");
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(face.state.playhead, 12);
-        assert_eq!(face.message_text().as_deref(), Some("marker-info: Scene A at 00:00:00:12, 1 of 2"));
+        assert_eq!(face.message_text().as_deref(), Some("marker-info: Scene A at 00:00:00:12, 1 of 2, 1 of 1 holding 'scene'"));
         assert_eq!(face.state.undo_depth(), depth);
         println!("striamarkerfindnext witness: {}", face.message_text().unwrap_or_default());
     }
@@ -1258,7 +1258,7 @@ mod striamarkerfindends_tests {
         let errors = drive(&mut face, "marker-find-last:scene");
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(face.state.playhead, 20);
-        assert_eq!(face.message_text().as_deref(), Some("marker-info: scene B at 00:00:00:20, 3 of 3"));
+        assert_eq!(face.message_text().as_deref(), Some("marker-info: scene B at 00:00:00:20, 3 of 3, 2 of 2 holding 'scene'"));
         assert_eq!(face.state.undo_depth(), depth);
         println!("striamarkerfindends witness: {}", face.message_text().unwrap_or_default());
     }

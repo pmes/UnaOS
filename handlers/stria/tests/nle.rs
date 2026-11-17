@@ -4645,10 +4645,10 @@ fn striamarkerfindnext_steps_both_ways() {
     f.state.seek(0);
     let (tl, depth, marks, sel, dirty) = (f.state.timeline.clone(), f.state.undo_depth(), f.marks(), f.state.selection, f.dirty());
     for (v, ph, note, err) in [
-        ("marker-find-next scene", 5, Some("marker-info: Scene A at 00:00:00:05, 1 of 4"), None),
-        ("marker-find-next scene", 20, Some("marker-info: scene B at 00:00:00:20, 3 of 4"), None),
+        ("marker-find-next scene", 5, Some("marker-info: Scene A at 00:00:00:05, 1 of 4, 1 of 2 holding 'scene'"), None),
+        ("marker-find-next scene", 20, Some("marker-info: scene B at 00:00:00:20, 3 of 4, 2 of 2 holding 'scene'"), None),
         ("marker-find-next scene", 20, None, Some("marker-find-next scene: no marker after 00:00:00:20 holds 'scene'")),
-        ("  marker-find-prev   SCENE  ", 5, Some("marker-info: Scene A at 00:00:00:05, 1 of 4"), None),
+        ("  marker-find-prev   SCENE  ", 5, Some("marker-info: Scene A at 00:00:00:05, 1 of 4, 1 of 2 holding 'SCENE'"), None),
         ("marker-find-prev SCENE", 5, None, Some("marker-find-prev SCENE: no marker before 00:00:00:05 holds 'SCENE'")),
     ] {
         let (_, _) = (f.note.take(), f.last_error.take());
@@ -4695,9 +4695,9 @@ fn striamarkerfindends_first_and_last() {
     f.state.seek(12);
     let (tl, depth, marks, sel, dirty) = (f.state.timeline.clone(), f.state.undo_depth(), f.marks(), f.state.selection, f.dirty());
     for (v, ph, note, err) in [
-        ("marker-find-first scene", 5, Some("marker-info: Scene A at 00:00:00:05, 1 of 4"), None),
+        ("marker-find-first scene", 5, Some("marker-info: Scene A at 00:00:00:05, 1 of 4, 1 of 2 holding 'scene'"), None),
         ("marker-find-first SCENE", 5, None, Some("marker-find-first SCENE: already on Scene A")),
-        ("  marker-find-last   scene  ", 20, Some("marker-info: scene B at 00:00:00:20, 3 of 4"), None),
+        ("  marker-find-last   scene  ", 20, Some("marker-info: scene B at 00:00:00:20, 3 of 4, 2 of 2 holding 'scene'"), None),
         ("marker-find-last scene", 20, None, Some("marker-find-last scene: already on scene B")),
         ("marker-find-first zzz", 20, None, Some("marker-find-first zzz: no marker holds 'zzz'")),
         ("marker-find-last late", 20, None, Some("marker-find-last late: no marker holds 'late'")),
@@ -4733,9 +4733,9 @@ fn striamarkerfindends_usage_and_guard() {
     assert!(f.verb("marker-find scene"));
     assert_eq!(f.note.take().as_deref(), Some("marker-find scene: 3 markers: Scene A at 00:00:00:05, scene B at 00:00:00:20, Late scene at 00:00:02:00"));
     assert!(f.verb("marker-find-prev scene"));
-    assert_eq!((f.state.playhead, f.note.take().as_deref()), (5, Some("marker-info: Scene A at 00:00:00:05, 1 of 4")));
+    assert_eq!((f.state.playhead, f.note.take().as_deref()), (5, Some("marker-info: Scene A at 00:00:00:05, 1 of 4, 1 of 2 holding 'scene'")));
     assert!(f.verb("marker-find-next scene"));
-    assert_eq!((f.state.playhead, f.note.take().as_deref()), (20, Some("marker-info: scene B at 00:00:00:20, 3 of 4")));
+    assert_eq!((f.state.playhead, f.note.take().as_deref()), (20, Some("marker-info: scene B at 00:00:00:20, 3 of 4, 2 of 2 holding 'scene'")));
     assert!(f.verb("marker-find-first scene"));
     assert_eq!(f.state.playhead, 5);
     assert!(f.verb("marker-find-last scene"));
@@ -4744,3 +4744,37 @@ fn striamarkerfindends_usage_and_guard() {
     println!("striamarkerfindends: bare refused, the five words each reach their own fn");
 }
 
+// ---- STRIAMARKERFINDCOUNT (LEDGER SR9623): the find landings note k of n holding the text (named tail block) ----
+
+/// The four landing find words append `, <k> of <n> holding '<text>'` to the marker-info note: n the markers inside the
+/// jump limit whose name holds the text (a marker past the end is not counted), k the landed one's place; the text is
+/// quoted as typed; a refusal leaves no note; the bare `marker-find` note is unchanged; no undo step, not dirty.
+#[test]
+fn striamarkerfindcount_k_of_n() {
+    let mut f = striamarkerjumpkeys_face();
+    f.state.timeline = f.state.timeline.mark(50, "Late scene").unwrap().mark(5, "Scene A").unwrap().mark(20, "scene B").unwrap().mark(15, "Other").unwrap().mark(12, "scene mid").unwrap();
+    f.state.seek(0);
+    let (tl, depth, marks, sel, dirty) = (f.state.timeline.clone(), f.state.undo_depth(), f.marks(), f.state.selection, f.dirty());
+    for (v, ph, note, err) in [
+        ("marker-find-next scene", 5, Some("marker-info: Scene A at 00:00:00:05, 1 of 5, 1 of 3 holding 'scene'"), None),
+        ("marker-find-next scene", 12, Some("marker-info: scene mid at 00:00:00:12, 2 of 5, 2 of 3 holding 'scene'"), None),
+        ("marker-find-last SCENE", 20, Some("marker-info: scene B at 00:00:00:20, 4 of 5, 3 of 3 holding 'SCENE'"), None),
+        ("marker-find-next scene", 20, None, Some("marker-find-next scene: no marker after 00:00:00:20 holds 'scene'")),
+        ("marker-find-prev scene", 12, Some("marker-info: scene mid at 00:00:00:12, 2 of 5, 2 of 3 holding 'scene'"), None),
+        ("marker-find-first scene", 5, Some("marker-info: Scene A at 00:00:00:05, 1 of 5, 1 of 3 holding 'scene'"), None),
+        ("marker-find-next  scene b ", 20, Some("marker-info: scene B at 00:00:00:20, 4 of 5, 1 of 1 holding 'scene b'"), None),
+        ("marker-find-first other", 15, Some("marker-info: Other at 00:00:00:15, 3 of 5, 1 of 1 holding 'other'"), None),
+    ] {
+        let (_, _) = (f.note.take(), f.last_error.take());
+        assert!(f.verb(v), "{v}");
+        assert_eq!(f.state.playhead, ph, "{v}");
+        assert_eq!(f.note.as_deref(), note, "{v}");
+        assert_eq!(f.last_error.as_deref(), err, "{v}");
+        assert_eq!((f.state.undo_depth(), f.dirty(), f.marks(), f.state.selection), (depth, dirty, marks, sel), "{v}");
+        assert_eq!(f.state.timeline, tl, "{v}");
+    }
+    f.note = None;
+    assert!(f.verb("marker-find scene"));
+    assert_eq!(f.note.take().as_deref(), Some("marker-find scene: 4 markers: Scene A at 00:00:00:05, scene mid at 00:00:00:12, scene B at 00:00:00:20, Late scene at 00:00:02:00"));
+    println!("striamarkerfindcount: the find landings note k of n holding the text");
+}
