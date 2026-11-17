@@ -390,6 +390,7 @@ pub const KEYS: &[(&str, &str)] = &[
     ("Ctrl+Shift+greater", "slide+10"),
     ("Meta+Shift+greater", "slide+10"),
     ("8", "opacity-"), ("9", "opacity+"), // STRIAOPACITYMORE (SR958): 8 / 9 (text keys) step the selection's opacity through the VERBS words
+    ("Ctrl+Alt+minus", "rows-"), ("Ctrl+Alt+equal", "rows+"), ("Ctrl+Alt+0", "rows0"), // STRIATRACKHEIGHTMORE (SR9308): the row height chords send SR9290's view words through `Face::verb`
     ("?", "help"), // NLE5DKEYSHELP (SR744): `?` (Shift+/, text) shows the keys help over the timeline band (file tail)
 ];
 /// The wheel delta one zoom step takes (the AppKit surface sends 3 per notch).
@@ -2607,6 +2608,7 @@ pub const HELP: &[(&str, &str)] = &[
     ("slide-10", "slide the clip 10 frames earlier"),
     ("slide+10", "slide the clip 10 frames later"),
     ("opacity-", "selection 10 % more transparent"), ("opacity+", "selection 10 % more opaque"), // STRIAOPACITYMORE (SR958)
+    ("rows-", "shorter track rows"), ("rows+", "taller track rows"), ("rows0", "track rows at the default height"), // STRIATRACKHEIGHTMORE (SR9308)
     ("help", "show / hide this help"),
 ];
 /// NLE5DKEYSHELP (SR744): the help's inset from the band's top and left (px).
@@ -3235,5 +3237,43 @@ mod striatrackheight_tests {
     fn striatrackheight_verbs_before_help() {
         let n = VERBS.len();
         assert_eq!(&VERBS[n - 4..], &["rows-", "rows+", "rows0", "help"]);
+    }
+}
+
+// ---- STRIATRACKHEIGHTMORE (LEDGER SR9308): the row height chords (named tail block) ----
+// `Ctrl+Alt+minus` / `Ctrl+Alt+equal` / `Ctrl+Alt+0` (KEYS, GTK's chord names) send SR9290's `rows-` / `rows+` / `rows0`: VERBS
+// words, so `Face::key` hands them to `Face::verb` (view state only: no undo step, not dirty). The help names them (HELP).
+// The clip label's place on a short row is timeline_core view's `Layout::label_baseline`.
+
+#[cfg(test)]
+mod striatrackheightmore_tests {
+    use super::*;
+
+    /// The chords step 40 -> 64 (clamped) -> 24 (clamped) -> 40 with no undo step and no dirt; as text they are not taken;
+    /// each chord is in its word's help row with the word's phrase.
+    #[test]
+    fn striatrackheightmore_chords_step_the_rows() {
+        let (tl, src) = synth_fixture();
+        let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let key = |f: &mut Face, k: &str| f.on(&SMessage::BrowserKey(k.into()));
+        assert!(key(&mut f, "Ctrl+Alt+equal"));
+        assert!(key(&mut f, "Ctrl+Alt+equal"));
+        assert_eq!(f.row_h(), 64);
+        for _ in 0..3 {
+            assert!(key(&mut f, "Ctrl+Alt+minus"));
+        }
+        assert_eq!(f.row_h(), 24);
+        assert!(key(&mut f, "Ctrl+Alt+0"));
+        assert_eq!(f.row_h(), ROW_H);
+        assert!(!f.on(&SMessage::BrowserText("Ctrl+Alt+0".into())), "a named chord is read from BrowserKey only");
+        assert_eq!((f.state.undo_depth(), f.dirty(), f.last_error.take()), (0, false, None));
+        let rows = help_rows();
+        for (k, w) in [("Ctrl+Alt+minus", "rows-"), ("Ctrl+Alt+equal", "rows+"), ("Ctrl+Alt+0", "rows0")] {
+            assert!(KEYS.contains(&(k, w)), "{k}");
+            let row = rows.iter().find(|r| r.0.split(" / ").any(|x| x == k)).expect("a help row");
+            assert_eq!(row.1, help_phrase(w));
+            assert_ne!(row.1, w, "{w}: a phrase, not the word");
+        }
+        println!("striatrackheightmore: chords + + - - - 0 -> {} px, help rows named", f.row_h());
     }
 }
