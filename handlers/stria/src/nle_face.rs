@@ -390,6 +390,7 @@ pub const KEYS: &[(&str, &str)] = &[
     ("Meta+Shift+greater", "slide+10"),
     ("8", "opacity-"), ("9", "opacity+"), // STRIAOPACITYMORE (SR958): 8 / 9 (text keys) step the selection's opacity through the VERBS words
     ("Ctrl+Shift+L", "track-lock"), ("Meta+Shift+L", "track-lock"), // STRIATRACKLOCKALL (SR9226): Ctrl / Cmd+Shift+L toggles the selected clip's track lock (the VERBS word)
+    ("F", "track-lock"), // STRIATRACKLOCKKERNEL (SR9241): F (text) toggles the selected clip's track lock, the kernel Player's EDIT_KEYS byte
     ("?", "help"), // NLE5DKEYSHELP (SR744): `?` (Shift+/, text) shows the keys help over the timeline band (file tail)
 ];
 /// The wheel delta one zoom step takes (the AppKit surface sends 3 per notch).
@@ -3190,19 +3191,10 @@ impl Face {
         match self.state.verb(v).unwrap_or(Err(EditError::NoTrack)) {
             Ok(()) => {
                 self.last_error = None;
-                self.note = Some(locked_line(&self.state.timeline));
+                self.note = Some(self.state.timeline.locked_line()); // STRIATRACKLOCKKERNEL (SR9241): the ONE wording is timeline_core's
             }
             Err(e) => self.last_error = Some(format!("track-lock: {e}")),
         }
         Some(true)
     }
-}
-
-/// STRIATRACKLOCKALL: the message row's list of locked tracks (`track-lock: V1 A1 locked`, `track-lock: no track locked`).
-pub fn locked_line(tl: &Timeline) -> String {
-    let names: Vec<String> = (0..tl.tracks.len())
-        .filter(|&t| tl.tracks[t].locked)
-        .map(|t| format!("{}{}", if tl.tracks[t].kind == timeline_core::Kind::Video { "V" } else { "A" }, tl.track_number(t).unwrap_or(1)))
-        .collect();
-    if names.is_empty() { "track-lock: no track locked".into() } else { format!("track-lock: {} locked", names.join(" ")) }
 }

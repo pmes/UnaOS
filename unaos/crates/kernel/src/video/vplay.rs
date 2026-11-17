@@ -1844,7 +1844,7 @@ static EDIT: crate::sync::Mutex<Option<Edit>> = crate::sync::Mutex::new(None);
 /// to the playhead (the host face's meanings; Space and the arrows stay the Player's transport); NLE6KEYSLABELS (B968):
 /// `+` / `=` zoom in, `-` zoom out, `0` the default zoom (the host's `KEYS` + / = / -); KERNELSIZEKEY (rmbp-ledger B994):
 /// `f` the selected clip's reel's size policy (its fit), cycled (`size`: letterbox -> fill -> stretch -> adopt).
-const EDIT_KEYS: [(u8, &str); 18] = [
+const EDIT_KEYS: [(u8, &str); 19] = [
     (b's', "split"),
     (b'x', "delete"),
     (0x7F, "delete"),
@@ -1863,6 +1863,7 @@ const EDIT_KEYS: [(u8, &str); 18] = [
     (b'-', "zoom-"),
     (b'0', "zoom0"),
     (b'f', "size"),
+    (b'F', "track-lock"), // STRIATRACKLOCKKERNEL (SR9241): Shift+f toggles the shown clip's track lock (file tail)
 ];
 
 /// The EDL job's open: a fresh EDL (or another path) seeds the Player's editor state; the same path keeps it (a restart
@@ -1918,7 +1919,7 @@ pub fn edit_key(path: &str, b: u8, ms: u64) -> Option<u64> {
         }
         let before = st.timeline.clone();
         match st.verb(verb) {
-            Some(Ok(())) if st.timeline != before => edit_size_note(st, verb, at), // KERNELSIZEKEY (rmbp-ledger B994): the reel and its new size policy (file tail)
+            Some(Ok(())) if st.timeline != before => { edit_size_note(st, verb, at); edit_lock_note(st, verb, at); } // KERNELSIZEKEY (rmbp-ledger B994): the reel and its new size policy (file tail); STRIATRACKLOCKKERNEL (SR9241): the locked tracks (file tail)
             Some(Ok(())) => {
                 serial_println!("[nle] edit {} at={} unchanged", verb, at);
                 return None;
@@ -2686,4 +2687,21 @@ fn mix_what(tl: &timeline_core::Timeline, s: &timeline_core::schedule::Step) -> 
 /// STRIAOPACITYNEXT: the refusal line's subject and tail for [`EdlReport::mix_what`].
 fn refuse_words(what: &str) -> (&'static str, &'static str) {
     if what == "opacity" { ("opacity", "; the top clip shows opaque") } else { ("transition", "") }
+}
+
+// ── STRIATRACKLOCKKERNEL (LEDGER SR9241): the lock key and its line (named tail block) ─────────────────────────────────
+// handlers.md NLE-TRACK-LOCK-KEY-KERNEL / -NOTE-KERNEL. `F` (Shift+f) in [`EDIT_KEYS`] names timeline_core's bare
+// `track-lock` (`EditorState::verb`'s ONE dispatch): [`edit_key`] selects the shown clip ([`shown_clip`], the top video
+// track's clip at the playhead), so the key toggles THAT track's lock; no clip there is the existing refusal line. A lock
+// changes no picture or sound and rides the EDL's `* UNA LOCK` line through the ONE writer ([`edit_save`]). After the
+// change the Player prints timeline_core's ONE locked-tracks wording (`Timeline::locked_line`, the host face's note):
+// `[nle] edit track-lock: V1 locked at=<tick>` / `[nle] edit track-lock: no track locked at=<tick>` (before the save line).
+
+/// STRIATRACKLOCKKERNEL: after `track-lock` changed the timeline, the locked tracks (`Timeline::locked_line`). Any other
+/// verb: nothing.
+fn edit_lock_note(st: &timeline_core::editor::EditorState, verb: &str, at: i64) {
+    if verb != "track-lock" {
+        return;
+    }
+    serial_println!("[nle] edit {} at={}", st.timeline.locked_line(), at);
 }
