@@ -305,7 +305,7 @@ impl EditorState {
 /// NLE6KEYSLABELS (rmbp-ledger B968): `zoom0` puts the zoom back to [`ZOOM_DEFAULT`] (the kernel's `0` key).
 impl EditorState {
     pub fn verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
-        let ph = self.playhead; if let Some(r) = self.size_verb(v) { return Some(r); } if let Some(r) = self.look_verb(v) { return Some(r); } if let Some(r) = self.marker_verb(v) { return Some(r); } if let Some(r) = self.jump_verb(v) { return Some(r); } if let Some(r) = self.marker_style_verb(v) { return Some(r); } if let Some(r) = self.marker_clips_verb(v) { return Some(r); } if let Some(r) = self.marker_selection_verb(v) { return Some(r); } if let Some(r) = self.marker_at_marks_verb(v) { return Some(r); } // STRIAMARKERMARKS (SR9458): `marker-at-marks` (file tail); STRIAMARKERSELECTION (SR9418): `marker-selection` (file tail); STRIAMARKERCLIPS (SR9396): `marker-clips` (file tail); STRIAMARKERJUMPKEYSNEXT (SR984): `marker colour` / `marker range` (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` (file tail); NLESIZEPOLICYUI (SR402): the `size` words (file tail)
+        let ph = self.playhead; if let Some(r) = self.size_verb(v) { return Some(r); } if let Some(r) = self.look_verb(v) { return Some(r); } if let Some(r) = self.marker_verb(v) { return Some(r); } if let Some(r) = self.jump_verb(v) { return Some(r); } if let Some(r) = self.marker_style_verb(v) { return Some(r); } if let Some(r) = self.marker_clips_verb(v) { return Some(r); } if let Some(r) = self.marker_selection_verb(v) { return Some(r); } if let Some(r) = self.marker_at_marks_verb(v) { return Some(r); } if let Some(r) = self.marker_snap_verb(v) { return Some(r); } // STRIAMARKERSNAP (SR9477): `marker-snap` (file tail); STRIAMARKERMARKS (SR9458): `marker-at-marks` (file tail); STRIAMARKERSELECTION (SR9418): `marker-selection` (file tail); STRIAMARKERCLIPS (SR9396): `marker-clips` (file tail); STRIAMARKERJUMPKEYSNEXT (SR984): `marker colour` / `marker range` (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` (file tail); NLESIZEPOLICYUI (SR402): the `size` words (file tail)
         Some(match v {
             "prev" => {
                 self.nudge(-1);
@@ -1611,5 +1611,125 @@ mod striamarkermarks_tests {
         assert_eq!(s.timeline.marker_at(5).map(|m| m.name.as_str()), Some("M2"));
         assert_eq!(s.undo_depth(), 4);
         assert!(!marker_at_marks_word("marker marks") && !marker_at_marks_word("marker-marks") && marker_at_marks_word(" marker-at-marks "));
+    }
+}
+
+// ---- STRIAMARKERSNAP (LEDGER SR9477): marker-snap moves markers onto the nearest clip edge (named tail block) ----
+// `marker-snap` moves every marker within one second (inclusive; `Timeline::fps`, 25 ticks when the rate is not an
+// integer, as the ruler and the face's clock read it) of a clip edge (THE edge walk `jump_targets(Jump::Cut)`, every
+// clip's at / end on any track) onto the nearest edge (a tie: the earlier, as `view::snap_to`). The cut has no marker move
+// op, so each move is THE delete op `Timeline::unmark` then THE mark op `Timeline::mark` (keeping the name), the style
+// put back through `colour_marker` / `range_marker` when it is not the default; all on ONE working value, ONE `commit`.
+// A marker on an edge stays; an edge already holding a marker (one on it, or an earlier one that landed) leaves the
+// later marker where it is. Nothing moved (no marker, or none can move) refuses `EditError::Marker` with no commit.
+
+/// STRIAMARKERSNAP (SR9477): `marker-snap` (trimmed).
+pub fn marker_snap_word(v: &str) -> bool {
+    v.trim() == "marker-snap"
+}
+
+impl EditorState {
+    /// STRIAMARKERSNAP (SR9477): every marker within one second of a clip edge onto the nearest free one: ONE commit,
+    /// the count moved. Refused: nothing to move (`Marker`), with no commit.
+    pub fn marker_snap(&mut self) -> Result<usize, EditError> {
+        let edges = self.jump_targets(Jump::Cut);
+        let reach = i64::from(self.timeline.fps().unwrap_or(25).max(1));
+        let mut tl = self.timeline.clone();
+        let mut n = 0usize;
+        for m in &self.timeline.markers {
+            let Some(to) = edges.iter().copied().filter(|&e| (e - m.at).abs() <= reach).min_by_key(|&e| (e - m.at).abs()) else {
+                continue;
+            };
+            if to == m.at || tl.marker_at(to).is_some() {
+                continue;
+            }
+            tl = tl.unmark(m.at).ok_or(EditError::Marker)?.mark(to, &m.name)?;
+            if m.colour != 0 {
+                tl = tl.colour_marker(to, m.colour).ok_or(EditError::Marker)?;
+            }
+            if m.len != 0 {
+                tl = tl.range_marker(to, m.len).ok_or(EditError::Marker)?;
+            }
+            n += 1;
+        }
+        if n == 0 {
+            return Err(EditError::Marker);
+        }
+        self.commit(tl);
+        Ok(n)
+    }
+    /// STRIAMARKERSNAP (SR9477): the word of [`EditorState::verb`]; `None` for any other word.
+    fn marker_snap_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
+        if !marker_snap_word(v) {
+            return None;
+        }
+        Some(self.marker_snap().map(|_| ()))
+    }
+}
+
+#[cfg(test)]
+mod striamarkersnap_tests {
+    use super::*;
+    use crate::{Clip, Kind, Timeline};
+
+    fn st() -> EditorState {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 100);
+        tl.add_track(Kind::Video);
+        tl.add_track(Kind::Audio);
+        tl.tracks[0].clips = alloc::vec![Clip::new(a, 0, 40, 0)];
+        tl.tracks[1].clips = alloc::vec![Clip::new(a, 0, 10, 50)];
+        EditorState::new(tl)
+    }
+
+    fn ticks(s: &EditorState) -> Vec<i64> {
+        s.timeline.markers.iter().map(|m| m.at).collect()
+    }
+
+    /// STRIAMARKERSNAP M3: edges 0 / 40 / 50 / 60 at 25 fps: A@4 (red, 3 long) lands on 0 keeping name and style, B@40
+    /// stays, C@57 lands on 60, D@100 (40 ticks off) stays; one undo step; again refuses with no commit; undo restores.
+    #[test]
+    fn striamarkersnap_moves_within_a_second_keeping_style() {
+        let mut s = st();
+        s.timeline = s.timeline.mark(4, "A").unwrap().colour_marker(4, 1).unwrap().range_marker(4, 3).unwrap();
+        s.timeline = s.timeline.mark(40, "B").unwrap().mark(57, "C").unwrap().mark(100, "D").unwrap();
+        let tl0 = s.timeline.clone();
+        assert_eq!(s.verb("marker-snap"), Some(Ok(())));
+        assert_eq!(ticks(&s), alloc::vec![0, 40, 60, 100]);
+        let a = s.timeline.marker_at(0).expect("A on 0");
+        assert_eq!((a.name.as_str(), a.colour, a.len), ("A", 1, 3));
+        assert_eq!(s.timeline.marker_at(60).map(|m| m.name.as_str()), Some("C"));
+        assert_eq!(s.timeline.validate(), Ok(()));
+        assert_eq!(s.undo_depth(), 1);
+        assert_eq!(s.verb("marker-snap"), Some(Err(EditError::Marker)));
+        assert_eq!(s.undo_depth(), 1, "a refusal commits nothing");
+        s.undo();
+        assert_eq!(s.timeline, tl0);
+    }
+
+    /// STRIAMARKERSNAP M3: 36 and 44 both reach 40: the earlier wins, the later stays; 45 between 40 and 50 takes the
+    /// earlier edge; no marker refuses; a non-integer rate reaches 25 ticks (65 lands on 40, 66 alone does not).
+    #[test]
+    fn striamarkersnap_collision_tie_and_refusals() {
+        let mut s = st();
+        assert_eq!(s.marker_snap(), Err(EditError::Marker));
+        assert_eq!(s.undo_depth(), 0);
+        s.timeline = s.timeline.mark(36, "E").unwrap().mark(44, "L").unwrap();
+        assert_eq!(s.marker_snap(), Ok(1));
+        assert_eq!(ticks(&s), alloc::vec![40, 44]);
+        assert_eq!(s.timeline.marker_at(40).map(|m| m.name.as_str()), Some("E"));
+        let mut t = st();
+        t.timeline = t.timeline.mark(45, "T").unwrap();
+        assert_eq!(t.marker_snap(), Ok(1));
+        assert_eq!(ticks(&t), alloc::vec![40]);
+        let mut r = st();
+        r.timeline.tracks[1].clips.clear();
+        r.timeline.tb = crate::Timebase { num: 1001, den: 30000 };
+        r.timeline = r.timeline.mark(66, "F").unwrap();
+        assert_eq!(r.marker_snap(), Err(EditError::Marker), "26 ticks off");
+        r.timeline = r.timeline.mark(65, "N").unwrap();
+        assert_eq!(r.marker_snap(), Ok(1));
+        assert_eq!(ticks(&r), alloc::vec![40, 66]);
+        assert!(!marker_snap_word("marker snap") && marker_snap_word(" marker-snap "));
     }
 }

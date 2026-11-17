@@ -525,6 +525,7 @@ fn transport() -> TetraNode {
         button("marker-clips", "Mark Clips"), // STRIAMARKERCLIPS (SR9396): a marker at every unmarked clip start on the target track (THE `marker-clips` verb)
         button("marker-selection", "Mark Selected"), // STRIAMARKERSELECTION (SR9418): a marker at every unmarked selected clip start (THE `marker-selection` verb)
         button("marker-at-marks", "Mark In/Out"), // STRIAMARKERMARKS (SR9458): a marker at the in mark and at the out mark where there is none (THE `marker-at-marks` verb)
+        button("marker-snap", "Snap Markers"), // STRIAMARKERSNAP (SR9477): every marker within one second of a clip edge onto the nearest free one (THE `marker-snap` verb)
         button("help", "?"), // NLE5DKEYSHELPBUTTON (SR765): the keys help overlay on / off (THE `help` verb, like `?`)
     ])
 }
