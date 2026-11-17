@@ -1450,6 +1450,7 @@ pub fn stack_step(tl: &Timeline, t: i64, idx: &dyn SourceIndex) -> Result<Option
         Err(e) if video_step(tl, t, &AnyFrame).is_some_and(|s| s.layers() > 2) => Err(e),
         Err(_) => Ok(None),
     }
+}
 // ---- STRIAMARKSELECTION (LEDGER SR9272): the shown clip for the mark words (named tail block) ----
 // The editor's `mark-clip` word marks the clip the picture shows at the playhead: THE one pick ([`top`]), read through this
 // crate-visible door (sibling branches make `top` itself pub: the fold may call it directly and drop this wrapper).

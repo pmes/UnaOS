@@ -21555,7 +21555,7 @@ fn striasnapshotpick_face_words_keys_help() {
         assert_ne!(row.1, w, "{w}: a phrase, not the word");
     }
     println!("striasnapshotpick: bare keep snap-1, Ctrl+Shift+S snap-2, Meta+Shift+R restores snap-2; help rows for both chords");
-
+}
 // ---- STRIACROPMARKS (LEDGER SR9275): `crop-marks` on the transport and the trim / crop chords (named tail block) ----
 
 /// `crop-marks` is a VERBS word right before `help`; with marks 5..15 the chord `Ctrl+Shift+T` crops every track to
@@ -21595,6 +21595,7 @@ fn striacropmarks_face_word_and_chords() {
         assert_ne!(row.1, w, "{w}: a phrase, not the word");
     }
     println!("striacropmarks face: marks 5..15 -> A[18,23)@5 B[0,5)@10, A@25 lifted; chords Ctrl+t / Ctrl+Shift+T");
+}
 // ---- STRIADRAGPREVIEWCOST (LEDGER SR9282): the drag's preview reads the one cached view (named tail block) ----
 
 /// synth_fixture (B[0,10)@10 on V1): an Alt-press (no snap) on B's body, then moves: the paint's preview rebuilds its
@@ -21640,7 +21641,7 @@ fn striadragpreviewcost_drag_preview_one_view_per_change() {
     assert_eq!(face.last_error.take(), None);
     paint_all(&mut face, 4);
     println!("striadragpreviewcost: preview views 1 (press) -> 2 (delta 2, three paints, a same-delta move) -> 3 (delta 3) -> 4 (release)");
-
+}
 // ---- STRIAPLAYAROUND (LEDGER SR9278): the bounded play-around and its return (named tail block) ----
 
 /// The synth fixture (25 fps, end 35) with the playhead at `at`, on the face.
@@ -21717,7 +21718,7 @@ fn striaplayaround_play_cancels_the_return() {
     assert!(!f.tick());
     assert_eq!(f.state.playhead, at, "paused where it was, no return");
     println!("striaplayaround: play at {at} -> paused there");
-
+}
 // ---- STRIAGAINRANGE (LEDGER SR9284): a differing set names its range (named tail block) ----
 // A click gains V1's B alone; a shift-click adds A1's A to NLE2c's set; `gain+` steps both by their own gains and the line
 // names the range; `fade-both 3` then a bare `fade-in` off A1 leaves the fade-ins unequal: `fade-in 3..5, fade-out 3`.
@@ -21747,7 +21748,7 @@ fn striagainrange_set_range_line() {
     assert_eq!(f(&face), vec![vec![(0, 0), (5, 3), (0, 0)], vec![(0, 0), (0, 0), (3, 3)]], "B faded to the playhead, A1 skipped");
     assert_eq!(face.last_error.take().as_deref(), Some("fade-in 3..5, fade-out 3 on 2 clips"));
     assert_eq!(face.state.undo_depth(), 4, "one undo step per word");
-
+}
 // ---- STRIAEXTRACTKEYS (LEDGER SR9280): Alt+; / Alt+' fire `lift-marks` / `extract-marks`, with help rows (named tail block) ----
 
 /// On the fixture marked 5..15, `BrowserKey("Alt+semicolon")` is taken and equals `Timeline::lift_range(5, 15)` as ONE undo
@@ -21775,7 +21776,7 @@ fn striaextractkeys_alt_chords_fire_the_range_words() {
         assert_ne!(help_phrase(a), a, "{a} has a phrase");
     }
     println!("striaextractkeys: Alt+semicolon -> lift-marks, Alt+apostrophe -> extract-marks, help rows for both");
-
+}
 // ---- STRIACLIPSWAPSYNC (LEDGER SR9279): the sync swap word moves the mirroring track too (named tail block) ----
 
 /// On the fixture (V1 and A1 hold the same clips) the selected B[0,10)@10 on V1 swaps past A[23,33)@25 on BOTH tracks
@@ -21795,6 +21796,7 @@ fn striaclipswapsync_face_word_moves_both_tracks() {
     assert!(face.verb("undo"));
     assert_eq!(face.state.timeline, tl0);
     println!("striaclipswapsync: swap-next sync moved B to 25 on V1 and A1");
+}
 // ---- STRIAREPLACEKEYS (LEDGER SR9285): a replaced clip's opacity points keep their timeline ticks (named tail block) ----
 
 /// V1's A clip (13..23 at 0) keyed at A's source 15:0 / 20:100, B loaded at 30: the face's `replace` shows the same curve
@@ -21827,6 +21829,7 @@ fn striareplacekeys_face_keyed_clip_keeps_its_curve() {
     assert_eq!(face.last_error.as_deref(), Some(format!("replace: {}", EditError::OpacityKey).as_str()));
     assert_eq!(face.state.timeline, tl1);
     println!("striareplacekeys: B at 30 -> points 32:0 / 37:100, curve kept; a point at -8 -> {}", EditError::OpacityKey);
+}
 // ---- STRIACLIPHEALMORE (LEDGER SR9281): the heal chord, its help row and the `through` view word (named tail block) ----
 
 /// `Alt+h` (GTK's `BrowserKey`, no text) heals a selected split pair through the `heal` word; a bare `h` is not taken; the
@@ -21860,7 +21863,7 @@ fn striacliphealmore_face_key_and_through() {
     assert!(face.verb("through"));
     assert_eq!((face.message_text().as_deref(), face.state.selection), (Some("through edits: 0 clips"), None));
     println!("striacliphealmore: through -> 2 clips, Alt+h heals them, then through -> 0 clips");
-
+}
 // ---- STRIAGOTOSELECTION (LEDGER SR9288): the goto-sel word, its note and its refusals (named tail block) ----
 
 /// `goto-sel` is the VERBS word right before `help`; with nothing selected it is refused by name and the playhead stays;
@@ -21883,7 +21886,7 @@ fn striagotoselection_word_note_and_refusals() {
     assert!(face.verb("goto-sel up"));
     assert_eq!(face.last_error.take().as_deref(), Some(GOTO_SEL_USAGE));
     println!("striagotoselection: goto-sel end -> 00:00:01:10 (tick 35)");
-
+}
 // ---- STRIAMOVETOPLAYHEAD (LEDGER SR9287): `move-here` on the transport (named tail block) ----
 
 /// `move-here` is the VERBS word right before `help`; with nothing selected the face takes it and names the editor's
@@ -22003,7 +22006,7 @@ fn striaplayaroundmore_alt_a_fires_the_word() {
     assert_eq!(row.1, help_phrase("play-around"));
     assert_ne!(row.1, "play-around", "a phrase, not the word");
     println!("striaplayaroundmore: Alt+a -> play-around, help {:?}", row);
-
+}
 // ---- STRIAGAPWORDS (LEDGER SR9289): the gap words through the face (named tail block) ----
 
 /// The synth fixture's V1 has a gap 20..25: `gap-next` takes the playhead there with no error and no undo step,
@@ -22104,7 +22107,7 @@ fn striathroughmark_face_word() {
     assert_eq!(face.message_text().as_deref(), Some("through marks: off"));
     assert_eq!(face.paint_role(Role::Whole), before, "off: the first paint byte for byte");
     println!("striathroughmark: through-marks on -> paint differs, off -> the same bytes; undo depth {depth}");
-
+}
 // ---- STRIASELECTSHORT (LEDGER SR9296): the flash-frame words on the face, their note (named tail block) ----
 
 /// On the synth fixture (V1 and A1: three 10-tick clips, the gap 20..25): a typed `select-gaps-short 6` moves the playhead
@@ -22162,7 +22165,7 @@ fn striaswapsynckeys_shift_chords_fire_sync_and_help() {
         assert_ne!(help_phrase(w), w, "{w} has a phrase");
     }
     println!("striaswapsynckeys: Ctrl+Alt+Shift+Right -> @25 on V1 and A1, Ctrl+Alt+Shift+Left back, help rows named");
-
+}
 // ---- STRIAMATCHATTRS (LEDGER SR9295): the match-attrs word on the transport (named tail block) ----
 
 /// `match-attrs` is a VERBS word before `help`; with one clip selected the face takes it and names the refusal
@@ -22182,7 +22185,7 @@ fn striamatchattrs_button_and_refusal() {
     assert!(face.verb("match-attrs"));
     assert_eq!((face.last_error.take(), face.state.undo_depth()), (None, d0));
     println!("striamatchattrs: one selected refused by name; two equal clips commit nothing");
-
+}
 // ---- STRIADURATIONFACE (LEDGER SR9302): the duration words and the length note on the face (named tail block) ----
 
 /// `duration-` / `duration+` are VERBS words before `help`; with B[0,10)@10 selected a bare `duration` is a read (the
@@ -22207,6 +22210,7 @@ fn striadurationface_face_note_and_steps() {
     assert_eq!(face.state.undo_depth(), d0 + 1);
     assert_eq!(face.state.selected().map(|c| (c.src_out, c.end())), Some((11, 21)));
     println!("striadurationface: bare duration a read; duration+ -> 11");
+}
 // ---- STRIAJUMPREFUSE (LEDGER SR9303): a still jump says why on the face's message row (named tail block) ----
 
 /// At either end of `synth_fixture` (edges 0..35, no markers) each of the four jump words, by button word or by key,
@@ -22232,7 +22236,7 @@ fn striajumprefuse_still_jumps_say_why() {
     assert_eq!(f.state.undo_depth(), 0, "a jump is not an undo step");
     assert!(!f.dirty(), "a jump does not dirty the document");
     println!("striajumprefuse: cut- / marker- / marker+ at 0 and cut+ at 35 word why; success unchanged");
-
+}
 // ---- STRIAALIGNCLIPS (LEDGER SR9306): the align words on the face (named tail block) ----
 
 /// `align-start` / `align-end` are VERBS words before `help`; on the synth fixture with A1's middle clip lifted, A1's
@@ -22262,7 +22266,7 @@ fn striaalignclips_face_words() {
     assert!(face.verb("align-start"));
     assert_eq!(face.last_error.take().as_deref(), Some("align-start: align needs the primary clip and a selected clip on another track"));
     println!("striaalignclips: A1 clip at 10 after align-start; align-end no step; one selected refused");
-
+}
 // ---- STRIAGOTOEDIT (LEDGER SR9305): `goto-edit` on the face, its note and its refusal (named tail block) ----
 /// `goto-edit` is a VERBS word before `help`; a fresh face refuses it by name; after a split at 16 and a seek to 0 it
 /// puts the playhead on 16, the note reads `goto-edit: 00:00:00:16 (tick 16)` at 25 fps, and the document's dirty

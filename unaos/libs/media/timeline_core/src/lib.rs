@@ -6791,7 +6791,8 @@ impl Timeline {
         t.clips.remove(idx + 1);
         tl.validate()?;
         Ok(tl)
-
+    }
+}
 // ---- STRIACROPMARKS (LEDGER SR9275): every clip cropped to the export marks (named tail block) ----
 // NLE-TRIM-MARKS-LIFT. The parent's `Timeline::trim_to_marks` over every clip (its `NoClip`, "no edge moved", is the
 // unchanged value), then on THAT working value every clip lying wholly outside the marks (ending at or before the in
@@ -6822,7 +6823,8 @@ impl Timeline {
             return if trimmed { Ok(tl) } else { Err(EditError::NoClip) };
         }
         tl.lift_many(&picks)
-
+    }
+}
 // ---- STRIAEXTRACTKEYS (LEDGER SR9280): the transitions and audio crossfades wholly inside a lifted range dropped (named tail block) ----
 // A join whose cut lies strictly inside `a..b` and whose whole span `at..at + dur` stays inside joins two clips the range
 // lift removes, so it has nothing left to join: `lift_range` drops it (and every explicit audio crossfade of the same
@@ -6846,7 +6848,10 @@ impl Timeline {
         }
         for (k, at) in audio {
             tl = tl.remove_audio_xfade(k, at)?;
-
+        }
+        Ok(tl)
+    }
+}
 // ---- STRIACLIPSWAPSYNC (LEDGER SR9279): the swap carries the mirroring clips of every other track (named tail block) ----
 // `swap_runs_sync` swaps runs `lo..mid` / `mid..hi` of `track` AND, on every other track, the clips that MIRROR them (the
 // same `at` and `end()` for the run and the neighbour it passes, consecutive indices); a track that mirrors only part
@@ -6906,7 +6911,8 @@ impl Timeline {
         let through = b.at == cut && b.src_in == a.src_out && a.fade_out == 0 && b.fade_in == 0 && rest;
         let carried = tr.transitions.iter().any(|x| x.at == cut) || self.crossfade_at(track, idx + 1).is_some();
         through && !carried
-
+    }
+}
 // ---- STRIACLIPDURATION (LEDGER SR9286): every picked clip's length set exactly by its out edge (named tail block) ----
 // `set_duration` moves each picked clip's OUT edge to `src_in + len` through THE trim-out op (`trim_out`, or with
 // `ripple` `ripple_trim_out`, so what follows on its track moves) on ONE running value. Neither op reorders clips, so the
@@ -6928,7 +6934,9 @@ impl Timeline {
             let out = c.src_in + len;
             tl = if ripple { tl.ripple_trim_out(track, idx, out)? } else { tl.trim_out(track, idx, out)? };
         }
-
+        Ok(tl)
+    }
+}
 // ---- STRIAGAPWORDS (LEDGER SR9289): the gaps of a track and the one-gap close (named tail block) ----
 // A GAP of a track is a span `(a, b)` no clip covers, `b` a clip's start and `a` the end of the clip before it (0 for the
 // leading gap), `a < b`; the ticks past the track's last clip are no gap. `track_gaps` is the one scan, `gap_at` reads it.
@@ -6970,19 +6978,7 @@ impl Timeline {
         self.move_riding(&picks, a - b)
     }
 
-    /// STRIAGAPWORDS: `picks` moved by `delta` as ONE [`Timeline::move_many`] on the value with every transition and
-    /// explicit audio crossfade set aside, then carried back by `retarget_transitions` against `self` and validated.
-    fn move_riding(&self, picks: &[(usize, usize)], delta: i64) -> Result<Timeline, EditError> {
-        let mut bare = self.clone();
-        for tr in &mut bare.tracks {
-            tr.transitions.clear();
-        }
-        bare.audio_xfades.clear();
-        let mut tl = bare.move_many(picks, delta)?;
-        tl.retarget_transitions(self)?;
-        tl.validate()?;
-        Ok(tl)
-
+}
 // ---- STRIASELECTSHORT (LEDGER SR9296): the short clips, the short gaps and the track label (named tail block) ----
 // The flash-frame finders the editor's `select-short` / `select-gaps-short` view words read. A clip is short when its
 // `len()` is under `n`; a gap is the span `clips[i].end()..clips[i + 1].at` between two clips of ONE track (not before the
@@ -7018,13 +7014,7 @@ impl Timeline {
         let g = after.or_else(|| gaps.iter().copied().min_by_key(|g| (g.0, g.1)))?;
         Some((g.1, g.0, g.2))
     }
-    /// STRIASELECTSHORT: the track's channel name, its kind letter and [`Timeline::track_number`] (`V1`, `A2`); `"-"` for
-    /// no such track.
-    pub fn track_label(&self, track: usize) -> String {
-        match (self.tracks.get(track), self.track_number(track)) {
-            (Some(tr), Some(n)) => alloc::format!("{}{n}", if tr.kind == Kind::Video { "V" } else { "A" }),
-            _ => String::from("-"),
-        }
+}
 // ---- STRIASWAPSYNCKEYS (LEDGER SR9297): the sync swap judges pins without the transitions that ride (named tail block) ----
 // Inside `swap_runs_sync` a carried video transition can land on a tick where a not-yet-swapped audio mirror has a cut of
 // the same sources (equal runs of one source): `crossfade_of` pairs by tick and source, so the audio swap would be pinned
@@ -7061,7 +7051,9 @@ impl Timeline {
             tl.tracks[v].transitions = self.tracks[v].transitions.clone();
         }
         tl.validate().map_err(|_| EditError::Swap)?;
-
+        Ok(tl)
+    }
+}
 // ---- STRIAMATCHATTRS (LEDGER SR9295): the primary clip's look and level onto the other selected clips (named tail block) ----
 // `match-attrs [gain|fades|opacity]` (editor.rs) copies the attribute families of one clip onto others, each target
 // through the family's own op on ONE working value: `set_gain` (gain_cdb), `set_fades` (fade_in, fade_out),
@@ -7119,7 +7111,9 @@ impl Timeline {
         if f.opacity && !f.gain && !f.fades && !video {
             return Err(EditError::Match);
         }
-
+        Ok(tl)
+    }
+}
 // ---- STRIAMOVESETCARRY (LEDGER SR9301): a moved set rides the joins between its own clips (named tail block) ----
 // `move_pair`'s recipe over any pick list: a bare copy (every transition and explicit audio crossfade cleared), ONE
 // `move_many` transaction, ONE `retarget_transitions` against the original (source edges), then `validate`. A join whose
@@ -7140,7 +7134,8 @@ impl Timeline {
         tl.retarget_transitions(self)?;
         tl.validate()?;
         Ok(tl)
-
+    }
+}
 // ---- STRIAALIGNCLIPS (LEDGER SR9306): align the selection to the primary clip (named tail block) ----
 // `align-start` / `align-end` (editor.rs tail): every other pick moves so its start equals the primary's start (or its
 // end the primary's end), each by its OWN delta, as [`Timeline::move_clip`] folded on ONE working value, so the drag's
@@ -7175,7 +7170,7 @@ impl Timeline {
         }
         Ok((tl, landed))
     }
-
+}
 // ---- STRIAGOTOEDIT (LEDGER SR9305): the first tick two timelines differ (named tail block) ----
 // [`Timeline::first_difference`] is `None` exactly when the two timelines are equal, else the earliest tick at which they
 // differ: a time base or source list that differs, a track on one side only, or a track kind that differs, counts from 0;

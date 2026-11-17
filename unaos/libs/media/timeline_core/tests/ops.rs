@@ -6339,6 +6339,7 @@ fn striasnapshotpick_auto_name_and_newest() {
     assert_eq!(st.verb("snapshot-restore"), Some(Ok(())));
     assert_eq!((st.timeline == edited, st.undo_depth()), (true, 3), "the newest (snap-1) back: one commit");
     println!("striasnapshotpick: bare keep snap-1, snap-2; drop snap-1 -> next snap-1; bare restore -> the newest, one undo step");
+}
 // ---- STRIAMARKSELECTION (LEDGER SR9272): the export marks set to the selection's / the shown clip's span (named tail block) ----
 
 /// V1 A[0,10)@0 and A[10,20)@15, V2 A[20,26)@5: `mark-selection` over V1's second clip and V2's clip marks (5, 25) in ONE
@@ -6381,7 +6382,7 @@ fn striamarkselection_marks_span_and_shown_clip() {
     assert_eq!(st.verb("mark-clip"), Some(Err(EditError::NoClip)));
     assert_eq!(st.timeline.marks, m);
     println!("striamarkselection: mark-selection -> (5, 25); mark-clip at 7 -> (5, 11), at 2 -> (0, 10); gap / end -> NoClip");
-
+}
 // ---- STRIACROPMARKS (LEDGER SR9275): every clip cropped to the export marks (named tail block) ----
 
 /// Over `base()` (V1 A[0,10)@0, B[20,30)@10): marks 12..18 lift A (wholly before) and trim B to both marks; one out mark
@@ -6416,7 +6417,7 @@ fn striacropmarks_word_is_one_undo_step() {
     assert!(st.undo());
     assert_eq!(st.timeline, before);
     println!("striacropmarks: one word, one undo step");
-
+}
 // ---- STRIAEXTRACTKEYS (LEDGER SR9280): the transitions and audio crossfades wholly inside a lifted range dropped (named tail block) ----
 
 /// striaextractmarks_base() with A1 A[0,10)@0 B[20,30)@10 (V1's cut mirrored), a Dissolve at 10 dur 2 on V1 and an
@@ -6458,7 +6459,7 @@ fn striaextractkeys_joins_on_or_across_a_mark_refuse() {
     assert_eq!(x.extract_range(5, 11), Err(EditError::Handle));
     assert_eq!(x, before);
     println!("striaextractkeys: on a mark {} / across one {}", EditError::Transition, EditError::Handle);
-
+}
 // ---- STRIACLIPSWAPSYNC (LEDGER SR9279): the swap carries the mirroring clips of every other track (named tail block) ----
 
 /// V1 = A1 = A[0,10)@0 | B[20,30)@10, A2 = A[0,15)@0 (no mirror): the sync swap from V1 or from A1 gives V1 = A1 =
@@ -6518,7 +6519,7 @@ fn striaclipswapsync_refusals_and_partial() {
     assert_eq!(tl.swap_runs_sync(5, 0, 1, 2), Err(EditError::NoTrack));
     assert_eq!(tl.swap_runs_sync(0, 1, 2, 3), tl.swap_runs(0, 1, 2, 3), "no neighbour: the bare op's refusal");
     println!("striaclipswapsync: partial mirror alone, mirror edge refused");
-
+}
 // ---- STRIACLIPHEALMORE (LEDGER SR9281): the one through-edit test, the bare heal and the `through` word (named tail block) ----
 
 /// `Timeline::through` is true on V1's A split at 5 and false where `heal` refuses: A then B, no clip after the last, track
@@ -6591,6 +6592,7 @@ fn striacliphealmore_through_word_selects_without_a_commit() {
     assert_eq!(none.select_through(), 0);
     assert_eq!((none.selection, none.set.is_empty()), (None, true));
     println!("striacliphealmore: through selects 5 clips, no undo step; none found -> nothing selected");
+}
 // ---- STRIAGOTOSELECTION (LEDGER SR9288): the playhead to the selection (named tail block) ----
 
 /// `goto-sel` seeks to the selection's earliest start, `end` to its latest end, `next` / `prev` step its starts in tick
@@ -6626,6 +6628,7 @@ fn striagotoselection_seeks_through_the_selection() {
     assert_eq!(st.verb("goto-sel"), Some(Err(EditError::NoClip)));
     assert_eq!(st.playhead, 3);
     println!("striagotoselection: start 10, end 35, next 10 25 10, prev 10 25");
+}
 // ---- STRIAMOVETOPLAYHEAD (LEDGER SR9287): the selection to the playhead (named tail block) ----
 
 /// `move-here` lands the set's earliest start on the playhead as ONE `move_many` (every track, one undo step, the set
@@ -6665,6 +6668,7 @@ fn striamovetoplayhead_set_lands_on_the_playhead() {
     assert_eq!(one.verb("move-here x"), None);
     assert_eq!(one.undo_depth(), 1);
     println!("striamovetoplayhead: set +5 in one step; end refused Overlap / Negative; single via move_clip");
+}
 // ---- STRIACLIPDURATION (LEDGER SR9286): every picked clip's length set exactly by its out edge (named tail block) ----
 
 /// `Timeline::set_duration` on V1's A[0,10)@0, B[20,30)@10 (A 100 ticks, B 60): a shrink and a grow into the handle move
@@ -6713,6 +6717,7 @@ fn striaclipduration_duration_word_is_one_undo_step() {
     }
     assert_eq!(st.verb("durations 3"), None);
     println!("striaclipduration: duration word one commit");
+}
 // ---- STRIAGAPWORDS (LEDGER SR9289): a track's gaps, the one-gap close and the four gap words (named tail block) ----
 
 /// A (100), B (60), C (60); V1 holds A[0,10)@0, a gap 10..15, B[20,30)@15 and C[0,10)@25 butted; A1 empty.
@@ -6820,6 +6825,7 @@ fn striagapwords_editor_words() {
     st.select(0, 0).unwrap();
     assert_eq!(st.verb("gap-close"), Some(Err(EditError::Gap)), "V1 is covered at 2");
     println!("striagapwords: gap-next 10, gap-select 10..15, gap-close one undo step, the top video track");
+}
 // ---- STRIASELECTSHORT (LEDGER SR9296): the short clips and the next short gap (named tail block) ----
 
 /// V1 A[0,10)@0, B[0,2)@12, A[20,23)@16 (gaps 10..12 len 2, 14..16 len 2); A1 B[0,1)@0, A[0,10)@4 (gap 1..4 len 3).
@@ -6901,6 +6907,7 @@ fn striaswapsynckeys_foreign_partner_still_pins() {
     assert_eq!(g.swap_runs_sync(1, 0, 1, 2), Err(EditError::Swap), "the selected audio track pinned by V2");
     assert_eq!(g.swap_runs_sync(0, 0, 1, 2), Err(EditError::Swap), "the audio mirror pinned by V2");
     println!("striaswapsynckeys: a foreign partner still pins");
+}
 // ---- STRIAMATCHATTRS (LEDGER SR9295): the primary clip's look and level onto the other selected clips (named tail block) ----
 
 /// V1's A[0,10)@0 given gain -6 dB, fades (2, 3), opacity 50 % and points 20 % at 2 / 80 % at 8, selected as the primary
@@ -7032,6 +7039,7 @@ fn striadurationface_duration_note() {
     assert_eq!(st.duration_note().as_deref(), Some("duration: 4..10 on 2 clips"));
     assert_eq!(st.undo_depth(), d0, "a read");
     println!("striadurationface: notes one / equal set / range set");
+}
 // ---- STRIAALIGNCLIPS (LEDGER SR9306): align the selection to the primary clip (named tail block) ----
 
 /// A (100 ticks); V1, V2, V3 (video): V1 A[0,10)@10 (the primary, end 20) and A[50,60)@40; V2 A[20,25)@0; V3 A[30,40)@30.
@@ -7115,6 +7123,7 @@ fn striaalignclips_refusals() {
     assert_eq!(st.verb("align-end"), Some(Err(EditError::Negative)));
     assert_eq!((st.timeline.clone(), st.undo_depth()), (long, 0), "a refused align changes nothing");
     println!("striaalignclips: Align, Overlap x2, Negative refused whole");
+}
 // ---- STRIAGOTOEDIT (LEDGER SR9305): the first tick two timelines differ, and goto-edit (named tail block) ----
 
 /// `Timeline::first_difference` on `base()` (V1: A[0,10)@0, B[20,30)@10): equal is `None`; a split at 5 is 5 (the left

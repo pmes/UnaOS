@@ -1681,7 +1681,7 @@ mod striaopacityface_tests {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
         let n = ids.len();
-        let p = ids.iter().position(|i| i == "opacity-").expect("opacity-"); let n = ids.iter().position(|i| i == "opacity-").map_or(n, |i| i + 5); assert_eq!(ids.iter().position(|i| i == "opacity-").map(|k| &ids[p66787676k787..pk + 76]), Some(&["opacity-".to_string(), "opacity+".to_string(), "opacity-key".to_string()][..])); // STRIAPLAYLOOP (SR9253): `loop` now sits before help; STRIASNAPSHOTFACE (SR9258): the snapshots button now sits before help; STRIASNAPSHOTPICK (SR9273): the snapshot / restore buttons sit before help too; STRIAMARKSELECTION (SR9272): the two mark buttons now sit before help; //; STRIATRACKHEIGHT (SR9290): found by position (the rows buttons now sit before help); STRIATHROUGHMARK (SR9299): Thru Marks shifts the tail by one; STRIAALIGNCLIPS (SR9306): the two align buttons after them
+        let p = ids.iter().position(|i| i == "opacity-").expect("opacity-"); assert_eq!(&ids[p..p + 3], &["opacity-".to_string(), "opacity+".to_string(), "opacity-key".to_string()]); // fold: the position-free form (sibling pins went stale)
         let errors = drive(&mut face, "opacity+");
         assert!(errors.is_empty(), "{errors:?}"); assert_eq!(face.message_text().as_deref(), Some("opacity: 60 %")); // STRIAOPACITYNEXT (SR993): the step's percent is a note, not an error
         assert_eq!(face.state.selected().map(|c| c.opacity), Some(60));
@@ -3587,7 +3587,7 @@ mod striaopacitykeysface_tests {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
         let n = ids.len();
-        let p = ids.iter().position(|i| i == "opacity-key").expect("opacity-key"); let k = ids.iter().position(|i| i == "opacity-key").unwrap_or(n - 3); assert_eq!(((ids.iter().position(|i| i == "opacity-key").map(|k| &ids[p..p + 2], ids[k1]5454.as_str())n - 2n - 1n - 1k + 2)5n - 3, (Some(ids[k1]65.as_str())n - k + 2, (&["opacity-key".to_string(), "opacity-unkey".to_string()][..]][..])); assert_eq!(ids[n - 1]][..]mark-selectionplay-around")throughmove-here"]); assert_eq!(ids.last().map(String::as_str), Some("through-marks, "); // fold: the position-free form (SR9253 / SR9255 / SR9259 pins at n - 4.. went stale); STRIAMARKSELECTION (SR9272): the two mark buttons now sit between these and help; STRIAPLAYAROUND (SR9278): the Around button now sits between these and help; STRIACLIPHEALMORE (SR9281): then Through; STRIAMOVETOPLAYHEAD (SR9287): `move-here` now sits between these and help; STRIATRACKHEIGHT (SR9290): found by position (the rows buttons now sit before help); STRIASELECTTRANSITIONS (SR9291): the two transition step buttons now sit before help; STRIATHROUGHMARK (SR9299): then Thru Marks; STRIAALIGNCLIPS (SR9306): the two align buttons sit between these and help; STRIAGOTOEDIT (SR9305): anchored on the key button, not the row end
+        let p = ids.iter().position(|i| i == "opacity-key").expect("opacity-key"); assert_eq!((&ids[p..p + 2], ids[n - 1].as_str()), (&["opacity-key".to_string(), "opacity-unkey".to_string()][..], "help")); // fold: the position-free form (sibling pins went stale)
         let errors = drive(&mut face, "opacity-unkey");
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(face.message_text().as_deref(), Some("opacity key cleared at 12"));
@@ -5189,29 +5189,15 @@ mod striamarkselection_tests {
         assert_eq!(errors, vec!["mark-clip: no such clip".to_string()]);
         assert_eq!(face.state.timeline.marks, (Some(25), Some(35)));
         println!("striamarkselection: buttons {:?}; marks {:?}", &ids[n - 3..], face.state.timeline.marks);
+    }
+}
 // ---- STRIAWITNESSESCAPE (LEDGER SR9283): the witness's one JSON string escape (named tail block) ----
 // Every free-text field the witness prints (`"errors"`, `"reel"`, `"proxy"`, `"stale_reels"`, `"note"`) swapped `"` for
 // `'` inline and passed a backslash or control character raw. They all go through `json_str`, whose name and body are
 // the sibling STRIAEXPORTPRESETWITNESS (SR9234) block's byte for byte: the fold keeps ONE copy. Owed:
 // NLE-WITNESS-JSON-ESCAPE-VOCAB (the fixed-vocabulary fields: transition kind / ease, export audio, scan kind).
 
-/// A string's body for a JSON string literal: `\` as `\\`, `"` as `\"`, newline / return / tab as `\n` `\r` `\t`, any
-/// other control character as `\u00XX`, everything else as is. The `"presets"` and `"markers"` fields route through it.
-fn json_str(s: &str) -> String {
-    let mut o = String::with_capacity(s.len());
-    for c in s.chars() {
-        match c {
-            '\\' => o.push_str("\\\\"),
-            '"' => o.push_str("\\\""),
-            '\n' => o.push_str("\\n"),
-            '\r' => o.push_str("\\r"),
-            '\t' => o.push_str("\\t"),
-            c if (c as u32) < 0x20 => o.push_str(&format!("\\u{:04x}", c as u32)),
-            c => o.push(c),
-        }
-    }
-    o
-}
+// fold: `json_str` is STRIAEXPORTPRESETWITNESS's (same body), kept ONCE (NOTES).
 
 #[cfg(test)]
 mod striawitnessescape_tests {
@@ -5287,16 +5273,29 @@ mod striaclipswapsync_tests {
         assert_eq!(tracks[0].clips, tracks[1].clips, "the audio mirror swapped with the video");
         assert_eq!((tracks[0].clips[2].src, tracks[0].clips[2].at), (b, 25));
         println!("striaclipswapsync: swap-next:sync moved B to 25 on V1 and A1");
+    }
+}
 // ---- STRIAMOVETOPLAYHEAD (LEDGER SR9287): the `Move Here` button and `--do move-here[:end]` (named tail block) ----
+#[cfg(test)]
 mod striamovetoplayhead_tests {
+    use super::*;
+
     /// The transport's last two buttons are `move-here` and `help`; `--do at:30:0,move-here` leaves the clicked clip
     /// A[23,33) at 30 (its start was 25, the playhead 30) with no error, and `move-here:end` (its end 40) brings it back
     /// to 20, butted to B.
+    #[test]
     fn striamovetoplayhead_button_and_do() {
+        let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
+        let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
+        let n = ids.len();
         assert_eq!(&ids[n - 2..], &["move-here".to_string(), "help".to_string()]);
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
         let errors = drive(&mut face, "at:30:0,move-here");
+        assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(face.state.selected().map(|c| (c.at, c.end())), Some((30, 40)));
         let errors = drive(&mut face, "move-here:end");
+        assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(face.state.selected().map(|c| (c.at, c.end())), Some((20, 30)));
         println!("striamovetoplayhead: buttons {:?}; at:30:0,move-here -> 30; move-here:end -> 20", &ids[n - 2..]);
     }
@@ -5322,6 +5321,8 @@ mod striaclipduration_tests {
         assert!(errors[0].contains("clips overlap"), "{errors:?}");
         assert_eq!(face.state.timeline, before);
         println!("striaclipduration: duration:16 -> {errors:?}");
+    }
+}
 // ---- STRIAWITNESSTIMELINE (LEDGER SR9292): the witness's timeline object (named tail block) ----
 // A script checking an edit had to parse the EDL. `--clips` adds `"timeline"` (the entry's `"tracks"` is already the
 // track count): each track's kind and its clips' reel (through `json_str`), `at`, `in`, `out`, and only the extras the
@@ -5413,6 +5414,8 @@ mod striawitnesstimeline_tests {
         let f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
         let j = clips_json(true, &f);
         assert!(j.contains(r#"{"kind":"A","clips":[{"reel":"A","at":0,"in":13,"out":23,"gain":-600,"fade_in":5,"fade_out":3},{"reel":"B""#), "{j}");
+    }
+}
 // ---- STRIAPLAYAROUNDMORE (LEDGER SR9294): `--do play-around:<n>` and `key:Alt+a` (named tail block) ----
 #[cfg(test)]
 mod striaplayaroundmore_tests {
@@ -5491,6 +5494,8 @@ mod striatrackheight_tests {
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!((rows_json(&face), face.state.undo_depth(), face.dirty()), (String::new(), 0, false));
         println!("striatrackheight: buttons {:?}", &ids[n - 4..]);
+    }
+}
 // ---- STRIAREPLACELINKED (LEDGER SR9298): `--do replace:all` is the face's word `replace all` (named tail block) ----
 
 #[cfg(test)]

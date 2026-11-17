@@ -344,7 +344,7 @@ pub fn paint_in(st: &EditorState, l: Layout, order: Order, mut labels: Option<&m
     paint_through_marks(&mut c, l, tl); // STRIATHROUGHMARK (SR9299): each through edit's dashed tick when the layout asks (file tail); The selection (NLE2c: every clip of the set outlined), and the primary's two trim handles.
     for &(row, i) in &st.set {
         if let Some(clip) = tl.tracks.get(row).and_then(|tr| tr.clips.get(i)) {
-            c.frame(l.x_of(clip.at), l.row_y(row), l.x_of(clip.end()), l.row_y(row) + l.row_h as i64, SELECT); paint_opacity_keys(&mut c, l, clip, l.row_y(row), l.row_y(row) + ROW_H as i64); // STRIAOPACITYDRAGPT (SR9113): every selected keyed clip's curve (file tail)
+            c.frame(l.x_of(clip.at), l.row_y(row), l.x_of(clip.end()), l.row_y(row) + l.row_h as i64, SELECT); paint_opacity_keys(&mut c, l, clip, l.row_y(row), l.row_y(row) + l.row_h as i64); // STRIAOPACITYDRAGPT (SR9113): every selected keyed clip's curve (file tail)
         }
     }
     if let (Some((row, _)), Some(clip)) = (st.selection, st.selected()) {
@@ -1693,7 +1693,7 @@ fn paint_track_flags(c: &mut Canvas, l: Layout, tl: &Timeline) {
     }
     let live: Vec<usize> = tl.active_tracks().collect();
     for (row, tr) in tl.tracks.iter().enumerate().take(l.rows) {
-        let (y0, y1) = (l.row_y(row), l.row_y(row) + ROW_H as i64);
+        let (y0, y1) = (l.row_y(row), l.row_y(row) + l.row_h as i64);
         if !live.contains(&row) {
             let bg = c.put(ROW[row % 2]);
             for clip in &tr.clips {
@@ -3905,7 +3905,7 @@ pub fn roll_cuts(st: &EditorState, l: Layout) -> Vec<(usize, i64)> {
     if probe.select(track, idx).is_err() {
         return Vec::new();
     }
-    let y = (l.row_y(track) + ROW_H as i64 / 2) as f64;
+    let y = (l.row_y(track) + l.row_h as i64 / 2) as f64;
     let mut v: Vec<(usize, i64)> = Vec::new();
     for x in [l.x_of(c.at) as f64, (l.x_of(c.end()) - 1) as f64] {
         let d = Drag::begin_with(&mut probe, l, x, y, false, true, false).map(|d| d.rolled(&probe, true));
@@ -3933,7 +3933,7 @@ pub fn paint_roll_cue(px: Vec<u8>, l: Layout, order: Order, st: &EditorState, on
     let mut c = Canvas { w: l.w, h: l.h, order, px };
     for (track, t) in cuts {
         let (x, y0) = (l.x_of(t), l.row_y(track));
-        c.rect(x - 2, y0 + 2, x + 2, y0 + ROW_H as i64 - 2, ROLL_CUE);
+        c.rect(x - 2, y0 + 2, x + 2, y0 + l.row_h as i64 - 2, ROLL_CUE);
     }
     c.px
 }
@@ -4598,7 +4598,7 @@ pub fn thumb_want(tl: &Timeline, l: &Layout, have: &dyn Fn(crate::SourceId, i64)
     let rows = move || {
         tl.tracks.iter().enumerate().filter(|(_, tr)| tr.kind == Kind::Video).filter(move |(row, _)| {
             let y = l.row_y(*row);
-            y < l.h as i64 && y + ROW_H as i64 > 0
+            y < l.h as i64 && y + l.row_h as i64 > 0
         })
     };
     for (_, tr) in rows() {
@@ -4934,7 +4934,7 @@ impl Layout {
         if self.left == 0 || x < 0.0 || x >= self.left as f64 || y < self.tracks_y as f64 || y >= self.h as f64 {
             return None;
         }
-        let row = ((y - self.tracks_y as f64) / ROW_H as f64) as usize;
+        let row = ((y - self.tracks_y as f64) / self.row_h as f64) as usize;
         (row < self.rows).then_some(row)
     }
 }
@@ -4948,7 +4948,7 @@ fn paint_headers(c: &mut Canvas, l: Layout, st: &EditorState, labels: &mut Optio
     let left = l.left as i64;
     c.rect(0, l.ruler_y as i64, left, l.tracks_y as i64, RULER);
     for row in 0..st.timeline.tracks.len().min(l.rows) {
-        let (y0, y1) = (l.row_y(row), l.row_y(row) + ROW_H as i64);
+        let (y0, y1) = (l.row_y(row), l.row_y(row) + l.row_h as i64);
         c.rect(0, y0, left, y1, RULER);
         c.rect(left - 1, y0, left, y1, TICK);
         if let (Some(text), Some(word)) = (labels.as_mut(), st.timeline.track_word(row)) {
@@ -5621,7 +5621,7 @@ pub fn paint_gain_env(c: &mut Canvas, l: &Layout, st: &EditorState) {
         return;
     }
     let y0 = l.row_y(row);
-    let (x0, y1, x1) = (l.x_of(clip.at) + 1, y0 + ROW_H as i64 - 2, l.x_of(clip.end()) - 1);
+    let (x0, y1, x1) = (l.x_of(clip.at) + 1, y0 + l.row_h as i64 - 2, l.x_of(clip.end()) - 1);
     let (top, bottom) = gain_env_rows(l, row); debug_assert_eq!(bottom, y1 - 1); // STRIAGAINENVDRAG (SR9082): the ONE body-row rule the hit shares (file tail)
     if x1 - x0 < 2 || bottom - top < 2 {
         return;
@@ -5897,7 +5897,7 @@ impl MeterHold {
 pub fn meter_rect(l: Layout, key: Option<usize>) -> Option<(i64, i64, i64, i64)> {
     let (x1, x0) = (l.w as i64 - 1, l.w as i64 - 1 - METER_W as i64);
     let (y0, y1) = match key {
-        Some(t) if t < l.rows => (l.row_y(t) + 2, l.row_y(t) + ROW_H as i64 - 2),
+        Some(t) if t < l.rows => (l.row_y(t) + 2, l.row_y(t) + l.row_h as i64 - 2),
         Some(_) => return None,
         None => (1, l.preview_h as i64 - 1),
     };
@@ -6060,7 +6060,7 @@ pub const XKEY: [u8; 4] = [0xff, 0xff, 0xff, 255];
 /// Every keyed clip's point marks (nothing when no clip has points).
 fn paint_xkeys(c: &mut Canvas, l: Layout, st: &EditorState) {
     for (row, track) in st.timeline.tracks.iter().enumerate() {
-        let ym = l.row_y(row) + ROW_H as i64 / 2;
+        let ym = l.row_y(row) + l.row_h as i64 / 2;
         for clip in track.clips.iter().filter(|cl| !cl.xkeys.is_empty()) {
             for t in clip.point_ticks() {
                 let x = l.x_of(t);
@@ -6554,8 +6554,8 @@ pub const PAN_INK: [u8; 4] = [0x50, 0xe0, 0x90, 255];
 
 /// STRIAPANAUTOWRITE (SR9084): the y of pan `p` on track row `row` (hard left at the top of the swing).
 pub fn pan_curve_y(l: &Layout, row: usize, p: i8) -> i64 {
-    let mid = l.row_y(row) + ROW_H as i64 / 2;
-    mid + (p as i64).clamp(-127, 127) * (ROW_H as i64 / 2 - 6) / 127
+    let mid = l.row_y(row) + l.row_h as i64 / 2;
+    mid + (p as i64).clamp(-127, 127) * (l.row_h as i64 / 2 - 6) / 127
 }
 
 /// STRIAPANAUTOWRITE (SR9084): the selected clip's pan curve and point marks (see the block comment).
@@ -6647,7 +6647,7 @@ pub const ENV_GRAB: f64 = 3.0;
 /// STRIAGAINENVDRAG (SR9082): the envelope's body rows `(top, bottom)` on track row `row` (the painter's and the hit's).
 pub fn gain_env_rows(l: &Layout, row: usize) -> (i64, i64) {
     let y0 = l.row_y(row);
-    (y0 + 2, y0 + ROW_H as i64 - 3)
+    (y0 + 2, y0 + l.row_h as i64 - 3)
 }
 
 /// STRIAGAINENVDRAG (SR9082): [`gain_y`]'s inverse: the centi-dB of row `y` (clamped into `top..=bottom`): above mid-height
@@ -6704,7 +6704,7 @@ impl Drag {
             return None;
         }
         let y0 = l.row_y(row) as f64;
-        if y < y0 || y >= y0 + ROW_H as f64 {
+        if y < y0 || y >= y0 + l.row_h as f64 {
             return None;
         }
         env_grab(&l, row, &clip, x, y)?;
@@ -7084,7 +7084,7 @@ pub fn peaks_seen<'a>(tl: &'a Timeline, l: &'a Layout) -> impl Iterator<Item = c
         .enumerate()
         .filter(move |(row, tr)| {
             let y = l.row_y(*row);
-            tr.kind == Kind::Audio && y < l.h as i64 && y + ROW_H as i64 > 0
+            tr.kind == Kind::Audio && y < l.h as i64 && y + l.row_h as i64 > 0
         })
         .flat_map(move |(_, tr)| {
             tr.clips
@@ -8020,7 +8020,7 @@ impl Drag {
         let lo = i.checked_sub(1).map_or(c.src_in, |j| (pts[j].0 + 1).max(c.src_in));
         let hi = pts.get(i + 1).map_or(c.src_out - 1, |q| (q.0 - 1).min(c.src_out - 1));
         let s1 = (s0 + (self.layout.tick_at(self.at.0) - self.origin_tick)).clamp(lo, hi.max(lo));
-        let v = (self.at.1 - self.origin.1) * 127.0 / (ROW_H as i64 / 2 - 6) as f64;
+        let v = (self.at.1 - self.origin.1) * 127.0 / (self.layout.row_h as i64 / 2 - 6) as f64;
         let steps = if v >= 0.0 { (v + 0.5) as i64 } else { (v - 0.5) as i64 };
         Some((s0, s1, (p0 as i64 + steps).clamp(-127, 127) as i8))
     }
@@ -8069,7 +8069,7 @@ pub fn key_grab(l: &Layout, row: usize, clip: &crate::Clip, x: f64, y: f64) -> O
     if clip.opacity_keys.is_empty() {
         return None;
     }
-    let (y0, y1) = (l.row_y(row), l.row_y(row) + ROW_H as i64);
+    let (y0, y1) = (l.row_y(row), l.row_y(row) + l.row_h as i64);
     let mut best: Option<(f64, i64)> = None;
     for (kt, pct) in clip.opacity_keys.iter() {
         let t = clip.at + (kt - clip.src_in);
@@ -8106,7 +8106,7 @@ impl Drag {
             return None;
         }
         let y0 = l.row_y(row) as f64;
-        if y < y0 || y >= y0 + ROW_H as f64 {
+        if y < y0 || y >= y0 + l.row_h as f64 {
             return None;
         }
         key_grab(&l, row, &clip, x, y)?;
@@ -8134,7 +8134,7 @@ impl Drag {
         let (s0, existing) = key_grab(&l, self.track, &c, self.origin.0, self.origin.1).ok_or(EditError::OpacityKey)?;
         let cur = c.opacity_keys.at(s0).unwrap_or(c.opacity);
         let dy = (self.at.1 - self.origin.1) as i64;
-        let (y0, y1) = (l.row_y(self.track), l.row_y(self.track) + ROW_H as i64);
+        let (y0, y1) = (l.row_y(self.track), l.row_y(self.track) + l.row_h as i64);
         let pct = if dy == 0 { cur } else { key_pct_at(key_y(y0, y1, cur) + dy, y0, y1) };
         let base = if existing { c.opacity_keys.without(s0).ok_or(EditError::OpacityKey)? } else { c.opacity_keys };
         let lo = base.iter().map(|p| p.0).filter(|&t| t < s0).max().map_or(c.src_in, |t| (t + 1).max(c.src_in));
@@ -8797,7 +8797,7 @@ impl Drag {
             return None;
         }
         let l = self.layout;
-        let (y0, y1) = (l.row_y(self.track), l.row_y(self.track) + ROW_H as i64);
+        let (y0, y1) = (l.row_y(self.track), l.row_y(self.track) + l.row_h as i64);
         Some((key_y(y0, y1, p), l.x_of(c.at) + 1, l.x_of(c.end()) - 1))
     }
 }
@@ -9090,7 +9090,7 @@ pub fn paint_tick_marks(px: Vec<u8>, l: Layout, order: Order, marks: &[(usize, i
         if row >= l.rows {
             continue;
         }
-        let (x, y1) = (l.x_of(t), l.row_y(row) + ROW_H as i64 - 2);
+        let (x, y1) = (l.x_of(t), l.row_y(row) + l.row_h as i64 - 2);
         tick_mark_rects(&mut c, x, y1, wide, k); // STRIASEQHOLESALL (SR9194): the bar inked by kind, a forward cap over it (file tail)
     }
     c.px
@@ -9331,7 +9331,7 @@ pub const TARGET_W: i64 = 3;
 fn paint_target(c: &mut Canvas, l: Layout, st: &EditorState) {
     let Some(row) = st.target.filter(|&r| r < l.rows && r < st.timeline.tracks.len()) else { return };
     let y0 = l.row_y(row);
-    c.rect(0, y0, TARGET_W, y0 + ROW_H as i64, TARGET);
+    c.rect(0, y0, TARGET_W, y0 + l.row_h as i64, TARGET);
 }
 
 #[cfg(test)]
@@ -10236,6 +10236,7 @@ fn head_keeps(t: &dyn Text, head: &str, w: f32) -> Option<alloc::string::String>
     let h = elide(head, w, |x| t.width(x).unwrap_or(0.0));
     let kept = h.strip_suffix(ELLIPSIS).map_or(true, |b| !b.is_empty() || head.is_empty());
     (kept && t.width(&h).unwrap_or(0.0) <= w).then_some(h)
+}
 // ---- STRIATRACKHEIGHT (LEDGER SR9290): the face's row height ladder (named tail block) ----
 // The row height is a [`Layout`] VALUE (`row_h`): `Layout::of` sets `ROW_H`, and every reader (`row_y`, `point`, `hit`,
 // `crossing`, `transition_rect`, `begin_with`, the painter's row / selection / handles, the face's meters) takes it from the
@@ -10333,6 +10334,8 @@ mod striatrackheight_tests {
         assert_eq!((d.kind, d.layout.row_h), (DragKind::TrimIn, 64));
         assert_eq!((row_step(0, "rows-"), row_step(0, "rows+"), row_step(2, "rows+"), row_step(2, "rows0"), row_step(1, "zoom+")), (Some(0), Some(1), Some(2), Some(ROW_DEFAULT), None));
         std::println!("striatrackheight: rows 64 -> preview_h={} tracks_y={} row_y(1)={}", t.preview_h, t.tracks_y, t.row_y(1));
+    }
+}
 // ---- STRIATHROUGHMARK (LEDGER SR9299): the through edit's mark on its cut (named tail block) ----
 // With [`Layout::through_marks`] on, every cut where the parent's [`Timeline::through`] holds (what a bare `heal` would join)
 // gets a 2 px wide dashed tick in [`HANDLE`] at the row's top: three 2 px dashes with 2 px gaps from `y0 + 2`, in the 2 px

@@ -6362,6 +6362,12 @@ pub const HELP: &[(&str, &str)] = &[
     ("select-marks", "select the clips inside the in / out marks"), // STRIASELECTMARKSMORE (SR9276)
     ("loop", "loop play between the marks on / off"), // STRIAPLAYLOOPMORE (SR9266)
     ("snapshot", "keep the timeline as the next snap-N"), ("snapshot-restore", "put back the newest kept version"), // STRIASNAPSHOTPICK (SR9273)
+    ("trim-marks", "trim clips to the export marks"), ("crop-marks", "trim to the export marks, lift clips outside"), // STRIACROPMARKS (SR9275)
+    ("lift-marks", "lift the marked range on every track (gap left)"), ("extract-marks", "extract the marked range on every track (gap closed)"), // STRIAEXTRACTKEYS (SR9280)
+    ("replace", "replace the clip's reel with the source from its in"), // STRIAREPLACEKEYS (SR9285)
+    ("heal", "heal the selected through edits (none selected: all)"), // STRIACLIPHEALMORE (SR9281)
+    ("play-around", "play two seconds around the playhead, then back"), // STRIAPLAYAROUNDMORE (SR9294)
+    ("swap-prev sync", "swap the selection and its mirrored tracks with the clip before it"), ("swap-next sync", "swap the selection and its mirrored tracks with the clip after it"), // STRIASWAPSYNCKEYS (SR9297)
     ("help", "show / hide this help"),
     ("seek-", "seek back a step"), ("seek+", "seek forward a step"), // STRIAKHELPTRANSPORT (SR9147): the Player's Left / Right, its transport route's seek (file tail)
 ];
@@ -9158,7 +9164,7 @@ impl EditorState {
         let name = self.snapshots.last().map(|(n, _)| n.clone()).ok_or(EditError::Snapshot)?;
         self.snapshot_restore(&name)
     }
-
+}
 // ---- STRIAMARKSELECTION (LEDGER SR9272): the export marks set to a clip span through the one marks commit (named tail block) ----
 // `mark-selection` sets the in / out marks to the span of the selected clips (the earliest start, the latest end, over the
 // whole set, any tracks); `mark-clip` to the span of the clip the picture shows at the playhead (the top video track's,
@@ -9191,7 +9197,7 @@ fn span(tl: &Timeline, picks: &[(usize, usize)]) -> Option<(i64, i64)> {
     let mut clips = picks.iter().filter_map(|&(t, i)| tl.tracks.get(t)?.clips.get(i));
     let first = clips.next()?;
     Some(clips.fold((first.at, first.end()), |(a, b), c| (a.min(c.at), b.max(c.end()))))
-
+}
 // ---- STRIACROPMARKS (LEDGER SR9275): `crop-marks` through the one commit (named tail block) ----
 // Every clip cropped to the export marks by `Timeline::crop_to_marks`, ONE commit (one undo step); the selection is
 // dropped after it, as `lift_selected`, because a lift shifts the clip indices.
@@ -9203,7 +9209,8 @@ impl EditorState {
         self.commit(tl);
         self.deselect();
         Ok(())
-
+    }
+}
 // ---- STRIACLIPSWAPSYNC (LEDGER SR9279): the sync swap words through the one commit (named tail block) ----
 // `swap-next sync` / `swap-prev sync` are `swap-next` / `swap-prev` whose op is `Timeline::swap_runs_sync`: every other
 // track whose clips mirror the selected run and its neighbour swaps in the same op, ONE `commit` (one undo step); the
@@ -9221,6 +9228,8 @@ fn swap_sync_word(v: &str) -> Option<bool> {
         "swap-next sync" => Some(true),
         "swap-prev sync" => Some(false),
         _ => None,
+    }
+}
 // ---- STRIAREPLACEKEYS (LEDGER SR9285): a replaced clip's opacity points keep their timeline ticks (named tail block) ----
 // The points live on SOURCE ticks ([`crate::OpacityKeys`], SR9048), so `replace` moves each by the difference between the
 // new source in point and the old (`a - c.src_in`): [`Clip::key_at`] of every point is then the same timeline tick, and
@@ -9310,7 +9319,8 @@ mod striareplacekeys_tests {
         st.source_seek(4).unwrap();
         assert_eq!(st.verb("replace"), Some(Ok(())));
         assert_eq!(st.timeline.tracks[0].clips[0].opacity_keys, OpacityKeys::NONE);
-
+    }
+}
 // ---- STRIACLIPHEALMORE (LEDGER SR9281): the bare heal and the `through` view word (named tail block) ----
 // A `heal` with NOTHING selected heals every through edit on every track: on each track from the last cut to the first, each
 // cut `Timeline::through` names heals through `Timeline::heal` on the running value (a chain heals whole), ONE commit (one
@@ -9350,7 +9360,8 @@ impl EditorState {
         }
         self.select_many(&picks, false);
         self.set.len()
-
+    }
+}
 // ---- STRIAGOTOSELECTION (LEDGER SR9288): the playhead to the selection (named tail block) ----
 // `goto-sel` seeks to the earliest start of the selected clips, `goto-sel end` to their latest end, `goto-sel next` /
 // `goto-sel prev` step through the selected clips' starts in tick order (wrapping), all through THE one seek
@@ -9413,7 +9424,8 @@ impl EditorState {
     fn goto_sel_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
         let how = goto_sel_words(v)??;
         Some(self.goto_selection(how).map(drop))
-
+    }
+}
 // ---- STRIAMOVETOPLAYHEAD (LEDGER SR9287): the selection to the playhead (named tail block) ----
 // `move-here` moves the whole selection as one block so its earliest start lands on the playhead, `move-here end` so its
 // latest end lands there. The move is the drag's own ([`crate::view::Drag::finish`]'s split): a set of more than one
@@ -9450,7 +9462,7 @@ impl EditorState {
             _ => None,
         }
     }
-
+}
 // ---- STRIACLIPDURATION (LEDGER SR9286): `duration <n> [ripple]` through the one commit (named tail block) ----
 // `duration <n>` sets every selected clip exactly `n` ticks long by its out edge (`Timeline::set_duration`, THE trim-out op
 // on one running value); `duration <n> ripple` takes the ripple trim so what follows moves. `n` is a tick count, or an EDL
@@ -9492,7 +9504,7 @@ fn duration_count(s: &str, fps: Option<u32>) -> Option<i64> {
         return Some(n);
     }
     edl::parse_tc(s, fps?, 0).ok()
-
+}
 // ---- STRIAGAPWORDS (LEDGER SR9289): gap-select / gap-close / gap-next / gap-prev (named tail block) ----
 // The words that work on the EMPTY space of a track ([`Timeline::track_gaps`]): the track is the primary selected clip's,
 // else the top video track (the highest-index one, the schedule's `top` rule); none: `EditError::NoTrack`.
@@ -9507,7 +9519,7 @@ impl EditorState {
         self.selection.map(|p| p.0).or_else(|| tl.tracks.iter().rposition(|t| t.kind == crate::Kind::Video)).ok_or(EditError::NoTrack)
     }
     /// STRIAGAPWORDS: the export marks set to the gap under the playhead (one commit).
-    pub fn gap_select(&mut self) -> Result<(), EditError> {
+    pub fn gap_select_marks(&mut self) -> Result<(), EditError> { // fold: STRIAGAPWORDS' gap_select renamed (STRIAKDUR SR9089's gap_select(verb, at) holds the name)
         let (a, b) = self.timeline.gap_at(self.gap_track()?, self.playhead).ok_or(EditError::Gap)?;
         self.set_marks((Some(a), Some(b)))
     }
@@ -9527,7 +9539,7 @@ impl EditorState {
     /// STRIAGAPWORDS: the four gap words of [`EditorState::verb`]; `None` for any other word.
     fn gap_word_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
         Some(match v {
-            "gap-select" => self.gap_select(),
+            "gap-select" => self.gap_select_marks(),
             "gap-close" => self.gap_close(),
             "gap-next" => self.gap_seek(true),
             "gap-prev" => self.gap_seek(false),
@@ -9676,7 +9688,8 @@ mod striareplacelinked_tests {
         assert_eq!(st.verb("replace"), Some(Ok(())));
         assert_eq!(st.timeline.tracks[0].clips[0].src, SourceId(1));
         assert_eq!(st.timeline.tracks[1], tl0.tracks[1], "the bare word leaves the mirror alone");
-
+    }
+}
 // ---- STRIASELECTTRANSITIONS (LEDGER SR9291): transition-next / transition-prev step the one transition selection (named tail block) ----
 // NLE-TRANSITION-STEP. The words ride THE verb dispatch ([`EditorState::verb`]) both faces call. Every transition is keyed
 // `(at, track)`; the anchor is the selected transition's key, else the playhead. `transition-next` takes the first key after
@@ -9726,7 +9739,8 @@ impl EditorState {
             "transition-prev" => Some(self.step_transition(false)),
             _ => None,
         }
-
+    }
+}
 // ---- STRIASELECTSHORT (LEDGER SR9296): the flash-frame view words (named tail block) ----
 // `select-short <len>` selects every clip on every track shorter than `len` (`Timeline::clips_shorter`) through THE
 // selection road (`select_many`); `select-gaps-short <len>` moves the playhead through THE seek to the first gap shorter
@@ -9774,7 +9788,8 @@ impl EditorState {
             _ => Err(EditError::ShortLength),
         };
         Some(n.and_then(|n| if gaps { self.seek_short_gap(n).map(|_| ()) } else { self.select_short(n).map(|_| ()) }))
-
+    }
+}
 // ---- STRIAMATCHATTRS (LEDGER SR9295): the match-attrs word through the one commit (named tail block) ----
 // `match-attrs` copies the primary selected clip's gain, fades and opacity (with its points) onto every other selected
 // clip through `Timeline::match_attrs` as ONE commit (nothing commits when nothing changes); `match-attrs gain` /
@@ -9852,6 +9867,8 @@ impl EditorState {
             (n, _) if lo == hi => alloc::format!("duration: {lo} on {n} clips"),
             (n, _) => alloc::format!("duration: {lo}..{hi} on {n} clips"),
         })
+    }
+}
 // ---- STRIAJUMPREFUSE (LEDGER SR9303): the jump words' refusal text (named tail block) ----
 // A jump word with nowhere to go (`EditorState::jump` false, the playhead stays) is worded HERE once, for the host face's
 // message row (`Face::jump_verb`) and the kernel Player's `[nle] edit <verb> at=<tick> unchanged: <text>` line alike:
@@ -9918,7 +9935,8 @@ mod striajumprefuse_tests {
         assert_eq!(st.timeline.fps(), None);
         st.seek(7);
         assert_eq!(st.jump_refusal("marker+").as_deref(), Some("marker+: no marker after 7"));
-
+    }
+}
 // ---- STRIAALIGNCLIPS (LEDGER SR9306): the align words through the one commit (named tail block) ----
 // `align-start` / `align-end` ride THE verb dispatch both faces call: every other selected clip moves so its start
 // (end) equals the PRIMARY clip's (`Timeline::align_to`, the one-clip move folded per pick), ONE `commit`, nothing when
@@ -9966,7 +9984,8 @@ impl EditorState {
             None => self.align(end),
             Some(_) => Err(EditError::Align),
         })
-
+    }
+}
 // ---- STRIAGOTOEDIT (LEDGER SR9305): the playhead to where the last edit changed the timeline (named tail block) ----
 // `goto-edit` seeks to [`crate::Timeline::first_difference`] of the current timeline against the top of the undo stack
 // (the timeline before the last edit), through THE one seek ([`EditorState::seek`]: no commit, no undo step, the
