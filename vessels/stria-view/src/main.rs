@@ -1738,7 +1738,7 @@ mod striaopacityface_tests {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
         let n = ids.len();
-        let p = ids.iter().position(|i| i == "opacity-").expect("opacity-"); assert_eq!(&ids[p11911..p + 7], &["opacity-".to_string(), "opacity+".to_string(), "opacity-key".to_string()]); // fold: the position-free form (sibling pins went stale); STRIASOURCESINFO (SR9441): `sources-info` sits before help too; STRIAFILLGAPSBEFORE (SR9446): stale since SR9361, moved past the four fill buttons; STRIADOCINFO (SR9455): Doc ? too
+        let p = ids.iter().position(|i| i == "opacity-").expect("opacity-"); assert_eq!(&ids[p..p + 3], &["opacity-".to_string(), "opacity+".to_string(), "opacity-key".to_string()]); // fold: the position-free form (sibling pins went stale)
         let errors = drive(&mut face, "opacity+");
         assert!(errors.is_empty(), "{errors:?}"); assert_eq!(face.message_text().as_deref(), Some("opacity: 60 %")); // STRIAOPACITYNEXT (SR993): the step's percent is a note, not an error
         assert_eq!(face.state.selected().map(|c| c.opacity), Some(60));
@@ -3704,7 +3704,7 @@ mod striaopacitykeysface_tests {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
         let n = ids.len();
-        let p = ids.iter().position(|i| i == "opacity-key").expect("opacity-key"); assert_eq!((&ids[p..p + 2], ids[n - 1]9.as_str())6, (&["opacity-key".to_string(), "opacity-unkey".to_string()][..], "help")); // fold: the position-free form (sibling pins went stale); STRIADOCINFO (SR9455): and Doc ?
+        let p = ids.iter().position(|i| i == "opacity-key").expect("opacity-key"); assert_eq!((&ids[p..p + 2], ids[n - 1].as_str()), (&["opacity-key".to_string(), "opacity-unkey".to_string()][..], "help")); // fold: the position-free form (sibling pins went stale)
         let errors = drive(&mut face, "opacity-unkey");
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(face.message_text().as_deref(), Some("opacity key cleared at 12"));
@@ -7540,7 +7540,8 @@ mod striatrackcutsplit_tests {
         assert_eq!(face.state.timeline.tracks[0].clips, vec![timeline_core::Clip { src_out: 18, ..v[0] }, timeline_core::Clip { at: 10, ..v[2] }]);
         assert_eq!(face.state.timeline.tracks[1], tl.tracks[1]);
         println!("striatrackcutsplit: --do track-cut-marks:split closes 5..20 on V1");
-
+    }
+}
 // ---- STRIAMARKERINFO (LEDGER SR9440): the Marker ? button and the `marker-info` token (named tail block) ----
 
 #[cfg(test)]
@@ -7568,17 +7569,30 @@ mod striamarkerinfo_tests {
         assert_eq!(face.message_text().as_deref(), Some("marker-info: M1 at 00:00:00:00, 1 of 1"));
         assert_eq!(face.state.undo_depth(), depth);
         println!("striamarkerinfo witness: {}", face.message_text().unwrap_or_default());
+    }
+}
 // ---- STRIAPLAYHEADINFO (LEDGER SR9438): the `playhead-info` button through `--do` (named tail block) ----
+#[cfg(test)]
 mod striaplayheadinfo_tests {
+    use super::*;
     /// `--do playhead-info` names no error, adds no undo step, leaves the playhead, the selection and the document as
     /// they were, and words the clips under the playhead on the face note; the `Playhead ?` button sits before `help`.
+    #[test]
     fn striaplayheadinfo_button() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        f.state.select(0, 1).unwrap();
         f.state.seek(12);
         let errors = drive(&mut f, "playhead-info");
+        assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(f.note.as_deref(), Some("playhead-info: 00:00:00:12, 2 clips: B on V1, B on A1"));
         assert_eq!((f.state.playhead, f.state.selection, f.state.undo_depth(), f.dirty()), (12, Some((0, 1)), 0, false), "a view word");
+        let TetraNode::VStack(top) = editor_tree() else { panic!("not a VStack") };
+        let TetraNode::HStack(row) = &top[1] else { panic!("no transport row") };
+        let pairs: Vec<(&str, &str)> = row.iter().map(|b| match b { TetraNode::Button { id, label, .. } => (id.as_str(), label.as_str()), _ => ("", "") }).collect();
         assert!(pairs.contains(&("playhead-info", "Playhead ?")) && pairs.last() == Some(&("help", "?")), "{pairs:?}");
-
+    }
+}
 // ---- STRIASOURCESINFO (LEDGER SR9441): `--do sources-info` and the Sources ? button (named tail block) ----
 #[cfg(test)]
 mod striasourcesinfo_tests {
@@ -7600,7 +7614,8 @@ mod striasourcesinfo_tests {
         let n = ids.len();
         assert_eq!(&ids[n - 2..], &["sources-info".to_string(), "help".to_string()]);
         println!("striasourcesinfo: --do sources-info -> {:?}", face.message_text());
-
+    }
+}
 // ---- STRIAPLAYAROUNDFRAMES (LEDGER SR9445): `--do play-around:<n>f` (named tail block) ----
 #[cfg(test)]
 mod striaplayaroundframes_tests {
@@ -7619,7 +7634,8 @@ mod striaplayaroundframes_tests {
         assert!(drive(&mut face, "tick:100").is_empty());
         assert_eq!((face.playing, face.state.playhead, face.around()), (false, 30, None));
         println!("striaplayaroundframes: play-around:12f played 18..35 and came back to 30");
-
+    }
+}
 // ---- STRIACLIPINFOHOVER (LEDGER SR9448): `move:<x>:<y>,clip-info` names the hovered clip (named tail block) ----
 #[cfg(test)]
 mod striaclipinfohover_tests {
@@ -7637,7 +7653,8 @@ mod striaclipinfohover_tests {
         assert!(errors.is_empty(), "{errors:?}");
         assert!(f.note.as_deref().is_some_and(|n| n.starts_with("clip-info (hover): B on V1")), "{:?}", f.note);
         assert_eq!((f.state.undo_depth(), f.dirty(), f.state.selection), (0, false, None), "a view word");
-
+    }
+}
 // ---- STRIAMARKSINFOMORE (LEDGER SR9453): `--do marks-info` says where the playhead stands against the marks (named tail block) ----
 #[cfg(test)]
 mod striamarksinfomore_tests {
@@ -7657,6 +7674,8 @@ mod striamarksinfomore_tests {
         assert_eq!((face.state.undo_depth(), face.state.playhead), (d0, ph0));
         assert_eq!(face.message_text().as_deref(), Some("marks-info: 00:00:00:05 .. 00:00:00:15, 00:00:00:10, playhead at the out mark"));
         println!("striamarksinfomore: marks-info at 15 -> {:?}", face.message_text());
+    }
+}
 // ---- STRIAFILLGAPSBEFORE (LEDGER SR9446): `--do fill-gaps-before` and the Fill Gaps < button (named tail block) ----
 #[cfg(test)]
 mod striafillgapsbefore_tests {
@@ -7682,6 +7701,8 @@ mod striafillgapsbefore_tests {
         let SMessage::Input { target, text } = action else { panic!("not an Input") };
         assert_eq!((target.as_str(), text.as_str()), (SURFACE, "fill-gaps-before"));
         println!("striafillgapsbefore: --do fill-gaps-before -> at 20; button {id:?} {label:?}");
+    }
+}
 // ---- STRIAKEYFOR (LEDGER SR9450): the Key ? button and `key-for:<word>` on the witness (named tail block) ----
 #[cfg(test)]
 mod striakeyfor_tests {
@@ -7736,7 +7757,8 @@ mod striatrackcutsplitdo_tests {
         assert_eq!(errors, vec!["bad token track-cut-marks::1".to_string(), "bad token track-cut-marks:split:".to_string()]);
         assert_eq!(face.state.timeline.tracks, tl.tracks);
         println!("striatrackcutsplitdo: --do track-cut-marks:split:1 and :1:split close 5..20 on A1");
-
+    }
+}
 // ---- STRIAVIEWINFO (LEDGER SR9449): the `View ?` button (named tail block) ----
 
 #[cfg(test)]
@@ -7757,7 +7779,8 @@ mod striaviewinfo_tests {
         assert_eq!(face.note.as_deref(), Some("view-info: 00:00:00:00 .. 00:00:01:14, all rows, 100% of the timeline, playhead in view"));
         assert_eq!((face.state.undo_depth(), face.dirty()), (0, false));
         println!("striaviewinfo: button -> {:?}", face.note);
-
+    }
+}
 // ---- STRIADOCINFO (LEDGER SR9455): the Doc ? button and its `--do` token (named tail block) ----
 #[cfg(test)]
 mod striadocinfo_tests {
@@ -7779,6 +7802,8 @@ mod striadocinfo_tests {
         assert_eq!(face.message_text().as_deref(), Some("doc-info: untitled, never saved"));
         assert_eq!((face.state.undo_depth(), face.state.redo_depth()), (1, 0));
         println!("striadocinfo: buttons {:?}", &ids[n - 3..]);
+    }
+}
 // ---- STRIAGAPSNOTELEN (LEDGER SR9454): the gaps:longest token (named tail block) ----
 #[cfg(test)]
 mod striagapsnotelen_tests {
@@ -7902,14 +7927,24 @@ mod striaplayaroundtc_tests {
         assert!(drive(&mut face, "tick:100").is_empty());
         assert_eq!((face.playing, face.state.playhead, face.around()), (false, 30, None));
         println!("striaplayaroundtc: play-around:00:00:00:12 played 18..35 and came back to 30");
+    }
+}
 // ---- STRIATRACKINFOHOVER (LEDGER SR9467): `track-info` on the row under the pointer through `--do` (named tail block) ----
+#[cfg(test)]
 mod striatrackinfohover_tests {
+    use super::*;
     /// `--do move:<x>:<y>,track-info` with nothing selected and the pointer on an A1 clip notes A1 under the hover head.
+    #[test]
     fn striatrackinfohover_move_token() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
         let (x, y) = f.layout().point(1, 5);
         let errors = drive(&mut f, &format!("move:{x}:{y},track-info"));
+        assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(f.note.as_deref(), Some("track-info (hover): A1, 3 clips, 00:00:00:00 .. 00:00:01:10"));
         assert_eq!(f.state.undo_depth(), 0, "a view word");
+    }
+}
 // ---- STRIAWORDS (LEDGER SR9471): the Words ? button and `words:<text>` on the witness (named tail block) ----
 #[cfg(test)]
 mod striawords_tests {
@@ -7934,6 +7969,8 @@ mod striawords_tests {
         assert_eq!(face.note.as_deref(), Some(format!("words: {} words, try words <text>", nle_face::VERBS.len()).as_str()));
         assert!(!face.dirty());
         println!("striawords witness: words:zoom -> zoom- (-), zoom+ (+)");
+    }
+}
 // ---- STRIAMARKEREVERY (LEDGER SR9459): the Mark /10s button and the marker-every:<n> token (named tail block) ----
 
 #[cfg(test)]
@@ -7978,6 +8015,8 @@ mod striaselectview_tests {
         assert_eq!(face.note.as_deref(), Some("select-view: 6 clips selected"));
         assert_eq!((face.state.set.len(), face.state.undo_depth(), face.dirty()), (6, 0, false));
         println!("striaselectview: button -> {:?}", face.note);
+    }
+}
 // ---- STRIADRAGNOTE (LEDGER SR9466): a drag's note survives the `release` token's trailing click (named tail block) ----
 #[cfg(test)]
 mod striadragnote_tests {

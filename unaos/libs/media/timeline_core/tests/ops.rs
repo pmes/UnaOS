@@ -8729,7 +8729,7 @@ fn striatransitioninfo_kind_code() {
     }
     assert!(n > 0, "the built wipes");
     println!("striatransitioninfo: {n} wipe words");
-
+}
 // ---- STRIAATTRSSHOWWHICH (LEDGER SR9447): which families differ in the attrs note (named tail block) ----
 
 /// The differing head names the families in the fixed order: gain alone; gain and fades; a gain that reads the same
@@ -8761,6 +8761,7 @@ fn striaattrsshowwhich_families_named() {
     let mx = mx.set_opacity(&[(0, 0)], 50).unwrap();
     assert_eq!(note(mx, &[(1, 0), (0, 0)]), "attrs: 2 clips, gain 0.0 dB, fades 0/0, opacity 50%");
     println!("striaattrsshowwhich: gain, gain and fades, values not the rounded text, points, audio on the shared parts");
+}
 // ---- STRIAFILLGAPSBEFORE (LEDGER SR9446): `fill-gaps-before` fills every in-edge gap on the selection's track (named tail block) ----
 
 /// `fill-gaps-before` on SR9379's X / Y / Z track (Y selected) fills all three in-edge gaps (X back to tick 0), Z then Y
@@ -8873,7 +8874,7 @@ fn striaattrsshowwho_members_named() {
     assert_eq!(st.attrs_clip_note("attrs").as_deref(), Some("attrs: 2 clips, 1 differs from the primary: gain -6.0 dB, fades 0/0, opacity 100%"));
     assert_eq!(st.undo_depth(), 0);
     println!("striaattrsshowwho: three members then .., a no-clip pick counted not listed, no families no members");
-
+}
 // ---- STRIASELECTHERE (LEDGER SR9461): `select-here` selects every clip under the playhead, no edit (named tail block) ----
 
 #[test]

@@ -121,7 +121,7 @@ pub fn timecode(t: i64, fps: u32) -> String {
 }
 
 /// Ticks for `HH:MM:SS:FF` at `fps`.
-pub(crate) pub fn parse_tc(s: &str, fps: u32, line: usize) -> Result<i64, EdlError> { // STRIAPLAYAROUNDTC (SR9465): pub, the stria face reads a play-around timecode through it
+pub fn parse_tc(s: &str, fps: u32, line: usize) -> Result<i64, EdlError> { // STRIAPLAYAROUNDTC (SR9465): pub, the stria face reads a play-around timecode through it
     if s.contains(';') {
         return Err(EdlError::DropFrame { line });
     }

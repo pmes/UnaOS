@@ -26275,6 +26275,7 @@ fn striatransitioninfo_face_notes() {
     assert!(face.verb("transition-info"));
     assert_eq!(face.note.as_deref(), Some("transition-info: W001 on V1 at 00:00:00:10, 00:00:00:04, inout, A to B"));
     println!("striatransitioninfo: {:?}", face.note);
+}
 
 // ---- STRIAMARKERINFO (LEDGER SR9440): marker-info on the face, the note (named tail block) ----
 
@@ -26323,6 +26324,7 @@ fn striamarkerinfo_no_marker_and_tick_form() {
     assert_eq!(f.note.take().as_deref(), Some("marker-info: M1 at 12, 1 of 2, 1 tick before the playhead"));
     assert_eq!(f.state.undo_depth(), 0);
     println!("striamarkerinfo: no marker / tick form noted");
+}
 // ---- STRIAPLAYHEADINFO (LEDGER SR9438): the face's `playhead-info` note (named tail block) ----
 #[test]
 fn striaplayheadinfo_face_note() {
@@ -26357,7 +26359,7 @@ fn striaplayheadinfo_face_note() {
     assert_eq!(playhead_info_line(&tl, 2), "playhead-info: 00:00:00:02, 4 clips: B on V2, A on V1, A on A1, ..", "top video first, three then ..");
     assert_eq!(playhead_info_line(&Timeline::new(25), 0), "playhead-info: 00:00:00:00, empty timeline");
     println!("striaplayheadinfo: VERBS[{}] playhead-info; notes at 0 / 22 / 35 / four tracks", VERBS.len() - 2);
-
+}
 // ---- STRIASOURCESINFO (LEDGER SR9441): `sources-info`, the source bin's count, unused count and length (named tail block) ----
 
 /// On the synthetic cut (A and B, 50 ticks each, both played, 25 fps) `sources-info` notes `2 sources, 00:00:04:00`; with
@@ -26400,7 +26402,7 @@ fn striasourcesinfo_face_note() {
     assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("sources-info: no source")));
     assert_eq!((face.state.undo_depth(), face.dirty()), (0, false));
     println!("striasourcesinfo: 2 sources 00:00:04:00; +C 3 sources, 1 unused, 00:00:06:00; 1 source 00:00:01:05 / 30 ticks; no source");
-
+}
 // ---- STRIAMOVENOTEDRAG (LEDGER SR9443): a move drag across rows leaves the move note (named tail block) ----
 
 /// The parent's `clips-to` face on a canvas tall enough for its five rows (the drags below land on A2).
@@ -26463,6 +26465,7 @@ fn striamovenotedrag_same_row_and_refusal_leave_no_note() {
     assert_eq!(face.last_error.take(), Some(format!("drag: {}", EditError::Overlap)));
     assert_eq!((&face.state.timeline, face.state.undo_depth(), face.note.clone()), (&before, 0, None));
     println!("striamovenotedrag: same row -> no note; onto taken V2 -> drag: {}", EditError::Overlap);
+}
 // ---- STRIAPLAYAROUNDFRAMES (LEDGER SR9445): play-around in frames (named tail block) ----
 
 /// At 20 (25 fps, end 35): `play-around 12f` plays 8 .. 32 (a frame is a tick) and comes back to 20 with no undo step and
@@ -26521,7 +26524,7 @@ fn striaplayaroundframes_limit_follows_fps() {
     assert!(f.verb("play-around 60f"));
     assert_eq!((f.last_error, f.playing, f.state.playhead, f.around()), (None, true, 0, Some((35, 20))));
     println!("striaplayaroundframes: at 2 fps 61f refused; 60f played 0..35");
-
+}
 // ---- STRIAATTRSSHOWWHICH (LEDGER SR9447): the face's `attrs` note names the differing family (named tail block) ----
 
 /// One video clip stepped 10 % more transparent, then selected with a second video clip as the primary: the face's
@@ -26540,6 +26543,7 @@ fn striaattrsshowwhich_face_names_family() {
     assert_eq!((face.last_error.take(), face.note.take().as_deref()), (None, Some("attrs: 2 clips, 1 differs from the primary in opacity (B on V1 at 00:00:00:10): gain 0.0 dB, fades 0/0, opacity 100%")));
     assert_eq!(face.state.undo_depth(), depth, "a view word is not an edit");
     println!("striaattrsshowwhich: the face names the differing family");
+}
 // ---- STRIACLIPINFOHOVER (LEDGER SR9448): with nothing selected clip-info notes the clip under the pointer (named tail block) ----
 #[test]
 fn striaclipinfohover_face_hovered_clip() {
@@ -26562,6 +26566,7 @@ fn striaclipinfohover_face_hovered_clip() {
     assert!(face.verb("clip-info"));
     assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("clip-info: A on V1 at 00:00:00:00, 00:00:00:10, source 00:00:00:13 .. 00:00:00:23")), "the selection wins over the pointer");
     println!("striaclipinfohover: {:?}", face.note);
+}
 // ---- STRIAMARKSINFOMORE (LEDGER SR9453): the marks-info note says where the playhead stands against the marks (named tail block) ----
 
 /// On the fixture with A1's clips cleared (V1: [0,10) [10,20) [25,35), 25 fps, end 35) the `marks-info` note ends with the
@@ -26600,7 +26605,7 @@ fn striamarksinfomore_playhead_notes() {
         assert_eq!(face.state.timeline.marks, m);
     }
     println!("striamarksinfomore: (5,15) at 0/5/14/15/20 before, inside, inside, at out, after; one mark at 10 before/on/after; none adds nothing");
-
+}
 // ---- STRIAFILLGAPSBEFORE (LEDGER SR9446): the `fill-gaps-before` word and its note on the transport (named tail block) ----
 
 /// `fill-gaps-before` is a VERBS word right after `fill-gaps`; on the synth fixture with B selected the face fills V1's
@@ -26628,7 +26633,7 @@ fn striafillgapsbefore_face_word() {
     assert_eq!(face.last_error.take(), Some(format!("fill-gaps-before: {}", EditError::NoGap)));
     assert_eq!((face.state.timeline.clone(), face.state.undo_depth()), (tl1, 1));
     println!("striafillgapsbefore: face fill-gaps-before V1 -> clip 2 at 20, 1 gap filled; again -> {}", EditError::NoGap);
-
+}
 // ---- STRIAKEYFOR (LEDGER SR9450): the key-for word names a word's keys (named tail block) ----
 
 /// `key-for` is a transport word before `help`; through `Face::verb` (and `Face::on`'s Input road) it notes the keys
@@ -26669,7 +26674,7 @@ fn striakeyfor_names_the_keys_of_a_word() {
     assert!(f.verb("undo"));
     assert_eq!(f.state.timeline, tl0, "key-for pushed no undo step");
     println!("striakeyfor: key-for marker-clips -> Ctrl+Alt+Shift+I; export -> no key; explode refused");
-
+}
 // ---- STRIATRACKINFOMORE (LEDGER SR9452): the track note's crossfades, gaps and selected (named tail block) ----
 #[test]
 fn striatrackinfomore_face_parts() {
@@ -26690,6 +26695,7 @@ fn striatrackinfomore_face_parts() {
     let mut face = nlefaceexport_face(tl2, src);
     assert_eq!(striatrackinfo_note(&mut face).as_deref(), Some("track-info: V1, 2 clips, 00:00:00:00 .. 00:00:00:20"), "butted clips: no gap part");
     println!("striatrackinfomore: crossfade / gap / selected parts, each left out at zero");
+}
 // ---- STRIADOCINFO (LEDGER SR9455): doc-info names the document and its saved state (named tail block) ----
 // NLE-DOC-INFO. A view word: the note names the file (or `untitled`) and where the document stands against the save
 // (saved, steps since, steps before, changed, never saved); the timeline, both depths, the playhead, the selection, the
@@ -26772,7 +26778,7 @@ fn striadocinfo_untitled_and_verbs_tail() {
     let n = VERBS.len();
     assert_eq!(&VERBS[n - 3..], &["undo-info", "doc-info", "help"]);
     println!("striadocinfo: VERBS tail {:?}", &VERBS[n - 3..]);
-
+}
 // ---- STRIAGAPSNOTELEN (LEDGER SR9454): gaps all lengths and gaps longest (named tail block) ----
 
 /// `gaps longest` on the synth fixture (V1 and A1 each empty 20..25, fps 25) names V1's gap and its start and changes
@@ -26844,7 +26850,7 @@ fn striagapsnotelen_all_lengths() {
     assert_eq!(face.note.as_deref(), Some("gaps: V1 2 gaps 00:00:00:10, A1 1 gap 00:00:00:05"));
     assert_eq!((face.state.timeline.clone(), face.state.undo_depth(), face.dirty()), (tl0, 0, false));
     println!("striagapsnotelen: {:?}", face.note);
-
+}
 // ---- STRIAMARKERMARKS (LEDGER SR9458): marker-at-marks drops a marker at the in / out marks (named tail block) ----
 
 /// `marker-at-marks` is a transport word before `help`; through `Face::verb` it drops a marker (THE `M<n>` names) at each
@@ -26906,7 +26912,7 @@ fn striatransitioninfomore_face_black_and_names() {
     assert_eq!(face.note.as_deref(), Some("transition-info: D to black on V1 at 00:00:01:10, 00:00:00:04, linear"), "to black: no clip names");
     assert_eq!((face.state.undo_depth(), face.dirty()), (depth, false), "a view word");
     println!("striatransitioninfomore: {:?}", face.note);
-
+}
 // ---- STRIAMARKERCLEARMARKS (LEDGER SR9457): marker-clear-marks removes every marker inside the export marks (named tail block) ----
 
 /// `marker-clear-marks` is a transport word before `help`; through `Face::verb` it removes every marker inside the export
@@ -27133,7 +27139,7 @@ fn striaplayaroundtc_refuses_without_integer_fps() {
     assert!(f.verb("play-around 00:00:30:00"));
     assert_eq!((f.last_error, f.playing, f.state.playhead, f.around()), (None, true, 0, Some((35, 20))));
     println!("striaplayaroundtc: at 1001/30000 a timecode refused, 1 played; at 2 fps 00:00:30:01 refused, 00:00:30:00 played 0..35");
-
+}
 // ---- STRIATRACKINFOHOVER (LEDGER SR9467): `track-info` describes the row under the pointer (named tail block) ----
 /// Rest the pointer at `(x, y)` (a bare move: no drag) and read the word's note through SR9423's view-word helper.
 fn striatrackinfohover_at(face: &mut Face, x: f64, y: f64) -> Option<String> {
@@ -27234,7 +27240,7 @@ fn striawords_lists_the_matching_words() {
     assert!(f.verb("undo"));
     assert_eq!(f.state.timeline, tl0, "words pushed no undo step");
     println!("striawords: words mark -> {note}");
-
+}
 // ---- STRIAMARKEREVERY (LEDGER SR9459): marker-every drops a marker every N seconds (named tail block) ----
 
 /// `marker-every` is a transport word before `help`; through `Face::verb` it drops a marker (THE `M<n>` names) every N

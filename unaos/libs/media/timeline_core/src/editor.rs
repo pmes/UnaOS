@@ -12001,6 +12001,7 @@ impl EditorState {
 pub fn fill_gaps_note(word: &str, filled: usize, skipped: usize) -> alloc::string::String { // STRIAFILLGAPSBEFORE (SR9446): the note names its word
     let skip = if skipped > 0 { alloc::format!(", {skipped} skipped") } else { alloc::string::String::new() };
     alloc::format!("{word}: {filled} gap{} filled{skip}", if filled == 1 { "" } else { "s" })
+}
 
 // ---- STRIAATTRSSHOWWHICH (LEDGER SR9447): which families differ in the attrs note (named tail block) ----
 // NLE-ATTRS-SHOW-SET-WHICH. The parent's `attrs_show_set` counts the members that differ from the primary through
@@ -12044,6 +12045,7 @@ impl EditorState {
             m => alloc::format!("{} and {}", names[..m - 1].join(", "), names[m - 1]),
         };
         (k, alloc::format!(" in {list}"), who)
+    }
 }
 // ---- STRIAFILLGAPSBEFORE (LEDGER SR9446): `fill-gaps-before`, the in-edge twin of `fill-gaps` (named tail block) ----
 // `fill-gaps-before` extends the START of every clip on the primary selection's track back to the previous clip's end
@@ -12051,9 +12053,12 @@ impl EditorState {
 // (`Timeline::trim_in` owns every refusal), in SR9420's ONE walk (`fill_gaps_on`, now taking the edge) and ONE commit.
 // A trim_in moves no clip's end, so last clip first every gap is measured against an unchanged end. `fill_gaps` keeps
 // its name for the out edge.
+impl EditorState {
     /// STRIAFILLGAPSBEFORE: SR9420's `fill-gaps` (the out edge) over [`EditorState::fill_gaps_on`]; `(filled, skipped)`.
     pub fn fill_gaps(&mut self) -> Result<(usize, usize), EditError> {
         self.fill_gaps_on(Edge::Out)
+    }
+}
 // ---- STRIAMARKERMARKS (LEDGER SR9458): marker-at-marks drops a marker at the in / out marks (named tail block) ----
 // `marker-at-marks` drops a marker at the export in mark and at the export out mark (`Timeline::marks`) where none stands
 // yet, through THE one mark loop `EditorState::mark_starts` (SR9418): THE mark op, THE naming rule, ONE working value,
@@ -12131,6 +12136,8 @@ mod striamarkermarks_tests {
         assert_eq!(s.timeline.marker_at(5).map(|m| m.name.as_str()), Some("M2"));
         assert_eq!(s.undo_depth(), 4);
         assert!(!marker_at_marks_word("marker marks") && !marker_at_marks_word("marker-marks") && marker_at_marks_word(" marker-at-marks "));
+    }
+}
 // ---- STRIAMARKERCLEARMARKS (LEDGER SR9457): marker-clear-marks removes every marker inside the export marks (named tail block) ----
 // `marker-clear-marks` removes every marker whose tick lies inside the export marks (in inclusive, out exclusive: the
 // export range `in..out`), each through THE one marker delete op `Timeline::unmark`, on ONE working value, with ONE
@@ -12214,29 +12221,39 @@ mod striamarkerclearmarks_tests {
         assert_eq!(s.marker_clear_marks(), Ok(1));
         assert!(s.timeline.marker_at(10).is_none() && s.timeline.marker_at(0).is_some());
         assert!(!marker_clear_marks_word("marker-clear") && marker_clear_marks_word(" marker-clear-marks "));
+    }
+}
 // ---- STRIAATTRSSHOWWHO (LEDGER SR9464): which members differ in the attrs note (named tail block) ----
 // NLE-ATTRS-SHOW-SET-WHO. The parent's walk `attrs_show_which` also returns the differing picks that name a clip (in
 // set order: track then index); [`EditorState::attrs_show_who`] names at most three after the families as
 // ` (<reel> on V1 at HH:MM:SS:FF, ..)`, then `, ..` when more differ; a member that names no clip is counted, not listed.
+impl EditorState {
     /// STRIAATTRSSHOWWHO: ` (<m1>, <m2>, <m3>[, ..])` for the differing picks `who`, or "" when none names a clip.
     fn attrs_show_who(&self, who: &[(usize, usize)]) -> alloc::string::String {
         if who.is_empty() {
             return alloc::string::String::new();
+        }
         let mut names: Vec<alloc::string::String> = Vec::new();
         for &(t, i) in who.iter().take(3) {
             let Some(c) = self.timeline.tracks.get(t).and_then(|tr| tr.clips.get(i)) else { continue };
             let reel = self.timeline.source(c.src).map_or("?", |s| s.reel.as_str());
             names.push(alloc::format!("{reel} on {} at {}", self.attrs_who_label(t), self.attrs_who_tc(c.at)));
+        }
         if who.len() > 3 {
             names.push(alloc::string::String::from(".."));
+        }
         alloc::format!(" ({})", names.join(", "))
+    }
     /// STRIAATTRSSHOWWHO: the track's label `V<n>` / `A<n>` (fold swap: `Timeline::track_label`).
     fn attrs_who_label(&self, track: usize) -> alloc::string::String {
         let k = if self.timeline.tracks.get(track).map(|tr| tr.kind) == Some(crate::Kind::Audio) { 'A' } else { 'V' };
         alloc::format!("{k}{}", self.timeline.track_number(track).unwrap_or(1))
+    }
     /// STRIAATTRSSHOWWHO: tick `t` as `HH:MM:SS:FF`, bare ticks off an integer fps (fold swap: `timeline_core::editor::jump_tc`).
     fn attrs_who_tc(&self, t: i64) -> alloc::string::String {
         self.timeline.fps().map_or_else(|| alloc::format!("{t}"), |f| edl::timecode(t, f))
+    }
+}
 
 // ---- STRIASELECTMARKERCLIPS (LEDGER SR9463): select-at-markers selects every clip starting on a marker (named tail block) ----
 // A view word's editor fn (no commit: no undo step, the document not dirtied; NOT an `EditorState::verb` arm, so the kernel
@@ -12307,6 +12324,8 @@ mod striaselectmarkerclips_tests {
         st.timeline = st.timeline.mark(12, "M1").unwrap();
         assert_eq!(st.select_at_markers(), Err(EditError::NoClip));
         assert_eq!((st.selection, st.set.clone(), st.undo_depth()), (Some((1, 0)), alloc::vec![(1, 0)], 0));
+    }
+}
 // ---- STRIASELECTHERE (LEDGER SR9461): the select-here word, every clip under the playhead selected (named tail block) ----
 // NLE-SELECT-HERE. `select-here` selects the clip under the playhead on every track: ONE `Timeline::clip_at` per track,
 // video tracks from the top down then audio from A1 (the order of the host face's `playhead_info_line`; owed
@@ -12329,6 +12348,8 @@ impl EditorState {
     /// The `select-here` word of [`EditorState::verb`]; `None` for any other word.
     fn select_here_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
         (v == "select-here").then(|| self.select_here())
+    }
+}
 // ---- STRIAMARKEREVERY (LEDGER SR9459): marker-every drops a marker every N seconds (named tail block) ----
 // `marker-every <seconds>` (whole seconds, 1 to 600) plans a grid of ticks every `seconds * fps` from the in mark to the
 // out mark when both are set, else from tick 0 to the timeline's end (the first at the start tick, none at or past the
