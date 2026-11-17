@@ -1843,8 +1843,8 @@ static EDIT: crate::sync::Mutex<Option<Edit>> = crate::sync::Mutex::new(None);
 /// `u` / `z` undo, `Z` redo, `[` / `]` the in point -1 / +1, `{` / `}` the out point -1 / +1, `i` / `o` the in / out point
 /// to the playhead (the host face's meanings; Space and the arrows stay the Player's transport); NLE6KEYSLABELS (B968):
 /// `+` / `=` zoom in, `-` zoom out, `0` the default zoom (the host's `KEYS` + / = / -); KERNELSIZEKEY (rmbp-ledger B994):
-/// `f` the selected clip's reel's size policy (its fit), cycled (`size`: letterbox -> fill -> stretch -> adopt).
-const EDIT_KEYS: [(u8, &str); 18] = [
+/// `f` the selected clip's reel's size policy (its fit), cycled (`size`: letterbox -> fill -> stretch -> adopt); STRIACLIPOFFKERNEL (SR9245): `E` switches the shown clip off (`clip-off`).
+const EDIT_KEYS: [(u8, &str); 19] = [
     (b's', "split"),
     (b'x', "delete"),
     (0x7F, "delete"),
@@ -1862,7 +1862,7 @@ const EDIT_KEYS: [(u8, &str); 18] = [
     (b'=', "zoom+"),
     (b'-', "zoom-"),
     (b'0', "zoom0"),
-    (b'f', "size"),
+    (b'f', "size"), (b'E', "clip-off"), // STRIACLIPOFFKERNEL (SR9245): `E` (the host's key) switches the shown clip off (timeline_core `clip-off`)
 ];
 
 /// The EDL job's open: a fresh EDL (or another path) seeds the Player's editor state; the same path keeps it (a restart

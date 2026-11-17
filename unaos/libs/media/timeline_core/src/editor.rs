@@ -44,12 +44,12 @@ pub struct EditorState {
     undo: Vec<Timeline>,
     redo: Vec<Timeline>,
     /// NLE3d (SR302): the selected transition, `(track, index into tracks[track].transitions)`; the face's widget.
-    pub transition: Option<(usize, usize)>,
+    pub transition: Option<(usize, usize)>, edits: u64, // STRIACLIPOFFKERNEL (SR9245): the settled edits (file tail `edits`)
 }
 
 impl EditorState {
     pub fn new(timeline: Timeline) -> EditorState {
-        EditorState { timeline, selection: None, set: Vec::new(), playhead: 0, zoom: ZOOM_DEFAULT, undo: Vec::new(), redo: Vec::new(), transition: None }
+        EditorState { timeline, selection: None, set: Vec::new(), playhead: 0, zoom: ZOOM_DEFAULT, undo: Vec::new(), redo: Vec::new(), transition: None, edits: 0 }
     }
     /// Open a CMX 3600 EDL (`fps` when it carries no `* UNA FPS` line).
     pub fn open(text: &str, fps: u32) -> Result<EditorState, edl::EdlError> {
@@ -167,7 +167,7 @@ impl EditorState {
         self.settle();
     }
     /// Keep the selection and the playhead valid for the current timeline.
-    fn settle(&mut self) {
+    fn settle(&mut self) { self.edits = self.edits.wrapping_add(1); // STRIACLIPOFFKERNEL (SR9245): every undo-road change settles here (file tail `edits`)
         let tl = &self.timeline;
         self.set.retain(|&(t, i)| tl.tracks.get(t).is_some_and(|tr| i < tr.clips.len()));
         self.transition = self.transition.filter(|&(t, i)| tl.tracks.get(t).is_some_and(|tr| i < tr.transitions.len()));
@@ -821,5 +821,16 @@ impl EditorState {
     /// STRIACLIPDISABLE: the `clip-off` word of [`EditorState::verb`]; `None` for any other word.
     fn clip_off_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
         (v == "clip-off").then(|| self.toggle_off())
+    }
+}
+
+// ---- STRIACLIPOFFKERNEL (LEDGER SR9245): the timeline's edit count (named tail block) ----
+// `settle` ends every change on the one undo road (`commit`, `undo`, `redo`) and counts it; seek, select, zoom, view-only
+// words and refused edits leave the count. A face keys a derived view (the playing view) on it instead of comparing
+// timelines. A direct write to the pub `timeline` bypasses the count: edit through the road or such a view is stale.
+impl EditorState {
+    /// STRIACLIPOFFKERNEL: how many changes the undo road has settled (wrapping).
+    pub fn edits(&self) -> u64 {
+        self.edits
     }
 }

@@ -1332,7 +1332,7 @@ impl Face {
             self.meters.reset();
             return;
         }
-        if let Err(e) = self.meters.feed(&self.state.timeline, from..end, &self.sources) {
+        if let Err(e) = self.meters.feed(programme(&mut self.play.view, &mut self.play.views, &self.state), from..end, &self.sources) { // STRIACLIPOFFKERNEL (SR9245): the one cached playing view (file tail)
             self.last_error = Some(format!("meters: {e}"));
             self.meters.reset();
         }
@@ -1768,7 +1768,7 @@ struct PlayAudio {
     pushed: u64,
     run_base: u64,
     run_pushed: u64,
-    rate: u32,
+    rate: u32, view: Option<(u64, Timeline)>, views: u64, // STRIACLIPOFFKERNEL (SR9245): the one cached playing view and its rebuild count (file tail `programme`)
 }
 
 impl PlayAudio {
@@ -1892,7 +1892,7 @@ impl Face {
         }
         let out = if self.play.live && self.rate == 1 { self.play.out.as_mut() } else { None };
         let mut sink = PlaySink { meters: &mut self.meters, out, still: None, pushed: 0 };
-        let r = render(&self.state.timeline, ph..end, &self.sources, &mut sink);
+        let r = render(programme(&mut self.play.view, &mut self.play.views, &self.state), ph..end, &self.sources, &mut sink); // STRIACLIPOFFKERNEL (SR9245): the one cached playing view (file tail)
         let (still, pushed) = (sink.still, sink.pushed);
         self.play.renders += 1;
         self.play.pushed += pushed;
@@ -3171,5 +3171,32 @@ impl Face {
             Err(e) => self.last_error = Some(format!("{word}: {e}")),
         }
         Some(true)
+    }
+}
+
+// ---- STRIACLIPOFFKERNEL (LEDGER SR9245): one playing view per edit for the play step and the meters (named tail block) ----
+// While a clip is off, the play step and the meters render `Timeline::playing` (THE one playing view) from a copy the
+// face keeps, rebuilt only when the editor's settled-edit count (`EditorState::edits`) moves; with no clip off they
+// render the timeline itself (no copy). `render`'s own `playing()` then borrows (the cached view has no clip off).
+
+/// STRIACLIPOFFKERNEL: the timeline the play step and the meters render (see the block head); `views` counts rebuilds.
+fn programme<'a>(cache: &'a mut Option<(u64, Timeline)>, views: &mut u64, st: &'a EditorState) -> &'a Timeline {
+    if !st.timeline.tracks.iter().any(|t| t.clips.iter().any(|c| c.off)) {
+        return &st.timeline;
+    }
+    if cache.as_ref().map(|c| c.0) != Some(st.edits()) {
+        *cache = Some((st.edits(), st.timeline.playing().into_owned()));
+        *views += 1;
+    }
+    match cache {
+        Some((_, tl)) => tl,
+        None => &st.timeline,
+    }
+}
+
+impl Face {
+    /// STRIACLIPOFFKERNEL: how many times the play step / meters rebuilt their cached playing view.
+    pub fn playing_views(&self) -> u64 {
+        self.play.views
     }
 }
