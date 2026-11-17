@@ -4327,7 +4327,7 @@ fn striawords_lists_the_matching_words() {
     let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
     assert!(f.verb("words"));
     assert_eq!(f.last_error.take(), None);
-    assert_eq!(f.note.take(), Some(format!("words: {} words, try words <text>", VERBS.len())));
+    assert_eq!(f.note.take(), Some(format!("words: {} words, {} key actions, try words <text>", VERBS.len(), stria::nle_face::KEYS.iter().map(|k| k.1).enumerate().filter(|&(i, a)| !VERBS.contains(&a) && !stria::nle_face::KEYS[..i].iter().any(|k| k.1 == a)).count())));
     for (w, want) in [
         ("words ZOOM", "words ZOOM: zoom- (-), zoom+ (+)"),
         ("words key", "words key: key-for"),
@@ -4339,10 +4339,10 @@ fn striawords_lists_the_matching_words() {
     }
     assert!(f.verb("words mark"));
     let note = f.note.take().expect("a words note");
-    let n = VERBS.iter().filter(|v| v.contains("mark")).count();
+    let n = VERBS.iter().filter(|v| v.contains("mark")).count() + 5; // STRIAWORDSARGS (SR9484): + mark-in, mark-out, mark in, mark out, mark clear (KEYS-only actions)
     assert!(n > 8, "more than eight mark words");
     assert!(note.starts_with("words mark: mark (m), unmark, marker- (;), marker+ (')"), "{note}");
-    assert!(note.ends_with(&format!("; {n} words")), "{note}");
+    assert!(note.ends_with(&format!("; {n} words and actions")), "{note}");
     let list = note.strip_prefix("words mark: ").unwrap().split("; ").next().unwrap();
     assert_eq!(list.split(", ").count(), 8, "{note}");
     assert!(f.verb("words explode"));
@@ -4355,4 +4355,45 @@ fn striawords_lists_the_matching_words() {
     assert!(f.verb("undo"));
     assert_eq!(f.state.timeline, tl0, "words pushed no undo step");
     println!("striawords: words mark -> {note}");
+}
+
+// ---- STRIAWORDSARGS (LEDGER SR9484): words lists the KEYS-only actions too (named tail block) ----
+
+/// `words <text>` lists the KEYS actions that are not VERBS words after the words, each `<action> (<first key>)`
+/// through `keys_for`, under the one eight-item cap; the count suffix says `words and actions` when an action is
+/// among the hits; the bare note counts the distinct KEYS-only actions; a view word: no undo step, not dirty.
+#[test]
+fn striawordsargs_lists_the_key_actions() {
+    use stria::nle_face::{EditorState, Face, KEYS, PixelOrder, VERBS, synth_fixture};
+    let (tl, src) = synth_fixture();
+    let tl0 = tl.clone();
+    let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+    let mut acts: Vec<&str> = Vec::new();
+    for &(_, a) in KEYS {
+        if !VERBS.contains(&a) && !acts.contains(&a) {
+            acts.push(a);
+        }
+    }
+    assert!(acts.contains(&"shuttle-") && acts.contains(&"mark clear"), "{acts:?}");
+    assert!(f.verb("words"));
+    assert_eq!(f.note.take(), Some(format!("words: {} words, {} key actions, try words <text>", VERBS.len(), acts.len())));
+    for (w, want) in [
+        ("words shuttle", "words shuttle: shuttle- (j), shuttle+ (l)"),
+        ("words NUDGE", "words NUDGE: nudge- (Left), nudge+ (Right)"),
+        ("words 10", "words 10: slip-10 (Ctrl+comma), slip+10 (Ctrl+period), slide-10 (Ctrl+Shift+less), slide+10 (Ctrl+Shift+greater)"),
+        ("words stop", "words stop: stop (k)"),
+    ] {
+        assert!(f.verb(w), "{w}");
+        assert_eq!(f.last_error.take(), None, "{w}");
+        assert_eq!(f.note.take().as_deref(), Some(want), "{w}");
+    }
+    assert!(f.verb("words mark"));
+    let note = f.note.take().expect("a words note");
+    let n = VERBS.iter().filter(|v| v.contains("mark")).count() + acts.iter().filter(|a| a.contains("mark")).count();
+    assert!(note.ends_with(&format!("; {n} words and actions")), "{note}");
+    assert_eq!(f.state.timeline, tl0);
+    assert!(!f.dirty(), "a view word is not dirty");
+    assert!(f.verb("undo"));
+    assert_eq!(f.state.timeline, tl0, "words pushed no undo step");
+    println!("striawordsargs: words 10 -> the four step actions; words mark -> {note}");
 }
