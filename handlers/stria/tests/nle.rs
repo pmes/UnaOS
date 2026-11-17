@@ -4366,7 +4366,7 @@ fn striaplayheadsnap_face_snaps_the_playhead() {
     assert_eq!(f.note.take().as_deref(), Some("playhead-snap: 00:00:00:10, 00:00:00:03 earlier"));
     assert_eq!(f.state.playhead, 10);
     assert!(f.verb("playhead-snap"));
-    assert_eq!(f.last_error.take().as_deref(), Some("playhead-snap: already on an edge or a marker"));
+    assert_eq!(f.last_error.take().as_deref(), Some("playhead-snap: already on an edge, a marker or a mark"));
     assert_eq!(f.note.take(), None);
     assert_eq!(f.state.playhead, 10);
     f.state.timeline = f.state.timeline.mark(30, "M").unwrap();
@@ -4382,7 +4382,7 @@ fn striaplayheadsnap_face_snaps_the_playhead() {
     f.state.timeline.markers.clear();
     f.state.seek(0);
     assert!(f.verb("playhead-snap"));
-    assert_eq!(f.last_error.take().as_deref(), Some("playhead-snap: no clip edge or marker to snap to"));
+    assert_eq!(f.last_error.take().as_deref(), Some("playhead-snap: no clip edge, marker or mark to snap to"));
     println!("striaplayheadsnap: 13 -> 10 (3 earlier), again refused, 29 -> marker 30 (1 later), empty refused");
 }
 
@@ -4410,7 +4410,7 @@ fn striaplayheadsnapkind_face_snaps_by_kind() {
     assert!(f.verb("playhead-snap marker"));
     assert_eq!(f.last_error.take().as_deref(), Some("playhead-snap: already on a marker"));
     assert!(f.verb("playhead-snap sideways"));
-    assert_eq!(f.last_error.take().as_deref(), Some("playhead-snap: 'sideways' is not edge or marker"));
+    assert_eq!(f.last_error.take().as_deref(), Some("playhead-snap: 'sideways' is not edge, marker or marks"));
     assert_eq!(f.note.take(), None);
     assert_eq!(f.state.playhead, 30, "a bad argument moves nothing");
     assert_eq!((f.state.undo_depth(), f.dirty()), (d, dirty), "a view word: no undo step, no edit");
@@ -4424,4 +4424,41 @@ fn striaplayheadsnapkind_face_snaps_by_kind() {
     assert!(f.verb("playhead-snap marker"));
     assert_eq!(f.last_error.take().as_deref(), Some("playhead-snap: no marker to snap to"));
     println!("striaplayheadsnapkind: 29 -> edge 25 (4 earlier), again refused, -> marker 30 (5 later), again refused, bad arg refused, empty refused by kind");
+}
+
+// ---- STRIAPLAYHEADSNAPMARKS (LEDGER SR9542): playhead-snap marks snaps to the in / out marks (named tail block) ----
+
+/// `playhead-snap marks` through `Face::verb` snaps to the nearer export mark with the parent's note, the bare word counts
+/// the marks, a still playhead is worded for the marks (on one, none set, none within the timeline), a bad argument names
+/// all three kinds, and none of it is an undo step or an edit.
+#[test]
+fn striaplayheadsnapmarks_face_snaps_to_marks() {
+    let (tl, src) = synth_fixture();
+    let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+    f.state.timeline = f.state.timeline.set_marks((Some(14), Some(30))).unwrap();
+    let (d, dirty) = (f.state.undo_depth(), f.dirty());
+    f.state.seek(17);
+    assert!(f.verb("playhead-snap marks"));
+    assert_eq!(f.last_error.take(), None);
+    assert_eq!(f.note.take().as_deref(), Some("playhead-snap: 00:00:00:14, 00:00:00:03 earlier"));
+    assert_eq!(f.state.playhead, 14);
+    assert!(f.verb("playhead-snap marks"));
+    assert_eq!(f.last_error.take().as_deref(), Some("playhead-snap: already on a mark"));
+    assert_eq!(f.note.take(), None);
+    f.state.seek(29);
+    assert!(f.verb("playhead-snap"));
+    assert_eq!(f.note.take().as_deref(), Some("playhead-snap: 00:00:01:05, 00:00:00:01 later"));
+    assert_eq!(f.state.playhead, 30);
+    assert!(f.verb("playhead-snap sideways"));
+    assert_eq!(f.last_error.take().as_deref(), Some("playhead-snap: 'sideways' is not edge, marker or marks"));
+    assert_eq!(f.state.playhead, 30, "a bad argument moves nothing");
+    assert_eq!((f.state.undo_depth(), f.dirty()), (d, dirty), "a view word: no undo step, no edit");
+    f.state.timeline = f.state.timeline.set_marks((None, Some(40))).unwrap();
+    assert!(f.verb("playhead-snap marks"));
+    assert_eq!(f.last_error.take().as_deref(), Some("playhead-snap: no in or out mark within the timeline"));
+    f.state.timeline = f.state.timeline.set_marks((None, None)).unwrap();
+    assert!(f.verb("playhead-snap marks"));
+    assert_eq!(f.last_error.take().as_deref(), Some("playhead-snap: no in or out mark is set"));
+    assert_eq!(f.state.playhead, 30);
+    println!("striaplayheadsnapmarks: 17 -> in 14 (3 earlier), again refused, bare 29 -> out 30 (1 later), bad arg refused, past end refused, unset refused");
 }

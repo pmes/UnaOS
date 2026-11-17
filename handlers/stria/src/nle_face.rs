@@ -3370,15 +3370,15 @@ impl Face {
 // `playhead-snap` (the Snap Playhead button) is timeline_core's `EditorState::verb` view word (no commit); the face words
 // the result: a move is the face `note` (`playhead-snap: <tc>, <length> earlier` / `later`, both by THE tc rule
 // `timeline_core::editor::jump_tc`, the length on the distance moved), a still playhead is `last_error` from
-// `EditorState::playhead_snap_target` (`playhead-snap: already on an edge or a marker`, `playhead-snap: no clip edge or
-// marker to snap to`). STRIAPLAYHEADSNAPKIND (SR9516): `playhead-snap edge` / `playhead-snap marker` snap to the one list,
+// `EditorState::playhead_snap_target` (`playhead-snap: already on an edge, a marker or a mark`, `playhead-snap: no clip edge,
+// marker or mark to snap to`). STRIAPLAYHEADSNAPKIND (SR9516): `playhead-snap edge` / `playhead-snap marker` snap to the one list,
 // the still playhead worded by kind (`already on an edge`, `no clip edge to snap to`, `already on a marker`, `no marker to
-// snap to`); any other argument `playhead-snap: '<arg>' is not edge or marker`, nothing moved.
+// snap to`); any other argument `playhead-snap: '<arg>' is not edge, marker or marks`, nothing moved (SR9542: marks, file tail).
 
 impl Face {
     /// The `playhead-snap` word through the one dispatch, with its note or refusal; `None` for any other word.
     fn playhead_snap_verb(&mut self, v: &str) -> Option<bool> {
-        let kind = match timeline_core::editor::playhead_snap_word(v) { None => return None, Some(Ok(k)) => k, Some(Err(a)) => { self.last_error = Some(format!("playhead-snap: '{a}' is not edge or marker")); return Some(true); } };
+        let kind = match timeline_core::editor::playhead_snap_word(v) { None => return None, Some(Ok(k)) => k, Some(Err(a)) => { self.last_error = Some(format!("playhead-snap: '{a}' is not edge, marker or marks")); return Some(true); } };
         let ph = self.state.playhead;
         if let Err(e) = self.state.verb(v).unwrap_or(Ok(())) {
             self.last_error = Some(format!("playhead-snap: {e}"));
@@ -3395,3 +3395,9 @@ impl Face {
         Some(true)
     }
 }
+
+// ---- STRIAPLAYHEADSNAPMARKS (LEDGER SR9542): playhead-snap marks, worded by the parent's face fn (named tail block) ----
+// `playhead-snap marks` (`--do playhead-snap:marks`) is the parent's `Face::playhead_snap_verb` unchanged: a move is the
+// same note, a still playhead is `last_error` from `playhead_snap_target(Some(Snap::Marks))` (`playhead-snap: already on a
+// mark`, `playhead-snap: no in or out mark is set`, `playhead-snap: no in or out mark within the timeline`). The bare word
+// counts the set marks too. No new fn here: the kind passes through.

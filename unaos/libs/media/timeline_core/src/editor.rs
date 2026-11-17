@@ -1742,17 +1742,18 @@ mod striamarkersnap_tests {
 // playhead is worded by the face from `playhead_snap_target`'s Err: already on a target, or no target at all.
 
 /// STRIAPLAYHEADSNAP (SR9500): `playhead-snap` (trimmed); STRIAPLAYHEADSNAPKIND (SR9516): its optional kind, `edge` (the
-/// clip edges, `Jump::Cut`) or `marker` (`Jump::Marker`), bare `Ok(None)` (both lists); any other argument `Err(<it>)`.
+/// clip edges, `Snap::Edge`) or `marker` (`Snap::Marker`), STRIAPLAYHEADSNAPMARKS (SR9542) `marks` (`Snap::Marks`), bare `Ok(None)` (every list); any other argument `Err(<it>)`.
 /// `None` for any other word.
-pub fn playhead_snap_word(v: &str) -> Option<Result<Option<Jump>, &str>> {
+pub fn playhead_snap_word(v: &str) -> Option<Result<Option<Snap>, &str>> {
     let (w, arg) = v.trim().split_once(char::is_whitespace).map_or((v.trim(), ""), |(w, a)| (w, a.trim()));
     if w != "playhead-snap" {
         return None;
     }
     Some(match arg {
         "" => Ok(None),
-        "edge" => Ok(Some(Jump::Cut)),
-        "marker" => Ok(Some(Jump::Marker)),
+        "edge" => Ok(Some(Snap::Edge)),
+        "marker" => Ok(Some(Snap::Marker)),
+        "marks" => Ok(Some(Snap::Marks)),
         other => Err(other),
     })
 }
@@ -1761,11 +1762,11 @@ impl EditorState {
     /// STRIAPLAYHEADSNAP (SR9500): the clip edge or marker (at most `timeline.end()`) nearest the playhead, a tie the
     /// earlier. Err: `already on an edge or a marker`, or `no clip edge or marker to snap to`. STRIAPLAYHEADSNAPKIND
     /// (SR9516): `kind` `Some(j)` takes only the one list `jump_targets(j)`, its refusals named by it (`already on an
-    /// edge` / `no clip edge to snap to`, `already on a marker` / `no marker to snap to`); `None` both, as above.
-    pub fn playhead_snap_target(&self, kind: Option<Jump>) -> Result<i64, &'static str> {
+    /// edge` / `no clip edge to snap to`, `already on a marker` / `no marker to snap to`); `None` every list. STRIAPLAYHEADSNAPMARKS (SR9542): the kind is [`Snap`], the list `playhead_snap_list`, the texts `playhead_snap_texts` (file tail).
+    pub fn playhead_snap_target(&self, kind: Option<Snap>) -> Result<i64, &'static str> {
         let (ph, end) = (self.playhead, self.timeline.end().max(0));
-        let t: Vec<i64> = match kind { Some(j) => self.jump_targets(j), None => self.jump_targets(Jump::Cut).into_iter().chain(self.jump_targets(Jump::Marker)).collect::<Vec<i64>>() }.into_iter().filter(|&x| x <= end).collect();
-        let (on, none) = match kind { None => ("already on an edge or a marker", "no clip edge or marker to snap to"), Some(Jump::Cut) => ("already on an edge", "no clip edge to snap to"), Some(Jump::Marker) => ("already on a marker", "no marker to snap to") };
+        let t: Vec<i64> = self.playhead_snap_list(kind).into_iter().filter(|&x| x <= end).collect();
+        let (on, none) = self.playhead_snap_texts(kind);
         if t.contains(&ph) {
             return Err(on);
         }
@@ -1808,7 +1809,7 @@ mod striaplayheadsnap_tests {
         }
         for on in [10i64, 22] {
             s.seek(on);
-            assert_eq!(s.playhead_snap_target(None), Err("already on an edge or a marker"));
+            assert_eq!(s.playhead_snap_target(None), Err("already on an edge, a marker or a mark"));
             assert_eq!(s.verb(" playhead-snap "), Some(Ok(())));
             assert_eq!(s.playhead, on);
         }
@@ -1816,7 +1817,7 @@ mod striaplayheadsnap_tests {
         assert_eq!(s.selection, Some((0, 1)));
         assert_eq!(s.undo_depth(), 0, "a view word is no undo step");
         let mut e = EditorState::new(Timeline::new(25));
-        assert_eq!(e.playhead_snap_target(None), Err("no clip edge or marker to snap to"));
+        assert_eq!(e.playhead_snap_target(None), Err("no clip edge, marker or mark to snap to"));
         assert_eq!(e.verb("playhead-snap"), Some(Ok(())));
         assert_eq!(e.playhead, 0);
         assert!(playhead_snap_word("playhead snap").is_none() && playhead_snap_word(" playhead-snap ") == Some(Ok(None)));
@@ -1834,7 +1835,7 @@ mod striaplayheadsnapkind_tests {
     /// picks from its one list and words its refusals by kind; the bare word keeps both; a bad argument moves nothing.
     #[test]
     fn striaplayheadsnapkind_kind_filters_and_refusals() {
-        let (e, m) = (Some(Jump::Cut), Some(Jump::Marker));
+        let (e, m) = (Some(Snap::Edge), Some(Snap::Marker));
         let mut tl = Timeline::new(25);
         let a = tl.add_source("A", 50);
         tl.add_track(Kind::Video);
@@ -1864,7 +1865,7 @@ mod striaplayheadsnapkind_tests {
         let empty = EditorState::new(Timeline::new(25));
         assert_eq!(empty.playhead_snap_target(e), Err("no clip edge to snap to"));
         assert_eq!(empty.playhead_snap_target(m), Err("no marker to snap to"));
-        assert_eq!(empty.playhead_snap_target(None), Err("no clip edge or marker to snap to"));
+        assert_eq!(empty.playhead_snap_target(None), Err("no clip edge, marker or mark to snap to"));
         let mut clips = EditorState::new(bare);
         clips.seek(4);
         assert_eq!(clips.playhead_snap_target(m), Err("no marker to snap to"));
@@ -1874,5 +1875,98 @@ mod striaplayheadsnapkind_tests {
         assert_eq!(playhead_snap_word("playhead-snap marker"), Some(Ok(m)));
         assert_eq!(playhead_snap_word("playhead-snap sideways"), Some(Err("sideways")));
         assert_eq!(playhead_snap_word("playhead-snapper edge"), None);
+    }
+}
+
+// ---- STRIAPLAYHEADSNAPMARKS (LEDGER SR9542): playhead-snap marks snaps to the in / out marks (named tail block) ----
+// `playhead-snap marks` moves the playhead to the nearer of the export in / out marks (`Timeline::marks`) through the
+// parent's ONE target fn `playhead_snap_target` (its past-end filter and its tie-the-earlier key: `set_marks` keeps in
+// before out, so a tie takes the in mark). `Jump` stays the jump words' enum; the snap kinds are [`Snap`]. The bare word
+// now counts the set marks among its targets too (`already on an edge, a marker or a mark`, `no clip edge, marker or
+// mark to snap to`). The marks kind refuses `already on a mark`, `no in or out mark is set` (neither set) or `no in or out
+// mark within the timeline` (a mark set, every set one past `timeline.end()`).
+
+/// STRIAPLAYHEADSNAPMARKS (SR9542): what `playhead-snap` snaps to: the clip edges, the markers, or the in / out marks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Snap {
+    /// Every clip edge (`jump_targets(Jump::Cut)`).
+    Edge,
+    /// The named markers (`jump_targets(Jump::Marker)`).
+    Marker,
+    /// The export in / out marks that are set (`Timeline::marks`).
+    Marks,
+}
+
+impl EditorState {
+    /// STRIAPLAYHEADSNAPMARKS (SR9542): the ticks `playhead-snap` may land on for `kind` (unfiltered; the target fn drops
+    /// those past the end): one list, or every list for `None`.
+    pub fn playhead_snap_list(&self, kind: Option<Snap>) -> Vec<i64> {
+        let (a, b) = self.timeline.marks;
+        let marks = [a, b].into_iter().flatten();
+        match kind {
+            Some(Snap::Edge) => self.jump_targets(Jump::Cut),
+            Some(Snap::Marker) => self.jump_targets(Jump::Marker),
+            Some(Snap::Marks) => marks.collect(),
+            None => self.jump_targets(Jump::Cut).into_iter().chain(self.jump_targets(Jump::Marker)).chain(marks).collect(),
+        }
+    }
+    /// STRIAPLAYHEADSNAPMARKS (SR9542): `kind`'s refusals `(already on one, none to snap to)`; the marks kind tells
+    /// neither mark set from set marks all past the end.
+    fn playhead_snap_texts(&self, kind: Option<Snap>) -> (&'static str, &'static str) {
+        match kind {
+            None => ("already on an edge, a marker or a mark", "no clip edge, marker or mark to snap to"),
+            Some(Snap::Edge) => ("already on an edge", "no clip edge to snap to"),
+            Some(Snap::Marker) => ("already on a marker", "no marker to snap to"),
+            Some(Snap::Marks) if self.timeline.marks == (None, None) => ("already on a mark", "no in or out mark is set"),
+            Some(Snap::Marks) => ("already on a mark", "no in or out mark within the timeline"),
+        }
+    }
+}
+
+#[cfg(test)]
+mod striaplayheadsnapmarks_tests {
+    use super::*;
+    use crate::{Clip, Kind, Timeline};
+
+    /// STRIAPLAYHEADSNAPMARKS M3: edges 0 / 10 / 35, marker 22, marks (14, 18): the marks kind takes the nearer mark, a
+    /// tie the in mark; the bare word counts the marks; a mark past the end is skipped; the three marks refusals; a view
+    /// word (no undo step, the timeline unchanged).
+    #[test]
+    fn striaplayheadsnapmarks_marks_kind_tie_end_and_refusals() {
+        let k = Some(Snap::Marks);
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        tl.add_track(Kind::Video);
+        tl.tracks[0].clips = alloc::vec![Clip::new(a, 0, 10, 0), Clip::new(a, 10, 35, 10)];
+        let tl = tl.mark(22, "M").unwrap();
+        let mut s = EditorState::new(tl.set_marks((Some(14), Some(18))).unwrap());
+        let tl0 = s.timeline.clone();
+        assert_eq!(s.playhead_snap_list(k), alloc::vec![14, 18]);
+        s.seek(16);
+        assert_eq!(s.playhead_snap_target(k), Ok(14), "a tie takes the in mark");
+        assert_eq!(s.verb("playhead-snap marks"), Some(Ok(())));
+        assert_eq!(s.playhead, 14);
+        assert_eq!(s.playhead_snap_target(k), Err("already on a mark"));
+        assert_eq!(s.playhead_snap_target(None), Err("already on an edge, a marker or a mark"));
+        s.seek(13);
+        assert_eq!(s.playhead_snap_target(None), Ok(14), "the bare word counts the marks");
+        assert_eq!(s.verb(" playhead-snap "), Some(Ok(())));
+        assert_eq!(s.playhead, 14);
+        s.seek(17);
+        assert_eq!(s.verb("playhead-snap  marks "), Some(Ok(())));
+        assert_eq!(s.playhead, 18);
+        assert_eq!(s.timeline, tl0);
+        assert_eq!(s.undo_depth(), 0, "a view word is no undo step");
+        let mut late = EditorState::new(tl.set_marks((Some(20), Some(40))).unwrap());
+        late.seek(34);
+        assert_eq!(late.playhead_snap_target(k), Ok(20), "not the out mark past the end");
+        let past = EditorState::new(tl.set_marks((Some(40), None)).unwrap());
+        assert_eq!(past.playhead_snap_target(k), Err("no in or out mark within the timeline"));
+        let mut unset = EditorState::new(tl.clone());
+        unset.seek(4);
+        assert_eq!(unset.playhead_snap_target(k), Err("no in or out mark is set"));
+        assert_eq!(unset.playhead_snap_target(None), Ok(0));
+        assert_eq!(playhead_snap_word("playhead-snap marks"), Some(Ok(k)));
+        assert_eq!(playhead_snap_word("playhead-snap mark"), Some(Err("mark")));
     }
 }
