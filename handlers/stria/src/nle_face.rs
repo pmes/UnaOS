@@ -390,6 +390,7 @@ pub const KEYS: &[(&str, &str)] = &[
     ("Meta+Shift+greater", "slide+10"),
     ("8", "opacity-"), ("9", "opacity+"), // STRIAOPACITYMORE (SR958): 8 / 9 (text keys) step the selection's opacity through the VERBS words
     ("Alt+g", "gap-next"), ("Alt+Shift+G", "gap-prev"), ("Ctrl+Alt+g", "gap-close"), // STRIAGAPWORDSKEYS (SR9307): GTK chords for the gap words (file tail)
+    ("Ctrl+Alt+7", "gap-close-all"), ("Ctrl+Alt+8", "gap-close-tracks"), ("Ctrl+Alt+9", "gap-close-sync"), // STRIAGAPCLOSEKEYS (SR9391): GTK chords for the gap close words (file tail)
     ("?", "help"), // NLE5DKEYSHELP (SR744): `?` (Shift+/, text) shows the keys help over the timeline band (file tail)
 ];
 /// The wheel delta one zoom step takes (the AppKit surface sends 3 per notch).
@@ -2608,6 +2609,7 @@ pub const HELP: &[(&str, &str)] = &[
     ("slide+10", "slide the clip 10 frames later"),
     ("opacity-", "selection 10 % more transparent"), ("opacity+", "selection 10 % more opaque"), // STRIAOPACITYMORE (SR958)
     ("gap-next", "playhead to the next gap"), ("gap-prev", "playhead to the previous gap"), ("gap-close", "close the gap under the playhead"), // STRIAGAPWORDSKEYS (SR9307)
+    ("gap-close-all", "close every gap on the track"), ("gap-close-tracks", "close every gap on every track"), ("gap-close-sync", "close the gaps empty on every track"), // STRIAGAPCLOSEKEYS (SR9391)
     ("help", "show / hide this help"),
 ];
 /// NLE5DKEYSHELP (SR744): the help's inset from the band's top and left (px).
@@ -3205,19 +3207,26 @@ impl Face {
 }
 
 // ---- STRIAGAPCLOSEALL (LEDGER SR9329): gap-close-all on the transport (named tail block) ----
-// `gap-close-all` (VERBS, the transport's `Close Gaps` button; no key: the chord table is full) goes through the parent
+// `gap-close-all` (VERBS, the transport's `Close Gaps` button; `Ctrl+Alt+7` on GTK, STRIAGAPCLOSEKEYS SR9391) goes through the parent
 // `gap_word` (one word list, the one dispatch): every gap of the gap words' track closed in ONE undo step, the note
 // `gap-close-all: <n> gaps closed` (`1 gap closed`), the count read before the close; a refusal reads
 // `gap-close-all: <EditError>` in `last_error`. No new fn.
 
 // ---- STRIAGAPCLOSETRACKS (LEDGER SR9351): gap-close-tracks on the transport (named tail block) ----
-// `gap-close-tracks` (VERBS, the transport's `Close All Gaps` button; no key: the chord table is full) goes through the
+// `gap-close-tracks` (VERBS, the transport's `Close All Gaps` button; `Ctrl+Alt+8` on GTK, STRIAGAPCLOSEKEYS SR9391) goes through the
 // parent `gap_word` (one word list, the one dispatch): every gap on every track closed in ONE undo step, the note
 // `gap-close-tracks: <n> gaps closed on <m> tracks` (`1 gap`, `1 track`), the tally read before the close; a refusal reads
 // `gap-close-tracks: <EditError>` in `last_error` (a paired audio fade that would come apart: `EditError::Pairing`). No new fn.
 
 // ---- STRIAGAPCLOSESYNC (LEDGER SR9375): gap-close-sync on the transport (named tail block) ----
-// `gap-close-sync` (VERBS, the transport's `Close Sync Gaps` button; no key: the chord table is full) goes through the
+// `gap-close-sync` (VERBS, the transport's `Close Sync Gaps` button; `Ctrl+Alt+9` on GTK, STRIAGAPCLOSEKEYS SR9391) goes through the
 // parent `gap_word` (one word list, the one dispatch): every span empty on every track closed in ONE undo step, every later
 // clip on every track moving by the same amount, the note `gap-close-sync: <n> spans closed, <t> ticks` (`1 span`), the
 // spans read before the close; a refusal reads `gap-close-sync: <EditError>` in `last_error`. No new fn.
+
+// ---- STRIAGAPCLOSEKEYS (LEDGER SR9391): the gap close chords (named tail block) ----
+// `Ctrl+Alt+7` / `Ctrl+Alt+8` / `Ctrl+Alt+9` (GTK `BrowserKey` spellings: quartzite's image_view swallows Ctrl only with
+// a, c or v and names a digit key by its digit) are KEYS rows sending `gap-close-all` / `gap-close-tracks` /
+// `gap-close-sync`. Each is a VERBS word, so `Face::key` hands it to `Face::verb` and the parent `gap_word`: the same
+// road, undo step and note as its transport button. Each has a HELP phrase, so the keys help names the chord. No new fn.
+// Owed: NLE-GAP-CLOSE-KEYS-MAC (AppKit spellings), NLE-GAP-CLOSE-KEYS-ALTGR (layouts where Ctrl+Alt is AltGr).
