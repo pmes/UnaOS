@@ -3931,7 +3931,7 @@ fn striakopacityrunline_adopt_keeps_its_size_on_the_kept_ticks() {
 fn striamarksnudge_words_note_timecode() {
     use stria::nle_face::{EditorState, Face, PixelOrder, VERBS, synth_fixture};
     let n = VERBS.len();
-    assert_eq!(&VERBS[n - 11..n - 5], &["in-", "in+", "out-", "out+", "marks-here", "in--"]); // STRIAMARKSALL (SR9352): one more word before help; STRIAMARKSNUDGETEN (SR9338): the four ten-frame words now sit between these and help
+    assert_eq!(&VERBS[n - 13..n - 7], &["in-", "in+", "out-", "out+", "marks-here", "in--"]); // STRIAMARKSGOTO (SR9388): two more words before help; STRIAMARKSALL (SR9352): one more word before help; STRIAMARKSNUDGETEN (SR9338): the four ten-frame words now sit between these and help
     let (tl0, src) = synth_fixture();
     let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
     face.state.set_marks((Some(5), Some(15))).unwrap();
@@ -3955,7 +3955,7 @@ fn striamarksnudge_words_note_timecode() {
 fn striamarksnudgeten_words_note() {
     use stria::nle_face::{EditorState, Face, PixelOrder, VERBS, synth_fixture};
     let n = VERBS.len();
-    assert_eq!(&VERBS[n - 6..n - 1], &["in--", "in++", "out--", "out++", "marks-all"]); // STRIAMARKSALL (SR9352): marks-all now sits between these and help
+    assert_eq!(&VERBS[n - 8..n - 3], &["in--", "in++", "out--", "out++", "marks-all"]); // STRIAMARKSGOTO (SR9388): two more words before help; STRIAMARKSALL (SR9352): marks-all now sits between these and help
     let (tl0, src) = synth_fixture();
     let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
     face.state.set_marks((Some(5), Some(15))).unwrap();
@@ -3976,7 +3976,7 @@ fn striamarksnudgeten_words_note() {
 fn striamarksall_word_note() {
     use stria::nle_face::{EditorState, Face, PixelOrder, VERBS, synth_fixture};
     let n = VERBS.len();
-    assert_eq!(&VERBS[n - 2..], &["marks-all", "help"]);
+    assert_eq!(&VERBS[n - 4..n - 2], &["marks-all", "goto-in"]); // STRIAMARKSGOTO (SR9388): goto-in / goto-out now sit between marks-all and help
     let (tl0, src) = synth_fixture();
     let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
     face.state.set_marks((Some(5), Some(15))).unwrap();
@@ -4044,4 +4044,39 @@ fn striamarkskeys_chords_fire_the_marks_words() {
     assert!(!face.help_shown());
     assert_eq!(face.state.timeline.marks, (Some(5), Some(15)), "the dismissing chord is not applied");
     println!("striamarkskeys: [ ] ; ' from (5,15), o at 10 -> 00:00:00:10 .. 00:00:00:20, w -> 00:00:00:00 .. 00:00:01:10; help rows name all six");
+}
+
+// ---- STRIAMARKSGOTO (LEDGER SR9388): the goto-mark words on the transport, the note names the tick (named tail block) ----
+
+/// `goto-in` / `goto-out` are the VERBS words directly before `help`; each seeks the playhead to its export mark with the
+/// face note `<word>: <tc>` (25 fps), no undo step, the document clean; a mark past the programme end seeks to the end and
+/// the note says so; an unset mark names the word and `EditError::MarkUnset`, the playhead kept.
+#[test]
+fn striamarksgoto_words_note() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, VERBS, synth_fixture};
+    let n = VERBS.len();
+    assert_eq!(&VERBS[n - 3..], &["goto-in", "goto-out", "help"]);
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.set_marks((Some(5), Some(15))).unwrap();
+    let d0 = face.state.undo_depth();
+    let dirty0 = face.dirty();
+    assert!(face.verb("goto-in"));
+    assert_eq!((face.last_error.take(), face.message_text().as_deref()), (None, Some("goto-in: 00:00:00:05")));
+    assert_eq!((face.state.playhead, face.state.undo_depth(), face.dirty()), (5, d0, dirty0));
+    assert!(face.verb("goto-out"));
+    assert_eq!((face.last_error.take(), face.message_text().as_deref()), (None, Some("goto-out: 00:00:00:15")));
+    assert_eq!((face.state.playhead, face.state.undo_depth(), face.dirty()), (15, d0, dirty0));
+    face.state.set_marks((Some(5), Some(50))).unwrap();
+    assert!(face.verb("goto-out"));
+    assert_eq!(
+        (face.last_error.take(), face.message_text().as_deref()),
+        (None, Some("goto-out: 00:00:01:10 (the mark 00:00:02:00 is past the programme end)"))
+    );
+    assert_eq!(face.state.playhead, 35);
+    face.state.set_marks((None, Some(15))).unwrap();
+    assert!(face.verb("goto-in"));
+    assert_eq!(face.last_error.take(), Some(format!("goto-in: {}", timeline_core::EditError::MarkUnset)));
+    assert_eq!(face.state.playhead, 35, "a refused goto keeps the playhead");
+    println!("striamarksgoto: (5,15) goto-in -> 00:00:00:05, goto-out -> 00:00:00:15; out 50 clamps to 35; unset refused");
 }

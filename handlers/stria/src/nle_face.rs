@@ -154,7 +154,7 @@ pub fn synth_fixture() -> (Timeline, Sources) {
 /// The transport verbs a button (or the headless witness) fires as `SMessage::Input { target: SURFACE, text }`.
 /// NLESIZEPOLICYUI (SR402): `size` cycles the selected clip's reel's size policy (timeline_core's `EditorState::verb`).
 /// NLEHOSTSAVE (SR677): `save` writes the timeline to the document's path through timeline_core's ONE writer.
-pub const VERBS: [&str; 40] = ["play", "prev", "next", "split", "delete", "undo", "redo", "zoom-", "zoom+", "[", "]", "{", "}", "lift", "size", "save", "export", "in", "out", "kind", "ease", "slip-", "slip+", "slide-", "slide+", "opacity-", "opacity+", "opacity-key", "opacity-unkey", "in-", "in+", "out-", "out+", "marks-here", "in--", "in++", "out--", "out++", "marks-all", "help"]; // STRIAMARKSALL (SR9352): `marks-all` sets the export marks to the whole programme (editor.rs tail); STRIAMARKSNUDGETEN (SR9338): `in--` / `in++` / `out--` / `out++` step an export mark ten frames (parent tail); STRIAMARKSNUDGE (SR9312): `in-` / `in+` / `out-` / `out+` step an export mark a frame, `marks-here` moves both to the playhead (file tail); STRIAOPACITYKEYSFACE (SR9085): `opacity-key` / `opacity-unkey` are transport buttons (the point at the playhead); STRIAOPACITYFACE (SR898): `opacity-` / `opacity+` step the selection's opacity 10 % (file tail); NLEFACEEXPORT (SR694): `export [<dir>] [h264|png|i420|y4m|raw]` off the face's thread (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` cycle the selected transition (file tail); NLE5DEXPORTRANGE (SR717): `in` / `out` mark the export range (file tail); NLE3ESLIPFACE (SR737): one-frame slip / slide (file tail); NLE5DKEYSHELPBUTTON (SR765): help (file tail)
+pub const VERBS: [&str; 42] = ["play", "prev", "next", "split", "delete", "undo", "redo", "zoom-", "zoom+", "[", "]", "{", "}", "lift", "size", "save", "export", "in", "out", "kind", "ease", "slip-", "slip+", "slide-", "slide+", "opacity-", "opacity+", "opacity-key", "opacity-unkey", "in-", "in+", "out-", "out+", "marks-here", "in--", "in++", "out--", "out++", "marks-all", "goto-in", "goto-out", "help"]; // STRIAMARKSGOTO (SR9388): `goto-in` / `goto-out` seek the playhead to an export mark (editor.rs tail); STRIAMARKSALL (SR9352): `marks-all` sets the export marks to the whole programme (editor.rs tail); STRIAMARKSNUDGETEN (SR9338): `in--` / `in++` / `out--` / `out++` step an export mark ten frames (parent tail); STRIAMARKSNUDGE (SR9312): `in-` / `in+` / `out-` / `out+` step an export mark a frame, `marks-here` moves both to the playhead (file tail); STRIAOPACITYKEYSFACE (SR9085): `opacity-key` / `opacity-unkey` are transport buttons (the point at the playhead); STRIAOPACITYFACE (SR898): `opacity-` / `opacity+` step the selection's opacity 10 % (file tail); NLEFACEEXPORT (SR694): `export [<dir>] [h264|png|i420|y4m|raw]` off the face's thread (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` cycle the selected transition (file tail); NLE5DEXPORTRANGE (SR717): `in` / `out` mark the export range (file tail); NLE3ESLIPFACE (SR737): one-frame slip / slide (file tail); NLE5DKEYSHELPBUTTON (SR765): help (file tail)
 
 /// One editor window's model: the state, the media, the canvas size and pixel order, the transport.
 pub struct Face {
@@ -3185,13 +3185,13 @@ impl Face {
 impl Face {
     /// STRIAMARKSNUDGE: a marks step word through the one dispatch, the marks on the note; `None` for any other word.
     fn marks_step_word(&mut self, v: &str) -> Option<bool> {
-        if !matches!(v, "in-" | "in+" | "out-" | "out+" | "marks-here" | "in--" | "in++" | "out--" | "out++" | "marks-all") { // STRIAMARKSALL (SR9352): the whole-programme marks; STRIAMARKSNUDGETEN (SR9338): the ten-frame steps
+        if !matches!(v, "in-" | "in+" | "out-" | "out+" | "marks-here" | "in--" | "in++" | "out--" | "out++" | "marks-all" | "goto-in" | "goto-out") { // STRIAMARKSGOTO (SR9388): the playhead to an export mark; STRIAMARKSALL (SR9352): the whole-programme marks; STRIAMARKSNUDGETEN (SR9338): the ten-frame steps
             return None;
         }
         match self.state.verb(v).unwrap_or(Err(EditError::NoClip)) {
             Ok(()) => {
                 self.last_error = None;
-                self.note = Some(marks_note(self.state.timeline.marks, self.state.timeline.fps()));
+                self.note = Some(marks_note(self.state.timeline.marks, self.state.timeline.fps())); if v.starts_with("goto-") { self.note = Some(goto_note(v, self.state.timeline.marks, self.state.playhead, self.state.timeline.fps())); } // STRIAMARKSGOTO (SR9388): the goto words note the tick (file tail)
             }
             Err(e) => self.last_error = Some(format!("{v}: {e}")),
         }
@@ -3201,10 +3201,31 @@ impl Face {
 
 /// STRIAMARKSNUDGE: `marks: <in> .. <out>`, each mark a timecode at `fps` (the bare tick when `None`), unset `unset`.
 fn marks_note(marks: (Option<i64>, Option<i64>), fps: Option<u32>) -> String {
-    let one = |m: Option<i64>| match (m, fps) {
+    let one = |m: Option<i64>| mark_text(m, fps); // STRIAMARKSGOTO (SR9388): the one text rule, lifted (file tail)
+    format!("marks: {} .. {}", one(marks.0), one(marks.1))
+}
+
+// ---- STRIAMARKSGOTO (LEDGER SR9388): the goto-mark words' note and the one mark text rule (named tail block) ----
+// `goto-in` / `goto-out` (VERBS, the Go In / Go Out buttons) go through the parent's `marks_step_word` and timeline_core's
+// `EditorState::goto_mark` (the one seek: no commit, not dirty); a success is the note `<word>: <tc>`, the playhead by
+// [`mark_text`] (the rule `marks_note` uses, lifted here); a mark past the programme end seeks to the end and the note adds
+// ` (the mark <tc> is past the programme end)`. An unset mark reads `<word>: that mark is not set` in `last_error`.
+
+/// STRIAMARKSGOTO: one mark as text, a timecode at `fps` (the bare tick when `None`), `unset` when unset.
+fn mark_text(m: Option<i64>, fps: Option<u32>) -> String {
+    match (m, fps) {
         (Some(t), Some(f)) => timeline_core::edl::timecode(t, f),
         (Some(t), None) => t.to_string(),
         (None, _) => String::from("unset"),
-    };
-    format!("marks: {} .. {}", one(marks.0), one(marks.1))
+    }
+}
+
+/// STRIAMARKSGOTO: `<word>: <tc>` for the playhead `ph`; when the word's mark is not the playhead (the seek clamped it to
+/// the programme end) the note names the mark.
+fn goto_note(v: &str, marks: (Option<i64>, Option<i64>), ph: i64, fps: Option<u32>) -> String {
+    let m = if v == "goto-in" { marks.0 } else { marks.1 };
+    match m {
+        Some(t) if t != ph => format!("{v}: {} (the mark {} is past the programme end)", mark_text(Some(ph), fps), mark_text(m, fps)),
+        _ => format!("{v}: {}", mark_text(Some(ph), fps)),
+    }
 }

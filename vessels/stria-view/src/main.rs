@@ -521,6 +521,7 @@ fn transport() -> TetraNode {
         button("in-", "In -"), button("in+", "In +"), button("out-", "Out -"), button("out+", "Out +"), button("marks-here", "Marks Here"), // STRIAMARKSNUDGE (SR9312): an export mark one frame earlier / later, both marks moved to the playhead (THE `in-` ... `marks-here` verbs)
         button("in--", "In --"), button("in++", "In ++"), button("out--", "Out --"), button("out++", "Out ++"), // STRIAMARKSNUDGETEN (SR9338): an export mark ten frames earlier / later (THE `in--` ... `out++` verbs)
         button("marks-all", "Marks All"), // STRIAMARKSALL (SR9352): both export marks set to the whole programme (THE `marks-all` verb)
+        button("goto-in", "Go In"), button("goto-out", "Go Out"), // STRIAMARKSGOTO (SR9388): the playhead to the in / out export mark (THE `goto-in` / `goto-out` verbs)
         button("help", "?"), // NLE5DKEYSHELPBUTTON (SR765): the keys help overlay on / off (THE `help` verb, like `?`)
     ])
 }
@@ -926,7 +927,7 @@ mod striaopacityface_tests {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
         let n = ids.len();
-        assert_eq!(&ids[n - 15..n - 12], &["opacity-".to_string(), "opacity+".to_string(), "opacity-key".to_string()]); // STRIAMARKSALL (SR9352): one more button before help; STRIAMARKSNUDGETEN (SR9338): four more buttons before help; STRIAMARKSNUDGE (SR9312): the five marks buttons sit between these and help; STRIAOPACITYKEYSFACE (SR9085): the two key buttons now sit between these and help
+        assert_eq!(&ids[n - 17..n - 14], &["opacity-".to_string(), "opacity+".to_string(), "opacity-key".to_string()]); // STRIAMARKSGOTO (SR9388): two more buttons before help; STRIAMARKSALL (SR9352): one more button before help; STRIAMARKSNUDGETEN (SR9338): four more buttons before help; STRIAMARKSNUDGE (SR9312): the five marks buttons sit between these and help; STRIAOPACITYKEYSFACE (SR9085): the two key buttons now sit between these and help
         let errors = drive(&mut face, "opacity+");
         assert!(errors.is_empty(), "{errors:?}"); assert_eq!(face.message_text().as_deref(), Some("opacity: 60 %")); // STRIAOPACITYNEXT (SR993): the step's percent is a note, not an error
         assert_eq!(face.state.selected().map(|c| c.opacity), Some(60));
@@ -952,7 +953,7 @@ mod striaopacitykeysface_tests {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
         let n = ids.len();
-        assert_eq!(&ids[n - 13..n - 10], &["opacity-key".to_string(), "opacity-unkey".to_string(), "in-".to_string()]); // STRIAMARKSALL (SR9352): one more button before help; STRIAMARKSNUDGETEN (SR9338): four more buttons before help; STRIAMARKSNUDGE (SR9312): the five marks buttons now sit between these and help
+        assert_eq!(&ids[n - 15..n - 12], &["opacity-key".to_string(), "opacity-unkey".to_string(), "in-".to_string()]); // STRIAMARKSGOTO (SR9388): two more buttons before help; STRIAMARKSALL (SR9352): one more button before help; STRIAMARKSNUDGETEN (SR9338): four more buttons before help; STRIAMARKSNUDGE (SR9312): the five marks buttons now sit between these and help
         let errors = drive(&mut face, "opacity-unkey");
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(face.message_text().as_deref(), Some("opacity key cleared at 12"));
@@ -979,8 +980,8 @@ mod striamarksnudge_tests {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
         let n = ids.len();
-        assert_eq!(&ids[n - 11..n - 5], &["in-", "in+", "out-", "out+", "marks-here", "in--"].map(String::from)); // STRIAMARKSALL (SR9352): one more button before help; STRIAMARKSNUDGETEN (SR9338): the four ten-frame buttons now sit between these and help
-        println!("striamarksnudge: buttons {:?}; in- -> {:?}", &ids[n - 11..n - 6], face.message_text()); // STRIAMARKSALL (SR9352): re-anchored; STRIAMARKSNUDGETEN (SR9338): re-anchored
+        assert_eq!(&ids[n - 13..n - 7], &["in-", "in+", "out-", "out+", "marks-here", "in--"].map(String::from)); // STRIAMARKSGOTO (SR9388): two more buttons before help; STRIAMARKSALL (SR9352): one more button before help; STRIAMARKSNUDGETEN (SR9338): the four ten-frame buttons now sit between these and help
+        println!("striamarksnudge: buttons {:?}; in- -> {:?}", &ids[n - 13..n - 8], face.message_text()); // STRIAMARKSGOTO (SR9388): re-anchored; STRIAMARKSALL (SR9352): re-anchored; STRIAMARKSNUDGETEN (SR9338): re-anchored
     }
 }
 
@@ -1002,8 +1003,8 @@ mod striamarksnudgeten_tests {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
         let n = ids.len();
-        assert_eq!(&ids[n - 6..n - 1], &["in--", "in++", "out--", "out++", "marks-all"].map(String::from)); // STRIAMARKSALL (SR9352): the marks-all button now sits between these and help
-        println!("striamarksnudgeten: buttons {:?}; in-- -> {:?}", &ids[n - 6..n - 2], face.message_text()); // STRIAMARKSALL (SR9352): re-anchored
+        assert_eq!(&ids[n - 8..n - 3], &["in--", "in++", "out--", "out++", "marks-all"].map(String::from)); // STRIAMARKSGOTO (SR9388): two more buttons before help; STRIAMARKSALL (SR9352): the marks-all button now sits between these and help
+        println!("striamarksnudgeten: buttons {:?}; in-- -> {:?}", &ids[n - 8..n - 4], face.message_text()); // STRIAMARKSGOTO (SR9388): re-anchored; STRIAMARKSALL (SR9352): re-anchored
     }
 }
 
@@ -1025,7 +1026,37 @@ mod striamarksall_tests {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
         let n = ids.len();
-        assert_eq!(&ids[n - 2..], &["marks-all", "help"].map(String::from));
-        println!("striamarksall: button {:?}; marks-all -> {:?}", &ids[n - 2], face.message_text());
+        assert_eq!(&ids[n - 4..n - 2], &["marks-all", "goto-in"].map(String::from)); // STRIAMARKSGOTO (SR9388): the Go In / Go Out buttons now sit between marks-all and help
+        println!("striamarksall: button {:?}; marks-all -> {:?}", &ids[n - 4], face.message_text()); // STRIAMARKSGOTO (SR9388): re-anchored
+    }
+}
+
+// ---- STRIAMARKSGOTO (LEDGER SR9388): `--do goto-in` / `goto-out` and the Go In / Go Out buttons (named tail block) ----
+#[cfg(test)]
+mod striamarksgoto_tests {
+    use super::*;
+
+    /// `--do goto-in` seeks the playhead to the in mark (5 on the synthetic fixture) with no error, the note naming the tick
+    /// as timecode, no undo step, the document clean; the Go In / Go Out buttons sit right before the help button.
+    #[test]
+    fn striamarksgoto_do_and_buttons() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        face.state.set_marks((Some(5), Some(15))).unwrap();
+        let d0 = face.state.undo_depth();
+        let errors = drive(&mut face, "goto-in");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!((face.state.playhead, face.state.undo_depth()), (5, d0));
+        assert_eq!(face.message_text().as_deref(), Some("goto-in: 00:00:00:05"));
+        let errors = drive(&mut face, "goto-out");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.state.playhead, 15);
+        let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
+        let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
+        let labels: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { label, .. } => label.clone(), _ => panic!("not a button") }).collect();
+        let n = ids.len();
+        assert_eq!(&ids[n - 3..], &["goto-in", "goto-out", "help"].map(String::from));
+        assert_eq!(&labels[n - 3..n - 1], &["Go In", "Go Out"].map(String::from));
+        println!("striamarksgoto: buttons {:?}; goto-out -> {:?}", &ids[n - 3..n - 1], face.message_text());
     }
 }
