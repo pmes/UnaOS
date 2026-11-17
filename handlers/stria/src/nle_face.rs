@@ -235,7 +235,7 @@ impl Face {
     }
     /// A transport verb ([`VERBS`]); false for any other word.
     pub fn verb(&mut self, v: &str) -> bool {
-        if let Some(r) = self.seqrelink_verb(v) { return r; } if let Some(r) = self.seqimport_verb(v) { return r; } if let Some(r) = self.seqrate_verb(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } // STRIASEQIMPORT (SR9122): the `seq` word (file tail); STRIASEQFACE (SR9088): the `seqrate` word (file tail); NLEHOSTSAVE (SR677): the save verb (file tail)
+        if let Some(r) = self.sequndo_verb(v) { return r; } if let Some(r) = self.seqrelink_verb(v) { return r; } if let Some(r) = self.seqimport_verb(v) { return r; } if let Some(r) = self.seqrate_verb(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } // STRIASEQRELINKUNDO (SR9196): undo / redo, then the open sequence files follow the model (file tail); STRIASEQIMPORT (SR9122): the `seq` word (file tail); STRIASEQFACE (SR9088): the `seqrate` word (file tail); NLEHOSTSAVE (SR677): the save verb (file tail)
         let r = match v {
             "play" => {
                 self.playing = !self.playing;
@@ -3232,5 +3232,42 @@ impl Face {
             None => abs,
         };
         self.state.set_seq_path(id, want).map_err(|e| format!("{reel}: {e}"))
+    }
+}
+
+// ---- STRIASEQRELINKUNDO (LEDGER SR9196): undo / redo reopen a sequence reel whose pattern they change (named tail block) ----
+// `undo` and `redo` still run through timeline_core's ONE dispatch (`EditorState::verb`), which only swaps the timeline;
+// the open files are not in the snapshot. So the face compares each reel's `seq_path` before and after, and reopens a
+// reel whose pattern changed from the model through THE document open road (nle.rs `Sources::seq_reopen` ->
+// `add_doc_sequence`). A refusal leaves the reel lost and rides `last_error` as `<undo|redo>: <reel>: <why>`; the undo
+// stands either way. While an export holds the sources nothing reopens (named; owed NLE-SEQ-UNDO-EXPORT).
+impl Face {
+    /// STRIASEQRELINKUNDO (SR9196): the `undo` / `redo` words (taken as `Some(true)`); `None` for any other word.
+    fn sequndo_verb(&mut self, v: &str) -> Option<bool> {
+        if v != "undo" && v != "redo" {
+            return None;
+        }
+        let before = self.state.timeline.sources.clone();
+        if let Some(Err(e)) = self.state.verb(v) {
+            self.last_error = Some(format!("{v}: {e}"));
+        }
+        self.seq_follow(&before, v);
+        Some(true)
+    }
+    /// STRIASEQRELINKUNDO: reopen every untitled reel in both `before` and the model whose `seq_path` changed; refusals
+    /// joined `; ` on `last_error` as `<v>: <reel>: <why>`.
+    fn seq_follow(&mut self, before: &[timeline_core::Source], v: &str) {
+        let moved: Vec<timeline_core::Source> = self.state.timeline.sources.iter().filter(|s| s.title.is_none() && before.iter().any(|b| b.id == s.id && b.seq_path != s.seq_path)).cloned().collect();
+        if moved.is_empty() {
+            return;
+        }
+        let Some(sources) = std::sync::Arc::get_mut(&mut self.sources) else {
+            self.last_error = Some(format!("{v}: an export holds the sources; the reel follows after it ends"));
+            return;
+        };
+        let errs: Vec<String> = moved.iter().filter_map(|s| sources.seq_reopen(s, self.doc_path.as_deref()).err()).collect();
+        if !errs.is_empty() {
+            self.last_error = Some(format!("{v}: {}", errs.join("; ")));
+        }
     }
 }
