@@ -15838,11 +15838,11 @@ struct Around {
 impl Face {
     /// STRIAPLAYAROUND: the `play-around` word; `None` for any other word.
     fn around_word(&mut self, v: &str) -> Option<bool> {
-        if around_len(v).is_none() { // STRIAPLAYAROUNDLEN (SR9395): the bare word or `play-around <secs>` (file tail)
+        if around_len(v, 1).is_none() { // STRIAPLAYAROUNDFRAMES (SR9445): the gate reads the word only; STRIAPLAYAROUNDLEN (SR9395): the bare word or `play-around <secs>` (file tail)
             return None;
         }
         let fps = self.state.timeline.fps().unwrap_or(25).max(1);
-        let (pre, post) = match around_len(v) { Some(Ok(s)) => s, Some(Err(e)) => { self.last_error = Some(e); return Some(true); } None => return None }; let (pre, post) = (around_ticks(pre, fps), around_ticks(post, fps)); if pre + post == 0 { self.last_error = Some(around_short(v, fps)); return Some(true); } // STRIAPLAYAROUNDFRAC (SR9426): tenths to the nearest tick, a half up; under one frame both sides refuses (file tail); STRIAPLAYAROUNDASYM (SR9414): the pre- and post-roll; STRIAPLAYAROUNDLEN (SR9395): the length from the word; a bad one refuses and starts nothing (file tail)
+        let (pre, post) = match around_len(v, fps) { Some(Ok(s)) => s, Some(Err(e)) => { self.last_error = Some(e); return Some(true); } None => return None }; let (pre, post) = (around_ticks(pre, fps), around_ticks(post, fps)); if pre + post == 0 { self.last_error = Some(around_short(v, fps)); return Some(true); } // STRIAPLAYAROUNDFRAC (SR9426): tenths to the nearest tick, a half up; under one frame both sides refuses (file tail); STRIAPLAYAROUNDASYM (SR9414): the pre- and post-roll; STRIAPLAYAROUNDLEN (SR9395): the length from the word; a bad one refuses and starts nothing (file tail)
         let at = self.around.map_or(self.state.playhead, |a| a.return_to);
         let (from, to) = ((at - pre).max(0), (at + post).min(self.state.timeline.end())); // STRIAPLAYAROUNDASYM (SR9414): each side its own length (file tail)
         if from >= to {
@@ -17107,21 +17107,21 @@ impl Face {
 pub const AROUND_MAX_SECS: i64 = 30;
 
 /// STRIAPLAYAROUNDLEN: `None` when `v` is not the `play-around` word; the seconds either side (the bare word: `AROUND_SECS`);
-/// or the refusal line for a bad length. STRIAPLAYAROUNDASYM (SR9414): the pair (pre, post); `<pre> <post>` each 0 to 30, not both 0. STRIAPLAYAROUNDFRAC (SR9426): in TENTHS of a second.
-fn around_len(v: &str) -> Option<Result<(i64, i64), String>> {
+/// or the refusal line for a bad length. STRIAPLAYAROUNDASYM (SR9414): the pair (pre, post); `<pre> <post>` each 0 to 30, not both 0. STRIAPLAYAROUNDFRAC (SR9426): in TENTHS of a second. STRIAPLAYAROUNDFRAMES (SR9445): each length with its unit (true: frames).
+fn around_len(v: &str, fps: u32) -> Option<Result<((i64, bool), (i64, bool)), String>> {
     let mut words = v.split_whitespace();
     if words.next() != Some("play-around") {
         return None;
     }
     let rest: Vec<&str> = words.collect();
-    let secs = |n: &str, lo: i64| -> Option<i64> { let (i, f) = n.split_once('.').unwrap_or((n, "0")); if i.is_empty() || i.len() > 4 || f.len() != 1 || !i.bytes().chain(f.bytes()).all(|b| b.is_ascii_digit()) { return None; } Some(i.parse::<i64>().ok()? * 10 + f.parse::<i64>().ok()?).filter(|s| (lo..=AROUND_MAX_SECS * 10).contains(s)) }; // STRIAPLAYAROUNDFRAC (SR9426): `<digits>` or `<digits>.<one digit>` in tenths, integer math; STRIAPLAYAROUNDASYM (SR9414): the one digit test, both forms
+    let secs = |n: &str, lo: i64| -> Option<(i64, bool)> { if let Some(d) = n.strip_suffix('f') { if d.is_empty() || d.len() > 9 || !d.bytes().all(|b| b.is_ascii_digit()) { return None; } return d.parse::<i64>().ok().filter(|s| (lo..=AROUND_MAX_SECS * fps as i64).contains(s)).map(|s| (s, true)); } let (i, f) = n.split_once('.').unwrap_or((n, "0")); if i.is_empty() || i.len() > 4 || f.len() != 1 || !i.bytes().chain(f.bytes()).all(|b| b.is_ascii_digit()) { return None; } Some(i.parse::<i64>().ok()? * 10 + f.parse::<i64>().ok()?).filter(|s| (lo..=AROUND_MAX_SECS * 10).contains(s)).map(|s| (s, false)) }; // STRIAPLAYAROUNDFRAMES (SR9445): `<digits>f` in frames, 1f to 30 s through the frame rate; STRIAPLAYAROUNDFRAC (SR9426): `<digits>` or `<digits>.<one digit>` in tenths, integer math; STRIAPLAYAROUNDASYM (SR9414): the one digit test, both forms
     let ok = match rest.as_slice() {
-        [] => return Some(Ok((AROUND_SECS * 10, AROUND_SECS * 10))), // STRIAPLAYAROUNDFRAC (SR9426): in tenths
+        [] => return Some(Ok(((AROUND_SECS * 10, false), (AROUND_SECS * 10, false)))), // STRIAPLAYAROUNDFRAMES (SR9445): tenths, not frames; STRIAPLAYAROUNDFRAC (SR9426): in tenths
         [n] => secs(*n, 1).map(|s| (s, s)),
-        [a, b] => secs(*a, 0).zip(secs(*b, 0)).filter(|&(p, q)| p + q > 0), // STRIAPLAYAROUNDASYM (SR9414): `<pre> <post>`
+        [a, b] => secs(*a, 0).zip(secs(*b, 0)).filter(|&((p, _), (q, _))| p + q > 0), // STRIAPLAYAROUNDFRAMES (SR9445): the values, either unit; STRIAPLAYAROUNDASYM (SR9414): `<pre> <post>`
         _ => None,
     };
-    Some(ok.ok_or_else(|| format!("play-around: {} is not 0.1 to {AROUND_MAX_SECS} seconds (tenths at most), or a pre-roll and post-roll of 0 to {AROUND_MAX_SECS} (not both 0)", rest.join(" "))))
+    Some(ok.ok_or_else(|| format!("play-around: {} is not 0.1 to {AROUND_MAX_SECS} seconds (tenths at most) or 1f to {}f at {fps} fps, or a pre-roll and post-roll of 0 to {AROUND_MAX_SECS} (not both 0)", rest.join(" "), AROUND_MAX_SECS * fps as i64))) // STRIAPLAYAROUNDFRAMES (SR9445): the frame limit named
 }
 // ---- STRIAROWSKEYS (LEDGER SR9399): the first-shown-row chords (named tail block) ----
 // GTK's `Alt+Shift+Page_Up` / `Alt+Shift+Page_Down` (KEYS; GDK names the Page keys the same under Shift) send SR9356's
@@ -17576,9 +17576,9 @@ fn move_note_label(tl: &Timeline, t: usize) -> Option<String> {
 // to no tick on both sides refuses as `play-around: <arg> rounds to no frame either side at <fps> fps` and starts nothing.
 // Owed: NLE-PLAY-AROUND-FRAC-HUNDREDTHS, NLE-PLAY-AROUND-FRAC-NTSC.
 
-/// STRIAPLAYAROUNDFRAC (SR9426): tenths of a second to ticks at `fps`, to the nearest tick with a half up.
-fn around_ticks(tenths: i64, fps: u32) -> i64 {
-    (tenths * fps as i64 + 5) / 10
+/// STRIAPLAYAROUNDFRAC (SR9426): tenths of a second to ticks at `fps`, to the nearest tick with a half up. STRIAPLAYAROUNDFRAMES (SR9445): frames pass through (a frame is a tick).
+fn around_ticks((n, frames): (i64, bool), fps: u32) -> i64 {
+    if frames { n } else { (n * fps as i64 + 5) / 10 }
 }
 
 /// STRIAPLAYAROUNDFRAC (SR9426): the refusal for a length under one frame on both sides.
@@ -18067,3 +18067,11 @@ impl Face {
         self.note = Some(move_note("move", &self.state.timeline, &self.state.set));
     }
 }
+
+// ---- STRIAPLAYAROUNDFRAMES (LEDGER SR9445): play-around in frames (named tail block) ----
+// `play-around 12f` / `play-around 5f 1.5` / `play-around 0f 8f`: the parent `around_len`'s one closure reads `<digits>f` as
+// frames and returns which unit it read (true: frames); the parent `around_ticks` passes frames through as ticks (a timeline
+// built by `Timeline::new(fps)` has a 1/fps timebase: one tick is one frame). The limit is the same 30 seconds through the
+// frame rate (1f to 750f at 25 fps; 0f to 750f each in the pair, not both 0). The refusal widens once to
+// `play-around: <arg> is not 0.1 to 30 seconds (tenths at most) or 1f to <30*fps>f at <fps> fps, or a pre-roll and post-roll
+// of 0 to 30 (not both 0)`. Owed: NLE-PLAY-AROUND-FRAC-HUNDREDTHS (hundredths / a timecode length), NLE-PLAY-AROUND-FRAC-NTSC.

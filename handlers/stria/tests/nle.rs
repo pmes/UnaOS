@@ -24968,7 +24968,7 @@ fn striaplayaroundlen_refuses_a_bad_length() {
     for arg in ["0", "31", "-1", "+5", "2.55", "abc", "3 4 5"] { // STRIAPLAYAROUNDFRAC (SR9426): `2.5` now plays; STRIAPLAYAROUNDASYM (SR9414): `3 4` now plays (pre 3, post 4)
         let mut f = striaplayaround_face(20);
         assert!(f.verb(&format!("play-around {arg}")));
-        assert_eq!(f.last_error.as_deref(), Some(format!("play-around: {arg} is not 0.1 to 30 seconds (tenths at most), or a pre-roll and post-roll of 0 to 30 (not both 0)").as_str())); // STRIAPLAYAROUNDFRAC (SR9426): the tenths refusal; STRIAPLAYAROUNDASYM (SR9414): the widened refusal
+        assert_eq!(f.last_error.as_deref(), Some(format!("play-around: {arg} is not 0.1 to 30 seconds (tenths at most) or 1f to 750f at 25 fps, or a pre-roll and post-roll of 0 to 30 (not both 0)").as_str())); // STRIAPLAYAROUNDFRAMES (SR9445): the frames refusal; STRIAPLAYAROUNDFRAC (SR9426): the tenths refusal; STRIAPLAYAROUNDASYM (SR9414): the widened refusal
         assert_eq!((f.playing, f.state.playhead, f.around()), (false, 20, None));
         f.last_error = None;
         assert_eq!(f.message_text().filter(|t| t.starts_with("play-around")), None, "no note");
@@ -25419,7 +25419,7 @@ fn striaplayaroundasym_refuses_bad_pairs() {
     for arg in ["0 0", "31 1", "1 31", "-1 2", "1 +2", "1.55 2", "a b", "1 2 3"] { // STRIAPLAYAROUNDFRAC (SR9426): `1.5 2` now plays
         let mut f = striaplayaround_face(20);
         assert!(f.verb(&format!("play-around {arg}")));
-        assert_eq!(f.last_error.as_deref(), Some(format!("play-around: {arg} is not 0.1 to 30 seconds (tenths at most), or a pre-roll and post-roll of 0 to 30 (not both 0)").as_str())); // STRIAPLAYAROUNDFRAC (SR9426): the tenths refusal
+        assert_eq!(f.last_error.as_deref(), Some(format!("play-around: {arg} is not 0.1 to 30 seconds (tenths at most) or 1f to 750f at 25 fps, or a pre-roll and post-roll of 0 to 30 (not both 0)").as_str())); // STRIAPLAYAROUNDFRAMES (SR9445): the frames refusal; STRIAPLAYAROUNDFRAC (SR9426): the tenths refusal
         assert_eq!((f.playing, f.state.playhead, f.around()), (false, 20, None));
         f.last_error = None;
         assert_eq!(f.message_text().filter(|t| t.starts_with("play-around")), None, "no note");
@@ -25839,7 +25839,7 @@ fn striaplayaroundfrac_refuses_bad_tenths() {
     for arg in ["0.0", "30.1", ".5", "5.", "1.25", "1.5.2", "0.0 0.0", "0.1 30.1"] {
         let mut f = striaplayaround_face(20);
         assert!(f.verb(&format!("play-around {arg}")));
-        assert_eq!(f.last_error.as_deref(), Some(format!("play-around: {arg} is not 0.1 to 30 seconds (tenths at most), or a pre-roll and post-roll of 0 to 30 (not both 0)").as_str()));
+        assert_eq!(f.last_error.as_deref(), Some(format!("play-around: {arg} is not 0.1 to 30 seconds (tenths at most) or 1f to 750f at 25 fps, or a pre-roll and post-roll of 0 to 30 (not both 0)").as_str())); // STRIAPLAYAROUNDFRAMES (SR9445): the frames refusal
         assert_eq!((f.playing, f.state.playhead, f.around()), (false, 20, None));
         f.last_error = None;
         assert_eq!(f.message_text().filter(|t| t.starts_with("play-around")), None, "no note");
@@ -26463,4 +26463,62 @@ fn striamovenotedrag_same_row_and_refusal_leave_no_note() {
     assert_eq!(face.last_error.take(), Some(format!("drag: {}", EditError::Overlap)));
     assert_eq!((&face.state.timeline, face.state.undo_depth(), face.note.clone()), (&before, 0, None));
     println!("striamovenotedrag: same row -> no note; onto taken V2 -> drag: {}", EditError::Overlap);
+// ---- STRIAPLAYAROUNDFRAMES (LEDGER SR9445): play-around in frames (named tail block) ----
+
+/// At 20 (25 fps, end 35): `play-around 12f` plays 8 .. 32 (a frame is a tick) and comes back to 20 with no undo step and
+/// the document clean; `5f 0.2` plays 15 .. 25; `0f 8f` plays 20 .. 28; `750f` (30 s) plays 0 .. 35; `25f` is `1`.
+#[test]
+fn striaplayaroundframes_plays_frames() {
+    let mut f = striaplayaround_face(20);
+    let (tl, depth) = (f.state.timeline.clone(), f.state.undo_depth());
+    assert!(f.verb("play-around 12f"));
+    assert_eq!(f.last_error, None);
+    assert_eq!(f.message_text().as_deref(), Some("play-around: 00:00:00:08 .. 00:00:01:07"));
+    assert_eq!((f.playing, f.rate, f.state.playhead, f.around()), (true, 1, 8, Some((32, 20))));
+    let n = striaplayaround_run(&mut f);
+    assert_eq!((f.state.playhead, f.around()), (20, None), "back where it was");
+    assert!(!f.dirty());
+    assert_eq!((f.state.undo_depth(), &f.state.timeline), (depth, &tl));
+    let mut f = striaplayaround_face(20);
+    assert!(f.verb("play-around 5f 0.2"));
+    assert_eq!((f.last_error.as_deref(), f.state.playhead, f.around()), (None, 15, Some((25, 20))));
+    let mut f = striaplayaround_face(20);
+    assert!(f.verb("play-around 0f 8f"));
+    assert_eq!((f.last_error.as_deref(), f.state.playhead, f.around()), (None, 20, Some((28, 20))));
+    let mut f = striaplayaround_face(20);
+    assert!(f.verb("play-around 750f"));
+    assert_eq!((f.last_error.as_deref(), f.state.playhead, f.around()), (None, 0, Some((35, 20))));
+    let (mut a, mut b) = (striaplayaround_face(20), striaplayaround_face(20));
+    assert!(a.verb("play-around 25f") && b.verb("play-around 1"));
+    assert_eq!((a.state.playhead, a.around(), a.message_text()), (b.state.playhead, b.around(), b.message_text()));
+    println!("striaplayaroundframes: 12f at 20 played 8..32 in {n} ticks; 5f 0.2 played 15..25; 0f 8f played 20..28");
+}
+
+/// A frame length that is not `<digits>f` within 1f to 750f at 25 fps (each 0f to 750f in the pair, not both 0) is refused
+/// by name and starts nothing.
+#[test]
+fn striaplayaroundframes_refuses_bad_frames() {
+    for arg in ["0f", "751f", "f", "1.5f", "-3f", "+3f", "5F", "5ff", "0f 0f", "0f 0.0", "31 1f"] {
+        let mut f = striaplayaround_face(20);
+        assert!(f.verb(&format!("play-around {arg}")));
+        assert_eq!(f.last_error.as_deref(), Some(format!("play-around: {arg} is not 0.1 to 30 seconds (tenths at most) or 1f to 750f at 25 fps, or a pre-roll and post-roll of 0 to 30 (not both 0)").as_str()));
+        assert_eq!((f.playing, f.state.playhead, f.around()), (false, 20, None));
+        f.last_error = None;
+        assert_eq!(f.message_text().filter(|t| t.starts_with("play-around")), None, "no note");
+    }
+    println!("striaplayaroundframes: 0f, 751f, f, 1.5f, -3f, +3f, 5F, 5ff, 0f 0f, 0f 0.0 and 31 1f refused");
+}
+
+/// At 2 fps the frame limit is 60f: `play-around 60f` plays (0 .. 35 from 20), `61f` refuses naming `1f to 60f at 2 fps`.
+#[test]
+fn striaplayaroundframes_limit_follows_fps() {
+    let mut f = striaplayaround_face(20);
+    f.state.timeline.tb.den = 2;
+    assert!(f.verb("play-around 61f"));
+    assert_eq!(f.last_error.as_deref(), Some("play-around: 61f is not 0.1 to 30 seconds (tenths at most) or 1f to 60f at 2 fps, or a pre-roll and post-roll of 0 to 30 (not both 0)"));
+    assert_eq!((f.playing, f.state.playhead, f.around()), (false, 20, None));
+    f.last_error = None;
+    assert!(f.verb("play-around 60f"));
+    assert_eq!((f.last_error, f.playing, f.state.playhead, f.around()), (None, true, 0, Some((35, 20))));
+    println!("striaplayaroundframes: at 2 fps 61f refused; 60f played 0..35");
 }
