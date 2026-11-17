@@ -26540,4 +26540,26 @@ fn striaattrsshowwhich_face_names_family() {
     assert_eq!((face.last_error.take(), face.note.take().as_deref()), (None, Some("attrs: 2 clips, 1 differs from the primary in opacity: gain 0.0 dB, fades 0/0, opacity 100%")));
     assert_eq!(face.state.undo_depth(), depth, "a view word is not an edit");
     println!("striaattrsshowwhich: the face names the differing family");
+// ---- STRIACLIPINFOHOVER (LEDGER SR9448): with nothing selected clip-info notes the clip under the pointer (named tail block) ----
+#[test]
+fn striaclipinfohover_face_hovered_clip() {
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl, src);
+    let l = face.layout();
+    let (row_y, at) = (l.tracks_y as f64 + 10.0, |t: i64| l.x_of(t) as f64 + 0.5);
+    assert!(face.verb("clip-info"));
+    assert_eq!((face.last_error.take().as_deref(), face.note.as_deref()), (Some("clip-info: no clip selected"), None), "no pointer, nothing selected");
+    striainforeelhover_move(&mut face, at(5), l.ruler_y as f64 + 1.0);
+    assert!(face.verb("clip-info"));
+    assert_eq!((face.last_error.take().as_deref(), face.note.as_deref()), (Some("clip-info: no clip selected"), None), "the ruler: no clip under the pointer");
+    striainforeelhover_move(&mut face, at(15), row_y);
+    assert_eq!(face.hovered_clip(), Some((0, 1)));
+    let (tl, set, marks, depth, dirty, ph) = (face.state.timeline.clone(), face.state.set.clone(), face.state.timeline.marks, face.state.undo_depth(), face.dirty(), face.state.playhead);
+    assert!(face.verb("clip-info"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("clip-info (hover): B on V1 at 00:00:00:10, 00:00:00:10, source 00:00:00:00 .. 00:00:00:10")));
+    assert_eq!((&face.state.timeline, &face.state.set, face.state.selection, face.state.timeline.marks, face.state.undo_depth(), face.dirty(), face.state.playhead), (&tl, &set, None, marks, depth, dirty, ph), "a view word: no edit, no step, no selection, nothing moved");
+    face.state.select(0, 0).unwrap();
+    assert!(face.verb("clip-info"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("clip-info: A on V1 at 00:00:00:00, 00:00:00:10, source 00:00:00:13 .. 00:00:00:23")), "the selection wins over the pointer");
+    println!("striaclipinfohover: {:?}", face.note);
 }

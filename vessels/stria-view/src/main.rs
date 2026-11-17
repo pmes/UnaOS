@@ -7600,5 +7600,23 @@ mod striaplayaroundframes_tests {
         assert!(drive(&mut face, "tick:100").is_empty());
         assert_eq!((face.playing, face.state.playhead, face.around()), (false, 30, None));
         println!("striaplayaroundframes: play-around:12f played 18..35 and came back to 30");
+
+// ---- STRIACLIPINFOHOVER (LEDGER SR9448): `move:<x>:<y>,clip-info` names the hovered clip (named tail block) ----
+#[cfg(test)]
+mod striaclipinfohover_tests {
+    use super::*;
+
+    /// With nothing selected, `--do move:<x>:<y>,clip-info` over B's body leaves B's `clip-info (hover)` note with no error
+    /// and no undo step.
+    #[test]
+    fn striaclipinfohover_move_then_word() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let l = f.layout();
+        let (x, y) = (l.x_of(15) as f64 + 0.5, l.tracks_y as f64 + 10.0);
+        let errors = drive(&mut f, &format!("move:{x}:{y},clip-info"));
+        assert!(errors.is_empty(), "{errors:?}");
+        assert!(f.note.as_deref().is_some_and(|n| n.starts_with("clip-info (hover): B on V1")), "{:?}", f.note);
+        assert_eq!((f.state.undo_depth(), f.dirty(), f.state.selection), (0, false, None), "a view word");
     }
 }
