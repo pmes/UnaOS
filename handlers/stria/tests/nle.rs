@@ -4677,3 +4677,31 @@ fn striaproxyworkerscan_export_clause_names_only_the_ranges_reels() {
     let _ = std::fs::remove_dir_all(&dir);
     println!("striaproxyworkerscan range: B outside [0,10) silent, A named");
 }
+
+// ---- STRIAPROXYIDLEWAKE (LEDGER SR9153): the idle watch on its own 1 s arm (named tail block) ----
+
+/// `serve`'s 1 s arm calls `watch_wake`: a change `watch_idle` skips inside its second is reloaded by `watch_wake` at once
+/// (the arm's interval is the throttle), and a quiet wake asks no repaint.
+#[test]
+fn striaproxyidlewake_wake_scans_on_every_arm_tick() {
+    let (dir, pa, _, mut face, _) = striaproxyoff_face("idlewake");
+    assert!(face.watching());
+    let new = synth_source(5000, 50, 25);
+    std::fs::write(&pa, &new).unwrap();
+    assert!(face.watch_idle(), "the idle scan reloads A");
+    let newer = synth_source(7000, 40, 25);
+    std::fs::write(&pa, &newer).unwrap();
+    let t0 = std::time::Instant::now();
+    let skipped = !face.watch_idle();
+    if t0.elapsed() < std::time::Duration::from_millis(900) {
+        assert!(skipped, "watch_idle keeps its own throttle inside the second");
+    }
+    if skipped {
+        assert!(face.watch_wake(), "the arm's wake scans at once and reloads A");
+    }
+    assert_eq!(face.note.as_deref(), Some(format!("watch: A: reloaded {} bytes", newer.len()).as_str()));
+    assert!(!face.watch_wake(), "a quiet wake changes nothing and asks no repaint");
+    assert!(!face.dirty(), "an idle reload leaves the document clean");
+    let _ = std::fs::remove_dir_all(&dir);
+    println!("striaproxyidlewake: the arm's wake scans on every tick, a quiet wake paints nothing");
+}
