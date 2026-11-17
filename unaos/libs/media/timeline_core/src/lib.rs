@@ -378,6 +378,7 @@ pub enum EditError {
     /// NLE5DRANGESAVE (SR723): both export marks set with the in mark not before the out mark.
     Marks,
     NoLink, // STRIALINKSELECT (SR9355): select-linked added no clip to the set
+    NotKind, // STRIASELECTHEREKIND (SR9496): select-here's argument is not video or audio
 }
 
 impl core::fmt::Display for EditError {
@@ -399,6 +400,7 @@ impl core::fmt::Display for EditError {
             EditError::Policy => "no such size policy (letterbox, fill, stretch, adopt)",
             EditError::Marks => "the in mark is not before the out mark",
             EditError::NoLink => "nothing linked to the selection to add",
+            EditError::NotKind => "not video or audio", // STRIASELECTHEREKIND (SR9496)
         })
     }
 }

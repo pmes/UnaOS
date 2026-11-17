@@ -236,7 +236,7 @@ impl Face {
     }
     /// A transport verb ([`VERBS`]); false for any other word.
     pub fn verb(&mut self, v: &str) -> bool {
-        if let Some(r) = self.select_here_word(v) { return r; } if let Some(r) = self.playhead_info_word(v) { return r; } if let Some(r) = self.link_note_word(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } // STRIASELECTHERE (SR9461): the select-here note (file tail); STRIAPLAYHEADINFO (SR9438): the playhead note (file tail); STRIALINKNOTE (SR9394): the link words' selection note (file tail); NLEHOSTSAVE (SR677): the save verb (file tail)
+        if let Some(r) = self.select_here_kind_word(v) { return r; } if let Some(r) = self.select_here_word(v) { return r; } if let Some(r) = self.playhead_info_word(v) { return r; } if let Some(r) = self.link_note_word(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } // STRIASELECTHERE (SR9461): the select-here note (file tail); STRIAPLAYHEADINFO (SR9438): the playhead note (file tail); STRIALINKNOTE (SR9394): the link words' selection note (file tail); NLEHOSTSAVE (SR677): the save verb (file tail); STRIASELECTHEREKIND (SR9496): `select-here video|audio` (file tail)
         let r = match v {
             "play" => {
                 self.playing = !self.playing;
@@ -3208,6 +3208,34 @@ impl Face {
                 self.note = Some(format!("select-here: {n} clip{} selected", if n == 1 { "" } else { "s" }));
             }
             Err(EditError::NoClip) => self.last_error = Some(String::from("select-here: no clip under the playhead")),
+            Err(e) => self.last_error = Some(format!("{v}: {e}")),
+        }
+        Some(true)
+    }
+}
+
+// ---- STRIASELECTHEREKIND (LEDGER SR9496): the select-here video|audio note (named tail block) ----
+// `select-here video` / `select-here audio` run through timeline_core's ONE verb dispatch (`EditorState::select_here_kind`,
+// the parent walk filtered by the track kind); a success is the note `select-here <kind>: <n> clip(s) selected` (n the
+// whole set, link mates included); no clip of that kind under the playhead reads `select-here <kind>: no <kind> clip under
+// the playhead` in `last_error`, the selection kept; any other argument `select-here: '<arg>' is not video or audio`. The
+// bare word (or the word with blanks alone) stays the parent's `select_here_word`. A view word: no undo step, not dirty.
+impl Face {
+    /// STRIASELECTHEREKIND: the `select-here <arg>` words and their note (blanks alone: the bare word's arm); `None` for
+    /// any other word.
+    fn select_here_kind_word(&mut self, v: &str) -> Option<bool> {
+        let arg = v.strip_prefix("select-here ")?.trim();
+        if arg.is_empty() {
+            return self.select_here_word("select-here");
+        }
+        match self.state.verb(v).unwrap_or(Err(EditError::NoClip)) {
+            Ok(()) => {
+                self.last_error = None;
+                let n = self.state.set.len();
+                self.note = Some(format!("select-here {arg}: {n} clip{} selected", if n == 1 { "" } else { "s" }));
+            }
+            Err(EditError::NoClip) => self.last_error = Some(format!("select-here {arg}: no {arg} clip under the playhead")),
+            Err(EditError::NotKind) => self.last_error = Some(format!("select-here: '{arg}' is not video or audio")),
             Err(e) => self.last_error = Some(format!("{v}: {e}")),
         }
         Some(true)
