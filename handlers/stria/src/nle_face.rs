@@ -396,6 +396,7 @@ pub const KEYS: &[(&str, &str)] = &[
     (";", "marker-"),
     ("'", "marker+"),
     ("Ctrl+Alt+Home", "marker-first"), ("Ctrl+Alt+End", "marker-last"), // STRIAMARKEREDGEKEYS (SR9377): GTK's Ctrl+Alt+Home / Ctrl+Alt+End seek the first / last marker through the VERBS words (SR9354)
+    ("Ctrl+Alt+Shift+I", "marker-clips"), // STRIAMARKCLIPSKEY (SR9417): GTK's Ctrl+Alt+Shift+I sends the parent's VERBS word marker-clips (SR9396; Ctrl with a / c / v is quartzite's: never bound)
     ("?", "help"), // NLE5DKEYSHELP (SR744): `?` (Shift+/, text) shows the keys help over the timeline band (file tail)
 ];
 /// The wheel delta one zoom step takes (the AppKit surface sends 3 per notch).
@@ -2618,6 +2619,7 @@ pub const HELP: &[(&str, &str)] = &[
     ("cut-", "go to the previous clip edge"),
     ("cut+", "go to the next clip edge"),
     ("marker-first", "go to the first marker"), ("marker-last", "go to the last marker"), // STRIAMARKEREDGEKEYS (SR9377)
+    ("marker-clips", "drop a marker at every clip start"), // STRIAMARKCLIPSKEY (SR9417)
     ("help", "show / hide this help"),
 ];
 /// NLE5DKEYSHELP (SR744): the help's inset from the band's top and left (px).
