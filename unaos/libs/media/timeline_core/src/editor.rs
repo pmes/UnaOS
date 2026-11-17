@@ -6663,7 +6663,7 @@ fn pan_side_words(v: &str) -> Option<i8> {
         pct(n.parse::<i32>().ok().filter(|n| (-100..=100).contains(n))?)
     } else {
         let side: i32 = match t {
-            "C" | "c" => 0,
+            "C" | "c" | "centre" => 0, // STRIAPANKEYNOTE (SR9177): the reading `pan: centre` types back
             "L" | "l" => -1,
             "R" | "r" => 1,
             _ => return None,
@@ -6775,5 +6775,38 @@ mod striakbanddragrefusal_tests {
         assert_eq!(drag_refusal_note(&EditError::Overlap), "drag: clips overlap");
         assert_eq!(drag_refusal_note(&EditError::OutOfSource), refusal_note("drag", &EditError::OutOfSource));
         assert_eq!(drag_refusal_note(&EditError::OutOfSource), "drag: past the source's end");
+    }
+}
+
+// ---- STRIAPANKEYNOTE (LEDGER SR9177): the pan note both faces read (named tail block) ----
+// The message row's pan reading, lifted from the host face (SR897's `pan_line`, SR9084's `pan_reading`) so every face reads
+// it from ONE place: `pan: centre`, `pan: L <p>` or `pan: R <p>` (`p` the percent of the swing, `|cq8| * 100 / 127` rounded,
+// at most 100), with ` keys <n>` after it on a keyed clip. The value between `pan: ` and ` keys` types back through the one
+// pan value rule (`pan <value>`, `pan-key <value>`: SR9158's side words, `centre` included). [`pan_note_word`] names the
+// words that leave the note: SR897's `pan-` / `pan` / `pan+` and SR9050's `pan-key [<x>]` / `pan-unkey`.
+
+/// The pan reading of `pan_cq8`: -64 reads `pan: L 50`, 32 `pan: R 25`, 127 `pan: R 100`, 0 `pan: centre`.
+pub fn pan_line(pan_cq8: i8) -> alloc::string::String {
+    let p = ((pan_cq8 as i32).abs() * 100 + 63) / 127;
+    match pan_cq8 {
+        0 => alloc::string::String::from("pan: centre"),
+        n if n < 0 => alloc::format!("pan: L {}", p.min(100)),
+        _ => alloc::format!("pan: R {}", p.min(100)),
+    }
+}
+
+/// True for the words whose success leaves the pan note: `pan-`, `pan`, `pan+`, `pan-key [<x>]`, `pan-unkey`.
+pub fn pan_note_word(v: &str) -> bool {
+    matches!(v, "pan-" | "pan" | "pan+") || pankey_words(v).is_some()
+}
+
+impl EditorState {
+    /// The pan reading of the selected clip at the playhead ([`pan_line`] of `Clip::pan_at`, ` keys <n>` when keyed;
+    /// `pan: centre` with nothing selected).
+    pub fn pan_note(&self) -> alloc::string::String {
+        let Some(c) = self.selected() else { return pan_line(0) };
+        let n = c.pan_keys.n;
+        let line = pan_line(c.pan_at(self.playhead));
+        if n > 0 { alloc::format!("{line} keys {n}") } else { line }
     }
 }

@@ -5210,7 +5210,7 @@ impl Face {
 impl Face {
     /// The `pan-` / `pan` / `pan+` words; `None` for any other word.
     fn pan_face_verb(&mut self, v: &str) -> Option<bool> {
-        if !matches!(v, "pan-" | "pan" | "pan+") {
+        if !timeline_core::editor::pan_note_word(v) { // STRIAPANKEYNOTE (SR9177): and `pan-key [<x>]` / `pan-unkey` leave the note (timeline_core editor.rs tail)
             return None;
         }
         let Some(r) = self.state.verb(v) else { return Some(false) };
@@ -5225,12 +5225,7 @@ impl Face {
 /// The message row's pan reading: `pan: centre`, `pan: L <p>` or `pan: R <p>`, `p` the percent of the swing
 /// (`|pan_cq8| * 100 / 127` rounded, at most 100): -64 reads `pan: L 50`, 32 `pan: R 25`, 127 `pan: R 100`.
 pub fn pan_line(pan_cq8: i8) -> String {
-    let p = ((pan_cq8 as i32).abs() * 100 + 63) / 127;
-    match pan_cq8 {
-        0 => "pan: centre".to_string(),
-        n if n < 0 => format!("pan: L {}", p.min(100)),
-        _ => format!("pan: R {}", p.min(100)),
-    }
+    timeline_core::editor::pan_line(pan_cq8) // STRIAPANKEYNOTE (SR9177): the one reading, lifted to timeline_core editor.rs tail
 }
 
 // ---- STRIAPROXYMEDIA (LEDGER SR882): the `proxy` verb — a half-size H.264 of a source, previewed from (named tail block) ----
@@ -10809,10 +10804,7 @@ mod striasourcedrag_tests {
 impl Face {
     /// The message row's pan reading of the selected clip at the playhead (`pan: centre` with nothing selected).
     fn pan_reading(&self) -> String {
-        let Some(c) = self.state.selected() else { return pan_line(0) };
-        let n = c.pan_keys.n;
-        let line = pan_line(c.pan_at(self.state.playhead));
-        if n > 0 { format!("{line} keys {n}") } else { line }
+        self.state.pan_note() // STRIAPANKEYNOTE (SR9177): the one reading, lifted to timeline_core editor.rs tail
     }
 }
 // ---- STRIAEXPORTRANGE (LEDGER SR9075): export marker / export markers as export-queue entries (named tail block) ----

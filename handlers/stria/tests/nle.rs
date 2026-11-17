@@ -17938,3 +17938,35 @@ fn striakpointnav_face_k_l() {
         assert_eq!(row.1, help_phrase(w));
     }
 }
+
+// ---- STRIAPANKEYNOTE (LEDGER SR9177): the pan point words leave the pan note (named tail block) ----
+
+/// `pan-key [<x>]` / `pan-unkey` through the face leave timeline_core's pan note (`pan: <value> keys <n>`) as SR897's
+/// words do; the note's value typed back as `pan-key <value>` commits nothing; a refusal is `pan: <why>` and no note.
+#[test]
+fn striapankeynote_face_pan_key_words_leave_the_note() {
+    let (tl, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+    let input = |f: &mut Face, v: &str| f.on(&bandy::SMessage::Input { target: stria::nle_face::SURFACE.into(), text: v.into() });
+    face.state.select(1, 1).unwrap();
+    let c = face.state.selected().unwrap();
+    for (dt, w, note) in [(0, "pan-key L 50", "pan: L 50 keys 1"), (2, "pan-key R 25", "pan: R 25 keys 2"), (4, "pan-key centre", "pan: centre keys 3")] {
+        face.state.seek(c.at + dt);
+        assert!(input(&mut face, w));
+        assert_eq!((face.note.as_deref(), face.last_error.take()), (Some(note), None), "{w}");
+    }
+    assert!(input(&mut face, "pan-unkey"));
+    let k = face.state.selected().unwrap();
+    assert_eq!(face.last_error.take(), None);
+    assert_eq!(face.note, Some(format!("{} keys 2", stria::nle_face::pan_line(k.pan_at(face.state.playhead)))));
+    face.state.seek(c.at + 2);
+    let d0 = face.state.undo_depth();
+    assert!(input(&mut face, "pan-key"));
+    assert_eq!((face.note.as_deref(), face.last_error.take(), face.state.undo_depth()), (Some("pan: R 25 keys 2"), None, d0));
+    assert!(input(&mut face, "pan-key R 25"));
+    assert_eq!((face.note.as_deref(), face.last_error.take(), face.state.undo_depth()), (Some("pan: R 25 keys 2"), None, d0), "the note's value types back");
+    face.state.deselect();
+    assert!(input(&mut face, "pan-unkey"));
+    assert_eq!((face.note.clone(), face.last_error.take()), (None, Some(format!("pan: {}", EditError::NoClip))), "a refusal: no note");
+    println!("striapankeynote face: pan-key L 50 / R 25 / centre -> keys 3; pan-unkey -> keys 2");
+}

@@ -1053,3 +1053,36 @@ fn striapanset_pan_headroom_q16_keeps_the_product() {
     }
     println!("striapanset: hard right {:?}", pan_headroom_q16([hr, hr]));
 }
+
+// ---- STRIAPANKEYNOTE (LEDGER SR9177): the pan note read from the editor, typed back through the one value rule (named tail block) ----
+
+/// `EditorState::pan_note` reads the selected clip's pan at the playhead with its point count (`pan: L 50 keys 1` after
+/// `pan-key L 50`), `pan: centre` with nothing selected; every reading's value (the text after `pan: `, `centre`
+/// included) typed back as `pan <value>` reads the same; `pan_note_word` names the five note words and nothing else.
+#[test]
+fn striapankeynote_pan_note_reads_and_types_back() {
+    use timeline_core::editor::{pan_line, pan_note_word};
+    let mut st = EditorState::new(two_tracks());
+    assert_eq!(st.pan_note(), "pan: centre", "nothing selected");
+    st.select(1, 0).unwrap();
+    st.seek(7);
+    assert_eq!(st.pan_note(), "pan: centre");
+    assert_eq!(st.verb("pan-key L 50"), Some(Ok(())));
+    assert_eq!(st.pan_note(), "pan: L 50 keys 1");
+    for cq8 in -127i8..=127 {
+        let mut st = EditorState::new(two_tracks());
+        st.select(1, 0).unwrap();
+        let line = pan_line(cq8);
+        let value = line.strip_prefix("pan: ").unwrap();
+        assert_eq!(st.verb(&format!("pan {value}")), Some(Ok(())), "{line}");
+        assert_eq!(pan_line(st.timeline.tracks[1].clips[0].pan_cq8), line, "{cq8}");
+        assert_eq!(st.pan_note(), line, "{cq8}");
+    }
+    for w in ["pan-", "pan", "pan+", "pan-key", "pan-key L 50", "pan-key -0.5", "pan-unkey"] {
+        assert!(pan_note_word(w), "{w}");
+    }
+    for w in ["pan 0.5", "pan L 50", "pan-key x", "pan-keys", "pan-unkey 1", "split"] {
+        assert!(!pan_note_word(w), "{w}");
+    }
+    println!("striapankeynote: pan-key L 50 -> {:?}; -127..=127 type back", st.pan_note());
+}
