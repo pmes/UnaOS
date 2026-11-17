@@ -836,4 +836,31 @@ fn striaseqpath_bad_lines_are_syntax() {
 fn striaseqpath_none_writes_no_line() {
     assert_eq!(edl::write(&cut(), "CUT ONE").unwrap(), CUT, "no pattern: no SEQPATH line");
     assert!(edl::parse(CUT, 25).unwrap().sources.iter().all(|s| s.seq_path.is_none()));
+// ---- STRIASOURCEMARKSDOC (LEDGER SR9180): the `* UNA SRCMARK` line (named tail block) ----
+
+#[test]
+fn striasourcemarksdoc_srcmark_round_trip() {
+    let text = nle5drangesave_at("* UNA MARK 5 15\n* UNA SRCMARK A 3 -\n* UNA SRCMARK B 1 40");
+    let tl = edl::parse(&text, 25).unwrap();
+    let want = cut().set_marks((Some(5), Some(15))).unwrap();
+    let want = want.set_source_marks(timeline_core::SourceId(0), (Some(3), None)).unwrap();
+    let want = want.set_source_marks(timeline_core::SourceId(1), (Some(1), Some(40))).unwrap();
+    assert_eq!(tl, want);
+    assert_eq!(edl::write(&tl, "CUT ONE").unwrap(), text, "after the MARK line, in source order");
+    // only a marked reel writes a line; with no MARK line the SRCMARK line is the header's last
+    let one = cut().set_source_marks(timeline_core::SourceId(1), (None, Some(7))).unwrap();
+    let text = nle5drangesave_at("* UNA SRCMARK B - 7");
+    assert_eq!(edl::write(&one, "CUT ONE").unwrap(), text);
+    assert_eq!(edl::parse(&text, 25).unwrap(), one);
+    // no source marks: every pinned EDL writes as before
+    assert_eq!(edl::write(&cut(), "CUT ONE").unwrap(), CUT);
+}
+
+#[test]
+fn striasourcemarksdoc_srcmark_refusals() {
+    for bad in ["* UNA SRCMARK A 15 5", "* UNA SRCMARK A 5 5", "* UNA SRCMARK A x 15", "* UNA SRCMARK A - -", "* UNA SRCMARK A -1 15", "* UNA SRCMARK A 5", "* UNA SRCMARK A 5 15 20", "* UNA SRCMARK Z 5 15", "* UNA SRCMARK A 50 -", "* UNA SRCMARK A - 51"] {
+        assert_eq!(edl::parse(&nle5drangesave_at(bad), 25), Err(EdlError::Syntax { line: 6 }), "{bad}");
+    }
+    assert_eq!(edl::parse(&nle5drangesave_at("* UNA SRCMARK A 5 15\n* UNA SRCMARK A 1 2"), 25), Err(EdlError::Syntax { line: 7 }), "a second line for one reel");
+    assert_eq!(cut().set_source_marks(timeline_core::SourceId(9), (Some(1), None)), Err(EditError::NoSource));
 }

@@ -9909,14 +9909,14 @@ mod striasourceviewer_tests {
         assert!(f.verb("insert"));
         assert!(f.last_error.is_none(), "{:?}", f.last_error);
         let c = Clip::new(SourceId(1), 1, 3, 15);
-        assert_eq!(f.state.timeline, tl0.place(0, c, Mode::Insert).unwrap().place(1, c, Mode::Insert).unwrap());
+        assert_eq!(f.state.timeline, tl0.set_source_marks(SourceId(1), (Some(1), Some(3))).unwrap().place(0, c, Mode::Insert).unwrap().place(1, c, Mode::Insert).unwrap()); // STRIASOURCEMARKSDOC (SR9180): B keeps its marks on the document
         assert_eq!((f.state.undo_depth(), f.state.playhead), (1, 17));
         assert!(f.verb("undo"));
-        assert_eq!(f.state.timeline, tl0);
+        assert_eq!(f.state.timeline, tl0.set_source_marks(SourceId(1), (Some(1), Some(3))).unwrap()); // STRIASOURCEMARKSDOC (SR9180): undo keeps B's marks
         assert!(f.verb("unload"));
         f.state.seek(15);
         assert!(f.on(&SMessage::BrowserClick(x, y, 2)), "a plain click is SR852's insert word, as before");
-        assert_eq!(f.state.timeline, tl0.place(0, Clip::new(SourceId(1), 0, 50, 15), Mode::Insert).unwrap());
+        assert_eq!(f.state.timeline, tl0.set_source_marks(SourceId(1), (Some(1), Some(3))).unwrap().place(0, Clip::new(SourceId(1), 0, 50, 15), Mode::Insert).unwrap()); // STRIASOURCEMARKSDOC (SR9180): B keeps its marks on the document
     }
 
     /// The message line reads the loaded source after a standing error; a src word with nothing loaded is refused by name.
@@ -10617,7 +10617,7 @@ mod striasourceplay_tests {
         key(&mut f, "Alt+u");
         assert_eq!(f.state.source, None);
         assert!(f.last_error.is_none(), "{:?}", f.last_error);
-        assert_eq!((f.state.undo_depth(), f.dirty()), (0, false));
+        assert_eq!((f.state.undo_depth(), f.dirty()), (0, true)); // STRIASOURCEMARKSDOC (SR9180): the reel's marks are the document's
     }
 }
 // ---- STRIAKDUR (LEDGER SR9089): dur- / dur+ on the host: buttons, _ / * and the length note (named tail block) ----
@@ -12709,7 +12709,7 @@ mod striasourcememory_tests {
         assert!(f.verb("out") && f.verb("src-prev") && f.verb("in"));
         assert_eq!(f.state.source.as_ref().map(|m| m.marks), Some((Some(3), Some(4))));
         assert!(f.last_error.is_none(), "{:?}", f.last_error);
-        assert_eq!((f.marks(), f.state.undo_depth(), f.dirty()), ((None, None), 0, false));
+        assert_eq!((f.marks(), f.state.undo_depth(), f.dirty()), ((None, None), 0, true)); // STRIASOURCEMARKSDOC (SR9180): the reel's marks are the document's
         assert!(f.verb("unload") && f.verb("in"));
         assert_eq!((f.marks(), f.state.undo_depth()), ((Some(7), None), 1));
     }
@@ -13014,7 +13014,7 @@ impl Face {
         let Some(m) = self.state.source.as_mut() else { return false };
         let at = m.at;
         let Some(marks) = timeline_core::editor::mark_toggle(m.marks, if v == "in" { Edge::In } else { Edge::Out }, at) else { return false }; // STRIAMARKKEYSTOGGLE (SR9163): the one mark toggle rule (editor.rs tail)
-        m.marks = marks;
+        self.state.keep_source_marks(marks); // STRIASOURCEMARKSDOC (SR9180): the monitor and its reel's document marks (timeline_core editor.rs tail)
         true
     }
     /// The source playhead's play memory forgotten: the next source play starts fresh (its reel stamped by `swap_reel`).
@@ -13058,7 +13058,7 @@ mod striasourcemarks_tests {
         assert!(f.verb("in"));
         assert_eq!(src_marks(&f), Some((Some(1), None)), "and sets it again");
         assert!(f.last_error.is_none(), "{:?}", f.last_error);
-        assert_eq!((f.marks(), f.state.undo_depth(), f.dirty()), ((None, None), 0, false));
+        assert_eq!((f.marks(), f.state.undo_depth(), f.dirty()), ((None, None), 0, true)); // STRIASOURCEMARKSDOC (SR9180): the reel's marks are the document's
     }
 
     /// B played to 2 and paused, reloaded (after `unload`, then while loaded) and sought to 2: the first played tick
@@ -14201,5 +14201,49 @@ impl Face {
     /// STRIAWATCHRELINK (LEDGER SR9181): the lost reels (file gone, or it would not reopen), in the order they were lost.
     pub fn watch_lost(&self) -> Vec<String> {
         self.watch_seen.lost.iter().map(|(r, _)| r.clone()).collect()
+
+// ---- STRIASOURCEMARKSDOC (LEDGER SR9180): each reel keeps its own source marks, on the document (named tail block) ----
+// The face's source mark writes go through timeline_core's `EditorState::keep_source_marks` (the loaded monitor and its
+// reel's `Source::marks`), so a reel loaded again shows its own marks, the document is dirty while they differ from the
+// saved ones, and `save` writes them (`* UNA SRCMARK`, timeline_core edl.rs tail). No undo step.
+
+#[cfg(test)]
+mod striasourcemarksdoc_tests {
+    use super::*;
+
+    fn plain() -> Face {
+        let (tl, src) = synth_fixture();
+        Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false)
+    }
+
+    /// B's marks survive loading A and B again, and the document's text carries them: reopened, B shows them.
+    #[test]
+    fn striasourcemarksdoc_face_reel_marks_survive_reload_and_save() {
+        let mut f = plain();
+        assert!(f.verb("source B") && f.verb("src-next") && f.verb("in"));
+        assert!(f.verb("source A") && f.verb("src-next") && f.verb("src-next") && f.verb("out"));
+        assert!(f.verb("source B"));
+        assert_eq!(f.state.source.as_ref().map(|m| m.marks), Some((Some(1), None)), "B's marks again");
+        assert!(f.verb("source A"));
+        assert_eq!(f.state.source.as_ref().map(|m| m.marks), Some((None, Some(2))), "A's marks again");
+        assert!(f.last_error.is_none(), "{:?}", f.last_error);
+        let text = timeline_core::edl::write(&f.state.timeline, "SRCMARK").unwrap();
+        assert!(text.contains("* UNA SRCMARK A - 2\n* UNA SRCMARK B 1 -\n"), "{text}");
+        let (_, src) = synth_fixture();
+        let mut g = Face::new(EditorState::open(&text, 25).unwrap(), src, (320, 160), PixelOrder::Rgba, false);
+        assert!(g.verb("source B"));
+        assert_eq!(g.state.source_line().as_deref(), Some("source B 00:00:00:00  in 00:00:00:01  out --"));
+        assert!(!g.dirty(), "opened: clean");
+    }
+
+    /// A source mark dirties the document and makes no undo step; cleared back to the saved marks it reads clean.
+    #[test]
+    fn striasourcemarksdoc_face_marking_dirties() {
+        let mut f = plain();
+        assert!(f.verb("source B") && f.verb("src-next") && f.verb("in"));
+        assert_eq!((f.state.undo_depth(), f.dirty()), (0, true));
+        assert!(f.verb("in"), "in again at its mark clears it");
+        assert_eq!(f.state.source.as_ref().map(|m| m.marks), Some((None, None)));
+        assert_eq!((f.state.undo_depth(), f.dirty()), (0, false));
     }
 }

@@ -86,6 +86,7 @@ pub struct Source {
     pub size_policy: SizePolicy,
     /// STRIATITLECLIP (SR828): a generated title card's text (`None`: a media reel; an LF is a line break, STRIAFREEZETHREE SR9029); `edl` keeps it as `* UNA TITLE`.
     pub title: Option<String>, pub title_style: TitleStyle, pub seq_rate: Option<(u64, u64)>, pub seq_holes: bool, pub seq_path: Option<String>, // STRIAFREEZETHREE (SR9029): the title's size / alignment / ink (DEFAULT: today's look; `* UNA TITLESTYLE`); STRIASEQRATEEDL (SR9053): an image-sequence reel's own frames a second as reduced (n, d) (`None`: unset); `edl` keeps it as `* UNA SEQRATE`; STRIASEQHOLES (SR9137): a sequence reel plays through a missing file by holding the last present one (`false`: refused by name, the default); `edl` keeps it as `* UNA SEQHOLES`; STRIASEQPATH (SR9144): an image-sequence reel's pattern, `edl` keeps it as `* UNA SEQPATH`
+    pub marks: (Option<i64>, Option<i64>), // STRIASOURCEMARKSDOC (SR9180): the reel's own source in / out, the document's (`* UNA SRCMARK`; file tail)
 }
 
 /// One event: source ticks `src_in..src_out` (exclusive end) shown from timeline tick `at`.
@@ -483,7 +484,7 @@ impl Timeline {
     /// Add a source (builder); its id is its index.
     pub fn add_source(&mut self, reel: &str, duration: i64) -> SourceId {
         let id = SourceId(self.sources.len() as u32);
-        self.sources.push(Source { id, reel: String::from(reel), duration, size_policy: SizePolicy::Letterbox, title: None, title_style: TitleStyle::DEFAULT, seq_rate: None, seq_holes: false, seq_path: None }); // STRIASEQRATEEDL (SR9053): no sequence rate; STRIASEQHOLES (SR9137): holes refused; STRIASEQPATH (SR9144): no pattern
+        self.sources.push(Source { id, reel: String::from(reel), duration, size_policy: SizePolicy::Letterbox, title: None, title_style: TitleStyle::DEFAULT, seq_rate: None, seq_holes: false, seq_path: None, marks: (None, None) }); // STRIASEQRATEEDL (SR9053): no sequence rate; STRIASEQHOLES (SR9137): holes refused; STRIASEQPATH (SR9144): no pattern
         id
     }
     /// Add an empty track (builder); returns its index.
@@ -5741,5 +5742,29 @@ impl Clip {
     /// STRIAOPACITYRATE: THE first timeline tick that shows source tick `k` (the inverse of [`Clip::key_tick`]).
     pub fn key_at(&self, k: i64) -> i64 {
         self.at + (k - self.src_in)
+// ---- STRIASOURCEMARKSDOC (LEDGER SR9180): a reel's own source in / out on the document (named tail block) ----
+// Each [`Source`] keeps its own source in / out marks (`Source::marks`, out exclusive like the timeline's): the editor's
+// loaded monitor mirrors its reel's, and the EDL keeps them on a `* UNA SRCMARK` line. Setting one makes no undo step.
+
+impl Timeline {
+    /// The timeline with source `src`'s own marks `(in, out)` set (either may be `None`). Refused: an unknown source
+    /// (`EditError::NoSource`); a negative mark (`EditError::Negative`); in at or past the reel's end, out past it, or both
+    /// set with `in >= out` (`EditError::Marks`). The EDL reader and the editor both call it.
+    pub fn set_source_marks(&self, src: SourceId, m: (Option<i64>, Option<i64>)) -> Result<Timeline, EditError> {
+        let dur = self.source(src).ok_or(EditError::NoSource)?.duration;
+        if m.0.is_some_and(|t| t < 0) || m.1.is_some_and(|t| t < 0) {
+            return Err(EditError::Negative);
+        }
+        if m.0.is_some_and(|t| t >= dur) || m.1.is_some_and(|t| t > dur) {
+            return Err(EditError::Marks);
+        }
+        if let (Some(a), Some(b)) = m {
+            if a >= b {
+                return Err(EditError::Marks);
+            }
+        }
+        let mut tl = self.clone();
+        tl.sources.iter_mut().find(|s| s.id == src).ok_or(EditError::NoSource)?.marks = m;
+        Ok(tl)
     }
 }

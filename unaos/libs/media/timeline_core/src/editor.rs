@@ -142,7 +142,7 @@ impl EditorState {
     /// Step back one edit; false when there is none.
     pub fn undo(&mut self) -> bool {
         let Some(prev) = self.undo.pop() else { return false };
-        let cur = core::mem::replace(&mut self.timeline, prev);
+        let cur = core::mem::replace(&mut self.timeline, prev); self.carry_source_marks(&cur); // STRIASOURCEMARKSDOC (SR9180): a source mark is no undo step (file tail)
         self.redo.push(cur); self.hist.undone(); self.commits = self.commits.wrapping_add(1); self.map_step(true); // STRIATRACKSMORE (SR955): the entry's track map, inverted, before settle (file tail)
         self.settle();
         true
@@ -150,7 +150,7 @@ impl EditorState {
     /// Re-apply the last undone edit; false when there is none.
     pub fn redo(&mut self) -> bool {
         let Some(next) = self.redo.pop() else { return false };
-        let cur = core::mem::replace(&mut self.timeline, next);
+        let cur = core::mem::replace(&mut self.timeline, next); self.carry_source_marks(&cur); // STRIASOURCEMARKSDOC (SR9180): a source mark is no undo step (file tail)
         self.undo.push(cur); self.hist.redone(); self.commits = self.commits.wrapping_add(1); self.map_step(false); // STRIATRACKSMORE (SR955): the entry's track map, forward, before settle (file tail)
         self.settle();
         true
@@ -4632,7 +4632,7 @@ impl EditorState {
         } else {
             kinds.to_vec()
         };
-        self.source = Some(SourceMon { src, at: at.clamp(0, (dur - 1).max(0)), marks: (None, None), kinds });
+        self.source = Some(SourceMon { src, at: at.clamp(0, (dur - 1).max(0)), marks: self.timeline.source(src).map_or((None, None), |s| s.marks), kinds }); // STRIASOURCEMARKSDOC (SR9180): the reel's kept marks (file tail)
         Ok(())
     }
     /// The tracks a loaded source's insert lays on: for each of its kinds, the first track of that kind holding a clip of
@@ -4713,7 +4713,7 @@ impl EditorState {
                 return Err(EditError::Marks);
             }
         }
-        m.marks = marks;
+        self.keep_source_marks(marks); // STRIASOURCEMARKSDOC (SR9180): the monitor and its reel's document marks (file tail)
         Ok(())
     }
     /// The source monitor's words of [`EditorState::verb`]; `None` for any other word or shape.
@@ -4783,7 +4783,7 @@ mod striasourceviewer_tests {
         assert_eq!(st.source, Some(SourceMon { src: SourceId(0), at: 0, marks: (None, None), kinds: alloc::vec![Kind::Video, Kind::Audio] }));
         words(&mut st, &["src-next", "src-next", "src-in", "src-next", "src-next", "src-next", "src-out", "src-prev"]);
         assert_eq!(st.source.as_ref().map(|m| (m.at, m.marks)), Some((4, (Some(2), Some(5)))));
-        assert_eq!((st.timeline.clone(), st.undo_depth(), st.redo_depth(), st.playhead), (tl0, 0, 0, 0));
+        assert_eq!((st.timeline.clone(), st.undo_depth(), st.redo_depth(), st.playhead), (tl0.set_source_marks(SourceId(0), (Some(2), Some(5))).unwrap(), 0, 0, 0)); // STRIASOURCEMARKSDOC (SR9180): A keeps its marks on the document
         words(&mut st, &["source C", "src-prev"]);
         assert_eq!(st.source.as_ref().map(|m| (m.src, m.at, m.marks, m.kinds.len())), Some((SourceId(2), 0, (None, None), 0)), "C on no track: no kinds");
         for _ in 0..60 {
@@ -4812,11 +4812,11 @@ mod striasourceviewer_tests {
         st.seek(5);
         assert_eq!(st.verb("insert"), Some(Ok(())));
         let c = Clip::new(SourceId(2), 10, 20, 5);
-        assert_eq!(st.timeline, tl0.place(0, c, Mode::Insert).unwrap().place(1, c, Mode::Insert).unwrap());
+        assert_eq!(st.timeline, tl0.set_source_marks(SourceId(2), (Some(10), Some(20))).unwrap().place(0, c, Mode::Insert).unwrap().place(1, c, Mode::Insert).unwrap()); // STRIASOURCEMARKSDOC (SR9180): C keeps its marks on the document
         assert_eq!((st.undo_depth(), st.playhead, st.selected()), (1, 15, Some(c)));
         assert_eq!(st.source.as_ref().map(|m| m.marks), Some((Some(10), Some(20))), "the source stays loaded, marks kept");
         assert!(st.undo());
-        assert_eq!(st.timeline, tl0);
+        assert_eq!(st.timeline, tl0.set_source_marks(SourceId(2), (Some(10), Some(20))).unwrap()); // STRIASOURCEMARKSDOC (SR9180): undo keeps C's marks
         let mut o = state();
         assert_eq!(o.load_source(SourceId(1), &[Kind::Video]), Ok(()));
         o.seek(2);
@@ -6409,7 +6409,7 @@ impl EditorState {
             Some(edge) => self.source_mark(edge),
             None => {
                 if let Some(m) = self.source.as_mut() {
-                    m.marks = (None, None);
+                    let _ = m; self.keep_source_marks((None, None)); // STRIASOURCEMARKSDOC (SR9180): the monitor and its reel's document marks (file tail)
                 }
                 Ok(())
             }
@@ -6701,7 +6701,7 @@ impl EditorState {
     pub fn mark_toggle_word(&mut self, v: &str) -> Option<Result<(), EditError>> {
         let edge = mark_words(v)??;
         if let Some(m) = self.source.as_mut() {
-            m.marks = mark_toggle(m.marks, edge, m.at)?;
+            let k = mark_toggle(m.marks, edge, m.at)?; self.keep_source_marks(k); // STRIASOURCEMARKSDOC (SR9180): the monitor and its reel's document marks (file tail)
             return Some(Ok(()));
         }
         let marks = mark_toggle(self.timeline.marks, edge, self.playhead)?;
@@ -6901,5 +6901,98 @@ mod striaktarget_tests {
         assert_eq!(st.verb("target"), Some(Ok(())));
         assert_eq!((st.target, edit_note(&st, "target").as_deref()), (None, Some("target: off")));
         assert_eq!(st.undo_depth(), 1, "the steps take no undo step");
+// ---- STRIASOURCEMARKSDOC (LEDGER SR9180): each reel keeps its own source marks on the document (named tail block) ----
+// The loaded monitor's marks ([`SourceMon::marks`]) mirror its reel's document marks (`Source::marks`): every write goes
+// through [`EditorState::keep_source_marks`] (both, through `Timeline::set_source_marks`), and a load reads the reel's
+// kept marks, so loading reel B then reel A again shows A's. No commit, no undo step; the document is dirty (the face's
+// `dirty` reads the timeline) and the EDL keeps them (`* UNA SRCMARK`). Undo / redo swap whole snapshots, so they carry
+// the current source marks onto the restored one ([`EditorState::carry_source_marks`]).
+
+impl EditorState {
+    /// The loaded source's marks set to `m`, on the monitor and on its reel's document marks; nothing loaded: nothing.
+    pub fn keep_source_marks(&mut self, m: (Option<i64>, Option<i64>)) {
+        let Some(mon) = self.source.as_mut() else { return };
+        mon.marks = m;
+        let src = mon.src;
+        if let Ok(tl) = self.timeline.set_source_marks(src, m) {
+            self.timeline = tl;
+        }
+    }
+    /// Each source's marks copied by id from `from` onto the current timeline (a source `from` lacks keeps its own).
+    fn carry_source_marks(&mut self, from: &Timeline) {
+        for s in self.timeline.sources.iter_mut() {
+            if let Some(f) = from.source(s.id) {
+                s.marks = f.marks;
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod striasourcemarksdoc_tests {
+    use super::*;
+    use crate::{Kind, SourceId};
+
+    /// A 0..20 at 0 on V1; A (50 ticks) and B (40 ticks).
+    fn state() -> EditorState {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        tl.add_source("B", 40);
+        tl.add_track(Kind::Video);
+        tl.tracks[0].clips = alloc::vec![Clip::new(a, 0, 20, 0)];
+        EditorState::new(tl)
+    }
+
+    fn words(st: &mut EditorState, vs: &[&str]) {
+        for v in vs {
+            assert_eq!(st.verb(v), Some(Ok(())), "{v}");
+        }
+    }
+
+    /// Loading B then A again shows A's marks; each reel's marks sit on its document Source; no undo step.
+    #[test]
+    fn striasourcemarksdoc_reload_shows_the_reels_marks() {
+        let mut st = state();
+        words(&mut st, &["source B", "src-next", "src-in", "source A", "src-next", "src-next", "src-out"]);
+        assert_eq!(st.source.as_ref().map(|m| m.marks), Some((None, Some(2))));
+        words(&mut st, &["source B"]);
+        assert_eq!(st.source.as_ref().map(|m| m.marks), Some((Some(1), None)), "B's marks again");
+        words(&mut st, &["unload", "source A"]);
+        assert_eq!(st.source.as_ref().map(|m| m.marks), Some((None, Some(2))), "A's marks after an unload");
+        assert_eq!(st.timeline.source(SourceId(0)).map(|s| s.marks), Some((None, Some(2))));
+        assert_eq!(st.timeline.source(SourceId(1)).map(|s| s.marks), Some((Some(1), None)));
+        words(&mut st, &["mark clear"]);
+        assert_eq!(st.timeline.source(SourceId(0)).map(|s| s.marks), Some((None, None)), "mark clear clears the reel's");
+        assert_eq!((st.undo_depth(), st.timeline.marks), (0, (None, None)));
+    }
+
+    /// Undo and redo swap the timeline but keep the source marks set since.
+    #[test]
+    fn striasourcemarksdoc_undo_keeps_source_marks() {
+        let mut st = state();
+        st.seek(5);
+        words(&mut st, &["mark in", "source B", "src-next", "src-next", "src-out"]);
+        assert_eq!(st.undo_depth(), 1);
+        assert!(st.undo());
+        assert_eq!(st.timeline.marks, (None, None), "the export mark undone");
+        assert_eq!(st.timeline.source(SourceId(1)).map(|s| s.marks), Some((None, Some(2))), "B's mark kept");
+        assert!(st.redo());
+        assert_eq!(st.timeline.marks, (Some(5), None));
+        assert_eq!(st.timeline.source(SourceId(1)).map(|s| s.marks), Some((None, Some(2))));
+        assert_eq!(st.source.as_ref().map(|m| m.marks), Some((None, Some(2))));
+    }
+
+    /// The one validator refuses by name and changes nothing.
+    #[test]
+    fn striasourcemarksdoc_set_source_marks_refusals() {
+        let tl = state().timeline;
+        assert_eq!(tl.set_source_marks(SourceId(7), (Some(1), None)), Err(EditError::NoSource));
+        assert_eq!(tl.set_source_marks(SourceId(1), (Some(-1), None)), Err(EditError::Negative));
+        assert_eq!(tl.set_source_marks(SourceId(1), (Some(40), None)), Err(EditError::Marks));
+        assert_eq!(tl.set_source_marks(SourceId(1), (None, Some(41))), Err(EditError::Marks));
+        assert_eq!(tl.set_source_marks(SourceId(1), (Some(5), Some(5))), Err(EditError::Marks));
+        let ok = tl.set_source_marks(SourceId(1), (Some(0), Some(40))).unwrap();
+        assert_eq!(ok.source(SourceId(1)).map(|s| s.marks), Some((Some(0), Some(40))));
+        assert_eq!(ok.source(SourceId(0)).map(|s| s.marks), Some((None, None)));
     }
 }

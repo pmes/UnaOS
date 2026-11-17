@@ -3315,7 +3315,7 @@ mod striasourceviewer_tests {
         let errors = drive_on(&mut face, "binload:1,src-next,src-in,src-next,src-next,src-out,ruler:15,insert", Some((1, 0)), &mut presses);
         assert!(errors.is_empty(), "{errors:?}");
         let b = Clip::new(SourceId(1), 1, 3, 15);
-        assert_eq!(face.state.timeline, tl0.place(0, b, Mode::Insert).unwrap().place(1, b, Mode::Insert).unwrap());
+        assert_eq!(face.state.timeline, tl0.set_source_marks(SourceId(1), (Some(1), Some(3))).unwrap().place(0, b, Mode::Insert).unwrap().place(1, b, Mode::Insert).unwrap()); // STRIASOURCEMARKSDOC (SR9180): B keeps its marks on the document
         assert_eq!(face.state.undo_depth(), 1);
         assert_eq!(source_json(&face), r#","source":{"reel":"B","at":3,"in":1,"out":3}"#);
         assert!(drive_on(&mut face, "unload", Some((1, 0)), &mut presses).is_empty());
