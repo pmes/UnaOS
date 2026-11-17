@@ -45,11 +45,12 @@ pub struct EditorState {
     redo: Vec<Timeline>,
     /// NLE3d (SR302): the selected transition, `(track, index into tracks[track].transitions)`; the face's widget.
     pub transition: Option<(usize, usize)>,
+    pub attrs: Option<crate::ClipAttrs>, // STRIAATTRSCLIP (SR9358): the attrs clipboard slot (`attrs-copy` / `attrs-paste`); not the document: no undo step, not dirty
 }
 
 impl EditorState {
     pub fn new(timeline: Timeline) -> EditorState {
-        EditorState { timeline, selection: None, set: Vec::new(), playhead: 0, zoom: ZOOM_DEFAULT, undo: Vec::new(), redo: Vec::new(), transition: None }
+        EditorState { timeline, selection: None, set: Vec::new(), playhead: 0, zoom: ZOOM_DEFAULT, undo: Vec::new(), redo: Vec::new(), transition: None, attrs: None }
     }
     /// Open a CMX 3600 EDL (`fps` when it carries no `* UNA FPS` line).
     pub fn open(text: &str, fps: u32) -> Result<EditorState, edl::EdlError> {
@@ -305,7 +306,7 @@ impl EditorState {
 /// NLE6KEYSLABELS (rmbp-ledger B968): `zoom0` puts the zoom back to [`ZOOM_DEFAULT`] (the kernel's `0` key).
 impl EditorState {
     pub fn verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
-        if let Some(r) = self.reset_attrs_verb(v) { return Some(r); } if let Some(r) = self.match_attrs_verb(v) { return Some(r); } let ph = self.playhead; if let Some(r) = self.opacity_key_verb(v) { return Some(r); } if let Some(r) = self.opacity_verb(v) { return Some(r); } if let Some(r) = self.size_verb(v) { return Some(r); } if let Some(r) = self.look_verb(v) { return Some(r); } // STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` (file tail); STRIAOPACITY (SR868): `opacity <pct>` (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` (file tail); NLESIZEPOLICYUI (SR402): the `size` words (file tail); STRIAMATCHATTRS (SR9295): `match-attrs [gain|fades|opacity]` (file tail)
+        if let Some(r) = self.attrs_clip_verb(v) { return Some(r); } if let Some(r) = self.reset_attrs_verb(v) { return Some(r); } if let Some(r) = self.match_attrs_verb(v) { return Some(r); } let ph = self.playhead; if let Some(r) = self.opacity_key_verb(v) { return Some(r); } if let Some(r) = self.opacity_verb(v) { return Some(r); } if let Some(r) = self.size_verb(v) { return Some(r); } if let Some(r) = self.look_verb(v) { return Some(r); } // STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` (file tail); STRIAOPACITY (SR868): `opacity <pct>` (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` (file tail); NLESIZEPOLICYUI (SR402): the `size` words (file tail); STRIAMATCHATTRS (SR9295): `match-attrs [gain|fades|opacity]` (file tail)
         Some(match v {
             "prev" => {
                 self.nudge(-1);
@@ -889,5 +890,56 @@ impl EditorState {
             return None;
         }
         Some(self.timeline.reset_attrs_note(&self.set, f))
+    }
+}
+
+// ---- STRIAATTRSCLIP (LEDGER SR9358): attrs-copy / attrs-paste through the one slot and the one commit (named tail block) ----
+// `attrs-copy` keeps the primary selected clip's attribute values in [`EditorState::attrs`] (no commit: not the document,
+// survives selection changes); `attrs-paste [gain|fades|opacity]` writes them onto every selected clip through
+// `Timeline::paste_attrs` as ONE commit (none when nothing changes). Refused by name `EditError::Attrs`: nothing
+// selected, an empty slot, an unknown or extra word, or `opacity` with only audio targets.
+impl EditorState {
+    /// STRIAATTRSCLIP: the primary selected clip's values into the slot; no undo step.
+    pub fn attrs_copy(&mut self) -> Result<(), EditError> {
+        let c = self.selected().ok_or(EditError::Attrs)?;
+        self.attrs = Some(c.attrs());
+        Ok(())
+    }
+    /// STRIAATTRSCLIP: the families `f` of the slot onto every selected clip, one commit.
+    pub fn attrs_paste(&mut self, f: crate::MatchAttrs) -> Result<(), EditError> {
+        let v = self.attrs.filter(|_| !self.set.is_empty()).ok_or(EditError::Attrs)?;
+        let tl = self.timeline.paste_attrs(&self.set, &v, f)?;
+        if tl != self.timeline {
+            self.commit(tl);
+        }
+        Ok(())
+    }
+    /// STRIAATTRSCLIP: the `attrs-copy` / `attrs-paste` words of [`EditorState::verb`]; `None` for any other word.
+    fn attrs_clip_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
+        let mut w = v.split_ascii_whitespace();
+        match w.next() {
+            Some("attrs-copy") => Some(if w.next().is_none() { self.attrs_copy() } else { Err(EditError::Attrs) }),
+            Some("attrs-paste") => Some(match crate::MatchAttrs::word(w.next(), w.next()) {
+                Some(f) => self.attrs_paste(f),
+                None => Err(EditError::Attrs),
+            }),
+            _ => None,
+        }
+    }
+    /// STRIAATTRSCLIP: the success note of the `attrs-copy` / `attrs-paste` word `v`; `None` for any other word, a bad
+    /// family word, an empty slot (paste) or nothing selected.
+    pub fn attrs_clip_note(&self, v: &str) -> Option<alloc::string::String> {
+        let mut w = v.split_ascii_whitespace();
+        match w.next() {
+            Some("attrs-copy") => Some(self.timeline.attrs_copy_note(self.selection?)),
+            Some("attrs-paste") => {
+                let f = crate::MatchAttrs::word(w.next(), w.next())?;
+                if self.attrs.is_none() || self.set.is_empty() {
+                    return None;
+                }
+                Some(self.timeline.attrs_paste_note(&self.set, f))
+            }
+            _ => None,
+        }
     }
 }
