@@ -52,6 +52,7 @@ pub struct Layout {
     pub message_h: u32, // STRIAINFOREELSTRIP (SR747): the message row's height (0: no row)
     pub left: u32, // STRIATRACKSTHREE (SR9038): the header column's width (0: none; [`Layout::with_headers`])
     pub row_h: u32, // STRIATRACKHEIGHT (SR9290): one track row's height (px): `ROW_H` from `Layout::of`, the face's ladder step through [`Layout::with_rows`] (file tail)
+    pub through_marks: bool, // STRIATHROUGHMARK (SR9299): the through edits' marks painted ([`Layout::with_through_marks`]; false from [`Layout::of`])
 }
 
 /// What a point on the canvas is.
@@ -73,7 +74,7 @@ impl Layout {
         let zoom = st.zoom.max(1); let squeeze = st.squeeze.max(1); // STRIAZOOMFITTHREE (SR9040): the squeeze, ticks per `zoom` px (file tail)
         let per_page = (w as i64 * squeeze as i64 / zoom as i64).max(1); // STRIAZOOMFITTHREE (SR9040): the squeeze, ticks per `zoom` px (file tail)
         let t0 = st.playhead.max(0) / per_page * per_page;
-        Layout { w, h, preview_h, ruler_y: preview_h, tracks_y: preview_h + RULER_H, rows, zoom, squeeze, t0, message_y: 0, message_h: 0, left: 0, row_h: ROW_H }
+        Layout { w, h, preview_h, ruler_y: preview_h, tracks_y: preview_h + RULER_H, rows, zoom, squeeze, t0, message_y: 0, message_h: 0, left: 0, row_h: ROW_H, through_marks: false }
     }
     /// The x of tick `t`'s left edge.
     pub fn x_of(&self, t: i64) -> i64 {
@@ -340,7 +341,7 @@ pub fn paint_in(st: &EditorState, l: Layout, order: Order, mut labels: Option<&m
         }
     }
     paint_track_flags(&mut c, l, tl); paint_track_gains(&mut c, l, tl); paint_gain_env(&mut c, &l, st); // STRIAGAINENVELOPE (SR9047): the selected audio clip's gain envelope (file tail); STRIATRACKMUTESOLO (SR837): the inactive rows dimmed, the M / S badges (file tail); STRIATRACKGAINSTEP (SR901): the track gain readout badge (file tail)
-    // The selection (NLE2c: every clip of the set outlined), and the primary's two trim handles.
+    paint_through_marks(&mut c, l, tl); // STRIATHROUGHMARK (SR9299): each through edit's dashed tick when the layout asks (file tail); The selection (NLE2c: every clip of the set outlined), and the primary's two trim handles.
     for &(row, i) in &st.set {
         if let Some(clip) = tl.tracks.get(row).and_then(|tr| tr.clips.get(i)) {
             c.frame(l.x_of(clip.at), l.row_y(row), l.x_of(clip.end()), l.row_y(row) + l.row_h as i64, SELECT); paint_opacity_keys(&mut c, l, clip, l.row_y(row), l.row_y(row) + ROW_H as i64); // STRIAOPACITYDRAGPT (SR9113): every selected keyed clip's curve (file tail)
@@ -10332,5 +10333,101 @@ mod striatrackheight_tests {
         assert_eq!((d.kind, d.layout.row_h), (DragKind::TrimIn, 64));
         assert_eq!((row_step(0, "rows-"), row_step(0, "rows+"), row_step(2, "rows+"), row_step(2, "rows0"), row_step(1, "zoom+")), (Some(0), Some(1), Some(2), Some(ROW_DEFAULT), None));
         std::println!("striatrackheight: rows 64 -> preview_h={} tracks_y={} row_y(1)={}", t.preview_h, t.tracks_y, t.row_y(1));
+// ---- STRIATHROUGHMARK (LEDGER SR9299): the through edit's mark on its cut (named tail block) ----
+// With [`Layout::through_marks`] on, every cut where the parent's [`Timeline::through`] holds (what a bare `heal` would join)
+// gets a 2 px wide dashed tick in [`HANDLE`] at the row's top: three 2 px dashes with 2 px gaps from `y0 + 2`, in the 2 px
+// row-coloured column `x_of(cut) - 1 .. x_of(cut) + 1` the two clip bodies leave between them (touching neither). It is
+// painted before the selection, so a selected clip's frame and handles stay on top. Off (the [`Layout::of`] default, the
+// kernel Player's layout) it paints NOTHING, so every golden stays byte-identical. Owed: NLE-CLIP-THROUGH-MARK-KERNEL.
+
+impl Layout {
+    /// STRIATHROUGHMARK (SR9299): this layout with the through edits' marks painted when `on` (the face's `through-marks`
+    /// word); nothing else moves, so hits are unchanged.
+    pub fn with_through_marks(mut self, on: bool) -> Layout {
+        self.through_marks = on;
+        self
+    }
+}
+
+/// STRIATHROUGHMARK (SR9299): the dashes' rows below the row's top: `(from, to)` offsets.
+const THROUGH_DASHES: [(i64, i64); 3] = [(2, 4), (6, 8), (10, 12)];
+
+/// STRIATHROUGHMARK (SR9299): the dashed tick on every through edit's cut; nothing when `l.through_marks` is off.
+fn paint_through_marks(c: &mut Canvas, l: Layout, tl: &Timeline) {
+    if !l.through_marks {
+        return;
+    }
+    for (row, track) in tl.tracks.iter().enumerate() {
+        let y0 = l.row_y(row);
+        for (i, clip) in track.clips.iter().enumerate() {
+            if !tl.through(row, i) {
+                continue;
+            }
+            let x = l.x_of(clip.end());
+            for (a, b) in THROUGH_DASHES {
+                c.rect(x - 1, y0 + a, x + 1, y0 + b, HANDLE);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod striathroughmark_tests {
+    extern crate std;
+    use super::*;
+    use crate::{Clip, Timeline};
+
+    /// V1: one clip split at 20 (a through edit); A1: two sources butted at 20 (not one).
+    fn cut_pair() -> Timeline {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("THRA", 40);
+        let b = tl.add_source("THRB", 40);
+        tl.add_track(Kind::Video);
+        tl.add_track(Kind::Audio);
+        tl.tracks[0].clips = alloc::vec![Clip::new(a, 0, 40, 0)];
+        tl.tracks[1].clips = alloc::vec![Clip::new(a, 0, 20, 0), Clip::new(b, 0, 20, 20)];
+        tl.split(0, 20).expect("split V1 at 20")
+    }
+
+    fn px(buf: &[u8], l: Layout, x: i64, y: i64) -> [u8; 4] {
+        let i = (y as usize * l.w as usize + x as usize) * 4;
+        [buf[i], buf[i + 1], buf[i + 2], buf[i + 3]]
+    }
+
+    /// STRIATHROUGHMARK M3: off is today's paint byte for byte; on adds the three amber dashes on the V1 through edit only,
+    /// and changes no pixel outside them; a healed timeline (no through edit) paints the same on and off.
+    #[test]
+    fn striathroughmark_paint_on_off() {
+        let tl = cut_pair();
+        assert!(tl.through(0, 0) && !tl.through(1, 0));
+        let st = EditorState::new(tl.clone());
+        let l = Layout::of(320, 160, &st);
+        assert!(!l.through_marks);
+        assert_eq!(l.with_through_marks(false), l);
+        let off = paint_in(&st, l.with_through_marks(false), Order::Rgba, None, None);
+        assert_eq!(off, paint_in(&st, l, Order::Rgba, None, None), "off: today's bytes");
+        let on = paint_in(&st, l.with_through_marks(true), Order::Rgba, None, None);
+        assert_ne!(on, off);
+        let (x, y0, ya) = (l.x_of(20), l.row_y(0), l.row_y(1));
+        assert_eq!(px(&on, l, x, y0 + 2), HANDLE);
+        assert_eq!(px(&on, l, x - 1, y0 + 3), HANDLE);
+        assert_eq!(px(&on, l, x, y0 + 4), ROW[0], "the gap between dashes");
+        for y in ya..ya + ROW_H as i64 {
+            for xx in [x - 1, x] {
+                assert_ne!(px(&on, l, xx, y), HANDLE, "A1's cut joins two sources: no mark");
+            }
+        }
+        let in_dash = |xx: i64, y: i64| (xx == x - 1 || xx == x) && THROUGH_DASHES.iter().any(|&(a, b)| y >= y0 + a && y < y0 + b);
+        for y in 0..l.h as i64 {
+            for xx in 0..l.w as i64 {
+                if !in_dash(xx, y) {
+                    assert_eq!(px(&on, l, xx, y), px(&off, l, xx, y), "({xx}, {y}) outside the dashes");
+                }
+            }
+        }
+        let healed = EditorState::new(tl.heal(0, 0).expect("heal V1"));
+        let hl = Layout::of(320, 160, &healed);
+        assert_eq!(paint_in(&healed, hl.with_through_marks(true), Order::Rgba, None, None), paint_in(&healed, hl, Order::Rgba, None, None));
+        std::println!("striathroughmark: dashes at x {} rows {:?} on V1; A1 unmarked", x - 1, THROUGH_DASHES);
     }
 }

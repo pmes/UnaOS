@@ -22075,3 +22075,33 @@ fn striaselecttransitions_note_names_kind_length_track() {
     println!("striaselecttransitions: transition-next -> D 5 ticks on V1 at 10");
 }
 
+// ---- STRIATHROUGHMARK (LEDGER SR9299): the `through-marks` view word paints the through edits' ticks (named tail block) ----
+
+/// VERBS runs `through`, `through-marks`, `help`. On the split fixture (B split at 15: one through edit) `through-marks`
+/// turns the ticks on with the note `through marks: on`, adds no undo step, leaves `dirty` where the split put it, and the
+/// paint changes; again it turns them off (`through marks: off`) and the paint is the first one byte for byte.
+#[test]
+fn striathroughmark_face_word() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, Role, VERBS, synth_fixture};
+    let pos = |w: &str| VERBS.iter().position(|v| *v == w);
+    assert!(pos("through").is_some() && pos("through") < pos("through-marks") && pos("through-marks") < pos("help"));
+    assert_eq!(VERBS.last(), Some(&"help"));
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.select(0, 1).unwrap();
+    face.state.seek(15);
+    assert!(face.verb("split"));
+    face.state.deselect();
+    face.state.seek(0);
+    let (cut, depth, dirty) = (face.state.timeline.clone(), face.state.undo_depth(), face.dirty());
+    let before = face.paint_role(Role::Whole);
+    assert!(face.verb("through-marks"));
+    assert_eq!((face.last_error.take(), face.message_text().as_deref()), (None, Some("through marks: on")));
+    assert_eq!((face.state.timeline == cut, face.state.undo_depth(), face.dirty()), (true, depth, dirty), "a view word: no undo step, not dirtied");
+    let on = face.paint_role(Role::Whole);
+    assert_ne!(on, before, "the tick on B's through edit");
+    assert!(face.verb("through-marks"));
+    assert_eq!(face.message_text().as_deref(), Some("through marks: off"));
+    assert_eq!(face.paint_role(Role::Whole), before, "off: the first paint byte for byte");
+    println!("striathroughmark: through-marks on -> paint differs, off -> the same bytes; undo depth {depth}");
+}
