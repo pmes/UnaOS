@@ -389,6 +389,7 @@ pub const KEYS: &[(&str, &str)] = &[
     ("Ctrl+Shift+greater", "slide+10"),
     ("Meta+Shift+greater", "slide+10"),
     ("8", "opacity-"), ("9", "opacity+"), // STRIAOPACITYMORE (SR958): 8 / 9 (text keys) step the selection's opacity through the VERBS words
+    ("Ctrl+Alt+z", "undo-all"), ("Ctrl+Alt+Shift+Z", "redo-all"), ("Ctrl+Alt+x", "undo-saved"), // STRIAUNDOKEYS (SR9369): the GTK chords send the parent chain's whole-stack and back-to-the-save VERBS words
     ("?", "help"), // NLE5DKEYSHELP (SR744): `?` (Shift+/, text) shows the keys help over the timeline band (file tail)
 ];
 /// The wheel delta one zoom step takes (the AppKit surface sends 3 per notch).
@@ -2606,6 +2607,7 @@ pub const HELP: &[(&str, &str)] = &[
     ("slide-10", "slide the clip 10 frames earlier"),
     ("slide+10", "slide the clip 10 frames later"),
     ("opacity-", "selection 10 % more transparent"), ("opacity+", "selection 10 % more opaque"), // STRIAOPACITYMORE (SR958)
+    ("undo-all", "undo every step"), ("redo-all", "redo every step"), ("undo-saved", "undo back to the last save"), // STRIAUNDOKEYS (SR9369)
     ("help", "show / hide this help"),
 ];
 /// NLE5DKEYSHELP (SR744): the help's inset from the band's top and left (px).
