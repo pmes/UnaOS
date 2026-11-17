@@ -305,7 +305,7 @@ impl EditorState {
 /// NLE6KEYSLABELS (rmbp-ledger B968): `zoom0` puts the zoom back to [`ZOOM_DEFAULT`] (the kernel's `0` key).
 impl EditorState {
     pub fn verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
-        let ph = self.playhead; if let Some(r) = self.size_verb(v) { return Some(r); } if let Some(r) = self.look_verb(v) { return Some(r); } if let Some(r) = self.marker_verb(v) { return Some(r); } if let Some(r) = self.jump_verb(v) { return Some(r); } if let Some(r) = self.marker_style_verb(v) { return Some(r); } // STRIAMARKERJUMPKEYSNEXT (SR984): `marker colour` / `marker range` (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` (file tail); NLESIZEPOLICYUI (SR402): the `size` words (file tail)
+        let ph = self.playhead; if let Some(r) = self.size_verb(v) { return Some(r); } if let Some(r) = self.look_verb(v) { return Some(r); } if let Some(r) = self.marker_verb(v) { return Some(r); } if let Some(r) = self.jump_verb(v) { return Some(r); } if let Some(r) = self.marker_style_verb(v) { return Some(r); } if let Some(r) = self.marker_step_verb(v) { return Some(r); } // STRIAMARKERSTEP (SR9343): `marker-left` / `marker-right` (file tail); STRIAMARKERJUMPKEYSNEXT (SR984): `marker colour` / `marker range` (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` (file tail); NLESIZEPOLICYUI (SR402): the `size` words (file tail)
         Some(match v {
             "prev" => {
                 self.nudge(-1);
@@ -1235,5 +1235,112 @@ mod striajumptcone_tests {
         st.timeline.tb = crate::Timebase { num: 1001, den: 30000 };
         assert_eq!(st.jump_refusal("marker+").as_deref(), Some("marker+: marker past the end at 50"));
         assert!(!st.undo(), "a refusal is not an undo step");
+    }
+}
+
+// ---- STRIAMARKERSTEP (LEDGER SR9343): marker-left / marker-right move the playhead's marker one tick (named tail block) ----
+// `marker-left` / `marker-right` move the marker AT the playhead one tick earlier / later (`Timeline::move_marker`, lib.rs
+// tail: name, colour, length and tick order kept) and the playhead with it (`seek`): ONE commit (one undo step, dirty).
+// Refused with no commit: no marker at the playhead, a marker already at the new tick (`EditError::Marker`), below 0
+// (`EditError::Negative`), past `timeline.end()` where the playhead cannot follow (`EditError::Marker`). Neither word is
+// SR835's `marker_word` (no whitespace after `mark`), SR984's `marker_style_word` (first word not `marker`) or SR894's
+// `jump_word`.
+
+/// STRIAMARKERSTEP (SR9343): `marker-left` (-1) / `marker-right` (+1), trimmed; `None` for any other word.
+pub fn marker_step_word(v: &str) -> Option<i64> {
+    match v.trim() {
+        "marker-left" => Some(-1),
+        "marker-right" => Some(1),
+        _ => None,
+    }
+}
+
+impl EditorState {
+    /// STRIAMARKERSTEP (SR9343): the marker at the playhead moved `dt` ticks and the playhead with it: ONE commit.
+    /// Refused (no commit): no marker there or one already at the new tick (`Marker`), below 0 (`Negative`), past
+    /// `timeline.end()` (`Marker`).
+    pub fn step_marker(&mut self, dt: i64) -> Result<(), EditError> {
+        let to = self.playhead.saturating_add(dt);
+        let tl = self.timeline.move_marker(self.playhead, to)?;
+        if to > self.timeline.end().max(0) {
+            return Err(EditError::Marker);
+        }
+        self.commit(tl);
+        self.seek(to);
+        Ok(())
+    }
+    /// STRIAMARKERSTEP (SR9343): the marker step words of [`EditorState::verb`]; `None` for any other word.
+    fn marker_step_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
+        let dt = marker_step_word(v)?;
+        Some(self.step_marker(dt))
+    }
+}
+
+#[cfg(test)]
+mod striamarkerstep_tests {
+    use super::*;
+    use crate::Kind;
+
+    fn state() -> EditorState {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        tl.add_track(Kind::Video);
+        tl.tracks[0].clips = alloc::vec![Clip::new(a, 0, 35, 0)];
+        EditorState::new(tl.mark(12, "M1").unwrap().mark(14, "M2").unwrap())
+    }
+
+    /// STRIAMARKERSTEP M3: the words parse; no other parser takes them.
+    #[test]
+    fn striamarkerstep_words() {
+        assert_eq!((marker_step_word(" marker-left "), marker_step_word("marker-right")), (Some(-1), Some(1)));
+        for v in ["marker-", "marker+", "marker left", "marker-up", "mark"] {
+            assert_eq!(marker_step_word(v), None, "{v}");
+        }
+        for v in ["marker-left", "marker-right"] {
+            assert_eq!(marker_word(v), None, "{v}");
+            assert_eq!(marker_style_word(v), None, "{v}");
+            assert_eq!(jump_word(v), None, "{v}");
+        }
+    }
+
+    /// STRIAMARKERSTEP M3: each step is ONE commit, keeps the marker's name / colour / length, and the playhead follows;
+    /// one undo puts the marker back.
+    #[test]
+    fn striamarkerstep_step_is_one_commit_and_the_playhead_follows() {
+        let mut st = state();
+        st.seek(12);
+        assert_eq!(st.verb("marker colour green"), Some(Ok(())));
+        let d = st.undo_depth();
+        assert_eq!(st.verb("marker-right"), Some(Ok(())));
+        assert_eq!((st.playhead, st.undo_depth()), (13, d + 1));
+        let m = st.timeline.marker_at(13).expect("M1 at 13");
+        assert_eq!((m.name.as_str(), m.colour, m.len), ("M1", 3, 0));
+        assert!(st.timeline.marker_at(12).is_none());
+        assert_eq!(st.verb("marker-left"), Some(Ok(())));
+        assert_eq!(st.verb("marker-left"), Some(Ok(())));
+        assert_eq!((st.playhead, st.timeline.markers[0].at), (11, 11));
+        assert!(st.undo());
+        assert_eq!(st.timeline.markers[0].at, 12, "one undo step per move");
+    }
+
+    /// STRIAMARKERSTEP M3: no marker at the playhead, onto another marker, below 0 and past the end refuse by name with
+    /// the timeline, the playhead and the undo depth unchanged.
+    #[test]
+    fn striamarkerstep_refusals_change_nothing() {
+        let mut st = state();
+        let tl0 = st.timeline.clone();
+        st.seek(13);
+        assert_eq!(st.verb("marker-right"), Some(Err(EditError::Marker)), "no marker at 13");
+        st.seek(12);
+        assert_eq!(st.verb("marker-right"), Some(Ok(())));
+        assert_eq!(st.verb("marker-right"), Some(Err(EditError::Marker)), "M2 is at 14");
+        assert_eq!((st.playhead, st.undo_depth()), (13, 1));
+        st.timeline = tl0.mark(0, "Z").unwrap().mark(35, "E").unwrap();
+        let (tl1, depth) = (st.timeline.clone(), st.undo_depth());
+        st.seek(0);
+        assert_eq!(st.verb("marker-left"), Some(Err(EditError::Negative)));
+        st.seek(35);
+        assert_eq!(st.verb("marker-right"), Some(Err(EditError::Marker)), "past the end (35)");
+        assert_eq!((st.timeline.clone(), st.playhead, st.undo_depth()), (tl1, 35, depth));
     }
 }

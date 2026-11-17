@@ -154,7 +154,7 @@ pub fn synth_fixture() -> (Timeline, Sources) {
 /// The transport verbs a button (or the headless witness) fires as `SMessage::Input { target: SURFACE, text }`.
 /// NLESIZEPOLICYUI (SR402): `size` cycles the selected clip's reel's size policy (timeline_core's `EditorState::verb`).
 /// NLEHOSTSAVE (SR677): `save` writes the timeline to the document's path through timeline_core's ONE writer.
-pub const VERBS: [&str; 35] = ["play", "prev", "next", "split", "delete", "undo", "redo", "zoom-", "zoom+", "[", "]", "{", "}", "lift", "size", "save", "export", "in", "out", "kind", "ease", "slip-", "slip+", "slide-", "slide+", "mark", "unmark", "title", "marker-", "marker+", "cut-", "cut+", "marker colour", "marker range", "help"]; // STRIAMARKERJUMPKEYSNEXT (SR984): `marker colour [<name>]` / `marker range` style the playhead's marker (file tail); NLEFACEEXPORT (SR694): `export [<dir>] [h264|png|i420|y4m|raw]` off the face's thread (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` cycle the selected transition (file tail); NLE5DEXPORTRANGE (SR717): `in` / `out` mark the export range (file tail); NLE3ESLIPFACE (SR737): one-frame slip / slide (file tail); NLE5DKEYSHELPBUTTON (SR765): help (file tail); STRIATITLECLIP (SR828): title (file tail); STRIAMARKERS (SR835): `mark [<name>]` / `unmark` at the playhead (file tail); STRIAMARKERJUMP (SR894): `marker-` / `marker+` / `cut-` / `cut+` jump the playhead to the previous / next marker / clip edge (timeline_core editor.rs tail)
+pub const VERBS: [&str; 37] = ["play", "prev", "next", "split", "delete", "undo", "redo", "zoom-", "zoom+", "[", "]", "{", "}", "lift", "size", "save", "export", "in", "out", "kind", "ease", "slip-", "slip+", "slide-", "slide+", "mark", "unmark", "title", "marker-", "marker+", "cut-", "cut+", "marker colour", "marker range", "marker-left", "marker-right", "help"]; // STRIAMARKERSTEP (SR9343): `marker-left` / `marker-right` move the playhead's marker one tick (file tail); STRIAMARKERJUMPKEYSNEXT (SR984): `marker colour [<name>]` / `marker range` style the playhead's marker (file tail); NLEFACEEXPORT (SR694): `export [<dir>] [h264|png|i420|y4m|raw]` off the face's thread (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` cycle the selected transition (file tail); NLE5DEXPORTRANGE (SR717): `in` / `out` mark the export range (file tail); NLE3ESLIPFACE (SR737): one-frame slip / slide (file tail); NLE5DKEYSHELPBUTTON (SR765): help (file tail); STRIATITLECLIP (SR828): title (file tail); STRIAMARKERS (SR835): `mark [<name>]` / `unmark` at the playhead (file tail); STRIAMARKERJUMP (SR894): `marker-` / `marker+` / `cut-` / `cut+` jump the playhead to the previous / next marker / clip edge (timeline_core editor.rs tail)
 
 /// One editor window's model: the state, the media, the canvas size and pixel order, the transport.
 pub struct Face {
@@ -236,7 +236,7 @@ impl Face {
     }
     /// A transport verb ([`VERBS`]); false for any other word.
     pub fn verb(&mut self, v: &str) -> bool {
-        if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } if let Some(r) = self.marker_verb(v) { return r; } if let Some(r) = self.jump_verb(v) { return r; } if let Some(r) = self.marker_style_verb(v) { return r; } // STRIAMARKERJUMPKEYSNEXT (SR984): `marker colour` / `marker range` (file tail); NLEHOSTSAVE (SR677): the save verb (file tail)
+        if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } if let Some(r) = self.marker_verb(v) { return r; } if let Some(r) = self.jump_verb(v) { return r; } if let Some(r) = self.marker_style_verb(v) { return r; } if let Some(r) = self.marker_step_verb(v) { return r; } // STRIAMARKERSTEP (SR9343): `marker-left` / `marker-right` (file tail); STRIAMARKERJUMPKEYSNEXT (SR984): `marker colour` / `marker range` (file tail); NLEHOSTSAVE (SR677): the save verb (file tail)
         let r = match v {
             "play" => {
                 self.playing = !self.playing;
@@ -3254,6 +3254,35 @@ impl Face {
                     (r, _) => self.last_error = Some(format!("marker range: {}", r.err().map_or_else(String::new, |e| e.to_string()))),
                 }
             }
+        }
+        Some(true)
+    }
+}
+
+// ---- STRIAMARKERSTEP (LEDGER SR9343): the marker step words' note and refusals (named tail block) ----
+// `marker-left` / `marker-right` (the Move Marker < / Move Marker > buttons) are timeline_core's `EditorState::verb` words
+// (`EditorState::step_marker`, ONE commit); the face words the result: a success is the face `note`
+// (`marker-right: M1 at <tc>`, tc the new playhead through `marker_tc`, THE `editor::jump_tc` rule), a refusal is
+// `last_error`: `marker-right: no marker at <tc>`, `marker-right: M2 is already at <tc>`, `marker-left: M1 is at the start
+// <tc>`, `marker-right: M1 is at the end <tc>`.
+
+impl Face {
+    /// The marker step words (`timeline_core::editor::marker_step_word`) through the one dispatch, with their note or
+    /// refusal; `None` for any other word.
+    fn marker_step_verb(&mut self, v: &str) -> Option<bool> {
+        let dt = timeline_core::editor::marker_step_word(v)?;
+        let (w, ph) = (v.trim(), self.state.playhead);
+        let to = ph.saturating_add(dt);
+        let before = self.state.timeline.marker_at(ph).map(|m| m.name.clone());
+        let r = self.state.verb(v).unwrap_or(Err(EditError::Marker));
+        let other = self.state.timeline.marker_at(to).map(|m| m.name.clone());
+        match (r, before) {
+            (Ok(()), Some(name)) => self.note = Some(format!("{w}: {name} at {}", self.marker_tc(self.state.playhead))),
+            (Err(EditError::Marker), None) => self.last_error = Some(format!("{w}: no marker at {}", self.marker_tc(ph))),
+            (Err(EditError::Negative), Some(name)) => self.last_error = Some(format!("{w}: {name} is at the start {}", self.marker_tc(ph))),
+            (Err(EditError::Marker), Some(_)) if other.is_some() => self.last_error = Some(format!("{w}: {} is already at {}", other.unwrap_or_default(), self.marker_tc(to))),
+            (Err(EditError::Marker), Some(name)) => self.last_error = Some(format!("{w}: {name} is at the end {}", self.marker_tc(ph))),
+            (r, _) => self.last_error = Some(format!("{w}: {}", r.err().map_or_else(String::new, |e| e.to_string()))),
         }
         Some(true)
     }
