@@ -1700,3 +1700,40 @@ mod striacopyheretrack_tests {
         assert_eq!(st.verb("copy-here track V2 insert now"), None);
     }
 }
+
+// ---- STRIACLIPBOARDCLEAR (LEDGER SR9519): the clipboard emptied (named tail block) ----
+// NLE-CLIPBOARD-CLEAR. The host face's `clipboard-clear` word empties SR854's clipboard through this ONE fn, which writes
+// the one field: no commit (the clipboard is outside the Timeline and outside undo), the timeline, the selection, the
+// playhead and the undo stacks untouched. After it `paste` refuses `EditError::NoClip` exactly as on a fresh document.
+impl EditorState {
+    /// The clipboard emptied; the number of clips dropped (0 when it was already empty).
+    pub fn clear_clipboard(&mut self) -> usize {
+        core::mem::take(&mut self.clipboard).len()
+    }
+}
+
+#[cfg(test)]
+mod striaclipboardclear_tests {
+    use super::*;
+    use crate::{Kind, SourceId};
+
+    /// copy, then the clear drops the one clip, a second clear drops none, and paste refuses as on a fresh document;
+    /// no undo step, the timeline untouched.
+    #[test]
+    fn striaclipboardclear_takes_the_field_and_paste_refuses() {
+        let mut tl = Timeline::new(25);
+        let b = tl.add_source("B", 50);
+        let v = tl.add_track(Kind::Video);
+        tl.tracks[v].clips = alloc::vec![Clip::new(b, 0, 10, 10)];
+        let mut st = EditorState::new(tl);
+        let tl0 = st.timeline.clone();
+        st.select(0, 0).unwrap();
+        assert_eq!(st.verb("copy"), Some(Ok(())));
+        assert_eq!(st.clipboard, alloc::vec![(0, Kind::Video, Clip::new(SourceId(0), 0, 10, 10))]);
+        assert_eq!(st.clear_clipboard(), 1);
+        assert!(st.clipboard.is_empty());
+        assert_eq!(st.clear_clipboard(), 0);
+        assert_eq!(st.verb("paste"), Some(Err(EditError::NoClip)), "as on a fresh document");
+        assert_eq!((st.timeline == tl0, st.undo_depth(), st.selection), (true, 0, Some((0, 0))));
+    }
+}

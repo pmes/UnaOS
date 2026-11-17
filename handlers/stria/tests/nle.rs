@@ -4185,7 +4185,7 @@ fn striaclipdupkernel_j_text_dups_one_undo() {
 #[test]
 fn striapastehere_face_copy_here_one_undo() {
     let p = VERBS.iter().position(|w| *w == "copy-here").expect("copy-here");
-    assert_eq!(VERBS.get(p + 1), Some(&"help"));
+    assert!(VERBS.iter().position(|w| *w == "help").is_some_and(|h| p < h)); // STRIACLIPBOARDCLEAR (SR9519): later words sit between copy-here and help: by position
     let (tl, src) = synth_fixture();
     let mut face = nlefaceexport_face(tl.clone(), src);
     face.state.select(0, 1).unwrap();
@@ -4322,4 +4322,40 @@ fn striaclipboardnote_face_note() {
     assert!(face.verb("clipboard-info"));
     assert_eq!(face.note.as_deref(), Some("clipboard-info: 2 clips from V1 and ?, 00:00:01:10"));
     println!("striaclipboardnote: empty, 1 clip from V1, 2 clips from V1 and A1, then V1 and ?");
+}
+
+// ---- STRIACLIPBOARDCLEAR (LEDGER SR9519): the clipboard-clear word (named tail block) ----
+
+/// `clipboard-clear` is a VERBS word before `help` (by position); through `Face::verb` it refuses an empty clipboard by
+/// name, drops what copy put there with a counted note, edits nothing, and a `paste` after it refuses as on a fresh
+/// document.
+#[test]
+fn striaclipboardclear_face_clear_then_paste_refuses() {
+    let c = VERBS.iter().position(|w| *w == "clipboard-clear").expect("clipboard-clear");
+    assert!(c < VERBS.iter().position(|w| *w == "help").expect("help"));
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl.clone(), src);
+    assert!(face.verb("clipboard-clear"), "taken bare");
+    assert_eq!((face.last_error.take(), face.note.clone()), (Some("clipboard-clear: the clipboard is empty".to_string()), None));
+    face.state.select(0, 0).unwrap();
+    assert!(face.verb("copy"));
+    face.state.select_add(1, 2).unwrap();
+    assert!(face.verb("copy"));
+    face.state.seek(30);
+    let before = (face.state.timeline.clone(), face.state.playhead, face.state.set.clone(), face.state.timeline.marks, face.state.undo_depth());
+    assert!(face.verb("clipboard-clear"));
+    assert_eq!((face.note.as_deref(), face.last_error.clone()), (Some("clipboard-clear: 2 clips dropped"), None));
+    assert_eq!((face.state.timeline.clone(), face.state.playhead, face.state.set.clone(), face.state.timeline.marks, face.state.undo_depth()), before);
+    assert!(face.state.clipboard.is_empty());
+    assert!(!face.dirty(), "not a document edit");
+    assert!(face.verb("paste"));
+    assert_eq!(face.last_error.take(), Some(format!("paste: {}", EditError::NoClip)), "as on a fresh document");
+    assert_eq!((face.state.timeline.clone(), face.state.undo_depth()), (before.0.clone(), 0));
+    face.state.select(0, 0).unwrap();
+    assert!(face.verb("copy"));
+    assert!(face.verb("clipboard-clear"));
+    assert_eq!(face.note.as_deref(), Some("clipboard-clear: 1 clip dropped"));
+    assert!(face.verb("clipboard-info"));
+    assert_eq!(face.note.as_deref(), Some("clipboard-info: empty"));
+    println!("striaclipboardclear: empty refused, 2 clips dropped, paste refused, 1 clip dropped");
 }

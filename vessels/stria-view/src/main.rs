@@ -521,6 +521,7 @@ fn transport() -> TetraNode {
         button("copy", "Copy"), button("cut", "Cut"), button("paste", "Paste"), // STRIACOPYPASTE (SR854): the selection onto the clipboard / lifted onto it / laid at the playhead on the selected track
         button("paste-insert", "Paste Insert"), button("paste-over", "Paste Over"), button("dup", "Dup"), button("dup-ripple", "Dup Ripple"), button("copy-here", "Copy Here"), // STRIAPASTEHERE (SR9318): a copy of the selection at the playhead on its own tracks (THE `copy-here` verb); STRIACLIPDUP (SR9202): a copy of each selected clip after the set's last clip, refused on overlap / rippling (THE `dup` / `dup-ripple` verbs); STRIAPASTEINSERT (SR896): the clipboard laid at the playhead rippling the track / carving what is there
         button("clipboard-info", "Clipboard ?"), // STRIACLIPBOARDNOTE (SR9501): a note naming what copy / cut put on the clipboard (THE face word `clipboard-info`)
+        button("clipboard-clear", "Clear Clipboard"), // STRIACLIPBOARDCLEAR (SR9519): the clipboard emptied, the clips dropped counted on the note (THE face word `clipboard-clear`)
         button("help", "?"), // NLE5DKEYSHELPBUTTON (SR765): the keys help overlay on / off (THE `help` verb, like `?`)
     ])
 }
@@ -1113,7 +1114,7 @@ mod striapastehere_tests {
         let TetraNode::HStack(row) = &top[1] else { panic!("no transport row") };
         let words: Vec<String> = row.iter().filter_map(|b| match b { TetraNode::Button { action: SMessage::Input { text, .. }, .. } => Some(text.clone()), _ => None }).collect();
         let p = words.iter().position(|w| w == "copy-here").expect("copy-here button");
-        assert_eq!((words[p - 1].as_str(), words[p + 1].as_str()), ("dup-ripple", "help"));
+        assert!(words[p - 1] == "dup-ripple" && words.iter().position(|w| w == "help").is_some_and(|h| p < h)); // STRIACLIPBOARDCLEAR (SR9519): later buttons sit between copy-here and help: by position
         println!("striapastehere witness: V1 {v1:?}");
     }
 }
@@ -1338,5 +1339,33 @@ mod striaclipboardnote_tests {
         let c = words.iter().position(|w| w == "clipboard-info").expect("clipboard-info");
         assert!(c < words.iter().position(|w| w == "help").expect("help"));
         println!("striaclipboardnote witness: {:?}", face.note);
+    }
+}
+
+// ---- STRIACLIPBOARDCLEAR (LEDGER SR9519): the Clear Clipboard button and the `clipboard-clear` `--do` word (named tail block) ----
+
+#[cfg(test)]
+mod striaclipboardclear_tests {
+    use super::*;
+
+    /// `--do at:12:0,copy,clipboard-clear` drops B (one clip) with a note and no error; a `paste` after it and a second
+    /// `clipboard-clear` are refused by name; nothing is edited and the button sits before the help button.
+    #[test]
+    fn striaclipboardclear_witness_copy_clear_paste() {
+        let (tl, src) = nle_face::synth_fixture();
+        let tl0 = tl.clone();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let errors = drive(&mut face, "at:12:0,copy,clipboard-clear");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.note.as_deref(), Some("clipboard-clear: 1 clip dropped"));
+        assert_eq!(drive(&mut face, "paste"), vec![String::from("paste: no such clip")]);
+        assert_eq!(drive(&mut face, "clipboard-clear"), vec![String::from("clipboard-clear: the clipboard is empty")]);
+        assert_eq!((face.state.timeline.clone(), face.state.undo_depth()), (tl0, 0));
+        let TetraNode::VStack(top) = editor_tree() else { panic!("not a VStack") };
+        let TetraNode::HStack(row) = &top[1] else { panic!("no transport row") };
+        let words: Vec<String> = row.iter().filter_map(|b| match b { TetraNode::Button { action: SMessage::Input { text, .. }, .. } => Some(text.clone()), _ => None }).collect();
+        let c = words.iter().position(|w| w == "clipboard-clear").expect("clipboard-clear");
+        assert!(c < words.iter().position(|w| w == "help").expect("help"));
+        println!("striaclipboardclear witness: copy, clear -> 1 clip dropped; paste and a second clear refused");
     }
 }
