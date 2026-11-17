@@ -17505,7 +17505,7 @@ fn striaseqpath_missing_dir_keeps_the_doc() {
     assert_eq!(face.state.timeline, opened, "the document loaded whole");
     assert!(!face.dirty());
     face.save().unwrap();
-    assert_eq!(std::fs::read_to_string(&path).unwrap(), text, "the save writes the lost pattern back unchanged");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), text.replace(&format!("\"{}/", d.display()), "\""), "the save writes the lost pattern back, relative to the document's folder (STRIASEQRELINK SR9174)");
     println!("striaseqpath: SEQPATH to a missing dir -> `{lost}` on the message row, the document loads and saves unchanged");
 }
 
@@ -18235,4 +18235,134 @@ fn striakeysunbind_dump_loads_back_to_the_same_table() {
     assert!(g.last_error.is_none(), "{:?}", g.last_error);
     assert_eq!(g.keys(), f.keys());
     println!("striakeysunbind: dump of {} rows -> {} lines, loads back", f.keys().len(), text.lines().count());
+}
+
+// ---- STRIASEQRELINK (LEDGER SR9174): `seq-relink` repoints a sequence reel; a pattern relative to the document (named tail block) ----
+// `seq-relink <reel> <pattern>` reopens the reel through `Sources::seq_relink` (THE open road `add_sequence`), refused by
+// name with the old reel kept when the length or size differs, and commits the model's pattern once (`set_seq_path`); the
+// save writes a pattern under the document's folder relative to it (`seq_doc_rel`) and the loaders read it back against
+// that folder (`seq_doc_resolve`). Written, not run here.
+
+/// A face over a document whose sequence reel `SEQ` (3 ticks) points at a missing folder: (face, doc path, lost pattern).
+fn striaseqrelink_lost_face(name: &str) -> (Face, std::path::PathBuf, String) {
+    let d = common::fresh_dir("striaseqrelink", name);
+    let gone = format!("{}/gone/frame_%04d.png", d.display());
+    let (mut tl, _) = striaimportimagesequence_tl(3);
+    tl.sources[0].seq_path = Some(gone.clone());
+    let path = d.join("lost.edl");
+    let text = edl::write(&tl, "lost").unwrap();
+    std::fs::write(&path, &text).unwrap();
+    let opened = edl::parse(&text, 25).unwrap();
+    let mut src = Sources::new(&opened);
+    assert_eq!(src.add_doc_sequence(&opened.sources[0]), Some(false));
+    let mut face = Face::new(EditorState::new(opened), src, (320, 160), PixelOrder::Rgba, false).with_doc(Some(path.as_path()));
+    face.last_error = None;
+    face.state.select(0, 0).unwrap();
+    (face, path, gone)
+}
+
+#[test]
+fn striaseqrelink_lost_reel_relinks_in_one_commit() {
+    let (mut face, path, gone) = striaseqrelink_lost_face("lost");
+    assert!(VERBS.contains(&"seq-relink") && VERBS.last() == Some(&"help"), "seq-relink is a transport word, help stays last");
+    assert_eq!(face.reel_line(), None, "the lost reel has nothing to say");
+    let pat = striaimportimagesequence_dir("relink-new", 4, 4, &[(7, [200, 10, 10]), (8, [10, 200, 10]), (9, [10, 10, 200])]);
+    assert!(face.verb(&format!("seq-relink SEQ {pat}")));
+    assert_eq!(face.last_error, None);
+    assert_eq!(face.reel_line().as_deref(), Some("SEQ: seq 7..=9 4x4"), "the reel opened at the new pattern");
+    assert_eq!(face.state.timeline.sources[0].seq_path.as_deref(), Some(pat.as_str()), "outside the doc's folder: absolute");
+    assert_eq!(face.state.undo_depth(), 1, "one commit");
+    assert!(face.dirty());
+    face.save().unwrap();
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert!(text.contains(&format!("* UNA SEQPATH SEQ \"{pat}\"\n")), "{text}");
+    assert!(face.verb("undo"));
+    assert_eq!(face.state.timeline.sources[0].seq_path.as_deref(), Some(gone.as_str()), "undo restores the model's pattern");
+    println!("striaseqrelink: lost SEQ -> seq-relink SEQ <pat> -> `SEQ: seq 7..=9 4x4`, one commit, saved SEQPATH; undo -> the lost pattern");
+}
+
+#[test]
+fn striaseqrelink_same_place_commits_nothing() {
+    let (mut face, _, _) = striaseqrelink_lost_face("same");
+    let pat = striaimportimagesequence_dir("relink-same", 4, 4, &[(1, [10, 10, 10]), (2, [20, 20, 20]), (3, [30, 30, 30])]);
+    assert!(face.verb(&format!("seq-relink SEQ {pat}")));
+    assert_eq!(face.state.undo_depth(), 1);
+    assert!(face.verb(&format!("seq-relink SEQ {pat}")));
+    assert_eq!(face.last_error, None);
+    assert_eq!(face.state.undo_depth(), 1, "the reel already points there: no second commit");
+}
+
+#[test]
+fn striaseqrelink_refuses_count_and_size() {
+    let (mut face, _, gone) = striaseqrelink_lost_face("count");
+    let short = striaimportimagesequence_dir("relink-short", 4, 4, &[(7, [10, 10, 10]), (8, [20, 20, 20])]);
+    assert!(face.verb(&format!("seq-relink SEQ {short}")));
+    assert_eq!(face.last_error.take().as_deref(), Some("seq-relink: SEQ: 2 ticks of files, the reel is 3"));
+    assert_eq!(face.state.timeline.sources[0].seq_path.as_deref(), Some(gone.as_str()), "the model unchanged");
+    assert_eq!(face.state.undo_depth(), 0);
+    assert!(!face.dirty());
+    assert_eq!(face.reel_line(), None, "still lost");
+
+    let (mut face, _, pat) = striaseqimport_face("relink-size");
+    assert!(face.verb(&format!("seq SHOT {pat}")));
+    let big = striaimportimagesequence_dir("relink-big", 8, 8, &[(7, [10, 10, 10]), (8, [20, 20, 20]), (9, [30, 30, 30])]);
+    assert!(face.verb(&format!("seq-relink SHOT {big}")));
+    assert_eq!(face.last_error.take().as_deref(), Some("seq-relink: SHOT: 8x8 frames, the reel is 4x4"));
+    assert_eq!(face.reel_line().as_deref(), Some("SHOT: seq 7..=9 4x4"), "the old reel kept");
+    assert_eq!(face.state.undo_depth(), 1, "the import only");
+    println!("striaseqrelink: 2 files for 3 ticks and 8x8 for 4x4 refused by name, the reel kept");
+}
+
+#[test]
+fn striaseqrelink_refusals_by_name() {
+    let (mut face, _, pat) = striaseqimport_face("relink-refuse");
+    let tl = face.state.timeline.clone();
+    assert!(face.verb("seq-relink"));
+    assert_eq!(face.last_error.take(), Some(format!("seq-relink: {}", stria::nle_face::SEQ_RELINK_USAGE)));
+    assert!(face.verb(&format!("seq-relink NOPE {pat}")));
+    assert_eq!(face.last_error.take().as_deref(), Some("seq-relink: NOPE: no such reel"));
+    assert_eq!(face.state.timeline, tl);
+    assert!(face.verb("title Hello"));
+    let reel = face.state.timeline.sources.last().unwrap().reel.clone();
+    assert!(face.verb(&format!("seq-relink {reel} {pat}")));
+    assert_eq!(face.last_error.take(), Some(format!("seq-relink: {reel}: not an image sequence")));
+}
+
+#[test]
+fn striaseqrelink_docrel_folder_moves() {
+    let d = common::fresh_dir("striaseqrelink", "proj");
+    std::fs::create_dir_all(d.join("frames")).unwrap();
+    for (n, c) in [(7u64, [200u8, 10, 10]), (8, [10, 200, 10]), (9, [10, 10, 200])] {
+        let png = gneiss_pal::dsp::image::encode_rgba(4, 4, &striaimportimagesequence_px(4, 4, c)).unwrap();
+        std::fs::write(d.join(format!("frames/frame_{n:04}.png")), png).unwrap();
+    }
+    let path = d.join("seq.edl");
+    let mut tl = Timeline::new(25);
+    tl.add_track(Kind::Video);
+    std::fs::write(&path, edl::write(&tl, "seq").unwrap()).unwrap();
+    let mut face = Face::new(EditorState::new(tl.clone()), Sources::new(&tl), (320, 160), PixelOrder::Rgba, false).with_doc(Some(path.as_path()));
+    assert!(face.verb(&format!("seq SHOT {}/frames/frame_%04d.png", d.display())));
+    assert_eq!(face.last_error, None);
+    face.save().unwrap();
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert!(text.contains("* UNA SEQPATH SHOT \"frames/frame_%04d.png\"\n"), "under the doc's folder: relative: {text}");
+    assert_eq!(stria::nle::seq_doc_rel_path("/elsewhere/f_%04d.png", &path), "/elsewhere/f_%04d.png", "outside: absolute");
+    let sibling = format!("{}x/f_%04d.png", d.display());
+    assert_eq!(stria::nle::seq_doc_rel_path(&sibling, &path), sibling, "a sibling folder sharing the name's start: absolute");
+
+    let moved = d.with_file_name(format!("{}-moved", d.file_name().unwrap().to_str().unwrap()));
+    let _ = std::fs::remove_dir_all(&moved);
+    std::fs::rename(&d, &moved).unwrap();
+    let doc = moved.join("seq.edl");
+    let opened = edl::parse(&std::fs::read_to_string(&doc).unwrap(), 25).unwrap();
+    let s = opened.source_by_reel("SHOT").expect("the reel").clone();
+    assert_eq!(s.seq_path.as_deref(), Some("frames/frame_%04d.png"), "the model keeps the document's text");
+    let mut src = Sources::new(&opened);
+    assert_eq!(src.add_doc_sequence(&stria::nle::seq_doc_resolve(&s, &doc)), Some(true), "read against the moved folder");
+    assert_eq!(src.summary(s.id).as_deref(), Some("seq 7..=9 4x4"));
+    let mut sink = StriaTitleFrames::default();
+    render(&opened, 0..3, &src, &mut sink).unwrap();
+    assert!(sink.0[2].3 == striaimportimagesequence_px(4, 4, [10, 10, 200]), "tick 2: file 9");
+    let _ = std::fs::remove_dir_all(&moved);
+    println!("striaseqrelink: SEQPATH \"frames/frame_%04d.png\" under the doc; folder moved -> reopens 7..=9 4x4");
 }

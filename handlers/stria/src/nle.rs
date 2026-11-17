@@ -2645,5 +2645,87 @@ impl Sources {
             }
         }
         out
+// ---- STRIASEQRELINK (LEDGER SR9174): repoint a sequence reel, a pattern relative to the document (named tail block) ----
+// `seq-relink` reopens a lost or moved sequence reel at a new pattern through THE one open road ([`Sources::add_sequence`])
+// and keeps the old reel when the new files differ from the model ([`Sources::seq_relink`]). ONE path rule
+// ([`seq_doc_rel_path`]) writes a pattern under the document's folder relative to it ([`seq_doc_rel`], the save) and the
+// loaders read a relative one back against that folder ([`seq_doc_resolve`]), so a project folder can move. An absolute
+// pattern outside the folder stays absolute; the model keeps the document's text.
+
+/// STRIASEQRELINK: the absolute folder of the document `doc` (its parent joined onto the current directory when relative,
+/// [`Seq::pattern`]'s rule; not canonicalized), without a trailing `/`.
+fn seq_doc_dir(doc: &std::path::Path) -> String {
+    let dir = doc.parent().unwrap_or(std::path::Path::new(""));
+    let abs = if dir.is_absolute() { dir.to_path_buf() } else { std::env::current_dir().map(|d| d.join(dir)).unwrap_or_else(|_| dir.to_path_buf()) };
+    let s = abs.display().to_string();
+    s.strip_suffix('/').map(String::from).unwrap_or(s)
+}
+
+/// STRIASEQRELINK: pattern `p` as the document `doc` writes it: the remainder when `p` lies under the document's folder,
+/// else `p` unchanged (a relative `p` is the document's text already).
+pub fn seq_doc_rel_path(p: &str, doc: &std::path::Path) -> String {
+    let dir = format!("{}/", seq_doc_dir(doc));
+    match p.strip_prefix(dir.as_str()) {
+        Some(rest) if !rest.is_empty() => String::from(rest),
+        _ => String::from(p),
+    }
+}
+
+/// STRIASEQRELINK: `tl` with every source's `seq_path` through [`seq_doc_rel_path`] (what the face's save writes, after
+/// [`Sources::seq_rated`]); lost reels too.
+pub fn seq_doc_rel(mut tl: Timeline, doc: &std::path::Path) -> Timeline {
+    for s in tl.sources.iter_mut() {
+        if let Some(p) = s.seq_path.take() {
+            s.seq_path = Some(seq_doc_rel_path(&p, doc));
+        }
+    }
+    tl
+}
+
+/// STRIASEQRELINK: source `s` with a relative `seq_path` joined onto the document `doc`'s folder (an absolute one
+/// untouched): what the loaders hand [`Sources::add_doc_sequence`].
+pub fn seq_doc_resolve(s: &timeline_core::Source, doc: &std::path::Path) -> timeline_core::Source {
+    let mut out = s.clone();
+    if let Some(p) = out.seq_path.as_deref().filter(|p| !p.starts_with('/')) {
+        out.seq_path = Some(format!("{}/{p}", seq_doc_dir(doc)));
+    }
+    out
+}
+
+impl Sources {
+    /// STRIASEQRELINK: reopen sequence source `id` (of `tl`) at `pattern` through [`Sources::add_sequence`]; the new
+    /// absolute pattern ([`Seq::pattern`]) on success, the reel's `seq_lost` entry dropped. Refused by name, the old reel
+    /// kept as it was: `no such reel`; `not an image sequence` (a title, or a reel neither opened nor named by the
+    /// document's SEQPATH); `add_sequence`'s refusal; `<n> ticks of files, the reel is <d>` (the length at the effective
+    /// rate against the model's `duration`); `<w>x<h> frames, the reel is <ow>x<oh>` (only when an old reel was open: the
+    /// model keeps no frame size).
+    pub fn seq_relink(&mut self, tl: &Timeline, id: SourceId, pattern: &str) -> Result<String, String> {
+        let s = tl.source(id).ok_or_else(|| String::from("no such reel"))?;
+        if s.title.is_some() || (self.seq(id).is_none() && s.seq_path.is_none()) {
+            return Err(String::from("not an image sequence"));
+        }
+        let old = self.seqs.iter().position(|q| q.0 == id).map(|i| self.seqs.remove(i));
+        let why = match self.add_sequence(id, pattern) {
+            Err(e) => Some(format!("{e}")),
+            Ok(()) => {
+                let q = self.seq(id).expect("add_sequence pushed it");
+                let len = q.ticks(q.last - q.first + 1, self.seq_rate_in(tl, id));
+                if len != s.duration {
+                    Some(format!("{len} ticks of files, the reel is {}", s.duration))
+                } else {
+                    old.as_ref().filter(|o| (o.1.w, o.1.h) != (q.w, q.h)).map(|o| format!("{}x{} frames, the reel is {}x{}", q.w, q.h, o.1.w, o.1.h))
+                }
+            }
+        };
+        if let Some(why) = why {
+            self.seqs.retain(|q| q.0 != id);
+            if let Some(o) = old {
+                self.seqs.push(o);
+            }
+            return Err(why);
+        }
+        let tag = format!("{}: ", s.reel);
+        self.seq_lost.retain(|l| !l.starts_with(&tag));
+        Ok(self.seq(id).map(Seq::pattern).unwrap_or_default())
     }
 }

@@ -125,7 +125,7 @@ fn load(c: &Cli) -> (Timeline, Sources) {
     let tl = edl::parse(&text, c.fps).unwrap_or_else(|e| die(format!("{path}: {e}")));
     let mut sources = Sources::new(&tl); if c.peak_cache { if let Some(d) = stria::nle::peak_user_dir(std::env::var_os("XDG_CACHE_HOME"), std::env::var_os("HOME")) { stria::nle::prune_peak_dir(&d, stria::nle::PEAK_DIR_BUDGET); } } // STRIAWAVECACHEPRUNE (SR9123): the per-user peak dir pruned once at start (nle.rs file tail)
     for s in tl.sources.iter().filter(|s| s.title.is_none()) { // STRIATITLECLIP (SR828): a title source has no file
-        let Some((_, p)) = c.srcs.iter().find(|(r, _)| *r == s.reel) else { if sources.add_doc_sequence(s).is_some() { continue; } die(format!("no --src for reel {}", s.reel)) }; // STRIASEQPATH (SR9144): no --src: the document's `* UNA SEQPATH` (a failure is the face's named refusal, the document still loads)
+        let Some((_, p)) = c.srcs.iter().find(|(r, _)| *r == s.reel) else { if sources.add_doc_sequence(&stria::nle::seq_doc_resolve(s, std::path::Path::new(path))).is_some() { continue; } die(format!("no --src for reel {}", s.reel)) }; // STRIASEQRELINK (SR9174): a relative pattern read against the EDL's folder; STRIASEQPATH (SR9144): no --src: the document's `* UNA SEQPATH` (a failure is the face's named refusal, the document still loads)
         if stria::nle::seq_pattern(p).is_some() { sources.add_sequence(s.id, p).unwrap_or_else(|e| die(format!("{p}: {e}"))); continue; } let bytes = std::fs::read(p).unwrap_or_else(|e| die(format!("{p}: {e}"))); // STRIAIMPORTIMAGESEQUENCE (SR888): a `%04d` path is a PNG sequence reel
         sources.add(s.id, bytes).unwrap_or_else(|e| die(format!("{p}: {e}"))); if c.peak_cache { sources.note_path(s.id, std::path::Path::new(p)); sources.note_peak_dir(stria::nle::peak_user_dir(std::env::var_os("XDG_CACHE_HOME"), std::env::var_os("HOME"))); } // STRIAWAVEMULTI (SR9071): opt-in peak cache beside the media (nle.rs file tail)
     }
@@ -212,6 +212,7 @@ fn token(face: &Face, tok: &str) -> Option<Vec<SMessage>> {
         [w @ ("track-gain-" | "track-gain+"), ch] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {ch}") }, // STRIATRACKGAINTHREE (SR9024): `track-gain-:A2` / `track-gain+:V1`
         ["env", db] => SMessage::Input { target: SURFACE.into(), text: format!("env {db}") }, // STRIAGAINENVELOPE (SR9047): `env:-6` a gain point at the playhead
         ["seq", reel, pat @ ..] => SMessage::Input { target: SURFACE.into(), text: format!("seq {reel} {}", pat.join(":")) }, // STRIASEQIMPORT (SR9122): `seq:SHOT:<dir>/f_%04d.png@12` (a `:` in the path survives)
+        ["seq-relink", reel, pat @ ..] => SMessage::Input { target: SURFACE.into(), text: format!("seq-relink {reel} {}", pat.join(":")) }, // STRIASEQRELINK (SR9174): `seq-relink:SHOT:<dir>/f_%04d.png` (a `:` in the path survives)
         ["help"] => SMessage::Input { target: SURFACE.into(), text: "help".into() }, ["find", q] => SMessage::ConsoleInput(q.to_string()), // NLE5DKEYSHELP (SR744) / NLE5DKEYSHELPBUTTON (SR765): the keys help word and button; STRIAHELPMORE (SR977): `find:<q>` the bar field's Enter
         _ => return None,
     };
@@ -546,7 +547,7 @@ fn transport() -> TetraNode {
         button("slip-", "Slip -"), button("slip+", "Slip +"), button("slide-", "Slide -"), button("slide+", "Slide +"), button("loudness", "LUFS"), // NLE3ESLIPFACE (SR737): one-frame slip / slide of the selected clip
         button("speed", "Speed"), // STRIACLIPSPEED (SR829): the selected clip 1x -> 2x -> 4x -> 1x (THE `speed` verb)
         button("mark", "Mark"), button("unmark", "Unmark"), // STRIAMARKERS (SR835): a named marker at the playhead (`M<n>`) / the one there removed
-        button("title", "Title"), button("seqrate", "Rate"), button("seq", "Seq"), button("seq-holes", "Holes"), button("seq-retry", "Retry"), // STRIASEQIMPORT (SR9122): the `seq` word (bare: its usage line; the import dialog is owed); STRIASEQFACE (SR9088): the selected sequence reel's next rate (THE `seqrate` word); STRIATITLECLIP (SR828): a 5 s title card at the playhead (THE `title` verb); STRIASEQHOLES (SR9137): the selected sequence reel's hole policy toggled (THE `seq-holes` word); STRIASEQSKIPFACE (SR9178): the selected sequence reel's skipped files tried again (THE `seq-retry` word)
+        button("title", "Title"), button("seqrate", "Rate"), button("seq", "Seq"), button("seq-holes", "Holes"), button("seq-retry", "Retry"), button("seq-relink", "Relink"), // STRIASEQIMPORT (SR9122): the `seq` word (bare: its usage line; the import dialog is owed); STRIASEQFACE (SR9088): the selected sequence reel's next rate (THE `seqrate` word); STRIATITLECLIP (SR828): a 5 s title card at the playhead (THE `title` verb); STRIASEQHOLES (SR9137): the selected sequence reel's hole policy toggled (THE `seq-holes` word); STRIASEQSKIPFACE (SR9178): the selected sequence reel's skipped files tried again (THE `seq-retry` word); STRIASEQRELINK (SR9174): the `seq-relink` word (bare: its usage line)
         button("gain-", "Gain -"), button("gain+", "Gain +"), button("gain", "0 dB"), button("fade-in", "Fade In"), button("fade-out", "Fade Out"), // STRIACLIPGAINFACE (SR838): the selected clip's gain (1 dB a press, bare `gain` unity) and fades to the playhead
         button("mute", "Mute"), button("solo", "Solo"), // STRIATRACKMUTESOLO (SR837): mute / solo the selected clip's track (help stays the last button)
         button("roll-", "Roll -"), button("roll+", "Roll +"), button("roll-tool", "Roll tool"), // STRIAROLLEDIT (SR851): one-frame roll of the cut at the selected clip's out edge; STRIAROLLMORE (SR954): the roll tool on / off
@@ -3819,5 +3820,51 @@ mod striakeysunbind_tests {
         let e = keys_dump_text(&args(&["--keys", path, "--keys-dump"])).expect("a dump").expect_err("a refusal");
         assert!(e.starts_with(&format!("keys: {path}: ")), "{e}");
         println!("striakeysunbind witness: --keys-dump -> {} lines; --keys {path} -> {e}", text.lines().count());
+    }
+}
+
+// ---- STRIASEQRELINK (LEDGER SR9174): the `seq-relink:<reel>:<pattern>` token, the Relink button, a relative SEQPATH (named tail block) ----
+#[cfg(test)]
+mod striaseqrelink_tests {
+    use super::*;
+
+    /// `seq-relink:<reel>:<pattern>` is the face's `seq-relink <reel> <pattern>` word (a `:` in the pattern kept); the
+    /// Relink button sits right before the help button; bare, the word is refused with its usage, the timeline unchanged.
+    #[test]
+    fn striaseqrelink_token_and_button() {
+        let (tl, src) = nle_face::synth_fixture();
+        let face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
+        for (tok, want) in [("seq-relink:SHOT:/a:b/f_%04d.png", "seq-relink SHOT /a:b/f_%04d.png"), ("seq-relink", "seq-relink")] {
+            let m = token(&face, tok).expect(tok);
+            assert!(matches!(m.as_slice(), [SMessage::Input { target, text }] if target == SURFACE && text == want), "{tok}");
+        }
+        let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
+        let Some(TetraNode::Button { id, .. }) = row.get(row.len() - 2) else { panic!("no button before help") };
+        assert_eq!(id, "seq-relink");
+        let mut face = face;
+        assert_eq!(drive(&mut face, "seq-relink"), vec![format!("seq-relink: {}", nle_face::SEQ_RELINK_USAGE)]);
+        assert_eq!(face.state.timeline, tl);
+    }
+
+    /// An EDL whose SEQPATH is relative is read against the EDL's folder, not the working directory: the refusal for a
+    /// missing folder names the joined absolute pattern, and the model keeps the document's relative text.
+    #[test]
+    fn striaseqrelink_load_resolves_relative() {
+        let dir = std::env::current_exe().unwrap().parent().unwrap().join(format!("striaseqrelink-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut tl = Timeline::new(25);
+        let s = tl.add_source("SHOT", 3);
+        tl.add_track(timeline_core::Kind::Video);
+        tl.tracks[0].clips = vec![timeline_core::Clip::new(s, 0, 3, 0)];
+        tl.sources[0].seq_path = Some(String::from("gone/f_%04d.png"));
+        let edl_path = dir.join("shot.edl");
+        std::fs::write(&edl_path, edl::write(&tl, "shot").unwrap()).unwrap();
+        let c = Cli { edl: Some(edl_path.display().to_string()), synth: false, fps: 25, srcs: Vec::new(), size: (320, 160), script: None, out: None, labels: false, two: false, split: false, mute: false };
+        let (opened, sources) = load(&c);
+        assert_eq!(opened, tl, "the model keeps the relative text");
+        let mut face = Face::new(EditorState::new(opened), sources, (320, 160), PixelOrder::Rgba, false);
+        let err = face.last_error.take().expect("the refusal on the message row");
+        assert!(err.contains(&format!("{}/gone/f_%04d.png", dir.display())), "{err}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

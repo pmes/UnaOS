@@ -6835,5 +6835,20 @@ mod striaentrywords_tests {
         assert_eq!(mark_words("mark x"), None);
         assert_eq!(rtrim_words("rtrim clear 1"), None);
         assert_eq!(EDGE_WORDS, ["in", "out"]);
+
+// ---- STRIASEQRELINK (LEDGER SR9174): a sequence reel's pattern as ONE commit (named tail block) ----
+impl EditorState {
+    /// Source `src`'s image-sequence pattern (`edl`'s `* UNA SEQPATH`) set to `path` in ONE commit, so undo restores it and
+    /// the face reads dirty (the host face's `seq-relink` word; the host reopened the files first). The same pattern again
+    /// commits nothing. Refused by name: no such source `EditError::NoSource`.
+    pub fn set_seq_path(&mut self, src: crate::SourceId, path: alloc::string::String) -> Result<(), EditError> {
+        let mut tl = self.timeline.clone();
+        let s = tl.sources.iter_mut().find(|s| s.id == src).ok_or(EditError::NoSource)?;
+        if s.seq_path.as_deref() == Some(path.as_str()) {
+            return Ok(());
+        }
+        s.seq_path = Some(path);
+        self.commit(tl);
+        Ok(())
     }
 }
