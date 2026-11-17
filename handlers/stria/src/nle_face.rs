@@ -2662,10 +2662,6 @@ fn slipslide_word(v: &str) -> Option<String> { timeline_core::editor::slipslide_
 // its release (or click) dismisses; a key the face does not bind (a bare modifier, GTK's `Shift+question`) leaves it shown.
 // Owed: NLE5D-KEYS-HELP-KERNEL (the kernel Player paints the same table from EDIT_KEYS), NLE5D-KEYS-HELP-BUTTON (a `?` button).
 
-    ("goto-in", "go to the export in mark"), ("goto-out", "go to the export out mark"), // STRIAMARKSGOTOKEYS (SR9412)
-    ("clip-center-marks", "center the selection on the marks' middle"), // STRIACENTERMARKSKEY (SR9410)
-    ("marker-clips", "drop a marker at every clip start"), // STRIAMARKCLIPSKEY (SR9417)
-    ("marker-selection", "drop a marker at every selected clip start"), // STRIAMARKERSELKEY (SR9442)
 pub use timeline_core::editor::{HELP, help_phrase}; // STRIAKHELP (SR9128): the phrases and their lookup live in timeline_core, the one table the kernel Player reads too (file tail)
 /// NLE5DKEYSHELP (SR744): the help's inset from the band's top and left (px).
 const HELP_PAD: f32 = 4.0;
@@ -15842,9 +15838,11 @@ struct Around {
 impl Face {
     /// STRIAPLAYAROUND: the `play-around` word; `None` for any other word.
     fn around_word(&mut self, v: &str) -> Option<bool> {
-        let secs = match around_len(v) { None => return None, Some(Err(e)) => { self.last_error = Some(e); return Some(true); } Some(Ok(s)) => s }; // STRIAPLAYAROUNDMORE (SR9294): the optional length, a bad one refused by name (file tail)
+        if around_len(v).is_none() { // STRIAPLAYAROUNDLEN (SR9395): the bare word or `play-around <secs>` (file tail)
+            return None;
+        }
         let fps = self.state.timeline.fps().unwrap_or(25).max(1);
-        let span = secs * fps as i64; // STRIAPLAYAROUNDMORE (SR9294): the word's length, AROUND_SECS when bare
+        let (pre, post) = match around_len(v) { Some(Ok(s)) => s, Some(Err(e)) => { self.last_error = Some(e); return Some(true); } None => return None }; let (pre, post) = (around_ticks(pre, fps), around_ticks(post, fps)); if pre + post == 0 { self.last_error = Some(around_short(v, fps)); return Some(true); } // STRIAPLAYAROUNDFRAC (SR9426): tenths to the nearest tick, a half up; under one frame both sides refuses (file tail); STRIAPLAYAROUNDASYM (SR9414): the pre- and post-roll; STRIAPLAYAROUNDLEN (SR9395): the length from the word; a bad one refuses and starts nothing (file tail)
         let at = self.around.map_or(self.state.playhead, |a| a.return_to);
         let (from, to) = ((at - pre).max(0), (at + post).min(self.state.timeline.end())); // STRIAPLAYAROUNDASYM (SR9414): each side its own length (file tail)
         if from >= to {
@@ -17371,7 +17369,7 @@ mod striascrollfollowat_tests {
         assert_eq!(f.row0(), 0);
         assert_eq!(f.paint(), hand.paint());
     }
-
+}
 // ---- STRIACHANGEDDETAIL (LEDGER SR9402): the changed note names the tracks or the field (named tail block) ----
 // `changed_what` words the parent `changed` note's middle: the tracks `Timeline::differing_tracks` lists, each labelled
 // by kind and `Timeline::track_number` on the side that has it (at most 4, then `, ..`), `V1 differs` / `V1, A1 differ`,
@@ -17399,6 +17397,16 @@ fn changed_what(now: &Timeline, saved: &Timeline) -> String {
         }
         parts.push(labels.join(", "));
     }
+    parts.extend(fields.iter().map(|w| format!("the {w}")));
+    let one = (ix.len() == 1 && fields.is_empty()) || (ix.is_empty() && fields == ["time base"]);
+    let what = match parts.split_last() {
+        None => return "no track differs".to_string(),
+        Some((last, [])) => last.clone(),
+        Some((last, rest)) => format!("{} and {last}", rest.join(", ")),
+    };
+    format!("{what} {}", if one { "differs" } else { "differ" })
+}
+
 // ---- STRIAGAPSNOTE (LEDGER SR9416): the gaps note (named tail block) ----
 // `gaps` (VERBS, the transport's `Gaps ?` button) counts without changing anything: the note
 // `gaps: <n> gap(s) on <V<n>|A<n>>, <t> tick(s)` (or `gaps: none on <label>`) for the gap words' track (timeline_core
@@ -17440,7 +17448,7 @@ impl Face {
         }
         Some(true)
     }
-
+}
 // ---- STRIASELECTIONNOTE (LEDGER SR9421): the selection word's note (named tail block) ----
 // NLE-SELECTION-NOTE. `selection` is a view word: it writes the face note describing the set and changes nothing (no
 // `commit`, no undo step, the document stays clean, playhead and marks untouched). Nothing selected: `selection: none`;
@@ -17493,7 +17501,7 @@ fn selection_label(tl: &Timeline, track: usize) -> String {
 /// tick otherwise. The fold swaps this body for `timeline_core::editor::jump_tc(tl, t)` (SR9303, a sibling branch).
 fn selection_tc(tl: &Timeline, t: i64) -> String {
     tl.fps().map_or_else(|| t.to_string(), |f| timeline_core::edl::timecode(t, f))
-
+}
 // ---- STRIAMARKERSELECTION (LEDGER SR9418): the marker-selection word's note and refusals (named tail block) ----
 // `marker-selection` (the Mark Selected button) is timeline_core's `EditorState::verb` word (ONE commit); the face words
 // the result: a success is the face `note` (`marker-selection: 1 marker added` / `marker-selection: <n> markers added`), a
@@ -17518,6 +17526,7 @@ impl Face {
         }
         Some(true)
     }
+}
 // ---- STRIAMOVEHOPNOTE (LEDGER SR9419): the move words' note (named tail block) ----
 // NLE-MOVE-TRACKS-NOTE. `clips-up`, `clips-down` and `clips-to <label>` go through timeline_core's ONE verb dispatch (one
 // commit; the editor rebuilds the set on the landing spots) and a success leaves the face note `<word>: 1 clip to <label>`
@@ -17559,6 +17568,7 @@ fn move_note(word: &str, tl: &Timeline, set: &[(usize, usize)]) -> String {
 fn move_note_label(tl: &Timeline, t: usize) -> Option<String> {
     let k = if tl.tracks.get(t)?.kind == Kind::Video { "V" } else { "A" };
     Some(format!("{k}{}", tl.track_number(t)?))
+}
 // ---- STRIAPLAYAROUNDFRAC (LEDGER SR9426): play-around in tenths of a second (named tail block) ----
 // `play-around 0.5` / `play-around 1.5 0`: the parent `around_len` reads `<digits>` or `<digits>.<one digit>` as tenths
 // (integer math, no float; 0.1 to 30 for one number, 0 to 30 each for the pair, not both 0) and `around_word`'s scale line
@@ -17575,6 +17585,7 @@ fn around_ticks(tenths: i64, fps: u32) -> i64 {
 fn around_short(v: &str, fps: u32) -> String {
     let arg = v.split_whitespace().skip(1).collect::<Vec<_>>().join(" ");
     format!("play-around: {arg} rounds to no frame either side at {fps} fps")
+}
 // ---- STRIAFILLGAPSALL (LEDGER SR9420): `fill-gaps` and its note (named tail block) ----
 // `fill-gaps` calls `EditorState::fill_gaps` directly (its one commit, one undo step) because the note's counts do not
 // come back through `verb`'s `Result<(), EditError>`; the core's `verb` arm stays for every other caller. A success is
@@ -17595,7 +17606,7 @@ impl Face {
         }
         Some(true)
     }
-
+}
 // ---- STRIACLIPINFO (LEDGER SR9422): the clip-info word's note on the primary selected clip (named tail block) ----
 // `clip-info` is a view word: it reads the primary selected clip through timeline_core's pub reads and leaves the face note
 // `clip-info: <reel> on <V1|A1> at <start>, <length>, source <in> .. <out>` (`, linked` when its group is nonzero); times
@@ -17647,6 +17658,7 @@ fn clip_info_track(tl: &Timeline, t: usize) -> String {
         _ => "V",
     };
     format!("{k}{}", tl.track_number(t).unwrap_or(t + 1))
+}
 // ---- STRIASCROLLFOLLOWHIT (LEDGER SR9429): a widget off the canvas is not picked (named tail block) ----
 // NLE-TRACK-HEIGHT-SCROLL-FOLLOW-TRANSITION-HIT. timeline_core's `Layout::transition_at` now reads the clip hit's own
 // on-canvas test, so a click past the band bottom no longer picks a hidden row's widget. Tests only here.
@@ -17676,13 +17688,7 @@ mod striascrollfollowhit_tests {
         assert_eq!((f.state.undo_depth(), f.dirty()), (0, false));
         println!("striascrollfollowhit: a click past the band at row 1's widget picks nothing");
     }
-    parts.extend(fields.iter().map(|w| format!("the {w}")));
-    let one = (ix.len() == 1 && fields.is_empty()) || (ix.is_empty() && fields == ["time base"]);
-    let what = match parts.split_last() {
-        None => return "no track differs".to_string(),
-        Some((last, [])) => last.clone(),
-        Some((last, rest)) => format!("{} and {last}", rest.join(", ")),
-    format!("{what} {}", if one { "differs" } else { "differ" })
+}
 
 // ---- STRIATRACKINFO (LEDGER SR9423): the track-info view word's track note (named tail block) ----
 // `track-info` describes the primary selection's track (nothing selected: the highest video track, the largest index) on
@@ -17745,7 +17751,7 @@ fn track_info_time(tl: &Timeline, t: i64) -> String {
 /// STRIATRACKINFO: a counted noun, pluralised (`1 clip`, `3 clips`).
 fn track_info_count(n: usize, noun: &str) -> String {
     format!("{n} {noun}{}", if n == 1 { "" } else { "s" })
-
+}
 // ---- STRIAMARKSINFO (LEDGER SR9425): the export marks described on the note (named tail block) ----
 // `marks-info` (VERBS, the `Marks ?` button) is a view word of the face: it never reaches `EditorState::verb`, commits
 // nothing, pushes no undo step, leaves the document clean and the playhead, the selection and the marks untouched. The note
@@ -17828,7 +17834,9 @@ impl Face {
         }
         self.last_error = None;
         self.note = Some(note);
-
+        Some(true)
+    }
+}
 // ---- STRIAUNDOINFO (LEDGER SR9434): undo-info names both depths and where the save sits (named tail block) ----
 // NLE-UNDO-INFO. A view word: the note reads `undo-info: <n> step(s) back, <m> forward`, then `, saved` when the document
 // is clean, else where the saved timeline (`clean`) sits through the parent chain's ONE stack search (`undo_holds` first,
@@ -17856,7 +17864,7 @@ impl Face {
         self.note = Some(format!("undo-info: {n} {} back, {m} forward{save}", s(n)));
         Some(true)
     }
-
+}
 // ---- STRIATRANSITIONINFO (LEDGER SR9439): the selected transition's note (named tail block) ----
 // `transition-info` is a VIEW word: it writes the face note (SR955's slot) and nothing else, no undo step, not dirty, the
 // playhead, the selection and the marks untouched. Selected: `transition-info: <kind> on <label> at <time>, <length>,

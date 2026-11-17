@@ -2063,7 +2063,7 @@ pub fn tc_delta(s: &str, tl: &Timeline) -> Result<i64, String> {
 // The CMX transition field's code (`code_field`) and the editor's `kind <code>` undo word read the same text.
 
 /// A transition kind's code: `D` or `Wnnn` (the inverse of [`transition_kind`]'s `D` / `W` arms).
-pub(crate) fn kind_code(k: TransitionKind) -> String {
+pub fn kind_code(k: TransitionKind) -> String { // STRIATRANSITIONINFO (SR9442): pub (its copy folded here)
     match k {
         TransitionKind::Dissolve => String::from("D"),
         TransitionKind::Wipe(d) => format!("W{:03}", d.code()),
@@ -2562,10 +2562,4 @@ fn name_line(c: &Clip) -> String {
 // The inverse of `transition_kind` over the ONE `WipeDir::code` table: the word the `kind <code>` parser takes and the EDL's
 // transition field spells (owed NLE-TRANSITION-KIND-WORD-SWAP: `code_field` and stria-view's `transition_json` onto it).
 
-/// STRIATRANSITIONINFO: a kind's CMX word: `D`, or `W<nnn>` (the SMPTE code, three digits).
-pub fn kind_code(k: TransitionKind) -> String {
-    match k {
-        TransitionKind::Dissolve => String::from("D"),
-        TransitionKind::Wipe(d) => format!("W{:03}", d.code()),
-    }
-}
+// fold: `kind_code` is STRIAHISTORYNAMES' (SR9106, same body), kept ONCE and made pub for this block.

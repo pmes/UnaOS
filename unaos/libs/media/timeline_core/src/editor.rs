@@ -6398,6 +6398,10 @@ pub const HELP: &[(&str, &str)] = &[
     ("track-dup", "copy the selected clip's track right after it"), // STRIATRACKDUPKEY (SR9408)
     ("used-prev", "select the previous clip of this clip's source"), ("used-next", "select the next clip of this clip's source"), // STRIAUSEDSTEPKEYS (SR9406)
     ("redo-saved", "redo forward to the last save"), // STRIAREDOSAVEDKEY (SR9413)
+    ("goto-in", "go to the export in mark"), ("goto-out", "go to the export out mark"), // STRIAMARKSGOTOKEYS (SR9412)
+    ("clip-center-marks", "center the selection on the marks' middle"), // STRIACENTERMARKSKEY (SR9410)
+    ("marker-clips", "drop a marker at every clip start"), // STRIAMARKCLIPSKEY (SR9417)
+    ("marker-selection", "drop a marker at every selected clip start"), // STRIAMARKERSELKEY (SR9442)
     ("help", "show / hide this help"),
     ("seek-", "seek back a step"), ("seek+", "seek forward a step"), // STRIAKHELPTRANSPORT (SR9147): the Player's Left / Right, its transport route's seek (file tail)
 ];
@@ -11736,6 +11740,8 @@ mod striamarkermovetc_tests {
         assert_eq!((st.timeline.clone(), st.playhead, st.undo_depth()), (tl, 12, depth));
         assert_eq!(st.verb("marker-move 20"), Some(Ok(())));
         assert_eq!(st.playhead, 20);
+    }
+}
 // ---- STRIAATTRSSHOW (LEDGER SR9403): the `attrs` word, a view of the primary clip's values and the slot's (named tail block) ----
 // `attrs` (through the parent's `attrs_clip_verb`) commits nothing and leaves the document untouched; it is refused by
 // name `EditError::Attrs` when nothing is selected. [`EditorState::attrs_show_note`] hands the face the text:
@@ -11757,6 +11763,8 @@ impl EditorState {
             s.push_str(&v.text(true));
         }
         Some(s)
+    }
+}
 // ---- STRIATRACKCUTMARKS (LEDGER SR9407): track-cut-marks through the one commit (named tail block) ----
 // `track-cut-marks [<row>]` removes the clips wholly between the in and out export marks on one track AND closes the span
 // (`Timeline::cut_track_span`) as ONE commit (none when nothing changes), then the selection cleared (indices shift). SR9359's
@@ -11809,7 +11817,7 @@ impl EditorState {
 fn split_arg(v: &str) -> bool {
     let mut w = v.split_ascii_whitespace();
     w.next() == Some("track-cut-marks") && w.any(|a| a == "split")
-
+}
 // ---- STRIAGAPSNOTE (LEDGER SR9416): the gap words' track, read-only (named tail block) ----
 // The face's `gaps` note names the track the gap words work on: `gap_words_track` exposes SR9289's private `gap_track`
 // (the primary selected clip's track, else the top video track; none: `EditError::NoTrack`). No commit, nothing changes.
@@ -11817,7 +11825,8 @@ impl EditorState {
     /// STRIAGAPSNOTE: the track the gap words work on (SR9289's `gap_track`), read-only.
     pub fn gap_words_track(&self) -> Result<usize, EditError> {
         self.gap_track()
-
+    }
+}
 // ---- STRIAMARKERSELECTION (LEDGER SR9418): marker-selection marks every selected clip start (named tail block) ----
 // `marker-selection` drops a marker at the start of every SELECTED clip (every pick of the set, all tracks) that has no
 // marker on that tick yet, through THE one mark loop `EditorState::mark_starts` (lifted unchanged from SR9396's
@@ -11850,6 +11859,7 @@ impl EditorState {
         }
         self.commit(tl);
         Ok(n)
+    }
     /// STRIAMARKERSELECTION (SR9418): the start tick of every selected clip (picks that no longer resolve skipped),
     /// ascending and deduped.
     pub fn marker_selection_starts(&self) -> Vec<i64> {
@@ -11960,7 +11970,7 @@ impl EditorState {
             _ => alloc::format!("attrs: {n} clips, {k} differ from the primary: {head}"),
         }
     }
-
+}
 // ---- STRIAFILLGAPSALL (LEDGER SR9420): `fill-gaps` fills every gap on the selection's track (named tail block) ----
 // `fill-gaps` extends the END of every clip on the primary selection's track out to the next clip, each through the
 // parent's one gap rule and trim (`fill_step` with `Edge::Out`: `Timeline::trim_out` owns every refusal), on one working

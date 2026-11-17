@@ -11131,7 +11131,7 @@ fn striacropmore_keys_step_the_crop() {
 fn strialinkmore_face_alone_word() {
     let (tl, src) = synth_fixture();
     let mut face = nlefaceexport_face(tl, src);
-    assert!(VERBS.contains(&4VERBS.len() - 1"alone") && VERBS.contains(&"select-linked") && VERBS.last() == Some(&"selection", "clip-info"), "alone, select-linked, selection, clip-info last"); // STRIACLIPINFO (SR9422): clip-info now sits between select-linked and help
+    assert_eq!(&VERBS[VERBS.len() - 4..VERBS.len() - 1], ["alone", "select-linked", "clip-info"], "alone, select-linked, clip-info"); // STRIACLIPINFO (SR9422): clip-info now sits between select-linked and help (a PIN: SR9419's `selection` also landed there)
     assert!(VERBS.contains(&"alone") && VERBS.last() == Some(&"help"), "alone, help last");
     assert!(face.verb("alone"));
     assert_eq!(face.last_error.take().as_deref(), Some("alone: no such clip"), "nothing selected, on the message row");
@@ -25379,7 +25379,7 @@ fn striaredosavedkey_chord_refused_when_the_save_is_behind() {
     assert_eq!(face.last_error.take().as_deref(), Some("redo-saved: the saved state is not in the redo history"));
     assert_eq!((&face.state.timeline, face.state.undo_depth(), face.state.redo_depth()), (&tl2, 2, 0));
     println!("striaredosavedkey: the chord refused with the save behind");
-
+}
 // ---- STRIAPLAYAROUNDASYM (LEDGER SR9414): play-around <pre> <post> (named tail block) ----
 
 /// At 30 (25 fps, end 35): `play-around 1 0` plays 5 .. 30 and comes back to 30 with no undo step and the document clean;
@@ -25424,6 +25424,7 @@ fn striaplayaroundasym_refuses_bad_pairs() {
         assert_eq!(f.message_text().filter(|t| t.starts_with("play-around")), None, "no note");
     }
     println!("striaplayaroundasym: 0 0, 31 1, 1 31, -1 2, 1 +2, 1.55 2, a b and 1 2 3 refused"); // STRIAPLAYAROUNDFRAC (SR9426)
+}
 
 // ---- STRIAATTRSSHOW (LEDGER SR9403): the `attrs` view word on the face (named tail block) ----
 
@@ -25452,7 +25453,7 @@ fn striaattrsshow_face_word() {
         (None, Some("attrs: gain 0.0 dB, fades 0/0 · slot: gain 0.0 dB, fades 0/0, opacity 100%"))
     );
     println!("striaattrsshow: the values note, the slot suffix, the refusal by name");
-
+}
 // ---- STRIAMARKSGOTOKEYS (LEDGER SR9412): GTK's Ctrl+Alt+Shift Home / End fire the goto-mark words (named tail block) ----
 
 /// The two chords are KEYS rows whose actions are VERBS words with a phrase in the keys help; as GTK's `BrowserKey` each
@@ -25491,7 +25492,7 @@ fn striamarksgotokeys_chords_seek_to_the_marks() {
     assert!(!face.help_shown());
     assert_eq!(face.state.playhead, 0, "the dismissing chord is not applied");
     println!("striamarksgotokeys: Ctrl+Alt+Shift+Home -> 00:00:00:05, Ctrl+Alt+Shift+End -> 00:00:00:15; help rows name both");
-
+}
 // ---- STRIACHANGEDDETAIL (LEDGER SR9402): the `changed` note names the tracks or the field that differ (named tail block) ----
 /// On `synth_fixture` (V1, A1) at 25 fps: a split at 16 on A1 notes `changed: A1 differs, first at 00:00:00:16 (tick
 /// 16)`; the same split on V1 too notes `V1, A1 differ`; on a fresh face the export marks alone note `the marks differ`
@@ -25527,7 +25528,7 @@ fn striachangeddetail_face_names_tracks() {
     assert!(face.verb("changed"));
     assert_eq!((face.last_error.take(), face.message_text().as_deref()), (None, Some("changed: V2, V3, V4, V5, .. differ, first at 00:00:00:00 (tick 0)")));
     println!("striachangeddetail: changed -> {:?}", face.note);
-
+}
 // ---- STRIACENTERMARKSKEY (LEDGER SR9410): the Ctrl+Alt+Shift+question chord sends `clip-center-marks` (named tail block) ----
 
 /// GTK's `Ctrl+Alt+Shift+question` (Shift+/ under Ctrl+Alt: a `BrowserKey`, no text) sends the VERBS word
@@ -25566,7 +25567,7 @@ fn striacentermarkskey_chord_centers_on_the_marks_and_helps() {
     assert_eq!((face.state.timeline.tracks[0].clips[2].at, face.state.undo_depth()), (45, d0 + 1));
     assert_eq!(face.message_text().as_deref(), Some("clip-center-marks: 00:00:01:20"));
     println!("striacentermarkskey: Ctrl+Alt+Shift+question -> clip-center-marks: A@25 -> 45 on marks (40, 60); help row {:?}", help_phrase(chord.1));
-
+}
 // ---- STRIATRACKCUTMARKS (LEDGER SR9407): the track-cut-marks word on the face (named tail block) ----
 
 /// `track-cut-marks` is the VERBS word right before `help`; on `synth_fixture` with V1's B[10,20) selected it is refused
@@ -25595,6 +25596,7 @@ fn striatrackcutmarks_face_word() {
     assert_eq!(face.state.timeline.tracks[1], tl0.tracks[1]);
     assert_eq!(face.state.undo_depth(), 3);
     println!("striatrackcutmarks: marks 10..20 drop V1's B and close the span, the clip at 25 now at 15");
+}
 // ---- STRIAGAPSNOTE (LEDGER SR9416): the `gaps` note (named tail block) ----
 
 /// `gaps` sits right before `help` in VERBS. On the synth fixture (V1 and A1 each empty 20..25) it notes V1's gap and the
@@ -25650,7 +25652,7 @@ fn striagapsnote_common_only_and_no_track() {
     assert_eq!((face.last_error.take(), face.note.as_deref()), (Some(format!("gaps: {}", timeline_core::EditError::NoTrack)), None));
     assert_eq!((face.state.timeline.clone(), face.state.undo_depth()), (tl0, 0));
     println!("striagapsnote: common only on V1; audio only refused");
-
+}
 // ---- STRIAMARKCLIPSKEY (LEDGER SR9417): GTK's Ctrl+Alt+Shift+I sends marker-clips (named tail block) ----
 
 /// GTK's `Ctrl+Alt+Shift+I` (a `BrowserKey`, never text) sends SR9396's `marker-clips` through the VERBS road: a marker
@@ -25685,6 +25687,7 @@ fn striamarkclipskey_chord_marks_every_clip_start() {
     let row = rows.iter().find(|r| r.0.split(" / ").any(|x| x == chord)).expect("a help row");
     assert_eq!(row.1, p);
     println!("striamarkclipskey: Ctrl+Alt+Shift+I -> 3 markers (M1 M2 M3), again refused; help rows={}", rows.len());
+}
 // ---- STRIASELECTIONNOTE (LEDGER SR9421): the `selection` word's note (named tail block) ----
 #[test]
 fn striaselectionnote_face_note() {
@@ -25707,7 +25710,7 @@ fn striaselectionnote_face_note() {
     assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("selection: 2 clips on 2 tracks, 00:00:00:00 .. 00:00:01:10, 2 linked")));
     assert_eq!(face.state.undo_depth(), depth + 1, "link only");
     println!("striaselectionnote: {:?}", face.note);
-
+}
 // ---- STRIAMARKERSELECTION (LEDGER SR9418): marker-selection marks every selected clip start (named tail block) ----
 
 /// `marker-selection` is a transport word before `help`; through `Face::verb` it drops a marker (THE `M<n>` names) at
@@ -25743,6 +25746,7 @@ fn striamarkerselection_face_marks_selected_starts_once() {
     assert!(f.verb("undo"));
     assert_eq!(f.state.timeline, tl0);
     println!("striamarkerselection: none refused, V1#0 + A1#2 -> 2 markers (M1 M2), again refused, + V1#1 -> 1");
+}
 // ---- STRIAMOVEHOPNOTE (LEDGER SR9419): the move words leave a note (named tail block) ----
 
 /// On the `clips-to` face: `clips-up` notes `clips-up: 1 clip to V2` (the message row too, no error); `clips-to V1`
@@ -25793,10 +25797,13 @@ fn striamovehopnote_refusals_leave_no_note() {
     assert!(face.verb("clips-to V3"));
     assert_eq!(face.note.as_deref(), Some("clips-to: 1 clip to V3"));
     println!("striamovehopnote: clips-up on taken V2 -> {}; clips-to A1 -> {}; no note; clips-up extra untaken", EditError::Overlap, EditError::NoTrack);
+}
 // ---- STRIAPLAYAROUNDFRAC (LEDGER SR9426): play-around in tenths of a second (named tail block) ----
+
 /// At 30 (25 fps, end 35): `play-around 0.4` plays 20 .. 35 (0.4 s = 10 ticks) and comes back to 30 with no undo step and
 /// the document clean; `0.2 0.1` plays 25 .. 33; `0.1 0` plays 27 .. 30 (2.5 ticks: the half rounds up to 3); `1.0` is
 /// `1`; `30.0` plays.
+#[test]
 fn striaplayaroundfrac_plays_tenths() {
     let mut f = striaplayaround_face(30);
     let (tl, depth) = (f.state.timeline.clone(), f.state.undo_depth());
@@ -25820,10 +25827,13 @@ fn striaplayaroundfrac_plays_tenths() {
     assert_eq!((a.state.playhead, a.around(), a.message_text()), (b.state.playhead, b.around(), b.message_text()));
     let mut f = striaplayaround_face(30);
     assert!(f.verb("play-around 30.0"));
-    assert_eq!((f.last_error, f.state.playhead, f.around()), (None, 0, Some((35, 30))));
+    assert_eq!((f.last_error.clone(), f.state.playhead, f.around()), (None, 0, Some((35, 30))));
     println!("striaplayaroundfrac: 0.4 at 30 played 20..35 in {n} ticks; 0.2 0.1 played 25..33; 0.1 0 played 27..30");
+}
+
 /// A length that is not `<digits>` or `<digits>.<one digit>` within 0.1 to 30 (each 0 to 30 in the pair, not both 0) is
 /// refused by name and starts nothing.
+#[test]
 fn striaplayaroundfrac_refuses_bad_tenths() {
     for arg in ["0.0", "30.1", ".5", "5.", "1.25", "1.5.2", "0.0 0.0", "0.1 30.1"] {
         let mut f = striaplayaround_face(20);
@@ -25832,9 +25842,13 @@ fn striaplayaroundfrac_refuses_bad_tenths() {
         assert_eq!((f.playing, f.state.playhead, f.around()), (false, 20, None));
         f.last_error = None;
         assert_eq!(f.message_text().filter(|t| t.starts_with("play-around")), None, "no note");
+    }
     println!("striaplayaroundfrac: 0.0, 30.1, .5, 5., 1.25, 1.5.2, 0.0 0.0 and 0.1 30.1 refused");
+}
+
 /// At 2 fps `play-around 0.1 0.2` comes to no tick either side (0.2 and 0.4 round to 0) and refuses by name, starting
 /// nothing; `play-around 0.3` (0.6 rounds to 1 tick) plays.
+#[test]
 fn striaplayaroundfrac_refuses_under_a_frame() {
     let mut f = striaplayaround_face(20);
     f.state.timeline.tb.den = 2;
@@ -25843,7 +25857,7 @@ fn striaplayaroundfrac_refuses_under_a_frame() {
     assert_eq!((f.playing, f.state.playhead, f.around()), (false, 20, None));
     f.last_error = None;
     assert!(f.verb("play-around 0.3"));
-    assert_eq!((f.last_error, f.playing, f.state.playhead, f.around()), (None, true, 19, Some((21, 20))));
+    assert_eq!((f.last_error.clone(), f.playing, f.state.playhead, f.around()), (None, true, 19, Some((21, 20))));
     println!("striaplayaroundfrac: at 2 fps 0.1 0.2 refused; 0.3 played 19..21");
 }
 
@@ -25866,6 +25880,7 @@ fn striaattrsshowset_face_set_note() {
     assert!(!face.dirty(), "a view word is not an edit");
     assert_eq!(face.state.undo_depth(), 0);
     println!("striaattrsshowset: the face's set head");
+}
 // ---- STRIAFILLGAPSALL (LEDGER SR9420): the `fill-gaps` word and its note on the transport (named tail block) ----
 
 /// `fill-gaps` is a VERBS word right before `help` (after `fill-gap-before`); on the synth fixture with B selected the
@@ -25893,6 +25908,7 @@ fn striafillgapsall_face_word() {
     assert_eq!(face.last_error.take(), Some(format!("fill-gaps: {}", EditError::NoGap)));
     assert_eq!((face.state.timeline.clone(), face.state.undo_depth()), (tl1, 1));
     println!("striafillgapsall: face fill-gaps V1 -> B end 25, 1 gap filled; again -> {}", EditError::NoGap);
+}
 // ---- STRIACLIPINFO (LEDGER SR9422): the clip-info word's note on the primary selected clip (named tail block) ----
 #[test]
 fn striaclipinfo_face_note() {
@@ -25962,6 +25978,7 @@ fn striachangedall_face_names_every_part() {
     assert!(face.verb("changed"));
     assert_eq!((face.last_error.take(), face.message_text().as_deref()), (None, Some("changed: the sources and the marks differ, first at 00:00:00:00 (tick 0)")));
     println!("striachangedall: changed -> {:?}", face.note);
+}
 // ---- STRIATRACKINFO (LEDGER SR9423): the `track-info` view word's track note (named tail block) ----
 /// The note and what the word leaves alone (no undo step, the timeline, playhead, selection, set and marks).
 fn striatrackinfo_note(face: &mut Face) -> Option<String> {
@@ -26005,7 +26022,7 @@ fn striatrackinfo_no_track_refuses() {
     assert_eq!((face.last_error.take().as_deref(), face.note.as_deref()), (Some("track-info: no such track"), None));
     assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl, 0));
     println!("striatrackinfo: no track -> track-info: no such track");
-
+}
 // ---- STRIAMARKSINFO (LEDGER SR9425): the marks-info view word describes the export marks on the note (named tail block) ----
 
 /// `marks-info` is the VERBS word directly before `help`; on the fixture with A1's clips cleared (V1: [0,10) [10,20) [25,35),
@@ -26089,6 +26106,7 @@ fn striagapsnoteall_ticks_and_refusal() {
     assert_eq!(face.last_error.take().as_deref(), Some("gaps: 'foo' is not all"));
     assert_eq!((face.state.timeline.clone(), face.state.undo_depth(), face.dirty()), (tl0, 0, false));
     println!("striagapsnoteall: ticks and the refusal");
+}
 // ---- STRIAUNDOINFO (LEDGER SR9434): undo-info names both depths and where the save sits (named tail block) ----
 // NLE-UNDO-INFO. A view word: the note names the two depths and the save's place (behind, ahead, clean, or gone); the
 // timeline, both depths, the playhead, the selection, the marks and dirty() stay as they were.
@@ -26228,6 +26246,7 @@ fn striamarkerselkey_chord_marks_selected_starts() {
     let row = rows.iter().find(|r| r.0.split(" / ").any(|x| x == chord)).expect("a help row");
     assert_eq!(row.1, p);
     println!("striamarkerselkey: Ctrl+Alt+Shift+L -> V1#0 + A1#2 -> 2 markers (M1 M2), again refused; help rows={}", rows.len());
+}
 // ---- STRIATRANSITIONINFO (LEDGER SR9439): the selected transition on the face note (named tail block) ----
 #[test]
 fn striatransitioninfo_face_notes() {

@@ -1171,7 +1171,7 @@ mod striainsertoverwrite_tests {
         assert_eq!(format!("{}:{}:{}", c.at, c.src_in, c.src_out), "15:0:10");
         assert_eq!((c.src, f.state.playhead, f.state.timeline.tracks[0].clips.iter().map(|c| c.end()).max()), (SourceId(1), 25, Some(45)));
         assert_eq!(f.state.timeline.tracks[1], a1, "insert ripples only the target track");
-        assert!(matches!(token(&f, "insert:A:13:23").as_deref(), Some([SMessage::Input { text, .. }]) if text == "insert A 13 23"));
+        assert!(matches!(token(&mut f, "insert:A:13:23").as_deref(), Some([SMessage::Input { text, .. }]) if text == "insert A 13 23"));
         let mut g = face();
         let errors = drive(&mut g, "ruler:5,overwrite:A:40:45");
         assert!(errors.is_empty(), "{errors:?}");
@@ -1718,7 +1718,7 @@ mod striaopacityface_tests {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
         let n = ids.len();
-        let p = ids.iter().position(|i| i == "opacity-").expect("opacity-"); assert_eq!(&ids[p10131810..p + 7], &["opacity-".to_string(), "opacity+".to_string(), "opacity-key".to_string()]); // fold: the position-free form (sibling pins went stale); STRIATRACKCUTMARKS (SR9407): `track-cut-marks` now sits before help too; STRIAMARKSINFO (SR9425): one more button before help; STRIAUNDOINFO (SR9434): Undo ? too
+        let p = ids.iter().position(|i| i == "opacity-").expect("opacity-"); assert_eq!(&ids[p..p + 3], &["opacity-".to_string(), "opacity+".to_string(), "opacity-key".to_string()]); // fold: the position-free form (sibling pins went stale)
         let errors = drive(&mut face, "opacity+");
         assert!(errors.is_empty(), "{errors:?}"); assert_eq!(face.message_text().as_deref(), Some("opacity: 60 %")); // STRIAOPACITYNEXT (SR993): the step's percent is a note, not an error
         assert_eq!(face.state.selected().map(|c| c.opacity), Some(60));
@@ -2699,7 +2699,7 @@ mod striamarkersmore_tests {
         assert!(matches!(&row[at + 1], TetraNode::Button { id, .. } if id == "help"));
         let (tl, src) = nle_face::synth_fixture();
         let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
-        assert!(matches!(token(&face, "mark").as_deref(), Some([SMessage::Input { text, .. }]) if text == "mark"));
+        assert!(matches!(token(&mut face, "mark").as_deref(), Some([SMessage::Input { text, .. }]) if text == "mark"));
         assert_eq!(drive(&mut face, "mark:Intro"), vec!["marked Intro at 00:00:00:00".to_string()]);
         assert_eq!(drive(&mut face, "ruler:12,mark:Outro"), vec!["marked Outro at 00:00:00:12".to_string()]);
         assert_eq!(drive(&mut face, "mark:Opening"), vec!["renamed Outro to Opening at 00:00:00:12".to_string()]);
@@ -2966,7 +2966,7 @@ mod striahelpmore_tests {
         assert!(matches!(action, quartzite::tetra::TextAction::ConsoleInput));
         let (tl, src) = nle_face::synth_fixture();
         let mut word = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
-        assert!(matches!(token(&word, "find:slip").as_deref(), Some([SMessage::ConsoleInput(q)]) if q == "slip"));
+        assert!(matches!(token(&mut word, "find:slip").as_deref(), Some([SMessage::ConsoleInput(q)]) if q == "slip"));
         assert!(drive(&mut word, "help:slip").is_empty());
         let (tl, src) = nle_face::synth_fixture();
         let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
@@ -3681,7 +3681,7 @@ mod striaopacitykeysface_tests {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
         let n = ids.len();
-        let p = ids.iter().position(|i| i == "opacity-key").expect("opacity-key"); assert_eq!((&ids[p..p + 2], ids[n - 1]8168.as_str())5135, (&["opacity-key".to_string(), "opacity-unkey".to_string()][..], "help")); // fold: the position-free form (sibling pins went stale); STRIATRACKCUTMARKS (SR9407): the cut button sits before help too; STRIAMARKSINFO (SR9425): one more button before help; STRIAUNDOINFO (SR9434): and Undo ?
+        let p = ids.iter().position(|i| i == "opacity-key").expect("opacity-key"); assert_eq!((&ids[p..p + 2], ids[n - 1].as_str()), (&["opacity-key".to_string(), "opacity-unkey".to_string()][..], "help")); // fold: the position-free form (sibling pins went stale)
         let errors = drive(&mut face, "opacity-unkey");
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(face.message_text().as_deref(), Some("opacity key cleared at 12"));
@@ -3769,9 +3769,9 @@ mod striaseqface_tests {
     #[test]
     fn striaseqface_token_carries_the_rate() {
         let (tl, src) = nle_face::synth_fixture();
-        let face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
+        let mut face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
         for (tok, want) in [("seqrate:12", "seqrate 12"), ("seqrate:25/2", "seqrate 25/2"), ("seqrate", "seqrate")] {
-            let m = token(&face, tok).expect(tok);
+            let m = token(&mut face, tok).expect(tok);
             assert!(matches!(m.as_slice(), [SMessage::Input { target, text }] if target == SURFACE && text == want), "{tok}");
         }
         let mut face = face;
@@ -3791,9 +3791,9 @@ mod striaseqimport_tests {
     #[test]
     fn striaseqimport_token_carries_the_pattern() {
         let (tl, src) = nle_face::synth_fixture();
-        let face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
+        let mut face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
         for (tok, want) in [("seq:SHOT:/d/f_%04d.png@25/2", "seq SHOT /d/f_%04d.png@25/2"), ("seq:SHOT:/a:b/f_%d.png", "seq SHOT /a:b/f_%d.png"), ("seq", "seq")] {
-            let m = token(&face, tok).expect(tok);
+            let m = token(&mut face, tok).expect(tok);
             assert!(matches!(m.as_slice(), [SMessage::Input { target, text }] if target == SURFACE && text == want), "{tok}");
         }
         let mut face = face;
@@ -3813,9 +3813,9 @@ mod striaseqholes_tests {
     #[test]
     fn striaseqholes_token_carries_the_policy() {
         let (tl, src) = nle_face::synth_fixture();
-        let face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
+        let mut face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
         for (tok, want) in [("seq-holes:hold", "seq-holes hold"), ("seq-holes:refuse", "seq-holes refuse"), ("seq-holes", "seq-holes")] {
-            let m = token(&face, tok).expect(tok);
+            let m = token(&mut face, tok).expect(tok);
             assert!(matches!(m.as_slice(), [SMessage::Input { target, text }] if target == SURFACE && text == want), "{tok}");
         }
         let mut face = face;
@@ -3994,9 +3994,9 @@ mod striaseqrelink_tests {
     #[test]
     fn striaseqrelink_token_and_button() {
         let (tl, src) = nle_face::synth_fixture();
-        let face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
+        let mut face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
         for (tok, want) in [("seq-relink:SHOT:/a:b/f_%04d.png", "seq-relink SHOT /a:b/f_%04d.png"), ("seq-relink", "seq-relink")] {
-            let m = token(&face, tok).expect(tok);
+            let m = token(&mut face, tok).expect(tok);
             assert!(matches!(m.as_slice(), [SMessage::Input { target, text }] if target == SURFACE && text == want), "{tok}");
         }
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
@@ -4103,9 +4103,9 @@ mod striakeyslive_tests {
     #[test]
     fn striakeyslive_do_keys_save_token() {
         let (tl, src) = nle_face::synth_fixture();
-        let face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
         for w in ["keys-save", "keys-save!", "keys-load"] {
-            let msgs = token(&face, &format!("{w}:mine.keys")).expect("a token");
+            let msgs = token(&mut face, &format!("{w}:mine.keys")).expect("a token");
             assert!(matches!(msgs.as_slice(), [SMessage::Input { target, text }] if target == SURFACE && *text == format!("{w} mine.keys")), "{w}: {msgs:?}");
         }
         println!("striakeyslive witness: keys-save / keys-save! / keys-load tokens");
@@ -4381,11 +4381,11 @@ mod striaexportpresetdir_tests {
     #[test]
     fn striaexportpresetdir_run_token() {
         let (tl, src) = nle_face::synth_fixture();
-        let face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
-        let ms = token(&face, "export-preset-run:Daily cut").expect("the token");
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let ms = token(&mut face, "export-preset-run:Daily cut").expect("the token");
         assert!(matches!(ms.as_slice(), [SMessage::Input { text, .. }] if text == "export-preset run Daily cut"), "{ms:?}");
-        assert!(token(&face, "export-preset-run:a:b").is_none());
-        assert!(token(&face, "export-preset-run").is_none());
+        assert!(token(&mut face, "export-preset-run:a:b").is_none());
+        assert!(token(&mut face, "export-preset-run").is_none());
     }
 }
 // ---- STRIAMATCHREVERSE (LEDGER SR9224): the matched tick in the source JSON and `match-back` on the witness (named tail block) ----
@@ -4787,11 +4787,11 @@ mod striaexportpresetwitness_tests {
     fn striaexportpresetwitness_save_drop_tokens() {
         let (tl, src) = nle_face::synth_fixture();
         let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
-        let ms = token(&face, "export-preset-save:Daily cut").expect("the save token");
+        let ms = token(&mut face, "export-preset-save:Daily cut").expect("the save token");
         assert!(matches!(ms.as_slice(), [SMessage::Input { text, .. }] if text == "export-preset save Daily cut"), "{ms:?}");
-        let ms = token(&face, "export-preset-drop:X").expect("the drop token");
+        let ms = token(&mut face, "export-preset-drop:X").expect("the drop token");
         assert!(matches!(ms.as_slice(), [SMessage::Input { text, .. }] if text == "export-preset drop X"), "{ms:?}");
-        assert!(token(&face, "export-preset-save:a:b").is_none());
+        assert!(token(&mut face, "export-preset-save:a:b").is_none());
         assert_eq!(drive(&mut face, "export-preset-save:Daily cut"), vec!["export-preset save: nothing finished yet".to_string()]);
         assert!(face.state.save_export_preset(preset("Daily cut", "out")));
         let depth = face.state.undo_depth();
@@ -6075,7 +6075,7 @@ mod striapastehere_tests {
         assert_eq!(v1, vec![(13, 23, 0), (0, 10, 10), (23, 28, 25), (0, 10, 30)]);
         assert_eq!(face.state.timeline.tracks[1], tl0.tracks[1]);
         assert_eq!((face.state.undo_depth(), face.state.selection), (1, Some((0, 3))));
-        let msgs = token(&face, "copy-here:insert").expect("copy-here:insert is a token");
+        let msgs = token(&mut face, "copy-here:insert").expect("copy-here:insert is a token");
         assert!(matches!(msgs.as_slice(), [SMessage::Input { text, .. }] if text == "copy-here insert"));
         let TetraNode::VStack(top) = editor_tree() else { panic!("not a VStack") };
         let TetraNode::HStack(row) = &top[1] else { panic!("no transport row") };
@@ -6591,9 +6591,9 @@ mod striacopyheretrack_tests {
         let errors = drive(&mut face, "copy-here:track");
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!((face.state.undo_depth(), face.state.selection), (1, Some((0, 3))));
-        let msgs = token(&face, "copy-here:track A1 insert").expect("copy-here:track A1 insert is a token");
+        let msgs = token(&mut face, "copy-here:track A1 insert").expect("copy-here:track A1 insert is a token");
         assert!(matches!(msgs.as_slice(), [SMessage::Input { text, .. }] if text == "copy-here track A1 insert"));
-        assert!(token(&face, "copy-here:track:A1").is_none());
+        assert!(token(&mut face, "copy-here:track:A1").is_none());
         println!("striacopyheretrack witness: copy-here:track -> one undo");
     }
 }
@@ -6779,7 +6779,7 @@ mod striacopyherekeys_tests {
         let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
         assert!(drive(&mut face, "at:12:0").is_empty());
         face.state.seek(30);
-        let msgs = token(&face, "key:Ctrl+Alt+Shift+D").expect("key:Ctrl+Alt+Shift+D is a token");
+        let msgs = token(&mut face, "key:Ctrl+Alt+Shift+D").expect("key:Ctrl+Alt+Shift+D is a token");
         assert!(matches!(msgs.as_slice(), [SMessage::BrowserKey(k)] if k == "Ctrl+Alt+Shift+D"));
         let errors = drive(&mut face, "key:Ctrl+Alt+Shift+D");
         assert!(errors.is_empty(), "{errors:?}");
@@ -6848,7 +6848,7 @@ mod striamarkermove_tests {
     fn striamarkermove_token_moves_the_marker() {
         let (tl, src) = nle_face::synth_fixture();
         let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
-        assert!(matches!(token(&face, "marker-move:20").as_deref(), Some([SMessage::Input { text, .. }]) if text == "marker-move 20"));
+        assert!(matches!(token(&mut face, "marker-move:20").as_deref(), Some([SMessage::Input { text, .. }]) if text == "marker-move 20"));
         assert!(!nle_face::VERBS.contains(&"marker-move"));
         face.state.seek(12);
         assert!(face.verb("mark"));
@@ -7018,9 +7018,9 @@ mod striamarkermovetc_tests {
     fn striamarkermovetc_token_spells_a_timecode() {
         let (tl, src) = nle_face::synth_fixture();
         let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
-        assert!(matches!(token(&face, "marker-move:00:00:00:20").as_deref(), Some([SMessage::Input { text, .. }]) if text == "marker-move 00:00:00:20"));
-        assert!(token(&face, "kind:a:b").is_none());
-        assert!(token(&face, "marker-move:00:20").is_none());
+        assert!(matches!(token(&mut face, "marker-move:00:00:00:20").as_deref(), Some([SMessage::Input { text, .. }]) if text == "marker-move 00:00:00:20"));
+        assert!(token(&mut face, "kind:a:b").is_none());
+        assert!(token(&mut face, "marker-move:00:20").is_none());
         face.state.seek(12);
         assert!(face.verb("mark"));
         let _ = face.last_error.take();
@@ -7028,7 +7028,8 @@ mod striamarkermovetc_tests {
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!((face.state.playhead, face.state.timeline.marker_at(20).map(|m| m.name.clone())), (20, Some("M1".to_string())));
         println!("striamarkermovetc witness: {}", markers_json(&face));
-
+    }
+}
 // ---- STRIAWITNESSGTKKEYS (LEDGER SR9405): key:<name> as the GTK surface sends it (named tail block) ----
 
 /// The surface message GTK sends INSTEAD of a key name for `name` (GTK's own spelling: `Ctrl+` `Alt+` `Shift+` `Meta+`
@@ -7077,9 +7078,9 @@ mod striawitnessgtkkeys_tests {
         let (tl, src) = nle_face::synth_fixture();
         let tl0 = tl.clone();
         let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
-        assert!(matches!(token(&face, "rawkey:Ctrl+Shift+V").as_deref(), Some([SMessage::BrowserKey(k)]) if k == "Ctrl+Shift+V"));
-        assert!(matches!(token(&face, "rawkey:Ctrl+a").as_deref(), Some([SMessage::BrowserKey(k)]) if k == "Ctrl+a"));
-        assert!(matches!(token(&face, "key:Ctrl+Shift+V").as_deref(), Some([SMessage::BrowserPaste(t)]) if t.is_empty()));
+        assert!(matches!(token(&mut face, "rawkey:Ctrl+Shift+V").as_deref(), Some([SMessage::BrowserKey(k)]) if k == "Ctrl+Shift+V"));
+        assert!(matches!(token(&mut face, "rawkey:Ctrl+a").as_deref(), Some([SMessage::BrowserKey(k)]) if k == "Ctrl+a"));
+        assert!(matches!(token(&mut face, "key:Ctrl+Shift+V").as_deref(), Some([SMessage::BrowserPaste(t)]) if t.is_empty()));
         let errors = drive(&mut face, "at:12:0,key:Ctrl+c,ruler:12,key:Ctrl+Shift+V");
         assert!(errors.len() == 1 && errors[0].contains("overlap"), "{errors:?}");
         assert_eq!(face.state.timeline.tracks[0], tl0.tracks[0]);
@@ -7091,6 +7092,8 @@ mod striawitnessgtkkeys_tests {
         assert!(v1.contains(&(0, 10, 12)) && v1.contains(&(2, 10, 22)), "{v1:?}");
         assert_eq!(face.state.undo_depth(), 1);
         println!("striawitnessgtkkeys witness: key:Ctrl+Shift+V -> paste; key:Ctrl+Alt+3 -> paste-insert");
+    }
+}
 // ---- STRIAPLAYAROUNDASYM (LEDGER SR9414): `--do play-around:<pre> <post>` (named tail block) ----
 #[cfg(test)]
 mod striaplayaroundasym_tests {
@@ -7109,7 +7112,8 @@ mod striaplayaroundasym_tests {
         assert!(drive(&mut face, "tick:100").is_empty());
         assert_eq!((face.playing, face.state.playhead, face.around()), (false, 30, None));
         println!("striaplayaroundasym: play-around:1 0 played 5..30 and came back to 30");
-
+    }
+}
 // ---- STRIAATTRSSHOW (LEDGER SR9403): `--do attrs` and the `Attrs ?` button (named tail block) ----
 #[cfg(test)]
 mod striaattrsshow_tests {
@@ -7128,6 +7132,8 @@ mod striaattrsshow_tests {
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(face.message_text().as_deref(), Some("attrs: gain 0.0 dB, fades 0/0, opacity 100% · slot: gain 0.0 dB, fades 0/0, opacity 100%"));
         println!("striaattrsshow: --do attrs -> {:?}", face.message_text());
+    }
+}
 // ---- STRIASCROLLFOLLOWAT (LEDGER SR9415): `--do at:<tick>:<track>` reaches a row scrolled out of view (named tail block) ----
 #[cfg(test)]
 mod striascrollfollowat_tests {
@@ -7155,7 +7161,8 @@ mod striascrollfollowat_tests {
         let out = token(&mut face, "at:12:1");
         assert!(matches!(out.as_deref(), Some([SMessage::BrowserClick(cx, cy, 0)]) if *cx == x && *cy == y), "{out:?}");
         assert_eq!(face.row0(), 0);
-
+    }
+}
 // ---- STRIATRACKCUTMARKS (LEDGER SR9407): `--do track-cut-marks[:<row>]` and its button (named tail block) ----
 #[cfg(test)]
 mod striatrackcutmarks_tests {
@@ -7183,6 +7190,8 @@ mod striatrackcutmarks_tests {
         let n = ids.len();
         assert_eq!(&ids[n - 2..], &["track-cut-marks".to_string(), "help".to_string()]);
         println!("striatrackcutmarks: buttons {:?}", &ids[n - 2..]);
+    }
+}
 // ---- STRIAGAPSNOTE (LEDGER SR9416): the Gaps ? button (named tail block) ----
 #[cfg(test)]
 mod striagapsnote_tests {
@@ -7257,7 +7266,7 @@ mod striaplayaroundtoken_tests {
 /// `read_text_async` yields text, and returns Stop either way): a paste chord is NO message at all; copy and
 /// select-all (fired regardless, :87-94) are the chord fn's message; any other name goes on as `key:` would.
 /// `None` for a token that is not `emptykey:`.
-fn striawitnessemptypaste_token(face: &Face, tok: &str) -> Option<Vec<SMessage>> {
+fn striawitnessemptypaste_token(face: &mut Face, tok: &str) -> Option<Vec<SMessage>> {
     let name = tok.strip_prefix("emptykey:")?;
     match striawitnessgtkkeys_chord(name) {
         Some(SMessage::BrowserPaste(_)) => Some(Vec::new()),
@@ -7278,10 +7287,10 @@ mod striawitnessemptypaste_tests {
         let tl0 = tl.clone();
         let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
         for t in ["emptykey:Ctrl+v", "emptykey:Meta+Shift+V"] {
-            assert!(matches!(token(&face, t).as_deref(), Some([])), "{t}");
+            assert!(matches!(token(&mut face, t).as_deref(), Some([])), "{t}");
         }
-        assert!(matches!(token(&face, "emptykey:Ctrl+a").as_deref(), Some([SMessage::BrowserSelectAll])));
-        assert!(matches!(token(&face, "emptykey:x").as_deref(), Some([SMessage::BrowserKey(k), SMessage::BrowserText(t)]) if k == "x" && t == "x"));
+        assert!(matches!(token(&mut face, "emptykey:Ctrl+a").as_deref(), Some([SMessage::BrowserSelectAll])));
+        assert!(matches!(token(&mut face, "emptykey:x").as_deref(), Some([SMessage::BrowserKey(k), SMessage::BrowserText(t)]) if k == "x" && t == "x"));
         let errors = drive(&mut face, "at:12:0,key:Ctrl+c,ruler:35,emptykey:Ctrl+v");
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(face.last_error, None);
@@ -7315,7 +7324,8 @@ mod striaplayaroundfrac_tests {
         assert!(drive(&mut face, "tick:100").is_empty());
         assert_eq!((face.playing, face.state.playhead, face.around()), (false, 30, None));
         println!("striaplayaroundfrac: play-around:0.4 played 20..35 and came back to 30");
-
+    }
+}
 // ---- STRIAFILLGAPSALL (LEDGER SR9420): `--do fill-gaps` and the Fill Gaps button (named tail block) ----
 #[cfg(test)]
 mod striafillgapsall_tests {
@@ -7388,6 +7398,8 @@ mod striascrollfollowattrans_tests {
         let out = token(&mut face, "transition:0:0");
         assert!(matches!(out.as_deref(), Some([SMessage::BrowserClick(cx, cy, 0)]) if *cx == x && *cy == y), "{out:?}");
         assert_eq!(face.row0(), 0);
+    }
+}
 // ---- STRIAGAPSNOTEALL (LEDGER SR9437): the gaps:all token (named tail block) ----
 #[cfg(test)]
 mod striagapsnoteall_tests {
@@ -7404,7 +7416,8 @@ mod striagapsnoteall_tests {
         assert_eq!(face.message_text().as_deref(), Some("gaps: V1 1 gap, A1 1 gap; 1 common, 00:00:00:05"));
         assert_eq!((face.state.undo_depth(), face.state.timeline == tl), (0, true));
         println!("striagapsnoteall: {:?}", face.message_text());
-
+    }
+}
 // ---- STRIAUNDOINFO (LEDGER SR9434): the Undo ? button and its `--do` token (named tail block) ----
 #[cfg(test)]
 mod striaundoinfo_tests {
@@ -7426,6 +7439,8 @@ mod striaundoinfo_tests {
         assert_eq!(face.message_text().as_deref(), Some("undo-info: 1 step back, 0 forward, the save is 1 step back"));
         assert_eq!((face.state.undo_depth(), face.state.redo_depth()), (1, 0));
         println!("striaundoinfo: buttons {:?}", &ids[n - 3..]);
+    }
+}
 // ---- STRIAWITNESSCLIPTEXT (LEDGER SR9444): clip:empty / clip:text, the witness's OS clipboard (named tail block) ----
 
 /// The witness's OS clipboard for the tokens after it: `clip:empty` sets `empty` and `clip:text` (the default each
@@ -7433,7 +7448,7 @@ mod striaundoinfo_tests {
 /// `emptykey:<name>` (`striawitnessemptypaste_token`: a paste chord sends nothing, the rest as `key:`). `rawkey:` and
 /// `emptykey:` are unchanged; `shift:key:..` / `alt:key:..` are not intercepted (those prefixes only stamp button
 /// mods). `None` for any other token, which goes on to `tick_token` / `token`.
-fn striawitnesscliptext_token(face: &Face, tok: &str, empty: &mut bool) -> Option<Vec<SMessage>> {
+fn striawitnesscliptext_token(face: &mut Face, tok: &str, empty: &mut bool) -> Option<Vec<SMessage>> {
     match tok {
         "clip:empty" => {
             *empty = true;
@@ -7461,14 +7476,14 @@ mod striawitnesscliptext_tests {
         let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
         let mut empty = true;
         for t in ["key:Ctrl+v", "key:Meta+Shift+V"] {
-            assert!(matches!(striawitnesscliptext_token(&face, t, &mut empty).as_deref(), Some([])), "{t}");
+            assert!(matches!(striawitnesscliptext_token(&mut face, t, &mut empty).as_deref(), Some([])), "{t}");
         }
-        assert!(matches!(striawitnesscliptext_token(&face, "key:Ctrl+a", &mut empty).as_deref(), Some([SMessage::BrowserSelectAll])));
-        assert!(matches!(striawitnesscliptext_token(&face, "key:x", &mut empty).as_deref(), Some([SMessage::BrowserKey(k), SMessage::BrowserText(t)]) if k == "x" && t == "x"));
-        assert!(matches!(striawitnesscliptext_token(&face, "clip:text", &mut empty).as_deref(), Some([])));
+        assert!(matches!(striawitnesscliptext_token(&mut face, "key:Ctrl+a", &mut empty).as_deref(), Some([SMessage::BrowserSelectAll])));
+        assert!(matches!(striawitnesscliptext_token(&mut face, "key:x", &mut empty).as_deref(), Some([SMessage::BrowserKey(k), SMessage::BrowserText(t)]) if k == "x" && t == "x"));
+        assert!(matches!(striawitnesscliptext_token(&mut face, "clip:text", &mut empty).as_deref(), Some([])));
         assert!(!empty);
-        assert!(striawitnesscliptext_token(&face, "key:Ctrl+v", &mut empty).is_none());
-        assert!(matches!(striawitnesscliptext_token(&face, "clip:empty", &mut empty).as_deref(), Some([])));
+        assert!(striawitnesscliptext_token(&mut face, "key:Ctrl+v", &mut empty).is_none());
+        assert!(matches!(striawitnesscliptext_token(&mut face, "clip:empty", &mut empty).as_deref(), Some([])));
         assert!(empty);
         let errors = drive(&mut face, "at:12:0,key:Ctrl+c,ruler:35,clip:empty,key:Ctrl+v");
         assert!(errors.is_empty(), "{errors:?}");

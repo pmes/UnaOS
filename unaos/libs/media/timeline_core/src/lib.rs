@@ -7963,6 +7963,8 @@ impl Timeline {
             }
         }
         Ok((tl, landed))
+    }
+}
 // ---- STRIAATTRSSHOW (LEDGER SR9403): the values text of the `attrs` word (named tail block) ----
 // NLE-ATTRS-SHOW. [`ClipAttrs::text`] is THE ONE writer of a clip's attribute values as the face's note shows them
 // (`gain -6.0 dB, fades 2/3, opacity 50%, 2 points`): the gain in dB with one decimal (centi-dB rounded half away from
@@ -7983,7 +7985,8 @@ impl ClipAttrs {
             }
         }
         s
-
+    }
+}
 // ---- STRIATRACKCUTMARKS (LEDGER SR9407): one track's marked span removed and closed (named tail block) ----
 // `cut_track_span(track, lo, hi)` removes, on `track`, the clips wholly inside `lo..=hi` through SR9359's
 // `clear_track_span` (THE removal rule: the joins on their cuts go with them), then moves every later clip of that track

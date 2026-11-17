@@ -8386,6 +8386,7 @@ fn strialinknote_linked_count() {
     assert_eq!((st.set.len(), st.linked_count()), (1, 0), "unlinked");
     st.select(0, 0).unwrap();
     assert_eq!((st.set.len(), st.linked_count()), (1, 0), "an unlinked clip");
+}
 // ---- STRIAATTRSSHOW (LEDGER SR9403): the `attrs` values note (named tail block) ----
 
 /// `attrs` over the primary video clip names gain in dB, fades, opacity and the points; it commits nothing; after
@@ -8418,7 +8419,7 @@ fn striaattrsshow_note_clip_slot_refusal() {
     assert_eq!(Clip::new(a, 0, 10, 0).gained(250).attrs().text(false), "gain +2.5 dB, fades 0/0");
     assert_eq!(Clip::new(a, 0, 10, 0).gained(-4).attrs().text(false), "gain 0.0 dB, fades 0/0");
     println!("striaattrsshow: clip values, slot suffix, audio without opacity, refusal by name");
-
+}
 // ---- STRIACHANGEDDETAIL (LEDGER SR9402): which tracks differ, and the first field off the tracks (named tail block) ----
 
 /// `Timeline::differing_tracks` on `base()` (V1: A[0,10)@0, B[20,30)@10; A1 empty): equal is empty; a split on V1 is [0];
@@ -8459,7 +8460,7 @@ fn striachangeddetail_differing_tracks_and_off_track() {
         assert_eq!(other.off_track_difference(&tl), Some(*want), "named {i} reversed");
     }
     println!("striachangeddetail: differing_tracks split [0], split + A1 [0, 1], track [2]; off the tracks marks / sources / time base / crossfades");
-
+}
 // ---- STRIATRACKCUTMARKS (LEDGER SR9407): `track-cut-marks [<row>]` removes and closes one track's marked span (named tail block) ----
 
 /// SR9321's timeline with V1 = A[0,10)@0, B[20,30)@10, A[40,50)@20, B[40,50)@30 and Dissolves at 10 and 30 (A1 and its
@@ -8562,7 +8563,7 @@ fn striaattrsshowset_note_over_the_set() {
     assert_eq!(mx.attrs_clip_note("attrs").as_deref(), Some("attrs: gain -6.0 dB, fades 2/3 · slot: gain 0.0 dB, fades 0/0, opacity 100%"));
     assert_eq!(mx.undo_depth(), 0);
     println!("striaattrsshowset: set head, same and differing counts, audio on the shared parts, slot suffix");
-
+}
 // ---- STRIAFILLGAPSALL (LEDGER SR9420): `fill-gaps` fills every gap on the selection's track (named tail block) ----
 
 /// `fill-gaps` on SR9379's X / Y / Z track (Y selected) fills both gaps, Y then X, exactly as the two trims, as ONE undo
@@ -8649,6 +8650,7 @@ fn striachangedall_off_track_differences() {
         assert_eq!(tl.off_track_difference(other), want.first().copied(), "case {i} first");
     }
     println!("striachangedall: off_track_differences marks / sources + marks / crossfades + marks");
+}
 // ---- STRIATRACKCUTSPLIT (LEDGER SR9435): `track-cut-marks split [<row>]` cuts a straddler at the mark first (named tail block) ----
 
 /// On SR9407's timeline: no straddler is the parent's result; marks 5..20 split V1's A at 5 and close the span (the later

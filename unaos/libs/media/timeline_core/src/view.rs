@@ -94,8 +94,7 @@ impl Layout {
         (self.x_of(t) as f64 + self.zoom as f64 / (2.0 * self.squeeze.max(1) as f64), self.row_y(row) as f64 + self.row_h as f64 / 2.0)
     }
     pub fn hit(&self, tl: &Timeline, x: f64, y: f64) -> Hit {
-        if x < 0.0 || y < 0.0 || x >= self.w as f64 || y >= self.h as f64 || y < self.ruler_y as f64 || x < self.left as f64 {
-        if !self.on_canvas(x, y) { // STRIASCROLLFOLLOWHIT (SR9429): the one on-canvas test, shared with the transition and handle hits (file tail)
+        if !self.on_canvas(x, y) || x < self.left as f64 { // STRIASCROLLFOLLOWHIT (SR9429): the one on-canvas test, shared with the transition and handle hits (file tail) (the header column's left guard kept)
             return Hit::None;
         }
         let t = self.tick_at(x);
@@ -10741,7 +10740,7 @@ mod striatrackheightscroll_tests {
                 assert_eq!(l.row0_max(), 0, "{role:?} at {row_h}");
                 assert_eq!(l.with_row0(0), l);
                 assert_eq!(l.with_row0(9), l, "clamped");
-                assert_eq!(paint_in(&st, l.with_row0(9), Order::Rgba, None, None), paint_in(&st, l, Order::Rgba, None, None));
+                assert_eq!(paint_in(&st, l.with_row0(9), Order::Rgba, None, None, None), paint_in(&st, l, Order::Rgba, None, None, None));
             }
         }
         std::println!("striatrackheightscroll: fitting rows keep row0 0 on every role");
@@ -10760,7 +10759,7 @@ mod striatrackheightscroll_tests {
         assert_eq!(s.hit(&st.timeline, x, y), Hit::Clip(1, 0, 4));
         assert_eq!(s.hit(&st.timeline, x, 4.0), Hit::Ruler(4));
         assert_eq!(s.crossing(&st.timeline, 0.0, 0.0, 320.0, 15.0), alloc::vec![]);
-        let (a, b) = (paint_in(&st, l, Order::Rgba, None, None), paint_in(&st, s, Order::Rgba, None, None));
+        let (a, b) = (paint_in(&st, l, Order::Rgba, None, None, None), paint_in(&st, s, Order::Rgba, None, None, None));
         let ruler = 320 * 4 * RULER_H as usize;
         assert_eq!(&a[..ruler], &b[..ruler], "the ruler is unchanged");
         let at = |px: &[u8], x: usize, y: usize| px[(y * 320 + x) * 4..(y * 320 + x) * 4 + 4].to_vec();
