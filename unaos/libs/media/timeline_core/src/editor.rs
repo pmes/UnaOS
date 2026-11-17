@@ -305,7 +305,7 @@ impl EditorState {
 /// NLE6KEYSLABELS (rmbp-ledger B968): `zoom0` puts the zoom back to [`ZOOM_DEFAULT`] (the kernel's `0` key).
 impl EditorState {
     pub fn verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
-        let ph = self.playhead; if let Some(r) = self.opacity_key_verb(v) { return Some(r); } if let Some(r) = self.opacity_verb(v) { return Some(r); } if let Some(r) = self.size_verb(v) { return Some(r); } if let Some(r) = self.look_verb(v) { return Some(r); } // STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` (file tail); STRIAOPACITY (SR868): `opacity <pct>` (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` (file tail); NLESIZEPOLICYUI (SR402): the `size` words (file tail)
+        let ph = self.playhead; if let Some(r) = self.goto_sel_verb(v) { return Some(r); } if let Some(r) = self.opacity_key_verb(v) { return Some(r); } if let Some(r) = self.opacity_verb(v) { return Some(r); } if let Some(r) = self.size_verb(v) { return Some(r); } if let Some(r) = self.look_verb(v) { return Some(r); } // STRIAGOTOSELECTION (SR9288): goto-sel (file tail); STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` (file tail); STRIAOPACITY (SR868): `opacity <pct>` (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` (file tail); NLESIZEPOLICYUI (SR402): the `size` words (file tail)
         Some(match v {
             "prev" => {
                 self.nudge(-1);
@@ -802,4 +802,69 @@ fn key_step(tl: &crate::Timeline, pick: (usize, usize), ph: i64, d: i16) -> Opti
     }
     let pct = (c.opacity_at(ph) as i16 + d).clamp(0, crate::OPAQUE as i16) as u8;
     Some(tl.set_opacity_key(&[pick], ph, Some(pct)))
+}
+
+// ---- STRIAGOTOSELECTION (LEDGER SR9288): the playhead to the selection (named tail block) ----
+// `goto-sel` seeks to the earliest start of the selected clips, `goto-sel end` to their latest end, `goto-sel next` /
+// `goto-sel prev` step through the selected clips' starts in tick order (wrapping), all through THE one seek
+// ([`EditorState::seek`]: no commit, no undo step, the document not dirtied). Refused by name with nothing selected
+// (`EditError::NoClip`). A bad or extra word is not an editor word (`None`): the host face names its usage.
+
+/// STRIAGOTOSELECTION: where `goto-sel` puts the playhead.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SelGoto {
+    /// The earliest start of the selected clips (the bare word).
+    Start,
+    /// The latest end of the selected clips.
+    End,
+    /// The next selected clip's start after the playhead (wrapping to the first).
+    Next,
+    /// The previous selected clip's start before the playhead (wrapping to the last).
+    Prev,
+}
+
+/// STRIAGOTOSELECTION: the `goto-sel` words; `None` when `v` is not `goto-sel`, `Some(None)` for a bad or extra word.
+pub fn goto_sel_words(v: &str) -> Option<Option<SelGoto>> {
+    let mut w = v.split_ascii_whitespace();
+    if w.next() != Some("goto-sel") {
+        return None;
+    }
+    Some(match (w.next(), w.next()) {
+        (None, _) => Some(SelGoto::Start),
+        (Some("end"), None) => Some(SelGoto::End),
+        (Some("next"), None) => Some(SelGoto::Next),
+        (Some("prev"), None) => Some(SelGoto::Prev),
+        _ => None,
+    })
+}
+
+impl EditorState {
+    /// STRIAGOTOSELECTION: each selected clip's `(at, end)` timeline ticks, in the set's order.
+    pub fn selection_ticks(&self) -> Vec<(i64, i64)> {
+        self.set.iter().filter_map(|&(t, i)| self.timeline.tracks.get(t)?.clips.get(i)).map(|c| (c.at, c.end())).collect()
+    }
+    /// STRIAGOTOSELECTION: the playhead to the selection through the one seek; the playhead it lands on.
+    pub fn goto_selection(&mut self, how: SelGoto) -> Result<i64, EditError> {
+        let ticks = self.selection_ticks();
+        if ticks.is_empty() {
+            return Err(EditError::NoClip);
+        }
+        let mut starts: Vec<i64> = ticks.iter().map(|&(a, _)| a).collect();
+        starts.sort_unstable();
+        starts.dedup();
+        let ph = self.playhead;
+        let t = match how {
+            SelGoto::Start => starts[0],
+            SelGoto::End => ticks.iter().map(|&(_, e)| e).max().unwrap_or(starts[0]),
+            SelGoto::Next => starts.iter().copied().find(|&s| s > ph).unwrap_or(starts[0]),
+            SelGoto::Prev => starts.iter().rev().copied().find(|&s| s < ph).unwrap_or(starts[starts.len() - 1]),
+        };
+        self.seek(t);
+        Ok(self.playhead)
+    }
+    /// STRIAGOTOSELECTION: the `goto-sel` words of [`EditorState::verb`]; `None` for any other word or a bad sub-word.
+    fn goto_sel_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
+        let how = goto_sel_words(v)??;
+        Some(self.goto_selection(how).map(drop))
+    }
 }
