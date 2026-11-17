@@ -907,4 +907,29 @@ fn striaseqrelinkundo_seqpath_size_round_trips() {
         assert_eq!(edl::parse(&striaseqrateedl_at(&l), 25), Err(EdlError::Syntax { line: 5 }), "{l}");
     }
     println!("striaseqrelinkundo: `* UNA SEQPATH A \"<pat>\" 1920x1080` round-trips; no size reads None; bad sizes are syntax");
+
+// ---- STRIACLIPDISABLE (LEDGER SR9199): the `* UNA OFF` line (named tail block) ----
+
+/// An off clip writes `* UNA OFF` right after its event line and reads back off; a timeline with no off clip writes no
+/// such line; a second line on one event, a word after it, or no event above is a syntax error.
+#[test]
+fn striaclipdisable_off_round_trips() {
+    let tl = cut();
+    assert!(!edl::write(&tl, "CUT ONE").unwrap().contains("* UNA OFF"));
+    let off = tl.set_off(&[(1, 0)], true).unwrap();
+    let text = edl::write(&off, "CUT ONE").unwrap();
+    let lines: Vec<&str> = text.lines().collect();
+    let i = lines.iter().position(|l| *l == "* UNA OFF").expect("the off line");
+    assert!(lines[i - 1].contains("V2"), "after B's V2 event line: {:?}", lines[i - 1]);
+    assert_eq!(lines.iter().filter(|l| **l == "* UNA OFF").count(), 1);
+    let back = edl::parse(&text, 30).unwrap();
+    assert_eq!(back, off);
+    assert_eq!(edl::write(&back, "CUT ONE").unwrap(), text);
+    let twice = text.replacen("* UNA OFF\n", "* UNA OFF\n* UNA OFF\n", 1);
+    assert!(matches!(edl::parse(&twice, 30), Err(EdlError::Syntax { .. })), "a second line");
+    let worded = text.replacen("* UNA OFF\n", "* UNA OFF NOW\n", 1);
+    assert!(matches!(edl::parse(&worded, 30), Err(EdlError::Syntax { .. })), "a word after it");
+    let orphan = format!("* UNA OFF\n{}", edl::write(&tl, "CUT ONE").unwrap());
+    assert!(matches!(edl::parse(&orphan, 30), Err(EdlError::Syntax { .. })), "no event above");
+    println!("striaclipdisable: `* UNA OFF` round-trips at line {}", i + 1);
 }

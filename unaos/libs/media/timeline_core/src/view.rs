@@ -328,7 +328,7 @@ pub fn paint_in(st: &EditorState, l: Layout, order: Order, mut labels: Option<&m
             if x1 <= 0 || x0 >= w as i64 {
                 continue;
             }
-            c.rect(x0 + 1, y0 + 2, x1 - 1, y1 - 2, opacity_colour(clip_colour(clip.src.0, track.kind), ROW[row % 2], clip.opacity_at(st.playhead))); // STRIAOPACITYKEYSFACE (SR9085): a keyed clip's shade is its curve at the playhead
+            c.rect(x0 + 1, y0 + 2, x1 - 1, y1 - 2, off_colour(opacity_colour(clip_colour(clip.src.0, track.kind), ROW[row % 2], clip.opacity_at(st.playhead)), ROW[row % 2], clip.off)); // STRIAOPACITYKEYSFACE (SR9085): a keyed clip's shade is its curve at the playhead; STRIACLIPDISABLE (SR9199): an off clip's body dimmed (file tail)
             if let Some(p) = peaks.filter(|_| track.kind == Kind::Audio) { paint_peaks(&mut c, &l, (x0 + 1, y0 + 2, x1 - 1, y1 - 2), clip, tl.tb, p); } // STRIAWAVEFORM (SR827): the clip's peaks over its body (file tail)
             if let Some(p) = peaks.filter(|_| track.kind == Kind::Video) { paint_strip(&mut c, &l, (x0 + 1, y0 + 2, x1 - 1, y1 - 2), clip, p); } // STRIATHUMBNAILS (SR839): the clip's src_in frame at its body's left (file tail) // STRIAOPACITYFACE (SR898): the body at its opacity (file tail) pan_tick(&mut c, track.kind, clip, x0, x1, y0); // STRIAPANFACE (SR897): the audio clip's pan tick, nothing at centre (file tail) paint_crop_badge(&mut c, clip.crop, x0, x1, y0); // STRIACROPFACE (SR900): a cropped clip's badge (file tail); STRIATHUMBNAILS (SR839): the clip's src_in frame at its body's left; STRIATHUMBNAILSMORE (SR949): a wide body's filmstrip and tail (file tail)
             if let (Some(text), Some(src)) = (labels.as_mut(), tl.source(clip.src)) {
@@ -9547,4 +9547,16 @@ mod tick_kind_tests {
             }
         }
     }
+}
+
+// ---- STRIACLIPDISABLE (LEDGER SR9199): an off clip's body dimmed (named tail block) ----
+// An off clip paints its body at [`OFF_SHADE`] percent over the row colour through SR898's `opacity_colour`; a clip that
+// is on paints exactly as before, so every golden stays byte-identical. Both faces paint through `paint_in`.
+
+/// STRIACLIPDISABLE: the shade (percent) an off clip's body keeps of its colour.
+pub const OFF_SHADE: u8 = 35;
+
+/// STRIACLIPDISABLE: `c` dimmed toward `row` when `off`; `c` itself otherwise.
+pub fn off_colour(c: [u8; 4], row: [u8; 4], off: bool) -> [u8; 4] {
+    if off { opacity_colour(c, row, OFF_SHADE) } else { c }
 }

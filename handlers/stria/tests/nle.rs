@@ -19389,4 +19389,26 @@ fn striaexportpreset_edl_round_trip_then_run() {
     assert!(line.contains("png, no audio in "), "{line}");
     let _ = std::fs::remove_dir_all(&a);
     println!("striaexportpreset: EDL round trip then \"{line}\"");
+
+// ---- STRIACLIPDISABLE (LEDGER SR9199): the `clip-off` word on the transport (named tail block) ----
+
+/// `clip-off` is the VERBS word right before `help`; on the face it switches the selected clip off as one undo step
+/// through timeline_core's verb dispatch, and again back on; with nothing selected it names the refusal.
+#[test]
+fn striaclipdisable_face_word() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, VERBS, synth_fixture};
+    let n = VERBS.len();
+    assert_eq!(&VERBS[n - 2..], &["clip-off", "help"]);
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    assert!(face.verb("clip-off"));
+    assert!(face.last_error.take().is_some(), "nothing selected: a refusal");
+    face.state.select(0, 1).unwrap();
+    let d0 = face.state.undo_depth();
+    assert!(face.verb("clip-off"));
+    assert_eq!(face.last_error.take(), None);
+    assert_eq!((face.state.timeline.tracks[0].clips[1].off, face.state.undo_depth()), (true, d0 + 1));
+    assert!(face.verb("clip-off"));
+    assert_eq!(face.state.timeline, tl0, "back on");
+    println!("striaclipdisable: VERBS[{}] = clip-off; off then on", n - 2);
 }

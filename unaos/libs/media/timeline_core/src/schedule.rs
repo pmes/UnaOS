@@ -130,7 +130,7 @@ pub fn top(tl: &Timeline, kind: Kind, t: i64) -> Option<(usize, usize)> { // STR
 
 /// The schedule for output ticks `range` (see the module docs).
 pub fn schedule(tl: &Timeline, range: Range<i64>, idx: &dyn SourceIndex) -> Result<Vec<Step>, ScheduleError> {
-    check(tl, &range, idx)?;
+    let on = tl.playing(); let tl: &Timeline = &on; check(tl, &range, idx)?; // STRIACLIPDISABLE (SR9199): an off clip is not there (lib.rs tail `Timeline::playing`)
     handles_fit(tl, idx)?;
     let has = |k: Kind| tl.tracks.iter().any(|t| t.kind == k);
     let (video, audio) = (has(Kind::Video), has(Kind::Audio));
@@ -225,7 +225,7 @@ impl AudioRun {
 
 /// NLE4: the audio mix runs for output ticks `range` (see the module docs).
 pub fn audio_runs(tl: &Timeline, range: Range<i64>, idx: &dyn SourceIndex) -> Result<Vec<AudioRun>, ScheduleError> {
-    check(tl, &range, idx)?;
+    let on = tl.playing(); let tl: &Timeline = &on; check(tl, &range, idx)?; // STRIACLIPDISABLE (SR9199): an off clip is not there (lib.rs tail `Timeline::playing`)
     let tracks: Vec<usize> = tl.active_tracks().filter(|&i| tl.tracks[i].kind == Kind::Audio).collect(); // STRIATRACKMUTESOLO (SR837): only the active audio tracks mix
     if !tl.tracks.iter().any(|t| t.kind == Kind::Audio) { // STRIATRACKMUTESOLO (SR837): every audio track muted is silent runs, not none
         return Ok(Vec::new());

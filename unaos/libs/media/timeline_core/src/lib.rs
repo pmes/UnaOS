@@ -119,6 +119,8 @@ pub struct Clip {
     pub gain_env: GainEnv,
     /// STRIASPEEDREVERSE (SR9067): the clip plays its source window backwards ([`Clip::src_at`] descends); `false` = forward.
     pub reverse: bool,
+    /// STRIACLIPDISABLE (SR9199): the clip is switched off (false, the default): kept on the track, absent from the schedule.
+    pub off: bool,
 }
 
 /// NLE4: the gain range a clip may carry, centi-dB (-144 dB .. +24 dB).
@@ -127,7 +129,7 @@ pub const GAIN_MAX_CDB: i32 = 2_400;
 
 impl Clip {
     pub fn new(src: SourceId, src_in: i64, src_out: i64, at: i64) -> Clip {
-        Clip { src, src_in, src_out, at, gain_cdb: 0, fade_in: 0, fade_out: 0, rate_q16: 0x1_0000, crop: Crop::NONE, opacity: OPAQUE, group: 0, grade: Grade::IDENTITY, pan_cq8: 0, xform: Xform::NONE, xkeys: XKeys::NONE, opacity_keys: OpacityKeys::NONE, pan_keys: PanKeys::EMPTY, gain_env: GainEnv::EMPTY, reverse: false }
+        Clip { src, src_in, src_out, at, gain_cdb: 0, fade_in: 0, fade_out: 0, rate_q16: 0x1_0000, crop: Crop::NONE, opacity: OPAQUE, group: 0, grade: Grade::IDENTITY, pan_cq8: 0, xform: Xform::NONE, xkeys: XKeys::NONE, opacity_keys: OpacityKeys::NONE, pan_keys: PanKeys::EMPTY, gain_env: GainEnv::EMPTY, reverse: false, off: false }
     }
     /// The same clip at gain `cdb` (centi-dB).
     pub fn gained(self, cdb: i32) -> Clip {
@@ -5916,5 +5918,39 @@ mod striaexportpreset_tests {
         let t = Timeline::new(25).put_export_preset(p("A", "png")).unwrap();
         assert!(t.drop_export_preset("B").is_none());
         assert_eq!(t.drop_export_preset("A").expect("dropped"), Timeline::new(25));
+    }
+}
+
+// ---- STRIACLIPDISABLE (LEDGER SR9199): the clip switch, its one op and the schedule's view without off clips (named tail block) ----
+// A clip with `off` set stays on its track (selectable, editable, saved as `* UNA OFF`) but is not there for the schedule:
+// `schedule::schedule` and `schedule::audio_runs` begin on [`Timeline::playing`], the timeline with every off clip removed
+// and every transition / explicit audio crossfade on a cut an off clip starts or ends dropped (the derived audio
+// crossfades follow the dropped video transition through the pairing rule). With no clip off it is the timeline itself.
+
+impl Timeline {
+    /// STRIACLIPDISABLE: every clip in `picks` (`(track, index)`) switched off (`off`) or on as ONE edit.
+    pub fn set_off(&self, picks: &[(usize, usize)], off: bool) -> Result<Timeline, EditError> {
+        let mut tl = self.clone();
+        for &(track, idx) in picks {
+            clip_mut(&mut tl, track, idx)?.off = off;
+        }
+        tl.validate()?;
+        Ok(tl)
+    }
+
+    /// STRIACLIPDISABLE: the timeline the schedule plays: itself when no clip is off, else a copy without the off clips
+    /// and without the transitions and explicit audio crossfades on the cuts they start or end (track indices kept).
+    pub fn playing(&self) -> alloc::borrow::Cow<'_, Timeline> {
+        if !self.tracks.iter().any(|t| t.clips.iter().any(|c| c.off)) {
+            return alloc::borrow::Cow::Borrowed(self);
+        }
+        let on_cut = |track: usize, at: i64| self.tracks.get(track).is_some_and(|t| t.clips.iter().any(|c| c.off && (c.at == at || c.end() == at)));
+        let mut tl = self.clone();
+        for (k, tr) in tl.tracks.iter_mut().enumerate() {
+            tr.transitions.retain(|x| !on_cut(k, x.at));
+            tr.clips.retain(|c| !c.off);
+        }
+        tl.audio_xfades.retain(|x| !on_cut(x.track, x.at));
+        alloc::borrow::Cow::Owned(tl)
     }
 }

@@ -4477,4 +4477,53 @@ fn striaopacityease_point_shape() {
     let eased = view::paint(&st, w, h, Order::Rgba, None, None);
     assert!(ink(&eased, x, y - 2) && ink(&eased, x - 2, y), "eased: the plus");
     println!("striaopacityease: linear square, hold bar, eased plus at x {x} y {y}");
+// ---- STRIACLIPDISABLE (LEDGER SR9199): the `clip-off` word and the dimmed body (named tail block) ----
+
+/// `clip-off` switches the selection off as ONE undo step (a mixed set goes all off), again switches it back on; no
+/// selection is `NoClip`; undo restores the timeline.
+#[test]
+fn striaclipdisable_toggle_is_one_commit() {
+    use timeline_core::editor::EditorState;
+    let (tl, _, _) = base();
+    let mut st = EditorState::new(tl.clone());
+    assert_eq!(st.verb("clip-off"), Some(Err(EditError::NoClip)), "nothing selected");
+    st.select(0, 0).unwrap();
+    assert_eq!(st.verb("clip-off"), Some(Ok(())));
+    assert_eq!((st.selected().map(|c| c.off), st.undo_depth()), (Some(true), 1));
+    st.select_add(0, 1).unwrap();
+    assert_eq!(st.verb("clip-off"), Some(Ok(())), "a mixed set");
+    assert!(st.timeline.tracks[0].clips.iter().all(|c| c.off));
+    assert_eq!(st.undo_depth(), 2);
+    assert_eq!(st.timeline, tl.set_off(&[(0, 0), (0, 1)], true).unwrap());
+    assert_eq!(st.verb("clip-off"), Some(Ok(())), "all off: back on");
+    assert_eq!(st.timeline, tl);
+    assert!(st.undo());
+    assert!(st.undo());
+    assert!(st.undo());
+    assert_eq!(st.timeline, tl);
+    assert_eq!(st.verb("clip-off now"), None, "not the word");
+}
+
+/// An off clip's body paints as `view::off_colour` of its reel colour over the row colour; switched back on the paint
+/// is byte for byte as before.
+#[test]
+fn striaclipdisable_off_body_is_dimmed() {
+    use timeline_core::editor::EditorState;
+    use timeline_core::view::{self, Layout, Order, OFF_SHADE, ROW, clip_colour, off_colour, opacity_colour};
+    let (tl, a, _) = base();
+    let (w, h) = (320u32, 160u32);
+    let paint = |tl: &Timeline| view::paint(&EditorState::new(tl.clone()), w, h, Order::Rgba, None, None);
+    let l = Layout::of(w, h, &EditorState::new(tl.clone()));
+    let (x, y) = l.point(0, 5);
+    let at = |px: &[u8]| {
+        let i = ((y as usize) * w as usize + x as usize) * 4;
+        [px[i], px[i + 1], px[i + 2], px[i + 3]]
+    };
+    let before = paint(&tl);
+    let reel = clip_colour(a.0, Kind::Video);
+    let off = tl.set_off(&[(0, 0)], true).unwrap();
+    assert_eq!(at(&paint(&off)), opacity_colour(reel, ROW[0], OFF_SHADE));
+    assert_ne!(off_colour(reel, ROW[0], true), reel);
+    assert_eq!(off_colour(reel, ROW[0], false), reel);
+    assert_eq!(paint(&off.set_off(&[(0, 0)], false).unwrap()), before, "back on: byte-identical");
 }

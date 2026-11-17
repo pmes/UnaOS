@@ -927,4 +927,31 @@ fn striastackindex_stack_step_names_a_refusal() {
     assert_eq!(stack_step(&tl, 12, &Gop { dur: 50 }).map(|s| s.map(|s| s.layers())), Ok(Some(3)));
     assert_eq!(stack_step(&tl, -1, &Gop { dur: 50 }), Ok(None));
     println!("striastackindex: {}", ScheduleError::OutOfSource(SourceId(0)));
+
+// ---- STRIACLIPDISABLE (LEDGER SR9199): an off clip schedules as if it were not there (named tail block) ----
+
+/// V1 / A1's middle clip B@10 switched off schedules (picture and the audio runs) exactly as the same timeline with it
+/// lifted; an off incoming of a dissolve plays as the timeline without it and without the transition on its cut.
+#[test]
+fn striaclipdisable_off_schedules_as_absent() {
+    use timeline_core::schedule::audio_runs;
+    let g = Gop { dur: 50 };
+    let tl = three_clips();
+    let off = tl.set_off(&[(0, 1), (1, 1)], true).unwrap();
+    let gone = tl.lift_many(&[(0, 1), (1, 1)]).unwrap();
+    assert!(off.tracks[0].clips[1].off && !tl.tracks[0].clips[1].off);
+    assert_eq!(schedule(&off, 0..35, &g).unwrap(), schedule(&gone, 0..35, &g).unwrap());
+    assert_eq!(audio_runs(&off, 0..35, &g).unwrap(), audio_runs(&gone, 0..35, &g).unwrap());
+    assert_eq!(schedule(&off.set_off(&[(0, 1), (1, 1)], false).unwrap(), 0..35, &g).unwrap(), schedule(&tl, 0..35, &g).unwrap(), "back on: as before");
+    // V1 A[0,10)@0, A[20,30)@10 with a dissolve at 10; the incoming off
+    let mut tl = Timeline::new(25);
+    let a = tl.add_source("A", 50);
+    tl.add_track(Kind::Video);
+    tl.tracks[0].clips = vec![Clip::new(a, 0, 10, 0), Clip::new(a, 20, 30, 10)];
+    let tl = tl.add_transition(0, 10, timeline_core::TransitionKind::Dissolve, 3).unwrap();
+    let off = tl.set_off(&[(0, 1)], true).unwrap();
+    let gone = tl.remove_transition(0, 10).unwrap().lift(0, 1).unwrap();
+    assert_eq!(off.playing().into_owned(), gone);
+    assert_eq!(schedule(&off, 0..20, &g).unwrap(), schedule(&gone, 0..20, &g).unwrap());
+    println!("striaclipdisable: an off clip schedules as lifted; a dissolve onto it plays as a plain end");
 }
