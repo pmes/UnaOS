@@ -501,6 +501,7 @@ pub const KEYS: &[(&str, &str)] = &[
     ("F3", "find-next"), ("Shift+F3", "find-prev"), ("Ctrl+f", "find-next"), ("Meta+f", "find-next"), ("Ctrl+Shift+F", "find-prev"), ("Meta+Shift+F", "find-prev"), // STRIAFINDKEYS (SR9242): F3 / Ctrl+F / Cmd+F step to the next clip of the last find-clip, with Shift the previous (THE `find-next` / `find-prev` VERBS words)
     ("F", "track-lock"), // STRIATRACKLOCKKERNEL (SR9241): F (text) toggles the selected clip's track lock, the kernel Player's EDIT_KEYS byte
     ("#", "split-all"), ("Ctrl+Shift+M", "split-marks"), ("Meta+Shift+M", "split-marks"), ("`", "split-marks"), // STRIARAZORKERNEL (SR9244): `#` / `` ` `` (text) mirror the kernel Player's EDIT_KEYS bytes; Ctrl / Cmd+Shift+M cuts at the export marks
+    ("Ctrl+Alt+Left", "swap-prev"), ("Ctrl+Alt+Right", "swap-next"), // STRIACLIPSWAPKEYS (SR9246): GTK's Ctrl+Alt arrow chords fire the swap words through the VERBS road (AppKit drops Option on arrows: owed NLE-CLIP-SWAP-KEYS-MAC)
     ("?", "help"), // NLE5DKEYSHELP (SR744): `?` (Shift+/, text) shows the keys help over the timeline band (file tail)
     ("E", "export-skip"), // STRIAEXPORTQUEUELIST (SR932): Shift+e (text, both faces) skips the running export through the `export-skip` word; STRIAUNDOJUMP (SR934): `h` lists the undo history
     ("Shift+Escape", "export-skip"), // STRIAEXPORTQUEUETHREE (SR9042): GTK's Shift+Esc skips the running export (AppKit drops Escape; `E` is its key)
@@ -2615,6 +2616,7 @@ fn slipslide_word(v: &str) -> Option<String> { timeline_core::editor::slipslide_
 // its release (or click) dismisses; a key the face does not bind (a bare modifier, GTK's `Shift+question`) leaves it shown.
 // Owed: NLE5D-KEYS-HELP-KERNEL (the kernel Player paints the same table from EDIT_KEYS), NLE5D-KEYS-HELP-BUTTON (a `?` button).
 
+    ("swap-prev", "swap the selection with the clip before it"), ("swap-next", "swap the selection with the clip after it"), // STRIACLIPSWAPKEYS (SR9246)
 pub use timeline_core::editor::{HELP, help_phrase}; // STRIAKHELP (SR9128): the phrases and their lookup live in timeline_core, the one table the kernel Player reads too (file tail)
 /// NLE5DKEYSHELP (SR744): the help's inset from the band's top and left (px).
 const HELP_PAD: f32 = 4.0;

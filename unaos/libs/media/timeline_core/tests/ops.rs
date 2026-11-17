@@ -4546,7 +4546,7 @@ fn striaclipswap_swap_keeps_span_gap_and_fields() {
     assert_eq!(g.swap_clips(0, 2), Err(EditError::NoClip));
     assert_eq!(g.swap_clips(5, 0), Err(EditError::NoTrack));
     let x = tl.add_transition(0, 10, timeline_core::TransitionKind::Dissolve, 5).unwrap();
-    assert_eq!(x.swap_clips(0, 0), Err(EditError::Swap), "a transition on the pair's cut");
+    assert_eq!(x.swap_clips(0, 0).map(|s| s.tracks[0].transitions[0].at), Ok(10), "STRIACLIPSWAPKEYS (SR9246): a transition on the pair's cut is carried");
     println!("striaclipswap: B[20,26)@0, A[0,10)@8 over span 0..18");
 }
 
@@ -5137,7 +5137,7 @@ fn striaclipswapmore_inner_transition_rides() {
     let mut n = tl.clone();
     n.tracks[0].clips = vec![Clip::new(a, 0, 10, 0), Clip::new(b, 20, 30, 10), Clip::new(a, 40, 45, 20)];
     let n = n.add_transition(0, 20, timeline_core::TransitionKind::Dissolve, 5).unwrap();
-    assert_eq!(n.swap_runs(0, 0, 2, 3), Err(EditError::Swap), "a transition on the block-neighbour cut");
+    assert_eq!(n.swap_runs(0, 0, 2, 3).map(|s| s.tracks[0].transitions[0].at), Ok(5), "STRIACLIPSWAPKEYS (SR9246): a transition on the block-neighbour cut is carried");
     println!("striaclipswapmore: dissolve 10 -> 28 with the block");
 }
 
@@ -5622,4 +5622,59 @@ fn striaclipoffkernel_edits_counts_the_undo_road() {
     assert!(!st.redo(), "nothing to redo");
     assert_eq!(st.edits(), 3);
     println!("striaclipoffkernel: edits 0 -> commit 1 -> undo 2 -> redo 3");
+
+// ---- STRIACLIPSWAPKEYS (LEDGER SR9246): the run-neighbour cut's transition is carried (named tail block) ----
+
+/// Butted A|B with an eased dissolve 5 on their cut swap: B@0, A@10, the transition at the new cut 10 with its kind,
+/// length and ease; swapping back is the original.
+#[test]
+fn striaclipswapkeys_pair_cut_transition_is_carried() {
+    let (tl, a, b) = base();
+    let mut g = tl.add_transition(0, 10, timeline_core::TransitionKind::Dissolve, 5).unwrap();
+    g.tracks[0].transitions[0].ease = timeline_core::Ease::In;
+    g.validate().unwrap();
+    let x0 = g.tracks[0].transitions[0];
+    let s = g.swap_clips(0, 0).unwrap();
+    assert_eq!(s.tracks[0].clips, vec![Clip::new(b, 20, 30, 0), Clip::new(a, 0, 10, 10)]);
+    assert_eq!(s.tracks[0].transitions, vec![timeline_core::Transition { at: 10, ..x0 }]);
+    assert_eq!(s.swap_clips(0, 0).unwrap(), g, "swapping back is the original");
+    println!("striaclipswapkeys: dissolve 5 (ease in) carried at 10");
+}
+
+/// A run passing its neighbour: the run A,B passes C (dissolve on B|C at 20 -> C@0, A@5, B@15, the dissolve at 5);
+/// the neighbour A passes the run B,C (dissolve on A|B at 10 -> B@0, C@10, A@15, the dissolve at 15).
+#[test]
+fn striaclipswapkeys_run_neighbour_cut_moves_to_the_new_cut() {
+    let (tl, a, b) = base();
+    let mut g = tl.clone();
+    g.tracks[0].clips = vec![Clip::new(a, 0, 10, 0), Clip::new(b, 20, 30, 10), Clip::new(a, 40, 45, 20)];
+    let n = g.add_transition(0, 20, timeline_core::TransitionKind::Dissolve, 5).unwrap();
+    let x0 = n.tracks[0].transitions[0];
+    let s = n.swap_runs(0, 0, 2, 3).unwrap();
+    assert_eq!(s.tracks[0].clips, vec![Clip::new(a, 40, 45, 0), Clip::new(a, 0, 10, 5), Clip::new(b, 20, 30, 15)]);
+    assert_eq!(s.tracks[0].transitions, vec![timeline_core::Transition { at: 5, ..x0 }]);
+    let p = g.add_transition(0, 10, timeline_core::TransitionKind::Dissolve, 5).unwrap();
+    let y0 = p.tracks[0].transitions[0];
+    let s = p.swap_runs(0, 0, 1, 3).unwrap();
+    assert_eq!(s.tracks[0].clips, vec![Clip::new(b, 20, 30, 0), Clip::new(a, 40, 45, 10), Clip::new(a, 0, 10, 15)]);
+    assert_eq!(s.tracks[0].transitions, vec![timeline_core::Transition { at: 15, ..y0 }]);
+    println!("striaclipswapkeys: run next 20 -> 5, run prev 10 -> 15");
+}
+
+/// Refusals named `Swap`: the new outgoing has no handle (B ends at its source's end), a to-black on the outer tail,
+/// and a from-black on a non-butted neighbour head (a 1-tick gap: no carry path).
+#[test]
+fn striaclipswapkeys_refusals() {
+    let (tl, a, b) = base();
+    let mut g = tl.clone();
+    g.tracks[0].clips = vec![Clip::new(a, 0, 10, 0), Clip::new(b, 50, 60, 10)];
+    let h = g.add_transition(0, 10, timeline_core::TransitionKind::Dissolve, 5).unwrap();
+    assert_eq!(h.swap_clips(0, 0), Err(EditError::Swap), "B as the outgoing has no handle past 60");
+    let t = tl.add_transition_to_black(0, 20, timeline_core::TransitionKind::Dissolve, 5).unwrap();
+    assert_eq!(t.swap_clips(0, 0), Err(EditError::Swap), "a to-black on the outer tail");
+    let mut q = tl.clone();
+    q.tracks[0].clips = vec![Clip::new(a, 0, 10, 0), Clip::new(b, 20, 30, 11)];
+    let f = q.add_transition_from_black(0, 11, timeline_core::TransitionKind::Dissolve, 5).unwrap();
+    assert_eq!(f.swap_clips(0, 0), Err(EditError::Swap), "a from-black on a gapped neighbour head");
+    println!("striaclipswapkeys: handle, to-black tail, gapped from-black refused");
 }

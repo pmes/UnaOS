@@ -6007,7 +6007,7 @@ impl Timeline {
         let (Some(e0), Some(e1), Some(l0), Some(l1)) = (t.clips.get(lo), t.clips.get(mid - 1), t.clips.get(mid), t.clips.get(hi - 1)) else { return false };
         let edges = [e0.at, e1.end(), l0.at, l1.end()];
         match t.kind {
-            Kind::Video => t.transitions.iter().any(|x| edges.contains(&x.at)),
+            Kind::Video => t.transitions.iter().any(|x| edges.contains(&x.at) && Some(x.at) != self.swap_mid_cut(track, mid)), // STRIACLIPSWAPKEYS (SR9246): the butted run-neighbour cut is carried, not a pin (file tail)
             Kind::Audio => {
                 [lo, mid, hi].iter().any(|&ci| self.crossfade_at(track, ci).is_some())
                     || (lo..hi).any(|ci| self.fade_to_silence(track, ci).is_some())
@@ -6271,7 +6271,7 @@ impl Timeline {
             let d = if lo + i < mid { de } else { dl };
             tl = tl.place(track, Clip { at: c.at + d, ..*c }, Mode::Overwrite)?;
         }
-        tl.retarget_transitions(self)?;
+        self.swap_retarget(&mut tl, track, lo, mid, hi)?; // STRIACLIPSWAPKEYS (SR9246): the retarget, carrying the run-neighbour cut's transition (file tail)
         tl.validate()?;
         Ok(tl)
     }
@@ -6429,5 +6429,36 @@ impl Timeline {
             (Some(t), Some(n)) => alloc::format!("{}{n}", if t.kind == Kind::Video { "V" } else { "A" }),
             _ => String::from("-"),
         }
+
+// ---- STRIACLIPSWAPKEYS (LEDGER SR9246): the run-neighbour cut's transition is carried (named tail block) ----
+// A transition on the BUTTED cut between runs `lo..mid` and `mid..hi` of a video track (the swap words' run and the
+// neighbour it passes) is carried instead of refused: `retarget_transitions` cannot match it by source edges after the
+// swap (its two clips no longer butt), so it is taken out of the retarget's `before` and set on the NEW cut between the
+// two runs (the gap there is 0 and stays 0) with its kind, length, ease and ask kept. The model's handle check
+// (`validate_transitions`) runs against the new outgoing / incoming clips; a refusal is named `EditError::Swap`.
+// A transition on the outer run edges stays refused (`swap_pinned`). The cut's derived audio crossfade on another track
+// is not followed (owed NLE-CLIP-SWAP-AUDIOPAIR); an explicit audio crossfade there stays a pin (owed NLE-CLIP-SWAP-EDGE-AUDIO).
+impl Timeline {
+    /// STRIACLIPSWAPKEYS: the tick of the cut between clips `mid - 1` and `mid` of a VIDEO `track` when they butt.
+    fn swap_mid_cut(&self, track: usize, mid: usize) -> Option<i64> {
+        let t = self.tracks.get(track)?;
+        let (o, i) = (t.clips.get(mid.checked_sub(1)?)?, t.clips.get(mid)?);
+        (t.kind == Kind::Video && o.end() == i.at).then_some(i.at)
+    }
+
+    /// STRIACLIPSWAPKEYS: `swap_runs`' retarget of `tl` from `self`, carrying the run-neighbour cut's transition (see the block).
+    fn swap_retarget(&self, tl: &mut Timeline, track: usize, lo: usize, mid: usize, hi: usize) -> Result<(), EditError> {
+        let cut = self.swap_mid_cut(track, mid);
+        let Some(x) = self.tracks[track].transitions.iter().find(|x| Some(x.at) == cut).copied() else {
+            return tl.retarget_transitions(self);
+        };
+        let mut before = self.clone();
+        before.tracks[track].transitions.retain(|y| y.at != x.at);
+        tl.retarget_transitions(&before)?;
+        let at = tl.tracks[track].clips.get(lo + (hi - mid)).ok_or(EditError::Swap)?.at;
+        let tr = &mut tl.tracks[track].transitions;
+        tr.push(Transition { at, ..x });
+        tr.sort_by_key(|y| y.at);
+        tl.validate_transitions(&tl.tracks[track]).map_err(|_| EditError::Swap)
     }
 }

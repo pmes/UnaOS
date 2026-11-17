@@ -20871,4 +20871,31 @@ fn striaclipoffkernel_e_is_clip_off_on_the_host_keys() {
     use stria::nle_face::KEYS;
     assert_eq!(KEYS.iter().filter(|k| k.0 == "E").map(|k| k.1).collect::<Vec<_>>(), vec!["clip-off"]);
     println!("striaclipoffkernel: E -> clip-off");
+
+// ---- STRIACLIPSWAPKEYS (LEDGER SR9246): the Ctrl+Alt arrow chords fire the swap words; the help names them (named tail block) ----
+
+/// On the fixture's V1 `Ctrl+Alt+Right` (BrowserKey) does what `swap-next` does (B@10 -> @25, one undo step, the
+/// selection follows), `Ctrl+Alt+Left` swaps it back; the help rows name both chords with their phrases.
+#[test]
+fn striaclipswapkeys_ctrl_alt_chords_swap_and_help_names_them() {
+    use stria::nle_face::{EditorState, Face, KEYS, PixelOrder, help_phrase, help_rows, synth_fixture};
+    let (tl0, src) = synth_fixture();
+    let (a, b) = (tl0.tracks[0].clips[0].src, tl0.tracks[0].clips[1].src);
+    let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.select(0, 1).unwrap();
+    assert!(face.on(&bandy::SMessage::BrowserKey("Ctrl+Alt+Right".into())));
+    assert_eq!(face.last_error.take(), None);
+    assert_eq!(face.state.timeline.tracks[0].clips, vec![Clip::new(a, 13, 23, 0), Clip::new(a, 23, 33, 10), Clip::new(b, 0, 10, 25)]);
+    assert_eq!((face.state.selection, face.state.undo_depth()), (Some((0, 2)), 1));
+    assert!(face.on(&bandy::SMessage::BrowserKey("Ctrl+Alt+Left".into())));
+    assert_eq!(face.last_error.take(), None);
+    assert_eq!(face.state.timeline, tl0);
+    assert_eq!((face.state.selection, face.state.undo_depth()), (Some((0, 1)), 2));
+    let rows = help_rows();
+    for (k, w) in [("Ctrl+Alt+Left", "swap-prev"), ("Ctrl+Alt+Right", "swap-next")] {
+        assert!(KEYS.contains(&(k, w)), "{k}");
+        assert!(rows.iter().any(|(keys, p)| *p == help_phrase(w) && keys.split(" / ").any(|x| x == k)), "{k} {w}");
+        assert_ne!(help_phrase(w), w, "{w} has a phrase");
+    }
+    println!("striaclipswapkeys: Ctrl+Alt+Right -> @25, Ctrl+Alt+Left back, help rows named");
 }
