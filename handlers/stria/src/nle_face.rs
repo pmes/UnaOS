@@ -289,11 +289,11 @@ impl Face {
             v if slipslide_word(v).is_some() => self.slip_word(v), // STRIASLIPVIEWMORE (SR946): the same call, then a slip / slide holds its pair (file tail); NLE3ESLIPFACE (SR737): the one-frame words onto SR704's `slip <d>` / `slide <d>` (file tail); NLE3ESLIPSTEP (SR752): and the SLIP_STEP words `slip-10` ... (keys only)
             _ => match self.state.verb(v) {
                 Some(r) => self.source_reloaded(v, r), // NLE6KEYS (rmbp-ledger B961): timeline_core's ONE verb dispatch (the kernel Player's keys call it too); STRIASOURCEMARKS (SR9145): a source load starts its play memory fresh (file tail)
-                None => return false,
+                None => return self.usage_refusal(v), // STRIAENTRYUSAGE (SR9210): a bare or unparsed argument word names its usage (file tail)
             },
         };
         if r.is_ok() { if let Some(s) = self.state.xfade_reading(v) { self.note = Some(format!("xfade: {s}")); } } if r.is_ok() { self.title_style_note(v); } if let Err(e) = r { // STRIAXFADECURVEBUTTON (SR925): after any xfade word the message row reads the crossfade (`xfade: 12 equal`); STRIATITLESTYLEFACE (SR9077): a title step word's note (file tail)
-            self.last_error = Some(match self.state.xfade_refusal(v, e).or_else(|| self.state.xfade_curve_refusal(v, e)) { Some(s) => format!("{v}: {s}"), None => format!("{v}: {e}") }); // STRIAXFADECURVE (SR904): an `xfade` refusal's audio wording (timeline_core editor.rs tail); STRIAXFADECURVEBUTTON (SR925): and `xfade-curve`'s
+            self.last_error = Some(match self.state.xfade_refusal(v, e).or_else(|| self.state.xfade_curve_refusal(v, e)) { Some(s) => format!("{v}: {s}"), None => format!("{v}: {e}{}", self.refusal_usage(v, &e)) }); // STRIAXFADECURVE (SR904): an `xfade` refusal's audio wording (timeline_core editor.rs tail); STRIAXFADECURVEBUTTON (SR925): and `xfade-curve`'s; STRIAENTRYUSAGE (SR9210): the usage tail (file tail)
             self.last_error = Some(timeline_core::editor::refusal_note(v, &e)); // STRIAKBANDREFUSAL (SR9156): timeline_core's refusal_note, the text the kernel Player's band shows too
         }
         true
@@ -2319,7 +2319,7 @@ impl Face {
             "out" => false,
             _ => return None,
         };
-        if let Some(r) = self.source_in_out(v) { return Some(r); } let ph = match arg.map(|a| timeline_core::edl::tc_entry(a, &self.state.timeline)) { None => self.state.playhead, Some(Ok(t)) => t, Some(Err(m)) => { self.last_error = Some(format!("{v}: {m}")); return Some(true); } }; // STRIADROPFRAMEFACE (SR9078): `in` / `out <timecode|frames>` marks at the typed tick (file tail); STRIASOURCEMEMORY (SR9129): with a source loaded `in` / `out` mark the source (file tail)
+        if let Some(r) = self.source_in_out(v) { return Some(r); } let ph = match arg.map(|a| timeline_core::edl::tc_entry(a, &self.state.timeline)) { None => self.state.playhead, Some(Ok(t)) => t, Some(Err(m)) => { self.last_error = Some(format!("{v}: {m}{}", usage_tail(v))); return Some(true); } }; // STRIADROPFRAMEFACE (SR9078): `in` / `out <timecode|frames>` marks at the typed tick (file tail); STRIASOURCEMEMORY (SR9129): with a source loaded `in` / `out` mark the source (file tail); STRIAENTRYUSAGE (SR9210): the usage tail (file tail)
         let (a, b) = self.state.timeline.marks; let (mine, other) = if is_in { (a, b) } else { (b, a) }; // NLE5DRANGESAVE (SR723): the marks are the timeline's
         let set = if timeline_core::editor::mark_toggle(if is_in { (mine, other) } else { (other, mine) }, if is_in { Edge::In } else { Edge::Out }, ph).is_some() && arg.is_none() { // STRIADROPFRAMEFACE (SR9078): a typed timecode always sets; STRIAMARKKEYSTOGGLE (SR9163): the one mark toggle rule (editor.rs tail)
             None
@@ -10394,7 +10394,7 @@ impl Face {
         match args.as_slice() {
             [a] => match goto_target(a, self.state.playhead, &self.state.timeline) { // STRIAGOTOMORE (SR9097): `goto +<tc>` / `goto -<tc>` from the playhead (file tail)
                 Ok(t) => self.state.seek(t),
-                Err(m) => self.last_error = Some(format!("goto: {m}")),
+                Err(m) => self.last_error = Some(format!("goto: {m}{}", usage_tail("goto"))), // STRIAENTRYUSAGE (SR9210): the usage tail (file tail)
             },
             _ => self.last_error = Some(String::from(GOTO_USAGE)),
         }
@@ -11518,7 +11518,7 @@ impl Face {
         match timeline_core::edl::tc_delta(x, &self.state.timeline) {
             Ok(d) => Some(self.verb(&format!("{word} {d}"))),
             Err(m) => {
-                self.last_error = Some(format!("{}: {m}", w[0]));
+                self.last_error = Some(format!("{}: {m}{}", w[0], usage_tail(w[0]))); // STRIAENTRYUSAGE (SR9210): the usage tail (file tail)
                 Some(true)
             }
         }
@@ -14518,7 +14518,7 @@ fn tc_usage() -> String {
 }
 
 /// STRIAENTRYHINT (SR9193): THE table of usage lines, one row per verb that prints one.
-const ENTRY_USAGE: [(&str, fn() -> String); 3] = [("goto", goto_usage), ("export", export_usage), ("tc", tc_usage)];
+const ENTRY_USAGE: [(&str, fn() -> String); 12] = [("goto", goto_usage), ("export", export_usage), ("tc", tc_usage), ("size", || String::from(timeline_core::editor::SIZE_USAGE)), ("kind", || String::from(timeline_core::editor::KIND_USAGE)), ("ease", || String::from(timeline_core::editor::EASE_USAGE)), ("mark", || String::from(timeline_core::editor::MARK_USAGE)), ("rtrim", || String::from(timeline_core::editor::RTRIM_USAGE)), ("slip", || String::from(timeline_core::editor::SLIP_USAGE)), ("slide", || String::from(timeline_core::editor::SLIDE_USAGE)), ("in", || String::from(IN_USAGE)), ("out", || String::from(OUT_USAGE))]; // STRIAENTRYUSAGE (SR9210): a row per argument word, each reading its one usage const (file tail)
 
 /// STRIAENTRYHINT (SR9193): how many candidates the hint names after their count.
 pub const ENTRY_HINT_SHOWN: usize = 3;
@@ -14566,7 +14566,7 @@ impl Face {
         let x = (self.tc_split(l) + 4) as f32 + style.width(text) + ENTRY_HINT_GAP;
         let baseline = (l.message_y + l.message_h) as f32 - 4.0;
         let (w, h, order) = (c.w, c.h, po(c.order));
-        style.shape(&hint).paint(&mut c.px, w, h, w as usize * 4, order, x, baseline, view::TICK, (self.tc_split(l) as i32, l.w as i32));
+        style.shape(&elide_hint(style, &hint, l.w as f32 - x)).paint(&mut c.px, w, h, w as usize * 4, order, x, baseline, view::TICK, (self.tc_split(l) as i32, l.w as i32)); // STRIAENTRYUSAGE (SR9210): a hint wider than the row ends in an ellipsis (file tail)
     }
 }
 
@@ -14599,7 +14599,7 @@ mod striaentryhint_tests {
         assert_eq!(hint(&mut f, "size ").as_deref(), Some("2: A B"));
         let n = VIDEO_NAMES.len() + crate::nle_export::AUDIO_NAMES.len() + 1;
         assert!(hint(&mut f, "export ").is_some_and(|h| h.starts_with(&format!("{n}: "))));
-        assert!(ENTRY_USAGE.iter().all(|(v, _)| VERBS.contains(v)));
+        assert!(ENTRY_USAGE.iter().all(|(v, _)| VERBS.contains(v) || ["mark", "rtrim", "slip", "slide"].contains(v))); // STRIAENTRYUSAGE (SR9210): and the typed-only argument words
         f.entry = None;
         assert!(f.verb("tc x"));
         assert_eq!(f.last_error.take().as_deref(), Some("tc: unknown unit x (timecode / frames / seconds / off)"));
@@ -14879,5 +14879,114 @@ impl Face {
             }
         }
         Some(true)
+    }
+}
+
+// ---- STRIAENTRYUSAGE (LEDGER SR9210): every argument word's usage — its refusal and the hint read one row (named tail block) ----
+// SR9193's `ENTRY_USAGE` holds ONE row per word that takes an argument (goto, export, tc, size, kind, ease, mark, rtrim, slip,
+// slide, in, out); timeline_core's words read their const in `timeline_core::editor` (`SIZE_USAGE` ...), the face's `in` / `out`
+// read `IN_USAGE` / `OUT_USAGE` here. The refusals read the same row: a word the dispatch could not parse at all (bare or
+// malformed `mark`, `rtrim`, `slip`, `slide`, which the editor answers `None`) is `<word>: usage: <row>` (`Face::usage_refusal`;
+// a word with no row stays no face word); an argument the dispatch refused (`size` Policy / NoSource, `kind` / `ease` on a
+// selected transition, a bad timecode for `in` / `out` / `goto` / `slip` / `slide` / `rtrim`) gains `; usage: <row>` after its
+// reason (`Face::refusal_usage`, `usage_tail`); a state refusal (`mark out` past the in mark, nothing selected) is unchanged. The
+// hint paints at most to the row's right edge: a wider one ends in "…" (`elide_hint`). No undo step, no dirty, the kernel and the
+// editor's dispatch unchanged. Owed: NLE-ENTRY-USAGE-KERNEL.
+
+/// STRIAENTRYUSAGE (SR9210): `in`'s usage (bare `in` marks at the playhead, again clears).
+pub const IN_USAGE: &str = "in [<timecode|frames>]";
+/// STRIAENTRYUSAGE (SR9210): `out`'s usage (bare `out` marks at the playhead, again clears).
+pub const OUT_USAGE: &str = "out [<timecode|frames>]";
+/// STRIAENTRYUSAGE (SR9210): the end of a hint that does not fit the row.
+const ENTRY_ELLIPSIS: char = '…';
+
+/// STRIAENTRYUSAGE (SR9210): `; usage: <row>` for a word with an [`ENTRY_USAGE`] row, else empty.
+fn usage_tail(word: &str) -> String {
+    entry_usage(word).map_or(String::new(), |u| format!("; usage: {u}"))
+}
+
+/// STRIAENTRYUSAGE (SR9210): `s` when it is at most `w` px wide in `style`, else its longest head that fits with
+/// [`ENTRY_ELLIPSIS`] after it (the ellipsis alone when nothing does).
+fn elide_hint(style: &TextStyle, s: &str, w: f32) -> String {
+    if style.width(s) <= w {
+        return s.to_string();
+    }
+    let mut head: Vec<char> = s.chars().collect();
+    loop {
+        let t = format!("{}{ENTRY_ELLIPSIS}", head.iter().collect::<String>().trim_end());
+        if head.is_empty() || style.width(&t) <= w {
+            return t;
+        }
+        head.pop();
+    }
+}
+
+impl Face {
+    /// STRIAENTRYUSAGE (SR9210): the dispatch answered `None` for `v`: a first word with a usage row is refused with it
+    /// (`<word>: usage: <row>`, true); any other word is no face word (false, nothing set).
+    fn usage_refusal(&mut self, v: &str) -> bool {
+        let word = v.split_whitespace().next().unwrap_or("");
+        let Some(u) = entry_usage(word) else { return false };
+        self.last_error = Some(format!("{word}: usage: {u}"));
+        true
+    }
+    /// STRIAENTRYUSAGE (SR9210): the usage tail for the refusal `e` of `v`, only when `v` carries an argument and `e` is that
+    /// argument's: `size` (no such policy / source), `kind` / `ease` (a transition is selected, so the code or word was refused).
+    fn refusal_usage(&self, v: &str, e: &EditError) -> String {
+        let mut w = v.split_whitespace();
+        let (Some(word), true) = (w.next(), w.next().is_some()) else { return String::new() };
+        let mine = match word {
+            "size" => matches!(e, EditError::Policy | EditError::NoSource),
+            "kind" | "ease" => matches!(e, EditError::Transition) && self.state.selected_transition().is_some(),
+            _ => false,
+        };
+        if mine { usage_tail(word) } else { String::new() }
+    }
+}
+
+#[cfg(test)]
+mod striaentryusage_tests {
+    use super::*;
+
+    /// A bare or unparsed argument word is refused with its row; a refused argument gains the row after its reason; a state
+    /// refusal and a word with no row are unchanged; the hint reads the same rows; a wide hint ends in the ellipsis; nothing
+    /// commits.
+    #[test]
+    fn striaentryusage_refusals_and_rows() {
+        let (tl, src) = synth_fixture();
+        let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let before = f.state.timeline.clone();
+        for (v, want) in [("mark", "mark: usage: mark in|out|clear"), ("mark x", "mark: usage: mark in|out|clear"), ("rtrim", "rtrim: usage: rtrim in|out <delta>"), ("rtrim in", "rtrim: usage: rtrim in|out <delta>"), ("slip", "slip: usage: slip <delta>"), ("slide sideways", "slide: usage: slide <delta>")] {
+            assert!(f.verb(v), "{v}");
+            assert_eq!(f.last_error.take().as_deref(), Some(want), "{v}");
+        }
+        for v in ["slip+7", "tcx", "bogus"] {
+            assert!(!f.verb(v), "{v}");
+            assert_eq!(f.last_error.take(), None, "{v}");
+        }
+        assert!(f.verb("size Z fill"));
+        assert_eq!(f.last_error.take(), Some(format!("size Z fill: {}; usage: {}", EditError::NoSource, timeline_core::editor::SIZE_USAGE)));
+        assert!(f.verb("kind W007"));
+        assert_eq!(f.last_error.take(), Some(format!("kind W007: {}", EditError::Transition)), "nothing selected: no tail");
+        for (v, u) in [("in 1:2:3:4:5", IN_USAGE), ("goto x", "goto <timecode|frames>")] {
+            assert!(f.verb(v), "{v}");
+            let e = f.last_error.take().unwrap_or_default();
+            assert!(e.ends_with(&format!("; usage: {u}")), "{e}");
+        }
+        assert_eq!((&f.state.timeline, f.state.undo_depth()), (&before, 0));
+        for w in ["goto", "export", "tc", "size", "kind", "ease", "mark", "rtrim", "slip", "slide", "in", "out"] {
+            assert!(entry_usage(w).is_some_and(|u| u.starts_with(w)), "{w}");
+        }
+        f.entry = Some("mark".into());
+        f.entry_ed = EntryEd::default();
+        assert_eq!(f.entry_hint().as_deref(), Some("mark in|out|clear"));
+        f.entry = Some("rtrim in ".into());
+        assert_eq!(f.entry_hint().as_deref(), Some("rtrim in|out <delta>"));
+        let st = TextStyle::new(&["sans"], 11.0);
+        let s = "size [<reel> letterbox|fill|stretch|adopt]";
+        assert_eq!(elide_hint(&st, s, f32::MAX), s);
+        let half = st.width(s) / 2.0;
+        let e = elide_hint(&st, s, half);
+        assert!(e.ends_with(ENTRY_ELLIPSIS) && st.width(&e) <= half && s.starts_with(e.trim_end_matches(ENTRY_ELLIPSIS)), "{e}");
     }
 }

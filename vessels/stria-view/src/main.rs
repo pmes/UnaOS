@@ -776,7 +776,7 @@ mod transitionface_tests {
         let json = transition_json(&face);
         assert!(json.contains(r#""kind":"W021","ease":"linear""#), "{json}");
         assert_eq!(face.state.undo_depth(), 4);
-        assert_eq!(drive(&mut face, "kind:W008"), vec![format!("kind W008: {}", timeline_core::EditError::Transition)]);
+        assert_eq!(drive(&mut face, "kind:W008"), vec![format!("kind W008: {}; usage: {}", timeline_core::EditError::Transition, timeline_core::editor::KIND_USAGE)]); // STRIAENTRYUSAGE (SR9210): the refused code names its usage
     }
 }
 

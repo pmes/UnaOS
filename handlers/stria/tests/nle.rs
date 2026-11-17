@@ -1108,7 +1108,7 @@ fn nlesizepolicyui_face_size_button_cycles_through_the_verb() {
     }
     assert_eq!(face.state.undo_depth(), 4);
     assert!(face.verb("size B huge"));
-    assert_eq!(face.last_error.take().as_deref(), Some("size B huge: no such size policy (letterbox, fill, stretch, adopt)"));
+    assert_eq!(face.last_error.take().as_deref(), Some("size B huge: no such size policy (letterbox, fill, stretch, adopt); usage: size [<reel> letterbox|fill|stretch|adopt]")); // STRIAENTRYUSAGE (SR9210): the refused argument names its usage
 }
 
 // ── ADOPTPNG (LEDGER SR405): the PNG sequence honours Adopt (handlers.md §5 NLEPROBE-HDR's ADOPT-PNG) ─────────────────────
@@ -15182,7 +15182,7 @@ fn striagotomore_goto_relative() {
 
 /// `slip 00:00:00:01` is `slip 1`, `slide -00:00:00:01` is `slide -1`, `rtrim out -00:00:00:01` is `rtrim out -1` (a twin
 /// editor's integer words, the same timelines); `slip 00:00:00;01` off an NTSC base is refused by name and moves nothing;
-/// `slide sideways` stays no face word.
+/// `slide sideways` is refused with `slide`'s usage (STRIAENTRYUSAGE SR9210).
 #[test]
 fn striagotomore_amount_words_take_timecode() {
     let (mut face, mut twin, tl) = nle3eslipface_pair();
@@ -15202,7 +15202,7 @@ fn striagotomore_amount_words_take_timecode() {
     let e = face.last_error.take().unwrap_or_default();
     assert!(e.starts_with("slip: 00:00:00;01: `;` is drop-frame timecode"), "{e}");
     assert_eq!(face.state.timeline, mid, "a refused amount moves nothing");
-    assert!(!face.verb("slide sideways"));
+    assert!(face.verb("slide sideways")); assert_eq!(face.last_error.take().as_deref(), Some("slide: usage: slide <delta>")); // STRIAENTRYUSAGE (SR9210): a malformed amount names its usage
     assert_ne!(face.state.timeline, tl);
     println!("striagotomore: slip / slide / rtrim read a signed timecode");
 }
@@ -19754,4 +19754,34 @@ fn striatoptail_face_words_and_refusal() {
     }
     assert_eq!(face.state.timeline, tl0);
     println!("striatoptail: face top at 15 -> B[5,10)@15 on both tracks; at 10 -> {}", timeline_core::EditError::NoClip);
+}
+
+// ---- STRIAENTRYUSAGE (LEDGER SR9210): a bare argument word is refused with its usage; a wide hint stays on its row (named tail block) ----
+
+/// The entry line fires a bare `mark` and gets `mark`'s usage (not "not a face word"), nothing commits; on a narrow labelled
+/// face the hint of an open `size ` paints nothing outside the message row (it ends in the ellipsis at the row's edge).
+#[test]
+fn striaentryusage_bare_word_refused_with_usage() {
+    let mut f = nle5dkeyshelp_face(640, 480, true);
+    assert!(striagotomore_key(&mut f, "Ctrl+Return"));
+    assert!(striagotomore_text(&mut f, "mark"));
+    assert_eq!(f.entry_hint().as_deref(), Some(timeline_core::editor::MARK_USAGE));
+    assert!(striagotomore_key(&mut f, "Return"));
+    assert_eq!(f.last_error.take().as_deref(), Some("mark: usage: mark in|out|clear"));
+    assert_eq!((f.state.undo_depth(), f.dirty()), (0, false));
+    let mut n = nle5dkeyshelp_face(200, 160, true);
+    let closed = n.paint();
+    assert!(striagotomore_key(&mut n, "Ctrl+Return"));
+    assert!(striagotomore_text(&mut n, "size"));
+    assert!(n.entry_hint().is_some());
+    let open = n.paint();
+    let l = n.layout();
+    let row = (l.message_y as usize)..((l.message_y + l.message_h) as usize);
+    let stride = l.w as usize * 4;
+    for (y, (a, b)) in closed.chunks(stride).zip(open.chunks(stride)).enumerate() {
+        if !row.contains(&y) {
+            assert_eq!(a, b, "row {y} outside the message row is untouched");
+        }
+    }
+    println!("striaentryusage: bare mark -> its usage; a narrow face's hint stays on the message row");
 }

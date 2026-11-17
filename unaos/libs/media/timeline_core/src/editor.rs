@@ -7716,5 +7716,46 @@ impl EditorState {
             _ => return None,
         };
         Some(self.top_tail(edge, ripple))
+
+// ---- STRIAENTRYUSAGE (LEDGER SR9210): one usage const per argument word of the verb dispatch (named tail block) ----
+// Each word of [`EditorState::verb`] that takes an argument has ONE usage line here. The dispatch itself is unchanged (the
+// kernel Player links it and sends fixed words); the host face's usage table (`stria::nle_face` `ENTRY_USAGE`) reads these
+// consts for its entry hint and for the refusal of a bare, unparsed or refused argument. `<delta>` is signed ticks (the
+// host face also reads a signed timecode there).
+
+/// STRIAENTRYUSAGE (SR9210): `size`'s usage (bare `size` cycles the selected clip's reel; the words are [`crate::SizePolicy::ALL`]'s).
+pub const SIZE_USAGE: &str = "size [<reel> letterbox|fill|stretch|adopt]";
+/// STRIAENTRYUSAGE (SR9210): `kind`'s usage (bare `kind` steps the selected transition's kind).
+pub const KIND_USAGE: &str = "kind [D|W<nnn>]";
+/// STRIAENTRYUSAGE (SR9210): `ease`'s usage (bare `ease` steps; the words are [`crate::Ease::ALL`]'s).
+pub const EASE_USAGE: &str = "ease [linear|in|out|inout]";
+/// STRIAENTRYUSAGE (SR9210): `mark`'s usage (the words are [`MARK_WORDS`]).
+pub const MARK_USAGE: &str = "mark in|out|clear";
+/// STRIAENTRYUSAGE (SR9210): `rtrim`'s usage (the edge words are [`EDGE_WORDS`]).
+pub const RTRIM_USAGE: &str = "rtrim in|out <delta>";
+/// STRIAENTRYUSAGE (SR9210): `slip`'s usage.
+pub const SLIP_USAGE: &str = "slip <delta>";
+/// STRIAENTRYUSAGE (SR9210): `slide`'s usage.
+pub const SLIDE_USAGE: &str = "slide <delta>";
+
+#[cfg(test)]
+mod striaentryusage_tests {
+    use super::*;
+    use alloc::string::String;
+    use alloc::vec::Vec;
+
+    /// Each usage starts with its word and spells the model's own word lists, joined by `|`.
+    #[test]
+    fn striaentryusage_usage_names_the_words() {
+        let bar = |w: &[&str]| -> String { w.join("|") };
+        let sizes: Vec<&str> = crate::SizePolicy::ALL.iter().map(|p| p.name()).collect();
+        let eases: Vec<&str> = crate::Ease::ALL.iter().map(|e| e.name()).collect();
+        assert!(SIZE_USAGE.contains(&bar(&sizes)), "{SIZE_USAGE}");
+        assert!(EASE_USAGE.contains(&bar(&eases)), "{EASE_USAGE}");
+        assert_eq!(MARK_USAGE, alloc::format!("mark {}", bar(&MARK_WORDS)));
+        assert_eq!(RTRIM_USAGE, alloc::format!("rtrim {} <delta>", bar(&EDGE_WORDS)));
+        for (w, u) in [("size", SIZE_USAGE), ("kind", KIND_USAGE), ("ease", EASE_USAGE), ("mark", MARK_USAGE), ("rtrim", RTRIM_USAGE), ("slip", SLIP_USAGE), ("slide", SLIDE_USAGE)] {
+            assert!(u.starts_with(&alloc::format!("{w} ")), "{u}");
+        }
     }
 }
