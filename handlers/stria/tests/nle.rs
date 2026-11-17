@@ -4558,3 +4558,75 @@ fn striagaplist_verb() {
     assert_eq!((face.state.timeline.clone(), face.state.undo_depth(), face.dirty()), (tl0, 0, false));
     println!("striagaplist: VERBS[{}] = gap-list", pos("gap-list").unwrap_or(0));
 }
+
+// ---- STRIAGAPLISTALL (LEDGER SR9536): gap-list all, every track's gaps (named tail block) ----
+
+/// With V1's gaps 10..15 and 25..32 and A1's 20..25 (synth fixture, V1 clip 1 at 15, clip 2 at 32, fps 25) `gap-list
+/// all` lists all three in track order, then time order; no undo step, not dirty, the playhead, selection and timeline
+/// unchanged; the bare word on the same face still writes the gap words' track's note byte for byte.
+#[test]
+fn striagaplistall_notes() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (mut tl0, src) = synth_fixture();
+    tl0.tracks[0].clips[1].at = 15;
+    tl0.tracks[0].clips[2].at = 32;
+    let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.seek(28);
+    assert!(face.verb("gap-list all"));
+    assert_eq!(face.last_error.take(), None);
+    assert_eq!(face.note.as_deref(), Some("gap-list all: 3 gaps: V1 00:00:00:10 for 00:00:00:05, V1 00:00:01:00 for 00:00:00:07, A1 00:00:00:20 for 00:00:00:05"));
+    assert_eq!((face.state.playhead, face.state.undo_depth(), face.dirty(), face.state.selection), (28, 0, false, None));
+    assert_eq!(face.state.timeline, tl0);
+    assert!(face.verb("gap-list"));
+    assert_eq!(face.note.as_deref(), Some("gap-list V1: 2 gaps: 00:00:00:10 for 00:00:00:05, 00:00:01:00 for 00:00:00:07"));
+    println!("striagaplistall: {:?}", face.note);
+}
+
+/// Seven V1 gaps (V1 rebuilt as eight copies of clip 0, ten frames each, every 15) and A1's one: one cap across every
+/// track, the first six listed then `, and 2 more`.
+#[test]
+fn striagaplistall_more() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (mut tl0, src) = synth_fixture();
+    let c0 = tl0.tracks[0].clips[0].clone();
+    tl0.tracks[0].clips = (0..8).map(|i| { let mut c = c0.clone(); c.at = i * 15; c }).collect();
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    assert!(face.verb("gap-list all"));
+    assert_eq!(face.last_error.take(), None);
+    assert_eq!(face.note.as_deref(), Some("gap-list all: 8 gaps: V1 00:00:00:10 for 00:00:00:05, V1 00:00:01:00 for 00:00:00:05, V1 00:00:01:15 for 00:00:00:05, V1 00:00:02:05 for 00:00:00:05, V1 00:00:02:20 for 00:00:00:05, V1 00:00:03:10 for 00:00:00:05, and 2 more"));
+    println!("striagaplistall: {:?}", face.note);
+}
+
+/// No gap on any track is a note; no track refuses as the bare word does; an audio-only timeline lists its audio gap
+/// (the bare word refuses there); any other argument is refused and the word is taken; at a time base that is not
+/// `1/fps` the note writes ticks.
+#[test]
+fn striagaplistall_refusals() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (mut tl0, src) = synth_fixture();
+    tl0.tracks[0].clips.truncate(2);
+    tl0.tracks[1].clips.truncate(2);
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    assert!(face.verb("gap-list all"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("gap-list all: no gap")));
+    let (mut tl0, src) = synth_fixture();
+    tl0.tracks.clear();
+    let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    assert!(face.verb("gap-list all"));
+    assert_eq!(face.last_error.take(), Some(format!("gap-list: {}", timeline_core::EditError::NoTrack)));
+    assert_eq!((face.state.timeline.clone(), face.state.undo_depth()), (tl0, 0));
+    let (mut tl0, src) = synth_fixture();
+    tl0.tracks.remove(0);
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    assert!(face.verb("gap-list all"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("gap-list all: 1 gap: A1 00:00:00:20 for 00:00:00:05")));
+    assert!(face.verb("gap-list foo"));
+    assert_eq!(face.last_error.take().as_deref(), Some("gap-list: 'foo' is not all"));
+    let (mut tl0, src) = synth_fixture();
+    tl0.tb.num = 1001;
+    tl0.tb.den = 30000;
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    assert!(face.verb("gap-list all"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("gap-list all: 2 gaps: V1 20 for 5 ticks, A1 20 for 5 ticks")));
+    println!("striagaplistall: no gap, no track, audio only, refused, ticks");
+}

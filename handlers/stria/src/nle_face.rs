@@ -3188,7 +3188,7 @@ impl Face {
 impl Face {
     /// STRIAGAPWORDSKEYS: a gap word through the one dispatch, its span on the note; `None` for any other word.
     fn gap_word(&mut self, v: &str) -> Option<bool> {
-        if v == "gap-list" { return Some(self.gap_list_word(v)); } if matches!(v, "gap-longest" | "gap-shortest") { return Some(self.gap_longest_word(v)); } if !matches!(v, "gap-prev" | "gap-next" | "gap-select" | "gap-close" | "gap-close-all" | "gap-close-tracks" | "gap-close-sync") { // STRIAGAPLIST (SR9515): `gap-list` through the gap words' one dispatch (file tail); STRIAGAPSHORTEST (SR9499): `gap-shortest` too, the word as the parameter; STRIAGAPLONGEST (SR9476): `gap-longest` through the gap words' one dispatch (file tail)
+        if let Some(a) = v.strip_prefix("gap-list ") { return Some(self.gap_list_arg_word(a.trim())); } if v == "gap-list" { return Some(self.gap_list_word(v)); } if matches!(v, "gap-longest" | "gap-shortest") { return Some(self.gap_longest_word(v)); } if !matches!(v, "gap-prev" | "gap-next" | "gap-select" | "gap-close" | "gap-close-all" | "gap-close-tracks" | "gap-close-sync") { // STRIAGAPLISTALL (SR9536): `gap-list all` and a refused argument (file tail); STRIAGAPLIST (SR9515): `gap-list` through the gap words' one dispatch (file tail); STRIAGAPSHORTEST (SR9499): `gap-shortest` too, the word as the parameter; STRIAGAPLONGEST (SR9476): `gap-longest` through the gap words' one dispatch (file tail)
             return None;
         }
         let before = self.state.gap_here(); let n = self.state.gap_count(); let (gn, gm) = self.state.gap_tally(); let sync = self.state.timeline.common_gaps(); let (sn, st) = (sync.len(), sync.iter().map(|(a, b)| b - a).sum::<i64>()); // STRIAGAPCLOSESYNC (SR9375): the spans and ticks `gap-close-sync` will close (file tail); STRIAGAPCLOSETRACKS (SR9351): the gaps and tracks `gap-close-tracks` will close (file tail); STRIAGAPCLOSEALL (SR9329): the gaps `gap-close-all` will close (file tail)
@@ -3419,6 +3419,19 @@ impl Face {
 /// STRIAGAPLIST: the most gaps `gap-list` writes out; the rest are counted `, and <k> more`.
 const GAP_LIST_MAX: usize = 6;
 
+/// STRIAGAPLIST / STRIAGAPLISTALL (SR9536): the gap-list wording, ONE fn for the track note and the all note:
+/// `<head>: <n> gap(s): <prefix><start> for <length>, ...` (the first `GAP_LIST_MAX`, then `, and <k> more`), or
+/// `<head>: no gap`.
+fn gap_list_note(tl: &Timeline, head: &str, gaps: &[(String, i64, i64)]) -> String {
+    let n = gaps.len();
+    if n == 0 {
+        return format!("{head}: no gap");
+    }
+    let items: Vec<String> = gaps.iter().take(GAP_LIST_MAX).map(|(p, a, b)| format!("{p}{} for {}", gaps_at(tl.fps(), *a), gaps_len(tl, b - a))).collect();
+    let more = if n > GAP_LIST_MAX { format!(", and {} more", n - GAP_LIST_MAX) } else { String::new() };
+    format!("{head}: {n} gap{}: {}{more}", if n == 1 { "" } else { "s" }, items.join(", "))
+}
+
 impl Face {
     /// STRIAGAPLIST: `gap-list`: the gap words' track's gaps (`Timeline::track_gaps`) in time order, each `<start> for
     /// <length>` (`gaps_at` / `gaps_len`), read-only; no gap is a note, no track refuses as the gap words do.
@@ -3426,20 +3439,51 @@ impl Face {
         match self.state.gap_words_track() {
             Ok(t) => {
                 let tl = &self.state.timeline;
-                let (gaps, label) = (tl.track_gaps(t), gaps_note_label(tl, t));
-                let n = gaps.len();
-                let note = if n == 0 {
-                    format!("{v} {label}: no gap")
-                } else {
-                    let items: Vec<String> = gaps.iter().take(GAP_LIST_MAX).map(|&(a, b)| format!("{} for {}", gaps_at(tl.fps(), a), gaps_len(tl, b - a))).collect();
-                    let more = if n > GAP_LIST_MAX { format!(", and {} more", n - GAP_LIST_MAX) } else { String::new() };
-                    format!("{v} {label}: {n} gap{}: {}{more}", if n == 1 { "" } else { "s" }, items.join(", "))
-                };
+                let gaps: Vec<(String, i64, i64)> = tl.track_gaps(t).into_iter().map(|(a, b)| (String::new(), a, b)).collect(); // STRIAGAPLISTALL (SR9536): the wording lifted into `gap_list_note`
+                let note = gap_list_note(tl, &format!("{v} {}", gaps_note_label(tl, t)), &gaps);
                 self.last_error = None;
                 self.note = Some(note);
             }
             Err(e) => self.last_error = Some(format!("{v}: {e}")),
         }
+        true
+    }
+}
+
+// ---- STRIAGAPLISTALL (LEDGER SR9536): gap-list all, every track's gaps (named tail block) ----
+// `gap-list all` (taken by the gap words' one dispatch `gap_word`, the argument form on its first line) lists the gaps
+// of EVERY track in track order, each track's in time order off the ONE walk `Timeline::track_gaps`, each `<label>
+// <start> for <length>` through the parent's lifted wording `gap_list_note`: `gap-list all: 3 gaps: V1 00:00:00:10 for
+// 00:00:00:05, V1 00:00:01:00 for 00:00:00:07, A1 00:00:00:20 for 00:00:00:05`. One cap across every track: more than
+// `GAP_LIST_MAX` list the first six then `, and <k> more`. No gap anywhere notes `gap-list all: no gap`; a timeline with
+// no track refuses `gap-list: <EditError::NoTrack>`; an empty argument is the bare word; any other argument refuses
+// `gap-list: '<arg>' is not all`. A view word: no seek, no commit, no undo step, not dirty.
+
+impl Face {
+    /// STRIAGAPLISTALL: `gap-list <arg>`: `all` lists every track's gaps in track order through `gap_list_note`; an
+    /// empty argument is the bare word; any other argument is refused. Read-only.
+    fn gap_list_arg_word(&mut self, arg: &str) -> bool {
+        if arg.is_empty() {
+            return self.gap_list_word("gap-list");
+        }
+        if arg != "all" {
+            self.last_error = Some(format!("gap-list: '{arg}' is not all"));
+            return true;
+        }
+        let tl = &self.state.timeline;
+        if tl.tracks.is_empty() {
+            self.last_error = Some(format!("gap-list: {}", EditError::NoTrack));
+            return true;
+        }
+        let gaps: Vec<(String, i64, i64)> = (0..tl.tracks.len())
+            .flat_map(|t| {
+                let p = format!("{} ", gaps_note_label(tl, t));
+                tl.track_gaps(t).into_iter().map(move |(a, b)| (p.clone(), a, b))
+            })
+            .collect();
+        let note = gap_list_note(tl, "gap-list all", &gaps);
+        self.last_error = None;
+        self.note = Some(note);
         true
     }
 }

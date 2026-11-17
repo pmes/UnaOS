@@ -185,7 +185,7 @@ fn token(face: &Face, tok: &str) -> Option<Vec<SMessage>> {
         }
         ["wheel", n] => SMessage::BrowserScroll(0.0, -nle_face::WHEEL_STEP * px(n)?, 0),
         [v] if nle_face::VERBS.contains(v) => SMessage::Input { target: SURFACE.into(), text: v.to_string() },
-        [w @ ("kind" | "ease" | "opacity" | "opacity-key" | "gaps"), arg] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {arg}") }, // STRIAGAPSNOTEALL (SR9437): `gaps:all`; STRIAOPACITYKEYSFACE (SR9085): `opacity-key:40`; STRIAOPACITYFACE (SR898): `opacity:50`; NLETRANSITIONFACE (SR691): `kind:W007`, `ease:in`
+        [w @ ("kind" | "ease" | "opacity" | "opacity-key" | "gaps" | "gap-list"), arg] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {arg}") }, // STRIAGAPLISTALL (SR9536): `gap-list:all`; STRIAGAPSNOTEALL (SR9437): `gaps:all`; STRIAOPACITYKEYSFACE (SR9085): `opacity-key:40`; STRIAOPACITYFACE (SR898): `opacity:50`; NLETRANSITIONFACE (SR691): `kind:W007`, `ease:in`
         [v @ ("gap-select" | "gap-close" | "gap-next" | "gap-prev")] => SMessage::Input { target: SURFACE.into(), text: v.to_string() }, // STRIAGAPWORDS (SR9289): the gap words, no button
         ["help"] => SMessage::Input { target: SURFACE.into(), text: "help".into() }, // NLE5DKEYSHELP (SR744) / NLE5DKEYSHELPBUTTON (SR765): the keys help word and button
         _ => return None,
@@ -1202,5 +1202,23 @@ mod striagaplist_tests {
         assert_eq!(face.message_text().as_deref(), Some("gap-list V1: 1 gap: 00:00:00:20 for 00:00:00:05"));
         assert_eq!((face.state.playhead, face.state.undo_depth(), face.state.timeline == tl), (0, 0, true));
         println!("striagaplist: {:?}", face.message_text());
+    }
+}
+// ---- STRIAGAPLISTALL (LEDGER SR9536): the gap-list:all token (named tail block) ----
+#[cfg(test)]
+mod striagaplistall_tests {
+    use super::*;
+
+    /// `gap-list:all` rides the arg arm to `gap-list all`: the message lists the synth fixture's V1 and A1 gaps 20..25 in
+    /// track order, with the undo depth and the timeline unchanged.
+    #[test]
+    fn striagaplistall_token() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
+        let errors = drive(&mut face, "gap-list:all");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.message_text().as_deref(), Some("gap-list all: 2 gaps: V1 00:00:00:20 for 00:00:00:05, A1 00:00:00:20 for 00:00:00:05"));
+        assert_eq!((face.state.undo_depth(), face.state.timeline == tl), (0, true));
+        println!("striagaplistall: {:?}", face.message_text());
     }
 }
