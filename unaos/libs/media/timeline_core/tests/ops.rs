@@ -7837,4 +7837,26 @@ fn striagapclosetracks_verb_one_undo_step() {
     assert!(st.undo());
     assert_eq!((st.timeline.clone(), st.undo_depth()), (tl, 0));
     println!("striagapclosetracks: gap-close-tracks one undo step, undo restores");
+// ---- STRIACHANGEDNOTE (LEDGER SR9360): how many tracks differ between two timelines (named tail block) ----
+
+/// `Timeline::tracks_differing` on `base()` (V1: A[0,10)@0, B[20,30)@10; A1 empty): equal is 0; a split on V1 is 1; that
+/// split and a clip on A1 is 2; an added track is 1; a mark alone is 0 while `first_difference` still names its tick 7;
+/// each one the same both ways.
+#[test]
+fn striachangednote_tracks_differing() {
+    let (tl, a, _) = base();
+    assert_eq!(tl.tracks_differing(&tl.clone()), 0);
+    let split = tl.split(0, 5).unwrap();
+    let mut both = split.clone();
+    both.tracks[1].clips = vec![Clip::new(a, 0, 10, 0)];
+    let mut more = tl.clone();
+    more.add_track(Kind::Video);
+    let marked = tl.set_marks((Some(7), None)).unwrap();
+    let cases = [(split, 1), (both, 2), (more, 1), (marked.clone(), 0)];
+    for (i, (other, want)) in cases.iter().enumerate() {
+        assert_eq!(tl.tracks_differing(other), *want, "case {i}");
+        assert_eq!(other.tracks_differing(&tl), *want, "case {i} reversed");
+    }
+    assert_eq!(tl.first_difference(&marked), Some(7));
+    println!("striachangednote: tracks_differing equal 0, split 1, split + A1 2, track 1, mark 0");
 }

@@ -7230,13 +7230,7 @@ impl Timeline {
         let mut best: Option<i64> = None;
         let mut take = |t: i64| best = Some(best.map_or(t, |b: i64| b.min(t)));
         for (x, y) in self.tracks.iter().zip(other.tracks.iter()) {
-            if x.kind != y.kind {
-                return Some(0);
-            }
-            if let Some(t) = first_clip_difference(&x.clips, &y.clips) {
-                take(t);
-            }
-            if let Some(t) = first_at_difference(&x.transitions, &y.transitions, |r| r.at) {
+            if let Some(t) = track_first_difference(x, y) {
                 take(t);
             }
         }
@@ -7250,6 +7244,17 @@ impl Timeline {
         }
         Some(best.unwrap_or(0))
     }
+}
+
+/// STRIAGOTOEDIT / STRIACHANGEDNOTE (SR9360 lift): THE per-track comparison: a kind that differs is 0, else the first tick
+/// the clips or the transitions differ (`None` when the two tracks are equal on all three).
+fn track_first_difference(x: &Track, y: &Track) -> Option<i64> {
+    if x.kind != y.kind {
+        return Some(0);
+    }
+    let c = first_clip_difference(&x.clips, &y.clips);
+    let r = first_at_difference(&x.transitions, &y.transitions, |r| r.at);
+    [c, r].into_iter().flatten().min()
 }
 
 /// STRIAGOTOEDIT: the first tick two sorted clip lists differ, paired by index (`None` when equal).
@@ -7709,5 +7714,16 @@ impl Timeline {
             }
         }
         Ok(())
+
+// ---- STRIACHANGEDNOTE (LEDGER SR9360): how many tracks differ between two timelines (named tail block) ----
+// [`Timeline::tracks_differing`] counts the tracks the parent's per-track comparison (`track_first_difference`) finds
+// unequal, plus every track on one side only; differences that are not per track (sources, time base, marks, audio
+// crossfades) count none. The face word `changed` words it beside [`Timeline::first_difference`].
+
+impl Timeline {
+    /// STRIACHANGEDNOTE: how many tracks differ between `self` and `other` (0 when every track is equal).
+    pub fn tracks_differing(&self, other: &Timeline) -> usize {
+        let paired = self.tracks.iter().zip(other.tracks.iter()).filter(|(x, y)| track_first_difference(x, y).is_some()).count();
+        paired + self.tracks.len().abs_diff(other.tracks.len())
     }
 }

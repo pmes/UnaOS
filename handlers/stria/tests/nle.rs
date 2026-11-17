@@ -23133,7 +23133,7 @@ fn striatrackclear_face_clears_the_selected_track() {
 fn striagotosaved_face_note_and_refusal() {
     use stria::nle_face::{EditorState, Face, PixelOrder, VERBS, synth_fixture};
     let pos = |w: &str| VERBS.iter().position(|v| *v == w);
-    assert!(pos("goto-saved").is_some_and(|i| Some(i + 1) == pos("help") && Some(i) > pos("goto-redo")));
+    assert!(pos("goto-saved").is_some_and(|i| Some(i) < pos("help") && Some(i) > pos("goto-redo"))); // STRIACHANGEDNOTE (SR9360): changed now sits between goto-saved and help
     let (tl0, src) = synth_fixture();
     let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
     let refusal = Some(format!("goto-saved: {}", timeline_core::EditError::UnchangedSinceSave));
@@ -23621,4 +23621,31 @@ fn striamarkeredge_face_words_seek_the_edges() {
     assert_eq!(f.state.playhead, 0);
     assert_eq!(f.last_error.take().as_deref(), Some("marker-last: marker past the end at 00:00:02:00"));
     println!("striamarkeredge: marker-first -> A at 12, marker-last -> B at 20 (Late at 50 past the end); refusals word why");
+// ---- STRIACHANGEDNOTE (LEDGER SR9360): `changed` on the face and its note (named tail block) ----
+/// `changed` is the VERBS word right before `help`, after `goto-saved`; a fresh face notes `changed: nothing since the
+/// save`; after a split at 16 and a seek to 0 it notes `changed: 1 track differs, first at 00:00:00:16 (tick 16)` at 25
+/// fps, and the playhead, the dirty reading and the undo depth do not move; the split undone notes nothing again.
+#[test]
+fn striachangednote_face_note() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, VERBS, synth_fixture};
+    let pos = |w: &str| VERBS.iter().position(|v| *v == w);
+    assert!(pos("changed").is_some_and(|i| Some(i + 1) == pos("help") && Some(i) > pos("goto-saved")));
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    assert!(face.verb("changed"));
+    assert_eq!((face.last_error.take(), face.message_text().as_deref()), (None, Some("changed: nothing since the save")));
+    face.state.select(0, 1).unwrap();
+    face.state.seek(16);
+    assert!(face.verb("split"));
+    assert_eq!(face.last_error.take(), None);
+    face.state.seek(0);
+    let depth = face.state.undo_depth();
+    assert!(face.verb("changed"));
+    assert_eq!((face.last_error.take(), face.message_text().as_deref()), (None, Some("changed: 1 track differs, first at 00:00:00:16 (tick 16)")));
+    assert_eq!((face.state.playhead, face.dirty(), face.state.undo_depth()), (0, true, depth));
+    assert!(face.verb("undo"));
+    assert!(face.verb("changed"));
+    assert_eq!(face.message_text().as_deref(), Some("changed: nothing since the save"));
+    assert!(!face.dirty());
+    println!("striachangednote: split at 16, changed -> {:?}", face.note);
 }
