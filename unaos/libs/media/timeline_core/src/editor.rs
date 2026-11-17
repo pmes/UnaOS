@@ -7510,7 +7510,7 @@ impl EditorState {
 // is the clip itself with a new `at` (`Clip { at, ..c }`: gain, fades, opacity and its keys, every field carried, none
 // listed). They are laid through SR896's ONE walk `Timeline::paste_as` (THE `place` road): `dup` never overwrites
 // (`EditError::Overlap` when anything sits there), `dup-ripple` inserts (each target track ripples); ONE commit, all or
-// nothing. Transitions are not copied (the walk lays clips only). The copies become the set, the copy of the primary
+// nothing. Outer-edge transitions are not copied (STRIACLIPDUPMORE SR9230 copies the inner joins). The copies become the set, the copy of the primary
 // the primary; the playhead and the clipboard do not move. Refused by name, the state unchanged: nothing selected
 // `EditError::NoClip`, and whatever the walk refuses.
 impl EditorState {
@@ -7524,7 +7524,7 @@ impl EditorState {
         let last = items.iter().map(|e| e.2.end()).max().ok_or(EditError::NoClip)?;
         let delta = last - first;
         let items: Vec<(usize, crate::Kind, Clip)> = items.iter().map(|&(t, k, c)| (t, k, Clip { at: c.at + delta, ..c })).collect();
-        let tl = self.timeline.paste_as(&items, mode)?;
+        let tl = self.dup_joins(self.timeline.paste_as(&items, mode)?, &picks, delta)?; // STRIACLIPDUPMORE (SR9230): the joins between copied neighbours ride along (file tail)
         self.commit(tl)?;
         self.set.clear();
         let mut lead = None;
@@ -7619,7 +7619,7 @@ mod striaclipdup_tests {
         assert_eq!(st.verb("dup"), Some(Err(EditError::Overlap)), "A 23..33 sits at 25");
         assert_eq!(st.verb("dup-ripple"), Some(Ok(())));
         assert_eq!(st.timeline.tracks[0].clips, alloc::vec![Clip::new(a, 13, 23, 0), Clip::new(b, 0, 10, 10), Clip::new(a, 13, 23, 20), Clip::new(b, 0, 10, 30), Clip::new(a, 23, 33, 45)]);
-        assert_eq!(st.timeline.tracks[0].transitions, tl0.tracks[0].transitions, "the transition is not copied");
+        assert_eq!(st.timeline.tracks[0].transitions, alloc::vec![tl0.tracks[0].transitions[0], Transition { at: 30, ..tl0.tracks[0].transitions[0] }], "the joining transition is copied");
         assert_eq!(st.timeline.tracks[1], tl0.tracks[1], "only the set's track ripples");
         assert_eq!((st.selection, st.set.clone(), st.undo_depth()), (Some((0, 2)), alloc::vec![(0, 2), (0, 3)], 1));
         assert_eq!(st.verb("undo"), Some(Ok(())));
@@ -8228,5 +8228,130 @@ impl EditorState {
             _ => return None,
         };
         Some(self.extend(edge))
+
+// ---- STRIACLIPDUPMORE (LEDGER SR9230): a dup carries the joins between its copied neighbours (named tail block) ----
+// A transition or an explicit audio crossfade on a cut BETWEEN two set neighbours (butted on one track, both in the set)
+// is laid again on the copies' cut, `cut + delta` (the copies keep the set's layout, so that cut is a cut again), through
+// the model's own add ops on the pasted value before the ONE commit: `put_transition` (THE body of both add ops, every
+// field carried: kind, dur, ease, want) and `add_audio_xfade` (track, dur, curve). The implied crossfade (NLE3b's
+// pairing) re-derives itself from the copies. A join on the set's outer edge (from / to black, or a cut whose other clip
+// is not in the set) is not copied. A join the model refuses on the copy refuses the whole word by name, nothing changed.
+impl EditorState {
+    /// The pasted value `tl` with each join between two copied neighbours of `picks` (indices into `self.timeline`, the
+    /// value before the paste) laid again on the copies' cut, `delta` later.
+    fn dup_joins(&self, mut tl: Timeline, picks: &[(usize, usize)], delta: i64) -> Result<Timeline, EditError> {
+        for &(t, i) in picks {
+            if !picks.contains(&(t, i + 1)) {
+                continue;
+            }
+            let Some(tr) = self.timeline.tracks.get(t) else { continue };
+            let (Some(o), Some(n)) = (tr.clips.get(i), tr.clips.get(i + 1)) else { continue };
+            if o.end() != n.at {
+                continue;
+            }
+            let cut = n.at;
+            if let Some(x) = tr.transitions.iter().find(|x| x.at == cut && !x.from_black && !x.to_black) {
+                tl = tl.put_transition(t, Transition { at: cut + delta, ..*x })?;
+            }
+            if let Some(x) = self.timeline.audio_xfades.iter().find(|x| x.track == t && x.at == cut) {
+                tl = tl.add_audio_xfade(t, cut + delta, x.dur, x.curve)?;
+            }
+        }
+        Ok(tl)
+    }
+}
+
+#[cfg(test)]
+mod striaclipdupmore_tests {
+    use super::*;
+    use crate::{Curve, Ease, Kind, SourceId, TransitionKind};
+
+    /// SR854's fixture: A 13..23 at 0, B 0..10 at 10, A 23..33 at 25 on V1 and on A1.
+    fn state() -> EditorState {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        let b = tl.add_source("B", 50);
+        tl.add_track(Kind::Video);
+        tl.add_track(Kind::Audio);
+        for t in 0..2 {
+            tl.tracks[t].clips = alloc::vec![Clip::new(a, 13, 23, 0), Clip::new(b, 0, 10, 10), Clip::new(a, 23, 33, 25)];
+        }
+        EditorState::new(tl)
+    }
+
+    /// The same with each track cut to A 13..23 at 0, B 0..10 at 10 (nothing after the pair).
+    fn pair() -> EditorState {
+        let mut st = state();
+        for t in 0..2 {
+            st.timeline.tracks[t].clips.truncate(2);
+        }
+        st
+    }
+
+    #[test]
+    fn striaclipdupmore_dup_copies_the_joining_transition() {
+        let mut st = pair();
+        st.timeline = st.timeline.add_transition(0, 10, TransitionKind::Dissolve, 2).unwrap();
+        st.timeline.tracks[0].transitions[0].ease = Ease::In;
+        st.timeline.tracks[0].transitions[0].want = Some(4);
+        let tl0 = st.timeline.clone();
+        let x = tl0.tracks[0].transitions[0];
+        st.select_many(&[(0, 0), (0, 1)], false);
+        assert_eq!(st.verb("dup"), Some(Ok(())));
+        assert_eq!(st.timeline.tracks[0].clips[2..], [Clip::new(SourceId(0), 13, 23, 20), Clip::new(SourceId(1), 0, 10, 30)]);
+        assert_eq!(st.timeline.tracks[0].transitions, alloc::vec![x, Transition { at: 30, ..x }], "every field carried");
+        assert_eq!(st.undo_depth(), 1);
+        assert_eq!(st.verb("undo"), Some(Ok(())));
+        assert_eq!(st.timeline, tl0, "one undo");
+    }
+
+    #[test]
+    fn striaclipdupmore_outer_edge_not_copied() {
+        let mut st = pair();
+        st.timeline = st.timeline.add_transition(0, 10, TransitionKind::Dissolve, 2).unwrap();
+        let tl0 = st.timeline.clone();
+        st.select(0, 1).unwrap();
+        assert_eq!(st.verb("dup"), Some(Ok(())));
+        assert_eq!(st.timeline.tracks[0].clips[2], Clip::new(SourceId(1), 0, 10, 20));
+        assert_eq!(st.timeline.tracks[0].transitions, tl0.tracks[0].transitions, "a join to a clip outside the set stays alone");
+    }
+
+    #[test]
+    fn striaclipdupmore_audio_xfade_copied() {
+        let mut st = pair();
+        st.timeline = st.timeline.add_audio_xfade(1, 10, 2, Curve::EqualPower).unwrap();
+        st.select_many(&[(1, 0), (1, 1)], false);
+        assert_eq!(st.verb("dup"), Some(Ok(())));
+        let at: Vec<(usize, i64, i64, Curve)> = st.timeline.audio_xfades.iter().map(|x| (x.track, x.at, x.dur, x.curve)).collect();
+        assert_eq!(at, alloc::vec![(1, 10, 2, Curve::EqualPower), (1, 30, 2, Curve::EqualPower)]);
+        assert_eq!(st.undo_depth(), 1);
+    }
+
+    #[test]
+    fn striaclipdupmore_dup_ripple_copies_the_join() {
+        let mut st = state();
+        st.timeline = st.timeline.add_audio_xfade(1, 10, 2, Curve::EqualPower).unwrap();
+        let tl0 = st.timeline.clone();
+        st.select_many(&[(1, 0), (1, 1)], false);
+        assert_eq!(st.verb("dup-ripple"), Some(Ok(())));
+        assert_eq!(st.timeline.tracks[1].clips[4], Clip::new(SourceId(0), 23, 33, 45), "the track ripples");
+        let at: Vec<(usize, i64)> = st.timeline.audio_xfades.iter().map(|x| (x.track, x.at)).collect();
+        assert_eq!(at, alloc::vec![(1, 10), (1, 30)]);
+        assert_eq!(st.verb("undo"), Some(Ok(())));
+        assert_eq!(st.timeline, tl0);
+    }
+
+    /// A1 holds A 39..49 ending at 30 (a handle of 1) and B starting at 30: the copied V1 dissolve at 30 pairs with that
+    /// audio cut (NLE3b) and its 2 ticks do not fit the handle, so the model refuses the join and the word with it.
+    #[test]
+    fn striaclipdupmore_refused_copy_refuses_the_word() {
+        let mut st = pair();
+        let (a, b) = (SourceId(0), SourceId(1));
+        st.timeline.tracks[1].clips = alloc::vec![Clip::new(a, 39, 49, 20), Clip::new(b, 0, 10, 30)];
+        st.timeline = st.timeline.add_transition(0, 10, TransitionKind::Dissolve, 2).unwrap();
+        let tl0 = st.timeline.clone();
+        st.select_many(&[(0, 0), (0, 1)], false);
+        assert_eq!(st.verb("dup"), Some(Err(EditError::Handle)));
+        assert_eq!((st.timeline == tl0, st.undo_depth()), (true, 0));
     }
 }

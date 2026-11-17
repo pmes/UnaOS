@@ -20359,4 +20359,36 @@ fn striatoptailkeys_keys_fire_the_words_and_help_names_them() {
     assert_eq!(face.last_error.take(), Some(format!("extend-in: {}", timeline_core::EditError::NoClip)));
     assert_eq!(face.state.timeline, tl0);
     println!("striatoptailkeys: six Alt chords == their words, help rows carry them; Alt+y with nothing selected -> {}", timeline_core::EditError::NoClip);
+
+// ---- STRIACLIPDUPMORE (LEDGER SR9230): the dup words as chords (named tail block) ----
+
+/// The four chord rows: each name bound once, each action a VERBS word with a HELP phrase that is not the word, and the
+/// help row of each action lists its Ctrl and Meta chords.
+#[test]
+fn striaclipdupmore_keys_rows_and_help() {
+    let chords = [("Ctrl+d", "Meta+d", "dup"), ("Ctrl+Shift+D", "Meta+Shift+D", "dup-ripple")];
+    let rows = help_rows();
+    for (c, m, w) in chords {
+        assert!(KEYS.contains(&(c, w)) && KEYS.contains(&(m, w)), "{w}");
+        assert_eq!(KEYS.iter().filter(|(k, _)| *k == c || *k == m).count(), 2, "{w}: a chord bound twice");
+        assert!(VERBS.contains(&w), "{w}");
+        assert!(HELP.iter().any(|(a, p)| *a == w && *p != w), "{w}: a phrase, not the word");
+        let row = rows.iter().find(|r| r.1 == help_phrase(w)).expect("a help row");
+        assert!(row.0.split(" / ").any(|k| k == c) && row.0.split(" / ").any(|k| k == m), "{:?}", row.0);
+    }
+    println!("striaclipdupmore: help rows={} keys={}", rows.len(), KEYS.len());
+}
+
+/// `Ctrl+d` (a `BrowserKey`) duplicates the selected clip right after it as ONE undo step, no error on the message line.
+#[test]
+fn striaclipdupmore_ctrl_d_dups_one_undo() {
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl.clone(), src);
+    face.state.select(0, 2).unwrap();
+    assert!(face.on(&bandy::SMessage::BrowserKey("Ctrl+d".into())));
+    assert_eq!(face.state.timeline.tracks[0].clips[3], Clip::new(SourceId(0), 23, 33, 35));
+    assert_eq!((face.state.undo_depth(), face.last_error.clone()), (1, None));
+    assert!(face.verb("undo"));
+    assert_eq!(face.state.timeline, tl);
+    println!("striaclipdupmore: Ctrl+d dup of A 23..33 at 25 -> at 35, one undo");
 }
