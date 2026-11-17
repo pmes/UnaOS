@@ -198,7 +198,7 @@ fn token(face: &Face, tok: &str) -> Option<Vec<SMessage>> {
         ["wheel", n] => SMessage::BrowserScroll(0.0, -nle_face::WHEEL_STEP * px(n)?, 0),
         [v] if nle_face::VERBS.contains(v) => SMessage::Input { target: SURFACE.into(), text: v.to_string() },
         [v @ ("top" | "tail" | "top-ripple" | "tail-ripple" | "extend-in" | "extend-out")] => SMessage::Input { target: SURFACE.into(), text: v.to_string() }, // STRIATOPTAILKEYS (SR9232): and the extend words; STRIATOPTAIL (SR9213): the trim-to-playhead words (timeline_core editor.rs file tail), typed words with no button
-        [w @ ("kind" | "ease" | "dur" | "gap" | "track+" | "track-" | "pan" | "help" | "opacity" | "tc" | "history" | "close-gaps" | "proxy" | "recover" | "undo" | "redo" | "target" | "pan-key" | "opacity-key" | "seqrate" | "export-up" | "export-down" | "seq-holes" | "export-drop" | "opacity-ease" | "keys-save" | "keys-save!" | "keys-load" | "seq-retry" | "find-clip" | "label" | "select-label" | "clip-name" | "stats"), arg] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {arg}") }, ["color", b, c, s] => SMessage::Input { target: SURFACE.into(), text: format!("color {b} {c} {s}") }, ["export-preset-run", name] => SMessage::Input { target: SURFACE.into(), text: format!("export-preset run {name}") }, // STRIACOLORLIFT (SR869): `color:<b>:<c>:<s>` (file tail); STRIATRANSITIONLENGTH (SR870): `dur:7`; STRIAOPACITYFACE (SR898): `opacity:50`; STRIAAUTOSAVEKEEPREAD (SR933): `recover:1` (file tail); NLETRANSITIONFACE (SR691): `kind:W007`, `ease:in`; STRIAINSERTMARKSKEYSNEXT (SR985): `target:V2`; STRIAOPACITYKEYSFACE (SR9085): `opacity-key:40`; STRIASEQFACE (SR9088): `seqrate:12`, `seqrate:25/2`; STRIAEXPORTNAMES (SR9124): `export-up:2` / `export-down:1`; STRIAEXPORTREORDERKEY (SR9142): `export-drop:2`; STRIAOPACITYEASE (SR9192): `opacity-ease:hold`; STRIAKEYSLIVE (SR9195): `keys-save:<path>` / `keys-load:<path>`; STRIASEQHOLESALL (SR9194): `seq-retry:all`; STRIACLIPFIND (SR9211): `find-clip:B`; STRIACLIPLABEL (SR9203): `label:red`, `select-label:red`; STRIAEXPORTPRESETDIR (SR9218): `export-preset-run:<name>` runs a preset by name; STRIACLIPNAME (SR9221): `clip-name:Intro` (`clip-name:` clears); STRIATIMELINEINFO (SR9228): `stats:B`
+        [w @ ("kind" | "ease" | "dur" | "gap" | "track+" | "track-" | "pan" | "help" | "opacity" | "tc" | "history" | "close-gaps" | "proxy" | "recover" | "undo" | "redo" | "target" | "pan-key" | "opacity-key" | "seqrate" | "export-up" | "export-down" | "seq-holes" | "export-drop" | "opacity-ease" | "keys-save" | "keys-save!" | "keys-load" | "seq-retry" | "find-clip" | "label" | "select-label" | "clip-name" | "stats" | "fade-both"), arg] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {arg}") }, ["color", b, c, s] => SMessage::Input { target: SURFACE.into(), text: format!("color {b} {c} {s}") }, ["export-preset-run", name] => SMessage::Input { target: SURFACE.into(), text: format!("export-preset run {name}") }, // STRIACOLORLIFT (SR869): `color:<b>:<c>:<s>` (file tail); STRIATRANSITIONLENGTH (SR870): `dur:7`; STRIAOPACITYFACE (SR898): `opacity:50`; STRIAAUTOSAVEKEEPREAD (SR933): `recover:1` (file tail); NLETRANSITIONFACE (SR691): `kind:W007`, `ease:in`; STRIAINSERTMARKSKEYSNEXT (SR985): `target:V2`; STRIAOPACITYKEYSFACE (SR9085): `opacity-key:40`; STRIASEQFACE (SR9088): `seqrate:12`, `seqrate:25/2`; STRIAEXPORTNAMES (SR9124): `export-up:2` / `export-down:1`; STRIAEXPORTREORDERKEY (SR9142): `export-drop:2`; STRIAOPACITYEASE (SR9192): `opacity-ease:hold`; STRIAKEYSLIVE (SR9195): `keys-save:<path>` / `keys-load:<path>`; STRIASEQHOLESALL (SR9194): `seq-retry:all`; STRIACLIPFIND (SR9211): `find-clip:B`; STRIACLIPLABEL (SR9203): `label:red`, `select-label:red`; STRIAEXPORTPRESETDIR (SR9218): `export-preset-run:<name>` runs a preset by name; STRIACLIPNAME (SR9221): `clip-name:Intro` (`clip-name:` clears); STRIATIMELINEINFO (SR9228): `stats:B`; STRIAFADEBOTH (SR9233): `fade-both:2`
         [w @ ("insert" | "overwrite" | "insert-all"), reel, a, b] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {reel} {a} {b}") }, // STRIAINSERTOVERWRITE (SR852): `insert:A:13:23` (frames: `:` is the token separator); STRIAGAPCLOSE (SR857): `gap:5`; STRIATRACKADDREMOVE (SR856): `track+:audio`, `track-:V2`
         ["track-gain", db] => SMessage::Input { target: SURFACE.into(), text: format!("track-gain {db}") }, // STRIATRACKGAIN (SR864): `track-gain:-6`
         ["crop", l, t, r, b] => SMessage::Input { target: SURFACE.into(), text: format!("crop {l} {t} {r} {b}") }, // STRIACROP (SR867): `crop:250:0:250:0`, the selected clip's crop
@@ -550,7 +550,7 @@ fn transport() -> TetraNode {
         button("speed", "Speed"), // STRIACLIPSPEED (SR829): the selected clip 1x -> 2x -> 4x -> 1x (THE `speed` verb)
         button("mark", "Mark"), button("unmark", "Unmark"), // STRIAMARKERS (SR835): a named marker at the playhead (`M<n>`) / the one there removed
         button("title", "Title"), button("seqrate", "Rate"), button("seq", "Seq"), button("seq-holes", "Holes"), button("seq-retry", "Retry"), button("seq-relink", "Relink"), // STRIASEQIMPORT (SR9122): the `seq` word (bare: its usage line; the import dialog is owed); STRIASEQFACE (SR9088): the selected sequence reel's next rate (THE `seqrate` word); STRIATITLECLIP (SR828): a 5 s title card at the playhead (THE `title` verb); STRIASEQHOLES (SR9137): the selected sequence reel's hole policy toggled (THE `seq-holes` word); STRIASEQSKIPFACE (SR9178): the selected sequence reel's skipped files tried again (THE `seq-retry` word); STRIASEQRELINK (SR9174): the `seq-relink` word (bare: its usage line)
-        button("gain-", "Gain -"), button("gain+", "Gain +"), button("gain", "0 dB"), button("fade-in", "Fade In"), button("fade-out", "Fade Out"), // STRIACLIPGAINFACE (SR838): the selected clip's gain (1 dB a press, bare `gain` unity) and fades to the playhead
+        button("gain-", "Gain -"), button("gain+", "Gain +"), button("gain", "0 dB"), button("fade-in", "Fade In"), button("fade-out", "Fade Out"), button("fade-both", "No Fades"), // STRIAFADEBOTH (SR9233): bare `fade-both` clears both fades of the selection; STRIACLIPGAINFACE (SR838): the selected clip's gain (1 dB a press, bare `gain` unity) and fades to the playhead
         button("mute", "Mute"), button("solo", "Solo"), // STRIATRACKMUTESOLO (SR837): mute / solo the selected clip's track (help stays the last button)
         button("roll-", "Roll -"), button("roll+", "Roll +"), button("roll-tool", "Roll tool"), // STRIAROLLEDIT (SR851): one-frame roll of the cut at the selected clip's out edge; STRIAROLLMORE (SR954): the roll tool on / off
         button("insert", "Insert"), button("overwrite", "Overwrite"), // STRIAINSERTOVERWRITE (SR852): the selected clip's source range at the playhead, rippling / over its track
@@ -4498,5 +4498,23 @@ mod striatimelineinfo_tests {
         assert_eq!(face.message_text().as_deref(), Some("stats: B on V1 at 00:00:00:10; A1 at 00:00:00:10"));
         assert_eq!((face.state.undo_depth(), face.dirty()), (d0, false));
         println!("striatimelineinfo: {:?}", face.message_text());
+// ---- STRIAFADEBOTH (LEDGER SR9233): the witness takes `fade-both:<n>` and the bare `fade-both` (named tail block) ----
+#[cfg(test)]
+mod striafadeboth_tests {
+    use super::*;
+
+    #[test]
+    fn striafadeboth_witness_token_sets_and_bare_clears() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let errors = drive(&mut face, "at:15:0,fade-both:2");
+        assert_eq!(errors, vec![String::from("fade-in 2, fade-out 2")]);
+        let c = face.state.selected().expect("a clip selected");
+        assert_eq!((c.fade_in, c.fade_out), (2, 2));
+        let errors = drive(&mut face, "fade-both");
+        assert_eq!(errors, vec![String::from("fade-in 0, fade-out 0")]);
+        let c = face.state.selected().expect("a clip selected");
+        assert_eq!((c.fade_in, c.fade_out), (0, 0));
+        println!("striafadeboth witness: fade-both:2 -> (2, 2), bare -> (0, 0)");
     }
 }

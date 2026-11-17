@@ -716,7 +716,7 @@ impl EditorState {
     /// The `gain` / `fade` words of [`EditorState::verb`]; `None` when `v` is none of them.
     fn gain_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
         let mut w = v.split_ascii_whitespace();
-        let word = w.next().filter(|w| matches!(*w, "gain-" | "gain+" | "gain" | "fade-in" | "fade-out"))?;
+        let word = w.next().filter(|w| matches!(*w, "gain-" | "gain+" | "gain" | "fade-in" | "fade-out" | "fade-both"))?; // STRIAFADEBOTH (SR9233): `fade-both` rides the same word fn (file tail)
         let (arg, extra) = (w.next(), w.next());
         Some(self.gain_word(word, arg, extra.is_some()))
     }
@@ -746,7 +746,7 @@ impl EditorState {
                 Some(n) => self.fades_set(|k| Some((k.fade_in, n))), // STRIAFADESET (SR906): the whole selection, all-or-nothing (file tail)
                 None => Err(refused),
             },
-            _ => Err(refused),
+            _ => self.fade_both(word, arg, fps).unwrap_or(Err(refused)), // STRIAFADEBOTH (SR9233): `fade-both [<n>]` sets both fades of the selection (file tail)
         } // STRIAPANFACE (SR897): and the face's `pan` / `pan-` / `pan+` (file tail)
     }
 }
@@ -8416,5 +8416,87 @@ mod striaentryusagekernel_tests {
         for w in ["split", "size+", "goto", "in", ""] {
             assert_eq!(usage_of(w), None, "{w}");
         }
+// ---- STRIAFADEBOTH (LEDGER SR9233): both fades of the selection in one word (named tail block) ----
+// `fade-both <frames|tc>` sets BOTH fades of every clip of NLE2c's `set` to the same length through SR906's
+// [`EditorState::fades_set`] (ONE commit, refused whole by `Timeline::set_fades`'s `EditError::Fade`); `fade-both 0` and
+// the bare `fade-both` clear both (the shape of bare `gain` = unity). Bare `fade-in` / `fade-out` keep their meaning.
+impl EditorState {
+    /// The `fade-both` arm of `gain_word`: `None` for any other word.
+    fn fade_both(&mut self, word: &str, arg: Option<&str>, fps: u32) -> Option<Result<(), EditError>> {
+        if word != "fade-both" {
+            return None;
+        }
+        let n = match arg {
+            None => 0,
+            Some(a) => match ticks_of(a, fps) {
+                Some(n) => n,
+                None => return Some(Err(EditError::Fade)),
+            },
+        };
+        Some(self.fades_set(|_| Some((n, n))))
+    }
+}
+
+#[cfg(test)]
+mod striafadeboth_tests {
+    use super::*;
+    use crate::Kind;
+
+    /// V1: A 0..10 at 0, B 0..10 at 10; A1: A 0..20 at 0. The set: V1's B (primary, 10 ticks at 10) and A1's clip (20 at 0).
+    fn state() -> EditorState {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        let b = tl.add_source("B", 50);
+        tl.add_track(Kind::Video);
+        tl.add_track(Kind::Audio);
+        tl.tracks[0].clips = alloc::vec![Clip::new(a, 0, 10, 0), Clip::new(b, 0, 10, 10)];
+        tl.tracks[1].clips = alloc::vec![Clip::new(a, 0, 20, 0)];
+        let mut st = EditorState::new(tl);
+        st.select(1, 0).unwrap();
+        st.select_add(0, 1).unwrap();
+        st
+    }
+    fn fades(st: &EditorState) -> [(i64, i64); 3] {
+        let f = |t: usize, i: usize| (st.timeline.tracks[t].clips[i].fade_in, st.timeline.tracks[t].clips[i].fade_out);
+        [f(0, 0), f(0, 1), f(1, 0)]
+    }
+
+    #[test]
+    fn striafadeboth_sets_both_fades_of_the_set_one_commit() {
+        let mut st = state();
+        let tl0 = st.timeline.clone();
+        assert_eq!(st.verb("fade-both 3"), Some(Ok(())));
+        assert_eq!(fades(&st), [(0, 0), (3, 3), (3, 3)], "both fades of both selected clips; the unselected clip stays");
+        assert_eq!(st.undo_depth(), 1, "ONE commit for the whole set");
+        assert_eq!(st.verb("fade-both 3"), Some(Ok(())));
+        assert_eq!(st.undo_depth(), 1, "the same fades commit nothing");
+        assert_eq!(edl::parse(&edl::write(&st.timeline, "T").unwrap(), 25).unwrap(), st.timeline, "the EDL carries every fade");
+        assert_eq!(st.verb("fade-both 00:00:00:02"), Some(Ok(())));
+        assert_eq!(fades(&st), [(0, 0), (2, 2), (2, 2)], "a timecode length");
+        assert_eq!(st.undo_depth(), 2);
+        assert!(st.undo() && st.undo());
+        assert_eq!(st.timeline, tl0, "one undo per word");
+    }
+
+    #[test]
+    fn striafadeboth_refused_whole_and_bare_clears() {
+        let mut st = state();
+        let tl0 = st.timeline.clone();
+        assert_eq!(st.verb("fade-both 6"), Some(Err(EditError::Fade)), "6 + 6 > B's 10 ticks (not A1's 20)");
+        assert_eq!((&st.timeline, st.undo_depth()), (&tl0, 0), "nothing of the set changed");
+        for w in ["fade-both soon", "fade-both -1", "fade-both 1 2"] {
+            assert_eq!(st.verb(w), Some(Err(EditError::Fade)), "{w}");
+        }
+        assert_eq!(st.undo_depth(), 0);
+        assert_eq!(st.verb("fade-both 4"), Some(Ok(())));
+        assert_eq!(st.verb("fade-both"), Some(Ok(())));
+        assert_eq!(fades(&st), [(0, 0), (0, 0), (0, 0)], "bare clears both");
+        assert_eq!(st.undo_depth(), 2);
+        st.seek(15);
+        assert_eq!(st.verb("fade-in"), Some(Ok(())));
+        assert_eq!(fades(&st), [(0, 0), (5, 0), (15, 0)], "bare fade-in is still playhead-relative");
+        st.deselect();
+        assert_eq!(st.verb("fade-both 2"), Some(Err(EditError::NoClip)));
+        assert_eq!(st.verb("fade-both"), Some(Err(EditError::NoClip)));
     }
 }
