@@ -1355,7 +1355,7 @@ pub const TRUE_PEAK_OS: u32 = 4;
 /// exactly SR878's sample peak. The converter's history pre-rolls silence at the range start, so an edge can only
 /// over-read (a normalize lands lower, never above its target).
 pub fn peak_over(sources: &Sources, id: SourceId, ns: std::ops::Range<i64>, os: u32) -> Result<Option<f32>, RenderError> {
-    peak_at(sources, id, ns, os, 0) // STRIANORMALIZETHREE (SR9035): the body moved to `peak_at` (file tail); out rate 0 is the source's own
+    peak_at(sources, id, ns, os, 0, None) // STRIANORMALIZEPEAKCANCEL (SR9120): no watch (file tail); STRIANORMALIZETHREE (SR9035): the body moved to `peak_at` (file tail); out rate 0 is the source's own
 }
 /// STRIANORMALIZEMORE (SR963): the largest |sample| `s` yields for `pcm` (whole interleaved frames of `ch` channels, the
 /// converter's own count), every output that did not fit one buffer drained by calling again; `end` flushes the stream
@@ -1855,7 +1855,7 @@ mod striaseqthree_kept {
 /// builds it) runs only when that rate differs from the source's, so `out_rate` 0 is SR963's `peak_over` exactly and
 /// `out_rate` 0 with `os` 1 is SR878's sample peak exactly. The sample peak is always folded too and the larger kept, so
 /// a normalize never lands above its target (a downsample can only lower the peak: conservative).
-pub fn peak_at(sources: &Sources, id: SourceId, ns: std::ops::Range<i64>, os: u32, out_rate: u32) -> Result<Option<f32>, RenderError> {
+pub fn peak_at(sources: &Sources, id: SourceId, ns: std::ops::Range<i64>, os: u32, out_rate: u32, watch: Option<(&LoudnessWatch, u64)>) -> Result<Option<f32>, RenderError> { // STRIANORMALIZEPEAKCANCEL (SR9120): the optional watch and the ticks its range spans (file tail)
     let m = sources.get(id)?;
     let Some(i) = m.audio else { return Ok(None) };
     let ch = m.demux.tracks()[i].channels.max(1);
@@ -1867,7 +1867,7 @@ pub fn peak_at(sources: &Sources, id: SourceId, ns: std::ops::Range<i64>, os: u3
     let (s0, s1) = (samples(ns.start.max(0), rate), samples(ns.end.max(0), rate));
     let mut peak = 0.0f32;
     let mut at = s0;
-    while at < s1 {
+    while at < s1 { if peak_watch(watch, at - s0, s1 - s0) { return Ok(Some(peak)); } // STRIANORMALIZEPEAKCANCEL (SR9120): the count, and a stop before the next chunk (file tail)
         let n = (rate as i64).min(s1 - at);
         a.fill(at + n, true)?;
         let pcm = a.drain(at, n);
@@ -1881,7 +1881,7 @@ pub fn peak_at(sources: &Sources, id: SourceId, ns: std::ops::Range<i64>, os: u3
         if let Some(s) = up.as_mut() {
             peak = peak.max(up_peak(s, ch as usize, &pcm, false));
         }
-        at += n;
+        at += n; peak_watch(watch, at - s0, s1 - s0); // STRIANORMALIZEPEAKCANCEL (SR9120): the count after the chunk (file tail)
     }
     if let Some(s) = up.as_mut() {
         peak = peak.max(up_peak(s, ch as usize, &[], true));
@@ -1892,7 +1892,7 @@ pub fn peak_at(sources: &Sources, id: SourceId, ns: std::ops::Range<i64>, os: u3
 /// STRIANORMALIZETHREE (SR9035): source `id`'s peak over `ns` at the rate the mix plays it ([`Sources::set_audio_rate`]'s
 /// project rate, 0 = the source's own), `os` times oversampled: an overshoot the mix's resample builds is seen.
 pub fn peak_mix(sources: &Sources, id: SourceId, ns: std::ops::Range<i64>, os: u32) -> Result<Option<f32>, RenderError> {
-    peak_at(sources, id, ns, os, sources.audio_rate)
+    peak_at(sources, id, ns, os, sources.audio_rate, None) // STRIANORMALIZEPEAKCANCEL (SR9120): no watch (file tail)
 }
 // ---- STRIAFREEZETHREE (LEDGER SR9029): the one title raster — lines and a style (named tail block) ----
 // THE title raster (`title_still` and `title_still_cached` are its default-style calls). The text's LF-separated lines (a
@@ -2408,3 +2408,23 @@ impl Sources {
     }
 }
 
+
+// ---- STRIANORMALIZEPEAKCANCEL (LEDGER SR9120): the peak scan's stop and progress through SR903's watch (named tail block) ----
+// `peak_at` (the one peak body) takes ONE optional `(watch, span)`: before each one-second chunk it raises the watch's
+// `done` to the share of `span` ticks measured so far (the same tick count SR903's loudness sink raises, so the face's
+// SR9086 `LufsRun::done` reads it unchanged) and returns the partial peak once `cancel` is set (the face names that
+// run cancelled by its own flag, the timeline unmoved). `None` is the unwatched peak exactly.
+
+/// STRIANORMALIZEPEAKCANCEL (SR9120): raise `watch`'s ticks-done count to `done / total` of its span (monotonic, clamped
+/// to the span) and answer true once its cancel flag is set; false (and nothing counted) with no watch.
+pub fn peak_watch(watch: Option<(&LoudnessWatch, u64)>, done: i64, total: i64) -> bool {
+    let Some((w, span)) = watch else { return false };
+    let ticks = if total <= 0 { span } else { ((done.clamp(0, total) as u128 * span as u128) / total as u128) as u64 };
+    w.done.fetch_max(ticks, std::sync::atomic::Ordering::Relaxed);
+    w.cancel.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// STRIANORMALIZEPEAKCANCEL (SR9120): SR9035's [`peak_mix`] with the optional watch over `span` ticks ([`peak_watch`]).
+pub fn peak_mix_watched(sources: &Sources, id: SourceId, ns: std::ops::Range<i64>, os: u32, watch: Option<(&LoudnessWatch, u64)>) -> Result<Option<f32>, RenderError> {
+    peak_at(sources, id, ns, os, sources.audio_rate, watch)
+}

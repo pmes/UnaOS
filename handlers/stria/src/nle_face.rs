@@ -9193,9 +9193,9 @@ impl Face {
             return Err("busy".to_string());
         }
         let index = self.state.selection.map_or(0, |(_, i)| i);
-        let sources = self.sources.clone();
-        let handle = std::thread::spawn(move || crate::nle::peak_mix(&sources, c.src, ns, os).map(|p| p.map(NormalizeRead::Peak)).map_err(|e| e.to_string())); // STRIANORMALIZELUFS (SR9054): the peak as a NormalizeRead (file tail)
-        self.scan.job = Some(NormalizeJob { track, index, clip: c, target, os, lufs: None, handle }); // STRIANORMALIZELUFSMORE (SR9086): a one-clip peak scan carries no run (file tail)
+        let sources = self.sources.clone(); let run = LufsRun::new(&[((track, index), c)], true); let (w, span) = (run.watches[0].clone(), (c.end() - c.at).max(0) as u64); // STRIANORMALIZEPEAKCANCEL (SR9120): the peak scan is a watched run (file tail)
+        let handle = std::thread::spawn(move || crate::nle::peak_mix_watched(&sources, c.src, ns, os, Some((&w, span))).map(|p| p.map(NormalizeRead::Peak)).map_err(|e| e.to_string())); // STRIANORMALIZEPEAKCANCEL (SR9120): watched (file tail); STRIANORMALIZELUFS (SR9054): the peak as a NormalizeRead (file tail)
+        self.scan.job = Some(NormalizeJob { track, index, clip: c, target, os, lufs: Some(run), handle }); // STRIANORMALIZEPEAKCANCEL (SR9120): the run rides the job, Esc and the progress line reach it (file tail)
         Ok(None)
     }
     /// The gain from a measured `peak` set through SR838's one road, and its line (SR878's rule, moved here).
@@ -10085,14 +10085,14 @@ impl Face {
             return Err("not an audio clip".to_string());
         }
         if !self.scan.thread {
-            let r = crate::nle::loudness_clip(&self.state.timeline, track, index, &self.sources, None).map_err(|e| e.to_string())?.ok_or_else(|| "no audio".to_string())?;
+            let r = normalize_lufs_read(&self.state.timeline, track, index, &self.sources, None, target).map_err(|e| e.to_string())?.ok_or_else(|| "no audio".to_string())?; // STRIANORMALIZEPEAKCANCEL (SR9120): a second pass near the gate (file tail)
             return self.normalize_lufs_finish(r, target);
         }
         if self.scan.job.is_some() {
             return Err("busy".to_string());
         }
         let (tl, sources) = (self.state.timeline.clone(), self.sources.clone()); let run = LufsRun::new(&[((track, index), c)], true); let w = run.watches[0].clone(); // STRIANORMALIZELUFSMORE (SR9086): the measure's watch, SR903's stop and progress (file tail)
-        let handle = std::thread::spawn(move || crate::nle::loudness_clip(&tl, track, index, &sources, Some(w)).map(|r| r.map(NormalizeRead::Lufs)).map_err(|e| e.to_string())); // STRIANORMALIZELUFSMORE (SR9086): watched
+        let handle = std::thread::spawn(move || normalize_lufs_read(&tl, track, index, &sources, Some(w), target).map(|r| r.map(NormalizeRead::Lufs)).map_err(|e| e.to_string())); // STRIANORMALIZEPEAKCANCEL (SR9120): a second pass near the gate (file tail); STRIANORMALIZELUFSMORE (SR9086): watched
         self.scan.job = Some(NormalizeJob { track, index, clip: c, target, os: 0, lufs: Some(run), handle }); // STRIANORMALIZELUFSMORE (SR9086): the run rides the job
         Err(NORMALIZE_SCANNING.to_string())
     }
@@ -11159,10 +11159,10 @@ impl Face {
 // message row while it runs. Two or more selected AUDIO clips (`EditorState.set`; video clips skipped) are each
 // measured alone (`loudness_clip`, or SR878's exact peak through `peak_mix` for the dBFS word), each gain by THE rule
 // (`normalize_lufs_gain_cdb` / `normalize_gain_cdb`), and all set by timeline_core's `EditorState::set_gains`: one
-// commit, one undo step; a silent clip keeps its gain. The peak scan has no stop hook (`peak_mix`): Esc leaves it.
+// commit, one undo step; a silent clip keeps its gain. The peak scan is watched too since SR9120 (`peak_mix_watched`).
 
 /// STRIANORMALIZELUFSMORE (SR9086): what a normalize scan measures: every clip of the run (re-checked at the join) and,
-/// for a loudness measure, one SR903 watch per clip sharing ONE cancel flag (a peak scan carries no watch).
+/// for a served measure, one SR903 watch per clip sharing ONE cancel flag (SR9120: a served peak scan too).
 struct LufsRun {
     cancel: Arc<AtomicBool>,
     watches: Vec<crate::nle::LoudnessWatch>,
@@ -11199,7 +11199,7 @@ pub fn normalize_progress_line(done: u64, total: u64) -> String {
 }
 
 impl Face {
-    /// Esc's arm for a running loudness measure: set its cancel flag; false when none runs (a peak scan has no stop).
+    /// Esc's arm for a running loudness or peak measure: set its cancel flag; false when no watched run is running.
     pub fn cancel_normalize(&mut self) -> bool {
         let Some(run) = self.scan.job.as_ref().and_then(|j| j.lufs.as_ref()).filter(|r| !r.watches.is_empty()) else { return false };
         run.cancel.store(true, Relaxed);
@@ -11233,7 +11233,7 @@ impl Face {
         if !self.scan.thread {
             let mut rs = Vec::with_capacity(clips.len());
             for &((t, i), _) in &clips {
-                match crate::nle::loudness_clip(&self.state.timeline, t, i, &self.sources, None) {
+                match normalize_lufs_read(&self.state.timeline, t, i, &self.sources, None, target) { // STRIANORMALIZEPEAKCANCEL (SR9120): a second pass near the gate (file tail)
                     Ok(r) => rs.push(r),
                     Err(e) => return Some(Err(e.to_string())),
                 }
@@ -11256,7 +11256,7 @@ impl Face {
                     rs.push(None);
                     continue;
                 }
-                rs.push(crate::nle::loudness_clip(&tl, t, i, &sources, Some(w)).map_err(|e| e.to_string())?);
+                rs.push(normalize_lufs_read(&tl, t, i, &sources, Some(w), target).map_err(|e| e.to_string())?); // STRIANORMALIZEPEAKCANCEL (SR9120): a second pass near the gate (file tail)
             }
             Ok(Some(NormalizeRead::LufsMany(rs)))
         });
@@ -11285,15 +11285,15 @@ impl Face {
         }
         let (track, index) = self.state.selection?;
         let c = self.state.selected()?;
-        let sources = self.sources.clone();
+        let sources = self.sources.clone(); let run = LufsRun::new(&clips, true); let ws = run.watches.clone(); let ticks: Vec<u64> = clips.iter().map(|(_, c)| (c.end() - c.at).max(0) as u64).collect(); // STRIANORMALIZEPEAKCANCEL (SR9120): the selection's peak scan is a watched run (file tail)
         let handle = std::thread::spawn(move || -> Result<Option<NormalizeRead>, String> {
             let mut ps = Vec::with_capacity(spans.len());
-            for (src, ns) in spans {
-                ps.push(crate::nle::peak_mix(&sources, src, ns, os).map_err(|e| e.to_string())?);
+            for ((src, ns), (w, span)) in spans.into_iter().zip(ws.into_iter().zip(ticks)) { if w.cancel.load(Relaxed) { ps.push(None); continue; } // STRIANORMALIZEPEAKCANCEL (SR9120): a cancelled run measures no more clips (file tail)
+                ps.push(crate::nle::peak_mix_watched(&sources, src, ns, os, Some((&w, span))).map_err(|e| e.to_string())?); // STRIANORMALIZEPEAKCANCEL (SR9120): watched (file tail)
             }
             Ok(Some(NormalizeRead::PeakMany(ps)))
         });
-        self.scan.job = Some(NormalizeJob { track, index, clip: c, target, os, lufs: Some(LufsRun::new(&clips, false)), handle });
+        self.scan.job = Some(NormalizeJob { track, index, clip: c, target, os, lufs: Some(run), handle }); // STRIANORMALIZEPEAKCANCEL (SR9120): the watched run rides the job (file tail)
         Some(Ok(NORMALIZE_SCANNING.to_string()))
     }
     /// A selection's loudness readings (the run's order) to gains by [`normalize_lufs_gain_cdb`], set in one commit.
@@ -12280,4 +12280,52 @@ mod striasourcescrub_tests {
         assert_eq!(f.state.source_seek(25), Ok(()));
         assert_ne!(lab(&f, Some(&style)), on, "the out mark's own label");
     }
+// ---- STRIANORMALIZEPEAKCANCEL (LEDGER SR9120): the peak scan watched; a loudness normalize near the absolute gate measures once more (named tail block) ----
+// The served peak scans (one clip, a selection) are SR9086 `LufsRun`s built WATCHED, their watches handed to nle.rs
+// `peak_mix_watched` (SR9035's one peak body with SR903's count and stop), so Esc's `cancel_normalize`, the join's
+// `cancelled` arm and `normalize_progress` serve them unchanged. `normalize lufs` reads every clip through
+// `normalize_lufs_read`: SR9054's `loudness_clip`, then, when the reading or the gained level is within
+// `NORMALIZE_LUFS_GATE_BAND_LU` of audio_core's -70 LUFS absolute gate (the one place the gain rule's one-for-one
+// assumption fails), ONE re-measure of the clip alone at the rule's gain, read back as the unity-equivalent reading so
+// `normalize_lufs_gain_cdb` and every finish stay THE rule. Owed: NLE-NORMALIZE-LUFS-GATE-EXACT (a gated-block count
+// from audio_core's `Loudness`), NLE-NORMALIZE-LUFS-GATE-PROGRESS (the second pass shows the count full).
+
+/// STRIANORMALIZEPEAKCANCEL (SR9120): how near (LU) the -70 LUFS absolute gate a clip, before or after its gain, is
+/// re-measured: the relative gate sits 10 LU under the ungated mean, at or under the integrated reading, so a block at
+/// the absolute gate can change the reading only inside this band.
+pub const NORMALIZE_LUFS_GATE_BAND_LU: f64 = 20.0;
+
+/// STRIANORMALIZEPEAKCANCEL (SR9120): true when a gain of `gain_cdb` off reading `r` can move a block across the
+/// absolute gate: a nonzero gain and the reading or the gained level under `LUFS_FLOOR + NORMALIZE_LUFS_GATE_BAND_LU`.
+pub fn normalize_lufs_gated(r: &crate::nle::LoudnessReading, gain_cdb: i32) -> bool {
+    gain_cdb != 0 && r.lufs.min(r.lufs + gain_cdb as f64 / 100.0) < gneiss_pal::dsp::audio::meter::LUFS_FLOOR + NORMALIZE_LUFS_GATE_BAND_LU
+}
+
+/// STRIANORMALIZEPEAKCANCEL (SR9120): reading `r` taken at gain `gain_cdb`, as the clip at unity would read if the gain
+/// moved it one-for-one: loudness and true peak less the gain, the range kept.
+pub fn normalize_lufs_at_unity(r: &crate::nle::LoudnessReading, gain_cdb: i32) -> crate::nle::LoudnessReading {
+    let d = gain_cdb as f64 / 100.0;
+    crate::nle::LoudnessReading { lufs: r.lufs - d, range_lu: r.range_lu, true_peak_db: r.true_peak_db - d }
+}
+
+/// STRIANORMALIZEPEAKCANCEL (SR9120): clip `idx` of track `track` measured alone for a normalize to `target_cdb`:
+/// [`crate::nle::loudness_clip`], and when [`normalize_lufs_gated`] holds for the rule's gain, ONE more measure of the
+/// clip alone at that gain (the same watch: Esc still stops it; skipped once cancelled), returned as its
+/// [`normalize_lufs_at_unity`] reading. A silent first reading, or a second at the meter's floor, keeps the first.
+pub fn normalize_lufs_read(tl: &Timeline, track: usize, idx: usize, sources: &Sources, watch: Option<crate::nle::LoudnessWatch>, target_cdb: i32) -> Result<Option<crate::nle::LoudnessReading>, RenderError> {
+    let cancel = watch.as_ref().map(|w| Arc::clone(&w.cancel));
+    let Some(r) = crate::nle::loudness_clip(tl, track, idx, sources, watch.clone())? else { return Ok(None) };
+    let Some((g, _)) = normalize_lufs_gain_cdb(&r, target_cdb) else { return Ok(Some(r)) };
+    if !normalize_lufs_gated(&r, g) || cancel.is_some_and(|c| c.load(Relaxed)) {
+        return Ok(Some(r));
+    }
+    let Some((mut alone, range)) = crate::nle::clip_alone(tl, track, idx) else { return Ok(Some(r)) };
+    if let Some(c) = alone.tracks[track].clips.last_mut() {
+        c.gain_cdb = g;
+    }
+    let Some(r2) = crate::nle::loudness_reading(&alone, range, sources, watch)? else { return Ok(Some(r)) };
+    if !(r2.lufs.is_finite() && r2.lufs > gneiss_pal::dsp::audio::meter::LUFS_FLOOR) {
+        return Ok(Some(r));
+    }
+    Ok(Some(normalize_lufs_at_unity(&r2, g)))
 }

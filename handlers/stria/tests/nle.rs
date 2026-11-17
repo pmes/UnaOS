@@ -12655,7 +12655,7 @@ fn strianormalizethree_peak_at_extends_peak_over() {
     let ns = tl.tb.to_ns(13)..tl.tb.to_ns(33);
     for os in [1, stria::nle::TRUE_PEAK_OS] {
         let p = stria::nle::peak_over(&src, a, ns.clone(), os).unwrap().unwrap();
-        assert_eq!(stria::nle::peak_at(&src, a, ns.clone(), os, 0).unwrap().unwrap(), p, "os {os}");
+        assert_eq!(stria::nle::peak_at(&src, a, ns.clone(), os, 0, None).unwrap().unwrap(), p, "os {os}"); // STRIANORMALIZEPEAKCANCEL (SR9120): no watch
         assert_eq!(stria::nle::peak_mix(&src, a, ns.clone(), os).unwrap().unwrap(), p, "os {os}");
     }
 }
@@ -14931,8 +14931,9 @@ fn strianormalizelufsmore_progress_line_and_the_peak_scan() {
     let (mut face, _) = strianormalize_face();
     face.scan.thread = true;
     assert!(face.verb("normalize"));
-    assert!(!face.cancel_normalize(), "the peak scan has no stop hook");
-    assert!(!face.normalize_progress(), "and no count");
+    assert!(face.normalize_progress(), "STRIANORMALIZEPEAKCANCEL (SR9120): the peak scan has a count");
+    assert!(face.cancel_normalize(), "STRIANORMALIZEPEAKCANCEL (SR9120): and a stop hook");
+    strianormalizethree_wait(&mut face); assert_eq!(face.last_error.take(), Some("normalize: cancelled".to_string())); let (mut face, _) = strianormalize_face(); face.scan.thread = true; assert!(face.verb("normalize")); // STRIANORMALIZEPEAKCANCEL (SR9120): a fresh scan still sets its gain
     strianormalizethree_wait(&mut face);
     assert!(face.last_error.clone().unwrap().contains("-> gain"), "{:?}", face.last_error);
     println!("strianormalizelufsmore: {shown} progress lines");
@@ -16044,4 +16045,103 @@ fn striaxformaligned_split_preview_hover() {
     assert!(face.on(&SMessage::BrowserKey("Escape".into())));
     assert!(face.xform_dragging().is_none());
     assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl, depth), "hover edits nothing");
+// ---- STRIANORMALIZEPEAKCANCEL (LEDGER SR9120): the peak scan's stop and progress; a loudness normalize near the gate measures once more (named tail block) ----
+
+/// Rule: `peak_at` with a watch reads the unwatched peak and counts the whole span; a watch cancelled before the scan
+/// stops it at once (the partial peak, nothing counted).
+#[test]
+fn strianormalizepeakcancel_peak_at_watch_counts_and_stops() {
+    let (tl, src) = stria::nle_face::synth_fixture();
+    let a = tl.source_by_reel("A").unwrap().id;
+    let ns = tl.tb.to_ns(13)..tl.tb.to_ns(33);
+    let p = stria::nle::peak_at(&src, a, ns.clone(), 1, 0, None).unwrap().unwrap();
+    let w = stria::nle::LoudnessWatch::new(&(13..33));
+    assert_eq!(stria::nle::peak_at(&src, a, ns.clone(), 1, 0, Some((&w, 20))).unwrap().unwrap(), p);
+    assert_eq!(w.done.load(std::sync::atomic::Ordering::Relaxed), 20, "the whole span counted");
+    assert_eq!(stria::nle::peak_mix_watched(&src, a, ns.clone(), 1, None).unwrap(), stria::nle::peak_mix(&src, a, ns.clone(), 1).unwrap());
+    let w = stria::nle::LoudnessWatch::new(&(13..33));
+    w.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+    assert_eq!(stria::nle::peak_at(&src, a, ns, 1, 0, Some((&w, 20))).unwrap(), Some(0.0), "stopped before the first chunk");
+    assert_eq!(w.done.load(std::sync::atomic::Ordering::Relaxed), 0);
+    assert!(!stria::nle::peak_watch(None, 5, 10), "no watch: no stop");
+}
+
+/// Rule: Esc reaches a served face's running peak scan, one clip or a selection; the join names it `cancelled`, the
+/// timeline and the undo depth unmoved.
+#[test]
+fn strianormalizepeakcancel_escape_cancels_the_peak_scan() {
+    let (mut face, _) = strianormalize_face();
+    face.scan.thread = true;
+    let (tl, depth) = (face.state.timeline.clone(), face.state.undo_depth());
+    assert!(face.verb("normalize"));
+    assert!(face.on(&bandy::SMessage::BrowserKey("Escape".into())), "Esc reaches the peak scan");
+    strianormalizethree_wait(&mut face);
+    assert_eq!(face.last_error.take(), Some("normalize: cancelled".to_string()));
+    assert_eq!((face.state.timeline.clone(), face.state.undo_depth()), (tl, depth), "a cancel sets nothing");
+    let mut face = strianormalizelufsmore_multi_face(true);
+    let (tl, depth) = (face.state.timeline.clone(), face.state.undo_depth());
+    assert!(face.verb("normalize tp"));
+    assert!(face.cancel_normalize(), "the selection's peak scan stops too");
+    strianormalizethree_wait(&mut face);
+    assert_eq!(face.last_error.take(), Some("normalize: cancelled".to_string()));
+    assert_eq!((face.state.timeline.clone(), face.state.undo_depth()), (tl, depth));
+    println!("strianormalizepeakcancel: Esc cancelled the peak scan");
+}
+
+/// Rule: a served peak scan's count rides the message row in ticks of the 20-tick clip, and the scan still sets its gain.
+#[test]
+fn strianormalizepeakcancel_peak_progress_line() {
+    let (mut face, _) = strianormalize_face();
+    face.scan.thread = true;
+    assert!(face.verb("normalize"));
+    let mut shown = 0;
+    for _ in 0..2000 {
+        if face.normalize_progress() {
+            let l = face.last_error.clone().unwrap();
+            assert!(l.starts_with("normalize: measuring ") && l.ends_with("/20"), "{l}");
+            shown += 1;
+        }
+        if face.normalize_tick() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert!(shown >= 1, "at least the first count");
+    assert!(face.last_error.clone().unwrap().contains("-> gain"), "{:?}", face.last_error);
+    println!("strianormalizepeakcancel: {shown} peak progress lines");
+}
+
+/// Rule: the gate band: a nonzero gain whose reading or gained level is under -50 LUFS re-measures; the unity
+/// equivalent subtracts the gain from the loudness and the true peak and keeps the range.
+#[test]
+fn strianormalizepeakcancel_gate_rule() {
+    let r = |lufs: f64| stria::nle::LoudnessReading { lufs, range_lu: 3.0, true_peak_db: -10.0 };
+    assert!(!stria::nle_face::normalize_lufs_gated(&r(-30.0), -100), "a loud clip, a small gain");
+    assert!(!stria::nle_face::normalize_lufs_gated(&r(-60.0), 0), "no gain, no second pass");
+    assert!(stria::nle_face::normalize_lufs_gated(&r(-55.0), 1000), "a quiet clip raised");
+    assert!(stria::nle_face::normalize_lufs_gated(&r(-20.0), -4000), "a loud clip lowered near the gate");
+    assert!(!stria::nle_face::normalize_lufs_gated(&r(-20.0), -2900), "-49 LUFS is outside the band");
+    assert_eq!(stria::nle_face::NORMALIZE_LUFS_GATE_BAND_LU, 20.0);
+    let u = stria::nle_face::normalize_lufs_at_unity(&stria::nle::LoudnessReading { lufs: -40.0, range_lu: 3.0, true_peak_db: -10.0 }, -2000);
+    assert_eq!(u, stria::nle::LoudnessReading { lufs: -20.0, range_lu: 3.0, true_peak_db: 10.0 });
+}
+
+/// Rule: a target near the gate (-65 LUFS) takes the second pass and the clip alone at the set gain lands within 0.1 LU
+/// of it, never above; a target far from it reads exactly the one-pass measure.
+#[test]
+fn strianormalizepeakcancel_low_target_re_measures_onto_it() {
+    let (mut face, _) = strianormalize_face();
+    let r = strianormalizelufs_reading(&face);
+    let srcs = stria::nle_face::synth_fixture().1;
+    assert_eq!(stria::nle_face::normalize_lufs_read(&face.state.timeline, 1, 0, &srcs, None, -2000).unwrap().unwrap(), r, "no second pass at -20");
+    let g = stria::nle_face::normalize_lufs_gain_cdb(&r, -6500).unwrap().0;
+    assert!(stria::nle_face::normalize_lufs_gated(&r, g), "-65 LUFS is inside the band: {r:?}");
+    let depth = face.state.undo_depth();
+    assert!(face.verb("normalize lufs -65"));
+    assert_eq!(face.last_error, None, "a success is not an error");
+    assert_eq!(face.state.undo_depth(), depth + 1, "one undo step");
+    let got = strianormalizelufs_gained_lufs(&face).lufs;
+    assert!((got + 65.0).abs() < 0.1, "{got} LUFS for a -65 LUFS target");
+    assert!(got <= -65.0 + 0.01, "never above the target");
+    println!("strianormalizepeakcancel: {:.2} LUFS -> {got:.2} LUFS at gain {} cdB", r.lufs, face.state.selected().unwrap().gain_cdb);
 }
