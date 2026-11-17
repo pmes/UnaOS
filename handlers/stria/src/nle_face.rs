@@ -3185,10 +3185,10 @@ impl Face {
         if let Some(r) = self.select_marks_arg_word(v) { return Some(r); } if !v.starts_with("select-") { // STRIASELECTMARKSRULE (SR9561): a select-marks argument that is no rule is refused by name (file tail)
             return None;
         }
-        match self.state.verb(v)? {
+        let set0 = self.state.set.len(); match self.state.verb(v)? { // STRIASELECTMARKSADD (SR9584): the set before the word, for what `add` gained (file tail)
             Ok(()) => {
                 self.last_error = None;
-                self.note = Some(self.state.select_note(v));
+                self.note = Some(self.state.select_note(v)); self.select_marks_add_note(v, set0); // STRIASELECTMARKSADD (SR9584): `<n> clips added, <m> selected` or the already-selected refusal (file tail)
             }
             Err(e) => self.last_error = Some(select_marks_refusal(v, &e).unwrap_or_else(|| format!("{v}: {e}"))), // STRIASELECTMARKSRULE (SR9561): an empty match under a named rule is refused by rule (file tail)
         }
@@ -3199,7 +3199,7 @@ impl Face {
 // ---- STRIASELECTMARKSRULE (LEDGER SR9561): select-marks rule words on the face (named tail block) ----
 // `select-marks inside` / `touching` / `outside` (and the parent's bare word and `touch`) go through `select_word` and
 // timeline_core's ONE pick fn (`select_marks_picks`, its rule read through `MarksRule`); the note head is the word with
-// its argument. An argument that is no rule is refused `select-marks: '<arg>' is not inside, touching or outside`, the
+// its argument. An argument that is no rule is refused `select-marks: '<arg>' is not add, inside, touching or outside`, the
 // selection kept. An empty match under one of the three named rules is refused by rule; the bare word and `touch`
 // keep the parent's `<word>: <EditError>` text byte for byte. A view word: no undo step, not dirty.
 
@@ -3211,10 +3211,10 @@ impl Face {
             return None;
         }
         let rest: Vec<&str> = w.collect();
-        match rest.as_slice() {
+        match timeline_core::editor::select_marks_add_split(v).1.as_slice() { // STRIASELECTMARKSADD (SR9584): one `add` is lifted out before the rule is read (file tail)
             [] | ["touch" | "inside" | "touching" | "outside"] => None,
-            arg => {
-                self.last_error = Some(format!("select-marks: '{}' is not inside, touching or outside", arg.join(" ")));
+            _ => {
+                self.last_error = Some(format!("select-marks: '{}' is not add, inside, touching or outside", rest.join(" ")));
                 Some(true)
             }
         }
@@ -3230,11 +3230,40 @@ fn select_marks_refusal(v: &str, e: &EditError) -> Option<String> {
     if w.next() != Some("select-marks") {
         return None;
     }
-    let why = match (w.next(), w.next()) {
+    let mut w = timeline_core::editor::select_marks_add_split(v).1.into_iter(); let why = match (w.next(), w.next()) { // STRIASELECTMARKSADD (SR9584): `add` does not hide the rule (file tail)
         (Some("inside"), None) => "no clip is inside the marks",
         (Some("touching"), None) => "no clip touches the marks",
         (Some("outside"), None) => "every clip touches the marks",
         _ => return None,
     };
     Some(format!("{v}: {why}"))
+}
+
+// ---- STRIASELECTMARKSADD (LEDGER SR9584): select-marks add on the face (named tail block) ----
+// `select-marks add[ <rule>]` (either order) goes through `select_word` and timeline_core's select road, which passes the
+// add flag to `select_many`: the set and the primary are kept. The note counts what the set really gained (link mates
+// included, read from `set.len()`): `select-marks add[ <rule>]: <n> clips added, <m> selected`, the head canonical (`add`
+// first). Nothing gained is refused `select-marks add: every clip the rule takes is already selected`, the set kept and
+// the note cleared. A view word: no undo step, not dirty.
+
+impl Face {
+    /// STRIASELECTMARKSADD: after a select word succeeded, the add note or the already-selected refusal; nothing without `add`.
+    fn select_marks_add_note(&mut self, v: &str, set0: usize) {
+        let (add, rest) = timeline_core::editor::select_marks_add_split(v);
+        if !add {
+            return;
+        }
+        let head = match rest.first() {
+            Some(r) => format!("select-marks add {r}"),
+            None => "select-marks add".to_string(),
+        };
+        let m = self.state.set.len();
+        match m.saturating_sub(set0) {
+            0 => {
+                self.note = None;
+                self.last_error = Some("select-marks add: every clip the rule takes is already selected".to_string());
+            }
+            n => self.note = Some(format!("{head}: {n} {} added, {m} selected", if n == 1 { "clip" } else { "clips" })),
+        }
+    }
 }

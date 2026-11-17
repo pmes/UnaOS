@@ -817,7 +817,7 @@ impl EditorState {
         Some(match self.select_picks(v)? {
             Ok(picks) if picks.is_empty() => Err(EditError::Select),
             Ok(picks) => {
-                self.select_many(&picks, false);
+                self.select_many(&picks, select_marks_add_split(v).0); // STRIASELECTMARKSADD (SR9584): `select-marks add` keeps the set and the primary (file tail)
                 Ok(())
             }
             Err(e) => Err(e),
@@ -915,7 +915,7 @@ impl EditorState {
         if w.next() != Some("select-marks") {
             return None;
         }
-        let rule = match (w.next(), w.next()) {
+        let (_, rest) = select_marks_add_split(v); let mut w = rest.into_iter(); let rule = match (w.next(), w.next()) { // STRIASELECTMARKSADD (SR9584): one `add` is lifted out of the words first (file tail)
             (None, _) => MarksRule::Inside,
             (Some("touch" | "touching"), None) => MarksRule::Touching,
             (Some("inside"), None) => MarksRule::Inside,
@@ -964,4 +964,27 @@ impl MarksRule {
             MarksRule::Outside => !overlaps,
         }
     }
+}
+
+// ---- STRIASELECTMARKSADD (LEDGER SR9584): select-marks add keeps the selection (named tail block) ----
+// `select-marks add[ <rule>]` (and `<rule> add`) takes the clips the rule takes ADDED to the set: the select road
+// (`select_fwd_verb`) passes this split's flag to THE one set builder, `select_many(picks, additive)`, which keeps the set
+// and the primary. The parent's pick fn reads its rule from the remaining words, so a second `add` or two rules match no
+// arm and the word is not this word (`None`). Every pick already selected leaves the set as it was (the face words it).
+/// STRIASELECTMARKSADD: `(false, [])` unless `v` is a `select-marks` word; else whether one `add` was there and the
+/// remaining words after the head, in order (a second `add` stays in the words).
+pub fn select_marks_add_split(v: &str) -> (bool, Vec<&str>) {
+    let mut w = v.split_ascii_whitespace();
+    if w.next() != Some("select-marks") {
+        return (false, Vec::new());
+    }
+    let (mut add, mut rest) = (false, Vec::new());
+    for x in w {
+        if x == "add" && !add {
+            add = true;
+        } else {
+            rest.push(x);
+        }
+    }
+    (add, rest)
 }

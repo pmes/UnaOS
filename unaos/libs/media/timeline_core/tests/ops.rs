@@ -724,3 +724,36 @@ fn striaselectmarksrule_rules_and_parent_words() {
     assert!(MarksRule::Outside.drops(20, 30, 5, 20) && !MarksRule::Touching.drops(20, 30, 5, 20));
     println!("striaselectmarksrule: inside / touching / outside through the one pick fn, no undo step");
 }
+
+// ---- STRIASELECTMARKSADD (LEDGER SR9584): select-marks add keeps the selection (named tail block) ----
+
+/// The select road passes the split's add flag to `select_many` (V1 [0,10) [10,20) [20,30); V2 B[5,15) [20,30); marks
+/// 5..20): `add` in either order adds the picks and keeps the set and the primary; nothing selected, the primary is the
+/// first pick; every pick already selected leaves the set as it was; a second `add` or two rules is not the word. No
+/// undo step, the timeline untouched.
+#[test]
+fn striaselectmarksadd_add_keeps_set_and_primary() {
+    use timeline_core::editor::select_marks_add_split;
+    let mut st = striaselectfwd_state();
+    st.set_marks((Some(5), Some(20))).unwrap();
+    let (tl, d0) = (st.timeline.clone(), st.undo_depth());
+    assert_eq!(st.verb("select-marks outside"), Some(Ok(())));
+    assert_eq!((st.set.clone(), st.selection), (vec![(0, 2), (1, 1)], Some((0, 2))));
+    assert_eq!(st.verb("select-marks add inside"), Some(Ok(())));
+    assert_eq!((st.set.clone(), st.selection), (vec![(0, 1), (0, 2), (1, 0), (1, 1)], Some((0, 2))), "added, the primary kept");
+    assert_eq!(st.verb("select-marks inside add"), Some(Ok(())), "every pick already selected");
+    assert_eq!((st.set.clone(), st.selection), (vec![(0, 1), (0, 2), (1, 0), (1, 1)], Some((0, 2))), "the set kept");
+    st.deselect();
+    assert_eq!(st.verb("select-marks touching add"), Some(Ok(())));
+    assert_eq!((st.set.clone(), st.selection), (vec![(0, 0), (0, 1), (1, 0)], Some((0, 0))), "nothing selected: the first pick");
+    assert_eq!(st.verb("select-marks outside"), Some(Ok(())), "without add the word replaces the set");
+    assert_eq!(st.set, vec![(0, 2), (1, 1)]);
+    assert_eq!(st.verb("select-marks add add"), None);
+    assert_eq!(st.verb("select-marks add inside outside"), None);
+    assert_eq!(st.verb("select-marks add x"), None);
+    assert_eq!((st.timeline.clone(), st.undo_depth()), (tl, d0), "a view word: no commit");
+    assert_eq!(select_marks_add_split("select-fwd"), (false, vec![]));
+    assert_eq!(select_marks_add_split("select-marks outside add"), (true, vec!["outside"]));
+    assert_eq!(select_marks_add_split("select-marks add add"), (true, vec!["add"]));
+    println!("striaselectmarksadd: add keeps the set and the primary through the one set builder");
+}

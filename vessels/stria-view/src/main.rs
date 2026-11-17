@@ -186,6 +186,7 @@ fn token(face: &Face, tok: &str) -> Option<Vec<SMessage>> {
         ["wheel", n] => SMessage::BrowserScroll(0.0, -nle_face::WHEEL_STEP * px(n)?, 0),
         [v] if nle_face::VERBS.contains(v) => SMessage::Input { target: SURFACE.into(), text: v.to_string() },
         [w @ ("kind" | "ease" | "opacity" | "opacity-key" | "select-marks"), arg] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {arg}") }, // STRIASELECTMARKSRULE (SR9561): `select-marks:outside`; STRIAOPACITYKEYSFACE (SR9085): `opacity-key:40`; STRIAOPACITYFACE (SR898): `opacity:50`; NLETRANSITIONFACE (SR691): `kind:W007`, `ease:in`
+        ["select-marks", a, b] if *a == "add" || *b == "add" => SMessage::Input { target: SURFACE.into(), text: format!("select-marks {a} {b}") }, // STRIASELECTMARKSADD (SR9584): `select-marks:outside:add` carries both words
         ["help"] => SMessage::Input { target: SURFACE.into(), text: "help".into() }, // NLE5DKEYSHELP (SR744) / NLE5DKEYSHELPBUTTON (SR765): the keys help word and button
         _ => return None,
     };
@@ -975,6 +976,26 @@ mod striaselectmarksrule_tests {
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(f.message_text().as_deref(), Some("select-marks outside: 2 clips on 2 tracks"));
         assert_eq!(f.state.set, vec![(0, 2), (1, 2)]);
+        assert_eq!(f.state.undo_depth(), 0, "a view word");
+    }
+}
+
+// ---- STRIASELECTMARKSADD (LEDGER SR9584): `select-marks:<a>:<b>` through `--do` (named tail block) ----
+#[cfg(test)]
+mod striaselectmarksadd_tests {
+    use super::*;
+
+    /// `--do select-marks:inside,select-marks:outside:add` with marks 5..20 on the synth fixture (V1 and A1 each [0,10)
+    /// [10,20) [25,35)) keeps the two inside clips and adds the two [25,35) clips; the note counts what was gained.
+    #[test]
+    fn striaselectmarksadd_do_token() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        f.state.timeline.marks = (Some(5), Some(20));
+        let errors = drive(&mut f, "select-marks:inside,select-marks:outside:add");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(f.message_text().as_deref(), Some("select-marks add outside: 2 clips added, 4 selected"));
+        assert_eq!(f.state.set, vec![(0, 1), (0, 2), (1, 1), (1, 2)]);
         assert_eq!(f.state.undo_depth(), 0, "a view word");
     }
 }

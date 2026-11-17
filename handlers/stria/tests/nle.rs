@@ -4032,7 +4032,7 @@ fn striaselectmarksrule_face_rule_notes_and_refusals() {
     assert!(face.last_error.is_none(), "{:?}", face.last_error);
     assert_eq!((face.state.set.clone(), face.message_text().as_deref()), (vec![(0, 2), (1, 2)], Some("select-marks outside: 2 clips on 2 tracks")));
     assert!(face.verb("select-marks over"));
-    assert_eq!(face.last_error.take().as_deref(), Some("select-marks: 'over' is not inside, touching or outside"));
+    assert_eq!(face.last_error.take().as_deref(), Some("select-marks: 'over' is not add, inside, touching or outside")); // STRIASELECTMARKSADD (SR9584): the refusal names add
     assert_eq!(face.state.set, vec![(0, 2), (1, 2)], "the set kept");
     assert_eq!((face.state.timeline.clone(), face.state.undo_depth()), (marked, d0), "a view word: no commit");
     face.state.set_marks((Some(11), Some(14))).unwrap();
@@ -4050,4 +4050,47 @@ fn striaselectmarksrule_face_rule_notes_and_refusals() {
     assert_eq!(face.last_error.take().as_deref(), Some("select-marks outside: every clip touches the marks"));
     assert_eq!(face.state.set, vec![(0, 2), (1, 2)], "the set kept through every refusal");
     println!("striaselectmarksrule: rule notes and refusals by rule on the face");
+}
+
+// ---- STRIASELECTMARKSADD (LEDGER SR9584): select-marks add on the face (named tail block) ----
+
+/// On the synth fixture (V1 and A1 each [0,10) [10,20) [25,35)) with marks 5..20: `select-marks add inside` after
+/// `outside` adds the two inside clips and keeps the primary, `touching add` notes the canonical head; `select-marks add`
+/// with every pick already selected is refused, the set and primary kept, the note cleared; one clip gained is singular;
+/// a bad argument names add; an empty match under `add inside` is refused by rule; no undo step, the timeline untouched.
+#[test]
+fn striaselectmarksadd_face_notes_and_refusals() {
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl, src);
+    face.state.set_marks((Some(5), Some(20))).unwrap();
+    let (marked, d0) = (face.state.timeline.clone(), face.state.undo_depth());
+    assert!(face.verb("select-marks outside"));
+    assert_eq!((face.state.set.clone(), face.state.selection), (vec![(0, 2), (1, 2)], Some((0, 2))));
+    assert!(face.verb("select-marks add inside"));
+    assert!(face.last_error.is_none(), "{:?}", face.last_error);
+    assert_eq!((face.state.set.clone(), face.state.selection), (vec![(0, 1), (0, 2), (1, 1), (1, 2)], Some((0, 2))), "the set and the primary kept");
+    assert_eq!(face.message_text().as_deref(), Some("select-marks add inside: 2 clips added, 4 selected"));
+    assert!(face.verb("select-marks touching add"));
+    assert_eq!(face.message_text().as_deref(), Some("select-marks add touching: 2 clips added, 6 selected"));
+    assert_eq!(face.state.selection, Some((0, 2)));
+    assert!(face.verb("select-marks add"));
+    assert_eq!(face.last_error.take().as_deref(), Some("select-marks add: every clip the rule takes is already selected"));
+    assert_eq!(face.note, None, "the note does not stand under the refusal");
+    assert_eq!((face.state.set.len(), face.state.selection), (6, Some((0, 2))), "the set kept");
+    assert!(face.verb("select-marks add add"));
+    assert_eq!(face.last_error.take().as_deref(), Some("select-marks: 'add add' is not add, inside, touching or outside"));
+    assert!(face.verb("select-marks inside outside"));
+    assert_eq!(face.last_error.take().as_deref(), Some("select-marks: 'inside outside' is not add, inside, touching or outside"));
+    assert_eq!(face.state.set.len(), 6, "the set kept through every refusal");
+    assert_eq!((face.state.timeline.clone(), face.state.undo_depth()), (marked, d0), "a view word: no commit");
+    face.state.deselect();
+    face.state.select_add(1, 0).unwrap();
+    face.state.set_marks((Some(0), Some(10))).unwrap();
+    assert!(face.verb("select-marks add inside"));
+    assert_eq!(face.message_text().as_deref(), Some("select-marks add inside: 1 clip added, 2 selected"));
+    assert_eq!((face.state.set.clone(), face.state.selection), (vec![(0, 0), (1, 0)], Some((1, 0))));
+    face.state.set_marks((Some(11), Some(14))).unwrap();
+    assert!(face.verb("select-marks add inside"));
+    assert_eq!(face.last_error.take().as_deref(), Some("select-marks add inside: no clip is inside the marks"));
+    println!("striaselectmarksadd: add notes, the already-selected refusal and the bad-argument text on the face");
 }
