@@ -4890,7 +4890,7 @@ fn striarevertinfodiff_track_count() {
     println!("striarevertinfodiff: {more} / {fewer}");
 }
 
-/// Every count equal but a clip trimmed: `; clips changed`. Only the marks differ: no tail.
+/// Every count equal but a clip trimmed: `; clips changed`. Only the marks differ: `; marks changed` (STRIAREVERTINFOOTHER SR9656).
 #[test]
 fn striarevertinfodiff_changed_and_none() {
     let trimmed = striarevertinfodiff_note("revertinfodifftrim", |tl| {
@@ -4899,6 +4899,86 @@ fn striarevertinfodiff_changed_and_none() {
     });
     assert!(trimmed.ends_with(", no unsaved edits would be dropped; clips changed"), "{trimmed}");
     let marks = striarevertinfodiff_note("revertinfodiffmarks", |tl| tl.marks = (Some(5), Some(30)));
-    assert!(marks.ends_with(", no unsaved edits would be dropped"), "{marks}");
+    assert!(marks.ends_with(", no unsaved edits would be dropped; marks changed"), "{marks}"); // STRIAREVERTINFOOTHER (SR9656): a marks-only difference is named
     println!("striarevertinfodiff: {trimmed} / {marks}");
+}
+
+// ---- STRIAREVERTINFOOTHER (LEDGER SR9656): revert info names a difference outside the clips (named tail block) ----
+
+/// A clean face over `<dir>/a.edl` holding the synth fixture with `open` applied, whose file then holds `disk` applied to
+/// that timeline; `revert info`'s note, asserted to change nothing (same timeline, no undo step, not dirty).
+fn striarevertinfoother_note(name: &str, open: impl FnOnce(&mut Timeline), disk: impl FnOnce(&mut Timeline)) -> String {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let dir = nlehostsave_dir(name);
+    let a = dir.join("a.edl");
+    let (mut tl0, src) = synth_fixture();
+    open(&mut tl0);
+    std::fs::write(&a, edl::write(&tl0, "a").unwrap()).unwrap();
+    let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false).with_doc(Some(&a));
+    assert!(!face.dirty());
+    let mut tl1 = tl0.clone();
+    disk(&mut tl1);
+    std::fs::write(&a, edl::write(&tl1, "a").unwrap()).unwrap();
+    assert!(face.verb("revert info"));
+    assert_eq!(face.last_error.take(), None);
+    assert_eq!((face.state.timeline == tl0, face.state.undo_depth(), face.dirty()), (true, 0, false), "a view word");
+    std::fs::remove_dir_all(&dir).unwrap();
+    face.note.take().unwrap_or_default()
+}
+
+/// The fixture's V1 with a 5-tick dissolve on its butted cut at tick 10.
+fn striarevertinfoother_dissolve(tl: &mut Timeline) {
+    *tl = tl.add_transition(0, 10, timeline_core::TransitionKind::Dissolve, 5).unwrap();
+}
+
+/// Transitions per track, disk minus open: one more on disk, one fewer on disk; equal counts, a length changed.
+#[test]
+fn striarevertinfoother_transitions() {
+    let more = striarevertinfoother_note("revertinfoothertransmore", |_| {}, striarevertinfoother_dissolve);
+    assert!(more.ends_with(", no unsaved edits would be dropped; V1 +1 transition"), "{more}");
+    let fewer = striarevertinfoother_note("revertinfoothertransfewer", striarevertinfoother_dissolve, |tl| tl.tracks[0].transitions.clear());
+    assert!(fewer.ends_with(", no unsaved edits would be dropped; V1 -1 transition"), "{fewer}");
+    let changed = striarevertinfoother_note("revertinfoothertranschanged", striarevertinfoother_dissolve, |tl| tl.tracks[0].transitions[0].dur = 3);
+    assert!(changed.ends_with(", no unsaved edits would be dropped; transitions changed"), "{changed}");
+    println!("striarevertinfoother: {more} / {fewer} / {changed}");
+}
+
+/// An explicit audio crossfade more on disk and changed marks, in that order.
+#[test]
+fn striarevertinfoother_crossfades_marks() {
+    let note = striarevertinfoother_note("revertinfootherxfade", |_| {}, |tl| {
+        *tl = tl.add_audio_xfade(1, 10, 5, timeline_core::Curve::Linear).unwrap();
+        tl.marks = (Some(5), Some(30));
+    });
+    assert!(note.ends_with(", no unsaved edits would be dropped; +1 crossfade, marks changed"), "{note}");
+    println!("striarevertinfoother: {note}");
+}
+
+/// The parts outside the clips follow the clip tail: after the per-track clip deltas, and after `clips changed`.
+#[test]
+fn striarevertinfoother_after_clips() {
+    let deltas = striarevertinfoother_note("revertinfootherafterdeltas", |_| {}, |tl| {
+        tl.tracks[0].clips.truncate(2);
+        tl.marks = (Some(5), Some(15));
+    });
+    assert!(deltas.ends_with(", no unsaved edits would be dropped; V1 -1 clip, marks changed"), "{deltas}");
+    let trimmed = striarevertinfoother_note("revertinfootheraftertrim", |_| {}, |tl| {
+        let a = tl.tracks[0].clips[2].src;
+        tl.tracks[0].clips[2] = Clip::new(a, 23, 30, 25);
+        striarevertinfoother_dissolve(tl);
+    });
+    assert!(trimmed.ends_with(", no unsaved edits would be dropped; clips changed, V1 +1 transition"), "{trimmed}");
+    println!("striarevertinfoother: {deltas} / {trimmed}");
+}
+
+/// A track's kind and a source's duration or size policy are named too: no differing pair leaves an empty tail.
+#[test]
+fn striarevertinfoother_kinds_sources() {
+    let kinds = striarevertinfoother_note("revertinfootherkinds", |_| {}, |tl| tl.tracks[1].kind = Kind::Video);
+    assert!(kinds.ends_with(", no unsaved edits would be dropped; track kinds changed"), "{kinds}");
+    let dur = striarevertinfoother_note("revertinfootherdur", |_| {}, |tl| tl.sources[1].duration = 60);
+    assert!(dur.ends_with(", no unsaved edits would be dropped; sources changed"), "{dur}");
+    let policy = striarevertinfoother_note("revertinfootherpolicy", |_| {}, |tl| tl.sources[0].size_policy = timeline_core::SizePolicy::Fill);
+    assert!(policy.ends_with(", no unsaved edits would be dropped; sources changed"), "{policy}");
+    println!("striarevertinfoother: {kinds} / {dur} / {policy}");
 }

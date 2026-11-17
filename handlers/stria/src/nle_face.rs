@@ -3556,11 +3556,11 @@ fn doc_info_holds_of(tl: &Timeline) -> String {
 // `revert_judge`) differs from the open one: `; <n> track(s) more|fewer on disk` when the track counts differ; else the
 // clip count delta (disk minus open) per track in track order, equal-count tracks left out (`; V1 +1 clip, A1 -2 clips`);
 // every count equal but some track's clips differ: `; clips changed`; every track's clips equal (only transitions,
-// crossfades or marks differ): no tail. A view word: no undo step, not dirty. Owed: NLE-REVERT-INFO-DIFF-CLIPS (which
-// clips changed), NLE-REVERT-INFO-DIFF-OTHER (a transition / crossfade / marks-only difference).
+// crossfades, marks, track kinds or sources differ): STRIAREVERTINFOOTHER's tail names them (SR9656, below). A view word: no undo step, not dirty. Owed: NLE-REVERT-INFO-DIFF-CLIPS (which
+// clips changed); NLE-REVERT-INFO-DIFF-OTHER BUILT by SR9656 (STRIAREVERTINFOOTHER's tail block).
 
-/// STRIAREVERTINFODIFF: the tail `revert info`'s differing note ends with, `disk` against `open` (empty when every
-/// track's clips are equal).
+/// STRIAREVERTINFODIFF: the tail `revert info`'s differing note ends with, `disk` against `open` (never empty when they
+/// differ: STRIAREVERTINFOOTHER names what differs outside the clips).
 fn revert_info_diff(disk: &Timeline, open: &Timeline) -> String {
     let (nd, no) = (disk.tracks.len(), open.tracks.len());
     if nd != no {
@@ -3579,11 +3579,11 @@ fn revert_info_diff(disk: &Timeline, open: &Timeline) -> String {
         })
         .collect();
     if !deltas.is_empty() {
-        format!("; {}", deltas.join(", "))
+        format!("; {}{}", deltas.join(", "), revert_info_more(disk, open)) // STRIAREVERTINFOOTHER (SR9656): the parts outside the clips after the clip deltas (file tail)
     } else if disk.tracks.iter().zip(open.tracks.iter()).any(|(d, o)| d.clips != o.clips) {
-        "; clips changed".to_string()
+        format!("; clips changed{}", revert_info_more(disk, open)) // STRIAREVERTINFOOTHER (SR9656): the parts outside the clips after `clips changed` (file tail)
     } else {
-        String::new()
+        revert_info_other(disk, open) // STRIAREVERTINFOOTHER (SR9656): only outside the clips: name it, never an empty tail (file tail)
     }
 }
 
@@ -3594,5 +3594,62 @@ fn revert_info_label(tl: &Timeline, ti: usize) -> String {
     match (tl.tracks.get(ti), tl.track_number(ti)) {
         (Some(t), Some(n)) => format!("{}{n}", if t.kind == Kind::Video { "V" } else { "A" }),
         _ => "-".to_string(),
+    }
+}
+
+// ---- STRIAREVERTINFOOTHER (LEDGER SR9656): revert info names a difference outside the clips (named tail block) ----
+// NLE-REVERT-INFO-DIFF-OTHER. STRIAREVERTINFODIFF's tail names what differs OUTSIDE the clips, in this order, joined
+// `, `: transitions per track on a count change (`V1 +1 transition`, `V2 -2 transitions`, disk minus open), else
+// `transitions changed`; the explicit audio crossfades (`+1 crossfade`, `-2 crossfades`), else `crossfades changed`;
+// `marks changed`; `track kinds changed`; `sources changed` (a reel's duration or size policy: the judge refuses a
+// changed time base or reel list first). Alone they open the tail with `; `; after the clip tail they follow it. A
+// differing pair never leaves an empty tail (`; changed`, a guard nothing past `revert_judge` reaches). With a track
+// count difference the parent's lone tail stands (owed: NLE-REVERT-INFO-DIFF-TRACKS-OTHER). A view word: no undo step,
+// not dirty.
+
+/// STRIAREVERTINFOOTHER: the parts outside the clips where `disk` and `open` (equal track counts) differ, each prefixed
+/// `, ` (empty when none differ).
+fn revert_info_more(disk: &Timeline, open: &Timeline) -> String {
+    let mut parts: Vec<String> = disk
+        .tracks
+        .iter()
+        .zip(open.tracks.iter())
+        .enumerate()
+        .filter(|(_, (d, o))| d.transitions.len() != o.transitions.len())
+        .map(|(ti, (d, o))| {
+            let n = d.transitions.len().abs_diff(o.transitions.len());
+            format!("{} {}{n} {}", revert_info_label(disk, ti), if d.transitions.len() > o.transitions.len() { "+" } else { "-" }, if n == 1 { "transition" } else { "transitions" })
+        })
+        .collect();
+    if parts.is_empty() && disk.tracks.iter().zip(open.tracks.iter()).any(|(d, o)| d.transitions != o.transitions) {
+        parts.push("transitions changed".to_string());
+    }
+    let (xd, xo) = (disk.audio_xfades.len(), open.audio_xfades.len());
+    if xd != xo {
+        let n = xd.abs_diff(xo);
+        parts.push(format!("{}{n} {}", if xd > xo { "+" } else { "-" }, if n == 1 { "crossfade" } else { "crossfades" }));
+    } else if disk.audio_xfades != open.audio_xfades {
+        parts.push("crossfades changed".to_string());
+    }
+    if disk.marks != open.marks {
+        parts.push("marks changed".to_string());
+    }
+    if disk.tracks.iter().zip(open.tracks.iter()).any(|(d, o)| d.kind != o.kind) {
+        parts.push("track kinds changed".to_string());
+    }
+    if disk.sources != open.sources {
+        parts.push("sources changed".to_string());
+    }
+    parts.iter().map(|p| format!(", {p}")).collect()
+}
+
+/// STRIAREVERTINFOOTHER: the whole tail when every track's clips are equal: the parts outside the clips after `; `,
+/// `; changed` for a difference none of them names, empty only for equal timelines.
+fn revert_info_other(disk: &Timeline, open: &Timeline) -> String {
+    let more = revert_info_more(disk, open);
+    match more.strip_prefix(", ") {
+        Some(rest) => format!("; {rest}"),
+        None if disk != open => "; changed".to_string(),
+        None => String::new(),
     }
 }
