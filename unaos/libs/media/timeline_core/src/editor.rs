@@ -13270,5 +13270,23 @@ fn same_refusal(f: crate::MatchAttrs) -> EditError {
         EditError::SameFades
     } else {
         EditError::SameOpacity
+// ---- STRIADESELECTTRACK (LEDGER SR9506): the deselect-track narrowing (named tail block) ----
+// `deselect_track` drops from the set every clip on the primary's track and keeps the rest; the new primary is the first
+// remaining pick. It narrows the set IN PLACE, like `select_alone`, and does not rebuild it through `select_many`:
+// every select road (`select`, `select_add`, `select_many`) runs `add_mates`, which would hand a kept clip's link mate on
+// the dropped track straight back. A selection word: no commit, no undo step, the document untouched. Refused `NoClip`
+// with nothing selected, `OneTrack` (the set kept) when every selected clip is on the primary's track.
+impl EditorState {
+    /// STRIADESELECTTRACK: drop the primary's track from the set; `(dropped, kept)`; refused `NoClip` / `OneTrack`.
+    pub fn deselect_track(&mut self) -> Result<(usize, usize), EditError> {
+        let (t, _) = self.selection.ok_or(EditError::NoClip)?;
+        let n = self.set.len();
+        let kept = self.set.iter().filter(|&&(k, _)| k != t).count();
+        if kept == 0 {
+            return Err(EditError::OneTrack);
+        }
+        self.set.retain(|&(k, _)| k != t);
+        self.selection = self.set.first().copied();
+        Ok((n - kept, kept))
     }
 }

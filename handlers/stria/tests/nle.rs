@@ -28529,3 +28529,34 @@ fn striasavenote_ctrl_s_notes() {
     println!("striasavenote: Ctrl+s noted");
 }
 
+// ---- STRIADESELECTTRACK (LEDGER SR9506): the `deselect-track` view word (named tail block) ----
+/// Fire the word; it leaves the timeline, playhead and undo depth alone; returns the message row.
+fn striadeselecttrack_fire(face: &mut Face) -> Option<String> {
+    let (tl, ph, depth) = (face.state.timeline.clone(), face.state.playhead, face.state.undo_depth());
+    assert!(face.verb("deselect-track"));
+    assert_eq!((&face.state.timeline, face.state.playhead, face.state.undo_depth()), (&tl, ph, depth), "a view word");
+    face.message_text()
+}
+
+#[test]
+fn striadeselecttrack_face_word() {
+    let at = VERBS.iter().position(|w| *w == "deselect-track").expect("deselect-track is a VERBS word");
+    let help_at = VERBS.iter().position(|w| *w == "help").expect("help");
+    assert!(at < help_at && VERBS.last() == Some(&"help"), "deselect-track before help, help last");
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl, src);
+    face.state.select_all();
+    assert_eq!(striadeselecttrack_fire(&mut face).as_deref(), Some("deselect-track: 3 clips on V1 dropped, 3 kept"));
+    assert_eq!(face.last_error, None);
+    assert_eq!((face.state.selection, face.state.set.clone()), (Some((1, 0)), vec![(1, 0), (1, 1), (1, 2)]), "A1 kept");
+    assert_eq!(striadeselecttrack_fire(&mut face).as_deref(), Some("deselect-track: every selected clip is on A1"), "refused");
+    assert_eq!((face.state.selection, face.state.set.clone()), (Some((1, 0)), vec![(1, 0), (1, 1), (1, 2)]), "the set kept");
+    face.state.select_many(&[(0, 0), (1, 1)], false);
+    face.last_error = None;
+    assert_eq!(striadeselecttrack_fire(&mut face).as_deref(), Some("deselect-track: 1 clip on V1 dropped, 1 kept"), "singular");
+    assert_eq!((face.state.selection, face.state.set.clone()), (Some((1, 1)), vec![(1, 1)]));
+    face.state.deselect();
+    assert_eq!(striadeselecttrack_fire(&mut face).as_deref(), Some("deselect-track: nothing selected"));
+    assert_eq!(face.state.set, Vec::<(usize, usize)>::new());
+    println!("striadeselecttrack: 3 dropped / 3 kept, one-track refusal, singular, nothing selected");
+}

@@ -9146,4 +9146,34 @@ fn striaselectsamefamily_matches_one_family() {
     assert_eq!(st.verb("select-same-attrs gain fades"), Some(Err(EditError::Attrs)));
     assert_eq!((st.undo_depth(), &st.timeline), (0, &tl));
     println!("striaselectsamefamily: gain 3, fades 4, opacity refused, the -6 dB gain refused");
+
+// ---- STRIADESELECTTRACK (LEDGER SR9506): `deselect_track` narrows the set off the primary's track (named tail block) ----
+
+#[test]
+fn striadeselecttrack_editor() {
+    let tl = striacliplink_base();
+    let mut st = EditorState::new(tl.clone());
+    assert_eq!(st.deselect_track(), Err(EditError::NoClip), "nothing selected");
+    st.select_all();
+    assert_eq!((st.selection, st.set.clone()), (Some((0, 0)), vec![(0, 0), (0, 1), (1, 0), (1, 1)]));
+    let ph = st.playhead;
+    assert_eq!(st.deselect_track(), Ok((2, 2)));
+    assert_eq!((st.selection, st.set.clone()), (Some((1, 0)), vec![(1, 0), (1, 1)]), "A1 kept, its first pick primary");
+    assert_eq!((&st.timeline, st.undo_depth(), st.playhead), (&tl, 0, ph), "a selection word: no edit, no undo step");
+    assert_eq!(st.deselect_track(), Err(EditError::OneTrack), "every selected clip on A1");
+    assert_eq!((st.selection, st.set.clone()), (Some((1, 0)), vec![(1, 0), (1, 1)]), "the set kept");
+    st.deselect();
+    assert_eq!(st.deselect_track(), Err(EditError::NoClip));
+    assert_eq!(EditError::OneTrack.to_string(), "every selected clip is on one track");
+}
+
+#[test]
+fn striadeselecttrack_linked_mate_stays_dropped() {
+    let tl = striacliplink_linked();
+    let mut st = EditorState::new(tl.clone());
+    st.select(0, 0).unwrap();
+    assert_eq!(st.set, vec![(0, 0), (1, 0)], "the pair");
+    assert_eq!(st.deselect_track(), Ok((1, 1)));
+    assert_eq!((st.selection, st.set.clone()), (Some((1, 0)), vec![(1, 0)]), "the V1 mate is not handed back");
+    assert_eq!((&st.timeline, st.undo_depth()), (&tl, 0));
 }
