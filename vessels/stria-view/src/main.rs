@@ -185,7 +185,7 @@ fn token(face: &Face, tok: &str) -> Option<Vec<SMessage>> {
         }
         ["wheel", n] => SMessage::BrowserScroll(0.0, -nle_face::WHEEL_STEP * px(n)?, 0),
         [v] if nle_face::VERBS.contains(v) => SMessage::Input { target: SURFACE.into(), text: v.to_string() },
-        [w @ ("kind" | "ease" | "opacity" | "opacity-key"), arg] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {arg}") }, // STRIAOPACITYKEYSFACE (SR9085): `opacity-key:40`; STRIAOPACITYFACE (SR898): `opacity:50`; NLETRANSITIONFACE (SR691): `kind:W007`, `ease:in`
+        [w @ ("kind" | "ease" | "opacity" | "opacity-key" | "split-every"), arg] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {arg}") }, // STRIASPLITEVERY (SR9259): `split-every:4` (ticks); STRIAOPACITYKEYSFACE (SR9085): `opacity-key:40`; STRIAOPACITYFACE (SR898): `opacity:50`; NLETRANSITIONFACE (SR691): `kind:W007`, `ease:in`
         ["help"] => SMessage::Input { target: SURFACE.into(), text: "help".into() }, // NLE5DKEYSHELP (SR744) / NLE5DKEYSHELPBUTTON (SR765): the keys help word and button
         _ => return None,
     };
@@ -955,5 +955,27 @@ mod striaopacitykeysface_tests {
         assert_eq!(face.message_text().as_deref(), Some("opacity key cleared at 12"));
         assert_eq!(face.state.selected().map(|c| c.opacity_keys.is_empty()), Some(true));
         println!("striaopacitykeysface: buttons {:?}", &ids[n - 3..]);
+    }
+}
+
+// ---- STRIASPLITEVERY (LEDGER SR9259): `--do split-every:<ticks>` (named tail block) ----
+#[cfg(test)]
+mod striasplitevery_tests {
+    use super::*;
+
+    /// `--do at:12:0,split-every:4` cuts the clicked B[0,10)@10 into 4 + 4 + 2 with no error, the three pieces selected,
+    /// the primary on the head piece; the word is not a VERBS button (the transport is unchanged).
+    #[test]
+    fn striasplitevery_do_split_every_ticks() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let errors = drive(&mut face, "at:12:0,split-every:4");
+        assert!(errors.is_empty(), "{errors:?}");
+        let ats: Vec<(i64, i64)> = face.state.timeline.tracks[0].clips.iter().map(|c| (c.at, c.len())).collect();
+        assert_eq!(ats, vec![(0, 10), (10, 4), (14, 4), (18, 2), (25, 10)]);
+        assert_eq!(face.state.set, vec![(0, 1), (0, 2), (0, 3)]);
+        assert_eq!(face.state.selection, Some((0, 1)));
+        assert!(!nle_face::VERBS.contains(&"split-every"));
+        println!("striasplitevery: track 0 {ats:?}, set {:?}", face.state.set);
     }
 }

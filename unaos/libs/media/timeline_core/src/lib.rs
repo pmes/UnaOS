@@ -384,6 +384,7 @@ pub enum EditError {
     Opacity,
     /// STRIAOPACITYKEYS (SR9048): no selected video clip under the playhead, a clip already at the most opacity points, or no point to clear there.
     OpacityKey,
+    SplitEvery, // STRIASPLITEVERY (SR9259): `split-every` with a length under 1 tick, a bad argument, or past SPLIT_EVERY_MAX pieces
 }
 
 impl core::fmt::Display for EditError {
@@ -406,6 +407,7 @@ impl core::fmt::Display for EditError {
             EditError::Marks => "the in mark is not before the out mark",
             EditError::Opacity => "opacity is a percent 0..=100, and video only",
             EditError::OpacityKey => "no opacity key here: a selected video clip under the playhead, at most 8 keys",
+            EditError::SplitEvery => "split-every: a length of 1 tick or more, at most 256 pieces",
         })
     }
 }
@@ -1758,5 +1760,43 @@ impl Clip {
     /// STRIAOPACITYRATE: THE first timeline tick that shows source tick `k` (the inverse of [`Clip::key_tick`]).
     pub fn key_at(&self, k: i64) -> i64 {
         self.at + (k - self.src_in)
+    }
+}
+
+// ---- STRIASPLITEVERY (LEDGER SR9259): every selected clip cut into pieces of one length (named tail block) ----
+// `split-every <len>` cuts every picked clip into pieces of `len` ticks measured from its in edge (the last piece keeps
+// the remainder; a clip no longer than `len` is untouched) through THE model cut, [`Timeline::split`], on ONE working
+// value: the picks in descending order ([`picks_desc`]) and each clip's cuts from the last to the first, so every index
+// stays valid. A cut inside a transition is refused by `split`'s own `validate` (`EditError::Handle`) and refuses the
+// whole word; a length under 1 or more than [`SPLIT_EVERY_MAX`] pieces in all is `EditError::SplitEvery`.
+
+/// STRIASPLITEVERY: the most pieces one `split-every` word may leave over the whole selection.
+pub const SPLIT_EVERY_MAX: usize = 256;
+
+impl Timeline {
+    /// STRIASPLITEVERY: every clip of `picks` cut into `len`-tick pieces from its in edge (see the block comment).
+    pub fn split_every(&self, picks: &[(usize, usize)], len: i64) -> Result<Timeline, EditError> {
+        if len < 1 {
+            return Err(EditError::SplitEvery);
+        }
+        let picks = picks_desc(self, picks)?;
+        let mut pieces: usize = 0;
+        for &(t, i) in &picks {
+            let n = (self.tracks[t].clips[i].len() + len - 1) / len;
+            pieces = pieces.saturating_add(n.max(1) as usize);
+        }
+        if pieces > SPLIT_EVERY_MAX {
+            return Err(EditError::SplitEvery);
+        }
+        let mut tl = self.clone();
+        for &(t, i) in &picks {
+            let c = self.tracks[t].clips[i];
+            let mut cut = c.at + (c.len() - 1) / len * len;
+            while cut > c.at {
+                tl = tl.split(t, cut)?;
+                cut -= len;
+            }
+        }
+        Ok(tl)
     }
 }

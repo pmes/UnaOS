@@ -305,7 +305,7 @@ impl EditorState {
 /// NLE6KEYSLABELS (rmbp-ledger B968): `zoom0` puts the zoom back to [`ZOOM_DEFAULT`] (the kernel's `0` key).
 impl EditorState {
     pub fn verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
-        let ph = self.playhead; if let Some(r) = self.opacity_key_verb(v) { return Some(r); } if let Some(r) = self.opacity_verb(v) { return Some(r); } if let Some(r) = self.size_verb(v) { return Some(r); } if let Some(r) = self.look_verb(v) { return Some(r); } // STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` (file tail); STRIAOPACITY (SR868): `opacity <pct>` (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` (file tail); NLESIZEPOLICYUI (SR402): the `size` words (file tail)
+        let ph = self.playhead; if let Some(r) = self.split_every_verb(v) { return Some(r); } if let Some(r) = self.opacity_key_verb(v) { return Some(r); } if let Some(r) = self.opacity_verb(v) { return Some(r); } if let Some(r) = self.size_verb(v) { return Some(r); } if let Some(r) = self.look_verb(v) { return Some(r); } // STRIASPLITEVERY (SR9259): `split-every <ticks|HH:MM:SS:FF>` (file tail); STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` (file tail); STRIAOPACITY (SR868): `opacity <pct>` (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` (file tail); NLESIZEPOLICYUI (SR402): the `size` words (file tail)
         Some(match v {
             "prev" => {
                 self.nudge(-1);
@@ -802,4 +802,59 @@ fn key_step(tl: &crate::Timeline, pick: (usize, usize), ph: i64, d: i16) -> Opti
     }
     let pct = (c.opacity_at(ph) as i16 + d).clamp(0, crate::OPAQUE as i16) as u8;
     Some(tl.set_opacity_key(&[pick], ph, Some(pct)))
+}
+
+// ---- STRIASPLITEVERY (LEDGER SR9259): the split-every word (named tail block) ----
+// `split-every <ticks|HH:MM:SS:FF>` rides THE verb dispatch both faces call (and stria-view's `split-every:<ticks>`):
+// every selected clip is cut into pieces of that length by `Timeline::split_every` and ONE `commit` (undo restores the
+// whole pre-word timeline); the pieces are selected afterwards, the primary on its clip's head piece. Nothing to cut
+// (every clip no longer than the length) commits nothing. Refused by name with nothing changed: no selection
+// `EditError::NoClip`; a missing / bad / extra argument, a length under 1, a timecode on a non-integer time base or
+// more than `SPLIT_EVERY_MAX` pieces `EditError::SplitEvery`; a cut inside a transition the model's `EditError::Handle`.
+impl EditorState {
+    /// STRIASPLITEVERY: cut every selected clip into `len`-tick pieces (ONE commit); the pieces become the selection.
+    pub fn split_every(&mut self, len: i64) -> Result<(), EditError> {
+        let primary = self.selection.ok_or(EditError::NoClip)?;
+        let tl = self.timeline.split_every(&self.set, len)?;
+        if tl == self.timeline {
+            return Ok(());
+        }
+        let mut starts: Vec<(usize, i64)> = Vec::new();
+        for &(t, i) in &self.set {
+            let c = self.timeline.tracks[t].clips[i];
+            let mut a = c.at;
+            while a < c.end() {
+                starts.push((t, a));
+                a += len;
+            }
+        }
+        let head = (primary.0, self.timeline.tracks[primary.0].clips[primary.1].at);
+        self.commit(tl);
+        self.set.clear();
+        for &(t, a) in &starts {
+            if let Some(i) = self.timeline.clip_at(t, a) {
+                self.set.push((t, i));
+            }
+        }
+        self.set.sort_unstable();
+        self.set.dedup();
+        self.selection = self.timeline.clip_at(head.0, head.1).map(|i| (head.0, i));
+        self.settle();
+        Ok(())
+    }
+    /// STRIASPLITEVERY: the `split-every` word of [`EditorState::verb`]; `None` for any other word.
+    fn split_every_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
+        let mut w = v.split_ascii_whitespace();
+        if w.next() != Some("split-every") {
+            return None;
+        }
+        let len = match (w.next(), w.next()) {
+            (Some(a), None) => a.parse::<i64>().ok().or_else(|| edl::parse_tc(a, self.timeline.fps()?, 0).ok()),
+            _ => None,
+        };
+        Some(match len {
+            Some(len) => self.split_every(len),
+            None => Err(EditError::SplitEvery),
+        })
+    }
 }
