@@ -455,7 +455,7 @@ impl core::fmt::Display for EditError {
             EditError::InsertForm => "insert / overwrite take nothing or <reel> <in> <out>", // STRIAINSERTMARKS (SR905)
             EditError::Crossfade => "the reorder changes an audio crossfade a video transition implies", EditError::Hold => "no exact one-frame hold of that length", // STRIAFREEZELEN (SR916)
             EditError::XKey => "a placement key needs the playhead on the selected clip, at most 8 points, and a point there to remove, and a keyed clip for an ease (linear|in|out|inout)",
-            EditError::OpacityKey => "no opacity key here: a selected video clip under the playhead, at most 8 keys",
+            EditError::OpacityKey => "no opacity key here: a selected video clip under the playhead, at most 8 keys, an ease linear|hold|in|out|inout",
             EditError::PanKey => "pan points full, or no pan point there",
             EditError::NoPoint => "no point that way",
         })
@@ -4510,11 +4510,12 @@ pub struct OpacityKeys {
     n: u8,
     tick: [i64; OPACITY_KEYS_MAX],
     pct: [u8; OPACITY_KEYS_MAX],
+    leave: [Option<Ease>; OPACITY_KEYS_MAX], // STRIAOPACITYEASE (SR9192): how the curve leaves each point (`None`: hold; file tail)
 }
 
 impl OpacityKeys {
     /// STRIAOPACITYKEYS: no points (every clip's default).
-    pub const NONE: OpacityKeys = OpacityKeys { n: 0, tick: [0; OPACITY_KEYS_MAX], pct: [0; OPACITY_KEYS_MAX] };
+    pub const NONE: OpacityKeys = OpacityKeys { n: 0, tick: [0; OPACITY_KEYS_MAX], pct: [0; OPACITY_KEYS_MAX], leave: [Some(Ease::Linear); OPACITY_KEYS_MAX] };
     /// STRIAOPACITYKEYS: the number of points.
     pub fn len(&self) -> usize {
         self.n as usize
@@ -4541,10 +4542,10 @@ impl OpacityKeys {
         }
         for j in (i..n).rev() {
             k.tick[j + 1] = k.tick[j];
-            k.pct[j + 1] = k.pct[j];
+            k.pct[j + 1] = k.pct[j]; k.leave[j + 1] = k.leave[j]; // STRIAOPACITYEASE (SR9192): the leave moves with its point
         }
         k.tick[i] = tick;
-        k.pct[i] = pct;
+        k.pct[i] = pct; k.leave[i] = Some(Ease::Linear); // STRIAOPACITYEASE (SR9192): a new point leaves linear
         k.n += 1;
         Some(k)
     }
@@ -4555,10 +4556,10 @@ impl OpacityKeys {
         let mut k = self;
         for j in i..n - 1 {
             k.tick[j] = k.tick[j + 1];
-            k.pct[j] = k.pct[j + 1];
+            k.pct[j] = k.pct[j + 1]; k.leave[j] = k.leave[j + 1]; // STRIAOPACITYEASE (SR9192): the leave moves with its point
         }
         k.tick[n - 1] = 0;
-        k.pct[n - 1] = 0;
+        k.pct[n - 1] = 0; k.leave[n - 1] = Some(Ease::Linear); // STRIAOPACITYEASE (SR9192): a free slot is linear (Eq stays canonical)
         k.n -= 1;
         Some(k)
     }
@@ -4577,7 +4578,7 @@ impl OpacityKeys {
         let j = self.tick[..n].iter().position(|&k| k > s)?;
         let (k0, k1, p0, p1) = (self.tick[j - 1], self.tick[j], self.pct[j - 1] as i64, self.pct[j] as i64);
         let span = k1 - k0;
-        Some((p0 + ((p1 - p0) * (s - k0) * 2 + span).div_euclid(2 * span)) as u8)
+        if self.leave[j - 1] != Some(Ease::Linear) { return Some(self.eased_pct(j - 1, s)); } Some((p0 + ((p1 - p0) * (s - k0) * 2 + span).div_euclid(2 * span)) as u8) // STRIAOPACITYEASE (SR9192): a hold or eased segment (file tail)
     }
     /// STRIAOPACITYKEYS: `validate`'s rule: ticks >= 0 strictly ascending, each percent at most [`OPAQUE`], points on video only.
     fn valid(&self, kind: Kind) -> bool {
@@ -5765,6 +5766,77 @@ impl Timeline {
         }
         let mut tl = self.clone();
         tl.sources.iter_mut().find(|s| s.id == src).ok_or(EditError::NoSource)?.marks = m;
+        Ok(tl)
+    }
+}
+
+// ---- STRIAOPACITYEASE (LEDGER SR9192): how the opacity curve leaves each point (named tail block) ----
+// Each opacity point carries its LEAVE, the curve over the segment it starts: `Some(Ease::Linear)` (every point's default,
+// SR9048's exact arithmetic in [`OpacityKeys::at`], so every existing document reads as before), `None` = hold (the value
+// stays until the next point), or another SR679 [`Ease`] through the ONE [`Ease::apply`] (the segment's position
+// quantized to 1/[`OPACITY_EASE_Q`] first, rounded half up as the linear segment is). The last point's leave is kept for a
+// point added after it. The editor's `opacity-ease <linear|hold|in|out|inout>` word; the third field of a `* UNA ALPHAKEYS`
+// token (edl.rs); a hold / eased point paints a distinct shape (view.rs `paint_leave`).
+// NLE-OPACITY-EASE-Q-FOLD: STRIAXFORMKEYSEASE (SR9070) quantizes its segments by the same 4096 (`XEASE_Q`); the fold
+// keeps ONE constant for both.
+
+/// STRIAOPACITYEASE: the steps an eased segment's position is read in (den^3 = 2^36 inside `Ease::apply`).
+pub const OPACITY_EASE_Q: i64 = 4096;
+
+impl OpacityKeys {
+    /// STRIAOPACITYEASE: the curve leaving the point at source tick `tick` (`None`: hold); `Some(Ease::Linear)` when no point is there.
+    pub fn leave_of(&self, tick: i64) -> Option<Ease> {
+        let n = self.len();
+        self.tick[..n].iter().position(|&k| k == tick).map_or(Some(Ease::Linear), |i| self.leave[i])
+    }
+    /// STRIAOPACITYEASE: these points with the point at source tick `tick` leaving by `leave`; `None` when no point is there.
+    pub fn with_leave(self, tick: i64, leave: Option<Ease>) -> Option<OpacityKeys> {
+        let n = self.len();
+        let i = self.tick[..n].iter().position(|&k| k == tick)?;
+        let mut k = self;
+        k.leave[i] = leave;
+        Some(k)
+    }
+    /// STRIAOPACITYEASE: the percent at source tick `s` inside the segment from point `i` to point `i + 1` by point `i`'s leave.
+    fn eased_pct(&self, i: usize, s: i64) -> u8 {
+        let (k0, k1, p0, p1) = (self.tick[i], self.tick[i + 1], self.pct[i] as i64, self.pct[i + 1] as i64);
+        let Some(e) = self.leave[i] else { return self.pct[i] };
+        let f = e.apply(schedule::Frac { num: (s - k0) * OPACITY_EASE_Q / (k1 - k0), den: OPACITY_EASE_Q });
+        (p0 + ((p1 - p0) * f.num * 2 + f.den).div_euclid(2 * f.den)) as u8
+    }
+}
+
+/// STRIAOPACITYEASE: the word of a leave (`hold`, else [`Ease::name`]).
+pub fn leave_name(leave: Option<Ease>) -> &'static str {
+    leave.map_or("hold", Ease::name)
+}
+
+/// STRIAOPACITYEASE: the leave a word names (`hold`, or an [`Ease::from_name`] word; ASCII case ignored); `None` for any other word.
+pub fn leave_from_name(s: &str) -> Option<Option<Ease>> {
+    if s.eq_ignore_ascii_case("hold") { Some(None) } else { Ease::from_name(s).map(Some) }
+}
+
+impl Timeline {
+    /// STRIAOPACITYEASE: the point at timeline tick `t` leaving by `leave` on every clip in `picks` that covers `t` and has
+    /// a point there, as ONE edit; refused by name (`EditError::OpacityKey`) when no such point exists.
+    pub fn set_opacity_ease(&self, picks: &[(usize, usize)], t: i64, leave: Option<Ease>) -> Result<Timeline, EditError> {
+        let mut tl = self.clone();
+        let mut any = false;
+        for &(track, idx) in picks {
+            let c = clip_mut(&mut tl, track, idx)?;
+            if !c.covers(t) {
+                continue;
+            }
+            let kt = c.key_tick(t);
+            if let Some(k) = c.opacity_keys.with_leave(kt, leave) {
+                c.opacity_keys = k;
+                any = true;
+            }
+        }
+        if !any {
+            return Err(EditError::OpacityKey);
+        }
+        tl.validate()?;
         Ok(tl)
     }
 }

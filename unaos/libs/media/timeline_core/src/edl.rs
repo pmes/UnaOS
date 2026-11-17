@@ -1701,8 +1701,8 @@ fn alpha_keys_comment(l: &str, line: usize, clip: Option<&mut Clip>) -> Result<(
     for w in r.split_whitespace() {
         let (t, p) = w.split_once(':').ok_or(EdlError::Syntax { line })?;
         let t = t.parse::<i64>().ok().filter(|&t| t >= 0 && last.is_none_or(|l| t > l)).ok_or(EdlError::Syntax { line })?;
-        let p = p.parse::<u8>().ok().filter(|&p| p <= crate::OPAQUE).ok_or(EdlError::Syntax { line })?;
-        keys = keys.with(t, p).ok_or(EdlError::Syntax { line })?;
+        let (p, lv) = leave_split(p, line)?; let p = p.parse::<u8>().ok().filter(|&p| p <= crate::OPAQUE).ok_or(EdlError::Syntax { line })?; // STRIAOPACITYEASE (SR9192): an optional `:<leave>` field (file tail)
+        keys = keys.with(t, p).ok_or(EdlError::Syntax { line })?; keys = keys.with_leave(t, lv).ok_or(EdlError::Syntax { line })?; // STRIAOPACITYEASE (SR9192): the point's leave
         last = Some(t);
     }
     if keys.is_empty() {
@@ -1717,7 +1717,7 @@ fn alpha_keys_line(c: &Clip) -> String {
     if c.opacity_keys.is_empty() {
         return String::new();
     }
-    let pairs: Vec<String> = c.opacity_keys.iter().map(|(t, p)| format!("{t}:{p}")).collect();
+    let pairs: Vec<String> = c.opacity_keys.iter().map(|(t, p)| format!("{t}:{p}{}", leave_token(c.opacity_keys.leave_of(t)))).collect(); // STRIAOPACITYEASE (SR9192): `:<leave>` only when not linear (file tail)
     format!("* UNA ALPHAKEYS {}\n", pairs.join(" "))
 }
 // ---- STRIAPANAUTOMATION (LEDGER SR9050): the `* UNA PANKEYS` line (named tail block) ----
@@ -2215,4 +2215,22 @@ fn srcmark_lines(tl: &Timeline) -> String {
         s.push_str(&format!("* UNA SRCMARK {} {} {}\n", src.reel, word(src.marks.0), word(src.marks.1)));
     }
     s
+
+// ---- STRIAOPACITYEASE (LEDGER SR9192): the `:<leave>` field of an ALPHAKEYS token (named tail block) ----
+// A `* UNA ALPHAKEYS` token is `<tick>:<pct>[:<leave>]`: the third field ([`crate::leave_name`]: hold, in, out, inout) is
+// how the curve leaves that point, written ONLY when it is not linear, so every existing EDL writes and reads as before.
+// An older reader refuses such a line (`<pct>:<leave>` is no percent) rather than misreading it. `linear` written
+// explicitly, an empty field or an unknown word is a syntax error.
+
+/// STRIAOPACITYEASE: a token's `<pct>[:<leave>]` split into the percent text and its leave (linear when absent).
+fn leave_split(p: &str, line: usize) -> Result<(&str, Option<Ease>), EdlError> {
+    match p.split_once(':') {
+        None => Ok((p, Some(Ease::Linear))),
+        Some((q, w)) => crate::leave_from_name(w).filter(|l| *l != Some(Ease::Linear)).map(|l| (q, l)).ok_or(EdlError::Syntax { line }),
+    }
+}
+
+/// STRIAOPACITYEASE: a point's `:<leave>` field, or nothing when it leaves linear.
+fn leave_token(leave: Option<Ease>) -> String {
+    if leave == Some(Ease::Linear) { String::new() } else { format!(":{}", crate::leave_name(leave)) }
 }

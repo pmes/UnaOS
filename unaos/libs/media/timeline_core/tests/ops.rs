@@ -4376,3 +4376,105 @@ fn striaopacityrate_key_at_inverts_key_tick() {
     assert_eq!((c.key_at(23), c.opacity_at(13)), (13, 40), "the point lands under the playhead");
     println!("striaopacityrate: key_at(key_tick(t)) == t over B[20,30)@10");
 }
+
+// ---- STRIAOPACITYEASE (LEDGER SR9192): how the opacity curve leaves each point (named tail block) ----
+
+/// V1's A[0,10)@0 keyed (0,0),(8,80): halfway (tick 4) reads 40 linear, 0 held (80 at the next point), 20 in, 60 out, 40
+/// inout; a leave moves with its point through `with` / `without`, and a freed slot is linear again (Eq canonical).
+#[test]
+fn striaopacityease_leave_shapes_the_curve() {
+    use timeline_core::{Ease, OpacityKeys};
+    let tl = striaopacitykeysface_keyed(&[(0, 0), (8, 80)]);
+    let keys = tl.tracks[0].clips[0].opacity_keys;
+    let at = |leave: Option<Ease>, t: i64| tl.tracks[0].clips[0].with_opacity_keys(keys.with_leave(0, leave).unwrap()).opacity_at(t);
+    assert_eq!(at(Some(Ease::Linear), 4), 40, "linear: as before");
+    assert_eq!((at(None, 4), at(None, 7), at(None, 8)), (0, 0, 80), "hold until the next point");
+    assert_eq!((at(Some(Ease::In), 4), at(Some(Ease::Out), 4), at(Some(Ease::InOut), 4)), (20, 60, 40));
+    assert_eq!(keys.leave_of(0), Some(Ease::Linear), "every point leaves linear by default");
+    assert_eq!(keys.with_leave(3, None), None, "no point at 3");
+    let eased = keys.with_leave(8, Some(Ease::In)).unwrap();
+    let more = eased.with(4, 40).unwrap();
+    assert_eq!((more.leave_of(4), more.leave_of(8)), (Some(Ease::Linear), Some(Ease::In)), "a new point is linear; the leave moved with its point");
+    assert_eq!(more.without(4).unwrap(), eased, "removed again");
+    assert_eq!(eased.without(8).unwrap(), keys.without(8).unwrap(), "a freed slot is linear");
+    assert_eq!(eased.with(8, 50).unwrap().leave_of(8), Some(Ease::In), "a replaced point keeps its leave");
+    assert_eq!(OpacityKeys::NONE.leave_of(0), Some(Ease::Linear));
+    println!("striaopacityease: tick 4 linear 40, hold 0, in 20, out 60, inout 40");
+}
+
+/// `opacity-ease <leave>` on the point at the playhead is ONE undo step; the same leave again commits nothing; no
+/// selection, no point at the playhead, a bare word, an unknown name or an extra word are refused and commit nothing.
+#[test]
+fn striaopacityease_word_one_commit() {
+    use timeline_core::Ease;
+    use timeline_core::editor::EditorState;
+    let tl = striaopacitykeysface_keyed(&[(0, 0), (8, 80)]);
+    let mut st = EditorState::new(tl.clone());
+    assert_eq!(st.verb("opacity-ease hold"), Some(Err(EditError::NoClip)), "nothing selected");
+    st.select(0, 0).unwrap();
+    st.seek(4);
+    let d0 = st.undo_depth();
+    assert_eq!(st.verb("opacity-ease hold"), Some(Err(EditError::OpacityKey)), "no point at the playhead");
+    st.seek(0);
+    for bad in ["opacity-ease", "opacity-ease fast", "opacity-ease hold now"] {
+        assert_eq!(st.verb(bad), Some(Err(EditError::OpacityKey)), "{bad:?}");
+    }
+    assert_eq!(st.undo_depth(), d0);
+    assert_eq!(st.verb("opacity-ease linear"), Some(Ok(())), "already linear");
+    assert_eq!(st.undo_depth(), d0, "nothing changed, nothing committed");
+    assert_eq!(st.verb("opacity-ease HOLD"), Some(Ok(())));
+    assert_eq!(st.undo_depth(), d0 + 1);
+    let c = st.timeline.tracks[0].clips[0];
+    assert_eq!((c.opacity_keys.leave_of(0), c.opacity_at(4)), (None, 0));
+    assert_eq!(st.verb("opacity-ease hold"), Some(Ok(())));
+    assert_eq!(st.undo_depth(), d0 + 1, "the same leave again commits nothing");
+    assert_eq!(st.verb("opacity-ease inout"), Some(Ok(())));
+    assert_eq!(st.timeline.tracks[0].clips[0].opacity_keys.leave_of(0), Some(Ease::InOut));
+    while st.undo_depth() > 0 {
+        assert!(st.undo());
+    }
+    assert_eq!(st.timeline, tl);
+    println!("striaopacityease: opacity-ease hold one commit, refusals commit nothing");
+}
+
+/// The selected V1 B[20,30)@10 keyed (20,20),(28,80): its first point (tick 10) paints the plain square while linear, a
+/// flat 7 x 3 bar when held (ink at x - 3), a 5 x 5 plus when eased (ink at y - 2); `opacity-ease linear` paints as before.
+#[test]
+fn striaopacityease_point_shape() {
+    use timeline_core::editor::EditorState;
+    use timeline_core::view::{self, KEY_INK, Layout, ROW_H, Order};
+    let (w, h) = (320u32, 160u32);
+    let (mut tl, _, _) = base();
+    let keys = [(20, 20), (28, 80)].iter().fold(timeline_core::OpacityKeys::NONE, |k, &(t, p)| k.with(t, p).unwrap());
+    tl.tracks[0].clips[1] = tl.tracks[0].clips[1].with_opacity_keys(keys);
+    tl.validate().unwrap();
+    let mut st = EditorState::new(tl);
+    st.select(0, 1).unwrap();
+    st.seek(15);
+    let l = Layout::of(w, h, &st);
+    let y1 = l.row_y(0) + ROW_H as i64;
+    let (x, y) = (l.x_of(10), y1 - 3 - (ROW_H as i64 - 6) * 20 / 100);
+    let ink = |px: &[u8], x: i64, y: i64| {
+        let i = (y as usize * w as usize + x as usize) * 4;
+        [px[i], px[i + 1], px[i + 2], px[i + 3]] == KEY_INK
+    };
+    // the words act at the point (tick 10); each paint is taken with the playhead at 15, off the point's column
+    let word = |st: &mut EditorState, v: &str| {
+        st.seek(10);
+        let r = st.verb(v);
+        st.seek(15);
+        r
+    };
+    let linear = view::paint(&st, w, h, Order::Rgba, None, None);
+    assert!(ink(&linear, x, y), "the point's square");
+    assert!(!ink(&linear, x - 3, y) && !ink(&linear, x, y - 2), "a linear point is the plain square");
+    assert_eq!(word(&mut st, "opacity-ease linear"), Some(Ok(())));
+    assert_eq!(view::paint(&st, w, h, Order::Rgba, None, None), linear, "linear paints as before");
+    assert_eq!(word(&mut st, "opacity-ease hold"), Some(Ok(())));
+    let held = view::paint(&st, w, h, Order::Rgba, None, None);
+    assert!(ink(&held, x - 3, y) && ink(&held, x + 3, y), "hold: the flat bar");
+    assert_eq!(word(&mut st, "opacity-ease in"), Some(Ok(())));
+    let eased = view::paint(&st, w, h, Order::Rgba, None, None);
+    assert!(ink(&eased, x, y - 2) && ink(&eased, x - 2, y), "eased: the plus");
+    println!("striaopacityease: linear square, hold bar, eased plus at x {x} y {y}");
+}

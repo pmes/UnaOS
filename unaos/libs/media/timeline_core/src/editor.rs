@@ -4578,7 +4578,7 @@ impl EditorState {
     }
     /// STRIAOPACITYKEYS: the `opacity-key` / `opacity-unkey` words of [`EditorState::verb`]; `None` for any other word.
     fn opacity_key_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
-        let mut w = v.split_ascii_whitespace();
+        if let Some(r) = self.opacity_ease_verb(v) { return Some(r); } let mut w = v.split_ascii_whitespace(); // STRIAOPACITYEASE (SR9192): `opacity-ease <leave>` (file tail)
         match w.next() {
             Some("opacity-key") => Some(match (w.next(), w.next()) {
                 (None, _) => self.set_opacity_key(None),
@@ -6994,5 +6994,33 @@ mod striasourcemarksdoc_tests {
         let ok = tl.set_source_marks(SourceId(1), (Some(0), Some(40))).unwrap();
         assert_eq!(ok.source(SourceId(1)).map(|s| s.marks), Some((Some(0), Some(40))));
         assert_eq!(ok.source(SourceId(0)).map(|s| s.marks), Some((None, None)));
+
+// ---- STRIAOPACITYEASE (LEDGER SR9192): the `opacity-ease` word through the one commit (named tail block) ----
+// `opacity-ease <linear|hold|in|out|inout>` ([`crate::leave_from_name`]) sets how the curve leaves the opacity point at
+// the playhead on every selected clip under it, as ONE commit through `Timeline::set_opacity_ease` (the same leave again
+// commits nothing). Refused by name: no selection `EditError::NoClip`; a bare word, an extra word, an unknown name, or no
+// point at the playhead `EditError::OpacityKey`.
+impl EditorState {
+    /// STRIAOPACITYEASE: the opacity point at the playhead on each selected clip under it leaving by `leave` (`None`: hold).
+    pub fn set_opacity_ease(&mut self, leave: Option<crate::Ease>) -> Result<(), EditError> {
+        if self.set.is_empty() {
+            return Err(EditError::NoClip);
+        }
+        let tl = self.timeline.set_opacity_ease(&self.set, self.playhead, leave)?;
+        if tl != self.timeline {
+            self.commit(tl);
+        }
+        Ok(())
+    }
+    /// STRIAOPACITYEASE: the `opacity-ease` word of [`EditorState::verb`]; `None` for any other word.
+    fn opacity_ease_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
+        let mut w = v.split_ascii_whitespace();
+        if w.next() != Some("opacity-ease") {
+            return None;
+        }
+        Some(match (w.next().and_then(crate::leave_from_name), w.next()) {
+            (Some(leave), None) => self.set_opacity_ease(leave),
+            _ => Err(EditError::OpacityKey),
+        })
     }
 }

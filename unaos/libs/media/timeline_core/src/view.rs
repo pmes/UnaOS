@@ -6607,7 +6607,24 @@ fn paint_opacity_keys(c: &mut Canvas, l: Layout, clip: &crate::Clip, y0: i64, y1
         let t = clip.key_at(kt); // STRIAOPACITYRATE (SR9175): the first tick that shows the point
         if clip.covers(t) {
             let (x, y) = (l.x_of(t), key_y(y0, y1, pct));
-            c.rect(x - 1, y - 1, x + 2, y + 2, KEY_INK);
+            c.rect(x - 1, y - 1, x + 2, y + 2, KEY_INK); paint_leave(c, x, y, clip.opacity_keys.leave_of(kt)); // STRIAOPACITYEASE (SR9192): a hold / eased point's shape (file tail)
+        }
+    }
+}
+
+// ---- STRIAOPACITYEASE (LEDGER SR9192): a hold or eased opacity point's shape (named tail block) ----
+// On top of the 3 x 3 [`KEY_INK`] square of a point centred at `(x, y)`: a hold point (the value stays) widens it to a
+// flat 7 x 3 bar; an eased point (in / out / inout) adds arms to a 5 x 5 plus. A linear point (the default) paints
+// NOTHING more, so every golden stays byte-identical.
+
+/// STRIAOPACITYEASE: the extra ink of a point at `(x, y)` that leaves by `leave` (`None`: hold).
+fn paint_leave(c: &mut Canvas, x: i64, y: i64, leave: Option<crate::Ease>) {
+    match leave {
+        Some(crate::Ease::Linear) => {}
+        None => c.rect(x - 3, y - 1, x + 4, y + 2, KEY_INK),
+        Some(_) => {
+            c.rect(x - 2, y, x + 3, y + 1, KEY_INK);
+            c.rect(x, y - 2, x + 1, y + 3, KEY_INK);
         }
     }
 }
