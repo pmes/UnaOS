@@ -8275,7 +8275,7 @@ impl EditorState {
                 tl = tl.add_audio_xfade(t, cut + delta, x.dur, x.curve)?;
             }
         }
-        Ok(tl)
+        self.dup_edges(tl, picks, delta) // STRIACLIPDUPKERNEL (SR9250): the run's from / to black edges ride along (file tail)
     }
 }
 
@@ -8619,5 +8619,118 @@ impl EditorState {
     /// STRIACLIPOFFKERNEL: how many changes the undo road has settled (wrapping).
     pub fn edits(&self) -> u64 {
         self.edits
+
+// ---- STRIACLIPDUPKERNEL (LEDGER SR9250): a dup carries its run's from / to black edges (named tail block) ----
+// A from-black transition on a selected clip's head, or a to-black one on its tail, is laid again on the copy's head /
+// tail (`delta` later) through THE transition body `put_transition` (every field carried), when that edge of the copy is
+// still an outer edge: no clip of the pasted track ends at the copy's head (from black) or starts at its tail (to black).
+// A copy keeps its length and handle, so only a clip starting inside the copy's black can refuse it: the model's refusal
+// refuses the whole word by name, nothing changed (the parent's ONE commit has not run yet).
+impl EditorState {
+    /// The pasted value `tl` with each from / to black edge of `picks` (indices into `self.timeline`, the value before
+    /// the paste) laid again on its copy, `delta` later, where the copy's edge is still open.
+    fn dup_edges(&self, mut tl: Timeline, picks: &[(usize, usize)], delta: i64) -> Result<Timeline, EditError> {
+        for &(t, i) in picks {
+            let Some(tr) = self.timeline.tracks.get(t) else { continue };
+            let Some(c) = tr.clips.get(i) else { continue };
+            let (head, tail) = (c.at + delta, c.end() + delta);
+            if let Some(x) = tr.transitions.iter().find(|x| x.from_black && x.at == c.at) {
+                let butted = tl.tracks.get(t).is_some_and(|ct| ct.clips.iter().any(|d| d.end() == head));
+                if !butted {
+                    tl = tl.put_transition(t, Transition { at: head, ..*x })?;
+                }
+            }
+            if let Some(x) = tr.transitions.iter().find(|x| x.to_black && x.at == c.end()) {
+                let butted = tl.tracks.get(t).is_some_and(|ct| ct.clips.iter().any(|d| d.at == tail));
+                if !butted {
+                    tl = tl.put_transition(t, Transition { at: tail, ..*x })?;
+                }
+            }
+        }
+        Ok(tl)
+    }
+}
+
+#[cfg(test)]
+mod striaclipdupkernel_tests {
+    use super::*;
+    use crate::{Kind, SourceId, TransitionKind};
+
+    /// V1 holds `v1`, A1 holds A 13..28 at `a1_at` (sources A and B, 50 ticks each).
+    fn state(v1: Vec<Clip>, a1_at: i64) -> EditorState {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        let _b = tl.add_source("B", 50);
+        tl.add_track(Kind::Video);
+        tl.add_track(Kind::Audio);
+        tl.tracks[0].clips = v1;
+        tl.tracks[1].clips = alloc::vec![Clip::new(a, 13, 28, a1_at)];
+        EditorState::new(tl)
+    }
+
+    #[test]
+    fn striaclipdupkernel_from_black_copied() {
+        let (a, b) = (SourceId(0), SourceId(1));
+        let mut st = state(alloc::vec![Clip::new(b, 0, 10, 10)], 10);
+        st.timeline = st.timeline.add_transition_from_black(0, 10, TransitionKind::Dissolve, 2).unwrap();
+        let tl0 = st.timeline.clone();
+        let x = tl0.tracks[0].transitions[0];
+        st.select_many(&[(0, 0), (1, 0)], false);
+        assert_eq!(st.verb("dup"), Some(Ok(())));
+        assert_eq!(st.timeline.tracks[0].clips, alloc::vec![Clip::new(b, 0, 10, 10), Clip::new(b, 0, 10, 25)]);
+        assert_eq!(st.timeline.tracks[1].clips[1], Clip::new(a, 13, 28, 25));
+        assert_eq!(st.timeline.tracks[0].transitions, alloc::vec![x, Transition { at: 25, ..x }], "every field carried");
+        assert_eq!(st.undo_depth(), 1);
+        assert_eq!(st.verb("undo"), Some(Ok(())));
+        assert_eq!(st.timeline, tl0, "one undo");
+    }
+
+    #[test]
+    fn striaclipdupkernel_from_black_butted_not_copied() {
+        let b = SourceId(1);
+        let mut st = state(alloc::vec![Clip::new(b, 0, 10, 10)], 40);
+        st.timeline = st.timeline.add_transition_from_black(0, 10, TransitionKind::Dissolve, 2).unwrap();
+        let tl0 = st.timeline.clone();
+        st.select(0, 0).unwrap();
+        assert_eq!(st.verb("dup"), Some(Ok(())));
+        assert_eq!(st.timeline.tracks[0].clips[1], Clip::new(b, 0, 10, 20), "the copy butts the original");
+        assert_eq!(st.timeline.tracks[0].transitions, tl0.tracks[0].transitions, "a butted head is no edge");
+    }
+
+    #[test]
+    fn striaclipdupkernel_to_black_copied() {
+        let b = SourceId(1);
+        let mut st = state(alloc::vec![Clip::new(b, 0, 10, 0)], 0);
+        st.timeline = st.timeline.add_transition_to_black(0, 10, TransitionKind::Dissolve, 2).unwrap();
+        let x = st.timeline.tracks[0].transitions[0];
+        st.select_many(&[(0, 0), (1, 0)], false);
+        assert_eq!(st.verb("dup"), Some(Ok(())));
+        assert_eq!(st.timeline.tracks[0].clips[1], Clip::new(b, 0, 10, 15));
+        assert_eq!(st.timeline.tracks[0].transitions, alloc::vec![x, Transition { at: 25, ..x }]);
+        assert_eq!(st.undo_depth(), 1);
+    }
+
+    #[test]
+    fn striaclipdupkernel_to_black_butted_not_copied() {
+        let (a, b) = (SourceId(0), SourceId(1));
+        let mut st = state(alloc::vec![Clip::new(b, 0, 10, 0), Clip::new(a, 0, 5, 25)], 0);
+        st.timeline = st.timeline.add_transition_to_black(0, 10, TransitionKind::Dissolve, 2).unwrap();
+        let tl0 = st.timeline.clone();
+        st.select_many(&[(0, 0), (1, 0)], false);
+        assert_eq!(st.verb("dup"), Some(Ok(())));
+        assert_eq!(st.timeline.tracks[0].clips[1], Clip::new(b, 0, 10, 15));
+        assert_eq!(st.timeline.tracks[0].transitions, tl0.tracks[0].transitions, "a clip starts at the copy's tail");
+    }
+
+    /// V1 A 0..5 starts at 26, inside the copy's black 25..27: the model refuses the edge (`Handle`) and the word with it.
+    #[test]
+    fn striaclipdupkernel_to_black_refused_refuses_the_word() {
+        let (a, b) = (SourceId(0), SourceId(1));
+        let mut st = state(alloc::vec![Clip::new(b, 0, 10, 0), Clip::new(a, 0, 5, 26)], 0);
+        st.timeline = st.timeline.add_transition_to_black(0, 10, TransitionKind::Dissolve, 2).unwrap();
+        let tl0 = st.timeline.clone();
+        st.select_many(&[(0, 0), (1, 0)], false);
+        assert_eq!(st.verb("dup"), Some(Err(EditError::Handle)));
+        assert_eq!((st.timeline == tl0, st.undo_depth()), (true, 0));
     }
 }

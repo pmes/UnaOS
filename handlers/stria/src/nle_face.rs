@@ -503,6 +503,7 @@ pub const KEYS: &[(&str, &str)] = &[
     ("#", "split-all"), ("Ctrl+Shift+M", "split-marks"), ("Meta+Shift+M", "split-marks"), ("`", "split-marks"), // STRIARAZORKERNEL (SR9244): `#` / `` ` `` (text) mirror the kernel Player's EDIT_KEYS bytes; Ctrl / Cmd+Shift+M cuts at the export marks
     ("Ctrl+Alt+Left", "swap-prev"), ("Ctrl+Alt+Right", "swap-next"), // STRIACLIPSWAPKEYS (SR9246): GTK's Ctrl+Alt arrow chords fire the swap words through the VERBS road (AppKit drops Option on arrows: owed NLE-CLIP-SWAP-KEYS-MAC)
     ("Ctrl+Alt+i", "stats"), // STRIASTATSMORE (SR9252): Ctrl+Alt+i (GTK's BrowserKey spelling) words the document's facts on the note through the `stats` verb
+    ("J", "dup"), // STRIACLIPDUPKERNEL (SR9250): J (text) fires dup, the kernel Player's EDIT_KEYS byte
     ("?", "help"), // NLE5DKEYSHELP (SR744): `?` (Shift+/, text) shows the keys help over the timeline band (file tail)
     ("E", "export-skip"), // STRIAEXPORTQUEUELIST (SR932): Shift+e (text, both faces) skips the running export through the `export-skip` word; STRIAUNDOJUMP (SR934): `h` lists the undo history
     ("Shift+Escape", "export-skip"), // STRIAEXPORTQUEUETHREE (SR9042): GTK's Shift+Esc skips the running export (AppKit drops Escape; `E` is its key)

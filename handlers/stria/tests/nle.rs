@@ -20921,4 +20921,32 @@ fn striastatsmore_key_fires_stats() {
     assert_eq!(row.1, help_phrase("stats"));
     assert_ne!(help_phrase("stats"), "stats", "a phrase, not the word");
     println!("striastatsmore: Ctrl+Alt+i -> {:?}", face.message_text());
+
+// ---- STRIACLIPDUPKERNEL (LEDGER SR9250): `J` fires dup, the kernel Player's EDIT_KEYS byte (named tail block) ----
+
+/// `J` is bound once, to `dup`, and joins the dup help row beside its chords.
+#[test]
+fn striaclipdupkernel_j_key_in_dup_row() {
+    assert_eq!(KEYS.iter().filter(|(k, _)| *k == "J").count(), 1, "J bound once");
+    assert!(KEYS.contains(&("J", "dup")));
+    let rows = help_rows();
+    let row = rows.iter().find(|r| r.1 == help_phrase("dup")).expect("a dup help row");
+    for k in ["Ctrl+d", "Meta+d", "J"] {
+        assert!(row.0.split(" / ").any(|x| x == k), "{k} in {:?}", row.0);
+    }
+    println!("striaclipdupkernel: dup row keys {:?}", row.0);
+}
+
+/// `J` (a `BrowserText`) duplicates the selected clip right after it as ONE undo step, no error on the message line.
+#[test]
+fn striaclipdupkernel_j_text_dups_one_undo() {
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl.clone(), src);
+    face.state.select(0, 2).unwrap();
+    assert!(face.on(&bandy::SMessage::BrowserText("J".into())));
+    assert_eq!(face.state.timeline.tracks[0].clips[3], Clip::new(SourceId(0), 23, 33, 35));
+    assert_eq!((face.state.undo_depth(), face.last_error.clone()), (1, None));
+    assert!(face.verb("undo"));
+    assert_eq!(face.state.timeline, tl);
+    println!("striaclipdupkernel: J dup of A 23..33 at 25 -> at 35, one undo");
 }
