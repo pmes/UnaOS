@@ -18278,10 +18278,10 @@ mod striaviewinfo_tests {
 /// STRIATRACKINFOMORE: the crossfades, gaps and selected parts of track `t`'s note (empty when all three are zero).
 fn track_info_more(tl: &Timeline, set: &[(usize, usize)], t: usize, tr: &timeline_core::Track) -> String {
     let mut s = String::new();
-    let (k, p) = track_info_paired(tl, t, tr);
+    let (k, p, f) = track_info_paired(tl, t, tr);
     if k > 0 {
         s.push_str(&format!(", {}{}", track_info_count(k, "crossfade"), if p > 0 { format!(", {p} paired") } else { String::new() }));
-    }
+    } if f > 0 { s.push_str(&format!(", {}", track_info_count(f, "fade"))); } // STRIATRACKINFOBLACK (SR9483): the BL fades (file tail)
     let g = track_info_gaps(tr);
     if g > 0 {
         s.push_str(&format!(", {}", track_info_count(g, "gap")));
@@ -18584,19 +18584,34 @@ impl Face {
 // An audio track's crossfade count is its explicit `Timeline::audio_xfades` records plus the crossfades a video transition
 // implies on its cuts (`Timeline::audio_crossfade`, THE pairing rule, called per cut). A cut carrying both is ONE
 // crossfade, the explicit one (`Timeline::crossfade_at` takes the record first; the record overrides the implied one).
-// Read-only. Owed NLE-TRACK-INFO-BLACK (the fades from / to silence a BL transition implies are not counted).
+// Read-only. NLE-TRACK-INFO-BLACK BUILT by SR9483 (`track_info_fades`: the fades from / to silence a BL transition implies).
 
-/// STRIATRACKINFOPAIRED: `(total, paired)` crossfades of track `t`: the explicit records plus the implied crossfades on
-/// cuts with no record, and those implied ones alone; `(0, 0)` on a video track.
-fn track_info_paired(tl: &Timeline, t: usize, tr: &timeline_core::Track) -> (usize, usize) {
+/// STRIATRACKINFOPAIRED: `(total, paired, fades)` of track `t`: the explicit records plus the implied crossfades on
+/// cuts with no record, those implied ones alone, and SR9483's BL fades; `(0, 0, 0)` on a video track.
+fn track_info_paired(tl: &Timeline, t: usize, tr: &timeline_core::Track) -> (usize, usize, usize) {
     if tr.kind != Kind::Audio {
-        return (0, 0);
+        return (0, 0, 0);
     }
     let e = tl.audio_xfades.iter().filter(|x| x.track == t).count();
     let p = (1..tr.clips.len())
         .filter(|&ci| tl.audio_crossfade(t, ci).is_some() && !tl.audio_xfades.iter().any(|x| x.track == t && x.at == tr.clips[ci].at))
         .count();
-    (e + p, p)
+    (e + p, p, track_info_fades(tl, t, tr))
+}
+
+// ---- STRIATRACKINFOBLACK (LEDGER SR9483): the BL fades in the track note (named tail block) ----
+// An audio track's fades from / to silence a video transition from / to black implies, read through the model's OWN
+// accessors the schedule reads: `Timeline::crossfade_at` at each clip's head (a fade, never a crossfade, when its partner
+// is `Partner::Silence`: that only sits where no clip butts the head) and `Timeline::fade_to_silence` at each clip's tail.
+// Printed `, <f> fade(s)` after the crossfade part, left out at zero. Read-only.
+
+/// STRIATRACKINFOBLACK: the fades from / to silence on track `t` (0 on a video track: both accessors give `None` there).
+fn track_info_fades(tl: &Timeline, t: usize, tr: &timeline_core::Track) -> usize {
+    (0..tr.clips.len())
+        .map(|ci| {
+            usize::from(tl.crossfade_at(t, ci).is_some_and(|x| x.partner == timeline_core::Partner::Silence)) + usize::from(tl.fade_to_silence(t, ci).is_some())
+        })
+        .sum()
 }
 
 // ---- STRIAVIEWINFOMORE (LEDGER SR9472): the playhead and coverage clauses (named tail block) ----

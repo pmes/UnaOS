@@ -27191,7 +27191,7 @@ fn striatrackinfopaired_face_counts() {
     let z = tl.add_transition_from_black(0, 25, TransitionKind::Dissolve, 4).unwrap();
     let mut face = nlefaceexport_face(z, src);
     face.state.select(1, 0).unwrap();
-    assert_eq!(striatrackinfo_note(&mut face).as_deref(), Some("track-info: A1, 3 clips, 00:00:00:00 .. 00:00:01:10, 1 gap, 1 selected"), "a from-black transition pairs no crossfade");
+    assert_eq!(striatrackinfo_note(&mut face).as_deref(), Some("track-info: A1, 3 clips, 00:00:00:00 .. 00:00:01:10, 1 fade, 1 gap, 1 selected"), "a from-black transition pairs no crossfade, one fade from silence");
     println!("striatrackinfopaired: paired / explicit-over-paired / from-black notes");
 }
 
@@ -27691,4 +27691,29 @@ fn striawordsargs_lists_the_key_actions() {
     assert!(f.verb("undo"));
     assert_eq!(f.state.timeline, tl0, "words pushed no undo step");
     println!("striawordsargs: words 10 -> the four step actions; words mark -> {note}");
+// ---- STRIATRACKINFOBLACK (LEDGER SR9483): the BL fades in the track note (named tail block) ----
+#[test]
+fn striatrackinfoblack_face_fades() {
+    use timeline_core::TransitionKind;
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl.clone(), src);
+    face.state.select(1, 0).unwrap();
+    assert_eq!(striatrackinfo_note(&mut face).as_deref(), Some("track-info: A1, 3 clips, 00:00:00:00 .. 00:00:01:10, 1 gap, 1 selected"), "no BL transition: no fade part");
+    let (_, src) = synth_fixture();
+    let tb = tl.add_transition_to_black(0, 20, TransitionKind::Dissolve, 4).unwrap();
+    let mut face = nlefaceexport_face(tb.clone(), src);
+    assert_eq!(striatrackinfo_note(&mut face).as_deref(), Some("track-info: V1, 3 clips, 00:00:00:00 .. 00:00:01:10, 1 transition, 1 gap"), "no fade part on a video track");
+    face.state.select(1, 0).unwrap();
+    assert_eq!(striatrackinfo_note(&mut face).as_deref(), Some("track-info: A1, 3 clips, 00:00:00:00 .. 00:00:01:10, 1 fade, 1 gap, 1 selected"), "the to-black at 20 fades B's handle to silence");
+    let (_, src) = synth_fixture();
+    let both = tb.add_transition_from_black(0, 25, TransitionKind::Dissolve, 4).unwrap();
+    let mut face = nlefaceexport_face(both.clone(), src);
+    face.state.select(1, 0).unwrap();
+    assert_eq!(striatrackinfo_note(&mut face).as_deref(), Some("track-info: A1, 3 clips, 00:00:00:00 .. 00:00:01:10, 2 fades, 1 gap, 1 selected"), "to silence at 20, from silence at 25");
+    let (_, src) = synth_fixture();
+    let all = both.add_transition(0, 10, TransitionKind::Dissolve, 4).unwrap();
+    let mut face = nlefaceexport_face(all, src);
+    face.state.select(1, 0).unwrap();
+    assert_eq!(striatrackinfo_note(&mut face).as_deref(), Some("track-info: A1, 3 clips, 00:00:00:00 .. 00:00:01:10, 1 crossfade, 1 paired, 2 fades, 1 gap, 1 selected"), "a fade is never also a crossfade");
+    println!("striatrackinfoblack: none / video / to-black / both / with a dissolve notes");
 }
