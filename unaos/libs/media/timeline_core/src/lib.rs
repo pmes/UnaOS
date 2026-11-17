@@ -488,6 +488,8 @@ pub enum EditError {
     NoGap,
     Attrs, // STRIAATTRSCLIP (SR9358): `attrs-copy` with nothing selected or an extra word; `attrs-paste` with an empty slot, nothing selected, an unknown family word, or `opacity` named with only audio targets
     OpacityKey, SameTrack, // STRIACLIPSTOTRACK (SR9381): `clips-to <label>` named the primary's own track (editor.rs tail)
+    /// STRIATRACKCLEARMARKS (SR9380): `track-clear-marks` with the in or the out mark unset.
+    NoMarks,
 }
 
 impl core::fmt::Display for EditError {
@@ -554,6 +556,7 @@ impl core::fmt::Display for EditError {
             EditError::Pairing => "a paired audio fade would come apart: the tracks close by different amounts",
             EditError::NoGap => "no gap beside the selected clip to fill",
             EditError::Attrs => "attrs: attrs-copy one selected clip, then attrs-paste onto selected clips (gain, fades, opacity)", // STRIAATTRSCLIP (SR9358)
+            EditError::NoMarks => "no in or out mark is set",
         })
     }
 }

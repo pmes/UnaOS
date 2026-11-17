@@ -10611,6 +10611,7 @@ impl EditorState {
             Some("track-clear") => (i64::MIN, i64::MAX),
             Some("track-clear-after") => (ph, i64::MAX),
             Some("track-clear-before") => (i64::MIN, ph),
+            Some("track-clear-marks") => match self.timeline.marks { (Some(a), Some(b)) => (a, b), _ => return Some(Err(EditError::NoMarks)) }, // STRIATRACKCLEARMARKS (SR9380): the clips wholly between the in and out export marks; a missing mark refused by name
             _ => return None,
         };
         Some(match (w.next(), w.next()) {

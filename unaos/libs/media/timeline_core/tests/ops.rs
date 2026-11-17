@@ -8170,4 +8170,52 @@ fn striaclipfillgapmore_set_one_commit() {
     assert_eq!(st.verb("fill-gap"), Some(Err(EditError::NoGap)));
     assert_eq!((st.timeline.clone(), st.undo_depth()), (tl0, 0));
     println!("striaclipfillgapmore: set X,Y before -> @0,@15; after -> end 20,40; with Z {}", EditError::NoGap);
+
+// ---- STRIATRACKCLEARMARKS (LEDGER SR9380): `track-clear-marks [<row>]` clears one track between the export marks (named tail block) ----
+
+/// On SR9321's timeline (V1 and A1 each A[0,10)@0 + B[20,30)@10, a Dissolve on V1's cut at 10, A1's explicit crossfade
+/// there): no marks or one mark is `NoMarks`; marks 10..20 on the selected V1 drop B and the Dissolve as one undo step, the
+/// selection cleared, the marks and A1 kept; at 5..20 A straddles the in mark and stays whole; `track-clear-marks 1` at
+/// 0..10 drops A1's A and its record; nothing wholly inside commits nothing; the parent's row refusals by name.
+#[test]
+fn striatrackclearmarks_word_one_commit() {
+    use timeline_core::editor::EditorState;
+    let tl = striatrackclear_tl();
+    let mut st = EditorState::new(tl.clone());
+    st.select(0, 1).unwrap();
+    assert_eq!(st.verb("track-clear-marks"), Some(Err(EditError::NoMarks)));
+    assert_eq!(st.verb("track-clear-marks 0"), Some(Err(EditError::NoMarks)));
+    st.set_marks((Some(10), None)).unwrap();
+    assert_eq!(st.verb("track-clear-marks"), Some(Err(EditError::NoMarks)));
+    st.set_marks((Some(10), Some(20))).unwrap();
+    let marked = st.timeline.clone();
+    let d = st.undo_depth();
+    assert_eq!(st.verb("track-clear-marks"), Some(Ok(())));
+    assert_eq!((st.undo_depth(), st.selection, st.set.is_empty()), (d + 1, None, true));
+    assert_eq!(st.timeline, marked.clear_track_span(0, 10, 20).unwrap());
+    assert_eq!(st.timeline.tracks[0].clips, vec![tl.tracks[0].clips[0]]);
+    assert!(st.timeline.tracks[0].transitions.is_empty(), "B went: the Dissolve on its cut goes");
+    assert_eq!((&st.timeline.tracks[1], &st.timeline.audio_xfades), (&tl.tracks[1], &tl.audio_xfades));
+    assert_eq!(st.timeline.marks, (Some(10), Some(20)));
+    assert_eq!(st.verb("track-clear-marks"), Some(Err(EditError::TrackClear)), "the selection was cleared");
+    assert!(st.undo());
+    assert_eq!(st.timeline, marked);
+    st.set_marks((Some(5), Some(20))).unwrap();
+    assert_eq!(st.verb("track-clear-marks 0"), Some(Ok(())));
+    assert_eq!(st.timeline.tracks[0].clips, vec![tl.tracks[0].clips[0]], "A straddles 5 and stays whole");
+    st.set_marks((Some(0), Some(10))).unwrap();
+    let before = st.timeline.clone();
+    assert_eq!(st.verb("track-clear-marks 1"), Some(Ok(())));
+    assert_eq!(st.timeline, before.clear_track_span(1, 0, 10).unwrap());
+    assert_eq!(st.timeline.tracks[1].clips, vec![tl.tracks[1].clips[1]]);
+    assert!(st.timeline.audio_xfades.is_empty(), "A went: the record on its cut goes");
+    st.set_marks((Some(2), Some(8))).unwrap();
+    let d = st.undo_depth();
+    assert_eq!(st.verb("track-clear-marks 0"), Some(Ok(())));
+    assert_eq!(st.undo_depth(), d, "nothing wholly inside 2..8: no commit");
+    assert_eq!(st.verb("track-clear-marks 9"), Some(Err(EditError::NoTrack)));
+    assert_eq!(st.verb("track-clear-marks x"), Some(Err(EditError::TrackClear)));
+    assert_eq!(st.verb("track-clear-marks 0 1"), Some(Err(EditError::TrackClear)));
+    assert_eq!(st.verb("track-clear-marksx"), None);
+    println!("striatrackclearmarks: 10..20 drops B + Dissolve, 5..20 keeps A whole, 0..10 on A1 drops A + record; {}", EditError::NoMarks);
 }
