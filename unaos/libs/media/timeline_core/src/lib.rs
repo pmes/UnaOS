@@ -35,7 +35,7 @@
 //!   model for the host face (`stria::nle_face`) and the on-UnaOS face (the kernel Player's EDL mode).
 //! * Edit lists (EDITMAP, LEDGER SR223): an MP4 `elst` IS a timeline over one source; [`Timeline::lay_edit_list`] lays
 //!   a stream's segments on a track (each media segment a clip, an empty edit a gap, a repeat two clips over one source
-//!   range) and refuses a rate <= 0 by name ([`EditError::Rate`]); a positive rate lays the clip at that `rate_q16` (STRIACLIPSPEED SR829).
+//!   range) and refuses a rate 0 by name ([`EditError::Rate`]); a positive rate lays the clip at that `rate_q16` (STRIACLIPSPEED SR829); a negative rate lays the same window reversed (STRIAREVERSEHANDLE SR9130).
 //! * [`vmix`] (NLE6MIX, rmbp-ledger B899): the ONE video transition mix ([`vmix::mix_step`]) and outgoing-run rule
 //!   ([`vmix::take_outgoing`]) Stria's render and the kernel Player's EDL mode both call.
 //! * [`view`] (NLE6KEYS, rmbp-ledger B961): the editor's ONE track view — the geometry ([`view::Layout`]) and the painter
@@ -550,7 +550,7 @@ impl Timeline {
             for ci in 1..t.clips.len() {
                 if let Some(x) = self.crossfade_of(&t.clips, ci) {
                     let (o, i) = (t.clips[ci - 1], t.clips[ci]);
-                    let handle = o.handle_room(self.source(o.src).ok_or(EditError::NoSource)?.duration); // STRIACLIPSPEEDTHREE (SR9031): the room at the outgoing's rate (1x: duration - src_out) (file tail)
+                    let handle = o.handle_room(self.source(o.src).ok_or(EditError::NoSource)?.duration); // STRIACLIPSPEEDTHREE (SR9031): the room at the outgoing's rate (1x: duration - src_out) (file tail); STRIAREVERSEHANDLE (SR9130): the one room, both directions (file tail)
                     if x.dur > i.len() || x.dur > handle {
                         return Err(EditError::Handle);
                     }
@@ -568,7 +568,7 @@ impl Timeline {
             if x.to_black {
                 // NLE3cBLACK: to black: an outgoing clip, NO incoming one, its handle, and nothing starting inside the black.
                 let (Some(o), None, false) = (out, inc, x.from_black) else { return Err(EditError::Transition) };
-                let handle = o.handle_room(self.source(o.src).ok_or(EditError::NoSource)?.duration); // STRIACLIPSPEEDTHREE (SR9031): the room at the outgoing's rate (1x: duration - src_out) (file tail)
+                let handle = o.handle_room(self.source(o.src).ok_or(EditError::NoSource)?.duration); // STRIACLIPSPEEDTHREE (SR9031): the room at the outgoing's rate (1x: duration - src_out) (file tail); STRIAREVERSEHANDLE (SR9130): the one room, both directions (file tail)
                 if x.dur > handle || t.clips.iter().any(|c| c.at > x.at && c.at < x.at + x.dur) {
                     return Err(EditError::Handle);
                 }
@@ -583,7 +583,7 @@ impl Timeline {
                 continue;
             }
             let (Some(o), Some(i)) = (out, inc) else { return Err(EditError::Transition) };
-            let handle = o.handle_room(self.source(o.src).ok_or(EditError::NoSource)?.duration); // STRIACLIPSPEEDTHREE (SR9031): the room at the outgoing's rate (1x: duration - src_out) (file tail)
+            let handle = o.handle_room(self.source(o.src).ok_or(EditError::NoSource)?.duration); // STRIACLIPSPEEDTHREE (SR9031): the room at the outgoing's rate (1x: duration - src_out) (file tail); STRIAREVERSEHANDLE (SR9130): the one room, both directions (file tail)
             if x.dur > i.len() || x.dur > handle {
                 return Err(EditError::Handle);
             }
@@ -775,7 +775,7 @@ impl Timeline {
     /// An empty edit is a gap (the later segments' `start_ns` already count it); a media segment is a clip at
     /// `from_ns(start_ns)` lasting to `from_ns(start_ns + duration_ns)` (duration 0 = the rest of the source; a segment
     /// rounding to no tick is skipped; a `src_out` one tick past the source, rounding, is clamped to it); a rate <= 0 is
-    /// [`EditError::Rate`], a positive rate a clip at that `rate_q16` covering `(end - at) * rate` source ticks (STRIACLIPSPEED SR829). An empty list is the identity: the whole source at tick 0.
+    /// [`EditError::Rate`] at rate 0, a negative rate the same window as its magnitude played backwards (STRIAREVERSEHANDLE SR9130), a positive rate a clip at that `rate_q16` covering `(end - at) * rate` source ticks (STRIACLIPSPEED SR829). An empty list is the identity: the whole source at tick 0.
     pub fn lay_edit_list(&self, track: usize, src: SourceId, edits: &[demux_core::EditSegment], media: Timebase, origin_ns: i64) -> Result<Timeline, EditError> {
         let mut tl = self.clone();
         let dur = tl.source(src).ok_or(EditError::NoSource)?.duration;
@@ -786,7 +786,7 @@ impl Timeline {
         }
         for e in edits {
             let Some(pts) = e.media_pts else { continue };
-            if e.rate <= 0 { // STRIACLIPSPEED (SR829): a positive rate lays a rated clip; a dwell or reverse stays refused
+            if e.rate == 0 { // STRIACLIPSPEED (SR829): a positive rate lays a rated clip; a dwell stays refused; STRIAREVERSEHANDLE (SR9130): a negative rate lays a reversed one
                 return Err(EditError::Rate);
             }
             let at = tb.from_ns(e.start_ns);
@@ -795,13 +795,13 @@ impl Timeline {
                 dur
             } else {
                 let end = tb.from_ns(e.start_ns.saturating_add(i64::try_from(e.duration_ns).unwrap_or(i64::MAX)));
-                src_in + scale_q16(end - at, e.rate as u32) // STRIACLIPSPEED (SR829): the timeline span at the segment's rate (1x: end - at)
+                src_in + scale_q16(end - at, e.rate.unsigned_abs()) // STRIACLIPSPEED (SR829): the timeline span at the segment's rate (1x: end - at)
             };
             if src_out == dur + 1 {
                 src_out = dur;
             }
             if src_out > src_in {
-                t.clips.push(Clip::new(src, src_in, src_out, at).at_rate(e.rate as u32)); // STRIACLIPSPEED (SR829)
+                t.clips.push(Clip::new(src, src_in, src_out, at).at_rate(e.rate.unsigned_abs()).reversed(e.rate < 0)); // STRIACLIPSPEED (SR829); STRIAREVERSEHANDLE (SR9130): the sign is reverse
             }
         }
         sort(t);
@@ -1320,7 +1320,7 @@ impl Timeline {
             let (Some(o), Some(i)) = (t.clips.iter().find(|c| c.end() == x.at), t.clips.iter().find(|c| c.at == x.at)) else {
                 return Err(EditError::Transition);
             };
-            let handle = o.handle_room(self.source(o.src).ok_or(EditError::NoSource)?.duration); // STRIACLIPSPEEDTHREE (SR9031): the room at the outgoing's rate (1x: duration - src_out) (file tail)
+            let handle = o.handle_room(self.source(o.src).ok_or(EditError::NoSource)?.duration); // STRIACLIPSPEEDTHREE (SR9031): the room at the outgoing's rate (1x: duration - src_out) (file tail); STRIAREVERSEHANDLE (SR9130): the one room, both directions (file tail)
             if x.dur > i.len() || x.dur > handle {
                 return Err(EditError::Handle);
             }
@@ -1331,7 +1331,7 @@ impl Timeline {
                     return Err(EditError::Handle);
                 }
                 if let Some(x) = self.fade_to_silence(ti, ci) {
-                    let handle = c.handle_room(self.source(c.src).ok_or(EditError::NoSource)?.duration); // STRIACLIPSPEEDTHREE (SR9031): the room at the clip's rate (1x: duration - src_out) (file tail)
+                    let handle = c.handle_room(self.source(c.src).ok_or(EditError::NoSource)?.duration); // STRIACLIPSPEEDTHREE (SR9031): the room at the clip's rate (1x: duration - src_out) (file tail); STRIAREVERSEHANDLE (SR9130): the one room, both directions (file tail)
                     if x.dur > handle {
                         return Err(EditError::Handle);
                     }
@@ -1395,7 +1395,7 @@ impl Timeline {
         let room = |tl: &Timeline, at: i64| -> Option<i64> {
             let t = tl.tracks.get(track)?;
             let inc = t.clips.iter().find(|i| i.at == at).map(|i| i.len());
-            let out = t.clips.iter().find(|o| o.end() == at).and_then(|o| tl.source(o.src).map(|s| o.handle_room(s.duration))); // STRIACLIPSPEEDTHREE (SR9031): the room at the outgoing's rate (file tail)
+            let out = t.clips.iter().find(|o| o.end() == at).and_then(|o| tl.source(o.src).map(|s| o.handle_room(s.duration))); // STRIACLIPSPEEDTHREE (SR9031): the room at the outgoing's rate (file tail); STRIAREVERSEHANDLE (SR9130): the one room, both directions (file tail)
             match (inc, out) {
                 (Some(a), Some(b)) => Some(a.min(b)),
                 (a, b) => a.or(b),
@@ -5027,7 +5027,7 @@ impl Timeline {
             for (ci, c) in t.clips.iter().enumerate().filter(|(_, c)| c.reverse) {
                 let video = t.transitions.iter().any(|x| x.at == c.end() && !x.from_black);
                 let under = t.clips.get(ci + 1).is_some_and(|n| n.at == c.end()) && self.crossfade_at(ti, ci + 1).is_some_and(|x| x.partner == Partner::Clip);
-                if video || under || self.fade_to_silence(ti, ci).is_some() {
+                if (video || under || self.fade_to_silence(ti, ci).is_some()) && c.rate_q16 != 0x1_0000 { // STRIAREVERSEHANDLE (SR9130): a reversed 1x outgoing carries its handle below src_in; a rated one stays refused (NLE-REVERSE-HANDLE-RATE)
                     return Err(EditError::Rate);
                 }
             }
@@ -5090,10 +5090,10 @@ mod striaspeedreverse_tests {
         assert!(rev.tracks[0].clips[0].reverse);
         assert_eq!(rev.validate(), Ok(()));
         let x = base.add_transition(0, 10, TransitionKind::Dissolve, 2).unwrap();
-        assert_eq!(x.set_reverse(0, 0, true), Err(EditError::Rate), "a reversed outgoing of a dissolve");
+        assert_eq!(x.set_reverse(0, 0, true), Err(EditError::Handle), "a reversed outgoing of a dissolve: no room below src_in 0 (STRIAREVERSEHANDLE SR9130: was Rate)");
         assert!(x.set_reverse(0, 1, true).is_ok(), "a reversed INCOMING has no handle");
         let blk = tl(alloc::vec![a(0, 10, 0)]).add_transition_to_black(0, 10, TransitionKind::Dissolve, 2).unwrap();
-        assert_eq!(blk.set_reverse(0, 0, true), Err(EditError::Rate), "a reversed outgoing to black");
+        assert_eq!(blk.set_reverse(0, 0, true), Err(EditError::Handle), "a reversed outgoing to black: no room below src_in 0 (STRIAREVERSEHANDLE SR9130: was Rate)");
         assert_eq!(rev.split(0, 5).map(|s| s.tracks[0].clips.len()), Ok(3), "a reversed clip cuts (STRIAREVERSEEDIT SR9094; was Err(Rate))");
         assert!(rev.place(0, a(40, 42, 4), Mode::Overwrite).is_ok(), "STRIAREVERSEEDIT (SR9094): was Err(Rate)");
         assert_eq!(rev.slide(0, 1, 1), Err(EditError::OutOfSource), "the reversed p would need src_in -1 (STRIAREVERSEEDIT SR9094; was Err(Rate))");
@@ -5110,7 +5110,7 @@ mod striaspeedreverse_tests {
         let at = t.add_track(Kind::Audio);
         t.tracks[at].clips = alloc::vec![a(0, 10, 0), a(20, 30, 10)];
         let x = t.add_audio_xfade(at, 10, 2, Curve::Linear).unwrap();
-        assert_eq!(x.set_reverse(at, 0, true), Err(EditError::Rate), "the crossfade's under layer would run below src_in");
+        assert_eq!(x.set_reverse(at, 0, true), Err(EditError::Handle), "the crossfade's under layer would run below src_in 0 (STRIAREVERSEHANDLE SR9130: was Rate)");
         assert!(t.set_reverse(at, 0, true).is_ok(), "a plain audio cut");
     }
 
@@ -5440,5 +5440,124 @@ impl Clip {
     /// STRIAPANSEEKPT: the timeline ticks of the pan points this clip shows, ascending.
     pub fn pan_point_ticks(&self) -> impl Iterator<Item = i64> + '_ {
         self.pan_keys.points().iter().map(move |&(s, _)| self.at + (s - self.src_in)).filter(move |&t| self.covers(t))
+// ---- STRIAREVERSEHANDLE (LEDGER SR9130): the one handle room and handle tick, both directions (named tail block) ----
+// An outgoing clip's HANDLE is the source past the edge it leaves at: a forward clip plays on past `src_out` (`src_out + k`,
+// room `duration - src_out`), a reversed clip plays on BELOW `src_in` (`src_in - 1 - k`, room `src_in`). Every handle room
+// (`validate_transitions`, `validate_audio_xfades`, `fit_trimmed`, schedule's `handles_fit`) and every handle tick
+// (schedule's `vmix_for`, `under_layer`, `black_step` and their continuity) reads these two fns; forward they are exactly the
+// expressions they replace. At 1x the reversed handle continues the clip's own `src_at` (`src_at(end + k) == handle_at(k)`),
+// so the outgoing run needs no seek at the cut and the audio fade to silence (which hears `src_at` past `end()`) agrees tick
+// for tick; a reversed RATED outgoing stays refused `Rate` (`validate_reverse`, NLE-REVERSE-HANDLE-RATE owed). An MP4 edit
+// list segment at a negative `media_rate` lays the window its magnitude would, played backwards (`lay_edit_list`).
+
+impl Clip {
+    /// STRIAREVERSEHANDLE: how many handle ticks the source holds past the edge this clip leaves at: `duration - src_out`
+    /// forward, `src_in` reversed.
+    pub fn handle_room(&self, duration: i64) -> i64 {
+        if self.reverse { self.src_in } else { duration - self.src_out }
+    }
+    /// STRIAREVERSEHANDLE: the source tick of handle tick `k` (0 = the first tick past the clip's end): `src_out + k`
+    /// forward, `src_in - 1 - k` reversed.
+    pub fn handle_at(&self, k: i64) -> i64 {
+        if self.reverse { self.src_in - 1 - k } else { self.src_out + k }
+    }
+}
+
+#[cfg(test)]
+mod striareversehandle_tests {
+    extern crate std;
+    use super::*;
+    use crate::schedule::{audio_runs, schedule};
+
+    /// Every source 50 ticks; every frame a keyframe at its own time.
+    struct Every;
+    impl SourceIndex for Every {
+        fn duration(&self, _: SourceId) -> Option<i64> {
+            Some(50)
+        }
+        fn keyframe_ns(&self, _: SourceId, _: Kind, t_ns: i64) -> Option<i64> {
+            Some(t_ns)
+        }
+    }
+
+    fn a(src_in: i64, src_out: i64, at: i64) -> Clip {
+        Clip::new(SourceId(0), src_in, src_out, at)
+    }
+
+    /// One `kind` track on source A (50) holding `clips`.
+    fn tl(kind: Kind, clips: Vec<Clip>) -> Timeline {
+        let mut tl = Timeline::new(25);
+        tl.add_source("A", 50);
+        tl.add_track(kind);
+        tl.tracks[0].clips = clips;
+        tl
+    }
+
+    #[test]
+    fn striareversehandle_room_and_tick_both_directions() {
+        let f = a(20, 30, 0);
+        assert_eq!((f.handle_room(50), f.handle_at(0), f.handle_at(2)), (20, 30, 32), "forward: past src_out, as before");
+        let r = f.reversed(true);
+        assert_eq!((r.handle_room(50), r.handle_at(0), r.handle_at(2)), (20, 19, 17), "reversed: below src_in");
+        assert_eq!((r.src_at(r.end()), r.src_at(r.end() + 2)), (r.handle_at(0), r.handle_at(2)), "at 1x the handle continues src_at");
+        std::println!("striareversehandle: forward 20..30 handle 30,31,32; reversed handle 19,18,17");
+    }
+
+    #[test]
+    fn striareversehandle_reversed_outgoing_validates_at_1x() {
+        let base = tl(Kind::Video, alloc::vec![a(20, 30, 0), a(40, 50, 10)]);
+        let x = base.add_transition(0, 10, TransitionKind::Dissolve, 3).unwrap();
+        assert!(x.set_reverse(0, 0, true).is_ok(), "a reversed 1x outgoing of a dissolve, room 20");
+        let short = tl(Kind::Video, alloc::vec![a(2, 12, 0), a(40, 50, 10)]).add_transition(0, 10, TransitionKind::Dissolve, 3).unwrap();
+        assert_eq!(short.set_reverse(0, 0, true), Err(EditError::Handle), "room 2 below src_in");
+        let fast = tl(Kind::Video, alloc::vec![a(20, 40, 0).at_rate(0x2_0000), a(40, 50, 10)]).add_transition(0, 10, TransitionKind::Dissolve, 3).unwrap();
+        assert_eq!(fast.set_reverse(0, 0, true), Err(EditError::Rate), "a reversed rated outgoing stays refused");
+        let blk = tl(Kind::Video, alloc::vec![a(20, 30, 0)]).add_transition_to_black(0, 10, TransitionKind::Dissolve, 3).unwrap();
+        assert!(blk.set_reverse(0, 0, true).is_ok(), "a reversed outgoing to black");
+        let aud = tl(Kind::Audio, alloc::vec![a(20, 30, 0), a(40, 50, 10)]).add_audio_xfade(0, 10, 3, Curve::Linear).unwrap();
+        assert!(aud.set_reverse(0, 0, true).is_ok(), "a reversed outgoing of an audio crossfade");
+        std::println!("striareversehandle: reversed 1x outgoing ok; room 2 -> {}; 2x -> {}", EditError::Handle, EditError::Rate);
+    }
+
+    #[test]
+    fn striareversehandle_schedule_handle_counts_down_without_a_seek() {
+        let t = tl(Kind::Video, alloc::vec![a(20, 30, 0).reversed(true), a(40, 50, 10)]).add_transition(0, 10, TransitionKind::Dissolve, 3).unwrap();
+        let steps = schedule(&t, 0..13, &Every).unwrap();
+        let mix: Vec<(i64, Option<i64>)> = steps[10..13].iter().map(|s| s.vmix.map(|m| (m.src_t, m.seek)).unwrap()).collect();
+        assert_eq!(mix, alloc::vec![(19, None), (18, None), (17, None)], "the outgoing continues its run below src_in");
+        let fwd = tl(Kind::Video, alloc::vec![a(20, 30, 0), a(40, 50, 10)]).add_transition(0, 10, TransitionKind::Dissolve, 3).unwrap();
+        let fm: Vec<i64> = schedule(&fwd, 0..13, &Every).unwrap()[10..13].iter().map(|s| s.vmix.unwrap().src_t).collect();
+        assert_eq!(fm, alloc::vec![30, 31, 32], "forward unchanged");
+        std::println!("striareversehandle: dissolve outgoing {:?}", mix);
+    }
+
+    #[test]
+    fn striareversehandle_audio_handles_run_backwards() {
+        let x = tl(Kind::Audio, alloc::vec![a(20, 30, 0).reversed(true), a(40, 50, 10)]).add_audio_xfade(0, 10, 3, Curve::Linear).unwrap();
+        let runs = audio_runs(&x, 0..13, &Every).unwrap();
+        assert_eq!((runs[0].reverse_lo(&x, 0), runs[1].out_t, runs[1].layers[0].src_t), (Some(20), 10, 19));
+        assert_eq!((runs[1].reverse_lo(&x, 0), runs[1].reverse_lo(&x, 1)), (Some(17), None), "the under layer runs backwards, the incoming forwards");
+        let mut b = Timeline::new(25);
+        b.add_source("A", 50);
+        let (v, au) = (b.add_track(Kind::Video), b.add_track(Kind::Audio));
+        b.tracks[v].clips = alloc::vec![a(20, 30, 0).reversed(true)];
+        b.tracks[au].clips = alloc::vec![a(20, 30, 0).reversed(true)];
+        let b = b.add_transition_to_black(v, 10, TransitionKind::Dissolve, 3).unwrap();
+        assert!(b.fade_to_silence(au, 0).is_some());
+        let gap = audio_runs(&b, 0..13, &Every).unwrap().into_iter().find(|r| r.out_t == 10).unwrap();
+        assert_eq!((gap.layers[0].src_t, gap.reverse_lo(&b, 0)), (19, Some(17)), "the fade to silence hears 19..17");
+        std::println!("striareversehandle: under layer 19..17, fade to silence 19..17");
+    }
+
+    #[test]
+    fn striareversehandle_negative_elst_rate_lays_a_reversed_clip() {
+        let seg = |rate: i32| demux_core::EditSegment { start_ns: 0, duration_ns: 400_000_000, media_pts: Some(200), rate };
+        let media = Timebase { num: 1, den: 1000 };
+        let lay = |rate: i32| tl(Kind::Video, alloc::vec![]).lay_edit_list(0, SourceId(0), &[seg(rate)], media, 0).map(|t| t.tracks[0].clips.clone());
+        assert_eq!(lay(-0x1_0000), Ok(alloc::vec![a(5, 15, 0).reversed(true)]));
+        assert_eq!(lay(-0x2_0000), Ok(alloc::vec![a(5, 25, 0).at_rate(0x2_0000).reversed(true)]));
+        assert_eq!(lay(0x1_0000), Ok(alloc::vec![a(5, 15, 0)]), "forward unchanged");
+        assert_eq!(lay(0), Err(EditError::Rate), "a dwell stays refused");
+        std::println!("striareversehandle: elst rate -1 -> reversed 5..15; rate 0 -> {}", EditError::Rate);
     }
 }

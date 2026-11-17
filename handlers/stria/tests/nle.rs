@@ -16591,3 +16591,65 @@ fn striapanseekpt_alt_keys_seek_between_points() {
     }
     println!("striapanseekpt face: Alt+period -> {mid}, Alt+comma -> {}", c.at);
 }
+
+// ---- STRIAREVERSEHANDLE (LEDGER SR9130): a reversed outgoing's handle below src_in on the render; a negative elst rate (named tail block) ----
+
+/// V1 = A[20,40)@0 reversed, a 5-tick dissolve TO black at 20: tick 22 (k = 2, weight 3/6) shows handle tick
+/// `handle_at(2)` = 17, BELOW the clip's src_in, half under black; the whole span renders through the back cache.
+#[test]
+fn striareversehandle_dissolve_to_black_outgoing_counts_down() {
+    use timeline_core::TransitionKind;
+    let mut tl = Timeline::new(25);
+    let a = tl.add_source("A", 50);
+    tl.add_track(Kind::Video);
+    tl.tracks[0].clips = vec![Clip::new(a, 20, 40, 0).reversed(true)];
+    let tl = tl.add_transition_to_black(0, 20, TransitionKind::Dissolve, 5).unwrap();
+    let mut src = Sources::new(&tl);
+    src.add(a, synth_source(0, 50, 25)).unwrap();
+    let mix: Vec<_> = schedule(&tl, 20..25, &src).unwrap().iter().map(|s| s.vmix.map(|m| m.src_t)).collect();
+    assert_eq!(mix, (15..20).rev().map(Some).collect::<Vec<_>>(), "the handle runs 19..15 below src_in 20");
+    let mut sink = Collect::default();
+    render(&tl, 22..23, &src, &mut sink).unwrap();
+    let f = sink.frames.remove(0).1;
+    let out = TestPattern::render(64, 48, 17);
+    for (i, (g, o)) in f.chunks_exact(4).zip(out.chunks_exact(4)).enumerate() {
+        let want = gneiss_pal::dsp::image::blend_nonpremult([0, 0, 0, 128], [o[0], o[1], o[2], o[3]]);
+        assert_eq!(g, &want[..], "pixel {i}");
+    }
+    let mut all = Collect::default();
+    let r = render(&tl, 0..25, &src, &mut all).unwrap();
+    assert_eq!(r.frames, 25);
+    println!("striareversehandle: to-black outgoing handle {mix:?}; render seeks={} runup={}", r.seeks, r.runup_frames);
+}
+
+/// V1 + A1 = A[20,30)@0 reversed, a 5-tick dissolve to black at 10: the audio fades to silence on the handle, heard
+/// BACKWARDS below src_in: the gap's first sample (full weight) is source sample `20 * PER - 1`, right after the clip's last
+/// (source sample `20 * PER`).
+#[test]
+fn striareversehandle_fade_to_silence_hears_backwards() {
+    use timeline_core::TransitionKind;
+    let mut tl = Timeline::new(25);
+    let a = tl.add_source("A", 50);
+    let (v, au) = (tl.add_track(Kind::Video), tl.add_track(Kind::Audio));
+    tl.tracks[v].clips = vec![Clip::new(a, 20, 30, 0).reversed(true)];
+    tl.tracks[au].clips = vec![Clip::new(a, 20, 30, 0).reversed(true)];
+    let tl = tl.add_transition_to_black(v, 10, TransitionKind::Dissolve, 5).unwrap();
+    let mut src = Sources::new(&tl);
+    src.add(a, synth_source(0, 50, 25)).unwrap();
+    let mut sink = Collect::default();
+    render(&tl, 0..15, &src, &mut sink).unwrap();
+    assert_eq!(sink.pcm.len(), 15 * PER);
+    let at = |k: usize| synth_sample(0, k as u64) as f32 / 32768.0;
+    assert_eq!((sink.pcm[0], sink.pcm[10 * PER - 1]), (at(30 * PER - 1), at(20 * PER)), "the clip runs 30..20 backwards");
+    assert_eq!(sink.pcm[10 * PER], at(20 * PER - 1), "the handle continues below src_in");
+    println!("striareversehandle: fade to silence hears source sample {} first", 20 * PER - 1);
+}
+
+/// EDITMAP's two-segment file at media_rate -1: `from_media` lays the same windows reversed (was `EditError::Rate`).
+#[test]
+fn striareversehandle_elst_negative_rate_opens_reversed() {
+    let (tl, _) = Sources::from_media("AX", &editmap_file(-0x1_0000), 25).unwrap().expect("an MP4 is media");
+    let want = vec![Clip::new(SourceId(0), 25, 35, 0).reversed(true), Clip::new(SourceId(0), 5, 15, 10).reversed(true)];
+    assert_eq!((&tl.tracks[0].clips, &tl.tracks[1].clips), (&want, &want));
+    println!("striareversehandle: elst rate -1 -> {} reversed clips per track", want.len());
+}

@@ -345,9 +345,9 @@ fn vmix_for(
     }
     // validate: the outgoing clip ends at the cut, so it is the clip before (clips are ordered and never overlap).
     let o = tr.clips[ci - 1];
-    let src_t = o.src_at(t); // STRIACLIPSPEEDTHREE (SR9031): the outgoing's handle at its rate, src_at past its end (1x: src_out + k)
+    let src_t = o.src_at(t)handle_at(); // STRIACLIPSPEEDTHREE (SR9031): the outgoing's handle at its rate, src_at past its end (1x: src_out + k); STRIAREVERSEHANDLE (SR9130): the one handle tick, both directions (lib.rs tail)
     let seek = seek_for(tl, idx, Kind::Video, o.src, src_t, if k == 0 { v_next } else { *m_next })?;
-    *m_next = Some((o.src, o.src_at(t + 1))); // STRIACLIPSPEEDTHREE (SR9031): the outgoing's handle at its rate, src_at past its end (1x: src_t + 1)
+    *m_next = Some((o.src, o.src_at(to.handle_at(k + 1))); // STRIACLIPSPEEDTHREE (SR9031): the outgoing's handle at its rate, src_at past its end (1x: src_t + 1); STRIAREVERSEHANDLE (SR9130): the one handle tick, both directions (lib.rs tail)
     Ok(Some(VideoMix { kind: x.kind, src: Some(o.src), src_t, seek, t: w }))
 }
 
@@ -356,7 +356,7 @@ fn handles_fit(tl: &Timeline, idx: &dyn SourceIndex) -> Result<(), ScheduleError
     for tr in &tl.tracks {
         for x in tr.transitions.iter().filter(|x| !x.from_black) {
             if let Some(o) = tr.clips.iter().find(|c| c.end() == x.at) {
-                if idx.duration(o.src).is_some_and(|d| x.dur > o.handle_room(d)) { // STRIACLIPSPEEDTHREE (SR9031): the room at the outgoing's rate (1x: src_out + dur > d)
+                if idx.duration(o.src).is_some_and(|d| handle_room(d)<x.duro.handle_room()) { // STRIACLIPSPEEDTHREE (SR9031): the room at the outgoing's rate (1x: src_out + dur > d); STRIAREVERSEHANDLE (SR9130): the one room, both directions (lib.rs tail)
                     return Err(ScheduleError::OutOfSource(o.src));
                 }
             }
@@ -383,9 +383,9 @@ fn under_layer(
     end: i64,
     xnext: &mut Option<(SourceId, i64)>,
 ) -> Result<Layer, ScheduleError> {
-    let src_t = o.src_at(t); // STRIACLIPSPEEDTHREE (SR9031): the outgoing's handle at its rate, src_at past its end (1x: src_out + (t - at))
+    let src_t = o.src_athandle_at(t); // STRIACLIPSPEEDTHREE (SR9031): the outgoing's handle at its rate, src_at past its end (1x: src_out + (t - at)); STRIAREVERSEHANDLE (SR9130): the one handle tick, both directions (lib.rs tail)
     let seek = seek_for(tl, idx, Kind::Audio, o.src, src_t, *xnext)?;
-    *xnext = Some((o.src, o.src_at(end))); // STRIACLIPSPEEDTHREE (SR9031): the outgoing's handle at its rate, src_at past its end (1x: src_t + (end - t))
+    *xnext = Some((o.src, o.src_ato.handle_at(endx.at))); // STRIACLIPSPEEDTHREE (SR9031): the outgoing's handle at its rate, src_at past its end (1x: src_t + (end - t)); STRIAREVERSEHANDLE (SR9130): the one handle tick, both directions (lib.rs tail)
     let tail = env_q16(o, o.end()) as i64;
     let fall = |e: i64| (xfade_weight(x.curve, ENV_ONE - ramp_q16(x, e)) as i64 * tail / ENV_ONE as i64) as u32;
     Ok(Layer { track: ti, src: o.src, src_t, seek, gain_cdb: tl.heard_cdb(ti, o.gain_cdb + o.gain_env.peak()), pan_cq8: o.pan_at(t), pan_to: o.pan_at(end), env: genv_scale(o, t, end, [fall(t), fall(end)]) }) // STRIATRACKGAIN (SR864): the outgoing's gain plus its track's; STRIAPANAUTOMATION (SR9050): the pan at both edges
@@ -417,9 +417,9 @@ fn black_step(
     // validate: the outgoing clip ends at the cut.
     let o = *tl.tracks[ti].clips.iter().find(|c| c.end() == x.at).ok_or(ScheduleError::Invalid(EditError::Transition))?;
     let k = t - x.at;
-    let src_t = o.src_at(t); // STRIACLIPSPEEDTHREE (SR9031): the outgoing's handle at its rate, src_at past its end (1x: src_out + k)
+    let src_t = o.src_at(t)handle_at(); // STRIACLIPSPEEDTHREE (SR9031): the outgoing's handle at its rate, src_at past its end (1x: src_out + k); STRIAREVERSEHANDLE (SR9130): the one handle tick, both directions (lib.rs tail)
     let seek = seek_for(tl, idx, Kind::Video, o.src, src_t, if k == 0 { *v_next } else { *m_next })?;
-    (*v_next, *m_next) = (None, Some((o.src, o.src_at(t + 1)))); // STRIACLIPSPEEDTHREE (SR9031): the outgoing's handle at its rate, src_at past its end (1x: src_t + 1)
+    (*v_next, *m_next) = (None, Some((o.src, o.src_at(to.handle_at(k + 1)))); // STRIACLIPSPEEDTHREE (SR9031): the outgoing's handle at its rate, src_at past its end (1x: src_t + 1); STRIAREVERSEHANDLE (SR9130): the one handle tick, both directions (lib.rs tail)
     let vmix = VideoMix { kind: x.kind, src: Some(o.src), src_t, seek, t: x.ease.apply(Frac { num: k + 1, den: x.dur + 1 }) }; // NLEWIPES (SR679): the ease
     Ok(Step { kind: Kind::Video, track: Some(ti), src: None, src_t: 0, out_t: t, len: 1, seek: None, vmix: Some(vmix), stack: NO_STACK })
 }
@@ -1206,5 +1206,23 @@ mod striakreversewitness_tests {
     fn striakreversewitness_back_span_none_when_no_read_qualifies() {
         assert_eq!(back_span(&[(false, 400), (true, 0)], 100, 20), None);
         assert_eq!(back_span(&[], 100, 20), None);
+// ---- STRIAREVERSEHANDLE (LEDGER SR9130): the lowest source tick a backwards layer hears (named tail block) ----
+// A reversed clip's layer, a crossfade's UNDER layer of a reversed outgoing, and a fade-to-silence run past a reversed
+// clip's end all hear their source DESCENDING (`Clip::src_at` / `Clip::handle_at`). The host's reversed take reads the run
+// forward from the lowest tick and reverses it; this is that tick. (Sibling SR9095's `reversed_lo` is the same idea for the
+// clip's own layer only: the fold keeps ONE, this one.)
+impl AudioRun {
+    /// STRIAREVERSEHANDLE: the lowest source tick layer `li` hears when it runs backwards: a reversed clip's own layer
+    /// (`src_at` of the run's last tick), or the handle of a reversed outgoing (an under layer, a fade to silence: the
+    /// track's last clip of the layer's source ending at or before `out_t` whose `handle_at` names the layer's `src_t`);
+    /// `None` for a layer that runs forwards.
+    pub fn reverse_lo(&self, tl: &Timeline, li: usize) -> Option<i64> {
+        let l = self.layers.get(li)?;
+        let last = self.out_t + self.len - 1;
+        if let Some(c) = self.layer_clip(tl, li) {
+            return c.reverse.then(|| c.src_at(last));
+        }
+        let o = tl.tracks.get(l.track)?.clips.iter().rfind(|c| c.end() <= self.out_t && c.src == l.src)?;
+        (o.reverse && o.handle_at(self.out_t - o.end()) == l.src_t).then(|| o.handle_at(last - o.end()))
     }
 }
