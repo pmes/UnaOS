@@ -5353,10 +5353,10 @@ fn clips_json(on: bool, face: &Face) -> String {
         .map(|t| {
             let kind = if t.kind == timeline_core::Kind::Video { "V" } else { "A" };
             let clips: Vec<String> = t.clips.iter().map(&clip).collect();
-            format!("{{\"kind\":\"{kind}\",\"clips\":[{}]}}", clips.join(","))
+            format!("{{\"kind\":\"{kind}\",\"clips\":[{}]{}}}", clips.join(","), transitions_json(t)) // STRIAWITNESSJOINS (SR9304): the track's joins (file tail)
         })
         .collect();
-    format!(",\"timeline\":[{}]", tracks.join(","))
+    format!(",\"timeline\":[{}]{}", tracks.join(","), xfades_marks_json(face)) // STRIAWITNESSJOINS (SR9304): the crossfades and marks (file tail)
 }
 
 #[cfg(test)]
@@ -5561,5 +5561,113 @@ mod striaselectshort_tests {
         let errors = drive(&mut face, "select-short:10");
         assert_eq!(errors, vec![format!("select-short: {}", timeline_core::EditError::NoShort)]);
         println!("striaselectshort: witness select-short:11 -> 6 picks, select-gaps-short:6 -> 20");
+    }
+}
+
+// ---- STRIAWITNESSJOINS (LEDGER SR9304): the witness's joins and marks (named tail block) ----
+// The parent's `"timeline"` object (SR9292) carried clips only. Under the same `--clips` switch each track object gains
+// `"transitions"` (only when the track has any: at / kind as the EDL word / dur, plus only the non-default ease /
+// from_black / to_black), and the top level gains `"xfades"` (the explicit audio crossfades, only when any) and
+// `"marks"` (only the set sides, absent when neither). Without the switch the line is unchanged.
+// Owed: NLE-WITNESS-TIMELINE-WANT (a fitted transition's asked length).
+
+/// A track's `"transitions"` field inside its timeline object; empty when the track has none.
+fn transitions_json(t: &timeline_core::Track) -> String {
+    if t.transitions.is_empty() {
+        return String::new();
+    }
+    let xs: Vec<String> = t
+        .transitions
+        .iter()
+        .map(|x| {
+            let kind = match x.kind {
+                timeline_core::TransitionKind::Dissolve => "D".to_string(),
+                timeline_core::TransitionKind::Wipe(d) => format!("W{:03}", d.code()),
+            };
+            let mut o = format!("{{\"at\":{},\"kind\":\"{kind}\",\"dur\":{}", x.at, x.dur);
+            if x.ease != timeline_core::Ease::Linear {
+                o.push_str(&format!(",\"ease\":\"{}\"", x.ease.name()));
+            }
+            if x.from_black {
+                o.push_str(",\"from_black\":true");
+            }
+            if x.to_black {
+                o.push_str(",\"to_black\":true");
+            }
+            o.push('}');
+            o
+        })
+        .collect();
+    format!(",\"transitions\":[{}]", xs.join(","))
+}
+
+/// The timeline object's top-level `"xfades"` (only when any) and `"marks"` (only the set sides; absent when neither).
+fn xfades_marks_json(face: &Face) -> String {
+    let mut o = String::new();
+    let xf = &face.state.timeline.audio_xfades;
+    if !xf.is_empty() {
+        let xs: Vec<String> = xf
+            .iter()
+            .map(|x| {
+                let curve = if x.curve == timeline_core::Curve::EqualPower { "equal" } else { "linear" };
+                format!("{{\"track\":{},\"at\":{},\"dur\":{},\"curve\":\"{curve}\"}}", x.track, x.at, x.dur)
+            })
+            .collect();
+        o.push_str(&format!(",\"xfades\":[{}]", xs.join(",")));
+    }
+    let (a, b) = face.marks();
+    let sides: Vec<String> = [("in", a), ("out", b)].into_iter().filter_map(|(k, v)| v.map(|v| format!("\"{k}\":{v}"))).collect();
+    if !sides.is_empty() {
+        o.push_str(&format!(",\"marks\":{{{}}}", sides.join(",")));
+    }
+    o
+}
+
+#[cfg(test)]
+mod striawitnessjoins_tests {
+    use super::*;
+    use timeline_core::{Curve, Ease, TransitionKind, WipeDir};
+
+    const TRACK: &str = r#"[{"reel":"A","at":0,"in":13,"out":23},{"reel":"B","at":10,"in":0,"out":10},{"reel":"A","at":25,"in":23,"out":33}]"#;
+
+    /// STRIAWITNESSJOINS M3: without the switch the field is absent, joins and marks or not.
+    #[test]
+    fn striawitnessjoins_off() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut tl = tl.add_transition(0, 10, TransitionKind::Dissolve, 4).expect("dissolve");
+        tl.marks = (Some(5), Some(30));
+        let f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        assert_eq!(clips_json(false, &f), "");
+    }
+
+    /// STRIAWITNESSJOINS M3: a dissolve on V1 lands in V1's object only; both marks print; no crossfade, no key.
+    #[test]
+    fn striawitnessjoins_dissolve_marks() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut tl = tl.add_transition(0, 10, TransitionKind::Dissolve, 4).expect("dissolve");
+        tl.marks = (Some(5), Some(30));
+        let f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let t = TRACK;
+        let want = format!(
+            r#","timeline":[{{"kind":"V","clips":{t},"transitions":[{{"at":10,"kind":"D","dur":4}}]}},{{"kind":"A","clips":{t}}}],"marks":{{"in":5,"out":30}}"#
+        );
+        assert_eq!(clips_json(true, &f), want);
+    }
+
+    /// STRIAWITNESSJOINS M3: a from-black dissolve and an eased wipe (in tick order), an equal-power audio crossfade,
+    /// and only the out mark.
+    #[test]
+    fn striawitnessjoins_extras() {
+        let (tl, src) = nle_face::synth_fixture();
+        let tl = tl.add_transition_from_black(0, 0, TransitionKind::Dissolve, 3).expect("from black");
+        let mut tl = tl.add_transition(0, 10, TransitionKind::Wipe(WipeDir::LeftToRight), 4).expect("wipe");
+        let w = tl.tracks[0].transitions.iter_mut().find(|x| x.at == 10).expect("the wipe");
+        w.ease = Ease::InOut;
+        let mut tl = tl.add_audio_xfade(1, 10, 4, Curve::EqualPower).expect("xfade");
+        tl.marks = (None, Some(30));
+        let f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let j = clips_json(true, &f);
+        assert!(j.contains(r#","transitions":[{"at":0,"kind":"D","dur":3,"from_black":true},{"at":10,"kind":"W001","dur":4,"ease":"inout"}]}"#), "{j}");
+        assert!(j.ends_with(r#"}],"xfades":[{"track":1,"at":10,"dur":4,"curve":"equal"}],"marks":{"out":30}"#), "{j}");
     }
 }
