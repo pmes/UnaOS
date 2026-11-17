@@ -185,7 +185,7 @@ fn token(face: &Face, tok: &str) -> Option<Vec<SMessage>> {
         }
         ["wheel", n] => SMessage::BrowserScroll(0.0, -nle_face::WHEEL_STEP * px(n)?, 0),
         [v] if nle_face::VERBS.contains(v) => SMessage::Input { target: SURFACE.into(), text: v.to_string() },
-        [w @ ("kind" | "ease" | "marker-move"), arg] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {arg}") }, // STRIAMARKERMOVE (SR9385): `marker-move:20`; NLETRANSITIONFACE (SR691): `kind:W007`, `ease:in`
+        [w @ ("kind" | "ease" | "marker-move"), arg @ ..] if arg.len() == 1 || (*w == "marker-move" && arg.len() == 4) => SMessage::Input { target: SURFACE.into(), text: format!("{w} {}", arg.join(":")) }, // STRIAMARKERMOVETC (SR9401): `marker-move:00:00:00:20`; STRIAMARKERMOVE (SR9385): `marker-move:20`; NLETRANSITIONFACE (SR691): `kind:W007`, `ease:in`
         ["help"] => SMessage::Input { target: SURFACE.into(), text: "help".into() }, // NLE5DKEYSHELP (SR744) / NLE5DKEYSHELPBUTTON (SR765): the keys help word and button
         _ => return None,
     };
@@ -1009,5 +1009,30 @@ mod striamarkermove_tests {
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!((face.state.playhead, face.state.timeline.marker_at(20).map(|m| m.name.clone())), (20, Some("M1".to_string())));
         println!("striamarkermove witness: {}", markers_json(&face));
+    }
+}
+
+// ---- STRIAMARKERMOVETC (LEDGER SR9401): the `marker-move:HH:MM:SS:FF` token (named tail block) ----
+
+#[cfg(test)]
+mod striamarkermovetc_tests {
+    use super::*;
+
+    /// STRIAMARKERMOVETC M3: `marker-move:00:00:00:20` (the `:` split gives four more parts, joined back) is the face's
+    /// `marker-move 00:00:00:20`; driven, it moves the playhead's marker; `kind` / `ease` still take one argument only.
+    #[test]
+    fn striamarkermovetc_token_spells_a_timecode() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        assert!(matches!(token(&face, "marker-move:00:00:00:20").as_deref(), Some([SMessage::Input { text, .. }]) if text == "marker-move 00:00:00:20"));
+        assert!(token(&face, "kind:a:b").is_none());
+        assert!(token(&face, "marker-move:00:20").is_none());
+        face.state.seek(12);
+        assert!(face.verb("mark"));
+        let _ = face.last_error.take();
+        let errors = drive(&mut face, "marker-move:00:00:00:20");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!((face.state.playhead, face.state.timeline.marker_at(20).map(|m| m.name.clone())), (20, Some("M1".to_string())));
+        println!("striamarkermovetc witness: {}", markers_json(&face));
     }
 }
