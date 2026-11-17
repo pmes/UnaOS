@@ -20167,7 +20167,7 @@ fn striarazorkeys_chord_and_help() {
     }
     let rows = help_rows();
     let row = rows.iter().find(|r| r.1 == help_phrase("split-all")).expect("the split-all help row");
-    assert_eq!(row.0, "Ctrl+Shift+K / Meta+Shift+K");
+    assert_eq!(row.0, "Ctrl+Shift+K / Meta+Shift+K / #"); // STRIARAZORKERNEL (SR9244): the `#` text key joins the row
     assert_ne!(row.1, "split-all", "a phrase, not the word");
     let (tl, src) = synth_fixture();
     let mut face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
@@ -20699,4 +20699,44 @@ fn striatracklockkernel_text_key_one_wording() {
     assert!(face.state.timeline.tracks.iter().all(|t| !t.locked));
     assert_eq!(face.note.as_deref(), Some("track-lock: no track locked"));
     println!("striatracklockkernel: F locks / unlocks, the note is Timeline::locked_line");
+}
+
+// ---- STRIARAZORKERNEL (LEDGER SR9244): the host text keys that mirror the kernel Player's razor bytes and the split-marks chord (named tail block) ----
+
+/// `#` (text) fires `split-all` and `` ` `` (text) / Ctrl+Shift+M / Meta+Shift+M fire `split-marks` through the one key
+/// road (the same characters the kernel Player's EDIT_KEYS bind); with the in mark at 12 the marks cut both synth tracks
+/// in one undo step; with no marks `split-marks` is refused by name. The help rows join each word's keys with its phrase.
+#[test]
+fn striarazorkernel_keys_and_help() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, KEYS, help_phrase, help_rows, synth_fixture};
+    assert!(KEYS.contains(&("#", "split-all")));
+    let (tl, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.seek(12);
+    assert!(face.on(&bandy::SMessage::BrowserText("#".into())));
+    assert_eq!(face.last_error.take(), None);
+    assert_eq!((face.state.timeline.tracks[0].clips.len(), face.state.timeline.tracks[1].clips.len(), face.state.undo_depth()), (4, 4, 1));
+    for (k, text) in [("Ctrl+Shift+M", false), ("Meta+Shift+M", false), ("`", true)] {
+        assert!(KEYS.contains(&(k, "split-marks")), "{k}");
+        let (tl, src) = synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        assert_eq!(face.state.set_marks((Some(12), None)), Ok(()));
+        let d0 = face.state.undo_depth();
+        let msg = if text { bandy::SMessage::BrowserText(k.into()) } else { bandy::SMessage::BrowserKey(k.into()) };
+        assert!(face.on(&msg), "{k}");
+        assert_eq!(face.last_error.take(), None, "{k}");
+        assert_eq!((face.state.timeline.tracks[0].clips.len(), face.state.timeline.tracks[1].clips.len(), face.state.undo_depth()), (4, 4, d0 + 1), "{k}");
+    }
+    let (tl, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    assert!(face.on(&bandy::SMessage::BrowserText("`".into())));
+    assert_eq!(face.last_error.take(), Some(format!("split-marks: {}", timeline_core::EditError::NoMarks)));
+    assert_eq!((face.state.undo_depth(), &face.state.timeline), (0, &tl));
+    let rows = help_rows();
+    let all = rows.iter().find(|r| r.1 == help_phrase("split-all")).expect("the split-all help row");
+    assert_eq!(all.0, "Ctrl+Shift+K / Meta+Shift+K / #");
+    let marks = rows.iter().find(|r| r.1 == help_phrase("split-marks")).expect("the split-marks help row");
+    assert_eq!(marks.0, "Ctrl+Shift+M / Meta+Shift+M / `");
+    assert_ne!(marks.1, "split-marks", "a phrase, not the word");
+    println!("striarazorkernel: # split-all, Ctrl/Meta+Shift+M and ` split-marks; help rows {:?} {:?}", all, marks);
 }

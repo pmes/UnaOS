@@ -502,6 +502,7 @@ pub const KEYS: &[(&str, &str)] = &[
     ("Ctrl+d", "dup"), ("Meta+d", "dup"), ("Ctrl+Shift+D", "dup-ripple"), ("Meta+Shift+D", "dup-ripple"), // STRIACLIPDUPMORE (SR9230): the dup words as chords (VERBS words: Face::key's one road to Face::verb)
     ("F3", "find-next"), ("Shift+F3", "find-prev"), ("Ctrl+f", "find-next"), ("Meta+f", "find-next"), ("Ctrl+Shift+F", "find-prev"), ("Meta+Shift+F", "find-prev"), // STRIAFINDKEYS (SR9242): F3 / Ctrl+F / Cmd+F step to the next clip of the last find-clip, with Shift the previous (THE `find-next` / `find-prev` VERBS words)
     ("F", "track-lock"), // STRIATRACKLOCKKERNEL (SR9241): F (text) toggles the selected clip's track lock, the kernel Player's EDIT_KEYS byte
+    ("#", "split-all"), ("Ctrl+Shift+M", "split-marks"), ("Meta+Shift+M", "split-marks"), ("`", "split-marks"), // STRIARAZORKERNEL (SR9244): `#` / `` ` `` (text) mirror the kernel Player's EDIT_KEYS bytes; Ctrl / Cmd+Shift+M cuts at the export marks
     ("?", "help"), // NLE5DKEYSHELP (SR744): `?` (Shift+/, text) shows the keys help over the timeline band (file tail)
     ("E", "export-skip"), // STRIAEXPORTQUEUELIST (SR932): Shift+e (text, both faces) skips the running export through the `export-skip` word; STRIAUNDOJUMP (SR934): `h` lists the undo history
     ("Shift+Escape", "export-skip"), // STRIAEXPORTQUEUETHREE (SR9042): GTK's Shift+Esc skips the running export (AppKit drops Escape; `E` is its key)
@@ -2618,6 +2619,7 @@ fn slipslide_word(v: &str) -> Option<String> { timeline_core::editor::slipslide_
 
     ("track-lock", "lock / unlock the selected clip's track"), // STRIATRACKLOCKALL (SR9226)
     ("split-all", "cut every track at the playhead"), // STRIARAZORKEYS (SR9223)
+    ("split-marks", "cut every track at the export marks"), // STRIARAZORKERNEL (SR9244)
     ("label", "step the selection's colour label"), // STRIACLIPLABELMORE (SR9227)
     ("top", "cut each clip under the playhead before it"), ("tail", "cut each clip under the playhead after it"), ("top-ripple", "cut before the playhead and close the gap"), ("tail-ripple", "cut after the playhead and close the gap"), ("extend-in", "extend the selection's start to the playhead"), ("extend-out", "extend the selection's end to the playhead"), // STRIATOPTAILKEYS (SR9232)
     ("dup", "duplicate the selection after its last clip"), ("dup-ripple", "duplicate the selection, pushing later clips on"), // STRIACLIPDUPMORE (SR9230): the dup chords' phrases

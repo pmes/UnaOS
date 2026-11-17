@@ -1991,7 +1991,7 @@ static EDIT: crate::sync::Mutex<Option<Edit>> = crate::sync::Mutex::new(None);
 /// to the playhead (the host face's meanings; Space and the arrows stay the Player's transport); NLE6KEYSLABELS (B968):
 /// `+` / `=` zoom in, `-` zoom out, `0` the default zoom (the host's `KEYS` + / = / -); KERNELSIZEKEY (rmbp-ledger B994):
 /// `f` the selected clip's reel's size policy (its fit), cycled (`size`: letterbox -> fill -> stretch -> adopt).
-const EDIT_KEYS: [(u8, &str); 65] = [ // STRIAXFADETHREE (SR9023): 18 -> 20, `c` / `C` the crossfade words (the host's own keys); STRIAKSHUTTLE (SR9061): + j / k / l, the host KEYS words; STRIAKXFORMKEYS (LEDGER SR9073): 18 -> 20, `p` / `P`; STRIAKSEQRATEFACE (LEDGER SR9151): `@` the sequence rate word (file tail)
+const EDIT_KEYS: [(u8, &str); 67] = [ // STRIAXFADETHREE (SR9023): 18 -> 20, `c` / `C` the crossfade words (the host's own keys); STRIAKSHUTTLE (SR9061): + j / k / l, the host KEYS words; STRIAKXFORMKEYS (LEDGER SR9073): 18 -> 20, `p` / `P`; STRIAKSEQRATEFACE (LEDGER SR9151): `@` the sequence rate word (file tail); STRIARAZORKERNEL (SR9244): `#` split-all, `` ` `` split-marks (`~` stays out: dimidle / lidsleep push it as a synthetic wake key)
     (b's', "split"),
     (b'x', "delete"),
     (0x7F, "delete"),
@@ -2038,6 +2038,7 @@ const EDIT_KEYS: [(u8, &str); 65] = [ // STRIAXFADETHREE (SR9023): 18 -> 20, `c`
     (b'A', "target"), // STRIAKTARGET (LEDGER SR9182): the host KEYS' `A`, the bare `target` step (file tail)
     (b'$', "pan-"), (b'%', "pan+"), (b'^', "pan-key"), (b'&', "pan-unkey"), // STRIAKPANKEYS (LEDGER SR9189): the host KEYS' characters for the pan words, on the heard audio clip (file tail)
     (b'F', "track-lock"), // STRIATRACKLOCKKERNEL (SR9241): Shift+f toggles the shown clip's track lock (file tail)
+    (b'#', "split-all"), (b'`', "split-marks"), // STRIARAZORKERNEL (SR9244): cut every track at the playhead / at the export marks (timeline_core `EditorState::verb`, the host's KEYS # / `)
 ];
 
 /// The EDL job's open: a fresh EDL (or another path) seeds the Player's editor state; the same path keeps it (a restart
