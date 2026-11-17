@@ -27615,4 +27615,40 @@ fn striafillgapspartial_face_word() {
     assert_eq!(face.note.as_deref(), Some("fill-gaps: 1 gap filled"));
     assert_eq!((face.state.timeline.clone(), face.state.undo_depth()), (tl0.trim_out(0, 1, 15).unwrap(), 1));
     println!("striafillgapspartial: face fill-gaps partial -> B end 25, 1 gap filled; bogus refused by name");
+// ---- STRIAMARKERSNAP (LEDGER SR9477): marker-snap moves markers onto the nearest clip edge (named tail block) ----
+
+/// `marker-snap` is a transport word before `help`; through `Face::verb` it moves every marker within one second of a
+/// clip edge onto the nearest free one as ONE undo step, notes the count, and words a refusal true.
+#[test]
+fn striamarkersnap_face_snaps_markers_once() {
+    let help = VERBS.iter().position(|v| *v == "help").unwrap();
+    let i = VERBS.iter().position(|x| *x == "marker-snap").expect("marker-snap is a VERBS word");
+    assert!(i < help, "marker-snap before help");
+    let (tl, src) = synth_fixture();
+    let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+    assert!(f.verb("marker-snap"));
+    assert_eq!(f.last_error.take().as_deref(), Some("marker-snap: no marker"));
+    assert_eq!(f.state.undo_depth(), 0, "a refusal is no undo step");
+    for (at, name) in [(3, "A"), (10, "B"), (23, "C"), (61, "D")] {
+        f.state.timeline = f.state.timeline.mark(at, name).unwrap();
+    }
+    let d = f.state.undo_depth();
+    assert!(f.verb("marker-snap"));
+    assert_eq!(f.last_error.take(), None);
+    assert_eq!(f.note.take().as_deref(), Some("marker-snap: 2 markers moved"));
+    let got: Vec<(i64, String)> = f.state.timeline.markers.iter().map(|m| (m.at, m.name.clone())).collect();
+    assert_eq!(got, vec![(0, "A".to_string()), (10, "B".to_string()), (25, "C".to_string()), (61, "D".to_string())]);
+    assert_eq!(f.state.undo_depth(), d + 1);
+    assert!(f.dirty(), "marker-snap edits the document");
+    assert!(f.verb("marker-snap"));
+    assert_eq!(f.last_error.take().as_deref(), Some("marker-snap: no marker within one second of a free clip edge"));
+    assert_eq!(f.note.take(), None);
+    assert_eq!(f.state.undo_depth(), d + 1);
+    f.state.timeline = f.state.timeline.mark(18, "E").unwrap();
+    assert!(f.verb("marker-snap"));
+    assert_eq!(f.note.take().as_deref(), Some("marker-snap: 1 marker moved"));
+    assert_eq!(f.state.timeline.marker_at(20).map(|m| m.name.as_str()), Some("E"));
+    assert!(f.verb("undo"));
+    assert_eq!(f.state.timeline.marker_at(18).map(|m| m.name.as_str()), Some("E"));
+    println!("striamarkersnap: none refused, 3/10/23/61 -> 0/10/25/61 (2 moved), again refused, 18 -> 20 (1 moved), undo");
 }
