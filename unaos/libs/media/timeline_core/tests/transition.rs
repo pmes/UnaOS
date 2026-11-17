@@ -847,7 +847,7 @@ fn striamovesetcarry_av() -> Timeline {
 
 /// A set of five (V1's three clips, A1's two) moved +5 carries the dissolve, the wipe and the explicit crossfade as ONE
 /// step; a join with one clip moved and one left (V1 {B, C}: A stays at the dissolve; A1's B alone) is refused
-/// `Transition` and changes nothing (V1 {B, C} parts the dissolve into black halves since SR9631); `move_many` alone still pins them.
+/// `Transition` and changes nothing (V1 {B, C} parts the dissolve into black halves since SR9631, A1's B alone parts the crossfade into two clip fades since SR9665); `move_many` alone still pins them.
 #[test]
 fn striamovesetcarry_a_set_carries_its_joins() {
     use timeline_core::editor::EditorState;
@@ -866,7 +866,7 @@ fn striamovesetcarry_a_set_carries_its_joins() {
     assert!(half.clone().move_set(10).is_ok(), "B and C moved, A left at the dissolve: the join parts into its black halves (SR9631)");
     assert_eq!((&half.timeline, half.undo_depth()), (&tl, 0));
     half.select_many(&[(1, 1)], false);
-    assert_eq!(half.move_set(1), Err(EditError::Transition), "A1's B moved, A1's A left at the crossfade");
+    assert_eq!(half.clone().move_set(1), Ok(()), "A1's B moved, A1's A left at the crossfade: two clip fades (SR9665)");
     assert_eq!((&half.timeline, half.undo_depth()), (&tl, 0));
     assert_eq!(three().move_many(&[(0, 0), (0, 1), (0, 2)], 5), Err(EditError::Transition));
     println!("striamovesetcarry: set +5 carries 25/45 + xfade 85; half-moved join Transition");
@@ -933,19 +933,12 @@ fn striamovetracks_a_set_changes_tracks() {
     println!("striamovetracks: clips-up moves 5 clips V1->V2 / A1->A2 with 20/40 + xfade 80, one step; again NoTrack");
 }
 
-/// Refused whole by the op's name, nothing changed and no undo step: a join split by the move (A1's B alone: A stays at
-/// the crossfade; V1's B alone parts its two joins since SR9646) `Transition`; a landing spot taken `Overlap`; no
-/// video track below V1 `NoTrack`; nothing selected `NoClip`.
+/// Refused whole by the op's name, nothing changed and no undo step: a landing spot taken `Overlap`; no video track below
+/// V1 `NoTrack`; nothing selected `NoClip` (a split join no longer refuses: V1's B alone parts its two joins since SR9646,
+/// A1's B alone parts the crossfade into two clip fades since SR9665).
 #[test]
 fn striamovetracks_refusals_by_name() {
     use timeline_core::editor::EditorState;
-    let tl = striamovetracks_av();
-    let mut st = EditorState::new(tl.clone());
-    for pick in [(1, 1)] {
-        st.select(pick.0, pick.1).unwrap();
-        assert_eq!(st.verb("clips-up"), Some(Err(EditError::Transition)), "{pick:?}");
-        assert_eq!((&st.timeline, st.undo_depth()), (&tl, 0));
-    }
     let mut taken = cuts();
     let v2 = taken.add_track(Kind::Video);
     taken.tracks[v2].clips = vec![Clip::new(SourceId(2), 0, 10, 30)];
@@ -956,7 +949,7 @@ fn striamovetracks_refusals_by_name() {
     st.deselect();
     assert_eq!(st.verb("clips-up"), Some(Err(EditError::NoClip)));
     assert_eq!((&st.timeline, st.undo_depth()), (&taken, 0));
-    println!("striamovetracks: {{B}} Transition, taken Overlap, V1 down NoTrack, none NoClip");
+    println!("striamovetracks: taken Overlap, V1 down NoTrack, none NoClip");
 }
 
 // ---- STRIAMOVETRACKSDRAG (LEDGER SR9339): a set drag across tracks (named tail block) ----
@@ -1060,8 +1053,8 @@ fn striamovetrackshop_hops_a_taken_row() {
 
 /// V2 taken at 0..50: a set dragged one row up and +60 ticks lands where the delta freed the spot (the hop alone would
 /// overlap), joins carried to their new ticks, ONE undo step. Refused whole, nothing changed (timeline, undo, set,
-/// primary): a final spot still taken (+10) `Overlap`, a join split by the move (A1's B alone: the explicit crossfade) `Transition`, a landing
-/// before tick 0 (-70) `Negative`.
+/// primary): a final spot still taken (+10) `Overlap`, a landing before tick 0 (-70) `Negative` (A1's B alone parts the
+/// explicit crossfade into two clip fades since SR9665).
 #[test]
 fn striamovetrackshop_delta_frees_the_spot() {
     use timeline_core::editor::EditorState;
@@ -1079,14 +1072,14 @@ fn striamovetrackshop_delta_frees_the_spot() {
     assert_eq!(t.tracks[3].clips.iter().map(|c| c.at).collect::<Vec<_>>(), vec![120, 140]);
     assert_eq!(t.audio_xfades.iter().map(|x| (x.track, x.at, x.dur)).collect::<Vec<_>>(), vec![(3, 140, 5)]);
     assert_eq!((st.undo_depth(), st.selection, st.set.clone()), (1, Some((2, 1)), vec![(2, 1), (2, 2), (2, 3), (3, 0), (3, 1)]));
-    for (picks, delta, e) in [(&all[..], 10i64, EditError::Overlap), (&[(1usize, 1usize)][..], 60, EditError::Transition), (&all[..], -70, EditError::Negative)] {
+    for (picks, delta, e) in [(&all[..], 10i64, EditError::Overlap), (&all[..], -70, EditError::Negative)] {
         let mut st = EditorState::new(tl.clone());
         st.select_many(picks, false);
         let (sel, set) = (st.selection, st.set.clone());
         assert_eq!(st.move_set_rows(0, 2, delta), Err(e), "{delta}");
         assert_eq!((&st.timeline, st.undo_depth(), st.selection, st.set.clone()), (&tl, 0, sel, set), "{delta}");
     }
-    println!("striamovetrackshop: V1 -> V2 +60 past the taken 0..50, one step; +10 Overlap, B alone Transition, -70 Negative");
+    println!("striamovetrackshop: V1 -> V2 +60 past the taken 0..50, one step; +10 Overlap, -70 Negative");
 }
 
 // ---- STRIAGAPRIDEONE (LEDGER SR9611): move_pair is the set ride of its pair (named tail block) ----
@@ -1150,7 +1143,7 @@ fn striamovehalfjoin_a_half_move_leaves_two_black_halves() {
 
 /// `nudge+` on {B, C}: the to-black's room is the 1-tick gap, so it fits to 1 and records the ask 9 (`fit_want`); the
 /// from-black keeps 9 at 21. B alone +10 on the pair fixture parts the same way. Unchanged: delta 0, the both-moved
-/// set, and A1's B alone (an explicit audio crossfade has no black form: `Transition`, nothing changed).
+/// set; A1's B alone parts the explicit audio crossfade into two clip fades (SR9665; on a clone: tl unchanged).
 #[test]
 fn striamovehalfjoin_fit_and_the_unchanged_rules() {
     use timeline_core::editor::EditorState;
@@ -1173,9 +1166,9 @@ fn striamovehalfjoin_fit_and_the_unchanged_rules() {
     let tl = striamovesetcarry_av();
     let mut a1 = EditorState::new(tl.clone());
     a1.select_many(&[(1, 1)], false);
-    assert_eq!(a1.move_set(1), Err(EditError::Transition));
+    assert_eq!(a1.clone().move_set(1), Ok(()));
     assert_eq!((&a1.timeline, a1.undo_depth()), (&tl, 0));
-    println!("striamovehalfjoin: nudge+ fits to-black to 1 (want 9); B alone parts; delta 0 / all moved unchanged; A1 xfade Transition");
+    println!("striamovehalfjoin: nudge+ fits to-black to 1 (want 9); B alone parts; delta 0 / all moved unchanged; A1 xfade parts into fades");
 }
 
 // ---- STRIAMOVEHALFJOINROWS (LEDGER SR9646): a hop that parts a two-clip join leaves its two black halves (named tail block) ----
@@ -1224,7 +1217,7 @@ fn striamovehalfjoinrows_a_hop_parts_the_join() {
 
 /// The fit and the gate on the DESTINATION track: a V2 clip at 41 leaves B's to-black at 40 a 1-tick room, so it fits to 1
 /// and records the ask 9 (`fit_want`); a V2 clip ending at 20 puts B's from-black on a cut, refused `Transition` by
-/// `validate`; A1's B alone (an explicit audio crossfade: no black form) stays `Transition`; each refusal changes nothing.
+/// `validate`; each refusal changes nothing; A1's B alone parts the explicit audio crossfade into two clip fades (SR9665).
 #[test]
 fn striamovehalfjoinrows_fit_and_refusals_on_the_destination() {
     use timeline_core::editor::EditorState;
@@ -1245,7 +1238,77 @@ fn striamovehalfjoinrows_fit_and_refusals_on_the_destination() {
     let tl = striamovetracks_av();
     let mut a1 = EditorState::new(tl.clone());
     a1.select(1, 1).unwrap();
-    assert_eq!(a1.verb("clips-up"), Some(Err(EditError::Transition)));
+    assert_eq!(a1.clone().verb("clips-up"), Some(Ok(())));
     assert_eq!((&a1.timeline, a1.undo_depth()), (&tl, 0));
-    println!("striamovehalfjoinrows: V2 clip at 41 -> to-black 40 dur 1 want 9; V2 cut at 20 Transition; A1 xfade Transition");
+    println!("striamovehalfjoinrows: V2 clip at 41 -> to-black 40 dur 1 want 9; V2 cut at 20 Transition; A1 xfade parts into fades");
+}
+
+// ---- STRIAMOVEHALFXFADE (LEDGER SR9665): a move that parts an explicit audio crossfade leaves two clip fades (named tail block) ----
+
+/// Audio track `t`'s clips as `(at, fade_in, fade_out)`.
+fn striamovehalfxfade_fades(tl: &Timeline, t: usize) -> Vec<(i64, i64, i64)> {
+    tl.tracks[t].clips.iter().map(|c| (c.at, c.fade_in, c.fade_out)).collect()
+}
+
+/// A1's B alone moved +1 parts the 5-tick explicit crossfade at 80: A keeps its out edge with a 5-tick fade-out, B (now
+/// at 81) keeps its in edge with a 5-tick fade-in, the record is gone, no fade is left on B's head, ONE undo step and undo
+/// gives the timeline back. `clips-up` on A1's B (a hop) does the same with B on A2 at 80; dragged A1 -> A2 +60 B lands
+/// at 140 with its fade-in. The video joins are untouched.
+#[test]
+fn striamovehalfxfade_a_move_parts_the_crossfade_into_fades() {
+    use timeline_core::editor::EditorState;
+    let tl = striamovesetcarry_av();
+    let mut st = EditorState::new(tl.clone());
+    st.select_many(&[(1, 1)], false);
+    assert_eq!(st.move_set(1), Ok(()));
+    let t = &st.timeline;
+    assert_eq!(striamovehalfxfade_fades(t, 1), vec![(60, 0, 5), (81, 5, 0)]);
+    assert!(t.audio_xfades.is_empty());
+    assert_eq!(t.crossfade_at(1, 1), None);
+    assert_eq!(t.tracks[0].transitions, tl.tracks[0].transitions);
+    assert_eq!(st.undo_depth(), 1);
+    assert!(st.undo());
+    assert_eq!(st.timeline, tl);
+    let av = striamovetracks_av();
+    let mut hop = EditorState::new(av.clone());
+    hop.select(1, 1).unwrap();
+    assert_eq!(hop.verb("clips-up"), Some(Ok(())));
+    let t = &hop.timeline;
+    assert_eq!(striamovehalfxfade_fades(t, 1), vec![(60, 0, 5)]);
+    assert_eq!(striamovehalfxfade_fades(t, 3), vec![(80, 5, 0)]);
+    assert!(t.audio_xfades.is_empty());
+    assert_eq!((hop.undo_depth(), hop.set.clone()), (1, vec![(3, 0)]));
+    let mut drag = EditorState::new(av.clone());
+    drag.select(1, 1).unwrap();
+    assert_eq!(drag.move_set_rows(1, 3, 60), Ok(()));
+    assert_eq!(striamovehalfxfade_fades(&drag.timeline, 1), vec![(60, 0, 5)]);
+    assert_eq!(striamovehalfxfade_fades(&drag.timeline, 3), vec![(140, 5, 0)]);
+    assert!(drag.timeline.audio_xfades.is_empty());
+    println!("striamovehalfxfade: A1 B +1 -> A fade-out 5, B@81 fade-in 5; clips-up -> A2 B@80 fade-in 5; drag +60 -> B@140");
+}
+
+/// The fit is the model's own rule (`fade_in + fade_out <= len`): A carrying an 18-tick fade-in on its 20 ticks gets a
+/// 2-tick fade-out; B's own 7-tick fade-in (longer than the crossfade) is kept. Unchanged: delta 0 (the record stays at
+/// 80) and both clips moved (the record rides to 85, no fade set).
+#[test]
+fn striamovehalfxfade_fit_and_kept_fades() {
+    use timeline_core::editor::EditorState;
+    let tl = striamovesetcarry_av().set_fades(1, 0, 18, 0).unwrap().set_fades(1, 1, 7, 0).unwrap();
+    let mut st = EditorState::new(tl.clone());
+    st.select_many(&[(1, 1)], false);
+    assert_eq!(st.move_set(1), Ok(()));
+    assert_eq!(striamovehalfxfade_fades(&st.timeline, 1), vec![(60, 18, 2), (81, 7, 0)]);
+    assert!(st.timeline.audio_xfades.is_empty());
+    let base = striamovesetcarry_av();
+    let mut zero = EditorState::new(base.clone());
+    zero.select_many(&[(1, 1)], false);
+    assert_eq!(zero.move_set(0), Ok(()));
+    assert_eq!(striamovehalfxfade_fades(&zero.timeline, 1), vec![(60, 0, 0), (80, 0, 0)]);
+    assert_eq!(zero.timeline.audio_xfades, base.audio_xfades);
+    let mut both = EditorState::new(base.clone());
+    both.select_many(&[(1, 0), (1, 1)], false);
+    assert_eq!(both.move_set(5), Ok(()));
+    assert_eq!(striamovehalfxfade_fades(&both.timeline, 1), vec![(65, 0, 0), (85, 0, 0)]);
+    assert_eq!(both.timeline.audio_xfades.iter().map(|x| (x.track, x.at, x.dur)).collect::<Vec<_>>(), vec![(1, 85, 5)]);
+    println!("striamovehalfxfade: fade-in 18 -> fade-out 2; own fade-in 7 kept; delta 0 / both moved unchanged");
 }

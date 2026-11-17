@@ -1757,7 +1757,7 @@ impl Clip {
 // `move_pair`'s recipe over any pick list: a bare copy (every transition and explicit audio crossfade cleared), ONE
 // `move_many` transaction, ONE `retarget_transitions` against the original (source edges), then `validate`. A join whose
 // two clips both moved (two-clip, from / to black, explicit audio crossfade) rides to its new tick; a join with one clip
-// moved and one left parts into a to-black and a from-black (STRIAMOVEHALFJOIN SR9631; an explicit audio crossfade stays `Transition`); `Overlap` / `Negative` / `NoClip` stay
+// moved and one left parts into a to-black and a from-black (STRIAMOVEHALFJOIN SR9631; an explicit audio crossfade parts into a fade-out and a fade-in, STRIAMOVEHALFXFADE SR9665); `Overlap` / `Negative` / `NoClip` stay
 // `move_many`'s. `EditorState::move_set` calls it for every set. A sibling arc (the gap words) writes the same fn with this
 // name and body: the fold keeps ONE. `move_pair` calls it too (NLE-GAP-RIDE-ONE, SR9611).
 impl Timeline {
@@ -1837,7 +1837,7 @@ impl Timeline {
             match moved(x.track, x.at, true, true) {
                 (0, _) => {}
                 (m, n) if m == n => { x.track = d; x.at = x.at.saturating_add(delta); }
-                _ => return Err(EditError::Transition),
+                (1, 2) => {}, _ => return Err(EditError::Transition), // STRIAMOVEHALFXFADE (SR9665): a hop that parts an explicit audio crossfade: retarget_halved turns it into two clip fades
             }
         }
         let mut landed: Vec<(usize, Clip)> = Vec::new();
@@ -1899,7 +1899,7 @@ impl Timeline {
 // with exactly ONE of its clips in the pick list and a nonzero delta PARTS: `move_many` has already refused an overlap,
 // so the outgoing moved earlier or the incoming moved later and the two no longer meet. Each such join is taken off a
 // copy of the original, the one matcher (`retarget_transitions`) runs on the rest (so an explicit audio crossfade with
-// one clip moved stays refused `Transition`: it has no black form), and the join becomes what the model represents on
+// one clip moved parts into two clip fades, `fade_parted_xfades` STRIAMOVEHALFXFADE SR9665), and the join becomes what the model represents on
 // each side: a to-black on the clip keeping its out edge and a from-black on the clip keeping its in edge, each with the
 // join's kind and ease, asking the join's current `dur` (`want: None`) and cut down by the one fit rule (`fit_want`) to
 // its room. `validate` in `move_riding` stays the one gate (a half landing on a cut is refused `Transition` there). `move_hop` calls it too with its destination tracks (`rows`, STRIAMOVEHALFJOINROWS SR9646): a hop always parts, the travelling half lands on its destination, and the matcher is skipped (the hop relocated the rest itself).
@@ -1933,7 +1933,7 @@ impl Timeline {
             }
             rest.tracks[k].transitions = kept;
         }
-        if rows.is_none() { self.retarget_transitions(&rest)?; } // STRIAMOVEHALFJOINROWS (SR9646): a hop relocated the rest itself (move_hop)
+        self.fade_parted_xfades(before, &mut rest, picks, delta, rows)?; if rows.is_none() { self.retarget_transitions(&rest)?; } // STRIAMOVEHALFXFADE (SR9665): a parted explicit audio crossfade leaves two clip fades; STRIAMOVEHALFJOINROWS (SR9646): a hop relocated the rest itself (move_hop)
         for (k, mut h, room) in halves {
             let tr = self.tracks.get_mut(k).ok_or(EditError::NoTrack)?;
             let room = match tr.clips.iter().map(|c| c.at).filter(|&a| h.to_black && a > h.at).min() {
@@ -1943,6 +1943,53 @@ impl Timeline {
             fit_want(&mut h, &[(h.at, Some(room))]);
             tr.transitions.push(h);
             tr.transitions.sort_by_key(|y| y.at);
+        }
+        Ok(())
+    }
+}
+
+// ---- STRIAMOVEHALFXFADE (LEDGER SR9665): a move that parts an explicit audio crossfade leaves two clip fades (named tail block) ----
+// `retarget_halved` calls `fade_parted_xfades` before its matcher. An explicit audio crossfade with exactly ONE of its two
+// clips in `picks` (a nonzero delta, or any hop: the same parting test as the video join) is taken off `rest` (so the
+// matcher does not refuse its gone cut) and, on a hop, off `self` (`move_hop` left it in place on its `(1, 2)` arm), and
+// becomes what the model represents on one clip: a fade to silence on the clip keeping the out edge (`Clip::fade_out`)
+// and a fade from silence on the clip keeping the in edge (`Clip::fade_in`), each asking the crossfade's `dur` and fitted
+// by the model's own rule (`fade_in + fade_out <= len`); a longer fade the clip already has is kept. The clip fade is
+// linear (an equal-power curve is dropped, NLE-MOVE-HALF-XFADE-CURVE) and lies inside the clip (the outgoing's handle no
+// longer plays past the cut, NLE-MOVE-HALF-XFADE-HANDLE). `validate` stays the one gate. The kernel Player mixes the same
+// fades: `schedule::audio_runs` turns them into each `Layer.env` (`env_q16`).
+impl Timeline {
+    /// Every explicit audio crossfade of `before` that `picks` parts by `delta` (or by the hop `rows`) taken off `rest`
+    /// (and off `self` on a hop) and turned into a fade-out and a fade-in on its two clips in `self`; see the block comment.
+    fn fade_parted_xfades(&mut self, before: &Timeline, rest: &mut Timeline, picks: &[(usize, usize)], delta: i64, rows: Option<&[Option<usize>]>) -> Result<(), EditError> {
+        if delta == 0 && rows.is_none() {
+            return Ok(());
+        }
+        for x in &before.audio_xfades {
+            let bt = before.tracks.get(x.track).ok_or(EditError::NoTrack)?;
+            let (Some(o), Some(i)) = (bt.clips.iter().position(|c| c.end() == x.at), bt.clips.iter().position(|c| c.at == x.at)) else {
+                continue;
+            };
+            let (po, pi) = (picks.contains(&(x.track, o)), picks.contains(&(x.track, i)));
+            if po == pi {
+                continue;
+            }
+            rest.audio_xfades.retain(|y| y != x);
+            if rows.is_some() {
+                self.audio_xfades.retain(|y| y != x);
+            }
+            for (ci, p, out) in [(o, po, true), (i, pi, false)] {
+                let bc = bt.clips[ci];
+                let row = if p { rows.and_then(|r| r.get(x.track).copied().flatten()).unwrap_or(x.track) } else { x.track };
+                let at = if p { bc.at.saturating_add(delta) } else { bc.at };
+                let tr = self.tracks.get_mut(row).ok_or(EditError::NoTrack)?;
+                let c = tr.clips.iter_mut().find(|c| c.at == at && c.src == bc.src && c.src_in == bc.src_in).ok_or(EditError::NoClip)?;
+                if out {
+                    c.fade_out = c.fade_out.max(x.dur.min(c.len() - c.fade_in));
+                } else {
+                    c.fade_in = c.fade_in.max(x.dur.min(c.len() - c.fade_out));
+                }
+            }
         }
         Ok(())
     }
