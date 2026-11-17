@@ -196,13 +196,14 @@ pub struct Face {
     hover_ticks: Option<((usize, usize), u16)>, // STRIAINFOREELHOVERDELAY (SR789): the hovered clip and the face ticks it has stood (file tail)
     /// STRIAOPACITYNEXT (SR993): a success line for the message row ([`Face::message_text`] after `last_error`), cleared by the next taken input ([`Face::clear_note`]).
     pub note: Option<String>,
+    drag_noted: bool, // STRIADRAGNOTE (SR9466): a drag note was just written; the click that trails its release spares it (file tail)
 }
 
 impl Face {
     /// `labels`: name the clips through the host font stack (off for a golden).
     pub fn new(state: EditorState, sources: Sources, canvas: (u32, u32), order: PixelOrder, labels: bool) -> Face {
         let labels = labels.then(|| TextStyle::new(&["sans"], 11.0));
-        Face { clean: state.timeline.clone(), doc_path: None, state, sources: std::sync::Arc::new(sources), export: None, canvas, order, playing: false, labels, still: None, last_error: None, rate: 1, drag: None, pointer: None, buttons: false, wheel: 0.0, view: None, trans_still: None, meters: MixMeters::default(), surface: None, split: None, play: PlayAudio::default(), help: false, hover_ticks: None, note: None }
+        Face { clean: state.timeline.clone(), doc_path: None, state, sources: std::sync::Arc::new(sources), export: None, canvas, order, playing: false, labels, still: None, last_error: None, rate: 1, drag: None, pointer: None, buttons: false, wheel: 0.0, view: None, trans_still: None, meters: MixMeters::default(), surface: None, split: None, play: PlayAudio::default(), help: false, hover_ticks: None, note: None, drag_noted: false }
     }
     /// The preview frame of the last [`Face::frame`].
     pub fn still(&self) -> Option<&Still> {
@@ -3133,6 +3134,7 @@ impl Face {
 impl Face {
     /// STRIAOPACITYNEXT: clear [`Face::note`] when `msg` is a taken input (see the block comment).
     fn clear_note(&mut self, msg: &SMessage) {
+        if self.drag_note_spared(msg) { return; } // STRIADRAGNOTE (SR9466): the click that trails a drag's release keeps its note (file tail)
         let input = match msg {
             SMessage::Input { .. } | SMessage::BrowserClick(..) | SMessage::BrowserSelectAll => true,
             SMessage::BrowserButton { down, .. } => *down,
@@ -3230,9 +3232,81 @@ impl Face {
     /// STRIAMOVENOTEDRAG: the note for the committed drag `d`; see the block comment.
     fn drag_move_note(&mut self, d: &Drag) {
         if d.kind != DragKind::Move || d.to_track == d.track {
-            return;
+            return self.drag_note(d); // STRIADRAGNOTE (SR9466): every other finished drag's note (file tail)
         }
-        self.last_error = None;
+        self.last_error = None; self.drag_noted = true; // STRIADRAGNOTE (SR9466): the trailing click spares this note (file tail)
         self.note = Some(move_note("move", &self.state.timeline, &self.state.set));
+    }
+}
+
+// ---- STRIADRAGNOTE (LEDGER SR9466): every finished drag's note (named tail block) ----
+// NLE-DRAG-NOTE. STRIAMOVENOTEDRAG's `drag_move_note` (the ONE hook on `Face::release`'s commit) hands every drag it does
+// not word here: a move along its own rows `move: 1 clip by +<length>` / `move: <n> clips by -<length>`, a trim
+// `trim: <reel> in by +<length>` / `out by -<length>`, a slip `slip: <reel> by +<length>`, a slide `slide: <reel> by
+// +<length>`, a transition edge `transition: <length> long` (the length it has after the commit); a marquee leaves none.
+// The sign is `Drag::delta`'s; the refusal line `drag: <EditError>` is untouched (a refusal never arrives). A written
+// note sets `drag_noted`, so the `BrowserClick` a surface sends after the button-up does not clear it; the next taken
+// message resets the flag and an input clears the note as before.
+
+impl Face {
+    /// STRIADRAGNOTE: the note for the committed drag `d` that `drag_move_note` does not word; see the block comment.
+    fn drag_note(&mut self, d: &Drag) {
+        let reel = self.state.selected().map(|c| self.state.timeline.source(c.src).map_or_else(|| c.src.0.to_string(), |x| x.reel.clone()));
+        let note = match (d.kind, reel) {
+            (DragKind::Move, _) => {
+                let n = self.state.set.len().max(1);
+                format!("move: {n} clip{} by {}", if n == 1 { "" } else { "s" }, self.drag_note_len(d.delta, true))
+            }
+            (DragKind::TrimIn, Some(r)) => format!("trim: {r} in by {}", self.drag_note_len(d.delta, true)),
+            (DragKind::TrimOut, Some(r)) => format!("trim: {r} out by {}", self.drag_note_len(d.delta, true)),
+            (DragKind::Slip, Some(r)) => format!("slip: {r} by {}", self.drag_note_len(d.delta, true)),
+            (DragKind::Slide, Some(r)) => format!("slide: {r} by {}", self.drag_note_len(d.delta, true)),
+            (DragKind::TransitionIn | DragKind::TransitionOut, _) => match self.state.selected_transition() {
+                Some(x) => format!("transition: {} long", self.drag_note_len(x.dur, false)),
+                None => return,
+            },
+            _ => return,
+        };
+        self.last_error = None;
+        self.drag_noted = true;
+        self.note = Some(note);
+    }
+    /// The face's timecode-or-tick rule (`HH:MM:SS:FF`, the tick count when the rate is not an integer fps) on `|t|`,
+    /// `+` / `-` first when `signed`. The fold swap: `timeline_core::editor::jump_tc` (STRIAJUMPTCONE SR9319).
+    fn drag_note_len(&self, t: i64, signed: bool) -> String {
+        let sign = if !signed { "" } else if t < 0 { "-" } else { "+" };
+        let a = t.saturating_abs();
+        let len = self.state.timeline.fps().map_or_else(|| a.to_string(), |f| timeline_core::edl::timecode(a, f));
+        format!("{sign}{len}")
+    }
+    /// The head of [`Face::clear_note`]: true (the note kept) for the `BrowserClick` right after a drag note; every
+    /// taken message resets the flag.
+    fn drag_note_spared(&mut self, msg: &SMessage) -> bool {
+        let spare = self.drag_noted && matches!(msg, SMessage::BrowserClick(..));
+        self.drag_noted = false;
+        spare
+    }
+}
+
+#[cfg(test)]
+mod striadragnote_tests {
+    use super::*;
+    use timeline_core::TransitionKind;
+
+    /// A 4-tick dissolve on V1's cut at 10 (NLE1's fixture; the widget's right edge zone at x 108..112, y 113 at zoom 8):
+    /// its right edge dragged +24 px (3 ticks) leaves `transition: 00:00:00:07 long`; the trailing click keeps it.
+    #[test]
+    fn striadragnote_transition_edge_notes_length() {
+        let (tl, src) = synth_fixture();
+        let tl = tl.add_transition(0, 10, TransitionKind::Dissolve, 4).unwrap();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        face.on(&SMessage::BrowserButton { down: true, x: 110.0, y: 113.0, mods: 0, surface: 0 });
+        face.on(&SMessage::BrowserMouseMove(134.0, 113.0, 0));
+        face.on(&SMessage::BrowserButton { down: false, x: 134.0, y: 113.0, mods: 0, surface: 0 });
+        assert_eq!(face.state.selected_transition().map(|x| x.dur), Some(7));
+        assert!(face.last_error.is_none(), "{:?}", face.last_error);
+        assert_eq!(face.note.as_deref(), Some("transition: 00:00:00:07 long"));
+        face.on(&SMessage::BrowserClick(134.0, 113.0, 0));
+        assert_eq!(face.note.as_deref(), Some("transition: 00:00:00:07 long"), "the trailing click keeps it");
     }
 }
