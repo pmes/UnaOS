@@ -23994,4 +23994,46 @@ fn striamarkskeys_chords_fire_the_marks_words() {
     assert!(!face.help_shown());
     assert_eq!(face.state.timeline.marks, (Some(5), Some(15)), "the dismissing chord is not applied");
     println!("striamarkskeys: [ ] ; ' from (5,15), o at 10 -> 00:00:00:10 .. 00:00:00:20, w -> 00:00:00:00 .. 00:00:01:10; help rows name all six");
+// ---- STRIAGOTOKEYS (LEDGER SR9363): the GTK chords send the goto words through the face's KEYS (named tail block) ----
+/// `Ctrl+Alt+e`, `Ctrl+Alt+Shift+E` and `Ctrl+Alt+Shift+G` (GTK's BrowserKey spelling) are KEYS rows for the VERBS words
+/// `goto-edit`, `goto-redo` and `goto-saved`, each with a help phrase; `?` stays the last KEYS row. On the face a fresh
+/// `Ctrl+Alt+Shift+G` is the saved refusal; after a split at 16 and a seek to 0 each chord puts the playhead on 16 with
+/// its word's note, moving neither the dirty reading nor the undo / redo depth; the chord as `BrowserText` is not taken.
+#[test]
+fn striagotokeys_chords_send_the_goto_words() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, VERBS, synth_fixture};
+    let chords = [("Ctrl+Alt+e", "goto-edit"), ("Ctrl+Alt+Shift+E", "goto-redo"), ("Ctrl+Alt+Shift+G", "goto-saved")];
+    let rows = help_rows();
+    for (c, w) in chords {
+        assert!(KEYS.contains(&(c, w)), "{c}");
+        assert!(VERBS.contains(&w), "{w}: a VERBS word");
+        let row = rows.iter().find(|r| r.0.split(" / ").any(|k| k == c)).expect("a help row");
+        assert_eq!(row.1, help_phrase(w));
+        assert!(!row.1.is_empty() && row.1 != w, "{w}: a phrase, not the word");
+    }
+    assert_eq!(KEYS.last(), Some(&("?", "help")));
+    let chord = |f: &mut Face, c: &str| f.on(&bandy::SMessage::BrowserKey(c.to_string()));
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    assert!(!face.on(&bandy::SMessage::BrowserText("Ctrl+Alt+e".into())), "a chord as text is not taken");
+    assert!(chord(&mut face, "Ctrl+Alt+Shift+G"));
+    assert_eq!(face.last_error.take().as_deref(), Some("goto-saved: nothing changed since the save"));
+    face.state.select(0, 1).unwrap();
+    face.state.seek(16);
+    assert!(face.verb("split"));
+    assert_eq!(face.last_error.take(), None);
+    for (c, w) in [("Ctrl+Alt+e", "goto-edit"), ("Ctrl+Alt+Shift+G", "goto-saved")] {
+        face.state.seek(0);
+        let (dirty, depth) = (face.dirty(), face.state.undo_depth());
+        assert!(chord(&mut face, c), "{c}");
+        assert_eq!((face.last_error.take(), face.message_text()), (None, Some(format!("{w}: 00:00:00:16 (tick 16)"))));
+        assert_eq!((face.state.playhead, face.dirty(), face.state.undo_depth()), (16, dirty, depth));
+    }
+    assert!(face.verb("undo"));
+    face.state.seek(0);
+    let (dirty, depth) = (face.dirty(), face.state.redo_depth());
+    assert!(chord(&mut face, "Ctrl+Alt+Shift+E"));
+    assert_eq!((face.last_error.take(), face.message_text()), (None, Some("goto-redo: 00:00:00:16 (tick 16)".to_string())));
+    assert_eq!((face.state.playhead, face.dirty(), face.state.redo_depth()), (16, dirty, depth));
+    println!("striagotokeys: three chords -> {:?}", face.note);
 }
