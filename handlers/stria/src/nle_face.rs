@@ -154,7 +154,7 @@ pub fn synth_fixture() -> (Timeline, Sources) {
 /// The transport verbs a button (or the headless witness) fires as `SMessage::Input { target: SURFACE, text }`.
 /// NLESIZEPOLICYUI (SR402): `size` cycles the selected clip's reel's size policy (timeline_core's `EditorState::verb`).
 /// NLEHOSTSAVE (SR677): `save` writes the timeline to the document's path through timeline_core's ONE writer.
-pub const VERBS: [&str; 31] = ["play", "prev", "next", "split", "delete", "undo", "redo", "zoom-", "zoom+", "[", "]", "{", "}", "lift", "size", "save", "export", "in", "out", "kind", "ease", "slip-", "slip+", "slide-", "slide+", "title", "seqrate", "seq", "insert", "overwrite", "help"]; // STRIASEQIMPORT (SR9122): seq (file tail); STRIASEQFACE (SR9088): seqrate (file tail); NLEFACEEXPORT (SR694): `export [<dir>] [h264|png|i420|y4m|raw]` off the face's thread (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` cycle the selected transition (file tail); NLE5DEXPORTRANGE (SR717): `in` / `out` mark the export range (file tail); NLE3ESLIPFACE (SR737): one-frame slip / slide (file tail); NLE5DKEYSHELPBUTTON (SR765): help (file tail); STRIATITLECLIP (SR828): title (file tail); STRIAINSERTOVERWRITE (SR852): insert / overwrite at the playhead (timeline_core)
+pub const VERBS: [&str; 33] = ["play", "prev", "next", "split", "delete", "undo", "redo", "zoom-", "zoom+", "[", "]", "{", "}", "lift", "size", "save", "export", "in", "out", "kind", "ease", "slip-", "slip+", "slide-", "slide+", "title", "seqrate", "seq", "insert", "overwrite", "bin-sort", "bin-filter", "help"]; // STRIASEQIMPORT (SR9122): seq (file tail); STRIASEQFACE (SR9088): seqrate (file tail); NLEFACEEXPORT (SR694): `export [<dir>] [h264|png|i420|y4m|raw]` off the face's thread (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` cycle the selected transition (file tail); NLE5DEXPORTRANGE (SR717): `in` / `out` mark the export range (file tail); NLE3ESLIPFACE (SR737): one-frame slip / slide (file tail); NLE5DKEYSHELPBUTTON (SR765): help (file tail); STRIATITLECLIP (SR828): title (file tail); STRIAINSERTOVERWRITE (SR852): insert / overwrite at the playhead (timeline_core); STRIABINSORT (SR9214): bin-sort / bin-filter, the bin's view (file tail)
 
 /// One editor window's model: the state, the media, the canvas size and pixel order, the transport.
 pub struct Face {
@@ -193,6 +193,7 @@ pub struct Face {
     export: Option<ExportJob>,
     /// NLE5DKEYSHELP (SR744): the keys help overlay is shown over the timeline band ([`Face::paint_help`]).
     help: bool,
+    bin_view: view::BinView, // STRIABINSORT (SR9214): the bin's sort and filter, not the document (file tail)
     hover_ticks: Option<((usize, usize), u16)>, // STRIAINFOREELHOVERDELAY (SR789): the hovered clip and the face ticks it has stood (file tail)
 }
 
@@ -200,7 +201,7 @@ impl Face {
     /// `labels`: name the clips through the host font stack (off for a golden).
     pub fn new(state: EditorState, sources: Sources, canvas: (u32, u32), order: PixelOrder, labels: bool) -> Face {
         let labels = labels.then(|| TextStyle::new(&["sans"], 11.0));
-        let lost = sources.seq_lost(); Face { clean: state.timeline.clone(), doc_path: None, state, sources: std::sync::Arc::new(sources), export: None, canvas, order, playing: false, labels, still: None, last_error: lost, rate: 1, drag: None, pointer: None, buttons: false, wheel: 0.0, view: None, trans_still: None, meters: MixMeters::default(), surface: None, split: None, play: PlayAudio::default(), help: false, hover_ticks: None } // STRIASEQPATH (SR9144): a document sequence pattern that failed to open is on the message row (nle.rs `Sources::seq_lost`)
+        let lost = sources.seq_lost(); Face { clean: state.timeline.clone(), doc_path: None, state, sources: std::sync::Arc::new(sources), export: None, canvas, order, playing: false, labels, still: None, last_error: lost, rate: 1, drag: None, pointer: None, buttons: false, wheel: 0.0, view: None, trans_still: None, meters: MixMeters::default(), surface: None, split: None, play: PlayAudio::default(), help: false, hover_ticks: None, bin_view: Default::default() } // STRIASEQPATH (SR9144): a document sequence pattern that failed to open is on the message row (nle.rs `Sources::seq_lost`)
     }
     /// The preview frame of the last [`Face::frame`].
     pub fn still(&self) -> Option<&Still> {
@@ -235,7 +236,7 @@ impl Face {
     }
     /// A transport verb ([`VERBS`]); false for any other word.
     pub fn verb(&mut self, v: &str) -> bool {
-        if let Some(r) = self.seqimport_verb(v) { return r; } if let Some(r) = self.seqrate_verb(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } // STRIASEQIMPORT (SR9122): the `seq` word (file tail); STRIASEQFACE (SR9088): the `seqrate` word (file tail); NLEHOSTSAVE (SR677): the save verb (file tail)
+        if let Some(r) = self.binsort_verb(v) { return r; } if let Some(r) = self.seqimport_verb(v) { return r; } if let Some(r) = self.seqrate_verb(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } // STRIABINSORT (SR9214): the bin's view words (file tail); STRIASEQIMPORT (SR9122): the `seq` word (file tail); STRIASEQFACE (SR9088): the `seqrate` word (file tail); NLEHOSTSAVE (SR677): the save verb (file tail)
         let r = match v {
             "play" => {
                 self.playing = !self.playing;
@@ -3263,14 +3264,14 @@ impl Face {
     fn bin_click(&mut self, x: f64, y: f64) -> bool {
         let Some(b) = self.bin() else { return false };
         let tl = &self.state.timeline;
-        let Some(word) = view::bin_hit(tl, b.canvas.0, b.canvas.1, x, y).and_then(|i| view::bin_word(tl, i)) else { return false };
+        let Some(word) = view::bin_hit(tl, b.canvas.0, b.canvas.1, x, y, Some(&self.bin_view), Some(&(|id: timeline_core::SourceId| self.bin_facts(id)) as &dyn Fn(timeline_core::SourceId) -> Option<String>)).and_then(|i| view::bin_word(tl, i)) else { return false }; // STRIABINSORT (SR9214): the slot read through the shown order (file tail)
         if let Some(e) = self.bin_lost_at(x, y) { self.last_error = Some(e); return true; } self.verb(&word) // STRIASEQBIN (SR9187): a lost sequence reel's row is refused by name, no edit (file tail)
     }
     /// The bin's pixels (`Role::Bin`): timeline_core view's `paint_bin`, the labels through [`Labels`].
     fn paint_bin(&self) -> Vec<u8> {
         let (w, h) = self.bin().map(|b| b.canvas).unwrap_or(self.canvas);
         let mut lab = self.labels.as_ref().map(Labels);
-        view::paint_bin(&self.state.timeline, w, h, vo(self.order), lab.as_mut().map(|t| t as &mut dyn view::Text), Some(&(|id: timeline_core::SourceId| self.bin_facts(id)) as &dyn Fn(timeline_core::SourceId) -> Option<String>)) // STRIASEQBIN (SR9187): each row's reel facts (file tail)
+        view::paint_bin(&self.state.timeline, w, h, vo(self.order), lab.as_mut().map(|t| t as &mut dyn view::Text), Some(&(|id: timeline_core::SourceId| self.bin_facts(id)) as &dyn Fn(timeline_core::SourceId) -> Option<String>), Some(&self.bin_view)) // STRIASEQBIN (SR9187): each row's reel facts (file tail); STRIABINSORT (SR9214): the bin's view (file tail)
     }
     /// [`Face::frames`]' blits, with the bin's appended when the face has one.
     fn bin_blit(&mut self, mut v: Vec<SMessage>) -> Vec<SMessage> {
@@ -3315,7 +3316,7 @@ mod striaprojectbin_tests {
         assert_eq!(frames.len(), 3);
         assert_eq!(blit(&frames[0]).0, PREVIEW_SURFACE);
         assert_eq!(blit(&frames[1]).0, TRACKS_SURFACE);
-        let want = view::paint_bin(&f.state.timeline, 320, 36, Order::Rgba, None, None);
+        let want = view::paint_bin(&f.state.timeline, 320, 36, Order::Rgba, None, None, None);
         assert_eq!(blit(&frames[2]), (BIN_SURFACE, 320, 36, want.as_slice()));
         assert_eq!(f.paint_role(Role::Bin), want);
         assert_eq!(plain().on_surfaces(0, 1).frames().len(), 2, "no bin: the two split blits");
@@ -3400,10 +3401,44 @@ impl Face {
     fn bin_lost_at(&self, x: f64, y: f64) -> Option<String> {
         let b = self.bin()?;
         let tl = &self.state.timeline;
-        let s = tl.sources.get(view::bin_hit(tl, b.canvas.0, b.canvas.1, x, y)?)?;
+        let s = tl.sources.get(view::bin_hit(tl, b.canvas.0, b.canvas.1, x, y, Some(&self.bin_view), Some(&(|id: timeline_core::SourceId| self.bin_facts(id)) as &dyn Fn(timeline_core::SourceId) -> Option<String>))?)?; // STRIABINSORT (SR9214): the shown order (file tail)
         if self.sources.seq_lost_of(&s.reel).is_none() || s.seq_path.is_none() {
             return None;
         }
         self.bin_facts(s.id).map(|f| format!("{}: {f}", s.reel))
+    }
+}
+
+// ---- STRIABINSORT (LEDGER SR9214): the bin's sort and filter words, the face's view of its bin (named tail block) ----
+// `bin-sort <doc|name|dur|kind>` orders the bin's rows (bare: the next order of the cycle, the button) and `bin-filter
+// <text>` narrows them to the reels whose name or facts contain the text (bare: clears). Both set the face's
+// [`view::BinView`] only: no `commit`, no undo step, the document not dirtied, and the kernel Player (which calls
+// `EditorState::verb`, never these) never sees them. The painter, the click and the witness all read THE shown order,
+// timeline_core view's `bin_shown`; the header names a non-default view on a free slot only.
+
+impl Face {
+    /// STRIABINSORT: the bin's sort and filter.
+    pub fn bin_view(&self) -> &view::BinView {
+        &self.bin_view
+    }
+    /// STRIABINSORT: the slots the bin's header takes now (0 or 1; `view::bin_top` over the shown rows and the canvas).
+    pub fn bin_top(&self) -> usize {
+        let h = self.bin().map_or(self.canvas.1, |b| b.canvas.1);
+        let n = view::bin_shown(&self.state.timeline, Some(&self.bin_view), Some(&(|id: timeline_core::SourceId| self.bin_facts(id)) as &dyn Fn(timeline_core::SourceId) -> Option<String>)).len();
+        view::bin_top(Some(&self.bin_view), n, h)
+    }
+    /// STRIABINSORT: the view words (`Some(repaint)`); `None` for any other word. An unknown order is refused by name.
+    fn binsort_verb(&mut self, v: &str) -> Option<bool> {
+        let (w, rest) = v.split_once(' ').map_or((v, ""), |(w, r)| (w, r.trim()));
+        match w {
+            "bin-sort" if rest.is_empty() => self.bin_view.sort = self.bin_view.sort.next(),
+            "bin-sort" => match view::BinSort::named(rest) {
+                Some(s) => self.bin_view.sort = s,
+                None => self.last_error = Some(format!("bin-sort: unknown order {rest} ({})", view::BinSort::NAMES.join("|"))),
+            },
+            "bin-filter" => self.bin_view.filter = rest.to_string(),
+            _ => return None,
+        }
+        Some(true)
     }
 }
