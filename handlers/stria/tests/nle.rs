@@ -3984,3 +3984,35 @@ fn striatransitionseek_face_seeks() {
     assert_eq!((face.state.playhead, face.note.as_deref()), (35, Some("transition-info: D to black on V1 at 00:00:01:10, 00:00:00:04, linear")), "the to-black transition's start");
     println!("striatransitionseek: {:?}", face.note);
 }
+
+// ---- STRIATRANSITIONSEEKEND (LEDGER SR9538): `transition-seek end` to the selected transition's end (named tail block) ----
+#[test]
+fn striatransitionseekend_face_seeks_end() {
+    use timeline_core::TransitionKind;
+    let (tl, src) = synth_fixture();
+    let three = tl.add_transition_from_black(0, 0, TransitionKind::Dissolve, 4).unwrap().add_transition(0, 10, TransitionKind::Dissolve, 4).unwrap().add_transition_to_black(0, 35, TransitionKind::Dissolve, 4).unwrap();
+    let mut face = nlefaceexport_face(three, src);
+    face.state.seek(7);
+    assert!(face.verb("transition-seek end"));
+    assert_eq!((face.last_error.take().as_deref(), face.note.as_deref(), face.state.playhead), (Some("transition-seek: no transition is selected"), None, 7), "none selected: the parent's refusal, nothing moves");
+    face.state.select_transition(0, 1).unwrap();
+    let before = (face.state.timeline.clone(), face.state.undo_depth(), face.dirty(), face.state.selection, face.state.set.clone(), face.state.transition);
+    assert!(face.verb("transition-seek end"));
+    assert_eq!(face.last_error.take(), None);
+    assert_eq!(face.state.playhead, 14, "the selected transition's end: at 10 + dur 4");
+    assert_eq!(face.note.as_deref(), Some("transition-info: D on V1 at 00:00:00:10, 00:00:00:04, linear, A to B"), "the parent's info line");
+    assert_eq!((face.state.timeline.clone(), face.state.undo_depth(), face.dirty(), face.state.selection, face.state.set.clone(), face.state.transition), before, "a view word: no edit, no undo step, not dirty, the selection untouched");
+    assert!(face.verb("transition-seek start"));
+    assert_eq!((face.last_error.take(), face.state.playhead), (None, 10), "start: the bare word's meaning");
+    assert!(face.verb("transition-seek  end "));
+    assert_eq!((face.last_error.take(), face.state.playhead), (None, 14), "spaces around the argument");
+    assert!(face.verb("transition-seek mid"));
+    assert_eq!((face.last_error.take().as_deref(), face.state.playhead), (Some("transition-seek: 'mid' is not start or end"), 14), "another argument: refused by name, nothing moves");
+    face.state.select_transition(0, 2).unwrap();
+    assert!(face.verb("transition-seek end"));
+    assert_eq!((face.last_error.take(), face.state.playhead), (None, 35), "the to-black's end 39 is past the timeline's end 35: the clamp");
+    face.state.select_transition(0, 0).unwrap();
+    assert!(face.verb("transition-seek end"));
+    assert_eq!((face.last_error.take(), face.state.playhead), (None, 4), "the from-black's end");
+    println!("striatransitionseekend: {:?}", face.note);
+}

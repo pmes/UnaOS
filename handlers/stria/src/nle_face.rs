@@ -3306,19 +3306,33 @@ impl Face {
 // line and moves nothing. None selected: `transition-seek: no transition is selected` in `last_error`. A VIEW word: no
 // undo step, not dirty, the selection untouched. Named apart from the step words' `transition_seek_word` (other branches).
 // Owed NLE-TRANSITION-SEEK-KERNEL (the Player has no face words or note line), NLE-TRANSITION-SEEK-KEY (no key or chord).
+// STRIATRANSITIONSEEKEND (SR9538): `transition-seek end` seeks to the END (`at + dur`) instead; `start` is the bare word;
+// any other argument refuses `transition-seek: '<arg>' is not start or end` and moves nothing.
 
 impl Face {
-    /// STRIATRANSITIONSEEK: the `transition-seek` word (or its refusal); `None` for any other word.
+    /// STRIATRANSITIONSEEK: the `transition-seek [start|end]` word (or its refusal); `None` for any other word.
     fn transition_seek_selected_word(&mut self, v: &str) -> Option<bool> {
-        if v != "transition-seek" {
+        let rest = v.strip_prefix("transition-seek")?;
+        if !(rest.is_empty() || rest.starts_with(char::is_whitespace)) {
             return None;
         }
+        let end = match rest.trim() {
+            "" | "start" => false,
+            "end" => true,
+            a => {
+                self.last_error = Some(format!("transition-seek: '{a}' is not start or end"));
+                return Some(true);
+            }
+        };
         let Some(x) = self.state.selected_transition() else {
             self.last_error = Some("transition-seek: no transition is selected".to_string());
             return Some(true);
         };
-        if self.state.playhead != x.at {
-            self.state.seek(x.at);
+        // SR9538: a transition lasts `dur` ticks from its cut `at` (every kind), so its end is `at + dur`. The one `seek`
+        // clamps to `Timeline::end`: a to-black on the last clip (its `at + dur` past every clip) lands on the timeline's end tick.
+        let to = if end { x.at.saturating_add(x.dur) } else { x.at };
+        if self.state.playhead != to {
+            self.state.seek(to);
         }
         self.last_error = None;
         self.note = Some(transition_info_line(&self.state));

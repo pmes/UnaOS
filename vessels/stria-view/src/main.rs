@@ -185,7 +185,7 @@ fn token(face: &Face, tok: &str) -> Option<Vec<SMessage>> {
         }
         ["wheel", n] => SMessage::BrowserScroll(0.0, -nle_face::WHEEL_STEP * px(n)?, 0),
         [v] if nle_face::VERBS.contains(v) => SMessage::Input { target: SURFACE.into(), text: v.to_string() },
-        [w @ ("kind" | "ease" | "transition-pick"), arg] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {arg}") }, // NLETRANSITIONFACE (SR691): `kind:W007`, `ease:in`
+        [w @ ("kind" | "ease" | "transition-pick" | "transition-seek"), arg] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {arg}") }, // NLETRANSITIONFACE (SR691): `kind:W007`, `ease:in`; STRIATRANSITIONSEEKEND (SR9538): `transition-seek:end`
         ["help"] => SMessage::Input { target: SURFACE.into(), text: "help".into() }, // NLE5DKEYSHELP (SR744) / NLE5DKEYSHELPBUTTON (SR765): the keys help word and button
         _ => return None,
     };
@@ -1054,5 +1054,29 @@ mod striatransitionseek_tests {
         let at = row.iter().position(|b| matches!(b, TetraNode::Button { id, label, .. } if id == "transition-seek" && label == "Seek Transition")).expect("the Seek Transition button");
         let help = row.iter().position(|b| matches!(b, TetraNode::Button { id, .. } if id == "help")).expect("the help button");
         assert!(at < help, "before help");
+    }
+}
+
+// ---- STRIATRANSITIONSEEKEND (LEDGER SR9538): `transition-seek:end` through `--do` (named tail block) ----
+#[cfg(test)]
+mod striatransitionseekend_tests {
+    use super::*;
+    use timeline_core::TransitionKind;
+
+    /// `--do transition-seek:end` with the second transition selected puts the playhead at that transition's end (10 + 4);
+    /// `--do transition-seek:mid` is one refusal by name and moves nothing.
+    #[test]
+    fn striatransitionseekend_arg() {
+        let (tl, src) = nle_face::synth_fixture();
+        let three = tl.add_transition_from_black(0, 0, TransitionKind::Dissolve, 4).unwrap().add_transition(0, 10, TransitionKind::Dissolve, 4).unwrap().add_transition_to_black(0, 35, TransitionKind::Dissolve, 4).unwrap();
+        let mut f = Face::new(EditorState::new(three), src, (320, 160), PixelOrder::Rgba, false);
+        f.state.select_transition(0, 1).unwrap();
+        let errors = drive(&mut f, "transition-seek:end");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!((f.state.playhead, f.state.transition, f.state.undo_depth()), (14, Some((0, 1)), 0));
+        let errors = drive(&mut f, "transition-seek:mid");
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert!(errors[0].contains("'mid' is not start or end"), "{errors:?}");
+        assert_eq!(f.state.playhead, 14, "a refused argument moves nothing");
     }
 }
