@@ -4288,3 +4288,57 @@ fn striasourcedeselect_face_note() {
     assert_eq!((face.state.undo_depth(), face.dirty(), face.state.playhead, &face.state.timeline), (0, false, 12, &tl0));
     println!("striasourcedeselect: A 4 dropped 2 kept; A / a / Z / C / bare refused; B empties; 1 clip dropped");
 }
+
+// ---- STRIASOURCESELECTADD (LEDGER SR9548): `source-select-add <name>`, every clip of the named source added to the selected set (named tail block) ----
+
+/// On the synthetic cut (A on (0,0) (0,2) (1,0) (1,2), B on (0,1) (1,1)): the word sits after `source-deselect` and
+/// before `help`; `source-select` is not swallowed and `source-select-addA` is not a word; with (0,0) selected,
+/// `source-select-add A` adds three and keeps (0,0) the primary (`3 clips added, 4 selected`); again it refuses
+/// `every clip of A is already selected`; `a` (case) and `Z` refuse `no source named`, an unplayed C refuses `C is unused`,
+/// the bare word is the usage line, each keeping the selection; `source-select-add B` then gains two (`6 selected`);
+/// from nothing selected, B's two come in with the first added pick (0,1) the primary; with (1,1) selected B reads
+/// `1 clip added, 2 selected`; no undo step, no dirt, the playhead, the marks and the timeline untouched throughout.
+#[test]
+fn striasourceselectadd_face_note() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, VERBS, synth_fixture};
+    let pos = |w: &str| VERBS.iter().position(|v| *v == w);
+    assert!(pos("source-deselect").is_some_and(|i| Some(i) < pos("source-select-add")) && pos("source-select-add") < pos("help"));
+    let (mut tl0, src) = synth_fixture();
+    tl0.add_source("C", 50);
+    tl0.marks = (Some(5), Some(40));
+    let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.seek(12);
+    assert!(face.verb("source-select A"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("source-select A: 4 clips selected")));
+    assert!(!face.verb("source-select-addA"));
+    face.state.deselect();
+    face.state.select(0, 0).unwrap();
+    assert!(face.verb("source-select-add A"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("source-select-add A: 3 clips added, 4 selected")));
+    assert_eq!((face.state.selection, face.state.set.clone()), (Some((0, 0)), vec![(0, 0), (0, 2), (1, 0), (1, 2)]));
+    for (w, e) in [
+        ("source-select-add A", "source-select-add: every clip of A is already selected"),
+        ("source-select-add a", "source-select-add: no source named a"),
+        ("source-select-add Z", "source-select-add: no source named Z"),
+        ("source-select-add C", "source-select-add: C is unused"),
+        ("source-select-add", "source-select-add: usage: source-select-add <name>"),
+    ] {
+        assert!(face.verb(w), "{w}");
+        assert_eq!(face.last_error.take().as_deref(), Some(e));
+        assert_eq!((face.state.selection, face.state.set.clone()), (Some((0, 0)), vec![(0, 0), (0, 2), (1, 0), (1, 2)]));
+    }
+    assert!(face.verb("source-select-add B"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("source-select-add B: 2 clips added, 6 selected")));
+    assert_eq!(face.state.selection, Some((0, 0)));
+    face.state.deselect();
+    assert!(face.verb("source-select-add B"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("source-select-add B: 2 clips added, 2 selected")));
+    assert_eq!((face.state.selection, face.state.set.clone()), (Some((0, 1)), vec![(0, 1), (1, 1)]));
+    face.state.deselect();
+    face.state.select(1, 1).unwrap();
+    assert!(face.verb("source-select-add B"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("source-select-add B: 1 clip added, 2 selected")));
+    assert_eq!((face.state.selection, face.state.set.clone()), (Some((1, 1)), vec![(0, 1), (1, 1)]));
+    assert_eq!((face.state.undo_depth(), face.dirty(), face.state.playhead, face.state.timeline.marks, &face.state.timeline), (0, false, 12, (Some(5), Some(40)), &tl0));
+    println!("striasourceselectadd: A 3 added 4 selected; A / a / Z / C / bare refused; B 6; from none B primary (0,1); 1 clip added");
+}
