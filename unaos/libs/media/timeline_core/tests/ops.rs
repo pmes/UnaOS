@@ -6665,4 +6665,52 @@ fn striamovetoplayhead_set_lands_on_the_playhead() {
     assert_eq!(one.verb("move-here x"), None);
     assert_eq!(one.undo_depth(), 1);
     println!("striamovetoplayhead: set +5 in one step; end refused Overlap / Negative; single via move_clip");
+// ---- STRIACLIPDURATION (LEDGER SR9286): every picked clip's length set exactly by its out edge (named tail block) ----
+
+/// `Timeline::set_duration` on V1's A[0,10)@0, B[20,30)@10 (A 100 ticks, B 60): a shrink and a grow into the handle move
+/// only the out edge; past the source, into a neighbour or under 1 tick is refused by name; the ripple trim moves what
+/// follows, and a set of two is one running value.
+#[test]
+fn striaclipduration_set_duration_moves_the_out_edge() {
+    let (tl, _, _) = base();
+    let s = tl.set_duration(&[(0, 0)], 4, false).unwrap();
+    assert_eq!((s.tracks[0].clips[0].src_out, s.tracks[0].clips[0].end()), (4, 4));
+    assert_eq!(s.tracks[0].clips[1], tl.tracks[0].clips[1], "B untouched");
+    let g = tl.set_duration(&[(0, 1)], 40, false).unwrap();
+    assert_eq!((g.tracks[0].clips[1].src_out, g.tracks[0].clips[1].end()), (60, 50));
+    assert_eq!(tl.set_duration(&[(0, 1)], 41, false), Err(EditError::OutOfSource));
+    assert_eq!(tl.set_duration(&[(0, 0)], 11, false), Err(EditError::Overlap));
+    let r = tl.set_duration(&[(0, 0)], 15, true).unwrap();
+    assert_eq!((r.tracks[0].clips[0].end(), r.tracks[0].clips[1].at), (15, 15), "the ripple moves B");
+    assert_eq!(tl.set_duration(&[(0, 0)], 0, false), Err(EditError::Duration));
+    let both = tl.set_duration(&[(0, 0), (0, 1)], 5, true).unwrap();
+    let (a, b) = (both.tracks[0].clips[0], both.tracks[0].clips[1]);
+    assert_eq!(((a.src_in, a.src_out, a.at), (b.src_in, b.src_out, b.at)), ((0, 5, 0), (20, 25, 5)));
+    println!("striaclipduration: A 4 / B 40 / ripple 15 / both 5 ripple");
+}
+
+/// `duration 4` is ONE undo step and undo restores; the same length again commits nothing; a timecode reads at the fps;
+/// every bad shape is `Duration`, no selection `NoClip`, another first word not this verb.
+#[test]
+fn striaclipduration_duration_word_is_one_undo_step() {
+    use timeline_core::editor::EditorState;
+    let (tl, _, _) = base();
+    let mut st = EditorState::new(tl.clone());
+    assert_eq!(st.verb("duration 4"), Some(Err(EditError::NoClip)), "nothing selected");
+    st.select(0, 0).unwrap();
+    let d0 = st.undo_depth();
+    assert_eq!(st.verb("duration 4"), Some(Ok(())));
+    assert_eq!(st.undo_depth(), d0 + 1);
+    assert_eq!(st.timeline, tl.set_duration(&[(0, 0)], 4, false).unwrap());
+    assert_eq!(st.verb("duration 4"), Some(Ok(())));
+    assert_eq!(st.undo_depth(), d0 + 1, "the same length commits nothing");
+    assert!(st.undo());
+    assert_eq!(st.timeline, tl);
+    assert_eq!(st.verb("duration 00:00:00:06"), Some(Ok(())));
+    assert_eq!(st.selected().map(|c| c.len()), Some(6), "six frames at 25 fps");
+    for bad in ["duration", "duration x", "duration 3 left", "duration 3 ripple x", "duration -2"] {
+        assert_eq!(st.verb(bad), Some(Err(EditError::Duration)), "{bad}");
+    }
+    assert_eq!(st.verb("durations 3"), None);
+    println!("striaclipduration: duration word one commit");
 }

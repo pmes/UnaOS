@@ -451,6 +451,8 @@ pub enum EditError {
     Range,
     /// STRIACLIPHEAL (SR9261): a heal whose pair is not a through edit (butted, one source continuing, every other field equal) or whose cut carries a transition.
     Heal,
+    /// STRIACLIPDURATION (SR9286): a clip length under 1 tick, or a `duration` argument that is no tick count / timecode.
+    Duration,
 }
 
 impl core::fmt::Display for EditError {
@@ -495,6 +497,7 @@ impl core::fmt::Display for EditError {
             EditError::SplitEvery => "split-every: a length of 1 tick or more, at most 256 pieces",
             EditError::Range => "lift / extract needs the in and out marks around some material",
             EditError::Heal => "not a through edit: one source continuing on the next tick, every other field equal, no transition on the cut",
+            EditError::Duration => "a clip length is 1 or more ticks (or HH:MM:SS:FF)",
         })
     }
 }
@@ -6884,5 +6887,28 @@ impl Timeline {
         let through = b.at == cut && b.src_in == a.src_out && a.fade_out == 0 && b.fade_in == 0 && rest;
         let carried = tr.transitions.iter().any(|x| x.at == cut) || self.crossfade_at(track, idx + 1).is_some();
         through && !carried
+
+// ---- STRIACLIPDURATION (LEDGER SR9286): every picked clip's length set exactly by its out edge (named tail block) ----
+// `set_duration` moves each picked clip's OUT edge to `src_in + len` through THE trim-out op (`trim_out`, or with
+// `ripple` `ripple_trim_out`, so what follows on its track moves) on ONE running value. Neither op reorders clips, so the
+// picks stay valid across the fold. A neighbour in the way (`Overlap`), a source with no more (`OutOfSource`), fades
+// longer than the new length (`Fade`) or a transition the trim breaks (`Transition` / `Handle`) refuses the whole set by
+// the op's own named error; a length under 1 is `EditError::Duration`. 1x only on this cut (NLE-CLIP-DURATION-RATE).
+impl Timeline {
+    /// STRIACLIPDURATION: every clip in `picks` (`(track, index)`) `len` ticks long by its out edge, as ONE edit.
+    pub fn set_duration(&self, picks: &[(usize, usize)], len: i64, ripple: bool) -> Result<Timeline, EditError> {
+        if len < 1 {
+            return Err(EditError::Duration);
+        }
+        let mut sorted = picks.to_vec();
+        sorted.sort_unstable();
+        sorted.dedup();
+        let mut tl = self.clone();
+        for (track, idx) in sorted {
+            let c = *tl.tracks.get(track).ok_or(EditError::NoTrack)?.clips.get(idx).ok_or(EditError::NoClip)?;
+            let out = c.src_in + len;
+            tl = if ripple { tl.ripple_trim_out(track, idx, out)? } else { tl.trim_out(track, idx, out)? };
+        }
+        Ok(tl)
     }
 }
