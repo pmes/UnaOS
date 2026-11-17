@@ -15841,7 +15841,7 @@ impl Face {
         if around_len(v, 1).is_none() { // STRIAPLAYAROUNDFRAMES (SR9445): the gate reads the word only; STRIAPLAYAROUNDLEN (SR9395): the bare word or `play-around <secs>` (file tail)
             return None;
         }
-        let fps = self.state.timeline.fps().unwrap_or(25).max(1);
+        let fps = self.state.timeline.fps().unwrap_or(25).max(1); if self.state.timeline.fps().is_none() && v.contains(':') { self.last_error = Some(around_no_tc(v)); return Some(true); } // STRIAPLAYAROUNDTC (SR9465): a timecode needs a whole frame rate (file tail)
         let (pre, post) = match around_len(v, fps) { Some(Ok(s)) => s, Some(Err(e)) => { self.last_error = Some(e); return Some(true); } None => return None }; let (pre, post) = (around_ticks(pre, fps), around_ticks(post, fps)); if pre + post == 0 { self.last_error = Some(around_short(v, fps)); return Some(true); } // STRIAPLAYAROUNDFRAC (SR9426): tenths to the nearest tick, a half up; under one frame both sides refuses (file tail); STRIAPLAYAROUNDASYM (SR9414): the pre- and post-roll; STRIAPLAYAROUNDLEN (SR9395): the length from the word; a bad one refuses and starts nothing (file tail)
         let at = self.around.map_or(self.state.playhead, |a| a.return_to);
         let (from, to) = ((at - pre).max(0), (at + post).min(self.state.timeline.end())); // STRIAPLAYAROUNDASYM (SR9414): each side its own length (file tail)
@@ -17114,14 +17114,14 @@ fn around_len(v: &str, fps: u32) -> Option<Result<((i64, bool), (i64, bool)), St
         return None;
     }
     let rest: Vec<&str> = words.collect();
-    let secs = |n: &str, lo: i64| -> Option<(i64, bool)> { if let Some(d) = n.strip_suffix('f') { if d.is_empty() || d.len() > 9 || !d.bytes().all(|b| b.is_ascii_digit()) { return None; } return d.parse::<i64>().ok().filter(|s| (lo..=AROUND_MAX_SECS * fps as i64).contains(s)).map(|s| (s, true)); } let (i, f) = n.split_once('.').unwrap_or((n, "0")); if i.is_empty() || i.len() > 4 || f.len() != 1 || !i.bytes().chain(f.bytes()).all(|b| b.is_ascii_digit()) { return None; } Some(i.parse::<i64>().ok()? * 10 + f.parse::<i64>().ok()?).filter(|s| (lo..=AROUND_MAX_SECS * 10).contains(s)).map(|s| (s, false)) }; // STRIAPLAYAROUNDFRAMES (SR9445): `<digits>f` in frames, 1f to 30 s through the frame rate; STRIAPLAYAROUNDFRAC (SR9426): `<digits>` or `<digits>.<one digit>` in tenths, integer math; STRIAPLAYAROUNDASYM (SR9414): the one digit test, both forms
+    let secs = |n: &str, lo: i64| -> Option<(i64, bool)> { if n.contains(':') { return timeline_core::edl::parse_tc(n, fps, 0).ok().filter(|s| (lo..=AROUND_MAX_SECS * fps as i64).contains(s)).map(|s| (s, true)); } if let Some(d) = n.strip_suffix('f') { if d.is_empty() || d.len() > 9 || !d.bytes().all(|b| b.is_ascii_digit()) { return None; } return d.parse::<i64>().ok().filter(|s| (lo..=AROUND_MAX_SECS * fps as i64).contains(s)).map(|s| (s, true)); } let (i, f) = n.split_once('.').unwrap_or((n, "0")); if i.is_empty() || i.len() > 4 || f.len() != 1 || !i.bytes().chain(f.bytes()).all(|b| b.is_ascii_digit()) { return None; } Some(i.parse::<i64>().ok()? * 10 + f.parse::<i64>().ok()?).filter(|s| (lo..=AROUND_MAX_SECS * 10).contains(s)).map(|s| (s, false)) }; // STRIAPLAYAROUNDTC (SR9465): `HH:MM:SS:FF` through `edl::parse_tc` in ticks (a frame each), 30 s at most; STRIAPLAYAROUNDFRAMES (SR9445): `<digits>f` in frames, 1f to 30 s through the frame rate; STRIAPLAYAROUNDFRAC (SR9426): `<digits>` or `<digits>.<one digit>` in tenths, integer math; STRIAPLAYAROUNDASYM (SR9414): the one digit test, both forms
     let ok = match rest.as_slice() {
         [] => return Some(Ok(((AROUND_SECS * 10, false), (AROUND_SECS * 10, false)))), // STRIAPLAYAROUNDFRAMES (SR9445): tenths, not frames; STRIAPLAYAROUNDFRAC (SR9426): in tenths
         [n] => secs(*n, 1).map(|s| (s, s)),
         [a, b] => secs(*a, 0).zip(secs(*b, 0)).filter(|&((p, _), (q, _))| p + q > 0), // STRIAPLAYAROUNDFRAMES (SR9445): the values, either unit; STRIAPLAYAROUNDASYM (SR9414): `<pre> <post>`
         _ => None,
     };
-    Some(ok.ok_or_else(|| format!("play-around: {} is not 0.1 to {AROUND_MAX_SECS} seconds (tenths at most) or 1f to {}f at {fps} fps, or a pre-roll and post-roll of 0 to {AROUND_MAX_SECS} (not both 0)", rest.join(" "), AROUND_MAX_SECS * fps as i64))) // STRIAPLAYAROUNDFRAMES (SR9445): the frame limit named
+    Some(ok.ok_or_else(|| format!("play-around: {} is not 0.1 to {AROUND_MAX_SECS} seconds (tenths at most), 1f to {}f or a timecode {} to {} at {fps} fps, or a pre-roll and post-roll of 0 to {AROUND_MAX_SECS} (not both 0)", rest.join(" "), AROUND_MAX_SECS * fps as i64, timeline_core::edl::timecode(1, fps), timeline_core::edl::timecode(AROUND_MAX_SECS * fps as i64, fps)))) // STRIAPLAYAROUNDTC (SR9465): the timecode limit named; STRIAPLAYAROUNDFRAMES (SR9445): the frame limit named
 }
 // ---- STRIAROWSKEYS (LEDGER SR9399): the first-shown-row chords (named tail block) ----
 // GTK's `Alt+Shift+Page_Up` / `Alt+Shift+Page_Down` (KEYS; GDK names the Page keys the same under Shift) send SR9356's
@@ -18517,4 +18517,16 @@ impl Face {
         self.note = Some(line);
         Some(true)
     }
+// ---- STRIAPLAYAROUNDTC (LEDGER SR9465): play-around takes a timecode (named tail block) ----
+// `play-around 00:00:01:12` / `play-around 00:00:00:05 2` / `play-around 0 00:00:00:08`: the parent `around_len`'s one
+// closure reads an argument holding `:` through THE one timecode parser `timeline_core::edl::parse_tc` (made `pub`) into
+// ticks, marked as frames so the parent `around_ticks` passes them through (a tick is a frame on `Timeline::new(fps)`); the
+// limit is the same 30 seconds (00:00:00:01 to 00:00:30:00; 00:00:00:00 allowed in the pair, not both 0). A drop-frame,
+// short or out-of-range timecode takes the widened refusal. A time base with no whole frame rate has no timecode: the word
+// refuses by name and starts nothing. Owed: NLE-PLAY-AROUND-FRAC-HUNDREDTHS (hundredths), NLE-PLAY-AROUND-FRAC-NTSC.
+
+/// STRIAPLAYAROUNDTC (SR9465): the refusal for a timecode argument when the time base is not an integer fps.
+fn around_no_tc(v: &str) -> String {
+    let arg = v.split_whitespace().skip(1).collect::<Vec<_>>().join(" ");
+    format!("play-around: {arg} is a timecode and the time base is not an integer fps")
 }

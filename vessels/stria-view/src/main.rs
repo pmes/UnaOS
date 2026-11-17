@@ -223,6 +223,7 @@ fn token(face: &mut Face, tok: &str) -> Option<Vec<SMessage>> {
         ["duration", n, "ripple"] => SMessage::Input { target: SURFACE.into(), text: format!("duration {n} ripple") }, // STRIADURATIONFACE (SR9302): `duration:15:ripple`
         ["play-around", pre, post] if !pre.is_empty() && !post.is_empty() => SMessage::Input { target: SURFACE.into(), text: format!("play-around {pre} {post}") }, // STRIAPLAYAROUNDTOKEN (SR9427): `play-around:1:3` = `play-around:1 3`, joined by a space onto the one word
         [w @ "track-cut-marks", a, b] if !a.is_empty() && !b.is_empty() => SMessage::Input { target: SURFACE.into(), text: format!("{w} {a} {b}") }, // STRIATRACKCUTSPLITDO (SR9456): `track-cut-marks:split:1` / `track-cut-marks:1:split` (the face parses the pair; an empty part stays a bad token)
+        ["play-around", arg @ ..] if arg.len() > 1 => SMessage::Input { target: SURFACE.into(), text: format!("play-around {}", arg.join(":")) }, // STRIAPLAYAROUNDTC (SR9465): `play-around:00:00:00:12` (the token splits on `:`: the parts join back)
         ["help"] => SMessage::Input { target: SURFACE.into(), text: "help".into() }, ["find", q] => SMessage::ConsoleInput(q.to_string()), // NLE5DKEYSHELP (SR744) / NLE5DKEYSHELPBUTTON (SR765): the keys help word and button; STRIAHELPMORE (SR977): `find:<q>` the bar field's Enter
         _ => return None,
     };
@@ -7016,7 +7017,7 @@ mod striaplayaroundlen_tests {
         assert!(drive(&mut face, "tick:100").is_empty());
         assert_eq!((face.playing, face.state.playhead, face.around()), (false, 30, None));
         let errors = drive(&mut face, "play-around:31");
-        assert_eq!(errors, vec!["play-around: 31 is not 0.1 to 30 seconds (tenths at most) or 1f to 750f at 25 fps, or a pre-roll and post-roll of 0 to 30 (not both 0)".to_string()]); // STRIAPLAYAROUNDFRAMES (SR9445): the frames refusal; STRIAPLAYAROUNDFRAC (SR9426): the tenths refusal; STRIAPLAYAROUNDASYM (SR9414): the widened refusal
+        assert_eq!(errors, vec!["play-around: 31 is not 0.1 to 30 seconds (tenths at most), 1f to 750f or a timecode 00:00:00:01 to 00:00:30:00 at 25 fps, or a pre-roll and post-roll of 0 to 30 (not both 0)".to_string()]); // STRIAPLAYAROUNDFRAMES (SR9445): the frames refusal; STRIAPLAYAROUNDFRAC (SR9426): the tenths refusal; STRIAPLAYAROUNDASYM (SR9414): the widened refusal
         assert_eq!((face.playing, face.state.playhead, face.around()), (false, 30, None));
         println!("striaplayaroundlen: play-around:1 played 5..35 and came back to 30; play-around:31 refused");
     }
@@ -7874,5 +7875,26 @@ mod striamarkerlist_tests {
         assert_eq!(face.message_text().as_deref(), Some("marker-list: [M1 00:00:00:00]"));
         assert_eq!(face.state.undo_depth(), depth);
         println!("striamarkerlist witness: {}", face.message_text().unwrap_or_default());
+    }
+}
+
+// ---- STRIAPLAYAROUNDTC (LEDGER SR9465): `--do play-around:HH:MM:SS:FF` (named tail block) ----
+#[cfg(test)]
+mod striaplayaroundtc_tests {
+    use super::*;
+
+    /// `--do ruler:30,play-around:00:00:00:12` (the token splits on `:`; the guarded arm joins the parts back) plays 12
+    /// ticks before the playhead and after it (18 .. 35, clamped at the end) and comes back to 30.
+    #[test]
+    fn striaplayaroundtc_do_token_carries_a_timecode() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let errors = drive(&mut face, "ruler:30,play-around:00:00:00:12");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.message_text().as_deref(), Some("play-around: 00:00:00:18 .. 00:00:01:10"));
+        assert_eq!((face.playing, face.around()), (true, Some((35, 30))));
+        assert!(drive(&mut face, "tick:100").is_empty());
+        assert_eq!((face.playing, face.state.playhead, face.around()), (false, 30, None));
+        println!("striaplayaroundtc: play-around:00:00:00:12 played 18..35 and came back to 30");
     }
 }

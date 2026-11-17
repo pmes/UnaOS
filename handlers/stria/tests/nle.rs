@@ -24968,7 +24968,7 @@ fn striaplayaroundlen_refuses_a_bad_length() {
     for arg in ["0", "31", "-1", "+5", "2.55", "abc", "3 4 5"] { // STRIAPLAYAROUNDFRAC (SR9426): `2.5` now plays; STRIAPLAYAROUNDASYM (SR9414): `3 4` now plays (pre 3, post 4)
         let mut f = striaplayaround_face(20);
         assert!(f.verb(&format!("play-around {arg}")));
-        assert_eq!(f.last_error.as_deref(), Some(format!("play-around: {arg} is not 0.1 to 30 seconds (tenths at most) or 1f to 750f at 25 fps, or a pre-roll and post-roll of 0 to 30 (not both 0)").as_str())); // STRIAPLAYAROUNDFRAMES (SR9445): the frames refusal; STRIAPLAYAROUNDFRAC (SR9426): the tenths refusal; STRIAPLAYAROUNDASYM (SR9414): the widened refusal
+        assert_eq!(f.last_error.as_deref(), Some(format!("play-around: {arg} is not 0.1 to 30 seconds (tenths at most), 1f to 750f or a timecode 00:00:00:01 to 00:00:30:00 at 25 fps, or a pre-roll and post-roll of 0 to 30 (not both 0)").as_str())); // STRIAPLAYAROUNDFRAMES (SR9445): the frames refusal; STRIAPLAYAROUNDFRAC (SR9426): the tenths refusal; STRIAPLAYAROUNDASYM (SR9414): the widened refusal
         assert_eq!((f.playing, f.state.playhead, f.around()), (false, 20, None));
         f.last_error = None;
         assert_eq!(f.message_text().filter(|t| t.starts_with("play-around")), None, "no note");
@@ -25419,7 +25419,7 @@ fn striaplayaroundasym_refuses_bad_pairs() {
     for arg in ["0 0", "31 1", "1 31", "-1 2", "1 +2", "1.55 2", "a b", "1 2 3"] { // STRIAPLAYAROUNDFRAC (SR9426): `1.5 2` now plays
         let mut f = striaplayaround_face(20);
         assert!(f.verb(&format!("play-around {arg}")));
-        assert_eq!(f.last_error.as_deref(), Some(format!("play-around: {arg} is not 0.1 to 30 seconds (tenths at most) or 1f to 750f at 25 fps, or a pre-roll and post-roll of 0 to 30 (not both 0)").as_str())); // STRIAPLAYAROUNDFRAMES (SR9445): the frames refusal; STRIAPLAYAROUNDFRAC (SR9426): the tenths refusal
+        assert_eq!(f.last_error.as_deref(), Some(format!("play-around: {arg} is not 0.1 to 30 seconds (tenths at most), 1f to 750f or a timecode 00:00:00:01 to 00:00:30:00 at 25 fps, or a pre-roll and post-roll of 0 to 30 (not both 0)").as_str())); // STRIAPLAYAROUNDFRAMES (SR9445): the frames refusal; STRIAPLAYAROUNDFRAC (SR9426): the tenths refusal
         assert_eq!((f.playing, f.state.playhead, f.around()), (false, 20, None));
         f.last_error = None;
         assert_eq!(f.message_text().filter(|t| t.starts_with("play-around")), None, "no note");
@@ -25839,7 +25839,7 @@ fn striaplayaroundfrac_refuses_bad_tenths() {
     for arg in ["0.0", "30.1", ".5", "5.", "1.25", "1.5.2", "0.0 0.0", "0.1 30.1"] {
         let mut f = striaplayaround_face(20);
         assert!(f.verb(&format!("play-around {arg}")));
-        assert_eq!(f.last_error.as_deref(), Some(format!("play-around: {arg} is not 0.1 to 30 seconds (tenths at most) or 1f to 750f at 25 fps, or a pre-roll and post-roll of 0 to 30 (not both 0)").as_str())); // STRIAPLAYAROUNDFRAMES (SR9445): the frames refusal
+        assert_eq!(f.last_error.as_deref(), Some(format!("play-around: {arg} is not 0.1 to 30 seconds (tenths at most), 1f to 750f or a timecode 00:00:00:01 to 00:00:30:00 at 25 fps, or a pre-roll and post-roll of 0 to 30 (not both 0)").as_str())); // STRIAPLAYAROUNDFRAMES (SR9445): the frames refusal
         assert_eq!((f.playing, f.state.playhead, f.around()), (false, 20, None));
         f.last_error = None;
         assert_eq!(f.message_text().filter(|t| t.starts_with("play-around")), None, "no note");
@@ -26501,7 +26501,7 @@ fn striaplayaroundframes_refuses_bad_frames() {
     for arg in ["0f", "751f", "f", "1.5f", "-3f", "+3f", "5F", "5ff", "0f 0f", "0f 0.0", "31 1f"] {
         let mut f = striaplayaround_face(20);
         assert!(f.verb(&format!("play-around {arg}")));
-        assert_eq!(f.last_error.as_deref(), Some(format!("play-around: {arg} is not 0.1 to 30 seconds (tenths at most) or 1f to 750f at 25 fps, or a pre-roll and post-roll of 0 to 30 (not both 0)").as_str()));
+        assert_eq!(f.last_error.as_deref(), Some(format!("play-around: {arg} is not 0.1 to 30 seconds (tenths at most), 1f to 750f or a timecode 00:00:00:01 to 00:00:30:00 at 25 fps, or a pre-roll and post-roll of 0 to 30 (not both 0)").as_str()));
         assert_eq!((f.playing, f.state.playhead, f.around()), (false, 20, None));
         f.last_error = None;
         assert_eq!(f.message_text().filter(|t| t.starts_with("play-around")), None, "no note");
@@ -26515,7 +26515,7 @@ fn striaplayaroundframes_limit_follows_fps() {
     let mut f = striaplayaround_face(20);
     f.state.timeline.tb.den = 2;
     assert!(f.verb("play-around 61f"));
-    assert_eq!(f.last_error.as_deref(), Some("play-around: 61f is not 0.1 to 30 seconds (tenths at most) or 1f to 60f at 2 fps, or a pre-roll and post-roll of 0 to 30 (not both 0)"));
+    assert_eq!(f.last_error.as_deref(), Some("play-around: 61f is not 0.1 to 30 seconds (tenths at most), 1f to 60f or a timecode 00:00:00:01 to 00:00:30:00 at 2 fps, or a pre-roll and post-roll of 0 to 30 (not both 0)"));
     assert_eq!((f.playing, f.state.playhead, f.around()), (false, 20, None));
     f.last_error = None;
     assert!(f.verb("play-around 60f"));
@@ -27060,4 +27060,77 @@ fn striamarkerlist_no_marker_few_and_tick_form() {
     assert_eq!(f.note.take().as_deref(), Some("marker-list: [M1 12], M2 20, M3 24"));
     assert_eq!(f.state.undo_depth(), 0);
     println!("striamarkerlist: no marker / few / tick form noted");
+}
+
+// ---- STRIAPLAYAROUNDTC (LEDGER SR9465): play-around takes a timecode (named tail block) ----
+
+/// At 20 (25 fps, end 35): `play-around 00:00:00:12` plays 8 .. 32 (as `12f`) and comes back to 20 with no undo step and
+/// the document clean; `00:00:00:05 0.2` plays 15 .. 25; `0 00:00:00:08` plays 20 .. 28; `00:00:30:00` plays 0 .. 35;
+/// `00:00:01:00` is `1`.
+#[test]
+fn striaplayaroundtc_plays_a_timecode() {
+    let mut f = striaplayaround_face(20);
+    let (tl, depth) = (f.state.timeline.clone(), f.state.undo_depth());
+    assert!(f.verb("play-around 00:00:00:12"));
+    assert_eq!(f.last_error, None);
+    assert_eq!(f.message_text().as_deref(), Some("play-around: 00:00:00:08 .. 00:00:01:07"));
+    assert_eq!((f.playing, f.rate, f.state.playhead, f.around()), (true, 1, 8, Some((32, 20))));
+    let n = striaplayaround_run(&mut f);
+    assert_eq!((f.state.playhead, f.around()), (20, None), "back where it was");
+    assert!(!f.dirty());
+    assert_eq!((f.state.undo_depth(), &f.state.timeline), (depth, &tl));
+    let (mut a, mut b) = (striaplayaround_face(20), striaplayaround_face(20));
+    assert!(a.verb("play-around 00:00:00:12") && b.verb("play-around 12f"));
+    assert_eq!((a.state.playhead, a.around(), a.message_text()), (b.state.playhead, b.around(), b.message_text()));
+    let mut f = striaplayaround_face(20);
+    assert!(f.verb("play-around 00:00:00:05 0.2"));
+    assert_eq!((f.last_error.as_deref(), f.state.playhead, f.around()), (None, 15, Some((25, 20))));
+    let mut f = striaplayaround_face(20);
+    assert!(f.verb("play-around 0 00:00:00:08"));
+    assert_eq!((f.last_error.as_deref(), f.state.playhead, f.around()), (None, 20, Some((28, 20))));
+    let mut f = striaplayaround_face(20);
+    assert!(f.verb("play-around 00:00:30:00"));
+    assert_eq!((f.last_error.as_deref(), f.state.playhead, f.around()), (None, 0, Some((35, 20))));
+    let (mut a, mut b) = (striaplayaround_face(20), striaplayaround_face(20));
+    assert!(a.verb("play-around 00:00:01:00") && b.verb("play-around 1"));
+    assert_eq!((a.state.playhead, a.around(), a.message_text()), (b.state.playhead, b.around(), b.message_text()));
+    println!("striaplayaroundtc: 00:00:00:12 at 20 played 8..32 in {n} ticks; 00:00:00:05 0.2 played 15..25; 0 00:00:00:08 played 20..28");
+}
+
+/// A timecode that `edl::parse_tc` refuses, or past 00:00:30:00, or 00:00:00:00 alone / on both sides, takes the widened
+/// refusal and starts nothing.
+#[test]
+fn striaplayaroundtc_refuses_bad_timecodes() {
+    for arg in ["00:00:00:00", "00:00:30:01", "00:00:00:25", "00:60:00:00", "00:00:01;12", "00:00:01", "0:0:0:x", "00:00:00:00 00:00:00:00", "00:00:31:00 1"] {
+        let mut f = striaplayaround_face(20);
+        assert!(f.verb(&format!("play-around {arg}")));
+        assert_eq!(f.last_error.as_deref(), Some(format!("play-around: {arg} is not 0.1 to 30 seconds (tenths at most), 1f to 750f or a timecode 00:00:00:01 to 00:00:30:00 at 25 fps, or a pre-roll and post-roll of 0 to 30 (not both 0)").as_str()));
+        assert_eq!((f.playing, f.state.playhead, f.around()), (false, 20, None));
+        f.last_error = None;
+        assert_eq!(f.message_text().filter(|t| t.starts_with("play-around")), None, "no note");
+    }
+    println!("striaplayaroundtc: zero, past 30 s, FF past the rate, MM 60, drop frame, short, non-digit and bad pairs refused");
+}
+
+/// Under a time base with no whole frame rate (1001/30000) a timecode refuses by name and starts nothing, and seconds still
+/// play; at 2 fps `00:00:30:00` plays 0 .. 35 and `00:00:30:01` refuses naming the 2 fps limits.
+#[test]
+fn striaplayaroundtc_refuses_without_integer_fps() {
+    let mut f = striaplayaround_face(20);
+    (f.state.timeline.tb.num, f.state.timeline.tb.den) = (1001, 30000);
+    assert!(f.verb("play-around 00:00:00:12"));
+    assert_eq!(f.last_error.as_deref(), Some("play-around: 00:00:00:12 is a timecode and the time base is not an integer fps"));
+    assert_eq!((f.playing, f.state.playhead, f.around()), (false, 20, None));
+    f.last_error = None;
+    assert!(f.verb("play-around 1"));
+    assert_eq!((f.last_error.as_deref(), f.playing), (None, true));
+    let mut f = striaplayaround_face(20);
+    f.state.timeline.tb.den = 2;
+    assert!(f.verb("play-around 00:00:30:01"));
+    assert_eq!(f.last_error.as_deref(), Some("play-around: 00:00:30:01 is not 0.1 to 30 seconds (tenths at most), 1f to 60f or a timecode 00:00:00:01 to 00:00:30:00 at 2 fps, or a pre-roll and post-roll of 0 to 30 (not both 0)"));
+    assert_eq!((f.playing, f.state.playhead, f.around()), (false, 20, None));
+    f.last_error = None;
+    assert!(f.verb("play-around 00:00:30:00"));
+    assert_eq!((f.last_error, f.playing, f.state.playhead, f.around()), (None, true, 0, Some((35, 20))));
+    println!("striaplayaroundtc: at 1001/30000 a timecode refused, 1 played; at 2 fps 00:00:30:01 refused, 00:00:30:00 played 0..35");
 }
