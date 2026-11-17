@@ -41,6 +41,7 @@
 //! NLEHOSTSAVE (SR677): the face keeps the `<edl>` path (`Face::with_doc`); `save` (the Save button, `--do save`) writes it back through `edl::write`, and the JSON line carries `"dirty"` after `transition`.
 //! NLEFACEEXPORT (SR694): `export` (the Export button, `--do export`) runs the face's export off its thread; while it runs the JSON line carries `"export":{"done":<n>,"total":<m>}` after the other fields (the default line unchanged).
 //! STRIARECENTFILES (SR884): a window's `<edl>` goes first in Principia's `stria.recent` (the last five, `nle_face::remember_doc`); `--do recent` ends the JSON line with `"recent":[...]` read from it (the witness never writes it).
+//! STRIAPLAYAROUNDTOKEN (SR9427): `play-around:<pre>:<post>` is `play-around:<pre> <post>` (the two parts joined by a space onto the one word; the spaced form keeps working).
 
 use bandy::{SMessage, Synapse};
 use quartzite::tetra::{SurfaceMap, TetraNode};
@@ -68,7 +69,7 @@ struct Cli {
 /// SURFACEID (SR332): the second Surface of `--two-surfaces` (no painter: a press on it must not reach the editor).
 const AUX_SURFACE: &str = "stria.nle.aux";
 
-const USAGE: &str = "usage: stria-view <edl> [--fps N] --src REEL=<media|dir/frame_%04d.png> ... | --synth  [--size WxH] [--do SCRIPT] [--out shot.rgba] [--labels] [--two-surfaces | --split [--bin]] [--mute] [--presets] [--keys MAP] [--peak-cache | --no-peak-cache] [--keys FILE] [--keys-dump] [--served] [--clips]  (SCRIPT: verbs, at:T:ROW, ruler:T, press:X:Y, move:X:Y, release, key:NAME, rawkey:NAME, wheel:N, marquee:X0:Y0:X1:Y1, shift:TOKEN, alt:TOKEN, transition:T:I, meters, tick:N, wait[:KIND[:TICKS]], watch, aux:TOKEN, bin:ROW, freeze:LEN, freeze-all:LEN, title:TEXT, retitle:TEXT, binsize:W:H, binwheel:N, source:REEL, binload:ROW)"; // STRIAWITNESSWAIT (SR9222): wait[:export|proxy|normalize|loudness|thumbs]; STRIAWITNESSWAITMORE (SR9237): `--served`, and a wait bound of TICKS (digits, at least 1; default 3000); STRIAWITNESSWATCH (SR9255): `watch`, one idle reel-watch pass
+const USAGE: &str = "usage: stria-view <edl> [--fps N] --src REEL=<media|dir/frame_%04d.png> ... | --synth  [--size WxH] [--do SCRIPT] [--out shot.rgba] [--labels] [--two-surfaces | --split [--bin]] [--mute] [--presets] [--keys MAP] [--peak-cache | --no-peak-cache] [--keys FILE] [--keys-dump] [--served] [--clips]  (SCRIPT: verbs, at:T:ROW, ruler:T, press:X:Y, move:X:Y, release, key:NAME, rawkey:NAME, wheel:N, marquee:X0:Y0:X1:Y1, shift:TOKEN, alt:TOKEN, transition:T:I, meters, tick:N, wait[:KIND[:TICKS]], watch, aux:TOKEN, bin:ROW, freeze:LEN, freeze-all:LEN, title:TEXT, retitle:TEXT, binsize:W:H, binwheel:N, source:REEL, binload:ROW, play-around:PRE:POST)"; // STRIAWITNESSWAIT (SR9222): wait[:export|proxy|normalize|loudness|thumbs]; STRIAWITNESSWAITMORE (SR9237): `--served`, and a wait bound of TICKS (digits, at least 1; default 3000); STRIAWITNESSWATCH (SR9255): `watch`, one idle reel-watch pass
 
 fn die(msg: String) -> ! {
     eprintln!("stria-view: {msg}");
@@ -219,6 +220,7 @@ fn token(face: &mut Face, tok: &str) -> Option<Vec<SMessage>> {
         [w @ ("bin-sort" | "bin-filter"), rest @ ..] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {}", rest.join(":")).trim_end().to_string() }, // STRIABINSORT (SR9214): `bin-sort:dur`, `bin-filter:shot` (bare: cycle / clear)
         [v @ ("gap-select" | "gap-close" | "gap-next" | "gap-prev")] => SMessage::Input { target: SURFACE.into(), text: v.to_string() }, // STRIAGAPWORDS (SR9289): the gap words, no button
         ["duration", n, "ripple"] => SMessage::Input { target: SURFACE.into(), text: format!("duration {n} ripple") }, // STRIADURATIONFACE (SR9302): `duration:15:ripple`
+        ["play-around", pre, post] if !pre.is_empty() && !post.is_empty() => SMessage::Input { target: SURFACE.into(), text: format!("play-around {pre} {post}") }, // STRIAPLAYAROUNDTOKEN (SR9427): `play-around:1:3` = `play-around:1 3`, joined by a space onto the one word
         ["help"] => SMessage::Input { target: SURFACE.into(), text: "help".into() }, ["find", q] => SMessage::ConsoleInput(q.to_string()), // NLE5DKEYSHELP (SR744) / NLE5DKEYSHELPBUTTON (SR765): the keys help word and button; STRIAHELPMORE (SR977): `find:<q>` the bar field's Enter
         _ => return None,
     };
@@ -7139,5 +7141,49 @@ mod striagapsnote_tests {
         assert_eq!(face.state.timeline, tl);
         assert_eq!(face.message_text().as_deref(), Some("gaps: 1 gap on V1, 5 ticks; 1 common, 5 ticks"));
         println!("striagapsnote: buttons {:?}", &ids[n - 2..]);
+    }
+}
+
+// ---- STRIAPLAYAROUNDTOKEN (LEDGER SR9427): `--do play-around:<pre>:<post>` (named tail block) ----
+#[cfg(test)]
+mod striaplayaroundtoken_tests {
+    use super::*;
+
+    /// `--do ruler:30,play-around:1:0` plays one second before the playhead and none after (5 .. 30) and comes back to 30,
+    /// exactly as the spaced form `play-around:1 0` does (which keeps working).
+    #[test]
+    fn striaplayaroundtoken_colon_pair_plays_like_the_spaced_form() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let errors = drive(&mut face, "ruler:30,play-around:1:0");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.message_text().as_deref(), Some("play-around: 00:00:00:05 .. 00:00:01:05"));
+        assert_eq!((face.playing, face.around()), (true, Some((30, 30))));
+        assert!(drive(&mut face, "tick:100").is_empty());
+        assert_eq!((face.playing, face.state.playhead, face.around()), (false, 30, None));
+        let (tl, src) = nle_face::synth_fixture();
+        let mut spaced = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let errors = drive(&mut spaced, "ruler:30,play-around:1 0");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(spaced.message_text().as_deref(), Some("play-around: 00:00:00:05 .. 00:00:01:05"));
+        assert_eq!((spaced.playing, spaced.around()), (true, Some((30, 30))));
+        println!("striaplayaroundtoken: play-around:1:0 played 5..30 like play-around:1 0 and came back to 30");
+    }
+
+    /// An empty part or a third number is a bad token; a pair out of range reaches the face and is refused there by name;
+    /// none of them starts anything.
+    #[test]
+    fn striaplayaroundtoken_bad_colon_pairs() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        assert!(drive(&mut face, "ruler:30").is_empty());
+        for tok in ["play-around:1:", "play-around:1:2:3"] {
+            assert_eq!(drive(&mut face, tok), vec![format!("bad token {tok}")]);
+            assert_eq!((face.playing, face.around()), (false, None));
+        }
+        let errors = drive(&mut face, "play-around:31:0");
+        assert_eq!(errors, vec!["play-around: 31 0 is not 1 to 30 seconds, or a pre-roll and post-roll of 0 to 30 (not both 0)".to_string()]);
+        assert_eq!((face.playing, face.state.playhead, face.around()), (false, 30, None));
+        println!("striaplayaroundtoken: play-around:1: and play-around:1:2:3 bad tokens; play-around:31:0 refused by the face");
     }
 }
