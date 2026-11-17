@@ -20550,3 +20550,29 @@ fn striawitnesswaitmore_serve_threads_sets_both() {
     assert!(face.bg_running() && face.scan.thread);
     println!("striawitnesswaitmore serve_threads: bg {} scan.thread {}", face.bg_running(), face.scan.thread);
 }
+
+// ---- STRIAEXPORTPRESETWITNESS (LEDGER SR9234): a preset name the witness can carry (named tail block) ----
+
+/// A preset name holding `:` or `,` is refused by name at the save word (the witness's `--do` splits on them): no preset,
+/// no undo step, the document not dirtied; a name without them then saves.
+#[test]
+fn striaexportpresetwitness_colon_comma_refused_by_name() {
+    let a = nlefaceexport_dir("presetwitness-colon");
+    let (tl, src) = synth_fixture();
+    let mut f = nlefaceexport_face(tl, src);
+    assert!(f.verb(&format!("export --all {} png", a.display())));
+    assert_eq!(f.wait_exports(), 1);
+    let _ = f.last_error.take();
+    let (depth, dirty) = (f.state.undo_depth(), f.dirty());
+    for name in ["a:b", "a,b"] {
+        assert!(f.verb(&format!("export-preset save {name}")));
+        assert_eq!(f.last_error.take(), Some(format!("export-preset save: a preset name may not hold ':' or ',' ({name}): the witness's --do splits on them")));
+        assert!(f.state.timeline.export_preset(name).is_none());
+    }
+    assert_eq!((f.state.undo_depth(), f.dirty()), (depth, dirty), "a refusal commits nothing");
+    assert!(f.verb("export-preset save ab"));
+    assert!(f.state.timeline.export_preset("ab").is_some());
+    assert_eq!(f.state.undo_depth(), depth + 1);
+    let _ = std::fs::remove_dir_all(&a);
+    println!("striaexportpresetwitness: ':' and ',' refused by name at the save word");
+}

@@ -199,7 +199,7 @@ fn token(face: &Face, tok: &str) -> Option<Vec<SMessage>> {
         ["wheel", n] => SMessage::BrowserScroll(0.0, -nle_face::WHEEL_STEP * px(n)?, 0),
         [v] if nle_face::VERBS.contains(v) => SMessage::Input { target: SURFACE.into(), text: v.to_string() },
         [v @ ("top" | "tail" | "top-ripple" | "tail-ripple" | "extend-in" | "extend-out")] => SMessage::Input { target: SURFACE.into(), text: v.to_string() }, // STRIATOPTAILKEYS (SR9232): and the extend words; STRIATOPTAIL (SR9213): the trim-to-playhead words (timeline_core editor.rs file tail), typed words with no button
-        [w @ ("kind" | "ease" | "dur" | "gap" | "track+" | "track-" | "pan" | "help" | "opacity" | "tc" | "history" | "close-gaps" | "proxy" | "recover" | "undo" | "redo" | "target" | "pan-key" | "opacity-key" | "seqrate" | "export-up" | "export-down" | "seq-holes" | "export-drop" | "opacity-ease" | "keys-save" | "keys-save!" | "keys-load" | "seq-retry" | "find-clip" | "label" | "select-label" | "clip-name" | "stats" | "fade-both"), arg] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {arg}") }, ["color", b, c, s] => SMessage::Input { target: SURFACE.into(), text: format!("color {b} {c} {s}") }, ["export-preset-run", name] => SMessage::Input { target: SURFACE.into(), text: format!("export-preset run {name}") }, // STRIACOLORLIFT (SR869): `color:<b>:<c>:<s>` (file tail); STRIATRANSITIONLENGTH (SR870): `dur:7`; STRIAOPACITYFACE (SR898): `opacity:50`; STRIAAUTOSAVEKEEPREAD (SR933): `recover:1` (file tail); NLETRANSITIONFACE (SR691): `kind:W007`, `ease:in`; STRIAINSERTMARKSKEYSNEXT (SR985): `target:V2`; STRIAOPACITYKEYSFACE (SR9085): `opacity-key:40`; STRIASEQFACE (SR9088): `seqrate:12`, `seqrate:25/2`; STRIAEXPORTNAMES (SR9124): `export-up:2` / `export-down:1`; STRIAEXPORTREORDERKEY (SR9142): `export-drop:2`; STRIAOPACITYEASE (SR9192): `opacity-ease:hold`; STRIAKEYSLIVE (SR9195): `keys-save:<path>` / `keys-load:<path>`; STRIASEQHOLESALL (SR9194): `seq-retry:all`; STRIACLIPFIND (SR9211): `find-clip:B`; STRIACLIPLABEL (SR9203): `label:red`, `select-label:red`; STRIAEXPORTPRESETDIR (SR9218): `export-preset-run:<name>` runs a preset by name; STRIACLIPNAME (SR9221): `clip-name:Intro` (`clip-name:` clears); STRIATIMELINEINFO (SR9228): `stats:B`; STRIAFADEBOTH (SR9233): `fade-both:2`
+        [w @ ("kind" | "ease" | "dur" | "gap" | "track+" | "track-" | "pan" | "help" | "opacity" | "tc" | "history" | "close-gaps" | "proxy" | "recover" | "undo" | "redo" | "target" | "pan-key" | "opacity-key" | "seqrate" | "export-up" | "export-down" | "seq-holes" | "export-drop" | "opacity-ease" | "keys-save" | "keys-save!" | "keys-load" | "seq-retry" | "find-clip" | "label" | "select-label" | "clip-name" | "stats" | "fade-both"), arg] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {arg}") }, ["color", b, c, s] => SMessage::Input { target: SURFACE.into(), text: format!("color {b} {c} {s}") }, [w @ ("export-preset-run" | "export-preset-save" | "export-preset-drop"), name] => SMessage::Input { target: SURFACE.into(), text: format!("export-preset {} {name}", &w["export-preset-".len()..]) }, // STRIACOLORLIFT (SR869): `color:<b>:<c>:<s>` (file tail); STRIATRANSITIONLENGTH (SR870): `dur:7`; STRIAOPACITYFACE (SR898): `opacity:50`; STRIAAUTOSAVEKEEPREAD (SR933): `recover:1` (file tail); NLETRANSITIONFACE (SR691): `kind:W007`, `ease:in`; STRIAINSERTMARKSKEYSNEXT (SR985): `target:V2`; STRIAOPACITYKEYSFACE (SR9085): `opacity-key:40`; STRIASEQFACE (SR9088): `seqrate:12`, `seqrate:25/2`; STRIAEXPORTNAMES (SR9124): `export-up:2` / `export-down:1`; STRIAEXPORTREORDERKEY (SR9142): `export-drop:2`; STRIAOPACITYEASE (SR9192): `opacity-ease:hold`; STRIAKEYSLIVE (SR9195): `keys-save:<path>` / `keys-load:<path>`; STRIASEQHOLESALL (SR9194): `seq-retry:all`; STRIACLIPFIND (SR9211): `find-clip:B`; STRIACLIPLABEL (SR9203): `label:red`, `select-label:red`; STRIAEXPORTPRESETDIR (SR9218): `export-preset-run:<name>` runs a preset by name; STRIACLIPNAME (SR9221): `clip-name:Intro` (`clip-name:` clears); STRIATIMELINEINFO (SR9228): `stats:B`; STRIAFADEBOTH (SR9233): `fade-both:2`; STRIAEXPORTPRESETWITNESS (SR9234): `export-preset-save:<name>` / `export-preset-drop:<name>` through the same face words
         [w @ ("insert" | "overwrite" | "insert-all"), reel, a, b] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {reel} {a} {b}") }, // STRIAINSERTOVERWRITE (SR852): `insert:A:13:23` (frames: `:` is the token separator); STRIAGAPCLOSE (SR857): `gap:5`; STRIATRACKADDREMOVE (SR856): `track+:audio`, `track-:V2`
         ["track-gain", db] => SMessage::Input { target: SURFACE.into(), text: format!("track-gain {db}") }, // STRIATRACKGAIN (SR864): `track-gain:-6`
         ["crop", l, t, r, b] => SMessage::Input { target: SURFACE.into(), text: format!("crop {l} {t} {r} {b}") }, // STRIACROP (SR867): `crop:250:0:250:0`, the selected clip's crop
@@ -1061,7 +1061,7 @@ fn markers_json(face: &Face) -> String {
     if m.is_empty() {
         return String::new();
     }
-    let items: Vec<String> = m.iter().map(|k| format!("{{\"t\":{},\"name\":\"{}\"{}}}", k.at, k.name.replace('"', "'"), marker_style_json(k))).collect(); // STRIAMARKERJUMPKEYSNEXT (SR984): `"colour"` / `"len"` when not the default (file tail)
+    let items: Vec<String> = m.iter().map(|k| format!("{{\"t\":{},\"name\":\"{}\"{}}}", k.at, json_str(&k.name), marker_style_json(k))).collect(); // STRIAEXPORTPRESETWITNESS (SR9234): the name JSON-escaped (file tail); STRIAMARKERJUMPKEYSNEXT (SR984): `"colour"` / `"len"` when not the default (file tail)
     format!(",\"markers\":[{}]", items.join(","))
 }
 
@@ -4189,7 +4189,7 @@ fn presets_json(face: &Face) -> String {
     if p.is_empty() {
         return String::new();
     }
-    let q = |s: &str| s.replace('"', "'");
+    let q = |s: &str| json_str(s); // STRIAEXPORTPRESETWITNESS (SR9234): JSON-escaped through the one escape fn (file tail)
     let items: Vec<String> = p
         .iter()
         .map(|k| {
@@ -4223,7 +4223,7 @@ mod striaexportpresetdir_tests {
         assert!(face.state.save_export_preset(preset("Take \"1\"", "/abs/x", timeline_core::PresetRange::Marker("Take".to_string()))));
         assert_eq!(
             presets_json(&face),
-            r#","presets":[{"name":"Daily cut","format":"png","audio":"aac:96","range":"all","dir":"out"},{"name":"Take '1'","format":"png","audio":"aac:96","range":"marker","dir":"/abs/x"}]"#
+            r#","presets":[{"name":"Daily cut","format":"png","audio":"aac:96","range":"all","dir":"out"},{"name":"Take \"1\"","format":"png","audio":"aac:96","range":"marker","dir":"/abs/x"}]"#
         );
         println!("striaexportpresetdir witness: {}", presets_json(&face));
     }
@@ -4591,5 +4591,68 @@ mod striawitnesswaitmore_tests {
         assert!(!f.busy("normalize"));
         assert_eq!(scan_json(&f), r#","scan":{"kind":"normalize","stale":false}"#);
         println!("striawitnesswaitmore served: {errors:?} {}", scan_json(&f));
+    }
+}
+
+// ---- STRIAEXPORTPRESETWITNESS (LEDGER SR9234): the witness's one JSON string escape (named tail block) ----
+/// A string's body for a JSON string literal: `\` as `\\`, `"` as `\"`, newline / return / tab as `\n` `\r` `\t`, any
+/// other control character as `\u00XX`, everything else as is. The `"presets"` and `"markers"` fields route through it.
+fn json_str(s: &str) -> String {
+    let mut o = String::with_capacity(s.len());
+    for c in s.chars() {
+        match c {
+            '\\' => o.push_str("\\\\"),
+            '"' => o.push_str("\\\""),
+            '\n' => o.push_str("\\n"),
+            '\r' => o.push_str("\\r"),
+            '\t' => o.push_str("\\t"),
+            c if (c as u32) < 0x20 => o.push_str(&format!("\\u{:04x}", c as u32)),
+            c => o.push(c),
+        }
+    }
+    o
+}
+
+#[cfg(test)]
+mod striaexportpresetwitness_tests {
+    use super::*;
+
+    fn preset(name: &str, dir: &str) -> timeline_core::ExportPreset {
+        timeline_core::ExportPreset { name: name.to_string(), dir: dir.to_string(), fmt: "png".to_string(), audio: "aac:96".to_string(), range: timeline_core::PresetRange::Whole }
+    }
+
+    /// STRIAEXPORTPRESETWITNESS M3: `export-preset-save:<name>` / `export-preset-drop:<name>` carry the name to the face's
+    /// words; save on a fresh face refuses by name; drop through the token removes the preset as ONE undo step.
+    #[test]
+    fn striaexportpresetwitness_save_drop_tokens() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let ms = token(&face, "export-preset-save:Daily cut").expect("the save token");
+        assert!(matches!(ms.as_slice(), [SMessage::Input { text, .. }] if text == "export-preset save Daily cut"), "{ms:?}");
+        let ms = token(&face, "export-preset-drop:X").expect("the drop token");
+        assert!(matches!(ms.as_slice(), [SMessage::Input { text, .. }] if text == "export-preset drop X"), "{ms:?}");
+        assert!(token(&face, "export-preset-save:a:b").is_none());
+        assert_eq!(drive(&mut face, "export-preset-save:Daily cut"), vec!["export-preset save: nothing finished yet".to_string()]);
+        assert!(face.state.save_export_preset(preset("Daily cut", "out")));
+        let depth = face.state.undo_depth();
+        assert!(drive(&mut face, "export-preset-drop:Daily cut").is_empty());
+        assert_eq!(presets_json(&face), "");
+        assert_eq!(face.state.undo_depth(), depth + 1);
+        println!("striaexportpresetwitness: save / drop tokens through the face words");
+    }
+
+    /// STRIAEXPORTPRESETWITNESS M3: a backslash, a quote and a newline are JSON-escaped in the presets and markers fields.
+    #[test]
+    fn striaexportpresetwitness_json_escape() {
+        assert_eq!(json_str("a\\b\"c\n"), r#"a\\b\"c\n"#);
+        assert_eq!(json_str("\u{1}"), r#"\u0001"#);
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        assert!(face.state.save_export_preset(preset("Take \"1\"", "C:\\out")));
+        assert_eq!(presets_json(&face), r#","presets":[{"name":"Take \"1\"","format":"png","audio":"aac:96","range":"all","dir":"C:\\out"}]"#);
+        face.state.seek(3);
+        assert!(face.state.mark(Some("M \"1\"\\x")).is_ok());
+        assert_eq!(markers_json(&face), r#","markers":[{"t":3,"name":"M \"1\"\\x"}]"#);
+        println!("striaexportpresetwitness witness: {}", presets_json(&face));
     }
 }

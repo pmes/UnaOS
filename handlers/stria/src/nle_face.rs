@@ -14089,7 +14089,7 @@ impl Face {
         let (sub, name) = rest.split_once(char::is_whitespace).map_or((rest, ""), |(a, b)| (a, b.trim()));
         match sub {
             _ if name.is_empty() => self.last_error = Some(EXPORT_PRESET_USAGE.to_string()),
-            "save" => self.save_preset(name),
+            "save" => match preset_name_refusal(name) { Some(e) => self.last_error = Some(e), None => self.save_preset(name) }, // STRIAEXPORTPRESETWITNESS (SR9234): a name holding `:` or `,` refused by name (file tail)
             "run" => self.run_preset(name),
             "drop" => {
                 if self.state.drop_export_preset(name) {
@@ -15440,4 +15440,12 @@ impl Face {
         self.decode_off_thread();
         self.scan.thread = true;
     }
+// ---- STRIAEXPORTPRESETWITNESS (LEDGER SR9234): a preset name the witness can carry (named tail block) ----
+/// The save word's name check: a name holding `:` or `,` is refused by name (stria-view's `--do` splits its script on `,`
+/// and each token on `:`, so such a preset could never be run or dropped by token); `None` for a name it can carry.
+fn preset_name_refusal(name: &str) -> Option<String> {
+    if name.contains(':') || name.contains(',') {
+        return Some(format!("export-preset save: a preset name may not hold ':' or ',' ({name}): the witness's --do splits on them"));
+    }
+    None
 }
