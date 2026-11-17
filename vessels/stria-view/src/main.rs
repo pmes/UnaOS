@@ -521,6 +521,7 @@ fn transport() -> TetraNode {
         button("match-attrs", "Match Attrs"), // STRIAMATCHATTRS (SR9295): the primary clip's gain / fades / opacity onto the other selected clips (THE `match-attrs` verb)
         button("reset-attrs", "Reset Attrs"), // STRIAMATCHATTRSNOTE (SR9314): every selected clip back to unity gain, no fades, opaque, no points (THE `reset-attrs` verb)
         button("attrs-copy", "Copy Attrs"), button("attrs-paste", "Paste Attrs"), // STRIAATTRSCLIP (SR9358): the primary clip's gain / fades / opacity into the editor's slot, and onto every selected clip (THE `attrs-copy` / `attrs-paste` verbs)
+        button("attrs", "Attrs ?"), // STRIAATTRSSHOW (SR9403): the primary clip's gain / fades / opacity and the slot's as a note (THE `attrs` verb)
         button("help", "?"), // NLE5DKEYSHELPBUTTON (SR765): the keys help overlay on / off (THE `help` verb, like `?`)
     ])
 }
@@ -978,5 +979,26 @@ mod striaattrsclipkeys_tests {
         let errors = drive(&mut face, "key:Ctrl+Alt+1");
         assert!(errors.is_empty(), "{errors:?}");
         println!("striaattrsclipkeys: --do attrs-paste:gain and key:Ctrl+Alt+1 -> {errors:?}");
+    }
+}
+
+// ---- STRIAATTRSSHOW (LEDGER SR9403): `--do attrs` and the `Attrs ?` button (named tail block) ----
+#[cfg(test)]
+mod striaattrsshow_tests {
+    use super::*;
+
+    /// `--do at:12:0,attrs` selects the clicked clip and shows its values as the message with no error; after
+    /// `attrs-copy` the slot follows.
+    #[test]
+    fn striaattrsshow_do_attrs() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let errors = drive(&mut face, "at:12:0,attrs");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.message_text().as_deref(), Some("attrs: gain 0.0 dB, fades 0/0, opacity 100%"));
+        let errors = drive(&mut face, "attrs-copy,attrs");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.message_text().as_deref(), Some("attrs: gain 0.0 dB, fades 0/0, opacity 100% · slot: gain 0.0 dB, fades 0/0, opacity 100%"));
+        println!("striaattrsshow: --do attrs -> {:?}", face.message_text());
     }
 }
