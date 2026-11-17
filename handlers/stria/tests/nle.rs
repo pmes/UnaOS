@@ -3922,3 +3922,26 @@ fn striakopacityrunline_adopt_keeps_its_size_on_the_kept_ticks() {
     assert!(sink.frames[1].2 == native[1].2 && sink.frames[2].2 == native[2].2, "kept ticks: B alone, as decoded");
     println!("striakopacityrunline: adopt kept ticks 1-2 at their own size");
 }
+
+// ---- STRIATRIMMARKS (LEDGER SR9256): `trim-marks` on the transport (named tail block) ----
+
+/// `trim-marks` is a VERBS word right before `help`; with no mark the face names the refusal; with marks 5..15 and
+/// nothing selected it trims every clip the marks cut through, as ONE undo step.
+#[test]
+fn striatrimmarks_face_word() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, VERBS, synth_fixture};
+    let pos = |w: &str| VERBS.iter().position(|v| *v == w);
+    assert!(pos("trim-marks").is_some_and(|i| Some(i + 1) == pos("help")));
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    assert!(face.verb("trim-marks"));
+    assert_eq!(face.last_error.take().as_deref(), Some("trim-marks: no in or out mark is set"));
+    face.state.set_marks((Some(5), Some(15))).unwrap();
+    let d0 = face.state.undo_depth();
+    assert!(face.verb("trim-marks"));
+    assert_eq!(face.last_error.take(), None);
+    assert_eq!(face.state.undo_depth(), d0 + 1);
+    let c = &face.state.timeline.tracks[0].clips;
+    assert_eq!(((c[0].src_in, c[0].at), (c[1].src_out, c[1].end()), c[2].src_in), ((18, 5), (5, 15), 23));
+    println!("striatrimmarks face: marks 5..15 -> A[18,23)@5 B[0,5)@10");
+}
