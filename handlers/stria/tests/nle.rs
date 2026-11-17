@@ -4001,7 +4001,7 @@ fn striaundoall_face_notes_and_refusals() {
 fn striaundoall_verbs_before_help() {
     use stria::nle_face::VERBS;
     let n = VERBS.len();
-    assert_eq!(&VERBS[n - 7..n - 4], &["undo-all", "redo-all", "undo-saved"]); // STRIADOCINFO (SR9455): doc-info after undo-info; STRIAUNDOINFO (SR9434): undo-info after redo-saved; STRIAUNDOSAVEDREDO (SR9392): redo-saved after them; STRIAUNDOSAVED (SR9347): undo-saved sits between these and help
+    { let i = VERBS.iter().position(|w| *w == "undo-all").unwrap(); assert_eq!(&VERBS[i..i + 3], &["undo-all", "redo-all", "undo-saved"]); } // STRIASAVEAS (SR9570): position-based (save-as joins before help); STRIADOCINFO (SR9455): doc-info after undo-info; STRIAUNDOINFO (SR9434): undo-info after redo-saved; STRIAUNDOSAVEDREDO (SR9392): redo-saved after them; STRIAUNDOSAVED (SR9347): undo-saved sits between these and help
     println!("striaundoall: VERBS tail {:?}", &VERBS[n - 3..]);
 }
 
@@ -4070,7 +4070,7 @@ fn striaundosaved_refusals() {
 fn striaundosaved_verbs_before_help() {
     use stria::nle_face::VERBS;
     let n = VERBS.len();
-    assert_eq!(&VERBS[n - 5..n - 2], &["undo-saved", "redo-saved", "undo-info"]); // STRIADOCINFO (SR9455): doc-info after undo-info; STRIAUNDOINFO (SR9434): undo-info before help; STRIAUNDOSAVEDREDO (SR9392): redo-saved between undo-saved and help
+    { let i = VERBS.iter().position(|w| *w == "undo-saved").unwrap(); assert_eq!(&VERBS[i..i + 3], &["undo-saved", "redo-saved", "undo-info"]); } // STRIASAVEAS (SR9570): position-based (save-as joins before help); STRIADOCINFO (SR9455): doc-info after undo-info; STRIAUNDOINFO (SR9434): undo-info before help; STRIAUNDOSAVEDREDO (SR9392): redo-saved between undo-saved and help
     println!("striaundosaved: VERBS tail {:?}", &VERBS[n - 2..]);
 }
 
@@ -4221,7 +4221,7 @@ fn striaundosavedredo_refusals() {
 fn striaundosavedredo_verbs_before_help() {
     use stria::nle_face::VERBS;
     let n = VERBS.len();
-    assert_eq!(&VERBS[n - 5..n - 2], &["undo-saved", "redo-saved", "undo-info"]); // STRIADOCINFO (SR9455): doc-info after undo-info; STRIAUNDOINFO (SR9434): undo-info before help
+    { let i = VERBS.iter().position(|w| *w == "undo-saved").unwrap(); assert_eq!(&VERBS[i..i + 3], &["undo-saved", "redo-saved", "undo-info"]); } // STRIASAVEAS (SR9570): position-based (save-as joins before help); STRIADOCINFO (SR9455): doc-info after undo-info; STRIAUNDOINFO (SR9434): undo-info before help
     println!("striaundosavedredo: VERBS tail {:?}", &VERBS[n - 3..]);
 }
 
@@ -4296,7 +4296,7 @@ fn striaundoinfo_save_not_in_history() {
 fn striaundoinfo_verbs_before_help() {
     use stria::nle_face::VERBS;
     let n = VERBS.len();
-    assert_eq!(&VERBS[n - 4..n - 2], &["redo-saved", "undo-info"]); // STRIADOCINFO (SR9455): doc-info sits between undo-info and help
+    { let i = VERBS.iter().position(|w| *w == "redo-saved").unwrap(); assert_eq!(&VERBS[i..i + 2], &["redo-saved", "undo-info"]); } // STRIASAVEAS (SR9570): position-based (save-as joins before help); STRIADOCINFO (SR9455): doc-info sits between undo-info and help
     println!("striaundoinfo: VERBS tail {:?}", &VERBS[n - 3..]);
 }
 
@@ -4380,7 +4380,7 @@ fn striadocinfo_untitled_and_verbs_tail() {
     assert!(face.verb("split"));
     striadocinfo_note(&mut face, "doc-info: untitled, never saved, 7 clips on 2 tracks, ends at 00:00:01:10");
     let n = VERBS.len();
-    assert_eq!(&VERBS[n - 3..], &["undo-info", "doc-info", "help"]);
+    { let i = VERBS.iter().position(|w| *w == "undo-info").unwrap(); assert_eq!(&VERBS[i..i + 2], &["undo-info", "doc-info"]); assert_eq!(VERBS.last(), Some(&"help")); } // STRIASAVEAS (SR9570): position-based (save-as joins before help)
     println!("striadocinfo: VERBS tail {:?}", &VERBS[n - 3..]);
 }
 
@@ -4506,3 +4506,138 @@ fn striasavenote_ctrl_s_notes() {
     println!("striasavenote: Ctrl+s noted");
 }
 
+
+// ---- STRIASAVEAS (LEDGER SR9570): save-as moves the document to a new path (named tail block) ----
+// NLE-SAVE-AS. `save-as <path>` writes through the one `Face::save` to a new path that becomes the document's; every
+// refusal changes nothing; a failed write puts the old path back. Each test writes only inside its own
+// `nlehostsave_dir` and removes it.
+
+/// The face over `path` (written first when `write`), with clip (0, 1) split at 15: dirty, 7 clips on 2 tracks.
+fn striasaveas_face(path: &std::path::Path, write: bool) -> stria::nle_face::Face {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (tl0, src) = synth_fixture();
+    if write {
+        std::fs::write(path, edl::write(&tl0, "a").unwrap()).unwrap();
+    }
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false).with_doc(Some(path));
+    face.state.select(0, 1).unwrap();
+    face.state.seek(15);
+    assert!(face.verb("split"));
+    assert!(face.dirty());
+    face
+}
+
+/// `save-as <dir>/b c.edl` (a space inside): b is the one writer's text titled by its stem, a.edl is untouched, the
+/// document is b from then on (the next bare `save` writes b, `doc-info` names it), the face is clean, no undo step.
+#[test]
+fn striasaveas_moves_the_document() {
+    let dir = nlehostsave_dir("saveasmove");
+    let (a, b) = (dir.join("a.edl"), dir.join("b c.edl"));
+    let mut face = striasaveas_face(&a, true);
+    let a_bytes = std::fs::read(&a).unwrap();
+    let depth = face.state.undo_depth();
+    assert!(face.verb(&format!("save-as   {}  ", b.display())));
+    assert_eq!(face.last_error.take(), None);
+    assert_eq!(face.note.as_deref(), Some("save-as: b c.edl, 7 clips on 2 tracks, ends at 00:00:01:10"));
+    assert_eq!(face.doc_path(), Some(b.as_path()));
+    assert_eq!(std::fs::read_to_string(&b).unwrap(), edl::write(&face.state.timeline, "b c").unwrap());
+    assert_eq!(std::fs::read(&a).unwrap(), a_bytes, "the old document is untouched");
+    assert!(!face.dirty(), "clean after save-as");
+    assert_eq!(face.state.undo_depth(), depth, "no undo step");
+    face.state.select(0, 2).unwrap();
+    face.state.seek(30);
+    assert!(face.verb("split"));
+    assert!(face.verb("save"));
+    assert_eq!(face.last_error.take(), None);
+    assert_eq!(std::fs::read_to_string(&b).unwrap(), edl::write(&face.state.timeline, "b c").unwrap(), "save writes the new path");
+    assert_eq!(std::fs::read(&a).unwrap(), a_bytes, "and not the old one");
+    assert!(face.verb("doc-info"));
+    assert!(face.note.as_deref().is_some_and(|n| n.starts_with("doc-info: b c.edl, saved")), "{:?}", face.note);
+    std::fs::remove_dir_all(&dir).unwrap();
+    println!("striasaveas: the document moved to b c.edl");
+}
+
+/// The bare word (both forms, spaces only), the current path and an existing file are refused by name and change
+/// nothing; `save-as!` then overwrites the existing file and moves the document there.
+#[test]
+fn striasaveas_refusals_change_nothing() {
+    let dir = nlehostsave_dir("saveasrefuse");
+    let (a, c) = (dir.join("a.edl"), dir.join("c.edl"));
+    let mut face = striasaveas_face(&a, true);
+    std::fs::write(&c, "not an edl").unwrap();
+    let a_bytes = std::fs::read(&a).unwrap();
+    let tl = face.state.timeline.clone();
+    let refused = [
+        ("save-as".to_string(), "save-as: usage: save-as <path>".to_string()),
+        ("save-as   ".to_string(), "save-as: usage: save-as <path>".to_string()),
+        ("save-as!".to_string(), "save-as: usage: save-as <path>".to_string()),
+        (format!("save-as {}", a.display()), format!("save-as: {} is already the document (use save)", a.display())),
+        (format!("save-as! {}", a.display()), format!("save-as: {} is already the document (use save)", a.display())),
+        (format!("save-as {}", c.display()), format!("save-as: {} exists (save-as! {} to overwrite)", c.display(), c.display())),
+    ];
+    for (word, want) in &refused {
+        assert!(face.verb(word), "{word}");
+        assert_eq!(face.last_error.take().as_deref(), Some(want.as_str()), "{word}");
+        assert_eq!(face.doc_path(), Some(a.as_path()), "{word}");
+        assert!(face.dirty(), "{word}");
+        assert_eq!(face.state.timeline, tl, "{word}");
+        assert_eq!(std::fs::read(&a).unwrap(), a_bytes, "{word}");
+        assert_eq!(std::fs::read_to_string(&c).unwrap(), "not an edl", "{word}");
+    }
+    assert!(face.verb(&format!("save-as! {}", c.display())));
+    assert_eq!(face.last_error.take(), None);
+    assert_eq!(face.doc_path(), Some(c.as_path()));
+    assert_eq!(std::fs::read_to_string(&c).unwrap(), edl::write(&face.state.timeline, "c").unwrap(), "overwritten");
+    assert!(!face.dirty());
+    std::fs::remove_dir_all(&dir).unwrap();
+    println!("striasaveas: {} refusals, then save-as! overwrote", refused.len());
+}
+
+/// A write that fails (a missing directory) refuses with the path and the cause, puts the old path back, leaves the
+/// face dirty and writes no file.
+#[test]
+fn striasaveas_failed_write_keeps_the_old_path() {
+    let dir = nlehostsave_dir("saveasfail");
+    let (a, x) = (dir.join("a.edl"), dir.join("missing").join("x.edl"));
+    let mut face = striasaveas_face(&a, true);
+    assert!(face.verb(&format!("save-as {}", x.display())));
+    let e = face.last_error.take().unwrap_or_default();
+    assert!(e.starts_with(&format!("save-as: {}: ", x.display())), "{e}");
+    assert_eq!(face.doc_path(), Some(a.as_path()), "the old path is back");
+    assert!(face.dirty(), "a refused write leaves the face dirty");
+    assert!(!x.exists());
+    std::fs::remove_dir_all(&dir).unwrap();
+    println!("striasaveas: a failed write kept the old path ({e})");
+}
+
+/// A face with no document (the synth fixture) gains one: `save-as` writes it and a bare `save` then succeeds there.
+#[test]
+fn striasaveas_pathless_face_gains_a_path() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let dir = nlehostsave_dir("saveaspathless");
+    let x = dir.join("x.edl");
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    assert!(face.doc_path().is_none());
+    assert!(face.verb(&format!("save-as {}", x.display())));
+    assert_eq!(face.last_error.take(), None);
+    assert_eq!(face.note.as_deref(), Some("save-as: x.edl, 6 clips on 2 tracks, ends at 00:00:01:10"));
+    assert_eq!(face.doc_path(), Some(x.as_path()));
+    assert_eq!(std::fs::read_to_string(&x).unwrap(), edl::write(&tl0, "x").unwrap());
+    assert!(face.verb("save"));
+    assert_eq!(face.last_error.take(), None);
+    assert_eq!(face.note.as_deref(), Some("save: x.edl, nothing changed"));
+    std::fs::remove_dir_all(&dir).unwrap();
+    println!("striasaveas: a pathless face gained x.edl");
+}
+
+/// `save-as` is a VERBS word and `help` stays last (no distance from help pinned); a word that only starts with it is
+/// not taken by it.
+#[test]
+fn striasaveas_is_a_verb() {
+    use stria::nle_face::VERBS;
+    assert!(VERBS.contains(&"save-as"));
+    assert_eq!(VERBS.last(), Some(&"help"));
+    assert!(!VERBS.contains(&"save-as!"), "the overwrite form is typed, not a button");
+    println!("striasaveas: VERBS holds save-as ({} words)", VERBS.len());
+}

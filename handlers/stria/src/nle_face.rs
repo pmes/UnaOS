@@ -154,7 +154,7 @@ pub fn synth_fixture() -> (Timeline, Sources) {
 /// The transport verbs a button (or the headless witness) fires as `SMessage::Input { target: SURFACE, text }`.
 /// NLESIZEPOLICYUI (SR402): `size` cycles the selected clip's reel's size policy (timeline_core's `EditorState::verb`).
 /// NLEHOSTSAVE (SR677): `save` writes the timeline to the document's path through timeline_core's ONE writer.
-pub const VERBS: [&str; 36] = ["play", "prev", "next", "split", "delete", "undo", "redo", "zoom-", "zoom+", "[", "]", "{", "}", "lift", "size", "save", "export", "in", "out", "kind", "ease", "slip-", "slip+", "slide-", "slide+", "opacity-", "opacity+", "opacity-key", "opacity-unkey", "undo-all", "redo-all", "undo-saved", "redo-saved", "undo-info", "doc-info", "help"]; // STRIADOCINFO (SR9455): `doc-info` names the document and where it stands against the save (file tail); STRIAUNDOINFO (SR9434): `undo-info` names both depths and where the save sits (file tail); STRIAUNDOSAVEDREDO (SR9392): `redo-saved` walks the redo stack forward to the saved timeline (file tail); STRIAUNDOSAVED (SR9347): `undo-saved` walks the undo stack back to the saved timeline (file tail); STRIAUNDOALL (SR9330): `undo-all` / `redo-all` walk the whole stack (timeline_core editor.rs tail); STRIAOPACITYKEYSFACE (SR9085): `opacity-key` / `opacity-unkey` are transport buttons (the point at the playhead); STRIAOPACITYFACE (SR898): `opacity-` / `opacity+` step the selection's opacity 10 % (file tail); NLEFACEEXPORT (SR694): `export [<dir>] [h264|png|i420|y4m|raw]` off the face's thread (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` cycle the selected transition (file tail); NLE5DEXPORTRANGE (SR717): `in` / `out` mark the export range (file tail); NLE3ESLIPFACE (SR737): one-frame slip / slide (file tail); NLE5DKEYSHELPBUTTON (SR765): help (file tail)
+pub const VERBS: [&str; 37] = ["play", "prev", "next", "split", "delete", "undo", "redo", "zoom-", "zoom+", "[", "]", "{", "}", "lift", "size", "save", "export", "in", "out", "kind", "ease", "slip-", "slip+", "slide-", "slide+", "opacity-", "opacity+", "opacity-key", "opacity-unkey", "undo-all", "redo-all", "undo-saved", "redo-saved", "undo-info", "doc-info", "save-as", "help"]; // STRIASAVEAS (SR9570): `save-as <path>` moves the document to a new path through the one save (file tail); STRIADOCINFO (SR9455): `doc-info` names the document and where it stands against the save (file tail); STRIAUNDOINFO (SR9434): `undo-info` names both depths and where the save sits (file tail); STRIAUNDOSAVEDREDO (SR9392): `redo-saved` walks the redo stack forward to the saved timeline (file tail); STRIAUNDOSAVED (SR9347): `undo-saved` walks the undo stack back to the saved timeline (file tail); STRIAUNDOALL (SR9330): `undo-all` / `redo-all` walk the whole stack (timeline_core editor.rs tail); STRIAOPACITYKEYSFACE (SR9085): `opacity-key` / `opacity-unkey` are transport buttons (the point at the playhead); STRIAOPACITYFACE (SR898): `opacity-` / `opacity+` step the selection's opacity 10 % (file tail); NLEFACEEXPORT (SR694): `export [<dir>] [h264|png|i420|y4m|raw]` off the face's thread (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` cycle the selected transition (file tail); NLE5DEXPORTRANGE (SR717): `in` / `out` mark the export range (file tail); NLE3ESLIPFACE (SR737): one-frame slip / slide (file tail); NLE5DKEYSHELPBUTTON (SR765): help (file tail)
 
 /// One editor window's model: the state, the media, the canvas size and pixel order, the transport.
 pub struct Face {
@@ -237,7 +237,7 @@ impl Face {
     }
     /// A transport verb ([`VERBS`]); false for any other word.
     pub fn verb(&mut self, v: &str) -> bool {
-        if let Some(r) = self.doc_info_word(v) { return r; } if let Some(r) = self.undo_info_word(v) { return r; } if let Some(r) = self.redo_saved_word(v) { return r; } if let Some(r) = self.undo_saved_word(v) { return r; } if let Some(r) = self.undo_count_word(v) { return r; } if let Some(r) = self.opacity_key_word(v) { return r; } if let Some(r) = self.opacity_word(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } // STRIADOCINFO (SR9455): `doc-info` leaves the document note (file tail); STRIAUNDOINFO (SR9434): `undo-info` leaves the history note (file tail); STRIAUNDOSAVEDREDO (SR9392): `redo-saved` refuses or walks forward to the save (file tail); STRIAUNDOSAVED (SR9347): `undo-saved` refuses or walks back to the save (file tail); STRIAUNDOCOUNT (SR9311): undo / redo name the two depths or refuse by name (file tail); STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` and their note (file tail); STRIAOPACITYFACE (SR898): the opacity step words name the percent (file tail); NLEHOSTSAVE (SR677): the save verb (file tail)
+        if let Some(r) = self.save_as_word(v) { return r; } if let Some(r) = self.doc_info_word(v) { return r; } if let Some(r) = self.undo_info_word(v) { return r; } if let Some(r) = self.redo_saved_word(v) { return r; } if let Some(r) = self.undo_saved_word(v) { return r; } if let Some(r) = self.undo_count_word(v) { return r; } if let Some(r) = self.opacity_key_word(v) { return r; } if let Some(r) = self.opacity_word(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } // STRIASAVEAS (SR9570): `save-as [!] <path>` refuses or moves the document (file tail); STRIADOCINFO (SR9455): `doc-info` leaves the document note (file tail); STRIAUNDOINFO (SR9434): `undo-info` leaves the history note (file tail); STRIAUNDOSAVEDREDO (SR9392): `redo-saved` refuses or walks forward to the save (file tail); STRIAUNDOSAVED (SR9347): `undo-saved` refuses or walks back to the save (file tail); STRIAUNDOCOUNT (SR9311): undo / redo name the two depths or refuse by name (file tail); STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` and their note (file tail); STRIAOPACITYFACE (SR898): the opacity step words name the percent (file tail); NLEHOSTSAVE (SR677): the save verb (file tail)
         let r = match v {
             "play" => {
                 self.playing = !self.playing;
@@ -3387,5 +3387,56 @@ impl Face {
     /// rule `doc-info` and the save note share (lifted from STRIADOCINFO's `doc_info_word`).
     fn doc_info_name(&self) -> String {
         self.doc_path.as_deref().and_then(std::path::Path::file_name).map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "untitled".to_string())
+    }
+}
+
+// ---- STRIASAVEAS (LEDGER SR9570): save-as moves the document to a new path (named tail block) ----
+// NLE-SAVE-AS. `save-as <path>` writes the document to a NEW path through the one `Face::save` and makes that path the
+// document's from then on (the next bare `save` writes there, `doc-info` names it). The path is the trimmed rest of the
+// word (spaces inside kept), taken as typed: a relative path is relative to the process's working directory, as the
+// opened `<edl>` path is. Refusals (nothing moves): the bare word `save-as: usage: save-as <path>`; the current path as
+// stored `save-as: <p> is already the document (use save)`; an existing file `save-as: <p> exists (save-as! <p> to
+// overwrite)` unless the word is `save-as!`; a failed write `save-as: <why>` with the OLD path put back. The note reads
+// `save-as: <name><holds>` through the parent's `doc_info_name` / `doc_info_holds`. No undo step, no commit.
+// Owed: NLE-SAVE-AS-DIALOG, NLE-SAVE-AS-KEY, NLE-SAVE-AS-KERNEL, NLE-SAVE-AS-CANON.
+
+impl Face {
+    /// STRIASAVEAS: `save-as <path>` / `save-as! <path>`; `None` for any other word.
+    fn save_as_word(&mut self, v: &str) -> Option<bool> {
+        let (force, rest) = if let Some(r) = v.strip_prefix("save-as!") {
+            (true, r)
+        } else if let Some(r) = v.strip_prefix("save-as") {
+            (false, r)
+        } else {
+            return None;
+        };
+        if !rest.is_empty() && !rest.starts_with(char::is_whitespace) {
+            return None;
+        }
+        let p = rest.trim();
+        if p.is_empty() {
+            self.last_error = Some("save-as: usage: save-as <path>".to_string());
+            return Some(true);
+        }
+        if Some(std::path::Path::new(p)) == self.doc_path.as_deref() {
+            self.last_error = Some(format!("save-as: {p} is already the document (use save)"));
+            return Some(true);
+        }
+        if !force && std::path::Path::new(p).exists() {
+            self.last_error = Some(format!("save-as: {p} exists (save-as! {p} to overwrite)"));
+            return Some(true);
+        }
+        let old = self.doc_path.replace(std::path::PathBuf::from(p));
+        match self.save() {
+            Ok(_) => {
+                self.last_error = None;
+                self.note = Some(format!("save-as: {}{}", self.doc_info_name(), self.doc_info_holds()));
+            }
+            Err(e) => {
+                self.doc_path = old;
+                self.last_error = Some(format!("save-as: {e}"));
+            }
+        }
+        Some(true)
     }
 }
