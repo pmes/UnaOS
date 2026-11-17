@@ -657,3 +657,30 @@ fn striasourceusednext_used_step() {
     assert_eq!((st.used_step(true), st.used_step(false)), (Ok(None), Ok(None)));
     assert_eq!((st.undo_depth(), &st.timeline), (0, &tl));
 }
+
+// ---- STRIASOURCEDESELECT (LEDGER SR9528): the selected set narrowed by a pick list (named tail block) ----
+
+/// `deselect_picks` over a two-track cut with every clip selected (primary (0,0)): picks not in the set drop nothing and
+/// change nothing; dropping the primary names the first kept pick; dropping the rest leaves nothing selected; no undo
+/// step and the timeline untouched throughout.
+#[test]
+fn striasourcedeselect_deselect_picks() {
+    use timeline_core::editor::EditorState;
+    let mut tl = Timeline::new(25);
+    let a = tl.add_source("A", 50);
+    tl.add_track(Kind::Video);
+    tl.add_track(Kind::Video);
+    tl.tracks[0].clips = vec![Clip::new(a, 0, 10, 0), Clip::new(a, 10, 20, 10)];
+    tl.tracks[1].clips = vec![Clip::new(a, 0, 10, 0)];
+    let mut st = EditorState::new(tl.clone());
+    st.select_all();
+    assert_eq!((st.selection, st.set.clone()), (Some((0, 0)), vec![(0, 0), (0, 1), (1, 0)]));
+    assert_eq!(st.deselect_picks(&[(5, 5), (1, 3)]), 0);
+    assert_eq!((st.selection, st.set.clone()), (Some((0, 0)), vec![(0, 0), (0, 1), (1, 0)]));
+    assert_eq!(st.deselect_picks(&[(0, 0)]), 1);
+    assert_eq!((st.selection, st.set.clone()), (Some((0, 1)), vec![(0, 1), (1, 0)]));
+    assert_eq!(st.deselect_picks(&[(0, 1), (1, 0), (0, 0)]), 2);
+    assert_eq!((st.selection, st.set.clone()), (None, vec![]));
+    assert_eq!(st.deselect_picks(&[(0, 1)]), 0);
+    assert_eq!((st.undo_depth(), &st.timeline), (0, &tl));
+}

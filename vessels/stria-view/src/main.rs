@@ -185,7 +185,7 @@ fn token(face: &Face, tok: &str) -> Option<Vec<SMessage>> {
         }
         ["wheel", n] => SMessage::BrowserScroll(0.0, -nle_face::WHEEL_STEP * px(n)?, 0),
         [v] if nle_face::VERBS.contains(v) => SMessage::Input { target: SURFACE.into(), text: v.to_string() },
-        [w @ ("kind" | "ease" | "opacity" | "opacity-key" | "used" | "source-select"), arg] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {arg}") }, // STRIASOURCESELECT (SR9510): `source-select:B`; STRIASOURCEUSED (SR9316): `used:all`; STRIAOPACITYKEYSFACE (SR9085): `opacity-key:40`; STRIAOPACITYFACE (SR898): `opacity:50`; NLETRANSITIONFACE (SR691): `kind:W007`, `ease:in`
+        [w @ ("kind" | "ease" | "opacity" | "opacity-key" | "used" | "source-select" | "source-deselect"), arg] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {arg}") }, // STRIASOURCEDESELECT (SR9528): `source-deselect:B`; STRIASOURCESELECT (SR9510): `source-select:B`; STRIASOURCEUSED (SR9316): `used:all`; STRIAOPACITYKEYSFACE (SR9085): `opacity-key:40`; STRIAOPACITYFACE (SR898): `opacity:50`; NLETRANSITIONFACE (SR691): `kind:W007`, `ease:in`
         ["help"] => SMessage::Input { target: SURFACE.into(), text: "help".into() }, // NLE5DKEYSHELP (SR744) / NLE5DKEYSHELPBUTTON (SR765): the keys help word and button
         _ => return None,
     };
@@ -521,6 +521,7 @@ fn transport() -> TetraNode {
         button("sources-info", "Sources ?"), // STRIASOURCESINFO (SR9441): the source bin's count, unused count and length on the note (THE `sources-info` verb)
         button("source-list", "Source List"), // STRIASOURCELIST (SR9486): each source's clip count in bin order on the note (THE `source-list` verb)
         button("source-select", "Select Source"), // STRIASOURCESELECT (SR9510): every clip of the named source selected; the bare word is the usage line (THE `source-select <name>` verb)
+        button("source-deselect", "Deselect Source"), // STRIASOURCEDESELECT (SR9528): the named source's clips dropped from the selection; the bare word is the usage line (THE `source-deselect <name>` verb)
         button("help", "?"), // NLE5DKEYSHELPBUTTON (SR765): the keys help overlay on / off (THE `help` verb, like `?`)
     ])
 }
@@ -1130,5 +1131,35 @@ mod striasourceselect_tests {
         let at = |w: &str| ids.iter().position(|x| x == w);
         assert!(at("source-list").is_some() && at("source-list") < at("source-select") && at("source-select") < at("help"));
         println!("striasourceselect: --do source-select:B -> {:?}", face.state.set);
+    }
+}
+
+// ---- STRIASOURCEDESELECT (LEDGER SR9528): `--do source-deselect:<name>` and the Deselect Source button (named tail block) ----
+#[cfg(test)]
+mod striasourcedeselect_tests {
+    use super::*;
+
+    /// With every clip of the synthetic cut selected, `--do source-deselect:B` (B on (0,1) and (1,1)) drops both and keeps
+    /// A's four, primary (0,0), with the note `source-deselect B: 2 clips dropped, 4 kept`, no error, no undo step and the
+    /// timeline unchanged; the bare word is the usage line; the transport's `source-deselect` button sits after
+    /// `source-select` and before `help`.
+    #[test]
+    fn striasourcedeselect_do_deselect() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
+        face.state.select_all();
+        let errors = drive(&mut face, "source-deselect:B");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.message_text().as_deref(), Some("source-deselect B: 2 clips dropped, 4 kept"));
+        assert_eq!((face.state.selection, face.state.set.clone()), (Some((0, 0)), vec![(0, 0), (0, 2), (1, 0), (1, 2)]));
+        assert_eq!((face.state.undo_depth(), &face.state.timeline), (0, &tl));
+        let errors = drive(&mut face, "source-deselect");
+        assert_eq!(errors, vec!["source-deselect: usage: source-deselect <name>".to_string()]);
+        assert_eq!(face.state.set, vec![(0, 0), (0, 2), (1, 0), (1, 2)]);
+        let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
+        let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
+        let at = |w: &str| ids.iter().position(|x| x == w);
+        assert!(at("source-select").is_some() && at("source-select") < at("source-deselect") && at("source-deselect") < at("help"));
+        println!("striasourcedeselect: --do source-deselect:B -> {:?}", face.state.set);
     }
 }

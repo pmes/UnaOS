@@ -863,3 +863,26 @@ impl EditorState {
         Ok(next)
     }
 }
+
+// ---- STRIASOURCEDESELECT (LEDGER SR9528): the selected set narrowed by a pick list (named tail block) ----
+// View-only (no `commit`: no undo step, the document is not dirtied). The set is narrowed IN PLACE (`retain`) and NOT
+// rebuilt through the select-set road `select_many`: once SR863 folds, that road's `select_add` hands link mates back, so
+// a dropped clip linked to a kept one would come straight back. After a drop the primary is the set's first; an empty
+// result goes through the ONE `deselect`. The fold routes `deselect_here` (SR9513), `deselect_track` (SR9506) and
+// `select_alone` (SR967) through this fn, their own in-place narrowings.
+impl EditorState {
+    /// STRIASOURCEDESELECT: drop every pick in `drop` from the set; the number dropped (0: nothing changed).
+    pub fn deselect_picks(&mut self, drop: &[(usize, usize)]) -> usize {
+        let n = self.set.len();
+        self.set.retain(|p| !drop.contains(p));
+        let dropped = n - self.set.len();
+        if dropped > 0 {
+            if self.set.is_empty() {
+                self.deselect();
+            } else {
+                self.selection = self.set.first().copied();
+            }
+        }
+        dropped
+    }
+}

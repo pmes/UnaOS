@@ -4239,3 +4239,52 @@ fn striasourceselect_face_note() {
     assert_eq!((face.state.undo_depth(), face.dirty(), &face.state.timeline), (0, false, &tl1));
     println!("striasourceselect: A 4 clips primary (0,0); a / Z / C refused; first of two A reels 1 clip");
 }
+
+// ---- STRIASOURCEDESELECT (LEDGER SR9528): `source-deselect <name>`, the named source's clips dropped from the selected set (named tail block) ----
+
+/// On the synthetic cut (A on (0,0) (0,2) (1,0) (1,2), B on (0,1) (1,1)) with every clip selected, `source-deselect A`
+/// drops A's four and keeps B's two, primary (0,1), noting `source-deselect A: 4 clips dropped, 2 kept`, with no undo
+/// step, no dirt and the playhead, the marks and the timeline untouched; again it refuses `no selected clip plays A`;
+/// `a` (case) and `Z` refuse `no source named`, an unplayed C refuses `C is unused`, the bare word is the usage line,
+/// each keeping the selection; `source-deselect B` then leaves nothing selected (`2 clips dropped, 0 kept`); one selected
+/// clip reads `1 clip dropped`; `source-select` still selects through the shared lookup; the word sits after
+/// `source-select` and before `help`.
+#[test]
+fn striasourcedeselect_face_note() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, VERBS, synth_fixture};
+    let pos = |w: &str| VERBS.iter().position(|v| *v == w);
+    assert!(pos("source-select").is_some_and(|i| Some(i) < pos("source-deselect")) && pos("source-deselect") < pos("help"));
+    let (mut tl0, src) = synth_fixture();
+    tl0.add_source("C", 50);
+    tl0.marks = (Some(5), Some(40));
+    let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.select_all();
+    face.state.seek(12);
+    assert!(face.verb("source-deselect A"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("source-deselect A: 4 clips dropped, 2 kept")));
+    assert_eq!((face.state.selection, face.state.set.clone(), face.state.playhead), (Some((0, 1)), vec![(0, 1), (1, 1)], 12));
+    assert_eq!((face.state.undo_depth(), face.dirty(), &face.state.timeline), (0, false, &tl0));
+    for (w, e) in [
+        ("source-deselect A", "source-deselect: no selected clip plays A"),
+        ("source-deselect a", "source-deselect: no source named a"),
+        ("source-deselect Z", "source-deselect: no source named Z"),
+        ("source-deselect C", "source-deselect: C is unused"),
+        ("source-deselect", "source-deselect: usage: source-deselect <name>"),
+    ] {
+        assert!(face.verb(w), "{w}");
+        assert_eq!(face.last_error.take().as_deref(), Some(e));
+        assert_eq!((face.state.selection, face.state.set.clone()), (Some((0, 1)), vec![(0, 1), (1, 1)]));
+    }
+    assert!(!face.verb("source-deselectA"));
+    assert!(face.verb("source-deselect B"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("source-deselect B: 2 clips dropped, 0 kept")));
+    assert_eq!((face.state.selection, face.state.set.clone()), (None, vec![]));
+    face.state.select(0, 1).unwrap();
+    assert!(face.verb("source-deselect B"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("source-deselect B: 1 clip dropped, 0 kept")));
+    assert_eq!((face.state.selection, face.state.set.clone()), (None, vec![]));
+    assert!(face.verb("source-select A"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("source-select A: 4 clips selected")));
+    assert_eq!((face.state.undo_depth(), face.dirty(), face.state.playhead, &face.state.timeline), (0, false, 12, &tl0));
+    println!("striasourcedeselect: A 4 dropped 2 kept; A / a / Z / C / bare refused; B empties; 1 clip dropped");
+}
