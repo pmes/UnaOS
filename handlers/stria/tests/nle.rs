@@ -18860,4 +18860,39 @@ fn strianormalizestale_loudness_started_before_a_reload_says_so() {
     assert!(!face.dirty());
     let _ = std::fs::remove_dir_all(&dir);
     println!("strianormalizestale loudness: {line}");
+// ---- STRIAENTRYHINT (LEDGER SR9193): the entry line's hint (named tail block) ----
+
+/// A labelled face hints nothing for an empty entry, the count and first candidates Tab would cycle (the cycle's own
+/// prefix while cycling), a known verb's usage after the unchanged entry text; byte-identical after Escape and with
+/// labels off; nothing commits.
+#[test]
+fn striaentryhint_hint_paints_dim_after_the_entry() {
+    let mut f = nle5dkeyshelp_face(640, 480, true);
+    let before = f.paint();
+    assert!(striagotomore_key(&mut f, "Ctrl+Return"));
+    assert_eq!(f.entry_hint(), None, "an empty entry hints nothing");
+    let empty = f.paint();
+    assert!(striagotomore_text(&mut f, "tc "));
+    assert_eq!(f.entry_hint().as_deref(), Some("4: timecode frames seconds"));
+    assert!(striagotomore_key(&mut f, "Tab"));
+    assert_eq!(f.entry(), Some("tc timecode"));
+    assert_eq!(f.entry_hint().as_deref(), Some("4: timecode frames seconds"), "the cycle's prefix");
+    assert!(striagotomore_key(&mut f, "Escape"));
+    assert_eq!(f.entry_hint(), None, "closed");
+    assert_eq!(f.paint(), before, "byte-identical after Escape");
+    assert!(striagotomore_key(&mut f, "Ctrl+g"));
+    assert_eq!(f.message_text().as_deref(), Some("goto _"), "the entry text is unchanged");
+    assert_eq!(f.entry_hint().as_deref(), Some("goto <timecode|frames>"));
+    let hinted = f.paint();
+    assert_ne!(hinted, before);
+    assert_ne!(hinted, empty);
+    assert!(striagotomore_key(&mut f, "Escape"));
+    assert_eq!(f.paint(), before, "byte-identical after Escape");
+    assert_eq!(f.state.undo_depth(), 0, "the hint commits nothing");
+    let mut off = nle5dkeyshelp_face(640, 480, false);
+    let blank = off.paint();
+    assert!(striagotomore_key(&mut off, "Ctrl+g"));
+    assert!(off.entry_hint().is_some());
+    assert_eq!(off.paint(), blank, "labels off: byte-identical");
+    println!("striaentryhint: empty -> none, `tc ` -> 4 candidates (kept while cycling), `goto ` -> its usage, labels off identical");
 }

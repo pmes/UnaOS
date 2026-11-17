@@ -2422,7 +2422,7 @@ impl Face {
         }
         let px = self.paint_tc(px, l); let Some(text) = self.message_text() else { return px }; // STRIATIMECODEDISPLAY (SR872): the readout on the row's left half first (file tail)
         let mut c = Canvas { w: l.w, h: l.h, order: vo(self.order), px };
-        view::Text::text(&mut Labels(style, Some(&self.lcache)), &mut c, &text, (self.tc_split(l) + 4) as f32, (l.message_y + l.message_h) as f32 - 4.0, (self.tc_split(l) as i32, l.w as i32)); // STRIATIMECODEDISPLAY (SR872): the right half while the readout shows (x 4, the whole row, off) // STRIAPERFLABELSHAPE (SR935): the message line through the cache (file tail)
+        view::Text::text(&mut Labels(style, Some(&self.lcache)), &mut c, &text, (self.tc_split(l) + 4) as f32, (l.message_y + l.message_h) as f32 - 4.0, (self.tc_split(l) as i32, l.w as i32)); self.paint_entry_hint(&mut c, l, &text); // STRIATIMECODEDISPLAY (SR872): the right half while the readout shows (x 4, the whole row, off) // STRIAPERFLABELSHAPE (SR935): the message line through the cache (file tail); STRIAENTRYHINT (SR9193): the dim hint after the entry (file tail)
         c.px
     }
 }
@@ -5590,7 +5590,7 @@ impl Face {
         }
         match (args.len(), tc_unit_of(args[0])) {
             (1, Some(u)) => self.tc = u,
-            _ => self.last_error = Some(format!("tc: unknown unit {} (timecode / frames / seconds / off)", args.join(" "))),
+            _ => self.last_error = Some(format!("tc: unknown unit {} ({})", args.join(" "), tc_units())), // STRIAENTRYHINT (SR9193): the one unit list the hint reads too (file tail)
         }
         Some(true)
     }
@@ -14327,5 +14327,118 @@ impl Face {
             self.last_error = Some(c.clone());
         }
         true
+
+// ---- STRIAENTRYHINT (LEDGER SR9193): the entry line's hint — a known verb's usage, or what Tab would cycle (named tail block) ----
+// While the entry line is open and holds a character, `Face::entry_hint` says what the word under the caret can be. In the
+// first word: a verb with an `ENTRY_USAGE` row shows its usage, else the count and first `ENTRY_HINT_SHOWN` VERBS matches
+// (`verb_matches`). Past it: the count and first matches of `arg_values` (SR9141 / SR9169's table) under the prefix
+// `entry_arg_complete` cycles (the `EntryEd.tab` prefix while cycling), else the first word's usage. The usage rows read what
+// each refusal reads: `GOTO_USAGE`, `export_usage`, and `tc_units` (which `tc_set`'s refusal reads too). It paints after the
+// typed text in the ruler ticks' dimmer ink (`view::TICK`), labels on only, through `paint_message`'s one fold; the entry
+// text, every key, the undo stack and the document are unchanged, and nothing paints with the entry closed or empty.
+// Owed: NLE-ENTRY-HINT-USAGE-MORE, NLE-ENTRY-HINT-ELIDE, NLE-ENTRY-HINT-WITNESS.
+
+/// STRIAENTRYHINT (SR9193): `tc`'s unit words then its off word, as `tc_set`'s refusal and `tc`'s usage spell them.
+fn tc_units() -> String {
+    TcUnit::ALL.iter().map(|u| u.word()).chain([TC_OFF]).collect::<Vec<&str>>().join(" / ")
+}
+
+/// STRIAENTRYHINT (SR9193): `goto`'s usage, [`GOTO_USAGE`] after its `usage: `.
+fn goto_usage() -> String {
+    GOTO_USAGE.split_once("usage: ").map_or(GOTO_USAGE, |(_, u)| u).to_string()
+}
+
+/// STRIAENTRYHINT (SR9193): `tc`'s usage (bare `tc` cycles the readout).
+fn tc_usage() -> String {
+    format!("tc [{}]", tc_units())
+}
+
+/// STRIAENTRYHINT (SR9193): THE table of usage lines, one row per verb that prints one.
+const ENTRY_USAGE: [(&str, fn() -> String); 3] = [("goto", goto_usage), ("export", export_usage), ("tc", tc_usage)];
+
+/// STRIAENTRYHINT (SR9193): how many candidates the hint names after their count.
+pub const ENTRY_HINT_SHOWN: usize = 3;
+
+/// STRIAENTRYHINT (SR9193): the gap (px) between the typed text and the hint.
+const ENTRY_HINT_GAP: f32 = 8.0;
+
+/// The usage line of `verb` from [`ENTRY_USAGE`]; `None` for a verb without a row.
+fn entry_usage(verb: &str) -> Option<String> {
+    ENTRY_USAGE.iter().find(|(v, _)| *v == verb).map(|(_, f)| f())
+}
+
+/// `<count>: <the first ENTRY_HINT_SHOWN, space-separated>`; `None` when there are none.
+fn hint_list<S: AsRef<str>>(m: &[S]) -> Option<String> {
+    if m.is_empty() {
+        return None;
+    }
+    let first: Vec<&str> = m.iter().take(ENTRY_HINT_SHOWN).map(|s| AsRef::<str>::as_ref(s)).collect();
+    Some(format!("{}: {}", m.len(), first.join(" ")))
+}
+
+impl Face {
+    /// STRIAENTRYHINT (SR9193): what the word under the entry's caret can be (see the block comment); `None` while the
+    /// entry is closed or holds nothing but whitespace, and when nothing is known.
+    pub fn entry_hint(&self) -> Option<String> {
+        let e = self.entry.as_deref().filter(|e| !e.trim().is_empty())?;
+        let n = e.chars().count();
+        let at = self.entry_ed.caret.unwrap_or(n).min(n);
+        let (s, _, before) = word_at(e, at);
+        let prefix = match &self.entry_ed.tab {
+            Some((p, _)) => p.clone(),
+            None => e.chars().skip(s).take(at - s).collect::<String>(),
+        };
+        let Some(&verb) = before.first() else {
+            let first = e.split_whitespace().next().unwrap_or("");
+            return entry_usage(first).or_else(|| hint_list(&verb_matches(&prefix)));
+        };
+        let m: Vec<String> = arg_values(&self.state.timeline, verb, before.len() - 1).into_iter().filter(|v| v.starts_with(prefix.as_str())).collect();
+        hint_list(&m).or_else(|| entry_usage(verb))
+    }
+    /// STRIAENTRYHINT (SR9193): the hint after the painted entry `text` on the message row, in `view::TICK`, at the entry's
+    /// own baseline and clip; nothing with labels off, the entry closed, or no hint.
+    fn paint_entry_hint(&self, c: &mut Canvas, l: Layout, text: &str) {
+        let (Some(style), Some(hint)) = (self.labels.as_ref(), self.entry_hint()) else { return };
+        let x = (self.tc_split(l) + 4) as f32 + style.width(text) + ENTRY_HINT_GAP;
+        let baseline = (l.message_y + l.message_h) as f32 - 4.0;
+        let (w, h, order) = (c.w, c.h, po(c.order));
+        style.shape(&hint).paint(&mut c.px, w, h, w as usize * 4, order, x, baseline, view::TICK, (self.tc_split(l) as i32, l.w as i32));
+    }
+}
+
+#[cfg(test)]
+mod striaentryhint_tests {
+    use super::*;
+
+    /// The entry set to `e` (caret at the end, no cycle), then its hint.
+    fn hint(f: &mut Face, e: &str) -> Option<String> {
+        f.entry = Some(e.to_string());
+        f.entry_ed = EntryEd::default();
+        f.entry_hint()
+    }
+
+    /// A known verb's usage from the one table; otherwise the count and first candidates of the completion tables; nothing
+    /// closed, empty or unknown; the tc refusal still spells its units byte-for-byte; nothing commits.
+    #[test]
+    fn striaentryhint_usage_and_candidates() {
+        let (tl, src) = synth_fixture();
+        let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        assert_eq!(f.entry_hint(), None);
+        assert_eq!(hint(&mut f, ""), None);
+        assert_eq!(hint(&mut f, "goto ").as_deref(), Some("goto <timecode|frames>"));
+        assert_eq!(hint(&mut f, "goto 12").as_deref(), Some("goto <timecode|frames>"));
+        assert_eq!(hint(&mut f, "tc ").as_deref(), Some("4: timecode frames seconds"));
+        assert_eq!(hint(&mut f, "tc f").as_deref(), Some("1: frames"));
+        assert_eq!(hint(&mut f, "go").as_deref(), Some("1: goto"));
+        assert_eq!(hint(&mut f, "tc").as_deref(), Some("tc [timecode / frames / seconds / off]"));
+        assert_eq!(hint(&mut f, "qq"), None);
+        assert_eq!(hint(&mut f, "size ").as_deref(), Some("2: A B"));
+        let n = VIDEO_NAMES.len() + crate::nle_export::AUDIO_NAMES.len() + 1;
+        assert!(hint(&mut f, "export ").is_some_and(|h| h.starts_with(&format!("{n}: "))));
+        assert!(ENTRY_USAGE.iter().all(|(v, _)| VERBS.contains(v)));
+        f.entry = None;
+        assert!(f.verb("tc x"));
+        assert_eq!(f.last_error.take().as_deref(), Some("tc: unknown unit x (timecode / frames / seconds / off)"));
+        assert_eq!(f.state.undo_depth(), 0);
     }
 }
