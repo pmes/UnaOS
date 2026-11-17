@@ -28272,4 +28272,40 @@ fn striadraglive_refusal_cancel_marquee_leave_nothing() {
     face.on(&bandy::SMessage::BrowserButton { down: false, x: 1.0, y: 155.0, mods: 0, surface: 0 });
     assert_eq!(face.note, None);
     println!("striadraglive: slip +5 live, release at -5 -> drag: {}; Escape and a marquee leave nothing", EditError::OutOfSource);
+// ---- STRIATRANSITIONPICK (LEDGER SR9497): pick the n-th transition of the listed track (named tail block) ----
+#[test]
+fn striatransitionpick_face_picks() {
+    use timeline_core::TransitionKind;
+    let pos = |w: &str| VERBS.iter().position(|v| *v == w);
+    assert!(pos("transition-pick").is_some() && pos("transition-pick") < pos("help"), "the word, before help");
+    let (tl, src) = synth_fixture();
+    let mut bare = nlefaceexport_face(tl.clone(), src);
+    assert!(bare.verb("transition-pick"));
+    assert_eq!((bare.last_error.take().as_deref(), bare.note.as_deref()), (Some("transition-pick: no transition on V1, 0 transitions"), None));
+    bare.state.timeline.tracks.clear();
+    assert!(bare.verb("transition-pick 1"));
+    assert_eq!(bare.last_error.take().as_deref(), Some("transition-pick: no such track"), "no track: refused");
+    let (_, src) = synth_fixture();
+    let three = tl.add_transition_from_black(0, 0, TransitionKind::Dissolve, 4).unwrap().add_transition(0, 10, TransitionKind::Dissolve, 4).unwrap().add_transition_to_black(0, 35, TransitionKind::Dissolve, 4).unwrap();
+    let mut face = nlefaceexport_face(three, src);
+    assert!(face.verb("transition-pick"));
+    assert_eq!(face.last_error.take().as_deref(), Some("transition-pick: give a number 1 to 3, V1 has 3 transitions"));
+    for arg in ["0", "4", "x"] {
+        assert!(face.verb(&format!("transition-pick {arg}")), "{arg}");
+        assert_eq!(face.last_error.take(), Some(format!("transition-pick: {arg} is not 1 to 3, V1 has 3 transitions")));
+    }
+    assert_eq!((face.state.transition, face.note.as_deref()), (None, None), "a refusal selects nothing");
+    face.state.select(0, 0).unwrap();
+    face.state.seek(7);
+    let before = (face.state.timeline.clone(), face.state.undo_depth(), face.dirty(), face.state.playhead);
+    assert!(face.verb("transition-pick 2"));
+    assert_eq!(face.last_error.take(), None);
+    assert_eq!((face.state.transition, face.state.selection, face.state.set.is_empty()), (Some((0, 1)), None, true), "the one select road drops the clips");
+    assert_eq!(face.note.as_deref(), Some("transition-info: D on V1 at 00:00:00:10, 00:00:00:04, linear, A to B"), "the parent's info line");
+    assert_eq!((face.state.timeline.clone(), face.state.undo_depth(), face.dirty(), face.state.playhead), before, "a view word: no edit, no undo step, not dirty, no seek");
+    assert!(face.verb("transition-list"));
+    assert_eq!(face.note.as_deref(), Some("transition-list: V1: D from black 00:00:00:00, [D 00:00:00:10], D to black 00:00:01:10"), "the list marks the pick");
+    assert!(face.verb("transition-pick 3"));
+    assert_eq!(face.note.as_deref(), Some("transition-info: D to black on V1 at 00:00:01:10, 00:00:00:04, linear"), "the same track: the picked transition's");
+    println!("striatransitionpick: {:?}", face.note);
 }
