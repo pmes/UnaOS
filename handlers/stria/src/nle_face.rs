@@ -3378,7 +3378,7 @@ impl Face {
 impl Face {
     /// The `playhead-snap` word through the one dispatch, with its note or refusal; `None` for any other word.
     fn playhead_snap_verb(&mut self, v: &str) -> Option<bool> {
-        let kind = match timeline_core::editor::playhead_snap_word(v) { None => return None, Some(Ok(k)) => k, Some(Err(a)) => { self.last_error = Some(format!("playhead-snap: '{a}' is not edge, marker or marks")); return Some(true); } };
+        let kind = match timeline_core::editor::playhead_snap_word(v) { None => return None, Some(Ok(k)) => k, Some(Err(a)) => { self.last_error = Some(format!("playhead-snap: '{a}' is not edge, marker, marks or selection")); return Some(true); } };
         let ph = self.state.playhead;
         if let Err(e) = self.state.verb(v).unwrap_or(Ok(())) {
             self.last_error = Some(format!("playhead-snap: {e}"));
@@ -3401,3 +3401,9 @@ impl Face {
 // same note, a still playhead is `last_error` from `playhead_snap_target(Some(Snap::Marks))` (`playhead-snap: already on a
 // mark`, `playhead-snap: no in or out mark is set`, `playhead-snap: no in or out mark within the timeline`). The bare word
 // counts the set marks too. No new fn here: the kind passes through.
+
+// ---- STRIAPLAYHEADSNAPSEL (LEDGER SR9560): playhead-snap selection, worded by the parent's face fn (named tail block) ----
+// `playhead-snap selection` (`--do playhead-snap:selection`) is the parent's `Face::playhead_snap_verb` unchanged: a move
+// is the same note, a still playhead is `last_error` from `playhead_snap_target(Some(Snap::Selection))` (`playhead-snap:
+// already on a selected clip's edge`, `playhead-snap: no clip is selected`). A bad argument names all four kinds
+// (`is not edge, marker, marks or selection`). No new fn here: the kind passes through.

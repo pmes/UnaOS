@@ -1459,7 +1459,7 @@ impl EditorState {
     /// STRIAMARKERSELECTION (SR9418): the start tick of every selected clip (picks that no longer resolve skipped),
     /// ascending and deduped.
     pub fn marker_selection_starts(&self) -> Vec<i64> {
-        let mut v: Vec<i64> = self.set.iter().filter_map(|&(t, i)| self.timeline.tracks.get(t).and_then(|tr| tr.clips.get(i)).map(|c| c.at)).collect();
+        let mut v: Vec<i64> = self.selected_clips().map(|c| c.at).collect();
         v.sort_unstable();
         v.dedup();
         v
@@ -1754,6 +1754,7 @@ pub fn playhead_snap_word(v: &str) -> Option<Result<Option<Snap>, &str>> {
         "edge" => Ok(Some(Snap::Edge)),
         "marker" => Ok(Some(Snap::Marker)),
         "marks" => Ok(Some(Snap::Marks)),
+        "selection" => Ok(Some(Snap::Selection)),
         other => Err(other),
     })
 }
@@ -1895,6 +1896,8 @@ pub enum Snap {
     Marker,
     /// The export in / out marks that are set (`Timeline::marks`).
     Marks,
+    /// STRIAPLAYHEADSNAPSEL (SR9560): the start and end of every selected clip (`EditorState::selected_clips`).
+    Selection,
 }
 
 impl EditorState {
@@ -1907,6 +1910,7 @@ impl EditorState {
             Some(Snap::Edge) => self.jump_targets(Jump::Cut),
             Some(Snap::Marker) => self.jump_targets(Jump::Marker),
             Some(Snap::Marks) => marks.collect(),
+            Some(Snap::Selection) => self.selected_clips().flat_map(|c| [c.at, c.end()]).collect(),
             None => self.jump_targets(Jump::Cut).into_iter().chain(self.jump_targets(Jump::Marker)).chain(marks).collect(),
         }
     }
@@ -1917,6 +1921,7 @@ impl EditorState {
             None => ("already on an edge, a marker or a mark", "no clip edge, marker or mark to snap to"),
             Some(Snap::Edge) => ("already on an edge", "no clip edge to snap to"),
             Some(Snap::Marker) => ("already on a marker", "no marker to snap to"),
+            Some(Snap::Selection) => ("already on a selected clip's edge", "no clip is selected"),
             Some(Snap::Marks) if self.timeline.marks == (None, None) => ("already on a mark", "no in or out mark is set"),
             Some(Snap::Marks) => ("already on a mark", "no in or out mark within the timeline"),
         }
@@ -1968,5 +1973,62 @@ mod striaplayheadsnapmarks_tests {
         assert_eq!(unset.playhead_snap_target(None), Ok(0));
         assert_eq!(playhead_snap_word("playhead-snap marks"), Some(Ok(k)));
         assert_eq!(playhead_snap_word("playhead-snap mark"), Some(Err("mark")));
+    }
+}
+
+// ---- STRIAPLAYHEADSNAPSEL (LEDGER SR9560): playhead-snap selection snaps to a selected clip's edge (named tail block) ----
+// `playhead-snap selection` moves the playhead to the nearest start or end of a SELECTED clip (every pick of the set, all
+// tracks) through the parent's ONE target fn `playhead_snap_target` (a tie takes the earlier, as the parent). A tick past
+// the timeline's end cannot occur for a clip edge (`Timeline::end` is the latest clip end), so the past-end filter never
+// drops one. The bare word does NOT add this list: a selected clip's edges are already clip edges. Refusals: `already on a
+// selected clip's edge`, `no clip is selected`. The set's picks resolve through ONE fn, `selected_clips`, which
+// STRIAMARKERSELECTION's `marker_selection_starts` now reads too.
+
+impl EditorState {
+    /// STRIAPLAYHEADSNAPSEL (SR9560): every selected clip (each pick of `set` that resolves), in set order.
+    pub fn selected_clips(&self) -> impl Iterator<Item = Clip> + '_ {
+        self.set.iter().filter_map(|&(t, i)| self.timeline.tracks.get(t).and_then(|tr| tr.clips.get(i)).copied())
+    }
+}
+
+#[cfg(test)]
+mod striaplayheadsnapsel_tests {
+    use super::*;
+    use crate::{Clip, Kind, Timeline};
+
+    /// STRIAPLAYHEADSNAPSEL M3: edges 0 / 10 / 35, marker 22: the selection kind takes the nearest edge of a selected
+    /// clip (the timeline's end itself kept), a tie the earlier; the bare word ignores the set; the two refusals; a
+    /// view word (no undo step, the timeline unchanged).
+    #[test]
+    fn striaplayheadsnapsel_selection_kind_tie_and_refusals() {
+        let k = Some(Snap::Selection);
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        tl.add_track(Kind::Video);
+        tl.tracks[0].clips = alloc::vec![Clip::new(a, 0, 10, 0), Clip::new(a, 10, 35, 10)];
+        let tl = tl.mark(22, "M").unwrap();
+        let mut s = EditorState::new(tl.clone());
+        assert_eq!(s.playhead_snap_target(k), Err("no clip is selected"));
+        s.select(0, 1).unwrap();
+        assert_eq!(s.playhead_snap_list(k), alloc::vec![10, 35]);
+        s.seek(20);
+        assert_eq!(s.verb("playhead-snap selection"), Some(Ok(())));
+        assert_eq!(s.playhead, 10);
+        assert_eq!(s.playhead_snap_target(k), Err("already on a selected clip's edge"));
+        s.seek(30);
+        assert_eq!(s.playhead_snap_target(k), Ok(35), "the timeline's end is a selected clip's end");
+        s.seek(21);
+        assert_eq!(s.playhead_snap_target(None), Ok(22), "the bare word ignores the set");
+        s.select(0, 0).unwrap();
+        s.select_add(0, 1).unwrap();
+        s.seek(5);
+        assert_eq!(s.playhead_snap_target(k), Ok(0), "a tie takes the earlier");
+        assert_eq!(s.verb(" playhead-snap  selection "), Some(Ok(())));
+        assert_eq!(s.playhead, 0);
+        assert_eq!(s.timeline, tl);
+        assert_eq!(s.undo_depth(), 0, "a view word is no undo step");
+        assert_eq!(s.selected_clips().count(), 2);
+        assert_eq!(playhead_snap_word("playhead-snap selection"), Some(Ok(k)));
+        assert_eq!(playhead_snap_word("playhead-snap selected"), Some(Err("selected")));
     }
 }

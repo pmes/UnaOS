@@ -4410,7 +4410,7 @@ fn striaplayheadsnapkind_face_snaps_by_kind() {
     assert!(f.verb("playhead-snap marker"));
     assert_eq!(f.last_error.take().as_deref(), Some("playhead-snap: already on a marker"));
     assert!(f.verb("playhead-snap sideways"));
-    assert_eq!(f.last_error.take().as_deref(), Some("playhead-snap: 'sideways' is not edge, marker or marks"));
+    assert_eq!(f.last_error.take().as_deref(), Some("playhead-snap: 'sideways' is not edge, marker, marks or selection"));
     assert_eq!(f.note.take(), None);
     assert_eq!(f.state.playhead, 30, "a bad argument moves nothing");
     assert_eq!((f.state.undo_depth(), f.dirty()), (d, dirty), "a view word: no undo step, no edit");
@@ -4450,7 +4450,7 @@ fn striaplayheadsnapmarks_face_snaps_to_marks() {
     assert_eq!(f.note.take().as_deref(), Some("playhead-snap: 00:00:01:05, 00:00:00:01 later"));
     assert_eq!(f.state.playhead, 30);
     assert!(f.verb("playhead-snap sideways"));
-    assert_eq!(f.last_error.take().as_deref(), Some("playhead-snap: 'sideways' is not edge, marker or marks"));
+    assert_eq!(f.last_error.take().as_deref(), Some("playhead-snap: 'sideways' is not edge, marker, marks or selection"));
     assert_eq!(f.state.playhead, 30, "a bad argument moves nothing");
     assert_eq!((f.state.undo_depth(), f.dirty()), (d, dirty), "a view word: no undo step, no edit");
     f.state.timeline = f.state.timeline.set_marks((None, Some(40))).unwrap();
@@ -4461,4 +4461,44 @@ fn striaplayheadsnapmarks_face_snaps_to_marks() {
     assert_eq!(f.last_error.take().as_deref(), Some("playhead-snap: no in or out mark is set"));
     assert_eq!(f.state.playhead, 30);
     println!("striaplayheadsnapmarks: 17 -> in 14 (3 earlier), again refused, bare 29 -> out 30 (1 later), bad arg refused, past end refused, unset refused");
+}
+
+// ---- STRIAPLAYHEADSNAPSEL (LEDGER SR9560): playhead-snap selection snaps to a selected clip's edge (named tail block) ----
+
+/// `playhead-snap selection` through `Face::verb` snaps to the nearest edge of a selected clip with the parent's note,
+/// a still playhead is worded for the selection (on an edge, nothing selected), a bad argument names all four kinds, and
+/// none of it is an undo step or an edit.
+#[test]
+fn striaplayheadsnapsel_face_snaps_to_selection() {
+    let (tl, src) = synth_fixture();
+    let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+    f.state.select(0, 1).unwrap();
+    let (d, dirty) = (f.state.undo_depth(), f.dirty());
+    f.state.seek(13);
+    assert!(f.verb("playhead-snap selection"));
+    assert_eq!(f.last_error.take(), None);
+    assert_eq!(f.note.take().as_deref(), Some("playhead-snap: 00:00:00:10, 00:00:00:03 earlier"));
+    assert_eq!(f.state.playhead, 10);
+    assert!(f.verb("playhead-snap selection"));
+    assert_eq!(f.last_error.take().as_deref(), Some("playhead-snap: already on a selected clip's edge"));
+    assert_eq!(f.note.take(), None);
+    f.state.seek(17);
+    assert!(f.verb("playhead-snap selection"));
+    assert_eq!(f.note.take().as_deref(), Some("playhead-snap: 00:00:00:20, 00:00:00:03 later"));
+    assert_eq!(f.state.playhead, 20);
+    f.state.select_add(1, 2).unwrap();
+    f.state.seek(23);
+    assert!(f.verb("playhead-snap selection"));
+    assert_eq!(f.note.take().as_deref(), Some("playhead-snap: 00:00:01:00, 00:00:00:02 later"));
+    assert_eq!(f.state.playhead, 25);
+    assert!(f.verb("playhead-snap sideways"));
+    assert_eq!(f.last_error.take().as_deref(), Some("playhead-snap: 'sideways' is not edge, marker, marks or selection"));
+    assert_eq!(f.state.playhead, 25, "a bad argument moves nothing");
+    assert_eq!((f.state.undo_depth(), f.dirty()), (d, dirty), "a view word: no undo step, no edit");
+    f.state.selection = None;
+    f.state.set.clear();
+    assert!(f.verb("playhead-snap selection"));
+    assert_eq!(f.last_error.take().as_deref(), Some("playhead-snap: no clip is selected"));
+    assert_eq!(f.state.playhead, 25);
+    println!("striaplayheadsnapsel: 13 -> 10 (3 earlier), again refused, 17 -> 20 (3 later), two clips 23 -> 25 (2 later), bad arg refused, none selected refused");
 }
