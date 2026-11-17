@@ -522,6 +522,7 @@ fn transport() -> TetraNode {
         button("paste-insert", "Paste Insert"), button("paste-over", "Paste Over"), button("dup", "Dup"), button("dup-ripple", "Dup Ripple"), button("copy-here", "Copy Here"), // STRIAPASTEHERE (SR9318): a copy of the selection at the playhead on its own tracks (THE `copy-here` verb); STRIACLIPDUP (SR9202): a copy of each selected clip after the set's last clip, refused on overlap / rippling (THE `dup` / `dup-ripple` verbs); STRIAPASTEINSERT (SR896): the clipboard laid at the playhead rippling the track / carving what is there
         button("clipboard-info", "Clipboard ?"), // STRIACLIPBOARDNOTE (SR9501): a note naming what copy / cut put on the clipboard (THE face word `clipboard-info`)
         button("clipboard-list", "Clipboard List"), // STRIACLIPBOARDLIST (SR9520): a note naming each clip on the clipboard by reel, track and length (THE face word `clipboard-list`)
+        button("paste-info", "Paste ?"), // STRIAPASTEINFO (SR9535): a note saying what a paste would do now (THE face word `paste-info`, THE paste fn on a clone)
         button("help", "?"), // NLE5DKEYSHELPBUTTON (SR765): the keys help overlay on / off (THE `help` verb, like `?`)
     ])
 }
@@ -1367,5 +1368,36 @@ mod striaclipboardlist_tests {
         let c = words.iter().position(|w| w == "clipboard-list").expect("clipboard-list");
         assert!(c < words.iter().position(|w| w == "help").expect("help"));
         println!("striaclipboardlist witness: {:?}", face.note);
+    }
+}
+
+// ---- STRIAPASTEINFO (LEDGER SR9535): the Paste ? button and the `paste-info` `--do` word (named tail block) ----
+
+#[cfg(test)]
+mod striapasteinfo_tests {
+    use super::*;
+
+    /// `--do paste-info` on an empty clipboard notes it; B copied and the playhead on 12 would overlap; on 35 (the end) it
+    /// would land on V1; the word edits nothing and its button sits before the help button.
+    #[test]
+    fn striapasteinfo_witness() {
+        let (tl, src) = nle_face::synth_fixture();
+        let tl0 = tl.clone();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        assert!(drive(&mut face, "paste-info").is_empty());
+        assert_eq!(face.note.as_deref(), Some("paste-info: the clipboard is empty"));
+        let errors = drive(&mut face, "at:12:0,copy,ruler:12,paste-info");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.note.as_deref(), Some("paste-info: paste would refuse: clips overlap"));
+        let errors = drive(&mut face, "ruler:35,paste-info");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.note.as_deref(), Some("paste-info: 1 clip would land at 00:00:01:10 on V1"));
+        assert_eq!((face.state.timeline.clone(), face.state.undo_depth(), face.last_error.clone(), face.state.clipboard.len()), (tl0, 0, None, 1));
+        let TetraNode::VStack(top) = editor_tree() else { panic!("not a VStack") };
+        let TetraNode::HStack(row) = &top[1] else { panic!("no transport row") };
+        let words: Vec<String> = row.iter().filter_map(|b| match b { TetraNode::Button { action: SMessage::Input { text, .. }, .. } => Some(text.clone()), _ => None }).collect();
+        let c = words.iter().position(|w| w == "paste-info").expect("paste-info");
+        assert!(c < words.iter().position(|w| w == "help").expect("help"));
+        println!("striapasteinfo witness: {:?}", face.note);
     }
 }

@@ -154,7 +154,7 @@ pub fn synth_fixture() -> (Timeline, Sources) {
 /// The transport verbs a button (or the headless witness) fires as `SMessage::Input { target: SURFACE, text }`.
 /// NLESIZEPOLICYUI (SR402): `size` cycles the selected clip's reel's size policy (timeline_core's `EditorState::verb`).
 /// NLEHOSTSAVE (SR677): `save` writes the timeline to the document's path through timeline_core's ONE writer.
-pub const VERBS: [&str; 40] = ["play", "prev", "next", "split", "delete", "undo", "redo", "zoom-", "zoom+", "[", "]", "{", "}", "lift", "size", "save", "export", "in", "out", "kind", "ease", "slip-", "slip+", "slide-", "slide+", "opacity-", "opacity+", "opacity-key", "opacity-unkey", "copy", "cut", "paste", "paste-insert", "paste-over", "dup", "dup-ripple", "copy-here", "clipboard-info", "clipboard-list", "help"]; // STRIACLIPBOARDLIST (SR9520): `clipboard-list` notes each clip on the clipboard (file tail); STRIACLIPBOARDNOTE (SR9501): `clipboard-info` notes what copy / cut put on the clipboard (file tail); STRIAPASTEHERE (SR9318): `copy-here [insert]` a copy of the selection at the playhead (timeline_core editor.rs tail); STRIAOPACITYKEYSFACE (SR9085): `opacity-key` / `opacity-unkey` are transport buttons (the point at the playhead); STRIAOPACITYFACE (SR898): `opacity-` / `opacity+` step the selection's opacity 10 % (file tail); NLEFACEEXPORT (SR694): `export [<dir>] [h264|png|i420|y4m|raw]` off the face's thread (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` cycle the selected transition (file tail); NLE5DEXPORTRANGE (SR717): `in` / `out` mark the export range (file tail); NLE3ESLIPFACE (SR737): one-frame slip / slide (file tail); NLE5DKEYSHELPBUTTON (SR765): help (file tail); STRIACOPYPASTE (SR854): copy / cut / paste of the selection at the playhead (timeline_core editor.rs); STRIAPASTEINSERT (SR896): paste-insert / paste-over (timeline_core editor.rs); STRIACLIPDUP (SR9202): dup / dup-ripple lay the set's copies after its last clip (timeline_core editor.rs)
+pub const VERBS: [&str; 41] = ["play", "prev", "next", "split", "delete", "undo", "redo", "zoom-", "zoom+", "[", "]", "{", "}", "lift", "size", "save", "export", "in", "out", "kind", "ease", "slip-", "slip+", "slide-", "slide+", "opacity-", "opacity+", "opacity-key", "opacity-unkey", "copy", "cut", "paste", "paste-insert", "paste-over", "dup", "dup-ripple", "copy-here", "clipboard-info", "clipboard-list", "paste-info", "help"]; // STRIAPASTEINFO (SR9535): `paste-info` notes what a paste would do now (file tail); STRIACLIPBOARDLIST (SR9520): `clipboard-list` notes each clip on the clipboard (file tail); STRIACLIPBOARDNOTE (SR9501): `clipboard-info` notes what copy / cut put on the clipboard (file tail); STRIAPASTEHERE (SR9318): `copy-here [insert]` a copy of the selection at the playhead (timeline_core editor.rs tail); STRIAOPACITYKEYSFACE (SR9085): `opacity-key` / `opacity-unkey` are transport buttons (the point at the playhead); STRIAOPACITYFACE (SR898): `opacity-` / `opacity+` step the selection's opacity 10 % (file tail); NLEFACEEXPORT (SR694): `export [<dir>] [h264|png|i420|y4m|raw]` off the face's thread (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` cycle the selected transition (file tail); NLE5DEXPORTRANGE (SR717): `in` / `out` mark the export range (file tail); NLE3ESLIPFACE (SR737): one-frame slip / slide (file tail); NLE5DKEYSHELPBUTTON (SR765): help (file tail); STRIACOPYPASTE (SR854): copy / cut / paste of the selection at the playhead (timeline_core editor.rs); STRIAPASTEINSERT (SR896): paste-insert / paste-over (timeline_core editor.rs); STRIACLIPDUP (SR9202): dup / dup-ripple lay the set's copies after its last clip (timeline_core editor.rs)
 
 /// One editor window's model: the state, the media, the canvas size and pixel order, the transport.
 pub struct Face {
@@ -237,7 +237,7 @@ impl Face {
     }
     /// A transport verb ([`VERBS`]); false for any other word.
     pub fn verb(&mut self, v: &str) -> bool {
-        if let Some(r) = self.clipboard_list_word(v) { return r; } if let Some(r) = self.clipboard_note_word(v) { return r; } if let Some(r) = self.opacity_key_word(v) { return r; } if let Some(r) = self.opacity_word(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } // STRIACLIPBOARDLIST (SR9520): the clipboard-list note (file tail); STRIACLIPBOARDNOTE (SR9501): the clipboard-info note (file tail); STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` and their note (file tail); STRIAOPACITYFACE (SR898): the opacity step words name the percent (file tail); NLEHOSTSAVE (SR677): the save verb (file tail)
+        if let Some(r) = self.paste_info_word(v) { return r; } if let Some(r) = self.clipboard_list_word(v) { return r; } if let Some(r) = self.clipboard_note_word(v) { return r; } if let Some(r) = self.opacity_key_word(v) { return r; } if let Some(r) = self.opacity_word(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } // STRIAPASTEINFO (SR9535): the paste-info note (file tail); STRIACLIPBOARDLIST (SR9520): the clipboard-list note (file tail); STRIACLIPBOARDNOTE (SR9501): the clipboard-info note (file tail); STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` and their note (file tail); STRIAOPACITYFACE (SR898): the opacity step words name the percent (file tail); NLEHOSTSAVE (SR677): the save verb (file tail)
         let r = match v {
             "play" => {
                 self.playing = !self.playing;
@@ -3284,5 +3284,53 @@ impl Face {
         self.last_error = None;
         self.note = Some(note);
         Some(true)
+    }
+}
+
+// ---- STRIAPASTEINFO (LEDGER SR9535): the paste-info word's note (named tail block) ----
+// NLE-PASTE-INFO. `paste-info` (a VERBS word, the `Paste ?` button) says what `paste` would do NOW without doing it: it
+// runs THE paste fn `EditorState::paste` on a clone of the face's editor state (never a second landing rule, never a
+// commit on the real state) and reads the landing back from the clone's pub `set` and `timeline`: the count, the first
+// landing tick (SR9501's `clipboard_len`, timecode or tick) and the tracks (SR9501's ONE label fn `clipboard_track`).
+// A refusal is a note (`paste would refuse: <the error's own text>`), not a refused word. A view word: no undo step, not
+// dirty; the real timeline, playhead, selection and clipboard untouched. Owed: NLE-PASTE-INFO-MODES, NLE-PASTE-INFO-KERNEL.
+
+impl Face {
+    /// STRIAPASTEINFO: the `paste-info` word's note; `None` for any other word.
+    fn paste_info_word(&mut self, v: &str) -> Option<bool> {
+        if v != "paste-info" {
+            return None;
+        }
+        let note = if self.state.clipboard.is_empty() {
+            String::from("paste-info: the clipboard is empty")
+        } else {
+            let mut s = self.state.clone();
+            match s.paste() {
+                Ok(()) => {
+                    let tl = &s.timeline;
+                    let n = s.set.len();
+                    let first = s.set.iter().filter_map(|&(t, i)| tl.tracks.get(t).and_then(|tr| tr.clips.get(i)).map(|c| c.at)).min().unwrap_or(s.playhead);
+                    let mut idx: Vec<usize> = s.set.iter().map(|e| e.0).collect();
+                    idx.sort_unstable();
+                    idx.dedup();
+                    let labels: Vec<String> = idx.iter().map(|&t| tl.tracks.get(t).map_or_else(|| String::from("?"), |tr| clipboard_track(tl, t, tr.kind))).collect();
+                    format!("paste-info: {n} {} would land at {} on {}", if n == 1 { "clip" } else { "clips" }, clipboard_len(tl, first), and_join(&labels))
+                }
+                Err(e) => format!("paste-info: paste would refuse: {e}"),
+            }
+        };
+        self.last_error = None;
+        self.note = Some(note);
+        Some(true)
+    }
+}
+
+/// STRIAPASTEINFO: words joined as the message row lists them: `A`, `A and B`, `A, B and C`. The fold's other caller is
+/// `clipboard_note_word` (SR9501), whose inline join this is.
+fn and_join(v: &[String]) -> String {
+    match v.split_last() {
+        Some((last, [])) => last.clone(),
+        Some((last, rest)) => format!("{} and {last}", rest.join(", ")),
+        None => String::new(),
     }
 }

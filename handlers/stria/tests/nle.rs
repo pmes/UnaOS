@@ -4356,3 +4356,47 @@ fn striaclipboardlist_face_note() {
     assert_eq!(face.note, Some(format!("clipboard-list: 8 clips: {six}, and 2 more")));
     println!("striaclipboardlist: empty, 1 clip, 2 clips, 8 clips listing six and 2 more");
 }
+
+// ---- STRIAPASTEINFO (LEDGER SR9535): the paste-info word's note (named tail block) ----
+
+/// `paste-info` is a VERBS word before `help` (by position); through `Face::verb` it notes an empty clipboard, a paste
+/// that would refuse (the error's own text) and where a paste would land, and edits nothing each time.
+#[test]
+fn striapasteinfo_face_note() {
+    let c = VERBS.iter().position(|w| *w == "paste-info").expect("paste-info");
+    assert!(c < VERBS.iter().position(|w| *w == "help").expect("help"));
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl.clone(), src);
+    let snap = |f: &Face| (f.state.timeline.clone(), f.state.playhead, f.state.set.clone(), f.state.selection, f.state.clipboard.clone(), f.state.undo_depth());
+    let mut before = snap(&face);
+    assert!(face.verb("paste-info"));
+    assert_eq!((face.note.clone(), face.last_error.clone()), (Some("paste-info: the clipboard is empty".to_string()), None));
+    assert_eq!(snap(&face), before);
+    face.state.select(0, 0).unwrap();
+    assert!(face.verb("copy"));
+    before = snap(&face);
+    assert!(face.verb("paste-info"));
+    assert_eq!(face.note.as_deref(), Some("paste-info: paste would refuse: clips overlap"));
+    assert_eq!((snap(&face), face.last_error.clone()), (before.clone(), None));
+    face.state.select_add(1, 0).unwrap();
+    assert!(face.verb("copy"));
+    before = snap(&face);
+    assert!(face.verb("paste-info"));
+    assert_eq!(face.note.as_deref(), Some("paste-info: paste would refuse: no such track"), "the primary on A1 anchors the lowest copied track there");
+    assert_eq!((snap(&face), face.last_error.clone()), (before.clone(), None));
+    face.state.select(0, 0).unwrap();
+    face.state.seek(35);
+    before = snap(&face);
+    assert!(face.verb("paste-info"));
+    assert_eq!(face.note.as_deref(), Some("paste-info: 2 clips would land at 00:00:01:10 on V1 and A1"));
+    assert_eq!((snap(&face), face.last_error.clone()), (before.clone(), None));
+    face.state.select(0, 0).unwrap();
+    assert!(face.verb("copy"));
+    face.state.seek(35);
+    before = snap(&face);
+    assert!(face.verb("paste-info"));
+    assert_eq!(face.note.as_deref(), Some("paste-info: 1 clip would land at 00:00:01:10 on V1"));
+    assert_eq!((snap(&face), face.last_error.clone()), (before, None));
+    assert!(!face.dirty(), "a view word");
+    println!("striapasteinfo: empty, refuse clips overlap, refuse no such track, 2 clips on V1 and A1, 1 clip on V1");
+}
