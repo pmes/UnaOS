@@ -68,7 +68,7 @@ struct Cli {
 /// SURFACEID (SR332): the second Surface of `--two-surfaces` (no painter: a press on it must not reach the editor).
 const AUX_SURFACE: &str = "stria.nle.aux";
 
-const USAGE: &str = "usage: stria-view <edl> [--fps N] --src REEL=<media|dir/frame_%04d.png> ... | --synth  [--size WxH] [--do SCRIPT] [--out shot.rgba] [--labels] [--two-surfaces | --split [--bin]] [--mute] [--presets] [--keys MAP] [--peak-cache | --no-peak-cache] [--keys FILE] [--keys-dump] [--served]  (SCRIPT: verbs, at:T:ROW, ruler:T, press:X:Y, move:X:Y, release, key:NAME, wheel:N, marquee:X0:Y0:X1:Y1, shift:TOKEN, alt:TOKEN, transition:T:I, meters, tick:N, wait[:KIND[:TICKS]], aux:TOKEN, bin:ROW, freeze:LEN, freeze-all:LEN, title:TEXT, retitle:TEXT, binsize:W:H, binwheel:N, source:REEL, binload:ROW)"; // STRIAWITNESSWAIT (SR9222): wait[:export|proxy|normalize|loudness|thumbs]; STRIAWITNESSWAITMORE (SR9237): `--served`, and a wait bound of TICKS (digits, at least 1; default 3000)
+const USAGE: &str = "usage: stria-view <edl> [--fps N] --src REEL=<media|dir/frame_%04d.png> ... | --synth  [--size WxH] [--do SCRIPT] [--out shot.rgba] [--labels] [--two-surfaces | --split [--bin]] [--mute] [--presets] [--keys MAP] [--peak-cache | --no-peak-cache] [--keys FILE] [--keys-dump] [--served]  (SCRIPT: verbs, at:T:ROW, ruler:T, press:X:Y, move:X:Y, release, key:NAME, wheel:N, marquee:X0:Y0:X1:Y1, shift:TOKEN, alt:TOKEN, transition:T:I, meters, tick:N, wait[:KIND[:TICKS]], watch, aux:TOKEN, bin:ROW, freeze:LEN, freeze-all:LEN, title:TEXT, retitle:TEXT, binsize:W:H, binwheel:N, source:REEL, binload:ROW)"; // STRIAWITNESSWAIT (SR9222): wait[:export|proxy|normalize|loudness|thumbs]; STRIAWITNESSWAITMORE (SR9237): `--served`, and a wait bound of TICKS (digits, at least 1; default 3000); STRIAWITNESSWATCH (SR9255): `watch`, one idle reel-watch pass
 
 fn die(msg: String) -> ! {
     eprintln!("stria-view: {msg}");
@@ -234,7 +234,7 @@ fn drive_on(face: &mut Face, script: &str, surfaces: Option<(u32, u32)>, presses
     let mut errors = Vec::new();
     for tok in script.split(',').filter(|t| !t.is_empty()) {
         let (tok, aux) = match tok.strip_prefix("aux:") { Some(rest) => (rest, true), None => (tok, false) };
-        match if tok == "meters" { face.feed_meters(face.state.playhead, 1); Some(Vec::new()) } else { tick_token(face, tok).or_else(|| recent_token(tok)).or_else(|| bin_token(face, tok)).or_else(|| nudge_token(tok)).or_else(|| binmore_token(face, tok)).or_else(|| binthree_token(face, tok)).or_else(|| source_token(face, tok)).or_else(|| wait_token(face, tok, &mut errors)).or_else(|| token(face, tok)).or_else(|| word_token(tok)) } { // STRIAINFOREELHOVERDELAY (SR789): `tick:<n>` steps the face clock n times (file tail); STRIAPROJECTBIN (SR885): `bin:<row>` clicks the bin (file tail); STRIANUDGEMORE (SR944): the nudge words (file tail); STRIAFREEZEMORE (SR970): `freeze:<len>` / `title:<text>` ... (file tail); STRIABINMORE (SR976): `binsize:<w>:<h>` / `binwheel:<n>` (file tail); STRIABINTHREE (SR9025): `binpress` / `binmove` / `binrelease` (file tail); STRIASOURCEVIEWER (SR9045): `source:<reel>` / `binload:<row>` (file tail); STRIAWITNESSWAIT (SR9222): `wait[:<kind>]` drives the face clock until that work ends (file tail)
+        match if tok == "meters" { face.feed_meters(face.state.playhead, 1); Some(Vec::new()) } else { tick_token(face, tok).or_else(|| recent_token(tok)).or_else(|| bin_token(face, tok)).or_else(|| nudge_token(tok)).or_else(|| binmore_token(face, tok)).or_else(|| binthree_token(face, tok)).or_else(|| source_token(face, tok)).or_else(|| wait_token(face, tok, &mut errors)).or_else(|| watch_token(face, tok, &mut errors)).or_else(|| token(face, tok)).or_else(|| word_token(tok)) } { // STRIAINFOREELHOVERDELAY (SR789): `tick:<n>` steps the face clock n times (file tail); STRIAPROJECTBIN (SR885): `bin:<row>` clicks the bin (file tail); STRIANUDGEMORE (SR944): the nudge words (file tail); STRIAFREEZEMORE (SR970): `freeze:<len>` / `title:<text>` ... (file tail); STRIABINMORE (SR976): `binsize:<w>:<h>` / `binwheel:<n>` (file tail); STRIABINTHREE (SR9025): `binpress` / `binmove` / `binrelease` (file tail); STRIASOURCEVIEWER (SR9045): `source:<reel>` / `binload:<row>` (file tail); STRIAWITNESSWAIT (SR9222): `wait[:<kind>]` drives the face clock until that work ends (file tail); STRIAWITNESSWATCH (SR9255): `watch` runs one idle reel-watch pass now (file tail)
             Some(ms) => {
                 for mut m in ms {
                     if let (Some((editor, other)), Some(s)) = (surfaces, m.surface_mut()) {
@@ -4772,5 +4772,79 @@ mod striastatsmore_tests {
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!((stats_json(&face), face.state.undo_depth(), face.dirty()), (j.clone(), d0, false));
         println!("striastatsmore witness: {j}");
+// ---- STRIAWITNESSWATCH (LEDGER SR9255): the witness's watch token (named tail block) ----
+// `serve`'s 1 s arm runs the idle reel watch through `Face::watch_wake`; the witness had no token that reached that idle
+// pass (acting tokens scan through `Face::on`, but a script could not ask for a quiet-input scan). `watch` calls the SAME
+// fn once, now, with no sleep; the reload verdict (`Face.note`, `watch: A: reloaded <n> bytes`) goes into the witness's
+// message row (`errors`), a refusal through `last_error` as before. Every face is armed at open (`with_reel_paths`), so
+// the token needs no `--served`. Owed: NLE-WITNESS-WAIT-WATCH, NLE-WITNESS-NOTE-JSON.
+
+/// `watch`: one idle reel-watch pass ([`Face::watch_wake`], what `serve`'s 1 s arm calls); a pass that moved the note to
+/// a `watch:` line pushes it to `errors`. Any other token is `None` (so `watchx` stays a bad token).
+fn watch_token(face: &mut Face, tok: &str, errors: &mut Vec<String>) -> Option<Vec<SMessage>> {
+    if tok != "watch" {
+        return None;
+    }
+    if face.watch_wake() {
+        if let Some(n) = face.note.clone().filter(|n| n.starts_with("watch:")) {
+            errors.push(n);
+        }
+    }
+    Some(Vec::new())
+}
+
+#[cfg(test)]
+mod striawitnesswatch_tests {
+    use super::*;
+
+    /// A face over reel A's file (`with_reel_paths`, as `main` builds it), the file in a fresh dir beside the test binary.
+    fn watched_face(case: &str) -> (std::path::PathBuf, std::path::PathBuf, Face) {
+        let exe = std::env::current_exe().expect("the test binary");
+        let dir = exe.parent().expect("its directory").join(case);
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let pa = dir.join("A.mp4");
+        std::fs::write(&pa, stria::nle::synth_source(0, 50, 25)).unwrap();
+        let (tl, src) = nle_face::synth_fixture();
+        let f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false).with_reel_paths(vec![("A".into(), pa.clone())]);
+        (dir, pa, f)
+    }
+
+    /// STRIAWITNESSWATCH M3: `watch` over an unchanged reel is quiet; after A's file is rewritten, `watch` reloads it and
+    /// its verdict is the one message line; a second `watch` is quiet again.
+    #[test]
+    fn striawitnesswatch_watch_reloads() {
+        let (dir, pa, mut f) = watched_face("striawitnesswatch-reload");
+        assert!(drive(&mut f, "watch").is_empty());
+        std::fs::write(&pa, stria::nle::synth_source(5000, 60, 25)).unwrap();
+        let errors = drive(&mut f, "watch");
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert!(errors[0].starts_with("watch: A: reloaded "), "{errors:?}");
+        assert!(drive(&mut f, "watch").is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+        println!("striawitnesswatch reload: {errors:?}");
+    }
+
+    /// STRIAWITNESSWATCH M3: with no reel paths `watch` is accepted and quiet; `watchx` and `watch:1` stay bad tokens.
+    #[test]
+    fn striawitnesswatch_tokens() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        assert!(drive(&mut f, "watch").is_empty());
+        assert_eq!(drive(&mut f, "watchx"), vec!["bad token watchx".to_string()]);
+        assert_eq!(drive(&mut f, "watch:1"), vec!["bad token watch:1".to_string()]);
+    }
+
+    /// STRIAWITNESSWATCH M3: a served face (`serve_threads`, what `--served` calls) sees the rewrite through `watch`: the
+    /// reload, or the note that it reloads after the running job; either line names A.
+    #[test]
+    fn striawitnesswatch_served_watch() {
+        let (dir, pa, mut f) = watched_face("striawitnesswatch-served");
+        f.serve_threads();
+        std::fs::write(&pa, stria::nle::synth_source(5000, 60, 25)).unwrap();
+        let errors = drive(&mut f, "watch");
+        assert!(errors.iter().any(|e| e.starts_with("watch: A: ")), "{errors:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+        println!("striawitnesswatch served: {errors:?}");
     }
 }
