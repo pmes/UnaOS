@@ -237,7 +237,7 @@ impl Face {
     }
     /// A transport verb ([`VERBS`]); false for any other word.
     pub fn verb(&mut self, v: &str) -> bool {
-        if let Some(r) = self.opacity_key_word(v) { return r; } if let Some(r) = self.opacity_word(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } // STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` and their note (file tail); STRIAOPACITYFACE (SR898): the opacity step words name the percent (file tail); NLEHOSTSAVE (SR677): the save verb (file tail)
+        if let Some(r) = self.center_word(v) { return r; } if let Some(r) = self.opacity_key_word(v) { return r; } if let Some(r) = self.opacity_word(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } // STRIACLIPCENTERMORE (SR9346): `clip-center` and its note (file tail); STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` and their note (file tail); STRIAOPACITYFACE (SR898): the opacity step words name the percent (file tail); NLEHOSTSAVE (SR677): the save verb (file tail)
         let r = match v {
             "play" => {
                 self.playing = !self.playing;
@@ -3172,4 +3172,36 @@ impl Face {
         }
         Some(true)
     }
+}
+
+// ---- STRIACLIPCENTERMORE (LEDGER SR9346): the clip-center note (named tail block) ----
+// `clip-center` runs through timeline_core's ONE verb dispatch (`EditorState::center_selected`: a set moves whole by the
+// primary's delta through `move_set`, a single clip through `move_selected`, one commit); a success is the face note
+// `clip-center: <tc>` naming the primary clip's new start (already centered: its unchanged start); a refusal reads
+// `clip-center: <EditError>` in `last_error`, byte-identical to the fall-through of `Face::verb`.
+
+impl Face {
+    /// STRIACLIPCENTERMORE: the `clip-center` word through the one dispatch, its new start on the note; `None` for any
+    /// other word.
+    fn center_word(&mut self, v: &str) -> Option<bool> {
+        if v != "clip-center" {
+            return None;
+        }
+        match self.state.verb(v).unwrap_or(Err(EditError::Center)) {
+            Ok(()) => {
+                self.last_error = None;
+                if let Some(c) = self.state.selected() {
+                    self.note = Some(format!("clip-center: {}", center_tc(&self.state.timeline, c.at)));
+                }
+            }
+            Err(e) => self.last_error = Some(format!("{v}: {e}")),
+        }
+        Some(true)
+    }
+}
+
+/// STRIACLIPCENTERMORE: tick `t` as the message row words it: `HH:MM:SS:FF`, or the tick when the time base is not an
+/// integer fps. The fold swaps this for `timeline_core::editor::jump_tc` (SR9303), the same rule (owed NLE-CLIP-CENTER-TC).
+fn center_tc(tl: &Timeline, t: i64) -> String {
+    tl.fps().map_or_else(|| t.to_string(), |f| timeline_core::edl::timecode(t, f))
 }
