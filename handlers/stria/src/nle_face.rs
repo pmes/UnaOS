@@ -160,7 +160,7 @@ pub struct Face {
     pub last_error: Option<String>,
     /// The shuttle rate in frames per clock tick (J/K/L; 1 for play).
     pub rate: i64,
-    drag: Option<Drag>,
+    drag: Option<Drag>, drag_shown: DragShown, // STRIADRAGSHOWNCOST (SR9293): the drag's shown state, built once per change of the drag (file tail)
     pointer: Option<(f64, f64)>,
     /// The surface sends `BrowserButton` (its release then stands for `BrowserClick`).
     buttons: bool,
@@ -194,7 +194,7 @@ impl Face {
     /// `labels`: name the clips through the host font stack (off for a golden).
     pub fn new(state: EditorState, sources: Sources, canvas: (u32, u32), order: PixelOrder, labels: bool) -> Face {
         let labels = labels.then(|| TextStyle::new(&["sans"], 11.0));
-        Face { clean: state.timeline.clone(), doc_path: None, state, sources: std::sync::Arc::new(sources), export: None, canvas, order, playing: false, labels, still: None, last_error: None, rate: 1, drag: None, pointer: None, buttons: false, wheel: 0.0, view: None, trans_still: None, meters: MixMeters::default(), surface: None, split: None, play: PlayAudio::default(), help: false, hover_ticks: None, note: None }
+        Face { clean: state.timeline.clone(), doc_path: None, state, sources: std::sync::Arc::new(sources), export: None, canvas, order, playing: false, labels, still: None, last_error: None, rate: 1, drag: None, pointer: None, buttons: false, wheel: 0.0, view: None, trans_still: None, meters: MixMeters::default(), surface: None, split: None, play: PlayAudio::default(), help: false, hover_ticks: None, note: None, drag_shown: DragShown::default() }
     }
     /// The preview frame of the last [`Face::frame`].
     pub fn still(&self) -> Option<&Still> {
@@ -1583,10 +1583,10 @@ impl Face {
     /// tracks Surface's).
     pub fn paint_role(&mut self, role: Role) -> Vec<u8> {
         let l = self.layout_for(role).with_message(self.labels.is_some()); // STRIAINFOREELSTRIP (SR747): the message row of its own (timeline_core view.rs tail)
-        let shown = self.drag.as_ref().and_then(|d| d.shown(&self.state));
-        let st = shown.as_ref().unwrap_or(&self.state);
+        drag_shown(&mut self.drag_shown, self.drag.as_ref(), &self.state); let shown = self.drag_shown.state(); // STRIADRAGSHOWNCOST (SR9293): the one slot, rebuilt once per change of the drag, read shared (file tail)
+        let st = shown.unwrap_or(&self.state);
         if role != Role::Tracks && !self.play.take_still(&mut self.still, st.playhead, shown.is_none()) { // NLEPLAYAUDIO (SR676): a played tick's paint shows its own render
-            self.still = match preview_in(preview_programme(&mut self.play.view, &mut self.play.views, &mut self.play.video, &mut self.play.video_views, &self.state, self.drag.as_ref().zip(shown.as_ref())), &self.sources, st.playhead) { // STRIACLIPONKERNEL (SR9264): no drag: the one cached video-only playing view (file tail); STRIADRAGPREVIEWCOST (SR9282): a live drag too, one view per change of the drag
+            self.still = match preview_in(preview_programme(&mut self.play.view, &mut self.play.views, &mut self.play.video, &mut self.play.video_views, &self.state, self.drag.as_ref().zip(shown)), &self.sources, st.playhead) { // STRIACLIPONKERNEL (SR9264): no drag: the one cached video-only playing view (file tail); STRIADRAGPREVIEWCOST (SR9282): a live drag too, one view per change of the drag
                 Ok(s) => s,
                 Err(e) => {
                     self.last_error = Some(format!("preview: {e}"));
@@ -3249,4 +3249,54 @@ type DragKey = (Drag, Option<(usize, usize)>, Vec<(usize, usize)>);
 /// STRIADRAGPREVIEWCOST: the key of `d`'s preview over `st`: a pointer move that leaves the delta and the row is the same key.
 fn drag_key(d: &Drag, st: &EditorState) -> DragKey {
     (Drag { at: d.origin, guide: None, ..*d }, st.selection, st.set.clone())
+}
+
+// ---- STRIADRAGSHOWNCOST (LEDGER SR9293): the drag's shown state built once per change (named tail block) ----
+// `Drag::shown` clones the whole timeline and re-runs the drag's commit; the paint road called it on every paint of a
+// live drag (twice per split repaint). The face keeps the state it built in ONE slot beside the drag, keyed on the edit
+// count, SR9282's `drag_key` and, for a marquee only, its pointer (its commit reads the rectangle `drag_key` normalises).
+// Playhead and zoom are only copied (then clamped by `settle`'s seek) by `shown`, so each read refreshes them the same
+// way. The slot is dropped at the first paint with no drag. timeline_core `Drag::shown` is unchanged.
+
+/// STRIADRAGSHOWNCOST: the slot's key: the edits, the parent's [`drag_key`], a marquee's pointer.
+type ShownKey = (u64, DragKey, Option<(f64, f64)>);
+
+/// STRIADRAGSHOWNCOST: the cached shown state (`None` inside: the drag shows nothing) and how many times it was built.
+#[derive(Default)]
+struct DragShown {
+    slot: Option<(ShownKey, Option<EditorState>)>,
+    builds: u64,
+}
+
+/// STRIADRAGSHOWNCOST: bring the slot to `drag`'s shown state over `st` (read by [`DragShown::state`]): built only when
+/// the key moves, its playhead and zoom refreshed from `st` on every call; no drag drops the slot. The update and the
+/// read are two calls so the paint holds only a SHARED borrow of the slot (its `&self` painters run while it is held).
+fn drag_shown(c: &mut DragShown, drag: Option<&Drag>, st: &EditorState) {
+    let Some(d) = drag else {
+        c.slot = None;
+        return;
+    };
+    let key: ShownKey = (st.edits(), drag_key(d, st), (d.kind == DragKind::Marquee).then_some(d.at));
+    if c.slot.as_ref().map(|s| &s.0) != Some(&key) {
+        c.slot = Some((key, d.shown(st)));
+        c.builds += 1;
+    }
+    if let Some(s) = c.slot.as_mut().and_then(|s| s.1.as_mut()) {
+        s.zoom = st.zoom;
+        s.seek(st.playhead);
+    }
+}
+
+impl DragShown {
+    /// STRIADRAGSHOWNCOST: the shown state [`drag_shown`] last brought the slot to (`None`: no drag, or it shows nothing).
+    fn state(&self) -> Option<&EditorState> {
+        self.slot.as_ref().and_then(|s| s.1.as_ref())
+    }
+}
+
+impl Face {
+    /// STRIADRAGSHOWNCOST: how many times the paint built the live drag's shown state.
+    pub fn shown_builds(&self) -> u64 {
+        self.drag_shown.builds
+    }
 }
