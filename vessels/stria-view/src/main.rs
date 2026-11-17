@@ -185,7 +185,7 @@ fn token(face: &Face, tok: &str) -> Option<Vec<SMessage>> {
         }
         ["wheel", n] => SMessage::BrowserScroll(0.0, -nle_face::WHEEL_STEP * px(n)?, 0),
         [v] if nle_face::VERBS.contains(v) => SMessage::Input { target: SURFACE.into(), text: v.to_string() },
-        [w @ ("kind" | "ease" | "clip-pick"), arg] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {arg}") }, // NLETRANSITIONFACE (SR691): `kind:W007`, `ease:in`; STRIACLIPPICK (SR9509): `clip-pick:<n>`
+        [w @ ("kind" | "ease" | "clip-pick" | "clip-list"), arg] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {arg}") }, // NLETRANSITIONFACE (SR691): `kind:W007`, `ease:in`; STRIACLIPPICK (SR9509): `clip-pick:<n>`; STRIACLIPLISTALL (SR9582): `clip-list:all`
         ["help"] => SMessage::Input { target: SURFACE.into(), text: "help".into() }, // NLE5DKEYSHELP (SR744) / NLE5DKEYSHELPBUTTON (SR765): the keys help word and button
         _ => return None,
     };
@@ -1144,5 +1144,22 @@ mod striaclippickrow_tests {
         let errors = drive(&mut f, "clip-pick:2,clip-pick:down");
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!((f.state.selection, f.state.undo_depth(), f.dirty()), (Some((1, 1)), 0, false), "a view word");
+    }
+}
+
+// ---- STRIACLIPLISTALL (LEDGER SR9582): `clip-list:all` through `--do` (named tail block) ----
+#[cfg(test)]
+mod striacliplistall_tests {
+    use super::*;
+
+    /// `--do clip-list:all` reaches the all note through the arg arm with no error and no undo step.
+    #[test]
+    fn striacliplistall_do_all() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let errors = drive(&mut f, "clip-list:all");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert!(f.note.as_deref().is_some_and(|n| n.starts_with("clip-list all: 6 clips: V1: [A")), "{:?}", f.note);
+        assert_eq!((f.state.undo_depth(), f.dirty(), f.state.selection), (0, false, None), "a view word");
     }
 }

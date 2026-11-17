@@ -3218,7 +3218,7 @@ fn clip_info_reel(tl: &Timeline, c: Clip) -> &str {
 impl Face {
     /// STRIACLIPLIST: the `clip-list` word, the clips around the playhead on the note; `None` for any other word.
     fn clip_list_word(&mut self, v: &str) -> Option<bool> {
-        if v != "clip-list" {
+        let arg: Vec<&str> = v.split_ascii_whitespace().collect(); if arg.len() > 1 && arg[0] == "clip-list" { return Some(self.clip_list_all(&arg[1..])); } if v != "clip-list" { // STRIACLIPLISTALL (SR9582): `clip-list <arg>` to the all note (file tail)
             return None;
         }
         let tl = &self.state.timeline;
@@ -3236,17 +3236,17 @@ impl Face {
             let ph = self.state.playhead;
             let under = tl.clip_at(t, ph);
             let centre = under.or_else(|| clips.iter().position(|c| c.at > ph)).unwrap_or(n - 1);
-            let start = if n > 5 { centre.saturating_sub(2).min(n - 5) } else { 0 };
-            let end = (start + 5).min(n);
+            let start = if n > CLIP_LIST_CAP { centre.saturating_sub(2).min(n - CLIP_LIST_CAP) } else { 0 }; // STRIACLIPLISTALL (SR9582): the one cap (file tail)
+            let end = (start + CLIP_LIST_CAP).min(n); // STRIACLIPLISTALL (SR9582): the one cap (file tail)
             let items: Vec<String> = (start..end)
                 .map(|i| {
-                    let e = format!("{} {}", clip_info_reel(tl, clips[i]), clip_info_time(tl, clips[i].at));
-                    if under == Some(i) { format!("[{e}]") } else { e }
+                    let e = clip_list_item(tl, clips[i], under == Some(i)); // STRIACLIPLISTALL (SR9582): the item wording lifted into one fn (file tail)
+                    e
                 })
                 .collect();
             let before = if start > 0 { ".. " } else { "" };
             let after = if end < n { " .." } else { "" };
-            let count = if n > 5 { format!("; {n} clip{}", if n == 1 { "" } else { "s" }) } else { String::new() };
+            let count = if n > CLIP_LIST_CAP { format!("; {n} clip{}", if n == 1 { "" } else { "s" }) } else { String::new() }; // STRIACLIPLISTALL (SR9582): the one cap (file tail)
             format!("clip-list: {label}: {before}{}{after}{count}", items.join(", "))
         };
         self.last_error = None;
@@ -3382,6 +3382,65 @@ impl Face {
         }
         let tl = &self.state.timeline;
         let note = clip_info_note(tl, "clip-pick", u, tl.tracks[u].clips[i]);
+        self.last_error = None;
+        self.note = Some(note);
+        true
+    }
+}
+
+// ---- STRIACLIPLISTALL (LEDGER SR9582): clip-list all lists every track's clips (named tail block) ----
+// `clip-list all` notes the clips of EVERY track in track order under the head `clip-list all: <n> clips: `, each track
+// that has clips as `<label>: <items>` (empty tracks are skipped), tracks joined with `; `, each item worded by THE one
+// item fn `clip_list_item` the bare word's window also calls (`<reel> <time>`, in square brackets when under the
+// playhead, `Timeline::clip_at`). ONE cap, `CLIP_LIST_CAP` (the bare word's window reads it too), across all tracks;
+// clips left out end the note with the parent's ` ..`. No clip on any track notes `clip-list all: no clip`; no track
+// refuses `clip-list: no such track`; any other argument refuses `clip-list: '<arg>' is not all`. The bare word's notes
+// are unchanged. A view word: no commit, undo, dirty, playhead, selection and marks untouched. Owed NLE-CLIP-LIST-ALL-KERNEL.
+
+/// STRIACLIPLISTALL: the most clips one `clip-list` note names (the bare window and the all note).
+const CLIP_LIST_CAP: usize = 5;
+
+/// STRIACLIPLISTALL: one listed clip, `<reel> <time>`, in square brackets when `under` the playhead.
+fn clip_list_item(tl: &Timeline, c: Clip, under: bool) -> String {
+    let e = format!("{} {}", clip_info_reel(tl, c), clip_info_time(tl, c.at));
+    if under { format!("[{e}]") } else { e }
+}
+
+impl Face {
+    /// STRIACLIPLISTALL: `clip-list <arg>`: `all` notes every track's clips under the one cap; always handled (true).
+    fn clip_list_all(&mut self, arg: &[&str]) -> bool {
+        if !matches!(arg, ["all"]) {
+            self.last_error = Some(format!("clip-list: '{}' is not all", arg.join(" ")));
+            return true;
+        }
+        let tl = &self.state.timeline;
+        if tl.tracks.is_empty() {
+            self.last_error = Some("clip-list: no such track".into());
+            return true;
+        }
+        let total: usize = tl.tracks.iter().map(|tr| tr.clips.len()).sum();
+        let note = if total == 0 {
+            "clip-list all: no clip".to_string()
+        } else {
+            let ph = self.state.playhead;
+            let mut left = CLIP_LIST_CAP;
+            let mut parts: Vec<String> = Vec::new();
+            for (t, tr) in tl.tracks.iter().enumerate() {
+                if tr.clips.is_empty() {
+                    continue;
+                }
+                if left == 0 {
+                    break;
+                }
+                let under = tl.clip_at(t, ph);
+                let k = tr.clips.len().min(left);
+                left -= k;
+                let items: Vec<String> = (0..k).map(|i| clip_list_item(tl, tr.clips[i], under == Some(i))).collect();
+                parts.push(format!("{}: {}", clip_info_track(tl, t), items.join(", ")));
+            }
+            let after = if total > CLIP_LIST_CAP { " .." } else { "" };
+            format!("clip-list all: {total} clip{}: {}{after}", if total == 1 { "" } else { "s" }, parts.join("; "))
+        };
         self.last_error = None;
         self.note = Some(note);
         true
