@@ -513,6 +513,7 @@ pub const KEYS: &[(&str, &str)] = &[
     ("Alt+a", "play-around"), // STRIAPLAYAROUNDMORE (SR9294): Alt+A (GTK's name; no text with Alt) plays around the playhead
     ("Ctrl+Alt+Shift+Left", "swap-prev sync"), ("Ctrl+Alt+Shift+Right", "swap-next sync"), // STRIASWAPSYNCKEYS (SR9297): GTK's Ctrl+Alt+Shift arrow chords fire the sync swap words through `Face::verb` (`swap_sync_key`, file tail)
     ("Alt+g", "gap-next"), ("Alt+Shift+G", "gap-prev"), ("Ctrl+Alt+g", "gap-close"), // STRIAGAPWORDSKEYS (SR9307): GTK chords for the gap words (file tail)
+    ("Ctrl+Alt+minus", "rows-"), ("Ctrl+Alt+equal", "rows+"), ("Ctrl+Alt+0", "rows0"), // STRIATRACKHEIGHTMORE (SR9308): the row height chords send SR9290's view words through `Face::verb`
     ("?", "help"), // NLE5DKEYSHELP (SR744): `?` (Shift+/, text) shows the keys help over the timeline band (file tail)
     ("E", "export-skip"), // STRIAEXPORTQUEUELIST (SR932): Shift+e (text, both faces) skips the running export through the `export-skip` word; STRIAUNDOJUMP (SR934): `h` lists the undo history
     ("Shift+Escape", "export-skip"), // STRIAEXPORTQUEUETHREE (SR9042): GTK's Shift+Esc skips the running export (AppKit drops Escape; `E` is its key)
@@ -2628,6 +2629,7 @@ fn slipslide_word(v: &str) -> Option<String> { timeline_core::editor::slipslide_
 // Owed: NLE5D-KEYS-HELP-KERNEL (the kernel Player paints the same table from EDIT_KEYS), NLE5D-KEYS-HELP-BUTTON (a `?` button).
 
     ("gap-next", "playhead to the next gap"), ("gap-prev", "playhead to the previous gap"), ("gap-close", "close the gap under the playhead"), // STRIAGAPWORDSKEYS (SR9307)
+    ("rows-", "shorter track rows"), ("rows+", "taller track rows"), ("rows0", "track rows at the default height"), // STRIATRACKHEIGHTMORE (SR9308)
 pub use timeline_core::editor::{HELP, help_phrase}; // STRIAKHELP (SR9128): the phrases and their lookup live in timeline_core, the one table the kernel Player reads too (file tail)
 /// NLE5DKEYSHELP (SR744): the help's inset from the band's top and left (px).
 const HELP_PAD: f32 = 4.0;
@@ -16309,5 +16311,41 @@ impl Face {
             Err(e) => self.last_error = Some(format!("{v}: {e}")),
         }
         Some(true)
+
+// ---- STRIATRACKHEIGHTMORE (LEDGER SR9308): the row height chords (named tail block) ----
+// `Ctrl+Alt+minus` / `Ctrl+Alt+equal` / `Ctrl+Alt+0` (KEYS, GTK's chord names) send SR9290's `rows-` / `rows+` / `rows0`: VERBS
+// words, so `Face::key` hands them to `Face::verb` (view state only: no undo step, not dirty). The help names them (HELP).
+// The clip label's place on a short row is timeline_core view's `Layout::label_baseline`.
+
+#[cfg(test)]
+mod striatrackheightmore_tests {
+    use super::*;
+
+    /// The chords step 40 -> 64 (clamped) -> 24 (clamped) -> 40 with no undo step and no dirt; as text they are not taken;
+    /// each chord is in its word's help row with the word's phrase.
+    #[test]
+    fn striatrackheightmore_chords_step_the_rows() {
+        let (tl, src) = synth_fixture();
+        let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let key = |f: &mut Face, k: &str| f.on(&SMessage::BrowserKey(k.into()));
+        assert!(key(&mut f, "Ctrl+Alt+equal"));
+        assert!(key(&mut f, "Ctrl+Alt+equal"));
+        assert_eq!(f.row_h(), 64);
+        for _ in 0..3 {
+            assert!(key(&mut f, "Ctrl+Alt+minus"));
+        }
+        assert_eq!(f.row_h(), 24);
+        assert!(key(&mut f, "Ctrl+Alt+0"));
+        assert_eq!(f.row_h(), ROW_H);
+        assert!(!f.on(&SMessage::BrowserText("Ctrl+Alt+0".into())), "a named chord is read from BrowserKey only");
+        assert_eq!((f.state.undo_depth(), f.dirty(), f.last_error.take()), (0, false, None));
+        let rows = help_rows();
+        for (k, w) in [("Ctrl+Alt+minus", "rows-"), ("Ctrl+Alt+equal", "rows+"), ("Ctrl+Alt+0", "rows0")] {
+            assert!(KEYS.contains(&(k, w)), "{k}");
+            let row = rows.iter().find(|r| r.0.split(" / ").any(|x| x == k)).expect("a help row");
+            assert_eq!(row.1, help_phrase(w));
+            assert_ne!(row.1, w, "{w}: a phrase, not the word");
+        }
+        println!("striatrackheightmore: chords + + - - - 0 -> {} px, help rows named", f.row_h());
     }
 }
