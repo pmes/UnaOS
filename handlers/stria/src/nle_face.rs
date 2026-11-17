@@ -2597,40 +2597,11 @@ fn slipslide_word(v: &str) -> Option<String> { timeline_core::editor::slipslide_
 // its release (or click) dismisses; a key the face does not bind (a bare modifier, GTK's `Shift+question`) leaves it shown.
 // Owed: NLE5D-KEYS-HELP-KERNEL (the kernel Player paints the same table from EDIT_KEYS), NLE5D-KEYS-HELP-BUTTON (a `?` button).
 
-/// NLE5DKEYSHELP (SR744): each KEYS action as a person reads it.
-pub const HELP: &[(&str, &str)] = &[
-    ("shuttle-", "play backward (again: faster)"),
-    ("stop", "stop"),
-    ("shuttle+", "play forward (again: faster)"),
-    ("mark-in", "trim the clip's start to the playhead"),
-    ("mark-out", "trim the clip's end to the playhead"),
-    ("play", "play / pause"),
-    ("zoom+", "zoom in"),
-    ("zoom-", "zoom out"),
-    ("redo", "redo"),
-    ("delete", "delete the clip and close the gap"),
-    ("home", "go to the start"),
-    ("end", "go to the end"),
     ("cancel", "cancel the drag, the export or the loudness measure"),
-    ("undo", "undo"),
-    ("save", "save"),
-    ("nudge-", "move the selection one frame earlier"),
-    ("nudge+", "move the selection one frame later"),
     ("nudge-10", "move the selection 10 frames earlier"), // STRIANUDGE (SR855)
     ("nudge+10", "move the selection 10 frames later"),
     ("[", "clip start one frame earlier; a selected transition one frame shorter"), // STRIATRANSITIONMORE (SR956): the key's two roads (Face::transition_verb first)
     ("]", "clip start one frame later; a selected transition one frame longer"),
-    ("mark in", "export from the playhead"),
-    ("mark out", "export up to the playhead"),
-    ("mark clear", "export the whole timeline"),
-    ("slip-", "slip the clip one frame back"),
-    ("slip+", "slip the clip one frame on"),
-    ("slide-", "slide the clip one frame earlier"),
-    ("slide+", "slide the clip one frame later"),
-    ("slip-10", "slip the clip 10 frames back"), // NLE3ESLIPSTEP (SR752): the Ctrl / Cmd chords' SLIP_STEP words
-    ("slip+10", "slip the clip 10 frames on"),
-    ("slide-10", "slide the clip 10 frames earlier"),
-    ("slide+10", "slide the clip 10 frames later"),
     ("mark", "drop a marker at the playhead"), // STRIAMARKERS (SR835)
     ("roll-", "roll the cut one frame earlier"), ("roll+", "roll the cut one frame later"), ("roll-10", "roll the cut 10 frames earlier"), ("roll+10", "roll the cut 10 frames later"), // STRIAROLLKEYS (SR893)
     ("tc", "playhead readout: off / timecode / frames / seconds"), // STRIATCSET (SR908)
@@ -2641,10 +2612,6 @@ pub const HELP: &[(&str, &str)] = &[
     ("marker+", "go to the next marker"),
     ("cut-", "go to the previous clip edge"),
     ("cut+", "go to the next clip edge"),
-    ("insert", "insert the clip's source at the playhead"), // STRIAINSERTMARKSKEYS (SR924): the insert words' keys
-    ("overwrite", "overwrite at the playhead with the clip's source"),
-    ("insert-marked", "insert the clip's source into the in / out marks"),
-    ("overwrite-marked", "overwrite the in / out marks with the clip's source"),
     ("xfade", "put / take the selected audio clip's crossfade"), // STRIAXFADECURVEBUTTON (SR925)
     ("xfade-curve", "switch the crossfade's curve linear / equal"),
     ("gain-", "clip gain down one step"), ("gain+", "clip gain up one step"), ("track-gain-", "track gain down 1 dB"), ("track-gain+", "track gain up 1 dB"), ("mute", "mute / unmute the clip's track"), ("solo", "solo / unsolo the clip's track"), // STRIATRACKGAINKEYS (SR926)
@@ -2679,20 +2646,14 @@ pub const HELP: &[(&str, &str)] = &[
     ("enter", "type a face word (Return: do it, Escape: cancel)"),
     ("reverse", "play the clip backwards (again: forwards)"), // STRIAKREVERSE (SR9095)
     ("opacity-key", "opacity point at the playhead"), ("opacity-unkey", "remove the opacity point at the playhead"), // STRIAOPACITYDRAGPT (SR9113)
-    ("help", "show / hide this help"),
     ("export-skip", "skip the running export (the next waiting one starts)"), // STRIAEXPORTQUEUELIST (SR932): the `E` row // STRIAUNDOJUMP (SR934)
-];
+pub use timeline_core::editor::{HELP, help_phrase}; // STRIAKHELP (SR9128): the phrases and their lookup live in timeline_core, the one table the kernel Player reads too (file tail)
 /// NLE5DKEYSHELP (SR744): the help's inset from the band's top and left (px).
 const HELP_PAD: f32 = 4.0;
 /// NLE5DKEYSHELP (SR744): the gap between a row's keys and its phrase (px).
 const HELP_KEY_GAP: f32 = 12.0;
 /// NLE5DKEYSHELP (SR744): the gap between two columns (px).
 const HELP_COL_GAP: f32 = 16.0;
-
-/// The phrase for a KEYS action ([`HELP`]); the action word itself when it has none.
-pub fn help_phrase(act: &'static str) -> &'static str {
-    HELP.iter().find(|(a, _)| *a == act).map_or(act, |&(_, p)| p)
-}
 
 /// A KEYS name as the help shows it: `" "` is `Space`; an AppKit private-use key (U+F700..=U+F8FF) is not shown.
 fn key_label(k: &str) -> Option<&str> {

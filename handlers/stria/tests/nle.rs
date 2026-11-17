@@ -16144,4 +16144,26 @@ fn strianormalizepeakcancel_low_target_re_measures_onto_it() {
     assert!((got + 65.0).abs() < 0.1, "{got} LUFS for a -65 LUFS target");
     assert!(got <= -65.0 + 0.01, "never above the target");
     println!("strianormalizepeakcancel: {:.2} LUFS -> {got:.2} LUFS at gain {} cdB", r.lufs, face.state.selected().unwrap().gain_cdb);
+
+// ---- STRIAKHELP (LEDGER SR9128): the face's keys help reads timeline_core's one phrase table (named tail block) ----
+
+/// `stria::nle_face::HELP` is timeline_core's table (re-exported, no host copy), and every help row's phrase
+/// is `timeline_core::editor::help_phrase` of its KEYS action, the lookup the kernel Player's help rows call.
+#[test]
+fn striakhelp_face_help_is_timeline_cores() {
+    let face: &[(&str, &str)] = stria::nle_face::HELP;
+    let core: &[(&str, &str)] = timeline_core::editor::HELP;
+    assert_eq!(face, core, "the face's HELP is timeline_core's");
+    let rows = stria::nle_face::help_rows();
+    let mut acts: Vec<&'static str> = Vec::new();
+    for &(_, a) in stria::nle_face::KEYS {
+        if !acts.contains(&a) {
+            acts.push(a);
+        }
+    }
+    assert_eq!(rows.len(), acts.len());
+    for (row, a) in rows.iter().zip(&acts) {
+        assert_eq!(row.1, timeline_core::editor::help_phrase(a), "{a}");
+    }
+    println!("striakhelp: nle_face::HELP == timeline_core::editor::HELP; {} rows read help_phrase", rows.len());
 }

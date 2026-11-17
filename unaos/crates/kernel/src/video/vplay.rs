@@ -3490,15 +3490,15 @@ fn help_key(verb: &str) -> bool {
     false
 }
 
-/// The help's rows, one per verb in EDIT_KEYS order, then the help's own: `(its keys joined " / ", the verb)`; 0x7F shows
+/// The help's rows, one per verb in EDIT_KEYS order, then the help's own: `(its keys joined " / ", its phrase)` (STRIAKHELP SR9128: `timeline_core::editor::help_phrase`); 0x7F shows
 /// `Delete`, 0x08 `Backspace`, every other byte itself.
 pub fn help_rows() -> Vec<(String, &'static str)> {
     let mut rows: Vec<(String, &'static str)> = Vec::new();
     for (b, verb) in EDIT_KEYS.iter().copied().chain(core::iter::once((HELP_KEY, "help"))) {
-        let i = match rows.iter().position(|r| r.1 == verb) {
+        let i = match rows.iter().position(|r| r.1 == timeline_core::editor::help_phrase(verb)) { // STRIAKHELP (SR9128): rows keyed by the phrase, timeline_core's one table (file tail)
             Some(i) => i,
             None => {
-                rows.push((String::new(), verb));
+                rows.push((String::new(), timeline_core::editor::help_phrase(verb))); // STRIAKHELP (SR9128): the phrase, not the bare verb (file tail)
                 rows.len() - 1
             }
         };

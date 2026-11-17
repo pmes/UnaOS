@@ -6260,5 +6260,93 @@ mod striasourcescrub_tests {
         assert_eq!(st.source_seek(37), Ok(()));
         let line = st.source_line().unwrap();
         assert_eq!(line, alloc::format!("source A {}  in --  out --", st.source_tc(37)));
+
+// ---- STRIAKHELP (LEDGER SR9128): the keys help's phrases, one table both faces read (named tail block) ----
+// The keys help names each action in words a person reads. The table was stria nle_face.rs's own (SR744), a crate the
+// kernel does not link, so the Player's help (vplay.rs SR9043 `help_rows`) showed the bare verb word. It lives here now:
+// the host face re-exports [`HELP`] / [`help_phrase`] under its old names (its `help_rows`, SR941's `help_action`), and the
+// Player's `help_rows` reads [`help_phrase`] for its EDIT_KEYS verbs. Keyed by the word a key names (the host's KEYS
+// actions, the Player's EDIT_KEYS verbs: one character, one word on both faces); the phrases are distinct (SR941 inverts
+// the lookup). A word with no row shows itself. A new key's phrase is added HERE, never in a face.
+
+/// Each key's word as a person reads it: `(word, phrase)`.
+pub const HELP: &[(&str, &str)] = &[
+    ("shuttle-", "play backward (again: faster)"),
+    ("stop", "stop"),
+    ("shuttle+", "play forward (again: faster)"),
+    ("mark-in", "trim the clip's start to the playhead"),
+    ("mark-out", "trim the clip's end to the playhead"),
+    ("play", "play / pause"),
+    ("zoom+", "zoom in"),
+    ("zoom-", "zoom out"),
+    ("redo", "redo"),
+    ("delete", "delete the clip and close the gap"),
+    ("home", "go to the start"),
+    ("end", "go to the end"),
+    ("cancel", "cancel the drag or the export"),
+    ("undo", "undo"),
+    ("save", "save"),
+    ("nudge-", "move the selection one frame earlier"),
+    ("nudge+", "move the selection one frame later"),
+    ("[", "clip start one frame earlier"),
+    ("]", "clip start one frame later"),
+    ("mark in", "export from the playhead"),
+    ("mark out", "export up to the playhead"),
+    ("mark clear", "export the whole timeline"),
+    ("slip-", "slip the clip one frame back"),
+    ("slip+", "slip the clip one frame on"),
+    ("slide-", "slide the clip one frame earlier"),
+    ("slide+", "slide the clip one frame later"),
+    ("slip-10", "slip the clip 10 frames back"),
+    ("slip+10", "slip the clip 10 frames on"),
+    ("slide-10", "slide the clip 10 frames earlier"),
+    ("slide+10", "slide the clip 10 frames later"),
+    ("insert", "insert the clip's source at the playhead"),
+    ("overwrite", "overwrite at the playhead with the clip's source"),
+    ("insert-marked", "insert the clip's source into the in / out marks"),
+    ("overwrite-marked", "overwrite the in / out marks with the clip's source"),
+    ("help", "show / hide this help"),
+    ("split", "split the clip at the playhead"), // the Player's EDIT_KEYS words the host binds no key for
+    ("{", "clip end one frame earlier"),
+    ("}", "clip end one frame later"),
+    ("zoom0", "zoom to the default"),
+    ("size", "cycle the clip's size policy"),
+];
+
+/// The phrase for a key's word ([`HELP`]); the word itself when it has none.
+pub fn help_phrase(act: &'static str) -> &'static str {
+    HELP.iter().find(|(a, _)| *a == act).map_or(act, |&(_, p)| p)
+}
+
+#[cfg(test)]
+mod striakhelp_tests {
+    use super::*;
+
+    /// Every phrase is non-empty and no two are the same (the host inverts the lookup; the Player groups rows by phrase).
+    #[test]
+    fn striakhelp_phrases_non_empty_and_distinct() {
+        for (i, &(a, p)) in HELP.iter().enumerate() {
+            assert!(!p.is_empty(), "{a}: an empty phrase");
+            assert!(HELP[..i].iter().all(|&(b, q)| b != a && q != p), "{a}: a word or phrase twice");
+        }
+    }
+
+    /// A word with no row is its own phrase; a word with one reads its phrase.
+    #[test]
+    fn striakhelp_phrase_falls_back_to_the_word() {
+        assert_eq!(help_phrase("no-such-word"), "no-such-word");
+        assert_eq!(help_phrase("zoom+"), "zoom in");
+        assert_eq!(help_phrase("help"), "show / hide this help");
+    }
+
+    /// Every verb the kernel Player's EDIT_KEYS names (vplay.rs, listed here) has a row, so none falls back to its word.
+    #[test]
+    fn striakhelp_player_words_have_phrases() {
+        let player = ["split", "delete", "undo", "redo", "[", "]", "{", "}", "mark-in", "mark-out", "zoom+", "zoom-", "zoom0", "size", "insert", "overwrite", "insert-marked", "overwrite-marked", "help"];
+        for w in player {
+            assert!(HELP.iter().any(|&(a, _)| a == w), "{w}: no phrase");
+        }
+        assert_eq!(help_phrase("split"), "split the clip at the playhead");
+        assert_eq!(help_phrase("zoom0"), "zoom to the default");
     }
 }
