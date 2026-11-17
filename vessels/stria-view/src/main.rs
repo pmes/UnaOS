@@ -185,7 +185,7 @@ fn token(face: &Face, tok: &str) -> Option<Vec<SMessage>> {
         }
         ["wheel", n] => SMessage::BrowserScroll(0.0, -nle_face::WHEEL_STEP * px(n)?, 0),
         [v] if nle_face::VERBS.contains(v) => SMessage::Input { target: SURFACE.into(), text: v.to_string() },
-        [w @ ("kind" | "ease" | "opacity" | "opacity-key"), arg] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {arg}") }, // STRIAOPACITYKEYSFACE (SR9085): `opacity-key:40`; STRIAOPACITYFACE (SR898): `opacity:50`; NLETRANSITIONFACE (SR691): `kind:W007`, `ease:in`
+        [w @ ("kind" | "ease" | "opacity" | "opacity-key" | "doc-info"), arg] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {arg}") }, // STRIADOCINFOPATH (SR9475): `doc-info:path`; STRIAOPACITYKEYSFACE (SR9085): `opacity-key:40`; STRIAOPACITYFACE (SR898): `opacity:50`; NLETRANSITIONFACE (SR691): `kind:W007`, `ease:in`
         ["help"] => SMessage::Input { target: SURFACE.into(), text: "help".into() }, // NLE5DKEYSHELP (SR744) / NLE5DKEYSHELPBUTTON (SR765): the keys help word and button
         _ => return None,
     };
@@ -1104,10 +1104,29 @@ mod striadocinfo_tests {
         let (tl, src) = nle_face::synth_fixture();
         let mut face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
         assert!(drive(&mut face, "doc-info").is_empty());
-        assert_eq!(face.message_text().as_deref(), Some("doc-info: untitled, never saved"));
+        assert_eq!(face.message_text().as_deref(), Some("doc-info: untitled, never saved, 6 clips on 2 tracks, ends at 00:00:01:10"));
         assert!(drive(&mut face, "at:12:0,split,doc-info").is_empty());
-        assert_eq!(face.message_text().as_deref(), Some("doc-info: untitled, never saved"));
+        assert_eq!(face.message_text().as_deref(), Some("doc-info: untitled, never saved, 7 clips on 2 tracks, ends at 00:00:01:10"));
         assert_eq!((face.state.undo_depth(), face.state.redo_depth()), (1, 0));
         println!("striadocinfo: buttons {:?}", &ids[n - 3..]);
+    }
+}
+
+// ---- STRIADOCINFOPATH (LEDGER SR9475): the `doc-info:<arg>` token (named tail block) ----
+#[cfg(test)]
+mod striadocinfopath_tests {
+    use super::*;
+
+    /// `--do doc-info:path` on a pathless face notes `untitled, no path`; `doc-info:x` refuses by name; nothing moves.
+    #[test]
+    fn striadocinfopath_token() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
+        assert!(drive(&mut face, "doc-info:path").is_empty());
+        assert_eq!(face.message_text().as_deref(), Some("doc-info: untitled, no path"));
+        assert_eq!(drive(&mut face, "doc-info:x"), vec!["doc-info: 'x' is not path".to_string()]);
+        assert_eq!(face.state.timeline, tl);
+        assert_eq!((face.state.undo_depth(), face.state.redo_depth()), (0, 0));
+        println!("striadocinfopath: token carried");
     }
 }
