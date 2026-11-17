@@ -22725,4 +22725,25 @@ fn striaresetattrsnote_face_note() {
     assert!(face.last_error.take().is_some_and(|e| e.starts_with("reset-attrs: reset-attrs:")));
     assert_eq!(face.note, None);
     println!("striaresetattrsnote: the reset note on the note road; the refusal unchanged");
+
+// ---- STRIACLIPCENTER (LEDGER SR9323): `clip-center` on the face, its VERBS place and its refusal (named tail block) ----
+
+/// `clip-center` is the VERBS word right before `help`; on synth_fixture's A[23,33)@25 with the playhead at 28 the face's
+/// word moves it to 23 with no error as one undo step; with nothing selected the message line names `EditError::Center`.
+#[test]
+fn striaclipcenter_face_word_and_refusal() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, VERBS, synth_fixture};
+    assert_eq!(&VERBS[VERBS.len() - 2..], &["clip-center", "help"]);
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.select(0, 2).unwrap();
+    face.state.seek(28);
+    let d0 = face.state.undo_depth();
+    assert!(face.verb("clip-center"));
+    assert_eq!(face.last_error.take(), None);
+    assert_eq!((face.state.timeline.tracks[0].clips[2].at, face.state.undo_depth()), (23, d0 + 1));
+    face.state.deselect();
+    assert!(face.verb("clip-center"));
+    assert_eq!(face.last_error.take(), Some(format!("clip-center: {}", EditError::Center)));
+    println!("striaclipcenter: A@25 -> 23 at playhead 28; no selection -> {}", EditError::Center);
 }

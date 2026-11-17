@@ -469,6 +469,8 @@ pub enum EditError {
     MarkUnset, MarkEnd, // STRIAMARKSNUDGE (SR9312): a stepped mark that is not set; `marks-here` past the timeline's end
     /// STRIAGOTOREDO (SR9326): `goto-redo` with an empty redo stack.
     NoRedo,
+    /// STRIACLIPCENTER (SR9323): `clip-center` with no selected clip.
+    Center,
 }
 
 impl core::fmt::Display for EditError {
@@ -524,6 +526,7 @@ impl core::fmt::Display for EditError {
             EditError::Reset => "reset-attrs: select at least one clip (gain, fades, opacity)",
             EditError::MarkUnset => "that mark is not set", EditError::MarkEnd => "the marks would pass the timeline's end", // STRIAMARKSNUDGE (SR9312)
             EditError::NoRedo => "no edit to go to: the redo stack is empty",
+            EditError::Center => "clip-center needs a selected clip",
         })
     }
 }

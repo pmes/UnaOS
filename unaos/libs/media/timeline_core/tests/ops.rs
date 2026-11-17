@@ -7343,4 +7343,33 @@ fn striaresetattrsnote_note_names_families_and_count() {
     assert_eq!(tl.reset_attrs_note(&[(0, 0), (1, 0), (1, 1)], MatchAttrs::ALL), "reset-attrs: gain, fades, opacity on 3 clips");
     assert_eq!(EditorState::new(tl).reset_attrs_note("reset-attrs"), None, "nothing selected");
     println!("striaresetattrsnote: the reset note names the families and the count");
+// ---- STRIACLIPCENTER (LEDGER SR9323): the selected clip's middle to the playhead (named tail block) ----
+
+/// `clip-center` on V1's B[20,30)@10 with the playhead at 18 moves B to 13 (its middle 13 + 5 at 18) as ONE undo step; a
+/// second word moves nothing and commits nothing; at playhead 5 the move would overlap A and refuses by that name with
+/// the timeline unchanged; nothing selected refuses `EditError::Center`; undo restores B at 10.
+#[test]
+fn striaclipcenter_word_centers_the_selected_clip() {
+    use timeline_core::editor::EditorState;
+    let (tl, _, _) = base();
+    let mut st = EditorState::new(tl.clone());
+    st.select(0, 1).unwrap();
+    st.seek(18);
+    assert_eq!(st.verb("clip-center"), Some(Ok(())));
+    assert_eq!(st.undo_depth(), 1);
+    assert_eq!(st.timeline.tracks[0].clips[1].at, 13);
+    assert_eq!(st.selection, Some((0, 1)), "the selection follows the clip");
+    assert_eq!(st.verb("clip-center"), Some(Ok(())));
+    assert_eq!(st.undo_depth(), 1, "already centered: no commit");
+    let before = st.timeline.clone();
+    st.seek(5);
+    assert_eq!(st.verb("clip-center"), Some(Err(EditError::Overlap)));
+    assert_eq!(st.timeline, before);
+    st.deselect();
+    assert_eq!(st.verb("clip-center"), Some(Err(EditError::Center)));
+    assert_eq!(EditError::Center.to_string(), "clip-center needs a selected clip");
+    assert_eq!(st.verb("clip-center now"), None, "an extra word is not the word");
+    assert!(st.undo());
+    assert_eq!(st.timeline, tl);
+    println!("striaclipcenter: B@10 -> 13 at playhead 18; overlap and no selection refused");
 }
