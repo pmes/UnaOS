@@ -1907,7 +1907,7 @@ static EDIT: crate::sync::Mutex<Option<Edit>> = crate::sync::Mutex::new(None);
 /// to the playhead (the host face's meanings; Space and the arrows stay the Player's transport); NLE6KEYSLABELS (B968):
 /// `+` / `=` zoom in, `-` zoom out, `0` the default zoom (the host's `KEYS` + / = / -); KERNELSIZEKEY (rmbp-ledger B994):
 /// `f` the selected clip's reel's size policy (its fit), cycled (`size`: letterbox -> fill -> stretch -> adopt).
-const EDIT_KEYS: [(u8, &str); 44] = [ // STRIAXFADETHREE (SR9023): 18 -> 20, `c` / `C` the crossfade words (the host's own keys)
+const EDIT_KEYS: [(u8, &str); 46] = [ // STRIAXFADETHREE (SR9023): 18 -> 20, `c` / `C` the crossfade words (the host's own keys)
     (b's', "split"),
     (b'x', "delete"),
     (0x7F, "delete"),
@@ -1941,6 +1941,8 @@ const EDIT_KEYS: [(u8, &str); 44] = [ // STRIAXFADETHREE (SR9023): 18 -> 20, `c`
     (b'c', "xfade"), (b'C', "xfade-curve"), // STRIAXFADETHREE (SR9023): the host KEYS' c / C, `EditorState::verb` words (SR860 / SR925)
     (b'w', "insert"), (b'd', "overwrite"), (b'W', "insert-marked"), (b'D', "overwrite-marked"), // STRIAKINSERT (SR9062): the host KEYS' four insert words (file tail)
     (b'n', "snap"), // STRIAKSNAP (LEDGER SR9063): the host's `n` = `snap`, the Player's snap default flipped (file tail)
+    (b'_', "dur-"),
+    (b'*', "dur+"),
 ];
 
 /// The EDL job's open: a fresh EDL (or another path) seeds the Player's editor state; the same path keeps it (a restart
@@ -1996,7 +1998,7 @@ pub fn edit_key(path: &str, b: u8, ms: u64) -> Option<u64> {
         }
         let before = st.timeline.clone(); let gone = edit_track_gone(st, verb); // STRIAKTRACKADD (SR9007): the removal's note, read before the verb (file tail)
         match edit_verb_or_jump(st, verb) {
-            Some(Ok(())) if st.timeline != before => { edit_size_note(st, verb, at); edit_track_note(st; edit_audio_note(st, verb, at, gone) } verb, at) } // KERNELSIZEKEY (rmbp-ledger B994): the reel and its new size policy (file tail); STRIAKTRACKADD (SR9007): the track count and the removal's note (file tail); STRIAKTRACKGAIN (LEDGER SR9016): the clip / track gain line (file tail)
+            Some(Ok(())) if st.timeline != before => { { edit_dur_note(st, verb, at); edit_size_note(st, verb, at); edit_track_note(st; edit_audio_note(st } verb, at, gone) } verb, at) } // KERNELSIZEKEY (rmbp-ledger B994): the reel and its new size policy (file tail); STRIAKTRACKADD (SR9007): the track count and the removal's note (file tail); STRIAKTRACKGAIN (LEDGER SR9016): the clip / track gain line (file tail)
             Some(Ok(())) => {
                 serial_println!("[nle] edit {} at={} unchanged", verb, at);
                 return None;
@@ -3611,5 +3613,18 @@ fn scrub_in_flight() -> bool {
     match JOB.try_lock() {
         Some(g) => g.as_ref().is_some_and(|j| !j.eos && j.err.is_none()),
         None => true,
+// ---- STRIATRANSITIONKERNEL (LEDGER SR9057): `_` / `*` a transition's length (named tail block) ----
+// [`EDIT_KEYS`] `_` / `*` name timeline_core's `dur-` / `dur+` (`EditorState::verb`): [`edit_key`] has selected the shown
+// clip, so the key gives the transition on that clip's head cut one tick less / more through THE length op
+// (`set_transition_dur`, one commit); the save, the seek door and the `[nle] edit` line are the other keys'. Wire:
+// `[nle] edit <dur-|dur+> at=<tick> transition at=<cut> dur=<n>` before it. No head transition: the keys' `refused (<why>)` line.
+
+/// After `dur-` / `dur+` changed the timeline: the selected transition's cut and its new length.
+fn edit_dur_note(st: &timeline_core::editor::EditorState, verb: &str, at: i64) {
+    if verb != "dur-" && verb != "dur+" {
+        return;
+    }
+    if let Some(x) = st.selected_transition() {
+        serial_println!("[nle] edit {} at={} transition at={} dur={}", verb, at, x.at, x.dur);
     }
 }
