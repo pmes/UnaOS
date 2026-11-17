@@ -24297,4 +24297,38 @@ fn striamarkbetweenmarkers_face_marks_span_and_notes() {
     assert!(f.verb("mark-markers"));
     assert_eq!(f.note.as_deref(), Some("mark-markers: 00:00:00:20 .. 00:00:01:10"), "no next marker: the programme end");
     println!("striamarkbetweenmarkers: 12 -> 5 .. 20, 25 -> 20 .. 35; no marker refused");
+
+// ---- STRIAMARKEREDGEKEYS (LEDGER SR9377): GTK's Ctrl+Alt+Home / End send the marker edge words (named tail block) ----
+
+/// GTK's `Ctrl+Alt+Home` / `Ctrl+Alt+End` (a `BrowserKey`, never text) send SR9354's `marker-first` / `marker-last`
+/// through the VERBS road: the playhead to the first / last marker inside the programme, the message row names where it
+/// landed; no undo step, not dirty; each chord's help row carries its word's phrase.
+#[test]
+fn striamarkeredgekeys_chords_seek_the_marker_edges() {
+    let (tl, src) = synth_fixture();
+    let tl = tl.mark(12, "A").unwrap().mark(20, "B").unwrap().mark(50, "Late").unwrap();
+    let mut f = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    f.state.seek(30);
+    assert!(!f.on(&bandy::SMessage::BrowserText("Ctrl+Alt+Home".into())), "a chord is a key name, not text");
+    assert_eq!(f.state.playhead, 30);
+    assert!(f.on(&bandy::SMessage::BrowserKey("Ctrl+Alt+Home".into())));
+    assert_eq!(f.state.playhead, 12);
+    assert_eq!(f.last_error.take().as_deref(), Some("marker-first: A at 00:00:00:12"));
+    assert!(f.on(&bandy::SMessage::BrowserKey("Ctrl+Alt+End".into())));
+    assert_eq!(f.state.playhead, 20, "Late at 50 lies past the end (35)");
+    assert_eq!(f.last_error.take().as_deref(), Some("marker-last: B at 00:00:00:20"));
+    assert_eq!(f.state.timeline, tl);
+    assert_eq!(f.state.undo_depth(), 0, "a seek key is not an undo step");
+    assert!(!f.dirty(), "a seek key does not dirty the document");
+    let rows = help_rows();
+    for (k, w) in [("Ctrl+Alt+Home", "marker-first"), ("Ctrl+Alt+End", "marker-last")] {
+        assert!(KEYS.contains(&(k, w)), "{k} -> {w}");
+        assert!(VERBS.contains(&w), "{w} is a VERBS word");
+        let p = help_phrase(w);
+        assert!(!p.is_empty() && p != w, "{w}: a phrase, not the word");
+        assert!(HELP.iter().any(|(a, _)| *a == w));
+        let row = rows.iter().find(|r| r.0.split(" / ").any(|x| x == k)).expect("a help row");
+        assert_eq!(row.1, p);
+    }
+    println!("striamarkeredgekeys: Ctrl+Alt+Home 30 -> 12 (A), Ctrl+Alt+End -> 20 (B); help rows={}", rows.len());
 }
