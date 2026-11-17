@@ -17,7 +17,7 @@
 //! `--do`: comma-separated transport verbs (`stria::nle_face::VERBS`), `at:<tick>:<track>` (a click on that track at
 //! that tick) and `ruler:<tick>` (a click on the ruler); STRIAFREEZEMORE (SR970): `freeze:<len>`, `freeze-all:<len>`, `title:<text>`, `retitle:<text>` (the word, a space, everything after the first `:`); STRIAFREEZETHREE (SR9029): `title-style:<key=value ...>`. NLE2B (SR208), the gestures as a face sends them:
 //! `press:<x>:<y>` / `move:<x>:<y>` (surface pixels), `release` (at the last pointer: `BrowserButton` up + `BrowserClick`),
-//! `key:<name>` (as GTK sends it: `BrowserKey`, plus `BrowserText` for a one-character key; `key:space` types a space)
+//! `key:<name>` (as GTK sends it: `BrowserKey`, plus `BrowserText` for a one-character key; `key:space` types a space; a Ctrl / Meta chord on c, v or a is GTK's `BrowserCopy` / `BrowserPaste` / `BrowserSelectAll`, and `rawkey:<name>` is always the `BrowserKey`: STRIAWITNESSGTKKEYS SR9405)
 //! and `wheel:<n>` (n notches at the last pointer, n > 0 up = zoom in). The JSON line also carries `playing`, `rate`
 //! and the selected clip as `clip: "<at>:<src_in>:<src_out>"`. NLE2c (SR217): `shift:<token>` / `alt:<token>` set
 //! `MOD_SHIFT` / `MOD_ALT` in the `mods` of every press the token sends (NLE2-MODS SR306, as both faces send them: add to
@@ -68,7 +68,7 @@ struct Cli {
 /// SURFACEID (SR332): the second Surface of `--two-surfaces` (no painter: a press on it must not reach the editor).
 const AUX_SURFACE: &str = "stria.nle.aux";
 
-const USAGE: &str = "usage: stria-view <edl> [--fps N] --src REEL=<media|dir/frame_%04d.png> ... | --synth  [--size WxH] [--do SCRIPT] [--out shot.rgba] [--labels] [--two-surfaces | --split [--bin]] [--mute] [--presets] [--keys MAP] [--peak-cache | --no-peak-cache] [--keys FILE] [--keys-dump] [--served] [--clips]  (SCRIPT: verbs, at:T:ROW, ruler:T, press:X:Y, move:X:Y, release, key:NAME, wheel:N, marquee:X0:Y0:X1:Y1, shift:TOKEN, alt:TOKEN, transition:T:I, meters, tick:N, wait[:KIND[:TICKS]], watch, aux:TOKEN, bin:ROW, freeze:LEN, freeze-all:LEN, title:TEXT, retitle:TEXT, binsize:W:H, binwheel:N, source:REEL, binload:ROW)"; // STRIAWITNESSWAIT (SR9222): wait[:export|proxy|normalize|loudness|thumbs]; STRIAWITNESSWAITMORE (SR9237): `--served`, and a wait bound of TICKS (digits, at least 1; default 3000); STRIAWITNESSWATCH (SR9255): `watch`, one idle reel-watch pass
+const USAGE: &str = "usage: stria-view <edl> [--fps N] --src REEL=<media|dir/frame_%04d.png> ... | --synth  [--size WxH] [--do SCRIPT] [--out shot.rgba] [--labels] [--two-surfaces | --split [--bin]] [--mute] [--presets] [--keys MAP] [--peak-cache | --no-peak-cache] [--keys FILE] [--keys-dump] [--served] [--clips]  (SCRIPT: verbs, at:T:ROW, ruler:T, press:X:Y, move:X:Y, release, key:NAME, rawkey:NAME, wheel:N, marquee:X0:Y0:X1:Y1, shift:TOKEN, alt:TOKEN, transition:T:I, meters, tick:N, wait[:KIND[:TICKS]], watch, aux:TOKEN, bin:ROW, freeze:LEN, freeze-all:LEN, title:TEXT, retitle:TEXT, binsize:W:H, binwheel:N, source:REEL, binload:ROW)"; // STRIAWITNESSWAIT (SR9222): wait[:export|proxy|normalize|loudness|thumbs]; STRIAWITNESSWAITMORE (SR9237): `--served`, and a wait bound of TICKS (digits, at least 1; default 3000); STRIAWITNESSWATCH (SR9255): `watch`, one idle reel-watch pass
 
 fn die(msg: String) -> ! {
     eprintln!("stria-view: {msg}");
@@ -165,7 +165,7 @@ fn token(face: &Face, tok: &str) -> Option<Vec<SMessage>> {
     if matches!(tok, "key:Ctrl+a" | "key:Meta+a") {
         return Some(vec![SMessage::BrowserSelectAll]);
     } if let Some(m) = striapastekeys_token(tok) { return Some(m); } // STRIAPASTEKEYS (SR921): `key:Ctrl+c` / `key:Ctrl+v` (and Meta) are the BrowserCopy / BrowserPaste the surfaces send (file tail)
-    if let Some(name) = tok.strip_prefix("key:") {
+    if let Some(name) = tok.strip_prefix("key:").or_else(|| tok.strip_prefix("rawkey:")) {
         let (key, text) = if name == "space" { (name, " ") } else { (name, name) };
         let mut out = vec![SMessage::BrowserKey(key.to_string())];
         if text.chars().count() == 1 {
@@ -2176,12 +2176,12 @@ fn window_keys(c: &Cli) -> String {
 
 /// `key:Ctrl+c` / `key:Meta+c` is the `BrowserCopy` and `key:Ctrl+v` / `key:Meta+v` the `BrowserPaste` (an empty text:
 /// the face ignores it) both surfaces send for the chord; `None` for any other token (`key:Ctrl+x` and
-/// `key:Ctrl+Shift+V` go on as `BrowserKey`).
+/// `rawkey:` names go on as `BrowserKey`; the rest of GTK's rule: `striawitnessgtkkeys_chord`, file tail).
 fn striapastekeys_token(tok: &str) -> Option<Vec<SMessage>> {
     match tok {
         "key:Ctrl+c" | "key:Meta+c" => Some(vec![SMessage::BrowserCopy]),
         "key:Ctrl+v" | "key:Meta+v" => Some(vec![SMessage::BrowserPaste(String::new())]),
-        _ => None,
+        _ => tok.strip_prefix("key:").and_then(striawitnessgtkkeys_chord).map(|m| vec![m]), // STRIAWITNESSGTKKEYS (SR9405): any other Ctrl / Meta chord on c, v or a as GTK sends it (file tail)
     }
 }
 
@@ -2190,7 +2190,7 @@ mod striapastekeys_tests {
     use super::*;
 
     /// `--do at:12:0,key:Ctrl+c,ruler:35,key:Ctrl+v`: B copied off V1 through the copy chord, laid at tick 35 through the
-    /// paste chord (one undo step); then `ruler:12,key:Ctrl+Shift+V` pastes rippling V1.
+    /// paste chord (one undo step); then `ruler:12,rawkey:Ctrl+Shift+V` (the KEYS row itself) pastes rippling V1.
     #[test]
     fn striapastekeys_witness_chord_tokens() {
         let (tl, src) = nle_face::synth_fixture();
@@ -2205,7 +2205,7 @@ mod striapastekeys_tests {
         assert_eq!(face.state.timeline.tracks[1], tl0.tracks[1]);
         assert_eq!((face.state.undo_depth(), face.last_error.clone()), (1, None));
         let mut face = Face::new(EditorState::new(tl0.clone()), nle_face::synth_fixture().1, (320, 160), PixelOrder::Rgba, false);
-        let errors = drive(&mut face, "at:12:0,key:Ctrl+c,ruler:12,key:Ctrl+Shift+V");
+        let errors = drive(&mut face, "at:12:0,key:Ctrl+c,ruler:12,rawkey:Ctrl+Shift+V");
         assert!(errors.is_empty(), "{errors:?}");
         let v1: Vec<(i64, i64, i64)> = face.state.timeline.tracks[0].clips.iter().map(|c| (c.src_in, c.src_out, c.at)).collect();
         assert!(v1.contains(&(0, 10, 12)) && v1.contains(&(2, 10, 22)), "{v1:?}");
@@ -6963,5 +6963,68 @@ mod striamarkermovetc_tests {
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!((face.state.playhead, face.state.timeline.marker_at(20).map(|m| m.name.clone())), (20, Some("M1".to_string())));
         println!("striamarkermovetc witness: {}", markers_json(&face));
+
+// ---- STRIAWITNESSGTKKEYS (LEDGER SR9405): key:<name> as the GTK surface sends it (named tail block) ----
+
+/// The surface message GTK sends INSTEAD of a key name for `name` (GTK's own spelling: `Ctrl+` `Alt+` `Shift+` `Meta+`
+/// in that order, then the keysym), or `None` when GTK sends the `BrowserKey`. Mirrors
+/// libs/quartzite/src/platforms/gtk/image_view.rs:80-104 (`connect_key_pressed`): Ctrl or Meta with c / C is
+/// `BrowserCopy`, with a / A `BrowserSelectAll`, with v / V `BrowserPaste` (the witness has no OS clipboard: an empty
+/// text, which the face ignores); Alt and Shift do not change it.
+fn striawitnessgtkkeys_chord(name: &str) -> Option<SMessage> {
+    let mut rest = name;
+    let mut held = [false; 4];
+    for (i, p) in ["Ctrl+", "Alt+", "Shift+", "Meta+"].into_iter().enumerate() {
+        if let Some(r) = rest.strip_prefix(p) {
+            held[i] = true;
+            rest = r;
+        }
+    }
+    if !(held[0] || held[3]) {
+        return None;
+    }
+    match rest {
+        "c" | "C" => Some(SMessage::BrowserCopy),
+        "a" | "A" => Some(SMessage::BrowserSelectAll),
+        "v" | "V" => Some(SMessage::BrowserPaste(String::new())),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod striawitnessgtkkeys_tests {
+    use super::*;
+
+    /// `key:<name>` sends what GTK sends: `key:Ctrl+Shift+V` is a plain `BrowserPaste` (refused: B sits under the
+    /// playhead), `rawkey:Ctrl+Shift+V` is the `BrowserKey` alone, and `key:Ctrl+Alt+3` (SR9389) reaches paste-insert.
+    #[test]
+    fn striawitnessgtkkeys_witness_gtk_chords() {
+        for n in ["Ctrl+Shift+V", "Meta+V", "Ctrl+Alt+v"] {
+            assert!(matches!(striawitnessgtkkeys_chord(n), Some(SMessage::BrowserPaste(t)) if t.is_empty()), "{n}");
+        }
+        for n in ["Meta+A", "Ctrl+Shift+a"] {
+            assert!(matches!(striawitnessgtkkeys_chord(n), Some(SMessage::BrowserSelectAll)), "{n}");
+        }
+        assert!(matches!(striawitnessgtkkeys_chord("Ctrl+C"), Some(SMessage::BrowserCopy)));
+        for n in ["Ctrl+x", "Shift+V", "Alt+v", "v", "Ctrl+Alt+3", "Shift+Insert"] {
+            assert!(striawitnessgtkkeys_chord(n).is_none(), "{n}");
+        }
+        let (tl, src) = nle_face::synth_fixture();
+        let tl0 = tl.clone();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        assert!(matches!(token(&face, "rawkey:Ctrl+Shift+V").as_deref(), Some([SMessage::BrowserKey(k)]) if k == "Ctrl+Shift+V"));
+        assert!(matches!(token(&face, "rawkey:Ctrl+a").as_deref(), Some([SMessage::BrowserKey(k)]) if k == "Ctrl+a"));
+        assert!(matches!(token(&face, "key:Ctrl+Shift+V").as_deref(), Some([SMessage::BrowserPaste(t)]) if t.is_empty()));
+        let errors = drive(&mut face, "at:12:0,key:Ctrl+c,ruler:12,key:Ctrl+Shift+V");
+        assert!(errors.len() == 1 && errors[0].contains("overlap"), "{errors:?}");
+        assert_eq!(face.state.timeline.tracks[0], tl0.tracks[0]);
+        assert_eq!(face.state.undo_depth(), 0);
+        let mut face = Face::new(EditorState::new(tl0.clone()), nle_face::synth_fixture().1, (320, 160), PixelOrder::Rgba, false);
+        let errors = drive(&mut face, "at:12:0,key:Ctrl+c,ruler:12,key:Ctrl+Alt+3");
+        assert!(errors.is_empty(), "{errors:?}");
+        let v1: Vec<(i64, i64, i64)> = face.state.timeline.tracks[0].clips.iter().map(|c| (c.src_in, c.src_out, c.at)).collect();
+        assert!(v1.contains(&(0, 10, 12)) && v1.contains(&(2, 10, 22)), "{v1:?}");
+        assert_eq!(face.state.undo_depth(), 1);
+        println!("striawitnessgtkkeys witness: key:Ctrl+Shift+V -> paste; key:Ctrl+Alt+3 -> paste-insert");
     }
 }
