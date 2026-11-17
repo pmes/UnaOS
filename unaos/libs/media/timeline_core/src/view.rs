@@ -5898,7 +5898,7 @@ impl MeterHold {
 pub fn meter_rect(l: Layout, key: Option<usize>) -> Option<(i64, i64, i64, i64)> {
     let (x1, x0) = (l.w as i64 - 1, l.w as i64 - 1 - METER_W as i64);
     let (y0, y1) = match key {
-        Some(t) if t < l.rows => (l.row_y(t) + 2, l.row_y(t) + l.row_h as i64 - 2),
+        Some(t) if t < l.rows && t >= l.row0 => (l.row_y(t) + 2, l.row_y(t) + l.row_h as i64 - 2), // STRIATRACKHEIGHTSCROLL (SR9356): no meter for a row above the band
         Some(_) => return None,
         None => (1, l.preview_h as i64 - 1),
     };

@@ -7619,6 +7619,8 @@ impl Timeline {
             tl = tl.move_riding(&p, delta)?;
         }
         Ok(tl)
+    }
+}
 // ---- STRIAALIGNENDHERE (LEDGER SR9348): align the selection's ends to the playhead (named tail block) ----
 // `align-end-here` (editor.rs tail): every pick, the primary's track included, moves so its END sits at tick `at`
 // (its start at `at - len`) through the parent's ONE per-pick align (`align_each`), so the whole word is refused by the
@@ -7627,6 +7629,8 @@ impl Timeline {
     /// STRIAALIGNENDHERE: `picks` moved so each ends at `at`, as one value; returns it and each pick's landing.
     pub fn align_end_here(&self, picks: &[(usize, usize)], at: i64) -> Result<(Timeline, Vec<(usize, i64)>), EditError> {
         self.align_each(picks.to_vec(), |c| at - c.len())
+    }
+}
 // ---- STRIAMARKERSTEP (LEDGER SR9343): move a marker to another tick (named tail block) ----
 // The marker at tick `at` moved to tick `to`, every other field (name, colour, range length) kept and the markers' tick
 // order kept (removed, then re-inserted by tick). Refused by name: no marker at `at`, or `to == at` (`Marker`, nothing to
@@ -7691,7 +7695,8 @@ mod striamarkerstep_tests {
         assert_eq!(tl().move_marker(5, 6), Err(EditError::Marker), "B is at 6");
         let z = tl().mark(0, "Z").unwrap();
         assert_eq!(z.move_marker(0, -1), Err(EditError::Negative));
-
+    }
+}
 // ---- STRIASOURCEPURGE (LEDGER SR9350): drop the sources no clip plays, every id kept (named tail block) ----
 // ONE op for the editor's `purge-unused`: the sources [`Timeline::unused_sources`] lists are removed and NO id is
 // renumbered (a face's media table and the kernel's reels are keyed by `SourceId`, so a clip keeps naming its own reel).
@@ -7707,7 +7712,8 @@ impl Timeline {
         tl.sources.retain(|s| !gone.contains(&s.id));
         tl.validate()?;
         Ok(tl)
-
+    }
+}
 // ---- STRIAGAPCLOSETRACKS (LEDGER SR9351): every gap on every track closed (named tail block) ----
 // `close_gaps_tracks` folds STRIAGAPCLOSEALL's `close_gaps` over the tracks on one working value (a track with no gap is
 // skipped; the first refusal refuses the whole op; no gap on any track is `Gap`). Tracks closing by different amounts can
@@ -7747,7 +7753,8 @@ impl Timeline {
             }
         }
         Ok(())
-
+    }
+}
 // ---- STRIACHANGEDNOTE (LEDGER SR9360): how many tracks differ between two timelines (named tail block) ----
 // [`Timeline::tracks_differing`] counts the tracks the parent's per-track comparison (`track_first_difference`) finds
 // unequal, plus every track on one side only; differences that are not per track (sources, time base, marks, audio
@@ -7758,7 +7765,8 @@ impl Timeline {
     pub fn tracks_differing(&self, other: &Timeline) -> usize {
         let paired = self.tracks.iter().zip(other.tracks.iter()).filter(|(x, y)| track_first_difference(x, y).is_some()).count();
         paired + self.tracks.len().abs_diff(other.tracks.len())
-
+    }
+}
 // ---- STRIAATTRSCLIP (LEDGER SR9358): the attrs clipboard values and paste (named tail block) ----
 // NLE-ATTRS-CLIPBOARD. [`ClipAttrs`] is one clip's attribute values (the families [`MatchAttrs`] names; never a whole
 // `Clip`), the opacity points held head-relative ([`Clip::attrs`] to, [`Clip::keys_rel`] from). `attrs-copy` (editor.rs)

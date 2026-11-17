@@ -2644,19 +2644,6 @@ fn slipslide_word(v: &str) -> Option<String> { timeline_core::editor::slipslide_
 // its release (or click) dismisses; a key the face does not bind (a bare modifier, GTK's `Shift+question`) leaves it shown.
 // Owed: NLE5D-KEYS-HELP-KERNEL (the kernel Player paints the same table from EDIT_KEYS), NLE5D-KEYS-HELP-BUTTON (a `?` button).
 
-    ("markers", "note the marker count and the nearest markers"), // STRIAMARKERSNOTEKEY (SR9364)
-    ("clips-up", "selection one track up (V1 to V2)"), ("clips-down", "selection one track down (V2 to V1)"), // STRIACLIPSUPDOWNKEYS (SR9362)
-    ("play-marks", "play the marked range once"), ("loop-marks", "play the marked range again and again"), // STRIAPLAYMARKSKEYS (SR9366)
-    ("marker-left", "move the marker one frame earlier"), // STRIAMARKERSTEPKEYS (SR9370)
-    ("marker-right", "move the marker one frame later"),
-    ("align-start", "align the selection's starts to the primary clip"), ("align-end", "align the selection's ends to the primary clip"), ("align-here", "move the selection's starts to the playhead"), ("align-end-here", "move the selection's ends to the playhead"), // STRIAALIGNKEYS (SR9365)
-    ("used", "select the clips that play this clip's source range"), ("unused", "name the reels no clip plays"), ("purge-unused", "remove the reels no clip plays"), // STRIASOURCEUSEDKEYS (SR9373)
-    ("in-", "export in one frame earlier"), ("in+", "export in one frame later"), ("out-", "export out one frame earlier"), ("out+", "export out one frame later"), ("marks-here", "export marks to the playhead, length kept"), ("marks-all", "export marks over the whole programme"), // STRIAMARKSKEYS (SR9367)
-    ("goto-edit", "go to where the last edit changed it"), ("goto-redo", "go to where the redo would change it"), ("goto-saved", "go to where it differs from the save"), // STRIAGOTOKEYS (SR9363)
-    ("clip-center", "center the selection on the playhead"), // STRIACLIPCENTERKEY (SR9368)
-    ("mark-selection", "marks over the selection's span"), ("mark-clip", "marks over the clip at the playhead"), ("mark-track", "marks over the track's span"), // STRIAMARKSPANKEYS (SR9371)
-    ("select-linked", "add the selection's linked clips"), ("alone", "select the clip alone, not its group"), // STRIALINKSELECTKEY (SR9372)
-    ("undo-all", "undo every step"), ("redo-all", "redo every step"), ("undo-saved", "undo back to the last save"), // STRIAUNDOKEYS (SR9369)
 pub use timeline_core::editor::{HELP, help_phrase}; // STRIAKHELP (SR9128): the phrases and their lookup live in timeline_core, the one table the kernel Player reads too (file tail)
 /// NLE5DKEYSHELP (SR744): the help's inset from the band's top and left (px).
 const HELP_PAD: f32 = 4.0;
@@ -16700,6 +16687,7 @@ impl Face {
         let to = a.stop_at.min(self.state.timeline.end());
         Some(format!("loop: {} .. {}", timeline_core::edl::timecode(from, fps), timeline_core::edl::timecode(to, fps)))
     }
+}
 // ---- STRIACLIPCENTERMORE (LEDGER SR9346): the clip-center note (named tail block) ----
 // `clip-center` runs through timeline_core's ONE verb dispatch (`EditorState::center_selected`: a set moves whole by the
 // primary's delta through `move_set`, a single clip through `move_selected`, one commit); a success is the face note
@@ -16730,7 +16718,7 @@ impl Face {
 /// integer fps. The fold swaps this for `timeline_core::editor::jump_tc` (SR9303), the same rule (owed NLE-CLIP-CENTER-TC).
 fn center_tc(tl: &Timeline, t: i64) -> String {
     tl.fps().map_or_else(|| t.to_string(), |f| timeline_core::edl::timecode(t, f))
-
+}
 // ---- STRIAUNDOSAVED (LEDGER SR9347): undo-saved walks the undo stack back to the saved timeline (named tail block) ----
 // NLE-UNDO-TO-SAVED. The saved timeline is the face's (`clean`, the one `dirty` compares against). A clean document is
 // refused (`undo-saved: nothing changed since the save`), so is one whose undo stack does not hold the saved timeline
@@ -16755,7 +16743,9 @@ impl Face {
         self.state.walk_until("undo", Some(&self.clean));
         self.last_error = None;
         self.note = Some(format!("undo-saved: {} back, {} forward", self.state.undo_depth(), self.state.redo_depth()));
-
+        Some(true)
+    }
+}
 // ---- STRIAMARKERSTEP (LEDGER SR9343): the marker step words' note and refusals (named tail block) ----
 // `marker-left` / `marker-right` (the Move Marker < / Move Marker > buttons) are timeline_core's `EditorState::verb` words
 // (`EditorState::step_marker`, ONE commit); the face words the result: a success is the face `note`
@@ -16780,6 +16770,10 @@ impl Face {
             (Err(EditError::Marker), Some(_)) if other.is_some() => self.last_error = Some(format!("{w}: {} is already at {}", other.unwrap_or_default(), self.marker_tc(to))),
             (Err(EditError::Marker), Some(name)) => self.last_error = Some(format!("{w}: {name} is at the end {}", self.marker_tc(ph))),
             (r, _) => self.last_error = Some(format!("{w}: {}", r.err().map_or_else(String::new, |e| e.to_string()))),
+        }
+        Some(true)
+    }
+}
 // ---- STRIASOURCEPURGE (LEDGER SR9350): `purge-unused`, the reels no clip plays removed (named tail block) ----
 // An editing word through timeline_core's ONE verb dispatch (`EditorState::purge_unused`, one commit, one undo step; the
 // document reads dirty, the selection is kept). A success is the face note `purge-unused: 1 reel removed` /
@@ -16843,7 +16837,8 @@ impl Face {
             }
         });
         Some(true)
-
+    }
+}
 // ---- STRIATRACKHEIGHTSCROLL (LEDGER SR9356): the tracks band's first shown row (named tail block) ----
 // `rows-up` / `rows-down` (VERBS, two transport buttons before help) step `Face.row0` through timeline_core view's `row0_step`
 // on the face's own layout, refused by name at either end (the message row names it). View state only: no `EditorState::verb`,

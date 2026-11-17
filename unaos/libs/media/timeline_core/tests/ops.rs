@@ -7594,6 +7594,7 @@ fn striatrackclear_word_is_one_commit() {
     assert_eq!(st.verb("track-clear 0 1"), Some(Err(EditError::TrackClear)));
     assert_eq!(st.verb("track-clearx"), None);
     println!("striatrackclear: track-clear one undo step; empty row none; {}", EditError::TrackClear);
+}
 // ---- STRIAALIGNENDHERE (LEDGER SR9348): align the selection's ends to the playhead (named tail block) ----
 
 /// `align-end-here` moves every selected clip (the primary's track included) so it ends at the playhead: the hand fold
@@ -7629,7 +7630,7 @@ fn striaalignendhere_refusals() {
     assert_eq!(st.verb("align-end-here"), Some(Err(EditError::Negative)));
     assert_eq!((st.timeline.clone(), st.undo_depth()), (tl, 0), "a refused align changes nothing");
     println!("striaalignendhere: AlignNone x2, Negative refused whole");
-
+}
 // ---- STRIACLIPCENTERMORE (LEDGER SR9346): a selected set centers whole by its primary's delta (named tail block) ----
 
 /// base()'s V1 B[20,30)@10 (the primary) and an A1 clip @20 selected together: `clip-center` at playhead 20 moves both
@@ -7659,6 +7660,7 @@ fn striaclipcentermore_set_moves_whole_by_the_primary_delta() {
     assert!(st.undo());
     assert_eq!(st.timeline, tl);
     println!("striaclipcentermore: set B@10 + A1@20 -> 15 + 25 at playhead 20; overlap refused whole");
+}
 // ---- STRIAUNDOSAVED (LEDGER SR9347): the walk stops at a target timeline; the undo stack's holding read (named tail block) ----
 
 /// Three splits; `undo_holds` finds the one-split timeline two steps back, nothing for an absent timeline or an
@@ -7684,7 +7686,7 @@ fn striaundosaved_walk_until_stops_at_target() {
     assert_eq!(st.walk_until("redo", None), 2);
     assert_eq!((&st.timeline, st.undo_depth(), st.redo_depth()), (&seen[2], 3, 0));
     println!("striaundosaved: walk_until stops 2 back at the target");
-
+}
 // ---- STRIAMARKTRACK (LEDGER SR9353): the export marks set to one track's span (named tail block) ----
 
 /// V1 A[0,10)@0 and A[10,20)@15, V2 A[20,26)@30: `mark-track` with V1's second clip selected marks V1's span (0, 25) in
@@ -7723,7 +7725,7 @@ fn striamarktrack_marks_track_span() {
     assert_eq!(st3.verb("mark-track"), Some(Err(EditError::NoClip)));
     assert_eq!(st3.timeline.marks, (None, None));
     println!("striamarktrack: selected V1 -> (0, 25); none -> V2 (30, 36); empty top / audio-only -> NoClip");
-
+}
 // ---- STRIALINKSELECT (LEDGER SR9355): `select-linked` grows the set by its link mates, no edit (named tail block) ----
 
 #[test]
@@ -7750,7 +7752,7 @@ fn strialinkselect_unlinked_refuses() {
     assert_eq!((st.selection, st.set.clone()), (Some((0, 1)), vec![(0, 1)]));
     assert_eq!((&st.timeline, st.undo_depth()), (&tl, 0));
     assert_eq!(EditError::NoLink.to_string(), "nothing linked to the selection to add");
-
+}
 // ---- STRIASOURCEPURGE (LEDGER SR9350): drop the sources no clip plays, every id kept (named tail block) ----
 
 /// A0 B1 played, C2 unused, D3 played: the purge drops C and keeps D's id 3 (no renumber), the clips untouched; the EDL
@@ -7784,7 +7786,7 @@ fn striasourcepurge_purge_unused() {
     assert_eq!(st.undo_depth(), 1);
     assert!(st.undo());
     assert_eq!(st.timeline, tl);
-
+}
 // ---- STRIAGAPCLOSETRACKS (LEDGER SR9351): every gap on every track closed, pairings kept or refused (named tail block) ----
 
 /// `close_gaps_tracks` closes V1's and A1's equal gaps, the dissolve on B|C rides and A1's paired crossfade stays on the
@@ -7837,6 +7839,7 @@ fn striagapclosetracks_verb_one_undo_step() {
     assert!(st.undo());
     assert_eq!((st.timeline.clone(), st.undo_depth()), (tl, 0));
     println!("striagapclosetracks: gap-close-tracks one undo step, undo restores");
+}
 // ---- STRIACHANGEDNOTE (LEDGER SR9360): how many tracks differ between two timelines (named tail block) ----
 
 /// `Timeline::tracks_differing` on `base()` (V1: A[0,10)@0, B[20,30)@10; A1 empty): equal is 0; a split on V1 is 1; that
@@ -7859,6 +7862,7 @@ fn striachangednote_tracks_differing() {
     }
     assert_eq!(tl.first_difference(&marked), Some(7));
     println!("striachangednote: tracks_differing equal 0, split 1, split + A1 2, track 1, mark 0");
+}
 // ---- STRIACLIPFILLGAP (LEDGER SR9361): `fill-gap` puts the selected clip's out edge on the next clip's start (named tail block) ----
 
 /// A[0,10)@0, B[0,10)@10, A[20,30)@25 on V1 (A 100 long, B `b_len` long): a 5-tick gap after B, none after the first A.
@@ -7956,7 +7960,7 @@ fn striatrackclearside_words_one_commit() {
     assert_eq!(st.verb("track-clear-afterx"), None);
     assert_eq!(st.timeline, tl);
     println!("striatrackclearside: track-clear-after / -before one undo step each; nothing going none");
-
+}
 // ---- STRIAATTRSCLIP (LEDGER SR9358): attrs-copy / attrs-paste across selections (named tail block) ----
 
 /// `attrs-copy` keeps A's values in the editor's slot (no undo step, the timeline untouched, kept across a deselect);

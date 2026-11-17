@@ -1702,7 +1702,7 @@ mod striaopacityface_tests {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
         let n = ids.len();
-        let p = ids.iter().position(|i| i == "opacity-").expect("opacity-"); let o = ids.iter().position(|i| i == "opacity-").unwrap(); assert_eq!(&ids[p9158881168o12..po + 11], &["opacity-".to_string(), "opacity+".to_string(), "opacity-key".to_string()]); assert!(o + 3 < n - 1); // fold: the position-free form (sibling pins went stale); STRIAMARKSALL (SR9352): one more button before help; STRIAUNDOSAVED (SR9347): Undo Saved too; STRIASOURCEPURGE (SR9350): `purge-unused` sits before help too; STRIAGAPCLOSETRACKS (SR9351): the Close All Gaps button sits before help; STRIATRACKCLEARSIDE (SR9359): `track-clear-after` / `track-clear-before` now sit before help too; STRIAATTRSCLIP (SR9358): anchored on the opacity buttons, not the row's end; STRIAGAPCLOSESYNC (SR9375): the Close Sync Gaps button sits before help
+        let p = ids.iter().position(|i| i == "opacity-").expect("opacity-"); assert_eq!(&ids[p..p + 3], &["opacity-".to_string(), "opacity+".to_string(), "opacity-key".to_string()]); // fold: the position-free form (sibling pins went stale)
         let errors = drive(&mut face, "opacity+");
         assert!(errors.is_empty(), "{errors:?}"); assert_eq!(face.message_text().as_deref(), Some("opacity: 60 %")); // STRIAOPACITYNEXT (SR993): the step's percent is a note, not an error
         assert_eq!(face.state.selected().map(|c| c.opacity), Some(60));
@@ -3639,7 +3639,7 @@ mod striaopacitykeysface_tests {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
         let n = ids.len();
-        let p = ids.iter().position(|i| i == "opacity-key").expect("opacity-key"); let k = ids.iter().position(|i| i == "opacity-key").unwrap(); assert_eq!((&ids[p..p + 2], ids[k..k + 2], ids[n - 63]7136641].as_str())51033as_str()), (&["opacity-keyunused".to_string(), "opacity-unkeypurge-fill-gap".to_string()][..], "")[..], "help")); // fold: the position-free form (sibling pins went stale); STRIAMARKSALL (SR9352): one more button before help; STRIAUNDOSAVED (SR9347): and Undo Saved; STRIASOURCEPURGE (SR9350): `purge-unused` sits before help; STRIACLIPFILLGAP (SR9361): the fill-gap button sits before help; STRIATRACKCLEARSIDE (SR9359): the two side buttons sit between these and help; STRIAATTRSCLIP (SR9358): anchored on the key buttons, help still last
+        let p = ids.iter().position(|i| i == "opacity-key").expect("opacity-key"); assert_eq!((&ids[p..p + 2], ids[n - 1].as_str()), (&["opacity-key".to_string(), "opacity-unkey".to_string()][..], "help")); // fold: the position-free form (sibling pins went stale)
         let errors = drive(&mut face, "opacity-unkey");
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(face.message_text().as_deref(), Some("opacity key cleared at 12"));
@@ -6375,6 +6375,8 @@ mod strialoopmarkspaint_tests {
         assert!(drive(&mut face, "play").is_empty());
         assert_eq!(loop_json(&face), "");
         println!("strialoopmarkspaint witness: loop-marks -> ,\"loop\":true; play -> cleared");
+    }
+}
 // ---- STRIAALIGNENDHERE (LEDGER SR9348): the `align-end-here` button and `--do align-end-here` (named tail block) ----
 #[cfg(test)]
 mod striaalignendhere_tests {
@@ -6394,7 +6396,8 @@ mod striaalignendhere_tests {
         assert_eq!(errors.len(), 1, "{errors:?}");
         assert!(errors[0].contains("align-end-here or align-here needs a selected clip"), "{errors:?}");
         println!("striaalignendhere: buttons {:?}; align-end-here -> {errors:?}", &ids[n - 2..]);
-
+    }
+}
 // ---- STRIAUNDOSAVED (LEDGER SR9347): the Undo Saved button and its `--do` token (named tail block) ----
 #[cfg(test)]
 mod striaundosaved_tests {
@@ -6417,7 +6420,8 @@ mod striaundosaved_tests {
         assert_eq!(face.state.timeline, tl);
         assert!(!face.dirty());
         println!("striaundosaved: buttons {:?}", &ids[n - 3..]);
-
+    }
+}
 // ---- STRIAMARKTRACK (LEDGER SR9353): `--do mark-track` and its button (named tail block) ----
 #[cfg(test)]
 mod striamarktrack_tests {
@@ -6447,7 +6451,8 @@ mod striamarktrack_tests {
         assert_eq!(errors, vec!["mark-track: no such clip".to_string()]);
         assert_eq!(face.state.timeline.marks, (Some(0), Some(35)));
         println!("striamarktrack: buttons {:?}; marks {:?}", &ids[n - 2..], face.state.timeline.marks);
-
+    }
+}
 // ---- STRIASOURCEPURGE (LEDGER SR9350): `--do purge-unused` and the Purge Unused button (named tail block) ----
 #[cfg(test)]
 mod striasourcepurge_tests {
@@ -6466,6 +6471,8 @@ mod striasourcepurge_tests {
         let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
         assert_eq!(ids[ids.len() - 2], "purge-unused");
         println!("striasourcepurge: --do purge-unused -> {errors:?}");
+    }
+}
 // ---- STRIACOPYHERETRACK (LEDGER SR9340): `--do copy-here:track[ <label>][ insert]` (named tail block) ----
 
 #[cfg(test)]
@@ -6488,7 +6495,8 @@ mod striacopyheretrack_tests {
         assert!(matches!(msgs.as_slice(), [SMessage::Input { text, .. }] if text == "copy-here track A1 insert"));
         assert!(token(&face, "copy-here:track:A1").is_none());
         println!("striacopyheretrack witness: copy-here:track -> one undo");
-
+    }
+}
 // ---- STRIAGAPCLOSETRACKS (LEDGER SR9351): the Close All Gaps button (named tail block) ----
 #[cfg(test)]
 mod striagapclosetracks_tests {
@@ -6511,7 +6519,8 @@ mod striagapclosetracks_tests {
         let errors = drive(&mut face, "gap-close-tracks");
         assert_eq!(errors, vec![format!("gap-close-tracks: {}", timeline_core::EditError::Gap)]);
         println!("striagapclosetracks: buttons {:?}", &ids[n - 3..]);
-
+    }
+}
 // ---- STRIACHANGEDNOTE (LEDGER SR9360): `--do changed` and its button (named tail block) ----
 #[cfg(test)]
 mod striachangednote_tests {
@@ -6560,7 +6569,8 @@ mod striaclipfillgap_tests {
         let SMessage::Input { target, text } = action else { panic!("not an Input") };
         assert_eq!((target.as_str(), text.as_str()), (SURFACE, "fill-gap"));
         println!("striaclipfillgap: --do fill-gap -> end 25; button {id:?} {label:?}");
-
+    }
+}
 // ---- STRIATRACKCLEARSIDE (LEDGER SR9359): `--do track-clear-after` / `track-clear-before:<row>` and their buttons (named tail block) ----
 #[cfg(test)]
 mod striatrackclearside_tests {
@@ -6584,7 +6594,8 @@ mod striatrackclearside_tests {
         let n = ids.len();
         assert_eq!(&ids[n - 3..], &["track-clear-after".to_string(), "track-clear-before".to_string(), "help".to_string()]);
         println!("striatrackclearside: buttons {:?}", &ids[n - 3..]);
-
+    }
+}
 // ---- STRIATRACKHEIGHTSCROLL (LEDGER SR9356): the two scroll buttons (named tail block) ----
 #[cfg(test)]
 mod striatrackheightscroll_tests {

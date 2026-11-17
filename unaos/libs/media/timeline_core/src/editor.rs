@@ -6373,6 +6373,19 @@ pub const HELP: &[(&str, &str)] = &[
     ("rows-", "shorter track rows"), ("rows+", "taller track rows"), ("rows0", "track rows at the default height"), // STRIATRACKHEIGHTMORE (SR9308)
     ("transition-next", "select the next transition"), ("transition-prev", "select the previous transition"), // STRIATRANSITIONSTEPMORE (SR9310)
     ("transition-first", "select the first transition"), ("transition-last", "select the last transition"), // STRIATRANSITIONEDGEKEYS (SR9335)
+    ("markers", "note the marker count and the nearest markers"), // STRIAMARKERSNOTEKEY (SR9364)
+    ("clips-up", "selection one track up (V1 to V2)"), ("clips-down", "selection one track down (V2 to V1)"), // STRIACLIPSUPDOWNKEYS (SR9362)
+    ("play-marks", "play the marked range once"), ("loop-marks", "play the marked range again and again"), // STRIAPLAYMARKSKEYS (SR9366)
+    ("marker-left", "move the marker one frame earlier"), // STRIAMARKERSTEPKEYS (SR9370)
+    ("marker-right", "move the marker one frame later"),
+    ("align-start", "align the selection's starts to the primary clip"), ("align-end", "align the selection's ends to the primary clip"), ("align-here", "move the selection's starts to the playhead"), ("align-end-here", "move the selection's ends to the playhead"), // STRIAALIGNKEYS (SR9365)
+    ("used", "select the clips that play this clip's source range"), ("unused", "name the reels no clip plays"), ("purge-unused", "remove the reels no clip plays"), // STRIASOURCEUSEDKEYS (SR9373)
+    ("in-", "export in one frame earlier"), ("in+", "export in one frame later"), ("out-", "export out one frame earlier"), ("out+", "export out one frame later"), ("marks-here", "export marks to the playhead, length kept"), ("marks-all", "export marks over the whole programme"), // STRIAMARKSKEYS (SR9367)
+    ("goto-edit", "go to where the last edit changed it"), ("goto-redo", "go to where the redo would change it"), ("goto-saved", "go to where it differs from the save"), // STRIAGOTOKEYS (SR9363)
+    ("clip-center", "center the selection on the playhead"), // STRIACLIPCENTERKEY (SR9368)
+    ("mark-selection", "marks over the selection's span"), ("mark-clip", "marks over the clip at the playhead"), ("mark-track", "marks over the track's span"), // STRIAMARKSPANKEYS (SR9371)
+    ("select-linked", "add the selection's linked clips"), ("alone", "select the clip alone, not its group"), // STRIALINKSELECTKEY (SR9372)
+    ("undo-all", "undo every step"), ("redo-all", "redo every step"), ("undo-saved", "undo back to the last save"), // STRIAUNDOKEYS (SR9369)
     ("help", "show / hide this help"),
     ("seek-", "seek back a step"), ("seek+", "seek forward a step"), // STRIAKHELPTRANSPORT (SR9147): the Player's Left / Right, its transport route's seek (file tail)
 ];
@@ -10701,6 +10714,8 @@ impl EditorState {
         let tl = self.timeline.move_rows(&self.set, steps, up, delta)?;
         self.commit_moved(primary, tl, |st, (t, i)| (st.timeline.nth_track(t, steps, up).unwrap_or(t), st.timeline.tracks[t].clips[i].at + delta));
         Ok(())
+    }
+}
 // ---- STRIAALIGNENDHERE (LEDGER SR9348): `align-end-here` through the one commit (named tail block) ----
 // `align-end-here` rides THE verb dispatch both faces call (the parent's `align_verb`): every selected clip, the primary
 // included, moves so its END sits at the playhead (`Timeline::align_end_here`, the parent's per-pick fold), landed by
@@ -10715,7 +10730,8 @@ impl EditorState {
         }
         let (tl, landed) = self.timeline.align_end_here(&self.set, self.playhead)?;
         self.align_land(tl, landed)
-
+    }
+}
 // ---- STRIAMARKSALL (LEDGER SR9352): the export marks set to the whole programme (named tail block) ----
 // `marks-all` sets the in mark to 0 and the out mark to `Timeline::end` (the programme end; the out mark is exclusive)
 // through [`EditorState::set_marks`], the one marks road: one undo step, none when the marks already hold that span. A
@@ -10728,7 +10744,8 @@ impl EditorState {
             return Err(EditError::EmptyProgramme);
         }
         self.set_marks((Some(0), Some(end)))
-
+    }
+}
 // ---- STRIAUNDOSAVED (LEDGER SR9347): whether the undo stack holds a timeline (named tail block) ----
 // NLE-UNDO-TO-SAVED. The host face's `undo-saved` asks how far back the saved timeline sits before it walks
 // (`walk_until`); the undo stack is private, so this is its one read.
@@ -10737,7 +10754,8 @@ impl EditorState {
     /// STRIAUNDOSAVED: the undo steps back to the nearest undo entry equal to `tl`; `None` when no entry holds it.
     pub fn undo_holds(&self, tl: &Timeline) -> Option<usize> {
         self.undo.iter().rev().position(|t| t == tl).map(|i| i + 1)
-
+    }
+}
 // ---- STRIAMARKERSTEP (LEDGER SR9343): marker-left / marker-right move the playhead's marker one tick (named tail block) ----
 // `marker-left` / `marker-right` move the marker AT the playhead one tick earlier / later (`Timeline::move_marker`, lib.rs
 // tail: name, colour, length and tick order kept) and the playhead with it (`seek`): ONE commit (one undo step, dirty).
@@ -10842,7 +10860,8 @@ mod striamarkerstep_tests {
         st.seek(35);
         assert_eq!(st.verb("marker-right"), Some(Err(EditError::Marker)), "past the end (35)");
         assert_eq!((st.timeline.clone(), st.playhead, st.undo_depth()), (tl1, 35, depth));
-
+    }
+}
 // ---- STRIAMARKTRACK (LEDGER SR9353): the export marks set to one track's span through the one marks commit (named tail block) ----
 // `mark-track` sets the in / out marks to the span of every clip on ONE track (the first start, the last end): the primary
 // selection's track, or with nothing selected the HIGHEST video track (the precedence `schedule::top` gives the picture).
@@ -10859,7 +10878,8 @@ impl EditorState {
         let picks: Vec<(usize, usize)> = (0..n).map(|i| (t, i)).collect();
         let (a, b) = span(&self.timeline, &picks).ok_or(EditError::NoClip)?;
         self.set_marks((Some(a), Some(b)))
-
+    }
+}
 // ---- STRIALINKSELECT (LEDGER SR9355): the select-linked word, the selection grown by its link mates (named tail block) ----
 // The inverse of `alone`: the set gains every mate of every clip in it through ONE call of `add_mates` (the road `select`
 // and `select_add` take), so after `alone` the group comes back without a fresh select. A selection word: no commit, no
@@ -10879,7 +10899,8 @@ impl EditorState {
     /// The `select-linked` word of [`EditorState::verb`]; `None` for any other word.
     fn select_linked_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
         (v == "select-linked").then(|| self.select_linked())
-
+    }
+}
 // ---- STRIASOURCEPURGE (LEDGER SR9350): `purge-unused` through the one commit (named tail block) ----
 // [`crate::Timeline::purge_unused`] drops the sources no clip plays (ids kept) as ONE `commit` (one undo step; no clip
 // moves, so the selection is kept). Nothing unused: `EditError::NothingUnused`, nothing committed.
@@ -10897,6 +10918,8 @@ impl EditorState {
             return None;
         }
         Some(self.purge_unused().map(|_| ()))
+    }
+}
 // ---- STRIACOPYHERETRACK (LEDGER SR9340): copy-here track lands the copy on a named track (named tail block) ----
 // `copy-here track [<label>] [insert]` rides THE verb dispatch both faces call. It is SR9318's `copy-here` (SR9202's dup
 // walk, the set's earliest start on the playhead) with ONE more anchor of `dup_to`: `on`, the track the set's LOWEST track
@@ -11050,7 +11073,8 @@ mod striacopyheretrack_tests {
         assert_eq!((st.timeline == tl0, st.undo_depth()), (true, 0));
         assert_eq!(st.verb("copy-here tracks"), None);
         assert_eq!(st.verb("copy-here track V2 insert now"), None);
-
+    }
+}
 // ---- STRIAGAPCLOSETRACKS (LEDGER SR9351): gap-close-tracks, every gap on every track in one undo step (named tail block) ----
 // `gap-close-tracks` (an arm of SR9289's `gap_word_verb`) closes every gap of every track through
 // [`crate::Timeline::close_gaps_tracks`] and ONE commit; a refusal (`Gap`, `Transition`, `Pairing`, ...) commits nothing.
@@ -11065,7 +11089,8 @@ impl EditorState {
     /// STRIAGAPCLOSETRACKS: `(gaps, tracks)`: the number of gaps on all tracks and of tracks with at least one gap.
     pub fn gap_tally(&self) -> (usize, usize) {
         (0..self.timeline.tracks.len()).map(|t| self.timeline.track_gaps(t).len()).filter(|&n| n > 0).fold((0, 0), |(g, m), n| (g + n, m + 1))
-
+    }
+}
 // ---- STRIAMARKEREDGE (LEDGER SR9354): marker-first / marker-last seek the first / last marker (named tail block) ----
 // View words (no commit: no undo step, the document is not dirtied), dispatched from SR894's `jump_verb`: the playhead to
 // the first / last marker inside the programme, read from SR894's ONE target list `jump_targets(Jump::Marker)` with the
@@ -11166,7 +11191,8 @@ mod striamarkeredge_tests {
         assert_eq!(st.jump_refusal("marker-first").as_deref(), Some("marker-first: marker past the end at 00:00:01:15"));
         assert_eq!(st.jump_refusal("marker-last").as_deref(), Some("marker-last: marker past the end at 00:00:02:00"));
         assert_eq!(st.jump_refusal("marker+").as_deref(), Some("marker+: marker past the end at 00:00:01:15"), "SR9319 unchanged");
-
+    }
+}
 // ---- STRIACLIPFILLGAP (LEDGER SR9361): `fill-gap` puts the selected clip's out edge on the next clip's start (named tail block) ----
 // `fill-gap` rides THE verb dispatch both faces call: the primary selected clip's out point moves by exactly the gap to the
 // next clip on its track, through [`EditorState::trim`] (`Timeline::trim_out` and the ONE commit: one undo step). Every
@@ -11189,7 +11215,8 @@ impl EditorState {
     /// STRIACLIPFILLGAP: the `fill-gap` word of [`EditorState::verb`]; `None` for any other word.
     fn fill_gap_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
         (v == "fill-gap").then(|| self.fill_gap())
-
+    }
+}
 // ---- STRIAATTRSCLIP (LEDGER SR9358): attrs-copy / attrs-paste through the one slot and the one commit (named tail block) ----
 // `attrs-copy` keeps the primary selected clip's attribute values in [`EditorState::attrs`] (no commit: not the document,
 // survives selection changes); `attrs-paste [gain|fades|opacity]` writes them onto every selected clip through
@@ -11250,6 +11277,8 @@ impl EditorState {
         let tl = self.timeline.close_common_gaps()?;
         self.commit(tl);
         Ok(())
+    }
+}
 // ---- STRIAMARKBETWEENMARKERS (LEDGER SR9376): `mark-markers` sets the export marks to the span between markers (named tail block) ----
 // `mark-markers` sets the in / out export marks to the span from the last marker at or before the playhead to the first
 // marker after it (SR9342's two reads, through `markers_around`); a missing side falls back to 0 / `timeline.end()`. ONE

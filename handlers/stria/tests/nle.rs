@@ -23219,6 +23219,7 @@ fn strialoopmarkspaint_one_shot_shows_no_loop() {
     assert_eq!(f.marks_loop_line(), None);
     assert_eq!(f.message_text(), f.reel_line());
     println!("strialoopmarkspaint: play-marks shows no loop line");
+}
 // ---- STRIAALIGNENDHERE (LEDGER SR9348): `align-end-here` on the face (named tail block) ----
 
 /// `align-end-here` is a VERBS word after `align-here` and before `help`; on the synth fixture with A1's middle clip
@@ -23242,6 +23243,7 @@ fn striaalignendhere_face_word() {
     assert_eq!(face.state.timeline.tracks[1].clips[0].at, 10);
     assert_eq!(face.state.selection, Some((1, 0)));
     println!("striaalignendhere: A1 clip ends at 20 after align-end-here; one step");
+}
 // ---- STRIAMARKSALL (LEDGER SR9352): the whole-programme marks word on the transport (named tail block) ----
 
 /// `marks-all` is the VERBS word directly before `help`; a success is the parent's face note `marks: <in> .. <out>` in
@@ -23263,6 +23265,7 @@ fn striamarksall_word_note() {
     assert_eq!(empty.last_error.take(), Some(format!("marks-all: {}", timeline_core::EditError::EmptyProgramme)));
     assert_eq!(empty.state.timeline.marks, (None, None), "a refused word leaves the marks");
     println!("striamarksall: (5,15) -> 00:00:00:00 .. 00:00:01:10; empty programme refused");
+}
 // ---- STRIACLIPCENTERMORE (LEDGER SR9346): `clip-center` on a set and its note (named tail block) ----
 
 /// synth_fixture's two A[23,33)@25 clips (V1 and A1, A1's the primary) at playhead 31 both move to 26 as one undo step
@@ -23293,6 +23296,7 @@ fn striaclipcentermore_face_set_and_note() {
     assert_eq!(face.last_error.take().as_deref(), Some("clip-center: clip-center needs a selected clip"));
     assert_eq!(face.note, None);
     println!("striaclipcentermore: set A@25 -> 26 note clip-center: 00:00:01:01; one clip A@26 -> 23 note 00:00:00:23");
+}
 // ---- STRIAUNDOSAVED (LEDGER SR9347): undo-saved walks the undo stack back to the saved timeline (named tail block) ----
 
 /// Split, save, split, split, then `undo-saved` puts the saved timeline back (the face reads clean) and the note reads
@@ -23360,7 +23364,7 @@ fn striaundosaved_verbs_before_help() {
     let n = VERBS.len();
     assert_eq!(&VERBS[n - 2..], &["undo-saved", "help"]);
     println!("striaundosaved: VERBS tail {:?}", &VERBS[n - 2..]);
-
+}
 // ---- STRIAMARKERSTEP (LEDGER SR9343): marker-left / marker-right on the face, the note and the refusals (named tail block) ----
 
 /// `marker-left` / `marker-right` sit before `help`; a step moves the playhead's marker and the playhead one tick, is ONE
@@ -23410,6 +23414,7 @@ fn striamarkerstep_face_refusals_name_why() {
     assert_eq!(f.last_error.take().as_deref(), Some("marker-right: E is at the end 00:00:01:10"));
     assert_eq!((f.state.timeline.clone(), f.state.undo_depth(), f.note.as_deref()), (tl, depth, None));
     println!("striamarkerstep: no marker / taken / start / end refused by name");
+}
 // ---- STRIAMARKTRACK (LEDGER SR9353): `mark-track` names the track span it sets (named tail block) ----
 
 /// `mark-track` with A1's last clip selected marks A1's span and leaves the face note `mark-track: <in> .. <out>`; with
@@ -23436,7 +23441,7 @@ fn striamarktrack_face_notes_the_track_span() {
     assert_eq!((face.last_error.take().as_deref(), face.note.as_deref()), (Some("mark-track: no such clip"), None));
     assert_eq!(face.state.timeline.marks, (Some(0), Some(35)));
     println!("striamarktrack: mark-track -> note naming the track span; refusal unchanged");
-
+}
 // ---- STRIALINKSELECT (LEDGER SR9355): the face's `select-linked` word (named tail block) ----
 #[test]
 fn strialinkselect_face_word() {
@@ -23457,6 +23462,7 @@ fn strialinkselect_face_word() {
     assert_eq!((face.state.selection, face.state.set.clone()), (Some((0, 2)), vec![(0, 2), (1, 2)]));
     assert_eq!((&face.state.timeline, face.state.undo_depth()), (&linked, 1), "link only: select-linked is no edit");
     println!("strialinkselect: VERBS[{}] select-linked; set {:?}", VERBS.len() - 2, face.state.set);
+}
 // ---- STRIASOURCEPURGE (LEDGER SR9350): `purge-unused` removes the reels no clip plays (named tail block) ----
 
 /// On the synthetic cut with reels C and D added (no clip plays them) `purge-unused` removes both in ONE undo step, the
@@ -23494,6 +23500,7 @@ fn striasourcepurge_face_note() {
     assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("purge-unused: 1 reel removed")));
     assert_eq!(face.state.timeline, tl0);
     println!("striasourcepurge: 2 reels removed, undo restores them, then 1 reel removed");
+}
 // ---- STRIACOPYHERETRACK (LEDGER SR9340): copy-here track through the face's words (named tail block) ----
 
 /// `copy-here track [<label>] [insert]` falls through `Face::verb` onto timeline_core's ONE dispatch: bare, a single
@@ -23517,7 +23524,7 @@ fn striacopyheretrack_face_copy_here_track() {
     assert_eq!(face.last_error.take(), Some(format!("copy-here track V2 insert: {}", EditError::NoTrack)));
     assert_eq!(face.state.timeline, tl);
     println!("striacopyheretrack: copy-here track of B at 30 one undo; A1 -> {}; V2 -> {}", EditError::Kind, EditError::NoTrack);
-
+}
 // ---- STRIAGAPCLOSETRACKS (LEDGER SR9351): `gap-close-tracks` in VERBS and its gaps-and-tracks note (named tail block) ----
 
 /// `gap-close-tracks` sits right before `help` in VERBS, after `gap-close-all`; it has no key (the chord table is full).
@@ -23550,7 +23557,7 @@ fn striagapclosetracks_face_note() {
     assert!(input(&mut face, "gap-close-tracks"));
     assert_eq!((face.last_error.take(), face.note.as_deref(), face.state.undo_depth()), (Some(format!("gap-close-tracks: {}", timeline_core::EditError::Gap)), None, 1));
     println!("striagapclosetracks: face gap-close-tracks 2 gaps on 2 tracks, then refused");
-
+}
 // ---- STRIAMARKERSNOTEKEY (LEDGER SR9364): the GTK chord Ctrl+Alt+k sends `markers` (named tail block) ----
 
 /// `Ctrl+Alt+k` (GTK's spelling: Ctrl+, Alt+, Shift+, Meta+ then the keysym; no text while Ctrl / Alt is held) is ONE
@@ -23578,7 +23585,7 @@ fn striamarkersnotekey_chord_notes_markers_and_is_helped() {
     assert_eq!(row.1, help_phrase("markers"));
     assert!(!row.1.is_empty() && row.1 != "markers", "a phrase, not the word");
     println!("striamarkersnotekey: Ctrl+Alt+k at 12 -> {:?}; help {:?}", f.note, row);
-
+}
 // ---- STRIAMARKEREDGE (LEDGER SR9354): marker-first / marker-last from the face — view words, no undo step (named tail block) ----
 
 /// `marker-first` / `marker-last` are transport words before `help`; through `Face::verb` (SR894's jump road, widened) they
@@ -23621,6 +23628,7 @@ fn striamarkeredge_face_words_seek_the_edges() {
     assert_eq!(f.state.playhead, 0);
     assert_eq!(f.last_error.take().as_deref(), Some("marker-last: marker past the end at 00:00:02:00"));
     println!("striamarkeredge: marker-first -> A at 12, marker-last -> B at 20 (Late at 50 past the end); refusals word why");
+}
 // ---- STRIACHANGEDNOTE (LEDGER SR9360): `changed` on the face and its note (named tail block) ----
 /// `changed` is the VERBS word right before `help`, after `goto-saved`; a fresh face notes `changed: nothing since the
 /// save`; after a split at 16 and a seek to 0 it notes `changed: 1 track differs, first at 00:00:00:16 (tick 16)` at 25
@@ -23648,7 +23656,7 @@ fn striachangednote_face_note() {
     assert_eq!(face.message_text().as_deref(), Some("changed: nothing since the save"));
     assert!(!face.dirty());
     println!("striachangednote: split at 16, changed -> {:?}", face.note);
-
+}
 // ---- STRIACLIPFILLGAP (LEDGER SR9361): the `fill-gap` word on the transport (named tail block) ----
 
 /// `fill-gap` is a VERBS word before `help`; on the synth fixture's B (a 5-tick gap after it) the face fills it to 25 with
@@ -23671,7 +23679,7 @@ fn striaclipfillgap_face_word() {
     assert_eq!(face.last_error.take(), Some(format!("fill-gap: {}", EditError::NoGap)));
     assert_eq!(face.state.timeline, tl1);
     println!("striaclipfillgap: face fill-gap B -> end 25; clip 0 -> {}", EditError::NoGap);
-
+}
 // ---- STRIATRACKCLEARSIDE (LEDGER SR9359): the track-clear-after / track-clear-before words on the face (named tail block) ----
 
 /// `track-clear-after` / `track-clear-before` are the VERBS words between `track-clear` and `help`; on `synth_fixture` with
@@ -23698,7 +23706,7 @@ fn striatrackclearside_face_words() {
     assert!(face.verb("track-clear-before"));
     assert_eq!(face.last_error.take(), Some(format!("track-clear-before: {}", timeline_core::EditError::TrackClear)));
     println!("striatrackclearside: after 12 drops V1's clip at 25, before 12 drops A1's clip at 0");
-
+}
 // ---- STRIACLIPSUPDOWNKEYS (LEDGER SR9362): the Ctrl+Alt+Page chords (named tail block) ----
 
 /// GTK's `Ctrl+Alt+Page_Up` / `Ctrl+Alt+Page_Down` (a `BrowserKey`, never text) send `clips-up` / `clips-down`: the one
@@ -23785,7 +23793,7 @@ fn striaplaymarkskeys_help_rows_name_the_chords() {
     assert!(f.on(&bandy::SMessage::BrowserKey("Ctrl+Alt+p".into())));
     assert_eq!((f.help_shown(), f.playing, f.state.playhead), (false, false, 30));
     println!("striaplaymarkskeys: help rows name Ctrl+Alt+p / Ctrl+Alt+Shift+P; a chord over the help only dismisses");
-
+}
 // ---- STRIAATTRSCLIP (LEDGER SR9358): the attrs clipboard words on the transport (named tail block) ----
 
 /// `attrs-copy` / `attrs-paste` are VERBS words after `reset-attrs` and before `help`; a paste with an empty slot names
@@ -23994,6 +24002,7 @@ fn striamarkskeys_chords_fire_the_marks_words() {
     assert!(!face.help_shown());
     assert_eq!(face.state.timeline.marks, (Some(5), Some(15)), "the dismissing chord is not applied");
     println!("striamarkskeys: [ ] ; ' from (5,15), o at 10 -> 00:00:00:10 .. 00:00:00:20, w -> 00:00:00:00 .. 00:00:01:10; help rows name all six");
+}
 // ---- STRIAGOTOKEYS (LEDGER SR9363): the GTK chords send the goto words through the face's KEYS (named tail block) ----
 /// `Ctrl+Alt+e`, `Ctrl+Alt+Shift+E` and `Ctrl+Alt+Shift+G` (GTK's BrowserKey spelling) are KEYS rows for the VERBS words
 /// `goto-edit`, `goto-redo` and `goto-saved`, each with a help phrase; `?` stays the last KEYS row. On the face a fresh
