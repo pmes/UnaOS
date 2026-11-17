@@ -21670,7 +21670,7 @@ fn striaplayaround_run(f: &mut stria::nle_face::Face) -> usize {
 fn striaplayaround_plays_the_bound_and_returns() {
     use stria::nle_face::VERBS;
     assert_eq!(VERBS.last(), Some(&"help"));
-    assert_eq!(VERBS[VERBS.len() - 2], "play-around");
+    assert_eq!(VERBS[VERBS.len() - 3], "play-around"); // STRIAPLAYMARKS (SR9313): play-marks sits between it and help
     for at in [20, 0] {
         let mut f = striaplayaround_face(at);
         let (tl, depth) = (f.state.timeline.clone(), f.state.undo_depth());
@@ -22290,4 +22290,88 @@ fn striagotoedit_face_note_and_refusal() {
     assert_eq!((face.last_error.take(), face.message_text().as_deref()), (None, Some("goto-edit: 00:00:00:16 (tick 16)")));
     assert_eq!((face.state.playhead, face.dirty(), face.state.undo_depth()), (16, dirty, depth));
     println!("striagotoedit: split at 16, goto-edit -> {:?}", face.note);
+
+// ---- STRIAPLAYMARKS (LEDGER SR9313): play the marked range once on the one play-around bound (named tail block) ----
+
+/// The synth fixture (25 fps, end 35) with the marks `m` set (one commit, before any baseline) and the playhead at `at`.
+fn striaplaymarks_face(m: (Option<i64>, Option<i64>), at: i64) -> stria::nle_face::Face {
+    let mut f = striaplayaround_face(at);
+    assert_eq!(f.state.set_marks(m), Ok(()));
+    f.state.seek(at);
+    f
+}
+
+/// `play-marks` with the marks 5..15 and the playhead at 30 plays 5 .. 15, names it on the note, and stops with the playhead
+/// AT the out mark: no undo step, the dirty state and the timeline as they were.
+#[test]
+fn striaplaymarks_plays_the_marked_range_once() {
+    use stria::nle_face::VERBS;
+    assert_eq!(VERBS.last(), Some(&"help"));
+    assert_eq!(VERBS[VERBS.len() - 2], "play-marks");
+    let mut f = striaplaymarks_face((Some(5), Some(15)), 30);
+    let (tl, depth, dirty) = (f.state.timeline.clone(), f.state.undo_depth(), f.dirty());
+    assert!(f.verb("play-marks"));
+    assert_eq!(f.last_error, None);
+    assert_eq!(f.message_text().as_deref(), Some("play-marks: 00:00:00:05 .. 00:00:00:15"));
+    assert_eq!((f.playing, f.rate, f.state.playhead, f.around()), (true, 1, 5, Some((15, 15))));
+    let n = striaplayaround_run(&mut f);
+    assert_eq!((f.state.playhead, f.around()), (15, None), "stopped at the out mark");
+    assert_eq!((f.state.undo_depth(), f.dirty(), &f.state.timeline), (depth, dirty, &tl));
+    println!("striaplaymarks: 5..15 in {n} ticks, stopped at {}", f.state.playhead);
+}
+
+/// No marks plays the whole programme and says so; an in mark alone plays from it to the end; an out mark alone from 0 to it.
+#[test]
+fn striaplaymarks_one_mark_or_none() {
+    let mut f = striaplaymarks_face((None, None), 20);
+    assert!(f.verb("play-marks"));
+    assert_eq!(f.message_text().as_deref(), Some("play-marks: 00:00:00:00 .. 00:00:01:10 (no marks: the whole programme)"));
+    striaplayaround_run(&mut f);
+    assert_eq!(f.state.playhead, 35);
+    for (m, from, to) in [((Some(20), None), 20, 35), ((None, Some(10)), 0, 10)] {
+        let mut f = striaplaymarks_face(m, 30);
+        assert!(f.verb("play-marks"));
+        assert_eq!(f.last_error, None);
+        assert_eq!((f.state.playhead, f.around()), (from, Some((to, to))));
+        striaplayaround_run(&mut f);
+        assert_eq!(f.state.playhead, to, "{m:?}");
+    }
+    println!("striaplaymarks: none -> 0..35, in 20 -> 20..35, out 10 -> 0..10");
+}
+
+/// A seek during play-marks drops the bound (play goes on to the end); pressing play pauses where it is, and later ticks
+/// do nothing.
+#[test]
+fn striaplaymarks_seek_and_play_cancel() {
+    let mut f = striaplaymarks_face((Some(5), Some(15)), 0);
+    assert!(f.verb("play-marks"));
+    for _ in 0..3 {
+        f.tick();
+    }
+    f.state.seek(25);
+    f.tick();
+    assert_eq!(f.around(), None);
+    striaplayaround_run(&mut f);
+    assert_eq!(f.state.playhead, 35, "played on to the end");
+    let mut f = striaplaymarks_face((Some(5), Some(15)), 0);
+    assert!(f.verb("play-marks"));
+    for _ in 0..3 {
+        f.tick();
+    }
+    let at = f.state.playhead;
+    assert!(f.verb("play"));
+    assert_eq!((f.playing, f.around()), (false, None));
+    assert!(!f.tick());
+    assert_eq!(f.state.playhead, at, "paused where it was");
+    println!("striaplaymarks: a seek plays on to 35; play pauses at {at}");
+}
+
+/// An in mark at or past the programme end holds nothing to play: refused by name, not playing, the playhead unmoved.
+#[test]
+fn striaplaymarks_nothing_to_play_is_refused() {
+    let mut f = striaplaymarks_face((Some(40), None), 12);
+    assert!(f.verb("play-marks"));
+    assert_eq!(f.last_error.as_deref(), Some("play-marks: nothing to play in 00:00:01:15 .. 00:00:01:10"));
+    assert_eq!((f.playing, f.state.playhead, f.around()), (false, 12, None));
+    println!("striaplaymarks: in 40 past end 35 refused");
 }
