@@ -1735,7 +1735,7 @@ impl Face {
         if v != "save" {
             return None;
         }
-        if let Err(e) = self.save() {
+        if let Err(e) = self.save_noted() { // STRIASAVENOTE (SR9508): a successful save leaves its note (file tail)
             self.last_error = Some(format!("save: {e}"));
         }
         Some(true)
@@ -3304,7 +3304,7 @@ impl Face {
             return None;
         }
         let s = |k: usize| if k == 1 { "step" } else { "steps" };
-        let name = self.doc_path.as_deref().and_then(std::path::Path::file_name).map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "untitled".to_string());
+        let name = self.doc_info_name(); // STRIASAVENOTE (SR9508): the one name rule, lifted (file tail)
         let state = if self.doc_path.is_none() {
             "never saved".to_string()
         } else if !self.dirty() {
@@ -3364,4 +3364,28 @@ impl Face {
 /// one timecode writer (`HH:MM:SS:FF`).
 fn doc_info_tc(t: i64, fps: u32) -> String {
     timeline_core::edl::timecode(t, fps)
+}
+
+// ---- STRIASAVENOTE (LEDGER SR9508): the save leaves a note (named tail block) ----
+// NLE-SAVE-NOTE. A successful `save` (the word, Ctrl+s / Meta+s, the button, the witness token) leaves the face note
+// `save: <name><holds>` (the name through `doc_info_name`, the holds through the parent's `doc_info_holds`), or
+// `save: <name>, nothing changed` when the face was clean before the write; `save` still writes either way and its
+// refusals, file, saved state and return value are untouched.
+
+impl Face {
+    /// STRIASAVENOTE: [`Face::save`], and on success the save note (see the block comment); the result unchanged.
+    fn save_noted(&mut self) -> Result<usize, String> {
+        let changed = self.dirty();
+        let r = self.save();
+        if r.is_ok() {
+            self.last_error = None;
+            self.note = Some(if changed { format!("save: {}{}", self.doc_info_name(), self.doc_info_holds()) } else { format!("save: {}, nothing changed", self.doc_info_name()) });
+        }
+        r
+    }
+    /// STRIASAVENOTE: the document's name, the path's last component (lossy), `untitled` without a path; the one name
+    /// rule `doc-info` and the save note share (lifted from STRIADOCINFO's `doc_info_word`).
+    fn doc_info_name(&self) -> String {
+        self.doc_path.as_deref().and_then(std::path::Path::file_name).map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "untitled".to_string())
+    }
 }
