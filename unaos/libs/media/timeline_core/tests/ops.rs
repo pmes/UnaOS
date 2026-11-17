@@ -6591,4 +6591,39 @@ fn striacliphealmore_through_word_selects_without_a_commit() {
     assert_eq!(none.select_through(), 0);
     assert_eq!((none.selection, none.set.is_empty()), (None, true));
     println!("striacliphealmore: through selects 5 clips, no undo step; none found -> nothing selected");
+// ---- STRIAGOTOSELECTION (LEDGER SR9288): the playhead to the selection (named tail block) ----
+
+/// `goto-sel` seeks to the selection's earliest start, `end` to its latest end, `next` / `prev` step its starts in tick
+/// order (wrapping); none commits; nothing selected is refused by name; a bad word is not an editor word.
+#[test]
+fn striagotoselection_seeks_through_the_selection() {
+    use timeline_core::editor::EditorState;
+    let mut tl = Timeline::new(25);
+    let a = tl.add_source("A", 50);
+    let b = tl.add_source("B", 50);
+    tl.add_track(Kind::Video);
+    tl.tracks[0].clips = vec![Clip::new(a, 13, 23, 0), Clip::new(b, 0, 10, 10), Clip::new(a, 23, 33, 25)];
+    let mut st = EditorState::new(tl.clone());
+    st.select_many(&[(0, 2), (0, 1)], false);
+    assert_eq!(st.verb("goto-sel"), Some(Ok(())));
+    assert_eq!(st.playhead, 10);
+    assert_eq!(st.verb("goto-sel end"), Some(Ok(())));
+    assert_eq!(st.playhead, 35);
+    st.seek(0);
+    for want in [10, 25, 10] {
+        assert_eq!(st.verb("goto-sel next"), Some(Ok(())));
+        assert_eq!(st.playhead, want, "next");
+    }
+    st.seek(25);
+    for want in [10, 25] {
+        assert_eq!(st.verb("goto-sel prev"), Some(Ok(())));
+        assert_eq!(st.playhead, want, "prev");
+    }
+    assert_eq!((st.undo_depth(), &st.timeline), (0, &tl));
+    assert_eq!(st.verb("goto-sel up"), None);
+    st.deselect();
+    st.seek(3);
+    assert_eq!(st.verb("goto-sel"), Some(Err(EditError::NoClip)));
+    assert_eq!(st.playhead, 3);
+    println!("striagotoselection: start 10, end 35, next 10 25 10, prev 10 25");
 }

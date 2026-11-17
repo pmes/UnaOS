@@ -21860,4 +21860,27 @@ fn striacliphealmore_face_key_and_through() {
     assert!(face.verb("through"));
     assert_eq!((face.message_text().as_deref(), face.state.selection), (Some("through edits: 0 clips"), None));
     println!("striacliphealmore: through -> 2 clips, Alt+h heals them, then through -> 0 clips");
+
+// ---- STRIAGOTOSELECTION (LEDGER SR9288): the goto-sel word, its note and its refusals (named tail block) ----
+
+/// `goto-sel` is the VERBS word right before `help`; with nothing selected it is refused by name and the playhead stays;
+/// `goto-sel end` on A[23,33)@25 names 00:00:01:10 (tick 35) on the note, no undo step, not dirty; a bad word names the usage.
+#[test]
+fn striagotoselection_word_note_and_refusals() {
+    use stria::nle_face::{EditorState, Face, GOTO_SEL_USAGE, PixelOrder, VERBS, synth_fixture};
+    let pos = |w: &str| VERBS.iter().position(|v| *v == w);
+    assert_eq!(pos("goto-sel").map(|i| i + 1), pos("help"));
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.seek(4);
+    assert!(face.verb("goto-sel"));
+    assert_eq!(face.last_error.take(), Some(format!("goto-sel: {}", timeline_core::EditError::NoClip)));
+    assert_eq!(face.state.playhead, 4);
+    face.state.select(0, 2).unwrap();
+    assert!(face.verb("goto-sel end"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("goto-sel: 00:00:01:10 (tick 35)")));
+    assert_eq!((face.state.playhead, face.state.undo_depth(), face.dirty()), (35, 0, false));
+    assert!(face.verb("goto-sel up"));
+    assert_eq!(face.last_error.take().as_deref(), Some(GOTO_SEL_USAGE));
+    println!("striagotoselection: goto-sel end -> 00:00:01:10 (tick 35)");
 }
