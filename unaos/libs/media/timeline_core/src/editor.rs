@@ -305,7 +305,7 @@ impl EditorState {
 /// NLE6KEYSLABELS (rmbp-ledger B968): `zoom0` puts the zoom back to [`ZOOM_DEFAULT`] (the kernel's `0` key).
 impl EditorState {
     pub fn verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
-        let ph = self.playhead; if let Some(r) = self.opacity_key_verb(v) { return Some(r); } if let Some(r) = self.opacity_verb(v) { return Some(r); } if let Some(r) = self.size_verb(v) { return Some(r); } if let Some(r) = self.look_verb(v) { return Some(r); } // STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` (file tail); STRIAOPACITY (SR868): `opacity <pct>` (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` (file tail); NLESIZEPOLICYUI (SR402): the `size` words (file tail)
+        if let Some(r) = self.match_attrs_verb(v) { return Some(r); } let ph = self.playhead; if let Some(r) = self.opacity_key_verb(v) { return Some(r); } if let Some(r) = self.opacity_verb(v) { return Some(r); } if let Some(r) = self.size_verb(v) { return Some(r); } if let Some(r) = self.look_verb(v) { return Some(r); } // STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` (file tail); STRIAOPACITY (SR868): `opacity <pct>` (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` (file tail); NLESIZEPOLICYUI (SR402): the `size` words (file tail); STRIAMATCHATTRS (SR9295): `match-attrs [gain|fades|opacity]` (file tail)
         Some(match v {
             "prev" => {
                 self.nudge(-1);
@@ -802,4 +802,40 @@ fn key_step(tl: &crate::Timeline, pick: (usize, usize), ph: i64, d: i16) -> Opti
     }
     let pct = (c.opacity_at(ph) as i16 + d).clamp(0, crate::OPAQUE as i16) as u8;
     Some(tl.set_opacity_key(&[pick], ph, Some(pct)))
+}
+
+// ---- STRIAMATCHATTRS (LEDGER SR9295): the match-attrs word through the one commit (named tail block) ----
+// `match-attrs` copies the primary selected clip's gain, fades and opacity (with its points) onto every other selected
+// clip through `Timeline::match_attrs` as ONE commit (nothing commits when nothing changes); `match-attrs gain` /
+// `fades` / `opacity` copy one family. Refused by name: fewer than two selected, an unknown or extra word, or `opacity`
+// with only audio targets `EditError::Match`; a fade longer than a target `EditError::Fade`; and the like.
+impl EditorState {
+    /// STRIAMATCHATTRS: the families `f` of the primary selected clip onto the rest of the set, one commit.
+    pub fn match_attrs(&mut self, f: crate::MatchAttrs) -> Result<(), EditError> {
+        let from = self.selection.filter(|_| self.set.len() >= 2).ok_or(EditError::Match)?;
+        let tl = self.timeline.match_attrs(from, &self.set, f)?;
+        if tl != self.timeline {
+            self.commit(tl);
+        }
+        Ok(())
+    }
+    /// STRIAMATCHATTRS: the `match-attrs` word of [`EditorState::verb`]; `None` for any other word.
+    fn match_attrs_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
+        let mut w = v.split_ascii_whitespace();
+        if w.next() != Some("match-attrs") {
+            return None;
+        }
+        let none = crate::MatchAttrs { gain: false, fades: false, opacity: false };
+        let f = match (w.next(), w.next()) {
+            (None, _) => Some(crate::MatchAttrs::ALL),
+            (Some("gain"), None) => Some(crate::MatchAttrs { gain: true, ..none }),
+            (Some("fades"), None) => Some(crate::MatchAttrs { fades: true, ..none }),
+            (Some("opacity"), None) => Some(crate::MatchAttrs { opacity: true, ..none }),
+            _ => None,
+        };
+        Some(match f {
+            Some(f) => self.match_attrs(f),
+            None => Err(EditError::Match),
+        })
+    }
 }
