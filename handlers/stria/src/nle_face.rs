@@ -18737,36 +18737,37 @@ impl Face {
     }
 }
 // ---- STRIAMARKEREVERY (LEDGER SR9459): the marker-every word's note and refusals (named tail block) ----
-// `marker-every <seconds>` (the Mark /10s button sends `marker-every 10`) is timeline_core's `EditorState::verb` word (ONE
-// commit through SR9418's `mark_starts`); the face words the result: the plan's refusals first, from
-// `EditorState::marker_every_ticks` (no verb call): `<w>: give whole seconds from 1 to 600`, `<w>: the timeline has no
-// whole-number frame rate, so seconds do not map to frames`, `<w>: the timeline is empty and no range is marked`,
-// `<w>: <k> markers in one go is more than 500`; then a success is the face `note` (`marker-every <n>: 1 marker added` /
-// `marker-every <n>: <k> markers added`) and nothing to add is `<w>: every <n>-second tick is marked`.
+// `marker-every <step>` (seconds `10`, frames `12f` or a timecode `00:00:02:12`: STRIAMARKEREVERYTC SR9489; the Mark /10s
+// button sends `marker-every 10`) is timeline_core's `EditorState::verb` word (ONE commit through SR9418's `mark_starts`);
+// the face words the result: the plan's refusals first, from `EditorState::marker_every_ticks` (no verb call):
+// `<w>: <MARKER_EVERY_FORMS>` (all three forms), `<w>: the timeline has no whole-number frame rate, so a step does not map
+// to frames`, `<w>: the timeline is empty and no range is marked`, `<w>: <k> markers in one go is more than 500`; then a
+// success is the face `note` (`marker-every <step>: 1 marker added` / `marker-every <step>: <k> markers added`) and nothing
+// to add is `<w>: every <n>-second tick is marked` (frames / timecode: `every 12f tick is marked`).
 
 impl Face {
     /// The `marker-every` word through the one dispatch, with its note or refusal; `None` for any other word.
     fn marker_every_verb(&mut self, v: &str) -> Option<bool> {
-        use timeline_core::editor::{MARKER_EVERY_MAX, MarkerEvery};
-        let secs = timeline_core::editor::marker_every_word(v)?;
+        use timeline_core::editor::{MARKER_EVERY_FORMS, MARKER_EVERY_MAX, MarkerEvery};
+        let step = timeline_core::editor::marker_every_word(v)?;
         let w = v.trim();
-        if let Err(why) = self.state.marker_every_ticks(secs) {
+        if let Err(why) = self.state.marker_every_ticks(step) {
             self.last_error = Some(match why {
-                MarkerEvery::Seconds => format!("{w}: give whole seconds from 1 to 600"),
-                MarkerEvery::NoRate => format!("{w}: the timeline has no whole-number frame rate, so seconds do not map to frames"),
+                MarkerEvery::Step => format!("{w}: {MARKER_EVERY_FORMS}"),
+                MarkerEvery::NoRate => format!("{w}: the timeline has no whole-number frame rate, so a step does not map to frames"),
                 MarkerEvery::Empty => format!("{w}: the timeline is empty and no range is marked"),
                 MarkerEvery::TooMany(k) => format!("{w}: {k} markers in one go is more than {MARKER_EVERY_MAX}"),
             });
             return Some(true);
         }
-        let n = secs.unwrap_or(0);
+        let (n, unit) = step.map_or((String::new(), String::new()), |s| (s.to_string(), s.unit_label()));
         let before = self.state.timeline.markers.len();
         match self.state.verb(v).unwrap_or(Err(EditError::Marker)) {
             Ok(()) => {
                 let k = self.state.timeline.markers.len().saturating_sub(before);
                 self.note = Some(if k == 1 { format!("marker-every {n}: 1 marker added") } else { format!("marker-every {n}: {k} markers added") });
             }
-            Err(EditError::Marker) => self.last_error = Some(format!("{w}: every {n}-second tick is marked")),
+            Err(EditError::Marker) => self.last_error = Some(format!("{w}: every {unit} tick is marked")),
             Err(e) => self.last_error = Some(format!("{w}: {e}")),
         }
         Some(true)

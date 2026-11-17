@@ -27271,7 +27271,7 @@ fn striamarkerevery_face_marks_every_n_seconds_once() {
     assert_eq!(f.note.take().as_deref(), Some("marker-every 10: 1 marker added"));
     for bad in ["marker-every", "marker-every 601", "marker-every 0"] {
         assert!(f.verb(bad), "{bad} is taken");
-        assert_eq!(f.last_error.take(), Some(format!("{bad}: give whole seconds from 1 to 600")));
+        assert_eq!(f.last_error.take(), Some(format!("{bad}: {}", timeline_core::editor::MARKER_EVERY_FORMS))); // STRIAMARKEREVERYTC (SR9489): the refusal names all three forms
     }
     for t in f.state.timeline.tracks.iter_mut() {
         t.clips.clear();
@@ -27958,4 +27958,40 @@ fn striacliplist_empty_and_no_track() {
     assert!(face.verb("clip-list"));
     assert_eq!((face.last_error.take().as_deref(), face.note.as_deref()), (Some("clip-list: no such track"), None), "no video track, nothing selected");
     println!("striacliplist: no such track");
+// ---- STRIAMARKEREVERYTC (LEDGER SR9489): marker-every takes frames or a timecode (named tail block) ----
+
+/// `marker-every 12f` and `marker-every 00:00:01:00` through `Face::verb` on synth_fixture (25 fps, end 35): each drops
+/// its grid as ONE undo step with the step as written in the note; nothing to add, a bad frame count and a timecode past
+/// the rate are refused with no undo step, the bad ones naming all three forms.
+#[test]
+fn striamarkereverytc_face_frames_and_timecode() {
+    let forms = timeline_core::editor::MARKER_EVERY_FORMS;
+    assert!(forms.contains("seconds") && forms.contains("12f") && forms.contains("00:00:02:12"));
+    let (tl, src) = synth_fixture();
+    let tl0 = tl.clone();
+    let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+    assert!(f.verb("marker-every 12f"));
+    assert_eq!(f.last_error.take(), None);
+    assert_eq!(f.note.take().as_deref(), Some("marker-every 12f: 3 markers added"));
+    let ats: Vec<i64> = f.state.timeline.markers.iter().map(|m| m.at).collect();
+    assert_eq!(ats, vec![0, 12, 24]);
+    assert_eq!(f.state.undo_depth(), 1);
+    assert!(f.verb("marker-every 12f"));
+    assert_eq!(f.last_error.take().as_deref(), Some("marker-every 12f: every 12f tick is marked"));
+    assert_eq!(f.state.undo_depth(), 1, "a refusal is no undo step");
+    assert!(f.verb("undo"));
+    assert_eq!(f.state.timeline, tl0);
+    assert!(f.verb("marker-every 00:00:01:00"));
+    assert_eq!(f.note.take().as_deref(), Some("marker-every 00:00:01:00: 2 markers added"));
+    let ats: Vec<i64> = f.state.timeline.markers.iter().map(|m| m.at).collect();
+    assert_eq!(ats, vec![0, 25]);
+    assert!(f.verb("marker-every 00:00:01:00"));
+    assert_eq!(f.last_error.take().as_deref(), Some("marker-every 00:00:01:00: every 00:00:01:00 tick is marked"));
+    for bad in ["marker-every 0f", "marker-every 00:00:00:25", "marker-every 15001f"] {
+        assert!(f.verb(bad), "{bad} is taken");
+        assert_eq!(f.last_error.take(), Some(format!("{bad}: {forms}")));
+        assert_eq!(f.note.take(), None);
+    }
+    assert_eq!(f.state.undo_depth(), 1);
+    println!("striamarkereverytc: 12f -> 0 12 24, again refused, 00:00:01:00 -> 0 25, 0f / 00:00:00:25 / 15001f refused");
 }

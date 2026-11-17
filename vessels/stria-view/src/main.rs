@@ -224,6 +224,7 @@ fn token(face: &mut Face, tok: &str) -> Option<Vec<SMessage>> {
         ["play-around", pre, post] if !pre.is_empty() && !post.is_empty() => SMessage::Input { target: SURFACE.into(), text: format!("play-around {pre} {post}") }, // STRIAPLAYAROUNDTOKEN (SR9427): `play-around:1:3` = `play-around:1 3`, joined by a space onto the one word
         [w @ "track-cut-marks", a, b] if !a.is_empty() && !b.is_empty() => SMessage::Input { target: SURFACE.into(), text: format!("{w} {a} {b}") }, // STRIATRACKCUTSPLITDO (SR9456): `track-cut-marks:split:1` / `track-cut-marks:1:split` (the face parses the pair; an empty part stays a bad token)
         ["play-around", arg @ ..] if arg.len() > 1 => SMessage::Input { target: SURFACE.into(), text: format!("play-around {}", arg.join(":")) }, // STRIAPLAYAROUNDTC (SR9465): `play-around:00:00:00:12` (the token splits on `:`: the parts join back)
+        ["marker-every", h, m, sec, fr] => SMessage::Input { target: SURFACE.into(), text: format!("marker-every {h}:{m}:{sec}:{fr}") }, // STRIAMARKEREVERYTC (SR9489): `marker-every:00:00:02:12` (the `:` split gives four parts, joined back)
         ["help"] => SMessage::Input { target: SURFACE.into(), text: "help".into() }, ["find", q] => SMessage::ConsoleInput(q.to_string()), // NLE5DKEYSHELP (SR744) / NLE5DKEYSHELPBUTTON (SR765): the keys help word and button; STRIAHELPMORE (SR977): `find:<q>` the bar field's Enter
         _ => return None,
     };
@@ -8003,7 +8004,7 @@ mod striamarkerevery_tests {
         let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
         assert_eq!(drive(&mut face, "marker-every:1"), Vec::<String>::new());
         assert_eq!(markers_json(&face), r#","markers":[{"t":0,"name":"M1"},{"t":25,"name":"M2"}]"#);
-        assert_eq!(drive(&mut face, "marker-every"), vec!["marker-every: give whole seconds from 1 to 600".to_string()]);
+        assert_eq!(drive(&mut face, "marker-every"), vec![format!("marker-every: {}", timeline_core::editor::MARKER_EVERY_FORMS)]); // STRIAMARKEREVERYTC (SR9489): the refusal names all three forms
         println!("striamarkerevery witness: {}", markers_json(&face));
     }
 }
@@ -8194,5 +8195,23 @@ mod striacliplist_tests {
         let pairs: Vec<(&str, &str)> = row.iter().map(|b| match b { TetraNode::Button { id, label, .. } => (id.as_str(), label.as_str()), _ => ("", "") }).collect();
         let at = |p: (&str, &str)| pairs.iter().position(|q| *q == p);
         assert!(at(("clip-info", "Clip ?")).is_some() && at(("clip-info", "Clip ?")) < at(("clip-list", "Clips ?")) && at(("clip-list", "Clips ?")) < at(("help", "?")), "{pairs:?}");
+// ---- STRIAMARKEREVERYTC (LEDGER SR9489): the marker-every:<timecode> and marker-every:<n>f tokens (named tail block) ----
+
+#[cfg(test)]
+mod striamarkereverytc_tests {
+    use super::*;
+
+    /// STRIAMARKEREVERYTC M3: `marker-every:00:00:01:00` (five `:` parts joined back) marks 0 and 25 (end 35) with no
+    /// error; `marker-every:12f` (the one-argument arm) adds 12 and 24.
+    #[test]
+    fn striamarkereverytc_timecode_and_frames_tokens() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        assert_eq!(drive(&mut face, "marker-every:00:00:01:00"), Vec::<String>::new());
+        assert_eq!(markers_json(&face), r#","markers":[{"t":0,"name":"M1"},{"t":25,"name":"M2"}]"#);
+        assert_eq!(drive(&mut face, "marker-every:12f"), Vec::<String>::new());
+        let ats: Vec<i64> = face.state.timeline.markers.iter().map(|m| m.at).collect();
+        assert_eq!(ats, vec![0, 12, 24, 25]);
+        println!("striamarkereverytc witness: {}", markers_json(&face));
     }
 }
