@@ -241,7 +241,7 @@ impl Face {
     }
     /// A transport verb ([`VERBS`]); false for any other word.
     pub fn verb(&mut self, v: &str) -> bool {
-        if let Some(r) = self.proxy_words(v) { return r; } if let Some(r) = self.proxy_verb(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } // NLEHOSTSAVE (SR677): the save verb (file tail)
+        if let Some(r) = self.relink_verb(v) { return r; } if let Some(r) = self.proxy_words(v) { return r; } if let Some(r) = self.proxy_verb(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } // NLEHOSTSAVE (SR677): the save verb (file tail)
         let r = match v {
             "play" => {
                 self.playing = !self.playing;
@@ -3521,15 +3521,15 @@ impl Face {
         if !msg.is_none_or(|m| acting(m)) || self.reel_paths.is_empty() { // STRIAPROXYWORKERSCAN (SR9132): an idle scan passes the gate (file tail)
             return;
         }
-        let mut changed = Vec::new();
+        let (mut changed, mut gone) = (Vec::new(), Vec::new()); // STRIAWATCHRELINK (SR9181): the reels whose file vanished (file tail)
         for (reel, path) in &self.reel_paths {
-            let Some(now) = proxy_stamp(path) else { continue };
+            let Some(now) = proxy_stamp(path) else { gone.push((reel.clone(), path.clone())); continue }; // STRIAWATCHRELINK (SR9181)
             let Some(src) = self.state.timeline.source_by_reel(reel).map(|s| s.id) else { continue };
             if self.watched.iter().find(|(r, _)| r == reel).map(|(_, s)| s.as_str()) != Some(now.as_str()) {
                 changed.push((src, reel.clone(), path.clone(), now));
             }
         }
-        if changed.is_empty() {
+        self.watch_vanished(gone); if changed.is_empty() { // STRIAWATCHRELINK (SR9181): a vanished reel is lost, said once (file tail)
             return;
         }
         self.bg_release(); let Some(sources) = Arc::get_mut(&mut self.sources) else { // STRIAPROXYWATCH (SR9079): the decode worker's parked lease released first (file tail)
@@ -3544,14 +3544,14 @@ impl Face {
                 sources.add(src, b).map(|()| n).map_err(|e| e.to_string())
             });
             match r {
-                Ok(n) => { self.sources_gen += 1; self.reloaded.retain(|(s, _)| *s != src); self.reloaded.push((src, self.sources_gen)); // STRIAPROXYWATCH (SR9079): the one generation moves (file tail)
+                Ok(n) => { self.sources_gen += 1; self.reloaded.retain(|(s, _)| *s != src); self.reloaded.push((src, self.sources_gen)); self.watch_seen.lost.retain(|(r, _)| *r != reel); // STRIAWATCHRELINK (SR9181): a reloaded reel is found; STRIAPROXYWATCH (SR9079): the one generation moves (file tail)
                     let follow = sources.clear_proxy(src);
                     if follow {
                         queue.push((src, reel.clone()));
                     }
                     parts.push(format!("{reel}: reloaded {n} bytes{}", if follow { ", proxy rebuilds" } else { "" }));
                 }
-                Err(e) => refused.push(format!("watch: {reel}: {e}")),
+                Err(e) => { self.watch_seen.lost.retain(|(r, _)| *r != reel); self.watch_seen.lost.push((reel.clone(), false)); refused.push(format!("watch: {reel}: {e}")) } // STRIAWATCHRELINK (SR9181): a refused reopen is lost (its line is the one message)
             }
             self.watched.retain(|(r, _)| *r != reel);
             self.watched.push((reel, now));
@@ -4211,7 +4211,7 @@ impl Face {
 #[derive(Default)]
 struct WatchSeen {
     note: Option<String>,
-    export: Option<Vec<String>>,
+    export: Option<Vec<String>>, lost: Vec<(String, bool)>, // STRIAWATCHRELINK (SR9181): each lost reel (true: its file vanished; false: it would not reopen)
 }
 
 impl Face {
@@ -4231,5 +4231,83 @@ impl Face {
     /// range read that reloaded after it started (empty: it was fresh).
     pub fn export_stale_reels(&self) -> Option<&[String]> {
         self.watch_seen.export.as_deref()
+    }
+}
+
+// ---- STRIAWATCHRELINK (LEDGER SR9181): lost reels said once, the relink word (named tail block) ----
+// SR9026's watch skipped a vanished reel file silently on every scan and remembered nothing of a reel that would not
+// reopen; both keep their last good frames (the old `Media` stays: `Sources::add` opens before it replaces). RULES:
+// * LOST: `WatchSeen.lost` holds (reel, vanished). A reel whose file is gone (no stamp now) and whose recorded stamp is
+//   non-empty (it was read before; a file missing at open is not lost) enters once and says
+//   `watch: A: <path> is gone; keeps its last frames` on `last_error`; a refused reopen enters with its existing
+//   `watch: A: <why>` line as the one message. A successful reload removes the reel; a vanished entry whose file is back
+//   unchanged leaves at the next scan; a reel already lost says nothing again. The witness prints `"lost":[..]`.
+// * RELINK: `relink <reel> <path>` (a typed word reached through `Face::verb`; not in VERBS) checks the new file against
+//   the reel's open media (`Sources::relink_check`: picture size, track layout, duration within one tick), repoints
+//   `reel_paths`, forgets the reel's recorded stamp and runs the ONE reload, `watch_sources(None)` (the same reopen,
+//   generation, proxy detach + rebuild beside the new path, `cache_sweep`, note, and wait-and-retry while a job holds the
+//   sources). View-only: no undo step, the document clean (it holds no path). Refused by name as `relink: <reel>: <why>`.
+// No lock: face-thread fields. Owed: NLE-WATCH-RELINK-BUTTON, NLE-WATCH-RELINK-SAVE, NLE-WATCH-RELINK-SIZE-TEST.
+
+impl Face {
+    /// STRIAWATCHRELINK (LEDGER SR9181): this scan's vanished reels (`gone`): a vanished entry whose file is back leaves
+    /// `lost`; a reel read before and newly gone enters it and is said once on `last_error`.
+    fn watch_vanished(&mut self, gone: Vec<(String, std::path::PathBuf)>) {
+        self.watch_seen.lost.retain(|(r, vanished)| !*vanished || gone.iter().any(|(g, _)| g == r));
+        let mut said = Vec::new();
+        for (reel, path) in gone {
+            if self.watched.iter().find(|(r, _)| *r == reel).is_none_or(|(_, s)| s.is_empty()) {
+                continue;
+            }
+            if self.watch_seen.lost.iter().any(|(r, _)| *r == reel) {
+                continue;
+            }
+            said.push(format!("watch: {reel}: {} is gone; keeps its last frames", path.display()));
+            self.watch_seen.lost.push((reel, true));
+        }
+        if !said.is_empty() {
+            let line = said.join("; ");
+            self.last_error = Some(match self.last_error.take() {
+                Some(l) => format!("{l}; {line}"),
+                None => line,
+            });
+        }
+    }
+    /// STRIAWATCHRELINK (LEDGER SR9181): the `relink <reel> <path>` word; `None` for any other word.
+    fn relink_verb(&mut self, v: &str) -> Option<bool> {
+        let rest = v.strip_prefix("relink")?;
+        if !rest.is_empty() && !rest.starts_with(' ') {
+            return None;
+        }
+        let mut it = rest.trim_start().splitn(2, ' ');
+        let reel = it.next().filter(|s| !s.is_empty());
+        let path = it.next().map(str::trim).filter(|s| !s.is_empty());
+        let (Some(reel), Some(path)) = (reel, path) else {
+            self.last_error = Some("relink: usage: relink <reel> <path>".into());
+            return Some(true);
+        };
+        let reel = reel.to_string();
+        if let Err(e) = self.relink(&reel, std::path::Path::new(path)) {
+            self.last_error = Some(format!("relink: {reel}: {e}"));
+        }
+        Some(true)
+    }
+    /// STRIAWATCHRELINK (LEDGER SR9181): point `reel` at `path` after [`Sources::relink_check`], then reload it through
+    /// `watch_sources` (its note, or its wait-and-retry note while a job holds the sources).
+    fn relink(&mut self, reel: &str, path: &std::path::Path) -> Result<(), String> {
+        let src = self.state.timeline.source_by_reel(reel).map(|s| s.id).ok_or_else(|| "no such reel".to_string())?;
+        let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        self.sources.relink_check(src, bytes).map_err(|e| e.to_string())?;
+        match self.reel_paths.iter_mut().find(|(r, _)| r == reel) {
+            Some(e) => e.1 = path.to_path_buf(),
+            None => self.reel_paths.push((reel.to_string(), path.to_path_buf())),
+        }
+        self.watched.retain(|(r, _)| r != reel);
+        self.watch_sources(None);
+        Ok(())
+    }
+    /// STRIAWATCHRELINK (LEDGER SR9181): the lost reels (file gone, or it would not reopen), in the order they were lost.
+    pub fn watch_lost(&self) -> Vec<String> {
+        self.watch_seen.lost.iter().map(|(r, _)| r.clone()).collect()
     }
 }
