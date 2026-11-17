@@ -521,6 +521,7 @@ fn transport() -> TetraNode {
         button("opacity-", "Opacity -"), button("opacity+", "Opacity +"), button("opacity-key", "Key"), button("opacity-unkey", "Unkey"), // STRIAOPACITYKEYSFACE (SR9085): the opacity point at the playhead set / cleared (THE `opacity-key` / `opacity-unkey` verbs); STRIAOPACITYFACE (SR898): the selected clips' opacity 10 % down / up (THE `opacity-` / `opacity+` verbs)
         button("gap-prev", "Gap <"), button("gap-next", "Gap >"), button("gap-select", "Gap Sel"), button("gap-close", "Close Gap"), button("gap-close-all", "Close Gaps"), button("gap-close-tracks", "Close All Gaps"), button("gap-close-sync", "Close Sync Gaps"), button("gaps", "Gaps ?"), // STRIAGAPSNOTE (SR9416): the gaps note, read-only (THE `gaps` verb); STRIAGAPCLOSETRACKS (SR9351): every gap on every track (THE `gap-close-tracks` verb); STRIAGAPCLOSEALL (SR9329): every gap of the track (THE `gap-close-all` verb); STRIAGAPWORDSKEYS (SR9307): the gap words (THE `gap-prev` / `gap-next` / `gap-select` / `gap-close` verbs)
         button("gap-longest", "Longest Gap"), // STRIAGAPLONGEST (SR9476): the playhead to the longest gap's start (THE `gap-longest` verb)
+        button("gap-shortest", "Shortest Gap"), // STRIAGAPSHORTEST (SR9499): the playhead to the shortest gap's start (THE `gap-shortest` verb)
         button("help", "?"), // NLE5DKEYSHELPBUTTON (SR765): the keys help overlay on / off (THE `help` verb, like `?`)
     ])
 }
@@ -1155,5 +1156,29 @@ mod striagaplongest_tests {
         assert_eq!(face.message_text().as_deref(), Some("gap-longest: gap 00:00:00:20 - 00:00:01:00"));
         assert_eq!((face.state.playhead, face.state.undo_depth(), face.state.timeline == tl), (20, 0, true));
         println!("striagaplongest: {:?}", face.message_text());
+    }
+}
+// ---- STRIAGAPSHORTEST (LEDGER SR9499): the Shortest Gap button (named tail block) ----
+#[cfg(test)]
+mod striagapshortest_tests {
+    use super::*;
+
+    /// The transport carries a `Shortest Gap` button firing `gap-shortest`; on the synth fixture with V1's gaps 10..15
+    /// and 25..32 the message names the shorter one and the playhead lands on its start, with no undo step and the
+    /// timeline unchanged.
+    #[test]
+    fn striagapshortest_button() {
+        let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
+        let hit = row.iter().find_map(|b| match b { TetraNode::Button { id, label, action: SMessage::Input { target, text } } if id == "gap-shortest" => Some((label.as_str(), target.as_str(), text.as_str())), _ => None });
+        assert_eq!(hit, Some(("Shortest Gap", SURFACE, "gap-shortest")));
+        let (mut tl, src) = nle_face::synth_fixture();
+        tl.tracks[0].clips[1].at = 15;
+        tl.tracks[0].clips[2].at = 32;
+        let mut face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
+        let errors = drive(&mut face, "gap-shortest");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.message_text().as_deref(), Some("gap-shortest: gap 00:00:00:10 - 00:00:00:15"));
+        assert_eq!((face.state.playhead, face.state.undo_depth(), face.state.timeline == tl), (10, 0, true));
+        println!("striagapshortest: {:?}", face.message_text());
     }
 }
