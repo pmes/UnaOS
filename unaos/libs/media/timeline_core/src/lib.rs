@@ -389,6 +389,8 @@ pub enum EditError {
     Attrs, // STRIAATTRSCLIP (SR9358): `attrs-copy` with nothing selected or an extra word; `attrs-paste` with an empty slot, nothing selected, an unknown family word, or `opacity` named with only audio targets
     SameAttrs, // STRIASELECTSAMEATTRS (SR9480): `select-same-attrs` found no other clip whose values equal the primary selected clip's
     SameLength, // STRIASELECTSAMELENGTH (SR9504): `select-same-length` found no other clip as long as the primary selected clip
+    Longer, // STRIASELECTLENGTHCMP (SR9531): `select-longer` found no clip longer than the primary selected clip
+    Shorter, // STRIASELECTLENGTHCMP (SR9531): `select-shorter` found no clip shorter than the primary selected clip
 }
 
 impl core::fmt::Display for EditError {
@@ -416,6 +418,8 @@ impl core::fmt::Display for EditError {
             EditError::Attrs => "attrs: attrs-copy one selected clip, then attrs-paste onto selected clips (gain, fades, opacity)", // STRIAATTRSCLIP (SR9358)
             EditError::SameAttrs => "no other clip matches the primary clip's values", // STRIASELECTSAMEATTRS (SR9480)
             EditError::SameLength => "no other clip is the primary clip's length", // STRIASELECTSAMELENGTH (SR9504)
+            EditError::Longer => "no clip is longer than the primary clip", // STRIASELECTLENGTHCMP (SR9531)
+            EditError::Shorter => "no clip is shorter than the primary clip", // STRIASELECTLENGTHCMP (SR9531)
         })
     }
 }

@@ -921,7 +921,8 @@ impl EditorState {
             Some("attrs-copy") => Some(if w.next().is_none() { self.attrs_copy() } else { Err(EditError::Attrs) }),
             Some("attrs") => Some(if w.next().is_none() { self.attrs_show() } else { Err(EditError::Attrs) }), // STRIAATTRSSHOW (SR9403): the values note, no edit (file tail)
             Some("select-same-attrs") => Some(if w.next().is_none() { self.select_same_attrs() } else { Err(EditError::Attrs) }), // STRIASELECTSAMEATTRS (SR9480): the primary and every clip with its values, no edit (file tail)
-            Some("select-same-length") if v.split_ascii_whitespace().nth(1).is_none() => Some(self.select_same_length()), // STRIASELECTSAMELENGTH (SR9504): the primary and every clip as long as it, no edit; an extra word is not this word (file tail)
+            Some("select-same-length") if v.split_ascii_whitespace().nth(1).is_none() => Some(self.select_same_length(core::cmp::Ordering::Equal)), // STRIASELECTLENGTHCMP (SR9531): the bare word passes Equal; STRIASELECTSAMELENGTH (SR9504): the primary and every clip as long as it, no edit; an extra word is not this word (file tail)
+            Some(word @ ("select-longer" | "select-shorter")) if v.split_ascii_whitespace().nth(1).is_none() => Some(self.select_same_length(if word == "select-longer" { core::cmp::Ordering::Greater } else { core::cmp::Ordering::Less })), // STRIASELECTLENGTHCMP (SR9531): the primary and every clip longer (shorter) than it, no edit; an extra word is not this word (file tail)
             Some("attrs-paste") => Some(match crate::MatchAttrs::word(w.next(), w.next()) {
                 Some(f) => self.attrs_paste(f),
                 None => Err(EditError::Attrs),
@@ -1121,21 +1122,23 @@ fn attrs_differ(p: crate::ClipAttrs, a: crate::ClipAttrs, both: bool) -> [bool; 
 // primary selected clip's. The set becomes the primary plus the matches through the parent's `select_keep`. No commit: no
 // undo step, not dirty. Refused by name: nothing selected `EditError::NoClip`; no other clip of that length
 // `EditError::SameLength`, the selection left as it is (the host face words it with the length).
+// STRIASELECTLENGTHCMP (SR9531): the fn takes the comparison `ord` (`Equal` for `select-same-length`, `Greater` for
+// `select-longer`, `Less` for `select-shorter`) in the one walk; no clip longer (shorter) refuses `Longer` (`Shorter`).
 impl EditorState {
     /// STRIASELECTSAMELENGTH: select the primary and every clip as long as it (see the block comment).
-    pub fn select_same_length(&mut self) -> Result<(), EditError> {
+    pub fn select_same_length(&mut self, ord: core::cmp::Ordering) -> Result<(), EditError> { // STRIASELECTLENGTHCMP (SR9531): the comparison against the primary's length
         let (pt, pi) = self.selection.ok_or(EditError::NoClip)?;
         let len = self.selected().ok_or(EditError::NoClip)?.len();
         let mut picks = Vec::new();
         for (t, tr) in self.timeline.tracks.iter().enumerate() {
             for (i, c) in tr.clips.iter().enumerate() {
-                if (t, i) != (pt, pi) && c.len() == len {
+                if (t, i) != (pt, pi) && c.len().cmp(&len) == ord { // STRIASELECTLENGTHCMP (SR9531): longer / as long / shorter
                     picks.push((t, i));
                 }
             }
         }
         if picks.is_empty() {
-            return Err(EditError::SameLength);
+            return Err(match ord { core::cmp::Ordering::Equal => EditError::SameLength, core::cmp::Ordering::Greater => EditError::Longer, core::cmp::Ordering::Less => EditError::Shorter }); // STRIASELECTLENGTHCMP (SR9531): one refusal per comparison
         }
         self.select_keep((pt, pi), &picks)
     }

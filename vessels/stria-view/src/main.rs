@@ -524,6 +524,8 @@ fn transport() -> TetraNode {
         button("attrs", "Attrs ?"), // STRIAATTRSSHOW (SR9403): the primary clip's gain / fades / opacity and the slot's as a note (THE `attrs` verb)
         button("select-same-attrs", "Select Same Attrs"), // STRIASELECTSAMEATTRS (SR9480): the primary clip and every clip with its gain / fades / opacity selected (THE `select-same-attrs` verb)
         button("select-same-length", "Select Same Length"), // STRIASELECTSAMELENGTH (SR9504): the primary clip and every clip as long as it selected (THE `select-same-length` verb)
+        button("select-longer", "Select Longer"), // STRIASELECTLENGTHCMP (SR9531): the primary clip and every clip longer than it selected (THE `select-longer` verb)
+        button("select-shorter", "Select Shorter"), // STRIASELECTLENGTHCMP (SR9531): the primary clip and every clip shorter than it selected (THE `select-shorter` verb)
         button("help", "?"), // NLE5DKEYSHELPBUTTON (SR765): the keys help overlay on / off (THE `help` verb, like `?`)
     ])
 }

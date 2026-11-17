@@ -4173,3 +4173,38 @@ fn striaselectsamelength_face_word() {
     assert_eq!((face.state.selection, face.state.set.len(), face.state.undo_depth()), (Some((1, 2)), 1, 0));
     println!("striaselectsamelength: 5 clips selected, each 00:00:00:10; the 5-tick clip alone is refused");
 }
+
+// ---- STRIASELECTLENGTHCMP (LEDGER SR9531): the select-longer / select-shorter words on the face (named tail block) ----
+
+/// `select-longer` / `select-shorter` are VERBS words before `help`; with nothing selected the refusal reads `no such
+/// clip`; an extra word is not a face word; with a 10-tick clip selected `select-shorter` selects it and the 5-tick clip,
+/// the note counts the match alone (singular), no undo step, a clean document, and `select-longer` is refused with the
+/// length; with the 5-tick clip as the primary `select-longer` selects the five 10-tick clips (plural).
+#[test]
+fn striaselectlengthcmp_face_words() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, VERBS, synth_fixture};
+    let pos = |w: &str| VERBS.iter().position(|v| *v == w);
+    assert!(pos("select-longer").is_some_and(|i| Some(i) < pos("help")));
+    assert!(pos("select-shorter").is_some_and(|i| Some(i) < pos("help")));
+    let (mut tl0, src) = synth_fixture();
+    let c = tl0.tracks[1].clips[2];
+    tl0.tracks[1].clips[2] = Clip { src_out: c.src_out - 5, ..c };
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    assert!(face.verb("select-longer"));
+    assert_eq!(face.last_error.take().as_deref(), Some("select-longer: no such clip"));
+    face.state.select(0, 0).unwrap();
+    assert!(!face.verb("select-shorter x"));
+    assert!(face.verb("select-shorter"));
+    assert_eq!((face.last_error.take(), face.note.take().as_deref()), (None, Some("select-shorter: 1 clip selected, each shorter than 00:00:00:10")));
+    assert_eq!((face.state.selection, face.state.set.len(), face.state.undo_depth(), face.dirty()), (Some((0, 0)), 2, 0, false));
+    assert!(face.state.set.contains(&(1, 2)));
+    face.state.select(0, 0).unwrap();
+    assert!(face.verb("select-longer"));
+    assert_eq!(face.last_error.take().as_deref(), Some("select-longer: no clip is longer than 00:00:00:10"));
+    assert_eq!((face.state.selection, face.state.set.len()), (Some((0, 0)), 1));
+    face.state.select(1, 2).unwrap();
+    assert!(face.verb("select-longer"));
+    assert_eq!((face.last_error.take(), face.note.take().as_deref()), (None, Some("select-longer: 5 clips selected, each longer than 00:00:00:05")));
+    assert_eq!((face.state.selection, face.state.set.len(), face.state.undo_depth()), (Some((1, 2)), 6, 0));
+    println!("striaselectlengthcmp: shorter than 10 ticks 1 clip, longer than 5 ticks 5 clips; none longer refused with the length");
+}

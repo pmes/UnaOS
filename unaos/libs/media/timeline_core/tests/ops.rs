@@ -977,3 +977,40 @@ fn striaselectsamelength_selects_same_length() {
     assert_eq!((st.selection, st.set.len(), st.undo_depth()), (Some((0, 0)), 4, 0));
     println!("striaselectsamelength: primary kept, the 10-tick clips selected, the 5-tick clip not; no match refused");
 }
+
+// ---- STRIASELECTLENGTHCMP (LEDGER SR9531): select every clip longer / shorter than the primary (named tail block) ----
+
+/// `select-longer` / `select-shorter` keep the primary and select every clip on every track longer (shorter) than it
+/// through the parent's one walk and `select_keep`; no undo step, the timeline untouched. No clip longer (shorter) is
+/// refused `Longer` (`Shorter`) with the set untouched; nothing selected `NoClip`; an extra word is not the word (`None`);
+/// `select-same-length` still selects (the parent's word passes `Equal`).
+#[test]
+fn striaselectlengthcmp_selects_longer_shorter() {
+    use timeline_core::editor::EditorState;
+    let (mut tl, a, b) = base();
+    tl.tracks[1].clips = vec![Clip::new(a, 0, 10, 0), Clip::new(b, 20, 25, 10)];
+    let mut st = EditorState::new(tl.clone());
+    assert_eq!(st.verb("select-longer"), Some(Err(EditError::NoClip)));
+    assert_eq!(st.verb("select-shorter"), Some(Err(EditError::NoClip)));
+    st.select(1, 1).unwrap();
+    assert_eq!(st.verb("select-longer x"), None);
+    assert_eq!(st.verb("select-shorter"), Some(Err(EditError::Shorter)));
+    assert_eq!((st.selection, st.set.clone()), (Some((1, 1)), vec![(1, 1)]));
+    assert_eq!(st.verb("select-longer"), Some(Ok(())));
+    assert_eq!(st.selection, Some((1, 1)));
+    let mut set = st.set.clone();
+    set.sort();
+    assert_eq!(set, vec![(0, 0), (0, 1), (1, 0), (1, 1)]);
+    assert_eq!((st.undo_depth(), &st.timeline), (0, &tl));
+    st.select(0, 0).unwrap();
+    assert_eq!(st.verb("select-longer"), Some(Err(EditError::Longer)));
+    assert_eq!((st.selection, st.set.clone()), (Some((0, 0)), vec![(0, 0)]));
+    assert_eq!(st.verb("select-shorter"), Some(Ok(())));
+    let mut set = st.set.clone();
+    set.sort();
+    assert_eq!((st.selection, set, st.undo_depth()), (Some((0, 0)), vec![(0, 0), (1, 1)], 0));
+    st.select(0, 0).unwrap();
+    assert_eq!(st.verb("select-same-length"), Some(Ok(())));
+    assert_eq!((st.selection, st.set.len()), (Some((0, 0)), 3));
+    println!("striaselectlengthcmp: longer than 5 ticks selects 3 clips, shorter than 10 selects 1; none refused by name");
+}
