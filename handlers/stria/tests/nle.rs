@@ -21947,3 +21947,60 @@ fn striadragshowncost_shown_built_once_per_change() {
     assert_eq!(face.last_error.take(), None);
     println!("striadragshowncost: shown builds 0 (no drag) -> 1 (press) -> 2 (delta 2, three paints, a same-delta move) -> 3 (delta 3) -> 3 (release)");
 }
+
+// ---- STRIAPLAYAROUNDMORE (LEDGER SR9294): play-around's optional length and its key (named tail block) ----
+
+/// At fps 5 (the fixture's time base rewritten; never ticked, so nothing renders) `play-around 1` at 20 bounds 15 .. 25 and
+/// names it; the bare word then re-centres on 20 with the built two seconds (10 .. 30); no undo step either time.
+#[test]
+fn striaplayaroundmore_length_widens_the_bound() {
+    let mut f = striaplayaround_face(20);
+    f.state.timeline.tb.den = 5;
+    let depth = f.state.undo_depth();
+    assert!(f.verb("play-around 1"));
+    assert_eq!(f.last_error, None);
+    assert_eq!(f.message_text().as_deref(), Some("play-around: 00:00:03:00 .. 00:00:05:00"));
+    assert_eq!((f.playing, f.state.playhead, f.around()), (true, 15, Some((25, 20))));
+    assert!(f.verb("play-around"));
+    assert_eq!(f.last_error, None);
+    assert_eq!(f.message_text().as_deref(), Some("play-around: 00:00:02:00 .. 00:00:06:00"));
+    assert_eq!((f.playing, f.state.playhead, f.around()), (true, 10, Some((30, 20))));
+    assert_eq!(f.state.undo_depth(), depth);
+    println!("striaplayaroundmore: fps 5 at 20: 1 s -> 15..25, bare -> 10..30");
+}
+
+/// A length that is not a whole number 1 to 30 is refused by name and leaves the running play-around and the playhead as
+/// they were; a word that only starts with `play-around` is not the face's.
+#[test]
+fn striaplayaroundmore_bad_length_is_refused_by_name() {
+    let mut f = striaplayaround_face(20);
+    assert!(f.verb("play-around"));
+    let (ph, bound) = (f.state.playhead, f.around());
+    for (v, rest) in [("play-around 0", "0"), ("play-around 31", "31"), ("play-around -1", "-1"), ("play-around +5", "+5"), ("play-around x", "x"), ("play-around 2 3", "2 3")] {
+        assert!(f.verb(v), "{v}");
+        assert_eq!(f.last_error.take(), Some(format!("play-around: length '{rest}' is not whole seconds 1 to 30")), "{v}");
+        assert_eq!((f.state.playhead, f.around(), f.playing), (ph, bound, true), "{v}");
+    }
+    assert!(f.verb("play-around 30"));
+    assert_eq!(f.last_error.take(), None);
+    assert!(!f.verb("play-arounds"));
+    println!("striaplayaroundmore: six bad lengths refused, bound {bound:?} kept");
+}
+
+/// `Alt+a` (GTK's name for Alt+A; no text fires with Alt) is a KEYS row onto the bare word, with its help phrase; the text
+/// `a` is not taken.
+#[test]
+fn striaplayaroundmore_alt_a_fires_the_word() {
+    use stria::nle_face::{KEYS, help_phrase, help_rows};
+    let mut f = striaplayaround_face(20);
+    assert!(f.on(&bandy::SMessage::BrowserKey("Alt+a".into())));
+    assert_eq!(f.last_error, None);
+    assert_eq!((f.playing, f.around()), (true, Some((35, 20))));
+    assert!(!f.on(&bandy::SMessage::BrowserText("a".into())));
+    assert!(KEYS.contains(&("Alt+a", "play-around")));
+    let rows = help_rows();
+    let row = rows.iter().find(|(keys, _)| keys.split(" / ").any(|k| k == "Alt+a")).expect("the Alt+a help row");
+    assert_eq!(row.1, help_phrase("play-around"));
+    assert_ne!(row.1, "play-around", "a phrase, not the word");
+    println!("striaplayaroundmore: Alt+a -> play-around, help {:?}", row);
+}

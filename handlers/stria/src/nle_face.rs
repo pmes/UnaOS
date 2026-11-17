@@ -508,6 +508,7 @@ pub const KEYS: &[(&str, &str)] = &[
     ("Alt+apostrophe", "extract-marks"),
     ("Alt+c", "replace"), // STRIAREPLACEKEYS (SR9285): Alt+c fires THE `replace` verb (the selected clip shows the loaded source)
     ("Alt+h", "heal"), // STRIACLIPHEALMORE (SR9281): Alt+h (GTK BrowserKey, no text) heals through the VERBS word
+    ("Alt+a", "play-around"), // STRIAPLAYAROUNDMORE (SR9294): Alt+A (GTK's name; no text with Alt) plays around the playhead
     ("?", "help"), // NLE5DKEYSHELP (SR744): `?` (Shift+/, text) shows the keys help over the timeline band (file tail)
     ("E", "export-skip"), // STRIAEXPORTQUEUELIST (SR932): Shift+e (text, both faces) skips the running export through the `export-skip` word; STRIAUNDOJUMP (SR934): `h` lists the undo history
     ("Shift+Escape", "export-skip"), // STRIAEXPORTQUEUETHREE (SR9042): GTK's Shift+Esc skips the running export (AppKit drops Escape; `E` is its key)
@@ -2627,6 +2628,7 @@ fn slipslide_word(v: &str) -> Option<String> { timeline_core::editor::slipslide_
     ("lift-marks", "lift the marked range on every track (gap left)"), ("extract-marks", "extract the marked range on every track (gap closed)"), // STRIAEXTRACTKEYS (SR9280)
     ("replace", "replace the clip's reel with the source from its in"), // STRIAREPLACEKEYS (SR9285)
     ("heal", "heal the selected through edits (none selected: all)"), // STRIACLIPHEALMORE (SR9281)
+    ("play-around", "play two seconds around the playhead, then back"), // STRIAPLAYAROUNDMORE (SR9294)
 pub use timeline_core::editor::{HELP, help_phrase}; // STRIAKHELP (SR9128): the phrases and their lookup live in timeline_core, the one table the kernel Player reads too (file tail)
 /// NLE5DKEYSHELP (SR744): the help's inset from the band's top and left (px).
 const HELP_PAD: f32 = 4.0;
@@ -15801,11 +15803,9 @@ struct Around {
 impl Face {
     /// STRIAPLAYAROUND: the `play-around` word; `None` for any other word.
     fn around_word(&mut self, v: &str) -> Option<bool> {
-        if v != "play-around" {
-            return None;
-        }
+        let secs = match around_len(v) { None => return None, Some(Err(e)) => { self.last_error = Some(e); return Some(true); } Some(Ok(s)) => s }; // STRIAPLAYAROUNDMORE (SR9294): the optional length, a bad one refused by name (file tail)
         let fps = self.state.timeline.fps().unwrap_or(25).max(1);
-        let span = AROUND_SECS * fps as i64;
+        let span = secs * fps as i64; // STRIAPLAYAROUNDMORE (SR9294): the word's length, AROUND_SECS when bare
         let at = self.around.map_or(self.state.playhead, |a| a.return_to);
         let (from, to) = ((at - span).max(0), (at + span).min(self.state.timeline.end()));
         if from >= to {
@@ -16002,4 +16002,33 @@ impl Face {
     pub fn shown_builds(&self) -> u64 {
         self.drag_shown.builds
     }
+}
+
+// ---- STRIAPLAYAROUNDMORE (LEDGER SR9294): play-around's optional length and its key (named tail block) ----
+// `play-around <seconds>` (a whole number 1 to AROUND_MAX_SECS) plays that many seconds each side of the playhead instead
+// of AROUND_SECS, through the one word fn (`Face::around_word`); the bare word is unchanged. Any other length (0, past the
+// cap, a sign, not digits, a second argument) is refused by name on the message row and leaves a running play-around and
+// the playhead as they are. KEYS `Alt+a` (GTK's name: Alt held fires no text) fires the bare word through `Face::key`'s
+// VERBS road; HELP carries its phrase. Owed: NLE-PLAY-AROUND-KEY-APPKIT (AppKit sends no Option chord to the face).
+
+/// STRIAPLAYAROUNDMORE (SR9294): the longest pre / post-roll `play-around <seconds>` takes.
+pub const AROUND_MAX_SECS: i64 = 30;
+
+/// STRIAPLAYAROUNDMORE (SR9294): the seconds a `play-around` word plays each side: `None` when the word is not
+/// `play-around`; `AROUND_SECS` when bare; the one whole-number argument in `1..=AROUND_MAX_SECS`; else the refusal line.
+fn around_len(v: &str) -> Option<Result<i64, String>> {
+    let mut words = v.split_whitespace();
+    if words.next() != Some("play-around") {
+        return None;
+    }
+    let rest: Vec<&str> = words.collect();
+    let n = match rest.as_slice() {
+        [] => return Some(Ok(AROUND_SECS)),
+        [w] if w.bytes().all(|b| b.is_ascii_digit()) => w.parse::<i64>().ok(),
+        _ => None,
+    };
+    Some(match n {
+        Some(n) if (1..=AROUND_MAX_SECS).contains(&n) => Ok(n),
+        _ => Err(format!("play-around: length '{}' is not whole seconds 1 to {AROUND_MAX_SECS}", rest.join(" "))),
+    })
 }
