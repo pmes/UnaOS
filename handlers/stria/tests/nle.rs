@@ -3910,3 +3910,46 @@ fn striaselectiongaps_face_gaps() {
     assert_eq!(face.last_error.take(), None);
     println!("striaselectiongaps: {:?}", face.note);
 }
+
+// ---- STRIASELECTIONREELS (LEDGER SR9605): the `selection-reels` word's note (named tail block) ----
+#[test]
+fn striaselectionreels_face_reels() {
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl, src);
+    let at = VERBS.iter().position(|v| *v == "selection-reels").expect("selection-reels is a VERBS word");
+    assert!(at < VERBS.len() - 1 && VERBS.last() == Some(&"help"), "selection-reels before help");
+    assert!(face.verb("selection-reels"));
+    assert_eq!((face.last_error.take().as_deref(), face.note.as_deref()), (Some("selection-reels: nothing selected"), None), "nothing selected refuses");
+    face.state.select(0, 1).unwrap();
+    face.state.select_add(1, 0).unwrap();
+    assert!(face.verb("selection-reels"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("selection-reels: A 1 clip 00:00:00:10, B 1 clip 00:00:00:10")), "bin order, not set order");
+    face.state.select(0, 0).unwrap();
+    face.state.select_add(0, 2).unwrap();
+    face.state.select_add(1, 1).unwrap();
+    let (before, ph, marks, depth, set) = (face.state.timeline.clone(), face.state.playhead, face.marks(), face.state.undo_depth(), face.state.set.clone());
+    assert!(face.verb("selection-reels"));
+    assert_eq!(face.note.as_deref(), Some("selection-reels: A 2 clips 00:00:00:20, B 1 clip 00:00:00:10"), "counts and lengths per reel, the noun pluralised");
+    assert_eq!(face.message_text().as_deref(), Some("selection-reels: A 2 clips 00:00:00:20, B 1 clip 00:00:00:10"), "the note on the message row");
+    assert_eq!((&face.state.timeline, face.state.playhead, face.marks(), face.state.undo_depth(), &face.state.set), (&before, ph, marks, depth, &set), "a view word: no edit, no step");
+    face.state.timeline.tracks[1].clips[1].src = SourceId(9);
+    assert!(face.verb("selection-reels"));
+    assert_eq!(face.note.as_deref(), Some("selection-reels: A 2 clips 00:00:00:20, ? 1 clip 00:00:00:10"), "a source not in the bin counts under ?, last");
+    face.state.timeline.tracks[1].clips[1].src = SourceId(1);
+    for (k, reel) in ["C", "D", "E", "F", "G", "H"].iter().enumerate() {
+        let id = face.state.timeline.add_source(reel, 50);
+        face.state.timeline.tracks[0].clips.push(Clip::new(id, 0, 5, 35 + 5 * k as i64));
+    }
+    face.state.select(0, 0).unwrap();
+    for i in 1..9 {
+        face.state.select_add(0, i).unwrap();
+    }
+    assert!(face.verb("selection-reels"));
+    assert_eq!(
+        face.note.as_deref(),
+        Some("selection-reels: A 2 clips 00:00:00:20, B 1 clip 00:00:00:10, C 1 clip 00:00:00:05, D 1 clip 00:00:00:05, E 1 clip 00:00:00:05, F 1 clip 00:00:00:05, and 2 more"),
+        "more than six reels: the first six, then the rest counted"
+    );
+    assert_eq!(face.last_error.take(), None);
+    println!("striaselectionreels: {:?}", face.note);
+}

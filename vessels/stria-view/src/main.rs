@@ -521,6 +521,7 @@ fn transport() -> TetraNode {
         button("selection", "Selection ?"), // STRIASELECTIONNOTE (SR9421): the selection note on the message row (a view word)
         button("selection-list", "Selection List"), // STRIASELECTIONLIST (SR9488): the selected clips listed on the message row (a view word)
         button("selection-gaps", "Selection Gaps"), // STRIASELECTIONGAPS (SR9581): the gaps between the selected clips per track on the message row (a view word)
+        button("selection-reels", "Selection Reels"), // STRIASELECTIONREELS (SR9605): the reels the selected clips play, counted and timed, on the message row (a view word)
         button("help", "?"), // NLE5DKEYSHELPBUTTON (SR765): the keys help overlay on / off (THE `help` verb, like `?`)
     ])
 }
@@ -1044,6 +1045,30 @@ mod striaselectiongaps_tests {
         let TetraNode::HStack(row) = &top[1] else { panic!("no transport row") };
         let pairs: Vec<(&str, &str)> = row.iter().map(|b| match b { TetraNode::Button { id, label, .. } => (id.as_str(), label.as_str()), _ => ("", "") }).collect();
         let at = pairs.iter().position(|p| *p == ("selection-gaps", "Selection Gaps")).expect("the Selection Gaps button");
+        assert!(at < pairs.len() - 1 && pairs.last() == Some(&("help", "?")), "{pairs:?}");
+    }
+}
+
+// ---- STRIASELECTIONREELS (LEDGER SR9605): the `selection-reels` button through `--do` (named tail block) ----
+#[cfg(test)]
+mod striaselectionreels_tests {
+    use super::*;
+
+    /// `--do selection-reels` names no error and changes nothing; the `Selection Reels` button sits before `help`.
+    #[test]
+    fn striaselectionreels_button() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        f.state.select(0, 0).unwrap();
+        f.state.select_add(1, 1).unwrap();
+        let before = f.state.clone();
+        let errors = drive(&mut f, "selection-reels");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(f.state, before, "a view word: no edit, no step");
+        let TetraNode::VStack(top) = editor_tree() else { panic!("not a VStack") };
+        let TetraNode::HStack(row) = &top[1] else { panic!("no transport row") };
+        let pairs: Vec<(&str, &str)> = row.iter().map(|b| match b { TetraNode::Button { id, label, .. } => (id.as_str(), label.as_str()), _ => ("", "") }).collect();
+        let at = pairs.iter().position(|p| *p == ("selection-reels", "Selection Reels")).expect("the Selection Reels button");
         assert!(at < pairs.len() - 1 && pairs.last() == Some(&("help", "?")), "{pairs:?}");
     }
 }

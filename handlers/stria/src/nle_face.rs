@@ -154,7 +154,7 @@ pub fn synth_fixture() -> (Timeline, Sources) {
 /// The transport verbs a button (or the headless witness) fires as `SMessage::Input { target: SURFACE, text }`.
 /// NLESIZEPOLICYUI (SR402): `size` cycles the selected clip's reel's size policy (timeline_core's `EditorState::verb`).
 /// NLEHOSTSAVE (SR677): `save` writes the timeline to the document's path through timeline_core's ONE writer.
-pub const VERBS: [&str; 33] = ["play", "prev", "next", "split", "delete", "undo", "redo", "zoom-", "zoom+", "[", "]", "{", "}", "lift", "size", "save", "export", "in", "out", "kind", "ease", "slip-", "slip+", "slide-", "slide+", "link", "unlink", "alone", "select-linked", "selection", "selection-list", "selection-gaps", "help"]; // NLEFACEEXPORT (SR694): `export [<dir>] [h264|png|i420|y4m|raw]` off the face's thread (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` cycle the selected transition (file tail); NLE5DEXPORTRANGE (SR717): `in` / `out` mark the export range (file tail); NLE3ESLIPFACE (SR737): one-frame slip / slide (file tail); NLE5DKEYSHELPBUTTON (SR765): help (file tail); STRIACLIPLINK (SR863): `link` / `unlink` the selection's clip group (timeline_core editor.rs tail); STRIALINKSELECT (SR9355): `select-linked` (timeline_core editor.rs tail); STRIASELECTIONNOTE (SR9421): `selection` notes the selection (file tail); STRIASELECTIONLIST (SR9488): `selection-list` lists the selection (file tail); STRIASELECTIONGAPS (SR9581): `selection-gaps` notes the gaps between selected clips (file tail)
+pub const VERBS: [&str; 34] = ["play", "prev", "next", "split", "delete", "undo", "redo", "zoom-", "zoom+", "[", "]", "{", "}", "lift", "size", "save", "export", "in", "out", "kind", "ease", "slip-", "slip+", "slide-", "slide+", "link", "unlink", "alone", "select-linked", "selection", "selection-list", "selection-gaps", "selection-reels", "help"]; // NLEFACEEXPORT (SR694): `export [<dir>] [h264|png|i420|y4m|raw]` off the face's thread (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` cycle the selected transition (file tail); NLE5DEXPORTRANGE (SR717): `in` / `out` mark the export range (file tail); NLE3ESLIPFACE (SR737): one-frame slip / slide (file tail); NLE5DKEYSHELPBUTTON (SR765): help (file tail); STRIACLIPLINK (SR863): `link` / `unlink` the selection's clip group (timeline_core editor.rs tail); STRIALINKSELECT (SR9355): `select-linked` (timeline_core editor.rs tail); STRIASELECTIONNOTE (SR9421): `selection` notes the selection (file tail); STRIASELECTIONLIST (SR9488): `selection-list` lists the selection (file tail); STRIASELECTIONGAPS (SR9581): `selection-gaps` notes the gaps between selected clips (file tail); STRIASELECTIONREELS (SR9605): `selection-reels` notes the reels the selection plays (file tail)
 
 /// One editor window's model: the state, the media, the canvas size and pixel order, the transport.
 pub struct Face {
@@ -236,7 +236,7 @@ impl Face {
     }
     /// A transport verb ([`VERBS`]); false for any other word.
     pub fn verb(&mut self, v: &str) -> bool {
-        if let Some(r) = self.selection_gaps_word(v) { return r; } if let Some(r) = self.selection_list_word(v) { return r; } if let Some(r) = self.selection_note_word(v) { return r; } if let Some(r) = self.link_note_word(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } // STRIASELECTIONGAPS (SR9581): the selection-gaps word's note (file tail); STRIASELECTIONLIST (SR9488): the selection-list word's note (file tail); STRIASELECTIONNOTE (SR9421): the selection word's note (file tail); STRIALINKNOTE (SR9394): the link words' selection note (file tail); NLEHOSTSAVE (SR677): the save verb (file tail)
+        if let Some(r) = self.selection_reels_word(v) { return r; } if let Some(r) = self.selection_gaps_word(v) { return r; } if let Some(r) = self.selection_list_word(v) { return r; } if let Some(r) = self.selection_note_word(v) { return r; } if let Some(r) = self.link_note_word(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } // STRIASELECTIONREELS (SR9605): the selection-reels word's note (file tail); STRIASELECTIONGAPS (SR9581): the selection-gaps word's note (file tail); STRIASELECTIONLIST (SR9488): the selection-list word's note (file tail); STRIASELECTIONNOTE (SR9421): the selection word's note (file tail); STRIALINKNOTE (SR9394): the link words' selection note (file tail); NLEHOSTSAVE (SR677): the save verb (file tail)
         let r = match v {
             "play" => {
                 self.playing = !self.playing;
@@ -3277,6 +3277,60 @@ impl Face {
             String::from("selection-gaps: no two selected clips share a track")
         } else {
             format!("selection-gaps: {}", entries.join(", "))
+        };
+        self.note = Some(note);
+        Some(true)
+    }
+}
+
+// ---- STRIASELECTIONREELS (LEDGER SR9605): the selection-reels word's note (named tail block) ----
+// NLE-SELECTION-REELS. `selection-reels` is a view word: it writes the face note naming which sources the selected clips
+// play and how much of each, and changes nothing (no `commit`, no undo step, the document stays clean, playhead, selection
+// and marks untouched). The set is resolved once (the parent's filter), each clip's reel read once through
+// `Timeline::source` (the selection-list's reader), each total worded through the parent's `selection_tc`. Entries are
+// `<reel> <n> clip(s) <total>` in bin order (`Timeline::sources`), a clip whose source is not in the bin counted under `?`
+// last; more than six entries list the first six, then `, and <k> more`. Nothing selected (or no set entry resolves)
+// refuses `selection-reels: nothing selected` on the message row, the note left as it was. Owed NLE-SELECTION-REELS-KERNEL
+// (the Player has no note line), NLE-SELECTION-REELS-KEY (no key or chord).
+
+impl Face {
+    /// STRIASELECTIONREELS: the `selection-reels` word's note; `None` for any other word.
+    fn selection_reels_word(&mut self, v: &str) -> Option<bool> {
+        if v != "selection-reels" {
+            return None;
+        }
+        let tl = &self.state.timeline;
+        let clips: Vec<(usize, Clip)> = self.state.set.iter().filter_map(|&(t, i)| tl.tracks.get(t)?.clips.get(i).map(|c| (t, *c))).collect();
+        if clips.is_empty() {
+            self.last_error = Some(format!("{v}: nothing selected"));
+            return Some(true);
+        }
+        self.last_error = None;
+        let mut buckets: Vec<(Option<timeline_core::SourceId>, usize, i64)> = Vec::new();
+        for (_, c) in &clips {
+            let key = tl.source(c.src).map(|s| s.id);
+            match buckets.iter_mut().find(|b| b.0 == key) {
+                Some(b) => {
+                    b.1 += 1;
+                    b.2 += c.len();
+                }
+                None => buckets.push((key, 1, c.len())),
+            }
+        }
+        let word = |reel: &str, n: usize, total: i64| format!("{reel} {n} clip{} {}", if n == 1 { "" } else { "s" }, selection_tc(tl, total));
+        let mut entries: Vec<String> = Vec::new();
+        for s in &tl.sources {
+            if let Some(b) = buckets.iter().find(|b| b.0 == Some(s.id)) {
+                entries.push(word(&s.reel, b.1, b.2));
+            }
+        }
+        if let Some(b) = buckets.iter().find(|b| b.0.is_none()) {
+            entries.push(word("?", b.1, b.2));
+        }
+        let note = if entries.len() > 6 {
+            format!("selection-reels: {}, and {} more", entries[..6].join(", "), entries.len() - 6)
+        } else {
+            format!("selection-reels: {}", entries.join(", "))
         };
         self.note = Some(note);
         Some(true)
