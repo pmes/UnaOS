@@ -546,7 +546,7 @@ impl core::fmt::Display for EditError {
             EditError::MarkUnset => "that mark is not set", EditError::MarkEnd => "the marks would pass the timeline's end", // STRIAMARKSNUDGE (SR9312)
             EditError::NoRedo => "no edit to go to: the redo stack is empty",
             EditError::Center => "clip-center needs a selected clip",
-            EditError::AlignNone => "align-end-here or align-here needs a selected clip", // STRIAALIGNENDHERE (SR9348): names both playhead words
+            EditError::AlignNone => "align-end-here or align-here needs a selected clip, butt two on one track", // STRIACLIPSBUTT (SR9386): names butt; STRIAALIGNENDHERE (SR9348): names both playhead words
             EditError::TrackDup => "no track to duplicate: select a clip on it, at most 9 tracks of a kind",
             EditError::TrackClear => "no track to clear: select a clip on it, or name its row",
             EditError::UnchangedSinceSave => "nothing changed since the save",
@@ -7877,5 +7877,44 @@ impl Timeline {
         }
         self.pairs_kept(&tl)?;
         Ok(tl)
+
+// ---- STRIACLIPSBUTT (LEDGER SR9386): butt the selected clips on each track (named tail block) ----
+// `butt` (editor.rs tail): on every track holding two or more picks, the first pick stays and each later pick moves so
+// its start meets the end of the pick before it (the anchor computed per clip in track order from the running end),
+// through the parent's ONE per-pick align (`align_each`, one pick per call so its one-per-track guard never fires) on
+// ONE working value; every move is leftward, so it reorders only indices at or below the moved pick and the later
+// picks' indices stay valid. An unselected clip between two consecutive picks refuses the whole word as `Overlap`
+// before any move (clip order on a track never changes); a pick on a track alone is left out; none left `AlignNone`.
+impl Timeline {
+    /// STRIACLIPSBUTT: each track's picks butted against the pick before, as one value; returns it and each landing
+    /// `(track, at)` (the primary's first, so the editor's landing keeps the primary on its own clip).
+    pub fn butt(&self, picks: &[(usize, usize)], primary: Option<(usize, usize)>) -> Result<(Timeline, Vec<(usize, i64)>), EditError> {
+        let mut picks = picks.to_vec();
+        picks.sort_unstable();
+        picks.dedup();
+        let busy: Vec<(usize, usize)> = picks.iter().copied().filter(|&(t, _)| picks.iter().filter(|p| p.0 == t).count() > 1).collect();
+        if busy.is_empty() {
+            return Err(EditError::AlignNone);
+        }
+        if busy.windows(2).any(|w| w[0].0 == w[1].0 && w[1].1 != w[0].1 + 1) {
+            return Err(EditError::Overlap);
+        }
+        let mut tl = self.clone();
+        let mut landed = Vec::with_capacity(busy.len());
+        let mut cursor: Option<(usize, i64)> = None;
+        for (t, i) in busy {
+            let c = *self.tracks.get(t).ok_or(EditError::NoTrack)?.clips.get(i).ok_or(EditError::NoClip)?;
+            let at = match cursor {
+                Some((u, end)) if u == t => end,
+                _ => c.at,
+            };
+            cursor = Some((t, at + c.len()));
+            let (next, one) = tl.align_each(vec![(t, i)], |_| at)?;
+            tl = next;
+            for l in one {
+                if primary == Some((t, i)) { landed.insert(0, l) } else { landed.push(l) }
+            }
+        }
+        Ok((tl, landed))
     }
 }

@@ -24738,4 +24738,30 @@ fn striasourceusednext_face_note() {
     assert_eq!(face.last_error.take().as_deref(), Some("used-prev: no clip selected"));
     assert_eq!((face.state.undo_depth(), face.dirty(), &face.state.timeline), (0, false, &tl0));
     println!("striasourceusednext: A (0,0) -> (1,0) @0 -> (0,2) @25 -> (1,2) @25 -> refused; B refused both ways");
+// ---- STRIACLIPSBUTT (LEDGER SR9386): `butt` on the face (named tail block) ----
+
+/// `butt` is a VERBS word after `align-end-here` and before `help`; on the synth fixture with V1's middle clip lifted,
+/// V1's two clips selected (the second the primary) butt: the second lands at 10 in ONE undo step and stays the
+/// primary; a second `butt` is a no-op (no step).
+#[test]
+fn striaclipsbutt_face_word() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, VERBS, synth_fixture};
+    let pos = |w: &str| VERBS.iter().position(|v| *v == w);
+    assert!(pos("align-end-here").is_some_and(|i| pos("butt").is_some_and(|j| i < j && Some(j) < pos("help"))));
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.select(0, 1).unwrap();
+    assert!(face.verb("lift"));
+    assert_eq!(face.last_error.take(), None);
+    face.state.select(0, 0).unwrap();
+    face.state.select_add(0, 1).unwrap();
+    let d0 = face.state.undo_depth();
+    assert!(face.verb("butt"));
+    assert_eq!(face.last_error.take(), None);
+    assert_eq!(face.state.undo_depth(), d0 + 1);
+    assert_eq!(face.state.timeline.tracks[0].clips[1].at, 10);
+    assert_eq!(face.state.selection, Some((0, 1)));
+    assert!(face.verb("butt"));
+    assert_eq!((face.last_error.take(), face.state.undo_depth()), (None, d0 + 1), "already butted: no step");
+    println!("striaclipsbutt: V1 clip 1 at 10 after butt; second butt no step");
 }

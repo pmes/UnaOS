@@ -8246,4 +8246,68 @@ fn striasourceusednext_used_step() {
     st.select(0, 3).unwrap();
     assert_eq!((st.used_step(true), st.used_step(false)), (Ok(None), Ok(None)));
     assert_eq!((st.undo_depth(), &st.timeline), (0, &tl));
+
+// ---- STRIACLIPSBUTT (LEDGER SR9386): butt the selected clips on each track (named tail block) ----
+
+/// V1 three clips at 0 / 30 / 60, V2 two at 5 / 40, V3 one at 0, all selected, V1's middle clip the primary.
+fn striaclipsbutt_state() -> (Timeline, timeline_core::editor::EditorState) {
+    let mut tl = Timeline::new(25);
+    let a = tl.add_source("A", 100);
+    for _ in 0..3 {
+        tl.add_track(Kind::Video);
+    }
+    tl.tracks[0].clips = vec![Clip::new(a, 0, 10, 0), Clip::new(a, 10, 20, 30), Clip::new(a, 20, 25, 60)];
+    tl.tracks[1].clips = vec![Clip::new(a, 0, 10, 5), Clip::new(a, 30, 40, 40)];
+    tl.tracks[2].clips = vec![Clip::new(a, 0, 10, 0)];
+    tl.validate().unwrap();
+    let mut st = timeline_core::editor::EditorState::new(tl.clone());
+    st.select(0, 0).unwrap();
+    for p in [(0, 2), (1, 0), (1, 1), (2, 0), (0, 1)] {
+        st.select_add(p.0, p.1).unwrap();
+    }
+    assert_eq!(st.selection, Some((0, 1)));
+    (tl, st)
+}
+
+/// `butt` keeps each track's first selected clip and moves each later one to the end of the one before: the hand fold
+/// of `move_clip` per pick, ONE undo step, a track with one pick untouched, the primary on its own clip; a second
+/// `butt` is a no-op (no step); undo restores.
+#[test]
+fn striaclipsbutt_butts_each_track() {
+    let (tl, mut st) = striaclipsbutt_state();
+    assert_eq!(st.verb("butt"), Some(Ok(())));
+    let want = tl.move_clip(0, 1, 0, 10).unwrap().move_clip(0, 2, 0, 20).unwrap().move_clip(1, 1, 1, 15).unwrap();
+    assert_eq!(st.timeline, want);
+    assert_eq!(st.undo_depth(), 1);
+    assert_eq!(st.selection, Some((0, 1)));
+    assert_eq!(st.set, vec![(0, 0), (0, 1), (0, 2), (1, 0), (1, 1), (2, 0)]);
+    assert_eq!(st.verb("butt"), Some(Ok(())));
+    assert_eq!(st.undo_depth(), 1, "already butted: nothing committed");
+    assert!(st.undo());
+    assert_eq!(st.timeline, tl);
+    println!("striaclipsbutt: V1 0/10/20, V2 5/15, V3 kept, one step");
+}
+
+/// Refused whole by name: nothing selected, one pick per track, or an extra word (`AlignNone`); an unselected clip
+/// between two picks (`Overlap`, even when the later pick would fit before it); a refused butt changes nothing.
+#[test]
+fn striaclipsbutt_refusals() {
+    let (tl, mut st) = striaclipsbutt_state();
+    assert_eq!(st.verb("butt now"), Some(Err(EditError::AlignNone)));
+    let mut st1 = timeline_core::editor::EditorState::new(tl.clone());
+    assert_eq!(st1.verb("butt"), Some(Err(EditError::AlignNone)));
+    st1.select(0, 0).unwrap();
+    st1.select_add(1, 0).unwrap();
+    assert_eq!(st1.verb("butt"), Some(Err(EditError::AlignNone)));
+    let a = tl.tracks[0].clips[0].src;
+    let mut gap = tl.clone();
+    gap.tracks[0].clips = vec![Clip::new(a, 0, 10, 0), Clip::new(a, 10, 12, 50), Clip::new(a, 20, 25, 60)];
+    gap.validate().unwrap();
+    let mut st2 = timeline_core::editor::EditorState::new(gap.clone());
+    st2.select(0, 0).unwrap();
+    st2.select_add(0, 2).unwrap();
+    assert_eq!(st2.verb("butt"), Some(Err(EditError::Overlap)));
+    assert_eq!((st2.timeline.clone(), st2.undo_depth()), (gap, 0), "a refused butt changes nothing");
+    assert_eq!((st.timeline.clone(), st.undo_depth()), (tl, 0));
+    println!("striaclipsbutt: AlignNone x3, Overlap (an unselected clip between) refused whole");
 }

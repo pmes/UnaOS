@@ -9960,7 +9960,7 @@ mod striajumprefuse_tests {
 // would overlap / go below 0 / break a transition cut the op's own error, the whole align refused.
 
 /// STRIAALIGNCLIPS: the two align words (the face's VERBS and buttons carry them).
-pub const ALIGN_WORDS: [&str; 4] = ["align-start", "align-end", "align-here", "align-end-here"]; // STRIAALIGNENDHERE (SR9348): `align-end-here` (file tail); STRIAALIGNMORE (SR9325): `align-here` (file tail)
+pub const ALIGN_WORDS: [&str; 5] = ["align-start", "align-end", "align-here", "align-end-here", "butt"]; // STRIACLIPSBUTT (SR9386): `butt` (file tail); STRIAALIGNENDHERE (SR9348): `align-end-here` (file tail); STRIAALIGNMORE (SR9325): `align-here` (file tail)
 
 impl EditorState {
     /// STRIAALIGNCLIPS: the other selected clips aligned to the primary's start (`end`: its end), one commit.
@@ -10002,6 +10002,7 @@ impl EditorState {
             Some("align-end") => true,
             Some("align-here") => return Some(match w.next() { None => self.align_here(), Some(_) => Err(EditError::AlignNone) }), // STRIAALIGNMORE (SR9325): the playhead as the anchor (file tail)
             Some("align-end-here") => return Some(match w.next() { None => self.align_end_here(), Some(_) => Err(EditError::AlignNone) }), // STRIAALIGNENDHERE (SR9348): the playhead as the end anchor (file tail)
+            Some("butt") => return Some(match w.next() { None => self.butt(), Some(_) => Err(EditError::AlignNone) }), // STRIACLIPSBUTT (SR9386): each track's selected clips butted (file tail)
             _ => return None,
         };
         Some(match w.next() {
@@ -11492,5 +11493,17 @@ impl EditorState {
             self.seek(at);
         }
         Ok(next)
+
+// ---- STRIACLIPSBUTT (LEDGER SR9386): `butt` through the one commit (named tail block) ----
+// `butt` rides THE verb dispatch both faces call (the parent's `align_verb`): on every track holding two or more
+// selected clips, each later one moves so its start meets the end of the selected clip before it
+// (`Timeline::butt`, the parent's per-pick fold), landed by the parent's `align_land` (ONE `commit`, nothing when the
+// clips already butt). Refused by name: no track with two selected clips or an extra word `EditError::AlignNone`; an
+// unselected clip between two selected ones, or a collision, `Overlap`; a transition cut `Transition`.
+impl EditorState {
+    /// STRIACLIPSBUTT: each track's selected clips butted against the one before, one commit.
+    pub fn butt(&mut self) -> Result<(), EditError> {
+        let (tl, landed) = self.timeline.butt(&self.set, self.selection)?;
+        self.align_land(tl, landed)
     }
 }
