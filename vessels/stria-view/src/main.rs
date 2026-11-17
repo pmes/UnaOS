@@ -519,6 +519,7 @@ fn transport() -> TetraNode {
         button("slip-", "Slip -"), button("slip+", "Slip +"), button("slide-", "Slide -"), button("slide+", "Slide +"), // NLE3ESLIPFACE (SR737): one-frame slip / slide of the selected clip
         button("link", "Link"), button("unlink", "Unlink"), button("alone", "Alone"), button("select-linked", "Sel Linked"), // STRIACLIPLINK (SR863): link / unlink the selected clips' group; STRIALINKMORE (SR967): `alone` keeps the primary without its mates; STRIALINKSELECT (SR9355): `select-linked` brings them back
         button("track-info", "Track ?"), // STRIATRACKINFO (SR9423): the selection's track (or the highest video track) on the note
+        button("track-list", "Tracks ?"), // STRIATRACKLIST (SR9487): every track's clip count on the note
         button("help", "?"), // NLE5DKEYSHELPBUTTON (SR765): the keys help overlay on / off (THE `help` verb, like `?`)
     ])
 }
@@ -1013,6 +1014,23 @@ mod striatrackinfohover_tests {
         let errors = drive(&mut f, &format!("move:{x}:{y},track-info"));
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(f.note.as_deref(), Some("track-info (hover): A1, 3 clips, 00:00:00:00 .. 00:00:01:10"));
+        assert_eq!(f.state.undo_depth(), 0, "a view word");
+    }
+}
+
+// ---- STRIATRACKLIST (LEDGER SR9487): `track-list` through `--do` (named tail block) ----
+#[cfg(test)]
+mod striatracklist_tests {
+    use super::*;
+
+    /// `--do track-list` notes every track: V1 then A1, three clips each; a view word, no undo step.
+    #[test]
+    fn striatracklist_do_token() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let errors = drive(&mut f, "track-list");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(f.note.as_deref(), Some("track-list: V1 3 clips, A1 3 clips"));
         assert_eq!(f.state.undo_depth(), 0, "a view word");
     }
 }
