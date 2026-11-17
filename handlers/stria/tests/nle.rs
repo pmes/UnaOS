@@ -25422,4 +25422,32 @@ fn striaplayaroundasym_refuses_bad_pairs() {
         assert_eq!(f.message_text().filter(|t| t.starts_with("play-around")), None, "no note");
     }
     println!("striaplayaroundasym: 0 0, 31 1, 1 31, -1 2, 1 +2, 1.5 2, a b and 1 2 3 refused");
+
+// ---- STRIAATTRSSHOW (LEDGER SR9403): the `attrs` view word on the face (named tail block) ----
+
+/// `attrs` is a VERBS word before `help`; with a clip selected the face puts the values note on the note road with no
+/// error, no undo step and a clean document, the slot's values following after `attrs-copy`; with nothing selected the
+/// refusal names the parent's `Attrs` error in `last_error`.
+#[test]
+fn striaattrsshow_face_word() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, VERBS, synth_fixture};
+    let pos = |w: &str| VERBS.iter().position(|v| *v == w);
+    assert!(pos("attrs").is_some_and(|i| Some(i + 1) == pos("help")));
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    assert!(face.verb("attrs"));
+    assert!(face.last_error.take().is_some_and(|e| e.starts_with("attrs: attrs:")));
+    face.state.select(0, 1).unwrap();
+    assert!(face.verb("attrs"));
+    assert_eq!((face.last_error.take(), face.note.take().as_deref()), (None, Some("attrs: gain 0.0 dB, fades 0/0, opacity 100%")));
+    assert!(!face.dirty(), "a view word is not an edit");
+    assert_eq!(face.state.undo_depth(), 0);
+    assert!(face.verb("attrs-copy"));
+    face.state.select(1, 0).unwrap();
+    assert!(face.verb("attrs"));
+    assert_eq!(
+        (face.last_error.take(), face.note.take().as_deref()),
+        (None, Some("attrs: gain 0.0 dB, fades 0/0 · slot: gain 0.0 dB, fades 0/0, opacity 100%"))
+    );
+    println!("striaattrsshow: the values note, the slot suffix, the refusal by name");
 }

@@ -8386,4 +8386,36 @@ fn strialinknote_linked_count() {
     assert_eq!((st.set.len(), st.linked_count()), (1, 0), "unlinked");
     st.select(0, 0).unwrap();
     assert_eq!((st.set.len(), st.linked_count()), (1, 0), "an unlinked clip");
+// ---- STRIAATTRSSHOW (LEDGER SR9403): the `attrs` values note (named tail block) ----
+
+/// `attrs` over the primary video clip names gain in dB, fades, opacity and the points; it commits nothing; after
+/// `attrs-copy` the slot's values follow ` · slot: `; an audio clip leaves the opacity parts out; the dB rounds to tenths
+/// half away from zero with a sign; nothing selected is refused by the parent's `EditError::Attrs` with no note.
+#[test]
+fn striaattrsshow_note_clip_slot_refusal() {
+    let mut st = striamatchattrs_state();
+    let tl0 = st.timeline.clone();
+    assert_eq!(st.verb("attrs"), Some(Ok(())));
+    assert_eq!((st.undo_depth(), &st.timeline), (0, &tl0), "a view word is not an edit");
+    assert_eq!(st.attrs_clip_note("attrs").as_deref(), Some("attrs: gain -6.0 dB, fades 2/3, opacity 50%, 2 points"));
+    assert_eq!(st.verb("attrs-copy"), Some(Ok(())));
+    st.select(0, 1).unwrap();
+    assert_eq!(st.verb("attrs"), Some(Ok(())));
+    assert_eq!(
+        st.attrs_clip_note("attrs").as_deref(),
+        Some("attrs: gain 0.0 dB, fades 0/0, opacity 100% · slot: gain -6.0 dB, fades 2/3, opacity 50%, 2 points")
+    );
+    assert_eq!(st.verb("attrs gain"), Some(Err(EditError::Attrs)), "no family word");
+    assert_eq!(st.undo_depth(), 0);
+    let (mut tl, a, _) = base();
+    tl.tracks[1].clips = vec![Clip::new(a, 0, 10, 0).gained(-655)];
+    let mut au = timeline_core::editor::EditorState::new(tl);
+    assert_eq!(au.verb("attrs"), Some(Err(EditError::Attrs)), "nothing selected");
+    assert_eq!(au.attrs_clip_note("attrs"), None);
+    au.select(1, 0).unwrap();
+    assert_eq!(au.verb("attrs"), Some(Ok(())));
+    assert_eq!(au.attrs_clip_note("attrs").as_deref(), Some("attrs: gain -6.6 dB, fades 0/0"));
+    assert_eq!(Clip::new(a, 0, 10, 0).gained(250).attrs().text(false), "gain +2.5 dB, fades 0/0");
+    assert_eq!(Clip::new(a, 0, 10, 0).gained(-4).attrs().text(false), "gain 0.0 dB, fades 0/0");
+    println!("striaattrsshow: clip values, slot suffix, audio without opacity, refusal by name");
 }

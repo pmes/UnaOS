@@ -7914,5 +7914,25 @@ impl Timeline {
             }
         }
         Ok((tl, landed))
+// ---- STRIAATTRSSHOW (LEDGER SR9403): the values text of the `attrs` word (named tail block) ----
+// NLE-ATTRS-SHOW. [`ClipAttrs::text`] is THE ONE writer of a clip's attribute values as the face's note shows them
+// (`gain -6.0 dB, fades 2/3, opacity 50%, 2 points`): the gain in dB with one decimal (centi-dB rounded half away from
+// zero, `+` on a positive gain), the fades in ticks, the opacity parts only when `video` (the opacity family does not
+// apply to an audio clip), the points part only when there are points. Callers read the values through [`Clip::attrs`].
+
+impl ClipAttrs {
+    /// STRIAATTRSSHOW: these values as the `attrs` note's text; the opacity parts left out unless `video`.
+    pub fn text(&self, video: bool) -> String {
+        let t = (self.gain_cdb.unsigned_abs() + 5) / 10;
+        let sign = if t == 0 { "" } else if self.gain_cdb < 0 { "-" } else { "+" };
+        let mut s = alloc::format!("gain {sign}{}.{} dB, fades {}/{}", t / 10, t % 10, self.fade_in, self.fade_out);
+        if video {
+            s.push_str(&alloc::format!(", opacity {}%", self.opacity));
+            let k = self.keys.len();
+            if k > 0 {
+                s.push_str(&alloc::format!(", {k} point{}", if k == 1 { "" } else { "s" }));
+            }
+        }
+        s
     }
 }

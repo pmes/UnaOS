@@ -11324,6 +11324,7 @@ impl EditorState {
         let mut w = v.split_ascii_whitespace();
         match w.next() {
             Some("attrs-copy") => Some(if w.next().is_none() { self.attrs_copy() } else { Err(EditError::Attrs) }),
+            Some("attrs") => Some(if w.next().is_none() { self.attrs_show() } else { Err(EditError::Attrs) }), // STRIAATTRSSHOW (SR9403): the values note, no edit (file tail)
             Some("attrs-paste") => Some(match crate::MatchAttrs::word(w.next(), w.next()) {
                 Some(f) => self.attrs_paste(f),
                 None => Err(EditError::Attrs),
@@ -11337,6 +11338,7 @@ impl EditorState {
         let mut w = v.split_ascii_whitespace();
         match w.next() {
             Some("attrs-copy") => Some(self.timeline.attrs_copy_note(self.selection?)),
+            Some("attrs") => self.attrs_show_note(), // STRIAATTRSSHOW (SR9403): the primary's values and the slot's (file tail)
             Some("attrs-paste") => {
                 let f = crate::MatchAttrs::word(w.next(), w.next())?;
                 if self.attrs.is_none() || self.set.is_empty() {
@@ -11747,5 +11749,26 @@ mod striamarkermovetc_tests {
         assert_eq!((st.timeline.clone(), st.playhead, st.undo_depth()), (tl, 12, depth));
         assert_eq!(st.verb("marker-move 20"), Some(Ok(())));
         assert_eq!(st.playhead, 20);
+// ---- STRIAATTRSSHOW (LEDGER SR9403): the `attrs` word, a view of the primary clip's values and the slot's (named tail block) ----
+// `attrs` (through the parent's `attrs_clip_verb`) commits nothing and leaves the document untouched; it is refused by
+// name `EditError::Attrs` when nothing is selected. [`EditorState::attrs_show_note`] hands the face the text:
+// `attrs: <primary values>` through `Clip::attrs` and `ClipAttrs::text` (opacity parts only on a video track), and
+// ` · slot: <slot values>` when the attrs clipboard slot holds values (the slot carries no track kind: opacity shown).
+impl EditorState {
+    /// STRIAATTRSSHOW: `Ok` when a clip is selected (nothing changes), else `EditError::Attrs`.
+    pub fn attrs_show(&self) -> Result<(), EditError> {
+        self.selected().map(|_| ()).ok_or(EditError::Attrs)
+    }
+    /// STRIAATTRSSHOW: the `attrs` note over the primary selected clip and the slot; `None` when nothing is selected.
+    pub fn attrs_show_note(&self) -> Option<alloc::string::String> {
+        let (track, _) = self.selection?;
+        let c = self.selected()?;
+        let video = self.timeline.tracks.get(track)?.kind == crate::Kind::Video;
+        let mut s = alloc::format!("attrs: {}", c.attrs().text(video));
+        if let Some(v) = self.attrs {
+            s.push_str(" · slot: ");
+            s.push_str(&v.text(true));
+        }
+        Some(s)
     }
 }
