@@ -3130,7 +3130,7 @@ impl Face {
 // `clip-info: <reel> on <V1|A1> at <start>, <length>, source <in> .. <out>` (`, linked` when its group is nonzero); times
 // are timecode when the time base is 1/fps, bare ticks (a length in `1 tick` / `<n> ticks`) when not. Nothing selected
 // refuses on `last_error`. No commit: undo, dirty, playhead, selection and marks untouched. Owed NLE-CLIP-INFO-KEY,
-// NLE-CLIP-INFO-KERNEL, NLE-CLIP-INFO-HOVER.
+// NLE-CLIP-INFO-KERNEL.
 
 impl Face {
     /// STRIACLIPINFO: the `clip-info` word, the primary selected clip on the note; `None` for any other word.
@@ -3140,16 +3140,23 @@ impl Face {
         }
         let tl = &self.state.timeline;
         let Some((t, c)) = self.state.selection.and_then(|(t, i)| Some((t, *tl.tracks.get(t)?.clips.get(i)?))) else {
+            if let Some(note) = self.clip_info_hover() { self.last_error = None; self.note = Some(note); return Some(true); } // STRIACLIPINFOHOVER (SR9448): nothing selected: the clip under the pointer (file tail)
             self.last_error = Some("clip-info: no clip selected".into());
             return Some(true);
         };
-        let reel = tl.source(c.src).map_or("?", |s| s.reel.as_str());
-        let linked = if c.group != 0 { ", linked" } else { "" };
-        let note = format!("clip-info: {reel} on {} at {}, {}, source {} .. {}{linked}", clip_info_track(tl, t), clip_info_time(tl, c.at), clip_info_len(tl, c.len()), clip_info_time(tl, c.src_in), clip_info_time(tl, c.src_out));
+        let note = clip_info_note(tl, "clip-info", t, c);
         self.last_error = None;
         self.note = Some(note);
         Some(true)
     }
+}
+
+/// STRIACLIPINFO: the note on clip `c` of track `t` under `head` (`clip-info`, or `clip-info (hover)` from
+/// [`Face::clip_info_hover`]): `<head>: <reel> on <V1|A1> at <start>, <length>, source <in> .. <out>[, linked]`.
+fn clip_info_note(tl: &Timeline, head: &str, t: usize, c: Clip) -> String {
+    let reel = tl.source(c.src).map_or("?", |s| s.reel.as_str());
+    let linked = if c.group != 0 { ", linked" } else { "" };
+    format!("{head}: {reel} on {} at {}, {}, source {} .. {}{linked}", clip_info_track(tl, t), clip_info_time(tl, c.at), clip_info_len(tl, c.len()), clip_info_time(tl, c.src_in), clip_info_time(tl, c.src_out))
 }
 
 /// STRIACLIPINFO: a tick by the face's timecode-or-tick rule (timecode at 1/fps, the bare tick otherwise). Fold swap:
@@ -3176,4 +3183,20 @@ fn clip_info_track(tl: &Timeline, t: usize) -> String {
         _ => "V",
     };
     format!("{k}{}", tl.track_number(t).unwrap_or(t + 1))
+}
+
+// ---- STRIACLIPINFOHOVER (LEDGER SR9448): with nothing selected clip-info notes the clip under the pointer (named tail block) ----
+// With nothing selected, `clip-info` names the clip under THE pointer (`Face::hovered_clip`: THE `Layout::hit` through
+// `Face::layout` at the last reported position, nothing during a live drag) under the head `clip-info (hover)`, through the
+// parent's one note fn `clip_info_note`; no clip under it: the parent's refusal stands. No dwell (an explicit word). Owed
+// NLE-CLIP-INFO-HOVER-LEAVE (the face gets no pointer-leave message: the last position off the tracks still names a clip).
+
+impl Face {
+    /// STRIACLIPINFOHOVER: the hovered clip's `clip-info (hover)` note; `None` with no pointer, a live drag, or no clip under it.
+    fn clip_info_hover(&self) -> Option<String> {
+        let (t, i) = self.hovered_clip()?;
+        let tl = &self.state.timeline;
+        let c = *tl.tracks.get(t)?.clips.get(i)?;
+        Some(clip_info_note(tl, "clip-info (hover)", t, c))
+    }
 }
