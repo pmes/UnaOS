@@ -1961,7 +1961,7 @@ impl Face {
             }
         }
         let ph = self.state.playhead;
-        let end = (ph + self.rate).min(self.play_stopend_playing()); // STRIACLIPOFFMORE (SR9219): the programme's end; STRIAPLAYLOOP (SR9253): the out mark while looping (file tail)
+        let end = (ph + self.rate).min(self.play_stop()).min(self.state.timeline.end_playing()); // STRIACLIPOFFMORE (SR9219): the programme's end; STRIAPLAYLOOP (SR9253): the out mark while looping (file tail)
         self.play.shown = None;
         if end <= ph && self.loop_wrap() { if self.pace_tail(ph) { return true; } return self.play_tick(self.state.playhead); } if end <= ph { // STRIAPACETAIL (SR9087): at the end the queued stills drain at the AudioClock before play stops (file tail); STRIAPLAYLOOP (SR9253): a looping play wraps to the loop start; the re-entry takes the seek road (file tail)
             self.playing = false;
@@ -2616,14 +2616,6 @@ fn slipslide_word(v: &str) -> Option<String> { timeline_core::editor::slipslide_
 // its release (or click) dismisses; a key the face does not bind (a bare modifier, GTK's `Shift+question`) leaves it shown.
 // Owed: NLE5D-KEYS-HELP-KERNEL (the kernel Player paints the same table from EDIT_KEYS), NLE5D-KEYS-HELP-BUTTON (a `?` button).
 
-    ("swap-prev", "swap the selection with the clip before it"), ("swap-next", "swap the selection with the clip after it"), // STRIACLIPSWAPKEYS (SR9246)
-    ("stats", "the document's facts on the note"), // STRIASTATSMORE (SR9252)
-    ("fade-both", "clear both fades of the selection"), // STRIAFADESLINE (SR9254): the Ctrl / Cmd+Shift+B chord
-    ("extend-in-ripple", "extend the selection's start to the playhead, push the rest on"), ("extend-out-ripple", "extend the selection's end to the playhead, push the rest on"), // STRIAEXTENDKEYS (SR9270)
-    ("reverse-order", "reverse the order of the selected run"), // STRIAREVERSEKEYS (SR9274)
-    ("select-marks", "select the clips inside the in / out marks"), // STRIASELECTMARKSMORE (SR9276)
-    ("loop", "loop play between the marks on / off"), // STRIAPLAYLOOPMORE (SR9266)
-    ("snapshot", "keep the timeline as the next snap-N"), ("snapshot-restore", "put back the newest kept version"), // STRIASNAPSHOTPICK (SR9273)
 pub use timeline_core::editor::{HELP, help_phrase}; // STRIAKHELP (SR9128): the phrases and their lookup live in timeline_core, the one table the kernel Player reads too (file tail)
 /// NLE5DKEYSHELP (SR744): the help's inset from the band's top and left (px).
 const HELP_PAD: f32 = 4.0;
@@ -15613,6 +15605,8 @@ impl Face {
             return false;
         }
         self.verb("bin-sort")
+    }
+}
 // ---- STRIACLIPOFFKERNEL (LEDGER SR9245): one playing view per edit for the play step and the meters (named tail block) ----
 // While a clip is off, the play step and the meters render `Timeline::playing` (THE one playing view) from a copy the
 // face keeps, rebuilt only when the editor's settled-edit count (`EditorState::edits`) moves; with no clip off they
@@ -15637,6 +15631,8 @@ impl Face {
     /// STRIACLIPOFFKERNEL: how many times the play step / meters rebuilt their cached playing view.
     pub fn playing_views(&self) -> u64 {
         self.play.views
+    }
+}
 // ---- STRIAPLAYLOOP (LEDGER SR9253): the play loop word and its wrap (named tail block) ----
 // `loop` (VERBS, the transport's Loop button) toggles [`Face::looping`]: a view word, no undo step, not dirty, the note
 // `loop: on` / `loop: off`. While on, a forward play (`play_tick`, rate > 0) renders up to the out mark (min the end; the

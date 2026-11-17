@@ -5326,7 +5326,7 @@ fn edit_lock_note(st: &timeline_core::editor::EditorState, verb: &str, at: i64) 
 fn edit_label_note(st: &timeline_core::editor::EditorState, verb: &str, at: i64) {
     let Some(note) = st.label_note(verb) else { return };
     serial_println!("[nle] edit {} at={}", note, at);
-
+}
 // ---- STRIACLIPONKERNEL (LEDGER SR9264): the off clip E switches back on (named tail block) ----
 // `edit_key` selects through `shown_clip` (THE shown rule, which skips off clips) before every word; for `clip-off` alone,
 // when no clip is shown at the playhead, it selects the clip this fn finds, so `toggle_off` switches it back ON (one undo
@@ -5337,7 +5337,7 @@ fn edit_label_note(st: &timeline_core::editor::EditorState, verb: &str, at: i64)
 /// track whose clip at `at` is switched off.
 fn off_clip(tl: &timeline_core::Timeline, at: i64) -> Option<(usize, usize)> {
     (0..tl.tracks.len()).rev().filter(|&i| tl.tracks[i].kind == timeline_core::Kind::Video).find_map(|i| tl.clip_at(i, at).filter(|&c| tl.tracks[i].clips[c].off).map(|c| (i, c)))
-
+}
 // ---- STRIALABELELIDE (LEDGER SR9271): the view's ellipsis in the kernel's Body face (named tail block) ----
 // `timeline_core::view::fit_name` ends a label that does not fit in `view::ELLIPSIS`; the Body bitmap atlas has no U+2026
 // glyph (a non-ASCII byte draws blank), so `ViewLabels` measures and draws it as `...` — the same string both ways, so

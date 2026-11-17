@@ -1210,6 +1210,7 @@ fn striatransitionallmore_note_counts_what_changed() {
     assert_eq!(st.verb("transition-none"), Some(Ok(())));
     assert_eq!(st.transition_all_note("transition-none", before), "transition-none: 1 cut lost a transition");
     println!("striatransitionallmore: notes 2 / 0 / 1");
+}
 // ---- STRIASPLITEVERY (LEDGER SR9259): a cut inside a transition refuses the whole word (named tail block) ----
 
 /// `three()`: B[0,20)@20 is the incoming of a 9-tick dissolve. `split-every 5` on it would cut at 25, inside the

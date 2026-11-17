@@ -10182,6 +10182,7 @@ mod striabinsortmore_tests {
         assert_eq!(rec.0[1], "C  00:00:02:00  V");
         assert_eq!(rec.0.len(), 5);
     }
+}
 // ---- STRIACLIPNAMESET (LEDGER SR9251): a named clip's label fitted to its body (named tail block) ----
 // A named clip's label wider than its body ends in [`ELLIPSIS`] instead of being cut mid-glyph, measured through the
 // hook's [`Text::width`]. An unnamed clip, and every hook that answers no width (the kernel's, the recorders), paints

@@ -446,14 +446,9 @@ pub enum EditError {
     Snapshot,
     /// STRIASNAPSHOTFACE (SR9258): a snapshot name holding ':' or ',' (the stria-view witness splits its tokens on them).
     SnapshotName,
-    /// STRIATRIMMARKS (SR9256): `trim-marks` with neither export mark set.
-    NoMarks,
-    NoMarks, // STRIASELECTMARKS (SR9262): select-marks with no in or out mark set
     SplitEvery, // STRIASPLITEVERY (SR9259): `split-every` with a length under 1 tick, a bad argument, or past SPLIT_EVERY_MAX pieces
     /// STRIAEXTRACTMARKS (SR9263): a range edit with nothing between its ticks (or `in >= out`).
     Range,
-    /// STRIAEXTRACTMARKS (SR9263): a range edit over the marks with the in or the out mark unset.
-    NoMarks,
     /// STRIACLIPHEAL (SR9261): a heal whose pair is not a through edit (butted, one source continuing, every other field equal) or whose cut carries a transition.
     Heal,
 }
@@ -497,7 +492,6 @@ impl core::fmt::Display for EditError {
             EditError::Name => "a clip name is at most 32 bytes of text, no control characters",
             EditError::Snapshot => "no such snapshot (snapshot <name> keeps one)",
             EditError::SnapshotName => "a snapshot name holds no ':' or ',' (the witness splits on them)",
-            EditError::NoMarks => "no in or out mark is set",
             EditError::SplitEvery => "split-every: a length of 1 tick or more, at most 256 pieces",
             EditError::Range => "lift / extract needs the in and out marks around some material",
             EditError::Heal => "not a through edit: one source continuing on the next tick, every other field equal, no transition on the cut",
@@ -6413,15 +6407,7 @@ impl Timeline {
 // `V<n>` / `A<n>`: the kind letter plus [`Timeline::track_number`] (the number within the kind), what a person reads on
 // a message row. A sibling arc builds the same fn with this name and signature: the fold keeps ONE.
 
-impl Timeline {
-    /// STRIATRANSITIONALLMORE: `V1`, `V2`, `A1` ... for `track` (`?` when there is no such track).
-    pub fn track_label(&self, track: usize) -> String {
-        match (self.tracks.get(track), self.track_number(track)) {
-            (Some(t), Some(n)) => alloc::format!("{}{n}", if t.kind == Kind::Video { "V" } else { "A" }),
-            _ => String::from("?"),
-        }
-    }
-}
+// fold: the fn is striatracklabel's (SR9240, `-` out of range), kept ONCE (NOTES).
 // ---- STRIATRACKLOCKKERNEL (LEDGER SR9241): the locked-tracks line both faces print (named tail block) ----
 // The ONE wording of the locked tracks (moved from stria's nle_face, SR9226): the host face's note after a `track-lock`
 // word and the kernel Player's `[nle] edit` line after its lock key. Each locked track by its kind (`V` / `A`) and number
@@ -6434,7 +6420,8 @@ impl Timeline {
             .map(|t| alloc::format!("{}{}", if self.tracks[t].kind == Kind::Video { "V" } else { "A" }, self.track_number(t).unwrap_or(1)))
             .collect();
         if names.is_empty() { String::from("track-lock: no track locked") } else { alloc::format!("track-lock: {} locked", names.join(" ")) }
-
+    }
+}
 // ---- STRIATRACKLABEL (LEDGER SR9248): the one track label (named tail block) ----
 // NLE-TRACK-LABEL. THE text a person reads for a track: its kind letter and its number within its kind
 // ([`Timeline::track_number`]): `V1`, `V2`, `A1` ... Every site that names a track calls it (editor.rs `select_note`, edl.rs
@@ -6446,7 +6433,8 @@ impl Timeline {
             (Some(t), Some(n)) => alloc::format!("{}{n}", if t.kind == Kind::Video { "V" } else { "A" }),
             _ => String::from("-"),
         }
-
+    }
+}
 // ---- STRIACLIPSWAPKEYS (LEDGER SR9246): the run-neighbour cut's transition is carried (named tail block) ----
 // A transition on the BUTTED cut between runs `lo..mid` and `mid..hi` of a video track (the swap words' run and the
 // neighbour it passes) is carried instead of refused: `retarget_transitions` cannot match it by source edges after the
@@ -6477,7 +6465,8 @@ impl Timeline {
         tr.push(Transition { at, ..x });
         tr.sort_by_key(|y| y.at);
         tl.validate_transitions(&tl.tracks[track]).map_err(|_| EditError::Swap)
-
+    }
+}
 // ---- STRIASTATSMORE (LEDGER SR9252): the facts as one JSON object (named tail block) ----
 // NLE-TIMELINE-INFO-JSON. [`Timeline::info_json`] is THE writer of [`Timeline::info`] as JSON: `nle stats <edl>` prints it
 // as its one line and stria-view's witness carries it as `"stats"`. Reads only.
@@ -6505,7 +6494,8 @@ impl Timeline {
             reels.join(","),
             unused.join(",")
         )
-
+    }
+}
 // ---- STRIATRIMMARKS (LEDGER SR9256): every picked clip trimmed to the export marks (named tail block) ----
 // NLE-TRIM-MARKS. A picked clip strictly spanning the in mark gets its in edge moved to it (`Timeline::trim_in`), one
 // strictly spanning the out mark its out edge (`Timeline::trim_out`); a clip wholly inside or wholly outside the marks is
@@ -6541,7 +6531,8 @@ impl Timeline {
             return Err(EditError::NoClip);
         }
         Ok(tl)
-
+    }
+}
 // ---- STRIAREVERSEORDER (LEDGER SR9260): a run of clips reverses its order inside its span (named tail block) ----
 // Clips `lo..hi` of one track (at least two) reverse their order inside the span `S..E` they fill: each clip lands at
 // `S + E - end` (a mirror of the run), so the first clip ends last, each gap keeps its place in the mirrored order and
@@ -6602,7 +6593,8 @@ impl Timeline {
                     })
             }
         }
-
+    }
+}
 // ---- STRIASPLITEVERY (LEDGER SR9259): every selected clip cut into pieces of one length (named tail block) ----
 // `split-every <len>` cuts every picked clip into pieces of `len` ticks measured from its in edge (the last piece keeps
 // the remainder; a clip no longer than `len` is untouched) through THE model cut, [`Timeline::split`], on ONE working
@@ -6695,7 +6687,8 @@ impl Timeline {
         tl.audio_xfades.push(AudioXfade { at, ..x });
         tl.audio_xfades.sort_by_key(|y| (y.track, y.at));
         tl.validate_audio_xfades().map_err(|_| EditError::Swap)
-
+    }
+}
 // ---- STRIAEXTRACTMARKS (LEDGER SR9263): lift / extract a tick range on every track (named tail block) ----
 // `lift_range(a, b)` cuts every clip strictly spanning `a` or `b` (`split`, so a cut that eats a transition's room is
 // refused `Handle` by `validate`) and lifts every clip inside `a..b` on every track as ONE `lift_many` (a transition or an
@@ -6749,7 +6742,10 @@ impl Timeline {
         bare.audio_xfades.clear();
         let mut tl = bare.move_many(&later, a - b)?;
         tl.retarget_transitions(&lifted)?;
-
+        tl.validate()?;
+        Ok(tl)
+    }
+}
 // ---- STRIACLIPHEAL (LEDGER SR9261): the inverse of split, one through edit healed (named tail block) ----
 // `Timeline::heal(track, idx)` joins clip `idx` and clip `idx + 1` of one track back into one clip when the cut between them
 // is a THROUGH EDIT, what `split` leaves: they butt (`b.at == a.end()`), the second continues the first in the source

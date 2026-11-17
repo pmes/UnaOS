@@ -3576,7 +3576,7 @@ mod striaopacitykeysface_tests {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
         let n = ids.len();
-        let p = ids.iter().position(|i| i == "opacity-key").expect("opacity-key"); assert_eq!(([&ids[p..p + 2], ids[n - 1]445.as_str())n - 1n - 3, (&ids[n - 4..3]].concat(), vec!["opacity-key".to_string(), "opacity-unkey".to_string()][..], "loopheal".to_string(), "".to_string(), "snapshots")); // STRIAPLAYLOOP (SR9253): `loop` before help; STRIASNAPSHOTFACE (SR9258): the snapshots button sits between unkey and help; STRIAEXTRACTMARKS (SR9263): the two range buttons sit between these and help; STRIACLIPHEAL (SR9261): the Heal button sits before help; STRIASNAPSHOTPICK (SR9273): the snapshot / restore buttons follow snapshots
+        let p = ids.iter().position(|i| i == "opacity-key").expect("opacity-key"); assert_eq!((&ids[p..p + 2], ids[n - 1].as_str()), (&["opacity-key".to_string(), "opacity-unkey".to_string()][..], "help")); // fold: the position-free form (SR9253 / SR9255 / SR9259 pins at n - 4.. went stale)
         let errors = drive(&mut face, "opacity-unkey");
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(face.message_text().as_deref(), Some("opacity key cleared at 12"));
@@ -4763,7 +4763,8 @@ mod striabinsortmore_tests {
         assert_eq!(bin_json(&c, &face), r#","bin":[{"reel":"A","dur":"00:00:02:00","kind":"AV"},{"reel":"B","dur":"00:00:02:00","kind":"AV"}],"binview":"sort: name""#);
         assert_eq!(face.state.undo_depth(), 0, "a view, not an edit");
         println!("striabinsortmore witness: bin-sort:name:desc,bin-filter:reel:b -> bin [B] binview `sort: name desc  filter: reel:b`");
-
+    }
+}
 // ---- STRIAEXTENDRIPPLE (LEDGER SR9249): `--do extend-in-ripple` / `extend-out-ripple` reach the editor's ripple extend (named tail block) ----
 #[cfg(test)]
 mod striaextendripple_tests {
@@ -4788,7 +4789,8 @@ mod striaextendripple_tests {
         assert_eq!(drive(&mut face, "extend-in-ripple"), vec![format!("extend-in-ripple: {}", timeline_core::EditError::NoClip)]);
         assert_eq!(face.state.timeline, tl1);
         println!("striaextendripple: --do extend-out-ripple at 15 -> A src_out 28, B at 15, A2 at 30");
-
+    }
+}
 // ---- STRIASTATSMORE (LEDGER SR9252): the witness's "stats" object (named tail block) ----
 /// The witness's `"stats"` field, ALWAYS: timeline_core's ONE writer (`Timeline::info_json`, what `nle stats` prints), the
 /// frame-rate fallback nle's default 25.
@@ -4814,6 +4816,8 @@ mod striastatsmore_tests {
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!((stats_json(&face), face.state.undo_depth(), face.dirty()), (j.clone(), d0, false));
         println!("striastatsmore witness: {j}");
+    }
+}
 // ---- STRIAWITNESSWATCH (LEDGER SR9255): the witness's watch token (named tail block) ----
 // `serve`'s 1 s arm runs the idle reel watch through `Face::watch_wake`; the witness had no token that reached that idle
 // pass (acting tokens scan through `Face::on`, but a script could not ask for a quiet-input scan). `watch` calls the SAME
@@ -4953,16 +4957,15 @@ mod striasplitevery_tests {
         assert_eq!(face.state.selection, Some((0, 1)));
         assert!(!nle_face::VERBS.contains(&"split-every"));
         println!("striasplitevery: track 0 {ats:?}, set {:?}", face.state.set);
+    }
+}
 // ---- STRIAWITNESSNOTE (LEDGER SR9268): the face note on the witness (named tail block) ----
 // The face's success line (`Face.note`: a normalize result, a watch reload verdict, a stale clause appended to either)
 // reached the JSON only where a token copied it into `errors`. `"note"` carries it whenever one stands at the end of the
 // script (an acting input clears it); escaped by the errors field's inline rule (`"` -> `'`). Owed:
 // NLE-WITNESS-JSON-ESCAPE (one escape fn for every witness text field).
 
-/// The witness's `"note"` field, only while the face note stands; the default line is unchanged.
-fn note_json(face: &Face) -> String {
-    face.note.as_ref().map(|n| format!(",\"note\":\"{}\"", n.replace('"', "'"))).unwrap_or_default()
-}
+// fold: `note_json` is STRIASNAPNEXT's (SR990, same output), kept ONCE.
 
 #[cfg(test)]
 mod striawitnessnote_tests {
@@ -5113,6 +5116,8 @@ mod striasplitcount_tests {
         assert_eq!(face.state.selection, Some((0, 1)));
         assert!(!nle_face::VERBS.contains(&"split-count"));
         println!("striasplitcount: track 0 {ats:?}, set {:?}", face.state.set);
+    }
+}
 // ---- STRIASNAPSHOTPICK (LEDGER SR9273): the bare snapshot / restore buttons and the chord in the witness (named tail block) ----
 #[cfg(test)]
 mod striasnapshotpick_tests {

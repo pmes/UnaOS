@@ -5448,7 +5448,7 @@ fn striacliplabelkernel_bare_label_note_as_the_player_reads_it() {
     st.deselect();
     assert_eq!(st.verb("label"), Some(Err(EditError::NoClip)));
     println!("striacliplabelkernel: N -> {:?}", st.label_note("label"));
-
+}
 // ---- STRIAEXTENDRIPPLE (LEDGER SR9249): extend-in-ripple / extend-out-ripple through the ripple trims (named tail block) ----
 
 /// A[13,23)@0 selected at 15: `extend-out-ripple` is `ripple_trim_out` at 28 (B to 15, the second A to 30) where plain
@@ -5512,6 +5512,7 @@ fn striaextendripple_refusals_change_nothing() {
         assert_eq!((&st.timeline, st.undo_depth()), (&tl0, 0), "{w} at {ph}");
     }
     println!("striaextendripple: NoClip / OutOfSource / Negative refused whole");
+}
 // ---- STRIATRACKLABEL (LEDGER SR9248): the one track label (named tail block) ----
 
 /// A V / A / V / A timeline labels its tracks V1 A1 V2 A2 (the number within the kind), `-` past the end; the EDL writer's
@@ -5532,7 +5533,7 @@ fn striatracklabel_track_label_names_kind_and_number() {
     let chans: Vec<&str> = text.lines().filter(|l| l.as_bytes().first().is_some_and(|b| b.is_ascii_digit())).filter_map(|l| l.split_whitespace().nth(2)).collect();
     assert_eq!(chans, ["V", "A", "V2", "A2"]);
     println!("striatracklabel: labels {labels:?}; EDL channels {chans:?}");
-
+}
 // ---- STRIACLIPNAMESET (LEDGER SR9251): the name over the set, and a long name's ellipsis (named tail block) ----
 
 /// `clip-name <text>` names every clip of the set in ONE commit; the same again commits nothing; bare `clip-name`
@@ -5597,7 +5598,7 @@ fn striaclipnameset_elide_pure() {
     assert_eq!(elide("ab cdef", 4.0, w), format!("ab{ELLIPSIS}"), "the space before the cut is trimmed");
     assert_eq!(elide("abcdef", 0.0, w), ELLIPSIS.to_string());
     println!("striaclipnameset: elide fits, cuts, ellipsis alone");
-
+}
 // ---- STRIACLIPOFFKERNEL (LEDGER SR9245): the editor's settled-edit count (named tail block) ----
 
 /// `EditorState::edits` counts every change the undo road settles (commit, undo, redo); seek, select, zoom and a refused
@@ -5622,7 +5623,7 @@ fn striaclipoffkernel_edits_counts_the_undo_road() {
     assert!(!st.redo(), "nothing to redo");
     assert_eq!(st.edits(), 3);
     println!("striaclipoffkernel: edits 0 -> commit 1 -> undo 2 -> redo 3");
-
+}
 // ---- STRIACLIPSWAPKEYS (LEDGER SR9246): the run-neighbour cut's transition is carried (named tail block) ----
 
 /// Butted A|B with an eased dissolve 5 on their cut swap: B@0, A@10, the transition at the new cut 10 with its kind,
@@ -5677,7 +5678,7 @@ fn striaclipswapkeys_refusals() {
     let f = q.add_transition_from_black(0, 11, timeline_core::TransitionKind::Dissolve, 5).unwrap();
     assert_eq!(f.swap_clips(0, 0), Err(EditError::Swap), "a from-black on a gapped neighbour head");
     println!("striaclipswapkeys: handle, to-black tail, gapped from-black refused");
-
+}
 // ---- STRIASTATSMORE (LEDGER SR9252): THE JSON writer of the facts (named tail block) ----
 
 /// `Timeline::info_json` over the SR9228 fixture (base() + an unused C + A on A1) is the exact object `nle stats` prints;
@@ -5700,6 +5701,7 @@ fn striastatsmore_info_json() {
     q.add_source("A\"B", 10);
     assert!(q.info_json(25).contains(r#""unused":["A\"B"]"#), "{}", q.info_json(25));
     println!("striastatsmore: {}", tl.info_json(25));
+}
 // ---- STRIASNAPSHOTFACE (LEDGER SR9258): drop one kept version; the name rule (named tail block) ----
 
 /// `snapshot-drop` removes one kept name with no undo step and the timeline unchanged; an unknown or empty name is refused
@@ -5721,6 +5723,7 @@ fn striasnapshotface_drop_and_name_rule() {
     assert_eq!(st.verb("snapshot a,b"), Some(Err(EditError::SnapshotName)));
     assert_eq!((st.snapshot_names(), st.undo_depth()), (vec!["b"], 0), "a refusal keeps nothing");
     println!("striasnapshotface: drop (no undo), unknown / empty refused, ':' and ',' refused by name");
+}
 // ---- STRIATRIMMARKS (LEDGER SR9256): every picked clip trimmed to the export marks (named tail block) ----
 
 /// Over `base()` (V1 A[0,10)@0, B[20,30)@10): marks 5..15 trim A's in edge and B's out edge; marks inside one clip trim
@@ -5754,6 +5757,7 @@ fn striatrimmarks_word_is_one_undo_step() {
     assert!(st.undo());
     assert_eq!(st.timeline, before);
     println!("striatrimmarks: one word, one undo step");
+}
 // ---- STRIASELECTMARKS (LEDGER SR9262): select-marks picks the clips inside the in / out marks (named tail block) ----
 
 /// `select-marks` takes every clip wholly inside the marks, `select-marks touch` every clip overlapping them, on every
@@ -5797,7 +5801,7 @@ fn striaselectmarks_refusals() {
     assert_eq!(st.verb("select-marks touch x"), None);
     assert_eq!(EditError::NoMarks.to_string(), "no in or out mark is set");
     println!("striaselectmarks: refusals by name: {}", EditError::NoMarks);
-
+}
 // ---- STRIAREVERSEORDER (LEDGER SR9260): a run of clips reverses its order inside its span (named tail block) ----
 
 /// The run A[0,10)@0 (-6 dB), B[20,30)@12, C = A[40,45)@33 mirrors inside 0..38: C@0, B@16, A@28 with its gain; the gaps
@@ -5868,6 +5872,7 @@ fn striareverseorder_word_one_undo_step() {
     assert!(st.undo());
     assert_eq!(st.timeline, g.reverse_run(0, 0, 3).unwrap());
     println!("striareverseorder: a run of three, two undo steps");
+}
 // ---- STRIASPLITEVERY (LEDGER SR9259): every selected clip cut into pieces of one length (named tail block) ----
 
 /// `Timeline::split_every`: B[20,30)@10 by 4 is 4 + 4 + 2 (the last keeps the remainder), A by its own length is
@@ -6011,6 +6016,7 @@ fn striaclipswapaudio_derived_follows_in_two_swaps() {
     let s = v.swap_clips(1, 0).unwrap();
     assert_eq!(s.crossfade_at(1, 1), Some(Crossfade { at: 6, dur: 5, curve: Curve::Linear, partner: Partner::Clip }));
     println!("striaclipswapaudio: derived crossfade back at 6 after the audio swap");
+}
 // ---- STRIAEXTRACTMARKS (LEDGER SR9263): lift / extract a tick range on every track (named tail block) ----
 
 /// base() with A1 A[0,20)@0: V1 A[0,10)@0 B[20,30)@10, A1 A[0,20)@0, both tracks crossing ticks 5 and 15.
@@ -6083,6 +6089,7 @@ fn striaextractmarks_editor_words() {
     assert_eq!(st.verb("lift-marks"), Some(Ok(())));
     assert_eq!((st.timeline.marks, st.undo_depth()), ((Some(5), Some(15)), 1));
     println!("striaextractmarks: editor words, one undo step each");
+}
 // ---- STRIACLIPHEAL (LEDGER SR9261): the inverse of split, one through edit healed (named tail block) ----
 
 /// V1's A[0,10)@0, gained, faded, half opaque and keyed, split at 5 heals back to itself (the head's fade-in, the tail's
@@ -6141,6 +6148,7 @@ fn striaclipheal_word_heals_the_selection_in_one_commit() {
     assert!(st.undo());
     assert_eq!(st.timeline, pieces);
     println!("striaclipheal: three pieces -> one clip, one undo step");
+}
 // ---- STRIASPLITCOUNT (LEDGER SR9277): every selected clip cut into n equal pieces (named tail block) ----
 
 /// `Timeline::split_count`: B[20,30)@10 by 3 is 4 + 3 + 3 and A[0,10)@0 by 4 is 3 + 3 + 2 + 2 (the remainder ticks one
