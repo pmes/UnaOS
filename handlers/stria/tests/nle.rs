@@ -9152,7 +9152,7 @@ fn striaexportqueuelist_lists_the_waiting() {
     assert_eq!(face.last_error.take().as_deref(), Some("export: queued (2 waiting)"));
     let tl = face.state.timeline.clone();
     assert!(face.verb("export-list"));
-    let want = format!("export: 2 waiting: {} png, {} h264", striaexportqueuelist_name(&b), striaexportqueuelist_name(&c));
+    let want = format!("export: 2 waiting: #1 {} png, #2 {} h264", striaexportqueuelist_name(&b), striaexportqueuelist_name(&c)); // STRIAEXPORTNAMES (SR9124): numbered
     assert_eq!(face.last_error.take(), Some(want));
     assert_eq!(face.export_queued(), 2, "the list leaves the queue");
     assert!(face.exporting(), "the list leaves the running job");
@@ -9189,7 +9189,7 @@ fn striaexportqueuelist_is_bounded() {
     assert!(face.verb("export-list"));
     let n: Vec<String> = dirs.iter().map(|d| striaexportqueuelist_name(d)).collect();
     assert_eq!(stria::nle_face::EXPORT_LIST_SHOWN, 3);
-    assert_eq!(face.last_error.take(), Some(format!("export: 5 waiting: {} png, {} png, {} png, +2 more", n[0], n[1], n[2])));
+    assert_eq!(face.last_error.take(), Some(format!("export: 5 waiting: #1 {} png, #2 {} png, #3 {} png, +2 more", n[0], n[1], n[2]))); // STRIAEXPORTNAMES (SR9124): numbered
     assert!(face.cancel_export() && face.wait_export());
     let _ = std::fs::remove_dir_all(&a);
     println!("striaexportqueuelist: five waiting, three named, +2 more");
@@ -10910,7 +10910,7 @@ fn striaexportqueuemore_list_names_range_and_audio() {
     assert!(face.verb(&format!("export --all {} h264 none", c.display())));
     assert_eq!(face.last_error.take().as_deref(), Some("export: queued (2 waiting)"));
     assert!(face.verb("export-list"));
-    let want = format!("export: 2 waiting: {} png ticks 5..15, {} h264 none", striaexportqueuelist_name(&b), striaexportqueuelist_name(&c));
+    let want = format!("export: 2 waiting: #1 {} png ticks 5..15, #2 {} h264 none", striaexportqueuelist_name(&b), striaexportqueuelist_name(&c)); // STRIAEXPORTNAMES (SR9124): numbered
     assert_eq!(face.last_error.take(), Some(want));
     assert_eq!(face.export_queued(), 2, "the list leaves the queue");
     assert!(face.cancel_export() && face.wait_export());
@@ -14649,7 +14649,7 @@ fn striaexportrange_markers_queue_one_entry_each() {
     assert!(f.exporting());
     assert_eq!(f.export_queued(), 1);
     assert!(f.verb("export-list"));
-    assert_eq!(f.last_error.take().as_deref(), Some("export: 1 waiting: M_2 png ticks 24..30"));
+    assert_eq!(f.last_error.take().as_deref(), Some("export: 1 waiting: #1 M 2 png ticks 24..30")); // STRIAEXPORTNAMES (SR9124): numbered, the marker's real name
     assert_eq!(f.wait_exports(), 2);
     let line = f.last_error.take().expect("the last result line");
     assert!(line.ends_with(&format!("-> {}", dir.join("M_2").display())), "{line}");
@@ -16305,4 +16305,107 @@ fn striaentrymore_closed_entry_takes_nothing() {
     assert!(!striagotomore_text(&mut f, "\u{f700}"));
     assert_eq!((f.entry(), f.entry_caret()), (None, 0));
     assert_eq!(f.paint(), before, "nothing painted while closed");
+// ---- STRIAEXPORTNAMES (LEDGER SR9124): the marker entry's name on the result line, the queue's order words (named tail block) ----
+
+/// `export markers` with M1 and "M 2": each finish line is named by its marker's real name (`export: M 2: ..`), the dir
+/// still the safe one; the running row reads the real name; a lone `export marker` cancelled is named too.
+#[test]
+fn striaexportnames_marker_result_lines_name_the_marker() {
+    let dir = striaexportrange_dir("names");
+    let mut f = striaexportrange_face("M 2");
+    assert!(f.verb(&format!("export markers {} png", dir.display())));
+    assert!(f.note.take().is_some_and(|n| n.starts_with("export markers: 2 entries")));
+    assert_eq!(f.export_running_name().as_deref(), Some("M1"));
+    let t0 = std::time::Instant::now();
+    while f.export_queued() > 0 {
+        assert!(t0.elapsed() < std::time::Duration::from_secs(60), "M1 was never reported");
+        f.export_tick();
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    let first = f.last_error.take().expect("M1's line");
+    assert!(first.starts_with("export: M1: 8 frames ticks 12..20, ") && first.ends_with(&format!("-> {}", dir.join("M1").display())), "{first}");
+    assert_eq!(f.export_running_name().as_deref(), Some("M 2"), "the real name, not M_2");
+    let row = f.message_text().expect("M 2's running row");
+    assert!(row.ends_with(" -> M 2"), "{row}");
+    assert!(f.wait_export());
+    let line = f.last_error.take().expect("M 2's line");
+    assert!(line.starts_with("export: M 2: 6 frames ticks 24..30, ") && line.ends_with(&format!("-> {}", dir.join("M_2").display())), "{line}");
+    let _ = std::fs::remove_dir_all(&dir);
+    let lone = striaexportrange_dir("names-lone");
+    let mut f = striaexportrange_face("M2");
+    f.state.seek(14);
+    assert!(f.verb(&format!("export marker {} png", lone.display())));
+    assert!(f.cancel_export() && f.wait_export());
+    let line = f.last_error.take().expect("M1's lone line");
+    assert!(line.starts_with("export: M1: "), "cancelled or finished, named: {line}");
+    let _ = std::fs::remove_dir_all(&lone);
+    println!("striaexportnames: {first} / {line}");
+}
+
+/// export-list numbers the waiting entries; `export-up` / `export-down` swap an entry with its neighbour (bare: the last
+/// up, entry 1 down) and show the renumbered list; every refusal is named; no undo step, no dirty document; the moved
+/// entry is the one that starts next.
+#[test]
+fn striaexportnames_list_numbers_and_up_down_reorder() {
+    let (a, b, c, d) = (nlefaceexport_dir("names-a"), nlefaceexport_dir("names-b"), nlefaceexport_dir("names-c"), nlefaceexport_dir("names-d"));
+    let mut face = striaexportqueue_paused(&a);
+    for x in [&b, &c, &d] {
+        assert!(face.verb(&format!("export {} png", x.display())));
+    }
+    let _ = face.last_error.take();
+    let (nb, nc, nd) = (striaexportrangeband_name(&b), striaexportrangeband_name(&c), striaexportrangeband_name(&d));
+    let (depth, tl, dirty) = (face.state.undo_depth(), face.state.timeline.clone(), face.dirty());
+    assert!(face.verb("export-list"));
+    assert_eq!(face.last_error.take(), Some(format!("export: 3 waiting: #1 {nb} png, #2 {nc} png, #3 {nd} png")));
+    assert!(face.verb("export-up 3"));
+    assert_eq!(face.last_error.take(), Some(format!("export: 3 waiting: #1 {nb} png, #2 {nd} png, #3 {nc} png")));
+    assert!(face.verb("export-down 1"));
+    assert_eq!(face.last_error.take(), Some(format!("export: 3 waiting: #1 {nd} png, #2 {nb} png, #3 {nc} png")));
+    assert!(face.verb("export-up"));
+    assert_eq!(face.last_error.take(), Some(format!("export: 3 waiting: #1 {nd} png, #2 {nc} png, #3 {nb} png")));
+    assert!(face.verb("export-down"));
+    assert_eq!(face.last_error.take(), Some(format!("export: 3 waiting: #1 {nc} png, #2 {nd} png, #3 {nb} png")));
+    for (w, want) in [
+        ("export-up 1", "export-up: entry 1 is first"),
+        ("export-down 3", "export-down: entry 3 is last"),
+        ("export-up 4", "export-up: no entry 4 (3 waiting)"),
+        ("export-down 0", "export-down: no entry 0 (3 waiting)"),
+        ("export-up x", "export-up: x is not an entry number"),
+        ("export-up 1 2", "export-up: usage: export-up [<n>]"),
+    ] {
+        assert!(face.verb(w), "{w}");
+        assert_eq!(face.last_error.take().as_deref(), Some(want), "{w}");
+    }
+    assert_eq!(face.export_queued(), 3);
+    assert_eq!((face.state.undo_depth(), &face.state.timeline, face.dirty()), (depth, &tl, dirty), "view words: no undo step, not dirty");
+    assert!(face.verb("export-skip"));
+    let t0 = std::time::Instant::now();
+    while face.export_queued() > 2 {
+        assert!(t0.elapsed() < std::time::Duration::from_secs(60), "the skipped job was never reported");
+        face.export_tick();
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    assert_eq!(face.export_running_name(), Some(nc.clone()), "the entry moved to #1 starts next");
+    assert!(face.cancel_export() && face.wait_export());
+    for x in [&a, &b, &c, &d] {
+        let _ = std::fs::remove_dir_all(x);
+    }
+    println!("striaexportnames: reordered to {nc}, {nd}, {nb}; {nc} started next");
+}
+
+/// Both words sit before `help` (their stria-view buttons before the help button); with nothing waiting they refuse by name.
+#[test]
+fn striaexportnames_words_sit_before_help() {
+    let help = VERBS.iter().position(|v| *v == "help").unwrap();
+    let up = VERBS.iter().position(|v| *v == "export-up").expect("export-up is a VERBS word");
+    let down = VERBS.iter().position(|v| *v == "export-down").expect("export-down is a VERBS word");
+    assert!(up < down && down < help);
+    let (tl, src) = synth_fixture();
+    let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+    assert!(f.verb("export-up"));
+    assert_eq!(f.last_error.take().as_deref(), Some("export-up: nothing waiting"));
+    assert!(f.verb("export-down 2"));
+    assert_eq!(f.last_error.take().as_deref(), Some("export-down: nothing waiting"));
+    assert_eq!(f.export_move(1, true), Err("no entry 1 (0 waiting)".to_string()));
+    println!("striaexportnames: VERBS[{up}] export-up, [{down}] export-down, help {help}");
 }
