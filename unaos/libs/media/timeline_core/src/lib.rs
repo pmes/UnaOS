@@ -1760,3 +1760,17 @@ impl Clip {
         self.at + (k - self.src_in)
     }
 }
+
+// ---- STRIATRANSITIONALLMORE (LEDGER SR9236): a track's label by kind and number (named tail block) ----
+// `V<n>` / `A<n>`: the kind letter plus [`Timeline::track_number`] (the number within the kind), what a person reads on
+// a message row. A sibling arc builds the same fn with this name and signature: the fold keeps ONE.
+
+impl Timeline {
+    /// STRIATRANSITIONALLMORE: `V1`, `V2`, `A1` ... for `track` (`?` when there is no such track).
+    pub fn track_label(&self, track: usize) -> String {
+        match (self.tracks.get(track), self.track_number(track)) {
+            (Some(t), Some(n)) => alloc::format!("{}{n}", if t.kind == Kind::Video { "V" } else { "A" }),
+            _ => String::from("?"),
+        }
+    }
+}
