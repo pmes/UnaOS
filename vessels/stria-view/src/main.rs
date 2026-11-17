@@ -519,6 +519,7 @@ fn transport() -> TetraNode {
         button("slip-", "Slip -"), button("slip+", "Slip +"), button("slide-", "Slide -"), button("slide+", "Slide +"), // NLE3ESLIPFACE (SR737): one-frame slip / slide of the selected clip
         button("opacity-", "Opacity -"), button("opacity+", "Opacity +"), button("opacity-key", "Key"), button("opacity-unkey", "Unkey"), // STRIAOPACITYKEYSFACE (SR9085): the opacity point at the playhead set / cleared (THE `opacity-key` / `opacity-unkey` verbs); STRIAOPACITYFACE (SR898): the selected clips' opacity 10 % down / up (THE `opacity-` / `opacity+` verbs)
         button("rows-", "Rows -"), button("rows+", "Rows +"), button("rows0", "Rows"), // STRIATRACKHEIGHT (SR9290): the face's row height smaller / larger / default (THE `rows-` / `rows+` / `rows0` verbs, view only)
+        button("rows-up", "Rows Up"), button("rows-down", "Rows Down"), // STRIATRACKHEIGHTSCROLL (SR9356): the tracks band's first shown row one up / down (THE `rows-up` / `rows-down` verbs, view only)
         button("help", "?"), // NLE5DKEYSHELPBUTTON (SR765): the keys help overlay on / off (THE `help` verb, like `?`)
     ])
 }
@@ -978,7 +979,7 @@ mod striatrackheight_tests {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
         let n = ids.len();
-        assert_eq!(&ids[n - 4..], &["rows-".to_string(), "rows+".to_string(), "rows0".to_string(), "help".to_string()]);
+        assert_eq!(ids.iter().position(|i| i == "rows-").map(|k| &ids[k..k + 3]), Some(&["rows-".to_string(), "rows+".to_string(), "rows0".to_string()][..])); assert_eq!(ids[n - 1], "help"); // STRIATRACKHEIGHTSCROLL (SR9356): found by position (the scroll buttons now sit before help)
         assert_eq!(rows_json(&face), "");
         let errors = drive(&mut face, "rows+");
         assert!(errors.is_empty(), "{errors:?}");
@@ -990,5 +991,27 @@ mod striatrackheight_tests {
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!((rows_json(&face), face.state.undo_depth(), face.dirty()), (String::new(), 0, false));
         println!("striatrackheight: buttons {:?}", &ids[n - 4..]);
+    }
+}
+
+// ---- STRIATRACKHEIGHTSCROLL (LEDGER SR9356): the two scroll buttons (named tail block) ----
+#[cfg(test)]
+mod striatrackheightscroll_tests {
+    use super::*;
+
+    /// `Rows Up` / `Rows Down` sit right before help and fire their VERBS words; on the default face every row fits, so
+    /// `--do rows-up` is refused by name and the view does not move.
+    #[test]
+    fn striatrackheightscroll_buttons() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
+        let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
+        let n = ids.len();
+        assert_eq!(&ids[n - 3..], &["rows-up".to_string(), "rows-down".to_string(), "help".to_string()]);
+        let errors = drive(&mut face, "rows-up");
+        assert_eq!((errors.len(), face.row0(), face.state.undo_depth(), face.dirty()), (1, 0, 0, false), "{errors:?}");
+        assert!(errors[0].contains("rows-up: the first track row is at the top"), "{errors:?}");
+        println!("striatrackheightscroll: buttons {:?}; rows-up -> {errors:?}", &ids[n - 3..]);
     }
 }

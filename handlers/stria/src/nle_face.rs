@@ -155,7 +155,7 @@ pub fn synth_fixture() -> (Timeline, Sources) {
 /// The transport verbs a button (or the headless witness) fires as `SMessage::Input { target: SURFACE, text }`.
 /// NLESIZEPOLICYUI (SR402): `size` cycles the selected clip's reel's size policy (timeline_core's `EditorState::verb`).
 /// NLEHOSTSAVE (SR677): `save` writes the timeline to the document's path through timeline_core's ONE writer.
-pub const VERBS: [&str; 33] = ["play", "prev", "next", "split", "delete", "undo", "redo", "zoom-", "zoom+", "[", "]", "{", "}", "lift", "size", "save", "export", "in", "out", "kind", "ease", "slip-", "slip+", "slide-", "slide+", "opacity-", "opacity+", "opacity-key", "opacity-unkey", "rows-", "rows+", "rows0", "help"]; // STRIATRACKHEIGHT (SR9290): `rows-` / `rows+` / `rows0` step the face's row height ladder (view only, file tail); STRIAOPACITYKEYSFACE (SR9085): `opacity-key` / `opacity-unkey` are transport buttons (the point at the playhead); STRIAOPACITYFACE (SR898): `opacity-` / `opacity+` step the selection's opacity 10 % (file tail); NLEFACEEXPORT (SR694): `export [<dir>] [h264|png|i420|y4m|raw]` off the face's thread (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` cycle the selected transition (file tail); NLE5DEXPORTRANGE (SR717): `in` / `out` mark the export range (file tail); NLE3ESLIPFACE (SR737): one-frame slip / slide (file tail); NLE5DKEYSHELPBUTTON (SR765): help (file tail)
+pub const VERBS: [&str; 35] = ["play", "prev", "next", "split", "delete", "undo", "redo", "zoom-", "zoom+", "[", "]", "{", "}", "lift", "size", "save", "export", "in", "out", "kind", "ease", "slip-", "slip+", "slide-", "slide+", "opacity-", "opacity+", "opacity-key", "opacity-unkey", "rows-", "rows+", "rows0", "rows-up", "rows-down", "help"]; // STRIATRACKHEIGHTSCROLL (SR9356): `rows-up` / `rows-down` step the tracks band's first shown row (view only, refused by name at either end, file tail); STRIATRACKHEIGHT (SR9290): `rows-` / `rows+` / `rows0` step the face's row height ladder (view only, file tail); STRIAOPACITYKEYSFACE (SR9085): `opacity-key` / `opacity-unkey` are transport buttons (the point at the playhead); STRIAOPACITYFACE (SR898): `opacity-` / `opacity+` step the selection's opacity 10 % (file tail); NLEFACEEXPORT (SR694): `export [<dir>] [h264|png|i420|y4m|raw]` off the face's thread (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` cycle the selected transition (file tail); NLE5DEXPORTRANGE (SR717): `in` / `out` mark the export range (file tail); NLE3ESLIPFACE (SR737): one-frame slip / slide (file tail); NLE5DKEYSHELPBUTTON (SR765): help (file tail)
 
 /// One editor window's model: the state, the media, the canvas size and pixel order, the transport.
 pub struct Face {
@@ -197,6 +197,7 @@ pub struct Face {
     hover_ticks: Option<((usize, usize), u16)>, // STRIAINFOREELHOVERDELAY (SR789): the hovered clip and the face ticks it has stood (file tail)
     /// STRIAOPACITYNEXT (SR993): a success line for the message row ([`Face::message_text`] after `last_error`), cleared by the next taken input ([`Face::clear_note`]).
     pub note: Option<String>,
+    row0: usize, // STRIATRACKHEIGHTSCROLL (SR9356): the first track row the face asks to show (view state; the layout clamps it: `Layout::with_row0`)
     row_step: usize, // STRIATRACKHEIGHT (SR9290): the face's step on timeline_core view's `ROW_LADDER` (view state: not the document, no undo step)
 }
 
@@ -204,7 +205,7 @@ impl Face {
     /// `labels`: name the clips through the host font stack (off for a golden).
     pub fn new(state: EditorState, sources: Sources, canvas: (u32, u32), order: PixelOrder, labels: bool) -> Face {
         let labels = labels.then(|| TextStyle::new(&["sans"], 11.0));
-        Face { clean: state.timeline.clone(), doc_path: None, state, sources: std::sync::Arc::new(sources), export: None, canvas, order, playing: false, labels, still: None, last_error: None, rate: 1, drag: None, pointer: None, buttons: false, wheel: 0.0, view: None, trans_still: None, meters: MixMeters::default(), surface: None, split: None, play: PlayAudio::default(), help: false, hover_ticks: None, note: None, row_step: view::ROW_DEFAULT }
+        Face { clean: state.timeline.clone(), doc_path: None, state, sources: std::sync::Arc::new(sources), export: None, canvas, order, playing: false, labels, still: None, last_error: None, rate: 1, drag: None, pointer: None, buttons: false, wheel: 0.0, view: None, trans_still: None, meters: MixMeters::default(), surface: None, split: None, play: PlayAudio::default(), help: false, hover_ticks: None, note: None, row_step: view::ROW_DEFAULT, row0: 0 }
     }
     /// The preview frame of the last [`Face::frame`].
     pub fn still(&self) -> Option<&Still> {
@@ -404,7 +405,7 @@ impl Face {
     /// was anchored or inside that view (else the page holding the playhead).
     pub fn layout(&self) -> Layout {
         let (w, h) = self.canvas;
-        let mut l = Layout::of_role(self.pointer_role(), w, h, &self.state).with_rows(self.pointer_role(), self.row_h()); // STRIATRACKHEIGHT (SR9290): the face's row height step (file tail)
+        let mut l = Layout::of_role(self.pointer_role(), w, h, &self.state).with_rows(self.pointer_role(), self.row_h()).with_row0(self.row0); // STRIATRACKHEIGHTSCROLL (SR9356): the face's first shown row (file tail); STRIATRACKHEIGHT (SR9290): the face's row height step (file tail)
         if let Some((t0, at)) = self.view {
             let per = (w / l.zoom).max(1) as i64;
             let ph = self.state.playhead;
@@ -580,7 +581,7 @@ impl Face {
     /// The selected transition's thumbnail over the painted canvas: ONE tick at its midpoint through [`preview`],
     /// rendered only when `(track, idx, dur, at)` changed, blitted framed into [`Layout::transition_thumb`].
     fn paint_transition_still(&mut self, px: Vec<u8>, l: Layout) -> Vec<u8> {
-        let (Some(key), Some(x)) = (self.transition_key(), self.state.selected_transition()) else { return px };
+        let (Some(key), Some(x)) = (self.transition_key().filter(|k| k.0 >= l.row0), self.state.selected_transition()) else { return px }; // STRIATRACKHEIGHTSCROLL (SR9356): no thumbnail for a row above the band
         if self.trans_still.as_ref().map(|c| c.0) != Some(key) {
             let s = match preview(&self.state.timeline, &self.sources, transition_mid(&x)) {
                 Ok(s) => s,
@@ -1362,7 +1363,7 @@ fn paint_meters(px: Vec<u8>, l: Layout, order: PixelOrder, levels: &[MeterLevel]
     let frac = |db: f64| ((db - METER_VIEW_DB) / -METER_VIEW_DB).clamp(0.0, 1.0);
     for lv in levels {
         let (y0, y1) = match lv.track {
-            Some(t) if t < l.rows => (l.row_y(t) + 2, l.row_y(t) + l.row_h as i64 - 2),
+            Some(t) if t < l.rows && t >= l.row0 => (l.row_y(t) + 2, l.row_y(t) + l.row_h as i64 - 2), // STRIATRACKHEIGHTSCROLL (SR9356): no meter for a row above the band
             Some(_) => continue,
             None => (1, l.preview_h as i64 - 1),
         };
@@ -3187,7 +3188,7 @@ impl Face {
 impl Face {
     /// STRIATRACKHEIGHT: a row height word steps the ladder (true: repaint); `None` for any other word.
     fn rows_word(&mut self, v: &str) -> Option<bool> {
-        self.row_step = view::row_step(self.row_step, v)?;
+        if let Some(r) = self.rows_scroll_word(v) { return Some(r); } self.row_step = view::row_step(self.row_step, v)?; // STRIATRACKHEIGHTSCROLL (SR9356): `rows-up` / `rows-down` step the first shown row (file tail)
         Some(true)
     }
     /// STRIATRACKHEIGHT: the row height this face shows (px).
@@ -3237,7 +3238,7 @@ mod striatrackheight_tests {
     #[test]
     fn striatrackheight_verbs_before_help() {
         let n = VERBS.len();
-        assert_eq!(&VERBS[n - 4..], &["rows-", "rows+", "rows0", "help"]);
+        assert_eq!(VERBS.iter().position(|v| *v == "rows-").map(|k| &VERBS[k..k + 3]), Some(&["rows-", "rows+", "rows0"][..])); assert_eq!(VERBS[n - 1], "help"); // STRIATRACKHEIGHTSCROLL (SR9356): found by position (the scroll words now sit before help)
     }
 }
 
@@ -3277,5 +3278,65 @@ mod striatrackheightmore_tests {
             assert_ne!(row.1, w, "{w}: a phrase, not the word");
         }
         println!("striatrackheightmore: chords + + - - - 0 -> {} px, help rows named", f.row_h());
+    }
+}
+
+// ---- STRIATRACKHEIGHTSCROLL (LEDGER SR9356): the tracks band's first shown row (named tail block) ----
+// `rows-up` / `rows-down` (VERBS, two transport buttons before help) step `Face.row0` through timeline_core view's `row0_step`
+// on the face's own layout, refused by name at either end (the message row names it). View state only: no `EditorState::verb`,
+// no commit, not dirty. `Face::layout` applies it through `Layout::with_row0` (clamped), so every click, press, hover, drag and
+// paint reads the same first row; at 0 (the default) the layout and every golden are unchanged.
+
+impl Face {
+    /// STRIATRACKHEIGHTSCROLL: a scroll word steps the first shown row (true: taken; a refusal names itself on the message
+    /// row); `None` for any other word.
+    fn rows_scroll_word(&mut self, v: &str) -> Option<bool> {
+        match view::row0_step(&self.layout(), v)? {
+            Ok(r) => self.row0 = r,
+            Err(e) => self.last_error = Some(format!("{v}: {e}")),
+        }
+        Some(true)
+    }
+    /// STRIATRACKHEIGHTSCROLL: the first track row this face shows (its layout's, clamped).
+    pub fn row0(&self) -> usize {
+        self.layout().row0
+    }
+}
+
+#[cfg(test)]
+mod striatrackheightscroll_tests {
+    use super::*;
+
+    /// A 320x100 face: two rows fit at 40 px (`rows-down` refused); at 64 px one shows, `rows-down` reaches the second and a
+    /// click there selects on track 1; each end refuses by name; no undo step, not dirty.
+    #[test]
+    fn striatrackheightscroll_words_scroll_and_refuse() {
+        let (tl, src) = synth_fixture();
+        let mut f = Face::new(EditorState::new(tl), src, (320, 100), PixelOrder::Rgba, false);
+        assert!(f.verb("rows-down"));
+        assert_eq!((f.row0(), f.last_error.take()), (0, Some("rows-down: the last track row is in view".to_string())));
+        assert!(f.verb("rows+"));
+        assert!(f.verb("rows-down"));
+        assert_eq!((f.row0(), f.last_error.take()), (1, None));
+        let l = f.layout();
+        assert_eq!(l.row_y(1), l.tracks_y as i64);
+        let (x, y) = l.point(1, 12);
+        assert!(f.on(&SMessage::BrowserClick(x, y, 0)));
+        assert_eq!(f.state.selection, Some((1, 1)));
+        assert!(f.verb("rows-down"));
+        assert_eq!((f.row0(), f.last_error.take()), (1, Some("rows-down: the last track row is in view".to_string())));
+        assert!(f.verb("rows-up"));
+        assert_eq!((f.row0(), f.last_error.take()), (0, None));
+        assert!(f.verb("rows-up"));
+        assert_eq!((f.row0(), f.last_error.take()), (0, Some("rows-up: the first track row is at the top".to_string())));
+        assert_eq!((f.state.undo_depth(), f.dirty()), (0, false));
+        println!("striatrackheightscroll: rows+ rows-down -> row0 1, both ends refused");
+    }
+
+    /// The two words are VERBS immediately before `help` (the last).
+    #[test]
+    fn striatrackheightscroll_verbs_before_help() {
+        let n = VERBS.len();
+        assert_eq!(&VERBS[n - 3..], &["rows-up", "rows-down", "help"]);
     }
 }
