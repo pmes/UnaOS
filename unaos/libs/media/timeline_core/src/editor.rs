@@ -305,7 +305,7 @@ impl EditorState {
 /// NLE6KEYSLABELS (rmbp-ledger B968): `zoom0` puts the zoom back to [`ZOOM_DEFAULT`] (the kernel's `0` key).
 impl EditorState {
     pub fn verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
-        let ph = self.playhead; if let Some(r) = self.opacity_key_verb(v) { return Some(r); } if let Some(r) = self.opacity_verb(v) { return Some(r); } if let Some(r) = self.size_verb(v) { return Some(r); } if let Some(r) = self.look_verb(v) { return Some(r); } // STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` (file tail); STRIAOPACITY (SR868): `opacity <pct>` (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` (file tail); NLESIZEPOLICYUI (SR402): the `size` words (file tail)
+        let ph = self.playhead; if let Some(r) = self.select_fwd_verb(v) { return Some(r); } if let Some(r) = self.opacity_key_verb(v) { return Some(r); } if let Some(r) = self.opacity_verb(v) { return Some(r); } if let Some(r) = self.size_verb(v) { return Some(r); } if let Some(r) = self.look_verb(v) { return Some(r); } // STRIASELECTFWD (SR9216): `select-fwd` / `select-back` / `select-track` (file tail); STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` (file tail); STRIAOPACITY (SR868): `opacity <pct>` (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` (file tail); NLESIZEPOLICYUI (SR402): the `size` words (file tail)
         Some(match v {
             "prev" => {
                 self.nudge(-1);
@@ -802,4 +802,51 @@ fn key_step(tl: &crate::Timeline, pick: (usize, usize), ph: i64, d: i16) -> Opti
     }
     let pct = (c.opacity_at(ph) as i16 + d).clamp(0, crate::OPAQUE as i16) as u8;
     Some(tl.set_opacity_key(&[pick], ph, Some(pct)))
+}
+
+// ---- STRIASELECTFWD (LEDGER SR9216): view words that build a selection from the playhead or the track (named tail block) ----
+// `select-fwd` selects every clip that starts at or after the playhead, `select-back` every clip that ends at or before
+// it, each on the primary's track when a clip is selected, else on every track; `select-track` every clip on the
+// primary's track (nothing selected: `EditError::NoClip`). The picks go to THE one set builder, `select_many(picks,
+// false)` (as `select_all` does), so the primary is its first pick. A view word: no `commit`, no undo step, the timeline
+// (and so the document's dirty reading) untouched. Nothing matching is refused by name (`EditError::Select`) before
+// the selection is touched. A word with an extra argument is not one of these words (`None`).
+impl EditorState {
+    /// STRIASELECTFWD: `select-fwd` / `select-back` / `select-track`; `None` for any other word.
+    pub fn select_fwd_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
+        Some(match self.select_picks(v)? {
+            Ok(picks) if picks.is_empty() => Err(EditError::Select),
+            Ok(picks) => {
+                self.select_many(&picks, false);
+                Ok(())
+            }
+            Err(e) => Err(e),
+        })
+    }
+    /// STRIASELECTFWD: the `(track, clip index)` picks of a select word, in track then clip order.
+    fn select_picks(&self, v: &str) -> Option<Result<Vec<(usize, usize)>, EditError>> {
+        let ph = self.playhead;
+        let take: fn(&Clip, i64) -> bool = match v {
+            "select-fwd" => |c: &Clip, ph: i64| c.at >= ph,
+            "select-back" => |c: &Clip, ph: i64| c.end() <= ph,
+            "select-track" => |_: &Clip, _: i64| true,
+            _ => return None,
+        };
+        let only = self.selection.map(|(t, _)| t);
+        if v == "select-track" && only.is_none() {
+            return Some(Err(EditError::NoClip));
+        }
+        let mut picks = Vec::new();
+        for (t, tr) in self.timeline.tracks.iter().enumerate() {
+            if only.is_some_and(|o| o != t) {
+                continue;
+            }
+            for (i, c) in tr.clips.iter().enumerate() {
+                if take(c, ph) {
+                    picks.push((t, i));
+                }
+            }
+        }
+        Some(Ok(picks))
+    }
 }
