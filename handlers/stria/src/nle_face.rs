@@ -391,6 +391,7 @@ pub const KEYS: &[(&str, &str)] = &[
     ("Meta+Shift+greater", "slide+10"),
     ("8", "opacity-"), ("9", "opacity+"), // STRIAOPACITYMORE (SR958): 8 / 9 (text keys) step the selection's opacity through the VERBS words
     ("Ctrl+Alt+p", "play-marks"), ("Ctrl+Alt+Shift+P", "loop-marks"), // STRIAPLAYMARKSKEYS (SR9366): GTK chords for the parent words (VERBS: the one verb road); AppKit owed
+    ("Ctrl+Alt+Shift+R", "play-around"), // STRIAPLAYAROUNDKEY (SR9383): GTK chord for the parent word (VERBS: the one verb road); AppKit owed
     ("?", "help"), // NLE5DKEYSHELP (SR744): `?` (Shift+/, text) shows the keys help over the timeline band (file tail)
 ];
 /// The wheel delta one zoom step takes (the AppKit surface sends 3 per notch).
@@ -2609,6 +2610,7 @@ pub const HELP: &[(&str, &str)] = &[
     ("slide+10", "slide the clip 10 frames later"),
     ("opacity-", "selection 10 % more transparent"), ("opacity+", "selection 10 % more opaque"), // STRIAOPACITYMORE (SR958)
     ("play-marks", "play the marked range once"), ("loop-marks", "play the marked range again and again"), // STRIAPLAYMARKSKEYS (SR9366)
+    ("play-around", "play around the playhead and come back"), // STRIAPLAYAROUNDKEY (SR9383)
     ("help", "show / hide this help"),
 ];
 /// NLE5DKEYSHELP (SR744): the help's inset from the band's top and left (px).
