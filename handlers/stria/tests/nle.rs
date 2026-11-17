@@ -22788,7 +22788,7 @@ fn striaundoall_face_notes_and_refusals() {
 fn striaundoall_verbs_before_help() {
     use stria::nle_face::VERBS;
     let n = VERBS.len();
-    assert_eq!(&VERBS[n - 5..n - 2], &["undo-all", "redo-all", "undo-saved"]); // STRIAUNDOSAVEDREDO (SR9392): redo-saved after them; STRIAUNDOSAVED (SR9347): undo-saved sits between these and help
+    assert_eq!(&VERBS[n - 6..n - 3], &["undo-all", "redo-all", "undo-saved"]); // STRIAUNDOINFO (SR9434): undo-info after redo-saved; STRIAUNDOSAVEDREDO (SR9392): redo-saved after them; STRIAUNDOSAVED (SR9347): undo-saved sits between these and help
     println!("striaundoall: VERBS tail {:?}", &VERBS[n - 3..]);
 }
 
@@ -23363,7 +23363,7 @@ fn striaundosaved_refusals() {
 fn striaundosaved_verbs_before_help() {
     use stria::nle_face::VERBS;
     let n = VERBS.len();
-    assert_eq!(&VERBS[n - 3..], &["undo-saved", "redo-saved", "help"]); // STRIAUNDOSAVEDREDO (SR9392): redo-saved between undo-saved and help
+    assert_eq!(&VERBS[n - 4..n - 1], &["undo-saved", "redo-saved", "undo-info"]); // STRIAUNDOINFO (SR9434): undo-info before help; STRIAUNDOSAVEDREDO (SR9392): redo-saved between undo-saved and help
     println!("striaundosaved: VERBS tail {:?}", &VERBS[n - 2..]);
 }
 // ---- STRIAMARKERSTEP (LEDGER SR9343): marker-left / marker-right on the face, the note and the refusals (named tail block) ----
@@ -24929,7 +24929,7 @@ fn striaundosavedredo_refusals() {
 fn striaundosavedredo_verbs_before_help() {
     use stria::nle_face::VERBS;
     let n = VERBS.len();
-    assert_eq!(&VERBS[n - 3..], &["undo-saved", "redo-saved", "help"]);
+    assert_eq!(&VERBS[n - 4..n - 1], &["undo-saved", "redo-saved", "undo-info"]); // STRIAUNDOINFO (SR9434): undo-info before help
     println!("striaundosavedredo: VERBS tail {:?}", &VERBS[n - 3..]);
 }
 
@@ -26089,4 +26089,77 @@ fn striagapsnoteall_ticks_and_refusal() {
     assert_eq!(face.last_error.take().as_deref(), Some("gaps: 'foo' is not all"));
     assert_eq!((face.state.timeline.clone(), face.state.undo_depth(), face.dirty()), (tl0, 0, false));
     println!("striagapsnoteall: ticks and the refusal");
+// ---- STRIAUNDOINFO (LEDGER SR9434): undo-info names both depths and where the save sits (named tail block) ----
+// NLE-UNDO-INFO. A view word: the note names the two depths and the save's place (behind, ahead, clean, or gone); the
+// timeline, both depths, the playhead, the selection, the marks and dirty() stay as they were.
+
+/// The facts `undo-info` must leave untouched.
+fn striaundoinfo_facts(face: &stria::nle_face::Face) -> (timeline_core::Timeline, usize, usize, i64, Option<(usize, usize)>, (Option<i64>, Option<i64>), bool) {
+    let st = &face.state;
+    (st.timeline.clone(), st.undo_depth(), st.redo_depth(), st.playhead, st.selection, st.timeline.marks, face.dirty())
+}
+
+/// Clean, a save two steps back, then (after three undos) a save one step forward.
+#[test]
+fn striaundoinfo_names_the_save() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (tl0, src) = synth_fixture();
+    let path = nlehostsave_dir("undoinfo").join("cut.edl");
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false).with_doc(Some(path.as_path()));
+    let info = |face: &mut Face, want: &str| {
+        let before = striaundoinfo_facts(face);
+        assert!(face.verb("undo-info"));
+        assert_eq!(face.last_error.take(), None);
+        assert_eq!(face.note.as_deref(), Some(want));
+        assert_eq!(striaundoinfo_facts(face), before, "undo-info moved nothing");
+    };
+    info(&mut face, "undo-info: 0 steps back, 0 forward, saved");
+    face.state.select(0, 1).unwrap();
+    face.state.seek(15);
+    assert!(face.verb("split"));
+    assert!(face.verb("save"));
+    assert_eq!(face.last_error.take(), None);
+    face.state.seek(17);
+    assert!(face.verb("split"));
+    face.state.seek(19);
+    assert!(face.verb("split"));
+    info(&mut face, "undo-info: 3 steps back, 0 forward, the save is 2 steps back");
+    for _ in 0..3 {
+        assert!(face.verb("undo"));
+    }
+    info(&mut face, "undo-info: 0 steps back, 3 forward, the save is 1 step forward");
+    println!("striaundoinfo: clean, behind and ahead named");
+}
+
+/// A save whose timeline left both stacks (undone past, then a fresh edit cleared the redo stack) is named gone.
+#[test]
+fn striaundoinfo_save_not_in_history() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (tl0, src) = synth_fixture();
+    let path = nlehostsave_dir("undoinfogone").join("cut.edl");
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false).with_doc(Some(path.as_path()));
+    face.state.select(0, 1).unwrap();
+    face.state.seek(15);
+    assert!(face.verb("split"));
+    assert!(face.verb("save"));
+    assert_eq!(face.last_error.take(), None);
+    assert!(face.verb("undo"));
+    face.state.select(0, 1).unwrap();
+    face.state.seek(17);
+    assert!(face.verb("split"));
+    let before = striaundoinfo_facts(&face);
+    assert!(face.verb("undo-info"));
+    assert_eq!(face.last_error.take(), None);
+    assert_eq!(face.note.as_deref(), Some("undo-info: 1 step back, 0 forward, the save is not in the history"));
+    assert_eq!(striaundoinfo_facts(&face), before);
+    println!("striaundoinfo: a save out of the history named");
+}
+
+/// `undo-info` is a VERBS word right before `help`, after `redo-saved` (help stays last).
+#[test]
+fn striaundoinfo_verbs_before_help() {
+    use stria::nle_face::VERBS;
+    let n = VERBS.len();
+    assert_eq!(&VERBS[n - 3..], &["redo-saved", "undo-info", "help"]);
+    println!("striaundoinfo: VERBS tail {:?}", &VERBS[n - 3..]);
 }
