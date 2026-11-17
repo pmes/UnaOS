@@ -16933,4 +16933,20 @@ fn striaopacitydragdel_face_delete_and_snap() {
     }
     assert_eq!(face.state.timeline, tl);
     println!("striaopacitydragdel face: Shift-click removes src 2; drag snaps to the playhead 15 (src 5), Alt lands 14 (src 4)");
+// ---- STRIAKHELPTRANSPORT (LEDGER SR9147): the Player-only transport words stay off the host's help (named tail block) ----
+
+/// The one table carries the kernel Player's `seek-` / `seek+`, but no host KEYS action names them, so the face's help
+/// shows neither phrase (the host's Left / Right stay `nudge-` / `nudge+`).
+#[test]
+fn striakhelptransport_host_help_shows_no_player_transport_word() {
+    for &(k, a) in stria::nle_face::KEYS {
+        assert!(a != "seek-" && a != "seek+", "{k}: a host key names a Player transport word");
+    }
+    let seek: Vec<&str> = ["seek-", "seek+"].iter().map(|&w| timeline_core::editor::help_phrase(w)).collect();
+    for row in stria::nle_face::help_rows() {
+        assert!(!seek.contains(&row.1), "{}: a Player-only phrase on the host's help", row.1);
+    }
+    let face: &[(&str, &str)] = stria::nle_face::HELP;
+    assert_eq!(face, timeline_core::editor::HELP);
+    println!("striakhelptransport: host help shows no seek phrase; HELP is timeline_core's");
 }

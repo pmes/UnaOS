@@ -3493,7 +3493,7 @@ fn help_key(verb: &str) -> bool {
 /// The help's rows, one per verb in EDIT_KEYS order, then the help's own: `(its keys joined " / ", its phrase)` (STRIAKHELP SR9128: `timeline_core::editor::help_phrase`); 0x7F shows
 /// `Delete`, 0x08 `Backspace`, every other byte itself.
 pub fn help_rows() -> Vec<(String, &'static str)> {
-    let mut rows: Vec<(String, &'static str)> = Vec::new();
+    let mut rows: Vec<(String, &'static str)> = help_transport(); // STRIAKHELPTRANSPORT (SR9147): the transport rows first, the host's order (file tail)
     for (b, verb) in EDIT_KEYS.iter().copied().chain(core::iter::once((HELP_KEY, "help"))) {
         let i = match rows.iter().position(|r| r.1 == timeline_core::editor::help_phrase(verb)) { // STRIAKHELP (SR9128): rows keyed by the phrase, timeline_core's one table (file tail)
             Some(i) => i,
@@ -4933,4 +4933,35 @@ fn snd_pan_ramp(buf: &mut [i32], w: [[i64; 2]; 2], off: u64, n: u64, ch: usize) 
         let f = audio_core::ramp::at(w[0][c], w[1][c], off as i64 + (j / ch) as i64, n as i64);
         *v = ((*v as i64 * f) >> 16).clamp(i32::MIN as i64, i32::MAX as i64) as i32;
     }
+// ---- STRIAKHELPTRANSPORT (LEDGER SR9147): the transport keys in the Player's help (named tail block) ----
+// handlers.md §5 NLE5b's NLE5D-KEYS-HELP-KERNEL-TRANSPORT. player.rs `key_route` takes Space (play / pause) and the arrows
+// (a step seek) before `edit_post`, so no EDIT_KEYS row names them and the help never listed them. [`help_rows`] now
+// begins with [`help_transport`]: [`TRANSPORT_KEYS`] in table order, phrased by `timeline_core::editor::help_phrase` (the
+// one table: `play`, `seek-`, `seek+`). J / K / L come through EDIT_KEYS (STRIAKSHUTTLE SR9061). The table only NAMES
+// `key_route`'s bindings: the route reading it is owed (NLE5D-KEYS-HELP-KERNEL-TRANSPORT-ROUTE, player.rs refused); the
+// arrows mean `nudge-` / `nudge+` on the host (owed NLE-KEYS-KERNEL-ARROWS). Wire: `[nle] edit help shown=1 rows=<n+3>`.
+
+/// The Player's transport keys (player.rs `key_route`'s bindings, labelled as the host's `key_label` spells them): `(label,
+/// word)`.
+const TRANSPORT_KEYS: [(&str, &str); 3] = [("Space", "play"), ("Left", "seek-"), ("Right", "seek+")];
+
+/// The help's transport rows, one per word in [`TRANSPORT_KEYS`] order: `(its keys joined " / ", its phrase)`.
+fn help_transport() -> Vec<(String, &'static str)> {
+    let mut rows: Vec<(String, &'static str)> = Vec::new();
+    for &(label, word) in TRANSPORT_KEYS.iter() {
+        let phrase = timeline_core::editor::help_phrase(word);
+        let i = match rows.iter().position(|r| r.1 == phrase) {
+            Some(i) => i,
+            None => {
+                rows.push((String::new(), phrase));
+                rows.len() - 1
+            }
+        };
+        let k = &mut rows[i].0;
+        if !k.is_empty() {
+            k.push_str(" / ");
+        }
+        k.push_str(label);
+    }
+    rows
 }

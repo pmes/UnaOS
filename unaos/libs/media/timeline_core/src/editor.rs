@@ -6352,6 +6352,7 @@ pub const HELP: &[(&str, &str)] = &[
     ("zoom0", "zoom to the default"),
     ("size", "cycle the clip's size policy"),
     ("help", "show / hide this help"),
+    ("seek-", "seek back a step"), ("seek+", "seek forward a step"), // STRIAKHELPTRANSPORT (SR9147): the Player's Left / Right, its transport route's seek (file tail)
 ];
 
 /// The phrase for a key's word ([`HELP`]); the word itself when it has none.
@@ -6575,5 +6576,24 @@ impl EditorState {
         s.seq_holes = hold;
         self.commit(tl);
         Ok(())
+
+// ---- STRIAKHELPTRANSPORT (LEDGER SR9147): the Player's transport words' phrases (named tail block) ----
+// The kernel Player's help (vplay.rs `help_transport`) lists its transport keys first: Space `play` (player.rs `key_route`'s
+// play / pause, the host's `play` word) and Left / Right `seek-` / `seek+` (the Player's step seek; the host binds those keys
+// to `nudge-` / `nudge+`: owed NLE-KEYS-KERNEL-ARROWS). The seek phrases name no length: the step is the kernel's.
+
+#[cfg(test)]
+mod striakhelptransport_tests {
+    use super::*;
+
+    /// Every transport word the Player's help lists has a row in the one table, so none falls back to its word.
+    #[test]
+    fn striakhelptransport_player_transport_words_have_phrases() {
+        for w in ["play", "seek-", "seek+"] {
+            assert!(HELP.iter().any(|&(a, _)| a == w), "{w}: no phrase");
+        }
+        assert_eq!(help_phrase("play"), "play / pause");
+        assert_eq!(help_phrase("seek-"), "seek back a step");
+        assert_eq!(help_phrase("seek+"), "seek forward a step");
     }
 }
