@@ -4111,11 +4111,37 @@ fn striafillgappartial_face_word() {
     face.state.select(0, 1).unwrap();
     let note0 = face.note.clone();
     assert!(face.verb("fill-gap bogus"));
-    assert_eq!(face.last_error.take().as_deref(), Some("fill-gap: 'bogus' is not partial"));
+    assert_eq!(face.last_error.take().as_deref(), Some("fill-gap: 'bogus' is not partial or skip")); // STRIAFILLGAPSKIP (SR9514): both arguments named
     assert_eq!((face.state.timeline.clone(), face.state.undo_depth()), (tl0.clone(), 0));
     assert!(face.verb("fill-gap partial"));
     assert_eq!(face.last_error.take(), None);
     assert_eq!(face.note, note0);
     assert_eq!((face.state.timeline.clone(), face.state.undo_depth()), (tl0.trim_out(0, 1, 15).unwrap(), 1));
     println!("striafillgappartial: face fill-gap partial -> B end 25; bogus refused by name");
+}
+
+// ---- STRIAFILLGAPSKIP (LEDGER SR9514): the face's `fill-gap skip` note (named tail block) ----
+
+/// Synth with V1's first clip re-cut to A 45..50 (ends 5, a 5-tick gap, no source room after it): with it and B selected,
+/// `fill-gap skip` fills B (end 25) in ONE undo step and notes `fill-gap: 1 clip filled, 1 skipped (no source room)`;
+/// the bare word refuses on the row and leaves the note as it was.
+#[test]
+fn striafillgapskip_face_note() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (mut tl0, src) = synth_fixture();
+    tl0.tracks[0].clips[0] = Clip::new(tl0.tracks[0].clips[0].src, 45, 50, 0);
+    tl0.validate().unwrap();
+    let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.select_many(&[(0, 0), (0, 1)], false);
+    let note0 = face.note.clone();
+    assert!(face.verb("fill-gap"));
+    assert!(face.last_error.take().is_some());
+    assert_eq!(face.note, note0);
+    assert_eq!((face.state.timeline.clone(), face.state.undo_depth()), (tl0.clone(), 0));
+    assert!(face.verb("fill-gap skip"));
+    assert_eq!(face.last_error.take(), None);
+    assert_eq!(face.note.as_deref(), Some("fill-gap: 1 clip filled, 1 skipped (no source room)"));
+    assert_eq!((face.state.timeline.clone(), face.state.undo_depth()), (tl0.trim_out(0, 1, 15).unwrap(), 1));
+    assert_eq!(face.state.timeline.tracks[0].clips[1].end(), 25);
+    println!("striafillgapskip: face fill-gap skip -> {}", face.note.as_deref().unwrap_or(""));
 }

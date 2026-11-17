@@ -814,11 +814,11 @@ fn key_step(tl: &crate::Timeline, pick: (usize, usize), ph: i64, d: i16) -> Opti
 impl EditorState {
     /// STRIACLIPFILLGAP: every selected clip's out edge on the next clip's start (SR9379 `fill_set`), one commit.
     pub fn fill_gap(&mut self) -> Result<(), EditError> {
-        self.fill_set(Edge::Out, false) // STRIAFILLGAPPARTIAL (SR9498): the bare word fills whole gaps only
+        self.fill_set(Edge::Out, false, false).map(|_| ()) // STRIAFILLGAPSKIP (SR9514): the counts dropped; STRIAFILLGAPPARTIAL (SR9498): the bare word fills whole gaps only
     }
     /// STRIACLIPFILLGAP: the `fill-gap` word of [`EditorState::verb`]; `None` for any other word.
     fn fill_gap_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
-        if let Some((w, e, true)) = fill_gaps_args(v) { return Some(if w.starts_with("fill-gaps") { self.fill_gaps_with(e, true).map(|_| ()) } else { self.fill_set(e, true) }); } match v { "fill-gap" => Some(self.fill_set(Edge::Out, false)), "fill-gap-before" => Some(self.fill_set(Edge::In, false)), "fill-gaps" => Some(self.fill_gaps().map(|_| ())), "fill-gaps-before" => Some(self.fill_gaps_on(Edge::In).map(|_| ())), _ => None } // STRIAFILLGAPPARTIAL (SR9498): `fill-gap partial` / `fill-gap-before partial` through `fill_set`'s partial mode (file tail); STRIAFILLGAPSPARTIAL (SR9470): `fill-gaps partial` / `fill-gaps-before partial` the clamped walk (file tail); STRIAFILLGAPSBEFORE (SR9446): `fill-gaps-before` the in-edge walk; STRIAFILLGAPSALL (SR9420): `fill-gaps` over the selection's track (file tail)
+        if let Some((_, e, partial, true)) = fill_gap_args(v) { return Some(self.fill_set(e, partial, true).map(|_| ())); } if let Some((w, e, true)) = fill_gaps_args(v) { return Some(if w.starts_with("fill-gaps") { self.fill_gaps_with(e, true).map(|_| ()) } else { self.fill_set(e, true, false).map(|_| ()) }); } match v { "fill-gap" => Some(self.fill_set(Edge::Out, false, false).map(|_| ())), "fill-gap-before" => Some(self.fill_set(Edge::In, false, false).map(|_| ())), "fill-gaps" => Some(self.fill_gaps().map(|_| ())), "fill-gaps-before" => Some(self.fill_gaps_on(Edge::In).map(|_| ())), _ => None } // STRIAFILLGAPSKIP (SR9514): `fill-gap [partial] skip` passes over a clip with no source room (file tail); STRIAFILLGAPPARTIAL (SR9498): `fill-gap partial` / `fill-gap-before partial` through `fill_set`'s partial mode (file tail); STRIAFILLGAPSPARTIAL (SR9470): `fill-gaps partial` / `fill-gaps-before partial` the clamped walk (file tail); STRIAFILLGAPSBEFORE (SR9446): `fill-gaps-before` the in-edge walk; STRIAFILLGAPSALL (SR9420): `fill-gaps` over the selection's track (file tail)
     }
 }
 
@@ -832,14 +832,14 @@ impl EditorState {
 // clips, so the later picks' indices hold across the loop and the selection needs no re-pick.
 impl EditorState {
     /// STRIACLIPFILLGAPMORE: fill the gap on `edge`'s side of every selected clip, last clip first, one commit.
-    pub fn fill_set(&mut self, edge: Edge, partial: bool) -> Result<(), EditError> { // STRIAFILLGAPPARTIAL (SR9498): `partial` passed to the ONE `fill_step` (file tail)
+    pub fn fill_set(&mut self, edge: Edge, partial: bool, skip: bool) -> Result<(usize, usize), EditError> { // STRIAFILLGAPSKIP (SR9514): `skip` and `(filled, skipped)` (file tail); STRIAFILLGAPPARTIAL (SR9498): `partial` passed to the ONE `fill_step` (file tail)
         self.selection.ok_or(EditError::NoClip)?;
-        let mut tl = self.timeline.clone();
+        let (mut tl, mut filled, mut skipped, mut first) = (self.timeline.clone(), 0usize, 0usize, None); // STRIAFILLGAPSKIP (SR9514): the counts and the first skipped refusal
         for pick in crate::picks_desc(&self.timeline, &self.set)? {
-            tl = fill_step(&tl, pick, edge, partial)?; // STRIAFILLGAPPARTIAL (SR9498): the single-clip words pass their mode; STRIAFILLGAPSPARTIAL (SR9470)
+            match fill_step(&tl, pick, edge, partial) { Ok(next) => { tl = next; filled += 1 } Err(e) if skip && fill_no_room(e) => { skipped += 1; first.get_or_insert(e); } Err(e) => return Err(e) } // STRIAFILLGAPSKIP (SR9514): a clip with no source room passed over under `skip`; STRIAFILLGAPPARTIAL (SR9498): the single-clip words pass their mode; STRIAFILLGAPSPARTIAL (SR9470)
         }
-        self.commit(tl);
-        Ok(())
+        if let (0, Some(e)) = (filled, first) { return Err(e); } self.commit(tl); // STRIAFILLGAPSKIP (SR9514): none filled refuses with the first refusal, nothing committed
+        Ok((filled, skipped)) // STRIAFILLGAPSKIP (SR9514): the counts
     }
 }
 
@@ -969,7 +969,7 @@ pub fn fill_gaps_args(v: &str) -> Option<(&str, Edge, bool)> {
 pub fn fill_gaps_bad_arg(v: &str) -> Option<alloc::string::String> {
     match fill_gaps_split(v)? {
         (_, _, "" | "partial") => None,
-        (w, _, arg) => Some(alloc::format!("{w}: '{arg}' is not partial")),
+        (w, _, arg) => fill_gap_bad(v, w, arg), // STRIAFILLGAPSKIP (SR9514): `skip` accepted on the single words; the refusal names every accepted argument (file tail)
     }
 }
 
@@ -997,3 +997,43 @@ pub fn fill_gaps_note_parts(word: &str, filled: usize, parts: usize, skipped: us
 // (the gap clamped to the source's room), ONE commit. A selected clip with no room at all still refuses the whole word,
 // nothing moved (SR9379's set rule; owed NLE-FILL-GAP-PARTIAL-SKIP). Without the argument both words read as before.
 // No new fn: the parser, the refusal text, the clamp and the commit are the parents'.
+
+// ---- STRIAFILLGAPSKIP (LEDGER SR9514): `skip` on the single-clip fill words (named tail block) ----
+// `fill-gap skip` / `fill-gap-before skip` (and `partial skip` in either order) run SR9379's ONE set fn `fill_set` with
+// `skip`: a selected clip whose fill refuses for want of source room (`OutOfSource` out, `Negative` in) is passed over and
+// counted, the rest are filled through the ONE `fill_step` in ONE commit (one undo step); none filled refuses with the
+// first refusal and commits nothing. Any other refusal (NoGap, a transition, a handle) still refuses the whole word
+// (owed NLE-FILL-GAP-SKIP-WHY). ONE token reader `fill_gap_args` reads behind THE word match `fill_gaps_split`.
+
+/// STRIAFILLGAPSKIP: a refusal for want of source room on the fill's edge (`skip` passes the clip over).
+fn fill_no_room(e: EditError) -> bool {
+    matches!(e, EditError::OutOfSource | EditError::Negative)
+}
+
+/// STRIAFILLGAPSKIP: `(word, edge, partial, skip)` for a fill word whose arguments are `partial` / `skip`, each at most
+/// once, in either order (`skip` on `fill-gap` / `fill-gap-before` only); `None` for anything else.
+pub fn fill_gap_args(v: &str) -> Option<(&str, Edge, bool, bool)> {
+    let (w, e, rest) = fill_gaps_split(v)?;
+    let (mut partial, mut skip) = (false, false);
+    for a in rest.split_whitespace() {
+        match a {
+            "partial" if !partial => partial = true,
+            "skip" if !skip && !w.starts_with("fill-gaps") => skip = true,
+            _ => return None,
+        }
+    }
+    Some((w, e, partial, skip))
+}
+
+/// STRIAFILLGAPSKIP: the bad-argument refusal naming every argument `w` accepts; `None` when `v` is accepted.
+fn fill_gap_bad(v: &str, w: &str, arg: &str) -> Option<alloc::string::String> {
+    if fill_gap_args(v).is_some() {
+        return None;
+    }
+    Some(if w.starts_with("fill-gaps") { alloc::format!("{w}: '{arg}' is not partial") } else { alloc::format!("{w}: '{arg}' is not partial or skip") })
+}
+
+/// STRIAFILLGAPSKIP: the face note of a `skip` fill: `fill-gap: 1 clip filled, 2 skipped (no source room)`.
+pub fn fill_gap_skip_note(word: &str, filled: usize, skipped: usize) -> alloc::string::String {
+    alloc::format!("{word}: {filled} clip{} filled, {skipped} skipped (no source room)", if filled == 1 { "" } else { "s" })
+}

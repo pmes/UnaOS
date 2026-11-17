@@ -3184,13 +3184,34 @@ impl Face {
 impl Face {
     /// STRIAFILLGAPSALL: the `fill-gaps` word, its counts on the note; `None` for any other word.
     fn fill_gaps_word(&mut self, v: &str) -> Option<bool> {
-        let Some((w, edge, partial)) = timeline_core::editor::fill_gaps_args(v) else { // STRIAFILLGAPSPARTIAL (SR9470): the word and `partial` (timeline_core editor.rs tail); STRIAFILLGAPSBEFORE (SR9446): the in-edge twin rides this fn
+        if let Some(r) = self.fill_gap_skip_word(v) { return Some(r); } let Some((w, edge, partial)) = timeline_core::editor::fill_gaps_args(v) else { // STRIAFILLGAPSKIP (SR9514): `fill-gap [partial] skip` notes its counts (file tail); STRIAFILLGAPSPARTIAL (SR9470): the word and `partial` (timeline_core editor.rs tail); STRIAFILLGAPSBEFORE (SR9446): the in-edge twin rides this fn
             return timeline_core::editor::fill_gaps_bad_arg(v).map(|e| { self.last_error = Some(e); true }); // STRIAFILLGAPSPARTIAL (SR9470): another argument is refused by name, nothing changed
         }; if !w.starts_with("fill-gaps") { return None; } // STRIAFILLGAPPARTIAL (SR9498): `fill-gap[-before] [partial]` rides THE verb dispatch (`state.verb`); STRIAFILLGAPSPARTIAL (SR9470): the let-else
         match self.state.fill_gaps_with(edge, partial) { // STRIAFILLGAPSPARTIAL (SR9470): the walk with its mode
             Ok((filled, parts, skipped)) => { // STRIAFILLGAPSPARTIAL (SR9470): part fills counted apart
                 self.last_error = None;
                 self.note = Some(timeline_core::editor::fill_gaps_note_parts(w, filled, parts, skipped)); // STRIAFILLGAPSPARTIAL (SR9470): `, <k> part(s) filled`
+            }
+            Err(e) => self.last_error = Some(format!("{v}: {e}")),
+        }
+        Some(true)
+    }
+}
+
+// ---- STRIAFILLGAPSKIP (LEDGER SR9514): `skip` on the single-clip fill words (named tail block) ----
+// `fill-gap skip` / `fill-gap-before skip` (with or without `partial`) call `EditorState::fill_set` with `skip` directly
+// (its one commit, one undo step) because the counts do not come back through `verb`; the note reads
+// `fill-gap: 1 clip filled, 1 skipped (no source room)`. The words without `skip` keep THE verb road and stay silent.
+impl Face {
+    /// STRIAFILLGAPSKIP: a single-clip fill word with `skip`, its counts on the note; `None` for any other word.
+    fn fill_gap_skip_word(&mut self, v: &str) -> Option<bool> {
+        let Some((w, edge, partial, true)) = timeline_core::editor::fill_gap_args(v) else {
+            return None;
+        };
+        match self.state.fill_set(edge, partial, true) {
+            Ok((filled, skipped)) => {
+                self.last_error = None;
+                self.note = Some(timeline_core::editor::fill_gap_skip_note(w, filled, skipped));
             }
             Err(e) => self.last_error = Some(format!("{v}: {e}")),
         }
