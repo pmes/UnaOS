@@ -22021,3 +22021,30 @@ fn striagapwords_face_words() {
     assert_eq!(face.last_error.take(), Some(format!("gap-next: {}", timeline_core::EditError::Gap)));
     println!("striagapwords: face gap-next 20, gap-select 20..25");
 }
+
+// ---- STRIAREPLACELINKED (LEDGER SR9298): the face's `replace all` through timeline_core's dispatch (named tail block) ----
+
+/// synth_fixture's V1 and A1 hold the same clips, so V1's clip 0 (A 13..23 at 0) has its mirror on A1; B lays video and
+/// audio. With nothing loaded the message row names the refusal (`replace all: no such source`); with B at 20 the face's `replace all` makes V1's AND
+/// A1's clip 0 B 20..30 at 0, no message, ONE undo step.
+#[test]
+fn striareplacelinked_face_replace_all_swaps_the_pair() {
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl.clone(), src);
+    face.state.select(0, 0).unwrap();
+    assert!(face.verb("replace all"));
+    assert_eq!(face.last_error.as_deref(), Some(format!("replace all: {}", EditError::NoSource).as_str()));
+    assert_eq!(face.state.timeline, tl);
+    face.last_error = None;
+    assert!(face.verb("source B"));
+    face.state.source_seek(20).unwrap();
+    let depth = face.state.undo_depth();
+    assert!(face.verb("replace all"));
+    assert!(face.last_error.is_none(), "{:?}", face.last_error);
+    for t in 0..2 {
+        let c = face.state.timeline.tracks[t].clips[0];
+        assert_eq!((c.src, c.src_in, c.src_out, c.at), (SourceId(1), 20, 30, 0), "track {t}");
+    }
+    assert_eq!(face.state.undo_depth(), depth + 1);
+    println!("striareplacelinked: nothing loaded -> replace all: {}; B at 20 -> V1 and A1 clip 0 = B 20..30 at 0", EditError::NoSource);
+}
