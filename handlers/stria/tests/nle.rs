@@ -28455,3 +28455,77 @@ fn striaselectsamefamily_face_word() {
     assert_eq!((face.state.undo_depth(), face.dirty()), (0, false));
     println!("striaselectsamefamily: gain 5 clips, the -6 dB gain refused, fades 6 clips");
 }
+
+// ---- STRIASAVENOTE (LEDGER SR9508): the save leaves a note (named tail block) ----
+// NLE-SAVE-NOTE. A successful save notes the name and what the document holds, or `nothing changed`; it still writes;
+// a refusal is unchanged and leaves no note.
+
+/// An edited save: the note names the file and the holds, the file is the one writer's text, the face is clean.
+#[test]
+fn striasavenote_edited_save_names_holds() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (tl0, src) = synth_fixture();
+    let path = nlehostsave_dir("savenote").join("cut.edl");
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false).with_doc(Some(path.as_path()));
+    face.state.select(0, 1).unwrap();
+    face.state.seek(15);
+    assert!(face.verb("split"));
+    assert!(face.verb("save"));
+    assert_eq!(face.last_error.take(), None);
+    assert_eq!(face.note.as_deref(), Some("save: cut.edl, 7 clips on 2 tracks, ends at 00:00:01:10"));
+    assert_eq!(face.message_text().as_deref(), Some("save: cut.edl, 7 clips on 2 tracks, ends at 00:00:01:10"));
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), edl::write(&face.state.timeline, "cut").unwrap());
+    assert!(!face.dirty(), "clean after save");
+    println!("striasavenote: the edited save named the holds");
+}
+
+/// A save with nothing changed says so and still writes the same bytes; `save()` still returns the bytes written.
+#[test]
+fn striasavenote_nothing_changed_still_writes() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (tl0, src) = synth_fixture();
+    let path = nlehostsave_dir("savenotesame").join("cut.edl");
+    let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false).with_doc(Some(path.as_path()));
+    assert!(!path.exists());
+    assert!(face.verb("save"));
+    assert_eq!(face.last_error.take(), None);
+    assert_eq!(face.note.as_deref(), Some("save: cut.edl, nothing changed"));
+    let want = edl::write(&tl0, "cut").unwrap();
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), want, "a clean save still writes");
+    assert_eq!(face.save(), Ok(want.len()));
+    assert!(face.verb("save"));
+    assert_eq!(face.note.as_deref(), Some("save: cut.edl, nothing changed"));
+    assert_eq!((face.state.undo_depth(), face.state.redo_depth()), (0, 0));
+    println!("striasavenote: nothing changed, still written");
+}
+
+/// A pathless save refuses as before and leaves no note.
+#[test]
+fn striasavenote_refusal_unchanged() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    assert!(face.verb("save"));
+    assert_eq!(face.last_error.take().as_deref(), Some("save: no document path"));
+    assert_eq!(face.note, None);
+    println!("striasavenote: the refusal unchanged");
+}
+
+/// Ctrl+s saves and notes; the next taken input clears the note.
+#[test]
+fn striasavenote_ctrl_s_notes() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (tl0, src) = synth_fixture();
+    let path = nlehostsave_dir("savenotekey").join("cut.edl");
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false).with_doc(Some(path.as_path()));
+    face.state.select(0, 1).unwrap();
+    face.state.seek(15);
+    assert!(face.verb("split"));
+    assert!(face.on(&bandy::SMessage::BrowserKey("Ctrl+s".to_string())));
+    assert_eq!(face.last_error, None);
+    assert_eq!(face.note.as_deref(), Some("save: cut.edl, 7 clips on 2 tracks, ends at 00:00:01:10"));
+    face.on(&bandy::SMessage::BrowserKey("Home".to_string()));
+    assert_eq!(face.note, None, "the next taken input clears the note");
+    println!("striasavenote: Ctrl+s noted");
+}
+
