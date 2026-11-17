@@ -4286,3 +4286,43 @@ fn striaselectlongestkind_face_words() {
     assert_eq!((face.state.selection, face.state.set.len()), (None, 0));
     println!("striaselectlongestkind: shortest video 3 clips, shortest audio 1, longest audio 2; bad kind and no video clip refused by name");
 }
+
+// ---- STRIACLIPLENGTHS (LEDGER SR9589): the clip-lengths note on the face (named tail block) ----
+
+/// `clip-lengths` is a VERBS word before `help`. With clip (0, 2) widened to 25 ticks and (1, 2) cut to 5 the note
+/// names 6 clips, shortest 5 ticks, longest 25, total 70 (the sum of the lengths, not the timeline's end); `video` /
+/// `audio` one kind each. Any other argument is refused by name; an empty kind or timeline is a note, not a refusal.
+/// No undo step, a clean document, the selection untouched.
+#[test]
+fn striacliplengths_face_words() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, VERBS, synth_fixture};
+    let pos = |w: &str| VERBS.iter().position(|v| *v == w);
+    assert!(pos("clip-lengths").is_some_and(|i| Some(i) < pos("help")));
+    let (mut tl, src) = synth_fixture();
+    let c = tl.tracks[0].clips[2];
+    tl.tracks[0].clips[2] = Clip { src_out: c.src_in + 25, ..c };
+    let c = tl.tracks[1].clips[2];
+    tl.tracks[1].clips[2] = Clip { src_out: c.src_out - 5, ..c };
+    let mut face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    assert!(face.verb("clip-lengths"));
+    assert_eq!((face.last_error.take(), face.note.take().as_deref()), (None, Some("clip-lengths: 6 clips, shortest 00:00:00:05, longest 00:00:01:00, total 00:00:02:20")));
+    assert!(face.verb("clip-lengths video"));
+    assert_eq!((face.last_error.take(), face.note.take().as_deref()), (None, Some("clip-lengths video: 3 clips, shortest 00:00:00:10, longest 00:00:01:00, total 00:00:01:20")));
+    assert!(face.verb("clip-lengths audio"));
+    assert_eq!((face.last_error.take(), face.note.take().as_deref()), (None, Some("clip-lengths audio: 3 clips, shortest 00:00:00:05, longest 00:00:00:10, total 00:00:01:00")));
+    assert!(face.verb("clip-lengths x"));
+    assert_eq!(face.last_error.take().as_deref(), Some("clip-lengths: 'x' is not video or audio"));
+    assert_eq!((face.state.selection, face.state.set.len()), (None, 0));
+    assert_eq!((face.state.undo_depth(), face.dirty(), &face.state.timeline), (0, false, &tl));
+    tl.tracks[0].clips.clear();
+    let (_, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    assert!(face.verb("clip-lengths video"));
+    assert_eq!((face.last_error.take(), face.note.take().as_deref()), (None, Some("clip-lengths video: no video clip")));
+    tl.tracks[1].clips.clear();
+    let (_, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+    assert!(face.verb("clip-lengths"));
+    assert_eq!((face.last_error.take(), face.note.take().as_deref()), (None, Some("clip-lengths: no clip")));
+    println!("striacliplengths: 6 clips 5..25 total 70; video 3 total 45; audio 3 total 25; bad kind refused; empty kind and timeline noted");
+}

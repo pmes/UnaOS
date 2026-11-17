@@ -1068,3 +1068,28 @@ fn striaselectlongestkind_selects_by_kind() {
     assert_eq!((st.undo_depth(), &st.timeline), (0, &tl));
     println!("striaselectlongestkind: longest 1 clip, longest video 2, shortest audio 1, shortest video 2; no audio clip refused");
 }
+
+// ---- STRIACLIPLENGTHS (LEDGER SR9589): the clip lengths of the timeline by kind (named tail block) ----
+
+/// `clip_lengths` makes one walk: base() holds two 10-tick video clips and no audio; with audio clips of 20 and 5 ticks
+/// the bare call sums all four (the total is the sum of the lengths, not the timeline's end at 25), `video` / `audio`
+/// one kind each, an empty kind `None`. The parser reads `clip-lengths <kind>` as it reads the select words. A read: no
+/// undo step, the timeline and the selection untouched.
+#[test]
+fn striacliplengths_sums_by_kind() {
+    use timeline_core::editor::{EditorState, longest_kind};
+    let (mut tl, a, b) = base();
+    let st = EditorState::new(tl.clone());
+    assert_eq!(st.clip_lengths(None), Some((2, 10, 10, 20)));
+    assert_eq!(st.clip_lengths(Some(Kind::Audio)), None);
+    tl.tracks[1].clips = vec![Clip::new(a, 0, 20, 0), Clip::new(b, 30, 35, 20)];
+    let st = EditorState::new(tl.clone());
+    assert_eq!(st.clip_lengths(None), Some((4, 5, 20, 45)));
+    assert_eq!(st.clip_lengths(Some(Kind::Video)), Some((2, 10, 10, 20)));
+    assert_eq!(st.clip_lengths(Some(Kind::Audio)), Some((2, 5, 20, 25)));
+    assert_eq!((longest_kind("clip-lengths"), longest_kind("clip-lengths audio"), longest_kind("clip-lengths x")), (Some(None), Some(Some(Kind::Audio)), None));
+    assert_eq!((st.undo_depth(), &st.timeline, st.selection), (0, &tl, None));
+    let st = EditorState::new(timeline_core::Timeline::new(25));
+    assert_eq!(st.clip_lengths(None), None);
+    println!("striacliplengths: 2 video clips 20 ticks; with audio 4 clips 5..20 total 45; audio 2 clips total 25; empty None");
+}

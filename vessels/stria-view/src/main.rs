@@ -185,7 +185,7 @@ fn token(face: &Face, tok: &str) -> Option<Vec<SMessage>> {
         }
         ["wheel", n] => SMessage::BrowserScroll(0.0, -nle_face::WHEEL_STEP * px(n)?, 0),
         [v] if nle_face::VERBS.contains(v) => SMessage::Input { target: SURFACE.into(), text: v.to_string() },
-        [w @ ("kind" | "ease" | "opacity" | "opacity-key" | "attrs-paste" | "select-longest" | "select-shortest"), arg] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {arg}") }, // STRIASELECTLONGESTKIND (SR9569): `select-longest:video`; STRIAATTRSCLIPKEYS (SR9384): `attrs-paste:gain`; STRIAOPACITYKEYSFACE (SR9085): `opacity-key:40`; STRIAOPACITYFACE (SR898): `opacity:50`; NLETRANSITIONFACE (SR691): `kind:W007`, `ease:in`
+        [w @ ("kind" | "ease" | "opacity" | "opacity-key" | "attrs-paste" | "select-longest" | "select-shortest" | "clip-lengths"), arg] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {arg}") }, // STRIACLIPLENGTHS (SR9589): `clip-lengths:audio`; STRIASELECTLONGESTKIND (SR9569): `select-longest:video`; STRIAATTRSCLIPKEYS (SR9384): `attrs-paste:gain`; STRIAOPACITYKEYSFACE (SR9085): `opacity-key:40`; STRIAOPACITYFACE (SR898): `opacity:50`; NLETRANSITIONFACE (SR691): `kind:W007`, `ease:in`
         ["help"] => SMessage::Input { target: SURFACE.into(), text: "help".into() }, // NLE5DKEYSHELP (SR744) / NLE5DKEYSHELPBUTTON (SR765): the keys help word and button
         _ => return None,
     };
@@ -528,6 +528,7 @@ fn transport() -> TetraNode {
         button("select-shorter", "Select Shorter"), // STRIASELECTLENGTHCMP (SR9531): the primary clip and every clip shorter than it selected (THE `select-shorter` verb)
         button("select-longest", "Select Longest"), // STRIASELECTLONGEST (SR9551): every clip of the longest length selected (THE `select-longest` verb)
         button("select-shortest", "Select Shortest"), // STRIASELECTLONGEST (SR9551): every clip of the shortest length selected (THE `select-shortest` verb)
+        button("clip-lengths", "Clip Lengths"), // STRIACLIPLENGTHS (SR9589): the count, shortest, longest and total clip length as a note (THE `clip-lengths` verb)
         button("help", "?"), // NLE5DKEYSHELPBUTTON (SR765): the keys help overlay on / off (THE `help` verb, like `?`)
     ])
 }
@@ -1029,5 +1030,27 @@ mod striaselectlongestkind_tests {
         assert_eq!(face.message_text().as_deref(), Some("select-shortest video: 3 clips selected, each 00:00:00:10 long"));
         assert_eq!((face.state.selection, face.state.set.len()), (Some((0, 0)), 3));
         println!("striaselectlongestkind: --do select-longest:audio / select-shortest:video -> 3 clips each");
+    }
+}
+
+// ---- STRIACLIPLENGTHS (LEDGER SR9589): `--do clip-lengths` / `--do clip-lengths:<kind>` (named tail block) ----
+#[cfg(test)]
+mod striacliplengths_tests {
+    use super::*;
+
+    /// `--do clip-lengths` notes the six 10-tick clips of the fixture; `--do clip-lengths:audio` the three audio clips;
+    /// no error, nothing selected, no undo step.
+    #[test]
+    fn striacliplengths_do_kind() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let errors = drive(&mut face, "clip-lengths");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.message_text().as_deref(), Some("clip-lengths: 6 clips, shortest 00:00:00:10, longest 00:00:00:10, total 00:00:02:10"));
+        let errors = drive(&mut face, "clip-lengths:audio");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.message_text().as_deref(), Some("clip-lengths audio: 3 clips, shortest 00:00:00:10, longest 00:00:00:10, total 00:00:01:05"));
+        assert_eq!((face.state.selection, face.state.set.len(), face.state.undo_depth()), (None, 0, 0));
+        println!("striacliplengths: --do clip-lengths -> 6 clips; clip-lengths:audio -> 3 clips");
     }
 }

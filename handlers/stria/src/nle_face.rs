@@ -154,7 +154,7 @@ pub fn synth_fixture() -> (Timeline, Sources) {
 /// The transport verbs a button (or the headless witness) fires as `SMessage::Input { target: SURFACE, text }`.
 /// NLESIZEPOLICYUI (SR402): `size` cycles the selected clip's reel's size policy (timeline_core's `EditorState::verb`).
 /// NLEHOSTSAVE (SR677): `save` writes the timeline to the document's path through timeline_core's ONE writer.
-pub const VERBS: [&str; 41] = ["play", "prev", "next", "split", "delete", "undo", "redo", "zoom-", "zoom+", "[", "]", "{", "}", "lift", "size", "save", "export", "in", "out", "kind", "ease", "slip-", "slip+", "slide-", "slide+", "opacity-", "opacity+", "opacity-key", "opacity-unkey", "match-attrs", "reset-attrs", "attrs-copy", "attrs-paste", "attrs", "select-same-attrs", "select-same-length", "select-longer", "select-shorter", "select-longest", "select-shortest", "help"]; // STRIASELECTLONGEST (SR9551): `select-longest` / `select-shortest` select every clip of the longest (shortest) length (timeline_core editor.rs tail); STRIASELECTLENGTHCMP (SR9531): `select-longer` / `select-shorter` select the primary clip and every clip longer (shorter) than it (timeline_core editor.rs, the parent's fn); STRIASELECTSAMELENGTH (SR9504): `select-same-length` selects the primary clip and every clip as long as it (timeline_core editor.rs tail); STRIASELECTSAMEATTRS (SR9480): `select-same-attrs` selects the primary clip and every clip with its gain / fades / opacity (timeline_core editor.rs tail); STRIAATTRSSHOW (SR9403): `attrs` leaves a note with the primary clip's gain / fades / opacity and the slot's (timeline_core editor.rs tail); STRIAATTRSCLIP (SR9358): `attrs-copy` / `attrs-paste [gain|fades|opacity]` carry clip attributes across selections (timeline_core editor.rs tail); STRIAMATCHATTRS (SR9295): `match-attrs` copies the primary clip's gain / fades / opacity onto the other selected clips (timeline_core editor.rs tail); STRIAOPACITYKEYSFACE (SR9085): `opacity-key` / `opacity-unkey` are transport buttons (the point at the playhead); STRIAOPACITYFACE (SR898): `opacity-` / `opacity+` step the selection's opacity 10 % (file tail); NLEFACEEXPORT (SR694): `export [<dir>] [h264|png|i420|y4m|raw]` off the face's thread (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` cycle the selected transition (file tail); NLE5DEXPORTRANGE (SR717): `in` / `out` mark the export range (file tail); NLE3ESLIPFACE (SR737): one-frame slip / slide (file tail); NLE5DKEYSHELPBUTTON (SR765): help (file tail)
+pub const VERBS: [&str; 42] = ["play", "prev", "next", "split", "delete", "undo", "redo", "zoom-", "zoom+", "[", "]", "{", "}", "lift", "size", "save", "export", "in", "out", "kind", "ease", "slip-", "slip+", "slide-", "slide+", "opacity-", "opacity+", "opacity-key", "opacity-unkey", "match-attrs", "reset-attrs", "attrs-copy", "attrs-paste", "attrs", "select-same-attrs", "select-same-length", "select-longer", "select-shorter", "select-longest", "select-shortest", "clip-lengths", "help"]; // STRIACLIPLENGTHS (SR9589): `clip-lengths [video|audio]` leaves a note with the count, shortest, longest and total clip length (file tail); STRIASELECTLONGEST (SR9551): `select-longest` / `select-shortest` select every clip of the longest (shortest) length (timeline_core editor.rs tail); STRIASELECTLENGTHCMP (SR9531): `select-longer` / `select-shorter` select the primary clip and every clip longer (shorter) than it (timeline_core editor.rs, the parent's fn); STRIASELECTSAMELENGTH (SR9504): `select-same-length` selects the primary clip and every clip as long as it (timeline_core editor.rs tail); STRIASELECTSAMEATTRS (SR9480): `select-same-attrs` selects the primary clip and every clip with its gain / fades / opacity (timeline_core editor.rs tail); STRIAATTRSSHOW (SR9403): `attrs` leaves a note with the primary clip's gain / fades / opacity and the slot's (timeline_core editor.rs tail); STRIAATTRSCLIP (SR9358): `attrs-copy` / `attrs-paste [gain|fades|opacity]` carry clip attributes across selections (timeline_core editor.rs tail); STRIAMATCHATTRS (SR9295): `match-attrs` copies the primary clip's gain / fades / opacity onto the other selected clips (timeline_core editor.rs tail); STRIAOPACITYKEYSFACE (SR9085): `opacity-key` / `opacity-unkey` are transport buttons (the point at the playhead); STRIAOPACITYFACE (SR898): `opacity-` / `opacity+` step the selection's opacity 10 % (file tail); NLEFACEEXPORT (SR694): `export [<dir>] [h264|png|i420|y4m|raw]` off the face's thread (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` cycle the selected transition (file tail); NLE5DEXPORTRANGE (SR717): `in` / `out` mark the export range (file tail); NLE3ESLIPFACE (SR737): one-frame slip / slide (file tail); NLE5DKEYSHELPBUTTON (SR765): help (file tail)
 
 /// One editor window's model: the state, the media, the canvas size and pixel order, the transport.
 pub struct Face {
@@ -237,7 +237,7 @@ impl Face {
     }
     /// A transport verb ([`VERBS`]); false for any other word.
     pub fn verb(&mut self, v: &str) -> bool {
-        if let Some(r) = self.match_attrs_word(v) { return r; } if let Some(r) = self.opacity_key_word(v) { return r; } if let Some(r) = self.opacity_word(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } // STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` and their note (file tail); STRIAOPACITYFACE (SR898): the opacity step words name the percent (file tail); NLEHOSTSAVE (SR677): the save verb (file tail)
+        if let Some(r) = self.clip_lengths_word(v) { return r; } if let Some(r) = self.match_attrs_word(v) { return r; } if let Some(r) = self.opacity_key_word(v) { return r; } if let Some(r) = self.opacity_word(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } // STRIACLIPLENGTHS (SR9589): the clip lengths note (file tail); STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` and their note (file tail); STRIAOPACITYFACE (SR898): the opacity step words name the percent (file tail); NLEHOSTSAVE (SR677): the save verb (file tail)
         let r = match v {
             "play" => {
                 self.playing = !self.playing;
@@ -3264,5 +3264,36 @@ impl Face {
             Some(EditError::NoClip) => Some(format!("{word} {arg}: no {arg} clip")),
             _ => None,
         }
+    }
+}
+
+// ---- STRIACLIPLENGTHS (LEDGER SR9589): the clip-lengths note on the face (named tail block) ----
+// `clip-lengths [video|audio]` reads its argument through timeline_core's ONE kind parser (`editor::longest_kind`) and the
+// one walk `EditorState::clip_lengths`, and words the lengths through the chain's ONE length fn `same_length_tc`:
+// `clip-lengths: 6 clips, shortest 00:00:00:05, longest 00:00:01:00, total 00:00:03:10` (the total is the SUM of the
+// clips' lengths, not the timeline's end). No clip notes `clip-lengths: no clip` / `clip-lengths video: no video clip`
+// (a note, not a refusal); any other argument refuses `clip-lengths: '<arg>' is not video or audio`. A view word: no
+// undo step, not dirty, the selection untouched.
+
+impl Face {
+    /// STRIACLIPLENGTHS: the `clip-lengths` word and its note (see the block comment); `None` for any other word.
+    fn clip_lengths_word(&mut self, v: &str) -> Option<bool> {
+        let mut w = v.split_ascii_whitespace();
+        if w.next() != Some("clip-lengths") {
+            return None;
+        }
+        let Some(kind) = timeline_core::editor::longest_kind(v) else {
+            let arg = w.collect::<Vec<_>>().join(" ");
+            self.last_error = Some(format!("clip-lengths: '{arg}' is not video or audio"));
+            return Some(true);
+        };
+        let name = kind.map(|k| if k == timeline_core::Kind::Video { "video" } else { "audio" });
+        let head = name.map_or_else(|| String::from("clip-lengths"), |k| format!("clip-lengths {k}"));
+        self.last_error = None;
+        self.note = Some(match self.state.clip_lengths(kind) {
+            Some((n, s, l, t)) => format!("{head}: {n} clip{}, shortest {}, longest {}, total {}", if n == 1 { "" } else { "s" }, self.same_length_tc(s), self.same_length_tc(l), self.same_length_tc(t)),
+            None => format!("{head}: no {}clip", name.map_or_else(String::new, |k| format!("{k} "))),
+        });
+        Some(true)
     }
 }

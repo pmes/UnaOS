@@ -1178,7 +1178,7 @@ impl EditorState {
 // `select-longest [video|audio]` / `select-shortest [video|audio]`: the bare word keeps every track (`Some(None)`), `video` /
 // `audio` only tracks of that kind (`Some(Some(kind))`); any other argument or a third word is not the word (`None`: the
 // verb falls through as unknown and the face refuses it by name).
-pub(crate) fn longest_kind(v: &str) -> Option<Option<crate::Kind>> {
+pub fn longest_kind(v: &str) -> Option<Option<crate::Kind>> { // STRIACLIPLENGTHS (SR9589): pub so the face reads `clip-lengths [video|audio]` through THE one kind parser (the first word is never checked)
     let mut w = v.split_ascii_whitespace().skip(1);
     let kind = match w.next() {
         None => None,
@@ -1190,4 +1190,26 @@ pub(crate) fn longest_kind(v: &str) -> Option<Option<crate::Kind>> {
         return None;
     }
     Some(kind)
+}
+
+// ---- STRIACLIPLENGTHS (LEDGER SR9589): the clip lengths of the timeline (named tail block) ----
+// `clip-lengths [video|audio]`: ONE walk over the tracks of the kind (every track for `None`, the parent's filter shape)
+// returns (count, shortest, longest, total) in ticks, or `None` when no clip is on them. The total is the SUM of the
+// clips' lengths (`Clip::len`), not the timeline's end: gaps are not counted and overlapping tracks add up. A read: no
+// commit, no undo step, not dirty, the selection untouched.
+impl EditorState {
+    /// STRIACLIPLENGTHS: (count, shortest, longest, total) of the clips on the tracks of `kind` (see the block comment).
+    pub fn clip_lengths(&self, kind: Option<crate::Kind>) -> Option<(usize, i64, i64, i64)> {
+        let mut out: Option<(usize, i64, i64, i64)> = None;
+        for tr in self.timeline.tracks.iter().filter(|tr| kind.map_or(true, |k| tr.kind == k)) {
+            for c in tr.clips.iter() {
+                let len = c.len();
+                out = Some(match out {
+                    None => (1, len, len, len),
+                    Some((n, s, l, t)) => (n + 1, s.min(len), l.max(len), t + len),
+                });
+            }
+        }
+        out
+    }
 }
