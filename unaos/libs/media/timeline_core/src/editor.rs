@@ -305,7 +305,7 @@ impl EditorState {
 /// NLE6KEYSLABELS (rmbp-ledger B968): `zoom0` puts the zoom back to [`ZOOM_DEFAULT`] (the kernel's `0` key).
 impl EditorState {
     pub fn verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
-        let ph = self.playhead; if let Some(r) = self.size_verb(v) { return Some(r); } if let Some(r) = self.look_verb(v) { return Some(r); } if let Some(r) = self.marker_verb(v) { return Some(r); } if let Some(r) = self.jump_verb(v) { return Some(r); } if let Some(r) = self.marker_style_verb(v) { return Some(r); } // STRIAMARKERJUMPKEYSNEXT (SR984): `marker colour` / `marker range` (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` (file tail); NLESIZEPOLICYUI (SR402): the `size` words (file tail)
+        let ph = self.playhead; if let Some(r) = self.size_verb(v) { return Some(r); } if let Some(r) = self.look_verb(v) { return Some(r); } if let Some(r) = self.marker_verb(v) { return Some(r); } if let Some(r) = self.jump_verb(v) { return Some(r); } if let Some(r) = self.marker_style_verb(v) { return Some(r); } if let Some(r) = self.marker_clips_verb(v) { return Some(r); } // STRIAMARKERCLIPS (SR9396): `marker-clips` (file tail); STRIAMARKERJUMPKEYSNEXT (SR984): `marker colour` / `marker range` (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` (file tail); NLESIZEPOLICYUI (SR402): the `size` words (file tail)
         Some(match v {
             "prev" => {
                 self.nudge(-1);
@@ -1338,5 +1338,101 @@ mod striamarkeredge_tests {
         assert_eq!(st.jump_refusal("marker-first").as_deref(), Some("marker-first: marker past the end at 00:00:01:15"));
         assert_eq!(st.jump_refusal("marker-last").as_deref(), Some("marker-last: marker past the end at 00:00:02:00"));
         assert_eq!(st.jump_refusal("marker+").as_deref(), Some("marker+: marker past the end at 00:00:01:15"), "SR9319 unchanged");
+    }
+}
+
+// ---- STRIAMARKERCLIPS (LEDGER SR9396): marker-clips drops a marker at every clip start (named tail block) ----
+// `marker-clips` drops a marker at the start of every clip on the target track (the primary selection's track; with no
+// selection the highest video track, the last video index, as schedule.rs `top` reads them) that has no marker on that
+// tick yet. Each goes through THE mark op (`Timeline::mark`) with THE naming rule (`Timeline::marker_name`), on ONE
+// working value, then ONE `commit` (one undo step, dirty). Refused by name: no target track `EditError::NoTrack`; no clip
+// on the track, or every start already marked, `EditError::Marker` with no commit.
+
+/// STRIAMARKERCLIPS (SR9396): `marker-clips` (trimmed).
+pub fn marker_clips_word(v: &str) -> bool {
+    v.trim() == "marker-clips"
+}
+
+impl EditorState {
+    /// STRIAMARKERCLIPS (SR9396): the track `marker-clips` marks: the primary selection's track, else the highest video
+    /// track; `None` when there is neither.
+    pub fn marker_clips_track(&self) -> Option<usize> {
+        self.selection.map(|(t, _)| t).or_else(|| self.timeline.tracks.iter().rposition(|t| t.kind == crate::Kind::Video))
+    }
+    /// STRIAMARKERCLIPS (SR9396): a marker at every unmarked clip start on [`Self::marker_clips_track`]: ONE commit, the
+    /// count added. Refused: no track (`NoTrack`); nothing to add (`Marker`), with no commit.
+    pub fn marker_clips(&mut self) -> Result<usize, EditError> {
+        let track = self.marker_clips_track().ok_or(EditError::NoTrack)?;
+        let starts: Vec<i64> = self.timeline.tracks.get(track).ok_or(EditError::NoTrack)?.clips.iter().map(|c| c.at).collect();
+        let mut tl = self.timeline.clone();
+        let mut n = 0usize;
+        for at in starts {
+            if tl.marker_at(at).is_some() {
+                continue;
+            }
+            let name = tl.marker_name();
+            tl = tl.mark(at, &name)?;
+            n += 1;
+        }
+        if n == 0 {
+            return Err(EditError::Marker);
+        }
+        self.commit(tl);
+        Ok(n)
+    }
+    /// STRIAMARKERCLIPS (SR9396): the word of [`EditorState::verb`]; `None` for any other word.
+    fn marker_clips_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
+        if !marker_clips_word(v) {
+            return None;
+        }
+        Some(self.marker_clips().map(|_| ()))
+    }
+}
+
+#[cfg(test)]
+mod striamarkerclips_tests {
+    use super::*;
+    use crate::{Clip, Kind, Timeline};
+
+    fn st() -> EditorState {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        tl.add_track(Kind::Video);
+        tl.add_track(Kind::Video);
+        tl.add_track(Kind::Audio);
+        tl.tracks[0].clips = alloc::vec![Clip::new(a, 0, 5, 0)];
+        tl.tracks[1].clips = alloc::vec![Clip::new(a, 0, 10, 0), Clip::new(a, 10, 20, 10), Clip::new(a, 20, 30, 25)];
+        EditorState::new(tl)
+    }
+
+    /// STRIAMARKERCLIPS M3: no selection marks the highest video track's starts through the one naming rule, one undo
+    /// step; again refuses with no commit; undo takes all three away.
+    #[test]
+    fn striamarkerclips_marks_highest_video_track_once() {
+        let mut s = st();
+        assert_eq!(s.marker_clips_track(), Some(1));
+        s.timeline = s.timeline.mark(10, "Keep").unwrap();
+        assert_eq!(s.verb("marker-clips"), Some(Ok(())));
+        let got: Vec<(i64, &str)> = s.timeline.markers.iter().map(|m| (m.at, m.name.as_str())).collect();
+        assert_eq!(got, alloc::vec![(0, "M1"), (10, "Keep"), (25, "M2")]);
+        assert_eq!(s.undo_depth(), 1);
+        assert_eq!(s.verb("marker-clips"), Some(Err(EditError::Marker)));
+        assert_eq!(s.undo_depth(), 1, "a refusal commits nothing");
+        s.undo();
+        assert_eq!(s.timeline.markers.len(), 1);
+    }
+
+    /// STRIAMARKERCLIPS M3: the selection's track wins; an empty track and no track refuse by name.
+    #[test]
+    fn striamarkerclips_selection_track_and_refusals() {
+        let mut s = st();
+        s.select(0, 0).unwrap();
+        assert_eq!(s.marker_clips(), Ok(1));
+        s.deselect();
+        s.timeline.tracks[1].clips.clear();
+        assert_eq!(s.marker_clips(), Err(EditError::Marker));
+        let mut e = EditorState::new(Timeline::new(25));
+        assert_eq!(e.marker_clips(), Err(EditError::NoTrack));
+        assert!(!marker_clips_word("marker-clip") && marker_clips_word(" marker-clips "));
     }
 }
