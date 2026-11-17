@@ -18309,7 +18309,7 @@ fn track_info_gaps(tr: &timeline_core::Track) -> usize {
 impl Face {
     /// STRIADOCINFO: the `doc-info` word; `None` for any other word.
     fn doc_info_word(&mut self, v: &str) -> Option<bool> {
-        if v != "doc-info" {
+        if let Some(r) = self.doc_info_path_word(v) { return Some(r); } if v != "doc-info" { // STRIADOCINFOPATH (SR9475): `doc-info <arg>` (file tail)
             return None;
         }
         let s = |k: usize| if k == 1 { "step" } else { "steps" };
@@ -18326,7 +18326,7 @@ impl Face {
             "changed".to_string()
         };
         self.last_error = None;
-        self.note = Some(format!("doc-info: {name}, {state}"));
+        self.note = Some(format!("doc-info: {name}, {state}{}", self.doc_info_holds())); // STRIADOCINFOPATH (SR9475): what the document holds (file tail)
         Some(true)
     }
 }
@@ -18942,4 +18942,47 @@ impl Face {
         }
         Some(true)
     }
+
+// ---- STRIADOCINFOPATH (LEDGER SR9475): doc-info path and what the document holds (named tail block) ----
+// NLE-DOC-INFO-PATH. `doc-info path` notes the document's whole path (lossy, as the name is written) or
+// `doc-info: untitled, no path`; any other argument refuses `doc-info: '<arg>' is not path`. The bare note gains
+// `, <n> clips on <k> tracks, ends at <time>` (`, empty` for a timeline with no clip). A view word: no walk, no commit.
+
+impl Face {
+    /// STRIADOCINFOPATH: `doc-info <args>`; `None` for the bare word (the parent's) and any other word.
+    fn doc_info_path_word(&mut self, v: &str) -> Option<bool> {
+        let mut words = v.split_whitespace();
+        if words.next() != Some("doc-info") {
+            return None;
+        }
+        let arg = words.collect::<Vec<&str>>().join(" ");
+        if arg.is_empty() {
+            return None;
+        }
+        if arg != "path" {
+            self.last_error = Some(format!("doc-info: '{arg}' is not path"));
+            return Some(true);
+        }
+        let path = self.doc_path.as_deref().map(|p| p.to_string_lossy().into_owned()).unwrap_or_else(|| "untitled, no path".to_string());
+        self.last_error = None;
+        self.note = Some(format!("doc-info: {path}"));
+        Some(true)
+    }
+    /// STRIADOCINFOPATH: `, <n> clip(s) on <k> track(s), ends at <time>`, or `, empty` with no clip on any track.
+    fn doc_info_holds(&self) -> String {
+        let tl = &self.state.timeline;
+        let n: usize = tl.tracks.iter().map(|t| t.clips.len()).sum();
+        if n == 0 {
+            return ", empty".to_string();
+        }
+        let k = tl.tracks.len();
+        let (cs, ts) = (if n == 1 { "clip" } else { "clips" }, if k == 1 { "track" } else { "tracks" });
+        format!(", {n} {cs} on {k} {ts}, ends at {}", doc_info_tc(tl.end(), tl.fps().unwrap_or(25).max(1)))
+    }
+}
+
+/// STRIADOCINFOPATH: the end's time. Fold swap: `timeline_core::editor::jump_tc` when it lands; until then the EDL's
+/// one timecode writer (`HH:MM:SS:FF`).
+fn doc_info_tc(t: i64, fps: u32) -> String {
+    timeline_core::edl::timecode(t, fps)
 }

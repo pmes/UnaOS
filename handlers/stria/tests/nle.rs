@@ -26723,24 +26723,24 @@ fn striadocinfo_since_and_before_the_save() {
     let (tl0, src) = synth_fixture();
     let path = nlehostsave_dir("docinfo").join("cut.edl");
     let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false).with_doc(Some(path.as_path()));
-    striadocinfo_note(&mut face, "doc-info: cut.edl, saved");
+    striadocinfo_note(&mut face, "doc-info: cut.edl, saved, 6 clips on 2 tracks, ends at 00:00:01:10");
     face.state.select(0, 1).unwrap();
     face.state.seek(15);
     assert!(face.verb("split"));
-    striadocinfo_note(&mut face, "doc-info: cut.edl, 1 step since the save");
+    striadocinfo_note(&mut face, "doc-info: cut.edl, 1 step since the save, 7 clips on 2 tracks, ends at 00:00:01:10");
     face.state.seek(17);
     assert!(face.verb("split"));
     face.state.seek(19);
     assert!(face.verb("split"));
-    striadocinfo_note(&mut face, "doc-info: cut.edl, 3 steps since the save");
+    striadocinfo_note(&mut face, "doc-info: cut.edl, 3 steps since the save, 9 clips on 2 tracks, ends at 00:00:01:10");
     assert!(face.verb("save"));
     assert_eq!(face.last_error.take(), None);
-    striadocinfo_note(&mut face, "doc-info: cut.edl, saved");
+    striadocinfo_note(&mut face, "doc-info: cut.edl, saved, 9 clips on 2 tracks, ends at 00:00:01:10");
     assert!(face.verb("undo"));
-    striadocinfo_note(&mut face, "doc-info: cut.edl, 1 step before the save");
+    striadocinfo_note(&mut face, "doc-info: cut.edl, 1 step before the save, 8 clips on 2 tracks, ends at 00:00:01:10");
     assert!(face.verb("undo"));
     assert!(face.verb("undo"));
-    striadocinfo_note(&mut face, "doc-info: cut.edl, 3 steps before the save");
+    striadocinfo_note(&mut face, "doc-info: cut.edl, 3 steps before the save, 6 clips on 2 tracks, ends at 00:00:01:10");
     println!("striadocinfo: saved, since and before the save named");
 }
 
@@ -26760,7 +26760,7 @@ fn striadocinfo_changed_when_the_save_is_gone() {
     face.state.select(0, 1).unwrap();
     face.state.seek(17);
     assert!(face.verb("split"));
-    striadocinfo_note(&mut face, "doc-info: cut.edl, changed");
+    striadocinfo_note(&mut face, "doc-info: cut.edl, changed, 7 clips on 2 tracks, ends at 00:00:01:10");
     println!("striadocinfo: a save out of the history reads changed");
 }
 
@@ -26770,11 +26770,11 @@ fn striadocinfo_untitled_and_verbs_tail() {
     use stria::nle_face::{EditorState, Face, PixelOrder, VERBS, synth_fixture};
     let (tl0, src) = synth_fixture();
     let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
-    striadocinfo_note(&mut face, "doc-info: untitled, never saved");
+    striadocinfo_note(&mut face, "doc-info: untitled, never saved, 6 clips on 2 tracks, ends at 00:00:01:10");
     face.state.select(0, 1).unwrap();
     face.state.seek(15);
     assert!(face.verb("split"));
-    striadocinfo_note(&mut face, "doc-info: untitled, never saved");
+    striadocinfo_note(&mut face, "doc-info: untitled, never saved, 7 clips on 2 tracks, ends at 00:00:01:10");
     let n = VERBS.len();
     assert_eq!(&VERBS[n - 3..], &["undo-info", "doc-info", "help"]);
     println!("striadocinfo: VERBS tail {:?}", &VERBS[n - 3..]);
@@ -27379,4 +27379,52 @@ fn striarazornote_face_notes() {
         assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("split-all: 2 clips split")), "{msg:?}");
     }
     println!("striarazornote: split-all at 12 -> note 'split-all: 2 clips split'; split-sel -> '1 clip split'; refusals read true");
+
+// ---- STRIADOCINFOPATH (LEDGER SR9475): doc-info path and what the document holds (named tail block) ----
+// NLE-DOC-INFO-PATH. `doc-info path` notes the whole path or `untitled, no path`; any other argument refuses by name;
+// the bare note gains the clips, the tracks and the end, or `empty`; nothing moves.
+
+/// `doc-info path` on a face with a document: the whole path, nothing moved.
+#[test]
+fn striadocinfopath_path_note() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (tl0, src) = synth_fixture();
+    let path = nlehostsave_dir("docinfopath").join("cut.edl");
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false).with_doc(Some(path.as_path()));
+    let before = striadocinfo_facts(&face);
+    assert!(face.verb("doc-info path"));
+    assert_eq!(face.last_error.take(), None);
+    assert_eq!(face.note.as_deref(), Some(format!("doc-info: {}", path.to_string_lossy()).as_str()));
+    assert_eq!(striadocinfo_facts(&face), before, "doc-info path moved nothing");
+    println!("striadocinfopath: the whole path named");
+}
+
+/// A pathless face: `doc-info path` is `untitled, no path`; any other argument refuses and leaves the note.
+#[test]
+fn striadocinfopath_untitled_no_path_and_refusal() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    let before = striadocinfo_facts(&face);
+    assert!(face.verb("doc-info path"));
+    assert_eq!(face.last_error.take(), None);
+    assert_eq!(face.note.as_deref(), Some("doc-info: untitled, no path"));
+    for (word, arg) in [("doc-info x", "x"), ("doc-info path x", "path x")] {
+        assert!(face.verb(word), "{word}");
+        assert_eq!(face.last_error.take(), Some(format!("doc-info: '{arg}' is not path")));
+        assert_eq!(face.note.as_deref(), Some("doc-info: untitled, no path"));
+    }
+    assert_eq!(striadocinfo_facts(&face), before, "doc-info refusals moved nothing");
+    println!("striadocinfopath: untitled, no path and the refusal");
+}
+
+/// A timeline with no clip reads `empty` after the saved state.
+#[test]
+fn striadocinfopath_empty() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (mut tl0, src) = synth_fixture();
+    tl0.tracks.iter_mut().for_each(|t| t.clips.clear());
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    striadocinfo_note(&mut face, "doc-info: untitled, never saved, empty");
+    println!("striadocinfopath: an empty timeline named");
 }
