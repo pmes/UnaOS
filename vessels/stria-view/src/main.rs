@@ -1067,3 +1067,29 @@ mod striaplayheadsnapinfo_tests {
         println!("striaplayheadsnapinfo witness: 29 -> where marker later names 30, the playhead stays");
     }
 }
+
+// ---- STRIAPLAYHEADSNAPCOUNT (LEDGER SR9624): `--do playhead-snap:count:<kind>` reaches the count (named tail block) ----
+
+#[cfg(test)]
+mod striaplayheadsnapcount_tests {
+    use super::*;
+
+    /// STRIAPLAYHEADSNAPCOUNT M3: `playhead-snap:count:marker` (the rest arm) and `playhead-snap:count` (the two-part arm)
+    /// reach THE word: from 29 the notes count the targets each way and the playhead stays.
+    #[test]
+    fn striaplayheadsnapcount_token_counts() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        face.state.timeline = face.state.timeline.mark(30, "M").unwrap();
+        face.state.seek(29);
+        let errors = drive(&mut face, "playhead-snap:count:marker");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.note.take().as_deref(), Some("playhead-snap count marker: no marker earlier, 1 later"));
+        assert_eq!(face.state.playhead, 29, "count does not move the playhead");
+        let errors = drive(&mut face, "playhead-snap:count");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.note.take().as_deref(), Some("playhead-snap count: 4 earlier, 2 later"));
+        assert_eq!(face.state.playhead, 29);
+        println!("striaplayheadsnapcount witness: 29 -> count marker no marker earlier, 1 later; count 4 earlier, 2 later");
+    }
+}
