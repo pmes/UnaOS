@@ -6013,3 +6013,29 @@ impl Timeline {
         Ok(tl)
     }
 }
+
+// ---- STRIACLIPFIND (LEDGER SR9211): the clips whose reel names a text (named tail block) ----
+// `find-clip <text>` (the host face) asks the model which clips show a reel whose name contains `text`, ASCII
+// case-insensitive (CMX reels are ASCII). The answer is ordered `(at, track, idx)`: the order the face steps through.
+// An empty text matches nothing. A pure query: the timeline is not touched.
+
+impl Timeline {
+    /// STRIACLIPFIND: every `(track, clip index)` whose source's reel contains `text` (ASCII case-insensitive), ordered
+    /// by `(at, track, idx)`; empty for an empty `text`.
+    pub fn find_reel(&self, text: &str) -> Vec<(usize, usize)> {
+        let want = text.to_ascii_lowercase();
+        if want.is_empty() {
+            return Vec::new();
+        }
+        let mut hits: Vec<(i64, usize, usize)> = Vec::new();
+        for (t, tr) in self.tracks.iter().enumerate() {
+            for (i, c) in tr.clips.iter().enumerate() {
+                if self.source(c.src).is_some_and(|s| s.reel.to_ascii_lowercase().contains(want.as_str())) {
+                    hits.push((c.at, t, i));
+                }
+            }
+        }
+        hits.sort_unstable();
+        hits.into_iter().map(|(_, t, i)| (t, i)).collect()
+    }
+}

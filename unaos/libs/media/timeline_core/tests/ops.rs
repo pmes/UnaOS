@@ -4648,4 +4648,42 @@ fn striarazorall_split_sel_cuts_the_selection() {
     assert_eq!((st.timeline.tracks[0].clips.len(), st.timeline.tracks[1].clips.len()), (3, 4));
     assert_eq!((st.selection, st.set.clone(), st.undo_depth()), (Some((1, 2)), vec![(1, 2)], 1));
     println!("striarazorall: split-sel on (1,1) at 12 cuts A1 only");
+// ---- STRIACLIPFIND (LEDGER SR9211): find selects a reel's clips and steps the playhead through them (named tail block) ----
+
+/// `find a` on V1 + A1 holding A[13,23)@0, B[0,10)@10, A[23,33)@25 selects the four A clips (case-insensitive), the
+/// primary the first at or after the playhead; each repeat steps in `(at, track, idx)` order and wraps; from tick 12 the
+/// target is the first A at or after it; no match changes nothing; the timeline and the undo stack never move.
+#[test]
+fn striaclipfind_selects_and_steps() {
+    use timeline_core::editor::EditorState;
+    let mut tl = Timeline::new(25);
+    let a = tl.add_source("A", 50);
+    let b = tl.add_source("B", 50);
+    tl.add_track(Kind::Video);
+    tl.add_track(Kind::Audio);
+    for t in 0..2 {
+        tl.tracks[t].clips = vec![Clip::new(a, 13, 23, 0), Clip::new(b, 0, 10, 10), Clip::new(a, 23, 33, 25)];
+    }
+    assert_eq!(tl.find_reel("a"), vec![(0, 0), (1, 0), (0, 2), (1, 2)]);
+    assert_eq!(tl.find_reel(""), vec![]);
+    let mut st = EditorState::new(tl.clone());
+    let d0 = st.undo_depth();
+    assert_eq!(st.find("a"), 4);
+    assert_eq!(st.set, vec![(0, 0), (0, 2), (1, 0), (1, 2)]);
+    assert_eq!((st.selection, st.playhead), (Some((0, 0)), 0));
+    for want in [((1, 0), 0), ((0, 2), 25), ((1, 2), 25), ((0, 0), 0)] {
+        assert_eq!(st.find("a"), 4);
+        assert_eq!((st.selection, st.playhead), (Some(want.0), want.1), "a repeat steps to the next match");
+    }
+    st.seek(12);
+    assert_eq!(st.find("A"), 4);
+    assert_eq!((st.selection, st.playhead), (Some((0, 2)), 25), "a fresh playhead: the first match at or after it");
+    st.select(0, 1).unwrap();
+    st.seek(3);
+    assert_eq!(st.find("zz"), 0);
+    assert_eq!((st.selection, st.set.clone(), st.playhead), (Some((0, 1)), vec![(0, 1)], 3), "no match: nothing moves");
+    assert_eq!(st.find("b"), 2);
+    assert_eq!((st.selection, st.playhead), (Some((0, 1)), 10));
+    assert_eq!((st.timeline == tl, st.undo_depth()), (true, d0), "view-only: no edit, no undo step");
+    println!("striaclipfind: find a -> 4, steps (1,0)@0 (0,2)@25 (1,2)@25 wrap; zz -> 0");
 }

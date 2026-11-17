@@ -7344,5 +7344,37 @@ mod striamatchframe_tests {
         let m = st.source.clone().unwrap();
         assert_eq!((m.at, m.marks, m.matched), (2, (Some(0), Some(10)), Some(2)));
         assert_eq!(st.verb("match B"), None, "an argument is not the word");
+
+// ---- STRIACLIPFIND (LEDGER SR9211): select the clips a reel text names and step the playhead through them (named tail block) ----
+// View-only (no `commit`: no undo step, the document is not dirtied). [`Timeline::find_reel`] gives the matches in
+// `(at, track, idx)` order; they are selected through the ONE selection road (`select_many`, i.e. `deselect` +
+// `select_add`), then `select_add` makes the target the primary, and `seek` moves the playhead to its `at`. The target
+// is the first match at or after the playhead (wrapping to the first). A REPEAT is stateless: when the matches are
+// exactly the current set, the primary is one of them and the playhead stands at its `at`, the target is the match
+// after the primary (wrapping). No match: nothing changes and 0 is returned.
+
+impl EditorState {
+    /// STRIACLIPFIND: select every clip whose reel contains `text` and move to the next one; the match count (0: no
+    /// change).
+    pub fn find(&mut self, text: &str) -> usize {
+        let hits = self.timeline.find_reel(text);
+        if hits.is_empty() {
+            return 0;
+        }
+        let at = |st: &EditorState, (t, i): (usize, usize)| st.timeline.tracks[t].clips[i].at;
+        let mut sorted = hits.clone();
+        sorted.sort_unstable();
+        let ph = self.playhead;
+        let cur = self.selection.and_then(|p| hits.iter().position(|&h| h == p));
+        let k = match cur {
+            Some(k) if self.set == sorted && at(self, hits[k]) == ph => (k + 1) % hits.len(),
+            _ => hits.iter().position(|&h| at(self, h) >= ph).unwrap_or(0),
+        };
+        let target = hits[k];
+        self.select_many(&hits, false);
+        let _ = self.select_add(target.0, target.1);
+        let to = at(self, target);
+        self.seek(to);
+        hits.len()
     }
 }
