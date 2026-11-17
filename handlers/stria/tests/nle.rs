@@ -24180,3 +24180,81 @@ fn striagapclosesync_face_note() {
     assert_eq!((face.last_error.take(), face.note.as_deref(), face.state.undo_depth()), (Some(format!("gap-close-sync: {}", timeline_core::EditError::Gap)), None, 1));
     println!("striagapclosesync: face gap-close-sync 1 span 5 ticks, then refused");
 }
+
+// ---- STRIAUNDOKEYS (LEDGER SR9369): the GTK chords Ctrl+Alt+z / Ctrl+Alt+Shift+Z / Ctrl+Alt+x send undo-all / redo-all / undo-saved (named tail block) ----
+
+/// Each chord is a KEYS row onto its word, each word a VERBS word (the key road is the button road), and the help row
+/// that names the chord carries the word's own phrase, not the bare word; `?` stays a KEYS row.
+#[test]
+fn striaundokeys_chords_are_keys_onto_verbs() {
+    use stria::nle_face::{HELP, KEYS, VERBS, help_phrase, help_rows};
+    let rows = help_rows();
+    for (k, w) in [("Ctrl+Alt+z", "undo-all"), ("Ctrl+Alt+Shift+Z", "redo-all"), ("Ctrl+Alt+x", "undo-saved")] {
+        assert!(KEYS.contains(&(k, w)), "{k} -> {w}");
+        assert!(VERBS.contains(&w), "{w} is a VERBS word");
+        assert!(HELP.iter().any(|(a, _)| *a == w), "no phrase for {w}");
+        let row = rows.iter().find(|r| r.0.split(" / ").any(|x| x == k)).expect("a help row");
+        assert_eq!(row.1, help_phrase(w));
+        assert_ne!(row.1, w, "{w}: a phrase, not the word");
+    }
+    assert!(KEYS.contains(&("?", "help")));
+    println!("striaundokeys: three chords onto VERBS words, help rows={}", rows.len());
+}
+
+/// Two splits, then `Ctrl+Alt+z` walks the whole undo stack (`undo-all: 0 back, 2 forward`, the first timeline back) and
+/// `Ctrl+Alt+Shift+Z` the whole redo stack (`redo-all: 2 back, 0 forward`); `Alt+z` and `Ctrl+Alt+Z` (no Shift) are not
+/// taken; on a fresh face `Ctrl+Alt+z` is refused by the stack's name and nothing moves.
+#[test]
+fn striaundokeys_chords_walk_both_stacks() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let key = |f: &mut Face, k: &str| f.on(&bandy::SMessage::BrowserKey(k.into()));
+    let (tl0, src) = synth_fixture();
+    let (_, src1) = synth_fixture();
+    let mut fresh = Face::new(EditorState::new(tl0.clone()), src1, (320, 160), PixelOrder::Rgba, false);
+    assert!(key(&mut fresh, "Ctrl+Alt+z"));
+    assert_eq!(fresh.last_error.take().as_deref(), Some("undo-all: nothing to undo"));
+    assert_eq!((&fresh.state.timeline, fresh.state.undo_depth(), fresh.state.redo_depth()), (&tl0, 0, 0));
+    let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.select(0, 1).unwrap();
+    face.state.seek(15);
+    assert!(face.verb("split"));
+    face.state.seek(17);
+    assert!(face.verb("split"));
+    let tl2 = face.state.timeline.clone();
+    assert!(!key(&mut face, "Alt+z"));
+    assert!(!key(&mut face, "Ctrl+Alt+Z"));
+    assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl2, 2));
+    assert!(key(&mut face, "Ctrl+Alt+z"));
+    assert_eq!((face.message_text().as_deref(), face.last_error.as_deref()), (Some("undo-all: 0 back, 2 forward"), None));
+    assert_eq!(face.state.timeline, tl0);
+    assert!(key(&mut face, "Ctrl+Alt+Shift+Z"));
+    assert_eq!((face.message_text().as_deref(), face.last_error.as_deref()), (Some("redo-all: 2 back, 0 forward"), None));
+    assert_eq!(face.state.timeline, tl2);
+    println!("striaundokeys: Ctrl+Alt+z / Ctrl+Alt+Shift+Z walk both stacks");
+}
+
+/// Split, save, split, then `Ctrl+Alt+x` walks back to the saved timeline (`undo-saved: 1 back, 1 forward`, clean); a
+/// second press is refused as nothing changed.
+#[test]
+fn striaundokeys_ctrl_alt_x_walks_back_to_the_save() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (tl0, src) = synth_fixture();
+    let path = nlehostsave_dir("undokeys").join("cut.edl");
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false).with_doc(Some(path.as_path()));
+    face.state.select(0, 1).unwrap();
+    face.state.seek(15);
+    assert!(face.verb("split"));
+    assert!(face.verb("save"));
+    assert_eq!(face.last_error.take(), None);
+    let saved = face.state.timeline.clone();
+    face.state.seek(17);
+    assert!(face.verb("split"));
+    assert!(face.dirty());
+    assert!(face.on(&bandy::SMessage::BrowserKey("Ctrl+Alt+x".into())));
+    assert_eq!((face.message_text().as_deref(), face.last_error.as_deref()), (Some("undo-saved: 1 back, 1 forward"), None));
+    assert_eq!(face.state.timeline, saved);
+    assert!(!face.dirty());
+    assert!(face.on(&bandy::SMessage::BrowserKey("Ctrl+Alt+x".into())));
+    assert_eq!(face.last_error.take().as_deref(), Some("undo-saved: nothing changed since the save"));
+    println!("striaundokeys: Ctrl+Alt+x walked back to the save");
+}
