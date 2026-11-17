@@ -4072,7 +4072,7 @@ fn striaclipsbutt_face_word() {
     assert_eq!(face.state.timeline.tracks[0].clips[1].at, 10);
     assert_eq!(face.state.selection, Some((0, 1)));
     assert!(face.verb("butt"));
-    assert_eq!((face.last_error.take(), face.state.undo_depth()), (None, d0 + 1), "already butted: no step");
+    assert_eq!((face.last_error.take(), face.state.undo_depth()), (Some("butt: no gap between the selected clips".into()), d0 + 1), "already butted: no step"); // STRIABUTTNOTE (SR9602): the refusal names it
     println!("striaclipsbutt: V1 clip 1 at 10 after butt; second butt no step");
 }
 
@@ -4104,6 +4104,57 @@ fn striabuttkey_chord_sends_butt() {
     assert_eq!(face.state.timeline.tracks[0].clips[1].at, 10);
     assert_eq!(face.state.selection, Some((0, 1)));
     assert!(key(&mut face, "Ctrl+Alt+Shift+O"));
-    assert_eq!((face.last_error.take(), face.state.undo_depth()), (None, d0 + 1), "already butted: no step");
+    assert_eq!((face.last_error.take(), face.state.undo_depth()), (Some("butt: no gap between the selected clips".into()), d0 + 1), "already butted: no step"); // STRIABUTTNOTE (SR9602): the refusal names it
     println!("striabuttkey: Ctrl+Alt+Shift+O -> V1 clip 1 at 10; second press no step; help rows {}", rows.len());
+}
+
+// ---- STRIABUTTNOTE (LEDGER SR9602): the butt note and its no-gap refusal (named tail block) ----
+
+/// On the synth fixture with V1's middle clip lifted, V1 {0, 1} and A1 {1, 2} selected: `butt` (the word, then after an
+/// undo the chord) moves V1's C 25 -> 10 and A1's C 25 -> 20 in ONE step and the message row reads `butt: 2 clips moved,
+/// 00:00:00:20 closed on V1 and A1`; a second press refuses `butt: no gap between the selected clips` with no step;
+/// V1 alone reads `butt: 1 clip moved, 00:00:00:15 closed on V1`; nothing selected keeps the model's `AlignNone` text.
+#[test]
+fn striabuttnote_word_and_key_note() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    use timeline_core::EditError;
+    let key = |f: &mut Face, k: &str| f.on(&bandy::SMessage::BrowserKey(k.to_string()));
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.select(0, 1).unwrap();
+    assert!(face.verb("lift"));
+    assert_eq!(face.last_error.take(), None);
+    let pick = |f: &mut Face, picks: &[(usize, usize)]| {
+        f.state.select(picks[0].0, picks[0].1).unwrap();
+        for &(t, i) in &picks[1..] {
+            f.state.select_add(t, i).unwrap();
+        }
+    };
+    let both = [(0, 0), (0, 1), (1, 1), (1, 2)];
+    pick(&mut face, &both);
+    let d0 = face.state.undo_depth();
+    assert!(face.verb("butt"));
+    assert_eq!(face.last_error, None);
+    assert_eq!(face.state.undo_depth(), d0 + 1);
+    assert_eq!((face.state.timeline.tracks[0].clips[1].at, face.state.timeline.tracks[1].clips[2].at), (10, 20));
+    assert_eq!(face.message_text().as_deref(), Some("butt: 2 clips moved, 00:00:00:20 closed on V1 and A1"));
+    assert!(face.state.undo());
+    pick(&mut face, &both);
+    assert!(key(&mut face, "Ctrl+Alt+Shift+O"));
+    assert_eq!(face.last_error, None);
+    assert_eq!(face.message_text().as_deref(), Some("butt: 2 clips moved, 00:00:00:20 closed on V1 and A1"));
+    let d1 = face.state.undo_depth();
+    assert!(key(&mut face, "Ctrl+Alt+Shift+O"));
+    assert_eq!((face.last_error.take().as_deref(), face.state.undo_depth()), (Some("butt: no gap between the selected clips"), d1), "already butted: no step");
+    assert!(face.state.undo());
+    pick(&mut face, &[(0, 0), (0, 1)]);
+    let d2 = face.state.undo_depth();
+    assert!(face.verb("butt"));
+    assert_eq!((face.last_error.take(), face.state.undo_depth()), (None, d2 + 1));
+    assert_eq!(face.message_text().as_deref(), Some("butt: 1 clip moved, 00:00:00:15 closed on V1"));
+    face.state.deselect();
+    let d3 = face.state.undo_depth();
+    assert!(face.verb("butt"));
+    assert_eq!((face.last_error.take(), face.state.undo_depth()), (Some(format!("butt: {}", EditError::AlignNone)), d3));
+    println!("striabuttnote: two tracks -> 2 clips 00:00:00:20; again -> no gap; V1 -> 1 clip 00:00:00:15; none -> AlignNone");
 }

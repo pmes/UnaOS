@@ -237,7 +237,7 @@ impl Face {
     }
     /// A transport verb ([`VERBS`]); false for any other word.
     pub fn verb(&mut self, v: &str) -> bool {
-        if let Some(r) = self.opacity_key_word(v) { return r; } if let Some(r) = self.opacity_word(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } // STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` and their note (file tail); STRIAOPACITYFACE (SR898): the opacity step words name the percent (file tail); NLEHOSTSAVE (SR677): the save verb (file tail)
+        if let Some(r) = self.butt_word(v) { return r; } if let Some(r) = self.opacity_key_word(v) { return r; } if let Some(r) = self.opacity_word(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } // STRIABUTTNOTE (SR9602): `butt` names what it moved, or refuses an already butted set (file tail); STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` and their note (file tail); STRIAOPACITYFACE (SR898): the opacity step words name the percent (file tail); NLEHOSTSAVE (SR677): the save verb (file tail)
         let r = match v {
             "play" => {
                 self.playing = !self.playing;
@@ -3176,4 +3176,81 @@ impl Face {
         }
         Some(true)
     }
+}
+
+// ---- STRIABUTTNOTE (LEDGER SR9602): the butt note and its no-gap refusal (named tail block) ----
+// NLE-CLIPS-BUTT-NOTE. `butt` (the word, the button, `Ctrl+Alt+Shift+O`: every road reaches `Face::verb`) is probed
+// first on a CLONE of the state through the SAME `EditorState::verb` (no second butt rule): a refusal reads
+// `butt: <EditError>` (the model's own text); a probe that changes nothing refuses `butt: no gap between the selected
+// clips` and the real verb is not run (the model would commit nothing there); otherwise the real verb runs (THE one
+// road, ONE commit) and the note reads `butt: <n> clip(s) moved, <tc> closed on <tracks>`: the selected clips' starts
+// before and after, paired by position (the set keeps its count per track and a track's clip order never changes),
+// the moved ones counted, the closed time the sum of their moves, the tracks the moved clips' tracks in order.
+
+impl Face {
+    /// STRIABUTTNOTE: `butt` through the one dispatch with its note or its no-gap refusal; `None` for any other word.
+    fn butt_word(&mut self, v: &str) -> Option<bool> {
+        if v.split_ascii_whitespace().next() != Some("butt") {
+            return None;
+        }
+        let before = self.butt_starts();
+        let mut probe = self.state.clone();
+        match probe.verb(v).unwrap_or(Err(EditError::NoClip)) {
+            Err(e) => {
+                self.last_error = Some(format!("butt: {e}"));
+                return Some(true);
+            }
+            Ok(()) if probe.timeline == self.state.timeline => {
+                self.last_error = Some("butt: no gap between the selected clips".into());
+                return Some(true);
+            }
+            Ok(()) => {}
+        }
+        drop(probe);
+        if let Err(e) = self.state.verb(v).unwrap_or(Err(EditError::NoClip)) {
+            self.last_error = Some(format!("butt: {e}"));
+            return Some(true);
+        }
+        let after = self.butt_starts();
+        let (mut moved, mut closed, mut tracks) = (0usize, 0i64, Vec::<usize>::new());
+        for (&(t, a), &(_, b)) in before.iter().zip(after.iter()) {
+            if a != b {
+                moved += 1;
+                closed += a - b;
+                if !tracks.contains(&t) {
+                    tracks.push(t);
+                }
+            }
+        }
+        let tl = &self.state.timeline;
+        let names: Vec<String> = tracks.iter().map(|&t| butt_label(tl, t)).collect();
+        let on = match names.split_last() {
+            Some((last, [])) => last.clone(),
+            Some((last, rest)) => format!("{} and {last}", rest.join(", ")),
+            None => String::from("-"),
+        };
+        self.last_error = None;
+        self.note = Some(format!("butt: {moved} clip{} moved, {} closed on {on}", if moved == 1 { "" } else { "s" }, butt_tc(tl, closed)));
+        Some(true)
+    }
+    /// STRIABUTTNOTE: each selected clip's `(track, start)`, in the set's order (one reader for before and after).
+    fn butt_starts(&self) -> Vec<(usize, i64)> {
+        let tl = &self.state.timeline;
+        self.state.set.iter().filter_map(|&(t, i)| tl.tracks.get(t)?.clips.get(i).map(|c| (t, c.at))).collect()
+    }
+}
+
+/// STRIABUTTNOTE: `V<n>` / `A<n>` for `track` ([`Timeline::track_number`]); `"-"` for no such track. Fold swap:
+/// `Timeline::track_label` (STRIATRACKLABEL SR9248), THE one label fn, where the fold carries it.
+fn butt_label(tl: &Timeline, track: usize) -> String {
+    match (tl.tracks.get(track), tl.track_number(track)) {
+        (Some(t), Some(n)) => format!("{}{n}", if t.kind == Kind::Video { "V" } else { "A" }),
+        _ => String::from("-"),
+    }
+}
+
+/// STRIABUTTNOTE: tick `t` as `HH:MM:SS:FF`, or the tick when the time base is not an integer fps. Fold swap:
+/// `timeline_core::editor::jump_tc` (STRIAJUMPREFUSE SR9303), THE one timecode-or-tick fn, where the fold carries it.
+fn butt_tc(tl: &Timeline, t: i64) -> String {
+    tl.fps().map_or_else(|| t.to_string(), |f| timeline_core::edl::timecode(t, f))
 }
