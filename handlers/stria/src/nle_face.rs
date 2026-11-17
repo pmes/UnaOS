@@ -17596,13 +17596,13 @@ fn around_short(v: &str, fps: u32) -> String {
 impl Face {
     /// STRIAFILLGAPSALL: the `fill-gaps` word, its counts on the note; `None` for any other word.
     fn fill_gaps_word(&mut self, v: &str) -> Option<bool> {
-        if v != "fill-gaps" && v != "fill-gaps-before" { // STRIAFILLGAPSBEFORE (SR9446): the in-edge twin rides this fn
-            return None;
-        }
-        match self.state.fill_gaps_on(if v == "fill-gaps" { Edge::Out } else { Edge::In }) {
-            Ok((filled, skipped)) => {
+        let Some((w, edge, partial)) = timeline_core::editor::fill_gaps_args(v) else { // STRIAFILLGAPSPARTIAL (SR9470): the word and `partial` (timeline_core editor.rs tail); STRIAFILLGAPSBEFORE (SR9446): the in-edge twin rides this fn
+            return timeline_core::editor::fill_gaps_bad_arg(v).map(|e| { self.last_error = Some(e); true }); // STRIAFILLGAPSPARTIAL (SR9470): another argument is refused by name, nothing changed
+        }; // STRIAFILLGAPSPARTIAL (SR9470): the let-else
+        match self.state.fill_gaps_with(edge, partial) { // STRIAFILLGAPSPARTIAL (SR9470): the walk with its mode
+            Ok((filled, parts, skipped)) => { // STRIAFILLGAPSPARTIAL (SR9470): part fills counted apart
                 self.last_error = None;
-                self.note = Some(timeline_core::editor::fill_gaps_note(v, filled, skipped));
+                self.note = Some(timeline_core::editor::fill_gaps_note_parts(w, filled, parts, skipped)); // STRIAFILLGAPSPARTIAL (SR9470): `, <k> part(s) filled`
             }
             Err(e) => self.last_error = Some(format!("{v}: {e}")),
         }

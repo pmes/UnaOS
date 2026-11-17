@@ -27595,3 +27595,24 @@ fn striagaplongest_verb() {
     println!("striagaplongest: {:?}", face.note);
 }
 
+
+// ---- STRIAFILLGAPSPARTIAL (LEDGER SR9470): `fill-gaps partial` on the face, and another argument refused by name (named tail block) ----
+
+/// On the synth fixture with B selected, `fill-gaps partial` makes the plain word's edit (B's source has room) and note,
+/// one undo step; `fill-gaps bogus` is taken and refused on the message row `fill-gaps: 'bogus' is not partial`, nothing
+/// changed.
+#[test]
+fn striafillgapspartial_face_word() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.select(0, 1).unwrap();
+    assert!(face.verb("fill-gaps bogus"));
+    assert_eq!(face.last_error.take().as_deref(), Some("fill-gaps: 'bogus' is not partial"));
+    assert_eq!((face.state.timeline.clone(), face.state.undo_depth()), (tl0.clone(), 0));
+    assert!(face.verb("fill-gaps partial"));
+    assert_eq!(face.last_error.take(), None);
+    assert_eq!(face.note.as_deref(), Some("fill-gaps: 1 gap filled"));
+    assert_eq!((face.state.timeline.clone(), face.state.undo_depth()), (tl0.trim_out(0, 1, 15).unwrap(), 1));
+    println!("striafillgapspartial: face fill-gaps partial -> B end 25, 1 gap filled; bogus refused by name");
+}

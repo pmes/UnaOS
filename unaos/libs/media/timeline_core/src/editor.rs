@@ -11262,7 +11262,7 @@ impl EditorState {
     }
     /// STRIACLIPFILLGAP: the `fill-gap` word of [`EditorState::verb`]; `None` for any other word.
     fn fill_gap_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
-        match v { "fill-gap" => Some(self.fill_set(Edge::Out)), "fill-gap-before" => Some(self.fill_set(Edge::In)), "fill-gaps" => Some(self.fill_gaps().map(|_| ())), "fill-gaps-before" => Some(self.fill_gaps_on(Edge::In).map(|_| ())), _ => None } // STRIAFILLGAPSBEFORE (SR9446): `fill-gaps-before` the in-edge walk; STRIAFILLGAPSALL (SR9420): `fill-gaps` over the selection's track (file tail)
+        if let Some((_, e, true)) = fill_gaps_args(v) { return Some(self.fill_gaps_with(e, true).map(|_| ())); } match v { "fill-gap" => Some(self.fill_set(Edge::Out)), "fill-gap-before" => Some(self.fill_set(Edge::In)), "fill-gaps" => Some(self.fill_gaps().map(|_| ())), "fill-gaps-before" => Some(self.fill_gaps_on(Edge::In).map(|_| ())), _ => None } // STRIAFILLGAPSPARTIAL (SR9470): `fill-gaps partial` / `fill-gaps-before partial` the clamped walk (file tail); STRIAFILLGAPSBEFORE (SR9446): `fill-gaps-before` the in-edge walk; STRIAFILLGAPSALL (SR9420): `fill-gaps` over the selection's track (file tail)
     }
 }
 
@@ -11280,7 +11280,7 @@ impl EditorState {
         self.selection.ok_or(EditError::NoClip)?;
         let mut tl = self.timeline.clone();
         for pick in crate::picks_desc(&self.timeline, &self.set)? {
-            tl = fill_step(&tl, pick, edge)?;
+            tl = fill_step(&tl, pick, edge, false)?; // STRIAFILLGAPSPARTIAL (SR9470): the single-clip words fill whole gaps only
         }
         self.commit(tl);
         Ok(())
@@ -11288,14 +11288,11 @@ impl EditorState {
 }
 
 /// STRIACLIPFILLGAPMORE: one clip's gap filled on `tl` by its `edge` through `Timeline::trim_out` / `trim_in`.
-fn fill_step(tl: &Timeline, (t, i): (usize, usize), edge: Edge) -> Result<Timeline, EditError> {
+fn fill_step(tl: &Timeline, (t, i): (usize, usize), edge: Edge, partial: bool) -> Result<Timeline, EditError> { // STRIAFILLGAPSPARTIAL (SR9470): `partial` clamps the gap to the source's room (file tail)
     let clips = &tl.tracks.get(t).ok_or(EditError::NoTrack)?.clips;
     let c = *clips.get(i).ok_or(EditError::NoClip)?;
-    let gap = match edge {
-        Edge::Out => clips.get(i + 1).ok_or(EditError::NoGap)?.at - c.end(),
-        Edge::In => c.at - if i == 0 { 0 } else { clips[i - 1].end() },
-    };
-    if gap <= 0 {
+    let gap = fill_gap_len(clips, i, c, edge)?; // STRIAFILLGAPSPARTIAL (SR9470): the gap rule lifted into ONE fn (file tail)
+    let gap = if partial { fill_room(tl, c, edge, gap)? } else { gap }; if gap <= 0 { // STRIAFILLGAPSPARTIAL (SR9470): a short source fills as far as it allows (file tail)
         return Err(EditError::NoGap);
     }
     match edge {
@@ -11971,16 +11968,16 @@ impl EditorState {
 // indices hold and each gap is measured against the next clip's unchanged start.
 impl EditorState {
     /// STRIAFILLGAPSALL: fill every gap on the primary selection's track, one commit; `(filled, skipped)`.
-    pub fn fill_gaps_on(&mut self, edge: Edge) -> Result<(usize, usize), EditError> { // STRIAFILLGAPSBEFORE (SR9446): the edge is a parameter, `fill_gaps` wraps it (file tail)
+    pub fn fill_gaps_with(&mut self, edge: Edge, partial: bool) -> Result<(usize, usize, usize), EditError> { // STRIAFILLGAPSPARTIAL (SR9470): `partial` and `(filled, parts, skipped)`, `fill_gaps_on` wraps it (file tail); STRIAFILLGAPSBEFORE (SR9446): the edge is a parameter, `fill_gaps` wraps it (file tail)
         let (t, _) = self.selection.ok_or(EditError::NoClip)?;
         let n = self.timeline.tracks.get(t).ok_or(EditError::NoTrack)?.clips.len();
         let mut tl = self.timeline.clone();
-        let (mut filled, mut skipped, mut first) = (0usize, 0usize, None);
+        let (mut filled, mut parts, mut skipped, mut first) = (0usize, 0usize, 0usize, None); // STRIAFILLGAPSPARTIAL (SR9470): part fills counted apart
         for i in (0..n).rev() { // STRIAFILLGAPSBEFORE (SR9446): every clip; the out edge's last clip is NoGap in `fill_step`
-            match fill_step(&tl, (t, i), edge) {
+            match fill_step(&tl, (t, i), edge, partial) { // STRIAFILLGAPSPARTIAL (SR9470): the walk passes the mode
                 Ok(next) => {
                     tl = next;
-                    filled += 1;
+                    if partial && fill_gap_left(&tl, (t, i), edge) > 0 { parts += 1 } else { filled += 1 } // STRIAFILLGAPSPARTIAL (SR9470): a gap left after the fill is a part
                 }
                 Err(EditError::NoGap) => {}
                 Err(e) => {
@@ -11989,11 +11986,11 @@ impl EditorState {
                 }
             }
         }
-        if filled == 0 {
+        if filled + parts == 0 { // STRIAFILLGAPSPARTIAL (SR9470): a part fill alone commits
             return Err(first.unwrap_or(EditError::NoGap));
         }
         self.commit(tl);
-        Ok((filled, skipped))
+        Ok((filled, parts, skipped)) // STRIAFILLGAPSPARTIAL (SR9470): the part count
     }
 }
 
@@ -12568,4 +12565,81 @@ mod striamarkerkeepmarks_tests {
         assert!(s.timeline.markers.is_empty());
         assert!(!marker_keep_marks_word("marker-keep") && marker_keep_marks_word(" marker-keep-marks "));
     }
+
+// ---- STRIAFILLGAPSPARTIAL (LEDGER SR9470): `fill-gaps partial` fills a short source's gap as far as it allows (named tail block) ----
+// The argument `partial` on `fill-gaps` / `fill-gaps-before` puts SR9379's ONE `fill_step` in its partial mode: the gap a
+// clip is trimmed by is clamped to its source's room on that edge (out: the source's `duration - src_out`; in: `src_in`),
+// the very bound `Timeline::validate` judges, so the trim lands on the source's end and never retries. A source with no
+// room at all keeps the whole gap, so the trim refuses as before and the walk counts it skipped. The walk
+// (`fill_gaps_with`, SR9420/SR9446's one walk) counts a fill that leaves a gap a PART, apart from the whole fills, in the
+// same ONE commit; the note reads `fill-gaps: 2 gaps filled, 1 part filled`. Without the argument both words read as the
+// parent (`fill_gaps_on` wraps the walk with `partial` off). Any other argument is refused by name on the face's row
+// (`fill_gaps_bad_arg`). At 1x a source tick is a timeline tick (owed NLE-FILL-GAPS-PARTIAL-RATE).
+
+/// STRIAFILLGAPSPARTIAL: THE gap rule: the gap on `edge`'s side of clip `i` (`c`); no next clip on the out edge `NoGap`.
+fn fill_gap_len(clips: &[Clip], i: usize, c: Clip, edge: Edge) -> Result<i64, EditError> {
+    Ok(match edge {
+        Edge::Out => clips.get(i + 1).ok_or(EditError::NoGap)?.at - c.end(),
+        Edge::In => c.at - if i == 0 { 0 } else { clips[i - 1].end() },
+    })
+}
+
+/// STRIAFILLGAPSPARTIAL: `gap` clamped to `c`'s source room on `edge`; a source with no room keeps the whole gap.
+fn fill_room(tl: &Timeline, c: Clip, edge: Edge, gap: i64) -> Result<i64, EditError> {
+    let room = match edge {
+        Edge::Out => tl.source(c.src).ok_or(EditError::NoSource)?.duration - c.src_out,
+        Edge::In => c.src_in,
+    };
+    Ok(if room > 0 { gap.min(room) } else { gap })
+}
+
+/// STRIAFILLGAPSPARTIAL: the gap still on `edge`'s side of clip `(t, i)` of `tl` (0 when none).
+fn fill_gap_left(tl: &Timeline, (t, i): (usize, usize), edge: Edge) -> i64 {
+    let Some(clips) = tl.tracks.get(t).map(|tr| &tr.clips) else { return 0 };
+    clips.get(i).map_or(0, |&c| fill_gap_len(clips, i, c, edge).unwrap_or(0).max(0))
+}
+
+/// STRIAFILLGAPSPARTIAL: `fill-gaps` / `fill-gaps-before` and the rest of the word, trimmed; `None` for any other word.
+fn fill_gaps_split(v: &str) -> Option<(&str, Edge, &str)> {
+    let (word, rest) = v.split_once(' ').unwrap_or((v, ""));
+    let edge = match word {
+        "fill-gaps" => Edge::Out,
+        "fill-gaps-before" => Edge::In,
+        _ => return None,
+    };
+    Some((word, edge, rest.trim()))
+}
+
+/// STRIAFILLGAPSPARTIAL: `(word, edge, partial)` for `fill-gaps [partial]` / `fill-gaps-before [partial]`; `None` otherwise.
+pub fn fill_gaps_args(v: &str) -> Option<(&str, Edge, bool)> {
+    match fill_gaps_split(v)? {
+        (w, e, "") => Some((w, e, false)),
+        (w, e, "partial") => Some((w, e, true)),
+        _ => None,
+    }
+}
+
+/// STRIAFILLGAPSPARTIAL: the refusal `<word>: '<arg>' is not partial` for a fill-gaps word with another argument.
+pub fn fill_gaps_bad_arg(v: &str) -> Option<alloc::string::String> {
+    match fill_gaps_split(v)? {
+        (_, _, "" | "partial") => None,
+        (w, _, arg) => Some(alloc::format!("{w}: '{arg}' is not partial")),
+    }
+}
+
+impl EditorState {
+    /// STRIAFILLGAPSPARTIAL: the parent's walk without `partial`; `(filled, skipped)` as SR9420 / SR9446 return it.
+    pub fn fill_gaps_on(&mut self, edge: Edge) -> Result<(usize, usize), EditError> {
+        self.fill_gaps_with(edge, false).map(|(f, _, s)| (f, s))
+    }
+}
+
+/// STRIAFILLGAPSPARTIAL: [`fill_gaps_note`] with `, <k> part(s) filled` after the whole fills; `parts == 0` reads as it.
+pub fn fill_gaps_note_parts(word: &str, filled: usize, parts: usize, skipped: usize) -> alloc::string::String {
+    let note = fill_gaps_note(word, filled, skipped);
+    if parts == 0 {
+        return note;
+    }
+    let at = note.find(" filled").map_or(note.len(), |i| i + " filled".len());
+    alloc::format!("{}, {parts} part{} filled{}", &note[..at], if parts == 1 { "" } else { "s" }, &note[at..])
 }

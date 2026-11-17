@@ -8915,4 +8915,88 @@ fn striaclipsatwalk_order_on_three_tracks() {
     st.seek(2);
     assert_eq!(st.select_here(), Ok(()));
     assert_eq!(st.selection, tl.clips_at(2).first().copied(), "select-here's primary is the walk's first pick");
+// ---- STRIAFILLGAPSPARTIAL (LEDGER SR9470): `fill-gaps partial` fills a short source's gap as far as it allows (named tail block) ----
+
+/// SR9420's short-source track (B 0..10 of a 12-tick source, a 10-tick gap after it): `fill-gaps partial` trims B out to
+/// its source's end (B ends at 32) and fills X's gap whole, counted `(1 filled, 1 part, 0 skipped)` in ONE undo step;
+/// `verb("fill-gaps partial")` is the same edit; without `partial` the walk still skips B, as the parent.
+#[test]
+fn striafillgapspartial_out_edge_part_fill() {
+    use timeline_core::editor::{Edge, EditorState, fill_gaps_note, fill_gaps_note_parts};
+    let mut tl = Timeline::new(25);
+    let a = tl.add_source("A", 100);
+    let b = tl.add_source("B", 12);
+    tl.add_track(Kind::Video);
+    tl.tracks[0].clips = vec![Clip::new(a, 10, 20, 5), Clip::new(b, 0, 10, 20), Clip::new(a, 10, 20, 40)];
+    tl.validate().unwrap();
+    let want = tl.trim_out(0, 1, 12).unwrap().trim_out(0, 0, 25).unwrap();
+    let mut st = EditorState::new(tl.clone());
+    st.select(0, 2).unwrap();
+    assert_eq!(st.fill_gaps_with(Edge::Out, true), Ok((1, 1, 0)));
+    assert_eq!((st.timeline.clone(), st.undo_depth()), (want.clone(), 1));
+    assert_eq!(st.timeline.tracks[0].clips[1].end(), 32);
+    assert!(st.undo());
+    assert_eq!(st.timeline, tl);
+    assert_eq!(st.verb("fill-gaps partial"), Some(Ok(())));
+    assert_eq!((st.timeline.clone(), st.undo_depth()), (want, 1));
+    assert!(st.undo());
+    assert_eq!(st.fill_gaps_on(Edge::Out), Ok((1, 1)));
+    assert_eq!(st.timeline, tl.trim_out(0, 0, 25).unwrap());
+    assert_eq!(fill_gaps_note_parts("fill-gaps", 1, 1, 0), "fill-gaps: 1 gap filled, 1 part filled");
+    assert_eq!(fill_gaps_note_parts("fill-gaps", 2, 1, 0), "fill-gaps: 2 gaps filled, 1 part filled");
+    assert_eq!(fill_gaps_note_parts("fill-gaps", 2, 2, 1), "fill-gaps: 2 gaps filled, 2 parts filled, 1 skipped");
+    assert_eq!(fill_gaps_note_parts("fill-gaps", 1, 0, 1), fill_gaps_note("fill-gaps", 1, 1));
+    println!("striafillgapspartial: short B to 32, X whole -> {}", fill_gaps_note_parts("fill-gaps", 1, 1, 0));
+}
+
+/// `fill-gaps-before partial`: a clip with 3 source ticks before its in point and a 15-tick gap moves its start back 3
+/// (a part), a clip with room fills whole, a clip with no room at all (`src_in` 0) is skipped with trim_in's refusal, in
+/// ONE commit; a lone clip with no room refuses as the parent does and nothing moves.
+#[test]
+fn striafillgapspartial_in_edge_part_skip_and_refuse() {
+    use timeline_core::editor::{Edge, EditorState, fill_gaps_note_parts};
+    let mut tl = Timeline::new(25);
+    let a = tl.add_source("A", 100);
+    tl.add_track(Kind::Video);
+    tl.tracks[0].clips = vec![Clip::new(a, 0, 10, 5), Clip::new(a, 3, 13, 30), Clip::new(a, 50, 60, 50)];
+    tl.validate().unwrap();
+    let want = tl.trim_in(0, 2, 40).unwrap().trim_in(0, 1, 0).unwrap();
+    let mut st = EditorState::new(tl.clone());
+    st.select(0, 0).unwrap();
+    assert_eq!(st.fill_gaps_with(Edge::In, true), Ok((1, 1, 1)));
+    assert_eq!((st.timeline.clone(), st.undo_depth()), (want.clone(), 1));
+    let c = &st.timeline.tracks[0].clips;
+    assert_eq!((c[0].at, c[1].at, c[2].at), (5, 27, 40));
+    assert!(st.undo());
+    assert_eq!(st.verb("fill-gaps-before partial"), Some(Ok(())));
+    assert_eq!(st.timeline, want);
+    assert_eq!(fill_gaps_note_parts("fill-gaps-before", 1, 1, 1), "fill-gaps-before: 1 gap filled, 1 part filled, 1 skipped");
+    let mut one = Timeline::new(25);
+    let b = one.add_source("B", 100);
+    one.add_track(Kind::Video);
+    one.tracks[0].clips = vec![Clip::new(b, 0, 10, 5)];
+    one.validate().unwrap();
+    let refusal = one.trim_in(0, 0, -5).unwrap_err();
+    let mut lone = EditorState::new(one.clone());
+    lone.select(0, 0).unwrap();
+    assert_eq!(lone.fill_gaps_with(Edge::In, true), Err(refusal));
+    assert_eq!((lone.timeline.clone(), lone.undo_depth()), (one, 0));
+    println!("striafillgapspartial: in edge starts 5,27,40 -> {}; lone {refusal}", fill_gaps_note_parts("fill-gaps-before", 1, 1, 1));
+}
+
+/// The argument is `partial` or nothing: `fill_gaps_args` reads both words with and without it, any other argument is
+/// `None` and `fill_gaps_bad_arg` names it (`fill-gaps: 'bogus' is not partial`); other words are neither.
+#[test]
+fn striafillgapspartial_args() {
+    use timeline_core::editor::{Edge, fill_gaps_args, fill_gaps_bad_arg};
+    assert_eq!(fill_gaps_args("fill-gaps"), Some(("fill-gaps", Edge::Out, false)));
+    assert_eq!(fill_gaps_args("fill-gaps partial"), Some(("fill-gaps", Edge::Out, true)));
+    assert_eq!(fill_gaps_args("fill-gaps-before"), Some(("fill-gaps-before", Edge::In, false)));
+    assert_eq!(fill_gaps_args("fill-gaps-before partial"), Some(("fill-gaps-before", Edge::In, true)));
+    assert_eq!(fill_gaps_args("fill-gaps bogus"), None);
+    assert_eq!(fill_gaps_args("fill-gap partial"), None);
+    assert_eq!(fill_gaps_bad_arg("fill-gaps bogus").as_deref(), Some("fill-gaps: 'bogus' is not partial"));
+    assert_eq!(fill_gaps_bad_arg("fill-gaps-before 3").as_deref(), Some("fill-gaps-before: '3' is not partial"));
+    assert_eq!((fill_gaps_bad_arg("fill-gaps"), fill_gaps_bad_arg("fill-gaps partial"), fill_gaps_bad_arg("fill-gap x")), (None, None, None));
+    println!("striafillgapspartial: args ok; {}", fill_gaps_bad_arg("fill-gaps bogus").unwrap());
 }
