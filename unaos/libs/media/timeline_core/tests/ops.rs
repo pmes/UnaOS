@@ -6901,4 +6901,84 @@ fn striaswapsynckeys_foreign_partner_still_pins() {
     assert_eq!(g.swap_runs_sync(1, 0, 1, 2), Err(EditError::Swap), "the selected audio track pinned by V2");
     assert_eq!(g.swap_runs_sync(0, 0, 1, 2), Err(EditError::Swap), "the audio mirror pinned by V2");
     println!("striaswapsynckeys: a foreign partner still pins");
+// ---- STRIAMATCHATTRS (LEDGER SR9295): the primary clip's look and level onto the other selected clips (named tail block) ----
+
+/// V1's A[0,10)@0 given gain -6 dB, fades (2, 3), opacity 50 % and points 20 % at 2 / 80 % at 8, selected as the primary
+/// with B[20,30)@10 in the set.
+fn striamatchattrs_state() -> timeline_core::editor::EditorState {
+    use timeline_core::editor::EditorState;
+    let (tl, _, _) = base();
+    let tl = tl.set_gain(0, 0, -600).unwrap().set_fades(0, 0, 2, 3).unwrap().set_opacity(&[(0, 0)], 50).unwrap();
+    let tl = tl.set_opacity_key(&[(0, 0)], 2, Some(20)).unwrap().set_opacity_key(&[(0, 0)], 8, Some(80)).unwrap();
+    let mut st = EditorState::new(tl);
+    st.select(0, 1).unwrap();
+    st.select_add(0, 0).unwrap();
+    assert_eq!((st.selection, st.set.clone()), (Some((0, 0)), vec![(0, 0), (0, 1)]));
+    st
+}
+
+/// The bare word copies every family onto B in ONE commit, the identity kept and the points head-relative (the curve
+/// reads the same tick for tick from each head); the same word again commits nothing.
+#[test]
+fn striamatchattrs_copies_the_look_onto_the_set() {
+    let mut st = striamatchattrs_state();
+    assert_eq!(st.verb("match-attrs"), Some(Ok(())));
+    assert_eq!(st.undo_depth(), 1);
+    let (a, b) = (st.timeline.tracks[0].clips[0], st.timeline.tracks[0].clips[1]);
+    assert_eq!((b.src_in, b.src_out, b.at), (20, 30, 10), "identity kept");
+    assert_eq!((b.gain_cdb, b.fade_in, b.fade_out, b.opacity), (-600, 2, 3, 50));
+    assert_eq!(b.opacity_keys.iter().collect::<Vec<_>>(), vec![(22, 20), (28, 80)]);
+    for d in 0..10 {
+        assert_eq!(a.opacity_at(a.at + d), b.opacity_at(b.at + d), "{d} ticks after the head");
+    }
+    assert_eq!(st.verb("match-attrs"), Some(Ok(())));
+    assert_eq!(st.undo_depth(), 1, "nothing changed: no commit");
+    println!("striamatchattrs: A's gain / fades / opacity / points onto B, one commit");
+}
+
+/// `match-attrs gain` copies the gain alone.
+#[test]
+fn striamatchattrs_one_family() {
+    let mut st = striamatchattrs_state();
+    assert_eq!(st.verb("match-attrs gain"), Some(Ok(())));
+    let b = st.timeline.tracks[0].clips[1];
+    assert_eq!((b.gain_cdb, b.fade_in, b.fade_out, b.opacity), (-600, 0, 0, timeline_core::OPAQUE));
+    assert!(b.opacity_keys.is_empty());
+    assert_eq!(st.undo_depth(), 1);
+}
+
+/// Refused by name: one selected or a bad word `Match`; the opacity family skipped on an audio target, and `opacity`
+/// alone with only audio targets `Match`; fades longer than a target `Fade`, nothing committed.
+#[test]
+fn striamatchattrs_refusals() {
+    use timeline_core::editor::EditorState;
+    let mut st = striamatchattrs_state();
+    assert_eq!(st.verb("match-attrs loud"), Some(Err(EditError::Match)));
+    assert_eq!(st.verb("match-attrs gain fades"), Some(Err(EditError::Match)));
+    st.select(0, 0).unwrap();
+    assert_eq!(st.verb("match-attrs"), Some(Err(EditError::Match)), "one selected");
+    assert_eq!(st.undo_depth(), 0);
+
+    let mut tl = striamatchattrs_state().timeline;
+    let a = tl.tracks[0].clips[0].src;
+    tl.tracks[1].clips = vec![Clip::new(a, 0, 10, 0)];
+    tl.validate().unwrap();
+    let mut st = EditorState::new(tl);
+    st.select(1, 0).unwrap();
+    st.select_add(0, 0).unwrap();
+    assert_eq!(st.verb("match-attrs opacity"), Some(Err(EditError::Match)), "opacity named, only audio targets");
+    assert_eq!(st.undo_depth(), 0);
+    assert_eq!(st.verb("match-attrs"), Some(Ok(())));
+    let au = st.timeline.tracks[1].clips[0];
+    assert_eq!((au.gain_cdb, au.fade_in, au.fade_out, au.opacity), (-600, 2, 3, timeline_core::OPAQUE), "opacity skipped on audio");
+    assert!(au.opacity_keys.is_empty());
+
+    let (mut tl, _, b) = base();
+    tl.tracks[0].clips[1] = Clip::new(b, 20, 25, 10);
+    let tl = tl.set_fades(0, 0, 3, 3).unwrap();
+    let mut st = EditorState::new(tl.clone());
+    st.select(0, 1).unwrap();
+    st.select_add(0, 0).unwrap();
+    assert_eq!(st.verb("match-attrs"), Some(Err(EditError::Fade)), "3 + 3 onto a 5-tick clip");
+    assert_eq!((st.undo_depth(), &st.timeline), (0, &tl));
 }

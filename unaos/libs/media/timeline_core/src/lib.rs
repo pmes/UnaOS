@@ -458,6 +458,7 @@ pub enum EditError {
     NoTransition, // STRIASELECTTRANSITIONS (SR9291): no transition on the timeline to step to
     /// STRIASELECTSHORT (SR9296): a `select-short` / `select-gaps-short` length that is not ticks or `HH:MM:SS:FF` of at least 1; nothing shorter than it found.
     ShortLength, NoShort,
+    Match, // STRIAMATCHATTRS (SR9295): `match-attrs` with fewer than two selected clips, an unknown family word, or `opacity` named with only audio targets
 }
 
 impl core::fmt::Display for EditError {
@@ -506,6 +507,7 @@ impl core::fmt::Display for EditError {
             EditError::Gap => "no gap on the track here",
             EditError::NoTransition => "no transition on the timeline", // STRIASELECTTRANSITIONS (SR9291)
             EditError::ShortLength => "a length is ticks or HH:MM:SS:FF, at least 1", EditError::NoShort => "nothing shorter than that length", // STRIASELECTSHORT (SR9296)
+            EditError::Match => "match-attrs: select the clip to match and at least one more (gain, fades, opacity)",
         })
     }
 }
@@ -7050,6 +7052,64 @@ impl Timeline {
             tl.tracks[v].transitions = self.tracks[v].transitions.clone();
         }
         tl.validate().map_err(|_| EditError::Swap)?;
+
+// ---- STRIAMATCHATTRS (LEDGER SR9295): the primary clip's look and level onto the other selected clips (named tail block) ----
+// `match-attrs [gain|fades|opacity]` (editor.rs) copies the attribute families of one clip onto others, each target
+// through the family's own op on ONE working value: `set_gain` (gain_cdb), `set_fades` (fade_in, fade_out),
+// `set_opacity` + the points moved head-relative ([`Clip::keys_from`]) and `validate`. The identity fields (src,
+// src_in, src_out, at) are never touched. The opacity family does not apply to an audio target and is skipped there;
+// `opacity` alone with only audio targets is refused `EditError::Match`. The first refusal refuses the whole word.
+
+/// STRIAMATCHATTRS: which attribute families `Timeline::match_attrs` copies.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MatchAttrs {
+    /// `gain_cdb`.
+    pub gain: bool,
+    /// `fade_in` and `fade_out`.
+    pub fades: bool,
+    /// `opacity` and `opacity_keys` (video targets only).
+    pub opacity: bool,
+}
+
+impl MatchAttrs {
+    /// STRIAMATCHATTRS: every family (the bare `match-attrs`).
+    pub const ALL: MatchAttrs = MatchAttrs { gain: true, fades: true, opacity: true };
+}
+
+impl Clip {
+    /// STRIAMATCHATTRS: `p`'s opacity points moved onto this clip head-relative: the source tick `p` shows `d` ticks after
+    /// its head becomes the source tick this clip shows `d` ticks after its own (through [`Clip::key_at`] / [`Clip::key_tick`]).
+    pub fn keys_from(&self, p: &Clip) -> OpacityKeys {
+        p.opacity_keys.iter().fold(OpacityKeys::NONE, |ks, (k, pct)| ks.with(self.key_tick(self.at + (p.key_at(k) - p.at)), pct).unwrap_or(ks))
+    }
+}
+
+impl Timeline {
+    /// STRIAMATCHATTRS: the families `f` of clip `from` (`(track, index)`) copied onto every clip of `to` but `from`, as
+    /// ONE edit; refused whole by the first op's named error (`Fade`, `Gain`, `Opacity`, `NoTrack`, `NoClip`), and
+    /// `EditError::Match` when `opacity` alone finds no video target.
+    pub fn match_attrs(&self, from: (usize, usize), to: &[(usize, usize)], f: MatchAttrs) -> Result<Timeline, EditError> {
+        let p = *self.tracks.get(from.0).ok_or(EditError::NoTrack)?.clips.get(from.1).ok_or(EditError::NoClip)?;
+        let mut tl = self.clone();
+        let mut video = false;
+        for &(track, idx) in to.iter().filter(|&&q| q != from) {
+            if f.gain {
+                tl = tl.set_gain(track, idx, p.gain_cdb)?;
+            }
+            if f.fades {
+                tl = tl.set_fades(track, idx, p.fade_in, p.fade_out)?;
+            }
+            if f.opacity && tl.tracks.get(track).ok_or(EditError::NoTrack)?.kind == Kind::Video {
+                video = true;
+                tl = tl.set_opacity(&[(track, idx)], p.opacity)?;
+                let c = clip_mut(&mut tl, track, idx)?;
+                c.opacity_keys = c.keys_from(&p);
+                tl.validate()?;
+            }
+        }
+        if f.opacity && !f.gain && !f.fades && !video {
+            return Err(EditError::Match);
+        }
         Ok(tl)
     }
 }

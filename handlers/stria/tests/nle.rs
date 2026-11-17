@@ -22162,4 +22162,24 @@ fn striaswapsynckeys_shift_chords_fire_sync_and_help() {
         assert_ne!(help_phrase(w), w, "{w} has a phrase");
     }
     println!("striaswapsynckeys: Ctrl+Alt+Shift+Right -> @25 on V1 and A1, Ctrl+Alt+Shift+Left back, help rows named");
+
+// ---- STRIAMATCHATTRS (LEDGER SR9295): the match-attrs word on the transport (named tail block) ----
+
+/// `match-attrs` is a VERBS word before `help`; with one clip selected the face takes it and names the refusal
+/// (`EditError::Match`); with two equal clips selected it is taken, no error, and nothing commits.
+#[test]
+fn striamatchattrs_button_and_refusal() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, VERBS, synth_fixture};
+    let pos = |w: &str| VERBS.iter().position(|v| *v == w);
+    assert!(pos("match-attrs").is_some_and(|i| Some(i) < pos("help")));
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.select(0, 1).unwrap();
+    assert!(face.verb("match-attrs"));
+    assert!(face.last_error.take().is_some_and(|e| e.starts_with("match-attrs: match-attrs:")));
+    face.state.select_add(0, 0).unwrap();
+    let d0 = face.state.undo_depth();
+    assert!(face.verb("match-attrs"));
+    assert_eq!((face.last_error.take(), face.state.undo_depth()), (None, d0));
+    println!("striamatchattrs: one selected refused by name; two equal clips commit nothing");
 }
