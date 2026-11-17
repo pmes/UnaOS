@@ -3922,3 +3922,29 @@ fn striakopacityrunline_adopt_keeps_its_size_on_the_kept_ticks() {
     assert!(sink.frames[1].2 == native[1].2 && sink.frames[2].2 == native[2].2, "kept ticks: B alone, as decoded");
     println!("striakopacityrunline: adopt kept ticks 1-2 at their own size");
 }
+
+// ---- STRIADURATIONFACE (LEDGER SR9302): the duration words and the length note on the face (named tail block) ----
+
+/// `duration-` / `duration+` are VERBS words before `help`; with B[0,10)@10 selected a bare `duration` is a read (the
+/// note, no undo step, not dirty), `duration+` is one commit and the note names 11; nothing selected is refused by name.
+#[test]
+fn striadurationface_face_note_and_steps() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, VERBS, synth_fixture};
+    let pos = |w: &str| VERBS.iter().position(|v| *v == w);
+    assert!(pos("duration-").is_some_and(|i| pos("duration+").is_some_and(|j| i < j && Some(j) < pos("help"))));
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    assert!(face.verb("duration"));
+    assert_eq!(face.last_error.take(), Some(format!("duration: {}", EditError::NoClip)));
+    face.state.select(0, 1).unwrap();
+    let d0 = face.state.undo_depth();
+    assert!(face.verb("duration"));
+    assert_eq!((face.last_error.take(), face.message_text().as_deref()), (None, Some("duration: 10 (00:00:00:10)")));
+    assert_eq!(face.state.undo_depth(), d0, "a read");
+    assert!(!face.dirty());
+    assert!(face.verb("duration+"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("duration: 11 (00:00:00:11)")));
+    assert_eq!(face.state.undo_depth(), d0 + 1);
+    assert_eq!(face.state.selected().map(|c| (c.src_out, c.end())), Some((11, 21)));
+    println!("striadurationface: bare duration a read; duration+ -> 11");
+}

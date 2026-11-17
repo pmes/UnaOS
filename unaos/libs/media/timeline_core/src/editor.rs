@@ -305,7 +305,7 @@ impl EditorState {
 /// NLE6KEYSLABELS (rmbp-ledger B968): `zoom0` puts the zoom back to [`ZOOM_DEFAULT`] (the kernel's `0` key).
 impl EditorState {
     pub fn verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
-        let ph = self.playhead; if let Some(r) = self.duration_verb(v) { return Some(r); } if let Some(r) = self.opacity_key_verb(v) { return Some(r); } if let Some(r) = self.opacity_verb(v) { return Some(r); } if let Some(r) = self.size_verb(v) { return Some(r); } if let Some(r) = self.look_verb(v) { return Some(r); } // STRIACLIPDURATION (SR9286): `duration <n> [ripple]` (file tail); STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` (file tail); STRIAOPACITY (SR868): `opacity <pct>` (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` (file tail); NLESIZEPOLICYUI (SR402): the `size` words (file tail)
+        let ph = self.playhead; if let Some(r) = self.duration_step_verb(v) { return Some(r); } if let Some(r) = self.duration_verb(v) { return Some(r); } if let Some(r) = self.opacity_key_verb(v) { return Some(r); } if let Some(r) = self.opacity_verb(v) { return Some(r); } if let Some(r) = self.size_verb(v) { return Some(r); } if let Some(r) = self.look_verb(v) { return Some(r); } // STRIADURATIONFACE (SR9302): `duration-` / `duration+` (file tail); // STRIACLIPDURATION (SR9286): `duration <n> [ripple]` (file tail); STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` (file tail); STRIAOPACITY (SR868): `opacity <pct>` (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` (file tail); NLESIZEPOLICYUI (SR402): the `size` words (file tail)
         Some(match v {
             "prev" => {
                 self.nudge(-1);
@@ -845,4 +845,48 @@ fn duration_count(s: &str, fps: Option<u32>) -> Option<i64> {
         return Some(n);
     }
     edl::parse_tc(s, fps?, 0).ok()
+}
+
+// ---- STRIADURATIONFACE (LEDGER SR9302): the one-frame duration steps and the length note (named tail block) ----
+// `duration-` / `duration+` grow / shrink every selected clip by one frame by its out edge: each pick keeps its OWN length
+// plus or minus one through THE parent op `Timeline::set_duration` (one pick at a time on ONE running value; the trim-out
+// op never reorders clips, so the picks stay valid), ONE commit; the op's named error refuses the whole set (a 1-tick clip
+// shrunk is `EditError::Duration`). `duration_note` is the read-only length line both faces can show: no commit.
+impl EditorState {
+    /// STRIADURATIONFACE: every selected clip `d` ticks longer (`d < 0`: shorter) by its out edge, as ONE edit.
+    pub fn step_duration(&mut self, d: i64) -> Result<(), EditError> {
+        if self.set.is_empty() {
+            return Err(EditError::NoClip);
+        }
+        let mut tl = self.timeline.clone();
+        for &(track, idx) in &self.set {
+            let c = *tl.tracks.get(track).ok_or(EditError::NoTrack)?.clips.get(idx).ok_or(EditError::NoClip)?;
+            tl = tl.set_duration(&[(track, idx)], c.len() + d, false)?;
+        }
+        if tl != self.timeline {
+            self.commit(tl);
+        }
+        Ok(())
+    }
+    /// STRIADURATIONFACE: the `duration-` / `duration+` words of [`EditorState::verb`]; `None` for any other word.
+    fn duration_step_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
+        match v {
+            "duration-" => Some(self.step_duration(-1)),
+            "duration+" => Some(self.step_duration(1)),
+            _ => None,
+        }
+    }
+    /// STRIADURATIONFACE: the selection's length line: one clip `duration: <ticks> (<HH:MM:SS:FF>)` (no fps: the ticks
+    /// alone); a set `duration: <lo>..<hi> on <n> clips`, or `duration: <len> on <n> clips` when every length is equal;
+    /// `None` with nothing selected.
+    pub fn duration_note(&self) -> Option<alloc::string::String> {
+        let lens: Vec<i64> = self.set.iter().filter_map(|&(t, i)| self.timeline.tracks.get(t)?.clips.get(i).map(|c| c.len())).collect();
+        let (lo, hi) = (*lens.iter().min()?, *lens.iter().max()?);
+        Some(match (lens.len(), self.timeline.fps()) {
+            (1, Some(fps)) => alloc::format!("duration: {lo} ({})", edl::timecode(lo, fps)),
+            (1, None) => alloc::format!("duration: {lo}"),
+            (n, _) if lo == hi => alloc::format!("duration: {lo} on {n} clips"),
+            (n, _) => alloc::format!("duration: {lo}..{hi} on {n} clips"),
+        })
+    }
 }
