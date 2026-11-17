@@ -388,6 +388,7 @@ pub const KEYS: &[(&str, &str)] = &[
     ("Ctrl+Shift+greater", "slide+10"),
     ("Meta+Shift+greater", "slide+10"),
     ("Alt+Left", "pan-"), ("Alt+0", "pan"), ("Alt+Right", "pan+"), // STRIAPANMORE (SR959): Alt with Left / 0 / Right step / centre the selected clips' pan (SR897's face words; GTK names, AppKit owed)
+    ("Alt+comma", "point prev"), ("Alt+period", "point next"), // STRIAPANSEEKPT (SR9131): Alt with , / . seek the playhead to the selected clip's previous / next point (timeline_core editor.rs tail; GTK names, AppKit owed)
     ("?", "help"), // NLE5DKEYSHELP (SR744): `?` (Shift+/, text) shows the keys help over the timeline band (file tail)
 ];
 /// The wheel delta one zoom step takes (the AppKit surface sends 3 per notch).
@@ -516,7 +517,7 @@ impl Face {
                 self.rate = 1; self.sync_audio(); // NLEPLAYAUDIO (SR676): the device follows the transport
                 Ok(())
             }
-            "mark-in" | "mark-out" | "home" | "end" | "nudge-" | "nudge+" | "mark in" | "mark out" | "mark clear" => self.state.verb(act).unwrap_or(Err(EditError::NoClip)), // NLE6KEYS: the ONE dispatch; NLE5DRANGEKEYS (SR735): the export marks
+            "mark-in" | "mark-out" | "home" | "end" | "nudge-" | "nudge+" | "mark in" | "mark out" | "mark clear" | "point prev" | "point next" => self.state.verb(act).unwrap_or(Err(EditError::NoClip)), // NLE6KEYS: the ONE dispatch; NLE5DRANGEKEYS (SR735): the export marks; STRIAPANSEEKPT (SR9131): the point seek
             "cancel" => return self.drag.take().is_some() || self.cancel_export(), // NLEFACEEXPORT (SR694): a live drag first, else the running export
             _ => return false,
         };
@@ -2605,6 +2606,7 @@ pub const HELP: &[(&str, &str)] = &[
     ("slide-10", "slide the clip 10 frames earlier"),
     ("slide+10", "slide the clip 10 frames later"),
     ("pan-", "pan the clip one eighth left"), ("pan", "centre the clip's pan"), ("pan+", "pan the clip one eighth right"), // STRIAPANMORE (SR959): the Alt pan keys' phrases
+    ("point prev", "playhead to the clip's previous point"), ("point next", "playhead to the clip's next point"), // STRIAPANSEEKPT (SR9131): the Alt , / . keys' phrases
     ("help", "show / hide this help"),
 ];
 /// NLE5DKEYSHELP (SR744): the help's inset from the band's top and left (px).

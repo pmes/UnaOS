@@ -305,7 +305,7 @@ impl EditorState {
 /// NLE6KEYSLABELS (rmbp-ledger B968): `zoom0` puts the zoom back to [`ZOOM_DEFAULT`] (the kernel's `0` key).
 impl EditorState {
     pub fn verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
-        let ph = self.playhead; if let Some(r) = self.size_verb(v) { return Some(r); } if let Some(r) = self.look_verb(v) { return Some(r); } if let Some(r) = self.pan_verb(v) { return Some(r); } if let Some(r) = self.pankey_verb(v) { return Some(r); } // STRIAPANAUTOMATION (SR9050): `pan-key [<x>]` / `pan-unkey` (file tail); STRIAPAN (SR861): `pan <x>` (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` (file tail); NLESIZEPOLICYUI (SR402): the `size` words (file tail)
+        let ph = self.playhead; if let Some(r) = self.point_nav_verb(v) { return Some(r); } if let Some(r) = self.size_verb(v) { return Some(r); } if let Some(r) = self.look_verb(v) { return Some(r); } if let Some(r) = self.pan_verb(v) { return Some(r); } if let Some(r) = self.pankey_verb(v) { return Some(r); } // STRIAPANSEEKPT (SR9131): `pan prev|next` / `point prev|next` (file tail); STRIAPANAUTOMATION (SR9050): `pan-key [<x>]` / `pan-unkey` (file tail); STRIAPAN (SR861): `pan <x>` (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` (file tail); NLESIZEPOLICYUI (SR402): the `size` words (file tail)
         Some(match v {
             "prev" => {
                 self.nudge(-1);
@@ -812,5 +812,33 @@ impl EditorState {
             return Some(Ok(()));
         }
         Some(self.pan_key_at_playhead(Some(Some(pan_cq8))))
+    }
+}
+
+// ---- STRIAPANSEEKPT (LEDGER SR9131): the playhead to the selected clip's previous / next point (named tail block) ----
+// `pan prev` / `pan next` seek the playhead ([`EditorState::seek`]) to the nearest pan point the selected clip SHOWS
+// ([`crate::Clip::pan_point_ticks`]) strictly before / after it; `point prev` / `point next` do the same over EVERY point kind
+// the clip carries (pan points on this branch; a sibling kind chains its ticks onto the one `ticks` line at the fold), and
+// are what the face's `Alt+comma` / `Alt+period` fire. The search is THE shared [`crate::key_nav`]. View-only: no commit,
+// no undo step, the document unchanged. Refused: no clip selected `EditError::NoClip`; no point that way `EditError::PanKey`.
+impl EditorState {
+    /// The selected clip's previous (`fwd` false) / next point: pan points only (`all` false) or every kind (`all` true).
+    pub fn point_nav(&mut self, all: bool, fwd: bool) -> Result<(), EditError> {
+        let c = self.selected().ok_or(EditError::NoClip)?;
+        let _ = all; let ticks = c.pan_point_ticks(); // every point kind the clip carries joins here (`all`); pan only today
+        let to = crate::key_nav(ticks, self.playhead, fwd).ok_or(EditError::PanKey)?;
+        self.seek(to);
+        Ok(())
+    }
+    /// The `pan prev|next` / `point prev|next` words of [`EditorState::verb`]; `None` for any other word.
+    fn point_nav_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
+        let (all, fwd) = match v {
+            "pan prev" => (false, false),
+            "pan next" => (false, true),
+            "point prev" => (true, false),
+            "point next" => (true, true),
+            _ => return None,
+        };
+        Some(self.point_nav(all, fwd))
     }
 }

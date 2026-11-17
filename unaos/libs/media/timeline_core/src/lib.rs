@@ -1649,3 +1649,23 @@ impl Timeline {
         Ok(tl)
     }
 }
+
+// ---- STRIAPANSEEKPT (LEDGER SR9131): the nearest point tick, and the ticks a clip shows its pan points at (named tail block) ----
+// [`key_nav`] is THE nearest-point search every point kind calls (pan points here; SR9069's placement points, an opacity or
+// gain envelope at the fold): over any list of TIMELINE ticks, the nearest one strictly after (`fwd`) / before the playhead.
+// [`Clip::pan_point_ticks`] maps the clip's pan points (SOURCE ticks) back to the timeline (`at + (s - src_in)`, the inverse
+// of the playhead's source tick in `EditorState::pan_key_at_playhead`) and keeps only the ones the clip shows (`covers`).
+
+/// STRIAPANSEEKPT: the nearest of `points` strictly after `playhead` (`fwd`) or strictly before it; `None` when there is none
+/// that way. The points may come in any order and repeat.
+pub fn key_nav(points: impl IntoIterator<Item = i64>, playhead: i64, fwd: bool) -> Option<i64> {
+    let it = points.into_iter();
+    if fwd { it.filter(|&t| t > playhead).min() } else { it.filter(|&t| t < playhead).max() }
+}
+
+impl Clip {
+    /// STRIAPANSEEKPT: the timeline ticks of the pan points this clip shows, ascending.
+    pub fn pan_point_ticks(&self) -> impl Iterator<Item = i64> + '_ {
+        self.pan_keys.points().iter().map(move |&(s, _)| self.at + (s - self.src_in)).filter(move |&t| self.covers(t))
+    }
+}
