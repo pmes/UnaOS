@@ -450,3 +450,28 @@ fn striaopacitykeys_alphakeys_round_trip_and_refusals() {
     assert_eq!(one.tracks[0].clips[0].opacity_at(12), 48);
     println!("striaopacitykeys: ALPHAKEYS round trip");
 }
+
+// ---- STRIAOPACITYEASE (LEDGER SR9192): the `:<leave>` field of an ALPHAKEYS token (named tail block) ----
+
+/// A held or eased point writes `<tick>:<pct>:<leave>` and reads back equal; a linear point writes the old two fields;
+/// `:linear` written out, an empty field and an unknown word are named syntax errors; an inout segment reads halfway.
+#[test]
+fn striaopacityease_alphakeys_token() {
+    let keyed = cut().set_opacity_key(&[(1, 0)], 10, Some(0)).unwrap().set_opacity_key(&[(1, 0)], 19, Some(90)).unwrap();
+    let line = |tl: &Timeline| edl::write(tl, "CUT ONE").unwrap().lines().find(|l| l.starts_with("* UNA ALPHAKEYS")).map(String::from);
+    assert_eq!(line(&keyed).as_deref(), Some("* UNA ALPHAKEYS 0:0 9:90"), "linear: the two fields as before");
+    let held = keyed.set_opacity_ease(&[(1, 0)], 10, None).unwrap();
+    assert_eq!(line(&held).as_deref(), Some("* UNA ALPHAKEYS 0:0:hold 9:90"));
+    let text = edl::write(&held, "CUT ONE").unwrap();
+    let back = edl::parse(&text, 30).unwrap();
+    assert_eq!(back, held);
+    assert_eq!(edl::write(&back, "CUT ONE").unwrap(), text);
+    let head = "TITLE: X\nFCM: NON-DROP FRAME\n";
+    let v = "001  A        V     C        00:00:00:00 00:00:01:00 00:00:00:00 00:00:01:00\n";
+    for bad in ["0:50:linear", "0:50:", "0:50:fast", "0:50:hold:in"] {
+        assert_eq!(edl::parse(&format!("{head}{v}* UNA ALPHAKEYS {bad}\n"), 25), Err(EdlError::Syntax { line: 4 }), "{bad:?}");
+    }
+    let one = edl::parse(&format!("{head}{v}* UNA ALPHAKEYS 0:0:inout 24:96\n"), 25).unwrap();
+    assert_eq!(one.tracks[0].clips[0].opacity_at(12), 48);
+    println!("striaopacityease: ALPHAKEYS 0:0:hold 9:90 round trip");
+}
