@@ -479,6 +479,7 @@ pub enum EditError {
     TrackClear,
     /// STRIAGOTOSAVED (SR9344): `goto-saved` when the timeline equals the saved one.
     UnchangedSinceSave,
+    EmptyProgramme, // STRIAMARKSALL (SR9352): `marks-all` on a programme with no clips (its end is 0)
 }
 
 impl core::fmt::Display for EditError {
@@ -539,6 +540,7 @@ impl core::fmt::Display for EditError {
             EditError::TrackDup => "no track to duplicate: select a clip on it, at most 9 tracks of a kind",
             EditError::TrackClear => "no track to clear: select a clip on it, or name its row",
             EditError::UnchangedSinceSave => "nothing changed since the save",
+            EditError::EmptyProgramme => "the programme is empty", // STRIAMARKSALL (SR9352)
         })
     }
 }

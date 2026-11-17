@@ -10216,6 +10216,7 @@ impl EditorState {
             "out-" => self.step_mark(Edge::Out, -1),
             "out+" => self.step_mark(Edge::Out, 1),
             "in--" => self.step_mark(Edge::In, -10), "in++" => self.step_mark(Edge::In, 10), "out--" => self.step_mark(Edge::Out, -10), "out++" => self.step_mark(Edge::Out, 10), // STRIAMARKSNUDGETEN (SR9338): a mark stepped ten ticks (ten frames)
+            "marks-all" => self.marks_all(), // STRIAMARKSALL (SR9352): both marks set to the whole programme (file tail)
             "marks-here" => self.marks_here(),
             _ => return None,
         })
@@ -10676,5 +10677,18 @@ impl EditorState {
         }
         let (tl, landed) = self.timeline.align_end_here(&self.set, self.playhead)?;
         self.align_land(tl, landed)
+
+// ---- STRIAMARKSALL (LEDGER SR9352): the export marks set to the whole programme (named tail block) ----
+// `marks-all` sets the in mark to 0 and the out mark to `Timeline::end` (the programme end; the out mark is exclusive)
+// through [`EditorState::set_marks`], the one marks road: one undo step, none when the marks already hold that span. A
+// programme with no clips (end 0) is refused by name, `EditError::EmptyProgramme`, before set_marks would answer `Marks`.
+impl EditorState {
+    /// STRIAMARKSALL: both export marks set to the whole programme, `0 .. Timeline::end` (one commit).
+    pub fn marks_all(&mut self) -> Result<(), EditError> {
+        let end = self.timeline.end();
+        if end <= 0 {
+            return Err(EditError::EmptyProgramme);
+        }
+        self.set_marks((Some(0), Some(end)))
     }
 }

@@ -1219,3 +1219,26 @@ fn striamarksnudgeten_steps_ten_and_refusals() {
     assert_eq!(st.timeline.marks, (None, Some(30)));
     println!("striamarksnudgeten: (12,30) -> in++ (22,30) -> in-- x2 (2,30) -> out-- (2,20); refusals Marks / Negative / MarkUnset");
 }
+
+// ---- STRIAMARKSALL (LEDGER SR9352): the export marks set to the whole programme (named tail block) ----
+
+/// `marks-all` sets the marks to 0 .. `Timeline::end` (35 on CUT) through `set_marks` (one undo step); again commits
+/// nothing; undo restores the old marks; a programme with no clips is `EditError::EmptyProgramme`, the marks left.
+#[test]
+fn striamarksall_whole_programme_and_refusals() {
+    use timeline_core::editor::EditorState;
+    let mut st = EditorState::open(CUT, 25).unwrap();
+    assert_eq!(st.timeline.end(), 35);
+    st.set_marks((Some(5), Some(15))).unwrap();
+    let d0 = st.undo_depth();
+    assert_eq!(st.verb("marks-all"), Some(Ok(())));
+    assert_eq!((st.timeline.marks, st.undo_depth()), ((Some(0), Some(35)), d0 + 1));
+    assert_eq!(st.verb("marks-all"), Some(Ok(())));
+    assert_eq!((st.timeline.marks, st.undo_depth()), ((Some(0), Some(35)), d0 + 1), "the same span commits nothing");
+    assert!(st.undo());
+    assert_eq!(st.timeline.marks, (Some(5), Some(15)), "undo takes one step back");
+    let mut empty = EditorState::new(Timeline::new(25));
+    assert_eq!(empty.verb("marks-all"), Some(Err(EditError::EmptyProgramme)));
+    assert_eq!((empty.timeline.marks, empty.undo_depth()), ((None, None), 0));
+    println!("striamarksall: (5,15) -> marks-all (0,35) +1 undo, again +0, undo (5,15); empty programme EmptyProgramme");
+}
