@@ -6489,5 +6489,76 @@ impl EditorState {
             _ => return None,
         };
         Some(self.point_nav(all, fwd))
+
+// ---- STRIAKBANDSAVE (LEDGER SR9140): the committed word's note both faces show (named tail block) ----
+// [`edit_note`] is the ONE note text after a successful word: a laying word's laid line ([`EditorState::laid_line`]) and the
+// `target` words' `target: <V2|off>`. The host face's message row (stria nle_face.rs `laid_verb` / `target_verb`) and the
+// kernel Player's band note (vplay.rs `laid_note`) both call it; every other word has no note on either face.
+
+/// After a successful `verb` on `st`: the note both faces show (the host's message row, the Player's band): a laying word's
+/// laid line, `target: <V2|off>` for `target`; `None` for every other word (neither face notes it).
+pub fn edit_note(st: &EditorState, verb: &str) -> Option<alloc::string::String> {
+    let w = verb.split_ascii_whitespace().next()?;
+    if lays(w) {
+        return st.laid_line(w);
+    }
+    if w == "target" {
+        return Some(alloc::format!("target: {}", st.target_label().unwrap_or_else(|| "off".into())));
+    }
+    None
+}
+
+#[cfg(test)]
+mod striakbandsave_tests {
+    use super::*;
+    use crate::Kind;
+
+    /// A 25 fps cut list (A 13..23 at 0, B 0..10 at 10) on V1, V2 and A1.
+    fn state() -> EditorState {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        let b = tl.add_source("B", 50);
+        tl.add_track(Kind::Video);
+        tl.add_track(Kind::Video);
+        tl.add_track(Kind::Audio);
+        for t in [0, 2] {
+            tl.tracks[t].clips = alloc::vec![Clip::new(a, 13, 23, 0), Clip::new(b, 0, 10, 10)];
+        }
+        EditorState::new(tl)
+    }
+
+    /// A laying word's note is its laid line, the word's first token naming it.
+    #[test]
+    fn striakbandsave_edit_note_is_the_laid_line() {
+        for w in ["insert", "overwrite"] {
+            let mut st = state();
+            st.select(0, 1).unwrap();
+            st.seek(15);
+            assert_eq!(st.verb(w), Some(Ok(())), "{w}");
+            assert_eq!(edit_note(&st, w), st.laid_line(w), "{w}");
+            assert!(edit_note(&st, w).is_some(), "{w}");
+        }
+    }
+
+    /// `target V2` notes `target: V2`, `target off` notes `target: off`.
+    #[test]
+    fn striakbandsave_edit_note_names_the_target() {
+        let mut st = state();
+        assert_eq!(st.verb("target V2"), Some(Ok(())));
+        assert_eq!(edit_note(&st, "target V2").as_deref(), Some("target: V2"));
+        assert_eq!(st.verb("target off"), Some(Ok(())));
+        assert_eq!(edit_note(&st, "target off").as_deref(), Some("target: off"));
+    }
+
+    /// A word neither face notes has no note.
+    #[test]
+    fn striakbandsave_edit_note_none_for_other_words() {
+        let mut st = state();
+        st.select(0, 0).unwrap();
+        st.seek(5);
+        for w in ["split", "mark-in", "undo", "delete"] {
+            let _ = st.verb(w);
+            assert_eq!(edit_note(&st, w), None, "{w}");
+        }
     }
 }

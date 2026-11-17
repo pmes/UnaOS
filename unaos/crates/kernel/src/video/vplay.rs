@@ -4490,8 +4490,8 @@ fn band_note_clear() {
 
 /// After a successful `verb` on the Player's editor state: a laying word's laid line becomes the band's note.
 fn laid_note(st: &timeline_core::editor::EditorState, verb: &str) {
-    if timeline_core::editor::lays(verb) {
-        if let Some(line) = st.laid_line(verb) {
+    { // STRIAKBANDSAVE (SR9140): the rule is edit_note's, no laying-word guard (file tail)
+        if let Some(line) = timeline_core::editor::edit_note(st, verb) { // STRIAKBANDSAVE (SR9140): the committed word's note both faces show (file tail)
             band_note_set(line);
         }
     }
@@ -4889,3 +4889,11 @@ fn seq_rate_note(q: &SeqReel) -> String {
         None => String::new(),
     }
 }
+
+// ---- STRIAKBANDSAVE (LEDGER SR9140): the committed key's note is timeline_core's edit_note (named tail block) ----
+// [`laid_note`] calls timeline_core `editor::edit_note(st, verb)`, the ONE fn the host face's message row calls too: a laying
+// word's laid line, `target: <V2|off>` for `target`, nothing for any other word. The former `lays` guard went (the rule is
+// edit_note's), so every committed key's band note reads what the host row reads for the same word; a key the host does not
+// note (split, delete, undo, redo, the trims, the marks) leaves the band clear. The save line (`[nle] edit <verb> at= clips=
+// undo= saved=`) stays serial only, its byte count kept there. Wire: unchanged. Owed: NLE-KERNEL-BAND-NOTES-REFUSALTEXT (the
+// refusal note as the host's `<word>: <EditError>`), NLE-KERNEL-TARGET-KEY (a Player byte for `target`).

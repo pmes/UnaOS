@@ -6211,7 +6211,7 @@ impl Face {
             return None;
         }
         match self.state.verb(v)? {
-            Ok(()) => self.laid = self.state.laid_line(w), // STRIAKINSERTALL (SR9090): timeline_core's ONE laid line (the kernel Player paints it too)
+            Ok(()) => self.laid = timeline_core::editor::edit_note(&self.state, v), // STRIAKINSERTALL (SR9090): timeline_core's ONE laid line (the kernel Player paints it too); STRIAKBANDSAVE (SR9140): through edit_note, the one note fn
             Err(e) => {
                 self.laid = None;
                 self.last_error = Some(format!("{v}: {e}"));
@@ -8252,7 +8252,7 @@ impl Face {
             return None;
         }
         match self.state.verb(v)? {
-            Ok(()) => self.laid = Some(format!("target: {}", self.state.target_label().unwrap_or_else(|| "off".to_string()))),
+            Ok(()) => self.laid = timeline_core::editor::edit_note(&self.state, v), // STRIAKBANDSAVE (SR9140): the target note is timeline_core's edit_note (both faces)
             Err(e) => {
                 self.laid = None;
                 self.last_error = Some(format!("{v}: {e}"));

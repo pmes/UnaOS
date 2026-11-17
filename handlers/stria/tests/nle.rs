@@ -16735,4 +16735,24 @@ fn striaopacityrun_render_keeps_the_lower_run() {
     assert_eq!((at(13), at(16), at(20), at(29)), (Some(1003), Some(1006), Some(20), Some(29)));
     assert_eq!(r.seeks, 2, "A at 0, B at 10; A's run is never reopened");
     println!("striaopacityrun: frames={} seeks={} runup={}", r.frames, r.seeks, r.runup_frames);
+// ---- STRIAKBANDSAVE (LEDGER SR9140): the face's note is timeline_core's edit_note (named tail block) ----
+
+/// After `insert`, `target V2` and `target off` the face's message row reads `timeline_core::editor::edit_note`, the one
+/// note fn the kernel Player's band calls too; `split` has no note on either face.
+#[test]
+fn striakbandsave_face_note_is_edit_note() {
+    let (mut tl, src) = synth_fixture();
+    tl.add_track(Kind::Video);
+    let mut face = nlefaceexport_face(tl, src);
+    face.state.select(0, 1).unwrap();
+    face.state.seek(15);
+    for word in ["insert", "target V2", "target off"] {
+        assert!(face.verb(word), "{word}");
+        assert!(face.last_error.is_none(), "{word}: {:?}", face.last_error);
+        let note = timeline_core::editor::edit_note(&face.state, word);
+        assert!(note.is_some(), "{word}");
+        assert_eq!(face.message_text(), note, "{word}: the message row is edit_note");
+    }
+    assert_eq!(timeline_core::editor::edit_note(&face.state, "split"), None);
+    println!("striakbandsave: insert / target V2 / target off -> message row == editor::edit_note; split -> no note");
 }
