@@ -6472,13 +6472,13 @@ impl EditorState {
 // ([`crate::Clip::pan_point_ticks`]) strictly before / after it; `point prev` / `point next` do the same over EVERY point kind
 // the clip carries (pan points on this branch; a sibling kind chains its ticks onto the one `ticks` line at the fold), and
 // are what the face's `Alt+comma` / `Alt+period` fire. The search is THE shared [`crate::key_nav`]. View-only: no commit,
-// no undo step, the document unchanged. Refused: no clip selected `EditError::NoClip`; no point that way `EditError::PanKey`.
+// no undo step, the document unchanged. Refused: no clip selected `EditError::NoClip`; no point that way `EditError::NoPoint`.
 impl EditorState {
     /// The selected clip's previous (`fwd` false) / next point: pan points only (`all` false) or every kind (`all` true).
     pub fn point_nav(&mut self, all: bool, fwd: bool) -> Result<(), EditError> {
         let c = self.selected().ok_or(EditError::NoClip)?;
         let _ = all; let ticks = c.pan_point_ticks(); // every point kind the clip carries joins here (`all`); pan only today
-        let to = crate::key_nav(ticks, self.playhead, fwd).ok_or(EditError::PanKey)?;
+        let to = crate::key_nav(ticks, self.playhead, fwd).ok_or(EditError::NoPoint)?;
         self.seek(to);
         Ok(())
     }

@@ -423,6 +423,7 @@ pub enum EditError {
     OpacityKey,
     /// STRIAPANAUTOMATION (SR9050): a clip's pan points are full ([`PAN_KEYS_MAX`]), or there is no point to clear.
     PanKey,
+    NoPoint, // STRIAPOINTNAVALL (SR9150): no point of any kind that way (point_nav)
 }
 
 impl core::fmt::Display for EditError {
@@ -455,6 +456,7 @@ impl core::fmt::Display for EditError {
             EditError::XKey => "a placement key needs the playhead on the selected clip, at most 8 points, and a point there to remove, and a keyed clip for an ease (linear|in|out|inout)",
             EditError::OpacityKey => "no opacity key here: a selected video clip under the playhead, at most 8 keys",
             EditError::PanKey => "pan points full, or no pan point there",
+            EditError::NoPoint => "no point that way",
         })
     }
 }
@@ -5440,7 +5442,25 @@ pub fn key_nav(points: impl IntoIterator<Item = i64>, playhead: i64, fwd: bool) 
 impl Clip {
     /// STRIAPANSEEKPT: the timeline ticks of the pan points this clip shows, ascending.
     pub fn pan_point_ticks(&self) -> impl Iterator<Item = i64> + '_ {
-        self.pan_keys.points().iter().map(move |&(s, _)| self.at + (s - self.src_in)).filter(move |&t| self.covers(t))
+        self.shown_ticks(self.pan_keys.points().iter().map(|p| p.0))
+    }
+}
+
+// ---- STRIAPOINTNAVALL (LEDGER SR9150): source ticks to the ticks a clip shows, for every point kind (named tail block) ----
+// [`Clip::shown_ticks`] is THE source-to-timeline map every point kind's ticks go through (`at + (s - src_in)`, kept only
+// where the clip `covers` the tick) before [`key_nav`] searches them: pan points through [`Clip::pan_point_ticks`] today.
+// Owed chains on `EditorState::point_nav`'s one ticks line, each gated by `all`, at the fold:
+// gain env (NLE-POINT-NAV-GAINENV) `.chain(c.shown_ticks(c.gain_env.points().iter().map(|p| p.0)).filter(move |_| all))`;
+// opacity (NLE-POINT-NAV-OPACITY) `.chain(c.shown_ticks(c.opacity_keys.iter().map(|p| p.0)).filter(move |_| all))`;
+// placement (NLE-POINT-NAV-XKEYS) `.chain(c.point_ticks().filter(move |_| all))`. "No point that way" is `EditError::NoPoint`.
+impl Clip {
+    /// STRIAPOINTNAVALL: the timeline ticks this clip shows of the SOURCE ticks `src`, in their order.
+    pub fn shown_ticks<'a, I>(&'a self, src: I) -> impl Iterator<Item = i64> + 'a
+    where
+        I: IntoIterator<Item = i64>,
+        I::IntoIter: 'a,
+    {
+        src.into_iter().map(move |s| self.at + (s - self.src_in)).filter(move |&t| self.covers(t))
     }
 }
 // ---- STRIAREVERSEHANDLE (LEDGER SR9130): the one handle room and handle tick, both directions (named tail block) ----

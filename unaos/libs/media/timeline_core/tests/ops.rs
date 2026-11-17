@@ -4229,7 +4229,7 @@ fn striapanseekpt_keyed() -> Timeline {
 }
 
 /// `pan next` / `pan prev` walk the SHOWN pan points (the one before the clip skipped); past the last / before the first
-/// `PanKey`; nothing selected `NoClip`; no undo step and the document unchanged throughout. `point next|prev` (every point
+/// `NoPoint`; nothing selected `NoClip`; no undo step and the document unchanged throughout. `point next|prev` (every point
 /// kind: pan only today) walk the same ticks.
 #[test]
 fn striapanseekpt_pan_prev_next_seek_view_only() {
@@ -4245,11 +4245,11 @@ fn striapanseekpt_pan_prev_next_seek_view_only() {
         seen.push(st.playhead);
     }
     assert_eq!(seen, vec![7, 15, 20]);
-    assert_eq!(st.verb("pan next"), Some(Err(EditError::PanKey)), "past the last");
+    assert_eq!(st.verb("pan next"), Some(Err(EditError::NoPoint)), "past the last");
     assert_eq!(st.verb("pan prev"), Some(Ok(())));
     assert_eq!(st.playhead, 15);
     assert_eq!(st.verb("pan prev"), Some(Ok(())));
-    assert_eq!(st.verb("pan prev"), Some(Err(EditError::PanKey)), "the point before the clip is not shown");
+    assert_eq!(st.verb("pan prev"), Some(Err(EditError::NoPoint)), "the point before the clip is not shown");
     assert_eq!(st.playhead, 7);
     assert_eq!(st.verb("point next"), Some(Ok(())));
     assert_eq!(st.playhead, 15);
@@ -4257,7 +4257,7 @@ fn striapanseekpt_pan_prev_next_seek_view_only() {
     assert_eq!(st.playhead, 7);
     assert_eq!((st.undo_depth(), &st.timeline), (d0, &tl), "view-only");
     st.select(0, 0).unwrap();
-    assert_eq!(st.verb("point next"), Some(Err(EditError::PanKey)), "an unkeyed clip");
+    assert_eq!(st.verb("point next"), Some(Err(EditError::NoPoint)), "an unkeyed clip");
     for bad in ["pan  next", "pan prev 1", "point", "points next"] {
         assert_ne!(st.verb(bad).map(|r| r.is_ok()), Some(true), "{bad}");
     }
@@ -4278,4 +4278,46 @@ fn striaseqholes_set_seq_holes_one_commit() {
     assert_eq!(st.undo_depth(), 1, "a refusal commits nothing");
     st.undo();
     assert_eq!(st.timeline, tl, "undo restores the policy");
+// ---- STRIAPOINTNAVALL (LEDGER SR9150): one refusal for every point word, and the one source-to-timeline map (named tail block) ----
+
+/// All four point words refuse "no point that way" with the ONE `EditError::NoPoint` at either end and on an unkeyed clip;
+/// `pan-unkey` with no point there keeps its own `PanKey`; no undo step and the document unchanged.
+#[test]
+fn striapointnavall_one_refusal_every_word() {
+    let tl = striapanseekpt_keyed();
+    let mut st = EditorState::new(tl.clone());
+    st.select(1, 0).unwrap();
+    let d0 = st.undo_depth();
+    st.seek(20);
+    for w in ["pan next", "point next"] {
+        assert_eq!(st.verb(w), Some(Err(EditError::NoPoint)), "{w} past the last");
+        assert_eq!(st.playhead, 20, "{w} leaves the playhead");
+    }
+    st.seek(7);
+    for w in ["pan prev", "point prev"] {
+        assert_eq!(st.verb(w), Some(Err(EditError::NoPoint)), "{w} before the first shown");
+        assert_eq!(st.playhead, 7, "{w} leaves the playhead");
+    }
+    assert_eq!((st.undo_depth(), &st.timeline), (d0, &tl), "view-only");
+    st.seek(10);
+    assert_eq!(st.verb("pan-unkey"), Some(Err(EditError::PanKey)), "no point to clear keeps PanKey");
+    st.select(0, 0).unwrap();
+    for w in ["pan prev", "pan next", "point prev", "point next"] {
+        assert_eq!(st.verb(w), Some(Err(EditError::NoPoint)), "{w} on an unkeyed clip");
+    }
+    assert_eq!(format!("{}", EditError::NoPoint), "no point that way");
+    assert_ne!(EditError::NoPoint, EditError::PanKey);
+}
+
+/// `Clip::shown_ticks` maps source ticks to the timeline (`at + (s - src_in)`), in their order, and drops the ones the clip
+/// does not show; `pan_point_ticks` is that map over the pan points.
+#[test]
+fn striapointnavall_shown_ticks() {
+    let tl = striapanseekpt_keyed();
+    let c = tl.tracks[1].clips[0];
+    assert_eq!(c.shown_ticks([30, 22, 18, 40, 39, 20]).collect::<Vec<_>>(), vec![15, 7, 24, 5]);
+    assert_eq!(c.shown_ticks(core::iter::empty()).count(), 0);
+    let pans: Vec<i64> = c.pan_keys.points().iter().map(|p| p.0).collect();
+    assert_eq!(c.pan_point_ticks().collect::<Vec<_>>(), c.shown_ticks(pans).collect::<Vec<_>>());
+    assert_eq!(Clip::new(SourceId(0), 0, 10, 0).shown_ticks([0, 9, 10, -1]).collect::<Vec<_>>(), vec![0, 9]);
 }

@@ -16552,7 +16552,7 @@ fn striaseqimport_undone_id_is_no_title_reel() {
 // ---- STRIAPANSEEKPT (LEDGER SR9131): Alt+comma / Alt+period seek the playhead to the selected clip's points (named tail block) ----
 
 /// On an audio clip with pan points at its start and its middle, `Alt+period` / `Alt+comma` (GTK's names) seek the playhead
-/// between them with no undo step; past the last the refusal reads `point next: <PanKey>`; the text form is not taken; the
+/// between them with no undo step; past the last the refusal reads `point next: <NoPoint>`; the text form is not taken; the
 /// help names both keys with a phrase.
 #[test]
 fn striapanseekpt_alt_keys_seek_between_points() {
@@ -16574,7 +16574,7 @@ fn striapanseekpt_alt_keys_seek_between_points() {
     assert!(key(&mut face, "Alt+period"));
     assert_eq!((face.state.playhead, face.last_error.take()), (mid, None));
     assert!(key(&mut face, "Alt+period"));
-    assert_eq!(face.last_error.take(), Some(format!("point next: {}", EditError::PanKey)), "past the last");
+    assert_eq!(face.last_error.take(), Some(format!("point next: {}", EditError::NoPoint)), "past the last");
     assert_eq!(face.state.playhead, mid);
     assert!(key(&mut face, "Alt+comma"));
     assert_eq!((face.state.playhead, face.last_error.take()), (c.at, None));
@@ -16979,4 +16979,23 @@ fn striaproxyidlewake_wake_scans_on_every_arm_tick() {
     assert!(!face.dirty(), "an idle reload leaves the document clean");
     let _ = std::fs::remove_dir_all(&dir);
     println!("striaproxyidlewake: the arm's wake scans on every tick, a quiet wake paints nothing");
+// ---- STRIAPOINTNAVALL (LEDGER SR9150): the one point refusal through the face's Alt keys (named tail block) ----
+
+/// On a clip with no point, `Alt+period` / `Alt+comma` leave the playhead and read the ONE refusal `point next|prev: no point
+/// that way` (`EditError::NoPoint`, whatever the point kind), with no undo step.
+#[test]
+fn striapointnavall_face_refusal() {
+    let (tl, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+    let key = |f: &mut Face, k: &str| f.on(&bandy::SMessage::BrowserKey(k.into()));
+    face.state.select(1, 1).unwrap();
+    let c = *face.state.selected().unwrap();
+    face.state.seek(c.at);
+    let (d0, before) = (face.state.undo_depth(), face.state.timeline.clone());
+    assert!(key(&mut face, "Alt+period"));
+    assert_eq!(face.last_error.take(), Some(format!("point next: {}", EditError::NoPoint)));
+    assert!(key(&mut face, "Alt+comma"));
+    assert_eq!(face.last_error.take(), Some("point prev: no point that way".to_string()));
+    assert_eq!(face.state.playhead, c.at, "the playhead stays");
+    assert_eq!((face.state.undo_depth(), &face.state.timeline), (d0, &before), "view-only");
 }
