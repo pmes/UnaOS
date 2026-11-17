@@ -3979,7 +3979,7 @@ fn striacopypaste_face_refusals_name_the_error() {
 /// (`paste-insert`) or carving what is there (`paste-over`), ONE undo step each.
 #[test]
 fn striapasteinsert_face_insert_and_over() {
-    assert_eq!(VERBS[VERBS.len() - 3..], ["paste-insert", "paste-over", "help"]);
+    let p = VERBS.iter().position(|w| *w == "paste-insert").expect("paste-insert"); assert!(VERBS[p..p + 2] == ["paste-insert", "paste-over"] && VERBS.last() == Some(&"help")); // STRIACLIPDUP (SR9202): `dup` / `dup-ripple` now sit between these and help
     let (tl, src) = synth_fixture();
     let mut face = nlefaceexport_face(tl.clone(), src);
     let (a, b) = (SourceId(0), SourceId(1));
@@ -4081,4 +4081,37 @@ fn striapastekeys_help_dismiss_and_refusal() {
     assert!(face.on(&bandy::SMessage::BrowserPaste(String::new())));
     assert_eq!(face.last_error.take(), Some(format!("paste: {}", EditError::NoClip)));
     assert_eq!(face.state.timeline, tl);
+}
+
+// ---- STRIACLIPDUP (LEDGER SR9202): dup / dup-ripple through the face's words (named tail block) ----
+
+/// The two words are VERBS before `help`; through `Face::verb` (its fall-through onto timeline_core's ONE dispatch) `dup`
+/// lays a copy of the selected clip right after it on its track as ONE undo step and the copy becomes the selection.
+#[test]
+fn striaclipdup_face_dup_one_undo() {
+    let p = VERBS.iter().position(|w| *w == "dup").expect("dup");
+    assert!(VERBS[p..p + 3] == ["dup", "dup-ripple", "help"]);
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl.clone(), src);
+    face.state.select(0, 2).unwrap();
+    assert!(face.verb("dup"));
+    assert_eq!(face.state.timeline.tracks[0].clips[3], Clip::new(SourceId(0), 23, 33, 35));
+    assert_eq!((face.state.selection, face.state.undo_depth(), face.dirty(), face.last_error.clone()), (Some((0, 3)), 1, true, None));
+    assert!(face.verb("undo"));
+    assert_eq!(face.state.timeline, tl);
+    println!("striaclipdup: dup of A 23..33 at 25 -> at 35, one undo");
+}
+
+/// A refusal lands on the message line by the editor's name (`{v}: {e}`); the timeline does not move.
+#[test]
+fn striaclipdup_face_refusals_name_the_error() {
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl.clone(), src);
+    assert!(face.verb("dup"));
+    assert_eq!(face.last_error.take(), Some(format!("dup: {}", EditError::NoClip)));
+    face.state.select(0, 0).unwrap();
+    assert!(face.verb("dup"));
+    assert_eq!(face.last_error.take(), Some(format!("dup: {}", EditError::Overlap)));
+    assert_eq!((face.state.timeline == tl, face.state.undo_depth()), (true, 0));
+    println!("striaclipdup: dup onto B -> dup: {}", EditError::Overlap);
 }
