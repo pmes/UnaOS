@@ -279,7 +279,7 @@ fn witness(c: &Cli, mut face: Face) -> i32 {
     let clip = st.selected().map(|c| format!("\"{}:{}:{}{}\"", c.at, c.src_in, c.src_out, if c.rate_q16 == 0x1_0000 { String::new() } else { format!(":{}", c.rate_q16) })).unwrap_or_else(|| "null".into()); // STRIACLIPSPEED (SR829): `:<rate_q16>` only at a rate other than 1x
     let err = errors.join("; ").replace('"', "'");
     let meters = meters_json(c, &face) + &help_json(&face) + &snap_json(&face) + &tc_json(&face) + &help_search_json(&face) + &info_json(&face) + &clipped_json(&face) + &autosaved_json(&face) + &held_json(&face) + &slip_json(&face) + &note_json(&face) + &reverse_json(&face); // STRIAAUTOSAVECAP (SR913): `"autosaved":true` while this session's autosave stands (file tail); NLE5DKEYSHELP (SR744): `"help":true` while the keys help shows (file tail); STRIASNAPMORE (SR952): `"snap":false` while the drag snap default is off (file tail); STRIASLIPVIEWMORE (SR946): `"slip":"WxH"` while a slip / slide pair shows (file tail); STRIAPANNEXT (SR994): `"note":"<text>"` while a note stands (file tail); STRIASPEEDREVERSE (SR9067): `"reverse":true` only for a reversed selected clip (file tail)
-    let presses = presses_json(c, &presses); let export = export_json(&face) + &range_json(&face) + &reel_json(&face) + &bin_json(c, &face) + &recent_json(c) + &frame_json(&face) + &markers_json(&face) + &color_json(&face) + &paint + &proxy_json(&face) + &queued_json(&face) + &bin_top_json(c, &face) + &source_json(&face) + &watch_json(&face); // STRIACOLORLIFT (SR869): the selected clip's grade (file tail); STRIAPROXYBUTTONS (SR930): the reels with an attached proxy (file tail); NLEFACEEXPORT (SR694): the running export's reading (file tail); NLE5DEXPORTRANGE (SR717): the marks' range (file tail); STRIAINFOREEL (SR743): the selected reel (file tail); STRIAEXPORTFRAME (SR830): the saved frame (file tail); STRIAMARKERS (SR835): the markers (file tail); STRIAPROJECTBIN (SR885): the bin's rows with --bin (file tail); STRIAEXPORTQUEUEMORE (SR971): the waiting count (file tail); STRIASOURCEVIEWER (SR9045): the loaded source (file tail)
+    let presses = presses_json(c, &presses); let export = export_json(&face) + &range_json(&face) + &reel_json(&face) + &bin_json(c, &face) + &recent_json(c) + &frame_json(&face) + &markers_json(&face) + &color_json(&face) + &paint + &proxy_json(&face) + &queued_json(&face) + &bin_top_json(c, &face) + &source_json(&face) + &watch_json(&face) + &scan_json(&face); // STRIACOLORLIFT (SR869): the selected clip's grade (file tail); STRIAPROXYBUTTONS (SR930): the reels with an attached proxy (file tail); NLEFACEEXPORT (SR694): the running export's reading (file tail); NLE5DEXPORTRANGE (SR717): the marks' range (file tail); STRIAINFOREEL (SR743): the selected reel (file tail); STRIAEXPORTFRAME (SR830): the saved frame (file tail); STRIAMARKERS (SR835): the markers (file tail); STRIAPROJECTBIN (SR885): the bin's rows with --bin (file tail); STRIAEXPORTQUEUEMORE (SR971): the waiting count (file tail); STRIASOURCEVIEWER (SR9045): the loaded source (file tail); STRIASTALEWITNESS (SR9209): the last ended scan's stale verdict (file tail)
     println!(
         "{{\"playhead\":{},\"tracks\":{},\"clips\":{},\"selection\":{sel},\"clip\":{clip},\"playing\":{},\"rate\":{},\"undo\":{},\"zoom\":{},\"w\":{width},\"h\":{height},\"fnv\":\"{:016x}\",\"errors\":\"{err}\",\"set\":{},\"transition\":{},\"dirty\":{}{meters}{presses}{fnvs}{export}{}}}",
         st.playhead,
@@ -4010,5 +4010,38 @@ mod striaclipdisable_tests {
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(face.state.selected().map(|c| c.off), Some(true));
         println!("striaclipdisable: buttons {:?}", &ids[n - 2..]);
+// ---- STRIASTALEWITNESS (LEDGER SR9209): the witness's scan object (named tail block) ----
+/// The witness's `"scan"` object, only once a normalize or loudness scan has been joined (`Face::scan_seen`): its kind
+/// and whether its reading was stale (`stale_reels`, the reels reloaded after its clone, when it was). The default line
+/// is unchanged; `export_json` is untouched.
+fn scan_json(face: &Face) -> String {
+    let Some((kind, reels)) = face.scan_seen() else { return String::new() };
+    let stale = if reels.is_empty() {
+        "false".to_string()
+    } else {
+        let list: Vec<String> = reels.iter().map(|r| format!("\"{}\"", r.replace('"', "'"))).collect();
+        format!("true,\"stale_reels\":[{}]", list.join(","))
+    };
+    format!(",\"scan\":{{\"kind\":\"{kind}\",\"stale\":{stale}}}")
+}
+
+#[cfg(test)]
+mod striastalewitness_tests {
+    use super::*;
+
+    /// STRIASTALEWITNESS M3: no field before a scan is joined (an unrelated word joins nothing); a joined loudness
+    /// measure with no reload prints `{"kind":"loudness","stale":false}`.
+    #[test]
+    fn striastalewitness_scan_field_only_after_a_joined_scan() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        assert_eq!(scan_json(&f), "");
+        let _ = drive(&mut f, "zoom+");
+        assert_eq!(scan_json(&f), "");
+        assert!(f.verb("loudness"));
+        assert!(f.wait_loudness());
+        let _ = f.last_error.take();
+        assert_eq!(scan_json(&f), r#","scan":{"kind":"loudness","stale":false}"#);
+        println!("striastalewitness witness: {}", scan_json(&f));
     }
 }

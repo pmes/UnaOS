@@ -19434,3 +19434,97 @@ fn striaclipswap_buttons_and_face_word() {
     assert_eq!(face.last_error.take(), Some(format!("swap-next: {}", EditError::Swap)));
     println!("striaclipswap: B[0,10)@10 -> @25 on V1");
 }
+
+// ---- STRIASTALEWITNESS (LEDGER SR9209): the last ended scan's stale verdict; the export asks the one rule (named tail block) ----
+
+/// No scan joined yet: `scan_seen` is `None` (a fresh face, and one that only moved its view).
+#[test]
+fn striastalewitness_no_field_before_a_scan_ends() {
+    let (dir, _, _, mut face, _) = striaproxyoff_face("stalewitness-none");
+    assert_eq!(face.scan_seen(), None);
+    let _ = face.verb("zoom+");
+    assert_eq!(face.scan_seen(), None);
+    let _ = std::fs::remove_dir_all(&dir);
+    println!("striastalewitness none: no scan joined, no verdict");
+}
+
+/// A served `normalize` on A's clip whose thread ended lets A reload before the tick: the join records
+/// `("normalize", ["A"])`, beside SR9168's clause on the line.
+#[test]
+fn striastalewitness_normalize_reloaded_under_records_the_reel() {
+    let (dir, pa, _, mut face, _) = striaproxyoff_face("stalewitness-normalize");
+    face.scan.thread = true;
+    face.state.select(1, 0).unwrap();
+    assert!(face.verb("normalize"));
+    std::fs::write(&pa, synth_source(5000, 50, 25)).unwrap();
+    let _ = striaproxywatch_reload(&mut face, "A");
+    face.last_error = None;
+    strianormalizethree_wait(&mut face);
+    assert_eq!(face.scan_seen(), Some(("normalize", &["A".to_string()][..])));
+    let line = face.last_error.take().expect("the outcome's line");
+    assert!(line.ends_with("; A reloaded after the measure started (the reading is of the old bytes)"), "{line}");
+    let _ = std::fs::remove_dir_all(&dir);
+    println!("striastalewitness normalize: {:?}", face.scan_seen());
+}
+
+/// A reload of B while A's clip is measured: the join records the scan as fresh (`("normalize", [])`).
+#[test]
+fn striastalewitness_unread_reload_records_fresh() {
+    let (dir, _, pb, mut face, _) = striaproxyoff_face("stalewitness-unread");
+    face.scan.thread = true;
+    face.state.select(1, 0).unwrap();
+    assert!(face.verb("normalize"));
+    std::fs::write(&pb, synth_source(7000, 50, 25)).unwrap();
+    let _ = striaproxywatch_reload(&mut face, "B");
+    face.last_error = None;
+    strianormalizethree_wait(&mut face);
+    assert_eq!(face.scan_seen(), Some(("normalize", &[][..])));
+    let _ = std::fs::remove_dir_all(&dir);
+    println!("striastalewitness unread: B reloaded, A's scan recorded fresh");
+}
+
+/// The `loudness` measure cloned before A reloaded records `("loudness", ["A"])`; a measure started after the reload
+/// replaces it with a fresh verdict. View-only: the document stays clean.
+#[test]
+fn striastalewitness_loudness_records_then_fresh() {
+    let (dir, pa, _, mut face, _) = striaproxyoff_face("stalewitness-loudness");
+    assert!(face.verb("loudness"));
+    std::fs::write(&pa, synth_source(5000, 50, 25)).unwrap();
+    let _ = striaproxywatch_reload(&mut face, "A");
+    face.last_error = None;
+    assert!(face.wait_loudness());
+    assert_eq!(face.scan_seen(), Some(("loudness", &["A".to_string()][..])));
+    assert!(face.verb("loudness"));
+    assert!(face.wait_loudness());
+    assert_eq!(face.scan_seen(), Some(("loudness", &[][..])));
+    assert!(!face.dirty());
+    let _ = std::fs::remove_dir_all(&dir);
+    println!("striastalewitness loudness: stale A, then fresh");
+}
+
+/// `export_stale` through `sources_stale`: an export of [0, 10) (reel A only) says nothing for a reload of B, and names
+/// A for a reload of A, byte for byte as SR9116 / SR9132's clause.
+#[test]
+fn striastalewitness_export_rule_unchanged() {
+    let (dir, pa, pb, mut face, _) = striaproxyoff_face("stalewitness-export");
+    face.state.set_marks((Some(0), Some(10))).unwrap();
+    let out = dir.join("export");
+    assert!(face.verb(&format!("export {} png none", out.display())));
+    std::fs::write(&pb, synth_source(6000, 50, 25)).unwrap();
+    let _ = striaproxywatch_reload(&mut face, "B");
+    face.last_error = None;
+    assert!(face.wait_export());
+    let line = face.last_error.take().expect("the result line");
+    assert!(line.ends_with(&format!(" -> {}", out.display())), "{line}");
+    let again = dir.join("again");
+    assert!(face.verb(&format!("export {} png none", again.display())));
+    std::fs::write(&pa, synth_source(5000, 50, 25)).unwrap();
+    let _ = striaproxywatch_reload(&mut face, "A");
+    face.last_error = None;
+    assert!(face.wait_export());
+    let line2 = face.last_error.take().expect("the second result line");
+    assert!(line2.ends_with(&format!(" -> {}; A reloaded after the export started (it holds the old media)", again.display())), "{line2}");
+    assert_eq!(face.scan_seen(), None, "an export is not a scan");
+    let _ = std::fs::remove_dir_all(&dir);
+    println!("striastalewitness export: B silent, A named");
+}

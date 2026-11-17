@@ -4951,7 +4951,7 @@ pub fn autosave_path(doc: &std::path::Path) -> std::path::PathBuf {
 /// write (or open / save) and the clock ticks counted since the timeline last differed from it.
 #[derive(Default)]
 struct Autosave {
-    written: Option<Timeline>,
+    written: Option<Timeline>, seen: Option<(&'static str, Vec<String>)>, // STRIASTALEWITNESS (SR9209): the last joined scan's kind and its stale reels (file tail)
     depth: usize,
     ticks: u32,
 }
@@ -4969,7 +4969,7 @@ impl Face {
     /// counts the tick and writes once AUTOSAVE_EDITS edits or AUTOSAVE_SECS of ticks have passed. True only when a write
     /// failed (`autosave: <path>: <why>` on the message row: repaint) or the keep was named (SR933); each attempt restarts both counts.
     pub fn autosave_tick(&mut self) -> bool {
-        let Some(doc) = self.doc_path.clone() else { return false }; let stale = self.scan_stale(j.sgen, &j.reads()); // STRIANORMALIZESTALE (SR9168): a scan cloned before a reload of a reel it read says so (file tail)
+        let Some(doc) = self.doc_path.clone() else { return false }; let stale = self.scan_see("normalize", j.sgen, &j.reads()); // STRIANORMALIZESTALE (SR9168): a scan cloned before a reload of a reel it read says so (file tail)
         if !self.dirty() {
             if self.autosave.written.is_some() {
                 self.drop_autosave();
@@ -11845,13 +11845,13 @@ impl Face {
     }
     /// STRIAPROXYSCAN (LEDGER SR9116): an export cloned at `sgen` before a reload: its result line names the reloaded reels.
     fn export_stale(&mut self, sgen: u64, used: Option<&[timeline_core::SourceId]>) { // STRIAPROXYWORKERSCAN (SR9132): `used`, the range's reels (None: every reel)
-        if !self.reloaded.iter().any(|(s, g)| *g > sgen && used.is_none_or(|u| u.contains(s))) { // STRIAPROXYWORKERSCAN (SR9132): a reload of a reel the range never reads says nothing
+        if !self.reloaded.iter().any(|(s, _)| self.sources_stale(Some(*s), sgen) && used.is_none_or(|u| u.contains(s))) { // STRIAPROXYWORKERSCAN (SR9132): a reload of a reel the range never reads says nothing
             return;
         }
         let reels: Vec<String> = self
             .reloaded
             .iter()
-            .filter(|(s, g)| *g > sgen && used.is_none_or(|u| u.contains(s))) // STRIAPROXYWORKERSCAN (SR9132)
+            .filter(|(s, _)| self.sources_stale(Some(*s), sgen) && used.is_none_or(|u| u.contains(s))) // STRIAPROXYWORKERSCAN (SR9132); STRIASTALEWITNESS (SR9209): the one rule
             .map(|(s, _)| self.state.timeline.source(*s).map(|x| x.reel.clone()).unwrap_or_else(|| format!("{s:?}")))
             .collect();
         let clause = format!("{} reloaded after the export started (it holds the old media)", reels.join(", ")); self.watch_seen.export = Some(reels);
@@ -14464,11 +14464,7 @@ impl Face {
     /// STRIANORMALIZESTALE (LEDGER SR9168): the clause for a reading taken at `sgen` over `reads`, when any of them
     /// reloaded later (SR9079's [`Face::sources_stale`], the one rule); `None` for a fresh reading.
     fn scan_stale(&self, sgen: u64, reads: &[timeline_core::SourceId]) -> Option<String> {
-        let reels: Vec<String> = reads
-            .iter()
-            .filter(|s| self.sources_stale(Some(**s), sgen))
-            .map(|s| self.state.timeline.source(*s).map(|x| x.reel.clone()).unwrap_or_else(|| format!("{s:?}")))
-            .collect();
+        let reels = self.scan_reels(sgen, reads); // STRIASTALEWITNESS (SR9209): the one walk
         if reels.is_empty() {
             return None;
         }
@@ -14476,12 +14472,12 @@ impl Face {
     }
     /// STRIANORMALIZESTALE (LEDGER SR9168): the loudness measure's clause: its range's audio sources, else (a schedule
     /// refusal at the clone) every source of the timeline.
-    fn loudness_stale(&self, j: &LoudnessJob) -> Option<String> {
+    fn loudness_stale(&mut self, j: &LoudnessJob) -> Option<String> { // STRIASTALEWITNESS (SR9209): records the verdict
         match &j.used {
-            Some(u) => self.scan_stale(j.sgen, u),
+            Some(u) => self.scan_see("loudness", j.sgen, u),
             None => {
                 let all: Vec<timeline_core::SourceId> = self.state.timeline.sources.iter().map(|s| s.id).collect();
-                self.scan_stale(j.sgen, &all)
+                self.scan_see("loudness", j.sgen, &all)
             }
         }
     }
@@ -14762,5 +14758,38 @@ mod striasourcekept_tests {
         assert_eq!(f.state.source, None);
         assert_eq!(f.last_error.as_deref(), Some("sourcemon: no such source"));
         assert_eq!((f.state.timeline.clone(), f.dirty()), (tl, false));
+    }
+}
+
+// ---- STRIASTALEWITNESS (LEDGER SR9209): the last ended scan's stale verdict for the witness; the export asks the one rule (named tail block) ----
+// SR9168's stale clause on a normalize or loudness line reached the witness only inside its `"errors"` text, and SR9116 /
+// SR9132's `export_stale` repeated the generation compare inline instead of asking SR9079's `sources_stale`. RULES:
+// * EXPORT: `export_stale` asks `sources_stale(Some(s), sgen)` per reloaded entry (one entry per source): one rule, three
+//   callers (export, normalize, loudness). Its clause, order and range filter are unchanged.
+// * SCAN: `scan_reels` is the one walk (the reels a reading at `sgen` over `reads` names); `scan_stale` builds its clause
+//   from it, and `scan_see` (called at both joins where `scan_stale` was) records `(kind, reels)` on `NormalizeScan.seen`
+//   on every joined outcome; empty reels: fresh. Read through `scan_seen`; stria-view prints its own `"scan"` object.
+// No lock: face-thread fields. An unserved (synchronous) normalize has no clone and no join: nothing is recorded.
+
+impl Face {
+    /// STRIASTALEWITNESS (LEDGER SR9209): the reels among `reads` that reloaded after `sgen` (SR9079's
+    /// [`Face::sources_stale`], the one rule), in `reads` order.
+    fn scan_reels(&self, sgen: u64, reads: &[timeline_core::SourceId]) -> Vec<String> {
+        reads
+            .iter()
+            .filter(|s| self.sources_stale(Some(**s), sgen))
+            .map(|s| self.state.timeline.source(*s).map(|x| x.reel.clone()).unwrap_or_else(|| format!("{s:?}")))
+            .collect()
+    }
+    /// STRIASTALEWITNESS (LEDGER SR9209): record the joined scan `kind`'s stale reels, then its clause ([`Face::scan_stale`]).
+    fn scan_see(&mut self, kind: &'static str, sgen: u64, reads: &[timeline_core::SourceId]) -> Option<String> {
+        let reels = self.scan_reels(sgen, reads);
+        self.scan.seen = Some((kind, reels));
+        self.scan_stale(sgen, reads)
+    }
+    /// STRIASTALEWITNESS (LEDGER SR9209): `None` before any scan was joined; else the last joined scan's kind
+    /// (`normalize` / `loudness`) and the reels it read that reloaded after its clone (empty: fresh).
+    pub fn scan_seen(&self) -> Option<(&'static str, &[String])> {
+        self.scan.seen.as_ref().map(|(k, r)| (*k, r.as_slice()))
     }
 }
