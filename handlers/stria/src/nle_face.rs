@@ -441,7 +441,7 @@ impl Face {
     fn release(&mut self, x: f64, y: f64) -> bool {
         self.pointer = Some((x, y));
         let Some(mut d) = self.drag.take() else { return self.click(x, y) };
-        d.update(&self.state, x, y);
+        d.update(&self.state, x, y); self.note = None; // STRIADRAGLIVE (SR9491): the live line goes; a commit's note replaces it (file tail)
         if !d.moved() {
             return if d.additive { true } else { self.click(x, y) };
         }
@@ -468,7 +468,7 @@ impl Face {
             let t = d.origin_tick + d.delta;
             self.state.seek(t);
         }
-        changed
+        if changed { self.drag_live(); } changed // STRIADRAGLIVE (SR9491): a drag that changed on this move words what its release would do (file tail)
     }
     /// The wheel: one zoom step per [`WHEEL_STEP`] (up zooms in), about the pointer.
     fn scroll(&mut self, dy: f64) -> bool {
@@ -3231,11 +3231,7 @@ fn move_note_label(tl: &Timeline, t: usize) -> Option<String> {
 impl Face {
     /// STRIAMOVENOTEDRAG: the note for the committed drag `d`; see the block comment.
     fn drag_move_note(&mut self, d: &Drag) {
-        if d.kind != DragKind::Move || d.to_track == d.track {
-            return self.drag_note(d); // STRIADRAGNOTE (SR9466): every other finished drag's note (file tail)
-        }
-        self.last_error = None; self.drag_noted = true; // STRIADRAGNOTE (SR9466): the trailing click spares this note (file tail)
-        self.note = Some(move_note("move", &self.state.timeline, &self.state.set));
+        self.drag_note(d) // STRIADRAGNOTE (SR9466) / STRIADRAGLIVE (SR9491): every finished drag's note through the one `drag_note_text` (file tail)
     }
 }
 
@@ -3249,27 +3245,32 @@ impl Face {
 // message resets the flag and an input clears the note as before.
 
 impl Face {
-    /// STRIADRAGNOTE: the note for the committed drag `d` that `drag_move_note` does not word; see the block comment.
+    /// STRIADRAGNOTE: the note for the committed drag `d` (every kind, through [`Face::drag_note_text`]); see the block comment.
     fn drag_note(&mut self, d: &Drag) {
-        let reel = self.state.selected().map(|c| self.state.timeline.source(c.src).map_or_else(|| c.src.0.to_string(), |x| x.reel.clone()));
-        let note = match (d.kind, reel) {
+        let Some(note) = self.drag_note_text(&self.state, d) else { return };
+        self.last_error = None;
+        self.drag_noted = true;
+        self.note = Some(note);
+    }
+    /// STRIADRAGNOTE / STRIADRAGLIVE (SR9491): THE wording of drag `d` read from `st`, the state AFTER that drag's commit:
+    /// the committed state for the finished note, `Drag::shown`'s scratch commit for the live line; `None`: no note.
+    fn drag_note_text(&self, st: &EditorState, d: &Drag) -> Option<String> {
+        if d.kind == DragKind::Move && d.to_track != d.track {
+            return Some(move_note("move", &st.timeline, &st.set));
+        }
+        let reel = st.selected().map(|c| st.timeline.source(c.src).map_or_else(|| c.src.0.to_string(), |x| x.reel.clone()));
+        Some(match (d.kind, reel) {
             (DragKind::Move, _) => {
-                let n = self.state.set.len().max(1);
+                let n = st.set.len().max(1);
                 format!("move: {n} clip{} by {}", if n == 1 { "" } else { "s" }, self.drag_note_len(d.delta, true))
             }
             (DragKind::TrimIn, Some(r)) => format!("trim: {r} in by {}", self.drag_note_len(d.delta, true)),
             (DragKind::TrimOut, Some(r)) => format!("trim: {r} out by {}", self.drag_note_len(d.delta, true)),
             (DragKind::Slip, Some(r)) => format!("slip: {r} by {}", self.drag_note_len(d.delta, true)),
             (DragKind::Slide, Some(r)) => format!("slide: {r} by {}", self.drag_note_len(d.delta, true)),
-            (DragKind::TransitionIn | DragKind::TransitionOut, _) => match self.state.selected_transition() {
-                Some(x) => format!("transition: {} long", self.drag_note_len(x.dur, false)),
-                None => return,
-            },
-            _ => return,
-        };
-        self.last_error = None;
-        self.drag_noted = true;
-        self.note = Some(note);
+            (DragKind::TransitionIn | DragKind::TransitionOut, _) => format!("transition: {} long", self.drag_note_len(st.selected_transition()?.dur, false)),
+            _ => return None,
+        })
     }
     /// The face's timecode-or-tick rule (`HH:MM:SS:FF`, the tick count when the rate is not an integer fps) on `|t|`,
     /// `+` / `-` first when `signed`. The fold swap: `timeline_core::editor::jump_tc` (STRIAJUMPTCONE SR9319).
@@ -3308,5 +3309,43 @@ mod striadragnote_tests {
         assert_eq!(face.note.as_deref(), Some("transition: 00:00:00:07 long"));
         face.on(&SMessage::BrowserClick(134.0, 113.0, 0));
         assert_eq!(face.note.as_deref(), Some("transition: 00:00:00:07 long"), "the trailing click keeps it");
+    }
+}
+
+// ---- STRIADRAGLIVE (LEDGER SR9491): the live drag line (named tail block) ----
+// NLE-DRAG-NOTE-LIVE. While a drag is live the message row says what the release would do, in the finished note's words
+// (STRIADRAGNOTE's ONE `drag_note_text`) with ` ..` after them: `Face::hover` calls `drag_live` when the drag changed on
+// that move, and it words the drag from `Drag::shown` (the scratch commit the painter previews), so a move onto another
+// row reads `move: 2 clips to V2 ..`. A drag that has not moved, would refuse, or is a marquee or a scrub shows nothing. A
+// pointer move never clears the note (`clear_note`); Escape / cancel / a press clear it as inputs; the release clears it
+// before the commit's note is written, so a refusal leaves only its `drag: <EditError>` line.
+
+impl Face {
+    /// STRIADRAGLIVE: the live line for the live drag; see the block comment.
+    fn drag_live(&mut self) {
+        let Some(d) = self.drag else { return };
+        self.note = d.shown(&self.state).and_then(|st| self.drag_note_text(&st, &d)).map(|n| format!("{n} .."));
+    }
+}
+
+#[cfg(test)]
+mod striadraglive_tests {
+    use super::*;
+    use timeline_core::TransitionKind;
+
+    /// STRIADRAGNOTE's transition fixture: the right edge dragged +24 px (3 ticks) reads `transition: 00:00:00:07 long ..`
+    /// while the button is held (nothing committed), and the release leaves `transition: 00:00:00:07 long`.
+    #[test]
+    fn striadraglive_transition_edge_live_line() {
+        let (tl, src) = synth_fixture();
+        let tl = tl.add_transition(0, 10, TransitionKind::Dissolve, 4).unwrap();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        face.on(&SMessage::BrowserButton { down: true, x: 110.0, y: 113.0, mods: 0, surface: 0 });
+        assert_eq!(face.note, None, "a drag that has not moved shows nothing");
+        face.on(&SMessage::BrowserMouseMove(134.0, 113.0, 0));
+        assert_eq!(face.note.as_deref(), Some("transition: 00:00:00:07 long .."));
+        assert_eq!((face.state.selected_transition().map(|x| x.dur), face.state.undo_depth()), (Some(4), 0), "nothing committed yet");
+        face.on(&SMessage::BrowserButton { down: false, x: 134.0, y: 113.0, mods: 0, surface: 0 });
+        assert_eq!(face.note.as_deref(), Some("transition: 00:00:00:07 long"));
     }
 }
