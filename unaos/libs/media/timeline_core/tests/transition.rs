@@ -1353,4 +1353,32 @@ fn striamovesetcarry_the_editor_moves_a_transitioned_set() {
     assert_eq!(here.timeline.tracks[0].clips.iter().map(|c| c.at).collect::<Vec<_>>(), vec![10, 30, 50]);
     assert_eq!(here.undo_depth(), 1);
     println!("striamovesetcarry: nudge+ on three clips one step; {{B,C}} refused Transition; move-here lands at 10");
+// ---- STRIATRANSITIONSTEPMORE (LEDGER SR9310): transition-first / transition-last select the edges of the order (named tail block) ----
+
+/// `three()` plus a second video track with a dissolve at 20 (the parent's timeline): `transition-first` selects the
+/// (tick, track)-first one and `transition-last` the last, each with the playhead on its cut and the clips deselected; no
+/// undo step, the timeline unchanged; a timeline with none refuses both by name.
+#[test]
+fn striatransitionstepmore_first_last_select_the_edges() {
+    use timeline_core::editor::EditorState;
+    let mut tl = three();
+    tl.add_track(Kind::Video);
+    tl.tracks[1].clips = vec![Clip::new(SourceId(0), 0, 20, 0), Clip::new(SourceId(1), 0, 20, 20)];
+    let tl = tl.add_transition(1, 20, TransitionKind::Dissolve, 5).unwrap();
+    let mut st = EditorState::new(tl.clone());
+    st.select(0, 0).unwrap();
+    assert_eq!(st.verb("transition-last"), Some(Ok(())));
+    assert_eq!((st.transition, st.playhead), (Some((0, 1)), 40));
+    assert_eq!((st.selection, st.set.len()), (None, 0), "the clips are deselected");
+    assert_eq!(st.verb("transition-first"), Some(Ok(())));
+    assert_eq!((st.transition, st.playhead), (Some((0, 0)), 20));
+    assert_eq!(st.verb("transition-first"), Some(Ok(())), "again: the same pick");
+    assert_eq!((st.transition, st.playhead), (Some((0, 0)), 20));
+    assert_eq!((st.undo_depth(), &st.timeline), (0, &tl));
+    let mut bare = EditorState::new(cuts());
+    bare.seek(7);
+    for w in ["transition-first", "transition-last"] {
+        assert_eq!(bare.verb(w), Some(Err(EditError::NoTransition)), "{w}");
+    }
+    assert_eq!((bare.transition, bare.playhead, bare.undo_depth()), (None, 7, 0));
 }

@@ -22542,4 +22542,66 @@ fn striasourceused_face_note() {
     assert!(face.verb("used"));
     assert_eq!(face.last_error.take().as_deref(), Some("used: no clip selected"));
     println!("striasourceused: used -> 2, used all -> 4 clips of A");
+// ---- STRIATRANSITIONSTEPMORE (LEDGER SR9310): the `transitions` note, the edge words' note, the Alt+Page chords (named tail block) ----
+
+/// synth_fixture with a dissolve at 10 and a W001 from black at 25 on V1.
+fn striatransitionstepmore_face() -> Face {
+    let (tl0, src) = synth_fixture();
+    let tl = tl0.add_transition(0, 10, timeline_core::TransitionKind::Dissolve, 5).unwrap();
+    let tl = tl.add_transition_from_black(0, 25, timeline_core::TransitionKind::Wipe(timeline_core::WipeDir::LeftToRight), 5).unwrap();
+    Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false)
+}
+
+/// `transitions` is the VERBS word before `help`; its note counts the transitions and their kinds (D first), with none
+/// `transitions: none`; it neither pushes undo, dirties, selects nor moves the playhead. `transition-last` / `transition-first`
+/// write the step note for the edge they select.
+#[test]
+fn striatransitionstepmore_transitions_note_counts_kinds() {
+    assert_eq!(&VERBS[VERBS.len() - 2..], &["transitions", "help"]);
+    let mut face = striatransitionstepmore_face();
+    let (d0, ph0) = (face.state.undo_depth(), face.state.playhead);
+    assert!(face.verb("transitions"));
+    assert_eq!(face.last_error.take(), None);
+    assert_eq!(face.note.as_deref(), Some("transitions: 2 (1 D, 1 W001)"));
+    assert_eq!((face.state.undo_depth(), face.state.playhead, face.state.transition), (d0, ph0, None));
+    assert!(!face.dirty());
+    assert!(face.verb("transition-last"));
+    assert_eq!(face.last_error.take(), None);
+    assert_eq!((face.state.transition, face.state.playhead), (Some((0, 1)), 25));
+    assert_eq!(face.note.as_deref(), Some("transition: W001 from black 00:00:00:05 (5 ticks) on V1"));
+    assert!(face.verb("transition-first"));
+    assert_eq!((face.state.transition, face.state.playhead), (Some((0, 0)), 10));
+    assert_eq!(face.note.as_deref(), Some("transition: D 00:00:00:05 (5 ticks) on V1"));
+    assert_eq!(face.state.undo_depth(), d0);
+    assert!(!face.dirty());
+    let (tl1, src1) = synth_fixture();
+    let mut bare = Face::new(EditorState::new(tl1), src1, (320, 160), PixelOrder::Rgba, false);
+    assert!(bare.verb("transitions"));
+    assert_eq!((bare.last_error.take(), bare.note.as_deref()), (None, Some("transitions: none")));
+    assert!(bare.verb("transition-first"));
+    assert_eq!(bare.last_error.take().as_deref(), Some("transition-first: no transition on the timeline"));
+    println!("striatransitionstepmore: {}", face.transitions_line());
+}
+
+/// GTK's `Alt+Page_Down` / `Alt+Page_Up` (BrowserKey) step the transition selection through the VERBS words; as text they
+/// are not taken; the help has a row for each with its phrase.
+#[test]
+fn striatransitionstepmore_alt_page_chords_step() {
+    let mut face = striatransitionstepmore_face();
+    assert!(face.on(&bandy::SMessage::BrowserKey("Alt+Page_Down".into())));
+    assert_eq!((face.state.transition, face.state.playhead), (Some((0, 0)), 10));
+    assert!(face.on(&bandy::SMessage::BrowserKey("Alt+Page_Down".into())));
+    assert_eq!((face.state.transition, face.state.playhead), (Some((0, 1)), 25));
+    assert!(face.on(&bandy::SMessage::BrowserKey("Alt+Page_Up".into())));
+    assert_eq!((face.state.transition, face.state.playhead), (Some((0, 0)), 10));
+    assert_eq!(face.last_error.take(), None);
+    assert!(!face.on(&bandy::SMessage::BrowserText("Alt+Page_Up".into())), "a named key is BrowserKey only");
+    let rows = help_rows();
+    for (k, a) in [("Alt+Page_Down", "transition-next"), ("Alt+Page_Up", "transition-prev")] {
+        assert!(KEYS.contains(&(k, a)), "{k}");
+        assert!(VERBS.contains(&a), "{a}");
+        assert!(rows.iter().any(|(keys, p)| *p == help_phrase(a) && keys.split(" / ").any(|x| x == k)), "{k} {a}");
+        assert_ne!(help_phrase(a), a, "{a} has a phrase");
+    }
+    println!("striatransitionstepmore: Alt+Page_Down / Alt+Page_Up step the transitions");
 }
