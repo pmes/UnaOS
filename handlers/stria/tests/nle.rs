@@ -17291,4 +17291,20 @@ fn striaentryargs_tab_completes_policy_and_ease() {
     assert_eq!(face.entry(), Some("goto"));
     assert_eq!(face.state.undo_depth(), 0, "completion commits nothing");
     println!("striaentryargs: {} policies cycle, {} `i` eases cycle, first word still over VERBS", pol.len(), ease.len());
+
+// ---- STRIAKBANDREFUSAL (LEDGER SR9156): the face's refusal text is timeline_core's refusal_note (named tail block) ----
+
+/// With nothing selected, `size` and `delete` are refused and the face's message row reads
+/// `timeline_core::editor::refusal_note`, the one text the kernel Player's band shows for the same key.
+#[test]
+fn striakbandrefusal_face_refusal_is_refusal_note() {
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    for w in ["size", "delete"] {
+        assert!(face.verb(w), "{w}");
+        assert_eq!(face.last_error.take(), Some(timeline_core::editor::refusal_note(w, &EditError::NoClip)), "{w}");
+    }
+    assert!(face.verb("size"));
+    assert_eq!(face.last_error.take().as_deref(), Some("size: no such clip"));
+    println!("striakbandrefusal: size / delete refused -> message row == editor::refusal_note");
 }

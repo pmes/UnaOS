@@ -6600,5 +6600,44 @@ mod striakhelptransport_tests {
         assert_eq!(help_phrase("play"), "play / pause");
         assert_eq!(help_phrase("seek-"), "seek back a step");
         assert_eq!(help_phrase("seek+"), "seek forward a step");
+
+// ---- STRIAKBANDREFUSAL (LEDGER SR9156): the refused word's note both faces show (named tail block) ----
+// [`refusal_note`] is the ONE text of a refused word, `<word>: <EditError>`: the host face's message row (stria nle_face.rs
+// `verb`, `key`, `transition_verb`, `mark_verb`, `laid_verb`, `target_verb`) and the kernel Player's band note (vplay.rs
+// `edit_refused`; its serial refused line keeps its own shape) both call it.
+
+/// The note both faces show for a refused `verb` (as the face spelled it): `<verb>: <why>`.
+pub fn refusal_note(verb: &str, e: &EditError) -> alloc::string::String {
+    alloc::format!("{verb}: {e}")
+}
+
+#[cfg(test)]
+mod striakbandrefusal_tests {
+    use super::*;
+    use crate::Kind;
+
+    /// The note is the word, a colon and the EditError's text.
+    #[test]
+    fn striakbandrefusal_note_is_word_colon_why() {
+        assert_eq!(refusal_note("split", &EditError::NoClip), "split: no such clip");
+        assert_eq!(refusal_note("[", &EditError::NoClip), "[: no such clip");
+        assert_eq!(refusal_note("size", &EditError::Policy), "size: no such size policy (letterbox, fill, stretch, adopt)");
+    }
+
+    /// A word the editor refuses notes `<word>: <its EditError>`.
+    #[test]
+    fn striakbandrefusal_note_of_a_refused_verb() {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        tl.add_track(Kind::Video);
+        tl.tracks[0].clips = alloc::vec![Clip::new(a, 0, 10, 0)];
+        let mut st = EditorState::new(tl);
+        st.deselect();
+        for w in ["size", "delete"] {
+            match st.verb(w) {
+                Some(Err(e)) => assert_eq!(refusal_note(w, &e), alloc::format!("{w}: {e}"), "{w}"),
+                other => panic!("{w}: {other:?}"),
+            }
+        }
     }
 }

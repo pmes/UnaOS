@@ -2094,7 +2094,7 @@ pub fn edit_key(path: &str, b: u8, ms: u64) -> Option<u64> {
                 return None;
             }
             Some(Err(why)) => {
-                edit_say(alloc::format!("edit {} at={} refused ({})", verb, at, why)); // STRIAKBANDNOTES (SR9127): the line on the band's note too (file tail)
+                edit_refused(verb, at, why); // STRIAKBANDNOTES (SR9127): the line on the band's note too; STRIAKBANDREFUSAL (SR9156): the band's note is the host's refusal text (file tail)
                 return None;
             }
             None => return None,
@@ -4978,4 +4978,19 @@ fn drag_note_say(note: Option<String>) {
     if let Some(n) = note {
         serial_println!("[nle] note {}", n);
     }
+// ---- STRIAKBANDREFUSAL (LEDGER SR9156): a refused key's band note is timeline_core's refusal_note (named tail block) ----
+// [`edit_key`]'s refused arm calls [`edit_refused`]: the serial line keeps its shape (`[nle] edit <verb> at=<tick> refused
+// (<why>)`, byte for byte), and the band's note is timeline_core `editor::refusal_note(verb, &why)`, the host face's message
+// row text for the same word (`<word>: <EditError>`; every Player key names the host's own word). It is SR9127's `edit_say`
+// split in two (the serial text and the note differ here), through the same `band_note_store` and `BAND_DIRTY`. Lock order:
+// `EDIT` then `BAND_NOTE`, as before. Answers SR9140's owed NLE-KERNEL-BAND-NOTES-REFUSALTEXT. Owed:
+// NLE-KERNEL-BAND-NOTES-DRAGREFUSAL (a refused band drag's note as the host's `drag: <why>`), NLE-KERNEL-BAND-NOTES-UNCHANGED
+// (the host shows nothing for a word that changes nothing; the band still shows `edit <verb> at=<tick> unchanged`).
+
+/// A refused editing key: the serial refused line as before, the band's note the host's refusal text, the band marked for
+/// the pass's repaint (a paused Player shows it).
+fn edit_refused(verb: &str, at: i64, why: timeline_core::EditError) {
+    serial_println!("[nle] edit {} at={} refused ({})", verb, at, why);
+    band_note_store(timeline_core::editor::refusal_note(verb, &why));
+    BAND_DIRTY.store(true, Ordering::Release);
 }
