@@ -17107,21 +17107,21 @@ impl Face {
 pub const AROUND_MAX_SECS: i64 = 30;
 
 /// STRIAPLAYAROUNDLEN: `None` when `v` is not the `play-around` word; the seconds either side (the bare word: `AROUND_SECS`);
-/// or the refusal line for a bad length. STRIAPLAYAROUNDASYM (SR9414): the pair (pre, post); `<pre> <post>` each 0 to 30, not both 0.
+/// or the refusal line for a bad length. STRIAPLAYAROUNDASYM (SR9414): the pair (pre, post); `<pre> <post>` each 0 to 30, not both 0. STRIAPLAYAROUNDFRAC (SR9426): in TENTHS of a second.
 fn around_len(v: &str) -> Option<Result<(i64, i64), String>> {
     let mut words = v.split_whitespace();
     if words.next() != Some("play-around") {
         return None;
     }
     let rest: Vec<&str> = words.collect();
-    let secs = |n: &str, lo: i64| -> Option<i64> { if n.is_empty() || !n.bytes().all(|b| b.is_ascii_digit()) { return None; } n.parse::<i64>().ok().filter(|s| (lo..=AROUND_MAX_SECS).contains(s)) }; // STRIAPLAYAROUNDASYM (SR9414): the one digit test, both forms
+    let secs = |n: &str, lo: i64| -> Option<i64> { let (i, f) = n.split_once('.').unwrap_or((n, "0")); if i.is_empty() || i.len() > 4 || f.len() != 1 || !i.bytes().chain(f.bytes()).all(|b| b.is_ascii_digit()) { return None; } Some(i.parse::<i64>().ok()? * 10 + f.parse::<i64>().ok()?).filter(|s| (lo..=AROUND_MAX_SECS * 10).contains(s)) }; // STRIAPLAYAROUNDFRAC (SR9426): `<digits>` or `<digits>.<one digit>` in tenths, integer math; STRIAPLAYAROUNDASYM (SR9414): the one digit test, both forms
     let ok = match rest.as_slice() {
-        [] => return Some(Ok((AROUND_SECS, AROUND_SECS))),
+        [] => return Some(Ok((AROUND_SECS * 10, AROUND_SECS * 10))), // STRIAPLAYAROUNDFRAC (SR9426): in tenths
         [n] => secs(*n, 1).map(|s| (s, s)),
         [a, b] => secs(*a, 0).zip(secs(*b, 0)).filter(|&(p, q)| p + q > 0), // STRIAPLAYAROUNDASYM (SR9414): `<pre> <post>`
         _ => None,
     };
-    Some(ok.ok_or_else(|| format!("play-around: {} is not 1 to {AROUND_MAX_SECS} seconds, or a pre-roll and post-roll of 0 to {AROUND_MAX_SECS} (not both 0)", rest.join(" "))))
+    Some(ok.ok_or_else(|| format!("play-around: {} is not 0.1 to {AROUND_MAX_SECS} seconds (tenths at most), or a pre-roll and post-roll of 0 to {AROUND_MAX_SECS} (not both 0)", rest.join(" "))))
 }
 // ---- STRIAROWSKEYS (LEDGER SR9399): the first-shown-row chords (named tail block) ----
 // GTK's `Alt+Shift+Page_Up` / `Alt+Shift+Page_Down` (KEYS; GDK names the Page keys the same under Shift) send SR9356's
@@ -17560,4 +17560,20 @@ fn move_note(word: &str, tl: &Timeline, set: &[(usize, usize)]) -> String {
 fn move_note_label(tl: &Timeline, t: usize) -> Option<String> {
     let k = if tl.tracks.get(t)?.kind == Kind::Video { "V" } else { "A" };
     Some(format!("{k}{}", tl.track_number(t)?))
+// ---- STRIAPLAYAROUNDFRAC (LEDGER SR9426): play-around in tenths of a second (named tail block) ----
+// `play-around 0.5` / `play-around 1.5 0`: the parent `around_len` reads `<digits>` or `<digits>.<one digit>` as tenths
+// (integer math, no float; 0.1 to 30 for one number, 0 to 30 each for the pair, not both 0) and `around_word`'s scale line
+// converts tenths to ticks here: the nearest tick, a half tick rounding up (`(tenths * fps + 5) / 10`). A length that comes
+// to no tick on both sides refuses as `play-around: <arg> rounds to no frame either side at <fps> fps` and starts nothing.
+// Owed: NLE-PLAY-AROUND-FRAC-HUNDREDTHS, NLE-PLAY-AROUND-FRAC-NTSC.
+
+/// STRIAPLAYAROUNDFRAC (SR9426): tenths of a second to ticks at `fps`, to the nearest tick with a half up.
+fn around_ticks(tenths: i64, fps: u32) -> i64 {
+    (tenths * fps as i64 + 5) / 10
+}
+
+/// STRIAPLAYAROUNDFRAC (SR9426): the refusal for a length under one frame on both sides.
+fn around_short(v: &str, fps: u32) -> String {
+    let arg = v.split_whitespace().skip(1).collect::<Vec<_>>().join(" ");
+    format!("play-around: {arg} rounds to no frame either side at {fps} fps")
 }

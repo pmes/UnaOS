@@ -6940,7 +6940,7 @@ mod striaplayaroundlen_tests {
         assert!(drive(&mut face, "tick:100").is_empty());
         assert_eq!((face.playing, face.state.playhead, face.around()), (false, 30, None));
         let errors = drive(&mut face, "play-around:31");
-        assert_eq!(errors, vec!["play-around: 31 is not 1 to 30 seconds, or a pre-roll and post-roll of 0 to 30 (not both 0)".to_string()]); // STRIAPLAYAROUNDASYM (SR9414): the widened refusal
+        assert_eq!(errors, vec!["play-around: 31 is not 0.1 to 30 seconds (tenths at most), or a pre-roll and post-roll of 0 to 30 (not both 0)".to_string()]); // STRIAPLAYAROUNDFRAC (SR9426): the tenths refusal; STRIAPLAYAROUNDASYM (SR9414): the widened refusal
         assert_eq!((face.playing, face.state.playhead, face.around()), (false, 30, None));
         println!("striaplayaroundlen: play-around:1 played 5..35 and came back to 30; play-around:31 refused");
     }
@@ -7234,5 +7234,26 @@ mod striawitnessemptypaste_tests {
         assert_eq!(v1.last().map(|c| (c.src_in, c.src_out, c.at)), Some((0, 10, 35)));
         assert_eq!(face.state.undo_depth(), 1);
         println!("striawitnessemptypaste witness: emptykey:Ctrl+v -> nothing; emptykey:Ctrl+c copies");
+    }
+}
+
+// ---- STRIAPLAYAROUNDFRAC (LEDGER SR9426): `--do play-around:<tenths>` (named tail block) ----
+#[cfg(test)]
+mod striaplayaroundfrac_tests {
+    use super::*;
+
+    /// `--do ruler:30,play-around:0.4` (a dot inside the argument; the token splits on `:` only) plays 0.4 s (10 ticks)
+    /// before the playhead and after it (20 .. 35, clamped at the end) and comes back to 30.
+    #[test]
+    fn striaplayaroundfrac_do_token_carries_tenths() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let errors = drive(&mut face, "ruler:30,play-around:0.4");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.message_text().as_deref(), Some("play-around: 00:00:00:20 .. 00:00:01:10"));
+        assert_eq!((face.playing, face.around()), (true, Some((35, 30))));
+        assert!(drive(&mut face, "tick:100").is_empty());
+        assert_eq!((face.playing, face.state.playhead, face.around()), (false, 30, None));
+        println!("striaplayaroundfrac: play-around:0.4 played 20..35 and came back to 30");
     }
 }
