@@ -1065,7 +1065,7 @@ mod striaselectherekind_tests {
         assert_eq!(f.note.as_deref(), Some("select-here audio: 1 clip selected"));
         assert_eq!((f.state.selection, f.state.set.clone()), (Some((1, 0)), vec![(1, 0)]));
         assert_eq!((f.state.playhead, f.state.undo_depth(), f.dirty()), (0, 0, false), "a view word");
-        assert_eq!(drive(&mut f, "select-here:up"), vec![String::from("select-here: 'up' is not add, video or audio")]);
+        assert_eq!(drive(&mut f, "select-here:up"), vec![String::from("select-here: 'up' is not add, toggle, video or audio")]);
     }
 }
 
@@ -1130,5 +1130,29 @@ mod striaselecthereadd_tests {
         assert_eq!((f.state.selection, f.state.set.clone()), (Some((0, 0)), vec![(0, 0), (1, 0)]));
         assert_eq!((f.state.playhead, f.state.undo_depth(), f.dirty()), (0, 0, false), "a view word");
         assert_eq!(drive(&mut f, "select-here:add"), vec![String::from("select-here add: every clip under the playhead is already selected")]);
+    }
+}
+
+// ---- STRIASELECTHERETOGGLE (LEDGER SR9566): `select-here:toggle[:video|audio]` through `--do` (named tail block) ----
+#[cfg(test)]
+mod striaselectheretoggle_tests {
+    use super::*;
+
+    /// `--do select-here:toggle:video` adds the V1 clip under the playhead; `select-here:toggle` then adds A1 and drops
+    /// V1; no error, no undo step, not dirty; an unknown argument names all four words.
+    #[test]
+    fn striaselectheretoggle_token() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let errors = drive(&mut f, "select-here:toggle:video");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(f.note.as_deref(), Some("select-here toggle video: 1 clip added, 0 clips dropped, 1 selected"));
+        assert_eq!((f.state.selection, f.state.set.clone()), (Some((0, 0)), vec![(0, 0)]));
+        let errors = drive(&mut f, "select-here:toggle");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(f.note.as_deref(), Some("select-here toggle: 1 clip added, 1 clip dropped, 1 selected"));
+        assert_eq!((f.state.selection, f.state.set.clone()), (Some((1, 0)), vec![(1, 0)]));
+        assert_eq!((f.state.playhead, f.state.undo_depth(), f.dirty()), (0, 0, false), "a view word");
+        assert_eq!(drive(&mut f, "select-here:toggle:up"), vec![String::from("select-here: 'up' is not add, toggle, video or audio")]);
     }
 }

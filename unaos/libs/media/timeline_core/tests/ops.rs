@@ -844,7 +844,55 @@ fn striaselecthereadd_adds_and_keeps_primary() {
     st.seek(25);
     assert_eq!(st.verb("select-here add"), Some(Err(EditError::NoClip)), "no clip under the playhead");
     assert_eq!(st.set.len(), 3, "every refusal keeps the selection");
-    assert_eq!(EditorState::select_here_add_arg(" video add "), ("video", true));
-    assert_eq!(EditorState::select_here_add_arg("audio"), ("audio", false));
+    assert_eq!(EditorState::select_here_add_arg(" video add "), ("video", timeline_core::editor::HereMode::Add));
+    assert_eq!(EditorState::select_here_add_arg("audio"), ("audio", timeline_core::editor::HereMode::Pick));
     assert_eq!((&st.timeline, st.undo_depth()), (&doc, 0), "a selection word: no edit, no step");
+}
+
+// ---- STRIASELECTHERETOGGLE (LEDGER SR9566): `select-here toggle [video|audio]`, the picks under the playhead flipped (named tail block) ----
+
+#[test]
+fn striaselectheretoggle_flips_under_playhead() {
+    use timeline_core::editor::HereMode;
+    let (mut tl, a, b) = base();
+    let v2 = tl.add_track(Kind::Video);
+    tl.tracks[1].clips = vec![Clip::new(b, 0, 5, 0), Clip::new(b, 0, 5, 30)];
+    tl.tracks[v2].clips = vec![Clip::new(a, 0, 5, 0)];
+    tl.validate().unwrap();
+    let mut st = EditorState::new(tl);
+    let doc = st.timeline.clone();
+    st.seek(2);
+    st.select(0, 0).unwrap();
+    assert_eq!(st.verb("select-here toggle"), Some(Ok(())));
+    assert_eq!((st.selection, st.set.clone()), (Some((1, 0)), vec![(1, 0), (v2, 0)]), "V1 dropped, A1 and V2 added");
+    assert_eq!(st.verb("select-here toggle video"), Some(Ok(())));
+    assert_eq!((st.selection, st.set.clone()), (Some((0, 0)), vec![(0, 0), (1, 0)]), "V2 dropped, V1 added, A1 kept");
+    assert_eq!(st.verb("select-here audio toggle"), Some(Ok(())));
+    assert_eq!((st.selection, st.set.clone()), (Some((0, 0)), vec![(0, 0)]), "A1 dropped by kind");
+    assert_eq!(st.verb("select-here"), Some(Ok(())));
+    assert_eq!(st.verb("select-here toggle"), Some(Ok(())));
+    assert_eq!((st.selection, st.set.clone()), (None, Vec::new()), "every pick dropped: the one deselect");
+    st.seek(25);
+    st.select(0, 1).unwrap();
+    assert_eq!(st.verb("select-here toggle"), Some(Err(EditError::NoClip)), "no clip under the playhead");
+    assert_eq!(st.verb("select-here add toggle"), Some(Err(EditError::NotKind)));
+    assert_eq!(st.verb("select-here toggle add"), Some(Err(EditError::NotKind)));
+    assert_eq!(st.verb("select-here toggle up"), Some(Err(EditError::NotKind)));
+    assert_eq!((st.selection, st.set.clone()), (Some((0, 1)), vec![(0, 1)]), "every refusal keeps the selection");
+    assert_eq!(EditorState::select_here_add_arg(" toggle "), ("", HereMode::Toggle));
+    assert_eq!(EditorState::select_here_add_arg("video toggle"), ("video", HereMode::Toggle));
+    assert_eq!(EditorState::select_here_add_arg("toggle audio"), ("audio", HereMode::Toggle));
+    assert_eq!((&st.timeline, st.undo_depth()), (&doc, 0), "a selection word: no edit, no step");
+    // A linked V1 / A1 pair: an added pick brings its mates, and a selected pick stays dropped even when it is the mate
+    // of an added one (add first, then drop).
+    let linked = doc.set_group(&[(0, 0), (1, 0)], doc.next_group()).unwrap();
+    let mut st = EditorState::new(linked);
+    st.seek(2);
+    assert_eq!(st.verb("select-here toggle audio"), Some(Ok(())));
+    assert_eq!((st.selection, st.set.clone()), (Some((0, 0)), vec![(0, 0), (1, 0)]), "A1 added, its V1 mate with it");
+    st.set = vec![(0, 0)];
+    st.selection = Some((0, 0));
+    assert_eq!(st.verb("select-here toggle"), Some(Ok(())));
+    assert_eq!((st.selection, st.set.clone()), (Some((1, 0)), vec![(1, 0), (v2, 0)]), "V1 dropped though A1's mate");
+    assert_eq!(st.undo_depth(), 0);
 }

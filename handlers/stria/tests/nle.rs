@@ -3890,7 +3890,7 @@ fn striaselectherekind_face_word() {
     assert_eq!(face.last_error.take().as_deref(), Some("select-here video: no video clip under the playhead"));
     assert_eq!((face.state.selection, face.state.set.clone()), (Some((1, 1)), vec![(1, 1)]), "the selection kept");
     assert!(face.verb("select-here up"));
-    assert_eq!(face.last_error.take().as_deref(), Some("select-here: 'up' is not add, video or audio"));
+    assert_eq!(face.last_error.take().as_deref(), Some("select-here: 'up' is not add, toggle, video or audio"));
     assert_eq!((face.state.playhead, face.state.undo_depth(), face.dirty()), (22, 0, false), "a view word: no step, not dirty");
     println!("striaselectherekind: set {:?}", face.state.set);
 }
@@ -3962,8 +3962,35 @@ fn striaselecthereadd_face_word() {
     assert!(face.verb("select-here add"));
     assert_eq!(face.last_error.take().as_deref(), Some("select-here add: no clip under the playhead"));
     assert!(face.verb("select-here add up"));
-    assert_eq!(face.last_error.take().as_deref(), Some("select-here: 'up' is not add, video or audio"));
+    assert_eq!(face.last_error.take().as_deref(), Some("select-here: 'up' is not add, toggle, video or audio"));
     assert_eq!(face.state.set.len(), 3, "every refusal keeps the selection");
     assert_eq!((face.state.playhead, face.state.undo_depth(), face.dirty()), (22, 0, false), "a view word: no step, not dirty");
     println!("striaselecthereadd: set {:?}", face.state.set);
+}
+
+// ---- STRIASELECTHERETOGGLE (LEDGER SR9566): the face's `select-here toggle [video|audio]` words and notes (named tail block) ----
+#[test]
+fn striaselectheretoggle_face_word() {
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl, src);
+    face.state.seek(12);
+    assert!(face.verb("select-here video"));
+    assert!(face.verb("select-here toggle"));
+    assert_eq!((face.last_error.as_deref(), face.note.as_deref()), (None, Some("select-here toggle: 1 clip added, 1 clip dropped, 1 selected")));
+    assert_eq!((face.state.selection, face.state.set.clone()), (Some((1, 1)), vec![(1, 1)]), "V1 dropped, A1 added");
+    assert!(face.on(&bandy::SMessage::Input { target: stria::nle_face::SURFACE.into(), text: "select-here video toggle".into() }));
+    assert_eq!((face.last_error.as_deref(), face.note.as_deref()), (None, Some("select-here toggle video: 1 clip added, 0 clips dropped, 2 selected")));
+    assert_eq!((face.state.selection, face.state.set.clone()), (Some((0, 1)), vec![(0, 1), (1, 1)]));
+    assert!(face.verb("select-here toggle"));
+    assert_eq!((face.last_error.as_deref(), face.note.as_deref()), (None, Some("select-here toggle: 0 clips added, 2 clips dropped, 0 selected")));
+    assert_eq!((face.state.selection, face.state.set.clone()), (None, Vec::new()), "every pick dropped");
+    face.state.seek(22);
+    assert!(face.verb("select-here toggle audio"));
+    assert_eq!(face.last_error.take().as_deref(), Some("select-here toggle audio: no audio clip under the playhead"));
+    assert!(face.verb("select-here toggle"));
+    assert_eq!(face.last_error.take().as_deref(), Some("select-here toggle: no clip under the playhead"));
+    assert!(face.verb("select-here toggle up"));
+    assert_eq!(face.last_error.take().as_deref(), Some("select-here: 'up' is not add, toggle, video or audio"));
+    assert_eq!((face.state.playhead, face.state.undo_depth(), face.dirty()), (22, 0, false), "a view word: no step, not dirty");
+    println!("striaselectheretoggle: set {:?}", face.state.set);
 }

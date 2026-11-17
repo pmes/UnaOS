@@ -792,10 +792,10 @@ impl EditorState {
     }
     /// The `select-here <arg>` words of [`EditorState::verb`]; `None` for any other word (the bare word included).
     fn select_here_kind_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
-        let (arg, add) = Self::select_here_add_arg(v.strip_prefix("select-here ")?); Some(match arg { // STRIASELECTHEREADD (SR9545): `add` beside the kind (file tail)
-            "" => self.select_here_kind_add(None, add),
-            "video" => self.select_here_kind_add(Some(crate::Kind::Video), add),
-            "audio" => self.select_here_kind_add(Some(crate::Kind::Audio), add),
+        let (arg, mode) = Self::select_here_add_arg(v.strip_prefix("select-here ")?); Some(match arg { // STRIASELECTHEREADD (SR9545): `add` beside the kind (file tail); STRIASELECTHERETOGGLE (SR9566): the three-way mode (file tail)
+            "" => self.select_here_mode(None, mode),
+            "video" => self.select_here_mode(Some(crate::Kind::Video), mode),
+            "audio" => self.select_here_mode(Some(crate::Kind::Audio), mode),
             _ => Err(EditError::NotKind),
         })
     }
@@ -877,19 +877,77 @@ impl EditorState {
         }
         Ok(())
     }
-    /// STRIASELECTHEREADD: THE parse of `select-here`'s argument: the kind word left and whether `add` stood first or
-    /// last (`add`, `add <k>`, `<k> add`); any other argument comes back trimmed with `false`.
-    pub fn select_here_add_arg(arg: &str) -> (&str, bool) {
+    /// STRIASELECTHEREADD: THE parse of `select-here`'s argument: the kind word left and the mode word that stood first or
+    /// last (`add`, `add <k>`, `<k> add`; STRIASELECTHERETOGGLE: `toggle`, `toggle <k>`, `<k> toggle`); any other argument
+    /// comes back trimmed with [`HereMode::Pick`]. ONE mode word is stripped, so `add toggle` leaves a kind that refuses.
+    pub fn select_here_add_arg(arg: &str) -> (&str, HereMode) {
         let arg = arg.trim();
         if arg == "add" {
-            return ("", true);
+            return ("", HereMode::Add);
         }
         if let Some(k) = arg.strip_prefix("add ") {
-            return (k.trim(), true);
+            return (k.trim(), HereMode::Add);
         }
         if let Some(k) = arg.strip_suffix(" add") {
-            return (k.trim(), true);
+            return (k.trim(), HereMode::Add);
         }
-        (arg, false)
+        if arg == "toggle" {
+            return ("", HereMode::Toggle);
+        }
+        if let Some(k) = arg.strip_prefix("toggle ").or_else(|| arg.strip_suffix(" toggle")) {
+            return (k.trim(), HereMode::Toggle);
+        }
+        (arg, HereMode::Pick)
+    }
+}
+
+// ---- STRIASELECTHERETOGGLE (LEDGER SR9566): select-here toggle, the picks under the playhead flipped (named tail block) ----
+// NLE-SELECT-HERE-TOGGLE. `select-here toggle` flips the clips under the playhead: each selected one is dropped, each
+// unselected one added, the rest of the set kept; `select-here toggle video|audio` (or `video|audio toggle`) flips by
+// kind. The picks are THE one filtered walk `clips_here_of`; the unselected ones are added FIRST through THE select-set
+// road `select_many` with `additive` true (their link mates come, as on every select road), THEN the selected ones are
+// dropped by `drop_picks` (a drop first would let an added clip's `add_mates` hand a dropped mate straight back). The
+// primary is the set's first; an empty set goes through the one `deselect`. A selection word: no commit, no undo step.
+// Refused `NoClip` with no clip under the playhead (selection kept), `NotKind` for any other argument.
+/// STRIASELECTHERETOGGLE: what `select-here`'s mode word asks for: replace the set (`Pick`, no word), add to it (`add`),
+/// or flip the picks (`toggle`).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum HereMode {
+    Pick,
+    Add,
+    Toggle,
+}
+
+impl EditorState {
+    /// STRIASELECTHERETOGGLE: the `select-here` arms' one dispatch on the parsed mode.
+    fn select_here_mode(&mut self, kind: Option<crate::Kind>, mode: HereMode) -> Result<(), EditError> {
+        match mode {
+            HereMode::Pick => self.select_here_kind_add(kind, false),
+            HereMode::Add => self.select_here_kind_add(kind, true),
+            HereMode::Toggle => self.select_here_toggle(kind),
+        }
+    }
+    /// STRIASELECTHERETOGGLE: the clips under the playhead on `kind`'s tracks (every track for `None`) flipped in the
+    /// set: the unselected ones added (link mates with them), then the selected ones dropped. Refused `NoClip` (selection
+    /// kept) when no clip is under the playhead.
+    pub fn select_here_toggle(&mut self, kind: Option<crate::Kind>) -> Result<(), EditError> {
+        let picks = self.clips_here_of(kind);
+        if picks.is_empty() {
+            return Err(EditError::NoClip);
+        }
+        let (drops, adds): (Vec<(usize, usize)>, Vec<(usize, usize)>) = picks.into_iter().partition(|p| self.set.contains(p));
+        self.select_many(&adds, true);
+        self.drop_picks(&drops);
+        if self.set.is_empty() {
+            self.deselect();
+        } else {
+            self.selection = self.set.first().copied();
+        }
+        Ok(())
+    }
+    /// STRIASELECTHERETOGGLE: `drops` taken out of the set in place (the primary left to the caller). The fold's one
+    /// narrowing fn is `deselect_here_kind` (SR9532); it narrows by its own walk and cannot take a subset, hence this.
+    fn drop_picks(&mut self, drops: &[(usize, usize)]) {
+        self.set.retain(|p| !drops.contains(p));
     }
 }
