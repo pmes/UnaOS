@@ -307,7 +307,7 @@ impl EditorState {
 /// NLE6KEYSLABELS (rmbp-ledger B968): `zoom0` puts the zoom back to [`ZOOM_DEFAULT`] (the kernel's `0` key).
 impl EditorState {
     pub fn verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
-        let ph = self.playhead; if let Some(r) = self.opacity_key_verb(v) { return Some(r); } if let Some(r) = self.opacity_verb(v) { return Some(r); } if let Some(r) = self.size_verb(v) { return Some(r); } if let Some(r) = self.look_verb(v) { return Some(r); } if let Some(r) = self.clipboard_verb(v) { return Some(r); } if let Some(r) = self.paste_mode_verb(v) { return Some(r); } if let Some(r) = self.dup_verb(v) { return Some(r); } if let Some(r) = self.copy_here_verb(v) { return Some(r); } if let Some(r) = self.copy_here_track_verb(v) { return Some(r); } // STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` (file tail); STRIAOPACITY (SR868): `opacity <pct>` (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` (file tail); NLESIZEPOLICYUI (SR402): the `size` words (file tail); STRIACOPYPASTE (SR854): copy / cut / paste (file tail); STRIAPASTEINSERT (SR896): paste-insert / paste-over (file tail); STRIACLIPDUP (SR9202): dup / dup-ripple (file tail); STRIAPASTEHERE (SR9318): copy-here / copy-here insert (file tail); STRIACOPYHERETRACK (SR9340): copy-here track [<label>] [insert] (file tail)
+        let ph = self.playhead; if let Some(r) = self.opacity_key_verb(v) { return Some(r); } if let Some(r) = self.opacity_verb(v) { return Some(r); } if let Some(r) = self.size_verb(v) { return Some(r); } if let Some(r) = self.look_verb(v) { return Some(r); } if let Some(r) = self.clipboard_verb(v) { return Some(r); } if let Some(r) = self.paste_mode_verb(v) { return Some(r); } if let Some(r) = self.dup_verb(v) { return Some(r); } if let Some(r) = self.copy_here_verb(v) { return Some(r); } if let Some(r) = self.copy_here_track_verb(v) { return Some(r); } if let Some(r) = self.paste_spare_verb(v) { return Some(r); } // STRIAPASTESPARE (SR9588): paste-spare [insert|over] (file tail); STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` (file tail); STRIAOPACITY (SR868): `opacity <pct>` (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` (file tail); NLESIZEPOLICYUI (SR402): the `size` words (file tail); STRIACOPYPASTE (SR854): copy / cut / paste (file tail); STRIAPASTEINSERT (SR896): paste-insert / paste-over (file tail); STRIACLIPDUP (SR9202): dup / dup-ripple (file tail); STRIAPASTEHERE (SR9318): copy-here / copy-here insert (file tail); STRIACOPYHERETRACK (SR9340): copy-here track [<label>] [insert] (file tail)
         Some(match v {
             "prev" => {
                 self.nudge(-1);
@@ -1826,5 +1826,101 @@ mod striaclipboardspareinfo_tests {
         assert_eq!(st.clipboard, alloc::vec![(0, Kind::Video, cb)], "the clipboard is left alone");
         assert_eq!(st.clear_clipboard_spare(), 0);
         assert_eq!((st.timeline == tl0, st.undo_depth()), (true, 0), "the clear is not an edit");
+    }
+}
+
+// ---- STRIAPASTESPARE (LEDGER SR9588): the spare pasted through the one paste walk (named tail block) ----
+// NLE-PASTE-SPARE. `paste-spare [insert|over]` lays SR9549's spare at the playhead exactly as `paste` / `paste-insert` /
+// `paste-over` lay the clipboard, through THE one paste walk `paste_as` (not copied): the two slots are exchanged by
+// THE one `swap_clipboard`, `paste_as` runs, and they are exchanged back whatever it returned (no `?` and no return
+// between the swaps), so both slots end as they began and the edit is the paste's own ONE commit. An empty spare is
+// `paste_as`'s NoClip (nothing written). The kernel Player never sends the word (no key maps to it) and never fills a
+// spare, so there it would refuse NoClip and change nothing.
+
+/// STRIAPASTESPARE: the `paste-spare` word's mode, THE one parser (the editor's verb and the host face both call it):
+/// `None` when `v` is not `paste-spare`; `Ok(None)` bare, `Ok(Some(Insert))` for `insert`, `Ok(Some(Overwrite))` for
+/// `over`, `Err(rest)` for any other argument (the whole rest, space-joined).
+pub fn paste_spare_mode(v: &str) -> Option<Result<Option<crate::Mode>, alloc::string::String>> {
+    let mut words = v.split_whitespace();
+    if words.next() != Some("paste-spare") {
+        return None;
+    }
+    let rest: Vec<&str> = words.collect();
+    Some(match rest.as_slice() {
+        [] => Ok(None),
+        ["insert"] => Ok(Some(crate::Mode::Insert)),
+        ["over"] => Ok(Some(crate::Mode::Overwrite)),
+        _ => Err(rest.join(" ")),
+    })
+}
+
+impl EditorState {
+    /// The spare laid at the playhead through [`EditorState::paste_as`] with `mode`; the clipboard and the spare are
+    /// left as they were on Ok AND on Err (the swap-back is unconditional: skipping it would leave the two exchanged).
+    pub fn paste_spare(&mut self, mode: Option<crate::Mode>) -> Result<(), EditError> {
+        self.swap_clipboard();
+        let r = self.paste_as(mode);
+        self.swap_clipboard();
+        r
+    }
+    /// The `paste-spare [insert|over]` word of [`EditorState::verb`]; `None` for any other word or argument.
+    fn paste_spare_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
+        match paste_spare_mode(v)? {
+            Ok(m) => Some(self.paste_spare(m)),
+            Err(_) => None,
+        }
+    }
+}
+
+#[cfg(test)]
+mod striapastespare_tests {
+    use super::*;
+    use crate::Kind;
+
+    /// copy A, set it aside, copy B: `paste-spare` lays A at the playhead as ONE undo step and both slots stay; an
+    /// overlapping `paste-spare` refuses Overlap with both slots kept; `insert` ripples, `over` carves; an empty spare
+    /// refuses NoClip and changes nothing; any other argument is not an editor word.
+    #[test]
+    fn striapastespare_pastes_spare_keeps_slots() {
+        let mut tl = Timeline::new(25);
+        let b = tl.add_source("B", 50);
+        let v = tl.add_track(Kind::Video);
+        let (ca, cb) = (Clip::new(b, 0, 10, 10), Clip::new(b, 20, 30, 30));
+        tl.tracks[v].clips = alloc::vec![ca, cb];
+        let mut st = EditorState::new(tl);
+        let tl0 = st.timeline.clone();
+        st.seek(0);
+        assert_eq!(st.verb("paste-spare"), Some(Err(EditError::NoClip)), "a fresh spare is empty");
+        assert_eq!((st.timeline == tl0, st.undo_depth()), (true, 0));
+        assert_eq!(paste_spare_mode("paste-spare x"), Some(Err(alloc::string::String::from("x"))));
+        assert_eq!(st.verb("paste-spare x"), None);
+        assert_eq!(paste_spare_mode("paste-spares"), None);
+        st.select(0, 0).unwrap();
+        assert_eq!(st.verb("copy"), Some(Ok(())));
+        assert_eq!(st.swap_clipboard(), (0, 1));
+        st.select(0, 1).unwrap();
+        assert_eq!(st.verb("copy"), Some(Ok(())));
+        let slots = (alloc::vec![(0, Kind::Video, cb)], alloc::vec![(0, Kind::Video, ca)]);
+        st.seek(15);
+        assert_eq!(st.verb("paste-spare"), Some(Err(EditError::Overlap)), "the plain form never overwrites");
+        assert_eq!((st.clipboard.clone(), st.clipboard_spare.clone()), slots.clone(), "the swap-back ran on Err");
+        assert_eq!((st.timeline == tl0, st.undo_depth()), (true, 0));
+        st.seek(40);
+        assert_eq!(st.verb("paste-spare"), Some(Ok(())));
+        assert_eq!((st.timeline.tracks[0].clips.last().copied(), st.undo_depth()), (Some(Clip::new(b, 0, 10, 40)), 1));
+        assert_eq!((st.clipboard.clone(), st.clipboard_spare.clone()), slots.clone(), "the swap-back ran on Ok");
+        assert!(st.undo());
+        assert_eq!(st.timeline, tl0);
+        st.deselect();
+        st.seek(0);
+        assert_eq!(st.verb("paste-spare insert"), Some(Ok(())));
+        assert_eq!((st.timeline.tracks[0].clips[0], st.timeline.tracks[0].clips[1].at), (Clip::new(b, 0, 10, 0), 20), "insert ripples");
+        assert_eq!((st.clipboard.clone(), st.clipboard_spare.clone()), slots.clone());
+        assert!(st.undo());
+        st.deselect();
+        st.seek(15);
+        assert_eq!(st.verb("paste-spare over"), Some(Ok(())));
+        assert_eq!(st.timeline.tracks[0].clips, alloc::vec![Clip::new(b, 0, 5, 10), Clip::new(b, 0, 10, 15), cb], "over carves");
+        assert_eq!((st.clipboard.clone(), st.clipboard_spare.clone(), st.undo_depth()), (slots.0, slots.1, 1));
     }
 }

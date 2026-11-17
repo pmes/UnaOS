@@ -185,7 +185,7 @@ fn token(face: &Face, tok: &str) -> Option<Vec<SMessage>> {
         }
         ["wheel", n] => SMessage::BrowserScroll(0.0, -nle_face::WHEEL_STEP * px(n)?, 0),
         [v] if nle_face::VERBS.contains(v) => SMessage::Input { target: SURFACE.into(), text: v.to_string() },
-        [w @ ("kind" | "ease" | "opacity" | "opacity-key" | "copy-here" | "clipboard-info" | "clipboard-clear"), arg] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {arg}") }, // STRIACLIPBOARDSPAREINFO (SR9567): `clipboard-info:spare`, `clipboard-clear:spare`; STRIAPASTEHERE (SR9318): `copy-here:insert`; STRIAOPACITYKEYSFACE (SR9085): `opacity-key:40`; STRIAOPACITYFACE (SR898): `opacity:50`; NLETRANSITIONFACE (SR691): `kind:W007`, `ease:in`
+        [w @ ("kind" | "ease" | "opacity" | "opacity-key" | "copy-here" | "clipboard-info" | "clipboard-clear" | "paste-spare"), arg] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {arg}") }, // STRIAPASTESPARE (SR9588): `paste-spare:insert`, `paste-spare:over`; STRIACLIPBOARDSPAREINFO (SR9567): `clipboard-info:spare`, `clipboard-clear:spare`; STRIAPASTEHERE (SR9318): `copy-here:insert`; STRIAOPACITYKEYSFACE (SR9085): `opacity-key:40`; STRIAOPACITYFACE (SR898): `opacity:50`; NLETRANSITIONFACE (SR691): `kind:W007`, `ease:in`
         ["help"] => SMessage::Input { target: SURFACE.into(), text: "help".into() }, // NLE5DKEYSHELP (SR744) / NLE5DKEYSHELPBUTTON (SR765): the keys help word and button
         _ => return None,
     };
@@ -523,6 +523,7 @@ fn transport() -> TetraNode {
         button("clipboard-info", "Clipboard ?"), // STRIACLIPBOARDNOTE (SR9501): a note naming what copy / cut put on the clipboard (THE face word `clipboard-info`)
         button("clipboard-clear", "Clear Clipboard"), // STRIACLIPBOARDCLEAR (SR9519): the clipboard emptied, the clips dropped counted on the note (THE face word `clipboard-clear`)
         button("clipboard-swap", "Swap Clipboard"), // STRIACLIPBOARDSWAP (SR9549): the clipboard exchanged with its one spare slot, both counts on the note (THE face word `clipboard-swap`)
+        button("paste-spare", "Paste Spare"), // STRIAPASTESPARE (SR9588): the spare pasted at the playhead, both slots kept (THE face word `paste-spare`)
         button("help", "?"), // NLE5DKEYSHELPBUTTON (SR765): the keys help overlay on / off (THE `help` verb, like `?`)
     ])
 }
@@ -1432,5 +1433,38 @@ mod striaclipboardspareinfo_tests {
         assert_eq!(drive(&mut face, "clipboard-clear:spare"), vec![String::from("clipboard-clear spare: the spare is empty")]);
         assert_eq!((face.state.timeline.clone(), face.state.undo_depth()), (tl0, 0));
         println!("striaclipboardspareinfo witness: B noted on the spare, x refused, B dropped, empty refused");
+    }
+}
+// ---- STRIAPASTESPARE (LEDGER SR9588): the Paste Spare button and the `paste-spare` `--do` words (named tail block) ----
+
+#[cfg(test)]
+mod striapastespare_tests {
+    use super::*;
+
+    /// `paste-spare:insert` is the word `paste-spare insert`; `at:12:0,copy,clipboard-swap,ruler:35,paste-spare` lays B
+    /// at 35 on V1 (one undo step, the note names the playhead) and leaves the clipboard empty and B on the spare;
+    /// `ruler:12,paste-spare` is refused with the paste's own text, `paste-spare:x` by name, and an emptied spare by name;
+    /// the button sits before the help button.
+    #[test]
+    fn striapastespare_witness_tokens() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let msgs = token(&face, "paste-spare:insert").expect("paste-spare:insert is a token");
+        assert!(matches!(msgs.as_slice(), [SMessage::Input { text, .. }] if text == "paste-spare insert"));
+        let errors = drive(&mut face, "at:12:0,copy,clipboard-swap,ruler:35,paste-spare");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.note.as_deref(), Some("paste-spare: 1 clip at 00:00:01:10"));
+        assert_eq!(face.state.timeline.tracks[0].clips.last().map(|c| (c.src_in, c.src_out, c.at)), Some((0, 10, 35)));
+        assert_eq!((face.state.clipboard.len(), face.state.clipboard_spare.len(), face.state.undo_depth()), (0, 1, 1));
+        assert_eq!(drive(&mut face, "ruler:12,paste-spare"), vec![String::from("paste-spare: clips overlap")]);
+        assert_eq!(drive(&mut face, "paste-spare:x"), vec![String::from("paste-spare: 'x' is not insert or over")]);
+        assert_eq!(drive(&mut face, "clipboard-clear:spare,paste-spare"), vec![String::from("paste-spare: the spare is empty")]);
+        assert_eq!(face.state.undo_depth(), 1);
+        let TetraNode::VStack(top) = editor_tree() else { panic!("not a VStack") };
+        let TetraNode::HStack(row) = &top[1] else { panic!("no transport row") };
+        let words: Vec<String> = row.iter().filter_map(|b| match b { TetraNode::Button { action: SMessage::Input { text, .. }, .. } => Some(text.clone()), _ => None }).collect();
+        let p = words.iter().position(|w| w == "paste-spare").expect("paste-spare");
+        assert!(p < words.iter().position(|w| w == "help").expect("help"));
+        println!("striapastespare witness: B laid at 35 from the spare, overlap / x / empty refused by name");
     }
 }

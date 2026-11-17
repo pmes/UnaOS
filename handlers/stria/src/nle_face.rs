@@ -154,7 +154,7 @@ pub fn synth_fixture() -> (Timeline, Sources) {
 /// The transport verbs a button (or the headless witness) fires as `SMessage::Input { target: SURFACE, text }`.
 /// NLESIZEPOLICYUI (SR402): `size` cycles the selected clip's reel's size policy (timeline_core's `EditorState::verb`).
 /// NLEHOSTSAVE (SR677): `save` writes the timeline to the document's path through timeline_core's ONE writer.
-pub const VERBS: [&str; 41] = ["play", "prev", "next", "split", "delete", "undo", "redo", "zoom-", "zoom+", "[", "]", "{", "}", "lift", "size", "save", "export", "in", "out", "kind", "ease", "slip-", "slip+", "slide-", "slide+", "opacity-", "opacity+", "opacity-key", "opacity-unkey", "copy", "cut", "paste", "paste-insert", "paste-over", "dup", "dup-ripple", "copy-here", "clipboard-info", "clipboard-clear", "clipboard-swap", "help"]; // STRIACLIPBOARDSWAP (SR9549): `clipboard-swap` exchanges the clipboard with its one spare slot and notes both counts (file tail); STRIACLIPBOARDCLEAR (SR9519): `clipboard-clear` empties the clipboard and notes the clips dropped (file tail); STRIACLIPBOARDNOTE (SR9501): `clipboard-info` notes what copy / cut put on the clipboard (file tail); STRIAPASTEHERE (SR9318): `copy-here [insert]` a copy of the selection at the playhead (timeline_core editor.rs tail); STRIAOPACITYKEYSFACE (SR9085): `opacity-key` / `opacity-unkey` are transport buttons (the point at the playhead); STRIAOPACITYFACE (SR898): `opacity-` / `opacity+` step the selection's opacity 10 % (file tail); NLEFACEEXPORT (SR694): `export [<dir>] [h264|png|i420|y4m|raw]` off the face's thread (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` cycle the selected transition (file tail); NLE5DEXPORTRANGE (SR717): `in` / `out` mark the export range (file tail); NLE3ESLIPFACE (SR737): one-frame slip / slide (file tail); NLE5DKEYSHELPBUTTON (SR765): help (file tail); STRIACOPYPASTE (SR854): copy / cut / paste of the selection at the playhead (timeline_core editor.rs); STRIAPASTEINSERT (SR896): paste-insert / paste-over (timeline_core editor.rs); STRIACLIPDUP (SR9202): dup / dup-ripple lay the set's copies after its last clip (timeline_core editor.rs)
+pub const VERBS: [&str; 42] = ["play", "prev", "next", "split", "delete", "undo", "redo", "zoom-", "zoom+", "[", "]", "{", "}", "lift", "size", "save", "export", "in", "out", "kind", "ease", "slip-", "slip+", "slide-", "slide+", "opacity-", "opacity+", "opacity-key", "opacity-unkey", "copy", "cut", "paste", "paste-insert", "paste-over", "dup", "dup-ripple", "copy-here", "clipboard-info", "clipboard-clear", "clipboard-swap", "paste-spare", "help"]; // STRIAPASTESPARE (SR9588): `paste-spare [insert|over]` pastes the spare (file tail); STRIACLIPBOARDSWAP (SR9549): `clipboard-swap` exchanges the clipboard with its one spare slot and notes both counts (file tail); STRIACLIPBOARDCLEAR (SR9519): `clipboard-clear` empties the clipboard and notes the clips dropped (file tail); STRIACLIPBOARDNOTE (SR9501): `clipboard-info` notes what copy / cut put on the clipboard (file tail); STRIAPASTEHERE (SR9318): `copy-here [insert]` a copy of the selection at the playhead (timeline_core editor.rs tail); STRIAOPACITYKEYSFACE (SR9085): `opacity-key` / `opacity-unkey` are transport buttons (the point at the playhead); STRIAOPACITYFACE (SR898): `opacity-` / `opacity+` step the selection's opacity 10 % (file tail); NLEFACEEXPORT (SR694): `export [<dir>] [h264|png|i420|y4m|raw]` off the face's thread (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` cycle the selected transition (file tail); NLE5DEXPORTRANGE (SR717): `in` / `out` mark the export range (file tail); NLE3ESLIPFACE (SR737): one-frame slip / slide (file tail); NLE5DKEYSHELPBUTTON (SR765): help (file tail); STRIACOPYPASTE (SR854): copy / cut / paste of the selection at the playhead (timeline_core editor.rs); STRIAPASTEINSERT (SR896): paste-insert / paste-over (timeline_core editor.rs); STRIACLIPDUP (SR9202): dup / dup-ripple lay the set's copies after its last clip (timeline_core editor.rs)
 
 /// One editor window's model: the state, the media, the canvas size and pixel order, the transport.
 pub struct Face {
@@ -237,7 +237,7 @@ impl Face {
     }
     /// A transport verb ([`VERBS`]); false for any other word.
     pub fn verb(&mut self, v: &str) -> bool {
-        if let Some(r) = self.clipboard_swap_word(v) { return r; } if let Some(r) = self.clipboard_clear_word(v) { return r; } if let Some(r) = self.clipboard_note_word(v) { return r; } if let Some(r) = self.opacity_key_word(v) { return r; } if let Some(r) = self.opacity_word(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } // STRIACLIPBOARDSWAP (SR9549): the clipboard-swap word (file tail); STRIACLIPBOARDCLEAR (SR9519): the clipboard-clear word (file tail); STRIACLIPBOARDNOTE (SR9501): the clipboard-info note (file tail); STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` and their note (file tail); STRIAOPACITYFACE (SR898): the opacity step words name the percent (file tail); NLEHOSTSAVE (SR677): the save verb (file tail)
+        if let Some(r) = self.paste_spare_word(v) { return r; } if let Some(r) = self.clipboard_swap_word(v) { return r; } if let Some(r) = self.clipboard_clear_word(v) { return r; } if let Some(r) = self.clipboard_note_word(v) { return r; } if let Some(r) = self.opacity_key_word(v) { return r; } if let Some(r) = self.opacity_word(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } // STRIAPASTESPARE (SR9588): the paste-spare word (file tail); STRIACLIPBOARDSWAP (SR9549): the clipboard-swap word (file tail); STRIACLIPBOARDCLEAR (SR9519): the clipboard-clear word (file tail); STRIACLIPBOARDNOTE (SR9501): the clipboard-info note (file tail); STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` and their note (file tail); STRIAOPACITYFACE (SR898): the opacity step words name the percent (file tail); NLEHOSTSAVE (SR677): the save verb (file tail)
         let r = match v {
             "play" => {
                 self.playing = !self.playing;
@@ -3338,5 +3338,36 @@ impl Face {
             }
         }
         true
+    }
+}
+
+// ---- STRIAPASTESPARE (LEDGER SR9588): the paste-spare word (named tail block) ----
+// NLE-PASTE-SPARE. `paste-spare [insert|over]` (a VERBS word, the `Paste Spare` button) pastes SR9549's spare at the
+// playhead through THE editor dispatch `EditorState::verb` (timeline_core's `paste_spare`: swap, THE one paste walk
+// `paste_as`, swap back), so it is ONE undo step and dirties the document, and the clipboard and the spare stay as they
+// were. The mode is read by timeline_core's ONE parser `paste_spare_mode`. Refusals under the word's own name: an
+// empty spare `paste-spare: the spare is empty`, any other argument `paste-spare: '<arg>' is not insert or over`, the
+// paste's own refusals with their own text (`paste-spare: clips overlap`). Owed: NLE-PASTE-SPARE-KEY, NLE-PASTE-SPARE-KERNEL.
+
+impl Face {
+    /// STRIAPASTESPARE: the `paste-spare [insert|over]` word; `None` for any other word.
+    fn paste_spare_word(&mut self, v: &str) -> Option<bool> {
+        if let Err(a) = timeline_core::editor::paste_spare_mode(v)? {
+            self.last_error = Some(format!("paste-spare: '{a}' is not insert or over"));
+            return Some(true);
+        }
+        let (n, at) = (self.state.clipboard_spare.len(), self.state.playhead);
+        if n == 0 {
+            self.last_error = Some(String::from("paste-spare: the spare is empty"));
+            return Some(true);
+        }
+        match self.state.verb(v) {
+            Some(Err(e)) => self.last_error = Some(format!("paste-spare: {e}")),
+            _ => {
+                self.last_error = None;
+                self.note = Some(format!("paste-spare: {n} {} at {}", clips(n), clipboard_len(&self.state.timeline, at)));
+            }
+        }
+        Some(true)
     }
 }

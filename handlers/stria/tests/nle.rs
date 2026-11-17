@@ -4437,3 +4437,46 @@ fn striaclipboardspareinfo_face_info_and_clear_spare() {
     assert!(!face.dirty(), "not a document edit");
     println!("striaclipboardspareinfo: spare empty, 1 clip from V1, 2 clips from V1 and A1, x refused, 2 dropped, then empty");
 }
+
+// ---- STRIAPASTESPARE (LEDGER SR9588): paste-spare through the one paste walk (named tail block) ----
+
+/// copy A, set it aside, copy B: `paste-spare` lays A at the playhead as ONE undo step (dirty, the note names the
+/// playhead) and leaves B on the clipboard and A on the spare; an overlap is refused with the paste's own text and both
+/// slots kept; `paste-spare over` carves; any other argument and an empty spare are refused by name; VERBS carries the
+/// word before `help` (by position).
+#[test]
+fn striapastespare_face_paste_spare() {
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl.clone(), src);
+    assert!(face.verb("paste-spare"), "taken");
+    assert_eq!(face.last_error.take(), Some("paste-spare: the spare is empty".to_string()));
+    face.state.select(0, 0).unwrap();
+    assert!(face.verb("copy"));
+    assert!(face.verb("clipboard-swap"));
+    face.state.select(0, 1).unwrap();
+    assert!(face.verb("copy"));
+    let slots = (face.state.clipboard.clone(), face.state.clipboard_spare.clone());
+    assert_eq!((slots.0.len(), slots.1.len()), (1, 1));
+    face.state.seek(40);
+    assert!(face.verb("paste-spare"));
+    assert_eq!((face.note.as_deref(), face.last_error.clone()), (Some("paste-spare: 1 clip at 00:00:01:15"), None));
+    assert_eq!(face.state.timeline.tracks[0].clips.last().map(|c| (c.src_in, c.src_out, c.at)), Some((13, 23, 40)));
+    assert_eq!((face.state.undo_depth(), face.dirty()), (1, true));
+    assert_eq!((face.state.clipboard.clone(), face.state.clipboard_spare.clone()), slots.clone(), "both slots kept");
+    face.state.seek(5);
+    assert!(face.verb("paste-spare"));
+    assert_eq!(face.last_error.take(), Some("paste-spare: clips overlap".to_string()));
+    assert_eq!((face.state.clipboard.clone(), face.state.clipboard_spare.clone(), face.state.undo_depth()), (slots.0.clone(), slots.1.clone(), 1), "a refused paste keeps both slots");
+    assert!(face.verb("paste-spare over"));
+    assert_eq!((face.last_error.clone(), face.state.undo_depth()), (None, 2));
+    assert_eq!(face.state.timeline.tracks[0].clips[1].at, 5, "over carves");
+    assert!(face.verb("paste-spare x"), "taken");
+    assert_eq!(face.last_error.take(), Some("paste-spare: 'x' is not insert or over".to_string()));
+    assert!(face.verb("clipboard-clear spare"));
+    assert!(face.verb("paste-spare"));
+    assert_eq!(face.last_error.take(), Some("paste-spare: the spare is empty".to_string()));
+    assert_eq!((face.state.clipboard.clone(), face.state.undo_depth()), (slots.0, 2));
+    let p = VERBS.iter().position(|w| *w == "paste-spare").expect("paste-spare");
+    assert!(VERBS.iter().position(|w| *w == "help").is_some_and(|h| p < h));
+    println!("striapastespare: empty refused, A laid at 40, overlap refused, over carves, x and empty refused");
+}
