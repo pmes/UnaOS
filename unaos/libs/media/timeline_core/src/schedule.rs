@@ -566,3 +566,12 @@ pub fn pan_mix_q16(pan_cq8: i8, ch: usize) -> [i64; 2] {
     let (w, c) = (pan_q16(pan_cq8), pan_q16(0)[0] as i64);
     [w[0] as i64 * 65536 / c, w[1] as i64 * 65536 / c]
 }
+
+// ---- STRIAKPANPOINT (LEDGER SR9134): the pan factor at both edges of a run (named tail block) ----
+
+/// STRIAKPANPOINT: a layer's per-channel pan factor ([`pan_mix_q16`]) at the run's first tick (`pan_cq8`) and at its end
+/// edge (`pan_to`): THE edge pair Stria's `mix_into` and the kernel Player's `snd` both ramp between with audio_core's one
+/// curve. Equal without pan points.
+pub fn pan_edges_q16(l: &Layer, ch: usize) -> [[i64; 2]; 2] {
+    [pan_mix_q16(l.pan_cq8, ch), pan_mix_q16(l.pan_to, ch)]
+}
