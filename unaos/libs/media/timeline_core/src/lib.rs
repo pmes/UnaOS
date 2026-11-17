@@ -448,6 +448,7 @@ pub enum EditError {
     SnapshotName,
     /// STRIATRIMMARKS (SR9256): `trim-marks` with neither export mark set.
     NoMarks,
+    NoMarks, // STRIASELECTMARKS (SR9262): select-marks with no in or out mark set
 }
 
 impl core::fmt::Display for EditError {

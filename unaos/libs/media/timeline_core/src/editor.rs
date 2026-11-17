@@ -8162,7 +8162,7 @@ impl EditorState {
 impl EditorState {
     /// STRIASELECTMORE: the picks of `select-invert` / `select-under` / `select-same`; `None` for any other word.
     fn select_more_picks(&self, v: &str) -> Option<Result<Vec<(usize, usize)>, EditError>> {
-        let tl = &self.timeline;
+        let tl = &self.timeline; if let Some(r) = self.select_marks_picks(v) { return Some(r); } // STRIASELECTMARKS (SR9262): `select-marks [touch]` picks inside the in / out marks here too (file tail)
         let (ph, only) = (self.playhead, self.selection.map(|(t, _)| t));
         let reel: Option<&str> = self.selected().and_then(|c| tl.source(c.src)).map(|s| s.reel.as_str());
         match v {
@@ -8753,5 +8753,38 @@ impl EditorState {
         let tl = self.timeline.trim_to_marks(&self.set)?;
         self.commit(tl);
         Ok(())
+
+// ---- STRIASELECTMARKS (LEDGER SR9262): select-marks picks the clips inside the in / out marks (named tail block) ----
+// `select-marks` gathers every clip lying wholly inside the export marks (`Timeline::marks`, SR723), `select-marks touch`
+// every clip that overlaps the marked span at all, on every track, for SR9216's one road (`select_fwd_verb`: nothing
+// matching is `EditError::Select` before the selection is touched, else `select_many(picks, false)`, no commit). One
+// mark alone bounds one side (the in mark to the end, or the start to the out mark); no mark set is
+// `EditError::NoMarks`. Any other argument is not this word (`None`).
+impl EditorState {
+    /// STRIASELECTMARKS: the picks of `select-marks` / `select-marks touch`; `None` for any other word.
+    fn select_marks_picks(&self, v: &str) -> Option<Result<Vec<(usize, usize)>, EditError>> {
+        let mut w = v.split_ascii_whitespace();
+        if w.next() != Some("select-marks") {
+            return None;
+        }
+        let touch = match (w.next(), w.next()) {
+            (None, _) => false,
+            (Some("touch"), None) => true,
+            _ => return None,
+        };
+        let (lo, hi) = match self.timeline.marks {
+            (None, None) => return Some(Err(EditError::NoMarks)),
+            (a, b) => (a.unwrap_or(0), b.unwrap_or(i64::MAX)),
+        };
+        let mut picks = Vec::new();
+        for (t, tr) in self.timeline.tracks.iter().enumerate() {
+            for (i, c) in tr.clips.iter().enumerate() {
+                let take = if touch { c.end() > lo && c.at < hi } else { c.at >= lo && c.end() <= hi };
+                if take {
+                    picks.push((t, i));
+                }
+            }
+        }
+        Some(Ok(picks))
     }
 }

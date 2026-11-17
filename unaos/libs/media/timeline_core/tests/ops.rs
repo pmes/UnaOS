@@ -5754,4 +5754,47 @@ fn striatrimmarks_word_is_one_undo_step() {
     assert!(st.undo());
     assert_eq!(st.timeline, before);
     println!("striatrimmarks: one word, one undo step");
+// ---- STRIASELECTMARKS (LEDGER SR9262): select-marks picks the clips inside the in / out marks (named tail block) ----
+
+/// `select-marks` takes every clip wholly inside the marks, `select-marks touch` every clip overlapping them, on every
+/// track (V1 [0,10) [10,20) [20,30); V2 B[5,15) [20,30)); one mark alone bounds one side; no undo step, timeline untouched.
+#[test]
+fn striaselectmarks_inside_touch_and_one_side() {
+    let mut st = striaselectfwd_state();
+    st.set_marks((Some(5), Some(20))).unwrap();
+    let (tl, d0) = (st.timeline.clone(), st.undo_depth());
+    assert_eq!(st.verb("select-marks"), Some(Ok(())));
+    assert_eq!((st.set.clone(), st.selection), (vec![(0, 1), (1, 0)], Some((0, 1))));
+    assert_eq!(st.select_note("select-marks"), "select-marks: 2 clips on 2 tracks");
+    assert_eq!(st.verb("select-marks touch"), Some(Ok(())));
+    assert_eq!(st.set, vec![(0, 0), (0, 1), (1, 0)]);
+    assert_eq!(st.select_note("select-marks touch"), "select-marks touch: 3 clips on 2 tracks");
+    assert_eq!((st.timeline.clone(), st.undo_depth()), (tl, d0), "a view word: no commit");
+    st.set_marks((Some(20), None)).unwrap();
+    assert_eq!(st.verb("select-marks"), Some(Ok(())), "the in mark to the end");
+    assert_eq!(st.set, vec![(0, 2), (1, 1)]);
+    st.set_marks((None, Some(10))).unwrap();
+    assert_eq!(st.verb("select-marks"), Some(Ok(())), "the start to the out mark");
+    assert_eq!(st.set, vec![(0, 0)]);
+    println!("striaselectmarks: inside / touch / one side through select_many, no undo step");
+}
+
+/// No mark set is `EditError::NoMarks` and nothing wholly inside is `EditError::Select`, the set kept either way; an
+/// argument other than `touch` is not the word.
+#[test]
+fn striaselectmarks_refusals() {
+    let mut st = striaselectfwd_state();
+    st.select(0, 0).unwrap();
+    assert_eq!(st.verb("select-marks"), Some(Err(EditError::NoMarks)));
+    assert_eq!(st.verb("select-marks touch"), Some(Err(EditError::NoMarks)));
+    assert_eq!((st.set.clone(), st.selection), (vec![(0, 0)], Some((0, 0))));
+    st.set_marks((Some(11), Some(14))).unwrap();
+    assert_eq!(st.verb("select-marks"), Some(Err(EditError::Select)), "no clip lies wholly inside 11..14");
+    assert_eq!(st.set, vec![(0, 0)]);
+    assert_eq!(st.verb("select-marks touch"), Some(Ok(())));
+    assert_eq!(st.set, vec![(0, 1), (1, 0)]);
+    assert_eq!(st.verb("select-marks x"), None);
+    assert_eq!(st.verb("select-marks touch x"), None);
+    assert_eq!(EditError::NoMarks.to_string(), "no in or out mark is set");
+    println!("striaselectmarks: refusals by name: {}", EditError::NoMarks);
 }
