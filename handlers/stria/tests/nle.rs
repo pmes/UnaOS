@@ -4125,3 +4125,35 @@ fn striabandcursors_band_cursor_follows() {
     assert!(face.layout().t0 >= 20, "the page flipped to the gap at tick 20");
     assert_eq!(cur(face.cursor_changed()).as_deref(), Some("crosshair"), "a played tick moved the band under the still pointer");
 }
+
+// ---- STRIABANDCURSORCOST (LEDGER SR9191): the band cursor reads the pure press rule (named tail block) ----
+
+/// A transition widget's middle answers `pointer` (a press there picks the transition, as it always did); its edge keeps
+/// `ew-resize`; the hover selects nothing.
+#[test]
+fn striabandcursorcost_face_widget_middle_is_pointer() {
+    use bandy::SMessage;
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    use timeline_core::TransitionKind;
+    let cur = |m: Option<SMessage>| match m {
+        Some(SMessage::BrowserCursorChanged(k)) => Some(k),
+        None => None,
+        Some(other) => panic!("not a cursor: {other:?}"),
+    };
+    let (tl0, src) = synth_fixture();
+    let tl = tl0.add_transition(0, 10, TransitionKind::Dissolve, 4).unwrap();
+    let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+    let x = face.state.timeline.tracks[0].transitions[0];
+    let (x0, y0, x1, y1) = face.layout().transition_rect(0, &x);
+    let (mx, my) = (((x0 + x1) / 2) as f64, ((y0 + y1) / 2) as f64);
+    face.on(&SMessage::BrowserMouseMove(mx, my, 0));
+    assert_eq!(cur(face.cursor_changed()).as_deref(), Some("pointer"), "the widget's middle");
+    face.on(&SMessage::BrowserMouseMove((x1 - 1) as f64, my, 0));
+    assert_eq!(cur(face.cursor_changed()).as_deref(), Some("ew-resize"), "its right edge");
+    assert_eq!(face.state.transition, None, "the hover selected nothing");
+    face.on(&SMessage::BrowserMouseMove(mx, my, 0));
+    assert_eq!(cur(face.cursor_changed()).as_deref(), Some("pointer"));
+    assert!(face.on(&SMessage::BrowserButton { down: true, x: mx, y: my, mods: 0, surface: 0 }));
+    assert_eq!(face.state.transition, Some((0, 0)), "a press on the middle still picks the transition");
+    assert!(face.dragging().is_none(), "and begins no drag");
+}
