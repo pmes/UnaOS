@@ -185,7 +185,7 @@ fn token(face: &Face, tok: &str) -> Option<Vec<SMessage>> {
         }
         ["wheel", n] => SMessage::BrowserScroll(0.0, -nle_face::WHEEL_STEP * px(n)?, 0),
         [v] if nle_face::VERBS.contains(v) => SMessage::Input { target: SURFACE.into(), text: v.to_string() },
-        [w @ ("kind" | "ease" | "opacity" | "opacity-key"), arg] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {arg}") }, // STRIAOPACITYKEYSFACE (SR9085): `opacity-key:40`; STRIAOPACITYFACE (SR898): `opacity:50`; NLETRANSITIONFACE (SR691): `kind:W007`, `ease:in`
+        [w @ ("kind" | "ease" | "opacity" | "opacity-key" | "swap-next" | "swap-prev"), arg] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {arg}") }, // STRIACLIPSWAPSYNC (SR9279): `swap-next:sync` / `swap-prev:sync`; STRIAOPACITYKEYSFACE (SR9085): `opacity-key:40`; STRIAOPACITYFACE (SR898): `opacity:50`; NLETRANSITIONFACE (SR691): `kind:W007`, `ease:in`
         ["help"] => SMessage::Input { target: SURFACE.into(), text: "help".into() }, // NLE5DKEYSHELP (SR744) / NLE5DKEYSHELPBUTTON (SR765): the keys help word and button
         _ => return None,
     };
@@ -955,5 +955,26 @@ mod striaopacitykeysface_tests {
         assert_eq!(face.message_text().as_deref(), Some("opacity key cleared at 12"));
         assert_eq!(face.state.selected().map(|c| c.opacity_keys.is_empty()), Some(true));
         println!("striaopacitykeysface: buttons {:?}", &ids[n - 3..]);
+    }
+}
+
+// ---- STRIACLIPSWAPSYNC (LEDGER SR9279): `--do swap-next:sync` swaps the mirroring tracks too (named tail block) ----
+#[cfg(test)]
+mod striaclipswapsync_tests {
+    use super::*;
+
+    /// `--do at:12:0,swap-next:sync` on the fixture (V1 and A1 hold the same clips) swaps the clicked B past the A after
+    /// it on BOTH tracks with no error: V1 == A1, B last at 25.
+    #[test]
+    fn striaclipswapsync_do_swap_next_sync() {
+        let (tl, src) = nle_face::synth_fixture();
+        let b = tl.tracks[0].clips[1].src;
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let errors = drive(&mut face, "at:12:0,swap-next:sync");
+        assert!(errors.is_empty(), "{errors:?}");
+        let tracks = &face.state.timeline.tracks;
+        assert_eq!(tracks[0].clips, tracks[1].clips, "the audio mirror swapped with the video");
+        assert_eq!((tracks[0].clips[2].src, tracks[0].clips[2].at), (b, 25));
+        println!("striaclipswapsync: swap-next:sync moved B to 25 on V1 and A1");
     }
 }
