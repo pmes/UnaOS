@@ -504,6 +504,7 @@ pub const KEYS: &[(&str, &str)] = &[
     ("Ctrl+Alt+Left", "swap-prev"), ("Ctrl+Alt+Right", "swap-next"), // STRIACLIPSWAPKEYS (SR9246): GTK's Ctrl+Alt arrow chords fire the swap words through the VERBS road (AppKit drops Option on arrows: owed NLE-CLIP-SWAP-KEYS-MAC)
     ("Ctrl+Alt+i", "stats"), // STRIASTATSMORE (SR9252): Ctrl+Alt+i (GTK's BrowserKey spelling) words the document's facts on the note through the `stats` verb
     ("J", "dup"), // STRIACLIPDUPKERNEL (SR9250): J (text) fires dup, the kernel Player's EDIT_KEYS byte
+    ("Ctrl+Shift+B", "fade-both"), ("Meta+Shift+B", "fade-both"), // STRIAFADESLINE (SR9254): bare `fade-both` clears both fades of the selection (file tail)
     ("?", "help"), // NLE5DKEYSHELP (SR744): `?` (Shift+/, text) shows the keys help over the timeline band (file tail)
     ("E", "export-skip"), // STRIAEXPORTQUEUELIST (SR932): Shift+e (text, both faces) skips the running export through the `export-skip` word; STRIAUNDOJUMP (SR934): `h` lists the undo history
     ("Shift+Escape", "export-skip"), // STRIAEXPORTQUEUETHREE (SR9042): GTK's Shift+Esc skips the running export (AppKit drops Escape; `E` is its key)
@@ -2620,6 +2621,7 @@ fn slipslide_word(v: &str) -> Option<String> { timeline_core::editor::slipslide_
 
     ("swap-prev", "swap the selection with the clip before it"), ("swap-next", "swap the selection with the clip after it"), // STRIACLIPSWAPKEYS (SR9246)
     ("stats", "the document's facts on the note"), // STRIASTATSMORE (SR9252)
+    ("fade-both", "clear both fades of the selection"), // STRIAFADESLINE (SR9254): the Ctrl / Cmd+Shift+B chord
 pub use timeline_core::editor::{HELP, help_phrase}; // STRIAKHELP (SR9128): the phrases and their lookup live in timeline_core, the one table the kernel Player reads too (file tail)
 /// NLE5DKEYSHELP (SR744): the help's inset from the band's top and left (px).
 const HELP_PAD: f32 = 4.0;
@@ -3295,7 +3297,7 @@ impl Face {
     fn clip_audio_verb(&mut self, v: &str) -> Option<bool> {
         let word = v.split_ascii_whitespace().next().filter(|w| matches!(*w, "gain-" | "gain+" | "gain" | "fade-in" | "fade-out" | "fade-both"))?; // STRIAFADEBOTH (SR9233): the message line prints both fades
         match self.state.verb(v) {
-            Some(Ok(())) => self.last_error = self.state.selected().map(|c| audio_line(word, &c)),
+            Some(Ok(())) => self.last_error = self.state.selected().map(|c| audio_line(word, &c, &self.set_clips())), // STRIAFADESLINE (SR9254): the line names the set (file tail)
             Some(Err(e)) => self.last_error = Some(format!("{word}: {e}")),
             None => return None,
         }
@@ -3309,8 +3311,52 @@ pub fn db_words(cdb: i32) -> String {
 }
 
 /// The message line after a gain / fade word: `gain <db_words>` or `fade-in <n>, fade-out <m>` (ticks).
-fn audio_line(word: &str, c: &Clip) -> String {
-    if word.starts_with("gain") { format!("gain {}", db_words(c.gain_cdb)) } else { format!("fade-in {}, fade-out {}", c.fade_in, c.fade_out) }
+fn audio_line(word: &str, c: &Clip, set: &[Clip]) -> String { // STRIAFADESLINE (SR9254): the selection's clips (file tail)
+    if word.starts_with("gain") { format!("gain {}", db_words(c.gain_cdb)) } else { fades_words(c, set) } // STRIAFADESLINE (SR9254): ` on <n> clips` / `fades differ on <n> clips` (file tail)
+}
+
+// ---- STRIAFADESLINE (LEDGER SR9254): the set's fades on the message line and the fade-both chord (named tail block) ----
+// `audio_line` (THE one writer of the gain / fade message) reads every clip of NLE2c's `set`: after a fade word on a set of
+// two or more the line is the primary's fades plus ` on <n> clips` when every clip of the set has them, else
+// `fades differ on <n> clips` (a bare fade-in / fade-out skips a clip the playhead is off). A one-clip line is unchanged.
+// `Ctrl+Shift+B` / `Meta+Shift+B` (KEYS) fire the bare `fade-both` word (clear) through `Face::verb`.
+impl Face {
+    /// Every clip of the selection's set, in set order.
+    fn set_clips(&self) -> Vec<Clip> {
+        self.state.set.iter().filter_map(|&(t, i)| self.state.timeline.tracks.get(t).and_then(|tr| tr.clips.get(i)).copied()).collect()
+    }
+}
+
+/// The fade half of [`audio_line`]: `fade-in <n>, fade-out <m>` for the primary `c`, plus ` on <k> clips` when the set
+/// holds k >= 2 clips all with those fades, or `fades differ on <k> clips` when they differ.
+fn fades_words(c: &Clip, set: &[Clip]) -> String {
+    let line = format!("fade-in {}, fade-out {}", c.fade_in, c.fade_out);
+    if set.len() <= 1 {
+        return line;
+    }
+    if set.iter().all(|k| (k.fade_in, k.fade_out) == (c.fade_in, c.fade_out)) {
+        format!("{line} on {} clips", set.len())
+    } else {
+        format!("fades differ on {} clips", set.len())
+    }
+}
+
+#[cfg(test)]
+mod striafadesline_tests {
+    use super::*;
+    use timeline_core::SourceId;
+
+    #[test]
+    fn striafadesline_fades_words_one_same_differ() {
+        let fade = |fi: i64, fo: i64| Clip { fade_in: fi, fade_out: fo, ..Clip::new(SourceId(0), 0, 10, 0) };
+        let (a, b) = (fade(2, 3), fade(5, 3));
+        assert_eq!(fades_words(&a, &[]), "fade-in 2, fade-out 3");
+        assert_eq!(fades_words(&a, &[a]), "fade-in 2, fade-out 3", "a one-clip set reads as today");
+        assert_eq!(fades_words(&a, &[a, a]), "fade-in 2, fade-out 3 on 2 clips");
+        assert_eq!(fades_words(&a, &[a, b, a]), "fades differ on 3 clips");
+        assert_eq!(audio_line("fade-both", &a, &[a, a]), "fade-in 2, fade-out 3 on 2 clips");
+        assert_eq!(audio_line("gain", &a, &[a, b]), "gain 0.0 dB", "the gain line is unchanged");
+    }
 }
 
 // ---- STRIATHUMBNAILS (LEDGER SR839): each video clip head's still, decoded once and cached (named tail block) ----

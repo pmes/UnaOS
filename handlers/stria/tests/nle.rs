@@ -7761,7 +7761,7 @@ fn striafadeset_shift_click_two_clips_fade_in_both_one_undo() {
     assert!(face.verb("fade-in 2"));
     let f = |f: &stria::nle_face::Face| f.state.timeline.tracks.iter().map(|t| t.clips.iter().map(|c| (c.fade_in, c.fade_out)).collect::<Vec<_>>()).collect::<Vec<_>>();
     assert_eq!(f(&face), vec![vec![(0, 0), (2, 0), (0, 0)], vec![(0, 0), (0, 0), (2, 0)]], "both selected clips faded, the rest none");
-    assert_eq!(face.last_error.take().as_deref(), Some("fade-in 2, fade-out 0"));
+    assert_eq!(face.last_error.take().as_deref(), Some("fade-in 2, fade-out 0 on 2 clips")); // STRIAFADESLINE (SR9254): the line names the set
     assert_eq!(face.state.undo_depth(), 1, "ONE commit for the set");
     assert!(face.verb("undo"));
     assert_eq!(face.state.timeline, tl0, "one undo restores the whole set");
@@ -20534,7 +20534,7 @@ fn striafadeboth_shift_click_two_clips_fade_both_one_undo() {
     assert!(face.verb("fade-both 2"));
     let f = |f: &stria::nle_face::Face| f.state.timeline.tracks.iter().map(|t| t.clips.iter().map(|c| (c.fade_in, c.fade_out)).collect::<Vec<_>>()).collect::<Vec<_>>();
     assert_eq!(f(&face), vec![vec![(0, 0), (2, 2), (0, 0)], vec![(0, 0), (0, 0), (2, 2)]], "both fades of both selected clips, the rest none");
-    assert_eq!(face.last_error.take().as_deref(), Some("fade-in 2, fade-out 2"));
+    assert_eq!(face.last_error.take().as_deref(), Some("fade-in 2, fade-out 2 on 2 clips")); // STRIAFADESLINE (SR9254): the line names the set
     assert_eq!(face.state.undo_depth(), 1, "ONE commit for the set");
     assert!(face.verb("undo"));
     assert_eq!(face.state.timeline, tl0, "one undo restores the whole set");
@@ -20949,4 +20949,38 @@ fn striaclipdupkernel_j_text_dups_one_undo() {
     assert!(face.verb("undo"));
     assert_eq!(face.state.timeline, tl);
     println!("striaclipdupkernel: J dup of A 23..33 at 25 -> at 35, one undo");
+// ---- STRIAFADESLINE (LEDGER SR9254): the set's fades on the message line and the fade-both chord (named tail block) ----
+// A click and a shift-click build NLE2c's set across V1 and A1; the message line after a fade word names the set (` on 2 clips`
+// when equal, `fades differ on 2 clips` when a bare fade-in skipped A1), and Ctrl / Cmd+Shift+B fire the bare `fade-both` (clear).
+
+#[test]
+fn striafadesline_set_line_and_the_chord() {
+    let (tl, src) = stria::nle_face::synth_fixture();
+    let mut face = stria::nle_face::Face::new(stria::nle_face::EditorState::new(tl), src, (320, 160), stria::nle_face::PixelOrder::Rgba, false);
+    let (x, y) = face.layout().point(0, 15); // V1's B[0,10)@10
+    face.on(&nle3eslipdrag_btn(true, x, y, 0));
+    face.on(&nle3eslipdrag_btn(false, x, y, 0));
+    let (x, y) = face.layout().point(1, 30); // A1's A[23,33)@25
+    face.on(&nle3eslipdrag_btn(true, x, y, bandy::MOD_SHIFT));
+    face.on(&nle3eslipdrag_btn(false, x, y, bandy::MOD_SHIFT));
+    assert_eq!((face.state.selection, face.state.set.clone()), (Some((1, 2)), vec![(0, 1), (1, 2)]));
+    let f = |f: &stria::nle_face::Face| f.state.timeline.tracks.iter().map(|t| t.clips.iter().map(|c| (c.fade_in, c.fade_out)).collect::<Vec<_>>()).collect::<Vec<_>>();
+    assert!(face.verb("fade-both 2"));
+    assert_eq!(face.last_error.take().as_deref(), Some("fade-in 2, fade-out 2 on 2 clips"));
+    face.state.seek(15); // on V1's B (10..20), off A1's clip (25..35)
+    assert!(face.verb("fade-in"));
+    assert_eq!(f(&face), vec![vec![(0, 0), (5, 2), (0, 0)], vec![(0, 0), (0, 0), (2, 2)]], "B faded to the playhead, A1 skipped");
+    assert_eq!(face.last_error.take().as_deref(), Some("fades differ on 2 clips"));
+    assert_eq!(face.state.undo_depth(), 2);
+    assert!(face.on(&bandy::SMessage::BrowserKey("Ctrl+Shift+B".into())));
+    assert_eq!(f(&face), vec![vec![(0, 0); 3], vec![(0, 0); 3]], "the chord clears both fades of the set");
+    assert_eq!(face.last_error.take().as_deref(), Some("fade-in 0, fade-out 0 on 2 clips"));
+    assert_eq!(face.state.undo_depth(), 3, "one undo step per word");
+    assert!(face.on(&bandy::SMessage::BrowserKey("Meta+Shift+B".into())));
+    assert_eq!(face.state.undo_depth(), 3, "already clear: no commit");
+    let rows = stria::nle_face::help_rows();
+    let row = rows.iter().find(|r| r.0.split(" / ").any(|k| k == "Ctrl+Shift+B")).expect("a help row");
+    assert!(row.0.split(" / ").any(|k| k == "Meta+Shift+B"), "{:?}", row.0);
+    assert_eq!(row.1, stria::nle_face::help_phrase("fade-both"));
+    assert_eq!(row.1, "clear both fades of the selection");
 }
