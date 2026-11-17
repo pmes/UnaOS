@@ -288,13 +288,13 @@ fn witness(c: &Cli, mut face: Face) -> i32 {
     let meters = meters_json(c, &face) + &help_json(&face) + &snap_json(&face) + &tc_json(&face) + &help_search_json(&face) + &info_json(&face) + &clipped_json(&face) + &autosaved_json(&face) + &held_json(&face) + &slip_json(&face) + &note_json(&face) + &reverse_json(&face) + &stats_json(&face) + &loop_json(&face) + &snapshots_json(&face) + &rows_json(&face); // STRIAAUTOSAVECAP (SR913): `"autosaved":true` while this session's autosave stands (file tail); NLE5DKEYSHELP (SR744): `"help":true` while the keys help shows (file tail); STRIASNAPMORE (SR952): `"snap":false` while the drag snap default is off (file tail); STRIASLIPVIEWMORE (SR946): `"slip":"WxH"` while a slip / slide pair shows (file tail); STRIAPANNEXT (SR994): `"note":"<text>"` while a note stands (file tail); STRIASPEEDREVERSE (SR9067): `"reverse":true` only for a reversed selected clip (file tail); STRIASTATSMORE (SR9252): the `"stats"` object, always (file tail); STRIAPLAYLOOP (SR9253): `"loop":true` while the loop is on (file tail); STRIASNAPSHOTFACE (SR9258): `"snapshots":[...]` while the store is not empty (file tail); STRIATRACKHEIGHT (SR9290): `"rows":<px>` off the default row height (file tail)
     let presses = presses_json(c, &presses); let export = export_json(&face) + &range_json(&face) + &reel_json(&face) + &bin_json(c, &face) + &recent_json(c) + &frame_json(&face) + &markers_json(&face) + &color_json(&face) + &paint + &proxy_json(&face) + &queued_json(&face) + &bin_top_json(c, &face) + &source_json(&face) + &watch_json(&face) + &scan_json(&face) + &presets_json(&face) + &label_json(&face) + &note_json(&face) + &bin_header_json(c, &face) + &clips_json(c.clips, &face); // STRIACOLORLIFT (SR869): the selected clip's grade (file tail); STRIAPROXYBUTTONS (SR930): the reels with an attached proxy (file tail); NLEFACEEXPORT (SR694): the running export's reading (file tail); NLE5DEXPORTRANGE (SR717): the marks' range (file tail); STRIAINFOREEL (SR743): the selected reel (file tail); STRIAEXPORTFRAME (SR830): the saved frame (file tail); STRIAMARKERS (SR835): the markers (file tail); STRIAPROJECTBIN (SR885): the bin's rows with --bin (file tail); STRIAEXPORTQUEUEMORE (SR971): the waiting count (file tail); STRIASOURCEVIEWER (SR9045): the loaded source (file tail); STRIASTALEWITNESS (SR9209): the last ended scan's stale verdict (file tail); STRIAEXPORTPRESETDIR (SR9218): the document's export presets (file tail); STRIACLIPLABELMORE (SR9227): the primary clip's label (file tail); STRIAWITNESSNOTE (SR9268): the face note while one stands (file tail); STRIABINHEADERTOKEN (SR9269): `"header":true` while the bin's header shows (file tail); STRIAWITNESSTIMELINE (SR9292): the timeline object under `--clips` (file tail)
     println!(
-        "{{\"playhead\":{},\"tracks\":{},\"clips\":{},\"selection\":{sel},\"clip\":{clip},\"playing\":{},\"rate\":{},\"undo\":{},\"zoom\":{},\"w\":{width},\"h\":{height},\"fnv\":\"{:016x}\",\"errors\":\"{err}\",\"set\":{},\"transition\":{},\"dirty\":{}{meters}{presses}{fnvs}{export}{}}}",
+        "{{\"playhead\":{},\"tracks\":{},\"clips\":{},\"selection\":{sel},\"clip\":{clip},\"playing\":{},\"rate\":{},\"undo\":{},\"redo\":{},\"zoom\":{},\"w\":{width},\"h\":{height},\"fnv\":\"{:016x}\",\"errors\":\"{err}\",\"set\":{},\"transition\":{},\"dirty\":{}{meters}{presses}{fnvs}{export}{}}}",
         st.playhead,
         st.timeline.tracks.len(),
         clips,
         face.playing,
         face.rate,
-        st.undo_depth(),
+        st.undo_depth(), st.redo_depth(), // STRIAUNDOCOUNT (SR9311): the redo depth beside the undo count
         st.zoom,
         nle_face::fnv1a(&pixels),
         st.set.len(),
@@ -5837,5 +5837,29 @@ mod striagapwordskeys_tests {
         assert_eq!((face.last_error.take(), face.state.playhead), (None, 20));
         assert_eq!(face.message_text().as_deref(), Some("gap-next: gap 00:00:00:20 - 00:00:01:00"));
         println!("striagapwordskeys: buttons {:?}", &ids[n - 5..]);
+    }
+}
+
+// ---- STRIAUNDOCOUNT (LEDGER SR9311): the undo / redo tokens name the depths or refuse by name (named tail block) ----
+#[cfg(test)]
+mod striaundocount_tests {
+    use super::*;
+
+    /// `--do undo` on a fresh face is refused by name; `--do at:12:0,split,undo` has no error and the note names both
+    /// depths (the witness's `"redo"` field reads `redo_depth`); a second `redo` past the stack is refused by name.
+    #[test]
+    fn striaundocount_witness_tokens() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        assert_eq!(drive(&mut face, "undo"), vec!["undo: nothing to undo".to_string()]);
+        let errors = drive(&mut face, "at:12:0,split,undo");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.message_text().as_deref(), Some("undo: 0 back, 1 forward"));
+        assert_eq!((face.state.undo_depth(), face.state.redo_depth()), (0, 1));
+        let errors = drive(&mut face, "redo");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.message_text().as_deref(), Some("redo: 1 back, 0 forward"));
+        assert_eq!(drive(&mut face, "redo"), vec!["redo: nothing to redo".to_string()]);
+        println!("striaundocount: witness undo / redo tokens");
     }
 }
