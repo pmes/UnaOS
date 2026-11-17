@@ -11132,7 +11132,7 @@ impl Face {
         if run.cancelled() {
             return false;
         }
-        let line = normalize_progress_line(run.done(), run.total);
+        let line = run.line(); // STRIANORMALIZEGATE (SR9146): the gate's second pass counts as pass 2 of 2 (file tail)
         if line == run.shown {
             return false;
         }
@@ -12202,7 +12202,7 @@ mod striasourcescrub_tests {
 // `NORMALIZE_LUFS_GATE_BAND_LU` of audio_core's -70 LUFS absolute gate (the one place the gain rule's one-for-one
 // assumption fails), ONE re-measure of the clip alone at the rule's gain, read back as the unity-equivalent reading so
 // `normalize_lufs_gain_cdb` and every finish stay THE rule. Owed: NLE-NORMALIZE-LUFS-GATE-EXACT (a gated-block count
-// from audio_core's `Loudness`), NLE-NORMALIZE-LUFS-GATE-PROGRESS (the second pass shows the count full).
+// from audio_core's `Loudness`); NLE-NORMALIZE-LUFS-GATE-PROGRESS BUILT by SR9146 (the second pass counts as pass 2 of 2).
 
 /// STRIANORMALIZEPEAKCANCEL (SR9120): how near (LU) the -70 LUFS absolute gate a clip, before or after its gain, is
 /// re-measured: the relative gate sits 10 LU under the ungated mean, at or under the integrated reading, so a block at
@@ -12224,7 +12224,7 @@ pub fn normalize_lufs_at_unity(r: &crate::nle::LoudnessReading, gain_cdb: i32) -
 
 /// STRIANORMALIZEPEAKCANCEL (SR9120): clip `idx` of track `track` measured alone for a normalize to `target_cdb`:
 /// [`crate::nle::loudness_clip`], and when [`normalize_lufs_gated`] holds for the rule's gain, ONE more measure of the
-/// clip alone at that gain (the same watch: Esc still stops it; skipped once cancelled), returned as its
+/// clip alone at that gain (the same watch, its start moved back a span by SR9146: Esc still stops it, the count rises past the span; skipped once cancelled), returned as its
 /// [`normalize_lufs_at_unity`] reading. A silent first reading, or a second at the meter's floor, keeps the first.
 pub fn normalize_lufs_read(tl: &Timeline, track: usize, idx: usize, sources: &Sources, watch: Option<crate::nle::LoudnessWatch>, target_cdb: i32) -> Result<Option<crate::nle::LoudnessReading>, RenderError> {
     let cancel = watch.as_ref().map(|w| Arc::clone(&w.cancel));
@@ -12237,7 +12237,7 @@ pub fn normalize_lufs_read(tl: &Timeline, track: usize, idx: usize, sources: &So
     if let Some(c) = alone.tracks[track].clips.last_mut() {
         c.gain_cdb = g;
     }
-    let Some(r2) = crate::nle::loudness_reading(&alone, range, sources, watch)? else { return Ok(Some(r)) };
+    let watch = watch.map(|w| normalize_lufs_second_watch(w, &range)); let Some(r2) = crate::nle::loudness_reading(&alone, range, sources, watch)? else { return Ok(Some(r)) }; // STRIANORMALIZEGATE (SR9146): the second pass counts above the span (file tail)
     if !(r2.lufs.is_finite() && r2.lufs > gneiss_pal::dsp::audio::meter::LUFS_FLOOR) {
         return Ok(Some(r));
     }
@@ -13203,5 +13203,39 @@ impl Face {
         }
         self.xform_cursor = now;
         Some(SMessage::BrowserCursorChanged(now.into()))
+
+// ---- STRIANORMALIZEGATE (LEDGER SR9146): the second pass near the gate counts as its own pass (named tail block) ----
+// SR9120's second measure near the -70 LUFS gate was handed the SAME watch as the first, so SR903's `seen`
+// (`fetch_max(out_t - start)`) could not raise `done` past pass one and the line sat full. The second pass now gets
+// that watch with its `start` moved back by the clip's span (the same `done` / `cancel` Arcs: Esc unchanged), so its
+// count runs from the span to twice the span. `LufsRun::done` still clamps each clip at its span (pass one's line is
+// byte-identical); `LufsRun::line` names a clip counted above its span as `measuring 2/2 <d2>/<span>`. A peak run's
+// count is clamped at its span (`peak_watch`), so it never reads as a second pass.
+
+/// STRIANORMALIZEGATE (SR9146): watch `w` for the second measure of `range`: its start moved back by the range's ticks,
+/// sharing `w`'s ticks-done count and cancel flag, so that measure counts from the span up.
+pub fn normalize_lufs_second_watch(w: crate::nle::LoudnessWatch, range: &std::ops::Range<i64>) -> crate::nle::LoudnessWatch {
+    crate::nle::LoudnessWatch { start: w.start - (range.end - range.start).max(0), ..w }
+}
+
+/// STRIANORMALIZEGATE (SR9146): over a run's raw counts `done` and each clip's `spans` (ticks), the newest clip with a
+/// nonzero count, when that count is above its span: `Some((second-pass ticks, span))`, the ticks clamped to the span.
+pub fn normalize_second_pass(done: &[u64], spans: &[u64]) -> Option<(u64, u64)> {
+    let (d, s) = done.iter().zip(spans).rev().find(|(d, s)| **d > 0 && **s > 0).map(|(d, s)| (*d, *s))?;
+    (d > s).then(|| ((d - s).min(s), s))
+}
+
+/// STRIANORMALIZEGATE (SR9146): `normalize: measuring 2/2 <ticks done>/<total>` (done clamped to the total).
+pub fn normalize_progress_line_second(done: u64, total: u64) -> String {
+    format!("normalize: {NORMALIZE_SCANNING} 2/2 {}/{total}", done.min(total))
+}
+
+impl LufsRun {
+    /// The run's progress line: a clip in its second pass ([`normalize_second_pass`]) as pass 2 of 2 in its own ticks,
+    /// else THE run line ([`normalize_progress_line`]).
+    fn line(&self) -> String {
+        let done: Vec<u64> = self.watches.iter().map(|w| w.done.load(Relaxed)).collect();
+        let spans: Vec<u64> = self.clips.iter().map(|(_, c)| (c.end() - c.at).max(0) as u64).collect();
+        normalize_second_pass(&done, &spans).map_or_else(|| normalize_progress_line(self.done(), self.total), |(d, s)| normalize_progress_line_second(d, s))
     }
 }

@@ -17142,4 +17142,72 @@ fn striaxformalignmore_cursor_follows_the_handle() {
     assert_eq!(cur(face.cursor_changed()).as_deref(), Some("nwse-resize"), "the preview Surface's own pointer on the handle");
     face.on(&SMessage::BrowserMouseMove(10.0, 10.0, 1));
     assert_eq!(cur(face.cursor_changed()).as_deref(), Some("default"), "the pointer on the tracks Surface");
+
+// ---- STRIANORMALIZEGATE (LEDGER SR9146): the gate's second pass counts as pass 2 of 2; other tracks never reach the measure (named tail block) ----
+
+/// Rule: the pass-2 line clamps; a clip counted above its span is in its second pass (the newest clip with a count
+/// decides; a clip at or under its span, or a zero span, is not).
+#[test]
+fn strianormalizegate_second_pass_line() {
+    assert_eq!(stria::nle_face::normalize_progress_line_second(5, 20), "normalize: measuring 2/2 5/20");
+    assert_eq!(stria::nle_face::normalize_progress_line_second(25, 20), "normalize: measuring 2/2 20/20");
+    let sp = stria::nle_face::normalize_second_pass;
+    assert_eq!(sp(&[0], &[20]), None);
+    assert_eq!(sp(&[19], &[20]), None);
+    assert_eq!(sp(&[20], &[20]), None, "pass one full is not pass two");
+    assert_eq!(sp(&[27], &[20]), Some((7, 20)));
+    assert_eq!(sp(&[45], &[20]), Some((20, 20)), "clamped to the span");
+    assert_eq!(sp(&[40, 5], &[20, 10]), None, "the next clip's pass one");
+    assert_eq!(sp(&[40, 15], &[20, 10]), Some((5, 10)), "the newest clip's own second pass");
+    assert_eq!(sp(&[25, 0], &[20, 10]), Some((5, 20)), "a clip not yet started does not decide");
+    assert_eq!(sp(&[5, 0], &[0, 0]), None, "a zero span is skipped");
+}
+
+/// Rule: the second pass's watch shares the first's count and cancel flag, its start moved back by the span.
+#[test]
+fn strianormalizegate_second_watch_shares_and_shifts() {
+    let w = stria::nle::LoudnessWatch::new(&(0..20));
+    let w2 = stria::nle_face::normalize_lufs_second_watch(w.clone(), &(0..20));
+    assert_eq!(w2.start, -20);
+    assert!(Arc::ptr_eq(&w.done, &w2.done) && Arc::ptr_eq(&w.cancel, &w2.cancel), "the same count and stop");
+}
+
+/// Rule: a read that takes the gate's second pass (-65 LUFS) counts past the clip's 20 ticks and reads as pass two;
+/// the watch changes no reading; a read far from the gate (-20) counts at most the span and is pass one.
+#[test]
+fn strianormalizegate_second_pass_counts_above_the_span() {
+    let (face, _) = strianormalize_face();
+    let srcs = stria::nle_face::synth_fixture().1;
+    let tl = &face.state.timeline;
+    let w = stria::nle::LoudnessWatch::new(&(0..20));
+    let got = stria::nle_face::normalize_lufs_read(tl, 1, 0, &srcs, Some(w.clone()), -6500).unwrap().unwrap();
+    assert_eq!(got, stria::nle_face::normalize_lufs_read(tl, 1, 0, &srcs, None, -6500).unwrap().unwrap(), "the watch changes no reading");
+    let d = w.done.load(std::sync::atomic::Ordering::Relaxed);
+    assert!(d > 20 && d <= 40, "the second pass counted above the span: {d}");
+    assert!(stria::nle_face::normalize_second_pass(&[d], &[20]).is_some());
+    let w = stria::nle::LoudnessWatch::new(&(0..20));
+    stria::nle_face::normalize_lufs_read(tl, 1, 0, &srcs, Some(w.clone()), -2000).unwrap().unwrap();
+    let d = w.done.load(std::sync::atomic::Ordering::Relaxed);
+    assert!(d <= 20, "one pass: {d}");
+    assert_eq!(stria::nle_face::normalize_second_pass(&[d], &[20]), None);
+    println!("strianormalizegate: second pass counted {d} of 20 at -20, pass two above the span at -65");
+}
+
+/// Rule (NLE-NORMALIZE-LUFS-MUTE, field-free): another audio track holding a copy of the clip at the same ticks never
+/// reaches the measure: the clip alone reads the same and `normalize lufs -20` sets the same gain.
+#[test]
+fn strianormalizegate_other_tracks_do_not_reach_the_measure() {
+    let (mut face, _) = strianormalize_face();
+    let mut tl = face.state.timeline.clone();
+    let k = tl.add_track(Kind::Audio);
+    tl.tracks[k].clips.push(tl.tracks[1].clips[0]);
+    let srcs = stria::nle_face::synth_fixture().1;
+    assert_eq!(stria::nle::loudness_clip(&tl, 1, 0, &srcs, None).unwrap(), stria::nle::loudness_clip(&face.state.timeline, 1, 0, &srcs, None).unwrap());
+    let mut busy = stria::nle_face::Face::new(stria::nle_face::EditorState::new(tl), srcs, (320, 160), stria::nle_face::PixelOrder::Rgba, false);
+    busy.state.select(1, 0).unwrap();
+    assert!(face.verb("normalize lufs -20"));
+    assert!(busy.verb("normalize lufs -20"));
+    assert_eq!(busy.last_error, None, "a success is not an error");
+    assert_eq!(busy.state.selected().unwrap().gain_cdb, face.state.selected().unwrap().gain_cdb, "the same gain");
+    assert_eq!(busy.state.timeline.tracks[k].clips[0].gain_cdb, 0, "the other track's clip untouched");
 }
