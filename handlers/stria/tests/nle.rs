@@ -21595,4 +21595,49 @@ fn striacropmarks_face_word_and_chords() {
         assert_ne!(row.1, w, "{w}: a phrase, not the word");
     }
     println!("striacropmarks face: marks 5..15 -> A[18,23)@5 B[0,5)@10, A@25 lifted; chords Ctrl+t / Ctrl+Shift+T");
+// ---- STRIADRAGPREVIEWCOST (LEDGER SR9282): the drag's preview reads the one cached view (named tail block) ----
+
+/// synth_fixture (B[0,10)@10 on V1): an Alt-press (no snap) on B's body, then moves: the paint's preview rebuilds its
+/// one video-only view once per CHANGE of the drag (delta 2, delta 3), never per paint, and not for a pointer move that
+/// leaves the delta; each still equals `preview` over the drag's shown timeline; the release's commit is one more view.
+#[test]
+fn striadragpreviewcost_drag_preview_one_view_per_change() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, Role, preview, synth_fixture};
+    let (tl, src) = synth_fixture();
+    let (_, fresh) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+    let paint_all = |face: &mut Face, n: u64| {
+        for t in [5, 12, 27] {
+            face.state.seek(t);
+            face.paint_role(Role::Whole);
+            let want = match face.dragging().and_then(|d| d.shown(&face.state)) {
+                Some(s) => preview(&s.timeline, &fresh, t).unwrap(),
+                None => preview(&face.state.timeline, &fresh, t).unwrap(),
+            };
+            assert_eq!(face.still(), want.as_ref(), "tick {t}");
+            assert_eq!(face.preview_views(), n, "tick {t}: one view per change");
+        }
+    };
+    paint_all(&mut face, 1);
+    let l = face.layout();
+    let (x, y) = l.point(0, 15);
+    let (x2, x3) = (l.point(0, 17).0, l.point(0, 18).0);
+    face.on(&bandy::SMessage::BrowserButton { down: true, x, y, mods: bandy::MOD_ALT, surface: 0 });
+    assert!(face.dragging().is_some(), "the press on B's body begins a drag");
+    paint_all(&mut face, 1);
+    face.on(&bandy::SMessage::BrowserMouseMove(x2, y, 0));
+    assert_eq!(face.dragging().map(|d| d.delta), Some(2));
+    assert!(face.dragging().and_then(|d| d.shown(&face.state)).is_some(), "the move is shown");
+    paint_all(&mut face, 2);
+    face.on(&bandy::SMessage::BrowserMouseMove(x2, y + 1.0, 0));
+    assert_eq!(face.dragging().map(|d| d.delta), Some(2));
+    paint_all(&mut face, 2);
+    face.on(&bandy::SMessage::BrowserMouseMove(x3, y, 0));
+    assert_eq!(face.dragging().map(|d| d.delta), Some(3));
+    paint_all(&mut face, 3);
+    face.on(&bandy::SMessage::BrowserButton { down: false, x: x3, y, mods: 0, surface: 0 });
+    assert!(face.dragging().is_none());
+    assert_eq!(face.last_error.take(), None);
+    paint_all(&mut face, 4);
+    println!("striadragpreviewcost: preview views 1 (press) -> 2 (delta 2, three paints, a same-delta move) -> 3 (delta 3) -> 4 (release)");
 }

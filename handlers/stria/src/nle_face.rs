@@ -1675,7 +1675,7 @@ impl Face {
         let shown = self.drag_shown.get(self.drag.as_ref(), &self.state).or_else(|| self.crop_drag.as_ref().and_then(|d| d.shown(&self.state)).map(Arc::new)).or_else(|| self.xform_drag.as_ref().and_then(|d| d.shown(&self.state)).map(Arc::new)); self.slip_refresh(role, shown.as_deref()); // STRIAPERFDRAGSHOWN (SR936): the drag preview replayed only when the drag or the state it reads changes (timeline_core view.rs tail); STRIACROPMORE (SR960): a live crop drag shows its clip uncropped (timeline_core view.rs tail); STRIAXFORMTHREE (SR9033): a live placement drag shows its clip at the dragged rect (timeline_core view.rs tail); STRIASLIPVIEW (SR858): a Slip drag's first / last frame pair (file tail)
         let st = shown.as_deref().unwrap_or(&self.state); self.peaks.thumbs.fill(&st.timeline, &self.sources, l); // STRIATHUMBNAILS (SR839): the visible video heads decoded before the paint, THUMBS_PER_PAINT / THUMB_BUDGET_MS at most (file tail)
         if role != Role::Tracks && !self.pcache.taken(self.play.take_still_of(st.source.as_ref().map(|m| m.src), &mut self.still, st.shown_tick(), shown.is_none() || scrubbing(&self.drag)) && self.slip_view().is_none()) && !self.pcache.hit(&st.timeline, st.playhead) { // NLEPLAYAUDIO (SR676): a played tick's paint shows its own render; STRIAAUDIOSCRUB (SR865): and a scrub step's, under its live Scrub drag; STRIAPERFPREVIEWCACHE (SR918): an unchanged (timeline, playhead) keeps the still (file tail); STRIASOURCEPLAY (SR9080): keyed on the source playhead while loaded; STRIASOURCEMEMORY (SR9129): the still of the memory it shows (file tail)
-            self.still = match if shown.is_none() { preview_in(preview_programme(&mut self.play.view, &mut self.play.views, &mut self.play.video, &mut self.play.video_views, &self.state), &self.sources, st.playhead) } else { preview_shown(st, &self.sources) } { // STRIASOURCEVIEWER (SR9045): a loaded source shows through the same frame road (file tail); STRIACLIPONKERNEL (SR9264): no drag: the one cached video-only playing view (file tail)
+            self.still = match preview_in(preview_programme(&mut self.play.view, &mut self.play.views, &mut self.play.video, &mut self.play.video_views, &self.state, self.drag.as_ref().zip(shown.as_ref())), &self.sources, st.playhead) {preview_shown // STRIASOURCEVIEWER (SR9045): a loaded source shows through the same frame road (file tail); STRIACLIPONKERNEL (SR9264): no drag: the one cached video-only playing view (file tail); STRIADRAGPREVIEWCOST (SR9282): a live drag too, one view per change of the drag
                 Ok(s) => s,
                 Err(e) => {
                     self.pcache.miss(); self.last_error = Some(format!("preview: {e}")); // STRIAPERFPREVIEWCACHE (SR918): an error is never cached (file tail)
@@ -1850,7 +1850,7 @@ struct PlayAudio {
     pushed: u64,
     run_base: u64,
     run_pushed: u64,
-    rate: u32, stretch: Option<ShuttleStretch>, rev_next: Option<i64>, sync: PlaySync, pace: PlayPace, view: Option<(u64, Timeline)>, views: u64, video: Option<(u64, Timeline)>, video_views: u64, // STRIAPLAYSYNCPACE (SR9055): the shown still paced to the AudioClock (file tail); STRIAJKLNEXT (SR987): the A/V offset against consumed (file tail); STRIAJKLTRANSPORT (SR873): the shuttle's ONE stretch (file tail); STRIAJKLMORE (SR945): two stages past 4x, and where the last reverse render began (file tail); STRIACLIPOFFKERNEL (SR9245): the one cached playing view and its rebuild count (file tail `programme`); STRIACLIPONKERNEL (SR9264): the paint's video-only view and its rebuild count (file tail `preview_programme`)
+    rate: u32, stretch: Option<ShuttleStretch>, rev_next: Option<i64>, sync: PlaySync, pace: PlayPace, view: Option<(u64, Timeline)>, views: u64, video: Option<(u64, Option<DragKey>, Timeline)>, video_views: u64, // STRIAPLAYSYNCPACE (SR9055): the shown still paced to the AudioClock (file tail); STRIAJKLNEXT (SR987): the A/V offset against consumed (file tail); STRIAJKLTRANSPORT (SR873): the shuttle's ONE stretch (file tail); STRIAJKLMORE (SR945): two stages past 4x, and where the last reverse render began (file tail); STRIACLIPOFFKERNEL (SR9245): the one cached playing view and its rebuild count (file tail `programme`); STRIACLIPONKERNEL (SR9264): the paint's video-only view and its rebuild count (file tail `preview_programme`); STRIADRAGPREVIEWCOST (SR9282): keyed on the drag too
     scrub: Option<(u64, u64)>, // STRIAAUDIOSCRUBMORE (SR947): the last scrub burst (device consumed before it, frames it pushed)
     scrub_retry: Option<(i64, ScrubHead)>, // STRIASOURCESCRUBORDER (SR9162): ONE record tagged with its playhead, the newest step's (file tail); STRIAAUDIOSCRUBNEXT (SR988): the tick a refused scrub step owes
 }
@@ -15708,14 +15708,20 @@ pub fn preview_in(video: &Timeline, sources: &Sources, t: i64) -> Result<Option<
 }
 
 /// STRIACLIPONKERNEL: the video-only playing view the paint previews (see the block head); `video_views` counts rebuilds.
-fn preview_programme<'a>(cache: &mut Option<(u64, Timeline)>, views: &mut u64, video: &'a mut Option<(u64, Timeline)>, video_views: &mut u64, st: &EditorState) -> &'a Timeline {
-    if video.as_ref().map(|c| c.0) != Some(st.edits()) {
-        let mut v = programme(cache, views, st).clone();
+/// STRIADRAGPREVIEWCOST (SR9282): `drag` is the live drag and its shown state; the key is `st`'s edits plus the drag's
+/// [`drag_key`], so a drag rebuilds the view once per change of the drag, not per paint.
+fn preview_programme<'a>(cache: &mut Option<(u64, Timeline)>, views: &mut u64, video: &'a mut Option<(u64, Option<DragKey>, Timeline)>, video_views: &mut u64, st: &EditorState, drag: Option<(&Drag, &EditorState)>) -> &'a Timeline {
+    let key = (st.edits(), drag.map(|(d, _)| drag_key(d, st)));
+    if video.as_ref().map(|c| (c.0, &c.1)) != Some((key.0, &key.1)) {
+        let mut v = match drag {
+            Some((_, shown)) => shown.timeline.playing().into_owned(),
+            None => programme(cache, views, st).clone(),
+        };
         v.tracks.retain(|tr| tr.kind == Kind::Video);
-        *video = Some((st.edits(), v));
+        *video = Some((key.0, key.1, v));
         *video_views += 1;
     }
-    &video.as_ref().expect("set above").1
+    &video.as_ref().expect("set above").2
 }
 
 impl Face {
@@ -15751,4 +15757,15 @@ impl Face {
         }
         self.state.snapshot_names().last().map(|n| n.to_string()).unwrap_or_default()
     }
+// ---- STRIADRAGPREVIEWCOST (LEDGER SR9282): the drag's preview reads the one cached view (named tail block) ----
+// A live drag's shown state is a fresh `EditorState` (its edit count collides with the face's), so the one cached
+// video-only view (`preview_programme`) is keyed on the drag itself too: the `Drag` with its pixel-only fields
+// normalised plus the selection and set `Drag::shown` copies and `Drag::finish` reads. One view per change of the drag.
+
+/// STRIADRAGPREVIEWCOST: the drag's part of the preview key (None in the key: no shown drag).
+type DragKey = (Drag, Option<(usize, usize)>, Vec<(usize, usize)>);
+
+/// STRIADRAGPREVIEWCOST: the key of `d`'s preview over `st`: a pointer move that leaves the delta and the row is the same key.
+fn drag_key(d: &Drag, st: &EditorState) -> DragKey {
+    (Drag { at: d.origin, guide: None, ..*d }, st.selection, st.set.clone())
 }
