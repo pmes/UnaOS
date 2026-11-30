@@ -106,7 +106,7 @@ struct ElementInfo {
 }
 
 #[derive(Default)]
-struct Registry {
+pub(crate) struct Registry {
     arena: Weak<RefCell<Document>>,
     key: usize,
     defs: Vec<Definition>,
@@ -431,3 +431,6 @@ pub fn upgrade_candidates(d: &Document, def: usize) -> Vec<NodeId> {
         })
         .collect()
 }
+
+// ---- AETHERJSREALMSTORESREST (LEDGER SR1214): the custom element registry follows the engine running script (named tail block) ----
+pub(crate) fn realm_swap(r: &mut Registry) { crate::js::swap_ref(&REG, r); }

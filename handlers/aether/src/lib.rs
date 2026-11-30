@@ -348,6 +348,7 @@ impl AetherEngine {
     /// Shift extends the current selection's focus to the pointer. The drag that follows extends it at
     /// the same granularity while the button is held.
     pub fn press_at(&mut self, x: f64, y: f64, clicks: u8, shift: bool) {
+        let _pg = js::scope(&self.js_engine); // AETHERJSREALMSTORESREST (SR1214): this engine's page and realm stores for the whole entry
         self.button_down = true;
         if self.pdf.is_some() { return self.pdf_press(x, y, clicks, shift); } // PDF4 (SR324)
         // AETHERSTYLE3 (SR103): a press on a scroll container's scrollbar drags its thumb, or pages the
@@ -396,6 +397,7 @@ impl AetherEngine {
     /// Pointer motion (viewport px). While the button is held, extends the selection's focus to the
     /// pointer at the press's granularity. Called by the hover arc's `pointer_moved` (the fold's wiring).
     pub fn selection_pointer_moved(&mut self, x: f64, y: f64) {
+        let _pg = js::scope(&self.js_engine); // AETHERJSREALMSTORESREST (SR1214): this engine's page and realm stores for the whole entry
         if !self.button_down {
             return;
         }
@@ -479,6 +481,7 @@ impl AetherEngine {
 
     /// Ctrl/Cmd+A: select the document's contents (the body's children).
     pub fn select_all(&mut self) {
+        let _pg = js::scope(&self.js_engine); // AETHERJSREALMSTORESREST (SR1214): this engine's page and realm stores for the whole entry
         if self.pdf.is_some() { return self.pdf_select_all(); } // PDF4 (SR324)
         let Some(doc) = self.document.clone() else { return };
         let root = doc.select_first("body").map(|b| b.as_node().clone()).ok().or_else(|| doc.first_child());
@@ -512,6 +515,7 @@ impl AetherEngine {
     /// Requests for Stria queued by the page's media elements (posters on layout, play/pause
     /// on click, stops on navigation). The shell fires each on the bus.
     pub fn take_media_requests(&mut self) -> Vec<bandy::SMessage> {
+        let _pg = js::scope(&self.js_engine); // AETHERJSREALMSTORESREST (SR1214): this engine's page and realm stores for the whole entry
         media::take_outbox()
     }
 
@@ -519,6 +523,7 @@ impl AetherEngine {
     /// `MediaError`) to the page. Returns true when the page needs a repaint (the element's
     /// box is pushed as damage; a changed intrinsic size relayouts).
     pub fn on_media_message(&mut self, msg: &bandy::SMessage) -> bool {
+        let _pg = js::scope(&self.js_engine); // AETHERJSREALMSTORESREST (SR1214): this engine's page and realm stores for the whole entry
         let fx = media::on_message(msg);
         if !fx.handled {
             return false;
@@ -543,16 +548,19 @@ impl AetherEngine {
 
     /// Play the `i`th media element (document order). False when there is none.
     pub fn media_play(&mut self, i: usize) -> bool {
+        let _pg = js::scope(&self.js_engine); // AETHERJSREALMSTORESREST (SR1214): this engine's page and realm stores for the whole entry
         media::snapshot().get(i).is_some_and(|e| media::play(&e.node))
     }
 
     /// Pause the `i`th media element.
     pub fn media_pause(&mut self, i: usize) -> bool {
+        let _pg = js::scope(&self.js_engine); // AETHERJSREALMSTORESREST (SR1214): this engine's page and realm stores for the whole entry
         media::snapshot().get(i).is_some_and(|e| media::pause(&e.node))
     }
 
     /// Seek the `i`th media element to `position_ns`.
     pub fn media_seek(&mut self, i: usize, position_ns: u64) -> bool {
+        let _pg = js::scope(&self.js_engine); // AETHERJSREALMSTORESREST (SR1214): this engine's page and realm stores for the whole entry
         media::snapshot().get(i).is_some_and(|e| media::seek(&e.node, position_ns))
     }
 
@@ -1238,6 +1246,7 @@ impl AetherEngine {
     /// Pastes `text` (the shell's `BrowserPaste`, from the platform clipboard) into the focused text
     /// control at its caret: the same insertion as typing, line breaks kept only in a textarea.
     pub fn paste(&mut self, text: &str) {
+        let _pg = js::scope(&self.js_engine); // AETHERJSREALMSTORESREST (SR1214): this engine's page and realm stores for the whole entry
         crate::js::clipboard::set_platform_text(text);
         self.insert_text(text);
     }
@@ -1463,6 +1472,7 @@ impl AetherEngine {
     /// Builds the submission of `control`'s form with no submitter (HTML §4.10.21.3 through
     /// `forms::build_form_submission`), against the current page URL.
     pub fn build_form_submission(&self, control: &crate::dom::NodeRef) -> Option<forms::OpenDocument> {
+        let _pg = js::scope(&self.js_engine); // AETHERJSREALMSTORESREST (SR1214): this engine's page and realm stores for the whole entry
         let base = self.history.get(self.history_idx).cloned().unwrap_or_default();
         forms::build_form_submission(&base, control, None, (0, 0))
     }
@@ -1471,6 +1481,7 @@ impl AetherEngine {
     /// its `formaction`/`formmethod`/`formenctype` in force) — what the click stages, without the
     /// `submit` event.
     pub fn submission_for(&self, submitter: &crate::dom::NodeRef) -> Option<forms::OpenDocument> {
+        let _pg = js::scope(&self.js_engine); // AETHERJSREALMSTORESREST (SR1214): this engine's page and realm stores for the whole entry
         let base = self.history.get(self.history_idx).cloned().unwrap_or_default();
         forms::build_form_submission(&base, submitter, Some(submitter), (0, 0))
     }
@@ -1485,6 +1496,7 @@ impl AetherEngine {
     /// document). The shell uses [`Self::traverse`], which also fires `popstate` for a same-document
     /// entry; this is the URL-only form.
     pub fn get_back_url(&mut self) -> Option<String> {
+        let _pg = js::scope(&self.js_engine); // AETHERJSREALMSTORESREST (SR1214): this engine's page and realm stores for the whole entry
         let url = self.session.go(-1).map(Self::traversal_url);
         self.sync_history();
         url
@@ -1504,6 +1516,7 @@ impl AetherEngine {
 
     /// [`Self::get_back_url`]'s forward twin.
     pub fn get_forward_url(&mut self) -> Option<String> {
+        let _pg = js::scope(&self.js_engine); // AETHERJSREALMSTORESREST (SR1214): this engine's page and realm stores for the whole entry
         let url = self.session.go(1).map(Self::traversal_url);
         self.sync_history();
         url
@@ -1662,6 +1675,7 @@ impl AetherEngine {
     /// current)` (1-based; 0 = none). AETHERDEBT SR93: a hit may span element boundaries inside one
     /// block (`<b>un</b>a` finds "una"), over the text with its white space collapsed.
     pub fn find(&mut self, query: &str, forward: bool) -> (u32, u32) {
+        let _pg = js::scope(&self.js_engine); // AETHERJSREALMSTORESREST (SR1214): this engine's page and realm stores for the whole entry
         if self.pdf.is_some() { return self.pdf_find(query, forward); } // PDF4 (SR324)
         let cur = if self.find.is_repeat(query) && self.find_epoch == self.layout_epoch {
             self.find.step(forward)
@@ -1685,6 +1699,7 @@ impl AetherEngine {
 
     /// The find bar closed: the active hit's highlight goes.
     pub fn find_close(&mut self) {
+        let _pg = js::scope(&self.js_engine); // AETHERJSREALMSTORESREST (SR1214): this engine's page and realm stores for the whole entry
         if self.pdf.is_some() { self.pdf_find_close(); } // PDF4 (SR324)
         if self.find.current.is_some() {
             selection::set(None);
@@ -1835,6 +1850,7 @@ impl AetherEngine {
     /// The staged navigation from the last link click / form submit, if
     /// any. The shell consumes it and drives the async load.
     pub fn take_pending_nav(&mut self) -> Option<forms::OpenDocument> {
+        let _pg = js::scope(&self.js_engine); // AETHERJSREALMSTORESREST (SR1214): this engine's page and realm stores for the whole entry
         self.drain_history_ops();
         self.pending_nav.take()
     }
@@ -1858,6 +1874,7 @@ impl AetherEngine {
     /// Like `load_html`, with pre-fetched external stylesheets (see
     /// `net::fetch_page`) applied after the document's own `<style>` blocks.
     pub fn load_html_styled(&mut self, url: &str, html: &str, external_css: &[String], add_history: bool) {
+        let _pg = js::scope(&self.js_engine); // AETHERJSREALMSTORESREST (SR1214): this engine's page and realm stores for the whole entry
         self.load_impl(url, html, external_css, None, add_history);
     }
 
