@@ -1495,7 +1495,7 @@ impl Sources {
         let (mut first, mut last) = (u64::MAX, 0u64); let mut found = 0u64; // STRIASEQFACE (SR9088): the files that match (file tail)
         for e in entries.flatten() {
             let Ok(name) = e.file_name().into_string() else { continue };
-            let Some(n) = timeline_core::seq::number(stem, width, suffix, &name) else { continue }; (first, last) = (first.min(n), last.max(n)); // STRIAKSEQ (SR9065): the name rule is timeline_core's, the Player's too
+            let Some(n) = timeline_core::seq::number(stem, width, suffix, &name) else { continue }; (first, last) = (first.min(n), last.max(n)); found += 1; // STRIASEQFACE (SR9088): each matching file counted (its commit declared `found`, never counted it); STRIAKSEQ (SR9065): the name rule is timeline_core's, the Player's too
         }
         if first == u64::MAX {
             return Err(refuse(String::from("no file matches")));
