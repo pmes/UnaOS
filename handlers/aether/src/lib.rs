@@ -1270,7 +1270,7 @@ impl AetherEngine {
         let lx = (x + self.scroll_x) as f32 - bx - pad_l;
         let (start, end) = if Self::is_textarea(node) {
             let line_h = crate::fonts::face(&adv.sel).map(|f| crate::fonts::line_height(f, adv.size, 0.0)).unwrap_or(adv.size * 1.2);
-            let row = (((y + self.scroll_y) as f32 - by - pad_t) / line_h).floor().max(0.0) as usize;
+            let row = (((y + self.scroll_y) as f32 - by - pad_t) / line_h).floor().max(0.0) as usize; if let Some(at) = self.layout_tree.as_ref().and_then(|l| render::textarea_caret_from_point(l, node, &adv, &value, lx, row)) { return at; } // AETHERRTLTEXTAREAALIGN (SR1206): an rtl textarea's VISUAL row inverts the painter's per-row field mapping
             let mut s = 0;
             for _ in 0..row {
                 match value[s..].find('\n') {
