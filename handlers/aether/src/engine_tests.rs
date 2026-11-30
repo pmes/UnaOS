@@ -6625,7 +6625,7 @@ mod tests {
     #[test]
     fn cssom_direction_column_report_width() {
         assert_eq!(crate::css::REPORT_PROPS.len(), crate::css::REPORT_COLS);
-        assert_eq!(crate::css::REPORT_COLS, 53); // SR1036 fold: unicode-bidi (SR1008) is column 21, SR1036 appends white-space-collapse / text-wrap-mode / text-decoration-color as 22-24 (SR1096: nine box-side columns appended, 34; SR1103: three border side style columns appended, 37; SR1104: three border side colour columns, 40); SR1108: five text-decoration / caret columns, 45; SR1124: four outline columns, 49; SR1127: four inset columns, 53
+        assert_eq!(crate::css::REPORT_COLS, 55); // SR1036 fold: unicode-bidi (SR1008) is column 21, SR1036 appends white-space-collapse / text-wrap-mode / text-decoration-color as 22-24 (SR1096: nine box-side columns appended, 34; SR1103: three border side style columns appended, 37; SR1104: three border side colour columns, 40); SR1108: five text-decoration / caret columns, 45; SR1124: four outline columns, 49; SR1127: four inset columns, 53; SR1181: row-gap / column-gap columns, 55
         assert_eq!(crate::css::REPORT_PROPS[20], "direction");
         assert_eq!((crate::css::REPORT_PROPS[0], crate::css::REPORT_PROPS[12]), ("display", "visibility"));
     }
@@ -7833,7 +7833,7 @@ b</div>
     #[test]
     fn cssom_unicode_bidi_report_width() {
         assert_eq!(crate::css::REPORT_PROPS.len(), crate::css::REPORT_COLS);
-        assert_eq!(crate::css::REPORT_COLS, 53); // SR1036 fold: three columns after unicode-bidi (SR1096: nine box-side columns appended, 34; SR1103: three border side style columns, 37; SR1104: three border side colour columns, 40); SR1108: five text-decoration / caret columns, 45; SR1124: four outline columns, 49; SR1127: four inset columns, 53
+        assert_eq!(crate::css::REPORT_COLS, 55); // SR1036 fold: three columns after unicode-bidi (SR1096: nine box-side columns appended, 34; SR1103: three border side style columns, 37; SR1104: three border side colour columns, 40); SR1108: five text-decoration / caret columns, 45; SR1124: four outline columns, 49; SR1127: four inset columns, 53; SR1181: row-gap / column-gap columns, 55
         assert_eq!(crate::css::REPORT_PROPS[21], "unicode-bidi");
         assert_eq!(crate::css::REPORT_PROPS[20], "direction");
     }
@@ -8669,11 +8669,11 @@ b</div>
     #[test]
     fn cssom_columns_rest_report_width() {
         assert_eq!(crate::css::REPORT_PROPS.len(), crate::css::REPORT_COLS);
-        assert_eq!(crate::css::REPORT_COLS, 53); // SR1036 fold: unicode-bidi (SR1008) sits at 21 before the three (SR1096: nine box-side columns appended, 34; SR1103: three border side style columns, 37; SR1104: three border side colour columns, 40); SR1108: five text-decoration / caret columns, 45; SR1124: four outline columns, 49; SR1127: four inset columns, 53
+        assert_eq!(crate::css::REPORT_COLS, 55); // SR1036 fold: unicode-bidi (SR1008) sits at 21 before the three (SR1096: nine box-side columns appended, 34; SR1103: three border side style columns, 37; SR1104: three border side colour columns, 40); SR1108: five text-decoration / caret columns, 45; SR1124: four outline columns, 49; SR1127: four inset columns, 53; SR1181: row-gap / column-gap columns, 55
         assert_eq!(crate::css::REPORT_PROPS[20], "direction");
         assert_eq!(&crate::css::REPORT_PROPS[22..25], &["white-space-collapse", "text-wrap-mode", "text-decoration-color"]); // SR1096: the nine box-side columns follow at 25..34
         let mut e = cssom_columns_rest_engine();
-        assert_eq!(font_synth_eval(&mut e, "String(getComputedStyle(document.getElementById('wn')).length)"), "53"); // SR1036 fold: 25 columns with unicode-bidi (SR1096: 34 with the nine box-side columns; SR1103: 37 with the three border side style columns); SR1108: five text-decoration / caret columns, 45; SR1124: four outline columns, 49; SR1127: four inset columns, 53
+        assert_eq!(font_synth_eval(&mut e, "String(getComputedStyle(document.getElementById('wn')).length)"), "55"); // SR1036 fold: 25 columns with unicode-bidi (SR1096: 34 with the nine box-side columns; SR1103: 37 with the three border side style columns); SR1108: five text-decoration / caret columns, 45; SR1124: four outline columns, 49; SR1127: four inset columns, 53; SR1181: row-gap / column-gap columns, 55
         assert_eq!(font_synth_eval(&mut e, "getComputedStyle(document.getElementById('wn')).item(24)"), "text-decoration-color"); // SR1096: still column 24 (the box-side columns append after it)
     }
 
@@ -9588,10 +9588,10 @@ b</div>
     #[test]
     fn inset_columns_layout() {
         assert_eq!(crate::css::REPORT_PROPS.len(), crate::css::REPORT_COLS);
-        assert_eq!(crate::css::REPORT_COLS, 53);
-        assert_eq!(&crate::css::REPORT_PROPS[49..], &["top", "right", "bottom", "left"]);
+        assert_eq!(crate::css::REPORT_COLS, 55); // SR1181: row-gap / column-gap columns, 55
+        assert_eq!(&crate::css::REPORT_PROPS[49..53], &["top", "right", "bottom", "left"]); // SR1181: row-gap / column-gap follow at 53..55
         let mut e = inset_columns_engine();
-        assert_eq!(font_synth_eval(&mut e, "String(getComputedStyle(document.getElementById('i4')).length)"), "53");
+        assert_eq!(font_synth_eval(&mut e, "String(getComputedStyle(document.getElementById('i4')).length)"), "55"); // SR1181: row-gap / column-gap columns, 55
         assert_eq!(font_synth_eval(&mut e, "getComputedStyle(document.getElementById('i4')).item(52)"), "left");
     }
 
@@ -9889,10 +9889,10 @@ b</div>
     #[test]
     fn outline_columns_layout() {
         assert_eq!(crate::css::REPORT_PROPS.len(), crate::css::REPORT_COLS);
-        assert_eq!(crate::css::REPORT_COLS, 53); // SR1127: four inset columns, 53
+        assert_eq!(crate::css::REPORT_COLS, 55); // SR1127: four inset columns, 53; SR1181: row-gap / column-gap columns, 55
         assert_eq!(&crate::css::REPORT_PROPS[45..49], &["outline-width", "outline-style", "outline-color", "outline-offset"]); // SR1127: four inset columns, 53
         let mut e = outline_columns_engine();
-        assert_eq!(font_synth_eval(&mut e, "String(getComputedStyle(document.getElementById('o3')).length)"), "53"); // SR1127: four inset columns, 53
+        assert_eq!(font_synth_eval(&mut e, "String(getComputedStyle(document.getElementById('o3')).length)"), "55"); // SR1127: four inset columns, 53; SR1181: row-gap / column-gap columns, 55
         assert_eq!(font_synth_eval(&mut e, "getComputedStyle(document.getElementById('o3')).item(48)"), "outline-offset");
     }
 
@@ -11612,14 +11612,14 @@ b</div>
     #[test]
     fn box_side_columns_report_width() {
         assert_eq!(crate::css::REPORT_PROPS.len(), crate::css::REPORT_COLS);
-        assert_eq!(crate::css::REPORT_COLS, 53); // SR1103: three border side style columns appended after the nine; SR1104: three border side colour columns, 40; SR1108: five text-decoration / caret columns, 45; SR1124: four outline columns, 49; SR1127: four inset columns, 53
+        assert_eq!(crate::css::REPORT_COLS, 55); // SR1103: three border side style columns appended after the nine; SR1104: three border side colour columns, 40; SR1108: five text-decoration / caret columns, 45; SR1124: four outline columns, 49; SR1127: four inset columns, 53; SR1181: row-gap / column-gap columns, 55
         assert_eq!(crate::css::REPORT_PROPS[24], "text-decoration-color");
         assert_eq!(
             &crate::css::REPORT_PROPS[25..34], // SR1103: the nine stay at 25..34
             &["margin-right", "margin-bottom", "margin-left", "padding-right", "padding-bottom", "padding-left", "border-right-width", "border-bottom-width", "border-left-width"]
         );
         let mut e = box_side_engine();
-        assert_eq!(font_synth_eval(&mut e, "String(getComputedStyle(document.getElementById('d')).length)"), "53"); // SR1103; SR1108: five text-decoration / caret columns, 45; SR1124: four outline columns, 49; SR1127: four inset columns, 53
+        assert_eq!(font_synth_eval(&mut e, "String(getComputedStyle(document.getElementById('d')).length)"), "55"); // SR1103; SR1108: five text-decoration / caret columns, 45; SR1124: four outline columns, 49; SR1127: four inset columns, 53; SR1181: row-gap / column-gap columns, 55
         assert_eq!(font_synth_eval(&mut e, "getComputedStyle(document.getElementById('d')).item(33)"), "border-left-width");
     }
 
@@ -11869,11 +11869,11 @@ b</div>
     #[test]
     fn border_side_style_columns_report_width() {
         assert_eq!(crate::css::REPORT_PROPS.len(), crate::css::REPORT_COLS);
-        assert_eq!(crate::css::REPORT_COLS, 53); // SR1104: three border side colour columns, 40; SR1108: five text-decoration / caret columns, 45; SR1124: four outline columns, 49; SR1127: four inset columns, 53
+        assert_eq!(crate::css::REPORT_COLS, 55); // SR1104: three border side colour columns, 40; SR1108: five text-decoration / caret columns, 45; SR1124: four outline columns, 49; SR1127: four inset columns, 53; SR1181: row-gap / column-gap columns, 55
         assert_eq!(crate::css::REPORT_PROPS[15], "border-top-style");
         assert_eq!(&crate::css::REPORT_PROPS[34..37], &["border-right-style", "border-bottom-style", "border-left-style"]); // SR1104: the three colour columns follow at 37..40
         let mut e = border_side_style_engine();
-        assert_eq!(font_synth_eval(&mut e, "String(getComputedStyle(document.getElementById('dd')).length)"), "53"); // SR1108: five text-decoration / caret columns, 45; SR1124: four outline columns, 49; SR1127: four inset columns, 53
+        assert_eq!(font_synth_eval(&mut e, "String(getComputedStyle(document.getElementById('dd')).length)"), "55"); // SR1108: five text-decoration / caret columns, 45; SR1124: four outline columns, 49; SR1127: four inset columns, 53; SR1181: row-gap / column-gap columns, 55
         assert_eq!(font_synth_eval(&mut e, "getComputedStyle(document.getElementById('dd')).item(36)"), "border-left-style");
     }
 
@@ -11927,12 +11927,12 @@ b</div>
     #[test]
     fn border_side_color_columns_layout() {
         assert_eq!(crate::css::REPORT_PROPS.len(), crate::css::REPORT_COLS);
-        assert_eq!(crate::css::REPORT_COLS, 53); // SR1108: five text-decoration / caret columns, 45; SR1124: four outline columns, 49; SR1127: four inset columns, 53
+        assert_eq!(crate::css::REPORT_COLS, 55); // SR1108: five text-decoration / caret columns, 45; SR1124: four outline columns, 49; SR1127: four inset columns, 53; SR1181: row-gap / column-gap columns, 55
         assert_eq!(crate::css::REPORT_PROPS[16], "border-left-color");
         assert_eq!(&crate::css::REPORT_PROPS[34..37], &["border-right-style", "border-bottom-style", "border-left-style"]);
         assert_eq!(&crate::css::REPORT_PROPS[37..40], &["border-top-color", "border-right-color", "border-bottom-color"]); // SR1108: five text-decoration / caret columns, 45
         let mut e = border_side_color_columns_engine();
-        assert_eq!(font_synth_eval(&mut e, "String(getComputedStyle(document.getElementById('nc')).length)"), "53"); // SR1108: five text-decoration / caret columns, 45; SR1124: four outline columns, 49; SR1127: four inset columns, 53
+        assert_eq!(font_synth_eval(&mut e, "String(getComputedStyle(document.getElementById('nc')).length)"), "55"); // SR1108: five text-decoration / caret columns, 45; SR1124: four outline columns, 49; SR1127: four inset columns, 53; SR1181: row-gap / column-gap columns, 55
         assert_eq!(font_synth_eval(&mut e, "getComputedStyle(document.getElementById('nc')).item(39)"), "border-bottom-color");
     }
 
@@ -11992,14 +11992,14 @@ b</div>
     #[test]
     fn text_decoration_columns_layout() {
         assert_eq!(crate::css::REPORT_PROPS.len(), crate::css::REPORT_COLS);
-        assert_eq!(crate::css::REPORT_COLS, 53); // SR1124: four outline columns, 49; SR1127: four inset columns, 53
+        assert_eq!(crate::css::REPORT_COLS, 55); // SR1124: four outline columns, 49; SR1127: four inset columns, 53; SR1181: row-gap / column-gap columns, 55
         assert_eq!(&crate::css::REPORT_PROPS[37..40], &["border-top-color", "border-right-color", "border-bottom-color"]);
         assert_eq!(
             &crate::css::REPORT_PROPS[40..45], // SR1124: four outline columns follow at 45..49
             &["text-decoration-style", "text-decoration-thickness", "text-underline-offset", "text-underline-position", "caret-color"]
         );
         let mut e = text_decoration_columns_engine();
-        assert_eq!(font_synth_eval(&mut e, "String(getComputedStyle(document.getElementById('pd')).length)"), "53"); // SR1124: four outline columns, 49; SR1127: four inset columns, 53
+        assert_eq!(font_synth_eval(&mut e, "String(getComputedStyle(document.getElementById('pd')).length)"), "55"); // SR1124: four outline columns, 49; SR1127: four inset columns, 53; SR1181: row-gap / column-gap columns, 55
         assert_eq!(font_synth_eval(&mut e, "getComputedStyle(document.getElementById('pd')).item(44)"), "caret-color");
     }
 
@@ -12165,7 +12165,7 @@ b</div>
         assert_eq!(font_shorthand_cs(&mut e, "ta", "borderTopColor"), "rgba(255, 0, 0, 0.5)", "#ta: 128/255");
         assert_eq!(font_shorthand_cs(&mut e, "nb", "backgroundColor"), "rgba(0, 0, 0, 0)", "#nb backgroundColor");
         assert_eq!(font_shorthand_cs(&mut e, "nb", "borderTopColor"), "rgb(0, 0, 0)", "#nb: opaque stays rgb");
-        assert_eq!(font_synth_eval(&mut e, "String(getComputedStyle(document.getElementById('nb')).length)"), "53"); // SR1124: four outline columns, 49; SR1127: four inset columns, 53
+        assert_eq!(font_synth_eval(&mut e, "String(getComputedStyle(document.getElementById('nb')).length)"), "55"); // SR1124: four outline columns, 49; SR1127: four inset columns, 53; SR1181: row-gap / column-gap columns, 55
     }
 
     // ---- AETHERCSSOMINSETFONTRELATIVE (LEDGER SR1133): a font-relative inset reads its px at the element's font, not the cascade's 16px basis (named tail block) ----
@@ -12715,5 +12715,121 @@ b</div>
             assert!((e - 100.0).abs() <= 0.5, "armed: a wrapped pre-wrap line is justified: {j:?}");
         }
         assert!(*j.last().unwrap() < 99.0, "the last line is natural: {j:?}");
+    }
+}
+
+// ---- AETHERCSSOMGAPCOLUMNS (LEDGER SR1181): row-gap / column-gap report columns; the gap shorthand composes through the covered road (named tail block) ----
+
+#[cfg(test)]
+mod gap_columns_tests {
+    fn gap_engine(body: &str, w: u32, h: u32) -> crate::AetherEngine {
+        let mut e = crate::AetherEngine::new();
+        e.handle_event(crate::api::events::Event::Resize(w, h));
+        e.load_html("https://example.com/", &format!("<!doctype html><html><body style=\"margin:0\">{body}</body></html>"), true);
+        e.render_frame();
+        e
+    }
+
+    fn cs(e: &mut crate::AetherEngine, id: &str, prop: &str) -> String {
+        e.js_engine.as_mut().unwrap().eval_string(&format!("getComputedStyle(document.getElementById('{id}')).{prop}")).unwrap()
+    }
+
+    /// AETHERCSSOMGAPCOLUMNS (SR1181): `display: flex; gap: 1em` at the 16px default reads the resolved px on both
+    /// longhands and the shorthand (armed: the gap shorthand read the declared `1em` on the cascaded road).
+    #[test]
+    fn gap_columns_flex_em() {
+        let mut e = gap_engine(r#"<div id="f" style="display: flex; gap: 1em"><i>a</i><i>b</i></div>"#, 400, 200);
+        assert_eq!(cs(&mut e, "f", "rowGap"), "16px");
+        assert_eq!(cs(&mut e, "f", "columnGap"), "16px");
+        assert_eq!(cs(&mut e, "f", "gap"), "16px", "armed: read `1em`");
+        assert_eq!(cs(&mut e, "f", "getPropertyValue('row-gap')"), "16px");
+    }
+
+    /// Two different values compose as `row column`.
+    #[test]
+    fn gap_columns_two_values() {
+        let mut e = gap_engine(r#"<div id="g" style="display: grid; gap: 10px 20px"></div>"#, 400, 200);
+        assert_eq!(cs(&mut e, "g", "rowGap"), "10px");
+        assert_eq!(cs(&mut e, "g", "columnGap"), "20px");
+        assert_eq!(cs(&mut e, "g", "gap"), "10px 20px");
+    }
+
+    /// Undeclared: Chromium's `normal` on every element, for both longhands and the shorthand.
+    #[test]
+    fn gap_columns_undeclared_normal() {
+        let mut e = gap_engine(r#"<div id="a">x</div><div id="b" style="display: flex">y</div>"#, 400, 200);
+        for id in ["a", "b"] {
+            assert_eq!(cs(&mut e, id, "rowGap"), "normal", "#{id}");
+            assert_eq!(cs(&mut e, id, "columnGap"), "normal", "#{id}");
+            assert_eq!(cs(&mut e, id, "gap"), "normal", "#{id}");
+        }
+    }
+
+    /// The keyword fact versus an explicit zero: `row-gap: normal` reads `normal` (SR1077 stores it as 0; the new
+    /// `row_gap_normal` carries the keyword), `gap: 0` reads `0px`, `gap: initial` reads `normal` (css-align-3 §8.1),
+    /// a later length after `normal` reads the length.
+    #[test]
+    fn gap_columns_explicit_normal_and_zero() {
+        let mut e = gap_engine(
+            r#"<style>#l { row-gap: normal } #l { row-gap: 7px }</style><div id="n" style="display: flex; row-gap: normal; column-gap: normal"></div><div id="z" style="display: flex; gap: 0"></div><div id="i" style="display: flex; gap: initial"></div><div id="l" style="display: flex"></div><div id="s" style="display: flex; gap: normal 3px"></div>"#,
+            400,
+            200,
+        );
+        assert_eq!((cs(&mut e, "n", "rowGap"), cs(&mut e, "n", "columnGap")), ("normal".to_string(), "normal".to_string()));
+        assert_eq!((cs(&mut e, "z", "rowGap"), cs(&mut e, "z", "columnGap"), cs(&mut e, "z", "gap")), ("0px".to_string(), "0px".to_string(), "0px".to_string()), "armed: an explicit zero is not normal");
+        assert_eq!(cs(&mut e, "i", "gap"), "normal");
+        assert_eq!(cs(&mut e, "l", "rowGap"), "7px", "a later length beats an earlier normal");
+        assert_eq!(cs(&mut e, "s", "gap"), "normal 3px");
+    }
+
+    /// A percentage reads its percentage text.
+    #[test]
+    fn gap_columns_percent() {
+        let mut e = gap_engine(r#"<div id="p" style="display: flex; column-gap: 5%"></div>"#, 400, 200);
+        assert_eq!(cs(&mut e, "p", "columnGap"), "5%");
+        assert_eq!(cs(&mut e, "p", "gap"), "normal 5%");
+    }
+
+    /// A multicol container: undeclared and explicit `column-gap: normal` read `normal` (SR1016's `col_gap` Some(None),
+    /// the SR1077 pin's keyword), a length reads its px.
+    #[test]
+    fn gap_columns_multicol_normal() {
+        let mut e = gap_engine(
+            r#"<div id="u" style="column-count: 2">a</div><div id="n" style="column-count: 2; column-gap: 40px"></div><div id="k" style="column-count: 2; column-gap: normal"></div>"#,
+            400,
+            200,
+        );
+        assert_eq!(cs(&mut e, "u", "columnGap"), "normal");
+        assert_eq!(cs(&mut e, "n", "columnGap"), "40px");
+        assert_eq!(cs(&mut e, "k", "columnGap"), "normal");
+    }
+
+    /// THE ONE BEHAVIOUR SR1181's `noninherited_initial` change moves (the seat's MEASURE condition 1): `gap: initial` on a
+    /// multicol container is now `normal`, the 1em gutter (css-align-3 §8.1 / css-multicol-1 §4.1), where it was a 0px
+    /// gutter. A 410px two-column div at 20px: gutter 195..215, so x 200 is white (armed: with a 0px gutter it was the
+    /// first column's red); `gap: 0` keeps the 0px gutter (x 200 red).
+    #[test]
+    fn gap_columns_multicol_gap_initial_gutter() {
+        let e = gap_engine(
+            r#"<style>.mc { width: 410px; column-count: 2; font-size: 20px; margin: 0 0 20px } .mc div { height: 20px; background-color: rgb(255, 0, 0) }</style><div class="mc" style="gap: 0"><div></div><div></div></div><div class="mc" style="gap: 40px; gap: initial"><div></div><div></div></div>"#,
+            500,
+            200,
+        );
+        let px = |x: usize, y: usize| {
+            let i = (y * e.width as usize + x) * 4;
+            let s = e.surface();
+            (s[i + 2], s[i + 1], s[i])
+        };
+        assert_eq!(px(100, 10), (255, 0, 0), "the first column paints red (armed)");
+        assert_eq!(px(200, 10), (255, 0, 0), "gap: 0: no gutter, x 200 is column one");
+        assert_ne!(px(200, 50), (255, 0, 0), "gap: initial: the 1em gutter covers x 200 (armed: was 0px)");
+        assert_eq!(px(220, 50), (255, 0, 0), "gap: initial: x 220 is column two");
+    }
+
+    /// The two columns are appended last.
+    #[test]
+    fn gap_columns_report_props() {
+        assert_eq!(crate::css::REPORT_COLS, 55); // SR1181 (the seat renumbers to 54..56 behind SR1179)
+        assert_eq!(&crate::css::REPORT_PROPS[53..55], &["row-gap", "column-gap"]);
     }
 }

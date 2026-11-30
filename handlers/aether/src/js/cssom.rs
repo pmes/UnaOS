@@ -3240,8 +3240,8 @@ mod shorthand_computed_before_cascade_tests {
     #[test]
     fn shorthand_computed_before_cascade_covered_rows() {
         let covered: Vec<&str> = SHORTHANDS.iter().map(|(s, _)| *s).filter(|s| report_covered(s)).collect();
-        assert_eq!(covered, vec!["border", "border-width", "border-style", "border-color", "border-top", "border-right", "border-bottom", "border-left", "margin", "padding", "inset", "outline", "text-decoration"]); // SR1113: text-decoration; SR1127: inset; // SR1124: outline too; SR1103 / SR1104 (fold compose): the side style and colour columns cover the three four-value rows and the four side rows
-        for sh in ["background", "gap", "overflow", "font-synthesis", "not-a-shorthand"] {
+        assert_eq!(covered, vec!["border", "border-width", "border-style", "border-color", "border-top", "border-right", "border-bottom", "border-left", "margin", "padding", "inset", "gap", "outline", "text-decoration"]); // SR1181: gap (row-gap / column-gap columns); SR1113: text-decoration; SR1127: inset; // SR1124: outline too; SR1103 / SR1104 (fold compose): the side style and colour columns cover the three four-value rows and the four side rows
+        for sh in ["background", "overflow", "font-synthesis", "not-a-shorthand"] { // SR1181: gap covered
             assert!(!report_covered(sh), "{sh}: not covered");
         }
     }
@@ -3269,9 +3269,9 @@ mod shorthand_computed_before_cascade_tests {
             ("b", "border-width", "2px"),
             // Unchanged: a partly declared box shorthand composed before as well.
             ("t", "margin", "5px 0px 0px"),
-            // Not covered: no row-gap / column-gap columns (owed AETHER-CSSOM-GAP-COLUMNS), no per-side style column
+            // Armed by SR1181 (AETHER-CSSOM-GAP-COLUMNS: row-gap / column-gap columns): gap read `1em` while it was not covered; no per-side style column
             // (owed AETHER-CSSOM-BORDER-SIDE-STYLE-COLUMNS): the cascaded text stands.
-            ("g", "gap", "1em"),
+            ("g", "gap", "16px"), // SR1181
             ("s", "border-style", "none"), // SR1103 (fold compose): covered now; no border width, so every side computes none
         ] {
             assert_eq!(read(&by_id(id), prop), want, "#{id}: computed {prop}");

@@ -84,7 +84,7 @@ pub struct SpecifiedStyle<H: Host> {
     /// nowrap by default, stretch by default, children sized by content.
     pub flex_container: Option<bool>,
     pub flex_wrap: Option<taffy::style::FlexWrap>,
-    pub row_gap: Option<LengthPercentage>,
+    pub row_gap: Option<LengthPercentage>, pub row_gap_normal: Option<bool>, // AETHERCSSOMGAPCOLUMNS (SR1181): the row gap was written by the keyword `normal` (Some(true)) or a length (Some(false)); every row write sets it (the column axis keeps its fact in `PaintStyle::col_gap`)
     pub column_gap: Option<LengthPercentage>,
     pub flex_grow: Option<f32>,
     pub flex_shrink: Option<f32>,
@@ -532,14 +532,14 @@ pub fn apply_declaration<H: Host>(prop: &str, value: &str, style: &mut Specified
             let col = parts.get(1).and_then(|v| gap_length(v, cx)).or(row);
             match (row, col) {
                 (Some(r), Some(c)) => {
-                    style.row_gap = Some(r);
+                    style.row_gap = Some(r); style.row_gap_normal = Some(parts.first().is_some_and(|v| v.trim() == "normal")); // SR1181
                     style.column_gap = Some(c); if let Some(g) = parts.get(1).or(parts.first()).and_then(|v| col_gap_of(v, cx)) { style.paint.col_gap = Some(g) }
                 }
                 _ => { font_rel_undo(&mut style.paint, prop, &fr); H::record_css(&format!("gap-value:{}", clip(value))) }
             }
         }
         "row-gap" | "grid-row-gap" => match gap_length(value, cx) {
-            Some(v) => style.row_gap = Some(v),
+            Some(v) => { style.row_gap = Some(v); style.row_gap_normal = Some(value.trim() == "normal") } // SR1181
             None => { font_rel_undo(&mut style.paint, prop, &fr); H::record_css(&format!("gap-value:{}", clip(value))) }
         },
         "column-gap" | "grid-column-gap" => {
@@ -2648,7 +2648,7 @@ pub fn merge_specified<H: Host>(dst: &mut SpecifiedStyle<H>, src: &SpecifiedStyl
     take!(display, flex_direction, width, height, position,
           inset_top, inset_left, inset_right, inset_bottom, justify, align_items, align_content, align_self, justify_items, justify_self,
           max_width, max_height, min_width, min_height, box_sizing,
-          flex_container, flex_wrap, row_gap, column_gap, flex_grow, flex_shrink, flex_basis, aspect_ratio);
+          flex_container, flex_wrap, row_gap, row_gap_normal, column_gap, flex_grow, flex_shrink, flex_basis, aspect_ratio); // SR1181: row_gap_normal
     merge_paint(&mut dst.paint, &src.paint); dst.merge_inherit_box(src);
     dst.transition.merge(&src.transition);
     dst.animation.merge(&src.animation);
@@ -3614,7 +3614,7 @@ fn noninherited_initial<'a>(prop: &str, value: &'a str) -> &'a str {
         "flex-basis" => "auto",
         "flex" => "0 1 auto",
         "align-items" | "justify-content" | "align-content" | "justify-items" => "normal", "align-self" | "justify-self" => "auto",
-        "gap" | "grid-gap" | "row-gap" | "grid-row-gap" => "0px", "column-gap" | "grid-column-gap" => "normal",
+        "gap" | "grid-gap" | "row-gap" | "grid-row-gap" | "column-gap" | "grid-column-gap" => "normal", // AETHERCSSOMGAPCOLUMNS (SR1181): css-align-3 §8.1 initial `normal` (gap_length stores the flex / grid 0; a multicol `gap: initial` gutter is normal = 1em)
         "background-repeat" => "repeat",
         "background-position" => "0% 0%",
         "background-size" => "auto",
