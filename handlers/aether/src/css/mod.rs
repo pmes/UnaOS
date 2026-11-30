@@ -2142,7 +2142,7 @@ fn margin_used(tree: &LayoutTree, tid: taffy::NodeId, st: &taffy::style::Style, 
 /// AETHERCSSOMPADDINGPERCENTRESOLVED (SR1187): Blink's "has a used value" gate, ONE for [`margin_used`], [`padding_used`]
 /// and [`inset_used`]: the box is block-level (an inline-level box keeps the computed value) and neither it nor a taffy
 /// ancestor is `display: none` (an element without a box keeps the computed value).
-fn box_used(tree: &LayoutTree, tid: taffy::NodeId) -> bool {
+pub(crate) fn box_used(tree: &LayoutTree, tid: taffy::NodeId) -> bool {
     if !layout_core::is_block_level(tree, tid) {
         return false;
     }
