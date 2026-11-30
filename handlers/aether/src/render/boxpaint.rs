@@ -250,7 +250,7 @@ pub(crate) fn used_radii_xy(r: Radii, w: f32, h: f32) -> Radii {
 
 /// The padding-edge radii (§5.2): circular boxes keep `paint`'s `ir`; elliptical ones shrink each axis by its own
 /// adjoining border width ([top, right, bottom, left]).
-fn inner_xy(r: [f32; 4], rv: Option<[f32; 4]>, ir: [f32; 4], b: [f32; 4]) -> ([f32; 4], Option<[f32; 4]>) {
+pub(crate) fn inner_xy(r: [f32; 4], rv: Option<[f32; 4]>, ir: [f32; 4], b: [f32; 4]) -> ([f32; 4], Option<[f32; 4]>) {
     let Some(v) = rv else { return (ir, None) };
     let (bt, br, bb, bl) = (b[0], b[1], b[2], b[3]);
     let x = [r[0] - bl, r[1] - br, r[2] - br, r[3] - bl].map(|a| a.max(0.0));

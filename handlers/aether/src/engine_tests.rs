@@ -18609,3 +18609,116 @@ mod border_radius_elliptical_paint_tests {
         assert!(a == b, "10px and 10px / 10px paint identically");
     }
 }
+
+// ---- AETHERBORDERRADIUSELLIPTICALCLIP (LEDGER SR1200): elliptical overflow clip, box-shadow and gradient cover (named tail block) ----
+#[cfg(test)]
+mod border_radius_elliptical_clip_tests {
+    const BLUE: (u8, u8, u8) = (0, 0, 255);
+    const BLACK: (u8, u8, u8) = (0, 0, 0);
+    const WHITE: (u8, u8, u8) = (255, 255, 255);
+
+    /// Renders `body` at the page origin (body margin 0) into a w x h surface.
+    fn render(body: &str, w: u32, h: u32) -> Vec<u8> {
+        let html = format!(r#"<html><body>{body}</body></html>"#);
+        let mut tree = crate::layout::compute_layout(&crate::dom::parse_html(&html));
+        crate::css::apply_css(&mut tree, "body{margin:0}");
+        let mut surface = vec![0u8; (w * h * 4) as usize];
+        crate::render::render_frame(&tree, &mut surface, w, h, 0.0, 0.0, &[(0, 0, w, h)]);
+        surface
+    }
+
+    fn px(s: &[u8], w: u32, x: u32, y: u32) -> (u8, u8, u8) {
+        let i = ((y * w + x) * 4) as usize;
+        (s[i + 2], s[i + 1], s[i])
+    }
+
+    fn clipped(radius: &str, bw: u32, bh: u32, w: u32, h: u32) -> Vec<u8> {
+        render(
+            &format!(
+                r#"<div style="width:{bw}px;height:{bh}px;border-radius:{radius};overflow:hidden"><div style="width:{bw}px;height:{bh}px;background:#0000ff"></div></div>"#
+            ),
+            w,
+            h,
+        )
+    }
+
+    /// THE avatar idiom: `border-radius: 50%; overflow: hidden` on 120x80 clips the child to the 60x40-corner ellipse. A
+    /// circular clip (the % against min(w, h) = 40) keeps (30,3) blue (38.3 px from its corner centre): that pixel is armed.
+    #[test]
+    fn border_radius_elliptical_clip_avatar() {
+        let (w, h) = (200, 120);
+        let s = clipped("50%", 120, 80, w, h);
+        for (x, y) in [(30, 3), (89, 3), (30, 76), (89, 76), (0, 0), (119, 79)] {
+            assert_eq!(px(&s, w, x, y), WHITE, "({x},{y}) is outside the ellipse: the clip returns the backdrop");
+        }
+        for (x, y) in [(1, 40), (118, 40), (60, 1), (60, 78), (60, 40)] {
+            assert_eq!(px(&s, w, x, y), BLUE, "({x},{y}) is inside the ellipse: the child shows");
+        }
+    }
+
+    /// `50px / 10px` on 200x100: the clip corner is 50 wide and 10 tall.
+    #[test]
+    fn border_radius_elliptical_clip_slash() {
+        let (w, h) = (220, 120);
+        let s = clipped("50px / 10px", 200, 100, w, h);
+        assert_eq!(px(&s, w, 2, 2), WHITE, "(2,2) outside the 50x10 corner");
+        for (x, y) in [(20, 5), (100, 1), (179, 94)] {
+            assert_eq!(px(&s, w, x, y), BLUE, "({x},{y}) inside the clip");
+        }
+    }
+
+    /// An outer shadow of a 50% 120x80 box offset (20, 20) is the ellipse moved: (110,97) lies outside the shadow's
+    /// bottom-right 60x40 corner ellipse (0.25 + 0.86 > 1) but inside a 40px circle corner (armed), and outside the box.
+    #[test]
+    fn border_radius_elliptical_clip_outer_shadow() {
+        let (w, h) = (200, 140);
+        let s = render(r#"<div style="width:120px;height:80px;border-radius:50%;box-shadow:20px 20px 0 #000000"></div>"#, w, h);
+        assert_eq!(px(&s, w, 110, 97), WHITE, "the shadow's corner follows the ellipse");
+        for (x, y) in [(130, 60), (80, 99)] {
+            assert_eq!(px(&s, w, x, y), BLACK, "({x},{y}) is in the shadow, outside the box");
+        }
+    }
+
+    /// An inset shadow (spread 10) of a 50% 120x80 box shades only inside the elliptical padding box: (30,3) is outside it
+    /// (a circular padding box shades it black: armed), (60,5) and (22,15) are between the ellipse and its 50x30 shrink.
+    #[test]
+    fn border_radius_elliptical_clip_inset_shadow() {
+        let (w, h) = (200, 120);
+        let s = render(r#"<div style="width:120px;height:80px;border-radius:50%;box-shadow:inset 0 0 0 10px #000000"></div>"#, w, h);
+        assert_eq!(px(&s, w, 30, 3), WHITE, "(30,3) is outside the elliptical padding box");
+        for (x, y) in [(60, 5), (22, 15)] {
+            assert_eq!(px(&s, w, x, y), BLACK, "({x},{y}) is in the inset band");
+        }
+        assert_eq!(px(&s, w, 60, 40), WHITE, "the centre is unshaded");
+    }
+
+    /// A gradient layer on a 50% 120x80 box is covered by the ellipse: (30,3) stays white (a circular cover paints it: armed).
+    #[test]
+    fn border_radius_elliptical_clip_gradient() {
+        let (w, h) = (200, 120);
+        let s = render(r#"<div style="width:120px;height:80px;border-radius:50%;background:linear-gradient(#0000ff, #0000ff)"></div>"#, w, h);
+        assert_eq!(px(&s, w, 30, 3), WHITE, "(30,3) is outside the ellipse");
+        for (x, y) in [(60, 40), (1, 40)] {
+            assert_eq!(px(&s, w, x, y), BLUE, "({x},{y}) inside the ellipse");
+        }
+    }
+
+    /// A px radius takes the old road: the clip, both shadows and the gradient cover of `10px` and `10px / 10px` are the
+    /// same surface byte for byte.
+    #[test]
+    fn border_radius_elliptical_clip_px_identical() {
+        let (w, h) = (160, 110);
+        let page = |r: &str| {
+            render(
+                &format!(
+                    r#"<div style="width:100px;height:60px;border:3px solid #ff0000;border-radius:{r};overflow:hidden;box-shadow:8px 8px 0 #000000, inset 0 0 0 4px #00ff00;background:linear-gradient(#ffff00, #00ffff)"><div style="width:100px;height:60px;background:#0000ff"></div></div>"#
+                ),
+                w,
+                h,
+            )
+        };
+        let (a, b) = (page("10px"), page("10px / 10px"));
+        assert_eq!(px(&a, w, 0, 0), WHITE, "the corner is rounded");
+        assert!(a == b, "10px and 10px / 10px paint identically");
+    }
+}

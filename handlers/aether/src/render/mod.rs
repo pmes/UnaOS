@@ -2702,8 +2702,8 @@ fn frame_walk(
                     };
                     // Outer box shadows paint under the box, outside it.
                     if let Some(sh) = spec.shadows.as_ref().filter(|s| !s.is_empty()) {
-                        let radii = boxpaint::used_radii(spec.radius.unwrap_or([0.0; 4]), bw, bh);
-                        effects::paint_shadows(sh, box_sx, box_sy, bw, bh, radii, width, height, &boxpaint::sdf, &mut blend_at);
+                        let radii = boxpaint::used_radii_xy((spec.radius.unwrap_or([0.0; 4]), spec.radius_v).into(), bw, bh);
+                        effects::paint_shadows(sh, box_sx, box_sy, bw, bh, (radii.0, radii.1), width, height, &boxpaint::sdf_xy, &mut blend_at);
                     }
                     // css-color-4: a translucent background composites source-over.
                     let bga = layout_core::css::bg_alpha_ink(&spec, inherited.color_alpha).clamp(0.0, 1.0);
@@ -2731,9 +2731,9 @@ fn frame_walk(
                     }
 
                     for layer in spec.bg_layers_bottom_up() { if let Some(g) = layer.gradient() {
-                        let radii = boxpaint::used_radii(spec.radius.unwrap_or([0.0; 4]), bw, bh);
+                        let boxpaint::Radii(radii, radii_v) = boxpaint::used_radii_xy((spec.radius.unwrap_or([0.0; 4]), spec.radius_v).into(), bw, bh);
                         let (gx, gy) = (box_sx, box_sy);
-                        let cover = move |fx: f32, fy: f32| (0.5 - boxpaint::sdf(fx, fy, gx, gy, gx + bw, gy + bh, radii)).clamp(0.0, 1.0);
+                        let cover = move |fx: f32, fy: f32| (0.5 - boxpaint::sdf_xy(fx, fy, gx, gy, gx + bw, gy + bh, radii, radii_v)).clamp(0.0, 1.0);
                         let mut blend_g = |x: u32, y: u32, c: (u8, u8, u8), a: f32| {
                             if !in_damage(x, y, damage_rects) || !in_clip(x, y, clip) {
                                 return;
@@ -2784,7 +2784,7 @@ fn frame_walk(
                     if let Some(sh) = spec.shadows.as_ref().filter(|s| s.iter().any(|s| s.inset)) {
                         let (bl, bt) = (layout_box.border.left, layout_box.border.top);
                         let (br, bb) = (layout_box.border.right, layout_box.border.bottom);
-                        let outer = boxpaint::used_radii(spec.radius.unwrap_or([0.0; 4]), bw, bh);
+                        let boxpaint::Radii(outer, outer_v) = boxpaint::used_radii_xy((spec.radius.unwrap_or([0.0; 4]), spec.radius_v).into(), bw, bh);
                         let inner = [
                             (outer[0] - bl.max(bt)).max(0.0),
                             (outer[1] - br.max(bt)).max(0.0),
@@ -2802,8 +2802,8 @@ fn frame_walk(
                             }
                         };
                         effects::paint_inset_shadows(
-                            sh, box_sx + bl, box_sy + bt, (bw - bl - br).max(0.0), (bh - bt - bb).max(0.0), inner,
-                            width, height, &boxpaint::sdf, &mut blend_i,
+                            sh, box_sx + bl, box_sy + bt, (bw - bl - br).max(0.0), (bh - bt - bb).max(0.0), boxpaint::inner_xy(outer, outer_v, inner, [bt, br, bb, bl]),
+                            width, height, &boxpaint::sdf_xy, &mut blend_i,
                         );
                     }
                 }
@@ -3454,7 +3454,7 @@ fn frame_walk(
             .filter(|p| walk_mode() != 1 && p.clip.unwrap_or(false) && p.radius.is_some_and(|r| r.iter().any(|&v| v != 0.0)))
             .map(|p| {
                 let (bw, bh) = (layout_box.size.width, layout_box.size.height);
-                let outer = boxpaint::used_radii(p.radius.unwrap_or([0.0; 4]), bw, bh);
+                let boxpaint::Radii(outer, outer_v) = boxpaint::used_radii_xy((p.radius.unwrap_or([0.0; 4]), p.radius_v).into(), bw, bh);
                 let b = layout_box.border;
                 let inner = [
                     (outer[0] - b.left.max(b.top)).max(0.0),
@@ -3463,7 +3463,7 @@ fn frame_walk(
                     (outer[3] - b.left.max(b.bottom)).max(0.0),
                 ];
                 let (x0, y0) = (current_x - sx as f32 + b.left, current_y - sy as f32 + b.top);
-                ((x0, y0, x0 + bw - b.left - b.right, y0 + bh - b.top - b.bottom), inner, surface.to_vec())
+                ((x0, y0, x0 + bw - b.left - b.right, y0 + bh - b.top - b.bottom), boxpaint::inner_xy(outer, outer_v, inner, [b.top, b.right, b.bottom, b.left]), surface.to_vec())
             });
         let finish_round_clip = |surface: &mut [u8]| {
             if let Some(((x0, y0, x1, y1), r, snap)) = &round_clip {
@@ -3471,7 +3471,7 @@ fn frame_walk(
                 let (bx, by) = ((x1.ceil().max(0.0) as u32).min(width), (y1.ceil().max(0.0) as u32).min(height));
                 for y in ay..by {
                     for x in ax..bx {
-                        let cov = (0.5 - boxpaint::sdf(x as f32 + 0.5, y as f32 + 0.5, *x0, *y0, *x1, *y1, *r)).clamp(0.0, 1.0);
+                        let cov = (0.5 - boxpaint::sdf_xy(x as f32 + 0.5, y as f32 + 0.5, *x0, *y0, *x1, *y1, r.0, r.1)).clamp(0.0, 1.0);
                         if cov >= 1.0 {
                             continue;
                         }
