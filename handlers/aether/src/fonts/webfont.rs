@@ -426,6 +426,7 @@ pub fn apply_rules(sheets: &[css_core::stylesheet::Stylesheet], base: &str) -> u
         let key = format!("{family}|{weight:?}|{slant:?}|{stretch:?}|{unicode_range:?}|{src_key}");
         wanted.push(WebFace { family, face, weight, slant, stretch, unicode_range, key });
     }
+    crate::js::window::fontfaceset_settle(); // AETHERFONTFACESETREADY (SR1218): every face this cascade can get is registered when it returns (loads are synchronous): `document.fonts.ready` settles as the next task
     FACES.with(|cell| {
         let mut faces = cell.borrow_mut();
         let same = faces.len() == wanted.len() && faces.iter().zip(&wanted).all(|(a, b)| a.key == b.key);
@@ -577,4 +578,24 @@ mod tests {
                 && !format_supported(Some("embedded-opentype"))
         );
     }
+}
+
+// ---- AETHERFONTFACESETREADY (LEDGER SR1218): the registered faces `document.fonts` iterates and `load` answers (named tail block) ----
+
+/// AETHERFONTFACESETREADY (SR1218): the registered author faces as JSON `[[family, style, weight], …]` in document order
+/// (a rule none of whose sources loaded is not registered, so not listed).
+pub fn faces_json() -> String {
+    let desc = |w: &WebFace| {
+        let style = match w.slant { Slant::Italic => "italic", Slant::Oblique => "oblique", _ => "normal" };
+        let weight = if w.weight.0 == w.weight.1 { format!("{}", w.weight.0) } else { format!("{} {}", w.weight.0, w.weight.1) };
+        serde_json::json!([w.family, style, weight])
+    };
+    FACES.with(|f| serde_json::Value::Array(f.borrow().iter().map(desc).collect()).to_string())
+}
+
+/// AETHERFONTFACESETREADY (SR1218): the indices (into [`faces_json`]) of the registered faces whose family a face of
+/// `stack` (layout's matcher, `fonts::stack`) carries.
+pub fn matched_json(stack: &[&'static Face]) -> String {
+    let hit = |w: &WebFace| stack.iter().any(|s| s.family.eq_ignore_ascii_case(&w.family));
+    FACES.with(|f| serde_json::json!(f.borrow().iter().enumerate().filter(|(_, w)| hit(w)).map(|(i, _)| i).collect::<Vec<_>>()).to_string())
 }

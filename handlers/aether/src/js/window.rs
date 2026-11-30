@@ -1638,6 +1638,7 @@ pub fn install(vm: &mut Vm) {
     crate::api::platform::init(vm);
     // AETHERWPT2 (SR135): marks, measures and a delivering PerformanceObserver (after COMPAT's stub).
     super::timeline::install(vm);
+    install_font_face_set(vm); // AETHERFONTFACESETREADY (SR1218): `document.fonts`, a minimal FontFaceSet over the @font-face registry
 
     // AETHERFRAMES (SR83): `contentDocument`/`contentWindow`, the clone and cross-origin helpers, and
     // the top context's record (after the preludes, which the nested realms share).
@@ -1776,5 +1777,82 @@ const SCHEDULER: &str = r#"
     hide(globalThis, 'TaskSignal', TaskSignal);
     hide(globalThis, 'TaskController', TaskController);
     Object.defineProperty(globalThis, 'scheduler', { value: scheduler, writable: true, configurable: true, enumerable: true });
+})();
+"#;
+
+// ---- AETHERFONTFACESETREADY (LEDGER SR1218): `document.fonts`, a minimal FontFaceSet over the @font-face registry (named tail block) ----
+
+/// AETHERFONTFACESETREADY (SR1218): the page's `same_object` slot holding `ready`'s resolver until the settle hook queues it.
+const SO_FONTS_READY: u8 = 44;
+
+/// AETHERFONTFACESETREADY (SR1218): the settle hook (`fonts::webfont::apply_rules`, VM-free): font loads are synchronous at
+/// the cascade, so once one has run every face the document can get is registered; `ready`'s resolver runs as the next task
+/// (both drivers run tasks). A no-op once taken, or with no page armed.
+pub fn fontfaceset_settle() {
+    page(|p| if let Some((_, r)) = p.same_object.remove(&(usize::MAX, SO_FONTS_READY)) { p.tasks.push_back(super::Task::Callback(r)) });
+}
+
+/// AETHERFONTFACESETREADY (SR1218): `__fonts(op, a)`: "arm" roots `ready`'s resolver; "faces" the registered faces; "check"
+/// the matcher's answer for a font shorthand; "match" the registered faces `fonts::stack` selects (null when `a` does not parse).
+fn fonts_native(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
+    let op = { let v = arg(vm, ctx, 0); vm.to_string(&v)?.to_rust() };
+    if op == "arm" {
+        if let Value::Object(o) = arg(vm, ctx, 1) { let r = idl::root(vm, Value::Object(o)); page(|p| p.same_object.insert((usize::MAX, SO_FONTS_READY), (o, r))); }
+        return Ok(Value::Undefined);
+    }
+    if op == "faces" { return Ok(s(&crate::fonts::webfont::faces_json())); }
+    let a = { let v = arg(vm, ctx, 1); vm.to_string(&v)?.to_rust() };
+    let Some(sel) = crate::canvas::text::parse_font(&a).map(|f| f.sel(None)) else { return Ok(Value::Null) };
+    Ok(if op == "check" { Value::Bool(crate::fonts::face(&sel).is_some()) } else { s(&crate::fonts::webfont::matched_json(&crate::fonts::stack(&sel))) })
+}
+
+fn install_font_face_set(vm: &mut Vm) {
+    global_op(vm, "__fonts", 2, fonts_native, None);
+    let g = vm.realm().global;
+    if let Some(p) = vm.heap.get_mut(g).props.get_mut(&PropertyKey::from_str("__fonts")) { p.flags = WC; }
+    if let Err(e) = vm.run_script_str(FONT_FACE_SET) {
+        let m = vm.error_string(&e);
+        crate::ledger::record_js(&format!("fontfaceset-prelude-failed:{}", super::clip(&m, 64)));
+    }
+}
+
+/// AETHERFONTFACESETREADY (SR1218): css-font-loading-3 FontFaceSet, minimal: `ready` resolves with the set at the task after
+/// the first cascade (the resolver the hook queues), `status`, `check` / `load` through layout's font stack, and iteration
+/// over the registered faces as frozen records (empty while loading: the registry may still hold the last document's).
+const FONT_FACE_SET: &str = r#"
+(function () {
+    var F = __fonts, TOKEN = {}, loaded = false, res, cache = [null, []];
+    var bad = function (m, font) { return new DOMException("Failed to execute '" + m + "' on 'FontFaceSet': Could not resolve '" + font + "' as a font.", 'SyntaxError'); };
+    var faces = function () {
+        if (!loaded) { return []; }
+        var j = F('faces');
+        if (j !== cache[0]) { cache = [j, JSON.parse(j).map(function (d) { return Object.freeze({ family: d[0], style: d[1], weight: d[2], status: 'loaded' }); })]; }
+        return cache[1];
+    };
+    class FontFaceSet extends EventTarget {
+        constructor(tok) { if (tok !== TOKEN) { throw new TypeError('Illegal constructor'); } super(); }
+        get ready() { return ready; }
+        get status() { return loaded ? 'loaded' : 'loading'; }
+        get size() { return faces().length; }
+        check(font, text) { var r = F('check', String(font)); if (r === null) { throw bad('check', font); } return r; }
+        load(font, text) {
+            var r = F('match', String(font));
+            if (r === null) { return Promise.reject(bad('load', font)); }
+            var all = faces();
+            return Promise.resolve(JSON.parse(r).map(function (i) { return all[i]; }).filter(function (f) { return f !== undefined; }));
+        }
+        forEach(cb, thisArg) { var set = this; faces().slice().forEach(function (f) { cb.call(thisArg, f, f, set); }); }
+        has(f) { return faces().indexOf(f) >= 0; }
+        values() { return faces().slice()[Symbol.iterator](); }
+        entries() { return faces().map(function (f) { return [f, f]; })[Symbol.iterator](); }
+    }
+    FontFaceSet.prototype.keys = FontFaceSet.prototype.values;
+    FontFaceSet.prototype[Symbol.iterator] = FontFaceSet.prototype.values;
+    Object.defineProperty(FontFaceSet.prototype, Symbol.toStringTag, { value: 'FontFaceSet', configurable: true });
+    var set = new FontFaceSet(TOKEN);
+    var ready = new Promise(function (r) { res = r; });
+    F('arm', function () { loaded = true; res(set); });
+    Object.defineProperty(globalThis, 'FontFaceSet', { value: FontFaceSet, writable: true, configurable: true, enumerable: false });
+    Object.defineProperty(Document.prototype, 'fonts', { get: function () { return set; }, configurable: true, enumerable: true });
 })();
 "#;
