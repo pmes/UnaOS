@@ -3385,8 +3385,9 @@ mod striaclipspeedmore_tests {
             origin: (0.0, 0.0),
             at: (0.0, 0.0),
             snap: false,
-            additive: false,
+            additive: false, toggle: false,
             guide: None,
+            ripple: false, roll: false, ripple_all: false,
         };
         assert_eq!(d.finish(&mut st), Ok(()));
         assert_eq!(st.selected().unwrap().end(), 3, "the drag's edge is where the pointer left it");
