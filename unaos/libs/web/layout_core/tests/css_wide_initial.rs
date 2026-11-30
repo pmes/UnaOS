@@ -3235,3 +3235,45 @@ fn bidi_plaintext_per_line_justify_last() {
     assert_eq!(p.len(), 2, "two paragraphs: {p:?}");
     assert!(left_edge(&p[0]) <= 0.5 && (right_edge(&p[1]) - 98.0).abs() <= 1.0, "armed: the Hebrew paragraph's last line sits at its own start (right): {p:?}");
 }
+
+// ---- AETHERBIDIPLAINTEXTPERLINESHAPE (LEDGER SR1205): each plaintext paragraph's direction rides on its lines for the painter (named tail block) ----
+
+/// AETHERBIDIPLAINTEXTPERLINESHAPE (SR1205): the per-line paragraph directions (`InlineLayout::line_rtl`) of the 98px `<p>`
+/// (5px glyphs) under `style`, beside its line count.
+fn plaintext_line_rtl(style: &str, kids: Vec<Spec>) -> (Vec<bool>, usize) {
+    let doc = page(vec![el("p", &[("id", "p"), ("style", &format!("margin: 0; font-size: 10px; width: 98px; {style}"))], kids)]);
+    let tree = lay(&doc, 600.0, 400.0);
+    let il = &tree.inline[&id_of(&tree, &doc.by_id("p"))];
+    (il.line_rtl.clone(), il.lines.len())
+}
+
+/// AETHERBIDIPLAINTEXTPERLINESHAPE (SR1205): `שלום!\nhello!\n123` under plaintext: line 1 rtl, line 2 ltr (its own L), line 3
+/// (no strong character) the block's rtl; Latin-first the mirror.
+#[test]
+fn bidi_plaintext_per_line_shape_newline_paragraphs() {
+    let (r, n) = plaintext_line_rtl("white-space: pre-wrap; unicode-bidi: plaintext", vec![text("שלום!\nhello!\n123")]);
+    assert_eq!((r.as_slice(), n), (&[true, false, true][..], 3), "Hebrew-first: rtl, ltr, the block's rtl");
+    let (l, n) = plaintext_line_rtl("white-space: pre-wrap; unicode-bidi: plaintext", vec![text("hello!\nשלום!\n123")]);
+    assert_eq!((l.as_slice(), n), (&[false, true, false][..], 3), "Latin-first: ltr, rtl, the block's ltr");
+}
+
+/// AETHERBIDIPLAINTEXTPERLINESHAPE (SR1205): a wrapped Hebrew paragraph stamps both its lines rtl; `<br>` paragraphs each
+/// their own.
+#[test]
+fn bidi_plaintext_per_line_shape_wrap_and_br() {
+    let (w, n) = plaintext_line_rtl("white-space: pre-wrap; unicode-bidi: plaintext", vec![text("שלום שלום שלום שלום שלום\nhello")]);
+    assert_eq!((w.as_slice(), n), (&[true, true, false][..], 3), "two wrapped rtl lines, one ltr line");
+    let (b, n) = plaintext_line_rtl("unicode-bidi: plaintext", vec![text("שלום"), el("br", &[], vec![]), text("hello")]);
+    assert_eq!((b.as_slice(), n), (&[true, false][..], 2), "the <br> paragraphs");
+}
+
+/// AETHERBIDIPLAINTEXTPERLINESHAPE (SR1205): without plaintext the bit is never set (no line carries a direction: the painter
+/// keeps the block's), with or without `direction: rtl`.
+#[test]
+fn bidi_plaintext_per_line_shape_unset_without_plaintext() {
+    for style in ["white-space: pre-wrap", "white-space: pre-wrap; direction: rtl"] {
+        let (r, n) = plaintext_line_rtl(style, vec![text("שלום!\nhello!\n123")]);
+        assert!(r.is_empty() && n == 3, "{style}: line_rtl empty over {n} lines: {r:?}");
+    }
+}
+
