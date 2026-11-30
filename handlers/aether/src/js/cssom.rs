@@ -3626,14 +3626,14 @@ mod border_radius_slash_tests {
     const LIME: (u8, u8, u8) = (0, 255, 0);
 
     /// Seat condition (MEASURE SR1186): a script style write re-serializes the attribute layout reads, now as corner longhands
-    /// recomposed into `border-radius: 50px / 10px` — layout still takes the 50px horizontal radius (the painter is circular:
-    /// owed AETHER-BORDER-RADIUS-ELLIPTICAL-PAINT), before and after the write.
+    /// recomposed into `border-radius: 50px / 10px` — layout still takes the 50px horizontal radius (and since SR1195
+    /// the 10px vertical one: the corner paints as a 50x10 ellipse), before and after the write.
     #[test]
     fn border_radius_slash_script_write_keeps_paint() {
         let mut e = engine_with(r#"<!doctype html><html><head><style>body{margin:0}</style></head><body><div id="a" style="width:200px;height:100px;background:#00ff00;border-radius: 50px / 10px"></div></body></html>"#);
         let check = |e: &crate::AetherEngine, when: &str| {
             assert_ne!(px(e, 2, 2), LIME, "{when}: the corner is rounded");
-            assert_ne!(px(e, 20, 5), LIME, "{when}: by the 50px horizontal radius (a 10px one would paint (20,5))");
+            assert_eq!(px(e, 20, 5), LIME, "{when}: inside the 50x10 ellipse"); // SR1195: the painter paints elliptical corners
             assert_eq!(px(e, 100, 2), LIME, "{when}: the top edge's middle");
             assert_eq!(px(e, 100, 50), LIME, "{when}: the centre");
         };

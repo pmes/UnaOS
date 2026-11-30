@@ -1664,7 +1664,7 @@ pub fn apply_declaration<H: Host>(prop: &str, value: &str, style: &mut Specified
         // AETHERRADIUSCALC (SR416): a radius may be a math function (css-values-4 §10): the components and the `/` are
         // split at paren depth 0, so `calc(10px + 10px)` or `calc(20px / 2)` is one radius, not a dropped declaration.
         "border-radius" => {
-            let horiz = split_top_level_slash(value).0;
+            let (horiz, vert) = split_top_level_slash(value);
             let parts: Option<Vec<f32>> = split_top_level(horiz).into_iter().map(|v| parse_radius(v, cx)).collect();
             if let Some(p) = parts {
                 let r = match p.as_slice() {
@@ -1674,7 +1674,7 @@ pub fn apply_declaration<H: Host>(prop: &str, value: &str, style: &mut Specified
                     [a, b, c, d] => [*a, *b, *c, *d],
                     _ => return font_rel_undo(&mut style.paint, prop, &fr),
                 };
-                style.paint.radius = Some(r);
+                match radius_v_list(&r, vert, cx) { Some(v) => { style.paint.radius = Some(r); style.paint.radius_v = v; } None => font_rel_undo(&mut style.paint, prop, &fr) }
             } else { font_rel_undo(&mut style.paint, prop, &fr); }
         }
         "border-top-left-radius" | "border-top-right-radius"
@@ -1688,7 +1688,7 @@ pub fn apply_declaration<H: Host>(prop: &str, value: &str, style: &mut Specified
                 };
                 let mut r = style.paint.radius.unwrap_or([0.0; 4]);
                 r[i] = v;
-                style.paint.radius = Some(r);
+                style.paint.radius = Some(r); style.paint.radius_v = radius_v_corner(style.paint.radius_v, &r, i, value, cx);
             }
         }
         // A11YFACE (SR124): css-ui-4 §4 — the outline is its own paint (outside the border box, no space), never
@@ -2452,7 +2452,7 @@ pub fn merge_paint<H: Host>(dst: &mut PaintStyle<H>, src: &PaintStyle<H>) {
     macro_rules! clone {
         ($($f:ident),* $(,)?) => { $( if src.$f.is_some() { dst.$f = src.$f.clone(); } )* };
     }
-    merge_border_pending(dst, src); merge_border_alpha(dst, src); if src.color.is_some() { dst.color_alpha = src.color_alpha; } if src.decoration_color.is_some() { dst.deco_alpha = src.deco_alpha; } copy!(
+    merge_border_pending(dst, src); merge_border_alpha(dst, src); if src.radius.is_some() { dst.radius_v = src.radius_v; } if src.color.is_some() { dst.color_alpha = src.color_alpha; } if src.decoration_color.is_some() { dst.deco_alpha = src.deco_alpha; } copy!(
         background, color, font_size, weight, border, line_height, hidden, clip, underline,
         nowrap, family, italic, text_transform, border_width, bg_repeat, text_hidden,
         mask_repeat, text_align, text_align_last, text_justify, object_fit, flex_container, border_style, radius,
@@ -5368,4 +5368,32 @@ fn text_align_apply<H: Host>(prop: &str, value: &str, style: &mut SpecifiedStyle
     if all {
         style.paint.text_align_last = Some(8);
     }
+}
+
+// ---- AETHERBORDERRADIUSELLIPTICALPAINT (LEDGER SR1195): the vertical radii (named tail block) ----
+/// css-backgrounds-3 §5.1: the vertical radii of `border-radius: h{1,4} [ / v{1,4} ]`. Outer None: an invalid `/` list (the
+/// declaration drops). Inner None: every corner circular and px only (`radius_v == radius`, the painter's old road).
+fn radius_v_list(h: &[f32; 4], vert: Option<&str>, cx: &ParseCx) -> Option<Option<[f32; 4]>> {
+    let Some(vert) = vert else { return Some(radius_v_norm(h, *h)) };
+    let p: Vec<f32> = split_top_level(vert).into_iter().map(|v| parse_radius(v, cx)).collect::<Option<_>>()?;
+    let v = match p.as_slice() {
+        [a] => [*a; 4],
+        [a, b] => [*a, *b, *a, *b],
+        [a, b, c] => [*a, *b, *c, *b],
+        [a, b, c, d] => [*a, *b, *c, *d],
+        _ => return None,
+    };
+    Some(radius_v_norm(h, v))
+}
+
+/// A corner longhand `h [v]`: its vertical radius is the second component, else the first; the other corners keep theirs.
+fn radius_v_corner(prior: Option<[f32; 4]>, r: &[f32; 4], i: usize, value: &str, cx: &ParseCx) -> Option<[f32; 4]> {
+    let mut v = prior.unwrap_or(*r);
+    v[i] = split_top_level(value).get(1).and_then(|s| parse_radius(s, cx)).unwrap_or(r[i]);
+    radius_v_norm(r, v)
+}
+
+/// None when the vertical radii equal the horizontal ones and none is a percentage (a % resolves per axis, so it rides Some).
+fn radius_v_norm(h: &[f32; 4], v: [f32; 4]) -> Option<[f32; 4]> {
+    if v == *h && h.iter().all(|&a| a >= 0.0) { None } else { Some(v) }
 }
