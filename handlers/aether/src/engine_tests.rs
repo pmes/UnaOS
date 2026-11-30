@@ -13115,4 +13115,237 @@ b</div>
         assert_eq!(nested_pixels_panel_off(&b), 0.0, "B's panel is untouched");
         a.pointer_released();
     }
+
+    // ---- AETHERBIDIPLAINTEXT (LEDGER SR1160): unicode-bidi: plaintext takes its paragraph direction from the first strong character (named tail block) ----
+
+    /// AETHERBIDIPLAINTEXT (SR1160): 20px serif rows 12px apart in a 400px viewport: plaintext blocks beside their `dir=rtl`
+    /// and ltr references (same text), a plaintext block inside an rtl parent, neutral-only text, `<pre dir=auto>` (the UA
+    /// sheet's plaintext) beside `<pre dir=rtl>` / `<pre>`, and a plaintext block holding a 100px child block.
+    fn bidi_plaintext_engine() -> crate::AetherEngine {
+        let html = r#"<!doctype html><html><head><style>div, pre { margin: 0 0 12px }</style></head><body style="margin:0;font:20px serif">
+            <div id="p1" style="unicode-bidi: plaintext">שלום world</div>
+            <div id="r1" dir="rtl">שלום world</div>
+            <div id="l1">שלום world</div>
+            <div id="p2" style="unicode-bidi: plaintext">hello שלום</div>
+            <div id="r2" dir="rtl">hello שלום</div>
+            <div id="l2">hello שלום</div>
+            <div dir="rtl"><div id="q" style="unicode-bidi: plaintext">hello שלום</div></div>
+            <div dir="rtl"><div id="nr" style="unicode-bidi: plaintext">123 !!</div></div>
+            <div id="rn" dir="rtl">123 !!</div>
+            <div id="nl" style="unicode-bidi: plaintext">123 !!</div>
+            <div id="ln">123 !!</div>
+            <pre id="pa" dir="auto">שלום world</pre>
+            <pre id="pr" dir="rtl">שלום world</pre>
+            <pre id="pl">שלום world</pre>
+            <div id="bx" style="unicode-bidi: plaintext">שלום world<div id="kid" style="width:100px">x</div></div>
+        </body></html>"#;
+        let mut engine = crate::AetherEngine::new();
+        engine.handle_event(crate::api::events::Event::Resize(400, 600));
+        engine.load_html("https://example.com/", html, true);
+        engine.render_frame();
+        engine
+    }
+
+    /// AETHERBIDIPLAINTEXT (SR1160): the rightmost inked column of a mask (0 when it paints nothing).
+    fn bidi_plaintext_right_ink(m: &[Vec<bool>]) -> usize {
+        m.iter().filter_map(|r| r.iter().rposition(|&p| p)).max().unwrap_or(0)
+    }
+
+    /// AETHERBIDIPLAINTEXT (SR1160): `<div style="unicode-bidi: plaintext">שלום world</div>` takes base rtl from its first
+    /// strong character (R): it paints as the `dir=rtl` reference (right-aligned, the Hebrew word right of the Latin one),
+    /// far from the ltr one (armed: before SR1160 it was the ltr paint).
+    #[test]
+    fn bidi_plaintext_hebrew_first_rtl() {
+        let mut e = bidi_plaintext_engine();
+        let (p, r, l) = (unicode_bidi_mask(&mut e, "p1"), unicode_bidi_mask(&mut e, "r1"), unicode_bidi_mask(&mut e, "l1"));
+        let far = unicode_bidi_diff(&l, &r);
+        assert!(far > 0, "the rtl and ltr references differ");
+        assert!(unicode_bidi_diff(&p, &r) * 4 < far, "plaintext Hebrew-first paints as dir=rtl: {} px off rtl, {} off ltr", unicode_bidi_diff(&p, &r), unicode_bidi_diff(&p, &l));
+        let w = p.first().map_or(0, |r| r.len());
+        assert!(bidi_plaintext_right_ink(&p) * 2 > w, "its ink reaches the right half ({} of {w})", bidi_plaintext_right_ink(&p));
+    }
+
+    /// AETHERBIDIPLAINTEXT (SR1160): Latin-first plaintext (`hello שלום`) stays ltr: it paints as the ltr reference (pin).
+    #[test]
+    fn bidi_plaintext_latin_first_ltr_pinned() {
+        let mut e = bidi_plaintext_engine();
+        let (p, r, l) = (unicode_bidi_mask(&mut e, "p2"), unicode_bidi_mask(&mut e, "r2"), unicode_bidi_mask(&mut e, "l2"));
+        let far = unicode_bidi_diff(&l, &r);
+        assert!(far > 0, "the rtl and ltr references differ");
+        assert!(unicode_bidi_diff(&p, &l) * 4 < far, "plaintext Latin-first paints as ltr");
+    }
+
+    /// AETHERBIDIPLAINTEXT (SR1160): inside a `dir=rtl` parent, Latin-first plaintext takes base ltr (left-aligned, the
+    /// ltr reference's paint), not the inherited rtl (armed); its computed `direction` stays the inherited rtl.
+    #[test]
+    fn bidi_plaintext_rtl_parent_latin_first() {
+        let mut e = bidi_plaintext_engine();
+        let (q, r, l) = (unicode_bidi_mask(&mut e, "q"), unicode_bidi_mask(&mut e, "r2"), unicode_bidi_mask(&mut e, "l2"));
+        let far = unicode_bidi_diff(&l, &r);
+        assert!(unicode_bidi_diff(&q, &l) * 4 < far, "Latin-first plaintext in an rtl parent paints ltr: {} px off ltr, {} off rtl", unicode_bidi_diff(&q, &l), unicode_bidi_diff(&q, &r));
+    }
+
+    /// AETHERBIDIPLAINTEXT (SR1160): text with no strong character (`123 !!`) keeps the element's own direction: rtl under
+    /// an rtl parent, ltr otherwise (pin).
+    #[test]
+    fn bidi_plaintext_neutrals_keep_parent() {
+        let mut e = bidi_plaintext_engine();
+        let (nr, rn, nl, ln) = (unicode_bidi_mask(&mut e, "nr"), unicode_bidi_mask(&mut e, "rn"), unicode_bidi_mask(&mut e, "nl"), unicode_bidi_mask(&mut e, "ln"));
+        let far = unicode_bidi_diff(&rn, &ln);
+        assert!(far > 0, "the rtl and ltr neutral references differ");
+        assert!(unicode_bidi_diff(&nr, &rn) * 4 < far, "neutral-only plaintext under rtl stays rtl");
+        assert!(unicode_bidi_diff(&nl, &ln) * 4 < far, "neutral-only plaintext under ltr stays ltr");
+    }
+
+    /// AETHERBIDIPLAINTEXT (SR1160): `<pre dir=auto>` is plaintext by the UA sheet (`unicode_bidi_tag` 5): Hebrew-first it
+    /// paints as `<pre dir=rtl>`, right-aligned (armed: before SR1160 it painted as the ltr `<pre>`).
+    #[test]
+    fn bidi_plaintext_pre_dir_auto() {
+        let mut e = bidi_plaintext_engine();
+        let (a, r, l) = (unicode_bidi_mask(&mut e, "pa"), unicode_bidi_mask(&mut e, "pr"), unicode_bidi_mask(&mut e, "pl"));
+        let far = unicode_bidi_diff(&l, &r);
+        assert!(far > 0, "the rtl and ltr pre references differ");
+        assert!(unicode_bidi_diff(&a, &r) * 4 < far, "pre dir=auto Hebrew-first paints as pre dir=rtl");
+        let w = a.first().map_or(0, |r| r.len());
+        assert!(bidi_plaintext_right_ink(&a) * 2 > w, "its ink reaches the right half");
+    }
+
+    /// AETHERBIDIPLAINTEXT (SR1160): plaintext changes the paragraph direction, not the box's: a Hebrew-first plaintext
+    /// block's 100px child block stays at the inline-start x 0 (box placement reads `is_rtl`, never `mode.rtl`), and
+    /// getComputedStyle(direction) keeps the computed value (ltr on the Hebrew-first block, rtl on the Latin-first block
+    /// under an rtl parent).
+    #[test]
+    fn bidi_plaintext_box_direction_and_computed_unchanged() {
+        let mut e = bidi_plaintext_engine();
+        let (bx, kid) = (imgalt_rect(&mut e, "bx"), imgalt_rect(&mut e, "kid"));
+        assert!((kid.0 - bx.0).abs() <= 1.0 && (kid.2 - 100.0).abs() <= 1.0, "the child block stays at x 0, 100px wide: {kid:?} in {bx:?}");
+        for (id, want) in [("p1", "ltr"), ("q", "rtl"), ("bx", "ltr")] {
+            let got = e.js_engine.as_mut().unwrap().eval_string(&format!("getComputedStyle(document.getElementById('{id}')).direction")).unwrap();
+            assert_eq!(got, want, "#{id}: computed direction");
+        }
+    }
+
+    // ---- AETHERDIRAUTOFIRSTSTRONG (LEDGER SR1165): dir=auto takes its direction from the first strong character (named tail block) ----
+
+    /// AETHERDIRAUTOFIRSTSTRONG (SR1165): 20px serif rows 12px apart in a 400px viewport: `dir=auto` paragraphs beside their
+    /// `dir=rtl` and ltr references (same text), one inside an rtl parent, neutral-only text, the HTML skip list (a nested
+    /// `dir=ltr` span, bdi, script), empty / invalid `dir` values, a paragraph the test mutates, 300px blocks holding a
+    /// 100px child block, and `<pre dir=auto>` beside `<pre dir=rtl>` / `<pre>`.
+    fn dir_auto_engine() -> crate::AetherEngine {
+        let html = r#"<!doctype html><html><head><style>p, pre { margin: 0 0 12px }</style></head><body style="margin:0;font:20px serif">
+            <p id="a1" dir="auto">שלום world</p>
+            <p id="r1" dir="rtl">שלום world</p>
+            <p id="l1">שלום world</p>
+            <div dir="rtl"><p id="a2" dir="auto">hello שלום</p></div>
+            <p id="r2" dir="rtl">hello שלום</p>
+            <p id="l2">hello שלום</p>
+            <div dir="rtl"><p id="n1" dir="auto">123 !!</p></div>
+            <p id="n2" dir="auto">123 !!</p>
+            <p id="s1" dir="auto"><span dir="ltr">שלום</span> abc</p>
+            <p id="s2" dir="auto"><span dir="ltr">abc</span> שלום</p>
+            <p id="b1" dir="auto"><bdi>abc</bdi>שלום</p>
+            <p id="sc" dir="auto"><script>var abc = 1;</script>שלום</p>
+            <div dir="rtl"><p id="iv" dir="">abc</p><p id="ib" dir="bogus">abc</p></div>
+            <p id="m" dir="auto">שלום</p>
+            <p id="ml">abc</p>
+            <p id="mr" dir="rtl">abc</p>
+            <div id="k" dir="auto" style="width:300px">שלום<div id="kc" style="width:100px">x</div></div>
+            <div dir="rtl" style="width:300px">שלום<div id="kr" style="width:100px">x</div></div>
+            <div style="width:300px">שלום<div id="kl" style="width:100px">x</div></div>
+            <pre id="pa" dir="auto">שלום world</pre>
+            <pre id="pr" dir="rtl">שלום world</pre>
+            <pre id="pl">שלום world</pre>
+        </body></html>"#;
+        let mut engine = crate::AetherEngine::new();
+        engine.handle_event(crate::api::events::Event::Resize(400, 1000));
+        engine.load_html("https://example.com/", html, true);
+        engine.render_frame();
+        engine
+    }
+
+    /// AETHERDIRAUTOFIRSTSTRONG (SR1165): `<p dir=auto>שלום world</p>` on an ltr page takes rtl from its first strong
+    /// character (R): it paints as the `dir=rtl` reference, its ink reaches the right half, and getComputedStyle(direction)
+    /// reads rtl (armed x3: before SR1165 dir=auto fell through to the inherited ltr).
+    #[test]
+    fn dir_auto_hebrew_first_rtl() {
+        let mut e = dir_auto_engine();
+        let (a, r, l) = (unicode_bidi_mask(&mut e, "a1"), unicode_bidi_mask(&mut e, "r1"), unicode_bidi_mask(&mut e, "l1"));
+        let far = unicode_bidi_diff(&l, &r);
+        assert!(far > 0, "the rtl and ltr references differ");
+        assert!(unicode_bidi_diff(&a, &r) * 4 < far, "dir=auto Hebrew-first paints as dir=rtl: {} px off rtl, {} off ltr", unicode_bidi_diff(&a, &r), unicode_bidi_diff(&a, &l));
+        let w = a.first().map_or(0, |r| r.len());
+        assert!(bidi_plaintext_right_ink(&a) * 2 > w, "its ink reaches the right half ({} of {w})", bidi_plaintext_right_ink(&a));
+        assert_eq!(font_shorthand_cs(&mut e, "a1", "direction"), "rtl");
+    }
+
+    /// AETHERDIRAUTOFIRSTSTRONG (SR1165): inside a `dir=rtl` parent, `<p dir=auto>hello שלום</p>` takes ltr from its first
+    /// strong character (L): it paints as the ltr reference and its computed direction reads ltr (armed: it inherited rtl).
+    #[test]
+    fn dir_auto_rtl_parent_latin_first() {
+        let mut e = dir_auto_engine();
+        let (a, r, l) = (unicode_bidi_mask(&mut e, "a2"), unicode_bidi_mask(&mut e, "r2"), unicode_bidi_mask(&mut e, "l2"));
+        let far = unicode_bidi_diff(&l, &r);
+        assert!(far > 0, "the rtl and ltr references differ");
+        assert!(unicode_bidi_diff(&a, &l) * 4 < far, "dir=auto Latin-first in an rtl parent paints ltr: {} px off ltr, {} off rtl", unicode_bidi_diff(&a, &l), unicode_bidi_diff(&a, &r));
+        assert_eq!(font_shorthand_cs(&mut e, "a2", "direction"), "ltr");
+    }
+
+    /// AETHERDIRAUTOFIRSTSTRONG (SR1165): with no strong character (`123 !!`) dir=auto takes the parent's direction: rtl
+    /// under a `dir=rtl` parent, ltr at the top level. An empty or invalid `dir` is no auto: it stays inherited (rtl) with
+    /// no scan, though its text (`abc`) is Latin.
+    #[test]
+    fn dir_auto_neutrals_take_parent() {
+        let mut e = dir_auto_engine();
+        for (id, want) in [("n1", "rtl"), ("n2", "ltr"), ("iv", "rtl"), ("ib", "rtl")] {
+            assert_eq!(font_shorthand_cs(&mut e, id, "direction"), want, "#{id}");
+        }
+    }
+
+    /// AETHERDIRAUTOFIRSTSTRONG (SR1165): HTML's skip list: a descendant with its own `dir` (the Hebrew inside
+    /// `<span dir=ltr>` does not count, nor the Latin), a `<bdi>` and a `<script>`'s text are skipped by the scan.
+    #[test]
+    fn dir_auto_skips_dir_bdi_script() {
+        let mut e = dir_auto_engine();
+        for (id, want) in [("s1", "ltr"), ("s2", "rtl"), ("b1", "rtl"), ("sc", "rtl")] {
+            assert_eq!(font_shorthand_cs(&mut e, id, "direction"), want, "#{id}");
+        }
+    }
+
+    /// AETHERDIRAUTOFIRSTSTRONG (SR1165): a text mutation re-runs the scan at the relayout: `<p dir=auto>שלום</p>` reads rtl,
+    /// and after `textContent = "abc"` it reads ltr and paints as the ltr `abc` reference (armed).
+    #[test]
+    fn dir_auto_text_mutation_flips() {
+        let mut e = dir_auto_engine();
+        assert_eq!(font_shorthand_cs(&mut e, "m", "direction"), "rtl");
+        font_synth_eval(&mut e, "document.getElementById('m').textContent = 'abc'; 'ok'");
+        e.tick(); // the script's mutation relayouts at the shell's tick (`js::take_mutated`)
+        e.render_frame();
+        assert_eq!(font_shorthand_cs(&mut e, "m", "direction"), "ltr");
+        let (m, r, l) = (unicode_bidi_mask(&mut e, "m"), unicode_bidi_mask(&mut e, "mr"), unicode_bidi_mask(&mut e, "ml"));
+        let far = unicode_bidi_diff(&l, &r);
+        assert!(far > 0, "the rtl and ltr references differ");
+        assert!(unicode_bidi_diff(&m, &l) * 4 < far, "the mutated paragraph paints ltr: {} px off ltr, {} off rtl", unicode_bidi_diff(&m, &l), unicode_bidi_diff(&m, &r));
+    }
+
+    /// AETHERDIRAUTOFIRSTSTRONG (SR1165): the box-level road (`is_rtl`, place_narrow_blocks): a 100px child block of a 300px
+    /// Hebrew-first dir=auto block sits at the dir=rtl reference's x (the inline-start right edge), not at the ltr x 0 (armed).
+    #[test]
+    fn dir_auto_box_side_is_rtl() {
+        let mut e = dir_auto_engine();
+        let (kc, kr, kl) = (imgalt_rect(&mut e, "kc"), imgalt_rect(&mut e, "kr"), imgalt_rect(&mut e, "kl"));
+        assert!(kr.0 - kl.0 > 150.0, "the rtl reference child sits right of the ltr one: {kr:?} vs {kl:?}");
+        assert!((kc.0 - kr.0).abs() <= 1.0, "the dir=auto block's child sits at the rtl x: {kc:?} vs {kr:?}");
+    }
+
+    /// AETHERDIRAUTOFIRSTSTRONG (SR1165): `<pre dir=auto>` Hebrew-first: both roads now say rtl: SR1160's plaintext paragraph
+    /// and the computed direction (pin: it paints as `<pre dir=rtl>`).
+    #[test]
+    fn dir_auto_pre_both_roads_rtl() {
+        let mut e = dir_auto_engine();
+        let (a, r, l) = (unicode_bidi_mask(&mut e, "pa"), unicode_bidi_mask(&mut e, "pr"), unicode_bidi_mask(&mut e, "pl"));
+        let far = unicode_bidi_diff(&l, &r);
+        assert!(far > 0, "the rtl and ltr pre references differ");
+        assert!(unicode_bidi_diff(&a, &r) * 4 < far, "pre dir=auto Hebrew-first paints as pre dir=rtl");
+        assert_eq!(font_shorthand_cs(&mut e, "pa", "direction"), "rtl");
+    }
 }
