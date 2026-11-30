@@ -13062,6 +13062,200 @@ b</div>
         assert_eq!(font_shorthand_cs(&mut e, "pa", "direction"), "rtl");
     }
 
+    // ---- AETHERBIDIPLAINTEXTPERLINE (LEDGER SR1183): unicode-bidi: plaintext aligns each paragraph by its own first strong character (named tail block) ----
+
+    /// AETHERBIDIPLAINTEXTPERLINE (SR1183): each line's text frags of `#p` as (left x, right edge), through aether's own
+    /// fonts and breaker (10px monospace, a 300px box), in line order; None when the monospace face is absent.
+    fn bidi_plaintext_per_line_edges(html: &str) -> Option<Vec<(f32, f32)>> {
+        use crate::layout::inline::Frag;
+        if crate::fonts::face(&crate::fonts::FontSel::new(crate::fonts::MONO, 400, false)).is_none() {
+            return None;
+        }
+        let css = "body{margin:0} #p{margin:0;font:10px monospace;line-height:2;width:300px}";
+        let t = laid_out(html, css);
+        let il = &t.inline[&node_by_id(&t, "p").unwrap()];
+        Some(
+            il.lines
+                .iter()
+                .map(|l| {
+                    il.frags.iter().filter_map(|f| match f { Frag::Text { x, width, baseline, .. } if *baseline == l.2 => Some((*x, x + width)), _ => None }).fold((f32::MAX, 0.0f32), |a, b| (a.0.min(b.0), a.1.max(b.1)))
+                })
+                .collect(),
+        )
+    }
+
+    /// AETHERBIDIPLAINTEXTPERLINE (SR1183): the three-paragraph facts: Hebrew line right (its right edge at 300), Latin
+    /// line LEFT (armed: before SR1183 the block's first strong character set every line rtl), neutral line right (the
+    /// block's resolution).
+    fn bidi_plaintext_per_line_facts(e: &[(f32, f32)], what: &str) {
+        assert_eq!(e.len(), 3, "{what}: three paragraphs: {e:?}");
+        assert!((e[0].1 - 300.0).abs() <= 1.0, "{what}: the Hebrew paragraph is right-aligned: {e:?}");
+        assert!(e[1].0 <= 1.0, "{what}: armed: the Latin paragraph is left-aligned: {e:?}");
+        assert!((e[2].1 - 300.0).abs() <= 1.0, "{what}: the neutral paragraph keeps the block's rtl: {e:?}");
+    }
+
+    #[test]
+    fn bidi_plaintext_per_line_pre_wrap() {
+        let Some(e) = bidi_plaintext_per_line_edges("<html><body><p id=p style=\"white-space:pre-wrap;unicode-bidi:plaintext\">שלום\nhello\n123</p></body></html>") else { return };
+        bidi_plaintext_per_line_facts(&e, "pre-wrap plaintext");
+        let Some(n) = bidi_plaintext_per_line_edges("<html><body><p id=p style=\"white-space:pre-wrap\">שלום\nhello\n123</p></body></html>") else { return };
+        assert!(n.iter().all(|l| l.0 <= 1.0), "no plaintext: every line at the left (pin): {n:?}");
+    }
+
+    /// AETHERBIDIPLAINTEXTPERLINE (SR1183): `<pre dir=auto>` (the UA sheet's plaintext, `unicode_bidi_tag` 5) the same.
+    #[test]
+    fn bidi_plaintext_per_line_pre_dir_auto() {
+        let Some(e) = bidi_plaintext_per_line_edges("<html><body><pre id=p dir=auto>שלום\nhello\n123</pre></body></html>") else { return };
+        bidi_plaintext_per_line_facts(&e, "pre dir=auto");
+    }
+
+    // ---- AETHERRTLFLOATSTART (LEDGER SR1157): logical floats and clears in an inline formatting context (named tail block) ----
+
+    /// AETHERRTLFLOATSTART (SR1157, css-logical-1 §3.1 / §3.2): in an inline formatting context a `float: inline-start`
+    /// sits at the left edge in ltr and the RIGHT edge in rtl (Chromium); inline-end mirrors. A clearfix
+    /// `::after { clear: inline-start }` under a left float 80 tall and a right float 40 tall clears the LEFT float in
+    /// ltr (the container is 80) and the RIGHT one in rtl (40); inline-end mirrors; `clear: both` is 80 either way.
+    #[test]
+    fn float_inline_start_ifc_and_clear() {
+        use crate::layout::inline::Frag;
+        let css = "body{margin:0} p{margin:0;width:100px}";
+        let float_x = |dir: &str, float: &str| {
+            let html = format!(r#"<html><body><p id=p dir={dir}><span id=f style="float:{float};width:30px;height:30px"></span>ab cd</p></body></html>"#);
+            let t = laid_out(&html, css);
+            let (p, f) = (node_by_id(&t, "p").unwrap(), node_by_id(&t, "f").unwrap());
+            t.inline[&p].frags.iter().find_map(|fr| match fr { Frag::Atomic { node, x, .. } if *node == f => Some(*x), _ => None }).expect("the float is placed")
+        };
+        for (dir, float, want) in [
+            ("ltr", "inline-start", 0.0), ("rtl", "inline-start", 70.0), ("ltr", "inline-end", 70.0), ("rtl", "inline-end", 0.0),
+            ("rtl", "left", 0.0), ("rtl", "right", 70.0), ("ltr", "left", 0.0), ("ltr", "right", 70.0),
+        ] {
+            let x = float_x(dir, float); // a right-side float sits at r - w on the formatter's avail_w + 0.01
+            assert!((x - want).abs() < 0.05, "dir={dir} float: {float}: the 30px float's x in the 100px paragraph ({x} vs {want})");
+        }
+
+        let clear_h = |dir: &str, clear: &str| {
+            let html = format!(r#"<html><body><div id=c dir={dir} style="width:200px"><span style="float:left;width:30px;height:80px"></span><span style="float:right;width:30px;height:40px"></span></div></body></html>"#);
+            let t = laid_out(&html, &format!("body{{margin:0}} #c::after{{content:\"\";display:block;clear:{clear}}}"));
+            rect_by_id(&t, "c").unwrap().3
+        };
+        for (dir, clear, want) in [
+            ("ltr", "inline-start", 80.0), ("rtl", "inline-start", 40.0), ("ltr", "inline-end", 40.0), ("rtl", "inline-end", 80.0),
+            ("ltr", "left", 80.0), ("rtl", "left", 80.0), ("ltr", "right", 40.0), ("rtl", "right", 40.0), ("ltr", "both", 80.0), ("rtl", "both", 80.0),
+        ] {
+            assert_eq!(clear_h(dir, clear), want, "dir={dir} clear: {clear}: the clearfix container's height");
+        }
+    }
+
+    // ---- AETHERSCROLLBLITNESTEDSCROLLERPIXELS (LEDGER SR1163): a new document starts with no offset of the last one (named tail block) ----
+
+    /// AETHERSCROLLBLITNESTEDSCROLLERPIXELS (SR1163): an 80px spacer, the 200px `overflow: auto` panel `#p` (flow y 80..280)
+    /// holding 20 coloured 20px rows, then a 2000px spacer.
+    fn nested_pixels_body() -> String {
+        let mut body = String::from(r#"<div style="height:80px"></div><div id="p" style="overflow:auto;height:200px">"#);
+        for i in 0..20 {
+            body.push_str(&format!(r#"<div style="height:20px;background-color:rgb({}, {}, 200)"></div>"#, (i * 37) % 256, (i * 91) % 256));
+        }
+        body.push_str(r#"</div><div style="height:2000px"></div>"#);
+        body
+    }
+
+    /// AETHERSCROLLBLITNESTEDSCROLLERPIXELS (SR1163): the panel's vertical offset as the engine's tree holds it (the
+    /// fixture's one scroll container; 0 when nothing is scrolled).
+    fn nested_pixels_panel_off(e: &crate::AetherEngine) -> f32 {
+        e.layout_tree.as_ref().map_or(0.0, |t| t.scroll.values().map(|o| o.1).fold(0.0, f32::max))
+    }
+
+    /// AETHERSCROLLBLITNESTEDSCROLLERPIXELS (SR1163): a wheel of `dy` over the panel (pointer at (10, 150)): the panel takes
+    /// it and the frame repaints; then the pointer leaves for the spacer below it (10, 290), so later wheels scroll the page.
+    fn nested_pixels_wheel_panel(e: &mut crate::AetherEngine, dy: f64) {
+        e.handle_event(crate::api::events::Event::MouseMove(10.0, 150.0));
+        e.handle_event(crate::api::events::Event::Scroll(0.0, dy));
+        e.render_frame();
+        assert_eq!(e.scroll_y, 0.0, "the panel took the wheel, not the page");
+        e.handle_event(crate::api::events::Event::MouseMove(10.0, 290.0));
+    }
+
+    /// AETHERSCROLLBLITNESTEDSCROLLERPIXELS (SR1163): the panel wheeled `panel_dy` first (0: not), then each page wheel
+    /// `(dy, to)`: the blit is kept, and the blitted frame equals a control engine built the same way, wheeled to `to` and
+    /// repainted whole, byte for byte.
+    fn nested_pixels_check(panel_dy: f64, steps: &[(f64, i32)]) {
+        let body = nested_pixels_body();
+        let mut e = damage_rects_engine(&body);
+        if panel_dy != 0.0 {
+            nested_pixels_wheel_panel(&mut e, panel_dy);
+        }
+        for &(dy, to) in steps {
+            e.handle_event(crate::api::events::Event::Scroll(0.0, dy));
+            assert!(!e.damage_rects.contains(&(0, 0, 400, 300)), "page to {to}: the blit is kept");
+            e.render_frame();
+            let mut c = damage_rects_engine(&body);
+            if panel_dy != 0.0 {
+                nested_pixels_wheel_panel(&mut c, panel_dy);
+            }
+            assert_eq!(nested_pixels_panel_off(&c), panel_dy as f32, "page to {to}: the control's panel holds its own wheel only (armed)");
+            c.handle_event(crate::api::events::Event::Scroll(0.0, to as f64));
+            c.damage_rects.push((0, 0, 400, 300));
+            c.render_frame();
+            assert_eq!(e.scroll_y, to as f64, "the page scrolled to {to}");
+            assert!(e.surface() == c.surface(), "page to {to}: the blitted frame equals a full repaint");
+        }
+    }
+
+    /// AETHERSCROLLBLITNESTEDSCROLLERPIXELS (SR1163): the unscrolled panel, page +50, +50, -30: the blitted frame equals a
+    /// full repaint after each (the panel's scrollbar rides the blit with its box).
+    #[test]
+    fn scroll_blit_nested_scroller_pixels_page_scrolls() {
+        nested_pixels_check(0.0, &[(50.0, 50), (50.0, 100), (-30.0, 70)]);
+    }
+
+    /// AETHERSCROLLBLITNESTEDSCROLLERPIXELS (SR1163): the panel wheeled 60 first, then page +50, +50, -30: equal at each
+    /// (armed: each control engine's first cascade restored the last engine's panel offset, 60 + 60 = 120, and its thumb
+    /// stood 30 rows lower than the blitted one's).
+    #[test]
+    fn scroll_blit_nested_scroller_pixels_panel_scrolled_first() {
+        nested_pixels_check(60.0, &[(50.0, 50), (50.0, 100), (-30.0, 70)]);
+    }
+
+    /// AETHERSCROLLBLITNESTEDSCROLLERPIXELS (SR1163): the panel wheeled 60, then page +100, +80 (the panel's top at -100,
+    /// half off the viewport), -30: equal at each (armed as above).
+    #[test]
+    fn scroll_blit_nested_scroller_pixels_panel_half_off_top() {
+        nested_pixels_check(60.0, &[(100.0, 100), (80.0, 180), (-30.0, 150)]);
+    }
+
+    /// AETHERSCROLLBLITNESTEDSCROLLERPIXELS (SR1163): a page with no panel: a +50 wheel damages the exposed strip alone
+    /// (the fix adds no damage).
+    #[test]
+    fn scroll_blit_nested_scroller_pixels_plain_page_strip() {
+        let mut e = damage_rects_engine(r#"<div style="height:2000px"></div>"#);
+        e.handle_event(crate::api::events::Event::Scroll(0.0, 50.0));
+        assert_eq!(e.damage_rects, vec![(0, 250, 400, 50)], "the strip alone");
+    }
+
+    /// AETHERSCROLLBLITNESTEDSCROLLERPIXELS (SR1163): THE cause pin. The panel wheeled 60 keeps 60 across a same-document
+    /// relayout (SR103's restore); a reload of the same URL starts it at 0 and paints a fresh engine's first frame; a
+    /// SECOND engine on the same thread loading the page while the first one's panel sits at 60 starts at 0 (armed: the
+    /// reload and the second engine both started at 60: `load_impl`'s first cascade ran `restore_scroll` before
+    /// `forget_scroll`).
+    #[test]
+    fn scroll_blit_nested_scroller_pixels_new_document_starts_unscrolled() {
+        let body = nested_pixels_body();
+        let html = format!(r#"<!doctype html><html><body style="margin:0">{body}</body></html>"#);
+        let mut a = damage_rects_engine(&body);
+        nested_pixels_wheel_panel(&mut a, 60.0);
+        assert_eq!(nested_pixels_panel_off(&a), 60.0, "the panel took the wheel");
+        a.relayout();
+        assert_eq!(nested_pixels_panel_off(&a), 60.0, "a same-document relayout restores the panel's offset (SR103)");
+        a.load_html("https://example.com/", &html, true);
+        assert_eq!(nested_pixels_panel_off(&a), 0.0, "a reload of the same URL forgets the offset (armed: 60)");
+        a.render_frame();
+        let fresh = damage_rects_engine(&body);
+        assert!(a.surface() == fresh.surface(), "the reloaded frame is a fresh engine's first frame");
+        nested_pixels_wheel_panel(&mut a, 60.0);
+        let b = damage_rects_engine(&body);
+        assert_eq!(nested_pixels_panel_off(&b), 0.0, "a second engine's new document starts unscrolled (armed: 60)");
+    }
+
     // ---- AETHERPAINTRADIUSSCRIPTREPAINT (LEDGER SR1193): a script write to a corner radius repaints the corner (named tail block) ----
 
     /// AETHERPAINTRADIUSSCRIPTREPAINT (SR1193): white page, `#b` absolute at (20, 20) 100x100 rgb(255, 0, 0) with
