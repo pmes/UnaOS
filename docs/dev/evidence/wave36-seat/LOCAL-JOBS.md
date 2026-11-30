@@ -9,3 +9,9 @@ Not rules. A work list the cloud seat cannot do (no gates, no QEMU, no metal her
 5. **Evidence.** QEMU GUI captures (`./arroyo x86`, `UNAOS_WC=1` with the kepler knobs) of pages exercising what landed without a picture: sticky header inside a scrolling panel, nested sticky, `text-align: justify` in `pre-wrap`, `text-justify: inter-character`, `<p dir=auto>` with Hebrew, `<center>` with `max-width`, `filter: blur()` under scroll. Into `docs/dev/evidence/<round>/`.
 6. **Worktree hygiene** on the bench: prune worktrees of branches already folded (the cloud seat's list is `docs/dev/exec-branches.txt`).
 7. **Flights** happen when Peter says.
+
+## Update 2026-11-30, after the merge attempt
+
+`fold-rmbp-stria` at 3381703b9 does NOT build: `handlers/stria/src/nle_face.rs` (6 parse errors), `nle.rs` (1) and kernel `video/vplay.rs` (3) do not parse at the fold line's own tip (characters dropped mid-edit in uncompiled commits: STRIAKTITLE 789464355, STRIAKMETER 368e9938d, STRIAKWAVEFORM cfc31534c, STRIATHUMBNAILSTHREE 1106c77a8, STRIAXFORMTHREE db37528a0, STRIAPANAUTOWRITE e94ea7c92, an SR993 edit); timeline_core's tests do not compile against the fold's own API (49 errors). The cloud seat merged it with trunk anyway on branch `seat-merge-stria` (commit ec0548372: every conflict composed, demux_core 73/0, prefs_core 65/0, timeline_core's four compiling targets 93/0) and is repairing the host side on top of it (`seat-striarepairface`, `seat-striarepairtimeline`). It is NOT on trunk.
+
+Local job 3 becomes: **repair kernel `unaos/crates/kernel/src/video/vplay.rs` on `seat-merge-stria`** (the three parse errors from :1234 and :2090, then whatever `./arroyo check` shows behind them; `export.rs` and `player.rs` ride with it). The cloud seat cannot type-check the kernel. Do not push further to `fold-rmbp-stria`; build on `seat-merge-stria`.
