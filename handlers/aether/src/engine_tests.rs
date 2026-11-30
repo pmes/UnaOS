@@ -9541,7 +9541,7 @@ b</div>
     #[test]
     fn inset_columns_relative() {
         let mut e = inset_columns_engine();
-        assert_eq!(inset_columns_of(&mut e, "i1"), ["10px", "auto", "auto", "-5px"], "#i1: top 10px, left -5px");
+        assert_eq!(inset_columns_of(&mut e, "i1"), ["10px", "5px", "-10px", "-5px"], "#i1: top 10px, left -5px; the auto sides read the negated opposite"); // SR1187: Blink resolves a relative box's auto inset (was auto / auto)
     }
 
     /// AETHERCSSOMINSETCOLUMNS (SR1127): `top: 1em` reads the px the cascade resolved at its 16px basis (Chromium `16px` at the
@@ -16751,6 +16751,73 @@ hello!</pre>
         assert_eq!(font_shorthand_cs(&mut e, "dn", "marginLeft"), "auto", "display: none keeps the computed value");
         assert_eq!(font_shorthand_cs(&mut e, "m8", "marginLeft"), "8px");
         assert_eq!(font_shorthand_cs(&mut e, "m8", "getPropertyValue('margin')"), "8px");
+    }
+
+    // ---- AETHERCSSOMPADDINGPERCENTRESOLVED (LEDGER SR1187): padding / inset columns read the used px from the box's layout (named tail block) ----
+
+    /// AETHERCSSOMPADDINGPERCENTRESOLVED (SR1187): 800x600, body margin 0: percent paddings in an 800px parent, a boxless and an
+    /// inline one; relative, absolute (its parent the containing block, and a static parent under a positioned grandparent),
+    /// static, sticky and fixed boxes.
+    fn resolved_padding_inset_engine() -> crate::AetherEngine {
+        let html = r#"<!doctype html><html><body style="margin:0">
+            <div id="fx" style="position:fixed;bottom:10px;left:0;width:20px;height:30px"></div>
+            <div style="width:800px"><div id="pp" style="padding-left:10%">p</div><span id="ps" style="padding-left:10%">s</span></div>
+            <div style="display:none"><div id="pn" style="padding-left:10%">n</div></div>
+            <div id="r1" style="position:relative;top:10px">r</div>
+            <div id="r2" style="position:relative;left:10%">r</div>
+            <div style="position:relative;width:400px;height:200px"><div id="a1" style="position:absolute;left:25%;top:0;width:50px;height:20px"></div></div>
+            <div style="position:relative;width:400px;height:200px;padding:10px"><div style="margin-left:30px"><div id="a2" style="position:absolute;right:0;top:0;width:50px;height:20px"></div></div></div>
+            <div id="s1" style="top:10px">s</div>
+            <div id="k1" style="position:sticky;top:0">k</div>
+            <div id="k2" style="position:sticky;left:10%">k</div>
+        </body></html>"#;
+        let mut e = crate::AetherEngine::new();
+        e.handle_event(crate::api::events::Event::Resize(800, 600));
+        e.load_html("https://example.com/", html, true);
+        e.render_frame();
+        e
+    }
+
+    /// AETHERCSSOMPADDINGPERCENTRESOLVED (SR1187): `padding-left: 10%` in an 800px parent reads the used `80px`; a boxless
+    /// element and an inline-level box keep the computed `10%`.
+    #[test]
+    fn resolved_padding_inset_padding_percent() {
+        let mut e = resolved_padding_inset_engine();
+        assert_eq!(font_shorthand_cs(&mut e, "pp", "paddingLeft"), "80px", "armed: 10% of 800 read `10%` before");
+        assert_eq!(font_shorthand_cs(&mut e, "pn", "paddingLeft"), "10%", "display: none keeps the computed value");
+        assert_eq!(font_shorthand_cs(&mut e, "ps", "paddingLeft"), "10%", "an inline box keeps the computed value");
+    }
+
+    /// AETHERCSSOMPADDINGPERCENTRESOLVED (SR1187): a relative box's auto side reads 0 or the negated opposite side; a percentage
+    /// resolves against the parent's content box.
+    #[test]
+    fn resolved_padding_inset_relative() {
+        let mut e = resolved_padding_inset_engine();
+        assert_eq!(inset_columns_of(&mut e, "r1"), ["10px", "0px", "-10px", "0px"], "armed: top 10px, the auto sides read auto before");
+        assert_eq!(inset_columns_of(&mut e, "r2"), ["0px", "-80px", "0px", "80px"], "armed: left 10% of 800");
+    }
+
+    /// AETHERCSSOMPADDINGPERCENTRESOLVED (SR1187): an absolutely positioned box's percentage resolves against its containing
+    /// block and its auto sides read the used offset from the containing block's padding edge, also when the containing block
+    /// is a positioned grandparent (layout_core's abs_containing_block); a fixed box's auto top is its offset in the viewport.
+    #[test]
+    fn resolved_padding_inset_abs() {
+        let mut e = resolved_padding_inset_engine();
+        assert_eq!(inset_columns_of(&mut e, "a1"), ["0px", "250px", "180px", "100px"], "armed: left 25% of 400, right / bottom auto");
+        assert_eq!(font_shorthand_cs(&mut e, "a2", "left"), "370px", "armed: right 0 in the grandparent's 420px padding box");
+        assert_eq!(font_shorthand_cs(&mut e, "fx", "top"), "560px", "armed: a fixed box's auto top is 600 - 10 - 30");
+    }
+
+    /// AETHERCSSOMPADDINGPERCENTRESOLVED (SR1187): a static box keeps the computed value; a sticky box's length keeps itself,
+    /// its percentage resolves against the parent's content box, its auto stays `auto`.
+    #[test]
+    fn resolved_padding_inset_static_sticky() {
+        let mut e = resolved_padding_inset_engine();
+        assert_eq!(font_shorthand_cs(&mut e, "s1", "top"), "10px", "static top 10px");
+        assert_eq!(font_shorthand_cs(&mut e, "s1", "left"), "auto", "static left auto");
+        assert_eq!(font_shorthand_cs(&mut e, "k1", "top"), "0px", "sticky top 0");
+        assert_eq!(font_shorthand_cs(&mut e, "k1", "left"), "auto", "sticky auto stays auto");
+        assert_eq!(font_shorthand_cs(&mut e, "k2", "left"), "80px", "armed: sticky left 10% of 800");
     }
 }
 
