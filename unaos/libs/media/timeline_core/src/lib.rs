@@ -818,6 +818,7 @@ impl Timeline {
     fn retarget_transitions(&mut self, before: &Timeline) -> Result<(), EditError> {
         for (k, bt) in before.tracks.iter().enumerate() {
             if bt.transitions.is_empty() {
+                if let Some(t) = self.tracks.get_mut(k) { t.transitions.clear(); } // STRIAREPAIRTIMELINE: the reference has none here, so neither does the result (SR998's carry_cuts moves a carried cut's transition off its old track; every other caller's track is already empty)
                 continue;
             }
             let clips = &self.tracks.get(k).ok_or(EditError::NoTrack)?.clips;
