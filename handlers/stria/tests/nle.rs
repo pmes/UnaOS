@@ -8978,6 +8978,7 @@ fn striaproxyoff_esc_cancels_the_job() {
     face.hold_proxy_at(Some(3));
     face.state.select(0, 0).unwrap();
     assert!(face.verb("proxy") && face.proxying());
+    { let t0 = std::time::Instant::now(); while face.proxy_progress().map(|(d, _)| d) != Some(3) { assert!(t0.elapsed() < std::time::Duration::from_secs(60), "the job never reached its hold at 3: {:?}", face.proxy_progress()); std::thread::yield_now(); } } // seat ruling 10: wait (bounded) for the job to sit at its hold before cancelling
     assert!(face.on(&bandy::SMessage::BrowserKey("Escape".into())), "Esc cancels the running proxy job");
     assert!(face.wait_proxy());
     let line = face.last_error.take().unwrap_or_default();
@@ -8985,6 +8986,7 @@ fn striaproxyoff_esc_cancels_the_job() {
     assert!(!xa.exists() && !work.exists() && !face.has_proxy(a));
     assert!(!face.on(&bandy::SMessage::BrowserKey("Escape".into())), "Esc with nothing running takes nothing");
     assert!(face.verb("proxy all") && face.proxying());
+    { let t0 = std::time::Instant::now(); while face.proxy_progress().map(|(d, _)| d) != Some(3) { assert!(t0.elapsed() < std::time::Duration::from_secs(60), "the job never reached its hold at 3: {:?}", face.proxy_progress()); std::thread::yield_now(); } } // seat ruling 10: wait (bounded) for the job to sit at its hold before cancelling
     assert!(face.cancel_proxy());
     assert!(face.wait_proxy());
     assert!(face.last_error.take().is_some_and(|l| l.starts_with("proxy: A: cancelled at 3/")), "the queue is dropped: B never starts");
