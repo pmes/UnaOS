@@ -5233,7 +5233,7 @@ pub fn border_style_word(code: u8) -> &'static str {
 /// only the strike). The shorthand's omitted line is `none` (`text-decoration: red` is (false, false)); its other words
 /// are [`deco_shorthand_rest`]'s. The longhand takes `none` alone or a set of underline / overline / line-through / blink,
 /// each once, else None (invalid: dropped). The CSS-wide keywords are None here: initial / unset / revert are answered before
-/// the arm (SR1182: `noninherited_initial`, `apply_revert_spec`), inherit is dropped (owed). AETHERCSSTEXTDECORATIONOVERLINE (SR1128): the set is (underline, line_through, overline).
+/// the arm (SR1182: `noninherited_initial`, `apply_revert_spec`), inherit rides SR1007's road (SR1189: `INHERIT_BOX_DECO_LINE`). AETHERCSSTEXTDECORATIONOVERLINE (SR1128): the set is (underline, line_through, overline).
 fn deco_line_flags(prop: &str, v: &str) -> Option<(bool, bool, bool)> {
     if v.is_empty() || ["inherit", "initial", "unset", "revert", "revert-layer"].iter().any(|k| v.eq_ignore_ascii_case(k)) {
         return None;
@@ -5276,7 +5276,7 @@ fn text_justify_code<H: Host>(value: &str) -> Option<u8> {
 
 /// AETHERCSSTEXTDECORATIONLINECSSWIDE (SR1182): css-cascade-4 §7.3 on the NON-inherited text-decoration-line: `initial` /
 /// `unset` are `none` ([`noninherited_initial`]'s row: all three flags Some(false), over the tag default); `revert` is the
-/// UA value, the tag road (a / u / ins underline, s / del line-through), so [`apply_revert_spec`] sets this `revert_spec`
+/// UA value, the tag road (a / u underline: `default_underline`, no `ins` underline in aether, AETHER-UA-INS-UNDERLINE owed; s / strike / del line-through), so [`apply_revert_spec`] sets this `revert_spec`
 /// bit and [`erase_reverted`] erases underline / line_through / overline to None, here and over an earlier rule in
-/// `merge_specified`. `inherit` stays dropped (AETHER-CSS-WIDE-NONINHERITED-INHERIT owed).
+/// `merge_specified`. `inherit` writes `INHERIT_BOX_DECO_LINE` instead (SR1189: the parent's computed set at tree build).
 pub const REVERT_DECO_LINE: u32 = 1 << 14;

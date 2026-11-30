@@ -3335,7 +3335,8 @@ fn noninherited_inherit_unicode_bidi() {
     }
 }
 
-/// AETHERCSSWIDENONINHERITEDINHERIT (SR1189): the two shared readers (aether render delegates to both).
+/// AETHERCSSWIDENONINHERITEDINHERIT (SR1189): the shared readers render delegates to: SR1189's `default_underline` and
+/// SR1160's `unicode_bidi_tag` (the parent's tag road for `unicode-bidi: inherit`).
 #[test]
 fn noninherited_inherit_shared_readers() {
     for (t, u) in [("a", true), ("u", true), ("span", false), ("ins", false), ("s", false)] {
@@ -3347,6 +3348,61 @@ fn noninherited_inherit_shared_readers() {
         el("div", &[("id", "da"), ("dir", "auto")], vec![]), el("div", &[("id", "n")], vec![]),
     ]);
     for (id, tag, want) in [("b", "bdo", 4u8), ("i", "bdi", 2), ("o", "output", 2), ("d", "span", 2), ("pa", "pre", 5), ("da", "div", 2), ("n", "div", 0)] {
-        assert_eq!(layout_core::unicode_bidi_tag(tag, &doc.by_id(id)), want, "#{id}");
+        assert_eq!(layout_core::unicode_bidi_tag(tag, None, &doc.by_id(id)), want, "#{id}"); // SR1160's ONE table, no author value
     }
+}
+
+// ---- AETHERBIDIPLAINTEXTPERLINE (LEDGER SR1183): unicode-bidi: plaintext aligns each paragraph by its own first strong character (named tail block) ----
+
+/// AETHERBIDIPLAINTEXTPERLINE (SR1183): lays `kids` in the 98px pre-wrap `<p>` (5px glyphs) under `extra`.
+fn plaintext_lines(extra: &str, kids: Vec<Spec>) -> Vec<Vec<(f32, f32)>> {
+    justify_lines(&format!("width: 98px; white-space: pre-wrap; {extra}"), kids)
+}
+
+/// AETHERBIDIPLAINTEXTPERLINE (SR1183): `שלום\nhello\n123` under plaintext: the Hebrew paragraph is right-aligned (78..98),
+/// the Latin paragraph LEFT-aligned (armed: before SR1183 the block's first strong character set every line rtl), the
+/// neutral-only paragraph takes the block's resolution (rtl, right). Without plaintext every line is the element's
+/// start (pin), and under `direction: rtl` every line right (pin).
+#[test]
+fn bidi_plaintext_per_line_newline_paragraphs() {
+    let p = plaintext_lines("unicode-bidi: plaintext", vec![text("שלום\nhello\n123")]);
+    assert_eq!(p.len(), 3, "three paragraphs: {p:?}");
+    assert!((right_edge(&p[0]) - 98.0).abs() <= 1.0 && (left_edge(&p[0]) - 78.0).abs() <= 1.0, "the Hebrew paragraph is right-aligned: {p:?}");
+    assert!(left_edge(&p[1]) <= 0.5 && (right_edge(&p[1]) - 25.0).abs() <= 1.0, "armed: the Latin paragraph is left-aligned: {p:?}");
+    assert!((right_edge(&p[2]) - 98.0).abs() <= 1.0, "the neutral paragraph keeps the block's rtl: {p:?}");
+    let l = plaintext_lines("", vec![text("שלום\nhello\n123")]);
+    assert!(l.iter().all(|ln| left_edge(ln) <= 0.5), "no plaintext: every line at the left (pin): {l:?}");
+    let r = plaintext_lines("direction: rtl", vec![text("שלום\nhello\n123")]);
+    assert!(r.iter().all(|ln| (right_edge(ln) - 98.0).abs() <= 1.0), "direction: rtl: every line at the right (pin): {r:?}");
+}
+
+/// AETHERBIDIPLAINTEXTPERLINE (SR1183): a Hebrew paragraph that wraps (five words, 120px at 98) keeps its rtl on its
+/// continuation line; the Latin paragraph after its newline is left-aligned.
+#[test]
+fn bidi_plaintext_per_line_wrapped_paragraph() {
+    let p = plaintext_lines("unicode-bidi: plaintext", vec![text("שלום שלום שלום שלום שלום\nhello")]);
+    assert_eq!(p.len(), 3, "two wrapped Hebrew lines, one Latin line: {p:?}");
+    assert!(left_edge(&p[0]) > 0.5, "the first Hebrew line sits right: {p:?}");
+    assert!((right_edge(&p[1]) - 98.0).abs() <= 1.0 && left_edge(&p[1]) > 0.5, "the continuation line shares its paragraph's rtl: {p:?}");
+    assert!(left_edge(&p[2]) <= 0.5, "armed: the Latin paragraph is left-aligned: {p:?}");
+}
+
+/// AETHERBIDIPLAINTEXTPERLINE (SR1183): `<br>`-separated paragraphs (separate text nodes) resolve each their own
+/// direction too: the Hebrew line right, the Latin line after the `<br>` left (armed).
+#[test]
+fn bidi_plaintext_per_line_br_paragraphs() {
+    let p = plaintext_lines("white-space: normal; unicode-bidi: plaintext", vec![text("שלום"), el("br", &[], vec![]), text("hello")]);
+    assert_eq!(p.len(), 2, "two lines: {p:?}");
+    assert!((right_edge(&p[0]) - 98.0).abs() <= 1.0, "the Hebrew line is right-aligned: {p:?}");
+    assert!(left_edge(&p[1]) <= 0.5, "armed: the Latin line after the <br> is left-aligned: {p:?}");
+}
+
+/// AETHERBIDIPLAINTEXTPERLINE (SR1183, the seat's MEASURE condition 2): under `text-align: justify` the last line of a
+/// paragraph takes justify's start in ITS OWN direction: Latin-first block, so before SR1183 the Hebrew paragraph's
+/// last line sat at the left (armed); now right.
+#[test]
+fn bidi_plaintext_per_line_justify_last() {
+    let p = plaintext_lines("text-align: justify; unicode-bidi: plaintext", vec![text("hello world\nשלום")]);
+    assert_eq!(p.len(), 2, "two paragraphs: {p:?}");
+    assert!(left_edge(&p[0]) <= 0.5 && (right_edge(&p[1]) - 98.0).abs() <= 1.0, "armed: the Hebrew paragraph's last line sits at its own start (right): {p:?}");
 }

@@ -1131,7 +1131,7 @@ pub fn default_weight(tag: &str, inherited: u16) -> u16 {
 }
 
 /// The inherited direction unless the element's `dir` attribute sets it (HTML §3.2.6.4 → the UA sheet's
-/// `[dir=rtl] { direction: rtl }`).
+/// `[dir=rtl] { direction: rtl }`); `dir=auto` takes [`dir_auto_rtl`] (AETHERDIRAUTOFIRSTSTRONG SR1165).
 pub fn default_rtl<N: DomNode>(node: &N, inherited: bool) -> bool {
     if !node.is_element() {
         return inherited;
@@ -1139,7 +1139,7 @@ pub fn default_rtl<N: DomNode>(node: &N, inherited: bool) -> bool {
     match node.attr("dir").map(|d| d.trim().to_ascii_lowercase()) {
         Some(d) if d == "rtl" => true,
         Some(d) if d == "ltr" => false,
-        _ => inherited,
+        Some(d) if d == "auto" => dir_auto_rtl(node, inherited), _ => inherited,
     }
 }
 
@@ -1892,7 +1892,7 @@ fn prepass<H: Host, F: Fonts + ?Sized>(tree: &mut LayoutTree<H>, fonts: &F) -> P
                 if let Some(st) = paint.and_then(|p| p.stretch) {
                     size.stretch = st;
                 }
-                size.mode.rtl = paint.and_then(|p| p.rtl).unwrap_or_else(|| crate::paint::or_tag(paint, crate::paint::INHERIT_DIRECTION, inherited.mode.rtl, |r| default_rtl(dom_node, r)));
+                size.mode.rtl = paint.and_then(|p| p.rtl).unwrap_or_else(|| crate::paint::or_tag(paint, crate::paint::INHERIT_DIRECTION, inherited.mode.rtl, |r| default_rtl(dom_node, r))); size.mode.rtl = plaintext_rtl(dom_node, unicode_bidi_tag(tag, paint.and_then(|p| p.unicode_bidi), dom_node), size.mode.rtl);
                 if let Some(tt) = paint.and_then(|p| p.text_transform) {
                     size.text_transform = tt;
                 }
@@ -3836,7 +3836,7 @@ fn inherit_box<H: Host>(child: &SpecifiedStyle<H>, ps: &Style, pp: &PaintStyle<H
     if bits & css::INHERIT_BOX_DECO_LINE != 0 {
         (p.paint.underline, p.paint.line_through, p.paint.overline) = (Some(pp.underline.unwrap_or_else(|| default_underline(&ptag))), Some(pp.line_through.unwrap_or_else(|| default_line_through(&ptag, false))), Some(pp.overline.unwrap_or(false)));
     }
-    if bits & css::INHERIT_BOX_UNICODE_BIDI != 0 { p.paint.unicode_bidi = Some(pp.unicode_bidi.unwrap_or_else(|| pn.map_or(0, |n| unicode_bidi_tag(&ptag, n)))); }
+    if bits & css::INHERIT_BOX_UNICODE_BIDI != 0 { p.paint.unicode_bidi = Some(pn.map_or(pp.unicode_bidi.unwrap_or(0), |n| unicode_bidi_tag(&ptag, pp.unicode_bidi, n))); }
     p
 }
 
@@ -4079,20 +4079,17 @@ pub fn rule_align_mark<H: Host>(tree: &LayoutTree<H>, id: taffy::NodeId) -> Opti
     tree.rule_align.get(&id).copied()
 }
 
-// ---- AETHERCSSWIDENONINHERITEDINHERIT (LEDGER SR1189): the a / u underline and unicode-bidi tag roads as shared readers (named tail block) ----
+// ---- AETHERBIDIPLAINTEXT (LEDGER SR1160): unicode-bidi: plaintext takes its paragraph direction from the first strong character (named tail block) ----
 
-/// AETHERCSSWIDENONINHERITEDINHERIT (SR1189): the UA underline by tag (html.css `a:any-link, u`; aether underlines every
-/// `a`): ONE reader for aether render's `inherit_element` and the `text-decoration-line: inherit` resolve in
-/// [`inherit_box`] (the parent's own line set).
-pub fn default_underline(tag: &str) -> bool {
-    matches!(tag, "a" | "u")
-}
-
-/// AETHERCSSWIDENONINHERITEDINHERIT (SR1189): SR1008's unicode-bidi tag road (moved from aether render's `unicode_bidi_of`,
-/// which keeps the declared-value check and delegates here): Blink's UA defaults html.css `bdo { unicode-bidi:
-/// isolate-override }` (4), `bdi, output { unicode-bidi: isolate }` (2), and the `dir` presentation attribute on any other
-/// element (isolate; `dir=auto` on pre / textarea plaintext 5); else normal (0). Read by `unicode-bidi: inherit` too.
-pub fn unicode_bidi_tag<N: DomNode>(tag: &str, node: &N) -> u8 {
+/// AETHERBIDIPLAINTEXT (SR1160): the `unicode-bidi` code an element takes (`css::unicode_bidi_code`'s codes): its own
+/// declared value `own`, else Blink's UA defaults: html.css `bdo { unicode-bidi: isolate-override }` (4), `bdi, output
+/// { unicode-bidi: isolate }` (2), and the `dir` presentation attribute on any other element (HTMLElement::
+/// CollectStyleForPresentationAttribute: isolate, `dir=auto` on pre / textarea plaintext 5); else normal (0). Not
+/// inherited. Moved from render's `unicode_bidi_of` (SR1008) so pass 1 and the painter read ONE road.
+pub fn unicode_bidi_tag<N: DomNode>(tag: &str, own: Option<u8>, node: &N) -> u8 {
+    if let Some(u) = own {
+        return u;
+    }
     match tag {
         "bdo" => 4,
         "bdi" | "output" => 2,
@@ -4102,4 +4099,67 @@ pub fn unicode_bidi_tag<N: DomNode>(tag: &str, node: &N) -> u8 {
             None => 0,
         },
     }
+}
+
+/// AETHERBIDIPLAINTEXT (SR1160): the paragraph direction inside an element whose `unicode-bidi` code is `ub`, given its
+/// direction `rtl` (css-writing-modes-3 §2.2, UAX #9 P2-P3): under plaintext (5) the first strong character of its
+/// content ([`first_strong_rtl`]), else `rtl`; every other code returns `rtl` without scanning. Read where the direction
+/// is decided: pass 1's `mode.rtl` (the inline formatter's `align_code` and the measurer) and render's `inherited.rtl`
+/// (the painter's shaper), so measure and paint agree. The computed `direction` is not changed. Per BLOCK: the first
+/// strong character of the whole content decides every line (AETHER-BIDI-PLAINTEXT-PER-LINE owed).
+pub fn plaintext_rtl<N: DomNode>(node: &N, ub: u8, rtl: bool) -> bool {
+    if ub != 5 {
+        return rtl;
+    }
+    first_strong_rtl(node, &|tag: &str, c: &N| matches!(tag, "script" | "style") || matches!(unicode_bidi_tag(tag, None, c), 2 | 4 | 5)).unwrap_or(rtl)
+}
+
+/// AETHERBIDIPLAINTEXT (SR1160): UAX #9 P2 over the DOM: the first character of Bidi_Class L (Some(false)) or R / AL
+/// (Some(true)) among `node`'s text descendants in tree order, stopping there; None when there is none. A descendant
+/// element for which `skip(tag, el)` holds is skipped whole: [`plaintext_rtl`] passes P2's isolates (bdi, output, bdo, any
+/// `dir=`: [`unicode_bidi_tag`] 2 / 4 / 5 with no author value, and script / style), [`dir_auto_rtl`] HTML's auto list
+/// (SR1165). Bidi_Class is font_core's UCD table.
+pub fn first_strong_rtl<N: DomNode>(node: &N, skip: &dyn Fn(&str, &N) -> bool) -> Option<bool> {
+    use font_core::bidi::BidiClass;
+    for c in node.children() {
+        if c.is_text() {
+            for ch in c.text().chars() {
+                match font_core::bidi::bidi_class(ch) {
+                    BidiClass::L => return Some(false),
+                    BidiClass::R | BidiClass::AL => return Some(true),
+                    _ => {}
+                }
+            }
+        } else if c.is_element() {
+            let tag = c.tag().unwrap_or_default().to_ascii_lowercase();
+            if skip(tag.as_str(), &c) {
+                continue;
+            }
+            if let Some(r) = first_strong_rtl(&c, skip) {
+                return Some(r);
+            }
+        }
+    }
+    None
+}
+
+// ---- AETHERDIRAUTOFIRSTSTRONG (LEDGER SR1165): dir=auto takes its direction from the first strong character (named tail block) ----
+
+/// AETHERDIRAUTOFIRSTSTRONG (SR1165): HTML §3.2.6.4, the directionality of an element in the auto state: the first strong
+/// character (Bidi_Class L ltr, R / AL rtl) of its text in tree order, skipping bdi, script, style and textarea
+/// descendants and any descendant whose `dir` is in a defined state (ltr / rtl / auto); none found: `parent_rtl`, the
+/// parent's direction (ltr at the root). Read through [`default_rtl`]'s `auto` arm, so pass 1, the painter, the computed
+/// `direction` column and [`is_rtl`]'s probe pair agree; ONE walk with SR1160's [`first_strong_rtl`]. A textarea scans its
+/// default text (its children); the live input / textarea value is not reachable from the node (AETHER-DIR-AUTO-INPUT-VALUE).
+pub fn dir_auto_rtl<N: DomNode>(node: &N, parent_rtl: bool) -> bool {
+    first_strong_rtl(node, &|tag: &str, c: &N| matches!(tag, "bdi" | "script" | "style" | "textarea") || c.attr("dir").is_some_and(|d| matches!(d.trim().to_ascii_lowercase().as_str(), "ltr" | "rtl" | "auto"))).unwrap_or(parent_rtl)
+}
+
+// ---- AETHERCSSWIDENONINHERITEDINHERIT (LEDGER SR1189): the a / u underline tag road as a shared reader (named tail block) ----
+
+/// AETHERCSSWIDENONINHERITEDINHERIT (SR1189): the UA underline by tag (html.css `a:any-link, u`; aether underlines every
+/// `a`): ONE reader for aether render's `inherit_element` and the `text-decoration-line: inherit` resolve in
+/// [`inherit_box`] (the parent's own line set). The unicode-bidi tag road is SR1160's [`unicode_bidi_tag`].
+pub fn default_underline(tag: &str) -> bool {
+    matches!(tag, "a" | "u")
 }
