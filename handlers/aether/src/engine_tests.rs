@@ -14691,4 +14691,169 @@ hello!</pre>
             }
         }
     }
+
+    // ---- AETHERWINDOWSCROLLAPPLY (LEDGER SR1177): a script page scroll is requested and applied by the frame through the wheel road (named tail block) ----
+
+    /// AETHERWINDOWSCROLLAPPLY (SR1177): a 400x300 viewport over a 3000px page (scroll range 0..2700): a red sticky
+    /// header (top: 0) in flow at 100..119, a blue marker at 700..719; a scroll listener counts into `n`.
+    fn window_scroll_apply_engine() -> crate::AetherEngine {
+        let html = r#"<!doctype html><html><body style="margin:0">
+            <div style="height:100px"></div>
+            <div id="h" style="position:sticky;top:0;height:20px;background-color:rgb(255, 0, 0)"></div>
+            <div style="height:580px"></div>
+            <div id="m" style="height:20px;background-color:rgb(0, 0, 255)"></div>
+            <div style="height:2280px"></div>
+        </body></html>"#;
+        let mut e = crate::AetherEngine::new();
+        e.handle_event(crate::api::events::Event::Resize(400, 300));
+        e.load_html("https://example.com/", html, true);
+        e.render_frame();
+        window_scroll_apply_eval(&mut e, "window.n = 0; addEventListener('scroll', function () { n++; }); ''");
+        e
+    }
+
+    fn window_scroll_apply_eval(e: &mut crate::AetherEngine, expr: &str) -> String {
+        e.js_engine.as_mut().unwrap().eval_string(expr).unwrap()
+    }
+
+    /// One frame: the tick applies the request, the render paints it.
+    fn window_scroll_apply_frame(e: &mut crate::AetherEngine) {
+        e.tick();
+        e.render_frame();
+    }
+
+    /// AETHERWINDOWSCROLLAPPLY (SR1177): `scrollTo(0, 500)` reads back 500 in the same task (pin: the mirror served it
+    /// before), and the next frame scrolls the page there: the marker paints at rows 200..219 (armed: before SR1177 the
+    /// tick overwrote the mirror with 0 and the marker stayed off-screen at 700).
+    #[test]
+    fn window_scroll_apply_scroll_to() {
+        let mut e = window_scroll_apply_engine();
+        assert_eq!(window_scroll_apply_eval(&mut e, "scrollTo(0, 500); String(scrollY)"), "500", "the same task reads the request");
+        assert_eq!(e.scroll_y, 0.0, "nothing applies before the frame");
+        window_scroll_apply_frame(&mut e);
+        assert_eq!(e.scroll_y, 500.0, "armed: the frame applied the script scroll");
+        assert_eq!(imgalt_px(&e, 10, 200), (0, 0, 255), "armed: the marker's first row at its scrolled place");
+        assert_eq!(imgalt_px(&e, 10, 219), (0, 0, 255), "the marker's last row");
+        assert_ne!(imgalt_px(&e, 10, 199), (0, 0, 255), "row 199 is above the marker");
+        assert_eq!(window_scroll_apply_eval(&mut e, "String(scrollY)"), "500", "the mirror is the engine's offset after the frame");
+    }
+
+    /// AETHERWINDOWSCROLLAPPLY (SR1177): two `scrollBy(0, 100)` in one task add on the pending request (700 read back in
+    /// the task, pin), and the frame lands there (armed).
+    #[test]
+    fn window_scroll_apply_scroll_by_twice() {
+        let mut e = window_scroll_apply_engine();
+        window_scroll_apply_eval(&mut e, "scrollTo(0, 500); ''");
+        window_scroll_apply_frame(&mut e);
+        assert_eq!(window_scroll_apply_eval(&mut e, "scrollBy(0, 100); scrollBy(0, 100); String(scrollY)"), "700");
+        window_scroll_apply_frame(&mut e);
+        assert_eq!(e.scroll_y, 700.0, "armed: both deltas applied in one frame");
+    }
+
+    /// AETHERWINDOWSCROLLAPPLY (SR1177): an over-scroll clamps to the range 0..2700 in the task (armed: before SR1177 the
+    /// mirror read 99999) and in the frame (armed); a negative one clamps to 0.
+    #[test]
+    fn window_scroll_apply_clamps() {
+        let mut e = window_scroll_apply_engine();
+        assert_eq!(window_scroll_apply_eval(&mut e, "scrollTo(0, 99999); String(scrollY)"), "2700", "armed: the in-task read is clamped");
+        window_scroll_apply_frame(&mut e);
+        assert_eq!(e.scroll_y, 2700.0, "armed: the frame clamps to the document");
+        assert_eq!(window_scroll_apply_eval(&mut e, "scrollTo(0, -50); String(scrollY)"), "0");
+        window_scroll_apply_frame(&mut e);
+        assert_eq!(e.scroll_y, 0.0);
+    }
+
+    /// AETHERWINDOWSCROLLAPPLY (SR1177): the root's `scrollTop =` scrolls the viewport and its getter reads it (armed: before
+    /// SR1177 the write queued a no-op request for <html> and the read was 0); `scrollingElement.scrollTo` likewise.
+    #[test]
+    fn window_scroll_apply_scroll_top_root() {
+        let mut e = window_scroll_apply_engine();
+        assert_eq!(window_scroll_apply_eval(&mut e, "document.documentElement.scrollTop = 200; String(document.documentElement.scrollTop)"), "200", "armed");
+        window_scroll_apply_frame(&mut e);
+        assert_eq!(e.scroll_y, 200.0, "armed: the root's scrollTop scrolled the page");
+        window_scroll_apply_eval(&mut e, "document.scrollingElement.scrollTo(0, 50); ''");
+        window_scroll_apply_frame(&mut e);
+        assert_eq!(e.scroll_y, 50.0, "armed: scrollingElement.scrollTo scrolled the page");
+        assert_eq!(window_scroll_apply_eval(&mut e, "String(document.documentElement.scrollTop)"), "50");
+    }
+
+    /// AETHERWINDOWSCROLLAPPLY (SR1177): `scrollIntoView()` on the page-level marker lands it at the top after one frame
+    /// (armed: before SR1177 the frame put the page back at 0 and the marker at 700).
+    #[test]
+    fn window_scroll_apply_scroll_into_view() {
+        let mut e = window_scroll_apply_engine();
+        window_scroll_apply_eval(&mut e, "document.getElementById('m').scrollIntoView(); ''");
+        window_scroll_apply_frame(&mut e);
+        assert_eq!(e.scroll_y, 700.0, "armed: the page scrolled to the marker");
+        assert_eq!(window_scroll_apply_eval(&mut e, "String(document.getElementById('m').getBoundingClientRect().top)"), "0");
+    }
+
+    /// AETHERWINDOWSCROLLAPPLY (SR1177): `scroll` fires once per frame in which the viewport moved: not in the task, once at
+    /// the frame (armed), not on an idle frame, not for a request equal to the current offset (the seat's condition 3:
+    /// nothing applies, nothing fires), once for two requests in one task.
+    #[test]
+    fn window_scroll_apply_scroll_event() {
+        let mut e = window_scroll_apply_engine();
+        assert_eq!(window_scroll_apply_eval(&mut e, "scrollTo(0, 500); String(n)"), "0", "no event in the task");
+        window_scroll_apply_frame(&mut e);
+        assert_eq!(window_scroll_apply_eval(&mut e, "String(n)"), "1", "armed: one event for the applied frame");
+        window_scroll_apply_frame(&mut e);
+        assert_eq!(window_scroll_apply_eval(&mut e, "String(n)"), "1", "an idle frame fires nothing");
+        window_scroll_apply_eval(&mut e, "scrollTo(0, 500); ''");
+        window_scroll_apply_frame(&mut e);
+        assert_eq!(e.scroll_y, 500.0, "a request equal to the offset applies nothing");
+        assert_eq!(window_scroll_apply_eval(&mut e, "String(n)"), "1", "and fires nothing");
+        window_scroll_apply_eval(&mut e, "scrollBy(0, 10); scrollBy(0, 10); ''");
+        window_scroll_apply_frame(&mut e);
+        assert_eq!(e.scroll_y, 520.0);
+        assert_eq!(window_scroll_apply_eval(&mut e, "String(n)"), "2", "two requests in one task: one event");
+    }
+
+    /// AETHERWINDOWSCROLLAPPLY (SR1177): the wheel road's machinery ran: after a 500px script jump the sticky header holds at
+    /// rows 0..19 (armed: at 100 before SR1177); after a 100px script scroll from 400 (shorter than the viewport: the BLIT
+    /// branch and `holder_damage`) it holds there with no stale rows and the marker paints at 200.
+    #[test]
+    fn window_scroll_apply_sticky_holds() {
+        let mut e = window_scroll_apply_engine();
+        window_scroll_apply_eval(&mut e, "scrollTo(0, 500); ''");
+        window_scroll_apply_frame(&mut e);
+        assert_eq!(imgalt_px(&e, 10, 0), (255, 0, 0), "armed: the header holds at row 0");
+        assert_eq!(imgalt_px(&e, 10, 19), (255, 0, 0), "the header's last row");
+        assert_ne!(imgalt_px(&e, 10, 20), (255, 0, 0), "row 20 is below the header");
+        assert_ne!(imgalt_px(&e, 10, 100), (255, 0, 0), "nothing at the header's flow place");
+        window_scroll_apply_eval(&mut e, "scrollTo(0, 400); ''");
+        window_scroll_apply_frame(&mut e);
+        window_scroll_apply_eval(&mut e, "scrollBy(0, 100); ''");
+        window_scroll_apply_frame(&mut e);
+        assert_eq!(e.scroll_y, 500.0);
+        assert_eq!(imgalt_px(&e, 10, 0), (255, 0, 0), "after the blit the header holds at row 0");
+        assert_eq!(imgalt_px(&e, 10, 19), (255, 0, 0), "and row 19");
+        assert_ne!(imgalt_px(&e, 10, 20), (255, 0, 0), "row 20 is not the header");
+        assert_eq!(imgalt_px(&e, 10, 200), (0, 0, 255), "the marker at 200");
+        assert_ne!(imgalt_px(&e, 10, 300 - 1), (255, 0, 0), "no header ghost at the bottom");
+    }
+
+    /// AETHERWINDOWSCROLLAPPLY (SR1177): the wheel road is unchanged (pins): a wheel of 250 scrolls 250, fires no `scroll`
+    /// event (AETHER-SCROLL-EVENT-WHEEL is owed), and the next frame keeps it (no stale request applies).
+    #[test]
+    fn window_scroll_apply_wheel_unchanged() {
+        let mut e = window_scroll_apply_engine();
+        e.handle_event(crate::api::events::Event::Scroll(0.0, 250.0));
+        assert_eq!(e.scroll_y, 250.0);
+        window_scroll_apply_frame(&mut e);
+        assert_eq!(e.scroll_y, 250.0, "the frame keeps the wheel's offset");
+        assert_eq!(window_scroll_apply_eval(&mut e, "String(scrollY) + '|' + n"), "250|0", "the wheel fires no scroll event at SR1177");
+    }
+
+    /// AETHERWINDOWSCROLLAPPLY (SR1177, the seat's condition 1): a request still pending when a new document loads is dropped
+    /// (`forget_scroll`): the new page starts and stays at 0.
+    #[test]
+    fn window_scroll_apply_dropped_by_new_document() {
+        let mut e = window_scroll_apply_engine();
+        window_scroll_apply_eval(&mut e, "scrollTo(0, 500); ''");
+        e.load_html("https://example.com/b", r#"<!doctype html><html><body style="margin:0"><div style="height:3000px"></div></body></html>"#, true);
+        window_scroll_apply_frame(&mut e);
+        assert_eq!(e.scroll_y, 0.0, "the old document's request does not scroll the new one");
+        assert_eq!(window_scroll_apply_eval(&mut e, "String(scrollY)"), "0");
+    }
 }
