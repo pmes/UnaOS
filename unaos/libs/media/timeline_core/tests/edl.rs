@@ -111,7 +111,7 @@ fn refusals_are_named() {
     assert_eq!(edl::write(&tl, "X"), Err(EdlError::Reel));
     let mut tl = Timeline::new(25);
     tl.tb.num = 1001;
-    tl.tb.den = 30000;
+    tl.tb.den = 24000; // STRIAREPAIRTIMELINE: SR9030 made 30000/1001 writable (striatcthree_drop_frame_round_trips); 23.976 is still refused (NLE-TC-NTSC24-EDL owed)
     assert_eq!(edl::write(&tl, "X"), Err(EdlError::Fps));
 }
 
