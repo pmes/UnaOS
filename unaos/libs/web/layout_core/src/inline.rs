@@ -69,6 +69,8 @@ pub struct InlineLayout {
     /// AETHERSTYLE3C (SR122): its `text-combine-upright: all` runs — each one cell 1em long (also listed in
     /// `upright`, so the painters translate it) and the horizontal scale its glyphs draw at to fit it.
     pub combined: Vec<crate::writing::CombinedCell>,
+    /// AETHERBIDIPLAINTEXTPERLINESHAPE (SR1205): under `unicode-bidi: plaintext`, each line's paragraph direction (index = `lines`, rtl = true) from [`plaintext_align`]; EMPTY for any other root (the block's direction).
+    pub line_rtl: Vec<bool>,
 }
 
 enum Item {
@@ -357,7 +359,7 @@ pub(crate) fn layout_root<H: Host, F: Fonts + ?Sized>(tree: &LayoutTree<H>, ctx:
     let mut has_content = false;
     let mut forced = false;
     // css-text-3 §6.1: start/end resolve against the paragraph direction → 0 left, 1 center, 2 right.
-    let mut align = align_code(root_run.text_align, root_run.mode.rtl); let mut last_align = last_line_align(align, root_run.text_align_last, root_run.mode.rtl); let plaintext = tree.node_map.get(&root).is_some_and(|n| crate::unicode_bidi_tag(&tag(tree, root).unwrap_or_default(), tree.paint_map.get(&root).and_then(|p| p.unicode_bidi), n) == 5); if plaintext { (align, last_align) = plaintext_align(tree, ctx, &root_run, &items, 0, 0); } // AETHERBIDIPLAINTEXTPERLINE (SR1183): a plaintext root's first paragraph; AETHERTEXTALIGNLAST (SR1062): the map moved to align_code; the last / forced-break line's code
+    let mut align = align_code(root_run.text_align, root_run.mode.rtl); let mut last_align = last_line_align(align, root_run.text_align_last, root_run.mode.rtl); let plaintext = tree.node_map.get(&root).is_some_and(|n| crate::unicode_bidi_tag(&tag(tree, root).unwrap_or_default(), tree.paint_map.get(&root).and_then(|p| p.unicode_bidi), n) == 5); let mut para_rtl = root_run.mode.rtl; if plaintext { (align, last_align, para_rtl) = plaintext_align(tree, ctx, &root_run, &items, 0, 0); } // AETHERBIDIPLAINTEXTPERLINESHAPE (SR1205): its direction per line; AETHERBIDIPLAINTEXTPERLINE (SR1183): a plaintext root's first paragraph; AETHERTEXTALIGNLAST (SR1062): the map moved to align_code; the last / forced-break line's code
 
     let edges = |floats: &[Float], y: f32| -> (f32, f32) {
         let mut l = 0.0f32;
@@ -703,7 +705,7 @@ pub(crate) fn layout_root<H: Host, F: Fonts + ?Sized>(tree: &LayoutTree<H>, ctx:
                         finish_line(
                             tree, ctx, root, root_m, &default_run, &shift, &mut pieces, &line_open, &stack, cur_x,
                             has_content, forced || nl_end[i - 1], left, right, if nl_end[i - 1] { last_align } else { align }, &mut y, &mut out, // AETHERTEXTALIGNLASTPRE (SR1161): a newline line is a <br> line
-                        ); if plaintext && nl_end[i - 1] { (align, last_align) = plaintext_align(tree, ctx, &root_run, &items, idx, nl_end[..i].iter().filter(|&&m| m).count()); } // AETHERBIDIPLAINTEXTPERLINE (SR1183): the next paragraph's direction
+                        ); if plaintext && nl_end[i - 1] { out.line_rtl.resize(out.lines.len(), para_rtl); (align, last_align, para_rtl) = plaintext_align(tree, ctx, &root_run, &items, idx, nl_end[..i].iter().filter(|&&m| m).count()); } // AETHERBIDIPLAINTEXTPERLINE (SR1183): the next paragraph's direction
                         for (f, side) in pending_floats.drain(..) {
                             place_float(&mut floats, &mut out, f, side, y);
                         }
@@ -769,7 +771,7 @@ pub(crate) fn layout_root<H: Host, F: Fonts + ?Sized>(tree: &LayoutTree<H>, ctx:
                 finish_line(
                     tree, ctx, root, root_m, &default_run, &shift, &mut pieces, &line_open, &stack, cur_x,
                     true, true, left, right, last_align, &mut y, &mut out,
-                ); if plaintext { (align, last_align) = plaintext_align(tree, ctx, &root_run, &items, idx + 1, 0); } // AETHERBIDIPLAINTEXTPERLINE (SR1183): the paragraph after a <br>
+                ); if plaintext { out.line_rtl.resize(out.lines.len(), para_rtl); (align, last_align, para_rtl) = plaintext_align(tree, ctx, &root_run, &items, idx + 1, 0); } // AETHERBIDIPLAINTEXTPERLINE (SR1183): the paragraph after a <br>
                 for (f, side) in pending_floats.drain(..) {
                     place_float(&mut floats, &mut out, f, side, y);
                 }
@@ -785,7 +787,7 @@ pub(crate) fn layout_root<H: Host, F: Fonts + ?Sized>(tree: &LayoutTree<H>, ctx:
     finish_line(
         tree, ctx, root, root_m, &default_run, &shift, &mut pieces, &line_open, &stack, cur_x, has_content, forced,
         left, right, last_align, &mut y, &mut out,
-    );
+    ); if plaintext { out.line_rtl.resize(out.lines.len(), para_rtl); } // AETHERBIDIPLAINTEXTPERLINESHAPE (SR1205): the last paragraph's lines
     for (f, side) in pending_floats.drain(..) {
         place_float(&mut floats, &mut out, f, side, y);
     }
@@ -1390,9 +1392,9 @@ mod break_marked_kat {
 /// `<br>`. Inline boxes the UA tag road makes isolates ([`crate::unicode_bidi_tag`] 2 / 4 / 5 with no author value) are
 /// skipped as SR1160's `first_strong_rtl` skips them; atomics and floats are neutral. No strong character: the block's
 /// own resolution (`root_run.mode.rtl`, SR1160; AETHER-BIDI-PLAINTEXT-NEUTRAL-PARA owed). Returns the line finish's
-/// (`text-align`, last / forced line) codes for that direction. ALIGNMENT only: a frag carries no direction, so the
-/// paragraph's lines are still shaped with the block's base direction (AETHER-BIDI-PLAINTEXT-PER-LINE-SHAPE owed).
-fn plaintext_align<H: Host, F: Fonts + ?Sized>(tree: &LayoutTree<H>, ctx: &Ctx<F>, root_run: &TextRun, items: &[Item], from: usize, skip_nl: usize) -> (u8, u8) {
+/// (`text-align`, last / forced line) codes for that direction, and the direction itself, which the IFC stamps on the
+/// paragraph's lines (`InlineLayout::line_rtl`, AETHERBIDIPLAINTEXTPERLINESHAPE SR1205) for the painter's glyph order.
+fn plaintext_align<H: Host, F: Fonts + ?Sized>(tree: &LayoutTree<H>, ctx: &Ctx<F>, root_run: &TextRun, items: &[Item], from: usize, skip_nl: usize) -> (u8, u8, bool) {
     use font_core::bidi::BidiClass;
     let mut found = None;
     let mut iso = 0usize;
@@ -1425,5 +1427,5 @@ fn plaintext_align<H: Host, F: Fonts + ?Sized>(tree: &LayoutTree<H>, ctx: &Ctx<F
     }
     let rtl = found.unwrap_or(root_run.mode.rtl);
     let align = align_code(root_run.text_align, rtl);
-    (align, last_line_align(align, root_run.text_align_last, rtl))
+    (align, last_line_align(align, root_run.text_align_last, rtl), rtl)
 }

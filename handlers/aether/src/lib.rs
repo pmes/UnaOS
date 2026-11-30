@@ -271,6 +271,7 @@ impl AetherEngine {
     /// Rebuilds layout from the (possibly script-mutated) DOM and re-applies
     /// the page's stylesheets. The M3 mutation→relayout half-loop.
     pub fn relayout(&mut self) {
+        let _pg = js::scope(&self.js_engine); // AETHERJSPAGEPERENGINE (SR1204): this engine's page state for the whole entry
         let Some(document) = self.document.clone() else { return };
         // A script may have inserted media elements: register them (poster requests queue).
         let base = self.history.get(self.history_idx).cloned().unwrap_or_default();
@@ -631,6 +632,7 @@ impl AetherEngine {
     /// therefore always returns — which is the whole point, since the shell's
     /// `select!` loop cannot service navigation while it is inside one.
     pub fn tick(&mut self) -> bool {
+        let _pg = js::scope(&self.js_engine); // AETHERJSPAGEPERENGINE (SR1204): this engine's page state for the whole entry
         crate::css::set_page_scroll(self.document.as_ref(), self.scroll_x, self.scroll_y); // AETHERSTYLE3C (SR122): scroll-state(stuck) reads it
         if let Some(js) = &mut self.js_engine {
             js.set_viewport(self.width as f32, self.height as f32, (self.scroll_x, self.scroll_y));
@@ -693,6 +695,7 @@ impl AetherEngine {
     /// to its parent element, as UI Events targets do) and whether the point is over a glyph run (the
     /// `auto` cursor's I-beam). A point inside the viewport over no box hits the root element.
     pub fn hit_test_at(&self, x: f64, y: f64) -> Option<(crate::dom::NodeRef, bool)> {
+        let _pg = js::scope(&self.js_engine); // AETHERJSPAGEPERENGINE (SR1204): this engine's page state for the whole entry
         let layout = self.layout_tree.as_ref()?;
         let cx = HitCtx {
             layout,
@@ -743,6 +746,7 @@ impl AetherEngine {
     /// is recomputed (a change is staged for [`Self::take_cursor_change`]). A motion that stays on the
     /// same element costs one hit test and one `mousemove`.
     pub fn pointer_moved(&mut self, x: f64, y: f64) {
+        let _pg = js::scope(&self.js_engine); // AETHERJSPAGEPERENGINE (SR1204): this engine's page state for the whole entry
         self.selection_pointer_moved(x, y); if self.pdf.is_some() { return self.pdf_hover(x, y); } // AETHERSELECT (SR69): the drag extends while the button is held
         self.pointer = Some((x, y));
         let hit = self.hit_test_at(x, y);
@@ -829,6 +833,7 @@ impl AetherEngine {
     }
 
     pub fn handle_event(&mut self, event: api::events::Event) {
+        let _pg = js::scope(&self.js_engine); // AETHERJSPAGEPERENGINE (SR1204): this engine's page state for the whole entry
         match event {
             api::events::Event::Scroll(dx, dy) => {
                 // AETHERSTYLE3 (SR103): the innermost user-scrollable box under the pointer takes the delta
@@ -1546,6 +1551,7 @@ impl AetherEngine {
     /// (URL in place, `popstate` queued on the page's loop); another document's entry returns its URL
     /// for the shell to fetch and [`Self::load_page`] with `add_history = false`.
     pub fn traverse(&mut self, delta: i32) -> Option<String> {
+        let _pg = js::scope(&self.js_engine); // AETHERJSPAGEPERENGINE (SR1204): this engine's page state for the whole entry
         let out = match self.session.go(delta)? {
             chrome::history::Traversal::SameDocument { url, state, from_url } => {
                 if let Some(js) = &mut self.js_engine {
@@ -1561,6 +1567,7 @@ impl AetherEngine {
 
     /// A cross-document traversal the PAGE asked for (`history.back()` landing on another document).
     pub fn take_pending_traversal(&mut self) -> Option<String> {
+        let _pg = js::scope(&self.js_engine); // AETHERJSPAGEPERENGINE (SR1204): this engine's page state for the whole entry
         self.drain_history_ops();
         self.pending_traversal.take()
     }
@@ -1611,6 +1618,7 @@ impl AetherEngine {
     /// Lay the page out at `pct` % zoom: the CSS viewport becomes `device / zoom` (a real reflow —
     /// media queries and wrap widths see it) and `devicePixelRatio` reports the zoom.
     pub fn set_zoom_pct(&mut self, pct: u32) {
+        let _pg = js::scope(&self.js_engine); // AETHERJSPAGEPERENGINE (SR1204): this engine's page state for the whole entry
         let pct = pct.clamp(chrome::zoom::LEVELS[0], chrome::zoom::LEVELS[chrome::zoom::LEVELS.len() - 1]);
         if pct == self.zoom_pct {
             return;
@@ -1623,6 +1631,7 @@ impl AetherEngine {
 
     /// The shell's surface is `w`×`h` device pixels (a window resize).
     pub fn set_device_size(&mut self, w: u32, h: u32) {
+        let _pg = js::scope(&self.js_engine); // AETHERJSPAGEPERENGINE (SR1204): this engine's page state for the whole entry
         self.device = (w.max(1), h.max(1));
         self.apply_device_size();
     }
@@ -1881,6 +1890,7 @@ impl AetherEngine {
     /// for scripted sites: the page's own JS drives its state; no per-site
     /// code anywhere.
     pub fn load_page(&mut self, page: net::Page, add_history: bool) {
+        let _pg = js::scope(&self.js_engine); // AETHERJSPAGEPERENGINE (SR1204): this engine's page state for the whole entry
         if let Some(bytes) = page.pdf { return self.load_pdf(&page.base_url, bytes, add_history); } // PDF4 (SR324)
         images::set_page(&page.base_url, page.images);
         self.load_impl(
@@ -2038,6 +2048,7 @@ impl AetherEngine {
     }
 
     pub fn render_frame(&mut self) -> Vec<(u32, u32, u32, u32)> {
+        let _pg = js::scope(&self.js_engine); // AETHERJSPAGEPERENGINE (SR1204): this engine's page state for the whole entry
         // AETHERPAINTPERF2 (SR132): after a relayout, the boxes that moved or changed since the last frame (the
         // viewport while a selection, a find highlight or a focused element paints from state the diff does not read).
         if let Some(before) = self.paint_diff.take() {
@@ -2375,6 +2386,7 @@ impl AetherEngine {
     /// - Set Permission (Permissions §3.2): the state recorded for the Permissions API;
     /// - Get All Cookies / Get Named Cookie / Delete All Cookies (§16): the engine's jar.
     pub fn pump_automation(&mut self) -> usize {
+        let _pg = js::scope(&self.js_engine); // AETHERJSPAGEPERENGINE (SR1204): this engine's page state for the whole entry
         let cmds = js::testdriver::take();
         let n = cmds.len();
         for cmd in cmds {

@@ -14418,6 +14418,327 @@ b</div>
         }
     }
 
+    // ---- AETHERJSPAGEPERENGINE (LEDGER SR1204): each script engine's page state follows the engine running script (named tail block) ----
+
+    /// AETHERJSPAGEPERENGINE (SR1204): `src` evaluated in `e`'s script engine, its string result.
+    fn js_page_eval(e: &mut crate::AetherEngine, src: &str) -> String {
+        e.js_engine.as_mut().unwrap().eval_string(src).unwrap()
+    }
+
+    /// AETHERJSPAGEPERENGINE (SR1204): `e`'s own `#b` element.
+    fn js_page_b(e: &crate::AetherEngine) -> crate::dom::NodeRef {
+        let doc = e.document.clone().expect("a document");
+        doc.select("#b").ok().and_then(|mut s| s.next()).map(|m| m.as_node().clone()).expect("#b")
+    }
+
+    const JS_PAGE_SQUARE: &str = "document.getElementById('b').style.borderRadius = '0px'";
+
+    /// AETHERJSPAGEPERENGINE (SR1204): SR1193's pin `engine_thread_state_shared_between_engines_known_defect`, armed: E
+    /// rounds `#b` by script, F loads the page rounded, E squares `#b` again: E paints the square corner red and F keeps
+    /// its rounded one (armed: E's 0px write landed in F's document, E stayed rounded).
+    #[test]
+    fn js_page_per_engine_script_writes_own_dom_armed() {
+        let mut e = thread_state_engine("");
+        thread_state_script(&mut e, THREAD_STATE_ROUND);
+        assert_eq!(imgalt_px(&e, 21, 21), (255, 255, 255), "E's first write rounds the corner");
+        let mut f = thread_state_engine("border-radius:20px");
+        thread_state_script(&mut e, JS_PAGE_SQUARE);
+        e.damage_rects.push((0, 0, 400, 300));
+        e.render_frame();
+        assert_eq!(imgalt_px(&e, 21, 21), (255, 0, 0), "E's 0px write paints E's square corner (armed: still rounded)");
+        thread_state_restyled(&mut f);
+        f.damage_rects.push((0, 0, 400, 300));
+        f.render_frame();
+        assert_eq!(imgalt_px(&f, 21, 21), (255, 255, 255), "F keeps its rounded corner");
+    }
+
+    /// AETHERJSPAGEPERENGINE (SR1204): F loads after E; E's script rounds `#b`: E paints it, F's surface is unmoved.
+    #[test]
+    fn js_page_per_engine_other_engine_untouched() {
+        let mut e = thread_state_engine("");
+        let mut f = thread_state_engine("");
+        let before = f.surface().to_vec();
+        thread_state_script(&mut e, THREAD_STATE_ROUND);
+        assert_eq!(imgalt_px(&e, 21, 21), (255, 255, 255), "E's write rounds E's #b (armed: red)");
+        thread_state_restyled(&mut f);
+        f.damage_rects.push((0, 0, 400, 300));
+        f.render_frame();
+        assert_eq!(thread_state_diff(&f, &before), 0, "F's surface is unmoved (armed: F's #b rounded)");
+    }
+
+    /// AETHERJSPAGEPERENGINE (SR1204): `document.title` and `location` stay each engine's after the other loads.
+    #[test]
+    fn js_page_per_engine_title_location_stay() {
+        let mut e = crate::AetherEngine::new();
+        e.handle_event(crate::api::events::Event::Resize(400, 300));
+        e.load_html("https://e.example/", &thread_state_body(""), true);
+        js_page_eval(&mut e, "document.title = 'E-title'");
+        let mut f = crate::AetherEngine::new();
+        f.handle_event(crate::api::events::Event::Resize(400, 300));
+        f.load_html("https://f.example/", &thread_state_body(""), true);
+        js_page_eval(&mut f, "document.title = 'F-title'");
+        assert_eq!(js_page_eval(&mut e, "document.title"), "E-title", "E's title (armed: F-title)");
+        assert_eq!(js_page_eval(&mut e, "location.href"), "https://e.example/", "E's location (armed: F's)");
+        assert_eq!(js_page_eval(&mut f, "document.title"), "F-title", "F's title");
+        assert_eq!(js_page_eval(&mut f, "location.href"), "https://f.example/", "F's location");
+    }
+
+    /// AETHERJSPAGEPERENGINE (SR1204): a timer E set before F loaded fires in E and writes E's document.
+    #[test]
+    fn js_page_per_engine_timer_fires_in_own_engine() {
+        let mut e = thread_state_engine("");
+        js_page_eval(&mut e, "document.title = 'E'; setTimeout(() => { document.title = 'fired' }, 0); 'ok'");
+        let mut f = thread_state_engine("");
+        js_page_eval(&mut f, "document.title = 'F'");
+        crate::event_loop::advance_clock(50);
+        for _ in 0..4 {
+            e.tick();
+        }
+        assert_eq!(js_page_eval(&mut e, "document.title"), "fired", "E's timer wrote E's title (armed: E)");
+        assert_eq!(js_page_eval(&mut f, "document.title"), "F", "F's title untouched (armed: fired)");
+    }
+
+    /// AETHERJSPAGEPERENGINE (SR1204): a click dispatched to E after F loaded runs E's listener.
+    #[test]
+    fn js_page_per_engine_listener_runs_in_own_engine() {
+        let mut e = thread_state_engine("");
+        js_page_eval(&mut e, "document.getElementById('b').addEventListener('click', () => { document.title = 'clicked' }); 'ok'");
+        let mut f = thread_state_engine("");
+        js_page_eval(&mut f, "document.title = 'F'");
+        let b = js_page_b(&e);
+        assert!(e.js_engine.as_mut().unwrap().click(&b), "E's listener ran (armed: no listener in F's page)");
+        assert_eq!(js_page_eval(&mut e, "document.title"), "clicked", "E's handler wrote E's title");
+        assert_eq!(js_page_eval(&mut f, "document.title"), "F", "F's title untouched");
+    }
+
+    /// AETHERJSPAGEPERENGINE (SR1204): dropping F (the resident engine) leaves E's scripts and frames working.
+    #[test]
+    fn js_page_per_engine_drop_other_keeps_working() {
+        let mut e = thread_state_engine("");
+        let f = thread_state_engine("");
+        drop(f);
+        thread_state_script(&mut e, THREAD_STATE_ROUND);
+        assert_eq!(imgalt_px(&e, 21, 21), (255, 255, 255), "E's write rounds E's #b after F dropped (armed: red)");
+        assert_eq!(js_page_eval(&mut e, "String(document.getElementById('b').offsetWidth)"), "100", "E's layout reads E's box");
+    }
+
+    /// AETHERJSPAGEPERENGINE (SR1204): one engine never swaps (every scope is the installed engine's: a no-op), its
+    /// scripts' synchronous layout reads included.
+    #[test]
+    fn js_page_per_engine_single_engine_zero_swaps() {
+        let s0 = crate::js::page_swaps();
+        let mut e = thread_state_engine("");
+        thread_state_script(&mut e, THREAD_STATE_ROUND);
+        assert_eq!(js_page_eval(&mut e, "String(document.getElementById('b').getBoundingClientRect().width)"), "100");
+        e.handle_event(crate::api::events::Event::Resize(400, 300));
+        e.relayout();
+        e.render_frame();
+        assert_eq!(crate::js::page_swaps(), s0, "a single engine performs zero swaps");
+    }
+
+    /// AETHERJSPAGEPERENGINE (SR1204): with F resident, an outer scope on E swaps once; E's entries inside it (a
+    /// relayout, a script with a synchronous layout read) are nested no-ops; dropping it restores F's page.
+    #[test]
+    fn js_page_per_engine_nested_entry_one_swap() {
+        let mut e = thread_state_engine("");
+        let mut f = thread_state_engine("");
+        js_page_eval(&mut f, "document.title = 'F'");
+        let s0 = crate::js::page_swaps();
+        {
+            let _outer = crate::js::scope(&e.js_engine);
+            e.relayout();
+            assert_eq!(js_page_eval(&mut e, "document.title = 'E'; String(document.getElementById('b').offsetWidth)"), "100");
+            e.render_frame();
+            assert_eq!(crate::js::page_swaps(), s0 + 1, "one swap for the outer scope, none nested");
+        }
+        assert!(crate::js::page(|p| p.doc.clone()) == f.document.as_ref().map(|d| d.document_node()), "F's page is back");
+        assert_eq!(js_page_eval(&mut f, "document.title"), "F", "F's title");
+        assert_eq!(js_page_eval(&mut e, "document.title"), "E", "E's title");
+    }
+
+    // ---- AETHERBIDIPLAINTEXTPERLINESHAPE (LEDGER SR1205): a plaintext paragraph's glyph runs are ordered by its own direction (named tail block) ----
+
+    /// AETHERBIDIPLAINTEXTPERLINESHAPE (SR1205): 20px serif, 30px lines, `white-space: pre`, 400px viewport: plaintext blocks
+    /// `שלום!\nhello!` (#pa) and `hello!\nשלום!` (#pb), `<pre dir=auto>` (#pc, the UA sheet's plaintext), and one-line
+    /// references: `hello!` ltr (#el), rtl-ordered at the left (#er, `!hello`), `שלום!` rtl (#hr, `!` at its left end) and
+    /// ltr-ordered at the right (#hl, `!` at its right end).
+    fn bidi_plaintext_shape_engine() -> crate::AetherEngine {
+        let html = r#"<!doctype html><html><head><style>div, pre { margin: 0 0 12px; white-space: pre; font: inherit; line-height: 30px }</style></head><body style="margin:0;font:20px serif;line-height:30px">
+            <div id="pa" style="unicode-bidi: plaintext">שלום!
+hello!</div>
+            <div id="pb" style="unicode-bidi: plaintext">hello!
+שלום!</div>
+            <pre id="pc" dir="auto">שלום!
+hello!</pre>
+            <div id="el">hello!</div>
+            <div id="er" dir="rtl" style="text-align: left">hello!</div>
+            <div id="hr" dir="rtl">שלום!</div>
+            <div id="hl" style="text-align: right">שלום!</div>
+        </body></html>"#;
+        let mut engine = crate::AetherEngine::new();
+        engine.handle_event(crate::api::events::Event::Resize(400, 600));
+        engine.load_html("https://example.com/", html, true);
+        engine.render_frame();
+        engine
+    }
+
+    /// AETHERBIDIPLAINTEXTPERLINESHAPE (SR1205): asserts `line` paints as `like` (the right glyph order) and not as `unlike`
+    /// (the same glyphs in the other order).
+    fn bidi_plaintext_shape_like(line: &[Vec<bool>], like: &[Vec<bool>], unlike: &[Vec<bool>], what: &str) {
+        let far = unicode_bidi_diff(like, unlike);
+        assert!(far > 0, "{what}: the two orders differ");
+        assert!(unicode_bidi_diff(line, like) * 4 < far, "{what}: {} px off the right order, {} off the wrong one", unicode_bidi_diff(line, like), unicode_bidi_diff(line, unlike));
+    }
+
+    /// AETHERBIDIPLAINTEXTPERLINESHAPE (SR1205): in the Hebrew-first plaintext block the Latin line is ordered ltr (`!` at the
+    /// RIGHT end of its ink; armed: before SR1205 it was shaped with the block's rtl, `!hello`); its Hebrew line stays rtl (pin).
+    #[test]
+    fn bidi_plaintext_per_line_shape_latin_line_ltr() {
+        let mut e = bidi_plaintext_shape_engine();
+        let (pa, el, er, hr, hl) = (unicode_bidi_mask(&mut e, "pa"), unicode_bidi_mask(&mut e, "el"), unicode_bidi_mask(&mut e, "er"), unicode_bidi_mask(&mut e, "hr"), unicode_bidi_mask(&mut e, "hl"));
+        let half = pa.len() / 2;
+        bidi_plaintext_shape_like(&pa[half..], &el, &er, "armed: #pa line 2 (hello!)");
+        bidi_plaintext_shape_like(&pa[..half], &hr, &hl, "pin: #pa line 1 (שלום!)");
+    }
+
+    /// AETHERBIDIPLAINTEXTPERLINESHAPE (SR1205): in the Latin-first plaintext block the Hebrew line is ordered rtl (`!` at the
+    /// LEFT end of its ink; armed: before SR1205 it was shaped ltr).
+    #[test]
+    fn bidi_plaintext_per_line_shape_hebrew_line_rtl() {
+        let mut e = bidi_plaintext_shape_engine();
+        let (pb, hr, hl) = (unicode_bidi_mask(&mut e, "pb"), unicode_bidi_mask(&mut e, "hr"), unicode_bidi_mask(&mut e, "hl"));
+        let half = pb.len() / 2;
+        bidi_plaintext_shape_like(&pb[half..], &hr, &hl, "armed: #pb line 2 (שלום!)");
+    }
+
+    /// AETHERBIDIPLAINTEXTPERLINESHAPE (SR1205): `<pre dir=auto>` the same as #pa (armed on its Latin line).
+    #[test]
+    fn bidi_plaintext_per_line_shape_pre_dir_auto() {
+        let mut e = bidi_plaintext_shape_engine();
+        let (pc, el, er) = (unicode_bidi_mask(&mut e, "pc"), unicode_bidi_mask(&mut e, "el"), unicode_bidi_mask(&mut e, "er"));
+        let half = pc.len() / 2;
+        bidi_plaintext_shape_like(&pc[half..], &el, &er, "armed: #pc line 2 (hello!)");
+    }
+
+    // ---- AETHERTEXTALIGNLASTWIDE (LEDGER SR1168): text-align-last inherit through the explicit-inherit bit; @supports reads the parse road (named tail block) ----
+
+    /// AETHERTEXTALIGNLASTWIDE (SR1168): `.a { text-align-last: center } .a.b { text-align-last: inherit }` under a
+    /// `justify` parent reads back the parent's `justify`; an own `center` (`#c`) reads `center` (the control). PINNED,
+    /// not armed: cssom's cascaded road (`computed_value`) already resolved `inherit` itself; the layout half SR1168
+    /// fixes is armed in layout_core's `text_align_last_wide_*`.
+    #[test]
+    fn text_align_last_wide_engine() {
+        let html = r#"<!doctype html><html><head><style>
+            .a { text-align-last: center } .a.b { text-align-last: inherit }
+            </style></head><body style="margin:0">
+            <div style="text-align-last: justify"><p id="i" class="a b">a b</p><p id="c" class="a">a b</p></div>
+        </body></html>"#;
+        let mut e = crate::AetherEngine::new();
+        e.handle_event(crate::api::events::Event::Resize(400, 300));
+        e.load_html("https://example.com/", html, true);
+        e.render_frame();
+        assert_eq!(font_shorthand_cs(&mut e, "c", "textAlignLast"), "center", "the control: an own center");
+        assert_eq!(font_shorthand_cs(&mut e, "i", "textAlignLast"), "justify", "a later inherit reads the parent's justify");
+    }
+
+    /// AETHERTEXTALIGNLASTWIDE (SR1168): `@supports (text-align-last: justify)` applies its block and
+    /// `@supports (text-align-last: bogus)` does not, through `declaration_supported` (ALL_LONGHANDS + the parse road).
+    /// PINNED: true already at the cut (b4dc8877c); `CSS.supports` has no binding (AETHER-CSSOM-CSS-SUPPORTS owed).
+    #[test]
+    fn text_align_last_supports() {
+        let html = r#"<!doctype html><html><head><style>
+            @supports (text-align-last: justify) { #s { color: rgb(255, 0, 0) } }
+            @supports (text-align-last: bogus) { #g { color: rgb(255, 0, 0) } }
+            </style></head><body style="margin:0;font:20px serif">
+            <div id="s">Hello</div>
+            <div id="g">Hello</div>
+        </body></html>"#;
+        let mut e = crate::AetherEngine::new();
+        e.handle_event(crate::api::events::Event::Resize(400, 600));
+        e.load_html("https://example.com/", html, true);
+        e.render_frame();
+        assert_eq!(font_shorthand_cs(&mut e, "s", "color"), "rgb(255, 0, 0)", "@supports (text-align-last: justify) applies");
+        assert_eq!(font_shorthand_cs(&mut e, "g", "color"), "rgb(0, 0, 0)", "@supports (text-align-last: bogus) does not");
+    }
+
+    // ---- AETHERCSSOMSCROLLINTOVIEWSTICKY (LEDGER SR1169): scrollIntoView aligns the FLOW rect, with scroll-margin and scroll-padding (named tail block) ----
+
+    /// AETHERCSSOMSCROLLINTOVIEWSTICKY (SR1169): 400x300, `root` the html element's declarations: `#h` sticky `top: 0` 50px
+    /// tall, a 1000px spacer, `#t` 100px tall at flow y 1050 (with `target` declarations), then a 2000px spacer.
+    fn scroll_into_view_sticky_engine(root: &str, target: &str) -> crate::AetherEngine {
+        let html = format!(
+            r#"<!doctype html><html><head><style>html {{ {root} }}</style></head><body style="margin:0">
+            <div id="h" style="position:sticky;top:0;height:50px"></div>
+            <div style="height:1000px"></div>
+            <div id="t" style="height:100px;{target}"></div>
+            <div style="height:2000px"></div>
+        </body></html>"#
+        );
+        let mut e = crate::AetherEngine::new();
+        e.handle_event(crate::api::events::Event::Resize(400, 300));
+        e.load_html("https://example.com/", &html, true);
+        e.render_frame();
+        e
+    }
+
+    /// AETHERCSSOMSCROLLINTOVIEWSTICKY (SR1169): runs `el.scrollIntoView(arg)` on `#id` and returns scrollY.
+    fn scroll_into_view_sticky_go(e: &mut crate::AetherEngine, id: &str, arg: &str) -> f64 {
+        js_num(e, &format!("document.getElementById('{id}').scrollIntoView({arg}); scrollY"))
+    }
+
+    /// AETHERCSSOMSCROLLINTOVIEWSTICKY (SR1169): css-position-3 §3.4 / Blink's `kIgnoreStickyOffset`: scrolled 400px, SR1144's
+    /// `#s` (flow y 100) is held at 10; `#s.scrollIntoView()` scrolls to its FLOW place 100 (armed: 410, the held place,
+    /// before SR1169); its descendant `#k` (flow 115, "or one of its descendants") scrolls to 115 (armed: 125).
+    #[test]
+    fn scroll_into_view_sticky_stuck_header_flow_place() {
+        let mut e = bounding_sticky_child_engine();
+        bounding_sticky_scroll(&mut e, 400.0);
+        assert_eq!(imgalt_rect(&mut e, "s").1, 10.0, "#s is stuck at top: 10px");
+        assert_eq!(scroll_into_view_sticky_go(&mut e, "s", ""), 100.0, "#s: its flow place (armed: 410 before SR1169)");
+        assert_eq!(scroll_into_view_sticky_go(&mut e, "k", ""), 115.0, "#k inside the stuck #s: its flow place (armed: 125 before SR1169)");
+    }
+
+    /// AETHERCSSOMSCROLLINTOVIEWSTICKY (SR1169): unscrolled (not stuck) the flow and held places agree: `#s` scrolls to 100.
+    #[test]
+    fn scroll_into_view_sticky_unstuck_pin() {
+        let mut e = bounding_sticky_child_engine();
+        assert_eq!(scroll_into_view_sticky_go(&mut e, "s", ""), 100.0, "#s unstuck: its flow place");
+    }
+
+    /// AETHERCSSOMSCROLLINTOVIEWSTICKY (SR1169): `html { scroll-padding-top: 50px }` under a 50px sticky header: `#t` lands
+    /// at y 50, below the header (scrollY 1000; armed: 1050 and top 0 before SR1169); then the stuck header scrolls to its
+    /// flow place 0 less the padding, clamped at 0 (armed: 1000 before SR1169).
+    #[test]
+    fn scroll_into_view_sticky_padding_under_header() {
+        let mut e = scroll_into_view_sticky_engine("scroll-padding-top: 50px", "");
+        assert_eq!(scroll_into_view_sticky_go(&mut e, "t", ""), 1000.0, "#t: scrollY 1000 (armed: 1050 before SR1169)");
+        assert_eq!(imgalt_rect(&mut e, "t").1, 50.0, "#t's top sits below the 50px header (armed: 0 before SR1169)");
+        assert_eq!(imgalt_rect(&mut e, "h").1, 0.0, "#h is stuck at the top");
+        assert_eq!(scroll_into_view_sticky_go(&mut e, "h", ""), 0.0, "the stuck header: its flow place (armed: 1000 before SR1169)");
+    }
+
+    /// AETHERCSSOMSCROLLINTOVIEWSTICKY (SR1169): `scroll-margin-top: 20px` on `#t` adds to the root's padding: scrollY 980,
+    /// `#t` top 70 (armed: 1050 / 0 before SR1169).
+    #[test]
+    fn scroll_into_view_sticky_margin_adds() {
+        let mut e = scroll_into_view_sticky_engine("scroll-padding-top: 50px", "scroll-margin-top: 20px");
+        assert_eq!(scroll_into_view_sticky_go(&mut e, "t", ""), 980.0, "#t: padding 50 + margin 20 (armed: 1050 before SR1169)");
+        assert_eq!(imgalt_rect(&mut e, "t").1, 70.0, "#t's top at 70");
+    }
+
+    /// AETHERCSSOMSCROLLINTOVIEWSTICKY (SR1169): without scroll-padding `{block: 'end'}` puts `#t`'s bottom (1150) at the
+    /// viewport's bottom (850) and `{block: 'center'}` its middle (1100) at the viewport's (950), unchanged; with a
+    /// scroll-padding-top (400px) larger than the 300px viewport the view length clamps at 0, never negative: center
+    /// lands at 1100 - 400 = 700 (750 with the unclamped -100px length).
+    #[test]
+    fn scroll_into_view_sticky_end_center_pin() {
+        let mut e = scroll_into_view_sticky_engine("", "");
+        assert_eq!(scroll_into_view_sticky_go(&mut e, "t", "{block: 'end'}"), 850.0, "block end unchanged");
+        assert_eq!(scroll_into_view_sticky_go(&mut e, "t", "{block: 'center'}"), 950.0, "block center unchanged");
+        let mut big = scroll_into_view_sticky_engine("scroll-padding-top: 400px", "");
+        assert_eq!(scroll_into_view_sticky_go(&mut big, "t", "{block: 'center'}"), 700.0, "an oversized padding clamps the view length at 0");
+    }
+
     // ---- AETHERUAABBRTITLEDOTTED (LEDGER SR1207): abbr[title] / acronym[title] dotted underline, sub / sup computed vertical-align (named tail block) ----
 
     /// AETHERUAABBRTITLEDOTTED (SR1207): the fixture: decorations in red so the painted rows and columns are countable;
