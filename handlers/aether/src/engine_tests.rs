@@ -13149,3 +13149,138 @@ mod sticky_held_readers {
         assert_eq!(got, RING, "the ring at the fixed link's painted place");
     }
 }
+
+// ---- AETHERENGINEBOXOFPAINTED (LEDGER SR1191): the engine's element rect at the painted place: a11y extents, the devtools highlight and the if-needed focus scroll (named tail block) ----
+
+#[cfg(test)]
+mod engine_box_of_painted {
+    const LINK: &str = r#"href="x" style="display:block;margin-left:20px;width:100px;height:20px;color:rgb(0, 255, 0);background-color:rgb(0, 255, 0)">go</a>"#;
+
+    /// 400x300, body margin 0, the page scrolled `sc` by the wheel with no pointer (the page takes it).
+    fn engine(body: &str, sc: f64) -> crate::AetherEngine {
+        let html = format!(r#"<!doctype html><html><body style="margin:0">{body}</body></html>"#);
+        let mut e = crate::AetherEngine::new();
+        e.handle_event(crate::api::events::Event::Resize(400, 300));
+        e.load_html("https://example.com/", &html, true);
+        e.render_frame();
+        if sc > 0.0 {
+            e.handle_event(crate::api::events::Event::Scroll(0.0, sc));
+            e.render_frame();
+            e.tick();
+        }
+        e
+    }
+
+    fn px(e: &crate::AetherEngine, x: usize, y: usize) -> (u8, u8, u8) {
+        let i = (y * e.width as usize + x) * 4;
+        let s = e.surface();
+        (s[i + 2], s[i + 1], s[i])
+    }
+
+    fn dom(e: &crate::AetherEngine, id: &str) -> crate::dom::NodeRef {
+        e.document
+            .as_ref()
+            .unwrap()
+            .descendants()
+            .find(|n| n.as_element().is_some_and(|el| el.attributes.borrow().get("id") == Some(id)))
+            .unwrap_or_else(|| panic!("#{id}"))
+    }
+
+    /// Keyboard focus on `#id` (Tab's road: the focus, the ring, the if-needed scroll), the frame repainted; the focused
+    /// object's `Component.GetExtents`.
+    fn tab_to(e: &mut crate::AetherEngine, id: &str) -> Option<(i32, i32, i32, i32)> {
+        let n = dom(e, id);
+        crate::dom::a11y::focus::focus(e, Some(n), true);
+        e.damage_rects.push((0, 0, e.width, e.height));
+        e.needs_repaint = true;
+        e.render_frame();
+        crate::dom::a11y::atspi::focus(e).and_then(|i| i.extents)
+    }
+
+    const GREEN: (u8, u8, u8) = (0, 255, 0);
+    const RING: (u8, u8, u8) = (16, 16, 16);
+
+    /// A 200px `overflow: auto` panel at the page top, the link `#pl` 150px into it, the panel wheeled 100: painted at
+    /// viewport 50.
+    fn panel() -> crate::AetherEngine {
+        let body = format!(r#"<div id="p" style="height:200px;overflow:auto"><div style="height:150px"></div><a id="pl" {LINK}<div style="height:600px"></div></div><div style="height:2000px"></div>"#);
+        let mut e = engine(&body, 0.0);
+        e.handle_event(crate::api::events::Event::MouseMove(300.0, 100.0));
+        e.handle_event(crate::api::events::Event::Scroll(0.0, 100.0));
+        e.render_frame();
+        e
+    }
+
+    /// The panel wheeled 100: the link's a11y extents are its painted rect at viewport 50 (armed: box_of summed taffy
+    /// locations and reported 150, the unscrolled place); the keyboard focus leaves the page at 0; the flow rect carries
+    /// the panel's offset too.
+    #[test]
+    fn engine_box_of_painted_a11y_in_scrolled_panel() {
+        let mut e = panel();
+        assert_eq!(e.scroll_y, 0.0, "the panel took the wheel");
+        assert_eq!((0..200).find(|&y| px(&e, 60, y) == GREEN), Some(50), "#pl painted at viewport 50");
+        let pl = dom(&e, "pl");
+        assert_eq!(e.box_of_flow(&pl), Some((20.0, 50.0, 100.0, 20.0)), "the flow rect carries the panel's scroll");
+        let got = tab_to(&mut e, "pl");
+        assert_eq!(e.scroll_y, 0.0, "the page did not move");
+        assert_eq!(got, Some((20, 50, 100, 20)), "armed: the extents at the painted rect");
+    }
+
+    /// The panel wheeled 100: the devtools inspection's border box (the highlight's rect) is the painted one (armed: 150).
+    #[test]
+    fn engine_box_of_painted_devtools_in_scrolled_panel() {
+        let e = panel();
+        let ins = crate::devtools::elements::inspect(&e, dom(&e, "pl").id().0).expect("#pl inspected");
+        assert_eq!(ins.border_box, Some((20.0, 50.0, 100.0, 20.0)), "armed: the highlight at the painted rect");
+    }
+
+    /// A 100px spacer, the sticky `top: 0` header (flow 100..300) holding a 20px spacer and the link `#lk` (flow 120); the
+    /// page at 300: the header holds at 0, `#lk` is painted at viewport 20. Tab to it: the painted rect is in view, so the
+    /// page stays at 300 (armed: the scroll read the flow sum 120 and jumped the page to 120), the extents and the ring
+    /// are at viewport 20.
+    #[test]
+    fn engine_box_of_painted_tab_into_stuck_header() {
+        let body = format!(r#"<div style="height:100px"></div><div style="position:sticky;top:0;height:200px;background-color:rgb(0, 0, 255)"><div style="height:20px"></div><a id="lk" {LINK}</div><div style="height:3000px"></div>"#);
+        let mut e = engine(&body, 300.0);
+        assert_eq!(e.scroll_y, 300.0, "the page scrolled 300px");
+        assert_eq!((0..300).find(|&y| px(&e, 60, y) == GREEN), Some(20), "#lk painted at the held header's 20px row");
+        let got = tab_to(&mut e, "lk");
+        let ring = px(&e, 19, 30);
+        crate::render::focusring::set_target(None);
+        assert_eq!(e.scroll_y, 300.0, "armed: no page jump");
+        assert_eq!(got, Some((20, 20, 100, 20)), "armed: the extents at the painted rect");
+        assert_eq!(ring, RING, "the ring on the link's painted left edge");
+    }
+
+    /// A link in a `position: fixed; top: 10px` bar, the page at 300: Tab to it leaves the page at 300 (armed: the flow
+    /// sum ignored the pin, read 10 and jumped the page to 10) and the extents are at viewport 10 (armed).
+    #[test]
+    fn engine_box_of_painted_tab_under_fixed_header() {
+        let body = format!(r#"<div style="position:fixed;top:10px;left:0;width:200px;height:40px"><a id="xl" {LINK}</div><div style="height:3000px"></div>"#);
+        let mut e = engine(&body, 300.0);
+        assert_eq!(e.scroll_y, 300.0, "the page scrolled 300px");
+        let got = tab_to(&mut e, "xl");
+        crate::render::focusring::set_target(None);
+        assert_eq!(e.scroll_y, 300.0, "armed: no page jump");
+        assert_eq!(got, Some((20, 10, 100, 20)), "armed: the extents at the pinned place");
+    }
+
+    /// PIN: a link in normal flow (flow 400): at page 300 painted == flow, Tab leaves the page and reports viewport 100;
+    /// at page 0 it is below the viewport and the scroll brings its flow rect to the bottom edge (420 - 300 = 120).
+    #[test]
+    fn engine_box_of_painted_flow_link_pin() {
+        let body = format!(r#"<div style="height:400px"></div><a id="fl" {LINK}<div style="height:3000px"></div>"#);
+        let mut e = engine(&body, 300.0);
+        let fl = dom(&e, "fl");
+        assert_eq!(e.box_of(&fl), Some((20.0, 400.0, 100.0, 20.0)), "the painted rect");
+        assert_eq!(e.box_of_flow(&fl), e.box_of(&fl), "flow == painted outside every sticky subtree");
+        let got = tab_to(&mut e, "fl");
+        crate::render::focusring::set_target(None);
+        assert_eq!(e.scroll_y, 300.0, "in view: the page stays");
+        assert_eq!(got, Some((20, 100, 100, 20)), "the extents");
+        let mut e = engine(&body, 0.0);
+        tab_to(&mut e, "fl");
+        crate::render::focusring::set_target(None);
+        assert_eq!(e.scroll_y, 120.0, "not in view: the flow rect scrolled to the bottom edge");
+    }
+}

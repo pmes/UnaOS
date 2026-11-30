@@ -583,29 +583,9 @@ impl AetherEngine {
         }
     }
 
-    /// Absolute (document) border box of `node`'s layout box: (x, y, w, h).
+    /// Absolute (document) border box of `node`'s layout box where the painter draws it: (x, y, w, h).
     pub fn box_of(&self, node: &crate::dom::NodeRef) -> Option<(f32, f32, f32, f32)> {
-        let layout = self.layout_tree.as_ref()?;
-        fn walk(
-            id: taffy::prelude::NodeId,
-            cx: f32,
-            cy: f32,
-            layout: &layout::LayoutTree,
-            want: &crate::dom::NodeRef,
-        ) -> Option<(f32, f32, f32, f32)> {
-            let l = layout.taffy.layout(id).ok()?;
-            let (nx, ny) = (cx + l.location.x, cy + l.location.y);
-            if layout.node_map.get(&id) == Some(want) {
-                return Some((nx, ny, l.size.width, l.size.height));
-            }
-            for c in layout.taffy.children(id).ok()? {
-                if let Some(r) = walk(c, nx, ny, layout, want) {
-                    return Some(r);
-                }
-            }
-            None
-        }
-        walk(layout.root_node, 0.0, 0.0, layout, node)
+        self.box_rect(node, true) // AETHERENGINEBOXOFPAINTED (SR1191): layout_core's painted origin (scroller shifts, the fixed pin, sticky holds), not a taffy location sum
     }
 
     /// `node`'s box as a damage rect in viewport pixels, clamped; None when off screen.
@@ -1795,9 +1775,9 @@ impl AetherEngine {
         self.sel_changed();
         let Some(doc) = self.document.clone() else { return };
         let Some(parent) = doc.node_at(html_core::NodeId(node)).parent() else { return };
-        if let Some((_, y, _, h)) = self.box_of(&parent) {
+        if let Some((_, y, _, h)) = self.box_of_flow(&parent) {
             let (top, bottom, vh) = (y as f64, (y + h) as f64, self.height as f64);
-            if top < self.scroll_y || bottom > self.scroll_y + vh {
+            if (top < self.scroll_y || bottom > self.scroll_y + vh) && !self.box_in_view(&parent) { // AETHERENGINEBOXOFPAINTED (SR1191): scroll only when the painted rect is not in view; the target is the flow rect
                 let target = (top - vh / 3.0).max(0.0);
                 self.handle_event(api::events::Event::Scroll(0.0, target - self.scroll_y));
             }
@@ -2708,5 +2688,47 @@ impl AetherEngine {
             out = vec![(0, 0, self.width, self.height)];
         }
         self.damage_rects.extend(out);
+    }
+}
+
+// ---- AETHERENGINEBOXOFPAINTED (LEDGER SR1191): the engine's element rect at the painted place and its flow sibling (named tail block) ----
+impl AetherEngine {
+    /// AETHERENGINEBOXOFPAINTED (SR1191): `node`'s first box in tree order (the box `box_of` and devtools' `box_model`
+    /// measure), with the layout tree it lives in.
+    fn box_id(&self, node: &crate::dom::NodeRef) -> Option<(&layout::LayoutTree, taffy::prelude::NodeId)> {
+        let layout = self.layout_tree.as_ref()?;
+        fn find(id: taffy::prelude::NodeId, layout: &layout::LayoutTree, want: &crate::dom::NodeRef) -> Option<taffy::prelude::NodeId> {
+            if layout.node_map.get(&id) == Some(want) {
+                return Some(id);
+            }
+            layout.taffy.children(id).ok()?.into_iter().find_map(|c| find(c, layout, want))
+        }
+        Some((layout, find(layout.root_node, layout, node)?))
+    }
+
+    /// AETHERENGINEBOXOFPAINTED (SR1191): `node`'s document border box: its origin from layout_core's ONE placement rule
+    /// (`painted`: `scroll::box_origin_painted`, the painter's place incl. sticky holds; else `scroll::box_origin`, the
+    /// flow place incl. scroller content shifts and the fixed pin), its size the taffy size. The page scroll and the
+    /// viewport are the ones `scrollbar_press` hands the same rule.
+    fn box_rect(&self, node: &crate::dom::NodeRef, painted: bool) -> Option<(f32, f32, f32, f32)> {
+        let (tree, id) = self.box_id(node)?;
+        let vs = (self.scroll_x as i32 as f32, self.scroll_y as i32 as f32);
+        let (x, y) = if painted { layout_core::scroll::box_origin_painted(tree, id, vs, (self.width as f32, self.height as f32))? } else { layout_core::scroll::box_origin(tree, id, vs)? };
+        let size = tree.taffy.layout(id).ok()?.size;
+        Some((x, y, size.width, size.height))
+    }
+
+    /// AETHERENGINEBOXOFPAINTED (SR1191): `node`'s border box at its FLOW place (no sticky hold): the target of a scroll
+    /// that brings it into view (css-position-3 §3.4: an operation targeting the scroll position of a sticky box or a
+    /// descendant sees the box at its non-offset position; SR1169's script road reads the same rule).
+    pub fn box_of_flow(&self, node: &crate::dom::NodeRef) -> Option<(f32, f32, f32, f32)> {
+        self.box_rect(node, false)
+    }
+
+    /// AETHERENGINEBOXOFPAINTED (SR1191): whether `node`'s PAINTED border box lies wholly inside the viewport's block
+    /// extent: a focus or find scroll is "if needed", so a box already on screen (a link in a stuck sticky header, under
+    /// a fixed bar) never moves the page; only a box not in view is scrolled to its flow rect.
+    pub(crate) fn box_in_view(&self, node: &crate::dom::NodeRef) -> bool {
+        self.box_of(node).is_some_and(|(_, y, _, h)| y as f64 >= self.scroll_y && (y + h) as f64 <= self.scroll_y + self.height as f64)
     }
 }
