@@ -1186,7 +1186,7 @@ pub fn default_font_size(tag: &str, inherited: f32) -> f32 {
 /// anywhere down the tree still wins.
 fn propagate_text_align<H: Host>(tree: &mut LayoutTree<H>) {
     fn walk<H: Host>(tree: &mut LayoutTree<H>, id: taffy::NodeId, inherited: Option<u8>) {
-        let effective = tree.paint_map.get(&id).and_then(|p| p.text_align).or(inherited); rtl_start_blocks(tree, id, effective); float_logical_align(tree, id);
+        let effective = tree.paint_map.get(&id).and_then(|p| p.text_align).or(inherited); logical_dir_resolve(tree, id); rtl_start_blocks(tree, id, effective); float_logical_align(tree, id);
         if let Some(align) = effective.filter(|&a| a != 0 && a != 4 && a != 7 && a != 8) {
             if let Ok(st) = tree.taffy.style(id) {
                 let mut st = st.clone();
@@ -4196,4 +4196,57 @@ pub fn dir_auto_value_strong<N: DomNode>(node: &N) -> Option<Option<bool>> {
     }
     let value = node.control_value().unwrap_or_else(|| if tag == "textarea" { node.text() } else { node.attr("value").unwrap_or_default() });
     Some(first_strong_text(&value))
+}
+
+// ---- AETHERLOGICALDIRATTR (LEDGER SR1172): css-logical-1 §2 the inline-axis logical sides resolve against the box's used direction (named tail block) ----
+
+/// AETHERLOGICALDIRATTR (SR1172): the ONE resolver of the logical declarations `css::apply_logical` kept in
+/// `PaintStyle::font_rel` (an inline-axis side on an element with no declared direction, parsed as ltr). On a box whose
+/// used direction is rtl ([`is_rtl`]: the `dir` attribute, a later `direction`, inheritance) the physical sides the
+/// parse wrote go back to the property's initial value, every font_rel declaration of the touched families replays in
+/// cascade order through `css::apply_declaration` (the physical arms; the logical ones now map rtl), the spec folds
+/// through [`refold`], and font_rel keeps the replay's physical names, so the later font-relative / container-unit
+/// replays stay on the rtl side and a second prepass writes nothing. An ltr box returns at once (byte-identical).
+fn logical_dir_resolve<H: Host>(tree: &mut LayoutTree<H>, id: taffy::NodeId) {
+    let Some(p) = tree.paint_map.get(&id) else { return };
+    let Some(list) = p.font_rel.as_ref() else { return };
+    let mut fams: Vec<&'static str> = Vec::new();
+    for (q, _) in list {
+        if let Some(f) = css::logical_inline_family(q).filter(|f| !fams.contains(f)) {
+            fams.push(f);
+        }
+    }
+    if fams.is_empty() || p.writing_mode.is_some_and(crate::writing::is_vertical) || !is_rtl(tree, id) {
+        return; // AETHER-LOGICAL-VERTICAL owed: a vertical box keeps its own-mode mapping
+    }
+    let list = list.clone();
+    let cx = ParseCx::new(tree.viewport.0, tree.viewport.1);
+    let mut spec = SpecifiedStyle::<H>::default();
+    if fams.contains(&"border") {
+        (spec.paint.border, spec.paint.border_style, spec.paint.border_width) = (p.border, p.border_style, p.border_width);
+    }
+    if fams.contains(&"inset") {
+        spec.paint.inset_px = p.inset_px; // merge_paint copies the side arrays whole: start from the box's own
+    }
+    for (q, v) in list.iter().filter(|(q, _)| css::logical_inline_family(q).is_some()) {
+        let mut probe = SpecifiedStyle::<H>::default();
+        probe.paint.rtl = Some(false);
+        css::apply_declaration(q, v, &mut probe, &cx);
+        for (side, _) in probe.paint.font_rel.unwrap_or_default() {
+            css::apply_declaration(&side, if side.ends_with("-width") { "medium" } else { "initial" }, &mut spec, &cx);
+        }
+    }
+    spec.paint.rtl = Some(true);
+    let member = |q: &str| fams.iter().any(|f| css::logical_family_member(f, q));
+    for (q, v) in list.iter().filter(|(q, _)| member(q)) {
+        css::apply_declaration(q, v, &mut spec, &cx);
+    }
+    spec.paint.rtl = None;
+    let replayed = spec.paint.font_rel.take().unwrap_or_default();
+    let mut kept: Vec<(String, String)> = list.iter().filter(|(q, _)| !member(q)).cloned().collect();
+    kept.extend(replayed);
+    refold(tree, id, spec);
+    if let Some(p) = tree.paint_map.get_mut(&id) {
+        p.font_rel = Some(kept);
+    }
 }
