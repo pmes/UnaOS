@@ -13469,6 +13469,143 @@ b</div>
         assert_eq!(nested_pixels_panel_off(&e), 60.0, "and the second");
     }
 
+    // ---- AETHERUAINSUNDERLINE (LEDGER SR1203): the UA phrasing tag road — ins underline, acronym inline, big larger, the truth table (named tail block) ----
+
+    /// AETHERUAINSUNDERLINE (SR1203): the phrasing fixture: decorations in red so the painted rows are countable, and one
+    /// element per UA phrasing tag (`p<tag>`) for the truth table.
+    fn ua_phrasing_engine() -> crate::AetherEngine {
+        let mut body = String::new();
+        for t in UA_PHRASING_TAGS {
+            let href = if t == "a" { " href=\"#x\"" } else { "" };
+            body.push_str(&format!("<div><{t} id=\"p{t}\" title=\"tt\"{href}>Hgjx Hgjx</{t}></div>"));
+        }
+        let html = format!(
+            r##"<!doctype html><html><head><style>
+            div {{ margin: 0 0 20px }}
+            ins, u, del, s, a {{ text-decoration-color: red }}
+            </style></head><body style="margin:0;font:20px serif;color:black">
+            <div id="ui"><ins id="uii">Hgjx Hgjx</ins></div>
+            <div id="uu"><u>Hgjx Hgjx</u></div>
+            <div id="un"><ins id="uni" style="text-decoration: none">Hgjx Hgjx</ins></div>
+            <div id="ud"><del id="udd">Hgjx Hgjx</del></div>
+            <div id="us"><s>Hgjx Hgjx</s></div>
+            <div id="ua"><a href="#x"><ins id="uai">Hgjx Hgjx</ins></a></div>
+            <div id="ub"><acronym id="uba">Hgjx</acronym> <big id="ubb">Hgjx</big></div>
+            {body}
+        </body></html>"##
+        );
+        let mut engine = crate::AetherEngine::new();
+        engine.handle_event(crate::api::events::Event::Resize(400, 2400));
+        engine.load_html("https://example.com/", &html, true);
+        engine.render_frame();
+        engine
+    }
+
+    /// AETHERUAINSUNDERLINE (SR1203): the tags the truth table renders.
+    const UA_PHRASING_TAGS: [&str; 29] = [
+        "ins", "u", "a", "abbr", "acronym", "mark", "small", "big", "sub", "sup", "dfn", "cite", "var", "address", "i", "em",
+        "code", "kbd", "samp", "tt", "q", "s", "strike", "del", "b", "strong", "nobr", "center", "span",
+    ];
+
+    /// AETHERUAINSUNDERLINE (SR1203): HTML §15.3.4 `ins, u { text-decoration: underline }`: `<ins>` reads `underline` and
+    /// paints the red underline band of its `<u>` twin under its text (armed: none and no red row before SR1203).
+    #[test]
+    fn ua_phrasing_ins_underline() {
+        let mut e = ua_phrasing_engine();
+        assert_eq!(font_shorthand_cs(&mut e, "uii", "textDecorationLine"), "underline", "armed: none");
+        let (ins, u) = (text_decoration_line_reset_rows(&mut e, "ui"), text_decoration_line_reset_rows(&mut e, "uu"));
+        assert!(!u.is_empty(), "the u twin underlines");
+        assert_eq!(ins, u, "ins paints the u twin's underline band (armed: no red row)");
+    }
+
+    /// AETHERUAINSUNDERLINE (SR1203): an author `text-decoration: none` on `<ins>` beats the UA underline: `none`, no red row.
+    #[test]
+    fn ua_phrasing_ins_none() {
+        let mut e = ua_phrasing_engine();
+        assert_eq!(font_shorthand_cs(&mut e, "uni", "textDecorationLine"), "none");
+        assert_eq!(text_decoration_line_reset_rows(&mut e, "un"), Vec::<i64>::new(), "no underline row");
+    }
+
+    /// AETHERUAINSUNDERLINE (SR1203): `<del>` keeps its line-through (the `s` twin's band) and gains no underline.
+    #[test]
+    fn ua_phrasing_del_line_through() {
+        let mut e = ua_phrasing_engine();
+        assert_eq!(font_shorthand_cs(&mut e, "udd", "textDecorationLine"), "line-through");
+        let (del, s) = (text_decoration_line_reset_rows(&mut e, "ud"), text_decoration_line_reset_rows(&mut e, "us"));
+        assert!(!s.is_empty(), "the s twin strikes");
+        assert_eq!(del, s, "del paints the s band only");
+    }
+
+    /// AETHERUAINSUNDERLINE (SR1203): `<ins>` inside `<a>` keeps ONE underline: the same band as the `<u>` twin, not two.
+    #[test]
+    fn ua_phrasing_ins_in_link() {
+        let mut e = ua_phrasing_engine();
+        assert_eq!(font_shorthand_cs(&mut e, "uai", "textDecorationLine"), "underline");
+        assert_eq!(text_decoration_line_reset_rows(&mut e, "ua"), text_decoration_line_reset_rows(&mut e, "uu"), "one underline band");
+    }
+
+    /// AETHERUAINSUNDERLINE (SR1203): `<acronym>` is an inline box narrower than its div (armed: a 400px block) and `<big>`
+    /// is `font-size: larger`, 24px under 20px (armed: 20px).
+    #[test]
+    fn ua_phrasing_acronym_big() {
+        let mut e = ua_phrasing_engine();
+        assert_eq!(font_shorthand_cs(&mut e, "uba", "display"), "inline");
+        assert!(imgalt_rect(&mut e, "uba").2 < 200.0, "acronym shrinks to its text (armed: 400)");
+        assert_eq!(font_shorthand_cs(&mut e, "ubb", "fontSize"), "24px");
+    }
+
+    /// AETHERUAINSUNDERLINE (SR1203): the HTML §15.3.4 phrasing truth table as ONE test: every row (tag, computed property,
+    /// expected) is checked and a failure lists each tag that missed. Owed and NOT pinned: abbr[title] / acronym[title]
+    /// dotted underline (AETHER-UA-ABBR-TITLE-DOTTED), sub / sup computed vertical-align (AETHER-UA-SUBSUP-VERTICAL-ALIGN-CSSOM).
+    #[test]
+    fn ua_phrasing_truth_table() {
+        let mut e = ua_phrasing_engine();
+        let rows: &[(&str, &str, &str)] = &[
+            ("ins", "textDecorationLine", "underline"),
+            ("u", "textDecorationLine", "underline"),
+            ("a", "textDecorationLine", "underline"),
+            ("abbr", "display", "inline"),
+            ("acronym", "display", "inline"),
+            ("mark", "backgroundColor", "rgb(255, 255, 0)"),
+            ("mark", "color", "rgb(0, 0, 0)"),
+            ("small", "fontSize", "16.6667px"),
+            ("big", "fontSize", "24px"),
+            ("sub", "fontSize", "16.6667px"),
+            ("sup", "fontSize", "16.6667px"),
+            ("dfn", "fontStyle", "italic"),
+            ("cite", "fontStyle", "italic"),
+            ("var", "fontStyle", "italic"),
+            ("address", "fontStyle", "italic"),
+            ("i", "fontStyle", "italic"),
+            ("em", "fontStyle", "italic"),
+            ("code", "fontFamily", "monospace"),
+            ("kbd", "fontFamily", "monospace"),
+            ("samp", "fontFamily", "monospace"),
+            ("tt", "fontFamily", "monospace"),
+            ("s", "textDecorationLine", "line-through"),
+            ("strike", "textDecorationLine", "line-through"),
+            ("del", "textDecorationLine", "line-through"),
+            ("b", "fontWeight", "700"),
+            ("strong", "fontWeight", "700"),
+            ("nobr", "whiteSpace", "nowrap"),
+            ("center", "textAlign", "-webkit-center"),
+            ("center", "display", "block"),
+            ("span", "textDecorationLine", "none"),
+        ];
+        let mut miss = Vec::new();
+        for &(tag, prop, want) in rows {
+            let got = font_shorthand_cs(&mut e, &format!("p{tag}"), prop);
+            if got != want {
+                miss.push(format!("<{tag}> {prop}: want {want}, got {got}"));
+            }
+        }
+        // q: the UA quotes widen it past the span twin of the same text.
+        if imgalt_rect(&mut e, "pq").2 <= imgalt_rect(&mut e, "pspan").2 {
+            miss.push("<q> quotes: not wider than its span twin".to_string());
+        }
+        assert!(miss.is_empty(), "UA phrasing misses:\n{}", miss.join("\n"));
+    }
+
     // ---- AETHERPAGESCROLLPERDOCUMENT (LEDGER SR1190): page scroll and script scrolls keyed by document (named tail block) ----
 
     /// AETHERPAGESCROLLPERDOCUMENT (SR1190): a 50px spacer, then the sticky `#h` (`top: 0`, a `scroll-state` container)
