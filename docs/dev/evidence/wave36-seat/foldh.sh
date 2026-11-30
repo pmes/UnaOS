@@ -10,6 +10,16 @@ for f in $(git status --short | grep '^UU' | awk '{print $2}'); do
     docs/dev/blueprint/handlers.md) [ -n "$row" ] && { base=$(git merge-base HEAD exec-rmbp-$n); git show HEAD:$f > $f; python3 -I $W/rowsplice2.py $f exec-rmbp-$n "$row" $base 2>&1 | tail -1 | grep -q '^spliced' && [ "$(wc -l < $f)" = 119 ] && python3 unaos/scripts/blueprint-check.py 2>&1 | tail -1 | grep -q PASS && git add $f || { git checkout -m $f 2>/dev/null; echo "autosplice failed for $row"; }; };;
   esac
 done
+python3 -I $W/ledgerdedup.py && git add docs/dev/LEDGER.md 2>/dev/null
+if [ -f $W/arcs/$n ] && git status --short | grep -q '^UU'; then   # AUTOCOMPOSE (seat, 2026-11-30): HEAD's row + the arc's own span; HEAD's file + the arc's own diff
+  read -r abase aarc < $W/arcs/$n
+  if git status --short | grep -q '^UU docs/dev/blueprint/handlers.md'; then
+    python3 -I $W/rowarc.py "$abase" "$aarc" > $W/$n-auto.log 2>&1 && [ "$(wc -l < docs/dev/blueprint/handlers.md)" = 119 ] && python3 -c "import sys;l=open('docs/dev/blueprint/handlers.md').read().split(chr(10))[89];sys.exit(0 if l.count('(')-l.count(')')==2 else 1)" && git add docs/dev/blueprint/handlers.md || { git checkout -m docs/dev/blueprint/handlers.md 2>/dev/null; echo "autocompose row failed"; }
+  fi
+  bash $W/arcpatch2.sh "$abase" "$aarc" >> $W/$n-auto.log 2>&1
+  if [ -z "$(find . \( -name '*.rej' -o -name '*.orig' \) -not -path './target/*' | head -1)" ]; then for f in $(git diff --name-only --diff-filter=U | grep -v '^docs/'); do grep -q '^<<<<<<<\|^>>>>>>>' $f || git add $f; done; else echo "autocompose rej: $(find . -name '*.rej' -not -path './target/*' | tr '\n' ' ')"; fi
+  echo "autocomposed $abase..$aarc"
+fi
 uu=$(git status --short | grep '^UU' | awk '{print $2}')
 for f in $uu; do c=$(grep -c '^<<<<<<<' "$f"); [ "$c" != 0 ] && { echo "STOP markers in $f"; exit 2; }; done
 [ -z "$uu" ] || { echo "STOP unresolved: $uu"; exit 2; }
