@@ -137,7 +137,7 @@ pub fn schedule(tl: &Timeline, range: Range<i64>, idx: &dyn SourceIndex) -> Resu
     let mut out = Vec::new();
     let mut m_next: Option<(SourceId, i64)> = None; let mut s_next: [Option<(SourceId, i64)>; STACK_UNDER] = [None; STACK_UNDER]; // STRIASTACK (SR9066): each stack index's continuation. NLE3: the transition's outgoing run
     // The previous video step's (source, the source tick it would continue at).
-    let mut v_next: Option<(SourceId, i64)> = None;
+    let mut v_next: Option<(SourceId, i64)> = None; let mut v_shown: Option<(SourceId, i64)> = None; // STRIAREPAIRTIMELINE (seat rule B): the picture the previous top-layer step showed (a repeat of it needs no seek)
     // NLE4: the audio steps are the mix runs' headers, one per run.
     let runs = if audio { audio_runs(tl, range.clone(), idx)? } else { Vec::new() };
     let mut run = runs.iter().peekable();
@@ -145,17 +145,18 @@ pub fn schedule(tl: &Timeline, range: Range<i64>, idx: &dyn SourceIndex) -> Resu
         if video {
             let hp = (v_next, m_next, s_next); let win = top(tl, Kind::Video, t); // STRIASTACKKERNEL (SR9092): the previous tick's continuations, every slot (file tail)
             let step = match (black_over(tl, t, win.map(|w| w.0)), win) {
-                (Some((ti, x)), _) => black_step(tl, idx, ti, &x, t, &mut v_next, &mut m_next)?,
+                (Some((ti, x)), _) => { v_shown = None; black_step(tl, idx, ti, &x, t, &mut v_next, &mut m_next)? } // STRIAREPAIRTIMELINE: black breaks the shown picture
                 (None, Some((ti, ci))) => {
                     let c = tl.tracks[ti].clips[ci];
                     let src_t = c.src_at(t); // STRIACLIPSPEED (SR829): the clip's rate (1x: src_in + (t - at))
                     let m0 = m_next; let vmix = vmix_for(tl, idx, ti, ci, t, v_next, &mut m_next)?; let vmix = opacity_mix(tl, idx, ti, ci, t, vmix, (v_next, m0), &mut m_next)?; let stack = stack_under(tl, idx, ti, ci, t, &mut s_next)?; // STRIASTACK (SR9066): the layers under the mixed one (file tail). STRIAOPACITY (SR868): a non-opaque winner mixes the track below (file tail)
-                    let seek = seek_for(tl, idx, Kind::Video, c.src, src_t, hand_back_prev(vmix.is_some(), m0, v_next, (c.src, src_t)))?; // STRIAOPACITYNEXT (SR993): the lower run positioned by the overlay continues without a seek (file tail)
+                    let next = hand_back_prev(vmix.is_some(), m0, v_next, (c.src, src_t)); let next = if v_shown == Some((c.src, src_t)) { v_shown } else { next }; v_shown = Some((c.src, src_t)); // STRIAREPAIRTIMELINE (seat rule B): a step repeating the previous top-layer picture is seek-free (a hold's tail, whose first tick shows the held frame again); v_next unchanged
+                    let seek = seek_for(tl, idx, Kind::Video, c.src, src_t, next)?; // STRIAOPACITYNEXT (SR993): the lower run positioned by the overlay continues without a seek (file tail)
                     v_next = Some((c.src, c.src_at(t + 1))); // STRIACLIPSPEED (SR829): a rated clip continues its run (1x: src_t + 1)
                     Step { kind: Kind::Video, track: Some(ti), src: Some(c.src), src_t, out_t: t, len: 1, seek, vmix, stack }
                 }
                 (None, None) => {
-                    (v_next, m_next) = (None, None);
+                    (v_next, m_next) = (None, None); v_shown = None;
                     Step { kind: Kind::Video, track: None, src: None, src_t: 0, out_t: t, len: 1, seek: None, vmix: None, stack: NO_STACK }
                 }
             };
