@@ -13621,4 +13621,142 @@ b</div>
         let c = crate::perf::counters();
         assert_eq!((c.scoped_restyles, c.whole_restyles), (3, 0), "three scoped restyles: {c:?}");
     }
+
+    // ---- AETHERJSPAGEPERENGINE (LEDGER SR1204): each script engine's page state follows the engine running script (named tail block) ----
+
+    /// AETHERJSPAGEPERENGINE (SR1204): `src` evaluated in `e`'s script engine, its string result.
+    fn js_page_eval(e: &mut crate::AetherEngine, src: &str) -> String {
+        e.js_engine.as_mut().unwrap().eval_string(src).unwrap()
+    }
+
+    /// AETHERJSPAGEPERENGINE (SR1204): `e`'s own `#b` element.
+    fn js_page_b(e: &crate::AetherEngine) -> crate::dom::NodeRef {
+        let doc = e.document.clone().expect("a document");
+        doc.select("#b").ok().and_then(|mut s| s.next()).map(|m| m.as_node().clone()).expect("#b")
+    }
+
+    const JS_PAGE_SQUARE: &str = "document.getElementById('b').style.borderRadius = '0px'";
+
+    /// AETHERJSPAGEPERENGINE (SR1204): SR1193's pin `engine_thread_state_shared_between_engines_known_defect`, armed: E
+    /// rounds `#b` by script, F loads the page rounded, E squares `#b` again: E paints the square corner red and F keeps
+    /// its rounded one (armed: E's 0px write landed in F's document, E stayed rounded).
+    #[test]
+    fn js_page_per_engine_script_writes_own_dom_armed() {
+        let mut e = thread_state_engine("");
+        thread_state_script(&mut e, THREAD_STATE_ROUND);
+        assert_eq!(imgalt_px(&e, 21, 21), (255, 255, 255), "E's first write rounds the corner");
+        let mut f = thread_state_engine("border-radius:20px");
+        thread_state_script(&mut e, JS_PAGE_SQUARE);
+        e.damage_rects.push((0, 0, 400, 300));
+        e.render_frame();
+        assert_eq!(imgalt_px(&e, 21, 21), (255, 0, 0), "E's 0px write paints E's square corner (armed: still rounded)");
+        thread_state_restyled(&mut f);
+        f.damage_rects.push((0, 0, 400, 300));
+        f.render_frame();
+        assert_eq!(imgalt_px(&f, 21, 21), (255, 255, 255), "F keeps its rounded corner");
+    }
+
+    /// AETHERJSPAGEPERENGINE (SR1204): F loads after E; E's script rounds `#b`: E paints it, F's surface is unmoved.
+    #[test]
+    fn js_page_per_engine_other_engine_untouched() {
+        let mut e = thread_state_engine("");
+        let mut f = thread_state_engine("");
+        let before = f.surface().to_vec();
+        thread_state_script(&mut e, THREAD_STATE_ROUND);
+        assert_eq!(imgalt_px(&e, 21, 21), (255, 255, 255), "E's write rounds E's #b (armed: red)");
+        thread_state_restyled(&mut f);
+        f.damage_rects.push((0, 0, 400, 300));
+        f.render_frame();
+        assert_eq!(thread_state_diff(&f, &before), 0, "F's surface is unmoved (armed: F's #b rounded)");
+    }
+
+    /// AETHERJSPAGEPERENGINE (SR1204): `document.title` and `location` stay each engine's after the other loads.
+    #[test]
+    fn js_page_per_engine_title_location_stay() {
+        let mut e = crate::AetherEngine::new();
+        e.handle_event(crate::api::events::Event::Resize(400, 300));
+        e.load_html("https://e.example/", &thread_state_body(""), true);
+        js_page_eval(&mut e, "document.title = 'E-title'");
+        let mut f = crate::AetherEngine::new();
+        f.handle_event(crate::api::events::Event::Resize(400, 300));
+        f.load_html("https://f.example/", &thread_state_body(""), true);
+        js_page_eval(&mut f, "document.title = 'F-title'");
+        assert_eq!(js_page_eval(&mut e, "document.title"), "E-title", "E's title (armed: F-title)");
+        assert_eq!(js_page_eval(&mut e, "location.href"), "https://e.example/", "E's location (armed: F's)");
+        assert_eq!(js_page_eval(&mut f, "document.title"), "F-title", "F's title");
+        assert_eq!(js_page_eval(&mut f, "location.href"), "https://f.example/", "F's location");
+    }
+
+    /// AETHERJSPAGEPERENGINE (SR1204): a timer E set before F loaded fires in E and writes E's document.
+    #[test]
+    fn js_page_per_engine_timer_fires_in_own_engine() {
+        let mut e = thread_state_engine("");
+        js_page_eval(&mut e, "document.title = 'E'; setTimeout(() => { document.title = 'fired' }, 0); 'ok'");
+        let mut f = thread_state_engine("");
+        js_page_eval(&mut f, "document.title = 'F'");
+        crate::event_loop::advance_clock(50);
+        for _ in 0..4 {
+            e.tick();
+        }
+        assert_eq!(js_page_eval(&mut e, "document.title"), "fired", "E's timer wrote E's title (armed: E)");
+        assert_eq!(js_page_eval(&mut f, "document.title"), "F", "F's title untouched (armed: fired)");
+    }
+
+    /// AETHERJSPAGEPERENGINE (SR1204): a click dispatched to E after F loaded runs E's listener.
+    #[test]
+    fn js_page_per_engine_listener_runs_in_own_engine() {
+        let mut e = thread_state_engine("");
+        js_page_eval(&mut e, "document.getElementById('b').addEventListener('click', () => { document.title = 'clicked' }); 'ok'");
+        let mut f = thread_state_engine("");
+        js_page_eval(&mut f, "document.title = 'F'");
+        let b = js_page_b(&e);
+        assert!(e.js_engine.as_mut().unwrap().click(&b), "E's listener ran (armed: no listener in F's page)");
+        assert_eq!(js_page_eval(&mut e, "document.title"), "clicked", "E's handler wrote E's title");
+        assert_eq!(js_page_eval(&mut f, "document.title"), "F", "F's title untouched");
+    }
+
+    /// AETHERJSPAGEPERENGINE (SR1204): dropping F (the resident engine) leaves E's scripts and frames working.
+    #[test]
+    fn js_page_per_engine_drop_other_keeps_working() {
+        let mut e = thread_state_engine("");
+        let f = thread_state_engine("");
+        drop(f);
+        thread_state_script(&mut e, THREAD_STATE_ROUND);
+        assert_eq!(imgalt_px(&e, 21, 21), (255, 255, 255), "E's write rounds E's #b after F dropped (armed: red)");
+        assert_eq!(js_page_eval(&mut e, "String(document.getElementById('b').offsetWidth)"), "100", "E's layout reads E's box");
+    }
+
+    /// AETHERJSPAGEPERENGINE (SR1204): one engine never swaps (every scope is the installed engine's: a no-op), its
+    /// scripts' synchronous layout reads included.
+    #[test]
+    fn js_page_per_engine_single_engine_zero_swaps() {
+        let s0 = crate::js::page_swaps();
+        let mut e = thread_state_engine("");
+        thread_state_script(&mut e, THREAD_STATE_ROUND);
+        assert_eq!(js_page_eval(&mut e, "String(document.getElementById('b').getBoundingClientRect().width)"), "100");
+        e.handle_event(crate::api::events::Event::Resize(400, 300));
+        e.relayout();
+        e.render_frame();
+        assert_eq!(crate::js::page_swaps(), s0, "a single engine performs zero swaps");
+    }
+
+    /// AETHERJSPAGEPERENGINE (SR1204): with F resident, an outer scope on E swaps once; E's entries inside it (a
+    /// relayout, a script with a synchronous layout read) are nested no-ops; dropping it restores F's page.
+    #[test]
+    fn js_page_per_engine_nested_entry_one_swap() {
+        let mut e = thread_state_engine("");
+        let mut f = thread_state_engine("");
+        js_page_eval(&mut f, "document.title = 'F'");
+        let s0 = crate::js::page_swaps();
+        {
+            let _outer = crate::js::scope(&e.js_engine);
+            e.relayout();
+            assert_eq!(js_page_eval(&mut e, "document.title = 'E'; String(document.getElementById('b').offsetWidth)"), "100");
+            e.render_frame();
+            assert_eq!(crate::js::page_swaps(), s0 + 1, "one swap for the outer scope, none nested");
+        }
+        assert!(crate::js::page(|p| p.doc.clone()) == f.document.as_ref().map(|d| d.document_node()), "F's page is back");
+        assert_eq!(js_page_eval(&mut f, "document.title"), "F", "F's title");
+        assert_eq!(js_page_eval(&mut e, "document.title"), "E", "E's title");
+    }
 }
