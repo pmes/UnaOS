@@ -3163,7 +3163,7 @@ mod striakxform {
         tl.tracks[0].clips = vec![Clip::new(a, 0, 20, 0)];
         tl.tracks[1].clips = vec![Clip { xform: xf, ..Clip::new(b, 0, 20, 0) }];
         tl.validate().unwrap();
-        let s = Step { kind: Kind::Video, track: Some(1), src: Some(b), src_t: 5, out_t: 5, len: 1, seek: None, vmix: Some(VideoMix { kind: TransitionKind::Dissolve, src: Some(a), src_t: 5, seek: None, t }) };
+        let s = Step { kind: Kind::Video, track: Some(1), src: Some(b), src_t: 5, out_t: 5, len: 1, seek: None, vmix: Some(VideoMix { kind: TransitionKind::Dissolve, src: Some(a), src_t: 5, seek: None, t }), stack: timeline_core::schedule::NO_STACK };
         (tl, s, b)
     }
 
@@ -3999,7 +3999,7 @@ mod striakxformkeys {
 
     /// The schedule's step for V2 at output tick `t` over V1 (STRIAOPACITY's Dissolve of the track below).
     fn step(a: SourceId, b: SourceId, t: i64) -> Step {
-        Step { kind: Kind::Video, track: Some(1), src: Some(b), src_t: t, out_t: t, len: 1, seek: None, vmix: Some(VideoMix { kind: TransitionKind::Dissolve, src: Some(a), src_t: t, seek: None, t: ONE }) }
+        Step { kind: Kind::Video, track: Some(1), src: Some(b), src_t: t, out_t: t, len: 1, seek: None, vmix: Some(VideoMix { kind: TransitionKind::Dissolve, src: Some(a), src_t: t, seek: None, t: ONE }), stack: timeline_core::schedule::NO_STACK }
     }
 
     fn frames() -> (Vec<[u8; 4]>, Vec<[u8; 4]>) {
