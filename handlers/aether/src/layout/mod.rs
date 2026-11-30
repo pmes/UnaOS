@@ -656,3 +656,11 @@ pub fn pending_page_scroll() -> Option<(f64, f64)> {
 pub(crate) fn take_page_scroll() -> Option<(f64, f64)> {
     PAGE_SCROLL_REQUEST.with(|r| r.take())
 }
+
+// ---- AETHERSCROLLENDEVENT (LEDGER SR1201): whether a scroll of an element is still in progress (named tail block) ----
+
+/// AETHERSCROLLENDEVENT (SR1201): `true` while the element with DOM id `el` has a smooth flight in [`SMOOTH`] or a
+/// thumb drag held in [`SCROLL_DRAG`] — its scroll has not ended, so the engine's flush owes it no `scrollend` yet.
+pub(crate) fn scroll_in_progress(el: usize) -> bool {
+    SCROLL_DRAG.with(|d| d.get()).is_some_and(|(_, n, ..)| n.0 == el) || SMOOTH.with(|s| s.borrow().keys().any(|k| k.1.0 == el)) // SR1190's (document, element) keys, composed at the fold
+}

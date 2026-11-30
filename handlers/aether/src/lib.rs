@@ -59,7 +59,7 @@ pub struct AetherEngine {
     /// (innermost first). Empty when the pointer is over nothing or has not moved yet.
     pub hover_path: Vec<crate::dom::NodeRef>,
     /// The last pointer position (viewport px) a `MouseMove` delivered.
-    pub pointer: Option<(f64, f64)>, scroll_events: Vec<usize>, // AETHERSCROLLEVENTWHEEL (SR1192): the DOM ids owing a `scroll` at the next frame (the document is `js::dom::main_doc`), `fire_scroll_events`
+    pub pointer: Option<(f64, f64)>, scroll_events: Vec<usize>, scroll_ending: Vec<usize>, // AETHERSCROLLEVENTWHEEL (SR1192): the DOM ids owing a `scroll` at the next frame (the document is `js::dom::main_doc`), `fire_scroll_events`
     /// The cursor keyword the shell was last told about, and one it has not been told about yet.
     cursor: String,
     pending_cursor: Option<String>, pending_save: Option<bandy::SMessage>, // PDF4FORMSAVE (SR354): a staged BrowserSave (Ctrl/Cmd+S on a PDF), `take_pending_save`
@@ -155,7 +155,7 @@ impl AetherEngine {
             stylesheets: Vec::new(),
             pending_nav: None,
             hover_path: Vec::new(),
-            pointer: None, scroll_events: Vec::new(),
+            pointer: None, scroll_events: Vec::new(), scroll_ending: Vec::new(),
             cursor: "default".to_string(),
             pending_cursor: None, pending_save: None,
             button_down: false,
@@ -2008,7 +2008,7 @@ impl AetherEngine {
         
         self.document = Some(document);
         self.layout_tree = Some(layout_tree);
-        self.scroll_events.clear(); // AETHERSCROLLEVENTWHEEL (SR1192): a new document owes no scroll event
+        self.scroll_events.clear(); self.scroll_ending.clear(); // AETHERSCROLLEVENTWHEEL (SR1192): a new document owes no scroll event
         self.layout_epoch += 1;
         self.js_engine = Some(js_engine);
         self.scroll_x = 0.0;
@@ -2742,7 +2742,6 @@ impl AetherEngine {
         if (self.scroll_x, self.scroll_y) == old {
             return;
         }
-        self.fire_scroll_events(); // AETHERSCROLLEVENTWHEEL (SR1192): the one scroll-event flush (the arm marked the document)
         if js::take_mutated() {
             self.relayout();
         }
@@ -2772,9 +2771,10 @@ impl AetherEngine {
     /// order: the document's bubbles to the Window, an element's does not. The `scrollY` mirror is set first and a panel's
     /// `scrollTop` / `scrollLeft` (`layout::element_scroll_offset`) is recorded first, so a listener reads the new offset.
     /// A handler's own scroll is a request: it applies at the next tick, never inside this flush. Nothing marked: no work.
+    /// AETHERSCROLLENDEVENT (SR1201): a target that fired `scroll` at an earlier flush gets ONE `scrollend` at the first flush that owes it no `scroll` while no scroll of it is in progress (`layout::scroll_in_progress`), after that flush's `scroll` events.
     fn fire_scroll_events(&mut self) {
         let owed = std::mem::take(&mut self.scroll_events);
-        if owed.is_empty() {
+        if owed.is_empty() && self.scroll_ending.is_empty() {
             return;
         }
         let mut targets: Vec<usize> = Vec::with_capacity(owed.len());
@@ -2789,10 +2789,16 @@ impl AetherEngine {
                 layout::remember_scroll(tree);
             }
         }
+        let ended: Vec<usize> = self.scroll_ending.iter().copied().filter(|t| !targets.contains(t) && !layout::scroll_in_progress(*t)).collect();
+        self.scroll_ending.retain(|t| !ended.contains(t));
+        for &t in &targets { if !self.scroll_ending.contains(&t) { self.scroll_ending.push(t); } }
         let Some(js_engine) = &mut self.js_engine else { return };
         js_engine.set_viewport(self.width as f32, self.height as f32, (self.scroll_x, self.scroll_y));
         for id in targets {
             js::events::fire_simple(&mut js_engine.vm, js::TargetKey::Node(id), "scroll", id == doc, false);
+        }
+        for id in ended {
+            js::events::fire_simple(&mut js_engine.vm, js::TargetKey::Node(id), "scrollend", id == doc, false);
         }
         if js::take_mutated() {
             self.relayout();

@@ -15210,4 +15210,209 @@ hello!</pre>
         assert_eq!(scroll_event_wheel_eval(&mut e, "String(k)"), "2", "armed: the write and the pin each fired once, then settled");
         assert_eq!(scroll_event_wheel_eval(&mut e, "String(p.scrollTop > 100)"), "true", "pinned past the script's 100");
     }
+
+    // ---- AETHERSCROLLENDEVENT (LEDGER SR1201): one `scrollend` per target at the first flush after its last `scroll` (named tail block) ----
+
+    /// AETHERSCROLLENDEVENT (SR1201): SR1192's fixture with an ordered log: `ws` = a `scroll` reaching the Window, `de` /
+    /// `we` = a `scrollend` at the document / reaching the Window, `ps` / `pe` = `scroll` / `scrollend` at `#p`.
+    fn scrollend_event_engine() -> crate::AetherEngine {
+        let mut e = scroll_event_wheel_engine();
+        scroll_event_wheel_eval(
+            &mut e,
+            "window.log = [];\
+             addEventListener('scroll', function () { log.push('ws'); });\
+             addEventListener('scrollend', function () { log.push('we'); });\
+             document.addEventListener('scrollend', function () { log.push('de'); });\
+             p.addEventListener('scroll', function () { log.push('ps'); });\
+             p.addEventListener('scrollend', function () { log.push('pe'); }); ''",
+        );
+        e
+    }
+
+    fn scrollend_event_log(e: &mut crate::AetherEngine) -> String {
+        scroll_event_wheel_eval(e, "log.join(',')")
+    }
+
+    /// AETHERSCROLLENDEVENT (SR1201): a script `scrollTo(0, 300)`: frame 1 fires `scroll`, frame 2 (the first flush that
+    /// owes the document none) ONE `scrollend` at the document, bubbling to the Window; none later (armed: no scrollend
+    /// before SR1201).
+    #[test]
+    fn scrollend_event_scroll_to_once_after_scroll() {
+        let mut e = scrollend_event_engine();
+        scroll_event_wheel_eval(&mut e, "scrollTo(0, 300); ''");
+        scroll_event_wheel_frame(&mut e);
+        assert_eq!(scrollend_event_log(&mut e), "ws", "frame 1: the scroll, no scrollend yet");
+        scroll_event_wheel_frame(&mut e);
+        assert_eq!(scrollend_event_log(&mut e), "ws,de,we", "armed: frame 2 fires one scrollend after the scroll, bubbling to the Window");
+        for _ in 0..3 {
+            scroll_event_wheel_frame(&mut e);
+        }
+        assert_eq!(scrollend_event_log(&mut e), "ws,de,we", "none later");
+    }
+
+    /// AETHERSCROLLENDEVENT (SR1201): a wheel notch over the page, then idle frames: one scroll, then one scrollend.
+    #[test]
+    fn scrollend_event_wheel_then_idle() {
+        let mut e = scrollend_event_engine();
+        scroll_event_wheel_at(&mut e, 10.0, 280.0, 0.0, 250.0);
+        assert_eq!(scrollend_event_log(&mut e), "", "nothing in the input turn");
+        scroll_event_wheel_frame(&mut e);
+        assert_eq!(scrollend_event_log(&mut e), "ws");
+        for _ in 0..4 {
+            scroll_event_wheel_frame(&mut e);
+        }
+        assert_eq!(scrollend_event_log(&mut e), "ws,de,we", "armed: one scrollend after the idle frame");
+    }
+
+    /// AETHERSCROLLENDEVENT (SR1201): wheels in two consecutive frames are one scroll: ONE scrollend, after the second.
+    #[test]
+    fn scrollend_event_two_wheels_consecutive_frames() {
+        let mut e = scrollend_event_engine();
+        scroll_event_wheel_at(&mut e, 10.0, 280.0, 0.0, 100.0);
+        scroll_event_wheel_frame(&mut e);
+        scroll_event_wheel_at(&mut e, 10.0, 280.0, 0.0, 100.0);
+        scroll_event_wheel_frame(&mut e);
+        assert_eq!(scrollend_event_log(&mut e), "ws,ws", "the document kept scrolling: no scrollend between the wheels");
+        for _ in 0..3 {
+            scroll_event_wheel_frame(&mut e);
+        }
+        assert_eq!(scrollend_event_log(&mut e), "ws,ws,de,we", "armed: one scrollend after the second wheel");
+    }
+
+    /// AETHERSCROLLENDEVENT (SR1201): a smooth flight on `#p` fires no scrollend while it is in flight (`SMOOTH` holds it,
+    /// whatever the wall clock stepped) and exactly ONE after it lands, after its last scroll, within 1..=3 frames of the
+    /// landing frame (the flight steps by the wall clock, so the frame is a range); none at the document.
+    #[test]
+    fn scrollend_event_smooth_flight_after_landing() {
+        let mut e = scrollend_event_engine();
+        let pid = scroll_event_panel_roads_id(&e);
+        scroll_event_wheel_eval(&mut e, "p.scrollTo({top: 400, behavior: 'smooth'}); ''");
+        let mut landed = false;
+        for _ in 0..200 {
+            scroll_event_wheel_frame(&mut e);
+            assert!(!scrollend_event_log(&mut e).contains("pe"), "no scrollend mid-flight");
+            if crate::layout::element_scroll_offset(pid).1 == 400.0 {
+                landed = true;
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(landed, "the flight landed at 400");
+        let mut after = 0;
+        for i in 1..=6 {
+            scroll_event_wheel_frame(&mut e);
+            if after == 0 && scrollend_event_log(&mut e).contains("pe") {
+                after = i;
+            }
+        }
+        assert!((1..=3).contains(&after), "armed: the scrollend came {after} frames after the landing frame");
+        let log = scrollend_event_log(&mut e);
+        assert_eq!(log.matches("pe").count(), 1, "exactly one scrollend: {log}");
+        assert!(log.ends_with("ps,pe"), "the scrollend follows the last scroll: {log}");
+        assert!(!log.contains("ws") && !log.contains("de") && !log.contains("we"), "nothing at the document: {log}");
+    }
+
+    /// AETHERSCROLLENDEVENT (SR1201): `p.scrollTop = 200`: applied at frame 1, `scroll` at frame 2, `scrollend` at `#p`
+    /// at frame 3 (it does not bubble: none at the document or the Window); none later.
+    #[test]
+    fn scrollend_event_panel_scroll_top_targets_element() {
+        let mut e = scrollend_event_engine();
+        scroll_event_wheel_eval(&mut e, "p.scrollTop = 200; ''");
+        scroll_event_wheel_frame(&mut e);
+        assert_eq!(scrollend_event_log(&mut e), "");
+        scroll_event_wheel_frame(&mut e);
+        assert_eq!(scrollend_event_log(&mut e), "ps");
+        scroll_event_wheel_frame(&mut e);
+        assert_eq!(scrollend_event_log(&mut e), "ps,pe", "armed: one scrollend at the panel, none at the document or the Window");
+        for _ in 0..3 {
+            scroll_event_wheel_frame(&mut e);
+        }
+        assert_eq!(scrollend_event_log(&mut e), "ps,pe");
+    }
+
+    /// AETHERSCROLLENDEVENT (SR1201): a thumb drag on `#p`: no scrollend while the thumb is held, across idle frames and
+    /// between moves (`SCROLL_DRAG` holds it); ONE after the release.
+    #[test]
+    fn scrollend_event_thumb_drag_after_release() {
+        let mut e = scrollend_event_engine();
+        let pid = scroll_event_panel_roads_id(&e);
+        let (x, y) = {
+            let tree = e.layout_tree.as_ref().unwrap();
+            let tid = tree
+                .node_map
+                .iter()
+                .find(|(t, n)| n.id() == pid && layout_core::scroll::scrollbars(tree, **t).v.is_some())
+                .map(|(t, _)| *t)
+                .expect("#p has a vertical scrollbar");
+            let (ox, oy) = layout_core::scroll::box_origin(tree, tid, (0.0, 0.0)).unwrap();
+            let th = layout_core::scroll::scrollbars(tree, tid).v.unwrap().thumb;
+            ((ox + th.0 + th.2 / 2.0) as f64, (oy + th.1 + th.3 / 2.0) as f64)
+        };
+        e.press_at(x, y, 1, false);
+        e.selection_pointer_moved(x, y + 20.0);
+        scroll_event_wheel_frame(&mut e);
+        assert_eq!(scrollend_event_log(&mut e), "ps", "the drag moved the panel");
+        for _ in 0..3 {
+            scroll_event_wheel_frame(&mut e);
+        }
+        assert_eq!(scrollend_event_log(&mut e), "ps", "armed: held still, the scroll has not ended");
+        e.selection_pointer_moved(x, y + 40.0);
+        scroll_event_wheel_frame(&mut e);
+        scroll_event_wheel_frame(&mut e);
+        assert_eq!(scrollend_event_log(&mut e), "ps,ps", "still held: no scrollend between moves");
+        e.pointer_released();
+        scroll_event_wheel_frame(&mut e);
+        assert_eq!(scrollend_event_log(&mut e), "ps,ps,pe", "one scrollend after the release");
+        for _ in 0..3 {
+            scroll_event_wheel_frame(&mut e);
+        }
+        assert_eq!(scrollend_event_log(&mut e), "ps,ps,pe");
+    }
+
+    /// AETHERSCROLLENDEVENT (SR1201): a scroll that did not move (a wheel up at the top, a write of the current value)
+    /// fires neither event.
+    #[test]
+    fn scrollend_event_no_move_fires_nothing() {
+        let mut e = scrollend_event_engine();
+        scroll_event_wheel_at(&mut e, 10.0, 280.0, 0.0, -100.0);
+        scroll_event_wheel_eval(&mut e, "p.scrollTop = 0; scrollTo(0, 0); ''");
+        for _ in 0..4 {
+            scroll_event_wheel_frame(&mut e);
+        }
+        assert_eq!(scrollend_event_log(&mut e), "", "nothing moved: no scroll, no scrollend");
+    }
+
+    /// AETHERSCROLLENDEVENT (SR1201): the `onscrollend` IDL attribute runs on the Window and on an element; on `<body>` it
+    /// is the body's own (HTML's Window-reflecting body set has `onscroll`, not `onscrollend`), so a page scrollend
+    /// (document -> Window) does not reach it.
+    #[test]
+    fn scrollend_event_onscrollend_attribute() {
+        let mut e = scrollend_event_engine();
+        scroll_event_wheel_eval(
+            &mut e,
+            "window.a = 0; window.b = 0; window.c = 0;\
+             document.body.onscrollend = function () { c++; };\
+             window.onscrollend = function () { a++; };\
+             p.onscrollend = function () { b++; }; ''",
+        );
+        assert_eq!(scroll_event_wheel_eval(&mut e, "String(document.body.onscrollend !== window.onscrollend)"), "true", "body's onscrollend does not reflect the Window's");
+        scroll_event_wheel_at(&mut e, 10.0, 100.0, 0.0, 300.0);
+        scroll_event_wheel_at(&mut e, 10.0, 280.0, 0.0, 250.0);
+        assert_eq!(e.scroll_y, 250.0, "the page took the second wheel (the panel the first)");
+        for _ in 0..3 {
+            scroll_event_wheel_frame(&mut e);
+        }
+        assert_eq!(scroll_event_wheel_eval(&mut e, "a + '|' + b + '|' + c"), "1|1|0", "armed: window.onscrollend and p.onscrollend each ran once");
+    }
+
+    /// AETHERSCROLLENDEVENT (SR1201): a new document drops a pending scrollend.
+    #[test]
+    fn scrollend_event_dropped_by_new_document() {
+        let mut e = scrollend_event_engine();
+        scroll_event_wheel_at(&mut e, 10.0, 280.0, 0.0, 250.0);
+        scroll_event_wheel_frame(&mut e);
+        assert!(!e.scroll_ending.is_empty(), "the document owes a scrollend");
+        e.load_html("https://example.com/", "<!doctype html><html><body><div style=\"height:3000px\"></div></body></html>", true);
+        assert!(e.scroll_ending.is_empty(), "the new document owes none");
+    }
 }
