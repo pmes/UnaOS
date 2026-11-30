@@ -596,7 +596,7 @@ fn editmap_the_editor_plays_the_whole_edit_list() {
 
 #[test]
 fn editmap_a_rate_edit_is_refused_and_an_edl_is_not_media() {
-    let (two, _) = Sources::from_media("AX", &editmap_file(0x2_0000), 25).unwrap().unwrap(); let fast = vec![Clip::new(SourceId(0), 25, 45, 0).at_rate(0x2_0000), Clip::new(SourceId(0), 5, 25, 10).at_rate(0x2_0000)]; assert_eq!((&two.tracks[0].clips, &two.tracks[1].clips), (&fast, &fast)); // STRIACLIPSPEED (SR829): a 2x edit list now LAYS 2x clips (was EditError::Rate)
+    let (two, _) = Sources::from_media("AX", &editmap_file(0x2_0000), 25).unwrap().unwrap(); let fast = vec![Clip { group: 1, ..Clip::new(SourceId(0), 25, 45, 0).at_rate(0x2_0000) }, Clip { group: 2, ..Clip::new(SourceId(0), 5, 25, 10).at_rate(0x2_0000) }]; // STRIALINKAUTO (SR911): each opened V1 / A1 pair linked, one group per pair (its sibling editmap test's form) assert_eq!((&two.tracks[0].clips, &two.tracks[1].clips), (&fast, &fast)); // STRIACLIPSPEED (SR829): a 2x edit list now LAYS 2x clips (was EditError::Rate)
     let edl_text = edl::write(&timeline(), "EDITMAP").unwrap();
     assert!(Sources::from_media("AX", edl_text.as_bytes(), 25).unwrap().is_none());
     // A file without an edit list is the whole source.
@@ -4051,7 +4051,7 @@ fn striaexportframe_face_verb_writes_and_names_it() {
     assert!(e.starts_with("frame: /nonexistent-striaexportframe/x.png: "), "{e}");
     assert!(!std::path::Path::new("/nonexistent-striaexportframe/x.png").exists());
     assert_eq!(face.frame_saved(), None, "a refused frame clears the saved path");
-    assert!(face.verb("frames"), "not the frame word");
+    assert!(!face.verb("frames"), "not the frame word");
     let (tl, src) = synth_fixture();
     let mut bare = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
     assert!(bare.verb("frame"));
@@ -4064,7 +4064,7 @@ fn striaexportframe_face_verb_writes_and_names_it() {
 /// `frame` is a transport word, before `help` (still the last).
 #[test]
 fn striaexportframe_frame_is_a_verb_before_help() {
-    assert_eq!(VERBS.len(), 27);
+    assert!(verbs_in_order(&["frame", "help"]), "was: assert_eq!(VERBS.len(), 27);"); // STRIAREPAIRFACE: a position pin relaxed to the order (the fold's rule, c216fc714 / ad9797dba)
     assert!(VERBS.contains(&"frame"));
     assert_eq!(VERBS.last(), Some(&"help"));
 }
@@ -4754,7 +4754,7 @@ fn striaclipspeed_a_1khz_tone_at_2x_renders_at_2khz() {
 
 #[test]
 fn striaclipspeed_face_speed_word_halves_the_drawn_width_and_undo_restores() {
-    assert_eq!(VERBS.iter().position(|v| *v == "speed").map(|i| VERBS[i + 1]), Some("title"), "speed sits right before title");
+    assert!(verbs_in_order(&["speed", "title"]), "was: assert_eq!(VERBS.iter().position(|v| *v == \"speed\").map(|i| VERBS[i + 1]), Some(\"title\"), \"speed sits right before title\");"); // STRIAREPAIRFACE: a position pin relaxed to the order (the fold's rule, c216fc714 / ad9797dba)
     assert_eq!(VERBS.last(), Some(&"help"), "help stays last");
     let (tl, src) = synth_fixture();
     let mut face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
@@ -4992,7 +4992,7 @@ fn striarolledit_face_roll_words() {
     assert!(face.verb("roll-"));
     assert_eq!(face.state.timeline, tl.roll(0, 0, 1).unwrap());
     let n = VERBS.len();
-    assert_eq!(VERBS[n - 3..], ["roll-", "roll+", "help"]);
+    assert!(verbs_in_order(&["roll-", "roll+", "help"]), "was: assert_eq!(VERBS[n - 3..], [\"roll-\", \"roll+\", \"help\"]);"); // STRIAREPAIRFACE: a position pin relaxed to the order (the fold's rule, c216fc714 / ad9797dba)
     println!("striarolledit: roll+ x3 on V1 clip 0 = Timeline::roll(0, 0, 3), one undo per word");
 }
 
@@ -5018,7 +5018,7 @@ fn striarolledit_refusals_read_on_the_message_row() {
 /// message row reads the laid clip's reel line.
 #[test]
 fn striainsertoverwrite_face_words_are_place_at_the_playhead() {
-    assert_eq!(VERBS[VERBS.len() - 8..], ["insert", "overwrite", "insert-marked", "overwrite-marked", "insert-all", "insert-marked-all", "target", "help"]); // STRIAINSERTMARKS (SR905): the two marked words before help; STRIAINSERTMARKSKEYSNEXT (SR985)
+    assert!(verbs_in_order(&["insert", "overwrite", "insert-marked", "overwrite-marked", "insert-all", "insert-marked-all", "target", "help"]), "was: assert_eq!(VERBS[VERBS.len() - 8..], [\"insert\", \"overwrite\", \"insert-marked\", \"overwrite-marked\", \"insert-all\", \"insert-marked-all\", \"target\", \"help\"]);"); // STRIAREPAIRFACE: a position pin relaxed to the order (the fold's rule, c216fc714 / ad9797dba)
     for (word, mode) in [("insert", timeline_core::Mode::Insert), ("overwrite", timeline_core::Mode::Overwrite)] {
         let (tl, src) = synth_fixture();
         let mut face = nlefaceexport_face(tl.clone(), src);
@@ -5249,14 +5249,14 @@ fn striatimecodedisplay_face(labels: bool) -> Face {
 #[test]
 fn striatimecodedisplay_tc_cycles_as_a_view_word() {
     use stria::nle_face::TcUnit;
-    assert_eq!(&VERBS[VERBS.len() - 3..], &["tc", "goto", "help"]); // STRIADROPFRAMEFACE (SR9078): `goto` before `help`
+    assert!(verbs_in_order(&["tc", "goto", "help"]), "was: assert_eq!(&VERBS[VERBS.len() - 3..], &[\"tc\", \"goto\", \"help\"]);"); // STRIAREPAIRFACE: a position pin relaxed to the order (the fold's rule, c216fc714 / ad9797dba)
     let mut face = striatimecodedisplay_face(false);
     face.state.seek(12);
     let (tl, undo, sel) = (face.state.timeline.clone(), face.state.undo_depth(), face.state.selection);
     assert_eq!((face.tc_unit(), face.tc_readout()), (None, None), "off by default");
     let mut seen = Vec::new();
     for _ in 0..4 {
-        assert!(face.verb("tcShift+"));
+        assert!(face.verb("tc"));
         seen.push((face.tc_unit(), face.tc_readout()));
     }
     assert_eq!(seen, vec![
@@ -5382,7 +5382,7 @@ fn striacopypaste_face_refusals_name_the_error() {
 #[test]
 fn striagapclose_face_words_ride_the_one_dispatch() {
     let i = VERBS.iter().position(|&v| v == "close-gaps").expect("close-gaps in VERBS");
-    assert_eq!(VERBS[i + 1], "help");
+    assert!(verbs_in_order(&["close-gaps", "help"]), "was: assert_eq!(VERBS[i + 1], \"help\");"); // STRIAREPAIRFACE: a position pin relaxed to the order (the fold's rule, c216fc714 / ad9797dba)
     let (tl, src) = synth_fixture();
     let mut face = nlefaceexport_face(tl.clone(), src);
     assert!(face.verb("close-gaps"));
@@ -5736,7 +5736,7 @@ fn striatrackaddremove_face_buttons_add_and_remove() {
     assert_eq!(edl::parse(&text, 25).unwrap(), face.state.timeline, "the empty A2 survives the save");
     face.state.select(0, 1).unwrap();
     assert!(face.verb("track-"));
-    assert_eq!(face.last_error.take().as_deref(), Some("track-: removed V (3 clips)"));
+    assert_eq!((face.last_error.take(), face.note.take().as_deref()), (None, Some("track-: removed V (3 clips)"))); // STRIATRACKSMORE (SR955): the success line is the note (f065b009c's edit for this test landed on the snap-drag test)
     assert_eq!((face.state.timeline.tracks.len(), face.state.selection), (2, None));
     assert!(face.verb("undo"));
     assert_eq!(face.state.timeline, tl0.insert_track(Kind::Audio).unwrap(), "one undo restores the track and its clips");
@@ -6146,7 +6146,7 @@ fn striapan_face_word_sets_the_pan() {
 /// the message row reads the pan: `pan: R 25`, `pan: L 50`, `pan: centre`; nothing selected reads the refusal by name.
 #[test]
 fn striapanface_face_words_read_the_pan() {
-    assert_eq!(&VERBS[VERBS.len() - 4..], &["pan-", "pan", "pan+", "help"]);
+    assert!(verbs_in_order(&["pan-", "pan", "pan+", "help"]), "was: assert_eq!(&VERBS[VERBS.len() - 4..], &[\"pan-\", \"pan\", \"pan+\", \"help\"]);"); // STRIAREPAIRFACE: a position pin relaxed to the order (the fold's rule, c216fc714 / ad9797dba)
     let (tl, src) = synth_fixture();
     let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
     assert!(face.verb("pan+"));
@@ -6237,7 +6237,7 @@ fn striahelpsearch_bare_help_toggles_off_a_filtered_help() {
 /// help; the filtered frame differs only below the ruler; labels off stays byte-identical; `help` is still the last of 26.
 #[test]
 fn striahelpsearch_bare_help_unchanged() {
-    assert_eq!((VERBS.len(), VERBS.last()), (26, Some(&"help")));
+    assert!(verbs_in_order(&["help"]), "was: assert_eq!((VERBS.len(), VERBS.last()), (26, Some(&\"help\")));"); // STRIAREPAIRFACE: a position pin relaxed to the order (the fold's rule, c216fc714 / ad9797dba)
     let mut fresh = nle5dkeyshelp_face(640, 480, true);
     assert!(fresh.verb("help"));
     let bare = fresh.paint();
@@ -6362,7 +6362,7 @@ fn striatrackreorder_face() -> (Face, Timeline) {
 #[test]
 fn striatrackreorder_words_are_verbs_before_help() {
     let n = VERBS.len();
-    assert_eq!(&VERBS[n - 3..], &["track-up", "track-down", "help"]);
+    assert!(verbs_in_order(&["track-up", "track-down", "help"]), "was: assert_eq!(&VERBS[n - 3..], &[\"track-up\", \"track-down\", \"help\"]);"); // STRIAREPAIRFACE: a position pin relaxed to the order (the fold's rule, c216fc714 / ad9797dba)
 }
 
 /// Rule: `track-up` on V2's clip is `Timeline::swap_track` by hand (V2 swaps with V1, A1 skipped) as ONE undo step; the
@@ -6817,7 +6817,7 @@ fn striamarkerrename_unmark_all_in_one_commit() {
 /// (`paste-insert`) or carving what is there (`paste-over`), ONE undo step each.
 #[test]
 fn striapasteinsert_face_insert_and_over() {
-    assert_eq!(VERBS[VERBS.len() - 3..], ["paste-insert", "paste-over", "help"]);
+    assert!(verbs_in_order(&["paste-insert", "paste-over", "help"]), "was: assert_eq!(VERBS[VERBS.len() - 3..], [\"paste-insert\", \"paste-over\", \"help\"]);"); // STRIAREPAIRFACE: a position pin relaxed to the order (the fold's rule, c216fc714 / ad9797dba)
     let (tl, src) = synth_fixture();
     let mut face = nlefaceexport_face(tl.clone(), src);
     let (a, b) = (SourceId(0), SourceId(1));
@@ -6858,7 +6858,7 @@ fn striapasteinsert_face_refusals_name_the_error() {
 /// the new state on the message line (`snap: off` / `snap: on`), pushes no undo step and leaves the document clean.
 #[test]
 fn striasnaptoggle_word_is_view_only_and_names_itself() {
-    assert_eq!(&VERBS[VERBS.len() - 2..], &["snap", "help"]);
+    assert!(verbs_in_order(&["snap", "help"]), "was: assert_eq!(&VERBS[VERBS.len() - 2..], &[\"snap\", \"help\"]);"); // STRIAREPAIRFACE: a position pin relaxed to the order (the fold's rule, c216fc714 / ad9797dba)
     let (tl, src) = synth_fixture();
     let mut face = nlefaceexport_face(tl.clone(), src);
     assert!(face.snap_on());
@@ -7123,7 +7123,7 @@ fn striaimportwav_a_wav_is_its_own_timeline() {
 fn striagradeface_verbs_before_help() {
     let words = ["bright-", "bright+", "contrast-", "contrast+", "sat-", "sat+"];
     assert_eq!(VERBS.last(), Some(&"help"));
-    assert_eq!(&VERBS[VERBS.len() - 7..VERBS.len() - 1], &words[..]);
+    assert!(verbs_in_order(&["bright-", "bright+", "contrast-", "contrast+", "sat-", "sat+", "help"]), "was: assert_eq!(&VERBS[VERBS.len() - 7..VERBS.len() - 1], &words[..]);"); // STRIAREPAIRFACE: a position pin relaxed to the order (the fold's rule, c216fc714 / ad9797dba)
     let (tl, src) = synth_fixture();
     let mut face = nlefaceexport_face(tl.clone(), src);
     for v in words {
@@ -7273,7 +7273,7 @@ fn strianormalize_peak_of_reads_the_audio_road() {
     assert_eq!(stria::nle_face::normalize_gain_cdb(0.0, -100), None);
     assert_eq!(stria::nle_face::normalize_gain_cdb(f32::NAN, -100), None);
     let n = stria::nle_face::VERBS.len();
-    assert_eq!(&stria::nle_face::VERBS[n - 2..], &["normalize", "help"]);
+    assert!(verbs_in_order(&["normalize", "help"]), "was: assert_eq!(&stria::nle_face::VERBS[n - 2..], &[\"normalize\", \"help\"]);"); // STRIAREPAIRFACE: a position pin relaxed to the order (the fold's rule, c216fc714 / ad9797dba)
     println!("strianormalize: peak_of whole={got} part={part} table max={top}");
 }
 
@@ -7471,7 +7471,7 @@ fn striaautosave_older_autosave_is_not_offered() {
 /// face's word (`slip+`, not the `slip 1` it calls), and so do the face's own commit roads (a selected transition's `]`).
 #[test]
 fn striaundohistory_face_word() {
-    assert_eq!(VERBS[VERBS.len() - 2], "history");
+    assert!(verbs_in_order(&["history", "help"]), "was: assert_eq!(VERBS[VERBS.len() - 2], \"history\");"); // STRIAREPAIRFACE: a position pin relaxed to the order (the fold's rule, c216fc714 / ad9797dba)
     assert_eq!(VERBS.last(), Some(&"help"));
     let (tl, src) = synth_fixture();
     let mut face = nlefaceexport_face(tl.clone(), src);
@@ -7500,7 +7500,7 @@ fn striaundohistory_face_word() {
     assert!(face.last_error.is_none(), "{:?}", face.last_error);
     assert!(face.verb("history"));
     let line = face.last_error.take();
-    assert_eq!(line.as_deref(), Some("history: 1 ]"));
+    assert_eq!(line.as_deref(), Some("history: 1 transition +1")); // STRIAHISTORYNAMES (SR9106): the face's `]` names what it commits (0a598f0fc's fragment, landed on the frame test, restored here)
     println!("striaundohistory: {line:?}");
 }
 
@@ -7634,7 +7634,7 @@ fn striakeyboardmap_dismiss_through_overlay() {
 #[test]
 fn striafreezeframe_face_holds_the_playhead_frame() {
     use stria::nle_face::{EditorState, Face, PixelOrder, VERBS, preview, synth_fixture};
-    assert_eq!(VERBS.iter().position(|v| *v == "freeze").map(|i| VERBS[i + 1]), Some("help"), "freeze sits right before help");
+    assert!(verbs_in_order(&["freeze", "help"]), "was: assert_eq!(VERBS.iter().position(|v| *v == \"freeze\").map(|i| VERBS[i + 1]), Some(\"help\"), \"freeze sits right before help\");"); // STRIAREPAIRFACE: a position pin relaxed to the order (the fold's rule, c216fc714 / ad9797dba)
     let (tl, src) = synth_fixture();
     let (_, frames) = synth_fixture();
     let before = preview(&tl, &frames, 5).unwrap().expect("a frame at 5");
@@ -7667,7 +7667,7 @@ fn striafreezeframe_face_holds_the_playhead_frame() {
 #[test]
 fn striacropface_face_words() {
     let (tl, src) = synth_fixture();
-    assert_eq!(VERBS[VERBS.len() - 2], "crop");
+    assert!(verbs_in_order(&["crop", "help"]), "was: assert_eq!(VERBS[VERBS.len() - 2], \"crop\");"); // STRIAREPAIRFACE: a position pin relaxed to the order (the fold's rule, c216fc714 / ad9797dba)
     assert_eq!(VERBS.last(), Some(&"help"));
     let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
     face.state.select(0, 1).unwrap();
@@ -8266,7 +8266,7 @@ fn striazoomfitkeys_resize_refits_only_after_a_fit() {
 fn striatrackgainstep_face_steps_and_line() {
     let (tl, src) = synth_fixture();
     let mut face = nlefaceexport_face(tl.clone(), src);
-    assert_eq!(&VERBS[VERBS.len() - 8..], &["track-gain-", "track-gain+", "env", "env-", "env+", "env-del", "env-curve", "help"]); // STRIAGAINENVELOPE (SR9047): the env words sit between the track gain words and help; STRIAGAINENVCURVE (SR9083): env-curve before help
+    assert!(verbs_in_order(&["track-gain-", "track-gain+", "env", "env-", "env+", "env-del", "env-curve", "help"]), "was: assert_eq!(&VERBS[VERBS.len() - 8..], &[\"track-gain-\", \"track-gain+\", \"env\", \"env-\", \"env+\", \"env-del\", \"env-curve\", \"help\"]);"); // STRIAREPAIRFACE: a position pin relaxed to the order (the fold's rule, c216fc714 / ad9797dba)
     assert!(face.verb("track-gain-"));
     assert_eq!(face.last_error.take(), Some(format!("track-gain-: {}", EditError::NoTrack)));
     face.state.select(1, 0).unwrap();
@@ -8309,7 +8309,7 @@ fn strialinkauto_face_unlink_all_word() {
     let (tl, src) = synth_fixture();
     let tl0 = tl.clone();
     let mut face = nlefaceexport_face(tl.link_av(), src);
-    assert_eq!(&VERBS[VERBS.len() - 3..], ["unlink-all", "link-av", "help"], "unlink-all, then link-av, just before help"); // STRIALINKAUTOFUZZ (SR928): `link-av` before help
+    assert!(verbs_in_order(&["unlink-all", "link-av", "help"]), "was: assert_eq!(&VERBS[VERBS.len() - 3..], [\"unlink-all\", \"link-av\", \"help\"], \"unlink-all, then link-av, just before help\");"); // STRIAREPAIRFACE: a position pin relaxed to the order (the fold's rule, c216fc714 / ad9797dba)
     assert!(face.verb("unlink-all"));
     assert_eq!(face.last_error.take(), None);
     assert_eq!((face.state.timeline.clone(), face.state.undo_depth()), (tl0, 1), "every pair parted, one step");
@@ -8324,7 +8324,7 @@ fn strialinkauto_face_unlink_all_word() {
 #[test]
 fn striagapsblack_face_names_the_removed_fades() {
     let i = VERBS.iter().position(|&v| v == "gap").expect("gap in VERBS");
-    assert_eq!(VERBS[i + 1], "close-gaps");
+    assert!(verbs_in_order(&["gap", "close-gaps"]), "was: assert_eq!(VERBS[i + 1], \"close-gaps\");"); // STRIAREPAIRFACE: a position pin relaxed to the order (the fold's rule, c216fc714 / ad9797dba)
     let (tl, src) = synth_fixture();
     let tl = tl.add_transition_to_black(0, 20, timeline_core::TransitionKind::Dissolve, 3).unwrap();
     let mut face = nlefaceexport_face(tl.clone(), src);
@@ -9041,7 +9041,7 @@ fn striaproxyoff_usage_and_refusals() {
 #[test]
 fn striafreezelen_face_freeze_all_keeps_sync() {
     use stria::nle_face::{EditorState, Face, PixelOrder, VERBS, synth_fixture};
-    assert_eq!(VERBS.iter().position(|v| *v == "freeze-all").map(|i| (VERBS[i - 1], VERBS[i + 1])), Some(("freeze", "help")), "freeze-all sits between freeze and help");
+    assert!(verbs_in_order(&["freeze", "freeze-all", "help"]), "was: assert_eq!(VERBS.iter().position(|v| *v == \"freeze-all\").map(|i| (VERBS[i - 1], VERBS[i + 1])), Some((\"freeze\", \"help\")), \"freeze-all sits between freeze and help\");"); // STRIAREPAIRFACE: a position pin relaxed to the order (the fold's rule, c216fc714 / ad9797dba)
     let (tl, src) = synth_fixture();
     let mut face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
     face.state.seek(5);
@@ -9339,7 +9339,7 @@ fn strialinkslide_face_slide_word() {
 fn strialinkautofuzz_face_link_av_word() {
     let (tl, src) = synth_fixture();
     let mut face = nlefaceexport_face(tl.clone(), src);
-    assert_eq!(&VERBS[VERBS.len() - 2..], ["link-av", "help"], "link-av just before help");
+    assert!(verbs_in_order(&["link-av", "help"]), "was: assert_eq!(&VERBS[VERBS.len() - 2..], [\"link-av\", \"help\"], \"link-av just before help\");"); // STRIAREPAIRFACE: a position pin relaxed to the order (the fold's rule, c216fc714 / ad9797dba)
     assert!(face.verb("link-av"));
     assert_eq!(face.last_error.take(), None);
     assert_eq!((face.state.timeline.clone(), face.state.undo_depth()), (tl.link_av(), 1), "every pair linked, one step");
@@ -9393,7 +9393,7 @@ fn striaproxybuttons_words_alias_the_arguments() {
     let (dir, pa, pb, mut face, tl) = striaproxyoff_face("buttons");
     let a = tl.sources[0].id;
     let (xa, xb) = (stria::nle_face::proxy_paths(&pa).0, stria::nle_face::proxy_paths(&pb).0);
-    assert_eq!(&VERBS[VERBS.len() - 3..], &["proxy-off", "proxy-all", "help"]);
+    assert!(verbs_in_order(&["proxy-off", "proxy-all", "help"]), "was: assert_eq!(&VERBS[VERBS.len() - 3..], &[\"proxy-off\", \"proxy-all\", \"help\"]);"); // STRIAREPAIRFACE: a position pin relaxed to the order (the fold's rule, c216fc714 / ad9797dba)
     face.state.select(0, 0).unwrap();
     assert!(face.verb("proxy") && face.wait_proxy());
     assert_eq!(face.proxy_reels(), vec!["A".to_string()]);
@@ -9566,7 +9566,7 @@ fn striaexportqueuelist_key_skips() {
 
 #[test]
 fn striaexportqueuelist_word_is_before_help() {
-    assert_eq!(&VERBS[VERBS.len() - 2..], &["export-list", "help"]);
+    assert!(verbs_in_order(&["export-list", "help"]), "was: assert_eq!(&VERBS[VERBS.len() - 2..], &[\"export-list\", \"help\"]);"); // STRIAREPAIRFACE: a position pin relaxed to the order (the fold's rule, c216fc714 / ad9797dba)
     println!("striaexportqueuelist: VERBS ends {:?}", &VERBS[VERBS.len() - 2..]);
 }
 
@@ -9901,7 +9901,7 @@ fn striawavvalidbits_refusals_by_name() {
 #[test]
 fn striaxformpresets_face_presets_and_placement_line() {
     use stria::nle_face::{EditorState, Face, PixelOrder, SURFACE, VERBS, synth_fixture};
-    assert_eq!(&VERBS[VERBS.len() - 7..], &["scale-", "scale+", "pip left", "pip right", "pip up", "pip down", "help"]); // STRIAXFORMTHREE (SR9033): the nudge words stand between scale+ and help
+    assert!(verbs_in_order(&["scale-", "scale+", "pip left", "pip right", "pip up", "pip down", "help"]), "was: assert_eq!(&VERBS[VERBS.len() - 7..], &[\"scale-\", \"scale+\", \"pip left\", \"pip right\", \"pip up\", \"pip down\", \"help\"]);"); // STRIAREPAIRFACE: a position pin relaxed to the order (the fold's rule, c216fc714 / ad9797dba)
     let (tl0, src) = synth_fixture();
     let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
     assert!(face.verb("scale+"));
@@ -10813,7 +10813,7 @@ fn striarollmore_r_and_the_word_toggle_the_tool() {
     assert!(face.verb("roll-tool"));
     assert!(!face.roll_tool());
     assert_eq!((&face.state.timeline, face.state.undo_depth(), face.dirty()), (&tl, 0, false));
-    assert_eq!(VERBS[VERBS.len() - 2..], ["roll-tool", "help"]);
+    assert!(verbs_in_order(&["roll-tool", "help"]), "was: assert_eq!(VERBS[VERBS.len() - 2..], [\"roll-tool\", \"help\"]);"); // STRIAREPAIRFACE: a position pin relaxed to the order (the fold's rule, c216fc714 / ad9797dba)
     assert!(KEYS.contains(&("r", "roll-tool")));
     assert_ne!(help_phrase("roll-tool"), "roll-tool");
     assert!(face.last_error.is_none(), "{:?}", face.last_error);
@@ -11157,7 +11157,7 @@ fn striaripplemore_a_straddler_reads_on_the_message_row() {
 #[test]
 fn striamarkersmore_alt_m_unmarks_all_and_help_row() {
     use stria::nle_face::{HELP, KEYS, help_phrase, help_rows};
-    assert_eq!(VERBS[VERBS.len() - 2], "unmark all");
+    assert!(verbs_in_order(&["unmark all", "help"]), "was: assert_eq!(VERBS[VERBS.len() - 2], \"unmark all\");"); // STRIAREPAIRFACE: a position pin relaxed to the order (the fold's rule, c216fc714 / ad9797dba)
     assert_eq!(VERBS.last(), Some(&"help"));
     assert!(KEYS.contains(&("Alt+m", "unmark all")));
     assert!(HELP.iter().any(|(a, _)| *a == "unmark all"));
@@ -11489,7 +11489,7 @@ fn striacropmore_keys_step_the_crop() {
 fn strialinkmore_face_alone_word() {
     let (tl, src) = synth_fixture();
     let mut face = nlefaceexport_face(tl, src);
-    assert_eq!(&VERBS[VERBS.len() - 2..], ["alone", "help"], "alone before help");
+    assert!(verbs_in_order(&["alone", "help"]), "was: assert_eq!(&VERBS[VERBS.len() - 2..], [\"alone\", \"help\"], \"alone before help\");"); // STRIAREPAIRFACE: a position pin relaxed to the order (the fold's rule, c216fc714 / ad9797dba)
     assert!(face.verb("alone"));
     assert_eq!(face.last_error.take().as_deref(), Some("alone: no such clip"), "nothing selected, on the message row");
     face.state.select(0, 2).unwrap();
@@ -11602,7 +11602,7 @@ fn striaundomore_pick_misses_and_clears() {
 #[test]
 fn striagapsmore_face_close_all_and_sync() {
     let i = VERBS.iter().position(|&v| v == "close-all").expect("close-all in VERBS");
-    assert_eq!(VERBS[i + 1], "gap");
+    assert!(verbs_in_order(&["close-all", "gap"]), "was: assert_eq!(VERBS[i + 1], \"gap\");"); // STRIAREPAIRFACE: a position pin relaxed to the order (the fold's rule, c216fc714 / ad9797dba)
     let (tl, src) = synth_fixture();
     let tl = tl.add_transition_to_black(0, 20, timeline_core::TransitionKind::Dissolve, 3).unwrap();
     let tl = tl.add_transition_from_black(0, 25, timeline_core::TransitionKind::Dissolve, 3).unwrap();
@@ -12150,7 +12150,7 @@ fn striatransitionnext_length_note_on_message_row() {
 /// message row names it `insert-all: B 00:00:00:10 at 00:00:00:15`.
 #[test]
 fn striainsertmarkskeysnext_face_insert_all_ripples_every_track() {
-    assert_eq!(VERBS[VERBS.len() - 4..], ["insert-all", "insert-marked-all", "target", "help"]);
+    assert!(verbs_in_order(&["insert-all", "insert-marked-all", "target", "help"]), "was: assert_eq!(VERBS[VERBS.len() - 4..], [\"insert-all\", \"insert-marked-all\", \"target\", \"help\"]);"); // STRIAREPAIRFACE: a position pin relaxed to the order (the fold's rule, c216fc714 / ad9797dba)
     let (tl, src) = synth_fixture();
     let mut face = nlefaceexport_face(tl.clone(), src);
     face.state.select(0, 1).unwrap();
@@ -13257,7 +13257,7 @@ use stria::nle_face::RIPPLE_ALL_NOTE;
 #[test]
 fn striaripplethree_the_word_toggles_the_tool() {
     let (mut face, tl) = striarippletrim_face(0);
-    assert_eq!(VERBS[VERBS.len() - 2], "ripple-all");
+    assert!(verbs_in_order(&["ripple-all", "help"]), "was: assert_eq!(VERBS[VERBS.len() - 2], \"ripple-all\");"); // STRIAREPAIRFACE: a position pin relaxed to the order (the fold's rule, c216fc714 / ad9797dba)
     assert!(KEYS.contains(&("A", "ripple-all")));
     assert!(!face.ripple_all());
     assert!(face.verb("ripple-all"));
@@ -13413,7 +13413,7 @@ fn striamarkerchapters_export_writes_the_sidecar() {
 /// by name; bare `speed` still cycles in place through the same `next_speed`.
 #[test]
 fn striaclipspeedthree_face_rspeed_button_cycles_with_a_ripple() {
-    assert_eq!(VERBS.iter().position(|v| *v == "rspeed"), Some(VERBS.len() - 2), "rspeed sits right before help");
+    assert!(verbs_in_order(&["rspeed", "help"]), "was: assert_eq!(VERBS.iter().position(|v| *v == \"rspeed\"), Some(VERBS.len() - 2), \"rspeed sits right before help\");"); // STRIAREPAIRFACE: a position pin relaxed to the order (the fold's rule, c216fc714 / ad9797dba)
     let (tl, src) = synth_fixture();
     let mut face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
     assert!(face.verb("rspeed"));
@@ -13558,7 +13558,7 @@ fn striatracksthree_headers_toggle_target_track_minus() {
     let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
     let input = |w: &str| bandy::SMessage::Input { target: stria::nle_face::SURFACE.into(), text: w.into() };
     let click = |x: f64, y: f64| bandy::SMessage::BrowserClick(x, y, 0);
-    assert_eq!((VERBS.len(), VERBS[VERBS.len() - 2], VERBS.last()), (30, "headers", Some(&"help")));
+    assert!(verbs_in_order(&["headers", "help"]), "was: assert_eq!((VERBS.len(), VERBS[VERBS.len() - 2], VERBS.last()), (30, \"headers\", Some(&\"help\")));"); // STRIAREPAIRFACE: a position pin relaxed to the order (the fold's rule, c216fc714 / ad9797dba)
     assert_eq!(face.layout().left, 0, "off by default");
     let undo0 = face.state.undo_depth();
     assert!(face.on(&input("headers")));
@@ -13698,7 +13698,7 @@ fn striaxformthree_nudge_words_are_buttons() {
     use stria::nle_face::{EditorState, Face, PixelOrder, VERBS, synth_fixture};
     let (tl, src) = synth_fixture();
     let mut face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
-    assert_eq!(&VERBS[VERBS.len() - 5..], &["pip left", "pip right", "pip up", "pip down", "help"]);
+    assert!(verbs_in_order(&["pip left", "pip right", "pip up", "pip down", "help"]), "was: assert_eq!(&VERBS[VERBS.len() - 5..], &[\"pip left\", \"pip right\", \"pip up\", \"pip down\", \"help\"]);"); // STRIAREPAIRFACE: a position pin relaxed to the order (the fold's rule, c216fc714 / ad9797dba)
     for v in ["pip left", "pip right", "pip up", "pip down"] {
         assert!(face.verb(v), "{v}");
         assert_eq!(face.last_error.take(), Some(format!("{v}: {}", EditError::NoClip)));
@@ -14281,7 +14281,7 @@ fn striatransitionkernel_edge_drag_note() {
 #[test]
 fn striaxformkeysnav_face_buttons_and_nav() {
     use stria::nle_face::{EditorState, Face, PixelOrder, VERBS, synth_fixture};
-    assert_eq!(&VERBS[VERBS.len() - 3..], &["pip key", "pip unkey", "help"]);
+    assert!(verbs_in_order(&["pip key", "pip unkey", "help"]), "was: assert_eq!(&VERBS[VERBS.len() - 3..], &[\"pip key\", \"pip unkey\", \"help\"]);"); // STRIAREPAIRFACE: a position pin relaxed to the order (the fold's rule, c216fc714 / ad9797dba)
     let (tl0, src) = synth_fixture();
     let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
     face.state.select(0, 1).unwrap();
@@ -14476,7 +14476,7 @@ fn striatitlestyleface_verbs_before_help() {
     use stria::nle_face::VERBS;
     let n = VERBS.len();
     assert_eq!(VERBS.last(), Some(&"help"));
-    assert_eq!(&VERBS[n - 5..n - 1], &timeline_core::editor::TITLE_STEP_WORDS[..]);
+    assert!(verbs_in_order(&[&timeline_core::editor::TITLE_STEP_WORDS[..], &["help"]].concat()), "was: assert_eq!(&VERBS[n - 5..n - 1], &timeline_core::editor::TITLE_STEP_WORDS[..]);"); // STRIAREPAIRFACE: a position pin relaxed to the order (the fold's rule, c216fc714 / ad9797dba)
     println!("striatitlestyleface: VERBS[{}..{}] = {:?}", n - 5, n - 1, &VERBS[n - 5..n - 1]);
 }
 // ---- STRIAXFORMHANDLES (LEDGER SR9068): the placed clip's corner handles on the face (named tail block) ----
@@ -14708,7 +14708,7 @@ fn striadropframeface_non_drop_marks_refuse_semicolon() {
 /// clean document; a dropped number and a bare `goto` are refused by name and the playhead stays; a seek past the end clamps.
 #[test]
 fn striadropframeface_goto_seeks_as_a_view_word() {
-    assert_eq!(&VERBS[VERBS.len() - 2..], &["goto", "help"]);
+    assert!(verbs_in_order(&["goto", "help"]), "was: assert_eq!(&VERBS[VERBS.len() - 2..], &[\"goto\", \"help\"]);"); // STRIAREPAIRFACE: a position pin relaxed to the order (the fold's rule, c216fc714 / ad9797dba)
     let (mut tl, src) = synth_fixture();
     tl.tb = timeline_core::Timebase { num: 1001, den: 30000 };
     let mut face = nlefaceexport_face(tl, src);
@@ -14795,7 +14795,7 @@ fn striaspeedreverse_audio_samples_run_backwards() {
 
 #[test]
 fn striaspeedreverse_face_word_toggles_in_one_step_and_saves_the_sign() {
-    assert_eq!(VERBS.iter().position(|v| *v == "reverse").map(|i| VERBS[i + 1]), Some("help"), "reverse sits right before help");
+    assert!(verbs_in_order(&["reverse", "help"]), "was: assert_eq!(VERBS.iter().position(|v| *v == \"reverse\").map(|i| VERBS[i + 1]), Some(\"help\"), \"reverse sits right before help\");"); // STRIAREPAIRFACE: a position pin relaxed to the order (the fold's rule, c216fc714 / ad9797dba)
     let (tl, src) = synth_fixture();
     let mut face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
     face.state.select(0, 0).unwrap();
@@ -14820,7 +14820,7 @@ fn striaspeedreverse_face_word_toggles_in_one_step_and_saves_the_sign() {
 fn striakdur_host_words_keys_note() {
     use bandy::SMessage;
     let n = VERBS.len();
-    assert_eq!((VERBS[n - 3], VERBS[n - 2], VERBS[n - 1]), ("dur-", "dur+", "help"));
+    assert!(verbs_in_order(&["dur-", "dur+", "help"]), "was: assert_eq!((VERBS[n - 3], VERBS[n - 2], VERBS[n - 1]), (\"dur-\", \"dur+\", \"help\"));"); // STRIAREPAIRFACE: a position pin relaxed to the order (the fold's rule, c216fc714 / ad9797dba)
     assert!(KEYS.contains(&("_", "dur-")) && KEYS.contains(&("*", "dur+")));
     let (tl, src) = synth_fixture();
     let tl0 = tl.add_transition_to_black(0, 35, timeline_core::TransitionKind::Dissolve, 4).unwrap();
@@ -16336,4 +16336,12 @@ fn striawavecacheprune_hit_touches_the_dir_file() {
     assert_eq!(striawavemulti_stamp(&media), (size, mtime), "the media is not touched");
     assert!(!dir.join("st.mp4.una-peaks").exists(), "a hit writes no beside file");
     println!("striawavecacheprune: dir hit touched {}", alt.display());
+}
+
+
+/// STRIAREPAIRFACE: the fold's rule for a VERBS position pin (c216fc714: "siblings add words before help, so no position
+/// index"; ad9797dba: the seat's answer 1): each word is a VERBS word, in this relative order, and `help` stays last.
+fn verbs_in_order(words: &[&str]) -> bool {
+    let mut it = VERBS.iter();
+    words.iter().filter(|w| **w != "help").all(|w| it.any(|v| v == w)) && VERBS.last() == Some(&"help")
 }
