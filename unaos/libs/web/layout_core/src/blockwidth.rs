@@ -35,7 +35,7 @@ fn walk<H: Host>(tree: &mut LayoutTree<H>, id: NodeId, saved: &mut Saved) {
             let Ok(kst) = tree.taffy.style(k).cloned() else { continue };
             if !crate::collapse::in_flow_block_pub(tree, k, &kst)
                 || kst.position == Position::Absolute
-                || kst.size.width != Dimension::percent(1.0)
+                || (kst.size.width != Dimension::percent(1.0) && !author_auto_fill(tree, k, &kst))
             {
                 continue;
             }
@@ -200,4 +200,24 @@ pub(crate) fn centred_maxwidth(kst: &Style, to: Option<AlignSelf>) -> bool {
     kst.size.width == Dimension::percent(1.0)
         && !kst.max_size.width.is_auto()
         && matches!(to, Some(AlignSelf::CENTER | AlignSelf::END))
+}
+
+// ---- AETHERCENTERAUTOWIDTHAUTOMARGIN (LEDGER SR1184): an author width: auto block's auto margins are 0 (named tail block) ----
+
+/// AETHERCENTERAUTOWIDTHAUTOMARGIN (SR1184): CSS 2.1 §10.3.3 "If 'width' is set to 'auto', any other 'auto' values
+/// become '0'": whether block child `k` (style `kst`) is an author `width: auto` box with an auto horizontal margin
+/// that fills its line. [`walk`] then puts it on the placeholder road (auto margins 0, STRETCH, the same [`Saved`] so
+/// [`restore`] and the kept-tree undo give the author's margins back); taffy's cross-axis auto margins had shrunk it to
+/// its content. Not for a float, an absolutely positioned / fixed box (its static-position fallback is taffy
+/// `Relative`), a table part, or what `tree::centres_as_block` names (a max-width, a table, a replaced or widget
+/// element, an author flex / grid container: owed AETHER-CENTER-MAXWIDTH-AUTHOR-AUTO / AETHER-CENTER-AUTOWIDTH-FLEX-CHILD).
+fn author_auto_fill<H: Host>(tree: &LayoutTree<H>, k: NodeId, kst: &Style) -> bool {
+    use crate::DomNode;
+    let paint = tree.paint_map.get(&k);
+    kst.size.width.is_auto()
+        && (kst.margin.left == LengthPercentageAuto::auto() || kst.margin.right == LengthPercentageAuto::auto())
+        && paint.and_then(|p| p.float).unwrap_or(0) == 0
+        && !paint.is_some_and(|p| matches!(p.position_kind, Some(2 | 3)))
+        && !tree.node_map.get(&k).and_then(|n| n.tag()).is_some_and(|t| crate::tree::is_table_part(&t))
+        && !crate::tree::centres_as_block(tree, k)
 }
