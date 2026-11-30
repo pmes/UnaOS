@@ -12680,7 +12680,7 @@ b</div>
             <div id="xs" style="text-decoration: line-through red">Hgjx Hgjx</div>
             <div id="xu"><a href="#x" style="text-decoration-color: red">Hgjx Hgjx</a></div>
             <div id="tu" style="text-decoration: underline red">Hgjx Hgjx</div>
-            <div id="pp" style="text-decoration: underline"><span id="ppl" style="text-decoration: line-through red">Hgjx Hgjx</span></div>
+            <div id="pp" style="text-decoration: underline red"><span id="ppl" style="text-decoration: line-through red">Hgjx Hgjx</span></div><!-- SR1210: the div's own red; the old red came from the one-colour defect -->
         </body></html>"##;
         let mut engine = crate::AetherEngine::new();
         engine.handle_event(crate::api::events::Event::Resize(400, 600));
@@ -14933,5 +14933,152 @@ hello!</pre>
         assert_eq!(font_shorthand_cs(&mut e, "vt", "verticalAlign"), "top", "the author value wins");
         assert_eq!(font_shorthand_cs(&mut e, "vi", "verticalAlign"), "baseline", "initial");
         assert!(imgalt_rect(&mut e, "vp").1 < imgalt_rect(&mut e, "vb").1, "the painted shift: sup above sub");
+    }
+
+    // ---- AETHERDECOPERLINEINK (LEDGER SR1210): each decorating box paints its own line(s) in its own ink, ancestors' lines stacked (named tail block) ----
+
+    /// AETHERDECOPERLINEINK (SR1210): 20px serif black rows 20px apart (links black too, so blue / green pixels are only
+    /// decoration): `#us` an `<s>` under `underline red`, `#tw` the underline-red twin, `#st` the red-strike twin; `#nn` a
+    /// blue underline (offset 0) inside a red 3px underline (offset 4px), `#no` / `#ni` the outer / inner twins; `#gc` a
+    /// bare `text-decoration-color: green` span under `underline red`; `#al` `abbr[title]` (blue, dotted) in a link (red),
+    /// `#lk` the link twin; `#nk` a blue `text-decoration: none` span under `underline red`; `#au` `<a><u>` both red; `#pk` SR1122's original
+    /// `#pp` (a div `underline` with no colour holding a `line-through red` span).
+    fn deco_per_line_engine() -> crate::AetherEngine {
+        let html = r##"<!doctype html><html><head><style>
+            div { margin: 0 0 20px }
+            a { color: black; text-decoration-color: red }
+            u { text-decoration-color: red }
+            abbr { text-decoration-color: blue }
+            </style></head><body style="margin:0;font:20px serif;color:black">
+            <div id="us"><span style="text-decoration: underline red"><s id="uss">Hgjx Hgjx</s></span></div>
+            <div id="tw"><span style="text-decoration: underline red">Hgjx Hgjx</span></div>
+            <div id="st"><s style="text-decoration-color: red">Hgjx Hgjx</s></div>
+            <div id="nn"><span style="text-decoration: underline red 3px; text-underline-offset: 4px"><span style="text-decoration: underline blue; text-underline-offset: 0px">Hgjx Hgjx</span></span></div>
+            <div id="no"><span style="text-decoration: underline red 3px; text-underline-offset: 4px">Hgjx Hgjx</span></div>
+            <div id="ni"><span style="text-decoration: underline blue; text-underline-offset: 0px">Hgjx Hgjx</span></div>
+            <div id="gc"><span style="text-decoration: underline red"><span style="text-decoration-color: green">Hgjx Hgjx</span></span></div>
+            <div id="al"><a href="#x"><abbr title="x">Hgjx Hgjx</abbr></a></div>
+            <div id="lk"><a href="#x">Hgjx Hgjx</a></div>
+            <div id="nk"><span style="text-decoration: underline red"><span style="color: blue; text-decoration: none">Hgjx Hgjx</span></span></div>
+            <div id="au"><a href="#x"><u>Hgjx Hgjx</u></a></div>
+            <div id="pk" style="text-decoration: underline"><span id="pks" style="text-decoration: line-through red">Hgjx Hgjx</span></div>
+        </body></html>"##;
+        let mut engine = crate::AetherEngine::new();
+        engine.handle_event(crate::api::events::Event::Resize(400, 900));
+        engine.load_html("https://example.com/", html, true);
+        engine.render_frame();
+        engine
+    }
+
+    /// AETHERDECOPERLINEINK (SR1210): element `id`'s rows holding a pixel `hue` accepts (its rect extended 8px down), each
+    /// measured from its own box top; and the count of such pixels.
+    fn deco_per_line_rows(e: &mut crate::AetherEngine, id: &str, hue: fn((u8, u8, u8)) -> bool) -> (Vec<i64>, usize) {
+        let (l, t, w, h) = imgalt_rect(e, id);
+        let (sw, sh) = (e.width as usize, e.height as usize);
+        let (x0, x1) = (l.floor().max(0.0) as usize, ((l + w).ceil() as usize).min(sw));
+        let (y0, y1) = (t.floor().max(0.0) as usize, ((t + h).ceil() as usize + 8).min(sh));
+        let (mut rows, mut n) = (Vec::new(), 0);
+        for y in y0..y1 {
+            let k = (x0..x1).filter(|&x| hue(imgalt_px(e, x, y))).count();
+            if k > 0 {
+                rows.push(y as i64 - t.floor() as i64);
+                n += k;
+            }
+        }
+        (rows, n)
+    }
+
+    /// AETHERDECOPERLINEINK (SR1210): `<s>` under `text-decoration: underline red` keeps the red underline (the twin's
+    /// rows, no more) AND strikes in its OWN ink: every row of the red-strike twin's band is black across 90% of the s
+    /// box (armed: the strike painted red, the ancestor's one colour).
+    #[test]
+    fn deco_per_line_ink_strike_keeps_own_colour() {
+        let mut e = deco_per_line_engine();
+        let (us, tw) = (deco_per_line_rows(&mut e, "us", css_wide_red).0, deco_per_line_rows(&mut e, "tw", css_wide_red).0);
+        assert!(!tw.is_empty(), "the twin underlines red");
+        assert_eq!(us, tw, "only the underline is red (armed: the strike too)");
+        let band = deco_per_line_rows(&mut e, "st", css_wide_red).0;
+        assert!(!band.is_empty(), "the strike twin paints its band");
+        let (l, _, w, _) = imgalt_rect(&mut e, "uss");
+        let top = imgalt_rect(&mut e, "us").1.floor() as i64;
+        let (x0, x1) = (l.ceil() as usize, (l + w).floor() as usize);
+        for r in band {
+            let y = (top + r) as usize;
+            let k = (x0..x1).filter(|&x| { let c = imgalt_px(&e, x, y); c.0 < 60 && c.1 < 60 && c.2 < 60 }).count();
+            assert!(k * 10 >= (x1 - x0) * 9, "strike row {r}: {k} of {} black (armed: red)", x1 - x0);
+        }
+    }
+
+    /// AETHERDECOPERLINEINK (SR1210): a blue underline (offset 0) inside a red 3px underline (offset 4px) paints BOTH: the
+    /// red rows of the outer twin and the blue rows of the inner twin (armed: the inner box replaced the outer line).
+    #[test]
+    fn deco_per_line_ink_nested_underlines_stack() {
+        let mut e = deco_per_line_engine();
+        let (red, outer) = (deco_per_line_rows(&mut e, "nn", css_wide_red).0, deco_per_line_rows(&mut e, "no", css_wide_red).0);
+        let (blue, inner) = (deco_per_line_rows(&mut e, "nn", css_wide_blue).0, deco_per_line_rows(&mut e, "ni", css_wide_blue).0);
+        assert!(!outer.is_empty() && !inner.is_empty(), "both twins paint: {outer:?} {inner:?}");
+        assert!(outer.iter().all(|r| !inner.contains(r)), "the twins' bands are apart: {outer:?} {inner:?}");
+        assert_eq!(red, outer, "the outer red line stays (armed: gone)");
+        assert_eq!(blue, inner, "the inner blue line");
+    }
+
+    /// AETHERDECOPERLINEINK (SR1210): `text-decoration-color: green` on a span with no line of its own does not recolour
+    /// the ancestor's red underline (armed: the line painted green).
+    #[test]
+    fn deco_per_line_ink_inner_colour_not_outer() {
+        let mut e = deco_per_line_engine();
+        let (gc, tw) = (deco_per_line_rows(&mut e, "gc", css_wide_red).0, deco_per_line_rows(&mut e, "tw", css_wide_red).0);
+        assert_eq!(gc, tw, "the red underline (armed: green)");
+        assert_eq!(deco_per_line_rows(&mut e, "gc", css_wide_green).1, 0, "no green pixel");
+    }
+
+    /// AETHERDECOPERLINEINK (SR1210): `abbr[title]` in a link paints the link's solid red line AND its own dotted blue one
+    /// over it at the same rows; the dotted line covers fewer pixels than the solid twin (armed: no red under the abbr).
+    #[test]
+    fn deco_per_line_ink_abbr_in_link_stacks() {
+        let mut e = deco_per_line_engine();
+        let (red, lk) = (deco_per_line_rows(&mut e, "al", css_wide_red).0, deco_per_line_rows(&mut e, "lk", css_wide_red));
+        let (blue, nb) = deco_per_line_rows(&mut e, "al", css_wide_blue);
+        assert!(!lk.0.is_empty(), "the link twin underlines red");
+        assert_eq!(red, lk.0, "the link's solid line under the abbr (armed: none)");
+        assert_eq!(blue, lk.0, "the abbr's dotted line on the same rows");
+        assert!(nb > 0 && nb < lk.1, "dotted: {nb} blue pixels against the solid twin's {}", lk.1);
+    }
+
+    /// AETHERDECOPERLINEINK (SR1210): a blue `text-decoration: none` span declares no line of its own: the ancestor's red
+    /// underline paints through it in red (armed: recoloured blue).
+    #[test]
+    fn deco_per_line_ink_none_keeps_ancestor() {
+        let mut e = deco_per_line_engine();
+        let (nk, tw) = (deco_per_line_rows(&mut e, "nk", css_wide_red).0, deco_per_line_rows(&mut e, "tw", css_wide_red).0);
+        assert_eq!(nk, tw, "the ancestor's red line (armed: blue)");
+    }
+
+    /// AETHERDECOPERLINEINK (SR1210): `<a><u>` both red stack two lines on the same rows: the link twin's band, unchanged.
+    #[test]
+    fn deco_per_line_ink_same_colour_one_band() {
+        let mut e = deco_per_line_engine();
+        let (au, lk) = (deco_per_line_rows(&mut e, "au", css_wide_red).0, deco_per_line_rows(&mut e, "lk", css_wide_red).0);
+        assert!(!lk.is_empty());
+        assert_eq!(au, lk, "one band");
+    }
+
+    /// AETHERDECOPERLINEINK (SR1210): SR1122's original fixture: the div's underline is ITS currentcolor (black) and the
+    /// span's strike its own red: the red rows are exactly the strike twin's band, and every row of the underline twin's
+    /// band is black across 90% of the span (armed: the one-colour model painted the underline red too).
+    #[test]
+    fn deco_per_line_ink_underline_black_strike_red() {
+        let mut e = deco_per_line_engine();
+        let (red, strike, under) = (deco_per_line_rows(&mut e, "pk", css_wide_red).0, deco_per_line_rows(&mut e, "st", css_wide_red).0, deco_per_line_rows(&mut e, "tw", css_wide_red).0);
+        assert!(!strike.is_empty() && !under.is_empty(), "the twins paint red: {strike:?} {under:?}");
+        assert_eq!(red, strike, "only the strike is red (armed: the underline too)");
+        let (l, _, w, _) = imgalt_rect(&mut e, "pks");
+        let top = imgalt_rect(&mut e, "pk").1.floor() as i64;
+        let (x0, x1) = (l.ceil() as usize, (l + w).floor() as usize);
+        for r in under {
+            let y = (top + r) as usize;
+            let k = (x0..x1).filter(|&x| { let c = imgalt_px(&e, x, y); c.0 < 60 && c.1 < 60 && c.2 < 60 }).count();
+            assert!(k * 10 >= (x1 - x0) * 9, "underline row {r}: {k} of {} black", x1 - x0);
+        }
     }
 }
