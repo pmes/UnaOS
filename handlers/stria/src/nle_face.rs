@@ -171,7 +171,7 @@ pub struct Face {
     still: Option<Still>,
     pub last_error: Option<String>,
     pub note: Option<String>, // STRIATRACKSMORE (SR955): a success line, read by `message_text` after `last_error`, cleared by the next taken input (`Face::on`)
-    pub note: Option<String>, // STRIATRACKGAINTHREE (SR9024): a success line, read by message_text after last_error, cleared by `clear_note` (file tail)
+    // STRIATRACKGAINTHREE (SR9024): a success line, read by message_text after last_error, cleared by `clear_note` (file tail)
     headers: Option<Option<usize>>, // STRIATRACKSTHREE (SR9038): the header column: None off; Some(the track bare `track-` targets) on (file tail)
     /// The shuttle rate in frames per clock tick (J/K/L; 1 for play).
     pub rate: i64,
@@ -203,10 +203,10 @@ pub struct Face {
     help: bool,
     help_query: Option<String>, // STRIAHELPSEARCH (SR874): `help <word>`'s query, the rows the help shows are THE help_rows filtered by it (file tail)
     proxy: Option<ProxyJob>, reel_paths: Vec<(String, std::path::PathBuf)>, proxy_queue: Vec<(timeline_core::SourceId, String)>, proxy_hold: Option<u64>, // STRIAPROXYOFF (SR915): the `proxy all` queue and the job's hold seam (file tail); STRIAPROXYMEDIA (SR882): the running proxy job and each reel's source file (file tail)
-    pub note: Option<String>, // STRIAGAPSTHREE (SR9028): a success line on the message row, read after last_error, cleared by the next acting input (SR990's shape; file tail)
-    hover_ticks: Option<((usize, usize), u16)>, loudness: Option<LoudnessJob>, note: Option<String>, pub note: Option<String>, // STRIATITLESTYLEFACE (SR9077): the message row's note, cleared by the next input (file tail); STRIAINFOREELHOVERDELAY (SR789): the hovered clip and the face ticks it has stood (file tail)
+    // STRIAGAPSTHREE (SR9028): a success line on the message row, read after last_error, cleared by the next acting input (SR990's shape; file tail)
+    hover_ticks: Option<((usize, usize), u16)>, loudness: Option<LoudnessJob>, // STRIATITLESTYLEFACE (SR9077): the message row's note, cleared by the next input (file tail); STRIAINFOREELHOVERDELAY (SR789): the hovered clip and the face ticks it has stood (file tail)
     frame_saved: Option<std::path::PathBuf>, // STRIAEXPORTFRAME (SR830): the file the last `frame` wrote (file tail)
-    pub scan: NormalizeScan, pub note: Option<String>, // STRIANORMALIZELUFS (SR9054): a success line on the message row, read after last_error, cleared by the next acting input (file tail); STRIANORMALIZETHREE (SR9035): the normalize scan (synchronous, or off the face's thread under `serve`; file tail)
+    pub scan: NormalizeScan, // STRIANORMALIZELUFS (SR9054): a success line on the message row, read after last_error, cleared by the next acting input (file tail); STRIANORMALIZETHREE (SR9035): the normalize scan (synchronous, or off the face's thread under `serve`; file tail)
     sources_gen: u64, reloaded: Vec<(timeline_core::SourceId, u64)>, // STRIAPROXYWATCH (SR9079): the one sources generation and each source's last reload generation (file tail)
     peaks: WavePeaks, // STRIAWAVEFORM (SR827): each audio source's peak table, scanned once at the first paint that shows it (file tail)
     tc: Option<TcUnit>, // STRIATIMECODEDISPLAY (SR872): the playhead readout's unit on the message row's left half (`None`: off, the default) (file tail)
@@ -226,14 +226,13 @@ pub struct Face {
     roll_tool: bool, // STRIAROLLMORE (SR954): a trim-handle drag rolls its cut (file tail)
     slip_hold: Option<SlipHold>, // STRIASLIPVIEWMORE (SR946): a word slip / slide's pair held until the next action (file tail)
     crop_drag: Option<view::CropDrag>, // STRIACROPMORE (SR960): the live crop drag on the preview picture (file tail); STRIAUNDOMORE (SR973): the message row's note, read after last_error (file tail)
-    pub note: Option<String>, // STRIASNAPNEXT (SR990): a success line on the message row, read after last_error, cleared by the next acting input (file tail)
-    pub note: Option<String>, // STRIAXFADEMORE (SR980): a success reading on the message row (not an error), cleared by the next acting input (file tail)
-    pub note: Option<String>, // STRIATRANSITIONNEXT (SR991): the message row's success note, after `last_error`; cleared by `clear_note` (file tail)
+    // STRIASNAPNEXT (SR990): a success line on the message row, read after last_error, cleared by the next acting input (file tail)
+    // STRIAXFADEMORE (SR980): a success reading on the message row (not an error), cleared by the next acting input (file tail)
+    // STRIATRANSITIONNEXT (SR991): the message row's success note, after `last_error`; cleared by `clear_note` (file tail)
     /// STRIAOPACITYNEXT (SR993): a success line for the message row ([`Face::message_text`] after `last_error`), cleared by the next taken input ([`Face::clear_note`]).
-    pub note: Option<String>,
-    pub note: Option<String>, // STRIAPANNEXT (SR994): a success line, read by message_text after last_error, cleared by the next taken input (file tail)
-    pub note: Option<String>, // STRIAMARKERJUMPKEYSNEXT (SR984): a success line on the message row, read after last_error, cleared by the next acting input (file tail)
-    pub note: Option<String>, // STRIAPANNEXT (SR994): a success line, read by message_text after last_error, cleared by the next taken input (file tail)
+    // STRIAPANNEXT (SR994): a success line, read by message_text after last_error, cleared by the next taken input (file tail)
+    // STRIAMARKERJUMPKEYSNEXT (SR984): a success line on the message row, read after last_error, cleared by the next acting input (file tail)
+    // STRIAPANNEXT (SR994): a success line, read by message_text after last_error, cleared by the next taken input (file tail)
     watched: Vec<(String, String)>, // STRIAPROXYTHREE (SR9026): each reel's file stamp as last opened (file tail)
     ripple_all: bool, // STRIARIPPLETHREE (SR9034): a ripple drag runs on every track (file tail)
     xform_drag: Option<view::XformDrag>, // STRIAXFORMTHREE (SR9033): the live placement drag on the preview picture (file tail)
@@ -244,7 +243,7 @@ impl Face {
     /// `labels`: name the clips through the host font stack (off for a golden).
     pub fn new(state: EditorState, sources: Sources, canvas: (u32, u32), order: PixelOrder, labels: bool) -> Face {
         let labels = labels.then(|| TextStyle::new(&["sans"], 11.0));
-        Face { clean: state.timeline.clone(), doc_path: None, state, sources: std::sync::Arc::new(sources), export: None, canvas, order, playing: false, labels, still: None, last_error: None, note: None, note: None, rate: 1, drag: None, drag_shown: DragShown::default(), pointer: None, buttons: false, wheel: 0.0, view: None, trans_still: None, meters: MixMeters::default(), surface: None, split: None, play: PlayAudio::default(), help: false, hover_ticks: None, frame_saved: None, peaks: WavePeaks::default(), tc: None, slip_view: None, loudness: None, meter_hold: MeterHold::default(), help_query: None, info: None, export_queue: std::collections::VecDeque::new(), snap_off: false, autosave: Autosave::default(), keymap: Keymap::default(), proxy: None, reel_paths: Vec::new(), zoom_fit: None, pcache: PreviewCache::default(), proxy_queue: Vec::new(), proxy_hold: None, laid: None, lcache: LabelCache::default(), xform_note: None, export_preset: None, preset_note: None, roll_tool: false, slip_hold: None, crop_drag: None, note: None, note: None, note: None, note: None, note: None, note: None, note: None, note: None, watched: Vec::new(), scan: NormalizeScan::default(), note: None, ripple_all: false, headers: None, xform_drag: None, note: None, note: None, sources_gen: 0, reloaded: Vec::new(), entry: None }
+        Face { clean: state.timeline.clone(), doc_path: None, state, sources: std::sync::Arc::new(sources), export: None, canvas, order, playing: false, labels, still: None, last_error: None, note: None, rate: 1, drag: None, drag_shown: DragShown::default(), pointer: None, buttons: false, wheel: 0.0, view: None, trans_still: None, meters: MixMeters::default(), surface: None, split: None, play: PlayAudio::default(), help: false, hover_ticks: None, frame_saved: None, peaks: WavePeaks::default(), tc: None, slip_view: None, loudness: None, meter_hold: MeterHold::default(), help_query: None, info: None, export_queue: std::collections::VecDeque::new(), snap_off: false, autosave: Autosave::default(), keymap: Keymap::default(), proxy: None, reel_paths: Vec::new(), zoom_fit: None, pcache: PreviewCache::default(), proxy_queue: Vec::new(), proxy_hold: None, laid: None, lcache: LabelCache::default(), xform_note: None, export_preset: None, preset_note: None, roll_tool: false, slip_hold: None, crop_drag: None, watched: Vec::new(), scan: NormalizeScan::default(), ripple_all: false, headers: None, xform_drag: None, sources_gen: 0, reloaded: Vec::new(), entry: None }
     }
     /// The preview frame of the last [`Face::frame`].
     pub fn still(&self) -> Option<&Still> {
@@ -8101,19 +8100,7 @@ impl Face {
 // timeline_core's ONE verb dispatch (one commit): a refusal is `close-gaps keep: <why>` on last_error, and the note
 // `close-gaps keep: closed 1 gap, kept 1` stands only when a faded gap stayed open.
 impl Face {
-    /// Clear the note on an acting input: a typed word, a click, a press, select-all, a named key, a one-char text
-    /// key. A move, a release, the wheel, a zoom and a resize keep it.
-    fn clear_note(&mut self, msg: &SMessage) {
-        let acts = match msg {
-            SMessage::Input { .. } | SMessage::BrowserClick(..) | SMessage::BrowserButton { down: true, .. } | SMessage::BrowserSelectAll => true,
-            SMessage::BrowserKey(k) => k.chars().count() > 1,
-            SMessage::BrowserText(t) => t.chars().count() == 1,
-            _ => false,
-        };
-        if acts {
-            self.note = None;
-        }
-    }
+    // STRIAREPAIRFACE: the fold carried this block's own copy of clear_note; the face has ONE, SR990's (STRIASNAPNEXT block).
 
     /// The `close-sync` / `close-gaps keep` words with their notes; `None` for any other word.
     fn gaps_three_note_verb(&mut self, v: &str) -> Option<bool> {
@@ -8475,18 +8462,7 @@ impl Face {
 // a wheel, a resize or a zoom leaves it. Owed: NLE-FACE-NOTE-USERS (the export's done line still rides `last_error`).
 
 impl Face {
-    /// Clear the note when `msg` is an input that acts (see the block comment).
-    fn clear_note(&mut self, msg: &SMessage) {
-        let acts = match msg {
-            SMessage::Input { .. } | SMessage::BrowserClick(..) | SMessage::BrowserButton { down: true, .. } | SMessage::BrowserSelectAll => true,
-            SMessage::BrowserKey(k) => k.chars().count() != 1,
-            SMessage::BrowserText(t) => t.chars().count() == 1,
-            _ => false,
-        };
-        if acts {
-            self.note = None;
-        }
-    }
+    // STRIAREPAIRFACE: the fold carried this block's own copy of clear_note; the face has ONE, SR990's (STRIASNAPNEXT block).
 }
 
 // ---- STRIATRANSITIONNEXT (LEDGER SR991): the new transition length on the message row (named tail block) ----
@@ -8499,18 +8475,7 @@ impl Face {
 // edge drag's release sets no note), NLE-TRANSITION-LENGTH-KERNEL (the Player selects no transition).
 
 impl Face {
-    /// Drop the note on a taken command input; a move, release, wheel, zoom or resize keeps it.
-    fn clear_note(&mut self, msg: &SMessage) {
-        let clears = match msg {
-            SMessage::Input { .. } | SMessage::BrowserClick(..) | SMessage::BrowserButton { down: true, .. } | SMessage::BrowserSelectAll => true,
-            SMessage::BrowserKey(k) => k.chars().count() != 1,
-            SMessage::BrowserText(t) => t.chars().count() == 1,
-            _ => false,
-        };
-        if clears {
-            self.note = None;
-        }
-    }
+    // STRIAREPAIRFACE: the fold carried this block's own copy of clear_note; the face has ONE, SR990's (STRIASNAPNEXT block).
     /// `[`, `]` or `dur ...` with a transition selected: the length change through its one road, then the note on success.
     /// `None` with no transition selected or any other verb (the caller's roads, refusals included, as before).
     fn transition_len_verb(&mut self, v: &str) -> Option<bool> {
@@ -8778,19 +8743,7 @@ mod striajklnext_tests {
 // release, the wheel, a zoom or a resize keeps it.
 
 impl Face {
-    /// STRIAOPACITYNEXT: clear [`Face::note`] when `msg` is a taken input (see the block comment).
-    fn clear_note(&mut self, msg: &SMessage) {
-        let input = match msg {
-            SMessage::Input { .. } | SMessage::BrowserClick(..) | SMessage::BrowserSelectAll => true,
-            SMessage::BrowserButton { down, .. } => *down,
-            SMessage::BrowserKey(_) => true,
-            SMessage::BrowserText(t) => t.chars().count() == 1,
-            _ => false,
-        };
-        if input {
-            self.note = None;
-        }
-    }
+    // STRIAREPAIRFACE: the fold carried this block's own copy of clear_note; the face has ONE, SR990's (STRIASNAPNEXT block).
 }
 
 // ---- STRIAROLLNEXT (LEDGER SR999): the roll tool's cue and GTK's order for the slide-ten chords (named tail block) ----
@@ -9008,18 +8961,7 @@ pub fn loudness_reading_line(r: &Result<Option<crate::nle::LoudnessReading>, Ren
 // the message row until the next taken input clears it: an `Input`, a `BrowserClick`, a button press, `BrowserSelectAll`, a
 // named `BrowserKey` or a one-character `BrowserText` (a pointer move, a button release, a resize keep it).
 impl Face {
-    /// Clear the note on a taken input ([`Face::on`], after the `takes` check).
-    fn clear_note(&mut self, msg: &SMessage) {
-        let input = match msg {
-            SMessage::Input { .. } | SMessage::BrowserClick(..) | SMessage::BrowserButton { down: true, .. } | SMessage::BrowserSelectAll => true,
-            SMessage::BrowserKey(k) => k.chars().count() > 1,
-            SMessage::BrowserText(t) => t.chars().count() == 1,
-            _ => false,
-        };
-        if input {
-            self.note = None;
-        }
-    }
+    // STRIAREPAIRFACE: the fold carried this block's own copy of clear_note; the face has ONE, SR990's (STRIASNAPNEXT block).
     /// A pan drag ([`DragKind::Pan`], timeline_core's grip) that committed: the note reads the primary's pan ([`pan_line`]).
     fn pan_drag_note(&mut self, kind: DragKind, r: &Result<(), EditError>) {
         if (kind == DragKind::Pan || kind == DragKind::PanPoint) && r.is_ok() { // STRIAPANDRAGPT (SR9112): a committed point drag reads the pan at the playhead too
@@ -9037,19 +8979,7 @@ impl Face {
 // and cleared by `clear_note` on the next acting input (the rule SR980 / SR990 / SR991 wrote).
 
 impl Face {
-    /// Clear the note on an acting input: a typed word, a click, a press, select-all, a named key, a one-char text
-    /// key. A move, a release, the wheel, a zoom and a resize keep it.
-    fn clear_note(&mut self, msg: &SMessage) {
-        let acts = match msg {
-            SMessage::Input { .. } | SMessage::BrowserClick(..) | SMessage::BrowserButton { down: true, .. } | SMessage::BrowserSelectAll => true,
-            SMessage::BrowserKey(k) => k.chars().count() > 1,
-            SMessage::BrowserText(t) => t.chars().count() == 1,
-            _ => false,
-        };
-        if acts {
-            self.note = None;
-        }
-    }
+    // STRIAREPAIRFACE: the fold carried this block's own copy of clear_note; the face has ONE, SR990's (STRIASNAPNEXT block).
     /// The playhead tick `t` as the message rows word it (`HH:MM:SS:FF`, the tick when the rate is not an integer fps).
     fn marker_tc(&self, t: i64) -> String {
         self.state.timeline.fps().map_or_else(|| t.to_string(), |f| timeline_core::edl::timecode(t, f))
@@ -9103,19 +9033,7 @@ impl Face {
 // `mute: A2 on` / `solo: V1 off` (the track's flag after the toggle); a refusal stays `<the word as typed>: <EditError>` on
 // `last_error`. The track gain words' line names the channel word's track when one is given, else the selection's.
 impl Face {
-    /// Drop the note on an acting input.
-    fn clear_note(&mut self, msg: &SMessage) {
-        let acting = match msg {
-            SMessage::Input { .. } | SMessage::BrowserClick(..) | SMessage::BrowserSelectAll => true,
-            SMessage::BrowserButton { down, .. } => *down,
-            SMessage::BrowserKey(k) => k.chars().count() > 1,
-            SMessage::BrowserText(t) => t.chars().count() == 1,
-            _ => false,
-        };
-        if acting {
-            self.note = None;
-        }
-    }
+    // STRIAREPAIRFACE: the fold carried this block's own copy of clear_note; the face has ONE, SR990's (STRIASNAPNEXT block).
     /// The track a track word acts on: its second word's named track, else the selected clip's track.
     fn gain_track(&self, v: &str) -> Option<usize> {
         v.split_ascii_whitespace().nth(1).and_then(|ch| self.state.timeline.track_named(ch)).or_else(|| self.state.selection.map(|(t, _)| t))
@@ -9208,12 +9126,7 @@ fn acting(msg: &SMessage) -> bool {
 }
 
 impl Face {
-    /// Clear the note on a taken acting input ([`Face::on`], after the `takes` check).
-    fn clear_note(&mut self, msg: &SMessage) {
-        if acting(msg) {
-            self.note = None;
-        }
-    }
+    // STRIAREPAIRFACE: the fold carried this block's own copy of clear_note; the face has ONE, SR990's (STRIASNAPNEXT block).
     /// Record each reel file's stamp as opened; a file whose length is not the opened bytes' records "" (reloads at once).
     fn watch_arm(&mut self) {
         let mut watched = Vec::new();
@@ -10450,19 +10363,7 @@ impl Face {
 // `last_error` (an error wins) and before the export line and the reel line; it stands across repaints until the next
 // acting input clears it.
 impl Face {
-    /// Clear the note on an acting input: a typed word, a click, a press, select-all, a named key, a one-char text
-    /// key. A move, a release, the wheel, a zoom and a resize keep it.
-    fn clear_note(&mut self, msg: &SMessage) {
-        let acts = match msg {
-            SMessage::Input { .. } | SMessage::BrowserClick(..) | SMessage::BrowserButton { down: true, .. } | SMessage::BrowserSelectAll => true,
-            SMessage::BrowserKey(k) => k.chars().count() > 1,
-            SMessage::BrowserText(t) => t.chars().count() == 1,
-            _ => false,
-        };
-        if acts {
-            self.note = None;
-        }
-    }
+    // STRIAREPAIRFACE: the fold carried this block's own copy of clear_note; the face has ONE, SR990's (STRIASNAPNEXT block).
 }
 
 // ---- STRIAPLAYSYNCPACE (LEDGER SR9055): NLEPLAY-SYNC-PACE, the played still shown at the AudioClock's tick (named tail block) ----
@@ -10772,20 +10673,7 @@ impl Face {
             self.note = Some(format!("title style: {}", s.words()));
         }
     }
-    /// STRIATITLESTYLEFACE: the note is cleared by the next input (a word, a click, a press, select-all, a named key, a typed
-    /// character); a release, a move, a scroll or a resize keeps it.
-    fn clear_note(&mut self, msg: &SMessage) {
-        let input = match msg {
-            SMessage::Input { .. } | SMessage::BrowserClick(..) | SMessage::BrowserSelectAll => true,
-            SMessage::BrowserButton { down, .. } => *down,
-            SMessage::BrowserKey(k) => !k.is_empty(),
-            SMessage::BrowserText(t) => t.chars().count() == 1,
-            _ => false,
-        };
-        if input {
-            self.note = None;
-        }
-    }
+    // STRIAREPAIRFACE: the fold carried this block's own copy of clear_note; the face has ONE, SR990's (STRIASNAPNEXT block).
 }
 
 // ---- STRIAXFORMHANDLES (LEDGER SR9068): the placed clip's corner handles on the preview picture (named tail block) ----
