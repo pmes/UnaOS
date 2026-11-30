@@ -125,9 +125,9 @@ fn main() {
             "--png" => video = "png".to_string(), // ADOPTPNG (SR405): the PNG sequence with its per-frame manifest (png_export, file tail)
             "--qp" => qp = num(&mut it, "--qp"),
             "--gop" => gop = Some(num(&mut it, "--gop")),
-            "--bitrate" => { bitrate = Some(num(&mut it, "--bitrate")); if preset_crf { crf = None } } // STRIAEXPORTPRESETSMORE (SR948): a `--bitrate` after a crf preset drops the preset's crf (the last flag written wins)
+            "--bitrate" => bitrate = { if preset_crf { crf = None } Some(num(&mut it, "--bitrate")) }, // seat ruling: the `var = ..` arm shape SR1033's scan reads (same behaviour). // STRIAEXPORTPRESETSMORE (SR948): a `--bitrate` after a crf preset drops the preset's crf (the last flag written wins)
             "--mkv" => container = Container::Mkv,
-            "--crf" => { crf = Some(num(&mut it, "--crf")); preset_crf = false } // STRIAEXPORTPRESETSMORE (SR948): an operator's own crf stays exclusive with --bitrate
+            "--crf" => crf = { preset_crf = false; Some(num(&mut it, "--crf")) }, // seat ruling: the `var = ..` arm shape SR1033's scan reads (same behaviour). // STRIAEXPORTPRESETSMORE (SR948): an operator's own crf stays exclusive with --bitrate
             "--scenecut" => scenecut = Some({ let (k, took) = stria::nle_export::knob_or_default("--scenecut", it.clone().next().map(String::as_str)); if took { it.next(); } k }), // NLEFACEEXPORTQPWORDS (SR1091): the optional value through the lib
             "--min-keyint" => min_keyint = Some(num(&mut it, "--min-keyint")), // H264ENCSCENECUTKEYINTMIN (SR757): x264's --min-keyint, h264enc_core's `Config::min_keyint`
             "--two-pass" => two_pass = TwoPass::InProcess, // H264ENCTWOPASS (SR698): two exports, the second planned from the first
@@ -140,7 +140,7 @@ fn main() {
             "--qblur" => p2.qblur_q8 = Some({ let s = value(&mut it, "--qblur"); qblur_of(&s).unwrap_or_else(|| bad("--qblur", &s, "not a number within 0..=16")) }), // H264ENCTWOPASSQBLURCLI (SR766): x264's QP blur of the planned pass (Q8)
             "--qpstep" => p2.qpstep = Some({ let s = value(&mut it, "--qpstep"); qpstep_of(&s).unwrap_or_else(|| bad("--qpstep", &s, "not an integer within 0..=51")) }), // H264ENCTWOPASSQPSTEPCLI (SR773): x264's qpstep of the planned pass
             "--pass2" => p2 = pass2_cli_of(&value(&mut it, "--pass2")).unwrap_or_else(|e| die(format!("--pass2 {e}"))).over(p2), // H264ENCTWOPASSCLITABLE (SR790): any of the four plan knobs in one word, the last flag written winning; NLECLIPASS2VALUE (SR821): a missing value through `value`
-            "--preset" => { let s = value(&mut it, "--preset"); let p = preset_named(&s).unwrap_or_else(|| bad("--preset", &s, &format!("one of {}", preset_words()))); (video, audio, qp, crf, bitrate, scenecut, aq) = (p.video.into(), p.audio.into(), p.qp, p.crf, None, p.scenecut, p.aq); preset_crf = p.crf.is_some(); scale = p.scale; } // STRIAEXPORTPRESETS (SR871): THE preset table assigns the knobs below it; the last flag written wins; STRIAEXPORTPRESETSMORE (SR948): it records whether the crf is the preset's
+            "--preset" => video = { let s = value(&mut it, "--preset"); let p = preset_named(&s).unwrap_or_else(|| bad("--preset", &s, &format!("one of {}", preset_words()))); (audio, qp, crf, bitrate, scenecut, aq) = (p.audio.into(), p.qp, p.crf, None, p.scenecut, p.aq); preset_crf = p.crf.is_some(); scale = p.scale; p.video.into() }, // seat ruling: the `var = ..` arm shape SR1033's scan reads (same assignments). // STRIAEXPORTPRESETS (SR871): THE preset table assigns the knobs below it; the last flag written wins; STRIAEXPORTPRESETSMORE (SR948): it records whether the crf is the preset's
             "--scale" => scale = num(&mut it, "--scale"), // STRIAEXPORTPRESETSNEXT (SR989): the export frame's width / height divisor through stria's `scaled` (1 = the timeline's size)
             "--src" => {
                 let v = value(&mut it, "--src");
@@ -401,7 +401,7 @@ const FLAGS: [&str; 26] = [
 ];
 
 /// NLECLIDIDYOUMEAN (SR816): the words `main` reads as its first argument, in the usage's order (NLECLIPASS2VALUE SR821: `completions`).
-const VERBS: [&str; 8] = ["schedule", "render", "export", "size", "--make-src", "completions", "help", "--help"];
+const VERBS: [&str; 9] = ["schedule", "render", "export", "frame", "size", "--make-src", "completions", "help", "--help"]; // seat ruling: the fold's `nle frame` dispatch (STRIAEXPORTFRAME SR830) is a first-argument word
 
 /// NLECLIDIDYOUMEAN (SR816): the farthest a word may be from a candidate and still be named (git's autocorrect suggests
 /// within a bound too; ours is plain distance, ONE candidate).
@@ -803,10 +803,11 @@ const SHELLS: [&str; 3] = ["bash", "zsh", "fish"];
 /// share ONE option loop, so each lists the FLAGS whose loop variable it READS (`load`'s `fps` / `srcs` for all three,
 /// render's `out`, export every one); `size` its one `--fps` literal; `--make-src` / `help` / `--help` none; `completions`
 /// its own [`COMPLETIONS_FLAGS`]. tests/cli.rs `cli_completions_verb_flags_scan` pins it to those reads both ways.
-const VERB_FLAGS: [(&str, &[&str]); 8] = [
+const VERB_FLAGS: [(&str, &[&str]); 9] = [
     ("schedule", &["--fps", "--src"]),
     ("render", &["--fps", "--out", "--src"]),
     ("export", &FLAGS),
+    ("frame", &["--fps", "--src"]), // seat ruling: frame_verb's own option loop (SR830)
     ("size", &["--fps"]),
     ("--make-src", &[]),
     ("completions", &COMPLETIONS_FLAGS),

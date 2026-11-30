@@ -874,7 +874,7 @@ fn cli_verbs_pinned_to_dispatch() {
         assert!(has_word(&bash, v), "{v}: in the bash completion script");
         let (code, out, err) = nle(&[*v]);
         let want: (i32, &str, &str) = match *v {
-            "schedule" | "render" | "export" | "size" | "--make-src" => (2, "", usage.as_str()),
+            "schedule" | "render" | "export" | "frame" | "size" | "--make-src" => (2, "", usage.as_str()), // seat ruling: `nle frame` bare is frame_verb's usage() (measured)
             "completions" => (1, "", "nle: completions: a value is required\n"),
             "help" | "--help" => (0, usage.as_str(), ""),
             _ => panic!("{v}: a VERBS word with no bare-call row here: measure `nle {v}` and add it"),
@@ -997,6 +997,7 @@ fn measured_verb_flags() -> Vec<(&'static str, Vec<&'static str>)> {
     }
     out.push(("size", literals(span("fn size_verb(", "\n}\n"), "== ", "")));
     out.push(("--make-src", literals(span("Some(\"--make-src\") {", "return;"), "", "").into_iter().filter(|w| *w != "--make-src").collect()));
+    out.push(("frame", literals(span("fn frame_verb(", "\n}\n"), "", " =>"))); // seat ruling: frame_verb's own option arms (`nle frame`, SR830)
     let own = literals(span("fn completions_out(", "_ => die("), "", " =>");
     let cf: Vec<&'static str> = const_words("COMPLETIONS_FLAGS").into_iter().filter(|w| own.contains(w)).collect();
     assert_eq!(cf.len(), own.len(), "completions_out's arms {own:?} are COMPLETIONS_FLAGS words");
