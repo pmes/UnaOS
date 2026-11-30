@@ -17,7 +17,7 @@
 //! `--do`: comma-separated transport verbs (`stria::nle_face::VERBS`), `at:<tick>:<track>` (a click on that track at
 //! that tick) and `ruler:<tick>` (a click on the ruler); STRIAFREEZEMORE (SR970): `freeze:<len>`, `freeze-all:<len>`, `title:<text>`, `retitle:<text>` (the word, a space, everything after the first `:`); STRIAFREEZETHREE (SR9029): `title-style:<key=value ...>`. NLE2B (SR208), the gestures as a face sends them:
 //! `press:<x>:<y>` / `move:<x>:<y>` (surface pixels), `release` (at the last pointer: `BrowserButton` up + `BrowserClick`),
-//! `key:<name>` (as GTK sends it: `BrowserKey`, plus `BrowserText` for a one-character key; `key:space` types a space)
+//! `key:<name>` (as GTK sends it: `BrowserKey`, plus `BrowserText` for a one-character key; `key:space` types a space, `key:colon` a `:`)
 //! and `wheel:<n>` (n notches at the last pointer, n > 0 up = zoom in). The JSON line also carries `playing`, `rate`
 //! and the selected clip as `clip: "<at>:<src_in>:<src_out>"`. NLE2c (SR217): `shift:<token>` / `alt:<token>` set
 //! `MOD_SHIFT` / `MOD_ALT` in the `mods` of every press the token sends (NLE2-MODS SR306, as both faces send them: add to
@@ -167,7 +167,7 @@ fn token(face: &Face, tok: &str) -> Option<Vec<SMessage>> {
         return Some(vec![SMessage::BrowserSelectAll]);
     } if let Some(m) = striapastekeys_token(tok) { return Some(m); } // STRIAPASTEKEYS (SR921): `key:Ctrl+c` / `key:Ctrl+v` (and Meta) are the BrowserCopy / BrowserPaste the surfaces send (file tail)
     if let Some(name) = tok.strip_prefix("key:") {
-        let (key, text) = if name == "space" { (name, " ") } else { (name, name) };
+        let (key, text) = match name { "space" => (name, " "), "colon" => (name, ":"), _ => (name, name) }; // seat ruling: trunk SR1129 wins, a key name carries no `:`: the `:` key is GTK's `colon` (STRIATRACKGAINKEYS 4e499db25 drove it as `key::`)
         let mut out = vec![SMessage::BrowserKey(key.to_string())];
         if text.chars().count() == 1 {
             out.push(SMessage::BrowserText(text.to_string()));
@@ -2647,17 +2647,17 @@ mod verbsintable_tests {
 mod striatrackgainkeys_tests {
     use super::*;
 
-    /// M3: `at:12:1,key:v` steps the clicked A1 clip's gain one step down (the gain line); `key::` steps A1's track one
+    /// M3: `at:12:1,key:v` steps the clicked A1 clip's gain one step down (the gain line); `key:colon` steps A1's track one
     /// dB down (the `key:` prefix is stripped before the `:` split); `key:Q` mutes A1 with no line; three undo steps.
     #[test]
     fn striatrackgainkeys_witness_key_tokens() {
         let (tl, src) = nle_face::synth_fixture();
         let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
         assert_eq!(drive(&mut face, "at:12:1,key:v"), vec!["gain -1.0 dB".to_string()]);
-        assert_eq!(drive(&mut face, "key::"), vec!["track-gain: A1 -1.0 dB".to_string()]);
+        assert_eq!(drive(&mut face, "key:colon"), vec!["track-gain: A1 -1.0 dB".to_string()]); // seat ruling: trunk SR1129 (a key name carries no `:`) wins over 4e499db25's `key::`
         assert!(drive(&mut face, "key:Q").is_empty());
         assert_eq!((face.state.timeline.tracks[1].muted, face.state.timeline.tracks[1].gain_cdb, face.state.undo_depth()), (true, -100, 3));
-        println!("striatrackgainkeys witness: key:v -> gain -1.0 dB; key:: -> A1 -1.0 dB; key:Q mutes A1");
+        println!("striatrackgainkeys witness: key:v -> gain -1.0 dB; key:colon -> A1 -1.0 dB; key:Q mutes A1");
     }
 }
 
