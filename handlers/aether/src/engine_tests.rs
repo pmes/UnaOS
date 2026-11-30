@@ -13887,4 +13887,209 @@ b</div>
         let bb = diff.iter().fold((usize::MAX, usize::MAX, 0, 0), |m, &(x, y)| (m.0.min(x), m.1.min(y), m.2.max(x), m.3.max(y)));
         assert_eq!((diff.len(), bb), (0, (usize::MAX, usize::MAX, 0, 0)), "0 px differ: the scrollbar-column mismatch was SR1163's (AETHER-SCROLL-BLIT-NESTED-SCROLLER-PIXELS BUILT), flipped at the fold");
     }
+
+    // ---- AETHERRTLFIELDCARET (LEDGER SR1202): ONE x-mapping for a single-line field's caret / selection / click (named tail block) ----
+
+    /// AETHERRTLFIELDCARET (SR1202): 200px single-line fields 12px apart on an ltr page: a `dir=rtl` Hebrew value, a dir=auto
+    /// Hebrew value, an ltr Latin value, an rtl password and an rtl mixed value.
+    fn rtl_field_engine() -> crate::AetherEngine {
+        let html = "<!doctype html><html><head><style>body{margin:0;font:16px serif} input{display:block;margin:0 0 12px 0;width:200px}</style></head><body>
+            <input id=\"rl\" dir=\"rtl\" value=\"שלום\">
+            <input id=\"au\" dir=\"auto\" value=\"שלום\">
+            <input id=\"lt\" value=\"hello\">
+            <input id=\"pw\" type=\"password\" dir=\"rtl\" value=\"שלום\">
+            <input id=\"mx\" dir=\"rtl\" value=\"abc שלום\">
+        </body></html>";
+        let mut engine = crate::AetherEngine::new();
+        engine.handle_event(crate::api::events::Event::Resize(600, 600));
+        engine.load_html("https://example.com/", html, true);
+        engine.render_frame();
+        engine
+    }
+
+    /// AETHERRTLFIELDCARET (SR1202): focus field `id` with caret / anchor and the caret phase `on`, repaint, and return a copy
+    /// of the surface.
+    fn rtl_field_paint(e: &mut crate::AetherEngine, id: &str, caret: usize, anchor: usize, on: bool) -> Vec<u8> {
+        let n = dom_by_id(e, id);
+        e.set_focus(Some(n.clone()));
+        e.edit = forms::edit::EditState { caret, anchor };
+        e.caret_on = on;
+        e.damage_node(&n);
+        e.render_frame();
+        e.surface().to_vec()
+    }
+
+    /// AETHERRTLFIELDCARET (SR1202): the columns of field `id`'s border box (rows 3px inside it) where two surfaces differ.
+    fn rtl_field_diff_cols(e: &mut crate::AetherEngine, id: &str, a: &[u8], b: &[u8]) -> Vec<usize> {
+        let (l, t, w, h) = imgalt_rect(e, id);
+        let sw = e.width as usize;
+        let (x0, x1, y0, y1) = (l as usize, (l + w) as usize, (t + 3.0) as usize, (t + h - 3.0) as usize);
+        (x0..x1).filter(|&x| (y0..y1).any(|y| { let i = (y * sw + x) * 4; a.get(i..i + 3) != b.get(i..i + 3) })).collect()
+    }
+
+    /// AETHERRTLFIELDCARET (SR1202): (leftmost, rightmost) ink column of field `id`'s inside (4px in from its border box),
+    /// painted unfocused-looking (caret off, no selection).
+    fn rtl_field_ink_span(e: &mut crate::AetherEngine, id: &str) -> (usize, usize) {
+        let _ = rtl_field_paint(e, id, 0, 0, false);
+        let (l, t, w, h) = imgalt_rect(e, id);
+        let (x0, x1, y0, y1) = ((l + 4.0) as usize, (l + w - 4.0) as usize, (t + 3.0) as usize, (t + h - 3.0) as usize);
+        let cols: Vec<usize> = (x0..x1).filter(|&x| imgalt_ink(e, x, x + 1, y0, y1) > 0).collect();
+        (*cols.first().expect("ink"), *cols.last().expect("ink"))
+    }
+
+    /// AETHERRTLFIELDCARET (SR1202): the caret column of field `id` at byte `caret` (the diff of the caret's two phases).
+    fn rtl_field_caret_col(e: &mut crate::AetherEngine, id: &str, caret: usize) -> usize {
+        let on = rtl_field_paint(e, id, caret, caret, true);
+        let off = rtl_field_paint(e, id, caret, caret, false);
+        let cols = rtl_field_diff_cols(e, id, &on, &off);
+        assert!(!cols.is_empty(), "#{id}: a caret painted at {caret}");
+        cols[0]
+    }
+
+    /// AETHERRTLFIELDCARET (SR1202): a click at viewport (`x`, the field's middle row) and the caret it placed.
+    fn rtl_field_click(e: &mut crate::AetherEngine, id: &str, x: f64) -> usize {
+        let (_, t, _, h) = imgalt_rect(e, id);
+        let y = t + h / 2.0;
+        e.handle_event(crate::api::events::Event::MouseDown(x, y));
+        e.handle_event(crate::api::events::Event::MouseUp(x, y));
+        e.edit.caret
+    }
+
+    /// AETHERRTLFIELDCARET (SR1202): the Advancer field `id` paints with.
+    fn rtl_field_adv(e: &crate::AetherEngine, id: &str) -> crate::fonts::lines::Advancer {
+        e.control_advancer(&dom_by_id(e, id)).expect("advancer")
+    }
+
+    /// AETHERRTLFIELDCARET (SR1202): `<input dir=rtl value="שלום">` focused, caret at the END: the caret column sits at the
+    /// LEFT end of the ink (armed: it was the logical prefix width from the run's left, right of the ink).
+    #[test]
+    fn rtl_field_caret_end_left_of_ink() {
+        let mut e = rtl_field_engine();
+        let (il, ir) = rtl_field_ink_span(&mut e, "rl");
+        let c = rtl_field_caret_col(&mut e, "rl", "שלום".len());
+        assert!(c <= il + 1, "caret at the end sits at the ink's left end: caret {c}, ink {il}..{ir}");
+    }
+
+    /// AETHERRTLFIELDCARET (SR1202): caret at 0 in the rtl field sits at the RIGHT end of the ink (armed: it was at the
+    /// run's left).
+    #[test]
+    fn rtl_field_caret_zero_right_edge() {
+        let mut e = rtl_field_engine();
+        let (il, ir) = rtl_field_ink_span(&mut e, "rl");
+        let c = rtl_field_caret_col(&mut e, "rl", 0);
+        assert!(c + 1 >= ir, "caret at 0 sits at the ink's right end: caret {c}, ink {il}..{ir}");
+    }
+
+    /// AETHERRTLFIELDCARET (SR1202): click-to-caret inverts the same mapping: a click just inside the ink's right end
+    /// places the caret at 0, one just inside its left end at the end (armed x2: the click mapped x from the left).
+    #[test]
+    fn rtl_field_caret_click_maps() {
+        let mut e = rtl_field_engine();
+        let (il, ir) = rtl_field_ink_span(&mut e, "rl");
+        assert_eq!(rtl_field_click(&mut e, "rl", ir as f64), 0, "near the right end -> 0");
+        assert_eq!(rtl_field_click(&mut e, "rl", il as f64), "שלום".len(), "near the left end -> the end");
+    }
+
+    /// AETHERRTLFIELDCARET (SR1202): a selection of the first two characters highlights the RIGHT part of the ink, not the
+    /// left (armed: the rect ran from the run's left / was empty once mirrored).
+    #[test]
+    fn rtl_field_caret_selection_right_part() {
+        let mut e = rtl_field_engine();
+        let (il, ir) = rtl_field_ink_span(&mut e, "rl");
+        let plain = rtl_field_paint(&mut e, "rl", 0, 0, false);
+        let sel = rtl_field_paint(&mut e, "rl", "של".len(), 0, false);
+        let cols = rtl_field_diff_cols(&mut e, "rl", &plain, &sel);
+        assert!(!cols.is_empty(), "a highlight painted");
+        let (s0, s1) = (cols[0], *cols.last().unwrap());
+        assert!(s1 + 2 >= ir && s0 > il + 3, "the highlight covers the right part of the ink: {s0}..{s1}, ink {il}..{ir}");
+    }
+
+    /// AETHERRTLFIELDCARET (SR1202): a dir=auto Hebrew field (rtl after SR1199) maps the same: caret at the end left of the
+    /// ink, a click near the right end -> 0 (armed).
+    #[test]
+    fn rtl_field_caret_dir_auto_same() {
+        let mut e = rtl_field_engine();
+        let (il, ir) = rtl_field_ink_span(&mut e, "au");
+        let c = rtl_field_caret_col(&mut e, "au", "שלום".len());
+        assert!(c <= il + 1, "caret at the end at the ink's left end: caret {c}, ink {il}..{ir}");
+        assert_eq!(rtl_field_click(&mut e, "au", ir as f64), 0);
+    }
+
+    /// AETHERRTLFIELDCARET (SR1202): an ltr field is unchanged by construction (pin): `field_x` is bit-for-bit the run pen
+    /// plus the prefix width, the selection is the one span between those two carets, the inverse picks what the old loop
+    /// picked; and on screen the caret at the end sits right of the ink and a selection of "he" highlights its left part.
+    #[test]
+    fn rtl_field_caret_ltr_unchanged() {
+        let mut e = rtl_field_engine();
+        let adv = rtl_field_adv(&e, "lt");
+        let s = "hello";
+        for i in 0..=s.len() {
+            assert_eq!(render::field_x(&adv, s, false, i, 7.5).to_bits(), (7.5 + adv.str(&s[..i])).to_bits(), "x at {i}");
+        }
+        assert_eq!(render::field_sel_spans(&adv, s, false, 1, 3, 7.5), vec![(7.5 + adv.str("h"), 7.5 + adv.str("hel"))]);
+        for x in [0.0f32, 3.0, 11.0, 20.0, 29.0, 100.0] {
+            let mut best = (f32::INFINITY, s.len());
+            for b in 0..=s.len() {
+                let d = (adv.str(&s[..b]) - x).abs();
+                if d < best.0 {
+                    best = (d, b);
+                }
+            }
+            assert_eq!(render::field_caret_at(&adv, s, false, x, 0.0), best.1, "click at {x}");
+        }
+        let (il, ir) = rtl_field_ink_span(&mut e, "lt");
+        let c = rtl_field_caret_col(&mut e, "lt", s.len());
+        assert!(c + 1 >= ir, "ltr caret at the end right of the ink: caret {c}, ink {il}..{ir}");
+        let plain = rtl_field_paint(&mut e, "lt", 0, 0, false);
+        let sel = rtl_field_paint(&mut e, "lt", 2, 0, false);
+        let cols = rtl_field_diff_cols(&mut e, "lt", &plain, &sel);
+        assert!(!cols.is_empty() && cols[0] <= il + 1 && *cols.last().unwrap() < ir, "ltr highlight on the left part: {cols:?}, ink {il}..{ir}");
+    }
+
+    /// AETHERRTLFIELDCARET (SR1202): the forward map and its inverse agree: for every grapheme boundary of a pure-rtl value
+    /// `field_caret_at(field_x(i)) == i` and x falls strictly as i grows; for the mixed `abc שלום` in an rtl field every
+    /// boundary round-trips except 3 (the bidi run boundary after `abc`, whose caret shares the x of 0: the downstream
+    /// space's leading edge; AETHER-RTL-FIELD-CARET-AFFINITY owed), and x rises inside the Latin run, falls in the Hebrew one.
+    #[test]
+    fn rtl_field_caret_round_trip() {
+        let e = rtl_field_engine();
+        let adv = rtl_field_adv(&e, "rl");
+        let he = "שלום";
+        let bounds = |s: &str| font_core::grapheme::clusters(s).into_iter().map(|(a, _)| a).chain(std::iter::once(s.len())).collect::<Vec<_>>();
+        let xs: Vec<f32> = bounds(he).iter().map(|&i| render::field_x(&adv, he, false, i, 0.0)).collect();
+        for (k, &i) in bounds(he).iter().enumerate() {
+            assert_eq!(render::field_caret_at(&adv, he, false, xs[k], 0.0), i, "pure rtl round trip at {i}: {xs:?}");
+            if k > 0 {
+                assert!(xs[k] < xs[k - 1], "rtl x falls: {xs:?}");
+            }
+        }
+        assert!(xs[0] > 0.0 && xs[xs.len() - 1].abs() < 0.01, "0 at the right end, the end at the pen: {xs:?}");
+        let adv = rtl_field_adv(&e, "mx");
+        let mx = "abc שלום";
+        let x = |i: usize| render::field_x(&adv, mx, false, i, 0.0);
+        for i in bounds(mx) {
+            if i == 3 {
+                continue;
+            }
+            assert_eq!(render::field_caret_at(&adv, mx, false, x(i), 0.0), i, "mixed round trip at {i}");
+        }
+        assert!(x(1) > x(0) && x(2) > x(1), "ltr run rises");
+        let h = mx.find('ש').unwrap();
+        assert!(x(h + 2) < x(h) && x(h + 4) < x(h + 2), "rtl run falls");
+    }
+
+    /// AETHERRTLFIELDCARET (SR1202): a password field maps over its bullets, never the real text: every caret x of the rtl
+    /// password `שלום` is the caret x of `••••` at the same character, and the click round-trips on it.
+    #[test]
+    fn rtl_field_caret_password_bullets() {
+        let e = rtl_field_engine();
+        let adv = rtl_field_adv(&e, "pw");
+        let real = "שלום";
+        let dots = "\u{2022}".repeat(4);
+        for (k, (i, _)) in real.char_indices().chain(std::iter::once((real.len(), ' '))).enumerate() {
+            let xp = render::field_x(&adv, real, true, i, 0.0);
+            assert_eq!(xp.to_bits(), render::field_x(&adv, &dots, false, k * 3, 0.0).to_bits(), "bullet x at char {k}");
+            assert_eq!(render::field_caret_at(&adv, real, true, xp, 0.0), i, "password round trip at {i}");
+        }
+    }
 }
