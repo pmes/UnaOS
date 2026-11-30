@@ -1158,49 +1158,7 @@ pub fn apply_declaration<H: Host>(prop: &str, value: &str, style: &mut Specified
         // descendant block, not just this box's own flex children. The
         // paint field carries it down (see layout::remeasure); the justify
         // here is the immediate effect on this box's own row.
-        "text-justify" => { if let Some(c) = text_justify_code::<H>(value) { style.paint.text_justify = Some(c); } } "text-align-last" => { if let Some(c) = text_align_last_code::<H>(value) { style.paint.text_align_last = Some(c); } } "text-align" => match value { // AETHERTEXTALIGNLAST (SR1062): text-align-last parses through text_align_last_code
-            "center" => {
-                style.justify = Some(taffy::style::JustifyContent::CENTER);
-                style.paint.text_align = Some(1);
-            }
-            // AETHERCENTERLAYOUT (SR421): -webkit-center (5) / -webkit-right (6) also place narrow block children
-            // (tree.rs `place_narrow_blocks`); the inline formatter reads them as center / right.
-            "-webkit-center" | "-moz-center" => {
-                style.justify = Some(taffy::style::JustifyContent::CENTER);
-                style.paint.text_align = Some(5);
-            }
-            "-webkit-right" | "-moz-right" => {
-                style.justify = Some(taffy::style::JustifyContent::END);
-                style.paint.text_align = Some(6);
-            }
-            // AETHERTEXTALIGNCODES (SR724): -webkit-left (7, Blink's align=left) is the physical left: blocks stay left in rtl.
-            "-webkit-left" | "-moz-left" => {
-                style.justify = Some(taffy::style::JustifyContent::START);
-                style.paint.text_align = Some(7);
-            }
-            // codes: 0 start, 1 center, 2 right, 3 end, 4 left, 5 -webkit-center, 6 -webkit-right, 7 -webkit-left, 8 justify — start/end
-            // resolve against `direction` (css-text-3 §6.1) where lines are placed (layout::inline).
-            "right" => {
-                style.justify = Some(taffy::style::JustifyContent::END);
-                style.paint.text_align = Some(2);
-            }
-            "end" => {
-                style.justify = Some(taffy::style::JustifyContent::END);
-                style.paint.text_align = Some(3);
-            }
-            "left" => {
-                style.justify = Some(taffy::style::JustifyContent::START);
-                style.paint.text_align = Some(4);
-            }
-            "justify" => { style.justify = Some(taffy::style::JustifyContent::START); style.paint.text_align = Some(8); } "start" => { // AETHERTEXTALIGNJUSTIFY (SR1057): justify is its own code 8 (inline::justify_line)
-                style.justify = Some(taffy::style::JustifyContent::START);
-                style.paint.text_align = Some(0);
-            }
-            // css-text-4 §6.1: match-parent is the parent's value — inheritance, which an unspecified
-            // text-align already is (the parent's start/end against ITS direction is the nuance left).
-            "inherit" | "initial" | "unset" | "revert" | "match-parent" | "-webkit-match-parent" => {}
-            other => H::record_css(&format!("text-align:{}", other)),
-        },
+        "text-justify" => { if let Some(c) = text_justify_code::<H>(value) { style.paint.text_justify = Some(c); } } "text-align-last" => { if let Some(c) = text_align_last_code::<H>(value) { style.paint.text_align_last = Some(c); } } "text-align" | "text-align-all" => text_align_apply::<H>(prop, value, style), // AETHERTEXTALIGNLAST (SR1062): text-align-last parses through text_align_last_code; AETHERTEXTALIGNALL (SR1185): text-align and its css-text-4 longhand text-align-all share ONE table (text_align_code)
         "justify-content" => match align_word::<H>(value) {
             "center" => style.justify = Some(taffy::style::JustifyContent::CENTER),
             "flex-end" | "end" => style.justify = Some(taffy::style::JustifyContent::END),
@@ -4045,7 +4003,7 @@ pub const ALL_LONGHANDS: &[&str] = &[
     "writing-mode", "text-combine-upright", "text-orientation",
     "column-count", "column-width", "column-fill", "column-rule-width", "column-rule-style", "column-rule-color", "column-span", "box-decoration-break",
     "filter", "backdrop-filter", "break-before", "break-after", "break-inside",
-    "vertical-align", "clear", "float", "text-indent", "text-align", "text-align-last", "text-justify", "justify-content", "align-items", "align-content", "align-self", "justify-items", "justify-self", // SR1068 SR1088
+    "vertical-align", "clear", "float", "text-indent", "text-align", "text-align-all", "text-align-last", "text-justify", "justify-content", "align-items", "align-content", "align-self", "justify-items", "justify-self", // SR1068 SR1088
     "background-color", "background-image", "background-size", "background-position", "background-repeat", "box-shadow",
     "color", "font-family", "font-stretch", "font-synthesis-weight", "font-synthesis-style", "font-synthesis-small-caps", "font-variant-caps", "font-size", "font-weight", "font-style", "line-height",
     "word-spacing", "letter-spacing", "text-shadow", "visibility", "opacity",
@@ -5356,3 +5314,58 @@ pub fn text_justify_word(code: u8) -> &'static str {
 /// bit and [`erase_reverted`] erases underline / line_through / overline to None, here and over an earlier rule in
 /// `merge_specified`. `inherit` writes `INHERIT_BOX_DECO_LINE` instead (SR1189: the parent's computed set at tree build).
 pub const REVERT_DECO_LINE: u32 = 1 << 14;
+
+// ---- AETHERTEXTALIGNALL (LEDGER SR1185): css-text-4 §6.1 text-align-all and justify-all through ONE text-align table (named tail block) ----
+
+/// AETHERTEXTALIGNALL (SR1185): the `text-align` keyword table, extracted verbatim from the arm so its css-text-4 §6.1
+/// longhand `text-align-all` writes the SAME code into the SAME store. Codes: 0 start, 1 center, 2 right, 3 end, 4 left,
+/// 5 -webkit-center, 6 -webkit-right, 7 -webkit-left, 8 justify — start/end resolve against `direction` (css-text-3 §6.1)
+/// where lines are placed (layout::inline). AETHERCENTERLAYOUT (SR421): -webkit-center (5) / -webkit-right (6) also place
+/// narrow block children (tree.rs `place_narrow_blocks`); the inline formatter reads them as center / right.
+/// AETHERTEXTALIGNCODES (SR724): -webkit-left (7, Blink's align=left) is the physical left: blocks stay left in rtl.
+/// AETHERTEXTALIGNJUSTIFY (SR1057): justify is its own code 8 (inline::justify_line). The legacy -webkit-* / -moz-* words
+/// and -webkit-match-parent are `text-align` spellings only: under `text-align-all` they are recorded and dropped.
+/// css-text-4 §6.1: match-parent is the parent's value — inheritance, which an unspecified text-align already is (the
+/// parent's start/end against ITS direction is the nuance left: AETHER-TEXT-ALIGN-MATCH-PARENT owed). The CSS-wide
+/// words leave the field unspecified; anything else records `<prop>:<value>` (`text-align:<v>` exactly as before).
+fn text_align_code<H: Host>(prop: &str, value: &str) -> Option<u8> {
+    let legacy = prop == "text-align";
+    match value {
+        "start" => Some(0),
+        "center" => Some(1),
+        "right" => Some(2),
+        "end" => Some(3),
+        "left" => Some(4),
+        "-webkit-center" | "-moz-center" if legacy => Some(5),
+        "-webkit-right" | "-moz-right" if legacy => Some(6),
+        "-webkit-left" | "-moz-left" if legacy => Some(7),
+        "justify" => Some(8),
+        "inherit" | "initial" | "unset" | "revert" | "match-parent" => None,
+        "-webkit-match-parent" if legacy => None,
+        other => {
+            H::record_css(&format!("{}:{}", prop, other));
+            None
+        }
+    }
+}
+
+/// AETHERTEXTALIGNALL (SR1185): the `text-align` / `text-align-all` arm. A code writes the box's own row justify (1 / 5
+/// center, 2 / 3 / 6 end, else start: the arm's mapping before the extraction) and the inherited `paint.text_align`.
+/// `text-align` does NOT reset `text-align-last` (Chromium ships no text-align-all and keeps text-align-last: pinned).
+/// `text-align: justify-all` (the shorthand only) is justify plus `text_align_last` 8, the code SR1062's
+/// `last_line_align` stretches; built without a live Chromium check (Chromium does not list justify-all).
+fn text_align_apply<H: Host>(prop: &str, value: &str, style: &mut SpecifiedStyle<H>) {
+    let all = prop == "text-align" && value == "justify-all";
+    let Some(code) = text_align_code::<H>(prop, if all { "justify" } else { value }) else {
+        return;
+    };
+    style.justify = Some(match code {
+        1 | 5 => taffy::style::JustifyContent::CENTER,
+        2 | 3 | 6 => taffy::style::JustifyContent::END,
+        _ => taffy::style::JustifyContent::START,
+    });
+    style.paint.text_align = Some(code);
+    if all {
+        style.paint.text_align_last = Some(8);
+    }
+}

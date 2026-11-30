@@ -3181,6 +3181,86 @@ fn text_decoration_overline_none_resets() {
     assert_eq!(deco_lines3(&[&[("text-decoration-line", "none overline")]]), (None, None, None));
 }
 
+// ---- AETHERTEXTALIGNALL (LEDGER SR1185): css-text-4 §6.1 text-align-all and text-align: justify-all (named tail block) ----
+
+/// AETHERTEXTALIGNALL (SR1185): `text-align-all: center` centres every line (x0 15; the armed start twin sits at 0);
+/// a later `text-align: right` overrides it through the one store (x0 30, code 2 across rules).
+#[test]
+fn text_align_all_center_centres_lines() {
+    let s = justify_lines("text-align: start", fifteen());
+    assert!(left_edge(&s[0]).abs() <= 0.5, "armed: start sits at 0: {s:?}");
+    let c = justify_lines("text-align-all: center", fifteen());
+    assert_eq!(c.len(), 3, "three lines: {c:?}");
+    for l in &c {
+        assert!((left_edge(l) - 15.0).abs() <= 0.5, "text-align-all: center centres each line: {c:?}");
+    }
+    assert_eq!(styled(&[("text-align-all", "center")]).paint.text_align, Some(1), "the text-align code");
+    let r = justify_lines("text-align-all: center; text-align: right", fifteen());
+    assert!((left_edge(&r[0]) - 30.0).abs() <= 0.5, "a later text-align overrides: {r:?}");
+    assert_eq!(cascade(&[&[("text-align-all", "center")], &[("text-align", "right")]]).paint.text_align, Some(2), "one store across rules");
+    assert_eq!(cascade(&[&[("text-align", "right")], &[("text-align-all", "center")]]).paint.text_align, Some(1), "and the other way");
+}
+
+/// AETHERTEXTALIGNALL (SR1185): `text-align-all: justify; text-align-last: center`: lines 1-2 flush at 200, the last
+/// line centred (15..185).
+#[test]
+fn text_align_all_justify_last_center() {
+    let c = justify_lines("text-align-all: justify; text-align-last: center", fifteen());
+    assert_eq!(c.len(), 3, "three lines: {c:?}");
+    for l in &c[..2] {
+        assert!((right_edge(l) - 200.0).abs() <= 0.5 && left_edge(l) == 0.0, "lines 1-2 justified: {c:?}");
+    }
+    assert!((left_edge(&c[2]) - 15.0).abs() <= 0.5 && (right_edge(&c[2]) - 185.0).abs() <= 0.5, "the last line centred: {:?}", c[2]);
+}
+
+/// AETHERTEXTALIGNALL (SR1185): `text-align: justify-all` justifies the last line too (flush 0..200; the armed
+/// `justify` twin leaves it at 170): codes 8 / 8. `justify-all` is a shorthand value only: text-align-all drops it.
+#[test]
+fn text_align_all_justify_all_last_flush() {
+    let armed = justify_lines("text-align: justify", fifteen());
+    assert!((right_edge(&armed[2]) - 170.0).abs() <= 0.5, "armed: justify leaves the last line at start: {armed:?}");
+    let j = justify_lines("text-align: justify-all", fifteen());
+    assert_eq!(j.len(), 3, "three lines: {j:?}");
+    for l in &j {
+        assert!((right_edge(l) - 200.0).abs() <= 0.5 && left_edge(l) == 0.0, "every line flush, the last too: {j:?}");
+    }
+    let s = styled(&[("text-align", "justify-all")]);
+    assert_eq!((s.paint.text_align, s.paint.text_align_last), (Some(8), Some(8)), "justify + last justify");
+    let d = styled(&[("text-align-all", "justify-all")]);
+    assert_eq!((d.paint.text_align, d.paint.text_align_last), (None, None), "text-align-all: justify-all is dropped");
+}
+
+/// AETHERTEXTALIGNALL (SR1185): the Chromium pin: `text-align: center` after `text-align-last: right` keeps the last
+/// line right (x0 30) while lines 1-2 centre (15); in a later rule too.
+#[test]
+fn text_align_all_center_keeps_last() {
+    let l = justify_lines("text-align-last: right; text-align: center", fifteen());
+    for line in &l[..2] {
+        assert!((left_edge(line) - 15.0).abs() <= 0.5, "lines 1-2 centred: {l:?}");
+    }
+    assert!((left_edge(&l[2]) - 30.0).abs() <= 0.5, "text-align does not reset text-align-last: {:?}", l[2]);
+    let s = cascade(&[&[("text-align-last", "right")], &[("text-align", "center")]]);
+    assert_eq!((s.paint.text_align, s.paint.text_align_last), (Some(1), Some(2)), "across rules too");
+}
+
+/// AETHERTEXTALIGNALL (SR1185): the legacy -webkit-* words are text-align spellings only: under text-align-all they
+/// are dropped (no code, no justify); the armed text-align twin writes 5. Two values stay invalid (pin).
+#[test]
+fn text_align_all_webkit_dropped() {
+    let w = styled(&[("text-align-all", "-webkit-center")]);
+    assert!(w.paint.text_align.is_none() && w.justify.is_none(), "text-align-all: -webkit-center is dropped");
+    assert_eq!(styled(&[("text-align", "-webkit-center")]).paint.text_align, Some(5), "armed: text-align takes it");
+    assert_eq!(styled(&[("text-align-all", "-moz-left")]).paint.text_align, None, "-moz-left too");
+    assert_eq!(styled(&[("text-align", "start end")]).paint.text_align, None, "text-align: start end is invalid");
+    assert_eq!(styled(&[("text-align-all", "match-parent")]).paint.text_align, None, "match-parent inherits");
+}
+
+/// AETHERTEXTALIGNALL (SR1185): the arm's name is in ALL_LONGHANDS (the @supports and `all:` list).
+#[test]
+fn text_align_all_listed() {
+    assert!(ALL_LONGHANDS.contains(&"text-align-all"), "text-align-all is listed");
+}
+
 // ---- AETHERTEXTALIGNLASTPRE (LEDGER SR1161): css-text-3 §7.2 a preserved newline is a forced break (named tail block) ----
 
 /// AETHERTEXTALIGNLASTPRE (SR1161): one paragraph, then a 16-word one, under `{ws}` at 98px (5px glyphs): pre-wrap

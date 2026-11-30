@@ -17618,6 +17618,139 @@ hello!</pre>
         }
     }
 
+    // ---- AETHERDECOPROPAGATIONATOMIC (LEDGER SR1212): the decoration chain restarts at atomic inlines, floats and abspos (named tail block) ----
+
+    /// AETHERDECOPROPAGATIONATOMIC (SR1212): 20px serif black text, each row a black link with `text-decoration: underline
+    /// red` holding `text` (`#t_*`) and a `badge` child: `#ib` inline-block, `#if` inline-flex, `#it` inline-table, `#fl`
+    /// float right, `#ab` an abspos div at left 200px of `#d_ab` (a relative div with `underline red` of its own), `#sp` a plain span, `#ob` an inline-block with its
+    /// own `underline blue` 6px below, `#bt` a button, `#rl` / `#sk` position relative / sticky spans, `#dv` a block div
+    /// child; `#al` an inline-block link (UA underline, red ink) in a plain div.
+    fn deco_propagation_atomic_engine() -> crate::AetherEngine {
+        let html = r##"<!doctype html><html><head><style>
+            div.r { margin: 0 0 20px; height: 30px }
+            a { color: black; text-decoration: underline red }
+            </style></head><body style="margin:0;font:20px serif;color:black">
+            <div class="r"><a href="#x"><span id="t_ib">text</span> <span id="ib" style="display:inline-block">badge</span></a></div>
+            <div class="r"><a href="#x"><span id="t_if">text</span> <span id="if" style="display:inline-flex">badge</span></a></div>
+            <div class="r"><a href="#x"><span id="t_it">text</span> <span id="it" style="display:inline-table">badge</span></a></div>
+            <div class="r"><a href="#x"><span id="t_fl">text</span> <span id="fl" style="float:right">badge</span></a></div>
+            <div class="r" id="d_ab" style="position:relative;text-decoration: underline red"><span id="t_ab">text</span><div id="ab" style="position:absolute;left:200px;top:0">badge</div></div>
+            <div class="r"><a href="#x"><span id="t_sp">text</span> <span id="sp">badge</span></a></div>
+            <div class="r"><a href="#x"><span id="t_ob">text</span> <span id="ob" style="display:inline-block;text-decoration: underline blue;text-underline-offset: 6px">badge</span></a></div>
+            <div class="r"><a href="#x"><span id="t_bt">text</span> <button id="bt">badge</button></a></div>
+            <div class="r"><a href="#x"><span id="t_rl">text</span> <span id="rl" style="position:relative">badge</span></a></div>
+            <div class="r"><a href="#x"><span id="t_sk">text</span> <span id="sk" style="position:sticky;top:0">badge</span></a></div>
+            <div class="r" style="height:auto"><a href="#x"><div id="dv">badge</div></a></div>
+            <div class="r"><a href="#x" id="al" style="display:inline-block">badge</a></div>
+        </body></html>"##;
+        let mut engine = crate::AetherEngine::new();
+        engine.handle_event(crate::api::events::Event::Resize(400, 900));
+        engine.load_html("https://example.com/", html, true);
+        engine.render_frame();
+        engine
+    }
+
+    /// AETHERDECOPROPAGATIONATOMIC (SR1212): the link's red rows under its `text` (non-empty) and under the child `id`.
+    fn deco_propagation_atomic_rows(e: &mut crate::AetherEngine, id: &str) -> (Vec<i64>, Vec<i64>) {
+        let text = deco_per_line_rows(e, &format!("t_{id}"), css_wide_red).0;
+        assert!(!text.is_empty(), "#{id}: the link underlines its own text red");
+        (text, deco_per_line_rows(e, id, css_wide_red).0)
+    }
+
+    /// AETHERDECOPROPAGATIONATOMIC (SR1212): an inline-block badge inside `underline red` text is not underlined (armed:
+    /// the link's red rows under the badge).
+    #[test]
+    fn deco_propagation_atomic_inline_block_not_underlined() {
+        let mut e = deco_propagation_atomic_engine();
+        let (_, badge) = deco_propagation_atomic_rows(&mut e, "ib");
+        assert!(badge.is_empty(), "no red under the inline-block (armed: {badge:?})");
+    }
+
+    /// AETHERDECOPROPAGATIONATOMIC (SR1212): inline-flex and inline-table badges the same.
+    #[test]
+    fn deco_propagation_atomic_inline_flex_and_table() {
+        let mut e = deco_propagation_atomic_engine();
+        for id in ["if", "it"] {
+            let (_, badge) = deco_propagation_atomic_rows(&mut e, id);
+            assert!(badge.is_empty(), "#{id}: no red (armed: {badge:?})");
+        }
+    }
+
+    /// AETHERDECOPROPAGATIONATOMIC (SR1212): a float inside the link is not underlined (armed: red rows under it).
+    #[test]
+    fn deco_propagation_atomic_float() {
+        let mut e = deco_propagation_atomic_engine();
+        let (_, badge) = deco_propagation_atomic_rows(&mut e, "fl");
+        assert!(badge.is_empty(), "no red under the float (armed: {badge:?})");
+    }
+
+    /// AETHERDECOPROPAGATIONATOMIC (SR1212): an abspos badge (left 200px of its underlined relative row) paints its black
+    /// text and no red line (a fixed-region scan, x 200..400 of the row band).
+    #[test]
+    fn deco_propagation_atomic_abspos() {
+        let mut e = deco_propagation_atomic_engine();
+        let _ = deco_propagation_atomic_rows(&mut e, "ab");
+        let (_, t, _, _) = imgalt_rect(&mut e, "d_ab");
+        let (y0, y1) = (t.floor() as usize, t.floor() as usize + 34);
+        assert!(imgalt_ink(&e, 200, 400, y0, y1) > 0, "the abspos badge paints at left 200px");
+        let red = (y0..y1).flat_map(|y| (200..400).map(move |x| (x, y))).filter(|&(x, y)| css_wide_red(imgalt_px(&e, x, y))).count();
+        assert_eq!(red, 0, "no red under the abspos badge");
+    }
+
+    /// AETHERDECOPROPAGATIONATOMIC (SR1212): a plain inline span child still carries the link's line, on the same rows.
+    #[test]
+    fn deco_propagation_atomic_plain_span_still_underlined() {
+        let mut e = deco_propagation_atomic_engine();
+        let (text, badge) = deco_propagation_atomic_rows(&mut e, "sp");
+        assert_eq!(badge, text, "the span keeps the link's red rows");
+    }
+
+    /// AETHERDECOPROPAGATIONATOMIC (SR1212): `text-decoration: underline blue` (6px offset) ON the inline-block decorates
+    /// its own content in blue, and the link's red does not reach it (armed: the red rows under the blue).
+    #[test]
+    fn deco_propagation_atomic_own_decoration_applies() {
+        let mut e = deco_propagation_atomic_engine();
+        let (text, badge) = deco_propagation_atomic_rows(&mut e, "ob");
+        let blue = deco_per_line_rows(&mut e, "ob", css_wide_blue).0;
+        assert!(!blue.is_empty(), "the box's own blue underline paints");
+        assert!(blue.iter().all(|r| !text.contains(r)), "the blue band sits apart from the red: {blue:?} {text:?}");
+        assert!(badge.is_empty(), "no red under the decorating inline-block (armed: {badge:?})");
+    }
+
+    /// AETHERDECOPROPAGATIONATOMIC (SR1212): a button inside the link stays undecorated (SR1058's reset unchanged).
+    #[test]
+    fn deco_propagation_atomic_control_unchanged() {
+        let mut e = deco_propagation_atomic_engine();
+        let (_, badge) = deco_propagation_atomic_rows(&mut e, "bt");
+        assert!(badge.is_empty(), "no red under the button: {badge:?}");
+    }
+
+    /// AETHERDECOPROPAGATIONATOMIC (SR1212): position relative and sticky boxes are in flow: they keep the link's line.
+    #[test]
+    fn deco_propagation_atomic_relative_sticky_keep_line() {
+        let mut e = deco_propagation_atomic_engine();
+        for id in ["rl", "sk"] {
+            let (text, badge) = deco_propagation_atomic_rows(&mut e, id);
+            assert_eq!(badge, text, "#{id} keeps the link's red rows");
+        }
+    }
+
+    /// AETHERDECOPROPAGATIONATOMIC (SR1212): a block-level div inside the link (block-in-inline) still receives the line.
+    #[test]
+    fn deco_propagation_atomic_block_child_keeps_line() {
+        let mut e = deco_propagation_atomic_engine();
+        let rows = deco_per_line_rows(&mut e, "dv", css_wide_red).0;
+        assert!(!rows.is_empty(), "the block child is underlined red");
+    }
+
+    /// AETHERDECOPROPAGATIONATOMIC (SR1212): an inline-block link is the decorating box: it keeps its own UA underline.
+    #[test]
+    fn deco_propagation_atomic_inline_block_link_keeps_own_underline() {
+        let mut e = deco_propagation_atomic_engine();
+        let rows = deco_per_line_rows(&mut e, "al", css_wide_red).0;
+        assert!(!rows.is_empty(), "the inline-block link underlines its own text red");
+    }
+
     // ---- AETHERLIVELOOPAUDIT (LEDGER SR1216): every event-loop step the settle driver runs is reached by the live frame loop alone (named tail block) ----
 
     /// AETHERLIVELOOPAUDIT (SR1216): a 400x300 page loaded as the shell loads it, `L(x)` logging into `<html data-log>`
@@ -17866,6 +17999,35 @@ hello!</pre>
         e.tick();
         e.render_frame();
         assert_eq!(crate::css::anim::with_timeline(|t| t.keys().len()), 0, "nor after a frame");
+    }
+
+
+    // ---- AETHERTEXTALIGNALL (LEDGER SR1185): css-text-4 §6.1 text-align-all (named tail block) ----
+
+    /// AETHERTEXTALIGNALL (SR1185): `@supports (text-align-all: center)` applies its block (#s red) and
+    /// `@supports (text-align-all: -webkit-center)` does not (#w keeps black: the legacy word is text-align's only);
+    /// getComputedStyle reads textAlignAll through the text-align column: center, a later text-align: right, justify-all.
+    #[test]
+    fn text_align_all_supports_and_reads_back() {
+        let html = r#"<!doctype html><html><head><style>
+            @supports (text-align-all: center) { #s { color: rgb(255, 0, 0) } }
+            @supports (text-align-all: -webkit-center) { #w { color: rgb(255, 0, 0) } }
+            </style></head><body style="margin:0">
+            <p id="s">a b</p><p id="w">a b</p>
+            <p id="a" style="text-align-all: center">a b</p>
+            <p id="b" style="text-align-all: center; text-align: right">a b</p>
+            <p id="c" style="text-align: justify-all">a b</p>
+        </body></html>"#;
+        let mut e = crate::AetherEngine::new();
+        e.handle_event(crate::api::events::Event::Resize(400, 300));
+        e.load_html("https://example.com/", html, true);
+        e.render_frame();
+        assert_eq!(font_shorthand_cs(&mut e, "s", "color"), "rgb(255, 0, 0)", "@supports (text-align-all: center) applies");
+        assert_eq!(font_shorthand_cs(&mut e, "w", "color"), "rgb(0, 0, 0)", "@supports (text-align-all: -webkit-center) does not");
+        for (id, want) in [("a", "center"), ("b", "right"), ("c", "justify")] {
+            assert_eq!(font_shorthand_cs(&mut e, id, "textAlign"), want, "#{id} textAlign");
+            assert_eq!(font_shorthand_cs(&mut e, id, "textAlignAll"), want, "#{id} textAlignAll reads the same store");
+        }
     }
 
     // ---- AETHERFONTFACESETREADY (LEDGER SR1218): `document.fonts`, a minimal FontFaceSet whose `ready` settles at the task after the first cascade (named tail block) ----
