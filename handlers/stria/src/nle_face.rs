@@ -7060,6 +7060,10 @@ impl Face {
                 }
                 Some(true)
             }
+            SMessage::BrowserKey(k) if matches!(k.as_str(), "Return" | "KP_Enter") || (k.chars().count() > 1 && k.contains('+')) => { // seat ruling: SR941 (later) owns the keys while the help shows: Enter and a chord dismiss it, unapplied (Escape and `?` through Face::key, as before)
+                self.help = false;
+                Some(true)
+            }
             SMessage::BrowserText(t) if t.as_str() != "?" && t.chars().count() == 1 && t.chars().all(|c| !c.is_control() && !('\u{f700}'..='\u{f8ff}').contains(&c)) => {
                 let q = format!("{}{}", self.help_query.as_deref().unwrap_or(""), t);
                 if help_matching(&q).is_empty() {

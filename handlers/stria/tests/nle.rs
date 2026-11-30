@@ -7623,7 +7623,7 @@ fn striakeyboardmap_dismiss_through_overlay() {
     assert!(f.verb("help"));
     assert!(f.help_shown());
     assert!(striakeyboardmap_text(&mut f, "p"));
-    assert!(!f.help_shown(), "p dismissed the help");
+    assert_eq!((f.help_shown(), f.help_query()), (true, Some("p")), "p narrowed the search"); // seat ruling: SR941 (later) wins while the help shows: a printable character narrows the search
     assert!(!f.playing, "and was not applied");
 }
 
@@ -8066,7 +8066,7 @@ fn striatcset_t_key_cycles_and_help_names_it() {
     assert_eq!(face.tc_unit(), Some(TcUnit::Frames));
     assert!(face.verb("help") && face.help_shown());
     assert!(nle5drangekeys_press(&mut face, "t"));
-    assert_eq!((face.help_shown(), face.tc_unit()), (false, Some(TcUnit::Frames)), "dismissed, not applied");
+    assert_eq!((face.help_shown(), face.help_query(), face.tc_unit()), (true, Some("t"), Some(TcUnit::Frames)), "the search narrowed, not applied"); // seat ruling: SR941 (later) wins while the help shows: a printable character narrows the search
     assert!(face.last_error.is_none(), "{:?}", face.last_error);
     println!("striatcset: t -> timecode -> frames; help row {row:?}");
 }
@@ -9549,9 +9549,10 @@ fn striaexportqueuelist_key_skips() {
     assert_eq!(face.last_error.take().as_deref(), Some("export: queued (1 waiting)"));
     assert!(face.verb("help"));
     assert!(face.on(&bandy::SMessage::BrowserText("E".into())));
-    assert!(!face.help_shown(), "E while the help shows only dismisses it");
+    assert_eq!((face.help_shown(), face.help_query()), (true, Some("E")), "E while the help shows narrows the search"); // seat ruling: SR941 (later) wins while the help shows: a printable character narrows the search
     assert!(face.last_error.is_none(), "{:?}", face.last_error);
-    assert_eq!(face.export_progress(), Some((3, 35)), "no skip while dismissing");
+    assert_eq!(face.export_progress(), Some((3, 35)), "no skip while the help shows");
+    assert!(face.on(&bandy::SMessage::BrowserKey("Escape".into())) && !face.help_shown(), "Escape dismisses the help");
     assert!(face.on(&bandy::SMessage::BrowserText("E".into())));
     assert_eq!(face.last_error.take().as_deref(), Some("export: skipping (1 waiting)"));
     striaexportqueueskip_drain(&mut face);
@@ -10373,7 +10374,7 @@ fn striasnapmore_help_names_the_key_and_n_under_help_only_dismisses() {
     let mut f = nle5dkeyshelp_face(640, 480, false);
     assert!(f.verb("help") && f.help_shown());
     assert!(f.on(&bandy::SMessage::BrowserText("n".into())));
-    assert!(!f.help_shown());
+    assert_eq!((f.help_shown(), f.help_query()), (true, Some("n")), "n under the help narrows the search"); // seat ruling: SR941 (later) wins while the help shows: a printable character narrows the search
     assert!(f.snap_on(), "a key under the help is not applied");
     assert!(f.last_error.is_none(), "{:?}", f.last_error);
     println!("striasnapmore: help row {:?}; n under the help only dismisses", row);
