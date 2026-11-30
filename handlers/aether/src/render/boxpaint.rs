@@ -104,7 +104,7 @@ pub(crate) fn paint(
     y0: f32,
     w: f32,
     h: f32,
-    radii: [f32; 4],
+    radii: impl Into<Radii>,
     sides: [Side; 4],
     background: Option<(u8, u8, u8)>,
     screen_w: u32,
@@ -115,7 +115,7 @@ pub(crate) fn paint(
         return;
     }
     let (x1, y1) = (x0 + w, y0 + h);
-    let r = used_radii(radii, w, h);
+    let Radii(r, rv) = used_radii_xy(radii.into(), w, h);
     let bw = |i: usize| sides[i].map(|s| s.0).unwrap_or(0.0);
     let (bt, br, bb, bl) = (bw(0), bw(1), bw(2), bw(3));
     let (ix0, iy0, ix1, iy1) = (x0 + bl, y0 + bt, x1 - br, y1 - bb);
@@ -125,7 +125,7 @@ pub(crate) fn paint(
         (r[2] - br.max(bb)).max(0.0),
         (r[3] - bl.max(bb)).max(0.0),
     ];
-    let has_inner = ix1 > ix0 && iy1 > iy0;
+    let has_inner = ix1 > ix0 && iy1 > iy0; let (ir, irv) = inner_xy(r, rv, ir, [bt, br, bb, bl]);
     let sx0 = x0.floor().max(0.0) as u32;
     let sy0 = y0.floor().max(0.0) as u32;
     let sx1 = (x1.ceil().max(0.0) as u32).min(screen_w);
@@ -133,11 +133,11 @@ pub(crate) fn paint(
     for py in sy0..sy1 {
         for px in sx0..sx1 {
             let (fx, fy) = (px as f32 + 0.5, py as f32 + 0.5);
-            let outer = coverage(sdf(fx, fy, x0, y0, x1, y1, r));
+            let outer = coverage(sdf_xy(fx, fy, x0, y0, x1, y1, r, rv));
             if outer <= 0.0 {
                 continue;
             }
-            let inner = if has_inner { coverage(sdf(fx, fy, ix0, iy0, ix1, iy1, ir)) } else { 0.0 };
+            let inner = if has_inner { coverage(sdf_xy(fx, fy, ix0, iy0, ix1, iy1, ir, irv)) } else { 0.0 };
             if let Some(bg) = background {
                 blend(px, py, bg, outer);
             }
@@ -216,4 +216,73 @@ mod tests {
         assert_eq!(px[&(20, 0)], ((255, 0, 0), 1.0), "top edge stroke");
         assert_eq!(px[&(20, 20)], ((0, 0, 255), 1.0), "background inside");
     }
+}
+
+// ---- AETHERBORDERRADIUSELLIPTICALPAINT (LEDGER SR1195): elliptical corners (named tail block) ----
+/// A box's corner radii [tl, tr, br, bl]: horizontal, and the vertical ones when any corner is elliptical or a percentage
+/// (css-backgrounds-3 §5.1). `None` is the circular px road, painted exactly as before.
+#[derive(Clone, Copy)]
+pub(crate) struct Radii(pub [f32; 4], pub Option<[f32; 4]>);
+
+impl From<[f32; 4]> for Radii {
+    fn from(r: [f32; 4]) -> Self {
+        Radii(r, None)
+    }
+}
+
+impl From<([f32; 4], Option<[f32; 4]>)> for Radii {
+    fn from((r, v): ([f32; 4], Option<[f32; 4]>)) -> Self {
+        Radii(r, v)
+    }
+}
+
+/// `used_radii` per axis: a horizontal % is of the width, a vertical % of the height, and the §5.5 factor
+/// f = min(Li / Si) over the four sides scales both arrays. Without vertical radii it is `used_radii` itself.
+pub(crate) fn used_radii_xy(r: Radii, w: f32, h: f32) -> Radii {
+    let Radii(r, Some(v)) = r else { return Radii(used_radii(r.0, w, h), None) };
+    let x = r.map(|a| if a < 0.0 { -a * w } else { a });
+    let y = v.map(|a| if a < 0.0 { -a * h } else { a });
+    let f = [(x[0] + x[1], w), (y[1] + y[2], h), (x[2] + x[3], w), (y[3] + y[0], h)]
+        .iter()
+        .fold(1.0f32, |f, &(s, l)| if s > l && s > 0.0 { f.min(l / s) } else { f });
+    if f < 1.0 { Radii(x.map(|a| a * f), Some(y.map(|a| a * f))) } else { Radii(x, Some(y)) }
+}
+
+/// The padding-edge radii (§5.2): circular boxes keep `paint`'s `ir`; elliptical ones shrink each axis by its own
+/// adjoining border width ([top, right, bottom, left]).
+fn inner_xy(r: [f32; 4], rv: Option<[f32; 4]>, ir: [f32; 4], b: [f32; 4]) -> ([f32; 4], Option<[f32; 4]>) {
+    let Some(v) = rv else { return (ir, None) };
+    let (bt, br, bb, bl) = (b[0], b[1], b[2], b[3]);
+    let x = [r[0] - bl, r[1] - br, r[2] - br, r[3] - bl].map(|a| a.max(0.0));
+    let y = [v[0] - bt, v[1] - bt, v[2] - bb, v[3] - bb].map(|a| a.max(0.0));
+    (x, Some(y))
+}
+
+/// `sdf` with elliptical corners: a circular quadrant (no vertical radii, or rx == ry) is `sdf` itself; an elliptical
+/// one takes the first-order ellipse distance (g - 1) * g / |grad g|, g = |(qx / rx, qy / ry)|, inside its corner box
+/// (exact on the curve, so the anti-aliased band matches the circle's) and the rectangle's distance elsewhere.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn sdf_xy(px: f32, py: f32, x0: f32, y0: f32, x1: f32, y1: f32, r: [f32; 4], rv: Option<[f32; 4]>) -> f32 {
+    let Some(v) = rv else { return sdf(px, py, x0, y0, x1, y1, r) };
+    let (cx, cy, hw, hh) = ((x0 + x1) / 2.0, (y0 + y1) / 2.0, (x1 - x0) / 2.0, (y1 - y0) / 2.0);
+    let q = match (px >= cx, py >= cy) {
+        (false, false) => 0,
+        (true, false) => 1,
+        (true, true) => 2,
+        (false, true) => 3,
+    };
+    if r[q] == v[q] {
+        return sdf(px, py, x0, y0, x1, y1, r);
+    }
+    let (dx, dy) = ((px - cx).abs(), (py - cy).abs());
+    let rect = (dx - hw).max(dy - hh);
+    let (rx, ry) = (r[q].min(hw.max(0.0)), v[q].min(hh.max(0.0)));
+    let (qx, qy) = (dx - (hw - rx), dy - (hh - ry));
+    if rx <= 0.0 || ry <= 0.0 || qx <= 0.0 || qy <= 0.0 {
+        return rect;
+    }
+    let (u, w) = (qx / rx, qy / ry);
+    let g = (u * u + w * w).sqrt();
+    let grad = ((u / rx).powi(2) + (w / ry).powi(2)).sqrt();
+    (g - 1.0) * g / grad
 }
