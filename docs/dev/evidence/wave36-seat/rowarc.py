@@ -11,6 +11,6 @@ for pad in (80,40,20,8):
     if h.count(old)==1: break
 print('pad',pad,'hits',h.count(old),'old',len(old),'new',len(new)); print('OLD',repr(old[:300])); print('NEW',repr(new[:300]))
 if h.count(old)!=1: sys.exit(1)
-L=open('docs/dev/blueprint/handlers.md').read().split('\n'); L[89]=h.replace(old,new)
+L=subprocess.run(['git','show','HEAD:docs/dev/blueprint/handlers.md'],capture_output=True,text=True).stdout.split('\n'); L[89]=h.replace(old,new)
 open('docs/dev/blueprint/handlers.md','w').write('\n'.join(L))
 print('lines',len(L),'balance',L[89].count('(')-L[89].count(')'),'grew',len(L[89])-len(h))

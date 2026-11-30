@@ -3141,7 +3141,7 @@ fn frame_walk(
                                 } else {
                                     content_y
                                 };
-                                let left = if tag == "select" { content_x + 4.0 } else { content_x };
+                                let left = if tag == "select" { content_x + 4.0 } else if is_field && inherited.rtl && text_w <= content_w { content_x + content_w - text_w } else { content_x }; // AETHERDIRAUTOINPUTVALUE (SR1199): an rtl field's value / placeholder starts at the right edge
                                 (left, ty, f32::MAX)
                             };
                             if is_field {

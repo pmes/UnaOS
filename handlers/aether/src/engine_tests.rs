@@ -13432,4 +13432,144 @@ b</div>
         assert_eq!(nested_pixels_panel_off(&b), 0.0, "B's panel is untouched");
         a.pointer_released();
     }
+
+    // ---- AETHERDIRAUTOINPUTVALUE (LEDGER SR1199): dir=auto on input / textarea reads the control's value (named tail block) ----
+
+    /// AETHERDIRAUTOINPUTVALUE (SR1199): dir=auto text controls, 200px wide blocks 12px apart, on an ltr page (two inside a
+    /// `dir=rtl` div), beside a `dir=rtl` reference field.
+    fn dir_auto_input_engine() -> crate::AetherEngine {
+        let html = "<!doctype html><html><head><style>body{margin:0;font:16px serif} input,textarea{display:block;margin:0 0 12px 0;width:200px}</style></head><body>
+            <input id=\"he\" dir=\"auto\" value=\"שלום\">
+            <input id=\"en\" dir=\"auto\" value=\"hello\">
+            <input id=\"em\" dir=\"auto\" value=\"\">
+            <input id=\"no\" dir=\"auto\">
+            <div dir=\"rtl\"><input id=\"nu\" dir=\"auto\" value=\"123\"><input id=\"ne\" dir=\"auto\"></div>
+            <textarea id=\"ta\" dir=\"auto\">שלום\nabc</textarea>
+            <input id=\"sv\" dir=\"auto\">
+            <input id=\"ty\" dir=\"auto\">
+            <input id=\"pw\" type=\"password\" dir=\"auto\" value=\"שלום\">
+            <input id=\"cb\" type=\"checkbox\" dir=\"auto\" value=\"שלום\">
+            <input id=\"nm\" type=\"number\" dir=\"auto\" value=\"5\">
+            <input id=\"se\" type=\"search\" dir=\"auto\" value=\"שלום\">
+            <input id=\"ph\" dir=\"auto\" placeholder=\"שלום עולם\">
+            <input id=\"rl\" dir=\"rtl\" value=\"hello\">
+        </body></html>";
+        let mut engine = crate::AetherEngine::new();
+        engine.handle_event(crate::api::events::Event::Resize(600, 1200));
+        engine.load_html("https://example.com/", html, true);
+        engine.render_frame();
+        engine
+    }
+
+    /// AETHERDIRAUTOINPUTVALUE (SR1199): (left-half ink, right-half ink) of field `id`'s inside, 4px in from its border box
+    /// (the UA border and padding, whose grey would count as ink).
+    fn dir_auto_field_ink(e: &mut crate::AetherEngine, id: &str) -> (usize, usize) {
+        let (l, t, w, h) = imgalt_rect(e, id);
+        let (x0, x1, y0, y1) = ((l + 4.0) as usize, (l + w - 4.0) as usize, (t + 3.0) as usize, (t + h - 3.0) as usize);
+        let mid = (x0 + x1) / 2;
+        (imgalt_ink(e, x0, mid, y0, y1), imgalt_ink(e, mid, x1, y0, y1))
+    }
+
+    /// AETHERDIRAUTOINPUTVALUE (SR1199): HTML §3.2.6.4: a dir=auto text / search input takes its direction from its VALUE:
+    /// Hebrew-first reads rtl (armed x2: before SR1199 the input had no text children and inherited ltr), Latin ltr, an
+    /// empty or missing value ltr.
+    #[test]
+    fn dir_auto_input_value_hebrew_rtl() {
+        let mut e = dir_auto_input_engine();
+        for (id, want) in [("he", "rtl"), ("se", "rtl"), ("en", "ltr"), ("em", "ltr"), ("no", "ltr")] {
+            assert_eq!(font_shorthand_cs(&mut e, id, "direction"), want, "#{id}");
+        }
+    }
+
+    /// AETHERDIRAUTOINPUTVALUE (SR1199): inside a `dir=rtl` parent, a dir=auto input whose value has no strong character
+    /// (`123`) or is empty reads ltr: the auto directionality of a form control is never the parent's (armed x2: both
+    /// inherited rtl).
+    #[test]
+    fn dir_auto_input_value_neutral_or_empty_ltr_in_rtl_parent() {
+        let mut e = dir_auto_input_engine();
+        for id in ["nu", "ne"] {
+            assert_eq!(font_shorthand_cs(&mut e, id, "direction"), "ltr", "#{id}");
+        }
+    }
+
+    /// AETHERDIRAUTOINPUTVALUE (SR1199): a dir=auto textarea: its default text `שלום\nabc` reads rtl (pin), and after
+    /// `ta.value = "abc"` the dirty value decides: ltr (armed: the default text kept it rtl).
+    #[test]
+    fn dir_auto_input_value_textarea() {
+        let mut e = dir_auto_input_engine();
+        assert_eq!(font_shorthand_cs(&mut e, "ta", "direction"), "rtl");
+        font_synth_eval(&mut e, "document.getElementById('ta').value = 'abc'; 'ok'");
+        e.tick();
+        e.render_frame();
+        assert_eq!(font_shorthand_cs(&mut e, "ta", "direction"), "ltr");
+    }
+
+    /// AETHERDIRAUTOINPUTVALUE (SR1199): `el.value = "שלום"` by script flips an empty dir=auto input from ltr to rtl, and its
+    /// value paints in the field's right half after the frame (armed).
+    #[test]
+    fn dir_auto_input_value_script_sets_value() {
+        let mut e = dir_auto_input_engine();
+        assert_eq!(font_shorthand_cs(&mut e, "sv", "direction"), "ltr");
+        font_synth_eval(&mut e, "document.getElementById('sv').value = 'שלום'; 'ok'");
+        e.tick();
+        e.render_frame();
+        assert_eq!(font_shorthand_cs(&mut e, "sv", "direction"), "rtl");
+        let (l, r) = dir_auto_field_ink(&mut e, "sv");
+        assert!(r > 0 && l == 0, "the script-set Hebrew value starts at the right edge: {l} left / {r} right");
+    }
+
+    /// AETHERDIRAUTOINPUTVALUE (SR1199): typing Hebrew into an empty dir=auto input flips it at the next frame: the value
+    /// is the typed text, getComputedStyle reads rtl although it was read ltr at the same DOM version before the keystroke
+    /// (a keystroke drops the cssom snapshot), and the text paints in the right half (armed x2).
+    #[test]
+    fn dir_auto_input_value_typing_flips() {
+        let mut e = dir_auto_input_engine();
+        assert_eq!(font_shorthand_cs(&mut e, "ty", "direction"), "ltr");
+        let (l, t, w, h) = imgalt_rect(&mut e, "ty");
+        let (cx, cy) = (l + w / 2.0, t + h / 2.0);
+        e.handle_event(crate::api::events::Event::MouseDown(cx, cy));
+        e.handle_event(crate::api::events::Event::MouseUp(cx, cy));
+        e.handle_event(crate::api::events::Event::Text("שלום".to_string()));
+        e.render_frame();
+        assert_eq!(forms::control_value(&dom_by_id(&e, "ty")), "שלום");
+        assert_eq!(font_shorthand_cs(&mut e, "ty", "direction"), "rtl");
+        let (li, ri) = dir_auto_field_ink(&mut e, "ty");
+        assert!(ri > 0 && li == 0, "the typed Hebrew paints from the right edge: {li} left / {ri} right");
+    }
+
+    /// AETHERDIRAUTOINPUTVALUE (SR1199): the spec's list: a password input is an auto-directionality form-associated
+    /// element (its Hebrew value reads rtl); a checkbox and a number input are not (their value is not read: ltr).
+    #[test]
+    fn dir_auto_input_value_types() {
+        let mut e = dir_auto_input_engine();
+        for (id, want) in [("pw", "rtl"), ("cb", "ltr"), ("nm", "ltr")] {
+            assert_eq!(font_shorthand_cs(&mut e, id, "direction"), want, "#{id}");
+        }
+    }
+
+    /// AETHERDIRAUTOINPUTVALUE (SR1199): the value's start edge follows the direction: the dir=auto Hebrew value and the
+    /// `dir=rtl` Latin reference paint in the field's right half (armed x2: a field's value was always at the left), the
+    /// dir=auto Latin value in the left half (pin).
+    #[test]
+    fn dir_auto_input_value_pixel_right_half() {
+        let mut e = dir_auto_input_engine();
+        for (id, rtl) in [("he", true), ("rl", true), ("en", false)] {
+            let (l, r) = dir_auto_field_ink(&mut e, id);
+            if rtl {
+                assert!(r > 0 && l == 0, "#{id} starts at the right edge: {l} left / {r} right");
+            } else {
+                assert!(l > 0 && r == 0, "#{id} starts at the left edge: {l} left / {r} right");
+            }
+        }
+    }
+
+    /// AETHERDIRAUTOINPUTVALUE (SR1199): the placeholder is not the value: an empty dir=auto input with a Hebrew placeholder
+    /// is ltr and its placeholder paints from the left edge (the spec's behaviour; pin).
+    #[test]
+    fn dir_auto_input_value_placeholder_ltr() {
+        let mut e = dir_auto_input_engine();
+        assert_eq!(font_shorthand_cs(&mut e, "ph", "direction"), "ltr");
+        let (l, r) = dir_auto_field_ink(&mut e, "ph");
+        assert!(l > 0, "the placeholder paints in the left half: {l} left / {r} right");
+    }
 }
