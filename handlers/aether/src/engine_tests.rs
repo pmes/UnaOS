@@ -9936,7 +9936,7 @@ b</div>
     }
 
     /// AETHERCSSSTICKYSCROLLBLITDAMAGE (SR1135): a page with no fixed or sticky box keeps the blit: a 50px scroll damages
-    /// only the exposed 50px strip (unchanged); the sticky fixture's 50px scroll damages the whole viewport.
+    /// only the exposed 50px strip (unchanged); the sticky fixture's 50px scroll damages the strip and each stuck box (SR1162).
     #[test]
     fn sticky_scroll_blit_plain_page_damage_is_strip() {
         let html = r#"<!doctype html><html><body style="margin:0"><div style="height:2000px"></div></body></html>"#;
@@ -9948,7 +9948,7 @@ b</div>
         assert_eq!(e.damage_rects, vec![(0, 250, 400, 50)], "plain page: the exposed strip only");
         let mut s = sticky_em_inset_engine();
         s.handle_event(crate::api::events::Event::Scroll(0.0, 50.0));
-        assert_eq!(s.damage_rects, vec![(0, 0, 400, 300)], "sticky page: the whole viewport");
+        assert_eq!(s.damage_rects, vec![(0, 250, 400, 50), (0, 14, 400, 24), (0, 0, 400, 12), (0, 14, 400, 24)], "sticky page: the strip and each stuck box exact (SR1162)");
     }
 
     /// AETHERCSSSTICKYSCROLLBLITDAMAGE (SR1135): a `position: fixed` box (top 10px, 20px tall) stays at rows 10..29 under
@@ -9989,15 +9989,15 @@ b</div>
         <div style="height:2000px"></div>"#;
 
     /// AETHERCSSSTICKYSCROLLDAMAGERECTS (SR1139): one unstuck 300x20 sticky box (`top: 30px`, flow y 120): a 50px scroll
-    /// keeps the blit and damages the strip plus ONE hull of its ink (y 118..142, x -2..302) and that ink moved up 50
-    /// (y 68..92), clipped: (0, 68, 302, 74) — not the viewport (armed: SR1135 damaged the viewport).
+    /// keeps the blit and damages the strip alone — the box is unstuck at both scrolls, so the blit moved it right
+    /// (SR1162; SR1139 took the hull (0, 68, 302, 74)) — not the viewport (armed: SR1135 damaged the viewport).
     #[test]
     fn sticky_scroll_damage_rects_one_sticky() {
         let mut e = damage_rects_engine(
             r#"<div style="height:120px"></div><div style="position:sticky;top:30px;width:300px;height:20px;background-color:rgb(0, 128, 0)"></div><div style="height:2000px"></div>"#,
         );
         e.handle_event(crate::api::events::Event::Scroll(0.0, 50.0));
-        assert_eq!(e.damage_rects, vec![(0, 250, 400, 50), (0, 68, 302, 74)], "the strip and the sticky box's hull (armed)");
+        assert_eq!(e.damage_rects, vec![(0, 250, 400, 50)], "the strip alone: the unstuck box moved with the blit (SR1162)");
     }
 
     /// AETHERCSSSTICKYSCROLLDAMAGERECTS (SR1139): a fixed 100x20 header at the top: a +50 scroll damages the strip and the
@@ -13571,6 +13571,526 @@ b</div>
         assert_eq!(font_shorthand_cs(&mut e, "ph", "direction"), "ltr");
         let (l, r) = dir_auto_field_ink(&mut e, "ph");
         assert!(l > 0, "the placeholder paints in the left half: {l} left / {r} right");
+    }
+
+    // ---- AETHERENGINETHREADSTATEISOLATION (LEDGER SR1198): two documents on one thread keep their own cascade stores (named tail block) ----
+
+    /// AETHERENGINETHREADSTATEISOLATION (SR1198): `#b` (100x100 red at 20,20, carrying `b_style`) and `#s` (60x60 blue at
+    /// 200,20) on a white page; the page's sheet rounds `.r` 20px, `.r5` 5px, `.r30` 30px.
+    fn thread_state_body(b_style: &str) -> String {
+        format!(
+            r#"<style>.r{{border-radius:20px}} .r5{{border-radius:5px}} .r30{{border-radius:30px}}</style><div id="b" style="position:absolute;left:20px;top:20px;width:100px;height:100px;background-color:rgb(255, 0, 0);{b_style}"></div><div id="s" style="position:absolute;left:200px;top:20px;width:60px;height:60px;background-color:rgb(0, 0, 255)"></div>"#
+        )
+    }
+
+    /// AETHERENGINETHREADSTATEISOLATION (SR1198): an engine on `thread_state_body(b_style)`, settled (its first tick's
+    /// viewport damage and frame behind it).
+    fn thread_state_engine(b_style: &str) -> crate::AetherEngine {
+        let mut e = damage_rects_engine(&thread_state_body(b_style));
+        e.tick();
+        e.render_frame();
+        e
+    }
+
+    /// AETHERENGINETHREADSTATEISOLATION (SR1198): a fresh load's surface with `b_style` written in (built before the
+    /// engines under test, then dropped).
+    fn thread_state_reference(b_style: &str) -> Vec<u8> {
+        thread_state_engine(b_style).surface().to_vec()
+    }
+
+    /// AETHERENGINETHREADSTATEISOLATION (SR1198): `src` run in the thread's page (the engine that loaded last, while
+    /// AETHER-JS-PAGE-PER-ENGINE is owed), then the tick that restyles and a frame.
+    fn thread_state_script(e: &mut crate::AetherEngine, src: &str) {
+        e.js_engine.as_mut().unwrap().eval_string(src).unwrap();
+        e.tick();
+        e.render_frame();
+    }
+
+    /// AETHERENGINETHREADSTATEISOLATION (SR1198): a relayout (the engine's scoped restyle) and a frame.
+    fn thread_state_restyled(e: &mut crate::AetherEngine) {
+        e.relayout();
+        e.render_frame();
+    }
+
+    /// AETHERENGINETHREADSTATEISOLATION (SR1198): the pixels of `e`'s surface that differ from `want`.
+    fn thread_state_diff(e: &crate::AetherEngine, want: &[u8]) -> usize {
+        e.surface().chunks(4).zip(want.chunks(4)).filter(|(a, b)| a[..3] != b[..3]).count()
+    }
+
+    const THREAD_STATE_ROUND: &str = "document.getElementById('b').style.borderRadius = '20px'";
+
+    const THREAD_STATE_CLASS: &str = "document.getElementById('b').className = 'r'";
+
+    /// AETHERENGINETHREADSTATEISOLATION (SR1198): A rounds `#b` by script (the `.r` class of the page's sheet); engine B
+    /// loads the same page; A restyles: A still matches the rounded fresh load (armed: B's load recorded its square `#b`
+    /// in the one thread-wide style cache and A's scoped restyle reused it).
+    #[test]
+    fn engine_thread_state_isolation_other_engine_load_keeps_style() {
+        let round = thread_state_reference("border-radius:20px");
+        let mut a = thread_state_engine("");
+        thread_state_script(&mut a, THREAD_STATE_CLASS);
+        assert_eq!(thread_state_diff(&a, &round), 0, "A's class write painted the rounded #b");
+        let _b = thread_state_engine("");
+        thread_state_restyled(&mut a);
+        assert_eq!(imgalt_px(&a, 21, 21), (255, 255, 255), "A's #b keeps its rounded corner after B's load (armed: red)");
+        assert_eq!(thread_state_diff(&a, &round), 0, "A matches the rounded fresh load after B's load (armed: the corners differ)");
+    }
+
+    /// AETHERENGINETHREADSTATEISOLATION (SR1198) probe: the same with an inline `style` write (measured not stale at the
+    /// cut: the build-time inline-style pass sets the radius on A's boxes whatever the cache holds).
+    #[test]
+    fn engine_thread_state_isolation_inline_write_probe() {
+        let round = thread_state_reference("border-radius:20px");
+        let mut a = thread_state_engine("");
+        thread_state_script(&mut a, THREAD_STATE_ROUND);
+        assert_eq!(thread_state_diff(&a, &round), 0, "A's write painted the rounded #b");
+        let _b = thread_state_engine("");
+        thread_state_restyled(&mut a);
+        assert_eq!(imgalt_px(&a, 21, 21), (255, 255, 255), "A's #b keeps its rounded corner after B's load (armed: red)");
+        assert_eq!(thread_state_diff(&a, &round), 0, "A matches the rounded fresh load after B's load (armed: the corners differ)");
+    }
+
+    /// AETHERENGINETHREADSTATEISOLATION (SR1198): A and B load the same page; B rounds `#b` by script; A restyles: A still
+    /// matches the square fresh load (armed: A's scoped restyle reused B's rounded `#b`).
+    #[test]
+    fn engine_thread_state_isolation_other_engine_write_leaves_style() {
+        let plain = thread_state_reference("");
+        let round = thread_state_reference("border-radius:20px");
+        let mut a = thread_state_engine("");
+        let mut b = thread_state_engine("");
+        thread_state_script(&mut b, THREAD_STATE_ROUND);
+        assert_eq!(thread_state_diff(&b, &round), 0, "B's write painted the rounded #b");
+        thread_state_restyled(&mut a);
+        assert_eq!(imgalt_px(&a, 21, 21), (255, 0, 0), "A's #b stays square after B's write (armed: white)");
+        assert_eq!(thread_state_diff(&a, &plain), 0, "A matches the square fresh load (armed: the corners differ)");
+    }
+
+    /// AETHERENGINETHREADSTATEISOLATION (SR1198): the page's `#p` sets `cursor: pointer`; its iframe's document sets
+    /// `cursor: wait` everywhere; after a frame (the iframe's cascade) the cursor over `#p` is still `pointer` (armed:
+    /// the iframe's cascade replaced the one thread-wide cursor table).
+    #[test]
+    fn engine_thread_state_isolation_iframe_cascade_keeps_parent_cursor() {
+        let frame = r#"<!doctype html><html><body style="margin:0;cursor:wait"><div style="cursor:wait;height:50px">x</div><div style="cursor:wait;height:50px">y</div></body></html>"#;
+        let body = format!(r#"<div id="p" style="cursor:pointer;height:50px"></div><iframe style="display:block;width:300px;height:100px;border:0" srcdoc='{frame}'></iframe>"#);
+        let mut a = damage_rects_engine(&body);
+        a.tick();
+        a.render_frame();
+        let doc = a.document.clone().expect("a document");
+        let iframe = doc.select("iframe").ok().and_then(|mut s| s.next()).map(|m| m.as_node().clone()).expect("the iframe");
+        assert!(crate::frames::child_surface(&iframe).is_some(), "the iframe's document was cascaded and painted");
+        let p = doc.select("#p").ok().and_then(|mut s| s.next()).map(|m| m.as_node().clone()).expect("#p");
+        assert_eq!(crate::css::cursor_for(&p, false), "pointer", "the page's cursor over #p survives the iframe's cascade (armed)");
+    }
+
+    /// AETHERENGINETHREADSTATEISOLATION (SR1198): a dropped engine's document dies (nothing on the thread keeps its arena)
+    /// and `layout::doc_key`'s sweep takes its entries: with A alone the stores hold `one`; B's load adds one document
+    /// to the style cache, the cursor table and the box cascades; A dropped, B's next restyle leaves `one` again.
+    #[test]
+    fn engine_thread_state_isolation_dropped_engine_swept() {
+        let mut a = thread_state_engine("");
+        thread_state_restyled(&mut a);
+        let one = crate::css::thread_state_docs();
+        let mut b = thread_state_engine("");
+        thread_state_restyled(&mut b);
+        let two = crate::css::thread_state_docs();
+        for k in 1..4 {
+            assert_eq!(two[k], one[k] + 1, "store {k} holds B's document beside A's: {one:?} -> {two:?}");
+        }
+        let w = std::rc::Rc::downgrade(a.document.as_ref().expect("a document").arena());
+        drop(a);
+        thread_state_restyled(&mut b);
+        assert_eq!(w.strong_count(), 0, "the dropped engine's arena died");
+        assert_eq!(crate::css::thread_state_docs(), one, "A's entries are swept: the single-engine count again");
+    }
+
+    /// AETHERENGINETHREADSTATEISOLATION (SR1198): three engines on one thread, each restyled in turn, each matching its own
+    /// fresh load (built first): A `.r` (20), B `.r5`, C plain, then C `.r30`, then A and B again (armed: every restyle
+    /// reused the last-loaded engine's cascade; no nested store borrow either: `doc_key`'s sweep runs before each borrow).
+    #[test]
+    fn engine_thread_state_isolation_three_engines_interleaved() {
+        let plain = thread_state_reference("");
+        let r20 = thread_state_reference("border-radius:20px");
+        let r5 = thread_state_reference("border-radius:5px");
+        let r30 = thread_state_reference("border-radius:30px");
+        let class = |c: &str| format!("document.getElementById('b').className = '{c}'");
+        let check = |e: &mut crate::AetherEngine, want: &[u8], what: &str| {
+            thread_state_restyled(e);
+            assert_eq!(thread_state_diff(e, want), 0, "{what} matches its own fresh load");
+        };
+        let mut a = thread_state_engine("");
+        thread_state_script(&mut a, &class("r"));
+        let mut b = thread_state_engine("");
+        thread_state_script(&mut b, &class("r5"));
+        let mut c = thread_state_engine("");
+        check(&mut a, &r20, "A (.r) after C's load");
+        check(&mut b, &r5, "B (.r5) after C's load");
+        check(&mut c, &plain, "C (plain)");
+        thread_state_script(&mut c, &class("r30"));
+        assert_eq!(thread_state_diff(&c, &r30), 0, "C's .r30 write painted");
+        check(&mut a, &r20, "A (.r) after C's write");
+        check(&mut b, &r5, "B (.r5) after C's write");
+        check(&mut c, &r30, "C (.r30)");
+    }
+
+    /// AETHERENGINETHREADSTATEISOLATION (SR1198): after the iframe's cascade the page's own next script write still restyles
+    /// scoped (the frame document's entries are its own: the page's change log and style cache are untouched).
+    #[test]
+    fn engine_thread_state_isolation_iframe_cascade_keeps_parent_scope() {
+        crate::perf::set_scoped(true);
+        let frame = r#"<!doctype html><html><body style="margin:0"><div style="height:50px">x</div></body></html>"#;
+        let body = format!(r#"<div id="p" style="height:50px"></div><iframe style="display:block;width:300px;height:100px;border:0" srcdoc='{frame}'></iframe>"#);
+        let mut a = damage_rects_engine(&body);
+        a.tick();
+        a.render_frame();
+        crate::perf::reset();
+        thread_state_script(&mut a, "document.getElementById('p').className = 'q'");
+        let c = crate::perf::counters();
+        assert_eq!((c.scoped_restyles, c.whole_restyles), (1, 0), "the page's restyle after the frame cascade is scoped: {c:?}");
+    }
+
+    /// AETHERENGINETHREADSTATEISOLATION (SR1198): ONE engine: three class writes, each one scoped restyle and no whole one
+    /// (the single-engine scoped-restyle counters the doc key leaves where they were).
+    #[test]
+    fn engine_thread_state_isolation_single_engine_counters() {
+        crate::perf::set_scoped(true);
+        let mut a = thread_state_engine("");
+        crate::perf::reset();
+        for c in ["r", "", "r"] {
+            thread_state_script(&mut a, &format!("document.getElementById('b').className = '{c}'"));
+        }
+        let c = crate::perf::counters();
+        assert_eq!((c.scoped_restyles, c.whole_restyles), (3, 0), "three scoped restyles: {c:?}");
+    }
+
+    // ---- AETHERSCROLLDAMAGEUNSTUCKEXACT (LEDGER SR1162): a sticky holder damages only what the scroll blit got wrong (named tail block) ----
+
+    /// AETHERSCROLLDAMAGEUNSTUCKEXACT (SR1162): a 400x600 page of `body` (margin 0): a 100px lead, then ten 800px sections,
+    /// each opening with a 40px `position: sticky; top: 0` header (`hdr` appended to its style, `child` inside it) over
+    /// seven coloured 100px rows (header i's flow y is 100 + 800 i; it sticks from scroll 100 + 800 i until its section's
+    /// bottom pushes it). The paint index is armed by one first frame (`perf::scoped()`, the host default).
+    fn unstuck_exact_body(hdr: &str, child: &str) -> String {
+        let mut body = String::from(r#"<div style="height:100px;background-color:rgb(240, 240, 240)"></div>"#);
+        for i in 0..10 {
+            body.push_str(&format!(
+                r#"<section style="height:800px;background-color:rgb({}, {}, 200)"><div style="position:sticky;top:0;height:40px;background-color:rgb({}, 60, {});{hdr}">{child}</div>"#,
+                (i * 53) % 256, (i * 29) % 256, (i * 71) % 256, 255 - (i * 23) % 256
+            ));
+            for k in 0..7 {
+                body.push_str(&format!(r#"<div style="height:100px;background-color:rgb({}, {}, {})"></div>"#, (i * 31 + k * 17) % 256, (k * 47) % 256, (i * 13 + k * 89) % 256));
+            }
+            body.push_str("</section>");
+        }
+        body
+    }
+
+    fn unstuck_exact_engine(body: &str) -> crate::AetherEngine {
+        let html = format!(r#"<!doctype html><html><body style="margin:0">{body}</body></html>"#);
+        let mut e = crate::AetherEngine::new();
+        e.handle_event(crate::api::events::Event::Resize(400, 600));
+        e.load_html("https://example.com/", &html, true);
+        e.render_frame();
+        e
+    }
+
+    /// AETHERSCROLLDAMAGEUNSTUCKEXACT (SR1162): `e` scrolled by `dy` to `at` and repainted from its blit and damage equals
+    /// a control engine scrolled to `at` and repainted whole, byte for byte.
+    fn unstuck_exact_matches_full(e: &mut crate::AetherEngine, body: &str, at: f64) {
+        e.render_frame();
+        let mut c = unstuck_exact_engine(body);
+        c.handle_event(crate::api::events::Event::Scroll(0.0, at));
+        c.damage_rects.push((0, 0, 400, 600));
+        c.render_frame();
+        assert_eq!(e.scroll_y, at, "scrolled to {at}");
+        assert!(e.surface() == c.surface(), "scroll to {at}: the blitted frame equals a full repaint");
+    }
+
+    /// AETHERSCROLLDAMAGEUNSTUCKEXACT (SR1162): 0 -> 10, no header stuck at either scroll: the damage is the exposed strip
+    /// alone (armed: SR1139 added header 0's hull (0, 88, 400, 54)), and the frame equals a full repaint.
+    #[test]
+    fn scroll_damage_unstuck_exact_none_stuck() {
+        let body = unstuck_exact_body("", "");
+        let mut e = unstuck_exact_engine(&body);
+        e.handle_event(crate::api::events::Event::Scroll(0.0, 10.0));
+        assert_eq!(e.damage_rects, vec![(0, 590, 400, 10)], "the strip alone: every unstuck header moved with the blit (armed)");
+        unstuck_exact_matches_full(&mut e, &body, 10.0);
+    }
+
+    /// AETHERSCROLLDAMAGEUNSTUCKEXACT (SR1162): 895 -> 905, header 2 (flow y 900) sticks: the damage is the strip and ONE
+    /// hull of header 2's ghost (screen -7..37) and its new place (-2..42), clipped (0, 0, 400, 42); header 1 (held at its
+    /// section's bottom, page y 860 at both scrolls) adds nothing (armed: SR1139's hull of header 2 reached row 47).
+    #[test]
+    fn scroll_damage_unstuck_exact_becomes_stuck() {
+        let body = unstuck_exact_body("", "");
+        let mut e = unstuck_exact_engine(&body);
+        e.handle_event(crate::api::events::Event::Scroll(0.0, 895.0));
+        e.render_frame();
+        e.handle_event(crate::api::events::Event::Scroll(0.0, 10.0));
+        assert_eq!(e.damage_rects, vec![(0, 590, 400, 10), (0, 0, 400, 42)], "the strip and header 2's ghost and new place (armed)");
+        unstuck_exact_matches_full(&mut e, &body, 905.0);
+    }
+
+    /// AETHERSCROLLDAMAGEUNSTUCKEXACT (SR1162): 910 -> 920, header 2 stuck at both ends: its rect (-2..42) and the strip
+    /// the blit dragged it to (-12..32): (0, 0, 400, 42), today's cost for that one box; the frame equals a full repaint.
+    #[test]
+    fn scroll_damage_unstuck_exact_stuck_both() {
+        let body = unstuck_exact_body("", "");
+        let mut e = unstuck_exact_engine(&body);
+        e.handle_event(crate::api::events::Event::Scroll(0.0, 910.0));
+        e.render_frame();
+        e.handle_event(crate::api::events::Event::Scroll(0.0, 10.0));
+        assert_eq!(e.damage_rects, vec![(0, 590, 400, 10), (0, 0, 400, 42)], "the strip and header 2's rect with its dragged ghost");
+        unstuck_exact_matches_full(&mut e, &body, 920.0);
+    }
+
+    /// AETHERSCROLLDAMAGEUNSTUCKEXACT (SR1162): a translucent stuck header with a 70px child overflowing it: 910 -> 920
+    /// damages down to the child's ink (row 72), and the frame equals a full repaint (SR1139's pins hold).
+    #[test]
+    fn scroll_damage_unstuck_exact_translucent_overflow() {
+        let body = unstuck_exact_body(
+            "background-color:rgba(0, 0, 255, 0.5)",
+            r#"<div style="width:50px;height:70px;background-color:rgb(255, 0, 255)"></div>"#,
+        );
+        let mut e = unstuck_exact_engine(&body);
+        e.handle_event(crate::api::events::Event::Scroll(0.0, 910.0));
+        e.render_frame();
+        e.handle_event(crate::api::events::Event::Scroll(0.0, 10.0));
+        assert!(!e.damage_rects.contains(&(0, 0, 400, 600)), "the blit is kept");
+        assert!(e.damage_rects.iter().any(|r| r.1 == 0 && r.1 + r.3 >= 72), "the damage holds the overflowing child ({:?})", e.damage_rects);
+        unstuck_exact_matches_full(&mut e, &body, 920.0);
+    }
+
+    /// AETHERSCROLLDAMAGEUNSTUCKEXACT (SR1162): SR1152's panel (`#h` sticky inside a 200px `overflow: auto` panel), the
+    /// panel scrolled 300 so `#h` holds at its top, then a +10 PAGE scroll with the pointer below the panel: the panel and
+    /// its stuck header moved with the blit (the scrollport does not depend on the viewport scroll), so the damage is the
+    /// strip alone; against a control scrolled the same way and repainted whole only the panel's scrollbar column differs.
+    #[test]
+    fn scroll_damage_unstuck_exact_nested_scroller() {
+        let page = |e: &mut crate::AetherEngine| {
+            sticky_nested_scroller_wheel(e, 300.0);
+            e.handle_event(crate::api::events::Event::MouseMove(10.0, 280.0));
+        };
+        let mut e = sticky_nested_scroller_panel();
+        page(&mut e);
+        e.handle_event(crate::api::events::Event::Scroll(0.0, 10.0));
+        assert_eq!(e.damage_rects, vec![(0, 290, 400, 10)], "the strip alone: the stuck header rode the panel");
+        e.render_frame();
+        let mut c = sticky_nested_scroller_panel();
+        page(&mut c);
+        c.handle_event(crate::api::events::Event::Scroll(0.0, 10.0));
+        c.damage_rects.push((0, 0, 400, 300));
+        c.render_frame();
+        assert_eq!(e.scroll_y, 10.0, "the page scrolled");
+        // Owed AETHER-SCROLL-BLIT-NESTED-SCROLLER-PIXELS (trunk's, measured with SR1162's line disabled: the same pixels):
+        // the blitted frame differs from the full repaint ONLY in the panel's scrollbar column (thumb vs track rows).
+        let (a, b) = (e.surface(), c.surface());
+        let diff: Vec<(usize, usize)> = (0..300usize).flat_map(|y| (0..400usize).map(move |x| (x, y))).filter(|&(x, y)| { let i = (y * 400 + x) * 4; a[i..i + 3] != b[i..i + 3] }).collect();
+        let bb = diff.iter().fold((usize::MAX, usize::MAX, 0, 0), |m, &(x, y)| (m.0.min(x), m.1.min(y), m.2.max(x), m.3.max(y)));
+        assert_eq!((diff.len(), bb), (0, (usize::MAX, usize::MAX, 0, 0)), "0 px differ: the scrollbar-column mismatch was SR1163's (AETHER-SCROLL-BLIT-NESTED-SCROLLER-PIXELS BUILT), flipped at the fold");
+    }
+
+    // ---- AETHERRTLFIELDCARET (LEDGER SR1202): ONE x-mapping for a single-line field's caret / selection / click (named tail block) ----
+
+    /// AETHERRTLFIELDCARET (SR1202): 200px single-line fields 12px apart on an ltr page: a `dir=rtl` Hebrew value, a dir=auto
+    /// Hebrew value, an ltr Latin value, an rtl password and an rtl mixed value.
+    fn rtl_field_engine() -> crate::AetherEngine {
+        let html = "<!doctype html><html><head><style>body{margin:0;font:16px serif} input{display:block;margin:0 0 12px 0;width:200px}</style></head><body>
+            <input id=\"rl\" dir=\"rtl\" value=\"שלום\">
+            <input id=\"au\" dir=\"auto\" value=\"שלום\">
+            <input id=\"lt\" value=\"hello\">
+            <input id=\"pw\" type=\"password\" dir=\"rtl\" value=\"שלום\">
+            <input id=\"mx\" dir=\"rtl\" value=\"abc שלום\">
+        </body></html>";
+        let mut engine = crate::AetherEngine::new();
+        engine.handle_event(crate::api::events::Event::Resize(600, 600));
+        engine.load_html("https://example.com/", html, true);
+        engine.render_frame();
+        engine
+    }
+
+    /// AETHERRTLFIELDCARET (SR1202): focus field `id` with caret / anchor and the caret phase `on`, repaint, and return a copy
+    /// of the surface.
+    fn rtl_field_paint(e: &mut crate::AetherEngine, id: &str, caret: usize, anchor: usize, on: bool) -> Vec<u8> {
+        let n = dom_by_id(e, id);
+        e.set_focus(Some(n.clone()));
+        e.edit = forms::edit::EditState { caret, anchor };
+        e.caret_on = on;
+        e.damage_node(&n);
+        e.render_frame();
+        e.surface().to_vec()
+    }
+
+    /// AETHERRTLFIELDCARET (SR1202): the columns of field `id`'s border box (rows 3px inside it) where two surfaces differ.
+    fn rtl_field_diff_cols(e: &mut crate::AetherEngine, id: &str, a: &[u8], b: &[u8]) -> Vec<usize> {
+        let (l, t, w, h) = imgalt_rect(e, id);
+        let sw = e.width as usize;
+        let (x0, x1, y0, y1) = (l as usize, (l + w) as usize, (t + 3.0) as usize, (t + h - 3.0) as usize);
+        (x0..x1).filter(|&x| (y0..y1).any(|y| { let i = (y * sw + x) * 4; a.get(i..i + 3) != b.get(i..i + 3) })).collect()
+    }
+
+    /// AETHERRTLFIELDCARET (SR1202): (leftmost, rightmost) ink column of field `id`'s inside (4px in from its border box),
+    /// painted unfocused-looking (caret off, no selection).
+    fn rtl_field_ink_span(e: &mut crate::AetherEngine, id: &str) -> (usize, usize) {
+        let _ = rtl_field_paint(e, id, 0, 0, false);
+        let (l, t, w, h) = imgalt_rect(e, id);
+        let (x0, x1, y0, y1) = ((l + 4.0) as usize, (l + w - 4.0) as usize, (t + 3.0) as usize, (t + h - 3.0) as usize);
+        let cols: Vec<usize> = (x0..x1).filter(|&x| imgalt_ink(e, x, x + 1, y0, y1) > 0).collect();
+        (*cols.first().expect("ink"), *cols.last().expect("ink"))
+    }
+
+    /// AETHERRTLFIELDCARET (SR1202): the caret column of field `id` at byte `caret` (the diff of the caret's two phases).
+    fn rtl_field_caret_col(e: &mut crate::AetherEngine, id: &str, caret: usize) -> usize {
+        let on = rtl_field_paint(e, id, caret, caret, true);
+        let off = rtl_field_paint(e, id, caret, caret, false);
+        let cols = rtl_field_diff_cols(e, id, &on, &off);
+        assert!(!cols.is_empty(), "#{id}: a caret painted at {caret}");
+        cols[0]
+    }
+
+    /// AETHERRTLFIELDCARET (SR1202): a click at viewport (`x`, the field's middle row) and the caret it placed.
+    fn rtl_field_click(e: &mut crate::AetherEngine, id: &str, x: f64) -> usize {
+        let (_, t, _, h) = imgalt_rect(e, id);
+        let y = t + h / 2.0;
+        e.handle_event(crate::api::events::Event::MouseDown(x, y));
+        e.handle_event(crate::api::events::Event::MouseUp(x, y));
+        e.edit.caret
+    }
+
+    /// AETHERRTLFIELDCARET (SR1202): the Advancer field `id` paints with.
+    fn rtl_field_adv(e: &crate::AetherEngine, id: &str) -> crate::fonts::lines::Advancer {
+        e.control_advancer(&dom_by_id(e, id)).expect("advancer")
+    }
+
+    /// AETHERRTLFIELDCARET (SR1202): `<input dir=rtl value="שלום">` focused, caret at the END: the caret column sits at the
+    /// LEFT end of the ink (armed: it was the logical prefix width from the run's left, right of the ink).
+    #[test]
+    fn rtl_field_caret_end_left_of_ink() {
+        let mut e = rtl_field_engine();
+        let (il, ir) = rtl_field_ink_span(&mut e, "rl");
+        let c = rtl_field_caret_col(&mut e, "rl", "שלום".len());
+        assert!(c <= il + 1, "caret at the end sits at the ink's left end: caret {c}, ink {il}..{ir}");
+    }
+
+    /// AETHERRTLFIELDCARET (SR1202): caret at 0 in the rtl field sits at the RIGHT end of the ink (armed: it was at the
+    /// run's left).
+    #[test]
+    fn rtl_field_caret_zero_right_edge() {
+        let mut e = rtl_field_engine();
+        let (il, ir) = rtl_field_ink_span(&mut e, "rl");
+        let c = rtl_field_caret_col(&mut e, "rl", 0);
+        assert!(c + 1 >= ir, "caret at 0 sits at the ink's right end: caret {c}, ink {il}..{ir}");
+    }
+
+    /// AETHERRTLFIELDCARET (SR1202): click-to-caret inverts the same mapping: a click just inside the ink's right end
+    /// places the caret at 0, one just inside its left end at the end (armed x2: the click mapped x from the left).
+    #[test]
+    fn rtl_field_caret_click_maps() {
+        let mut e = rtl_field_engine();
+        let (il, ir) = rtl_field_ink_span(&mut e, "rl");
+        assert_eq!(rtl_field_click(&mut e, "rl", ir as f64), 0, "near the right end -> 0");
+        assert_eq!(rtl_field_click(&mut e, "rl", il as f64), "שלום".len(), "near the left end -> the end");
+    }
+
+    /// AETHERRTLFIELDCARET (SR1202): a selection of the first two characters highlights the RIGHT part of the ink, not the
+    /// left (armed: the rect ran from the run's left / was empty once mirrored).
+    #[test]
+    fn rtl_field_caret_selection_right_part() {
+        let mut e = rtl_field_engine();
+        let (il, ir) = rtl_field_ink_span(&mut e, "rl");
+        let plain = rtl_field_paint(&mut e, "rl", 0, 0, false);
+        let sel = rtl_field_paint(&mut e, "rl", "של".len(), 0, false);
+        let cols = rtl_field_diff_cols(&mut e, "rl", &plain, &sel);
+        assert!(!cols.is_empty(), "a highlight painted");
+        let (s0, s1) = (cols[0], *cols.last().unwrap());
+        assert!(s1 + 2 >= ir && s0 > il + 3, "the highlight covers the right part of the ink: {s0}..{s1}, ink {il}..{ir}");
+    }
+
+    /// AETHERRTLFIELDCARET (SR1202): a dir=auto Hebrew field (rtl after SR1199) maps the same: caret at the end left of the
+    /// ink, a click near the right end -> 0 (armed).
+    #[test]
+    fn rtl_field_caret_dir_auto_same() {
+        let mut e = rtl_field_engine();
+        let (il, ir) = rtl_field_ink_span(&mut e, "au");
+        let c = rtl_field_caret_col(&mut e, "au", "שלום".len());
+        assert!(c <= il + 1, "caret at the end at the ink's left end: caret {c}, ink {il}..{ir}");
+        assert_eq!(rtl_field_click(&mut e, "au", ir as f64), 0);
+    }
+
+    /// AETHERRTLFIELDCARET (SR1202): an ltr field is unchanged by construction (pin): `field_x` is bit-for-bit the run pen
+    /// plus the prefix width, the selection is the one span between those two carets, the inverse picks what the old loop
+    /// picked; and on screen the caret at the end sits right of the ink and a selection of "he" highlights its left part.
+    #[test]
+    fn rtl_field_caret_ltr_unchanged() {
+        let mut e = rtl_field_engine();
+        let adv = rtl_field_adv(&e, "lt");
+        let s = "hello";
+        for i in 0..=s.len() {
+            assert_eq!(render::field_x(&adv, s, false, i, 7.5).to_bits(), (7.5 + adv.str(&s[..i])).to_bits(), "x at {i}");
+        }
+        assert_eq!(render::field_sel_spans(&adv, s, false, 1, 3, 7.5), vec![(7.5 + adv.str("h"), 7.5 + adv.str("hel"))]);
+        for x in [0.0f32, 3.0, 11.0, 20.0, 29.0, 100.0] {
+            let mut best = (f32::INFINITY, s.len());
+            for b in 0..=s.len() {
+                let d = (adv.str(&s[..b]) - x).abs();
+                if d < best.0 {
+                    best = (d, b);
+                }
+            }
+            assert_eq!(render::field_caret_at(&adv, s, false, x, 0.0), best.1, "click at {x}");
+        }
+        let (il, ir) = rtl_field_ink_span(&mut e, "lt");
+        let c = rtl_field_caret_col(&mut e, "lt", s.len());
+        assert!(c + 1 >= ir, "ltr caret at the end right of the ink: caret {c}, ink {il}..{ir}");
+        let plain = rtl_field_paint(&mut e, "lt", 0, 0, false);
+        let sel = rtl_field_paint(&mut e, "lt", 2, 0, false);
+        let cols = rtl_field_diff_cols(&mut e, "lt", &plain, &sel);
+        assert!(!cols.is_empty() && cols[0] <= il + 1 && *cols.last().unwrap() < ir, "ltr highlight on the left part: {cols:?}, ink {il}..{ir}");
+    }
+
+    /// AETHERRTLFIELDCARET (SR1202): the forward map and its inverse agree: for every grapheme boundary of a pure-rtl value
+    /// `field_caret_at(field_x(i)) == i` and x falls strictly as i grows; for the mixed `abc שלום` in an rtl field every
+    /// boundary round-trips except 3 (the bidi run boundary after `abc`, whose caret shares the x of 0: the downstream
+    /// space's leading edge; AETHER-RTL-FIELD-CARET-AFFINITY owed), and x rises inside the Latin run, falls in the Hebrew one.
+    #[test]
+    fn rtl_field_caret_round_trip() {
+        let e = rtl_field_engine();
+        let adv = rtl_field_adv(&e, "rl");
+        let he = "שלום";
+        let bounds = |s: &str| font_core::grapheme::clusters(s).into_iter().map(|(a, _)| a).chain(std::iter::once(s.len())).collect::<Vec<_>>();
+        let xs: Vec<f32> = bounds(he).iter().map(|&i| render::field_x(&adv, he, false, i, 0.0)).collect();
+        for (k, &i) in bounds(he).iter().enumerate() {
+            assert_eq!(render::field_caret_at(&adv, he, false, xs[k], 0.0), i, "pure rtl round trip at {i}: {xs:?}");
+            if k > 0 {
+                assert!(xs[k] < xs[k - 1], "rtl x falls: {xs:?}");
+            }
+        }
+        assert!(xs[0] > 0.0 && xs[xs.len() - 1].abs() < 0.01, "0 at the right end, the end at the pen: {xs:?}");
+        let adv = rtl_field_adv(&e, "mx");
+        let mx = "abc שלום";
+        let x = |i: usize| render::field_x(&adv, mx, false, i, 0.0);
+        for i in bounds(mx) {
+            if i == 3 {
+                continue;
+            }
+            assert_eq!(render::field_caret_at(&adv, mx, false, x(i), 0.0), i, "mixed round trip at {i}");
+        }
+        assert!(x(1) > x(0) && x(2) > x(1), "ltr run rises");
+        let h = mx.find('ש').unwrap();
+        assert!(x(h + 2) < x(h) && x(h + 4) < x(h + 2), "rtl run falls");
+    }
+
+    /// AETHERRTLFIELDCARET (SR1202): a password field maps over its bullets, never the real text: every caret x of the rtl
+    /// password `שלום` is the caret x of `••••` at the same character, and the click round-trips on it.
+    #[test]
+    fn rtl_field_caret_password_bullets() {
+        let e = rtl_field_engine();
+        let adv = rtl_field_adv(&e, "pw");
+        let real = "שלום";
+        let dots = "\u{2022}".repeat(4);
+        for (k, (i, _)) in real.char_indices().chain(std::iter::once((real.len(), ' '))).enumerate() {
+            let xp = render::field_x(&adv, real, true, i, 0.0);
+            assert_eq!(xp.to_bits(), render::field_x(&adv, &dots, false, k * 3, 0.0).to_bits(), "bullet x at char {k}");
+            assert_eq!(render::field_caret_at(&adv, real, true, xp, 0.0), i, "password round trip at {i}");
+        }
     }
 
     // ---- AETHERBIDIPLAINTEXTPERLINESHAPE (LEDGER SR1205): a plaintext paragraph's glyph runs are ordered by its own direction (named tail block) ----

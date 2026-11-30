@@ -3141,7 +3141,7 @@ fn frame_walk(
                                 } else {
                                     content_y
                                 };
-                                let left = if tag == "select" { content_x + 4.0 } else if is_field && inherited.rtl && text_w <= content_w { content_x + content_w - text_w } else { content_x }; // AETHERDIRAUTOINPUTVALUE (SR1199): an rtl field's value / placeholder starts at the right edge
+                                let left = if tag == "select" { content_x + 4.0 } else if is_field { field_run_left(inherited.rtl, text_w, content_x, content_w) } else { content_x }; // AETHERDIRAUTOINPUTVALUE (SR1199): an rtl field's value / placeholder starts at the right edge
                                 (left, ty, f32::MAX)
                             };
                             if is_field {
@@ -3151,12 +3151,11 @@ fn frame_walk(
                                 let real = if is_placeholder { String::new() } else { crate::forms::control_value(dom_node) };
                                 let x_at = |i: usize| -> f32 {
                                     let i = i.min(real.len());
-                                    let prefix = if password { "\u{2022}".repeat(real[..i].chars().count()) } else { real[..i].to_string() };
-                                    tx + adv.str(&prefix)
+                                    field_x(&adv, &real, password, i, tx)
                                 };
                                 if let Some(f) = focus.as_ref().filter(|f| f.caret != f.anchor && !is_placeholder) {
                                     let (a, b) = (f.caret.min(f.anchor), f.caret.max(f.anchor));
-                                    fill_rect(x_at(a), ty, x_at(b), ty + lh, SELECTION_BG, SELECTION_ALPHA, surface, width, height, damage_rects, clip);
+                                    for (x0, x1) in field_sel_spans(&adv, &real, password, a, b, tx) { fill_rect(x0, ty, x1, ty + lh, SELECTION_BG, SELECTION_ALPHA, surface, width, height, damage_rects, clip); }
                                 }
                                 if !value.is_empty() {
                                     let mode = crate::fonts::lines::TextMode { white_space: 2, ..Default::default() };
@@ -5031,6 +5030,192 @@ fn filter_ink_close(bounded: bool, filter: Option<&str>, cx: &layout_core::effec
             }
         }
     });
+}
+
+// ---- AETHERSCROLLDAMAGEUNSTUCKEXACT (LEDGER SR1162): a sticky holder damages only what the scroll blit got wrong (named tail block) ----
+
+/// AETHERSCROLLDAMAGEUNSTUCKEXACT (SR1162): the damage a blitted scroll from `old_sy` to `new_sy` owes the sticky holder
+/// `id`, whose last-frame subtree ink the blit moved to `ghost`. The index recorded the walk origin the painter handed
+/// the box (`BoxSnap::abs`); `placed_origin` (the painter's own fn, its sticky arm and `sticky_scrollport` included)
+/// places the box from it at both scrolls. The blit moved the box with the flow, so its new screen place is the ghost
+/// moved by the change of its placed origin: none (unstuck at both: zero hold, or held at the same page place) owes no
+/// damage; else the ghost and the ghost moved by it, one hull when they meet. None — the caller keeps SR1139's hull —
+/// when `snap` is not the frame at (`sx`, `old_sy`) and this size (a horizontal scroll included), the box was not on
+/// it, or a fixed / sticky ancestor moves its walk origin with the scroll (owed AETHER-STICKY-OUTER-HOLD).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn sticky_blit_damage(
+    layout: &LayoutTree,
+    snap: &FrameSnap,
+    id: NodeId,
+    ghost: Ink,
+    width: u32,
+    height: u32,
+    sx: i32,
+    old_sy: i32,
+    new_sy: i32,
+) -> Option<Vec<Ink>> {
+    if snap.scroll != (sx, old_sy) || snap.size != (width, height) {
+        return None;
+    }
+    let b = snap.boxes.get(&id)?;
+    let lb = b.layout.as_ref()?;
+    let mut up = layout.taffy.parent(id);
+    while let Some(a) = up {
+        if matches!(layout.paint_map.get(&a).and_then(|p| p.position_kind), Some(3 | 4)) {
+            return None;
+        }
+        up = layout.taffy.parent(a);
+    }
+    let old = placed_origin(layout, id, b.abs.0, b.abs.1, lb, width, height, sx, old_sy);
+    let new = placed_origin(layout, id, b.abs.0, b.abs.1, lb, width, height, sx, new_sy);
+    let (dx, dy) = (new.0 - old.0, new.1 - old.1);
+    if dx == 0.0 && dy == 0.0 {
+        return Some(Vec::new());
+    }
+    let moved = (ghost.0 + dx, ghost.1 + dy, ghost.2 + dx, ghost.3 + dy);
+    if moved.0 < ghost.2 && ghost.0 < moved.2 && moved.1 < ghost.3 && ghost.1 < moved.3 {
+        Some(vec![ink_union(ghost, moved)])
+    } else {
+        Some(vec![ghost, moved])
+    }
+}
+
+// ---- AETHERRTLFIELDCARET (LEDGER SR1202): ONE x-mapping for a single-line field's caret / selection / click (named tail block) ----
+
+/// AETHERRTLFIELDCARET (SR1202): the run a single-line field paints for its value `real`: one bullet per character for a
+/// password (the caret, the selection and the click map over the bullets, never over the real text), else the value.
+fn field_run(real: &str, password: bool) -> String {
+    if password { "\u{2022}".repeat(real.chars().count()) } else { real.to_string() }
+}
+
+/// AETHERRTLFIELDCARET (SR1202): the byte of [`field_run`] that real byte `i` (clamped) maps to.
+fn field_run_byte(real: &str, password: bool, i: usize) -> usize {
+    let i = i.min(real.len());
+    if password { real[..i].chars().count() * '\u{2022}'.len_utf8() } else { i }
+}
+
+/// AETHERRTLFIELDCARET (SR1202): where a single-line field's run starts, SR1199's rule lifted: an rtl field whose run
+/// (`run_w` wide) fits starts at the content box's right edge, every other run at its left (there is no field scroll).
+pub(crate) fn field_run_left(rtl: bool, run_w: f32, content_x: f32, content_w: f32) -> f32 {
+    if rtl && run_w <= content_w { content_x + content_w - run_w } else { content_x }
+}
+
+/// AETHERRTLFIELDCARET (SR1202): the x of the caret before byte `i` of a single-line field's value `real`, its run painted
+/// with the pen at `tx`. Ltr: `tx` plus the logical prefix's width, exactly as before. Rtl: from the painter's own
+/// placement (`Advancer::place`, visual order) and the run's resolved bidi levels: the LEADING edge of the cluster holding
+/// the first character at or after `i` (an rtl character's right edge, an ltr one's left edge); at the end, the trailing
+/// edge of the last character. At a bidi run boundary the downstream character's edge wins (affinity owed).
+pub(crate) fn field_x(adv: &Advancer, real: &str, password: bool, i: usize, tx: f32) -> f32 {
+    let i = i.min(real.len());
+    if adv.dir != font_core::bidi::Direction::Rtl {
+        let prefix = if password { "\u{2022}".repeat(real[..i].chars().count()) } else { real[..i].to_string() };
+        return tx + adv.str(&prefix);
+    }
+    let run = field_run(real, password);
+    tx + field_rtl_edge(adv, &run, field_run_byte(real, password, i))
+}
+
+/// AETHERRTLFIELDCARET (SR1202): each cluster of `run` as placed by the painter: (cluster byte, left pen x, right pen x),
+/// in visual order of its first glyph.
+fn field_clusters(adv: &Advancer, run: &str) -> Vec<(usize, f32, f32)> {
+    let mut out: Vec<(usize, f32, f32)> = Vec::new();
+    for (g, x, _) in adv.place(run) {
+        let pen = x - g.dx * adv.size;
+        let hi = pen + g.adv * adv.size;
+        if let Some(c) = out.iter_mut().find(|c| c.0 == g.cluster) {
+            c.1 = c.1.min(pen);
+            c.2 = c.2.max(hi);
+        } else {
+            out.push((g.cluster, pen, hi));
+        }
+    }
+    out
+}
+
+/// AETHERRTLFIELDCARET (SR1202): the bidi level of the character holding byte `b` of `run` in an rtl field: font_core's
+/// UAX #9 resolution at paragraph level 1 (after L1, the analysis the shaper reorders by); `unicode-bidi: bidi-override`
+/// forces every character to the override's direction (LRO even, RLO odd), as `shape_override` does.
+fn field_level(adv: &Advancer, run: &str, b: usize) -> u8 {
+    match adv.ovr {
+        1 => return 2,
+        2 => return 1,
+        _ => {}
+    }
+    let info = font_core::bidi::BidiInfo::new(run, font_core::bidi::Direction::Rtl);
+    let lv = info.line_levels(0, info.chars.len());
+    let k = info.offsets.partition_point(|&o| o <= b).saturating_sub(1);
+    lv.get(k).copied().unwrap_or(1)
+}
+
+/// AETHERRTLFIELDCARET (SR1202): the caret x before run byte `j` relative to the run's pen (see [`field_x`]).
+fn field_rtl_edge(adv: &Advancer, run: &str, j: usize) -> f32 {
+    let cl = field_clusters(adv, run);
+    if j < run.len() {
+        if let Some(&(c, lo, hi)) = cl.iter().filter(|c| c.0 >= j).min_by_key(|c| c.0) {
+            return if field_level(adv, run, c) % 2 == 1 { hi } else { lo };
+        }
+    }
+    match cl.iter().max_by_key(|c| c.0) {
+        Some(&(c, lo, hi)) => {
+            if field_level(adv, run, c) % 2 == 1 { lo } else { hi }
+        }
+        None => 0.0,
+    }
+}
+
+/// AETHERRTLFIELDCARET (SR1202): the selection [a, b) of a single-line field as screen x spans. Ltr: the one span between
+/// the two carets, exactly as before. Rtl: the visual spans of the glyphs whose cluster lies in the selection, glyphs
+/// adjacent in visual order merged (one span per visual run; `fill_rect` tiles them with no double blend).
+pub(crate) fn field_sel_spans(adv: &Advancer, real: &str, password: bool, a: usize, b: usize, tx: f32) -> Vec<(f32, f32)> {
+    if adv.dir != font_core::bidi::Direction::Rtl {
+        return vec![(field_x(adv, real, password, a, tx), field_x(adv, real, password, b, tx))];
+    }
+    let run = field_run(real, password);
+    let (ja, jb) = (field_run_byte(real, password, a), field_run_byte(real, password, b));
+    let mut spans: Vec<(f32, f32)> = Vec::new();
+    let mut prev = false;
+    for (g, x, _) in adv.place(&run) {
+        let sel = g.cluster >= ja && g.cluster < jb;
+        if sel {
+            let pen = x - g.dx * adv.size;
+            let hi = pen + g.adv * adv.size;
+            match spans.last_mut() {
+                Some(s) if prev => {
+                    s.0 = s.0.min(pen);
+                    s.1 = s.1.max(hi);
+                }
+                _ => spans.push((pen, hi)),
+            }
+        }
+        prev = sel;
+    }
+    spans.into_iter().map(|(l, h)| (tx + l, tx + h)).collect()
+}
+
+/// AETHERRTLFIELDCARET (SR1202): the inverse of [`field_x`]: the grapheme boundary of `real` (or its end) whose caret x is
+/// nearest `x`, the first on a tie (the rule `caret_from_point` always had).
+pub(crate) fn field_caret_at(adv: &Advancer, real: &str, password: bool, x: f32, tx: f32) -> usize {
+    let mut best = (f32::INFINITY, real.len());
+    let bounds = font_core::grapheme::clusters(real).into_iter().map(|(a, _)| a).chain(std::iter::once(real.len()));
+    for b in bounds {
+        let d = (field_x(adv, real, password, b, tx) - x).abs();
+        if d < best.0 {
+            best = (d, b);
+        }
+    }
+    best.1
+}
+
+/// AETHERRTLFIELDCARET (SR1202): the caret byte of single-line field `node` nearest `lx` (px from its content box's left):
+/// the run start rebuilt from the same taffy box and rule the painter uses, then [`field_caret_at`]. None when the node has
+/// no box.
+pub fn field_caret_from_point(layout: &LayoutTree, node: &crate::dom::NodeRef, adv: &Advancer, value: &str, password: bool, lx: f32) -> Option<usize> {
+    let id = layout.node_map.iter().find(|(_, n)| *n == node).map(|(id, _)| *id)?;
+    let l = layout.taffy.layout(id).ok()?;
+    let content_w = (l.size.width.max(0.0) - (l.padding.left + l.border.left) - (l.padding.right + l.border.right)).max(0.0);
+    let run_w = measure_text_width(&field_run(value, password), adv);
+    let tx = field_run_left(adv.dir == font_core::bidi::Direction::Rtl, run_w, 0.0, content_w);
+    Some(field_caret_at(adv, value, password, lx, tx))
 }
 
 // ---- AETHERBIDIPLAINTEXTPERLINESHAPE (LEDGER SR1205): a plaintext paragraph's glyph runs are ordered by its own direction (named tail block) ----
