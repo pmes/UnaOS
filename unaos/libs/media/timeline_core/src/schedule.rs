@@ -1155,7 +1155,7 @@ mod striakreverse_tests {
         let a = tl.add_source("A", 50);
         tl.add_track(Kind::Audio);
         tl.tracks[0].clips = alloc::vec![Clip::new(a, 10, 15, 0).reversed(true)];
-        let layer = Layer { track: 0, src: a, src_t: 14, seek: None, gain_cdb: 0, env: [ENV_ONE, ENV_ONE] };
+        let layer = Layer { track: 0, src: a, src_t: 14, seek: None, gain_cdb: 0, pan_cq8: 0, pan_to: 0, env: [ENV_ONE, ENV_ONE] };
         let whole = AudioRun { out_t: 0, len: 5, layers: alloc::vec![layer] };
         assert_eq!(whole.reversed_lo(&tl, 0), Some(10));
         let head = AudioRun { out_t: 0, len: 2, layers: alloc::vec![layer] };
