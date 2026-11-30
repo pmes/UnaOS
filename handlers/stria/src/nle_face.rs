@@ -3617,7 +3617,9 @@ impl Thumbs {
         let mut done = 0u32;
         self.pending = false; self.begin_paint(); // STRIATHUMBNAILSTHREE (SR9044): the wanted keys roll and the map trims back (file tail)
         loop {
-            let want = view::thumb_want(tl, &l, &|s, t| self.map.get(&(s, t)).map(|e| e.1.as_ref().map(|st| st.width as i64)));
+            let marked = std::cell::RefCell::new(std::mem::take(&mut self.wanted)); // STRIATHUMBNAILSTHREE (SR9044): "at the fold the `want` marking goes inside that one loop" (seat ruling 11): each key this paint asks about is marked wanted, then the same keyed test
+            let want = view::thumb_want(tl, &l, &|s, t| { marked.borrow_mut().insert((s, t)); self.map.get(&(s, t)).map(|e| e.1.as_ref().map(|st| st.width as i64)) });
+            self.wanted = marked.into_inner();
             let Some((src, tick)) = want else { break };
             if done >= THUMBS_PER_PAINT || (done > 0 && t0.elapsed() > Duration::from_millis(THUMB_BUDGET_MS)) {
                 self.pending = true;
@@ -9961,6 +9963,24 @@ mod striathumbnailsthree_tests {
         assert_eq!(t.map.len(), THUMB_CACHE + 1, "the next paint keeps the last paint's keys");
         assert!((0..=THUMB_CACHE as i64).all(|i| t.want(id, i)), "the same view: every key a hit, no decode");
         println!("striathumbnailsthree: {} wanted keys kept over a cap of {}", t.map.len(), THUMB_CACHE);
+    }
+
+    /// Seat ruling 11: a paint marks the tiles it shows (through `fill`'s one loop, not `want`): after it every marked key is
+    /// keyed, and filling the cache past THUMB_CACHE with keys no paint wanted evicts none of them.
+    #[test]
+    fn striathumbnailsthree_paint_marks_and_keeps_its_tiles() {
+        let (tl, src) = synth_fixture();
+        let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        f.paint();
+        let wanted: Vec<(timeline_core::SourceId, i64)> = f.peaks.thumbs.wanted.iter().copied().collect();
+        assert!(!wanted.is_empty(), "the paint marked the tiles it wanted");
+        assert!(wanted.iter().all(|k| f.peaks.thumbs.map.contains_key(k)), "each marked tile is keyed after the paint");
+        let id = timeline_core::SourceId(99);
+        for i in 0..=THUMB_CACHE as i64 {
+            f.peaks.thumbs.insert((id, i), None);
+        }
+        assert!(wanted.iter().all(|k| f.peaks.thumbs.map.contains_key(k)), "a tile the paint wanted is never evicted");
+        println!("striathumbnailsthree paint: {} tiles marked and kept past the cap", wanted.len());
     }
 
     #[test]
