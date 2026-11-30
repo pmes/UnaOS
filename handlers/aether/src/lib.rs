@@ -1082,7 +1082,7 @@ impl AetherEngine {
         if let Some(node) = self.editing_node() {
             let multiline = Self::is_textarea(&node);
             let mut value = forms::control_value(&node);
-            let before = value.clone();
+            let before = value.clone(); if let (true, (m, Some(k @ (forms::edit::Key::Up | forms::edit::Key::Down)))) = (multiline, forms::edit::parse_key(&key)) { if let Some(to) = self.layout_tree.as_ref().zip(self.control_advancer(&node)).and_then(|(l, adv)| render::textarea_caret_vertical(l, &node, &adv, &value, forms::edit::snap(&value, self.edit.caret), k == forms::edit::Key::Down)) { self.edit.caret = to; if !m.shift { self.edit.anchor = to; } self.after_edit(&node, false); return; } } // AETHERTEXTAREAWRAPCLICK (SR1209): a textarea's Up / Down move by VISUAL row (SR1206's rows), Shift extends
             match self.edit.key(&mut value, &key, multiline) {
                 forms::edit::Outcome::Edited => {
                     if value != before {
@@ -1266,7 +1266,7 @@ impl AetherEngine {
 
     /// The caret position (byte offset into the value) nearest to the viewport point (`x`, `y`) inside
     /// text control `node`: the grapheme boundary whose caret x is closest on the painted run (the
-    /// `text_host::line::Line::hit` rule), on the logical line under `y` in a textarea.
+    /// `text_host::line::Line::hit` rule), on the visual row under `y` in a textarea (SR1209: SR1206's rows).
     fn caret_from_point(&self, node: &crate::dom::NodeRef, x: f64, y: f64) -> usize {
         let value = forms::control_value(node);
         let Some((bx, by, _, _)) = self.box_of(node) else { return value.len() };
@@ -1275,15 +1275,7 @@ impl AetherEngine {
         let lx = (x + self.scroll_x) as f32 - bx - pad_l;
         let (start, end) = if Self::is_textarea(node) {
             let line_h = crate::fonts::face(&adv.sel).map(|f| crate::fonts::line_height(f, adv.size, 0.0)).unwrap_or(adv.size * 1.2);
-            let row = (((y + self.scroll_y) as f32 - by - pad_t) / line_h).floor().max(0.0) as usize; if let Some(at) = self.layout_tree.as_ref().and_then(|l| render::textarea_caret_from_point(l, node, &adv, &value, lx, row)) { return at; } // AETHERRTLTEXTAREAALIGN (SR1206): an rtl textarea's VISUAL row inverts the painter's per-row field mapping
-            let mut s = 0;
-            for _ in 0..row {
-                match value[s..].find('\n') {
-                    Some(p) => s += p + 1,
-                    None => break,
-                }
-            }
-            (s, forms::edit::line_end(&value, s))
+            let row = (((y + self.scroll_y) as f32 - by - pad_t) / line_h).floor().max(0.0) as usize; return self.layout_tree.as_ref().and_then(|l| render::textarea_caret_from_point(l, node, &adv, &value, lx, row)).unwrap_or(value.len()); // AETHERRTLTEXTAREAALIGN (SR1206): an rtl textarea's VISUAL row inverts the painter's per-row field mapping; AETHERTEXTAREAWRAPCLICK (SR1209): every textarea, ltr too
         } else {
             (0, value.len())
         };
