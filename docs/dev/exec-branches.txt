@@ -1944,3 +1944,5 @@ exec-rmbp-aetherscrolleventwheel|5a6800bb0|cut149h
 exec-rmbp-aetherpaintradiusscriptrepaint|60226bfe6|cut150h
 exec-rmbp-aethercssomwidthheightused|60226bfe6|cut151h
 exec-rmbp-aetherborderradiusellipticalpaint|60226bfe6|cut151h
+exec-rmbp-aethercentermaxwidthauthorauto|26af3ede2|cut152h
+exec-rmbp-aetherscrolleventpanelroads|26af3ede2|cut153h
