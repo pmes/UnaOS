@@ -1044,7 +1044,7 @@ impl Engine {
                 p.layout = None;
             }
             p.viewport = (width, height);
-            p.scroll = scroll;
+            p.scroll = crate::layout::pending_page_scroll().unwrap_or(scroll); // AETHERWINDOWSCROLLAPPLY (SR1177): the mirror holds a pending script scroll
         });
     }
 

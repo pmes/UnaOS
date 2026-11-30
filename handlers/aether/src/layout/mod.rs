@@ -206,7 +206,7 @@ pub(crate) fn forget_scroll(doc: Option<&NodeRef>) {
     SCROLLED.with(|m| m.borrow_mut().retain(|k, _| Some(k.0) != d));
     SCROLL_DRAG.with(|g| if g.get().is_some_and(|x| Some(x.0) == d) { g.set(None) }); // AETHERPAGESCROLLPERDOCUMENT (SR1190): this document's drag only
     SNAPPED.with(|m| m.borrow_mut().retain(|k, _| Some(k.0) != d));
-    SCROLL_REQUESTS.with(|r| r.borrow_mut().retain(|q| Some(q.0) != d)); // AETHERPAGESCROLLPERDOCUMENT (SR1190): this document's requests only
+    SCROLL_REQUESTS.with(|r| r.borrow_mut().retain(|q| Some(q.0) != d)); take_page_scroll(); // AETHERPAGESCROLLPERDOCUMENT (SR1190): this document's requests only
     SMOOTH.with(|s| s.borrow_mut().retain(|k, _| Some(k.0) != d)); // AETHERPAGESCROLLPERDOCUMENT (SR1190): and its smooth scrolls
 }
 
@@ -218,7 +218,7 @@ pub(crate) fn begin_scroll_drag(tree: &LayoutTree, id: taffy::NodeId, axis: u8, 
 }
 
 /// The drag follows the pointer (document px); `false` when no drag is in progress.
-pub(crate) fn continue_scroll_drag(tree: &mut LayoutTree, px: f32, py: f32) -> bool {
+pub(crate) fn continue_scroll_drag(tree: &mut LayoutTree, px: f32, py: f32, owed: &mut Vec<usize>) -> bool {
     let Some((_, nid, axis, at, start)) = SCROLL_DRAG.with(|d| d.get()).filter(|g| Some(g.0) == scroll_doc(tree)) else { return false }; // AETHERPAGESCROLLPERDOCUMENT (SR1190): another document's drag is not this tree's
     let Some(tid) = tree.node_map.iter().find(|(_, n)| n.id() == nid).map(|(t, _)| *t) else { return false };
     let delta = if axis == 1 { py - at } else { px - at };
@@ -229,7 +229,7 @@ pub(crate) fn continue_scroll_drag(tree: &mut LayoutTree, px: f32, py: f32) -> b
     } else {
         layout_core::scroll::set_offset(tree, tid, v, cy);
     }
-    remember_scroll(tree);
+    if layout_core::scroll::offset(tree, tid) != (cx, cy) { owed.push(nid.0); } remember_scroll(tree); // AETHERSCROLLEVENTPANELROADS (SR1197): a thumb drag that moved the panel owes `scroll`
     true
 }
 
@@ -274,7 +274,7 @@ pub fn request_element_scroll(el: html_core::NodeId, x: Option<f32>, y: Option<f
 
 /// One frame of programmatic scrolling: the queued requests start (or jump), the smooth scrolls advance.
 /// `true` when an offset moved (the frame repaints).
-pub(crate) fn scroll_frame(tree: &mut LayoutTree) -> bool {
+pub(crate) fn scroll_frame(tree: &mut LayoutTree, owed: &mut Vec<usize>) -> bool {
     let Some(d) = scroll_doc(tree) else { return false }; // AETHERPAGESCROLLPERDOCUMENT (SR1190): this tree's document's requests and flights only
     let reqs = take_requests(d);
     let busy = SMOOTH.with(|s| s.borrow().keys().any(|k| k.0 == d));
@@ -297,7 +297,7 @@ pub(crate) fn scroll_frame(tree: &mut LayoutTree) -> bool {
             SMOOTH.with(|s| s.borrow_mut().insert((d, el), layout_core::scroll::SmoothScroll::new(cur, to, now)));
         } else {
             SMOOTH.with(|s| s.borrow_mut().remove(&(d, el)));
-            moved |= layout_core::scroll::set_offset(tree, tid, to.0, to.1) != cur;
+            if layout_core::scroll::set_offset(tree, tid, to.0, to.1) != cur { moved = true; owed.push(el.0); } // AETHERSCROLLEVENTPANELROADS (SR1197): a script scroll that moved the panel owes `scroll`
         }
     }
     let flights: Vec<(html_core::NodeId, layout_core::scroll::SmoothScroll)> = SMOOTH.with(|s| s.borrow().iter().filter(|(k, _)| k.0 == d).map(|(k, v)| (k.1, *v)).collect());
@@ -306,7 +306,7 @@ pub(crate) fn scroll_frame(tree: &mut LayoutTree) -> bool {
         match tid_of(tree, el) {
             Some(tid) => {
                 let cur = layout_core::scroll::offset(tree, tid);
-                moved |= layout_core::scroll::set_offset(tree, tid, x, y) != cur;
+                if layout_core::scroll::set_offset(tree, tid, x, y) != cur { moved = true; owed.push(el.0); } // AETHERSCROLLEVENTPANELROADS (SR1197): each smooth step that moved owes `scroll`
             }
             None => {
                 SMOOTH.with(|s| s.borrow_mut().remove(&(d, el)));
@@ -629,4 +629,37 @@ fn forget_dead_docs(dead: &[usize]) {
 /// (`forms::control_value`: the dirty value the user or a script set, else the default value), for input / textarea.
 fn dir_auto_control_value(n: &NodeRef) -> Option<String> {
     matches!(n.local_name().as_deref(), Some("input" | "textarea")).then(|| crate::forms::control_value(n))
+}
+
+// ---- AETHERWINDOWSCROLLAPPLY (LEDGER SR1177): the page's script scroll request slot (named tail block) ----
+
+thread_local! {
+    /// The viewport scroll a script asked for since the last frame (absolute document px; the last request of a frame
+    /// wins). Applied by `AetherEngine::tick` through the wheel road's Scroll arm. Per thread, not per document: owed
+    /// under AETHER-SCROLL-REQUESTS-PER-DOCUMENT.
+    static PAGE_SCROLL_REQUEST: std::cell::Cell<Option<(f64, f64)>> = const { std::cell::Cell::new(None) };
+}
+
+/// A script scrolls the viewport to (`x`, `y`): `window.scrollTo` / `scrollBy` / `scroll`, the root's `scrollTop =`,
+/// `scrollIntoView`'s viewport step. Replaces any request not yet applied.
+pub fn request_page_scroll(x: f64, y: f64) {
+    PAGE_SCROLL_REQUEST.with(|r| r.set(Some((x, y))));
+}
+
+/// The viewport scroll asked for and not yet applied, if any (the JS mirror serves it until the frame applies).
+pub fn pending_page_scroll() -> Option<(f64, f64)> {
+    PAGE_SCROLL_REQUEST.with(|r| r.get())
+}
+
+/// Takes the pending viewport scroll request (the frame applies it, or a new document drops it).
+pub(crate) fn take_page_scroll() -> Option<(f64, f64)> {
+    PAGE_SCROLL_REQUEST.with(|r| r.take())
+}
+
+// ---- AETHERSCROLLENDEVENT (LEDGER SR1201): whether a scroll of an element is still in progress (named tail block) ----
+
+/// AETHERSCROLLENDEVENT (SR1201): `true` while the element with DOM id `el` has a smooth flight in [`SMOOTH`] or a
+/// thumb drag held in [`SCROLL_DRAG`] — its scroll has not ended, so the engine's flush owes it no `scrollend` yet.
+pub(crate) fn scroll_in_progress(el: usize) -> bool {
+    SCROLL_DRAG.with(|d| d.get()).is_some_and(|(_, n, ..)| n.0 == el) || SMOOTH.with(|s| s.borrow().keys().any(|k| k.1.0 == el))
 }
