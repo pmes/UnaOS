@@ -949,9 +949,9 @@ struct Flushed {
     /// pins to the viewport — its rects do not move with the scroll on those axes (applied at read time,
     /// [`client_rect`]: this cache is keyed by DOM version, not by scroll).
     pinned: HashMap<NodeId, (bool, bool)>,
-    /// AETHERCSSOMBOUNDINGSTICKY (SR1144): every element in a `position: sticky` box's subtree, with its (outermost) sticky
-    /// root and the root's parent document origin — the root's hold for the current scroll is applied at read time
-    /// ([`client_rect`] through `render::placed_origin`), like `pinned`.
+    /// AETHERCSSOMBOUNDINGSTICKY (SR1144): every element in a `position: sticky` box's subtree, with the box that moves it
+    /// (SR1173: its own box, or its IFC's) and that box's parent document origin — the box's hold for the current scroll is
+    /// applied at read time ([`client_rect`] through `layout_core::scroll::sticky_shift`), like `pinned`.
     held: HashMap<NodeId, (taffy::NodeId, (f32, f32))>,
     /// AETHERCSSOMNESTEDSCROLLERRECTS (SR1154): every element inside a scroll container, with its scroll-container ancestor
     /// elements (outermost first) — their CURRENT offsets are subtracted at read time ([`client_rect`]), like `pinned`.
@@ -984,7 +984,7 @@ fn with_layout<R>(f: impl FnOnce(&Flushed) -> R) -> R {
             Flushed { version, tree, report, boxes, pinned, held, scrolled }
         }
     };
-    let r = f(&flushed);
+    let mut flushed = flushed; flushed_live_scroll(&mut flushed); let r = f(&flushed); // AETHERCSSOMBOUNDINGSTICKYNESTED (SR1173): the hold reads the live panel offsets
     FLUSHED.with(|c| *c.borrow_mut() = Some(flushed));
     r
 }
@@ -2809,8 +2809,8 @@ mod cssom_place_tests {
 /// AETHERCSSOMBOUNDINGSTICKY (SR1144): the sticky root that moves box `t` (border-box origin (`x`, `y`) in document space,
 /// before any fixed origin), and the root's parent document origin (`placed_origin`'s `abs`): a fixed box drops the hold
 /// (the painter places it against the viewport); otherwise the parent's hold is inherited (the painter places
-/// descendants from the parent's placed origin, so the OUTERMOST sticky root owns its subtree: an inner root's own
-/// extra hold is owed AETHER-CSSOM-BOUNDING-STICKY-NESTED); otherwise a sticky box outside any pinned subtree starts one.
+/// descendants from the parent's placed origin); otherwise a sticky box outside any pinned subtree starts one. SR1173: the
+/// record names `t` ITSELF (the box whose `layout_core::scroll::sticky_shift` moves it, every nested hold included).
 /// Records `t`'s hold in `hold_of` for its children (the walk pops a parent before its children).
 #[allow(clippy::too_many_arguments)]
 fn sticky_hold(
@@ -2828,23 +2828,22 @@ fn sticky_hold(
     }
     let inherited = tree.taffy.parent(t).and_then(|p| hold_of.get(&p).copied());
     let sticky = pin == (false, false) && tree.paint_map.get(&t).and_then(|p| p.position_kind) == Some(4);
-    let hold = inherited.or(if sticky { Some((t, (x - l.location.x, y - l.location.y))) } else { None });
+    let hold = (inherited.is_some() || sticky).then_some((t, (x - l.location.x, y - l.location.y))); // AETHERCSSOMBOUNDINGSTICKYNESTED (SR1173): the box itself, not the outermost root
     if let Some(h) = hold {
         hold_of.insert(t, h);
     }
     hold
 }
 
-/// AETHERCSSOMBOUNDINGSTICKY (SR1144): element `id`'s flow origin (`x`, `y`) shifted by its sticky root's hold for the
-/// current `scroll` — the root's place from the painter's ONE origin fn (`render::placed_origin`, with the painter's
-/// truncated scroll and viewport size, as the shell's `hit_origin` calls it) minus its flow place. Unchanged for an
-/// element outside every sticky subtree.
+/// AETHERCSSOMBOUNDINGSTICKY (SR1144): element `id`'s flow origin (`x`, `y`) shifted by its box's sticky hold for the
+/// current `scroll` — AETHERCSSOMBOUNDINGSTICKYNESTED (SR1173): layout_core's ONE rule, `scroll::sticky_shift` (painted −
+/// flow for the whole ancestor chain, every nested sticky hold included) at the painter's truncated scroll and viewport
+/// size, over the flush tree carrying the live panel offsets ([`flushed_live_scroll`]). Unchanged outside every sticky subtree.
 fn sticky_held_at(f: &Flushed, id: NodeId, x: f32, y: f32, scroll: (f64, f64)) -> (f32, f32) {
-    let Some(&(root, (ax, ay))) = f.held.get(&id) else { return (x, y) };
-    let Ok(l) = f.tree.taffy.layout(root) else { return (x, y) };
+    let Some(&(t, _)) = f.held.get(&id) else { return (x, y) };
     let (vw, vh) = page(|p| p.viewport);
-    let (hx, hy) = crate::render::placed_origin(&f.tree, root, ax, ay, l, vw as u32, vh as u32, scroll.0 as i32, scroll.1 as i32);
-    (x + hx - (ax + l.location.x), y + hy - (ay + l.location.y))
+    let (dx, dy) = layout_core::scroll::sticky_shift(&f.tree, t, (scroll.0 as i32 as f32, scroll.1 as i32 as f32), (vw as f32, vh as f32));
+    (x + dx, y + dy)
 }
 
 // ---- AETHERCSSOMALIGNWORDSONE (LEDGER SR1102): place-* and the six align longhands through layout_core's alignment grammar (named tail block) ----
@@ -3467,5 +3466,24 @@ mod report_shorthand_computed_tests {
         engine.render_frame();
         let v = engine.js_engine.as_mut().unwrap().eval_string("getComputedStyle(document.getElementById('f')).margin").unwrap();
         assert_eq!(v, "16px");
+    }
+}
+
+// ---- AETHERCSSOMBOUNDINGSTICKYNESTED (LEDGER SR1173): a nested stuck sticky box read through layout_core's one hold rule (named tail block) ----
+
+/// AETHERCSSOMBOUNDINGSTICKYNESTED (SR1173): the flush tree's scroll map refreshed from the page's live scroll record
+/// (`layout::element_scroll_offset`, the painter's clamped offsets, SR1154's live source) on EVERY read, since this cache is
+/// keyed by DOM version and a panel wheel does not bump it — so [`sticky_held_at`]'s `sticky_shift` sees each scrolled
+/// panel's port and flow place as the painter does. Only when the page has a sticky subtree (`held` non-empty); no other
+/// reader of the flush tree reads its scroll map (the rects' own panel shift stays SR1154's read-time `scrolled` chain,
+/// and `sticky_shift` is a difference of two origins that both carry it, so nothing is shifted twice).
+fn flushed_live_scroll(f: &mut Flushed) {
+    if f.held.is_empty() {
+        return;
+    }
+    let live: Vec<(taffy::NodeId, (f32, f32))> = f.tree.node_map.iter().map(|(t, n)| (*t, crate::layout::element_scroll_offset(n.id()))).filter(|(_, o)| *o != (0.0, 0.0)).collect();
+    f.tree.scroll.clear();
+    for (t, o) in live {
+        f.tree.scroll.insert(t, o);
     }
 }
