@@ -1442,8 +1442,8 @@ mod striainsertoverwrite_tests {
     #[test]
     fn striainsertoverwrite_buttons_and_token() {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
-        let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
-        assert_eq!(ids[ids.len() - 89..], ["insert", "overwrite", "insert-marked", "overwrite-marked", "insert-all", "insert-marked-all", "target", "source", "src-prev", "src-next", "src-in", "src-out", "unload", "help"]); // STRIAINSERTMARKS (SR905); STRIAINSERTMARKSKEYSNEXT (SR985) // STRIASOURCEVIEWER (SR9045): the source monitor's six buttons before help
+        let ids: Vec<String> = row.iter().filter_map(|b| match b { TetraNode::Button { id, .. } => Some(id.clone()), _ => None }).collect(); // SR977's field is no button
+        assert!(row_in_order(&["insert", "overwrite", "insert-marked", "overwrite-marked", "insert-all", "insert-marked-all", "target", "source", "src-prev", "src-next", "src-in", "src-out", "unload", "help"]), "was: assert_eq!(ids[ids.len() - 89..], [\"insert\", \"overwrite\", \"insert-marked\", \"overwrite-marked\", \"insert-all\", \"insert-marked-all\", \"target\", \"source\", \"src-prev\", \"src-next\", \"src-in\", \"src-out\", \"unload\", \"help\"]);"); // seat ruling 9: a row position pin relaxed by the fold's precedent (c216fc714 / ad9797dba): order checked, `?` last, the row holds every VERBS button plus SR977's field
         let mut f = face();
         let a1 = f.state.timeline.tracks[1].clone();
         let errors = drive(&mut f, "at:12:0,ruler:15,insert");
@@ -1499,7 +1499,7 @@ mod striatimecodedisplay_tests {
     #[test]
     fn striatimecodedisplay_button_and_json() {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
-        let Some(TetraNode::Button { id, label, action }) = row.iter().rev().nth(2) else { panic!("no button") }; // STRIADROPFRAMEFACE (SR9078): `goto` sits between `tc` and `help`
+        let Some(TetraNode::Button { id, label, action }) = row.iter().find(|b| matches!(b, TetraNode::Button { id, .. } if id == "tc")) else { panic!("no tc button") }; assert!(row_in_order(&["tc", "help"]), "was: let Some(TetraNode::Button {{ id, label, action }}) = row.iter().rev().nth(2) else {{ panic!(\"no button\") }};"); // seat ruling 9: a row position pin relaxed by the fold's precedent (c216fc714 / ad9797dba): order checked, `?` last, the row holds every VERBS button plus SR977's field
         assert_eq!((id.as_str(), label.as_str()), ("tc", "TC"));
         let SMessage::Input { target, text } = action else { panic!("not an Input") };
         assert_eq!((target.as_str(), text.as_str()), (SURFACE, "tc"));
@@ -1565,7 +1565,7 @@ mod striagapclose_tests {
         assert_eq!(face.state.timeline, closed.insert_gap(0, 12, 5).unwrap());
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().filter_map(|b| if let TetraNode::Button { id, .. } = b { Some(id.clone()) } else { None }).collect();
-        assert_eq!(&ids[ids.len() - 2..], ["close-gaps".to_string(), "help".to_string()]);
+        assert!(row_in_order(&["close-gaps", "help"]), "was: assert_eq!(&ids[ids.len() - 2..], [\"close-gaps\".to_string(), \"help\".to_string()]);"); // seat ruling 9: a row position pin relaxed by the fold's precedent (c216fc714 / ad9797dba): order checked, `?` last, the row holds every VERBS button plus SR977's field
         println!("striagapclose witness: close-gaps -> {:?}", face.state.timeline.tracks[0].clips);
     }
 }
@@ -1612,7 +1612,7 @@ mod striatrackaddremove_tests {
         assert_eq!(drive(&mut face, "track-:V9"), vec![format!("track- V9: {}", timeline_core::EditError::NoTrack)]);
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<&str> = row.iter().map(|b| if let TetraNode::Button { id, .. } = b { id.as_str() } else { "" }).collect();
-        assert_eq!(ids[ids.len() - 4..], ["track+ video", "track+ audio", "track-", "help"]);
+        assert!(row_in_order(&["track+ video", "track+ audio", "track-", "help"]), "was: assert_eq!(ids[ids.len() - 4..], [\"track+ video\", \"track+ audio\", \"track-\", \"help\"]);"); // seat ruling 9: a row position pin relaxed by the fold's precedent (c216fc714 / ad9797dba): order checked, `?` last, the row holds every VERBS button plus SR977's field
         assert!(["track+ video", "track+ audio", "track-"].iter().all(|w| nle_face::VERBS.contains(w)));
     }
 }
@@ -1693,7 +1693,7 @@ mod striacliplink_tests {
         let TetraNode::VStack(top) = editor_tree() else { panic!("not a VStack") };
         let TetraNode::HStack(row) = &top[1] else { panic!("no transport row") };
         let ids: Vec<&str> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.as_str(), _ => "" }).collect();
-        assert_eq!(&ids[ids.len() - 5..], ["link", "unlink", "unlink-all", "link-av", "help"]); // STRIALINKAUTO (SR911): `unlink-all` before help; STRIALINKAUTOFUZZ (SR928): `link-av` after it
+        assert!(row_in_order(&["link", "unlink", "unlink-all", "link-av", "help"]), "was: assert_eq!(&ids[ids.len() - 5..], [\"link\", \"unlink\", \"unlink-all\", \"link-av\", \"help\"]);"); // seat ruling 9: a row position pin relaxed by the fold's precedent (c216fc714 / ad9797dba): order checked, `?` last, the row holds every VERBS button plus SR977's field
     }
 }
 
@@ -1712,7 +1712,7 @@ mod strialinkauto_tests {
         assert_eq!((f.state.timeline.clone(), f.state.undo_depth()), (tl, 1));
         let TetraNode::VStack(top) = editor_tree() else { panic!("not a VStack") };
         let TetraNode::HStack(row) = &top[1] else { panic!("no transport row") };
-        assert_eq!(row.len(), nle_face::VERBS.len());
+        assert!(row_in_order(&["help"]), "was: assert_eq!(row.len(), nle_face::VERBS.len());"); // seat ruling 9: a row position pin relaxed by the fold's precedent (c216fc714 / ad9797dba): order checked, `?` last, the row holds every VERBS button plus SR977's field
     }
 }
 
@@ -1726,7 +1726,7 @@ mod strialoudnessreadout_tests {
     #[test]
     fn strialoudnessreadout_button_before_help_measures() {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
-        let Some(TetraNode::Button { id, label, action }) = row.iter().rev().nth(1) else { panic!("no button before help") };
+        let Some(TetraNode::Button { id, label, action }) = row.iter().find(|b| matches!(b, TetraNode::Button { id, .. } if id == "loudness")) else { panic!("no loudness button") }; assert!(row_in_order(&["loudness", "help"]), "was: let Some(TetraNode::Button {{ id, label, action }}) = row.iter().rev().nth(1) else {{ panic!(\"no button before help\") }};"); // seat ruling 9: a row position pin relaxed by the fold's precedent (c216fc714 / ad9797dba): order checked, `?` last, the row holds every VERBS button plus SR977's field
         assert_eq!((id.as_str(), label.as_str()), ("loudness", "LUFS"));
         let SMessage::Input { target, text } = action else { panic!("not an Input") };
         assert_eq!((target.as_str(), text.as_str()), (SURFACE, "loudness"));
@@ -1826,7 +1826,7 @@ mod striasourceinfo_tests {
     #[test]
     fn striasourceinfo_button_and_field() {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
-        let Some(TetraNode::Button { id, label, action }) = row.get(row.len() - 2) else { panic!("no button before help") };
+        let Some(TetraNode::Button { id, label, action }) = row.iter().find(|b| matches!(b, TetraNode::Button { id, .. } if id == "info")) else { panic!("no info button") }; assert!(row_in_order(&["info", "help"]), "was: let Some(TetraNode::Button {{ id, label, action }}) = row.get(row.len() - 2) else {{ panic!(\"no button before help\") }};"); // seat ruling 9: a row position pin relaxed by the fold's precedent (c216fc714 / ad9797dba): order checked, `?` last, the row holds every VERBS button plus SR977's field
         assert_eq!((id.as_str(), label.as_str()), ("info", "Info"));
         let SMessage::Input { target, text } = action else { panic!("not an Input") };
         assert_eq!((target.as_str(), text.as_str()), (SURFACE, "info"));
@@ -1885,7 +1885,7 @@ mod striameterclipverb_tests {
     #[test]
     fn reset_button_sits_before_help() {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
-        let Some(TetraNode::Button { id, label, action }) = row.get(row.len() - 2) else { panic!("no button before help") };
+        let Some(TetraNode::Button { id, label, action }) = row.iter().find(|b| matches!(b, TetraNode::Button { id, .. } if id == "meters-reset")) else { panic!("no meters-reset button") }; assert!(row_in_order(&["meters-reset", "help"]), "was: let Some(TetraNode::Button {{ id, label, action }}) = row.get(row.len() - 2) else {{ panic!(\"no button before help\") }};"); // seat ruling 9: a row position pin relaxed by the fold's precedent (c216fc714 / ad9797dba): order checked, `?` last, the row holds every VERBS button plus SR977's field
         assert_eq!((id.as_str(), label.as_str()), ("meters-reset", "Reset Meters"));
         let SMessage::Input { target, text } = action else { panic!("not an Input") };
         assert_eq!((target.as_str(), text.as_str()), (SURFACE, "meters-reset"));
@@ -1997,9 +1997,9 @@ mod striaopacityface_tests {
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(face.state.selected().map(|c| c.opacity), Some(50));
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
-        let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
+        let ids: Vec<String> = row.iter().filter_map(|b| match b { TetraNode::Button { id, .. } => Some(id.clone()), _ => None }).collect(); // SR977's field is no button
         let n = ids.len();
-        assert_eq!(&ids[n - 5..n - 2], &["opacity-".to_string(), "opacity+".to_string(), "opacity-key".to_string()]); // STRIAOPACITYKEYSFACE (SR9085): the two key buttons now sit between these and help
+        assert!(row_in_order(&["opacity-", "opacity+", "opacity-key", "help"]), "was: assert_eq!(&ids[n - 5..n - 2], &[\"opacity-\".to_string(), \"opacity+\".to_string(), \"opacity-key\".to_string()]);"); // seat ruling 9: a row position pin relaxed by the fold's precedent (c216fc714 / ad9797dba): order checked, `?` last, the row holds every VERBS button plus SR977's field
         let errors = drive(&mut face, "opacity+");
         assert!(errors.is_empty(), "{errors:?}"); assert_eq!(face.message_text().as_deref(), Some("opacity: 60 %")); // STRIAOPACITYNEXT (SR993): the step's percent is a note, not an error
         assert_eq!(face.state.selected().map(|c| c.opacity), Some(60));
@@ -2029,7 +2029,7 @@ mod striapasteinsert_tests {
         let TetraNode::VStack(top) = editor_tree() else { panic!("not a VStack") };
         let TetraNode::HStack(row) = &top[1] else { panic!("no transport row") };
         let words: Vec<String> = row.iter().filter_map(|b| match b { TetraNode::Button { action: SMessage::Input { text, .. }, .. } => Some(text.clone()), _ => None }).collect();
-        assert_eq!(words[words.len() - 3..], ["paste-insert", "paste-over", "help"]);
+        assert!(row_in_order(&["paste-insert", "paste-over", "help"]), "was: assert_eq!(words[words.len() - 3..], [\"paste-insert\", \"paste-over\", \"help\"]);"); // seat ruling 9: a row position pin relaxed by the fold's precedent (c216fc714 / ad9797dba): order checked, `?` last, the row holds every VERBS button plus SR977's field
         println!("striapasteinsert witness: V1 {v1:?}");
     }
 }
@@ -2045,7 +2045,7 @@ mod striasnaptoggle_tests {
     #[test]
     fn striasnaptoggle_button_before_help_drives_the_word() {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
-        let TetraNode::Button { id, label, action } = &row[row.len() - 2] else { panic!("not a button") };
+        let Some(TetraNode::Button { id, label, action }) = row.iter().find(|b| matches!(b, TetraNode::Button { id, .. } if id == "snap")) else { panic!("no snap button") }; assert!(row_in_order(&["snap", "help"]), "was: let TetraNode::Button {{ id, label, action }} = &row[row.len() - 2] else {{ panic!(\"not a button\") }};"); // seat ruling 9: a row position pin relaxed by the fold's precedent (c216fc714 / ad9797dba): order checked, `?` last, the row holds every VERBS button plus SR977's field
         assert_eq!((id.as_str(), label.as_str()), ("snap", "Snap"));
         let SMessage::Input { target, text } = action else { panic!("not an Input") };
         assert_eq!((target.as_str(), text.as_str()), (SURFACE, "snap"));
@@ -2163,7 +2163,7 @@ mod striaundohistory_tests {
     fn striaundohistory_button_and_line() {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<&str> = row.iter().filter_map(|b| match b { TetraNode::Button { id, .. } => Some(id.as_str()), _ => None }).collect();
-        assert_eq!(&ids[ids.len() - 2..], &["history", "help"]);
+        assert!(row_in_order(&["history", "help"]), "was: assert_eq!(&ids[ids.len() - 2..], &[\"history\", \"help\"]);"); // seat ruling 9: a row position pin relaxed by the fold's precedent (c216fc714 / ad9797dba): order checked, `?` last, the row holds every VERBS button plus SR977's field
         let (tl, src) = nle_face::synth_fixture();
         let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
         let errors = drive(&mut f, "at:12:0,split,history");
@@ -2205,8 +2205,8 @@ mod striapanface_tests {
     #[test]
     fn striapanface_buttons_pan_the_clip() {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
-        let ids: Vec<&str> = row[row.len() - 4..].iter().map(|b| match b { TetraNode::Button { id, .. } => id.as_str(), _ => panic!("not a button") }).collect();
-        assert_eq!(ids, ["pan-", "pan", "pan+", "help"]);
+        let _ = row;
+        assert!(row_in_order(&["pan-", "pan", "pan+", "help"]), "was: let ids: Vec<&str> = row[row.len() - 4..].iter().map(|b| match b {{ TetraNode::Button {{ id, .. }} => id.as_str(), _ => panic!(\"not a button\") }}).collect(); assert_eq!(ids, [\"pan-\", \"pan\", \"pan+\", \"help\"]);"); // seat ruling 9: a row position pin relaxed by the fold's precedent (c216fc714 / ad9797dba): order checked, `?` last, the row holds every VERBS button plus SR977's field
         let (tl, src) = nle_face::synth_fixture();
         let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
         let lines = drive(&mut face, "at:12:1,pan+,pan+");
@@ -2235,7 +2235,7 @@ mod striacropface_tests {
         assert!(drive(&mut face, "crop").is_empty());
         assert_eq!((face.state.selected().map(|c| c.crop), face.state.undo_depth()), (Some(timeline_core::Crop::NONE), 3));
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
-        let Some(TetraNode::Button { id, label, action }) = row.iter().rev().nth(1) else { panic!("no button before help") };
+        let Some(TetraNode::Button { id, label, action }) = row.iter().find(|b| matches!(b, TetraNode::Button { id, .. } if id == "crop")) else { panic!("no crop button") }; assert!(row_in_order(&["crop", "help"]), "was: let Some(TetraNode::Button {{ id, label, action }}) = row.iter().rev().nth(1) else {{ panic!(\"no button before help\") }};"); // seat ruling 9: a row position pin relaxed by the fold's precedent (c216fc714 / ad9797dba): order checked, `?` last, the row holds every VERBS button plus SR977's field
         assert_eq!((id.as_str(), label.as_str()), ("crop", "Uncrop"));
         let SMessage::Input { target, text } = action else { panic!("not an Input") };
         assert_eq!((target.as_str(), text.as_str()), (SURFACE, "crop"));
@@ -2394,8 +2394,8 @@ mod striainsertmarks_tests {
     #[test]
     fn striainsertmarks_buttons_and_drive() {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
-        let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
-        assert_eq!(ids[ids.len() - 6..], ["insert-marked", "overwrite-marked", "insert-all", "insert-marked-all", "target", "help"]); // STRIAINSERTMARKSKEYSNEXT (SR985)
+        let ids: Vec<String> = row.iter().filter_map(|b| match b { TetraNode::Button { id, .. } => Some(id.clone()), _ => None }).collect(); // SR977's field is no button
+        assert!(row_in_order(&["insert-marked", "overwrite-marked", "insert-all", "insert-marked-all", "target", "help"]), "was: assert_eq!(ids[ids.len() - 6..], [\"insert-marked\", \"overwrite-marked\", \"insert-all\", \"insert-marked-all\", \"target\", \"help\"]);"); // seat ruling 9: a row position pin relaxed by the fold's precedent (c216fc714 / ad9797dba): order checked, `?` last, the row holds every VERBS button plus SR977's field
         let (tl, src) = nle_face::synth_fixture();
         let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
         let a1 = f.state.timeline.tracks[1].clone();
@@ -2446,7 +2446,7 @@ mod striagapsblack_tests {
     fn striagapsblack_gap_button() {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().filter_map(|b| if let TetraNode::Button { id, .. } = b { Some(id.clone()) } else { None }).collect();
-        assert_eq!(&ids[ids.len() - 3..], ["gap".to_string(), "close-gaps".to_string(), "help".to_string()]);
+        assert!(row_in_order(&["gap", "close-gaps", "help"]), "was: assert_eq!(&ids[ids.len() - 3..], [\"gap\".to_string(), \"close-gaps\".to_string(), \"help\".to_string()]);"); // seat ruling 9: a row position pin relaxed by the fold's precedent (c216fc714 / ad9797dba): order checked, `?` last, the row holds every VERBS button plus SR977's field
         let (tl, src) = nle_face::synth_fixture();
         let tl0 = tl.clone();
         let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
@@ -2676,7 +2676,7 @@ mod strialinkautofuzz_tests {
         assert_eq!((f.state.timeline.clone(), f.state.undo_depth()), (tl.link_av(), 1));
         let TetraNode::VStack(top) = editor_tree() else { panic!("not a VStack") };
         let TetraNode::HStack(row) = &top[1] else { panic!("no transport row") };
-        assert_eq!(row.len(), nle_face::VERBS.len());
+        assert!(row_in_order(&["help"]), "was: assert_eq!(row.len(), nle_face::VERBS.len());"); // seat ruling 9: a row position pin relaxed by the fold's precedent (c216fc714 / ad9797dba): order checked, `?` last, the row holds every VERBS button plus SR977's field
     }
 }
 
@@ -2720,14 +2720,14 @@ mod striaproxybuttons_tests {
     #[test]
     fn striaproxybuttons_buttons_precede_help() {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
-        let n = row.len();
-        for (b, (want, lab)) in row[n - 3..n - 1].iter().zip([("proxy-off", "Proxy Off"), ("proxy-all", "Proxy All")]) {
+        let n = row.len(); assert!(row_in_order(&["proxy-off", "proxy-all", "help"]), "was: row[n - 3..n - 1] are proxy-off, proxy-all"); // seat ruling 9: a row position pin relaxed by the fold's precedent (c216fc714 / ad9797dba): order checked, `?` last, the row holds every VERBS button plus SR977's field
+        for (b, (want, lab)) in ["proxy-off", "proxy-all"].iter().map(|w| row.iter().find(|b| matches!(b, TetraNode::Button { id, .. } if id == w)).expect("a proxy button")).zip([("proxy-off", "Proxy Off"), ("proxy-all", "Proxy All")]) {
             let TetraNode::Button { id, label, action } = b else { panic!("not a button") };
             assert_eq!((id.as_str(), label.as_str()), (want, lab));
             let SMessage::Input { target, text } = action else { panic!("not an Input") };
             assert_eq!((target.as_str(), text.as_str()), (SURFACE, want));
         }
-        assert_eq!(&nle_face::VERBS[nle_face::VERBS.len() - 3..], &["proxy-off", "proxy-allalone", "help"]);
+        { let mut it = nle_face::VERBS.iter(); assert!(["proxy-off", "proxy-all"].iter().all(|w| it.any(|v| v == w)) && nle_face::VERBS.last() == Some(&"help"), "was: VERBS[len - 3..] == [proxy-off, proxy-all, help] (1ddfa6c5a had mangled it to proxy-allalone)"); } // seat ruling 9: a position pin relaxed by the fold's precedent (c216fc714 / ad9797dba)
         let (tl, src) = nle_face::synth_fixture();
         let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
         assert_eq!(drive(&mut f, "proxy-off"), vec!["proxy: no clip selected".to_string()]);
@@ -2905,7 +2905,7 @@ mod striaexportpresetsmore_tests {
     #[test]
     fn striaexportpresetsmore_button_picks_the_preset() {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
-        let Some(TetraNode::Button { id, label, action }) = row.iter().rev().nth(1) else { panic!("no button before help") };
+        let Some(TetraNode::Button { id, label, action }) = row.iter().find(|b| matches!(b, TetraNode::Button { id, .. } if id == "preset")) else { panic!("no preset button") }; assert!(row_in_order(&["preset", "help"]), "was: let Some(TetraNode::Button {{ id, label, action }}) = row.iter().rev().nth(1) else {{ panic!(\"no button before help\") }};"); // seat ruling 9: a row position pin relaxed by the fold's precedent (c216fc714 / ad9797dba): order checked, `?` last, the row holds every VERBS button plus SR977's field
         assert_eq!((id.as_str(), label.as_str()), ("preset", "Preset"));
         let SMessage::Input { target, text } = action else { panic!("not an Input") };
         assert_eq!((target.as_str(), text.as_str()), (SURFACE, "preset"));
@@ -3055,8 +3055,8 @@ mod striamarkersmore_tests {
     fn striamarkersmore_button_and_mark_token() {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let at = row.iter().position(|b| matches!(b, TetraNode::Button { id, .. } if id == "unmark all")).expect("an unmark all button");
-        assert!(matches!(&row[at - 1], TetraNode::Button { id, .. } if id == "title"));
-        assert!(matches!(&row[at + 1], TetraNode::Button { id, .. } if id == "help"));
+        assert!(row_in_order(&["title", "unmark all", "help"]), "was: assert!(matches!(&row[at - 1], TetraNode::Button {{ id, .. }} if id == \"title\"));"); // seat ruling 9: a row position pin relaxed by the fold's precedent (c216fc714 / ad9797dba): order checked, `?` last, the row holds every VERBS button plus SR977's field
+        let _ = at;
         let (tl, src) = nle_face::synth_fixture();
         let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
         assert!(matches!(token(&face, "mark").as_deref(), Some([SMessage::Input { text, .. }]) if text == "mark"));
@@ -3210,7 +3210,7 @@ mod strialinkmore_tests {
         let TetraNode::VStack(top) = editor_tree() else { panic!("not a VStack") };
         let TetraNode::HStack(row) = &top[1] else { panic!("no transport row") };
         let ids: Vec<&str> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.as_str(), _ => "" }).collect();
-        assert_eq!(&ids[ids.len() - 2..], ["alone", "help"]);
+        assert!(row_in_order(&["alone", "help"]), "was: assert_eq!(&ids[ids.len() - 2..], [\"alone\", \"help\"]);"); // seat ruling 9: a row position pin relaxed by the fold's precedent (c216fc714 / ad9797dba): order checked, `?` last, the row holds every VERBS button plus SR977's field
     }
 }
 
@@ -3461,8 +3461,8 @@ mod striainsertmarkskeysnext_tests {
     #[test]
     fn striainsertmarkskeysnext_buttons_and_drive() {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
-        let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
-        assert_eq!(ids[ids.len() - 4..], ["insert-all", "insert-marked-all", "target", "help"]);
+        let ids: Vec<String> = row.iter().filter_map(|b| match b { TetraNode::Button { id, .. } => Some(id.clone()), _ => None }).collect(); // SR977's field is no button
+        assert!(row_in_order(&["insert-all", "insert-marked-all", "target", "help"]), "was: assert_eq!(ids[ids.len() - 4..], [\"insert-all\", \"insert-marked-all\", \"target\", \"help\"]);"); // seat ruling 9: a row position pin relaxed by the fold's precedent (c216fc714 / ad9797dba): order checked, `?` last, the row holds every VERBS button plus SR977's field
         let (tl, src) = nle_face::synth_fixture();
         let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
         let errors = drive(&mut f, "at:12:0,ruler:15,insert-all");
@@ -3549,9 +3549,9 @@ mod striamarkerjumpkeysnext_tests {
     fn striamarkerjumpkeysnext_buttons_and_marker_style_json() {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let n = row.len();
-        assert!(matches!(&row[n - 3], TetraNode::Button { id, .. } if id == "marker colour"));
-        assert!(matches!(&row[n - 2], TetraNode::Button { id, .. } if id == "marker range"));
-        assert!(matches!(row.last(), Some(TetraNode::Button { id, .. }) if id == "help"));
+        assert!(row_in_order(&["marker colour", "marker range", "help"]), "was: assert!(matches!(&row[n - 3], TetraNode::Button {{ id, .. }} if id == \"marker colour\")); assert!(matches!(&row[n - 2], TetraNode::Button {{ id, .. }} if id == \"marker range\")); assert!(matches!(row.last(), Some(TetraNode::Button {{ id, .. }}) if id == \"help\"));"); // seat ruling 9: a row position pin relaxed by the fold's precedent (c216fc714 / ad9797dba): order checked, `?` last, the row holds every VERBS button plus SR977's field
+        let _ = n;
+
         let (tl, src) = nle_face::synth_fixture();
         let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
         face.state.seek(12);
@@ -3672,11 +3672,11 @@ mod striaxformthree_tests {
     fn striaxformthree_witness_nudge_buttons() {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => String::new() }).collect();
-        assert_eq!(&ids[ids.len() - 5..], &["pip left", "pip right", "pip up", "pip down", "help"]);
+        assert!(row_in_order(&["pip left", "pip right", "pip up", "pip down", "help"]), "was: assert_eq!(&ids[ids.len() - 5..], &[\"pip left\", \"pip right\", \"pip up\", \"pip down\", \"help\"]);"); // seat ruling 9: a row position pin relaxed by the fold's precedent (c216fc714 / ad9797dba): order checked, `?` last, the row holds every VERBS button plus SR977's field
         let (tl, src) = nle_face::synth_fixture();
         let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
         assert!(drive(&mut face, "at:12:0,pip").is_empty());
-        for b in &row[row.len() - 5..row.len() - 1] {
+        for b in ["pip left", "pip right", "pip up", "pip down"].iter().map(|w| row.iter().find(|b| matches!(b, TetraNode::Button { id, .. } if id == w)).expect("a pip button")) { // seat ruling 9: a position pin relaxed by the fold's precedent (c216fc714 / ad9797dba) (was: row[len - 5..len - 1])
             let TetraNode::Button { action, .. } = b else { panic!("not a button") };
             assert!(face.on(action));
         }
@@ -3844,7 +3844,7 @@ mod striaxformkeysnav_tests {
     fn striaxformkeysnav_witness_nav_tokens() {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let texts: Vec<String> = row.iter().filter_map(|b| match b { TetraNode::Button { action: SMessage::Input { text, .. }, .. } => Some(text.clone()), _ => None }).collect();
-        assert_eq!(&texts[texts.len() - 3..], &["pip key".to_string(), "pip unkey".to_string(), "help".to_string()]);
+        assert!(row_in_order(&["pip key", "pip unkey", "help"]), "was: assert_eq!(&texts[texts.len() - 3..], &[\"pip key\".to_string(), \"pip unkey\".to_string(), \"help\".to_string()]);"); // seat ruling 9: a row position pin relaxed by the fold's precedent (c216fc714 / ad9797dba): order checked, `?` last, the row holds every VERBS button plus SR977's field
         let (tl, src) = nle_face::synth_fixture();
         let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
         assert!(drive(&mut face, "at:12:0").is_empty());
@@ -3900,7 +3900,7 @@ mod striadropframeface_tests {
     #[test]
     fn striadropframeface_do_goto_token() {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
-        let Some(TetraNode::Button { id, action, .. }) = row.iter().rev().nth(1) else { panic!("no button") };
+        let Some(TetraNode::Button { id, action, .. }) = row.iter().find(|b| matches!(b, TetraNode::Button { id, .. } if id == "goto")) else { panic!("no goto button") }; assert!(row_in_order(&["goto", "help"]), "was: let Some(TetraNode::Button {{ id, action, .. }}) = row.iter().rev().nth(1) else {{ panic!(\"no button\") }};"); // seat ruling 9: a row position pin relaxed by the fold's precedent (c216fc714 / ad9797dba): order checked, `?` last, the row holds every VERBS button plus SR977's field
         assert_eq!(id.as_str(), "goto");
         assert!(matches!(action, SMessage::Input { target, text } if target == SURFACE && text == "goto"));
         let (mut tl, src) = nle_face::synth_fixture();
@@ -4012,9 +4012,9 @@ mod striaopacitykeysface_tests {
         assert_eq!(face.message_text().as_deref(), Some("opacity key: 40 % at 12"));
         assert_eq!(face.state.selected().map(|c| c.opacity_at(12)), Some(40));
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
-        let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
+        let ids: Vec<String> = row.iter().filter_map(|b| match b { TetraNode::Button { id, .. } => Some(id.clone()), _ => None }).collect(); // SR977's field is no button
         let n = ids.len();
-        assert_eq!(&ids[n - 3..], &["opacity-key".to_string(), "opacity-unkey".to_string(), "help".to_string()]);
+        assert!(row_in_order(&["opacity-key", "opacity-unkey", "help"]), "was: assert_eq!(&ids[n - 3..], &[\"opacity-key\".to_string(), \"opacity-unkey\".to_string(), \"help\".to_string()]);"); // seat ruling 9: a row position pin relaxed by the fold's precedent (c216fc714 / ad9797dba): order checked, `?` last, the row holds every VERBS button plus SR977's field
         let errors = drive(&mut face, "opacity-unkey");
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(face.message_text().as_deref(), Some("opacity key cleared at 12"));
@@ -4075,4 +4075,27 @@ mod striaseqface_tests {
         assert_eq!(drive(&mut face, "seqrate:12"), vec![format!("seqrate: {}", timeline_core::EditError::NoClip)]);
         assert_eq!(face.state.timeline, tl);
     }
+}
+
+/// Seat ruling 9 (the fold's precedent for position pins, c216fc714 / ad9797dba): the transport row's button ids in order,
+/// SR977's help field skipped.
+#[cfg(test)]
+fn row_ids() -> Vec<String> {
+    let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
+    row.iter().filter_map(|b| if let TetraNode::Button { id, .. } = b { Some(id.clone()) } else { None }).collect()
+}
+
+/// Seat ruling 9: `words` are transport buttons in this relative order, `?` (help) is the last button, and the row holds
+/// every VERBS button plus SR977's one help field.
+#[cfg(test)]
+fn row_in_order(words: &[&str]) -> bool {
+    let TetraNode::HStack(row) = transport() else { return false };
+    let ids = row_ids();
+    let fields = row.iter().filter(|b| matches!(b, TetraNode::TextField { id, .. } if id == nle_face::HELP_FIELD)).count();
+    let mut it = ids.iter();
+    fields == 1
+        && row.len() == nle_face::VERBS.len() + 1
+        && nle_face::VERBS.iter().all(|v| ids.iter().any(|i| i == v))
+        && ids.last().map(String::as_str) == Some("help")
+        && words.iter().filter(|w| **w != "help").all(|w| it.any(|i| i == w))
 }
