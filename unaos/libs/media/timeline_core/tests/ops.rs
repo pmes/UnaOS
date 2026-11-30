@@ -3106,11 +3106,11 @@ fn striakundohist_jump_lands_and_returns() {
     assert_eq!(st.verb("]"), Some(Ok(())));
     assert_eq!(st.verb("mark in"), Some(Ok(())));
     let top = st.timeline.clone();
-    assert_eq!(st.jump("undo 2").as_deref(), Some("undo 2: back to before \"]\""));
+    assert_eq!(st.undo_jump_word("undo 2").as_deref(), Some("undo 2: back to before \"trim in +1\""));
     assert_eq!((&st.timeline, st.undo_depth(), st.redo_depth()), (&after_split, 1, 2));
-    assert_eq!(st.jump("redo 2").as_deref(), Some("redo 2: forward to after \"mark in\""));
+    assert_eq!(st.undo_jump_word("redo 2").as_deref(), Some("redo 2: forward to after \"mark in\""));
     assert_eq!((&st.timeline, st.undo_depth(), st.redo_depth()), (&top, 3, 0));
-    assert_eq!(st.jump("undo 3").as_deref(), Some("undo 3: back to before \"split\""));
+    assert_eq!(st.undo_jump_word("undo 3").as_deref(), Some("undo 3: back to before \"split\""));
     assert_eq!((&st.timeline, st.undo_depth()), (&tl, 0));
 }
 
@@ -3120,14 +3120,14 @@ fn striakundohist_jump_refuses_by_name() {
     use timeline_core::editor::EditorState;
     let (tl, _, _) = base();
     let mut st = EditorState::new(tl);
-    assert_eq!(st.jump("undo 1").as_deref(), Some("undo: nothing to undo"));
-    assert_eq!(st.jump("redo 1").as_deref(), Some("redo: nothing to redo"));
+    assert_eq!(st.undo_jump_word("undo 1").as_deref(), Some("undo: nothing to undo"));
+    assert_eq!(st.undo_jump_word("redo 1").as_deref(), Some("redo: nothing to redo"));
     st.select(0, 1).unwrap();
     st.seek(15);
     assert_eq!(st.verb("split"), Some(Ok(())));
     let before = st.timeline.clone();
     for (w, line) in [("undo 0", "undo: \"0\" is not a count 1..=1"), ("undo 2", "undo: \"2\" is not a count 1..=1"), ("undo x", "undo: \"x\" is not a count 1..=1")] {
-        assert_eq!(st.jump(w).as_deref(), Some(line), "{w}");
+        assert_eq!(st.undo_jump_word(w).as_deref(), Some(line), "{w}");
         assert_eq!((&st.timeline, st.undo_depth(), st.redo_depth()), (&before, 1, 0), "{w}");
     }
 }
@@ -3139,7 +3139,7 @@ fn striakundohist_jump_ignores_other_words() {
     let (tl, _, _) = base();
     let mut st = EditorState::new(tl.clone());
     for w in ["undo", "redo", "history", "split", "undo3", ""] {
-        assert_eq!(st.jump(w), None, "{w}");
+        assert_eq!(st.undo_jump_word(w), None, "{w}");
     }
     assert_eq!((&st.timeline, st.undo_depth()), (&tl, 0));
 }
