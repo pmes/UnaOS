@@ -532,7 +532,7 @@ fn striakmarkers_the_players_key_words_mark_save_and_paint_the_band() {
     st.seek(5);
     let w = 320u32;
     let h = view::RULER_H + st.timeline.tracks.len() as u32 * view::ROW_H;
-    let plain = view::paint_in(&st, Layout::of_role(Role::Tracks, w, h, &st), Order::Rgba, None, None);
+    let plain = view::paint_in(&st, Layout::of_role(Role::Tracks, w, h, &st), Order::Rgba, None, None, None);
     assert_eq!(st.verb("mark"), Some(Ok(())));
     assert_eq!(st.undo_depth(), 1, "one commit");
     assert_eq!(st.timeline.markers, vec![timeline_core::Marker { at: 5, name: "M1".into() }]);
@@ -542,7 +542,7 @@ fn striakmarkers_the_players_key_words_mark_save_and_paint_the_band() {
     assert!(text.contains("* UNA MARKER 00:00:00:05 \"M1\"\n"), "{text}");
     assert_eq!(edl::parse(&text, 25).unwrap().markers, st.timeline.markers, "the saved marker re-reads");
     let l = Layout::of_role(Role::Tracks, w, h, &st);
-    let marked = view::paint_in(&st, l, Order::Rgba, None, None);
+    let marked = view::paint_in(&st, l, Order::Rgba, None, None, None);
     assert_eq!((plain.len(), marked.len()), ((w * h * 4) as usize, (w * h * 4) as usize));
     let mut inside = 0usize;
     for y in 0..h as usize {

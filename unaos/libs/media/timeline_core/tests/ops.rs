@@ -2957,7 +2957,7 @@ impl timeline_core::view::Text for StriaXfadeMoreLabels {
 fn striaxfademore_names(st: &EditorState, l: timeline_core::view::Layout) -> Vec<(String, (i32, i32))> {
     use timeline_core::view::{Order, Text, paint_in};
     let mut rec = StriaXfadeMoreLabels(Vec::new());
-    let _ = paint_in(st, l, Order::Rgba, Some(&mut rec as &mut dyn Text), None);
+    let _ = paint_in(st, l, Order::Rgba, Some(&mut rec as &mut dyn Text), None, None);
     rec.0.into_iter().filter(|(s, _)| s == "equal" || s == "linear").collect()
 }
 
@@ -3551,9 +3551,9 @@ mod striatracksthree {
         let st = EditorState::new(tl);
         let l = Layout::of(320, 160, &st);
         assert_eq!((l.with_headers(false, &st), l.left), (l, 0));
-        let px = view::paint_in(&st, l, Order::Rgba, None, None);
-        assert_eq!(view::paint_in(&st, l.with_headers(false, &st), Order::Rgba, None, None), px);
-        assert_ne!(view::paint_in(&st, l.with_headers(true, &st), Order::Rgba, None, None), px, "on paints the column");
+        let px = view::paint_in(&st, l, Order::Rgba, None, None, None);
+        assert_eq!(view::paint_in(&st, l.with_headers(false, &st), Order::Rgba, None, None, None), px);
+        assert_ne!(view::paint_in(&st, l.with_headers(true, &st), Order::Rgba, None, None, None), px, "on paints the column");
         let narrow = Layout::of(2 * HEADER_W, 160, &st);
         assert_eq!(narrow.with_headers(true, &st), narrow, "too narrow for a column: unchanged");
     }
@@ -3594,7 +3594,7 @@ mod striatracksthree {
         let col = (0, HEADER_W as i32 - 1);
         let words = |l: Layout| {
             let mut rec = Rec(Vec::new());
-            view::paint_in(&st, l, Order::Rgba, Some(&mut rec as &mut dyn view::Text), None);
+            view::paint_in(&st, l, Order::Rgba, Some(&mut rec as &mut dyn view::Text), None, None);
             rec.0.into_iter().filter(|r| r.2 == col).map(|r| (r.0, r.1)).collect::<Vec<_>>()
         };
         let l = Layout::of(320, 160, &st);
