@@ -10074,7 +10074,7 @@ fn striahelpsearchlive_matches_the_action_word() {
     let mut f = nle5dkeyshelp_face(640, 480, false);
     assert!(f.verb("help nudge"));
     let rows = f.help_rows_shown();
-    assert_eq!(rows.iter().map(|r| r.1).collect::<Vec<_>>(), vec![help_phrase("nudge-"), help_phrase("nudge+")]);
+    assert_eq!(rows.iter().map(|r| r.1).collect::<Vec<_>>(), vec![help_phrase("nudge-"), help_phrase("nudge+"), help_phrase("nudge-10"), help_phrase("nudge+10")]); // seat ruling: the four nudge rows that exist now (SR855's nudge-10 / nudge+10 have HELP phrases since)
     assert!(f.verb("help"));
     assert!(!f.help_shown());
     assert!(f.verb("help"));
