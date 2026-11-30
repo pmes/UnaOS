@@ -916,7 +916,7 @@ fn apply_stylesheets_with(
 /// AETHERSTYLE3 (SR103): one animation frame (`anim::frame`) — the engine repaints or relayouts on its answer.
 ///
 /// AETHERSTYLE3B (SR115): the frame also advances programmatic scrolling (`layout::scroll_frame`: script
-/// scrolls start, smooth scrolls step) — a moved offset repaints.
+/// scrolls start, smooth scrolls step; the engine's `tick` runs it before the scroll flush, SR1215) — a moved offset repaints.
 ///
 /// AETHERPAINTPERF (SR130): with the scope of its damage — the elements whose animated values
 /// moved, when every value the timeline runs on them is one whose ink stays inside the boxes the last frame
@@ -924,8 +924,7 @@ fn apply_stylesheets_with(
 /// `background-position`. None when the frame scrolled, or something else animates (a transform, a filter, a
 /// clip-path, `visibility`, `z-index`, an outline colour — their ink or their stacking moves — or a layout
 /// property, which re-lays the tree out); the engine then damages the viewport.
-pub(crate) fn animation_frame_scoped(tree: &mut LayoutTree, owed: &mut Vec<usize>) -> (anim::Frame, Option<Vec<html_core::NodeId>>) {
-    let scrolled = crate::layout::scroll_frame(tree, owed); // AETHERSCROLLEVENTPANELROADS (SR1197): moved panels into the engine's scroll-event list
+pub(crate) fn animation_frame_scoped(tree: &mut LayoutTree, scrolled: bool) -> (anim::Frame, Option<Vec<html_core::NodeId>>) { // AETHERSCROLLEVENTRAFTIMING (SR1215): `scrolled` is the engine's `layout::scroll_frame` answer, run before its one scroll flush
     match anim::frame(tree) {
         anim::Frame::Idle if scrolled => (anim::Frame::Repaint, None),
         anim::Frame::Repaint if !scrolled => (anim::Frame::Repaint, ink_bounded_animations()),

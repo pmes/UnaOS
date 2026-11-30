@@ -15219,14 +15219,14 @@ hello!</pre>
     }
 
     /// AETHERSCROLLEVENTPANELROADS (SR1197): a script `p.scrollTop = 200` is applied by the next frame and fires ONE `scroll`
-    /// at `#p` at the frame after (scroll_frame runs after the flush: deterministic, the next frame), reading 200, and none
+    /// at `#p` in that same frame (SR1215: scroll_frame runs before the flush), reading 200, and none
     /// at the document or the Window (armed: 0 events before SR1197). Writing the same value again fires nothing.
     #[test]
     fn scroll_event_panel_roads_scroll_top_fires_once() {
         let mut e = scroll_event_wheel_engine();
         scroll_event_wheel_eval(&mut e, "p.scrollTop = 200; ''");
         scroll_event_wheel_frame(&mut e);
-        assert_eq!(scroll_event_wheel_eval(&mut e, "String(p.scrollTop) + '|' + pn"), "200|0", "the frame applied the request; the event is the next frame's");
+        assert_eq!(scroll_event_wheel_eval(&mut e, "String(p.scrollTop) + '|' + pn"), "200|1", "the frame applied the request and fired its event"); // SR1215: was "200|0" (the event was the next frame's)
         scroll_event_wheel_frame(&mut e);
         assert_eq!(scroll_event_wheel_eval(&mut e, "pn + '|' + pt"), "1|200", "armed: one scroll at the panel, reading its new scrollTop");
         assert_eq!(scroll_event_wheel_eval(&mut e, "w + '|' + d"), "0|0", "an element's scroll reaches neither the document nor the Window");
@@ -15287,7 +15287,7 @@ hello!</pre>
     }
 
     /// AETHERSCROLLEVENTPANELROADS (SR1197): a smooth `scrollTo({top: 400, behavior: 'smooth'})` fires one `scroll` per
-    /// frame whose step moved the panel (each at the next frame's flush) and none after it lands. The flight steps by the
+    /// frame whose step moved the panel (each at that frame's flush, SR1215) and none after it lands. The flight steps by the
     /// wall clock, so the step count is a range (>= 2), and the event count equals it.
     #[test]
     fn scroll_event_panel_roads_smooth_flight() {
@@ -15436,16 +15436,16 @@ hello!</pre>
         assert!(!log.contains("ws") && !log.contains("de") && !log.contains("we"), "nothing at the document: {log}");
     }
 
-    /// AETHERSCROLLENDEVENT (SR1201): `p.scrollTop = 200`: applied at frame 1, `scroll` at frame 2, `scrollend` at `#p`
-    /// at frame 3 (it does not bubble: none at the document or the Window); none later.
+    /// AETHERSCROLLENDEVENT (SR1201): `p.scrollTop = 200`: applied and `scroll` at frame 1 (SR1215), `scrollend` at `#p`
+    /// at frame 2 (it does not bubble: none at the document or the Window); none later.
     #[test]
     fn scrollend_event_panel_scroll_top_targets_element() {
         let mut e = scrollend_event_engine();
         scroll_event_wheel_eval(&mut e, "p.scrollTop = 200; ''");
         scroll_event_wheel_frame(&mut e);
-        assert_eq!(scrollend_event_log(&mut e), "");
+        assert_eq!(scrollend_event_log(&mut e), "ps"); // SR1215: was "" (the scroll was frame 2's)
         scroll_event_wheel_frame(&mut e);
-        assert_eq!(scrollend_event_log(&mut e), "ps");
+        assert_eq!(scrollend_event_log(&mut e), "ps,pe"); // SR1215: was "ps" (the scrollend was frame 3's)
         scroll_event_wheel_frame(&mut e);
         assert_eq!(scrollend_event_log(&mut e), "ps,pe", "armed: one scrollend at the panel, none at the document or the Window");
         for _ in 0..3 {
@@ -15941,6 +15941,177 @@ hello!</pre>
         let after = sticky_outer_hold_row(&e, (255, 0, 0)).expect("#sub painted") as f64;
         assert_ne!(before, after, "the wheel moved #sub");
         assert_eq!(imgalt_rect(&mut e, "sub").1, after, "#sub top after the wheel, same DOM version");
+    }
+
+    // ---- AETHERSCROLLEVENTRAFTIMING (LEDGER SR1215): the frame's scroll steps fire before its rAF callbacks, one rAF pass and the observer updates per tick (named tail block) ----
+
+    /// AETHERSCROLLEVENTRAFTIMING (SR1215): SR1192's fixture with an ordered `log`.
+    fn scroll_event_raf_timing_engine() -> crate::AetherEngine {
+        let mut e = scroll_event_wheel_engine();
+        scroll_event_wheel_eval(&mut e, "window.log = []; ''");
+        e
+    }
+
+    fn scroll_event_raf_timing_log(e: &mut crate::AetherEngine) -> String {
+        scroll_event_wheel_eval(e, "log.join(',')")
+    }
+
+    /// AETHERSCROLLEVENTRAFTIMING (SR1215): `p.scrollTop = 200` then ONE frame: the `scroll` listener runs in that frame and
+    /// BEFORE the frame's rAF callback, which reads the new scrollTop (armed: before SR1215 the frame logged nothing, the
+    /// scroll came a frame later and the rAF callback never ran in the live frame loop).
+    #[test]
+    fn scroll_event_raf_timing_panel_scroll_top_same_frame() {
+        let mut e = scroll_event_raf_timing_engine();
+        scroll_event_wheel_eval(
+            &mut e,
+            "p.addEventListener('scroll', function () { log.push('s' + p.scrollTop); });\
+             p.scrollTop = 200; requestAnimationFrame(function () { log.push('r' + p.scrollTop); }); ''",
+        );
+        scroll_event_wheel_frame(&mut e);
+        assert_eq!(scroll_event_raf_timing_log(&mut e), "s200,r200", "armed: scroll then rAF in the same frame, rAF reads the new offset");
+        scroll_event_wheel_frame(&mut e);
+        assert_eq!(scroll_event_raf_timing_log(&mut e), "s200,r200", "an idle frame adds nothing");
+    }
+
+    /// AETHERSCROLLEVENTRAFTIMING (SR1215): a self-rescheduling rAF loop advances exactly once per tick (one pass per frame:
+    /// a callback that re-registers runs next tick).
+    #[test]
+    fn scroll_event_raf_timing_one_pass_per_tick() {
+        let mut e = scroll_event_raf_timing_engine();
+        scroll_event_wheel_eval(&mut e, "window.n = 0; (function loop() { requestAnimationFrame(function () { n++; loop(); }); })(); ''");
+        for i in 1..=4 {
+            scroll_event_wheel_frame(&mut e);
+            assert_eq!(scroll_event_wheel_eval(&mut e, "String(n)"), i.to_string(), "armed: one rAF pass per tick");
+        }
+    }
+
+    /// AETHERSCROLLEVENTRAFTIMING (SR1215): a smooth flight on `#p` with a rAF loop: every frame logs exactly one `r`, and
+    /// every frame whose step moved the panel logs `s,r` (the scroll before the rAF callback of the same frame).
+    #[test]
+    fn scroll_event_raf_timing_smooth_flight_s_then_r() {
+        let mut e = scroll_event_raf_timing_engine();
+        let pid = scroll_event_panel_roads_id(&e);
+        scroll_event_wheel_eval(
+            &mut e,
+            "p.addEventListener('scroll', function () { log.push('s'); });\
+             (function loop() { requestAnimationFrame(function () { log.push('r'); loop(); }); })();\
+             p.scrollTo({top: 400, behavior: 'smooth'}); ''",
+        );
+        let mut moves = 0;
+        let mut landed = false;
+        for _ in 0..200 {
+            scroll_event_wheel_eval(&mut e, "log = []; ''");
+            let before = crate::layout::element_scroll_offset(pid);
+            scroll_event_wheel_frame(&mut e);
+            let after = crate::layout::element_scroll_offset(pid);
+            let frame = scroll_event_raf_timing_log(&mut e);
+            if after != before {
+                moves += 1;
+                assert_eq!(frame, "s,r", "armed: a moved frame fires its scroll before its rAF callback");
+            } else {
+                assert_eq!(frame, "r", "a frame that did not move: the rAF callback only");
+            }
+            if after.1 == 400.0 {
+                landed = true;
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(landed, "the flight landed at 400");
+        assert!(moves >= 2, "a flight, not a jump: {moves} moved frames");
+    }
+
+    /// AETHERSCROLLEVENTRAFTIMING (SR1215): a scroll requested inside a rAF callback is not applied in that frame: it fires
+    /// at the next frame's flush (no in-frame recursion).
+    #[test]
+    fn scroll_event_raf_timing_scroll_in_raf_next_frame() {
+        let mut e = scroll_event_raf_timing_engine();
+        scroll_event_wheel_eval(
+            &mut e,
+            "p.addEventListener('scroll', function () { log.push('s' + p.scrollTop); });\
+             requestAnimationFrame(function () { log.push('r'); p.scrollTop = 300; }); ''",
+        );
+        scroll_event_wheel_frame(&mut e);
+        assert_eq!(scroll_event_raf_timing_log(&mut e), "r", "the rAF callback's scroll waits for the next frame");
+        scroll_event_wheel_frame(&mut e);
+        assert_eq!(scroll_event_raf_timing_log(&mut e), "r,s300", "fired at the next frame's flush");
+    }
+
+    /// AETHERSCROLLEVENTRAFTIMING (SR1215): a wheel over the page then a frame: `scroll` then the rAF callback; the
+    /// handler's own `scrollTo(0, 100)` applies at the next frame (SR1192's rule kept) and fires there.
+    #[test]
+    fn scroll_event_raf_timing_wheel_order_and_handler_next_frame() {
+        let mut e = scroll_event_raf_timing_engine();
+        scroll_event_wheel_eval(
+            &mut e,
+            "window.k = 0; window.onscroll = function () { k++; log.push('s' + scrollY); if (k === 1) { scrollTo(0, 100); } };\
+             requestAnimationFrame(function () { log.push('r'); }); ''",
+        );
+        scroll_event_wheel_at(&mut e, 10.0, 280.0, 0.0, 250.0);
+        scroll_event_wheel_frame(&mut e);
+        assert_eq!(scroll_event_raf_timing_log(&mut e), "s250,r", "armed: the wheel's scroll before the frame's rAF callback");
+        assert_eq!(e.scroll_y, 250.0, "the handler's request waits for the next frame");
+        scroll_event_wheel_frame(&mut e);
+        assert_eq!(e.scroll_y, 100.0);
+        assert_eq!(scroll_event_raf_timing_log(&mut e), "s250,r,s100", "the handler's scroll fired at the next frame");
+    }
+
+    /// AETHERSCROLLEVENTRAFTIMING (SR1215): a script page `scrollTo(0, 300)` then a frame: `scroll` (reading 300) then the
+    /// rAF callback (reading 300).
+    #[test]
+    fn scroll_event_raf_timing_script_page_order() {
+        let mut e = scroll_event_raf_timing_engine();
+        scroll_event_wheel_eval(
+            &mut e,
+            "window.onscroll = function () { log.push('s' + scrollY); };\
+             scrollTo(0, 300); requestAnimationFrame(function () { log.push('r' + scrollY); }); ''",
+        );
+        scroll_event_wheel_frame(&mut e);
+        assert_eq!(e.scroll_y, 300.0);
+        assert_eq!(scroll_event_raf_timing_log(&mut e), "s300,r300", "armed: the page scroll before the frame's rAF callback");
+    }
+
+    /// AETHERSCROLLEVENTRAFTIMING (SR1215): a rAF callback's DOM write is laid out in the same tick (the frame paints it):
+    /// `#p` set to 100px tall has a 100px box in the engine's tree right after the tick.
+    #[test]
+    fn scroll_event_raf_timing_raf_dom_write_lays_out() {
+        let mut e = scroll_event_raf_timing_engine();
+        let pid = scroll_event_panel_roads_id(&e);
+        scroll_event_wheel_eval(&mut e, "requestAnimationFrame(function () { p.style.height = '100px'; }); ''");
+        e.tick();
+        let tree = e.layout_tree.as_ref().unwrap();
+        let tid = tree.node_map.iter().find(|(_, n)| n.id() == pid && n.is_element()).map(|(t, _)| *t).expect("#p has a box");
+        assert_eq!(tree.taffy.layout(tid).unwrap().size.height, 100.0, "armed: the rAF write is laid out in its frame");
+    }
+
+    /// AETHERSCROLLEVENTRAFTIMING (SR1215): an IntersectionObserver on an element below the fold, with only tick +
+    /// render_frame driving: the first frames report it not intersecting, a wheel that brings it into view reports it
+    /// intersecting (armed: before SR1215 the observers never updated in the live frame loop, so the callback never ran).
+    #[test]
+    fn scroll_event_raf_timing_intersection_observer_after_wheel() {
+        let mut e = crate::AetherEngine::new();
+        e.handle_event(crate::api::events::Event::Resize(400, 300));
+        e.load_html(
+            "https://example.com/",
+            r#"<!doctype html><html><body style="margin:0"><div style="height:1000px"></div><div id="t" style="height:50px"></div><div style="height:1000px"></div></body></html>"#,
+            true,
+        );
+        e.render_frame();
+        scroll_event_wheel_eval(
+            &mut e,
+            "window.io = []; new IntersectionObserver(function (es) { es.forEach(function (x) { io.push(String(x.isIntersecting)); }); })\
+             .observe(document.getElementById('t')); ''",
+        );
+        for _ in 0..3 {
+            scroll_event_wheel_frame(&mut e);
+        }
+        assert_eq!(scroll_event_wheel_eval(&mut e, "io.join(',')"), "false", "armed: the first observation, below the fold");
+        scroll_event_wheel_at(&mut e, 10.0, 150.0, 0.0, 900.0);
+        assert_eq!(e.scroll_y, 900.0, "the wheel scrolled the page");
+        for _ in 0..3 {
+            scroll_event_wheel_frame(&mut e);
+        }
+        assert_eq!(scroll_event_wheel_eval(&mut e, "io.join(',')"), "false,true", "the wheel brought it into view");
     }
 
     // ---- AETHERSCROLLSTATERESTYLEONPANELSCROLL (LEDGER SR1166): a scroll that moves a scroll-state bit restyles on the next frame (named tail block) ----
