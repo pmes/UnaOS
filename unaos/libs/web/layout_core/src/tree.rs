@@ -3791,7 +3791,7 @@ fn inherit_box_pass<H: Host>(tree: &mut LayoutTree<H>, specs: &[(taffy::NodeId, 
         let Some(parent) = parent else { continue };
         let (Ok(parent_style), Ok(child_style)) = (tree.taffy.style(parent).cloned(), tree.taffy.style(id).cloned()) else { continue };
         let parent_paint = tree.paint_map.get(&parent).cloned().unwrap_or_default();
-        let patch = inherit_box(spec, &parent_style, &parent_paint, is_inline_level(tree, parent));
+        let patch = inherit_box(spec, &parent_style, &parent_paint, is_inline_level(tree, parent), tree.node_map.get(&parent)); // SR1189: the parent's node for the tag roads
         let mut child_style = child_style;
         patch.fold_into(&mut child_style);
         let _ = tree.taffy.set_style(id, child_style);
@@ -3811,7 +3811,7 @@ fn inherit_box_pass<H: Host>(tree: &mut LayoutTree<H>, specs: &[(taffy::NodeId, 
 /// AETHERCSSWIDENONINHERITEDINHERIT (SR1007): the patch that gives `child` its parent's resolved value for each family
 /// it explicitly inherits, ONE line per family. Display keeps the child's own flex-direction / -wrap / align-items for
 /// `fold_into`; a parent with no border is `border: none`, one with no background colour is transparent.
-fn inherit_box<H: Host>(child: &SpecifiedStyle<H>, ps: &Style, pp: &PaintStyle<H>, inline_parent: bool) -> SpecifiedStyle<H> {
+fn inherit_box<H: Host>(child: &SpecifiedStyle<H>, ps: &Style, pp: &PaintStyle<H>, inline_parent: bool, pn: Option<&H::Node>) -> SpecifiedStyle<H> {
     let bits = child.inherits_box();
     let mut p = SpecifiedStyle::<H>::default();
     let (margin, padding) = ([ps.margin.top, ps.margin.right, ps.margin.bottom, ps.margin.left], [ps.padding.top, ps.padding.right, ps.padding.bottom, ps.padding.left]);
@@ -3832,6 +3832,11 @@ fn inherit_box<H: Host>(child: &SpecifiedStyle<H>, ps: &Style, pp: &PaintStyle<H
     if bits & css::INHERIT_BOX_BACKGROUND_COLOR != 0 {
         (p.paint.background, p.paint.bg_alpha) = (pp.background, pp.bg_alpha.or(pp.background.is_none().then_some(0.0)));
     }
+    let ptag = pn.and_then(|n| n.tag()).unwrap_or_default(); // SR1189: the parent's own line set / unicode-bidi as render computes it (its declared value, else its tag road)
+    if bits & css::INHERIT_BOX_DECO_LINE != 0 {
+        (p.paint.underline, p.paint.line_through, p.paint.overline) = (Some(pp.underline.unwrap_or_else(|| default_underline(&ptag))), Some(pp.line_through.unwrap_or_else(|| default_line_through(&ptag, false))), Some(pp.overline.unwrap_or(false)));
+    }
+    if bits & css::INHERIT_BOX_UNICODE_BIDI != 0 { p.paint.unicode_bidi = Some(pp.unicode_bidi.unwrap_or_else(|| pn.map_or(0, |n| unicode_bidi_tag(&ptag, n)))); }
     p
 }
 
@@ -4072,4 +4077,29 @@ fn centres_as_block<H: Host>(tree: &LayoutTree<H>, k: taffy::NodeId) -> bool {
 /// None when the rule holds no mark for it; read by the center_layout tests to see the undo road clear a mark.
 pub fn rule_align_mark<H: Host>(tree: &LayoutTree<H>, id: taffy::NodeId) -> Option<taffy::style::AlignSelf> {
     tree.rule_align.get(&id).copied()
+}
+
+// ---- AETHERCSSWIDENONINHERITEDINHERIT (LEDGER SR1189): the a / u underline and unicode-bidi tag roads as shared readers (named tail block) ----
+
+/// AETHERCSSWIDENONINHERITEDINHERIT (SR1189): the UA underline by tag (html.css `a:any-link, u`; aether underlines every
+/// `a`): ONE reader for aether render's `inherit_element` and the `text-decoration-line: inherit` resolve in
+/// [`inherit_box`] (the parent's own line set).
+pub fn default_underline(tag: &str) -> bool {
+    matches!(tag, "a" | "u")
+}
+
+/// AETHERCSSWIDENONINHERITEDINHERIT (SR1189): SR1008's unicode-bidi tag road (moved from aether render's `unicode_bidi_of`,
+/// which keeps the declared-value check and delegates here): Blink's UA defaults html.css `bdo { unicode-bidi:
+/// isolate-override }` (4), `bdi, output { unicode-bidi: isolate }` (2), and the `dir` presentation attribute on any other
+/// element (isolate; `dir=auto` on pre / textarea plaintext 5); else normal (0). Read by `unicode-bidi: inherit` too.
+pub fn unicode_bidi_tag<N: DomNode>(tag: &str, node: &N) -> u8 {
+    match tag {
+        "bdo" => 4,
+        "bdi" | "output" => 2,
+        _ => match node.attr("dir").map(|d| d.trim().to_ascii_lowercase()) {
+            Some(d) if d == "auto" && matches!(tag, "pre" | "textarea") => 5,
+            Some(_) => 2,
+            None => 0,
+        },
+    }
 }

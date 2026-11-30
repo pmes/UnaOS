@@ -1017,7 +1017,7 @@ fn inherit_element(inherited: &mut Inherited, tag: &str, spec: &crate::layout::P
     if matches!(tag, "input" | "textarea" | "select" | "button") { // SR1058 fold (trunk red since SR1053): css-text-decor-3 §2.1: an ancestor's decoration is not propagated into an atomic inline (a control); it resets here, and only the control's own rule decorates its text
         inherited.underline = false; inherited.line_through = false; inherited.overline = false; inherited.deco_color = None;
     }
-    if (tag == "a" || tag == "u") && spec.underline != Some(false) {
+    if layout_core::default_underline(tag) && spec.underline != Some(false) { // SR1189: the a / u table is layout_core's shared reader
         inherited.underline = true;
     }
     if let Some(u) = spec.underline.filter(|&u| u) {
@@ -4635,15 +4635,7 @@ pub(crate) fn unicode_bidi_of(tag: &str, spec: &crate::layout::PaintStyle, dom_n
     if let Some(u) = spec.unicode_bidi {
         return u;
     }
-    match tag {
-        "bdo" => 4,
-        "bdi" | "output" => 2,
-        _ => match layout_core::DomNode::attr(dom_node, "dir").map(|d| d.trim().to_ascii_lowercase()) {
-            Some(d) if d == "auto" && matches!(tag, "pre" | "textarea") => 5,
-            Some(_) => 2,
-            None => 0,
-        },
-    }
+    layout_core::unicode_bidi_tag(tag, dom_node) // AETHERCSSWIDENONINHERITEDINHERIT (SR1189): the tag table moved to layout_core (shared with `unicode-bidi: inherit`)
 }
 
 /// AETHERCSSOMUNICODEBIDI (SR1008): the override in effect inside an element (0 none, 1 LRO, 2 RLO; the shaper's
