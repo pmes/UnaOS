@@ -4055,8 +4055,8 @@ fn striaexportframe_face_verb_writes_and_names_it() {
     let (tl, src) = synth_fixture();
     let mut bare = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
     assert!(bare.verb("frame"));
-    assert_eq!(bare.last_error.take().as_deref(), Some("frame: no file (no document path)transition +1"));
-    assert_eq!(bare.frame_saved(), None); // STRIAHISTORYNAMES (SR9106): the face's `]` names what it commits
+    assert_eq!(bare.last_error.take().as_deref(), Some("frame: no file (no document path)"));
+    assert_eq!(bare.frame_saved(), None);
     println!("striaexportframe: face frame -> {}; refused: {e}", png.display());
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -5180,8 +5180,7 @@ fn striaaudiocrossfade_face_refusal_on_the_message_line() {
     let (tl, src) = synth_fixture();
     let mut face = nlefaceexport_face(tl.clone(), src);
     assert!(face.verb("xfade"));
-    let mv = format!("drag move {:+} (2 clips)", face.state.selected().unwrap().at - 10); // STRIAHISTORYNAMES (SR9106): the drag's word carries its delta
-    assert_eq!(face.last_error.take(), Some(format!("xfade: no clip selected (select the incoming audio clip)")); // STRIAXFADECURVE (SR904): the audio wording
+    assert_eq!(face.last_error.take().as_deref(), Some("xfade: no clip selected (select the incoming audio clip)")); // STRIAXFADECURVE (SR904): the audio wording
     face.state.select(0, 1).unwrap();
     assert!(face.verb("xfade"));
     assert_eq!(face.last_error.take().as_deref(), Some("xfade: the selected clip is not on an audio track")); // STRIAXFADECURVE (SR904): the audio wording
@@ -5192,9 +5191,9 @@ fn striaaudiocrossfade_face_refusal_on_the_message_line() {
 // ---- STRIAXFADECURVE (LEDGER SR904): the face's crossfade curve words and the audio refusal text (named tail block) ----
 
 /// `xfade linear` on the selected audio clip puts a LINEAR record of the default length through ONE commit, `xfade equal`
-/// swaps the curve keeping the length, `xfade 6 linear` replaces it; refusals read the audio wording and{mv}"nothing.
+/// swaps the curve keeping the length, `xfade 6 linear` replaces it; refusals read the audio wording and move nothing.
 #[test]
-fn striaxfadecurve_face_curve_word_and_refusal_text){
+fn striaxfadecurve_face_curve_word_and_refusal_text() {
     use timeline_core::Curve;
     let (tl, src) = synth_fixture();
     let mut face = nlefaceexport_face(tl.clone(), src);
@@ -5202,7 +5201,7 @@ fn striaxfadecurve_face_curve_word_and_refusal_text){
     assert!(face.verb("xfade linear"));
     assert_eq!(face.last_error, None);
     assert_eq!(face.state.timeline, tl.add_audio_xfade(1, 10, 10, Curve::Linear).unwrap());
-    assert!(face.verb("xfade equal));
+    assert!(face.verb("xfade equal"));
     assert_eq!(face.state.timeline, tl.add_audio_xfade(1, 10, 10, Curve::EqualPower).unwrap());
     assert!(face.verb("xfade 6 linear"));
     assert_eq!(face.state.timeline, tl.add_audio_xfade(1, 10, 6, Curve::Linear).unwrap());
@@ -5320,7 +5319,7 @@ fn striatimecodedisplay_readout_follows_the_playhead() {
     let (a, ta) = (face.paint(), face.tc_readout());
     face.state.seek(30);
     let (b, tb) = (face.paint(), face.tc_readout());
-    assert_eq!((ta, tb.as_deref()), (Some(format!("00:00:00:00"), Some("00:00:01:05")));
+    assert_eq!((ta.as_deref(), tb.as_deref()), (Some("00:00:00:00"), Some("00:00:01:05")));
     assert_ne!(striatimecodedisplay_halves(&a, m).0, striatimecodedisplay_halves(&b, m).0);
     println!("striatimecodedisplay: playhead 0 -> 30: {ta:?} -> {tb:?}");
 }
@@ -5332,15 +5331,15 @@ fn striatimecodedisplay_readout_follows_the_playhead() {
 /// with a paste back into the hole restoring the timeline.
 #[test]
 fn striacopypaste_face_copy_cut_paste() {
-    assert!(["copy", "cut", "paste"].iter().all(|w| VERBS.contains(w)) &&{mv}"VERBS.last() == Some(&"help"));
-    lettl,src) = synth_fixture();
+    assert!(["copy", "cut", "paste"].iter().all(|w| VERBS.contains(w)) && VERBS.last() == Some(&"help"));
+    let (tl, src) = synth_fixture();
     let mut face = nlefaceexport_face(tl.clone(), src);
     face.state.select(0, 1).unwrap();
     assert!(face.verb("copy"));
     assert!(!face.dirty(), "copy is no edit");
     face.state.seek(35);
     assert!(face.verb("paste"));
-    assert_eq!(face.state.timeline.tracks[0].[3], Clip::new(SourceId(1), 0, 10, 35));
+    assert_eq!(face.state.timeline.tracks[0].clips[3], Clip::new(SourceId(1), 0, 10, 35));
     assert_eq!((face.state.undo_depth(), face.dirty(), face.last_error.clone()), (1, true, None));
     assert!(face.verb("undo"));
     assert_eq!(face.state.timeline, tl);
@@ -14351,13 +14350,14 @@ fn striahistoryripple_face_set_drag_and_delete() {
     assert!(face.last_error.is_none(), "{:?}", face.last_error);
     assert_eq!(face.state.undo_depth(), 1);
     assert!(face.verb("history"));
-    assert_eq!(face.last_error.take().as_deref(), Some("history: 1 drag move (2 clips)"));
+    let mv = format!("drag move {:+} (2 clips)", face.state.selected().unwrap().at - 10); // STRIAHISTORYNAMES (SR9106): the drag's word carries its delta
+    assert_eq!(face.last_error.take(), Some(format!("history: 1 {mv}")));
     assert_eq!(face.state.set.len(), 2, "the set follows its clips");
     assert!(face.verb("delete"));
     assert!(face.last_error.is_none(), "{:?}", face.last_error);
     assert!(face.verb("history"));
     let line = face.last_error.take();
-    assert_eq!(line.as_deref(), Some("history: 2 delete (2 clips) | 1 drag move (2 clips)"));
+    assert_eq!(line, Some(format!("history: 2 delete (2 clips) | 1 {mv}")));
     assert!(face.verb("undo 1"));
     assert_eq!(face.last_error.take().as_deref(), Some("undo 1: back to before \"delete (2 clips)\""));
     assert_eq!(face.state.undo_depth(), 1);
