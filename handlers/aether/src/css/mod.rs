@@ -924,8 +924,8 @@ fn apply_stylesheets_with(
 /// `background-position`. None when the frame scrolled, or something else animates (a transform, a filter, a
 /// clip-path, `visibility`, `z-index`, an outline colour — their ink or their stacking moves — or a layout
 /// property, which re-lays the tree out); the engine then damages the viewport.
-pub(crate) fn animation_frame_scoped(tree: &mut LayoutTree) -> (anim::Frame, Option<Vec<html_core::NodeId>>) {
-    let scrolled = crate::layout::scroll_frame(tree);
+pub(crate) fn animation_frame_scoped(tree: &mut LayoutTree, owed: &mut Vec<usize>) -> (anim::Frame, Option<Vec<html_core::NodeId>>) {
+    let scrolled = crate::layout::scroll_frame(tree, owed); // AETHERSCROLLEVENTPANELROADS (SR1197): moved panels into the engine's scroll-event list
     match anim::frame(tree) {
         anim::Frame::Idle if scrolled => (anim::Frame::Repaint, None),
         anim::Frame::Repaint if !scrolled => (anim::Frame::Repaint, ink_bounded_animations()),

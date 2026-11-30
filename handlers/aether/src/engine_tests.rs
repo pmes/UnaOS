@@ -13419,4 +13419,128 @@ b</div>
         assert_eq!(e.scroll_y, 300.0, "the script request applied after the wheel");
         assert_eq!(scroll_event_wheel_eval(&mut e, "w + '|' + wy + '|' + d"), "1|300|1", "armed: one event for the two roads");
     }
+
+    // ---- AETHERSCROLLEVENTPANELROADS (LEDGER SR1197): every road that moves a panel offset marks SR1192's list; the one flush fires (named tail block) ----
+
+    /// AETHERSCROLLEVENTPANELROADS (SR1197): `#p`'s DOM id in SR1192's fixture.
+    fn scroll_event_panel_roads_id(e: &crate::AetherEngine) -> html_core::NodeId {
+        e.document.as_ref().unwrap().select_first("#p").unwrap().as_node().id()
+    }
+
+    /// AETHERSCROLLEVENTPANELROADS (SR1197): a script `p.scrollTop = 200` is applied by the next frame and fires ONE `scroll`
+    /// at `#p` at the frame after (scroll_frame runs after the flush: deterministic, the next frame), reading 200, and none
+    /// at the document or the Window (armed: 0 events before SR1197). Writing the same value again fires nothing.
+    #[test]
+    fn scroll_event_panel_roads_scroll_top_fires_once() {
+        let mut e = scroll_event_wheel_engine();
+        scroll_event_wheel_eval(&mut e, "p.scrollTop = 200; ''");
+        scroll_event_wheel_frame(&mut e);
+        assert_eq!(scroll_event_wheel_eval(&mut e, "String(p.scrollTop) + '|' + pn"), "200|0", "the frame applied the request; the event is the next frame's");
+        scroll_event_wheel_frame(&mut e);
+        assert_eq!(scroll_event_wheel_eval(&mut e, "pn + '|' + pt"), "1|200", "armed: one scroll at the panel, reading its new scrollTop");
+        assert_eq!(scroll_event_wheel_eval(&mut e, "w + '|' + d"), "0|0", "an element's scroll reaches neither the document nor the Window");
+        scroll_event_wheel_eval(&mut e, "p.scrollTop = 200; ''");
+        for _ in 0..3 {
+            scroll_event_wheel_frame(&mut e);
+        }
+        assert_eq!(scroll_event_wheel_eval(&mut e, "String(pn)"), "1", "a write of the current value fires nothing");
+    }
+
+    /// AETHERSCROLLEVENTPANELROADS (SR1197): `scrollTo({top: 300})` and `scrollBy(0, 50)` each fire one `scroll` at `#p`.
+    #[test]
+    fn scroll_event_panel_roads_scroll_to_and_scroll_by() {
+        let mut e = scroll_event_wheel_engine();
+        scroll_event_wheel_eval(&mut e, "p.scrollTo({top: 300}); ''");
+        scroll_event_wheel_frame(&mut e);
+        scroll_event_wheel_frame(&mut e);
+        assert_eq!(scroll_event_wheel_eval(&mut e, "pn + '|' + pt"), "1|300", "armed: scrollTo fired once");
+        scroll_event_wheel_eval(&mut e, "p.scrollBy(0, 50); ''");
+        scroll_event_wheel_frame(&mut e);
+        scroll_event_wheel_frame(&mut e);
+        assert_eq!(scroll_event_wheel_eval(&mut e, "pn + '|' + pt"), "2|350", "armed: scrollBy fired once more");
+        assert_eq!(scroll_event_wheel_eval(&mut e, "w + '|' + d"), "0|0");
+    }
+
+    /// AETHERSCROLLEVENTPANELROADS (SR1197): a thumb drag on `#p`'s vertical scrollbar fires one `scroll` per frame in which
+    /// the pointer moved the panel, and none for a frame whose motion left the offset where it was.
+    #[test]
+    fn scroll_event_panel_roads_thumb_drag() {
+        let mut e = scroll_event_wheel_engine();
+        let pid = scroll_event_panel_roads_id(&e);
+        let (x, y) = {
+            let tree = e.layout_tree.as_ref().unwrap();
+            let tid = tree
+                .node_map
+                .iter()
+                .find(|(t, n)| n.id() == pid && layout_core::scroll::scrollbars(tree, **t).v.is_some())
+                .map(|(t, _)| *t)
+                .expect("#p has a vertical scrollbar");
+            let (ox, oy) = layout_core::scroll::box_origin(tree, tid, (0.0, 0.0)).unwrap();
+            let th = layout_core::scroll::scrollbars(tree, tid).v.unwrap().thumb;
+            ((ox + th.0 + th.2 / 2.0) as f64, (oy + th.1 + th.3 / 2.0) as f64)
+        };
+        e.press_at(x, y, 1, false);
+        e.selection_pointer_moved(x, y + 20.0);
+        let first = crate::layout::element_scroll_offset(pid).1;
+        assert!(first > 0.0, "the drag moved the panel");
+        scroll_event_wheel_frame(&mut e);
+        assert_eq!(scroll_event_wheel_eval(&mut e, "String(pn)"), "1", "armed: one scroll for the frame the drag moved");
+        e.selection_pointer_moved(x, y + 40.0);
+        assert!(crate::layout::element_scroll_offset(pid).1 > first, "the drag moved further");
+        scroll_event_wheel_frame(&mut e);
+        assert_eq!(scroll_event_wheel_eval(&mut e, "String(pn)"), "2", "one more for the next moved frame");
+        e.selection_pointer_moved(x, y + 40.0);
+        scroll_event_wheel_frame(&mut e);
+        assert_eq!(scroll_event_wheel_eval(&mut e, "pn + '|' + w + '|' + d"), "2|0|0", "a motion that did not move the panel fires nothing");
+        e.pointer_released();
+    }
+
+    /// AETHERSCROLLEVENTPANELROADS (SR1197): a smooth `scrollTo({top: 400, behavior: 'smooth'})` fires one `scroll` per
+    /// frame whose step moved the panel (each at the next frame's flush) and none after it lands. The flight steps by the
+    /// wall clock, so the step count is a range (>= 2), and the event count equals it.
+    #[test]
+    fn scroll_event_panel_roads_smooth_flight() {
+        let mut e = scroll_event_wheel_engine();
+        let pid = scroll_event_panel_roads_id(&e);
+        scroll_event_wheel_eval(&mut e, "p.scrollTo({top: 400, behavior: 'smooth'}); ''");
+        let mut moves = 0;
+        let mut landed = false;
+        for _ in 0..200 {
+            let before = crate::layout::element_scroll_offset(pid);
+            scroll_event_wheel_frame(&mut e);
+            let after = crate::layout::element_scroll_offset(pid);
+            if after != before {
+                moves += 1;
+            }
+            if after.1 == 400.0 {
+                landed = true;
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(landed, "the flight landed at 400");
+        assert!(moves >= 2, "a flight, not a jump: {moves} moved frames");
+        scroll_event_wheel_frame(&mut e);
+        assert_eq!(scroll_event_wheel_eval(&mut e, "pn + '|' + pt"), format!("{moves}|400"), "armed: one scroll per moved frame, the last reading 400");
+        for _ in 0..3 {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            scroll_event_wheel_frame(&mut e);
+        }
+        assert_eq!(scroll_event_wheel_eval(&mut e, "String(pn)"), moves.to_string(), "nothing after the flight landed");
+        assert_eq!(scroll_event_wheel_eval(&mut e, "w + '|' + d"), "0|0");
+    }
+
+    /// AETHERSCROLLEVENTPANELROADS (SR1197): the chat-pin idiom: a `scroll` listener that pins `#p` to the bottom. A script
+    /// `scrollTop = 100` fires once (the listener pins: a move), the pin fires once more, then the pin equals the offset and
+    /// the frames go quiet (bounded: 2 runs in 8 frames).
+    #[test]
+    fn scroll_event_panel_roads_handler_pins_settles() {
+        let mut e = scroll_event_wheel_engine();
+        scroll_event_wheel_eval(&mut e, "window.k = 0; p.addEventListener('scroll', function () { k++; p.scrollTop = 99999; }); p.scrollTop = 100; ''");
+        for _ in 0..8 {
+            scroll_event_wheel_frame(&mut e);
+        }
+        assert_eq!(scroll_event_wheel_eval(&mut e, "String(k)"), "2", "armed: the write and the pin each fired once, then settled");
+        assert_eq!(scroll_event_wheel_eval(&mut e, "String(p.scrollTop > 100)"), "true", "pinned past the script's 100");
+    }
 }

@@ -214,7 +214,7 @@ pub(crate) fn begin_scroll_drag(tree: &LayoutTree, id: taffy::NodeId, axis: u8, 
 }
 
 /// The drag follows the pointer (document px); `false` when no drag is in progress.
-pub(crate) fn continue_scroll_drag(tree: &mut LayoutTree, px: f32, py: f32) -> bool {
+pub(crate) fn continue_scroll_drag(tree: &mut LayoutTree, px: f32, py: f32, owed: &mut Vec<usize>) -> bool {
     let Some((nid, axis, at, start)) = SCROLL_DRAG.with(|d| d.get()) else { return false };
     let Some(tid) = tree.node_map.iter().find(|(_, n)| n.id() == nid).map(|(t, _)| *t) else { return false };
     let delta = if axis == 1 { py - at } else { px - at };
@@ -225,7 +225,7 @@ pub(crate) fn continue_scroll_drag(tree: &mut LayoutTree, px: f32, py: f32) -> b
     } else {
         layout_core::scroll::set_offset(tree, tid, v, cy);
     }
-    remember_scroll(tree);
+    if layout_core::scroll::offset(tree, tid) != (cx, cy) { owed.push(nid.0); } remember_scroll(tree); // AETHERSCROLLEVENTPANELROADS (SR1197): a thumb drag that moved the panel owes `scroll`
     true
 }
 
@@ -269,7 +269,7 @@ pub fn request_element_scroll(el: html_core::NodeId, x: Option<f32>, y: Option<f
 
 /// One frame of programmatic scrolling: the queued requests start (or jump), the smooth scrolls advance.
 /// `true` when an offset moved (the frame repaints).
-pub(crate) fn scroll_frame(tree: &mut LayoutTree) -> bool {
+pub(crate) fn scroll_frame(tree: &mut LayoutTree, owed: &mut Vec<usize>) -> bool {
     let reqs = SCROLL_REQUESTS.with(|r| std::mem::take(&mut *r.borrow_mut()));
     let busy = SMOOTH.with(|s| !s.borrow().is_empty());
     if reqs.is_empty() && !busy {
@@ -291,7 +291,7 @@ pub(crate) fn scroll_frame(tree: &mut LayoutTree) -> bool {
             SMOOTH.with(|s| s.borrow_mut().insert(el, layout_core::scroll::SmoothScroll::new(cur, to, now)));
         } else {
             SMOOTH.with(|s| s.borrow_mut().remove(&el));
-            moved |= layout_core::scroll::set_offset(tree, tid, to.0, to.1) != cur;
+            if layout_core::scroll::set_offset(tree, tid, to.0, to.1) != cur { moved = true; owed.push(el.0); } // AETHERSCROLLEVENTPANELROADS (SR1197): a script scroll that moved the panel owes `scroll`
         }
     }
     let flights: Vec<(html_core::NodeId, layout_core::scroll::SmoothScroll)> = SMOOTH.with(|s| s.borrow().iter().map(|(k, v)| (*k, *v)).collect());
@@ -300,7 +300,7 @@ pub(crate) fn scroll_frame(tree: &mut LayoutTree) -> bool {
         match tid_of(tree, el) {
             Some(tid) => {
                 let cur = layout_core::scroll::offset(tree, tid);
-                moved |= layout_core::scroll::set_offset(tree, tid, x, y) != cur;
+                if layout_core::scroll::set_offset(tree, tid, x, y) != cur { moved = true; owed.push(el.0); } // AETHERSCROLLEVENTPANELROADS (SR1197): each smooth step that moved owes `scroll`
             }
             None => {
                 SMOOTH.with(|s| s.borrow_mut().remove(&el));
