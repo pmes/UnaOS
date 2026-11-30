@@ -646,6 +646,7 @@ impl AetherEngine {
         if js::take_mutated() {
             self.relayout();
         }
+        self.apply_script_page_scroll(); // AETHERWINDOWSCROLLAPPLY (SR1177): a script's page scroll applies through the wheel's arm
         // AETHERSTYLE3 (SR103): CSS transitions and animations advance one frame on the shell's tick.
         // AETHERPAINTPERF (SR130): a frame that only moved ink-bounded values damages the animated boxes' ink.
         let (frame, animated) = self.layout_tree.as_mut().map(css::animation_frame_scoped).unwrap_or((css::anim::Frame::Idle, None));
@@ -2708,5 +2709,31 @@ impl AetherEngine {
             out = vec![(0, 0, self.width, self.height)];
         }
         self.damage_rects.extend(out);
+    }
+}
+
+// ---- AETHERWINDOWSCROLLAPPLY (LEDGER SR1177): a script's page scroll is applied by the frame through the wheel road (named tail block) ----
+impl AetherEngine {
+    /// Applies the viewport scroll a script requested since the last frame (`layout::request_page_scroll`) by CALLING the
+    /// `Event::Scroll` arm with the delta: the wheel's clamp, lazy images, blit, exposed-strip and holder damage all run.
+    /// The pointer is withheld for the call (and restored on every path) so no panel under it takes a script's page
+    /// scroll. When the viewport moved, CSSOM View's scroll steps fire `scroll` at the document (bubbling to the Window)
+    /// once for the frame; a request equal to the current offset applies nothing and fires nothing.
+    fn apply_script_page_scroll(&mut self) {
+        let Some((x, y)) = layout::take_page_scroll() else { return };
+        let old = (self.scroll_x, self.scroll_y);
+        let pointer = self.pointer.take();
+        self.handle_event(api::events::Event::Scroll(x - self.scroll_x, y - self.scroll_y));
+        self.pointer = pointer;
+        if (self.scroll_x, self.scroll_y) == old {
+            return;
+        }
+        if let Some(js_engine) = &mut self.js_engine {
+            js_engine.set_viewport(self.width as f32, self.height as f32, (self.scroll_x, self.scroll_y));
+            js::events::fire_simple(&mut js_engine.vm, js::TargetKey::Node(js::dom::main_doc()), "scroll", true, false);
+        }
+        if js::take_mutated() {
+            self.relayout();
+        }
     }
 }

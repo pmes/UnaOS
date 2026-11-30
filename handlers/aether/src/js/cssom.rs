@@ -1440,7 +1440,7 @@ fn offset_parent_get(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
 /// AETHERSTYLE3B (SR115): `scrollTop` / `scrollLeft` read the element's scroll offset of the last frame.
 fn scroll_pos_get(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
     let el = this_element(vm, ctx)?;
-    let (x, y) = crate::layout::element_scroll_offset(NodeId(el));
+    let (x, y) = if is_page_root(el) { page(|p| (p.scroll.0 as f32, p.scroll.1 as f32)) } else { crate::layout::element_scroll_offset(NodeId(el)) }; // AETHERWINDOWSCROLLAPPLY (SR1177): the root reads the viewport
     Ok(num(if callee_str(vm, ctx) == "scrollTop" { y } else { x } as f64))
 }
 
@@ -1449,7 +1449,7 @@ fn scroll_pos_set(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
     let el = this_element(vm, ctx)?;
     let v = vm.to_number(&arg(vm, ctx, 0))? as f32;
     let (x, y) = if callee_str(vm, ctx) == "scrollTop" { (None, Some(v)) } else { (Some(v), None) };
-    crate::layout::request_element_scroll(NodeId(el), x, y, crate::layout::ScrollBehavior::Auto);
+    if is_page_root(el) { page_scroll_to(x.map(f64::from), y.map(f64::from), false) } else { crate::layout::request_element_scroll(NodeId(el), x, y, crate::layout::ScrollBehavior::Auto) } // AETHERWINDOWSCROLLAPPLY (SR1177): the root scrolls the viewport
     Ok(Value::Undefined)
 }
 
@@ -1482,7 +1482,7 @@ fn scroll_to(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
         x = Some(vm.to_number(&a0)? as f32);
         y = Some(vm.to_number(&arg(vm, ctx, 1))? as f32);
     }
-    if by {
+    if is_page_root(el) { page_scroll_to(x.map(f64::from), y.map(f64::from), by); return Ok(Value::Undefined); } if by { // AETHERWINDOWSCROLLAPPLY (SR1177): the root scrolls the viewport
         let (cx, cy) = crate::layout::element_scroll_offset(NodeId(el));
         x = x.map(|d| cx + d);
         y = y.map(|d| cy + d);
@@ -1729,7 +1729,7 @@ fn scroll_into_view(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
     let (dw, dh) = document_extent();
     let tx = align_axis(&inline, x + sx, w, sx, vw as f64).clamp(0.0, (dw - vw as f64).max(0.0));
     let ty = align_axis(&block, y + sy, h, sy, vh as f64).clamp(0.0, (dh - vh as f64).max(0.0));
-    page(|p| p.scroll = (tx, ty));
+    page_scroll_to(Some(tx), Some(ty), false); // AETHERWINDOWSCROLLAPPLY (SR1177): requested, applied by the next frame
     Ok(Value::Undefined)
 }
 
@@ -3468,4 +3468,27 @@ mod report_shorthand_computed_tests {
         let v = engine.js_engine.as_mut().unwrap().eval_string("getComputedStyle(document.getElementById('f')).margin").unwrap();
         assert_eq!(v, "16px");
     }
+}
+
+// ---- AETHERWINDOWSCROLLAPPLY (LEDGER SR1177): a script scroll of the viewport is requested and served by the mirror until the frame applies it (named tail block) ----
+
+/// CSSOM View §4 / §7: a script scrolls the viewport to `x` / `y` (None: that axis stays), or by them when `by`. The base is
+/// the request not yet applied, else the mirror; a non-finite value is 0; each axis clamps to [0, document extent -
+/// viewport] (`scroll_into_view`'s clamp). The mirror takes the target at once (a `scrollY` read in the same task sees
+/// it) and `layout::request_page_scroll` hands it to `AetherEngine::tick`, which applies it through the wheel's Scroll arm.
+pub(crate) fn page_scroll_to(x: Option<f64>, y: Option<f64>, by: bool) {
+    let (cx, cy) = crate::layout::pending_page_scroll().unwrap_or_else(|| page(|p| p.scroll));
+    let fin = |v: f64| if v.is_finite() { v } else { 0.0 };
+    let (nx, ny) = if by { (cx + x.map_or(0.0, fin), cy + y.map_or(0.0, fin)) } else { (x.map_or(cx, fin), y.map_or(cy, fin)) };
+    let (vw, vh) = page(|p| p.viewport);
+    let (dw, dh) = document_extent();
+    let (tx, ty) = (nx.clamp(0.0, (dw - vw as f64).max(0.0)), ny.clamp(0.0, (dh - vh as f64).max(0.0)));
+    page(|p| p.scroll = (tx, ty));
+    crate::layout::request_page_scroll(tx, ty);
+}
+
+/// The main document's document element: its `scrollTop` / `scrollLeft` / `scrollTo` are the viewport's (CSSOM View §7,
+/// no-quirks; body in quirks mode is owed AETHER-SCROLL-ROOT-QUIRKS).
+fn is_page_root(el: usize) -> bool {
+    dom::document_element_of(dom::main_doc()) == Some(el)
 }
