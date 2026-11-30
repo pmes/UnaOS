@@ -15046,7 +15046,7 @@ fn striaexportrange_markers_queue_one_entry_each() {
     assert_eq!(f.last_error.take().as_deref(), Some("export: 1 waiting: M_2 png ticks 24..30"));
     assert_eq!(f.wait_exports(), 2);
     let line = f.last_error.take().expect("the last result line");
-    assert!(line.ends_with(&format!("-> {}", dir.join("M_2").display())), "{line}");
+    assert!(line.starts_with("export: 6 frames ticks 24..30, ") && line.contains(" bytes, png + wav in ") && line.ends_with(&format!(" -> {}, chapters.txt 1 chapter", dir.join("M_2").display())), "{line}"); // seat ruling: the line carries SR9046's chapters sidecar suffix; the whole line but its wall-clock figures (size, seconds, fps)
     assert_eq!((striaexportrange_pngs(&dir.join("M1")), striaexportrange_pngs(&dir.join("M_2"))), (8, 6));
     assert!(!f.exporting() && f.export_queued() == 0);
     assert_eq!((f.state.undo_depth(), &f.state.timeline), (depth, &tl), "a face word: no undo step");
