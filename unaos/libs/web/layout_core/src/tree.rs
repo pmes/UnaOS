@@ -2841,7 +2841,7 @@ fn block_auto(d: Dimension) -> bool {
 }
 
 /// The document-space border-box origin of `id` as taffy placed it (the parent chain's `location` sum).
-fn chain_origin<H: Host>(tree: &LayoutTree<H>, id: taffy::NodeId) -> (f32, f32) {
+pub fn chain_origin<H: Host>(tree: &LayoutTree<H>, id: taffy::NodeId) -> (f32, f32) {
     let (mut x, mut y) = (0.0f32, 0.0f32);
     let mut cur = Some(id);
     while let Some(n) = cur {
@@ -3001,7 +3001,7 @@ fn record_fixed<H: Host>(tree: &mut LayoutTree<H>, saved: &[FixedSaved]) {
 /// `parent` (anonymous boxes carry none and are skipped). Returns that rectangle in document space, as
 /// [`fixed_viewport`] measures its parent's area; None when `parent` itself is positioned (taffy already lays the
 /// box against it).
-fn abs_containing_block<H: Host>(tree: &LayoutTree<H>, parent: taffy::NodeId) -> Option<(f32, f32, f32, f32)> {
+pub fn abs_containing_block<H: Host>(tree: &LayoutTree<H>, parent: taffy::NodeId) -> Option<(f32, f32, f32, f32)> {
     let positioned = |n: taffy::NodeId| matches!(tree.paint_map.get(&n).and_then(|p| p.position_kind), Some(1..=4));
     if positioned(parent) {
         return None;

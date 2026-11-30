@@ -1419,14 +1419,14 @@ pub fn computed_report(tree: &LayoutTree) -> std::collections::HashMap<html_core
             let sstyle = |i: usize| { let w = paint.border_width.and_then(|w| w[i]).or(side(i).map(|s| s.0)).unwrap_or(0.0); (if side(i).is_some() && w > 0.0 { layout_core::css::border_style_word(paint.border_style.map_or(0, |s| s[i])) } else { "none" }).to_string() }; // AETHERCSSOMBORDERSIDESTYLECOLUMNS (SR1103): the four border-style columns, the render's paint rule
             let scolor = |i: usize| { let c = side(i).map(|s| s.1).unwrap_or(me.color); css_core::color::Rgba { r: c.0 as f64, g: c.1 as f64, b: c.2 as f64, a: (if side(i).is_some() { layout_core::css::border_side_alpha_ink(&paint, i, me.color_alpha) } else { me.color_alpha }) as f64 }.serialize() }; // AETHERCSSOMBORDERSIDECOLORCOLUMNS (SR1104): the four border-color columns, one rule (an unpainted side reads the element's color; SR1134's per-side alpha kept by the fold compose)
             // AETHERCSSOMBOXSIDECOLUMNS (SR1096): the box-side columns, one expression per property for all four sides (i: top, right, bottom, left).
-            let mside = |i: usize| st.as_ref().map(|s| lpa_s(rect_side(&s.margin, i))).unwrap_or_else(|| px(0.0));
-            let pside = |i: usize| st.as_ref().map(|s| lp(rect_side(&s.padding, i))).unwrap_or_else(|| px(0.0));
+            let mside = |i: usize| st.as_ref().map(|s| tid.and_then(|t| margin_used(tree, t, s, i)).map_or_else(|| lpa_s(rect_side(&s.margin, i)), px)).unwrap_or_else(|| px(0.0)); // AETHERCSSOMMARGINAUTORESOLVED (SR1180): a box's auto / percent margin reads its used px (margin_used); fixed, boxless and inline-level keep the specified value
+            let pside = |i: usize| st.as_ref().map(|s| tid.and_then(|t| padding_used(tree, t, s, i)).map_or_else(|| lp(rect_side(&s.padding, i)), px)).unwrap_or_else(|| px(0.0)); // AETHERCSSOMPADDINGPERCENTRESOLVED (SR1187): a box's percent padding reads its used px (padding_used); fixed, boxless and inline-level keep the computed value
             let bside = |i: usize| {
                 let w = paint.border_width.and_then(|w| w[i]).or(side(i).map(|s| s.0)).unwrap_or(0.0);
                 px(if side(i).is_some() || w > 0.0 { w } else { 0.0 })
             };
             let lh = line_height_used(&paint, me.line_height, me.font_size, layout_core::FontSel { family: me.family, weight: me.weight, italic: me.italic, ..Default::default() }).map(px).unwrap_or_else(|| "normal".to_string());
-            let iside = |i: usize| inset_font_rel(&paint, i, me.font_size, doc.document_element().and_then(|r| inh.get(&r)).map_or(me.font_size, |r| r.font_size)).or_else(|| spec.as_ref().and_then(|s| [s.inset_top, s.inset_right, s.inset_bottom, s.inset_left][i])).map_or_else(|| "auto".to_string(), |v| lpa_s(v)); // AETHERCSSOMINSETCOLUMNS (SR1127): the four inset columns from the cascade's SpecifiedStyle (the taffy inset is rewritten for table cells / fixed boxes and never written for sticky); AETHERCSSOMINSETFONTRELATIVE (SR1133): a font-relative inset re-resolved at the element font first
+            let iside = |i: usize| { let ins = |k: usize| inset_font_rel(&paint, k, me.font_size, doc.document_element().and_then(|r| inh.get(&r)).map_or(me.font_size, |r| r.font_size)).or_else(|| spec.as_ref().and_then(|s| [s.inset_top, s.inset_right, s.inset_bottom, s.inset_left][k])); tid.and_then(|t| inset_used(tree, t, i, &ins)).map_or_else(|| ins(i).map_or_else(|| "auto".to_string(), |v| lpa_s(v)), px) }; // AETHERCSSOMINSETCOLUMNS (SR1127): the four inset columns from the cascade's SpecifiedStyle (the taffy inset is rewritten for table cells / fixed boxes and never written for sticky); AETHERCSSOMINSETFONTRELATIVE (SR1133): a font-relative inset re-resolved at the element font first; AETHERCSSOMPADDINGPERCENTRESOLVED (SR1187): a positioned box's percent / auto inset reads its used px (inset_used)
             let values = [
                 display.to_string(),
                 position.to_string(),
@@ -2020,4 +2020,110 @@ fn inset_font_rel(paint: &crate::layout::PaintStyle, side: usize, fs: f32, root_
 fn decoration_line_words(underline: bool, overline: bool, line_through: bool) -> String {
     let w: Vec<&str> = [(underline, "underline"), (overline, "overline"), (line_through, "line-through")].into_iter().filter(|p| p.0).map(|p| p.1).collect();
     if w.is_empty() { "none".to_string() } else { w.join(" ") }
+}
+
+// ---- AETHERCSSOMMARGINAUTORESOLVED (LEDGER SR1180): margin columns read the used px from the box's layout (named tail block) ----
+
+/// AETHERCSSOMMARGINAUTORESOLVED (SR1180): cssom-1 §9: margin-* is a resolved-value-is-used-value property when the element
+/// has a box, so [`computed_report`]'s margin side `i` (0 top, 1 right, 2 bottom, 3 left) reads the used px. Blink's rule
+/// decides when: a fixed length, an element without a box (itself or a taffy ancestor `display: none`) and an inline-level
+/// box keep the specified value (`None`: `auto` / `10%`). taffy's `Layout.margin` holds the used margins (cross / main axis
+/// auto margins of Aether's flex columns, blockwidth's placeholder roads, abspos §10.3.7 / §10.6.4), so a horizontal side,
+/// an absolutely positioned box and a box whose parent is not block flow read it; a VERTICAL side in block flow does not,
+/// because layout_core's collapse pass rewrites it to the collapsed length for the run: there `auto` is 0 (CSS 2.2 §10.6.3)
+/// and a percentage resolves against the parent's content-box width (calc keeps the specified road).
+fn margin_used(tree: &LayoutTree, tid: taffy::NodeId, st: &taffy::style::Style, i: usize) -> Option<f32> {
+    use taffy::style::ExpandedLengthPercentageAuto as E;
+    let v = rect_side(&st.margin, i).expand();
+    if matches!(v, E::Length(_)) || !box_used(tree, tid) {
+        return None;
+    }
+    let parent = tree.taffy.parent(tid);
+    let block_flow = i % 2 == 0
+        && st.position != taffy::style::Position::Absolute
+        && parent.and_then(|p| tree.taffy.style(p).ok()).is_some_and(|p| p.display == Display::Flex && p.flex_direction == FlexDirection::Column)
+        && parent.and_then(|p| tree.paint_map.get(&p)).and_then(|p| p.flex_container) != Some(true);
+    if !block_flow {
+        return Some(rect_side(&tree.taffy.layout(tid).ok()?.margin, i));
+    }
+    match v {
+        E::Auto => Some(0.0),
+        E::Percent(p) => {
+            let l = tree.taffy.layout(parent?).ok()?;
+            Some(p * (l.size.width - l.padding.left - l.padding.right - l.border.left - l.border.right).max(0.0))
+        }
+        #[allow(unreachable_patterns)]
+        _ => None,
+    }
+}
+
+// ---- AETHERCSSOMPADDINGPERCENTRESOLVED (LEDGER SR1187): padding / inset columns read the used px from the box's layout (named tail block) ----
+
+/// AETHERCSSOMPADDINGPERCENTRESOLVED (SR1187): Blink's "has a used value" gate, ONE for [`margin_used`], [`padding_used`]
+/// and [`inset_used`]: the box is block-level (an inline-level box keeps the computed value) and neither it nor a taffy
+/// ancestor is `display: none` (an element without a box keeps the computed value).
+fn box_used(tree: &LayoutTree, tid: taffy::NodeId) -> bool {
+    if !layout_core::is_block_level(tree, tid) {
+        return false;
+    }
+    let mut a = Some(tid);
+    while let Some(n) = a {
+        if tree.taffy.style(n).map_or(true, |s| s.display == Display::None) {
+            return false;
+        }
+        a = tree.taffy.parent(n);
+    }
+    true
+}
+
+/// AETHERCSSOMPADDINGPERCENTRESOLVED (SR1187): cssom-1 §9: padding-* is a resolved-value-is-used-value property, so
+/// [`computed_report`]'s padding side `i` of a box ([`box_used`]) reads taffy's `Layout.padding` (a percentage resolved
+/// against the containing block width); a fixed length keeps the specified road (`None`).
+fn padding_used(tree: &LayoutTree, tid: taffy::NodeId, st: &taffy::style::Style, i: usize) -> Option<f32> {
+    if matches!(rect_side(&st.padding, i).expand(), taffy::style::ExpandedLengthPercentage::Length(_)) || !box_used(tree, tid) {
+        return None;
+    }
+    Some(rect_side(&tree.taffy.layout(tid).ok()?.padding, i))
+}
+
+/// AETHERCSSOMPADDINGPERCENTRESOLVED (SR1187): Blink's ValueForPositionOffset for inset side `i` (0 top, 1 right, 2 bottom,
+/// 3 left) of a POSITIONED box ([`box_used`], position_kind 1..=4); `ins(k)` is the computed side k (the SR1127 / SR1133
+/// road). A specified length keeps itself (`None`); a percentage resolves against the containing block (relative / sticky:
+/// the parent's content box; absolute: layout_core's [`layout_core::abs_containing_block`], or the parent's padding box
+/// when the parent is it; fixed: the viewport); `auto` on a relative box is 0, or the negated opposite side; `auto` on an
+/// absolute / fixed box is the used offset of its margin box from the containing block's padding edge
+/// ([`layout_core::chain_origin`]); a sticky `auto`, a calc and a static box keep the computed value.
+fn inset_used(tree: &LayoutTree, tid: taffy::NodeId, i: usize, ins: &dyn Fn(usize) -> Option<LengthPercentageAuto>) -> Option<f32> {
+    use taffy::style::ExpandedLengthPercentageAuto as E;
+    let kind = tree.paint_map.get(&tid).and_then(|p| p.position_kind).filter(|k| (1..=4).contains(k))?;
+    let parent = tree.taffy.parent(tid).filter(|_| box_used(tree, tid))?;
+    let (l, pl) = (tree.taffy.layout(tid).ok()?, tree.taffy.layout(parent).ok()?);
+    let abs = kind == 2 || kind == 3;
+    let (cx, cy, cw, ch) = if kind == 3 {
+        (0.0, 0.0, tree.viewport.0, tree.viewport.1)
+    } else if abs {
+        layout_core::abs_containing_block(tree, parent).unwrap_or_else(|| {
+            let (x, y) = layout_core::chain_origin(tree, parent);
+            (x + pl.border.left, y + pl.border.top, pl.size.width - pl.border.left - pl.border.right - pl.scrollbar_size.width, pl.size.height - pl.border.top - pl.border.bottom - pl.scrollbar_size.height)
+        })
+    } else {
+        (0.0, 0.0, pl.size.width - pl.padding.left - pl.padding.right - pl.border.left - pl.border.right, pl.size.height - pl.padding.top - pl.padding.bottom - pl.border.top - pl.border.bottom)
+    };
+    let basis = if i % 2 == 1 { cw } else { ch };
+    let opp = (i + 2) % 4;
+    match ins(i).map(|v| v.expand()).unwrap_or(E::Auto) {
+        E::Percent(p) => Some(p * basis),
+        E::Auto if kind == 1 => match ins(opp).map(|v| v.expand()).unwrap_or(E::Auto) {
+            E::Auto => Some(0.0),
+            E::Length(v) => Some(-v),
+            E::Percent(p) => Some(-p * basis),
+            #[allow(unreachable_patterns)]
+            _ => None,
+        },
+        E::Auto if abs => {
+            let (x, y) = layout_core::chain_origin(tree, tid);
+            Some([y - l.margin.top - cy, cx + cw - x - l.size.width - l.margin.right, cy + ch - y - l.size.height - l.margin.bottom, x - l.margin.left - cx][i])
+        }
+        _ => None,
+    }
 }

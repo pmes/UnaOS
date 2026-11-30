@@ -9541,7 +9541,7 @@ b</div>
     #[test]
     fn inset_columns_relative() {
         let mut e = inset_columns_engine();
-        assert_eq!(inset_columns_of(&mut e, "i1"), ["10px", "auto", "auto", "-5px"], "#i1: top 10px, left -5px");
+        assert_eq!(inset_columns_of(&mut e, "i1"), ["10px", "5px", "-10px", "-5px"], "#i1: top 10px, left -5px; the auto sides read the negated opposite"); // SR1187: Blink resolves a relative box's auto inset (was auto / auto)
     }
 
     /// AETHERCSSOMINSETCOLUMNS (SR1127): `top: 1em` reads the px the cascade resolved at its 16px basis (Chromium `16px` at the
@@ -11671,9 +11671,9 @@ b</div>
         assert_eq!(font_shorthand_cs(&mut e, "p", "getPropertyValue('margin')"), "16px 0px", "p: composed margin");
         assert_eq!(font_shorthand_cs(&mut e, "h", "getPropertyValue('margin')"), "21.44px 0px", "h1: composed margin");
         // The side columns mirror the top column's source, the specified style: `auto` reads `auto` (Chromium reads the
-        // used 100px; owed AETHER-CSSOM-MARGIN-AUTO-RESOLVED).
-        assert_eq!(font_shorthand_cs(&mut e, "au", "marginLeft"), "auto", "margin: 0 auto: margin-left");
-        assert_eq!(font_shorthand_cs(&mut e, "au", "marginRight"), "auto", "margin: 0 auto: margin-right");
+        // used 100px; SR1180: the used px from the box's layout, AETHERCSSOMMARGINAUTORESOLVED).
+        assert_eq!(font_shorthand_cs(&mut e, "au", "marginLeft"), "100px", "margin: 0 auto: margin-left"); // SR1180
+        assert_eq!(font_shorthand_cs(&mut e, "au", "marginRight"), "100px", "margin: 0 auto: margin-right"); // SR1180
         assert_eq!(font_shorthand_cs(&mut e, "au", "marginTop"), "0px", "margin: 0 auto: margin-top");
     }
 
@@ -12827,6 +12827,140 @@ b</div>
             assert!((e - 100.0).abs() <= 0.5, "armed: a wrapped pre-wrap line is justified: {j:?}");
         }
         assert!(*j.last().unwrap() < 99.0, "the last line is natural: {j:?}");
+    }
+
+    // ---- AETHERCSSOMMARGINAUTORESOLVED (LEDGER SR1180): the margin columns read the used px from the box's layout (named tail block) ----
+
+    /// AETHERCSSOMMARGINAUTORESOLVED (SR1180): 1000x600, body margin 0, an 800px parent `#w` holding a 600px `margin: 0 auto`
+    /// block `#c`, a `margin-left: 10%; margin-top: 5%` block `#pc`, a `margin-left: -5%` block `#ng`, a 200px `margin: auto 0`
+    /// block `#va`, a `display: none; margin: 0 auto` block `#dn` and a `margin: 8px` block `#m8`; a 400px flex row `#f` holding
+    /// a 100px `margin-left: auto` item `#fa`.
+    fn margin_auto_resolved_engine() -> crate::AetherEngine {
+        let html = r#"<!doctype html><html><body style="margin:0">
+            <div id="w" style="width:800px">
+                <div id="c" style="width:600px;margin:0 auto">c</div>
+                <div id="pc" style="margin-left:10%;margin-top:5%">p</div>
+                <div id="ng" style="margin-left:-5%">n</div>
+                <div id="va" style="width:200px;margin:auto 0">v</div>
+                <div id="dn" style="display:none;margin:0 auto">d</div>
+                <div id="m8" style="margin:8px">m</div>
+            </div>
+            <div id="f" style="display:flex;width:400px"><div id="fa" style="width:100px;margin-left:auto">a</div></div>
+        </body></html>"#;
+        let mut e = crate::AetherEngine::new();
+        e.handle_event(crate::api::events::Event::Resize(1000, 600));
+        e.load_html("https://example.com/", html, true);
+        e.render_frame();
+        e
+    }
+
+    /// AETHERCSSOMMARGINAUTORESOLVED (SR1180): a 600px `margin: 0 auto` block in an 800px parent reads the used 100px on
+    /// both sides (before SR1180: `auto`), and the composed `margin` reads `0px 100px`.
+    #[test]
+    fn margin_auto_resolved_centred_block() {
+        let mut e = margin_auto_resolved_engine();
+        assert_eq!(font_shorthand_cs(&mut e, "c", "marginLeft"), "100px", "armed: margin-left: auto is the used px");
+        assert_eq!(font_shorthand_cs(&mut e, "c", "marginRight"), "100px", "armed: margin-right: auto is the used px");
+        assert_eq!(font_shorthand_cs(&mut e, "c", "marginTop"), "0px");
+        assert_eq!(font_shorthand_cs(&mut e, "c", "getPropertyValue('margin')"), "0px 100px", "the shorthand composes from the columns");
+    }
+
+    /// AETHERCSSOMMARGINAUTORESOLVED (SR1180): percentage margins resolve against the 800px containing block (before
+    /// SR1180: `10%`): `margin-left: 10%` reads `80px`, a block-flow `margin-top: 5%` reads `40px` (computed from the style:
+    /// the collapse pass rewrites the vertical layout value), and a negative `margin-left: -5%` reads `-40px`.
+    #[test]
+    fn margin_auto_resolved_percent() {
+        let mut e = margin_auto_resolved_engine();
+        assert_eq!(font_shorthand_cs(&mut e, "pc", "marginLeft"), "80px", "armed: 10% of 800");
+        assert_eq!(font_shorthand_cs(&mut e, "pc", "marginTop"), "40px", "armed: 5% of the containing block width");
+        assert_eq!(font_shorthand_cs(&mut e, "ng", "marginLeft"), "-40px", "armed: a negative percentage resolves to negative px");
+    }
+
+    /// AETHERCSSOMMARGINAUTORESOLVED (SR1180): a vertical `auto` margin in block flow is 0 (CSS 2.2 §10.6.3; before SR1180:
+    /// `auto`), and a flex item's `margin-left: auto` reads the main-axis free space it took (400 - 100).
+    #[test]
+    fn margin_auto_resolved_flex_item() {
+        let mut e = margin_auto_resolved_engine();
+        assert_eq!(font_shorthand_cs(&mut e, "va", "marginTop"), "0px", "armed: block-flow vertical auto is 0");
+        assert_eq!(font_shorthand_cs(&mut e, "va", "marginBottom"), "0px", "armed: block-flow vertical auto is 0");
+        assert_eq!(font_shorthand_cs(&mut e, "fa", "marginLeft"), "300px", "armed: the flex item's used auto margin");
+    }
+
+    /// AETHERCSSOMMARGINAUTORESOLVED (SR1180): pins: an element without a box keeps the computed `auto`; a fixed `margin: 8px`
+    /// reads its px unchanged.
+    #[test]
+    fn margin_auto_resolved_boxless_and_fixed_pins() {
+        let mut e = margin_auto_resolved_engine();
+        assert_eq!(font_shorthand_cs(&mut e, "dn", "marginLeft"), "auto", "display: none keeps the computed value");
+        assert_eq!(font_shorthand_cs(&mut e, "m8", "marginLeft"), "8px");
+        assert_eq!(font_shorthand_cs(&mut e, "m8", "getPropertyValue('margin')"), "8px");
+    }
+
+    // ---- AETHERCSSOMPADDINGPERCENTRESOLVED (LEDGER SR1187): padding / inset columns read the used px from the box's layout (named tail block) ----
+
+    /// AETHERCSSOMPADDINGPERCENTRESOLVED (SR1187): 800x600, body margin 0: percent paddings in an 800px parent, a boxless and an
+    /// inline one; relative, absolute (its parent the containing block, and a static parent under a positioned grandparent),
+    /// static, sticky and fixed boxes.
+    fn resolved_padding_inset_engine() -> crate::AetherEngine {
+        let html = r#"<!doctype html><html><body style="margin:0">
+            <div id="fx" style="position:fixed;bottom:10px;left:0;width:20px;height:30px"></div>
+            <div style="width:800px"><div id="pp" style="padding-left:10%">p</div><span id="ps" style="padding-left:10%">s</span></div>
+            <div style="display:none"><div id="pn" style="padding-left:10%">n</div></div>
+            <div id="r1" style="position:relative;top:10px">r</div>
+            <div id="r2" style="position:relative;left:10%">r</div>
+            <div style="position:relative;width:400px;height:200px"><div id="a1" style="position:absolute;left:25%;top:0;width:50px;height:20px"></div></div>
+            <div style="position:relative;width:400px;height:200px;padding:10px"><div style="margin-left:30px"><div id="a2" style="position:absolute;right:0;top:0;width:50px;height:20px"></div></div></div>
+            <div id="s1" style="top:10px">s</div>
+            <div id="k1" style="position:sticky;top:0">k</div>
+            <div id="k2" style="position:sticky;left:10%">k</div>
+        </body></html>"#;
+        let mut e = crate::AetherEngine::new();
+        e.handle_event(crate::api::events::Event::Resize(800, 600));
+        e.load_html("https://example.com/", html, true);
+        e.render_frame();
+        e
+    }
+
+    /// AETHERCSSOMPADDINGPERCENTRESOLVED (SR1187): `padding-left: 10%` in an 800px parent reads the used `80px`; a boxless
+    /// element and an inline-level box keep the computed `10%`.
+    #[test]
+    fn resolved_padding_inset_padding_percent() {
+        let mut e = resolved_padding_inset_engine();
+        assert_eq!(font_shorthand_cs(&mut e, "pp", "paddingLeft"), "80px", "armed: 10% of 800 read `10%` before");
+        assert_eq!(font_shorthand_cs(&mut e, "pn", "paddingLeft"), "10%", "display: none keeps the computed value");
+        assert_eq!(font_shorthand_cs(&mut e, "ps", "paddingLeft"), "10%", "an inline box keeps the computed value");
+    }
+
+    /// AETHERCSSOMPADDINGPERCENTRESOLVED (SR1187): a relative box's auto side reads 0 or the negated opposite side; a percentage
+    /// resolves against the parent's content box.
+    #[test]
+    fn resolved_padding_inset_relative() {
+        let mut e = resolved_padding_inset_engine();
+        assert_eq!(inset_columns_of(&mut e, "r1"), ["10px", "0px", "-10px", "0px"], "armed: top 10px, the auto sides read auto before");
+        assert_eq!(inset_columns_of(&mut e, "r2"), ["0px", "-80px", "0px", "80px"], "armed: left 10% of 800");
+    }
+
+    /// AETHERCSSOMPADDINGPERCENTRESOLVED (SR1187): an absolutely positioned box's percentage resolves against its containing
+    /// block and its auto sides read the used offset from the containing block's padding edge, also when the containing block
+    /// is a positioned grandparent (layout_core's abs_containing_block); a fixed box's auto top is its offset in the viewport.
+    #[test]
+    fn resolved_padding_inset_abs() {
+        let mut e = resolved_padding_inset_engine();
+        assert_eq!(inset_columns_of(&mut e, "a1"), ["0px", "250px", "180px", "100px"], "armed: left 25% of 400, right / bottom auto");
+        assert_eq!(font_shorthand_cs(&mut e, "a2", "left"), "370px", "armed: right 0 in the grandparent's 420px padding box");
+        assert_eq!(font_shorthand_cs(&mut e, "fx", "top"), "560px", "armed: a fixed box's auto top is 600 - 10 - 30");
+    }
+
+    /// AETHERCSSOMPADDINGPERCENTRESOLVED (SR1187): a static box keeps the computed value; a sticky box's length keeps itself,
+    /// its percentage resolves against the parent's content box, its auto stays `auto`.
+    #[test]
+    fn resolved_padding_inset_static_sticky() {
+        let mut e = resolved_padding_inset_engine();
+        assert_eq!(font_shorthand_cs(&mut e, "s1", "top"), "10px", "static top 10px");
+        assert_eq!(font_shorthand_cs(&mut e, "s1", "left"), "auto", "static left auto");
+        assert_eq!(font_shorthand_cs(&mut e, "k1", "top"), "0px", "sticky top 0");
+        assert_eq!(font_shorthand_cs(&mut e, "k1", "left"), "auto", "sticky auto stays auto");
+        assert_eq!(font_shorthand_cs(&mut e, "k2", "left"), "80px", "armed: sticky left 10% of 800");
     }
 
     // ---- AETHERBIDIPLAINTEXT (LEDGER SR1160): unicode-bidi: plaintext takes its paragraph direction from the first strong character (named tail block) ----
