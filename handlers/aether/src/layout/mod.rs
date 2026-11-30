@@ -202,7 +202,7 @@ pub(crate) fn forget_scroll() {
     SCROLLED.with(|m| m.borrow_mut().clear());
     SCROLL_DRAG.with(|d| d.set(None));
     SNAPPED.with(|m| m.borrow_mut().clear());
-    SCROLL_REQUESTS.with(|r| r.borrow_mut().clear());
+    SCROLL_REQUESTS.with(|r| r.borrow_mut().clear()); take_page_scroll(); // AETHERWINDOWSCROLLAPPLY (SR1177): a new document drops a pending page scroll
     SMOOTH.with(|s| s.borrow_mut().clear());
 }
 
@@ -562,4 +562,29 @@ impl layout_core::Fonts for HostFonts {
             .map(|l| Line { text: l.text, width: l.width })
             .collect()
     }
+}
+
+// ---- AETHERWINDOWSCROLLAPPLY (LEDGER SR1177): the page's script scroll request slot (named tail block) ----
+
+thread_local! {
+    /// The viewport scroll a script asked for since the last frame (absolute document px; the last request of a frame
+    /// wins). Applied by `AetherEngine::tick` through the wheel road's Scroll arm. Per thread, not per document: owed
+    /// under AETHER-SCROLL-REQUESTS-PER-DOCUMENT.
+    static PAGE_SCROLL_REQUEST: std::cell::Cell<Option<(f64, f64)>> = const { std::cell::Cell::new(None) };
+}
+
+/// A script scrolls the viewport to (`x`, `y`): `window.scrollTo` / `scrollBy` / `scroll`, the root's `scrollTop =`,
+/// `scrollIntoView`'s viewport step. Replaces any request not yet applied.
+pub fn request_page_scroll(x: f64, y: f64) {
+    PAGE_SCROLL_REQUEST.with(|r| r.set(Some((x, y))));
+}
+
+/// The viewport scroll asked for and not yet applied, if any (the JS mirror serves it until the frame applies).
+pub fn pending_page_scroll() -> Option<(f64, f64)> {
+    PAGE_SCROLL_REQUEST.with(|r| r.get())
+}
+
+/// Takes the pending viewport scroll request (the frame applies it, or a new document drops it).
+pub(crate) fn take_page_scroll() -> Option<(f64, f64)> {
+    PAGE_SCROLL_REQUEST.with(|r| r.take())
 }
