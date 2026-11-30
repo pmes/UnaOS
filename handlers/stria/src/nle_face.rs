@@ -474,12 +474,12 @@ pub const KEYS: &[(&str, &str)] = &[
     ("p", "pip key"), ("P", "pip unkey"), // STRIAKXFORMKEYS (LEDGER SR9073): p / P (text) set / remove the placement point at the playhead, the kernel Player's EDIT_KEYS p / P too
     ("Alt+s", "source"), // STRIASOURCEPLAY (SR9080): the source monitor's words as Alt chords (GTK's spelling)
     ("Alt+u", "unload"),
-    ("Alt+Left", "src-prev"),
-    ("Alt+Right", "src-next"),
+    ("Alt+Shift+Left", "src-prev"), // seat ruling: SR959 (earlier) keeps Alt+Left/Right for pan; SR9080's source step moves to Alt+Shift
+    ("Alt+Shift+Right", "src-next"),
     ("Alt+i", "src-in"),
     ("Alt+o", "src-out"),
     ("_", "dur-"), ("*", "dur+"), // STRIAKDUR (SR9089): _ / * (text) the kernel Player's bytes for the transition step
-    ("Alt+e", "env"), ("Alt+Shift+E", "env-del"), ("Alt+Down", "env-"), ("Alt+Up", "env+"), // STRIAGAINENVDRAG (SR9082): chords for the env words (GTK order Ctrl, Alt, Shift, Meta; Face::verb: the note)
+    ("Alt+e", "env"), ("Alt+Shift+E", "env-del"), ("Alt+Shift+Down", "env-"), ("Alt+Shift+Up", "env+"), // seat ruling: SR922 (earlier) keeps Alt+Up/Down for track order; SR9082's env steps move to Alt+Shift. STRIAGAINENVDRAG (SR9082): chords for the env words (GTK order Ctrl, Alt, Shift, Meta; Face::verb: the note)
     ("Ctrl+g", "enter goto"), // STRIAGOTOMORE (SR9097): Ctrl / Cmd+g opens the entry line holding `goto `, Ctrl / Cmd+Return opens it empty (file tail)
     ("Meta+g", "enter goto"),
     ("Ctrl+Return", "enter"),
@@ -10958,7 +10958,7 @@ mod striasourceplay_tests {
         f.state.seek(13);
         key(&mut f, "Alt+s");
         assert_eq!(f.state.source.as_ref().map(|m| (m.src, m.at)), Some((timeline_core::SourceId(1), 3)), "match frame");
-        for k in ["Alt+Right", "Alt+i", "Alt+Right", "Alt+Right", "Alt+o", "Alt+Left"] {
+        for k in ["Alt+Shift+Right", "Alt+i", "Alt+Shift+Right", "Alt+Shift+Right", "Alt+o", "Alt+Shift+Left"] { // seat ruling: SR959 (earlier) keeps Alt+Left/Right for pan; SR9080's source step is Alt+Shift+Left/Right
             key(&mut f, k);
         }
         assert_eq!(f.state.source.as_ref().map(|m| (m.at, m.marks)), Some((5, (Some(4), Some(6)))));
