@@ -446,3 +446,6 @@ pub fn reset() {
     DOMEXC_PROTO.with(|p| p.set(None));
     reset_roots();
 }
+
+// ---- AETHERJSREALMSTORESPERENGINE (LEDGER SR1208): the host-root free list and the DOMException prototype follow the engine running script (named tail block) ----
+pub(super) fn realm_swap(r: &mut super::Realm) { super::swap_ref(&FREE_ROOTS, &mut r.free_roots); super::swap_cell(&DOMEXC_PROTO, &mut r.domexc_proto); }

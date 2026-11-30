@@ -59,7 +59,7 @@ pub struct AetherEngine {
     /// (innermost first). Empty when the pointer is over nothing or has not moved yet.
     pub hover_path: Vec<crate::dom::NodeRef>,
     /// The last pointer position (viewport px) a `MouseMove` delivered.
-    pub pointer: Option<(f64, f64)>,
+    pub pointer: Option<(f64, f64)>, scroll_events: Vec<usize>, // AETHERSCROLLEVENTWHEEL (SR1192): the DOM ids owing a `scroll` at the next frame (the document is `js::dom::main_doc`), `fire_scroll_events`
     /// The cursor keyword the shell was last told about, and one it has not been told about yet.
     cursor: String,
     pending_cursor: Option<String>, pending_save: Option<bandy::SMessage>, // PDF4FORMSAVE (SR354): a staged BrowserSave (Ctrl/Cmd+S on a PDF), `take_pending_save`
@@ -155,7 +155,7 @@ impl AetherEngine {
             stylesheets: Vec::new(),
             pending_nav: None,
             hover_path: Vec::new(),
-            pointer: None,
+            pointer: None, scroll_events: Vec::new(),
             cursor: "default".to_string(),
             pending_cursor: None, pending_save: None,
             button_down: false,
@@ -648,6 +648,7 @@ impl AetherEngine {
         if js::take_mutated() {
             self.relayout();
         }
+        self.apply_script_page_scroll(); self.fire_scroll_events(); // AETHERWINDOWSCROLLAPPLY (SR1177): a script's page scroll applies through the wheel's arm
         // AETHERSTYLE3 (SR103): CSS transitions and animations advance one frame on the shell's tick.
         // AETHERPAINTPERF (SR130): a frame that only moved ink-bounded values damages the animated boxes' ink.
         let (frame, animated) = self.layout_tree.as_mut().map(css::animation_frame_scoped).unwrap_or((css::anim::Frame::Idle, None));
@@ -845,7 +846,7 @@ impl AetherEngine {
                         if chain.is_empty() {
                             dy
                         } else {
-                            let (_, ry) = layout_core::scroll::scroll_by(tree, &chain, dx as f32, dy as f32);
+                            let (_, ry) = Self::scroll_panels(tree, &chain, dx as f32, dy as f32, &mut self.scroll_events); // AETHERSCROLLEVENTWHEEL (SR1192): a panel that moved owes `scroll`
                             if (ry as f64 - dy).abs() > 1e-6 {
                                 layout::remember_scroll(tree);
                                 self.damage_rects.push((0, 0, self.width, self.height));
@@ -866,6 +867,7 @@ impl AetherEngine {
                     .unwrap_or(f64::MAX);
                 let max_scroll = self.pdf.as_ref().map_or(max_scroll, |p| p.max_scroll(self.height as f64)); // PDF4 (SR324)
                 self.scroll_y = (self.scroll_y + dy).clamp(0.0, max_scroll); self.pdf_scroll_x(dx); // PDF4-HSCROLL (SR360): the clamp's x half on a PDF (pdf/mod.rs)
+                if self.scroll_y != old_sy { self.scroll_events.push(js::dom::main_doc()); } // AETHERSCROLLEVENTWHEEL (SR1192): a page scroll that moved owes `scroll` at the document
                 self.lazy_images_pass(); // AETHERMEDIA (SR107): loading=lazy images nearing the viewport
                 // Integer shift must equal the difference of the TRUNCATED
                 // positions the renderer will actually paint at — deriving it
@@ -1275,7 +1277,7 @@ impl AetherEngine {
         let lx = (x + self.scroll_x) as f32 - bx - pad_l;
         let (start, end) = if Self::is_textarea(node) {
             let line_h = crate::fonts::face(&adv.sel).map(|f| crate::fonts::line_height(f, adv.size, 0.0)).unwrap_or(adv.size * 1.2);
-            let row = (((y + self.scroll_y) as f32 - by - pad_t) / line_h).floor().max(0.0) as usize;
+            let row = (((y + self.scroll_y) as f32 - by - pad_t) / line_h).floor().max(0.0) as usize; if let Some(at) = self.layout_tree.as_ref().and_then(|l| render::textarea_caret_from_point(l, node, &adv, &value, lx, row)) { return at; } // AETHERRTLTEXTAREAALIGN (SR1206): an rtl textarea's VISUAL row inverts the painter's per-row field mapping
             let mut s = 0;
             for _ in 0..row {
                 match value[s..].find('\n') {
@@ -2006,6 +2008,7 @@ impl AetherEngine {
         
         self.document = Some(document);
         self.layout_tree = Some(layout_tree);
+        self.scroll_events.clear(); // AETHERSCROLLEVENTWHEEL (SR1192): a new document owes no scroll event
         self.layout_epoch += 1;
         self.js_engine = Some(js_engine);
         self.scroll_x = 0.0;
@@ -2720,5 +2723,79 @@ impl AetherEngine {
             out = vec![(0, 0, self.width, self.height)];
         }
         self.damage_rects.extend(out);
+    }
+}
+
+// ---- AETHERWINDOWSCROLLAPPLY (LEDGER SR1177): a script's page scroll is applied by the frame through the wheel road (named tail block) ----
+impl AetherEngine {
+    /// Applies the viewport scroll a script requested since the last frame (`layout::request_page_scroll`) by CALLING the
+    /// `Event::Scroll` arm with the delta: the wheel's clamp, lazy images, blit, exposed-strip and holder damage all run.
+    /// The pointer is withheld for the call (and restored on every path) so no panel under it takes a script's page
+    /// scroll. When the viewport moved, CSSOM View's scroll steps fire `scroll` at the document (bubbling to the Window)
+    /// once for the frame; a request equal to the current offset applies nothing and fires nothing.
+    fn apply_script_page_scroll(&mut self) {
+        let Some((x, y)) = layout::take_page_scroll() else { return };
+        let old = (self.scroll_x, self.scroll_y);
+        let pointer = self.pointer.take();
+        self.handle_event(api::events::Event::Scroll(x - self.scroll_x, y - self.scroll_y));
+        self.pointer = pointer;
+        if (self.scroll_x, self.scroll_y) == old {
+            return;
+        }
+        self.fire_scroll_events(); // AETHERSCROLLEVENTWHEEL (SR1192): the one scroll-event flush (the arm marked the document)
+        if js::take_mutated() {
+            self.relayout();
+        }
+    }
+}
+
+// ---- AETHERSCROLLEVENTWHEEL (LEDGER SR1192): the wheel / key page and panel scrolls fire `scroll` once per frame through one flush (named tail block) ----
+impl AetherEngine {
+    /// The `Event::Scroll` arm's panel step: `layout_core::scroll::scroll_by` over `chain` unchanged, and the DOM id of every
+    /// chain member whose offset it changed (either axis) pushed onto `owed` (CSSOM View: an element that scrolled owes a
+    /// `scroll` event at the next frame). Returns `scroll_by`'s remainder.
+    fn scroll_panels(tree: &mut layout::LayoutTree, chain: &[taffy::prelude::NodeId], dx: f32, dy: f32, owed: &mut Vec<usize>) -> (f32, f32) {
+        let before: Vec<(f32, f32)> = chain.iter().map(|&c| layout_core::scroll::offset(tree, c)).collect();
+        let rest = layout_core::scroll::scroll_by(tree, chain, dx, dy);
+        for (&c, b) in chain.iter().zip(before) {
+            if layout_core::scroll::offset(tree, c) != b {
+                if let Some(n) = tree.node_map.get(&c) {
+                    owed.push(n.id().0);
+                }
+            }
+        }
+        rest
+    }
+
+    /// CSSOM View's scroll steps for the frame: every target the `Event::Scroll` arm marked since the last frame (the
+    /// wheel, the keys, find-in-page, a script scroll applied by `apply_script_page_scroll`) gets ONE `scroll`, in marking
+    /// order: the document's bubbles to the Window, an element's does not. The `scrollY` mirror is set first and a panel's
+    /// `scrollTop` / `scrollLeft` (`layout::element_scroll_offset`) is recorded first, so a listener reads the new offset.
+    /// A handler's own scroll is a request: it applies at the next tick, never inside this flush. Nothing marked: no work.
+    fn fire_scroll_events(&mut self) {
+        let owed = std::mem::take(&mut self.scroll_events);
+        if owed.is_empty() {
+            return;
+        }
+        let mut targets: Vec<usize> = Vec::with_capacity(owed.len());
+        for id in owed {
+            if !targets.contains(&id) {
+                targets.push(id);
+            }
+        }
+        let doc = js::dom::main_doc();
+        if targets.iter().any(|&t| t != doc) {
+            if let Some(tree) = &self.layout_tree {
+                layout::remember_scroll(tree);
+            }
+        }
+        let Some(js_engine) = &mut self.js_engine else { return };
+        js_engine.set_viewport(self.width as f32, self.height as f32, (self.scroll_x, self.scroll_y));
+        for id in targets {
+            js::events::fire_simple(&mut js_engine.vm, js::TargetKey::Node(id), "scroll", id == doc, false);
+        }
+        if js::take_mutated() {
+            self.relayout();
+        }
     }
 }

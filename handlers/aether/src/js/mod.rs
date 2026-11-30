@@ -331,6 +331,7 @@ pub(crate) struct PageState {
     /// JSPOS: console index of an uncaught error's line -> its frames and source excerpt (the devtools
     /// Console prints them under the line; `console_lines` stays the one-line form).
     pub console_details: HashMap<usize, String>,
+    realm: Realm, // AETHERJSREALMSTORESPERENGINE (SR1208): a parked engine's realm stores (junk while resident)
 }
 
 /// Bytes of page-script source kept for console excerpts.
@@ -1044,7 +1045,7 @@ impl Engine {
                 p.layout = None;
             }
             p.viewport = (width, height);
-            p.scroll = scroll;
+            p.scroll = crate::layout::pending_page_scroll().unwrap_or(scroll); // AETHERWINDOWSCROLLAPPLY (SR1177): the mirror holds a pending script scroll
         });
     }
 
@@ -1106,11 +1107,11 @@ fn install_page(target: Option<&PageSlot>) {
             return;
         };
         match OWNER.with(|o| o.borrow().upgrade()) {
-            Some(home) => std::mem::swap(&mut *pg, &mut *home.borrow_mut()),
-            None => drop(std::mem::take(&mut *pg)),
+            Some(home) => { std::mem::swap(&mut *pg, &mut *home.borrow_mut()); realm_swap(&mut home.borrow_mut().realm) }
+            None => { drop(std::mem::take(&mut *pg)); realm_swap(&mut Realm::default()) }
         }
         if let Some(t) = target {
-            std::mem::swap(&mut *pg, &mut *t.borrow_mut());
+            std::mem::swap(&mut *pg, &mut *t.borrow_mut()); realm_swap(&mut pg.realm);
         }
         OWNER.with(|o| *o.borrow_mut() = target.map(std::rc::Rc::downgrade).unwrap_or_default());
     });
@@ -1156,4 +1157,53 @@ impl Engine {
 /// [`Engine::scope`] for an AetherEngine entry point (no engine: nothing installed).
 pub fn scope(engine: &Option<Engine>) -> Option<PageScope> {
     engine.as_ref().map(Engine::scope)
+}
+
+// ---- AETHERJSREALMSTORESPERENGINE (LEDGER SR1208): the realm stores follow the engine running script (named tail block) ----
+
+/// AETHERJSREALMSTORESPERENGINE (SR1208): one engine's per-VM realm stores (host-root free list, heap handles, realm ids
+/// and node-id maps) while another engine is resident. The stores' thread-locals stay (call sites unchanged): the same
+/// [`install_page`] that swaps [`PAGE`] exchanges them with this, parked in the engine's own `PageState`.
+#[derive(Default)]
+struct Realm {
+    free_roots: Vec<usize>,
+    domexc_proto: Option<Obj>,
+    is_trusted_getter: Option<Obj>,
+    last_hr: f64,
+    toggle_pending: HashMap<usize, bool>,
+    forms_helpers: forms::Helpers,
+    constructing: HashSet<usize>,
+    past_names: HashMap<usize, Vec<(String, usize)>>,
+    form_handler: Option<Obj>,
+    select_handler: Option<Obj>,
+    files: HashMap<usize, Vec<usize>>,
+    file_names: HashMap<usize, Vec<String>>,
+    selection: HashMap<usize, controls::Sel>,
+    custom: HashMap<usize, String>,
+    indeterminate: HashSet<usize>,
+    ranges: Vec<range::Live>,
+    iters: Vec<traversal::Iter>,
+}
+
+/// Exchanges every realm store's thread-local with `r` (one line per store file).
+fn realm_swap(r: &mut Realm) {
+    idl::realm_swap(r);
+    events::realm_swap(r);
+    forms::realm_swap(r);
+    controls::realm_swap(r);
+    range::realm_swap(r);
+    traversal::realm_swap(r);
+}
+
+/// A `RefCell` store's value and `v`, exchanged.
+fn swap_ref<T: 'static>(k: &'static std::thread::LocalKey<RefCell<T>>, v: &mut T) {
+    k.with(|c| std::mem::swap(&mut *c.borrow_mut(), v));
+}
+
+/// A `Cell` store's value and `v`, exchanged.
+fn swap_cell<T: Default + 'static>(k: &'static std::thread::LocalKey<Cell<T>>, v: &mut T) {
+    k.with(|c| {
+        let cur = c.take();
+        c.set(std::mem::replace(v, cur));
+    });
 }

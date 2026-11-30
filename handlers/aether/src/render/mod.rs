@@ -3042,20 +3042,20 @@ fn frame_walk(
                         let (a, b) = (f.caret.min(f.anchor), f.caret.max(f.anchor));
                         let (la, xa) = textarea_caret(&text, a, &adv, max_w, &mode);
                         let (lb, xb) = textarea_caret(&text, b, &adv, max_w, &mode);
-                        for l in la..=lb {
+                        if adv.dir == font_core::bidi::Direction::Rtl { textarea_rtl_sel(&text, a, b, &adv, max_w, &mode, content_x, content_y, content_w, lh, surface, width, height, damage_rects, clip); } else { for l in la..=lb { // AETHERRTLTEXTAREAALIGN (SR1206): an rtl textarea's rows select by SR1202's field_sel_spans
                             let x0 = if l == la { xa } else { 0.0 };
                             let x1 = if l == lb { xb } else { content_w };
                             let y0 = content_y + l as f32 * lh;
                             fill_rect(content_x + x0, y0, content_x + x1, y0 + lh, SELECTION_BG, SELECTION_ALPHA, surface, width, height, damage_rects, clip);
-                        }
+                        } }
                     }
-                    draw_lines(
+                    if adv.dir == font_core::bidi::Direction::Rtl { draw_textarea_rtl(&text, content_x, content_y, content_w, max_w, &adv, lh, color, &mode, surface, width, height, damage_rects, clip) } else { draw_lines( // AETHERRTLTEXTAREAALIGN (SR1206): each rtl row at its own run start
                         &text, content_x, content_y, max_w, &adv,
                         0.0, color, &mode, Deco::default(), &[],
                         surface, width, height, damage_rects, clip,
-                    );
+                    ); }
                     if let Some(f) = focus.filter(|f| f.caret_visible) {
-                        let (l, x) = textarea_caret(&text, f.caret, &adv, max_w, &mode);
+                        let (l, x) = if adv.dir == font_core::bidi::Direction::Rtl { textarea_rtl_caret(&text, f.caret, &adv, max_w, &mode, content_w) } else { textarea_caret(&text, f.caret, &adv, max_w, &mode) }; // AETHERRTLTEXTAREAALIGN (SR1206)
                         let cx = (content_x + x).floor().min(content_x + content_w - 1.0);
                         let cy = content_y + l as f32 * lh;
                         if let Some((c, a)) = caret_ink(&inherited, color) { fill_rect(cx, cy, cx + 1.0, cy + lh, c, a, surface, width, height, damage_rects, clip); }
@@ -5307,4 +5307,145 @@ fn draw_deco_outer(
     for l in &outer.e[..outer.n as usize] {
         draw_decorations(face, size, l.deco(), x0, x1, baseline, color, surface, width, height, damage_rects, clip);
     }
+}
+
+// ---- AETHERRTLTEXTAREAALIGN (LEDGER SR1206): an rtl textarea's rows take SR1202's field mapping at each row's own run start (named tail block) ----
+
+/// AETHERRTLTEXTAREAALIGN (SR1206): one visual row of a textarea's value: the value byte its '\n' paragraph starts at, the
+/// row's start inside that paragraph's tab-expanded text, and the row as `fonts::lines::break_lines` breaks and paints it.
+struct TaRow {
+    para: usize,
+    off: usize,
+    line: crate::fonts::lines::Line,
+}
+
+/// AETHERRTLTEXTAREAALIGN (SR1206): the textarea's visual rows, the ONE breaker an rtl textarea's paint, caret, selection
+/// and click all read: per '\n' paragraph `break_lines` (pre-wrap), an empty paragraph one empty row (as `textarea_caret`
+/// counts it).
+fn textarea_rows(text: &str, adv: &Advancer, max_w: f32, mode: &crate::fonts::lines::TextMode) -> Vec<TaRow> {
+    let mut out = Vec::new();
+    let mut para = 0;
+    for p in text.split('\n') {
+        let ls = if p.is_empty() { Vec::new() } else { crate::fonts::lines::break_lines(adv, p, mode, max_w) };
+        if ls.is_empty() {
+            out.push(TaRow { para, off: 0, line: crate::fonts::lines::Line { text: String::new(), width: 0.0 } });
+        }
+        let mut off = 0;
+        for line in ls {
+            let n = line.text.len();
+            out.push(TaRow { para, off, line });
+            off += n;
+        }
+        para += p.len() + 1;
+    }
+    out
+}
+
+/// AETHERRTLTEXTAREAALIGN (SR1206): the byte length of paragraph prefix `src` as `break_lines` expands it (a tab to the
+/// next 8-column stop in spaces, '\r' dropped): a value byte's offset in its paragraph's rows.
+pub(crate) fn textarea_expanded_len(src: &str) -> usize {
+    let (mut col, mut n) = (0usize, 0usize);
+    for c in src.chars() {
+        if c == '\t' {
+            let k = 8 - col % 8;
+            col += k;
+            n += k;
+        } else if c != '\r' {
+            col += 1;
+            n += c.len_utf8();
+        }
+    }
+    n
+}
+
+/// AETHERRTLTEXTAREAALIGN (SR1206): the inverse of [`textarea_expanded_len`]: the first char boundary of paragraph `para`
+/// whose expanded offset reaches `exp` (the paragraph's end past it).
+pub(crate) fn textarea_src_byte(para: &str, exp: usize) -> usize {
+    para.char_indices().map(|(b, _)| b).chain(std::iter::once(para.len())).find(|&b| textarea_expanded_len(&para[..b]) >= exp).unwrap_or(para.len())
+}
+
+/// AETHERRTLTEXTAREAALIGN (SR1206): (row index, row-local byte) of value byte `idx`: the row of idx's paragraph holding it;
+/// a byte on a soft-wrap boundary stays at the END of the row before (`textarea_caret`'s rule).
+fn textarea_row_of(rows: &[TaRow], text: &str, idx: usize) -> (usize, usize) {
+    let idx = idx.min(text.len());
+    let para = text[..idx].rfind('\n').map(|p| p + 1).unwrap_or(0);
+    let exp = textarea_expanded_len(&text[para..idx]);
+    let Some(first) = rows.iter().position(|r| r.para == para) else { return (rows.len().saturating_sub(1), 0) };
+    let mut k = first;
+    while rows.get(k + 1).is_some_and(|r| r.para == para && r.off < exp) {
+        k += 1;
+    }
+    (k, exp.saturating_sub(rows[k].off).min(rows[k].line.text.len()))
+}
+
+/// AETHERRTLTEXTAREAALIGN (SR1206): THE per-row run start of an rtl textarea (px from the content box's left): SR1202's
+/// `field_run_left` over the row's painted width (`break_lines`' width, spaces kept; a trailing pre-wrap space at a soft
+/// wrap counts, no hang).
+fn textarea_row_left(line: &crate::fonts::lines::Line, content_w: f32) -> f32 {
+    field_run_left(true, line.width, 0.0, content_w)
+}
+
+/// AETHERRTLTEXTAREAALIGN (SR1206): paints an rtl textarea's value: each row through the unchanged `draw_lines` at its own
+/// run start, row `r` at `content_y + r * lh`.
+#[allow(clippy::too_many_arguments)]
+fn draw_textarea_rtl(
+    text: &str, content_x: f32, content_y: f32, content_w: f32, max_w: f32, adv: &Advancer, lh: f32, color: (u8, u8, u8),
+    mode: &crate::fonts::lines::TextMode, surface: &mut [u8], width: u32, height: u32, damage_rects: &[(u32, u32, u32, u32)], clip: Clip,
+) {
+    for (r, row) in textarea_rows(text, adv, max_w, mode).iter().enumerate() {
+        let x = content_x + textarea_row_left(&row.line, content_w);
+        draw_lines(&row.line.text, x, content_y + r as f32 * lh, f32::MAX, adv, 0.0, color, mode, Deco::default(), &[], surface, width, height, damage_rects, clip);
+    }
+}
+
+/// AETHERRTLTEXTAREAALIGN (SR1206): an rtl textarea's caret before byte `idx`: (row, x from the content box's left), the
+/// row's SR1202 `field_x` at that row's run start.
+fn textarea_rtl_caret(text: &str, idx: usize, adv: &Advancer, max_w: f32, mode: &crate::fonts::lines::TextMode, content_w: f32) -> (usize, f32) {
+    let rows = textarea_rows(text, adv, max_w, mode);
+    let (k, j) = textarea_row_of(&rows, text, idx);
+    match rows.get(k) {
+        Some(r) => (k, field_x(adv, &r.line.text, false, j, textarea_row_left(&r.line, content_w))),
+        None => (0, 0.0),
+    }
+}
+
+/// AETHERRTLTEXTAREAALIGN (SR1206): an rtl textarea's selection [a, b): per row it covers, SR1202's `field_sel_spans` on the
+/// row's part at its run start; a row the selection runs past also fills its line-end band (content left to the row's
+/// start), the rtl image of the ltr band to the content's right edge.
+#[allow(clippy::too_many_arguments)]
+fn textarea_rtl_sel(
+    text: &str, a: usize, b: usize, adv: &Advancer, max_w: f32, mode: &crate::fonts::lines::TextMode, content_x: f32, content_y: f32,
+    content_w: f32, lh: f32, surface: &mut [u8], width: u32, height: u32, damage_rects: &[(u32, u32, u32, u32)], clip: Clip,
+) {
+    let rows = textarea_rows(text, adv, max_w, mode);
+    let ((la, ja), (lb, jb)) = (textarea_row_of(&rows, text, a), textarea_row_of(&rows, text, b));
+    for (l, r) in rows.iter().enumerate().take(lb + 1).skip(la) {
+        let (ra, rb) = (if l == la { ja } else { 0 }, if l == lb { jb } else { r.line.text.len() });
+        let left = content_x + textarea_row_left(&r.line, content_w);
+        let y0 = content_y + l as f32 * lh;
+        for (x0, x1) in field_sel_spans(adv, &r.line.text, false, ra, rb, left) {
+            fill_rect(x0, y0, x1, y0 + lh, SELECTION_BG, SELECTION_ALPHA, surface, width, height, damage_rects, clip);
+        }
+        if l < lb {
+            fill_rect(content_x, y0, left, y0 + lh, SELECTION_BG, SELECTION_ALPHA, surface, width, height, damage_rects, clip);
+        }
+    }
+}
+
+/// AETHERRTLTEXTAREAALIGN (SR1206): the caret byte of an rtl textarea `node` nearest `lx` (px from its content box's left) on
+/// VISUAL row `row` (clamped to the last): the same rows and run start the painter uses, then SR1202's `field_caret_at`,
+/// mapped back to a value byte. None for an ltr advancer (the old logical-line loop stays the only ltr path) or no box.
+pub fn textarea_caret_from_point(layout: &LayoutTree, node: &crate::dom::NodeRef, adv: &Advancer, value: &str, lx: f32, row: usize) -> Option<usize> {
+    if adv.dir != font_core::bidi::Direction::Rtl {
+        return None;
+    }
+    let id = layout.node_map.iter().find(|(_, n)| *n == node).map(|(id, _)| *id)?;
+    let l = layout.taffy.layout(id).ok()?;
+    let content_w = (l.size.width.max(0.0) - (l.padding.left + l.border.left) - (l.padding.right + l.border.right)).max(0.0);
+    let mode = crate::fonts::lines::TextMode { white_space: 3, ..Default::default() };
+    let rows = textarea_rows(value, adv, content_w.max(1.0), &mode);
+    let r = rows.get(row).or(rows.last())?;
+    let j = field_caret_at(adv, &r.line.text, false, lx, textarea_row_left(&r.line, content_w));
+    let para = &value[r.para..crate::forms::edit::line_end(value, r.para)];
+    Some(r.para + textarea_src_byte(para, r.off + j))
 }
