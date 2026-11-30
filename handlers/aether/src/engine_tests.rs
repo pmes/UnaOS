@@ -13614,8 +13614,7 @@ b</div>
     }
 
     /// AETHERUAINSUNDERLINE (SR1203): the HTML §15.3.4 phrasing truth table as ONE test: every row (tag, computed property,
-    /// expected) is checked and a failure lists each tag that missed. Owed and NOT pinned: abbr[title] / acronym[title]
-    /// dotted underline (AETHER-UA-ABBR-TITLE-DOTTED), sub / sup computed vertical-align (AETHER-UA-SUBSUP-VERTICAL-ALIGN-CSSOM).
+    /// expected) is checked and a failure lists each tag that missed.
     #[test]
     fn ua_phrasing_truth_table() {
         let mut e = ua_phrasing_engine();
@@ -13625,12 +13624,18 @@ b</div>
             ("a", "textDecorationLine", "underline"),
             ("abbr", "display", "inline"),
             ("acronym", "display", "inline"),
+            ("abbr", "textDecorationLine", "underline"), // SR1207: abbr[title] (the fixture's title="tt")
+            ("abbr", "textDecorationStyle", "dotted"), // SR1207
+            ("acronym", "textDecorationLine", "underline"), // SR1207
+            ("acronym", "textDecorationStyle", "dotted"), // SR1207
             ("mark", "backgroundColor", "rgb(255, 255, 0)"),
             ("mark", "color", "rgb(0, 0, 0)"),
             ("small", "fontSize", "16.6667px"),
             ("big", "fontSize", "24px"),
             ("sub", "fontSize", "16.6667px"),
             ("sup", "fontSize", "16.6667px"),
+            ("sub", "verticalAlign", "sub"), // SR1207
+            ("sup", "verticalAlign", "super"), // SR1207
             ("dfn", "fontStyle", "italic"),
             ("cite", "fontStyle", "italic"),
             ("var", "fontStyle", "italic"),
@@ -14411,5 +14416,95 @@ b</div>
             assert_eq!(xp.to_bits(), render::field_x(&adv, &dots, false, k * 3, 0.0).to_bits(), "bullet x at char {k}");
             assert_eq!(render::field_caret_at(&adv, real, true, xp, 0.0), i, "password round trip at {i}");
         }
+    }
+
+    // ---- AETHERUAABBRTITLEDOTTED (LEDGER SR1207): abbr[title] / acronym[title] dotted underline, sub / sup computed vertical-align (named tail block) ----
+
+    /// AETHERUAABBRTITLEDOTTED (SR1207): the fixture: decorations in red so the painted rows and columns are countable;
+    /// a solid `<u>` twin and a plain link twin for the bands; sub / sup with and without an author vertical-align.
+    fn ua_abbr_title_engine() -> crate::AetherEngine {
+        let html = r##"<!doctype html><html><head><style>
+            div { margin: 0 0 20px }
+            abbr, acronym, u, a { text-decoration-color: red }
+            </style></head><body style="margin:0;font:20px serif;color:black">
+            <div id="dt"><abbr id="at" title="x">Hgjx Hgjx</abbr></div>
+            <div id="dc"><acronym id="ac" title="x">Hgjx Hgjx</acronym></div>
+            <div id="du"><u id="au">Hgjx Hgjx</u></div>
+            <div id="db"><abbr id="ab">Hgjx Hgjx</abbr></div>
+            <div id="dn"><abbr id="an" title="x" style="text-decoration: none">Hgjx Hgjx</abbr></div>
+            <div id="dl"><a href="#x"><abbr id="al" title="x">Hgjx Hgjx</abbr></a></div>
+            <div id="dk"><a href="#x" id="ak">Hgjx Hgjx</a></div>
+            <div>x<sub id="vb">2</sub><sup id="vp">2</sup><sup id="vt" style="vertical-align: top">2</sup><sub id="vi" style="vertical-align: initial">2</sub></div>
+        </body></html>"##;
+        let mut engine = crate::AetherEngine::new();
+        engine.handle_event(crate::api::events::Event::Resize(400, 1200));
+        engine.load_html("https://example.com/", html, true);
+        engine.render_frame();
+        engine
+    }
+
+    /// AETHERUAABBRTITLEDOTTED (SR1207): HTML §15.3.4 `abbr[title], acronym[title] { text-decoration: dotted underline }`:
+    /// both read `underline` / `dotted` (armed: none / solid before SR1207).
+    #[test]
+    fn ua_abbr_title_computed_dotted() {
+        let mut e = ua_abbr_title_engine();
+        for id in ["at", "ac"] {
+            assert_eq!(font_shorthand_cs(&mut e, id, "textDecorationLine"), "underline", "#{id} (armed: none)");
+            assert_eq!(font_shorthand_cs(&mut e, id, "textDecorationStyle"), "dotted", "#{id} (armed: solid)");
+        }
+        assert_eq!(font_shorthand_cs(&mut e, "au", "textDecorationStyle"), "solid", "the u twin stays solid");
+    }
+
+    /// AETHERUAABBRTITLEDOTTED (SR1207): `<abbr title>` paints the u twin's underline rows (armed: no red row), dotted:
+    /// fewer red columns than the solid twin over the same text.
+    #[test]
+    fn ua_abbr_title_paints_dotted_band() {
+        let mut e = ua_abbr_title_engine();
+        let (abbr, u) = (text_decoration_line_reset_rows(&mut e, "dt"), text_decoration_line_reset_rows(&mut e, "du"));
+        assert!(!u.is_empty(), "the u twin underlines");
+        assert_eq!(abbr, u, "abbr[title] paints the u band (armed: no red row)");
+        let (ac, uc) = (text_decoration_style_red(&mut e, "dt").1.len(), text_decoration_style_red(&mut e, "du").1.len());
+        assert!(ac > 0 && ac < uc, "dotted: {ac} red columns against the solid twin's {uc}");
+    }
+
+    /// AETHERUAABBRTITLEDOTTED (SR1207): a bare `<abbr>` (no title) does not underline: `none`, no red row.
+    #[test]
+    fn ua_abbr_title_no_title_none() {
+        let mut e = ua_abbr_title_engine();
+        assert_eq!(font_shorthand_cs(&mut e, "ab", "textDecorationLine"), "none");
+        assert_eq!(text_decoration_line_reset_rows(&mut e, "db"), Vec::<i64>::new(), "no underline row");
+    }
+
+    /// AETHERUAABBRTITLEDOTTED (SR1207): an author `text-decoration: none` beats the UA dotted underline: `none`, the
+    /// shorthand's style `solid`, no red row.
+    #[test]
+    fn ua_abbr_title_author_none_wins() {
+        let mut e = ua_abbr_title_engine();
+        assert_eq!(font_shorthand_cs(&mut e, "an", "textDecorationLine"), "none");
+        assert_eq!(font_shorthand_cs(&mut e, "an", "textDecorationStyle"), "solid", "the shorthand resets the style");
+        assert_eq!(text_decoration_line_reset_rows(&mut e, "dn"), Vec::<i64>::new(), "no underline row");
+    }
+
+    /// AETHERUAABBRTITLEDOTTED (SR1207): `<abbr title>` inside `<a>` paints ONE underline band: the plain link twin's rows.
+    #[test]
+    fn ua_abbr_title_in_link_one_band() {
+        let mut e = ua_abbr_title_engine();
+        assert_eq!(font_shorthand_cs(&mut e, "al", "textDecorationLine"), "underline");
+        let (inlink, link) = (text_decoration_line_reset_rows(&mut e, "dl"), text_decoration_line_reset_rows(&mut e, "dk"));
+        assert!(!link.is_empty(), "the link twin underlines");
+        assert_eq!(inlink, link, "one underline band");
+    }
+
+    /// AETHERUAABBRTITLEDOTTED (SR1207): html.css `sub { vertical-align: sub }` / `sup { vertical-align: super }`: the
+    /// computed value reads `sub` / `super` (armed: baseline), the SAME table the painted shift reads (sup above sub); an
+    /// author `vertical-align: top` wins and `initial` reads baseline.
+    #[test]
+    fn vertical_align_ua_subsup_cssom() {
+        let mut e = ua_abbr_title_engine();
+        assert_eq!(font_shorthand_cs(&mut e, "vb", "verticalAlign"), "sub", "armed: baseline");
+        assert_eq!(font_shorthand_cs(&mut e, "vp", "verticalAlign"), "super", "armed: baseline");
+        assert_eq!(font_shorthand_cs(&mut e, "vt", "verticalAlign"), "top", "the author value wins");
+        assert_eq!(font_shorthand_cs(&mut e, "vi", "verticalAlign"), "baseline", "initial");
+        assert!(imgalt_rect(&mut e, "vp").1 < imgalt_rect(&mut e, "vb").1, "the painted shift: sup above sub");
     }
 }
