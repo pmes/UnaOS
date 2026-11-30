@@ -13255,4 +13255,93 @@ b</div>
         let b = damage_rects_engine(&body);
         assert_eq!(nested_pixels_panel_off(&b), 0.0, "a second engine's new document starts unscrolled (armed: 60)");
     }
+
+    // ---- AETHERSCROLLRESTOREPERDOCUMENT (LEDGER SR1171): the scroll memory keyed by document (named tail block) ----
+
+    /// AETHERSCROLLRESTOREPERDOCUMENT (SR1171): a page holding SR1163's spacer + panel `#p`, then an `<iframe srcdoc>` whose
+    /// document repeats that prefix with a panel `#q`; `parent_pad` / `frame_pad` empty divs ahead of each panel line the
+    /// two panels up on one arena index.
+    fn per_document_frame_engine(parent_pad: usize, frame_pad: usize) -> crate::AetherEngine {
+        let mut rows = String::new();
+        for i in 0..20 {
+            rows.push_str(&format!(r#"<div style="height:20px;background-color:rgb({}, {}, 200)"></div>"#, (i * 37) % 256, (i * 91) % 256));
+        }
+        let frame = format!(
+            r#"<!doctype html><html><body style="margin:0">{}<div style="height:80px"></div><div id="q" style="overflow:auto;height:200px">{rows}</div></body></html>"#,
+            "<div></div>".repeat(frame_pad)
+        );
+        let body = format!(
+            r#"{}<div style="height:80px"></div><div id="p" style="overflow:auto;height:200px">{rows}</div><iframe style="display:block;width:300px;height:300px;border:0" srcdoc='{frame}'></iframe><div style="height:2000px"></div>"#,
+            "<div></div>".repeat(parent_pad)
+        );
+        damage_rects_engine(&body)
+    }
+
+    /// AETHERSCROLLRESTOREPERDOCUMENT (SR1171): (the parent panel's arena index, the iframe snapshot panel's arena index).
+    fn per_document_panel_ids(e: &crate::AetherEngine) -> (usize, usize) {
+        let doc = e.document.clone().expect("a document");
+        let p = doc.select("#p").ok().and_then(|mut s| s.next()).map(|m| m.as_node().id().0).expect("the parent panel");
+        let bc = crate::frames::post_order().into_iter().filter_map(crate::frames::get).find(|b| b.parent == Some(crate::frames::TOP)).expect("the iframe's context");
+        let (snap, _) = crate::frames::snapshot(&doc, bc.document);
+        let q = snap.select("#q").ok().and_then(|mut s| s.next()).map(|m| m.as_node().id().0).expect("the iframe panel");
+        (p, q)
+    }
+
+    /// AETHERSCROLLRESTOREPERDOCUMENT (SR1171): the iframe's painted surface.
+    fn per_document_frame_pixels(e: &crate::AetherEngine) -> std::rc::Rc<Vec<u8>> {
+        let doc = e.document.clone().expect("a document");
+        let iframe = doc.select("iframe").ok().and_then(|mut s| s.next()).map(|m| m.as_node().clone()).expect("the iframe");
+        crate::frames::child_surface(&iframe).expect("the iframe's surface").pixels
+    }
+
+    /// AETHERSCROLLRESTOREPERDOCUMENT (SR1171): engine A's panel wheeled 60; engine B on the same thread loads a new
+    /// document; A relayouts: A's panel is still at 60 (armed: 0 — B's load forgot every engine's panel offsets).
+    #[test]
+    fn scroll_restore_per_document_other_engine_keeps() {
+        let body = nested_pixels_body();
+        let mut a = damage_rects_engine(&body);
+        nested_pixels_wheel_panel(&mut a, 60.0);
+        assert_eq!(nested_pixels_panel_off(&a), 60.0, "A's panel took the wheel");
+        let b = damage_rects_engine(&body);
+        assert_eq!(nested_pixels_panel_off(&b), 0.0, "B's new document starts unscrolled (SR1163)");
+        a.relayout();
+        assert_eq!(nested_pixels_panel_off(&a), 60.0, "A's panel keeps its offset across B's load (armed: 0)");
+        drop(b);
+        a.relayout();
+        assert_eq!(nested_pixels_panel_off(&a), 60.0, "and after B is gone");
+    }
+
+    /// AETHERSCROLLRESTOREPERDOCUMENT (SR1171): an iframe panel on the same arena index as the parent's panel: the parent
+    /// panel wheeled 60, a relayout re-snapshots the iframe: its surface is still its unscrolled first paint (armed: its
+    /// panel took the parent's 60), and the parent panel keeps 60 across a second relayout.
+    #[test]
+    fn scroll_restore_per_document_iframe_starts_unscrolled() {
+        let e = per_document_frame_engine(0, 0);
+        let (p, q) = per_document_panel_ids(&e);
+        drop(e);
+        let mut e = per_document_frame_engine(q.saturating_sub(p), p.saturating_sub(q));
+        let (p, q) = per_document_panel_ids(&e);
+        assert_eq!(p, q, "the fixture lines the two panels up on one arena index");
+        let first = per_document_frame_pixels(&e);
+        nested_pixels_wheel_panel(&mut e, 60.0);
+        assert_eq!(nested_pixels_panel_off(&e), 60.0, "the parent panel took the wheel");
+        e.relayout();
+        e.render_frame();
+        assert!(per_document_frame_pixels(&e) == first, "the iframe's panel starts unscrolled (armed: it took the parent's 60)");
+        e.relayout();
+        e.render_frame();
+        assert_eq!(nested_pixels_panel_off(&e), 60.0, "the parent panel keeps 60 across a second relayout");
+    }
+
+    /// AETHERSCROLLRESTOREPERDOCUMENT (SR1171): the SR103 pin — a same-document restyle still restores the offset.
+    #[test]
+    fn scroll_restore_per_document_same_document_restores() {
+        let mut e = damage_rects_engine(&nested_pixels_body());
+        nested_pixels_wheel_panel(&mut e, 60.0);
+        e.relayout();
+        assert_eq!(nested_pixels_panel_off(&e), 60.0, "the first relayout restores 60");
+        e.relayout();
+        e.render_frame();
+        assert_eq!(nested_pixels_panel_off(&e), 60.0, "and the second");
+    }
 }
