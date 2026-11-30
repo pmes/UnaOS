@@ -983,7 +983,7 @@ impl AetherEngine {
                                     // The caret goes where the click landed (the nearest grapheme
                                     // boundary on the painted run).
                                     let at = self.caret_from_point(&n, x, y);
-                                    self.edit = forms::edit::EditState::at(at);
+                                    self.edit = forms::edit::EditState::at(at); self.edit.upstream = Self::is_textarea(&n) && self.textarea_click_upstream(&n, y, at); // AETHERTEXTAREAWRAPAFFINITY (SR1213): a click past a wrapped row's end is upstream, one at a row's start downstream
                                     self.after_edit(&n, false);
                                 } else {
                                     self.control_clicked(&n, coords);
@@ -1066,7 +1066,7 @@ impl AetherEngine {
         if let Some(node) = self.editing_node() {
             let multiline = Self::is_textarea(&node);
             let mut value = forms::control_value(&node);
-            let before = value.clone(); if let (true, (m, Some(k @ (forms::edit::Key::Up | forms::edit::Key::Down)))) = (multiline, forms::edit::parse_key(&key)) { if let Some(to) = self.layout_tree.as_ref().zip(self.control_advancer(&node)).and_then(|(l, adv)| render::textarea_caret_vertical(l, &node, &adv, &value, forms::edit::snap(&value, self.edit.caret), k == forms::edit::Key::Down)) { self.edit.caret = to; if !m.shift { self.edit.anchor = to; } self.after_edit(&node, false); return; } } // AETHERTEXTAREAWRAPCLICK (SR1209): a textarea's Up / Down move by VISUAL row (SR1206's rows), Shift extends
+            let before = value.clone(); if let (true, (m, Some(k @ (forms::edit::Key::Up | forms::edit::Key::Down | forms::edit::Key::Home | forms::edit::Key::End)))) = (multiline, forms::edit::parse_key(&key)) { if let Some((to, up, goal)) = self.layout_tree.as_ref().zip(self.control_advancer(&node)).filter(|_| !m.ctrl || matches!(k, forms::edit::Key::Up | forms::edit::Key::Down)).and_then(|(l, adv)| render::textarea_caret_key(l, &node, &adv, &value, forms::edit::snap(&value, self.edit.caret), self.edit.upstream, self.edit.goal_x.map(f32::from_bits), k)) { self.edit.caret = to; self.edit.upstream = up; self.edit.goal_x = goal.map(f32::to_bits); if !m.shift { self.edit.anchor = to; } self.after_edit(&node, false); return; } } // AETHERTEXTAREAWRAPCLICK (SR1209): a textarea's Up / Down move by VISUAL row (SR1206's rows), Shift extends; AETHERTEXTAREAWRAPAFFINITY (SR1213): Home / End by visual row too (Ctrl+Home / End stay the value's), with the caret's affinity and goal x
             match self.edit.key(&mut value, &key, multiline) {
                 forms::edit::Outcome::Edited => {
                     if value != before {
@@ -1258,8 +1258,8 @@ impl AetherEngine {
         let (pad_l, pad_t) = self.control_insets(node);
         let lx = (x + self.scroll_x) as f32 - bx - pad_l;
         let (start, end) = if Self::is_textarea(node) {
-            let line_h = crate::fonts::face(&adv.sel).map(|f| crate::fonts::line_height(f, adv.size, 0.0)).unwrap_or(adv.size * 1.2);
-            let row = (((y + self.scroll_y) as f32 - by - pad_t) / line_h).floor().max(0.0) as usize; return self.layout_tree.as_ref().and_then(|l| render::textarea_caret_from_point(l, node, &adv, &value, lx, row)).unwrap_or(value.len()); // AETHERRTLTEXTAREAALIGN (SR1206): an rtl textarea's VISUAL row inverts the painter's per-row field mapping; AETHERTEXTAREAWRAPCLICK (SR1209): every textarea, ltr too
+            let row = self.textarea_point_row(&adv, y, by, pad_t); // AETHERTEXTAREAWRAPAFFINITY (SR1213): the y-to-visual-row formula lives in the tail fn the click's affinity reads too
+            return self.layout_tree.as_ref().and_then(|l| render::textarea_caret_from_point(l, node, &adv, &value, lx, row)).unwrap_or(value.len()); // AETHERRTLTEXTAREAALIGN (SR1206): an rtl textarea's VISUAL row inverts the painter's per-row field mapping; AETHERTEXTAREAWRAPCLICK (SR1209): every textarea, ltr too
         } else {
             (0, value.len())
         };
@@ -2021,7 +2021,7 @@ impl AetherEngine {
         let node = self.editing_node()?;
         let mut e = self.edit;
         e.clamp(&forms::control_value(&node));
-        Some(render::FocusPaint { node, caret: e.caret, anchor: e.anchor, caret_visible: self.caret_on })
+        Some(render::FocusPaint { node, caret: e.caret, upstream: e.upstream, anchor: e.anchor, caret_visible: self.caret_on })
     }
 
     pub fn render_frame(&mut self) -> Vec<(u32, u32, u32, u32)> {
@@ -2887,5 +2887,22 @@ impl AetherEngine {
             .map(|(id, _)| (*id, layout_core::scroll::scroll_state(tree, *id, vs, vp)))
             .collect::<Vec<_>>();
         self.scroll_seen = (self.layout_epoch, now);
+    }
+}
+
+// ---- AETHERTEXTAREAWRAPAFFINITY (LEDGER SR1213): a wrapped textarea's caret carries affinity and a goal x; Home / End by visual row (named tail block) ----
+impl AetherEngine {
+    /// AETHERTEXTAREAWRAPAFFINITY (SR1213): the visual row of a textarea under viewport `y` (box top `by`, top inset `pad_t`, the
+    /// painter's line height): moved here from `caret_from_point`, which the click's affinity shares.
+    fn textarea_point_row(&self, adv: &crate::fonts::lines::Advancer, y: f64, by: f32, pad_t: f32) -> usize {
+        let line_h = crate::fonts::face(&adv.sel).map(|f| crate::fonts::line_height(f, adv.size, 0.0)).unwrap_or(adv.size * 1.2);
+        (((y + self.scroll_y) as f32 - by - pad_t) / line_h).floor().max(0.0) as usize
+    }
+
+    /// AETHERTEXTAREAWRAPAFFINITY (SR1213): the affinity of a click at viewport `y` in textarea `node` that placed byte `at`
+    /// (render `textarea_upstream_at` on the clicked visual row).
+    fn textarea_click_upstream(&self, node: &crate::dom::NodeRef, y: f64, at: usize) -> bool {
+        let (Some((_, by, _, _)), Some(adv), Some(l)) = (self.box_of(node), self.control_advancer(node), self.layout_tree.as_ref()) else { return false };
+        render::textarea_upstream_at(l, node, &adv, &forms::control_value(node), at, self.textarea_point_row(&adv, y, by, self.control_insets(node).1))
     }
 }
