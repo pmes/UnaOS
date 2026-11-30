@@ -1941,3 +1941,6 @@ exec-rmbp-aetherengineboxofpainted|7b33bba6c|cut148h
 exec-rmbp-aetherpagescrollperdocument|7b33bba6c|cut148h
 exec-rmbp-aethercsswidenoninheritedinherit|7b33bba6c|cut148h
 exec-rmbp-aetherscrolleventwheel|5a6800bb0|cut149h
+exec-rmbp-aetherpaintradiusscriptrepaint|60226bfe6|cut150h
+exec-rmbp-aethercssomwidthheightused|60226bfe6|cut151h
+exec-rmbp-aetherborderradiusellipticalpaint|60226bfe6|cut151h

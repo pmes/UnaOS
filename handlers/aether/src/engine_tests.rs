@@ -13061,4 +13061,51 @@ b</div>
         assert!(unicode_bidi_diff(&a, &r) * 4 < far, "pre dir=auto Hebrew-first paints as pre dir=rtl");
         assert_eq!(font_shorthand_cs(&mut e, "pa", "direction"), "rtl");
     }
+
+    // ---- AETHERBIDIPLAINTEXTPERLINE (LEDGER SR1183): unicode-bidi: plaintext aligns each paragraph by its own first strong character (named tail block) ----
+
+    /// AETHERBIDIPLAINTEXTPERLINE (SR1183): each line's text frags of `#p` as (left x, right edge), through aether's own
+    /// fonts and breaker (10px monospace, a 300px box), in line order; None when the monospace face is absent.
+    fn bidi_plaintext_per_line_edges(html: &str) -> Option<Vec<(f32, f32)>> {
+        use crate::layout::inline::Frag;
+        if crate::fonts::face(&crate::fonts::FontSel::new(crate::fonts::MONO, 400, false)).is_none() {
+            return None;
+        }
+        let css = "body{margin:0} #p{margin:0;font:10px monospace;line-height:2;width:300px}";
+        let t = laid_out(html, css);
+        let il = &t.inline[&node_by_id(&t, "p").unwrap()];
+        Some(
+            il.lines
+                .iter()
+                .map(|l| {
+                    il.frags.iter().filter_map(|f| match f { Frag::Text { x, width, baseline, .. } if *baseline == l.2 => Some((*x, x + width)), _ => None }).fold((f32::MAX, 0.0f32), |a, b| (a.0.min(b.0), a.1.max(b.1)))
+                })
+                .collect(),
+        )
+    }
+
+    /// AETHERBIDIPLAINTEXTPERLINE (SR1183): the three-paragraph facts: Hebrew line right (its right edge at 300), Latin
+    /// line LEFT (armed: before SR1183 the block's first strong character set every line rtl), neutral line right (the
+    /// block's resolution).
+    fn bidi_plaintext_per_line_facts(e: &[(f32, f32)], what: &str) {
+        assert_eq!(e.len(), 3, "{what}: three paragraphs: {e:?}");
+        assert!((e[0].1 - 300.0).abs() <= 1.0, "{what}: the Hebrew paragraph is right-aligned: {e:?}");
+        assert!(e[1].0 <= 1.0, "{what}: armed: the Latin paragraph is left-aligned: {e:?}");
+        assert!((e[2].1 - 300.0).abs() <= 1.0, "{what}: the neutral paragraph keeps the block's rtl: {e:?}");
+    }
+
+    #[test]
+    fn bidi_plaintext_per_line_pre_wrap() {
+        let Some(e) = bidi_plaintext_per_line_edges("<html><body><p id=p style=\"white-space:pre-wrap;unicode-bidi:plaintext\">שלום\nhello\n123</p></body></html>") else { return };
+        bidi_plaintext_per_line_facts(&e, "pre-wrap plaintext");
+        let Some(n) = bidi_plaintext_per_line_edges("<html><body><p id=p style=\"white-space:pre-wrap\">שלום\nhello\n123</p></body></html>") else { return };
+        assert!(n.iter().all(|l| l.0 <= 1.0), "no plaintext: every line at the left (pin): {n:?}");
+    }
+
+    /// AETHERBIDIPLAINTEXTPERLINE (SR1183): `<pre dir=auto>` (the UA sheet's plaintext, `unicode_bidi_tag` 5) the same.
+    #[test]
+    fn bidi_plaintext_per_line_pre_dir_auto() {
+        let Some(e) = bidi_plaintext_per_line_edges("<html><body><pre id=p dir=auto>שלום\nhello\n123</pre></body></html>") else { return };
+        bidi_plaintext_per_line_facts(&e, "pre dir=auto");
+    }
 }
