@@ -17750,6 +17750,257 @@ hello!</pre>
         let rows = deco_per_line_rows(&mut e, "al", css_wide_red).0;
         assert!(!rows.is_empty(), "the inline-block link underlines its own text red");
     }
+
+    // ---- AETHERLIVELOOPAUDIT (LEDGER SR1216): every event-loop step the settle driver runs is reached by the live frame loop alone (named tail block) ----
+
+    /// AETHERLIVELOOPAUDIT (SR1216): a 400x300 page loaded as the shell loads it, `L(x)` logging into `<html data-log>`
+    /// (read from Rust, so no probe script's checkpoint can deliver anything), then `setup` evaluated after load.
+    fn live_loop_engine(head: &str, body: &str, setup: &str) -> crate::AetherEngine {
+        let html = format!(
+            "<!doctype html><html id=\"h\"><head><script>window.log = []; function L(x) {{ log.push(x); document.documentElement.setAttribute('data-log', log.join(',')); }}</script>{head}</head><body style=\"margin:0\">{body}</body></html>"
+        );
+        let mut e = crate::AetherEngine::new();
+        e.handle_event(crate::api::events::Event::Resize(400, 300));
+        e.load_html("https://example.com/", &html, true);
+        e.render_frame();
+        e.js_engine.as_mut().unwrap().eval_string(&format!("{setup}; ''")).unwrap();
+        e
+    }
+
+    /// The page's `data-log` as the DOM holds it now.
+    fn live_loop_log(e: &crate::AetherEngine) -> String {
+        dom_by_id(e, "h").as_element().unwrap().attributes.borrow().get("data-log").unwrap_or("").to_string()
+    }
+
+    /// AETHERLIVELOOPAUDIT (SR1216): the shell's frames ONLY (`tick` + `render_frame`, 4 ms of real time apart; no settle,
+    /// no drain), up to `max`, until the log reads `want`; answers the log as it stands.
+    fn live_loop_frames(e: &mut crate::AetherEngine, want: &str, max: usize) -> String {
+        for _ in 0..max {
+            e.tick();
+            e.render_frame();
+            if live_loop_log(e) == want {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(4));
+        }
+        live_loop_log(e)
+    }
+
+    /// AETHERLIVELOOPAUDIT (SR1216): pin: `requestIdleCallback` runs from the live loop (`fire_due_timers`'s idle period).
+    #[test]
+    fn live_loop_idle_callback_fires() {
+        let mut e = live_loop_engine("", "", "requestIdleCallback(function (d) { L('idle' + d.didTimeout); })");
+        assert_eq!(live_loop_log(&e), "", "nothing before a frame");
+        assert_eq!(live_loop_frames(&mut e, "idlefalse", 50), "idlefalse");
+    }
+
+    /// AETHERLIVELOOPAUDIT (SR1216): pin: a `setTimeout(0)` chain advances on the live clock to its tenth link.
+    #[test]
+    fn live_loop_set_timeout_chain_advances() {
+        let mut e = live_loop_engine("", "", "window.n = 0; (function f() { n++; if (n < 10) { setTimeout(f, 0); } else { L('t' + n); } })()");
+        assert_eq!(live_loop_log(&e), "", "nothing before a frame");
+        assert_eq!(live_loop_frames(&mut e, "t10", 300), "t10");
+    }
+
+    /// AETHERLIVELOOPAUDIT (SR1216): the FIRST style write after load starts its CSS transition and fires `transitionend`
+    /// (armed: the reset after the first cascade had wiped the before-change style, so that write never transitioned).
+    #[test]
+    fn live_loop_transitionend_fires() {
+        let mut e = live_loop_engine(
+            "<style>#t { width: 100px; height: 10px; transition: width 30ms linear }</style>",
+            "<div id=\"t\"></div>",
+            "var t = document.getElementById('t'); t.addEventListener('transitionend', function (x) { L('te:' + x.propertyName); }); t.style.width = '200px'",
+        );
+        assert_eq!(live_loop_log(&e), "", "nothing before a frame");
+        assert_eq!(live_loop_frames(&mut e, "te:width", 400), "te:width");
+    }
+
+    /// AETHERLIVELOOPAUDIT (SR1216): pin: a CSS animation added by a class fires `animationend`.
+    #[test]
+    fn live_loop_animationend_fires() {
+        let mut e = live_loop_engine(
+            "<style>@keyframes k { from { opacity: 0 } to { opacity: 1 } } .a { animation: k 30ms linear }</style>",
+            "<div id=\"t\" style=\"height:10px\"></div>",
+            "var t = document.getElementById('t'); t.addEventListener('animationend', function (x) { L('ae:' + x.animationName); }); t.classList.add('a')",
+        );
+        assert_eq!(live_loop_log(&e), "", "nothing before a frame");
+        assert_eq!(live_loop_frames(&mut e, "ae:k", 400), "ae:k");
+    }
+
+    /// AETHERLIVELOOPAUDIT (SR1216): pin: a Web Animation's `finished` promise and `finish` event both arrive.
+    #[test]
+    fn live_loop_web_animation_finish() {
+        let mut e = live_loop_engine(
+            "",
+            "<div id=\"t\" style=\"height:10px\"></div>",
+            "var a = document.getElementById('t').animate([{ opacity: 0 }, { opacity: 1 }], { duration: 30 }); a.finished.then(function () { L('fp'); }); a.onfinish = function () { L('fin'); }",
+        );
+        assert_eq!(live_loop_log(&e), "", "nothing before a frame");
+        let mut got: Vec<String> = live_loop_frames(&mut e, "fp,fin", 400).split(',').map(String::from).collect();
+        got.sort();
+        assert_eq!(got, ["fin", "fp"], "both arrive (their order is AETHER-ANIMATION-FINISH-ORDER's)");
+    }
+
+    /// AETHERLIVELOOPAUDIT (SR1216): pin: a MutationObserver callback is delivered for a timer's attribute write.
+    #[test]
+    fn live_loop_mutation_observer_delivered() {
+        let mut e = live_loop_engine(
+            "",
+            "<div id=\"m\"></div>",
+            "var m = document.getElementById('m'); new MutationObserver(function (rs) { L('mo' + rs.length); }).observe(m, { attributes: true }); setTimeout(function () { m.setAttribute('x', '1'); }, 0)",
+        );
+        assert_eq!(live_loop_log(&e), "", "nothing before a frame");
+        assert_eq!(live_loop_frames(&mut e, "mo1", 50), "mo1");
+    }
+
+    /// AETHERLIVELOOPAUDIT (SR1216): pin: `<details>.open = true` fires its queued `toggle` task.
+    #[test]
+    fn live_loop_details_toggle() {
+        let mut e = live_loop_engine(
+            "",
+            "<details id=\"d\"><summary>s</summary>x</details>",
+            "var d = document.getElementById('d'); d.addEventListener('toggle', function (x) { L(x.oldState + '>' + x.newState); }); d.open = true",
+        );
+        assert_eq!(live_loop_log(&e), "", "the toggle is a task, not synchronous");
+        assert_eq!(live_loop_frames(&mut e, "closed>open", 50), "closed>open");
+    }
+
+    /// AETHERLIVELOOPAUDIT (SR1216): pin: `postMessage` from the window to a srcdoc iframe, and the iframe's reply.
+    #[test]
+    fn live_loop_post_message_iframe() {
+        let mut e = live_loop_engine(
+            "",
+            "<iframe id=\"f\" srcdoc=\"<script>addEventListener('message', function (x) { x.source.postMessage('pong:' + x.data, '*'); });</script>\"></iframe>",
+            "addEventListener('message', function (x) { L(x.data); }); frames[0].postMessage('ping', '*')",
+        );
+        assert_eq!(live_loop_log(&e), "", "nothing before a frame");
+        assert_eq!(live_loop_frames(&mut e, "pong:ping", 50), "pong:ping");
+    }
+
+    /// AETHERLIVELOOPAUDIT (SR1216): pin: a MessageChannel port message (the `broadcast` inbox) is delivered.
+    #[test]
+    fn live_loop_message_channel() {
+        let mut e = live_loop_engine("", "", "var c = new MessageChannel(); c.port1.onmessage = function (x) { L('mc:' + x.data); }; c.port2.postMessage('x')");
+        assert_eq!(live_loop_log(&e), "", "nothing before a frame");
+        assert_eq!(live_loop_frames(&mut e, "mc:x", 50), "mc:x");
+    }
+
+    /// AETHERLIVELOOPAUDIT (SR1216): pin: a BroadcastChannel message reaches the other channel of the same name.
+    #[test]
+    fn live_loop_broadcast_channel() {
+        let mut e = live_loop_engine(
+            "",
+            "",
+            "var a = new BroadcastChannel('q'), b = new BroadcastChannel('q'); b.onmessage = function (x) { L('bc:' + x.data); }; a.postMessage('y')",
+        );
+        assert_eq!(live_loop_log(&e), "", "nothing before a frame");
+        assert_eq!(live_loop_frames(&mut e, "bc:y", 50), "bc:y");
+    }
+
+    /// AETHERLIVELOOPAUDIT (SR1216): pin: a fragment navigation fires `hashchange`.
+    #[test]
+    fn live_loop_hashchange() {
+        let mut e = live_loop_engine("", "", "addEventListener('hashchange', function () { L('hc:' + location.hash); }); location.hash = '#a'");
+        assert_eq!(live_loop_log(&e), "", "hashchange is a task");
+        assert_eq!(live_loop_frames(&mut e, "hc:#a", 50), "hc:#a");
+    }
+
+    /// AETHERLIVELOOPAUDIT (SR1216): pin: `history.pushState` then `history.back()` fires `popstate` through `tick`'s
+    /// history drain.
+    #[test]
+    fn live_loop_popstate() {
+        let mut e = live_loop_engine("", "", "addEventListener('popstate', function (x) { L('ps:' + JSON.stringify(x.state)); }); history.pushState(1, '', '#p'); history.back()");
+        assert_eq!(live_loop_log(&e), "", "nothing before a frame");
+        assert_eq!(live_loop_frames(&mut e, "ps:null", 50), "ps:null");
+    }
+
+    /// AETHERLIVELOOPAUDIT (SR1216): pin: a PerformanceObserver delivers a mark.
+    #[test]
+    fn live_loop_performance_observer() {
+        let mut e = live_loop_engine("", "", "new PerformanceObserver(function (l) { L('po:' + l.getEntries()[0].name); }).observe({ type: 'mark' }); performance.mark('m1')");
+        assert_eq!(live_loop_log(&e), "", "nothing before a frame");
+        assert_eq!(live_loop_frames(&mut e, "po:m1", 50), "po:m1");
+    }
+
+    /// AETHERLIVELOOPAUDIT (SR1216): pin: a ResizeObserver's first observation, then one after a script's size write (SR1215's
+    /// road).
+    #[test]
+    fn live_loop_resize_observer() {
+        let mut e = live_loop_engine(
+            "",
+            "<div id=\"r\" style=\"width:50px;height:10px\"></div>",
+            "var r = document.getElementById('r'); new ResizeObserver(function (es) { L('ro:' + Math.round(es[0].contentRect.width)); }).observe(r)",
+        );
+        assert_eq!(live_loop_log(&e), "", "nothing before a frame");
+        assert_eq!(live_loop_frames(&mut e, "ro:50", 50), "ro:50");
+        e.js_engine.as_mut().unwrap().eval_string("r.style.width = '80px'; ''").unwrap();
+        assert_eq!(live_loop_frames(&mut e, "ro:50,ro:80", 50), "ro:50,ro:80");
+    }
+
+    /// AETHERLIVELOOPAUDIT (SR1216): a CSS animation the page's stylesheet runs from load fires `animationend` with only the
+    /// live loop driving (armed: `load_impl`'s `css::anim::reset()` ran after the first cascade and dropped it, and no
+    /// relayout restarted it on a page that never mutates).
+    #[test]
+    fn live_loop_load_time_css_animation() {
+        let mut e = live_loop_engine(
+            "<style>@keyframes k { from { opacity: 0 } to { opacity: 1 } } #t { height: 10px; animation: k 30ms linear }</style><script>addEventListener('animationend', function (x) { L('ae:' + x.animationName); });</script>",
+            "<div id=\"t\"></div>",
+            "",
+        );
+        assert_eq!(live_loop_frames(&mut e, "ae:k", 400), "ae:k");
+    }
+
+    /// AETHERLIVELOOPAUDIT (SR1216): `el.animate()` from a load-time script finishes in the live loop (armed: the same reset
+    /// dropped it).
+    #[test]
+    fn live_loop_load_time_web_animation() {
+        let mut e = live_loop_engine(
+            "",
+            "<div id=\"t\" style=\"height:10px\"></div><script>document.getElementById('t').animate([{ opacity: 0 }, { opacity: 1 }], { duration: 30 }).onfinish = function () { L('fin'); };</script>",
+            "",
+        );
+        assert_eq!(live_loop_frames(&mut e, "fin", 400), "fin");
+    }
+
+    /// AETHERLIVELOOPAUDIT (SR1216): a rAF loop started by a load-time script keeps running in the live loop: the load's
+    /// bounded drain ran it 8 times, then each frame runs it once (armed: `window::drain_raf` dropped the loop after the
+    /// 8th pass and the live loop never ran it again).
+    #[test]
+    fn live_loop_load_time_raf_loop() {
+        let mut e = live_loop_engine("<script>window.k = 0; (function loop() { requestAnimationFrame(function () { k++; loop(); }); })();</script>", "", "window.k0 = k");
+        for _ in 0..5 {
+            e.tick();
+            e.render_frame();
+        }
+        let got = e.js_engine.as_mut().unwrap().eval_string("k0 + '>' + k").unwrap();
+        assert_eq!(got, "8>13", "a load-time animation loop continues after load");
+    }
+
+    /// AETHERLIVELOOPAUDIT (SR1216): a settle after a load whose script runs a self-rescheduling rAF loop still terminates:
+    /// the loop now outlives the load's drain, and settle's budget bounds it (one pass per round, 16 ms of frozen clock each).
+    #[test]
+    fn live_loop_settle_after_load_raf_loop_bounded() {
+        let mut e = live_loop_engine("<script>window.k = 0; (function loop() { requestAnimationFrame(function () { k++; loop(); }); })();</script>", "", "");
+        let js = e.js_engine.as_mut().unwrap();
+        crate::event_loop::settle(js, 200);
+        let k = js.eval_number("k").unwrap();
+        assert!(k > 8.0 && k <= 8.0 + 200.0 / 16.0 + 2.0, "the loop continued and the budget bounded it: k = {k}");
+    }
+
+    /// AETHERLIVELOOPAUDIT (SR1216): the reset now runs before the new document's scripts, and it still ends the PREVIOUS
+    /// document's animations: page A's stylesheet animation runs after A's load, and page B (no animation) has none of it.
+    #[test]
+    fn live_loop_reset_clears_previous_document() {
+        let mut e = live_loop_engine("<style>@keyframes k { from { opacity: 0 } to { opacity: 1 } } #t { height: 10px; animation: k 10s linear }</style>", "<div id=\"t\"></div>", "");
+        assert_eq!(crate::css::anim::with_timeline(|t| t.keys().len()), 1, "A's animation runs from its load");
+        e.load_html("https://example.com/b", "<!doctype html><html><body><div id=\"t\" style=\"height:10px\"></div></body></html>", true);
+        e.render_frame();
+        assert_eq!(crate::css::anim::with_timeline(|t| t.keys().len()), 0, "B has none of A's animations");
+        e.tick();
+        e.render_frame();
+        assert_eq!(crate::css::anim::with_timeline(|t| t.keys().len()), 0, "nor after a frame");
+    }
+
 }
 
 // ---- AETHEROUTLINESTICKYHELD (LEDGER SR1174): the outline, the focus ring, the scrollbar press and the wheel chain at the painted place of a box inside a stuck sticky box (named tail block) ----

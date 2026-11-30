@@ -999,7 +999,7 @@ impl Engine {
     /// Runs the queued `requestAnimationFrame` callbacks in bounded passes.
     pub fn drain_raf(&mut self) {
         let _pg = self.scope();
-        window::drain_raf(&mut self.vm, 8);
+        for _ in 0..8 { if engine_poisoned() || window::run_raf_pass(&mut self.vm) == 0 { break; } } // AETHERLIVELOOPAUDIT (SR1216): the load's bounded drain keeps what is still registered after its last pass: the live frame loop continues an animation loop
     }
 
     /// One animation frame: the callbacks registered so far. Returns how many ran.
