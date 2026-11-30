@@ -14036,7 +14036,7 @@ b</div>
     fn rtl_field_paint(e: &mut crate::AetherEngine, id: &str, caret: usize, anchor: usize, on: bool) -> Vec<u8> {
         let n = dom_by_id(e, id);
         e.set_focus(Some(n.clone()));
-        e.edit = forms::edit::EditState { caret, anchor };
+        e.edit = forms::edit::EditState { caret, anchor, ..Default::default() }; // AETHERTEXTAREAWRAPAFFINITY (SR1213): the new fields at their defaults
         e.caret_on = on;
         e.damage_node(&n);
         e.render_frame();
@@ -15941,6 +15941,168 @@ hello!</pre>
         let after = sticky_outer_hold_row(&e, (255, 0, 0)).expect("#sub painted") as f64;
         assert_ne!(before, after, "the wheel moved #sub");
         assert_eq!(imgalt_rect(&mut e, "sub").1, after, "#sub top after the wheel, same DOM version");
+    }
+
+    // ---- AETHERTEXTAREAWRAPAFFINITY (LEDGER SR1213): a wrapped textarea's caret carries affinity and a goal x; Home / End by visual row (named tail block) ----
+
+    /// AETHERTEXTAREAWRAPAFFINITY (SR1213): SR1209's `#w` with a 4px left padding (content-box: rows still break at 200px), so
+    /// a caret at a row's start paints clear of the 2px focus ring over the border box's edge.
+    fn ta_aff_engine(value: &str) -> crate::AetherEngine {
+        let html = format!("<!doctype html><html><head><style>body{{margin:0;font:16px serif}} textarea{{display:block;margin:0;width:200px;height:160px;padding:0 0 0 4px;box-sizing:content-box;border:0;font:16px serif;resize:none}}</style></head><body><textarea id=\"w\">{value}</textarea></body></html>");
+        let mut engine = crate::AetherEngine::new();
+        engine.handle_event(crate::api::events::Event::Resize(600, 600));
+        engine.load_html("https://example.com/", &html, true);
+        engine.render_frame();
+        engine
+    }
+
+    /// AETHERTEXTAREAWRAPAFFINITY (SR1213): `#w` painted with the engine's OWN edit state, caret phase `on`.
+    fn ta_aff_paint(e: &mut crate::AetherEngine, on: bool) -> Vec<u8> {
+        let n = dom_by_id(e, "w");
+        e.caret_on = on;
+        e.damage_node(&n);
+        e.render_frame();
+        e.surface().to_vec()
+    }
+
+    /// AETHERTEXTAREAWRAPAFFINITY (SR1213): (visual row, column) of the ONE caret `#w` paints among its first `nrows` rows.
+    fn ta_aff_caret(e: &mut crate::AetherEngine, nrows: usize) -> (usize, usize) {
+        let on = ta_aff_paint(e, true);
+        let off = ta_aff_paint(e, false);
+        let hits: Vec<(usize, usize)> = (0..nrows).filter_map(|r| rtl_ta_diff_cols(e, "w", r, &on, &off).first().map(|&c| (r, c))).collect();
+        assert_eq!(hits.len(), 1, "one caret painted: {hits:?}");
+        hits[0]
+    }
+
+    /// AETHERTEXTAREAWRAPAFFINITY (SR1213): a click at the START of continuation row 2 places the boundary byte and paints the
+    /// caret on ROW 2 at its left (armed: it painted at the end of row 1); a click past row 1's end places the same byte and
+    /// paints on row 1; typing after the row-start click inserts at that byte.
+    #[test]
+    fn textarea_wrap_affinity_click_row_start() {
+        let v = format!("{TA_WRAP_P1}\nnext para");
+        let mut e = ta_aff_engine(&v);
+        let rows = ta_wrap_rows(&e, TA_WRAP_P1);
+        let l = imgalt_rect(&mut e, "w").0 + 4.0; // the content box's left
+        let b1 = rows[0].len();
+        assert_eq!(rtl_ta_click(&mut e, "w", 0, l + 199.0), b1, "past row 1's end (rows {rows:?})");
+        assert_eq!(ta_aff_caret(&mut e, rows.len() + 1).0, 0, "a click past row 1's end paints on row 1");
+        assert_eq!(rtl_ta_click(&mut e, "w", 1, l + 1.0), b1, "row 2's first byte");
+        let (r, c) = ta_aff_caret(&mut e, rows.len() + 1);
+        assert_eq!(r, 1, "a click at row 2's start paints on row 2");
+        assert!(c <= l as usize + 1, "at row 2's left: {c}");
+        e.insert_text("Z");
+        assert_eq!(forms::control_value(&dom_by_id(&e, "w")), format!("{}Z{}", &v[..b1], &v[b1..]), "typed at the boundary byte");
+    }
+
+    /// AETHERTEXTAREAWRAPAFFINITY (SR1213): End on row 1 of a wrapped paragraph goes to row 1's END and paints on row 1 (armed:
+    /// the logical line's end); End again stays; Home then goes to row 1's start (0), not row 2's; Ctrl+End is the value's end.
+    #[test]
+    fn textarea_wrap_affinity_end_row1() {
+        let v = format!("{TA_WRAP_P1}\nnext para");
+        let mut e = ta_aff_engine(&v);
+        let rows = ta_wrap_rows(&e, TA_WRAP_P1);
+        let adv = rtl_field_adv(&e, "w");
+        let l = imgalt_rect(&mut e, "w").0 + 4.0; // the content box's left
+        assert_eq!(rtl_ta_click(&mut e, "w", 0, l + adv.str(&rows[0][..3]) as f64), 3, "row 1, 3 in");
+        key(&mut e, "End");
+        assert_eq!(e.edit.caret, rows[0].len(), "End -> row 1's end (rows {rows:?})");
+        assert_eq!(ta_aff_caret(&mut e, rows.len() + 1).0, 0, "painted on row 1");
+        key(&mut e, "End");
+        assert_eq!(e.edit.caret, rows[0].len(), "End again stays");
+        key(&mut e, "Home");
+        assert_eq!(e.edit.caret, 0, "Home from row 1's end -> row 1's start");
+        key(&mut e, "Ctrl+End");
+        assert_eq!(e.edit.caret, v.len(), "Ctrl+End -> the value's end");
+    }
+
+    /// AETHERTEXTAREAWRAPAFFINITY (SR1213): Home on row 2 goes to row 2's start, painted on row 2 at its left (armed: the logical
+    /// line's start, 0); Shift+End from there selects row 2 to its end with the anchor kept.
+    #[test]
+    fn textarea_wrap_affinity_home_row2() {
+        let v = format!("{TA_WRAP_P1}\nnext para");
+        let mut e = ta_aff_engine(&v);
+        let rows = ta_wrap_rows(&e, TA_WRAP_P1);
+        let adv = rtl_field_adv(&e, "w");
+        let l = imgalt_rect(&mut e, "w").0 + 4.0; // the content box's left
+        let b1 = rows[0].len();
+        assert_eq!(rtl_ta_click(&mut e, "w", 1, l + adv.str(&rows[1][..3]) as f64), b1 + 3, "row 2, 3 in");
+        key(&mut e, "Home");
+        assert_eq!(e.edit.caret, b1, "Home -> row 2's start (rows {rows:?})");
+        let (r, c) = ta_aff_caret(&mut e, rows.len() + 1);
+        assert_eq!(r, 1, "painted on row 2");
+        assert!(c <= l as usize + 1, "at row 2's left: {c}");
+        key(&mut e, "Shift+End");
+        assert_eq!((e.edit.caret, e.edit.anchor), (b1 + rows[1].len(), b1), "Shift+End -> row 2's end, anchor kept");
+    }
+
+    /// AETHERTEXTAREAWRAPAFFINITY (SR1213): Down from column 0 of row 1 lands on row 2's FIRST byte painted on row 2 (armed: it
+    /// stepped one boundary on, column 1); a second Down goes on to row 3's first byte.
+    #[test]
+    fn textarea_wrap_affinity_down_row_start() {
+        let v = format!("{TA_WRAP_P1}\nnext para");
+        let mut e = ta_aff_engine(&v);
+        let rows = ta_wrap_rows(&e, TA_WRAP_P1);
+        let l = imgalt_rect(&mut e, "w").0 + 4.0; // the content box's left
+        assert_eq!(rtl_ta_click(&mut e, "w", 0, l + 0.5), 0, "row 1 column 0");
+        key(&mut e, "Down");
+        assert_eq!(e.edit.caret, rows[0].len(), "Down -> row 2's first byte (rows {rows:?})");
+        assert_eq!(ta_aff_caret(&mut e, rows.len() + 1).0, 1, "painted on row 2");
+        key(&mut e, "Down");
+        assert_eq!(e.edit.caret, rows[0].len() + rows[1].len(), "Down again -> row 3's first byte");
+    }
+
+    /// AETHERTEXTAREAWRAPAFFINITY (SR1213): Down, Down, Up, Up through a SHORT middle line keeps the goal x: row 3 lands at
+    /// row 1's column, and back on row 1 at the same column (armed: the short row snapped the column left for good); a Right
+    /// clears the goal (the next Down, Down lands at the NEW column).
+    #[test]
+    fn textarea_wrap_affinity_goal_x() {
+        let long = "abcdefghijklmnopqrst";
+        let v = format!("{long}\nab\n{long}");
+        let mut e = ta_aff_engine(&v);
+        assert_eq!(ta_wrap_rows(&e, long).len(), 1, "the long line fits one row");
+        let adv = rtl_field_adv(&e, "w");
+        let l = imgalt_rect(&mut e, "w").0 + 4.0; // the content box's left
+        let s3 = long.len() + 1 + 3;
+        assert_eq!(rtl_ta_click(&mut e, "w", 0, l + adv.str(&long[..15]) as f64), 15, "row 1 column 15");
+        key(&mut e, "Down");
+        assert_eq!(e.edit.caret, long.len() + 1 + 2, "Down -> the short row's end");
+        key(&mut e, "Down");
+        assert_eq!(e.edit.caret, s3 + 15, "Down again -> row 3 at the goal column 15");
+        key(&mut e, "Up");
+        key(&mut e, "Up");
+        assert_eq!(e.edit.caret, 15, "Up, Up -> row 1 column 15");
+        key(&mut e, "Right");
+        key(&mut e, "Down");
+        key(&mut e, "Down");
+        assert_eq!(e.edit.caret, s3 + 16, "after Right the goal is column 16");
+    }
+
+    /// AETHERTEXTAREAWRAPAFFINITY (SR1213): Shift+Home from row 2, 3 in, selects back to row 2's start (armed: to 0) with the
+    /// anchor kept; Shift+End from there extends to row 2's end (armed: the logical end).
+    #[test]
+    fn textarea_wrap_affinity_shift_home_end() {
+        let v = format!("{TA_WRAP_P1}\nnext para");
+        let mut e = ta_aff_engine(&v);
+        let rows = ta_wrap_rows(&e, TA_WRAP_P1);
+        let adv = rtl_field_adv(&e, "w");
+        let l = imgalt_rect(&mut e, "w").0 + 4.0; // the content box's left
+        let b1 = rows[0].len();
+        assert_eq!(rtl_ta_click(&mut e, "w", 1, l + adv.str(&rows[1][..3]) as f64), b1 + 3, "row 2, 3 in");
+        key(&mut e, "Shift+Home");
+        assert_eq!((e.edit.caret, e.edit.anchor), (b1, b1 + 3), "Shift+Home -> row 2's start, anchor kept (rows {rows:?})");
+        key(&mut e, "Shift+End");
+        assert_eq!((e.edit.caret, e.edit.anchor), (b1 + rows[1].len(), b1 + 3), "Shift+End -> row 2's end, anchor kept");
+    }
+
+    /// AETHERTEXTAREAWRAPAFFINITY (SR1213): EditState equality pin: the new fields never turn a no-op key into Moved (`key()`
+    /// clears them before it snapshots `before`), and a fresh `at()` equals the old two-field state's defaults.
+    #[test]
+    fn textarea_wrap_affinity_state_eq_pin() {
+        use forms::edit::{EditState, Outcome};
+        let mut s = EditState { upstream: true, goal_x: Some(1.5f32.to_bits()), ..EditState::at(0) };
+        assert_eq!(s.key(&mut "ab".to_string(), "Left", true), Outcome::Consumed, "Left at 0 stays Consumed");
+        assert_eq!(s, EditState::at(0), "and leaves a plain downstream caret");
+        assert_eq!(EditState::at(3), EditState { caret: 3, anchor: 3, ..Default::default() });
     }
 }
 

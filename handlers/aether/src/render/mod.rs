@@ -515,7 +515,7 @@ pub fn control_advancer(layout: &LayoutTree, id: NodeId) -> Option<Advancer> {
 #[derive(Clone, Debug)]
 pub struct FocusPaint {
     pub node: crate::dom::NodeRef,
-    pub caret: usize,
+    pub caret: usize, pub upstream: bool, // AETHERTEXTAREAWRAPAFFINITY (SR1213): the caret's soft-wrap affinity (forms::edit::EditState::upstream)
     pub anchor: usize,
     pub caret_visible: bool,
 }
@@ -3025,8 +3025,8 @@ fn frame_walk(
                     if let Some(f) = focus.as_ref().filter(|f| f.caret != f.anchor) {
                         // The selection: one band per visual line it covers.
                         let (a, b) = (f.caret.min(f.anchor), f.caret.max(f.anchor));
-                        let (la, xa) = textarea_row_caret(&text, a, &adv, max_w, &mode, content_w); // AETHERTEXTAREAWRAPCLICK (SR1209)
-                        let (lb, xb) = textarea_row_caret(&text, b, &adv, max_w, &mode, content_w); // AETHERTEXTAREAWRAPCLICK (SR1209)
+                        let (la, xa) = textarea_row_caret(&text, a, &adv, max_w, &mode, content_w, true); // AETHERTEXTAREAWRAPCLICK (SR1209)
+                        let (lb, xb) = textarea_row_caret(&text, b, &adv, max_w, &mode, content_w, true); // AETHERTEXTAREAWRAPCLICK (SR1209)
                         if adv.dir == font_core::bidi::Direction::Rtl { textarea_rtl_sel(&text, a, b, &adv, max_w, &mode, content_x, content_y, content_w, lh, surface, width, height, damage_rects, clip); } else { for l in la..=lb { // AETHERRTLTEXTAREAALIGN (SR1206): an rtl textarea's rows select by SR1202's field_sel_spans
                             let x0 = if l == la { xa } else { 0.0 };
                             let x1 = if l == lb { xb } else { content_w };
@@ -3040,7 +3040,7 @@ fn frame_walk(
                         surface, width, height, damage_rects, clip,
                     ); }
                     if let Some(f) = focus.filter(|f| f.caret_visible) {
-                        let (l, x) = textarea_row_caret(&text, f.caret, &adv, max_w, &mode, content_w); // AETHERRTLTEXTAREAALIGN (SR1206); AETHERTEXTAREAWRAPCLICK (SR1209): ltr reads the same rows
+                        let (l, x) = textarea_row_caret(&text, f.caret, &adv, max_w, &mode, content_w, f.upstream); // AETHERRTLTEXTAREAALIGN (SR1206); AETHERTEXTAREAWRAPCLICK (SR1209): ltr reads the same rows; AETHERTEXTAREAWRAPAFFINITY (SR1213): at the caret's affinity
                         let cx = (content_x + x).floor().min(content_x + content_w - 1.0);
                         let cy = content_y + l as f32 * lh;
                         if let Some((c, a)) = caret_ink(&inherited, color) { fill_rect(cx, cy, cx + 1.0, cy + lh, c, a, surface, width, height, damage_rects, clip); }
@@ -5274,14 +5274,15 @@ pub(crate) fn textarea_src_byte(para: &str, exp: usize) -> usize {
 }
 
 /// AETHERRTLTEXTAREAALIGN (SR1206): (row index, row-local byte) of value byte `idx`: the row of idx's paragraph holding it;
-/// a byte on a soft-wrap boundary stays at the END of the row before (`textarea_caret`'s rule).
-fn textarea_row_of(rows: &[TaRow], text: &str, idx: usize) -> (usize, usize) {
+/// a byte on a soft-wrap boundary stays at the END of the row before (`textarea_caret`'s rule). AETHERTEXTAREAWRAPAFFINITY (SR1213):
+/// that is the `up` (upstream) reading; downstream (`!up`) a boundary byte is the next row's start.
+fn textarea_row_of(rows: &[TaRow], text: &str, idx: usize, up: bool) -> (usize, usize) {
     let idx = idx.min(text.len());
     let para = text[..idx].rfind('\n').map(|p| p + 1).unwrap_or(0);
     let exp = textarea_expanded_len(&text[para..idx]);
     let Some(first) = rows.iter().position(|r| r.para == para) else { return (rows.len().saturating_sub(1), 0) };
     let mut k = first;
-    while rows.get(k + 1).is_some_and(|r| r.para == para && r.off < exp) {
+    while rows.get(k + 1).is_some_and(|r| r.para == para && (r.off < exp || (!up && r.off == exp))) {
         k += 1;
     }
     (k, exp.saturating_sub(rows[k].off).min(rows[k].line.text.len()))
@@ -5309,9 +5310,9 @@ fn draw_textarea_rtl(
 
 /// AETHERRTLTEXTAREAALIGN (SR1206): an rtl textarea's caret before byte `idx`: (row, x from the content box's left), the
 /// row's SR1202 `field_x` at that row's run start. AETHERTEXTAREAWRAPCLICK (SR1209): ltr too, its run start 0.
-fn textarea_row_caret(text: &str, idx: usize, adv: &Advancer, max_w: f32, mode: &crate::fonts::lines::TextMode, content_w: f32) -> (usize, f32) {
+fn textarea_row_caret(text: &str, idx: usize, adv: &Advancer, max_w: f32, mode: &crate::fonts::lines::TextMode, content_w: f32, up: bool) -> (usize, f32) {
     let rows = textarea_rows(text, adv, max_w, mode);
-    let (k, j) = textarea_row_of(&rows, text, idx);
+    let (k, j) = textarea_row_of(&rows, text, idx, up);
     match rows.get(k) {
         Some(r) => (k, field_x(adv, &r.line.text, false, j, if adv.dir == font_core::bidi::Direction::Rtl { textarea_row_left(&r.line, content_w) } else { 0.0 })),
         None => (0, 0.0),
@@ -5327,7 +5328,7 @@ fn textarea_rtl_sel(
     content_w: f32, lh: f32, surface: &mut [u8], width: u32, height: u32, damage_rects: &[(u32, u32, u32, u32)], clip: Clip,
 ) {
     let rows = textarea_rows(text, adv, max_w, mode);
-    let ((la, ja), (lb, jb)) = (textarea_row_of(&rows, text, a), textarea_row_of(&rows, text, b));
+    let ((la, ja), (lb, jb)) = (textarea_row_of(&rows, text, a, true), textarea_row_of(&rows, text, b, true));
     for (l, r) in rows.iter().enumerate().take(lb + 1).skip(la) {
         let (ra, rb) = (if l == la { ja } else { 0 }, if l == lb { jb } else { r.line.text.len() });
         let left = content_x + textarea_row_left(&r.line, content_w);
@@ -5367,20 +5368,49 @@ fn textarea_content_w(layout: &LayoutTree, node: &crate::dom::NodeRef) -> Option
 /// AETHERTEXTAREAWRAPCLICK (SR1209): ArrowUp / ArrowDown in textarea `node` (either direction): the caret byte on the VISUAL
 /// row above / below `caret`'s (SR1206's `textarea_rows` / `textarea_row_of`) nearest the caret's own x (`textarea_row_caret`),
 /// through `textarea_caret_from_point`; above the first row 0, below the last row the value's end. A byte landing on a
-/// soft-wrap boundary (it paints at the END of the row before, and a second Down would stick) steps one boundary on.
-/// None with no box.
-pub fn textarea_caret_vertical(layout: &LayoutTree, node: &crate::dom::NodeRef, adv: &Advancer, value: &str, caret: usize, down: bool) -> Option<usize> {
+/// soft-wrap boundary takes the affinity of the row it landed on (AETHERTEXTAREAWRAPAFFINITY, SR1213: was a step one boundary
+/// on); x is the goal x `goal` when kept. (byte, upstream, goal x); None with no box.
+#[allow(clippy::too_many_arguments)]
+pub fn textarea_caret_vertical(layout: &LayoutTree, node: &crate::dom::NodeRef, adv: &Advancer, value: &str, caret: usize, down: bool, up: bool, goal: Option<f32>) -> Option<(usize, bool, Option<f32>)> {
     let content_w = textarea_content_w(layout, node)?;
     let mode = crate::fonts::lines::TextMode { white_space: 3, ..Default::default() };
     let rows = textarea_rows(value, adv, content_w.max(1.0), &mode);
-    let (k, x) = textarea_row_caret(value, caret, adv, content_w.max(1.0), &mode, content_w);
+    let (k, x) = textarea_row_caret(value, caret, adv, content_w.max(1.0), &mode, content_w, up);
+    let x = goal.unwrap_or(x);
     if !down && k == 0 {
-        return Some(0);
+        return Some((0, false, Some(x)));
     }
     if down && k + 1 >= rows.len() {
-        return Some(value.len());
+        return Some((value.len(), false, Some(x)));
     }
     let t = if down { k + 1 } else { k - 1 };
     let at = textarea_caret_from_point(layout, node, adv, value, x, t)?;
-    Some(if textarea_row_of(&rows, value, at).0 < t { crate::forms::edit::next_boundary(value, at) } else { at })
+    Some((at, textarea_row_of(&rows, value, at, false).0 > t, Some(x)))
+}
+
+// ---- AETHERTEXTAREAWRAPAFFINITY (LEDGER SR1213): a wrapped textarea's caret carries affinity and a goal x; Home / End by visual row (named tail block) ----
+
+/// AETHERTEXTAREAWRAPAFFINITY (SR1213): a textarea's visual caret key `k` (Up / Down / Home / End; Ctrl+Home / End stay
+/// forms::edit's) from `caret` at affinity `up`: Up / Down through [`textarea_caret_vertical`] (goal x kept); Home / End to
+/// the caret row's start (downstream) / end (upstream), goal cleared. (byte, upstream, goal x); None with no box.
+#[allow(clippy::too_many_arguments)]
+pub fn textarea_caret_key(layout: &LayoutTree, node: &crate::dom::NodeRef, adv: &Advancer, value: &str, caret: usize, up: bool, goal: Option<f32>, k: crate::forms::edit::Key) -> Option<(usize, bool, Option<f32>)> {
+    use crate::forms::edit::Key;
+    if matches!(k, Key::Up | Key::Down) {
+        return textarea_caret_vertical(layout, node, adv, value, caret, k == Key::Down, up, goal);
+    }
+    let content_w = textarea_content_w(layout, node)?;
+    let rows = textarea_rows(value, adv, content_w.max(1.0), &crate::fonts::lines::TextMode { white_space: 3, ..Default::default() });
+    let r = rows.get(textarea_row_of(&rows, value, caret, up).0)?;
+    let end = k == Key::End;
+    let para = &value[r.para..crate::forms::edit::line_end(value, r.para)];
+    Some((r.para + textarea_src_byte(para, r.off + if end { r.line.text.len() } else { 0 }), end, None))
+}
+
+/// AETHERTEXTAREAWRAPAFFINITY (SR1213): the affinity a click on visual row `row` (clamped to the last) that placed byte `at`
+/// gives it: upstream iff `at` read downstream lies on a LATER row (a click past a wrapped row's end); false with no box.
+pub fn textarea_upstream_at(layout: &LayoutTree, node: &crate::dom::NodeRef, adv: &Advancer, value: &str, at: usize, row: usize) -> bool {
+    let Some(content_w) = textarea_content_w(layout, node) else { return false };
+    let rows = textarea_rows(value, adv, content_w.max(1.0), &crate::fonts::lines::TextMode { white_space: 3, ..Default::default() });
+    textarea_row_of(&rows, value, at, false).0 > row.min(rows.len().saturating_sub(1))
 }
