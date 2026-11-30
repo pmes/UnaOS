@@ -16,7 +16,7 @@ const REJECT: u32 = 2;
 const SKIP: u32 = 3;
 
 #[derive(Clone, Copy)]
-struct Iter {
+pub(super) struct Iter {
     root: usize,
     reference: usize,
     before: bool,
@@ -624,3 +624,6 @@ pub fn install(vm: &mut Vm) {
     op(vm, dp, "createNodeIterator", 1, create_node_iterator);
     op(vm, dp, "createTreeWalker", 1, create_tree_walker);
 }
+
+// ---- AETHERJSREALMSTORESPERENGINE (LEDGER SR1208): the live iterators follow the engine running script (named tail block) ----
+pub(super) fn realm_swap(r: &mut super::Realm) { super::swap_ref(&ITERS, &mut r.iters); }

@@ -14230,4 +14230,88 @@ b</div>
         assert_eq!(js_page_eval(&mut f, "document.title"), "F", "F's title");
         assert_eq!(js_page_eval(&mut e, "document.title"), "E", "E's title");
     }
+
+    // ---- AETHERJSREALMSTORESPERENGINE (LEDGER SR1208): the realm stores follow the engine running script (named tail block) ----
+
+    /// AETHERJSREALMSTORESPERENGINE (SR1208): E roots a click listener; F (the same page, the same root history) adds
+    /// and removes one, freeing F's index of the same number; E's click then roots its event: it must not reuse F's
+    /// free index over E's live listener (armed: one free list for both VMs, the event overwrote E's listener root
+    /// and the listener never ran).
+    #[test]
+    fn js_realm_per_engine_free_roots_listener_armed() {
+        let mut e = thread_state_engine("");
+        js_page_eval(&mut e, "document.getElementById('b').addEventListener('click', () => { document.title = 'clicked' }); 'ok'");
+        let mut f = thread_state_engine("");
+        js_page_eval(&mut f, "var h = () => {}; document.getElementById('b').addEventListener('click', h); document.getElementById('b').removeEventListener('click', h); 'ok'");
+        let b = js_page_b(&e);
+        assert!(e.js_engine.as_mut().unwrap().click(&b), "E's listener ran (armed: its root overwritten through F's free index)");
+        assert_eq!(js_page_eval(&mut e, "document.title"), "clicked", "E's listener wrote E's title");
+        assert!(e.js_engine.as_mut().unwrap().click(&b), "E's listener runs again");
+        assert_eq!(js_page_eval(&mut f, "document.title"), "", "F's title untouched");
+    }
+
+    /// AETHERJSREALMSTORESPERENGINE (SR1208): a DOMException E throws after F exists is E's (`instanceof`, `name`, `code`).
+    #[test]
+    fn js_realm_per_engine_domexception_instanceof() {
+        const SRC: &str = "try { document.querySelector('['); 'none' } catch (x) { [x instanceof DOMException, Object.getPrototypeOf(x) === DOMException.prototype, x.name, x.code].join() }";
+        let mut e = thread_state_engine("");
+        assert_eq!(js_page_eval(&mut e, SRC), "true,true,SyntaxError,12", "E alone");
+        let mut f = thread_state_engine("");
+        js_page_eval(&mut f, "document.title = 'F'; window.__pad = Array.from({ length: 64 }, () => ({})); 'ok'");
+        assert_eq!(js_page_eval(&mut e, SRC), "true,true,SyntaxError,12", "E after F exists");
+        assert_eq!(js_page_eval(&mut f, SRC), "true,true,SyntaxError,12", "F's own");
+        drop(f);
+        assert_eq!(js_page_eval(&mut e, SRC), "true,true,SyntaxError,12", "E after F is dropped");
+    }
+
+    /// AETHERJSREALMSTORESPERENGINE (SR1208): E's trusted click and E's script-built event read E's own `isTrusted`
+    /// getter after F exists (one getter object per realm: both events' descriptors share it).
+    #[test]
+    fn js_realm_per_engine_trusted_events() {
+        let mut e = thread_state_engine("");
+        js_page_eval(&mut e, "window.__t = []; document.getElementById('b').addEventListener('click', ev => { __t.push(ev.isTrusted, Object.getOwnPropertyDescriptor(ev, 'isTrusted').get === Object.getOwnPropertyDescriptor(new Event('x'), 'isTrusted').get) }); 'ok'");
+        let mut f = thread_state_engine("");
+        js_page_eval(&mut f, "document.title = 'F'; 'ok'");
+        let b = js_page_b(&e);
+        assert!(e.js_engine.as_mut().unwrap().click(&b), "E's listener ran");
+        assert_eq!(js_page_eval(&mut e, "__t.join() + ',' + new Event('y').isTrusted"), "true,true,false", "E's getter, E's realm");
+    }
+
+    /// AETHERJSREALMSTORESPERENGINE (SR1208): E's form controls, live range and tree walker, built before F.
+    const JS_REALM_SETUP: &str = "document.body.insertAdjacentHTML('beforeend', '<form id=f><input id=q name=q value=hello><input id=c type=checkbox></form><p id=p>abcdef</p>'); var q = document.getElementById('q'); q.setSelectionRange(1, 3); q.setCustomValidity('bad'); document.getElementById('c').indeterminate = true; var f = document.getElementById('f'); var t = document.getElementById('p').firstChild; window.__r = document.createRange(); __r.setStart(t, 1); __r.setEnd(t, 4); window.__w = document.createTreeWalker(f, NodeFilter.SHOW_ELEMENT); 'ok'";
+    /// AETHERJSREALMSTORESPERENGINE (SR1208): the state the setup left, and the walker's next element (one step per read).
+    const JS_REALM_CHECK: &str = "[__r.toString(), q.selectionStart, q.selectionEnd, q.validationMessage, document.getElementById('c').indeterminate, new FormData(f).get('q'), (__w.nextNode() || { id: 'end' }).id].join()";
+
+    /// AETHERJSREALMSTORESPERENGINE (SR1208): E's range, walker, selection, custom validity, indeterminate state and
+    /// FormData helpers survive F building the same page (the same ids) and F being dropped (armed: F's realm build
+    /// wiped E's stores and F's ids answered E's wrappers).
+    #[test]
+    fn js_realm_per_engine_controls_ranges_walkers() {
+        let mut e = thread_state_engine("");
+        js_page_eval(&mut e, JS_REALM_SETUP);
+        assert_eq!(js_page_eval(&mut e, JS_REALM_CHECK), "bcd,1,3,bad,true,hello,q", "E alone");
+        let mut f = thread_state_engine("");
+        js_page_eval(&mut f, JS_REALM_SETUP);
+        js_page_eval(&mut f, "q.setSelectionRange(0, 5); q.setCustomValidity('F'); 'ok'");
+        assert_eq!(js_page_eval(&mut e, JS_REALM_CHECK), "bcd,1,3,bad,true,hello,c", "E after F built the same page");
+        assert_eq!(js_page_eval(&mut f, JS_REALM_CHECK), "bcd,0,5,F,true,hello,q", "F's own");
+        drop(f);
+        assert_eq!(js_page_eval(&mut e, JS_REALM_CHECK), "bcd,1,3,bad,true,hello,end", "E after F is dropped");
+    }
+
+    /// AETHERJSREALMSTORESPERENGINE (SR1208): one engine never swaps its page or realm (script, click, FormData, range,
+    /// walker, tick).
+    #[test]
+    fn js_realm_per_engine_single_engine_zero_swaps() {
+        let mut e = thread_state_engine("");
+        let s0 = crate::js::page_swaps();
+        js_page_eval(&mut e, JS_REALM_SETUP);
+        js_page_eval(&mut e, "document.getElementById('b').addEventListener('click', () => { document.title = 'clicked' }); 'ok'");
+        let b = js_page_b(&e);
+        assert!(e.js_engine.as_mut().unwrap().click(&b), "the listener ran");
+        assert_eq!(js_page_eval(&mut e, JS_REALM_CHECK), "bcd,1,3,bad,true,hello,q", "the stores");
+        e.tick();
+        e.render_frame();
+        assert_eq!(crate::js::page_swaps(), s0, "a single engine never swaps");
+    }
 }

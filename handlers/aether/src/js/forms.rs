@@ -23,7 +23,7 @@ use std::collections::{HashMap, HashSet};
 
 /// Host roots of the prelude's hidden helpers, captured at install (a page cannot swap them).
 #[derive(Default, Clone, Copy)]
-struct Helpers {
+pub(super) struct Helpers {
     /// `__formdata_from(pairs)` → a FormData over `[name, value]` pairs (null value: the empty file).
     from: Option<usize>,
     /// `__formdata_pairs(fd)` → a copy of a FormData's entry list as `[name, value]` pairs.
@@ -1163,3 +1163,6 @@ pub fn install(vm: &mut Vm) {
     let sh = make_handler(vm);
     SELECT_HANDLER.with(|c| c.set(Some(sh)));
 }
+
+// ---- AETHERJSREALMSTORESPERENGINE (LEDGER SR1208): the prelude helpers, handlers and form maps follow the engine running script (named tail block) ----
+pub(super) fn realm_swap(r: &mut super::Realm) { super::swap_cell(&HELPERS, &mut r.forms_helpers); super::swap_ref(&CONSTRUCTING, &mut r.constructing); super::swap_ref(&PAST_NAMES, &mut r.past_names); super::swap_cell(&FORM_HANDLER, &mut r.form_handler); super::swap_cell(&SELECT_HANDLER, &mut r.select_handler); }
