@@ -5063,7 +5063,8 @@ mod striakinsert_tests {
         assert_eq!(st.timeline, tl1);
         assert!(lays("insert"));
         assert_eq!(st.playhead, 25, "the Player restarts at the laid end");
-        assert_eq!(key(&mut st, st.playhead, "insert"), Some(Ok(())));
+        let ph = st.playhead;
+        assert_eq!(key(&mut st, ph, "insert"), Some(Ok(())));
         assert_eq!(st.timeline, tl1.place(0, Clip::new(SourceId(1), 5, 10, 25), Mode::Insert).unwrap());
         assert_eq!(st.timeline.tracks[0].clips.iter().filter(|c| c.src == SourceId(1) && c.src_in == 0 && c.src_out == 10).count(), 1, "the first laid clip is not split");
         assert_eq!(st.playhead, 30);
