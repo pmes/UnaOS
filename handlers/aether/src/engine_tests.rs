@@ -12494,6 +12494,130 @@ b</div>
         assert_eq!(font_shorthand_cs(&mut e, "la", "color"), "rgb(0, 0, 238)", "#la: light");
     }
 
+    // ---- AETHERSTICKYOUTERHOLD (LEDGER SR1167): every reader asks a box inside a stuck sticky box at its painted place (named tail block) ----
+
+    /// AETHERSTICKYOUTERHOLD (SR1167): `#sec` (sticky `top: 0`, 300px, blue) holding a 20px green `<a id="lk">`, an `off`px
+    /// spacer and the red `#sub` (sticky `top: 40px`, 20px): `#sub` sits `20 + off` into `#sec`.
+    fn sticky_outer_hold_inner(off: u32) -> String {
+        format!(
+            r#"<div id="sec" style="position:sticky;top:0;height:300px;background-color:rgb(0, 0, 255)"><a id="lk" href="x" style="display:block;height:20px;background-color:rgb(0, 255, 0)"></a><div style="height:{off}px"></div><div id="sub" style="position:sticky;top:40px;height:20px;background-color:rgb(255, 0, 0)"></div></div>"#
+        )
+    }
+
+    /// AETHERSTICKYOUTERHOLD (SR1167): 400x300, body margin 0: a 100px spacer, the section (flow y 100), a 2000px spacer;
+    /// the page scrolled `sc` (CSSOM synced).
+    fn sticky_outer_hold_page(off: u32, sc: f64) -> crate::AetherEngine {
+        let html = format!(
+            r#"<!doctype html><html><body style="margin:0"><div style="height:100px"></div>{}<div style="height:2000px"></div></body></html>"#,
+            sticky_outer_hold_inner(off)
+        );
+        let mut e = crate::AetherEngine::new();
+        e.handle_event(crate::api::events::Event::Resize(400, 300));
+        e.load_html("https://example.com/", &html, true);
+        e.render_frame();
+        if sc > 0.0 {
+            bounding_sticky_scroll(&mut e, sc);
+        }
+        e
+    }
+
+    /// AETHERSTICKYOUTERHOLD (SR1167): SR1152's 200px `overflow: auto` panel at y 50 holding a 30px spacer, the section
+    /// (flow y 80) and 1000px; the panel wheeled `dy` (the page stays at 0).
+    fn sticky_outer_hold_panel(off: u32, dy: f64) -> crate::AetherEngine {
+        let inner = format!(r#"<div style="height:30px"></div>{}<div style="height:1000px"></div>"#, sticky_outer_hold_inner(off));
+        let mut e = sticky_nested_scroller_engine(r#"<div style="height:50px"></div>"#, "overflow:auto;height:200px", &inner);
+        if dy > 0.0 {
+            sticky_nested_scroller_wheel(&mut e, dy);
+            e.tick();
+        }
+        e
+    }
+
+    /// AETHERSTICKYOUTERHOLD (SR1167): `#sub`'s layout_core reads at the engine's page scroll and viewport: (box_origin y,
+    /// box_origin_held y, sticky_hold y, sticky_stuck bit).
+    fn sticky_outer_hold_probe(e: &crate::AetherEngine) -> (f32, f32, f32, u8) {
+        let t = e.layout_tree.as_ref().expect("laid out");
+        let id = t.node_map.iter().find(|(_, n)| layout_core::DomNode::attr(*n, "id").as_deref() == Some("sub")).map(|(k, _)| *k).expect("#sub has a box");
+        let (vs, vp) = ((e.scroll_x as f32, e.scroll_y as f32), (e.width as f32, e.height as f32));
+        let flow = layout_core::scroll::box_origin(t, id, vs).expect("#sub has an origin").1;
+        let held = layout_core::scroll::box_origin_held(t, id, vs, vp).expect("#sub has a held origin").1;
+        (flow, held, layout_core::scroll::sticky_hold(t, id, vs, vp).1, layout_core::scroll::sticky_stuck(t, id, vs, vp))
+    }
+
+    /// AETHERSTICKYOUTERHOLD (SR1167): the first viewport row of colour `c` in column 10.
+    fn sticky_outer_hold_row(e: &crate::AetherEngine, c: (u8, u8, u8)) -> Option<usize> {
+        (0..e.height as usize).find(|&y| imgalt_px(e, 10, y) == c)
+    }
+
+    /// AETHERSTICKYOUTERHOLD (SR1167): scrolled 300, the section holds at 0 and `#sub` (20 into it) holds at 40 under it:
+    /// painted row 40, the held origin 320 + its own hold 20 = 340, `stuck: top` (PINNED: the unheld read was TOP too).
+    #[test]
+    fn sticky_outer_hold_both_hold_painted_and_stuck() {
+        let e = sticky_outer_hold_page(0, 300.0);
+        assert_eq!(e.scroll_y, 300.0, "the page scrolled 300px");
+        assert_eq!(sticky_outer_hold_row(&e, (255, 0, 0)), Some(40), "#sub painted at its 40px inset");
+        let (flow, held, hold, stuck) = sticky_outer_hold_probe(&e);
+        assert_eq!((flow, held, hold), (120.0, 320.0, 20.0), "flow 120, under #sec's 200px hold 320, own hold 20");
+        assert_eq!(stuck, css_core::container::TOP, "#sub reads stuck: top");
+    }
+
+    /// AETHERSTICKYOUTERHOLD (SR1167): `#sub` 120 into the section: while the section holds, `#sub` rides with it at viewport
+    /// 120, never reaching its 40px inset; at scrolls 150, 300 and 450 the bit is 0 and agrees with the painter (armed at
+    /// 300 and 450: the unheld read said TOP).
+    #[test]
+    fn sticky_outer_hold_only_section_agrees_with_painter() {
+        for sc in [150.0, 300.0, 450.0] {
+            let e = sticky_outer_hold_page(100, sc);
+            let painted = sticky_outer_hold_row(&e, (255, 0, 0)).expect("#sub is painted");
+            let (_, held, hold, stuck) = sticky_outer_hold_probe(&e);
+            assert_eq!(painted, 120, "#sub painted with the section at scroll {sc}");
+            assert_eq!(stuck, 0, "#sub is not stuck at scroll {sc} (armed at 300 / 450)");
+            assert_eq!(hold, 0.0, "no own hold at scroll {sc}");
+            assert_eq!(stuck != 0, (painted as f32 + sc as f32 - held).abs() > 0.5, "the bit and the painter agree at scroll {sc}");
+        }
+    }
+
+    /// AETHERSTICKYOUTERHOLD (SR1167): scrolled 300, the link inside the stuck section is painted at row 0, and the shell hit
+    /// test, elementFromPoint and getBoundingClientRect all read it there (PINNED: M1 measured them right before SR1167).
+    #[test]
+    fn sticky_outer_hold_link_reads_painted_place() {
+        let mut e = sticky_outer_hold_page(0, 300.0);
+        assert_eq!(sticky_outer_hold_row(&e, (0, 255, 0)), Some(0), "#lk painted at the section's held top");
+        assert_eq!(hit_sticky_origin_id(&e, 10.0, 5.0), "lk", "shell hit test");
+        assert_eq!(bounding_sticky_from_point(&mut e, 10.0, 5.0), "lk", "elementFromPoint");
+        assert_eq!(imgalt_rect(&mut e, "lk").1, 0.0, "getBoundingClientRect().top");
+    }
+
+    /// AETHERSTICKYOUTERHOLD (SR1167): in the panel the section holds at the panel's top (50) and `#sub` (20 into it) holds
+    /// at 50 + 40 = 90 at wheels 100 and 300 (armed: the painter moved the panel's port by the outer hold and drew 160 /
+    /// off the panel); `#sub` 120 into the section rides at 170, not stuck, at wheel 300 (armed: painter off the panel,
+    /// bit TOP).
+    #[test]
+    fn sticky_outer_hold_panel_sub_holds_at_panel_inset() {
+        for dy in [100.0, 300.0] {
+            let e = sticky_outer_hold_panel(0, dy);
+            assert_eq!(sticky_outer_hold_row(&e, (255, 0, 0)), Some(90), "#sub painted at the panel inset at wheel {dy}");
+            assert_eq!(sticky_outer_hold_probe(&e).3, css_core::container::TOP, "#sub stuck at wheel {dy}");
+        }
+        let e = sticky_outer_hold_panel(100, 300.0);
+        assert_eq!(sticky_outer_hold_row(&e, (255, 0, 0)), Some(170), "#sub rides with the held section");
+        assert_eq!(sticky_outer_hold_probe(&e).3, 0, "#sub is not stuck");
+    }
+
+    /// AETHERSTICKYOUTERHOLD (SR1167): the agreement claim (the painter's `placed_origin` sticky arm and layout_core's
+    /// `sticky_hold` are two expressions of one rule, owed AETHER-STICKY-ONE-RULE-PAINTER): at five page scrolls and five
+    /// panel wheels `#sub`'s painted row == box_origin_held + sticky_hold - the page scroll.
+    #[test]
+    fn sticky_outer_hold_painter_agrees_with_layout_core() {
+        let page = [0.0, 50.0, 150.0, 300.0, 450.0].map(|sc| sticky_outer_hold_page(0, sc));
+        let panel = [0.0, 50.0, 100.0, 200.0, 300.0].map(|dy| sticky_outer_hold_panel(0, dy));
+        for e in page.iter().chain(panel.iter()) {
+            let painted = sticky_outer_hold_row(e, (255, 0, 0)).expect("#sub is painted") as f32;
+            let (_, held, hold, _) = sticky_outer_hold_probe(e);
+            assert_eq!(painted, held + hold - e.scroll_y as f32, "painter and layout_core agree (page {}, held {held}, hold {hold})", e.scroll_y);
+        }
+    }
+
     // ---- AETHERCSSOMTEXTDECORATIONSHORTHANDCOMPUTED (LEDGER SR1113): getComputedStyle textDecoration from the four report columns, the el.style expand and the textUnderlinePosition accessor (named tail block) ----
 
     /// AETHERCSSOMTEXTDECORATIONSHORTHANDCOMPUTED (SR1113): `#w` a wavy red underline, `#t` the same with a 3px thickness, `#p` a plain
@@ -12827,5 +12951,201 @@ b</div>
             assert!((e - 100.0).abs() <= 0.5, "armed: a wrapped pre-wrap line is justified: {j:?}");
         }
         assert!(*j.last().unwrap() < 99.0, "the last line is natural: {j:?}");
+    }
+}
+
+// ---- AETHEROUTLINESTICKYHELD (LEDGER SR1174): the outline, the focus ring, the scrollbar press and the wheel chain at the painted place of a box inside a stuck sticky box (named tail block) ----
+
+#[cfg(test)]
+mod sticky_held_readers {
+    /// AETHEROUTLINESTICKYHELD (SR1174): 400x300, body margin 0: a 100px spacer; the blue sticky `top: 0` header `#hd`
+    /// (flow 100..300) holding a 20px spacer, the green link `#lk` (x 20..120, flow y 120), a 10px spacer, the green `#lo`
+    /// with `outline: 2px solid red` (flow y 150), a 10px spacer and the yellow 100px `overflow: auto` list `#ls` (x
+    /// 200..300, flow y 180, 400px content); then a 100px spacer, the green link `#fl` in normal flow (flow y 400) and
+    /// 2000px. Scrolled `sc` by the wheel with no pointer (the page takes it): at 300 the header holds at 0, so `#lk` is
+    /// painted at viewport 20, `#lo` at 50, `#ls` at 80 and `#fl` at 100.
+    fn page(sc: f64) -> crate::AetherEngine {
+        let html = r#"<!doctype html><html><body style="margin:0"><div style="height:100px"></div><div id="hd" style="position:sticky;top:0;height:200px;background-color:rgb(0, 0, 255)"><div style="height:20px"></div><a id="lk" href="x" style="display:block;margin-left:20px;width:100px;height:20px;background-color:rgb(0, 255, 0)"></a><div style="height:10px"></div><a id="lo" href="y" style="display:block;margin-left:20px;width:100px;height:20px;outline:2px solid rgb(255, 0, 0);background-color:rgb(0, 255, 0)"></a><div style="height:10px"></div><div id="ls" style="margin-left:200px;width:100px;height:100px;overflow:auto;background-color:rgb(255, 255, 0)"><div style="height:400px"></div></div></div><div style="height:100px"></div><a id="fl" href="z" style="display:block;margin-left:20px;width:100px;height:20px;background-color:rgb(0, 255, 0)"></a><div style="height:2000px"></div></body></html>"#;
+        engine(html, sc)
+    }
+
+    fn engine(html: &str, sc: f64) -> crate::AetherEngine {
+        let mut e = crate::AetherEngine::new();
+        e.handle_event(crate::api::events::Event::Resize(400, 300));
+        e.load_html("https://example.com/", html, true);
+        e.render_frame();
+        if sc > 0.0 {
+            e.handle_event(crate::api::events::Event::Scroll(0.0, sc));
+            e.render_frame();
+            e.tick();
+        }
+        e
+    }
+
+    fn px(e: &crate::AetherEngine, x: usize, y: usize) -> (u8, u8, u8) {
+        let i = (y * e.width as usize + x) * 4;
+        let s = e.surface();
+        (s[i + 2], s[i + 1], s[i])
+    }
+
+    fn dom(e: &crate::AetherEngine, id: &str) -> crate::dom::NodeRef {
+        e.document
+            .as_ref()
+            .unwrap()
+            .descendants()
+            .find(|n| n.as_element().is_some_and(|el| el.attributes.borrow().get("id") == Some(id)))
+            .unwrap_or_else(|| panic!("#{id}"))
+    }
+
+    fn node(e: &crate::AetherEngine, id: &str) -> taffy::NodeId {
+        let t = e.layout_tree.as_ref().expect("laid out");
+        t.node_map
+            .iter()
+            .find_map(|(k, n)| n.as_element().filter(|el| el.attributes.borrow().get("id") == Some(id)).map(|_| *k))
+            .unwrap_or_else(|| panic!("#{id} has a box"))
+    }
+
+    /// The ring armed on `#id` (as a keyboard focus would arm it: the page's focused element, the keyboard modality,
+    /// the ring target; without the focus's scroll-into-view), the frame painted whole.
+    fn ring_on(e: &mut crate::AetherEngine, id: &str) {
+        let n = dom(e, id);
+        crate::js::page(|p| p.focused = Some(n.id().0));
+        crate::css::note_focus_modality(false);
+        crate::render::focusring::set_target(Some(n));
+        e.damage_rects.push((0, 0, e.width, e.height));
+        e.needs_repaint = true;
+        e.render_frame();
+    }
+
+    fn ring_off() {
+        crate::render::focusring::set_target(None);
+    }
+
+    /// The default ring (2px (16, 16, 16), flush with the border box) on the left edge of a box whose viewport border box
+    /// starts at (`x`, `y`) and is `h` tall: the pixel at (x - 1, y + h / 2).
+    fn ring_left(e: &crate::AetherEngine, x: usize, y: usize, h: usize) -> (u8, u8, u8) {
+        px(e, x - 1, y + h / 2)
+    }
+
+    const RING: (u8, u8, u8) = (16, 16, 16);
+    const RED: (u8, u8, u8) = (255, 0, 0);
+    const GREEN: (u8, u8, u8) = (0, 255, 0);
+    const YELLOW: (u8, u8, u8) = (255, 255, 0);
+
+    /// The vertical thumb of `#ls` pressed at its centre at `#ls`'s viewport origin (`ox`, `oy`), dragged 30px down and
+    /// released: `#ls`'s scroll offset y afterwards.
+    fn drag_thumb(e: &mut crate::AetherEngine, ox: f64, oy: f64) -> f32 {
+        let id = node(e, "ls");
+        let bar = layout_core::scroll::scrollbars(e.layout_tree.as_ref().unwrap(), id).v.expect("#ls shows a vertical bar");
+        let (x, y) = (ox + (bar.thumb.0 + bar.thumb.2 / 2.0) as f64, oy + (bar.thumb.1 + bar.thumb.3 / 2.0) as f64);
+        e.handle_event(crate::api::events::Event::MouseDown(x, y));
+        e.handle_event(crate::api::events::Event::MouseMove(x, y + 30.0));
+        e.handle_event(crate::api::events::Event::MouseUp(x, y + 30.0));
+        e.render_frame();
+        layout_core::scroll::offset(e.layout_tree.as_ref().unwrap(), id).1
+    }
+
+    /// Scrolled 300: the stuck header paints `#lk` at viewport 20 and the default ring is drawn around it there (armed: the
+    /// ring was placed by focusring's own location sum at the flow place, viewport -180, off screen).
+    #[test]
+    fn sticky_held_readers_ua_ring_on_stuck_link() {
+        let mut e = page(300.0);
+        assert_eq!(e.scroll_y, 300.0, "the page scrolled 300px");
+        assert_eq!((0..300).find(|&y| px(&e, 50, y) == GREEN), Some(20), "#lk painted at the held header's 20px row");
+        ring_on(&mut e, "lk");
+        let got = ring_left(&e, 20, 20, 20);
+        ring_off();
+        assert_eq!(got, RING, "armed: the ring is drawn on the stuck link's painted left edge");
+    }
+
+    /// Scrolled 300: `#lo`'s author outline (2px solid red) rings its painted rect at viewport 50 (armed: paint_outlines
+    /// read the unheld `box_origin`, viewport -150).
+    #[test]
+    fn sticky_held_readers_author_outline_on_stuck_link() {
+        let e = page(300.0);
+        assert_eq!(px(&e, 50, 60), GREEN, "#lo painted at viewport 50..70");
+        assert_eq!(px(&e, 19, 60), RED, "armed: the outline's left band at the painted place");
+        assert_eq!(px(&e, 50, 49), RED, "armed: the outline's top band at the painted place");
+    }
+
+    /// Scrolled 300: a press on `#ls`'s thumb where it is painted (viewport 200, 80) starts a drag that scrolls the list
+    /// (armed: scrollers_at placed no sticky hold, so the press found no scroller and the list stayed at 0).
+    #[test]
+    fn sticky_held_readers_scrollbar_press_stuck_list() {
+        let mut e = page(300.0);
+        assert_eq!(px(&e, 205, 85), YELLOW, "#ls painted at viewport 80");
+        let off = drag_thumb(&mut e, 200.0, 80.0);
+        assert!(off > 0.0, "armed: the thumb drag scrolled the stuck list ({off})");
+        assert_eq!(e.scroll_y, 300.0, "the page did not move");
+    }
+
+    /// Scrolled 300: a wheel over the stuck list scrolls the list, not the page (armed: scrollers_at's chain at the
+    /// painted point held no scroller and the page took the wheel).
+    #[test]
+    fn sticky_held_readers_wheel_stuck_list() {
+        let mut e = page(300.0);
+        e.handle_event(crate::api::events::Event::MouseMove(250.0, 130.0));
+        e.handle_event(crate::api::events::Event::Scroll(0.0, 40.0));
+        e.render_frame();
+        assert_eq!(e.scroll_y, 300.0, "armed: the page did not take the wheel");
+        assert_eq!(layout_core::scroll::offset(e.layout_tree.as_ref().unwrap(), node(&e, "ls")).1, 40.0, "the list took it");
+    }
+
+    /// PIN at scroll 0 (flow == painted): the ring on `#lk` (viewport 120), `#lo`'s outline (150) and the thumb drag on
+    /// `#ls` (180) as before SR1174.
+    #[test]
+    fn sticky_held_readers_pins_at_scroll_zero() {
+        let mut e = page(0.0);
+        assert_eq!(px(&e, 19, 160), RED, "#lo's outline at its flow place");
+        ring_on(&mut e, "lk");
+        let got = ring_left(&e, 20, 120, 20);
+        ring_off();
+        assert_eq!(got, RING, "the ring at #lk's flow place");
+        let mut e = page(0.0);
+        assert!(drag_thumb(&mut e, 200.0, 180.0) > 0.0, "the thumb drag at the flow place");
+    }
+
+    /// PIN: scrolled 150 (the header held at 0..200), the link in normal flow (`#fl`, flow 400) is ringed at viewport 250.
+    #[test]
+    fn sticky_held_readers_flow_link_pin() {
+        let mut e = page(150.0);
+        assert_eq!(px(&e, 50, 260), GREEN, "#fl painted at viewport 250");
+        ring_on(&mut e, "fl");
+        let got = ring_left(&e, 20, 250, 20);
+        ring_off();
+        assert_eq!(got, RING, "the ring at #fl's place");
+    }
+
+    /// CORRECTION (the UA ring now reads the painter's origin, not focusring's location sum): a link 50px into a 100px
+    /// `overflow: auto` panel at the page top, the panel wheeled 30: the link is painted at viewport 20 and ringed there
+    /// (the location sum ignored the panel's offset and drew the ring at 50).
+    #[test]
+    fn sticky_held_readers_ring_in_scrolled_panel() {
+        let html = r#"<!doctype html><html><body style="margin:0"><div id="p" style="height:100px;overflow:auto"><div style="height:50px"></div><a id="pl" href="x" style="display:block;margin-left:20px;width:100px;height:20px;background-color:rgb(0, 255, 0)"></a><div style="height:400px"></div></div><div style="height:2000px"></div></body></html>"#;
+        let mut e = engine(html, 0.0);
+        e.handle_event(crate::api::events::Event::MouseMove(50.0, 50.0));
+        e.handle_event(crate::api::events::Event::Scroll(0.0, 30.0));
+        e.render_frame();
+        assert_eq!(e.scroll_y, 0.0, "the panel took the wheel");
+        assert_eq!((0..100).find(|&y| px(&e, 50, y) == GREEN), Some(20), "#pl painted at viewport 20");
+        ring_on(&mut e, "pl");
+        let (now, old) = (ring_left(&e, 20, 20, 20), ring_left(&e, 20, 50, 20));
+        ring_off();
+        assert_eq!(now, RING, "the ring at the painted place");
+        assert_ne!(old, RING, "no ring at the location sum's place");
+    }
+
+    /// CORRECTION: a link inside a `position: fixed; top: 10px` bar, the page scrolled 300: the link is painted at viewport
+    /// 10 and ringed there (the location sum ignored the fixed pin and drew the ring 300px up, off screen).
+    #[test]
+    fn sticky_held_readers_ring_under_fixed_ancestor() {
+        let html = r#"<!doctype html><html><body style="margin:0"><div style="position:fixed;top:10px;left:0;width:200px;height:40px"><a id="xl" href="x" style="display:block;margin-left:20px;width:100px;height:20px;background-color:rgb(0, 255, 0)"></a></div><div style="height:3000px"></div></body></html>"#;
+        let mut e = engine(html, 300.0);
+        assert_eq!(e.scroll_y, 300.0, "the page scrolled 300px");
+        assert_eq!((0..100).find(|&y| px(&e, 50, y) == GREEN), Some(10), "#xl painted at viewport 10");
+        ring_on(&mut e, "xl");
+        let got = ring_left(&e, 20, 10, 20);
+        ring_off();
+        assert_eq!(got, RING, "the ring at the fixed link's painted place");
     }
 }
