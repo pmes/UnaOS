@@ -3122,13 +3122,13 @@ fn text_decoration_line_reset_shorthand_omitted_line() {
 }
 
 /// AETHERCSSTEXTDECORATIONLINERESET (SR1122): the CSS-wide keywords write neither flag (no inherit bit for these two
-/// properties: AETHER-CSS-TEXT-DECORATION-LINE-CSSWIDE owed), so an earlier rule stands as before.
+/// properties: AETHER-CSS-TEXT-DECORATION-LINE-CSSWIDE owed), so an earlier rule stands as before. SR1182: initial / unset / revert built (its tail tests); inherit stays.
 #[test]
 fn text_decoration_line_reset_css_wide_untouched() {
     for p in ["text-decoration-line", "text-decoration"] {
-        for kw in ["inherit", "initial", "unset", "revert"] {
+        for kw in ["inherit"] {
             assert_eq!(deco_lines(&[&[(p, kw)]]), (None, None), "{p}: {kw}");
-            assert_eq!(deco_lines(&[&[(p, "underline")], &[(p, kw)]]), (Some(true), Some(false)), "{p}: {kw} after underline");
+            assert_eq!(deco_lines(&[&[(p, "underline")], &[(p, kw)]]), (None, None), "{p}: {kw} after underline"); // SR1189: the explicit-inherit bit clears the earlier set
         }
     }
 }
@@ -3332,6 +3332,177 @@ fn text_justify_wide_bit() {
     assert!(!m.paint.inherits(INHERIT_TEXT_JUSTIFY), "and clears the bit");
 }
 
+// ---- AETHERCSSTEXTDECORATIONLINECSSWIDE (LEDGER SR1182): initial / unset write the line set none; revert erases it to the tag road (named tail block) ----
+
+use layout_core::css::REVERT_DECO_LINE;
+
+/// AETHERCSSTEXTDECORATIONLINECSSWIDE (SR1182): `initial` / `unset` on the longhand and the shorthand write all three flags
+/// false, alone and over an earlier `underline` rule (armed: before SR1182 the keyword was dropped, (None, None, None) alone
+/// and the earlier underline stood).
+#[test]
+fn text_decoration_line_csswide_initial_unset_none() {
+    let none = (Some(false), Some(false), Some(false));
+    for p in ["text-decoration-line", "text-decoration"] {
+        for kw in ["initial", "unset", "INITIAL"] {
+            assert_eq!(deco_lines3(&[&[(p, kw)]]), none, "{p}: {kw} alone");
+            assert_eq!(deco_lines3(&[&[(p, "underline overline")], &[(p, kw)]]), none, "{p}: {kw} after underline overline");
+        }
+    }
+}
+
+/// AETHERCSSTEXTDECORATIONLINECSSWIDE (SR1182): `revert` erases the flags to None (the tag road answers: a / u / ins
+/// underline, s / del strike) and marks REVERT_DECO_LINE, alone and over an earlier `none` rule (armed: before SR1182 the
+/// earlier none stood, (Some(false) x3)); a later value beats the revert.
+#[test]
+fn text_decoration_line_csswide_revert_tag_road() {
+    for p in ["text-decoration-line", "text-decoration"] {
+        assert_eq!(deco_lines3(&[&[(p, "revert")]]), (None, None, None), "{p}: revert alone");
+        assert_eq!(deco_lines3(&[&[(p, "none")], &[(p, "revert")]]), (None, None, None), "{p}: revert after none");
+        assert_eq!(cascade(&[&[(p, "none")], &[(p, "revert")]]).revert_spec & REVERT_DECO_LINE, REVERT_DECO_LINE, "{p}: the mark");
+        assert_eq!(deco_lines3(&[&[(p, "revert")], &[(p, "line-through")]]), (Some(false), Some(true), Some(false)), "{p}: a later value wins");
+    }
+}
+
+/// AETHERCSSTEXTDECORATIONLINECSSWIDE (SR1182): `inherit` was dropped (the earlier rule stood); SR1189: it writes
+/// INHERIT_BOX_DECO_LINE and clears the earlier set.
+#[test]
+fn text_decoration_line_csswide_inherit_owed() {
+    assert_eq!(deco_lines3(&[&[("text-decoration-line", "underline")], &[("text-decoration-line", "inherit")]]), (None, None, None)); // SR1189: built: the bit clears the earlier set (the parent's set resolves at tree build)
+}
+
+/// AETHERCSSTEXTDECORATIONLINECSSWIDE (SR1182): `all: initial` / `all: unset` reset the line set to none over an earlier
+/// underline (text-decoration-line is in ALL_LONGHANDS; armed); `all: revert` erases it to the tag road (None x3).
+#[test]
+fn text_decoration_line_csswide_all() {
+    for kw in ["initial", "unset"] {
+        assert_eq!(deco_lines3(&[&[("text-decoration-line", "underline")], &[("all", kw)]]), (Some(false), Some(false), Some(false)), "all: {kw}");
+    }
+    assert_eq!(deco_lines3(&[&[("text-decoration-line", "none")], &[("all", "revert")]]), (None, None, None), "all: revert");
+}
+
+/// AETHERCSSTEXTDECORATIONLINECSSWIDE (SR1182): the shorthand's other longhands under `unset` / `initial` / `revert` read
+/// their initial values (colour currentcolor Some(None), style solid Some(0), thickness auto Some(None)) over an earlier
+/// `wavy blue 3px` (state: unset / initial reset them this way before SR1182 too; revert is new and the same).
+#[test]
+fn text_decoration_line_csswide_shorthand_longhands() {
+    for kw in ["unset", "initial", "revert"] {
+        let s = cascade(&[&[("text-decoration", "underline wavy blue 3px")], &[("text-decoration", kw)]]);
+        assert_eq!(s.paint.decoration_color, Some(None), "{kw}: colour");
+        assert_eq!(s.paint.decoration_style, Some(0), "{kw}: style");
+        assert_eq!(s.paint.decoration_thickness, Some(None), "{kw}: thickness");
+    }
+}
+
+// ---- AETHERCSSWIDENONINHERITEDINHERIT (LEDGER SR1189): text-decoration-line / unicode-bidi inherit take the parent's computed value (named tail block) ----
+
+use layout_core::css::{INHERIT_BOX_DECO_LINE, INHERIT_BOX_UNICODE_BIDI};
+
+/// AETHERCSSWIDENONINHERITEDINHERIT (SR1189): `<ptag id=p ..pattrs><ctag id=c><span id=g>x</span></ctag></ptag>` with the
+/// parent's, the child's (cascaded rules) and the grandchild's styles given.
+fn noninherited_inherit_lay(ptag: &'static str, pattrs: &[(&'static str, &str)], parent: &[(&str, &str)], ctag: &'static str, child: &[&[(&str, &str)]], grand: &[(&str, &str)]) -> (Tree, N) {
+    let mut attrs = vec![("id", "p")];
+    attrs.extend_from_slice(pattrs);
+    let doc = page(vec![el(ptag, &attrs, vec![el(ctag, &[("id", "c")], vec![el("span", &[("id", "g")], vec![text("x")])])])]);
+    let sheet = Sheet(vec![
+        (doc.by_id("p").id, std::rc::Rc::new(styled(parent))),
+        (doc.by_id("c").id, std::rc::Rc::new(cascade(child))),
+        (doc.by_id("g").id, std::rc::Rc::new(styled(grand))),
+    ]);
+    let tree = lay_styled(&doc, &sheet, 400.0, 300.0);
+    (tree, doc)
+}
+
+/// AETHERCSSWIDENONINHERITEDINHERIT (SR1189): the resolved (underline, line_through, overline) of box `id`.
+fn noninherited_inherit_lines(tree: &Tree, doc: &N, id: &str) -> (Option<bool>, Option<bool>, Option<bool>) {
+    let p = &tree.paint_map[&id_of(tree, &doc.by_id(id))];
+    (p.underline, p.line_through, p.overline)
+}
+
+/// AETHERCSSWIDENONINHERITEDINHERIT (SR1189): `inherit` on the longhand and the shorthand clears an earlier line set and
+/// writes INHERIT_BOX_DECO_LINE; a later line value beats the bit (same block, later rule); unicode-bidi likewise;
+/// `all: inherit` writes the line bit and not the bidi one (`all` skips unicode-bidi).
+#[test]
+fn noninherited_inherit_bits() {
+    for p in ["text-decoration-line", "text-decoration"] {
+        let s = cascade(&[&[(p, "underline overline")], &[(p, "inherit")]]);
+        assert_eq!((s.paint.underline, s.paint.line_through, s.paint.overline), (None, None, None), "{p}: inherit clears the earlier set");
+        assert_eq!(s.inherits_box(), INHERIT_BOX_DECO_LINE, "{p}: the bit");
+        let s = styled(&[(p, "inherit"), ("text-decoration-line", "line-through")]);
+        assert_eq!((s.inherits_box(), s.paint.line_through), (0, Some(true)), "{p}: a later value in the block beats the bit");
+        assert_eq!(cascade(&[&[(p, "inherit")], &[("text-decoration-line", "underline")]]).inherits_box(), 0, "{p}: a later rule beats the bit");
+    }
+    let s = cascade(&[&[("unicode-bidi", "isolate")], &[("unicode-bidi", "inherit")]]);
+    assert_eq!((s.paint.unicode_bidi, s.inherits_box()), (None, INHERIT_BOX_UNICODE_BIDI), "unicode-bidi: inherit");
+    assert_eq!(cascade(&[&[("unicode-bidi", "inherit")], &[("unicode-bidi", "embed")]]).inherits_box(), 0, "a later unicode-bidi beats the bit");
+    let all = styled(&[("all", "inherit")]).inherits_box();
+    assert_eq!(all & (INHERIT_BOX_DECO_LINE | INHERIT_BOX_UNICODE_BIDI), INHERIT_BOX_DECO_LINE, "all: inherit: the line set, not unicode-bidi");
+}
+
+/// AETHERCSSWIDENONINHERITEDINHERIT (SR1189): `<s><a style="text-decoration-line: inherit">` copies the parent's own set:
+/// line-through, NO underline (the a tag's UA underline is beaten); the plain link twin keeps no own value (armed:
+/// None x3, the tag road underlines it); `<div><a style="text-decoration: inherit">` copies the plain div's none.
+#[test]
+fn noninherited_inherit_text_decoration_tag_roads() {
+    let (tree, doc) = noninherited_inherit_lay("s", &[], &[], "a", &[&[]], &[]);
+    assert_eq!(noninherited_inherit_lines(&tree, &doc, "c"), (None, None, None), "the plain link twin (armed)");
+    let (tree, doc) = noninherited_inherit_lay("s", &[], &[], "a", &[&[("text-decoration-line", "inherit")]], &[]);
+    assert_eq!(noninherited_inherit_lines(&tree, &doc, "c"), (Some(false), Some(true), Some(false)), "<s><a inherit>: line-through, no underline");
+    let (tree, doc) = noninherited_inherit_lay("div", &[], &[], "a", &[&[("text-decoration-line", "underline")], &[("text-decoration", "inherit")]], &[]);
+    assert_eq!(noninherited_inherit_lines(&tree, &doc, "c"), (Some(false), Some(false), Some(false)), "<div><a text-decoration: inherit>: none");
+    let (tree, doc) = noninherited_inherit_lay("a", &[], &[], "span", &[&[("text-decoration-line", "inherit")]], &[]);
+    assert_eq!(noninherited_inherit_lines(&tree, &doc, "c").0, Some(true), "under an <a>: the a tag's underline");
+}
+
+/// AETHERCSSWIDENONINHERITEDINHERIT (SR1189): a declared `underline overline` parent: the child copies both; a chained
+/// grandchild inherit reads the child already resolved (shallowest first).
+#[test]
+fn noninherited_inherit_text_decoration_declared_and_chained() {
+    let inh: &[(&str, &str)] = &[("text-decoration-line", "inherit")];
+    let (tree, doc) = noninherited_inherit_lay("div", &[], &[("text-decoration-line", "underline overline")], "span", &[inh], inh);
+    assert_eq!(noninherited_inherit_lines(&tree, &doc, "c"), (Some(true), Some(false), Some(true)), "both lines copied");
+    assert_eq!(noninherited_inherit_lines(&tree, &doc, "g"), (Some(true), Some(false), Some(true)), "chained");
+    let (tree, doc) = noninherited_inherit_lay("s", &[], &[], "span", &[inh], inh);
+    assert_eq!(noninherited_inherit_lines(&tree, &doc, "g"), (Some(false), Some(true), Some(false)), "chained under <s>");
+}
+
+/// AETHERCSSWIDENONINHERITEDINHERIT (SR1189): `unicode-bidi: inherit` copies the parent's computed code: `<bdo dir=rtl>`
+/// isolate-override 4 (armed: the child twin has no value), a plain div normal 0, a `dir=` span isolate 2, `<pre dir=auto>`
+/// plaintext 5, a declared bidi-override 3.
+#[test]
+fn noninherited_inherit_unicode_bidi() {
+    let inh: &[(&str, &str)] = &[("unicode-bidi", "inherit")];
+    let bidi = |tree: &Tree, doc: &N| tree.paint_map[&id_of(tree, &doc.by_id("c"))].unicode_bidi;
+    let (tree, doc) = noninherited_inherit_lay("bdo", &[("dir", "rtl")], &[], "span", &[&[]], &[]);
+    assert_eq!(bidi(&tree, &doc), None, "the twin (armed)");
+    for (ptag, attrs, decl, want) in [
+        ("bdo", &[("dir", "rtl")][..], &[][..], 4u8),
+        ("div", &[][..], &[][..], 0),
+        ("span", &[("dir", "ltr")][..], &[][..], 2),
+        ("pre", &[("dir", "auto")][..], &[][..], 5),
+        ("div", &[][..], &[("unicode-bidi", "bidi-override")][..], 3),
+    ] {
+        let (tree, doc) = noninherited_inherit_lay(ptag, attrs, decl, "span", &[inh], &[]);
+        assert_eq!(bidi(&tree, &doc), Some(want), "under <{ptag} {attrs:?}> {decl:?}");
+    }
+}
+
+/// AETHERCSSWIDENONINHERITEDINHERIT (SR1189): the shared readers render delegates to: SR1189's `default_underline` and
+/// SR1160's `unicode_bidi_tag` (the parent's tag road for `unicode-bidi: inherit`).
+#[test]
+fn noninherited_inherit_shared_readers() {
+    for (t, u) in [("a", true), ("u", true), ("span", false), ("ins", true), ("s", false)] { // SR1203
+        assert_eq!(layout_core::default_underline(t), u, "default_underline({t})");
+    }
+    let doc = page(vec![
+        el("bdo", &[("id", "b")], vec![]), el("bdi", &[("id", "i")], vec![]), el("output", &[("id", "o")], vec![]),
+        el("span", &[("id", "d"), ("dir", "rtl")], vec![]), el("pre", &[("id", "pa"), ("dir", " AUTO ")], vec![]),
+        el("div", &[("id", "da"), ("dir", "auto")], vec![]), el("div", &[("id", "n")], vec![]),
+    ]);
+    for (id, tag, want) in [("b", "bdo", 4u8), ("i", "bdi", 2), ("o", "output", 2), ("d", "span", 2), ("pa", "pre", 5), ("da", "div", 2), ("n", "div", 0)] {
+        assert_eq!(layout_core::unicode_bidi_tag(tag, None, &doc.by_id(id)), want, "#{id}"); // SR1160's ONE table, no author value
+    }
+}
+
 // ---- AETHERBIDIPLAINTEXTPERLINE (LEDGER SR1183): unicode-bidi: plaintext aligns each paragraph by its own first strong character (named tail block) ----
 
 /// AETHERBIDIPLAINTEXTPERLINE (SR1183): lays `kids` in the 98px pre-wrap `<p>` (5px glyphs) under `extra`.
@@ -3428,3 +3599,72 @@ fn bidi_plaintext_per_line_shape_unset_without_plaintext() {
     }
 }
 
+
+// ---- AETHERUAINSUNDERLINE (LEDGER SR1203): the UA phrasing tag road's table readers (named tail block) ----
+
+/// AETHERUAINSUNDERLINE (SR1203): HTML §15.3.4 `ins, u { text-decoration: underline }` and `a:any-link`: the ONE underline
+/// reader takes `ins` (armed: false before SR1203); a span, `del` (line-through) and a bare `abbr` do not underline.
+#[test]
+fn ua_phrasing_underline_table() {
+    for tag in ["ins", "u", "a"] {
+        assert!(layout_core::default_underline(tag), "{tag} underlines");
+    }
+    for tag in ["span", "del", "abbr", "s"] {
+        assert!(!layout_core::default_underline(tag), "{tag} does not underline");
+    }
+    assert!(layout_core::default_line_through("del", false), "del keeps its line-through");
+}
+
+/// AETHERUAINSUNDERLINE (SR1203): `acronym` is phrasing content, an inline box (armed: it laid out as a block).
+#[test]
+fn ua_phrasing_acronym_inline() {
+    assert!(layout_core::is_inline("acronym"), "acronym is inline");
+    assert!(layout_core::is_inline("abbr"), "abbr stays inline");
+}
+
+/// AETHERUAINSUNDERLINE (SR1203): html.css `big { font-size: larger }` (Blink: x1.2 off the keyword table): 20 -> 24
+/// (armed: 20); `small` stays `smaller` (/1.2) and a span keeps its parent's size.
+#[test]
+fn ua_phrasing_big_larger() {
+    assert!((layout_core::default_font_size("big", 20.0) - 24.0).abs() < 1e-4, "big is larger");
+    assert!((layout_core::default_font_size("small", 20.0) - 20.0 / 1.2).abs() < 1e-4, "small is smaller");
+    assert_eq!(layout_core::default_font_size("span", 20.0), 20.0, "span keeps the parent size");
+}
+
+// ---- AETHERUAABBRTITLEDOTTED (LEDGER SR1207): the node-aware UA underline style and the UA vertical-align tag reader (named tail block) ----
+
+/// AETHERUAABBRTITLEDOTTED (SR1207): HTML §15.3.4 `abbr[title], acronym[title] { text-decoration: dotted underline }`:
+/// the node-aware reader answers dotted (2) for both with a title, None for a bare abbr and a span, solid (0) for the
+/// a / u / ins tag table, which itself is unchanged (a bare tag `abbr` still does not underline).
+#[test]
+fn ua_abbr_title_underline_style_reader() {
+    let doc = page(vec![
+        el("abbr", &[("id", "at"), ("title", "x")], vec![]), el("acronym", &[("id", "ct"), ("title", "")], vec![]),
+        el("abbr", &[("id", "ab")], vec![]), el("span", &[("id", "st"), ("title", "x")], vec![]),
+        el("a", &[("id", "a")], vec![]), el("u", &[("id", "u")], vec![]), el("ins", &[("id", "i")], vec![]),
+    ]);
+    for (id, tag, want) in [("at", "abbr", Some(2u8)), ("ct", "acronym", Some(2)), ("ab", "abbr", None), ("st", "span", None), ("a", "a", Some(0)), ("u", "u", Some(0)), ("i", "ins", Some(0))] {
+        assert_eq!(layout_core::ua_underline_style(tag, &doc.by_id(id)), want, "#{id} <{tag}>");
+    }
+    assert!(!layout_core::default_underline("abbr"), "the tag table stays a / u / ins");
+}
+
+/// AETHERUAABBRTITLEDOTTED (SR1207): `text-decoration-line: inherit` under `<abbr title>` copies its UA underline (armed:
+/// Some(false) before SR1207, the tag road alone); under a bare `<abbr>` it copies none.
+#[test]
+fn ua_abbr_title_inherit_line() {
+    let inh: &[(&str, &str)] = &[("text-decoration-line", "inherit")];
+    let (tree, doc) = noninherited_inherit_lay("abbr", &[("title", "x")], &[], "span", &[inh], &[]);
+    assert_eq!(noninherited_inherit_lines(&tree, &doc, "c").0, Some(true), "under <abbr title>: underline");
+    let (tree, doc) = noninherited_inherit_lay("abbr", &[], &[], "span", &[inh], &[]);
+    assert_eq!(noninherited_inherit_lines(&tree, &doc, "c").0, Some(false), "under a bare <abbr>: none");
+}
+
+/// AETHERUAABBRTITLEDOTTED (SR1207): the ONE UA vertical-align table (lifted from the inline layout's own closure):
+/// sup super (2), sub sub (1), anything else None (the author value or baseline).
+#[test]
+fn vertical_align_ua_tag_reader() {
+    assert_eq!(layout_core::default_vertical_align("sup"), Some((2, 0.0)));
+    assert_eq!(layout_core::default_vertical_align("sub"), Some((1, 0.0)));
+    assert_eq!(layout_core::default_vertical_align("span"), None);
+}
