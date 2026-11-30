@@ -12494,6 +12494,130 @@ b</div>
         assert_eq!(font_shorthand_cs(&mut e, "la", "color"), "rgb(0, 0, 238)", "#la: light");
     }
 
+    // ---- AETHERSTICKYOUTERHOLD (LEDGER SR1167): every reader asks a box inside a stuck sticky box at its painted place (named tail block) ----
+
+    /// AETHERSTICKYOUTERHOLD (SR1167): `#sec` (sticky `top: 0`, 300px, blue) holding a 20px green `<a id="lk">`, an `off`px
+    /// spacer and the red `#sub` (sticky `top: 40px`, 20px): `#sub` sits `20 + off` into `#sec`.
+    fn sticky_outer_hold_inner(off: u32) -> String {
+        format!(
+            r#"<div id="sec" style="position:sticky;top:0;height:300px;background-color:rgb(0, 0, 255)"><a id="lk" href="x" style="display:block;height:20px;background-color:rgb(0, 255, 0)"></a><div style="height:{off}px"></div><div id="sub" style="position:sticky;top:40px;height:20px;background-color:rgb(255, 0, 0)"></div></div>"#
+        )
+    }
+
+    /// AETHERSTICKYOUTERHOLD (SR1167): 400x300, body margin 0: a 100px spacer, the section (flow y 100), a 2000px spacer;
+    /// the page scrolled `sc` (CSSOM synced).
+    fn sticky_outer_hold_page(off: u32, sc: f64) -> crate::AetherEngine {
+        let html = format!(
+            r#"<!doctype html><html><body style="margin:0"><div style="height:100px"></div>{}<div style="height:2000px"></div></body></html>"#,
+            sticky_outer_hold_inner(off)
+        );
+        let mut e = crate::AetherEngine::new();
+        e.handle_event(crate::api::events::Event::Resize(400, 300));
+        e.load_html("https://example.com/", &html, true);
+        e.render_frame();
+        if sc > 0.0 {
+            bounding_sticky_scroll(&mut e, sc);
+        }
+        e
+    }
+
+    /// AETHERSTICKYOUTERHOLD (SR1167): SR1152's 200px `overflow: auto` panel at y 50 holding a 30px spacer, the section
+    /// (flow y 80) and 1000px; the panel wheeled `dy` (the page stays at 0).
+    fn sticky_outer_hold_panel(off: u32, dy: f64) -> crate::AetherEngine {
+        let inner = format!(r#"<div style="height:30px"></div>{}<div style="height:1000px"></div>"#, sticky_outer_hold_inner(off));
+        let mut e = sticky_nested_scroller_engine(r#"<div style="height:50px"></div>"#, "overflow:auto;height:200px", &inner);
+        if dy > 0.0 {
+            sticky_nested_scroller_wheel(&mut e, dy);
+            e.tick();
+        }
+        e
+    }
+
+    /// AETHERSTICKYOUTERHOLD (SR1167): `#sub`'s layout_core reads at the engine's page scroll and viewport: (box_origin y,
+    /// box_origin_held y, sticky_hold y, sticky_stuck bit).
+    fn sticky_outer_hold_probe(e: &crate::AetherEngine) -> (f32, f32, f32, u8) {
+        let t = e.layout_tree.as_ref().expect("laid out");
+        let id = t.node_map.iter().find(|(_, n)| layout_core::DomNode::attr(*n, "id").as_deref() == Some("sub")).map(|(k, _)| *k).expect("#sub has a box");
+        let (vs, vp) = ((e.scroll_x as f32, e.scroll_y as f32), (e.width as f32, e.height as f32));
+        let flow = layout_core::scroll::box_origin(t, id, vs).expect("#sub has an origin").1;
+        let held = layout_core::scroll::box_origin_held(t, id, vs, vp).expect("#sub has a held origin").1;
+        (flow, held, layout_core::scroll::sticky_hold(t, id, vs, vp).1, layout_core::scroll::sticky_stuck(t, id, vs, vp))
+    }
+
+    /// AETHERSTICKYOUTERHOLD (SR1167): the first viewport row of colour `c` in column 10.
+    fn sticky_outer_hold_row(e: &crate::AetherEngine, c: (u8, u8, u8)) -> Option<usize> {
+        (0..e.height as usize).find(|&y| imgalt_px(e, 10, y) == c)
+    }
+
+    /// AETHERSTICKYOUTERHOLD (SR1167): scrolled 300, the section holds at 0 and `#sub` (20 into it) holds at 40 under it:
+    /// painted row 40, the held origin 320 + its own hold 20 = 340, `stuck: top` (PINNED: the unheld read was TOP too).
+    #[test]
+    fn sticky_outer_hold_both_hold_painted_and_stuck() {
+        let e = sticky_outer_hold_page(0, 300.0);
+        assert_eq!(e.scroll_y, 300.0, "the page scrolled 300px");
+        assert_eq!(sticky_outer_hold_row(&e, (255, 0, 0)), Some(40), "#sub painted at its 40px inset");
+        let (flow, held, hold, stuck) = sticky_outer_hold_probe(&e);
+        assert_eq!((flow, held, hold), (120.0, 320.0, 20.0), "flow 120, under #sec's 200px hold 320, own hold 20");
+        assert_eq!(stuck, css_core::container::TOP, "#sub reads stuck: top");
+    }
+
+    /// AETHERSTICKYOUTERHOLD (SR1167): `#sub` 120 into the section: while the section holds, `#sub` rides with it at viewport
+    /// 120, never reaching its 40px inset; at scrolls 150, 300 and 450 the bit is 0 and agrees with the painter (armed at
+    /// 300 and 450: the unheld read said TOP).
+    #[test]
+    fn sticky_outer_hold_only_section_agrees_with_painter() {
+        for sc in [150.0, 300.0, 450.0] {
+            let e = sticky_outer_hold_page(100, sc);
+            let painted = sticky_outer_hold_row(&e, (255, 0, 0)).expect("#sub is painted");
+            let (_, held, hold, stuck) = sticky_outer_hold_probe(&e);
+            assert_eq!(painted, 120, "#sub painted with the section at scroll {sc}");
+            assert_eq!(stuck, 0, "#sub is not stuck at scroll {sc} (armed at 300 / 450)");
+            assert_eq!(hold, 0.0, "no own hold at scroll {sc}");
+            assert_eq!(stuck != 0, (painted as f32 + sc as f32 - held).abs() > 0.5, "the bit and the painter agree at scroll {sc}");
+        }
+    }
+
+    /// AETHERSTICKYOUTERHOLD (SR1167): scrolled 300, the link inside the stuck section is painted at row 0, and the shell hit
+    /// test, elementFromPoint and getBoundingClientRect all read it there (PINNED: M1 measured them right before SR1167).
+    #[test]
+    fn sticky_outer_hold_link_reads_painted_place() {
+        let mut e = sticky_outer_hold_page(0, 300.0);
+        assert_eq!(sticky_outer_hold_row(&e, (0, 255, 0)), Some(0), "#lk painted at the section's held top");
+        assert_eq!(hit_sticky_origin_id(&e, 10.0, 5.0), "lk", "shell hit test");
+        assert_eq!(bounding_sticky_from_point(&mut e, 10.0, 5.0), "lk", "elementFromPoint");
+        assert_eq!(imgalt_rect(&mut e, "lk").1, 0.0, "getBoundingClientRect().top");
+    }
+
+    /// AETHERSTICKYOUTERHOLD (SR1167): in the panel the section holds at the panel's top (50) and `#sub` (20 into it) holds
+    /// at 50 + 40 = 90 at wheels 100 and 300 (armed: the painter moved the panel's port by the outer hold and drew 160 /
+    /// off the panel); `#sub` 120 into the section rides at 170, not stuck, at wheel 300 (armed: painter off the panel,
+    /// bit TOP).
+    #[test]
+    fn sticky_outer_hold_panel_sub_holds_at_panel_inset() {
+        for dy in [100.0, 300.0] {
+            let e = sticky_outer_hold_panel(0, dy);
+            assert_eq!(sticky_outer_hold_row(&e, (255, 0, 0)), Some(90), "#sub painted at the panel inset at wheel {dy}");
+            assert_eq!(sticky_outer_hold_probe(&e).3, css_core::container::TOP, "#sub stuck at wheel {dy}");
+        }
+        let e = sticky_outer_hold_panel(100, 300.0);
+        assert_eq!(sticky_outer_hold_row(&e, (255, 0, 0)), Some(170), "#sub rides with the held section");
+        assert_eq!(sticky_outer_hold_probe(&e).3, 0, "#sub is not stuck");
+    }
+
+    /// AETHERSTICKYOUTERHOLD (SR1167): the agreement claim (the painter's `placed_origin` sticky arm and layout_core's
+    /// `sticky_hold` are two expressions of one rule, owed AETHER-STICKY-ONE-RULE-PAINTER): at five page scrolls and five
+    /// panel wheels `#sub`'s painted row == box_origin_held + sticky_hold - the page scroll.
+    #[test]
+    fn sticky_outer_hold_painter_agrees_with_layout_core() {
+        let page = [0.0, 50.0, 150.0, 300.0, 450.0].map(|sc| sticky_outer_hold_page(0, sc));
+        let panel = [0.0, 50.0, 100.0, 200.0, 300.0].map(|dy| sticky_outer_hold_panel(0, dy));
+        for e in page.iter().chain(panel.iter()) {
+            let painted = sticky_outer_hold_row(e, (255, 0, 0)).expect("#sub is painted") as f32;
+            let (_, held, hold, _) = sticky_outer_hold_probe(e);
+            assert_eq!(painted, held + hold - e.scroll_y as f32, "painter and layout_core agree (page {}, held {held}, hold {hold})", e.scroll_y);
+        }
+    }
+
     // ---- AETHERCSSOMTEXTDECORATIONSHORTHANDCOMPUTED (LEDGER SR1113): getComputedStyle textDecoration from the four report columns, the el.style expand and the textUnderlinePosition accessor (named tail block) ----
 
     /// AETHERCSSOMTEXTDECORATIONSHORTHANDCOMPUTED (SR1113): `#w` a wavy red underline, `#t` the same with a 3px thickness, `#p` a plain
@@ -15215,7 +15339,7 @@ hello!</pre>
         let mut e = rtl_ta_engine();
         let adv = rtl_field_adv(&e, "lt");
         let node = dom_by_id(&e, "lt");
-        assert_eq!(render::textarea_caret_from_point(e.layout_tree.as_ref().unwrap(), &node, &adv, "hello\nworld", 3.0, 1), None);
+        assert_eq!(render::textarea_caret_from_point(e.layout_tree.as_ref().unwrap(), &node, &adv, "hello\nworld", 3.0, 1), Some(6)); // SR1209: ltr answers too (row 1 = "world", x 3 -> its first index)
         let (l, _, _, _) = imgalt_rect(&mut e, "lt");
         let c = rtl_ta_caret_col(&mut e, "lt", 0, 5);
         assert_eq!(c, (l as f32 + adv.str("hello")).floor() as usize, "ltr caret at the prefix width");
@@ -15771,6 +15895,858 @@ hello!</pre>
         }
         assert_eq!(scroll_event_wheel_eval(&mut e, "String(k)"), "2", "armed: the write and the pin each fired once, then settled");
         assert_eq!(scroll_event_wheel_eval(&mut e, "String(p.scrollTop > 100)"), "true", "pinned past the script's 100");
+    }
+
+    // ---- AETHERSCROLLENDEVENT (LEDGER SR1201): one `scrollend` per target at the first flush after its last `scroll` (named tail block) ----
+
+    /// AETHERSCROLLENDEVENT (SR1201): SR1192's fixture with an ordered log: `ws` = a `scroll` reaching the Window, `de` /
+    /// `we` = a `scrollend` at the document / reaching the Window, `ps` / `pe` = `scroll` / `scrollend` at `#p`.
+    fn scrollend_event_engine() -> crate::AetherEngine {
+        let mut e = scroll_event_wheel_engine();
+        scroll_event_wheel_eval(
+            &mut e,
+            "window.log = [];\
+             addEventListener('scroll', function () { log.push('ws'); });\
+             addEventListener('scrollend', function () { log.push('we'); });\
+             document.addEventListener('scrollend', function () { log.push('de'); });\
+             p.addEventListener('scroll', function () { log.push('ps'); });\
+             p.addEventListener('scrollend', function () { log.push('pe'); }); ''",
+        );
+        e
+    }
+
+    fn scrollend_event_log(e: &mut crate::AetherEngine) -> String {
+        scroll_event_wheel_eval(e, "log.join(',')")
+    }
+
+    /// AETHERSCROLLENDEVENT (SR1201): a script `scrollTo(0, 300)`: frame 1 fires `scroll`, frame 2 (the first flush that
+    /// owes the document none) ONE `scrollend` at the document, bubbling to the Window; none later (armed: no scrollend
+    /// before SR1201).
+    #[test]
+    fn scrollend_event_scroll_to_once_after_scroll() {
+        let mut e = scrollend_event_engine();
+        scroll_event_wheel_eval(&mut e, "scrollTo(0, 300); ''");
+        scroll_event_wheel_frame(&mut e);
+        assert_eq!(scrollend_event_log(&mut e), "ws", "frame 1: the scroll, no scrollend yet");
+        scroll_event_wheel_frame(&mut e);
+        assert_eq!(scrollend_event_log(&mut e), "ws,de,we", "armed: frame 2 fires one scrollend after the scroll, bubbling to the Window");
+        for _ in 0..3 {
+            scroll_event_wheel_frame(&mut e);
+        }
+        assert_eq!(scrollend_event_log(&mut e), "ws,de,we", "none later");
+    }
+
+    /// AETHERSCROLLENDEVENT (SR1201): a wheel notch over the page, then idle frames: one scroll, then one scrollend.
+    #[test]
+    fn scrollend_event_wheel_then_idle() {
+        let mut e = scrollend_event_engine();
+        scroll_event_wheel_at(&mut e, 10.0, 280.0, 0.0, 250.0);
+        assert_eq!(scrollend_event_log(&mut e), "", "nothing in the input turn");
+        scroll_event_wheel_frame(&mut e);
+        assert_eq!(scrollend_event_log(&mut e), "ws");
+        for _ in 0..4 {
+            scroll_event_wheel_frame(&mut e);
+        }
+        assert_eq!(scrollend_event_log(&mut e), "ws,de,we", "armed: one scrollend after the idle frame");
+    }
+
+    /// AETHERSCROLLENDEVENT (SR1201): wheels in two consecutive frames are one scroll: ONE scrollend, after the second.
+    #[test]
+    fn scrollend_event_two_wheels_consecutive_frames() {
+        let mut e = scrollend_event_engine();
+        scroll_event_wheel_at(&mut e, 10.0, 280.0, 0.0, 100.0);
+        scroll_event_wheel_frame(&mut e);
+        scroll_event_wheel_at(&mut e, 10.0, 280.0, 0.0, 100.0);
+        scroll_event_wheel_frame(&mut e);
+        assert_eq!(scrollend_event_log(&mut e), "ws,ws", "the document kept scrolling: no scrollend between the wheels");
+        for _ in 0..3 {
+            scroll_event_wheel_frame(&mut e);
+        }
+        assert_eq!(scrollend_event_log(&mut e), "ws,ws,de,we", "armed: one scrollend after the second wheel");
+    }
+
+    /// AETHERSCROLLENDEVENT (SR1201): a smooth flight on `#p` fires no scrollend while it is in flight (`SMOOTH` holds it,
+    /// whatever the wall clock stepped) and exactly ONE after it lands, after its last scroll, within 1..=3 frames of the
+    /// landing frame (the flight steps by the wall clock, so the frame is a range); none at the document.
+    #[test]
+    fn scrollend_event_smooth_flight_after_landing() {
+        let mut e = scrollend_event_engine();
+        let pid = scroll_event_panel_roads_id(&e);
+        scroll_event_wheel_eval(&mut e, "p.scrollTo({top: 400, behavior: 'smooth'}); ''");
+        let mut landed = false;
+        for _ in 0..200 {
+            scroll_event_wheel_frame(&mut e);
+            assert!(!scrollend_event_log(&mut e).contains("pe"), "no scrollend mid-flight");
+            if crate::layout::element_scroll_offset(pid).1 == 400.0 {
+                landed = true;
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(landed, "the flight landed at 400");
+        let mut after = 0;
+        for i in 1..=6 {
+            scroll_event_wheel_frame(&mut e);
+            if after == 0 && scrollend_event_log(&mut e).contains("pe") {
+                after = i;
+            }
+        }
+        assert!((1..=3).contains(&after), "armed: the scrollend came {after} frames after the landing frame");
+        let log = scrollend_event_log(&mut e);
+        assert_eq!(log.matches("pe").count(), 1, "exactly one scrollend: {log}");
+        assert!(log.ends_with("ps,pe"), "the scrollend follows the last scroll: {log}");
+        assert!(!log.contains("ws") && !log.contains("de") && !log.contains("we"), "nothing at the document: {log}");
+    }
+
+    /// AETHERSCROLLENDEVENT (SR1201): `p.scrollTop = 200`: applied at frame 1, `scroll` at frame 2, `scrollend` at `#p`
+    /// at frame 3 (it does not bubble: none at the document or the Window); none later.
+    #[test]
+    fn scrollend_event_panel_scroll_top_targets_element() {
+        let mut e = scrollend_event_engine();
+        scroll_event_wheel_eval(&mut e, "p.scrollTop = 200; ''");
+        scroll_event_wheel_frame(&mut e);
+        assert_eq!(scrollend_event_log(&mut e), "");
+        scroll_event_wheel_frame(&mut e);
+        assert_eq!(scrollend_event_log(&mut e), "ps");
+        scroll_event_wheel_frame(&mut e);
+        assert_eq!(scrollend_event_log(&mut e), "ps,pe", "armed: one scrollend at the panel, none at the document or the Window");
+        for _ in 0..3 {
+            scroll_event_wheel_frame(&mut e);
+        }
+        assert_eq!(scrollend_event_log(&mut e), "ps,pe");
+    }
+
+    /// AETHERSCROLLENDEVENT (SR1201): a thumb drag on `#p`: no scrollend while the thumb is held, across idle frames and
+    /// between moves (`SCROLL_DRAG` holds it); ONE after the release.
+    #[test]
+    fn scrollend_event_thumb_drag_after_release() {
+        let mut e = scrollend_event_engine();
+        let pid = scroll_event_panel_roads_id(&e);
+        let (x, y) = {
+            let tree = e.layout_tree.as_ref().unwrap();
+            let tid = tree
+                .node_map
+                .iter()
+                .find(|(t, n)| n.id() == pid && layout_core::scroll::scrollbars(tree, **t).v.is_some())
+                .map(|(t, _)| *t)
+                .expect("#p has a vertical scrollbar");
+            let (ox, oy) = layout_core::scroll::box_origin(tree, tid, (0.0, 0.0)).unwrap();
+            let th = layout_core::scroll::scrollbars(tree, tid).v.unwrap().thumb;
+            ((ox + th.0 + th.2 / 2.0) as f64, (oy + th.1 + th.3 / 2.0) as f64)
+        };
+        e.press_at(x, y, 1, false);
+        e.selection_pointer_moved(x, y + 20.0);
+        scroll_event_wheel_frame(&mut e);
+        assert_eq!(scrollend_event_log(&mut e), "ps", "the drag moved the panel");
+        for _ in 0..3 {
+            scroll_event_wheel_frame(&mut e);
+        }
+        assert_eq!(scrollend_event_log(&mut e), "ps", "armed: held still, the scroll has not ended");
+        e.selection_pointer_moved(x, y + 40.0);
+        scroll_event_wheel_frame(&mut e);
+        scroll_event_wheel_frame(&mut e);
+        assert_eq!(scrollend_event_log(&mut e), "ps,ps", "still held: no scrollend between moves");
+        e.pointer_released();
+        scroll_event_wheel_frame(&mut e);
+        assert_eq!(scrollend_event_log(&mut e), "ps,ps,pe", "one scrollend after the release");
+        for _ in 0..3 {
+            scroll_event_wheel_frame(&mut e);
+        }
+        assert_eq!(scrollend_event_log(&mut e), "ps,ps,pe");
+    }
+
+    /// AETHERSCROLLENDEVENT (SR1201): a scroll that did not move (a wheel up at the top, a write of the current value)
+    /// fires neither event.
+    #[test]
+    fn scrollend_event_no_move_fires_nothing() {
+        let mut e = scrollend_event_engine();
+        scroll_event_wheel_at(&mut e, 10.0, 280.0, 0.0, -100.0);
+        scroll_event_wheel_eval(&mut e, "p.scrollTop = 0; scrollTo(0, 0); ''");
+        for _ in 0..4 {
+            scroll_event_wheel_frame(&mut e);
+        }
+        assert_eq!(scrollend_event_log(&mut e), "", "nothing moved: no scroll, no scrollend");
+    }
+
+    /// AETHERSCROLLENDEVENT (SR1201): the `onscrollend` IDL attribute runs on the Window and on an element; on `<body>` it
+    /// is the body's own (HTML's Window-reflecting body set has `onscroll`, not `onscrollend`), so a page scrollend
+    /// (document -> Window) does not reach it.
+    #[test]
+    fn scrollend_event_onscrollend_attribute() {
+        let mut e = scrollend_event_engine();
+        scroll_event_wheel_eval(
+            &mut e,
+            "window.a = 0; window.b = 0; window.c = 0;\
+             document.body.onscrollend = function () { c++; };\
+             window.onscrollend = function () { a++; };\
+             p.onscrollend = function () { b++; }; ''",
+        );
+        assert_eq!(scroll_event_wheel_eval(&mut e, "String(document.body.onscrollend !== window.onscrollend)"), "true", "body's onscrollend does not reflect the Window's");
+        scroll_event_wheel_at(&mut e, 10.0, 100.0, 0.0, 300.0);
+        scroll_event_wheel_at(&mut e, 10.0, 280.0, 0.0, 250.0);
+        assert_eq!(e.scroll_y, 250.0, "the page took the second wheel (the panel the first)");
+        for _ in 0..3 {
+            scroll_event_wheel_frame(&mut e);
+        }
+        assert_eq!(scroll_event_wheel_eval(&mut e, "a + '|' + b + '|' + c"), "1|1|0", "armed: window.onscrollend and p.onscrollend each ran once");
+    }
+
+    /// AETHERSCROLLENDEVENT (SR1201): a new document drops a pending scrollend.
+    #[test]
+    fn scrollend_event_dropped_by_new_document() {
+        let mut e = scrollend_event_engine();
+        scroll_event_wheel_at(&mut e, 10.0, 280.0, 0.0, 250.0);
+        scroll_event_wheel_frame(&mut e);
+        assert!(!e.scroll_ending.is_empty(), "the document owes a scrollend");
+        e.load_html("https://example.com/", "<!doctype html><html><body><div style=\"height:3000px\"></div></body></html>", true);
+        assert!(e.scroll_ending.is_empty(), "the new document owes none");
+    }
+
+    // ---- AETHERTEXTAREAWRAPCLICK (LEDGER SR1209): an ltr textarea's click, caret, selection and Up / Down read SR1206's visual rows (named tail block) ----
+
+    /// AETHERTEXTAREAWRAPCLICK (SR1209): a 200px ltr textarea `#w` (no padding / border, 16px serif, 160px tall) holding `value`.
+    fn ta_wrap_engine(value: &str) -> crate::AetherEngine {
+        let html = format!("<!doctype html><html><head><style>body{{margin:0;font:16px serif}} textarea{{display:block;margin:0;width:200px;height:160px;padding:0;border:0;font:16px serif;resize:none}}</style></head><body><textarea id=\"w\">{value}</textarea></body></html>");
+        let mut engine = crate::AetherEngine::new();
+        engine.handle_event(crate::api::events::Event::Resize(600, 600));
+        engine.load_html("https://example.com/", &html, true);
+        engine.render_frame();
+        engine
+    }
+
+    /// AETHERTEXTAREAWRAPCLICK (SR1209): paragraph `p`'s visual rows in `#w` as the painter breaks them (pre-wrap at 200px).
+    fn ta_wrap_rows(e: &crate::AetherEngine, p: &str) -> Vec<String> {
+        let adv = rtl_field_adv(e, "w");
+        let mode = crate::fonts::lines::TextMode { white_space: 3, ..Default::default() };
+        crate::fonts::lines::break_lines(&adv, p, &mode, 200.0).into_iter().map(|l| l.text).collect()
+    }
+
+    /// AETHERTEXTAREAWRAPCLICK (SR1209): the char boundary of `row` whose prefix width is nearest `x` (the first on a tie).
+    fn ta_wrap_nearest(e: &crate::AetherEngine, row: &str, x: f32) -> usize {
+        let adv = rtl_field_adv(e, "w");
+        let mut best = (f32::INFINITY, row.len());
+        for b in row.char_indices().map(|(b, _)| b).chain(std::iter::once(row.len())) {
+            let d = (adv.str(&row[..b]) - x).abs();
+            if d < best.0 {
+                best = (d, b);
+            }
+        }
+        best.1
+    }
+
+    const TA_WRAP_P1: &str = "one two three four five six seven eight nine ten eleven twelve thirteen";
+
+    /// AETHERTEXTAREAWRAPCLICK (SR1209): a click on the SECOND visual row of a paragraph wrapped to 3+ rows places the caret in
+    /// that row, 3 characters in (armed: the row counted logical lines and landed in the next paragraph).
+    #[test]
+    fn textarea_wrap_click_row2() {
+        let mut e = ta_wrap_engine(&format!("{TA_WRAP_P1}\nnext para"));
+        let rows = ta_wrap_rows(&e, TA_WRAP_P1);
+        assert!(rows.len() >= 3, "the paragraph wraps to 3+ rows: {rows:?}");
+        let adv = rtl_field_adv(&e, "w");
+        let (l, _, _, _) = imgalt_rect(&mut e, "w");
+        let x = l + adv.str(&rows[1][..3]) as f64;
+        assert_eq!(rtl_ta_click(&mut e, "w", 1, x), rows[0].len() + 3, "row 2, 3 chars in (rows {rows:?})");
+    }
+
+    /// AETHERTEXTAREAWRAPCLICK (SR1209): ArrowDown from row 1 column 5 lands on row 2 at the boundary nearest the same x;
+    /// ArrowUp goes back to row 1 (armed: Down jumped to the next paragraph).
+    #[test]
+    fn textarea_wrap_click_arrow_down() {
+        let mut e = ta_wrap_engine(&format!("{TA_WRAP_P1}\nnext para"));
+        let rows = ta_wrap_rows(&e, TA_WRAP_P1);
+        let adv = rtl_field_adv(&e, "w");
+        let (l, _, _, _) = imgalt_rect(&mut e, "w");
+        let gx = adv.str(&rows[0][..5]);
+        assert_eq!(rtl_ta_click(&mut e, "w", 0, l + gx as f64), 5, "row 1 column 5");
+        key(&mut e, "Down");
+        assert_eq!(e.edit.caret, rows[0].len() + ta_wrap_nearest(&e, &rows[1], gx), "Down: row 2 near x {gx} (rows {rows:?})");
+        key(&mut e, "Up");
+        assert!(e.edit.caret < rows[0].len(), "Up: back on row 1, caret {}", e.edit.caret);
+    }
+
+    /// AETHERTEXTAREAWRAPCLICK (SR1209): `ab ` + a run of `m` that wraps whole to row 2: the caret one `m` in paints on ROW 2 at
+    /// width("m"), and a selection from 0 to it highlights row 2's first `m` (armed: the caret broke only the PREFIX, which
+    /// still fit row 1).
+    #[test]
+    fn textarea_wrap_click_caret_paint() {
+        let probe = ta_wrap_engine("x");
+        let adv = rtl_field_adv(&probe, "w");
+        let n = (1..60).find(|&n| adv.str(&format!("ab {}", "m".repeat(n))) > 200.0).expect("a wrapping run");
+        assert!(adv.str(&"m".repeat(n)) <= 200.0, "the m run alone fits");
+        let v = format!("ab {}", "m".repeat(n));
+        let mut e = ta_wrap_engine(&v);
+        assert_eq!(ta_wrap_rows(&e, &v), vec!["ab ".to_string(), "m".repeat(n)], "the run wraps whole");
+        let (l, _, _, _) = imgalt_rect(&mut e, "w");
+        let c = rtl_ta_caret_col(&mut e, "w", 1, 4);
+        assert_eq!(c, (l as f32 + adv.str("m")).floor() as usize, "caret on row 2 after one m");
+        let plain = rtl_field_paint(&mut e, "w", 0, 0, false);
+        let sel = rtl_field_paint(&mut e, "w", 4, 0, false);
+        let c1 = rtl_ta_diff_cols(&mut e, "w", 1, &plain, &sel);
+        assert!(!c1.is_empty() && c1[0] <= l as usize + 2, "row 2 highlighted from its left (the ring covers 2px): {c1:?}");
+    }
+
+    /// AETHERTEXTAREAWRAPCLICK (SR1209): a click right of a short last row's ink lands at that row's end (the paragraph's end);
+    /// a click below the last row, right of the ink, at the value's end (the row clamps to the last).
+    #[test]
+    fn textarea_wrap_click_row_ends() {
+        let v = format!("{TA_WRAP_P1}\nnext para");
+        let mut e = ta_wrap_engine(&v);
+        let rows = ta_wrap_rows(&e, TA_WRAP_P1);
+        let (l, _, _, _) = imgalt_rect(&mut e, "w");
+        assert_eq!(rtl_ta_click(&mut e, "w", 2, l + 195.0), TA_WRAP_P1.len(), "past the end of the short row 3 (rows {rows:?})");
+        assert_eq!(rtl_ta_click(&mut e, "w", rows.len() + 3, l + 195.0), v.len(), "below the last row");
+    }
+
+    /// AETHERTEXTAREAWRAPCLICK (SR1209): Down from the paragraph's last visual row enters paragraph 2, Down on the last row goes
+    /// to the end; Shift+Up extends the selection with the anchor kept; Up on the first row goes to 0.
+    #[test]
+    fn textarea_wrap_click_arrow_rows_and_shift() {
+        let v = format!("{TA_WRAP_P1}\nnext para");
+        let mut e = ta_wrap_engine(&v);
+        let rows = ta_wrap_rows(&e, TA_WRAP_P1);
+        let adv = rtl_field_adv(&e, "w");
+        let (l, _, _, _) = imgalt_rect(&mut e, "w");
+        let r2 = rows[0].len() + rows[1].len();
+        let gx = adv.str(&rows[2][..3]);
+        assert_eq!(rtl_ta_click(&mut e, "w", 2, l + gx as f64), r2 + 3, "row 3, 3 in");
+        key(&mut e, "Down");
+        let p2 = TA_WRAP_P1.len() + 1;
+        assert_eq!(e.edit.caret, p2 + ta_wrap_nearest(&e, "next para", gx), "Down into paragraph 2");
+        key(&mut e, "Down");
+        assert_eq!(e.edit.caret, v.len(), "Down on the last row -> the end");
+        key(&mut e, "Shift+Up");
+        assert!(e.edit.caret < TA_WRAP_P1.len() && e.edit.caret >= r2, "Shift+Up onto row 3: {}", e.edit.caret);
+        assert_eq!(e.edit.anchor, v.len(), "Shift keeps the anchor");
+        key(&mut e, "Up");
+        key(&mut e, "Up");
+        key(&mut e, "Up");
+        assert_eq!((e.edit.caret, e.edit.anchor), (0, 0), "Up past the first row -> 0, collapsed");
+    }
+
+    /// AETHERTEXTAREAWRAPCLICK (SR1209): an rtl textarea's Up / Down go through the same visual-row fn: Down from the end of
+    /// Hebrew line 1 lands in line 2, Up comes back to line 1.
+    #[test]
+    fn textarea_wrap_click_rtl_vertical() {
+        let mut e = rtl_ta_engine();
+        let _ = rtl_field_paint(&mut e, "rl", "שלום".len(), "שלום".len(), false);
+        key(&mut e, "Down");
+        assert!(e.edit.caret > "שלום".len(), "Down into line 2: {}", e.edit.caret);
+        key(&mut e, "Up");
+        assert!(e.edit.caret <= "שלום".len(), "Up back to line 1: {}", e.edit.caret);
+    }
+
+    /// AETHERTEXTAREAWRAPCLICK (SR1209): a no-wrap ltr textarea is unchanged (pin): every click on an (x, row) grid equals the
+    /// OLD rule (the row-th logical line, clamped to the last; the nearest grapheme prefix width), every caret paints at
+    /// `floor(left + prefix width)` on its logical line, and a selection across all four lines bands exactly as before.
+    #[test]
+    fn textarea_wrap_click_nowrap_pin() {
+        let v = "hello world\nab cd\n\nlast line";
+        let mut e = ta_wrap_engine(v);
+        let adv = rtl_field_adv(&e, "w");
+        let lines: Vec<&str> = v.split('\n').collect();
+        let starts: Vec<usize> = lines.iter().scan(0, |s, x| { let a = *s; *s += x.len() + 1; Some(a) }).collect();
+        for (k, ln) in lines.iter().enumerate() {
+            assert!(ta_wrap_rows(&e, ln).len() <= 1, "line {k} fits one row");
+        }
+        let (l, _, _, _) = imgalt_rect(&mut e, "w");
+        for row in 0..6 {
+            let k = row.min(lines.len() - 1);
+            for xi in 0..40 {
+                let lx = xi as f32 * 5.0;
+                let want = starts[k] + ta_wrap_nearest(&e, lines[k], lx);
+                assert_eq!(rtl_ta_click(&mut e, "w", row, l + lx as f64), want, "click row {row} x {lx}");
+            }
+        }
+        for (k, ln) in lines.iter().enumerate() {
+            for j in ln.char_indices().map(|(b, _)| b).chain(std::iter::once(ln.len())).filter(|&j| j > 0) {
+                let c = rtl_ta_caret_col(&mut e, "w", k, starts[k] + j);
+                assert_eq!(c, (l as f32 + adv.str(&ln[..j])).floor() as usize, "caret at line {k} byte {j}");
+            }
+        }
+        let plain = rtl_field_paint(&mut e, "w", 0, 0, false);
+        let sel = rtl_field_paint(&mut e, "w", starts[3] + 4, 3, false);
+        let right = (l + 200.0) as usize - 1;
+        let first = (l as f32 + adv.str("hel")) as usize;
+        let last = (l as f32 + adv.str("last")) as usize - 1;
+        for k in 0..4 {
+            let c = rtl_ta_diff_cols(&mut e, "w", k, &plain, &sel);
+            let (a, b) = (c[0], *c.last().unwrap());
+            if k == 0 { assert_eq!(a, first, "line 0 band starts at width(hel)"); } else { assert!(a <= l as usize + 2, "line {k} band from the left (the ring covers 2px): {a}"); }
+            if k == 3 { assert_eq!(b, last, "line 3 band ends at width(last)"); } else { assert!(b + 2 >= right, "line {k} band to the right edge: {b}"); }
+        }
+    }
+
+    // ---- AETHERWHEELEVENTCANCEL (LEDGER SR1211): a user wheel dispatches a cancelable WheelEvent before its default scroll (named tail block) ----
+
+    /// AETHERWHEELEVENTCANCEL (SR1211): SR1192's fixture plus `s` = the 2800px spacer under the pointer at viewport (10, 280),
+    /// `wh` = wheels counted at the Window (a passive listener), `se` = scrollend events at the Window, and `extra` run after.
+    fn wheel_event_cancel_engine(extra: &str) -> crate::AetherEngine {
+        let mut e = scroll_event_wheel_engine();
+        scroll_event_wheel_eval(
+            &mut e,
+            &format!(
+                "window.s = document.body.lastElementChild; window.wh = 0; window.se = 0;\
+                 addEventListener('wheel', function () {{ wh++; }});\
+                 addEventListener('scrollend', function () {{ se++; }}); {extra}; ''"
+            ),
+        );
+        e
+    }
+
+    /// AETHERWHEELEVENTCANCEL (SR1211): a `wheel` listener on the spacer sees ONE trusted, bubbling, cancelable wheel with
+    /// deltaY 120 (px, deltaMode 0) and clientY 280 BEFORE the scroll (scrollY still 0 inside it); it does not cancel, so the
+    /// page scrolls 120 and `scroll` fires at the frame (armed: before SR1211 the shell's wheel dispatched no wheel).
+    #[test]
+    fn wheel_event_cancel_listener_sees_wheel_page_scrolls() {
+        let mut e = wheel_event_cancel_engine(
+            "window.seen = ''; s.addEventListener('wheel', function (ev) { seen = [ev.type, ev.deltaX, ev.deltaY, ev.deltaMode, ev.clientY, ev.isTrusted, ev.bubbles, ev.cancelable, scrollY].join('|'); })",
+        );
+        scroll_event_wheel_at(&mut e, 10.0, 280.0, 0.0, 120.0);
+        assert_eq!(scroll_event_wheel_eval(&mut e, "seen"), "wheel|0|120|0|280|true|true|true|0", "armed: one trusted wheel before the scroll");
+        assert_eq!(e.scroll_y, 120.0, "no preventDefault: the default scroll ran");
+        scroll_event_wheel_frame(&mut e);
+        assert_eq!(scroll_event_wheel_eval(&mut e, "wh + '|' + w"), "1|1", "one wheel at the Window, one scroll at the frame");
+    }
+
+    /// AETHERWHEELEVENTCANCEL (SR1211): `preventDefault()` in a (non-passive) listener on the spacer cancels the wheel: the
+    /// page does not move, and two frames fire no `scroll` and no `scrollend` (armed: before SR1211 scrollY was 120).
+    #[test]
+    fn wheel_event_cancel_prevent_default_blocks_page() {
+        let mut e = wheel_event_cancel_engine("window.dp = ''; s.addEventListener('wheel', function (ev) { ev.preventDefault(); dp = String(ev.defaultPrevented); })");
+        scroll_event_wheel_at(&mut e, 10.0, 280.0, 0.0, 120.0);
+        assert_eq!(scroll_event_wheel_eval(&mut e, "dp"), "true");
+        assert_eq!(e.scroll_y, 0.0, "armed: the canceled wheel did not scroll the page");
+        scroll_event_wheel_frame(&mut e);
+        scroll_event_wheel_frame(&mut e);
+        assert_eq!(scroll_event_wheel_eval(&mut e, "w + '|' + d + '|' + se"), "0|0|0", "no scroll and no scrollend for a canceled wheel");
+    }
+
+    /// AETHERWHEELEVENTCANCEL (SR1211): a Window listener is passive by default (DOM §2.10): its preventDefault is ignored and
+    /// the page scrolls; registered `{passive: false}` it cancels.
+    #[test]
+    fn wheel_event_cancel_window_passive_default() {
+        let mut e = wheel_event_cancel_engine("window.dp = ''; addEventListener('wheel', function (ev) { ev.preventDefault(); dp = String(ev.defaultPrevented); })");
+        scroll_event_wheel_at(&mut e, 10.0, 280.0, 0.0, 120.0);
+        assert_eq!(scroll_event_wheel_eval(&mut e, "dp"), "false", "a passive listener cannot cancel");
+        assert_eq!(e.scroll_y, 120.0, "the page scrolled");
+        let mut e = wheel_event_cancel_engine("addEventListener('wheel', function (ev) { ev.preventDefault(); }, {passive: false})");
+        scroll_event_wheel_at(&mut e, 10.0, 280.0, 0.0, 120.0);
+        assert_eq!(e.scroll_y, 0.0, "armed: {{passive: false}} on the Window cancels");
+    }
+
+    /// AETHERWHEELEVENTCANCEL (SR1211): the wheel's target is the element under the pointer and it bubbles to the document
+    /// and the Window, in that order.
+    #[test]
+    fn wheel_event_cancel_target_bubbles() {
+        let mut e = wheel_event_cancel_engine(
+            "window.order = []; s.addEventListener('wheel', function (ev) { order.push(ev.target === s ? 's' : 'x'); });\
+             document.addEventListener('wheel', function (ev) { order.push(ev.target === s ? 'd' : 'x'); });\
+             addEventListener('wheel', function (ev) { order.push(ev.target === s ? 'w' : 'x'); })",
+        );
+        scroll_event_wheel_at(&mut e, 10.0, 280.0, 0.0, 40.0);
+        assert_eq!(scroll_event_wheel_eval(&mut e, "order.join(',')"), "s,d,w");
+    }
+
+    /// AETHERWHEELEVENTCANCEL (SR1211): a wheel over the panel `#p` whose own listener cancels leaves the panel at offset 0 and
+    /// the page at 0; the frame fires no `scroll` at the panel (armed: before SR1211 the panel took 300).
+    #[test]
+    fn wheel_event_cancel_panel_keeps_offset() {
+        let mut e = wheel_event_cancel_engine("p.addEventListener('wheel', function (ev) { ev.preventDefault(); })");
+        scroll_event_wheel_at(&mut e, 10.0, 100.0, 0.0, 300.0);
+        assert_eq!(e.scroll_y, 0.0);
+        scroll_event_wheel_frame(&mut e);
+        assert_eq!(scroll_event_wheel_eval(&mut e, "pn + '|' + p.scrollTop"), "0|0", "armed: the canceled wheel left the panel");
+    }
+
+    /// AETHERWHEELEVENTCANCEL (SR1211): PageDown (the key road, pointer set) dispatches no wheel, so a cancelling non-passive
+    /// listener cannot stop it: the page scrolls SR1192's 262.5.
+    #[test]
+    fn wheel_event_cancel_page_down_no_wheel() {
+        let mut e = wheel_event_cancel_engine("s.addEventListener('wheel', function (ev) { ev.preventDefault(); })");
+        e.handle_event(crate::api::events::Event::MouseMove(10.0, 280.0));
+        e.handle_event(crate::api::events::Event::KeyDown("PageDown".to_string()));
+        assert_eq!(e.scroll_y, 262.5, "PageDown scrolled a page");
+        assert_eq!(scroll_event_wheel_eval(&mut e, "String(wh)"), "0", "no wheel for a key scroll");
+        assert!(!e.wheel_quiet, "the quiet flag never outlives the call");
+    }
+
+    /// AETHERWHEELEVENTCANCEL (SR1211): an `onwheel` handler that calls preventDefault cancels like a listener.
+    #[test]
+    fn wheel_event_cancel_onwheel_attribute() {
+        let mut e = wheel_event_cancel_engine("s.onwheel = function (ev) { ev.preventDefault(); }");
+        scroll_event_wheel_at(&mut e, 10.0, 280.0, 0.0, 120.0);
+        assert_eq!(e.scroll_y, 0.0, "armed: onwheel canceled the wheel");
+    }
+
+    /// AETHERWHEELEVENTCANCEL (SR1211): with NO wheel listener the scrolls and events are SR1192's: a page wheel of 250 fires
+    /// one scroll at the frame, a panel wheel of 300 moves the panel and fires once at it.
+    #[test]
+    fn wheel_event_cancel_no_listener_unchanged() {
+        let mut e = scroll_event_wheel_engine();
+        scroll_event_wheel_at(&mut e, 10.0, 280.0, 0.0, 250.0);
+        assert_eq!(e.scroll_y, 250.0);
+        scroll_event_wheel_frame(&mut e);
+        assert_eq!(scroll_event_wheel_eval(&mut e, "w + '|' + d"), "1|1");
+        let mut e = scroll_event_wheel_engine();
+        scroll_event_wheel_at(&mut e, 10.0, 100.0, 0.0, 300.0);
+        assert_eq!(e.scroll_y, 0.0);
+        scroll_event_wheel_frame(&mut e);
+        assert_eq!(scroll_event_wheel_eval(&mut e, "pn + '|' + pt"), "1|300");
+    }
+
+    /// AETHERWHEELEVENTCANCEL (SR1211): a (passive) document listener that REMOVES the panel under the pointer: the arm
+    /// relayouts before its default scroll, so no panel takes the delta and the page scrolls 120; the frame paints.
+    #[test]
+    fn wheel_event_cancel_listener_removes_target() {
+        let mut e = wheel_event_cancel_engine("document.addEventListener('wheel', function () { p.remove(); })");
+        scroll_event_wheel_at(&mut e, 10.0, 100.0, 0.0, 120.0);
+        assert_eq!(scroll_event_wheel_eval(&mut e, "String(document.getElementById('p'))"), "null", "the handler removed the panel");
+        assert_eq!(e.scroll_y, 120.0, "the page took the wheel on the relaid tree");
+        scroll_event_wheel_frame(&mut e);
+        assert_eq!(scroll_event_wheel_eval(&mut e, "String(w)"), "1");
+    }
+
+    /// AETHERWHEELEVENTCANCEL (SR1211): the WebDriver `scroll` action still dispatches exactly ONE wheel (its own) and then
+    /// scrolls through `scroll_without_wheel`.
+    #[test]
+    fn wheel_event_cancel_automation_one_wheel() {
+        let mut e = wheel_event_cancel_engine("");
+        let a = serde_json::json!({"sources": [{"actions": [{"type": "scroll", "x": 10, "y": 280, "deltaX": 0, "deltaY": 120}]}]});
+        e.run_automation("actions", &a).unwrap();
+        assert_eq!(scroll_event_wheel_eval(&mut e, "String(wh)"), "1", "one wheel per scroll action");
+        assert_eq!(e.scroll_y, 120.0);
+    }
+}
+
+// ---- AETHEROUTLINESTICKYHELD (LEDGER SR1174): the outline, the focus ring, the scrollbar press and the wheel chain at the painted place of a box inside a stuck sticky box (named tail block) ----
+
+#[cfg(test)]
+mod sticky_held_readers {
+    /// AETHEROUTLINESTICKYHELD (SR1174): 400x300, body margin 0: a 100px spacer; the blue sticky `top: 0` header `#hd`
+    /// (flow 100..300) holding a 20px spacer, the green link `#lk` (x 20..120, flow y 120), a 10px spacer, the green `#lo`
+    /// with `outline: 2px solid red` (flow y 150), a 10px spacer and the yellow 100px `overflow: auto` list `#ls` (x
+    /// 200..300, flow y 180, 400px content); then a 100px spacer, the green link `#fl` in normal flow (flow y 400) and
+    /// 2000px. Scrolled `sc` by the wheel with no pointer (the page takes it): at 300 the header holds at 0, so `#lk` is
+    /// painted at viewport 20, `#lo` at 50, `#ls` at 80 and `#fl` at 100.
+    fn page(sc: f64) -> crate::AetherEngine {
+        let html = r#"<!doctype html><html><body style="margin:0"><div style="height:100px"></div><div id="hd" style="position:sticky;top:0;height:200px;background-color:rgb(0, 0, 255)"><div style="height:20px"></div><a id="lk" href="x" style="display:block;margin-left:20px;width:100px;height:20px;background-color:rgb(0, 255, 0)"></a><div style="height:10px"></div><a id="lo" href="y" style="display:block;margin-left:20px;width:100px;height:20px;outline:2px solid rgb(255, 0, 0);background-color:rgb(0, 255, 0)"></a><div style="height:10px"></div><div id="ls" style="margin-left:200px;width:100px;height:100px;overflow:auto;background-color:rgb(255, 255, 0)"><div style="height:400px"></div></div></div><div style="height:100px"></div><a id="fl" href="z" style="display:block;margin-left:20px;width:100px;height:20px;background-color:rgb(0, 255, 0)"></a><div style="height:2000px"></div></body></html>"#;
+        engine(html, sc)
+    }
+
+    fn engine(html: &str, sc: f64) -> crate::AetherEngine {
+        let mut e = crate::AetherEngine::new();
+        e.handle_event(crate::api::events::Event::Resize(400, 300));
+        e.load_html("https://example.com/", html, true);
+        e.render_frame();
+        if sc > 0.0 {
+            e.handle_event(crate::api::events::Event::Scroll(0.0, sc));
+            e.render_frame();
+            e.tick();
+        }
+        e
+    }
+
+    fn px(e: &crate::AetherEngine, x: usize, y: usize) -> (u8, u8, u8) {
+        let i = (y * e.width as usize + x) * 4;
+        let s = e.surface();
+        (s[i + 2], s[i + 1], s[i])
+    }
+
+    fn dom(e: &crate::AetherEngine, id: &str) -> crate::dom::NodeRef {
+        e.document
+            .as_ref()
+            .unwrap()
+            .descendants()
+            .find(|n| n.as_element().is_some_and(|el| el.attributes.borrow().get("id") == Some(id)))
+            .unwrap_or_else(|| panic!("#{id}"))
+    }
+
+    fn node(e: &crate::AetherEngine, id: &str) -> taffy::NodeId {
+        let t = e.layout_tree.as_ref().expect("laid out");
+        t.node_map
+            .iter()
+            .find_map(|(k, n)| n.as_element().filter(|el| el.attributes.borrow().get("id") == Some(id)).map(|_| *k))
+            .unwrap_or_else(|| panic!("#{id} has a box"))
+    }
+
+    /// The ring armed on `#id` (as a keyboard focus would arm it: the page's focused element, the keyboard modality,
+    /// the ring target; without the focus's scroll-into-view), the frame painted whole.
+    fn ring_on(e: &mut crate::AetherEngine, id: &str) {
+        let n = dom(e, id);
+        crate::js::page(|p| p.focused = Some(n.id().0));
+        crate::css::note_focus_modality(false);
+        crate::render::focusring::set_target(Some(n));
+        e.damage_rects.push((0, 0, e.width, e.height));
+        e.needs_repaint = true;
+        e.render_frame();
+    }
+
+    fn ring_off() {
+        crate::render::focusring::set_target(None);
+    }
+
+    /// The default ring (2px (16, 16, 16), flush with the border box) on the left edge of a box whose viewport border box
+    /// starts at (`x`, `y`) and is `h` tall: the pixel at (x - 1, y + h / 2).
+    fn ring_left(e: &crate::AetherEngine, x: usize, y: usize, h: usize) -> (u8, u8, u8) {
+        px(e, x - 1, y + h / 2)
+    }
+
+    const RING: (u8, u8, u8) = (16, 16, 16);
+    const RED: (u8, u8, u8) = (255, 0, 0);
+    const GREEN: (u8, u8, u8) = (0, 255, 0);
+    const YELLOW: (u8, u8, u8) = (255, 255, 0);
+
+    /// The vertical thumb of `#ls` pressed at its centre at `#ls`'s viewport origin (`ox`, `oy`), dragged 30px down and
+    /// released: `#ls`'s scroll offset y afterwards.
+    fn drag_thumb(e: &mut crate::AetherEngine, ox: f64, oy: f64) -> f32 {
+        let id = node(e, "ls");
+        let bar = layout_core::scroll::scrollbars(e.layout_tree.as_ref().unwrap(), id).v.expect("#ls shows a vertical bar");
+        let (x, y) = (ox + (bar.thumb.0 + bar.thumb.2 / 2.0) as f64, oy + (bar.thumb.1 + bar.thumb.3 / 2.0) as f64);
+        e.handle_event(crate::api::events::Event::MouseDown(x, y));
+        e.handle_event(crate::api::events::Event::MouseMove(x, y + 30.0));
+        e.handle_event(crate::api::events::Event::MouseUp(x, y + 30.0));
+        e.render_frame();
+        layout_core::scroll::offset(e.layout_tree.as_ref().unwrap(), id).1
+    }
+
+    /// Scrolled 300: the stuck header paints `#lk` at viewport 20 and the default ring is drawn around it there (armed: the
+    /// ring was placed by focusring's own location sum at the flow place, viewport -180, off screen).
+    #[test]
+    fn sticky_held_readers_ua_ring_on_stuck_link() {
+        let mut e = page(300.0);
+        assert_eq!(e.scroll_y, 300.0, "the page scrolled 300px");
+        assert_eq!((0..300).find(|&y| px(&e, 50, y) == GREEN), Some(20), "#lk painted at the held header's 20px row");
+        ring_on(&mut e, "lk");
+        let got = ring_left(&e, 20, 20, 20);
+        ring_off();
+        assert_eq!(got, RING, "armed: the ring is drawn on the stuck link's painted left edge");
+    }
+
+    /// Scrolled 300: `#lo`'s author outline (2px solid red) rings its painted rect at viewport 50 (armed: paint_outlines
+    /// read the unheld `box_origin`, viewport -150).
+    #[test]
+    fn sticky_held_readers_author_outline_on_stuck_link() {
+        let e = page(300.0);
+        assert_eq!(px(&e, 50, 60), GREEN, "#lo painted at viewport 50..70");
+        assert_eq!(px(&e, 19, 60), RED, "armed: the outline's left band at the painted place");
+        assert_eq!(px(&e, 50, 49), RED, "armed: the outline's top band at the painted place");
+    }
+
+    /// Scrolled 300: a press on `#ls`'s thumb where it is painted (viewport 200, 80) starts a drag that scrolls the list
+    /// (armed: scrollers_at placed no sticky hold, so the press found no scroller and the list stayed at 0).
+    #[test]
+    fn sticky_held_readers_scrollbar_press_stuck_list() {
+        let mut e = page(300.0);
+        assert_eq!(px(&e, 205, 85), YELLOW, "#ls painted at viewport 80");
+        let off = drag_thumb(&mut e, 200.0, 80.0);
+        assert!(off > 0.0, "armed: the thumb drag scrolled the stuck list ({off})");
+        assert_eq!(e.scroll_y, 300.0, "the page did not move");
+    }
+
+    /// Scrolled 300: a wheel over the stuck list scrolls the list, not the page (armed: scrollers_at's chain at the
+    /// painted point held no scroller and the page took the wheel).
+    #[test]
+    fn sticky_held_readers_wheel_stuck_list() {
+        let mut e = page(300.0);
+        e.handle_event(crate::api::events::Event::MouseMove(250.0, 130.0));
+        e.handle_event(crate::api::events::Event::Scroll(0.0, 40.0));
+        e.render_frame();
+        assert_eq!(e.scroll_y, 300.0, "armed: the page did not take the wheel");
+        assert_eq!(layout_core::scroll::offset(e.layout_tree.as_ref().unwrap(), node(&e, "ls")).1, 40.0, "the list took it");
+    }
+
+    /// PIN at scroll 0 (flow == painted): the ring on `#lk` (viewport 120), `#lo`'s outline (150) and the thumb drag on
+    /// `#ls` (180) as before SR1174.
+    #[test]
+    fn sticky_held_readers_pins_at_scroll_zero() {
+        let mut e = page(0.0);
+        assert_eq!(px(&e, 19, 160), RED, "#lo's outline at its flow place");
+        ring_on(&mut e, "lk");
+        let got = ring_left(&e, 20, 120, 20);
+        ring_off();
+        assert_eq!(got, RING, "the ring at #lk's flow place");
+        let mut e = page(0.0);
+        assert!(drag_thumb(&mut e, 200.0, 180.0) > 0.0, "the thumb drag at the flow place");
+    }
+
+    /// PIN: scrolled 150 (the header held at 0..200), the link in normal flow (`#fl`, flow 400) is ringed at viewport 250.
+    #[test]
+    fn sticky_held_readers_flow_link_pin() {
+        let mut e = page(150.0);
+        assert_eq!(px(&e, 50, 260), GREEN, "#fl painted at viewport 250");
+        ring_on(&mut e, "fl");
+        let got = ring_left(&e, 20, 250, 20);
+        ring_off();
+        assert_eq!(got, RING, "the ring at #fl's place");
+    }
+
+    /// CORRECTION (the UA ring now reads the painter's origin, not focusring's location sum): a link 50px into a 100px
+    /// `overflow: auto` panel at the page top, the panel wheeled 30: the link is painted at viewport 20 and ringed there
+    /// (the location sum ignored the panel's offset and drew the ring at 50).
+    #[test]
+    fn sticky_held_readers_ring_in_scrolled_panel() {
+        let html = r#"<!doctype html><html><body style="margin:0"><div id="p" style="height:100px;overflow:auto"><div style="height:50px"></div><a id="pl" href="x" style="display:block;margin-left:20px;width:100px;height:20px;background-color:rgb(0, 255, 0)"></a><div style="height:400px"></div></div><div style="height:2000px"></div></body></html>"#;
+        let mut e = engine(html, 0.0);
+        e.handle_event(crate::api::events::Event::MouseMove(50.0, 50.0));
+        e.handle_event(crate::api::events::Event::Scroll(0.0, 30.0));
+        e.render_frame();
+        assert_eq!(e.scroll_y, 0.0, "the panel took the wheel");
+        assert_eq!((0..100).find(|&y| px(&e, 50, y) == GREEN), Some(20), "#pl painted at viewport 20");
+        ring_on(&mut e, "pl");
+        let (now, old) = (ring_left(&e, 20, 20, 20), ring_left(&e, 20, 50, 20));
+        ring_off();
+        assert_eq!(now, RING, "the ring at the painted place");
+        assert_ne!(old, RING, "no ring at the location sum's place");
+    }
+
+    /// CORRECTION: a link inside a `position: fixed; top: 10px` bar, the page scrolled 300: the link is painted at viewport
+    /// 10 and ringed there (the location sum ignored the fixed pin and drew the ring 300px up, off screen).
+    #[test]
+    fn sticky_held_readers_ring_under_fixed_ancestor() {
+        let html = r#"<!doctype html><html><body style="margin:0"><div style="position:fixed;top:10px;left:0;width:200px;height:40px"><a id="xl" href="x" style="display:block;margin-left:20px;width:100px;height:20px;background-color:rgb(0, 255, 0)"></a></div><div style="height:3000px"></div></body></html>"#;
+        let mut e = engine(html, 300.0);
+        assert_eq!(e.scroll_y, 300.0, "the page scrolled 300px");
+        assert_eq!((0..100).find(|&y| px(&e, 50, y) == GREEN), Some(10), "#xl painted at viewport 10");
+        ring_on(&mut e, "xl");
+        let got = ring_left(&e, 20, 10, 20);
+        ring_off();
+        assert_eq!(got, RING, "the ring at the fixed link's painted place");
+    }
+}
+
+// ---- AETHERENGINEBOXOFPAINTED (LEDGER SR1191): the engine's element rect at the painted place: a11y extents, the devtools highlight and the if-needed focus scroll (named tail block) ----
+
+#[cfg(test)]
+mod engine_box_of_painted {
+    const LINK: &str = r#"href="x" style="display:block;margin-left:20px;width:100px;height:20px;color:rgb(0, 255, 0);background-color:rgb(0, 255, 0)">go</a>"#;
+
+    /// 400x300, body margin 0, the page scrolled `sc` by the wheel with no pointer (the page takes it).
+    fn engine(body: &str, sc: f64) -> crate::AetherEngine {
+        let html = format!(r#"<!doctype html><html><body style="margin:0">{body}</body></html>"#);
+        let mut e = crate::AetherEngine::new();
+        e.handle_event(crate::api::events::Event::Resize(400, 300));
+        e.load_html("https://example.com/", &html, true);
+        e.render_frame();
+        if sc > 0.0 {
+            e.handle_event(crate::api::events::Event::Scroll(0.0, sc));
+            e.render_frame();
+            e.tick();
+        }
+        e
+    }
+
+    fn px(e: &crate::AetherEngine, x: usize, y: usize) -> (u8, u8, u8) {
+        let i = (y * e.width as usize + x) * 4;
+        let s = e.surface();
+        (s[i + 2], s[i + 1], s[i])
+    }
+
+    fn dom(e: &crate::AetherEngine, id: &str) -> crate::dom::NodeRef {
+        e.document
+            .as_ref()
+            .unwrap()
+            .descendants()
+            .find(|n| n.as_element().is_some_and(|el| el.attributes.borrow().get("id") == Some(id)))
+            .unwrap_or_else(|| panic!("#{id}"))
+    }
+
+    /// Keyboard focus on `#id` (Tab's road: the focus, the ring, the if-needed scroll), the frame repainted; the focused
+    /// object's `Component.GetExtents`.
+    fn tab_to(e: &mut crate::AetherEngine, id: &str) -> Option<(i32, i32, i32, i32)> {
+        let n = dom(e, id);
+        crate::dom::a11y::focus::focus(e, Some(n), true);
+        e.damage_rects.push((0, 0, e.width, e.height));
+        e.needs_repaint = true;
+        e.render_frame();
+        crate::dom::a11y::atspi::focus(e).and_then(|i| i.extents)
+    }
+
+    const GREEN: (u8, u8, u8) = (0, 255, 0);
+    const RING: (u8, u8, u8) = (16, 16, 16);
+
+    /// A 200px `overflow: auto` panel at the page top, the link `#pl` 150px into it, the panel wheeled 100: painted at
+    /// viewport 50.
+    fn panel() -> crate::AetherEngine {
+        let body = format!(r#"<div id="p" style="height:200px;overflow:auto"><div style="height:150px"></div><a id="pl" {LINK}<div style="height:600px"></div></div><div style="height:2000px"></div>"#);
+        let mut e = engine(&body, 0.0);
+        e.handle_event(crate::api::events::Event::MouseMove(300.0, 100.0));
+        e.handle_event(crate::api::events::Event::Scroll(0.0, 100.0));
+        e.render_frame();
+        e
+    }
+
+    /// The panel wheeled 100: the link's a11y extents are its painted rect at viewport 50 (armed: box_of summed taffy
+    /// locations and reported 150, the unscrolled place); the keyboard focus leaves the page at 0; the flow rect carries
+    /// the panel's offset too.
+    #[test]
+    fn engine_box_of_painted_a11y_in_scrolled_panel() {
+        let mut e = panel();
+        assert_eq!(e.scroll_y, 0.0, "the panel took the wheel");
+        assert_eq!((0..200).find(|&y| px(&e, 60, y) == GREEN), Some(50), "#pl painted at viewport 50");
+        let pl = dom(&e, "pl");
+        assert_eq!(e.box_of_flow(&pl), Some((20.0, 50.0, 100.0, 20.0)), "the flow rect carries the panel's scroll");
+        let got = tab_to(&mut e, "pl");
+        assert_eq!(e.scroll_y, 0.0, "the page did not move");
+        assert_eq!(got, Some((20, 50, 100, 20)), "armed: the extents at the painted rect");
+    }
+
+    /// The panel wheeled 100: the devtools inspection's border box (the highlight's rect) is the painted one (armed: 150).
+    #[test]
+    fn engine_box_of_painted_devtools_in_scrolled_panel() {
+        let e = panel();
+        let ins = crate::devtools::elements::inspect(&e, dom(&e, "pl").id().0).expect("#pl inspected");
+        assert_eq!(ins.border_box, Some((20.0, 50.0, 100.0, 20.0)), "armed: the highlight at the painted rect");
+    }
+
+    /// A 100px spacer, the sticky `top: 0` header (flow 100..300) holding a 20px spacer and the link `#lk` (flow 120); the
+    /// page at 300: the header holds at 0, `#lk` is painted at viewport 20. Tab to it: the painted rect is in view, so the
+    /// page stays at 300 (armed: the scroll read the flow sum 120 and jumped the page to 120), the extents and the ring
+    /// are at viewport 20.
+    #[test]
+    fn engine_box_of_painted_tab_into_stuck_header() {
+        let body = format!(r#"<div style="height:100px"></div><div style="position:sticky;top:0;height:200px;background-color:rgb(0, 0, 255)"><div style="height:20px"></div><a id="lk" {LINK}</div><div style="height:3000px"></div>"#);
+        let mut e = engine(&body, 300.0);
+        assert_eq!(e.scroll_y, 300.0, "the page scrolled 300px");
+        assert_eq!((0..300).find(|&y| px(&e, 60, y) == GREEN), Some(20), "#lk painted at the held header's 20px row");
+        let got = tab_to(&mut e, "lk");
+        let ring = px(&e, 19, 30);
+        crate::render::focusring::set_target(None);
+        assert_eq!(e.scroll_y, 300.0, "armed: no page jump");
+        assert_eq!(got, Some((20, 20, 100, 20)), "armed: the extents at the painted rect");
+        assert_eq!(ring, RING, "the ring on the link's painted left edge");
+    }
+
+    /// A link in a `position: fixed; top: 10px` bar, the page at 300: Tab to it leaves the page at 300 (armed: the flow
+    /// sum ignored the pin, read 10 and jumped the page to 10) and the extents are at viewport 10 (armed).
+    #[test]
+    fn engine_box_of_painted_tab_under_fixed_header() {
+        let body = format!(r#"<div style="position:fixed;top:10px;left:0;width:200px;height:40px"><a id="xl" {LINK}</div><div style="height:3000px"></div>"#);
+        let mut e = engine(&body, 300.0);
+        assert_eq!(e.scroll_y, 300.0, "the page scrolled 300px");
+        let got = tab_to(&mut e, "xl");
+        crate::render::focusring::set_target(None);
+        assert_eq!(e.scroll_y, 300.0, "armed: no page jump");
+        assert_eq!(got, Some((20, 10, 100, 20)), "armed: the extents at the pinned place");
+    }
+
+    /// PIN: a link in normal flow (flow 400): at page 300 painted == flow, Tab leaves the page and reports viewport 100;
+    /// at page 0 it is below the viewport and the scroll brings its flow rect to the bottom edge (420 - 300 = 120).
+    #[test]
+    fn engine_box_of_painted_flow_link_pin() {
+        let body = format!(r#"<div style="height:400px"></div><a id="fl" {LINK}<div style="height:3000px"></div>"#);
+        let mut e = engine(&body, 300.0);
+        let fl = dom(&e, "fl");
+        assert_eq!(e.box_of(&fl), Some((20.0, 400.0, 100.0, 20.0)), "the painted rect");
+        assert_eq!(e.box_of_flow(&fl), e.box_of(&fl), "flow == painted outside every sticky subtree");
+        let got = tab_to(&mut e, "fl");
+        crate::render::focusring::set_target(None);
+        assert_eq!(e.scroll_y, 300.0, "in view: the page stays");
+        assert_eq!(got, Some((20, 100, 100, 20)), "the extents");
+        let mut e = engine(&body, 0.0);
+        tab_to(&mut e, "fl");
+        crate::render::focusring::set_target(None);
+        assert_eq!(e.scroll_y, 120.0, "not in view: the flow rect scrolled to the bottom edge");
     }
 
     // ---- AETHERDECOPROPAGATIONATOMIC (LEDGER SR1212): the decoration chain restarts at atomic inlines, floats and abspos (named tail block) ----

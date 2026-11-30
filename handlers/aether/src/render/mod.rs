@@ -559,21 +559,6 @@ fn fill_rect(
     }
 }
 
-/// Where the caret before byte `idx` of a textarea's value sits: (line index, x from the content box's
-/// left), on the same pre-wrap line breaking the value is painted with.
-fn textarea_caret(text: &str, idx: usize, adv: &Advancer, max_w: f32, mode: &crate::fonts::lines::TextMode) -> (usize, f32) {
-    let prefix = &text[..idx.min(text.len())];
-    let breaks = |s: &str| if s.is_empty() { Vec::new() } else { crate::fonts::lines::break_lines(adv, s, mode, max_w) };
-    let mut segs: Vec<&str> = prefix.split('\n').collect();
-    let cur = segs.pop().unwrap_or("");
-    let above: usize = segs.iter().map(|l| breaks(l).len().max(1)).sum();
-    let ls = breaks(cur);
-    match ls.last() {
-        Some(last) => (above + ls.len() - 1, adv.str(&last.text)),
-        None => (above, 0.0),
-    }
-}
-
 /// Draws `text` shaped (font_core: bidi, fallback, kerning, ligatures) with its pen at
 /// (`origin_x`, `baseline_y`), glyphs at quarter-pixel x phases through Skia's A8 pre-blend for `color`
 /// (fonts::raster). Returns the advance drawn.
@@ -3040,8 +3025,8 @@ fn frame_walk(
                     if let Some(f) = focus.as_ref().filter(|f| f.caret != f.anchor) {
                         // The selection: one band per visual line it covers.
                         let (a, b) = (f.caret.min(f.anchor), f.caret.max(f.anchor));
-                        let (la, xa) = textarea_caret(&text, a, &adv, max_w, &mode);
-                        let (lb, xb) = textarea_caret(&text, b, &adv, max_w, &mode);
+                        let (la, xa) = textarea_row_caret(&text, a, &adv, max_w, &mode, content_w); // AETHERTEXTAREAWRAPCLICK (SR1209)
+                        let (lb, xb) = textarea_row_caret(&text, b, &adv, max_w, &mode, content_w); // AETHERTEXTAREAWRAPCLICK (SR1209)
                         if adv.dir == font_core::bidi::Direction::Rtl { textarea_rtl_sel(&text, a, b, &adv, max_w, &mode, content_x, content_y, content_w, lh, surface, width, height, damage_rects, clip); } else { for l in la..=lb { // AETHERRTLTEXTAREAALIGN (SR1206): an rtl textarea's rows select by SR1202's field_sel_spans
                             let x0 = if l == la { xa } else { 0.0 };
                             let x1 = if l == lb { xb } else { content_w };
@@ -3055,7 +3040,7 @@ fn frame_walk(
                         surface, width, height, damage_rects, clip,
                     ); }
                     if let Some(f) = focus.filter(|f| f.caret_visible) {
-                        let (l, x) = if adv.dir == font_core::bidi::Direction::Rtl { textarea_rtl_caret(&text, f.caret, &adv, max_w, &mode, content_w) } else { textarea_caret(&text, f.caret, &adv, max_w, &mode) }; // AETHERRTLTEXTAREAALIGN (SR1206)
+                        let (l, x) = textarea_row_caret(&text, f.caret, &adv, max_w, &mode, content_w); // AETHERRTLTEXTAREAALIGN (SR1206); AETHERTEXTAREAWRAPCLICK (SR1209): ltr reads the same rows
                         let cx = (content_x + x).floor().min(content_x + content_w - 1.0);
                         let cy = content_y + l as f32 * lh;
                         if let Some((c, a)) = caret_ink(&inherited, color) { fill_rect(cx, cy, cx + 1.0, cy + lh, c, a, surface, width, height, damage_rects, clip); }
@@ -4957,7 +4942,7 @@ fn sticky_scrollport(
         Some(((bx, by), (shx, shy))) => (abs_x - shx - bx, abs_y - shy - by),
         None => (0.0, 0.0),
     };
-    let held = if sticky_scroller(layout, node_id).is_some() { d } else { (0.0, 0.0) };
+    let held = sticky_scroller(layout, node_id).map_or((0.0, 0.0), |s| layout_core::scroll::sticky_shift(layout, s, vs, (width as f32, height as f32))); // AETHERSTICKYOUTERHOLD (SR1167): an inner scroller's port moves by the scroller's OWN painted shift, not the parent's outer hold
     let (pl, pt, pr, pb, cl, ct, cr, cb) = layout_core::scroll::sticky_scrollport(layout, node_id, vs, (width as f32, height as f32));
     (pl + held.0, pt + held.1, pr + held.0, pb + held.1, cl + d.0, ct + d.1, cr + d.0, cb + d.1)
 }
@@ -5399,12 +5384,12 @@ fn draw_textarea_rtl(
 }
 
 /// AETHERRTLTEXTAREAALIGN (SR1206): an rtl textarea's caret before byte `idx`: (row, x from the content box's left), the
-/// row's SR1202 `field_x` at that row's run start.
-fn textarea_rtl_caret(text: &str, idx: usize, adv: &Advancer, max_w: f32, mode: &crate::fonts::lines::TextMode, content_w: f32) -> (usize, f32) {
+/// row's SR1202 `field_x` at that row's run start. AETHERTEXTAREAWRAPCLICK (SR1209): ltr too, its run start 0.
+fn textarea_row_caret(text: &str, idx: usize, adv: &Advancer, max_w: f32, mode: &crate::fonts::lines::TextMode, content_w: f32) -> (usize, f32) {
     let rows = textarea_rows(text, adv, max_w, mode);
     let (k, j) = textarea_row_of(&rows, text, idx);
     match rows.get(k) {
-        Some(r) => (k, field_x(adv, &r.line.text, false, j, textarea_row_left(&r.line, content_w))),
+        Some(r) => (k, field_x(adv, &r.line.text, false, j, if adv.dir == font_core::bidi::Direction::Rtl { textarea_row_left(&r.line, content_w) } else { 0.0 })),
         None => (0, 0.0),
     }
 }
@@ -5434,20 +5419,46 @@ fn textarea_rtl_sel(
 
 /// AETHERRTLTEXTAREAALIGN (SR1206): the caret byte of an rtl textarea `node` nearest `lx` (px from its content box's left) on
 /// VISUAL row `row` (clamped to the last): the same rows and run start the painter uses, then SR1202's `field_caret_at`,
-/// mapped back to a value byte. None for an ltr advancer (the old logical-line loop stays the only ltr path) or no box.
+/// mapped back to a value byte. AETHERTEXTAREAWRAPCLICK (SR1209): an ltr textarea the same, its run start 0. None with no box.
 pub fn textarea_caret_from_point(layout: &LayoutTree, node: &crate::dom::NodeRef, adv: &Advancer, value: &str, lx: f32, row: usize) -> Option<usize> {
-    if adv.dir != font_core::bidi::Direction::Rtl {
-        return None;
-    }
-    let id = layout.node_map.iter().find(|(_, n)| *n == node).map(|(id, _)| *id)?;
-    let l = layout.taffy.layout(id).ok()?;
-    let content_w = (l.size.width.max(0.0) - (l.padding.left + l.border.left) - (l.padding.right + l.border.right)).max(0.0);
+    let content_w = textarea_content_w(layout, node)?;
     let mode = crate::fonts::lines::TextMode { white_space: 3, ..Default::default() };
     let rows = textarea_rows(value, adv, content_w.max(1.0), &mode);
     let r = rows.get(row).or(rows.last())?;
-    let j = field_caret_at(adv, &r.line.text, false, lx, textarea_row_left(&r.line, content_w));
+    let j = field_caret_at(adv, &r.line.text, false, lx, if adv.dir == font_core::bidi::Direction::Rtl { textarea_row_left(&r.line, content_w) } else { 0.0 });
     let para = &value[r.para..crate::forms::edit::line_end(value, r.para)];
     Some(r.para + textarea_src_byte(para, r.off + j))
+}
+
+// ---- AETHERTEXTAREAWRAPCLICK (LEDGER SR1209): an ltr textarea's click, caret, selection and Up / Down read SR1206's visual rows (named tail block) ----
+
+/// AETHERTEXTAREAWRAPCLICK (SR1209): textarea `node`'s content-box width from its taffy box (border box minus padding and
+/// border), the width its rows break at. None with no box.
+fn textarea_content_w(layout: &LayoutTree, node: &crate::dom::NodeRef) -> Option<f32> {
+    let id = layout.node_map.iter().find(|(_, n)| *n == node).map(|(id, _)| *id)?;
+    let l = layout.taffy.layout(id).ok()?;
+    Some((l.size.width.max(0.0) - (l.padding.left + l.border.left) - (l.padding.right + l.border.right)).max(0.0))
+}
+
+/// AETHERTEXTAREAWRAPCLICK (SR1209): ArrowUp / ArrowDown in textarea `node` (either direction): the caret byte on the VISUAL
+/// row above / below `caret`'s (SR1206's `textarea_rows` / `textarea_row_of`) nearest the caret's own x (`textarea_row_caret`),
+/// through `textarea_caret_from_point`; above the first row 0, below the last row the value's end. A byte landing on a
+/// soft-wrap boundary (it paints at the END of the row before, and a second Down would stick) steps one boundary on.
+/// None with no box.
+pub fn textarea_caret_vertical(layout: &LayoutTree, node: &crate::dom::NodeRef, adv: &Advancer, value: &str, caret: usize, down: bool) -> Option<usize> {
+    let content_w = textarea_content_w(layout, node)?;
+    let mode = crate::fonts::lines::TextMode { white_space: 3, ..Default::default() };
+    let rows = textarea_rows(value, adv, content_w.max(1.0), &mode);
+    let (k, x) = textarea_row_caret(value, caret, adv, content_w.max(1.0), &mode, content_w);
+    if !down && k == 0 {
+        return Some(0);
+    }
+    if down && k + 1 >= rows.len() {
+        return Some(value.len());
+    }
+    let t = if down { k + 1 } else { k - 1 };
+    let at = textarea_caret_from_point(layout, node, adv, value, x, t)?;
+    Some(if textarea_row_of(&rows, value, at).0 < t { crate::forms::edit::next_boundary(value, at) } else { at })
 }
 
 // ---- AETHERDECOPROPAGATIONATOMIC (LEDGER SR1212): the decoration chain restarts at atomic inlines, floats and abspos (named tail block) ----

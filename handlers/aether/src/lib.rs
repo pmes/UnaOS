@@ -59,7 +59,7 @@ pub struct AetherEngine {
     /// (innermost first). Empty when the pointer is over nothing or has not moved yet.
     pub hover_path: Vec<crate::dom::NodeRef>,
     /// The last pointer position (viewport px) a `MouseMove` delivered.
-    pub pointer: Option<(f64, f64)>, scroll_events: Vec<usize>, // AETHERSCROLLEVENTWHEEL (SR1192): the DOM ids owing a `scroll` at the next frame (the document is `js::dom::main_doc`), `fire_scroll_events`
+    pub pointer: Option<(f64, f64)>, scroll_events: Vec<usize>, scroll_ending: Vec<usize>, wheel_quiet: bool, // AETHERSCROLLEVENTWHEEL (SR1192): the DOM ids owing a `scroll` at the next frame (the document is `js::dom::main_doc`), `fire_scroll_events`
     /// The cursor keyword the shell was last told about, and one it has not been told about yet.
     cursor: String,
     pending_cursor: Option<String>, pending_save: Option<bandy::SMessage>, // PDF4FORMSAVE (SR354): a staged BrowserSave (Ctrl/Cmd+S on a PDF), `take_pending_save`
@@ -155,7 +155,7 @@ impl AetherEngine {
             stylesheets: Vec::new(),
             pending_nav: None,
             hover_path: Vec::new(),
-            pointer: None, scroll_events: Vec::new(),
+            pointer: None, scroll_events: Vec::new(), scroll_ending: Vec::new(), wheel_quiet: false,
             cursor: "default".to_string(),
             pending_cursor: None, pending_save: None,
             button_down: false,
@@ -437,7 +437,7 @@ impl AetherEngine {
         let vs = (self.scroll_x as i32 as f32, self.scroll_y as i32 as f32);
         let (px, py) = ((x + self.scroll_x) as f32, (y + self.scroll_y) as f32);
         for id in layout_core::scroll::scrollers_at(tree, px, py, vs) {
-            let Some((ox, oy)) = layout_core::scroll::box_origin(tree, id, vs) else { continue };
+            let Some((ox, oy)) = layout_core::scroll::box_origin_painted(tree, id, vs, (self.width as f32, self.height as f32)) else { continue }; // AETHEROUTLINESTICKYHELD (SR1174): the bar is hit where it is painted (sticky holds)
             let Some((axis, on_thumb, along)) = layout_core::scroll::hit_scrollbar(tree, id, px - ox, py - oy) else { continue };
             let (cur_x, cur_y) = layout_core::scroll::offset(tree, id);
             if on_thumb {
@@ -584,29 +584,9 @@ impl AetherEngine {
         }
     }
 
-    /// Absolute (document) border box of `node`'s layout box: (x, y, w, h).
+    /// Absolute (document) border box of `node`'s layout box where the painter draws it: (x, y, w, h).
     pub fn box_of(&self, node: &crate::dom::NodeRef) -> Option<(f32, f32, f32, f32)> {
-        let layout = self.layout_tree.as_ref()?;
-        fn walk(
-            id: taffy::prelude::NodeId,
-            cx: f32,
-            cy: f32,
-            layout: &layout::LayoutTree,
-            want: &crate::dom::NodeRef,
-        ) -> Option<(f32, f32, f32, f32)> {
-            let l = layout.taffy.layout(id).ok()?;
-            let (nx, ny) = (cx + l.location.x, cy + l.location.y);
-            if layout.node_map.get(&id) == Some(want) {
-                return Some((nx, ny, l.size.width, l.size.height));
-            }
-            for c in layout.taffy.children(id).ok()? {
-                if let Some(r) = walk(c, nx, ny, layout, want) {
-                    return Some(r);
-                }
-            }
-            None
-        }
-        walk(layout.root_node, 0.0, 0.0, layout, node)
+        self.box_rect(node, true) // AETHERENGINEBOXOFPAINTED (SR1191): layout_core's painted origin (scroller shifts, the fixed pin, sticky holds), not a taffy location sum
     }
 
     /// `node`'s box as a damage rect in viewport pixels, clamped; None when off screen.
@@ -837,6 +817,7 @@ impl AetherEngine {
         let _pg = js::scope(&self.js_engine); // AETHERJSPAGEPERENGINE (SR1204): this engine's page state for the whole entry
         match event {
             api::events::Event::Scroll(dx, dy) => {
+                if self.wheel_canceled(dx, dy) { return; } // AETHERWHEELEVENTCANCEL (SR1211): a canceled wheel skips the panel and page scroll
                 // AETHERSTYLE3 (SR103): the innermost user-scrollable box under the pointer takes the delta
                 // first; what its chain cannot take scrolls the viewport (css-overscroll-1 §2).
                 let dy = match (self.pointer, self.layout_tree.as_mut()) {
@@ -1084,7 +1065,7 @@ impl AetherEngine {
         if let Some(node) = self.editing_node() {
             let multiline = Self::is_textarea(&node);
             let mut value = forms::control_value(&node);
-            let before = value.clone();
+            let before = value.clone(); if let (true, (m, Some(k @ (forms::edit::Key::Up | forms::edit::Key::Down)))) = (multiline, forms::edit::parse_key(&key)) { if let Some(to) = self.layout_tree.as_ref().zip(self.control_advancer(&node)).and_then(|(l, adv)| render::textarea_caret_vertical(l, &node, &adv, &value, forms::edit::snap(&value, self.edit.caret), k == forms::edit::Key::Down)) { self.edit.caret = to; if !m.shift { self.edit.anchor = to; } self.after_edit(&node, false); return; } } // AETHERTEXTAREAWRAPCLICK (SR1209): a textarea's Up / Down move by VISUAL row (SR1206's rows), Shift extends
             match self.edit.key(&mut value, &key, multiline) {
                 forms::edit::Outcome::Edited => {
                     if value != before {
@@ -1268,7 +1249,7 @@ impl AetherEngine {
 
     /// The caret position (byte offset into the value) nearest to the viewport point (`x`, `y`) inside
     /// text control `node`: the grapheme boundary whose caret x is closest on the painted run (the
-    /// `text_host::line::Line::hit` rule), on the logical line under `y` in a textarea.
+    /// `text_host::line::Line::hit` rule), on the visual row under `y` in a textarea (SR1209: SR1206's rows).
     fn caret_from_point(&self, node: &crate::dom::NodeRef, x: f64, y: f64) -> usize {
         let value = forms::control_value(node);
         let Some((bx, by, _, _)) = self.box_of(node) else { return value.len() };
@@ -1277,15 +1258,7 @@ impl AetherEngine {
         let lx = (x + self.scroll_x) as f32 - bx - pad_l;
         let (start, end) = if Self::is_textarea(node) {
             let line_h = crate::fonts::face(&adv.sel).map(|f| crate::fonts::line_height(f, adv.size, 0.0)).unwrap_or(adv.size * 1.2);
-            let row = (((y + self.scroll_y) as f32 - by - pad_t) / line_h).floor().max(0.0) as usize; if let Some(at) = self.layout_tree.as_ref().and_then(|l| render::textarea_caret_from_point(l, node, &adv, &value, lx, row)) { return at; } // AETHERRTLTEXTAREAALIGN (SR1206): an rtl textarea's VISUAL row inverts the painter's per-row field mapping
-            let mut s = 0;
-            for _ in 0..row {
-                match value[s..].find('\n') {
-                    Some(p) => s += p + 1,
-                    None => break,
-                }
-            }
-            (s, forms::edit::line_end(&value, s))
+            let row = (((y + self.scroll_y) as f32 - by - pad_t) / line_h).floor().max(0.0) as usize; return self.layout_tree.as_ref().and_then(|l| render::textarea_caret_from_point(l, node, &adv, &value, lx, row)).unwrap_or(value.len()); // AETHERRTLTEXTAREAALIGN (SR1206): an rtl textarea's VISUAL row inverts the painter's per-row field mapping; AETHERTEXTAREAWRAPCLICK (SR1209): every textarea, ltr too
         } else {
             (0, value.len())
         };
@@ -1483,7 +1456,7 @@ impl AetherEngine {
             Key::End => f64::MAX / 4.0,
             _ => return,
         };
-        self.handle_event(api::events::Event::Scroll(0.0, dy));
+        self.scroll_without_wheel(0.0, dy);
     }
 
     /// Builds the submission of `control`'s form with no submitter (HTML §4.10.21.3 through
@@ -1806,11 +1779,11 @@ impl AetherEngine {
         self.sel_changed();
         let Some(doc) = self.document.clone() else { return };
         let Some(parent) = doc.node_at(html_core::NodeId(node)).parent() else { return };
-        if let Some((_, y, _, h)) = self.box_of(&parent) {
+        if let Some((_, y, _, h)) = self.box_of_flow(&parent) {
             let (top, bottom, vh) = (y as f64, (y + h) as f64, self.height as f64);
-            if top < self.scroll_y || bottom > self.scroll_y + vh {
+            if (top < self.scroll_y || bottom > self.scroll_y + vh) && !self.box_in_view(&parent) { // AETHERENGINEBOXOFPAINTED (SR1191): scroll only when the painted rect is not in view; the target is the flow rect
                 let target = (top - vh / 3.0).max(0.0);
-                self.handle_event(api::events::Event::Scroll(0.0, target - self.scroll_y));
+                self.scroll_without_wheel(0.0, target - self.scroll_y);
             }
         }
     }
@@ -2008,7 +1981,7 @@ impl AetherEngine {
         
         self.document = Some(document);
         self.layout_tree = Some(layout_tree);
-        self.scroll_events.clear(); // AETHERSCROLLEVENTWHEEL (SR1192): a new document owes no scroll event
+        self.scroll_events.clear(); self.scroll_ending.clear(); // AETHERSCROLLEVENTWHEEL (SR1192): a new document owes no scroll event
         self.layout_epoch += 1;
         self.js_engine = Some(js_engine);
         self.scroll_x = 0.0;
@@ -2483,7 +2456,7 @@ impl AetherEngine {
                                         _ => true,
                                     };
                                     if ok {
-                                        self.handle_event(api::events::Event::Scroll(dx, dy));
+                                        self.scroll_without_wheel(dx, dy);
                                     }
                                 }
                             }
@@ -2742,7 +2715,6 @@ impl AetherEngine {
         if (self.scroll_x, self.scroll_y) == old {
             return;
         }
-        self.fire_scroll_events(); // AETHERSCROLLEVENTWHEEL (SR1192): the one scroll-event flush (the arm marked the document)
         if js::take_mutated() {
             self.relayout();
         }
@@ -2772,9 +2744,10 @@ impl AetherEngine {
     /// order: the document's bubbles to the Window, an element's does not. The `scrollY` mirror is set first and a panel's
     /// `scrollTop` / `scrollLeft` (`layout::element_scroll_offset`) is recorded first, so a listener reads the new offset.
     /// A handler's own scroll is a request: it applies at the next tick, never inside this flush. Nothing marked: no work.
+    /// AETHERSCROLLENDEVENT (SR1201): a target that fired `scroll` at an earlier flush gets ONE `scrollend` at the first flush that owes it no `scroll` while no scroll of it is in progress (`layout::scroll_in_progress`), after that flush's `scroll` events.
     fn fire_scroll_events(&mut self) {
         let owed = std::mem::take(&mut self.scroll_events);
-        if owed.is_empty() {
+        if owed.is_empty() && self.scroll_ending.is_empty() {
             return;
         }
         let mut targets: Vec<usize> = Vec::with_capacity(owed.len());
@@ -2789,13 +2762,100 @@ impl AetherEngine {
                 layout::remember_scroll(tree);
             }
         }
+        let ended: Vec<usize> = self.scroll_ending.iter().copied().filter(|t| !targets.contains(t) && !layout::scroll_in_progress(*t)).collect();
+        self.scroll_ending.retain(|t| !ended.contains(t));
+        for &t in &targets { if !self.scroll_ending.contains(&t) { self.scroll_ending.push(t); } }
         let Some(js_engine) = &mut self.js_engine else { return };
         js_engine.set_viewport(self.width as f32, self.height as f32, (self.scroll_x, self.scroll_y));
         for id in targets {
             js::events::fire_simple(&mut js_engine.vm, js::TargetKey::Node(id), "scroll", id == doc, false);
         }
+        for id in ended {
+            js::events::fire_simple(&mut js_engine.vm, js::TargetKey::Node(id), "scrollend", id == doc, false);
+        }
         if js::take_mutated() {
             self.relayout();
         }
+    }
+}
+
+// ---- AETHERWHEELEVENTCANCEL (LEDGER SR1211): a user wheel dispatches a cancelable WheelEvent before its default scroll (named tail block) ----
+impl AetherEngine {
+    /// UI Events §wheel: the `Event::Scroll` arm's first step. A user wheel (the shell's, with the pointer set) dispatches ONE
+    /// trusted `WheelEvent` at the element under the pointer through `js::events::user_wheel` (the WebDriver road's builder,
+    /// unchanged: deltaX / deltaY px, deltaMode 0, clientX / clientY, bubbling, cancelable) BEFORE the default scroll, and
+    /// returns `true` when a non-passive listener canceled it (DOM §2.10's passive default for the Window, the Document, its
+    /// document element and its body is `default_passive`'s): the arm then returns before any panel or page offset, scroll
+    /// mark or damage is written. `wheel_quiet` is TAKEN first, on every path, so it can never stay set past one arm entry;
+    /// it marks a non-wheel re-entry ([`Self::scroll_without_wheel`]). No pointer (a script page scroll withholds it), no
+    /// script engine, or no live `wheel` listener anywhere on the page (one scan, `onwheel` included): no hit test, no event.
+    /// A listener's DOM change relayouts before the default scroll runs on the new tree (the automation road's order).
+    fn wheel_canceled(&mut self, dx: f64, dy: f64) -> bool {
+        if std::mem::take(&mut self.wheel_quiet) {
+            return false;
+        }
+        let Some((x, y)) = self.pointer else { return false };
+        if self.js_engine.is_none() || !js::page(|p| p.listeners.values().any(|ls| ls.iter().any(|l| l.ty == "wheel" && !l.removed))) {
+            return false;
+        }
+        let Some(node) = self.hit_test(x, y) else { return false };
+        let Some(js_engine) = &mut self.js_engine else { return false };
+        js_engine.set_viewport(self.width as f32, self.height as f32, (self.scroll_x, self.scroll_y));
+        let ok = js::events::user_wheel(&mut js_engine.vm, node.id().0, (x, y), (dx, dy));
+        if js::take_mutated() {
+            self.relayout();
+        }
+        !ok
+    }
+
+    /// A scroll that is not a user wheel (the keys, find-in-page, the automation road that dispatched its own wheel): the
+    /// `Event::Scroll` arm's default scroll with no `wheel` dispatched. The flag is taken by [`Self::wheel_canceled`] at the
+    /// arm's top and cleared again here.
+    fn scroll_without_wheel(&mut self, dx: f64, dy: f64) {
+        self.wheel_quiet = true;
+        self.handle_event(api::events::Event::Scroll(dx, dy));
+        self.wheel_quiet = false;
+    }
+}
+
+// ---- AETHERENGINEBOXOFPAINTED (LEDGER SR1191): the engine's element rect at the painted place and its flow sibling (named tail block) ----
+impl AetherEngine {
+    /// AETHERENGINEBOXOFPAINTED (SR1191): `node`'s first box in tree order (the box `box_of` and devtools' `box_model`
+    /// measure), with the layout tree it lives in.
+    fn box_id(&self, node: &crate::dom::NodeRef) -> Option<(&layout::LayoutTree, taffy::prelude::NodeId)> {
+        let layout = self.layout_tree.as_ref()?;
+        fn find(id: taffy::prelude::NodeId, layout: &layout::LayoutTree, want: &crate::dom::NodeRef) -> Option<taffy::prelude::NodeId> {
+            if layout.node_map.get(&id) == Some(want) {
+                return Some(id);
+            }
+            layout.taffy.children(id).ok()?.into_iter().find_map(|c| find(c, layout, want))
+        }
+        Some((layout, find(layout.root_node, layout, node)?))
+    }
+
+    /// AETHERENGINEBOXOFPAINTED (SR1191): `node`'s document border box: its origin from layout_core's ONE placement rule
+    /// (`painted`: `scroll::box_origin_painted`, the painter's place incl. sticky holds; else `scroll::box_origin`, the
+    /// flow place incl. scroller content shifts and the fixed pin), its size the taffy size. The page scroll and the
+    /// viewport are the ones `scrollbar_press` hands the same rule.
+    fn box_rect(&self, node: &crate::dom::NodeRef, painted: bool) -> Option<(f32, f32, f32, f32)> {
+        let (tree, id) = self.box_id(node)?;
+        let vs = (self.scroll_x as i32 as f32, self.scroll_y as i32 as f32);
+        let (x, y) = if painted { layout_core::scroll::box_origin_painted(tree, id, vs, (self.width as f32, self.height as f32))? } else { layout_core::scroll::box_origin(tree, id, vs)? };
+        let size = tree.taffy.layout(id).ok()?.size;
+        Some((x, y, size.width, size.height))
+    }
+
+    /// AETHERENGINEBOXOFPAINTED (SR1191): `node`'s border box at its FLOW place (no sticky hold): the target of a scroll
+    /// that brings it into view (css-position-3 §3.4: an operation targeting the scroll position of a sticky box or a
+    /// descendant sees the box at its non-offset position; SR1169's script road reads the same rule).
+    pub fn box_of_flow(&self, node: &crate::dom::NodeRef) -> Option<(f32, f32, f32, f32)> {
+        self.box_rect(node, false)
+    }
+
+    /// AETHERENGINEBOXOFPAINTED (SR1191): whether `node`'s PAINTED border box lies wholly inside the viewport's block
+    /// extent: a focus or find scroll is "if needed", so a box already on screen (a link in a stuck sticky header, under
+    /// a fixed bar) never moves the page; only a box not in view is scrolled to its flow rect.
+    pub(crate) fn box_in_view(&self, node: &crate::dom::NodeRef) -> bool {
+        self.box_of(node).is_some_and(|(_, y, _, h)| y as f64 >= self.scroll_y && (y + h) as f64 <= self.scroll_y + self.height as f64)
     }
 }
