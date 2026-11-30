@@ -17618,6 +17618,139 @@ hello!</pre>
         }
     }
 
+    // ---- AETHERDECOPROPAGATIONATOMIC (LEDGER SR1212): the decoration chain restarts at atomic inlines, floats and abspos (named tail block) ----
+
+    /// AETHERDECOPROPAGATIONATOMIC (SR1212): 20px serif black text, each row a black link with `text-decoration: underline
+    /// red` holding `text` (`#t_*`) and a `badge` child: `#ib` inline-block, `#if` inline-flex, `#it` inline-table, `#fl`
+    /// float right, `#ab` an abspos div at left 200px of `#d_ab` (a relative div with `underline red` of its own), `#sp` a plain span, `#ob` an inline-block with its
+    /// own `underline blue` 6px below, `#bt` a button, `#rl` / `#sk` position relative / sticky spans, `#dv` a block div
+    /// child; `#al` an inline-block link (UA underline, red ink) in a plain div.
+    fn deco_propagation_atomic_engine() -> crate::AetherEngine {
+        let html = r##"<!doctype html><html><head><style>
+            div.r { margin: 0 0 20px; height: 30px }
+            a { color: black; text-decoration: underline red }
+            </style></head><body style="margin:0;font:20px serif;color:black">
+            <div class="r"><a href="#x"><span id="t_ib">text</span> <span id="ib" style="display:inline-block">badge</span></a></div>
+            <div class="r"><a href="#x"><span id="t_if">text</span> <span id="if" style="display:inline-flex">badge</span></a></div>
+            <div class="r"><a href="#x"><span id="t_it">text</span> <span id="it" style="display:inline-table">badge</span></a></div>
+            <div class="r"><a href="#x"><span id="t_fl">text</span> <span id="fl" style="float:right">badge</span></a></div>
+            <div class="r" id="d_ab" style="position:relative;text-decoration: underline red"><span id="t_ab">text</span><div id="ab" style="position:absolute;left:200px;top:0">badge</div></div>
+            <div class="r"><a href="#x"><span id="t_sp">text</span> <span id="sp">badge</span></a></div>
+            <div class="r"><a href="#x"><span id="t_ob">text</span> <span id="ob" style="display:inline-block;text-decoration: underline blue;text-underline-offset: 6px">badge</span></a></div>
+            <div class="r"><a href="#x"><span id="t_bt">text</span> <button id="bt">badge</button></a></div>
+            <div class="r"><a href="#x"><span id="t_rl">text</span> <span id="rl" style="position:relative">badge</span></a></div>
+            <div class="r"><a href="#x"><span id="t_sk">text</span> <span id="sk" style="position:sticky;top:0">badge</span></a></div>
+            <div class="r" style="height:auto"><a href="#x"><div id="dv">badge</div></a></div>
+            <div class="r"><a href="#x" id="al" style="display:inline-block">badge</a></div>
+        </body></html>"##;
+        let mut engine = crate::AetherEngine::new();
+        engine.handle_event(crate::api::events::Event::Resize(400, 900));
+        engine.load_html("https://example.com/", html, true);
+        engine.render_frame();
+        engine
+    }
+
+    /// AETHERDECOPROPAGATIONATOMIC (SR1212): the link's red rows under its `text` (non-empty) and under the child `id`.
+    fn deco_propagation_atomic_rows(e: &mut crate::AetherEngine, id: &str) -> (Vec<i64>, Vec<i64>) {
+        let text = deco_per_line_rows(e, &format!("t_{id}"), css_wide_red).0;
+        assert!(!text.is_empty(), "#{id}: the link underlines its own text red");
+        (text, deco_per_line_rows(e, id, css_wide_red).0)
+    }
+
+    /// AETHERDECOPROPAGATIONATOMIC (SR1212): an inline-block badge inside `underline red` text is not underlined (armed:
+    /// the link's red rows under the badge).
+    #[test]
+    fn deco_propagation_atomic_inline_block_not_underlined() {
+        let mut e = deco_propagation_atomic_engine();
+        let (_, badge) = deco_propagation_atomic_rows(&mut e, "ib");
+        assert!(badge.is_empty(), "no red under the inline-block (armed: {badge:?})");
+    }
+
+    /// AETHERDECOPROPAGATIONATOMIC (SR1212): inline-flex and inline-table badges the same.
+    #[test]
+    fn deco_propagation_atomic_inline_flex_and_table() {
+        let mut e = deco_propagation_atomic_engine();
+        for id in ["if", "it"] {
+            let (_, badge) = deco_propagation_atomic_rows(&mut e, id);
+            assert!(badge.is_empty(), "#{id}: no red (armed: {badge:?})");
+        }
+    }
+
+    /// AETHERDECOPROPAGATIONATOMIC (SR1212): a float inside the link is not underlined (armed: red rows under it).
+    #[test]
+    fn deco_propagation_atomic_float() {
+        let mut e = deco_propagation_atomic_engine();
+        let (_, badge) = deco_propagation_atomic_rows(&mut e, "fl");
+        assert!(badge.is_empty(), "no red under the float (armed: {badge:?})");
+    }
+
+    /// AETHERDECOPROPAGATIONATOMIC (SR1212): an abspos badge (left 200px of its underlined relative row) paints its black
+    /// text and no red line (a fixed-region scan, x 200..400 of the row band).
+    #[test]
+    fn deco_propagation_atomic_abspos() {
+        let mut e = deco_propagation_atomic_engine();
+        let _ = deco_propagation_atomic_rows(&mut e, "ab");
+        let (_, t, _, _) = imgalt_rect(&mut e, "d_ab");
+        let (y0, y1) = (t.floor() as usize, t.floor() as usize + 34);
+        assert!(imgalt_ink(&e, 200, 400, y0, y1) > 0, "the abspos badge paints at left 200px");
+        let red = (y0..y1).flat_map(|y| (200..400).map(move |x| (x, y))).filter(|&(x, y)| css_wide_red(imgalt_px(&e, x, y))).count();
+        assert_eq!(red, 0, "no red under the abspos badge");
+    }
+
+    /// AETHERDECOPROPAGATIONATOMIC (SR1212): a plain inline span child still carries the link's line, on the same rows.
+    #[test]
+    fn deco_propagation_atomic_plain_span_still_underlined() {
+        let mut e = deco_propagation_atomic_engine();
+        let (text, badge) = deco_propagation_atomic_rows(&mut e, "sp");
+        assert_eq!(badge, text, "the span keeps the link's red rows");
+    }
+
+    /// AETHERDECOPROPAGATIONATOMIC (SR1212): `text-decoration: underline blue` (6px offset) ON the inline-block decorates
+    /// its own content in blue, and the link's red does not reach it (armed: the red rows under the blue).
+    #[test]
+    fn deco_propagation_atomic_own_decoration_applies() {
+        let mut e = deco_propagation_atomic_engine();
+        let (text, badge) = deco_propagation_atomic_rows(&mut e, "ob");
+        let blue = deco_per_line_rows(&mut e, "ob", css_wide_blue).0;
+        assert!(!blue.is_empty(), "the box's own blue underline paints");
+        assert!(blue.iter().all(|r| !text.contains(r)), "the blue band sits apart from the red: {blue:?} {text:?}");
+        assert!(badge.is_empty(), "no red under the decorating inline-block (armed: {badge:?})");
+    }
+
+    /// AETHERDECOPROPAGATIONATOMIC (SR1212): a button inside the link stays undecorated (SR1058's reset unchanged).
+    #[test]
+    fn deco_propagation_atomic_control_unchanged() {
+        let mut e = deco_propagation_atomic_engine();
+        let (_, badge) = deco_propagation_atomic_rows(&mut e, "bt");
+        assert!(badge.is_empty(), "no red under the button: {badge:?}");
+    }
+
+    /// AETHERDECOPROPAGATIONATOMIC (SR1212): position relative and sticky boxes are in flow: they keep the link's line.
+    #[test]
+    fn deco_propagation_atomic_relative_sticky_keep_line() {
+        let mut e = deco_propagation_atomic_engine();
+        for id in ["rl", "sk"] {
+            let (text, badge) = deco_propagation_atomic_rows(&mut e, id);
+            assert_eq!(badge, text, "#{id} keeps the link's red rows");
+        }
+    }
+
+    /// AETHERDECOPROPAGATIONATOMIC (SR1212): a block-level div inside the link (block-in-inline) still receives the line.
+    #[test]
+    fn deco_propagation_atomic_block_child_keeps_line() {
+        let mut e = deco_propagation_atomic_engine();
+        let rows = deco_per_line_rows(&mut e, "dv", css_wide_red).0;
+        assert!(!rows.is_empty(), "the block child is underlined red");
+    }
+
+    /// AETHERDECOPROPAGATIONATOMIC (SR1212): an inline-block link is the decorating box: it keeps its own UA underline.
+    #[test]
+    fn deco_propagation_atomic_inline_block_link_keeps_own_underline() {
+        let mut e = deco_propagation_atomic_engine();
+        let rows = deco_per_line_rows(&mut e, "al", css_wide_red).0;
+        assert!(!rows.is_empty(), "the inline-block link underlines its own text red");
+    }
+
     // ---- AETHERLIVELOOPAUDIT (LEDGER SR1216): every event-loop step the settle driver runs is reached by the live frame loop alone (named tail block) ----
 
     /// AETHERLIVELOOPAUDIT (SR1216): a 400x300 page loaded as the shell loads it, `L(x)` logging into `<html data-log>`
@@ -17866,6 +17999,35 @@ hello!</pre>
         e.tick();
         e.render_frame();
         assert_eq!(crate::css::anim::with_timeline(|t| t.keys().len()), 0, "nor after a frame");
+    }
+
+
+    // ---- AETHERTEXTALIGNALL (LEDGER SR1185): css-text-4 §6.1 text-align-all (named tail block) ----
+
+    /// AETHERTEXTALIGNALL (SR1185): `@supports (text-align-all: center)` applies its block (#s red) and
+    /// `@supports (text-align-all: -webkit-center)` does not (#w keeps black: the legacy word is text-align's only);
+    /// getComputedStyle reads textAlignAll through the text-align column: center, a later text-align: right, justify-all.
+    #[test]
+    fn text_align_all_supports_and_reads_back() {
+        let html = r#"<!doctype html><html><head><style>
+            @supports (text-align-all: center) { #s { color: rgb(255, 0, 0) } }
+            @supports (text-align-all: -webkit-center) { #w { color: rgb(255, 0, 0) } }
+            </style></head><body style="margin:0">
+            <p id="s">a b</p><p id="w">a b</p>
+            <p id="a" style="text-align-all: center">a b</p>
+            <p id="b" style="text-align-all: center; text-align: right">a b</p>
+            <p id="c" style="text-align: justify-all">a b</p>
+        </body></html>"#;
+        let mut e = crate::AetherEngine::new();
+        e.handle_event(crate::api::events::Event::Resize(400, 300));
+        e.load_html("https://example.com/", html, true);
+        e.render_frame();
+        assert_eq!(font_shorthand_cs(&mut e, "s", "color"), "rgb(255, 0, 0)", "@supports (text-align-all: center) applies");
+        assert_eq!(font_shorthand_cs(&mut e, "w", "color"), "rgb(0, 0, 0)", "@supports (text-align-all: -webkit-center) does not");
+        for (id, want) in [("a", "center"), ("b", "right"), ("c", "justify")] {
+            assert_eq!(font_shorthand_cs(&mut e, id, "textAlign"), want, "#{id} textAlign");
+            assert_eq!(font_shorthand_cs(&mut e, id, "textAlignAll"), want, "#{id} textAlignAll reads the same store");
+        }
     }
 
     // ---- AETHERIMGLOADEVENT (LEDGER SR1217): the img element's load / error events, driven by the live loop (and once by settle) (named tail block) ----
@@ -18493,5 +18655,193 @@ mod gap_columns_tests {
     fn gap_columns_report_props() {
         assert_eq!(crate::css::REPORT_COLS, 56); // SR1181: 54 / 55 behind SR1179's text-justify at 53
         assert_eq!(&crate::css::REPORT_PROPS[54..56], &["row-gap", "column-gap"]);
+    }
+}
+
+// ---- AETHERBORDERRADIUSELLIPTICALPAINT (LEDGER SR1195): elliptical corners paint (named tail block) ----
+#[cfg(test)]
+mod border_radius_elliptical_paint_tests {
+    const RED: (u8, u8, u8) = (255, 0, 0);
+    const WHITE: (u8, u8, u8) = (255, 255, 255);
+
+    /// Renders one `<div style=..>` at the page origin into a w x h surface; the pixel reader returns (r, g, b).
+    fn paint(style: &str, w: u32, h: u32) -> Vec<u8> {
+        let html = format!(r#"<html><body><div style="{style}"></div></body></html>"#);
+        let mut tree = crate::layout::compute_layout(&crate::dom::parse_html(&html));
+        crate::css::apply_css(&mut tree, "body{margin:0}");
+        let mut surface = vec![0u8; (w * h * 4) as usize];
+        crate::render::render_frame(&tree, &mut surface, w, h, 0.0, 0.0, &[(0, 0, w, h)]);
+        surface
+    }
+
+    fn px(s: &[u8], w: u32, x: u32, y: u32) -> (u8, u8, u8) {
+        let i = ((y * w + x) * 4) as usize;
+        (s[i + 2], s[i + 1], s[i])
+    }
+
+    /// css-backgrounds-3 §5.1: `50%` on a 120x80 box is a 60x40 ellipse per corner (h of the width, v of the height). Before,
+    /// the % resolved against min(w, h) — a 40px circle, which paints (30,3): that pixel is the armed one.
+    #[test]
+    fn border_radius_elliptical_paint_percent_ellipse() {
+        let (w, h) = (200, 120);
+        let s = paint("width:120px;height:80px;background:#ff0000;border-radius:50%", w, h);
+        for (x, y) in [(1, 40), (118, 40), (60, 1), (60, 78), (60, 40)] {
+            assert_eq!(px(&s, w, x, y), RED, "({x},{y}): an edge midpoint or the centre lies inside the ellipse");
+        }
+        for (x, y) in [(30, 3), (89, 3), (30, 76), (89, 76)] {
+            assert_eq!(px(&s, w, x, y), WHITE, "({x},{y}): outside the 60x40 ellipse (inside a 40px circle)");
+        }
+        for (x, y) in [(0, 0), (119, 0), (0, 79), (119, 79)] {
+            assert_eq!(px(&s, w, x, y), WHITE, "corner ({x},{y})");
+        }
+    }
+
+    /// `50px / 10px` on 200x100: the corner is 50 wide and 10 tall — (20,5) inside it, (2,2) outside, symmetric.
+    #[test]
+    fn border_radius_elliptical_paint_slash_corner() {
+        let (w, h) = (220, 120);
+        let s = paint("width:200px;height:100px;background:#ff0000;border-radius:50px / 10px", w, h);
+        for (x, y) in [(20, 5), (179, 5), (20, 94), (179, 94), (100, 50), (100, 1)] {
+            assert_eq!(px(&s, w, x, y), RED, "({x},{y}) inside the 50x10 corner ellipse");
+        }
+        for (x, y) in [(2, 2), (197, 2), (2, 97), (197, 97)] {
+            assert_eq!(px(&s, w, x, y), WHITE, "({x},{y}) outside it");
+        }
+    }
+
+    /// §5.5: `100px / 20px` on 120x80 overflows the top side (200 > 120): f = 0.6 scales BOTH axes to 60 x 12, so (0,14)
+    /// is on the straight left edge (an unscaled 60x20 corner leaves it outside, white).
+    #[test]
+    fn border_radius_elliptical_paint_overlap_scale() {
+        let (w, h) = (200, 120);
+        let s = paint("width:120px;height:80px;background:#ff0000;border-radius:100px / 20px", w, h);
+        for (x, y) in [(0, 14), (119, 14), (0, 65), (119, 65)] {
+            assert_eq!(px(&s, w, x, y), RED, "({x},{y}) below the 12px-tall scaled corner");
+        }
+        assert_eq!(px(&s, w, 0, 0), WHITE);
+    }
+
+    /// A circular radius written as `10px / 10px` is the old circular road: the surface equals `10px`'s byte for byte.
+    #[test]
+    fn border_radius_elliptical_paint_circular_identical() {
+        let (w, h) = (140, 90);
+        let base = "width:100px;height:60px;background:#ff0000;border:3px solid #0000ff;border-radius:";
+        let a = paint(&format!("{base}10px"), w, h);
+        let b = paint(&format!("{base}10px / 10px"), w, h);
+        assert_eq!(px(&a, w, 0, 0), WHITE, "the corner is rounded");
+        assert!(a == b, "10px and 10px / 10px paint identically");
+    }
+}
+
+// ---- AETHERBORDERRADIUSELLIPTICALCLIP (LEDGER SR1200): elliptical overflow clip, box-shadow and gradient cover (named tail block) ----
+#[cfg(test)]
+mod border_radius_elliptical_clip_tests {
+    const BLUE: (u8, u8, u8) = (0, 0, 255);
+    const BLACK: (u8, u8, u8) = (0, 0, 0);
+    const WHITE: (u8, u8, u8) = (255, 255, 255);
+
+    /// Renders `body` at the page origin (body margin 0) into a w x h surface.
+    fn render(body: &str, w: u32, h: u32) -> Vec<u8> {
+        let html = format!(r#"<html><body>{body}</body></html>"#);
+        let mut tree = crate::layout::compute_layout(&crate::dom::parse_html(&html));
+        crate::css::apply_css(&mut tree, "body{margin:0}");
+        let mut surface = vec![0u8; (w * h * 4) as usize];
+        crate::render::render_frame(&tree, &mut surface, w, h, 0.0, 0.0, &[(0, 0, w, h)]);
+        surface
+    }
+
+    fn px(s: &[u8], w: u32, x: u32, y: u32) -> (u8, u8, u8) {
+        let i = ((y * w + x) * 4) as usize;
+        (s[i + 2], s[i + 1], s[i])
+    }
+
+    fn clipped(radius: &str, bw: u32, bh: u32, w: u32, h: u32) -> Vec<u8> {
+        render(
+            &format!(
+                r#"<div style="width:{bw}px;height:{bh}px;border-radius:{radius};overflow:hidden"><div style="width:{bw}px;height:{bh}px;background:#0000ff"></div></div>"#
+            ),
+            w,
+            h,
+        )
+    }
+
+    /// THE avatar idiom: `border-radius: 50%; overflow: hidden` on 120x80 clips the child to the 60x40-corner ellipse. A
+    /// circular clip (the % against min(w, h) = 40) keeps (30,3) blue (38.3 px from its corner centre): that pixel is armed.
+    #[test]
+    fn border_radius_elliptical_clip_avatar() {
+        let (w, h) = (200, 120);
+        let s = clipped("50%", 120, 80, w, h);
+        for (x, y) in [(30, 3), (89, 3), (30, 76), (89, 76), (0, 0), (119, 79)] {
+            assert_eq!(px(&s, w, x, y), WHITE, "({x},{y}) is outside the ellipse: the clip returns the backdrop");
+        }
+        for (x, y) in [(1, 40), (118, 40), (60, 1), (60, 78), (60, 40)] {
+            assert_eq!(px(&s, w, x, y), BLUE, "({x},{y}) is inside the ellipse: the child shows");
+        }
+    }
+
+    /// `50px / 10px` on 200x100: the clip corner is 50 wide and 10 tall.
+    #[test]
+    fn border_radius_elliptical_clip_slash() {
+        let (w, h) = (220, 120);
+        let s = clipped("50px / 10px", 200, 100, w, h);
+        assert_eq!(px(&s, w, 2, 2), WHITE, "(2,2) outside the 50x10 corner");
+        for (x, y) in [(20, 5), (100, 1), (179, 94)] {
+            assert_eq!(px(&s, w, x, y), BLUE, "({x},{y}) inside the clip");
+        }
+    }
+
+    /// An outer shadow of a 50% 120x80 box offset (20, 20) is the ellipse moved: (110,97) lies outside the shadow's
+    /// bottom-right 60x40 corner ellipse (0.25 + 0.86 > 1) but inside a 40px circle corner (armed), and outside the box.
+    #[test]
+    fn border_radius_elliptical_clip_outer_shadow() {
+        let (w, h) = (200, 140);
+        let s = render(r#"<div style="width:120px;height:80px;border-radius:50%;box-shadow:20px 20px 0 #000000"></div>"#, w, h);
+        assert_eq!(px(&s, w, 110, 97), WHITE, "the shadow's corner follows the ellipse");
+        for (x, y) in [(130, 60), (80, 99)] {
+            assert_eq!(px(&s, w, x, y), BLACK, "({x},{y}) is in the shadow, outside the box");
+        }
+    }
+
+    /// An inset shadow (spread 10) of a 50% 120x80 box shades only inside the elliptical padding box: (30,3) is outside it
+    /// (a circular padding box shades it black: armed), (60,5) and (22,15) are between the ellipse and its 50x30 shrink.
+    #[test]
+    fn border_radius_elliptical_clip_inset_shadow() {
+        let (w, h) = (200, 120);
+        let s = render(r#"<div style="width:120px;height:80px;border-radius:50%;box-shadow:inset 0 0 0 10px #000000"></div>"#, w, h);
+        assert_eq!(px(&s, w, 30, 3), WHITE, "(30,3) is outside the elliptical padding box");
+        for (x, y) in [(60, 5), (22, 15)] {
+            assert_eq!(px(&s, w, x, y), BLACK, "({x},{y}) is in the inset band");
+        }
+        assert_eq!(px(&s, w, 60, 40), WHITE, "the centre is unshaded");
+    }
+
+    /// A gradient layer on a 50% 120x80 box is covered by the ellipse: (30,3) stays white (a circular cover paints it: armed).
+    #[test]
+    fn border_radius_elliptical_clip_gradient() {
+        let (w, h) = (200, 120);
+        let s = render(r#"<div style="width:120px;height:80px;border-radius:50%;background:linear-gradient(#0000ff, #0000ff)"></div>"#, w, h);
+        assert_eq!(px(&s, w, 30, 3), WHITE, "(30,3) is outside the ellipse");
+        for (x, y) in [(60, 40), (1, 40)] {
+            assert_eq!(px(&s, w, x, y), BLUE, "({x},{y}) inside the ellipse");
+        }
+    }
+
+    /// A px radius takes the old road: the clip, both shadows and the gradient cover of `10px` and `10px / 10px` are the
+    /// same surface byte for byte.
+    #[test]
+    fn border_radius_elliptical_clip_px_identical() {
+        let (w, h) = (160, 110);
+        let page = |r: &str| {
+            render(
+                &format!(
+                    r#"<div style="width:100px;height:60px;border:3px solid #ff0000;border-radius:{r};overflow:hidden;box-shadow:8px 8px 0 #000000, inset 0 0 0 4px #00ff00;background:linear-gradient(#ffff00, #00ffff)"><div style="width:100px;height:60px;background:#0000ff"></div></div>"#
+                ),
+                w,
+                h,
+            )
+        };
+        let (a, b) = (page("10px"), page("10px / 10px"));
+        assert_eq!(px(&a, w, 0, 0), WHITE, "the corner is rounded");
+        assert!(a == b, "10px and 10px / 10px paint identically");
     }
 }

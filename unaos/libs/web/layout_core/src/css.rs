@@ -1158,49 +1158,7 @@ pub fn apply_declaration<H: Host>(prop: &str, value: &str, style: &mut Specified
         // descendant block, not just this box's own flex children. The
         // paint field carries it down (see layout::remeasure); the justify
         // here is the immediate effect on this box's own row.
-        "text-justify" => { if let Some(c) = text_justify_code::<H>(value) { style.paint.text_justify = Some(c); } } "text-align-last" => { if let Some(c) = text_align_last_code::<H>(value) { style.paint.text_align_last = Some(c); } } "text-align" => match value { // AETHERTEXTALIGNLAST (SR1062): text-align-last parses through text_align_last_code
-            "center" => {
-                style.justify = Some(taffy::style::JustifyContent::CENTER);
-                style.paint.text_align = Some(1);
-            }
-            // AETHERCENTERLAYOUT (SR421): -webkit-center (5) / -webkit-right (6) also place narrow block children
-            // (tree.rs `place_narrow_blocks`); the inline formatter reads them as center / right.
-            "-webkit-center" | "-moz-center" => {
-                style.justify = Some(taffy::style::JustifyContent::CENTER);
-                style.paint.text_align = Some(5);
-            }
-            "-webkit-right" | "-moz-right" => {
-                style.justify = Some(taffy::style::JustifyContent::END);
-                style.paint.text_align = Some(6);
-            }
-            // AETHERTEXTALIGNCODES (SR724): -webkit-left (7, Blink's align=left) is the physical left: blocks stay left in rtl.
-            "-webkit-left" | "-moz-left" => {
-                style.justify = Some(taffy::style::JustifyContent::START);
-                style.paint.text_align = Some(7);
-            }
-            // codes: 0 start, 1 center, 2 right, 3 end, 4 left, 5 -webkit-center, 6 -webkit-right, 7 -webkit-left, 8 justify — start/end
-            // resolve against `direction` (css-text-3 §6.1) where lines are placed (layout::inline).
-            "right" => {
-                style.justify = Some(taffy::style::JustifyContent::END);
-                style.paint.text_align = Some(2);
-            }
-            "end" => {
-                style.justify = Some(taffy::style::JustifyContent::END);
-                style.paint.text_align = Some(3);
-            }
-            "left" => {
-                style.justify = Some(taffy::style::JustifyContent::START);
-                style.paint.text_align = Some(4);
-            }
-            "justify" => { style.justify = Some(taffy::style::JustifyContent::START); style.paint.text_align = Some(8); } "start" => { // AETHERTEXTALIGNJUSTIFY (SR1057): justify is its own code 8 (inline::justify_line)
-                style.justify = Some(taffy::style::JustifyContent::START);
-                style.paint.text_align = Some(0);
-            }
-            // css-text-4 §6.1: match-parent is the parent's value — inheritance, which an unspecified
-            // text-align already is (the parent's start/end against ITS direction is the nuance left).
-            "inherit" | "initial" | "unset" | "revert" | "match-parent" | "-webkit-match-parent" => {}
-            other => H::record_css(&format!("text-align:{}", other)),
-        },
+        "text-justify" => { if let Some(c) = text_justify_code::<H>(value) { style.paint.text_justify = Some(c); } } "text-align-last" => { if let Some(c) = text_align_last_code::<H>(value) { style.paint.text_align_last = Some(c); } } "text-align" | "text-align-all" => text_align_apply::<H>(prop, value, style), // AETHERTEXTALIGNLAST (SR1062): text-align-last parses through text_align_last_code; AETHERTEXTALIGNALL (SR1185): text-align and its css-text-4 longhand text-align-all share ONE table (text_align_code)
         "justify-content" => match align_word::<H>(value) {
             "center" => style.justify = Some(taffy::style::JustifyContent::CENTER),
             "flex-end" | "end" => style.justify = Some(taffy::style::JustifyContent::END),
@@ -1706,7 +1664,7 @@ pub fn apply_declaration<H: Host>(prop: &str, value: &str, style: &mut Specified
         // AETHERRADIUSCALC (SR416): a radius may be a math function (css-values-4 §10): the components and the `/` are
         // split at paren depth 0, so `calc(10px + 10px)` or `calc(20px / 2)` is one radius, not a dropped declaration.
         "border-radius" => {
-            let horiz = split_top_level_slash(value).0;
+            let (horiz, vert) = split_top_level_slash(value);
             let parts: Option<Vec<f32>> = split_top_level(horiz).into_iter().map(|v| parse_radius(v, cx)).collect();
             if let Some(p) = parts {
                 let r = match p.as_slice() {
@@ -1716,7 +1674,7 @@ pub fn apply_declaration<H: Host>(prop: &str, value: &str, style: &mut Specified
                     [a, b, c, d] => [*a, *b, *c, *d],
                     _ => return font_rel_undo(&mut style.paint, prop, &fr),
                 };
-                style.paint.radius = Some(r);
+                match radius_v_list(&r, vert, cx) { Some(v) => { style.paint.radius = Some(r); style.paint.radius_v = v; } None => font_rel_undo(&mut style.paint, prop, &fr) }
             } else { font_rel_undo(&mut style.paint, prop, &fr); }
         }
         "border-top-left-radius" | "border-top-right-radius"
@@ -1730,7 +1688,7 @@ pub fn apply_declaration<H: Host>(prop: &str, value: &str, style: &mut Specified
                 };
                 let mut r = style.paint.radius.unwrap_or([0.0; 4]);
                 r[i] = v;
-                style.paint.radius = Some(r);
+                style.paint.radius = Some(r); style.paint.radius_v = radius_v_corner(style.paint.radius_v, &r, i, value, cx);
             }
         }
         // A11YFACE (SR124): css-ui-4 §4 — the outline is its own paint (outside the border box, no space), never
@@ -2494,7 +2452,7 @@ pub fn merge_paint<H: Host>(dst: &mut PaintStyle<H>, src: &PaintStyle<H>) {
     macro_rules! clone {
         ($($f:ident),* $(,)?) => { $( if src.$f.is_some() { dst.$f = src.$f.clone(); } )* };
     }
-    merge_border_pending(dst, src); merge_border_alpha(dst, src); if src.color.is_some() { dst.color_alpha = src.color_alpha; } if src.decoration_color.is_some() { dst.deco_alpha = src.deco_alpha; } copy!(
+    merge_border_pending(dst, src); merge_border_alpha(dst, src); if src.radius.is_some() { dst.radius_v = src.radius_v; } if src.color.is_some() { dst.color_alpha = src.color_alpha; } if src.decoration_color.is_some() { dst.deco_alpha = src.deco_alpha; } copy!(
         background, color, font_size, weight, border, line_height, hidden, clip, underline,
         nowrap, family, italic, text_transform, border_width, bg_repeat, text_hidden,
         mask_repeat, text_align, text_align_last, text_justify, object_fit, flex_container, border_style, radius,
@@ -4045,7 +4003,7 @@ pub const ALL_LONGHANDS: &[&str] = &[
     "writing-mode", "text-combine-upright", "text-orientation",
     "column-count", "column-width", "column-fill", "column-rule-width", "column-rule-style", "column-rule-color", "column-span", "box-decoration-break",
     "filter", "backdrop-filter", "break-before", "break-after", "break-inside",
-    "vertical-align", "clear", "float", "text-indent", "text-align", "text-align-last", "text-justify", "justify-content", "align-items", "align-content", "align-self", "justify-items", "justify-self", // SR1068 SR1088
+    "vertical-align", "clear", "float", "text-indent", "text-align", "text-align-all", "text-align-last", "text-justify", "justify-content", "align-items", "align-content", "align-self", "justify-items", "justify-self", // SR1068 SR1088
     "background-color", "background-image", "background-size", "background-position", "background-repeat", "box-shadow",
     "color", "font-family", "font-stretch", "font-synthesis-weight", "font-synthesis-style", "font-synthesis-small-caps", "font-variant-caps", "font-size", "font-weight", "font-style", "line-height",
     "word-spacing", "letter-spacing", "text-shadow", "visibility", "opacity",
@@ -5356,3 +5314,86 @@ pub fn text_justify_word(code: u8) -> &'static str {
 /// bit and [`erase_reverted`] erases underline / line_through / overline to None, here and over an earlier rule in
 /// `merge_specified`. `inherit` writes `INHERIT_BOX_DECO_LINE` instead (SR1189: the parent's computed set at tree build).
 pub const REVERT_DECO_LINE: u32 = 1 << 14;
+
+// ---- AETHERTEXTALIGNALL (LEDGER SR1185): css-text-4 §6.1 text-align-all and justify-all through ONE text-align table (named tail block) ----
+
+/// AETHERTEXTALIGNALL (SR1185): the `text-align` keyword table, extracted verbatim from the arm so its css-text-4 §6.1
+/// longhand `text-align-all` writes the SAME code into the SAME store. Codes: 0 start, 1 center, 2 right, 3 end, 4 left,
+/// 5 -webkit-center, 6 -webkit-right, 7 -webkit-left, 8 justify — start/end resolve against `direction` (css-text-3 §6.1)
+/// where lines are placed (layout::inline). AETHERCENTERLAYOUT (SR421): -webkit-center (5) / -webkit-right (6) also place
+/// narrow block children (tree.rs `place_narrow_blocks`); the inline formatter reads them as center / right.
+/// AETHERTEXTALIGNCODES (SR724): -webkit-left (7, Blink's align=left) is the physical left: blocks stay left in rtl.
+/// AETHERTEXTALIGNJUSTIFY (SR1057): justify is its own code 8 (inline::justify_line). The legacy -webkit-* / -moz-* words
+/// and -webkit-match-parent are `text-align` spellings only: under `text-align-all` they are recorded and dropped.
+/// css-text-4 §6.1: match-parent is the parent's value — inheritance, which an unspecified text-align already is (the
+/// parent's start/end against ITS direction is the nuance left: AETHER-TEXT-ALIGN-MATCH-PARENT owed). The CSS-wide
+/// words leave the field unspecified; anything else records `<prop>:<value>` (`text-align:<v>` exactly as before).
+fn text_align_code<H: Host>(prop: &str, value: &str) -> Option<u8> {
+    let legacy = prop == "text-align";
+    match value {
+        "start" => Some(0),
+        "center" => Some(1),
+        "right" => Some(2),
+        "end" => Some(3),
+        "left" => Some(4),
+        "-webkit-center" | "-moz-center" if legacy => Some(5),
+        "-webkit-right" | "-moz-right" if legacy => Some(6),
+        "-webkit-left" | "-moz-left" if legacy => Some(7),
+        "justify" => Some(8),
+        "inherit" | "initial" | "unset" | "revert" | "match-parent" => None,
+        "-webkit-match-parent" if legacy => None,
+        other => {
+            H::record_css(&format!("{}:{}", prop, other));
+            None
+        }
+    }
+}
+
+/// AETHERTEXTALIGNALL (SR1185): the `text-align` / `text-align-all` arm. A code writes the box's own row justify (1 / 5
+/// center, 2 / 3 / 6 end, else start: the arm's mapping before the extraction) and the inherited `paint.text_align`.
+/// `text-align` does NOT reset `text-align-last` (Chromium ships no text-align-all and keeps text-align-last: pinned).
+/// `text-align: justify-all` (the shorthand only) is justify plus `text_align_last` 8, the code SR1062's
+/// `last_line_align` stretches; built without a live Chromium check (Chromium does not list justify-all).
+fn text_align_apply<H: Host>(prop: &str, value: &str, style: &mut SpecifiedStyle<H>) {
+    let all = prop == "text-align" && value == "justify-all";
+    let Some(code) = text_align_code::<H>(prop, if all { "justify" } else { value }) else {
+        return;
+    };
+    style.justify = Some(match code {
+        1 | 5 => taffy::style::JustifyContent::CENTER,
+        2 | 3 | 6 => taffy::style::JustifyContent::END,
+        _ => taffy::style::JustifyContent::START,
+    });
+    style.paint.text_align = Some(code);
+    if all {
+        style.paint.text_align_last = Some(8);
+    }
+}
+
+// ---- AETHERBORDERRADIUSELLIPTICALPAINT (LEDGER SR1195): the vertical radii (named tail block) ----
+/// css-backgrounds-3 §5.1: the vertical radii of `border-radius: h{1,4} [ / v{1,4} ]`. Outer None: an invalid `/` list (the
+/// declaration drops). Inner None: every corner circular and px only (`radius_v == radius`, the painter's old road).
+fn radius_v_list(h: &[f32; 4], vert: Option<&str>, cx: &ParseCx) -> Option<Option<[f32; 4]>> {
+    let Some(vert) = vert else { return Some(radius_v_norm(h, *h)) };
+    let p: Vec<f32> = split_top_level(vert).into_iter().map(|v| parse_radius(v, cx)).collect::<Option<_>>()?;
+    let v = match p.as_slice() {
+        [a] => [*a; 4],
+        [a, b] => [*a, *b, *a, *b],
+        [a, b, c] => [*a, *b, *c, *b],
+        [a, b, c, d] => [*a, *b, *c, *d],
+        _ => return None,
+    };
+    Some(radius_v_norm(h, v))
+}
+
+/// A corner longhand `h [v]`: its vertical radius is the second component, else the first; the other corners keep theirs.
+fn radius_v_corner(prior: Option<[f32; 4]>, r: &[f32; 4], i: usize, value: &str, cx: &ParseCx) -> Option<[f32; 4]> {
+    let mut v = prior.unwrap_or(*r);
+    v[i] = split_top_level(value).get(1).and_then(|s| parse_radius(s, cx)).unwrap_or(r[i]);
+    radius_v_norm(r, v)
+}
+
+/// None when the vertical radii equal the horizontal ones and none is a percentage (a % resolves per axis, so it rides Some).
+fn radius_v_norm(h: &[f32; 4], v: [f32; 4]) -> Option<[f32; 4]> {
+    if v == *h && h.iter().all(|&a| a >= 0.0) { None } else { Some(v) }
+}
