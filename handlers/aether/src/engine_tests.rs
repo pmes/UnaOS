@@ -15942,6 +15942,126 @@ hello!</pre>
         assert_ne!(before, after, "the wheel moved #sub");
         assert_eq!(imgalt_rect(&mut e, "sub").1, after, "#sub top after the wheel, same DOM version");
     }
+
+    // ---- AETHERJSREALMSTORESREST (LEDGER SR1214): the rest of the realm stores follow the engine running script (named tail block) ----
+
+    /// AETHERJSREALMSTORESREST (SR1214): F's host roots shifted past E's (eight listeners), so an index of one VM never
+    /// names the same object in the other.
+    const JS_REALM_REST_PAD: &str = "for (let i = 0; i < 8; i++) document.body.addEventListener('pad' + i, () => {}); 'ok'";
+
+    /// AETHERJSREALMSTORESREST (SR1214): E observes its body; F is built and mutates its own body: E's observer does not
+    /// fire for it and still fires for E's mutation; then F observes its own: each mutation reaches only its own engine's
+    /// observer (armed: F's build reset the one observer store, E's observer was gone: 0).
+    #[test]
+    fn js_realm_rest_mutation_observer_armed() {
+        const APPEND: &str = "document.body.appendChild(document.createElement('i')); 'ok'";
+        let mut e = thread_state_engine("");
+        js_page_eval(&mut e, "window.__n = 0; new MutationObserver(r => { __n += r.length }).observe(document.body, { childList: true }); 'ok'");
+        let mut f = thread_state_engine("");
+        js_page_eval(&mut f, APPEND);
+        js_page_eval(&mut e, APPEND);
+        assert_eq!(js_page_eval(&mut e, "String(__n)"), "1", "E's observer saw E's mutation, not F's (armed: 0)");
+        js_page_eval(&mut f, JS_REALM_REST_PAD);
+        js_page_eval(&mut f, "window.__m = 0; new MutationObserver(r => { __m += r.length }).observe(document.body, { childList: true }); 'ok'");
+        js_page_eval(&mut f, APPEND);
+        js_page_eval(&mut e, APPEND);
+        assert_eq!(js_page_eval(&mut e, "String(__n)"), "2", "E's observer: E's two mutations");
+        assert_eq!(js_page_eval(&mut f, "String(__m)"), "1", "F's observer: F's one mutation after it observed");
+    }
+
+    /// AETHERJSREALMSTORESREST (SR1214): E defines `x-a`; F is built: F does not see E's definition and E still does; F
+    /// defines its own: E's `createElement('x-a')` is still E's class (armed: F's build reset the one registry: undefined).
+    #[test]
+    fn js_realm_rest_custom_element_armed() {
+        const CHECK: &str = "[typeof customElements.get('x-a'), document.createElement('x-a').who, document.createElement('x-a') instanceof (customElements.get('x-a') || Object)].join()";
+        let mut e = thread_state_engine("");
+        js_page_eval(&mut e, "customElements.define('x-a', class extends HTMLElement { get who() { return 'E' } }); 'ok'");
+        let mut f = thread_state_engine("");
+        assert_eq!(js_page_eval(&mut f, "String(customElements.get('x-a'))"), "undefined", "F does not see E's definition");
+        assert_eq!(js_page_eval(&mut e, CHECK), "function,E,true", "E's definition survives F's build (armed: undefined)");
+        js_page_eval(&mut f, JS_REALM_REST_PAD);
+        js_page_eval(&mut f, "customElements.define('x-a', class extends HTMLElement { get who() { return 'F' } }); 'ok'");
+        assert_eq!(js_page_eval(&mut e, CHECK), "function,E,true", "E's definition, not F's");
+        assert_eq!(js_page_eval(&mut f, CHECK), "function,F,true", "F's definition");
+    }
+
+    /// AETHERJSREALMSTORESREST (SR1214): a same-origin fetch E started before F was built settles in E, and one in flight
+    /// while F is dropped settles in E too (armed: F's build cancelled E's operation and drained its channel; the promise
+    /// never settled).
+    #[test]
+    fn js_realm_rest_fetch_completes_into_own_engine() {
+        use std::io::{BufRead, Write};
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for c in l.incoming() {
+                let Ok(mut c) = c else { break };
+                let mut rd = std::io::BufReader::new(c.try_clone().unwrap());
+                let mut line = String::new();
+                while rd.read_line(&mut line).is_ok_and(|n| n > 2) {
+                    line.clear();
+                }
+                let _ = c.write_all(b"HTTP/1.1 200 OK\r\nAccess-Control-Allow-Origin: *\r\nContent-Type: text/plain\r\nContent-Length: 1\r\nConnection: close\r\n\r\nE");
+            }
+        });
+        let start = |e: &mut crate::AetherEngine, tag: &str| {
+            js_page_eval(e, &format!("document.title = ''; fetch('/{tag}').then(r => r.text()).then(t => {{ document.title = t + '{tag}' }}, x => {{ document.title = 'err:' + x }}); 'ok'"));
+        };
+        let settle = |e: &mut crate::AetherEngine| {
+            for _ in 0..300 {
+                e.tick();
+                if !js_page_eval(e, "document.title").is_empty() {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            js_page_eval(e, "document.title")
+        };
+        let mut e = crate::AetherEngine::new();
+        e.handle_event(crate::api::events::Event::Resize(400, 300));
+        e.load_html_styled(&format!("http://127.0.0.1:{port}/page"), &thread_state_body(""), &[], true);
+        e.tick();
+        start(&mut e, "1");
+        let mut f = thread_state_engine("");
+        js_page_eval(&mut f, "document.title = 'F'; 'ok'");
+        assert_eq!(settle(&mut e), "E1", "E's fetch settled in E after F was built (armed: never settled)");
+        assert_eq!(js_page_eval(&mut f, "document.title"), "F", "F's title untouched");
+        start(&mut e, "2");
+        drop(f);
+        assert_eq!(settle(&mut e), "E2", "E's fetch in flight while F was dropped settled in E");
+    }
+
+    /// AETHERJSREALMSTORESREST (SR1214): E's modal dialog and fullscreen element stay E's after F is built and shows its
+    /// own dialog (armed: F's build reset the top-layer mirror and the fullscreen element).
+    #[test]
+    fn js_realm_rest_dialog_fullscreen_stay() {
+        const CHECK: &str = "[document.fullscreenElement ? document.fullscreenElement.id : 'none', document.getElementById('d').matches(':modal')].join()";
+        let mut e = thread_state_engine("");
+        js_page_eval(&mut e, "document.body.insertAdjacentHTML('beforeend', '<dialog id=d>e</dialog>'); document.getElementById('d').showModal(); 'ok'");
+        {
+            let _s = crate::js::scope(&e.js_engine);
+            crate::js::activation::note();
+        }
+        js_page_eval(&mut e, "document.getElementById('b').requestFullscreen(); 'ok'");
+        assert_eq!(js_page_eval(&mut e, CHECK), "b,true", "E alone");
+        let mut f = thread_state_engine("");
+        js_page_eval(&mut f, "document.body.insertAdjacentHTML('beforeend', '<p></p><p></p><dialog id=d>f</dialog>'); document.getElementById('d').showModal(); 'ok'");
+        assert_eq!(js_page_eval(&mut e, CHECK), "b,true", "E's fullscreen element and modal dialog (armed: none,false)");
+        assert_eq!(js_page_eval(&mut f, CHECK), "none,true", "F's own modal dialog, no fullscreen element");
+    }
+
+    /// AETHERJSREALMSTORESREST (SR1214): one engine never swaps with the moved stores in use (observer, registry, fetch,
+    /// dialog, tick, frame).
+    #[test]
+    fn js_realm_rest_single_engine_zero_swaps() {
+        let mut e = thread_state_engine("");
+        let s0 = crate::js::page_swaps();
+        js_page_eval(&mut e, "window.__n = 0; new MutationObserver(r => { __n += r.length }).observe(document.body, { childList: true }); customElements.define('x-a', class extends HTMLElement {}); document.body.appendChild(document.createElement('x-a')); document.body.insertAdjacentHTML('beforeend', '<dialog id=d>e</dialog>'); document.getElementById('d').showModal(); fetch('data:text/plain,z'); 'ok'");
+        e.tick();
+        e.render_frame();
+        assert_eq!(js_page_eval(&mut e, "String(__n)"), "2", "the observer saw both appends");
+        assert_eq!(crate::js::page_swaps(), s0, "a single engine never swaps");
+    }
 }
 
 // ---- AETHEROUTLINESTICKYHELD (LEDGER SR1174): the outline, the focus ring, the scrollbar press and the wheel chain at the painted place of a box inside a stuck sticky box (named tail block) ----

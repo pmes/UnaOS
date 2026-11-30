@@ -1183,6 +1183,18 @@ struct Realm {
     indeterminate: HashSet<usize>,
     ranges: Vec<range::Live>,
     iters: Vec<traversal::Iter>,
+    mutation_state: crate::dom::mutation::State, // AETHERJSREALMSTORESREST (SR1214): the rest of the stores, one line per store file
+    ce_registry: crate::dom::custom::Registry,
+    net: net::NetState,
+    parser: Option<Box<loader::ParserCtx>>, scripts: HashMap<usize, loader::ScriptRec>, opened: HashMap<usize, String>, external_async_running: u32, parsed_upto: usize,
+    armed: usize, idle: (u32, Vec<(u32, Option<u64>)>),
+    cascaded: Option<(u64, HashMap<html_core::NodeId, cssom::Block>)>, flushed: Option<cssom::Flushed>,
+    tracked: u32, top: Vec<(usize, u8)>,
+    fullscreen: Option<usize>,
+    pointer_pending: HashMap<i32, usize>, pointer_current: HashMap<i32, usize>, buttons: u16, prevent_mouse: bool,
+    activation_last: Option<f64>, activation_sticky: bool, activation_history: bool,
+    surfaces: HashMap<u32, crate::canvas::context::Canvas2D>, canvas_elements: HashMap<usize, u32>, gl: HashMap<u32, crate::canvas::GlSurface>,
+    import_map: importmap::ImportMap, resolved: Vec<(String, String, Option<String>)>,
 }
 
 /// Exchanges every realm store's thread-local with `r` (one line per store file).
@@ -1193,15 +1205,27 @@ fn realm_swap(r: &mut Realm) {
     controls::realm_swap(r);
     range::realm_swap(r);
     traversal::realm_swap(r);
+    crate::dom::mutation::realm_swap(&mut r.mutation_state);
+    crate::dom::custom::realm_swap(&mut r.ce_registry);
+    net::realm_swap(r);
+    loader::realm_swap(r);
+    crate::event_loop::realm_swap(&mut r.armed, &mut r.idle);
+    cssom::realm_swap(r);
+    toplayer::realm_swap(r);
+    fullscreen::realm_swap(r);
+    pointer::realm_swap(r);
+    activation::realm_swap(r);
+    crate::canvas::realm_swap(&mut r.surfaces, &mut r.canvas_elements, &mut r.gl);
+    importmap::realm_swap(r);
 }
 
 /// A `RefCell` store's value and `v`, exchanged.
-fn swap_ref<T: 'static>(k: &'static std::thread::LocalKey<RefCell<T>>, v: &mut T) {
+pub(crate) fn swap_ref<T: 'static>(k: &'static std::thread::LocalKey<RefCell<T>>, v: &mut T) {
     k.with(|c| std::mem::swap(&mut *c.borrow_mut(), v));
 }
 
 /// A `Cell` store's value and `v`, exchanged.
-fn swap_cell<T: Default + 'static>(k: &'static std::thread::LocalKey<Cell<T>>, v: &mut T) {
+pub(crate) fn swap_cell<T: Default + 'static>(k: &'static std::thread::LocalKey<Cell<T>>, v: &mut T) {
     k.with(|c| {
         let cur = c.take();
         c.set(std::mem::replace(v, cur));

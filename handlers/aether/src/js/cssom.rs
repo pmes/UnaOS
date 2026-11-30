@@ -940,7 +940,7 @@ fn current_sheets() -> Vec<String> {
     sheets
 }
 
-struct Flushed {
+pub(super) struct Flushed {
     version: u64,
     tree: crate::layout::LayoutTree,
     report: HashMap<NodeId, [String; crate::css::REPORT_COLS]>,
@@ -3545,3 +3545,6 @@ fn flushed_live_scroll(f: &mut Flushed) {
         f.tree.scroll.insert(t, o);
     }
 }
+
+// ---- AETHERJSREALMSTORESREST (LEDGER SR1214): the cascaded-declarations and flushed-layout caches follow the engine running script (named tail block) ----
+pub(super) fn realm_swap(r: &mut super::Realm) { super::swap_ref(&FLUSHED, &mut r.flushed); super::swap_ref(&CASCADED, &mut r.cascaded); }
