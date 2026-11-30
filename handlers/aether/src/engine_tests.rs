@@ -15855,6 +15855,93 @@ hello!</pre>
         assert_eq!(scroll_event_wheel_eval(&mut e, "String(wh)"), "1", "one wheel per scroll action");
         assert_eq!(e.scroll_y, 120.0);
     }
+
+    // ---- AETHERCSSOMBOUNDINGSTICKYNESTED (LEDGER SR1173): a sticky box nested in a stuck sticky box reads its painted place in every CSSOM road (named tail block) ----
+
+    /// AETHERCSSOMBOUNDINGSTICKYNESTED (SR1173): `#sub`'s (getBoundingClientRect().top, offsetTop) on SR1167's fixture.
+    fn bounding_sticky_nested_reads(e: &mut crate::AetherEngine) -> (f64, f64) {
+        (imgalt_rect(e, "sub").1, js_num(e, "document.getElementById('sub').offsetTop"))
+    }
+
+    /// AETHERCSSOMBOUNDINGSTICKYNESTED (SR1173): scrolled 300 and 450, `#sub` holds 40px under the stuck section: its
+    /// getBoundingClientRect().top is its painted row 40 (armed: 20, the outermost root's hold only).
+    #[test]
+    fn bounding_sticky_nested_page_rect_at_painted_row() {
+        for sc in [300.0, 450.0] {
+            let mut e = sticky_outer_hold_page(0, sc);
+            assert_eq!(sticky_outer_hold_row(&e, (255, 0, 0)), Some(40), "#sub painted at 40 at scroll {sc}");
+            assert_eq!(imgalt_rect(&mut e, "sub").1, 40.0, "#sub getBoundingClientRect().top at scroll {sc}");
+            assert_eq!(imgalt_rect(&mut e, "sub").3, 20.0, "a hold moves, it does not resize");
+        }
+    }
+
+    /// AETHERCSSOMBOUNDINGSTICKYNESTED (SR1173): scrolled 300, elementFromPoint finds `#sub` at three points of its painted
+    /// rows and agrees with the shell hit test (armed: `#sec`); the link inside the section still reads row 0 (pin).
+    #[test]
+    fn bounding_sticky_nested_from_point_agrees_with_shell() {
+        let mut e = sticky_outer_hold_page(0, 300.0);
+        for y in [45.0, 50.0, 55.0] {
+            assert_eq!(hit_sticky_origin_id(&e, 10.0, y), "sub", "shell hit test at {y}");
+            assert_eq!(bounding_sticky_from_point(&mut e, 10.0, y), "sub", "elementFromPoint at {y}");
+        }
+        assert_eq!(bounding_sticky_from_point(&mut e, 10.0, 5.0), "lk", "the link in the stuck section");
+        assert_eq!(imgalt_rect(&mut e, "lk").1, 0.0, "the link's getBoundingClientRect().top");
+    }
+
+    /// AETHERCSSOMBOUNDINGSTICKYNESTED (SR1173): SR1149's rule (held element − held offsetParent): scrolled 300, `#sub` sits
+    /// 40 under the held section (armed: 20); with `#sub` 120 into it, riding, 120 (pin).
+    #[test]
+    fn bounding_sticky_nested_offset_top_held() {
+        let mut e = sticky_outer_hold_page(0, 300.0);
+        assert_eq!(bounding_sticky_nested_reads(&mut e).1, 40.0, "#sub.offsetTop under the held section");
+        let mut e = sticky_outer_hold_page(100, 300.0);
+        assert_eq!(bounding_sticky_nested_reads(&mut e), (120.0, 120.0), "#sub rides with the section");
+    }
+
+    /// AETHERCSSOMBOUNDINGSTICKYNESTED (SR1173): unchanged reads — unscrolled, and `#sub` riding inside the stuck section.
+    #[test]
+    fn bounding_sticky_nested_single_level_unchanged() {
+        let mut e = sticky_outer_hold_page(0, 0.0);
+        assert_eq!(bounding_sticky_nested_reads(&mut e), (120.0, 20.0), "unscrolled");
+        assert_eq!(imgalt_rect(&mut e, "lk").1, 100.0, "the link unscrolled");
+        let mut e = sticky_outer_hold_page(100, 300.0);
+        assert_eq!(sticky_outer_hold_row(&e, (255, 0, 0)), Some(120), "#sub painted riding");
+        assert_eq!(bounding_sticky_from_point(&mut e, 10.0, 125.0), "sub", "elementFromPoint riding");
+    }
+
+    /// AETHERCSSOMBOUNDINGSTICKYNESTED (SR1173): in the panel wheeled 100 and 300 the section holds at the panel's top (50)
+    /// and `#sub` at 90: getBoundingClientRect, elementFromPoint (== the shell) and offsetTop read the painted place (armed:
+    /// the flush tree had no panel offset, so no hold at all: `#sub` 0 / -300, `#lk` -20, elementFromPoint `#sec` / none).
+    #[test]
+    fn bounding_sticky_nested_panel_reads_painted_place() {
+        for dy in [100.0, 300.0] {
+            let mut e = sticky_outer_hold_panel(0, dy);
+            assert_eq!(sticky_outer_hold_row(&e, (255, 0, 0)), Some(90), "#sub painted at wheel {dy}");
+            assert_eq!(bounding_sticky_nested_reads(&mut e), (90.0, 40.0), "#sub top / offsetTop at wheel {dy}");
+            assert_eq!(imgalt_rect(&mut e, "lk").1, 50.0, "#lk at the panel top at wheel {dy}");
+            for y in [95.0, 100.0, 105.0] {
+                assert_eq!(hit_sticky_origin_id(&e, 10.0, y), "sub", "shell at {y}, wheel {dy}");
+                assert_eq!(bounding_sticky_from_point(&mut e, 10.0, y), "sub", "elementFromPoint at {y}, wheel {dy}");
+            }
+        }
+        let mut e = sticky_outer_hold_panel(100, 300.0);
+        assert_eq!(sticky_outer_hold_row(&e, (255, 0, 0)), Some(170), "#sub rides with the held section");
+        assert_eq!(imgalt_rect(&mut e, "sub").1, 170.0, "#sub top riding in the panel");
+    }
+
+    /// AETHERCSSOMBOUNDINGSTICKYNESTED (SR1173): a panel wheel between two reads with no DOM change (the cache is kept) is
+    /// seen: the flush tree's scroll map is refreshed per read.
+    #[test]
+    fn bounding_sticky_nested_panel_wheel_between_reads() {
+        let mut e = sticky_outer_hold_panel(100, 0.0);
+        let before = sticky_outer_hold_row(&e, (255, 0, 0)).expect("#sub painted") as f64;
+        assert_eq!(imgalt_rect(&mut e, "sub").1, before, "#sub top before the wheel");
+        sticky_nested_scroller_wheel(&mut e, 100.0);
+        e.tick();
+        let after = sticky_outer_hold_row(&e, (255, 0, 0)).expect("#sub painted") as f64;
+        assert_ne!(before, after, "the wheel moved #sub");
+        assert_eq!(imgalt_rect(&mut e, "sub").1, after, "#sub top after the wheel, same DOM version");
+    }
 }
 
 // ---- AETHEROUTLINESTICKYHELD (LEDGER SR1174): the outline, the focus ring, the scrollbar press and the wheel chain at the painted place of a box inside a stuck sticky box (named tail block) ----

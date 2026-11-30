@@ -14,7 +14,7 @@ python3 -I $W/ledgerdedup.py && git add docs/dev/LEDGER.md 2>/dev/null
 if [ -f $W/arcs/$n ] && git status --short | grep -q '^UU'; then   # AUTOCOMPOSE (seat, 2026-11-30): HEAD's row + the arc's own span; HEAD's file + the arc's own diff
   read -r abase aarc < $W/arcs/$n
   if git status --short | grep -q '^UU docs/dev/blueprint/handlers.md'; then
-    python3 -I $W/rowarc.py "$abase" "$aarc" > $W/$n-auto.log 2>&1 && [ "$(wc -l < docs/dev/blueprint/handlers.md)" = 119 ] && python3 -c "import sys;l=open('docs/dev/blueprint/handlers.md').read().split(chr(10))[89];sys.exit(0 if l.count('(')-l.count(')')==2 else 1)" && git add docs/dev/blueprint/handlers.md || { git checkout -m docs/dev/blueprint/handlers.md 2>/dev/null; echo "autocompose row failed"; }
+    { python3 -I $W/rowarc.py "$abase" "$aarc" || python3 -I $W/rowclause.py "$abase" "$aarc" "$id"; } > $W/$n-auto.log 2>&1 && [ "$(wc -l < docs/dev/blueprint/handlers.md)" = 119 ] && python3 -c "import sys;l=open('docs/dev/blueprint/handlers.md').read().split(chr(10))[89];sys.exit(0 if l.count('(')-l.count(')')==2 else 1)" && git add docs/dev/blueprint/handlers.md || { git checkout -m docs/dev/blueprint/handlers.md 2>/dev/null; echo "autocompose row failed"; }
   fi
   bash $W/arcpatch2.sh "$abase" "$aarc" >> $W/$n-auto.log 2>&1
   if [ -z "$(find . \( -name '*.rej' -o -name '*.orig' \) -not -path './target/*' | head -1)" ]; then for f in $(git diff --name-only --diff-filter=U | grep -v '^docs/'); do grep -q '^<<<<<<<\|^>>>>>>>' $f || git add $f; done; else echo "autocompose rej: $(find . -name '*.rej' -not -path './target/*' | tr '\n' ' ')"; fi
