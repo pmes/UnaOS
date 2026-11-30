@@ -21,7 +21,7 @@ struct Inherited {
     /// The box whose `text-shadow` is in effect (inherited; `PaintStyle::text_shadows` holds the layers).
     text_shadow: Option<NodeId>,
     line_height: f32, // multiplier of font size
-    underline: bool, deco_color: Option<(u8, u8, u8)>, deco_alpha: f32, deco_style: u8, deco_thick: Option<f32>, ul_offset: Option<f32>, ul_pos: u8,
+    underline: bool, deco_color: Option<(u8, u8, u8)>, deco_alpha: f32, deco_style: u8, deco_thick: Option<f32>, ul_offset: Option<f32>, ul_pos: u8, deco_outer: DecoOuter,
     nowrap: bool,
     white_space: u8,
     word_break: u8,
@@ -486,7 +486,7 @@ fn root_inherited() -> Inherited {
         rtl: false, bidi_ovr: 0,
         text_shadow: None,
         line_height: 0.0, // natural
-        underline: false, deco_color: None, deco_alpha: 1.0, deco_style: 0, deco_thick: None, ul_offset: None, ul_pos: 0,
+        underline: false, deco_color: None, deco_alpha: 1.0, deco_style: 0, deco_thick: None, ul_offset: None, ul_pos: 0, deco_outer: DecoOuter::default(),
         nowrap: false,
         white_space: 0,
         word_break: 0,
@@ -675,7 +675,7 @@ fn draw_decorations(
     face: &Font, size: f32, deco: Deco, x0: f32, x1: f32, baseline: f32, color: (u8, u8, u8),
     surface: &mut [u8], width: u32, height: u32, damage_rects: &[(u32, u32, u32, u32)], clip: Clip,
 ) {
-    if !(deco.underline || deco.line_through || deco.overline) || x1 <= x0 {
+    draw_deco_outer(face, size, &deco.outer, x0, x1, baseline, color, surface, width, height, damage_rects, clip); if !(deco.underline || deco.line_through || deco.overline) || x1 <= x0 { // SR1210: the ancestors' entries first, this run's own on top
         return;
     }
     let m = crate::fonts::decoration_metrics(face, size); let color = deco.color.unwrap_or(color); let t = deco.thickness.unwrap_or(m.thickness); let k = deco_line_alpha(&deco);
@@ -954,7 +954,7 @@ fn draw_text(
     damage_rects: &[(u32, u32, u32, u32)],
     clip: Clip,
 ) {
-    let deco = Deco { underline, line_through: false, overline: false, color: None, alpha: 1.0, style: 0, thickness: None, ul_offset: None, ul_pos: 0 };
+    let deco = Deco { underline, line_through: false, overline: false, color: None, alpha: 1.0, style: 0, thickness: None, ul_offset: None, ul_pos: 0, outer: DecoOuter::default() };
     draw_lines(
         text, origin_x, origin_y, max_width, adv, line_height_mult, color,
         &crate::fonts::lines::TextMode::default(), deco, &[], surface, width, height, damage_rects, clip,
@@ -968,7 +968,7 @@ fn inherit_element(inherited: &mut Inherited, tag: &str, spec: &crate::layout::P
     if spec.text_shadows.is_some() {
         inherited.text_shadow = Some(node);
     }
-    let parent_font_size = inherited.font_size;
+    let parent_font_size = inherited.font_size; let parent_deco = deco_now(inherited); // SR1210: the parent's decoration chain, read before the line writes below
     let own_family = spec
         .family
         .unwrap_or_else(|| layout_core::paint::or_tag(Some(spec), layout_core::paint::INHERIT_FAMILY, inherited.family, |f| crate::layout::default_family(tag, f)));
@@ -1037,7 +1037,7 @@ fn inherit_element(inherited: &mut Inherited, tag: &str, spec: &crate::layout::P
         ua_color(tag, c, inherited.scheme)
         // AETHEROUTLINECURRENTCOLORUA (SR1131): the a / control (SR1001 ButtonText) / html UA table is `ua_color` (file tail),
         // read by computed_report too
-    })); inherited.color_alpha = color_alpha_of(spec, tag, inherited.color_alpha); deco_ink(inherited, layout_core::ua_underline_style(tag, dom_node), spec); // AETHERCSSTEXTDECORATIONPROPAGATEINK (SR1053): after the colour write, so currentcolor is this element's ink
+    })); inherited.color_alpha = color_alpha_of(spec, tag, inherited.color_alpha); deco_ink(inherited, parent_deco, tag, layout_core::ua_underline_style(tag, dom_node), spec); // AETHERCSSTEXTDECORATIONPROPAGATEINK (SR1053): after the colour write, so currentcolor is this element's ink
 }
 
 /// Draws one line's worth of text with its baseline at `baseline_y` — an
@@ -1139,7 +1139,7 @@ fn cell_valign_offset(layout: &LayoutTree, id: NodeId, content_h: f32) -> f32 {
 #[derive(Clone, Copy, Default)]
 struct Deco {
     underline: bool,
-    line_through: bool, overline: bool, color: Option<(u8, u8, u8)>, alpha: f32, style: u8, thickness: Option<f32>, ul_offset: Option<f32>, ul_pos: u8,
+    line_through: bool, overline: bool, color: Option<(u8, u8, u8)>, alpha: f32, style: u8, thickness: Option<f32>, ul_offset: Option<f32>, ul_pos: u8, outer: DecoOuter,
 }
 
 /// Draws a run on the lines fonts::lines breaks it into — the same breaker
@@ -3412,7 +3412,7 @@ fn frame_walk(
                             inherited.line_height,
                             inherited.color,
                             &mode,
-                            Deco { underline: inherited.underline, line_through: inherited.line_through, overline: inherited.overline, color: inherited.deco_color, alpha: inherited.deco_alpha, style: inherited.deco_style, thickness: inherited.deco_thick, ul_offset: inherited.ul_offset, ul_pos: inherited.ul_pos },
+                            deco_now(&inherited), // SR1210: the one builder (ancestors' entries included)
                             inherited.shadows(layout),
                             surface,
                             width,
@@ -3780,7 +3780,7 @@ fn frame_walk(
                             }
                             continue;
                         }
-                        let deco = Deco { underline: i.underline, line_through: i.line_through, overline: i.overline, color: i.deco_color, alpha: i.deco_alpha, style: i.deco_style, thickness: i.deco_thick, ul_offset: i.ul_offset, ul_pos: i.ul_pos };
+                        let deco = deco_now(&i); // SR1210: the one builder (ancestors' entries included)
                         // AETHERRENDER3 (SR126): the caret of an editable vertical field — `layout_core::hit::caret_rect` maps the
                         // caret offset of this text box to the physical bar (a horizontal bar across the column), painted on the
                         // page once the staging buffer is composited.
@@ -4598,12 +4598,23 @@ pub(crate) fn control_tag(tag: &str) -> bool {
 /// AETHERCSSTEXTDECORATIONPROPAGATEINK (SR1053): css-text-decor-3 §2.1 / §2.3: currentcolor resolves HERE, at the
 /// decorating box, to its own `color` (inherit_element calls this after its colour write), so a descendant's text keeps
 /// the decorating box's ink; None now means only "no decorating ancestor" (draw_decorations' run-ink fallback).
-fn deco_ink(inherited: &mut Inherited, ua: Option<u8>, spec: &crate::layout::PaintStyle) {
-    let own = ua.is_some() || spec.underline.is_some() || spec.line_through.is_some() || spec.overline.is_some(); if own {
+/// AETHERDECOPERLINEINK (SR1210): css-text-decor-3 §2.1: decorations PROPAGATE, each box's lines with its own colour,
+/// style and thickness. A box decorates when it has a line of its own (the UA underline unless an author `none`, an
+/// author line, the UA strike of s / del / strike); it appends `parent` (the chain before `inherit_element`'s line
+/// writes) to `deco_outer` and keeps ONLY its own bits as the current entry, so `<s>` under a red underline strikes in
+/// its own ink and a nested underline stacks. A box with no line of its own (`text-decoration: none`, a bare
+/// `text-decoration-color` / -style / -thickness) changes no entry. A control starts an empty chain (SR1058's reset).
+fn deco_ink(inherited: &mut Inherited, parent: Deco, tag: &str, ua: Option<u8>, spec: &crate::layout::PaintStyle) {
+    let parent = if control_tag(tag) { Deco::default() } else { parent }; inherited.deco_outer = parent.outer;
+    let (ou, ol, oo) = ((ua.is_some() && spec.underline != Some(false)) || spec.underline == Some(true), spec.line_through.unwrap_or_else(|| crate::layout::default_line_through(tag, false)), spec.overline == Some(true));
+    let own = ou || ol || oo; if own {
+        deco_outer_push(&mut inherited.deco_outer, parent); inherited.underline = ou; inherited.line_through = ol; inherited.overline = oo;
         inherited.deco_color = None; inherited.deco_alpha = 1.0; inherited.deco_style = ua.unwrap_or(0); inherited.deco_thick = None; // SR1116: ul_offset is inherited (css-text-decor-4 §2.6): kept at a decorating box
     }
-    if let Some(s) = spec.decoration_style { inherited.deco_style = s; } if let Some(t) = spec.decoration_thickness { inherited.deco_thick = t; } if let Some(o) = spec.underline_offset { inherited.ul_offset = o; } if let Some(p) = spec.underline_position { inherited.ul_pos = p; } if let Some(c) = spec.decoration_color {
-        inherited.deco_color = c; inherited.deco_alpha = spec.deco_alpha.unwrap_or(1.0);
+    if let Some(o) = spec.underline_offset { inherited.ul_offset = o; } if let Some(p) = spec.underline_position { inherited.ul_pos = p; } if own {
+        if let Some(s) = spec.decoration_style { inherited.deco_style = s; } if let Some(t) = spec.decoration_thickness { inherited.deco_thick = t; } if let Some(c) = spec.decoration_color {
+            inherited.deco_color = c; inherited.deco_alpha = spec.deco_alpha.unwrap_or(1.0);
+        }
     }
     if own && inherited.deco_color.is_none() { inherited.deco_color = Some(inherited.color); inherited.deco_alpha = inherited.color_alpha; }
 }
@@ -5215,6 +5226,71 @@ fn plaintext_line_adv(adv: Advancer, ifc: &layout_core::inline::InlineLayout, ba
     match crate::selection::line_of(ifc, baseline).and_then(|(li, _, _)| ifc.line_rtl.get(li)) {
         Some(&rtl) if own_rtl == root_rtl => adv.with_dir(rtl),
         _ => adv,
+    }
+}
+
+// ---- AETHERDECOPERLINEINK (LEDGER SR1210): each decorating box's own line entry, ancestors' entries stacked (named tail block) ----
+
+/// AETHERDECOPERLINEINK (SR1210): how many ANCESTOR decoration entries a run carries inline beside its own (`Deco`'s fields):
+/// four decorating boxes in one chain; a fifth box's parent entry is not kept (AETHER-DECO-CHAIN-DEPTH owed). Fixed and
+/// `Copy`, so a frag's `Deco` costs no heap.
+const DECO_OUTER_CAP: usize = 3;
+
+/// AETHERDECOPERLINEINK (SR1210): one decorating box's lines as css-text-decor-3 §2.1 propagates them: its own bits, its
+/// used colour (currentcolor resolved at THAT box by `deco_ink`), alpha, style, thickness and underline placement.
+#[derive(Clone, Copy, Default)]
+struct DecoLine {
+    underline: bool, line_through: bool, overline: bool, color: Option<(u8, u8, u8)>, alpha: f32, style: u8, thickness: Option<f32>, ul_offset: Option<f32>, ul_pos: u8,
+}
+
+/// AETHERDECOPERLINEINK (SR1210): the ancestors' entries a run's text draws under its innermost box's own (`Deco`'s
+/// fields), outermost first; `n` of `e` are live.
+#[derive(Clone, Copy, Default)]
+struct DecoOuter {
+    n: u8,
+    e: [DecoLine; DECO_OUTER_CAP],
+}
+
+impl Deco {
+    /// AETHERDECOPERLINEINK (SR1210): this run's innermost entry, without its ancestors.
+    fn line(&self) -> DecoLine {
+        DecoLine { underline: self.underline, line_through: self.line_through, overline: self.overline, color: self.color, alpha: self.alpha, style: self.style, thickness: self.thickness, ul_offset: self.ul_offset, ul_pos: self.ul_pos }
+    }
+}
+
+impl DecoLine {
+    /// AETHERDECOPERLINEINK (SR1210): the entry as a `Deco` with no ancestors (what `draw_decorations` paints).
+    fn deco(&self) -> Deco {
+        Deco { underline: self.underline, line_through: self.line_through, overline: self.overline, color: self.color, alpha: self.alpha, style: self.style, thickness: self.thickness, ul_offset: self.ul_offset, ul_pos: self.ul_pos, outer: DecoOuter::default() }
+    }
+}
+
+/// AETHERDECOPERLINEINK (SR1210): a decorating box appends its parent's innermost entry (`parent`, read before
+/// `inherit_element`'s writes) to the chain its descendants draw; a parent with no line adds nothing; a full chain keeps
+/// its outer entries.
+fn deco_outer_push(outer: &mut DecoOuter, parent: Deco) {
+    if (parent.underline || parent.line_through || parent.overline) && (outer.n as usize) < DECO_OUTER_CAP {
+        outer.e[outer.n as usize] = parent.line();
+        outer.n += 1;
+    }
+}
+
+/// AETHERDECOPERLINEINK (SR1210): the `Deco` a run under `i` paints: the innermost decorating box's entry from the
+/// inherited fields and the ancestors' entries (the one builder both text paint sites use).
+fn deco_now(i: &Inherited) -> Deco {
+    Deco { underline: i.underline, line_through: i.line_through, overline: i.overline, color: i.deco_color, alpha: i.deco_alpha, style: i.deco_style, thickness: i.deco_thick, ul_offset: i.ul_offset, ul_pos: i.ul_pos, outer: i.deco_outer }
+}
+
+/// AETHERDECOPERLINEINK (SR1210): the ancestors' lines of one painted span, outermost first, each through the one
+/// painter `draw_decorations` with its own colour, style, thickness and placement (the entries carry no ancestors, so
+/// this is one level deep); `draw_decorations` then paints the run's own entry over them.
+#[allow(clippy::too_many_arguments)]
+fn draw_deco_outer(
+    face: &Font, size: f32, outer: &DecoOuter, x0: f32, x1: f32, baseline: f32, color: (u8, u8, u8),
+    surface: &mut [u8], width: u32, height: u32, damage_rects: &[(u32, u32, u32, u32)], clip: Clip,
+) {
+    for l in &outer.e[..outer.n as usize] {
+        draw_decorations(face, size, l.deco(), x0, x1, baseline, color, surface, width, height, damage_rects, clip);
     }
 }
 
