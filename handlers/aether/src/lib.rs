@@ -1283,7 +1283,7 @@ impl AetherEngine {
             (0, value.len())
         };
         let password = forms::input_type(node) == "password" && !Self::is_textarea(node);
-        let line = &value[start..end];
+        if let Some(at) = self.layout_tree.as_ref().filter(|_| !Self::is_textarea(node)).and_then(|l| render::field_caret_from_point(l, node, &adv, &value, password, lx)) { return at; } let line = &value[start..end]; // AETHERRTLFIELDCARET (SR1202): a single-line field inverts the ONE field_x mapping
         let mut best = (f32::INFINITY, end);
         let bounds = font_core::grapheme::clusters(line).into_iter().map(|(a, _)| a).chain(std::iter::once(line.len()));
         for b in bounds {
