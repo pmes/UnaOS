@@ -13195,4 +13195,99 @@ b</div>
         assert!(unicode_bidi_diff(&a, &r) * 4 < far, "pre dir=auto Hebrew-first paints as pre dir=rtl");
         assert_eq!(font_shorthand_cs(&mut e, "pa", "direction"), "rtl");
     }
+
+    // ---- AETHERCSSOMWIDTHHEIGHTUSED (LEDGER SR1194): getComputedStyle width / height read the used size behind box_used (named tail block) ----
+
+    /// AETHERCSSOMWIDTHHEIGHTUSED (SR1194): 1000x600, body margin 0, an 800px parent `#w` holding a 50% block `#pc`, an auto
+    /// block `#au`, a `height: auto` one-line block `#ha`, a 300px content-box block `#px` with 10px padding and a 2px border,
+    /// a 200px border-box block `#bb` with 20px padding and a 5px border, an inline span `#sp`, a `display: none; width: 50%`
+    /// block `#dn` holding a 20px `#dnc`, a 400px flex row `#f` holding a `flex: 1` item `#fi` and a 100px sibling, a 30x20
+    /// img `#im` and a 40px inline-block `#ib` with 3px padding.
+    fn resolved_width_height_engine() -> crate::AetherEngine {
+        let html = r#"<!doctype html><html><body style="margin:0">
+            <div id="w" style="width:800px">
+                <div id="pc" style="width:50%">b</div>
+                <div id="au">c</div>
+                <div id="ha" style="height:auto">line</div>
+                <div id="px" style="width:300px;padding:10px;border:2px solid">a</div>
+                <div id="bb" style="box-sizing:border-box;width:200px;padding:20px;border:5px solid">d</div>
+                <span id="sp">span text</span>
+                <div id="dn" style="display:none;width:50%"><div id="dnc" style="width:20px">x</div></div>
+                <div id="f" style="display:flex;width:400px"><div id="fi" style="flex:1">e</div><div style="width:100px">g</div></div>
+                <img id="im" style="width:30px;height:20px">
+                <span id="ib" style="display:inline-block;width:40px;padding:3px">h</span>
+            </div>
+        </body></html>"#;
+        let mut e = crate::AetherEngine::new();
+        e.handle_event(crate::api::events::Event::Resize(1000, 600));
+        e.load_html("https://example.com/", html, true);
+        e.render_frame();
+        e
+    }
+
+    fn resolved_offset(e: &mut crate::AetherEngine, id: &str, prop: &str) -> String {
+        font_synth_eval(e, &format!("String(document.getElementById('{id}').{prop})"))
+    }
+
+    /// AETHERCSSOMWIDTHHEIGHTUSED (SR1194): a percentage width reads the used px (`50%` of 800 -> 400px), an auto block its
+    /// used width, and an auto height its used content height (the offsetHeight of a box without padding or border).
+    #[test]
+    fn resolved_width_height_percent_auto() {
+        let mut e = resolved_width_height_engine();
+        assert_eq!(font_shorthand_cs(&mut e, "pc", "width"), "400px", "width: 50% in an 800px parent");
+        assert_eq!(font_shorthand_cs(&mut e, "au", "width"), "800px", "auto block: its used width");
+        let oh = resolved_offset(&mut e, "ha", "offsetHeight");
+        assert_ne!(oh, "0", "the one-line block has a height");
+        assert_eq!(font_shorthand_cs(&mut e, "ha", "height"), format!("{oh}px"), "height: auto reads the used content height");
+    }
+
+    /// AETHERCSSOMWIDTHHEIGHTUSED (SR1194): Blink's UsedBoxSize: a content-box box reads its content box (300px, not the
+    /// 324px border box it read before SR1194), a border-box box reads its border box (200px, and 68px tall: 18px content +
+    /// 40px padding + 10px border).
+    #[test]
+    fn resolved_width_height_box_sizing() {
+        let mut e = resolved_width_height_engine();
+        assert_eq!(font_shorthand_cs(&mut e, "px", "width"), "300px", "content-box: the content width");
+        let oh: f64 = resolved_offset(&mut e, "px", "offsetHeight").parse().unwrap();
+        assert_eq!(font_shorthand_cs(&mut e, "px", "height"), format!("{}px", oh - 24.0), "content-box: offsetHeight minus padding and border");
+        assert_eq!(font_shorthand_cs(&mut e, "bb", "width"), "200px", "border-box: the border-box width");
+        let bh = resolved_offset(&mut e, "bb", "offsetHeight");
+        assert_eq!(font_shorthand_cs(&mut e, "bb", "height"), format!("{bh}px"), "border-box: the border-box height");
+    }
+
+    /// AETHERCSSOMWIDTHHEIGHTUSED (SR1194): a non-replaced inline keeps the computed value (`auto`; before SR1194 it read its
+    /// 800px fragment); an element without a box keeps the computed value (`50%`, the child's `20px`, `auto` heights; before
+    /// SR1194 they read 0px).
+    #[test]
+    fn resolved_width_height_computed_fallback() {
+        let mut e = resolved_width_height_engine();
+        assert_eq!(font_shorthand_cs(&mut e, "sp", "width"), "auto", "inline span: width");
+        assert_eq!(font_shorthand_cs(&mut e, "sp", "height"), "auto", "inline span: height");
+        assert_eq!(font_shorthand_cs(&mut e, "dn", "width"), "50%", "display: none: the computed width");
+        assert_eq!(font_shorthand_cs(&mut e, "dn", "height"), "auto", "display: none: the computed height");
+        assert_eq!(font_shorthand_cs(&mut e, "dnc", "width"), "20px", "inside display: none: the computed width");
+    }
+
+    /// AETHERCSSOMWIDTHHEIGHTUSED (SR1194): a flex item reads its flexed width (400 - 100 = 300px); an img and an
+    /// inline-block are atomic inline-level boxes and read their used content size (30x20, and 40px not the 46px border box).
+    #[test]
+    fn resolved_width_height_flex_atomic() {
+        let mut e = resolved_width_height_engine();
+        assert_eq!(font_shorthand_cs(&mut e, "fi", "width"), "300px", "flex: 1 item");
+        assert_eq!(font_shorthand_cs(&mut e, "im", "width"), "30px", "img width");
+        assert_eq!(font_shorthand_cs(&mut e, "im", "height"), "20px", "img height");
+        assert_eq!(font_shorthand_cs(&mut e, "ib", "width"), "40px", "inline-block: the content width");
+    }
+
+    /// AETHERCSSOMWIDTHHEIGHTUSED (SR1194): after a script style write the value follows the relayout, and `el.style.width`
+    /// (the declared value) is not the used value.
+    #[test]
+    fn resolved_width_height_script_write() {
+        let mut e = resolved_width_height_engine();
+        assert_eq!(font_synth_eval(&mut e, "document.getElementById('pc').style.width"), "50%", "the declared value is unmoved");
+        font_synth_eval(&mut e, "document.getElementById('au').style.width = '250px'; ''");
+        assert_eq!(font_shorthand_cs(&mut e, "au", "width"), "250px", "after the style write");
+        font_synth_eval(&mut e, "document.getElementById('w').style.width = '600px'; ''");
+        assert_eq!(font_shorthand_cs(&mut e, "pc", "width"), "300px", "50% follows the parent's new width");
+    }
 }

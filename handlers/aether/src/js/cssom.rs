@@ -1145,9 +1145,7 @@ pub fn computed_value(el: usize, prop: &str) -> String {
     }
     if report_covered(prop) { if let Some(s) = shorthand_computed(el, prop) { return s; } } if prop == "caption-side" { return caption_side_computed(el); } if prop == "font-synthesis" { return font_synthesis_computed(el); } if prop == "font-variant-caps" { return font_variant_caps_computed(el); } if prop == "text-decoration" { if let Some(v) = text_decoration_computed(el) { return v; } }
     if matches!(prop, "width" | "height") {
-        if let Some(r) = with_layout(|f| f.boxes.get(&NodeId(el)).and_then(|v| v.first().copied())) {
-            crate::ledger::record_css("getComputedStyle-size-is-border-box");
-            let v = if prop == "width" { r.2 } else { r.3 };
+        if let Some(v) = with_layout(|f| size_used(f, el, prop == "width")) { // AETHERCSSOMWIDTHHEIGHTUSED (SR1194): Blink's used size for a box (block-level or atomic inline), else the computed value below
             return format!("{}px", trim_num(v as f64));
         }
     }
@@ -3468,4 +3466,34 @@ mod report_shorthand_computed_tests {
         let v = engine.js_engine.as_mut().unwrap().eval_string("getComputedStyle(document.getElementById('f')).margin").unwrap();
         assert_eq!(v, "16px");
     }
+}
+
+// ---- AETHERCSSOMWIDTHHEIGHTUSED (LEDGER SR1194): getComputedStyle width / height read the used size behind box_used (named tail block) ----
+
+/// AETHERCSSOMWIDTHHEIGHTUSED (SR1194): cssom-1 §9: width / height are resolved-value-is-used-value properties. Blink's
+/// WidthOrHeightShouldReturnUsedValue decides when: the element has a box that is block-level (SR1187's
+/// [`crate::css::box_used`]) or atomic inline-level (`layout_core::inline::is_atomic`, its own display not `none` and its
+/// nearest block-level taffy ancestor passing `box_used`); then UsedBoxSize: `box-sizing: border-box` reads the border-box
+/// size, `content-box` the content box (taffy's `Layout.size` minus border, padding and scrollbar on the axis). `None`
+/// (a non-replaced inline, an element without a box) falls back to the computed value in [`computed_value`]. An atomic
+/// inline under a `display: none` INLINE ancestor reads its (0) used size: the edge is owed in the SR1194 row.
+fn size_used(f: &Flushed, el: usize, width: bool) -> Option<f32> {
+    let tree = &f.tree;
+    let (&t, _) = tree.node_map.iter().find(|(_, n)| n.is_element() && n.id() == NodeId(el))?;
+    let atomic = || {
+        layout_core::inline::is_atomic(tree, t)
+            && tree.taffy.style(t).is_ok_and(|s| s.display != taffy::style::Display::None)
+            && std::iter::successors(tree.taffy.parent(t), |&a| tree.taffy.parent(a)).find(|&a| layout_core::is_block_level(tree, a)).is_some_and(|a| crate::css::box_used(tree, a))
+    };
+    if !(crate::css::box_used(tree, t) || atomic()) {
+        return None;
+    }
+    let (l, st) = (tree.taffy.layout(t).ok()?, tree.taffy.style(t).ok()?);
+    let border_box = st.box_sizing == taffy::style::BoxSizing::BorderBox;
+    let v = if width {
+        l.size.width - if border_box { 0.0 } else { l.border.left + l.border.right + l.padding.left + l.padding.right + l.scrollbar_size.width }
+    } else {
+        l.size.height - if border_box { 0.0 } else { l.border.top + l.border.bottom + l.padding.top + l.padding.bottom + l.scrollbar_size.height }
+    };
+    Some(v.max(0.0))
 }
