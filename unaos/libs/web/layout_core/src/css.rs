@@ -1158,7 +1158,7 @@ pub fn apply_declaration<H: Host>(prop: &str, value: &str, style: &mut Specified
         // descendant block, not just this box's own flex children. The
         // paint field carries it down (see layout::remeasure); the justify
         // here is the immediate effect on this box's own row.
-        "text-align-last" => { if let Some(c) = text_align_last_code::<H>(value) { style.paint.text_align_last = Some(c); } } "text-align" => match value { // AETHERTEXTALIGNLAST (SR1062): text-align-last parses through text_align_last_code
+        "text-justify" => { if let Some(c) = text_justify_code::<H>(value) { style.paint.text_justify = Some(c); } } "text-align-last" => { if let Some(c) = text_align_last_code::<H>(value) { style.paint.text_align_last = Some(c); } } "text-align" => match value { // AETHERTEXTALIGNLAST (SR1062): text-align-last parses through text_align_last_code
             "center" => {
                 style.justify = Some(taffy::style::JustifyContent::CENTER);
                 style.paint.text_align = Some(1);
@@ -1546,14 +1546,9 @@ pub fn apply_declaration<H: Host>(prop: &str, value: &str, style: &mut Specified
         }
         "text-decoration" | "text-decoration-line" => {
             let v = value.trim(); deco_shorthand_rest::<H>(prop, v, &mut style.paint, cx);
-            if v.contains("underline") {
-                style.paint.underline = Some(true);
-            } else if v.starts_with("none") {
-                style.paint.underline = Some(false);
-                style.paint.line_through = Some(false);
-            }
-            if v.contains("line-through") {
-                style.paint.line_through = Some(true);
+            if let Some((u, lt, o)) = deco_line_flags(prop, v) {
+                style.paint.underline = Some(u);
+                style.paint.line_through = Some(lt); style.paint.overline = Some(o);
             }
         }
         "text-decoration-color" => {
@@ -2502,8 +2497,8 @@ pub fn merge_paint<H: Host>(dst: &mut PaintStyle<H>, src: &PaintStyle<H>) {
     merge_border_pending(dst, src); merge_border_alpha(dst, src); if src.color.is_some() { dst.color_alpha = src.color_alpha; } if src.decoration_color.is_some() { dst.deco_alpha = src.deco_alpha; } copy!(
         background, color, font_size, weight, border, line_height, hidden, clip, underline,
         nowrap, family, italic, text_transform, border_width, bg_repeat, text_hidden,
-        mask_repeat, text_align, text_align_last, object_fit, flex_container, border_style, radius,
-        white_space, word_break, overflow_wrap, letter_spacing, line_through, display_kind, decoration_color, decoration_style, decoration_thickness, underline_offset, underline_position,
+        mask_repeat, text_align, text_align_last, text_justify, object_fit, flex_container, border_style, radius,
+        white_space, word_break, overflow_wrap, letter_spacing, line_through, overline, display_kind, decoration_color, decoration_style, decoration_thickness, underline_offset, underline_position,
         ua_vmargin, border_collapse, caption_side, border_spacing, has_width, position_kind, z_index,
         list_item, list_style, vertical_align, float, opacity, font_size_rel, table_fixed, bg_alpha,
         stretch, word_spacing, rtl, unicode_bidi, clear, tf_translate, tf_rotate, tf_scale, transform_origin, inset_px,
@@ -4040,7 +4035,7 @@ pub const ALL_LONGHANDS: &[&str] = &[
     "writing-mode", "text-combine-upright", "text-orientation",
     "column-count", "column-width", "column-fill", "column-rule-width", "column-rule-style", "column-rule-color", "column-span", "box-decoration-break",
     "filter", "backdrop-filter", "break-before", "break-after", "break-inside",
-    "vertical-align", "clear", "float", "text-indent", "text-align", "text-align-last", "justify-content", "align-items", "align-content", "align-self", "justify-items", "justify-self", // SR1068 SR1088
+    "vertical-align", "clear", "float", "text-indent", "text-align", "text-align-last", "text-justify", "justify-content", "align-items", "align-content", "align-self", "justify-items", "justify-self", // SR1068 SR1088
     "background-color", "background-image", "background-size", "background-position", "background-repeat", "box-shadow",
     "color", "font-family", "font-stretch", "font-synthesis-weight", "font-synthesis-style", "font-synthesis-small-caps", "font-variant-caps", "font-size", "font-weight", "font-style", "line-height",
     "word-spacing", "letter-spacing", "text-shadow", "visibility", "opacity",
@@ -5214,5 +5209,52 @@ pub fn border_style_word(code: u8) -> &'static str {
         2 => "dotted",
         3 => "double",
         _ => "solid",
+    }
+}
+
+// ---- AETHERCSSTEXTDECORATIONLINERESET (LEDGER SR1122): the declared text-decoration-line set replaces, never adds (named tail block) ----
+
+/// AETHERCSSTEXTDECORATIONLINERESET (SR1122): css-text-decor-3 §2.1 / §2.4: text-decoration-line is ONE value, so a
+/// declaration writes the WHOLE set (underline, line-through) over the tag default and any earlier rule (Chromium:
+/// `<a style="text-decoration: line-through">` paints no underline; a later `line-through` rule over `underline` paints
+/// only the strike). The shorthand's omitted line is `none` (`text-decoration: red` is (false, false)); its other words
+/// are [`deco_shorthand_rest`]'s. The longhand takes `none` alone or a set of underline / overline / line-through / blink,
+/// each once, else None (invalid: dropped). The CSS-wide keywords are None, untouched as before (no inherit bit:
+/// AETHER-CSS-TEXT-DECORATION-LINE-CSSWIDE owed). AETHERCSSTEXTDECORATIONOVERLINE (SR1128): the set is (underline, line_through, overline).
+fn deco_line_flags(prop: &str, v: &str) -> Option<(bool, bool, bool)> {
+    if v.is_empty() || ["inherit", "initial", "unset", "revert", "revert-layer"].iter().any(|k| v.eq_ignore_ascii_case(k)) {
+        return None;
+    }
+    let words = split_top_level(v);
+    let has = |w: &str| words.iter().any(|p| p.eq_ignore_ascii_case(w));
+    if prop == "text-decoration-line" {
+        let line = ["underline", "overline", "line-through", "blink"];
+        let set = !words.is_empty()
+            && words.iter().all(|p| line.iter().any(|l| p.eq_ignore_ascii_case(l)))
+            && (0..words.len()).all(|i| !words[..i].iter().any(|q| q.eq_ignore_ascii_case(words[i])));
+        if !(set || (words.len() == 1 && has("none"))) {
+            return None;
+        }
+    }
+    Some((has("underline"), has("line-through"), has("overline")))
+}
+
+// ---- AETHERTEXTJUSTIFY (LEDGER SR1156): css-text-3 §7.4 text-justify parses to one inherited code (named tail block) ----
+
+/// AETHERTEXTJUSTIFY (SR1156): css-text-3 §7.4 `text-justify` to its code: 0 `auto` (which `initial` also writes, so an
+/// explicit auto overrides an inherited value), 1 `none`, 2 `inter-word`, 3 `inter-character` (the legacy `distribute`
+/// too). `inherit` / `unset` / `revert` / `revert-layer` are dropped as [`text_align_last_code`] drops them (the field
+/// stays unspecified and inherits); anything else is recorded and dropped.
+fn text_justify_code<H: Host>(value: &str) -> Option<u8> {
+    match value.trim().to_ascii_lowercase().as_str() {
+        "auto" | "initial" => Some(0),
+        "none" => Some(1),
+        "inter-word" => Some(2),
+        "inter-character" | "distribute" => Some(3),
+        "inherit" | "unset" | "revert" | "revert-layer" => None,
+        other => {
+            H::record_css(&format!("text-justify:{}", clip(other)));
+            None
+        }
     }
 }

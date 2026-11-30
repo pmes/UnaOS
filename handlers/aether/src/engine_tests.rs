@@ -11210,11 +11210,11 @@ b</div>
         }
     }
 
-    /// AETHERPAINTINDEXTEXTSHADOW (SR1150): the same header under `filter: blur(2px)`: the filter group stays unbounded,
-    /// so the scroll damages the viewport (AETHER-PAINT-INDEX-FILTER-EXTENT owed).
+    /// AETHERPAINTINDEXTEXTSHADOW (SR1150): the same header under `filter: url(#f)`: the filter group stays unbounded,
+    /// so the scroll damages the viewport (AETHER-PAINT-INDEX-FILTER-URL-EXTENT owed).
     #[test]
     fn paint_index_text_shadow_filter_falls_back() {
-        let mut e = damage_rects_engine(&text_shadow_holder_body(TEXT_SHADOW_HOLDER, "filter:blur(2px)"));
+        let mut e = damage_rects_engine(&text_shadow_holder_body(TEXT_SHADOW_HOLDER, "filter:url(#f)"));
         e.handle_event(crate::api::events::Event::Scroll(0.0, 50.0));
         assert_eq!(e.damage_rects, vec![(0, 0, 400, 300)], "the viewport alone (unbounded kept)");
     }
@@ -11675,6 +11675,118 @@ b</div>
         assert_eq!(font_shorthand_cs(&mut e, "au", "marginLeft"), "auto", "margin: 0 auto: margin-left");
         assert_eq!(font_shorthand_cs(&mut e, "au", "marginRight"), "auto", "margin: 0 auto: margin-right");
         assert_eq!(font_shorthand_cs(&mut e, "au", "marginTop"), "0px", "margin: 0 auto: margin-top");
+    }
+
+    // ---- AETHERPAINTINDEXFILTEREXTENT (LEDGER SR1158): a blur() / drop-shadow() filter group's ink is finite (named tail block) ----
+
+    /// AETHERPAINTINDEXFILTEREXTENT (SR1158): a 150px spacer, then `#fx`, a 100x100 blue box with `filter` = `f`, then a
+    /// 2000px filler; 400x300, body margin 0. The plain box's ink is (-2, 148, 102, 252).
+    fn filter_extent_engine(f: &str) -> crate::AetherEngine {
+        damage_rects_engine(&format!(
+            r#"<div style="height:150px"></div><div id="fx" style="width:100px;height:100px;background-color:rgb(0, 0, 255);filter:{f}"></div>
+        <div style="height:2000px"></div>"#
+        ))
+    }
+
+    /// AETHERPAINTINDEXFILTEREXTENT (SR1158): `#fx`'s subtree ink from the last frame.
+    fn filter_extent_ink(e: &crate::AetherEngine) -> Option<(f32, f32, f32, f32)> {
+        let t = tid_of(e.layout_tree.as_ref().expect("laid out"), "fx");
+        crate::render::subtree_ink(&[t]).0
+    }
+
+    /// AETHERPAINTINDEXFILTEREXTENT (SR1158): `filter: blur(5px)`: the ink is finite and is the box's ink grown by the
+    /// blur's reach (3σ = 15) on each side (armed: the filter group's ink was unbounded).
+    #[test]
+    fn scroll_damage_filter_extent_blur_ink_finite() {
+        let e = filter_extent_engine("blur(5px)");
+        assert_eq!(filter_extent_ink(&e), Some((-17.0, 133.0, 117.0, 267.0)), "the box grown by 15 (armed)");
+    }
+
+    /// AETHERPAINTINDEXFILTEREXTENT (SR1158): a +10 scroll damages the exposed strip (0, 290, 400, 10), which misses the
+    /// blurred box's ink; the next frame's ink is finite and 10 rows up (armed), and the blitted frame equals a control
+    /// scrolled to 10 and repainted whole.
+    #[test]
+    fn scroll_damage_filter_extent_far_scroll_excludes() {
+        let mut e = filter_extent_engine("blur(5px)");
+        let ink = filter_extent_ink(&e).expect("finite ink (armed)");
+        e.handle_event(crate::api::events::Event::Scroll(0.0, 10.0));
+        assert_eq!(e.damage_rects, vec![(0, 290, 400, 10)], "the strip alone");
+        assert!(ink.3 < 290.0, "the strip misses the box's ink {ink:?}");
+        e.render_frame();
+        assert_eq!(filter_extent_ink(&e), Some((-17.0, 123.0, 117.0, 257.0)), "the scrolled frame's ink, 10 rows up");
+        let mut c = filter_extent_engine("blur(5px)");
+        c.handle_event(crate::api::events::Event::Scroll(0.0, 10.0));
+        c.damage_rects.push((0, 0, 400, 300));
+        c.render_frame();
+        assert!(e.surface() == c.surface(), "the blitted frame equals a full repaint");
+    }
+
+    const FILTER_HOLDER: &str = "filter:blur(5px)";
+
+    /// AETHERPAINTINDEXFILTEREXTENT (SR1158): SR1145's fixed 100x20 header under `filter: blur(5px)`: its ink is
+    /// (-17, -17, 117, 37), so a +50 scroll damages the strip and that rect clipped (its ghost off-screen) — not the
+    /// viewport (armed: the filter made the ink unbounded and the damage the viewport).
+    #[test]
+    fn scroll_damage_filter_extent_holder_damage() {
+        let mut e = damage_rects_engine(&shadow_holder_body(FILTER_HOLDER));
+        let holders = crate::scroll_holders(e.layout_tree.as_ref());
+        assert_eq!(crate::render::subtree_ink(&holders).0, Some((-17.0, -17.0, 117.0, 37.0)), "the header grown by 15");
+        e.handle_event(crate::api::events::Event::Scroll(0.0, 50.0));
+        assert_eq!(e.damage_rects, vec![(0, 250, 400, 50), (0, 0, 117, 37)], "+50: the strip and the blurred header (armed)");
+    }
+
+    /// AETHERPAINTINDEXFILTEREXTENT (SR1158): THE pin: +50, +50, -30 with the blurred header over coloured rows: after
+    /// each blitted frame the whole surface equals a control engine scrolled there and repainted whole (the painter is
+    /// untouched and the finite ink holds every pixel the group paints), and the damage was not the viewport.
+    #[test]
+    fn scroll_damage_filter_extent_holder_pixels_match_full_repaint() {
+        let mut body = shadow_holder_body(FILTER_HOLDER);
+        for i in 0..20 {
+            body.push_str(&format!(r#"<div style="height:40px;background-color:rgb({}, {}, 200)"></div>"#, (i * 37) % 256, (i * 91) % 256));
+        }
+        let mut e = damage_rects_engine(&body);
+        for (dy, at) in [(50.0, 50), (50.0, 100), (-30.0, 70)] {
+            e.handle_event(crate::api::events::Event::Scroll(0.0, dy));
+            assert!(!e.damage_rects.contains(&(0, 0, 400, 300)), "scroll to {at}: the blit is kept");
+            e.render_frame();
+            let mut c = damage_rects_engine(&body);
+            c.handle_event(crate::api::events::Event::Scroll(0.0, at as f64));
+            c.damage_rects.push((0, 0, 400, 300));
+            c.render_frame();
+            assert_eq!(e.scroll_y, at as f64, "scrolled to {at}");
+            assert!(e.surface() == c.surface(), "scroll to {at}: the blitted frame equals a full repaint");
+        }
+    }
+
+    /// AETHERPAINTINDEXFILTEREXTENT (SR1158): `drop-shadow(20px 20px 0 red)`: the ink is the box's ink unioned with
+    /// itself shifted (20, 20): (-2, 148, 102, 252) ∪ (18, 168, 122, 272).
+    #[test]
+    fn scroll_damage_filter_extent_drop_shadow() {
+        let e = filter_extent_engine("drop-shadow(20px 20px 0 red)");
+        assert_eq!(filter_extent_ink(&e), Some((-2.0, 148.0, 122.0, 272.0)), "the box and its shifted shadow");
+    }
+
+    /// AETHERPAINTINDEXFILTEREXTENT (SR1158): `blur(2px) drop-shadow(10px 0 3px red)` folds in order: the blur grows the
+    /// ink by 6 to (-8, 142, 108, 258), then the shadow unions it with itself shifted 10 right and grown by 9.
+    #[test]
+    fn scroll_damage_filter_extent_chain() {
+        let e = filter_extent_engine("blur(2px) drop-shadow(10px 0 3px red)");
+        assert_eq!(filter_extent_ink(&e), Some((-8.0, 133.0, 127.0, 267.0)), "blur, then the shadow");
+    }
+
+    /// AETHERPAINTINDEXFILTEREXTENT (SR1158): `grayscale(1)` (a colour matrix) has no reach: the ink is the box's.
+    #[test]
+    fn scroll_damage_filter_extent_grayscale() {
+        let e = filter_extent_engine("grayscale(1)");
+        assert_eq!(filter_extent_ink(&e), Some((-2.0, 148.0, 102.0, 252.0)), "the plain box ink");
+    }
+
+    /// AETHERPAINTINDEXFILTEREXTENT (SR1158): `filter: url(#f)` (an SVG `<filter>`'s region) stays unbounded (pin;
+    /// AETHER-PAINT-INDEX-FILTER-URL-EXTENT owed).
+    #[test]
+    fn scroll_damage_filter_extent_url_unbounded() {
+        let e = filter_extent_engine("url(#f)");
+        assert_eq!(filter_extent_ink(&e), None, "url() keeps the ink unbounded");
     }
 
     // ---- AETHERCSSOMNESTEDSCROLLERRECTS (LEDGER SR1154): CSSOM rects inside a scrolled panel read where the painter places them (named tail block) ----
@@ -12676,6 +12788,169 @@ b</div>
         assert_eq!(font_shorthand_cs(&mut e, "u", "margin"), "0px");
         assert_eq!(font_shorthand_cs(&mut e, "w", "width"), "200px");
         assert_eq!(font_shorthand_cs(&mut e, "td", "textDecoration"), "underline solid rgb(255, 0, 0)");
+    }
+
+    // ---- AETHERCSSTEXTDECORATIONLINERESET (LEDGER SR1122): a declared text-decoration-line replaces the UA link underline; propagation kept (named tail block) ----
+
+    /// AETHERCSSTEXTDECORATIONLINERESET (SR1122): 20px serif black rows 20px apart, red decorations: `#xa` a div holding the
+    /// link `#xal` declaring `text-decoration: line-through red`; `#xs` the strike-only div twin; `#xu` a div holding a link
+    /// with only `text-decoration-color: red` (the UA underline); `#tu` the underline-only div twin; `#pp` an underlined div
+    /// holding the span `#ppl` declaring `text-decoration: line-through red`.
+    fn text_decoration_line_reset_engine() -> crate::AetherEngine {
+        let html = r##"<!doctype html><html><head><style>
+            div { margin: 0 0 20px }
+            </style></head><body style="margin:0;font:20px serif;color:black">
+            <div id="xa"><a id="xal" href="#x" style="text-decoration: line-through red">Hgjx Hgjx</a></div>
+            <div id="xs" style="text-decoration: line-through red">Hgjx Hgjx</div>
+            <div id="xu"><a href="#x" style="text-decoration-color: red">Hgjx Hgjx</a></div>
+            <div id="tu" style="text-decoration: underline red">Hgjx Hgjx</div>
+            <div id="pp" style="text-decoration: underline"><span id="ppl" style="text-decoration: line-through red">Hgjx Hgjx</span></div>
+        </body></html>"##;
+        let mut engine = crate::AetherEngine::new();
+        engine.handle_event(crate::api::events::Event::Resize(400, 600));
+        engine.load_html("https://example.com/", html, true);
+        engine.render_frame();
+        engine
+    }
+
+    /// AETHERCSSTEXTDECORATIONLINERESET (SR1122): element `id`'s red rows, each measured from its own box top.
+    fn text_decoration_line_reset_rows(e: &mut crate::AetherEngine, id: &str) -> Vec<i64> {
+        let top = imgalt_rect(e, id).1.floor() as i64;
+        text_decoration_style_red(e, id).0.into_iter().map(|y| y as i64 - top).collect()
+    }
+
+    /// AETHERCSSTEXTDECORATIONLINERESET (SR1122): `<a style="text-decoration: line-through red">` paints the strike band of
+    /// its div twin and no row of the UA underline band, and reads textDecorationLine `line-through` (Chromium: the
+    /// declared set replaces the link's UA underline). Before SR1122 the link painted both bands and read `underline line-through`.
+    #[test]
+    fn text_decoration_line_reset_link_strike_only() {
+        let mut e = text_decoration_line_reset_engine();
+        let (link, strike, under) = (text_decoration_line_reset_rows(&mut e, "xa"), text_decoration_line_reset_rows(&mut e, "xs"), text_decoration_line_reset_rows(&mut e, "xu"));
+        assert!(!strike.is_empty() && !under.is_empty(), "both twins paint red: strike {strike:?} underline {under:?}");
+        assert!(strike.iter().all(|r| !under.contains(r)), "the twins' bands are distinct: {strike:?} vs {under:?}");
+        assert_eq!(link, strike, "the link paints the strike band only (armed: the UA underline band too)");
+        assert_eq!(font_shorthand_cs(&mut e, "xal", "textDecorationLine"), "line-through", "the link's own line set");
+    }
+
+    /// AETHERCSSTEXTDECORATIONLINERESET (SR1122): css-text-decor-3 §2.1: a span declaring `line-through` inside an underlined
+    /// div still paints the div's underline through its text beside its own strike (the reset clears only the element's own
+    /// tag default, never the propagated line), and reads `line-through` (text-decoration-line is not inherited).
+    #[test]
+    fn text_decoration_line_reset_propagation_kept() {
+        let mut e = text_decoration_line_reset_engine();
+        let (both, under, strike) = (text_decoration_line_reset_rows(&mut e, "pp"), text_decoration_line_reset_rows(&mut e, "tu"), text_decoration_line_reset_rows(&mut e, "xs"));
+        assert!(!under.is_empty() && !strike.is_empty(), "the twins paint red: {under:?} {strike:?}");
+        assert!(under.iter().all(|r| both.contains(r)), "the parent's underline paints through the span: {both:?} vs {under:?}");
+        assert!(strike.iter().all(|r| both.contains(r)), "the span's own strike paints: {both:?} vs {strike:?}");
+        assert_eq!(font_shorthand_cs(&mut e, "ppl", "textDecorationLine"), "line-through");
+    }
+
+    // ---- AETHERCSSTEXTDECORATIONOVERLINE (LEDGER SR1128): text-decoration-line: overline stored, propagated, painted and read back (named tail block) ----
+
+    /// AETHERCSSTEXTDECORATIONOVERLINE (SR1128): 20px serif black rows 20px apart, red decorations: `#ov` an overlined div,
+    /// `#ou` overline + underline, `#tu2` the underline twin, `#ts2` the strike twin, `#all` the three lines declared out of
+    /// order, `#po` an overlined div holding the undecorated span `#pos`, `#ao` a div holding the link `#aol` declaring
+    /// `text-decoration: overline red`.
+    fn overline_engine() -> crate::AetherEngine {
+        let html = r##"<!doctype html><html><head><style>
+            div { margin: 0 0 20px }
+            </style></head><body style="margin:0;font:20px serif;color:black">
+            <div id="ov" style="text-decoration: overline red">Hgjx Hgjx</div>
+            <div id="ou" style="text-decoration: overline underline red">Hgjx Hgjx</div>
+            <div id="tu2" style="text-decoration: underline red">Hgjx Hgjx</div>
+            <div id="ts2" style="text-decoration: line-through red">Hgjx Hgjx</div>
+            <div id="all" style="text-decoration-line: line-through overline underline">Hgjx Hgjx</div>
+            <div id="po" style="text-decoration: overline red"><span id="pos">Hgjx Hgjx</span></div>
+            <div id="ao"><a id="aol" href="#x" style="text-decoration: overline red">Hgjx Hgjx</a></div>
+        </body></html>"##;
+        let mut engine = crate::AetherEngine::new();
+        engine.handle_event(crate::api::events::Event::Resize(400, 600));
+        engine.load_html("https://example.com/", html, true);
+        engine.render_frame();
+        engine
+    }
+
+    /// AETHERCSSTEXTDECORATIONOVERLINE (SR1128): the overline paints red rows above the strike band (at baseline − ascent,
+    /// the top of the glyphs) and none in the underline band (armed: before SR1128 `#ov` painted no red row).
+    #[test]
+    fn overline_paints_above() {
+        let mut e = overline_engine();
+        let (over, under, strike) = (text_decoration_line_reset_rows(&mut e, "ov"), text_decoration_line_reset_rows(&mut e, "tu2"), text_decoration_line_reset_rows(&mut e, "ts2"));
+        assert!(!over.is_empty(), "armed: the overline paints red rows");
+        assert!(!under.is_empty() && !strike.is_empty(), "the twins paint: {under:?} {strike:?}");
+        let top = *strike.iter().min().unwrap();
+        assert!(over.iter().all(|r| *r < top), "the overline sits above the strike band: {over:?} vs {strike:?}");
+        assert!(over.iter().all(|r| !under.contains(r)), "no overline row in the underline band: {over:?} vs {under:?}");
+    }
+
+    /// AETHERCSSTEXTDECORATIONOVERLINE (SR1128): `overline underline` paints both bands.
+    #[test]
+    fn overline_underline_both() {
+        let mut e = overline_engine();
+        let (both, over, under) = (text_decoration_line_reset_rows(&mut e, "ou"), text_decoration_line_reset_rows(&mut e, "ov"), text_decoration_line_reset_rows(&mut e, "tu2"));
+        assert!(!over.is_empty() && !under.is_empty(), "the twins paint: {over:?} {under:?}");
+        assert!(over.iter().all(|r| both.contains(r)), "the overline band: {both:?} vs {over:?}");
+        assert!(under.iter().all(|r| both.contains(r)), "the underline band: {both:?} vs {under:?}");
+    }
+
+    /// AETHERCSSTEXTDECORATIONOVERLINE (SR1128): css-text-decor-3 §2.1: the div's overline paints through its undecorated
+    /// span (propagation, the line-through shape), and the span reads `none` (text-decoration-line is not inherited).
+    #[test]
+    fn overline_propagates_into_child() {
+        let mut e = overline_engine();
+        let (through, over) = (text_decoration_line_reset_rows(&mut e, "po"), text_decoration_line_reset_rows(&mut e, "ov"));
+        assert!(!over.is_empty(), "armed: the overline paints");
+        assert_eq!(through, over, "the parent's overline paints through the span");
+        assert_eq!(font_shorthand_cs(&mut e, "pos", "textDecorationLine"), "none");
+    }
+
+    /// AETHERCSSTEXTDECORATIONOVERLINE (SR1128): textDecorationLine reads the overline in Chromium's order `underline overline
+    /// line-through` whatever the declared order (armed: before SR1128 `#ov` read `none`, `#ou` `underline`).
+    #[test]
+    fn overline_column_words() {
+        let mut e = overline_engine();
+        for (id, want) in [("ov", "overline"), ("ou", "underline overline"), ("all", "underline overline line-through")] {
+            assert_eq!(font_shorthand_cs(&mut e, id, "textDecorationLine"), want, "#{id} textDecorationLine");
+        }
+    }
+
+    /// AETHERCSSTEXTDECORATIONOVERLINE (SR1128): `<a style="text-decoration: overline red">` paints its div twin's overline
+    /// rows and no UA underline (SR1122's whole-set write with the third flag), and reads `overline`.
+    #[test]
+    fn overline_link_no_underline() {
+        let mut e = overline_engine();
+        let (link, over) = (text_decoration_line_reset_rows(&mut e, "ao"), text_decoration_line_reset_rows(&mut e, "ov"));
+        assert!(!over.is_empty(), "armed: the overline paints");
+        assert_eq!(link, over, "the link paints the overline only");
+        assert_eq!(font_shorthand_cs(&mut e, "aol", "textDecorationLine"), "overline");
+    }
+
+    // ---- AETHERTEXTALIGNLASTPRE (LEDGER SR1161): css-text-3 §7.2 a preserved newline is a forced break (named tail block) ----
+
+    /// AETHERTEXTALIGNLASTPRE (SR1161, the seat's MEASURE condition 2): through aether's own breaker (the `Fonts`
+    /// override), a justified monospace pre-wrap paragraph at 100px: the line ended by the typed newline keeps its
+    /// natural width, every wrapped line ends flush at 100 (± 0.5; before SR1161 every pre-wrap line was forced and
+    /// ragged), the last line is natural.
+    #[test]
+    fn text_align_last_pre_wrap_aether_breaker() {
+        use crate::layout::inline::Frag;
+        if crate::fonts::face(&crate::fonts::FontSel::new(crate::fonts::MONO, 400, false)).is_none() {
+            return;
+        }
+        let css = "body{margin:0} p{margin:0;font:10px monospace;line-height:2;width:100px;white-space:pre-wrap;text-align:justify}";
+        let t = laid_out("<html><body><p id=p>ab cd\nef gh ij kl mn op qr st uv wx yz ab cd ef gh ij</p></body></html>", css);
+        let il = &t.inline[&node_by_id(&t, "p").unwrap()];
+        let j: Vec<f32> = il
+            .lines
+            .iter()
+            .map(|l| il.frags.iter().filter_map(|f| match f { Frag::Text { x, width, baseline, .. } if *baseline == l.2 => Some(x + width), _ => None }).fold(0.0f32, f32::max))
+            .collect();
+        assert!(j.len() >= 4, "a newline line, two or more wrapped lines, a last line: {j:?}");
+        assert!(j[0] < 50.0, "the newline line is natural: {j:?}");
+        for e in &j[1..j.len() - 1] {
+            assert!((e - 100.0).abs() <= 0.5, "armed: a wrapped pre-wrap line is justified: {j:?}");
+        }
+        assert!(*j.last().unwrap() < 99.0, "the last line is natural: {j:?}");
     }
 }
 
