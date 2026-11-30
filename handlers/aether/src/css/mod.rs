@@ -1419,7 +1419,7 @@ pub fn computed_report(tree: &LayoutTree) -> std::collections::HashMap<html_core
             let sstyle = |i: usize| { let w = paint.border_width.and_then(|w| w[i]).or(side(i).map(|s| s.0)).unwrap_or(0.0); (if side(i).is_some() && w > 0.0 { layout_core::css::border_style_word(paint.border_style.map_or(0, |s| s[i])) } else { "none" }).to_string() }; // AETHERCSSOMBORDERSIDESTYLECOLUMNS (SR1103): the four border-style columns, the render's paint rule
             let scolor = |i: usize| { let c = side(i).map(|s| s.1).unwrap_or(me.color); css_core::color::Rgba { r: c.0 as f64, g: c.1 as f64, b: c.2 as f64, a: (if side(i).is_some() { layout_core::css::border_side_alpha_ink(&paint, i, me.color_alpha) } else { me.color_alpha }) as f64 }.serialize() }; // AETHERCSSOMBORDERSIDECOLORCOLUMNS (SR1104): the four border-color columns, one rule (an unpainted side reads the element's color; SR1134's per-side alpha kept by the fold compose)
             // AETHERCSSOMBOXSIDECOLUMNS (SR1096): the box-side columns, one expression per property for all four sides (i: top, right, bottom, left).
-            let mside = |i: usize| st.as_ref().map(|s| lpa_s(rect_side(&s.margin, i))).unwrap_or_else(|| px(0.0));
+            let mside = |i: usize| st.as_ref().map(|s| tid.and_then(|t| margin_used(tree, t, s, i)).map_or_else(|| lpa_s(rect_side(&s.margin, i)), px)).unwrap_or_else(|| px(0.0)); // AETHERCSSOMMARGINAUTORESOLVED (SR1180): a box's auto / percent margin reads its used px (margin_used); fixed, boxless and inline-level keep the specified value
             let pside = |i: usize| st.as_ref().map(|s| lp(rect_side(&s.padding, i))).unwrap_or_else(|| px(0.0));
             let bside = |i: usize| {
                 let w = paint.border_width.and_then(|w| w[i]).or(side(i).map(|s| s.0)).unwrap_or(0.0);
@@ -2020,4 +2020,46 @@ fn inset_font_rel(paint: &crate::layout::PaintStyle, side: usize, fs: f32, root_
 fn decoration_line_words(underline: bool, overline: bool, line_through: bool) -> String {
     let w: Vec<&str> = [(underline, "underline"), (overline, "overline"), (line_through, "line-through")].into_iter().filter(|p| p.0).map(|p| p.1).collect();
     if w.is_empty() { "none".to_string() } else { w.join(" ") }
+}
+
+// ---- AETHERCSSOMMARGINAUTORESOLVED (LEDGER SR1180): margin columns read the used px from the box's layout (named tail block) ----
+
+/// AETHERCSSOMMARGINAUTORESOLVED (SR1180): cssom-1 §9: margin-* is a resolved-value-is-used-value property when the element
+/// has a box, so [`computed_report`]'s margin side `i` (0 top, 1 right, 2 bottom, 3 left) reads the used px. Blink's rule
+/// decides when: a fixed length, an element without a box (itself or a taffy ancestor `display: none`) and an inline-level
+/// box keep the specified value (`None`: `auto` / `10%`). taffy's `Layout.margin` holds the used margins (cross / main axis
+/// auto margins of Aether's flex columns, blockwidth's placeholder roads, abspos §10.3.7 / §10.6.4), so a horizontal side,
+/// an absolutely positioned box and a box whose parent is not block flow read it; a VERTICAL side in block flow does not,
+/// because layout_core's collapse pass rewrites it to the collapsed length for the run: there `auto` is 0 (CSS 2.2 §10.6.3)
+/// and a percentage resolves against the parent's content-box width (calc keeps the specified road).
+fn margin_used(tree: &LayoutTree, tid: taffy::NodeId, st: &taffy::style::Style, i: usize) -> Option<f32> {
+    use taffy::style::ExpandedLengthPercentageAuto as E;
+    let v = rect_side(&st.margin, i).expand();
+    if matches!(v, E::Length(_)) || !layout_core::is_block_level(tree, tid) {
+        return None;
+    }
+    let mut a = Some(tid);
+    while let Some(n) = a {
+        if tree.taffy.style(n).ok()?.display == Display::None {
+            return None;
+        }
+        a = tree.taffy.parent(n);
+    }
+    let parent = tree.taffy.parent(tid);
+    let block_flow = i % 2 == 0
+        && st.position != taffy::style::Position::Absolute
+        && parent.and_then(|p| tree.taffy.style(p).ok()).is_some_and(|p| p.display == Display::Flex && p.flex_direction == FlexDirection::Column)
+        && parent.and_then(|p| tree.paint_map.get(&p)).and_then(|p| p.flex_container) != Some(true);
+    if !block_flow {
+        return Some(rect_side(&tree.taffy.layout(tid).ok()?.margin, i));
+    }
+    match v {
+        E::Auto => Some(0.0),
+        E::Percent(p) => {
+            let l = tree.taffy.layout(parent?).ok()?;
+            Some(p * (l.size.width - l.padding.left - l.padding.right - l.border.left - l.border.right).max(0.0))
+        }
+        #[allow(unreachable_patterns)]
+        _ => None,
+    }
 }

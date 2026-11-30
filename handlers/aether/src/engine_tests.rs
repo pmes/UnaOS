@@ -11671,9 +11671,9 @@ b</div>
         assert_eq!(font_shorthand_cs(&mut e, "p", "getPropertyValue('margin')"), "16px 0px", "p: composed margin");
         assert_eq!(font_shorthand_cs(&mut e, "h", "getPropertyValue('margin')"), "21.44px 0px", "h1: composed margin");
         // The side columns mirror the top column's source, the specified style: `auto` reads `auto` (Chromium reads the
-        // used 100px; owed AETHER-CSSOM-MARGIN-AUTO-RESOLVED).
-        assert_eq!(font_shorthand_cs(&mut e, "au", "marginLeft"), "auto", "margin: 0 auto: margin-left");
-        assert_eq!(font_shorthand_cs(&mut e, "au", "marginRight"), "auto", "margin: 0 auto: margin-right");
+        // used 100px; SR1180: the used px from the box's layout, AETHERCSSOMMARGINAUTORESOLVED).
+        assert_eq!(font_shorthand_cs(&mut e, "au", "marginLeft"), "100px", "margin: 0 auto: margin-left"); // SR1180
+        assert_eq!(font_shorthand_cs(&mut e, "au", "marginRight"), "100px", "margin: 0 auto: margin-right"); // SR1180
         assert_eq!(font_shorthand_cs(&mut e, "au", "marginTop"), "0px", "margin: 0 auto: margin-top");
     }
 
@@ -12715,5 +12715,72 @@ b</div>
             assert!((e - 100.0).abs() <= 0.5, "armed: a wrapped pre-wrap line is justified: {j:?}");
         }
         assert!(*j.last().unwrap() < 99.0, "the last line is natural: {j:?}");
+    }
+
+    // ---- AETHERCSSOMMARGINAUTORESOLVED (LEDGER SR1180): the margin columns read the used px from the box's layout (named tail block) ----
+
+    /// AETHERCSSOMMARGINAUTORESOLVED (SR1180): 1000x600, body margin 0, an 800px parent `#w` holding a 600px `margin: 0 auto`
+    /// block `#c`, a `margin-left: 10%; margin-top: 5%` block `#pc`, a `margin-left: -5%` block `#ng`, a 200px `margin: auto 0`
+    /// block `#va`, a `display: none; margin: 0 auto` block `#dn` and a `margin: 8px` block `#m8`; a 400px flex row `#f` holding
+    /// a 100px `margin-left: auto` item `#fa`.
+    fn margin_auto_resolved_engine() -> crate::AetherEngine {
+        let html = r#"<!doctype html><html><body style="margin:0">
+            <div id="w" style="width:800px">
+                <div id="c" style="width:600px;margin:0 auto">c</div>
+                <div id="pc" style="margin-left:10%;margin-top:5%">p</div>
+                <div id="ng" style="margin-left:-5%">n</div>
+                <div id="va" style="width:200px;margin:auto 0">v</div>
+                <div id="dn" style="display:none;margin:0 auto">d</div>
+                <div id="m8" style="margin:8px">m</div>
+            </div>
+            <div id="f" style="display:flex;width:400px"><div id="fa" style="width:100px;margin-left:auto">a</div></div>
+        </body></html>"#;
+        let mut e = crate::AetherEngine::new();
+        e.handle_event(crate::api::events::Event::Resize(1000, 600));
+        e.load_html("https://example.com/", html, true);
+        e.render_frame();
+        e
+    }
+
+    /// AETHERCSSOMMARGINAUTORESOLVED (SR1180): a 600px `margin: 0 auto` block in an 800px parent reads the used 100px on
+    /// both sides (before SR1180: `auto`), and the composed `margin` reads `0px 100px`.
+    #[test]
+    fn margin_auto_resolved_centred_block() {
+        let mut e = margin_auto_resolved_engine();
+        assert_eq!(font_shorthand_cs(&mut e, "c", "marginLeft"), "100px", "armed: margin-left: auto is the used px");
+        assert_eq!(font_shorthand_cs(&mut e, "c", "marginRight"), "100px", "armed: margin-right: auto is the used px");
+        assert_eq!(font_shorthand_cs(&mut e, "c", "marginTop"), "0px");
+        assert_eq!(font_shorthand_cs(&mut e, "c", "getPropertyValue('margin')"), "0px 100px", "the shorthand composes from the columns");
+    }
+
+    /// AETHERCSSOMMARGINAUTORESOLVED (SR1180): percentage margins resolve against the 800px containing block (before
+    /// SR1180: `10%`): `margin-left: 10%` reads `80px`, a block-flow `margin-top: 5%` reads `40px` (computed from the style:
+    /// the collapse pass rewrites the vertical layout value), and a negative `margin-left: -5%` reads `-40px`.
+    #[test]
+    fn margin_auto_resolved_percent() {
+        let mut e = margin_auto_resolved_engine();
+        assert_eq!(font_shorthand_cs(&mut e, "pc", "marginLeft"), "80px", "armed: 10% of 800");
+        assert_eq!(font_shorthand_cs(&mut e, "pc", "marginTop"), "40px", "armed: 5% of the containing block width");
+        assert_eq!(font_shorthand_cs(&mut e, "ng", "marginLeft"), "-40px", "armed: a negative percentage resolves to negative px");
+    }
+
+    /// AETHERCSSOMMARGINAUTORESOLVED (SR1180): a vertical `auto` margin in block flow is 0 (CSS 2.2 §10.6.3; before SR1180:
+    /// `auto`), and a flex item's `margin-left: auto` reads the main-axis free space it took (400 - 100).
+    #[test]
+    fn margin_auto_resolved_flex_item() {
+        let mut e = margin_auto_resolved_engine();
+        assert_eq!(font_shorthand_cs(&mut e, "va", "marginTop"), "0px", "armed: block-flow vertical auto is 0");
+        assert_eq!(font_shorthand_cs(&mut e, "va", "marginBottom"), "0px", "armed: block-flow vertical auto is 0");
+        assert_eq!(font_shorthand_cs(&mut e, "fa", "marginLeft"), "300px", "armed: the flex item's used auto margin");
+    }
+
+    /// AETHERCSSOMMARGINAUTORESOLVED (SR1180): pins: an element without a box keeps the computed `auto`; a fixed `margin: 8px`
+    /// reads its px unchanged.
+    #[test]
+    fn margin_auto_resolved_boxless_and_fixed_pins() {
+        let mut e = margin_auto_resolved_engine();
+        assert_eq!(font_shorthand_cs(&mut e, "dn", "marginLeft"), "auto", "display: none keeps the computed value");
+        assert_eq!(font_shorthand_cs(&mut e, "m8", "marginLeft"), "8px");
+        assert_eq!(font_shorthand_cs(&mut e, "m8", "getPropertyValue('margin')"), "8px");
     }
 }
