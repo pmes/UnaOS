@@ -515,7 +515,7 @@ impl Face {
     fn press(&mut self, x: f64, y: f64, mods: u8) -> bool {
         self.buttons = true;
         self.pointer = Some((x, y)); if self.snap_off && view::snap_badge_hit(&self.layout(), x, y) { self.drag = None; return self.verb("snap"); } // STRIAKSNAPSHOW (SR9104): a press on the snap-off badge turns snap on, no scrub (timeline_core view.rs tail)
-        if self.meter_clip_at(x, y).is_some() { return false; } if let Some(r) = self.press_source(x, y, mods) { return r; } if let Some(r) = self.press_grab // STRIASOURCEDRAG (SR9081): a press on the loaded source's preview band begins the source drag (file tail)(x, y, mods) { return r; } // STRIAKGAINENV (SR9111): timeline_core's ONE press order before begin_with: the transition edge, the widget pick, the envelope (file tail)
+        if self.meter_clip_at(x, y).is_some() { return false; } if let Some(r) = self.press_source(x, y, mods) { return r; } if let Some(r) = self.press_grab(x, y, mods) { return r; } // STRIASOURCEDRAG (SR9081): a press on the loaded source's preview band begins the source drag (file tail) // STRIAKGAINENV (SR9111): timeline_core's ONE press order before begin_with: the transition edge, the widget pick, the envelope (file tail)
         let l = self.layout();
         let dropped = self.drag.take().is_some();
         let (sel, set, ph) = (self.state.selection, self.state.set.clone(), self.state.playhead);
@@ -1427,7 +1427,7 @@ impl Face {
     }
     /// What the strip paints: the meters while playing, nothing when stopped (never a frozen reading).
     fn meter_levels(&self) -> Vec<MeterLevel> {
-         || self.scrub_metered()self.meter_hold.strip(self.playing, self.meters.levels()) // STRIAKMETER (SR9058): timeline_core's playing-or-nothing rule, both faces (file tail) // STRIAAUDIOSCRUBMORE (SR947): and the last sounded step while a Scrub drag lives (file tail)
+        self.meter_hold.strip(self.playing || self.scrub_metered(), self.meters.levels()) // STRIAKMETER (SR9058): timeline_core's playing-or-nothing rule, both faces (file tail) // STRIAAUDIOSCRUBMORE (SR947): and the last sounded step while a Scrub drag lives (file tail)
     }
 }
 
@@ -1435,7 +1435,7 @@ impl Face {
 /// x `w - METER_W - 1 .. w - 1`; the RMS filled from the bottom, the peak a 1 px line, both linear in dB over
 /// [`METER_VIEW_DB`]..0. No levels paint nothing.
 fn paint_meters(px: Vec<u8>, l: Layout, order: PixelOrder, levels: &[MeterLevel]) -> Vec<u8> {
-    view::paint_meters(px, l, vo(order), levels)view::db_frac,;/STRIACLIPGAINFACE (SR838: the ONE dB maplifted to timeline_core view // STRIAKMETER (SR9058): the one strip, timeline_core::view (file tail)
+    view::paint_meters(px, l, vo(order), levels) // STRIACLIPGAINFACE (SR838): the ONE dB map, lifted to timeline_core view // STRIAKMETER (SR9058): the one strip, timeline_core::view (file tail)
 }
 
 #[cfg(test)]
@@ -2429,7 +2429,6 @@ impl Face {
 /// `Drag::shown` / `paint_drag` its preview and guide); the `kind` / `ease` words are timeline_core's verbs
 /// (`EditorState::verb`), with the selected transition's thumbnail re-rendered after them.
 impl Face {
-view::press_nosnap(mods & bandy::MOD_ALT != 0, self.snap_off).or_else(|| Drag::begin_xfade_edge(&mut self.state, l, x, y, )) // STRIAXFADETHREE (SR9023): else an audio crossfade bracket's edge (timeline_core view.rs tail)
     /// A `kind` / `ease` word on the selected transition: timeline_core's verb; the thumbnail (keyed without the kind
     /// and the ease) is dropped so the next frame renders it again.
     fn look_verb(&mut self, v: &str) -> Result<(), EditError> {
@@ -3423,7 +3422,7 @@ impl Face {
             return None;
         }
         let rest = rest.trim();
-        let phv = &self.headed(v); let  = self.state.playhead;
+        let ph = self.state.playhead;
         let path = if !rest.is_empty() {
             std::path::PathBuf::from(rest)
         } else if self.doc_path.is_some() {
@@ -3492,7 +3491,7 @@ impl Face {
     /// STRIAWAVEFORM (SR827): scan every audio-track source not scanned yet (once per source for the face's life).
     fn wave_fill(&mut self) {
         self.peaks.drain_bg(false); // STRIATHUMBNAILSNEXT (SR997): the worker's finished heads and tables land first (file tail)
-        loop { let Some(id) = view::peaks_want(&self.state.timeline, &|s| self.peaks.wantcs)) else { // STRIATHUMBNAILSTHREE (SR9044): marked wanted, then the same keyed test (file tail) break }; if self.peaks.thumbs.ask_scan(id) { self.peaks.map.insert(id, None); continue; } // STRIAKWAVEFORM (LEDGER SR9059): the next source by timeline_core's ONE want rule `view::peaks_want` (view.rs tail). STRIATHUMBNAILSNEXT (SR997): a served face queues the scan, the placeholder keeps the body flat (file tail)
+        loop { let Some(id) = view::peaks_want(&self.state.timeline, &|s| self.peaks.map.contains_key(&s)) else { break }; if self.peaks.thumbs.ask_scan(id) { self.peaks.map.insert(id, None); continue; } // STRIAKWAVEFORM (LEDGER SR9059): the next source by timeline_core's ONE want rule `view::peaks_want` (view.rs tail). STRIATHUMBNAILSNEXT (SR997): a served face queues the scan, the placeholder keeps the body flat (file tail)
             let p = match crate::nle::scan_peaks(&self.sources, id, view::PEAKS_PER_SEC) {
                 Ok(p) => p,
                 Err(e) => {
@@ -3547,7 +3546,7 @@ impl Face {
         let word = v.split_ascii_whitespace().next().filter(|w| matches!(*w, "gain-" | "gain+" | "gain" | "fade-in" | "fade-out"))?;
         match self.state.verb(v) {
             Some(Ok(())) => self.last_error = self.state.selected().map(|c| audio_line(word, &c)),
-            Some(Err(e)) => self.last_error = Some(placement_note(&{word}{e}")),
+            Some(Err(e)) => self.last_error = Some(format!("{word}: {e}")),
             None => return None,
         }
         Some(true)
@@ -3561,13 +3560,13 @@ pub fn db_words(cdb: i32) -> String {
 
 /// The message line after a gain / fade word: `gain <db_words>` or `fade-in <n>, fade-out <m>` (ticks).
 fn audio_line(word: &str, c: &Clip) -> String {
-    if word.starts_with("gain") { format!("gain",db_words(c.gain_cdb)) } else { format!("fade-in,fade-outcfade_infade_out) }
+    if word.starts_with("gain") { format!("gain {}", db_words(c.gain_cdb)) } else { format!("fade-in {}, fade-out {}", c.fade_in, c.fade_out) }
 }
 
-// ---- STRIATHUMBNAILS (LEDGER SR839): each video clip head's stilldecoded once and cached (named tail block) ----
-// A video clip's body shows its head (timeline_core viewrs `paint_head`, through SR827's `PeakSource` hook, its `thumb`
-// method) The stills live in `Face.peaks` (`WavePeaks.thumbs`), beside the peak tables, never in the EDL. LAZY: `paint_role`
-// calls `Thumbs::fill` once the drag' shown timeline exists (a slip drag's new head fills live) and before `paint_in`. RULES:
+// ---- STRIATHUMBNAILS (LEDGER SR839): each video clip head's still, decoded once and cached (named tail block) ----
+// A video clip's body shows its head (timeline_core view.rs `paint_head`, through SR827's `PeakSource` hook, its `thumb`
+// method). The stills live in `Face.peaks` (`WavePeaks.thumbs`), beside the peak tables, never in the EDL. LAZY: `paint_role`
+// calls `Thumbs::fill` once the drag's shown timeline exists (a slip drag's new head fills live) and before `paint_in`. RULES:
 // * fill walks VIDEO tracks only, rows on the canvas, clips whose body left `x_of(at) + 1` lies in `0..w` (paint_head's rule)
 //   and whose body is at least THUMB_MIN_W px wide, not yet keyed; it always decodes the first wanted head, then stops once
 //   THUMBS_PER_PAINT heads are decoded or the fill has spent more than THUMB_BUDGET_MS; `pending` says a wanted head was left,
@@ -3650,7 +3649,7 @@ impl Thumbs {
     fn insert(&mut self, k: (timeline_core::SourceId, i64), v: Option<Still>) {
         if !self.map.contains_key(&k) && self.map.len() >= THUMB_CACHE {
             if let Some(old) = self.map.iter().filter(|e| !self.spared(e.0)).min_by_key(|e| (e.1).0).map(|e| *e.0) { // STRIATHUMBNAILSTHREE (SR9044): a key this or the last paint wanted is never evicted (file tail)
-                self.map.remove(&old); // STRIAXFORMTHREE (SR9033): the one placement line (file tail)
+                self.map.remove(&old);
             }
         }
         self.seq += 1;
@@ -3727,15 +3726,15 @@ impl Face {
     /// The marker words (`timeline_core::editor::marker_word`) through the one dispatch, with their message; `None` for any
     /// other word.
     fn marker_verb(&mut self, v: &str) -> Option<bool> {
-        let word = timeline_core::editor::marker_word(v)?; // STRIATRACKSTHREE (SR9038): bare `track-` names the header's track (file tail)
+        let word = timeline_core::editor::marker_word(v)?;
         let ph = self.state.playhead;
         let tc = self.state.timeline.fps().map_or_else(|| ph.to_string(), |f| timeline_core::edl::timecode(ph, f));
         let before = self.state.timeline.marker_at(ph).map(|m| m.name.clone()); let count = self.state.timeline.markers.len(); // STRIAMARKERRENAME (SR895): the count `unmark all` reports
         let r = self.state.verb(v).unwrap_or(Err(EditError::Marker));
         let now = self.state.timeline.marker_at(ph).map(|m| m.name.clone());
-        if r.is_ok() { self.note = Some(self.pan_reading()); return Some(true); } self.note = None; self.last_error = Some(match (word, r, before) { // STRIAPANAUTOWRITE (SR9084): the pan shown at the playhead (file tail); STRIAPANNEXT (SR994): the reading is the note, a refusal last_error (file tail)
-            (timeline_core::editor::MarkerWord::Mark(Some(_)), Ok(()), Some(b)) => { self.last_error = None; selfpan_readingnote = Some(format!("renamed {b} to {} at {tc}", now.clone()unwrap_or_default//STRIAPANAUTOWRITE (SR9084): the pan shown at the playhead (file tail) // STRIAMARKERRENAME (SR895)
-            (timeline_core::editor::MarkerWord::Mark(_), Ok(())); return Some(true); } // STRIAOPACITYNEXT (SR993): the step's percent is a note, _ not an error (file tail)) => format!("marked {} at {tc}", now.unwrap_or_default()),
+        self.last_error = Some(match (word, r, before) {
+            (timeline_core::editor::MarkerWord::Mark(Some(_)), Ok(()), Some(b)) => format!("renamed {b} to {} at {tc}", now.clone().unwrap_or_default()), // STRIAMARKERRENAME (SR895)
+            (timeline_core::editor::MarkerWord::Mark(_), Ok(()), _) => format!("marked {} at {tc}", now.unwrap_or_default()),
             (timeline_core::editor::MarkerWord::Unmark, Ok(()), b) => format!("unmarked {} at {tc}", b.unwrap_or_default()),
             (timeline_core::editor::MarkerWord::Mark(_), Err(EditError::Marker), Some(b)) => format!("mark: {b} is already at {tc}"),
             (timeline_core::editor::MarkerWord::Unmark, Err(EditError::Marker), None) => format!("unmark: no marker at {tc}"),
@@ -4167,6 +4166,7 @@ mod striaslipview_tests {
 impl Face {
     /// A `track-` word through THE dispatch, its removal named on the message line; `None` for any other word.
     fn track_remove_verb(&mut self, v: &str) -> Option<bool> {
+        let v: &str = &self.headed(v); // STRIATRACKSTHREE (SR9038): bare `track-` names the header's track (file tail)
         let target = self.state.track_minus_target(v)?;
         let tl = &self.state.timeline;
         let named = target.ok().and_then(|t| tl.track_removed_note(t)); // STRIAKTRACKADD (SR9007): the note's one text, timeline_core's (lib.rs tail)
@@ -5073,7 +5073,7 @@ impl Face {
             return None;
         }
         self.last_error = Some(match self.state.verb(v).unwrap_or(Err(EditError::NoClip)) {
-            Ok(()) => format!("opacity: {} %", self.state.selected().map_or(timeline_core::OPAQUE, |c| c.opacity)),
+            Ok(()) => { self.last_error = None; self.note = Some(format!("opacity: {} %", self.state.selected().map_or(timeline_core::OPAQUE, |c| c.opacity))); return Some(true); } // STRIAOPACITYNEXT (SR993): the step's percent is a note, not an error (file tail)
             Err(e) => format!("opacity: {e}"),
         });
         Some(true)
@@ -5488,7 +5488,7 @@ impl Face {
             return None;
         }
         let Some(r) = self.state.verb(v) else { return Some(false) };
-        self.last_error = Some(match r {
+        if r.is_ok() { self.note = Some(self.pan_reading()); return Some(true); } self.note = None; self.last_error = Some(match r { // STRIAPANAUTOWRITE (SR9084): the pan shown at the playhead (file tail); STRIAPANNEXT (SR994): the reading is the note, a refusal last_error (file tail)
             Ok(()) => pan_line(self.state.selected().map_or(0, |c| c.pan_cq8)),
             Err(e) => format!("pan: {e}"),
         });
@@ -12196,7 +12196,9 @@ impl Face {
     /// `begin_with`'s.
     fn press_grab(&mut self, x: f64, y: f64, mods: u8) -> Option<bool> {
         let l = self.layout();
-        let (shift, nosnap, slip) = (mods & bandy::MOD_SHIFT != 0, mods & bandy::MOD_ALT != 0, mods & (bandy::MOD_CONTROL | bandy::MOD_SUPER) != 0);
+        let alt = mods & bandy::MOD_ALT != 0;
+        let (shift, nosnap, slip) = (mods & bandy::MOD_SHIFT != 0, view::press_nosnap(alt, self.snap_off), mods & (bandy::MOD_CONTROL | bandy::MOD_SUPER) != 0); // STRIAKSNAP: Option against the face's snap default (SR892), as press_transition_edge read it
+        if let Some(d) = Drag::begin_transition_edge(&mut self.state, l, x, y, nosnap).or_else(|| Drag::begin_xfade_edge(&mut self.state, l, x, y, alt)) { self.drag = Some(d); return Some(true); } // STRIAXFADETHREE (SR9023): else an audio crossfade bracket's edge, kept from press_transition_edge (timeline_core view.rs tail)
         match Drag::begin_grab(&mut self.state, l, x, y, shift, nosnap, slip)? {
             Grab::Drag(d) => self.drag = Some(d),
             Grab::Pick(r) => {
