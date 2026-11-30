@@ -14230,4 +14230,68 @@ b</div>
         assert_eq!(js_page_eval(&mut f, "document.title"), "F", "F's title");
         assert_eq!(js_page_eval(&mut e, "document.title"), "E", "E's title");
     }
+
+    // ---- AETHERBIDIPLAINTEXTPERLINESHAPE (LEDGER SR1205): a plaintext paragraph's glyph runs are ordered by its own direction (named tail block) ----
+
+    /// AETHERBIDIPLAINTEXTPERLINESHAPE (SR1205): 20px serif, 30px lines, `white-space: pre`, 400px viewport: plaintext blocks
+    /// `שלום!\nhello!` (#pa) and `hello!\nשלום!` (#pb), `<pre dir=auto>` (#pc, the UA sheet's plaintext), and one-line
+    /// references: `hello!` ltr (#el), rtl-ordered at the left (#er, `!hello`), `שלום!` rtl (#hr, `!` at its left end) and
+    /// ltr-ordered at the right (#hl, `!` at its right end).
+    fn bidi_plaintext_shape_engine() -> crate::AetherEngine {
+        let html = r#"<!doctype html><html><head><style>div, pre { margin: 0 0 12px; white-space: pre; font: inherit; line-height: 30px }</style></head><body style="margin:0;font:20px serif;line-height:30px">
+            <div id="pa" style="unicode-bidi: plaintext">שלום!
+hello!</div>
+            <div id="pb" style="unicode-bidi: plaintext">hello!
+שלום!</div>
+            <pre id="pc" dir="auto">שלום!
+hello!</pre>
+            <div id="el">hello!</div>
+            <div id="er" dir="rtl" style="text-align: left">hello!</div>
+            <div id="hr" dir="rtl">שלום!</div>
+            <div id="hl" style="text-align: right">שלום!</div>
+        </body></html>"#;
+        let mut engine = crate::AetherEngine::new();
+        engine.handle_event(crate::api::events::Event::Resize(400, 600));
+        engine.load_html("https://example.com/", html, true);
+        engine.render_frame();
+        engine
+    }
+
+    /// AETHERBIDIPLAINTEXTPERLINESHAPE (SR1205): asserts `line` paints as `like` (the right glyph order) and not as `unlike`
+    /// (the same glyphs in the other order).
+    fn bidi_plaintext_shape_like(line: &[Vec<bool>], like: &[Vec<bool>], unlike: &[Vec<bool>], what: &str) {
+        let far = unicode_bidi_diff(like, unlike);
+        assert!(far > 0, "{what}: the two orders differ");
+        assert!(unicode_bidi_diff(line, like) * 4 < far, "{what}: {} px off the right order, {} off the wrong one", unicode_bidi_diff(line, like), unicode_bidi_diff(line, unlike));
+    }
+
+    /// AETHERBIDIPLAINTEXTPERLINESHAPE (SR1205): in the Hebrew-first plaintext block the Latin line is ordered ltr (`!` at the
+    /// RIGHT end of its ink; armed: before SR1205 it was shaped with the block's rtl, `!hello`); its Hebrew line stays rtl (pin).
+    #[test]
+    fn bidi_plaintext_per_line_shape_latin_line_ltr() {
+        let mut e = bidi_plaintext_shape_engine();
+        let (pa, el, er, hr, hl) = (unicode_bidi_mask(&mut e, "pa"), unicode_bidi_mask(&mut e, "el"), unicode_bidi_mask(&mut e, "er"), unicode_bidi_mask(&mut e, "hr"), unicode_bidi_mask(&mut e, "hl"));
+        let half = pa.len() / 2;
+        bidi_plaintext_shape_like(&pa[half..], &el, &er, "armed: #pa line 2 (hello!)");
+        bidi_plaintext_shape_like(&pa[..half], &hr, &hl, "pin: #pa line 1 (שלום!)");
+    }
+
+    /// AETHERBIDIPLAINTEXTPERLINESHAPE (SR1205): in the Latin-first plaintext block the Hebrew line is ordered rtl (`!` at the
+    /// LEFT end of its ink; armed: before SR1205 it was shaped ltr).
+    #[test]
+    fn bidi_plaintext_per_line_shape_hebrew_line_rtl() {
+        let mut e = bidi_plaintext_shape_engine();
+        let (pb, hr, hl) = (unicode_bidi_mask(&mut e, "pb"), unicode_bidi_mask(&mut e, "hr"), unicode_bidi_mask(&mut e, "hl"));
+        let half = pb.len() / 2;
+        bidi_plaintext_shape_like(&pb[half..], &hr, &hl, "armed: #pb line 2 (שלום!)");
+    }
+
+    /// AETHERBIDIPLAINTEXTPERLINESHAPE (SR1205): `<pre dir=auto>` the same as #pa (armed on its Latin line).
+    #[test]
+    fn bidi_plaintext_per_line_shape_pre_dir_auto() {
+        let mut e = bidi_plaintext_shape_engine();
+        let (pc, el, er) = (unicode_bidi_mask(&mut e, "pc"), unicode_bidi_mask(&mut e, "el"), unicode_bidi_mask(&mut e, "er"));
+        let half = pc.len() / 2;
+        bidi_plaintext_shape_like(&pc[half..], &el, &er, "armed: #pc line 2 (hello!)");
+    }
 }
