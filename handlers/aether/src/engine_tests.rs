@@ -9936,7 +9936,7 @@ b</div>
     }
 
     /// AETHERCSSSTICKYSCROLLBLITDAMAGE (SR1135): a page with no fixed or sticky box keeps the blit: a 50px scroll damages
-    /// only the exposed 50px strip (unchanged); the sticky fixture's 50px scroll damages the whole viewport.
+    /// only the exposed 50px strip (unchanged); the sticky fixture's 50px scroll damages the strip and each stuck box (SR1162).
     #[test]
     fn sticky_scroll_blit_plain_page_damage_is_strip() {
         let html = r#"<!doctype html><html><body style="margin:0"><div style="height:2000px"></div></body></html>"#;
@@ -9948,7 +9948,7 @@ b</div>
         assert_eq!(e.damage_rects, vec![(0, 250, 400, 50)], "plain page: the exposed strip only");
         let mut s = sticky_em_inset_engine();
         s.handle_event(crate::api::events::Event::Scroll(0.0, 50.0));
-        assert_eq!(s.damage_rects, vec![(0, 0, 400, 300)], "sticky page: the whole viewport");
+        assert_eq!(s.damage_rects, vec![(0, 250, 400, 50), (0, 14, 400, 24), (0, 0, 400, 12), (0, 14, 400, 24)], "sticky page: the strip and each stuck box exact (SR1162)");
     }
 
     /// AETHERCSSSTICKYSCROLLBLITDAMAGE (SR1135): a `position: fixed` box (top 10px, 20px tall) stays at rows 10..29 under
@@ -9989,15 +9989,15 @@ b</div>
         <div style="height:2000px"></div>"#;
 
     /// AETHERCSSSTICKYSCROLLDAMAGERECTS (SR1139): one unstuck 300x20 sticky box (`top: 30px`, flow y 120): a 50px scroll
-    /// keeps the blit and damages the strip plus ONE hull of its ink (y 118..142, x -2..302) and that ink moved up 50
-    /// (y 68..92), clipped: (0, 68, 302, 74) — not the viewport (armed: SR1135 damaged the viewport).
+    /// keeps the blit and damages the strip alone — the box is unstuck at both scrolls, so the blit moved it right
+    /// (SR1162; SR1139 took the hull (0, 68, 302, 74)) — not the viewport (armed: SR1135 damaged the viewport).
     #[test]
     fn sticky_scroll_damage_rects_one_sticky() {
         let mut e = damage_rects_engine(
             r#"<div style="height:120px"></div><div style="position:sticky;top:30px;width:300px;height:20px;background-color:rgb(0, 128, 0)"></div><div style="height:2000px"></div>"#,
         );
         e.handle_event(crate::api::events::Event::Scroll(0.0, 50.0));
-        assert_eq!(e.damage_rects, vec![(0, 250, 400, 50), (0, 68, 302, 74)], "the strip and the sticky box's hull (armed)");
+        assert_eq!(e.damage_rects, vec![(0, 250, 400, 50)], "the strip alone: the unstuck box moved with the blit (SR1162)");
     }
 
     /// AETHERCSSSTICKYSCROLLDAMAGERECTS (SR1139): a fixed 100x20 header at the top: a +50 scroll damages the strip and the
@@ -13663,5 +13663,548 @@ b</div>
             miss.push("<q> quotes: not wider than its span twin".to_string());
         }
         assert!(miss.is_empty(), "UA phrasing misses:\n{}", miss.join("\n"));
+    }
+
+    // ---- AETHERPAGESCROLLPERDOCUMENT (LEDGER SR1190): page scroll and script scrolls keyed by document (named tail block) ----
+
+    /// AETHERPAGESCROLLPERDOCUMENT (SR1190): a 50px spacer, then the sticky `#h` (`top: 0`, a `scroll-state` container)
+    /// holding `#c`, red, painted blue while `#h` is `stuck: top`; a 2000px tail. The page (or a frame) of it.
+    fn page_scroll_stuck_doc() -> String {
+        let css = "#h{position:sticky;top:0;height:20px;container-type:scroll-state} #c{height:20px;background-color:rgb(255, 0, 0)} @container scroll-state(stuck: top){#c{background-color:rgb(0, 0, 255)}}";
+        format!(r#"<style>{css}</style><div style="height:50px"></div><div id="h"><div id="c"></div></div><div style="height:2000px"></div>"#)
+    }
+
+    const PAGE_SCROLL_BLUE: (u8, u8, u8) = (0, 0, 255);
+
+    /// AETHERPAGESCROLLPERDOCUMENT (SR1190): the page scrolled `dy`, the tick that hands the engine's scroll to the
+    /// cascade, a relayout and a frame.
+    fn page_scroll_scrolled(e: &mut crate::AetherEngine, dy: f64) {
+        e.handle_event(crate::api::events::Event::Scroll(0.0, dy));
+        e.tick();
+        e.relayout();
+        e.render_frame();
+    }
+
+    /// AETHERPAGESCROLLPERDOCUMENT (SR1190): engine A scrolled 300 shows `#h` stuck (`#c` blue at the viewport top);
+    /// engine B on the same thread loads the page and ticks at scroll 0; A relayouts: still stuck (armed: B's 0 was the
+    /// one page scroll every cascade read, so A's `#c` went red).
+    #[test]
+    fn page_scroll_per_document_other_engine_keeps_stuck() {
+        let body = page_scroll_stuck_doc();
+        let mut a = damage_rects_engine(&body);
+        page_scroll_scrolled(&mut a, 300.0);
+        assert_eq!(a.scroll_y, 300.0, "A's page scrolled 300");
+        assert_eq!(imgalt_px(&a, 10, 5), PAGE_SCROLL_BLUE, "A's #h is stuck at the top");
+        let mut b = damage_rects_engine(&body);
+        b.tick();
+        assert_eq!(imgalt_px(&b, 10, 55), (255, 0, 0), "B's #h at scroll 0 is not stuck");
+        a.relayout();
+        a.render_frame();
+        assert_eq!(imgalt_px(&a, 10, 5), PAGE_SCROLL_BLUE, "A's #h keeps stuck after B's tick (armed: red)");
+    }
+
+    /// AETHERPAGESCROLLPERDOCUMENT (SR1190): an iframe holding the same page at its own scroll 0 inside a parent
+    /// scrolled 300: the frame's `#c` (flow y 50) is red, not stuck (armed: blue — the frame's cascade read the parent's
+    /// page scroll).
+    #[test]
+    fn page_scroll_per_document_iframe_not_stuck() {
+        let frame = format!(r#"<!doctype html><html><body style="margin:0">{}</body></html>"#, page_scroll_stuck_doc());
+        let body = format!(r#"<iframe style="display:block;width:300px;height:200px;border:0" srcdoc='{frame}'></iframe><div style="height:2000px"></div>"#);
+        let mut e = damage_rects_engine(&body);
+        page_scroll_scrolled(&mut e, 300.0);
+        assert_eq!(e.scroll_y, 300.0, "the parent scrolled 300");
+        let px = per_document_frame_pixels(&e);
+        let i = (55 * 300 + 10) * 4;
+        assert_eq!((px[i + 2], px[i + 1], px[i]), (255, 0, 0), "the frame's #h is not stuck (armed: blue)");
+    }
+
+    /// AETHERPAGESCROLLPERDOCUMENT (SR1190): engine A queues `#p.scrollTop = 100`; engine B on the same thread loads a
+    /// document and ticks; A ticks: A's panel is at 100 (armed: 0 — B's load cleared every engine's queue, and B's
+    /// frame took the rest).
+    #[test]
+    fn page_scroll_per_document_pending_scroll_top_survives() {
+        let body = nested_pixels_body();
+        let mut a = damage_rects_engine(&body);
+        a.js_engine.as_mut().unwrap().eval_string("document.getElementById('p').scrollTop = 100").unwrap();
+        let mut b = damage_rects_engine(&body);
+        b.tick();
+        assert_eq!(nested_pixels_panel_off(&b), 0.0, "B's panel is not A's");
+        a.tick();
+        assert_eq!(nested_pixels_panel_off(&a), 100.0, "A's queued scrollTop lands on A's panel (armed: 0)");
+    }
+
+    /// AETHERPAGESCROLLPERDOCUMENT (SR1190): a thumb drag on engine A's panel (press on the thumb at (395, 100), move
+    /// 50 down) continues across A's relayout and a second engine's load in between (armed: B's load ended A's drag),
+    /// and no RefCell borrow nests on the way (a nested borrow panics).
+    #[test]
+    fn page_scroll_per_document_drag_survives_other_load() {
+        let body = nested_pixels_body();
+        let mut a = damage_rects_engine(&body);
+        a.press_at(395.0, 100.0, 1, false);
+        a.selection_pointer_moved(395.0, 150.0);
+        let first = nested_pixels_panel_off(&a);
+        assert!(first > 0.0, "the thumb drag moved the panel");
+        a.relayout();
+        assert_eq!(nested_pixels_panel_off(&a), first, "a relayout keeps the dragged offset");
+        let b = damage_rects_engine(&body);
+        a.selection_pointer_moved(395.0, 170.0);
+        assert!(nested_pixels_panel_off(&a) > first, "the drag continues after B's load (armed: it ended)");
+        assert_eq!(nested_pixels_panel_off(&b), 0.0, "B's panel is untouched");
+        a.pointer_released();
+    }
+
+    // ---- AETHERDIRAUTOINPUTVALUE (LEDGER SR1199): dir=auto on input / textarea reads the control's value (named tail block) ----
+
+    /// AETHERDIRAUTOINPUTVALUE (SR1199): dir=auto text controls, 200px wide blocks 12px apart, on an ltr page (two inside a
+    /// `dir=rtl` div), beside a `dir=rtl` reference field.
+    fn dir_auto_input_engine() -> crate::AetherEngine {
+        let html = "<!doctype html><html><head><style>body{margin:0;font:16px serif} input,textarea{display:block;margin:0 0 12px 0;width:200px}</style></head><body>
+            <input id=\"he\" dir=\"auto\" value=\"שלום\">
+            <input id=\"en\" dir=\"auto\" value=\"hello\">
+            <input id=\"em\" dir=\"auto\" value=\"\">
+            <input id=\"no\" dir=\"auto\">
+            <div dir=\"rtl\"><input id=\"nu\" dir=\"auto\" value=\"123\"><input id=\"ne\" dir=\"auto\"></div>
+            <textarea id=\"ta\" dir=\"auto\">שלום\nabc</textarea>
+            <input id=\"sv\" dir=\"auto\">
+            <input id=\"ty\" dir=\"auto\">
+            <input id=\"pw\" type=\"password\" dir=\"auto\" value=\"שלום\">
+            <input id=\"cb\" type=\"checkbox\" dir=\"auto\" value=\"שלום\">
+            <input id=\"nm\" type=\"number\" dir=\"auto\" value=\"5\">
+            <input id=\"se\" type=\"search\" dir=\"auto\" value=\"שלום\">
+            <input id=\"ph\" dir=\"auto\" placeholder=\"שלום עולם\">
+            <input id=\"rl\" dir=\"rtl\" value=\"hello\">
+        </body></html>";
+        let mut engine = crate::AetherEngine::new();
+        engine.handle_event(crate::api::events::Event::Resize(600, 1200));
+        engine.load_html("https://example.com/", html, true);
+        engine.render_frame();
+        engine
+    }
+
+    /// AETHERDIRAUTOINPUTVALUE (SR1199): (left-half ink, right-half ink) of field `id`'s inside, 4px in from its border box
+    /// (the UA border and padding, whose grey would count as ink).
+    fn dir_auto_field_ink(e: &mut crate::AetherEngine, id: &str) -> (usize, usize) {
+        let (l, t, w, h) = imgalt_rect(e, id);
+        let (x0, x1, y0, y1) = ((l + 4.0) as usize, (l + w - 4.0) as usize, (t + 3.0) as usize, (t + h - 3.0) as usize);
+        let mid = (x0 + x1) / 2;
+        (imgalt_ink(e, x0, mid, y0, y1), imgalt_ink(e, mid, x1, y0, y1))
+    }
+
+    /// AETHERDIRAUTOINPUTVALUE (SR1199): HTML §3.2.6.4: a dir=auto text / search input takes its direction from its VALUE:
+    /// Hebrew-first reads rtl (armed x2: before SR1199 the input had no text children and inherited ltr), Latin ltr, an
+    /// empty or missing value ltr.
+    #[test]
+    fn dir_auto_input_value_hebrew_rtl() {
+        let mut e = dir_auto_input_engine();
+        for (id, want) in [("he", "rtl"), ("se", "rtl"), ("en", "ltr"), ("em", "ltr"), ("no", "ltr")] {
+            assert_eq!(font_shorthand_cs(&mut e, id, "direction"), want, "#{id}");
+        }
+    }
+
+    /// AETHERDIRAUTOINPUTVALUE (SR1199): inside a `dir=rtl` parent, a dir=auto input whose value has no strong character
+    /// (`123`) or is empty reads ltr: the auto directionality of a form control is never the parent's (armed x2: both
+    /// inherited rtl).
+    #[test]
+    fn dir_auto_input_value_neutral_or_empty_ltr_in_rtl_parent() {
+        let mut e = dir_auto_input_engine();
+        for id in ["nu", "ne"] {
+            assert_eq!(font_shorthand_cs(&mut e, id, "direction"), "ltr", "#{id}");
+        }
+    }
+
+    /// AETHERDIRAUTOINPUTVALUE (SR1199): a dir=auto textarea: its default text `שלום\nabc` reads rtl (pin), and after
+    /// `ta.value = "abc"` the dirty value decides: ltr (armed: the default text kept it rtl).
+    #[test]
+    fn dir_auto_input_value_textarea() {
+        let mut e = dir_auto_input_engine();
+        assert_eq!(font_shorthand_cs(&mut e, "ta", "direction"), "rtl");
+        font_synth_eval(&mut e, "document.getElementById('ta').value = 'abc'; 'ok'");
+        e.tick();
+        e.render_frame();
+        assert_eq!(font_shorthand_cs(&mut e, "ta", "direction"), "ltr");
+    }
+
+    /// AETHERDIRAUTOINPUTVALUE (SR1199): `el.value = "שלום"` by script flips an empty dir=auto input from ltr to rtl, and its
+    /// value paints in the field's right half after the frame (armed).
+    #[test]
+    fn dir_auto_input_value_script_sets_value() {
+        let mut e = dir_auto_input_engine();
+        assert_eq!(font_shorthand_cs(&mut e, "sv", "direction"), "ltr");
+        font_synth_eval(&mut e, "document.getElementById('sv').value = 'שלום'; 'ok'");
+        e.tick();
+        e.render_frame();
+        assert_eq!(font_shorthand_cs(&mut e, "sv", "direction"), "rtl");
+        let (l, r) = dir_auto_field_ink(&mut e, "sv");
+        assert!(r > 0 && l == 0, "the script-set Hebrew value starts at the right edge: {l} left / {r} right");
+    }
+
+    /// AETHERDIRAUTOINPUTVALUE (SR1199): typing Hebrew into an empty dir=auto input flips it at the next frame: the value
+    /// is the typed text, getComputedStyle reads rtl although it was read ltr at the same DOM version before the keystroke
+    /// (a keystroke drops the cssom snapshot), and the text paints in the right half (armed x2).
+    #[test]
+    fn dir_auto_input_value_typing_flips() {
+        let mut e = dir_auto_input_engine();
+        assert_eq!(font_shorthand_cs(&mut e, "ty", "direction"), "ltr");
+        let (l, t, w, h) = imgalt_rect(&mut e, "ty");
+        let (cx, cy) = (l + w / 2.0, t + h / 2.0);
+        e.handle_event(crate::api::events::Event::MouseDown(cx, cy));
+        e.handle_event(crate::api::events::Event::MouseUp(cx, cy));
+        e.handle_event(crate::api::events::Event::Text("שלום".to_string()));
+        e.render_frame();
+        assert_eq!(forms::control_value(&dom_by_id(&e, "ty")), "שלום");
+        assert_eq!(font_shorthand_cs(&mut e, "ty", "direction"), "rtl");
+        let (li, ri) = dir_auto_field_ink(&mut e, "ty");
+        assert!(ri > 0 && li == 0, "the typed Hebrew paints from the right edge: {li} left / {ri} right");
+    }
+
+    /// AETHERDIRAUTOINPUTVALUE (SR1199): the spec's list: a password input is an auto-directionality form-associated
+    /// element (its Hebrew value reads rtl); a checkbox and a number input are not (their value is not read: ltr).
+    #[test]
+    fn dir_auto_input_value_types() {
+        let mut e = dir_auto_input_engine();
+        for (id, want) in [("pw", "rtl"), ("cb", "ltr"), ("nm", "ltr")] {
+            assert_eq!(font_shorthand_cs(&mut e, id, "direction"), want, "#{id}");
+        }
+    }
+
+    /// AETHERDIRAUTOINPUTVALUE (SR1199): the value's start edge follows the direction: the dir=auto Hebrew value and the
+    /// `dir=rtl` Latin reference paint in the field's right half (armed x2: a field's value was always at the left), the
+    /// dir=auto Latin value in the left half (pin).
+    #[test]
+    fn dir_auto_input_value_pixel_right_half() {
+        let mut e = dir_auto_input_engine();
+        for (id, rtl) in [("he", true), ("rl", true), ("en", false)] {
+            let (l, r) = dir_auto_field_ink(&mut e, id);
+            if rtl {
+                assert!(r > 0 && l == 0, "#{id} starts at the right edge: {l} left / {r} right");
+            } else {
+                assert!(l > 0 && r == 0, "#{id} starts at the left edge: {l} left / {r} right");
+            }
+        }
+    }
+
+    /// AETHERDIRAUTOINPUTVALUE (SR1199): the placeholder is not the value: an empty dir=auto input with a Hebrew placeholder
+    /// is ltr and its placeholder paints from the left edge (the spec's behaviour; pin).
+    #[test]
+    fn dir_auto_input_value_placeholder_ltr() {
+        let mut e = dir_auto_input_engine();
+        assert_eq!(font_shorthand_cs(&mut e, "ph", "direction"), "ltr");
+        let (l, r) = dir_auto_field_ink(&mut e, "ph");
+        assert!(l > 0, "the placeholder paints in the left half: {l} left / {r} right");
+    }
+
+    // ---- AETHERENGINETHREADSTATEISOLATION (LEDGER SR1198): two documents on one thread keep their own cascade stores (named tail block) ----
+
+    /// AETHERENGINETHREADSTATEISOLATION (SR1198): `#b` (100x100 red at 20,20, carrying `b_style`) and `#s` (60x60 blue at
+    /// 200,20) on a white page; the page's sheet rounds `.r` 20px, `.r5` 5px, `.r30` 30px.
+    fn thread_state_body(b_style: &str) -> String {
+        format!(
+            r#"<style>.r{{border-radius:20px}} .r5{{border-radius:5px}} .r30{{border-radius:30px}}</style><div id="b" style="position:absolute;left:20px;top:20px;width:100px;height:100px;background-color:rgb(255, 0, 0);{b_style}"></div><div id="s" style="position:absolute;left:200px;top:20px;width:60px;height:60px;background-color:rgb(0, 0, 255)"></div>"#
+        )
+    }
+
+    /// AETHERENGINETHREADSTATEISOLATION (SR1198): an engine on `thread_state_body(b_style)`, settled (its first tick's
+    /// viewport damage and frame behind it).
+    fn thread_state_engine(b_style: &str) -> crate::AetherEngine {
+        let mut e = damage_rects_engine(&thread_state_body(b_style));
+        e.tick();
+        e.render_frame();
+        e
+    }
+
+    /// AETHERENGINETHREADSTATEISOLATION (SR1198): a fresh load's surface with `b_style` written in (built before the
+    /// engines under test, then dropped).
+    fn thread_state_reference(b_style: &str) -> Vec<u8> {
+        thread_state_engine(b_style).surface().to_vec()
+    }
+
+    /// AETHERENGINETHREADSTATEISOLATION (SR1198): `src` run in the thread's page (the engine that loaded last, while
+    /// AETHER-JS-PAGE-PER-ENGINE is owed), then the tick that restyles and a frame.
+    fn thread_state_script(e: &mut crate::AetherEngine, src: &str) {
+        e.js_engine.as_mut().unwrap().eval_string(src).unwrap();
+        e.tick();
+        e.render_frame();
+    }
+
+    /// AETHERENGINETHREADSTATEISOLATION (SR1198): a relayout (the engine's scoped restyle) and a frame.
+    fn thread_state_restyled(e: &mut crate::AetherEngine) {
+        e.relayout();
+        e.render_frame();
+    }
+
+    /// AETHERENGINETHREADSTATEISOLATION (SR1198): the pixels of `e`'s surface that differ from `want`.
+    fn thread_state_diff(e: &crate::AetherEngine, want: &[u8]) -> usize {
+        e.surface().chunks(4).zip(want.chunks(4)).filter(|(a, b)| a[..3] != b[..3]).count()
+    }
+
+    const THREAD_STATE_ROUND: &str = "document.getElementById('b').style.borderRadius = '20px'";
+
+    const THREAD_STATE_CLASS: &str = "document.getElementById('b').className = 'r'";
+
+    /// AETHERENGINETHREADSTATEISOLATION (SR1198): A rounds `#b` by script (the `.r` class of the page's sheet); engine B
+    /// loads the same page; A restyles: A still matches the rounded fresh load (armed: B's load recorded its square `#b`
+    /// in the one thread-wide style cache and A's scoped restyle reused it).
+    #[test]
+    fn engine_thread_state_isolation_other_engine_load_keeps_style() {
+        let round = thread_state_reference("border-radius:20px");
+        let mut a = thread_state_engine("");
+        thread_state_script(&mut a, THREAD_STATE_CLASS);
+        assert_eq!(thread_state_diff(&a, &round), 0, "A's class write painted the rounded #b");
+        let _b = thread_state_engine("");
+        thread_state_restyled(&mut a);
+        assert_eq!(imgalt_px(&a, 21, 21), (255, 255, 255), "A's #b keeps its rounded corner after B's load (armed: red)");
+        assert_eq!(thread_state_diff(&a, &round), 0, "A matches the rounded fresh load after B's load (armed: the corners differ)");
+    }
+
+    /// AETHERENGINETHREADSTATEISOLATION (SR1198) probe: the same with an inline `style` write (measured not stale at the
+    /// cut: the build-time inline-style pass sets the radius on A's boxes whatever the cache holds).
+    #[test]
+    fn engine_thread_state_isolation_inline_write_probe() {
+        let round = thread_state_reference("border-radius:20px");
+        let mut a = thread_state_engine("");
+        thread_state_script(&mut a, THREAD_STATE_ROUND);
+        assert_eq!(thread_state_diff(&a, &round), 0, "A's write painted the rounded #b");
+        let _b = thread_state_engine("");
+        thread_state_restyled(&mut a);
+        assert_eq!(imgalt_px(&a, 21, 21), (255, 255, 255), "A's #b keeps its rounded corner after B's load (armed: red)");
+        assert_eq!(thread_state_diff(&a, &round), 0, "A matches the rounded fresh load after B's load (armed: the corners differ)");
+    }
+
+    /// AETHERENGINETHREADSTATEISOLATION (SR1198): A and B load the same page; B rounds `#b` by script; A restyles: A still
+    /// matches the square fresh load (armed: A's scoped restyle reused B's rounded `#b`).
+    #[test]
+    fn engine_thread_state_isolation_other_engine_write_leaves_style() {
+        let plain = thread_state_reference("");
+        let round = thread_state_reference("border-radius:20px");
+        let mut a = thread_state_engine("");
+        let mut b = thread_state_engine("");
+        thread_state_script(&mut b, THREAD_STATE_ROUND);
+        assert_eq!(thread_state_diff(&b, &round), 0, "B's write painted the rounded #b");
+        thread_state_restyled(&mut a);
+        assert_eq!(imgalt_px(&a, 21, 21), (255, 0, 0), "A's #b stays square after B's write (armed: white)");
+        assert_eq!(thread_state_diff(&a, &plain), 0, "A matches the square fresh load (armed: the corners differ)");
+    }
+
+    /// AETHERENGINETHREADSTATEISOLATION (SR1198): the page's `#p` sets `cursor: pointer`; its iframe's document sets
+    /// `cursor: wait` everywhere; after a frame (the iframe's cascade) the cursor over `#p` is still `pointer` (armed:
+    /// the iframe's cascade replaced the one thread-wide cursor table).
+    #[test]
+    fn engine_thread_state_isolation_iframe_cascade_keeps_parent_cursor() {
+        let frame = r#"<!doctype html><html><body style="margin:0;cursor:wait"><div style="cursor:wait;height:50px">x</div><div style="cursor:wait;height:50px">y</div></body></html>"#;
+        let body = format!(r#"<div id="p" style="cursor:pointer;height:50px"></div><iframe style="display:block;width:300px;height:100px;border:0" srcdoc='{frame}'></iframe>"#);
+        let mut a = damage_rects_engine(&body);
+        a.tick();
+        a.render_frame();
+        let doc = a.document.clone().expect("a document");
+        let iframe = doc.select("iframe").ok().and_then(|mut s| s.next()).map(|m| m.as_node().clone()).expect("the iframe");
+        assert!(crate::frames::child_surface(&iframe).is_some(), "the iframe's document was cascaded and painted");
+        let p = doc.select("#p").ok().and_then(|mut s| s.next()).map(|m| m.as_node().clone()).expect("#p");
+        assert_eq!(crate::css::cursor_for(&p, false), "pointer", "the page's cursor over #p survives the iframe's cascade (armed)");
+    }
+
+    /// AETHERENGINETHREADSTATEISOLATION (SR1198): a dropped engine's document dies (nothing on the thread keeps its arena)
+    /// and `layout::doc_key`'s sweep takes its entries: with A alone the stores hold `one`; B's load adds one document
+    /// to the style cache, the cursor table and the box cascades; A dropped, B's next restyle leaves `one` again.
+    #[test]
+    fn engine_thread_state_isolation_dropped_engine_swept() {
+        let mut a = thread_state_engine("");
+        thread_state_restyled(&mut a);
+        let one = crate::css::thread_state_docs();
+        let mut b = thread_state_engine("");
+        thread_state_restyled(&mut b);
+        let two = crate::css::thread_state_docs();
+        for k in 1..4 {
+            assert_eq!(two[k], one[k] + 1, "store {k} holds B's document beside A's: {one:?} -> {two:?}");
+        }
+        let w = std::rc::Rc::downgrade(a.document.as_ref().expect("a document").arena());
+        drop(a);
+        thread_state_restyled(&mut b);
+        assert_eq!(w.strong_count(), 0, "the dropped engine's arena died");
+        assert_eq!(crate::css::thread_state_docs(), one, "A's entries are swept: the single-engine count again");
+    }
+
+    /// AETHERENGINETHREADSTATEISOLATION (SR1198): three engines on one thread, each restyled in turn, each matching its own
+    /// fresh load (built first): A `.r` (20), B `.r5`, C plain, then C `.r30`, then A and B again (armed: every restyle
+    /// reused the last-loaded engine's cascade; no nested store borrow either: `doc_key`'s sweep runs before each borrow).
+    #[test]
+    fn engine_thread_state_isolation_three_engines_interleaved() {
+        let plain = thread_state_reference("");
+        let r20 = thread_state_reference("border-radius:20px");
+        let r5 = thread_state_reference("border-radius:5px");
+        let r30 = thread_state_reference("border-radius:30px");
+        let class = |c: &str| format!("document.getElementById('b').className = '{c}'");
+        let check = |e: &mut crate::AetherEngine, want: &[u8], what: &str| {
+            thread_state_restyled(e);
+            assert_eq!(thread_state_diff(e, want), 0, "{what} matches its own fresh load");
+        };
+        let mut a = thread_state_engine("");
+        thread_state_script(&mut a, &class("r"));
+        let mut b = thread_state_engine("");
+        thread_state_script(&mut b, &class("r5"));
+        let mut c = thread_state_engine("");
+        check(&mut a, &r20, "A (.r) after C's load");
+        check(&mut b, &r5, "B (.r5) after C's load");
+        check(&mut c, &plain, "C (plain)");
+        thread_state_script(&mut c, &class("r30"));
+        assert_eq!(thread_state_diff(&c, &r30), 0, "C's .r30 write painted");
+        check(&mut a, &r20, "A (.r) after C's write");
+        check(&mut b, &r5, "B (.r5) after C's write");
+        check(&mut c, &r30, "C (.r30)");
+    }
+
+    /// AETHERENGINETHREADSTATEISOLATION (SR1198): after the iframe's cascade the page's own next script write still restyles
+    /// scoped (the frame document's entries are its own: the page's change log and style cache are untouched).
+    #[test]
+    fn engine_thread_state_isolation_iframe_cascade_keeps_parent_scope() {
+        crate::perf::set_scoped(true);
+        let frame = r#"<!doctype html><html><body style="margin:0"><div style="height:50px">x</div></body></html>"#;
+        let body = format!(r#"<div id="p" style="height:50px"></div><iframe style="display:block;width:300px;height:100px;border:0" srcdoc='{frame}'></iframe>"#);
+        let mut a = damage_rects_engine(&body);
+        a.tick();
+        a.render_frame();
+        crate::perf::reset();
+        thread_state_script(&mut a, "document.getElementById('p').className = 'q'");
+        let c = crate::perf::counters();
+        assert_eq!((c.scoped_restyles, c.whole_restyles), (1, 0), "the page's restyle after the frame cascade is scoped: {c:?}");
+    }
+
+    /// AETHERENGINETHREADSTATEISOLATION (SR1198): ONE engine: three class writes, each one scoped restyle and no whole one
+    /// (the single-engine scoped-restyle counters the doc key leaves where they were).
+    #[test]
+    fn engine_thread_state_isolation_single_engine_counters() {
+        crate::perf::set_scoped(true);
+        let mut a = thread_state_engine("");
+        crate::perf::reset();
+        for c in ["r", "", "r"] {
+            thread_state_script(&mut a, &format!("document.getElementById('b').className = '{c}'"));
+        }
+        let c = crate::perf::counters();
+        assert_eq!((c.scoped_restyles, c.whole_restyles), (3, 0), "three scoped restyles: {c:?}");
+    }
+
+    // ---- AETHERSCROLLDAMAGEUNSTUCKEXACT (LEDGER SR1162): a sticky holder damages only what the scroll blit got wrong (named tail block) ----
+
+    /// AETHERSCROLLDAMAGEUNSTUCKEXACT (SR1162): a 400x600 page of `body` (margin 0): a 100px lead, then ten 800px sections,
+    /// each opening with a 40px `position: sticky; top: 0` header (`hdr` appended to its style, `child` inside it) over
+    /// seven coloured 100px rows (header i's flow y is 100 + 800 i; it sticks from scroll 100 + 800 i until its section's
+    /// bottom pushes it). The paint index is armed by one first frame (`perf::scoped()`, the host default).
+    fn unstuck_exact_body(hdr: &str, child: &str) -> String {
+        let mut body = String::from(r#"<div style="height:100px;background-color:rgb(240, 240, 240)"></div>"#);
+        for i in 0..10 {
+            body.push_str(&format!(
+                r#"<section style="height:800px;background-color:rgb({}, {}, 200)"><div style="position:sticky;top:0;height:40px;background-color:rgb({}, 60, {});{hdr}">{child}</div>"#,
+                (i * 53) % 256, (i * 29) % 256, (i * 71) % 256, 255 - (i * 23) % 256
+            ));
+            for k in 0..7 {
+                body.push_str(&format!(r#"<div style="height:100px;background-color:rgb({}, {}, {})"></div>"#, (i * 31 + k * 17) % 256, (k * 47) % 256, (i * 13 + k * 89) % 256));
+            }
+            body.push_str("</section>");
+        }
+        body
+    }
+
+    fn unstuck_exact_engine(body: &str) -> crate::AetherEngine {
+        let html = format!(r#"<!doctype html><html><body style="margin:0">{body}</body></html>"#);
+        let mut e = crate::AetherEngine::new();
+        e.handle_event(crate::api::events::Event::Resize(400, 600));
+        e.load_html("https://example.com/", &html, true);
+        e.render_frame();
+        e
+    }
+
+    /// AETHERSCROLLDAMAGEUNSTUCKEXACT (SR1162): `e` scrolled by `dy` to `at` and repainted from its blit and damage equals
+    /// a control engine scrolled to `at` and repainted whole, byte for byte.
+    fn unstuck_exact_matches_full(e: &mut crate::AetherEngine, body: &str, at: f64) {
+        e.render_frame();
+        let mut c = unstuck_exact_engine(body);
+        c.handle_event(crate::api::events::Event::Scroll(0.0, at));
+        c.damage_rects.push((0, 0, 400, 600));
+        c.render_frame();
+        assert_eq!(e.scroll_y, at, "scrolled to {at}");
+        assert!(e.surface() == c.surface(), "scroll to {at}: the blitted frame equals a full repaint");
+    }
+
+    /// AETHERSCROLLDAMAGEUNSTUCKEXACT (SR1162): 0 -> 10, no header stuck at either scroll: the damage is the exposed strip
+    /// alone (armed: SR1139 added header 0's hull (0, 88, 400, 54)), and the frame equals a full repaint.
+    #[test]
+    fn scroll_damage_unstuck_exact_none_stuck() {
+        let body = unstuck_exact_body("", "");
+        let mut e = unstuck_exact_engine(&body);
+        e.handle_event(crate::api::events::Event::Scroll(0.0, 10.0));
+        assert_eq!(e.damage_rects, vec![(0, 590, 400, 10)], "the strip alone: every unstuck header moved with the blit (armed)");
+        unstuck_exact_matches_full(&mut e, &body, 10.0);
+    }
+
+    /// AETHERSCROLLDAMAGEUNSTUCKEXACT (SR1162): 895 -> 905, header 2 (flow y 900) sticks: the damage is the strip and ONE
+    /// hull of header 2's ghost (screen -7..37) and its new place (-2..42), clipped (0, 0, 400, 42); header 1 (held at its
+    /// section's bottom, page y 860 at both scrolls) adds nothing (armed: SR1139's hull of header 2 reached row 47).
+    #[test]
+    fn scroll_damage_unstuck_exact_becomes_stuck() {
+        let body = unstuck_exact_body("", "");
+        let mut e = unstuck_exact_engine(&body);
+        e.handle_event(crate::api::events::Event::Scroll(0.0, 895.0));
+        e.render_frame();
+        e.handle_event(crate::api::events::Event::Scroll(0.0, 10.0));
+        assert_eq!(e.damage_rects, vec![(0, 590, 400, 10), (0, 0, 400, 42)], "the strip and header 2's ghost and new place (armed)");
+        unstuck_exact_matches_full(&mut e, &body, 905.0);
+    }
+
+    /// AETHERSCROLLDAMAGEUNSTUCKEXACT (SR1162): 910 -> 920, header 2 stuck at both ends: its rect (-2..42) and the strip
+    /// the blit dragged it to (-12..32): (0, 0, 400, 42), today's cost for that one box; the frame equals a full repaint.
+    #[test]
+    fn scroll_damage_unstuck_exact_stuck_both() {
+        let body = unstuck_exact_body("", "");
+        let mut e = unstuck_exact_engine(&body);
+        e.handle_event(crate::api::events::Event::Scroll(0.0, 910.0));
+        e.render_frame();
+        e.handle_event(crate::api::events::Event::Scroll(0.0, 10.0));
+        assert_eq!(e.damage_rects, vec![(0, 590, 400, 10), (0, 0, 400, 42)], "the strip and header 2's rect with its dragged ghost");
+        unstuck_exact_matches_full(&mut e, &body, 920.0);
+    }
+
+    /// AETHERSCROLLDAMAGEUNSTUCKEXACT (SR1162): a translucent stuck header with a 70px child overflowing it: 910 -> 920
+    /// damages down to the child's ink (row 72), and the frame equals a full repaint (SR1139's pins hold).
+    #[test]
+    fn scroll_damage_unstuck_exact_translucent_overflow() {
+        let body = unstuck_exact_body(
+            "background-color:rgba(0, 0, 255, 0.5)",
+            r#"<div style="width:50px;height:70px;background-color:rgb(255, 0, 255)"></div>"#,
+        );
+        let mut e = unstuck_exact_engine(&body);
+        e.handle_event(crate::api::events::Event::Scroll(0.0, 910.0));
+        e.render_frame();
+        e.handle_event(crate::api::events::Event::Scroll(0.0, 10.0));
+        assert!(!e.damage_rects.contains(&(0, 0, 400, 600)), "the blit is kept");
+        assert!(e.damage_rects.iter().any(|r| r.1 == 0 && r.1 + r.3 >= 72), "the damage holds the overflowing child ({:?})", e.damage_rects);
+        unstuck_exact_matches_full(&mut e, &body, 920.0);
+    }
+
+    /// AETHERSCROLLDAMAGEUNSTUCKEXACT (SR1162): SR1152's panel (`#h` sticky inside a 200px `overflow: auto` panel), the
+    /// panel scrolled 300 so `#h` holds at its top, then a +10 PAGE scroll with the pointer below the panel: the panel and
+    /// its stuck header moved with the blit (the scrollport does not depend on the viewport scroll), so the damage is the
+    /// strip alone; against a control scrolled the same way and repainted whole only the panel's scrollbar column differs.
+    #[test]
+    fn scroll_damage_unstuck_exact_nested_scroller() {
+        let page = |e: &mut crate::AetherEngine| {
+            sticky_nested_scroller_wheel(e, 300.0);
+            e.handle_event(crate::api::events::Event::MouseMove(10.0, 280.0));
+        };
+        let mut e = sticky_nested_scroller_panel();
+        page(&mut e);
+        e.handle_event(crate::api::events::Event::Scroll(0.0, 10.0));
+        assert_eq!(e.damage_rects, vec![(0, 290, 400, 10)], "the strip alone: the stuck header rode the panel");
+        e.render_frame();
+        let mut c = sticky_nested_scroller_panel();
+        page(&mut c);
+        c.handle_event(crate::api::events::Event::Scroll(0.0, 10.0));
+        c.damage_rects.push((0, 0, 400, 300));
+        c.render_frame();
+        assert_eq!(e.scroll_y, 10.0, "the page scrolled");
+        // Owed AETHER-SCROLL-BLIT-NESTED-SCROLLER-PIXELS (trunk's, measured with SR1162's line disabled: the same pixels):
+        // the blitted frame differs from the full repaint ONLY in the panel's scrollbar column (thumb vs track rows).
+        let (a, b) = (e.surface(), c.surface());
+        let diff: Vec<(usize, usize)> = (0..300usize).flat_map(|y| (0..400usize).map(move |x| (x, y))).filter(|&(x, y)| { let i = (y * 400 + x) * 4; a[i..i + 3] != b[i..i + 3] }).collect();
+        let bb = diff.iter().fold((usize::MAX, usize::MAX, 0, 0), |m, &(x, y)| (m.0.min(x), m.1.min(y), m.2.max(x), m.3.max(y)));
+        assert_eq!((diff.len(), bb), (0, (usize::MAX, usize::MAX, 0, 0)), "0 px differ: the scrollbar-column mismatch was SR1163's (AETHER-SCROLL-BLIT-NESTED-SCROLLER-PIXELS BUILT), flipped at the fold");
     }
 }

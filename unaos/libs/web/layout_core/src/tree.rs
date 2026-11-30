@@ -1139,7 +1139,7 @@ pub fn default_rtl<N: DomNode>(node: &N, inherited: bool) -> bool {
     match node.attr("dir").map(|d| d.trim().to_ascii_lowercase()) {
         Some(d) if d == "rtl" => true,
         Some(d) if d == "ltr" => false,
-        Some(d) if d == "auto" => dir_auto_rtl(node, inherited), _ => inherited,
+        Some(d) if d == "auto" => dir_auto_value_strong(node).map_or_else(|| dir_auto_rtl(node, inherited), |s| s.unwrap_or(false)), _ => inherited, // AETHERDIRAUTOINPUTVALUE (SR1199): a text control's value, empty -> ltr
     }
 }
 
@@ -4112,7 +4112,7 @@ pub fn plaintext_rtl<N: DomNode>(node: &N, ub: u8, rtl: bool) -> bool {
     if ub != 5 {
         return rtl;
     }
-    first_strong_rtl(node, &|tag: &str, c: &N| matches!(tag, "script" | "style") || matches!(unicode_bidi_tag(tag, None, c), 2 | 4 | 5)).unwrap_or(rtl)
+    dir_auto_value_strong(node).unwrap_or_else(|| first_strong_rtl(node, &|tag: &str, c: &N| matches!(tag, "script" | "style") || matches!(unicode_bidi_tag(tag, None, c), 2 | 4 | 5))).unwrap_or(rtl) // AETHERDIRAUTOINPUTVALUE (SR1199): a dir=auto textarea's paragraph reads its value
 }
 
 /// AETHERBIDIPLAINTEXT (SR1160): UAX #9 P2 over the DOM: the first character of Bidi_Class L (Some(false)) or R / AL
@@ -4121,16 +4121,9 @@ pub fn plaintext_rtl<N: DomNode>(node: &N, ub: u8, rtl: bool) -> bool {
 /// `dir=`: [`unicode_bidi_tag`] 2 / 4 / 5 with no author value, and script / style), [`dir_auto_rtl`] HTML's auto list
 /// (SR1165). Bidi_Class is font_core's UCD table.
 pub fn first_strong_rtl<N: DomNode>(node: &N, skip: &dyn Fn(&str, &N) -> bool) -> Option<bool> {
-    use font_core::bidi::BidiClass;
     for c in node.children() {
         if c.is_text() {
-            for ch in c.text().chars() {
-                match font_core::bidi::bidi_class(ch) {
-                    BidiClass::L => return Some(false),
-                    BidiClass::R | BidiClass::AL => return Some(true),
-                    _ => {}
-                }
-            }
+            if let Some(r) = first_strong_text(&c.text()) { return Some(r); } // AETHERDIRAUTOINPUTVALUE (SR1199): the ONE char scanner, shared with a control's value
         } else if c.is_element() {
             let tag = c.tag().unwrap_or_default().to_ascii_lowercase();
             if skip(tag.as_str(), &c) {
@@ -4183,4 +4176,39 @@ fn float_logical_align<H: Host>(tree: &mut LayoutTree<H>, id: taffy::NodeId) {
 /// [`inherit_box`] (the parent's own line set). The unicode-bidi tag road is SR1160's [`unicode_bidi_tag`].
 pub fn default_underline(tag: &str) -> bool {
     matches!(tag, "a" | "u" | "ins")
+}
+
+// ---- AETHERDIRAUTOINPUTVALUE (LEDGER SR1199): dir=auto on a text control reads its value (named tail block) ----
+
+/// AETHERDIRAUTOINPUTVALUE (SR1199): UAX #9 P2 over one string: Some(false) at the first Bidi_Class L, Some(true) at the
+/// first R / AL, None when it holds no strong character. The ONE char scanner: [`first_strong_rtl`]'s text arm and
+/// [`dir_auto_value_strong`]'s value both call it (HTML §3.2.6.4: "no character of type L anywhere before it").
+pub fn first_strong_text(s: &str) -> Option<bool> {
+    use font_core::bidi::BidiClass;
+    s.chars().find_map(|ch| match font_core::bidi::bidi_class(ch) {
+        BidiClass::L => Some(false),
+        BidiClass::R | BidiClass::AL => Some(true),
+        _ => None,
+    })
+}
+
+/// AETHERDIRAUTOINPUTVALUE (SR1199): HTML §3.2.6.4's auto-directionality form-associated elements: a `dir=auto` input in
+/// the Hidden, Text, Search, Telephone, URL, Email, Password, Submit Button, Reset Button or Button state (an unknown or
+/// missing type is Text) and a `dir=auto` textarea take their direction from their VALUE, not their text content:
+/// Some(first strong character of the value) — the caller reads None inside as ltr ([`default_rtl`]: an empty value or
+/// one with no strong character is ltr, the parent is not read; the placeholder is not the value) or as the element's
+/// direction ([`plaintext_rtl`]). The value is the ring's live one ([`DomNode::control_value`], the dirty value the user or
+/// a script set), else the default value (a textarea's text, an input's `value` attribute). None for every other node,
+/// which keeps SR1165's text walk; the hook is asked only for these controls.
+pub fn dir_auto_value_strong<N: DomNode>(node: &N) -> Option<Option<bool>> {
+    let tag = node.tag()?.to_ascii_lowercase();
+    if !matches!(tag.as_str(), "input" | "textarea") || !node.attr("dir").is_some_and(|d| d.trim().eq_ignore_ascii_case("auto")) {
+        return None;
+    }
+    let ty = node.attr("type").map(|t| t.trim().to_ascii_lowercase()).unwrap_or_default();
+    if tag == "input" && matches!(ty.as_str(), "number" | "range" | "color" | "checkbox" | "radio" | "file" | "image" | "date" | "month" | "week" | "time" | "datetime-local") {
+        return None;
+    }
+    let value = node.control_value().unwrap_or_else(|| if tag == "textarea" { node.text() } else { node.attr("value").unwrap_or_default() });
+    Some(first_strong_text(&value))
 }
