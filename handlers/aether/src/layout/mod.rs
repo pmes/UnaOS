@@ -118,13 +118,14 @@ pub fn end_kept() {
 thread_local! {
     /// Each scroll container's offset by ELEMENT (a relayout rebuilds the boxes; the element keeps its scroll
     /// position, css-overflow-3 §2.3), and the thumb drag in progress: (element, axis, pointer start, offset start).
-    static SCROLLED: std::cell::RefCell<std::collections::HashMap<html_core::NodeId, (f32, f32)>> =
+    static SCROLLED: std::cell::RefCell<std::collections::HashMap<(usize, html_core::NodeId), (f32, f32)>> =
         std::cell::RefCell::new(std::collections::HashMap::new());
     static SCROLL_DRAG: std::cell::Cell<Option<(html_core::NodeId, u8, f32, f32)>> = const { std::cell::Cell::new(None) };
     /// AETHERSTYLE3C (SR122): each snap container's snapped target per axis, by ELEMENT (css-scroll-snap-1 §5.5:
     /// after a relayout the container re-snaps to the same element, wherever it moved).
-    static SNAPPED: std::cell::RefCell<std::collections::HashMap<html_core::NodeId, (Option<html_core::NodeId>, Option<html_core::NodeId>)>> =
+    static SNAPPED: std::cell::RefCell<std::collections::HashMap<(usize, html_core::NodeId), (Option<html_core::NodeId>, Option<html_core::NodeId>)>> =
         std::cell::RefCell::new(std::collections::HashMap::new());
+    static SCROLL_DOCS: std::cell::RefCell<Vec<(usize, std::rc::Weak<std::cell::RefCell<html_core::Document>>)>> = const { std::cell::RefCell::new(Vec::new()) }; // AETHERSCROLLRESTOREPERDOCUMENT (SR1171): each keyed document, pinned until it dies
 }
 
 /// The snap containers of a tree (`scroll-snap-type` on a scroll container).
@@ -139,23 +140,24 @@ fn snap_containers(tree: &LayoutTree) -> Vec<taffy::NodeId> {
 
 /// Records every box's current offset under its element.
 pub(crate) fn remember_scroll(tree: &LayoutTree) {
+    let Some(d) = scroll_doc(tree) else { return }; // AETHERSCROLLRESTOREPERDOCUMENT (SR1171): this document's entries only
     SCROLLED.with(|m| {
         let mut m = m.borrow_mut();
-        m.clear();
+        m.retain(|k, _| k.0 != d);
         for (id, off) in &tree.scroll {
             if let Some(n) = tree.node_map.get(id) {
-                m.insert(n.id(), *off);
+                m.insert((d, n.id()), *off);
             }
         }
     });
     SNAPPED.with(|m| {
         let mut m = m.borrow_mut();
-        m.clear();
+        m.retain(|k, _| k.0 != d);
         let el = |t: Option<taffy::NodeId>| t.and_then(|t| tree.node_map.get(&t)).map(|n| n.id());
         for id in snap_containers(tree) {
             let (tx, ty) = layout_core::scroll::snapped_targets(tree, id);
             if let (Some(n), true) = (tree.node_map.get(&id), tx.is_some() || ty.is_some()) {
-                m.insert(n.id(), (el(tx), el(ty)));
+                m.insert((d, n.id()), (el(tx), el(ty)));
             }
         }
     });
@@ -163,7 +165,8 @@ pub(crate) fn remember_scroll(tree: &LayoutTree) {
 
 /// Puts the recorded offsets back onto a freshly laid-out tree (clamped to the new scroll range).
 pub(crate) fn restore_scroll(tree: &mut LayoutTree) {
-    let saved: Vec<(html_core::NodeId, (f32, f32))> = SCROLLED.with(|m| m.borrow().iter().map(|(k, v)| (*k, *v)).collect());
+    let Some(d) = scroll_doc(tree) else { return }; // AETHERSCROLLRESTOREPERDOCUMENT (SR1171): this document's entries only
+    let saved: Vec<(html_core::NodeId, (f32, f32))> = SCROLLED.with(|m| m.borrow().iter().filter(|(k, _)| k.0 == d).map(|(k, v)| (k.1, *v)).collect());
     let boxes: Vec<(taffy::NodeId, html_core::NodeId)> = tree.node_map.iter().map(|(t, n)| (*t, n.id())).collect();
     if !saved.is_empty() {
         for &(tid, nid) in &boxes {
@@ -182,15 +185,15 @@ pub(crate) fn restore_scroll(tree: &mut LayoutTree) {
     let find = |n: Option<html_core::NodeId>| n.and_then(|n| boxes.iter().find(|(_, b)| *b == n).map(|(t, _)| *t));
     for id in snaps {
         let el = tree.node_map.get(&id).map(|n| n.id());
-        let (tx, ty) = el.and_then(|e| targets.get(&e).copied()).unwrap_or((None, None));
+        let (tx, ty) = el.and_then(|e| targets.get(&(d, e)).copied()).unwrap_or((None, None));
         let off = layout_core::scroll::resnap(tree, id, (find(tx), find(ty)));
         if let Some(e) = el {
             SCROLLED.with(|m| {
                 let mut m = m.borrow_mut();
                 if off == (0.0, 0.0) {
-                    m.remove(&e);
+                    m.remove(&(d, e));
                 } else {
-                    m.insert(e, off);
+                    m.insert((d, e), off);
                 }
             });
         }
@@ -198,10 +201,11 @@ pub(crate) fn restore_scroll(tree: &mut LayoutTree) {
 }
 
 /// A new document: no element is scrolled.
-pub(crate) fn forget_scroll() {
-    SCROLLED.with(|m| m.borrow_mut().clear());
+pub(crate) fn forget_scroll(doc: Option<&NodeRef>) {
+    let d = doc.map(|n| std::rc::Rc::as_ptr(n.arena()) as *const () as usize); // AETHERSCROLLRESTOREPERDOCUMENT (SR1171): ONE document
+    SCROLLED.with(|m| m.borrow_mut().retain(|k, _| Some(k.0) != d));
     SCROLL_DRAG.with(|d| d.set(None));
-    SNAPPED.with(|m| m.borrow_mut().clear());
+    SNAPPED.with(|m| m.borrow_mut().retain(|k, _| Some(k.0) != d));
     SCROLL_REQUESTS.with(|r| r.borrow_mut().clear());
     SMOOTH.with(|s| s.borrow_mut().clear());
 }
@@ -257,7 +261,8 @@ thread_local! {
 /// An element's scroll offset (`scrollLeft`, `scrollTop`) as the page's laid-out tree last recorded it —
 /// mid-way through a smooth scroll, where it is now. (0, 0) for an element that is not scrolled.
 pub fn element_scroll_offset(el: html_core::NodeId) -> (f32, f32) {
-    SCROLLED.with(|m| m.borrow().get(&el).copied()).unwrap_or((0.0, 0.0))
+    let Some(d) = crate::js::page(|p| p.doc.as_ref().map(|n| std::rc::Rc::as_ptr(n.arena()) as *const () as usize)) else { return (0.0, 0.0) }; // AETHERSCROLLRESTOREPERDOCUMENT (SR1171): the page's document
+    SCROLLED.with(|m| m.borrow().get(&(d, el)).copied()).unwrap_or((0.0, 0.0))
 }
 
 /// A script scrolls `el` to `x` / `y` (None: that axis stays): `scrollTop =`, `scrollLeft =`, `scrollTo()`,
@@ -562,4 +567,29 @@ impl layout_core::Fonts for HostFonts {
             .map(|l| Line { text: l.text, width: l.width })
             .collect()
     }
+}
+
+// ---- AETHERSCROLLRESTOREPERDOCUMENT (LEDGER SR1171): the scroll memory keyed by document (named tail block) ----
+
+/// AETHERSCROLLRESTOREPERDOCUMENT (SR1171): the key of `tree`'s document in SCROLLED / SNAPPED — its arena's address (every
+/// box of one tree is a node of one arena; an iframe snapshot is a fresh arena of its own). The arena is registered
+/// with a `Weak` that keeps its allocation, so the address cannot name another document while an entry carries it; a
+/// document that has died is pruned here (its entries, then its `Weak`). Called before any SCROLLED / SNAPPED borrow.
+fn scroll_doc(tree: &LayoutTree) -> Option<usize> {
+    let arena = tree.node_map.values().next()?.arena();
+    let d = std::rc::Rc::as_ptr(arena) as *const () as usize;
+    let dead: Vec<usize> = SCROLL_DOCS.with(|r| {
+        let mut r = r.borrow_mut();
+        let dead: Vec<usize> = r.iter().filter(|(_, w)| w.strong_count() == 0).map(|(k, _)| *k).collect();
+        r.retain(|(_, w)| w.strong_count() > 0);
+        if !r.iter().any(|(k, _)| *k == d) {
+            r.push((d, std::rc::Rc::downgrade(arena)));
+        }
+        dead
+    });
+    if !dead.is_empty() {
+        SCROLLED.with(|m| m.borrow_mut().retain(|k, _| !dead.contains(&k.0)));
+        SNAPPED.with(|m| m.borrow_mut().retain(|k, _| !dead.contains(&k.0)));
+    }
+    Some(d)
 }
