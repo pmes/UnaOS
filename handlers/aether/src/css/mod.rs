@@ -766,8 +766,8 @@ fn apply_stylesheets_with(
     }
     // AETHERPAINTPERF (SR130): the engine's restyle consumes the DOM changes recorded since its last cascade,
     // whatever it decides; a document without elements leaves nothing to reuse.
-    let changes = if hover.is_some() { CHANGES.with(|c| std::mem::take(&mut *c.borrow_mut())) } else { (Vec::new(), false) };
-    let prev = if hover.is_some() { STYLE_CACHE.with(|c| c.borrow_mut().take()) } else { None };
+    let dk = layout_tree.node_map.values().next().and_then(crate::layout::doc_key); let changes = if hover.is_some() { CHANGES.with(|c| { let mut c = c.borrow_mut(); let i = c.iter().position(|e| Some(e.0) == dk); i.map(|i| c.swap_remove(i).1) }).unwrap_or_default() } else { (Vec::new(), false) }; // AETHERENGINETHREADSTATEISOLATION (SR1198): this tree's document's changes and cache only
+    let prev = if hover.is_some() { STYLE_CACHE.with(|c| { let mut c = c.borrow_mut(); let i = c.iter().position(|e| Some(e.0) == dk); i.map(|i| c.swap_remove(i).1) }) } else { None };
     let Some(any) = any else {
         STYLE_TIMING.with(|t| t.set((t0.elapsed(), std::time::Duration::ZERO)));
         return Round::default();
@@ -839,7 +839,7 @@ fn apply_stylesheets_with(
     }
     if let (Some(els), Some(hover)) = (recorded, hover) {
         STYLE_CACHE.with(|c| {
-            *c.borrow_mut() = Some(StyleCache {
+            let Some(d) = dk else { return }; let mut c = c.borrow_mut(); c.retain(|e| e.0 != d); c.push((d, StyleCache { // AETHERENGINETHREADSTATEISOLATION (SR1198): by document
                 sheets: sheets.to_vec(),
                 viewport: (vw, vh),
                 env: env.clone(),
@@ -849,7 +849,7 @@ fn apply_stylesheets_with(
                 pointer_focus: pf,
                 toplayer_gen: crate::js::toplayer::generation(),
                 els,
-            })
+            }))
         });
     }
     if std::env::var_os("AETHER_STYLE_PROFILE").is_some() {
@@ -872,8 +872,8 @@ fn apply_stylesheets_with(
 
     LAST_CURSORS.with(|c| {
         let mut c = c.borrow_mut();
-        c.clear();
-        c.extend(styles.iter().filter_map(|(id, s)| s.cursor.map(|k| (*id, k))));
+        c.retain(|e| Some(e.0) != dk); // AETHERENGINETHREADSTATEISOLATION (SR1198): the other documents' cursors stay
+        if let Some(d) = dk { c.push((d, styles.iter().filter_map(|(id, s)| s.cursor.map(|k| (*id, k))).collect())); }
     });
     let round_styles = styles.clone();
     // the last `@keyframes` of each name wins (css-animations-1 §3)
@@ -896,7 +896,7 @@ fn apply_stylesheets_with(
     // are layout_core's `apply_specs` (the same pass AETHER.ELF's cascade ends in).
     let specs: Vec<(taffy::NodeId, std::rc::Rc<SpecifiedStyle>)> = acc.iter().map(|(k, v)| (*k, v.clone())).collect();
     layout_core::apply_specs(layout_tree, &specs);
-    LAST_CASCADE.with(|l| *l.borrow_mut() = acc.clone());
+    LAST_CASCADE.with(|l| { let mut l = l.borrow_mut(); l.retain(|e| Some(e.0) != dk); if let Some(d) = dk { l.push((d, acc.clone())); } }); // AETHERENGINETHREADSTATEISOLATION (SR1198): by document
     let t1 = std::time::Instant::now();
     // set_style only marks nodes dirty; re-lay out with text measurement.
     crate::layout::remeasure(layout_tree);
@@ -1033,14 +1033,14 @@ struct Scope<'c> {
 thread_local! {
     /// The changes since the last engine restyle (with the DOM version each one bumped to), and whether more
     /// than [`MAX_CHANGES`] came (the next restyle is whole).
-    static CHANGES: std::cell::RefCell<(Vec<(u64, Change)>, bool)> = const { std::cell::RefCell::new((Vec::new(), false)) };
-    static STYLE_CACHE: std::cell::RefCell<Option<StyleCache>> = const { std::cell::RefCell::new(None) };
+    static CHANGES: std::cell::RefCell<Vec<(usize, (Vec<(u64, Change)>, bool))>> = const { std::cell::RefCell::new(Vec::new()) }; // AETHERENGINETHREADSTATEISOLATION (SR1198): by document (layout::doc_key)
+    static STYLE_CACHE: std::cell::RefCell<Vec<(usize, StyleCache)>> = const { std::cell::RefCell::new(Vec::new()) }; // AETHERENGINETHREADSTATEISOLATION (SR1198): by document
 }
 
 /// Records a DOM change the script lane just counted as DOM version `version`.
 pub(crate) fn note_change(version: u64, change: Change) {
-    CHANGES.with(|c| {
-        let mut c = c.borrow_mut();
+    let Some(d) = crate::js::page(|p| p.doc.clone()).as_ref().and_then(crate::layout::doc_key) else { return }; CHANGES.with(|c| { // AETHERENGINETHREADSTATEISOLATION (SR1198): the page's document's log
+        let mut c = c.borrow_mut(); let i = match c.iter().position(|e| e.0 == d) { Some(i) => i, None => { c.push((d, (Vec::new(), false))); c.len() - 1 } }; let c = &mut c[i].1;
         if c.1 {
             return;
         }
@@ -1055,8 +1055,8 @@ pub(crate) fn note_change(version: u64, change: Change) {
 
 /// A new document (or a DOM change the engine made itself): the next restyle cascades the whole document.
 pub(crate) fn forget_restyle() {
-    CHANGES.with(|c| *c.borrow_mut() = (Vec::new(), false));
-    STYLE_CACHE.with(|c| *c.borrow_mut() = None);
+    let d = crate::js::page(|p| p.doc.clone()).as_ref().and_then(crate::layout::doc_key); CHANGES.with(|c| c.borrow_mut().retain(|e| Some(e.0) != d)); // AETHERENGINETHREADSTATEISOLATION (SR1198): the page's document only
+    STYLE_CACHE.with(|c| c.borrow_mut().retain(|e| Some(e.0) != d));
 }
 
 /// Adds the elements a change of reach `r` at element `id` can re-match; false when that is beyond the document's
@@ -1224,8 +1224,8 @@ fn restyle_plan(
 thread_local! {
     /// The `cursor` keyword each element's own winning declarations chose, from the last
     /// `apply_stylesheets` (AETHERHOVER, SR67) — inheritance and `auto` are resolved by [`cursor_for`].
-    static LAST_CURSORS: std::cell::RefCell<std::collections::HashMap<html_core::NodeId, &'static str>> =
-        std::cell::RefCell::new(std::collections::HashMap::new());
+    static LAST_CURSORS: std::cell::RefCell<Vec<(usize, std::collections::HashMap<html_core::NodeId, &'static str>)>> = // AETHERENGINETHREADSTATEISOLATION (SR1198): by document
+        std::cell::RefCell::new(Vec::new());
 }
 
 /// The used cursor over `node` (AETHERHOVER, SR67): the nearest element, from `node` outward, whose own
@@ -1235,12 +1235,12 @@ thread_local! {
 /// editable text control), the arrow otherwise. The result is a css-ui-4 keyword, which is also the
 /// GTK/freedesktop cursor name the shell hands the platform.
 pub fn cursor_for(node: &crate::dom::NodeRef, over_text: bool) -> String {
-    let set = LAST_CURSORS.with(|c| {
-        let c = c.borrow();
+    let d = crate::layout::doc_key(node); let set = LAST_CURSORS.with(|c| { // AETHERENGINETHREADSTATEISOLATION (SR1198): node's document's cursors
+        let c = c.borrow(); let c = c.iter().find(|e| Some(e.0) == d).map(|e| &e.1);
         node.with_doc(|doc, id| {
             let mut cur = if doc.element(id).is_some() { Some(id) } else { doc.parent_element(id) };
             while let Some(e) = cur {
-                if let Some(k) = c.get(&e) {
+                if let Some(k) = c.and_then(|c| c.get(&e)) {
                     return Some(*k);
                 }
                 if let Some(el) = doc.element(e) {
@@ -1275,8 +1275,8 @@ thread_local! {
     /// The folded `SpecifiedStyle` of each box from the last `apply_stylesheets`, for
     /// [`computed_report`] (the facts the box tree no longer distinguishes: `display: flex` versus
     /// Aether's block-as-column-flex approximation, `position`, `flex-direction`).
-    static LAST_CASCADE: std::cell::RefCell<std::collections::HashMap<taffy::NodeId, std::rc::Rc<SpecifiedStyle>>> =
-        std::cell::RefCell::new(std::collections::HashMap::new());
+    static LAST_CASCADE: std::cell::RefCell<Vec<(usize, std::collections::HashMap<taffy::NodeId, std::rc::Rc<SpecifiedStyle>>)>> = // AETHERENGINETHREADSTATEISOLATION (SR1198): by document
+        std::cell::RefCell::new(Vec::new());
 }
 
 /// The properties [`computed_report`] serializes, in css_core's oracle order (CSSCORE SR47).
@@ -1347,7 +1347,7 @@ pub fn computed_report(tree: &LayoutTree) -> std::collections::HashMap<html_core
             box_of.insert(n.id(), *tid);
         }
     }
-    let last = LAST_CASCADE.with(|l| l.borrow().clone());
+    let d = crate::layout::doc_key(any); let last = LAST_CASCADE.with(|l| l.borrow().iter().find(|e| Some(e.0) == d).map(|e| e.1.clone()).unwrap_or_default()); // AETHERENGINETHREADSTATEISOLATION (SR1198): the tree's document's cascade
     any.with_doc(|doc, _| {
         let root = Inh {
             color: (0, 0, 0), color_alpha: 1.0, font_size: 16.0, weight: 400, italic: false, family: crate::fonts::STANDARD, line_height: 0.0,
@@ -2033,5 +2033,28 @@ fn page_scroll_of(tree: &LayoutTree) -> (f32, f32) {
 
 /// AETHERPAGESCROLLPERDOCUMENT (SR1190): dead documents' page scrolls go (`layout::doc_key`'s sweep).
 pub(crate) fn forget_page_scroll(dead: &[usize]) {
-    PAGE_SCROLL.with(|p| p.borrow_mut().retain(|e| !dead.contains(&e.0)));
+    PAGE_SCROLL.with(|p| p.borrow_mut().retain(|e| !dead.contains(&e.0))); forget_dead_cascades(dead); // AETHERENGINETHREADSTATEISOLATION (SR1198): and the cascade's stores
+}
+
+// ---- AETHERENGINETHREADSTATEISOLATION (LEDGER SR1198): the cascade's per-thread stores keyed by document (named tail block) ----
+
+/// AETHERENGINETHREADSTATEISOLATION (SR1198): dead documents' change logs, style caches, cursor tables and box cascades go
+/// (`layout::doc_key`'s sweep, through [`forget_page_scroll`]).
+fn forget_dead_cascades(dead: &[usize]) {
+    CHANGES.with(|c| c.borrow_mut().retain(|e| !dead.contains(&e.0)));
+    STYLE_CACHE.with(|c| c.borrow_mut().retain(|e| !dead.contains(&e.0)));
+    LAST_CURSORS.with(|c| c.borrow_mut().retain(|e| !dead.contains(&e.0)));
+    LAST_CASCADE.with(|c| c.borrow_mut().retain(|e| !dead.contains(&e.0)));
+}
+
+/// AETHERENGINETHREADSTATEISOLATION (SR1198): the documents each store holds — [CHANGES, STYLE_CACHE, LAST_CURSORS,
+/// LAST_CASCADE] (the sweep test's reader).
+#[cfg(test)]
+pub(crate) fn thread_state_docs() -> [usize; 4] {
+    [
+        CHANGES.with(|c| c.borrow().len()),
+        STYLE_CACHE.with(|c| c.borrow().len()),
+        LAST_CURSORS.with(|c| c.borrow().len()),
+        LAST_CASCADE.with(|c| c.borrow().len()),
+    ]
 }
