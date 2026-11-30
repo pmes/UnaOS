@@ -1375,7 +1375,7 @@ pub fn computed_report(tree: &LayoutTree) -> std::collections::HashMap<html_core
             if let Some(a) = paint.text_align {
                 me.text_align = a;
             }
-            me.underline = false; if tag == "a" || tag == "u" { // SR1121: text-decoration-line is not inherited: the column reads the element's own line (the paint propagation is render's)
+            me.underline = false; if layout_core::default_underline(tag) { // SR1121: text-decoration-line is not inherited: the column reads the element's own line (the paint propagation is render's) (SR1203: the shared reader)
                 me.underline = true;
             }
             if let Some(u) = paint.underline {
