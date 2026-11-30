@@ -4057,7 +4057,7 @@ pub fn font_units<F: Fonts + ?Sized>(fonts: &F, sel: FontSel, fs: f32, root_fs: 
 /// builder's 100% placeholder), a max-width (clamped narrower; owed AETHER-CENTER-MAXWIDTH), a table (shrink-to-fit,
 /// §17.5.2), a replaced or widget element (intrinsic width, §10.3.4), and an author flex / grid container (left as it
 /// was: owed AETHER-CENTER-AUTOWIDTH-FLEX-CHILD). `place_narrow_blocks` gives every other auto-width block STRETCH.
-fn centres_as_block<H: Host>(tree: &LayoutTree<H>, k: taffy::NodeId) -> bool {
+pub(crate) fn centres_as_block<H: Host>(tree: &LayoutTree<H>, k: taffy::NodeId) -> bool {
     let Ok(st) = tree.taffy.style(k) else { return true };
     let tag = tree.node_map.get(&k).and_then(|n| n.tag()).unwrap_or_default();
     (!st.size.width.is_auto() && st.size.width != Dimension::percent(1.0))
