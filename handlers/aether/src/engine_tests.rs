@@ -13255,6 +13255,183 @@ b</div>
         let b = damage_rects_engine(&body);
         assert_eq!(nested_pixels_panel_off(&b), 0.0, "a second engine's new document starts unscrolled (armed: 60)");
     }
+
+    // ---- AETHERSCROLLRESTOREPERDOCUMENT (LEDGER SR1171): the scroll memory keyed by document (named tail block) ----
+
+    /// AETHERSCROLLRESTOREPERDOCUMENT (SR1171): a page holding SR1163's spacer + panel `#p`, then an `<iframe srcdoc>` whose
+    /// document repeats that prefix with a panel `#q`; `parent_pad` / `frame_pad` empty divs ahead of each panel line the
+    /// two panels up on one arena index.
+    fn per_document_frame_engine(parent_pad: usize, frame_pad: usize) -> crate::AetherEngine {
+        let mut rows = String::new();
+        for i in 0..20 {
+            rows.push_str(&format!(r#"<div style="height:20px;background-color:rgb({}, {}, 200)"></div>"#, (i * 37) % 256, (i * 91) % 256));
+        }
+        let frame = format!(
+            r#"<!doctype html><html><body style="margin:0">{}<div style="height:80px"></div><div id="q" style="overflow:auto;height:200px">{rows}</div></body></html>"#,
+            "<div></div>".repeat(frame_pad)
+        );
+        let body = format!(
+            r#"{}<div style="height:80px"></div><div id="p" style="overflow:auto;height:200px">{rows}</div><iframe style="display:block;width:300px;height:300px;border:0" srcdoc='{frame}'></iframe><div style="height:2000px"></div>"#,
+            "<div></div>".repeat(parent_pad)
+        );
+        damage_rects_engine(&body)
+    }
+
+    /// AETHERSCROLLRESTOREPERDOCUMENT (SR1171): (the parent panel's arena index, the iframe snapshot panel's arena index).
+    fn per_document_panel_ids(e: &crate::AetherEngine) -> (usize, usize) {
+        let doc = e.document.clone().expect("a document");
+        let p = doc.select("#p").ok().and_then(|mut s| s.next()).map(|m| m.as_node().id().0).expect("the parent panel");
+        let bc = crate::frames::post_order().into_iter().filter_map(crate::frames::get).find(|b| b.parent == Some(crate::frames::TOP)).expect("the iframe's context");
+        let (snap, _) = crate::frames::snapshot(&doc, bc.document);
+        let q = snap.select("#q").ok().and_then(|mut s| s.next()).map(|m| m.as_node().id().0).expect("the iframe panel");
+        (p, q)
+    }
+
+    /// AETHERSCROLLRESTOREPERDOCUMENT (SR1171): the iframe's painted surface.
+    fn per_document_frame_pixels(e: &crate::AetherEngine) -> std::rc::Rc<Vec<u8>> {
+        let doc = e.document.clone().expect("a document");
+        let iframe = doc.select("iframe").ok().and_then(|mut s| s.next()).map(|m| m.as_node().clone()).expect("the iframe");
+        crate::frames::child_surface(&iframe).expect("the iframe's surface").pixels
+    }
+
+    /// AETHERSCROLLRESTOREPERDOCUMENT (SR1171): engine A's panel wheeled 60; engine B on the same thread loads a new
+    /// document; A relayouts: A's panel is still at 60 (armed: 0 — B's load forgot every engine's panel offsets).
+    #[test]
+    fn scroll_restore_per_document_other_engine_keeps() {
+        let body = nested_pixels_body();
+        let mut a = damage_rects_engine(&body);
+        nested_pixels_wheel_panel(&mut a, 60.0);
+        assert_eq!(nested_pixels_panel_off(&a), 60.0, "A's panel took the wheel");
+        let b = damage_rects_engine(&body);
+        assert_eq!(nested_pixels_panel_off(&b), 0.0, "B's new document starts unscrolled (SR1163)");
+        a.relayout();
+        assert_eq!(nested_pixels_panel_off(&a), 60.0, "A's panel keeps its offset across B's load (armed: 0)");
+        drop(b);
+        a.relayout();
+        assert_eq!(nested_pixels_panel_off(&a), 60.0, "and after B is gone");
+    }
+
+    /// AETHERSCROLLRESTOREPERDOCUMENT (SR1171): an iframe panel on the same arena index as the parent's panel: the parent
+    /// panel wheeled 60, a relayout re-snapshots the iframe: its surface is still its unscrolled first paint (armed: its
+    /// panel took the parent's 60), and the parent panel keeps 60 across a second relayout.
+    #[test]
+    fn scroll_restore_per_document_iframe_starts_unscrolled() {
+        let e = per_document_frame_engine(0, 0);
+        let (p, q) = per_document_panel_ids(&e);
+        drop(e);
+        let mut e = per_document_frame_engine(q.saturating_sub(p), p.saturating_sub(q));
+        let (p, q) = per_document_panel_ids(&e);
+        assert_eq!(p, q, "the fixture lines the two panels up on one arena index");
+        let first = per_document_frame_pixels(&e);
+        nested_pixels_wheel_panel(&mut e, 60.0);
+        assert_eq!(nested_pixels_panel_off(&e), 60.0, "the parent panel took the wheel");
+        e.relayout();
+        e.render_frame();
+        assert!(per_document_frame_pixels(&e) == first, "the iframe's panel starts unscrolled (armed: it took the parent's 60)");
+        e.relayout();
+        e.render_frame();
+        assert_eq!(nested_pixels_panel_off(&e), 60.0, "the parent panel keeps 60 across a second relayout");
+    }
+
+    /// AETHERSCROLLRESTOREPERDOCUMENT (SR1171): the SR103 pin — a same-document restyle still restores the offset.
+    #[test]
+    fn scroll_restore_per_document_same_document_restores() {
+        let mut e = damage_rects_engine(&nested_pixels_body());
+        nested_pixels_wheel_panel(&mut e, 60.0);
+        e.relayout();
+        assert_eq!(nested_pixels_panel_off(&e), 60.0, "the first relayout restores 60");
+        e.relayout();
+        e.render_frame();
+        assert_eq!(nested_pixels_panel_off(&e), 60.0, "and the second");
+    }
+
+    // ---- AETHERPAGESCROLLPERDOCUMENT (LEDGER SR1190): page scroll and script scrolls keyed by document (named tail block) ----
+
+    /// AETHERPAGESCROLLPERDOCUMENT (SR1190): a 50px spacer, then the sticky `#h` (`top: 0`, a `scroll-state` container)
+    /// holding `#c`, red, painted blue while `#h` is `stuck: top`; a 2000px tail. The page (or a frame) of it.
+    fn page_scroll_stuck_doc() -> String {
+        let css = "#h{position:sticky;top:0;height:20px;container-type:scroll-state} #c{height:20px;background-color:rgb(255, 0, 0)} @container scroll-state(stuck: top){#c{background-color:rgb(0, 0, 255)}}";
+        format!(r#"<style>{css}</style><div style="height:50px"></div><div id="h"><div id="c"></div></div><div style="height:2000px"></div>"#)
+    }
+
+    const PAGE_SCROLL_BLUE: (u8, u8, u8) = (0, 0, 255);
+
+    /// AETHERPAGESCROLLPERDOCUMENT (SR1190): the page scrolled `dy`, the tick that hands the engine's scroll to the
+    /// cascade, a relayout and a frame.
+    fn page_scroll_scrolled(e: &mut crate::AetherEngine, dy: f64) {
+        e.handle_event(crate::api::events::Event::Scroll(0.0, dy));
+        e.tick();
+        e.relayout();
+        e.render_frame();
+    }
+
+    /// AETHERPAGESCROLLPERDOCUMENT (SR1190): engine A scrolled 300 shows `#h` stuck (`#c` blue at the viewport top);
+    /// engine B on the same thread loads the page and ticks at scroll 0; A relayouts: still stuck (armed: B's 0 was the
+    /// one page scroll every cascade read, so A's `#c` went red).
+    #[test]
+    fn page_scroll_per_document_other_engine_keeps_stuck() {
+        let body = page_scroll_stuck_doc();
+        let mut a = damage_rects_engine(&body);
+        page_scroll_scrolled(&mut a, 300.0);
+        assert_eq!(a.scroll_y, 300.0, "A's page scrolled 300");
+        assert_eq!(imgalt_px(&a, 10, 5), PAGE_SCROLL_BLUE, "A's #h is stuck at the top");
+        let mut b = damage_rects_engine(&body);
+        b.tick();
+        assert_eq!(imgalt_px(&b, 10, 55), (255, 0, 0), "B's #h at scroll 0 is not stuck");
+        a.relayout();
+        a.render_frame();
+        assert_eq!(imgalt_px(&a, 10, 5), PAGE_SCROLL_BLUE, "A's #h keeps stuck after B's tick (armed: red)");
+    }
+
+    /// AETHERPAGESCROLLPERDOCUMENT (SR1190): an iframe holding the same page at its own scroll 0 inside a parent
+    /// scrolled 300: the frame's `#c` (flow y 50) is red, not stuck (armed: blue — the frame's cascade read the parent's
+    /// page scroll).
+    #[test]
+    fn page_scroll_per_document_iframe_not_stuck() {
+        let frame = format!(r#"<!doctype html><html><body style="margin:0">{}</body></html>"#, page_scroll_stuck_doc());
+        let body = format!(r#"<iframe style="display:block;width:300px;height:200px;border:0" srcdoc='{frame}'></iframe><div style="height:2000px"></div>"#);
+        let mut e = damage_rects_engine(&body);
+        page_scroll_scrolled(&mut e, 300.0);
+        assert_eq!(e.scroll_y, 300.0, "the parent scrolled 300");
+        let px = per_document_frame_pixels(&e);
+        let i = (55 * 300 + 10) * 4;
+        assert_eq!((px[i + 2], px[i + 1], px[i]), (255, 0, 0), "the frame's #h is not stuck (armed: blue)");
+    }
+
+    /// AETHERPAGESCROLLPERDOCUMENT (SR1190): engine A queues `#p.scrollTop = 100`; engine B on the same thread loads a
+    /// document and ticks; A ticks: A's panel is at 100 (armed: 0 — B's load cleared every engine's queue, and B's
+    /// frame took the rest).
+    #[test]
+    fn page_scroll_per_document_pending_scroll_top_survives() {
+        let body = nested_pixels_body();
+        let mut a = damage_rects_engine(&body);
+        a.js_engine.as_mut().unwrap().eval_string("document.getElementById('p').scrollTop = 100").unwrap();
+        let mut b = damage_rects_engine(&body);
+        b.tick();
+        assert_eq!(nested_pixels_panel_off(&b), 0.0, "B's panel is not A's");
+        a.tick();
+        assert_eq!(nested_pixels_panel_off(&a), 100.0, "A's queued scrollTop lands on A's panel (armed: 0)");
+    }
+
+    /// AETHERPAGESCROLLPERDOCUMENT (SR1190): a thumb drag on engine A's panel (press on the thumb at (395, 100), move
+    /// 50 down) continues across A's relayout and a second engine's load in between (armed: B's load ended A's drag),
+    /// and no RefCell borrow nests on the way (a nested borrow panics).
+    #[test]
+    fn page_scroll_per_document_drag_survives_other_load() {
+        let body = nested_pixels_body();
+        let mut a = damage_rects_engine(&body);
+        a.press_at(395.0, 100.0, 1, false);
+        a.selection_pointer_moved(395.0, 150.0);
+        let first = nested_pixels_panel_off(&a);
+        assert!(first > 0.0, "the thumb drag moved the panel");
+        a.relayout();
+        assert_eq!(nested_pixels_panel_off(&a), first, "a relayout keeps the dragged offset");
+        let b = damage_rects_engine(&body);
+        a.selection_pointer_moved(395.0, 170.0);
+        assert!(nested_pixels_panel_off(&a) > first, "the drag continues after B's load (armed: it ended)");
+        assert_eq!(nested_pixels_panel_off(&b), 0.0, "B's panel is untouched");
+        a.pointer_released();
+    }
 }
 
 // ---- AETHERBORDERRADIUSELLIPTICALPAINT (LEDGER SR1195): elliptical corners paint (named tail block) ----
