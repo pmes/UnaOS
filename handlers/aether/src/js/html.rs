@@ -2225,3 +2225,58 @@ pub fn install(vm: &mut Vm) {
     root(vm, Value::Object(handler));
     DATASET_HANDLER.with(|h| h.set(Some(handler)));
 }
+
+// ---- AETHERIMGLOADEVENT (LEDGER SR1217): the img element's `load` / `error` — HTML §4.8.4.3 "update the image data" (named tail block) ----
+
+/// AETHERIMGLOADEVENT (SR1217): HTML §4.8.4.3 "update the image data" for `<img>` `el`, run where its source is set (the
+/// `src` setter and setAttribute, the parser, innerHTML): ONE element task, never sync. A data: URL that decodes or an
+/// image the store holds queues `load`; an undecodable data: URL, a present but empty / unresolvable `src` or a non-http
+/// url the store lacks queues `error`; an http(s) image not yet stored is asked of the one off-thread road
+/// (`images::request_lazy`; a `loading=lazy` one waits for the lazy pass) and settles in [`img_fetch_settled`].
+pub fn img_update_data(el: usize) {
+    if !with_doc(|d| d.element(NodeId(el)).is_some_and(|e| e.is_html("img"))) {
+        return;
+    }
+    let Some(abs) = img_selected_url(el) else {
+        if attr_value(el, "src").is_some() {
+            img_queue(el, false);
+        }
+        return;
+    };
+    let ok = if abs.starts_with("data:") {
+        crate::images::get(&abs).is_some()
+    } else if crate::images::has(&abs) {
+        true
+    } else if abs.starts_with("http://") || abs.starts_with("https://") {
+        if !dom::node_ref(el).as_element().is_some_and(|e| crate::images::is_lazy(&e.attributes.borrow())) {
+            crate::images::request_lazy(&abs);
+        }
+        return;
+    } else {
+        false
+    };
+    img_queue(el, ok);
+}
+
+/// The absolute url of `el`'s selected source (srcset / picture aware: the url layout and the fetch use).
+fn img_selected_url(el: usize) -> Option<String> {
+    crate::images::img_source(&dom::node_ref(el), crate::images::SELECTION_VIEWPORT).and_then(|s| dom::resolve_url(dom::node_document(el), &s))
+}
+
+fn img_queue(el: usize, ok: bool) {
+    page(|p| p.tasks.push_back(super::Task::Event(super::TargetKey::Node(el), (if ok { "load" } else { "error" }).into(), false)));
+}
+
+/// AETHERIMGLOADEVENT (SR1217): the off-thread road settled `abs` (`images::take_lazy_loaded`): every img whose selected
+/// source is `abs` gets its `load` (stored) or `error` (refused, failed, undecodable). Runs only when a fetch settles.
+pub fn img_fetch_settled(abs: &str, ok: bool) {
+    if !super::PAGE.try_with(|p| p.try_borrow().is_ok_and(|p| p.doc.is_some())).unwrap_or(false) {
+        return;
+    }
+    let imgs: Vec<usize> = with_doc(|d| (0..d.nodes.len()).filter(|&i| d.element(NodeId(i)).is_some_and(|e| e.is_html("img"))).collect());
+    for el in imgs {
+        if img_selected_url(el).as_deref() == Some(abs) {
+            img_queue(el, ok);
+        }
+    }
+}
