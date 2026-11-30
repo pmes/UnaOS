@@ -1990,7 +1990,7 @@ impl AetherEngine {
 
         let mut layout_tree = layout::build_tree(&document, self.width as f32, self.height as f32);
         // AETHERPAINTPERF (SR130): a new document's first cascade is whole and records itself for the restyles after it.
-        css::forget_restyle(); layout::forget_scroll(); // AETHERSCROLLBLITNESTEDSCROLLERPIXELS (SR1163): before the first cascade's restore_scroll, so no offset of the last document lands on this one
+        css::forget_restyle(); layout::forget_scroll(self.document.as_ref()); // AETHERSCROLLBLITNESTEDSCROLLERPIXELS (SR1163): before the first cascade's restore_scroll, so no offset of the last document lands on this one
         css::apply_stylesheets_scoped(&mut layout_tree, &sheets, &[]);
         self.stylesheets = sheets;
         
@@ -2000,7 +2000,7 @@ impl AetherEngine {
         self.js_engine = Some(js_engine);
         self.scroll_x = 0.0;
         self.scroll_y = 0.0;
-        layout::forget_scroll(); // AETHERSTYLE3 (SR103): a new document's boxes start unscrolled
+        layout::forget_scroll(self.document.as_ref()); // AETHERSTYLE3 (SR103): a new document's boxes start unscrolled
         css::anim::reset(); // AETHERSTYLE3 (SR103): and nothing of the old one keeps animating
         self.lazy_images_pass(); // AETHERMEDIA (SR107): lazy images already near the first viewport
         self.needs_repaint = true;
