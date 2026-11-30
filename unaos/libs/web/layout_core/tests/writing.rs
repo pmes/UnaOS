@@ -106,3 +106,138 @@ fn unicode_bidi_merges() {
     layout_core::css::merge_paint(&mut dst.paint, &c.paint);
     assert_eq!(dst.paint.unicode_bidi, Some(0), "a later normal wins");
 }
+
+// ---- AETHERLOGICALDIRATTR (LEDGER SR1172): css-logical-1 §2 the inline-axis logical sides against the used direction (named tail block) ----
+
+/// AETHERLOGICALDIRATTR (SR1172): the laid-out (left, right) of `which` (0 padding, 1 margin, 2 border) of `#id`.
+fn ldir_sides(tree: &Tree, doc: &N, id: &str, which: u8) -> (f32, f32) {
+    let l = tree.taffy.layout(id_of(tree, &doc.by_id(id))).unwrap();
+    let r = match which {
+        0 => l.padding,
+        1 => l.margin,
+        _ => l.border,
+    };
+    (r.left, r.right)
+}
+
+/// AETHERLOGICALDIRATTR (SR1172): `<div dir=rtl style="padding-inline-start: 20px; width: 100px">` pads the RIGHT
+/// (before SR1172 the left: the parse read only a declared `direction`).
+#[test]
+fn logical_dir_attr_padding_inline_start() {
+    let doc = page(vec![el("div", &[("id", "a"), ("dir", "rtl"), ("style", "padding-inline-start: 20px; width: 100px")], vec![text("x")])]);
+    let tree = lay(&doc, 800.0, 600.0);
+    assert_eq!(ldir_sides(&tree, &doc, "a", 0), (0.0, 20.0));
+    assert_eq!(box_of(&tree, &doc.by_id("a")).2, 120.0);
+}
+
+/// AETHERLOGICALDIRATTR (SR1172): an inherited rtl (the `dir` on an ancestor) puts margin-inline-start on the right.
+#[test]
+fn logical_dir_attr_inherited_margin() {
+    let doc = page(vec![el("div", &[("dir", "rtl")], vec![el("div", &[("id", "m"), ("style", "margin-inline-start: 30px")], vec![text("x")])])]);
+    let tree = lay(&doc, 800.0, 600.0);
+    assert_eq!(ldir_sides(&tree, &doc, "m", 1), (0.0, 30.0));
+}
+
+/// AETHERLOGICALDIRATTR (SR1172): `direction: rtl` declared before the logical property on the element: today's road
+/// (the right side) unchanged; padding-block-start stays the top in rtl (horizontal-tb).
+#[test]
+fn logical_dir_attr_declared_direction_and_block_pin() {
+    let doc = page(vec![
+        el("div", &[("id", "d"), ("style", "direction: rtl; padding-inline-start: 20px; width: 100px")], vec![text("x")]),
+        el("div", &[("id", "b"), ("dir", "rtl"), ("style", "padding-block-start: 9px")], vec![text("x")]),
+    ]);
+    let tree = lay(&doc, 800.0, 600.0);
+    assert_eq!(ldir_sides(&tree, &doc, "d", 0), (0.0, 20.0));
+    let l = tree.taffy.layout(id_of(&tree, &doc.by_id("b"))).unwrap();
+    assert_eq!((l.padding.top, l.padding.left, l.padding.right), (9.0, 0.0, 0.0));
+}
+
+/// AETHERLOGICALDIRATTR (SR1172): ltr: a logical side and its physical twin fold the same taffy style and paint, for
+/// padding, margin and border (byte-identical to before SR1172).
+#[test]
+fn logical_dir_attr_ltr_byte_identical() {
+    for (logical, physical) in [
+        ("padding-inline-start: 20px", "padding-left: 20px"),
+        ("margin-inline-end: 7px", "margin-right: 7px"),
+        ("border-inline-start: 5px solid red", "border-left: 5px solid red"),
+    ] {
+        let doc = page(vec![el("div", &[("id", "l"), ("style", logical)], vec![text("x")]), el("div", &[("id", "p"), ("style", physical)], vec![text("x")])]);
+        let tree = lay(&doc, 800.0, 600.0);
+        let (l, p) = (id_of(&tree, &doc.by_id("l")), id_of(&tree, &doc.by_id("p")));
+        assert_eq!(tree.taffy.style(l).unwrap(), tree.taffy.style(p).unwrap(), "{logical}");
+        let (lp, pp) = (tree.paint_map.get(&l).unwrap(), tree.paint_map.get(&p).unwrap());
+        assert_eq!((lp.border, lp.border_width, lp.border_style), (pp.border, pp.border_width, pp.border_style), "{logical}");
+        assert_eq!(tree.taffy.layout(l).unwrap().size, tree.taffy.layout(p).unwrap().size, "{logical}");
+    }
+}
+
+/// AETHERLOGICALDIRATTR (SR1172): inset-inline-start on an abspos child of an rtl box is the right inset.
+#[test]
+fn logical_dir_attr_inset_abspos() {
+    let doc = page(vec![el(
+        "div",
+        &[("id", "cb"), ("dir", "rtl"), ("style", "position: relative; width: 200px; height: 100px")],
+        vec![el("div", &[("id", "ab"), ("style", "position: absolute; inset-inline-start: 10px; top: 0; width: 50px; height: 20px")], vec![])],
+    )]);
+    let tree = lay(&doc, 800.0, 600.0);
+    assert_eq!(box_of(&tree, &doc.by_id("ab")).0 - box_of(&tree, &doc.by_id("cb")).0, 140.0);
+}
+
+/// AETHERLOGICALDIRATTR (SR1172): `border-inline-start: 5px solid red` in rtl is the right border (layout and paint).
+#[test]
+fn logical_dir_attr_border_inline_start() {
+    let doc = page(vec![el("div", &[("id", "b"), ("dir", "rtl"), ("style", "border-inline-start: 5px solid red; width: 100px")], vec![text("x")])]);
+    let tree = lay(&doc, 800.0, 600.0);
+    assert_eq!(ldir_sides(&tree, &doc, "b", 2), (0.0, 5.0));
+    let sides = tree.paint_map.get(&id_of(&tree, &doc.by_id("b"))).unwrap().border.unwrap();
+    assert_eq!((sides[1].map(|s| s.0), sides[3]), (Some(5.0), None));
+}
+
+/// AETHERLOGICALDIRATTR (SR1172): css-logical-1 §4 — on the same physical side the later of a logical and a physical
+/// declaration wins, in one block and across rules.
+#[test]
+fn logical_dir_attr_cascade_order() {
+    let doc = page(vec![el(
+        "div",
+        &[("dir", "rtl")],
+        vec![
+            el("div", &[("id", "lp"), ("style", "padding-inline-start: 20px; padding-right: 5px")], vec![text("x")]),
+            el("div", &[("id", "pl"), ("style", "padding-right: 5px; padding-inline-start: 20px")], vec![text("x")]),
+            el("div", &[("id", "ra"), ("class", "ra")], vec![text("x")]),
+            el("div", &[("id", "rb"), ("class", "rb")], vec![text("x")]),
+        ],
+    )]);
+    let sheet = css_core::stylesheet::parse_stylesheet(".ra { padding-inline-start: 20px } .ra { padding-right: 5px } .rb { padding-right: 5px } .rb { padding-inline-start: 20px }");
+    let env = css_core::media::Environment::viewport(800.0, 600.0);
+    let supports = |_: &css_core::parser::Declaration| true;
+    let import = |_: &str| -> Option<&css_core::stylesheet::Stylesheet> { None };
+    let cond = css_core::cascade::Conditions { env: &env, supports: &supports, import: &import };
+    let mut rules = css_core::cascade::RuleSet::new();
+    rules.add_sheet(&sheet, css_core::cascade::Origin::Author, &cond);
+    let tree = lay_styled(&doc, &cascade_sheet(&doc, &rules, None, 800.0, 600.0), 800.0, 600.0);
+    assert_eq!(ldir_sides(&tree, &doc, "lp", 0), (0.0, 5.0), "logical then physical: the physical wins");
+    assert_eq!(ldir_sides(&tree, &doc, "pl", 0), (0.0, 20.0), "physical then logical: the logical wins");
+    assert_eq!(ldir_sides(&tree, &doc, "ra", 0), (0.0, 5.0));
+    assert_eq!(ldir_sides(&tree, &doc, "rb", 0), (0.0, 20.0));
+}
+
+/// AETHERLOGICALDIRATTR (SR1172): the resolver is idempotent: font_rel holds the physical rtl name after the first
+/// prepass, and a second one (the in-place remeasure) writes nothing; the twin with `dir=ltr` keeps the left side.
+#[test]
+fn logical_dir_attr_idempotent_and_flip() {
+    let doc = page(vec![
+        el("div", &[("id", "r"), ("dir", "rtl"), ("style", "padding-inline-start: 1em; font-size: 10px")], vec![text("x")]),
+        el("div", &[("id", "l"), ("dir", "ltr"), ("style", "padding-inline-start: 1em; font-size: 10px")], vec![text("x")]),
+    ]);
+    let mut tree = lay(&doc, 800.0, 600.0);
+    let r = id_of(&tree, &doc.by_id("r"));
+    assert_eq!(ldir_sides(&tree, &doc, "r", 0), (0.0, 10.0), "rtl, re-resolved at the element's own font");
+    assert_eq!(ldir_sides(&tree, &doc, "l", 0), (10.0, 0.0), "ltr keeps the left");
+    let fr = tree.paint_map.get(&r).unwrap().font_rel.clone();
+    assert!(fr.as_ref().unwrap().iter().any(|(p, v)| p == "padding-right" && v == "1em") && !fr.as_ref().unwrap().iter().any(|(p, _)| p == "padding-inline-start"), "{fr:?}");
+    let st = tree.taffy.style(r).unwrap().clone();
+    layout_core::remeasure(&mut tree, &F);
+    assert_eq!(tree.paint_map.get(&r).unwrap().font_rel, fr);
+    assert_eq!(tree.taffy.style(r).unwrap(), &st);
+    assert_eq!(ldir_sides(&tree, &doc, "r", 0), (0.0, 10.0));
+}
