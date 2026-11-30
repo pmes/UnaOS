@@ -488,8 +488,8 @@ fn expand(prop: &str, v: &[CV]) -> Result<Vec<(String, String)>, ()> {
             };
             Ok(vec![("flex-grow".into(), g), ("flex-shrink".into(), sh), ("flex-basis".into(), b)])
         }
-        "border-radius" => {
-            if tv.iter().any(|c| matches!(c, CV::Token(Token::Delim('/')))) { return Ok(vec![(prop.to_string(), serialize_generic(prop, v))]); } // the `/` form stays opaque (owed AETHER-CSSOM-BORDER-RADIUS-SLASH)
+        "border-top-left-radius" | "border-top-right-radius" | "border-bottom-right-radius" | "border-bottom-left-radius" => radius_corner(prop, tv).map(|x| vec![(prop.to_string(), x)]).ok_or(()), "border-radius" => { // SR1186: a corner is 1-2 radii (`h` or `h v`)
+            if tv.iter().any(|c| matches!(c, CV::Token(Token::Delim('/')))) { return radius_expand(prop, tv); } // SR1186: `h{1,4} / v{1,4}` expands to four `h v` corners
             plain_expand(prop, plain_n(prop).ok_or(())?, tv, |c| normalize_length_token("border-top-left-radius", c))
         }
         "background" => match normalize_color(tv) {
@@ -580,7 +580,7 @@ fn serialize_shorthand(block: &Block, sh: &str) -> Option<(String, bool)> {
             parts.join(" ")
         }
     };
-    if let Some(&(_, n)) = PLAIN_N.iter().find(|(s, _)| *s == sh) { return Some((plain_serialize(n, &vals), important)); }
+    if sh == "border-radius" { return radius_serialize(&vals).map(|v| (v, important)); } if let Some(&(_, n)) = PLAIN_N.iter().find(|(s, _)| *s == sh) { return Some((plain_serialize(n, &vals), important)); }
     let s = match sh {
         "border-top" | "border-right" | "border-bottom" | "border-left" => side(vals[0], vals[1], vals[2]),
         "border" => {
@@ -2685,10 +2685,10 @@ mod shorthand_table_expand_tests {
     }
 
     #[test]
-    fn shorthand_table_expand_radius_slash_opaque() {
-        let p = pairs("border-radius", "1px / 2px");
-        assert_eq!(p.len(), 1);
-        assert_eq!(p[0].0, "border-radius");
+    fn shorthand_table_expand_radius_slash() {
+        let p = pairs("border-radius", "1px / 2px"); // SR1186: the `/` form expands to four two-component corners (was opaque)
+        let want: Vec<(String, String)> = ["border-top-left-radius", "border-top-right-radius", "border-bottom-right-radius", "border-bottom-left-radius"].iter().map(|l| (l.to_string(), "1px 2px".to_string())).collect();
+        assert_eq!(p, want);
     }
 }
 
@@ -3467,5 +3467,215 @@ mod report_shorthand_computed_tests {
         engine.render_frame();
         let v = engine.js_engine.as_mut().unwrap().eval_string("getComputedStyle(document.getElementById('f')).margin").unwrap();
         assert_eq!(v, "16px");
+    }
+}
+
+// ---- AETHERCSSOMBORDERRADIUSSLASH (LEDGER SR1186): elliptical corner radii through CSSOM (named tail block) ----
+
+/// AETHERCSSOMBORDERRADIUSSLASH (SR1186): css-backgrounds-3 §5.1 `border-*-radius = <length-percentage>{1,2}` — a corner
+/// longhand's value is its horizontal radius then its vertical one, stored (and serialized, cssom-1) as `h` when the two are
+/// equal and `h v` when they differ. None refuses the declaration.
+fn radius_corner(prop: &str, v: &[CV]) -> Option<String> {
+    let vals: Vec<String> = split_values(v).iter().map(|c| normalize_length_token(prop, c)).collect::<Option<Vec<String>>>()?;
+    match vals.as_slice() {
+        [h] => Some(h.clone()),
+        [h, w] if h == w => Some(h.clone()),
+        [h, w] => Some(format!("{h} {w}")),
+        _ => None,
+    }
+}
+
+/// AETHERCSSOMBORDERRADIUSSLASH (SR1186): `border-radius: h{1,4} / v{1,4}` — split at its ONE top-level `/` (a math
+/// function's `/` is nested in its arguments), each side through [`plain_expand`] (the SR1083 1-4 expansion and per-token
+/// validation), zipped corner-wise into the [`radius_corner`] form. Two slashes, or an empty side, refuse the declaration.
+fn radius_expand(prop: &str, tv: &[CV]) -> Result<Vec<(String, String)>, ()> {
+    let mut sides = tv.split(|c| matches!(c, CV::Token(Token::Delim('/'))));
+    let (Some(h), Some(v), None) = (sides.next(), sides.next(), sides.next()) else { return Err(()) };
+    let one = |c: &CV| normalize_length_token("border-top-left-radius", c);
+    let (h, v) = (plain_expand(prop, 4, h, one)?, plain_expand(prop, 4, v, one)?);
+    Ok(h.into_iter().zip(v).map(|((name, a), (_, b))| (name, if a == b { a } else { format!("{a} {b}") })).collect())
+}
+
+/// AETHERCSSOMBORDERRADIUSSLASH (SR1186): the `border-radius` row's serialization from its four corner values (each `h` or
+/// `h v`, split at paren-depth-0 whitespace by layout_core's [`layout_core::css::split_top_level`] so a `calc()` stays one
+/// radius): the horizontal list and the vertical list each in [`four_serialize`]'s shortest form, the `/ v` part omitted
+/// when every corner is circular (Chromium's form). None (the shorthand reads "") for a corner of more than two parts.
+fn radius_serialize(vals: &[&str]) -> Option<String> {
+    let (mut h, mut v) = (Vec::new(), Vec::new());
+    for c in vals {
+        match layout_core::css::split_top_level(c).as_slice() {
+            [a] => { h.push(*a); v.push(*a); }
+            [a, b] => { h.push(*a); v.push(*b); }
+            _ => return None,
+        }
+    }
+    if h.len() != 4 {
+        return None;
+    }
+    let hs = four_serialize([h[0], h[1], h[2], h[3]]);
+    Some(if h == v { hs } else { format!("{hs} / {}", four_serialize([v[0], v[1], v[2], v[3]])) })
+}
+
+#[cfg(test)]
+mod border_radius_slash_tests {
+    use super::*;
+
+    const CORNERS: [&str; 4] = ["border-top-left-radius", "border-top-right-radius", "border-bottom-right-radius", "border-bottom-left-radius"];
+
+    #[test]
+    fn border_radius_slash_round_trips() {
+        let b = Block::parse("border-radius: 50px / 10px");
+        assert_eq!(b.get("border-radius"), "50px / 10px");
+        for l in CORNERS {
+            assert_eq!(b.get(l), "50px 10px", "{l}");
+        }
+        assert_eq!(b.serialize(), "border-radius: 50px / 10px;");
+        assert_eq!(Block::parse(&b.serialize()).serialize(), "border-radius: 50px / 10px;", "cssText re-parses to itself");
+    }
+
+    #[test]
+    fn border_radius_slash_lists() {
+        let b = Block::parse("border-radius: 10px 20px / 5px");
+        assert_eq!([b.get(CORNERS[0]), b.get(CORNERS[1]), b.get(CORNERS[2]), b.get(CORNERS[3])], ["10px 5px", "20px 5px", "10px 5px", "20px 5px"]);
+        assert_eq!(b.get("border-radius"), "10px 20px / 5px");
+        assert_eq!(Block::parse("border-radius: 1px 2px 3px 4px / 5px 6px 7px 8px").get("border-radius"), "1px 2px 3px 4px / 5px 6px 7px 8px");
+        let p = Block::parse("border-radius: 50% / 10%");
+        assert_eq!((p.get("border-radius"), p.get(CORNERS[0])), ("50% / 10%".to_string(), "50% 10%".to_string()));
+        let c = Block::parse("border-radius: calc(20px / 2) 4px / 2px");
+        assert_eq!(c.get(CORNERS[0]), "calc(20px / 2) 2px", "a math function's `/` is not the axis slash");
+        assert_eq!(c.get("border-radius"), "calc(20px / 2) 4px / 2px");
+    }
+
+    #[test]
+    fn border_radius_slash_equal_axes_collapse() {
+        let b = Block::parse("border-radius: 10px / 10px");
+        assert_eq!((b.get("border-radius"), b.get(CORNERS[0]), b.serialize()), ("10px".to_string(), "10px".to_string(), "border-radius: 10px;".to_string()));
+        assert_eq!(Block::parse("border-top-left-radius: 7px 7px").get(CORNERS[0]), "7px");
+        assert_eq!(Block::parse("border-radius: 10px").serialize(), "border-radius: 10px;", "the non-slash form is unchanged");
+        assert_eq!(Block::parse("border-radius: 1px 2px").serialize(), "border-radius: 1px 2px;");
+    }
+
+    #[test]
+    fn border_radius_slash_corner_longhand() {
+        let b = Block::parse("border-top-left-radius: 10px 20px");
+        assert_eq!(b.get(CORNERS[0]), "10px 20px");
+        assert_eq!(b.get("border-radius"), "", "three corners are undeclared");
+        assert_eq!(b.serialize(), "border-top-left-radius: 10px 20px;");
+        for bad in ["1px 2px 3px", "red", "1px / 2px"] {
+            assert_eq!(Block::parse(&format!("border-top-left-radius: {bad}")).get(CORNERS[0]), "", "{bad} is refused");
+        }
+    }
+
+    #[test]
+    fn border_radius_slash_longhand_after_shorthand_and_remove() {
+        let mut b = Block::parse("border-radius: 50px / 10px; border-top-right-radius: 5px");
+        assert_eq!(b.get(CORNERS[1]), "5px");
+        assert_eq!(b.get("border-radius"), "50px 5px 50px 50px / 10px 5px 10px 10px");
+        assert!(b.remove("border-bottom-left-radius"));
+        assert_eq!(b.get("border-radius"), "");
+        assert_eq!(b.serialize(), "border-top-left-radius: 50px 10px; border-top-right-radius: 5px; border-bottom-right-radius: 50px 10px;");
+    }
+
+    #[test]
+    fn border_radius_slash_refused() {
+        for v in ["1px / 2px / 3px", "/ 2px", "1px /", "1px 2px 3px 4px 5px / 1px", "red / 1px"] {
+            let mut b = Block::default();
+            assert!(!b.set("border-radius", &css_core::parser::parse_component_values(v), false), "{v} is refused");
+            assert!(b.decls.is_empty(), "{v} stores nothing");
+        }
+    }
+
+    fn engine_with(html: &str) -> crate::AetherEngine {
+        let mut engine = crate::AetherEngine::new();
+        engine.handle_event(crate::api::events::Event::Resize(400, 300));
+        engine.load_html("https://example.com/", html, true);
+        engine.render_frame();
+        engine
+    }
+
+    fn eval(engine: &mut crate::AetherEngine, js: &str) -> String {
+        engine.js_engine.as_mut().unwrap().eval_string(js).unwrap()
+    }
+
+    #[test]
+    fn border_radius_slash_style_and_computed() {
+        let mut e = engine_with(r#"<!doctype html><html><body><div id="a" style="border-radius: 50px / 10px"></div><div id="c" style="border-top-left-radius: 10px 20px"></div></body></html>"#);
+        for (js, want) in [
+            ("document.getElementById('a').style.borderRadius", "50px / 10px"),
+            ("document.getElementById('a').style.borderTopLeftRadius", "50px 10px"),
+            ("getComputedStyle(document.getElementById('a')).borderRadius", "50px / 10px"),
+            ("getComputedStyle(document.getElementById('a')).borderTopLeftRadius", "50px 10px"),
+            ("document.getElementById('a').style.cssText", "border-radius: 50px / 10px;"),
+            ("document.getElementById('c').style.borderTopLeftRadius", "10px 20px"),
+            ("document.getElementById('c').style.borderRadius", ""),
+            ("getComputedStyle(document.getElementById('c')).borderTopLeftRadius", "10px 20px"),
+            ("getComputedStyle(document.getElementById('c')).borderRadius", "10px 0px 0px / 20px 0px 0px"),
+        ] {
+            assert_eq!(eval(&mut e, js), want, "{js}");
+        }
+        eval(&mut e, "document.getElementById('a').style.borderRadius = '1px 2px / 3px'");
+        assert_eq!(eval(&mut e, "document.getElementById('a').style.borderTopRightRadius"), "2px 3px");
+        assert_eq!(eval(&mut e, "document.getElementById('a').getAttribute('style')"), "border-radius: 1px 2px / 3px;");
+    }
+
+    /// The surface's (b, g, r) at (x, y).
+    fn px(e: &crate::AetherEngine, x: usize, y: usize) -> (u8, u8, u8) {
+        let i = (y * e.width as usize + x) * 4;
+        let s = e.surface();
+        (s[i], s[i + 1], s[i + 2])
+    }
+
+    const LIME: (u8, u8, u8) = (0, 255, 0);
+
+    /// Seat condition (MEASURE SR1186): a script style write re-serializes the attribute layout reads, now as corner longhands
+    /// recomposed into `border-radius: 50px / 10px` — layout still takes the 50px horizontal radius (the painter is circular:
+    /// owed AETHER-BORDER-RADIUS-ELLIPTICAL-PAINT), before and after the write.
+    #[test]
+    fn border_radius_slash_script_write_keeps_paint() {
+        let mut e = engine_with(r#"<!doctype html><html><head><style>body{margin:0}</style></head><body><div id="a" style="width:200px;height:100px;background:#00ff00;border-radius: 50px / 10px"></div></body></html>"#);
+        let check = |e: &crate::AetherEngine, when: &str| {
+            assert_ne!(px(e, 2, 2), LIME, "{when}: the corner is rounded");
+            assert_ne!(px(e, 20, 5), LIME, "{when}: by the 50px horizontal radius (a 10px one would paint (20,5))");
+            assert_eq!(px(e, 100, 2), LIME, "{when}: the top edge's middle");
+            assert_eq!(px(e, 100, 50), LIME, "{when}: the centre");
+        };
+        check(&e, "before the write");
+        eval(&mut e, "document.getElementById('a').style.color = 'red'");
+        assert!(eval(&mut e, "document.getElementById('a').getAttribute('style')").contains("border-radius: 50px / 10px;"));
+        e.render_frame();
+        check(&e, "after style.color");
+        assert_eq!(layout_radius("a"), Some([50.0; 4]), "layout_core takes the horizontal radii from the recomposed shorthand");
+        eval(&mut e, "document.getElementById('a').style.width = '201px'");
+        e.render_frame();
+        check(&e, "after a relayout write");
+    }
+
+    /// Seat condition (MEASURE SR1186): a lone two-component corner set from script reaches layout_core's corner arm, which
+    /// takes its first (horizontal) component: the layout's paint style holds 10px, and a page loaded with the attribute the
+    /// write left paints that corner round by 10px.
+    #[test]
+    fn border_radius_slash_script_corner_paints() {
+        let page = |style: &str| format!(r#"<!doctype html><html><head><style>body{{margin:0}}</style></head><body><div id="c" style="{style}"></div><div id="d" style="width:100px;height:100px;background:#00ff00"></div></body></html>"#);
+        let mut e = engine_with(&page("width:100px;height:100px;background:#00ff00"));
+        assert_eq!(px(&e, 1, 1), LIME, "square before the write");
+        eval(&mut e, "document.getElementById('c').style.borderTopLeftRadius = '10px 20px'");
+        eval(&mut e, "document.getElementById('d').style.borderTopLeftRadius = '10px'");
+        let attr = eval(&mut e, "document.getElementById('c').getAttribute('style')");
+        assert!(attr.contains("border-top-left-radius: 10px 20px;"), "{attr}");
+        assert_eq!(layout_radius("c"), Some([10.0, 0.0, 0.0, 0.0]), "layout_core takes the horizontal radius");
+        assert_eq!(layout_radius("d"), Some([10.0, 0.0, 0.0, 0.0]));
+        e.render_frame();
+        let f = engine_with(&page(&attr));
+        assert_ne!(px(&f, 1, 1), LIME, "the top-left corner is rounded");
+        assert_eq!(px(&f, 11, 1), LIME, "by 10px (a 20px radius would leave (11,1) outside)");
+        assert_eq!(px(&f, 98, 1), LIME, "the top-right corner stays square");
+    }
+
+    /// The paint-style corner radii layout_core gave the element with id `elem_id` (a fresh layout of the current DOM).
+    fn layout_radius(elem_id: &str) -> Option<[f32; 4]> {
+        with_layout(|f| {
+            let (t, _) = f.tree.node_map.iter().find(|(_, n)| n.is_element() && attr_value(n.id().0, "id").as_deref() == Some(elem_id))?;
+            f.tree.paint_map.get(t)?.radius
+        })
     }
 }
