@@ -5301,7 +5301,7 @@ pub fn clear_side(code: u8, rtl: bool) -> u8 {
 
 /// AETHERCSSTEXTDECORATIONLINECSSWIDE (SR1182): css-cascade-4 §7.3 on the NON-inherited text-decoration-line: `initial` /
 /// `unset` are `none` ([`noninherited_initial`]'s row: all three flags Some(false), over the tag default); `revert` is the
-/// UA value, the tag road (a / u underline: `default_underline`, no `ins` underline in aether, AETHER-UA-INS-UNDERLINE owed; s / strike / del line-through), so [`apply_revert_spec`] sets this `revert_spec`
+/// UA value, the tag road (a / u underline: `default_underline`, `ins` too since SR1203; s / strike / del line-through), so [`apply_revert_spec`] sets this `revert_spec`
 /// bit and [`erase_reverted`] erases underline / line_through / overline to None, here and over an earlier rule in
 /// `merge_specified`. `inherit` writes `INHERIT_BOX_DECO_LINE` instead (SR1189: the parent's computed set at tree build).
 pub const REVERT_DECO_LINE: u32 = 1 << 14;

@@ -3339,7 +3339,7 @@ fn noninherited_inherit_unicode_bidi() {
 /// SR1160's `unicode_bidi_tag` (the parent's tag road for `unicode-bidi: inherit`).
 #[test]
 fn noninherited_inherit_shared_readers() {
-    for (t, u) in [("a", true), ("u", true), ("span", false), ("ins", false), ("s", false)] {
+    for (t, u) in [("a", true), ("u", true), ("span", false), ("ins", true), ("s", false)] { // SR1203
         assert_eq!(layout_core::default_underline(t), u, "default_underline({t})");
     }
     let doc = page(vec![
@@ -3405,4 +3405,35 @@ fn bidi_plaintext_per_line_justify_last() {
     let p = plaintext_lines("text-align: justify; unicode-bidi: plaintext", vec![text("hello world\nשלום")]);
     assert_eq!(p.len(), 2, "two paragraphs: {p:?}");
     assert!(left_edge(&p[0]) <= 0.5 && (right_edge(&p[1]) - 98.0).abs() <= 1.0, "armed: the Hebrew paragraph's last line sits at its own start (right): {p:?}");
+}
+
+// ---- AETHERUAINSUNDERLINE (LEDGER SR1203): the UA phrasing tag road's table readers (named tail block) ----
+
+/// AETHERUAINSUNDERLINE (SR1203): HTML §15.3.4 `ins, u { text-decoration: underline }` and `a:any-link`: the ONE underline
+/// reader takes `ins` (armed: false before SR1203); a span, `del` (line-through) and a bare `abbr` do not underline.
+#[test]
+fn ua_phrasing_underline_table() {
+    for tag in ["ins", "u", "a"] {
+        assert!(layout_core::default_underline(tag), "{tag} underlines");
+    }
+    for tag in ["span", "del", "abbr", "s"] {
+        assert!(!layout_core::default_underline(tag), "{tag} does not underline");
+    }
+    assert!(layout_core::default_line_through("del", false), "del keeps its line-through");
+}
+
+/// AETHERUAINSUNDERLINE (SR1203): `acronym` is phrasing content, an inline box (armed: it laid out as a block).
+#[test]
+fn ua_phrasing_acronym_inline() {
+    assert!(layout_core::is_inline("acronym"), "acronym is inline");
+    assert!(layout_core::is_inline("abbr"), "abbr stays inline");
+}
+
+/// AETHERUAINSUNDERLINE (SR1203): html.css `big { font-size: larger }` (Blink: x1.2 off the keyword table): 20 -> 24
+/// (armed: 20); `small` stays `smaller` (/1.2) and a span keeps its parent's size.
+#[test]
+fn ua_phrasing_big_larger() {
+    assert!((layout_core::default_font_size("big", 20.0) - 24.0).abs() < 1e-4, "big is larger");
+    assert!((layout_core::default_font_size("small", 20.0) - 20.0 / 1.2).abs() < 1e-4, "small is smaller");
+    assert_eq!(layout_core::default_font_size("span", 20.0), 20.0, "span keeps the parent size");
 }

@@ -167,7 +167,7 @@ pub fn is_inline(name: &str) -> bool {
         "a" | "span" | "b" | "strong" | "i" | "em" | "u" | "s" | "code" | "small" | "big"
             | "sup" | "sub" | "label" | "abbr" | "cite" | "q" | "time" | "img" | "wbr" | "br"
             | "video" | "audio"
-            | "mark" | "del" | "ins" | "strike" | "var" | "dfn" | "kbd" | "samp" | "tt"
+            | "mark" | "del" | "ins" | "strike" | "var" | "dfn" | "kbd" | "samp" | "tt" | "acronym"
             | "bdi" | "bdo" | "data" | "output" | "nobr" | "font" | "ruby"
             | "td" | "th" | "button" | "input" | "select"
     )
@@ -1171,6 +1171,7 @@ pub fn default_font_size(tag: &str, inherited: f32) -> f32 {
         "h5" => inherited * 0.83,
         "h6" => inherited * 0.67,
         "small" => inherited / 1.2,
+        "big" => inherited * 1.2, // AETHERUAINSUNDERLINE (SR1203): html.css `big { font-size: larger }`
         "input" | "select" | "textarea" | "button" => CONTROL_FONT_PX,
         // vertical-align: super/sub with font-size: smaller (html.css).
         "sup" | "sub" => inherited / 1.2,
@@ -4177,9 +4178,9 @@ fn float_logical_align<H: Host>(tree: &mut LayoutTree<H>, id: taffy::NodeId) {
 
 // ---- AETHERCSSWIDENONINHERITEDINHERIT (LEDGER SR1189): the a / u underline tag road as a shared reader (named tail block) ----
 
-/// AETHERCSSWIDENONINHERITEDINHERIT (SR1189): the UA underline by tag (html.css `a:any-link, u`; aether underlines every
+/// AETHERCSSWIDENONINHERITEDINHERIT (SR1189): the UA underline by tag (html.css `a:any-link, ins, u`, `ins` since SR1203; aether underlines every
 /// `a`): ONE reader for aether render's `inherit_element` and the `text-decoration-line: inherit` resolve in
 /// [`inherit_box`] (the parent's own line set). The unicode-bidi tag road is SR1160's [`unicode_bidi_tag`].
 pub fn default_underline(tag: &str) -> bool {
-    matches!(tag, "a" | "u")
+    matches!(tag, "a" | "u" | "ins")
 }
