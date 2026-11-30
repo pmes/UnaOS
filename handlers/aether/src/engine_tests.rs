@@ -9936,7 +9936,7 @@ b</div>
     }
 
     /// AETHERCSSSTICKYSCROLLBLITDAMAGE (SR1135): a page with no fixed or sticky box keeps the blit: a 50px scroll damages
-    /// only the exposed 50px strip (unchanged); the sticky fixture's 50px scroll damages the whole viewport.
+    /// only the exposed 50px strip (unchanged); the sticky fixture's 50px scroll damages the strip and each stuck box (SR1162).
     #[test]
     fn sticky_scroll_blit_plain_page_damage_is_strip() {
         let html = r#"<!doctype html><html><body style="margin:0"><div style="height:2000px"></div></body></html>"#;
@@ -9948,7 +9948,7 @@ b</div>
         assert_eq!(e.damage_rects, vec![(0, 250, 400, 50)], "plain page: the exposed strip only");
         let mut s = sticky_em_inset_engine();
         s.handle_event(crate::api::events::Event::Scroll(0.0, 50.0));
-        assert_eq!(s.damage_rects, vec![(0, 0, 400, 300)], "sticky page: the whole viewport");
+        assert_eq!(s.damage_rects, vec![(0, 250, 400, 50), (0, 14, 400, 24), (0, 0, 400, 12), (0, 14, 400, 24)], "sticky page: the strip and each stuck box exact (SR1162)");
     }
 
     /// AETHERCSSSTICKYSCROLLBLITDAMAGE (SR1135): a `position: fixed` box (top 10px, 20px tall) stays at rows 10..29 under
@@ -9989,15 +9989,15 @@ b</div>
         <div style="height:2000px"></div>"#;
 
     /// AETHERCSSSTICKYSCROLLDAMAGERECTS (SR1139): one unstuck 300x20 sticky box (`top: 30px`, flow y 120): a 50px scroll
-    /// keeps the blit and damages the strip plus ONE hull of its ink (y 118..142, x -2..302) and that ink moved up 50
-    /// (y 68..92), clipped: (0, 68, 302, 74) — not the viewport (armed: SR1135 damaged the viewport).
+    /// keeps the blit and damages the strip alone — the box is unstuck at both scrolls, so the blit moved it right
+    /// (SR1162; SR1139 took the hull (0, 68, 302, 74)) — not the viewport (armed: SR1135 damaged the viewport).
     #[test]
     fn sticky_scroll_damage_rects_one_sticky() {
         let mut e = damage_rects_engine(
             r#"<div style="height:120px"></div><div style="position:sticky;top:30px;width:300px;height:20px;background-color:rgb(0, 128, 0)"></div><div style="height:2000px"></div>"#,
         );
         e.handle_event(crate::api::events::Event::Scroll(0.0, 50.0));
-        assert_eq!(e.damage_rects, vec![(0, 250, 400, 50), (0, 68, 302, 74)], "the strip and the sticky box's hull (armed)");
+        assert_eq!(e.damage_rects, vec![(0, 250, 400, 50)], "the strip alone: the unstuck box moved with the blit (SR1162)");
     }
 
     /// AETHERCSSSTICKYSCROLLDAMAGERECTS (SR1139): a fixed 100x20 header at the top: a +50 scroll damages the strip and the
@@ -13433,6 +13433,146 @@ b</div>
         a.pointer_released();
     }
 
+    // ---- AETHERDIRAUTOINPUTVALUE (LEDGER SR1199): dir=auto on input / textarea reads the control's value (named tail block) ----
+
+    /// AETHERDIRAUTOINPUTVALUE (SR1199): dir=auto text controls, 200px wide blocks 12px apart, on an ltr page (two inside a
+    /// `dir=rtl` div), beside a `dir=rtl` reference field.
+    fn dir_auto_input_engine() -> crate::AetherEngine {
+        let html = "<!doctype html><html><head><style>body{margin:0;font:16px serif} input,textarea{display:block;margin:0 0 12px 0;width:200px}</style></head><body>
+            <input id=\"he\" dir=\"auto\" value=\"שלום\">
+            <input id=\"en\" dir=\"auto\" value=\"hello\">
+            <input id=\"em\" dir=\"auto\" value=\"\">
+            <input id=\"no\" dir=\"auto\">
+            <div dir=\"rtl\"><input id=\"nu\" dir=\"auto\" value=\"123\"><input id=\"ne\" dir=\"auto\"></div>
+            <textarea id=\"ta\" dir=\"auto\">שלום\nabc</textarea>
+            <input id=\"sv\" dir=\"auto\">
+            <input id=\"ty\" dir=\"auto\">
+            <input id=\"pw\" type=\"password\" dir=\"auto\" value=\"שלום\">
+            <input id=\"cb\" type=\"checkbox\" dir=\"auto\" value=\"שלום\">
+            <input id=\"nm\" type=\"number\" dir=\"auto\" value=\"5\">
+            <input id=\"se\" type=\"search\" dir=\"auto\" value=\"שלום\">
+            <input id=\"ph\" dir=\"auto\" placeholder=\"שלום עולם\">
+            <input id=\"rl\" dir=\"rtl\" value=\"hello\">
+        </body></html>";
+        let mut engine = crate::AetherEngine::new();
+        engine.handle_event(crate::api::events::Event::Resize(600, 1200));
+        engine.load_html("https://example.com/", html, true);
+        engine.render_frame();
+        engine
+    }
+
+    /// AETHERDIRAUTOINPUTVALUE (SR1199): (left-half ink, right-half ink) of field `id`'s inside, 4px in from its border box
+    /// (the UA border and padding, whose grey would count as ink).
+    fn dir_auto_field_ink(e: &mut crate::AetherEngine, id: &str) -> (usize, usize) {
+        let (l, t, w, h) = imgalt_rect(e, id);
+        let (x0, x1, y0, y1) = ((l + 4.0) as usize, (l + w - 4.0) as usize, (t + 3.0) as usize, (t + h - 3.0) as usize);
+        let mid = (x0 + x1) / 2;
+        (imgalt_ink(e, x0, mid, y0, y1), imgalt_ink(e, mid, x1, y0, y1))
+    }
+
+    /// AETHERDIRAUTOINPUTVALUE (SR1199): HTML §3.2.6.4: a dir=auto text / search input takes its direction from its VALUE:
+    /// Hebrew-first reads rtl (armed x2: before SR1199 the input had no text children and inherited ltr), Latin ltr, an
+    /// empty or missing value ltr.
+    #[test]
+    fn dir_auto_input_value_hebrew_rtl() {
+        let mut e = dir_auto_input_engine();
+        for (id, want) in [("he", "rtl"), ("se", "rtl"), ("en", "ltr"), ("em", "ltr"), ("no", "ltr")] {
+            assert_eq!(font_shorthand_cs(&mut e, id, "direction"), want, "#{id}");
+        }
+    }
+
+    /// AETHERDIRAUTOINPUTVALUE (SR1199): inside a `dir=rtl` parent, a dir=auto input whose value has no strong character
+    /// (`123`) or is empty reads ltr: the auto directionality of a form control is never the parent's (armed x2: both
+    /// inherited rtl).
+    #[test]
+    fn dir_auto_input_value_neutral_or_empty_ltr_in_rtl_parent() {
+        let mut e = dir_auto_input_engine();
+        for id in ["nu", "ne"] {
+            assert_eq!(font_shorthand_cs(&mut e, id, "direction"), "ltr", "#{id}");
+        }
+    }
+
+    /// AETHERDIRAUTOINPUTVALUE (SR1199): a dir=auto textarea: its default text `שלום\nabc` reads rtl (pin), and after
+    /// `ta.value = "abc"` the dirty value decides: ltr (armed: the default text kept it rtl).
+    #[test]
+    fn dir_auto_input_value_textarea() {
+        let mut e = dir_auto_input_engine();
+        assert_eq!(font_shorthand_cs(&mut e, "ta", "direction"), "rtl");
+        font_synth_eval(&mut e, "document.getElementById('ta').value = 'abc'; 'ok'");
+        e.tick();
+        e.render_frame();
+        assert_eq!(font_shorthand_cs(&mut e, "ta", "direction"), "ltr");
+    }
+
+    /// AETHERDIRAUTOINPUTVALUE (SR1199): `el.value = "שלום"` by script flips an empty dir=auto input from ltr to rtl, and its
+    /// value paints in the field's right half after the frame (armed).
+    #[test]
+    fn dir_auto_input_value_script_sets_value() {
+        let mut e = dir_auto_input_engine();
+        assert_eq!(font_shorthand_cs(&mut e, "sv", "direction"), "ltr");
+        font_synth_eval(&mut e, "document.getElementById('sv').value = 'שלום'; 'ok'");
+        e.tick();
+        e.render_frame();
+        assert_eq!(font_shorthand_cs(&mut e, "sv", "direction"), "rtl");
+        let (l, r) = dir_auto_field_ink(&mut e, "sv");
+        assert!(r > 0 && l == 0, "the script-set Hebrew value starts at the right edge: {l} left / {r} right");
+    }
+
+    /// AETHERDIRAUTOINPUTVALUE (SR1199): typing Hebrew into an empty dir=auto input flips it at the next frame: the value
+    /// is the typed text, getComputedStyle reads rtl although it was read ltr at the same DOM version before the keystroke
+    /// (a keystroke drops the cssom snapshot), and the text paints in the right half (armed x2).
+    #[test]
+    fn dir_auto_input_value_typing_flips() {
+        let mut e = dir_auto_input_engine();
+        assert_eq!(font_shorthand_cs(&mut e, "ty", "direction"), "ltr");
+        let (l, t, w, h) = imgalt_rect(&mut e, "ty");
+        let (cx, cy) = (l + w / 2.0, t + h / 2.0);
+        e.handle_event(crate::api::events::Event::MouseDown(cx, cy));
+        e.handle_event(crate::api::events::Event::MouseUp(cx, cy));
+        e.handle_event(crate::api::events::Event::Text("שלום".to_string()));
+        e.render_frame();
+        assert_eq!(forms::control_value(&dom_by_id(&e, "ty")), "שלום");
+        assert_eq!(font_shorthand_cs(&mut e, "ty", "direction"), "rtl");
+        let (li, ri) = dir_auto_field_ink(&mut e, "ty");
+        assert!(ri > 0 && li == 0, "the typed Hebrew paints from the right edge: {li} left / {ri} right");
+    }
+
+    /// AETHERDIRAUTOINPUTVALUE (SR1199): the spec's list: a password input is an auto-directionality form-associated
+    /// element (its Hebrew value reads rtl); a checkbox and a number input are not (their value is not read: ltr).
+    #[test]
+    fn dir_auto_input_value_types() {
+        let mut e = dir_auto_input_engine();
+        for (id, want) in [("pw", "rtl"), ("cb", "ltr"), ("nm", "ltr")] {
+            assert_eq!(font_shorthand_cs(&mut e, id, "direction"), want, "#{id}");
+        }
+    }
+
+    /// AETHERDIRAUTOINPUTVALUE (SR1199): the value's start edge follows the direction: the dir=auto Hebrew value and the
+    /// `dir=rtl` Latin reference paint in the field's right half (armed x2: a field's value was always at the left), the
+    /// dir=auto Latin value in the left half (pin).
+    #[test]
+    fn dir_auto_input_value_pixel_right_half() {
+        let mut e = dir_auto_input_engine();
+        for (id, rtl) in [("he", true), ("rl", true), ("en", false)] {
+            let (l, r) = dir_auto_field_ink(&mut e, id);
+            if rtl {
+                assert!(r > 0 && l == 0, "#{id} starts at the right edge: {l} left / {r} right");
+            } else {
+                assert!(l > 0 && r == 0, "#{id} starts at the left edge: {l} left / {r} right");
+            }
+        }
+    }
+
+    /// AETHERDIRAUTOINPUTVALUE (SR1199): the placeholder is not the value: an empty dir=auto input with a Hebrew placeholder
+    /// is ltr and its placeholder paints from the left edge (the spec's behaviour; pin).
+    #[test]
+    fn dir_auto_input_value_placeholder_ltr() {
+        let mut e = dir_auto_input_engine();
+        assert_eq!(font_shorthand_cs(&mut e, "ph", "direction"), "ltr");
+        let (l, r) = dir_auto_field_ink(&mut e, "ph");
+        assert!(l > 0, "the placeholder paints in the left half: {l} left / {r} right");
+    }
+
     // ---- AETHERENGINETHREADSTATEISOLATION (LEDGER SR1198): two documents on one thread keep their own cascade stores (named tail block) ----
 
     /// AETHERENGINETHREADSTATEISOLATION (SR1198): `#b` (100x100 red at 20,20, carrying `b_style`) and `#s` (60x60 blue at
@@ -13620,6 +13760,132 @@ b</div>
         }
         let c = crate::perf::counters();
         assert_eq!((c.scoped_restyles, c.whole_restyles), (3, 0), "three scoped restyles: {c:?}");
+    }
+
+    // ---- AETHERSCROLLDAMAGEUNSTUCKEXACT (LEDGER SR1162): a sticky holder damages only what the scroll blit got wrong (named tail block) ----
+
+    /// AETHERSCROLLDAMAGEUNSTUCKEXACT (SR1162): a 400x600 page of `body` (margin 0): a 100px lead, then ten 800px sections,
+    /// each opening with a 40px `position: sticky; top: 0` header (`hdr` appended to its style, `child` inside it) over
+    /// seven coloured 100px rows (header i's flow y is 100 + 800 i; it sticks from scroll 100 + 800 i until its section's
+    /// bottom pushes it). The paint index is armed by one first frame (`perf::scoped()`, the host default).
+    fn unstuck_exact_body(hdr: &str, child: &str) -> String {
+        let mut body = String::from(r#"<div style="height:100px;background-color:rgb(240, 240, 240)"></div>"#);
+        for i in 0..10 {
+            body.push_str(&format!(
+                r#"<section style="height:800px;background-color:rgb({}, {}, 200)"><div style="position:sticky;top:0;height:40px;background-color:rgb({}, 60, {});{hdr}">{child}</div>"#,
+                (i * 53) % 256, (i * 29) % 256, (i * 71) % 256, 255 - (i * 23) % 256
+            ));
+            for k in 0..7 {
+                body.push_str(&format!(r#"<div style="height:100px;background-color:rgb({}, {}, {})"></div>"#, (i * 31 + k * 17) % 256, (k * 47) % 256, (i * 13 + k * 89) % 256));
+            }
+            body.push_str("</section>");
+        }
+        body
+    }
+
+    fn unstuck_exact_engine(body: &str) -> crate::AetherEngine {
+        let html = format!(r#"<!doctype html><html><body style="margin:0">{body}</body></html>"#);
+        let mut e = crate::AetherEngine::new();
+        e.handle_event(crate::api::events::Event::Resize(400, 600));
+        e.load_html("https://example.com/", &html, true);
+        e.render_frame();
+        e
+    }
+
+    /// AETHERSCROLLDAMAGEUNSTUCKEXACT (SR1162): `e` scrolled by `dy` to `at` and repainted from its blit and damage equals
+    /// a control engine scrolled to `at` and repainted whole, byte for byte.
+    fn unstuck_exact_matches_full(e: &mut crate::AetherEngine, body: &str, at: f64) {
+        e.render_frame();
+        let mut c = unstuck_exact_engine(body);
+        c.handle_event(crate::api::events::Event::Scroll(0.0, at));
+        c.damage_rects.push((0, 0, 400, 600));
+        c.render_frame();
+        assert_eq!(e.scroll_y, at, "scrolled to {at}");
+        assert!(e.surface() == c.surface(), "scroll to {at}: the blitted frame equals a full repaint");
+    }
+
+    /// AETHERSCROLLDAMAGEUNSTUCKEXACT (SR1162): 0 -> 10, no header stuck at either scroll: the damage is the exposed strip
+    /// alone (armed: SR1139 added header 0's hull (0, 88, 400, 54)), and the frame equals a full repaint.
+    #[test]
+    fn scroll_damage_unstuck_exact_none_stuck() {
+        let body = unstuck_exact_body("", "");
+        let mut e = unstuck_exact_engine(&body);
+        e.handle_event(crate::api::events::Event::Scroll(0.0, 10.0));
+        assert_eq!(e.damage_rects, vec![(0, 590, 400, 10)], "the strip alone: every unstuck header moved with the blit (armed)");
+        unstuck_exact_matches_full(&mut e, &body, 10.0);
+    }
+
+    /// AETHERSCROLLDAMAGEUNSTUCKEXACT (SR1162): 895 -> 905, header 2 (flow y 900) sticks: the damage is the strip and ONE
+    /// hull of header 2's ghost (screen -7..37) and its new place (-2..42), clipped (0, 0, 400, 42); header 1 (held at its
+    /// section's bottom, page y 860 at both scrolls) adds nothing (armed: SR1139's hull of header 2 reached row 47).
+    #[test]
+    fn scroll_damage_unstuck_exact_becomes_stuck() {
+        let body = unstuck_exact_body("", "");
+        let mut e = unstuck_exact_engine(&body);
+        e.handle_event(crate::api::events::Event::Scroll(0.0, 895.0));
+        e.render_frame();
+        e.handle_event(crate::api::events::Event::Scroll(0.0, 10.0));
+        assert_eq!(e.damage_rects, vec![(0, 590, 400, 10), (0, 0, 400, 42)], "the strip and header 2's ghost and new place (armed)");
+        unstuck_exact_matches_full(&mut e, &body, 905.0);
+    }
+
+    /// AETHERSCROLLDAMAGEUNSTUCKEXACT (SR1162): 910 -> 920, header 2 stuck at both ends: its rect (-2..42) and the strip
+    /// the blit dragged it to (-12..32): (0, 0, 400, 42), today's cost for that one box; the frame equals a full repaint.
+    #[test]
+    fn scroll_damage_unstuck_exact_stuck_both() {
+        let body = unstuck_exact_body("", "");
+        let mut e = unstuck_exact_engine(&body);
+        e.handle_event(crate::api::events::Event::Scroll(0.0, 910.0));
+        e.render_frame();
+        e.handle_event(crate::api::events::Event::Scroll(0.0, 10.0));
+        assert_eq!(e.damage_rects, vec![(0, 590, 400, 10), (0, 0, 400, 42)], "the strip and header 2's rect with its dragged ghost");
+        unstuck_exact_matches_full(&mut e, &body, 920.0);
+    }
+
+    /// AETHERSCROLLDAMAGEUNSTUCKEXACT (SR1162): a translucent stuck header with a 70px child overflowing it: 910 -> 920
+    /// damages down to the child's ink (row 72), and the frame equals a full repaint (SR1139's pins hold).
+    #[test]
+    fn scroll_damage_unstuck_exact_translucent_overflow() {
+        let body = unstuck_exact_body(
+            "background-color:rgba(0, 0, 255, 0.5)",
+            r#"<div style="width:50px;height:70px;background-color:rgb(255, 0, 255)"></div>"#,
+        );
+        let mut e = unstuck_exact_engine(&body);
+        e.handle_event(crate::api::events::Event::Scroll(0.0, 910.0));
+        e.render_frame();
+        e.handle_event(crate::api::events::Event::Scroll(0.0, 10.0));
+        assert!(!e.damage_rects.contains(&(0, 0, 400, 600)), "the blit is kept");
+        assert!(e.damage_rects.iter().any(|r| r.1 == 0 && r.1 + r.3 >= 72), "the damage holds the overflowing child ({:?})", e.damage_rects);
+        unstuck_exact_matches_full(&mut e, &body, 920.0);
+    }
+
+    /// AETHERSCROLLDAMAGEUNSTUCKEXACT (SR1162): SR1152's panel (`#h` sticky inside a 200px `overflow: auto` panel), the
+    /// panel scrolled 300 so `#h` holds at its top, then a +10 PAGE scroll with the pointer below the panel: the panel and
+    /// its stuck header moved with the blit (the scrollport does not depend on the viewport scroll), so the damage is the
+    /// strip alone; against a control scrolled the same way and repainted whole only the panel's scrollbar column differs.
+    #[test]
+    fn scroll_damage_unstuck_exact_nested_scroller() {
+        let page = |e: &mut crate::AetherEngine| {
+            sticky_nested_scroller_wheel(e, 300.0);
+            e.handle_event(crate::api::events::Event::MouseMove(10.0, 280.0));
+        };
+        let mut e = sticky_nested_scroller_panel();
+        page(&mut e);
+        e.handle_event(crate::api::events::Event::Scroll(0.0, 10.0));
+        assert_eq!(e.damage_rects, vec![(0, 290, 400, 10)], "the strip alone: the stuck header rode the panel");
+        e.render_frame();
+        let mut c = sticky_nested_scroller_panel();
+        page(&mut c);
+        c.handle_event(crate::api::events::Event::Scroll(0.0, 10.0));
+        c.damage_rects.push((0, 0, 400, 300));
+        c.render_frame();
+        assert_eq!(e.scroll_y, 10.0, "the page scrolled");
+        // Owed AETHER-SCROLL-BLIT-NESTED-SCROLLER-PIXELS (trunk's, measured with SR1162's line disabled: the same pixels):
+        // the blitted frame differs from the full repaint ONLY in the panel's scrollbar column (thumb vs track rows).
+        let (a, b) = (e.surface(), c.surface());
+        let diff: Vec<(usize, usize)> = (0..300usize).flat_map(|y| (0..400usize).map(move |x| (x, y))).filter(|&(x, y)| { let i = (y * 400 + x) * 4; a[i..i + 3] != b[i..i + 3] }).collect();
+        let bb = diff.iter().fold((usize::MAX, usize::MAX, 0, 0), |m, &(x, y)| (m.0.min(x), m.1.min(y), m.2.max(x), m.3.max(y)));
+        assert_eq!((diff.len(), bb), (0, (usize::MAX, usize::MAX, 0, 0)), "0 px differ: the scrollbar-column mismatch was SR1163's (AETHER-SCROLL-BLIT-NESTED-SCROLLER-PIXELS BUILT), flipped at the fold");
     }
 
     // ---- AETHERJSPAGEPERENGINE (LEDGER SR1204): each script engine's page state follows the engine running script (named tail block) ----

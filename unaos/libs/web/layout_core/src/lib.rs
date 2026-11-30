@@ -90,6 +90,8 @@ pub trait DomNode: Clone {
     }
     /// Text content: a text node's data, else the concatenated text of the inclusive subtree.
     fn text(&self) -> String;
+    /// AETHERDIRAUTOINPUTVALUE (SR1199): a form control's live value (the dirty value); None = no form state (the default value applies).
+    fn control_value(&self) -> Option<String> { None }
     fn children(&self) -> Vec<Self>;
     fn parent(&self) -> Option<Self>;
     /// Identity.
