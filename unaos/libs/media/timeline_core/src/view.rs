@@ -5474,7 +5474,7 @@ mod striawaveformstereo_tests {
         assert_eq!((up, down), ((y1 - y0) / 2, 0), "L fills the upper half, R silent");
         let rfull = paint(stereo(0, 255));
         assert_eq!((inked(&rfull, &l, 160, y0, ym), inked(&rfull, &l, 160, ym, y1)), (0, (y1 - y0) / 2), "R fills the lower half");
-        let both = paint(stereo(255, 255));
+        let both = paint(stereo(255, 128)); // STRIAREPAIRTIMELINE: was stereo(255, 255), whose two full half-body lanes ARE the full folded bar (never run: 7faa87d51 code-only); 255 / 128 folds to the same table(255)
         assert_ne!(both, paint(table(alloc::vec![255; 200])), "a stereo table paints two envelopes, not the folded bar");
         let ramp: Vec<u8> = (0..200u32).map(|i| (i * 37 % 256) as u8).collect();
         let mut fin = table(ramp.clone());
@@ -6035,8 +6035,8 @@ mod striakmeter_tests {
 // and channel count alone, so the cap can refuse BEFORE the scan. Owed: NLE-WAVEFORM-KERNEL-STEREO (the Player's scan
 // built by `append` + `finish` and its cap through this fn, applied when SR9059 folds onto SR9051).
 
-/// STRIAKSTEREOWAVE (SR9074): the bytes a table of `buckets` buckets holds once [`Peaks::finish`] ran: (1 table, or 3 for a
-/// 2-channel source) x (`buckets` + its pyramid's level lengths).
+/// STRIAKSTEREOWAVE (SR9074): the bytes a table of `buckets` buckets holds once [`Peaks::finish`] ran: (1 table, or 1 + the lanes of
+/// [`sides_of`] for a multi-channel source: 3 for stereo) x (`buckets` + its pyramid's level lengths).
 pub fn peaks_bytes(buckets: usize, channels: u16) -> usize {
     let (mut len, mut one) = (buckets, buckets);
     while len > 1 {
