@@ -7571,11 +7571,12 @@ fn striakeyboardmap_refusals() {
     assert_eq!(KeymapError::HelpUnbound.to_string(), "keys: no key shows the help");
     assert_eq!(parse_keymap(""), Ok(Keymap::default()));
     assert_eq!(parse_keymap("# only a comment\n\n"), Ok(Keymap::default()));
-    let mut f = striakeyboardmap_face("p play\n? play");
+    assert!(!stria::nle_face::KEYS.iter().any(|(k, _)| *k == "q"), "q is unbound today"); // seat ruling: SR9073 binds `p` (pip key); this test's unbound key is now `q`
+    let mut f = striakeyboardmap_face("q play\n? play");
     assert_eq!(f.last_error.as_deref(), Some("keys: no key shows the help"));
     assert!(f.keymap().is_empty(), "a refused map is not applied in part");
     f.last_error = None;
-    assert!(!striakeyboardmap_text(&mut f, "p"), "p stays unbound");
+    assert!(!striakeyboardmap_text(&mut f, "q"), "q stays unbound");
     assert!(striakeyboardmap_text(&mut f, "?"));
     assert!(f.help_shown(), "? still shows the help");
 }
