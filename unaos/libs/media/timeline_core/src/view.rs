@@ -6043,7 +6043,7 @@ pub fn peaks_bytes(buckets: usize, channels: u16) -> usize {
         len = len.div_ceil(2);
         one += len;
     }
-    one * if channels == 2 { 3 } else { 1 }
+    one * if channels >= 2 { 1 + (channels as usize).min(WAVE_LANES) } else { 1 } // STRIAREPAIRTIMELINE: the folded table plus one lane per channel up to WAVE_LANES, as STRIAWAVEMULTI's `sides_of` builds (2 channels: 3, as before)
 }
 
 #[cfg(test)]
