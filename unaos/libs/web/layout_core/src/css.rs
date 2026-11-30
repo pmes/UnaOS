@@ -5325,3 +5325,12 @@ pub(crate) fn logical_family_member(fam: &str, prop: &str) -> bool {
         _ => prop == fam || prop.strip_prefix(fam).is_some_and(|r| r.starts_with('-')),
     }
 }
+
+// ---- AETHERCSSOMTEXTJUSTIFYCOLUMN (LEDGER SR1179): the computed keyword of a text-justify code (named tail block) ----
+
+/// AETHERCSSOMTEXTJUSTIFYCOLUMN (SR1179): the inverse of [`text_justify_code`] (0 auto 1 none 2 inter-word
+/// 3 inter-character), the ONE keyword table getComputedStyle's `text-justify` column reads; the legacy `distribute`
+/// parses to 3 and so computes to `inter-character` (Chromium's serialization).
+pub fn text_justify_word(code: u8) -> &'static str {
+    ["auto", "none", "inter-word", "inter-character"].get(code as usize).copied().unwrap_or("auto")
+}

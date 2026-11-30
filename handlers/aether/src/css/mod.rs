@@ -1280,7 +1280,7 @@ thread_local! {
 }
 
 /// The properties [`computed_report`] serializes, in css_core's oracle order (CSSCORE SR47).
-pub const REPORT_COLS: usize = 53; pub const REPORT_PROPS: [&str; REPORT_COLS] = [
+pub const REPORT_COLS: usize = 54; pub const REPORT_PROPS: [&str; REPORT_COLS] = [
     "display", "position", "color", "background-color", "font-size", "font-weight", "font-style", "font-family", "line-height",
     "text-align", "text-decoration-line", "white-space", "visibility", "list-style-type", "border-top-width", "border-top-style",
     "border-left-color", "padding-top", "margin-top", "flex-direction", "direction", "unicode-bidi", "white-space-collapse", "text-wrap-mode", "text-decoration-color",
@@ -1290,6 +1290,7 @@ pub const REPORT_COLS: usize = 53; pub const REPORT_PROPS: [&str; REPORT_COLS] =
     "text-decoration-style", "text-decoration-thickness", "text-underline-offset", "text-underline-position", "caret-color", // SR1108
     "outline-width", "outline-style", "outline-color", "outline-offset", // SR1124
     "top", "right", "bottom", "left", // SR1127
+    "text-justify", // SR1179
 ];
 
 /// AETHERSTYLE (SR54) M5: AETHER's computed values — what its layout and paint actually consume after
@@ -1309,7 +1310,7 @@ pub fn computed_report(tree: &LayoutTree) -> std::collections::HashMap<html_core
         italic: bool,
         family: u16,
         line_height: f32,
-        text_align: u8,
+        text_align: u8, text_justify: u8, // SR1179
         underline: bool,
         nowrap: bool, white_space: u8, list_style: u8, rtl: bool,
         hidden: bool, ul_pos: u8, caret: Option<(u8, u8, u8, u8)>, ul_offset: Option<f32>, scheme: Option<u8>,
@@ -1351,7 +1352,7 @@ pub fn computed_report(tree: &LayoutTree) -> std::collections::HashMap<html_core
     any.with_doc(|doc, _| {
         let root = Inh {
             color: (0, 0, 0), color_alpha: 1.0, font_size: 16.0, weight: 400, italic: false, family: crate::fonts::STANDARD, line_height: 0.0,
-            text_align: 0, underline: false, nowrap: false, white_space: 0, list_style: 1, hidden: false, rtl: false, ul_pos: 0, caret: None, ul_offset: None, scheme: None,
+            text_align: 0, text_justify: 0, underline: false, nowrap: false, white_space: 0, list_style: 1, hidden: false, rtl: false, ul_pos: 0, caret: None, ul_offset: None, scheme: None,
         };
         let mut inh: HashMap<html_core::NodeId, Inh> = HashMap::new();
         for id in doc.descendants(html_core::Document::ROOT) {
@@ -1372,7 +1373,7 @@ pub fn computed_report(tree: &LayoutTree) -> std::collections::HashMap<html_core
             if let Some(lh) = paint.line_height {
                 me.line_height = lh;
             }
-            if let Some(a) = paint.text_align {
+            if let Some(j) = paint.text_justify { me.text_justify = j; } if let Some(a) = paint.text_align { // AETHERCSSOMTEXTJUSTIFYCOLUMN (SR1179): text-justify inherits on the text_align road
                 me.text_align = a;
             }
             me.underline = false; if tag == "a" || tag == "u" { // SR1121: text-decoration-line is not inherited: the column reads the element's own line (the paint propagation is render's)
@@ -1458,6 +1459,7 @@ pub fn computed_report(tree: &LayoutTree) -> std::collections::HashMap<html_core
                 me.ul_offset.map(px).unwrap_or_else(|| "auto".to_string()), layout_core::css::underline_position_word(me.ul_pos).to_string(), me.caret.map_or_else(|| rgb(me.color), |c| rgba((c.0, c.1, c.2), c.3 as f32 / 255.0)), // SR1108
                 px(layout_core::paint::outline_of(&paint).map_or(0.0, |o| o.width)), layout_core::css::outline_style_word(paint.outline_style.unwrap_or(0)).to_string(), paint.outline_color.flatten().map_or_else(|| rgb(me.color), |c| rgba((c.0, c.1, c.2), c.3 as f32 / 255.0)), px(paint.outline_offset.unwrap_or(0.0)), // SR1124
                 iside(0), iside(1), iside(2), iside(3), // SR1127
+                layout_core::css::text_justify_word(me.text_justify).to_string(), // SR1179
             ];
             out.insert(id, values);
             inh.insert(id, me);
