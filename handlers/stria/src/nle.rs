@@ -2123,7 +2123,7 @@ fn stack_rgba(
     timeline_core::vmix::stack_composite(s, &mut top, w, h, |j, m| -> Result<Vec<u8>, RenderError> {
         let src = m.src.expect("stack_composite asks only for a layer with a source");
         let a = vid_frame(tl, sources, &mut stack_runs[j], src, m.src_t, m.seek, tol, r, proxy)?;
-        Ok(reel_rgba(sources, src, &a, &mut stack_runs[j], w, h, reel_fit(tl, src, false), timeline_core::Grade::IDENTITY)?.0) // STRIAREPAIRFACE: a stack layer (VideoMix) names no track, so SR957's per-clip grade is not looked up for it
+        Ok(reel_rgba(sources, src, &a, &mut stack_runs[j], w, h, reel_fit(tl, src, false), timeline_core::Grade::IDENTITY)?.0) // OWED STRIA-STACK-LAYER-GRADE (seat ruling 12): a stack layer (VideoMix) names no track, so SR957's per-clip grade is not looked up for it; needs the layer's track in the schedule
     })?;
     Ok(top)
 }
