@@ -59,7 +59,7 @@ pub struct AetherEngine {
     /// (innermost first). Empty when the pointer is over nothing or has not moved yet.
     pub hover_path: Vec<crate::dom::NodeRef>,
     /// The last pointer position (viewport px) a `MouseMove` delivered.
-    pub pointer: Option<(f64, f64)>, scroll_events: Vec<usize>, scroll_ending: Vec<usize>, // AETHERSCROLLEVENTWHEEL (SR1192): the DOM ids owing a `scroll` at the next frame (the document is `js::dom::main_doc`), `fire_scroll_events`
+    pub pointer: Option<(f64, f64)>, scroll_events: Vec<usize>, scroll_ending: Vec<usize>, wheel_quiet: bool, // AETHERSCROLLEVENTWHEEL (SR1192): the DOM ids owing a `scroll` at the next frame (the document is `js::dom::main_doc`), `fire_scroll_events`
     /// The cursor keyword the shell was last told about, and one it has not been told about yet.
     cursor: String,
     pending_cursor: Option<String>, pending_save: Option<bandy::SMessage>, // PDF4FORMSAVE (SR354): a staged BrowserSave (Ctrl/Cmd+S on a PDF), `take_pending_save`
@@ -155,7 +155,7 @@ impl AetherEngine {
             stylesheets: Vec::new(),
             pending_nav: None,
             hover_path: Vec::new(),
-            pointer: None, scroll_events: Vec::new(), scroll_ending: Vec::new(),
+            pointer: None, scroll_events: Vec::new(), scroll_ending: Vec::new(), wheel_quiet: false,
             cursor: "default".to_string(),
             pending_cursor: None, pending_save: None,
             button_down: false,
@@ -837,6 +837,7 @@ impl AetherEngine {
         let _pg = js::scope(&self.js_engine); // AETHERJSPAGEPERENGINE (SR1204): this engine's page state for the whole entry
         match event {
             api::events::Event::Scroll(dx, dy) => {
+                if self.wheel_canceled(dx, dy) { return; } // AETHERWHEELEVENTCANCEL (SR1211): a canceled wheel skips the panel and page scroll
                 // AETHERSTYLE3 (SR103): the innermost user-scrollable box under the pointer takes the delta
                 // first; what its chain cannot take scrolls the viewport (css-overscroll-1 §2).
                 let dy = match (self.pointer, self.layout_tree.as_mut()) {
@@ -1475,7 +1476,7 @@ impl AetherEngine {
             Key::End => f64::MAX / 4.0,
             _ => return,
         };
-        self.handle_event(api::events::Event::Scroll(0.0, dy));
+        self.scroll_without_wheel(0.0, dy);
     }
 
     /// Builds the submission of `control`'s form with no submitter (HTML §4.10.21.3 through
@@ -1802,7 +1803,7 @@ impl AetherEngine {
             let (top, bottom, vh) = (y as f64, (y + h) as f64, self.height as f64);
             if top < self.scroll_y || bottom > self.scroll_y + vh {
                 let target = (top - vh / 3.0).max(0.0);
-                self.handle_event(api::events::Event::Scroll(0.0, target - self.scroll_y));
+                self.scroll_without_wheel(0.0, target - self.scroll_y);
             }
         }
     }
@@ -2475,7 +2476,7 @@ impl AetherEngine {
                                         _ => true,
                                     };
                                     if ok {
-                                        self.handle_event(api::events::Event::Scroll(dx, dy));
+                                        self.scroll_without_wheel(dx, dy);
                                     }
                                 }
                             }
@@ -2795,5 +2796,44 @@ impl AetherEngine {
         if js::take_mutated() {
             self.relayout();
         }
+    }
+}
+
+// ---- AETHERWHEELEVENTCANCEL (LEDGER SR1211): a user wheel dispatches a cancelable WheelEvent before its default scroll (named tail block) ----
+impl AetherEngine {
+    /// UI Events §wheel: the `Event::Scroll` arm's first step. A user wheel (the shell's, with the pointer set) dispatches ONE
+    /// trusted `WheelEvent` at the element under the pointer through `js::events::user_wheel` (the WebDriver road's builder,
+    /// unchanged: deltaX / deltaY px, deltaMode 0, clientX / clientY, bubbling, cancelable) BEFORE the default scroll, and
+    /// returns `true` when a non-passive listener canceled it (DOM §2.10's passive default for the Window, the Document, its
+    /// document element and its body is `default_passive`'s): the arm then returns before any panel or page offset, scroll
+    /// mark or damage is written. `wheel_quiet` is TAKEN first, on every path, so it can never stay set past one arm entry;
+    /// it marks a non-wheel re-entry ([`Self::scroll_without_wheel`]). No pointer (a script page scroll withholds it), no
+    /// script engine, or no live `wheel` listener anywhere on the page (one scan, `onwheel` included): no hit test, no event.
+    /// A listener's DOM change relayouts before the default scroll runs on the new tree (the automation road's order).
+    fn wheel_canceled(&mut self, dx: f64, dy: f64) -> bool {
+        if std::mem::take(&mut self.wheel_quiet) {
+            return false;
+        }
+        let Some((x, y)) = self.pointer else { return false };
+        if self.js_engine.is_none() || !js::page(|p| p.listeners.values().any(|ls| ls.iter().any(|l| l.ty == "wheel" && !l.removed))) {
+            return false;
+        }
+        let Some(node) = self.hit_test(x, y) else { return false };
+        let Some(js_engine) = &mut self.js_engine else { return false };
+        js_engine.set_viewport(self.width as f32, self.height as f32, (self.scroll_x, self.scroll_y));
+        let ok = js::events::user_wheel(&mut js_engine.vm, node.id().0, (x, y), (dx, dy));
+        if js::take_mutated() {
+            self.relayout();
+        }
+        !ok
+    }
+
+    /// A scroll that is not a user wheel (the keys, find-in-page, the automation road that dispatched its own wheel): the
+    /// `Event::Scroll` arm's default scroll with no `wheel` dispatched. The flag is taken by [`Self::wheel_canceled`] at the
+    /// arm's top and cleared again here.
+    fn scroll_without_wheel(&mut self, dx: f64, dy: f64) {
+        self.wheel_quiet = true;
+        self.handle_event(api::events::Event::Scroll(dx, dy));
+        self.wheel_quiet = false;
     }
 }

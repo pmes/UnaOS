@@ -15590,4 +15590,145 @@ hello!</pre>
             if k == 3 { assert_eq!(b, last, "line 3 band ends at width(last)"); } else { assert!(b + 2 >= right, "line {k} band to the right edge: {b}"); }
         }
     }
+
+    // ---- AETHERWHEELEVENTCANCEL (LEDGER SR1211): a user wheel dispatches a cancelable WheelEvent before its default scroll (named tail block) ----
+
+    /// AETHERWHEELEVENTCANCEL (SR1211): SR1192's fixture plus `s` = the 2800px spacer under the pointer at viewport (10, 280),
+    /// `wh` = wheels counted at the Window (a passive listener), `se` = scrollend events at the Window, and `extra` run after.
+    fn wheel_event_cancel_engine(extra: &str) -> crate::AetherEngine {
+        let mut e = scroll_event_wheel_engine();
+        scroll_event_wheel_eval(
+            &mut e,
+            &format!(
+                "window.s = document.body.lastElementChild; window.wh = 0; window.se = 0;\
+                 addEventListener('wheel', function () {{ wh++; }});\
+                 addEventListener('scrollend', function () {{ se++; }}); {extra}; ''"
+            ),
+        );
+        e
+    }
+
+    /// AETHERWHEELEVENTCANCEL (SR1211): a `wheel` listener on the spacer sees ONE trusted, bubbling, cancelable wheel with
+    /// deltaY 120 (px, deltaMode 0) and clientY 280 BEFORE the scroll (scrollY still 0 inside it); it does not cancel, so the
+    /// page scrolls 120 and `scroll` fires at the frame (armed: before SR1211 the shell's wheel dispatched no wheel).
+    #[test]
+    fn wheel_event_cancel_listener_sees_wheel_page_scrolls() {
+        let mut e = wheel_event_cancel_engine(
+            "window.seen = ''; s.addEventListener('wheel', function (ev) { seen = [ev.type, ev.deltaX, ev.deltaY, ev.deltaMode, ev.clientY, ev.isTrusted, ev.bubbles, ev.cancelable, scrollY].join('|'); })",
+        );
+        scroll_event_wheel_at(&mut e, 10.0, 280.0, 0.0, 120.0);
+        assert_eq!(scroll_event_wheel_eval(&mut e, "seen"), "wheel|0|120|0|280|true|true|true|0", "armed: one trusted wheel before the scroll");
+        assert_eq!(e.scroll_y, 120.0, "no preventDefault: the default scroll ran");
+        scroll_event_wheel_frame(&mut e);
+        assert_eq!(scroll_event_wheel_eval(&mut e, "wh + '|' + w"), "1|1", "one wheel at the Window, one scroll at the frame");
+    }
+
+    /// AETHERWHEELEVENTCANCEL (SR1211): `preventDefault()` in a (non-passive) listener on the spacer cancels the wheel: the
+    /// page does not move, and two frames fire no `scroll` and no `scrollend` (armed: before SR1211 scrollY was 120).
+    #[test]
+    fn wheel_event_cancel_prevent_default_blocks_page() {
+        let mut e = wheel_event_cancel_engine("window.dp = ''; s.addEventListener('wheel', function (ev) { ev.preventDefault(); dp = String(ev.defaultPrevented); })");
+        scroll_event_wheel_at(&mut e, 10.0, 280.0, 0.0, 120.0);
+        assert_eq!(scroll_event_wheel_eval(&mut e, "dp"), "true");
+        assert_eq!(e.scroll_y, 0.0, "armed: the canceled wheel did not scroll the page");
+        scroll_event_wheel_frame(&mut e);
+        scroll_event_wheel_frame(&mut e);
+        assert_eq!(scroll_event_wheel_eval(&mut e, "w + '|' + d + '|' + se"), "0|0|0", "no scroll and no scrollend for a canceled wheel");
+    }
+
+    /// AETHERWHEELEVENTCANCEL (SR1211): a Window listener is passive by default (DOM §2.10): its preventDefault is ignored and
+    /// the page scrolls; registered `{passive: false}` it cancels.
+    #[test]
+    fn wheel_event_cancel_window_passive_default() {
+        let mut e = wheel_event_cancel_engine("window.dp = ''; addEventListener('wheel', function (ev) { ev.preventDefault(); dp = String(ev.defaultPrevented); })");
+        scroll_event_wheel_at(&mut e, 10.0, 280.0, 0.0, 120.0);
+        assert_eq!(scroll_event_wheel_eval(&mut e, "dp"), "false", "a passive listener cannot cancel");
+        assert_eq!(e.scroll_y, 120.0, "the page scrolled");
+        let mut e = wheel_event_cancel_engine("addEventListener('wheel', function (ev) { ev.preventDefault(); }, {passive: false})");
+        scroll_event_wheel_at(&mut e, 10.0, 280.0, 0.0, 120.0);
+        assert_eq!(e.scroll_y, 0.0, "armed: {{passive: false}} on the Window cancels");
+    }
+
+    /// AETHERWHEELEVENTCANCEL (SR1211): the wheel's target is the element under the pointer and it bubbles to the document
+    /// and the Window, in that order.
+    #[test]
+    fn wheel_event_cancel_target_bubbles() {
+        let mut e = wheel_event_cancel_engine(
+            "window.order = []; s.addEventListener('wheel', function (ev) { order.push(ev.target === s ? 's' : 'x'); });\
+             document.addEventListener('wheel', function (ev) { order.push(ev.target === s ? 'd' : 'x'); });\
+             addEventListener('wheel', function (ev) { order.push(ev.target === s ? 'w' : 'x'); })",
+        );
+        scroll_event_wheel_at(&mut e, 10.0, 280.0, 0.0, 40.0);
+        assert_eq!(scroll_event_wheel_eval(&mut e, "order.join(',')"), "s,d,w");
+    }
+
+    /// AETHERWHEELEVENTCANCEL (SR1211): a wheel over the panel `#p` whose own listener cancels leaves the panel at offset 0 and
+    /// the page at 0; the frame fires no `scroll` at the panel (armed: before SR1211 the panel took 300).
+    #[test]
+    fn wheel_event_cancel_panel_keeps_offset() {
+        let mut e = wheel_event_cancel_engine("p.addEventListener('wheel', function (ev) { ev.preventDefault(); })");
+        scroll_event_wheel_at(&mut e, 10.0, 100.0, 0.0, 300.0);
+        assert_eq!(e.scroll_y, 0.0);
+        scroll_event_wheel_frame(&mut e);
+        assert_eq!(scroll_event_wheel_eval(&mut e, "pn + '|' + p.scrollTop"), "0|0", "armed: the canceled wheel left the panel");
+    }
+
+    /// AETHERWHEELEVENTCANCEL (SR1211): PageDown (the key road, pointer set) dispatches no wheel, so a cancelling non-passive
+    /// listener cannot stop it: the page scrolls SR1192's 262.5.
+    #[test]
+    fn wheel_event_cancel_page_down_no_wheel() {
+        let mut e = wheel_event_cancel_engine("s.addEventListener('wheel', function (ev) { ev.preventDefault(); })");
+        e.handle_event(crate::api::events::Event::MouseMove(10.0, 280.0));
+        e.handle_event(crate::api::events::Event::KeyDown("PageDown".to_string()));
+        assert_eq!(e.scroll_y, 262.5, "PageDown scrolled a page");
+        assert_eq!(scroll_event_wheel_eval(&mut e, "String(wh)"), "0", "no wheel for a key scroll");
+        assert!(!e.wheel_quiet, "the quiet flag never outlives the call");
+    }
+
+    /// AETHERWHEELEVENTCANCEL (SR1211): an `onwheel` handler that calls preventDefault cancels like a listener.
+    #[test]
+    fn wheel_event_cancel_onwheel_attribute() {
+        let mut e = wheel_event_cancel_engine("s.onwheel = function (ev) { ev.preventDefault(); }");
+        scroll_event_wheel_at(&mut e, 10.0, 280.0, 0.0, 120.0);
+        assert_eq!(e.scroll_y, 0.0, "armed: onwheel canceled the wheel");
+    }
+
+    /// AETHERWHEELEVENTCANCEL (SR1211): with NO wheel listener the scrolls and events are SR1192's: a page wheel of 250 fires
+    /// one scroll at the frame, a panel wheel of 300 moves the panel and fires once at it.
+    #[test]
+    fn wheel_event_cancel_no_listener_unchanged() {
+        let mut e = scroll_event_wheel_engine();
+        scroll_event_wheel_at(&mut e, 10.0, 280.0, 0.0, 250.0);
+        assert_eq!(e.scroll_y, 250.0);
+        scroll_event_wheel_frame(&mut e);
+        assert_eq!(scroll_event_wheel_eval(&mut e, "w + '|' + d"), "1|1");
+        let mut e = scroll_event_wheel_engine();
+        scroll_event_wheel_at(&mut e, 10.0, 100.0, 0.0, 300.0);
+        assert_eq!(e.scroll_y, 0.0);
+        scroll_event_wheel_frame(&mut e);
+        assert_eq!(scroll_event_wheel_eval(&mut e, "pn + '|' + pt"), "1|300");
+    }
+
+    /// AETHERWHEELEVENTCANCEL (SR1211): a (passive) document listener that REMOVES the panel under the pointer: the arm
+    /// relayouts before its default scroll, so no panel takes the delta and the page scrolls 120; the frame paints.
+    #[test]
+    fn wheel_event_cancel_listener_removes_target() {
+        let mut e = wheel_event_cancel_engine("document.addEventListener('wheel', function () { p.remove(); })");
+        scroll_event_wheel_at(&mut e, 10.0, 100.0, 0.0, 120.0);
+        assert_eq!(scroll_event_wheel_eval(&mut e, "String(document.getElementById('p'))"), "null", "the handler removed the panel");
+        assert_eq!(e.scroll_y, 120.0, "the page took the wheel on the relaid tree");
+        scroll_event_wheel_frame(&mut e);
+        assert_eq!(scroll_event_wheel_eval(&mut e, "String(w)"), "1");
+    }
+
+    /// AETHERWHEELEVENTCANCEL (SR1211): the WebDriver `scroll` action still dispatches exactly ONE wheel (its own) and then
+    /// scrolls through `scroll_without_wheel`.
+    #[test]
+    fn wheel_event_cancel_automation_one_wheel() {
+        let mut e = wheel_event_cancel_engine("");
+        let a = serde_json::json!({"sources": [{"actions": [{"type": "scroll", "x": 10, "y": 280, "deltaX": 0, "deltaY": 120}]}]});
+        e.run_automation("actions", &a).unwrap();
+        assert_eq!(scroll_event_wheel_eval(&mut e, "String(wh)"), "1", "one wheel per scroll action");
+        assert_eq!(e.scroll_y, 120.0);
+    }
 }
