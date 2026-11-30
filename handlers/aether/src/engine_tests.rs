@@ -13572,4 +13572,193 @@ b</div>
         let (l, r) = dir_auto_field_ink(&mut e, "ph");
         assert!(l > 0, "the placeholder paints in the left half: {l} left / {r} right");
     }
+
+    // ---- AETHERENGINETHREADSTATEISOLATION (LEDGER SR1198): two documents on one thread keep their own cascade stores (named tail block) ----
+
+    /// AETHERENGINETHREADSTATEISOLATION (SR1198): `#b` (100x100 red at 20,20, carrying `b_style`) and `#s` (60x60 blue at
+    /// 200,20) on a white page; the page's sheet rounds `.r` 20px, `.r5` 5px, `.r30` 30px.
+    fn thread_state_body(b_style: &str) -> String {
+        format!(
+            r#"<style>.r{{border-radius:20px}} .r5{{border-radius:5px}} .r30{{border-radius:30px}}</style><div id="b" style="position:absolute;left:20px;top:20px;width:100px;height:100px;background-color:rgb(255, 0, 0);{b_style}"></div><div id="s" style="position:absolute;left:200px;top:20px;width:60px;height:60px;background-color:rgb(0, 0, 255)"></div>"#
+        )
+    }
+
+    /// AETHERENGINETHREADSTATEISOLATION (SR1198): an engine on `thread_state_body(b_style)`, settled (its first tick's
+    /// viewport damage and frame behind it).
+    fn thread_state_engine(b_style: &str) -> crate::AetherEngine {
+        let mut e = damage_rects_engine(&thread_state_body(b_style));
+        e.tick();
+        e.render_frame();
+        e
+    }
+
+    /// AETHERENGINETHREADSTATEISOLATION (SR1198): a fresh load's surface with `b_style` written in (built before the
+    /// engines under test, then dropped).
+    fn thread_state_reference(b_style: &str) -> Vec<u8> {
+        thread_state_engine(b_style).surface().to_vec()
+    }
+
+    /// AETHERENGINETHREADSTATEISOLATION (SR1198): `src` run in the thread's page (the engine that loaded last, while
+    /// AETHER-JS-PAGE-PER-ENGINE is owed), then the tick that restyles and a frame.
+    fn thread_state_script(e: &mut crate::AetherEngine, src: &str) {
+        e.js_engine.as_mut().unwrap().eval_string(src).unwrap();
+        e.tick();
+        e.render_frame();
+    }
+
+    /// AETHERENGINETHREADSTATEISOLATION (SR1198): a relayout (the engine's scoped restyle) and a frame.
+    fn thread_state_restyled(e: &mut crate::AetherEngine) {
+        e.relayout();
+        e.render_frame();
+    }
+
+    /// AETHERENGINETHREADSTATEISOLATION (SR1198): the pixels of `e`'s surface that differ from `want`.
+    fn thread_state_diff(e: &crate::AetherEngine, want: &[u8]) -> usize {
+        e.surface().chunks(4).zip(want.chunks(4)).filter(|(a, b)| a[..3] != b[..3]).count()
+    }
+
+    const THREAD_STATE_ROUND: &str = "document.getElementById('b').style.borderRadius = '20px'";
+
+    const THREAD_STATE_CLASS: &str = "document.getElementById('b').className = 'r'";
+
+    /// AETHERENGINETHREADSTATEISOLATION (SR1198): A rounds `#b` by script (the `.r` class of the page's sheet); engine B
+    /// loads the same page; A restyles: A still matches the rounded fresh load (armed: B's load recorded its square `#b`
+    /// in the one thread-wide style cache and A's scoped restyle reused it).
+    #[test]
+    fn engine_thread_state_isolation_other_engine_load_keeps_style() {
+        let round = thread_state_reference("border-radius:20px");
+        let mut a = thread_state_engine("");
+        thread_state_script(&mut a, THREAD_STATE_CLASS);
+        assert_eq!(thread_state_diff(&a, &round), 0, "A's class write painted the rounded #b");
+        let _b = thread_state_engine("");
+        thread_state_restyled(&mut a);
+        assert_eq!(imgalt_px(&a, 21, 21), (255, 255, 255), "A's #b keeps its rounded corner after B's load (armed: red)");
+        assert_eq!(thread_state_diff(&a, &round), 0, "A matches the rounded fresh load after B's load (armed: the corners differ)");
+    }
+
+    /// AETHERENGINETHREADSTATEISOLATION (SR1198) probe: the same with an inline `style` write (measured not stale at the
+    /// cut: the build-time inline-style pass sets the radius on A's boxes whatever the cache holds).
+    #[test]
+    fn engine_thread_state_isolation_inline_write_probe() {
+        let round = thread_state_reference("border-radius:20px");
+        let mut a = thread_state_engine("");
+        thread_state_script(&mut a, THREAD_STATE_ROUND);
+        assert_eq!(thread_state_diff(&a, &round), 0, "A's write painted the rounded #b");
+        let _b = thread_state_engine("");
+        thread_state_restyled(&mut a);
+        assert_eq!(imgalt_px(&a, 21, 21), (255, 255, 255), "A's #b keeps its rounded corner after B's load (armed: red)");
+        assert_eq!(thread_state_diff(&a, &round), 0, "A matches the rounded fresh load after B's load (armed: the corners differ)");
+    }
+
+    /// AETHERENGINETHREADSTATEISOLATION (SR1198): A and B load the same page; B rounds `#b` by script; A restyles: A still
+    /// matches the square fresh load (armed: A's scoped restyle reused B's rounded `#b`).
+    #[test]
+    fn engine_thread_state_isolation_other_engine_write_leaves_style() {
+        let plain = thread_state_reference("");
+        let round = thread_state_reference("border-radius:20px");
+        let mut a = thread_state_engine("");
+        let mut b = thread_state_engine("");
+        thread_state_script(&mut b, THREAD_STATE_ROUND);
+        assert_eq!(thread_state_diff(&b, &round), 0, "B's write painted the rounded #b");
+        thread_state_restyled(&mut a);
+        assert_eq!(imgalt_px(&a, 21, 21), (255, 0, 0), "A's #b stays square after B's write (armed: white)");
+        assert_eq!(thread_state_diff(&a, &plain), 0, "A matches the square fresh load (armed: the corners differ)");
+    }
+
+    /// AETHERENGINETHREADSTATEISOLATION (SR1198): the page's `#p` sets `cursor: pointer`; its iframe's document sets
+    /// `cursor: wait` everywhere; after a frame (the iframe's cascade) the cursor over `#p` is still `pointer` (armed:
+    /// the iframe's cascade replaced the one thread-wide cursor table).
+    #[test]
+    fn engine_thread_state_isolation_iframe_cascade_keeps_parent_cursor() {
+        let frame = r#"<!doctype html><html><body style="margin:0;cursor:wait"><div style="cursor:wait;height:50px">x</div><div style="cursor:wait;height:50px">y</div></body></html>"#;
+        let body = format!(r#"<div id="p" style="cursor:pointer;height:50px"></div><iframe style="display:block;width:300px;height:100px;border:0" srcdoc='{frame}'></iframe>"#);
+        let mut a = damage_rects_engine(&body);
+        a.tick();
+        a.render_frame();
+        let doc = a.document.clone().expect("a document");
+        let iframe = doc.select("iframe").ok().and_then(|mut s| s.next()).map(|m| m.as_node().clone()).expect("the iframe");
+        assert!(crate::frames::child_surface(&iframe).is_some(), "the iframe's document was cascaded and painted");
+        let p = doc.select("#p").ok().and_then(|mut s| s.next()).map(|m| m.as_node().clone()).expect("#p");
+        assert_eq!(crate::css::cursor_for(&p, false), "pointer", "the page's cursor over #p survives the iframe's cascade (armed)");
+    }
+
+    /// AETHERENGINETHREADSTATEISOLATION (SR1198): a dropped engine's document dies (nothing on the thread keeps its arena)
+    /// and `layout::doc_key`'s sweep takes its entries: with A alone the stores hold `one`; B's load adds one document
+    /// to the style cache, the cursor table and the box cascades; A dropped, B's next restyle leaves `one` again.
+    #[test]
+    fn engine_thread_state_isolation_dropped_engine_swept() {
+        let mut a = thread_state_engine("");
+        thread_state_restyled(&mut a);
+        let one = crate::css::thread_state_docs();
+        let mut b = thread_state_engine("");
+        thread_state_restyled(&mut b);
+        let two = crate::css::thread_state_docs();
+        for k in 1..4 {
+            assert_eq!(two[k], one[k] + 1, "store {k} holds B's document beside A's: {one:?} -> {two:?}");
+        }
+        let w = std::rc::Rc::downgrade(a.document.as_ref().expect("a document").arena());
+        drop(a);
+        thread_state_restyled(&mut b);
+        assert_eq!(w.strong_count(), 0, "the dropped engine's arena died");
+        assert_eq!(crate::css::thread_state_docs(), one, "A's entries are swept: the single-engine count again");
+    }
+
+    /// AETHERENGINETHREADSTATEISOLATION (SR1198): three engines on one thread, each restyled in turn, each matching its own
+    /// fresh load (built first): A `.r` (20), B `.r5`, C plain, then C `.r30`, then A and B again (armed: every restyle
+    /// reused the last-loaded engine's cascade; no nested store borrow either: `doc_key`'s sweep runs before each borrow).
+    #[test]
+    fn engine_thread_state_isolation_three_engines_interleaved() {
+        let plain = thread_state_reference("");
+        let r20 = thread_state_reference("border-radius:20px");
+        let r5 = thread_state_reference("border-radius:5px");
+        let r30 = thread_state_reference("border-radius:30px");
+        let class = |c: &str| format!("document.getElementById('b').className = '{c}'");
+        let check = |e: &mut crate::AetherEngine, want: &[u8], what: &str| {
+            thread_state_restyled(e);
+            assert_eq!(thread_state_diff(e, want), 0, "{what} matches its own fresh load");
+        };
+        let mut a = thread_state_engine("");
+        thread_state_script(&mut a, &class("r"));
+        let mut b = thread_state_engine("");
+        thread_state_script(&mut b, &class("r5"));
+        let mut c = thread_state_engine("");
+        check(&mut a, &r20, "A (.r) after C's load");
+        check(&mut b, &r5, "B (.r5) after C's load");
+        check(&mut c, &plain, "C (plain)");
+        thread_state_script(&mut c, &class("r30"));
+        assert_eq!(thread_state_diff(&c, &r30), 0, "C's .r30 write painted");
+        check(&mut a, &r20, "A (.r) after C's write");
+        check(&mut b, &r5, "B (.r5) after C's write");
+        check(&mut c, &r30, "C (.r30)");
+    }
+
+    /// AETHERENGINETHREADSTATEISOLATION (SR1198): after the iframe's cascade the page's own next script write still restyles
+    /// scoped (the frame document's entries are its own: the page's change log and style cache are untouched).
+    #[test]
+    fn engine_thread_state_isolation_iframe_cascade_keeps_parent_scope() {
+        crate::perf::set_scoped(true);
+        let frame = r#"<!doctype html><html><body style="margin:0"><div style="height:50px">x</div></body></html>"#;
+        let body = format!(r#"<div id="p" style="height:50px"></div><iframe style="display:block;width:300px;height:100px;border:0" srcdoc='{frame}'></iframe>"#);
+        let mut a = damage_rects_engine(&body);
+        a.tick();
+        a.render_frame();
+        crate::perf::reset();
+        thread_state_script(&mut a, "document.getElementById('p').className = 'q'");
+        let c = crate::perf::counters();
+        assert_eq!((c.scoped_restyles, c.whole_restyles), (1, 0), "the page's restyle after the frame cascade is scoped: {c:?}");
+    }
+
+    /// AETHERENGINETHREADSTATEISOLATION (SR1198): ONE engine: three class writes, each one scoped restyle and no whole one
+    /// (the single-engine scoped-restyle counters the doc key leaves where they were).
+    #[test]
+    fn engine_thread_state_isolation_single_engine_counters() {
+        crate::perf::set_scoped(true);
+        let mut a = thread_state_engine("");
+        crate::perf::reset();
+        for c in ["r", "", "r"] {
+            thread_state_script(&mut a, &format!("document.getElementById('b').className = '{c}'"));
+        }
+        let c = crate::perf::counters();
+        assert_eq!((c.scoped_restyles, c.whole_restyles), (3, 0), "three scoped restyles: {c:?}");
+    }
 }
