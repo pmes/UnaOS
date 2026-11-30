@@ -441,6 +441,7 @@ impl layout_core::DomNode for NodeRef {
     fn text(&self) -> String {
         self.text_contents()
     }
+    fn control_value(&self) -> Option<String> { dir_auto_control_value(self) } // AETHERDIRAUTOINPUTVALUE (SR1199)
     fn children(&self) -> Vec<NodeRef> {
         NodeRef::children(self).collect()
     }
@@ -562,4 +563,12 @@ impl layout_core::Fonts for HostFonts {
             .map(|l| Line { text: l.text, width: l.width })
             .collect()
     }
+}
+
+// ---- AETHERDIRAUTOINPUTVALUE (LEDGER SR1199): the live form-control value layout_core's dir=auto reads (named tail block) ----
+
+/// AETHERDIRAUTOINPUTVALUE (SR1199): `DomNode::control_value` over the ONE value road paint, a11y and submission read
+/// (`forms::control_value`: the dirty value the user or a script set, else the default value), for input / textarea.
+fn dir_auto_control_value(n: &NodeRef) -> Option<String> {
+    matches!(n.local_name().as_deref(), Some("input" | "textarea")).then(|| crate::forms::control_value(n))
 }

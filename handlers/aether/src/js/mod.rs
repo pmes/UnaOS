@@ -551,7 +551,7 @@ pub fn option_selectedness(node: &NodeRef) -> Option<bool> {
 pub fn set_control_value(node: &NodeRef, value: String) {
     page(|p| {
         if is_page_node(p, node) {
-            p.values.insert(node.id().0, value);
+            p.values.insert(node.id().0, value); cssom::reset(); // AETHERDIRAUTOINPUTVALUE (SR1199): a keystroke drops the per-version layout snapshot (getComputedStyle direction)
         }
     });
 }
