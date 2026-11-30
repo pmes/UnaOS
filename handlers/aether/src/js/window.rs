@@ -148,7 +148,7 @@ pub fn run_raf_pass(vm: &mut Vm) -> usize {
     if batch.is_empty() {
         return 0;
     }
-    crate::event_loop::advance_clock(16);
+    if crate::event_loop::clock_frozen() { crate::event_loop::advance_clock(16); } // AETHERSCROLLEVENTRAFTIMING (SR1215): virtual time only; a live frame's callbacks read the real clock
     // One timestamp for every callback of the frame (HTML §8.1.7.3 step "run the animation frame
     // callbacks" passes the frame's `now`); each callback is its own "invoke a callback", so the
     // microtasks it queues run before the next one.

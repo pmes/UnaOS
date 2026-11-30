@@ -372,7 +372,7 @@ pub fn inherited_property(name: &str) -> bool {
         name,
         "color" | "font" | "font-family" | "font-size" | "font-style" | "font-weight" | "font-variant" | "font-variant-caps" | "font-stretch" | "font-synthesis" | "font-synthesis-weight" | "font-synthesis-style" | "font-synthesis-small-caps"
             | "font-feature-settings" | "font-variation-settings" | "font-kerning" | "font-size-adjust" | "line-height"
-            | "letter-spacing" | "word-spacing" | "text-align" | "text-align-last" | "text-indent" | "text-transform"
+            | "letter-spacing" | "word-spacing" | "text-align" | "text-align-last" | "text-justify" | "text-indent" | "text-transform"
             | "text-shadow" | "text-rendering" | "text-orientation" | "text-combine-upright" | "white-space"
             | "white-space-collapse" | "text-wrap" | "word-break" | "overflow-wrap" | "word-wrap" | "hyphens"
             | "tab-size" | "direction" | "writing-mode" | "visibility" | "cursor" | "list-style" | "list-style-type"

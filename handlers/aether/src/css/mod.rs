@@ -916,7 +916,7 @@ fn apply_stylesheets_with(
 /// AETHERSTYLE3 (SR103): one animation frame (`anim::frame`) — the engine repaints or relayouts on its answer.
 ///
 /// AETHERSTYLE3B (SR115): the frame also advances programmatic scrolling (`layout::scroll_frame`: script
-/// scrolls start, smooth scrolls step) — a moved offset repaints.
+/// scrolls start, smooth scrolls step; the engine's `tick` runs it before the scroll flush, SR1215) — a moved offset repaints.
 ///
 /// AETHERPAINTPERF (SR130): with the scope of its damage — the elements whose animated values
 /// moved, when every value the timeline runs on them is one whose ink stays inside the boxes the last frame
@@ -924,8 +924,7 @@ fn apply_stylesheets_with(
 /// `background-position`. None when the frame scrolled, or something else animates (a transform, a filter, a
 /// clip-path, `visibility`, `z-index`, an outline colour — their ink or their stacking moves — or a layout
 /// property, which re-lays the tree out); the engine then damages the viewport.
-pub(crate) fn animation_frame_scoped(tree: &mut LayoutTree, owed: &mut Vec<usize>) -> (anim::Frame, Option<Vec<html_core::NodeId>>) {
-    let scrolled = crate::layout::scroll_frame(tree, owed); // AETHERSCROLLEVENTPANELROADS (SR1197): moved panels into the engine's scroll-event list
+pub(crate) fn animation_frame_scoped(tree: &mut LayoutTree, scrolled: bool) -> (anim::Frame, Option<Vec<html_core::NodeId>>) { // AETHERSCROLLEVENTRAFTIMING (SR1215): `scrolled` is the engine's `layout::scroll_frame` answer, run before its one scroll flush
     match anim::frame(tree) {
         anim::Frame::Idle if scrolled => (anim::Frame::Repaint, None),
         anim::Frame::Repaint if !scrolled => (anim::Frame::Repaint, ink_bounded_animations()),
@@ -1280,7 +1279,7 @@ thread_local! {
 }
 
 /// The properties [`computed_report`] serializes, in css_core's oracle order (CSSCORE SR47).
-pub const REPORT_COLS: usize = 53; pub const REPORT_PROPS: [&str; REPORT_COLS] = [
+pub const REPORT_COLS: usize = 56; pub const REPORT_PROPS: [&str; REPORT_COLS] = [ // SR1181: row-gap / column-gap, 56
     "display", "position", "color", "background-color", "font-size", "font-weight", "font-style", "font-family", "line-height",
     "text-align", "text-decoration-line", "white-space", "visibility", "list-style-type", "border-top-width", "border-top-style",
     "border-left-color", "padding-top", "margin-top", "flex-direction", "direction", "unicode-bidi", "white-space-collapse", "text-wrap-mode", "text-decoration-color",
@@ -1290,6 +1289,8 @@ pub const REPORT_COLS: usize = 53; pub const REPORT_PROPS: [&str; REPORT_COLS] =
     "text-decoration-style", "text-decoration-thickness", "text-underline-offset", "text-underline-position", "caret-color", // SR1108
     "outline-width", "outline-style", "outline-color", "outline-offset", // SR1124
     "top", "right", "bottom", "left", // SR1127
+    "text-justify", // SR1179
+    "row-gap", "column-gap", // SR1181
 ];
 
 /// AETHERSTYLE (SR54) M5: AETHER's computed values — what its layout and paint actually consume after
@@ -1309,7 +1310,7 @@ pub fn computed_report(tree: &LayoutTree) -> std::collections::HashMap<html_core
         italic: bool,
         family: u16,
         line_height: f32,
-        text_align: u8,
+        text_align: u8, text_justify: u8, // SR1179
         underline: bool,
         nowrap: bool, white_space: u8, list_style: u8, rtl: bool,
         hidden: bool, ul_pos: u8, caret: Option<(u8, u8, u8, u8)>, ul_offset: Option<f32>, scheme: Option<u8>,
@@ -1351,7 +1352,7 @@ pub fn computed_report(tree: &LayoutTree) -> std::collections::HashMap<html_core
     any.with_doc(|doc, _| {
         let root = Inh {
             color: (0, 0, 0), color_alpha: 1.0, font_size: 16.0, weight: 400, italic: false, family: crate::fonts::STANDARD, line_height: 0.0,
-            text_align: 0, underline: false, nowrap: false, white_space: 0, list_style: 1, hidden: false, rtl: false, ul_pos: 0, caret: None, ul_offset: None, scheme: None,
+            text_align: 0, text_justify: 0, underline: false, nowrap: false, white_space: 0, list_style: 1, hidden: false, rtl: false, ul_pos: 0, caret: None, ul_offset: None, scheme: None,
         };
         let mut inh: HashMap<html_core::NodeId, Inh> = HashMap::new();
         for id in doc.descendants(html_core::Document::ROOT) {
@@ -1372,7 +1373,7 @@ pub fn computed_report(tree: &LayoutTree) -> std::collections::HashMap<html_core
             if let Some(lh) = paint.line_height {
                 me.line_height = lh;
             }
-            if let Some(a) = paint.text_align {
+            if let Some(j) = paint.text_justify { me.text_justify = j; } if let Some(a) = paint.text_align { // AETHERCSSOMTEXTJUSTIFYCOLUMN (SR1179): text-justify inherits on the text_align road
                 me.text_align = a;
             }
             me.underline = false; if tag == "a" || tag == "u" { // SR1121: text-decoration-line is not inherited: the column reads the element's own line (the paint propagation is render's)
@@ -1427,6 +1428,7 @@ pub fn computed_report(tree: &LayoutTree) -> std::collections::HashMap<html_core
             };
             let lh = line_height_used(&paint, me.line_height, me.font_size, layout_core::FontSel { family: me.family, weight: me.weight, italic: me.italic, ..Default::default() }).map(px).unwrap_or_else(|| "normal".to_string());
             let iside = |i: usize| inset_font_rel(&paint, i, me.font_size, doc.document_element().and_then(|r| inh.get(&r)).map_or(me.font_size, |r| r.font_size)).or_else(|| spec.as_ref().and_then(|s| [s.inset_top, s.inset_right, s.inset_bottom, s.inset_left][i])).map_or_else(|| "auto".to_string(), |v| lpa_s(v)); // AETHERCSSOMINSETCOLUMNS (SR1127): the four inset columns from the cascade's SpecifiedStyle (the taffy inset is rewritten for table cells / fixed boxes and never written for sticky); AETHERCSSOMINSETFONTRELATIVE (SR1133): a font-relative inset re-resolved at the element font first
+            let gside = |axis: usize| gap_column(spec.as_deref(), st.as_ref(), &paint, axis).map_or_else(|| "normal".to_string(), |v| lp(v)); // AETHERCSSOMGAPCOLUMNS (SR1181): row-gap (0) / column-gap (1) from the taffy gap, `normal` when undeclared or written by the keyword
             let values = [
                 display.to_string(),
                 position.to_string(),
@@ -1458,6 +1460,8 @@ pub fn computed_report(tree: &LayoutTree) -> std::collections::HashMap<html_core
                 me.ul_offset.map(px).unwrap_or_else(|| "auto".to_string()), layout_core::css::underline_position_word(me.ul_pos).to_string(), me.caret.map_or_else(|| rgb(me.color), |c| rgba((c.0, c.1, c.2), c.3 as f32 / 255.0)), // SR1108
                 px(layout_core::paint::outline_of(&paint).map_or(0.0, |o| o.width)), layout_core::css::outline_style_word(paint.outline_style.unwrap_or(0)).to_string(), paint.outline_color.flatten().map_or_else(|| rgb(me.color), |c| rgba((c.0, c.1, c.2), c.3 as f32 / 255.0)), px(paint.outline_offset.unwrap_or(0.0)), // SR1124
                 iside(0), iside(1), iside(2), iside(3), // SR1127
+                layout_core::css::text_justify_word(me.text_justify).to_string(), // SR1179
+                gside(0), gside(1), // SR1181
             ];
             out.insert(id, values);
             inh.insert(id, me);
@@ -1914,7 +1918,7 @@ impl layout_core::css::ProbeSink for SupportsProbe {
 /// engine's own hooks): `(display: grid)` is false, so a page's `not (display: grid)` fallback applies.
 fn declaration_supported(name: &str, value: &[css_core::CV]) -> bool {
     let name = name.to_ascii_lowercase();
-    property_supported(&name)
+    name.starts_with("--") || property_supported(&name)
         && layout_core::css::declaration_parses::<AetherHost, SupportsProbe>(&name, &value_text(value), &parse_cx())
 }
 
@@ -2057,4 +2061,43 @@ pub(crate) fn thread_state_docs() -> [usize; 4] {
         LAST_CURSORS.with(|c| c.borrow().len()),
         LAST_CASCADE.with(|c| c.borrow().len()),
     ]
+}
+
+// ---- AETHERCSSOMCSSSUPPORTS (LEDGER SR1170): CSS.supports' entry to the @supports oracle (named tail block) ----
+
+/// AETHERCSSOMCSSSUPPORTS (SR1170): css-conditional-3 §7 `CSS.supports()` over the ONE oracle @supports uses
+/// ([`declaration_supported`]; no second list). `value` Some: the two-argument form, `property: value` (a value ending
+/// `!important` is not the property's grammar: false). None: `property` is conditionText, parsed and evaluated as a
+/// `<supports-condition>` (css_core `supports_condition`, `selector()` included, the cascade's own closure), else the
+/// same text wrapped in parentheses (a bare declaration); an unparsable text is false.
+pub(crate) fn css_supports(property: &str, value: Option<&str>) -> bool {
+    let decl = |d: &css_core::parser::Declaration| declaration_supported(&d.name, &d.value);
+    let Some(value) = value else {
+        let ns = css_core::selectors::Namespaces::default();
+        let eval = |t: &str| {
+            css_core::stylesheet::supports_condition(&css_core::parser::parse_component_values(t)).is_some_and(|c| c.evaluate(&ns, &decl))
+        };
+        return eval(property) || eval(&format!("({property})"));
+    };
+    let cvs = css_core::parser::parse_component_values(value);
+    let w: Vec<&css_core::CV> = cvs.iter().filter(|c| !c.is_whitespace()).collect();
+    let important = w.len() >= 2
+        && w[w.len() - 2].is_delim('!')
+        && matches!(w[w.len() - 1].ident(), Some(i) if i.eq_ignore_ascii_case("important"));
+    !important && declaration_supported(property, &cvs)
+}
+
+// ---- AETHERCSSOMGAPCOLUMNS (LEDGER SR1181): row-gap / column-gap report columns (named tail block) ----
+
+/// AETHERCSSOMGAPCOLUMNS (SR1181): the box's taffy gap for `axis` (0 row-gap = `gap.height`, 1 column-gap = `gap.width`),
+/// or `None` for the computed keyword `normal` (css-align-3 §8.1; Chromium reads `normal` by default on every element).
+/// SR1077 stores a declared `normal` as an explicit 0, so the keyword fact is read where it lives: the row axis from
+/// `SpecifiedStyle::row_gap_normal`, the column axis from SR1016's `PaintStyle::col_gap` (`Some(None)` = an explicit
+/// `normal`; a zero LENGTH only, so a later `0%` reads its percent). Undeclared (`None` in the cascade) is `normal`.
+fn gap_column(spec: Option<&SpecifiedStyle>, st: Option<&taffy::Style>, paint: &crate::layout::PaintStyle, axis: usize) -> Option<LengthPercentage> {
+    let (spec, st) = (spec?, st?);
+    let v = if axis == 0 { st.gap.height } else { st.gap.width };
+    let zero_len = matches!(v.expand(), taffy::style::ExpandedLengthPercentage::Length(l) if l == 0.0);
+    let normal = if axis == 0 { spec.row_gap.is_none() || spec.row_gap_normal == Some(true) } else { spec.column_gap.is_none() || (zero_len && paint.col_gap == Some(None)) };
+    (!normal).then_some(v)
 }

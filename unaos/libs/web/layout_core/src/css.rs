@@ -84,7 +84,7 @@ pub struct SpecifiedStyle<H: Host> {
     /// nowrap by default, stretch by default, children sized by content.
     pub flex_container: Option<bool>,
     pub flex_wrap: Option<taffy::style::FlexWrap>,
-    pub row_gap: Option<LengthPercentage>,
+    pub row_gap: Option<LengthPercentage>, pub row_gap_normal: Option<bool>, // AETHERCSSOMGAPCOLUMNS (SR1181): the row gap was written by the keyword `normal` (Some(true)) or a length (Some(false)); every row write sets it (the column axis keeps its fact in `PaintStyle::col_gap`)
     pub column_gap: Option<LengthPercentage>,
     pub flex_grow: Option<f32>,
     pub flex_shrink: Option<f32>,
@@ -532,14 +532,14 @@ pub fn apply_declaration<H: Host>(prop: &str, value: &str, style: &mut Specified
             let col = parts.get(1).and_then(|v| gap_length(v, cx)).or(row);
             match (row, col) {
                 (Some(r), Some(c)) => {
-                    style.row_gap = Some(r);
+                    style.row_gap = Some(r); style.row_gap_normal = Some(parts.first().is_some_and(|v| v.trim() == "normal")); // SR1181
                     style.column_gap = Some(c); if let Some(g) = parts.get(1).or(parts.first()).and_then(|v| col_gap_of(v, cx)) { style.paint.col_gap = Some(g) }
                 }
                 _ => { font_rel_undo(&mut style.paint, prop, &fr); H::record_css(&format!("gap-value:{}", clip(value))) }
             }
         }
         "row-gap" | "grid-row-gap" => match gap_length(value, cx) {
-            Some(v) => style.row_gap = Some(v),
+            Some(v) => { style.row_gap = Some(v); style.row_gap_normal = Some(value.trim() == "normal") } // SR1181
             None => { font_rel_undo(&mut style.paint, prop, &fr); H::record_css(&format!("gap-value:{}", clip(value))) }
         },
         "column-gap" | "grid-column-gap" => {
@@ -1918,7 +1918,7 @@ fn apply_logical<H: Host>(prop: &str, value: &str, style: &mut SpecifiedStyle<H>
         let phys = |side: &str| -> String {
             if fam == "inset" { side.to_string() } else { format!("{fam}-{side}{suffix}") }
         };
-        match edge {
+        let kept = logical_dir_keep(inline && (edge != 0 || fam == "border" || matches!(split_top_level(value).len(), 1 | 2)), mode, style); match edge { // SR1172: font_rel keeps the logical name (the rtl resolver's store)
             1 => apply_declaration(&phys(start), value, style, cx),
             2 => apply_declaration(&phys(end), value, style, cx),
             _ if fam == "border" => {
@@ -1940,7 +1940,7 @@ fn apply_logical<H: Host>(prop: &str, value: &str, style: &mut SpecifiedStyle<H>
                 apply_declaration(&phys(end), b, style, cx);
             }
         }
-        return true;
+        logical_dir_store(kept, prop, value, style); return true;
     }
     false
 }
@@ -2648,7 +2648,7 @@ pub fn merge_specified<H: Host>(dst: &mut SpecifiedStyle<H>, src: &SpecifiedStyl
     take!(display, flex_direction, width, height, position,
           inset_top, inset_left, inset_right, inset_bottom, justify, align_items, align_content, align_self, justify_items, justify_self,
           max_width, max_height, min_width, min_height, box_sizing,
-          flex_container, flex_wrap, row_gap, column_gap, flex_grow, flex_shrink, flex_basis, aspect_ratio);
+          flex_container, flex_wrap, row_gap, row_gap_normal, column_gap, flex_grow, flex_shrink, flex_basis, aspect_ratio); // SR1181: row_gap_normal
     merge_paint(&mut dst.paint, &src.paint); dst.merge_inherit_box(src);
     dst.transition.merge(&src.transition);
     dst.animation.merge(&src.animation);
@@ -3614,7 +3614,7 @@ fn noninherited_initial<'a>(prop: &str, value: &'a str) -> &'a str {
         "flex-basis" => "auto",
         "flex" => "0 1 auto",
         "align-items" | "justify-content" | "align-content" | "justify-items" => "normal", "align-self" | "justify-self" => "auto",
-        "gap" | "grid-gap" | "row-gap" | "grid-row-gap" => "0px", "column-gap" | "grid-column-gap" => "normal",
+        "gap" | "grid-gap" | "row-gap" | "grid-row-gap" | "column-gap" | "grid-column-gap" => "normal", // AETHERCSSOMGAPCOLUMNS (SR1181): css-align-3 §8.1 initial `normal` (gap_length stores the flex / grid 0; a multicol `gap: initial` gutter is normal = 1em)
         "background-repeat" => "repeat",
         "background-position" => "0% 0%",
         "background-size" => "auto",
@@ -5282,4 +5282,55 @@ pub fn clear_side(code: u8, rtl: bool) -> u8 {
         5 => if rtl { 1 } else { 2 },
         c => c,
     }
+}
+
+// ---- AETHERLOGICALDIRATTR (LEDGER SR1172): an inline-axis logical side keeps its logical name in font_rel for the rtl resolver (named tail block) ----
+
+/// AETHERLOGICALDIRATTR (SR1172): css-logical-1 §2 — an inline-axis side logical in horizontal-tb on an element with no
+/// declared `direction` yet still writes the ltr physical side (today's result), but its `PaintStyle::font_rel` entry
+/// is the LOGICAL declaration, so `tree::logical_dir_resolve` can re-map it once the used direction (the `dir`
+/// attribute, inheritance) is known. Takes font_rel aside for the nested physical writes: `Some(saved)` when kept.
+fn logical_dir_keep<H: Host>(inline: bool, mode: u8, style: &mut SpecifiedStyle<H>) -> Option<Option<Vec<(String, String)>>> {
+    (inline && !crate::writing::is_vertical(mode) && style.paint.rtl.is_none()).then(|| style.paint.font_rel.take())
+}
+
+/// AETHERLOGICALDIRATTR (SR1172): puts back what [`logical_dir_keep`] took aside and, when a physical arm accepted the
+/// value (its nested `font_rel_record` survived), records `(prop, value)` last: one entry per property, in cascade
+/// order beside the physical declarations (css-logical-1 §4: the later of a logical and a physical one wins).
+fn logical_dir_store<H: Host>(kept: Option<Option<Vec<(String, String)>>>, prop: &str, value: &str, style: &mut SpecifiedStyle<H>) {
+    let Some(saved) = kept else { return };
+    let accepted = style.paint.font_rel.as_ref().is_some_and(|l| !l.is_empty());
+    style.paint.font_rel = saved;
+    if accepted {
+        let list = style.paint.font_rel.get_or_insert_with(Vec::new);
+        list.retain(|(p, _)| p != prop);
+        list.push((prop.to_string(), value.to_string()));
+    }
+}
+
+/// AETHERLOGICALDIRATTR (SR1172): the box-side family (`margin` / `padding` / `inset` / `border`) of an inline-axis
+/// logical property (`padding-inline-start`, `border-inline-end-width`, `margin-inline`), else None.
+pub(crate) fn logical_inline_family(prop: &str) -> Option<&'static str> {
+    ["margin", "padding", "inset", "border"]
+        .into_iter()
+        .find(|fam| prop.strip_prefix(fam).and_then(|r| r.strip_prefix('-')).is_some_and(|r| r.starts_with("inline")))
+}
+
+/// AETHERLOGICALDIRATTR (SR1172): whether a `font_rel` entry `prop` writes a side of family `fam` (physical, shorthand
+/// or logical): the declarations [`logical_inline_family`]'s resolver replays.
+pub(crate) fn logical_family_member(fam: &str, prop: &str) -> bool {
+    match fam {
+        "inset" => matches!(prop, "inset" | "top" | "right" | "bottom" | "left") || prop.starts_with("inset-"),
+        "border" => prop.starts_with("border") && !matches!(prop, "border-radius" | "border-spacing"),
+        _ => prop == fam || prop.strip_prefix(fam).is_some_and(|r| r.starts_with('-')),
+    }
+}
+
+// ---- AETHERCSSOMTEXTJUSTIFYCOLUMN (LEDGER SR1179): the computed keyword of a text-justify code (named tail block) ----
+
+/// AETHERCSSOMTEXTJUSTIFYCOLUMN (SR1179): the inverse of [`text_justify_code`] (0 auto 1 none 2 inter-word
+/// 3 inter-character), the ONE keyword table getComputedStyle's `text-justify` column reads; the legacy `distribute`
+/// parses to 3 and so computes to `inter-character` (Chromium's serialization).
+pub fn text_justify_word(code: u8) -> &'static str {
+    ["auto", "none", "inter-word", "inter-character"].get(code as usize).copied().unwrap_or("auto")
 }

@@ -6625,7 +6625,7 @@ mod tests {
     #[test]
     fn cssom_direction_column_report_width() {
         assert_eq!(crate::css::REPORT_PROPS.len(), crate::css::REPORT_COLS);
-        assert_eq!(crate::css::REPORT_COLS, 53); // SR1036 fold: unicode-bidi (SR1008) is column 21, SR1036 appends white-space-collapse / text-wrap-mode / text-decoration-color as 22-24 (SR1096: nine box-side columns appended, 34; SR1103: three border side style columns appended, 37; SR1104: three border side colour columns, 40); SR1108: five text-decoration / caret columns, 45; SR1124: four outline columns, 49; SR1127: four inset columns, 53
+        assert_eq!(crate::css::REPORT_COLS, 56); // SR1036 fold: unicode-bidi (SR1008) is column 21, SR1036 appends white-space-collapse / text-wrap-mode / text-decoration-color as 22-24 (SR1096: nine box-side columns appended, 34; SR1103: three border side style columns appended, 37; SR1104: three border side colour columns, 40); SR1108: five text-decoration / caret columns, 45; SR1124: four outline columns, 49; SR1127: four inset columns, 53 (SR1179)
         assert_eq!(crate::css::REPORT_PROPS[20], "direction");
         assert_eq!((crate::css::REPORT_PROPS[0], crate::css::REPORT_PROPS[12]), ("display", "visibility"));
     }
@@ -7833,7 +7833,7 @@ b</div>
     #[test]
     fn cssom_unicode_bidi_report_width() {
         assert_eq!(crate::css::REPORT_PROPS.len(), crate::css::REPORT_COLS);
-        assert_eq!(crate::css::REPORT_COLS, 53); // SR1036 fold: three columns after unicode-bidi (SR1096: nine box-side columns appended, 34; SR1103: three border side style columns, 37; SR1104: three border side colour columns, 40); SR1108: five text-decoration / caret columns, 45; SR1124: four outline columns, 49; SR1127: four inset columns, 53
+        assert_eq!(crate::css::REPORT_COLS, 56); // SR1036 fold: three columns after unicode-bidi (SR1096: nine box-side columns appended, 34; SR1103: three border side style columns, 37; SR1104: three border side colour columns, 40); SR1108: five text-decoration / caret columns, 45; SR1124: four outline columns, 49; SR1127: four inset columns, 53 (SR1179)
         assert_eq!(crate::css::REPORT_PROPS[21], "unicode-bidi");
         assert_eq!(crate::css::REPORT_PROPS[20], "direction");
     }
@@ -8669,11 +8669,11 @@ b</div>
     #[test]
     fn cssom_columns_rest_report_width() {
         assert_eq!(crate::css::REPORT_PROPS.len(), crate::css::REPORT_COLS);
-        assert_eq!(crate::css::REPORT_COLS, 53); // SR1036 fold: unicode-bidi (SR1008) sits at 21 before the three (SR1096: nine box-side columns appended, 34; SR1103: three border side style columns, 37; SR1104: three border side colour columns, 40); SR1108: five text-decoration / caret columns, 45; SR1124: four outline columns, 49; SR1127: four inset columns, 53
+        assert_eq!(crate::css::REPORT_COLS, 56); // SR1036 fold: unicode-bidi (SR1008) sits at 21 before the three (SR1096: nine box-side columns appended, 34; SR1103: three border side style columns, 37; SR1104: three border side colour columns, 40); SR1108: five text-decoration / caret columns, 45; SR1124: four outline columns, 49; SR1127: four inset columns, 53 (SR1179)
         assert_eq!(crate::css::REPORT_PROPS[20], "direction");
         assert_eq!(&crate::css::REPORT_PROPS[22..25], &["white-space-collapse", "text-wrap-mode", "text-decoration-color"]); // SR1096: the nine box-side columns follow at 25..34
         let mut e = cssom_columns_rest_engine();
-        assert_eq!(font_synth_eval(&mut e, "String(getComputedStyle(document.getElementById('wn')).length)"), "53"); // SR1036 fold: 25 columns with unicode-bidi (SR1096: 34 with the nine box-side columns; SR1103: 37 with the three border side style columns); SR1108: five text-decoration / caret columns, 45; SR1124: four outline columns, 49; SR1127: four inset columns, 53
+        assert_eq!(font_synth_eval(&mut e, "String(getComputedStyle(document.getElementById('wn')).length)"), "56"); // SR1036 fold: 25 columns with unicode-bidi (SR1096: 34 with the nine box-side columns; SR1103: 37 with the three border side style columns); SR1108: five text-decoration / caret columns, 45; SR1124: four outline columns, 49; SR1127: four inset columns, 53 (SR1179)
         assert_eq!(font_synth_eval(&mut e, "getComputedStyle(document.getElementById('wn')).item(24)"), "text-decoration-color"); // SR1096: still column 24 (the box-side columns append after it)
     }
 
@@ -9588,10 +9588,10 @@ b</div>
     #[test]
     fn inset_columns_layout() {
         assert_eq!(crate::css::REPORT_PROPS.len(), crate::css::REPORT_COLS);
-        assert_eq!(crate::css::REPORT_COLS, 53);
-        assert_eq!(&crate::css::REPORT_PROPS[49..], &["top", "right", "bottom", "left"]);
+        assert_eq!(crate::css::REPORT_COLS, 56); // (SR1179)
+        assert_eq!(&crate::css::REPORT_PROPS[49..53], &["top", "right", "bottom", "left"]); // (SR1179)
         let mut e = inset_columns_engine();
-        assert_eq!(font_synth_eval(&mut e, "String(getComputedStyle(document.getElementById('i4')).length)"), "53");
+        assert_eq!(font_synth_eval(&mut e, "String(getComputedStyle(document.getElementById('i4')).length)"), "56"); // (SR1179)
         assert_eq!(font_synth_eval(&mut e, "getComputedStyle(document.getElementById('i4')).item(52)"), "left");
     }
 
@@ -9889,10 +9889,10 @@ b</div>
     #[test]
     fn outline_columns_layout() {
         assert_eq!(crate::css::REPORT_PROPS.len(), crate::css::REPORT_COLS);
-        assert_eq!(crate::css::REPORT_COLS, 53); // SR1127: four inset columns, 53
+        assert_eq!(crate::css::REPORT_COLS, 56); // SR1127: four inset columns, 53 (SR1179)
         assert_eq!(&crate::css::REPORT_PROPS[45..49], &["outline-width", "outline-style", "outline-color", "outline-offset"]); // SR1127: four inset columns, 53
         let mut e = outline_columns_engine();
-        assert_eq!(font_synth_eval(&mut e, "String(getComputedStyle(document.getElementById('o3')).length)"), "53"); // SR1127: four inset columns, 53
+        assert_eq!(font_synth_eval(&mut e, "String(getComputedStyle(document.getElementById('o3')).length)"), "56"); // SR1127: four inset columns, 53 (SR1179)
         assert_eq!(font_synth_eval(&mut e, "getComputedStyle(document.getElementById('o3')).item(48)"), "outline-offset");
     }
 
@@ -11612,14 +11612,14 @@ b</div>
     #[test]
     fn box_side_columns_report_width() {
         assert_eq!(crate::css::REPORT_PROPS.len(), crate::css::REPORT_COLS);
-        assert_eq!(crate::css::REPORT_COLS, 53); // SR1103: three border side style columns appended after the nine; SR1104: three border side colour columns, 40; SR1108: five text-decoration / caret columns, 45; SR1124: four outline columns, 49; SR1127: four inset columns, 53
+        assert_eq!(crate::css::REPORT_COLS, 56); // SR1103: three border side style columns appended after the nine; SR1104: three border side colour columns, 40; SR1108: five text-decoration / caret columns, 45; SR1124: four outline columns, 49; SR1127: four inset columns, 53 (SR1179)
         assert_eq!(crate::css::REPORT_PROPS[24], "text-decoration-color");
         assert_eq!(
             &crate::css::REPORT_PROPS[25..34], // SR1103: the nine stay at 25..34
             &["margin-right", "margin-bottom", "margin-left", "padding-right", "padding-bottom", "padding-left", "border-right-width", "border-bottom-width", "border-left-width"]
         );
         let mut e = box_side_engine();
-        assert_eq!(font_synth_eval(&mut e, "String(getComputedStyle(document.getElementById('d')).length)"), "53"); // SR1103; SR1108: five text-decoration / caret columns, 45; SR1124: four outline columns, 49; SR1127: four inset columns, 53
+        assert_eq!(font_synth_eval(&mut e, "String(getComputedStyle(document.getElementById('d')).length)"), "56"); // SR1103; SR1108: five text-decoration / caret columns, 45; SR1124: four outline columns, 49; SR1127: four inset columns, 53 (SR1179)
         assert_eq!(font_synth_eval(&mut e, "getComputedStyle(document.getElementById('d')).item(33)"), "border-left-width");
     }
 
@@ -11981,11 +11981,11 @@ b</div>
     #[test]
     fn border_side_style_columns_report_width() {
         assert_eq!(crate::css::REPORT_PROPS.len(), crate::css::REPORT_COLS);
-        assert_eq!(crate::css::REPORT_COLS, 53); // SR1104: three border side colour columns, 40; SR1108: five text-decoration / caret columns, 45; SR1124: four outline columns, 49; SR1127: four inset columns, 53
+        assert_eq!(crate::css::REPORT_COLS, 56); // SR1104: three border side colour columns, 40; SR1108: five text-decoration / caret columns, 45; SR1124: four outline columns, 49; SR1127: four inset columns, 53 (SR1179)
         assert_eq!(crate::css::REPORT_PROPS[15], "border-top-style");
         assert_eq!(&crate::css::REPORT_PROPS[34..37], &["border-right-style", "border-bottom-style", "border-left-style"]); // SR1104: the three colour columns follow at 37..40
         let mut e = border_side_style_engine();
-        assert_eq!(font_synth_eval(&mut e, "String(getComputedStyle(document.getElementById('dd')).length)"), "53"); // SR1108: five text-decoration / caret columns, 45; SR1124: four outline columns, 49; SR1127: four inset columns, 53
+        assert_eq!(font_synth_eval(&mut e, "String(getComputedStyle(document.getElementById('dd')).length)"), "56"); // SR1108: five text-decoration / caret columns, 45; SR1124: four outline columns, 49; SR1127: four inset columns, 53 (SR1179)
         assert_eq!(font_synth_eval(&mut e, "getComputedStyle(document.getElementById('dd')).item(36)"), "border-left-style");
     }
 
@@ -12039,12 +12039,12 @@ b</div>
     #[test]
     fn border_side_color_columns_layout() {
         assert_eq!(crate::css::REPORT_PROPS.len(), crate::css::REPORT_COLS);
-        assert_eq!(crate::css::REPORT_COLS, 53); // SR1108: five text-decoration / caret columns, 45; SR1124: four outline columns, 49; SR1127: four inset columns, 53
+        assert_eq!(crate::css::REPORT_COLS, 56); // SR1108: five text-decoration / caret columns, 45; SR1124: four outline columns, 49; SR1127: four inset columns, 53 (SR1179)
         assert_eq!(crate::css::REPORT_PROPS[16], "border-left-color");
         assert_eq!(&crate::css::REPORT_PROPS[34..37], &["border-right-style", "border-bottom-style", "border-left-style"]);
         assert_eq!(&crate::css::REPORT_PROPS[37..40], &["border-top-color", "border-right-color", "border-bottom-color"]); // SR1108: five text-decoration / caret columns, 45
         let mut e = border_side_color_columns_engine();
-        assert_eq!(font_synth_eval(&mut e, "String(getComputedStyle(document.getElementById('nc')).length)"), "53"); // SR1108: five text-decoration / caret columns, 45; SR1124: four outline columns, 49; SR1127: four inset columns, 53
+        assert_eq!(font_synth_eval(&mut e, "String(getComputedStyle(document.getElementById('nc')).length)"), "56"); // SR1108: five text-decoration / caret columns, 45; SR1124: four outline columns, 49; SR1127: four inset columns, 53 (SR1179)
         assert_eq!(font_synth_eval(&mut e, "getComputedStyle(document.getElementById('nc')).item(39)"), "border-bottom-color");
     }
 
@@ -12104,14 +12104,14 @@ b</div>
     #[test]
     fn text_decoration_columns_layout() {
         assert_eq!(crate::css::REPORT_PROPS.len(), crate::css::REPORT_COLS);
-        assert_eq!(crate::css::REPORT_COLS, 53); // SR1124: four outline columns, 49; SR1127: four inset columns, 53
+        assert_eq!(crate::css::REPORT_COLS, 56); // SR1124: four outline columns, 49; SR1127: four inset columns, 53 (SR1179)
         assert_eq!(&crate::css::REPORT_PROPS[37..40], &["border-top-color", "border-right-color", "border-bottom-color"]);
         assert_eq!(
             &crate::css::REPORT_PROPS[40..45], // SR1124: four outline columns follow at 45..49
             &["text-decoration-style", "text-decoration-thickness", "text-underline-offset", "text-underline-position", "caret-color"]
         );
         let mut e = text_decoration_columns_engine();
-        assert_eq!(font_synth_eval(&mut e, "String(getComputedStyle(document.getElementById('pd')).length)"), "53"); // SR1124: four outline columns, 49; SR1127: four inset columns, 53
+        assert_eq!(font_synth_eval(&mut e, "String(getComputedStyle(document.getElementById('pd')).length)"), "56"); // SR1124: four outline columns, 49; SR1127: four inset columns, 53 (SR1179)
         assert_eq!(font_synth_eval(&mut e, "getComputedStyle(document.getElementById('pd')).item(44)"), "caret-color");
     }
 
@@ -12277,7 +12277,7 @@ b</div>
         assert_eq!(font_shorthand_cs(&mut e, "ta", "borderTopColor"), "rgba(255, 0, 0, 0.5)", "#ta: 128/255");
         assert_eq!(font_shorthand_cs(&mut e, "nb", "backgroundColor"), "rgba(0, 0, 0, 0)", "#nb backgroundColor");
         assert_eq!(font_shorthand_cs(&mut e, "nb", "borderTopColor"), "rgb(0, 0, 0)", "#nb: opaque stays rgb");
-        assert_eq!(font_synth_eval(&mut e, "String(getComputedStyle(document.getElementById('nb')).length)"), "53"); // SR1124: four outline columns, 49; SR1127: four inset columns, 53
+        assert_eq!(font_synth_eval(&mut e, "String(getComputedStyle(document.getElementById('nb')).length)"), "56"); // SR1124: four outline columns, 49; SR1127: four inset columns, 53 (SR1179)
     }
 
     // ---- AETHERCSSOMINSETFONTRELATIVE (LEDGER SR1133): a font-relative inset reads its px at the element's font, not the cascade's 16px basis (named tail block) ----
@@ -15219,14 +15219,14 @@ hello!</pre>
     }
 
     /// AETHERSCROLLEVENTPANELROADS (SR1197): a script `p.scrollTop = 200` is applied by the next frame and fires ONE `scroll`
-    /// at `#p` at the frame after (scroll_frame runs after the flush: deterministic, the next frame), reading 200, and none
+    /// at `#p` in that same frame (SR1215: scroll_frame runs before the flush), reading 200, and none
     /// at the document or the Window (armed: 0 events before SR1197). Writing the same value again fires nothing.
     #[test]
     fn scroll_event_panel_roads_scroll_top_fires_once() {
         let mut e = scroll_event_wheel_engine();
         scroll_event_wheel_eval(&mut e, "p.scrollTop = 200; ''");
         scroll_event_wheel_frame(&mut e);
-        assert_eq!(scroll_event_wheel_eval(&mut e, "String(p.scrollTop) + '|' + pn"), "200|0", "the frame applied the request; the event is the next frame's");
+        assert_eq!(scroll_event_wheel_eval(&mut e, "String(p.scrollTop) + '|' + pn"), "200|1", "the frame applied the request and fired its event"); // SR1215: was "200|0" (the event was the next frame's)
         scroll_event_wheel_frame(&mut e);
         assert_eq!(scroll_event_wheel_eval(&mut e, "pn + '|' + pt"), "1|200", "armed: one scroll at the panel, reading its new scrollTop");
         assert_eq!(scroll_event_wheel_eval(&mut e, "w + '|' + d"), "0|0", "an element's scroll reaches neither the document nor the Window");
@@ -15287,7 +15287,7 @@ hello!</pre>
     }
 
     /// AETHERSCROLLEVENTPANELROADS (SR1197): a smooth `scrollTo({top: 400, behavior: 'smooth'})` fires one `scroll` per
-    /// frame whose step moved the panel (each at the next frame's flush) and none after it lands. The flight steps by the
+    /// frame whose step moved the panel (each at that frame's flush, SR1215) and none after it lands. The flight steps by the
     /// wall clock, so the step count is a range (>= 2), and the event count equals it.
     #[test]
     fn scroll_event_panel_roads_smooth_flight() {
@@ -15436,16 +15436,16 @@ hello!</pre>
         assert!(!log.contains("ws") && !log.contains("de") && !log.contains("we"), "nothing at the document: {log}");
     }
 
-    /// AETHERSCROLLENDEVENT (SR1201): `p.scrollTop = 200`: applied at frame 1, `scroll` at frame 2, `scrollend` at `#p`
-    /// at frame 3 (it does not bubble: none at the document or the Window); none later.
+    /// AETHERSCROLLENDEVENT (SR1201): `p.scrollTop = 200`: applied and `scroll` at frame 1 (SR1215), `scrollend` at `#p`
+    /// at frame 2 (it does not bubble: none at the document or the Window); none later.
     #[test]
     fn scrollend_event_panel_scroll_top_targets_element() {
         let mut e = scrollend_event_engine();
         scroll_event_wheel_eval(&mut e, "p.scrollTop = 200; ''");
         scroll_event_wheel_frame(&mut e);
-        assert_eq!(scrollend_event_log(&mut e), "");
+        assert_eq!(scrollend_event_log(&mut e), "ps"); // SR1215: was "" (the scroll was frame 2's)
         scroll_event_wheel_frame(&mut e);
-        assert_eq!(scrollend_event_log(&mut e), "ps");
+        assert_eq!(scrollend_event_log(&mut e), "ps,pe"); // SR1215: was "ps" (the scrollend was frame 3's)
         scroll_event_wheel_frame(&mut e);
         assert_eq!(scrollend_event_log(&mut e), "ps,pe", "armed: one scrollend at the panel, none at the document or the Window");
         for _ in 0..3 {
@@ -16062,6 +16062,587 @@ hello!</pre>
         assert_eq!(js_page_eval(&mut e, "String(__n)"), "2", "the observer saw both appends");
         assert_eq!(crate::js::page_swaps(), s0, "a single engine never swaps");
     }
+
+    // ---- AETHERSCROLLEVENTRAFTIMING (LEDGER SR1215): the frame's scroll steps fire before its rAF callbacks, one rAF pass and the observer updates per tick (named tail block) ----
+
+    /// AETHERSCROLLEVENTRAFTIMING (SR1215): SR1192's fixture with an ordered `log`.
+    fn scroll_event_raf_timing_engine() -> crate::AetherEngine {
+        let mut e = scroll_event_wheel_engine();
+        scroll_event_wheel_eval(&mut e, "window.log = []; ''");
+        e
+    }
+
+    fn scroll_event_raf_timing_log(e: &mut crate::AetherEngine) -> String {
+        scroll_event_wheel_eval(e, "log.join(',')")
+    }
+
+    /// AETHERSCROLLEVENTRAFTIMING (SR1215): `p.scrollTop = 200` then ONE frame: the `scroll` listener runs in that frame and
+    /// BEFORE the frame's rAF callback, which reads the new scrollTop (armed: before SR1215 the frame logged nothing, the
+    /// scroll came a frame later and the rAF callback never ran in the live frame loop).
+    #[test]
+    fn scroll_event_raf_timing_panel_scroll_top_same_frame() {
+        let mut e = scroll_event_raf_timing_engine();
+        scroll_event_wheel_eval(
+            &mut e,
+            "p.addEventListener('scroll', function () { log.push('s' + p.scrollTop); });\
+             p.scrollTop = 200; requestAnimationFrame(function () { log.push('r' + p.scrollTop); }); ''",
+        );
+        scroll_event_wheel_frame(&mut e);
+        assert_eq!(scroll_event_raf_timing_log(&mut e), "s200,r200", "armed: scroll then rAF in the same frame, rAF reads the new offset");
+        scroll_event_wheel_frame(&mut e);
+        assert_eq!(scroll_event_raf_timing_log(&mut e), "s200,r200", "an idle frame adds nothing");
+    }
+
+    /// AETHERSCROLLEVENTRAFTIMING (SR1215): a self-rescheduling rAF loop advances exactly once per tick (one pass per frame:
+    /// a callback that re-registers runs next tick).
+    #[test]
+    fn scroll_event_raf_timing_one_pass_per_tick() {
+        let mut e = scroll_event_raf_timing_engine();
+        scroll_event_wheel_eval(&mut e, "window.n = 0; (function loop() { requestAnimationFrame(function () { n++; loop(); }); })(); ''");
+        for i in 1..=4 {
+            scroll_event_wheel_frame(&mut e);
+            assert_eq!(scroll_event_wheel_eval(&mut e, "String(n)"), i.to_string(), "armed: one rAF pass per tick");
+        }
+    }
+
+    /// AETHERSCROLLEVENTRAFTIMING (SR1215): a smooth flight on `#p` with a rAF loop: every frame logs exactly one `r`, and
+    /// every frame whose step moved the panel logs `s,r` (the scroll before the rAF callback of the same frame).
+    #[test]
+    fn scroll_event_raf_timing_smooth_flight_s_then_r() {
+        let mut e = scroll_event_raf_timing_engine();
+        let pid = scroll_event_panel_roads_id(&e);
+        scroll_event_wheel_eval(
+            &mut e,
+            "p.addEventListener('scroll', function () { log.push('s'); });\
+             (function loop() { requestAnimationFrame(function () { log.push('r'); loop(); }); })();\
+             p.scrollTo({top: 400, behavior: 'smooth'}); ''",
+        );
+        let mut moves = 0;
+        let mut landed = false;
+        for _ in 0..200 {
+            scroll_event_wheel_eval(&mut e, "log = []; ''");
+            let before = crate::layout::element_scroll_offset(pid);
+            scroll_event_wheel_frame(&mut e);
+            let after = crate::layout::element_scroll_offset(pid);
+            let frame = scroll_event_raf_timing_log(&mut e);
+            if after != before {
+                moves += 1;
+                assert_eq!(frame, "s,r", "armed: a moved frame fires its scroll before its rAF callback");
+            } else {
+                assert_eq!(frame, "r", "a frame that did not move: the rAF callback only");
+            }
+            if after.1 == 400.0 {
+                landed = true;
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(landed, "the flight landed at 400");
+        assert!(moves >= 2, "a flight, not a jump: {moves} moved frames");
+    }
+
+    /// AETHERSCROLLEVENTRAFTIMING (SR1215): a scroll requested inside a rAF callback is not applied in that frame: it fires
+    /// at the next frame's flush (no in-frame recursion).
+    #[test]
+    fn scroll_event_raf_timing_scroll_in_raf_next_frame() {
+        let mut e = scroll_event_raf_timing_engine();
+        scroll_event_wheel_eval(
+            &mut e,
+            "p.addEventListener('scroll', function () { log.push('s' + p.scrollTop); });\
+             requestAnimationFrame(function () { log.push('r'); p.scrollTop = 300; }); ''",
+        );
+        scroll_event_wheel_frame(&mut e);
+        assert_eq!(scroll_event_raf_timing_log(&mut e), "r", "the rAF callback's scroll waits for the next frame");
+        scroll_event_wheel_frame(&mut e);
+        assert_eq!(scroll_event_raf_timing_log(&mut e), "r,s300", "fired at the next frame's flush");
+    }
+
+    /// AETHERSCROLLEVENTRAFTIMING (SR1215): a wheel over the page then a frame: `scroll` then the rAF callback; the
+    /// handler's own `scrollTo(0, 100)` applies at the next frame (SR1192's rule kept) and fires there.
+    #[test]
+    fn scroll_event_raf_timing_wheel_order_and_handler_next_frame() {
+        let mut e = scroll_event_raf_timing_engine();
+        scroll_event_wheel_eval(
+            &mut e,
+            "window.k = 0; window.onscroll = function () { k++; log.push('s' + scrollY); if (k === 1) { scrollTo(0, 100); } };\
+             requestAnimationFrame(function () { log.push('r'); }); ''",
+        );
+        scroll_event_wheel_at(&mut e, 10.0, 280.0, 0.0, 250.0);
+        scroll_event_wheel_frame(&mut e);
+        assert_eq!(scroll_event_raf_timing_log(&mut e), "s250,r", "armed: the wheel's scroll before the frame's rAF callback");
+        assert_eq!(e.scroll_y, 250.0, "the handler's request waits for the next frame");
+        scroll_event_wheel_frame(&mut e);
+        assert_eq!(e.scroll_y, 100.0);
+        assert_eq!(scroll_event_raf_timing_log(&mut e), "s250,r,s100", "the handler's scroll fired at the next frame");
+    }
+
+    /// AETHERSCROLLEVENTRAFTIMING (SR1215): a script page `scrollTo(0, 300)` then a frame: `scroll` (reading 300) then the
+    /// rAF callback (reading 300).
+    #[test]
+    fn scroll_event_raf_timing_script_page_order() {
+        let mut e = scroll_event_raf_timing_engine();
+        scroll_event_wheel_eval(
+            &mut e,
+            "window.onscroll = function () { log.push('s' + scrollY); };\
+             scrollTo(0, 300); requestAnimationFrame(function () { log.push('r' + scrollY); }); ''",
+        );
+        scroll_event_wheel_frame(&mut e);
+        assert_eq!(e.scroll_y, 300.0);
+        assert_eq!(scroll_event_raf_timing_log(&mut e), "s300,r300", "armed: the page scroll before the frame's rAF callback");
+    }
+
+    /// AETHERSCROLLEVENTRAFTIMING (SR1215): a rAF callback's DOM write is laid out in the same tick (the frame paints it):
+    /// `#p` set to 100px tall has a 100px box in the engine's tree right after the tick.
+    #[test]
+    fn scroll_event_raf_timing_raf_dom_write_lays_out() {
+        let mut e = scroll_event_raf_timing_engine();
+        let pid = scroll_event_panel_roads_id(&e);
+        scroll_event_wheel_eval(&mut e, "requestAnimationFrame(function () { p.style.height = '100px'; }); ''");
+        e.tick();
+        let tree = e.layout_tree.as_ref().unwrap();
+        let tid = tree.node_map.iter().find(|(_, n)| n.id() == pid && n.is_element()).map(|(t, _)| *t).expect("#p has a box");
+        assert_eq!(tree.taffy.layout(tid).unwrap().size.height, 100.0, "armed: the rAF write is laid out in its frame");
+    }
+
+    /// AETHERSCROLLEVENTRAFTIMING (SR1215): an IntersectionObserver on an element below the fold, with only tick +
+    /// render_frame driving: the first frames report it not intersecting, a wheel that brings it into view reports it
+    /// intersecting (armed: before SR1215 the observers never updated in the live frame loop, so the callback never ran).
+    #[test]
+    fn scroll_event_raf_timing_intersection_observer_after_wheel() {
+        let mut e = crate::AetherEngine::new();
+        e.handle_event(crate::api::events::Event::Resize(400, 300));
+        e.load_html(
+            "https://example.com/",
+            r#"<!doctype html><html><body style="margin:0"><div style="height:1000px"></div><div id="t" style="height:50px"></div><div style="height:1000px"></div></body></html>"#,
+            true,
+        );
+        e.render_frame();
+        scroll_event_wheel_eval(
+            &mut e,
+            "window.io = []; new IntersectionObserver(function (es) { es.forEach(function (x) { io.push(String(x.isIntersecting)); }); })\
+             .observe(document.getElementById('t')); ''",
+        );
+        for _ in 0..3 {
+            scroll_event_wheel_frame(&mut e);
+        }
+        assert_eq!(scroll_event_wheel_eval(&mut e, "io.join(',')"), "false", "armed: the first observation, below the fold");
+        scroll_event_wheel_at(&mut e, 10.0, 150.0, 0.0, 900.0);
+        assert_eq!(e.scroll_y, 900.0, "the wheel scrolled the page");
+        for _ in 0..3 {
+            scroll_event_wheel_frame(&mut e);
+        }
+        assert_eq!(scroll_event_wheel_eval(&mut e, "io.join(',')"), "false,true", "the wheel brought it into view");
+    }
+
+    // ---- AETHERSCROLLSTATERESTYLEONPANELSCROLL (LEDGER SR1166): a scroll that moves a scroll-state bit restyles on the next frame (named tail block) ----
+
+    /// AETHERSCROLLSTATERESTYLEONPANELSCROLL (SR1166): SR1152's 400x300 page with a 200px `overflow: auto` panel `#p` at y 50:
+    /// `sheet` in a body `<style>`, `inner` in the panel, then ONE frame (`tick`: the engine records the load's layout).
+    fn scroll_state_panel_scroll_engine(sheet: &str, panel: &str, inner: &str) -> crate::AetherEngine {
+        let mut e = sticky_nested_scroller_engine(&format!(r#"<style>{sheet}</style><div style="height:50px"></div>"#), panel, inner);
+        e.tick();
+        e.render_frame();
+        e
+    }
+
+    /// AETHERSCROLLSTATERESTYLEONPANELSCROLL (SR1166): the sticky scroll-state header `#h` at panel y 30 (stuck from panel
+    /// offset 31 on) whose `#s` turns red under `scroll-state(stuck: top)`; `#h` has no height of its own.
+    fn scroll_state_panel_scroll_stuck() -> crate::AetherEngine {
+        scroll_state_panel_scroll_engine(
+            "@container scroll-state(stuck: top) { .h > span { color: rgb(255, 0, 0); background-color: rgb(255, 0, 0) } }",
+            "overflow:auto;height:200px",
+            r#"<div style="height:30px"></div><div class="h" id="h" style="position:sticky;top:0;container-type:scroll-state"><span id="s" style="display:block;height:20px"></span></div><div style="height:1000px"></div>"#,
+        )
+    }
+
+    /// AETHERSCROLLSTATERESTYLEONPANELSCROLL (SR1166): the layout id of the element `id`.
+    fn scroll_state_panel_scroll_tid(e: &crate::AetherEngine, id: &str) -> taffy::prelude::NodeId {
+        let t = e.layout_tree.as_ref().expect("laid out");
+        t.node_map.iter().find(|(_, n)| layout_core::DomNode::attr(*n, "id").as_deref() == Some(id)).map(|(k, _)| *k).expect("the element has a box")
+    }
+
+    /// AETHERSCROLLSTATERESTYLEONPANELSCROLL (SR1166): `id`'s specified colour on the engine's OWN tree (what the next frame
+    /// paints; no script flush re-cascades it).
+    fn scroll_state_panel_scroll_color(e: &crate::AetherEngine, id: &str) -> Option<(u8, u8, u8)> {
+        let tid = scroll_state_panel_scroll_tid(e, id);
+        e.layout_tree.as_ref().and_then(|t| t.paint_map.get(&tid)).and_then(|p| p.color)
+    }
+
+    /// AETHERSCROLLSTATERESTYLEONPANELSCROLL (SR1166): a wheel of `dy` with the pointer at viewport (`x`, `y`), no frame.
+    fn scroll_state_panel_scroll_wheel(e: &mut crate::AetherEngine, x: f64, y: f64, dy: f64) {
+        e.handle_event(crate::api::events::Event::MouseMove(x, y));
+        e.handle_event(crate::api::events::Event::Scroll(0.0, dy));
+    }
+
+    /// AETHERSCROLLSTATERESTYLEONPANELSCROLL (SR1166): the panel wheeled 100, then ONE frame and no other event: `#s` is red
+    /// (armed: before SR1166 the query was asked again only at an unrelated relayout).
+    #[test]
+    fn scroll_state_panel_scroll_wheel_sticks_red() {
+        let mut e = scroll_state_panel_scroll_stuck();
+        assert_eq!(scroll_state_panel_scroll_color(&e, "s"), None, "unscrolled: not stuck");
+        scroll_state_panel_scroll_wheel(&mut e, 10.0, 100.0, 100.0);
+        e.tick();
+        e.render_frame();
+        assert_eq!(e.scroll_y, 0.0, "the panel took the wheel");
+        assert_eq!(scroll_state_panel_scroll_color(&e, "s"), Some((255, 0, 0)), "stuck: top restyled on the next frame (armed)");
+    }
+
+    /// AETHERSCROLLSTATERESTYLEONPANELSCROLL (SR1166): wheeled 100 then back to 0: `#s` is not red again (armed: the stuck
+    /// style stayed until an unrelated relayout).
+    #[test]
+    fn scroll_state_panel_scroll_wheel_back_unsticks() {
+        let mut e = scroll_state_panel_scroll_stuck();
+        scroll_state_panel_scroll_wheel(&mut e, 10.0, 100.0, 100.0);
+        e.tick();
+        e.render_frame();
+        assert_eq!(scroll_state_panel_scroll_color(&e, "s"), Some((255, 0, 0)));
+        scroll_state_panel_scroll_wheel(&mut e, 10.0, 100.0, -100.0);
+        e.tick();
+        e.render_frame();
+        assert_eq!(scroll_state_panel_scroll_color(&e, "s"), None, "back at 0: not stuck (armed)");
+    }
+
+    /// AETHERSCROLLSTATERESTYLEONPANELSCROLL (SR1166): `p.scrollTop = 100` from script (queued, applied by the frame's
+    /// `scroll_frame`): the same frame restyles `#s` red (armed).
+    #[test]
+    fn scroll_state_panel_scroll_js_scrolltop_red() {
+        let mut e = scroll_state_panel_scroll_stuck();
+        assert_eq!(font_synth_eval(&mut e, "String(document.getElementById('p').scrollTop = 100)"), "100");
+        e.tick();
+        e.render_frame();
+        let tree = e.layout_tree.as_ref().expect("laid out");
+        assert_eq!(layout_core::scroll::offset(tree, scroll_state_panel_scroll_tid(&e, "p")), (0.0, 100.0), "the script scrolled the panel");
+        assert_eq!(scroll_state_panel_scroll_color(&e, "s"), Some((255, 0, 0)), "stuck: top restyled (armed)");
+    }
+
+    /// AETHERSCROLLSTATERESTYLEONPANELSCROLL (SR1166): the flip costs exactly ONE relayout, and a further wheel that moves no
+    /// scroll-state bit (still stuck) costs none (`layout_epoch` counts the layout passes).
+    #[test]
+    fn scroll_state_panel_scroll_no_bit_no_relayout() {
+        let mut e = scroll_state_panel_scroll_stuck();
+        let e0 = e.layout_epoch;
+        scroll_state_panel_scroll_wheel(&mut e, 10.0, 100.0, 100.0);
+        e.tick();
+        e.render_frame();
+        assert_eq!(e.layout_epoch, e0 + 1, "the flip relayouts once");
+        scroll_state_panel_scroll_wheel(&mut e, 10.0, 100.0, 50.0);
+        e.tick();
+        e.render_frame();
+        assert_eq!(e.layout_epoch, e0 + 1, "still stuck: no relayout");
+        assert_eq!(scroll_state_panel_scroll_color(&e, "s"), Some((255, 0, 0)));
+    }
+
+    /// AETHERSCROLLSTATERESTYLEONPANELSCROLL (SR1166): the flip's relayout keeps every offset (the page scrolled 10, the panel
+    /// 100) and its frame paints the restyled content: `#s` red at the panel's top (viewport y 40) and the frame byte-equal
+    /// to a fresh full repaint (no blit over the restyle).
+    #[test]
+    fn scroll_state_panel_scroll_keeps_offsets_full_repaint() {
+        let mut e = scroll_state_panel_scroll_stuck();
+        scroll_state_panel_scroll_wheel(&mut e, 10.0, 280.0, 10.0);
+        assert_eq!(e.scroll_y, 10.0, "the page took the wheel below the panel");
+        scroll_state_panel_scroll_wheel(&mut e, 10.0, 100.0, 100.0);
+        e.render_frame();
+        e.tick();
+        e.render_frame();
+        let p = scroll_state_panel_scroll_tid(&e, "p");
+        assert_eq!(e.scroll_y, 10.0, "the page offset survives the flip's relayout");
+        assert_eq!(layout_core::scroll::offset(e.layout_tree.as_ref().expect("laid out"), p), (0.0, 100.0), "the panel offset survives it");
+        assert_eq!(imgalt_px(&e, 10, 45), STICKY_NESTED_RED, "#s painted red, stuck at the panel's top");
+        let frame = e.surface().to_vec();
+        e.damage_rects.push((0, 0, e.width, e.height));
+        e.needs_repaint = true;
+        e.render_frame();
+        assert!(frame == e.surface(), "the flip's frame equals a fresh full repaint");
+    }
+
+    /// AETHERSCROLLSTATERESTYLEONPANELSCROLL (SR1166): the PANEL is the scroll-state container: `.q` is blue under
+    /// `scroll-state(scrollable: bottom)` until the panel is wheeled to its end (armed: it stayed blue).
+    #[test]
+    fn scroll_state_panel_scroll_scrollable_bottom_flips() {
+        let mut e = scroll_state_panel_scroll_engine(
+            "@container scroll-state(scrollable: bottom) { .q { color: rgb(0, 0, 255) } }",
+            "overflow:auto;height:200px;container-type:scroll-state",
+            r#"<div class="q" id="q" style="height:10px"></div><div style="height:1000px"></div>"#,
+        );
+        assert_eq!(scroll_state_panel_scroll_color(&e, "q"), Some((0, 0, 255)), "the panel can scroll down");
+        scroll_state_panel_scroll_wheel(&mut e, 10.0, 100.0, 2000.0);
+        e.tick();
+        e.render_frame();
+        assert_eq!(scroll_state_panel_scroll_color(&e, "q"), None, "at its end: not scrollable: bottom (armed)");
+    }
+
+    /// AETHERSCROLLSTATERESTYLEONPANELSCROLL (SR1166): a sticky scroll-state header in the PAGE (no panel): a page wheel of
+    /// 400 restyles `#s` red on the next frame (armed: the page road restyled no scroll-state query either).
+    #[test]
+    fn scroll_state_panel_scroll_page_wheel_flips() {
+        let html = r#"<!doctype html><html><body style="margin:0"><style>@container scroll-state(stuck: top) { .h > span { color: rgb(255, 0, 0) } }</style><div style="height:100px"></div><div class="h" id="h" style="position:sticky;top:0;container-type:scroll-state"><span id="s" style="display:block;height:20px"></span></div><div style="height:2000px"></div></body></html>"#;
+        let mut e = crate::AetherEngine::new();
+        e.handle_event(crate::api::events::Event::Resize(400, 300));
+        e.load_html("https://example.com/", html, true);
+        e.tick();
+        e.render_frame();
+        assert_eq!(scroll_state_panel_scroll_color(&e, "s"), None, "unscrolled: not stuck");
+        scroll_state_panel_scroll_wheel(&mut e, 10.0, 10.0, 400.0);
+        e.tick();
+        e.render_frame();
+        assert_eq!(e.scroll_y, 400.0, "the page scrolled");
+        assert_eq!(scroll_state_panel_scroll_color(&e, "s"), Some((255, 0, 0)), "stuck: top restyled (armed)");
+    }
+
+    /// AETHERSCROLLSTATERESTYLEONPANELSCROLL (SR1166): a self-defeating style — stuck hides `#s`, whose 1000px is what lets
+    /// the panel scroll, so the relayout clamps the panel to 0 and `#h` unsticks: ONE relayout on the frame that flips, none
+    /// after (the record is the settled round-2 layout), never a recursion.
+    #[test]
+    fn scroll_state_panel_scroll_self_defeating_one_relayout() {
+        let mut e = scroll_state_panel_scroll_engine(
+            "@container scroll-state(stuck: top) { .h > span { display: none } }",
+            "overflow:auto;height:200px",
+            r#"<div style="height:30px"></div><div class="h" id="h" style="position:sticky;top:0;container-type:scroll-state"><span id="s" style="display:block;height:1000px"></span></div><div style="height:150px"></div>"#,
+        );
+        scroll_state_panel_scroll_wheel(&mut e, 10.0, 100.0, 100.0);
+        let mut steps = Vec::new();
+        for _ in 0..3 {
+            let before = e.layout_epoch;
+            e.tick();
+            e.render_frame();
+            steps.push(e.layout_epoch - before);
+        }
+        assert_eq!(steps, vec![1, 0, 0], "one relayout on the flip, then settled");
+    }
+
+    // ---- AETHERCSSOMCSSSUPPORTS (LEDGER SR1170): CSS.supports and CSS.escape over the one @supports oracle (named tail block) ----
+    fn css_supports_engine() -> crate::AetherEngine {
+        let html = r#"<!doctype html><html><head><style>
+            #c { width: 10px; height: 10px }
+            @supports (--x: y) { #c { width: 50px } }
+        </style></head><body style="margin:0"><div id="c"></div></body></html>"#;
+        let mut e = crate::AetherEngine::new();
+        e.handle_event(crate::api::events::Event::Resize(400, 300));
+        e.load_html("https://example.com/", html, true);
+        e.render_frame();
+        e
+    }
+
+    fn css_supports_eval(e: &mut crate::AetherEngine, expr: &str) -> String {
+        e.js_engine.as_mut().unwrap().eval_string(expr).unwrap_or_else(|m| format!("threw: {m}"))
+    }
+
+    /// AETHERCSSOMCSSSUPPORTS (SR1170): both operations exist on `CSS` (before SR1170: `undefined`, so a
+    /// feature-detecting script threw a TypeError on its first line).
+    #[test]
+    fn css_supports_typeof() {
+        let mut e = css_supports_engine();
+        assert_eq!(css_supports_eval(&mut e, "typeof CSS.supports"), "function");
+        assert_eq!(css_supports_eval(&mut e, "typeof CSS.escape"), "function");
+    }
+
+    /// AETHERCSSOMCSSSUPPORTS (SR1170): `CSS.supports(property, value)` answers what `@supports (property: value)` answers.
+    /// `display: grid` is false and does not throw (armed: before SR1170 a TypeError): the one oracle drops it (SR1048
+    /// `supports_value_dropped_false`; Chromium true, Aether lays out no grid).
+    #[test]
+    fn css_supports_two_arg() {
+        let mut e = css_supports_engine();
+        for (p, v, want) in [
+            ("display", "grid", "false"),
+            ("display", "flex", "true"),
+            ("display", "bogus", "false"),
+            ("text-align-last", "justify", "true"),
+            ("--x", "anything", "true"),
+            ("color", "red !important", "false"),
+            ("color", "red", "true"),
+        ] {
+            assert_eq!(css_supports_eval(&mut e, &format!("String(CSS.supports('{p}', '{v}'))")), want, "CSS.supports('{p}', '{v}')");
+        }
+    }
+
+    /// AETHERCSSOMCSSSUPPORTS (SR1170): `CSS.supports(conditionText)`: a `<supports-condition>`, else the text wrapped in
+    /// parentheses (a bare declaration); `selector(:has(a))` is true (css_core parses `:has`), a nested `:has` false; an
+    /// unparsable text is false, never a throw.
+    #[test]
+    fn css_supports_condition() {
+        let mut e = css_supports_engine();
+        for (t, want) in [
+            ("(display: flex) and (not (display: bogus))", "true"),
+            ("display: flex", "true"),
+            ("display", "false"),
+            ("selector(:has(a))", "true"),
+            ("selector(:has(:has(a)))", "false"),
+            ("(--x: y)", "true"),
+            ("(display: flex) and", "false"),
+            (")(", "false"),
+        ] {
+            assert_eq!(css_supports_eval(&mut e, &format!("String(CSS.supports('{t}'))")), want, "CSS.supports('{t}')");
+        }
+    }
+
+    /// AETHERCSSOMCSSSUPPORTS (SR1170): ToString on the arguments (no throw for a non-string); no argument is the IDL arity
+    /// TypeError.
+    #[test]
+    fn css_supports_no_throw() {
+        let mut e = css_supports_engine();
+        assert_eq!(css_supports_eval(&mut e, "String(CSS.supports(1, 2))"), "false");
+        assert_eq!(css_supports_eval(&mut e, "try { CSS.supports(); 'none' } catch (x) { x.name }"), "TypeError");
+    }
+
+    /// AETHERCSSOMCSSSUPPORTS (SR1170): the cascade reads the same oracle: `@supports (--x: y)` now applies (before SR1170
+    /// the custom property was not in the support set and #c stayed 10px).
+    #[test]
+    fn css_supports_custom_property_at_rule() {
+        let mut e = css_supports_engine();
+        assert_eq!(css_supports_eval(&mut e, "String(document.getElementById('c').offsetWidth)"), "50");
+    }
+
+    /// AETHERCSSOMCSSSUPPORTS (SR1170): `CSS.escape` is cssom-1 §2.1 serialize an identifier.
+    #[test]
+    fn css_escape_serializes_identifier() {
+        let mut e = css_supports_engine();
+        assert_eq!(css_supports_eval(&mut e, r#"String(CSS.escape("a b#1") === "a\\ b\\#1")"#), "true");
+        assert_eq!(css_supports_eval(&mut e, r#"String(CSS.escape("1a") === "\\31 a")"#), "true");
+        assert_eq!(css_supports_eval(&mut e, r#"String(CSS.escape("-1") === "-\\31 ")"#), "true");
+        assert_eq!(css_supports_eval(&mut e, r#"String(CSS.escape("-") === "\\-")"#), "true");
+        assert_eq!(css_supports_eval(&mut e, r#"String(CSS.escape("_a-bé"))"#), "_a-b\u{e9}");
+    }
+
+    /// AETHERCSSOMCSSSUPPORTS (SR1170): the §5.1 unit factories on `CSS` are unchanged.
+    #[test]
+    fn css_supports_units_pin() {
+        let mut e = css_supports_engine();
+        assert_eq!(css_supports_eval(&mut e, "CSS.px(3).toString()"), "3px");
+        assert_eq!(css_supports_eval(&mut e, "CSS.percent(50).unit"), "percent");
+    }
+
+    // ---- AETHERDIRPSEUDOAUTO (LEDGER SR1176): `:dir()` matches dir=auto by its first strong character (named tail block) ----
+
+    /// AETHERDIRPSEUDOAUTO (SR1176): `.t:dir(rtl)` reads red, `.l:dir(ltr)` blue; dir=auto paragraphs with Hebrew-first,
+    /// Latin-first and neutral text, a child of the auto-rtl paragraph, bdi content, explicit dir pins.
+    fn dir_pseudo_auto_engine() -> crate::AetherEngine {
+        let html = r#"<!doctype html><html><head><style>
+            .t:dir(rtl) { color: red }
+            .l:dir(ltr) { color: blue }
+        </style></head><body>
+            <p id="he" dir="auto" class="t">שלום <span id="kid" class="t">abc</span></p>
+            <p id="la" dir="auto" class="t l">abc ש</p>
+            <div dir="rtl"><p id="nr" dir="auto" class="t">123 !</p></div>
+            <p id="nl" dir="auto" class="t l">456</p>
+            <p id="bdi" dir="auto" class="t l"><bdi>שלום</bdi> abc</p>
+            <p id="xr" dir="rtl" class="t">abc</p>
+            <p id="xl" dir="ltr" class="t l">ש</p>
+        </body></html>"#;
+        let mut e = crate::AetherEngine::new();
+        e.handle_event(crate::api::events::Event::Resize(400, 300));
+        e.load_html("https://example.com/", html, true);
+        e.render_frame();
+        e
+    }
+
+    /// AETHERDIRPSEUDOAUTO (SR1176): Hebrew-first dir=auto matches `:dir(rtl)` and its child with no dir inherits it;
+    /// Latin-first matches `:dir(ltr)` (before SR1176 `#he` and `#kid` read black: dir=auto took the root's ltr).
+    #[test]
+    fn dir_pseudo_auto_first_strong() {
+        let mut e = dir_pseudo_auto_engine();
+        assert_eq!(font_shorthand_cs(&mut e, "he", "color"), "rgb(255, 0, 0)", "hebrew-first dir=auto is rtl");
+        assert_eq!(font_shorthand_cs(&mut e, "kid", "color"), "rgb(255, 0, 0)", "a child of the auto-rtl p inherits rtl");
+        assert_eq!(font_shorthand_cs(&mut e, "la", "color"), "rgb(0, 0, 255)", "latin-first dir=auto is ltr");
+    }
+
+    /// AETHERDIRPSEUDOAUTO (SR1176): neutral-only text takes the parent's direction; bdi content is skipped.
+    #[test]
+    fn dir_pseudo_auto_neutral_and_bdi() {
+        let mut e = dir_pseudo_auto_engine();
+        assert_eq!(font_shorthand_cs(&mut e, "nr", "color"), "rgb(255, 0, 0)", "neutrals under dir=rtl: rtl");
+        assert_eq!(font_shorthand_cs(&mut e, "nl", "color"), "rgb(0, 0, 255)", "neutrals under the root: ltr");
+        assert_eq!(font_shorthand_cs(&mut e, "bdi", "color"), "rgb(0, 0, 255)", "bdi content skipped: the latin after it decides");
+    }
+
+    /// AETHERDIRPSEUDOAUTO (SR1176): explicit dir=rtl / ltr decide whatever the text (pin).
+    #[test]
+    fn dir_pseudo_auto_explicit_pin() {
+        let mut e = dir_pseudo_auto_engine();
+        assert_eq!(font_shorthand_cs(&mut e, "xr", "color"), "rgb(255, 0, 0)");
+        assert_eq!(font_shorthand_cs(&mut e, "xl", "color"), "rgb(0, 0, 255)");
+    }
+
+    /// AETHERDIRPSEUDOAUTO (SR1176): a text change re-matches on the next frame (`:dir()` makes the invalidation set
+    /// whole: the restyle re-cascades the document).
+    #[test]
+    fn dir_pseudo_auto_text_change_rematches() {
+        let mut e = dir_pseudo_auto_engine();
+        assert_eq!(font_shorthand_cs(&mut e, "he", "color"), "rgb(255, 0, 0)");
+        font_synth_eval(&mut e, "document.getElementById('he').textContent = 'abc'; ''");
+        e.render_frame();
+        assert_eq!(font_shorthand_cs(&mut e, "he", "color"), "rgb(0, 0, 0)", "latin text: ltr, the rtl rule no longer matches");
+    }
+
+    // ---- AETHERCSSOMTEXTJUSTIFYCOLUMN (LEDGER SR1179): getComputedStyle reads the inherited text-justify keyword (named tail block) ----
+
+    fn text_justify_column_engine() -> crate::AetherEngine {
+        let html = r#"<!doctype html><html><body style="margin:0">
+            <p id="j1" style="text-justify:inter-character">a</p>
+            <div id="j2" style="text-justify:inter-word;text-align:center"><p id="j3">b</p><p id="j4" style="text-justify:inherit">c</p><p id="j8" style="display:none">h</p></div>
+            <p id="j5" style="text-justify:distribute">d</p>
+            <p id="j6">e</p>
+            <p id="j7" style="text-justify:none">f</p>
+        </body></html>"#;
+        let mut e = crate::AetherEngine::new();
+        e.handle_event(crate::api::events::Event::Resize(400, 300));
+        e.load_html("https://example.com/", html, true);
+        e.render_frame();
+        e
+    }
+
+    /// AETHERCSSOMTEXTJUSTIFYCOLUMN (SR1179): `text-justify: inter-character` reads back through the camelCase accessor and
+    /// `getPropertyValue` (before SR1179 both read "").
+    #[test]
+    fn text_justify_column_reads_back() {
+        let mut e = text_justify_column_engine();
+        assert_eq!(font_shorthand_cs(&mut e, "j1", "textJustify"), "inter-character");
+        assert_eq!(font_synth_eval(&mut e, "getComputedStyle(document.getElementById('j1')).getPropertyValue('text-justify')"), "inter-character");
+    }
+
+    /// AETHERCSSOMTEXTJUSTIFYCOLUMN (SR1179): text-justify inherits: an undeclared child and an explicit `inherit` both read
+    /// the parent's `inter-word`; a `display: none` child (no box) reads the inherited keyword exactly as text-align
+    /// reads its inherited `center` there.
+    #[test]
+    fn text_justify_column_inherits() {
+        let mut e = text_justify_column_engine();
+        assert_eq!(font_shorthand_cs(&mut e, "j2", "textJustify"), "inter-word");
+        assert_eq!(font_shorthand_cs(&mut e, "j3", "textJustify"), "inter-word");
+        assert_eq!(font_shorthand_cs(&mut e, "j4", "textJustify"), "inter-word");
+        assert_eq!(font_shorthand_cs(&mut e, "j8", "textAlign"), "center", "the text-align control under display:none");
+        assert_eq!(font_shorthand_cs(&mut e, "j8", "textJustify"), "inter-word", "display:none reads the inherited keyword as text-align does");
+    }
+
+    /// AETHERCSSOMTEXTJUSTIFYCOLUMN (SR1179): the legacy `distribute` computes to `inter-character` (Chromium).
+    #[test]
+    fn text_justify_column_distribute() {
+        let mut e = text_justify_column_engine();
+        assert_eq!(font_shorthand_cs(&mut e, "j5", "textJustify"), "inter-character");
+    }
+
+    /// AETHERCSSOMTEXTJUSTIFYCOLUMN (SR1179): an undeclared element reads the initial `auto`.
+    #[test]
+    fn text_justify_column_unset_auto() {
+        let mut e = text_justify_column_engine();
+        assert_eq!(font_shorthand_cs(&mut e, "j6", "textJustify"), "auto");
+    }
+
+    /// AETHERCSSOMTEXTJUSTIFYCOLUMN (SR1179): `text-justify: none` reads `none`.
+    #[test]
+    fn text_justify_column_none() {
+        let mut e = text_justify_column_engine();
+        assert_eq!(font_shorthand_cs(&mut e, "j7", "textJustify"), "none");
+    }
+
+    /// AETHERCSSOMTEXTJUSTIFYCOLUMN (SR1179): the column is appended last at 53, after SR1127's four inset columns.
+    #[test]
+    fn text_justify_column_layout() {
+        assert_eq!(crate::css::REPORT_PROPS.len(), crate::css::REPORT_COLS);
+        assert_eq!(crate::css::REPORT_COLS, 56);
+        assert_eq!(crate::css::REPORT_PROPS[53], "text-justify");
+        let mut e = text_justify_column_engine();
+        assert_eq!(font_synth_eval(&mut e, "String(getComputedStyle(document.getElementById('j6')).length)"), "56");
+        assert_eq!(font_synth_eval(&mut e, "getComputedStyle(document.getElementById('j6')).item(53)"), "text-justify");
+    }
 }
 
 // ---- AETHEROUTLINESTICKYHELD (LEDGER SR1174): the outline, the focus ring, the scrollbar press and the wheel chain at the painted place of a box inside a stuck sticky box (named tail block) ----
@@ -16392,5 +16973,178 @@ mod engine_box_of_painted {
         tab_to(&mut e, "fl");
         crate::render::focusring::set_target(None);
         assert_eq!(e.scroll_y, 120.0, "not in view: the flow rect scrolled to the bottom edge");
+    }
+}
+
+// ---- AETHERLOGICALDIRATTR (LEDGER SR1172): css-logical-1 §2 the inline-axis logical sides against the used direction (named tail block) ----
+
+#[cfg(test)]
+mod logical_dir_attr_tests {
+    /// AETHERLOGICALDIRATTR (SR1172): an `<html dir=rtl>` page (no CSS direction anywhere) with logical sides.
+    fn logical_dir_attr_engine() -> crate::AetherEngine {
+        let html = r#"<!doctype html><html dir="rtl"><head><style>
+            .a { padding-inline-start: 20px } .a { padding-right: 5px }
+            .b { padding-right: 5px } .b { padding-inline-start: 20px }
+        </style></head><body style="margin:0">
+            <div id="p" style="padding-inline-start: 20px"><div id="pc">x</div></div>
+            <div id="m" style="margin-inline-start: 30px">y</div>
+            <div id="f" style="padding-inline-start: 20px"><div id="fc">z</div></div>
+            <div id="a" class="a"><div id="ac">a</div></div>
+            <div id="b" class="b"><div id="bc">b</div></div>
+        </body></html>"#;
+        let mut e = crate::AetherEngine::new();
+        e.handle_event(crate::api::events::Event::Resize(400, 300));
+        e.load_html("https://example.com/", html, true);
+        e.render_frame();
+        e
+    }
+
+    /// AETHERLOGICALDIRATTR (SR1172): `#id`'s client rect (left, right).
+    fn lr(e: &mut crate::AetherEngine, id: &str) -> String {
+        let src = format!("(function(){{var r=document.getElementById('{id}').getBoundingClientRect();return r.left+','+r.right;}})()");
+        e.js_engine.as_mut().unwrap().eval_string(&src).unwrap()
+    }
+
+    /// AETHERLOGICALDIRATTR (SR1172): the page's rtl puts padding-inline-start and margin-inline-start on the right
+    /// (before SR1172: `#pc` read 20,400 and `#m` 30,400).
+    #[test]
+    fn logical_dir_attr_page_rtl() {
+        let mut e = logical_dir_attr_engine();
+        assert_eq!(lr(&mut e, "pc"), "0,380", "padding-inline-start pads the right");
+        assert_eq!(lr(&mut e, "m"), "0,370", "margin-inline-start is the right margin");
+    }
+
+    /// AETHERLOGICALDIRATTR (SR1172): the dir attribute flipped by setAttribute: the side flips on the relayout.
+    #[test]
+    fn logical_dir_attr_flip() {
+        let mut e = logical_dir_attr_engine();
+        assert_eq!(lr(&mut e, "fc"), "0,380");
+        e.js_engine.as_mut().unwrap().eval_string("document.getElementById('f').setAttribute('dir', 'ltr')").unwrap();
+        e.render_frame();
+        assert_eq!(lr(&mut e, "fc"), "20,400", "ltr: the left");
+    }
+
+    /// AETHERLOGICALDIRATTR (SR1172): css-logical-1 §4 across rules: on the same physical side the later declaration wins.
+    #[test]
+    fn logical_dir_attr_rule_order() {
+        let mut e = logical_dir_attr_engine();
+        assert_eq!(lr(&mut e, "ac"), "0,395", "logical then physical: padding-right 5px");
+        assert_eq!(lr(&mut e, "bc"), "0,380", "physical then logical: padding-right 20px");
+    }
+}
+
+// ---- AETHERCSSOMGAPCOLUMNS (LEDGER SR1181): row-gap / column-gap report columns; the gap shorthand composes through the covered road (named tail block) ----
+
+#[cfg(test)]
+mod gap_columns_tests {
+    fn gap_engine(body: &str, w: u32, h: u32) -> crate::AetherEngine {
+        let mut e = crate::AetherEngine::new();
+        e.handle_event(crate::api::events::Event::Resize(w, h));
+        e.load_html("https://example.com/", &format!("<!doctype html><html><body style=\"margin:0\">{body}</body></html>"), true);
+        e.render_frame();
+        e
+    }
+
+    fn cs(e: &mut crate::AetherEngine, id: &str, prop: &str) -> String {
+        e.js_engine.as_mut().unwrap().eval_string(&format!("getComputedStyle(document.getElementById('{id}')).{prop}")).unwrap()
+    }
+
+    /// AETHERCSSOMGAPCOLUMNS (SR1181): `display: flex; gap: 1em` at the 16px default reads the resolved px on both
+    /// longhands and the shorthand (armed: the gap shorthand read the declared `1em` on the cascaded road).
+    #[test]
+    fn gap_columns_flex_em() {
+        let mut e = gap_engine(r#"<div id="f" style="display: flex; gap: 1em"><i>a</i><i>b</i></div>"#, 400, 200);
+        assert_eq!(cs(&mut e, "f", "rowGap"), "16px");
+        assert_eq!(cs(&mut e, "f", "columnGap"), "16px");
+        assert_eq!(cs(&mut e, "f", "gap"), "16px", "armed: read `1em`");
+        assert_eq!(cs(&mut e, "f", "getPropertyValue('row-gap')"), "16px");
+    }
+
+    /// Two different values compose as `row column`.
+    #[test]
+    fn gap_columns_two_values() {
+        let mut e = gap_engine(r#"<div id="g" style="display: grid; gap: 10px 20px"></div>"#, 400, 200);
+        assert_eq!(cs(&mut e, "g", "rowGap"), "10px");
+        assert_eq!(cs(&mut e, "g", "columnGap"), "20px");
+        assert_eq!(cs(&mut e, "g", "gap"), "10px 20px");
+    }
+
+    /// Undeclared: Chromium's `normal` on every element, for both longhands and the shorthand.
+    #[test]
+    fn gap_columns_undeclared_normal() {
+        let mut e = gap_engine(r#"<div id="a">x</div><div id="b" style="display: flex">y</div>"#, 400, 200);
+        for id in ["a", "b"] {
+            assert_eq!(cs(&mut e, id, "rowGap"), "normal", "#{id}");
+            assert_eq!(cs(&mut e, id, "columnGap"), "normal", "#{id}");
+            assert_eq!(cs(&mut e, id, "gap"), "normal", "#{id}");
+        }
+    }
+
+    /// The keyword fact versus an explicit zero: `row-gap: normal` reads `normal` (SR1077 stores it as 0; the new
+    /// `row_gap_normal` carries the keyword), `gap: 0` reads `0px`, `gap: initial` reads `normal` (css-align-3 §8.1),
+    /// a later length after `normal` reads the length.
+    #[test]
+    fn gap_columns_explicit_normal_and_zero() {
+        let mut e = gap_engine(
+            r#"<style>#l { row-gap: normal } #l { row-gap: 7px }</style><div id="n" style="display: flex; row-gap: normal; column-gap: normal"></div><div id="z" style="display: flex; gap: 0"></div><div id="i" style="display: flex; gap: initial"></div><div id="l" style="display: flex"></div><div id="s" style="display: flex; gap: normal 3px"></div>"#,
+            400,
+            200,
+        );
+        assert_eq!((cs(&mut e, "n", "rowGap"), cs(&mut e, "n", "columnGap")), ("normal".to_string(), "normal".to_string()));
+        assert_eq!((cs(&mut e, "z", "rowGap"), cs(&mut e, "z", "columnGap"), cs(&mut e, "z", "gap")), ("0px".to_string(), "0px".to_string(), "0px".to_string()), "armed: an explicit zero is not normal");
+        assert_eq!(cs(&mut e, "i", "gap"), "normal");
+        assert_eq!(cs(&mut e, "l", "rowGap"), "7px", "a later length beats an earlier normal");
+        assert_eq!(cs(&mut e, "s", "gap"), "normal 3px");
+    }
+
+    /// A percentage reads its percentage text.
+    #[test]
+    fn gap_columns_percent() {
+        let mut e = gap_engine(r#"<div id="p" style="display: flex; column-gap: 5%"></div>"#, 400, 200);
+        assert_eq!(cs(&mut e, "p", "columnGap"), "5%");
+        assert_eq!(cs(&mut e, "p", "gap"), "normal 5%");
+    }
+
+    /// A multicol container: undeclared and explicit `column-gap: normal` read `normal` (SR1016's `col_gap` Some(None),
+    /// the SR1077 pin's keyword), a length reads its px.
+    #[test]
+    fn gap_columns_multicol_normal() {
+        let mut e = gap_engine(
+            r#"<div id="u" style="column-count: 2">a</div><div id="n" style="column-count: 2; column-gap: 40px"></div><div id="k" style="column-count: 2; column-gap: normal"></div>"#,
+            400,
+            200,
+        );
+        assert_eq!(cs(&mut e, "u", "columnGap"), "normal");
+        assert_eq!(cs(&mut e, "n", "columnGap"), "40px");
+        assert_eq!(cs(&mut e, "k", "columnGap"), "normal");
+    }
+
+    /// THE ONE BEHAVIOUR SR1181's `noninherited_initial` change moves (the seat's MEASURE condition 1): `gap: initial` on a
+    /// multicol container is now `normal`, the 1em gutter (css-align-3 §8.1 / css-multicol-1 §4.1), where it was a 0px
+    /// gutter. A 410px two-column div at 20px: gutter 195..215, so x 200 is white (armed: with a 0px gutter it was the
+    /// first column's red); `gap: 0` keeps the 0px gutter (x 200 red).
+    #[test]
+    fn gap_columns_multicol_gap_initial_gutter() {
+        let e = gap_engine(
+            r#"<style>.mc { width: 410px; column-count: 2; font-size: 20px; margin: 0 0 20px } .mc div { height: 20px; background-color: rgb(255, 0, 0) }</style><div class="mc" style="gap: 0"><div></div><div></div></div><div class="mc" style="gap: 40px; gap: initial"><div></div><div></div></div>"#,
+            500,
+            200,
+        );
+        let px = |x: usize, y: usize| {
+            let i = (y * e.width as usize + x) * 4;
+            let s = e.surface();
+            (s[i + 2], s[i + 1], s[i])
+        };
+        assert_eq!(px(100, 10), (255, 0, 0), "the first column paints red (armed)");
+        assert_eq!(px(200, 10), (255, 0, 0), "gap: 0: no gutter, x 200 is column one");
+        assert_ne!(px(200, 50), (255, 0, 0), "gap: initial: the 1em gutter covers x 200 (armed: was 0px)");
+        assert_eq!(px(220, 50), (255, 0, 0), "gap: initial: x 220 is column two");
+    }
+
+    /// The two columns are appended last.
+    #[test]
+    fn gap_columns_report_props() {
+        assert_eq!(crate::css::REPORT_COLS, 56); // SR1181: 54 / 55 behind SR1179's text-justify at 53
+        assert_eq!(&crate::css::REPORT_PROPS[54..56], &["row-gap", "column-gap"]);
     }
 }
