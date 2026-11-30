@@ -56,7 +56,7 @@ pub struct ScriptRec {
     pub external: bool,
 }
 
-struct ParserCtx {
+pub(super) struct ParserCtx {
     tb: TreeBuilder,
     tz: Tokenizer,
     /// The document node the parser builds into is `Document::ROOT` of the main arena.
@@ -859,3 +859,6 @@ fn reparse_opened(vm: &mut Vm, doc: usize) {
     crate::css::note_change(page(|p| p.version), crate::css::Change::Children { parent: doc, added: dom::children_of(doc) }); // AETHERPAINTPERF2 (SR132): the re-parsed document
     let _ = vm;
 }
+
+// ---- AETHERJSREALMSTORESREST (LEDGER SR1214): the parser and the script records follow the engine running script (named tail block) ----
+pub(super) fn realm_swap(r: &mut super::Realm) { super::swap_ref(&PARSER, &mut r.parser); super::swap_ref(&SCRIPTS, &mut r.scripts); super::swap_ref(&OPENED, &mut r.opened); super::swap_cell(&EXTERNAL_ASYNC_RUNNING, &mut r.external_async_running); super::swap_cell(&PARSED_UPTO, &mut r.parsed_upto); }

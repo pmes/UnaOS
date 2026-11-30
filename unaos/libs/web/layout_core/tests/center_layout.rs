@@ -1034,3 +1034,183 @@ fn center_maxwidth_restyle() {
     assert_eq!((x, w), (0.0, 300.0), "the parent lost its centring: at the start");
     assert_eq!(layout_core::rule_align_mark(&tree, m), None, "no mark");
 }
+
+// ---- AETHERCENTERAUTOWIDTHAUTOMARGIN (LEDGER SR1184): an author width: auto block's auto margins are 0 (named tail block) ----
+
+/// AETHERCENTERAUTOWIDTHAUTOMARGIN (SR1184): a text long enough to wrap at 800 (its shrink-to-fit width is the line).
+fn long_text() -> String {
+    "word ".repeat(300)
+}
+
+/// AETHERCENTERAUTOWIDTHAUTOMARGIN (SR1184): one `<div id="a" style=...>` holding `body` under a parent `<div style=...>`.
+fn am_doc(parent: &str, child: &str, body: &str) -> N {
+    page(vec![el("div", &[("id", "c"), ("style", parent)], vec![el("div", &[("id", "a"), ("style", child)], vec![text(body)])])])
+}
+
+/// AETHERCENTERAUTOWIDTHAUTOMARGIN (SR1184): CSS 2.1 §10.3.3: "If 'width' is set to 'auto', any other 'auto' values
+/// become '0'": an author `width: auto` block with `margin: 0 auto`, or `margin-left: auto` alone, fills its 800
+/// container (before SR1184 taffy's cross-axis auto margins shrank it to its text) — with no centring parent and under
+/// `<center>`.
+#[test]
+fn autowidth_automargin_fills() {
+    for child in ["width: auto; margin: 0 auto", "width: auto; margin-left: auto", "width: auto; margin-right: auto"] {
+        let doc = am_doc("", child, "short");
+        let tree = lay(&doc, AW, 400.0);
+        assert_eq!((box_of(&tree, &doc.by_id("a")).0, box_of(&tree, &doc.by_id("a")).2), (0.0, AW), "{child}: fills");
+    }
+    let doc = page(vec![el("center", &[], vec![el("div", &[("id", "a"), ("style", "width: auto; margin: 0 auto")], vec![text("short")])])]);
+    let tree = lay(&doc, AW, 400.0);
+    assert_eq!((box_of(&tree, &doc.by_id("a")).0, box_of(&tree, &doc.by_id("a")).2), (0.0, AW), "<center>: fills");
+}
+
+/// AETHERCENTERAUTOWIDTHAUTOMARGIN (SR1184): a max-width keeps the auto margins centring (the clamped road, pins with a
+/// text that wraps): max-width 300 at (250, 300); max-width 1000 is its wrapped text's width centred (792 at x 4, not
+/// CSS's (0, 800)), and a short text under a max-width shrinks below it (both AETHER-CENTER-MAXWIDTH-AUTHOR-AUTO owed).
+#[test]
+fn autowidth_automargin_maxwidth() {
+    let t = long_text();
+    let doc = am_doc("", "width: auto; margin: 0 auto; max-width: 300px", &t);
+    let tree = lay(&doc, AW, 400.0);
+    assert_eq!((box_of(&tree, &doc.by_id("a")).0, box_of(&tree, &doc.by_id("a")).2), (250.0, 300.0), "max-width 300: centred");
+    let doc = am_doc("", "width: auto; margin: 0 auto; max-width: 1000px", &t);
+    let tree = lay(&doc, AW, 400.0);
+    let (x, _, w, _) = box_of(&tree, &doc.by_id("a"));
+    assert_eq!((x, w), (0.0, AW), "max-width 1000 at 800: fills (CSS 2.1 §10.3.3)"); // SR1196
+}
+
+/// AETHERCENTERAUTOWIDTHAUTOMARGIN (SR1184): the boxes not in block flow keep taffy's auto margins (pins): an author flex
+/// container's item with `margin-left: auto` sits at the end, shrunk; a table with `margin: 0 auto` stays centred at its
+/// shrink width; a block img stays centred at its own width; a float and an absolutely positioned / fixed box with
+/// `width: auto; margin: 0 auto` are not touched (no zeroed margin in their taffy style during layout either: they are
+/// not at x 0 filling 800).
+#[test]
+fn autowidth_automargin_kinds_untouched() {
+    let doc = am_doc("display: flex", "width: auto; margin-left: auto", "item");
+    let tree = lay(&doc, AW, 400.0);
+    let (x, _, w, _) = box_of(&tree, &doc.by_id("a"));
+    assert!(w > 0.0 && w < AW - 100.0 && (x + w - AW).abs() < 0.5, "flex item: pushed to the end, shrunk (x {x} w {w})");
+    let doc = page(vec![el("div", &[], vec![el("table", &[("id", "t"), ("style", "width: auto; margin: 0 auto")], vec![el("tr", &[], vec![el("td", &[], vec![text("cell")])])])])]);
+    let tree = lay(&doc, AW, 400.0);
+    let (x, _, w, _) = box_of(&tree, &doc.by_id("t"));
+    assert!(w > 0.0 && w < AW - 100.0 && (x + w / 2.0 - AW / 2.0).abs() < 0.5, "table: centred at its shrink width (x {x} w {w})");
+    let doc = page(vec![el("div", &[], vec![el("img", &[("id", "i"), ("style", "display: block; width: 100px; height: 10px; margin: 0 auto")], vec![])])]);
+    let tree = lay(&doc, AW, 400.0);
+    assert_eq!((box_of(&tree, &doc.by_id("i")).0, box_of(&tree, &doc.by_id("i")).2), (350.0, 100.0), "block img: centred");
+    for child in ["float: left; width: auto; margin: 0 auto", "position: absolute; width: auto; margin: 0 auto", "position: fixed; width: auto; margin: 0 auto"] {
+        let doc = am_doc("", child, "out");
+        let tree = lay(&doc, AW, 400.0);
+        let (x, _, w, _) = box_of(&tree, &doc.by_id("a"));
+        assert!(w > 0.0 && w < AW - 100.0, "{child}: shrunk to its text, not filling (x {x} w {w})");
+    }
+}
+
+/// AETHERCENTERAUTOWIDTHAUTOMARGIN (SR1184): the zeroing rides blockwidth's Saved road: after the layout the taffy style
+/// holds the author's auto margins again (what getComputedStyle's restore road reads); a restyle to `width: 200px`
+/// centres it at x 300 through the auto margins; back to `width: auto` it fills again.
+#[test]
+fn autowidth_automargin_restyle_restore() {
+    use layout_core::taffy::style::LengthPercentageAuto;
+    let doc = am_doc("", "width: auto; margin: 0 auto", "restyle");
+    let mut tree = lay(&doc, AW, 400.0);
+    let a = id_of(&tree, &doc.by_id("a"));
+    let st = tree.taffy.style(a).unwrap().clone();
+    assert_eq!((st.margin.left, st.margin.right), (LengthPercentageAuto::auto(), LengthPercentageAuto::auto()), "the author's auto margins are restored");
+    let cx = layout_core::css::ParseCx::new(AW, 400.0);
+    let restyle = |tree: &mut Tree, id, prop: &str, value: &str| {
+        let mut s = layout_core::css::SpecifiedStyle::<TH>::default();
+        layout_core::css::apply_declaration(prop, value, &mut s, &cx);
+        layout_core::apply_specs(tree, &[(id, std::rc::Rc::new(s))]);
+        layout_core::remeasure(tree, &F);
+    };
+    assert_eq!((box_of(&tree, &doc.by_id("a")).0, box_of(&tree, &doc.by_id("a")).2), (0.0, AW), "width: auto fills");
+    restyle(&mut tree, a, "width", "200px");
+    assert_eq!((box_of(&tree, &doc.by_id("a")).0, box_of(&tree, &doc.by_id("a")).2), (300.0, 200.0), "width: 200px: centred");
+    restyle(&mut tree, a, "width", "auto");
+    assert_eq!((box_of(&tree, &doc.by_id("a")).0, box_of(&tree, &doc.by_id("a")).2), (0.0, AW), "back to width: auto: fills");
+}
+
+// ---- AETHERCENTERMAXWIDTHAUTHORAUTO (LEDGER SR1196): an author width: auto + max-width block takes the placeholder road (named tail block) ----
+
+/// AETHERCENTERMAXWIDTHAUTHORAUTO (SR1196): the (x, w) of `#a` laid out at 800.
+fn maa_box(doc: &N) -> (f32, f32) {
+    let tree = lay(doc, AW, 400.0);
+    let (x, _, w, _) = box_of(&tree, &doc.by_id("a"));
+    (x, w)
+}
+
+/// AETHERCENTERMAXWIDTHAUTHORAUTO (SR1196): `<center><div style="width: auto; max-width: 300px">` with one short word is
+/// 300 wide at x 250 (Chromium; armed: before SR1196 the column's align_items CENTER shrank it to the word), the rule
+/// marks CENTER; a long wrapping text is the same box; -webkit-center the same.
+#[test]
+fn center_maxwidth_author_auto_short_word() {
+    use layout_core::taffy::style::AlignSelf;
+    let doc = page(vec![el("center", &[], vec![el("div", &[("id", "a"), ("style", "width: auto; max-width: 300px")], vec![text("cap")])])]);
+    let tree = lay(&doc, AW, 400.0);
+    let (x, _, w, _) = box_of(&tree, &doc.by_id("a"));
+    assert_eq!((x, w), (250.0, 300.0), "<center>: armed: the author width: auto max-width block is 300 wide, centred");
+    assert_eq!(layout_core::rule_align_mark(&tree, id_of(&tree, &doc.by_id("a"))), Some(AlignSelf::CENTER), "the rule marks CENTER");
+    let doc = page(vec![el("center", &[], vec![el("div", &[("id", "a"), ("style", "width: auto; max-width: 300px")], vec![text(&long_text())])])]);
+    assert_eq!(maa_box(&doc), (250.0, 300.0), "<center>: a long wrapping text is the same box");
+    assert_eq!(maa_box(&am_doc("text-align: -webkit-center", "width: auto; max-width: 300px", "cap")), (250.0, 300.0), "-webkit-center: centred");
+}
+
+/// AETHERCENTERMAXWIDTHAUTHORAUTO (SR1196): -webkit-right ends it (x 500); a max-width wider than the container fills it,
+/// and padded the clamped 100% would overflow: `auto_overflow` puts it back on STRETCH, (0, 800).
+#[test]
+fn center_maxwidth_author_auto_end_and_wide() {
+    assert_eq!(maa_box(&am_doc("text-align: -webkit-right", "width: auto; max-width: 300px", "cap")), (500.0, 300.0), "-webkit-right: at the end");
+    assert_eq!(maa_box(&am_doc("text-align: -webkit-center", "width: auto; max-width: 1000px", "cap")), (0.0, AW), "max-width 1000 at 800: fills");
+    assert_eq!(maa_box(&am_doc("text-align: -webkit-center", "width: auto; max-width: 1000px; padding: 0 20px", "cap")), (0.0, AW), "padded: fills, no overflow");
+}
+
+/// AETHERCENTERMAXWIDTHAUTHORAUTO (SR1196): with `margin: 0 auto` (SR1184's case) a short word is the same centred 300 box,
+/// under `<center>` and with no centring parent (before SR1196 taffy's auto margins shrank it to the word).
+#[test]
+fn center_maxwidth_author_auto_margin_auto() {
+    let doc = page(vec![el("center", &[], vec![el("div", &[("id", "a"), ("style", "width: auto; margin: 0 auto; max-width: 300px")], vec![text("cap")])])]);
+    assert_eq!(maa_box(&doc), (250.0, 300.0), "<center> + margin: 0 auto: centred 300");
+    assert_eq!(maa_box(&am_doc("", "width: auto; margin: 0 auto; max-width: 300px", "cap")), (250.0, 300.0), "margin: 0 auto alone: centred 300");
+}
+
+/// AETHERCENTERMAXWIDTHAUTHORAUTO (SR1196): the roads left as they were (pins): no max-width under `<center>` is SR1159's
+/// fill (mark STRETCH); a start-aligned parent (plain `text-align: left`) and no parent alignment leave the author block
+/// at x 0 clamped to 300.
+#[test]
+fn center_maxwidth_author_auto_roads_kept() {
+    use layout_core::taffy::style::AlignSelf;
+    let doc = page(vec![el("center", &[], vec![el("div", &[("id", "a"), ("style", "width: auto")], vec![text("cap")])])]);
+    let tree = lay(&doc, AW, 400.0);
+    let (x, _, w, _) = box_of(&tree, &doc.by_id("a"));
+    assert_eq!((x, w), (0.0, AW), "no max-width: SR1159 fills");
+    assert_eq!(layout_core::rule_align_mark(&tree, id_of(&tree, &doc.by_id("a"))), Some(AlignSelf::STRETCH), "mark STRETCH");
+    assert_eq!(maa_box(&am_doc("text-align: left", "width: auto; max-width: 300px", "cap")), (0.0, 300.0), "text-align: left: at the start, 300");
+    assert_eq!(maa_box(&am_doc("", "width: auto; max-width: 300px", "cap")), (0.0, 300.0), "no parent alignment: at the start, 300");
+}
+
+/// AETHERCENTERMAXWIDTHAUTHORAUTO (SR1196): the 100% rides blockwidth's Saved road: after the layout the taffy style holds
+/// the author's `auto` width again; a restyle `max-width: auto` fills (SR1159, mark STRETCH); back to 300px it centres
+/// again (mark CENTER) and the style is author `auto` again.
+#[test]
+fn center_maxwidth_author_auto_restore_restyle() {
+    use layout_core::taffy::style::AlignSelf;
+    let doc = page(vec![el("center", &[], vec![el("div", &[("id", "a"), ("style", "width: auto; max-width: 300px")], vec![text("restyle")])])]);
+    let mut tree = lay(&doc, AW, 400.0);
+    let a = id_of(&tree, &doc.by_id("a"));
+    assert!(tree.taffy.style(a).unwrap().size.width.is_auto(), "restored: the author's auto width");
+    let cx = layout_core::css::ParseCx::new(AW, 400.0);
+    let restyle = |tree: &mut Tree, id, prop: &str, value: &str| {
+        let mut s = layout_core::css::SpecifiedStyle::<TH>::default();
+        layout_core::css::apply_declaration(prop, value, &mut s, &cx);
+        layout_core::apply_specs(tree, &[(id, std::rc::Rc::new(s))]);
+        layout_core::remeasure(tree, &F);
+    };
+    restyle(&mut tree, a, "max-width", "auto");
+    let (x, _, w, _) = box_of(&tree, &doc.by_id("a"));
+    assert_eq!((x, w), (0.0, AW), "max-width removed: fills");
+    assert_eq!(layout_core::rule_align_mark(&tree, a), Some(AlignSelf::STRETCH), "mark STRETCH");
+    restyle(&mut tree, a, "max-width", "300px");
+    let (x, _, w, _) = box_of(&tree, &doc.by_id("a"));
+    assert_eq!((x, w), (250.0, 300.0), "max-width back: centred 300");
+    assert_eq!(layout_core::rule_align_mark(&tree, a), Some(AlignSelf::CENTER), "mark CENTER");
+    assert!(tree.taffy.style(a).unwrap().size.width.is_auto(), "and the author's auto width again");
+}

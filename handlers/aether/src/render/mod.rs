@@ -1002,7 +1002,7 @@ fn inherit_element(inherited: &mut Inherited, tag: &str, spec: &crate::layout::P
     if matches!(tag, "input" | "textarea" | "select" | "button") { // SR1058 fold (trunk red since SR1053): css-text-decor-3 §2.1: an ancestor's decoration is not propagated into an atomic inline (a control); it resets here, and only the control's own rule decorates its text
         inherited.underline = false; inherited.line_through = false; inherited.overline = false; inherited.deco_color = None;
     }
-    if (tag == "a" || tag == "u") && spec.underline != Some(false) {
+    if layout_core::default_underline(tag) && spec.underline != Some(false) { // SR1189: the a / u table is layout_core's shared reader
         inherited.underline = true;
     }
     if let Some(u) = spec.underline.filter(|&u| u) {

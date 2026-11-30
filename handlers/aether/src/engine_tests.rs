@@ -9541,7 +9541,7 @@ b</div>
     #[test]
     fn inset_columns_relative() {
         let mut e = inset_columns_engine();
-        assert_eq!(inset_columns_of(&mut e, "i1"), ["10px", "auto", "auto", "-5px"], "#i1: top 10px, left -5px");
+        assert_eq!(inset_columns_of(&mut e, "i1"), ["10px", "5px", "-10px", "-5px"], "#i1: top 10px, left -5px; the auto sides read the negated opposite"); // SR1187: Blink resolves a relative box's auto inset (was auto / auto)
     }
 
     /// AETHERCSSOMINSETCOLUMNS (SR1127): `top: 1em` reads the px the cascade resolved at its 16px basis (Chromium `16px` at the
@@ -15943,6 +15943,126 @@ hello!</pre>
         assert_eq!(imgalt_rect(&mut e, "sub").1, after, "#sub top after the wheel, same DOM version");
     }
 
+    // ---- AETHERJSREALMSTORESREST (LEDGER SR1214): the rest of the realm stores follow the engine running script (named tail block) ----
+
+    /// AETHERJSREALMSTORESREST (SR1214): F's host roots shifted past E's (eight listeners), so an index of one VM never
+    /// names the same object in the other.
+    const JS_REALM_REST_PAD: &str = "for (let i = 0; i < 8; i++) document.body.addEventListener('pad' + i, () => {}); 'ok'";
+
+    /// AETHERJSREALMSTORESREST (SR1214): E observes its body; F is built and mutates its own body: E's observer does not
+    /// fire for it and still fires for E's mutation; then F observes its own: each mutation reaches only its own engine's
+    /// observer (armed: F's build reset the one observer store, E's observer was gone: 0).
+    #[test]
+    fn js_realm_rest_mutation_observer_armed() {
+        const APPEND: &str = "document.body.appendChild(document.createElement('i')); 'ok'";
+        let mut e = thread_state_engine("");
+        js_page_eval(&mut e, "window.__n = 0; new MutationObserver(r => { __n += r.length }).observe(document.body, { childList: true }); 'ok'");
+        let mut f = thread_state_engine("");
+        js_page_eval(&mut f, APPEND);
+        js_page_eval(&mut e, APPEND);
+        assert_eq!(js_page_eval(&mut e, "String(__n)"), "1", "E's observer saw E's mutation, not F's (armed: 0)");
+        js_page_eval(&mut f, JS_REALM_REST_PAD);
+        js_page_eval(&mut f, "window.__m = 0; new MutationObserver(r => { __m += r.length }).observe(document.body, { childList: true }); 'ok'");
+        js_page_eval(&mut f, APPEND);
+        js_page_eval(&mut e, APPEND);
+        assert_eq!(js_page_eval(&mut e, "String(__n)"), "2", "E's observer: E's two mutations");
+        assert_eq!(js_page_eval(&mut f, "String(__m)"), "1", "F's observer: F's one mutation after it observed");
+    }
+
+    /// AETHERJSREALMSTORESREST (SR1214): E defines `x-a`; F is built: F does not see E's definition and E still does; F
+    /// defines its own: E's `createElement('x-a')` is still E's class (armed: F's build reset the one registry: undefined).
+    #[test]
+    fn js_realm_rest_custom_element_armed() {
+        const CHECK: &str = "[typeof customElements.get('x-a'), document.createElement('x-a').who, document.createElement('x-a') instanceof (customElements.get('x-a') || Object)].join()";
+        let mut e = thread_state_engine("");
+        js_page_eval(&mut e, "customElements.define('x-a', class extends HTMLElement { get who() { return 'E' } }); 'ok'");
+        let mut f = thread_state_engine("");
+        assert_eq!(js_page_eval(&mut f, "String(customElements.get('x-a'))"), "undefined", "F does not see E's definition");
+        assert_eq!(js_page_eval(&mut e, CHECK), "function,E,true", "E's definition survives F's build (armed: undefined)");
+        js_page_eval(&mut f, JS_REALM_REST_PAD);
+        js_page_eval(&mut f, "customElements.define('x-a', class extends HTMLElement { get who() { return 'F' } }); 'ok'");
+        assert_eq!(js_page_eval(&mut e, CHECK), "function,E,true", "E's definition, not F's");
+        assert_eq!(js_page_eval(&mut f, CHECK), "function,F,true", "F's definition");
+    }
+
+    /// AETHERJSREALMSTORESREST (SR1214): a same-origin fetch E started before F was built settles in E, and one in flight
+    /// while F is dropped settles in E too (armed: F's build cancelled E's operation and drained its channel; the promise
+    /// never settled).
+    #[test]
+    fn js_realm_rest_fetch_completes_into_own_engine() {
+        use std::io::{BufRead, Write};
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for c in l.incoming() {
+                let Ok(mut c) = c else { break };
+                let mut rd = std::io::BufReader::new(c.try_clone().unwrap());
+                let mut line = String::new();
+                while rd.read_line(&mut line).is_ok_and(|n| n > 2) {
+                    line.clear();
+                }
+                let _ = c.write_all(b"HTTP/1.1 200 OK\r\nAccess-Control-Allow-Origin: *\r\nContent-Type: text/plain\r\nContent-Length: 1\r\nConnection: close\r\n\r\nE");
+            }
+        });
+        let start = |e: &mut crate::AetherEngine, tag: &str| {
+            js_page_eval(e, &format!("document.title = ''; fetch('/{tag}').then(r => r.text()).then(t => {{ document.title = t + '{tag}' }}, x => {{ document.title = 'err:' + x }}); 'ok'"));
+        };
+        let settle = |e: &mut crate::AetherEngine| {
+            for _ in 0..300 {
+                e.tick();
+                if !js_page_eval(e, "document.title").is_empty() {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            js_page_eval(e, "document.title")
+        };
+        let mut e = crate::AetherEngine::new();
+        e.handle_event(crate::api::events::Event::Resize(400, 300));
+        e.load_html_styled(&format!("http://127.0.0.1:{port}/page"), &thread_state_body(""), &[], true);
+        e.tick();
+        start(&mut e, "1");
+        let mut f = thread_state_engine("");
+        js_page_eval(&mut f, "document.title = 'F'; 'ok'");
+        assert_eq!(settle(&mut e), "E1", "E's fetch settled in E after F was built (armed: never settled)");
+        assert_eq!(js_page_eval(&mut f, "document.title"), "F", "F's title untouched");
+        start(&mut e, "2");
+        drop(f);
+        assert_eq!(settle(&mut e), "E2", "E's fetch in flight while F was dropped settled in E");
+    }
+
+    /// AETHERJSREALMSTORESREST (SR1214): E's modal dialog and fullscreen element stay E's after F is built and shows its
+    /// own dialog (armed: F's build reset the top-layer mirror and the fullscreen element).
+    #[test]
+    fn js_realm_rest_dialog_fullscreen_stay() {
+        const CHECK: &str = "[document.fullscreenElement ? document.fullscreenElement.id : 'none', document.getElementById('d').matches(':modal')].join()";
+        let mut e = thread_state_engine("");
+        js_page_eval(&mut e, "document.body.insertAdjacentHTML('beforeend', '<dialog id=d>e</dialog>'); document.getElementById('d').showModal(); 'ok'");
+        {
+            let _s = crate::js::scope(&e.js_engine);
+            crate::js::activation::note();
+        }
+        js_page_eval(&mut e, "document.getElementById('b').requestFullscreen(); 'ok'");
+        assert_eq!(js_page_eval(&mut e, CHECK), "b,true", "E alone");
+        let mut f = thread_state_engine("");
+        js_page_eval(&mut f, "document.body.insertAdjacentHTML('beforeend', '<p></p><p></p><dialog id=d>f</dialog>'); document.getElementById('d').showModal(); 'ok'");
+        assert_eq!(js_page_eval(&mut e, CHECK), "b,true", "E's fullscreen element and modal dialog (armed: none,false)");
+        assert_eq!(js_page_eval(&mut f, CHECK), "none,true", "F's own modal dialog, no fullscreen element");
+    }
+
+    /// AETHERJSREALMSTORESREST (SR1214): one engine never swaps with the moved stores in use (observer, registry, fetch,
+    /// dialog, tick, frame).
+    #[test]
+    fn js_realm_rest_single_engine_zero_swaps() {
+        let mut e = thread_state_engine("");
+        let s0 = crate::js::page_swaps();
+        js_page_eval(&mut e, "window.__n = 0; new MutationObserver(r => { __n += r.length }).observe(document.body, { childList: true }); customElements.define('x-a', class extends HTMLElement {}); document.body.appendChild(document.createElement('x-a')); document.body.insertAdjacentHTML('beforeend', '<dialog id=d>e</dialog>'); document.getElementById('d').showModal(); fetch('data:text/plain,z'); 'ok'");
+        e.tick();
+        e.render_frame();
+        assert_eq!(js_page_eval(&mut e, "String(__n)"), "2", "the observer saw both appends");
+        assert_eq!(crate::js::page_swaps(), s0, "a single engine never swaps");
+    }
+
     // ---- AETHERSCROLLEVENTRAFTIMING (LEDGER SR1215): the frame's scroll steps fire before its rAF callbacks, one rAF pass and the observer updates per tick (named tail block) ----
 
     /// AETHERSCROLLEVENTRAFTIMING (SR1215): SR1192's fixture with an ordered `log`.
@@ -16753,6 +16873,372 @@ hello!</pre>
         assert_eq!(font_shorthand_cs(&mut e, "m8", "getPropertyValue('margin')"), "8px");
     }
 
+    // ---- AETHERCSSOMPADDINGPERCENTRESOLVED (LEDGER SR1187): padding / inset columns read the used px from the box's layout (named tail block) ----
+
+    /// AETHERCSSOMPADDINGPERCENTRESOLVED (SR1187): 800x600, body margin 0: percent paddings in an 800px parent, a boxless and an
+    /// inline one; relative, absolute (its parent the containing block, and a static parent under a positioned grandparent),
+    /// static, sticky and fixed boxes.
+    fn resolved_padding_inset_engine() -> crate::AetherEngine {
+        let html = r#"<!doctype html><html><body style="margin:0">
+            <div id="fx" style="position:fixed;bottom:10px;left:0;width:20px;height:30px"></div>
+            <div style="width:800px"><div id="pp" style="padding-left:10%">p</div><span id="ps" style="padding-left:10%">s</span></div>
+            <div style="display:none"><div id="pn" style="padding-left:10%">n</div></div>
+            <div id="r1" style="position:relative;top:10px">r</div>
+            <div id="r2" style="position:relative;left:10%">r</div>
+            <div style="position:relative;width:400px;height:200px"><div id="a1" style="position:absolute;left:25%;top:0;width:50px;height:20px"></div></div>
+            <div style="position:relative;width:400px;height:200px;padding:10px"><div style="margin-left:30px"><div id="a2" style="position:absolute;right:0;top:0;width:50px;height:20px"></div></div></div>
+            <div id="s1" style="top:10px">s</div>
+            <div id="k1" style="position:sticky;top:0">k</div>
+            <div id="k2" style="position:sticky;left:10%">k</div>
+        </body></html>"#;
+        let mut e = crate::AetherEngine::new();
+        e.handle_event(crate::api::events::Event::Resize(800, 600));
+        e.load_html("https://example.com/", html, true);
+        e.render_frame();
+        e
+    }
+
+    /// AETHERCSSOMPADDINGPERCENTRESOLVED (SR1187): `padding-left: 10%` in an 800px parent reads the used `80px`; a boxless
+    /// element and an inline-level box keep the computed `10%`.
+    #[test]
+    fn resolved_padding_inset_padding_percent() {
+        let mut e = resolved_padding_inset_engine();
+        assert_eq!(font_shorthand_cs(&mut e, "pp", "paddingLeft"), "80px", "armed: 10% of 800 read `10%` before");
+        assert_eq!(font_shorthand_cs(&mut e, "pn", "paddingLeft"), "10%", "display: none keeps the computed value");
+        assert_eq!(font_shorthand_cs(&mut e, "ps", "paddingLeft"), "10%", "an inline box keeps the computed value");
+    }
+
+    /// AETHERCSSOMPADDINGPERCENTRESOLVED (SR1187): a relative box's auto side reads 0 or the negated opposite side; a percentage
+    /// resolves against the parent's content box.
+    #[test]
+    fn resolved_padding_inset_relative() {
+        let mut e = resolved_padding_inset_engine();
+        assert_eq!(inset_columns_of(&mut e, "r1"), ["10px", "0px", "-10px", "0px"], "armed: top 10px, the auto sides read auto before");
+        assert_eq!(inset_columns_of(&mut e, "r2"), ["0px", "-80px", "0px", "80px"], "armed: left 10% of 800");
+    }
+
+    /// AETHERCSSOMPADDINGPERCENTRESOLVED (SR1187): an absolutely positioned box's percentage resolves against its containing
+    /// block and its auto sides read the used offset from the containing block's padding edge, also when the containing block
+    /// is a positioned grandparent (layout_core's abs_containing_block); a fixed box's auto top is its offset in the viewport.
+    #[test]
+    fn resolved_padding_inset_abs() {
+        let mut e = resolved_padding_inset_engine();
+        assert_eq!(inset_columns_of(&mut e, "a1"), ["0px", "250px", "180px", "100px"], "armed: left 25% of 400, right / bottom auto");
+        assert_eq!(font_shorthand_cs(&mut e, "a2", "left"), "370px", "armed: right 0 in the grandparent's 420px padding box");
+        assert_eq!(font_shorthand_cs(&mut e, "fx", "top"), "560px", "armed: a fixed box's auto top is 600 - 10 - 30");
+    }
+
+    /// AETHERCSSOMPADDINGPERCENTRESOLVED (SR1187): a static box keeps the computed value; a sticky box's length keeps itself,
+    /// its percentage resolves against the parent's content box, its auto stays `auto`.
+    #[test]
+    fn resolved_padding_inset_static_sticky() {
+        let mut e = resolved_padding_inset_engine();
+        assert_eq!(font_shorthand_cs(&mut e, "s1", "top"), "10px", "static top 10px");
+        assert_eq!(font_shorthand_cs(&mut e, "s1", "left"), "auto", "static left auto");
+        assert_eq!(font_shorthand_cs(&mut e, "k1", "top"), "0px", "sticky top 0");
+        assert_eq!(font_shorthand_cs(&mut e, "k1", "left"), "auto", "sticky auto stays auto");
+        assert_eq!(font_shorthand_cs(&mut e, "k2", "left"), "80px", "armed: sticky left 10% of 800");
+    }
+
+    // ---- AETHERCSSOMWIDTHHEIGHTUSED (LEDGER SR1194): getComputedStyle width / height read the used size behind box_used (named tail block) ----
+
+    /// AETHERCSSOMWIDTHHEIGHTUSED (SR1194): 1000x600, body margin 0, an 800px parent `#w` holding a 50% block `#pc`, an auto
+    /// block `#au`, a `height: auto` one-line block `#ha`, a 300px content-box block `#px` with 10px padding and a 2px border,
+    /// a 200px border-box block `#bb` with 20px padding and a 5px border, an inline span `#sp`, a `display: none; width: 50%`
+    /// block `#dn` holding a 20px `#dnc`, a 400px flex row `#f` holding a `flex: 1` item `#fi` and a 100px sibling, a 30x20
+    /// img `#im` and a 40px inline-block `#ib` with 3px padding.
+    fn resolved_width_height_engine() -> crate::AetherEngine {
+        let html = r#"<!doctype html><html><body style="margin:0">
+            <div id="w" style="width:800px">
+                <div id="pc" style="width:50%">b</div>
+                <div id="au">c</div>
+                <div id="ha" style="height:auto">line</div>
+                <div id="px" style="width:300px;padding:10px;border:2px solid">a</div>
+                <div id="bb" style="box-sizing:border-box;width:200px;padding:20px;border:5px solid">d</div>
+                <span id="sp">span text</span>
+                <div id="dn" style="display:none;width:50%"><div id="dnc" style="width:20px">x</div></div>
+                <div id="f" style="display:flex;width:400px"><div id="fi" style="flex:1">e</div><div style="width:100px">g</div></div>
+                <img id="im" style="width:30px;height:20px">
+                <span id="ib" style="display:inline-block;width:40px;padding:3px">h</span>
+            </div>
+        </body></html>"#;
+        let mut e = crate::AetherEngine::new();
+        e.handle_event(crate::api::events::Event::Resize(1000, 600));
+        e.load_html("https://example.com/", html, true);
+        e.render_frame();
+        e
+    }
+
+    fn resolved_offset(e: &mut crate::AetherEngine, id: &str, prop: &str) -> String {
+        font_synth_eval(e, &format!("String(document.getElementById('{id}').{prop})"))
+    }
+
+    /// AETHERCSSOMWIDTHHEIGHTUSED (SR1194): a percentage width reads the used px (`50%` of 800 -> 400px), an auto block its
+    /// used width, and an auto height its used content height (the offsetHeight of a box without padding or border).
+    #[test]
+    fn resolved_width_height_percent_auto() {
+        let mut e = resolved_width_height_engine();
+        assert_eq!(font_shorthand_cs(&mut e, "pc", "width"), "400px", "width: 50% in an 800px parent");
+        assert_eq!(font_shorthand_cs(&mut e, "au", "width"), "800px", "auto block: its used width");
+        let oh = resolved_offset(&mut e, "ha", "offsetHeight");
+        assert_ne!(oh, "0", "the one-line block has a height");
+        assert_eq!(font_shorthand_cs(&mut e, "ha", "height"), format!("{oh}px"), "height: auto reads the used content height");
+    }
+
+    /// AETHERCSSOMWIDTHHEIGHTUSED (SR1194): Blink's UsedBoxSize: a content-box box reads its content box (300px, not the
+    /// 324px border box it read before SR1194), a border-box box reads its border box (200px, and 68px tall: 18px content +
+    /// 40px padding + 10px border).
+    #[test]
+    fn resolved_width_height_box_sizing() {
+        let mut e = resolved_width_height_engine();
+        assert_eq!(font_shorthand_cs(&mut e, "px", "width"), "300px", "content-box: the content width");
+        let oh: f64 = resolved_offset(&mut e, "px", "offsetHeight").parse().unwrap();
+        assert_eq!(font_shorthand_cs(&mut e, "px", "height"), format!("{}px", oh - 24.0), "content-box: offsetHeight minus padding and border");
+        assert_eq!(font_shorthand_cs(&mut e, "bb", "width"), "200px", "border-box: the border-box width");
+        let bh = resolved_offset(&mut e, "bb", "offsetHeight");
+        assert_eq!(font_shorthand_cs(&mut e, "bb", "height"), format!("{bh}px"), "border-box: the border-box height");
+    }
+
+    /// AETHERCSSOMWIDTHHEIGHTUSED (SR1194): a non-replaced inline keeps the computed value (`auto`; before SR1194 it read its
+    /// 800px fragment); an element without a box keeps the computed value (`50%`, the child's `20px`, `auto` heights; before
+    /// SR1194 they read 0px).
+    #[test]
+    fn resolved_width_height_computed_fallback() {
+        let mut e = resolved_width_height_engine();
+        assert_eq!(font_shorthand_cs(&mut e, "sp", "width"), "auto", "inline span: width");
+        assert_eq!(font_shorthand_cs(&mut e, "sp", "height"), "auto", "inline span: height");
+        assert_eq!(font_shorthand_cs(&mut e, "dn", "width"), "50%", "display: none: the computed width");
+        assert_eq!(font_shorthand_cs(&mut e, "dn", "height"), "auto", "display: none: the computed height");
+        assert_eq!(font_shorthand_cs(&mut e, "dnc", "width"), "20px", "inside display: none: the computed width");
+    }
+
+    /// AETHERCSSOMWIDTHHEIGHTUSED (SR1194): a flex item reads its flexed width (400 - 100 = 300px); an img and an
+    /// inline-block are atomic inline-level boxes and read their used content size (30x20, and 40px not the 46px border box).
+    #[test]
+    fn resolved_width_height_flex_atomic() {
+        let mut e = resolved_width_height_engine();
+        assert_eq!(font_shorthand_cs(&mut e, "fi", "width"), "300px", "flex: 1 item");
+        assert_eq!(font_shorthand_cs(&mut e, "im", "width"), "30px", "img width");
+        assert_eq!(font_shorthand_cs(&mut e, "im", "height"), "20px", "img height");
+        assert_eq!(font_shorthand_cs(&mut e, "ib", "width"), "40px", "inline-block: the content width");
+    }
+
+    /// AETHERCSSOMWIDTHHEIGHTUSED (SR1194): after a script style write the value follows the relayout, and `el.style.width`
+    /// (the declared value) is not the used value.
+    #[test]
+    fn resolved_width_height_script_write() {
+        let mut e = resolved_width_height_engine();
+        assert_eq!(font_synth_eval(&mut e, "document.getElementById('pc').style.width"), "50%", "the declared value is unmoved");
+        font_synth_eval(&mut e, "document.getElementById('au').style.width = '250px'; ''");
+        assert_eq!(font_shorthand_cs(&mut e, "au", "width"), "250px", "after the style write");
+        font_synth_eval(&mut e, "document.getElementById('w').style.width = '600px'; ''");
+        assert_eq!(font_shorthand_cs(&mut e, "pc", "width"), "300px", "50% follows the parent's new width");
+    }
+
+    // ---- AETHERCENTERMAXWIDTHAUTHORAUTO (LEDGER SR1196): an author width: auto + max-width block takes the placeholder road (named tail block) ----
+
+    /// AETHERCENTERMAXWIDTHAUTHORAUTO (SR1196): `<center><div style="width: auto; max-width: 300px; background: blue">x</div>`
+    /// at 800 paints its 300px band from x 250 (Chromium); armed: before SR1196 the box shrank to the "x" and the band was
+    /// a few pixels around x 400.
+    #[test]
+    fn center_maxwidth_author_auto_band_engine() {
+        let html = r#"<!doctype html><html><body style="margin: 0"><center><div id="a" style="width: auto; max-width: 300px; height: 20px; background: #0000ff">x</div></center></body></html>"#;
+        let mut engine = crate::AetherEngine::new();
+        engine.handle_event(crate::api::events::Event::Resize(800, 200));
+        engine.load_html("https://example.com/", html, true);
+        engine.render_frame();
+        let left = js_num(&mut engine, "document.getElementById('a').getBoundingClientRect().left");
+        let width = js_num(&mut engine, "document.getElementById('a').getBoundingClientRect().width");
+        assert_eq!((left, width), (250.0, 300.0), "the box is 300 wide at x 250");
+        assert_eq!(imgalt_px(&engine, 260, 15), (0, 0, 255), "armed: the band is painted at x 260");
+        assert_eq!(imgalt_px(&engine, 540, 15), (0, 0, 255), "and at x 540");
+        assert_eq!(imgalt_px(&engine, 240, 15), (255, 255, 255), "white left of x 250");
+        assert_eq!(imgalt_px(&engine, 560, 15), (255, 255, 255), "white right of x 550");
+    }
+
+    // ---- AETHERCSSTEXTDECORATIONLINECSSWIDE (LEDGER SR1182): initial / unset clear a link's own underline; revert brings back the tag's (named tail block) ----
+
+    /// AETHERCSSTEXTDECORATIONLINECSSWIDE (SR1182): 20px serif black rows 20px apart, red decorations (the colour longhand,
+    /// never the line): `#cu` a div holding a link declaring `text-decoration: unset`; `#ci` a link under an earlier
+    /// `text-decoration-line: underline` rule then `initial`; `#cr` a link under an author `text-decoration: none` then
+    /// `text-decoration-line: revert`; `#cs` a span declaring `revert`; `#cai` / `#cau` links with `all: initial` / `all: unset`;
+    /// `#car` a link with `all: revert`; `#tu` the underline-only div twin; `#pi` an underlined div holding the span `#pil`
+    /// declaring `text-decoration-line: inherit`.
+    fn text_decoration_line_csswide_engine() -> crate::AetherEngine {
+        let html = r##"<!doctype html><html><head><style>
+            div { margin: 0 0 20px }
+            a, span { text-decoration-color: red }
+            a.i { text-decoration-line: underline }
+            a.i { text-decoration-line: initial }
+            a.r { text-decoration: none red }
+            a.r.v { text-decoration-line: revert }
+            </style></head><body style="margin:0;font:20px serif;color:black">
+            <div id="cu"><a id="cul" href="#x" style="text-decoration: unset; text-decoration-color: red">Hgjx Hgjx</a></div>
+            <div id="ci"><a id="cil" class="i" href="#x">Hgjx Hgjx</a></div>
+            <div id="cr"><a id="crl" class="r v" href="#x">Hgjx Hgjx</a></div>
+            <div id="cs"><span id="csl" style="text-decoration-line: revert">Hgjx Hgjx</span></div>
+            <div id="cai"><a id="cail" href="#x" style="all: initial; text-decoration-color: red">Hgjx Hgjx</a></div>
+            <div id="cau"><a id="caul" href="#x" style="all: unset; text-decoration-color: red">Hgjx Hgjx</a></div>
+            <div id="car"><a id="carl" href="#x" style="all: revert; color: black; text-decoration-color: red">Hgjx Hgjx</a></div>
+            <div id="tu" style="text-decoration: underline red">Hgjx Hgjx</div>
+            <div id="pi" style="text-decoration: underline red"><span id="pil" style="text-decoration-line: inherit">Hgjx Hgjx</span></div>
+        </body></html>"##;
+        let mut engine = crate::AetherEngine::new();
+        engine.handle_event(crate::api::events::Event::Resize(400, 800));
+        engine.load_html("https://example.com/", html, true);
+        engine.render_frame();
+        engine
+    }
+
+    /// AETHERCSSTEXTDECORATIONLINECSSWIDE (SR1182): `<a style="text-decoration: unset">` paints no red row and reads
+    /// textDecorationLine `none` (Chromium: unset on a non-inherited property is its initial `none`, over the UA underline).
+    /// Armed: before SR1182 the keyword was dropped and the link painted the twin's underline band.
+    #[test]
+    fn text_decoration_line_csswide_unset_link() {
+        let mut e = text_decoration_line_csswide_engine();
+        assert!(!text_decoration_line_reset_rows(&mut e, "tu").is_empty(), "the twin paints its underline");
+        assert_eq!(text_decoration_line_reset_rows(&mut e, "cu"), Vec::<i64>::new(), "unset: no underline (armed)");
+        assert_eq!(font_shorthand_cs(&mut e, "cul", "textDecorationLine"), "none");
+    }
+
+    /// AETHERCSSTEXTDECORATIONLINECSSWIDE (SR1182): `text-decoration-line: initial` over an earlier `underline` rule: no red
+    /// row, `none` (armed: the earlier rule stood).
+    #[test]
+    fn text_decoration_line_csswide_initial_over_rule() {
+        let mut e = text_decoration_line_csswide_engine();
+        assert_eq!(text_decoration_line_reset_rows(&mut e, "ci"), Vec::<i64>::new(), "initial: no underline (armed)");
+        assert_eq!(font_shorthand_cs(&mut e, "cil", "textDecorationLine"), "none");
+    }
+
+    /// AETHERCSSTEXTDECORATIONLINECSSWIDE (SR1182): `revert` on a link under an author `text-decoration: none` brings back the
+    /// UA underline: the twin's band, `underline` (armed: the author none stood, no row).
+    #[test]
+    fn text_decoration_line_csswide_revert_link() {
+        let mut e = text_decoration_line_csswide_engine();
+        let (link, under) = (text_decoration_line_reset_rows(&mut e, "cr"), text_decoration_line_reset_rows(&mut e, "tu"));
+        assert!(!under.is_empty(), "the twin paints: {under:?}");
+        assert_eq!(link, under, "revert: the UA underline band (armed)");
+        assert_eq!(font_shorthand_cs(&mut e, "crl", "textDecorationLine"), "underline");
+    }
+
+    /// AETHERCSSTEXTDECORATIONLINECSSWIDE (SR1182): `revert` on a span: the tag road has no line: no row, `none`.
+    #[test]
+    fn text_decoration_line_csswide_revert_span() {
+        let mut e = text_decoration_line_csswide_engine();
+        assert_eq!(text_decoration_line_reset_rows(&mut e, "cs"), Vec::<i64>::new());
+        assert_eq!(font_shorthand_cs(&mut e, "csl", "textDecorationLine"), "none");
+    }
+
+    /// AETHERCSSTEXTDECORATIONLINECSSWIDE (SR1182): `all: initial` and `all: unset` on a link clear its underline (the line set
+    /// is one of `all`'s longhands; armed: the UA underline stood); `all: revert` keeps it (the tag road; the twin's band).
+    #[test]
+    fn text_decoration_line_csswide_all() {
+        let mut e = text_decoration_line_csswide_engine();
+        for (id, el) in [("cai", "cail"), ("cau", "caul")] {
+            assert_eq!(text_decoration_line_reset_rows(&mut e, id), Vec::<i64>::new(), "#{id}: no underline (armed)");
+            assert_eq!(font_shorthand_cs(&mut e, el, "textDecorationLine"), "none", "#{el}");
+        }
+        let (rev, under) = (text_decoration_line_reset_rows(&mut e, "car"), text_decoration_line_reset_rows(&mut e, "tu"));
+        assert_eq!(rev, under, "all: revert keeps the UA underline");
+        assert_eq!(font_shorthand_cs(&mut e, "carl", "textDecorationLine"), "underline");
+    }
+
+    /// AETHERCSSTEXTDECORATIONLINECSSWIDE (SR1182): `text-decoration-line: inherit` on the span: SR1189 copies the parent's
+    /// own underline (it read `none` while inherit was dropped); the band is the propagated one's.
+    #[test]
+    fn text_decoration_line_csswide_inherit_owed() {
+        let mut e = text_decoration_line_csswide_engine();
+        assert_eq!(font_shorthand_cs(&mut e, "pil", "textDecorationLine"), "underline", "inherit copies the parent's underline"); // SR1189: was `none` (inherit dropped)
+        let (both, under) = (text_decoration_line_reset_rows(&mut e, "pi"), text_decoration_line_reset_rows(&mut e, "tu"));
+        assert_eq!(both, under, "the propagated underline paints");
+    }
+
+    // ---- AETHERCSSWIDENONINHERITEDINHERIT (LEDGER SR1189): text-decoration-line / unicode-bidi inherit copy the parent's computed value (named tail block) ----
+
+    /// AETHERCSSWIDENONINHERITEDINHERIT (SR1189): 20px serif black rows 20px apart, red decorations (the colour longhand):
+    /// `#sl` an `<s>` holding a link declaring `text-decoration-line: inherit`, `#sa` its plain-link twin, `#ss` the strike
+    /// twin; `#pl` plain text holding a link declaring `text-decoration: inherit`, `#pa` its twin; `#rs` an underlined span
+    /// (`#rsp`) holding an inherit link `#rsa` and a plain link `#rsb` (the restyle probe); `#bd` / `#bn` a `bdo dir=rtl`
+    /// holding a `direction: ltr` span with / without `unicode-bidi: inherit`, the `abc` / `cba` references, `#pdi` an
+    /// inherit span under a plain div.
+    fn noninherited_inherit_engine() -> crate::AetherEngine {
+        let html = r##"<!doctype html><html><head><style>
+            div { margin: 0 0 20px }
+            s, a, span { text-decoration-color: red }
+            </style></head><body style="margin:0;font:20px serif;color:black">
+            <div id="sl"><s><a id="sla" href="#x" style="text-decoration-line: inherit">Hgjx Hgjx</a></s></div>
+            <div id="sa"><s><a id="saa" href="#x">Hgjx Hgjx</a></s></div>
+            <div id="ss"><s>Hgjx Hgjx</s></div>
+            <div id="pl">Hgjx <a id="pla" href="#x" style="text-decoration: inherit">Hgjx</a></div>
+            <div id="pa">Hgjx <a id="paa" href="#x">Hgjx</a></div>
+            <div id="rs"><span id="rsp" style="text-decoration-line: underline"><a id="rsa" href="#x" style="text-decoration-line: inherit">Hgjx</a> <a id="rsb" href="#x">Hgjx</a></span></div>
+            <div id="bd"><bdo dir="rtl"><span id="bdi" style="direction: ltr; unicode-bidi: inherit">abc</span></bdo></div>
+            <div id="bn"><bdo dir="rtl"><span id="bdn" style="direction: ltr">abc</span></bdo></div>
+            <div><span id="nabc">abc</span></div>
+            <div><span id="ncba">cba</span></div>
+            <div id="pd"><span id="pdi" style="unicode-bidi: inherit">x</span></div>
+        </body></html>"##;
+        let mut engine = crate::AetherEngine::new();
+        engine.handle_event(crate::api::events::Event::Resize(400, 800));
+        engine.load_html("https://example.com/", html, true);
+        engine.render_frame();
+        engine
+    }
+
+    /// AETHERCSSWIDENONINHERITEDINHERIT (SR1189): `<s><a style="text-decoration-line: inherit">` paints only the `<s>` twin's
+    /// strike band and reads `line-through` (the parent's own set: no underline); the plain-link twin paints the strike AND
+    /// its UA underline and reads `underline` (armed).
+    #[test]
+    fn text_decoration_noninherited_inherit_strike_link() {
+        let mut e = noninherited_inherit_engine();
+        let (link, twin, strike) = (text_decoration_line_reset_rows(&mut e, "sl"), text_decoration_line_reset_rows(&mut e, "sa"), text_decoration_line_reset_rows(&mut e, "ss"));
+        assert!(!strike.is_empty(), "the <s> twin paints its strike");
+        assert!(twin.len() > strike.len() && strike.iter().all(|r| twin.contains(r)), "the plain link adds its underline (armed): {twin:?} vs {strike:?}");
+        assert_eq!(link, strike, "inherit: the strike band only");
+        assert_eq!(font_shorthand_cs(&mut e, "sla", "textDecorationLine"), "line-through");
+        assert_eq!(font_shorthand_cs(&mut e, "saa", "textDecorationLine"), "underline", "armed");
+    }
+
+    /// AETHERCSSWIDENONINHERITEDINHERIT (SR1189): `a { text-decoration: inherit }` inside plain text paints no red row and
+    /// reads `none` (the link looks like its surrounding text); the twin link underlines (armed).
+    #[test]
+    fn text_decoration_noninherited_inherit_plain_link() {
+        let mut e = noninherited_inherit_engine();
+        assert!(!text_decoration_line_reset_rows(&mut e, "pa").is_empty(), "the twin link underlines (armed)");
+        assert_eq!(text_decoration_line_reset_rows(&mut e, "pl"), Vec::<i64>::new(), "inherit: no underline");
+        assert_eq!(font_shorthand_cs(&mut e, "pla", "textDecorationLine"), "none");
+        assert_eq!(font_shorthand_cs(&mut e, "paa", "textDecorationLine"), "underline", "armed");
+    }
+
+    /// AETHERCSSWIDENONINHERITEDINHERIT (SR1189): restyle: the parent span's line goes underline -> overline; on relayout the
+    /// inherit link follows (`overline`) while the plain link keeps its UA `underline` (armed).
+    #[test]
+    fn text_decoration_noninherited_inherit_restyle() {
+        let mut e = noninherited_inherit_engine();
+        assert_eq!(font_shorthand_cs(&mut e, "rsa", "textDecorationLine"), "underline", "before: the parent's underline");
+        font_synth_eval(&mut e, "document.getElementById('rsp').setAttribute('style', 'text-decoration-line: overline'); 'ok'");
+        e.render_frame();
+        assert_eq!(font_shorthand_cs(&mut e, "rsa", "textDecorationLine"), "overline", "after: the inherit link follows");
+        assert_eq!(font_shorthand_cs(&mut e, "rsb", "textDecorationLine"), "underline", "the plain link keeps its UA underline (armed)");
+    }
+
+    /// AETHERCSSWIDENONINHERITEDINHERIT (SR1189): under `<bdo dir=rtl>` a `direction: ltr` span declaring `unicode-bidi:
+    /// inherit` takes the bdo's isolate-override and overrides in its own ltr direction: paints abc; the twin (normal) keeps
+    /// the bdo's RLO and paints cba (armed). getComputedStyle reads isolate-override (armed: normal), and normal under a
+    /// plain div.
+    #[test]
+    fn unicode_bidi_noninherited_inherit_bdo() {
+        let mut e = noninherited_inherit_engine();
+        let (inh, twin, abc, cba) = (unicode_bidi_mask(&mut e, "bdi"), unicode_bidi_mask(&mut e, "bdn"), unicode_bidi_mask(&mut e, "nabc"), unicode_bidi_mask(&mut e, "ncba"));
+        let far = unicode_bidi_diff(&abc, &cba);
+        assert!(far > 0, "abc and cba differ");
+        assert!(unicode_bidi_diff(&twin, &cba) * 4 < far, "the twin keeps the bdo's RLO: cba (armed)");
+        assert!(unicode_bidi_diff(&inh, &abc) * 4 < far, "inherit: isolate-override in ltr paints abc");
+        assert_eq!(cssom_unicode_bidi_cs(&mut e, "bdi"), "isolate-override");
+        assert_eq!(cssom_unicode_bidi_cs(&mut e, "bdn"), "normal", "armed");
+        assert_eq!(cssom_unicode_bidi_cs(&mut e, "pdi"), "normal", "under a plain div");
+    }
+
     // ---- AETHERLIVELOOPAUDIT (LEDGER SR1216): every event-loop step the settle driver runs is reached by the live frame loop alone (named tail block) ----
 
     /// AETHERLIVELOOPAUDIT (SR1216): a 400x300 page loaded as the shell loads it, `L(x)` logging into `<html data-log>`
@@ -17002,7 +17488,6 @@ hello!</pre>
         e.render_frame();
         assert_eq!(crate::css::anim::with_timeline(|t| t.keys().len()), 0, "nor after a frame");
     }
-
 }
 
 // ---- AETHEROUTLINESTICKYHELD (LEDGER SR1174): the outline, the focus ring, the scrollbar press and the wheel chain at the painted place of a box inside a stuck sticky box (named tail block) ----
