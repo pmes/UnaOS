@@ -1376,7 +1376,7 @@ pub fn computed_report(tree: &LayoutTree) -> std::collections::HashMap<html_core
             if let Some(j) = paint.text_justify { me.text_justify = j; } if let Some(a) = paint.text_align { // AETHERCSSOMTEXTJUSTIFYCOLUMN (SR1179): text-justify inherits on the text_align road
                 me.text_align = a;
             }
-            me.underline = false; if layout_core::default_underline(tag) { // SR1121: text-decoration-line is not inherited: the column reads the element's own line (the paint propagation is render's) (SR1203: the shared reader)
+            me.underline = false; if layout_core::ua_underline_style(tag, &any.node_at(id)).is_some() { // SR1121: text-decoration-line is not inherited: the column reads the element's own line (the paint propagation is render's) (SR1203: the shared reader)
                 me.underline = true;
             }
             if let Some(u) = paint.underline {
@@ -1456,7 +1456,7 @@ pub fn computed_report(tree: &LayoutTree) -> std::collections::HashMap<html_core
                 mside(1), mside(2), mside(3), pside(1), pside(2), pside(3), bside(1), bside(2), bside(3), // SR1096
                 sstyle(1), sstyle(2), sstyle(3), // SR1103
                 scolor(0), scolor(1), scolor(2), // SR1104
-                layout_core::css::text_decoration_style_word(paint.decoration_style.unwrap_or(0)).to_string(), paint.decoration_thickness.flatten().map(px).unwrap_or_else(|| "auto".to_string()),
+                layout_core::css::text_decoration_style_word(paint.decoration_style.or(layout_core::ua_underline_style(tag, &any.node_at(id))).unwrap_or(0)).to_string(), paint.decoration_thickness.flatten().map(px).unwrap_or_else(|| "auto".to_string()),
                 me.ul_offset.map(px).unwrap_or_else(|| "auto".to_string()), layout_core::css::underline_position_word(me.ul_pos).to_string(), me.caret.map_or_else(|| rgb(me.color), |c| rgba((c.0, c.1, c.2), c.3 as f32 / 255.0)), // SR1108
                 px(layout_core::paint::outline_of(&paint).map_or(0.0, |o| o.width)), layout_core::css::outline_style_word(paint.outline_style.unwrap_or(0)).to_string(), paint.outline_color.flatten().map_or_else(|| rgb(me.color), |c| rgba((c.0, c.1, c.2), c.3 as f32 / 255.0)), px(paint.outline_offset.unwrap_or(0.0)), // SR1124
                 iside(0), iside(1), iside(2), iside(3), // SR1127

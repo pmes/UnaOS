@@ -589,11 +589,7 @@ pub(crate) fn layout_root<H: Host, F: Fonts + ?Sized>(tree: &LayoutTree<H>, ctx:
                 let pm = metrics(ctx.fonts, run_of(ctx, parent, &default_run));
                 let prun = run_of(ctx, parent, &default_run).clone();
                 let m = metrics(ctx.fonts, run_of(ctx, *id, &default_run));
-                let va = tree.paint_map.get(id).and_then(|p| p.vertical_align).or_else(|| match tag(tree, *id).as_deref() {
-                    Some("sup") => Some((2, 0.0)),
-                    Some("sub") => Some((1, 0.0)),
-                    _ => None,
-                });
+                let va = tree.paint_map.get(id).and_then(|p| p.vertical_align).or_else(|| tag(tree, *id).as_deref().and_then(crate::tree::default_vertical_align)); // SR1207: the ONE UA table
                 let ps = shift.get(&parent).copied().unwrap_or(0.0);
                 let s = match va.map(|v| v.0).unwrap_or(0) {
                     // Blink: sub lowers by parent-size/5 + 1, super raises by parent-size/3 + 1.

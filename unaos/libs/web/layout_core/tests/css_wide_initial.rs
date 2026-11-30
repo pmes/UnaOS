@@ -3437,6 +3437,44 @@ fn text_justify_wide_inherit_after_none() {
     use layout_core::paint::INHERIT_TEXT_JUSTIFY;
     let s = cascade(&[&[("text-justify", "none")], &[("text-justify", "inherit")]]);
     assert_eq!(s.paint.text_justify, None, "inherit clears the earlier none");
+
+// ---- AETHERUAABBRTITLEDOTTED (LEDGER SR1207): the node-aware UA underline style and the UA vertical-align tag reader (named tail block) ----
+
+/// AETHERUAABBRTITLEDOTTED (SR1207): HTML §15.3.4 `abbr[title], acronym[title] { text-decoration: dotted underline }`:
+/// the node-aware reader answers dotted (2) for both with a title, None for a bare abbr and a span, solid (0) for the
+/// a / u / ins tag table, which itself is unchanged (a bare tag `abbr` still does not underline).
+#[test]
+fn ua_abbr_title_underline_style_reader() {
+    let doc = page(vec![
+        el("abbr", &[("id", "at"), ("title", "x")], vec![]), el("acronym", &[("id", "ct"), ("title", "")], vec![]),
+        el("abbr", &[("id", "ab")], vec![]), el("span", &[("id", "st"), ("title", "x")], vec![]),
+        el("a", &[("id", "a")], vec![]), el("u", &[("id", "u")], vec![]), el("ins", &[("id", "i")], vec![]),
+    ]);
+    for (id, tag, want) in [("at", "abbr", Some(2u8)), ("ct", "acronym", Some(2)), ("ab", "abbr", None), ("st", "span", None), ("a", "a", Some(0)), ("u", "u", Some(0)), ("i", "ins", Some(0))] {
+        assert_eq!(layout_core::ua_underline_style(tag, &doc.by_id(id)), want, "#{id} <{tag}>");
+    }
+    assert!(!layout_core::default_underline("abbr"), "the tag table stays a / u / ins");
+}
+
+/// AETHERUAABBRTITLEDOTTED (SR1207): `text-decoration-line: inherit` under `<abbr title>` copies its UA underline (armed:
+/// Some(false) before SR1207, the tag road alone); under a bare `<abbr>` it copies none.
+#[test]
+fn ua_abbr_title_inherit_line() {
+    let inh: &[(&str, &str)] = &[("text-decoration-line", "inherit")];
+    let (tree, doc) = noninherited_inherit_lay("abbr", &[("title", "x")], &[], "span", &[inh], &[]);
+    assert_eq!(noninherited_inherit_lines(&tree, &doc, "c").0, Some(true), "under <abbr title>: underline");
+    let (tree, doc) = noninherited_inherit_lay("abbr", &[], &[], "span", &[inh], &[]);
+    assert_eq!(noninherited_inherit_lines(&tree, &doc, "c").0, Some(false), "under a bare <abbr>: none");
+}
+
+/// AETHERUAABBRTITLEDOTTED (SR1207): the ONE UA vertical-align table (lifted from the inline layout's own closure):
+/// sup super (2), sub sub (1), anything else None (the author value or baseline).
+#[test]
+fn vertical_align_ua_tag_reader() {
+    assert_eq!(layout_core::default_vertical_align("sup"), Some((2, 0.0)));
+    assert_eq!(layout_core::default_vertical_align("sub"), Some((1, 0.0)));
+    assert_eq!(layout_core::default_vertical_align("span"), None);
+}
     assert!(s.paint.inherits(INHERIT_TEXT_JUSTIFY), "inherit writes the bit");
     let n = align_last_lines("text-justify: inter-word", "text-align: justify; text-justify: none", fifteen());
     assert!((right_edge(&n[0]) - 170.0).abs() <= 0.5, "armed: an own none wins over the parent: {:?}", n[0]);

@@ -1002,7 +1002,7 @@ fn inherit_element(inherited: &mut Inherited, tag: &str, spec: &crate::layout::P
     if matches!(tag, "input" | "textarea" | "select" | "button") { // SR1058 fold (trunk red since SR1053): css-text-decor-3 §2.1: an ancestor's decoration is not propagated into an atomic inline (a control); it resets here, and only the control's own rule decorates its text
         inherited.underline = false; inherited.line_through = false; inherited.overline = false; inherited.deco_color = None;
     }
-    if layout_core::default_underline(tag) && spec.underline != Some(false) { // SR1189: the a / u table is layout_core's shared reader
+    if layout_core::ua_underline_style(tag, dom_node).is_some() && spec.underline != Some(false) { // SR1189: the a / u table is layout_core's shared reader (SR1207: abbr / acronym [title] by node)
         inherited.underline = true;
     }
     if let Some(u) = spec.underline.filter(|&u| u) {
@@ -1025,9 +1025,9 @@ fn inherit_element(inherited: &mut Inherited, tag: &str, spec: &crate::layout::P
     inherited.list_style = list_style_of(tag, inherited.list_style, spec, dom_node);
     // Blink: super raises by parent-size/3 + 1, sub lowers by
     // parent-size/5 + 1.
-    match tag {
-        "sup" => inherited.shift_y -= parent_font_size / 3.0 + 1.0,
-        "sub" => inherited.shift_y += parent_font_size / 5.0 + 1.0,
+    match layout_core::default_vertical_align(tag).map(|v| v.0) { // SR1207: the ONE UA vertical-align table
+        Some(2) => inherited.shift_y -= parent_font_size / 3.0 + 1.0,
+        Some(1) => inherited.shift_y += parent_font_size / 5.0 + 1.0,
         _ => {}
     }
     if spec.text_hidden == Some(true) {
@@ -1037,7 +1037,7 @@ fn inherit_element(inherited: &mut Inherited, tag: &str, spec: &crate::layout::P
         ua_color(tag, c, inherited.scheme)
         // AETHEROUTLINECURRENTCOLORUA (SR1131): the a / control (SR1001 ButtonText) / html UA table is `ua_color` (file tail),
         // read by computed_report too
-    })); inherited.color_alpha = color_alpha_of(spec, tag, inherited.color_alpha); deco_ink(inherited, tag, spec); // AETHERCSSTEXTDECORATIONPROPAGATEINK (SR1053): after the colour write, so currentcolor is this element's ink
+    })); inherited.color_alpha = color_alpha_of(spec, tag, inherited.color_alpha); deco_ink(inherited, layout_core::ua_underline_style(tag, dom_node), spec); // AETHERCSSTEXTDECORATIONPROPAGATEINK (SR1053): after the colour write, so currentcolor is this element's ink
 }
 
 /// Draws one line's worth of text with its baseline at `baseline_y` — an
@@ -4598,9 +4598,9 @@ pub(crate) fn control_tag(tag: &str) -> bool {
 /// AETHERCSSTEXTDECORATIONPROPAGATEINK (SR1053): css-text-decor-3 §2.1 / §2.3: currentcolor resolves HERE, at the
 /// decorating box, to its own `color` (inherit_element calls this after its colour write), so a descendant's text keeps
 /// the decorating box's ink; None now means only "no decorating ancestor" (draw_decorations' run-ink fallback).
-fn deco_ink(inherited: &mut Inherited, tag: &str, spec: &crate::layout::PaintStyle) {
-    let own = layout_core::default_underline(tag) || spec.underline.is_some() || spec.line_through.is_some() || spec.overline.is_some(); if own {
-        inherited.deco_color = None; inherited.deco_alpha = 1.0; inherited.deco_style = 0; inherited.deco_thick = None; // SR1116: ul_offset is inherited (css-text-decor-4 §2.6): kept at a decorating box
+fn deco_ink(inherited: &mut Inherited, ua: Option<u8>, spec: &crate::layout::PaintStyle) {
+    let own = ua.is_some() || spec.underline.is_some() || spec.line_through.is_some() || spec.overline.is_some(); if own {
+        inherited.deco_color = None; inherited.deco_alpha = 1.0; inherited.deco_style = ua.unwrap_or(0); inherited.deco_thick = None; // SR1116: ul_offset is inherited (css-text-decor-4 §2.6): kept at a decorating box
     }
     if let Some(s) = spec.decoration_style { inherited.deco_style = s; } if let Some(t) = spec.decoration_thickness { inherited.deco_thick = t; } if let Some(o) = spec.underline_offset { inherited.ul_offset = o; } if let Some(p) = spec.underline_position { inherited.ul_pos = p; } if let Some(c) = spec.decoration_color {
         inherited.deco_color = c; inherited.deco_alpha = spec.deco_alpha.unwrap_or(1.0);

@@ -3835,7 +3835,7 @@ fn inherit_box<H: Host>(child: &SpecifiedStyle<H>, ps: &Style, pp: &PaintStyle<H
     }
     let ptag = pn.and_then(|n| n.tag()).unwrap_or_default(); // SR1189: the parent's own line set / unicode-bidi as render computes it (its declared value, else its tag road)
     if bits & css::INHERIT_BOX_DECO_LINE != 0 {
-        (p.paint.underline, p.paint.line_through, p.paint.overline) = (Some(pp.underline.unwrap_or_else(|| default_underline(&ptag))), Some(pp.line_through.unwrap_or_else(|| default_line_through(&ptag, false))), Some(pp.overline.unwrap_or(false)));
+        (p.paint.underline, p.paint.line_through, p.paint.overline) = (Some(pp.underline.unwrap_or_else(|| pn.is_some_and(|n| ua_underline_style(&ptag, n).is_some()))), Some(pp.line_through.unwrap_or_else(|| default_line_through(&ptag, false))), Some(pp.overline.unwrap_or(false)));
     }
     if bits & css::INHERIT_BOX_UNICODE_BIDI != 0 { p.paint.unicode_bidi = Some(pn.map_or(pp.unicode_bidi.unwrap_or(0), |n| unicode_bidi_tag(&ptag, pp.unicode_bidi, n))); } // SR1160's one table (own value first), composed at the fold
     p
@@ -4289,4 +4289,31 @@ pub(crate) fn author_maxwidth<H: Host>(tree: &LayoutTree<H>, k: taffy::NodeId, k
 /// [`inherit_box`] (the parent's own line set).
 pub fn default_underline(tag: &str) -> bool {
     matches!(tag, "a" | "u" | "ins") // SR1203: html.css `ins, u { text-decoration: underline }`
+}
+
+// ---- AETHERUAABBRTITLEDOTTED (LEDGER SR1207): the node-aware UA underline style and the UA vertical-align tag reader (named tail block) ----
+
+/// AETHERUAABBRTITLEDOTTED (SR1207): the UA underline an element takes, by tag AND node: `Some(0)` (solid) for
+/// [`default_underline`]'s a / u / ins, `Some(2)` (dotted, [`css::deco_style_code`]'s code) for HTML §15.3.4
+/// `abbr[title], acronym[title] { text-decoration: dotted underline }`, else None. The ONE node-aware reader: aether
+/// render's `inherit_element` / `deco_ink`, the computed report and [`inherit_box`]'s `text-decoration-line: inherit`.
+pub fn ua_underline_style<N: DomNode>(tag: &str, node: &N) -> Option<u8> {
+    if default_underline(tag) {
+        Some(0)
+    } else if matches!(tag, "abbr" | "acronym") && node.has_attr("title") {
+        Some(2)
+    } else {
+        None
+    }
+}
+
+/// AETHERUAABBRTITLEDOTTED (SR1207): html.css `sub { vertical-align: sub }`, `sup { vertical-align: super }` as
+/// [`PaintStyle::vertical_align`]'s (kind, value): the ONE UA table the inline layout's shift (an element with no author
+/// value), aether render's legacy shift and the CSSOM computed `vertical-align` read.
+pub fn default_vertical_align(tag: &str) -> Option<(u8, f32)> {
+    match tag {
+        "sup" => Some((2, 0.0)),
+        "sub" => Some((1, 0.0)),
+        _ => None,
+    }
 }
