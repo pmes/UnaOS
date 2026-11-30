@@ -5035,7 +5035,7 @@ mod striathumbnailsthree_tests {
         let mut st = EditorState::new(tl);
         st.zoom = 8;
         let l = Layout::of(400, 160, &st);
-        let full = Full(Peaks { per_sec: PEAKS_PER_SEC, buckets: alloc::vec![255; 200] });
+        let full = Full(Peaks { per_sec: PEAKS_PER_SEC, buckets: alloc::vec![255; 200], chans: Vec::new(), lod: Vec::new() });
         let buf = paint_in(&st, l, Order::Rgba, None, None, Some(&full));
         let b = clip_colour(0, Kind::Audio);
         let ink = [b[0] + WAVE_LIFT, b[1] + WAVE_LIFT, b[2] + WAVE_LIFT, 255];
@@ -7173,8 +7173,8 @@ mod striakwavepartial_tests {
         let st = EditorState::new(tl);
         let l = Layout::of(480, 160, &st);
         let buckets: Vec<u8> = (0..200u32).map(|i| (i * 37 % 256) as u8).collect();
-        let full = paint_in(&st, l, Order::Rgba, None, None, Some(&One(Peaks { per_sec: PEAKS_PER_SEC, buckets: buckets.clone() })));
-        let half = paint_in(&st, l, Order::Rgba, None, None, Some(&One(Peaks { per_sec: PEAKS_PER_SEC, buckets: buckets[..100].to_vec() })));
+        let full = paint_in(&st, l, Order::Rgba, None, None, Some(&One(Peaks { per_sec: PEAKS_PER_SEC, buckets: buckets.clone(), chans: Vec::new(), lod: Vec::new() })));
+        let half = paint_in(&st, l, Order::Rgba, None, None, Some(&One(Peaks { per_sec: PEAKS_PER_SEC, buckets: buckets[..100].to_vec(), chans: Vec::new(), lod: Vec::new() })));
         let flat = paint_in(&st, l, Order::Rgba, None, None, None);
         let col = |buf: &[u8], x: i64| -> Vec<u8> { (0..l.h as usize).flat_map(|y| { let i = (y * l.w as usize + x as usize) * 4; buf[i..i + 4].to_vec() }).collect() };
         let edge = l.x_of(25);
