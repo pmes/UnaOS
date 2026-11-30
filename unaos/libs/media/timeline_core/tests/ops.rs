@@ -2290,28 +2290,43 @@ fn strialinkslide_drag_slide_carries_the_mates() {
 /// mate's still edges are no snap target. The same drags on the unlinked base snap back to A1's edge (delta 0).
 #[test]
 fn strialinkslide_linked_drag_does_not_snap_to_its_mates() {
-    let drag = |tl: Timeline, slip: bool, edge: i64, off: f64| {
-        let mut st = EditorState::new(tl);
+    // STRIAREPAIRTIMELINE (seat ruling): the fixture shifted K ticks right so no moving edge sits on SR836's fixed tick-0
+    // target (a45b7c364); every tick below is the original one + K, every assertion as written.
+    const K: i64 = 20;
+    let shifted = |mut tl: Timeline, k: i64| {
+        for tr in &mut tl.tracks {
+            for c in &mut tr.clips {
+                c.at += k;
+            }
+        }
+        tl.validate().unwrap();
+        tl
+    };
+    let drag = |tl: Timeline, slip: bool, edge: i64, off: f64, k: i64| {
+        let mut st = EditorState::new(shifted(tl, k));
         st.select(0, 0).unwrap();
-        st.seek(20);
+        st.seek(20 + k);
         let l = Layout::of(400, 240, &st);
         let y = l.row_y(0) as f64 + ROW_H as f64 / 2.0;
-        let x = l.x_of(edge) as f64 + off;
+        let x = l.x_of(edge + k) as f64 + off;
         let mut d = Drag::begin_with(&mut st, l, x, y, false, false, slip).unwrap();
         d.update(&st, x + 5.0, y);
         (d.kind, d.delta, d.guide, d, st)
     };
-    let (k, delta, guide, d, mut st) = drag(striacliplink_linked(), true, 10, -1.0);
+    let (k, delta, guide, d, mut st) = drag(striacliplink_linked(), true, 10, -1.0, K);
     assert_eq!((k, delta, guide), (DragKind::Slide, 1, None), "the linked slide keeps its tick");
     assert_eq!(d.finish(&mut st), Ok(()));
-    let tl = striacliplink_linked();
+    let tl = shifted(striacliplink_linked(), K);
     assert_eq!(st.timeline, tl.slide(0, 0, 1).unwrap().slide(1, 0, 1).unwrap());
-    let (k, delta, guide, ..) = drag(striacliplink_base(), true, 10, -1.0);
-    assert_eq!((k, delta, guide), (DragKind::Slide, 0, Some(0)), "unlinked: A1's in edge is a target (the first moving edge wins the tie)");
-    let (k, delta, guide, ..) = drag(striacliplink_linked(), false, 0, 3.0);
+    let (k, delta, guide, ..) = drag(striacliplink_base(), true, 10, -1.0, K);
+    assert_eq!((k, delta, guide), (DragKind::Slide, 0, Some(K)), "unlinked: A1's in edge is a target (the first moving edge wins the tie)");
+    let (k, delta, guide, ..) = drag(striacliplink_linked(), false, 0, 3.0, K);
     assert_eq!((k, delta, guide), (DragKind::TrimIn, 1, None), "the linked trim keeps its tick");
-    let (k, delta, guide, ..) = drag(striacliplink_base(), false, 0, 3.0);
-    assert_eq!((k, delta, guide), (DragKind::TrimIn, 0, Some(0)), "unlinked: A1's in edge is a target");
+    let (k, delta, guide, ..) = drag(striacliplink_base(), false, 0, 3.0, K);
+    assert_eq!((k, delta, guide), (DragKind::TrimIn, 0, Some(K)), "unlinked: A1's in edge is a target");
+    // SR836 holds for linked drags: unshifted, the linked clip's in edge sits on tick 0 and the drag snaps there.
+    let (k, delta, guide, ..) = drag(striacliplink_linked(), true, 10, -1.0, 0);
+    assert_eq!((k, delta, guide), (DragKind::Slide, 0, Some(0)), "a linked drag still snaps to tick 0");
 }
 
 // ---- STRIALINKAUTOFUZZ (LEDGER SR928): link_av's near pass and the `link-av` word (named tail block) ----
@@ -2957,7 +2972,7 @@ impl timeline_core::view::Text for StriaXfadeMoreLabels {
 fn striaxfademore_names(st: &EditorState, l: timeline_core::view::Layout) -> Vec<(String, (i32, i32))> {
     use timeline_core::view::{Order, Text, paint_in};
     let mut rec = StriaXfadeMoreLabels(Vec::new());
-    let _ = paint_in(st, l, Order::Rgba, Some(&mut rec as &mut dyn Text), None);
+    let _ = paint_in(st, l, Order::Rgba, Some(&mut rec as &mut dyn Text), None, None);
     rec.0.into_iter().filter(|(s, _)| s == "equal" || s == "linear").collect()
 }
 
@@ -3106,11 +3121,11 @@ fn striakundohist_jump_lands_and_returns() {
     assert_eq!(st.verb("]"), Some(Ok(())));
     assert_eq!(st.verb("mark in"), Some(Ok(())));
     let top = st.timeline.clone();
-    assert_eq!(st.jump("undo 2").as_deref(), Some("undo 2: back to before \"]\""));
+    assert_eq!(st.undo_jump_word("undo 2").as_deref(), Some("undo 2: back to before \"trim in +1\""));
     assert_eq!((&st.timeline, st.undo_depth(), st.redo_depth()), (&after_split, 1, 2));
-    assert_eq!(st.jump("redo 2").as_deref(), Some("redo 2: forward to after \"mark in\""));
+    assert_eq!(st.undo_jump_word("redo 2").as_deref(), Some("redo 2: forward to after \"mark in\""));
     assert_eq!((&st.timeline, st.undo_depth(), st.redo_depth()), (&top, 3, 0));
-    assert_eq!(st.jump("undo 3").as_deref(), Some("undo 3: back to before \"split\""));
+    assert_eq!(st.undo_jump_word("undo 3").as_deref(), Some("undo 3: back to before \"split\""));
     assert_eq!((&st.timeline, st.undo_depth()), (&tl, 0));
 }
 
@@ -3120,14 +3135,14 @@ fn striakundohist_jump_refuses_by_name() {
     use timeline_core::editor::EditorState;
     let (tl, _, _) = base();
     let mut st = EditorState::new(tl);
-    assert_eq!(st.jump("undo 1").as_deref(), Some("undo: nothing to undo"));
-    assert_eq!(st.jump("redo 1").as_deref(), Some("redo: nothing to redo"));
+    assert_eq!(st.undo_jump_word("undo 1").as_deref(), Some("undo: nothing to undo"));
+    assert_eq!(st.undo_jump_word("redo 1").as_deref(), Some("redo: nothing to redo"));
     st.select(0, 1).unwrap();
     st.seek(15);
     assert_eq!(st.verb("split"), Some(Ok(())));
     let before = st.timeline.clone();
     for (w, line) in [("undo 0", "undo: \"0\" is not a count 1..=1"), ("undo 2", "undo: \"2\" is not a count 1..=1"), ("undo x", "undo: \"x\" is not a count 1..=1")] {
-        assert_eq!(st.jump(w).as_deref(), Some(line), "{w}");
+        assert_eq!(st.undo_jump_word(w).as_deref(), Some(line), "{w}");
         assert_eq!((&st.timeline, st.undo_depth(), st.redo_depth()), (&before, 1, 0), "{w}");
     }
 }
@@ -3139,7 +3154,7 @@ fn striakundohist_jump_ignores_other_words() {
     let (tl, _, _) = base();
     let mut st = EditorState::new(tl.clone());
     for w in ["undo", "redo", "history", "split", "undo3", ""] {
-        assert_eq!(st.jump(w), None, "{w}");
+        assert_eq!(st.undo_jump_word(w), None, "{w}");
     }
     assert_eq!((&st.timeline, st.undo_depth()), (&tl, 0));
 }
@@ -3163,7 +3178,7 @@ mod striakxform {
         tl.tracks[0].clips = vec![Clip::new(a, 0, 20, 0)];
         tl.tracks[1].clips = vec![Clip { xform: xf, ..Clip::new(b, 0, 20, 0) }];
         tl.validate().unwrap();
-        let s = Step { kind: Kind::Video, track: Some(1), src: Some(b), src_t: 5, out_t: 5, len: 1, seek: None, vmix: Some(VideoMix { kind: TransitionKind::Dissolve, src: Some(a), src_t: 5, seek: None, t }) };
+        let s = Step { kind: Kind::Video, track: Some(1), src: Some(b), src_t: 5, out_t: 5, len: 1, seek: None, vmix: Some(VideoMix { kind: TransitionKind::Dissolve, src: Some(a), src_t: 5, seek: None, t }), stack: timeline_core::schedule::NO_STACK };
         (tl, s, b)
     }
 
@@ -3551,9 +3566,9 @@ mod striatracksthree {
         let st = EditorState::new(tl);
         let l = Layout::of(320, 160, &st);
         assert_eq!((l.with_headers(false, &st), l.left), (l, 0));
-        let px = view::paint_in(&st, l, Order::Rgba, None, None);
-        assert_eq!(view::paint_in(&st, l.with_headers(false, &st), Order::Rgba, None, None), px);
-        assert_ne!(view::paint_in(&st, l.with_headers(true, &st), Order::Rgba, None, None), px, "on paints the column");
+        let px = view::paint_in(&st, l, Order::Rgba, None, None, None);
+        assert_eq!(view::paint_in(&st, l.with_headers(false, &st), Order::Rgba, None, None, None), px);
+        assert_ne!(view::paint_in(&st, l.with_headers(true, &st), Order::Rgba, None, None, None), px, "on paints the column");
         let narrow = Layout::of(2 * HEADER_W, 160, &st);
         assert_eq!(narrow.with_headers(true, &st), narrow, "too narrow for a column: unchanged");
     }
@@ -3594,7 +3609,7 @@ mod striatracksthree {
         let col = (0, HEADER_W as i32 - 1);
         let words = |l: Layout| {
             let mut rec = Rec(Vec::new());
-            view::paint_in(&st, l, Order::Rgba, Some(&mut rec as &mut dyn view::Text), None);
+            view::paint_in(&st, l, Order::Rgba, Some(&mut rec as &mut dyn view::Text), None, None);
             rec.0.into_iter().filter(|r| r.2 == col).map(|r| (r.0, r.1)).collect::<Vec<_>>()
         };
         let l = Layout::of(320, 160, &st);
@@ -3999,7 +4014,7 @@ mod striakxformkeys {
 
     /// The schedule's step for V2 at output tick `t` over V1 (STRIAOPACITY's Dissolve of the track below).
     fn step(a: SourceId, b: SourceId, t: i64) -> Step {
-        Step { kind: Kind::Video, track: Some(1), src: Some(b), src_t: t, out_t: t, len: 1, seek: None, vmix: Some(VideoMix { kind: TransitionKind::Dissolve, src: Some(a), src_t: t, seek: None, t: ONE }) }
+        Step { kind: Kind::Video, track: Some(1), src: Some(b), src_t: t, out_t: t, len: 1, seek: None, vmix: Some(VideoMix { kind: TransitionKind::Dissolve, src: Some(a), src_t: t, seek: None, t: ONE }), stack: timeline_core::schedule::NO_STACK }
     }
 
     fn frames() -> (Vec<[u8; 4]>, Vec<[u8; 4]>) {

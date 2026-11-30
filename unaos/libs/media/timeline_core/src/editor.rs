@@ -2354,9 +2354,9 @@ mod striacropface_tests {
         tl.tracks[0].clips = alloc::vec![Clip::new(a, 0, 10, 0), Clip::new(b, 0, 10, 10), Clip::new(a, 10, 20, 20)];
         tl.tracks[1].clips = alloc::vec![Clip::new(a, 0, 20, 0)];
         let mut st = EditorState::new(tl);
-        st.select(0, 0).unwrap();
-        st.select_add(0, 2).unwrap();
+        st.select(0, 2).unwrap(); // STRIAREPAIRTIMELINE: V1's A added LAST, since select_add makes the added clip the primary (was select(0, 0) first, leaving A1's clip primary against this doc and the steps test's assertion)
         st.select_add(1, 0).unwrap();
+        st.select_add(0, 0).unwrap();
         st
     }
     fn crops(st: &EditorState) -> [Crop; 3] {
@@ -5063,7 +5063,8 @@ mod striakinsert_tests {
         assert_eq!(st.timeline, tl1);
         assert!(lays("insert"));
         assert_eq!(st.playhead, 25, "the Player restarts at the laid end");
-        assert_eq!(key(&mut st, st.playhead, "insert"), Some(Ok(())));
+        let ph = st.playhead;
+        assert_eq!(key(&mut st, ph, "insert"), Some(Ok(())));
         assert_eq!(st.timeline, tl1.place(0, Clip::new(SourceId(1), 5, 10, 25), Mode::Insert).unwrap());
         assert_eq!(st.timeline.tracks[0].clips.iter().filter(|c| c.src == SourceId(1) && c.src_in == 0 && c.src_out == 10).count(), 1, "the first laid clip is not split");
         assert_eq!(st.playhead, 30);

@@ -371,7 +371,7 @@ fn striakspeed_layer_rate_rated_under_and_handle() {
     assert_eq!((runs[1].out_t, runs[1].layer_rate(&tl, 0)), (10, 0x1_0000), "a 1x clip's layer plays at 1x");
     assert_eq!(runs[0].layer_rate(&tl, 7), 0x1_0000, "no such layer: 1x");
     // a crossfade's under layer (the next layer is of the same track) plays its handle at 1x
-    let l = Layer { track: 0, src: a, src_t: 0, seek: None, gain_cdb: 0, env: [ENV_ONE, ENV_ONE] };
+    let l = Layer { track: 0, src: a, src_t: 0, seek: None, gain_cdb: 0, pan_cq8: 0, pan_to: 0, env: [ENV_ONE, ENV_ONE] };
     let run = AudioRun { out_t: 0, len: 4, layers: vec![l, l] };
     assert_eq!((run.layer_rate(&tl, 0), run.layer_rate(&tl, 1)), (0x1_0000, 0x2_0000));
     // a layer no clip of its source covers at the run's first tick (a handle past the clip's end) plays 1x
