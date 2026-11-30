@@ -11819,7 +11819,7 @@ mod striapacetail_tests {
         let l = Layout::of(32, 160, &st);
         let small = pace_small(&full, l.w, l.preview_h).expect("smaller than the reel");
         assert_eq!((small.width, small.height), (32, 24));
-        assert_eq!(paint_in(&st, l, PixelOrder::Rgba, None, Some(&small)), paint_in(&st, l, PixelOrder::Rgba, None, Some(&full)));
+        assert_eq!(paint_in(&st, l, PixelOrder::Rgba, None, Some(&small), None), paint_in(&st, l, PixelOrder::Rgba, None, Some(&full), None)); // STRIAWAVEFORM (SR827): paint_in's peaks argument, none here
         assert!(pace_small(&small, l.w, l.preview_h).is_none());
     }
 }

@@ -4313,7 +4313,7 @@ fn striasnapdrag_face_drag_snaps_to_the_in_mark_and_alt_does_not() {
     face.state.seek(22);
     assert!(face.verb("in"));
     face.state.seek(0);
-    assert_eq!((face.marks.take(), face.note()), (None, (Some(22), None));
+    assert_eq!(face.marks(), (Some(22), None));
     let tl0 = face.state.timeline.clone();
     let l = face.layout();
     let y = l.point(0, 28).1;
@@ -4323,13 +4323,13 @@ fn striasnapdrag_face_drag_snaps_to_the_in_mark_and_alt_does_not() {
         [px[i], px[i + 1], px[i + 2], px[i + 3]]
     };
     face.on(&nle3eslipdrag_btn(true, x, y, 0));
-    face.on(&bandy::SMessage::BrowserMouseMove(to, y, 0)));
+    face.on(&bandy::SMessage::BrowserMouseMove(to, y, 0));
     assert_eq!(l.tick_at(to) - l.tick_at(x), -2, "the raw delta");
-    assert_eq!(face.draggingnote().map(|d| (d.kind, d.delta, d.guide)), Some((DragKind::Move, -3, Some(22))));
+    assert_eq!(face.dragging().map(|d| (d.kind, d.delta, d.guide)), Some((DragKind::Move, -3, Some(22))));
     let px = face.paint();
     assert_eq!(at(&px, l.x_of(22)), timeline_core::view::GUIDE, "the guide through the row");
     face.on(&nle3eslipdrag_btn(false, to, y, 0));
-    assert!(face.dragging().is_none()); // STRIAXFADECURVEBUTTON (SR925): the message row reads the crossfade
+    assert!(face.dragging().is_none());
     assert_eq!(face.state.timeline, tl0.move_clip(0, 2, 0, 22).unwrap(), "flush on the mark");
     assert_ne!(at(&face.paint(), l.x_of(22)), timeline_core::view::GUIDE, "the guide is gone after the release");
     assert!(face.verb("undo"));
@@ -6770,7 +6770,7 @@ fn striamarkerrename_named_mark_on_a_taken_tick_renames() {
     assert_eq!(f.last_error.take().as_deref(), Some("marked M1 at 00:00:00:12"));
     assert!(f.verb("mark Intro"));
     assert_eq!(f.last_error.take().as_deref(), Some("renamed M1 to Intro at 00:00:00:12"));
-    assert_eq!(f.state.timeline.markers, vec![timeline_core::Marker { at: 12, name: "Intro".into() }]);
+    assert_eq!(f.state.timeline.markers, vec![timeline_core::Marker { at: 12, name: "Intro".into(), colour: 0, len: 0 }]);
     assert_eq!(f.state.undo_depth(), 2);
     let edl = edl::write(&f.state.timeline, "T").unwrap();
     assert!(edl.contains("* UNA MARKER 00:00:00:12 \"Intro\"\n"), "{edl}");
@@ -15621,7 +15621,8 @@ fn striagotomore_chords_open_the_entry_line() {
     assert!(striagotomore_key(&mut face, "BackSpace"));
     assert_eq!(face.entry(), Some("goto 1"));
     assert!(striagotomore_key(&mut face, "Return"));
-    assert_eq!((face.entry(), face.state.playhead, face.state.undo_depth(), face.last_error.take()), (None, 1, 0, None));
+    let err = face.last_error.take();
+    assert_eq!((face.entry(), face.state.playhead, face.state.undo_depth(), err), (None, 1, 0, None));
     assert!(striagotomore_key(&mut face, "Meta+Return"));
     assert_eq!(face.entry(), Some(""));
     assert!(!striagotomore_key(&mut face, "Right"));
