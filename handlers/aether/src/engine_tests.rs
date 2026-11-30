@@ -17034,6 +17034,27 @@ hello!</pre>
         font_synth_eval(&mut e, "document.getElementById('w').style.width = '600px'; ''");
         assert_eq!(font_shorthand_cs(&mut e, "pc", "width"), "300px", "50% follows the parent's new width");
     }
+
+    // ---- AETHERCENTERMAXWIDTHAUTHORAUTO (LEDGER SR1196): an author width: auto + max-width block takes the placeholder road (named tail block) ----
+
+    /// AETHERCENTERMAXWIDTHAUTHORAUTO (SR1196): `<center><div style="width: auto; max-width: 300px; background: blue">x</div>`
+    /// at 800 paints its 300px band from x 250 (Chromium); armed: before SR1196 the box shrank to the "x" and the band was
+    /// a few pixels around x 400.
+    #[test]
+    fn center_maxwidth_author_auto_band_engine() {
+        let html = r#"<!doctype html><html><body style="margin: 0"><center><div id="a" style="width: auto; max-width: 300px; height: 20px; background: #0000ff">x</div></center></body></html>"#;
+        let mut engine = crate::AetherEngine::new();
+        engine.handle_event(crate::api::events::Event::Resize(800, 200));
+        engine.load_html("https://example.com/", html, true);
+        engine.render_frame();
+        let left = js_num(&mut engine, "document.getElementById('a').getBoundingClientRect().left");
+        let width = js_num(&mut engine, "document.getElementById('a').getBoundingClientRect().width");
+        assert_eq!((left, width), (250.0, 300.0), "the box is 300 wide at x 250");
+        assert_eq!(imgalt_px(&engine, 260, 15), (0, 0, 255), "armed: the band is painted at x 260");
+        assert_eq!(imgalt_px(&engine, 540, 15), (0, 0, 255), "and at x 540");
+        assert_eq!(imgalt_px(&engine, 240, 15), (255, 255, 255), "white left of x 250");
+        assert_eq!(imgalt_px(&engine, 560, 15), (255, 255, 255), "white right of x 550");
+    }
 }
 
 // ---- AETHEROUTLINESTICKYHELD (LEDGER SR1174): the outline, the focus ring, the scrollbar press and the wheel chain at the painted place of a box inside a stuck sticky box (named tail block) ----

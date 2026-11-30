@@ -1244,7 +1244,7 @@ fn place_narrow_blocks<H: Host>(tree: &mut LayoutTree<H>, id: taffy::NodeId, ali
         }
         let Some(tag) = tree.node_map.get(&k).and_then(|n| n.tag()) else { continue };
         let table = tag == "table";
-        if (!table && is_table_part(&tag)) || (!table && (kst.size.width.is_auto() || (kst.size.width == Dimension::percent(1.0) && !crate::blockwidth::centred_maxwidth(&kst, Some(to))))) {
+        if (!table && is_table_part(&tag)) || (!table && ((kst.size.width.is_auto() && !(author_maxwidth(tree, k, &kst) && to != taffy::style::AlignSelf::START)) || (kst.size.width == Dimension::percent(1.0) && !crate::blockwidth::centred_maxwidth(&kst, Some(to))))) {
             if !table && kst.size.width.is_auto() && !is_table_part(&tag) && tree.paint_map.get(&k).and_then(|p| p.float).unwrap_or(0) == 0 && !centres_as_block(tree, k) { let mut n = kst; n.align_self = Some(taffy::style::AlignSelf::STRETCH); tree.rule_align.insert(k, taffy::style::AlignSelf::STRETCH); let _ = tree.taffy.set_style(k, n); } continue; // AETHERCENTERAUTOWIDTH (SR1159)
         }
         let mut n = kst;
@@ -4062,10 +4062,7 @@ pub(crate) fn centres_as_block<H: Host>(tree: &LayoutTree<H>, k: taffy::NodeId) 
     let tag = tree.node_map.get(&k).and_then(|n| n.tag()).unwrap_or_default();
     (!st.size.width.is_auto() && st.size.width != Dimension::percent(1.0))
         || !st.max_size.width.is_auto()
-        || tag == "table"
-        || matches!(tag.as_str(), "img" | "video" | "audio" | "canvas" | "iframe" | "embed" | "object" | "svg" | "input" | "select" | "textarea" | "button" | "meter" | "progress")
-        || tree.paint_map.get(&k).and_then(|p| p.flex_container) == Some(true)
-        || st.display == Display::Grid
+        || centres_intrinsic(tree, k, st, &tag)
 }
 
 /// AETHERCENTERAUTOWIDTH (SR1159): the align-self the centring road last wrote on box `id` (its `rule_align` mark),
@@ -4249,4 +4246,32 @@ fn logical_dir_resolve<H: Host>(tree: &mut LayoutTree<H>, id: taffy::NodeId) {
     if let Some(p) = tree.paint_map.get_mut(&id) {
         p.font_rel = Some(kept);
     }
+}
+
+// ---- AETHERCENTERMAXWIDTHAUTHORAUTO (LEDGER SR1196): an author width: auto + max-width block takes the placeholder road (named tail block) ----
+
+/// AETHERCENTERMAXWIDTHAUTHORAUTO (SR1196): the kinds [`centres_as_block`] names for their own width whatever their
+/// `width` / `max-width`: a table (shrink-to-fit, §17.5.2), a replaced or widget element (intrinsic width, §10.3.4), an
+/// author flex / grid container (owed AETHER-CENTER-AUTOWIDTH-FLEX-CHILD). Read by [`centres_as_block`] and [`author_maxwidth`].
+pub(crate) fn centres_intrinsic<H: Host>(tree: &LayoutTree<H>, k: taffy::NodeId, st: &Style, tag: &str) -> bool {
+    tag == "table"
+        || matches!(tag, "img" | "video" | "audio" | "canvas" | "iframe" | "embed" | "object" | "svg" | "input" | "select" | "textarea" | "button" | "meter" | "progress")
+        || tree.paint_map.get(&k).and_then(|p| p.flex_container) == Some(true)
+        || st.display == Display::Grid
+}
+
+/// AETHERCENTERMAXWIDTHAUTHORAUTO (SR1196): whether block child `k` (style `kst`) is an AUTHOR `width: auto` box with a
+/// max-width that CSS computes exactly as the no-declaration box (both `auto`), which the builder encodes as the 100%
+/// placeholder: not a float, an absolutely positioned / fixed box, a table part or a [`centres_intrinsic`] kind.
+/// [`place_narrow_blocks`] gives it SR1164's CENTER / END write and `blockwidth::walk` puts it on the placeholder road,
+/// so `<center><div style="width: auto; max-width: 300px">` is 300 wide at x 250 in 800 (Chromium), not its text's width.
+pub(crate) fn author_maxwidth<H: Host>(tree: &LayoutTree<H>, k: taffy::NodeId, kst: &Style) -> bool {
+    let paint = tree.paint_map.get(&k);
+    let tag = tree.node_map.get(&k).and_then(|n| n.tag()).unwrap_or_default();
+    kst.size.width.is_auto()
+        && !kst.max_size.width.is_auto()
+        && paint.and_then(|p| p.float).unwrap_or(0) == 0
+        && !paint.is_some_and(|p| matches!(p.position_kind, Some(2 | 3)))
+        && !is_table_part(&tag)
+        && !centres_intrinsic(tree, k, kst, &tag)
 }
