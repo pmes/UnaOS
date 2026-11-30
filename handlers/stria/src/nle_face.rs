@@ -435,7 +435,7 @@ pub const KEYS: &[(&str, &str)] = &[
     ("Shift+Meta+greater", "slide+10"),
     ("m", "mark"), // STRIAMARKERS (SR835): drop a marker at the playhead (text key, the default name) // STRIAROLLNEXT (SR999): GTK's order
     ("(", "roll-"), (")", "roll+"), ("Ctrl+Shift+parenleft", "roll-10"), ("Shift+Meta+parenleft", "roll-10"), ("Ctrl+Shift+parenright", "roll+10"), ("Shift+Meta+parenright", "roll+10"), // STRIAROLLKEYS (SR893): ( / ) roll the cut at the selected clip's out edge one frame; Ctrl / Cmd + Shift + ( / ) SLIP_STEP frames; STRIAROLLMORE (SR954): GTK names the chord Ctrl+ Alt+ Shift+ Meta+ in that order
-    ("r", "roll-tool")
+    ("r", "roll-tool"), // STRIAROLLMORE (SR954): r (text) toggles the roll tool
     ("t", "tc"), // STRIATCSET (SR908): `t` (text) cycles the playhead readout through the `tc` word (file tail)
     ("\\", "zoom-fit"), ("|", "zoom-sel"), // STRIAZOOMFITKEYS (SR907): `\` / `|` (Shift+\, text) fit the timeline / the selection (Shift+Z is redo)
     ("Ctrl+c", "copy"), ("Meta+c", "copy"), ("Ctrl+x", "cut"), ("Meta+x", "cut"), ("Ctrl+v", "paste"), ("Meta+v", "paste"), ("Ctrl+Shift+V", "paste-insert"), ("Meta+Shift+V", "paste-insert"), // STRIAPASTEKEYS (SR921): the clipboard words as chords (GTK / AppKit send Ctrl / Cmd+c as BrowserCopy and Ctrl / Cmd+v as BrowserPaste: Face::on routes them here, file tail)
@@ -1662,11 +1662,11 @@ impl Face {
             };
         }
         let still = if role == Role::Tracks { None } else { self.slip_view().or(self.still.as_ref()) }; // STRIASLIPVIEW (SR858): the pair replaces the playhead frame while it shows
-        let px = self.paint_message(view::paint_xform_hover(paint_source_ruler(view::paint_xform_handles(view::paint_xform_drag(self.slipthree_paint_tc(view::paint_crop_drag(self.pcache.band(l, vo(self.order), still, self.playing || self.drag.is_some(), |s| paint_labelled(st, l, self.order, self.labels.as_ref().map(|s| Labels(s, Some(&self.lcache))), s), Some(&self.peaks as &dyn view::PeakSource)), l, vo(self.order), self.crop_drag.as_ref().filter(|_| role != Role::Tracks)), l, role), l, vo(self.order), self.xform_drag.as_ref().filter(|_| role != Role::Tracks)), l, vo(self.order), self.xform_handles(st, l, role).as_ref()), l, self.order, st), l, vo(self.order), self.xform_hover(st, l, role).as_ref()), l, role); // STRIACROPMORE (SR960): the dragged crop rect over the preview picture; STRIASLIPVIEWTHREE (SR9036): each cell's source timecode over the pair (file tail); STRIAXFORMHOVER (SR9107): the hovered (or held) handle in SELECT (file tail); STRIAXFORMHANDLES (SR9068): the placed clip's corner handles (file tail); STRIAXFORMTHREE (SR9033): the dragged placement rect over the preview picture; STRIAINFOREEL (SR743): the message line at the preview band's foot (file tail); STRIAPERFLABELSHAPE (SR935): labels through the face's cache (file tail); STRIAPERFTHREE (SR9037): the band's pixels kept by still (file tail); STRIASOURCEPLAY (SR9080): the source ruler strip while loaded (file tail)
+        let px = self.paint_message(view::paint_xform_hover(paint_source_ruler(view::paint_xform_handles(view::paint_xform_drag(self.slipthree_paint_tc(view::paint_crop_drag(self.pcache.band(l, vo(self.order), still, self.playing || self.drag.is_some(), |s| paint_labelled(st, l, self.order, self.labels.as_ref().map(|s| Labels(s, Some(&self.lcache))), s, Some(&self.peaks as &dyn view::PeakSource))), l, vo(self.order), self.crop_drag.as_ref().filter(|_| role != Role::Tracks)), l, role), l, vo(self.order), self.xform_drag.as_ref().filter(|_| role != Role::Tracks)), l, vo(self.order), self.xform_handles(st, l, role).as_ref()), l, self.order, st), l, vo(self.order), self.xform_hover(st, l, role).as_ref()), l, role); // STRIACROPMORE (SR960): the dragged crop rect over the preview picture; STRIASLIPVIEWTHREE (SR9036): each cell's source timecode over the pair (file tail); STRIAXFORMHOVER (SR9107): the hovered (or held) handle in SELECT (file tail); STRIAXFORMHANDLES (SR9068): the placed clip's corner handles (file tail); STRIAXFORMTHREE (SR9033): the dragged placement rect over the preview picture; STRIAINFOREEL (SR743): the message line at the preview band's foot (file tail); STRIAPERFLABELSHAPE (SR935): labels through the face's cache (file tail); STRIAPERFTHREE (SR9037): the band's pixels kept by still (file tail); STRIASOURCEPLAY (SR9080): the source ruler strip while loaded (file tail)
         if role == Role::Preview {
             return paint_meter_clips(paint_meters(px, l, self.order, &self.meter_levels()), l, self.order, self.meter_hold.clipped());
         }
-        { let px = paint_marks(paint_queue_depth(paint_export(paint_meter_clips(paint_meters(view::paint_source_ghost(view::paint_snap_badge(view::paint_drag(view::paint_roll_cue(self.paint_transition_still(px, l), l, vo(self.order), &self.state, self.roll_tool && self.drag.is_none()), l, vo(self.order), self.drag.as_ref()), l, vo(self.order), self.drag.as_ref(), self.still.as_ref()), l, vo(self.order), self.snap_off), l, self.order, &self.meter_levels()), l, self.order, self.meter_hold.clipped()), l, self.order, self.export_frac()), l, self.order, self.export_queue.len()), l, self.order, self.marks()); self.paint_help(px, l) } // STRIAEXPORTRANGEBAND (SR9099): the queue depth's notches on the band (file tail); NLEFACEEXPORT (SR694): the progress band over the ruler's foot; NLE5DEXPORTRANGE (SR717): the in / out marks over the ruler; NLE5DKEYSHELP (SR744): the keys help over the timeline band, last (file tail); STRIASOURCEGHOST (SR9115): the source drag's ghost over the guide (view.rs tail)
+        { let px = paint_marks(paint_queue_depth(paint_export(paint_meter_clips(paint_meters(view::paint_snap_badge(view::paint_source_ghost(view::paint_drag(view::paint_roll_cue(self.paint_transition_still(px, l), l, vo(self.order), &self.state, self.roll_tool && self.drag.is_none()), l, vo(self.order), self.drag.as_ref()), l, vo(self.order), self.drag.as_ref(), self.still.as_ref()), l, vo(self.order), self.snap_off), l, self.order, &self.meter_levels()), l, self.order, self.meter_hold.clipped()), l, self.order, self.export_frac()), l, self.order, self.export_queue.len()), l, self.order, self.marks()); self.paint_help(px, l) } // STRIAEXPORTRANGEBAND (SR9099): the queue depth's notches on the band (file tail); NLEFACEEXPORT (SR694): the progress band over the ruler's foot; NLE5DEXPORTRANGE (SR717): the in / out marks over the ruler; NLE5DKEYSHELP (SR744): the keys help over the timeline band, last (file tail); STRIASOURCEGHOST (SR9115): the source drag's ghost over the guide (view.rs tail)
     }
     /// Every Surface's blit: [`Face::frame`] alone on one Surface; split, the preview's then the tracks'.
     pub fn frames(&mut self) -> Vec<SMessage> {
@@ -3489,7 +3489,7 @@ impl view::PeakSource for WavePeaks {
 impl Face {
     /// STRIAWAVEFORM (SR827): scan every audio-track source not scanned yet (once per source for the face's life).
     fn wave_fill(&mut self) {
-        self.peaks.drain_bg(false); // STRIATHUMBNAILSNEXT (SR997): the worker's finished heads and tables land first (file tail)
+        self.peaks.drain_bg(false, &self.reloaded); // STRIAPROXYWATCH (SR9079): the generation judge, as serve's call. STRIATHUMBNAILSNEXT (SR997): the worker's finished heads and tables land first (file tail)
         loop { let Some(id) = view::peaks_want(&self.state.timeline, &|s| self.peaks.map.contains_key(&s)) else { break }; if self.peaks.thumbs.ask_scan(id) { self.peaks.map.insert(id, None); continue; } // STRIAKWAVEFORM (LEDGER SR9059): the next source by timeline_core's ONE want rule `view::peaks_want` (view.rs tail). STRIATHUMBNAILSNEXT (SR997): a served face queues the scan, the placeholder keeps the body flat (file tail)
             let p = match crate::nle::scan_peaks(&self.sources, id, view::PEAKS_PER_SEC) {
                 Ok(p) => p,
@@ -6675,7 +6675,7 @@ impl Face {
 impl Face {
     /// `undo <n>` / `redo <n>`: the steps and the landing line, or the refusal; `None` for any other word.
     fn undo_jump_verb(&mut self, v: &str) -> Option<bool> {
-        self.last_error = Some(self.state.jump(v)?); // STRIAKUNDOHIST (SR9004): the rule lives in timeline_core `EditorState::jump`, the kernel Player's too
+        self.last_error = Some(self.state.undo_jump_word(v)?); // the fold renamed it from `jump` (282b13fd1). STRIAKUNDOHIST (SR9004): the rule lives in timeline_core `EditorState::jump`, the kernel Player's too
         Some(true)
     }
 }
@@ -9578,7 +9578,7 @@ impl Face {
         let mut c = Canvas { w: l.w, h: l.h, order: vo(self.order), px };
         for (tc, (x, baseline, clip)) in v.tcs.iter().zip(spots) {
             if let Some(tc) = tc {
-                view::Text::text(&mut Labels(style), &mut c, tc, x, baseline, clip);
+                view::Text::text(&mut Labels(style, Some(&self.lcache)), &mut c, tc, x, baseline, clip); // STRIAPERFLABELSHAPE (SR935): the cached shaper, as every other label site
             }
         }
         c.px
@@ -9710,7 +9710,7 @@ impl PreviewCache {
     /// THE paint `paint` (timeline_core's `paint_in` with the face's labels) with the band rows `0..min(preview_h, h)` kept
     /// by `still`: a hit paints with no still and copies the kept rows back; a miss paints with the still and keeps its rows.
     /// No still, `moving` (playing / a drag) or an empty band: `paint(still)` as before.
-    fn band(&self, l: Layout, order: Order, still: Option<&Still>, moving: bool, paint: impl FnOnce(Option<&Still>) -> Vec<u8>) -> Vec<u8> {
+    fn band(&self, l: Layout, order: Order, still: Option<&Still>, moving: bool, paint: impl Fn(Option<&Still>) -> Vec<u8>) -> Vec<u8> { // STRIAREPAIRFACE: Fn, the kept-band miss below paints twice
         let rows = l.preview_h.min(l.h);
         let n = l.w as usize * rows as usize * 4;
         let Some(s) = still.filter(|_| !moving && n > 0) else { return paint(still) };
@@ -10081,7 +10081,7 @@ impl Face {
                 _ => None,
             };
         }
-        let SMessage::BrowserButton { down: true, x, y, .. } = *msg else { return None };
+        let SMessage::BrowserButton { down: true, x, y, mods, .. } = *msg else { return None }; // STRIAXFORMHANDLES (SR9068): the press's mods, read below
         if self.help {
             return None;
         }
@@ -10787,10 +10787,10 @@ fn paint_source_ruler(px: Vec<u8>, l: Layout, order: PixelOrder, st: &EditorStat
     }
     for t in [m.marks.0, m.marks.1].into_iter().flatten() {
         let x = x_of(t).min(l.w as i64 - 1);
-        c.rect(x, y0, x + 1, y1, GUIDE);
+        c.rect(x, y0, x + 1, y1, view::GUIDE);
     }
     let x = x_of(m.at);
-    c.rect(x, y0, x + 1, y1, PLAYHEAD);
+    c.rect(x, y0, x + 1, y1, view::PLAYHEAD);
     c.px
 }
 

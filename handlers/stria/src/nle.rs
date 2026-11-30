@@ -732,7 +732,7 @@ fn vmix_frame(
     let a = match m.src {
         Some(src) => {
             let a = vid_frame(tl, sources, vmix_run, src, m.src_t, m.seek, tol, r, proxy)?;
-            cropped(tl, s.track, s.out_t, true, stack_rgba(tl, sources, s, stack_runs, reel_rgba(sources, src, &a, vmix_run, w, h, reel_fit(tl, src, false), tl.grade_at(s.track, s.out_t, true))?.0, w, h, reel_fit(tl, src, false)), w, h, tol, r)? // STRIAGRADEMORE (SR957): the outgoing clip's grade inside reel_rgba (file tail); STRIACOLORLIFT (SR869): the outgoing clip's grade; STRIASTACK (SR9066): composited over the stack under it (file tail). NLESIZESWITCH (SR384): the outgoing source's frame, as the step's own
+            stack_rgba(tl, sources, s, stack_runs, cropped(tl, s.track, s.out_t, true, reel_rgba(sources, src, &a, vmix_run, w, h, reel_fit(tl, src, false), tl.grade_at(s.track, s.out_t, true))?.0, w, h, reel_fit(tl, src, false)), w, h, tol, r, proxy)? // STRIAGRADEMORE (SR957): the outgoing clip's grade inside reel_rgba (file tail); STRIACOLORLIFT (SR869): the outgoing clip's grade; STRIASTACK (SR9066): composited over the stack under it (file tail). NLESIZESWITCH (SR384): the outgoing source's frame, as the step's own
         }
         // NLE3c: from black: the outgoing is opaque black (the gap's black).
         None => [0u8, 0, 0, 255].repeat(w as usize * h as usize),
@@ -1544,7 +1544,7 @@ fn seq_frame(tl: &Timeline, sources: &Sources, run: &mut Option<Vid>, src: Sourc
         std::io::ErrorKind::NotFound => RenderError::Demux(format!("image sequence reel={} frame {n} missing ({path})", src.0)),
         _ => RenderError::Demux(format!("image sequence reel={} frame {n} ({path}): {e}", src.0)),
     })?;
-    let img = timeline_core::seq::decode(&bytes).map_err(|e| RenderError::Decode(format!("image sequence reel={} frame {n} ({path}): {e:?}", src.0)))?; // STRIAKSEQ (SR9065): timeline_core's upright decode, the Player's too; STRIASEQTHREE (SR9022): turned upright by its EXIF orientation (file tail); STRIASEQMORE (SR978): the sniffing decode, every format seq_format names
+    let mut img = timeline_core::seq::decode(&bytes).map_err(|e| RenderError::Decode(format!("image sequence reel={} frame {n} ({path}): {e:?}", src.0)))?; // STRIAKSEQ (SR9065): timeline_core's upright decode, the Player's too; STRIASEQTHREE (SR9022): turned upright by its EXIF orientation (file tail); STRIASEQMORE (SR978): the sniffing decode, every format seq_format names
     Ok(Some(q.keep(n, img.width, img.height, seq_canvases(img.frames.take(), img.rgba), q.frame_in(src_t, n, r), tl.tb.to_ns(src_t), stamp))) // STRIASEQRATEEDL (SR9053): every canvas of an animated file kept, this tick's handed on (file tail); STRIASEQTHREE (SR9022): kept with its stamp (file tail); STRIASEQINFO (SR940): kept as the reel's one frame (file tail)
 }
 
@@ -2114,6 +2114,7 @@ fn stack_rgba(
     h: u32,
     tol: i64,
     r: &mut RenderReport,
+    proxy: bool, // STRIAREPAIRFACE: SR882's proxy road for the stack layers' vid_frame, as vmix_frame hands the outgoing's
 ) -> Result<Vec<u8>, RenderError> {
     if s.stack == timeline_core::schedule::NO_STACK {
         return Ok(top);
@@ -2121,8 +2122,8 @@ fn stack_rgba(
     let mut top = top; // STRIASTACKKERNEL (SR9092): the order is timeline_core's ONE `vmix::stack_composite`, the kernel Player's too
     timeline_core::vmix::stack_composite(s, &mut top, w, h, |j, m| -> Result<Vec<u8>, RenderError> {
         let src = m.src.expect("stack_composite asks only for a layer with a source");
-        let a = vid_frame(tl, sources, &mut stack_runs[j], src, m.src_t, m.seek, tol, r)?;
-        Ok(reel_rgba(sources, src, &a, &mut stack_runs[j], w, h, reel_fit(tl, src, false))?.0)
+        let a = vid_frame(tl, sources, &mut stack_runs[j], src, m.src_t, m.seek, tol, r, proxy)?;
+        Ok(reel_rgba(sources, src, &a, &mut stack_runs[j], w, h, reel_fit(tl, src, false), timeline_core::Grade::IDENTITY)?.0) // STRIAREPAIRFACE: a stack layer (VideoMix) names no track, so SR957's per-clip grade is not looked up for it
     })?;
     Ok(top)
 }
