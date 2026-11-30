@@ -3761,7 +3761,7 @@ fn frame_walk(
                         if i.text_hidden {
                             continue;
                         }
-                        let adv = i.advancer();
+                        let adv = plaintext_line_adv(i.advancer(), ifc, *baseline, i.rtl, inherited.rtl); // AETHERBIDIPLAINTEXTPERLINESHAPE (SR1205): the line's paragraph direction orders its glyphs
                         let ox = content_x + x - sx as f32;
                         let by = (exact_content_y + baseline).round() - sy as f32;
                         // The line box the fragment sits on (selection highlights span it, as Blink's do).
@@ -5216,6 +5216,21 @@ pub fn field_caret_from_point(layout: &LayoutTree, node: &crate::dom::NodeRef, a
     let run_w = measure_text_width(&field_run(value, password), adv);
     let tx = field_run_left(adv.dir == font_core::bidi::Direction::Rtl, run_w, 0.0, content_w);
     Some(field_caret_at(adv, value, password, lx, tx))
+}
+
+// ---- AETHERBIDIPLAINTEXTPERLINESHAPE (LEDGER SR1205): a plaintext paragraph's glyph runs are ordered by its own direction (named tail block) ----
+
+/// AETHERBIDIPLAINTEXTPERLINESHAPE (SR1205): UAX #9 P2/P3 per paragraph under `unicode-bidi: plaintext` (css-writing-modes-3
+/// §2.4.2): the text frag at `baseline` in `ifc` is shaped (bidi-ordered) with its line's paragraph direction, which
+/// layout_core stamps in `InlineLayout::line_rtl` from SR1183's `plaintext_align`, instead of the block's. Only a frag whose
+/// node shares the IFC root's direction (`own_rtl == root_rtl`) takes it: a span with its own `dir` / `direction` keeps it
+/// (AETHER-BIDI-PLAINTEXT-AUTHOR-ISOLATE owed). Any other IFC has no `line_rtl`: `adv` unchanged. Widths are layout's
+/// (its measurer is untouched); caret x, hit and highlights follow through the TextBox that records this advancer.
+fn plaintext_line_adv(adv: Advancer, ifc: &layout_core::inline::InlineLayout, baseline: f32, own_rtl: bool, root_rtl: bool) -> Advancer {
+    match crate::selection::line_of(ifc, baseline).and_then(|(li, _, _)| ifc.line_rtl.get(li)) {
+        Some(&rtl) if own_rtl == root_rtl => adv.with_dir(rtl),
+        _ => adv,
+    }
 }
 
 // ---- AETHERRTLTEXTAREAALIGN (LEDGER SR1206): an rtl textarea's rows take SR1202's field mapping at each row's own run start (named tail block) ----

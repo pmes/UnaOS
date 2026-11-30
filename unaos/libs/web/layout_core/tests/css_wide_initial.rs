@@ -1819,7 +1819,8 @@ fn text_align_last_inherits() {
 }
 
 /// AETHERTEXTALIGNLAST (SR1062): the parse codes (the text-align table, 255 auto), merge_paint carries the field
-/// across rules, and the arm's name is in ALL_LONGHANDS.
+/// across rules, and the arm's name is in ALL_LONGHANDS. `inherit` is still None after SR1168: css_wide clears the
+/// field and sets `INHERIT_TEXT_ALIGN_LAST` instead of the arm dropping it (the bit is pinned in `text_align_last_wide_*`).
 #[test]
 fn text_align_last_codes() {
     let code = |v: &str| styled(&[("text-align-last", v)]).paint.text_align_last;
@@ -2890,6 +2891,81 @@ fn text_justify_inter_word_pin() {
     assert_eq!(cut[0][0].0, 0.0);
 }
 
+
+// ---- AETHERTEXTALIGNLASTWIDE (LEDGER SR1168): text-align-last inherit / unset / initial / revert through the explicit-inherit bit (named tail block) ----
+
+/// AETHERTEXTALIGNLASTWIDE (SR1168): a later `inherit` clears an earlier `center` and sets the bit, alone and as a later
+/// rule (armed: before SR1168 the arm dropped it and `center` stood); laid out under a `right` parent the last line
+/// takes the parent's right (x0 30, right 200), not the stale centre (x0 15).
+#[test]
+fn text_align_last_wide_inherit_after_center() {
+    use layout_core::paint::INHERIT_TEXT_ALIGN_LAST;
+    let s = cascade(&[&[("text-align-last", "center")], &[("text-align-last", "inherit")]]);
+    assert_eq!(s.paint.text_align_last, None, "inherit clears the earlier center");
+    assert!(s.paint.inherits(INHERIT_TEXT_ALIGN_LAST), "inherit writes the bit");
+    let c = align_last_lines("text-align-last: right", "text-align: justify; text-align-last: center", fifteen());
+    assert!((left_edge(&c[2]) - 15.0).abs() <= 0.5, "armed: an own center wins over the parent: {:?}", c[2]);
+    let i = align_last_lines("text-align-last: right", "text-align: justify; text-align-last: center; text-align-last: inherit", fifteen());
+    assert!((left_edge(&i[2]) - 30.0).abs() <= 0.5 && (right_edge(&i[2]) - 200.0).abs() <= 0.5, "inherit takes the parent's right: {:?}", i[2]);
+}
+
+/// AETHERTEXTALIGNLASTWIDE (SR1168): `unset` on an inherited property is `inherit` (css-cascade-4 §7.3.3), alone and
+/// through `all: unset`; laid out it takes the parent's value.
+#[test]
+fn text_align_last_wide_unset_is_inherit() {
+    use layout_core::paint::INHERIT_TEXT_ALIGN_LAST;
+    for later in [&[("text-align-last", "unset")][..], &[("all", "unset")][..]] {
+        let s = cascade(&[&[("text-align-last", "center")], later]);
+        assert_eq!(s.paint.text_align_last, None, "{later:?} clears the earlier center");
+        assert!(s.paint.inherits(INHERIT_TEXT_ALIGN_LAST), "{later:?} writes the bit");
+    }
+    let u = align_last_lines("text-align-last: right", "text-align: justify; text-align-last: center; text-align-last: unset", fifteen());
+    assert!((left_edge(&u[2]) - 30.0).abs() <= 0.5, "unset takes the parent's right: {:?}", u[2]);
+}
+
+/// AETHERTEXTALIGNLASTWIDE (SR1168): `initial` is `auto` (255), no bit, so it beats both an earlier value and the
+/// parent's (the last line stays at the start: right edge 170).
+#[test]
+fn text_align_last_wide_initial_is_auto() {
+    use layout_core::paint::INHERIT_TEXT_ALIGN_LAST;
+    let s = cascade(&[&[("text-align-last", "center")], &[("text-align-last", "initial")]]);
+    assert_eq!(s.paint.text_align_last, Some(255), "initial is auto");
+    assert!(!s.paint.inherits(INHERIT_TEXT_ALIGN_LAST), "no inherit bit");
+    let a = align_last_lines("text-align-last: right", "text-align: justify; text-align-last: center; text-align-last: initial", fifteen());
+    assert!(left_edge(&a[2]).abs() <= 0.5 && (right_edge(&a[2]) - 170.0).abs() <= 0.5, "initial: auto, not the parent's: {:?}", a[2]);
+}
+
+/// AETHERTEXTALIGNLASTWIDE (SR1168): `revert` (no UA rule for text-align-last) erases the earlier value through
+/// `set_revert`: the field None, the revert mark, no inherit bit; the walk then carries the parent's value.
+#[test]
+fn text_align_last_wide_revert_parent() {
+    use layout_core::paint::INHERIT_TEXT_ALIGN_LAST;
+    let s = cascade(&[&[("text-align-last", "center")], &[("text-align-last", "revert")]]);
+    assert_eq!(s.paint.text_align_last, None, "revert clears the earlier center");
+    assert!(!s.paint.inherits(INHERIT_TEXT_ALIGN_LAST), "no inherit bit");
+    assert_eq!(s.paint.revert & INHERIT_TEXT_ALIGN_LAST, INHERIT_TEXT_ALIGN_LAST, "the revert mark");
+    let r = align_last_lines("text-align-last: right", "text-align: justify; text-align-last: center; text-align-last: revert", fifteen());
+    assert!((left_edge(&r[2]) - 30.0).abs() <= 0.5, "revert takes the parent's right: {:?}", r[2]);
+}
+
+/// AETHERTEXTALIGNLASTWIDE (SR1168): the bit is 32768 (the next free after SR1116's 16384), `inherit_bit` maps the
+/// property to it, `valued` carries it while the field holds a value, `set_inherit` clears the field, and a later value
+/// clears the bit across the merge.
+#[test]
+fn text_align_last_wide_bit() {
+    use layout_core::paint::{inherit_bit, INHERIT_TEXT_ALIGN_LAST, INHERIT_UNDERLINE_OFFSET};
+    assert_eq!(INHERIT_TEXT_ALIGN_LAST, 32768);
+    assert_eq!(INHERIT_TEXT_ALIGN_LAST, INHERIT_UNDERLINE_OFFSET << 1, "the next free bit");
+    assert_eq!(inherit_bit("text-align-last"), INHERIT_TEXT_ALIGN_LAST);
+    let mut s = styled(&[("text-align-last", "justify")]);
+    assert_ne!(s.paint.valued() & INHERIT_TEXT_ALIGN_LAST, 0, "a value is valued");
+    s.paint.set_inherit(INHERIT_TEXT_ALIGN_LAST);
+    assert_eq!(s.paint.text_align_last, None, "set_inherit clears the field");
+    assert!(s.paint.inherits(INHERIT_TEXT_ALIGN_LAST), "and sets the bit");
+    let m = cascade(&[&[("text-align-last", "inherit")], &[("text-align-last", "left")]]);
+    assert_eq!(m.paint.text_align_last, Some(4), "the later value stands");
+    assert!(!m.paint.inherits(INHERIT_TEXT_ALIGN_LAST), "and clears the bit");
+}
 /// AETHERTEXTJUSTIFY (SR1156): `inter-character` on a line of three words spreads the free space over every cluster
 /// gap: 35 clusters (the two spaces included), natural 175, free 25, so the first two letters sit 5 + 25/34 apart (frag
 /// x on whole pixels: within 0.5) and the line ends flush; armed: inter-word keeps one frag per word.
@@ -3181,6 +3257,81 @@ fn text_align_last_pre_br() {
     assert!((left_edge(&b[3]) - 21.5).abs() <= 0.6, "the last line is centred: {b:?}");
 }
 
+// ---- AETHERTEXTJUSTIFYWIDE (LEDGER SR1188): text-justify inherit / unset / initial / revert through the explicit-inherit bit (named tail block) ----
+
+/// AETHERTEXTJUSTIFYWIDE (SR1188): a later `inherit` clears an earlier `none` and sets the bit (armed: before SR1188 the
+/// arm dropped it and `none` stood); laid out under an `inter-word` parent the first justified line stretches to 200
+/// again, where the own `none` control stays at its natural 170.
+#[test]
+fn text_justify_wide_inherit_after_none() {
+    use layout_core::paint::INHERIT_TEXT_JUSTIFY;
+    let s = cascade(&[&[("text-justify", "none")], &[("text-justify", "inherit")]]);
+    assert_eq!(s.paint.text_justify, None, "inherit clears the earlier none");
+    assert!(s.paint.inherits(INHERIT_TEXT_JUSTIFY), "inherit writes the bit");
+    let n = align_last_lines("text-justify: inter-word", "text-align: justify; text-justify: none", fifteen());
+    assert!((right_edge(&n[0]) - 170.0).abs() <= 0.5, "armed: an own none wins over the parent: {:?}", n[0]);
+    let i = align_last_lines("text-justify: inter-word", "text-align: justify; text-justify: none; text-justify: inherit", fifteen());
+    assert!((right_edge(&i[0]) - 200.0).abs() <= 0.5 && left_edge(&i[0]) == 0.0, "inherit takes the parent's inter-word: {:?}", i[0]);
+}
+
+/// AETHERTEXTJUSTIFYWIDE (SR1188): `unset` on an inherited property is `inherit` (css-cascade-4 §7.3.3), alone and
+/// through `all: unset`; laid out it takes the parent's value.
+#[test]
+fn text_justify_wide_unset_is_inherit() {
+    use layout_core::paint::INHERIT_TEXT_JUSTIFY;
+    for later in [&[("text-justify", "unset")][..], &[("all", "unset")][..]] {
+        let s = cascade(&[&[("text-justify", "none")], later]);
+        assert_eq!(s.paint.text_justify, None, "{later:?} clears the earlier none");
+        assert!(s.paint.inherits(INHERIT_TEXT_JUSTIFY), "{later:?} writes the bit");
+    }
+    let u = align_last_lines("text-justify: inter-word", "text-align: justify; text-justify: none; text-justify: unset", fifteen());
+    assert!((right_edge(&u[0]) - 200.0).abs() <= 0.5, "unset takes the parent's inter-word: {:?}", u[0]);
+}
+
+/// AETHERTEXTJUSTIFYWIDE (SR1188): `initial` is `auto` (0), no bit, so it beats both an earlier value and the parent's
+/// `none` (the first line stretches to 200).
+#[test]
+fn text_justify_wide_initial_is_auto() {
+    use layout_core::paint::INHERIT_TEXT_JUSTIFY;
+    let s = cascade(&[&[("text-justify", "none")], &[("text-justify", "initial")]]);
+    assert_eq!(s.paint.text_justify, Some(0), "initial is auto");
+    assert!(!s.paint.inherits(INHERIT_TEXT_JUSTIFY), "no inherit bit");
+    let a = align_last_lines("text-justify: none", "text-align: justify; text-justify: none; text-justify: initial", fifteen());
+    assert!((right_edge(&a[0]) - 200.0).abs() <= 0.5, "initial: auto, not the parent's none: {:?}", a[0]);
+}
+
+/// AETHERTEXTJUSTIFYWIDE (SR1188): `revert` (no UA rule for text-justify) erases the earlier value through
+/// `set_revert`: the field None, the revert mark, no inherit bit; the walk then carries the parent's value.
+#[test]
+fn text_justify_wide_revert_parent() {
+    use layout_core::paint::INHERIT_TEXT_JUSTIFY;
+    let s = cascade(&[&[("text-justify", "none")], &[("text-justify", "revert")]]);
+    assert_eq!(s.paint.text_justify, None, "revert clears the earlier none");
+    assert!(!s.paint.inherits(INHERIT_TEXT_JUSTIFY), "no inherit bit");
+    assert_eq!(s.paint.revert & INHERIT_TEXT_JUSTIFY, INHERIT_TEXT_JUSTIFY, "the revert mark");
+    let r = align_last_lines("text-justify: inter-word", "text-align: justify; text-justify: none; text-justify: revert", fifteen());
+    assert!((right_edge(&r[0]) - 200.0).abs() <= 0.5, "revert takes the parent's inter-word: {:?}", r[0]);
+}
+
+/// AETHERTEXTJUSTIFYWIDE (SR1188): the bit is 65536 (the next free after SR1168's 32768), `inherit_bit` maps the
+/// property to it, `valued` carries it while the field holds a value, `set_inherit` clears the field, and a later value
+/// clears the bit across the merge.
+#[test]
+fn text_justify_wide_bit() {
+    use layout_core::paint::{inherit_bit, INHERIT_TEXT_ALIGN_LAST, INHERIT_TEXT_JUSTIFY};
+    assert_eq!(INHERIT_TEXT_JUSTIFY, 65536);
+    assert_eq!(INHERIT_TEXT_JUSTIFY, INHERIT_TEXT_ALIGN_LAST << 1, "the next free bit");
+    assert_eq!(inherit_bit("text-justify"), INHERIT_TEXT_JUSTIFY);
+    let mut s = styled(&[("text-justify", "inter-character")]);
+    assert_ne!(s.paint.valued() & INHERIT_TEXT_JUSTIFY, 0, "a value is valued");
+    s.paint.set_inherit(INHERIT_TEXT_JUSTIFY);
+    assert_eq!(s.paint.text_justify, None, "set_inherit clears the field");
+    assert!(s.paint.inherits(INHERIT_TEXT_JUSTIFY), "and sets the bit");
+    let m = cascade(&[&[("text-justify", "inherit")], &[("text-justify", "inter-word")]]);
+    assert_eq!(m.paint.text_justify, Some(2), "the later value stands");
+    assert!(!m.paint.inherits(INHERIT_TEXT_JUSTIFY), "and clears the bit");
+}
+
 // ---- AETHERBIDIPLAINTEXTPERLINE (LEDGER SR1183): unicode-bidi: plaintext aligns each paragraph by its own first strong character (named tail block) ----
 
 /// AETHERBIDIPLAINTEXTPERLINE (SR1183): lays `kids` in the 98px pre-wrap `<p>` (5px glyphs) under `extra`.
@@ -3235,3 +3386,45 @@ fn bidi_plaintext_per_line_justify_last() {
     assert_eq!(p.len(), 2, "two paragraphs: {p:?}");
     assert!(left_edge(&p[0]) <= 0.5 && (right_edge(&p[1]) - 98.0).abs() <= 1.0, "armed: the Hebrew paragraph's last line sits at its own start (right): {p:?}");
 }
+
+// ---- AETHERBIDIPLAINTEXTPERLINESHAPE (LEDGER SR1205): each plaintext paragraph's direction rides on its lines for the painter (named tail block) ----
+
+/// AETHERBIDIPLAINTEXTPERLINESHAPE (SR1205): the per-line paragraph directions (`InlineLayout::line_rtl`) of the 98px `<p>`
+/// (5px glyphs) under `style`, beside its line count.
+fn plaintext_line_rtl(style: &str, kids: Vec<Spec>) -> (Vec<bool>, usize) {
+    let doc = page(vec![el("p", &[("id", "p"), ("style", &format!("margin: 0; font-size: 10px; width: 98px; {style}"))], kids)]);
+    let tree = lay(&doc, 600.0, 400.0);
+    let il = &tree.inline[&id_of(&tree, &doc.by_id("p"))];
+    (il.line_rtl.clone(), il.lines.len())
+}
+
+/// AETHERBIDIPLAINTEXTPERLINESHAPE (SR1205): `שלום!\nhello!\n123` under plaintext: line 1 rtl, line 2 ltr (its own L), line 3
+/// (no strong character) the block's rtl; Latin-first the mirror.
+#[test]
+fn bidi_plaintext_per_line_shape_newline_paragraphs() {
+    let (r, n) = plaintext_line_rtl("white-space: pre-wrap; unicode-bidi: plaintext", vec![text("שלום!\nhello!\n123")]);
+    assert_eq!((r.as_slice(), n), (&[true, false, true][..], 3), "Hebrew-first: rtl, ltr, the block's rtl");
+    let (l, n) = plaintext_line_rtl("white-space: pre-wrap; unicode-bidi: plaintext", vec![text("hello!\nשלום!\n123")]);
+    assert_eq!((l.as_slice(), n), (&[false, true, false][..], 3), "Latin-first: ltr, rtl, the block's ltr");
+}
+
+/// AETHERBIDIPLAINTEXTPERLINESHAPE (SR1205): a wrapped Hebrew paragraph stamps both its lines rtl; `<br>` paragraphs each
+/// their own.
+#[test]
+fn bidi_plaintext_per_line_shape_wrap_and_br() {
+    let (w, n) = plaintext_line_rtl("white-space: pre-wrap; unicode-bidi: plaintext", vec![text("שלום שלום שלום שלום שלום\nhello")]);
+    assert_eq!((w.as_slice(), n), (&[true, true, false][..], 3), "two wrapped rtl lines, one ltr line");
+    let (b, n) = plaintext_line_rtl("unicode-bidi: plaintext", vec![text("שלום"), el("br", &[], vec![]), text("hello")]);
+    assert_eq!((b.as_slice(), n), (&[true, false][..], 2), "the <br> paragraphs");
+}
+
+/// AETHERBIDIPLAINTEXTPERLINESHAPE (SR1205): without plaintext the bit is never set (no line carries a direction: the painter
+/// keeps the block's), with or without `direction: rtl`.
+#[test]
+fn bidi_plaintext_per_line_shape_unset_without_plaintext() {
+    for style in ["white-space: pre-wrap", "white-space: pre-wrap; direction: rtl"] {
+        let (r, n) = plaintext_line_rtl(style, vec![text("שלום!\nhello!\n123")]);
+        assert!(r.is_empty() && n == 3, "{style}: line_rtl empty over {n} lines: {r:?}");
+    }
+}
+
