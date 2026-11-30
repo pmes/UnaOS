@@ -78,12 +78,12 @@ fn unicode_bidi_keywords() {
 }
 
 /// AETHERCSSOMUNICODEBIDI (SR1008): not inherited, so `initial` / `unset` are normal and beat an earlier bidi-override;
-/// `inherit` (owed to the non-inherited inherit road), `revert` and garbage keep the earlier value.
+/// `revert` and garbage keep the earlier value (SR1189: `inherit` clears it for the explicit-inherit bit).
 #[test]
 fn unicode_bidi_initial_unset_and_invalid() {
     assert_eq!(unicode_bidi_after(&["bidi-override", "initial"]), Some(0));
     assert_eq!(unicode_bidi_after(&["bidi-override", "UNSET"]), Some(0));
-    assert_eq!(unicode_bidi_after(&["isolate", "inherit"]), Some(2));
+    assert_eq!(unicode_bidi_after(&["isolate", "inherit"]), None); // SR1189: inherit writes its explicit-inherit bit and clears the earlier value (resolved against the parent at tree build)
     assert_eq!(unicode_bidi_after(&["isolate", "revert"]), Some(2));
     assert_eq!(unicode_bidi_after(&["embed", "sideways"]), Some(1));
     assert_eq!(unicode_bidi_after(&["garbage"]), None);

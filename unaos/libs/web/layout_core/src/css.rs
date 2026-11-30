@@ -3819,7 +3819,7 @@ fn deco_shorthand_rest<H: Host>(prop: &str, v: &str, paint: &mut PaintStyle<H>, 
 
 /// AETHERCSSWIDENONINHERITEDINHERIT (SR1007): css-cascade-4 §7.3.2: `inherit` on a NON-inherited property is the
 /// parent's computed value. The arms dropped it, so an earlier rule's value stood (`td { padding: inherit }` kept its
-/// earlier padding). Eight families carry an explicit-inherit bit on [`SpecifiedStyle::inherit_box`], SR815's shape
+/// earlier padding). Ten families carry an explicit-inherit bit on [`SpecifiedStyle::inherit_box`], SR815's shape
 /// (`PaintStyle::inherit`): the bit clears the family's earlier value, a later value beats the bit (`valued_box`), and
 /// `merge_specified` carries later-wins both ways (`merge_inherit_box`). layout_core's `apply_specs` resolves each set
 /// bit against the parent's resolved style (tree.rs `inherit_box_pass`). Margin and padding: one bit per side.
@@ -3832,6 +3832,9 @@ pub const INHERIT_BOX_POSITION: u32 = 2048;
 /// The `border` shorthand only (its longhands: AETHER-CSS-WIDE-NONINHERITED-INHERIT-REST owed).
 pub const INHERIT_BOX_BORDER: u32 = 4096;
 pub const INHERIT_BOX_BACKGROUND_COLOR: u32 = 8192;
+/// AETHERCSSWIDENONINHERITEDINHERIT (SR1189): the text-decoration line set (underline / line_through / overline), from the longhand or the shorthand.
+pub const INHERIT_BOX_DECO_LINE: u32 = 16384;
+pub const INHERIT_BOX_UNICODE_BIDI: u32 = 32768; // SR1189
 
 /// AETHERCSSWIDENONINHERITEDINHERIT (SR1007): THE table: the explicit-inherit bit(s) of a non-inherited property,
 /// else 0 (its `inherit` is dropped as before).
@@ -3853,6 +3856,8 @@ pub fn inherit_box_bit(prop: &str) -> u32 {
         "position" => INHERIT_BOX_POSITION,
         "border" => INHERIT_BOX_BORDER,
         "background-color" => INHERIT_BOX_BACKGROUND_COLOR,
+        "text-decoration" | "text-decoration-line" => INHERIT_BOX_DECO_LINE, // SR1189: the shorthand's colour / style / thickness: inherit dropped (REST owed)
+        "unicode-bidi" => INHERIT_BOX_UNICODE_BIDI, // SR1189
         _ => 0,
     }
 }
@@ -3871,6 +3876,8 @@ impl<H: Host> SpecifiedStyle<H> {
             | on(self.position.is_some() || self.paint.position_kind.is_some(), INHERIT_BOX_POSITION)
             | on(self.paint.border.is_some(), INHERIT_BOX_BORDER)
             | on(self.paint.background.is_some() || self.paint.bg_alpha.is_some(), INHERIT_BOX_BACKGROUND_COLOR)
+            | on(self.paint.underline.is_some() || self.paint.line_through.is_some() || self.paint.overline.is_some(), INHERIT_BOX_DECO_LINE) // SR1189
+            | on(self.paint.unicode_bidi.is_some(), INHERIT_BOX_UNICODE_BIDI) // SR1189
     }
 
     /// AETHERCSSWIDENONINHERITEDINHERIT (SR1007): the families this style explicitly inherits (bit set, no later value).
@@ -3896,6 +3903,8 @@ impl<H: Host> SpecifiedStyle<H> {
             (self.paint.border, self.paint.border_width, self.paint.border_style, self.paint.border_alpha) = (None, None, None, None); self.paint.border_pending = None;
         }
         if bits & INHERIT_BOX_BACKGROUND_COLOR != 0 { (self.paint.background, self.paint.bg_alpha) = (None, None); }
+        if bits & INHERIT_BOX_DECO_LINE != 0 { (self.paint.underline, self.paint.line_through, self.paint.overline) = (None, None, None); } // SR1189
+        if bits & INHERIT_BOX_UNICODE_BIDI != 0 { self.paint.unicode_bidi = None; } // SR1189
         self.inherit_box |= bits;
     }
 
@@ -5224,7 +5233,7 @@ pub fn border_style_word(code: u8) -> &'static str {
 /// only the strike). The shorthand's omitted line is `none` (`text-decoration: red` is (false, false)); its other words
 /// are [`deco_shorthand_rest`]'s. The longhand takes `none` alone or a set of underline / overline / line-through / blink,
 /// each once, else None (invalid: dropped). The CSS-wide keywords are None here: initial / unset / revert are answered before
-/// the arm (SR1182: `noninherited_initial`, `apply_revert_spec`), inherit is dropped (owed). AETHERCSSTEXTDECORATIONOVERLINE (SR1128): the set is (underline, line_through, overline).
+/// the arm (SR1182: `noninherited_initial`, `apply_revert_spec`), inherit rides SR1007's road (SR1189: `INHERIT_BOX_DECO_LINE`). AETHERCSSTEXTDECORATIONOVERLINE (SR1128): the set is (underline, line_through, overline).
 fn deco_line_flags(prop: &str, v: &str) -> Option<(bool, bool, bool)> {
     if v.is_empty() || ["inherit", "initial", "unset", "revert", "revert-layer"].iter().any(|k| v.eq_ignore_ascii_case(k)) {
         return None;
@@ -5343,7 +5352,7 @@ pub fn text_justify_word(code: u8) -> &'static str {
 
 /// AETHERCSSTEXTDECORATIONLINECSSWIDE (SR1182): css-cascade-4 §7.3 on the NON-inherited text-decoration-line: `initial` /
 /// `unset` are `none` ([`noninherited_initial`]'s row: all three flags Some(false), over the tag default); `revert` is the
-/// UA value, the tag road (a / u / ins underline, s / del line-through), so [`apply_revert_spec`] sets this `revert_spec`
+/// UA value, the tag road (a / u underline: `default_underline`, no `ins` underline in aether, AETHER-UA-INS-UNDERLINE owed; s / strike / del line-through), so [`apply_revert_spec`] sets this `revert_spec`
 /// bit and [`erase_reverted`] erases underline / line_through / overline to None, here and over an earlier rule in
-/// `merge_specified`. `inherit` stays dropped (AETHER-CSS-WIDE-NONINHERITED-INHERIT owed).
+/// `merge_specified`. `inherit` writes `INHERIT_BOX_DECO_LINE` instead (SR1189: the parent's computed set at tree build).
 pub const REVERT_DECO_LINE: u32 = 1 << 14;

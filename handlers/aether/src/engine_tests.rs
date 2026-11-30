@@ -17143,14 +17143,100 @@ hello!</pre>
         assert_eq!(font_shorthand_cs(&mut e, "carl", "textDecorationLine"), "underline");
     }
 
-    /// AETHERCSSTEXTDECORATIONLINECSSWIDE (SR1182): `text-decoration-line: inherit` is still dropped (owed pin:
-    /// AETHER-CSS-WIDE-NONINHERITED-INHERIT): the span reads `none` (its own set); the parent's underline still paints through.
+    /// AETHERCSSTEXTDECORATIONLINECSSWIDE (SR1182): `text-decoration-line: inherit` on the span: SR1189 copies the parent's
+    /// own underline (it read `none` while inherit was dropped); the band is the propagated one's.
     #[test]
     fn text_decoration_line_csswide_inherit_owed() {
         let mut e = text_decoration_line_csswide_engine();
-        assert_eq!(font_shorthand_cs(&mut e, "pil", "textDecorationLine"), "none", "owed: inherit dropped");
+        assert_eq!(font_shorthand_cs(&mut e, "pil", "textDecorationLine"), "underline", "inherit copies the parent's underline"); // SR1189: was `none` (inherit dropped)
         let (both, under) = (text_decoration_line_reset_rows(&mut e, "pi"), text_decoration_line_reset_rows(&mut e, "tu"));
         assert_eq!(both, under, "the propagated underline paints");
+    }
+
+    // ---- AETHERCSSWIDENONINHERITEDINHERIT (LEDGER SR1189): text-decoration-line / unicode-bidi inherit copy the parent's computed value (named tail block) ----
+
+    /// AETHERCSSWIDENONINHERITEDINHERIT (SR1189): 20px serif black rows 20px apart, red decorations (the colour longhand):
+    /// `#sl` an `<s>` holding a link declaring `text-decoration-line: inherit`, `#sa` its plain-link twin, `#ss` the strike
+    /// twin; `#pl` plain text holding a link declaring `text-decoration: inherit`, `#pa` its twin; `#rs` an underlined span
+    /// (`#rsp`) holding an inherit link `#rsa` and a plain link `#rsb` (the restyle probe); `#bd` / `#bn` a `bdo dir=rtl`
+    /// holding a `direction: ltr` span with / without `unicode-bidi: inherit`, the `abc` / `cba` references, `#pdi` an
+    /// inherit span under a plain div.
+    fn noninherited_inherit_engine() -> crate::AetherEngine {
+        let html = r##"<!doctype html><html><head><style>
+            div { margin: 0 0 20px }
+            s, a, span { text-decoration-color: red }
+            </style></head><body style="margin:0;font:20px serif;color:black">
+            <div id="sl"><s><a id="sla" href="#x" style="text-decoration-line: inherit">Hgjx Hgjx</a></s></div>
+            <div id="sa"><s><a id="saa" href="#x">Hgjx Hgjx</a></s></div>
+            <div id="ss"><s>Hgjx Hgjx</s></div>
+            <div id="pl">Hgjx <a id="pla" href="#x" style="text-decoration: inherit">Hgjx</a></div>
+            <div id="pa">Hgjx <a id="paa" href="#x">Hgjx</a></div>
+            <div id="rs"><span id="rsp" style="text-decoration-line: underline"><a id="rsa" href="#x" style="text-decoration-line: inherit">Hgjx</a> <a id="rsb" href="#x">Hgjx</a></span></div>
+            <div id="bd"><bdo dir="rtl"><span id="bdi" style="direction: ltr; unicode-bidi: inherit">abc</span></bdo></div>
+            <div id="bn"><bdo dir="rtl"><span id="bdn" style="direction: ltr">abc</span></bdo></div>
+            <div><span id="nabc">abc</span></div>
+            <div><span id="ncba">cba</span></div>
+            <div id="pd"><span id="pdi" style="unicode-bidi: inherit">x</span></div>
+        </body></html>"##;
+        let mut engine = crate::AetherEngine::new();
+        engine.handle_event(crate::api::events::Event::Resize(400, 800));
+        engine.load_html("https://example.com/", html, true);
+        engine.render_frame();
+        engine
+    }
+
+    /// AETHERCSSWIDENONINHERITEDINHERIT (SR1189): `<s><a style="text-decoration-line: inherit">` paints only the `<s>` twin's
+    /// strike band and reads `line-through` (the parent's own set: no underline); the plain-link twin paints the strike AND
+    /// its UA underline and reads `underline` (armed).
+    #[test]
+    fn text_decoration_noninherited_inherit_strike_link() {
+        let mut e = noninherited_inherit_engine();
+        let (link, twin, strike) = (text_decoration_line_reset_rows(&mut e, "sl"), text_decoration_line_reset_rows(&mut e, "sa"), text_decoration_line_reset_rows(&mut e, "ss"));
+        assert!(!strike.is_empty(), "the <s> twin paints its strike");
+        assert!(twin.len() > strike.len() && strike.iter().all(|r| twin.contains(r)), "the plain link adds its underline (armed): {twin:?} vs {strike:?}");
+        assert_eq!(link, strike, "inherit: the strike band only");
+        assert_eq!(font_shorthand_cs(&mut e, "sla", "textDecorationLine"), "line-through");
+        assert_eq!(font_shorthand_cs(&mut e, "saa", "textDecorationLine"), "underline", "armed");
+    }
+
+    /// AETHERCSSWIDENONINHERITEDINHERIT (SR1189): `a { text-decoration: inherit }` inside plain text paints no red row and
+    /// reads `none` (the link looks like its surrounding text); the twin link underlines (armed).
+    #[test]
+    fn text_decoration_noninherited_inherit_plain_link() {
+        let mut e = noninherited_inherit_engine();
+        assert!(!text_decoration_line_reset_rows(&mut e, "pa").is_empty(), "the twin link underlines (armed)");
+        assert_eq!(text_decoration_line_reset_rows(&mut e, "pl"), Vec::<i64>::new(), "inherit: no underline");
+        assert_eq!(font_shorthand_cs(&mut e, "pla", "textDecorationLine"), "none");
+        assert_eq!(font_shorthand_cs(&mut e, "paa", "textDecorationLine"), "underline", "armed");
+    }
+
+    /// AETHERCSSWIDENONINHERITEDINHERIT (SR1189): restyle: the parent span's line goes underline -> overline; on relayout the
+    /// inherit link follows (`overline`) while the plain link keeps its UA `underline` (armed).
+    #[test]
+    fn text_decoration_noninherited_inherit_restyle() {
+        let mut e = noninherited_inherit_engine();
+        assert_eq!(font_shorthand_cs(&mut e, "rsa", "textDecorationLine"), "underline", "before: the parent's underline");
+        font_synth_eval(&mut e, "document.getElementById('rsp').setAttribute('style', 'text-decoration-line: overline'); 'ok'");
+        e.render_frame();
+        assert_eq!(font_shorthand_cs(&mut e, "rsa", "textDecorationLine"), "overline", "after: the inherit link follows");
+        assert_eq!(font_shorthand_cs(&mut e, "rsb", "textDecorationLine"), "underline", "the plain link keeps its UA underline (armed)");
+    }
+
+    /// AETHERCSSWIDENONINHERITEDINHERIT (SR1189): under `<bdo dir=rtl>` a `direction: ltr` span declaring `unicode-bidi:
+    /// inherit` takes the bdo's isolate-override and overrides in its own ltr direction: paints abc; the twin (normal) keeps
+    /// the bdo's RLO and paints cba (armed). getComputedStyle reads isolate-override (armed: normal), and normal under a
+    /// plain div.
+    #[test]
+    fn unicode_bidi_noninherited_inherit_bdo() {
+        let mut e = noninherited_inherit_engine();
+        let (inh, twin, abc, cba) = (unicode_bidi_mask(&mut e, "bdi"), unicode_bidi_mask(&mut e, "bdn"), unicode_bidi_mask(&mut e, "nabc"), unicode_bidi_mask(&mut e, "ncba"));
+        let far = unicode_bidi_diff(&abc, &cba);
+        assert!(far > 0, "abc and cba differ");
+        assert!(unicode_bidi_diff(&twin, &cba) * 4 < far, "the twin keeps the bdo's RLO: cba (armed)");
+        assert!(unicode_bidi_diff(&inh, &abc) * 4 < far, "inherit: isolate-override in ltr paints abc");
+        assert_eq!(cssom_unicode_bidi_cs(&mut e, "bdi"), "isolate-override");
+        assert_eq!(cssom_unicode_bidi_cs(&mut e, "bdn"), "normal", "armed");
+        assert_eq!(cssom_unicode_bidi_cs(&mut e, "pdi"), "normal", "under a plain div");
     }
 }
 
