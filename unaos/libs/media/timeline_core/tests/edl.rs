@@ -535,7 +535,7 @@ fn striakmarkers_the_players_key_words_mark_save_and_paint_the_band() {
     let plain = view::paint_in(&st, Layout::of_role(Role::Tracks, w, h, &st), Order::Rgba, None, None, None);
     assert_eq!(st.verb("mark"), Some(Ok(())));
     assert_eq!(st.undo_depth(), 1, "one commit");
-    assert_eq!(st.timeline.markers, vec![timeline_core::Marker { at: 5, name: "M1".into() }]);
+    assert_eq!(st.timeline.markers, vec![timeline_core::Marker { at: 5, name: "M1".into(), colour: 0, len: 0 }]);
     assert_eq!(st.verb("mark"), Some(Err(EditError::Marker)), "a taken tick");
     assert_eq!(st.undo_depth(), 1, "a refused mark commits nothing");
     let text = edl::write(&st.timeline, "CUT ONE").unwrap();

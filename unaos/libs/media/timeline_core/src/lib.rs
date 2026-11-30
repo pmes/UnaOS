@@ -2550,7 +2550,7 @@ mod striamarkerrename_tests {
     fn striamarkerrename_rename_marker_keeps_the_tick() {
         let t = tl().mark(2, "A").unwrap().mark(5, "B").unwrap();
         let r = t.rename_marker(5, "Intro").expect("the marker at 5");
-        assert_eq!(r.markers, alloc::vec![Marker { at: 2, name: "A".into() }, Marker { at: 5, name: "Intro".into() }]);
+        assert_eq!(r.markers, alloc::vec![Marker { at: 2, name: "A".into(), colour: 0, len: 0 }, Marker { at: 5, name: "Intro".into(), colour: 0, len: 0 }]);
         assert_eq!(r.validate(), Ok(()));
         assert!(t.rename_marker(4, "X").is_none(), "no marker at 4");
         assert!(t.rename_marker(5, "B").is_none(), "already named B");
