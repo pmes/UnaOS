@@ -573,16 +573,7 @@ fn window_scroll(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
         x = Some(vm.to_number(&a)?);
         y = Some(vm.to_number(&arg(vm, ctx, 1))?);
     }
-    page(|p| {
-        let (cx, cy) = p.scroll;
-        let (nx, ny) = if which == "scrollBy" {
-            (cx + x.unwrap_or(0.0), cy + y.unwrap_or(0.0))
-        } else {
-            (x.unwrap_or(cx), y.unwrap_or(cy))
-        };
-        p.scroll = (nx.max(0.0), ny.max(0.0));
-    });
-    crate::ledger::record_js("window.scroll-recorded-not-applied");
+    super::cssom::page_scroll_to(x, y, which == "scrollBy"); // AETHERWINDOWSCROLLAPPLY (SR1177): requested; the next frame applies it through the wheel's arm
     Ok(Value::Undefined)
 }
 
