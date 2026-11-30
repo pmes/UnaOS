@@ -628,10 +628,10 @@ impl AetherEngine {
         if js::take_mutated() {
             self.relayout();
         }
-        self.apply_script_page_scroll(); self.fire_scroll_events(); // AETHERWINDOWSCROLLAPPLY (SR1177): a script's page scroll applies through the wheel's arm
+        self.apply_script_page_scroll(); let scrolled = self.layout_tree.as_mut().map(|t| layout::scroll_frame(t, &mut self.scroll_events)).unwrap_or(false); self.fire_scroll_events(); // AETHERWINDOWSCROLLAPPLY (SR1177): a script's page scroll applies through the wheel's arm; AETHERSCROLLEVENTRAFTIMING (SR1215): script / smooth panel scrolls step before the one flush, so they fire in this frame
         // AETHERSTYLE3 (SR103): CSS transitions and animations advance one frame on the shell's tick.
         // AETHERPAINTPERF (SR130): a frame that only moved ink-bounded values damages the animated boxes' ink.
-        let (frame, animated) = self.layout_tree.as_mut().map(|t| css::animation_frame_scoped(t, &mut self.scroll_events)).unwrap_or((css::anim::Frame::Idle, None)); // AETHERSCROLLEVENTPANELROADS (SR1197): script / smooth panel moves mark for the next flush
+        let (frame, animated) = self.layout_tree.as_mut().map(|t| css::animation_frame_scoped(t, scrolled)).unwrap_or((css::anim::Frame::Idle, None)); // AETHERSCROLLEVENTRAFTIMING (SR1215): the panel scroll step ran before the flush; a moved offset repaints
         match frame {
             css::anim::Frame::Relayout => self.relayout(),
             css::anim::Frame::Repaint => {
@@ -643,6 +643,7 @@ impl AetherEngine {
             }
             css::anim::Frame::Idle => {}
         }
+        if self.js_engine.as_mut().map_or(0, |js| js.drain_raf_once()) > 0 && js::take_mutated() { self.relayout(); } // AETHERSCROLLEVENTRAFTIMING (SR1215): HTML §8.1.7.3: one rAF pass and the observer updates after the scroll steps and the animation update, before paint; a callback's DOM write lays out this frame
         if images::take_lazy_loaded() > 0 {
             self.relayout(); // AETHERMEDIA (SR107): a lazy image arrived — its box takes its size
             self.lazy_images_pass();
