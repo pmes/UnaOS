@@ -251,7 +251,7 @@ impl Face {
     }
     /// One message from the surface or the buttons; true when the canvas must be repainted.
     pub fn on(&mut self, msg: &SMessage) -> bool {
-        if let Some(r) = self.bin_input(msg) { return r; } if let Some(r) = self.preview_meter_input(msg) { return r; } if let Some(r) = self.crop_drag_on(msg) { return r; } if let Some(r) = self.xform_drag_on(msg) { return r; } if let Some(r) = self.preview_history_input(msg) { return r; } if let Some(r) = self.source_ruler_input(msg) { return r; } if let Some(r) = self.source_drag_input(msg) { return r; } if !self.takes(msg) { return false; } self.laid_clear(msg); self.xform_note = None; self.preset_note = None; self.clear_note(msg); self.watch_sources(msg); if let Some(r) = self.on_preview_resize(msg) { return r; } if let Some(r) = self.help_input(msg) { return r; } if let Some(r) = self.clipboard_key(msg) { return r; } if let Some(r) = self.help_type_input(msg) { return r; } if let Some(r) = self.history_pick(msg) { return r; } if let Some(r) = self.entry_input(msg) { return r; } // STRIAPASTEKEYS (SR921): BrowserCopy / BrowserPaste reach Face::key as the Ctrl+c / Ctrl+v chords (file tail); NLE2-SPLIT (SR339): the preview Surface's resize; SURFACEID (SR332): another Surface's pointer is not this face's; STRIAPROJECTBIN (SR885): the bin Surface's pointer first (file tail); STRIATRACKGAINTHREE (SR9024): an acting input clears the note (file tail); STRIATITLESTYLEFACE (SR9077): an input clears the note (file tail); STRIASOURCEDRAG (SR9081): the split preview Surface's source drag (file tail)
+        if let Some(r) = self.bin_input(msg) { return r; } if let Some(r) = self.preview_meter_input(msg) { return r; } if let Some(r) = self.crop_drag_on(msg) { return r; } if let Some(r) = self.xform_drag_on(msg) { return r; } if let Some(r) = self.preview_history_input(msg) { return r; } if let Some(r) = self.source_ruler_input(msg) { return r; } if let Some(r) = self.source_drag_input(msg) { return r; } if !self.takes(msg) { return false; } self.laid_clear(msg); self.xform_note = None; self.preset_note = None; if let Some(r) = self.history_pick(msg) { return r; } self.clear_note(msg); self.watch_sources(msg); if let Some(r) = self.on_preview_resize(msg) { return r; } if let Some(r) = self.help_input(msg) { return r; } if let Some(r) = self.clipboard_key(msg) { return r; } if let Some(r) = self.help_type_input(msg) { return r; } if let Some(r) = self.entry_input(msg) { return r; } // STRIAPASTEKEYS (SR921): BrowserCopy / BrowserPaste reach Face::key as the Ctrl+c / Ctrl+v chords (file tail); NLE2-SPLIT (SR339): the preview Surface's resize; SURFACEID (SR332): another Surface's pointer is not this face's; STRIAPROJECTBIN (SR885): the bin Surface's pointer first (file tail); STRIATRACKGAINTHREE (SR9024): an acting input clears the note (file tail); STRIATITLESTYLEFACE (SR9077): an input clears the note (file tail); STRIASOURCEDRAG (SR9081): the split preview Surface's source drag (file tail)
         match msg {
             SMessage::Input { target, text } if target == SURFACE => self.verb(text), SMessage::ConsoleInput(q) => self.help_field(q), // STRIAHELPMORE (SR977): the bar's help query field, its Enter (file tail)
             SMessage::BrowserClick(x, y, _) if !self.buttons => self.click(*x, *y),
@@ -1652,7 +1652,7 @@ impl Face {
         if role == Role::Bin { return self.paint_bin(); } let l = self.layout_for(role).with_message(self.labels.is_some()); self.wave_fill(); // STRIAINFOREELSTRIP (SR747): the message row of its own (timeline_core view.rs tail); STRIAPROJECTBIN (SR885): the bin's own painter (file tail)
         let shown = self.drag_shown.get(self.drag.as_ref(), &self.state).or_else(|| self.crop_drag.as_ref().and_then(|d| d.shown(&self.state)).map(std::sync::Arc::new)).or_else(|| self.xform_drag.as_ref().and_then(|d| d.shown(&self.state)).map(std::sync::Arc::new)); self.slip_refresh(role, shown.as_deref()); // STRIAPERFDRAGSHOWN (SR936): the drag preview replayed only when the drag or the state it reads changes (timeline_core view.rs tail) // STRIASLIPVIEW (SR858): a Slip drag's first / last frame pair (file tail) // STRIACROPMORE (SR960): a live crop drag shows its clip uncropped (timeline_core view.rs tail) // STRIAXFORMTHREE (SR9033): a live placement drag shows its clip at the dragged rect (timeline_core view.rs tail)
         let st = shown.as_deref().unwrap_or(&self.state); self.peaks.thumbs.fill(&st.timeline, &self.sources, l); // STRIATHUMBNAILS (SR839): the visible video heads decoded before the paint, THUMBS_PER_PAINT / THUMB_BUDGET_MS at most (file tail)
-        if role != Role::Tracks && !self.pcache.taken(self.play.take_still(&mut self.still, st.shown_tick(), shown.is_none() || scrubbing(&self.drag)) && self.slip_view().is_none()) && !self.pcache.hit(&st.timeline, st.shown_tick()) { // NLEPLAYAUDIO (SR676): a played tick's paint shows its own render; STRIAAUDIOSCRUB (SR865): and a scrub step's, under its live Scrub drag; STRIAPERFPREVIEWCACHE (SR918): an unchanged (timeline, playhead) keeps the still (file tail); STRIASOURCEPLAY (SR9080): keyed on the source playhead while loaded
+        if role != Role::Tracks && !self.pcache.taken(self.play.take_still(&mut self.still, st.shown_tick(), shown.is_none() || scrubbing(&self.drag))) && self.slip_view().is_none() && !self.pcache.hit(&st.timeline, st.shown_tick()) { // STRIAREPAIRFACE: SR918 382e57c31 closed taken( after SR858's slip guard; closed after take_still // NLEPLAYAUDIO (SR676): a played tick's paint shows its own render; STRIAAUDIOSCRUB (SR865): and a scrub step's, under its live Scrub drag; STRIAPERFPREVIEWCACHE (SR918): an unchanged (timeline, playhead) keeps the still (file tail); STRIASOURCEPLAY (SR9080): keyed on the source playhead while loaded
             self.still = match preview_shown(st, &self.sources) { // STRIASOURCEVIEWER (SR9045): a loaded source shows through the same frame road (file tail)
                 Ok(s) => s,
                 Err(e) => {
@@ -4670,7 +4670,7 @@ impl Face {
     /// STRIAINFOREEL (SR743) / STRIASOURCEINFO (SR875): clip `c`'s reel line, `<reel name>: <summary>` (`nle::Sources::summary`);
     /// `None` for a reel with nothing to say. THE one formatter `reel_line` and `info` read.
     pub fn clip_reel_line(&self, c: Clip) -> Option<String> {
-        let s = self.pcache.summary(&self.sources, c.src); // STRIAPERFPREVIEWCACHE (SR918): read once per reel (file tail)
+        let s = match self.state.timeline.source(c.src).and_then(|x| x.seq_rate) { Some(_) => self.sources.summary_in(&self.state.timeline, c.src), None => self.pcache.summary(&self.sources, c.src) }; // STRIASEQFACE (SR9088): "clip_reel_line takes the summary_in call" (a model rate changes the line); STRIAPERFPREVIEWCACHE (SR918): otherwise read once per reel (file tail)
         let name = self.state.timeline.source(c.src).map_or_else(|| c.src.0.to_string(), |x| x.reel.clone());
         reel_words(name, s, grade_note(c.grade)) // STRIAGRADEMORE (SR957): the summary-less arm (file tail); STRIAGRADEFACE (SR899): the clip's grade while not identity
     }
@@ -8019,22 +8019,17 @@ impl Face {
     /// (`Some(false)`), an input that clears the note (then [`Face::on`] as before, `Some(true)`); `None`: no note, or a
     /// message that keeps it.
     fn history_pick(&mut self, msg: &SMessage) -> Option<bool> {
-        self.note.as_ref()?;
-        let at = match msg {
-            SMessage::BrowserButton { down: true, x, y, .. } => Some((*x, *y)),
-            SMessage::BrowserClick(x, y, _) if !self.buttons => Some((*x, *y)),
-            SMessage::Input { target, .. } if target == SURFACE => None,
-            SMessage::BrowserKey(_) | SMessage::BrowserText(_) | SMessage::BrowserSelectAll => None,
-            _ => return None,
+        self.note.as_deref().filter(|n| n.starts_with("history:"))?; // STRIAREPAIRFACE: SR973's own line only (the note is shared by the fold's twelve note features)
+        let (x, y) = match msg {
+            SMessage::BrowserButton { down: true, x, y, .. } => (*x, *y),
+            SMessage::BrowserClick(x, y, _) if !self.buttons => (*x, *y),
+            _ => return None, // a key / text / Input / select-all / press elsewhere: SR990's clear_note (run next on Face::on's line) clears the note, then Face::on as before
         };
+        let r = self.history_pick_at(x, y, self.pointer_role())?;
         if matches!(msg, SMessage::BrowserButton { .. }) {
             self.buttons = true;
         }
-        if let Some(r) = at.and_then(|(x, y)| self.history_pick_at(x, y, self.pointer_role())) {
-            return Some(r);
-        }
-        self.note = None;
-        Some(self.on(msg)) // STRIAREPAIRFACE: "runs as before", its result too: the note is shared by the fold's twelve note features now, so a key Face::on does not take stays not taken
+        Some(r)
     }
     /// STRIAUNDOMORE (SR973): the point (buffer pixels) on the message row while it shows the noted history line: the
     /// entry under it undone to (`Some(true)`), or `Some(false)` off any entry; `None` off the row or no such line shown.

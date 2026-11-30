@@ -6694,7 +6694,7 @@ fn striarollkeys_chords_roll_ten_frames() {
     assert!(face.on(&bandy::SMessage::BrowserKey("Ctrl+Shift+parenright".into())));
     assert_eq!(face.state.timeline, tl.roll(0, 0, 10).unwrap());
     assert_eq!(face.state.timeline.tracks[0].clips[..], [Clip::new(SourceId(0), 13, 33, 0), Clip::new(SourceId(1), 10, 20, 20)]);
-    assert!(face.on(&bandy::SMessage::BrowserKey("Meta+Shift+parenleft".into())));
+    assert!(face.on(&bandy::SMessage::BrowserKey("Shift+Meta+parenleft".into()))); // STRIAROLLMORE (SR954): "SR893's Cmd chords take GTK's order" (its test edit landed on the tc test as `tcShift+`)
     assert_eq!(face.state.timeline, tl);
     assert!(face.last_error.is_none(), "{:?}", face.last_error);
     let (plain, src) = synth_fixture();

@@ -545,7 +545,7 @@ fn transport() -> TetraNode {
         button("in", "Range In"), button("out", "Range Out"), // NLE5DEXPORTRANGE (SR717): the export range's marks at the playhead
         button("kind", "Kind"), button("ease", "Ease"), // NLETRANSITIONFACE (SR691): the selected transition's kind / ease cycle
         button("slip-", "Slip -"), button("slip+", "Slip +"), button("slide-", "Slide -"), button("slide+", "Slide +"), button("loudness", "LUFS"), // NLE3ESLIPFACE (SR737): one-frame slip / slide of the selected clip
-        TetraNode::TextField { id: nle_face::HELP_FIELD.into(), placeholder: "find a key".into(), action: quartzite::tetra::TextAction::ConsoleInput, secret: false }, button("speed", "Speed"), // STRIACLIPSPEED (SR829): the selected clip 1x -> 2x -> 4x -> 1x (THE `speed` verb)
+        button("speed", "Speed"), // STRIACLIPSPEED (SR829): the selected clip 1x -> 2x -> 4x -> 1x (THE `speed` verb)
         button("mark", "Mark"), button("unmark", "Unmark"), // STRIAMARKERS (SR835): a named marker at the playhead (`M<n>`) / the one there removed
         button("title", "Title"), button("seqrate", "Rate"), // STRIASEQFACE (SR9088): the selected sequence reel's next rate (THE `seqrate` word); STRIATITLECLIP (SR828): a 5 s title card at the playhead (THE `title` verb)
         button("gain-", "Gain -"), button("gain+", "Gain +"), button("gain", "0 dB"), button("fade-in", "Fade In"), button("fade-out", "Fade Out"), // STRIACLIPGAINFACE (SR838): the selected clip's gain (1 dB a press, bare `gain` unity) and fades to the playhead
@@ -595,7 +595,7 @@ fn transport() -> TetraNode {
         button("goto", "Go To"), // STRIADROPFRAMEFACE (SR9078): the bare press names `goto <timecode|frames>` (the witness: `goto=<tc>`)
         button("reverse", "Reverse"), // STRIASPEEDREVERSE (SR9067): the selected clip plays backwards / forwards (THE `reverse` verb)
         button("dur-", "Trans -"), button("dur+", "Trans +"), // STRIAKDUR (SR9089): the clip's transition one frame shorter / longer (THE `dur-` / `dur+` words, like _ / *)
-        button("help", "?"), // STRIAUNDOHISTORY (SR876): the undo history on the message line; STRIATRACKSTHREE (SR9038): the track header column on / off; NLE5DKEYSHELPBUTTON (SR765): the keys help overlay on / off (THE `help` verb, like `?`); STRIAAUDIOCROSSFADE (SR860): Xfade puts / takes the selected audio clip's head crossfade; STRIAXFADECURVEBUTTON (SR925): Curve swaps its curve linear / equal; STRIAHELPMORE (SR977): the help query field before it
+        TetraNode::TextField { id: nle_face::HELP_FIELD.into(), placeholder: "find a key".into(), action: quartzite::tetra::TextAction::ConsoleInput, secret: false }, button("help", "?"), // STRIAHELPMORE (SR977): the field just before `?` (its commit landed it before Speed; STRIAREPAIRFACE) // STRIAUNDOHISTORY (SR876): the undo history on the message line; STRIATRACKSTHREE (SR9038): the track header column on / off; NLE5DKEYSHELPBUTTON (SR765): the keys help overlay on / off (THE `help` verb, like `?`); STRIAAUDIOCROSSFADE (SR860): Xfade puts / takes the selected audio clip's head crossfade; STRIAXFADECURVEBUTTON (SR925): Curve swaps its curve linear / equal; STRIAHELPMORE (SR977): the help query field before it
     ])
 }
 
@@ -1221,7 +1221,7 @@ mod witnessdocs_tests {
     /// runs only in `serve`) adds `export` last, its keys the first three of `EXPORT_JSON_KEYS`.
     #[test]
     fn nlefaceexportjsondocos_witness_keys() {
-        let c = Cli { edl: None, synth: true, fps: 25, srcs: Vec::new(), size: (320, 160), script: None, out: None, labels: false, two: false, split: false, mute: false };
+        let c = Cli { edl: None, synth: true, fps: 25, srcs: Vec::new(), size: (320, 160), script: None, out: None, labels: false, two: false, split: false, mute: false, keys: None, bin: false, peak_cache: false };
         let face = |c: &Cli| { let (tl, src) = nle_face::synth_fixture(); route(c, Face::new(EditorState::new(tl), src, c.size, PixelOrder::Rgba, c.labels).with_doc(None)) };
         assert_eq!(witness(&c, face(&c)), 0);
         let line = WITNESS_LAST.with(|l| l.borrow().clone());
@@ -1324,7 +1324,7 @@ mod scriptwords_tests {
         sorted.dedup();
         assert_eq!(sorted.len(), 9, "a key listed twice");
         assert!(keys.iter().all(|k| !WITNESS_KEYS.contains(k)), "{keys:?}");
-        let c = Cli { edl: None, synth: true, fps: 25, srcs: Vec::new(), size: (320, 160), script: Some("ruler:5,in,ruler:15,out,at:12:0,meters,key:Escape,help".into()), out: None, labels: false, two: false, split: true, mute: true };
+        let c = Cli { edl: None, synth: true, fps: 25, srcs: Vec::new(), size: (320, 160), script: Some("ruler:5,in,ruler:15,out,at:12:0,meters,key:Escape,help".into()), out: None, labels: false, two: false, split: true, mute: true, keys: None, bin: false, peak_cache: false };
         let dir = std::env::current_exe().expect("the test binary").parent().expect("its directory").join("nlefacewitnessscriptwordsonetable-witness");
         let _ = std::fs::remove_dir_all(&dir);
         let (tl, src) = nle_face::synth_fixture();
@@ -2315,7 +2315,7 @@ mod striaprojectbin_tests {
     use timeline_core::{Clip, Mode, SourceId};
 
     fn bin_cli() -> Cli {
-        Cli { edl: None, synth: true, fps: 25, srcs: Vec::new(), size: (320, 160), script: None, out: None, labels: false, two: false, split: true, mute: false, keys: None, bin: true }
+        Cli { edl: None, synth: true, fps: 25, srcs: Vec::new(), size: (320, 160), script: None, out: None, labels: false, two: false, split: true, mute: false, keys: None, bin: true, peak_cache: false }
     }
 
     /// `--split --bin` numbers the bin Surface 2 (preview 0, tracks 1); `--split` alone is today's tree; the routed face
@@ -2551,7 +2551,7 @@ mod striaautosavecap_tests {
         assert_eq!(autosaved_json(&face), "");
         assert!(drive(&mut face, "at:12:0,split").is_empty());
         assert!(face.dirty());
-        assert_eq!(autosaved_json(&face), "unlink", "nothing written before the clock");
+        assert_eq!(autosaved_json(&face), "", "nothing written before the clock"); // STRIALINKMORE 1ddfa6c5a had mangled "" into "unlink"
         let ticks = format!("tick:{}", nle_face::AUTOSAVE_SECS * 25);
         let errors = drive(&mut face, &ticks);
         assert!(errors.is_empty(), "{errors:?}");
@@ -3325,7 +3325,7 @@ mod striabinmore_tests {
     use timeline_core::{Clip, Mode, SourceId};
 
     fn bin_cli() -> Cli {
-        Cli { edl: None, synth: true, fps: 25, srcs: Vec::new(), size: (320, 160), script: None, out: None, labels: false, two: false, split: true, mute: false, bin: true }
+        Cli { edl: None, synth: true, fps: 25, srcs: Vec::new(), size: (320, 160), script: None, out: None, labels: false, two: false, split: true, mute: false, bin: true, keys: None, peak_cache: false }
     }
 
     /// `binsize:320:18,binwheel:1` shows row 1 (B) on a one-row bin, so `bin:0` lays B at 15 on V1; `"bintop":1`; a
@@ -3403,9 +3403,7 @@ mod striasnapnext_tests {
 // ---- STRIAXFADEMORE (LEDGER SR980): the witness's note (named tail block) ----
 /// The witness's `"note"` field, only while the face's note stands (`Face::note`: a success reading such as
 /// `xfade: 10 equal`, no longer an error); the default line is unchanged.
-fn note_json(face: &Face) -> String {
-    face.note.as_ref().map(|s| format!(",\"note\":\"{}\"", s.replace('"', "'"))).unwrap_or_default()
-}
+// STRIAREPAIRFACE: this block's copy of note_json folded into the one above (the note is one field; same output)
 
 #[cfg(test)]
 mod striaxfademore_tests {
@@ -3506,9 +3504,7 @@ mod striaexportpresetsnext_tests {
 // ---- STRIAPANNEXT (LEDGER SR994): the witness's face note (named tail block) ----
 /// The witness's `"note"` field, only while a note stands (`Face::note`: SR897's pan reading, a committed pan drag's); the
 /// default line is unchanged.
-fn note_json(face: &Face) -> String {
-    face.note.as_ref().map(|s| format!(",\"note\":\"{}\"", s.replace('"', "'"))).unwrap_or_default()
-}
+// STRIAREPAIRFACE: this block's copy of note_json folded into the one above (the note is one field; same output)
 
 #[cfg(test)]
 mod striapannext_tests {
@@ -3616,7 +3612,7 @@ mod striabinthree_tests {
     use timeline_core::{Clip, Mode, SourceId};
 
     fn bin_cli() -> Cli {
-        Cli { edl: None, synth: true, fps: 25, srcs: Vec::new(), size: (320, 160), script: None, out: None, labels: false, two: false, split: true, mute: false, bin: true }
+        Cli { edl: None, synth: true, fps: 25, srcs: Vec::new(), size: (320, 160), script: None, out: None, labels: false, two: false, split: true, mute: false, bin: true, keys: None, peak_cache: false }
     }
 
     /// `ruler:15,binpress:20:27,binmove:168:27,binrelease:168:27` drags along row B from the strip's start to its middle:
@@ -3749,7 +3745,7 @@ mod striasourceviewer_tests {
     use timeline_core::{Clip, Mode, SourceId};
 
     fn bin_cli() -> Cli {
-        Cli { edl: None, synth: true, fps: 25, srcs: Vec::new(), size: (320, 160), script: None, out: None, labels: false, two: false, split: true, mute: false, bin: true }
+        Cli { edl: None, synth: true, fps: 25, srcs: Vec::new(), size: (320, 160), script: None, out: None, labels: false, two: false, split: true, mute: false, bin: true, keys: None, peak_cache: false }
     }
 
     /// `binload:1` loads B, the words step and mark it, `ruler:15,insert` lays B 1..3 at 15 on V1 and A1 (one undo step);
@@ -3982,7 +3978,7 @@ mod striasourcedrag_tests {
     /// released lays B 1..3 there on V1 and A1 (Overwrite, one undo step).
     #[test]
     fn striasourcedrag_witness_aux_drag_overwrites() {
-        let c = Cli { edl: None, synth: true, fps: 25, srcs: Vec::new(), size: (320, 160), script: None, out: None, labels: false, two: false, split: true, mute: false, bin: true };
+        let c = Cli { edl: None, synth: true, fps: 25, srcs: Vec::new(), size: (320, 160), script: None, out: None, labels: false, two: false, split: true, mute: false, bin: true, keys: None, peak_cache: false };
         let (tl, src) = nle_face::synth_fixture();
         let tl0 = tl.clone();
         let mut face = route(&c, Face::new(EditorState::new(tl), src, c.size, PixelOrder::Rgba, false));

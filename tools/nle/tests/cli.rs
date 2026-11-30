@@ -484,7 +484,7 @@ fn cli_completions_free() {
     let (free, opt, bare) = (of("Free"), of("Opt"), of("Bare"));
     assert_eq!(
         free,
-        ["--fps", "--qp", "--gop", "--bitrate", "--crf", "--min-keyint", "--qcomp", "--cplxblur", "--qblur", "--qpstep"], /* SR1019 */
+        ["--fps", "--qp", "--gop", "--bitrate", "--crf", "--min-keyint", "--qcomp", "--cplxblur", "--qblur", "--qpstep", "--preset", "--scale"], /* SR1019 */ /* STRIAREPAIRFACE: + the fold's --preset / --scale (Required, no owners' row, no path: Free by the rule above) */
         "the free-value flags"
     );
     assert_eq!(opt, ["--scenecut", "--aq"], "the optional-K flags");

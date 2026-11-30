@@ -569,9 +569,10 @@ enum Arg {
 
 /// NLECLICOMPLETIONSFREE (SR1005): THE kind of each [`FLAGS`] word, in FLAGS order (FLAGS stays the one word list). tests/cli.rs
 /// `cli_completions_free` pins it to each arm's own read (`value(&mut it, ..)` / `num(&mut it, ..)` / `it.clone().next()`).
-const FLAG_ARG: [Arg; 24] = [
+// STRIAREPAIRFACE: the fold's --preset / --scale (FLAGS 24 -> 26 at the merge) read one required value each: Free.
+const FLAG_ARG: [Arg; 26] = [
     Arg::Free, Arg::Path, Arg::Words, Arg::Words, Arg::Bare, Arg::Bare, Arg::Free, Arg::Free, Arg::Free, Arg::Bare, Arg::Free, Arg::Opt,
-    Arg::Free, Arg::Bare, Arg::Words, Arg::Path, Arg::Opt, Arg::Bare, Arg::Free, Arg::Free, Arg::Free, Arg::Free, Arg::Words, Arg::Path,
+    Arg::Free, Arg::Bare, Arg::Words, Arg::Path, Arg::Opt, Arg::Bare, Arg::Free, Arg::Free, Arg::Free, Arg::Free, Arg::Words, Arg::Free, Arg::Free, Arg::Path,
 ];
 
 /// NLECLICOMPLETIONSFREE (SR1005): `flag`'s [`Arg`] by its place in [`FLAGS`]; `Bare` for a word not in it.
