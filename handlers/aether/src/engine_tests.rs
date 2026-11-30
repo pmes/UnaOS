@@ -12730,10 +12730,13 @@ mod sticky_held_readers {
             .unwrap_or_else(|| panic!("#{id} has a box"))
     }
 
-    /// The ring armed on `#id` (as a keyboard focus would arm it, without the focus's scroll-into-view), the frame
-    /// painted whole.
+    /// The ring armed on `#id` (as a keyboard focus would arm it: the page's focused element, the keyboard modality,
+    /// the ring target; without the focus's scroll-into-view), the frame painted whole.
     fn ring_on(e: &mut crate::AetherEngine, id: &str) {
-        crate::render::focusring::set_target(Some(dom(e, id)));
+        let n = dom(e, id);
+        crate::js::page(|p| p.focused = Some(n.id().0));
+        crate::css::note_focus_modality(false);
+        crate::render::focusring::set_target(Some(n));
         e.damage_rects.push((0, 0, e.width, e.height));
         e.needs_repaint = true;
         e.render_frame();
@@ -12827,13 +12830,13 @@ mod sticky_held_readers {
         assert!(drag_thumb(&mut e, 200.0, 180.0) > 0.0, "the thumb drag at the flow place");
     }
 
-    /// PIN: scrolled 300, the link in normal flow (`#fl`, flow 400) is ringed at viewport 100.
+    /// PIN: scrolled 150 (the header held at 0..200), the link in normal flow (`#fl`, flow 400) is ringed at viewport 250.
     #[test]
     fn sticky_held_readers_flow_link_pin() {
-        let mut e = page(300.0);
-        assert_eq!(px(&e, 50, 110), GREEN, "#fl painted at viewport 100");
+        let mut e = page(150.0);
+        assert_eq!(px(&e, 50, 260), GREEN, "#fl painted at viewport 250");
         ring_on(&mut e, "fl");
-        let got = ring_left(&e, 20, 100, 20);
+        let got = ring_left(&e, 20, 250, 20);
         ring_off();
         assert_eq!(got, RING, "the ring at #fl's place");
     }
