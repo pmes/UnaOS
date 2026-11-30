@@ -14231,6 +14231,295 @@ b</div>
         assert_eq!(js_page_eval(&mut e, "document.title"), "E", "E's title");
     }
 
+    // ---- AETHERBIDIPLAINTEXTPERLINESHAPE (LEDGER SR1205): a plaintext paragraph's glyph runs are ordered by its own direction (named tail block) ----
+
+    /// AETHERBIDIPLAINTEXTPERLINESHAPE (SR1205): 20px serif, 30px lines, `white-space: pre`, 400px viewport: plaintext blocks
+    /// `שלום!\nhello!` (#pa) and `hello!\nשלום!` (#pb), `<pre dir=auto>` (#pc, the UA sheet's plaintext), and one-line
+    /// references: `hello!` ltr (#el), rtl-ordered at the left (#er, `!hello`), `שלום!` rtl (#hr, `!` at its left end) and
+    /// ltr-ordered at the right (#hl, `!` at its right end).
+    fn bidi_plaintext_shape_engine() -> crate::AetherEngine {
+        let html = r#"<!doctype html><html><head><style>div, pre { margin: 0 0 12px; white-space: pre; font: inherit; line-height: 30px }</style></head><body style="margin:0;font:20px serif;line-height:30px">
+            <div id="pa" style="unicode-bidi: plaintext">שלום!
+hello!</div>
+            <div id="pb" style="unicode-bidi: plaintext">hello!
+שלום!</div>
+            <pre id="pc" dir="auto">שלום!
+hello!</pre>
+            <div id="el">hello!</div>
+            <div id="er" dir="rtl" style="text-align: left">hello!</div>
+            <div id="hr" dir="rtl">שלום!</div>
+            <div id="hl" style="text-align: right">שלום!</div>
+        </body></html>"#;
+        let mut engine = crate::AetherEngine::new();
+        engine.handle_event(crate::api::events::Event::Resize(400, 600));
+        engine.load_html("https://example.com/", html, true);
+        engine.render_frame();
+        engine
+    }
+
+    /// AETHERBIDIPLAINTEXTPERLINESHAPE (SR1205): asserts `line` paints as `like` (the right glyph order) and not as `unlike`
+    /// (the same glyphs in the other order).
+    fn bidi_plaintext_shape_like(line: &[Vec<bool>], like: &[Vec<bool>], unlike: &[Vec<bool>], what: &str) {
+        let far = unicode_bidi_diff(like, unlike);
+        assert!(far > 0, "{what}: the two orders differ");
+        assert!(unicode_bidi_diff(line, like) * 4 < far, "{what}: {} px off the right order, {} off the wrong one", unicode_bidi_diff(line, like), unicode_bidi_diff(line, unlike));
+    }
+
+    /// AETHERBIDIPLAINTEXTPERLINESHAPE (SR1205): in the Hebrew-first plaintext block the Latin line is ordered ltr (`!` at the
+    /// RIGHT end of its ink; armed: before SR1205 it was shaped with the block's rtl, `!hello`); its Hebrew line stays rtl (pin).
+    #[test]
+    fn bidi_plaintext_per_line_shape_latin_line_ltr() {
+        let mut e = bidi_plaintext_shape_engine();
+        let (pa, el, er, hr, hl) = (unicode_bidi_mask(&mut e, "pa"), unicode_bidi_mask(&mut e, "el"), unicode_bidi_mask(&mut e, "er"), unicode_bidi_mask(&mut e, "hr"), unicode_bidi_mask(&mut e, "hl"));
+        let half = pa.len() / 2;
+        bidi_plaintext_shape_like(&pa[half..], &el, &er, "armed: #pa line 2 (hello!)");
+        bidi_plaintext_shape_like(&pa[..half], &hr, &hl, "pin: #pa line 1 (שלום!)");
+    }
+
+    /// AETHERBIDIPLAINTEXTPERLINESHAPE (SR1205): in the Latin-first plaintext block the Hebrew line is ordered rtl (`!` at the
+    /// LEFT end of its ink; armed: before SR1205 it was shaped ltr).
+    #[test]
+    fn bidi_plaintext_per_line_shape_hebrew_line_rtl() {
+        let mut e = bidi_plaintext_shape_engine();
+        let (pb, hr, hl) = (unicode_bidi_mask(&mut e, "pb"), unicode_bidi_mask(&mut e, "hr"), unicode_bidi_mask(&mut e, "hl"));
+        let half = pb.len() / 2;
+        bidi_plaintext_shape_like(&pb[half..], &hr, &hl, "armed: #pb line 2 (שלום!)");
+    }
+
+    /// AETHERBIDIPLAINTEXTPERLINESHAPE (SR1205): `<pre dir=auto>` the same as #pa (armed on its Latin line).
+    #[test]
+    fn bidi_plaintext_per_line_shape_pre_dir_auto() {
+        let mut e = bidi_plaintext_shape_engine();
+        let (pc, el, er) = (unicode_bidi_mask(&mut e, "pc"), unicode_bidi_mask(&mut e, "el"), unicode_bidi_mask(&mut e, "er"));
+        let half = pc.len() / 2;
+        bidi_plaintext_shape_like(&pc[half..], &el, &er, "armed: #pc line 2 (hello!)");
+    }
+
+    // ---- AETHERTEXTALIGNLASTWIDE (LEDGER SR1168): text-align-last inherit through the explicit-inherit bit; @supports reads the parse road (named tail block) ----
+
+    /// AETHERTEXTALIGNLASTWIDE (SR1168): `.a { text-align-last: center } .a.b { text-align-last: inherit }` under a
+    /// `justify` parent reads back the parent's `justify`; an own `center` (`#c`) reads `center` (the control). PINNED,
+    /// not armed: cssom's cascaded road (`computed_value`) already resolved `inherit` itself; the layout half SR1168
+    /// fixes is armed in layout_core's `text_align_last_wide_*`.
+    #[test]
+    fn text_align_last_wide_engine() {
+        let html = r#"<!doctype html><html><head><style>
+            .a { text-align-last: center } .a.b { text-align-last: inherit }
+            </style></head><body style="margin:0">
+            <div style="text-align-last: justify"><p id="i" class="a b">a b</p><p id="c" class="a">a b</p></div>
+        </body></html>"#;
+        let mut e = crate::AetherEngine::new();
+        e.handle_event(crate::api::events::Event::Resize(400, 300));
+        e.load_html("https://example.com/", html, true);
+        e.render_frame();
+        assert_eq!(font_shorthand_cs(&mut e, "c", "textAlignLast"), "center", "the control: an own center");
+        assert_eq!(font_shorthand_cs(&mut e, "i", "textAlignLast"), "justify", "a later inherit reads the parent's justify");
+    }
+
+    /// AETHERTEXTALIGNLASTWIDE (SR1168): `@supports (text-align-last: justify)` applies its block and
+    /// `@supports (text-align-last: bogus)` does not, through `declaration_supported` (ALL_LONGHANDS + the parse road).
+    /// PINNED: true already at the cut (b4dc8877c); `CSS.supports` has no binding (AETHER-CSSOM-CSS-SUPPORTS owed).
+    #[test]
+    fn text_align_last_supports() {
+        let html = r#"<!doctype html><html><head><style>
+            @supports (text-align-last: justify) { #s { color: rgb(255, 0, 0) } }
+            @supports (text-align-last: bogus) { #g { color: rgb(255, 0, 0) } }
+            </style></head><body style="margin:0;font:20px serif">
+            <div id="s">Hello</div>
+            <div id="g">Hello</div>
+        </body></html>"#;
+        let mut e = crate::AetherEngine::new();
+        e.handle_event(crate::api::events::Event::Resize(400, 600));
+        e.load_html("https://example.com/", html, true);
+        e.render_frame();
+        assert_eq!(font_shorthand_cs(&mut e, "s", "color"), "rgb(255, 0, 0)", "@supports (text-align-last: justify) applies");
+        assert_eq!(font_shorthand_cs(&mut e, "g", "color"), "rgb(0, 0, 0)", "@supports (text-align-last: bogus) does not");
+    }
+
+    // ---- AETHERCSSOMSCROLLINTOVIEWSTICKY (LEDGER SR1169): scrollIntoView aligns the FLOW rect, with scroll-margin and scroll-padding (named tail block) ----
+
+    /// AETHERCSSOMSCROLLINTOVIEWSTICKY (SR1169): 400x300, `root` the html element's declarations: `#h` sticky `top: 0` 50px
+    /// tall, a 1000px spacer, `#t` 100px tall at flow y 1050 (with `target` declarations), then a 2000px spacer.
+    fn scroll_into_view_sticky_engine(root: &str, target: &str) -> crate::AetherEngine {
+        let html = format!(
+            r#"<!doctype html><html><head><style>html {{ {root} }}</style></head><body style="margin:0">
+            <div id="h" style="position:sticky;top:0;height:50px"></div>
+            <div style="height:1000px"></div>
+            <div id="t" style="height:100px;{target}"></div>
+            <div style="height:2000px"></div>
+        </body></html>"#
+        );
+        let mut e = crate::AetherEngine::new();
+        e.handle_event(crate::api::events::Event::Resize(400, 300));
+        e.load_html("https://example.com/", &html, true);
+        e.render_frame();
+        e
+    }
+
+    /// AETHERCSSOMSCROLLINTOVIEWSTICKY (SR1169): runs `el.scrollIntoView(arg)` on `#id` and returns scrollY.
+    fn scroll_into_view_sticky_go(e: &mut crate::AetherEngine, id: &str, arg: &str) -> f64 {
+        js_num(e, &format!("document.getElementById('{id}').scrollIntoView({arg}); scrollY"))
+    }
+
+    /// AETHERCSSOMSCROLLINTOVIEWSTICKY (SR1169): css-position-3 §3.4 / Blink's `kIgnoreStickyOffset`: scrolled 400px, SR1144's
+    /// `#s` (flow y 100) is held at 10; `#s.scrollIntoView()` scrolls to its FLOW place 100 (armed: 410, the held place,
+    /// before SR1169); its descendant `#k` (flow 115, "or one of its descendants") scrolls to 115 (armed: 125).
+    #[test]
+    fn scroll_into_view_sticky_stuck_header_flow_place() {
+        let mut e = bounding_sticky_child_engine();
+        bounding_sticky_scroll(&mut e, 400.0);
+        assert_eq!(imgalt_rect(&mut e, "s").1, 10.0, "#s is stuck at top: 10px");
+        assert_eq!(scroll_into_view_sticky_go(&mut e, "s", ""), 100.0, "#s: its flow place (armed: 410 before SR1169)");
+        assert_eq!(scroll_into_view_sticky_go(&mut e, "k", ""), 115.0, "#k inside the stuck #s: its flow place (armed: 125 before SR1169)");
+    }
+
+    /// AETHERCSSOMSCROLLINTOVIEWSTICKY (SR1169): unscrolled (not stuck) the flow and held places agree: `#s` scrolls to 100.
+    #[test]
+    fn scroll_into_view_sticky_unstuck_pin() {
+        let mut e = bounding_sticky_child_engine();
+        assert_eq!(scroll_into_view_sticky_go(&mut e, "s", ""), 100.0, "#s unstuck: its flow place");
+    }
+
+    /// AETHERCSSOMSCROLLINTOVIEWSTICKY (SR1169): `html { scroll-padding-top: 50px }` under a 50px sticky header: `#t` lands
+    /// at y 50, below the header (scrollY 1000; armed: 1050 and top 0 before SR1169); then the stuck header scrolls to its
+    /// flow place 0 less the padding, clamped at 0 (armed: 1000 before SR1169).
+    #[test]
+    fn scroll_into_view_sticky_padding_under_header() {
+        let mut e = scroll_into_view_sticky_engine("scroll-padding-top: 50px", "");
+        assert_eq!(scroll_into_view_sticky_go(&mut e, "t", ""), 1000.0, "#t: scrollY 1000 (armed: 1050 before SR1169)");
+        assert_eq!(imgalt_rect(&mut e, "t").1, 50.0, "#t's top sits below the 50px header (armed: 0 before SR1169)");
+        assert_eq!(imgalt_rect(&mut e, "h").1, 0.0, "#h is stuck at the top");
+        assert_eq!(scroll_into_view_sticky_go(&mut e, "h", ""), 0.0, "the stuck header: its flow place (armed: 1000 before SR1169)");
+    }
+
+    /// AETHERCSSOMSCROLLINTOVIEWSTICKY (SR1169): `scroll-margin-top: 20px` on `#t` adds to the root's padding: scrollY 980,
+    /// `#t` top 70 (armed: 1050 / 0 before SR1169).
+    #[test]
+    fn scroll_into_view_sticky_margin_adds() {
+        let mut e = scroll_into_view_sticky_engine("scroll-padding-top: 50px", "scroll-margin-top: 20px");
+        assert_eq!(scroll_into_view_sticky_go(&mut e, "t", ""), 980.0, "#t: padding 50 + margin 20 (armed: 1050 before SR1169)");
+        assert_eq!(imgalt_rect(&mut e, "t").1, 70.0, "#t's top at 70");
+    }
+
+    /// AETHERCSSOMSCROLLINTOVIEWSTICKY (SR1169): without scroll-padding `{block: 'end'}` puts `#t`'s bottom (1150) at the
+    /// viewport's bottom (850) and `{block: 'center'}` its middle (1100) at the viewport's (950), unchanged; with a
+    /// scroll-padding-top (400px) larger than the 300px viewport the view length clamps at 0, never negative: center
+    /// lands at 1100 - 400 = 700 (750 with the unclamped -100px length).
+    #[test]
+    fn scroll_into_view_sticky_end_center_pin() {
+        let mut e = scroll_into_view_sticky_engine("", "");
+        assert_eq!(scroll_into_view_sticky_go(&mut e, "t", "{block: 'end'}"), 850.0, "block end unchanged");
+        assert_eq!(scroll_into_view_sticky_go(&mut e, "t", "{block: 'center'}"), 950.0, "block center unchanged");
+        let mut big = scroll_into_view_sticky_engine("scroll-padding-top: 400px", "");
+        assert_eq!(scroll_into_view_sticky_go(&mut big, "t", "{block: 'center'}"), 700.0, "an oversized padding clamps the view length at 0");
+    }
+
+    // ---- AETHERCSSOMSCROLLINTOVIEWNESTED (LEDGER SR1175): scrollIntoView runs inner to outer, each step seeing the previous one's landing (named tail block) ----
+
+    /// AETHERCSSOMSCROLLINTOVIEWNESTED (SR1175): 400x300, a 1000px spacer, then `inner` (a page fragment holding the panel),
+    /// `#q` 50px and a 2000px spacer. The panel `#p` is 200px tall, `overflow: auto` (+ `panel` declarations), holding 40
+    /// rows `#r0`..`#r39` of 50px; with `snap_every` > 0 every such row carries `scroll-snap-align: start`.
+    fn scroll_into_view_nested_engine(wrap: (&str, &str), panel: &str, snap_every: usize) -> crate::AetherEngine {
+        let rows: String = (0..40)
+            .map(|i| {
+                let snap = if snap_every > 0 && i % snap_every == 0 { ";scroll-snap-align:start" } else { "" };
+                format!(r#"<div id="r{i}" style="height:50px{snap}"></div>"#)
+            })
+            .collect();
+        let html = format!(
+            r#"<!doctype html><html><body style="margin:0">
+            <div style="height:1000px"></div>
+            {}<div id="p" style="height:200px;overflow:auto;{panel}">{rows}</div>{}
+            <div id="q" style="height:50px"></div>
+            <div style="height:2000px"></div>
+        </body></html>"#,
+            wrap.0, wrap.1
+        );
+        let mut e = crate::AetherEngine::new();
+        e.handle_event(crate::api::events::Event::Resize(400, 300));
+        e.load_html("https://example.com/", &html, true);
+        e.render_frame();
+        e
+    }
+
+    /// AETHERCSSOMSCROLLINTOVIEWNESTED (SR1175): runs `el.scrollIntoView(arg)` on `#id` and returns the scrollY it wrote; then
+    /// hands that page offset to the engine (a script's page scroll is a JS mirror the next tick overwrites with the
+    /// engine's `scroll_y`: AETHER-WINDOW-SCROLL-APPLY, owed) and ticks once, so the queued panel scrolls land.
+    fn scroll_into_view_nested_go(e: &mut crate::AetherEngine, id: &str, arg: &str) -> f64 {
+        let sy = js_num(e, &format!("document.getElementById('{id}').scrollIntoView({arg}); scrollY"));
+        e.scroll_y = sy;
+        e.tick();
+        sy
+    }
+
+    fn scroll_into_view_nested_top(e: &mut crate::AetherEngine, id: &str) -> f64 {
+        js_num(e, &format!("document.getElementById('{id}').scrollTop"))
+    }
+
+    /// AETHERCSSOMSCROLLINTOVIEWNESTED (SR1175): `#r30` (content y 1500 in `#p` at page y 1000): the panel lands at 1500
+    /// and the page at 1000, `#r30` at the viewport's top (armed: scrollY 2500 before SR1175, the row's place before the
+    /// panel moved).
+    #[test]
+    fn scroll_into_view_nested_block_start() {
+        let mut e = scroll_into_view_nested_engine(("", ""), "", 0);
+        assert_eq!(scroll_into_view_nested_go(&mut e, "r30", ""), 1000.0, "page step after the panel's landing (armed: 2500 before SR1175)");
+        assert_eq!(scroll_into_view_nested_top(&mut e, "p"), 1500.0, "the panel at the row's block start");
+        assert_eq!(imgalt_rect(&mut e, "r30").1, 0.0, "#r30 at the viewport's top");
+    }
+
+    /// AETHERCSSOMSCROLLINTOVIEWNESTED (SR1175): `{block: 'end'}`: the panel lands at 1550 - 200 = 1350 and the page puts the
+    /// row's bottom (page 1200 after the panel) at the viewport's bottom: 900 (armed: 2250 before SR1175).
+    #[test]
+    fn scroll_into_view_nested_block_end() {
+        let mut e = scroll_into_view_nested_engine(("", ""), "", 0);
+        assert_eq!(scroll_into_view_nested_go(&mut e, "r30", "{block: 'end'}"), 900.0, "block end (armed: 2250 before SR1175)");
+        assert_eq!(scroll_into_view_nested_top(&mut e, "p"), 1350.0, "the panel at the row's block end");
+        assert_eq!(imgalt_rect(&mut e, "r30").1, 250.0, "#r30's bottom at the viewport's bottom");
+    }
+
+    /// AETHERCSSOMSCROLLINTOVIEWNESTED (SR1175): the last row asks the panel for 1950 but its range ends at 1800: the page
+    /// step takes the CLAMPED delta, 1150 (armed: 2950 before SR1175; 1000 with the unclamped delta).
+    #[test]
+    fn scroll_into_view_nested_last_row_clamped() {
+        let mut e = scroll_into_view_nested_engine(("", ""), "", 0);
+        assert_eq!(scroll_into_view_nested_go(&mut e, "r39", ""), 1150.0, "the clamped panel delta (armed: 2950 before SR1175)");
+        assert_eq!(scroll_into_view_nested_top(&mut e, "p"), 1800.0, "the panel at the end of its range");
+        assert_eq!(imgalt_rect(&mut e, "r39").1, 0.0, "#r39 at the viewport's top");
+    }
+
+    /// AETHERCSSOMSCROLLINTOVIEWNESTED (SR1175): a `scroll-snap-type: y mandatory` panel with snap areas on every 4th row:
+    /// `#r31` asks for 1550, the panel snaps to 1600 (`scroll_target`, the call `scroll_frame` lands it with) and the page
+    /// step takes the SNAPPED delta: 950 (1000 with the unsnapped delta; armed: 2550 before SR1175).
+    #[test]
+    fn scroll_into_view_nested_snapped_delta() {
+        let mut e = scroll_into_view_nested_engine(("", ""), "scroll-snap-type: y mandatory", 4);
+        assert_eq!(scroll_into_view_nested_go(&mut e, "r31", ""), 950.0, "the snapped panel delta (armed: 2550 before SR1175)");
+        assert_eq!(scroll_into_view_nested_top(&mut e, "p"), 1600.0, "the panel on the nearest snap position");
+        assert_eq!(imgalt_rect(&mut e, "r31").1, 0.0, "#r31 at the viewport's top");
+    }
+
+    /// AETHERCSSOMSCROLLINTOVIEWNESTED (SR1175): `#p` inside a 300px panel `#o` (1000px above it, 1000px below): inner lands
+    /// 1500, the outer sees the row after that landing and lands 1000 (armed: asked 2500, clamped to 1900), the page 1000
+    /// (armed: 3500 before SR1175); the row at the viewport's top.
+    #[test]
+    fn scroll_into_view_nested_panel_in_panel() {
+        let mut e = scroll_into_view_nested_engine((r#"<div id="o" style="height:300px;overflow:auto"><div style="height:1000px"></div>"#, r#"<div style="height:1000px"></div></div>"#), "", 0);
+        assert_eq!(scroll_into_view_nested_go(&mut e, "r30", ""), 1000.0, "the deltas accumulate outward (armed: 3500 before SR1175)");
+        assert_eq!(scroll_into_view_nested_top(&mut e, "p"), 1500.0, "the inner panel");
+        assert_eq!(scroll_into_view_nested_top(&mut e, "o"), 1000.0, "the outer panel after the inner landing (armed: 1900 before SR1175)");
+        assert_eq!(imgalt_rect(&mut e, "r30").1, 0.0, "#r30 at the viewport's top");
+    }
+
+    /// AETHERCSSOMSCROLLINTOVIEWNESTED (SR1175): a target inside no panel (`#q`, page y 1200) is unchanged (pin), and leaves
+    /// the panel unscrolled.
+    #[test]
+    fn scroll_into_view_nested_outside_panel_unchanged() {
+        let mut e = scroll_into_view_nested_engine(("", ""), "", 0);
+        assert_eq!(scroll_into_view_nested_go(&mut e, "q", ""), 1200.0, "#q at its place");
+        assert_eq!(scroll_into_view_nested_top(&mut e, "p"), 0.0, "the panel untouched");
+        assert_eq!(imgalt_rect(&mut e, "q").1, 0.0, "#q at the viewport's top");
+    }
+
     // ---- AETHERJSREALMSTORESPERENGINE (LEDGER SR1208): the realm stores follow the engine running script (named tail block) ----
 
     /// AETHERJSREALMSTORESPERENGINE (SR1208): E roots a click listener; F (the same page, the same root history) adds
