@@ -1163,7 +1163,7 @@ pub fn computed_value(el: usize, prop: &str) -> String {
         return inline;
     }
     crate::ledger::record_css(&format!("getComputedStyle-initial-not-cascaded:{prop}"));
-    shorthand_computed(el, prop).unwrap_or_else(|| initial_value(prop).to_string())
+    shorthand_computed(el, prop).or_else(|| (prop == "vertical-align").then(|| layout_core::default_vertical_align(&with_doc(|d| dom::local_name_in(d, el)))).flatten().map(|v| if v.0 == 1 { "sub" } else { "super" }.to_string())).unwrap_or_else(|| initial_value(prop).to_string()) // SR1207: the UA sub / super
 }
 
 thread_local! {

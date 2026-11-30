@@ -167,7 +167,7 @@ pub fn is_inline(name: &str) -> bool {
         "a" | "span" | "b" | "strong" | "i" | "em" | "u" | "s" | "code" | "small" | "big"
             | "sup" | "sub" | "label" | "abbr" | "cite" | "q" | "time" | "img" | "wbr" | "br"
             | "video" | "audio"
-            | "mark" | "del" | "ins" | "strike" | "var" | "dfn" | "kbd" | "samp" | "tt"
+            | "mark" | "del" | "ins" | "strike" | "var" | "dfn" | "kbd" | "samp" | "tt" | "acronym"
             | "bdi" | "bdo" | "data" | "output" | "nobr" | "font" | "ruby"
             | "td" | "th" | "button" | "input" | "select"
     )
@@ -1171,6 +1171,7 @@ pub fn default_font_size(tag: &str, inherited: f32) -> f32 {
         "h5" => inherited * 0.83,
         "h6" => inherited * 0.67,
         "small" => inherited / 1.2,
+        "big" => inherited * 1.2, // AETHERUAINSUNDERLINE (SR1203): html.css `big { font-size: larger }`
         "input" | "select" | "textarea" | "button" => CONTROL_FONT_PX,
         // vertical-align: super/sub with font-size: smaller (html.css).
         "sup" | "sub" => inherited / 1.2,
@@ -3791,7 +3792,7 @@ fn inherit_box_pass<H: Host>(tree: &mut LayoutTree<H>, specs: &[(taffy::NodeId, 
         let Some(parent) = parent else { continue };
         let (Ok(parent_style), Ok(child_style)) = (tree.taffy.style(parent).cloned(), tree.taffy.style(id).cloned()) else { continue };
         let parent_paint = tree.paint_map.get(&parent).cloned().unwrap_or_default();
-        let patch = inherit_box(spec, &parent_style, &parent_paint, is_inline_level(tree, parent));
+        let patch = inherit_box(spec, &parent_style, &parent_paint, is_inline_level(tree, parent), tree.node_map.get(&parent)); // SR1189: the parent's node for the tag roads
         let mut child_style = child_style;
         patch.fold_into(&mut child_style);
         let _ = tree.taffy.set_style(id, child_style);
@@ -3811,7 +3812,7 @@ fn inherit_box_pass<H: Host>(tree: &mut LayoutTree<H>, specs: &[(taffy::NodeId, 
 /// AETHERCSSWIDENONINHERITEDINHERIT (SR1007): the patch that gives `child` its parent's resolved value for each family
 /// it explicitly inherits, ONE line per family. Display keeps the child's own flex-direction / -wrap / align-items for
 /// `fold_into`; a parent with no border is `border: none`, one with no background colour is transparent.
-fn inherit_box<H: Host>(child: &SpecifiedStyle<H>, ps: &Style, pp: &PaintStyle<H>, inline_parent: bool) -> SpecifiedStyle<H> {
+fn inherit_box<H: Host>(child: &SpecifiedStyle<H>, ps: &Style, pp: &PaintStyle<H>, inline_parent: bool, pn: Option<&H::Node>) -> SpecifiedStyle<H> {
     let bits = child.inherits_box();
     let mut p = SpecifiedStyle::<H>::default();
     let (margin, padding) = ([ps.margin.top, ps.margin.right, ps.margin.bottom, ps.margin.left], [ps.padding.top, ps.padding.right, ps.padding.bottom, ps.padding.left]);
@@ -3832,6 +3833,11 @@ fn inherit_box<H: Host>(child: &SpecifiedStyle<H>, ps: &Style, pp: &PaintStyle<H
     if bits & css::INHERIT_BOX_BACKGROUND_COLOR != 0 {
         (p.paint.background, p.paint.bg_alpha) = (pp.background, pp.bg_alpha.or(pp.background.is_none().then_some(0.0)));
     }
+    let ptag = pn.and_then(|n| n.tag()).unwrap_or_default(); // SR1189: the parent's own line set / unicode-bidi as render computes it (its declared value, else its tag road)
+    if bits & css::INHERIT_BOX_DECO_LINE != 0 {
+        (p.paint.underline, p.paint.line_through, p.paint.overline) = (Some(pp.underline.unwrap_or_else(|| pn.is_some_and(|n| ua_underline_style(&ptag, n).is_some()))), Some(pp.line_through.unwrap_or_else(|| default_line_through(&ptag, false))), Some(pp.overline.unwrap_or(false)));
+    }
+    if bits & css::INHERIT_BOX_UNICODE_BIDI != 0 { p.paint.unicode_bidi = Some(pn.map_or(pp.unicode_bidi.unwrap_or(0), |n| unicode_bidi_tag(&ptag, pp.unicode_bidi, n))); }
     p
 }
 
@@ -4163,6 +4169,15 @@ fn float_logical_align<H: Host>(tree: &mut LayoutTree<H>, id: taffy::NodeId) {
     let _ = tree.taffy.set_style(id, st);
 }
 
+// ---- AETHERCSSWIDENONINHERITEDINHERIT (LEDGER SR1189): the a / u underline tag road as a shared reader (named tail block) ----
+
+/// AETHERCSSWIDENONINHERITEDINHERIT (SR1189): the UA underline by tag (html.css `a:any-link, ins, u`, `ins` since SR1203; aether underlines every
+/// `a`): ONE reader for aether render's `inherit_element` and the `text-decoration-line: inherit` resolve in
+/// [`inherit_box`] (the parent's own line set). The unicode-bidi tag road is SR1160's [`unicode_bidi_tag`].
+pub fn default_underline(tag: &str) -> bool {
+    matches!(tag, "a" | "u" | "ins")
+}
+
 // ---- AETHERDIRAUTOINPUTVALUE (LEDGER SR1199): dir=auto on a text control reads its value (named tail block) ----
 
 /// AETHERDIRAUTOINPUTVALUE (SR1199): UAX #9 P2 over one string: Some(false) at the first Bidi_Class L, Some(true) at the
@@ -4196,4 +4211,31 @@ pub fn dir_auto_value_strong<N: DomNode>(node: &N) -> Option<Option<bool>> {
     }
     let value = node.control_value().unwrap_or_else(|| if tag == "textarea" { node.text() } else { node.attr("value").unwrap_or_default() });
     Some(first_strong_text(&value))
+}
+
+// ---- AETHERUAABBRTITLEDOTTED (LEDGER SR1207): the node-aware UA underline style and the UA vertical-align tag reader (named tail block) ----
+
+/// AETHERUAABBRTITLEDOTTED (SR1207): the UA underline an element takes, by tag AND node: `Some(0)` (solid) for
+/// [`default_underline`]'s a / u / ins, `Some(2)` (dotted, [`css::deco_style_code`]'s code) for HTML §15.3.4
+/// `abbr[title], acronym[title] { text-decoration: dotted underline }`, else None. The ONE node-aware reader: aether
+/// render's `inherit_element` / `deco_ink`, the computed report and [`inherit_box`]'s `text-decoration-line: inherit`.
+pub fn ua_underline_style<N: DomNode>(tag: &str, node: &N) -> Option<u8> {
+    if default_underline(tag) {
+        Some(0)
+    } else if matches!(tag, "abbr" | "acronym") && node.has_attr("title") {
+        Some(2)
+    } else {
+        None
+    }
+}
+
+/// AETHERUAABBRTITLEDOTTED (SR1207): html.css `sub { vertical-align: sub }`, `sup { vertical-align: super }` as
+/// [`PaintStyle::vertical_align`]'s (kind, value): the ONE UA table the inline layout's shift (an element with no author
+/// value), aether render's legacy shift and the CSSOM computed `vertical-align` read.
+pub fn default_vertical_align(tag: &str) -> Option<(u8, f32)> {
+    match tag {
+        "sup" => Some((2, 0.0)),
+        "sub" => Some((1, 0.0)),
+        _ => None,
+    }
 }
