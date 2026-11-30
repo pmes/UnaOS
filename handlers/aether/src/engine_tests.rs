@@ -12828,4 +12828,101 @@ b</div>
         }
         assert!(*j.last().unwrap() < 99.0, "the last line is natural: {j:?}");
     }
+
+    // ---- AETHERCSSTEXTDECORATIONLINECSSWIDE (LEDGER SR1182): initial / unset clear a link's own underline; revert brings back the tag's (named tail block) ----
+
+    /// AETHERCSSTEXTDECORATIONLINECSSWIDE (SR1182): 20px serif black rows 20px apart, red decorations (the colour longhand,
+    /// never the line): `#cu` a div holding a link declaring `text-decoration: unset`; `#ci` a link under an earlier
+    /// `text-decoration-line: underline` rule then `initial`; `#cr` a link under an author `text-decoration: none` then
+    /// `text-decoration-line: revert`; `#cs` a span declaring `revert`; `#cai` / `#cau` links with `all: initial` / `all: unset`;
+    /// `#car` a link with `all: revert`; `#tu` the underline-only div twin; `#pi` an underlined div holding the span `#pil`
+    /// declaring `text-decoration-line: inherit`.
+    fn text_decoration_line_csswide_engine() -> crate::AetherEngine {
+        let html = r##"<!doctype html><html><head><style>
+            div { margin: 0 0 20px }
+            a, span { text-decoration-color: red }
+            a.i { text-decoration-line: underline }
+            a.i { text-decoration-line: initial }
+            a.r { text-decoration: none red }
+            a.r.v { text-decoration-line: revert }
+            </style></head><body style="margin:0;font:20px serif;color:black">
+            <div id="cu"><a id="cul" href="#x" style="text-decoration: unset; text-decoration-color: red">Hgjx Hgjx</a></div>
+            <div id="ci"><a id="cil" class="i" href="#x">Hgjx Hgjx</a></div>
+            <div id="cr"><a id="crl" class="r v" href="#x">Hgjx Hgjx</a></div>
+            <div id="cs"><span id="csl" style="text-decoration-line: revert">Hgjx Hgjx</span></div>
+            <div id="cai"><a id="cail" href="#x" style="all: initial; text-decoration-color: red">Hgjx Hgjx</a></div>
+            <div id="cau"><a id="caul" href="#x" style="all: unset; text-decoration-color: red">Hgjx Hgjx</a></div>
+            <div id="car"><a id="carl" href="#x" style="all: revert; color: black; text-decoration-color: red">Hgjx Hgjx</a></div>
+            <div id="tu" style="text-decoration: underline red">Hgjx Hgjx</div>
+            <div id="pi" style="text-decoration: underline red"><span id="pil" style="text-decoration-line: inherit">Hgjx Hgjx</span></div>
+        </body></html>"##;
+        let mut engine = crate::AetherEngine::new();
+        engine.handle_event(crate::api::events::Event::Resize(400, 800));
+        engine.load_html("https://example.com/", html, true);
+        engine.render_frame();
+        engine
+    }
+
+    /// AETHERCSSTEXTDECORATIONLINECSSWIDE (SR1182): `<a style="text-decoration: unset">` paints no red row and reads
+    /// textDecorationLine `none` (Chromium: unset on a non-inherited property is its initial `none`, over the UA underline).
+    /// Armed: before SR1182 the keyword was dropped and the link painted the twin's underline band.
+    #[test]
+    fn text_decoration_line_csswide_unset_link() {
+        let mut e = text_decoration_line_csswide_engine();
+        assert!(!text_decoration_line_reset_rows(&mut e, "tu").is_empty(), "the twin paints its underline");
+        assert_eq!(text_decoration_line_reset_rows(&mut e, "cu"), Vec::<i64>::new(), "unset: no underline (armed)");
+        assert_eq!(font_shorthand_cs(&mut e, "cul", "textDecorationLine"), "none");
+    }
+
+    /// AETHERCSSTEXTDECORATIONLINECSSWIDE (SR1182): `text-decoration-line: initial` over an earlier `underline` rule: no red
+    /// row, `none` (armed: the earlier rule stood).
+    #[test]
+    fn text_decoration_line_csswide_initial_over_rule() {
+        let mut e = text_decoration_line_csswide_engine();
+        assert_eq!(text_decoration_line_reset_rows(&mut e, "ci"), Vec::<i64>::new(), "initial: no underline (armed)");
+        assert_eq!(font_shorthand_cs(&mut e, "cil", "textDecorationLine"), "none");
+    }
+
+    /// AETHERCSSTEXTDECORATIONLINECSSWIDE (SR1182): `revert` on a link under an author `text-decoration: none` brings back the
+    /// UA underline: the twin's band, `underline` (armed: the author none stood, no row).
+    #[test]
+    fn text_decoration_line_csswide_revert_link() {
+        let mut e = text_decoration_line_csswide_engine();
+        let (link, under) = (text_decoration_line_reset_rows(&mut e, "cr"), text_decoration_line_reset_rows(&mut e, "tu"));
+        assert!(!under.is_empty(), "the twin paints: {under:?}");
+        assert_eq!(link, under, "revert: the UA underline band (armed)");
+        assert_eq!(font_shorthand_cs(&mut e, "crl", "textDecorationLine"), "underline");
+    }
+
+    /// AETHERCSSTEXTDECORATIONLINECSSWIDE (SR1182): `revert` on a span: the tag road has no line: no row, `none`.
+    #[test]
+    fn text_decoration_line_csswide_revert_span() {
+        let mut e = text_decoration_line_csswide_engine();
+        assert_eq!(text_decoration_line_reset_rows(&mut e, "cs"), Vec::<i64>::new());
+        assert_eq!(font_shorthand_cs(&mut e, "csl", "textDecorationLine"), "none");
+    }
+
+    /// AETHERCSSTEXTDECORATIONLINECSSWIDE (SR1182): `all: initial` and `all: unset` on a link clear its underline (the line set
+    /// is one of `all`'s longhands; armed: the UA underline stood); `all: revert` keeps it (the tag road; the twin's band).
+    #[test]
+    fn text_decoration_line_csswide_all() {
+        let mut e = text_decoration_line_csswide_engine();
+        for (id, el) in [("cai", "cail"), ("cau", "caul")] {
+            assert_eq!(text_decoration_line_reset_rows(&mut e, id), Vec::<i64>::new(), "#{id}: no underline (armed)");
+            assert_eq!(font_shorthand_cs(&mut e, el, "textDecorationLine"), "none", "#{el}");
+        }
+        let (rev, under) = (text_decoration_line_reset_rows(&mut e, "car"), text_decoration_line_reset_rows(&mut e, "tu"));
+        assert_eq!(rev, under, "all: revert keeps the UA underline");
+        assert_eq!(font_shorthand_cs(&mut e, "carl", "textDecorationLine"), "underline");
+    }
+
+    /// AETHERCSSTEXTDECORATIONLINECSSWIDE (SR1182): `text-decoration-line: inherit` is still dropped (owed pin:
+    /// AETHER-CSS-WIDE-NONINHERITED-INHERIT): the span reads `none` (its own set); the parent's underline still paints through.
+    #[test]
+    fn text_decoration_line_csswide_inherit_owed() {
+        let mut e = text_decoration_line_csswide_engine();
+        assert_eq!(font_shorthand_cs(&mut e, "pil", "textDecorationLine"), "none", "owed: inherit dropped");
+        let (both, under) = (text_decoration_line_reset_rows(&mut e, "pi"), text_decoration_line_reset_rows(&mut e, "tu"));
+        assert_eq!(both, under, "the propagated underline paints");
+    }
 }
