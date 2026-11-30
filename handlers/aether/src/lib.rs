@@ -456,7 +456,7 @@ impl AetherEngine {
                 } else {
                     layout_core::scroll::set_offset(tree, id, cur_x + step, cur_y);
                 }
-                layout::remember_scroll(tree);
+                if layout_core::scroll::offset(tree, id) != (cur_x, cur_y) { if let Some(n) = tree.node_map.get(&id) { self.scroll_events.push(n.id().0); } } layout::remember_scroll(tree); // AETHERSCROLLEVENTPANELROADS (SR1197): a track page that moved the panel owes `scroll`
             }
             self.damage_rects.push((0, 0, self.width, self.height));
             self.needs_repaint = true;
@@ -469,7 +469,7 @@ impl AetherEngine {
     fn scrollbar_drag(&mut self, x: f64, y: f64) -> bool {
         let Some(tree) = self.layout_tree.as_mut() else { return false };
         let (px, py) = ((x + self.scroll_x) as f32, (y + self.scroll_y) as f32);
-        if !layout::continue_scroll_drag(tree, px, py) {
+        if !layout::continue_scroll_drag(tree, px, py, &mut self.scroll_events) { // AETHERSCROLLEVENTPANELROADS (SR1197): the drag marks a moved panel
             return false;
         }
         self.damage_rects.push((0, 0, self.width, self.height));
@@ -651,7 +651,7 @@ impl AetherEngine {
         self.apply_script_page_scroll(); self.fire_scroll_events(); // AETHERWINDOWSCROLLAPPLY (SR1177): a script's page scroll applies through the wheel's arm
         // AETHERSTYLE3 (SR103): CSS transitions and animations advance one frame on the shell's tick.
         // AETHERPAINTPERF (SR130): a frame that only moved ink-bounded values damages the animated boxes' ink.
-        let (frame, animated) = self.layout_tree.as_mut().map(css::animation_frame_scoped).unwrap_or((css::anim::Frame::Idle, None));
+        let (frame, animated) = self.layout_tree.as_mut().map(|t| css::animation_frame_scoped(t, &mut self.scroll_events)).unwrap_or((css::anim::Frame::Idle, None)); // AETHERSCROLLEVENTPANELROADS (SR1197): script / smooth panel moves mark for the next flush
         match frame {
             css::anim::Frame::Relayout => self.relayout(),
             css::anim::Frame::Repaint => {
