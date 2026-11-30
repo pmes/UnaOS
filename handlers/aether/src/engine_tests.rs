@@ -6625,7 +6625,7 @@ mod tests {
     #[test]
     fn cssom_direction_column_report_width() {
         assert_eq!(crate::css::REPORT_PROPS.len(), crate::css::REPORT_COLS);
-        assert_eq!(crate::css::REPORT_COLS, 53); // SR1036 fold: unicode-bidi (SR1008) is column 21, SR1036 appends white-space-collapse / text-wrap-mode / text-decoration-color as 22-24 (SR1096: nine box-side columns appended, 34; SR1103: three border side style columns appended, 37; SR1104: three border side colour columns, 40); SR1108: five text-decoration / caret columns, 45; SR1124: four outline columns, 49; SR1127: four inset columns, 53
+        assert_eq!(crate::css::REPORT_COLS, 54); // SR1036 fold: unicode-bidi (SR1008) is column 21, SR1036 appends white-space-collapse / text-wrap-mode / text-decoration-color as 22-24 (SR1096: nine box-side columns appended, 34; SR1103: three border side style columns appended, 37; SR1104: three border side colour columns, 40); SR1108: five text-decoration / caret columns, 45; SR1124: four outline columns, 49; SR1127: four inset columns, 53 (SR1179)
         assert_eq!(crate::css::REPORT_PROPS[20], "direction");
         assert_eq!((crate::css::REPORT_PROPS[0], crate::css::REPORT_PROPS[12]), ("display", "visibility"));
     }
@@ -7833,7 +7833,7 @@ b</div>
     #[test]
     fn cssom_unicode_bidi_report_width() {
         assert_eq!(crate::css::REPORT_PROPS.len(), crate::css::REPORT_COLS);
-        assert_eq!(crate::css::REPORT_COLS, 53); // SR1036 fold: three columns after unicode-bidi (SR1096: nine box-side columns appended, 34; SR1103: three border side style columns, 37; SR1104: three border side colour columns, 40); SR1108: five text-decoration / caret columns, 45; SR1124: four outline columns, 49; SR1127: four inset columns, 53
+        assert_eq!(crate::css::REPORT_COLS, 54); // SR1036 fold: three columns after unicode-bidi (SR1096: nine box-side columns appended, 34; SR1103: three border side style columns, 37; SR1104: three border side colour columns, 40); SR1108: five text-decoration / caret columns, 45; SR1124: four outline columns, 49; SR1127: four inset columns, 53 (SR1179)
         assert_eq!(crate::css::REPORT_PROPS[21], "unicode-bidi");
         assert_eq!(crate::css::REPORT_PROPS[20], "direction");
     }
@@ -8669,11 +8669,11 @@ b</div>
     #[test]
     fn cssom_columns_rest_report_width() {
         assert_eq!(crate::css::REPORT_PROPS.len(), crate::css::REPORT_COLS);
-        assert_eq!(crate::css::REPORT_COLS, 53); // SR1036 fold: unicode-bidi (SR1008) sits at 21 before the three (SR1096: nine box-side columns appended, 34; SR1103: three border side style columns, 37; SR1104: three border side colour columns, 40); SR1108: five text-decoration / caret columns, 45; SR1124: four outline columns, 49; SR1127: four inset columns, 53
+        assert_eq!(crate::css::REPORT_COLS, 54); // SR1036 fold: unicode-bidi (SR1008) sits at 21 before the three (SR1096: nine box-side columns appended, 34; SR1103: three border side style columns, 37; SR1104: three border side colour columns, 40); SR1108: five text-decoration / caret columns, 45; SR1124: four outline columns, 49; SR1127: four inset columns, 53 (SR1179)
         assert_eq!(crate::css::REPORT_PROPS[20], "direction");
         assert_eq!(&crate::css::REPORT_PROPS[22..25], &["white-space-collapse", "text-wrap-mode", "text-decoration-color"]); // SR1096: the nine box-side columns follow at 25..34
         let mut e = cssom_columns_rest_engine();
-        assert_eq!(font_synth_eval(&mut e, "String(getComputedStyle(document.getElementById('wn')).length)"), "53"); // SR1036 fold: 25 columns with unicode-bidi (SR1096: 34 with the nine box-side columns; SR1103: 37 with the three border side style columns); SR1108: five text-decoration / caret columns, 45; SR1124: four outline columns, 49; SR1127: four inset columns, 53
+        assert_eq!(font_synth_eval(&mut e, "String(getComputedStyle(document.getElementById('wn')).length)"), "54"); // SR1036 fold: 25 columns with unicode-bidi (SR1096: 34 with the nine box-side columns; SR1103: 37 with the three border side style columns); SR1108: five text-decoration / caret columns, 45; SR1124: four outline columns, 49; SR1127: four inset columns, 53 (SR1179)
         assert_eq!(font_synth_eval(&mut e, "getComputedStyle(document.getElementById('wn')).item(24)"), "text-decoration-color"); // SR1096: still column 24 (the box-side columns append after it)
     }
 
@@ -9588,10 +9588,10 @@ b</div>
     #[test]
     fn inset_columns_layout() {
         assert_eq!(crate::css::REPORT_PROPS.len(), crate::css::REPORT_COLS);
-        assert_eq!(crate::css::REPORT_COLS, 53);
-        assert_eq!(&crate::css::REPORT_PROPS[49..], &["top", "right", "bottom", "left"]);
+        assert_eq!(crate::css::REPORT_COLS, 54); // (SR1179)
+        assert_eq!(&crate::css::REPORT_PROPS[49..53], &["top", "right", "bottom", "left"]); // (SR1179)
         let mut e = inset_columns_engine();
-        assert_eq!(font_synth_eval(&mut e, "String(getComputedStyle(document.getElementById('i4')).length)"), "53");
+        assert_eq!(font_synth_eval(&mut e, "String(getComputedStyle(document.getElementById('i4')).length)"), "54"); // (SR1179)
         assert_eq!(font_synth_eval(&mut e, "getComputedStyle(document.getElementById('i4')).item(52)"), "left");
     }
 
@@ -9889,10 +9889,10 @@ b</div>
     #[test]
     fn outline_columns_layout() {
         assert_eq!(crate::css::REPORT_PROPS.len(), crate::css::REPORT_COLS);
-        assert_eq!(crate::css::REPORT_COLS, 53); // SR1127: four inset columns, 53
+        assert_eq!(crate::css::REPORT_COLS, 54); // SR1127: four inset columns, 53 (SR1179)
         assert_eq!(&crate::css::REPORT_PROPS[45..49], &["outline-width", "outline-style", "outline-color", "outline-offset"]); // SR1127: four inset columns, 53
         let mut e = outline_columns_engine();
-        assert_eq!(font_synth_eval(&mut e, "String(getComputedStyle(document.getElementById('o3')).length)"), "53"); // SR1127: four inset columns, 53
+        assert_eq!(font_synth_eval(&mut e, "String(getComputedStyle(document.getElementById('o3')).length)"), "54"); // SR1127: four inset columns, 53 (SR1179)
         assert_eq!(font_synth_eval(&mut e, "getComputedStyle(document.getElementById('o3')).item(48)"), "outline-offset");
     }
 
@@ -11612,14 +11612,14 @@ b</div>
     #[test]
     fn box_side_columns_report_width() {
         assert_eq!(crate::css::REPORT_PROPS.len(), crate::css::REPORT_COLS);
-        assert_eq!(crate::css::REPORT_COLS, 53); // SR1103: three border side style columns appended after the nine; SR1104: three border side colour columns, 40; SR1108: five text-decoration / caret columns, 45; SR1124: four outline columns, 49; SR1127: four inset columns, 53
+        assert_eq!(crate::css::REPORT_COLS, 54); // SR1103: three border side style columns appended after the nine; SR1104: three border side colour columns, 40; SR1108: five text-decoration / caret columns, 45; SR1124: four outline columns, 49; SR1127: four inset columns, 53 (SR1179)
         assert_eq!(crate::css::REPORT_PROPS[24], "text-decoration-color");
         assert_eq!(
             &crate::css::REPORT_PROPS[25..34], // SR1103: the nine stay at 25..34
             &["margin-right", "margin-bottom", "margin-left", "padding-right", "padding-bottom", "padding-left", "border-right-width", "border-bottom-width", "border-left-width"]
         );
         let mut e = box_side_engine();
-        assert_eq!(font_synth_eval(&mut e, "String(getComputedStyle(document.getElementById('d')).length)"), "53"); // SR1103; SR1108: five text-decoration / caret columns, 45; SR1124: four outline columns, 49; SR1127: four inset columns, 53
+        assert_eq!(font_synth_eval(&mut e, "String(getComputedStyle(document.getElementById('d')).length)"), "54"); // SR1103; SR1108: five text-decoration / caret columns, 45; SR1124: four outline columns, 49; SR1127: four inset columns, 53 (SR1179)
         assert_eq!(font_synth_eval(&mut e, "getComputedStyle(document.getElementById('d')).item(33)"), "border-left-width");
     }
 
@@ -11869,11 +11869,11 @@ b</div>
     #[test]
     fn border_side_style_columns_report_width() {
         assert_eq!(crate::css::REPORT_PROPS.len(), crate::css::REPORT_COLS);
-        assert_eq!(crate::css::REPORT_COLS, 53); // SR1104: three border side colour columns, 40; SR1108: five text-decoration / caret columns, 45; SR1124: four outline columns, 49; SR1127: four inset columns, 53
+        assert_eq!(crate::css::REPORT_COLS, 54); // SR1104: three border side colour columns, 40; SR1108: five text-decoration / caret columns, 45; SR1124: four outline columns, 49; SR1127: four inset columns, 53 (SR1179)
         assert_eq!(crate::css::REPORT_PROPS[15], "border-top-style");
         assert_eq!(&crate::css::REPORT_PROPS[34..37], &["border-right-style", "border-bottom-style", "border-left-style"]); // SR1104: the three colour columns follow at 37..40
         let mut e = border_side_style_engine();
-        assert_eq!(font_synth_eval(&mut e, "String(getComputedStyle(document.getElementById('dd')).length)"), "53"); // SR1108: five text-decoration / caret columns, 45; SR1124: four outline columns, 49; SR1127: four inset columns, 53
+        assert_eq!(font_synth_eval(&mut e, "String(getComputedStyle(document.getElementById('dd')).length)"), "54"); // SR1108: five text-decoration / caret columns, 45; SR1124: four outline columns, 49; SR1127: four inset columns, 53 (SR1179)
         assert_eq!(font_synth_eval(&mut e, "getComputedStyle(document.getElementById('dd')).item(36)"), "border-left-style");
     }
 
@@ -11927,12 +11927,12 @@ b</div>
     #[test]
     fn border_side_color_columns_layout() {
         assert_eq!(crate::css::REPORT_PROPS.len(), crate::css::REPORT_COLS);
-        assert_eq!(crate::css::REPORT_COLS, 53); // SR1108: five text-decoration / caret columns, 45; SR1124: four outline columns, 49; SR1127: four inset columns, 53
+        assert_eq!(crate::css::REPORT_COLS, 54); // SR1108: five text-decoration / caret columns, 45; SR1124: four outline columns, 49; SR1127: four inset columns, 53 (SR1179)
         assert_eq!(crate::css::REPORT_PROPS[16], "border-left-color");
         assert_eq!(&crate::css::REPORT_PROPS[34..37], &["border-right-style", "border-bottom-style", "border-left-style"]);
         assert_eq!(&crate::css::REPORT_PROPS[37..40], &["border-top-color", "border-right-color", "border-bottom-color"]); // SR1108: five text-decoration / caret columns, 45
         let mut e = border_side_color_columns_engine();
-        assert_eq!(font_synth_eval(&mut e, "String(getComputedStyle(document.getElementById('nc')).length)"), "53"); // SR1108: five text-decoration / caret columns, 45; SR1124: four outline columns, 49; SR1127: four inset columns, 53
+        assert_eq!(font_synth_eval(&mut e, "String(getComputedStyle(document.getElementById('nc')).length)"), "54"); // SR1108: five text-decoration / caret columns, 45; SR1124: four outline columns, 49; SR1127: four inset columns, 53 (SR1179)
         assert_eq!(font_synth_eval(&mut e, "getComputedStyle(document.getElementById('nc')).item(39)"), "border-bottom-color");
     }
 
@@ -11992,14 +11992,14 @@ b</div>
     #[test]
     fn text_decoration_columns_layout() {
         assert_eq!(crate::css::REPORT_PROPS.len(), crate::css::REPORT_COLS);
-        assert_eq!(crate::css::REPORT_COLS, 53); // SR1124: four outline columns, 49; SR1127: four inset columns, 53
+        assert_eq!(crate::css::REPORT_COLS, 54); // SR1124: four outline columns, 49; SR1127: four inset columns, 53 (SR1179)
         assert_eq!(&crate::css::REPORT_PROPS[37..40], &["border-top-color", "border-right-color", "border-bottom-color"]);
         assert_eq!(
             &crate::css::REPORT_PROPS[40..45], // SR1124: four outline columns follow at 45..49
             &["text-decoration-style", "text-decoration-thickness", "text-underline-offset", "text-underline-position", "caret-color"]
         );
         let mut e = text_decoration_columns_engine();
-        assert_eq!(font_synth_eval(&mut e, "String(getComputedStyle(document.getElementById('pd')).length)"), "53"); // SR1124: four outline columns, 49; SR1127: four inset columns, 53
+        assert_eq!(font_synth_eval(&mut e, "String(getComputedStyle(document.getElementById('pd')).length)"), "54"); // SR1124: four outline columns, 49; SR1127: four inset columns, 53 (SR1179)
         assert_eq!(font_synth_eval(&mut e, "getComputedStyle(document.getElementById('pd')).item(44)"), "caret-color");
     }
 
@@ -12165,7 +12165,7 @@ b</div>
         assert_eq!(font_shorthand_cs(&mut e, "ta", "borderTopColor"), "rgba(255, 0, 0, 0.5)", "#ta: 128/255");
         assert_eq!(font_shorthand_cs(&mut e, "nb", "backgroundColor"), "rgba(0, 0, 0, 0)", "#nb backgroundColor");
         assert_eq!(font_shorthand_cs(&mut e, "nb", "borderTopColor"), "rgb(0, 0, 0)", "#nb: opaque stays rgb");
-        assert_eq!(font_synth_eval(&mut e, "String(getComputedStyle(document.getElementById('nb')).length)"), "53"); // SR1124: four outline columns, 49; SR1127: four inset columns, 53
+        assert_eq!(font_synth_eval(&mut e, "String(getComputedStyle(document.getElementById('nb')).length)"), "54"); // SR1124: four outline columns, 49; SR1127: four inset columns, 53 (SR1179)
     }
 
     // ---- AETHERCSSOMINSETFONTRELATIVE (LEDGER SR1133): a font-relative inset reads its px at the element's font, not the cascade's 16px basis (named tail block) ----
@@ -12715,5 +12715,76 @@ b</div>
             assert!((e - 100.0).abs() <= 0.5, "armed: a wrapped pre-wrap line is justified: {j:?}");
         }
         assert!(*j.last().unwrap() < 99.0, "the last line is natural: {j:?}");
+    }
+
+    // ---- AETHERCSSOMTEXTJUSTIFYCOLUMN (LEDGER SR1179): getComputedStyle reads the inherited text-justify keyword (named tail block) ----
+
+    fn text_justify_column_engine() -> crate::AetherEngine {
+        let html = r#"<!doctype html><html><body style="margin:0">
+            <p id="j1" style="text-justify:inter-character">a</p>
+            <div id="j2" style="text-justify:inter-word;text-align:center"><p id="j3">b</p><p id="j4" style="text-justify:inherit">c</p><p id="j8" style="display:none">h</p></div>
+            <p id="j5" style="text-justify:distribute">d</p>
+            <p id="j6">e</p>
+            <p id="j7" style="text-justify:none">f</p>
+        </body></html>"#;
+        let mut e = crate::AetherEngine::new();
+        e.handle_event(crate::api::events::Event::Resize(400, 300));
+        e.load_html("https://example.com/", html, true);
+        e.render_frame();
+        e
+    }
+
+    /// AETHERCSSOMTEXTJUSTIFYCOLUMN (SR1179): `text-justify: inter-character` reads back through the camelCase accessor and
+    /// `getPropertyValue` (before SR1179 both read "").
+    #[test]
+    fn text_justify_column_reads_back() {
+        let mut e = text_justify_column_engine();
+        assert_eq!(font_shorthand_cs(&mut e, "j1", "textJustify"), "inter-character");
+        assert_eq!(font_synth_eval(&mut e, "getComputedStyle(document.getElementById('j1')).getPropertyValue('text-justify')"), "inter-character");
+    }
+
+    /// AETHERCSSOMTEXTJUSTIFYCOLUMN (SR1179): text-justify inherits: an undeclared child and an explicit `inherit` both read
+    /// the parent's `inter-word`; a `display: none` child (no box) reads the inherited keyword exactly as text-align
+    /// reads its inherited `center` there.
+    #[test]
+    fn text_justify_column_inherits() {
+        let mut e = text_justify_column_engine();
+        assert_eq!(font_shorthand_cs(&mut e, "j2", "textJustify"), "inter-word");
+        assert_eq!(font_shorthand_cs(&mut e, "j3", "textJustify"), "inter-word");
+        assert_eq!(font_shorthand_cs(&mut e, "j4", "textJustify"), "inter-word");
+        assert_eq!(font_shorthand_cs(&mut e, "j8", "textAlign"), "center", "the text-align control under display:none");
+        assert_eq!(font_shorthand_cs(&mut e, "j8", "textJustify"), "inter-word", "display:none reads the inherited keyword as text-align does");
+    }
+
+    /// AETHERCSSOMTEXTJUSTIFYCOLUMN (SR1179): the legacy `distribute` computes to `inter-character` (Chromium).
+    #[test]
+    fn text_justify_column_distribute() {
+        let mut e = text_justify_column_engine();
+        assert_eq!(font_shorthand_cs(&mut e, "j5", "textJustify"), "inter-character");
+    }
+
+    /// AETHERCSSOMTEXTJUSTIFYCOLUMN (SR1179): an undeclared element reads the initial `auto`.
+    #[test]
+    fn text_justify_column_unset_auto() {
+        let mut e = text_justify_column_engine();
+        assert_eq!(font_shorthand_cs(&mut e, "j6", "textJustify"), "auto");
+    }
+
+    /// AETHERCSSOMTEXTJUSTIFYCOLUMN (SR1179): `text-justify: none` reads `none`.
+    #[test]
+    fn text_justify_column_none() {
+        let mut e = text_justify_column_engine();
+        assert_eq!(font_shorthand_cs(&mut e, "j7", "textJustify"), "none");
+    }
+
+    /// AETHERCSSOMTEXTJUSTIFYCOLUMN (SR1179): the column is appended last at 53, after SR1127's four inset columns.
+    #[test]
+    fn text_justify_column_layout() {
+        assert_eq!(crate::css::REPORT_PROPS.len(), crate::css::REPORT_COLS);
+        assert_eq!(crate::css::REPORT_COLS, 54);
+        assert_eq!(crate::css::REPORT_PROPS[53], "text-justify");
+        let mut e = text_justify_column_engine();
+        assert_eq!(font_synth_eval(&mut e, "String(getComputedStyle(document.getElementById('j6')).length)"), "54");
+        assert_eq!(font_synth_eval(&mut e, "getComputedStyle(document.getElementById('j6')).item(53)"), "text-justify");
     }
 }

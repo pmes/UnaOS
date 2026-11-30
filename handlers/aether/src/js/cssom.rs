@@ -60,7 +60,7 @@ pub const PROPERTIES: &[&str] = &[
     "perspective-origin", "place-content", "place-items", "place-self", "pointer-events", "position", "quotes",
     "resize", "right", "rotate", "row-gap", "scale", "scroll-behavior", "stroke", "stroke-width", "tab-size",
     "table-layout", "text-align", "text-align-last", "text-decoration", "text-decoration-color",
-    "text-decoration-line", "text-decoration-style", "text-decoration-thickness", "text-indent",
+    "text-decoration-line", "text-decoration-style", "text-decoration-thickness", "text-indent", "text-justify",
     "text-overflow", "text-rendering", "text-shadow", "text-transform", "text-underline-offset", "text-underline-position", "text-wrap", "text-wrap-mode", "top",
     "touch-action", "transform", "transform-origin", "transform-style", "transition", "transition-delay",
     "transition-duration", "transition-property", "transition-timing-function", "translate", "unicode-bidi",
@@ -2071,7 +2071,7 @@ top>inset";
         }
         assert_eq!(keys + PLACE_SHORTHANDS.len(), SHORTHANDS.len(), "every old shorthand is a table row, plus SR1087's three place-* rows (SR1113: text-decoration joins the capture: 20 + 3 = 23)");
         let names = universe();
-        assert_eq!(names.len(), 247) /* SR800 fold: + font-variant-caps; SR1109: + text-wrap, text-wrap-mode, white-space-collapse; SR1113: + text-underline-position */;
+        assert_eq!(names.len(), 248) /* SR800 fold: + font-variant-caps; SR1109: + text-wrap, text-wrap-mode, white-space-collapse; SR1113: + text-underline-position; + text-justify (SR1179) */;
         for p in &names {
             let want = if let Some(sh) = PLACE_SHORTHANDS.iter().find(|sh| longhands(sh).unwrap().contains(p)) { vec![*sh] /* SR1087: a place-* longhand maps to its place row */ } else if FIXED.contains(&p.as_str()) { Vec::new() } else { old_of.get(p.as_str()).cloned().unwrap_or_default() };
             assert_eq!(shorthands_of(p), want, "shorthands_of({p})");
