@@ -59,7 +59,7 @@ pub const PROPERTIES: &[&str] = &[
     "padding-top", "page-break-after", "page-break-before", "page-break-inside", "perspective",
     "perspective-origin", "place-content", "place-items", "place-self", "pointer-events", "position", "quotes",
     "resize", "right", "rotate", "row-gap", "scale", "scroll-behavior", "stroke", "stroke-width", "tab-size",
-    "table-layout", "text-align", "text-align-last", "text-decoration", "text-decoration-color",
+    "table-layout", "text-align", "text-align-all", "text-align-last", "text-decoration", "text-decoration-color",
     "text-decoration-line", "text-decoration-style", "text-decoration-thickness", "text-indent",
     "text-overflow", "text-rendering", "text-shadow", "text-transform", "text-underline-offset", "text-underline-position", "text-wrap", "text-wrap-mode", "top",
     "touch-action", "transform", "transform-origin", "transform-style", "transition", "transition-delay",
@@ -1132,7 +1132,7 @@ pub fn computed_value(el: usize, prop: &str) -> String {
     if !dom::is_connected(el) {
         return String::new();
     }
-    if let Some(i) = crate::css::REPORT_PROPS.iter().position(|p| *p == prop) {
+    if let Some(i) = crate::css::REPORT_PROPS.iter().position(|p| *p == prop || (prop == "text-align-all" && *p == "text-align")) { // AETHERTEXTALIGNALL (SR1185): text-align-all reads the text-align column (one store)
         let v = with_layout(|f| f.report.get(&NodeId(el)).map(|r| r[i].clone()));
         // An element without a box (detached, display:none ancestor) reports what the report says
         // for missing elements: display none, the rest from its own declared/initial values.

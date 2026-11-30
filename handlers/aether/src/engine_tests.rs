@@ -12828,4 +12828,32 @@ b</div>
         }
         assert!(*j.last().unwrap() < 99.0, "the last line is natural: {j:?}");
     }
+
+    // ---- AETHERTEXTALIGNALL (LEDGER SR1185): css-text-4 §6.1 text-align-all (named tail block) ----
+
+    /// AETHERTEXTALIGNALL (SR1185): `@supports (text-align-all: center)` applies its block (#s red) and
+    /// `@supports (text-align-all: -webkit-center)` does not (#w keeps black: the legacy word is text-align's only);
+    /// getComputedStyle reads textAlignAll through the text-align column: center, a later text-align: right, justify-all.
+    #[test]
+    fn text_align_all_supports_and_reads_back() {
+        let html = r#"<!doctype html><html><head><style>
+            @supports (text-align-all: center) { #s { color: rgb(255, 0, 0) } }
+            @supports (text-align-all: -webkit-center) { #w { color: rgb(255, 0, 0) } }
+            </style></head><body style="margin:0">
+            <p id="s">a b</p><p id="w">a b</p>
+            <p id="a" style="text-align-all: center">a b</p>
+            <p id="b" style="text-align-all: center; text-align: right">a b</p>
+            <p id="c" style="text-align: justify-all">a b</p>
+        </body></html>"#;
+        let mut e = crate::AetherEngine::new();
+        e.handle_event(crate::api::events::Event::Resize(400, 300));
+        e.load_html("https://example.com/", html, true);
+        e.render_frame();
+        assert_eq!(font_shorthand_cs(&mut e, "s", "color"), "rgb(255, 0, 0)", "@supports (text-align-all: center) applies");
+        assert_eq!(font_shorthand_cs(&mut e, "w", "color"), "rgb(0, 0, 0)", "@supports (text-align-all: -webkit-center) does not");
+        for (id, want) in [("a", "center"), ("b", "right"), ("c", "justify")] {
+            assert_eq!(font_shorthand_cs(&mut e, id, "textAlign"), want, "#{id} textAlign");
+            assert_eq!(font_shorthand_cs(&mut e, id, "textAlignAll"), want, "#{id} textAlignAll reads the same store");
+        }
+    }
 }
