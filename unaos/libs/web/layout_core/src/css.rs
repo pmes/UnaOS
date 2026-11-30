@@ -5243,8 +5243,8 @@ fn deco_line_flags(prop: &str, v: &str) -> Option<(bool, bool, bool)> {
 
 /// AETHERTEXTJUSTIFY (SR1156): css-text-3 §7.4 `text-justify` to its code: 0 `auto` (which `initial` also writes, so an
 /// explicit auto overrides an inherited value), 1 `none`, 2 `inter-word`, 3 `inter-character` (the legacy `distribute`
-/// too). `inherit` / `unset` / `revert` / `revert-layer` are dropped as [`text_align_last_code`] drops them (the field
-/// stays unspecified and inherits); anything else is recorded and dropped.
+/// too). `inherit` / `unset` / `revert` never reach this fn since SR1188: `css_wide` takes them first through
+/// `paint::INHERIT_TEXT_JUSTIFY`; `revert-layer` is dropped here; anything else is recorded and dropped.
 fn text_justify_code<H: Host>(value: &str) -> Option<u8> {
     match value.trim().to_ascii_lowercase().as_str() {
         "auto" | "initial" => Some(0),
